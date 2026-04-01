@@ -34,9 +34,9 @@ RobotAdapter Trait API를 `send_task`+`cancel_task`+`interrupt` 3개에서 `disp
 
 ```rust
 // 개념설계 원안
-fn send_task(&mut self, task: &TaskSpec) -> CommandAck;
-fn cancel_task(&mut self, task_id: Uuid) -> CommandAck;
-fn interrupt(&mut self, interrupt: InterruptType) -> CommandAck;
+fn send_task(&mut self, task: &TaskSpec) -> AdapterAck;
+fn cancel_task(&mut self, task_id: Uuid) -> AdapterAck;
+fn interrupt(&mut self, interrupt: InterruptType) -> AdapterAck;
 ```
 
 INT-003 상세 등록 과정에서 이 API의 의미적 중복과 방향성 모호함이 드러났다.
@@ -73,9 +73,9 @@ trait RobotAdapter: Send + Sync {
     fn capabilities(&self) -> &Capabilities;
 
     // Core → Robot (정방향: 작업 부여)
-    fn dispatch(&mut self, task: &TaskSpec) -> CommandAck;
+    fn dispatch(&mut self, task: &TaskSpec) -> AdapterAck;
     // Core → Robot (역방향: 진행 중 개입)
-    fn interrupt(&mut self, interrupt: &Interrupt) -> CommandAck;
+    fn interrupt(&mut self, interrupt: &Interrupt) -> AdapterAck;
 
     // Robot → Core (이벤트 스트림)
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated>;

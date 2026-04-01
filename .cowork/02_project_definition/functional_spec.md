@@ -46,7 +46,7 @@
 1. 사용자가 CAD(DXF/DWG) 파일을 업로드한다
 2. 솔루션 관리 서버가 DXF/DWG를 파싱하여 레이어 구조를 추출한다
 3. 사용자가 클라이언트 레이아웃 편집기에서 Semantic 매핑을 수행한다
-   (DXF/DWG 레이어 → Zone / Device / Anchor)
+   (DXF/DWG 레이어 → Zone / Equipment / Anchor)
 4. 사용자가 Route Graph를 편집한다 (노드/링크/제약)
 5. 사용자가 기준 좌표계를 설정한다 (원점, 축 방향, 단위)
 6. 저장 요청 시 솔루션 관리 서버가 World Pack(IR)을 생성한다:
@@ -83,10 +83,10 @@
 1. 사용자가 장비 기준정보를 등록한다
    - 타입: 충전기 / 셔터 / 도어 / 컨베이어 / 엘리베이터 / 워크스테이션
    - 속성: 타입별 속성 (JSON 유연 스키마)
-2. 장비를 World Model의 Semantic Layer device에 매핑한다
-   - 레이아웃 편집기에서 배치 후 → device.id와 장비 기준정보 ID를 연결
+2. 장비를 World Model의 Semantic Layer equipment에 매핑한다
+   - 레이아웃 편집기에서 배치 후 → equipment.id와 장비 기준정보 ID를 연결
 3. 솔루션 실행 시:
-   - 관제 서버가 World Pack의 device 목록과 장비 기준정보를 대조하여
+   - 관제 서버가 World Pack의 equipment 목록과 장비 기준정보를 대조하여
      장비 상태를 Operational Layer에 반영한다
    - 상호배타 자원(충전기, 엘리베이터, 협로)은 lease 기반 예약 대상으로 자동 등록
 ```
@@ -97,7 +97,7 @@
 1. 사용자가 작업지시서 패키지를 등록한다
    - 구조화된 Step 정의 (이동 → 인식 → 조작 → 확인 등 순차 흐름)
    - 참조 자료: 문서, 이미지/비디오
-2. Zone/Device와 작업지시서를 매핑한다
+2. Zone/Equipment와 작업지시서를 매핑한다
    - 특정 Zone 진입 시 해당 지시서가 참조됨
    - 하나의 Zone에 여러 지시서 버전이 존재 가능 (승인된 버전만 활성)
 3. 버전 관리 및 승인 워크플로:
@@ -283,11 +283,11 @@ Simulation → Shadow → Canary → Live
 ```
 1. 사용자가 CAD(DXF/DWG) 파일을 업로드한다
 2. 클라이언트가 DXF/DWG 레이어를 자동 인식하고 시각화한다
-3. 사용자가 DXF/DWG 레이어 → Semantic 매핑을 수행한다 (Zone / Device / Anchor)
+3. 사용자가 DXF/DWG 레이어 → Semantic 매핑을 수행한다 (Zone / Equipment / Anchor)
 4. 사용자가 기준 좌표계를 설정한다 (원점, 축 방향, 단위)
 5. Zone 편집: Polygon 그리기로 Zone 추가/편집/삭제, Zone Taxonomy 태그 부여
 6. Route Graph 편집: 노드 클릭 생성, 링크 연결, 속성(방향/속도제한/비용) 편집
-7. Anchor / Device 배치 및 속성 편집
+7. Anchor / Equipment 배치 및 속성 편집
 8. Zone별 작업지시서 매핑 (선택)
 9. 저장 → 솔루션 관리 서버 API 호출 → World Pack(IR) 생성
 ```
@@ -322,9 +322,9 @@ Simulation → Shadow → Canary → Live
 
 ```
 1. Order 수신 (상위 시스템 MES/WMS 또는 상위 시뮬레이션 서버)
-2. Orchestrator가 Order를 Workflow로 변환한다
-   - Workflow = "운영자의 의도"를 표현하는 Task DAG
-3. Workflow의 각 Task에 대해:
+2. Orchestrator가 Order를 Mission으로 변환한다
+   - Mission = "운영자의 의도"를 표현하는 Task DAG
+3. Mission의 각 Task에 대해:
    a. TaskAllocation Plugin 호출 → Capability 기반 로봇 선택
       - 로봇의 capabilities.entries에 Task가 요구하는 Capability가 포함되어야 함
    b. PathPlanning Plugin 호출 → 경로 생성
@@ -332,12 +332,12 @@ Simulation → Shadow → Canary → Live
    d. RobotAdapter.dispatch(TaskSpec) 호출 → 로봇에 Task 전달 (ADR-001)
 4. 로봇이 subscribe_state/subscribe_events 스트림으로 진행 상태를 보고한다
 5. Task 완료 시 Event Log에 TaskCompleted 이벤트 기록
-6. Workflow의 모든 Task 완료 시 WorkflowCompleted 이벤트 기록
+6. Mission의 모든 Task 완료 시 MissionCompleted 이벤트 기록
 7. Order 결과를 상위 시스템에 보고한다
 ```
 
 **예외:**
-- Task 실패 시: Orchestrator가 재할당 또는 Workflow 실패 처리
+- Task 실패 시: Orchestrator가 재할당 또는 Mission 실패 처리
 - 로봇 Fault 시: Circuit Breaker로 격리 → 해당 Task를 다른 로봇에 재할당
 
 #### S-FLT-02: 트래픽 제어 및 교착 상태 관리
@@ -382,7 +382,7 @@ Simulation → Shadow → Canary → Live
 ```
 1. 시뮬레이션 또는 Live 실행이 완료된다
 2. Run Bundle 자동 생성:
-   입력: seed + world_pack_hash + workflow_spec + plugin_set + instruction_pack_set
+   입력: seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set
          + determinism_level + fidelity_level + external_inputs
    출력: event_log + kpi_report + optional snapshot
 3. Benchmark 실행 시: 동일 입력에 다른 Plugin 조합으로 다수 Run Bundle 생성
@@ -395,7 +395,7 @@ Simulation → Shadow → Canary → Live
 
 | 규칙 ID | 규칙 | 관련 요구사항 |
 |---------|------|-------------|
-| BR-FLT-01 | Workflow = 운영자의 의도. Task DAG의 구조는 Orchestrator가 결정하지만, 의도는 Workflow 정의에서 온다 | FLT-TSK-001 |
+| BR-FLT-01 | Mission = 운영자의 의도. Task DAG의 구조는 Orchestrator가 결정하지만, 의도는 Mission 정의에서 온다 | FLT-TSK-001 |
 | BR-FLT-02 | TaskAllocation은 반드시 Capability 기반. 로봇이 선언하지 않은 Capability가 필요한 Task는 할당 불가 | FLT-TSK-002, ADR-002 |
 | BR-FLT-03 | Task 취소는 dispatch가 아닌 interrupt(Interrupt::CancelTask) 경유 | FLT-TSK-004, ADR-001 |
 | BR-FLT-04 | Circuit Breaker: 연속 N회 실패 로봇은 자동 격리. 수동 해제 또는 헬스체크 통과 후 복귀 | NFR-REL-005 |

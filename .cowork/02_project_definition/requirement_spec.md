@@ -68,7 +68,7 @@
 | SOL-LAY-001 | CAD(DXF/DWG) 파일 업로드 및 레이어 인식 | Must | DXF 우선 지원, DWG는 선택적 지원 |
 | SOL-LAY-002 | World Pack(IR) 생성 및 저장 | Must | |
 | SOL-LAY-003 | 레이아웃 버전 관리 (`world_pack_hash` 기반) | Must | |
-| SOL-LAY-004 | 레이아웃 편집 API (Zone / Constraint / Anchor / Device) | Must | |
+| SOL-LAY-004 | 레이아웃 편집 API (Zone / Constraint / Anchor / Equipment) | Must | |
 | SOL-LAY-005 | Route Graph 편집 API (노드/링크/제약 추가·수정·삭제) | Must | |
 | SOL-LAY-006 | 레이아웃 목록 조회 / 검색 | Must | |
 | SOL-LAY-007 | 레이아웃 복제 / 내보내기 / 불러오기 | Should | |
@@ -91,7 +91,7 @@
 |----|---------|---------|------|
 | SOL-EQP-001 | 장비 기준 정보 등록 (충전기, 셔터, 도어, 컨베이어 연동 장치 등) | Must | |
 | SOL-EQP-002 | 장비 조회 / 검색 / 수정 / 삭제 | Must | |
-| SOL-EQP-003 | World Model과 장비 연동 (Semantic Layer의 device 매핑) | Must | |
+| SOL-EQP-003 | World Model과 장비 연동 (Semantic Layer의 equipment 매핑) | Must | |
 
 #### 1.2.5 운반물 관리
 
@@ -146,7 +146,7 @@
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
 | SOL-WI-001 | 작업지시서 패키지 등록 (문서, 이미지/비디오, 구조화 Step 정의) | Must | |
-| SOL-WI-002 | Zone/Device와 작업지시서 매핑 | Must | |
+| SOL-WI-002 | Zone/Equipment와 작업지시서 매핑 | Must | |
 | SOL-WI-003 | 작업지시서 버전/승인 상태 관리 | Must | |
 | SOL-WI-004 | Work Instruction Pack 해시 검증 및 시뮬레이션/Live 공용 배포 지원 | Must | |
 
@@ -165,10 +165,10 @@
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
 | CLI-LAY-001 | CAD(DXF/DWG) 파일 불러오기 (레이어 자동 인식 및 시각화) | Must | DXF 우선 지원 |
-| CLI-LAY-002 | DXF/DWG 레이어 → Zone / Device / Anchor Semantic 매핑 UI | Must | |
+| CLI-LAY-002 | DXF/DWG 레이어 → Zone / Equipment / Anchor Semantic 매핑 UI | Must | |
 | CLI-LAY-003 | Zone 추가/편집/삭제 (Polygon 그리기) | Must | |
 | CLI-LAY-004 | Route Graph 편집 (노드 클릭 생성, 링크 연결, 속성 편집) | Must | |
-| CLI-LAY-005 | Anchor / Device 배치 및 속성 편집 | Must | |
+| CLI-LAY-005 | Anchor / Equipment 배치 및 속성 편집 | Must | |
 | CLI-LAY-006 | 기준 좌표계 설정 (원점, 축 방향, 단위) | Must | |
 | CLI-LAY-007 | 저장 및 World Pack 생성 | Must | |
 | CLI-LAY-008 | 실로봇 연결 기반 실시간 맵 편집 | Should | |
@@ -228,7 +228,7 @@
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
 | FLT-WLD-001 | World Pack(IR) 로딩 및 버전 관리 | Must | |
-| FLT-WLD-002 | Zone / Constraint / Anchor / Device 질의 API | Must | |
+| FLT-WLD-002 | Zone / Constraint / Anchor / Equipment 질의 API | Must | |
 | FLT-WLD-003 | Nav Mesh 자동 생성 / Route Graph 로딩 | Must | |
 | FLT-WLD-004 | 동적 World 상태 변화 처리 (Event-Sourced) | Must | |
 
@@ -245,7 +245,7 @@
 
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
-| FLT-TSK-001 | Workflow → Task 자동 변환 및 Orchestrator 실행 | Must | |
+| FLT-TSK-001 | Mission → Task 자동 변환 및 Orchestrator 실행 | Must | |
 | FLT-TSK-002 | Task 할당 (TaskAllocation Plugin) | Must | |
 | FLT-TSK-003 | Task 진행 상황 모니터링 | Must | |
 | FLT-TSK-004 | Task 취소 / 재할당 | Should | ADR-001: interrupt(Interrupt::CancelTask) 경유 |
@@ -414,7 +414,7 @@
 
 | ID | 항목 | MVP 목표 (100대) | 단일 인스턴스 목표 (300대) | 비고 |
 |----|------|-----------------|--------------------------|------|
-| NFR-PERF-001 | 사용자 요청 응답 시간 | 1초 이내 | 1초 이내 | UI → 서버 Command ACK |
+| NFR-PERF-001 | 사용자 요청 응답 시간 | 1초 이내 | 1초 이내 | UI → 서버 Adapter ACK |
 | NFR-PERF-002 | 관제 실시간 업데이트 지연 | 100ms 이하 | 100ms 이하 | RobotStateUpdated 이벤트 |
 | NFR-PERF-003 | 작업 명령 처리량 | 분당 10,000건 | 분당 30,000건 이상 | TaskAllocation + PathPlanning 합산 |
 | NFR-PERF-004 | Event Log 쓰기 처리량 | 미측정 | 초당 10,000 이벤트 이상 | Append-only 쓰기 |

@@ -1,6 +1,6 @@
 # Domain Model
 
-> 도메인 모델링 — 비즈니스 로직의 구조적 표현
+> 도메인 모델링 — Cargo Workspace 크레이트 구조, Bounded Context, Aggregate, 컨텍스트 간 관계
 
 ---
 
@@ -8,76 +8,1015 @@
 
 | 항목 | 내용 |
 |------|------|
-| 관련 Intent | 활성 Intent 또는 관련 `INT-*` 참조 |
-| Bounded Context | |
-| 버전 | 프로젝트 기준 |
+| 관련 Intent | INT-001 ~ INT-007 |
+| Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, OrderSim) |
+| 버전 | 1.0 |
+| 상태 | Draft |
+| 작성일 | 2026-04-01 |
 
 ---
 
-## 1. Ubiquitous Language (공통 어휘)
+## 1. Cargo Workspace 크레이트 구조
 
-| 용어 | 정의 | 영문 |
-|------|------|------|
-| | | |
+### 1.1 구조 개요
+
+```
+probe/                                     Workspace Root
+│
+├── proto/                                 gRPC Protobuf 정의 (.proto SSOT)
+│   ├── common.proto                         공통 메시지 봉투, 공유 타입
+│   ├── solution.proto                       솔루션 관리 서비스
+│   ├── fleet.proto                          관제 서비스
+│   ├── agent.proto                          SW 에이전트 서비스
+│   └── order.proto                           Order 서비스 (MES/WMS 및 order-sim 공용)
+│
+├── core/                                  공유 라이브러리 크레이트 (BC 핵심)
+│   ├── probe-world/                         BC: World — World Model IR
+│   ├── probe-event/                         BC: Event — Event Log, RunBundle
+│   ├── probe-clock/                         BC: Clock — Simulation Clock, RNG
+│   ├── probe-adapter/                       BC: Adapter — RobotAdapter Trait
+│   ├── probe-robot/                         BC: Robot — 위치인식, 경로계획, 제어, 안전, 지시서
+│   └── probe-orchestrator/                  BC: Orchestration — Mission, Task DAG
+│
+├── plugins/                               Algorithm Plugin 구현 (INT-004)
+│   ├── probe-plugin-scheduler/              TaskAllocation 참조 구현
+│   ├── probe-plugin-planner/                PathPlanning 참조 구현
+│   └── probe-plugin-traffic/                TrafficManagement 참조 구현
+│
+├── adapters/                              Protocol Adapter 구현 (INT-003)
+│   ├── probe-adapter-vda5050/               VDA5050 3.0 over MQTT
+│   └── probe-adapter-sim/                   Simulation (in-process)
+│
+├── servers/                               서버 바이너리
+│   ├── solution/                            솔루션 관리 서버 — BC: Solution
+│   ├── fleet/                               관제 서버 — BC: Fleet
+│   ├── robot/                               주행 서버 — 조립 레이어 (probe-robot + HW)
+│   ├── simulation/                          주행 시뮬레이션 서버 — 조립 레이어 (probe-robot + 가상센서)
+│   ├── agent/                               SW 에이전트 — BC: Agent
+│   └── order-sim/                           상위 시뮬레이션 서버 — BC: OrderSim
+│
+├── client/                                솔루션 통합 클라이언트 (React + TS)
+│   └── src/wasm/                            WASM 바인딩 (probe-world, probe-event)
+│
+└── docs/                                  공식 산출물 export
+```
+
+### 1.2 크레이트 역할 분류
+
+| 분류 | 크레이트 | 역할 | BC 소유 |
+|------|---------|------|---------|
+| **Core** | `probe-world` | World Model IR 4-Layer, Zone, RouteGraph | World |
+| **Core** | `probe-event` | ProbeEvent, EventLog, RunBundle, KPI | Event |
+| **Core** | `probe-clock` | SimClock, DeterminismLevel, Seeded RNG | Clock |
+| **Core** | `probe-adapter` | RobotAdapter Trait, Capabilities, TaskSpec | Adapter |
+| **Core** | `probe-robot` | 위치인식, 경로계획, 모터제어, 안전감지, 작업지시서 실행 | Robot |
+| **Core** | `probe-orchestrator` | Mission, Task DAG, Order, Plugin Traits | Orchestration |
+| **Plugin** | `probe-plugin-scheduler` | TaskAllocation 참조 구현 (Greedy) | — |
+| **Plugin** | `probe-plugin-planner` | PathPlanning 참조 구현 (A*) | — |
+| **Plugin** | `probe-plugin-traffic` | TrafficManagement 참조 구현 | — |
+| **Adapter** | `probe-adapter-vda5050` | VDA5050 3.0 Protocol Adapter | — |
+| **Adapter** | `probe-adapter-sim` | Simulation Adapter (in-process) | — |
+| **Server** | `servers/solution` | 기준정보, 솔루션 라이프사이클, OTA | Solution |
+| **Server** | `servers/fleet` | core 조립 + Fleet 고유 도메인 (TrafficIncident, ResourceLease, ChargingSchedule) | Fleet |
+| **Server** | `servers/robot` | 실로봇 바이너리 (probe-robot + HW 드라이버 조립) | — (조립) |
+| **Server** | `servers/simulation` | 시뮬레이션 바이너리 (probe-robot + 가상 센서 조립) | — (조립) |
+| **Server** | `servers/agent` | 장치 등록, 헬스, OTA 실행 | Agent |
+| **Server** | `servers/order-sim` | Order 패턴 생성 | OrderSim |
+| **Client** | `client` | React + TS + WASM, 4개 뷰 통합 | — (소비자) |
+
+### 1.3 크레이트 의존 방향
+
+```
+                        ┌─────────────────────────────────┐
+                        │          proto/ (.proto)         │
+                        └──────────────┬──────────────────┘
+                                       │ tonic codegen
+          ┌────────────────────────────┼────────────────────────────┐
+          ▼                            ▼                            ▼
+   servers/solution             servers/fleet                servers/agent
+   servers/order-sim            (조립 레이어)                servers/order-sim
+                                       │
+                    ┌──────────────────┼──────────────────┐
+                    ▼                  ▼                  ▼
+              plugins/*          adapters/*           core/*
+              (Trait 구현)       (Trait 구현)      (Trait + 타입 정의)
+                    │                  │                  │
+                    └──────────────────┼──────────────────┘
+                                       ▼
+                              ┌── core/ 내부 의존 ──┐
+                              │                     │
+                    probe-orchestrator              │
+                      ├→ probe-world                │
+                      ├→ probe-event                │
+                      ├→ probe-clock                │
+                      └→ probe-adapter              │
+                                                    │
+                    probe-robot                     │
+                      ├→ probe-adapter (Trait 구현)  │
+                      ├→ probe-world (IR 질의)      │
+                      └→ probe-event (이벤트 발행)  │
+                                                    │
+                    probe-adapter                   │
+                      └→ probe-event (RobotStateUpdated)
+                                                    │
+                    probe-event                     │
+                      └→ probe-clock (sim_time)     │
+                                                    │
+                    probe-world ── (독립)           │
+                    probe-clock ── (독립)           │
+                              └─────────────────────┘
+
+   servers/robot ──→ core/probe-robot + HW 드라이버
+   servers/simulation ──→ core/probe-robot + probe-adapter-sim + 가상 센서
+
+   client/src/wasm/ ──→ probe-world, probe-event (WASM target)
+```
+
+### 1.4 조립 레이어와 소비자
+
+**조립 레이어 서버** — core 크레이트를 조립하여 바이너리를 구성한다. 별도 BC를 소유하지 않는다.
+
+| 서버 | 조립 대상 | 자체 로직 |
+|------|----------|----------|
+| `servers/robot` | probe-robot + probe-adapter-vda5050 + HW 드라이버 | 실로봇 하드웨어 초기화, 센서 연결 |
+| `servers/simulation` | probe-robot + probe-adapter-sim + 가상 센서 | 가상 로봇 N개 인스턴스, Fidelity 모델 |
+
+**자체 BC + 조립 서버** — core 크레이트를 조립하면서 고유 도메인도 소유한다.
+
+| 서버 | 조립 대상 | 자체 BC | 고유 도메인 |
+|------|----------|---------|-----------|
+| `servers/fleet` | core/* + plugins/* + adapters/* | Fleet | TrafficIncident, ResourceLease, ChargingSchedule |
+
+**소비자** — core 크레이트의 공개 API를 WASM으로 호출한다. 도메인을 소유하지 않는다.
+
+| 소비자 | WASM 공유 크레이트 | 용도 |
+|--------|-------------------|------|
+| `client` | probe-world, probe-event | IR 파싱, 좌표 변환, 충돌 검사, 이벤트 타입 공유 |
 
 ---
 
-## 2. Aggregate 정의
+## 2. Bounded Context 정의
 
-### Aggregate: `[이름]`
+### 2.1 Context Map 개요
 
-**Root Entity:**
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Shared Kernel (core/)                     │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐  │
+│  │  World    │ │  Event   │ │  Clock   │ │   Adapter    │  │
+│  │probe-world│ │probe-event│ │probe-clock│ │probe-adapter │  │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────┘  │
+│  ┌──────────┐ ┌──────────────────┐                           │
+│  │  Robot    │ │  Orchestration    │                           │
+│  │probe-robot│ │probe-orchestrator │                           │
+│  └──────────┘ └──────────────────┘                           │
+└─────────────────────────────────────────────────────────────┘
+         ▲ Shared Kernel          ▲ Published Language
+         │                        │ (Trait 계약)
+   ┌─────┴─────┐           ┌─────┴─────┐
+   │  Solution  │──gRPC──→ │   Fleet    │ ←─gRPC─── OrderSim
+   │ (INT-001)  │          │(BC+조립)    │
+   └─────┬─────┘          └─────┬─────┘
+         │                      │ VDA5050/MQTT
+    gRPC │               ┌─────┴─────┐
+         ▼               ▼           ▼
+      Agent          Robot      Simulation
+    (INT-006)      ([lib]+[bin])  (조립)
+```
+
+### 2.2 BC 목록
+
+| BC | 크레이트/서버 | Intent | 핵심 책임 | Aggregate 수 |
+|----|-------------|--------|----------|-------------|
+| **World** | `core/probe-world` | INT-002 | 세계의 SSOT 데이터 모델 (IR 4-Layer) | 1 |
+| **Event** | `core/probe-event` | INT-002 | 실행의 SSOT 사건열, Run Bundle, KPI | 2 |
+| **Clock** | `core/probe-clock` | INT-002 | 결정론적 시간 엔진, RNG | 1 |
+| **Adapter** | `core/probe-adapter` | INT-003 | 로봇 추상화 계약 (Trait + 타입) | — (Trait) |
+| **Robot** | `core/probe-robot` | INT-003 | 로봇 도메인 구현 (위치인식, 경로계획, 제어, 안전, 지시서) | 1 |
+| **Orchestration** | `core/probe-orchestrator` | INT-004 | Mission 실행, Task DAG, Plugin 계약 | 2 |
+| **Solution** | `servers/solution` | INT-001 | 기준정보, 솔루션 라이프사이클, OTA | 7 |
+| **Fleet** | `servers/fleet` | INT-002, INT-004 | core 조립 + 운영 도메인 (교통, 자원, 충전) | 3 |
+| **Agent** | `servers/agent` | INT-006 | 장치 등록, 헬스, OTA 실행 | 1 |
+| **OrderSim** | `servers/order-sim` | INT-007 | Order 패턴 생성 | 1 |
+
+---
+
+## 3. Aggregate 정의
+
+### 3.1 BC: World — `core/probe-world`
+
+#### Aggregate: WorldModel
+
+**Root Entity:** `WorldModel`
+
+Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 모델만이 세계의 진실이다.
 
 **구성 요소:**
+
 | 타입 | 이름 | 설명 |
 |------|------|------|
-| Entity | | |
-| Value Object | | |
+| Value Object | `GeometryLayer` | 형상·경계·치수 (structures, obstacles, walkable_areas) |
+| Value Object | `SemanticLayer` | 의미·기능 (zones, equipments, anchors) |
+| Value Object | `OperationalLayer` | 동적 상태 (state_variables, reservations) — Event-Sourced |
+| Value Object | `NavigationLayer` | 경로 탐색 기반 (RouteGraph, NavMesh) |
+| Entity | `Zone` | id, polygon, tags (ZoneTaxonomy 6종), rules_ref, work_instruction_ref |
+| Entity | `Equipment` | id, type, pose, properties (JSON) — 충전기/도어/엘리베이터 등 |
+| Entity | `Anchor` | id, pose, workspace — 고정 로봇/장비 기준점 |
+| Entity | `RouteNode` | id, position, constraints |
+| Entity | `RouteLink` | id, from, to, direction, speed_limit, cost |
+| Value Object | `WorldPackManifest` | manifest.json 메타데이터 |
+| Value Object | `WorldPackHash` | SHA-256 기반 재현성 해시 |
+| Value Object | `Polygon` | 2D 폴리곤 좌표 배열 |
+| Value Object | `Pose` | x, y, theta (+ optional z/floor) |
+| Value Object | `ZoneTaxonomy` | Physical / Semantic / Traffic / Safety / Thermal / Custom |
 
 **불변식 (Invariants):**
--
+
+- `WorldPackHash`는 IR 내용(manifest + world.ir.json + meta_mapping.json)의 결정론적 해시
+- Zone polygon은 self-intersecting 불가
+- RouteNode는 walkable_area 내에 위치해야 함
+- Equipment ID는 WorldModel 내 유일
+- Zone ID는 WorldModel 내 유일
+- IR 수정 시 새 `WorldPackHash` 발급 (기존 버전 보존)
 
 **도메인 이벤트:**
+
 | 이벤트 | 트리거 조건 | 설명 |
 |--------|-----------|------|
-| | | |
+| `WorldStateChanged` | OperationalLayer 상태 변경 | 동적 상태(자원 예약, 장비 상태) 변경 기록 |
 
 ---
 
-## 3. 컨텍스트 간 관계
+### 3.2 BC: Event — `core/probe-event`
 
-| 관계 | Upstream | Downstream | 패턴 |
-|------|----------|------------|------|
-| | | | ACL / OHS / Conformist |
+#### Aggregate: EventLog
+
+**Root Entity:** `EventLog`
+
+실행의 단일 진실이 기록되는 Append-only 사건열.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `ProbeEvent` | 이벤트 enum (아래 타입 목록 참조) |
+| Value Object | `EventId` | UUID, 이벤트 고유 식별자 |
+| Value Object | `SimTime` | 시뮬레이션 시간 (probe-clock 제공) |
+| Value Object | `MessageEnvelope` | message_id, correlation_id, sim_time, world_pack_hash, producer, schema_id |
+
+**ProbeEvent 타입:**
+
+| 이벤트 | 발생 컨텍스트 |
+|--------|-------------|
+| `SimulationStarted` / `SimulationStopped` | Clock |
+| `MissionStarted` / `MissionCompleted` / `MissionFailed` | Orchestration |
+| `TaskStarted` / `TaskCompleted` / `TaskFailed` | Orchestration |
+| `RobotStateUpdated` | Adapter (Robot → Core) |
+| `InstructionDownloaded` / `InstructionStepReported` | Robot |
+| `ZoneEntryGranted` / `ZoneEntryDenied` | Orchestration (Traffic Plugin) |
+| `EmergencyTriggered` | Adapter (E-Stop) |
+| `WorldStateChanged` | World (Operational Layer) |
+| `OrderReceived` / `OrderCompleted` / `OrderFailed` | Orchestration |
+
+**불변식 (Invariants):**
+
+- Event는 append-only — 삭제/수정 불가
+- Event의 `sim_time`은 단조 증가
+- Dual Write: 1차(Append-only 파일, SSOT) + 2차(시계열 DB, 인덱스)
+- 불일치 시 파일이 항상 우선, DB는 파일에서 재구축 가능 (BR-005)
+- 동일 Determinism Input Set → 동일 Event Log + 동일 KPI (BR-001)
+
+#### Aggregate: RunBundle
+
+**Root Entity:** `RunBundle`
+
+"한 번의 실행"을 재현 가능하게 포장한 실험 단위.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `DeterminismInputSet` | seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + determinism_level + fidelity_level + external_inputs |
+| Value Object | `KpiReport` | Makespan, Utilization, Autonomy (3축) |
+| Entity | `Snapshot` | 특정 sim_time의 World State 저장 |
+| Value Object | `RunBundleId` | UUID |
+
+**불변식 (Invariants):**
+
+- 동일 `DeterminismInputSet` → 동일 Event Log + 동일 `KpiReport`. 항상 (Level 0 기준)
+- Snapshot + 이후 Events로 빠른 Replay 재현 가능
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `RunBundleCreated` | 시뮬레이션/Live 실행 완료 | 입력+출력 패키징 |
 
 ---
 
-## 4. 도메인 서비스
+### 3.3 BC: Clock — `core/probe-clock`
 
-| 서비스 | 책임 | 입력 | 출력 |
-|--------|------|------|------|
-| | | | |
+#### Aggregate: SimClock
+
+**Root Entity:** `SimClock`
+
+결정론적 시간 엔진. 모든 이벤트·상태는 wall-time이 아닌 sim_time 기준으로 기록된다.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `SimTime` | 시뮬레이션 시간 (tick 기반) |
+| Value Object | `DeterminismLevel` | Level 0 (Fully Deterministic) / Level 1 (Semi) / Level 2 (Non, Live) |
+| Value Object | `SimulationFidelity` | Low (논리) / Medium (키네마틱스) / High (동역학) |
+| Value Object | `Seed` | u64, 결정론적 RNG의 시드 |
+| Service | `SeededRng` | Core 제공 RNG — Plugin/Adapter는 이것만 사용 가능 |
+
+**불변식 (Invariants):**
+
+- `sim_time`은 단조 증가 (배속 변경 시에도 연속성 유지)
+- Level 0에서 wall-time 참조 금지
+- Plugin/Adapter는 Core 제공 `SeededRng`만 사용 (BR-004)
+- 동일 Seed → 동일 RNG 시퀀스
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `ClockTick` | 매 tick | sim_time 진행 |
+| `ClockPaused` / `ClockResumed` | pause/resume 호출 | 시간 제어 |
+| `ClockRateChanged` | rate 변경 | 배속 변경 |
 
 ---
 
-## 5. 가정 (Assumptions)
+### 3.4 BC: Adapter — `core/probe-adapter`
+
+Trait 기반 BC. Aggregate 인스턴스를 직접 소유하지 않고, 계약(Trait + 타입)을 정의한다. 인스턴스는 `adapters/*` 구현체와 서버에서 생성된다.
+
+#### Published Language: RobotAdapter Trait (ADR-001)
+
+```rust
+trait RobotAdapter: Send + Sync {
+    fn adapter_id(&self) -> Uuid;
+    fn robot_id(&self) -> Uuid;
+    fn capabilities(&self) -> &Capabilities;
+
+    fn dispatch(&mut self, task: &TaskSpec) -> AdapterAck;    // 정방향: 작업 부여
+    fn interrupt(&mut self, interrupt: &Interrupt) -> AdapterAck; // 역방향: 진행 중 개입
+
+    fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated>;
+    fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent>;
+}
+```
+
+#### 핵심 타입
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Trait | `RobotAdapter` | Sim/Real 구분 없는 단일 계약 (ADR-001) |
+| Value Object | `Capabilities` | `HashSet<CapabilityId>` + `HashMap<CapabilityId, Value>` (ADR-002) |
+| Value Object | `CapabilityId` | Well-Known 상수 + `custom:<vendor>` 네임스페이스 |
+| Value Object | `TaskSpec` | Task의 실행 명세 (type, target, constraints, parameters) |
+| Value Object | `AdapterAck` | 수신 확인 (`accepted` / `rejected`) — 실행 결과가 아님 |
+| Enum | `Interrupt` | CancelTask, EmergencyStop, Pause, Resume |
+| Value Object | `RobotStateUpdated` | 로봇 상태 이벤트 (위치, 속도, 배터리, 모드) |
+| Value Object | `RobotTaskEvent` | Task 진행 이벤트 (시작, 진행, 완료, 실패) |
+| Value Object | `MessageEnvelope` | 공통 메시지 봉투 (message_id, correlation_id, sim_time, world_pack_hash, producer) |
+
+**Well-Known Capabilities:**
+
+| 상수 | 설명 |
+|------|------|
+| `NAVIGATION` | 자율 주행 |
+| `DOCKING` | 도킹 스테이션 접안 |
+| `MANIPULATION` | 물체 조작 (로봇팔) |
+| `WORK_INSTRUCTION_EXECUTION` | 작업지시서 실행 |
+| `BIPEDAL_LOCOMOTION` | 이족 보행 |
+| `QUADRUPEDAL_LOCOMOTION` | 사족 보행 |
+| `TERRAIN_ADAPTATION` | 비정형 지형 적응 |
+| `PERCEPTION` | 환경 인식 (카메라/LiDAR) |
+| `IO_CONTROL` | 디지털 I/O 제어 |
+| `SAFETY` | 안전 스캐너 |
+
+**불변식 (Invariants):**
+
+- Core/Plugin은 Adapter가 시뮬레이터인지 실로봇인지 알 수 없으며, 알 필요도 없다 (BR-003)
+- `dispatch` = 정방향(작업 부여), `interrupt` = 역방향(진행 중 개입)
+- `AdapterAck`는 수신 확인일 뿐, 실행 결과는 Event 스트림으로만 확정 (BR-002)
+- Capability는 동적 `HashSet` — Well-Known 상수 + 커스텀 확장 가능 (ADR-002)
+
+---
+
+### 3.5 BC: Robot — `core/probe-robot`
+
+Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 도메인 로직**을 공유한다. probe-adapter가 "무엇을 할 수 있는가"(계약)를 정의한다면, probe-robot은 "어떻게 하는가"(도메인 구현)를 담당한다.
+
+#### Aggregate: RobotRuntime
+
+**Root Entity:** `RobotRuntime`
+
+로봇 한 대의 실행 시 도메인 로직을 통합하는 런타임 컨텍스트. 실로봇과 가상 로봇 모두 이 Aggregate를 인스턴스화한다.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `RobotRuntimeId` | UUID (= RobotAdapter.robot_id와 동일) |
+| Entity | `LocalizationEngine` | 위치인식 전략 실행 (아래 전략 참조) |
+| Entity | `PathPlanner` | 로컬 경로 계획 (글로벌/로컬/동적 재계획) |
+| Entity | `MotorController` | 키네마틱스 모델 기반 모터 제어 |
+| Entity | `SafetyMonitor` | 알람 등급 체계, 안전 스캐너 영역 동적 제어 |
+| Entity | `AttachmentController` | 이송 모듈 제어 (컨베이어/리프트/포크/암) |
+| Entity | `InstructionExecutor` | Work Instruction Pack 다운로드·검증·Step 실행 |
+| Trait | `ManualInput` | 수동 조작 입력 추상화 (LocalJoystick / OnboardInput / RemoteInput) |
+| Value Object | `VelocityCommand` | 선속도 + 각속도 (수동 입력 → MotorController) |
+| Value Object | `RobotInternalState` | Initializing / Idle / Navigating / Working / Avoiding / ManualControl / EmergencyStop / Fault |
+| Value Object | `KinematicsModel` | SingleSteer / Differential / Mecanum |
+| Value Object | `LocalizationStrategy` | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
+| Value Object | `AlarmGrade` | Critical (정지) / Warning (감속) / Info (알림) |
+| Value Object | `ManualInputSource` | LocalJoystick / OnboardInput / RemoteInput |
+
+**위치인식 전략 (LocalizationStrategy):**
+
+| 전략 | 대상 로봇 | 설명 |
+|------|----------|------|
+| Reflector | AGV | 반사판 삼각측량, 간섭 필터링 |
+| SLAM2D | AMR | 2D LiDAR + IMU + 엔코더 센서 퓨전 |
+| ReflectorSLAMFusion | AGV/AMR | 반사판 충분 영역 → 반사판, 불충분 → SLAM 자동 전환 |
+| SLAM3D / VisualSLAM | Humanoid, Quadruped | 비정형 지형, 다층 공간, 조명 불안정 |
+
+**불변식 (Invariants):**
+
+- Core/Plugin은 RobotRuntime이 실로봇인지 가상 로봇인지 알 수 없다 (BR-003, Simulation-First)
+- 알람 등급 Critical 발생 시 즉시 정지 (BR-ROB-04)
+- 안전 스캐너 영역은 명령타입/경로/속도/방향에 따라 동적 변경 (BR-ROB-05)
+- Work Instruction Pack 해시 불일치 시 절대 실행하지 않음 (BR-ROB-06)
+- E-Stop 수신 시 모든 모터 즉시 정지 → EmergencyStop 상태
+
+**내부 상태 전이:**
+```
+Initializing → Idle
+Idle → Navigating (dispatch, 이동 Task)
+Idle → Working (dispatch, 작업지시서 Task)
+Navigating → Idle (목적지 도착)
+Navigating → Avoiding (장애물 감지)
+Avoiding → Navigating (회피 완료)
+Working → Idle (작업 완료)
+* → ManualControl (수동 모드) → Idle (자동 복귀)
+* → EmergencyStop → Idle (해제 + 점검 통과)
+* → Fault → Idle (복구)
+```
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `RobotStateUpdated` | 위치/속도/배터리/모드 변경 | Adapter를 통해 Core에 전파 |
+| `RobotTaskEvent` | Task 시작/진행/완료/실패 | Adapter를 통해 Core에 전파 |
+| `EmergencyTriggered` | E-Stop 수신 | |
+| `SafetyAlarmRaised` | 안전 감지 이벤트 | AlarmGrade 포함 |
+| `InstructionStepReported` | 지시서 Step 완료/실패 | |
+
+---
+
+### 3.6 BC: Orchestration — `core/probe-orchestrator`
+
+#### Aggregate: Mission
+
+**Root Entity:** `Mission`
+
+운영자의 의도를 구조화한 실행 입력. 로봇 ID·경로·알고리즘을 포함하지 않는다.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Entity | `Task` | 최소 실행 단위 (type, target, constraints, parameters) |
+| Value Object | `MissionSpec` | Mission JSON 원본 |
+| Value Object | `TaskDAG` | Task 간 의존성 방향 비순환 그래프 |
+| Value Object | `TaskState` | Pending → Assigned → Dispatched → InProgress → Completed / Failed / Cancelled |
+| Value Object | `MissionState` | Created → Running → Completed / Failed |
+| Value Object | `TaskId` | UUID (Probe가 발급) |
+| Value Object | `MissionId` | UUID |
+
+**불변식 (Invariants):**
+
+- Mission은 로봇 ID, 경로, 알고리즘을 포함하지 않음 — "누가, 어떻게"는 Plugin이 결정 (BR-008)
+- Task ID는 Probe가 발급하는 UUID — 벤더 내부 Task ID는 Adapter 내부에서만 사용 (BR-007)
+- TaskAllocation은 Capability 기반 — 선언되지 않은 Capability가 필요한 Task는 할당 불가 (BR-FLT-02)
+- Task 취소는 `dispatch`가 아닌 `interrupt(Interrupt::CancelTask)` 경유 (BR-FLT-03)
+
+**Task 상태 전이:**
+
+```
+Pending → Assigned → Dispatched → InProgress → Completed
+                                             → Failed → Reassigned → Dispatched
+Assigned → Cancelled (interrupt 경유)
+InProgress → Cancelled (interrupt 경유)
+```
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `MissionStarted` | Orchestrator가 Mission 실행 시작 | |
+| `MissionCompleted` | 모든 Task 완료 | |
+| `MissionFailed` | 복구 불가능한 Task 실패 | |
+| `TaskStarted` | RobotAdapter.dispatch 호출 | |
+| `TaskCompleted` | Adapter에서 완료 이벤트 수신 | |
+| `TaskFailed` | Adapter에서 실패 이벤트 수신 | |
+| `TaskReassigned` | 실패 Task를 다른 로봇에 재할당 | |
+
+#### Aggregate: Order
+
+**Root Entity:** `Order`
+
+상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `OrderId` | UUID |
+| Value Object | `OrderSource` | MES / WMS / OrderSimulator |
+| Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
+| Value Object | `OrderSpec` | 출발지, 목적지, 운반물 타입, 우선순위 |
+
+**불변식 (Invariants):**
+
+- Order → Mission 변환은 Order Adapter 책임
+- Order 결과는 상위 시스템에 보고
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `OrderReceived` | 상위 시스템에서 Order 수신 | |
+| `OrderCompleted` | 연결된 Mission 전체 완료 | |
+| `OrderFailed` | 연결된 Mission 실패 | |
+
+#### Plugin Traits (Published Language)
+
+| Trait | 역할 | Required |
+|-------|------|----------|
+| `TaskAllocationPlugin` | Task → Robot 할당 (Capability 기반) | Required |
+| `PathPlanningPlugin` | Task → Execution Plan 변환 | Required |
+| `TrafficManagementPlugin` | Zone 진입 허가/거부/대기 | Optional |
+| `EnergyOptimizationPlugin` | 배터리/충전 최적화 | Optional |
+| `LoadBalancerPlugin` | 로봇 간 부하 분산 | Optional |
+
+Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사용 (BR-004). Plugin은 Event Log를 직접 수정할 수 없다.
+
+---
+
+### 3.7 BC: Solution — `servers/solution`
+
+#### Aggregate: User
+
+**Root Entity:** `User`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `UserId` | UUID |
+| Value Object | `Credentials` | 아이디, bcrypt 해시 비밀번호 |
+| Value Object | `Role` | Developer / Administrator / Manager / Operator |
+| Value Object | `UserState` | Active / Locked / Deleted (논리 삭제) |
+
+**불변식:**
+- 삭제는 논리 삭제, 동일 ID 재등록 불가 (BR-SOL-05)
+- 로그인 실패 연속 N회 시 일시 잠금 (BR-SOL-06)
+- 비밀번호 bcrypt 해싱 (CON-009)
+
+#### Aggregate: Layout
+
+**Root Entity:** `Layout`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `LayoutId` | UUID |
+| Value Object | `WorldPack` | manifest.json + world.ir.json + meta_mapping.json |
+| Value Object | `WorldPackHash` | SHA-256 — 버전·재현성 관리 |
+| Value Object | `CadSource` | DXF/DWG 원본 메타데이터 |
+
+**불변식:**
+- World Pack 생성 시 `WorldPackHash` 자동 부여 (BR-SOL-07)
+- 수정 시 새 hash 발급 (기존 버전 보존)
+
+#### Aggregate: RobotModel
+
+**Root Entity:** `RobotModel`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Entity | `RobotInstance` | 시리얼 번호, 모델 상속 Capability, 인스턴스별 오버라이드 |
+| Value Object | `RobotType` | AGV / AMR / Mobile-Manipulator / Humanoid / Quadruped / Fixed Robot |
+| Value Object | `Capabilities` | `HashSet<CapabilityId>` + parameters (probe-adapter 타입 공유) |
+| Value Object | `RobotModelId` | UUID |
+
+**불변식:**
+- 인스턴스는 모델의 Capability를 상속, 인스턴스별 오버라이드 가능
+- Capability 변경 시 할당된 솔루션 영향 분석 표시
+
+#### Aggregate: Solution
+
+**Root Entity:** `Solution`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `SolutionId` | UUID |
+| Value Object | `SolutionConfig` | 레이아웃 + 로봇 구성 + 관제 정책 + SW 선택 |
+| Value Object | `SolutionState` | Created / Running(Simulation) / Running(Live) / Stopped / Error |
+| Value Object | `EnvironmentProfile` | simulation / shadow / canary / live |
+| Entity | `PromotionGate` | Replay, Benchmark, Contract Test, Compatibility Manifest 점검 결과 + 승인 이력 |
+
+**불변식:**
+- Running 상태에서 삭제 불가 — 먼저 정지 (BR-SOL-01)
+- Environment Profile 전환은 Stopped 상태에서만 (BR-SOL-02)
+- Promotion Gate 강제 승인 시 사유 필수 입력 + 감사 로그 (BR-SOL-03)
+
+**상태 전이:**
+```
+Created → Running(Simulation) → Stopped
+Created → Running(Live)       → Stopped
+Running(*) → Error            → Stopped
+Stopped → Running(*)          (재시작 가능)
+```
+
+#### Aggregate: Equipment
+
+**Root Entity:** `Equipment`
+
+충전기, 셔터, 도어, 컨베이어, 엘리베이터, 워크스테이션 등 현장 고정 설비의 기준정보.
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `EquipmentId` | UUID |
+| Value Object | `EquipmentType` | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation |
+| Value Object | `EquipmentProperties` | 타입별 속성 (JSON 유연 스키마) |
+
+**불변식:**
+- 참조 중인 Equipment 삭제 거부 (World Model에서 배치 중인 경우)
+- World Model의 Equipment 배치 시 기준정보 ID와 매핑 필수
+
+---
+
+#### Aggregate: SwPackage
+
+**Root Entity:** `SwPackage`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `PackageId` | UUID |
+| Value Object | `PackageSignature` | Ed25519 서명 |
+| Value Object | `PackageHash` | SHA-256 무결성 해시 |
+| Value Object | `TargetDeviceType` | 대상 장치 타입 |
+| Value Object | `SwVersion` | SemVer |
+
+**불변식:**
+- OTA 서명 검증 실패 시 배포 즉시 거부 — 예외 없음 (BR-SOL-04)
+
+#### Aggregate: WorkInstructionPack
+
+**Root Entity:** `WorkInstructionPack`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `PackId` | UUID |
+| Value Object | `InstructionStep` | 이동 / 인식 / 조작 / 확인 순차 흐름 |
+| Value Object | `PackHash` | SHA-256 무결성 해시 |
+| Value Object | `ApprovalState` | Draft → Review → Approved |
+| Value Object | `ZoneBinding` | Zone ID + Pack 버전 매핑 |
+
+**불변식:**
+- Approved 상태만 솔루션에서 사용 가능
+- 해시 불일치 시 절대 실행하지 않음 — 안전 중단 (BR-ROB-06)
+- Approved 시 이전 버전 자동 비활성 (BR-SOL-08)
+
+---
+
+### 3.8 BC: Fleet — `servers/fleet`
+
+core 크레이트(World, Event, Clock, Adapter, Orchestration)를 조립하여 관제 서버를 구성하면서, 운영 중 발생하는 고유 도메인 객체를 소유한다. Orchestration BC의 Plugin이 **정책**(어떻게 판단할 것인가)을 담당한다면, Fleet BC는 **운영 사실**(무슨 일이 일어났는가)을 담당한다.
+
+#### Aggregate: TrafficIncident
+
+**Root Entity:** `TrafficIncident`
+
+교통 교착(Deadlock), 혼잡(Congestion) 등 로봇 간 이동 충돌 상황이 실제로 발생했을 때 이를 추적·해소하는 객체.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `IncidentId` | UUID |
+| Value Object | `IncidentType` | Deadlock / Congestion / ZoneBlockage |
+| Value Object | `InvolvedRobot` | 관련 로봇 ID + 당시 위치 + 당시 Task |
+| Value Object | `InvolvedZone` | 관련 Zone ID |
+| Value Object | `IncidentState` | Detected → Resolving → Resolved |
+| Value Object | `Resolution` | Yielded (양보) / Rerouted (우회) / Reassigned (재할당) / ManualIntervention (수동 개입) |
+| Value Object | `DetectedAt` | SimTime |
+| Value Object | `ResolvedAt` | SimTime (optional) |
+
+**불변식 (Invariants):**
+
+- 관련 로봇은 1대 이상
+- Resolution 없이 Resolved 전환 불가
+- 동일 로봇이 동시에 2개 이상 Deadlock Incident에 포함될 수 있음 (연쇄 교착)
+
+**상태 전이:**
+```
+Detected → Resolving (해소 전략 선택)
+Resolving → Resolved (해소 완료)
+Resolving → Detected (해소 실패, 재탐지)
+```
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `TrafficIncidentDetected` | DeadlockDetectionService가 교착/혼잡 탐지 | |
+| `TrafficIncidentResolving` | 해소 전략 선택·실행 시작 | |
+| `TrafficIncidentResolved` | 해소 완료 | |
+
+#### Aggregate: ResourceLease
+
+**Root Entity:** `ResourceLease`
+
+충전기, 엘리베이터, 협소 구간 등 동시에 하나의 주체만 사용할 수 있는 상호배타 자원의 점유·해제 인스턴스.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `LeaseId` | UUID |
+| Value Object | `ResourceId` | 대상 자원 (Equipment ID 또는 Zone ID) |
+| Value Object | `ResourceType` | Charger / Elevator / NarrowPassage / DockingPoint |
+| Value Object | `LeaseholderRobotId` | 점유 로봇 UUID |
+| Value Object | `LeaseState` | Reserved → Active → Released / Expired |
+| Value Object | `LeaseTimeout` | Duration — 만료 시 자동 해제 |
+| Value Object | `AcquiredAt` | SimTime |
+| Value Object | `ExpiresAt` | SimTime |
+
+**불변식 (Invariants):**
+
+- 동일 자원에 동시 Active lease는 최대 1개 (상호 배제)
+- Timeout 만료 시 자동 Released + 점유 로봇에 경고 (BR-FLT-08)
+- lease 없이 상호배타 자원 진입 불가
+
+**상태 전이:**
+```
+Reserved → Active (로봇이 자원 도착)
+Active → Released (로봇이 자원 사용 완료)
+Active → Expired (timeout 만료, 자동 해제)
+Reserved → Cancelled (취소)
+```
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `ResourceLeaseAcquired` | 로봇이 자원 예약 | |
+| `ResourceLeaseActivated` | 로봇이 자원 도착·사용 시작 | |
+| `ResourceLeaseReleased` | 사용 완료·해제 | |
+| `ResourceLeaseExpired` | timeout 만료 | |
+
+#### Aggregate: EnergySchedule
+
+**Root Entity:** `EnergySchedule`
+
+운영 중 생성되는 에너지 보충 계획 인스턴스. 어떤 로봇이 언제 어느 스테이션에서 어떤 방식으로 에너지를 보충할지를 결정·추적한다.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `ScheduleId` | UUID |
+| Value Object | `RobotId` | 대상 로봇 |
+| Value Object | `StationId` | 배정된 스테이션 (Equipment ID — Charger 또는 SwapStation) |
+| Value Object | `ReplenishmentType` | Charge (충전) / BatterySwap (배터리 교체) |
+| Value Object | `ScheduleTrigger` | Scheduled (지정 시간) / AutoSOC (SOC 임계치) / Opportunistic (대기 시간) |
+| Value Object | `ScheduleState` | Planned → MovingToStation → Replenishing → Completed / Cancelled |
+| Value Object | `TriggerSOC` | 보충 트리거 SOC (%) |
+| Value Object | `TargetSOC` | 목표 SOC (%) |
+
+**불변식 (Invariants):**
+
+- 스테이션 가용성 확인 후에만 Planned 가능 (ResourceLease와 연동)
+- 보충 중 로봇 상태는 Busy (Task 할당 대상에서 제외)
+- BatterySwap 시 SwapStation의 배터리 재고 확인 필요
+
+**상태 전이:**
+```
+Planned → MovingToStation (스테이션 이동 Task dispatch)
+MovingToStation → Replenishing (도착, 충전 또는 교체 시작)
+Replenishing → Completed (목표 SOC 도달 또는 교체 완료)
+* → Cancelled (긴급 Task, 스테이션 장애 등)
+```
+
+**도메인 이벤트:**
+
+| 이벤트 | 트리거 조건 | 설명 |
+|--------|-----------|------|
+| `EnergyScheduled` | 보충 계획 생성 | |
+| `EnergyReplenishStarted` | 충전 또는 교체 시작 | |
+| `EnergyReplenishCompleted` | 목표 SOC 도달 또는 교체 완료 | |
+| `EnergyScheduleCancelled` | 취소 | |
+
+---
+
+### 3.9 BC: Agent — `servers/agent`
+
+#### Aggregate: AgentRegistration
+
+**Root Entity:** `AgentRegistration`
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Entity | `ManagedSw` | 관리 대상 SW (이름, 현재 버전, 상태) |
+| Value Object | `DeviceInfo` | 디바이스 타입, 시리얼 번호 |
+| Value Object | `RolloutChannel` | canary / live |
+| Value Object | `DeviceHealth` | CPU, 메모리, 저장장치 사용량 |
+| Value Object | `UpdateState` | Idle → SafetyCheck → Downloading → Installing → HealthCheck → Completed / RollingBack |
+
+**불변식:**
+- 안전 조건 미충족 시 업데이트 절대 진행하지 않음 (BR-AGT-01)
+- 헬스체크 실패 시 자동 롤백 (BR-AGT-02)
+- canary 채널 성공 후 live 채널 진행 (BR-AGT-03)
+- 에이전트 ↔ 관리 대상 SW 통신은 양방향 (BR-AGT-04)
+
+**업데이트 상태 전이:**
+```
+Idle → SafetyCheck → Downloading → Installing → HealthCheck → Completed
+                                                            → RollingBack → RollbackCompleted
+                                                                         → RollbackFailed
+SafetyCheck → Rejected (안전 조건 미충족)
+Downloading → Failed (다운로드/검증 실패)
+Installing → Failed → RollingBack
+```
+
+---
+
+### 3.10 BC: OrderSim — `servers/order-sim`
+
+#### Aggregate: OrderPattern
+
+**Root Entity:** `OrderPattern`
+
+시뮬레이션 시나리오를 구성하는 Order 생성 규칙 묶음. Generator가 sim_time 기준으로 모든 Rule을 순회하며 Order를 생성한다.
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `PatternId` | UUID |
+| Entity | `OrderRule` | 개별 Order 생성 규칙 (아래 참조) |
+| Value Object | `PatternName` | 시나리오 이름 (예: "물류센터 피크 시나리오") |
+
+**OrderRule 구성:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `RuleId` | UUID |
+| Value Object | `Source` | 출발지 (AnchorId 또는 ZoneId) |
+| Value Object | `Destination` | 목적지 (AnchorId 또는 ZoneId) |
+| Value Object | `GenerationPattern` | Uniform (간격) / Random (포아송) / Peak (시간대별) |
+| Value Object | `Interval` | Duration (Uniform일 때 — 예: 20분) |
+| Value Object | `CargoSpec` | 운반물 타입, 무게 (optional) |
+| Value Object | `Priority` | Low / Normal / High / Urgent |
+
+**불변식:**
+- Order 발생은 sim_time 기반 — wall-time 기반 타이머 사용 금지 (BR-OSIM-02)
+- OrderRule은 OrderPattern 밖에서 독립적으로 존재하지 않음
+- Source와 Destination은 World Model에 존재하는 Anchor 또는 Zone이어야 함
+
+---
+
+## 4. 컨텍스트 간 관계
+
+### 4.1 관계 맵
+
+| 관계 | Upstream (제공) | Downstream (소비) | 패턴 | 통신 |
+|------|----------------|-------------------|------|------|
+| World ← Solution | Solution (WorldPack 생성) | World (IR 로딩) | OHS | gRPC (fleet 서버 경유) |
+| Adapter ← Orchestration | Adapter (Trait 정의) | Orchestration (dispatch/interrupt 호출) | Published Language | in-process |
+| Adapter ← Robot | Adapter (Trait 정의) | Robot (Trait 구현, 도메인 로직) | Published Language | in-process |
+| World ← Robot | World (IR 질의 API) | Robot (경로계획 시 Zone/Route 참조) | Shared Kernel | in-process |
+| Robot → World | Robot (인지 데이터) | World (Operational Layer 갱신) | Shared Kernel | Event 경유 |
+| World → Robot | World (동기화 상태) | Robot (로컬 월드 갱신) | OHS | Fleet → MQTT 브로드캐스트 |
+| Event ← Robot | Event (이벤트 기록 API) | Robot (RobotStateUpdated 등 발행) | Shared Kernel | in-process |
+| World ← Orchestration | World (Zone/Route 질의 API) | Orchestration (경로·Zone 기반 의사결정) | Shared Kernel | in-process |
+| Event ← Orchestration | Event (EventLog 쓰기 API) | Orchestration (이벤트 기록) | Shared Kernel | in-process |
+| Clock ← Event | Clock (sim_time 제공) | Event (이벤트 타임스탬프) | Shared Kernel | in-process |
+| Clock ← Orchestration | Clock (sim_time 제공) | Orchestration (실행 타이밍) | Shared Kernel | in-process |
+| Fleet ← Orchestration | Orchestration (Mission/Task 타입) | Fleet (운영 도메인에서 사용) | Shared Kernel | in-process |
+| Solution → Fleet | Solution (기동/정지 명령) | Fleet (실행) | Customer/Supplier | gRPC |
+| Solution → Simulation | Solution (가상 로봇 구성) | Simulation (실행) | Customer/Supplier | gRPC |
+| Solution ↔ Agent | Solution (OTA 배포 명령, 등록 관리) / Agent (헬스 보고, 버전 보고) | 양방향 | Customer/Supplier | gRPC + HTTP (파일) |
+| OrderSim → Orchestration | OrderSim (Order 전송) | Orchestration (Order 수신) | Conformist | gRPC |
+| Adapter ← Fleet | Adapter (VDA5050/Sim 구현) | Fleet (Adapter 인스턴스 조립) | OHS | MQTT / in-process |
+| Client → core/* | core/* (WASM 공개 API) | Client (호출) | Published Language | WASM |
+
+### 4.2 Anti-Corruption Layer
+
+| ACL | 위치 | 변환 책임 |
+|-----|------|----------|
+| **Protocol Abstraction Layer** | `adapters/*` | Probe 내부 모델(Level 1) ↔ Protocol 메시지(Level 2: VDA5050/ROS2/Custom) |
+| **Order Adapter** | `probe-orchestrator` 내부 | 외부 Order → Probe Mission 변환 |
+
+---
+
+## 5. 도메인 서비스
+
+### 5.1 Core 도메인 서비스
+
+| 서비스 | BC | 책임 | 입력 | 출력 |
+|--------|-----|------|------|------|
+| `WorldQueryService` | World | IR 질의 (Zone 검색, Route 탐색, 충돌/점유/접근성) | WorldModel + 질의 조건 | Zone 목록 / 경로 / bool |
+| `ReplayEngine` | Event | Run Bundle 기반 재생 (Step/Pause/Fast-forward) | RunBundle + 제어 명령 | Event 스트림 재생 |
+| `KpiCalculator` | Event | KPI 3축 산출 | EventLog | KpiReport (Makespan, Utilization, Autonomy) |
+| `OrchestrationEngine` | Orchestration | Mission을 sim_time 위에서 실행 상태로 전개 | Mission + Plugin Set | Task dispatch + Events |
+| `DualWriteService` | Event | Event를 파일(1차) + DB(2차)에 동시 기록 | ProbeEvent | 쓰기 완료 |
+
+### 5.2 Fleet BC 도메인 서비스
+
+| 서비스 | BC | 책임 | 관련 Aggregate |
+|--------|-----|------|---------------|
+| `DeadlockDetectionService` | Fleet | 경로·자원 점유 그래프 분석, 교착 상태 예측·해소 | TrafficIncident |
+| `ResourceReservationService` | Fleet | 상호배타 자원 lease 발급·만료·해제 | ResourceLease |
+| `EnergyService` | Fleet | SOC 모니터링, 에너지 보충 스케줄링 (충전/배터리 교체), 스테이션 배정 | EnergySchedule |
+| `CircuitBreakerService` | Fleet | 연속 실패 로봇 자동 격리·복귀 | — (상태 패턴) |
+| `WorldSyncService` | Fleet | 로봇 인지 데이터 수집 → World Operational Layer 갱신 → 타 로봇에 브로드캐스트 | — (WorldModel 경유) |
+
+### 5.3 Robot BC 도메인 서비스
+
+| 서비스 | BC | 책임 | 저장소 |
+|--------|-----|------|--------|
+| `TelemetryService` | Robot | 센서 데이터 수집·기록 (위치, 속도, 배터리, LiDAR 등 time-series) | InfluxDB (7일 보존) |
+| `LocalStateService` | Robot | 로봇 설정·실행 이력 관리 | SQLite |
+| `ManualControlService` | Robot | 수동 조작 입력 수신 → 안전 제약 적용 → MotorController 전달. InputSource 추상화 (LocalJoystick / OnboardInput / RemoteInput) | — |
+
+### 5.4 서버 Application 서비스
+
+| 서비스 | 서버 | 책임 |
+|--------|------|------|
+| `SolutionLifecycleService` | solution | 솔루션 생성·시작·정지·모니터링, Environment Profile 전환 |
+| `OtaDeploymentService` | solution | SW 패키지 검증·배포 명령 발행 |
+| `PromotionService` | solution | Promotion Gate 자동 점검 + 승인 처리 |
+
+---
+
+## 6. 공유 커널 (Shared Kernel)
+
+### 6.1 WASM 공유 대상 크레이트
+
+| 크레이트 | WASM target | 클라이언트 용도 |
+|---------|-------------|---------------|
+| `probe-world` | `wasm32-unknown-unknown` | IR 파싱, 좌표 변환, Zone 질의, 충돌 검사 |
+| `probe-event` | `wasm32-unknown-unknown` | ProbeEvent 타입 공유, KPI 표시 |
+
+WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한다. 크레이트 내부에서 `#[cfg(target_arch = "wasm32")]` 조건부 컴파일로 분리한다.
+
+### 6.2 공유 타입 원칙
+
+- `SimTime`, `WorldPackHash`, `MessageEnvelope`: probe-clock / probe-world / probe-adapter에서 각각 정의하되, re-export로 단일 import 경로 제공
+- `Capabilities`, `CapabilityId`: probe-adapter에서 정의, Solution BC에서 그대로 사용 (Conformist)
+- `ProbeEvent` enum: probe-event에서 정의, 모든 BC에서 소비
+
+---
+
+## 7. 가정 (Assumptions)
 
 | ID | 가정 | 영향 |
 |----|------|------|
-| ASM-001 | | |
+| ASM-DM-001 | `core/probe-robot` 크레이트로 robot/simulation 간 코드 공유가 Cargo workspace에서 정상 동작한다 | 크레이트 분리 전략 |
+| ASM-DM-002 | probe-world, probe-event는 WASM 빌드가 가능한 수준으로 I/O 의존을 분리할 수 있다 | 크레이트 설계 |
+| ASM-DM-003 | Plugin Trait 시그니처는 `&self` + Core 제공 컨텍스트만으로 충분하다 (side-effect 없는 pure function) | Plugin 인터페이스 |
+| ASM-DM-004 | gRPC (tonic)가 서버 간 통신의 기본 프로토콜이다 (Design Phase 확정 대상) | proto/ 구조 |
 
 ---
 
-## 6. 미확정 사항 (Open Questions)
+## 8. 미확정 사항 (Open Questions)
 
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
-| OQ-001 | | | Open / Resolved / Deferred |
+| OQ-DM-001 | Event Log 2차 저장소 | TimescaleDB vs 대안 비교 → ADR-003 | Open |
+| OQ-DM-002 | Plugin Trait 시그니처 | async 여부, 입출력 타입 상세 | Open |
+| OQ-DM-003 | 클라이언트 ↔ 서버 통신 | gRPC-Web vs WebSocket vs 혼합 | Open |
+| OQ-DM-004 | Fleet 서버 수평 확장 | Zone Affinity / Hand-off 크레이트 분리 여부 | Open (Fleet BC 확정으로 분리 기반 확보) |
+| OQ-DM-005 | Robot [lib] 경계 | core/probe-robot으로 승격 완료. 전체 로봇 도메인 로직 포함 | Resolved |
+| OQ-DM-006 | Equipment Aggregate | Solution BC 내 독립 Aggregate로 확정 | Resolved |
+| OQ-DM-007 | Fleet/Robot 크레이트 분리 | Fleet 고유 도메인을 probe-fleet으로 분리할지 servers/fleet/src/domain/에 유지할지. Robot은 core/probe-robot으로 확정 | Open (Fleet만 미결) |
 
 ---
 
-## 7. 관련 근거 / 출처 (Evidence & Sources)
+## 9. 관련 근거 / 출처 (Evidence & Sources)
 
-| ID | 근거 | 출처 문서/대화 | 비고 |
-|----|------|---------------|------|
-| SRC-001 | | | |
+| ID | 근거 | 출처 문서 | 비고 |
+|----|------|----------|------|
+| SRC-DM-001 | RobotAdapter Trait dispatch/interrupt 이원 구조 | ADR-001 | §3.4 |
+| SRC-DM-002 | Capability 동적 HashSet + Well-Known 상수 | ADR-002 | §3.4 |
+| SRC-DM-003 | 크레이트 구조 원안 | INT-002 §제약조건, INT-003 §제약조건, INT-004 §제약조건 | §1 |
+| SRC-DM-004 | 도메인 용어 | `domain_glossary.md` (39개 용어, 8개 도메인 규칙) | 전체 |
+| SRC-DM-005 | 기능 명세 시나리오 | `functional_spec.md` (7 FUNC-*) | §3 Aggregate 도출 |
+| SRC-DM-006 | 요구사항 명세 | `requirement_spec.md` (152건) | §3 불변식 도출 |
+| SRC-DM-007 | 기술 스택 | `tech_stack.md` | §1 크레이트 구조 |

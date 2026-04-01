@@ -23,9 +23,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-03-31 |
+| 마지막 갱신일 | 2026-04-01 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-03-31_002.md |
+| 참조 세션 로그 | session_2026-04-01_001.md |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,14 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Design Phase 진입 완료 (Gate 2 PASS).** DEFINE 산출물 전부 완료. risk_register 8건, user_story 9건 등록. Design 산출물 작성 시작.
+**Design Phase 진행 중.** domain_model.md v1.1 리뷰 완료 (10 BC, 19 Aggregates). 용어 일괄 반영 완료. Git develop 브랜치 운영 중.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **Design Phase 진입** (Gate 2 PASS, 2026-03-31 세션 #004)
-- DEFINE 완료: Intent 7, requirement_spec 152건, functional_spec 7 FUNC-*, tech_stack, risk_register 8건, user_story 9건
-- Design 산출물 작성 대기: domain_model, interface_contract, data_model, ADR-003
+- **Design Phase 진행 중** (domain_model v1.1 리뷰 완료, 세션 #005)
+- domain_model.md: 10 BC, 19 Aggregates, 크레이트 구조 확정, 용어 일괄 반영 완료
+- 용어 변경: Workflow→Mission, Device→Equipment, CommandAck→AdapterAck, ChargingSchedule→EnergySchedule
+- 대기: interface_contract, data_model, ADR-003
 
 ---
 
@@ -67,7 +68,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. Design 산출물 시작: domain_model.md (크레이트 구조, 핵심 타입, 모듈 경계)
+1. domain_model.md Human 리뷰 → Approved
 2. interface_contract.md (gRPC/MQTT/WebSocket 서버 간 계약)
 3. data_model.md (PostgreSQL/SQLite/InfluxDB/Event Log 스키마)
 4. ADR-003 (TimescaleDB vs 대안 비교)
@@ -77,11 +78,10 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **Design Phase 진입 완료** (Gate 2 PASS, 세션 #004)
-- DEFINE 전체 완료: Intent 7, req 152건, func 7 FUNC-*, tech_stack, risk 8건, US 9건
-- User Story는 Simulation-First 워크플로 시간 순서 (US-001 기준정보 → ... → US-009 Live 승격/OTA)
-- ADR-001/002 Accepted, ADR-003 Design에서 작성 예정
-- 다음: domain_model → interface_contract → data_model → ADR-003
+- **Design Phase 진행 중** (세션 #005)
+- domain_model.md v1.1 리뷰 완료: 10 BC, 19 Aggregates, 용어 일괄 반영
+- Git develop 브랜치에 DEFINE 산출물 커밋·푸시 완료 (imported_context/ 제외)
+- 다음: domain_model 리뷰 → interface_contract → data_model → ADR-003
 
 ---
 
@@ -122,9 +122,8 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `02_project_definition/risk_register.md` | 초기 리스크 8건 등록 (RSK-001~008) | Gate 2 |
-| `02_project_definition/user_story_registry.md` | 핵심 User Story 9건 등록 (US-001~009) | Gate 2 |
-| `02_project_definition/user_stories/US-001~009.md` | US 상세 파일 9건 생성 | Gate 2 |
+| `03_design_artifacts/domain_model.md` | v1.1 리뷰 반영 (10 BC, 19 Aggregates) + 용어 일괄 반영 | Design |
+| `.gitignore` | imported_context/ 제외 추가 | Git 정리 |
 
 ---
 
