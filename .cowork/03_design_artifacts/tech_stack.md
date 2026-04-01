@@ -1,0 +1,136 @@
+# Tech Stack Registry
+
+> 기술스택 등록부 — 이 프로젝트에서 사용하는 기술의 확정 목록과 선정 근거
+
+---
+
+## 목적
+
+프로젝트에서 사용하는 언어, 프레임워크, 라이브러리, 통신 프로토콜, 인프라 등을
+한 곳에 등록하고, 각 선택의 근거 ADR을 연결한다.
+
+- 기술 선택 시 ADR이 자동 생성되고, 이 문서에 등록된다
+- `coding_convention.md`는 이 문서에 등록된 기술 기준으로 동적 구성된다
+- 필요 시 4대 AI 진입점 파일의 기술 스택 필드도 이 문서와 `tooling_environment_guide.md` 기준으로 갱신된다
+
+---
+
+## 확정 기술스택
+
+### 서버 / 코어
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 주 언어 | Rust | stable (최신) | 프로젝트 원칙: Rust 전체 통일 (변경 불가) | CON-001 |
+| 빌드 시스템 | Cargo | Rust 동반 버전 | Rust 표준 | Cargo workspace 구조 |
+| 비동기 런타임 | Tokio | 1.x | Axum/tonic/rumqttc 공통 기반 | |
+| 서버 프레임워크 | Axum | 최신 stable | Tokio 공식, Tower 미들웨어 생태계, tonic과 동일 Hyper 기반 | |
+| gRPC | tonic | 최신 stable | 서버 간 내부 통신. Protobuf 스키마 강제, 코드 자동 생성. Axum과 동일 Tokio/Hyper 기반 | .proto → 서버 간 계약 SSOT |
+| 직렬화 | serde + serde_json | 최신 | Rust 표준 직렬화 | Protobuf(tonic), JSON(REST/설정) 병행 |
+| MQTT 브로커 | rumqttd (내장) | 최신 stable | 기본값: 관제 서버에 임베드하여 별도 설치 불필요 | 옵션: 외부 브로커(EMQX, Mosquitto 등) 연결 가능 |
+| MQTT 클라이언트 | rumqttc | 최신 stable | Tokio 네이티브, rumqttd와 동일 프로젝트 | 관제↔로봇 VDA5050 통신 |
+
+### 데이터 저장
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 관제/솔루션 서버 DB | PostgreSQL | 15+ | 기준정보, 감사 로그, JSON/JSONB 유연 스키마 | CON-002 |
+| 로봇 측 RDBMS | SQLite | 3 | 경량, 내장형, 로봇 PC 설정/이력 | CON-003 |
+| 로봇 측 시계열 DB | InfluxDB | 2.x OSS | 센서 Time-series, 7일 보존 | CON-004 |
+| Event Log 1차 | Append-only 파일 | fdatasync | SSOT 원본, crash-safe | CON-005 |
+| Event Log 2차 | 미확정 (개념설계: TimescaleDB) | | Design Phase ADR-003에서 대안 비교 후 확정 | CON-006 |
+
+### 프론트엔드
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| UI 프레임워크 | React + TypeScript | React 19+, TS 5+ | 최대 생태계, 맵/차트/편집기 라이브러리 풍부, 오픈소스 기여자 진입 장벽 최소 | |
+| 빌드 도구 | Vite | 최신 | 빠른 HMR, CSR/SPA에 최적화. SSR 불필요 (로그인 후 사용하는 웹 앱) | |
+| WASM 모듈 | wasm-pack → npm | 최신 | Rust 크레이트를 npm 패키지로 빌드, React에서 import. 서버-클라이언트 로직 공유 | probe-world, probe-event 등 |
+| PWA | vite-plugin-pwa | 최신 | PC 앱 설치(Chrome/Edge), 태블릿 홈 화면 추가, 네이티브 앱 없이 앱 경험 제공 | |
+| 맵 렌더링 (기본) | MapLibre GL JS | 최신 | WebGL 기반 2D 타일 + 벡터 오버레이, 오픈소스(MapBox 포크) | MapRenderer 인터페이스로 교체 가능 |
+| 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
+| 차트 | 미확정 (후보: Apache ECharts, Recharts) | | Design Phase에서 선정 | KPI 대시보드, 리포트 |
+| UI 컴포넌트 | 미확정 (후보: Ant Design, shadcn/ui) | | Design Phase에서 선정 | CRUD 폼, 테이블, 레이아웃 |
+| 상태 관리 | 미확정 (후보: Zustand) | | Design Phase에서 선정 | |
+| i18n | 미확정 (후보: react-i18next) | | Design Phase에서 선정 | 한국어/영어/중국어 |
+
+### 보안
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 인증 | JWT | | OAuth2.0/SSO 확장 지원 | CON-008 |
+| 비밀번호 해싱 | bcrypt | | | CON-009 |
+| OTA 서명 | Ed25519 (ed25519-dalek) | 최신 | 패키지 서명/검증 | CON-010 |
+| 데이터 전송 | TLS | 1.2+ | 모든 네트워크 통신 | NFR-SEC-002 |
+
+### Observability
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 트레이싱/로깅 | OpenTelemetry | 호환 | Request→Plugin→Adapter→Robot 전체 흐름 추적 | CON-011 |
+| 메트릭스 | Prometheus | 호환 | KPI + 시스템 메트릭스 수집/조회 | CON-011 |
+
+### 로봇 프로토콜
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 기본 프로토콜 | VDA5050 over MQTT | 3.0 | 산업 표준, AGV/AMR | CON-007 |
+| 확장 프로토콜 | ROS2 | | 선택적 지원 | Protocol Adapter로 추가 |
+| 커스텀 프로토콜 | Custom Adapter | | 벤더별 커스텀 | Protocol Adapter로 추가 |
+
+### CAD 파서
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| DXF (1차) | 미확정 (후보: dxf-rs) | | DXF는 공개 포맷, Rust 라이브러리 지원 양호. 1차 지원 | Design Phase에서 선정 |
+| DWG (2차) | 미확정 | | Autodesk 독점 포맷, Rust 라이브러리 1개뿐. 선택적 지원, 실현 가능성 검토 필요 | Design Phase에서 검토 |
+
+### 배포
+
+| 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
+|------|------|----------|----------|------|
+| 배포 형태 | 온프레미스 | | 로봇 현장 배포 | CON-012 |
+| 라이선스 | 오픈소스 | | | CON-012 |
+| 컨테이너 | Docker (권장) | | 설치 단순화 | Docker Compose로 원클릭 구성 제공 |
+
+---
+
+## 검토했으나 채택하지 않은 기술
+
+| 기술 | 검토 사유 | 미채택 사유 | 관련 결정 |
+|------|----------|-----------|----------|
+| Actix-web | 서버 프레임워크 후보 | Tokio 생태계(tonic, rumqttc)와 마찰 가능성, 커뮤니티 주도 유지보수 리스크 | Axum 채택 |
+| Leptos | 프론트엔드 Rust WASM 프레임워크 | 맵/차트/편집기에 JS interop 과다, pre-1.0 불안정, 생태계 미성숙 | React + WASM 하이브리드 채택 |
+| Dioxus | 프론트엔드 Rust WASM 프레임워크 | API 변경 빈도 높음 (0.6 대규모 변경), Leptos와 동일한 JS interop 문제 | React + WASM 하이브리드 채택 |
+| Yew | 프론트엔드 Rust WASM 프레임워크 | 커뮤니티 성장 정체, Leptos/Dioxus 대비 모멘텀 부족 | React + WASM 하이브리드 채택 |
+| Next.js | React SSR 프레임워크 | SSR은 Probe에 불필요 (로그인 후 사용하는 웹 앱), 서버 부하 증가 | Vite (CSR/SPA) 채택 |
+| OpenLayers | 2D 맵 렌더링 | MapLibre GL JS 대비 WebGL 활용도 낮음, 벡터 타일 성능 열세 | MapLibre GL JS 채택 |
+| Mosquitto | MQTT 브로커 | 클러스터링 미지원, 300대 초과 시 수평 확장 불가 | rumqttd 내장 + 외부 옵션 |
+| EMQX | MQTT 브로커 | 외부 설치 필요, 오픈소스 사용자 진입 장벽 | rumqttd 내장 기본, EMQX는 외부 옵션으로 지원 |
+| NATS | 서버 간 통신 | 스키마 강제 없음, gRPC 대비 타입 안전성 부족 | gRPC (tonic) 채택 |
+
+---
+
+## 아키텍처 요약
+
+```
+[솔루션 통합 클라이언트]
+  React + TypeScript + Vite (CSR/SPA/PWA)
+  MapLibre GL JS (2D) / Three.js (3D) — MapRenderer 인터페이스
+  Rust WASM 모듈 (wasm-pack) — 서버 로직 공유
+        |
+        | gRPC-Web 또는 REST (Design Phase 확정)
+        |
+[Axum 서버들] ←── gRPC (tonic) ──→ [Axum 서버들]
+  솔루션 관리 서버                     관제 서버
+  (PostgreSQL 15+)                   (PostgreSQL 15+, Event Log)
+        |                                   |
+        | gRPC                              | VDA5050 (MQTT)
+        |                                   |
+  [SW 에이전트]                     [rumqttd 내장 브로커]
+                                          |
+                              ┌───────────┼───────────┐
+                          [주행 서버]  [시뮬레이션 서버]  [상위 시뮬레이션]
+                         (SQLite, InfluxDB)
+```

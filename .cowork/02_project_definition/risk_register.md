@@ -1,0 +1,35 @@
+# Risk Register
+
+> 식별된 리스크와 대응 전략 — 선제적 리스크 관리
+
+---
+
+## 목적
+
+프로젝트 수행 중 예상되는 리스크를 **사전에 식별하고 대응 전략**을 수립한다.
+AI는 기술적 리스크를, Human은 비즈니스/조직적 리스크를 주로 식별한다.
+
+---
+
+## Risk Register
+
+| ID | 리스크 | 카테고리 | 발생 확률 | 영향도 | 등급 | 대응 전략 | 담당 | 상태 |
+|----|--------|---------|----------|--------|------|----------|------|------|
+| RSK-001 | Event Log 2차 저장소 미확정 — TimescaleDB vs 대안 비교 없이 설계 진행 시 나중에 저장소 교체 비용 발생 | 기술 | M | H | High | 완화: Design Phase 초기 ADR-003에서 대안 비교 후 확정 | Joint | Open |
+| RSK-002 | DWG 파서 Rust 생태계 부족 — Autodesk 독점 포맷, Rust 라이브러리 1개뿐. 파싱 품질/호환성 미검증 | 기술 | M | M | Medium | 완화: DXF 우선 지원으로 리스크 축소. DWG는 Design Phase에서 실현 가능성 검토 후 결정 | AI | Open |
+| RSK-003 | 1인 개발 + AI 팀으로 7 Intent / 152건 요구사항 구현 범위 과다 — 일정 지연 또는 품질 저하 | 자원 | H | H | Critical | 완화: Milestone 기반 Must 우선순위 집중. MVP 범위를 INT-001~004 + INT-005(최소)로 제한 검토 | Human | Open |
+| RSK-004 | 100대 동시 관제 성능 미검증 — 실측 데이터 없이 300대 설계 목표 설정. MQTT, Event Log I/O, TaskAllocation 병목 미확인 | 기술 | M | H | High | 완화: Build Phase 초기에 100대 시뮬레이션 성능 프로파일링 Milestone 설정. 결과로 300대 목표 현실성 판단 | Joint | Open |
+| RSK-005 | rumqttd 내장 브로커 프로덕션 안정성 미검증 — 대규모 동시 연결, 장시간 운영 시 안정성 데이터 부족 | 기술 | L | H | Medium | 완화: 외부 브로커(EMQX) 옵션 유지. Build Phase에서 rumqttd 부하 벤치마크 실시 | AI | Open |
+| RSK-006 | 현장 네트워크 100ms 지연 가정 위반 — 공장/물류 현장 Wi-Fi 환경에 따라 지연 초과 가능 | 외부 | M | M | Medium | 완화: 로봇 자율 안전 정지(로컬 판단), Graceful Degradation 설계. 네트워크 품질 모니터링 포함 | Joint | Open |
+| RSK-007 | 분산 시스템에서 완전 결정론 달성 난이도 — Plugin/Adapter 확장 시 비결정적 요소 유입 가능 | 기술 | M | H | High | 완화: Core 중앙 시드 관리, Event Sourcing 아키텍처. Plugin 개발 가이드에 결정론 규칙 명시 | AI | Open |
+| RSK-008 | WASM↔React 하이브리드 통합 복잡성 — 메모리 관리, 타입 브릿징, 디버깅 도구 미성숙 | 기술 | M | M | Medium | 완화: WASM 사용 범위를 핵심 연산 로직(World IR 파싱, Event 역직렬화)으로 제한. UI 로직은 TS로 유지 | AI | Open |
+
+---
+
+## 리스크 등급 기준
+
+| 영향도 \ 확률 | High | Medium | Low |
+|--------------|------|--------|-----|
+| **High** | Critical | High | Medium |
+| **Medium** | High | Medium | Low |
+| **Low** | Medium | Low | Low |

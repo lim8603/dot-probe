@@ -1,0 +1,104 @@
+# Domain Glossary
+
+> 도메인 용어집 — 프로젝트의 공통 언어를 정의한다
+
+---
+
+## 문서 정보
+
+| 항목 | 내용 |
+| --- | --- |
+| 관련 Intent | INT-001 ~ INT-007 |
+| 버전 | v1.0 (개념설계 V1.5 기반 초기 이관) |
+
+---
+
+## 목적
+
+이해관계자 전원(Human, AI, 고객)이 **동일한 용어를 동일한 의미로** 사용하기 위한 기준 문서.
+모든 산출물(요구사항, 기능 명세, 코드, 테스트)에서 이 용어집의 정의를 따른다.
+
+---
+
+## 작성 기준
+
+- 이 문서에서는 예시 주석 대신 실제 등록값 또는 `현재 등록 ... 없음` 행을 사용한다.
+- 용어, 약어, 규칙이 늘어나면 빈 예시를 복제하지 말고 실제 항목만 추가한다.
+- 시나리오 흐름 순서로 정렬: 솔루션 구성 → 세계 정의 → 시간·결정론 → 명령·실행 → 로봇·프로토콜 → 기록·분석 → 장애 대응 → 운영 인프라 → 핵심 철학
+
+---
+
+## 용어 정의
+
+| 용어(영문) | 용어(한글) | 정의 | 비고 |
+| --- | --- | --- | --- |
+| Solution | 솔루션 | 레이아웃(World Pack) + 로봇 구성 + 관제 정책(Plugin 조합) + 소프트웨어를 묶은 실행 단위. 시뮬레이션 모드와 Live 모드로 시작 가능. 사용자가 Probe를 통해 만들고 실행하는 최상위 운영 단위. | INT-001 |
+| World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
+| World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
+| Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. Physical / Semantic / Traffic / Safety / Thermal / Custom 6가지 유형. 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
+| Scenario | 시나리오 | World 위에서 "실험 한 번"을 만들기 위한 초기 조건 세트. 로봇 수/타입/초기 위치, 장치 초기 상태. Workflow와 분리하여 동일 Scenario에서 다른 Workflow를 실험할 수 있다. | INT-002 |
+| Simulation Clock | 시뮬레이션 클럭 | sim_time을 생성·제어하는 결정론적 시간 엔진. Step/tick 기반, pause/resume/step/rate 제공. 모든 이벤트·상태는 wall-time이 아닌 sim_time 기준으로 기록된다. | INT-002 |
+| Determinism Level | 결정론 수준 | 실행의 재현성 수준. Level 0 (Fully Deterministic, Replay 완벽 재현), Level 1 (Semi-Deterministic, External Events 허용·기록), Level 2 (Non-Deterministic, Real-time Only, Live 운영용). | INT-002 |
+| Simulation Fidelity | 시뮬레이션 정밀도 | 시뮬레이션의 물리적 정확도 수준. Low (순수 논리, 빠름), Medium (키네마틱스 고려, 기본), High (동역학 시뮬레이션, 느림·정확). | INT-002 |
+| Determinism Input Set | 결정론 입력 집합 | 재현 가능한 실행을 규정하는 최소 입력 집합. `seed + world_pack_hash + workflow_spec + plugin_set + instruction_pack_set + external_inputs`가 고정되면 Event Log와 KPI가 동일하게 재현된다. | INT-002 |
+| Order | 오더 | 상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령. 출발지+목적지 이송 요청 등. 관제 서버 내 Order Adapter에서 Workflow로 변환된다. | INT-004, INT-007 |
+| Workflow | 워크플로우 | 운영자의 의도를 구조화한 실행 입력(JSON). 계획(plan)이 아닌 의도(intent). 로봇 ID·경로·알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | INT-004 |
+| Task | 태스크 | "할 일"의 최소 단위인 의도 단위 작업 명세. `type + target + constraints + parameters`로 표현. Probe가 UUID를 발급하며 추적·감사·Replay의 기준이 된다. | INT-004 |
+| Orchestrator | 오케스트레이터 | Workflow를 sim_time 위에서 실행 상태로 전개하는 워크플로우 실행 엔진. Task DAG를 분석하고, Algorithm Plugin을 호출하여 Task를 로봇에게 할당하며, 모든 과정을 Event로 기록한다. | INT-004 |
+| Algorithm Plugin | 알고리즘 플러그인 | Orchestrator가 의존하는 교체 가능한 전략 모듈. Required (TaskAllocation, PathPlanning) + Optional (TrafficManagement, EnergyOptimization 등). 동일 Rust Trait을 구현하여 Core 수정 없이 교체 가능. Plugin은 Core 제공 RNG만 사용하며 Event Log를 직접 수정할 수 없다. | INT-004 |
+| Capability | 캐퍼빌리티 | 로봇이 수행할 수 있는 기능을 선언하는 자기 기술(Self-Describing) 모델. 동적 `HashSet<CapabilityId>` + Well-Known 상수 구조. Device Provider는 커스텀 Capability 추가 가능. Probe는 Capability 기반으로 TaskAllocation을 수행한다. | INT-003, 개념설계 대비 변경 |
+| Robot Adapter | 로봇 어댑터 | 로봇(시뮬레이터 또는 실로봇)을 Probe 계약으로 연결하는 anti-corruption layer. `dispatch`(정방향: 작업 부여)와 `interrupt`(역방향: 진행 중 개입) 두 메서드로 통신. 시뮬레이터와 실로봇 Adapter는 동일 Rust Trait을 구현하며, Core와 Plugin은 Adapter 종류를 알 필요가 없다. | INT-003, 개념설계 대비 변경 |
+| Protocol Abstraction Layer | 프로토콜 추상화 계층 | Probe 내부 모델(Level 1)과 Protocol-specific 메시지(Level 2) 사이의 변환 책임을 전담하는 계층. VDA5050, ROS2, Custom Protocol을 통합한다. Protocol 변경 시 Core와 Plugin 수정이 불필요하다. | INT-003 |
+| VDA5050 | - | AGV/AMR을 위한 국제 표준 통신 프로토콜. MQTT 기반 Order / State / Visualization / Connection 메시지 체계. Probe의 기본 로봇 통신 프로토콜로 채택. VDA5050 Adapter가 구현을 담당한다. | INT-003 |
+| Event Log (SSOT) | 이벤트 로그 | 실행의 단일 진실이 기록되는 Append-only 사건열. Command ACK, UI 상태, 캐시는 진실이 아니다. Replay / 감사(Audit) / 비교 / 학습 데이터의 유일한 근거. | INT-002 |
+| Run Bundle | 런 번들 | "한 번의 실행"을 재현 가능하게 포장한 실험 단위 산출물. 입력(world_pack_hash + seed + workflow + plugin_set 등) + 출력(event_log + kpi_report + optional snapshot). 동일 Run Bundle → 동일 결과가 항상 보장되어야 한다. | INT-002 |
+| Snapshot | 스냅샷 | 특정 시점의 World State를 저장하는 상태 스냅샷. Replay 시 Snapshot + 이후 Events로 빠른 재현이 가능하다. | INT-002 |
+| Observability 3-Pillar | 관측성 3축 | Logs (Event Log, Structured JSON) + Metrics (KPI + Real-time, Prometheus 호환) + Traces (Request→Plugin→Adapter→Robot 전체 흐름, OpenTelemetry 호환). | INT-002 |
+| Graceful Degradation | 점진적 성능 저하 | 일부 로봇 또는 컴포넌트 장애 시에도 나머지 자원으로 운영을 계속하는 설계 원칙. | INT-004 |
+| Circuit Breaker | 서킷 브레이커 | 연속 실패하는 로봇 또는 컴포넌트를 자동으로 격리하는 장애 전파 방지 패턴. Open (차단) → Half-Open (시험) → Closed (정상 복귀). | INT-004 |
+| SW Agent | SW 에이전트 | 각 장치(로봇 PC, 서버)에 탑재되는 경량 데몬. 단순 프로세스 관리자가 아니라 관리 대상 SW와 양방향 통신하는 코디네이션 계층. 장치 헬스(CPU, 메모리, 저장장치) 측정·전파, 안전 상태 질의 후 OTA 업데이트 실행을 담당한다. | INT-006, 개념설계 대비 변경 |
+| Simulation-First | 시뮬레이션 퍼스트 | Probe의 핵심 철학. 시뮬레이션에서 검증된 동일한 코드를 실환경에 그대로 적용한다. 시뮬레이터 Adapter와 실로봇 Adapter가 동일 Rust Trait을 구현하기 때문에, Core와 Plugin은 Adapter 종류를 알 필요 없이 동일 코드로 동작한다. | 전체 |
+| Safe Hold | 세이프 홀드 | 로봇이 관제와 연결을 상실했을 때, 현재 수행 중인 노드까지만 완료 후 안전하게 정지하는 상태. 재연결을 대기하며 외부 명령 없이는 이동하지 않는다. | INT-003, INT-004 |
+| Zone Affinity | 존 어피니티 | 수평 확장 시 로봇의 현재 위치 Zone에 따라 담당 관제 서버 인스턴스를 결정하는 매핑 전략. 인접 로봇을 같은 인스턴스가 관리하여 트래픽 제어 일관성을 보장한다. | INT-004 |
+| Hand-off | 핸드오프 | 로봇이 Zone 경계를 넘을 때 담당 관제 인스턴스가 전환되는 프로토콜. Task 컨텍스트가 함께 이관되어 Task 중단 없이 연속 운영된다. | INT-004 |
+| Tile Pyramid | 타일 피라미드 | 대형 CAD 이미지를 여러 줌 레벨의 타일로 사전 분할한 계층 구조. 현재 뷰포트에 필요한 타일만 로딩하여 부드럽게 렌더링한다. | INT-005 |
+| Dual Write | 이중 저장 | Event Log의 무결성을 보장하기 위해 Append-only 파일(1차, SSOT)과 시계열 DB(2차, 인덱스 검색용)에 동시 기록하는 전략. 불일치 시 파일이 항상 우선하며 DB는 파일에서 재구축 가능하다. | INT-002 |
+| Environment Profile | 환경 프로파일 | 동일 Solution 정의를 서로 다른 실행 환경에 오버레이하는 설정 묶음. `simulation / shadow / canary / live` 단계별로 연결점, 안전 제한, feature flag, rollout channel만 다르게 둔다. | INT-001 |
+| Promotion Gate | 프로모션 게이트 | 한 실행 결과를 더 높은 운영 단계로 승격할 수 있는지 판단하는 승인 단위. Replay, Benchmark, Contract Test, Compatibility Manifest 검사 결과와 운영자 승인 이력 포함. | INT-001 |
+| Shadow Mode | 섀도 모드 | 실환경 입력을 그대로 받아 새 정책/Plugin을 병행 실행하되, 실제 제어 권한은 부여하지 않는 검증 모드. 기존 활성 정책과의 차이를 비교한다. | INT-001 |
+| Resource Reservation | 자원 예약 | 충전기, 엘리베이터, 도킹 포인트, 협소 통로 등 동시에 하나의 주체만 사용할 수 있는 운영 자원을 lease 기반으로 선점/점유/해제하는 메커니즘. | INT-004 |
+| Compatibility Manifest | 호환성 매니페스트 | Core API, World IR, Protocol Adapter, Plugin ABI 범위의 호환 조건을 선언하는 메타데이터. Solution 시작과 승격 전 검증의 기준. | INT-001, INT-004 |
+| Contract Certification Pack | 계약 인증 팩 | Device/Algorithm Provider가 Adapter/Plugin 호환성을 증명하기 위해 통과해야 하는 공식 검증 묶음. Golden Run Bundle, 계약 테스트, 결정론 검증 결과 포함. | INT-003, INT-004 |
+| Work Instruction Pack | 작업지시서 팩 | Humanoid 또는 Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트. 문서, 미디어, 구조화 Step, 해시, 요구 Capability를 포함하며 시뮬레이션과 Live에서 동일하게 사용. | INT-001, INT-003 |
+| Zone Instruction Binding | 존-지시서 바인딩 | 특정 Zone에 승인된 Work Instruction Pack을 연결하는 매핑 규칙. Zone 진입 후 어떤 Pack을 어느 버전으로 내려받을지 결정하는 기준. World Pack과 함께 버전 관리. | INT-001, INT-002 |
+
+---
+
+## 약어 정의
+
+| 약어 | 풀네임 | 설명 |
+| --- | --- | --- |
+| SSOT | Single Source of Truth | 단일 진실 원천. World Model IR, Event Log 등에 적용 |
+| IR | Intermediate Representation | World Model의 중간 표현. World Pack의 핵심 데이터 |
+| OTA | Over-The-Air | 무선(네트워크) 기반 소프트웨어 업데이트 |
+| KPI | Key Performance Indicator | 핵심 성과 지표. Makespan, Utilization, Autonomy 3축 |
+| DAG | Directed Acyclic Graph | 방향성 비순환 그래프. Task 의존성 분석에 사용 |
+| WASM | WebAssembly | Rust 코드를 브라우저에서 실행하기 위한 바이너리 포맷 |
+| MQTT | Message Queuing Telemetry Transport | 경량 메시징 프로토콜. VDA5050 통신 기반 |
+| SOC | State of Charge | 배터리 충전 상태 (%) |
+| ACK | Acknowledgement | 명령 수신 확인. `accepted` / `rejected`만 보장 |
+
+---
+
+## 도메인 규칙 (Business Rules)
+
+| ID | 규칙 | 근거 |
+| --- | --- | --- |
+| BR-001 | 동일 Determinism Input Set → 동일 Event Log + 동일 KPI. 항상. | Simulation-First 핵심 불변식 |
+| BR-002 | Command ACK는 실행의 진실이 아니다. 실행 결과는 오직 Event 스트림으로만 확정된다. | Event-Sourced 아키텍처 원칙 |
+| BR-003 | Core와 Plugin은 Adapter가 시뮬레이터인지 실로봇인지 알 수 없으며, 알 필요도 없다. | Simulation-First, Protocol-Agnostic |
+| BR-004 | Plugin은 wall-time 기반 랜덤 사용 금지. Core 제공 RNG만 사용한다. | 결정론적 재현을 위한 Seed 관리 원칙 |
+| BR-005 | Event Log 불일치 시 Append-only 파일이 항상 우선. DB는 파일에서 재구축 가능. | Dual Write SSOT 원칙 |
+| BR-006 | SW 업데이트는 관리 대상 SW에 안전 상태를 질의하고 확인한 후에만 실행한다. | OTA 안전 업데이트 원칙 |
+| BR-007 | 모든 Task ID는 Probe가 발급하는 UUID. 벤더 내부 Task ID는 Adapter 내부에서만 사용한다. | 추적·감사 일관성 |
+| BR-008 | Workflow는 로봇 ID, 경로, 알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | What to do, not How to do 원칙 |

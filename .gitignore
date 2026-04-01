@@ -22,3 +22,9 @@ target
 
 # Session logs (personal workspace, not tracked in git)
 .cowork/members/*/workspace/session_logs/
+
+# Imported context (local reference only, not tracked)
+.cowork/06_evolution/imported_context/
+
+# Upgrade staging area
+.cowork/.upgrade/
