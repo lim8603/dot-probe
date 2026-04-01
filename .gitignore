@@ -26,5 +26,8 @@ target
 # Imported context (local reference only, not tracked)
 .cowork/06_evolution/imported_context/
 
+# Personal notice (not tracked)
+NOTICE.md
+
 # Upgrade staging area
 .cowork/.upgrade/
