@@ -27,6 +27,7 @@ probe/                                     Workspace Root
 │   ├── common.proto                         공통 메시지 봉투, 공유 타입
 │   ├── solution.proto                       솔루션 관리 서비스
 │   ├── fleet.proto                          관제 서비스
+│   ├── simulation.proto                     시뮬레이션 서비스
 │   ├── agent.proto                          SW 에이전트 서비스
 │   └── order.proto                           Order 서비스 (MES/WMS 및 order-sim 공용)
 │

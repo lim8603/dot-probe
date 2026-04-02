@@ -23,9 +23,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-01 |
+| 마지막 갱신일 | 2026-04-02 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-01_001.md |
+| 참조 세션 로그 | session_2026-04-02_001.md |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,15 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Design Phase 진행 중.** domain_model.md v1.1 리뷰 완료 (10 BC, 19 Aggregates). 용어 일괄 반영 완료. Git develop 브랜치 운영 중.
+**Design Phase 진행 중.** interface_contract.md v1.0 작성 완료 (gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WebSocket 채널). OQ-DM-003 해소.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **Design Phase 진행 중** (domain_model v1.1 리뷰 완료, 세션 #005)
-- domain_model.md: 10 BC, 19 Aggregates, 크레이트 구조 확정, 용어 일괄 반영 완료
-- 용어 변경: Workflow→Mission, Device→Equipment, CommandAck→AdapterAck, ChargingSchedule→EnergySchedule
-- 대기: interface_contract, data_model, ADR-003
+- **Design Phase 진행 중** (interface_contract v1.0 완료, 세션 #006)
+- interface_contract.md v1.0: gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WebSocket, WASM
+- domain_model.md v1.1: 10 BC, 19 Aggregates, proto/ 구조에 simulation.proto 추가
+- 대기: data_model, ADR-003
 
 ---
 
@@ -68,20 +68,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. domain_model.md Human 리뷰 → Approved
-2. interface_contract.md (gRPC/MQTT/WebSocket 서버 간 계약)
-3. data_model.md (PostgreSQL/SQLite/InfluxDB/Event Log 스키마)
-4. ADR-003 (TimescaleDB vs 대안 비교)
+1. data_model.md (PostgreSQL/SQLite/InfluxDB/Event Log 스키마 — interface_contract 기반)
+2. ADR-003 (TimescaleDB vs 대안 비교 — data_model과 병행)
+3. domain_model.md v1.1 → Approved 전환
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **Design Phase 진행 중** (세션 #005)
-- domain_model.md v1.1 리뷰 완료: 10 BC, 19 Aggregates, 용어 일괄 반영
-- Git develop 브랜치에 DEFINE 산출물 커밋·푸시 완료 (imported_context/ 제외)
-- 다음: domain_model 리뷰 → interface_contract → data_model → ADR-003
+- **Design Phase 진행 중** (세션 #006)
+- interface_contract.md v1.0 완료: 전체 통신 계약 확정 (gRPC/MQTT/REST/WS/WASM)
+- 주요 결정: REST+WS 클라이언트 통신, MQTT 토픽 `probe/v3/{fleetId}/{serialNumber}/{topic}`, WI Pack Fleet 캐시
+- 다음: data_model → ADR-003 → domain_model Approved
 
 ---
 
@@ -122,8 +121,8 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `03_design_artifacts/domain_model.md` | v1.1 리뷰 반영 (10 BC, 19 Aggregates) + 용어 일괄 반영 | Design |
-| `.gitignore` | imported_context/ 제외 추가 | Git 정리 |
+| `03_design_artifacts/interface_contract.md` | v1.0 작성 (gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WS, WASM) | Design |
+| `03_design_artifacts/domain_model.md` | proto/ 구조에 simulation.proto 추가 | Design |
 
 ---
 

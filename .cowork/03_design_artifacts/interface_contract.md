@@ -1,6 +1,6 @@
 # Interface Contract
 
-> 인터페이스 명세 — 모듈/서비스 간 통신 계약
+> 인터페이스 명세 — 서버 간, 서버-로봇, 서버-클라이언트 통신 계약
 
 ---
 
@@ -8,93 +8,1320 @@
 
 | 항목 | 내용 |
 |------|------|
-| 인터페이스 이름 | |
-| 관련 Intent | 활성 Intent 또는 관련 `INT-*` 참조 |
-| 프로토콜 | 선정 프로토콜 (gRPC / REST / MQTT / IPC 중 택1) |
-| 버전 | 프로젝트 기준 |
-
----
-
-## Placeholder 운용 기준
-
-- `인터페이스 이름`, `Provider`, `Consumer`, `프로토콜`은 승인된 실제 값으로 교체한다.
-- 엔드포인트/메서드 블록은 실제로 존재하는 계약만 남기고, 사용하지 않는 예시 블록은 삭제한다.
-- `Request`와 `Response` 코드 블록에는 합의된 필드 구조 또는 예시 payload를 채우고, 주석만 남겨두지 않는다.
-- 메시지/이벤트가 없는 인터페이스는 해당 표를 비워두기보다 `해당 없음`으로 명시하거나 섹션을 제거한다.
-- 제약 값이 아직 없으면 빈칸 대신 `미확정`으로 적고, 같은 항목을 `Open Questions`에 등록한다.
-- HTML 주석형 placeholder는 남기지 않고 가시 상태값으로 정리한다.
+| 관련 Intent | INT-001 ~ INT-007 |
+| 버전 | 1.0 |
+| 상태 | Draft |
+| 작성일 | 2026-04-02 |
 
 ---
 
 ## 1. 개요
 
-- 인터페이스 목적 미작성
+Probe 시스템은 다수의 서버, 로봇, 클라이언트가 서로 다른 프로토콜로 통신한다. 이 문서는 모든 통신 계약의 SSOT(Single Source of Truth)이다.
 
-**Provider:** 미정
-**Consumer:** 미정
+### 1.1 통신 프로토콜 맵
 
----
-
-## 2. 엔드포인트 / 메서드
-
-### 엔드포인트 또는 메서드 미등록
-
-**설명:** 미작성
-
-**Request:**
-```text
-미작성
+```
+[솔루션 통합 클라이언트]
+  React + TypeScript
+        │
+        │ REST (JSON) ─── CRUD / 명령 / 조회
+        │ WebSocket (JSON) ── 실시간 스트림
+        │
+  ┌─────┴─────────────────────────────────────────────┐
+  │     Axum HTTP + WebSocket                          │
+  │                                                    │
+  │  [솔루션 관리 서버] ──gRPC──→ [관제 서버]           │
+  │         │                         │                │
+  │         │ gRPC                    │ VDA5050 (MQTT)  │
+  │         ▼                         ▼                │
+  │    [SW 에이전트]           [rumqttd 브로커]          │
+  │                           ┌───┴───┐               │
+  │                       [로봇]    [시뮬레이션]        │
+  │                                                    │
+  │  [상위 시뮬레이션] ──gRPC──→ [관제 서버]            │
+  └────────────────────────────────────────────────────┘
 ```
 
-**Response:**
-```text
-미작성
+### 1.2 프로토콜 요약
+
+| 구간 | 프로토콜 | 인코딩 | 스키마 소스 |
+|------|---------|--------|-----------|
+| 서버 ↔ 서버 | gRPC (HTTP/2, tonic) | Protobuf | `proto/*.proto` |
+| 관제 ↔ 로봇/시뮬레이션 | MQTT (VDA5050 3.0) | JSON | VDA5050 공식 스키마 |
+| 클라이언트 ↔ 서버 (CRUD) | REST (HTTP/1.1, Axum) | JSON | `proto/*.proto` → TS 타입 생성 |
+| 클라이언트 ↔ 서버 (실시간) | WebSocket (Axum) | JSON | `proto/*.proto` → TS 타입 생성 |
+| 클라이언트 ↔ WASM | 함수 호출 | Rust ↔ JS | wasm-bindgen 타입 |
+
+### 1.3 설계 원칙
+
+1. **`.proto`가 SSOT** — 서버 간 gRPC 계약과 클라이언트 TS 타입 모두 `.proto`에서 생성한다.
+2. **프로토콜 독립 도메인** — Core/Plugin은 통신 프로토콜을 알지 못한다. Adapter가 프로토콜을 캡슐화한다 (BR-003).
+3. **VDA5050 3.0 준수** — 로봇 통신은 VDA5050 토픽 이름과 메시지 포맷을 따른다. Probe 확장은 토픽 구조(중간 레벨)에만 적용한다.
+4. **온프레미스 단순성** — 외부 프록시(Envoy 등) 없이 Axum 단일 서버에서 REST + WebSocket + gRPC를 서빙한다.
+5. **WebSocket 인코딩 전환 가능** — 현재 JSON, 클라이언트 팬아웃 병목 측정 후 Protobuf 전환 가능하도록 설계한다.
+
+---
+
+## 2. 공통 정의
+
+### 2.1 MessageEnvelope (gRPC 공통 헤더)
+
+모든 gRPC 메시지의 최상위에 포함되는 공통 봉투. `proto/common.proto`에서 정의한다.
+
+```protobuf
+// proto/common.proto
+
+syntax = "proto3";
+package probe.common;
+
+message MessageEnvelope {
+  string message_id = 1;       // UUID — 메시지 고유 식별자
+  string correlation_id = 2;   // UUID — 요청-응답 추적 (선택)
+  uint64 sim_time_ms = 3;      // 시뮬레이션 시간 (밀리초, probe-clock 기준)
+  string world_pack_hash = 4;  // 현재 World Pack SHA-256 해시
+  string producer = 5;         // 발신 서비스 이름
+  string timestamp = 6;        // ISO 8601 UTC (wall-time, 로깅 전용)
+}
 ```
 
-**에러 코드:**
-| 코드 | 설명 | 처리 방법 |
-|------|------|----------|
-| 없음 | 등록된 에러 코드 없음 | |
+### 2.2 공통 타입
 
----
+```protobuf
+// proto/common.proto (계속)
 
-## 3. 메시지 / 이벤트
+message Uuid {
+  string value = 1;
+}
 
-| 토픽/채널 | 페이로드 | 방향 | QoS/보장 |
-|----------|---------|------|---------|
-| 없음 | 없음 | 해당 없음 | |
+message Pagination {
+  int32 page = 1;       // 0-based
+  int32 page_size = 2;  // 기본값: 20, 최대: 100
+}
 
----
+message PaginatedResponse {
+  int32 total_count = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}
 
-## 4. 제약 사항
+message Pose {
+  double x = 1;
+  double y = 2;
+  double theta = 3;     // rad, [-Pi ... Pi]
+  optional double z = 4;
+  optional string map_id = 5;
+}
+
+message Timestamp {
+  string iso8601 = 1;   // YYYY-MM-DDTHH:mm:ss.fffZ
+}
+```
+
+### 2.3 에러 코드 체계
+
+```protobuf
+// proto/common.proto (계속)
+
+message ErrorDetail {
+  string error_code = 1;     // 도메인.카테고리.구체 (예: SOL.LAYOUT.NOT_FOUND)
+  string message = 2;        // 사람이 읽을 수 있는 설명
+  map<string, string> metadata = 3;  // 추가 컨텍스트
+}
+
+// gRPC: Status Code + ErrorDetail을 trailing metadata로 전달
+// REST: HTTP Status Code + JSON body로 ErrorDetail 전달
+// WebSocket: 메시지 내 error 필드로 ErrorDetail 전달
+```
+
+**에러 코드 네임스페이스:**
+
+| 접두사 | 도메인 | 예시 |
+|--------|--------|------|
+| `SOL` | 솔루션 관리 서버 | `SOL.USER.LOCKED`, `SOL.SOLUTION.RUNNING` |
+| `FLT` | 관제 서버 | `FLT.MISSION.NOT_FOUND`, `FLT.TASK.CAPABILITY_MISMATCH` |
+| `AGT` | SW 에이전트 | `AGT.UPDATE.SAFETY_CHECK_FAILED` |
+| `ORD` | Order 서비스 | `ORD.ORDER.INVALID_SOURCE` |
+| `COM` | 공통 | `COM.AUTH.TOKEN_EXPIRED`, `COM.PAGINATION.INVALID` |
+
+### 2.4 인증
 
 | 항목 | 값 |
 |------|-----|
-| 최대 페이로드 크기 | 미확정 |
-| 타임아웃 | 미확정 |
-| Rate Limit | 미확정 |
-| 인증 방식 | 미확정 |
+| 방식 | JWT Bearer Token |
+| 전달 | REST: `Authorization: Bearer <token>` 헤더 |
+| | WebSocket: 핸드셰이크 시 `Sec-WebSocket-Protocol` 또는 첫 메시지로 토큰 전달 |
+| | gRPC: `authorization` metadata |
+| 토큰 발급 | 솔루션 관리 서버 `/api/v1/auth/login` |
+| 만료 | Access Token 30분, Refresh Token 7일 (설정 가능) |
+| 역할 | Developer / Administrator / Manager / Operator |
 
 ---
 
-## 5. 가정 (Assumptions)
+## 3. gRPC 서버 간 계약
+
+서버 프로세스 간 통신. HTTP/2 + Protobuf (tonic). 브라우저와 무관한 구간이다.
+
+### 3.1 proto/ 파일 구조
+
+```
+proto/
+├── common.proto          공통 타입 (MessageEnvelope, Pagination, ErrorDetail 등)
+├── solution.proto        솔루션 관리 서비스
+├── fleet.proto           관제 서비스
+├── simulation.proto      시뮬레이션 서비스
+├── agent.proto           SW 에이전트 서비스
+└── order.proto           Order 서비스 (MES/WMS + OrderSim 공용)
+```
+
+### 3.2 SolutionService — `proto/solution.proto`
+
+**Provider:** 솔루션 관리 서버
+**Consumer:** 관제 서버, SW 에이전트
+
+```protobuf
+syntax = "proto3";
+package probe.solution;
+
+import "common.proto";
+
+service SolutionService {
+  // 솔루션 라이프사이클
+  rpc StartSolution(StartSolutionRequest) returns (StartSolutionResponse);
+  rpc StopSolution(StopSolutionRequest) returns (StopSolutionResponse);
+  rpc GetSolutionStatus(GetSolutionStatusRequest) returns (SolutionStatus);
+
+  // WorldPack 배포
+  rpc GetWorldPack(GetWorldPackRequest) returns (WorldPackResponse);
+
+  // OTA 배포
+  rpc RequestSwUpdate(SwUpdateRequest) returns (SwUpdateResponse);
+  rpc GetSwPackageDownloadUrl(PackageDownloadRequest) returns (PackageDownloadResponse);
+}
+```
+
+**주요 메시지:**
+
+```protobuf
+message StartSolutionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  SolutionConfig config = 3;    // 레이아웃 + 로봇 구성 + 관제 정책 + SW 선택
+  EnvironmentProfile profile = 4; // SIMULATION / SHADOW / CANARY / LIVE
+}
+
+message SolutionConfig {
+  string layout_id = 1;
+  string world_pack_hash = 2;
+  repeated RobotAssignment robot_assignments = 3;
+  string policy_json = 4;       // 관제 정책 (Plugin 선택, 파라미터)
+  repeated string sw_package_ids = 5;
+}
+
+message RobotAssignment {
+  string robot_model_id = 1;
+  int32 count = 2;              // 시뮬레이션 시 가상 로봇 수
+  repeated string robot_instance_ids = 3; // Live 시 실제 로봇 ID
+}
+
+enum EnvironmentProfile {
+  SIMULATION = 0;
+  SHADOW = 1;
+  CANARY = 2;
+  LIVE = 3;
+}
+
+message StartSolutionResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+message StopSolutionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  StopMode mode = 3;
+}
+
+enum StopMode {
+  GRACEFUL = 0;  // 진행 중 Task 완료 후 정지
+  IMMEDIATE = 1; // 즉시 정지
+}
+
+message SwUpdateRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_id = 2;
+  repeated string target_agent_ids = 3;
+  DeployMode deploy_mode = 4;
+}
+
+enum DeployMode {
+  IMMEDIATE_DEPLOY = 0;
+  SCHEDULED = 1;
+}
+```
+
+### 3.3 FleetService — `proto/fleet.proto`
+
+**Provider:** 관제 서버
+**Consumer:** 솔루션 관리 서버
+
+```protobuf
+syntax = "proto3";
+package probe.fleet;
+
+import "common.proto";
+
+service FleetService {
+  // 관제 기동/정지 (솔루션 관리 서버가 호출)
+  rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
+  rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
+
+  // Mission 제출
+  rpc SubmitMission(SubmitMissionRequest) returns (SubmitMissionResponse);
+  rpc CancelMission(CancelMissionRequest) returns (CancelMissionResponse);
+
+  // 상태 조회
+  rpc GetFleetStatus(GetFleetStatusRequest) returns (FleetStatus);
+  rpc GetMissionStatus(GetMissionStatusRequest) returns (MissionStatus);
+
+  // Run Bundle
+  rpc GetRunBundle(GetRunBundleRequest) returns (RunBundleResponse);
+  rpc ListRunBundles(ListRunBundlesRequest) returns (ListRunBundlesResponse);
+
+  // Work Instruction Pack (솔루션 서버에서 가져와 캐시)
+  rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
+}
+```
+
+**주요 메시지:**
+
+```protobuf
+message InitFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  bytes world_pack = 3;          // World Pack 바이너리
+  string world_pack_hash = 4;
+  string policy_json = 5;
+  EnvironmentProfile profile = 6;
+  repeated RobotConfig robot_configs = 7;
+}
+
+message RobotConfig {
+  string robot_id = 1;
+  string serial_number = 2;      // MQTT 토픽용
+  string manufacturer = 3;
+  repeated string capabilities = 4;
+  map<string, string> capability_params = 5;
+}
+
+message SubmitMissionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string mission_spec_json = 2;  // Mission JSON (로봇 ID/경로/알고리즘 미포함)
+}
+
+message FleetStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  FleetState state = 3;
+  repeated RobotSummary robots = 4;
+  repeated MissionSummary active_missions = 5;
+  KpiSnapshot kpi = 6;
+}
+
+enum FleetState {
+  FLEET_INITIALIZING = 0;
+  FLEET_RUNNING = 1;
+  FLEET_STOPPING = 2;
+  FLEET_STOPPED = 3;
+  FLEET_ERROR = 4;
+}
+
+message RobotSummary {
+  string robot_id = 1;
+  string serial_number = 2;
+  probe.common.Pose position = 3;
+  double battery_soc = 4;        // 0.0 ~ 100.0
+  string operating_mode = 5;     // VDA5050 operatingMode
+  string current_task_id = 6;
+  bool driving = 7;
+}
+
+message KpiSnapshot {
+  double makespan_seconds = 1;
+  double utilization_percent = 2;
+  double autonomy_percent = 3;
+}
+
+// Work Instruction Pack 캐시 (Fleet ↔ Solution)
+message FetchPackRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pack_id = 2;
+  string pack_hash = 3;   // SHA-256, 캐시 키
+}
+
+message FetchPackResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  bytes pack_data = 3;     // Pack 바이너리
+  string pack_hash = 4;
+}
+```
+
+#### 3.3.1 Work Instruction Pack 다운로드 (Fleet HTTP → Robot)
+
+Fleet 서버가 로봇에 Work Instruction Pack을 제공하기 위한 HTTP 엔드포인트. MQTT 메시지 크기 제한(256KB)을 우회하며, VDA5050의 맵 다운로드(`downloadMap`)와 동일한 패턴을 따른다.
+
+| Method | Path | 설명 |
+|--------|------|------|
+| GET | `https://{fleet-host}:{port}/files/v1/work-instructions/{packHash}` | Pack 다운로드 (해시 기반) |
+
+**흐름:**
+
+1. Fleet가 `dispatch(TaskSpec)`으로 로봇에 Task를 전달할 때, `pack_id` + `pack_hash` + `download_url`을 포함
+2. 로봇이 `download_url`로 HTTP GET 요청
+3. Fleet가 로컬 캐시를 확인:
+   - **캐시 HIT** (pack_hash 일치) → 즉시 응답
+   - **캐시 MISS** → Solution 서버에 gRPC `FetchWorkInstructionPack` 호출 → 수신 → 캐시 저장 → 응답
+4. 로봇이 수신한 Pack의 SHA-256 해시를 검증
+5. 해시 일치 → 실행 / 불일치 → 안전 중단 + 재시도 (BR-ROB-06)
+
+**캐시 정책:**
+
+| 항목 | 값 |
+|------|-----|
+| 캐시 키 | `pack_hash` (SHA-256) — 내용 주소 기반 |
+| 무효화 | 불필요 (Pack은 Approved 후 불변, 새 버전 = 새 해시) |
+| 퇴출 | LRU + 용량 제한 (설정 가능) 또는 TTL (예: 30일 미사용 시 삭제) |
+| 사전 캐시 | Fleet 기동(InitFleet) 시 Solution에서 활성 Pack 목록을 미리 fetch (선택) |
+
+### 3.4 SimulationService — `proto/simulation.proto`
+
+**Provider:** 시뮬레이션 서버
+**Consumer:** 솔루션 관리 서버
+
+```protobuf
+syntax = "proto3";
+package probe.simulation;
+
+import "common.proto";
+
+service SimulationService {
+  // 시뮬레이션 세션 기동
+  rpc StartSimulation(StartSimulationRequest) returns (StartSimulationResponse);
+
+  // 시뮬레이션 세션 정지
+  rpc StopSimulation(StopSimulationRequest) returns (StopSimulationResponse);
+
+  // 시뮬레이션 상태 조회
+  rpc GetSimulationStatus(GetSimulationStatusRequest) returns (SimulationStatus);
+}
+```
+
+**주요 메시지:**
+
+```protobuf
+message StartSimulationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  repeated VirtualRobotConfig robots = 3;
+  DeterminismLevel determinism_level = 4;
+  SimulationFidelity fidelity = 5;
+  uint64 seed = 6;                     // 결정론적 RNG 시드
+  string world_pack_hash = 7;
+  string fleet_broker_url = 8;         // 관제 서버 MQTT 브로커 주소
+  string fleet_id = 9;                 // MQTT 토픽용 Fleet ID
+}
+
+message VirtualRobotConfig {
+  string robot_id = 1;
+  string serial_number = 2;            // MQTT 토픽용
+  string manufacturer = 3;
+  string robot_model_id = 4;
+  repeated string capabilities = 5;
+  map<string, string> capability_params = 6;
+  probe.common.Pose initial_pose = 7;  // 초기 위치
+}
+
+enum DeterminismLevel {
+  FULLY_DETERMINISTIC = 0;  // Level 0: wall-time 참조 금지
+  SEMI_DETERMINISTIC = 1;   // Level 1: External Events 허용
+  NON_DETERMINISTIC = 2;    // Level 2: Live
+}
+
+enum SimulationFidelity {
+  LOW = 0;     // 순수 논리 시뮬레이션
+  MEDIUM = 1;  // 키네마틱스
+  HIGH = 2;    // 동역학
+}
+
+message StopSimulationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+}
+
+message SimulationStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  SimSessionState state = 3;
+  int32 virtual_robot_count = 4;
+  uint64 current_sim_time_ms = 5;
+}
+
+enum SimSessionState {
+  SIM_IDLE = 0;
+  SIM_CONFIGURING = 1;
+  SIM_RUNNING = 2;
+  SIM_PAUSED = 3;
+  SIM_STOPPED = 4;
+}
+```
+
+### 3.5 AgentService — `proto/agent.proto`
+
+**Provider:** SW 에이전트
+**Consumer:** 솔루션 관리 서버
+
+```protobuf
+syntax = "proto3";
+package probe.agent;
+
+import "common.proto";
+
+service AgentService {
+  // 에이전트 등록
+  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
+
+  // 헬스 보고 (에이전트 → 서버, 주기적)
+  rpc ReportHealth(stream HealthReport) returns (HealthAck);
+
+  // 업데이트 실행 (서버 → 에이전트)
+  rpc ExecuteUpdate(UpdateCommand) returns (stream UpdateProgress);
+}
+```
+
+**주요 메시지:**
+
+```protobuf
+message RegisterAgentRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string device_type = 2;
+  string device_serial = 3;
+  repeated ManagedSw managed_sw_list = 4;
+  string rollout_channel = 5;    // "canary" / "live"
+}
+
+message ManagedSw {
+  string sw_name = 1;
+  string current_version = 2;    // SemVer
+}
+
+message HealthReport {
+  probe.common.MessageEnvelope envelope = 1;
+  string agent_id = 2;
+  double cpu_usage = 3;
+  double memory_usage = 4;
+  double disk_usage = 5;
+  repeated ManagedSw managed_sw_list = 6;
+}
+
+message UpdateCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_id = 2;
+  string download_url = 3;
+  string package_hash = 4;       // SHA-256
+  string signature = 5;          // Ed25519
+  string target_sw_name = 6;
+  string target_version = 7;
+}
+
+message UpdateProgress {
+  probe.common.MessageEnvelope envelope = 1;
+  string agent_id = 2;
+  UpdateState state = 3;
+  string message = 4;
+  double progress_percent = 5;   // 0.0 ~ 100.0
+}
+
+enum UpdateState {
+  UPDATE_SAFETY_CHECK = 0;
+  UPDATE_DOWNLOADING = 1;
+  UPDATE_INSTALLING = 2;
+  UPDATE_HEALTH_CHECK = 3;
+  UPDATE_COMPLETED = 4;
+  UPDATE_ROLLING_BACK = 5;
+  UPDATE_FAILED = 6;
+}
+```
+
+### 3.6 OrderService — `proto/order.proto`
+
+**Provider:** 관제 서버 (수신측)
+**Consumer:** 상위 시뮬레이션 서버, 외부 MES/WMS
+
+```protobuf
+syntax = "proto3";
+package probe.order;
+
+import "common.proto";
+
+service OrderService {
+  // Order 제출
+  rpc SubmitOrder(SubmitOrderRequest) returns (SubmitOrderResponse);
+
+  // Order 상태 조회
+  rpc GetOrderStatus(GetOrderStatusRequest) returns (OrderStatus);
+
+  // Order 상태 스트림 (서버 → 클라이언트)
+  rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+}
+```
+
+**주요 메시지:**
+
+```protobuf
+message SubmitOrderRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_source = 2;       // "MES" / "WMS" / "ORDER_SIM"
+  string source_zone_id = 3;
+  string dest_zone_id = 4;
+  string cargo_type = 5;
+  OrderPriority priority = 6;
+  map<string, string> extra_params = 7;
+}
+
+enum OrderPriority {
+  LOW = 0;
+  NORMAL = 1;
+  HIGH = 2;
+  URGENT = 3;
+}
+
+message OrderStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;
+  OrderState state = 3;
+  repeated string linked_mission_ids = 4;
+  string error_message = 5;
+}
+
+enum OrderState {
+  ORDER_RECEIVED = 0;
+  ORDER_PROCESSING = 1;
+  ORDER_COMPLETED = 2;
+  ORDER_PARTIALLY_COMPLETED = 3;
+  ORDER_FAILED = 4;
+}
+```
+
+---
+
+## 4. MQTT 계약 (VDA5050 3.0)
+
+관제 서버 ↔ 로봇/시뮬레이션 간 통신. VDA5050 3.0 표준을 따르며, 토픽 중간 레벨만 Probe 식별 체계로 확장한다.
+
+### 4.1 토픽 구조
+
+**포맷:**
+
+```
+probe/v3/{fleetId}/{serialNumber}/{topic}
+```
+
+**예시:**
+
+```
+probe/v3/fleet-a/SR-2024-001/order
+probe/v3/fleet-a/SR-2024-001/state
+probe/v3/fleet-a/SR-2024-002/instantActions
+probe/v3/fleet-b/HD-AMR-0051/connection
+```
+
+**토픽 레벨:**
+
+| 레벨 | 값 | 설명 |
+|------|-----|------|
+| interfaceName | `probe` | Probe 네임스페이스 |
+| majorVersion | `v3` | VDA5050 3.0 기반 |
+| fleetId | `fleet-a` | Fleet(관제 인스턴스) 식별자 |
+| serialNumber | `SR-2024-001` | 로봇 시리얼 번호 (제조사 부여, 사람이 읽을 수 있는 식별자) |
+| topic | `state` | VDA5050 토픽 이름 (아래 8종) |
+
+**설계 근거:**
+- VDA5050은 토픽 구조가 "not strictly defined"이며 토픽 이름만 mandatory
+- fleetId를 토픽 레벨에 포함하여 Fleet 서버가 `probe/v3/{fleetId}/+/{topic}`으로 구독 시 브로커 레벨 필터링 가능
+- serialNumber → robotId(UUID) 매핑은 시스템 내부 DB에서 관리
+- manufacturer, serialNumber는 VDA5050 메시지 헤더에도 포함되어 메시지 수준 식별 가능
+
+### 4.2 토픽 목록
+
+#### VDA5050 표준 토픽 (8종)
+
+| 토픽 | Publisher | Subscriber | QoS | 필수 여부 | Retained |
+|------|-----------|------------|-----|-----------|----------|
+| `order` | Fleet Control | Robot | 0 | mandatory | No |
+| `instantActions` | Fleet Control | Robot | 0 | mandatory | No |
+| `state` | Robot | Fleet Control | 0 | mandatory | No |
+| `visualization` | Robot | Visualization Systems | 0 | optional | No |
+| `connection` | Broker / Robot | Fleet Control | **1** | mandatory | **Yes** |
+| `factsheet` | Robot | Fleet Control | 0 | mandatory | **Yes** |
+| `zoneSet` | Fleet Control | Robot | 0 | optional | No |
+| `responses` | Fleet Control | Robot | 0 | optional | No |
+
+#### Probe 확장 토픽 (선택적)
+
+> 아래 토픽은 VDA5050 표준 동작에 영향을 주지 않는 **선택적 보조 정보**이다. 로봇이 구독하지 않아도 Fleet의 order 재계획으로 동일한 결과를 달성할 수 있다. 구독 시 로봇의 자율적 경로 판단이 향상된다.
+
+| 토픽 | 토픽 패턴 | Publisher | Subscriber | QoS | 설명 |
+|------|----------|-----------|------------|-----|------|
+| `worldSync` | `probe/v3/{fleetId}/broadcast/worldSync` | Fleet Control | All Robots | 0 | World Operational Layer 상태 변경 브로드캐스트 |
+
+**worldSync 토픽 특징:**
+- 토픽 경로에 `serialNumber`가 없음 — Fleet 전체 로봇에 브로드캐스트
+- 로봇은 `probe/v3/{fleetId}/broadcast/worldSync`를 구독하여 수신
+- 델타 이벤트 방식 (변경된 상태만 전송)
+
+**worldSync 메시지 구조:**
+
+```json
+{
+  "headerId": 42,
+  "timestamp": "2026-04-02T10:30:00.000Z",
+  "version": "3.0.0",
+  "fleetId": "fleet-a",
+  "worldPackHash": "sha256:abc123...",
+  "changes": [
+    {
+      "changeType": "ZONE_OCCUPANCY",
+      "resourceId": "zone-narrow-01",
+      "state": "OCCUPIED",
+      "occupiedBy": "SR-2024-002",
+      "simTimeMs": 1234567890
+    },
+    {
+      "changeType": "EQUIPMENT_STATUS",
+      "resourceId": "charger-03",
+      "state": "IN_USE",
+      "occupiedBy": "SR-2024-005",
+      "simTimeMs": 1234567890
+    },
+    {
+      "changeType": "RESOURCE_LEASE",
+      "resourceId": "elevator-01",
+      "state": "RESERVED",
+      "occupiedBy": "SR-2024-001",
+      "leaseExpiry": "2026-04-02T10:35:00.000Z",
+      "simTimeMs": 1234567890
+    },
+    {
+      "changeType": "DYNAMIC_OBSTACLE",
+      "resourceId": "obstacle-temp-01",
+      "polygon": [[1.0, 2.0], [3.0, 2.0], [3.0, 4.0], [1.0, 4.0]],
+      "state": "ACTIVE",
+      "simTimeMs": 1234567890
+    }
+  ]
+}
+```
+
+**changeType 열거:**
+
+| 타입 | 설명 | 로봇 활용 |
+|------|------|----------|
+| `ZONE_OCCUPANCY` | Zone 점유/해제 | 경로 계획 시 혼잡 Zone 회피 |
+| `EQUIPMENT_STATUS` | 장비 상태 변경 (사용 중/가용/장애) | 충전소/도어/엘리베이터 가용성 판단 |
+| `RESOURCE_LEASE` | 상호배타 자원 예약/해제 | 자원 대기/우회 판단 |
+| `DYNAMIC_OBSTACLE` | 동적 장애물 생성/제거 | 경로 재계획 |
+
+### 4.3 VDA5050 프로토콜 헤더
+
+모든 VDA5050 JSON 메시지에 포함되는 공통 헤더 (JSON 객체가 아닌 최상위 필드).
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `headerId` | uint32 | 토픽별 순번, 1씩 증가 |
+| `timestamp` | string | ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.fffZ`) |
+| `version` | string | VDA5050 프로토콜 버전 (`3.0.0`) |
+| `manufacturer` | string | 로봇 제조사 |
+| `serialNumber` | string | 로봇 시리얼 번호 |
+
+### 4.4 주요 메시지 구조
+
+#### 4.4.1 order (Fleet → Robot)
+
+로봇에 이동/작업 명령을 전달한다. nodes[]와 edges[]로 구성된 경로.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `orderId` | string | 주문 식별자 |
+| `orderUpdateId` | uint32 | 주문 업데이트 순번 (0부터 시작) |
+| `nodes` | node[] | 경유 노드 배열 |
+| `edges` | edge[] | 경유 에지 배열 |
+
+**node 핵심 필드:** `nodeId`, `sequenceId`, `released` (base/horizon 구분), `nodePosition` (x, y, theta, mapId), `actions[]`
+
+**edge 핵심 필드:** `edgeId`, `sequenceId`, `released`, `maxSpeed`, `orientation`, `trajectory` (NURBS), `corridor`, `actions[]`
+
+**base/horizon 구분:**
+- `released: true` = base — 로봇이 즉시 실행할 수 있는 확정 구간
+- `released: false` = horizon — 로봇이 사전 계획용으로 참조하되 실행하지 않는 구간
+
+#### 4.4.2 instantActions (Fleet → Robot)
+
+즉시 실행할 액션을 전달한다.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `actions` | action[] | 즉시 실행할 액션 배열 |
+
+**VDA5050 사전 정의 액션 (Probe에서 사용):**
+
+| 액션 | 설명 | Probe 매핑 |
+|------|------|-----------|
+| `cancelOrder` | 현재 주문 취소 | `Interrupt::CancelTask` |
+| `startPause` | 일시 정지 | `Interrupt::Pause` |
+| `stopPause` | 정지 해제 | `Interrupt::Resume` |
+| `stateRequest` | 상태 즉시 보고 요청 | — |
+| `factsheetRequest` | Factsheet 보고 요청 | — |
+| `startCharging` | 충전 시작 | EnergySchedule 연동 |
+| `stopCharging` | 충전 중지 | EnergySchedule 연동 |
+| `initPosition` | 초기 위치 설정 | LocalizationEngine |
+| `logReport` | 로그 보고 | — |
+| `shutdown` | 안전 종료 | — |
+| `updateCertificate` | 인증서 갱신 | MQTT 인증서 포함 |
+
+#### 4.4.3 state (Robot → Fleet)
+
+로봇의 전체 상태를 단일 메시지로 보고한다. 이벤트 발생 시 또는 **최소 30초 주기**로 발행.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `orderId` | string | 현재/마지막 주문 ID |
+| `orderUpdateId` | uint32 | 수신한 주문 업데이트 ID |
+| `lastNodeId` | string | 마지막 도달 노드 |
+| `lastNodeSequenceId` | uint32 | 마지막 도달 노드 sequenceId |
+| `nodeStates` | nodeState[] | 남은 노드 상태 |
+| `edgeStates` | edgeState[] | 남은 에지 상태 |
+| `mobileRobotPosition` | object | 현재 위치 (x, y, theta, mapId, localized) |
+| `velocity` | object | 현재 속도 (vx, vy, omega) |
+| `loads` | load[] | 적재물 정보 |
+| `driving` | boolean | 주행 중 여부 |
+| `paused` | boolean | 일시 정지 여부 |
+| `newBaseRequest` | boolean | base 연장 요청 |
+| `actionStates` | actionState[] | 주문 내 액션 상태 |
+| `instantActionStates` | actionState[] | 즉시 액션 상태 |
+| `powerSupply` | object | 배터리 (stateOfCharge, charging 등) |
+| `operatingMode` | string | AUTOMATIC / MANUAL / SERVICE 등 |
+| `errors` | error[] | 활성 에러 목록 |
+| `information` | info[] | 정보 메시지 (디버깅/시각화 전용) |
+| `safetyState` | object | 안전 상태 |
+| `maps` | map[] | 로봇에 로드된 맵 목록 |
+| `zoneRequests` | zoneRequest[] | Zone 진입 요청 (interactive zone) |
+| `edgeRequests` | edgeRequest[] | Corridor 사용 요청 |
+
+**state 발행 트리거:**
+- 주문 수신/업데이트
+- 적재물 변경
+- 에러 변경
+- operatingMode 변경
+- driving 필드 변경
+- paused 필드 변경
+- safetyState 변경
+- newBaseRequest 변경
+- 최소 30초 주기 (heartbeat)
+
+#### 4.4.4 connection (Broker/Robot → Fleet)
+
+로봇 연결 상태 감지.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `connectionState` | string | `ONLINE` / `OFFLINE` / `CONNECTION_BROKEN` |
+
+**운영 절차:**
+1. 로봇 연결 시: Last Will을 `CONNECTION_BROKEN`으로 설정 → `ONLINE` 발행
+2. 로봇 정상 종료 시: `OFFLINE` 발행 → MQTT 연결 해제
+3. 비정상 단절 시: 브로커가 Last Will(`CONNECTION_BROKEN`)을 자동 발행
+4. 모든 connection 메시지는 `retained` 플래그 사용
+
+#### 4.4.5 visualization (Robot → Visualization)
+
+고빈도 위치 + 궤적 업데이트. update rate는 integrator 정의.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `mobileRobotPosition` | object | 현재 위치 |
+| `velocity` | object | 현재 속도 |
+| `plannedPath` | object | 계획 경로 (NURBS) |
+| `intermediatePath` | object | 근접 경로 (polyline + ETA) |
+
+#### 4.4.6 factsheet (Robot → Fleet)
+
+로봇 스펙시트. `retained` 플래그 사용. `factsheetRequest` instant action으로 요청.
+
+#### 4.4.7 zoneSet (Fleet → Robot)
+
+Zone 정의 전송. mapId + zoneSetId + zones[] 구조.
+
+#### 4.4.8 responses (Fleet → Robot)
+
+Zone/Corridor 진입 요청에 대한 응답.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (프로토콜 헤더) | | §4.3 참조 |
+| `responses` | response[] | 응답 배열 |
+
+**response 구조:** `requestId`, `grantType` (GRANTED / QUEUED / REJECTED / REVOKED), `leaseExpiry` (ISO 8601 UTC, 선택)
+
+### 4.5 Probe ↔ VDA5050 매핑
+
+| Probe 내부 (Level 1) | VDA5050 (Level 2) | 변환 위치 |
+|----------------------|-------------------|----------|
+| `Interrupt::CancelTask` | `cancelOrder` instant action | probe-adapter-vda5050 |
+| `Interrupt::Pause` | `startPause` instant action | probe-adapter-vda5050 |
+| `Interrupt::Resume` | `stopPause` instant action | probe-adapter-vda5050 |
+| `Interrupt::EmergencyStop` | E-Stop (safety mechanism) | probe-adapter-vda5050 |
+| `TaskSpec` | VDA5050 `order` (nodes + edges + actions) | probe-adapter-vda5050 |
+| `RobotStateUpdated` | VDA5050 `state` (파싱·변환) | probe-adapter-vda5050 |
+| `RobotTaskEvent` | VDA5050 `state.actionStates` (파싱) | probe-adapter-vda5050 |
+| `EnergySchedule` trigger | `startCharging` / `stopCharging` | probe-adapter-vda5050 |
+| `ResourceLease` (Zone) | `zoneSet` + `responses` | probe-adapter-vda5050 |
+| `WorldStateChanged` (Operational Layer) | Probe 확장 `worldSync` 토픽 | Fleet (WorldSyncService) |
+
+### 4.6 MQTT 브로커 구성
+
+| 항목 | 값 |
+|------|-----|
+| 기본 브로커 | rumqttd (관제 서버에 임베드) |
+| 외부 브로커 옵션 | EMQX, Mosquitto 등 (설정으로 전환 가능) |
+| MQTT 버전 | 3.1.1 이상 |
+| TLS | 운영 환경 필수 (CON-TLS) |
+| 인증 | 사용자명/비밀번호 또는 클라이언트 인증서 |
+
+---
+
+## 5. REST API 계약 (클라이언트 ↔ 서버)
+
+CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
+
+### 5.1 공통 규칙
+
+| 항목 | 규칙 |
+|------|------|
+| Base URL | `https://{host}:{port}/api/v1` |
+| Content-Type | `application/json` |
+| 인증 | `Authorization: Bearer <JWT>` |
+| 페이지네이션 | `?page=0&page_size=20` (기본), 응답에 `total_count` 포함 |
+| 정렬 | `?sort=field:asc` 또는 `?sort=field:desc` |
+| 필터 | `?filter[field]=value` |
+| 에러 응답 | HTTP 상태 코드 + `ErrorDetail` JSON body |
+| 동시 수정 | Optimistic Locking (`If-Match` / `ETag` 헤더) |
+
+**HTTP 상태 코드 매핑:**
+
+| 코드 | 사용 |
+|------|------|
+| 200 | 조회/수정 성공 |
+| 201 | 생성 성공 |
+| 204 | 삭제 성공 |
+| 400 | 잘못된 요청 (유효성 검사 실패) |
+| 401 | 인증 실패 |
+| 403 | 권한 부족 |
+| 404 | 리소스 없음 |
+| 409 | 충돌 (동시 수정, 중복, 상태 위반) |
+| 422 | 비즈니스 규칙 위반 |
+| 500 | 서버 내부 오류 |
+
+### 5.2 솔루션 관리 서버 REST API
+
+클라이언트의 **솔루션 관리 뷰**가 호출하는 엔드포인트.
+
+#### 5.2.1 인증
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/auth/login` | 로그인 → JWT 발급 |
+| POST | `/api/v1/auth/refresh` | Access Token 갱신 |
+| POST | `/api/v1/auth/logout` | 로그아웃 (토큰 무효화) |
+
+#### 5.2.2 사용자 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/users` | 사용자 생성 |
+| GET | `/api/v1/users` | 사용자 목록 조회 |
+| GET | `/api/v1/users/{id}` | 사용자 상세 조회 |
+| PUT | `/api/v1/users/{id}` | 사용자 수정 |
+| DELETE | `/api/v1/users/{id}` | 사용자 논리 삭제 (BR-SOL-05) |
+
+#### 5.2.3 레이아웃 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/layouts` | 레이아웃 생성 |
+| GET | `/api/v1/layouts` | 레이아웃 목록 |
+| GET | `/api/v1/layouts/{id}` | 레이아웃 상세 |
+| PUT | `/api/v1/layouts/{id}` | 레이아웃 수정 |
+| DELETE | `/api/v1/layouts/{id}` | 레이아웃 삭제 |
+| POST | `/api/v1/layouts/{id}/upload-cad` | CAD(DXF/DWG) 파일 업로드 |
+| POST | `/api/v1/layouts/{id}/generate-world-pack` | World Pack(IR) 생성 (BR-SOL-07) |
+| GET | `/api/v1/layouts/{id}/world-pack` | World Pack 다운로드 |
+
+#### 5.2.4 로봇 모델 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/robot-models` | 로봇 모델 생성 |
+| GET | `/api/v1/robot-models` | 모델 목록 |
+| GET | `/api/v1/robot-models/{id}` | 모델 상세 (Capability 포함) |
+| PUT | `/api/v1/robot-models/{id}` | 모델 수정 |
+| DELETE | `/api/v1/robot-models/{id}` | 모델 삭제 |
+| POST | `/api/v1/robot-models/{id}/instances` | 로봇 인스턴스 생성 |
+| GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |
+| PUT | `/api/v1/robot-instances/{id}` | 인스턴스 수정 (Capability 오버라이드) |
+
+#### 5.2.5 장비 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/equipments` | 장비 생성 |
+| GET | `/api/v1/equipments` | 장비 목록 |
+| GET | `/api/v1/equipments/{id}` | 장비 상세 |
+| PUT | `/api/v1/equipments/{id}` | 장비 수정 |
+| DELETE | `/api/v1/equipments/{id}` | 장비 삭제 (참조 무결성 확인) |
+
+#### 5.2.6 운반물 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/cargos` | 운반물 타입 생성 |
+| GET | `/api/v1/cargos` | 운반물 타입 목록 |
+| PUT | `/api/v1/cargos/{id}` | 운반물 타입 수정 |
+| POST | `/api/v1/cargos/{id}/instances` | 운반물 인스턴스 생성 |
+
+#### 5.2.7 작업지시서 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/work-instructions` | 작업지시서 Pack 생성 |
+| GET | `/api/v1/work-instructions` | 지시서 목록 |
+| GET | `/api/v1/work-instructions/{id}` | 지시서 상세 (Steps 포함) |
+| PUT | `/api/v1/work-instructions/{id}` | 지시서 수정 |
+| POST | `/api/v1/work-instructions/{id}/approve` | 지시서 승인 (BR-SOL-08) |
+
+#### 5.2.8 SW 패키지 관리
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/sw-packages` | SW 패키지 업로드 + 검증 (BR-SOL-04) |
+| GET | `/api/v1/sw-packages` | 패키지 목록 |
+| GET | `/api/v1/sw-packages/{id}` | 패키지 상세 |
+| DELETE | `/api/v1/sw-packages/{id}` | 패키지 삭제 |
+
+#### 5.2.9 솔루션 라이프사이클
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/solutions` | 솔루션 생성 |
+| GET | `/api/v1/solutions` | 솔루션 목록 |
+| GET | `/api/v1/solutions/{id}` | 솔루션 상세 |
+| PUT | `/api/v1/solutions/{id}` | 솔루션 구성 수정 |
+| DELETE | `/api/v1/solutions/{id}` | 솔루션 삭제 (BR-SOL-01: Running 시 거부) |
+| POST | `/api/v1/solutions/{id}/start` | 솔루션 시작 (body: profile) |
+| POST | `/api/v1/solutions/{id}/stop` | 솔루션 정지 (body: mode) |
+| GET | `/api/v1/solutions/{id}/status` | 솔루션 실행 상태 조회 |
+| POST | `/api/v1/solutions/{id}/promote` | Promotion Gate 점검 + 승격 (BR-SOL-03) |
+
+#### 5.2.10 OTA 배포
+
+| Method | Path | 설명 |
+|--------|------|------|
+| GET | `/api/v1/agents` | 등록된 에이전트 목록 |
+| GET | `/api/v1/agents/{id}` | 에이전트 상세 (헬스, SW 목록) |
+| POST | `/api/v1/agents/deploy` | OTA 배포 실행 |
+| GET | `/api/v1/agents/{id}/deploy-history` | 배포 이력 조회 |
+
+### 5.3 관제 서버 REST API
+
+클라이언트의 **관제 뷰 + 분석 뷰**가 호출하는 엔드포인트. 솔루션이 Running 상태일 때만 유효 (BR-CLI-01).
+
+#### 5.3.1 관제 현황
+
+| Method | Path | 설명 |
+|--------|------|------|
+| GET | `/api/v1/fleet/status` | Fleet 전체 상태 (로봇 요약, 미션 요약, KPI) |
+| GET | `/api/v1/fleet/robots` | 로봇 목록 (위치, 상태, 배터리) |
+| GET | `/api/v1/fleet/robots/{id}` | 로봇 상세 |
+
+#### 5.3.2 Mission / Order
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/v1/fleet/missions` | Mission 제출 |
+| GET | `/api/v1/fleet/missions` | Mission 목록 |
+| GET | `/api/v1/fleet/missions/{id}` | Mission 상세 (Task DAG 포함) |
+| POST | `/api/v1/fleet/missions/{id}/cancel` | Mission 취소 |
+| GET | `/api/v1/fleet/orders` | Order 목록 |
+| GET | `/api/v1/fleet/orders/{id}` | Order 상세 |
+
+#### 5.3.3 이벤트 / 분석
+
+| Method | Path | 설명 |
+|--------|------|------|
+| GET | `/api/v1/fleet/events` | 이벤트 로그 조회 (시간 범위 필터) |
+| GET | `/api/v1/fleet/kpi` | KPI 리포트 (Makespan, Utilization, Autonomy) |
+| GET | `/api/v1/fleet/run-bundles` | Run Bundle 목록 |
+| GET | `/api/v1/fleet/run-bundles/{id}` | Run Bundle 상세 |
+| POST | `/api/v1/fleet/run-bundles/{id}/replay` | Replay 시작 |
+
+#### 5.3.4 트래픽 / 자원
+
+| Method | Path | 설명 |
+|--------|------|------|
+| GET | `/api/v1/fleet/traffic-incidents` | 교통 인시던트 목록 |
+| GET | `/api/v1/fleet/resource-leases` | 자원 점유 목록 |
+| GET | `/api/v1/fleet/energy-schedules` | 충전 스케줄 목록 |
+
+---
+
+## 6. WebSocket 계약 (클라이언트 ↔ 서버)
+
+실시간 스트림. JSON 인코딩. 향후 Protobuf 전환 가능.
+
+### 6.1 연결
+
+| 항목 | 값 |
+|------|-----|
+| 엔드포인트 | `wss://{host}:{port}/ws/v1` |
+| 인증 | 핸드셰이크 시 `Authorization` 헤더 또는 연결 직후 첫 메시지로 JWT 전달 |
+| 하트비트 | WebSocket ping/pong (30초 간격) |
+| 재연결 | 클라이언트 책임 (Exponential Backoff 권장) |
+
+### 6.2 메시지 프레임 구조
+
+모든 WebSocket 메시지는 다음 JSON 구조를 따른다:
+
+```json
+{
+  "type": "subscribe | unsubscribe | data | error",
+  "channel": "채널명",
+  "payload": { ... },
+  "request_id": "UUID (선택, 요청-응답 매칭용)"
+}
+```
+
+### 6.3 채널 정의
+
+#### 6.3.1 관제 서버 WebSocket 채널
+
+| 채널 | 방향 | 빈도 | 설명 |
+|------|------|------|------|
+| `fleet.robots.positions` | 서버→클라이언트 | 높음 (초당 3~10) | 전체 로봇 위치 배치 업데이트 |
+| `fleet.robots.{robotId}.state` | 서버→클라이언트 | 중간 | 특정 로봇 상세 상태 |
+| `fleet.events` | 서버→클라이언트 | 중간 | 실시간 이벤트 피드 (ProbeEvent) |
+| `fleet.kpi` | 서버→클라이언트 | 낮음 (수초 간격) | KPI 라이브 스냅샷 |
+| `fleet.missions.{missionId}` | 서버→클라이언트 | 중간 | Mission 진행 상태 |
+| `fleet.traffic` | 서버→클라이언트 | 낮음 | 교통 인시던트 실시간 |
+| `fleet.alerts` | 서버→클라이언트 | 낮음 | 경고/알림 |
+
+**구독 예시:**
+
+```json
+{
+  "type": "subscribe",
+  "channel": "fleet.robots.positions",
+  "request_id": "abc-123"
+}
+```
+
+**데이터 예시 (`fleet.robots.positions`):**
+
+```json
+{
+  "type": "data",
+  "channel": "fleet.robots.positions",
+  "payload": {
+    "sim_time_ms": 1234567890,
+    "robots": [
+      {
+        "robot_id": "a3f1b2c4-...",
+        "serial_number": "SR-2024-001",
+        "x": 12.34,
+        "y": 56.78,
+        "theta": 1.57,
+        "map_id": "floor-1",
+        "driving": true,
+        "battery_soc": 85.2
+      }
+    ]
+  }
+}
+```
+
+#### 6.3.2 솔루션 관리 서버 WebSocket 채널
+
+| 채널 | 방향 | 빈도 | 설명 |
+|------|------|------|------|
+| `solution.{solutionId}.status` | 서버→클라이언트 | 낮음 | 솔루션 상태 변경 |
+| `agents.{agentId}.update` | 서버→클라이언트 | 낮음 | OTA 배포 진행 상태 |
+
+#### 6.3.3 주행 뷰 WebSocket 채널 (양방향)
+
+| 채널 | 방향 | 빈도 | 설명 |
+|------|------|------|------|
+| `robot.{robotId}.detail` | 서버→클라이언트 | 높음 | 센서 데이터, 내부 상태, 경로 |
+| `robot.{robotId}.manual` | **클라이언트→서버** | 높음 | 수동 조작 명령 (조이스틱 입력) |
+
+**수동 조작 메시지:**
+
+```json
+{
+  "type": "data",
+  "channel": "robot.a3f1b2c4-.../manual",
+  "payload": {
+    "vx": 0.5,
+    "vy": 0.0,
+    "omega": 0.1,
+    "timestamp": "2026-04-02T10:30:00.000Z"
+  }
+}
+```
+
+### 6.4 Protobuf 전환 전략
+
+현재 JSON 기본. 클라이언트 팬아웃 병목 측정 후 고빈도 채널만 선택적으로 Protobuf 전환 가능.
+
+**전환 시 변경 범위:**
+- 서버: WebSocket 핸들러에서 `serde_json` → `prost` 직렬화 교체
+- 클라이언트: `ts-proto` 생성 디코더 추가, WebSocket `binaryType = "arraybuffer"` 설정
+- 채널별 독립 전환 가능 (고빈도 채널만 Protobuf, 저빈도는 JSON 유지)
+
+**전환 후보 (우선순위):**
+1. `fleet.robots.positions` — 최고빈도, 팬아웃 영향 최대
+2. `robot.{robotId}.detail` — 센서 데이터 고빈도
+3. 나머지 — 측정 결과에 따라 판단
+
+---
+
+## 7. WASM 공유 API
+
+클라이언트가 서버와 동일한 도메인 로직을 브라우저에서 실행하기 위한 WASM 인터페이스.
+
+### 7.1 공유 대상 크레이트
+
+| 크레이트 | WASM target | 클라이언트 용도 |
+|---------|-------------|---------------|
+| `probe-world` | `wasm32-unknown-unknown` | IR 파싱, 좌표 변환, Zone 질의, 충돌 검사 |
+| `probe-event` | `wasm32-unknown-unknown` | ProbeEvent 타입 공유, KPI 계산/표시 |
+
+### 7.2 공개 함수 (wasm-bindgen)
+
+```rust
+// probe-world WASM API (예시)
+
+#[wasm_bindgen]
+pub fn parse_world_pack(data: &[u8]) -> JsValue;       // World Pack 파싱
+#[wasm_bindgen]
+pub fn transform_coordinates(x: f64, y: f64, from: &str, to: &str) -> JsValue;
+#[wasm_bindgen]
+pub fn query_zones_at_point(world: &JsValue, x: f64, y: f64) -> JsValue;
+#[wasm_bindgen]
+pub fn check_collision(world: &JsValue, polygon: &JsValue) -> bool;
+#[wasm_bindgen]
+pub fn find_route(world: &JsValue, from_node: &str, to_node: &str) -> JsValue;
+```
+
+### 7.3 WASM 빌드 제약
+
+- I/O, 네트워크, 파일 시스템 의존 제거 필수
+- `#[cfg(target_arch = "wasm32")]` 조건부 컴파일로 분리
+- wasm-pack → npm 패키지로 빌드, React에서 import
+
+---
+
+## 8. 확장 포인트
+
+현재 확정된 프로토콜 외에 향후 추가될 수 있는 통신 계약. RobotAdapter Trait이 프로토콜 확장의 경계이다.
+
+### 8.1 ROS2 (DDS)
+
+| 항목 | 계획 |
+|------|------|
+| 구현체 | `probe-adapter-ros2` (adapters/ 디렉토리) |
+| 프로토콜 | DDS (ROS2 네이티브) |
+| 인코딩 | CDR |
+| 상태 | 미확정, Design Phase에서 필요성 확인 후 결정 |
+| 영향 범위 | Adapter 추가만으로 기존 코드 변경 없음 |
+
+### 8.2 Custom Protocol Adapter
+
+| 항목 | 계획 |
+|------|------|
+| 구현체 | `probe-adapter-custom` (벤더별) |
+| 프로토콜 | 벤더 정의 |
+| 상태 | 미확정 |
+| 영향 범위 | Adapter 추가만으로 기존 코드 변경 없음 |
+
+---
+
+## 9. 제약 사항
+
+| 항목 | 값 | 비고 |
+|------|-----|------|
+| gRPC 최대 메시지 크기 | 4 MB (기본값), WorldPack 전송 시 streaming 사용 | tonic 설정 |
+| REST 최대 요청 크기 | 50 MB (CAD 파일 업로드) | Axum 설정 |
+| WebSocket 최대 프레임 크기 | 64 KB | JSON 메시지 기준 |
+| MQTT 최대 페이로드 | 256 KB (VDA5050 권장) | 브로커 설정 |
+| REST 타임아웃 | 30초 (기본) | 파일 업로드 제외 |
+| gRPC 타임아웃 | 10초 (기본), 30초 (InitFleet) | 서비스별 차등 |
+| WebSocket 하트비트 | 30초 ping/pong | |
+| VDA5050 state 최소 주기 | 30초 | VDA5050 스펙 |
+| TLS | 운영 환경 필수 (모든 프로토콜) | NFR-SEC-002 |
+| MQTT QoS | 0 (기본), 1 (connection 토픽만) | VDA5050 스펙 |
+
+---
+
+## 10. 가정 (Assumptions)
 
 | ID | 가정 | 영향 |
 |----|------|------|
-| 없음 | 현재 등록 가정 없음 | |
+| ASM-IC-001 | tonic-web 또는 Axum 내장 gRPC-Web 없이, 클라이언트는 REST+WebSocket만 사용한다 | 클라이언트 통신 전략 |
+| ASM-IC-002 | .proto 파일에서 `ts-proto` 또는 동급 도구로 TypeScript 타입을 자동 생성할 수 있다 | 스키마 SSOT 전략 |
+| ASM-IC-003 | rumqttd 내장 브로커가 300대 이하 로봇에서 충분한 성능을 제공한다 | MQTT 브로커 선택 |
+| ASM-IC-004 | VDA5050 3.0 JSON 스키마가 Probe의 로봇 제어 요건을 충족한다 | VDA5050 채택 |
+| ASM-IC-005 | WebSocket JSON 인코딩이 클라이언트 20대 이하 환경에서 병목이 되지 않는다 | WebSocket 인코딩 |
 
 ---
 
-## 6. 미확정 사항 (Open Questions)
+## 11. 미확정 사항 (Open Questions)
 
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
-| 없음 | - | - | - |
+| OQ-IC-001 | WebSocket Protobuf 전환 기준 | 클라이언트 몇 대, 어느 대역폭에서 전환할지 측정 기준 | Open |
+| OQ-IC-002 | REST API 버전 관리 | URL 경로 버전(`/v1/`) vs Accept 헤더 버전 | Open (현재 URL 경로 방식) |
+| OQ-IC-003 | MQTT 브로커 HA | rumqttd 단일 인스턴스 → 이중화 필요 시 전략 | Open |
+| OQ-IC-004 | gRPC reflection | 개발 편의를 위한 gRPC reflection 서비스 활성화 여부 | Open |
+| OQ-IC-005 | WebSocket 인증 갱신 | 장기 연결에서 JWT 만료 시 재인증 절차 | Open |
 
 ---
 
-## 7. 관련 근거 / 출처 (Evidence & Sources)
+## 12. 관련 근거 / 출처 (Evidence & Sources)
 
-| ID | 근거 | 출처 문서/대화 | 비고 |
-|----|------|---------------|------|
-| 없음 | 현재 등록 근거 없음 | | |
+| ID | 근거 | 출처 문서 | 비고 |
+|----|------|----------|------|
+| SRC-IC-001 | VDA5050 3.0 토픽 구조, 메시지 스펙 | `imported_context/VDA5050_EN.md` | §4 |
+| SRC-IC-002 | RobotAdapter Trait dispatch/interrupt 이원 구조 | ADR-001 | §4.5 매핑 |
+| SRC-IC-003 | Capability 동적 HashSet | ADR-002 | §3.2 RobotConfig |
+| SRC-IC-004 | gRPC (tonic) 서버 간 통신 확정 | `tech_stack.md` | §3 전체 |
+| SRC-IC-005 | 기능 시나리오 (7 FUNC-*) | `functional_spec.md` | §5 REST API 도출 |
+| SRC-IC-006 | 도메인 모델 컨텍스트 간 관계 | `domain_model.md` §4.1 | §1.1 프로토콜 맵 |
+| SRC-IC-007 | MQTT 토픽 구조 결정 | 세션 #006 논의 | §4.1 |
+| SRC-IC-008 | REST + WebSocket + .proto SSOT 전략 | 세션 #006 논의 (OQ-DM-003 해소) | §1.2, §5, §6 |
+| SRC-IC-009 | Work Instruction Pack Fleet 중계 + 캐시 전략 | 세션 #006 논의 | §3.3.1 |
+| SRC-IC-010 | Probe 확장 worldSync 토픽 | 세션 #006 논의, `domain_model.md` §4.1 World→Robot OHS | §4.2 |
