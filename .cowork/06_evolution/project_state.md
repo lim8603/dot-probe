@@ -47,10 +47,10 @@
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
 - **Design Phase 진행 중** (ADR-003 + data_model 완료, 세션 #007)
-- ADR-003: File + Redis Stream + TimescaleDB 3계층 이벤트 파이프라인 확정
-- data_model.md v1.0: PG 13테이블, TimescaleDB 2 hypertable + 9테이블, Redis 3키, SQLite 3테이블, InfluxDB 1 measurement
-- domain_model.md v1.1 Approved (2026-04-03)
+- ADR-003 확정, data_model v1.0 리뷰 완료, domain_model v1.1 Approved
+- ui_spec.md v1.0 작성 완료 (MUI/ECharts/Redux Toolkit/react-i18next/dxf-rs 확정)
 - 용어 변경: 운반물(Cargo) → 페이로드(Payload) 일괄 반영
+- 프론트엔드 라이브러리 전체 확정 (tech_stack 미확정 항목 해소)
 
 ---
 
@@ -69,8 +69,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. Design Phase 잔여 산출물 확인 (ui_spec 등)
-2. data_model.md Approved 전환 (리뷰 완료, Human 승인 대기)
+1. ui_spec.md 리뷰
+2. Design Phase Quality Gate 점검
 3. Build Phase 준비 (Milestone/Task 설계)
 
 ---

@@ -51,10 +51,10 @@
 | PWA | vite-plugin-pwa | 최신 | PC 앱 설치(Chrome/Edge), 태블릿 홈 화면 추가, 네이티브 앱 없이 앱 경험 제공 | |
 | 맵 렌더링 (기본) | MapLibre GL JS | 최신 | WebGL 기반 2D 타일 + 벡터 오버레이, 오픈소스(MapBox 포크) | MapRenderer 인터페이스로 교체 가능 |
 | 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
-| 차트 | 미확정 (후보: Apache ECharts, Recharts) | | Design Phase에서 선정 | KPI 대시보드, 리포트 |
-| UI 컴포넌트 | 미확정 (후보: Ant Design, shadcn/ui) | | Design Phase에서 선정 | CRUD 폼, 테이블, 레이아웃 |
-| 상태 관리 | 미확정 (후보: Zustand) | | Design Phase에서 선정 | |
-| i18n | 미확정 (후보: react-i18next) | | Design Phase에서 선정 | 한국어/영어/중국어 |
+| 차트 | Apache ECharts | 5.x | Canvas 렌더링으로 대량 데이터 성능, 실시간 증분 업데이트(appendData), KPI Gauge/트렌드/비교 커버 | echarts-for-react 래퍼, ui_spec.md |
+| UI 컴포넌트 | MUI (Material UI) | 6.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid (무료) + Tanstack Table 조합, ui_spec.md |
+| 상태 관리 | Redux Toolkit | 2.x | DevTools 타임트래블 디버깅, 명확한 상태 추적, createListenerMiddleware로 WebSocket 이벤트 처리 | ui_spec.md |
+| i18n | react-i18next | 최신 | Vite SPA 호환, 동적 언어 전환, namespace 분리 | 한국어/영어/중국어, MUI locale 동시 전환, ui_spec.md |
 
 ### 보안
 
@@ -84,8 +84,8 @@
 
 | 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
 |------|------|----------|----------|------|
-| DXF (1차) | 미확정 (후보: dxf-rs) | | DXF는 공개 포맷, Rust 라이브러리 지원 양호. 1차 지원 | Design Phase에서 선정 |
-| DWG (2차) | 미확정 | | Autodesk 독점 포맷, Rust 라이브러리 1개뿐. 선택적 지원, 실현 가능성 검토 필요 | Design Phase에서 검토 |
+| DXF (1차) | dxf-rs (Rust → WASM) | 최신 | 서버와 동일 Rust 파싱 로직 공유 (Simulation-First), WASM으로 대형 CAD 성능 유리. Build Phase 초기 검증 필요 | fallback: dxf-parser (JS), ui_spec.md |
+| DWG (2차) | 미확정 | | Autodesk 독점 포맷, Rust 라이브러리 1개뿐. 선택적 지원, 실현 가능성 검토 필요 | OQ-UI-004 |
 
 ### 배포
 
@@ -110,6 +110,10 @@
 | Mosquitto | MQTT 브로커 | 클러스터링 미지원, 300대 초과 시 수평 확장 불가 | rumqttd 내장 + 외부 옵션 |
 | EMQX | MQTT 브로커 | 외부 설치 필요, 오픈소스 사용자 진입 장벽 | rumqttd 내장 기본, EMQX는 외부 옵션으로 지원 |
 | NATS | 서버 간 통신 | 스키마 강제 없음, gRPC 대비 타입 안전성 부족 | gRPC (tonic) 채택 |
+| Ant Design 5 | UI 컴포넌트 후보 | CRUD ProTable 생산성 우수하나 디자인 톤이 MUI 대비 제한적 | MUI 채택 |
+| shadcn/ui | UI 컴포넌트 후보 | 커스터마이징 자유도 높으나 기본 CRUD 직접 구현 부담, i18n 미내장 | MUI 채택 |
+| Recharts | 차트 후보 | SVG 기반으로 대량 데이터 성능 열세, 실시간 증분 업데이트 미지원 | ECharts 채택 |
+| Zustand | 상태 관리 후보 | 경량·보일러플레이트 최소이나 DevTools 디버깅/상태 추적이 Redux 대비 약함 | Redux Toolkit 채택 |
 
 ---
 
