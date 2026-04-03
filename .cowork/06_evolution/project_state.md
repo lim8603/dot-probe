@@ -23,9 +23,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-02 |
+| 마지막 갱신일 | 2026-04-03 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-02_001.md |
+| 참조 세션 로그 | session_2026-04-03_001.md |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,15 +41,16 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Design Phase 진행 중.** interface_contract.md v1.0 작성 완료 (gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WebSocket 채널). OQ-DM-003 해소.
+**Design Phase 진행 중.** ADR-003 확정 (File + Redis + TimescaleDB 3계층 파이프라인), data_model.md v1.0 작성 완료 (5개 저장소 전체 스키마).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **Design Phase 진행 중** (interface_contract v1.0 완료, 세션 #006)
-- interface_contract.md v1.0: gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WebSocket, WASM
-- domain_model.md v1.1: 10 BC, 19 Aggregates, proto/ 구조에 simulation.proto 추가
-- 대기: data_model, ADR-003
+- **Design Phase 진행 중** (ADR-003 + data_model 완료, 세션 #007)
+- ADR-003: File + Redis Stream + TimescaleDB 3계층 이벤트 파이프라인 확정
+- data_model.md v1.0: PG 13테이블, TimescaleDB 2 hypertable + 9테이블, Redis 3키, SQLite 3테이블, InfluxDB 1 measurement
+- domain_model.md v1.1 Approved (2026-04-03)
+- 용어 변경: 운반물(Cargo) → 페이로드(Payload) 일괄 반영
 
 ---
 
@@ -68,19 +69,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. data_model.md (PostgreSQL/SQLite/InfluxDB/Event Log 스키마 — interface_contract 기반)
-2. ADR-003 (TimescaleDB vs 대안 비교 — data_model과 병행)
-3. domain_model.md v1.1 → Approved 전환
+1. Design Phase 잔여 산출물 확인 (ui_spec 등)
+2. data_model.md Approved 전환 (리뷰 완료, Human 승인 대기)
+3. Build Phase 준비 (Milestone/Task 설계)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **Design Phase 진행 중** (세션 #006)
-- interface_contract.md v1.0 완료: 전체 통신 계약 확정 (gRPC/MQTT/REST/WS/WASM)
-- 주요 결정: REST+WS 클라이언트 통신, MQTT 토픽 `probe/v3/{fleetId}/{serialNumber}/{topic}`, WI Pack Fleet 캐시
-- 다음: data_model → ADR-003 → domain_model Approved
+- **Design Phase 진행 중** (세션 #007)
+- ADR-003 확정: Event Log 3계층 파이프라인 (File SSOT + Redis Stream 버퍼/Live Rewind + TimescaleDB 영구 인덱스)
+- data_model.md v1.0 작성 완료: 5개 저장소 전체 스키마 + Event Log 파일 포맷
+- 다음: data_model 리뷰 → domain_model Approved
 
 ---
 
@@ -113,6 +114,7 @@
 |----|------|-----------|------|
 | ADR-001 | RobotAdapter Trait dispatch/interrupt 이원 구조 | `adrs/ADR-001_RobotAdapter_Trait_API_Redesign.md` | 2026-03-30 |
 | ADR-002 | Capability 동적 HashSet + Well-Known 상수 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 2026-03-30 |
+| ADR-003 | Event Log 저장 파이프라인 — File + Redis + TimescaleDB 3계층 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | 2026-04-03 |
 
 ---
 
@@ -121,8 +123,9 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `03_design_artifacts/interface_contract.md` | v1.0 작성 (gRPC 5서비스, MQTT 9토픽, REST ~55 엔드포인트, WS, WASM) | Design |
-| `03_design_artifacts/domain_model.md` | proto/ 구조에 simulation.proto 추가 | Design |
+| `03_design_artifacts/adrs/ADR-003_EventLog_Storage_Pipeline.md` | 신규 — 3계층 파이프라인 아키텍처 | ADR-003 |
+| `03_design_artifacts/data_model.md` | v1.0 전체 작성 — 5개 저장소 스키마 + Event Log 파일 포맷 | Design |
+| `03_design_artifacts/tech_stack.md` | CON-006 확정, Redis 추가, PG 16+ | ADR-003 |
 
 ---
 

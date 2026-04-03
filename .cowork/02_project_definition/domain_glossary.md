@@ -42,6 +42,7 @@
 | Simulation Fidelity | 시뮬레이션 정밀도 | 시뮬레이션의 물리적 정확도 수준. Low (순수 논리, 빠름), Medium (키네마틱스 고려, 기본), High (동역학 시뮬레이션, 느림·정확). | INT-002 |
 | Determinism Input Set | 결정론 입력 집합 | 재현 가능한 실행을 규정하는 최소 입력 집합. `seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + external_inputs`가 고정되면 Event Log와 KPI가 동일하게 재현된다. | INT-002 |
 | Order | 오더 | 상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령. 출발지+목적지 이송 요청 등. 관제 서버 내 Order Adapter에서 Mission으로 변환된다. | INT-004, INT-007 |
+| Payload | 페이로드 | 로봇이 이송하는 대상물의 기준정보. 명칭, 무게, 부피, 재질 등 타입 정의와 시리얼 번호 기반 인스턴스 관리를 포함한다. VDA5050의 `load`(로봇에 현재 적재된 물건)와 구분되는 기준정보 레벨 용어. | INT-001 |
 | Mission | 미션 | 운영자의 의도를 구조화한 실행 입력(JSON). 계획(plan)이 아닌 의도(intent). 로봇 ID·경로·알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | INT-004 |
 | Task | 태스크 | "할 일"의 최소 단위인 의도 단위 작업 명세. `type + target + constraints + parameters`로 표현. Probe가 UUID를 발급하며 추적·감사·Replay의 기준이 된다. | INT-004 |
 | Orchestrator | 오케스트레이터 | Mission을 sim_time 위에서 실행 상태로 전개하는 미션 실행 엔진. Task DAG를 분석하고, Algorithm Plugin을 호출하여 Task를 로봇에게 할당하며, 모든 과정을 Event로 기록한다. | INT-004 |

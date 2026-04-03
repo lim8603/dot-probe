@@ -8,62 +8,1068 @@
 
 | 항목 | 내용 |
 |------|------|
-| 관련 Intent | 활성 Intent 또는 관련 `INT-*` 참조 |
-| 저장소 유형 | RDBMS / TimeSeries / Document / In-Memory |
-| 기술 스택 | |
-| 버전 | 프로젝트 기준 |
+| 관련 Intent | INT-001 ~ INT-007 |
+| 저장소 유형 | PostgreSQL (RDBMS) · TimescaleDB (Time-series) · Redis (Cache/Buffer) · SQLite (Embedded RDBMS) · InfluxDB (Sensor Time-series) · Append-only File (Event Log SSOT) |
+| 기술 스택 | PostgreSQL 16+, TimescaleDB 확장, Redis 7, SQLite 3, InfluxDB 2.x OSS |
+| 버전 | 1.0 |
+| 상태 | Draft |
+| 작성일 | 2026-04-03 |
 
 ---
 
-## 1. 엔티티 스키마
+## 1. 저장소 개요
 
-### `[테이블/컬렉션 이름]`
+### 1.1 저장소 맵
+
+```
+[솔루션 관리 서버]                    [관제 서버]
+  PostgreSQL 16+                     TimescaleDB (PG 16+ 확장)
+  ├─ 기준정보 (CRUD)                 ├─ probe_events (hypertable)
+  ├─ 솔루션 라이프사이클              ├─ robot_states (hypertable)
+  ├─ SW 패키지 / OTA                 ├─ missions, tasks, orders
+  └─ audit_log                       ├─ traffic_incidents
+                                     ├─ resource_leases
+                                     ├─ energy_schedules
+                                     ├─ run_bundles, snapshots
+                                     └─ kpi_reports
+                                    Redis 7
+                                     ├─ Stream: probe:events:{solutionId}
+                                     ├─ Hash: robot:{robotId}
+                                     └─ String: wi_pack:{hash}
+                                    Append-only File
+                                     └─ Event Log SSOT (§6)
+
+[로봇/시뮬레이션 서버]
+  SQLite 3
+  ├─ robot_config
+  ├─ task_history
+  └─ local_settings
+  InfluxDB 2.x OSS
+  └─ robot_telemetry (measurement)
+```
+
+### 1.2 저장소별 역할
+
+| 저장소 | 위치 | 역할 | CON | ADR |
+|--------|------|------|-----|-----|
+| PostgreSQL 16+ | 솔루션 관리 서버 | 기준정보, 감사 로그 | CON-002 | — |
+| TimescaleDB | 관제 서버 | Event Log 2차(인덱스), State Time-series, 운영 데이터 | CON-002, CON-006 | ADR-003 |
+| Redis 7 | 관제 서버 | 이벤트 버퍼, 실시간 팬아웃, Live Rewind, 로봇 상태 캐시 | — | ADR-003 |
+| SQLite 3 | 로봇/시뮬레이션 서버 | 로봇 설정, 실행 이력 | CON-003 | — |
+| InfluxDB 2.x | 로봇/시뮬레이션 서버 | 센서 Time-series (7일 보존) | CON-004 | — |
+| Append-only File | 관제 서버 | Event Log SSOT 원본 (fdatasync, crash-safe) | CON-005 | ADR-003 |
+
+---
+
+## 2. 솔루션 관리 서버 — PostgreSQL 16+
+
+BC: Solution (INT-001)
+
+### 2.1 `users`
 
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
-| | | PK / FK / NOT NULL / UNIQUE | |
+| id | UUID | PK | 사용자 ID |
+| username | VARCHAR(100) | UNIQUE, NOT NULL | 로그인 아이디 |
+| password_hash | VARCHAR(255) | NOT NULL | bcrypt 해시 (CON-009) |
+| role | VARCHAR(20) | NOT NULL | Developer / Administrator / Manager / Operator |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Active' | Active / Locked / Deleted |
+| failed_login_count | INT | NOT NULL, DEFAULT 0 | 연속 실패 횟수 (BR-SOL-06) |
+| locked_until | TIMESTAMPTZ | | 잠금 해제 시각 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 
 **인덱스:**
+
 | 이름 | 컬럼 | 유형 |
 |------|------|------|
-| | | B-Tree / Hash / GIN |
+| idx_users_username | username | UNIQUE B-Tree |
+| idx_users_state | state | B-Tree |
+
+**비즈니스 규칙:** 삭제는 논리 삭제 (state → Deleted), 동일 ID 재등록 불가 (BR-SOL-05).
 
 ---
 
-## 2. 관계도
+### 2.2 `layouts`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 레이아웃 ID |
+| name | VARCHAR(200) | NOT NULL | 레이아웃 이름 |
+| description | TEXT | | 설명 |
+| cad_source_type | VARCHAR(10) | | DXF / DWG |
+| cad_source_filename | VARCHAR(500) | | 원본 CAD 파일명 |
+| created_by | UUID | FK → users(id) | 생성자 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| version | INT | NOT NULL, DEFAULT 1 | Optimistic Locking |
+
+---
+
+### 2.3 `world_packs`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | World Pack ID |
+| layout_id | UUID | FK → layouts(id), NOT NULL | 소속 레이아웃 |
+| world_pack_hash | VARCHAR(64) | UNIQUE, NOT NULL | SHA-256 해시 (재현성 키) |
+| manifest | JSONB | NOT NULL | manifest.json 내용 |
+| world_ir | JSONB | NOT NULL | world.ir.json 내용 |
+| meta_mapping | JSONB | | meta_mapping.json 내용 |
+| pack_data | BYTEA | | 직렬화된 Pack 바이너리 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_world_packs_hash | world_pack_hash | UNIQUE B-Tree |
+| idx_world_packs_layout | layout_id | B-Tree |
+
+**비즈니스 규칙:** IR 수정 시 새 hash 발급, 기존 버전 보존 (BR-SOL-07). World Pack은 불변 — 수정하지 않고 새 행을 추가.
+
+---
+
+### 2.4 `robot_models`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 로봇 모델 ID |
+| name | VARCHAR(200) | NOT NULL | 모델명 |
+| manufacturer | VARCHAR(200) | NOT NULL | 제조사 |
+| robot_type | VARCHAR(30) | NOT NULL | AGV / AMR / Mobile-Manipulator / Humanoid / Quadruped / Fixed Robot |
+| capabilities | JSONB | NOT NULL, DEFAULT '[]' | HashSet\<CapabilityId\> (ADR-002) |
+| capability_params | JSONB | NOT NULL, DEFAULT '{}' | HashMap\<CapabilityId, Value\> |
+| kinematics_model | VARCHAR(30) | | SingleSteer / Differential / Mecanum |
+| localization_strategy | VARCHAR(30) | | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 2.5 `robot_instances`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 로봇 인스턴스 ID |
+| model_id | UUID | FK → robot_models(id), NOT NULL | 소속 모델 |
+| serial_number | VARCHAR(100) | UNIQUE, NOT NULL | 시리얼 번호 (MQTT 토픽용) |
+| capabilities_override | JSONB | | 인스턴스별 Capability 오버라이드 |
+| capability_params_override | JSONB | | 인스턴스별 파라미터 오버라이드 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_robot_instances_serial | serial_number | UNIQUE B-Tree |
+| idx_robot_instances_model | model_id | B-Tree |
+
+---
+
+### 2.6 `equipments`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 장비 ID |
+| name | VARCHAR(200) | NOT NULL | 장비명 |
+| equipment_type | VARCHAR(30) | NOT NULL | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation |
+| properties | JSONB | NOT NULL, DEFAULT '{}' | 타입별 속성 (유연 스키마) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 2.7 `payloads`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 페이로드 타입 ID |
+| name | VARCHAR(200) | NOT NULL | 페이로드명 |
+| weight_kg | DOUBLE PRECISION | | 무게 (kg) |
+| volume_m3 | DOUBLE PRECISION | | 부피 (m³) |
+| material | VARCHAR(100) | | 재질 |
+| handling_notes | TEXT | | 취급 주의사항 |
+| instance_tracking | BOOLEAN | NOT NULL, DEFAULT false | 인스턴스 추적 활성화 여부 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 2.8 `payload_instances`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 인스턴스 ID |
+| payload_id | UUID | FK → payloads(id), NOT NULL | 소속 페이로드 타입 |
+| serial_number | VARCHAR(100) | UNIQUE, NOT NULL | 시리얼 번호 |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Active' | Active / Retired / Lost |
+| usage_count | INT | NOT NULL, DEFAULT 0 | 사용 횟수 |
+| max_usage | INT | | 최대 사용 횟수 (NULL = 무제한) |
+| last_known_zone_id | VARCHAR(100) | | 마지막 확인 Zone |
+| last_robot_id | UUID | | 마지막 이송 로봇 |
+| last_tracked_at | TIMESTAMPTZ | | 마지막 추적 시각 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_payload_instances_serial | serial_number | UNIQUE B-Tree |
+| idx_payload_instances_payload | payload_id | B-Tree |
+| idx_payload_instances_zone | last_known_zone_id | B-Tree (WHERE last_known_zone_id IS NOT NULL) |
+
+**비즈니스 규칙:**
+- `instance_tracking = true`인 페이로드 타입에만 인스턴스 생성 가능
+- `usage_count >= max_usage` 도달 시 state → Retired 전환 권고 (자동 또는 알림)
+- Task 완료 이벤트 시 `last_known_zone_id`, `last_robot_id`, `last_tracked_at`, `usage_count` 자동 갱신
+
+---
+
+### 2.9 `work_instruction_packs`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Pack ID |
+| name | VARCHAR(200) | NOT NULL | 지시서명 |
+| pack_hash | VARCHAR(64) | UNIQUE, NOT NULL | SHA-256 무결성 해시 |
+| approval_state | VARCHAR(20) | NOT NULL, DEFAULT 'Draft' | Draft / Review / Approved |
+| zone_binding | JSONB | | Zone ID + Pack 버전 매핑 |
+| pack_data | BYTEA | | Pack 바이너리 |
+| approved_by | UUID | FK → users(id) | 승인자 |
+| approved_at | TIMESTAMPTZ | | 승인 시각 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**비즈니스 규칙:** Approved 상태만 솔루션에서 사용 가능. 승인 시 이전 버전 자동 비활성 (BR-SOL-08). 해시 불일치 시 절대 실행하지 않음 (BR-ROB-06).
+
+---
+
+### 2.10 `instruction_steps`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Step ID |
+| pack_id | UUID | FK → work_instruction_packs(id), NOT NULL | 소속 Pack |
+| sequence | INT | NOT NULL | 순서 (0-based) |
+| step_type | VARCHAR(30) | NOT NULL | Move / Recognize / Manipulate / Confirm |
+| parameters | JSONB | NOT NULL | Step별 파라미터 |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_instruction_steps_pack_seq | (pack_id, sequence) | UNIQUE B-Tree |
+
+---
+
+### 2.11 `sw_packages`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 패키지 ID |
+| name | VARCHAR(200) | NOT NULL | 패키지명 |
+| version | VARCHAR(50) | NOT NULL | SemVer |
+| target_device_type | VARCHAR(100) | NOT NULL | 대상 장치 타입 |
+| package_hash | VARCHAR(64) | UNIQUE, NOT NULL | SHA-256 무결성 해시 |
+| signature | VARCHAR(128) | NOT NULL | Ed25519 서명 (CON-010) |
+| file_size_bytes | BIGINT | | 파일 크기 |
+| storage_path | VARCHAR(500) | NOT NULL | 파일 저장 경로 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**비즈니스 규칙:** 서명 검증 실패 시 배포 즉시 거부 — 예외 없음 (BR-SOL-04).
+
+---
+
+### 2.12 `solutions`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 솔루션 ID |
+| name | VARCHAR(200) | NOT NULL | 솔루션명 |
+| layout_id | UUID | FK → layouts(id), NOT NULL | 레이아웃 |
+| world_pack_hash | VARCHAR(64) | NOT NULL | 사용 중인 World Pack 해시 |
+| robot_assignments | JSONB | NOT NULL | 로봇 구성 (모델 ID, 수량, 인스턴스 ID 배열) |
+| policy_json | JSONB | | 관제 정책 (Plugin 선택, 파라미터) |
+| sw_package_ids | JSONB | | 연결된 SW 패키지 ID 배열 |
+| state | VARCHAR(30) | NOT NULL, DEFAULT 'Created' | Created / Running(Simulation) / Running(Live) / Stopped / Error |
+| environment_profile | VARCHAR(20) | NOT NULL, DEFAULT 'SIMULATION' | SIMULATION / SHADOW / CANARY / LIVE |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| version | INT | NOT NULL, DEFAULT 1 | Optimistic Locking |
+
+**비즈니스 규칙:**
+- Running 상태에서 삭제 불가 (BR-SOL-01)
+- Environment Profile 전환은 Stopped 상태에서만 (BR-SOL-02)
+
+---
+
+### 2.13 `promotion_gates`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Gate ID |
+| solution_id | UUID | FK → solutions(id), NOT NULL | 대상 솔루션 |
+| replay_passed | BOOLEAN | NOT NULL, DEFAULT false | Replay 재현성 통과 |
+| benchmark_passed | BOOLEAN | NOT NULL, DEFAULT false | Benchmark KPI 임계치 충족 |
+| contract_test_passed | BOOLEAN | NOT NULL, DEFAULT false | Contract Test 통과 |
+| compatibility_passed | BOOLEAN | NOT NULL, DEFAULT false | Compatibility Manifest 검증 |
+| force_approved | BOOLEAN | NOT NULL, DEFAULT false | 강제 승인 여부 |
+| force_reason | TEXT | | 강제 승인 사유 (BR-SOL-03) |
+| approved_by | UUID | FK → users(id) | 승인자 |
+| approved_at | TIMESTAMPTZ | | 승인 시각 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 2.14 `audit_log`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | BIGSERIAL | PK | 자동 증가 ID |
+| user_id | UUID | FK → users(id) | 행위자 |
+| action | VARCHAR(50) | NOT NULL | CREATE / UPDATE / DELETE / LOGIN / APPROVE / DEPLOY / FORCE_APPROVE |
+| target_type | VARCHAR(50) | NOT NULL | 대상 엔티티 타입 |
+| target_id | UUID | | 대상 엔티티 ID |
+| detail | JSONB | | 변경 전후 값, 추가 정보 |
+| ip_address | VARCHAR(45) | | 요청 IP |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_audit_log_user | user_id | B-Tree |
+| idx_audit_log_target | (target_type, target_id) | B-Tree |
+| idx_audit_log_created | created_at | B-Tree |
+
+---
+
+### 2.15 솔루션 서버 ERD
 
 ```
-// ERD 또는 관계 설명 (Mermaid 등 활용)
+users ─────────────────────────────────────────┐
+  │                                            │
+  │ FK (created_by)                            │ FK (approved_by)
+  ▼                                            ▼
+layouts ──→ world_packs                   promotion_gates
+              │                                ▲
+              │ FK (world_pack_hash)            │ FK (solution_id)
+              ▼                                │
+          solutions ──────────────────────────┘
+              │
+              │ FK (layout_id)
+              ▼
+          robot_models ──→ robot_instances
+
+equipments
+payloads ──→ payload_instances
+work_instruction_packs ──→ instruction_steps
+sw_packages
+audit_log ──→ users (FK)
 ```
 
 ---
 
-## 3. 마이그레이션 전략
+## 3. 관제 서버 — TimescaleDB (PostgreSQL 16+ 확장)
 
-| 버전 | 변경 내용 | 호환성 |
-|------|----------|--------|
-| | | Forward / Backward |
+BC: Fleet (INT-002, INT-004) + Event 2차 저장
+
+관제 서버 DB는 솔루션 관리 서버 DB와 **별도 인스턴스**이다. 기준정보는 솔루션 서버에서 gRPC로 수신하며, 관제 서버는 운영 데이터만 관리한다.
+
+### 3.1 `probe_events` (TimescaleDB Hypertable)
+
+Event Log 2차 저장소. 인덱스 검색·시간 범위 질의·KPI 집계 용도. SSOT는 Append-only 파일 (§6).
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| event_id | UUID | NOT NULL | 이벤트 고유 ID |
+| sim_time_ms | BIGINT | NOT NULL | 시뮬레이션 시간 (밀리초) |
+| wall_time | TIMESTAMPTZ | NOT NULL | 실제 시간 (로깅/파티셔닝 전용) |
+| event_type | VARCHAR(50) | NOT NULL | ProbeEvent 타입 (SimulationStarted, TaskCompleted 등) |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| world_pack_hash | VARCHAR(64) | NOT NULL | World Pack 해시 |
+| robot_id | UUID | | 관련 로봇 ID (없을 수 있음) |
+| mission_id | UUID | | 관련 Mission ID |
+| task_id | UUID | | 관련 Task ID |
+| correlation_id | UUID | | 요청-응답 추적 |
+| producer | VARCHAR(100) | NOT NULL | 발신자 (core / plugin:* / adapter:*) |
+| payload | JSONB | NOT NULL | 이벤트 상세 데이터 |
+
+**Hypertable 설정:**
+
+```sql
+SELECT create_hypertable('probe_events', 'wall_time',
+  chunk_time_interval => INTERVAL '1 day');
+```
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_events_solution_time | (solution_id, wall_time DESC) | B-Tree |
+| idx_events_type | event_type | B-Tree |
+| idx_events_robot | robot_id | B-Tree (WHERE robot_id IS NOT NULL) |
+| idx_events_mission | mission_id | B-Tree (WHERE mission_id IS NOT NULL) |
+| idx_events_sim_time | (solution_id, sim_time_ms) | B-Tree |
+| uq_events_id_time | (event_id, wall_time) | UNIQUE B-Tree (중복 방지) |
+
+**압축 정책:**
+
+```sql
+ALTER TABLE probe_events SET (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = 'solution_id',
+  timescaledb.compress_orderby = 'wall_time DESC'
+);
+
+SELECT add_compression_policy('probe_events', INTERVAL '7 days');
+```
+
+**Retention 정책:**
+
+```sql
+SELECT add_retention_policy('probe_events', INTERVAL '90 days');
+```
+
+> 90일 이전 데이터는 TimescaleDB에서 자동 삭제. 장기 보관은 Append-only 파일의 zstd 압축 아카이브에서 담당.
 
 ---
 
-## 4. 가정 (Assumptions)
+### 3.2 `robot_states` (TimescaleDB Hypertable)
+
+로봇 상태 Time-series. 기본 1Hz, 이벤트 전후 10Hz (FLT-ANA-006).
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| wall_time | TIMESTAMPTZ | NOT NULL | 기록 시각 |
+| sim_time_ms | BIGINT | NOT NULL | 시뮬레이션 시간 |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| robot_id | UUID | NOT NULL | 로봇 ID |
+| x | DOUBLE PRECISION | NOT NULL | 위치 X (m) |
+| y | DOUBLE PRECISION | NOT NULL | 위치 Y (m) |
+| theta | DOUBLE PRECISION | NOT NULL | 방향 (rad) |
+| vx | DOUBLE PRECISION | | 선속도 X (m/s) |
+| vy | DOUBLE PRECISION | | 선속도 Y (m/s) |
+| omega | DOUBLE PRECISION | | 각속도 (rad/s) |
+| battery_soc | DOUBLE PRECISION | | 배터리 잔량 (0.0~100.0) |
+| operating_mode | VARCHAR(20) | NOT NULL | AUTOMATIC / MANUAL / SERVICE |
+| driving | BOOLEAN | NOT NULL | 주행 중 여부 |
+| internal_state | VARCHAR(30) | NOT NULL | Idle / Navigating / Working / Avoiding / ManualControl / EmergencyStop / Fault |
+| current_task_id | UUID | | 현재 수행 중 Task ID |
+| error_count | INT | NOT NULL, DEFAULT 0 | 활성 에러 수 |
+
+**Hypertable 설정:**
+
+```sql
+SELECT create_hypertable('robot_states', 'wall_time',
+  chunk_time_interval => INTERVAL '1 day');
+```
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_robot_states_robot_time | (robot_id, wall_time DESC) | B-Tree |
+| idx_robot_states_solution | (solution_id, wall_time DESC) | B-Tree |
+
+**압축 정책:**
+
+```sql
+ALTER TABLE robot_states SET (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = 'robot_id',
+  timescaledb.compress_orderby = 'wall_time DESC'
+);
+
+SELECT add_compression_policy('robot_states', INTERVAL '7 days');
+SELECT add_retention_policy('robot_states', INTERVAL '90 days');
+```
+
+---
+
+### 3.3 `missions`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Mission ID |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| mission_spec | JSONB | NOT NULL | Mission JSON 원본 (로봇 ID/경로/알고리즘 미포함) |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Created' | Created / Running / Completed / Failed |
+| started_at_sim | BIGINT | | 시작 sim_time (ms) |
+| completed_at_sim | BIGINT | | 완료 sim_time (ms) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 3.4 `tasks`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Task ID (Probe 발급) |
+| mission_id | UUID | FK → missions(id), NOT NULL | 소속 Mission |
+| task_type | VARCHAR(50) | NOT NULL | Task 유형 |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Pending' | Pending / Assigned / Dispatched / InProgress / Completed / Failed / Cancelled |
+| assigned_robot_id | UUID | | 할당된 로봇 ID |
+| target | JSONB | NOT NULL | 목적지, 대상 등 |
+| constraints | JSONB | | 제약 조건 |
+| parameters | JSONB | | Task 파라미터 |
+| dag_dependencies | JSONB | | Task DAG 의존성 (선행 Task ID 배열) |
+| started_at_sim | BIGINT | | 시작 sim_time (ms) |
+| completed_at_sim | BIGINT | | 완료 sim_time (ms) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_tasks_mission | mission_id | B-Tree |
+| idx_tasks_robot | assigned_robot_id | B-Tree (WHERE assigned_robot_id IS NOT NULL) |
+| idx_tasks_state | state | B-Tree |
+
+---
+
+### 3.5 `order_tracking`
+
+외부 시스템(MES/WMS/OrderSim)에서 수신한 Order의 추적 레코드. Order의 소유자는 외부 시스템이며, 관제 서버는 수신·변환·결과 추적만 담당한다.
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Probe 내부 추적 ID |
+| external_order_id | VARCHAR(200) | NOT NULL | 외부 시스템이 부여한 Order ID |
+| order_source | VARCHAR(20) | NOT NULL | MES / WMS / ORDER_SIM |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| state | VARCHAR(30) | NOT NULL, DEFAULT 'Received' | Received / Processing / Completed / PartiallyCompleted / Failed |
+| linked_mission_ids | JSONB | | 변환된 Mission ID 배열 (1 Order → N Mission) |
+| received_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | 수신 시각 |
+| completed_at | TIMESTAMPTZ | | 완료 시각 |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_order_tracking_external | (order_source, external_order_id) | B-Tree |
+| idx_order_tracking_solution | solution_id | B-Tree |
+| idx_order_tracking_state | state | B-Tree |
+
+---
+
+### 3.6 `traffic_incidents`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Incident ID |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| incident_type | VARCHAR(20) | NOT NULL | Deadlock / Congestion / ZoneBlockage |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Detected' | Detected / Resolving / Resolved |
+| involved_robots | JSONB | NOT NULL | 관련 로봇 배열 [{robot_id, position, task_id}] |
+| involved_zones | JSONB | | 관련 Zone ID 배열 |
+| resolution | VARCHAR(30) | | Yielded / Rerouted / Reassigned / ManualIntervention |
+| detected_at_sim | BIGINT | NOT NULL | 탐지 sim_time (ms) |
+| resolved_at_sim | BIGINT | | 해소 sim_time (ms) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 3.7 `resource_leases`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Lease ID |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| resource_id | VARCHAR(100) | NOT NULL | 대상 자원 (Equipment ID 또는 Zone ID) |
+| resource_type | VARCHAR(30) | NOT NULL | Charger / Elevator / NarrowPassage / DockingPoint |
+| leaseholder_robot_id | UUID | NOT NULL | 점유 로봇 ID |
+| state | VARCHAR(20) | NOT NULL, DEFAULT 'Reserved' | Reserved / Active / Released / Expired |
+| timeout_ms | BIGINT | NOT NULL | Lease 만료 기간 (ms) |
+| acquired_at_sim | BIGINT | NOT NULL | 예약 sim_time (ms) |
+| expires_at_sim | BIGINT | NOT NULL | 만료 sim_time (ms) |
+| released_at_sim | BIGINT | | 해제 sim_time (ms) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_leases_resource_state | (resource_id, state) | B-Tree |
+| idx_leases_robot | leaseholder_robot_id | B-Tree |
+| uq_leases_resource_active | resource_id | UNIQUE (WHERE state = 'Active') — 상호 배제 DB 강제 |
+
+**비즈니스 규칙:** 동일 자원에 동시 Active lease 최대 1개 — partial unique index로 DB 레벨 강제. Timeout 만료 시 자동 Released + 경고 (BR-FLT-08).
+
+---
+
+### 3.8 `energy_schedules`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Schedule ID |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| robot_id | UUID | NOT NULL | 대상 로봇 |
+| station_id | UUID | NOT NULL | 배정된 스테이션 (Equipment ID) |
+| replenishment_type | VARCHAR(20) | NOT NULL | Charge / BatterySwap |
+| trigger_type | VARCHAR(20) | NOT NULL | Scheduled / AutoSOC / Opportunistic |
+| state | VARCHAR(30) | NOT NULL, DEFAULT 'Planned' | Planned / MovingToStation / Replenishing / Completed / Cancelled |
+| trigger_soc | DOUBLE PRECISION | | 트리거 SOC (%) |
+| target_soc | DOUBLE PRECISION | | 목표 SOC (%) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 3.9 `run_bundles`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Run Bundle ID |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| seed | BIGINT | NOT NULL | 결정론적 RNG 시드 |
+| world_pack_hash | VARCHAR(64) | NOT NULL | World Pack 해시 |
+| mission_spec | JSONB | NOT NULL | Mission JSON |
+| plugin_set | JSONB | NOT NULL | Plugin 조합 |
+| instruction_pack_set | JSONB | | Work Instruction Pack 해시 집합 |
+| determinism_level | INT | NOT NULL | 0 / 1 / 2 |
+| fidelity_level | INT | NOT NULL | 0 (Low) / 1 (Medium) / 2 (High) |
+| external_inputs | JSONB | | External Events (Level 1) |
+| event_log_path | VARCHAR(500) | NOT NULL | Event Log 파일 경로 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**비즈니스 규칙:** 동일 DeterminismInputSet → 동일 Event Log + 동일 KPI. 항상 (Level 0 기준).
+
+---
+
+### 3.10 `kpi_reports`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | KPI Report ID |
+| run_bundle_id | UUID | FK → run_bundles(id), NOT NULL | 소속 Run Bundle |
+| makespan_seconds | DOUBLE PRECISION | NOT NULL | 소요 시간 (초) |
+| utilization_percent | DOUBLE PRECISION | NOT NULL | 활용률 (%) |
+| autonomy_percent | DOUBLE PRECISION | NOT NULL | 자율 완료도 (%) |
+| detail | JSONB | | 로봇별 상세 KPI |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+---
+
+### 3.11 `snapshots`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | Snapshot ID |
+| run_bundle_id | UUID | FK → run_bundles(id) | 소속 Run Bundle |
+| solution_id | UUID | NOT NULL | 솔루션 ID |
+| sim_time_ms | BIGINT | NOT NULL | 스냅샷 시점 sim_time |
+| world_state | JSONB | NOT NULL | World Operational Layer 전체 상태 |
+| robot_states | JSONB | NOT NULL | 모든 로봇 상태 |
+| mission_states | JSONB | | 활성 Mission/Task 상태 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| idx_snapshots_solution_sim | (solution_id, sim_time_ms) | B-Tree |
+
+---
+
+### 3.12 Continuous Aggregation (KPI 실시간 집계)
+
+```sql
+-- 분 단위 KPI 집계 뷰
+CREATE MATERIALIZED VIEW kpi_per_minute
+WITH (timescaledb.continuous) AS
+SELECT
+  time_bucket('1 minute', wall_time) AS bucket,
+  solution_id,
+  COUNT(*) FILTER (WHERE event_type = 'TaskCompleted') AS tasks_completed,
+  COUNT(*) FILTER (WHERE event_type = 'TaskFailed') AS tasks_failed,
+  COUNT(*) FILTER (WHERE event_type = 'MissionCompleted') AS missions_completed,
+  COUNT(*) FILTER (WHERE event_type = 'TrafficIncidentDetected') AS incidents
+FROM probe_events
+GROUP BY bucket, solution_id;
+
+SELECT add_continuous_aggregate_policy('kpi_per_minute',
+  start_offset => INTERVAL '10 minutes',
+  end_offset => INTERVAL '1 minute',
+  schedule_interval => INTERVAL '1 minute');
+```
+
+---
+
+### 3.13 관제 서버 ERD
+
+```
+probe_events (hypertable)     robot_states (hypertable)
+      │                             │
+      │ solution_id                 │ solution_id, robot_id
+      ▼                             ▼
+  missions ──→ tasks              order_tracking
+      │           │
+      │           │ assigned_robot_id
+      ▼           ▼
+  run_bundles ──→ kpi_reports
+      │
+      └──→ snapshots
+
+  traffic_incidents     resource_leases     energy_schedules
+  (solution_id)         (solution_id)       (solution_id)
+```
+
+---
+
+## 4. 관제 서버 — Redis 7
+
+ADR-003에 따른 이벤트 파이프라인 버퍼 + 실시간 캐시.
+
+### 4.1 Redis Stream — 이벤트 버퍼
+
+**키:** `probe:events:{solutionId}`
+
+```
+XADD probe:events:{solutionId} MAXLEN ~ 100000 * \
+  event_id {uuid} \
+  event_type {type} \
+  sim_time_ms {ms} \
+  robot_id {uuid} \
+  payload {json}
+```
+
+| 항목 | 값 |
+|------|-----|
+| MAXLEN | ~ 100,000 엔트리 (약 10분 분량, 초당 10,000 이벤트 기준. 운영 환경에 따라 조정) |
+| 트리밍 | 근사 트리밍 (`~`) — 성능 우선 |
+| Consumer Group | `tsdb-writer` — 마이크로배치로 TimescaleDB INSERT |
+| Stream ID | Redis 자동 생성 (타임스탬프 기반, `{ms}-{seq}`) |
+
+**Live Rewind 조회:**
+
+```
+XRANGE probe:events:{solutionId} {startTimestamp} {endTimestamp} COUNT 10000
+```
+
+**실시간 구독:**
+
+```
+XREAD COUNT 100 BLOCK 0 STREAMS probe:events:{solutionId} $
+```
+
+**마이크로배치 Consumer (tsdb-writer):**
+
+```
+XREADGROUP GROUP tsdb-writer worker-1 COUNT 500 BLOCK 1000 \
+  STREAMS probe:events:{solutionId} >
+```
+
+→ 500건 수집 → `COPY ... FROM STDIN` 또는 배치 INSERT → `XACK`
+
+---
+
+### 4.2 Redis Hash — 로봇 최신 상태
+
+**키:** `robot:{robotId}`
+
+```
+HSET robot:{robotId} \
+  x 12.345 \
+  y 67.890 \
+  theta 1.57 \
+  vx 0.5 \
+  vy 0.0 \
+  omega 0.0 \
+  battery_soc 85.2 \
+  operating_mode AUTOMATIC \
+  driving true \
+  internal_state Navigating \
+  current_task_id {uuid} \
+  sim_time_ms 1234567890 \
+  updated_at 2026-04-03T10:30:00Z
+```
+
+| 항목 | 값 |
+|------|-----|
+| 갱신 빈도 | 매 RobotStateUpdated 이벤트 수신 시 (1~10Hz) |
+| 용도 | WebSocket `fleet.robots.positions` 팬아웃 소스, REST `/fleet/robots` 응답 |
+| 만료 | 설정하지 않음 (솔루션 종료 시 DEL) |
+
+**전체 로봇 위치 배치 조회:**
+
+```
+-- 로봇 ID 목록을 알고 있을 때
+HGETALL robot:{robotId1}
+HGETALL robot:{robotId2}
+...
+-- 또는 Pipeline으로 일괄 조회
+```
+
+---
+
+### 4.3 Redis String — WI Pack 캐시
+
+**키:** `wi_pack:{packHash}`
+
+```
+SET wi_pack:{packHash} {packBinaryData} EX 2592000
+```
+
+| 항목 | 값 |
+|------|-----|
+| 값 | Pack 바이너리 데이터 |
+| TTL | 30일 (2,592,000초) — 미사용 시 퇴출 |
+| 용도 | 로봇의 HTTP GET 요청 시 캐시 HIT 응답 |
+| 캐시 미스 | Solution 서버에 gRPC FetchWorkInstructionPack → 수신 → SET → 응답 |
+
+---
+
+### 4.4 Redis 메모리 예산
+
+| 항목 | 추정 크기 | 비고 |
+|------|----------|------|
+| Stream (10분 버퍼) | ~100MB | 100K 엔트리 × ~1KB |
+| Robot Hash (300대) | ~3MB | 300 × ~10KB |
+| WI Pack 캐시 | ~100MB | Pack 크기 의존, LRU 퇴출 |
+| 합계 | ~200MB | maxmemory 512MB로 충분 |
+
+---
+
+## 5. 로봇/시뮬레이션 서버
+
+### 5.1 SQLite 3 — 로봇 설정/이력
+
+BC: Robot (INT-003). 로봇 한 대(또는 시뮬레이션 가상 로봇)마다 독립 SQLite 파일.
+
+#### `robot_config`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| key | TEXT | PK | 설정 키 |
+| value | TEXT | NOT NULL | 설정 값 (JSON 문자열) |
+| updated_at | TEXT | NOT NULL | ISO 8601 |
+
+**저장 예시:**
+
+| key | value |
+|-----|-------|
+| `robot_id` | `"550e8400-e29b-41d4-a716-446655440000"` |
+| `serial_number` | `"SR-2024-001"` |
+| `fleet_broker_url` | `"mqtt://192.168.1.100:1883"` |
+| `fleet_id` | `"fleet-a"` |
+| `localization_strategy` | `"ReflectorSLAMFusion"` |
+| `kinematics_model` | `"Differential"` |
+| `capabilities` | `["NAVIGATION","DOCKING","PERCEPTION"]` |
+
+#### `task_history`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | TEXT | PK | Task ID (UUID) |
+| task_type | TEXT | NOT NULL | Task 유형 |
+| state | TEXT | NOT NULL | 최종 상태 |
+| assigned_at | TEXT | | 할당 시각 (ISO 8601) |
+| completed_at | TEXT | | 완료 시각 |
+| result | TEXT | | 결과 요약 (JSON) |
+
+#### `local_settings`
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| key | TEXT | PK | 설정 키 |
+| value | TEXT | NOT NULL | 설정 값 |
+| description | TEXT | | 설명 |
+
+---
+
+### 5.2 InfluxDB 2.x OSS — 센서 Time-series
+
+BC: Robot — TelemetryService (INT-003). 7일 보존 (CON-004).
+
+**Bucket:** `robot_telemetry`
+**Retention:** 7일
+
+#### Measurement: `robot_sensors`
+
+| 태그 | 설명 |
+|------|------|
+| robot_id | 로봇 UUID |
+| sensor_type | lidar / imu / encoder / camera / safety_scanner |
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| x | Float | 위치 X (m) |
+| y | Float | 위치 Y (m) |
+| theta | Float | 방향 (rad) |
+| linear_velocity | Float | 선속도 (m/s) |
+| angular_velocity | Float | 각속도 (rad/s) |
+| battery_soc | Float | 배터리 잔량 (%) |
+| battery_voltage | Float | 배터리 전압 (V) |
+| cpu_usage | Float | CPU 사용률 (%) |
+| memory_usage | Float | 메모리 사용률 (%) |
+| scan_data | String | LiDAR 스캔 데이터 (압축 바이너리, 선택) |
+
+**쓰기 예시 (Line Protocol):**
+
+```
+robot_sensors,robot_id=550e8400...,sensor_type=imu x=12.345,y=67.890,theta=1.57,linear_velocity=0.5,angular_velocity=0.02,battery_soc=85.2 1712345678000000000
+```
+
+**쿼리 예시 (Flux):**
+
+```flux
+from(bucket: "robot_telemetry")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r._measurement == "robot_sensors")
+  |> filter(fn: (r) => r.robot_id == "550e8400...")
+  |> filter(fn: (r) => r._field == "battery_soc")
+```
+
+---
+
+## 6. Event Log 파일 — Append-only SSOT
+
+### 6.1 파일 구조
+
+```
+data/
+  event_logs/
+    {solutionId}/
+      {YYYY-MM-DD}/
+        events_{HH}.log          ← 시간별 분할
+        events_{HH}.log.idx      ← sim_time → 파일 오프셋 인덱스
+```
+
+### 6.2 레코드 포맷
+
+한 줄 = 하나의 이벤트. Newline-delimited JSON (NDJSON).
+
+```json
+{"event_id":"uuid","sim_time_ms":1234567890,"wall_time":"2026-04-03T10:30:00.123Z","event_type":"TaskCompleted","solution_id":"uuid","world_pack_hash":"sha256:...","robot_id":"uuid","mission_id":"uuid","task_id":"uuid","correlation_id":"uuid","producer":"core","payload":{...}}
+```
+
+### 6.3 쓰기 보장
+
+| 항목 | 값 |
+|------|-----|
+| 동기화 | `fdatasync` 후 ACK 반환 |
+| 순서 보장 | 단일 Writer (bounded channel Consumer) |
+| crash-safe | fdatasync 완료된 레코드만 유효 |
+| 무결성 검증 | 행 단위 CRC32 (선택, 레코드 끝에 `"_crc":"..."` 필드 추가) |
+
+### 6.4 인덱스 파일 (.idx)
+
+sim_time → 파일 오프셋 매핑. Replay 시 특정 sim_time부터 빠르게 탐색.
+
+```
+# sim_time_ms,file_offset
+0,0
+1000,4096
+2000,8192
+...
+```
+
+### 6.5 데이터 수명 정책
+
+| 기간 | 상태 | 위치 |
+|------|------|------|
+| 0~90일 | 활성 | 원본 파일 (`events_{HH}.log`) |
+| 90일~1년 | 아카이브 | zstd 압축 (`events_{YYYY-MM-DD}.log.zst`) |
+| 1년 이후 | 삭제 | 정책에 따라 자동 삭제 |
+
+---
+
+## 7. 마이그레이션 전략
+
+### 7.1 솔루션 서버 (PostgreSQL)
+
+| 도구 | 선택지 |
+|------|--------|
+| 마이그레이션 도구 | `sqlx migrate` (Rust 네이티브) |
+| 버전 관리 | `migrations/` 디렉토리에 순번 SQL 파일 |
+| 롤백 | 각 마이그레이션에 up/down 쌍 |
+
+```
+migrations/
+  001_create_users.sql
+  002_create_layouts.sql
+  003_create_world_packs.sql
+  004_create_robot_models.sql
+  005_create_robot_instances.sql
+  006_create_equipments.sql
+  007_create_payloads.sql
+  008_create_payload_instances.sql
+  009_create_work_instruction_packs.sql
+  010_create_instruction_steps.sql
+  011_create_sw_packages.sql
+  012_create_solutions.sql
+  013_create_promotion_gates.sql
+  014_create_audit_log.sql
+```
+
+### 7.2 관제 서버 (TimescaleDB)
+
+```
+migrations/
+  001_enable_timescaledb.sql         -- CREATE EXTENSION IF NOT EXISTS timescaledb;
+  002_create_probe_events.sql        -- hypertable + 인덱스 + 압축/retention
+  003_create_robot_states.sql        -- hypertable + 인덱스 + 압축/retention
+  004_create_missions_tasks.sql
+  005_create_order_tracking.sql
+  006_create_traffic_incidents.sql
+  007_create_resource_leases.sql
+  008_create_energy_schedules.sql
+  009_create_run_bundles.sql
+  010_create_kpi_reports.sql
+  011_create_snapshots.sql
+  012_create_continuous_aggregates.sql
+```
+
+### 7.3 호환성 원칙
+
+| 버전 | 변경 유형 | 허용 |
+|------|----------|------|
+| Forward | 컬럼 추가 (DEFAULT 값) | 허용 |
+| Forward | 테이블 추가 | 허용 |
+| Forward | 컬럼 삭제 | 2단계 (먼저 사용 중단 → 다음 버전에서 삭제) |
+| Backward | 컬럼 타입 변경 | 마이그레이션 스크립트 + 데이터 변환 |
+
+---
+
+## 8. 가정 (Assumptions)
 
 | ID | 가정 | 영향 |
 |----|------|------|
-| ASM-001 | | |
+| ASM-DATA-001 | 솔루션 서버와 관제 서버는 별도 PostgreSQL 인스턴스를 사용한다 | DB 간 조인 불가, gRPC로 데이터 교환 |
+| ASM-DATA-002 | TimescaleDB 커뮤니티 에디션 (Apache-2.0)으로 충분하다 | 멀티노드 기능 불필요 (단일 서버) |
+| ASM-DATA-003 | 초당 10,000 이벤트는 Redis Stream → 마이크로배치 → TimescaleDB INSERT로 처리 가능하다 | NFR-PERF-004 |
+| ASM-DATA-004 | 300대 × 1Hz State Time-series는 TimescaleDB 단일 노드로 처리 가능하다 | NFR-PERF-005 |
+| ASM-DATA-005 | 로봇별 독립 SQLite 파일은 시뮬레이션에서 가상 로봇 N개에도 적용된다 | 가상 로봇별 in-memory SQLite 가능 |
+| ASM-DATA-006 | Redis maxmemory 512MB로 300대 규모 버퍼/캐시에 충분하다 | §4.4 메모리 예산 참조 |
 
 ---
 
-## 5. 미확정 사항 (Open Questions)
+## 9. 미확정 사항 (Open Questions)
 
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
-| OQ-001 | | | Open / Resolved / Deferred |
+| OQ-DATA-001 | Event Log 파일 CRC | 행 단위 CRC32를 기본 적용할지, 선택적으로 할지 | Open |
+| OQ-DATA-002 | Snapshot 저장 방식 | JSONB(DB) vs 파일(Run Bundle 디렉토리) — 크기에 따라 결정 | Open |
+| OQ-DATA-003 | 시뮬레이션 가상 로봇 SQLite | 디스크 파일 vs in-memory — 성능/재현성 트레이드오프 | Open |
+| OQ-DATA-004 | Continuous Aggregation 세분화 | 분 단위 외 시간/일 단위 집계 뷰 추가 여부 | Deferred |
 
 ---
 
-## 6. 관련 근거 / 출처 (Evidence & Sources)
+## 10. 관련 근거 / 출처 (Evidence & Sources)
 
-| ID | 근거 | 출처 문서/대화 | 비고 |
-|----|------|---------------|------|
-| SRC-001 | | | |
+| ID | 근거 | 출처 문서 | 비고 |
+|----|------|----------|------|
+| SRC-001 | Event Log 이중 저장 아키텍처 | ADR-003, INT-002 | File + Redis + TimescaleDB 3계층 |
+| SRC-002 | 저장소별 기술 선정 근거 | tech_stack.md (CON-002~006) | |
+| SRC-003 | 도메인 엔티티 → 테이블 매핑 | domain_model.md v1.1 (19 Aggregates) | |
+| SRC-004 | REST/gRPC 엔드포인트 → 스키마 요구 | interface_contract.md v1.0 | |
+| SRC-005 | 성능 요구사항 | requirement_spec.md (NFR-PERF-004~005) | |
+| SRC-006 | 데이터 수명 정책 | INT-002 §2, functional_spec.md S-FLT-04 | 90일 → 압축 → 1년 삭제 |

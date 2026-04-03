@@ -10,9 +10,10 @@
 |------|------|
 | 관련 Intent | INT-001 ~ INT-007 |
 | Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, OrderSim) |
-| 버전 | 1.0 |
-| 상태 | Draft |
+| 버전 | 1.1 |
+| 상태 | Approved |
 | 작성일 | 2026-04-01 |
+| 승인일 | 2026-04-03 |
 
 ---
 
@@ -541,7 +542,7 @@ InProgress → Cancelled (interrupt 경유)
 | Value Object | `OrderId` | UUID |
 | Value Object | `OrderSource` | MES / WMS / OrderSimulator |
 | Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
-| Value Object | `OrderSpec` | 출발지, 목적지, 운반물 타입, 우선순위 |
+| Value Object | `OrderSpec` | 출발지, 목적지, 페이로드 타입, 우선순위 |
 
 **불변식 (Invariants):**
 
@@ -882,7 +883,7 @@ Installing → Failed → RollingBack
 | Value Object | `Destination` | 목적지 (AnchorId 또는 ZoneId) |
 | Value Object | `GenerationPattern` | Uniform (간격) / Random (포아송) / Peak (시간대별) |
 | Value Object | `Interval` | Duration (Uniform일 때 — 예: 20분) |
-| Value Object | `CargoSpec` | 운반물 타입, 무게 (optional) |
+| Value Object | `PayloadSpec` | 페이로드 타입, 무게 (optional) |
 | Value Object | `Priority` | Low / Normal / High / Urgent |
 
 **불변식:**

@@ -585,7 +585,7 @@ message SubmitOrderRequest {
   string order_source = 2;       // "MES" / "WMS" / "ORDER_SIM"
   string source_zone_id = 3;
   string dest_zone_id = 4;
-  string cargo_type = 5;
+  string payload_type = 5;
   OrderPriority priority = 6;
   map<string, string> extra_params = 7;
 }
@@ -996,14 +996,14 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | PUT | `/api/v1/equipments/{id}` | 장비 수정 |
 | DELETE | `/api/v1/equipments/{id}` | 장비 삭제 (참조 무결성 확인) |
 
-#### 5.2.6 운반물 관리
+#### 5.2.6 페이로드 관리
 
 | Method | Path | 설명 |
 |--------|------|------|
-| POST | `/api/v1/cargos` | 운반물 타입 생성 |
-| GET | `/api/v1/cargos` | 운반물 타입 목록 |
-| PUT | `/api/v1/cargos/{id}` | 운반물 타입 수정 |
-| POST | `/api/v1/cargos/{id}/instances` | 운반물 인스턴스 생성 |
+| POST | `/api/v1/payloads` | 페이로드 타입 생성 |
+| GET | `/api/v1/payloads` | 페이로드 타입 목록 |
+| PUT | `/api/v1/payloads/{id}` | 페이로드 타입 수정 |
+| POST | `/api/v1/payloads/{id}/instances` | 페이로드 인스턴스 생성 |
 
 #### 5.2.7 작업지시서 관리
 
