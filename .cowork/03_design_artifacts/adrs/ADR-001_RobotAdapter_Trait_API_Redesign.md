@@ -110,5 +110,5 @@ enum Interrupt {
 |------|------|
 | 관련 Intent | `INT-003` (Robot Control & Simulation) |
 | 관련 Intent | `INT-004` (Fleet Management — Orchestrator가 dispatch/interrupt 호출) |
-| 개념설계 원안 | `imported_context/PROBE_SOLUTION_ARCHITECTURE_V1.5.md` §11.4 |
+| 개념설계 원안 | `imported_context/probe_concept_design.md` §11.4 |
 | 결정 세션 | `session_2026-03-30_002.md` |

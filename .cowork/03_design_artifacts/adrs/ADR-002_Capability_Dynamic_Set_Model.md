@@ -118,5 +118,5 @@ impl CapabilityId {
 | 관련 Intent | `INT-004` (Fleet Management — Capability 기반 Task 할당) |
 | 관련 Intent | `INT-001` (Solution Management — Capability 기준정보 CRUD) |
 | 관련 ADR | `ADR-001` (RobotAdapter Trait — `capabilities()` 반환 타입) |
-| 개념설계 원안 | `imported_context/PROBE_SOLUTION_ARCHITECTURE_V1.5.md` §11.3 |
+| 개념설계 원안 | `imported_context/probe_concept_design.md` §11.3 |
 | 결정 세션 | `session_2026-03-30_002.md` |

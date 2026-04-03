@@ -128,7 +128,7 @@ TASK-003 이어서 하자.
 - **프로젝트:** Probe (Simulation-First RSOS Framework)
 - **기술 스택:** Rust (서버/코어/로봇) + React/TypeScript (프론트엔드) + Rust WASM (로직 공유)
 - **주 언어:** Rust (서버), TypeScript (클라이언트)
-- **핵심 문서:** PROBE_SOLUTION_ARCHITECTURE_V1.5.md (개념설계)
+- **핵심 문서:** probe_concept_design.md (개념설계)
 - **현재 Phase:** Design
 - **마일스톤:** 없음
 
