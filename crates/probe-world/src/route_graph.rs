@@ -1,0 +1,319 @@
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+
+use crate::entity::{Direction, RouteLink, RouteNode};
+use crate::error::WorldError;
+use crate::types::Pose;
+
+/// Route graph with A* pathfinding.
+#[derive(Debug, Clone, Default)]
+pub struct RouteGraph {
+    nodes: HashMap<String, RouteNode>,
+    /// Adjacency list: node ID → list of (neighbor, cost, link).
+    adjacency: HashMap<String, Vec<Neighbor>>,
+}
+
+#[derive(Debug, Clone)]
+struct Neighbor {
+    node_id: String,
+    cost: f64,
+    link_id: String,
+}
+
+/// A* open-set entry.
+struct AStarEntry {
+    node_id: String,
+    f_score: f64,
+}
+
+impl PartialEq for AStarEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.f_score == other.f_score
+    }
+}
+
+impl Eq for AStarEntry {}
+
+impl PartialOrd for AStarEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AStarEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reverse for min-heap.
+        other
+            .f_score
+            .partial_cmp(&self.f_score)
+            .unwrap_or(Ordering::Equal)
+    }
+}
+
+/// Result of a shortest-path query.
+#[derive(Debug, Clone)]
+pub struct PathResult {
+    /// Ordered node IDs from start to goal.
+    pub node_ids: Vec<String>,
+    /// Link IDs traversed.
+    pub link_ids: Vec<String>,
+    /// Total path cost.
+    pub total_cost: f64,
+}
+
+impl RouteGraph {
+    /// Build from raw nodes and links.
+    #[must_use]
+    pub fn from_nodes_and_links(
+        nodes: Vec<RouteNode>,
+        links: &[RouteLink],
+    ) -> Self {
+        let node_map: HashMap<String, RouteNode> =
+            nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+
+        let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
+        for link in links {
+            let cost = link.cost.unwrap_or_else(|| {
+                Self::euclidean_cost(&node_map, &link.from, &link.to)
+            });
+
+            // Forward direction.
+            adjacency.entry(link.from.clone()).or_default().push(Neighbor {
+                node_id: link.to.clone(),
+                cost,
+                link_id: link.id.clone(),
+            });
+
+            // Reverse for bidirectional links.
+            if link.direction == Direction::Bidirectional {
+                adjacency.entry(link.to.clone()).or_default().push(Neighbor {
+                    node_id: link.from.clone(),
+                    cost,
+                    link_id: link.id.clone(),
+                });
+            }
+        }
+
+        Self {
+            nodes: node_map,
+            adjacency,
+        }
+    }
+
+    /// A* shortest path from `start` to `goal`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `RouteNodeNotFound` if start/goal are unknown, or `NoPath` if unreachable.
+    pub fn shortest_path(
+        &self,
+        start: &str,
+        goal: &str,
+    ) -> Result<PathResult, WorldError> {
+        if !self.nodes.contains_key(start) {
+            return Err(WorldError::RouteNodeNotFound(start.to_owned()));
+        }
+        if !self.nodes.contains_key(goal) {
+            return Err(WorldError::RouteNodeNotFound(goal.to_owned()));
+        }
+
+        let goal_pos = &self.nodes[goal].position;
+
+        // g_score[n] = cost of cheapest path from start to n.
+        let mut g_score: HashMap<String, f64> = HashMap::new();
+        g_score.insert(start.to_owned(), 0.0);
+
+        // came_from[n] = (previous_node, link_id).
+        let mut came_from: HashMap<String, (String, String)> = HashMap::new();
+
+        let mut open = BinaryHeap::new();
+        open.push(AStarEntry {
+            node_id: start.to_owned(),
+            f_score: self.heuristic(start, goal_pos),
+        });
+
+        while let Some(current) = open.pop() {
+            if current.node_id == goal {
+                return Ok(Self::reconstruct_path(&came_from, &g_score, start, goal));
+            }
+
+            let current_g = g_score.get(&current.node_id).copied().unwrap_or(f64::INFINITY);
+
+            if let Some(neighbors) = self.adjacency.get(&current.node_id) {
+                for neighbor in neighbors {
+                    let tentative_g = current_g + neighbor.cost;
+                    let prev_g = g_score.get(&neighbor.node_id).copied().unwrap_or(f64::INFINITY);
+
+                    if tentative_g < prev_g {
+                        came_from.insert(
+                            neighbor.node_id.clone(),
+                            (current.node_id.clone(), neighbor.link_id.clone()),
+                        );
+                        g_score.insert(neighbor.node_id.clone(), tentative_g);
+                        let f = tentative_g + self.heuristic(&neighbor.node_id, goal_pos);
+                        open.push(AStarEntry {
+                            node_id: neighbor.node_id.clone(),
+                            f_score: f,
+                        });
+                    }
+                }
+            }
+        }
+
+        Err(WorldError::NoPath {
+            from: start.to_owned(),
+            to: goal.to_owned(),
+        })
+    }
+
+    /// Get a node by ID.
+    #[must_use]
+    pub fn get_node(&self, id: &str) -> Option<&RouteNode> {
+        self.nodes.get(id)
+    }
+
+    /// Number of nodes.
+    #[must_use]
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Euclidean heuristic (admissible for A*).
+    fn heuristic(&self, node_id: &str, goal_pos: &Pose) -> f64 {
+        self.nodes
+            .get(node_id)
+            .map_or(0.0, |n| n.position.distance_to(goal_pos))
+    }
+
+    fn euclidean_cost(nodes: &HashMap<String, RouteNode>, from: &str, to: &str) -> f64 {
+        match (nodes.get(from), nodes.get(to)) {
+            (Some(a), Some(b)) => a.position.distance_to(&b.position),
+            _ => 1.0,
+        }
+    }
+
+    fn reconstruct_path(
+        came_from: &HashMap<String, (String, String)>,
+        g_score: &HashMap<String, f64>,
+        start: &str,
+        goal: &str,
+    ) -> PathResult {
+        let mut node_ids = vec![goal.to_owned()];
+        let mut link_ids = Vec::new();
+        let mut current = goal.to_owned();
+
+        while current != start {
+            if let Some((prev, link)) = came_from.get(&current) {
+                node_ids.push(prev.clone());
+                link_ids.push(link.clone());
+                current = prev.clone();
+            } else {
+                break;
+            }
+        }
+
+        node_ids.reverse();
+        link_ids.reverse();
+
+        let total_cost = g_score.get(goal).copied().unwrap_or(0.0);
+
+        PathResult {
+            node_ids,
+            link_ids,
+            total_cost,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{Direction, RouteLink, RouteNode};
+    use crate::types::Pose;
+
+    fn make_node(id: &str, x: f64, y: f64) -> RouteNode {
+        RouteNode {
+            id: id.to_owned(),
+            position: Pose::new(x, y, 0.0),
+            constraints: vec![],
+        }
+    }
+
+    fn make_link(id: &str, from: &str, to: &str) -> RouteLink {
+        RouteLink {
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            direction: Direction::Bidirectional,
+            speed_limit: None,
+            cost: None,
+        }
+    }
+
+    #[test]
+    fn shortest_path_simple() {
+        //  A --1-- B --1-- C
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 1.0, 0.0),
+            make_node("C", 2.0, 0.0),
+        ];
+        let links = vec![make_link("L1", "A", "B"), make_link("L2", "B", "C")];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+
+        let path = graph.shortest_path("A", "C").unwrap();
+        assert_eq!(path.node_ids, vec!["A", "B", "C"]);
+        assert_eq!(path.link_ids, vec!["L1", "L2"]);
+        assert!((path.total_cost - 2.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn shortest_path_prefers_shortcut() {
+        //  A --10-- B --10-- C
+        //  |                 |
+        //  +------5----------+
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 10.0, 0.0),
+            make_node("C", 5.0, 0.0),
+        ];
+        let links = vec![
+            make_link("L1", "A", "B"),
+            make_link("L2", "B", "C"),
+            make_link("L3", "A", "C"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+
+        let path = graph.shortest_path("A", "C").unwrap();
+        assert_eq!(path.node_ids, vec!["A", "C"]);
+    }
+
+    #[test]
+    fn no_path() {
+        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
+        let links: Vec<RouteLink> = vec![]; // No links.
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+
+        let result = graph.shortest_path("A", "B");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn forward_only_link() {
+        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
+        let links = vec![RouteLink {
+            id: "L1".to_owned(),
+            from: "A".to_owned(),
+            to: "B".to_owned(),
+            direction: Direction::Forward,
+            speed_limit: None,
+            cost: None,
+        }];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+
+        // A→B works.
+        assert!(graph.shortest_path("A", "B").is_ok());
+        // B→A should fail (forward-only).
+        assert!(graph.shortest_path("B", "A").is_err());
+    }
+}

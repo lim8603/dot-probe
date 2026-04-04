@@ -2,3 +2,19 @@
 //!
 //! This crate is a WASM build target — keep dependencies `no_std`-compatible
 //! where possible.
+
+pub mod types;
+pub mod entity;
+pub mod layer;
+pub mod route_graph;
+pub mod world_model;
+pub mod world_pack;
+pub mod error;
+
+pub use error::WorldError;
+pub use types::{Pose, Polygon, ZoneTaxonomy};
+pub use entity::{Zone, Equipment, Anchor, RouteNode, RouteLink, Direction};
+pub use layer::{GeometryLayer, SemanticLayer, OperationalLayer, NavigationLayer};
+pub use route_graph::RouteGraph;
+pub use world_model::WorldModel;
+pub use world_pack::{WorldPack, WorldPackManifest, WorldPackHash};

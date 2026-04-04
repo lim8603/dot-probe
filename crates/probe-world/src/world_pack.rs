@@ -1,0 +1,116 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::WorldError;
+use crate::world_model::WorldModel;
+
+/// SHA-256 hash of the world pack content.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WorldPackHash(pub String);
+
+impl WorldPackHash {
+    /// Compute from raw bytes.
+    #[must_use]
+    pub fn from_bytes(data: &[u8]) -> Self {
+        let hash = Sha256::digest(data);
+        Self(hex::encode(hash))
+    }
+}
+
+impl std::fmt::Display for WorldPackHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// World pack manifest metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldPackManifest {
+    pub version: String,
+    pub layout_id: String,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A world pack: manifest + IR + optional meta mapping.
+///
+/// Structure: `manifest.json + world.ir.json + meta_mapping.json`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldPack {
+    pub manifest: WorldPackManifest,
+    pub world_ir_json: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_mapping_json: Option<String>,
+}
+
+impl WorldPack {
+    /// Compute the deterministic hash of the pack content.
+    #[must_use]
+    pub fn compute_hash(&self) -> WorldPackHash {
+        let mut hasher = Sha256::new();
+        hasher.update(serde_json::to_string(&self.manifest).unwrap_or_default().as_bytes());
+        hasher.update(self.world_ir_json.as_bytes());
+        if let Some(meta) = &self.meta_mapping_json {
+            hasher.update(meta.as_bytes());
+        }
+        WorldPackHash(hex::encode(hasher.finalize()))
+    }
+
+    /// Parse the embedded IR JSON into a `WorldModel`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WorldError::Json` on parse failure, or a validation error.
+    pub fn load_world_model(&self) -> Result<WorldModel, WorldError> {
+        WorldModel::from_json(&self.world_ir_json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_deterministic() {
+        let pack = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: r#"{"geometry":{}}"#.into(),
+            meta_mapping_json: None,
+        };
+        let h1 = pack.compute_hash();
+        let h2 = pack.compute_hash();
+        assert_eq!(h1, h2);
+        assert_eq!(h1.0.len(), 64); // SHA-256 hex = 64 chars.
+    }
+
+    #[test]
+    fn different_content_different_hash() {
+        let pack_a = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: r#"{"geometry":{"a":1}}"#.into(),
+            meta_mapping_json: None,
+        };
+        let pack_b = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: r#"{"geometry":{"a":2}}"#.into(),
+            meta_mapping_json: None,
+        };
+        assert_ne!(pack_a.compute_hash(), pack_b.compute_hash());
+    }
+}

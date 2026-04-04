@@ -1,0 +1,154 @@
+use serde::{Deserialize, Serialize};
+
+/// 2D/2.5D position with orientation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    pub x: f64,
+    pub y: f64,
+    /// Orientation in radians, [-π … π].
+    pub theta: f64,
+    /// Optional height (2.5D / multi-floor).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    /// Optional map/floor identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_id: Option<String>,
+}
+
+impl Pose {
+    #[must_use]
+    pub fn new(x: f64, y: f64, theta: f64) -> Self {
+        Self {
+            x,
+            y,
+            theta,
+            z: None,
+            map_id: None,
+        }
+    }
+
+    /// Euclidean distance to another pose (2D).
+    #[must_use]
+    pub fn distance_to(&self, other: &Self) -> f64 {
+        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+    }
+}
+
+/// 2D polygon represented as a sequence of vertices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Polygon {
+    /// Ordered vertices — first and last are implicitly connected.
+    pub vertices: Vec<[f64; 2]>,
+}
+
+impl Polygon {
+    #[must_use]
+    pub fn new(vertices: Vec<[f64; 2]>) -> Self {
+        Self { vertices }
+    }
+
+    /// Check if polygon edges self-intersect (simple O(n²) check).
+    #[must_use]
+    pub fn is_self_intersecting(&self) -> bool {
+        let n = self.vertices.len();
+        if n < 4 {
+            return false;
+        }
+        for i in 0..n {
+            let a1 = self.vertices[i];
+            let a2 = self.vertices[(i + 1) % n];
+            // Check against non-adjacent edges only.
+            for j in (i + 2)..n {
+                if i == 0 && j == n - 1 {
+                    continue; // Adjacent (wrapping).
+                }
+                let b1 = self.vertices[j];
+                let b2 = self.vertices[(j + 1) % n];
+                if segments_intersect(a1, a2, b1, b2) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Check if a 2D point lies inside the polygon (ray-casting).
+    #[must_use]
+    pub fn contains_point(&self, x: f64, y: f64) -> bool {
+        let mut inside = false;
+        let n = self.vertices.len();
+        let mut j = n - 1;
+        for i in 0..n {
+            let (xi, yi) = (self.vertices[i][0], self.vertices[i][1]);
+            let (xj, yj) = (self.vertices[j][0], self.vertices[j][1]);
+            if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+}
+
+/// Proper intersection test for two line segments (a1-a2) and (b1-b2).
+fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
+    let d1 = cross(a1, a2, b1);
+    let d2 = cross(a1, a2, b2);
+    let d3 = cross(b1, b2, a1);
+    let d4 = cross(b1, b2, a2);
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return true;
+    }
+    false
+}
+
+fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/// Zone classification taxonomy (6 types).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ZoneTaxonomy {
+    Physical,
+    Semantic,
+    Traffic,
+    Safety,
+    Thermal,
+    Custom,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pose_distance() {
+        let a = Pose::new(0.0, 0.0, 0.0);
+        let b = Pose::new(3.0, 4.0, 0.0);
+        let d = a.distance_to(&b);
+        assert!((d - 5.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn polygon_contains_point() {
+        // Unit square: (0,0), (1,0), (1,1), (0,1)
+        let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        assert!(poly.contains_point(0.5, 0.5));
+        assert!(!poly.contains_point(2.0, 2.0));
+    }
+
+    #[test]
+    fn polygon_not_self_intersecting() {
+        let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        assert!(!poly.is_self_intersecting());
+    }
+
+    #[test]
+    fn polygon_self_intersecting() {
+        // Bowtie shape
+        let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]);
+        assert!(poly.is_self_intersecting());
+    }
+}
