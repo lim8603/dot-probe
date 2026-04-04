@@ -1,0 +1,497 @@
+use probe_adapter::state::RobotOperatingMode;
+use probe_adapter::types::{Capabilities, Interrupt, TaskSpec};
+use probe_clock::SeededRng;
+use uuid::Uuid;
+
+/// Configuration for creating a [`SimRobot`].
+#[derive(Debug, Clone)]
+pub(crate) struct SimRobotConfig {
+    pub robot_id: Uuid,
+    pub capabilities: Capabilities,
+    pub x: f64,
+    pub y: f64,
+    pub theta: f64,
+    pub max_velocity: f64,
+    pub battery_drain_per_ms: f64,
+    pub seed: u64,
+}
+
+/// Internal virtual robot state machine and movement simulation.
+///
+/// Advances deterministically via [`tick`](Self::tick). The caller
+/// (typically [`SimAdapter`](crate::SimAdapter)) reads produced events
+/// after each tick and pushes them through the mpsc channels.
+#[derive(Debug)]
+pub struct SimRobot {
+    pub(crate) robot_id: Uuid,
+    pub(crate) capabilities: Capabilities,
+    pub(crate) rng: SeededRng,
+
+    // Position
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) theta: f64,
+    pub(crate) velocity: f64,
+
+    // Configuration
+    pub(crate) max_velocity: f64,
+    pub(crate) battery_drain_per_ms: f64,
+
+    // Runtime
+    pub(crate) battery: f64,
+    pub(crate) mode: RobotOperatingMode,
+    pub(crate) current_task: Option<ActiveTask>,
+    pub(crate) pending_events: Vec<SimEvent>,
+}
+
+/// A task currently being executed by the virtual robot.
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveTask {
+    pub task_id: Uuid,
+    pub task_type: String,
+    pub target_x: f64,
+    pub target_y: f64,
+    pub elapsed_ms: u64,
+}
+
+/// Events produced during a tick, consumed by `SimAdapter`.
+#[derive(Debug, Clone)]
+pub(crate) enum SimEvent {
+    StateUpdated,
+    TaskStarted { task_id: Uuid },
+    TaskProgress { task_id: Uuid, progress: f64 },
+    TaskCompleted { task_id: Uuid },
+    TaskFailed { task_id: Uuid, error: String },
+}
+
+impl SimRobot {
+    #[must_use]
+    pub(crate) fn new(config: SimRobotConfig) -> Self {
+        Self {
+            robot_id: config.robot_id,
+            capabilities: config.capabilities,
+            rng: SeededRng::new(config.seed),
+            x: config.x,
+            y: config.y,
+            theta: config.theta,
+            velocity: 0.0,
+            max_velocity: config.max_velocity,
+            battery_drain_per_ms: config.battery_drain_per_ms,
+            battery: 1.0,
+            mode: RobotOperatingMode::Idle,
+            current_task: None,
+            pending_events: Vec::new(),
+        }
+    }
+
+    /// Accept a dispatched task. Returns `false` if already busy.
+    pub fn accept_task(&mut self, task: &TaskSpec) -> bool {
+        if self.current_task.is_some() || self.mode == RobotOperatingMode::EmergencyStop {
+            return false;
+        }
+
+        let (target_x, target_y) = self.parse_target(task);
+
+        self.current_task = Some(ActiveTask {
+            task_id: task.task_id,
+            task_type: task.task_type.clone(),
+            target_x,
+            target_y,
+            elapsed_ms: 0,
+        });
+        self.mode = if task.task_type == "navigate" {
+            RobotOperatingMode::Navigating
+        } else {
+            RobotOperatingMode::Working
+        };
+        self.pending_events.push(SimEvent::TaskStarted {
+            task_id: task.task_id,
+        });
+        true
+    }
+
+    /// Handle an interrupt command.
+    pub fn handle_interrupt(&mut self, interrupt: &Interrupt) {
+        match interrupt {
+            Interrupt::Pause => {
+                if self.mode == RobotOperatingMode::Navigating
+                    || self.mode == RobotOperatingMode::Working
+                {
+                    self.velocity = 0.0;
+                    self.mode = RobotOperatingMode::Idle;
+                }
+            }
+            Interrupt::Resume => {
+                if self.current_task.is_some() && self.mode == RobotOperatingMode::Idle {
+                    let task_type = self
+                        .current_task
+                        .as_ref()
+                        .map_or("work", |t| t.task_type.as_str());
+                    self.mode = if task_type == "navigate" {
+                        RobotOperatingMode::Navigating
+                    } else {
+                        RobotOperatingMode::Working
+                    };
+                }
+            }
+            Interrupt::EmergencyStop => {
+                self.velocity = 0.0;
+                self.mode = RobotOperatingMode::EmergencyStop;
+                if let Some(task) = self.current_task.take() {
+                    self.pending_events.push(SimEvent::TaskFailed {
+                        task_id: task.task_id,
+                        error: "emergency_stop".into(),
+                    });
+                }
+            }
+            Interrupt::CancelTask { task_id } => {
+                if let Some(task) = &self.current_task
+                    && task.task_id == *task_id
+                {
+                    let tid = task.task_id;
+                    self.current_task = None;
+                    self.velocity = 0.0;
+                    self.mode = RobotOperatingMode::Idle;
+                    self.pending_events.push(SimEvent::TaskFailed {
+                        task_id: tid,
+                        error: "cancelled".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Advance the simulation by `delta_ms` milliseconds.
+    ///
+    /// Produces events in `pending_events` that the caller should drain.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn tick(&mut self, delta_ms: u64) {
+        if delta_ms == 0 {
+            return;
+        }
+
+        // Battery drain
+        self.battery = (self.battery - self.battery_drain_per_ms * delta_ms as f64).max(0.0);
+
+        match self.mode {
+            RobotOperatingMode::Navigating => self.tick_navigate(delta_ms),
+            RobotOperatingMode::Working => self.tick_work(delta_ms),
+            _ => {
+                self.velocity = 0.0;
+            }
+        }
+
+        self.pending_events.push(SimEvent::StateUpdated);
+    }
+
+    /// Drain all pending events produced since the last drain.
+    pub(crate) fn drain_events(&mut self) -> Vec<SimEvent> {
+        std::mem::take(&mut self.pending_events)
+    }
+
+    // ── Private ─────────────────────────────────────────────────────
+
+    #[allow(clippy::cast_precision_loss)]
+    fn tick_navigate(&mut self, delta_ms: u64) {
+        let Some(task) = self.current_task.as_mut() else {
+            return;
+        };
+
+        let dx = task.target_x - self.x;
+        let dy = task.target_y - self.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+
+        let delta_secs = delta_ms as f64 / 1000.0;
+        let step = self.max_velocity * delta_secs;
+
+        if distance <= step {
+            // Arrived
+            self.x = task.target_x;
+            self.y = task.target_y;
+            self.theta = dy.atan2(dx);
+            self.velocity = 0.0;
+
+            let task_id = task.task_id;
+            self.current_task = None;
+            self.mode = RobotOperatingMode::Idle;
+            self.pending_events
+                .push(SimEvent::TaskCompleted { task_id });
+        } else {
+            // Move towards target
+            let ratio = step / distance;
+            self.x += dx * ratio;
+            self.y += dy * ratio;
+            self.theta = dy.atan2(dx);
+            self.velocity = self.max_velocity;
+            task.elapsed_ms += delta_ms;
+
+            // Report progress
+            let initial_distance = distance + step;
+            let progress = 1.0 - (distance - step) / initial_distance;
+            self.pending_events.push(SimEvent::TaskProgress {
+                task_id: task.task_id,
+                progress: progress.clamp(0.0, 1.0),
+            });
+        }
+    }
+
+    fn tick_work(&mut self, delta_ms: u64) {
+        let Some(task) = self.current_task.as_mut() else {
+            return;
+        };
+
+        task.elapsed_ms += delta_ms;
+        self.velocity = 0.0;
+
+        // Work tasks complete after a fixed duration (3000ms + rng jitter).
+        let work_duration_ms = 3000 + u64::from(self.rng.next_u32_below(1000));
+
+        if task.elapsed_ms >= work_duration_ms {
+            let task_id = task.task_id;
+            self.current_task = None;
+            self.mode = RobotOperatingMode::Idle;
+            self.pending_events
+                .push(SimEvent::TaskCompleted { task_id });
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            let progress = task.elapsed_ms as f64 / work_duration_ms as f64;
+            self.pending_events.push(SimEvent::TaskProgress {
+                task_id: task.task_id,
+                progress: progress.clamp(0.0, 1.0),
+            });
+        }
+    }
+
+    fn parse_target(&self, task: &TaskSpec) -> (f64, f64) {
+        let target_x = task
+            .parameters
+            .get("target_x")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(self.x);
+        let target_y = task
+            .parameters
+            .get("target_y")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(self.y);
+        (target_x, target_y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_adapter::types::capability;
+
+    fn make_robot() -> SimRobot {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION).add(capability::DOCKING);
+        SimRobot::new(SimRobotConfig {
+            robot_id: Uuid::new_v4(),
+            capabilities: caps,
+            x: 0.0,
+            y: 0.0,
+            theta: 0.0,
+            max_velocity: 1.0,
+            battery_drain_per_ms: 0.000_001,
+            seed: 42,
+        })
+    }
+
+    fn navigate_task(x: f64, y: f64) -> TaskSpec {
+        TaskSpec::new(Uuid::new_v4(), "navigate")
+            .with_param("target_x", serde_json::json!(x))
+            .with_param("target_y", serde_json::json!(y))
+    }
+
+    #[test]
+    fn initial_state() {
+        let robot = make_robot();
+        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert_eq!(robot.battery, 1.0);
+        assert!(robot.current_task.is_none());
+    }
+
+    #[test]
+    fn accept_task_starts_navigation() {
+        let mut robot = make_robot();
+        let task = navigate_task(10.0, 0.0);
+        assert!(robot.accept_task(&task));
+        assert_eq!(robot.mode, RobotOperatingMode::Navigating);
+        assert!(robot.current_task.is_some());
+    }
+
+    #[test]
+    fn reject_task_when_busy() {
+        let mut robot = make_robot();
+        let t1 = navigate_task(10.0, 0.0);
+        let t2 = navigate_task(20.0, 0.0);
+        assert!(robot.accept_task(&t1));
+        assert!(!robot.accept_task(&t2));
+    }
+
+    #[test]
+    fn navigate_to_completion() {
+        let mut robot = make_robot();
+        let task = navigate_task(1.0, 0.0);
+        robot.accept_task(&task);
+        robot.drain_events();
+
+        // At 1 m/s, 1 meter takes 1000ms
+        for _ in 0..9 {
+            robot.tick(100);
+        }
+        robot.drain_events();
+        assert!(robot.current_task.is_some());
+
+        // Final tick to arrive
+        robot.tick(200);
+        let events = robot.drain_events();
+        let has_completed = events
+            .iter()
+            .any(|e| matches!(e, SimEvent::TaskCompleted { .. }));
+        assert!(has_completed);
+        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert!(robot.current_task.is_none());
+    }
+
+    #[test]
+    fn battery_drains_over_time() {
+        let mut robot = make_robot();
+        robot.tick(1_000_000);
+        assert!(robot.battery < 1.0);
+    }
+
+    #[test]
+    fn pause_and_resume() {
+        let mut robot = make_robot();
+        let task = navigate_task(100.0, 0.0);
+        robot.accept_task(&task);
+        robot.tick(500);
+        let x_before = robot.x;
+
+        robot.handle_interrupt(&Interrupt::Pause);
+        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+
+        robot.tick(500);
+        assert_eq!(robot.x, x_before, "should not move while paused");
+
+        robot.handle_interrupt(&Interrupt::Resume);
+        assert_eq!(robot.mode, RobotOperatingMode::Navigating);
+        robot.tick(500);
+        assert!(robot.x > x_before, "should move after resume");
+    }
+
+    #[test]
+    fn emergency_stop_cancels_task() {
+        let mut robot = make_robot();
+        let task = navigate_task(10.0, 0.0);
+        robot.accept_task(&task);
+        robot.drain_events();
+
+        robot.handle_interrupt(&Interrupt::EmergencyStop);
+        assert_eq!(robot.mode, RobotOperatingMode::EmergencyStop);
+        assert!(robot.current_task.is_none());
+
+        let events = robot.drain_events();
+        let has_failed = events
+            .iter()
+            .any(|e| matches!(e, SimEvent::TaskFailed { error, .. } if error == "emergency_stop"));
+        assert!(has_failed);
+    }
+
+    #[test]
+    fn cancel_specific_task() {
+        let mut robot = make_robot();
+        let task = navigate_task(10.0, 0.0);
+        let task_id = task.task_id;
+        robot.accept_task(&task);
+        robot.drain_events();
+
+        robot.handle_interrupt(&Interrupt::CancelTask { task_id });
+        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert!(robot.current_task.is_none());
+
+        let events = robot.drain_events();
+        let has_cancelled = events
+            .iter()
+            .any(|e| matches!(e, SimEvent::TaskFailed { error, .. } if error == "cancelled"));
+        assert!(has_cancelled);
+    }
+
+    #[test]
+    fn cancel_wrong_task_id_is_noop() {
+        let mut robot = make_robot();
+        let task = navigate_task(10.0, 0.0);
+        robot.accept_task(&task);
+
+        robot.handle_interrupt(&Interrupt::CancelTask {
+            task_id: Uuid::new_v4(),
+        });
+        assert!(robot.current_task.is_some(), "should not cancel wrong task");
+    }
+
+    #[test]
+    fn work_task_completes_after_duration() {
+        let mut robot = make_robot();
+        let task = TaskSpec::new(Uuid::new_v4(), "dock");
+        robot.accept_task(&task);
+        assert_eq!(robot.mode, RobotOperatingMode::Working);
+        robot.drain_events();
+
+        for _ in 0..50 {
+            robot.tick(100);
+        }
+        let all_events: Vec<SimEvent> = robot.drain_events();
+        let has_completed = all_events
+            .iter()
+            .any(|e| matches!(e, SimEvent::TaskCompleted { .. }));
+        assert!(has_completed);
+        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+    }
+
+    #[test]
+    fn deterministic_same_seed() {
+        let run = |seed: u64| -> Vec<(f64, f64)> {
+            let mut caps = Capabilities::new();
+            caps.add(capability::NAVIGATION);
+            let mut robot = SimRobot::new(SimRobotConfig {
+                robot_id: Uuid::nil(),
+                capabilities: caps,
+                x: 0.0,
+                y: 0.0,
+                theta: 0.0,
+                max_velocity: 1.0,
+                battery_drain_per_ms: 0.000_001,
+                seed,
+            });
+            let task = navigate_task(3.0, 4.0);
+            robot.accept_task(&task);
+            robot.drain_events();
+            let mut positions = Vec::new();
+            for _ in 0..50 {
+                robot.tick(100);
+                positions.push((robot.x, robot.y));
+                robot.drain_events();
+            }
+            positions
+        };
+
+        let a = run(42);
+        let b = run(42);
+        assert_eq!(a, b, "same seed must produce identical positions");
+    }
+
+    #[test]
+    fn theta_points_towards_target() {
+        let mut robot = make_robot();
+        let task = navigate_task(10.0, 10.0);
+        robot.accept_task(&task);
+        robot.tick(100);
+
+        let expected_theta = (10.0_f64).atan2(10.0);
+        assert!(
+            (robot.theta - expected_theta).abs() < 1e-10,
+            "theta should point towards target"
+        );
+    }
+}
