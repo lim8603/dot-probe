@@ -31,3 +31,10 @@ NOTICE.md
 
 # Upgrade staging area
 .cowork/.upgrade/
+
+# Node.js
+node_modules/
+
+# Vite / Storybook build output
+client/dist/
+client/storybook-static/

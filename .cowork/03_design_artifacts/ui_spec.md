@@ -11,7 +11,7 @@
 | 관련 Intent | INT-005 (Solution Client) |
 | 기술 스택 | React 19+ / TypeScript 5+ / Vite / MUI / ECharts / Redux Toolkit / react-i18next |
 | 버전 | 1.0 |
-| 상태 | Draft |
+| 상태 | Review |
 | 작성일 | 2026-04-03 |
 
 ---
@@ -22,7 +22,7 @@
 
 | 영역 | 기술 | 버전 | 선정 근거 | 비고 |
 |------|------|------|----------|------|
-| UI 컴포넌트 | MUI (Material UI) | 6.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid (무료) + Tanstack Table 조합 |
+| UI 컴포넌트 | MUI (Material UI) | 7.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid + Tanstack Table (용도별 분리, 아래 §1.3 참조) |
 | 차트 | Apache ECharts | 5.x | Canvas 렌더링으로 대량 데이터 성능, 실시간 증분 업데이트(appendData), 30+ 차트 종류, KPI Gauge/트렌드/비교 커버 | echarts-for-react 래퍼 |
 | 상태 관리 | Redux Toolkit | 2.x | DevTools 타임트래블 디버깅, 명확한 상태 추적, 서버 WebSocket 배치 메시지(초당 3~10회) 처리에 충분 | createListenerMiddleware로 WebSocket 이벤트 처리 |
 | i18n | react-i18next | 최신 | Vite SPA 호환, 동적 언어 전환, namespace 분리, 한/영/중 3개 언어 | MUI locale과 동시 전환 |
@@ -38,6 +38,15 @@
 | Zustand | 상태 관리 후보 | 경량·보일러플레이트 최소이나 DevTools 디버깅/상태 추적이 Redux 대비 약함 |
 | Jotai | 상태 관리 후보 | atom 단위 구독 매력적이나 WebSocket 이벤트 통합 불편 |
 | dxf-parser (JS) | DXF 파서 후보 | 안정적이나 서버와 파싱 로직 분리됨. dxf-rs 불안정 시 fallback으로 사용 |
+
+### 1.3 DataGrid vs Tanstack Table 역할 분담
+
+| 용도 | 라이브러리 | 이유 | 대상 화면 예시 |
+|------|----------|------|-------------|
+| 단순 CRUD 목록 | MUI DataGrid | 정렬/필터/페이지네이션 내장, MUI 테마 일관성, 빠른 구현 | 사용자·장비·페이로드·SW 패키지 관리 |
+| 복합 테이블 | Tanstack Table + MUI 컴포넌트 | headless이므로 커스텀 셀 렌더링·다중 선택·복합 필터에 자유도 높음 | Run Bundle 비교, Event Log 검색, Plugin 조합 비교 |
+
+- 단독 사용이 원칙이며, 하나의 화면에서 두 라이브러리를 혼용하지 않는다.
 
 ---
 
@@ -94,15 +103,20 @@
 [로그인] → [솔루션 관리 뷰]
                 ↓ 솔루션 실행 후 "모니터링"
            [관제 뷰] (관제 서버 WebSocket 연결)
-                ↓ 로봇 선택
-           [주행 뷰] (주행/시뮬레이션 서버 WebSocket 연결)
-                ↓ "뒤로"
-           [관제 뷰]
+                ↓ 로봇 우클릭 → 컨텍스트 메뉴
+                ├─ "주행 뷰 열기" → [주행 뷰] (새 창, window.open)
+                └─ "링크 복사"   → 클립보드
+           [관제 뷰]는 유지 (다중 모니터 / 동시 모니터링)
                 ↓ "뒤로"
            [솔루션 관리 뷰]
 
 [분석 뷰] ← 솔루션 관리 뷰 또는 관제 뷰에서 진입
 ```
+
+**주행 뷰 새 창 전략:**
+- 관제 뷰에서 로봇 우클릭 → "주행 뷰 열기" → `window.open(/fleet/:solutionId/robot/:robotId)`
+- 관제 뷰는 닫히지 않으며, 주행 뷰 창을 여러 개 열어 다중 로봇 동시 모니터링 가능
+- 주행 뷰 URL은 자체 반응형으로 PC/태블릿/모바일 모두 동작 (§8 참조)
 
 ### 2.4 Redux Store 구조
 
@@ -117,10 +131,17 @@ interface RootState {
   ui: UIState;                  // 사이드바, 모달, 알림, 언어
 }
 
-// fleet slice 예시 — WebSocket 배치 메시지 처리
+// fleet slice — createEntityAdapter 사용
+const robotsAdapter = createEntityAdapter<RobotSummary>({
+  selectId: (robot) => robot.robotId,
+});
+const missionsAdapter = createEntityAdapter<MissionSummary>({
+  selectId: (mission) => mission.missionId,
+});
+
 interface FleetState {
-  robots: Record<string, RobotSummary>;  // robotId → 최신 상태
-  missions: Record<string, MissionSummary>;
+  robots: EntityState<RobotSummary>;      // normalized (ids + entities), upsertMany()로 배치 갱신
+  missions: EntityState<MissionSummary>;  // normalized
   kpi: KpiSnapshot | null;
   events: ProbeEvent[];           // 최근 500건 (UI 표시용, 상한 초과 시 FIFO 퇴출)
   alerts: Alert[];
@@ -193,7 +214,7 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 
 **인터랙션:**
 - 줌/팬 (마우스 휠, 드래그)
-- 로봇 클릭 → 정보 팝업 → 주행 뷰 진입
+- 로봇 클릭 → 정보 팝업 / 로봇 우클릭 → 컨텍스트 메뉴 ("주행 뷰 열기" 새 창, "링크 복사")
 - Zone 클릭 → Zone 정보 (점유 상태, 규칙)
 - 장비 클릭 → 장비 상태 (충전기: 사용 중/가용, 도어: 열림/닫힘)
 - **Live Rewind**: 시간 슬라이더로 최근 N분 되감기 (ADR-003, Redis XRANGE)
@@ -203,7 +224,7 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 | 패널 | 구성 요소 | 데이터 소스 |
 |------|----------|-----------|
 | 로봇 목록 | 로봇별 카드 (이름, 상태 아이콘, 배터리, 현재 Task) | WS `fleet.robots.positions` |
-| 작업 현황 | Mission/Order 목록, 상태 필터 (진행중/완료/실패) | REST `/api/v1/fleet/missions` |
+| 작업 현황 | Mission/Order 목록, 상태 필터 (진행중/완료/실패), 수동 Task 생성 버튼 → Dialog (목적지·로봇·페이로드 선택) (Should, CLI-FLT-007) | REST `/api/v1/fleet/missions` |
 | KPI 대시보드 | ECharts Gauge 3개 (Makespan, Utilization, Autonomy) + 트렌드 라인 | WS `fleet.kpi` |
 | 알람 | 알림 목록, 심각도 색상 (Critical/Warning/Info), 확인 처리 | WS `fleet.alerts` |
 | 충전 | 충전소 가용성, 충전 스케줄, 로봇별 SOC 바 | REST `/api/v1/fleet/energy-schedules` |
@@ -218,11 +239,11 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 └────────────────────────────────────────────┘
 ```
 
-| 상태 | 동작 |
-|------|------|
-| LIVE | 실시간 WebSocket 구독 (`XREAD BLOCK`) |
-| Rewind | 슬라이더 조작 → Redis `XRANGE` 요청 → 맵에 과거 상태 재생 |
-| 복귀 | "LIVE" 버튼 → 실시간 재구독 |
+| 상태 | WebSocket | 맵 데이터 소스 | 비고 |
+|------|-----------|--------------|------|
+| **LIVE** | 구독 활성 (`XREAD BLOCK`) | 실시간 스트림 | 기본 상태 |
+| **Rewind** | 구독 유지 (백그라운드 버퍼링) | Redis `XRANGE` 응답 → 맵에 과거 상태 재생 | 최신 상태는 Redux에 계속 갱신, 맵은 과거 시점 표시 |
+| **LIVE 복귀** | 버퍼 드레인 → 최신 상태 즉시 반영 | Redux 최신 상태 | 재연결 지연 없음 |
 
 ---
 
@@ -332,6 +353,14 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 | Measure | 두 점 클릭 → 거리 표시 | M |
 | Delete | 선택 객체 삭제 | Del |
 | Undo/Redo | 편집 이력 | Ctrl+Z / Ctrl+Y |
+
+**Undo/Redo 구현 방침:** Command Pattern 기반. 각 편집 동작(Zone 추가, Node 이동, Link 삭제 등)을 `Command` 객체로 캡슐화하고, `execute()` / `undo()` 쌍으로 이력 스택을 관리한다. 상태 스냅샷 방식은 World Pack 전체를 복제하므로 대형 레이아웃에서 메모리 부담이 크다.
+
+| 항목 | 값 |
+|------|-----|
+| 패턴 | Command Pattern (`execute` / `undo`) |
+| 이력 상한 | 100단계 (메모리 제한) |
+| 단위 | 사용자 동작 1회 = Command 1건 (드래그 이동은 mouseup 시점에 1건) |
 
 ### 4.3 CAD 임포트 흐름
 
@@ -506,6 +535,17 @@ client/src/locales/
 | ≥1280px | PC (주력) | 풀 레이아웃 (SideNav + Main) |
 | 768~1279px | 태블릿 | SideNav 접힘(Drawer), Main 풀 너비 |
 | <768px | 모바일 | 주행 뷰(수동 제어/E-Stop)만 지원, 나머지 미지원 |
+
+**모바일 주행 뷰 진입 경로:**
+
+주행 뷰 URL(`/fleet/:solutionId/robot/:robotId`)이 자체 반응형이므로, 별도 QR/딥링크 기능 없이도 다양한 경로로 진입 가능하다.
+
+| 진입 경로 | 설명 |
+|----------|------|
+| PC 관제 뷰 컨텍스트 메뉴 → "링크 복사" → 모바일 전송 | 가장 일반적 |
+| 현장 태블릿 PWA 즐겨찾기 | 담당 로봇 URL을 미리 등록 |
+| 브라우저 탭 동기화 (Chrome/Edge) | PC에서 열린 주행 뷰 탭이 모바일에 자동 노출 |
+| 알림 푸시 → 링크 클릭 (향후 확장) | 장애/알람 발생 시 해당 로봇 주행 뷰 직접 진입 |
 
 ### 8.2 PWA 설정
 

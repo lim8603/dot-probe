@@ -52,7 +52,8 @@
 | 맵 렌더링 (기본) | MapLibre GL JS | 최신 | WebGL 기반 2D 타일 + 벡터 오버레이, 오픈소스(MapBox 포크) | MapRenderer 인터페이스로 교체 가능 |
 | 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
 | 차트 | Apache ECharts | 5.x | Canvas 렌더링으로 대량 데이터 성능, 실시간 증분 업데이트(appendData), KPI Gauge/트렌드/비교 커버 | echarts-for-react 래퍼, ui_spec.md |
-| UI 컴포넌트 | MUI (Material UI) | 6.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid (무료) + Tanstack Table 조합, ui_spec.md |
+| UI 컴포넌트 | MUI (Material UI) | 7.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid + Tanstack Table (용도별 분리), ui_spec.md §1.3 |
+| 디자인 협업 | Storybook | 10.x | 코드 기반 UI 카탈로그, AI 협업 가능, MUI ThemeProvider 통합 | 컴포넌트 개발·리뷰 표면 |
 | 상태 관리 | Redux Toolkit | 2.x | DevTools 타임트래블 디버깅, 명확한 상태 추적, createListenerMiddleware로 WebSocket 이벤트 처리 | ui_spec.md |
 | i18n | react-i18next | 최신 | Vite SPA 호환, 동적 언어 전환, namespace 분리 | 한국어/영어/중국어, MUI locale 동시 전환, ui_spec.md |
 
