@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-002 (proto 정의) |
+| 활성 Task | TASK-003 (probe-world) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -41,13 +41,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** TASK-001 완료 (Cargo workspace + .gitattributes + CI). 다음: TASK-002 (proto 정의).
+**Build Phase 진행 중.** TASK-001~002 완료. 다음: TASK-003 (probe-world).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-001 완료** — Cargo workspace (4 crates) + .gitattributes + CI 3-OS 매트릭스 (세션 #009)
-- MS-001 Core Framework → 다음: TASK-002 (proto 정의), TASK-003 (probe-world)
+- **TASK-001~002 완료** — Cargo workspace + proto 정의 6개 (세션 #009)
+- MS-001 Core Framework → 다음: TASK-003 (probe-world), TASK-004 (probe-event)
 - Storybook 10 + React 19 + MUI 7 client/ 프로젝트 스캐폴딩 완료
 - coding_convention.md에 크로스플랫폼 규칙 + Rust/TypeScript 컨벤션 추가
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-001 | Cargo workspace + .gitattributes + CI 매트릭스 세팅 | Forge | Done | 2026-04-04 | 완료 — 4 crate stubs, CI 3-OS matrix |
+| TASK-002 | proto 정의 (gRPC 서비스 5개) | Forge | Done | 2026-04-04 | 완료 — 6 proto files, tonic-build codegen |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,18 +68,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-002: proto 정의 (gRPC 서비스 5개)
-2. TASK-003: probe-world (IR 4-Layer, Zone, RouteGraph)
-3. TASK-004: probe-event (ProbeEvent enum, EventLog, RunBundle)
+1. TASK-003: probe-world (IR 4-Layer, Zone, RouteGraph)
+2. TASK-004: probe-event (ProbeEvent enum, EventLog, RunBundle)
+3. TASK-005: probe-clock (SimClock, DeterminismLevel, Seeded RNG)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **TASK-001 완료** — Cargo workspace (4 crates) + .gitattributes + CI 3-OS matrix + rustfmt.toml
-- Rust 미설치 로컬 → CI에서 검증 예정. Rust 설치 권장
-- 다음: TASK-002 (proto 정의) → TASK-003 (probe-world) → TASK-004 (probe-event)
+- **TASK-001~002 완료** — Cargo workspace + proto 6개 (common/solution/fleet/simulation/agent/order)
+- protoc: 로컬 winget 설치 완료, CI는 arduino/setup-protoc@v3
+- 다음: TASK-003 (probe-world) → TASK-004 (probe-event) → TASK-005 (probe-clock)
 
 ---
 
@@ -121,11 +121,10 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `Cargo.toml` (루트) | Workspace 정의, 공용 의존성, Edition 2024, lints | TASK-001 |
-| `crates/probe-{proto,world,event,clock}/` | MS-001 크레이트 스텁 (4개) | TASK-001 |
-| `.gitattributes` | LF 강제 (`* text=auto eol=lf`) | TASK-001 |
-| `.github/workflows/ci.yml` | Rust 3-OS matrix + Client lint/build | TASK-001 |
-| `rustfmt.toml` | Edition 2024 | TASK-001 |
+| `proto/*.proto` (6개) | gRPC 서비스 정의 (common/solution/fleet/simulation/agent/order) | TASK-002 |
+| `crates/probe-proto/` | build.rs (tonic-build), Cargo.toml deps, lib.rs include_proto | TASK-002 |
+| `.github/workflows/ci.yml` | protoc 설치 step 추가 (arduino/setup-protoc@v3) | TASK-002 |
+| `Cargo.lock` | tonic, prost, hyper 등 의존성 잠금 | TASK-002 |
 
 ---
 
