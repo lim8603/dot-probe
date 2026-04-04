@@ -1,0 +1,17 @@
+[package]
+name = "probe-adapter-vda5050"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "VDA5050 3.0 domain types and Probe mapping layer (draft — no MQTT I/O)."
+
+[dependencies]
+probe-adapter = { path = "../../core/probe-adapter" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[lints]
+workspace = true
