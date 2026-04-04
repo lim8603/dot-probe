@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-001 (Core Framework) |
+| 활성 Milestone | MS-002 (Done) → MS-004 (Planned) / MS-003 (Planned) 병렬 |
 | 마지막 갱신일 | 2026-04-04 |
-| 참조 세션 로그 | session_2026-04-04_002.md (#010) |
+| 참조 세션 로그 | session_2026-04-04_004.md (#012) |
 
 ---
 
@@ -37,28 +37,32 @@
 | #007 | 2026-04-03 | ADR-003 + data_model v1.0 + ui_spec v1.0 + front-end-design 분석 | 프로젝트 공통 | 프로젝트 공통 | 완료 |
 | #008 | 2026-04-04 | ui_spec 리뷰, Storybook 세팅, Gate 3 통과, Build Phase 전환 | 프로젝트 공통 | 프로젝트 공통 | 완료 |
 | #009 | 2026-04-04 | TASK-001~005 (workspace, proto, world, event, clock) | MS-001 | TASK-001~005 | 완료 |
+| #010 | 2026-04-04 | TASK-006~008 (WASM, 단위 테스트, 통합 테스트) — MS-001 완료 | MS-001 | TASK-006~008 | 완료 |
+| #011 | 2026-04-04 | TASK-009~013 (adapter, sim, robot, vda5050, 통합 테스트) — MS-002 완료 | MS-002 | TASK-009~013 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. 환경 준비: protoc 로컬 설치, Docker 설치
-2. MS-002 착수: TASK-009 (core/probe-adapter: RobotAdapter Port Trait)
-3. TASK-010: adapters/probe-adapter-sim (Simulation Adapter)
+1. **MS-004 착수**: TASK-020 (Forward Kinematics 전 타입) — 최우선
+2. TASK-024 (probe-math 유틸리티) — 기하학 크레이트
+3. MS-003 병렬: TASK-014 (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **MS-001 Complete** — TASK-001~008 전부 Done (세션 #009~#010)
-- 120 tests passing (world 47 + event 25 + clock 30 + integration 18)
-- Determinism 핵심 검증 통과: same seed → identical event log
+- **MS-004 (Robot Control Enrichment) 신규 삽입** — TASK-020~042 (23개 Task, 7 Phase)
+- 기존 MS-004~007 → MS-005~008, TASK-020~043 → TASK-043~066 리넘버링
+- 분석 보고서: `imported_context/(원문 로컬 보관)`
 
 ---
 
 ## 이월 항목
 
-- MS-002 (Robot Adapter Layer): TASK-009~013
+- 환경 준비: protoc 로컬 설치, Docker 설치
+- MS-004 (Robot Control Enrichment): TASK-020~042 (Phase 1 키네마틱스 우선)
+- MS-003 (Solution Server MVP): TASK-014~019 (병렬 진행 가능)
 
 ---
 
@@ -75,3 +79,5 @@
 | #007 | 2026-04-03 | ADR-003 (3계층 파이프라인), data_model v1.0, domain_model Approved, ui_spec v1.0, front-end-design, Cargo→Payload, 프론트엔드 라이브러리 확정 |
 | #008 | 2026-04-04 | ui_spec 리뷰 6건, Storybook 세팅, 크로스플랫폼 규칙, Gate 3 통과, Build Phase 전환, 7MS/42Task |
 | #009 | 2026-04-04 | TASK-001~005 완료 (workspace+proto+world+event+clock), 44 tests, 10 commits |
+| #010 | 2026-04-04 | TASK-006~008 완료 (WASM+단위+통합), MS-001 Complete, 120 tests |
+| #011 | 2026-04-04 | TASK-009~013 완료 (adapter+sim+robot+vda5050+통합), MS-002 Complete, 272 tests |

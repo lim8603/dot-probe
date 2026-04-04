@@ -26,15 +26,15 @@ Milestone은 `Phase`와 다르다.
 
 ## Milestone 목록
 
-| Milestone ID | 제목 | 관련 Intent | 주 Phase | 상태 | 관련 Task | 문서 경로 | 비고 |
-|--------------|------|-------------|----------|------|-----------|----------|------|
-| MS-001 | Core Framework | INT-002 | Build | Planned | TASK-001~008 | | probe-world, probe-event, probe-clock, Cargo workspace, proto, CI |
-| MS-002 | Robot Adapter Layer | INT-003 | Build | Planned | TASK-009~013 | | probe-adapter, probe-robot, probe-adapter-sim, VDA5050 |
-| MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
-| MS-004 | Fleet Server MVP | INT-004 | Build | Planned | TASK-020~026 | | probe-orchestrator, plugins, servers/fleet, WebSocket, Redis |
-| MS-005 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-027~031 | | servers/simulation, Event Log 3계층, Replay/Benchmark |
-| MS-006 | Solution Client | INT-005 | Build | Planned | TASK-032~038 | | client/ 4개 뷰, 레이아웃 편집기, WASM 통합 |
-| MS-007 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-039~042 | | servers/agent, servers/order-sim |
+| Milestone ID | 제목 | 관련 Intent | 주 Phase | 상태 | 관련 Task | 의존 | 문서 경로 | 비고 |
+|--------------|------|-------------|----------|------|-----------|------|----------|------|
+| MS-001 | Core Framework | INT-002 | Build | Done | TASK-001~008 | 없음 | | probe-world, probe-event, probe-clock, Cargo workspace, proto, CI |
+| MS-002 | Robot Adapter Layer | INT-003 | Build | Done | TASK-009~013 | MS-001 | | probe-adapter, probe-robot, probe-adapter-sim, VDA5050 |
+| MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | MS-001 | | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
+| MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 | MS-001, MS-004 | | probe-orchestrator, plugins, servers/fleet, WebSocket, Redis |
+| MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | | servers/simulation, Event Log 3계층, Replay/Benchmark |
+| MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 | MS-003, MS-005 | | client/ 4개 뷰, 레이아웃 편집기, WASM 통합 |
+| MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | | servers/agent, servers/order-sim |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done` / `Deferred`

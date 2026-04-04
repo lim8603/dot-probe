@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-009~013 Done — MS-002 Complete |
+| 활성 Task | TASK-020 (Forward Kinematics) 예정 — MS-004 착수 대기 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-04 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-04_003.md (#011) |
+| 참조 세션 로그 | session_2026-04-04_004.md (#012) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,15 +41,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-002 Robot Adapter Layer **Complete** (TASK-009~013, 272 tests). 다음: MS-003.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **MS-002 Complete** — TASK-009~013 Done (세션 #011)
-- 272 tests passing (world 47 + event 25 + clock 30 + adapter 21 + adapter-sim 22 + robot 69 + vda5050 25 + integration 33)
-- 4 신규 크레이트: probe-adapter, probe-adapter-sim, probe-robot, probe-adapter-vda5050
-- DoubleSteer(Quad) 키네마틱스 추가 (4종: Differential/SingleSteer/Mecanum/DoubleSteer)
+- **MS-002 Complete** — TASK-009~013 Done (세션 #011), 272 tests
+- **MS-004 (Robot Control Enrichment) 신규 삽입** — TASK-020~043 (24개), 기존 MS-004~007 → MS-005~008 리넘버링
+- MS-003 (Solution Server)과 MS-004는 **병렬 진행 가능**
 
 ---
 
@@ -58,7 +56,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-013 | Adapter/Robot 통합 테스트 | Sage | Done | 2026-04-04 | 완료 — 15 integration tests |
+| TASK-020 | Forward Kinematics 전 타입 구현 | Forge | Planned | 2026-04-04 | MS-004 Phase 1 최우선 착수 대상 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,19 +66,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-003 착수: TASK-014 (PostgreSQL 스키마 마이그레이션)
-2. TASK-015: REST API 구현 (기준정보 CRUD)
-3. TASK-016: 솔루션 라이프사이클
+1. **MS-004 착수**: TASK-020 (Forward Kinematics 전 타입) — 오도메트리 필수, 최우선
+2. TASK-024 (probe-math 유틸리티) — 기하학 유틸리티 크레이트
+3. MS-003 병렬: TASK-014 (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **MS-002 Complete** — TASK-009~013, 272 tests
-- probe-adapter(Port) + probe-adapter-sim + probe-robot(RobotRuntime) + probe-adapter-vda5050
-- DoubleSteer(Quad) 키네마틱스 추가, 15 통합 테스트 (adapter_robot, vda5050_mapping, determinism)
-- 다음: MS-003 (Solution Server MVP)
+- **MS-004 신규 삽입** (Robot Control Enrichment) — TASK-020~043 (24개 Task, 8 Phase)
+- 기존 MS-004~007 → MS-005~008 리넘버링, TASK-020~043 → TASK-043~066 리넘버링
+- 다음: MS-004 Phase 1 (키네마틱스) || MS-003 (Solution Server) 병렬 착수
 
 ---
 
@@ -130,6 +127,8 @@
 | `core/probe-robot/` (신규 크레이트) | RobotRuntime, state machine, kinematics, planner, safety, 66 tests | TASK-011 |
 | `adapters/probe-adapter-vda5050/` (신규 크레이트) | VDA5050 3.0 도메인 타입 + Probe 매핑, 25 tests | TASK-012 |
 | `core/probe-tests/src/adapter_*.rs, vda5050_mapping.rs` | 15 통합 테스트 (3 모듈) | TASK-013 |
+| `.cowork/04_implementation/milestone_registry.md` | MS-004~007→MS-005~008 리넘버링 + 신규 MS-004 삽입 | 세션 #012 |
+| `.cowork/04_implementation/task_registry.md` | TASK-020~043→TASK-044~067 리넘버링 + 신규 TASK-020~043 (24개) | 세션 #012 |
 
 ---
 
@@ -146,12 +145,13 @@
 | Intent | INT-006 | SW Agent & OTA Deployment | Approved | 승인 완료 |
 | Intent | INT-007 | Order Simulation (MES/MCS Simulator) | Approved | 승인 완료 |
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
-| Milestone | MS-002 | Robot Adapter Layer | Done | MS-001 의존 |
+| Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Fleet Server MVP | Planned | MS-001, MS-002 의존 |
-| Milestone | MS-005 | Simulation & Replay | Planned | MS-002, MS-004 의존 |
-| Milestone | MS-006 | Solution Client | Planned | MS-003, MS-004 의존 |
-| Milestone | MS-007 | Agent, OTA & Order Sim | Planned | MS-003 의존 |
+| Milestone | MS-004 | Robot Control Enrichment | Planned | MS-002 의존, TASK-020~043 (24개, 7+1 Phase) |
+| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 |
+| Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
+| Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |
+| Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
 
 - `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `Milestone`: `Planned` / `In Progress` / `Review` / `Done`
