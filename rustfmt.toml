@@ -1,0 +1,3 @@
+# Probe — rustfmt configuration
+# Keep minimal; prefer rustfmt defaults.
+edition = "2024"
