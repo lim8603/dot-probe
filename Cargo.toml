@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/probe-proto",
-    "crates/probe-world",
-    "crates/probe-event",
-    "crates/probe-clock",
-    "crates/probe-tests",
+    "proto/probe-proto",
+    "core/probe-world",
+    "core/probe-event",
+    "core/probe-clock",
+    "core/probe-tests",
 ]
 
 [workspace.package]

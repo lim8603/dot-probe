@@ -114,6 +114,7 @@
 | ADR-001 | RobotAdapter Trait dispatch/interrupt 이원 구조 | `adrs/ADR-001_RobotAdapter_Trait_API_Redesign.md` | 2026-03-30 |
 | ADR-002 | Capability 동적 HashSet + Well-Known 상수 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 2026-03-30 |
 | ADR-003 | Event Log 저장 파이프라인 — File + Redis + TimescaleDB 3계층 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | 2026-04-03 |
+| ADR-004 | Hexagonal Architecture + DDD + Event Sourcing 하이브리드 | `adrs/ADR-004_Hexagonal_Architecture.md` | 2026-04-04 |
 
 ---
 

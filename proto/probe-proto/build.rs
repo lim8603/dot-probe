@@ -1,5 +1,5 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let proto_dir = "../../proto";
+    let proto_dir = "..";
     let protos = &[
         format!("{proto_dir}/common.proto"),
         format!("{proto_dir}/solution.proto"),
