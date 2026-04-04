@@ -1,0 +1,221 @@
+syntax = "proto3";
+package probe.fleet;
+
+import "common.proto";
+import "solution.proto";
+
+// ── FleetService ────────────────────────────────────────────────────
+// Provider: Fleet Server
+// Consumer: Solution Management Server
+
+service FleetService {
+  // Fleet start/stop (called by Solution Server)
+  rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
+  rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
+
+  // Mission submission
+  rpc SubmitMission(SubmitMissionRequest) returns (SubmitMissionResponse);
+  rpc CancelMission(CancelMissionRequest) returns (CancelMissionResponse);
+
+  // Status queries
+  rpc GetFleetStatus(GetFleetStatusRequest) returns (FleetStatus);
+  rpc GetMissionStatus(GetMissionStatusRequest) returns (MissionStatus);
+
+  // Run Bundle
+  rpc GetRunBundle(GetRunBundleRequest) returns (RunBundleResponse);
+  rpc ListRunBundles(ListRunBundlesRequest) returns (ListRunBundlesResponse);
+
+  // Work Instruction Pack (fetch from Solution Server, cache locally)
+  rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
+}
+
+// ── Enums ───────────────────────────────────────────────────────────
+
+enum FleetState {
+  FLEET_INITIALIZING = 0;
+  FLEET_RUNNING = 1;
+  FLEET_STOPPING = 2;
+  FLEET_STOPPED = 3;
+  FLEET_ERROR = 4;
+}
+
+enum MissionState {
+  MISSION_QUEUED = 0;
+  MISSION_ACTIVE = 1;
+  MISSION_COMPLETED = 2;
+  MISSION_CANCELLED = 3;
+  MISSION_FAILED = 4;
+}
+
+// ── Fleet Start/Stop ────────────────────────────────────────────────
+
+message InitFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  bytes world_pack = 3;
+  string world_pack_hash = 4;
+  string policy_json = 5;
+  probe.solution.EnvironmentProfile profile = 6;
+  repeated RobotConfig robot_configs = 7;
+}
+
+message RobotConfig {
+  string robot_id = 1;
+  string serial_number = 2;          // MQTT topic identifier
+  string manufacturer = 3;
+  repeated string capabilities = 4;
+  map<string, string> capability_params = 5;
+}
+
+message InitFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string fleet_id = 3;
+  string error_message = 4;
+}
+
+message ShutdownFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string fleet_id = 2;
+  probe.solution.StopMode mode = 3;
+}
+
+message ShutdownFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+// ── Mission ─────────────────────────────────────────────────────────
+
+message SubmitMissionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string mission_spec_json = 2;  // Mission JSON (no robot/route/algorithm assignment)
+}
+
+message SubmitMissionResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string mission_id = 3;
+  string error_message = 4;
+}
+
+message CancelMissionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string mission_id = 2;
+}
+
+message CancelMissionResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+// ── Status ──────────────────────────────────────────────────────────
+
+message GetFleetStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string fleet_id = 2;
+}
+
+message FleetStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  FleetState state = 3;
+  repeated RobotSummary robots = 4;
+  repeated MissionSummary active_missions = 5;
+  KpiSnapshot kpi = 6;
+}
+
+message RobotSummary {
+  string robot_id = 1;
+  string serial_number = 2;
+  probe.common.Pose position = 3;
+  double battery_soc = 4;           // 0.0 ~ 100.0
+  string operating_mode = 5;        // VDA5050 operatingMode
+  string current_task_id = 6;
+  bool driving = 7;
+}
+
+message MissionSummary {
+  string mission_id = 1;
+  MissionState state = 2;
+  int32 total_tasks = 3;
+  int32 completed_tasks = 4;
+}
+
+message KpiSnapshot {
+  double makespan_seconds = 1;
+  double utilization_percent = 2;
+  double autonomy_percent = 3;
+}
+
+message GetMissionStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string mission_id = 2;
+}
+
+message MissionStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string mission_id = 2;
+  MissionState state = 3;
+  int32 total_tasks = 4;
+  int32 completed_tasks = 5;
+  repeated TaskSummary tasks = 6;
+  string error_message = 7;
+}
+
+message TaskSummary {
+  string task_id = 1;
+  string assigned_robot_id = 2;
+  string state = 3;  // queued / running / completed / failed
+}
+
+// ── Run Bundle ──────────────────────────────────────────────────────
+
+message GetRunBundleRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string run_bundle_id = 2;
+}
+
+message RunBundleResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  bytes run_bundle = 3;        // Serialized RunBundle
+  string error_message = 4;
+}
+
+message ListRunBundlesRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  probe.common.Pagination pagination = 3;
+}
+
+message ListRunBundlesResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  probe.common.PaginatedResponse page_info = 2;
+  repeated RunBundleMeta items = 3;
+}
+
+message RunBundleMeta {
+  string run_bundle_id = 1;
+  string solution_id = 2;
+  string created_at = 3;  // ISO 8601
+  uint64 event_count = 4;
+  uint64 duration_ms = 5;
+}
+
+// ── Work Instruction Pack ───────────────────────────────────────────
+
+message FetchPackRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pack_id = 2;
+  string pack_hash = 3;  // SHA-256, cache key
+}
+
+message FetchPackResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  bytes pack_data = 3;
+  string pack_hash = 4;
+}

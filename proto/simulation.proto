@@ -1,0 +1,96 @@
+syntax = "proto3";
+package probe.simulation;
+
+import "common.proto";
+
+// ── SimulationService ───────────────────────────────────────────────
+// Provider: Simulation Server
+// Consumer: Solution Management Server
+
+service SimulationService {
+  // Start simulation session
+  rpc StartSimulation(StartSimulationRequest) returns (StartSimulationResponse);
+
+  // Stop simulation session
+  rpc StopSimulation(StopSimulationRequest) returns (StopSimulationResponse);
+
+  // Query simulation status
+  rpc GetSimulationStatus(GetSimulationStatusRequest) returns (SimulationStatus);
+}
+
+// ── Enums ───────────────────────────────────────────────────────────
+
+enum DeterminismLevel {
+  FULLY_DETERMINISTIC = 0;  // Level 0: no wall-time reference
+  SEMI_DETERMINISTIC = 1;   // Level 1: external events allowed
+  NON_DETERMINISTIC = 2;    // Level 2: live
+}
+
+enum SimulationFidelity {
+  LOW = 0;     // Pure logic simulation
+  MEDIUM = 1;  // Kinematics
+  HIGH = 2;    // Dynamics
+}
+
+enum SimSessionState {
+  SIM_IDLE = 0;
+  SIM_CONFIGURING = 1;
+  SIM_RUNNING = 2;
+  SIM_PAUSED = 3;
+  SIM_STOPPED = 4;
+}
+
+// ── Messages ────────────────────────────────────────────────────────
+
+message StartSimulationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  repeated VirtualRobotConfig robots = 3;
+  DeterminismLevel determinism_level = 4;
+  SimulationFidelity fidelity = 5;
+  uint64 seed = 6;                      // Deterministic RNG seed
+  string world_pack_hash = 7;
+  string fleet_broker_url = 8;          // Fleet server MQTT broker address
+  string fleet_id = 9;                  // MQTT topic fleet identifier
+}
+
+message VirtualRobotConfig {
+  string robot_id = 1;
+  string serial_number = 2;            // MQTT topic identifier
+  string manufacturer = 3;
+  string robot_model_id = 4;
+  repeated string capabilities = 5;
+  map<string, string> capability_params = 6;
+  probe.common.Pose initial_pose = 7;
+}
+
+message StartSimulationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string session_id = 3;
+  string error_message = 4;
+}
+
+message StopSimulationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+}
+
+message StopSimulationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+message GetSimulationStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+}
+
+message SimulationStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  SimSessionState state = 3;
+  int32 virtual_robot_count = 4;
+  uint64 current_sim_time_ms = 5;
+}

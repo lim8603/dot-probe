@@ -1,0 +1,73 @@
+syntax = "proto3";
+package probe.order;
+
+import "common.proto";
+
+// ── OrderService ────────────────────────────────────────────────────
+// Provider: Fleet Server (receiver)
+// Consumer: Order Simulation Server, external MES/WMS
+
+service OrderService {
+  // Submit order
+  rpc SubmitOrder(SubmitOrderRequest) returns (SubmitOrderResponse);
+
+  // Query order status
+  rpc GetOrderStatus(GetOrderStatusRequest) returns (OrderStatus);
+
+  // Stream order status updates (server → client)
+  rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+}
+
+// ── Enums ───────────────────────────────────────────────────────────
+
+enum OrderPriority {
+  ORDER_PRIORITY_LOW = 0;
+  ORDER_PRIORITY_NORMAL = 1;
+  ORDER_PRIORITY_HIGH = 2;
+  ORDER_PRIORITY_URGENT = 3;
+}
+
+enum OrderState {
+  ORDER_RECEIVED = 0;
+  ORDER_PROCESSING = 1;
+  ORDER_COMPLETED = 2;
+  ORDER_PARTIALLY_COMPLETED = 3;
+  ORDER_FAILED = 4;
+}
+
+// ── Messages ────────────────────────────────────────────────────────
+
+message SubmitOrderRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_source = 2;        // "MES" / "WMS" / "ORDER_SIM"
+  string source_zone_id = 3;
+  string dest_zone_id = 4;
+  string payload_type = 5;
+  OrderPriority priority = 6;
+  map<string, string> extra_params = 7;
+}
+
+message SubmitOrderResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string order_id = 3;
+  string error_message = 4;
+}
+
+message GetOrderStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;
+}
+
+message StreamOrderStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;  // Empty = stream all orders
+}
+
+message OrderStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;
+  OrderState state = 3;
+  repeated string linked_mission_ids = 4;
+  string error_message = 5;
+}
