@@ -41,40 +41,41 @@
 | TASK-006 | WASM 빌드 파이프라인 (probe-world, probe-event) | MS-001 | INT-002 | Forge | Done | TASK-003, TASK-004 | wasm-pack + CI |
 | TASK-007 | Core 크레이트 단위 테스트 | MS-001 | INT-002 | Forge | Done | TASK-003~005 | 44→102 tests |
 | TASK-008 | Core 크레이트 통합 테스트 | MS-001 | INT-002 | Sage | Done | TASK-007 | 18 integration tests |
-| TASK-009 | probe-adapter (RobotAdapter Trait, Capabilities, TaskSpec) | MS-002 | INT-003 | Forge | Planned | TASK-003~005 | ADR-001, ADR-002 |
-| TASK-010 | probe-adapter-sim (Simulation Adapter) | MS-002 | INT-003 | Forge | Planned | TASK-009 | in-process 가상 로봇 |
-| TASK-011 | probe-robot (위치인식, 경로계획, 모터제어, 안전감지, WI 실행) | MS-002 | INT-003 | Forge | Planned | TASK-009 | |
-| TASK-012 | probe-adapter-vda5050 초안 | MS-002 | INT-003 | Forge | Planned | TASK-009 | VDA5050 3.0 |
+| TASK-009 | core/probe-adapter (RobotAdapter Port Trait, Capabilities, TaskSpec) | MS-002 | INT-003 | Forge | Planned | TASK-003~005 | ADR-001, ADR-002. core/ Port 정의 |
+| TASK-010 | adapters/probe-adapter-sim (Simulation Adapter 구현) | MS-002 | INT-003 | Forge | Planned | TASK-009 | in-process 가상 로봇 |
+| TASK-011 | core/probe-robot (위치인식, 경로계획, 모터제어, 안전감지, WI 실행) | MS-002 | INT-003 | Forge | Planned | TASK-009 | |
+| TASK-012 | adapters/probe-adapter-vda5050 초안 | MS-002 | INT-003 | Forge | Planned | TASK-009 | VDA5050 3.0 |
 | TASK-013 | Adapter/Robot 단위 테스트 | MS-002 | INT-003 | Sage | Planned | TASK-009~011 | |
 | TASK-014 | PostgreSQL 스키마 마이그레이션 | MS-003 | INT-001 | Forge | Planned | TASK-001 | data_model.md 기반 |
-| TASK-015 | REST API 구현 (기준정보 CRUD) | MS-003 | INT-001 | Forge | Planned | TASK-002, TASK-014 | ~55 엔드포인트 |
+| TASK-015 | REST API 구현 (기준정보 CRUD) | MS-003 | INT-001 | Forge | Planned | TASK-002, TASK-014 | servers/solution |
 | TASK-016 | 솔루션 라이프사이클 (생성/시작/정지/Promotion Gate) | MS-003 | INT-001 | Forge | Planned | TASK-015 | |
 | TASK-017 | OTA API (패키지 업로드, 서명 검증, 배포 실행) | MS-003 | INT-001 | Forge | Planned | TASK-015 | Ed25519 |
 | TASK-018 | World Pack 생성 파이프라인 | MS-003 | INT-001 | Forge | Planned | TASK-003, TASK-015 | probe-world 활용 |
 | TASK-019 | Solution Server E2E 테스트 | MS-003 | INT-001 | Sage | Planned | TASK-015~018 | |
-| TASK-020 | probe-orchestrator (Mission, Task DAG, Order, Plugin Traits) | MS-004 | INT-004 | Forge | Planned | TASK-003~005, TASK-009 | |
-| TASK-021 | probe-plugin-scheduler (TaskAllocation 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-020 | Greedy 알고리즘 |
-| TASK-022 | probe-plugin-planner (PathPlanning 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-020 | A* |
-| TASK-023 | probe-plugin-traffic (TrafficManagement 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-020 | |
-| TASK-024 | Fleet Server 조립 (core + plugins + WebSocket) | MS-004 | INT-004 | Forge | Planned | TASK-020~023 | |
-| TASK-025 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-004 | INT-004 | Forge | Planned | TASK-024 | ADR-003 |
-| TASK-026 | Fleet Server E2E 테스트 | MS-004 | INT-004 | Sage | Planned | TASK-024~025 | |
-| TASK-027 | Simulation Server 조립 (probe-robot + 가상 센서) | MS-005 | INT-003 | Forge | Planned | TASK-010, TASK-011 | |
-| TASK-028 | Event Log 3계층 파이프라인 (File → Redis → TimescaleDB) | MS-005 | INT-002 | Forge | Planned | TASK-004, TASK-025 | ADR-003 |
-| TASK-029 | Replay 엔진 (RunBundle 로드, SimClock 재생) | MS-005 | INT-002 | Forge | Planned | TASK-028 | |
-| TASK-030 | Benchmark 비교 (Plugin 조합별 KPI) | MS-005 | INT-002 | Forge | Planned | TASK-029 | |
-| TASK-031 | Determinism 검증 테스트 (동일 seed → 동일 결과) | MS-005 | INT-002 | Sage | Planned | TASK-027, TASK-029 | 핵심 검증 |
-| TASK-032 | AppShell + 라우팅 + Redux Store 기본 구조 | MS-006 | INT-005 | Lux | Planned | 없음 | Storybook 기반 |
-| TASK-033 | 솔루션 관리 뷰 (CRUD 화면, 솔루션 라이프사이클) | MS-006 | INT-005 | Lux | Planned | TASK-032 | ui_spec §3.1 |
-| TASK-034 | 레이아웃 편집기 (CAD 임포트, Zone/Route 편집) | MS-006 | INT-005 | Lux | Planned | TASK-032 | ui_spec §4 |
-| TASK-035 | 관제 뷰 (실시간 맵, KPI 대시보드, Live Rewind) | MS-006 | INT-005 | Lux | Planned | TASK-032, TASK-024 | ui_spec §3.2 |
-| TASK-036 | 주행 뷰 (로봇 상태, 수동 제어, E-Stop) | MS-006 | INT-005 | Lux | Planned | TASK-032, TASK-024 | ui_spec §3.3, 새 창 전략 |
-| TASK-037 | 분석 뷰 (Replay, Benchmark, Event Log 검색) | MS-006 | INT-005 | Lux | Planned | TASK-032, TASK-029 | ui_spec §3.4 |
-| TASK-038 | WASM 통합 (probe-world, probe-event) | MS-006 | INT-005 | Lux | Planned | TASK-006, TASK-032 | |
-| TASK-039 | servers/agent (장치 등록, 헬스, OTA 실행) | MS-007 | INT-006 | Forge | Planned | TASK-002, TASK-014 | |
-| TASK-040 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-007 | INT-006 | Forge | Planned | TASK-017, TASK-039 | |
-| TASK-041 | servers/order-sim (Order 패턴 생성) | MS-007 | INT-007 | Forge | Planned | TASK-020 | |
-| TASK-042 | Agent/OrderSim E2E 테스트 | MS-007 | INT-007 | Sage | Planned | TASK-039~041 | |
+| TASK-020 | core/probe-orchestrator (Mission, Task DAG, Order) | MS-004 | INT-004 | Forge | Planned | TASK-003~005, TASK-009 | core 도메인 타입 |
+| TASK-021 | Plugin Port Trait 정의 (Scheduler, Planner, Traffic) | MS-004 | INT-004 | Forge | Planned | TASK-020 | core/에 Trait 정의, ADR-004 §1 |
+| TASK-022 | plugins/probe-plugin-scheduler (TaskAllocation 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-021 | Greedy 알고리즘 |
+| TASK-023 | plugins/probe-plugin-planner (PathPlanning 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-021 | A* |
+| TASK-024 | plugins/probe-plugin-traffic (TrafficManagement 참조 구현) | MS-004 | INT-004 | Forge | Planned | TASK-021 | |
+| TASK-025 | Fleet Server 조립 (core + plugins + WebSocket) | MS-004 | INT-004 | Forge | Planned | TASK-020~024 | servers/fleet |
+| TASK-026 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-004 | INT-004 | Forge | Planned | TASK-025 | ADR-003 |
+| TASK-027 | Fleet Server E2E 테스트 | MS-004 | INT-004 | Sage | Planned | TASK-025~026 | |
+| TASK-028 | Simulation Server 조립 (probe-robot + 가상 센서) | MS-005 | INT-003 | Forge | Planned | TASK-010, TASK-011 | servers/simulation |
+| TASK-029 | Event Log 3계층 파이프라인 (File → Redis → TimescaleDB) | MS-005 | INT-002 | Forge | Planned | TASK-004, TASK-026 | ADR-003 |
+| TASK-030 | Replay 엔진 (RunBundle 로드, SimClock 재생) | MS-005 | INT-002 | Forge | Planned | TASK-029 | ADR-004 §3 ES 하이브리드 |
+| TASK-031 | Benchmark 비교 (Plugin 조합별 KPI) | MS-005 | INT-002 | Forge | Planned | TASK-030 | |
+| TASK-032 | Determinism 검증 테스트 (동일 seed → 동일 결과) | MS-005 | INT-002 | Sage | Planned | TASK-028, TASK-030 | 핵심 검증 |
+| TASK-033 | AppShell + 라우팅 + Redux Store 기본 구조 | MS-006 | INT-005 | Lux | Planned | 없음 | Storybook 기반 |
+| TASK-034 | 솔루션 관리 뷰 (CRUD 화면, 솔루션 라이프사이클) | MS-006 | INT-005 | Lux | Planned | TASK-033 | ui_spec §3.1 |
+| TASK-035 | 레이아웃 편집기 (CAD 임포트, Zone/Route 편집) | MS-006 | INT-005 | Lux | Planned | TASK-033 | ui_spec §4 |
+| TASK-036 | 관제 뷰 (실시간 맵, KPI 대시보드, Live Rewind) | MS-006 | INT-005 | Lux | Planned | TASK-033, TASK-025 | ui_spec §3.2 |
+| TASK-037 | 주행 뷰 (로봇 상태, 수동 제어, E-Stop) | MS-006 | INT-005 | Lux | Planned | TASK-033, TASK-025 | ui_spec §3.3, 새 창 전략 |
+| TASK-038 | 분석 뷰 (Replay, Benchmark, Event Log 검색) | MS-006 | INT-005 | Lux | Planned | TASK-033, TASK-030 | ui_spec §3.4 |
+| TASK-039 | WASM 통합 (probe-world, probe-event) | MS-006 | INT-005 | Lux | Planned | TASK-006, TASK-033 | |
+| TASK-040 | servers/agent (장치 등록, 헬스, OTA 실행) | MS-007 | INT-006 | Forge | Planned | TASK-002, TASK-014 | |
+| TASK-041 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-007 | INT-006 | Forge | Planned | TASK-017, TASK-040 | |
+| TASK-042 | servers/order-sim (Order 패턴 생성) | MS-007 | INT-007 | Forge | Planned | TASK-020 | |
+| TASK-043 | Agent/OrderSim E2E 테스트 | MS-007 | INT-007 | Sage | Planned | TASK-040~042 | |
 
 - `담당`: `Human` / `AI` / `Role-*` / `(Role-* 인수자)`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done`

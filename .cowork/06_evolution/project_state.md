@@ -123,11 +123,11 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `crates/probe-world/src/wasm.rs`, `crates/probe-event/src/wasm.rs` | WASM 바인딩 모듈 (wasm-bindgen + serde-wasm-bindgen) | TASK-006 |
+| `core/probe-world/src/wasm.rs`, `core/probe-event/src/wasm.rs` | WASM 바인딩 모듈 (wasm-bindgen + serde-wasm-bindgen) | TASK-006 |
 | `.github/workflows/ci.yml` | WASM 빌드 job 추가 (ubuntu-latest, wasm-pack) | TASK-006 |
-| `crates/probe-world/src/*.rs` (6 modules) | +31 단위 테스트 (entity, layer, route_graph, world_pack, world_model, error) | TASK-007 |
-| `crates/probe-event/src/*.rs` (4 modules) | +13 단위 테스트 (event 19종, run_bundle, event_log, error) | TASK-007 |
-| `crates/probe-clock/src/*.rs` (3 modules) | +14 단위 테스트 (clock, rng, error) | TASK-007 |
+| `core/probe-world/src/*.rs` (6 modules) | +31 단위 테스트 (entity, layer, route_graph, world_pack, world_model, error) | TASK-007 |
+| `core/probe-event/src/*.rs` (4 modules) | +13 단위 테스트 (event 19종, run_bundle, event_log, error) | TASK-007 |
+| `core/probe-clock/src/*.rs` (3 modules) | +14 단위 테스트 (clock, rng, error) | TASK-007 |
 
 ---
 
