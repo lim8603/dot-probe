@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-001 (Cargo workspace + CI 세팅) |
+| 활성 Task | TASK-002 (proto 정의) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-04 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-04_001.md |
+| 참조 세션 로그 | session_2026-04-04_001.md (#009) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,13 +41,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진입 완료.** Design Phase Gate 3 통과 (2026-04-04). 7 Milestones / 42 Tasks 등록, 첫 Task는 TASK-001 (Cargo workspace + CI).
+**Build Phase 진행 중.** TASK-001 완료 (Cargo workspace + .gitattributes + CI). 다음: TASK-002 (proto 정의).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **Build Phase 진입** — Gate 3 통과 (세션 #008)
-- MS-001 Core Framework → TASK-001 Cargo workspace + 크로스플랫폼 CI 매트릭스 세팅부터 착수
+- **TASK-001 완료** — Cargo workspace (4 crates) + .gitattributes + CI 3-OS 매트릭스 (세션 #009)
+- MS-001 Core Framework → 다음: TASK-002 (proto 정의), TASK-003 (probe-world)
 - Storybook 10 + React 19 + MUI 7 client/ 프로젝트 스캐폴딩 완료
 - coding_convention.md에 크로스플랫폼 규칙 + Rust/TypeScript 컨벤션 추가
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-001 | Cargo workspace + .gitattributes + CI 매트릭스 세팅 | Forge | Planned | 2026-04-04 | Cargo.toml workspace 생성, .gitattributes LF 강제, GitHub Actions 3-OS 매트릭스 |
+| TASK-001 | Cargo workspace + .gitattributes + CI 매트릭스 세팅 | Forge | Done | 2026-04-04 | 완료 — 4 crate stubs, CI 3-OS matrix |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,20 +68,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-001: Cargo workspace + .gitattributes + CI 매트릭스 세팅
-2. TASK-002: proto 정의 (gRPC 서비스 5개)
-3. TASK-003: probe-world (IR 4-Layer, Zone, RouteGraph)
+1. TASK-002: proto 정의 (gRPC 서비스 5개)
+2. TASK-003: probe-world (IR 4-Layer, Zone, RouteGraph)
+3. TASK-004: probe-event (ProbeEvent enum, EventLog, RunBundle)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **Build Phase 진입** — Design Phase Gate 3 통과 (세션 #008)
-- 7 Milestones (MS-001~007), 42 Tasks (TASK-001~042) 등록
-- client/ 스캐폴딩 완료 (React 19 + Vite + MUI 7 + Storybook 10)
-- coding_convention: 크로스플랫폼 규칙 + Rust/TS 컨벤션 추가, tech_stack: rustls 추가
-- 다음: TASK-001 (Cargo workspace + CI) → TASK-002 (proto) → TASK-003 (probe-world)
+- **TASK-001 완료** — Cargo workspace (4 crates) + .gitattributes + CI 3-OS matrix + rustfmt.toml
+- Rust 미설치 로컬 → CI에서 검증 예정. Rust 설치 권장
+- 다음: TASK-002 (proto 정의) → TASK-003 (probe-world) → TASK-004 (probe-event)
 
 ---
 
@@ -123,11 +121,11 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `03_design_artifacts/ui_spec.md` | v1.0 리뷰 완료 (6건 반영), MUI 7.x, Draft→Review | 세션 #008 |
-| `04_implementation/coding_convention.md` | 크로스플랫폼 규칙 + Rust/TypeScript 컨벤션 추가 | 세션 #008 |
-| `04_implementation/milestone_registry.md` | MS-001~007 초안 등록 (7건) | Gate 3 |
-| `04_implementation/task_registry.md` | TASK-001~042 초안 등록 (42건) | Gate 3 |
-| `client/` | React 19 + Vite + MUI 7 + Storybook 10 스캐폴딩 | 세션 #008 |
+| `Cargo.toml` (루트) | Workspace 정의, 공용 의존성, Edition 2024, lints | TASK-001 |
+| `crates/probe-{proto,world,event,clock}/` | MS-001 크레이트 스텁 (4개) | TASK-001 |
+| `.gitattributes` | LF 강제 (`* text=auto eol=lf`) | TASK-001 |
+| `.github/workflows/ci.yml` | Rust 3-OS matrix + Client lint/build | TASK-001 |
+| `rustfmt.toml` | Edition 2024 | TASK-001 |
 
 ---
 
