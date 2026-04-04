@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-004 (probe-event) |
+| 활성 Task | TASK-005 (probe-clock) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -41,13 +41,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** TASK-001~003 완료. 다음: TASK-004 (probe-event).
+**Build Phase 진행 중.** TASK-001~004 완료. 다음: TASK-005 (probe-clock).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-001~003 완료** — Cargo workspace + proto 6개 + probe-world IR (세션 #009)
-- MS-001 Core Framework → 다음: TASK-004 (probe-event), TASK-005 (probe-clock)
+- **TASK-001~004 완료** — workspace + proto + probe-world + probe-event (세션 #009)
+- MS-001 Core Framework → 다음: TASK-005 (probe-clock), TASK-006 (WASM)
 - Storybook 10 + React 19 + MUI 7 client/ 프로젝트 스캐폴딩 완료
 - coding_convention.md에 크로스플랫폼 규칙 + Rust/TypeScript 컨벤션 추가
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-003 | probe-world (IR 4-Layer, Zone, RouteGraph) | Forge | Done | 2026-04-04 | 완료 — 7 modules, 16 tests, A* pathfinding |
+| TASK-004 | probe-event (ProbeEvent enum, EventLog, RunBundle) | Forge | Done | 2026-04-04 | 완료 — 5 modules, 12 tests, 18 event variants |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,18 +68,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-004: probe-event (ProbeEvent enum, EventLog, RunBundle)
-2. TASK-005: probe-clock (SimClock, DeterminismLevel, Seeded RNG)
-3. TASK-006: WASM 빌드 파이프라인 (probe-world, probe-event)
+1. TASK-005: probe-clock (SimClock, DeterminismLevel, Seeded RNG)
+2. TASK-006: WASM 빌드 파이프라인 (probe-world, probe-event)
+3. TASK-007: Core 크레이트 단위 테스트
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **TASK-001~003 완료** — workspace + proto 6개 + probe-world (7 modules, 16 tests)
-- probe-world: IR 4-Layer, RouteGraph A*, WorldPack SHA-256, JSON serde
-- 다음: TASK-004 (probe-event) → TASK-005 (probe-clock) → TASK-006 (WASM)
+- **TASK-001~004 완료** — 28 tests passing (probe-world 16 + probe-event 12)
+- probe-world: IR 4-Layer, RouteGraph A*, WorldPack SHA-256
+- probe-event: ProbeEvent 18종, EventLog (append-only), RunBundle + KpiReport
+- 다음: TASK-005 (probe-clock) → TASK-006 (WASM) → TASK-007 (단위 테스트)
 
 ---
 
@@ -121,8 +122,7 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `crates/probe-world/src/` (7 modules) | types, entity, layer, route_graph (A*), world_model, world_pack, error | TASK-003 |
-| `crates/probe-world/Cargo.toml` | uuid, sha2, hex 의존성 추가 | TASK-003 |
+| `crates/probe-event/src/` (5 modules) | types, event (18종), event_log, run_bundle, error | TASK-004 |
 
 ---
 
