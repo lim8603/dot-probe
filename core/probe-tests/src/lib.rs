@@ -14,3 +14,12 @@ mod simulation_lifecycle;
 
 #[cfg(test)]
 mod determinism;
+
+#[cfg(test)]
+mod adapter_robot;
+
+#[cfg(test)]
+mod vda5050_mapping;
+
+#[cfg(test)]
+mod adapter_determinism;

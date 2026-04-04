@@ -11,6 +11,9 @@ pub enum KinematicsModel {
     Differential,
     /// Omnidirectional: 4 mecanum wheels.
     Mecanum,
+    /// Quad-steer: front + rear steering, front + rear drive.
+    /// Enables tight turning and crab (lateral) movement.
+    DoubleSteer,
 }
 
 // ── LocalizationStrategy ────────────────────────────────────────────────
@@ -99,6 +102,13 @@ pub enum WheelVelocities {
         rear_left: f64,
         rear_right: f64,
     },
+    /// Double-steer (quad) output: front/rear steering angles + front/rear drive speeds.
+    DoubleSteer {
+        front_steering: f64,
+        rear_steering: f64,
+        front_drive: f64,
+        rear_drive: f64,
+    },
 }
 
 // ── Waypoint ────────────────────────────────────────────────────────────
@@ -144,7 +154,7 @@ mod tests {
 
     #[test]
     fn kinematics_model_serde() {
-        for model in [KinematicsModel::SingleSteer, KinematicsModel::Differential, KinematicsModel::Mecanum] {
+        for model in [KinematicsModel::SingleSteer, KinematicsModel::Differential, KinematicsModel::Mecanum, KinematicsModel::DoubleSteer] {
             let json = serde_json::to_string(&model).unwrap();
             let parsed: KinematicsModel = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, model);

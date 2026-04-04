@@ -45,7 +45,7 @@
 | TASK-010 | adapters/probe-adapter-sim (Simulation Adapter 구현) | MS-002 | INT-003 | Forge | Done | TASK-009 | 22 tests, tick 기반 가상 로봇 |
 | TASK-011 | core/probe-robot (위치인식, 경로계획, 모터제어, 안전감지, WI 실행) | MS-002 | INT-003 | Forge | Done | TASK-009 | 66 tests, RobotRuntime Aggregate |
 | TASK-012 | adapters/probe-adapter-vda5050 초안 | MS-002 | INT-003 | Forge | Done | TASK-009 | 25 tests, 도메인 타입 + 매핑 레이어 |
-| TASK-013 | Adapter/Robot 단위 테스트 | MS-002 | INT-003 | Sage | Planned | TASK-009~011 | |
+| TASK-013 | Adapter/Robot 단위 테스트 | MS-002 | INT-003 | Sage | Done | TASK-009~012 | 15 integration tests (3 모듈) |
 | TASK-014 | PostgreSQL 스키마 마이그레이션 | MS-003 | INT-001 | Forge | Planned | TASK-001 | data_model.md 기반 |
 | TASK-015 | REST API 구현 (기준정보 CRUD) | MS-003 | INT-001 | Forge | Planned | TASK-002, TASK-014 | servers/solution |
 | TASK-016 | 솔루션 라이프사이클 (생성/시작/정지/Promotion Gate) | MS-003 | INT-001 | Forge | Planned | TASK-015 | |

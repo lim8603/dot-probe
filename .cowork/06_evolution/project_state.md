@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-009~012 Done — 다음 TASK-013 |
+| 활성 Task | TASK-009~013 Done — MS-002 Complete |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -41,15 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-002 Robot Adapter Layer. TASK-009~012 Done (254 tests). 남은: TASK-013.
+**Build Phase 진행 중.** MS-002 Robot Adapter Layer **Complete** (TASK-009~013, 272 tests). 다음: MS-003.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **MS-002 In Progress** — TASK-009~012 Done (세션 #011)
-- 254 tests passing (world 47 + event 25 + clock 30 + adapter 21 + adapter-sim 22 + robot 66 + vda5050 25 + integration 18)
-- 4 크레이트: probe-adapter, probe-adapter-sim, probe-robot, probe-adapter-vda5050
-- WASM + Storybook + client/ 스캐폴딩 기존 유지
+- **MS-002 Complete** — TASK-009~013 Done (세션 #011)
+- 272 tests passing (world 47 + event 25 + clock 30 + adapter 21 + adapter-sim 22 + robot 69 + vda5050 25 + integration 33)
+- 4 신규 크레이트: probe-adapter, probe-adapter-sim, probe-robot, probe-adapter-vda5050
+- DoubleSteer(Quad) 키네마틱스 추가 (4종: Differential/SingleSteer/Mecanum/DoubleSteer)
 
 ---
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-012 | adapters/probe-adapter-vda5050 초안 | Forge | Done | 2026-04-04 | 완료 — 25 tests |
+| TASK-013 | Adapter/Robot 통합 테스트 | Sage | Done | 2026-04-04 | 완료 — 15 integration tests |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,18 +68,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-013: Adapter/Robot 단위 테스트
-2. MS-002 마무리 → MS-003 착수 준비
+1. MS-003 착수: TASK-014 (PostgreSQL 스키마 마이그레이션)
+2. TASK-015: REST API 구현 (기준정보 CRUD)
+3. TASK-016: 솔루션 라이프사이클
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **MS-002 거의 완료** — TASK-009~012 Done, 254 tests
-- probe-adapter → probe-adapter-sim → probe-robot → probe-adapter-vda5050 (4 크레이트)
-- VDA5050 3.0: 8 메시지 타입, Probe↔VDA5050 양방향 매핑, 운영 모드 변환
-- 다음: TASK-013 (Adapter/Robot 단위 테스트) → MS-002 완료
+- **MS-002 Complete** — TASK-009~013, 272 tests
+- probe-adapter(Port) + probe-adapter-sim + probe-robot(RobotRuntime) + probe-adapter-vda5050
+- DoubleSteer(Quad) 키네마틱스 추가, 15 통합 테스트 (adapter_robot, vda5050_mapping, determinism)
+- 다음: MS-003 (Solution Server MVP)
 
 ---
 
@@ -128,6 +129,7 @@
 | `adapters/probe-adapter-sim/` (신규 크레이트) | SimAdapter, SimRobot (tick 기반 가상 로봇), 22 tests | TASK-010 |
 | `core/probe-robot/` (신규 크레이트) | RobotRuntime, state machine, kinematics, planner, safety, 66 tests | TASK-011 |
 | `adapters/probe-adapter-vda5050/` (신규 크레이트) | VDA5050 3.0 도메인 타입 + Probe 매핑, 25 tests | TASK-012 |
+| `core/probe-tests/src/adapter_*.rs, vda5050_mapping.rs` | 15 통합 테스트 (3 모듈) | TASK-013 |
 
 ---
 
@@ -144,7 +146,7 @@
 | Intent | INT-006 | SW Agent & OTA Deployment | Approved | 승인 완료 |
 | Intent | INT-007 | Order Simulation (MES/MCS Simulator) | Approved | 승인 완료 |
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
-| Milestone | MS-002 | Robot Adapter Layer | In Progress | MS-001 의존 |
+| Milestone | MS-002 | Robot Adapter Layer | Done | MS-001 의존 |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
 | Milestone | MS-004 | Fleet Server MVP | Planned | MS-001, MS-002 의존 |
 | Milestone | MS-005 | Simulation & Replay | Planned | MS-002, MS-004 의존 |

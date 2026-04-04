@@ -11,7 +11,12 @@ publish = false
 probe-world = { path = "../probe-world" }
 probe-event = { path = "../probe-event" }
 probe-clock = { path = "../probe-clock" }
+probe-adapter = { path = "../probe-adapter" }
+probe-robot = { path = "../probe-robot" }
+probe-adapter-sim = { path = "../../adapters/probe-adapter-sim" }
+probe-adapter-vda5050 = { path = "../../adapters/probe-adapter-vda5050" }
 serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }
 
 [lints]
 workspace = true

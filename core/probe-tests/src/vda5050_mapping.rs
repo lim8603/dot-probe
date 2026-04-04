@@ -1,0 +1,173 @@
+//! Integration: VDA5050 mapping E2E — Probe types ↔ VDA5050 JSON roundtrip.
+
+use probe_adapter::state::RobotOperatingMode;
+use probe_adapter::types::{Interrupt, TaskSpec};
+use probe_adapter_vda5050::{
+    action_state_to_task_event, interrupt_to_instant_actions, operating_mode_from_vda5050,
+    operating_mode_to_vda5050, state_to_robot_state_updated, task_spec_to_order, ActionState,
+    ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header, Vda5050Order,
+    Vda5050State, Velocity,
+};
+use uuid::Uuid;
+
+fn header() -> Vda5050Header {
+    Vda5050Header::new(1, "2026-04-04T12:00:00Z", "ProbeTest", "SR-001")
+}
+
+/// TaskSpec → Vda5050Order → JSON → deserialize → verify lossless.
+#[test]
+fn task_spec_to_order_json_roundtrip() {
+    let task = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_target("NODE-A")
+        .with_param("target_x", serde_json::json!(10.0))
+        .with_param("target_y", serde_json::json!(20.0));
+
+    let order = task_spec_to_order(&task, header());
+    let json = serde_json::to_string(&order).unwrap();
+    let parsed: Vda5050Order = serde_json::from_str(&json).unwrap();
+
+    assert_eq!(parsed.order_id, task.task_id.to_string());
+    assert_eq!(parsed.nodes.len(), 2);
+    assert_eq!(parsed.edges.len(), 1);
+    assert_eq!(parsed.nodes[1].node_id, "NODE-A");
+    let pos = parsed.nodes[1].node_position.as_ref().unwrap();
+    assert_eq!(pos.x, 10.0);
+    assert_eq!(pos.y, 20.0);
+}
+
+/// All 4 Interrupt types → InstantActions → JSON roundtrip.
+#[test]
+fn all_interrupts_to_instant_actions_roundtrip() {
+    let interrupts = vec![
+        ("cancelOrder", Interrupt::CancelTask { task_id: Uuid::new_v4() }),
+        ("startPause", Interrupt::Pause),
+        ("stopPause", Interrupt::Resume),
+        ("emergencyStop", Interrupt::EmergencyStop),
+    ];
+
+    for (expected_type, interrupt) in interrupts {
+        let ia = interrupt_to_instant_actions(&interrupt, header());
+        let json = serde_json::to_string(&ia).unwrap();
+        assert!(json.contains(expected_type), "JSON should contain {expected_type}");
+
+        // Deserialize back
+        let parsed: probe_adapter_vda5050::Vda5050InstantActions =
+            serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.instant_actions[0].action_type, expected_type);
+    }
+}
+
+/// Vda5050State → RobotStateUpdated: position, velocity, battery, mode.
+#[test]
+fn state_to_probe_full_conversion() {
+    let state = Vda5050State {
+        header: header(),
+        order_id: "ORD-001".into(),
+        order_update_id: 0,
+        last_node_id: Some("N1".into()),
+        last_node_sequence_id: Some(2),
+        driving: true,
+        paused: false,
+        operating_mode: OperatingMode::Automatic,
+        agv_position: Some(AgvPosition {
+            x: 5.5,
+            y: 10.2,
+            theta: 1.57,
+            map_id: Some("floor-1".into()),
+            localized: true,
+        }),
+        velocity: Some(Velocity { vx: 0.8, vy: 0.6, omega: 0.0 }),
+        battery_state: BatteryState { state_of_charge: 42.0, charging: false },
+        action_states: vec![],
+        errors: vec![],
+    };
+
+    let rid = Uuid::new_v4();
+    let updated = state_to_robot_state_updated(&state, rid);
+
+    assert_eq!(updated.robot_id, rid);
+    assert_eq!(updated.x, 5.5);
+    assert_eq!(updated.y, 10.2);
+    assert_eq!(updated.theta, 1.57);
+    // velocity = sqrt(0.8^2 + 0.6^2) = 1.0
+    assert!((updated.velocity - 1.0).abs() < 1e-10);
+    // battery: 42% → 0.42
+    assert!((updated.battery - 0.42).abs() < 1e-10);
+    assert_eq!(updated.mode, RobotOperatingMode::Navigating);
+}
+
+/// Operating mode bidirectional consistency: Probe → VDA → Probe.
+#[test]
+fn operating_mode_roundtrip_consistency() {
+    let test_cases = [
+        (RobotOperatingMode::Idle, false),
+        (RobotOperatingMode::Navigating, false),
+        (RobotOperatingMode::ManualControl, false),
+    ];
+
+    for (probe_mode, paused) in test_cases {
+        let (vda_mode, driving) = operating_mode_to_vda5050(probe_mode);
+        let back = operating_mode_from_vda5050(vda_mode, driving, paused);
+        assert_eq!(
+            back, probe_mode,
+            "roundtrip failed: {probe_mode:?} → ({vda_mode:?}, driving={driving}) → {back:?}",
+        );
+    }
+}
+
+/// ActionState mapping: all terminal states produce events.
+#[test]
+fn action_state_mapping_coverage() {
+    let rid = Uuid::new_v4();
+    let tid = Uuid::new_v4();
+
+    let running = ActionState {
+        action_id: "A-1".into(),
+        action_type: "nav".into(),
+        action_status: ActionStatus::Running,
+        result_description: None,
+    };
+    assert!(action_state_to_task_event(&running, rid, tid).is_some());
+
+    let finished = ActionState {
+        action_id: "A-2".into(),
+        action_type: "dock".into(),
+        action_status: ActionStatus::Finished,
+        result_description: None,
+    };
+    assert!(action_state_to_task_event(&finished, rid, tid).is_some());
+
+    let failed = ActionState {
+        action_id: "A-3".into(),
+        action_type: "pick".into(),
+        action_status: ActionStatus::Failed,
+        result_description: Some("timeout".into()),
+    };
+    let event = action_state_to_task_event(&failed, rid, tid);
+    assert!(matches!(
+        event,
+        Some(probe_adapter::state::RobotTaskEvent::TaskFailed { error, .. }) if error == "timeout"
+    ));
+
+    // Non-terminal states return None
+    for status in [ActionStatus::Waiting, ActionStatus::Initializing, ActionStatus::Paused] {
+        let as_ = ActionState {
+            action_id: "A-x".into(),
+            action_type: "test".into(),
+            action_status: status,
+            result_description: None,
+        };
+        assert!(action_state_to_task_event(&as_, rid, tid).is_none());
+    }
+}
+
+/// Task with actions (non-navigate) produces node actions in order.
+#[test]
+fn non_navigate_task_has_node_action() {
+    let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
+    let order = task_spec_to_order(&task, header());
+    assert_eq!(order.nodes[1].actions.len(), 1);
+    assert_eq!(order.nodes[1].actions[0].action_type, "dock");
+    // Origin node should have no actions
+    assert!(order.nodes[0].actions.is_empty());
+}

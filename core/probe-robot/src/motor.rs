@@ -42,6 +42,7 @@ impl MotorController {
             KinematicsModel::Differential => self.compute_differential(&clamped),
             KinematicsModel::SingleSteer => self.compute_single_steer(&clamped),
             KinematicsModel::Mecanum => self.compute_mecanum(&clamped),
+            KinematicsModel::DoubleSteer => self.compute_double_steer(&clamped),
         }
     }
 
@@ -72,6 +73,25 @@ impl MotorController {
         WheelVelocities::SingleSteer {
             steering_angle,
             drive_speed: cmd.linear,
+        }
+    }
+
+    /// Double-steer (quad): front and rear axles steer in opposite directions
+    /// for tight turning. Both axles drive at the same speed.
+    ///
+    /// Each axle steers by half the total turning angle (split equally).
+    /// `front_steering = +δ/2`, `rear_steering = -δ/2` where `δ = atan(ω·L/v)`.
+    fn compute_double_steer(&self, cmd: &VelocityCommand) -> WheelVelocities {
+        let half_angle = if cmd.linear.abs() > 1e-9 {
+            (cmd.angular * self.wheelbase / cmd.linear).atan() / 2.0
+        } else {
+            0.0
+        };
+        WheelVelocities::DoubleSteer {
+            front_steering: half_angle,
+            rear_steering: -half_angle,
+            front_drive: cmd.linear,
+            rear_drive: cmd.linear,
         }
     }
 
@@ -160,6 +180,64 @@ mod tests {
                 assert!((drive_speed - 1.0).abs() < 1e-10);
             }
             _ => panic!("expected SingleSteer"),
+        }
+    }
+
+    // ── DoubleSteer ──────────────────────────────────────────────────
+
+    #[test]
+    fn double_steer_straight() {
+        let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
+        let wv = mc.compute(&VelocityCommand::new(1.0, 0.0));
+        match wv {
+            WheelVelocities::DoubleSteer {
+                front_steering, rear_steering, front_drive, rear_drive,
+            } => {
+                assert!(front_steering.abs() < 1e-10);
+                assert!(rear_steering.abs() < 1e-10);
+                assert!((front_drive - 1.0).abs() < 1e-10);
+                assert!((rear_drive - 1.0).abs() < 1e-10);
+            }
+            _ => panic!("expected DoubleSteer"),
+        }
+    }
+
+    #[test]
+    fn double_steer_turning() {
+        let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
+        let wv = mc.compute(&VelocityCommand::new(1.0, 0.5));
+        match wv {
+            WheelVelocities::DoubleSteer {
+                front_steering, rear_steering, front_drive, rear_drive,
+            } => {
+                // half_angle = atan(0.5 * 1.0 / 1.0) / 2 = atan(0.5) / 2
+                let expected = (0.5_f64).atan() / 2.0;
+                assert!((front_steering - expected).abs() < 1e-10);
+                assert!((rear_steering - (-expected)).abs() < 1e-10);
+                assert!((front_drive - 1.0).abs() < 1e-10);
+                assert!((rear_drive - 1.0).abs() < 1e-10);
+            }
+            _ => panic!("expected DoubleSteer"),
+        }
+    }
+
+    #[test]
+    fn double_steer_opposite_steering() {
+        // Front and rear always steer in opposite directions
+        let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
+        let wv = mc.compute(&VelocityCommand::new(1.0, 1.0));
+        match wv {
+            WheelVelocities::DoubleSteer {
+                front_steering, rear_steering, ..
+            } => {
+                assert!(front_steering > 0.0, "front should steer positive");
+                assert!(rear_steering < 0.0, "rear should steer negative");
+                assert!(
+                    (front_steering + rear_steering).abs() < 1e-10,
+                    "front and rear should be equal magnitude",
+                );
+            }
+            _ => panic!("expected DoubleSteer"),
         }
     }
 
