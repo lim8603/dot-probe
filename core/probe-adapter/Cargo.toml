@@ -1,0 +1,16 @@
+[package]
+name = "probe-adapter"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "RobotAdapter Port Trait, Capabilities, and TaskSpec — core domain types for robot adapter integration."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[lints]
+workspace = true

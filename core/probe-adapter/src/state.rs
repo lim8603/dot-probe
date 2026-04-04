@@ -1,0 +1,202 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::types::CapabilityId;
+
+// ── RobotOperatingMode ──────────────────────────────────────────────────
+
+/// Operating mode of a robot (`domain_model` §3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RobotOperatingMode {
+    Initializing,
+    Idle,
+    Navigating,
+    Working,
+    Avoiding,
+    ManualControl,
+    EmergencyStop,
+    Fault,
+}
+
+// ── RobotStateUpdated ───────────────────────────────────────────────────
+
+/// State snapshot pushed from Adapter → Core.
+///
+/// Contains the current pose, velocity, battery, and operating mode.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RobotStateUpdated {
+    pub robot_id: Uuid,
+    /// 2D position x (meters).
+    pub x: f64,
+    /// 2D position y (meters).
+    pub y: f64,
+    /// Orientation in radians.
+    pub theta: f64,
+    /// Linear velocity (m/s).
+    pub velocity: f64,
+    /// Battery level (0.0 – 1.0).
+    pub battery: f64,
+    pub mode: RobotOperatingMode,
+    /// Active capabilities at this moment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_capabilities: Vec<CapabilityId>,
+    /// Optional extra fields (vendor-specific telemetry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<serde_json::Value>,
+}
+
+impl RobotStateUpdated {
+    #[must_use]
+    pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, mode: RobotOperatingMode) -> Self {
+        Self {
+            robot_id,
+            x,
+            y,
+            theta,
+            velocity: 0.0,
+            battery: 1.0,
+            mode,
+            active_capabilities: Vec::new(),
+            extra: None,
+        }
+    }
+}
+
+// ── RobotTaskEvent ──────────────────────────────────────────────────────
+
+/// Task progress event pushed from Adapter → Core.
+///
+/// Delivered via the event channel; this is how the Core learns about
+/// actual execution results (BR-002: `AdapterAck` is receipt only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum RobotTaskEvent {
+    TaskStarted {
+        robot_id: Uuid,
+        task_id: Uuid,
+    },
+    TaskProgress {
+        robot_id: Uuid,
+        task_id: Uuid,
+        /// Progress ratio (0.0 – 1.0).
+        progress: f64,
+        /// Optional status message.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    TaskCompleted {
+        robot_id: Uuid,
+        task_id: Uuid,
+    },
+    TaskFailed {
+        robot_id: Uuid,
+        task_id: Uuid,
+        error: String,
+    },
+}
+
+impl RobotTaskEvent {
+    #[must_use]
+    pub fn robot_id(&self) -> Uuid {
+        match self {
+            Self::TaskStarted { robot_id, .. }
+            | Self::TaskProgress { robot_id, .. }
+            | Self::TaskCompleted { robot_id, .. }
+            | Self::TaskFailed { robot_id, .. } => *robot_id,
+        }
+    }
+
+    #[must_use]
+    pub fn task_id(&self) -> Uuid {
+        match self {
+            Self::TaskStarted { task_id, .. }
+            | Self::TaskProgress { task_id, .. }
+            | Self::TaskCompleted { task_id, .. }
+            | Self::TaskFailed { task_id, .. } => *task_id,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operating_mode_serde_roundtrip() {
+        let modes = [
+            RobotOperatingMode::Initializing,
+            RobotOperatingMode::Idle,
+            RobotOperatingMode::Navigating,
+            RobotOperatingMode::Working,
+            RobotOperatingMode::Avoiding,
+            RobotOperatingMode::ManualControl,
+            RobotOperatingMode::EmergencyStop,
+            RobotOperatingMode::Fault,
+        ];
+        for mode in &modes {
+            let json = serde_json::to_string(mode).unwrap();
+            let parsed: RobotOperatingMode = serde_json::from_str(&json).unwrap();
+            assert_eq!(&parsed, mode);
+        }
+    }
+
+    #[test]
+    fn robot_state_updated_new() {
+        let id = Uuid::new_v4();
+        let state = RobotStateUpdated::new(id, 1.0, 2.0, 0.5, RobotOperatingMode::Idle);
+        assert_eq!(state.robot_id, id);
+        assert_eq!(state.x, 1.0);
+        assert_eq!(state.y, 2.0);
+        assert_eq!(state.theta, 0.5);
+        assert_eq!(state.velocity, 0.0);
+        assert_eq!(state.battery, 1.0);
+        assert_eq!(state.mode, RobotOperatingMode::Idle);
+    }
+
+    #[test]
+    fn robot_state_updated_serde_roundtrip() {
+        let state = RobotStateUpdated::new(
+            Uuid::new_v4(), 10.0, 20.0, 1.57,
+            RobotOperatingMode::Navigating,
+        );
+        let json = serde_json::to_string(&state).unwrap();
+        let parsed: RobotStateUpdated = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.robot_id, state.robot_id);
+        assert_eq!(parsed.mode, RobotOperatingMode::Navigating);
+    }
+
+    #[test]
+    fn robot_task_event_accessors() {
+        let rid = Uuid::new_v4();
+        let tid = Uuid::new_v4();
+        let events: Vec<RobotTaskEvent> = vec![
+            RobotTaskEvent::TaskStarted { robot_id: rid, task_id: tid },
+            RobotTaskEvent::TaskProgress {
+                robot_id: rid, task_id: tid, progress: 0.5, message: None,
+            },
+            RobotTaskEvent::TaskCompleted { robot_id: rid, task_id: tid },
+            RobotTaskEvent::TaskFailed {
+                robot_id: rid, task_id: tid, error: "timeout".into(),
+            },
+        ];
+        for event in &events {
+            assert_eq!(event.robot_id(), rid);
+            assert_eq!(event.task_id(), tid);
+        }
+    }
+
+    #[test]
+    fn robot_task_event_serde_roundtrip() {
+        let rid = Uuid::new_v4();
+        let tid = Uuid::new_v4();
+        let event = RobotTaskEvent::TaskProgress {
+            robot_id: rid,
+            task_id: tid,
+            progress: 0.75,
+            message: Some("approaching target".into()),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        let parsed: RobotTaskEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.robot_id(), rid);
+        assert_eq!(parsed.task_id(), tid);
+    }
+}

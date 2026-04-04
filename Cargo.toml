@@ -5,6 +5,7 @@ members = [
     "core/probe-world",
     "core/probe-event",
     "core/probe-clock",
+    "core/probe-adapter",
     "core/probe-tests",
 ]
 

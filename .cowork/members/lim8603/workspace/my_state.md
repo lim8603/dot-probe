@@ -42,9 +42,9 @@
 
 ## 다음 시작점
 
-1. MS-002 착수: TASK-009 (probe-adapter: RobotAdapter Trait)
-2. TASK-010: probe-adapter-sim (Simulation Adapter)
-3. TASK-011: probe-robot (위치인식, 경로계획, 모터제어)
+1. 환경 준비: protoc 로컬 설치, Docker 설치
+2. MS-002 착수: TASK-009 (core/probe-adapter: RobotAdapter Port Trait)
+3. TASK-010: adapters/probe-adapter-sim (Simulation Adapter)
 
 ---
 
