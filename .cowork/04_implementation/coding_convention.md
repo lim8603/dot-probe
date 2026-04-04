@@ -22,7 +22,7 @@
 | 항목 | 규칙 |
 |------|------|
 | 파일 인코딩 | UTF-8 |
-| 줄 끝 | LF (Windows 프로젝트는 CRLF) |
+| 줄 끝 | LF (모든 플랫폼 통일, `.gitattributes`로 강제) |
 | 후행 공백 | 제거 |
 | 최종 개행 | 파일 끝 개행 1개 |
 | 대화 언어 | 한국어 |
@@ -114,14 +114,68 @@
 
 ---
 
+## 크로스플랫폼 규칙
+
+개발 환경: Windows, Linux (Ubuntu 22.04+), macOS
+배포 대상: Windows Server 2019+ / Windows 10 IoT Enterprise LTSC 2021+ / Ubuntu 22.04+ (NFR-CMP-003, NFR-CMP-004)
+
+### 필수 규칙
+
+| 항목 | 규칙 | 위반 예시 |
+|------|------|----------|
+| 파일 경로 | `std::path::Path` / `PathBuf` 사용, 경로 구분자 하드코딩 금지 | `"data\\logs"`, `"data/logs"` 문자열 직접 사용 |
+| 줄바꿈 | `.gitattributes`에 `* text=auto eol=lf` 설정 | CRLF 혼입으로 셸 스크립트 실행 실패 |
+| TLS | `rustls` 사용 (OpenSSL 네이티브 의존 회피) | `openssl` 직접 링크 |
+| protobuf | `tonic-build` 빌드 시 codegen (시스템 protoc 의존 최소화) | `protoc` 전역 설치 가정 |
+| 환경 변수 | `std::env::var()` + `.env` 파일 (dotenv), OS별 기본값 분기 금지 | `if cfg!(windows) { "C:\\data" }` |
+| 임시 파일 | `std::env::temp_dir()` 사용 | `/tmp/` 하드코딩 |
+| 서비스 관리 | 별도 크레이트/모듈로 격리 (`#[cfg(target_os)]`) | 메인 로직에 systemd/Windows Service 코드 직접 삽입 |
+
+### CI 매트릭스
+
+```yaml
+# GitHub Actions 기본 매트릭스
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest, macos-latest]
+    rust: [stable]
+```
+
+- 모든 PR에서 3개 OS 빌드 + 테스트 통과 필수
+- WASM 빌드는 Linux runner에서만 실행 (wasm-pack)
+
+---
+
 ## 언어/프레임워크별 컨벤션
 
-> 이 섹션은 `03_design_artifacts/tech_stack.md`에 기술스택이 확정되면,
-> AI가 해당 기술에 맞는 컨벤션을 자동으로 구성한다.
->
-> - 확정된 기술에 해당하는 컨벤션 섹션만 생성한다
-> - 프로젝트에서 사용하지 않는 기술의 컨벤션은 포함하지 않는다
-> - 기존에 없는 기술이 선정되면 AI가 모범 사례 기반으로 초안을 제안한다
+### Rust
 
-- 아직 확정된 기술스택별 추가 규칙 없음
-- 기술스택 확정 후 이 아래에 실제 언어/프레임워크별 컨벤션 섹션을 추가한다
+| 항목 | 규칙 |
+|------|------|
+| Edition | 2024 |
+| Formatter | `rustfmt` (기본 설정, `rustfmt.toml` 필요 시 최소 커스텀) |
+| Linter | `clippy` — `#[deny(clippy::all)]`, `#[warn(clippy::pedantic)]` |
+| 에러 처리 | `thiserror` (라이브러리), `anyhow` (애플리케이션/서버) |
+| 비동기 | `tokio` (멀티스레드 런타임) |
+| 직렬화 | `serde` + `serde_json` |
+| 로그 | `tracing` + `tracing-subscriber` |
+| 네이밍 | `snake_case` (함수/변수), `PascalCase` (타입/트레이트), `SCREAMING_SNAKE_CASE` (상수) |
+| 모듈 구조 | `mod.rs` 대신 파일명 모듈 (`foo.rs` + `foo/bar.rs`) |
+| 공개 범위 | `pub(crate)` 기본, `pub` 은 크레이트 경계 API만 |
+| unsafe | 금지 (FFI/WASM 바인딩 예외, 반드시 `// SAFETY:` 주석) |
+| 테스트 | 단위: `#[cfg(test)] mod tests`, 통합: `tests/` 디렉토리 |
+
+### TypeScript (React)
+
+| 항목 | 규칙 |
+|------|------|
+| 런타임 | Node 22+ (LTS) |
+| 패키지 관리자 | npm |
+| Formatter | Prettier (기본 설정) |
+| Linter | ESLint (flat config) |
+| 네이밍 | `camelCase` (변수/함수), `PascalCase` (컴포넌트/타입), `UPPER_SNAKE_CASE` (상수) |
+| 컴포넌트 | 함수 컴포넌트 + Hooks (클래스 컴포넌트 금지) |
+| 상태 관리 | Redux Toolkit (`createSlice`, `createEntityAdapter`) |
+| 스타일링 | MUI `sx` prop + `styled()` (CSS 파일 최소화) |
+| 타입 | `interface` 우선 (`type`은 유니온/인터섹션에만) |
+| import 순서 | React → 외부 라이브러리 → 내부 모듈 → 타입 |

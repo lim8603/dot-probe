@@ -64,7 +64,7 @@
 | 인증 | JWT | | OAuth2.0/SSO 확장 지원 | CON-008 |
 | 비밀번호 해싱 | bcrypt | | | CON-009 |
 | OTA 서명 | Ed25519 (ed25519-dalek) | 최신 | 패키지 서명/검증 | CON-010 |
-| 데이터 전송 | TLS | 1.2+ | 모든 네트워크 통신 | NFR-SEC-002 |
+| TLS 구현 | rustls | 최신 | pure Rust TLS — OpenSSL 네이티브 의존 제거, 크로스플랫폼 빌드 단순화 | NFR-SEC-002, coding_convention 크로스플랫폼 규칙 |
 
 ### Observability
 

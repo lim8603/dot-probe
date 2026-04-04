@@ -28,8 +28,13 @@ Milestone은 `Phase`와 다르다.
 
 | Milestone ID | 제목 | 관련 Intent | 주 Phase | 상태 | 관련 Task | 문서 경로 | 비고 |
 |--------------|------|-------------|----------|------|-----------|----------|------|
-
-> 현재 등록 Milestone 없음
+| MS-001 | Core Framework | INT-002 | Build | Planned | TASK-001~008 | | probe-world, probe-event, probe-clock, Cargo workspace, proto, CI |
+| MS-002 | Robot Adapter Layer | INT-003 | Build | Planned | TASK-009~013 | | probe-adapter, probe-robot, probe-adapter-sim, VDA5050 |
+| MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
+| MS-004 | Fleet Server MVP | INT-004 | Build | Planned | TASK-020~026 | | probe-orchestrator, plugins, servers/fleet, WebSocket, Redis |
+| MS-005 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-027~031 | | servers/simulation, Event Log 3계층, Replay/Benchmark |
+| MS-006 | Solution Client | INT-005 | Build | Planned | TASK-032~038 | | client/ 4개 뷰, 레이아웃 편집기, WASM 통합 |
+| MS-007 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-039~042 | | servers/agent, servers/order-sim |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done` / `Deferred`

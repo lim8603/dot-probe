@@ -25,13 +25,13 @@
 
 | Intent ID | 제목 | 상태 | 우선순위 | 현재 초점 Phase | 관련 Milestone | 문서 경로 | 비고 |
 |-----------|------|------|----------|-----------------|----------------|----------|------|
-| INT-001 | Solution Management (기준정보, 솔루션 라이프사이클, OTA 관리) | Approved | Must | Define | 없음 | `intents/INT-001.md` | 모든 서버의 기준 데이터 원천 |
-| INT-002 | Probe Core Framework (World Model IR, Event Log, Clock, Determinism) | Approved | Must | Define | 없음 | `intents/INT-002.md` | INT-001 의존 |
-| INT-003 | Robot Control & Simulation (Adapter Trait, Capability, Sim/Real) | Approved | Must | Define | 없음 | `intents/INT-003.md` | INT-001, INT-002 의존 |
-| INT-004 | Fleet Management (Orchestrator, Traffic, Task Allocation) | Approved | Must | Define | 없음 | `intents/INT-004.md` | INT-002, INT-003 의존 |
-| INT-005 | Solution Client (WebAssembly + Web) | Approved | Should | Define | 없음 | `intents/INT-005.md` | INT-001~004 의존 |
-| INT-006 | SW Agent & OTA Deployment (안전 기반 업데이트 실행) | Approved | Should | Define | 없음 | `intents/INT-006.md` | INT-001 의존 |
-| INT-007 | Order Simulation (MES/MCS Simulator) | Approved | Could | Define | 없음 | `intents/INT-007.md` | INT-004 의존 |
+| INT-001 | Solution Management (기준정보, 솔루션 라이프사이클, OTA 관리) | Approved | Must | Build | MS-003 | `intents/INT-001.md` | 모든 서버의 기준 데이터 원천 |
+| INT-002 | Probe Core Framework (World Model IR, Event Log, Clock, Determinism) | Approved | Must | Build | MS-001, MS-005 | `intents/INT-002.md` | INT-001 의존 |
+| INT-003 | Robot Control & Simulation (Adapter Trait, Capability, Sim/Real) | Approved | Must | Build | MS-002, MS-005 | `intents/INT-003.md` | INT-001, INT-002 의존 |
+| INT-004 | Fleet Management (Orchestrator, Traffic, Task Allocation) | Approved | Must | Build | MS-004 | `intents/INT-004.md` | INT-002, INT-003 의존 |
+| INT-005 | Solution Client (WebAssembly + Web) | Approved | Should | Build | MS-006 | `intents/INT-005.md` | INT-001~004 의존 |
+| INT-006 | SW Agent & OTA Deployment (안전 기반 업데이트 실행) | Approved | Should | Build | MS-007 | `intents/INT-006.md` | INT-001 의존 |
+| INT-007 | Order Simulation (MES/MCS Simulator) | Approved | Could | Build | MS-007 | `intents/INT-007.md` | INT-004 의존 |
 
 - `상태`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `우선순위`: `Must` / `Should` / `Could`

@@ -129,8 +129,8 @@ TASK-003 이어서 하자.
 - **기술 스택:** Rust (서버/코어/로봇) + React/TypeScript (프론트엔드) + Rust WASM (로직 공유)
 - **주 언어:** Rust (서버), TypeScript (클라이언트)
 - **핵심 문서:** probe_concept_design.md (개념설계)
-- **현재 Phase:** Design
-- **마일스톤:** 없음
+- **현재 Phase:** Build
+- **마일스톤:** MS-001 Core Framework (Planned)
 
 ---
 

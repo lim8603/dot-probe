@@ -47,11 +47,11 @@
 | 1 | 요구사항 명세서 | 필수 | Define | 2026-03-31 / Human | Intent 변경 시 | `requirement_spec.md` | 완료 | 126건 FR + 7 NFR 카테고리 이관 완료 |
 | 2 | 도메인 정의서 | 필수 | Define | 2026-03-30 / Human | 용어 추가/변경 시 | `domain_glossary.md` | 완료 | 39개 용어 이관 완료 |
 | 3 | 기능 명세서 | 필수 | Define | 2026-03-31 / Human | Intent 변경 시 | `functional_spec.md` | 완료 | 7개 FUNC-* 서버 단위 시나리오·규칙·상태 모델 |
-| 4 | 화면설계서 | 권장 | Define | 2026-03-30 / Human | UI 범위 변경 시 | `ui_spec.md` | 미수집 | INT-005 4개 뷰 + 레이아웃 편집기 |
-| 5 | WBS | 필수 | Design | | Milestone 확정 시 | `milestone_registry.md` + `task_registry.md` | 미수집 | |
-| 6 | 시스템 아키텍처 설계서 | 필수 | Design | | 아키텍처 결정 변경 시 | `domain_model.md` + `tech_stack.md` + ADR | 미수집 | 크레이트 구조, 서버 간 통신, 배포 |
-| 7 | API 명세서 | 필수 | Design | | 인터페이스 변경 시 | `interface_contract.md` | 미수집 | gRPC/MQTT/WebSocket 계약 |
-| 8 | DB 설계서 | 필수 | Design | | 데이터 모델 변경 시 | `data_model.md` | 미수집 | PostgreSQL + SQLite + InfluxDB + Event Log |
+| 4 | 화면설계서 | 권장 | Define | 2026-04-04 / Human | UI 범위 변경 시 | `ui_spec.md` | 완료 | ui_spec v1.0 Review, Storybook 세팅 완료 |
+| 5 | WBS | 필수 | Design | 2026-04-04 / Human | Milestone 확정 시 | `milestone_registry.md` + `task_registry.md` | 완료 | 7 Milestones, 42 Tasks |
+| 6 | 시스템 아키텍처 설계서 | 필수 | Design | 2026-04-04 / Human | 아키텍처 결정 변경 시 | `domain_model.md` + `tech_stack.md` + ADR | 완료 | domain_model v1.1 Approved, ADR 3건, tech_stack 확정 |
+| 7 | API 명세서 | 필수 | Design | 2026-04-04 / Human | 인터페이스 변경 시 | `interface_contract.md` | 완료 | interface_contract v1.0 (5 gRPC/9 MQTT/~55 REST/WS/WASM) |
+| 8 | DB 설계서 | 필수 | Design | 2026-04-04 / Human | 데이터 모델 변경 시 | `data_model.md` | 완료 | data_model v1.0 (PG+TimescaleDB+Redis+SQLite+InfluxDB) |
 | 9 | 테스트 시나리오 | 필수 | Build | | 요구사항 변경 시 | `test_strategy.md` | 미수집 | 결정론 재현, E2E 검증 |
 | 10 | 테스트 케이스 | 필수 | Build | | 기능 변경 시 | `test_case.md` | 미수집 | 단위/통합/계약 테스트 |
 | 11 | 릴리즈 노트 | 권장 | Deliver | | 릴리즈마다 | `release_note.md` | 미수집 | 오픈소스 릴리즈 |
@@ -89,10 +89,10 @@
 |--------|-----------|----------|------|---------|------|
 | 요구사항 명세서 | 개념설계 §13 기능 요구사항, §14 비기능 요구사항 | 개념설계 이관 + Intent 교차 참조 | AI | High | 완료 |
 | 기능 명세서 | 7개 서버별 기능 상세 | Intent + 개념설계 기반 작성 | AI | High | 완료 |
-| 화면설계서 | 4개 뷰 + 레이아웃 편집기 화면 구성 | 개념설계 §13.3 + Design Phase 설계 | AI + Human | Medium | 미수집 |
-| 시스템 아키텍처 설계서 | 크레이트 구조, 서버 간 통신, 기술 스택 확정 | Design Phase ADR + tech_stack.md | AI + Human | High | 미수집 |
-| API 명세서 | 서버 간 gRPC/MQTT/WebSocket 인터페이스 | Design Phase interface_contract.md | AI | High | 미수집 |
-| DB 설계서 | 테이블 스키마, Event Log 구조 | 개념설계 §16.7 + Design Phase | AI | High | 미수집 |
+| 화면설계서 | 4개 뷰 + 레이아웃 편집기 화면 구성 | ui_spec.md v1.0 + Storybook | AI + Human | Medium | 완료 |
+| 시스템 아키텍처 설계서 | 크레이트 구조, 서버 간 통신, 기술 스택 확정 | domain_model.md + tech_stack.md + ADR 3건 | AI + Human | High | 완료 |
+| API 명세서 | 서버 간 gRPC/MQTT/WebSocket 인터페이스 | interface_contract.md v1.0 | AI | High | 완료 |
+| DB 설계서 | 테이블 스키마, Event Log 구조 | data_model.md v1.0 | AI | High | 완료 |
 
 > 목록 문서 + 상세 문서 구조를 사용하는 항목은 인덱스 문서와 상세 문서를 함께 참조한다.
 

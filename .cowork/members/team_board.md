@@ -16,7 +16,7 @@
 
 ## 팀 구성 모드
 
-- [ ] **확정팀**: 실제 팀원이 존재 → 직접 역할 배정
+- [x] **확정팀**: 실제 팀원이 존재 → 직접 역할 배정
 - [ ] **사전배분**: 팀 미확정 → AI가 역할 슬롯 생성 후 Task 할당 → 이후 실제 팀원 매칭
 
 > 확정팀이더라도 AI가 업무량 분석 결과 추가 인력이 필요하다고 판단하면,
@@ -28,7 +28,10 @@
 
 | Role ID | 역할명 | 필요 역량 | 담당 영역 | 배정 팀원 | 상태 |
 |---------|--------|----------|----------|----------|------|
-| Role-A | | | | (미배정) / 이름 | 미배정 / 배정완료 |
+| Master | 프로젝트 오너 | 의사결정, 도메인 지식 | 전체 승인·방향 | lim8603 | 배정완료 |
+| Forge | Backend 개발 | Rust, gRPC, DB | Core/Server 크레이트, 서버 구현 | AI (Claude Code) | 배정완료 |
+| Lux | Frontend 개발 | React, TypeScript, MUI | 클라이언트 4개 뷰, WASM 통합 | AI (Claude Code) | 배정완료 |
+| Sage | Reviewer | 코드 리뷰, 테스트 | 리뷰, E2E/통합 테스트, 검증 | AI (Claude Code) | 배정완료 |
 
 > **사전배분 모드**: AI가 기술스택·기능 분석 결과를 바탕으로 역할 슬롯을 자동 생성한다.
 > **확정팀 모드**: 실제 팀원의 역량에 맞춰 역할을 직접 배정한다.
@@ -37,15 +40,31 @@
 
 ## 활성 Task 할당
 
-| Task ID | 제목 | 상위 Milestone | 담당 역할 | 담당자 | 상태 | 의존 | 시작일 | 비고 |
-|---------|------|----------------|----------|--------|------|------|--------|------|
-| TASK-* | | MS-* | Role-A | (역할 인수자 자동 반영) | Planned / In Progress / Review / Done | | | |
+| Task ID | 상위 Milestone | 담당 역할 | 상태 | 비고 |
+|---------|----------------|----------|------|------|
+| TASK-001~007 | MS-001 | Forge | Planned | Core Framework |
+| TASK-008 | MS-001 | Sage | Planned | Core 통합 테스트 |
+| TASK-009~012 | MS-002 | Forge | Planned | Robot Adapter Layer |
+| TASK-013 | MS-002 | Sage | Planned | Adapter 단위 테스트 |
+| TASK-014~018 | MS-003 | Forge | Planned | Solution Server MVP |
+| TASK-019 | MS-003 | Sage | Planned | Solution E2E 테스트 |
+| TASK-020~025 | MS-004 | Forge | Planned | Fleet Server MVP |
+| TASK-026 | MS-004 | Sage | Planned | Fleet E2E 테스트 |
+| TASK-027~030 | MS-005 | Forge | Planned | Simulation & Replay |
+| TASK-031 | MS-005 | Sage | Planned | Determinism 검증 |
+| TASK-032~038 | MS-006 | Lux | Planned | Solution Client |
+| TASK-039~041 | MS-007 | Forge | Planned | Agent, OTA, Order Sim |
+| TASK-042 | MS-007 | Sage | Planned | Agent/OrderSim E2E |
 
 ---
 
 ## 의존 관계 요약
 
-<!-- 예: TASK-003은 TASK-001, TASK-002 완료 후 착수 가능 -->
+- MS-001 (Core) → MS-002 (Adapter), MS-003 (Solution), MS-004 (Fleet)
+- MS-002 + MS-004 → MS-005 (Simulation)
+- MS-003 + MS-004 → MS-006 (Client)
+- MS-003 → MS-007 (Agent/OTA/OrderSim)
+- 상세 Task 의존은 `task_registry.md` 참조
 
 ---
 
@@ -53,13 +72,16 @@
 
 | 날짜 | 변경 | 이전 | 이후 | 사유 |
 |------|------|------|------|------|
-| | Role-A 배정 | (미배정) | 이름 | |
+| 2026-04-04 | 전 역할 초기 배정 | (미배정) | Master/Forge/Lux/Sage | 프로젝트 팀 구성 확정 |
 
 ---
 
 ## 업무량 분석 메모
 
-<!-- AI가 업무량 분석 결과를 기록하는 공간. 추가 인력 제안 근거 등 -->
+- Forge: 30 Tasks (Core/Server 구현 전담)
+- Lux: 7 Tasks (Client 전담)
+- Sage: 5 Tasks (리뷰/테스트 전담)
+- 1인(Master) + AI 3역할 구조이므로 실제 병렬 작업은 불가하며, 순차 진행
 
 ---
 
