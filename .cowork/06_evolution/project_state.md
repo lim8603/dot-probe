@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-009~010 Done — 다음 TASK-011 |
+| 활성 Task | TASK-009~011 Done — 다음 TASK-012 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -41,14 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-002 Robot Adapter Layer 착수. TASK-009 Done (probe-adapter Port Trait, 21 tests).
+**Build Phase 진행 중.** MS-002 Robot Adapter Layer. TASK-009~011 Done (229 tests).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **MS-002 In Progress** — TASK-009~010 Done (세션 #011)
-- 163 tests passing (world 47 + event 25 + clock 30 + adapter 21 + adapter-sim 22 + integration 18)
-- probe-adapter: Port Trait + probe-adapter-sim: SimAdapter (tick 기반 가상 로봇)
+- **MS-002 In Progress** — TASK-009~011 Done (세션 #011)
+- 229 tests passing (world 47 + event 25 + clock 30 + adapter 21 + adapter-sim 22 + robot 66 + integration 18)
+- probe-adapter → probe-adapter-sim → probe-robot 3 크레이트 완료
 - WASM + Storybook + client/ 스캐폴딩 기존 유지
 
 ---
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-010 | adapters/probe-adapter-sim (Simulation Adapter) | Forge | Done | 2026-04-04 | 완료 — 22 tests |
+| TASK-011 | core/probe-robot (RobotRuntime Aggregate) | Forge | Done | 2026-04-04 | 완료 — 66 tests |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,19 +68,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-011: core/probe-robot (위치인식, 경로계획, 모터제어, 안전감지)
-2. TASK-012: adapters/probe-adapter-vda5050 초안
-3. TASK-013: Adapter/Robot 단위 테스트
+1. TASK-012: adapters/probe-adapter-vda5050 초안
+2. TASK-013: Adapter/Robot 단위 테스트
+3. MS-003 착수 준비
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **MS-002 진행 중** — TASK-009~010 Done, 163 tests
-- probe-adapter: Port Trait + 도메인 타입 (ADR-001, ADR-002)
-- probe-adapter-sim: tick 기반 가상 로봇 (상태 머신, 직선 이동, 작업 시뮬레이션, 결정론)
-- 다음: TASK-011 (probe-robot) → TASK-012 (vda5050)
+- **MS-002 진행 중** — TASK-009~011 Done, 229 tests
+- probe-adapter(Port) → probe-adapter-sim(SimAdapter) → probe-robot(RobotRuntime Aggregate)
+- RobotRuntime: 상태 머신 8상태, Differential 키네마틱스, waypoint planner, SafetyMonitor
+- 다음: TASK-012 (vda5050 초안) → TASK-013 (테스트)
 
 ---
 
@@ -127,6 +127,7 @@
 | `.github/workflows/ci.yml` | WASM 빌드 job 추가 (ubuntu-latest, wasm-pack) | TASK-006 |
 | `core/probe-adapter/` (신규 크레이트) | RobotAdapter Port Trait, Capabilities, TaskSpec, Interrupt, 21 tests | TASK-009 |
 | `adapters/probe-adapter-sim/` (신규 크레이트) | SimAdapter, SimRobot (tick 기반 가상 로봇), 22 tests | TASK-010 |
+| `core/probe-robot/` (신규 크레이트) | RobotRuntime, state machine, kinematics, planner, safety, 66 tests | TASK-011 |
 
 ---
 

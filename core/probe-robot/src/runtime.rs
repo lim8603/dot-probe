@@ -1,0 +1,545 @@
+use probe_adapter::types::{Capabilities, TaskSpec};
+use uuid::Uuid;
+
+use crate::error::RobotError;
+use crate::localization::LocalizationEngine;
+use crate::motor::MotorController;
+use crate::planner::PathPlanner;
+use crate::safety::SafetyMonitor;
+use crate::state::RobotInternalState;
+use crate::types::{
+    AlarmGrade, KinematicsModel, LocalizationStrategy, VelocityCommand, Waypoint,
+};
+
+/// Configuration for creating a [`RobotRuntime`].
+#[derive(Debug, Clone)]
+pub struct RobotRuntimeConfig {
+    pub robot_id: Uuid,
+    pub capabilities: Capabilities,
+    pub kinematics: KinematicsModel,
+    pub localization: LocalizationStrategy,
+    pub wheelbase: f64,
+    pub max_linear: f64,
+    pub max_angular: f64,
+    pub initial_x: f64,
+    pub initial_y: f64,
+    pub initial_theta: f64,
+}
+
+impl RobotRuntimeConfig {
+    #[must_use]
+    pub fn new(robot_id: Uuid, capabilities: Capabilities) -> Self {
+        Self {
+            robot_id,
+            capabilities,
+            kinematics: KinematicsModel::Differential,
+            localization: LocalizationStrategy::Slam2d,
+            wheelbase: 0.5,
+            max_linear: 1.5,
+            max_angular: 1.0,
+            initial_x: 0.0,
+            initial_y: 0.0,
+            initial_theta: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn with_kinematics(mut self, model: KinematicsModel, wheelbase: f64) -> Self {
+        self.kinematics = model;
+        self.wheelbase = wheelbase;
+        self
+    }
+
+    #[must_use]
+    pub fn with_position(mut self, x: f64, y: f64, theta: f64) -> Self {
+        self.initial_x = x;
+        self.initial_y = y;
+        self.initial_theta = theta;
+        self
+    }
+
+    #[must_use]
+    pub fn with_velocity_limits(mut self, max_linear: f64, max_angular: f64) -> Self {
+        self.max_linear = max_linear;
+        self.max_angular = max_angular;
+        self
+    }
+}
+
+/// Events produced by [`RobotRuntime::tick`].
+#[derive(Debug, Clone)]
+pub enum RuntimeEvent {
+    /// State machine transition occurred.
+    StateChanged {
+        from: RobotInternalState,
+        to: RobotInternalState,
+    },
+    /// Safety alarm raised.
+    SafetyAlarm { grade: AlarmGrade },
+    /// Current navigation task completed (all waypoints reached).
+    NavigationCompleted { task_id: Uuid },
+    /// Position/velocity update.
+    PositionUpdated { x: f64, y: f64, theta: f64, velocity: f64 },
+}
+
+/// Robot runtime — Aggregate Root (`domain_model` §3.5).
+///
+/// Shared by both simulation and real robots (BR-003).
+/// Advances via [`tick`](Self::tick), producing [`RuntimeEvent`]s.
+pub struct RobotRuntime {
+    pub(crate) robot_id: Uuid,
+    pub(crate) capabilities: Capabilities,
+    pub(crate) state: RobotInternalState,
+    pub(crate) localization: LocalizationEngine,
+    pub(crate) planner: PathPlanner,
+    pub(crate) motor: MotorController,
+    pub(crate) safety: SafetyMonitor,
+    pub(crate) battery: f64,
+    pub(crate) current_velocity: VelocityCommand,
+    pub(crate) current_task_id: Option<Uuid>,
+    pub(crate) pending_events: Vec<RuntimeEvent>,
+}
+
+impl std::fmt::Debug for RobotRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RobotRuntime")
+            .field("robot_id", &self.robot_id)
+            .field("state", &self.state)
+            .field("battery", &self.battery)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RobotRuntime {
+    /// Create a new runtime from config. Starts in `Initializing` state.
+    #[must_use]
+    pub fn new(config: RobotRuntimeConfig) -> Self {
+        let localization = LocalizationEngine::new(
+            config.localization,
+            config.initial_x,
+            config.initial_y,
+            config.initial_theta,
+        );
+        let mut motor = MotorController::new(config.kinematics, config.wheelbase);
+        motor.max_linear = config.max_linear;
+        motor.max_angular = config.max_angular;
+        let planner = PathPlanner::new(config.max_linear, config.max_angular);
+
+        Self {
+            robot_id: config.robot_id,
+            capabilities: config.capabilities,
+            state: RobotInternalState::Initializing,
+            localization,
+            planner,
+            motor,
+            safety: SafetyMonitor::new(),
+            battery: 1.0,
+            current_velocity: VelocityCommand::ZERO,
+            current_task_id: None,
+            pending_events: Vec::new(),
+        }
+    }
+
+    // ── Accessors ───────────────────────────────────────────────────
+
+    #[must_use]
+    pub fn robot_id(&self) -> Uuid { self.robot_id }
+
+    #[must_use]
+    pub fn state(&self) -> RobotInternalState { self.state }
+
+    #[must_use]
+    pub fn x(&self) -> f64 { self.localization.x }
+
+    #[must_use]
+    pub fn y(&self) -> f64 { self.localization.y }
+
+    #[must_use]
+    pub fn theta(&self) -> f64 { self.localization.theta }
+
+    #[must_use]
+    pub fn battery(&self) -> f64 { self.battery }
+
+    #[must_use]
+    pub fn current_velocity(&self) -> &VelocityCommand { &self.current_velocity }
+
+    #[must_use]
+    pub fn capabilities(&self) -> &Capabilities { &self.capabilities }
+
+    // ── Commands ────────────────────────────────────────────────────
+
+    /// Initialize the runtime (Initializing → Idle).
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not in `Initializing` state.
+    pub fn initialize(&mut self) -> Result<(), RobotError> {
+        self.transition(RobotInternalState::Idle)
+    }
+
+    /// Start a navigation task with pre-computed waypoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not `Idle`.
+    pub fn start_navigation(
+        &mut self,
+        task: &TaskSpec,
+        waypoints: Vec<Waypoint>,
+    ) -> Result<(), RobotError> {
+        if !self.state.can_dispatch() {
+            return Err(RobotError::NotIdle(self.state));
+        }
+        if waypoints.is_empty() {
+            return Err(RobotError::NoWaypoints);
+        }
+        self.planner.set_waypoints(waypoints);
+        self.current_task_id = Some(task.task_id);
+        self.transition(RobotInternalState::Navigating)
+    }
+
+    /// Trigger emergency stop from any state.
+    pub fn emergency_stop(&mut self) {
+        self.safety.activate_estop();
+        self.current_velocity = VelocityCommand::ZERO;
+        self.planner.clear();
+        let _task_id = self.current_task_id.take();
+        let _ = self.transition(RobotInternalState::EmergencyStop);
+    }
+
+    /// Clear emergency stop and return to Idle.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not in `EmergencyStop` state.
+    pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
+        self.safety.clear_estop();
+        self.transition(RobotInternalState::Idle)
+    }
+
+    /// Cancel current task and return to Idle.
+    pub fn cancel_task(&mut self) {
+        self.planner.clear();
+        self.current_velocity = VelocityCommand::ZERO;
+        self.current_task_id = None;
+        if self.state.is_active() {
+            let _ = self.transition(RobotInternalState::Idle);
+        }
+    }
+
+    // ── Tick ────────────────────────────────────────────────────────
+
+    /// Advance the runtime by `delta_ms` milliseconds.
+    ///
+    /// Returns events produced during this tick.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn tick(&mut self, delta_ms: u64) -> Vec<RuntimeEvent> {
+        self.pending_events.clear();
+
+        if delta_ms == 0 {
+            return Vec::new();
+        }
+
+        // 1. Safety check
+        let alarm = self.safety.check(self.battery);
+        if let Some(grade) = alarm {
+            self.pending_events.push(RuntimeEvent::SafetyAlarm { grade });
+            if grade == AlarmGrade::Critical && self.state != RobotInternalState::EmergencyStop {
+                self.current_velocity = VelocityCommand::ZERO;
+                let _ = self.transition(RobotInternalState::EmergencyStop);
+                return std::mem::take(&mut self.pending_events);
+            }
+        }
+
+        let decel = SafetyMonitor::deceleration_factor(alarm);
+
+        // 2. State-specific logic
+        match self.state {
+            RobotInternalState::Navigating => {
+                // Advance waypoint tracking
+                self.planner.advance_if_arrived(self.localization.x, self.localization.y);
+
+                if self.planner.is_complete() {
+                    // Navigation done
+                    self.current_velocity = VelocityCommand::ZERO;
+                    if let Some(task_id) = self.current_task_id.take() {
+                        self.pending_events
+                            .push(RuntimeEvent::NavigationCompleted { task_id });
+                    }
+                    let _ = self.transition(RobotInternalState::Idle);
+                } else {
+                    // Compute velocity towards next waypoint
+                    let cmd = self.planner.compute_velocity(
+                        self.localization.x,
+                        self.localization.y,
+                        self.localization.theta,
+                    );
+                    self.current_velocity = VelocityCommand::new(
+                        cmd.linear * decel,
+                        cmd.angular * decel,
+                    );
+                }
+            }
+            _ => {
+                // Non-navigating states: no movement
+                if !self.state.is_active() {
+                    self.current_velocity = VelocityCommand::ZERO;
+                }
+            }
+        }
+
+        // 3. Kinematics + localization update
+        let _wheel_vel = self.motor.compute(&self.current_velocity);
+        self.localization.update_from_kinematics(
+            self.current_velocity.linear,
+            self.current_velocity.angular,
+            delta_ms,
+        );
+
+        // 4. Battery drain
+        self.battery = (self.battery - 0.000_001 * delta_ms as f64).max(0.0);
+
+        // 5. Position event
+        self.pending_events.push(RuntimeEvent::PositionUpdated {
+            x: self.localization.x,
+            y: self.localization.y,
+            theta: self.localization.theta,
+            velocity: self.current_velocity.speed(),
+        });
+
+        std::mem::take(&mut self.pending_events)
+    }
+
+    /// Drain pending events (alternative to collecting tick return value).
+    pub fn drain_events(&mut self) -> Vec<RuntimeEvent> {
+        std::mem::take(&mut self.pending_events)
+    }
+
+    // ── Private ─────────────────────────────────────────────────────
+
+    fn transition(&mut self, target: RobotInternalState) -> Result<(), RobotError> {
+        let new_state = self.state.transition_to(target)?;
+        let from = self.state;
+        self.state = new_state;
+        self.pending_events.push(RuntimeEvent::StateChanged {
+            from,
+            to: new_state,
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_adapter::types::capability;
+
+    fn make_config() -> RobotRuntimeConfig {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION).add(capability::DOCKING);
+        RobotRuntimeConfig::new(Uuid::new_v4(), caps)
+    }
+
+    fn make_runtime() -> RobotRuntime {
+        let mut rt = RobotRuntime::new(make_config());
+        rt.initialize().unwrap();
+        rt
+    }
+
+    #[test]
+    fn new_starts_initializing() {
+        let rt = RobotRuntime::new(make_config());
+        assert_eq!(rt.state(), RobotInternalState::Initializing);
+    }
+
+    #[test]
+    fn initialize_transitions_to_idle() {
+        let rt = make_runtime();
+        assert_eq!(rt.state(), RobotInternalState::Idle);
+    }
+
+    #[test]
+    fn start_navigation() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let wps = vec![Waypoint::new(5.0, 0.0)];
+        rt.start_navigation(&task, wps).unwrap();
+        assert_eq!(rt.state(), RobotInternalState::Navigating);
+    }
+
+    #[test]
+    fn navigation_rejects_empty_waypoints() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let result = rt.start_navigation(&task, vec![]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn cannot_dispatch_when_busy() {
+        let mut rt = make_runtime();
+        let task1 = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task1, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        let task2 = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let result = rt.start_navigation(&task2, vec![Waypoint::new(20.0, 0.0)]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn tick_moves_towards_waypoint() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+
+        // Tick a few times
+        for _ in 0..5 {
+            rt.tick(100);
+        }
+        assert!(rt.x() > 0.0, "robot should have moved in +x direction");
+        assert_eq!(rt.state(), RobotInternalState::Navigating);
+    }
+
+    #[test]
+    fn navigation_completes() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let task_id = task.task_id;
+        rt.start_navigation(&task, vec![Waypoint::new(0.5, 0.0)]).unwrap();
+
+        // Tick until completion (0.5m at max 1.5m/s → ~333ms)
+        let mut completed = false;
+        for _ in 0..50 {
+            let events = rt.tick(100);
+            for e in &events {
+                if matches!(e, RuntimeEvent::NavigationCompleted { task_id: tid } if *tid == task_id) {
+                    completed = true;
+                }
+            }
+            if completed {
+                break;
+            }
+        }
+        assert!(completed, "navigation should complete");
+        assert_eq!(rt.state(), RobotInternalState::Idle);
+    }
+
+    #[test]
+    fn emergency_stop_from_navigating() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.tick(100);
+
+        rt.emergency_stop();
+        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert!(rt.current_velocity().is_stopped());
+    }
+
+    #[test]
+    fn clear_estop_returns_to_idle() {
+        let mut rt = make_runtime();
+        rt.emergency_stop();
+        rt.clear_emergency_stop().unwrap();
+        assert_eq!(rt.state(), RobotInternalState::Idle);
+    }
+
+    #[test]
+    fn cancel_task_returns_to_idle() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.tick(100);
+
+        rt.cancel_task();
+        assert_eq!(rt.state(), RobotInternalState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+    }
+
+    #[test]
+    fn battery_drains_over_time() {
+        let mut rt = make_runtime();
+        let initial = rt.battery();
+        for _ in 0..100 {
+            rt.tick(1000);
+        }
+        assert!(rt.battery() < initial);
+    }
+
+    #[test]
+    fn critical_battery_triggers_estop() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+
+        // Force battery to critical
+        rt.battery = 0.01;
+        let events = rt.tick(100);
+
+        let has_alarm = events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Critical }));
+        assert!(has_alarm);
+        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+    }
+
+    #[test]
+    fn warning_battery_decelerates() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+
+        // Set battery to warning level
+        rt.battery = 0.10;
+        rt.tick(100);
+
+        let events = rt.tick(100);
+        let has_warning = events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Warning }));
+        assert!(has_warning);
+        // Should still be navigating (not stopped)
+        assert_eq!(rt.state(), RobotInternalState::Navigating);
+    }
+
+    #[test]
+    fn config_builder() {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let config = RobotRuntimeConfig::new(Uuid::new_v4(), caps)
+            .with_kinematics(KinematicsModel::Differential, 0.6)
+            .with_position(1.0, 2.0, 0.5)
+            .with_velocity_limits(2.0, 1.5);
+        let rt = RobotRuntime::new(config);
+        assert_eq!(rt.x(), 1.0);
+        assert_eq!(rt.y(), 2.0);
+    }
+
+    #[test]
+    fn tick_zero_is_noop() {
+        let mut rt = make_runtime();
+        let events = rt.tick(0);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn deterministic_runs() {
+        let run = || {
+            let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+                .with_position(0.0, 0.0, 0.0);
+            let mut rt = RobotRuntime::new(config);
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::nil(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(3.0, 4.0)]).unwrap();
+            let mut positions = Vec::new();
+            for _ in 0..30 {
+                rt.tick(100);
+                positions.push((rt.x(), rt.y()));
+            }
+            positions
+        };
+
+        let a = run();
+        let b = run();
+        assert_eq!(a, b, "same input must produce identical trajectories");
+    }
+}

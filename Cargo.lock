@@ -650,6 +650,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-robot"
+version = "0.1.0"
+dependencies = [
+ "probe-adapter",
+ "probe-clock",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "probe-tests"
 version = "0.1.0"
 dependencies = [
