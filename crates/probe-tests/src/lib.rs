@@ -1,0 +1,16 @@
+//! Cross-crate integration tests for Probe core.
+//!
+//! Tests the interaction between `probe-world`, `probe-event`, and
+//! `probe-clock` as they would be used in a real simulation pipeline.
+
+#[cfg(test)]
+mod world_pipeline;
+
+#[cfg(test)]
+mod clock_event;
+
+#[cfg(test)]
+mod simulation_lifecycle;
+
+#[cfg(test)]
+mod determinism;

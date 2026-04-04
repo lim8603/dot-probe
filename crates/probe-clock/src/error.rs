@@ -15,3 +15,22 @@ pub enum ClockError {
     #[error("wall-time reference forbidden at determinism level 0")]
     WallTimeForbidden,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_all_variants() {
+        assert_eq!(ClockError::Paused.to_string(), "clock is paused");
+        assert_eq!(ClockError::AlreadyRunning.to_string(), "clock is already running");
+        assert_eq!(
+            ClockError::InvalidRate(-1.0).to_string(),
+            "invalid rate: -1 (must be > 0)"
+        );
+        assert_eq!(
+            ClockError::WallTimeForbidden.to_string(),
+            "wall-time reference forbidden at determinism level 0"
+        );
+    }
+}

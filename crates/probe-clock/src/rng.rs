@@ -113,6 +113,54 @@ mod tests {
     }
 
     #[test]
+    fn seed_getter() {
+        let rng = SeededRng::new(12345);
+        assert_eq!(rng.seed(), 12345);
+    }
+
+    #[test]
+    fn u32_below_one_always_zero() {
+        let mut rng = SeededRng::new(42);
+        for _ in 0..20 {
+            assert_eq!(rng.next_u32_below(1), 0);
+        }
+    }
+
+    #[test]
+    fn fork_chain_deterministic() {
+        let mut parent_a = SeededRng::new(42);
+        let mut child_a = parent_a.fork();
+        let mut grandchild_a = child_a.fork();
+
+        let mut parent_b = SeededRng::new(42);
+        let mut child_b = parent_b.fork();
+        let mut grandchild_b = child_b.fork();
+
+        let seq_a: Vec<u64> = (0..5).map(|_| grandchild_a.next_u64()).collect();
+        let seq_b: Vec<u64> = (0..5).map(|_| grandchild_b.next_u64()).collect();
+        assert_eq!(seq_a, seq_b);
+    }
+
+    #[test]
+    fn multiple_forks_produce_different_streams() {
+        let mut parent = SeededRng::new(42);
+        let mut child_1 = parent.fork();
+        let mut child_2 = parent.fork();
+        // Different children should produce different sequences.
+        assert_ne!(child_1.next_u64(), child_2.next_u64());
+    }
+
+    #[test]
+    fn f64_never_one() {
+        let mut rng = SeededRng::new(42);
+        for _ in 0..1000 {
+            let v = rng.next_f64();
+            assert!(v < 1.0, "next_f64() must be < 1.0, got {v}");
+            assert!(v >= 0.0, "next_f64() must be >= 0.0, got {v}");
+        }
+    }
+
+    #[test]
     fn u32_below_range() {
         let mut rng = SeededRng::new(42);
         for _ in 0..100 {

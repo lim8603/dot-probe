@@ -9,6 +9,9 @@ pub mod event_log;
 pub mod run_bundle;
 pub mod error;
 
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 pub use error::EventError;
 pub use types::{EventId, SimTime, EventEnvelope};
 pub use event::ProbeEvent;

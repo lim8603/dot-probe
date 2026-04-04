@@ -38,9 +38,9 @@
 | TASK-003 | probe-world (IR 4-Layer, Zone, RouteGraph) | MS-001 | INT-002 | Forge | Done | TASK-001 | WASM 대상 크레이트 |
 | TASK-004 | probe-event (ProbeEvent enum, EventLog, RunBundle) | MS-001 | INT-002 | Forge | Done | TASK-001 | WASM 대상 크레이트 |
 | TASK-005 | probe-clock (SimClock, DeterminismLevel, Seeded RNG) | MS-001 | INT-002 | Forge | Done | TASK-001 | |
-| TASK-006 | WASM 빌드 파이프라인 (probe-world, probe-event) | MS-001 | INT-002 | Forge | Planned | TASK-003, TASK-004 | wasm-pack + CI |
-| TASK-007 | Core 크레이트 단위 테스트 | MS-001 | INT-002 | Forge | Planned | TASK-003~005 | |
-| TASK-008 | Core 크레이트 통합 테스트 | MS-001 | INT-002 | Sage | Planned | TASK-007 | |
+| TASK-006 | WASM 빌드 파이프라인 (probe-world, probe-event) | MS-001 | INT-002 | Forge | Done | TASK-003, TASK-004 | wasm-pack + CI |
+| TASK-007 | Core 크레이트 단위 테스트 | MS-001 | INT-002 | Forge | Done | TASK-003~005 | 44→102 tests |
+| TASK-008 | Core 크레이트 통합 테스트 | MS-001 | INT-002 | Sage | Done | TASK-007 | 18 integration tests |
 | TASK-009 | probe-adapter (RobotAdapter Trait, Capabilities, TaskSpec) | MS-002 | INT-003 | Forge | Planned | TASK-003~005 | ADR-001, ADR-002 |
 | TASK-010 | probe-adapter-sim (Simulation Adapter) | MS-002 | INT-003 | Forge | Planned | TASK-009 | in-process 가상 로봇 |
 | TASK-011 | probe-robot (위치인식, 경로계획, 모터제어, 안전감지, WI 실행) | MS-002 | INT-003 | Forge | Planned | TASK-009 | |

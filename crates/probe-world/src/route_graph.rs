@@ -299,6 +299,86 @@ mod tests {
     }
 
     #[test]
+    fn start_equals_goal() {
+        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
+        let links = vec![make_link("L1", "A", "B")];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+
+        let path = graph.shortest_path("A", "A").unwrap();
+        assert_eq!(path.node_ids, vec!["A"]);
+        assert!(path.link_ids.is_empty());
+        assert!((path.total_cost).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn explicit_cost_overrides_euclidean() {
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 1.0, 0.0),
+            make_node("C", 2.0, 0.0),
+        ];
+        // Direct A→C with high explicit cost vs A→B→C euclidean (cheap).
+        let links = vec![
+            make_link("L1", "A", "B"),
+            make_link("L2", "B", "C"),
+            RouteLink {
+                id: "L3".to_owned(),
+                from: "A".to_owned(),
+                to: "C".to_owned(),
+                direction: Direction::Bidirectional,
+                speed_limit: None,
+                cost: Some(100.0),
+            },
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let path = graph.shortest_path("A", "C").unwrap();
+        // Should prefer A→B→C (cost ~2.0) over direct A→C (cost 100.0).
+        assert_eq!(path.node_ids, vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn empty_graph() {
+        let graph = RouteGraph::default();
+        assert_eq!(graph.node_count(), 0);
+        assert!(graph.get_node("X").is_none());
+    }
+
+    #[test]
+    fn get_node_found_and_missing() {
+        let nodes = vec![make_node("A", 0.0, 0.0)];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
+        assert!(graph.get_node("A").is_some());
+        assert!(graph.get_node("Z").is_none());
+    }
+
+    #[test]
+    fn backward_only_link() {
+        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
+        let links = vec![RouteLink {
+            id: "L1".to_owned(),
+            from: "A".to_owned(),
+            to: "B".to_owned(),
+            direction: Direction::Backward,
+            speed_limit: None,
+            cost: None,
+        }];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        // Backward link from A→B means only the forward edge A→B is created
+        // (Backward is treated as forward-only, since the code only creates
+        // reverse edges for Bidirectional).
+        assert!(graph.shortest_path("A", "B").is_ok());
+        assert!(graph.shortest_path("B", "A").is_err());
+    }
+
+    #[test]
+    fn unknown_start_or_goal() {
+        let nodes = vec![make_node("A", 0.0, 0.0)];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
+        assert!(graph.shortest_path("UNKNOWN", "A").is_err());
+        assert!(graph.shortest_path("A", "UNKNOWN").is_err());
+    }
+
+    #[test]
     fn forward_only_link() {
         let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
         let links = vec![RouteLink {

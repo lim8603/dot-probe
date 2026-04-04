@@ -169,6 +169,82 @@ mod tests {
     }
 
     #[test]
+    fn all_variants_serde_roundtrip() {
+        let env = || EventEnvelope::new(SimTime::from_ms(100), "test");
+        let events: Vec<ProbeEvent> = vec![
+            ProbeEvent::SimulationStarted {
+                envelope: env(), solution_id: "s1".into(), seed: 42,
+                determinism_level: 0, fidelity: 1,
+            },
+            ProbeEvent::SimulationStopped {
+                envelope: env(), solution_id: "s1".into(), reason: "done".into(),
+            },
+            ProbeEvent::MissionStarted { envelope: env(), mission_id: "M1".into() },
+            ProbeEvent::MissionCompleted { envelope: env(), mission_id: "M1".into() },
+            ProbeEvent::MissionFailed {
+                envelope: env(), mission_id: "M1".into(), error: "timeout".into(),
+            },
+            ProbeEvent::TaskStarted {
+                envelope: env(), task_id: "T1".into(), robot_id: "R1".into(),
+            },
+            ProbeEvent::TaskCompleted {
+                envelope: env(), task_id: "T1".into(), robot_id: "R1".into(),
+            },
+            ProbeEvent::TaskFailed {
+                envelope: env(), task_id: "T1".into(), robot_id: "R1".into(), error: "e".into(),
+            },
+            ProbeEvent::RobotStateUpdated {
+                envelope: env(), robot_id: "R1".into(),
+                state: serde_json::json!({"battery": 85}),
+            },
+            ProbeEvent::InstructionDownloaded {
+                envelope: env(), robot_id: "R1".into(), pack_id: "P1".into(),
+            },
+            ProbeEvent::InstructionStepReported {
+                envelope: env(), robot_id: "R1".into(),
+                step_id: "S1".into(), status: "ok".into(),
+            },
+            ProbeEvent::ZoneEntryGranted {
+                envelope: env(), robot_id: "R1".into(), zone_id: "Z1".into(),
+            },
+            ProbeEvent::ZoneEntryDenied {
+                envelope: env(), robot_id: "R1".into(), zone_id: "Z1".into(),
+                reason: "occupied".into(),
+            },
+            ProbeEvent::EmergencyTriggered {
+                envelope: env(), robot_id: "R1".into(), trigger: "e-stop".into(),
+            },
+            ProbeEvent::WorldStateChanged {
+                envelope: env(), changes: serde_json::json!({"door": "open"}),
+            },
+            ProbeEvent::OrderReceived {
+                envelope: env(), order_id: "O1".into(), source: "MES".into(),
+            },
+            ProbeEvent::OrderCompleted { envelope: env(), order_id: "O1".into() },
+            ProbeEvent::OrderFailed {
+                envelope: env(), order_id: "O1".into(), error: "cancelled".into(),
+            },
+        ];
+        assert_eq!(events.len(), 18, "should cover all 18 variants");
+        for event in &events {
+            let json = serde_json::to_string(event).unwrap();
+            let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.sim_time().as_ms(), 100);
+        }
+    }
+
+    #[test]
+    fn sim_time_accessor_all_variants() {
+        let env = EventEnvelope::new(SimTime::from_ms(999), "producer");
+        let event = ProbeEvent::OrderReceived {
+            envelope: env,
+            order_id: "O1".into(),
+            source: "WMS".into(),
+        };
+        assert_eq!(event.sim_time(), SimTime::from_ms(999));
+    }
+
+    #[test]
     fn envelope_accessor() {
         let event = ProbeEvent::EmergencyTriggered {
             envelope: EventEnvelope::new(SimTime::from_ms(999), "adapter"),

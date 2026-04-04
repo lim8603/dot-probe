@@ -90,6 +90,64 @@ mod tests {
     }
 
     #[test]
+    fn hash_with_meta_mapping() {
+        let pack_without = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: "{}".into(),
+            meta_mapping_json: None,
+        };
+        let pack_with = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: "{}".into(),
+            meta_mapping_json: Some(r#"{"key":"value"}"#.into()),
+        };
+        // meta_mapping changes the hash.
+        assert_ne!(pack_without.compute_hash(), pack_with.compute_hash());
+    }
+
+    #[test]
+    fn load_world_model_invalid_json() {
+        let pack = WorldPack {
+            manifest: WorldPackManifest {
+                version: "1.0".into(),
+                layout_id: "layout-1".into(),
+                created_at: "2026-04-04T00:00:00Z".into(),
+                description: None,
+            },
+            world_ir_json: "NOT VALID JSON".into(),
+            meta_mapping_json: None,
+        };
+        assert!(pack.load_world_model().is_err());
+    }
+
+    #[test]
+    fn world_pack_hash_display() {
+        let hash = WorldPackHash("abc123".into());
+        assert_eq!(format!("{hash}"), "abc123");
+    }
+
+    #[test]
+    fn world_pack_hash_from_bytes() {
+        let h1 = WorldPackHash::from_bytes(b"hello");
+        let h2 = WorldPackHash::from_bytes(b"hello");
+        assert_eq!(h1, h2);
+        assert_eq!(h1.0.len(), 64);
+        // Different input → different hash.
+        let h3 = WorldPackHash::from_bytes(b"world");
+        assert_ne!(h1, h3);
+    }
+
+    #[test]
     fn different_content_different_hash() {
         let pack_a = WorldPack {
             manifest: WorldPackManifest {

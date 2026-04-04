@@ -269,6 +269,72 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_equipment_id_rejected() {
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [],
+                "equipments": [
+                    { "id": "eq1", "equipment_type": "charger", "pose": {"x":0,"y":0,"theta":0} },
+                    { "id": "eq1", "equipment_type": "door", "pose": {"x":1,"y":1,"theta":0} }
+                ],
+                "anchors": []
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        let result = WorldModel::from_json(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn equipments_by_type_empty_result() {
+        let model = WorldModel::from_json(sample_ir_json()).unwrap();
+        assert!(model.equipments_by_type("nonexistent").is_empty());
+    }
+
+    #[test]
+    fn shortest_path_without_route_graph() {
+        // Build a model but clear the route graph via a fresh deserialize
+        // that skips the graph field.
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": { "zones": [], "equipments": [], "anchors": [] },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        // from_json builds a graph, but it's empty — pathfinding still returns an error.
+        let model = WorldModel::from_json(json).unwrap();
+        assert!(model.shortest_path("N1", "N2").is_err());
+    }
+
+    #[test]
+    fn anchor_query() {
+        let model = WorldModel::from_json(sample_ir_json()).unwrap();
+        assert!(model.anchor_by_id("nonexistent").is_none());
+    }
+
+    #[test]
+    fn self_intersecting_zone_rejected() {
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [{
+                    "id": "z1",
+                    "polygon": { "vertices": [[0,0],[1,1],[1,0],[0,1]] },
+                    "tags": []
+                }],
+                "equipments": [],
+                "anchors": []
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        let result = WorldModel::from_json(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn duplicate_zone_id_rejected() {
         let json = r#"{
             "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },

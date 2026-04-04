@@ -11,7 +11,7 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
-  # ── Rust ────────────────────────────────────────────────────────────
+  # ── Rust ────────���──────────────────────���────────────────────────��───
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -57,7 +57,40 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-  # ── Client (Node.js) ───────────────────────────────────────────────
+  # ── WASM ──────��────────────────────────────────────────────────────
+  wasm:
+    name: WASM (wasm-pack)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Cache Cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            wasm-cargo-
+
+      - name: Build probe-world (WASM)
+        run: wasm-pack build crates/probe-world --target web --features wasm
+
+      - name: Build probe-event (WASM)
+        run: wasm-pack build crates/probe-event --target web --features wasm
+
+  # ── Client (Node.js) ��────���─────────────────────────────────────────
   client:
     name: Client (lint + build)
     runs-on: ubuntu-latest

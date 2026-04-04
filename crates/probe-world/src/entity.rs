@@ -70,3 +70,112 @@ pub struct RouteLink {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{Polygon, Pose};
+
+    #[test]
+    fn zone_serde_roundtrip() {
+        let zone = Zone {
+            id: "zone-1".into(),
+            polygon: Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
+            tags: vec![ZoneTaxonomy::Semantic, ZoneTaxonomy::Safety],
+            rules_ref: Some("speed-limit-5".into()),
+            work_instruction_ref: None,
+        };
+        let json = serde_json::to_string(&zone).unwrap();
+        let parsed: Zone = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, "zone-1");
+        assert_eq!(parsed.tags.len(), 2);
+        assert_eq!(parsed.rules_ref.as_deref(), Some("speed-limit-5"));
+        assert!(parsed.work_instruction_ref.is_none());
+    }
+
+    #[test]
+    fn zone_optional_fields_omitted() {
+        let json = r#"{"id":"z","polygon":{"vertices":[[0,0],[1,0],[1,1]]},"tags":[]}"#;
+        let zone: Zone = serde_json::from_str(json).unwrap();
+        assert!(zone.rules_ref.is_none());
+        assert!(zone.work_instruction_ref.is_none());
+    }
+
+    #[test]
+    fn equipment_serde_roundtrip() {
+        let eq = Equipment {
+            id: "charger-1".into(),
+            equipment_type: "charger".into(),
+            pose: Pose::new(10.0, 20.0, 1.57),
+            properties: serde_json::json!({"power_kw": 7.5}),
+        };
+        let json = serde_json::to_string(&eq).unwrap();
+        let parsed: Equipment = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, "charger-1");
+        assert_eq!(parsed.properties["power_kw"], 7.5);
+    }
+
+    #[test]
+    fn equipment_default_properties() {
+        let json = r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0}}"#;
+        let eq: Equipment = serde_json::from_str(json).unwrap();
+        assert!(eq.properties.is_null());
+    }
+
+    #[test]
+    fn anchor_serde_roundtrip() {
+        let anchor = Anchor {
+            id: "a-1".into(),
+            pose: Pose::new(5.0, 5.0, 0.0),
+            workspace: Some(Polygon::new(vec![[4.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]])),
+        };
+        let json = serde_json::to_string(&anchor).unwrap();
+        let parsed: Anchor = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, "a-1");
+        assert!(parsed.workspace.is_some());
+    }
+
+    #[test]
+    fn route_node_serde_roundtrip() {
+        let node = RouteNode {
+            id: "N1".into(),
+            position: Pose::new(1.0, 2.0, 0.0),
+            constraints: vec!["charging-only".into()],
+        };
+        let json = serde_json::to_string(&node).unwrap();
+        let parsed: RouteNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.constraints, vec!["charging-only"]);
+    }
+
+    #[test]
+    fn route_link_serde_with_optionals() {
+        let link = RouteLink {
+            id: "L1".into(),
+            from: "N1".into(),
+            to: "N2".into(),
+            direction: Direction::Forward,
+            speed_limit: Some(2.5),
+            cost: Some(10.0),
+        };
+        let json = serde_json::to_string(&link).unwrap();
+        assert!(json.contains("speed_limit"));
+        assert!(json.contains("cost"));
+        let parsed: RouteLink = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.speed_limit, Some(2.5));
+        assert_eq!(parsed.cost, Some(10.0));
+    }
+
+    #[test]
+    fn direction_all_variants() {
+        for (dir, expected) in [
+            (Direction::Forward, "\"Forward\""),
+            (Direction::Backward, "\"Backward\""),
+            (Direction::Bidirectional, "\"Bidirectional\""),
+        ] {
+            let json = serde_json::to_string(&dir).unwrap();
+            assert_eq!(json, expected);
+            let parsed: Direction = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, dir);
+        }
+    }
+}

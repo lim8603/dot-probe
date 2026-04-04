@@ -232,6 +232,75 @@ mod tests {
     }
 
     #[test]
+    fn advance_zero_is_noop() {
+        let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
+        clock.tick().unwrap();
+        let before = clock.sim_time_ms();
+        clock.advance(0).unwrap();
+        assert_eq!(clock.sim_time_ms(), before);
+    }
+
+    #[test]
+    fn advance_fails_when_paused() {
+        let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
+        clock.pause().unwrap();
+        assert!(clock.advance(100).is_err());
+    }
+
+    #[test]
+    fn step_then_tick_consistency() {
+        let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 50);
+        clock.pause().unwrap();
+        let t1 = clock.step(); // 50
+        assert_eq!(t1, 50);
+        clock.resume().unwrap();
+        let t2 = clock.tick().unwrap(); // 100
+        assert_eq!(t2, 100);
+    }
+
+    #[test]
+    fn multiple_steps() {
+        let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 10);
+        clock.pause().unwrap();
+        clock.step();
+        clock.step();
+        clock.step();
+        assert_eq!(clock.sim_time_ms(), 30);
+    }
+
+    #[test]
+    fn determinism_level_getter() {
+        let clock = SimClock::with_defaults(DeterminismLevel::SemiDeterministic);
+        assert_eq!(clock.determinism(), DeterminismLevel::SemiDeterministic);
+    }
+
+    #[test]
+    fn set_tick_interval() {
+        let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
+        assert_eq!(clock.tick_interval_ms(), 100);
+        clock.set_tick_interval(50);
+        assert_eq!(clock.tick_interval_ms(), 50);
+        clock.tick().unwrap();
+        assert_eq!(clock.sim_time_ms(), 50);
+    }
+
+    #[test]
+    fn tick_returns_new_time() {
+        let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 100);
+        let t = clock.tick().unwrap();
+        assert_eq!(t, 100);
+        assert_eq!(t, clock.sim_time_ms());
+    }
+
+    #[test]
+    fn advance_returns_new_time() {
+        let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
+        let t = clock.advance(250).unwrap();
+        assert_eq!(t, 250);
+        assert_eq!(t, clock.sim_time_ms());
+    }
+
+    #[test]
     fn custom_tick_interval() {
         let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 50);
         clock.tick().unwrap();

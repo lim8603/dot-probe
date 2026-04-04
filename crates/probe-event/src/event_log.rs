@@ -209,6 +209,54 @@ mod tests {
     }
 
     #[test]
+    fn empty_log_properties() {
+        let log = EventLog::new();
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.last_sim_time(), SimTime::from_ms(0));
+        assert!(log.events().is_empty());
+    }
+
+    #[test]
+    fn events_in_range_empty_result() {
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(200, "task")).unwrap();
+        let range = log.events_in_range(SimTime::from_ms(300), SimTime::from_ms(400));
+        assert!(range.is_empty());
+    }
+
+    #[test]
+    fn events_in_range_boundary_inclusive() {
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(200, "task")).unwrap();
+        log.append(make_event(300, "world")).unwrap();
+        // Boundary values should be included.
+        let range = log.events_in_range(SimTime::from_ms(100), SimTime::from_ms(300));
+        assert_eq!(range.len(), 3);
+    }
+
+    #[test]
+    fn from_json_non_monotonic_fails() {
+        // Manually craft a JSON array with out-of-order sim times.
+        let json = r#"[
+            {"type":"MissionStarted","envelope":{"event_id":"00000000-0000-0000-0000-000000000001","sim_time":200,"producer":"t"},"mission_id":"M1"},
+            {"type":"MissionStarted","envelope":{"event_id":"00000000-0000-0000-0000-000000000002","sim_time":100,"producer":"t"},"mission_id":"M2"}
+        ]"#;
+        let result = EventLog::from_json(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn events_by_type_no_match() {
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        let results = log.events_by_type("NonexistentType");
+        assert!(results.is_empty());
+    }
+
+    #[test]
     fn json_roundtrip() {
         let mut log = EventLog::new();
         log.append(make_event(100, "mission")).unwrap();

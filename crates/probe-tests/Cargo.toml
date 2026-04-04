@@ -1,0 +1,17 @@
+[package]
+name = "probe-tests"
+version = "0.1.0"
+description = "Cross-crate integration tests for Probe core"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+probe-world = { path = "../probe-world" }
+probe-event = { path = "../probe-event" }
+probe-clock = { path = "../probe-clock" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

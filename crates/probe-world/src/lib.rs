@@ -11,6 +11,9 @@ pub mod world_model;
 pub mod world_pack;
 pub mod error;
 
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 pub use error::WorldError;
 pub use types::{Pose, Polygon, ZoneTaxonomy};
 pub use entity::{Zone, Equipment, Anchor, RouteNode, RouteLink, Direction};

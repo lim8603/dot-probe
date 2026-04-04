@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-006 (WASM 빌드 파이프라인) |
+| 활성 Task | MS-001 완료 — 다음 MS-002 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-04 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-04_001.md (#009) |
+| 참조 세션 로그 | session_2026-04-04_002.md (#010) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,15 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** TASK-001~005 완료 (MS-001 Core 크레이트 전체). 다음: TASK-006 (WASM).
+**Build Phase 진행 중.** MS-001 Core Framework 완료 (TASK-001~008). 다음: MS-002 (Robot Adapter Layer).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-001~005 완료** — MS-001 Core 크레이트 전체 구현 (세션 #009)
-- 44 tests passing (world 16 + event 12 + clock 16)
+- **MS-001 Complete** — TASK-001~008 전부 Done (세션 #010)
+- 120 tests passing (world 47 + event 25 + clock 30 + integration 18)
+- WASM: probe-world, probe-event wasm-bindgen 바인딩 + CI wasm job
 - Storybook 10 + React 19 + MUI 7 client/ 프로젝트 스캐폴딩 완료
-- coding_convention.md에 크로스플랫폼 규칙 + Rust/TypeScript 컨벤션 추가
 
 ---
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-005 | probe-clock (SimClock, DeterminismLevel, Seeded RNG) | Forge | Done | 2026-04-04 | 완료 — 4 modules, 16 tests, ChaCha8 RNG |
+| TASK-008 | Core 크레이트 통합 테스트 | Sage | Done | 2026-04-04 | 완료 — 18 integration tests (determinism 검증 포함) |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -68,20 +68,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. TASK-006: WASM 빌드 파이프라인 (probe-world, probe-event)
-2. TASK-007: Core 크레이트 단위 테스트
-3. TASK-008: Core 크레이트 통합 테스트
+1. MS-002 착수: TASK-009 (probe-adapter: RobotAdapter Trait, Capabilities, TaskSpec)
+2. TASK-010: probe-adapter-sim (Simulation Adapter)
+3. TASK-011: probe-robot (위치인식, 경로계획, 모터제어, 안전감지)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **TASK-001~005 완료** — MS-001 Core 크레이트 전체 (44 tests)
-- probe-world: IR 4-Layer, RouteGraph A*, WorldPack SHA-256
-- probe-event: ProbeEvent 18종, EventLog (append-only), RunBundle + KpiReport
-- probe-clock: SimClock (tick/pause/resume/rate), SeededRng (ChaCha8, fork)
-- 다음: TASK-006 (WASM) → TASK-007 (단위 테스트) → TASK-008 (통합 테스트)
+- **MS-001 Complete** — 120 tests (단위 102 + 통합 18)
+- TASK-008: probe-tests 크레이트 — world pipeline, clock+event, simulation lifecycle, determinism 검증
+- 핵심 검증: same seed → identical event log (event_id 제외)
+- 다음: MS-002 (Robot Adapter Layer) — TASK-009~013
 
 ---
 
@@ -123,7 +122,11 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `crates/probe-clock/src/` (4 modules) | types, clock (SimClock), rng (SeededRng ChaCha8), error | TASK-005 |
+| `crates/probe-world/src/wasm.rs`, `crates/probe-event/src/wasm.rs` | WASM 바인딩 모듈 (wasm-bindgen + serde-wasm-bindgen) | TASK-006 |
+| `.github/workflows/ci.yml` | WASM 빌드 job 추가 (ubuntu-latest, wasm-pack) | TASK-006 |
+| `crates/probe-world/src/*.rs` (6 modules) | +31 단위 테스트 (entity, layer, route_graph, world_pack, world_model, error) | TASK-007 |
+| `crates/probe-event/src/*.rs` (4 modules) | +13 단위 테스트 (event 19종, run_bundle, event_log, error) | TASK-007 |
+| `crates/probe-clock/src/*.rs` (3 modules) | +14 단위 테스트 (clock, rng, error) | TASK-007 |
 
 ---
 
@@ -139,7 +142,7 @@
 | Intent | INT-005 | Solution Client (WebAssembly + Web) | Approved | 승인 완료 |
 | Intent | INT-006 | SW Agent & OTA Deployment | Approved | 승인 완료 |
 | Intent | INT-007 | Order Simulation (MES/MCS Simulator) | Approved | 승인 완료 |
-| Milestone | MS-001 | Core Framework | Planned | 첫 착수 대상 |
+| Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Planned | MS-001 의존 |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
 | Milestone | MS-004 | Fleet Server MVP | Planned | MS-001, MS-002 의존 |
