@@ -35,6 +35,7 @@ Milestone은 `Phase`와 다르다.
 | MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | | servers/simulation, Event Log 3계층, Replay/Benchmark |
 | MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 | MS-003, MS-005 | | client/ 4개 뷰, 레이아웃 편집기, WASM 통합 |
 | MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | | servers/agent, servers/order-sim |
+| MS-009 | Advanced Kinematics & Locomotion | INT-003 | Build | Planned | TBD | MS-004 | | QuadSteer(MobED/Swerve), Legged(Humanoid/Quadruped), PostureControl |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done` / `Deferred`

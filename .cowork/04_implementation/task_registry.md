@@ -116,6 +116,24 @@
 | TASK-065 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-008 | INT-006 | Forge | Planned | TASK-017, TASK-064 | |
 | TASK-066 | servers/order-sim (Order 패턴 생성) | MS-008 | INT-007 | Forge | Planned | TASK-044 | |
 | TASK-067 | Agent/OrderSim E2E 테스트 | MS-008 | INT-007 | Sage | Planned | TASK-064~066 | |
+| | | | | | | | |
+| | **MS-009 — Advanced Kinematics & Locomotion** | | | | | | |
+| | **(Phase 1: Wheeled — QuadSteer / MobED)** | | | | | | |
+| TASK-068 | QuadSteer IK/FK — 4륜 독립 조향 + 4륜 독립 구동 | MS-009 | INT-003 | Forge | Planned | TASK-020~023 | DoubleSteer 일반화, Swerve Drive 호환 |
+| TASK-069 | WheelVelocities::QuadSteer (4×steering + 4×drive = 8채널) | MS-009 | INT-003 | Forge | Planned | TASK-068 | types.rs 확장 |
+| TASK-070 | EccentricLift 기구학 — 편심축 회전 ↔ 높이 변환 | MS-009 | INT-003 | Forge | Planned | TASK-024 | MobED DnL 모듈 핵심 |
+| TASK-071 | PostureController — 4축 편심 → (z, pitch, roll) 자세 제어 | MS-009 | INT-003 | Forge | Planned | TASK-070 | QP 솔버 (nalgebra 또는 외부 크레이트) |
+| TASK-072 | 가변 휠베이스 + 장애물 극복 시퀀스 | MS-009 | INT-003 | Forge | Planned | TASK-071 | MobED 45~65cm 가변, 연석 20cm |
+| | **(Phase 2: Legged — Quadruped)** | | | | | | |
+| TASK-073 | Quadruped 보행 모델 — 관절 기구학 (12-DOF 기본) | MS-009 | INT-003 | Forge | Planned | TASK-024 | Spot 스타일 4족, 3관절/다리 |
+| TASK-074 | 보행 패턴 생성기 (Gait Generator) — Walk/Trot/Gallop | MS-009 | INT-003 | Forge | Planned | TASK-073 | CPG 또는 FSM 기반 |
+| TASK-075 | 지형 적응 발끝 궤적 (Foot Trajectory Planning) | MS-009 | INT-003 | Forge | Planned | TASK-073, TASK-074 | 비정형 지형 대응 |
+| TASK-076 | Quadruped 자세 안정화 (Balance Controller) | MS-009 | INT-003 | Forge | Planned | TASK-073 | IMU + 역기구학 기반 |
+| | **(Phase 3: Legged — Humanoid)** | | | | | | |
+| TASK-077 | Humanoid 상체+하체 관절 기구학 (20+ DOF) | MS-009 | INT-003 | Forge | Planned | TASK-073 | 양팔, 양다리, 허리, 목 |
+| TASK-078 | Bipedal 보행 (ZMP / Capture Point 기반) | MS-009 | INT-003 | Forge | Planned | TASK-077 | 이족 보행 안정성 |
+| TASK-079 | Manipulation 기구학 (양팔 작업 공간) | MS-009 | INT-003 | Forge | Planned | TASK-077 | Pick & Place, 도어 열기 등 |
+| TASK-080 | MS-009 통합 테스트 + RobotAdapter 연동 | MS-009 | INT-003 | Sage | Planned | TASK-068~079 | 전 로봇 타입 통합 검증 |
 
 - `담당`: `Human` / `AI` / `Role-*` / `(Role-* 인수자)`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done`
