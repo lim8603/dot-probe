@@ -1,5 +1,125 @@
 use crate::types::{KinematicsModel, VelocityCommand, WheelVelocities};
 
+// ── Steering Servo (PID) ───────────────────────────────────────────
+
+/// PID-controlled steering servo model for SingleSteer.
+///
+/// Simulates the physical delay of the steering motor reaching its
+/// target angle. In production, this maps to the real servo feedback.
+#[derive(Debug, Clone)]
+pub struct SteeringServo {
+    /// Current actual steering angle (radians).
+    pub current_angle: f64,
+    /// PID proportional gain.
+    pub kp: f64,
+    /// PID integral gain.
+    pub ki: f64,
+    /// PID derivative gain.
+    pub kd: f64,
+    /// Maximum steering angular velocity (rad/s).
+    pub max_rate: f64,
+    /// Accumulated integral error.
+    integral: f64,
+    /// Previous error for derivative term.
+    prev_error: f64,
+}
+
+impl SteeringServo {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            current_angle: 0.0,
+            kp: 15.0,
+            ki: 0.1,
+            kd: 0.1,
+            max_rate: 2.0, // rad/s — typical steering servo speed
+            integral: 0.0,
+            prev_error: 0.0,
+        }
+    }
+
+    /// Update the servo toward `target_angle` over `dt` seconds.
+    /// Returns the new actual angle.
+    pub fn update(&mut self, target_angle: f64, dt: f64) -> f64 {
+        if dt <= 0.0 {
+            return self.current_angle;
+        }
+
+        let error = target_angle - self.current_angle;
+        self.integral += error * dt;
+        let derivative = (error - self.prev_error) / dt;
+        self.prev_error = error;
+
+        let output = self.kp * error + self.ki * self.integral + self.kd * derivative;
+        let rate = output.clamp(-self.max_rate, self.max_rate);
+        self.current_angle += rate * dt;
+        self.current_angle
+    }
+
+    /// Steering readiness factor based on the angle error.
+    ///
+    /// - error > 25° → factor 0.0 (don't move, wait for steering)
+    /// - error > 10° → factor 0.3
+    /// - error > 5°  → factor 0.6
+    /// - error ≤ 5°  → factor 1.0 (full speed)
+    #[must_use]
+    pub fn readiness_factor(&self, target_angle: f64) -> f64 {
+        let error_deg = (target_angle - self.current_angle).abs().to_degrees();
+        if error_deg > 25.0 {
+            0.0
+        } else if error_deg > 10.0 {
+            0.3
+        } else if error_deg > 5.0 {
+            0.6
+        } else {
+            1.0
+        }
+    }
+
+    /// Reset servo state to a known angle.
+    pub fn reset(&mut self, angle: f64) {
+        self.current_angle = angle;
+        self.integral = 0.0;
+        self.prev_error = 0.0;
+    }
+}
+
+impl Default for SteeringServo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Compute steering angle and drive speed for a single steered axle
+/// given its velocity components (vx, vy) in the robot frame.
+///
+/// Returns `(steering_angle, drive_speed)`.
+/// - Steering angle = atan2(vy, vx), kept in [-π/2, π/2] by flipping
+///   the drive speed sign when needed (reverse driving).
+/// - Drive speed = magnitude with correct forward/reverse sign.
+fn axle_ik(vx: f64, vy: f64) -> (f64, f64) {
+    let speed_sq = vx * vx + vy * vy;
+    if speed_sq < 1e-18 {
+        return (0.0, 0.0);
+    }
+
+    let raw_angle = vy.atan2(vx);
+
+    // Keep steering in [-π/2, π/2] — if the angle is outside,
+    // the axle drives in reverse.
+    if raw_angle.abs() <= std::f64::consts::FRAC_PI_2 {
+        (raw_angle, speed_sq.sqrt())
+    } else {
+        // Flip: steer the opposite way, drive in reverse
+        let flipped = if raw_angle > 0.0 {
+            raw_angle - std::f64::consts::PI
+        } else {
+            raw_angle + std::f64::consts::PI
+        };
+        (flipped, -speed_sq.sqrt())
+    }
+}
+
 /// Motor controller — translates `VelocityCommand` to wheel-level velocities
 /// using the configured kinematics model.
 #[derive(Debug)]
@@ -11,6 +131,8 @@ pub struct MotorController {
     pub max_linear: f64,
     /// Maximum angular velocity (rad/s).
     pub max_angular: f64,
+    /// SingleSteer eccentric offset (meters). 0.0 for ideal bicycle model.
+    pub eccentric_offset: f64,
 }
 
 impl MotorController {
@@ -21,6 +143,7 @@ impl MotorController {
             wheelbase,
             max_linear: 1.5,
             max_angular: 1.0,
+            eccentric_offset: 0.0,
         }
     }
 
@@ -33,8 +156,9 @@ impl MotorController {
     /// Clamp velocity command to limits and compute wheel velocities.
     #[must_use]
     pub fn compute(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        let clamped = VelocityCommand::new(
+        let clamped = VelocityCommand::new_3axis(
             cmd.linear.clamp(-self.max_linear, self.max_linear),
+            cmd.lateral.clamp(-self.max_linear, self.max_linear),
             cmd.angular.clamp(-self.max_angular, self.max_angular),
         );
 
@@ -63,47 +187,120 @@ impl MotorController {
         }
     }
 
-    /// Single-steer (bicycle model): steering angle from angular/linear ratio.
+    /// Single-steer (bicycle model) with eccentric offset compensation.
+    ///
+    /// With offset `e`, the IK inverts:
+    ///   `ω = v · sin(δ) / (L + e · cos(δ))`
+    /// to find `δ` given `(v, ω)`.
+    ///
+    /// For `e == 0`, simplifies to `δ = atan(ω·L/v)`.
     fn compute_single_steer(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        let steering_angle = if cmd.linear.abs() > 1e-9 {
-            (cmd.angular * self.wheelbase / cmd.linear).atan()
+        let v = cmd.linear;
+        let omega = cmd.angular;
+        let e = self.eccentric_offset;
+
+        let steering_angle = if v.abs() > 1e-9 {
+            if e.abs() < 1e-9 {
+                // Ideal bicycle: δ = atan(ω·L/v)
+                (omega * self.wheelbase / v).atan()
+            } else {
+                // With eccentric offset: solve ω = v·sin(δ)/(L + e·cos(δ))
+                // Rearrange: ω·L + ω·e·cos(δ) = v·sin(δ)
+                //            v·sin(δ) - ω·e·cos(δ) = ω·L
+                // This is A·sin(δ) + B·cos(δ) = C form:
+                //   A = v,  B = -ω·e,  C = ω·L
+                // Solution: δ = atan2(C, √(A²+B²-C²)) + atan2(B, A)
+                //   (when A²+B²≥C²)
+                let a = v;
+                let b = -omega * e;
+                let c = omega * self.wheelbase;
+                let r_sq = a * a + b * b;
+                let disc = r_sq - c * c;
+                if disc >= 0.0 {
+                    let phi = b.atan2(a);
+                    let psi = c.atan2(disc.sqrt());
+                    psi - phi
+                } else {
+                    // No exact solution — clamp to max steering
+                    omega.signum() * self.max_steer_angle()
+                }
+            }
         } else {
             0.0
         };
+
+        // With eccentric offset, the drive speed accounts for the
+        // additional path length: v_drive = vx / cos(δ) approximately,
+        // but for the actual wheel, we use the geometric relationship.
+        let drive_speed = if steering_angle.cos().abs() > 1e-9 {
+            v / steering_angle.cos()
+                + omega * e * steering_angle.sin() / steering_angle.cos()
+        } else {
+            v
+        };
+
         WheelVelocities::SingleSteer {
             steering_angle,
-            drive_speed: cmd.linear,
+            drive_speed,
         }
     }
 
-    /// Double-steer (quad): front and rear axles steer in opposite directions
-    /// for tight turning. Both axles drive at the same speed.
+    /// Maximum steering angle for SingleSteer.
+    fn max_steer_angle(&self) -> f64 {
+        45.0_f64.to_radians()
+    }
+
+    /// Double-steer (quad): ICC-based inverse kinematics for all 6 drive modes.
     ///
-    /// Each axle steers by half the total turning angle (split equally).
-    /// `front_steering = +δ/2`, `rear_steering = -δ/2` where `δ = atan(ω·L/v)`.
+    /// Given `(vx, vy, ω)`, computes steering angles and drive speeds for
+    /// front and rear axles. The mode is automatically determined:
+    /// - `vx ≈ 0, vy ≈ 0, ω ≠ 0` → PivotTurn
+    /// - `vy ≠ 0, ω ≈ 0`           → CrabSteer
+    /// - `ω ≠ 0, vx ≠ 0`           → CounterSteer (general curved)
+    /// - `ω ≈ 0, vy ≈ 0`           → Straight
+    ///
+    /// Assumes symmetric geometry: front/rear offsets = wheelbase / 2.
     fn compute_double_steer(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        let half_angle = if cmd.linear.abs() > 1e-9 {
-            (cmd.angular * self.wheelbase / cmd.linear).atan() / 2.0
-        } else {
-            0.0
-        };
+        let half_wb = self.wheelbase / 2.0;
+        let vx = cmd.linear;
+        let vy = cmd.lateral;
+        let omega = cmd.angular;
+
+        // Front axle velocity in robot frame:
+        //   (vx, vy + ω · L_f)  where L_f = wheelbase/2
+        // Rear axle velocity:
+        //   (vx, vy - ω · L_r)  where L_r = wheelbase/2
+        let vy_front = vy + omega * half_wb;
+        let vy_rear = vy - omega * half_wb;
+
+        let (front_steering, front_drive) = axle_ik(vx, vy_front);
+        let (rear_steering, rear_drive) = axle_ik(vx, vy_rear);
+
         WheelVelocities::DoubleSteer {
-            front_steering: half_angle,
-            rear_steering: -half_angle,
-            front_drive: cmd.linear,
-            rear_drive: cmd.linear,
+            front_steering,
+            rear_steering,
+            front_drive,
+            rear_drive,
         }
     }
 
-    /// Mecanum (simplified omnidirectional): all 4 wheels at equal speed for forward,
-    /// differential for rotation. Full strafing deferred to MS-005.
+    /// Mecanum (omnidirectional): full 3-axis (vx, vy, ω) support.
+    /// Uses `wheelbase` (≈ lx+ly for square chassis) as the omega coefficient
+    /// so that `FK(IK(cmd)) == cmd`.
     fn compute_mecanum(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        let half_wb = self.wheelbase / 2.0;
+        // Standard Mecanum inverse kinematics (45° roller angle):
+        // FL = vx - vy - (lx+ly)·ω
+        // FR = vx + vy + (lx+ly)·ω
+        // RL = vx + vy - (lx+ly)·ω
+        // RR = vx - vy + (lx+ly)·ω
+        let vx = cmd.linear;
+        let vy = cmd.lateral;
+        let w = cmd.angular * self.wheelbase;
         WheelVelocities::Mecanum {
-            front_left: cmd.linear - cmd.angular * half_wb,
-            front_right: cmd.linear + cmd.angular * half_wb,
-            rear_left: cmd.linear - cmd.angular * half_wb,
-            rear_right: cmd.linear + cmd.angular * half_wb,
+            front_left: vx - vy - w,
+            front_right: vx + vy + w,
+            rear_left: vx + vy - w,
+            rear_right: vx - vy + w,
         }
     }
 }
@@ -175,9 +372,17 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.5));
         match wv {
             WheelVelocities::SingleSteer { steering_angle, drive_speed } => {
-                // atan(0.5 * 1.0 / 1.0) = atan(0.5)
-                assert!((steering_angle - (0.5_f64).atan()).abs() < 1e-10);
-                assert!((drive_speed - 1.0).abs() < 1e-10);
+                // δ = atan(ω·L/v) = atan(0.5)
+                let expected_angle = (0.5_f64).atan();
+                assert!((steering_angle - expected_angle).abs() < 1e-10);
+                // drive_speed = v / cos(δ) — wheel speed, not robot vx
+                let expected_speed = 1.0 / expected_angle.cos();
+                assert!(
+                    (drive_speed - expected_speed).abs() < 1e-10,
+                    "drive_speed: {} vs {}",
+                    drive_speed,
+                    expected_speed,
+                );
             }
             _ => panic!("expected SingleSteer"),
         }
@@ -204,18 +409,23 @@ mod tests {
 
     #[test]
     fn double_steer_turning() {
+        // vx=1.0, vy=0, ω=0.5, wheelbase=1.0 (half_wb = 0.5)
+        // vy_front = 0 + 0.5*0.5 = 0.25
+        // vy_rear  = 0 - 0.5*0.5 = -0.25
+        // front: atan2(0.25, 1.0), sqrt(1.0 + 0.0625)
+        // rear:  atan2(-0.25, 1.0), sqrt(1.0 + 0.0625)
         let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.5));
         match wv {
             WheelVelocities::DoubleSteer {
                 front_steering, rear_steering, front_drive, rear_drive,
             } => {
-                // half_angle = atan(0.5 * 1.0 / 1.0) / 2 = atan(0.5) / 2
-                let expected = (0.5_f64).atan() / 2.0;
-                assert!((front_steering - expected).abs() < 1e-10);
-                assert!((rear_steering - (-expected)).abs() < 1e-10);
-                assert!((front_drive - 1.0).abs() < 1e-10);
-                assert!((rear_drive - 1.0).abs() < 1e-10);
+                let expected_angle = (0.25_f64).atan2(1.0);
+                assert!((front_steering - expected_angle).abs() < 1e-10);
+                assert!((rear_steering - (-expected_angle)).abs() < 1e-10);
+                let expected_speed = (1.0_f64 + 0.0625).sqrt();
+                assert!((front_drive - expected_speed).abs() < 1e-10);
+                assert!((rear_drive - expected_speed).abs() < 1e-10);
             }
             _ => panic!("expected DoubleSteer"),
         }
@@ -223,7 +433,7 @@ mod tests {
 
     #[test]
     fn double_steer_opposite_steering() {
-        // Front and rear always steer in opposite directions
+        // Pure turn: front and rear steer in opposite directions (symmetric)
         let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
         let wv = mc.compute(&VelocityCommand::new(1.0, 1.0));
         match wv {
@@ -234,7 +444,61 @@ mod tests {
                 assert!(rear_steering < 0.0, "rear should steer negative");
                 assert!(
                     (front_steering + rear_steering).abs() < 1e-10,
-                    "front and rear should be equal magnitude",
+                    "symmetric: front and rear should be equal magnitude",
+                );
+            }
+            _ => panic!("expected DoubleSteer"),
+        }
+    }
+
+    #[test]
+    fn double_steer_pivot_turn() {
+        // vx=0, vy=0, ω=1.0, wheelbase=1.0
+        // vy_front = 0 + 1.0*0.5 = 0.5 → axle_ik(0, 0.5) = (π/2, 0.5)
+        // vy_rear  = 0 - 1.0*0.5 = -0.5 → axle_ik(0, -0.5) = (-π/2, 0.5)
+        let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
+        let wv = mc.compute(&VelocityCommand::new(0.0, 1.0));
+        match wv {
+            WheelVelocities::DoubleSteer {
+                front_steering, rear_steering, front_drive, rear_drive,
+            } => {
+                assert!(
+                    (front_steering - std::f64::consts::FRAC_PI_2).abs() < 1e-10,
+                    "front should steer +90°, got {}",
+                    front_steering,
+                );
+                assert!(
+                    (rear_steering - (-std::f64::consts::FRAC_PI_2)).abs() < 1e-10,
+                    "rear should steer -90°, got {}",
+                    rear_steering,
+                );
+                assert!((front_drive - 0.5).abs() < 1e-10);
+                assert!((rear_drive - 0.5).abs() < 1e-10);
+            }
+            _ => panic!("expected DoubleSteer"),
+        }
+    }
+
+    #[test]
+    fn double_steer_crab_steer() {
+        // vx=1.0, vy=0.5, ω=0 → crab: both axles steer same direction
+        let mc = MotorController::new(KinematicsModel::DoubleSteer, 1.0);
+        let wv = mc.compute(&VelocityCommand::new_3axis(1.0, 0.5, 0.0));
+        match wv {
+            WheelVelocities::DoubleSteer {
+                front_steering, rear_steering, ..
+            } => {
+                // Both axles have same vy (0.5), same vx (1.0)
+                let expected_angle = (0.5_f64).atan2(1.0);
+                assert!(
+                    (front_steering - expected_angle).abs() < 1e-10,
+                    "crab front={}",
+                    front_steering,
+                );
+                assert!(
+                    (rear_steering - expected_angle).abs() < 1e-10,
+                    "crab rear={} (should equal front)",
+                    rear_steering,
                 );
             }
             _ => panic!("expected DoubleSteer"),

@@ -2,13 +2,16 @@ use probe_adapter::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
 use crate::error::RobotError;
+use crate::kinematics::{self, ForwardKinematics};
 use crate::localization::LocalizationEngine;
-use crate::motor::MotorController;
+use crate::motion::VelocityShaper;
+use crate::motor::{MotorController, SteeringServo};
 use crate::planner::PathPlanner;
 use crate::safety::SafetyMonitor;
 use crate::state::RobotInternalState;
 use crate::types::{
-    AlarmGrade, KinematicsModel, LocalizationStrategy, VelocityCommand, Waypoint,
+    AlarmGrade, DriveMethod, KinematicsModel, LocalizationStrategy, VelocityCommand, Waypoint,
+    WheelVelocities,
 };
 
 /// Configuration for creating a [`RobotRuntime`].
@@ -21,6 +24,8 @@ pub struct RobotRuntimeConfig {
     pub wheelbase: f64,
     pub max_linear: f64,
     pub max_angular: f64,
+    /// SingleSteer eccentric offset in meters. 0.0 for ideal bicycle model.
+    pub eccentric_offset: f64,
     pub initial_x: f64,
     pub initial_y: f64,
     pub initial_theta: f64,
@@ -37,6 +42,7 @@ impl RobotRuntimeConfig {
             wheelbase: 0.5,
             max_linear: 1.5,
             max_angular: 1.0,
+            eccentric_offset: 0.0,
             initial_x: 0.0,
             initial_y: 0.0,
             initial_theta: 0.0,
@@ -62,6 +68,13 @@ impl RobotRuntimeConfig {
     pub fn with_velocity_limits(mut self, max_linear: f64, max_angular: f64) -> Self {
         self.max_linear = max_linear;
         self.max_angular = max_angular;
+        self
+    }
+
+    /// Set SingleSteer eccentric offset (meters).
+    #[must_use]
+    pub fn with_eccentric_offset(mut self, offset: f64) -> Self {
+        self.eccentric_offset = offset;
         self
     }
 }
@@ -93,6 +106,9 @@ pub struct RobotRuntime {
     pub(crate) localization: LocalizationEngine,
     pub(crate) planner: PathPlanner,
     pub(crate) motor: MotorController,
+    pub(crate) fk: Box<dyn ForwardKinematics + Send + Sync>,
+    pub(crate) shaper: VelocityShaper,
+    pub(crate) steering_servo: Option<SteeringServo>,
     pub(crate) safety: SafetyMonitor,
     pub(crate) battery: f64,
     pub(crate) current_velocity: VelocityCommand,
@@ -116,6 +132,8 @@ impl RobotRuntime {
     pub fn new(config: RobotRuntimeConfig) -> Self {
         let localization = LocalizationEngine::new(
             config.localization,
+            config.kinematics,
+            config.wheelbase,
             config.initial_x,
             config.initial_y,
             config.initial_theta,
@@ -123,7 +141,26 @@ impl RobotRuntime {
         let mut motor = MotorController::new(config.kinematics, config.wheelbase);
         motor.max_linear = config.max_linear;
         motor.max_angular = config.max_angular;
-        let planner = PathPlanner::new(config.max_linear, config.max_angular);
+        motor.eccentric_offset = config.eccentric_offset;
+        let planner = PathPlanner::new(config.kinematics, config.max_linear, config.max_angular);
+
+        let fk: Box<dyn ForwardKinematics + Send + Sync> =
+            if config.kinematics == KinematicsModel::SingleSteer
+                && config.eccentric_offset.abs() > 1e-9
+            {
+                Box::new(kinematics::SingleSteerFK::with_offset(
+                    config.wheelbase,
+                    config.eccentric_offset,
+                ))
+            } else {
+                kinematics::create_forward_kinematics(config.kinematics, config.wheelbase)
+            };
+
+        let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
+            Some(SteeringServo::new())
+        } else {
+            None
+        };
 
         Self {
             robot_id: config.robot_id,
@@ -132,6 +169,9 @@ impl RobotRuntime {
             localization,
             planner,
             motor,
+            fk,
+            shaper: VelocityShaper::new(DriveMethod::Straight),
+            steering_servo,
             safety: SafetyMonitor::new(),
             battery: 1.0,
             current_velocity: VelocityCommand::ZERO,
@@ -149,13 +189,13 @@ impl RobotRuntime {
     pub fn state(&self) -> RobotInternalState { self.state }
 
     #[must_use]
-    pub fn x(&self) -> f64 { self.localization.x }
+    pub fn x(&self) -> f64 { self.localization.x() }
 
     #[must_use]
-    pub fn y(&self) -> f64 { self.localization.y }
+    pub fn y(&self) -> f64 { self.localization.y() }
 
     #[must_use]
-    pub fn theta(&self) -> f64 { self.localization.theta }
+    pub fn theta(&self) -> f64 { self.localization.theta() }
 
     #[must_use]
     pub fn battery(&self) -> f64 { self.battery }
@@ -202,6 +242,7 @@ impl RobotRuntime {
     pub fn emergency_stop(&mut self) {
         self.safety.activate_estop();
         self.current_velocity = VelocityCommand::ZERO;
+        self.shaper.stop();
         self.planner.clear();
         let _task_id = self.current_task_id.take();
         let _ = self.transition(RobotInternalState::EmergencyStop);
@@ -221,6 +262,7 @@ impl RobotRuntime {
     pub fn cancel_task(&mut self) {
         self.planner.clear();
         self.current_velocity = VelocityCommand::ZERO;
+        self.shaper.stop();
         self.current_task_id = None;
         if self.state.is_active() {
             let _ = self.transition(RobotInternalState::Idle);
@@ -257,7 +299,7 @@ impl RobotRuntime {
         match self.state {
             RobotInternalState::Navigating => {
                 // Advance waypoint tracking
-                self.planner.advance_if_arrived(self.localization.x, self.localization.y);
+                self.planner.advance_if_arrived(self.localization.x(), self.localization.y());
 
                 if self.planner.is_complete() {
                     // Navigation done
@@ -270,14 +312,17 @@ impl RobotRuntime {
                 } else {
                     // Compute velocity towards next waypoint
                     let cmd = self.planner.compute_velocity(
-                        self.localization.x,
-                        self.localization.y,
-                        self.localization.theta,
+                        self.localization.x(),
+                        self.localization.y(),
+                        self.localization.theta(),
                     );
-                    self.current_velocity = VelocityCommand::new(
+                    let target = VelocityCommand::new_3axis(
                         cmd.linear * decel,
+                        cmd.lateral * decel,
                         cmd.angular * decel,
                     );
+                    let dt = delta_ms as f64 / 1000.0;
+                    self.current_velocity = self.shaper.shape(&target, dt);
                 }
             }
             _ => {
@@ -288,22 +333,37 @@ impl RobotRuntime {
             }
         }
 
-        // 3. Kinematics + localization update
-        let _wheel_vel = self.motor.compute(&self.current_velocity);
-        self.localization.update_from_kinematics(
-            self.current_velocity.linear,
-            self.current_velocity.angular,
-            delta_ms,
+        // 3. Inverse kinematics → steering servo → saturation → exact odometry
+        let mut wheel_vel = self.motor.compute(&self.current_velocity);
+
+        // Apply steering servo PID + readiness deceleration (SingleSteer only)
+        if let Some(servo) = &mut self.steering_servo {
+            if let WheelVelocities::SingleSteer {
+                steering_angle,
+                ref mut drive_speed,
+            } = wheel_vel
+            {
+                let dt = delta_ms as f64 / 1000.0;
+                let readiness = servo.readiness_factor(steering_angle);
+                servo.update(steering_angle, dt);
+                *drive_speed *= readiness;
+            }
+        }
+
+        let wheel_vel = self.fk.compensate_saturation(
+            &wheel_vel,
+            self.motor.max_linear,
         );
+        self.localization.update_from_wheels(&wheel_vel, delta_ms);
 
         // 4. Battery drain
         self.battery = (self.battery - 0.000_001 * delta_ms as f64).max(0.0);
 
         // 5. Position event
         self.pending_events.push(RuntimeEvent::PositionUpdated {
-            x: self.localization.x,
-            y: self.localization.y,
-            theta: self.localization.theta,
+            x: self.localization.x(),
+            y: self.localization.y(),
+            theta: self.localization.theta(),
             velocity: self.current_velocity.speed(),
         });
 

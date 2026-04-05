@@ -1,4 +1,5 @@
-use crate::types::{VelocityCommand, Waypoint};
+use crate::kinematics;
+use crate::types::{KinematicsModel, VelocityCommand, Waypoint};
 
 /// Path planner — waypoint-following controller.
 ///
@@ -6,11 +7,15 @@ use crate::types::{VelocityCommand, Waypoint};
 /// (from `RouteGraph` A* in the server layer) and generates velocity
 /// commands to follow them sequentially.
 ///
+/// For Mecanum robots, the planner exploits omnidirectional movement:
+/// it can strafe laterally instead of always turning first.
+///
 /// Dynamic obstacle avoidance and local re-planning are deferred to MS-005.
 #[derive(Debug)]
 pub struct PathPlanner {
     waypoints: Vec<Waypoint>,
     current_index: usize,
+    kinematics: KinematicsModel,
     /// Arrival threshold (meters). Default: 0.15.
     pub arrival_threshold: f64,
     /// Maximum linear velocity (m/s).
@@ -21,10 +26,11 @@ pub struct PathPlanner {
 
 impl PathPlanner {
     #[must_use]
-    pub fn new(max_linear: f64, max_angular: f64) -> Self {
+    pub fn new(kinematics: KinematicsModel, max_linear: f64, max_angular: f64) -> Self {
         Self {
             waypoints: Vec::new(),
             current_index: 0,
+            kinematics,
             arrival_threshold: 0.15,
             max_linear,
             max_angular,
@@ -57,9 +63,18 @@ impl PathPlanner {
 
     /// Compute velocity command to reach the current waypoint.
     ///
-    /// Returns `VelocityCommand::ZERO` if all waypoints are reached.
+    /// For Mecanum robots, uses omnidirectional control: decomposes the
+    /// error vector into robot-frame (vx, vy) and heads directly toward
+    /// the target without needing to turn first.
+    ///
+    /// For non-holonomic robots, uses turn-then-drive proportional control.
     #[must_use]
-    pub fn compute_velocity(&self, robot_x: f64, robot_y: f64, robot_theta: f64) -> VelocityCommand {
+    pub fn compute_velocity(
+        &self,
+        robot_x: f64,
+        robot_y: f64,
+        robot_theta: f64,
+    ) -> VelocityCommand {
         let Some(wp) = self.current_waypoint() else {
             return VelocityCommand::ZERO;
         };
@@ -72,18 +87,11 @@ impl PathPlanner {
             return VelocityCommand::ZERO;
         }
 
-        // Desired heading towards waypoint
-        let desired_theta = dy.atan2(dx);
-        let angle_error = normalize_angle(desired_theta - robot_theta);
-
-        // Proportional control: turn first, then drive
-        let angular = (angle_error * 2.0).clamp(-self.max_angular, self.max_angular);
-
-        // Reduce linear speed when turning sharply
-        let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);
-        let linear = (distance.min(self.max_linear) * turn_factor).max(0.0);
-
-        VelocityCommand::new(linear, angular)
+        if self.kinematics == KinematicsModel::Mecanum {
+            self.compute_mecanum_velocity(dx, dy, distance, robot_theta, wp)
+        } else {
+            self.compute_nonholonomic_velocity(dx, dy, distance, robot_theta)
+        }
     }
 
     /// Advance to the next waypoint if the current one has been reached.
@@ -104,86 +112,193 @@ impl PathPlanner {
     pub fn remaining(&self) -> usize {
         self.waypoints.len().saturating_sub(self.current_index)
     }
-}
 
-fn normalize_angle(angle: f64) -> f64 {
-    let mut a = angle % (2.0 * std::f64::consts::PI);
-    if a > std::f64::consts::PI {
-        a -= 2.0 * std::f64::consts::PI;
-    } else if a < -std::f64::consts::PI {
-        a += 2.0 * std::f64::consts::PI;
+    // ── Private ────────────────────────────────────────────────────
+
+    /// Non-holonomic planner: turn first, then drive.
+    fn compute_nonholonomic_velocity(
+        &self,
+        dx: f64,
+        dy: f64,
+        distance: f64,
+        robot_theta: f64,
+    ) -> VelocityCommand {
+        let desired_theta = dy.atan2(dx);
+        let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
+
+        // Proportional control: turn first, then drive
+        let angular = (angle_error * 2.0).clamp(-self.max_angular, self.max_angular);
+
+        // Reduce linear speed when turning sharply
+        let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);
+        let linear = (distance.min(self.max_linear) * turn_factor).max(0.0);
+
+        VelocityCommand::new(linear, angular)
     }
-    a
+
+    /// Mecanum planner: decompose world-frame error into robot-frame (vx, vy)
+    /// and head directly toward target using omnidirectional movement.
+    fn compute_mecanum_velocity(
+        &self,
+        dx: f64,
+        dy: f64,
+        distance: f64,
+        robot_theta: f64,
+        wp: &Waypoint,
+    ) -> VelocityCommand {
+        // Transform world-frame displacement into robot-frame
+        let cos_t = robot_theta.cos();
+        let sin_t = robot_theta.sin();
+        let local_x = dx * cos_t + dy * sin_t; // forward component
+        let local_y = -dx * sin_t + dy * cos_t; // lateral component
+
+        // Scale to max speed, proportional to distance
+        let speed = distance.min(self.max_linear);
+        let scale = if distance > 1e-9 { speed / distance } else { 0.0 };
+        let vx = local_x * scale;
+        let vy = local_y * scale;
+
+        // Heading control: align with waypoint theta if specified, else
+        // gradually face the direction of travel
+        let angular = if let Some(target_theta) = wp.theta {
+            let angle_error = kinematics::delta_theta(robot_theta, target_theta);
+            (angle_error * 2.0).clamp(-self.max_angular, self.max_angular)
+        } else {
+            // Gently face direction of travel (but don't require it)
+            let desired_theta = dy.atan2(dx);
+            let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
+            (angle_error * 0.5).clamp(-self.max_angular, self.max_angular)
+        };
+
+        VelocityCommand::new_3axis(vx, vy, angular)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn planner(model: KinematicsModel) -> PathPlanner {
+        PathPlanner::new(model, 1.5, 1.0)
+    }
+
     #[test]
     fn empty_planner_is_complete() {
-        let planner = PathPlanner::new(1.5, 1.0);
-        assert!(planner.is_complete());
-        assert_eq!(planner.remaining(), 0);
-        assert!(planner.compute_velocity(0.0, 0.0, 0.0).is_stopped());
+        let p = planner(KinematicsModel::Differential);
+        assert!(p.is_complete());
+        assert_eq!(p.remaining(), 0);
+        assert!(p.compute_velocity(0.0, 0.0, 0.0).is_stopped());
     }
 
     #[test]
     fn set_waypoints_and_follow() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
-        assert!(!planner.is_complete());
-        assert_eq!(planner.remaining(), 2);
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
+        assert!(!p.is_complete());
+        assert_eq!(p.remaining(), 2);
 
         // Robot at origin, facing +x → should produce forward velocity
-        let cmd = planner.compute_velocity(0.0, 0.0, 0.0);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
         assert!(cmd.linear > 0.0);
     }
 
     #[test]
     fn advance_on_arrival() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
 
         // Robot very close to first waypoint
-        assert!(planner.advance_if_arrived(1.0, 0.0));
-        assert_eq!(planner.remaining(), 1);
-        assert_eq!(planner.current_waypoint().unwrap().x, 2.0);
+        assert!(p.advance_if_arrived(1.0, 0.0));
+        assert_eq!(p.remaining(), 1);
+        assert_eq!(p.current_waypoint().unwrap().x, 2.0);
     }
 
     #[test]
     fn all_waypoints_done() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(0.0, 0.0)]);
-        planner.advance_if_arrived(0.0, 0.0);
-        assert!(planner.is_complete());
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(0.0, 0.0)]);
+        p.advance_if_arrived(0.0, 0.0);
+        assert!(p.is_complete());
     }
 
     #[test]
     fn clear_resets() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
-        planner.clear();
-        assert!(planner.is_complete());
-        assert_eq!(planner.remaining(), 0);
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
+        p.clear();
+        assert!(p.is_complete());
+        assert_eq!(p.remaining(), 0);
     }
 
     #[test]
     fn turn_before_drive() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(0.0, 10.0)]);
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(0.0, 10.0)]);
         // Robot at origin facing +x (theta=0), target is +y → needs ~90° turn
-        let cmd = planner.compute_velocity(0.0, 0.0, 0.0);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
         // Angular should be significant, linear reduced due to sharp turn
         assert!(cmd.angular.abs() > 0.1);
     }
 
     #[test]
     fn stop_at_arrival_threshold() {
-        let mut planner = PathPlanner::new(1.5, 1.0);
-        planner.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
         // Robot very close to waypoint (within threshold)
-        let cmd = planner.compute_velocity(1.0, 0.05, 0.0);
+        let cmd = p.compute_velocity(1.0, 0.05, 0.0);
         assert!(cmd.is_stopped());
+    }
+
+    // ── Mecanum-specific tests ─────────────────────────────────────
+
+    #[test]
+    fn mecanum_strafe_to_lateral_target() {
+        let mut p = planner(KinematicsModel::Mecanum);
+        // Target is directly to the robot's left (+y in world, robot facing +x)
+        p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+        // Should produce significant lateral velocity
+        assert!(
+            cmd.lateral.abs() > 0.1,
+            "Mecanum should strafe, got lateral={}",
+            cmd.lateral,
+        );
+        // Linear should be small since target is perpendicular
+        assert!(
+            cmd.lateral.abs() > cmd.linear.abs(),
+            "lateral ({}) should dominate linear ({})",
+            cmd.lateral,
+            cmd.linear,
+        );
+    }
+
+    #[test]
+    fn mecanum_forward_target_no_strafe() {
+        let mut p = planner(KinematicsModel::Mecanum);
+        // Target is directly ahead
+        p.set_waypoints(vec![Waypoint::new(2.0, 0.0)]);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+        assert!(cmd.linear > 0.5, "should drive forward");
+        assert!(cmd.lateral.abs() < 0.01, "no strafing needed");
+    }
+
+    #[test]
+    fn mecanum_diagonal_target() {
+        let mut p = planner(KinematicsModel::Mecanum);
+        // Target at 45° (forward + left)
+        p.set_waypoints(vec![Waypoint::new(2.0, 2.0)]);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+        // Both forward and lateral should be significant
+        assert!(cmd.linear > 0.1, "forward component needed");
+        assert!(cmd.lateral > 0.1, "lateral component needed");
+    }
+
+    #[test]
+    fn differential_ignores_lateral() {
+        let mut p = planner(KinematicsModel::Differential);
+        // Target is to the side — differential must turn, not strafe
+        p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+        assert_eq!(cmd.lateral, 0.0, "differential should never produce lateral");
     }
 }

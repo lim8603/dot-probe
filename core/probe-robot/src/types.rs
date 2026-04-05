@@ -16,6 +16,128 @@ pub enum KinematicsModel {
     DoubleSteer,
 }
 
+// ── DoubleSteerMode ────────────────────────────────────────────────────
+
+/// Drive mode automatically selected by DoubleSteer IK based on the
+/// commanded velocity. This is a diagnostic output, not a user input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DoubleSteerMode {
+    /// No steering, both axles drive forward.
+    Straight,
+    /// Front/rear steer in opposite directions for tight turning.
+    CounterSteer,
+    /// Only front axle steers (rear stays at 0).
+    FrontSteer,
+    /// Only rear axle steers (front stays at 0).
+    RearSteer,
+    /// Front/rear steer in the same direction — lateral movement, no rotation.
+    CrabSteer,
+    /// Spin in place — front/rear at max opposing angles, v=0.
+    PivotTurn,
+}
+
+// ── DriveMethod ────────────────────────────────────────────────────────
+
+/// Driving method — determines which [`DriveProfile`] to apply.
+///
+/// The planner or operator selects a method, and the motion shaper
+/// uses the corresponding acceleration/speed profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DriveMethod {
+    /// Manual joystick control (gentle limits).
+    Manual,
+    /// Straight-line segment (high speed, moderate accel).
+    Straight,
+    /// Curved segment (reduced speed, smooth accel).
+    Curve,
+    /// Precise positioning (low speed, tight tolerance).
+    Accurate,
+    /// In-place rotation to align heading (angular only).
+    AlignAngle,
+}
+
+// ── DriveProfile ───────────────────────────────────────────────────────
+
+/// Acceleration and speed limits for a specific [`DriveMethod`].
+///
+/// All fields use SI units: m/s, m/s², rad/s, rad/s².
+/// Acceleration and deceleration are **asymmetric** — real vehicles
+/// brake harder than they accelerate due to friction/load differences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveProfile {
+    pub max_linear_speed: f64,
+    pub min_linear_speed: f64,
+    pub max_angular_speed: f64,
+    pub min_angular_speed: f64,
+    /// Linear acceleration (m/s²). Applied when speeding up.
+    pub linear_accel: f64,
+    /// Linear deceleration (m/s²). Applied when slowing down. Typically > accel.
+    pub linear_decel: f64,
+    /// Angular acceleration (rad/s²).
+    pub angular_accel: f64,
+    /// Angular deceleration (rad/s²).
+    pub angular_decel: f64,
+}
+
+impl DriveProfile {
+    /// Default profile for a given drive method.
+    #[must_use]
+    pub fn for_method(method: DriveMethod) -> Self {
+        match method {
+            DriveMethod::Manual => Self {
+                max_linear_speed: 0.5,
+                min_linear_speed: 0.0,
+                max_angular_speed: 0.5,
+                min_angular_speed: 0.0,
+                linear_accel: 0.3,
+                linear_decel: 0.5,
+                angular_accel: 0.3,
+                angular_decel: 0.5,
+            },
+            DriveMethod::Straight => Self {
+                max_linear_speed: 1.5,
+                min_linear_speed: 0.05,
+                max_angular_speed: 0.8,
+                min_angular_speed: 0.0,
+                linear_accel: 0.8,
+                linear_decel: 1.2,
+                angular_accel: 0.6,
+                angular_decel: 1.0,
+            },
+            DriveMethod::Curve => Self {
+                max_linear_speed: 0.8,
+                min_linear_speed: 0.05,
+                max_angular_speed: 1.0,
+                min_angular_speed: 0.0,
+                linear_accel: 0.5,
+                linear_decel: 0.8,
+                angular_accel: 0.5,
+                angular_decel: 0.8,
+            },
+            DriveMethod::Accurate => Self {
+                max_linear_speed: 0.3,
+                min_linear_speed: 0.02,
+                max_angular_speed: 0.3,
+                min_angular_speed: 0.0,
+                linear_accel: 0.3,
+                linear_decel: 0.5,
+                angular_accel: 0.3,
+                angular_decel: 0.5,
+            },
+            DriveMethod::AlignAngle => Self {
+                max_linear_speed: 0.0,
+                min_linear_speed: 0.0,
+                max_angular_speed: 1.0,
+                min_angular_speed: 0.02,
+                linear_accel: 0.0,
+                linear_decel: 0.0,
+                angular_accel: 0.8,
+                angular_decel: 1.2,
+            },
+        }
+    }
+}
+
 // ── LocalizationStrategy ────────────────────────────────────────────────
 
 /// Localization strategy variant (`domain_model` §3.5).
@@ -49,11 +171,18 @@ pub enum AlarmGrade {
 
 // ── VelocityCommand ─────────────────────────────────────────────────────
 
-/// Velocity command: linear (m/s) + angular (rad/s).
+/// Velocity command: linear (m/s) + lateral (m/s) + angular (rad/s).
+///
+/// `lateral` is the Y-axis (strafing) component, non-zero only for
+/// omnidirectional drives like Mecanum. For Differential/SingleSteer/
+/// DoubleSteer, `lateral` is ignored by the inverse kinematics.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VelocityCommand {
-    /// Forward linear velocity in m/s.
+    /// Forward linear velocity in m/s (robot X-axis).
     pub linear: f64,
+    /// Lateral velocity in m/s (robot Y-axis, Mecanum strafing).
+    #[serde(default)]
+    pub lateral: f64,
     /// Angular velocity in rad/s (positive = counter-clockwise).
     pub angular: f64,
 }
@@ -61,22 +190,45 @@ pub struct VelocityCommand {
 impl VelocityCommand {
     pub const ZERO: Self = Self {
         linear: 0.0,
+        lateral: 0.0,
         angular: 0.0,
     };
 
+    /// Create a 2-axis command (linear + angular). `lateral` defaults to 0.
     #[must_use]
     pub const fn new(linear: f64, angular: f64) -> Self {
-        Self { linear, angular }
+        Self {
+            linear,
+            lateral: 0.0,
+            angular,
+        }
     }
 
+    /// Create a 3-axis command (linear + lateral + angular) for Mecanum.
+    #[must_use]
+    pub const fn new_3axis(linear: f64, lateral: f64, angular: f64) -> Self {
+        Self {
+            linear,
+            lateral,
+            angular,
+        }
+    }
+
+    /// Linear speed magnitude (forward axis only).
     #[must_use]
     pub fn speed(&self) -> f64 {
         self.linear.abs()
     }
 
+    /// Total ground speed magnitude including lateral component.
+    #[must_use]
+    pub fn ground_speed(&self) -> f64 {
+        (self.linear.powi(2) + self.lateral.powi(2)).sqrt()
+    }
+
     #[must_use]
     pub fn is_stopped(&self) -> bool {
-        self.linear.abs() < 1e-9 && self.angular.abs() < 1e-9
+        self.linear.abs() < 1e-9 && self.lateral.abs() < 1e-9 && self.angular.abs() < 1e-9
     }
 }
 
@@ -109,6 +261,81 @@ pub enum WheelVelocities {
         front_drive: f64,
         rear_drive: f64,
     },
+}
+
+// ── Pose ────────────────────────────────────────────────────────────────
+
+/// 2D pose: position (x, y) + orientation (theta).
+///
+/// Used for odometry integration and position estimation.
+/// Theta is in radians, normalized to [-π, π].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    /// X position in meters.
+    pub x: f64,
+    /// Y position in meters.
+    pub y: f64,
+    /// Orientation in radians (positive = counter-clockwise).
+    pub theta: f64,
+}
+
+impl Pose {
+    pub const ORIGIN: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        theta: 0.0,
+    };
+
+    #[must_use]
+    pub const fn new(x: f64, y: f64, theta: f64) -> Self {
+        Self { x, y, theta }
+    }
+
+    /// Euclidean distance to another point.
+    #[must_use]
+    pub fn distance_to(&self, other: &Self) -> f64 {
+        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+    }
+}
+
+// ── RobotVelocity ──────────────────────────────────────────────────────
+
+/// Robot-frame velocity output from forward kinematics.
+///
+/// 3-axis representation (vx, vy, omega) supports all drive types
+/// including Mecanum strafing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RobotVelocity {
+    /// Forward velocity in m/s (robot X-axis).
+    pub vx: f64,
+    /// Lateral velocity in m/s (robot Y-axis, non-zero for Mecanum).
+    pub vy: f64,
+    /// Angular velocity in rad/s (positive = counter-clockwise).
+    pub omega: f64,
+}
+
+impl RobotVelocity {
+    pub const ZERO: Self = Self {
+        vx: 0.0,
+        vy: 0.0,
+        omega: 0.0,
+    };
+
+    #[must_use]
+    pub const fn new(vx: f64, vy: f64, omega: f64) -> Self {
+        Self { vx, vy, omega }
+    }
+
+    /// Linear speed magnitude (ignoring direction).
+    #[must_use]
+    pub fn speed(&self) -> f64 {
+        (self.vx.powi(2) + self.vy.powi(2)).sqrt()
+    }
+
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.vx.abs() < 1e-9 && self.vy.abs() < 1e-9 && self.omega.abs() < 1e-9
+    }
 }
 
 // ── Waypoint ────────────────────────────────────────────────────────────

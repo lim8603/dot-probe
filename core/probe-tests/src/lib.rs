@@ -23,3 +23,6 @@ mod vda5050_mapping;
 
 #[cfg(test)]
 mod adapter_determinism;
+
+#[cfg(test)]
+mod kinematics_integration;

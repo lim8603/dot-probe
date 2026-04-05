@@ -5,7 +5,9 @@
 
 pub mod types;
 pub mod state;
+pub mod kinematics;
 pub mod localization;
+pub mod motion;
 pub mod planner;
 pub mod motor;
 pub mod safety;
@@ -14,11 +16,17 @@ pub mod error;
 
 pub use types::{
     KinematicsModel, LocalizationStrategy, AlarmGrade, VelocityCommand, WheelVelocities, Waypoint,
+    Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile,
+};
+pub use motion::VelocityShaper;
+pub use kinematics::{
+    ForwardKinematics, create_forward_kinematics, normalize_angle, delta_theta,
+    DifferentialFK, SingleSteerFK, DoubleSteerFK, MecanumFK,
 };
 pub use state::RobotInternalState;
 pub use localization::LocalizationEngine;
 pub use planner::PathPlanner;
-pub use motor::MotorController;
+pub use motor::{MotorController, SteeringServo};
 pub use safety::SafetyMonitor;
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use error::RobotError;
