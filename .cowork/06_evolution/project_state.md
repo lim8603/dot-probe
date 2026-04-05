@@ -46,9 +46,10 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **세션 #014** — TASK-026~027 완료 (4사분면 ramp + 도착 감속 + ISO 3691-4 안전 속도제한), 388 tests
-- **MS-004 Phase 2 Complete** — TASK-025~027 Done (VelocityShaper, 도착 감속, SafetySpeedLimit)
-- MS-003 (Solution Server)과 MS-004 Phase 3+는 **병렬 진행 가능**
+- **세션 #014** — TASK-026~027B 완료 + MS-009 등록, 403 tests, 5 commits
+- **MS-004 Phase 2 Complete** — TASK-025~027B Done (모션 제어 전체)
+- **MS-009 등록** — QuadSteer/MobED, Quadruped, Humanoid (TASK-068~080)
+- MS-003과 MS-004 Phase 2.5+는 **병렬 진행 가능**
 
 ---
 
@@ -76,10 +77,11 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #014**: TASK-026~027 완료 — ramp zero-crossing + 도착 감속 + ISO 3691-4 SafetySpeedLimit
-- ADR-005: ISO 3691-4 기반 이중 제한 (factor + absolute cap) 채택
-- tick 파이프라인: `planner(+arrival decel) → safety_limit.apply() → VelocityShaper → SteeringServo → Motor → FK → Localization`
-- MS-004 Phase 2 Complete, 다음: Phase 3 (경로 계획) 또는 MS-003 병렬
+- **세션 #014**: TASK-026~027B + MS-009, 403 tests, 5 commits
+- ADR-005: ISO 3691-4 이중 제한, S-curve jerk limiting, 케이블 보호
+- tick 파이프라인: `planner(+arrival decel) → safety_limit.apply() → VelocityShaper(+S-curve) → SteeringServo(+cable protect) → Motor → FK → Localization`
+- MS-009 인스턴스 파일: `milestones/MS-009_Advanced_Kinematics_Locomotion.md`
+- 다음: MS-004 Phase 2.5 (프로세스 아키텍처) 또는 Phase 3 (경로 계획) 또는 MS-003 병렬
 
 ---
 
