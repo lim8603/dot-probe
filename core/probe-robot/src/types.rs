@@ -77,6 +77,14 @@ pub struct DriveProfile {
     pub angular_accel: f64,
     /// Angular deceleration (rad/s²).
     pub angular_decel: f64,
+    /// Linear jerk limit (m/s³). Rate of change of acceleration.
+    /// `0.0` = trapezoidal profile (instant accel transitions).
+    /// Positive values enable S-curve smoothing for load safety.
+    #[serde(default)]
+    pub linear_jerk: f64,
+    /// Angular jerk limit (rad/s³). `0.0` = trapezoidal.
+    #[serde(default)]
+    pub angular_jerk: f64,
 }
 
 impl DriveProfile {
@@ -93,6 +101,8 @@ impl DriveProfile {
                 linear_decel: 0.5,
                 angular_accel: 0.3,
                 angular_decel: 0.5,
+                linear_jerk: 0.0,
+                angular_jerk: 0.0,
             },
             DriveMethod::Straight => Self {
                 max_linear_speed: 1.5,
@@ -103,6 +113,8 @@ impl DriveProfile {
                 linear_decel: 1.2,
                 angular_accel: 0.6,
                 angular_decel: 1.0,
+                linear_jerk: 0.0,
+                angular_jerk: 0.0,
             },
             DriveMethod::Curve => Self {
                 max_linear_speed: 0.8,
@@ -113,6 +125,8 @@ impl DriveProfile {
                 linear_decel: 0.8,
                 angular_accel: 0.5,
                 angular_decel: 0.8,
+                linear_jerk: 0.0,
+                angular_jerk: 0.0,
             },
             DriveMethod::Accurate => Self {
                 max_linear_speed: 0.3,
@@ -123,6 +137,8 @@ impl DriveProfile {
                 linear_decel: 0.5,
                 angular_accel: 0.3,
                 angular_decel: 0.5,
+                linear_jerk: 0.0,
+                angular_jerk: 0.0,
             },
             DriveMethod::AlignAngle => Self {
                 max_linear_speed: 0.0,
@@ -133,6 +149,8 @@ impl DriveProfile {
                 linear_decel: 0.0,
                 angular_accel: 0.8,
                 angular_decel: 1.2,
+                linear_jerk: 0.0,
+                angular_jerk: 0.0,
             },
         }
     }
