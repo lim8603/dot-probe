@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
-| 활성 Milestone | MS-001 (Core Framework) |
-| 활성 Task | TASK-020 (Forward Kinematics) 예정 — MS-004 착수 대기 |
+| 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
+| 활성 Task | TASK-026 (비대칭 가감속 + 도착 감속) Done |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-04 |
+| 마지막 갱신일 | 2026-04-05 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-04_004.md (#012) |
+| 참조 세션 로그 | session_2026-04-05_002.md (#014) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,13 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
+**Build Phase 진행 중.** MS-004 Phase 2 모션 제어 진행. TASK-020~026 Done, 377 tests. 다음: TASK-027 (안전 속도제한) 또는 MS-003 병렬.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **MS-002 Complete** — TASK-009~013 Done (세션 #011), 272 tests
-- **MS-004 (Robot Control Enrichment) 신규 삽입** — TASK-020~043 (24개), 기존 MS-004~007 → MS-005~008 리넘버링
-- MS-003 (Solution Server)과 MS-004는 **병렬 진행 가능**
+- **세션 #014** — TASK-026 완료 (4사분면 ramp + 도착 감속), 377 tests
+- **MS-004 Phase 2 진행 중** — TASK-025~026 Done (VelocityShaper, 도착 감속)
+- MS-003 (Solution Server)과 MS-004 Phase 2+는 **병렬 진행 가능**
 
 ---
 
@@ -56,7 +57,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-020 | Forward Kinematics 전 타입 구현 | Forge | Planned | 2026-04-04 | MS-004 Phase 1 최우선 착수 대상 |
+| TASK-027 | 안전 레벨별 속도 제한 | Forge | Planned | 2026-04-05 | MS-004 Phase 2 다음 착수 대상 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -66,18 +67,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **MS-004 착수**: TASK-020 (Forward Kinematics 전 타입) — 오도메트리 필수, 최우선
-2. TASK-024 (probe-math 유틸리티) — 기하학 유틸리티 크레이트
-3. MS-003 병렬: TASK-014 (PostgreSQL 스키마 마이그레이션)
+1. **TASK-027** — 안전 레벨별 속도 제한 (Emergency/Warning/Caution)
+2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+3. MS-004 Phase 3: 경로 계획 / DWA / 로컬라이제이션
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **MS-004 신규 삽입** (Robot Control Enrichment) — TASK-020~043 (24개 Task, 8 Phase)
-- 기존 MS-004~007 → MS-005~008 리넘버링, TASK-020~043 → TASK-043~066 리넘버링
-- 다음: MS-004 Phase 1 (키네마틱스) || MS-003 (Solution Server) 병렬 착수
+- **세션 #014**: TASK-026 완료 — ramp() 4사분면 zero-crossing + arrival_speed_limit() + Planner 통합
+- tick 파이프라인: `planner(+arrival decel) → VelocityShaper → SteeringServo → MotorController → FK.compensate → Localization`
+- 다음: TASK-027 (안전 속도제한), 또는 MS-003 병렬
 
 ---
 
@@ -120,15 +121,15 @@
 
 | 파일 | 변경 요약 | 관련 작업 |
 |------|----------|----------|
-| `core/probe-world/src/wasm.rs`, `core/probe-event/src/wasm.rs` | WASM 바인딩 모듈 (wasm-bindgen + serde-wasm-bindgen) | TASK-006 |
-| `.github/workflows/ci.yml` | WASM 빌드 job 추가 (ubuntu-latest, wasm-pack) | TASK-006 |
-| `core/probe-adapter/` (신규 크레이트) | RobotAdapter Port Trait, Capabilities, TaskSpec, Interrupt, 21 tests | TASK-009 |
-| `adapters/probe-adapter-sim/` (신규 크레이트) | SimAdapter, SimRobot (tick 기반 가상 로봇), 22 tests | TASK-010 |
-| `core/probe-robot/` (신규 크레이트) | RobotRuntime, state machine, kinematics, planner, safety, 66 tests | TASK-011 |
-| `adapters/probe-adapter-vda5050/` (신규 크레이트) | VDA5050 3.0 도메인 타입 + Probe 매핑, 25 tests | TASK-012 |
-| `core/probe-tests/src/adapter_*.rs, vda5050_mapping.rs` | 15 통합 테스트 (3 모듈) | TASK-013 |
-| `.cowork/04_implementation/milestone_registry.md` | MS-004~007→MS-005~008 리넘버링 + 신규 MS-004 삽입 | 세션 #012 |
-| `.cowork/04_implementation/task_registry.md` | TASK-020~043→TASK-044~067 리넘버링 + 신규 TASK-020~043 (24개) | 세션 #012 |
+| `core/probe-robot/src/kinematics.rs` (신규) | ForwardKinematics trait + 4 구현체, 편심 오프셋, ICC | TASK-020~023 |
+| `core/probe-robot/src/motion.rs` | VelocityShaper, 4사분면 ramp, arrival_speed_limit, apply_arrival_limit | TASK-025~026 |
+| `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
+| `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
+| `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
+| `core/probe-robot/src/localization.rs` | Exact 원호 적분, 휠 속도 직접 입력 | TASK-020 |
+| `core/probe-robot/src/planner.rs` | KinematicsModel 인지, Mecanum lateral, 도착 감속 통합 | TASK-021, 026 |
+| `core/probe-robot/src/runtime.rs` | FK+VelocityShaper+SteeringServo tick 파이프라인 | TASK-020~025 |
+| `core/probe-tests/src/kinematics_integration.rs` (신규) | 15 통합 테스트 | TASK-020~022 |
 
 ---
 
@@ -147,7 +148,7 @@
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Robot Control Enrichment | Planned | MS-002 의존, TASK-020~043 (24개, 7+1 Phase) |
+| Milestone | MS-004 | Robot Control Enrichment | In Progress | Phase 1 Done (TASK-020~024), Phase 2 시작 (TASK-025 Done) |
 | Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 |
 | Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |

@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-002 (Done) → MS-004 (Planned) / MS-003 (Planned) 병렬 |
-| 마지막 갱신일 | 2026-04-04 |
-| 참조 세션 로그 | session_2026-04-04_004.md (#012) |
+| 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) 병렬 |
+| 마지막 갱신일 | 2026-04-05 |
+| 참조 세션 로그 | session_2026-04-05_002.md (#014) |
 
 ---
 
@@ -39,29 +39,32 @@
 | #009 | 2026-04-04 | TASK-001~005 (workspace, proto, world, event, clock) | MS-001 | TASK-001~005 | 완료 |
 | #010 | 2026-04-04 | TASK-006~008 (WASM, 단위 테스트, 통합 테스트) — MS-001 완료 | MS-001 | TASK-006~008 | 완료 |
 | #011 | 2026-04-04 | TASK-009~013 (adapter, sim, robot, vda5050, 통합 테스트) — MS-002 완료 | MS-002 | TASK-009~013 | 완료 |
+| #013 | 2026-04-05 | TASK-020~025 (FK/IK 4타입, probe-math, DriveProfile) — MS-004 Phase 1+2 | MS-004 | TASK-020~025 | 완료 |
+| #014 | 2026-04-05 | TASK-026 비대칭 가감속 + 도착 감속 | MS-004 | TASK-026 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. **MS-004 착수**: TASK-020 (Forward Kinematics 전 타입) — 최우선
-2. TASK-024 (probe-math 유틸리티) — 기하학 크레이트
-3. MS-003 병렬: TASK-014 (PostgreSQL 스키마 마이그레이션)
+1. **TASK-027** — 안전 레벨별 속도 제한 (Emergency/Warning/Caution)
+2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+3. MS-004 Phase 3: 경로 계획 / DWA / 로컬라이제이션
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **MS-004 (Robot Control Enrichment) 신규 삽입** — TASK-020~042 (23개 Task, 7 Phase)
-- 기존 MS-004~007 → MS-005~008, TASK-020~043 → TASK-043~066 리넘버링
-- 분석 보고서: `imported_context/(원문 로컬 보관)`
+- **세션 #014**: TASK-026 완료 (4사분면 ramp + 도착 감속), 377 tests
+- MS-004 Phase 2 진행 중: TASK-025~026 Done
+- tick 파이프라인: planner(+arrival decel) → VelocityShaper → SteeringServo → Motor → FK.saturation → Localization
 
 ---
 
 ## 이월 항목
 
 - 환경 준비: protoc 로컬 설치, Docker 설치
-- MS-004 (Robot Control Enrichment): TASK-020~042 (Phase 1 키네마틱스 우선)
+- MS-004 Phase 2: TASK-027 (안전 속도제한)
+- MS-004 Phase 3+: TASK-028~043 (경로 계획, DWA, 로컬라이제이션 등)
 - MS-003 (Solution Server MVP): TASK-014~019 (병렬 진행 가능)
 
 ---
@@ -81,3 +84,5 @@
 | #009 | 2026-04-04 | TASK-001~005 완료 (workspace+proto+world+event+clock), 44 tests, 10 commits |
 | #010 | 2026-04-04 | TASK-006~008 완료 (WASM+단위+통합), MS-001 Complete, 120 tests |
 | #011 | 2026-04-04 | TASK-009~013 완료 (adapter+sim+robot+vda5050+통합), MS-002 Complete, 272 tests |
+| #013 | 2026-04-05 | TASK-020~025 완료 (FK/IK 4타입+probe-math+DriveProfile), MS-004 Phase 1+2, 361 tests |
+| #014 | 2026-04-05 | TASK-026 완료 (4사분면 ramp+도착 감속), 377 tests |

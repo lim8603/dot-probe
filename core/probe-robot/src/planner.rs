@@ -1,5 +1,6 @@
 use crate::kinematics;
-use crate::types::{KinematicsModel, VelocityCommand, Waypoint};
+use crate::motion;
+use crate::types::{DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
 
 /// Path planner — waypoint-following controller.
 ///
@@ -22,6 +23,9 @@ pub struct PathPlanner {
     pub max_linear: f64,
     /// Maximum angular velocity (rad/s).
     pub max_angular: f64,
+    /// Drive profile for arrival deceleration. When `Some`, the planner
+    /// caps velocity using physics-based arrival deceleration.
+    arrival_profile: Option<DriveProfile>,
 }
 
 impl PathPlanner {
@@ -34,6 +38,7 @@ impl PathPlanner {
             arrival_threshold: 0.15,
             max_linear,
             max_angular,
+            arrival_profile: None,
         }
     }
 
@@ -41,6 +46,16 @@ impl PathPlanner {
     pub fn set_waypoints(&mut self, waypoints: Vec<Waypoint>) {
         self.waypoints = waypoints;
         self.current_index = 0;
+    }
+
+    /// Enable physics-based arrival deceleration using the given profile.
+    pub fn set_arrival_profile(&mut self, profile: DriveProfile) {
+        self.arrival_profile = Some(profile);
+    }
+
+    /// Disable arrival deceleration (velocity is only clamped by max).
+    pub fn clear_arrival_profile(&mut self) {
+        self.arrival_profile = None;
     }
 
     /// Clear all waypoints (task cancelled or completed).
@@ -68,6 +83,9 @@ impl PathPlanner {
     /// the target without needing to turn first.
     ///
     /// For non-holonomic robots, uses turn-then-drive proportional control.
+    ///
+    /// When an arrival profile is set, the output velocity is capped using
+    /// physics-based deceleration so the robot can stop smoothly at the goal.
     #[must_use]
     pub fn compute_velocity(
         &self,
@@ -87,10 +105,23 @@ impl PathPlanner {
             return VelocityCommand::ZERO;
         }
 
-        if self.kinematics == KinematicsModel::Mecanum {
+        let raw = if self.kinematics == KinematicsModel::Mecanum {
             self.compute_mecanum_velocity(dx, dy, distance, robot_theta, wp)
         } else {
             self.compute_nonholonomic_velocity(dx, dy, distance, robot_theta)
+        };
+
+        // Apply arrival deceleration if a profile is configured.
+        if let Some(ref profile) = self.arrival_profile {
+            let remaining_angle = if let Some(target_theta) = wp.theta {
+                kinematics::delta_theta(robot_theta, target_theta).abs()
+            } else {
+                // No heading target — don't limit angular for arrival.
+                f64::INFINITY
+            };
+            motion::apply_arrival_limit(&raw, distance, remaining_angle, profile)
+        } else {
+            raw
         }
     }
 
@@ -177,6 +208,7 @@ impl PathPlanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::DriveMethod;
 
     fn planner(model: KinematicsModel) -> PathPlanner {
         PathPlanner::new(model, 1.5, 1.0)
@@ -300,5 +332,82 @@ mod tests {
         p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
         let cmd = p.compute_velocity(0.0, 0.0, 0.0);
         assert_eq!(cmd.lateral, 0.0, "differential should never produce lateral");
+    }
+
+    // ── Arrival deceleration tests (TASK-026) ─────────────────────────
+
+    #[test]
+    fn arrival_decel_reduces_speed_near_goal() {
+        let mut p = planner(KinematicsModel::Differential);
+        let profile = DriveProfile::for_method(DriveMethod::Straight);
+        p.set_arrival_profile(profile);
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+        // Far away — should not be limited much.
+        let far_cmd = p.compute_velocity(0.0, 0.0, 0.0);
+
+        // Close to goal — should be slower.
+        let near_cmd = p.compute_velocity(9.7, 0.0, 0.0);
+
+        assert!(
+            near_cmd.linear < far_cmd.linear,
+            "near goal ({}) should be slower than far ({})",
+            near_cmd.linear,
+            far_cmd.linear,
+        );
+    }
+
+    #[test]
+    fn arrival_decel_disabled_by_default() {
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+        // Without arrival profile: close = at threshold → ZERO,
+        // but 0.3m away should still produce proportional velocity.
+        let cmd = p.compute_velocity(9.7, 0.0, 0.0);
+        // This just runs normal proportional control, no arrival cap.
+        assert!(cmd.linear > 0.0, "should produce velocity without arrival profile");
+    }
+
+    #[test]
+    fn arrival_decel_clear_profile() {
+        let mut p = planner(KinematicsModel::Differential);
+        let profile = DriveProfile::for_method(DriveMethod::Straight);
+        p.set_arrival_profile(profile);
+        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+        let with_profile = p.compute_velocity(9.7, 0.0, 0.0);
+
+        p.clear_arrival_profile();
+        let without_profile = p.compute_velocity(9.7, 0.0, 0.0);
+
+        // After clearing, velocity should be >= with profile.
+        assert!(
+            without_profile.linear >= with_profile.linear - 1e-9,
+            "without profile ({}) should be >= with profile ({})",
+            without_profile.linear,
+            with_profile.linear,
+        );
+    }
+
+    #[test]
+    fn arrival_decel_mecanum_lateral_capped() {
+        let mut p = planner(KinematicsModel::Mecanum);
+        let profile = DriveProfile::for_method(DriveMethod::Straight);
+        let decel = profile.linear_decel;
+        let min_speed = profile.min_linear_speed;
+        p.set_arrival_profile(profile);
+        // Target is directly to the side, close.
+        p.set_waypoints(vec![Waypoint::new(0.0, 0.3)]);
+
+        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+        // Lateral should be capped by arrival deceleration.
+        let limit = crate::motion::arrival_speed_limit(0.3, decel, min_speed);
+        assert!(
+            cmd.lateral.abs() <= limit + 1e-6,
+            "lateral ({}) should be <= limit ({})",
+            cmd.lateral.abs(),
+            limit,
+        );
     }
 }

@@ -18,7 +18,7 @@ pub use types::{
     KinematicsModel, LocalizationStrategy, AlarmGrade, VelocityCommand, WheelVelocities, Waypoint,
     Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile,
 };
-pub use motion::VelocityShaper;
+pub use motion::{VelocityShaper, arrival_speed_limit, apply_arrival_limit};
 pub use kinematics::{
     ForwardKinematics, create_forward_kinematics, normalize_angle, delta_theta,
     DifferentialFK, SingleSteerFK, DoubleSteerFK, MecanumFK,
