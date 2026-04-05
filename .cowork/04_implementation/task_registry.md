@@ -63,7 +63,8 @@
 | TASK-025 | DriveProfile 시스템 + DriveMethod/DriveCommand 열거형 | MS-004 | INT-003 | Forge | Done | TASK-020 | 주행 모드별 프로필 |
 | TASK-026 | 비대칭 가감속 + 도착 감속 (AdjustSpeed, ProportionalDeacceleration) | MS-004 | INT-003 | Forge | Done | TASK-025 | 4사분면 ramp + arrival_speed_limit |
 | TASK-027 | 안전 레벨별 속도 제한 (Emergency/Warning/Caution) | MS-004 | INT-003 | Forge | Done | TASK-025 | ISO 3691-4, ADR-005 |
-| TASK-027A | S-curve (jerk-limited) 속도 프로필 — 고속 AGV 적재물 안전 | MS-004 | INT-003 | Forge | Planned | TASK-025, TASK-027 | 8 km/h 대응, 가가속도 제한 |
+| TASK-027A | S-curve (jerk-limited) 속도 프로필 — 고속 AGV 적재물 안전 | MS-004 | INT-003 | Forge | Done | TASK-025, TASK-027 | 8 km/h 대응, 가가속도 제한 |
+| TASK-027B | 조향 케이블 보호 + 3단계 readiness 설정화 | MS-004 | INT-003 | Forge | Done | TASK-011 | max_angle ±98°, 360° 회전 방지 |
 | | **MS-004 — (Phase 2.5: 프로세스 아키텍처)** | | | | | | |
 | TASK-028 | 프로세스 아키텍처 (ControlThread + SafetyThread + tokio runtime) | MS-004 | INT-003 | Forge | Planned | TASK-011 | RT 전용 스레드 + async 런타임 + 메시지 패싱 + Supervisor |
 | | **MS-004 — (Phase 3: 네비게이션)** | | | | | | |

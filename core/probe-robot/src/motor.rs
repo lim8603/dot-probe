@@ -2,10 +2,39 @@ use crate::types::{KinematicsModel, VelocityCommand, WheelVelocities};
 
 // ── Steering Servo (PID) ───────────────────────────────────────────
 
-/// PID-controlled steering servo model for SingleSteer.
+/// Configurable steering readiness thresholds (degrees).
+///
+/// When the steering angle error exceeds these thresholds, the drive
+/// speed is reduced to prevent the robot from moving before the
+/// steering is aligned. Derived from field experience: operators
+/// commanding forward drive while steering is still misaligned.
+#[derive(Debug, Clone, Copy)]
+pub struct SteeringReadiness {
+    /// Error above this → full stop (factor 0.0). Default: 25°.
+    pub stop_deg: f64,
+    /// Error above this → creep speed (factor 0.3). Default: 10°.
+    pub creep_deg: f64,
+    /// Error above this → low speed (factor 0.6). Default: 5°.
+    pub slow_deg: f64,
+}
+
+impl Default for SteeringReadiness {
+    fn default() -> Self {
+        Self {
+            stop_deg: 25.0,
+            creep_deg: 10.0,
+            slow_deg: 5.0,
+        }
+    }
+}
+
+/// PID-controlled steering servo model for SingleSteer/DoubleSteer.
 ///
 /// Simulates the physical delay of the steering motor reaching its
 /// target angle. In production, this maps to the real servo feedback.
+///
+/// **Cable-wrap protection:** the steering angle is hard-clamped to
+/// `[-max_angle, +max_angle]` to prevent continuous rotation that
 #[derive(Debug, Clone)]
 pub struct SteeringServo {
     /// Current actual steering angle (radians).
@@ -18,6 +47,10 @@ pub struct SteeringServo {
     pub kd: f64,
     /// Maximum steering angular velocity (rad/s).
     pub max_rate: f64,
+    /// Maximum absolute steering angle (radians). Cable-wrap protection.
+    pub max_angle: f64,
+    /// Readiness thresholds for drive speed limiting.
+    pub readiness: SteeringReadiness,
     /// Accumulated integral error.
     integral: f64,
     /// Previous error for derivative term.
@@ -32,20 +65,28 @@ impl SteeringServo {
             kp: 15.0,
             ki: 0.1,
             kd: 0.1,
-            max_rate: 2.0, // rad/s — typical steering servo speed
+            max_rate: 2.0,
+            max_angle: 98.0_f64.to_radians(), // ±98° cable-wrap limit
+            readiness: SteeringReadiness::default(),
             integral: 0.0,
             prev_error: 0.0,
         }
     }
 
     /// Update the servo toward `target_angle` over `dt` seconds.
+    ///
+    /// The target is first clamped to `[-max_angle, max_angle]` to
+    /// prevent cable damage, then PID drives the servo toward it.
     /// Returns the new actual angle.
     pub fn update(&mut self, target_angle: f64, dt: f64) -> f64 {
         if dt <= 0.0 {
             return self.current_angle;
         }
 
-        let error = target_angle - self.current_angle;
+        // Cable-wrap protection: clamp target to safe range.
+        let safe_target = target_angle.clamp(-self.max_angle, self.max_angle);
+
+        let error = safe_target - self.current_angle;
         self.integral += error * dt;
         let derivative = (error - self.prev_error) / dt;
         self.prev_error = error;
@@ -53,32 +94,51 @@ impl SteeringServo {
         let output = self.kp * error + self.ki * self.integral + self.kd * derivative;
         let rate = output.clamp(-self.max_rate, self.max_rate);
         self.current_angle += rate * dt;
+
+        // Hard clamp: never exceed mechanical limits.
+        self.current_angle = self.current_angle.clamp(-self.max_angle, self.max_angle);
+
         self.current_angle
     }
 
     /// Steering readiness factor based on the angle error.
     ///
-    /// - error > 25° → factor 0.0 (don't move, wait for steering)
-    /// - error > 10° → factor 0.3
-    /// - error > 5°  → factor 0.6
-    /// - error ≤ 5°  → factor 1.0 (full speed)
+    /// 3-stage deceleration from field experience:
+    /// - error > stop_deg  → factor 0.0 (don't move, wait for steering)
+    /// - error > creep_deg → factor 0.3 (creep only)
+    /// - error > slow_deg  → factor 0.6 (low speed)
+    /// - error ≤ slow_deg  → factor 1.0 (full speed)
     #[must_use]
     pub fn readiness_factor(&self, target_angle: f64) -> f64 {
         let error_deg = (target_angle - self.current_angle).abs().to_degrees();
-        if error_deg > 25.0 {
+        let r = &self.readiness;
+        if error_deg > r.stop_deg {
             0.0
-        } else if error_deg > 10.0 {
+        } else if error_deg > r.creep_deg {
             0.3
-        } else if error_deg > 5.0 {
+        } else if error_deg > r.slow_deg {
             0.6
         } else {
             1.0
         }
     }
 
+    /// Whether the steering is currently at its mechanical limit.
+    #[must_use]
+    pub fn is_at_limit(&self) -> bool {
+        (self.current_angle.abs() - self.max_angle).abs() < 1e-6
+    }
+
+    /// Margin remaining before hitting the cable-wrap limit (radians).
+    /// Returns 0.0 if already at limit.
+    #[must_use]
+    pub fn angle_margin(&self) -> f64 {
+        (self.max_angle - self.current_angle.abs()).max(0.0)
+    }
+
     /// Reset servo state to a known angle.
     pub fn reset(&mut self, angle: f64) {
-        self.current_angle = angle;
+        self.current_angle = angle.clamp(-self.max_angle, self.max_angle);
         self.integral = 0.0;
         self.prev_error = 0.0;
     }
@@ -536,5 +596,128 @@ mod tests {
             }
             _ => panic!("expected Differential"),
         }
+    }
+
+    // ── SteeringServo — cable-wrap & readiness (TASK-027B) ──────────
+
+    #[test]
+    fn servo_cable_wrap_clamps_angle() {
+        let mut servo = SteeringServo::new();
+        // Default max_angle = 98° ≈ 1.71 rad.
+        // Try to steer to 180° — should clamp.
+        let target = std::f64::consts::PI; // 180°
+        for _ in 0..200 {
+            servo.update(target, 0.02);
+        }
+        assert!(
+            servo.current_angle <= servo.max_angle + 1e-6,
+            "should be clamped to ±98°, got {:.1}°",
+            servo.current_angle.to_degrees(),
+        );
+        assert!(servo.is_at_limit(), "should be at limit");
+    }
+
+    #[test]
+    fn servo_cable_wrap_negative_direction() {
+        let mut servo = SteeringServo::new();
+        let target = -std::f64::consts::PI; // -180°
+        for _ in 0..200 {
+            servo.update(target, 0.02);
+        }
+        assert!(
+            servo.current_angle >= -servo.max_angle - 1e-6,
+            "should be clamped to -98°, got {:.1}°",
+            servo.current_angle.to_degrees(),
+        );
+    }
+
+    #[test]
+    fn servo_within_range_not_clamped() {
+        let mut servo = SteeringServo::new();
+        let target = 45.0_f64.to_radians(); // 45° — well within 98°
+        for _ in 0..200 {
+            servo.update(target, 0.02);
+        }
+        assert!(
+            (servo.current_angle - target).abs() < 0.01,
+            "should reach 45°, got {:.1}°",
+            servo.current_angle.to_degrees(),
+        );
+        assert!(!servo.is_at_limit());
+    }
+
+    #[test]
+    fn servo_angle_margin() {
+        let servo = SteeringServo::new();
+        // At 0°, margin = 98°
+        let margin_deg = servo.angle_margin().to_degrees();
+        assert!(
+            (margin_deg - 98.0).abs() < 0.1,
+            "margin should be ~98°, got {:.1}°",
+            margin_deg,
+        );
+    }
+
+    #[test]
+    fn servo_custom_max_angle() {
+        let mut servo = SteeringServo::new();
+        servo.max_angle = 45.0_f64.to_radians(); // Tighter limit
+        for _ in 0..200 {
+            servo.update(90.0_f64.to_radians(), 0.02);
+        }
+        assert!(
+            servo.current_angle <= 45.0_f64.to_radians() + 1e-6,
+            "custom max should clamp at 45°, got {:.1}°",
+            servo.current_angle.to_degrees(),
+        );
+    }
+
+    #[test]
+    fn readiness_3stage_default() {
+        let servo = SteeringServo::new();
+        // error > 25° → 0.0
+        assert_eq!(servo.readiness_factor(30.0_f64.to_radians()), 0.0);
+        // error > 10° → 0.3
+        assert_eq!(servo.readiness_factor(15.0_f64.to_radians()), 0.3);
+        // error > 5° → 0.6
+        assert_eq!(servo.readiness_factor(7.0_f64.to_radians()), 0.6);
+        // error ≤ 5° → 1.0
+        assert_eq!(servo.readiness_factor(3.0_f64.to_radians()), 1.0);
+        // exact 0 → 1.0
+        assert_eq!(servo.readiness_factor(0.0), 1.0);
+    }
+
+    #[test]
+    fn readiness_custom_thresholds() {
+        let mut servo = SteeringServo::new();
+        servo.readiness = SteeringReadiness {
+            stop_deg: 30.0,
+            creep_deg: 15.0,
+            slow_deg: 8.0,
+        };
+        // error = 20° → between creep(15) and stop(30) → 0.3
+        assert_eq!(servo.readiness_factor(20.0_f64.to_radians()), 0.3);
+        // error = 10° → between slow(8) and creep(15) → 0.6
+        assert_eq!(servo.readiness_factor(10.0_f64.to_radians()), 0.6);
+    }
+
+    #[test]
+    fn readiness_blocks_drive_when_misaligned() {
+        // Scenario: steering at 0°, trying to drive with target angle 40°.
+        // readiness_factor should be 0.0 — robot must NOT move.
+        let servo = SteeringServo::new();
+        let factor = servo.readiness_factor(40.0_f64.to_radians());
+        assert_eq!(factor, 0.0, "must not drive with 40° misalignment");
+    }
+
+    #[test]
+    fn servo_reset_clamps_to_max() {
+        let mut servo = SteeringServo::new();
+        servo.reset(std::f64::consts::PI); // 180° > max 98°
+        assert!(
+            servo.current_angle <= servo.max_angle + 1e-6,
+            "reset should clamp, got {:.1}°",
+            servo.current_angle.to_degrees(),
+        );
     }
 }
