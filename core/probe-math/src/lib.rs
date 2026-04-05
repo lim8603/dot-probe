@@ -1,0 +1,18 @@
+//! Geometry and math utilities for Probe.
+//!
+//! Pure functions — no I/O, no state, no allocations where possible.
+//! Shared by `probe-robot`, `probe-world`, navigation, and localization.
+
+pub mod angle;
+pub mod coord;
+pub mod distance;
+pub mod geometry;
+pub mod odometry;
+
+pub use angle::{normalize_angle, normalize_angle_positive, delta_theta, bearing_angle};
+pub use coord::{global_to_local, local_to_global};
+pub use distance::{point_to_point, point_to_line, point_to_segment};
+pub use geometry::{
+    circle_line_intersections, circle_circle_intersections, circumscribed_circle,
+};
+pub use odometry::{differentiate_exact, find_optimal_icc};

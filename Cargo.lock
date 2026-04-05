@@ -651,6 +651,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-math"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "probe-proto"
 version = "0.1.0"
 dependencies = [
@@ -666,6 +674,7 @@ version = "0.1.0"
 dependencies = [
  "probe-adapter",
  "probe-clock",
+ "probe-math",
  "serde",
  "serde_json",
  "thiserror",
@@ -676,10 +685,15 @@ dependencies = [
 name = "probe-tests"
 version = "0.1.0"
 dependencies = [
+ "probe-adapter",
+ "probe-adapter-sim",
+ "probe-adapter-vda5050",
  "probe-clock",
  "probe-event",
+ "probe-robot",
  "probe-world",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

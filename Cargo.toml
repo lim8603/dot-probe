@@ -6,6 +6,7 @@ members = [
     "core/probe-event",
     "core/probe-clock",
     "core/probe-adapter",
+    "core/probe-math",
     "core/probe-robot",
     "core/probe-tests",
     "adapters/probe-adapter-sim",
