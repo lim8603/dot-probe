@@ -286,14 +286,14 @@ impl RobotRuntime {
         let alarm = self.safety.check(self.battery);
         if let Some(grade) = alarm {
             self.pending_events.push(RuntimeEvent::SafetyAlarm { grade });
-            if grade == AlarmGrade::Critical && self.state != RobotInternalState::EmergencyStop {
+            if grade == AlarmGrade::Emergency && self.state != RobotInternalState::EmergencyStop {
                 self.current_velocity = VelocityCommand::ZERO;
                 let _ = self.transition(RobotInternalState::EmergencyStop);
                 return std::mem::take(&mut self.pending_events);
             }
         }
 
-        let decel = SafetyMonitor::deceleration_factor(alarm);
+        let safety_limit = SafetyMonitor::speed_limit(alarm);
 
         // 2. State-specific logic
         match self.state {
@@ -316,11 +316,8 @@ impl RobotRuntime {
                         self.localization.y(),
                         self.localization.theta(),
                     );
-                    let target = VelocityCommand::new_3axis(
-                        cmd.linear * decel,
-                        cmd.lateral * decel,
-                        cmd.angular * decel,
-                    );
+                    // ISO 3691-4: apply proportional factor + absolute cap
+                    let target = safety_limit.apply(&cmd);
                     let dt = delta_ms as f64 / 1000.0;
                     self.current_velocity = self.shaper.shape(&target, dt);
                 }
@@ -537,7 +534,7 @@ mod tests {
 
         let has_alarm = events
             .iter()
-            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Critical }));
+            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Emergency }));
         assert!(has_alarm);
         assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
     }
@@ -548,8 +545,8 @@ mod tests {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
 
-        // Set battery to warning level
-        rt.battery = 0.10;
+        // Set battery to warning level (below 0.10 threshold)
+        rt.battery = 0.08;
         rt.tick(100);
 
         let events = rt.tick(100);
@@ -558,6 +555,22 @@ mod tests {
             .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Warning }));
         assert!(has_warning);
         // Should still be navigating (not stopped)
+        assert_eq!(rt.state(), RobotInternalState::Navigating);
+    }
+
+    #[test]
+    fn caution_battery_reduces_speed() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+
+        // Set battery to caution level (below 0.20 threshold)
+        rt.battery = 0.15;
+        let events = rt.tick(100);
+        let has_caution = events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Caution }));
+        assert!(has_caution);
         assert_eq!(rt.state(), RobotInternalState::Navigating);
     }
 

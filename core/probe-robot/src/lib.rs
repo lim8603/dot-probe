@@ -27,6 +27,6 @@ pub use state::RobotInternalState;
 pub use localization::LocalizationEngine;
 pub use planner::PathPlanner;
 pub use motor::{MotorController, SteeringServo};
-pub use safety::SafetyMonitor;
+pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use error::RobotError;

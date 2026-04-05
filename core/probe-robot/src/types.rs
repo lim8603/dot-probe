@@ -157,15 +157,21 @@ pub enum LocalizationStrategy {
 
 // ── AlarmGrade ──────────────────────────────────────────────────────────
 
-/// Safety alarm severity (`domain_model` §3.5).
+/// Safety alarm severity, aligned with ISO 3691-4 safety speed zones.
 ///
-/// - `Critical` → immediate motor stop, transition to `EmergencyStop`.
-/// - `Warning` → decelerate smoothly.
+/// - `Emergency` → immediate motor stop, transition to `EmergencyStop`.
+/// - `Warning` → severe deceleration (factor 0.3 + absolute cap).
+/// - `Caution` → moderate deceleration (factor 0.6 + absolute cap).
 /// - `Info` → log only, remain operational.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AlarmGrade {
-    Critical,
+    /// Immediate stop — E-Stop, critical battery, safety scanner breach.
+    Emergency,
+    /// Severe speed reduction — low battery, sensor degradation.
     Warning,
+    /// Moderate speed reduction — speed-limited zone, minor anomaly.
+    Caution,
+    /// Informational — log only, no speed impact.
     Info,
 }
 
@@ -229,6 +235,26 @@ impl VelocityCommand {
     #[must_use]
     pub fn is_stopped(&self) -> bool {
         self.linear.abs() < 1e-9 && self.lateral.abs() < 1e-9 && self.angular.abs() < 1e-9
+    }
+
+    /// Scale all axes by a uniform factor.
+    #[must_use]
+    pub fn scaled(&self, factor: f64) -> Self {
+        Self {
+            linear: self.linear * factor,
+            lateral: self.lateral * factor,
+            angular: self.angular * factor,
+        }
+    }
+
+    /// Clamp each axis magnitude to the given absolute limits.
+    #[must_use]
+    pub fn clamped(&self, max_linear: f64, max_angular: f64) -> Self {
+        Self {
+            linear: self.linear.clamp(-max_linear, max_linear),
+            lateral: self.lateral.clamp(-max_linear, max_linear),
+            angular: self.angular.clamp(-max_angular, max_angular),
+        }
     }
 }
 
@@ -405,7 +431,7 @@ mod tests {
 
     #[test]
     fn alarm_grade_serde() {
-        for g in [AlarmGrade::Critical, AlarmGrade::Warning, AlarmGrade::Info] {
+        for g in [AlarmGrade::Emergency, AlarmGrade::Warning, AlarmGrade::Caution, AlarmGrade::Info] {
             let json = serde_json::to_string(&g).unwrap();
             let parsed: AlarmGrade = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, g);

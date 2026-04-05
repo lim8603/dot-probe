@@ -1,15 +1,84 @@
-use crate::types::AlarmGrade;
+use crate::types::{AlarmGrade, VelocityCommand};
+
+// ── SafetySpeedLimit ──────────────────────────────────────────────────
+
+/// Per-level speed limit: proportional factor + absolute cap.
+///
+/// Effective limit = min(commanded × factor, absolute cap).
+/// Follows ISO 3691-4 §5.3.4 safety-rated speed monitoring:
+/// each safety zone has both a proportional reduction and a hard
+/// absolute ceiling to defend against misconfigured profiles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SafetySpeedLimit {
+    /// Proportional factor (0.0–1.0) applied to commanded speed.
+    pub factor: f64,
+    /// Absolute maximum linear speed (m/s). Overrides factor if lower.
+    pub max_linear: f64,
+    /// Absolute maximum angular speed (rad/s). Overrides factor if lower.
+    pub max_angular: f64,
+}
+
+impl SafetySpeedLimit {
+    /// No restriction.
+    pub const NONE: Self = Self {
+        factor: 1.0,
+        max_linear: f64::INFINITY,
+        max_angular: f64::INFINITY,
+    };
+
+    /// Apply this limit to a velocity command.
+    ///
+    /// 1. Scale by proportional factor.
+    /// 2. Clamp to absolute caps.
+    #[must_use]
+    pub fn apply(&self, cmd: &VelocityCommand) -> VelocityCommand {
+        if self.factor <= 0.0 {
+            return VelocityCommand::ZERO;
+        }
+        cmd.scaled(self.factor).clamped(self.max_linear, self.max_angular)
+    }
+
+    /// Look up the default speed limit for a given alarm grade.
+    ///
+    /// Default absolute caps follow ISO 3691-4 recommended values
+    /// for indoor industrial AGV/AMR applications.
+    #[must_use]
+    pub fn for_grade(grade: Option<AlarmGrade>) -> Self {
+        match grade {
+            Some(AlarmGrade::Emergency) => Self {
+                factor: 0.0,
+                max_linear: 0.0,
+                max_angular: 0.0,
+            },
+            Some(AlarmGrade::Warning) => Self {
+                factor: 0.3,
+                max_linear: 0.5,
+                max_angular: 0.3,
+            },
+            Some(AlarmGrade::Caution) => Self {
+                factor: 0.6,
+                max_linear: 1.0,
+                max_angular: 0.6,
+            },
+            Some(AlarmGrade::Info) | None => Self::NONE,
+        }
+    }
+}
+
+// ── SafetyMonitor ─────────────────────────────────────────────────────
 
 /// Safety monitor — evaluates alarm conditions and grades them.
 ///
-/// In MS-002, this provides basic threshold-based checking.
+/// Provides battery-level and E-Stop based alarm grading.
 /// Dynamic safety scanner zones are deferred to MS-005.
 #[derive(Debug)]
 pub struct SafetyMonitor {
     /// Battery level below which a Warning alarm is raised.
     pub battery_warning_threshold: f64,
-    /// Battery level below which a Critical alarm is raised.
-    pub battery_critical_threshold: f64,
+    /// Battery level below which a Caution alarm is raised.
+    pub battery_caution_threshold: f64,
+    /// Battery level below which an Emergency alarm is raised.
+    pub battery_emergency_threshold: f64,
     /// Whether E-Stop is currently active.
     estop_active: bool,
 }
@@ -18,8 +87,9 @@ impl SafetyMonitor {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            battery_warning_threshold: 0.15,
-            battery_critical_threshold: 0.05,
+            battery_warning_threshold: 0.10,
+            battery_caution_threshold: 0.20,
+            battery_emergency_threshold: 0.05,
             estop_active: false,
         }
     }
@@ -42,40 +112,32 @@ impl SafetyMonitor {
 
     /// Check current conditions and return the highest alarm grade, if any.
     ///
-    /// Checks are evaluated in priority order (Critical first).
+    /// Checks are evaluated in priority order (Emergency first).
     #[must_use]
     pub fn check(&self, battery: f64) -> Option<AlarmGrade> {
-        // Critical: E-Stop active
         if self.estop_active {
-            return Some(AlarmGrade::Critical);
+            return Some(AlarmGrade::Emergency);
         }
 
-        // Critical: battery critically low
-        if battery < self.battery_critical_threshold {
-            return Some(AlarmGrade::Critical);
+        if battery < self.battery_emergency_threshold {
+            return Some(AlarmGrade::Emergency);
         }
 
-        // Warning: battery low
         if battery < self.battery_warning_threshold {
             return Some(AlarmGrade::Warning);
+        }
+
+        if battery < self.battery_caution_threshold {
+            return Some(AlarmGrade::Caution);
         }
 
         None
     }
 
-    /// Apply deceleration factor based on alarm grade.
-    ///
-    /// - `Critical` → 0.0 (full stop)
-    /// - `Warning` → 0.5 (half speed)
-    /// - `Info` → 1.0 (no change)
-    /// - `None` → 1.0
+    /// Compute the speed limit for the current alarm grade.
     #[must_use]
-    pub fn deceleration_factor(alarm: Option<AlarmGrade>) -> f64 {
-        match alarm {
-            Some(AlarmGrade::Critical) => 0.0,
-            Some(AlarmGrade::Warning) => 0.5,
-            Some(AlarmGrade::Info) | None => 1.0,
-        }
+    pub fn speed_limit(alarm: Option<AlarmGrade>) -> SafetySpeedLimit {
+        SafetySpeedLimit::for_grade(alarm)
     }
 }
 
@@ -96,24 +158,31 @@ mod tests {
     }
 
     #[test]
+    fn caution_on_moderate_battery() {
+        let monitor = SafetyMonitor::new();
+        // Between caution (0.20) and warning (0.10)
+        assert_eq!(monitor.check(0.15), Some(AlarmGrade::Caution));
+    }
+
+    #[test]
     fn warning_on_low_battery() {
         let monitor = SafetyMonitor::new();
-        assert_eq!(monitor.check(0.10), Some(AlarmGrade::Warning));
+        // Between warning (0.10) and emergency (0.05)
+        assert_eq!(monitor.check(0.08), Some(AlarmGrade::Warning));
     }
 
     #[test]
-    fn critical_on_very_low_battery() {
+    fn emergency_on_very_low_battery() {
         let monitor = SafetyMonitor::new();
-        assert_eq!(monitor.check(0.03), Some(AlarmGrade::Critical));
+        assert_eq!(monitor.check(0.03), Some(AlarmGrade::Emergency));
     }
 
     #[test]
-    fn critical_on_estop() {
+    fn emergency_on_estop() {
         let mut monitor = SafetyMonitor::new();
         monitor.activate_estop();
         assert!(monitor.is_estop_active());
-        // E-Stop overrides everything
-        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Critical));
+        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Emergency));
     }
 
     #[test]
@@ -126,20 +195,120 @@ mod tests {
     }
 
     #[test]
-    fn deceleration_factors() {
-        assert_eq!(SafetyMonitor::deceleration_factor(None), 1.0);
-        assert_eq!(SafetyMonitor::deceleration_factor(Some(AlarmGrade::Info)), 1.0);
-        assert_eq!(SafetyMonitor::deceleration_factor(Some(AlarmGrade::Warning)), 0.5);
-        assert_eq!(SafetyMonitor::deceleration_factor(Some(AlarmGrade::Critical)), 0.0);
+    fn custom_thresholds() {
+        let mut monitor = SafetyMonitor::new();
+        monitor.battery_caution_threshold = 0.40;
+        monitor.battery_warning_threshold = 0.20;
+        monitor.battery_emergency_threshold = 0.10;
+        assert_eq!(monitor.check(0.35), Some(AlarmGrade::Caution));
+        assert_eq!(monitor.check(0.15), Some(AlarmGrade::Warning));
+        assert_eq!(monitor.check(0.05), Some(AlarmGrade::Emergency));
+        assert!(monitor.check(0.50).is_none());
+    }
+
+    // ── SafetySpeedLimit tests ────────────────────────────────────────
+
+    #[test]
+    fn speed_limit_emergency_stops() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Emergency));
+        let cmd = VelocityCommand::new(1.5, 1.0);
+        let result = limit.apply(&cmd);
+        assert!(result.is_stopped());
     }
 
     #[test]
-    fn custom_thresholds() {
-        let mut monitor = SafetyMonitor::new();
-        monitor.battery_warning_threshold = 0.30;
-        monitor.battery_critical_threshold = 0.10;
-        assert_eq!(monitor.check(0.25), Some(AlarmGrade::Warning));
-        assert_eq!(monitor.check(0.08), Some(AlarmGrade::Critical));
-        assert!(monitor.check(0.50).is_none());
+    fn speed_limit_warning_factor_and_cap() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Warning));
+        // Normal profile: 1.5 m/s → 1.5 * 0.3 = 0.45, cap 0.5 → 0.45 (factor wins)
+        let cmd = VelocityCommand::new(1.5, 0.0);
+        let result = limit.apply(&cmd);
+        assert!((result.linear - 0.45).abs() < 1e-9);
+    }
+
+    #[test]
+    fn speed_limit_warning_cap_defends_against_misconfiguration() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Warning));
+        // Misconfigured: 40 m/s → 40 * 0.3 = 12.0, cap 0.5 → 0.5 (cap wins)
+        let cmd = VelocityCommand::new(40.0, 0.0);
+        let result = limit.apply(&cmd);
+        assert!(
+            (result.linear - 0.5).abs() < 1e-9,
+            "absolute cap should defend, got {}",
+            result.linear,
+        );
+    }
+
+    #[test]
+    fn speed_limit_caution_factor_and_cap() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Caution));
+        // 1.5 * 0.6 = 0.9, cap 1.0 → 0.9 (factor wins)
+        let cmd = VelocityCommand::new(1.5, 0.0);
+        let result = limit.apply(&cmd);
+        assert!((result.linear - 0.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn speed_limit_caution_cap_defends() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Caution));
+        // 40 * 0.6 = 24.0, cap 1.0 → 1.0
+        let cmd = VelocityCommand::new(40.0, 0.0);
+        let result = limit.apply(&cmd);
+        assert!(
+            (result.linear - 1.0).abs() < 1e-9,
+            "cap should defend at caution, got {}",
+            result.linear,
+        );
+    }
+
+    #[test]
+    fn speed_limit_info_no_restriction() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Info));
+        let cmd = VelocityCommand::new(10.0, 5.0);
+        let result = limit.apply(&cmd);
+        assert_eq!(result.linear, 10.0);
+        assert_eq!(result.angular, 5.0);
+    }
+
+    #[test]
+    fn speed_limit_none_no_restriction() {
+        let limit = SafetySpeedLimit::for_grade(None);
+        let cmd = VelocityCommand::new(10.0, 5.0);
+        let result = limit.apply(&cmd);
+        assert_eq!(result.linear, 10.0);
+    }
+
+    #[test]
+    fn speed_limit_preserves_sign() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Warning));
+        let cmd = VelocityCommand::new(-1.0, -0.5);
+        let result = limit.apply(&cmd);
+        assert!(result.linear < 0.0, "should preserve negative linear");
+        assert!(result.angular < 0.0, "should preserve negative angular");
+    }
+
+    #[test]
+    fn speed_limit_angular_capped() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Warning));
+        // Angular: 5.0 * 0.3 = 1.5, cap 0.3 → 0.3
+        let cmd = VelocityCommand::new(0.0, 5.0);
+        let result = limit.apply(&cmd);
+        assert!(
+            (result.angular - 0.3).abs() < 1e-9,
+            "angular should be capped at 0.3, got {}",
+            result.angular,
+        );
+    }
+
+    #[test]
+    fn speed_limit_lateral_capped() {
+        let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Caution));
+        // Lateral: 5.0 * 0.6 = 3.0, cap 1.0 → 1.0
+        let cmd = VelocityCommand::new_3axis(0.0, 5.0, 0.0);
+        let result = limit.apply(&cmd);
+        assert!(
+            (result.lateral - 1.0).abs() < 1e-9,
+            "lateral should be capped at 1.0, got {}",
+            result.lateral,
+        );
     }
 }

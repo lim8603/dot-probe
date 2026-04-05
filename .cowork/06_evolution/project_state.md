@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-026 (비대칭 가감속 + 도착 감속) Done |
+| 활성 Task | TASK-027 (안전 레벨별 속도 제한) Done |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -41,14 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 2 모션 제어 진행. TASK-020~026 Done, 377 tests. 다음: TASK-027 (안전 속도제한) 또는 MS-003 병렬.
+**Build Phase 진행 중.** MS-004 Phase 2 모션 제어 진행. TASK-020~027 Done, 388 tests. 다음: MS-004 Phase 3 (경로 계획) 또는 MS-003 병렬.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **세션 #014** — TASK-026 완료 (4사분면 ramp + 도착 감속), 377 tests
-- **MS-004 Phase 2 진행 중** — TASK-025~026 Done (VelocityShaper, 도착 감속)
-- MS-003 (Solution Server)과 MS-004 Phase 2+는 **병렬 진행 가능**
+- **세션 #014** — TASK-026~027 완료 (4사분면 ramp + 도착 감속 + ISO 3691-4 안전 속도제한), 388 tests
+- **MS-004 Phase 2 Complete** — TASK-025~027 Done (VelocityShaper, 도착 감속, SafetySpeedLimit)
+- MS-003 (Solution Server)과 MS-004 Phase 3+는 **병렬 진행 가능**
 
 ---
 
@@ -57,7 +57,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-027 | 안전 레벨별 속도 제한 | Forge | Planned | 2026-04-05 | MS-004 Phase 2 다음 착수 대상 |
+| 없음 | - | - | - | - | - |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -67,18 +67,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-027** — 안전 레벨별 속도 제한 (Emergency/Warning/Caution)
+1. MS-004 Phase 3: **TASK-028~** (경로 계획, DWA, 로컬라이제이션)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-3. MS-004 Phase 3: 경로 계획 / DWA / 로컬라이제이션
+3. MS-005/MS-006: 안전 스캐너 존, 시뮬레이션
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #014**: TASK-026 완료 — ramp() 4사분면 zero-crossing + arrival_speed_limit() + Planner 통합
-- tick 파이프라인: `planner(+arrival decel) → VelocityShaper → SteeringServo → MotorController → FK.compensate → Localization`
-- 다음: TASK-027 (안전 속도제한), 또는 MS-003 병렬
+- **세션 #014**: TASK-026~027 완료 — ramp zero-crossing + 도착 감속 + ISO 3691-4 SafetySpeedLimit
+- ADR-005: ISO 3691-4 기반 이중 제한 (factor + absolute cap) 채택
+- tick 파이프라인: `planner(+arrival decel) → safety_limit.apply() → VelocityShaper → SteeringServo → Motor → FK → Localization`
+- MS-004 Phase 2 Complete, 다음: Phase 3 (경로 계획) 또는 MS-003 병렬
 
 ---
 
@@ -113,6 +114,7 @@
 | ADR-002 | Capability 동적 HashSet + Well-Known 상수 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 2026-03-30 |
 | ADR-003 | Event Log 저장 파이프라인 — File + Redis + TimescaleDB 3계층 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | 2026-04-03 |
 | ADR-004 | Hexagonal Architecture + DDD + Event Sourcing 하이브리드 | `adrs/ADR-004_Hexagonal_Architecture.md` | 2026-04-04 |
+| ADR-005 | ISO 3691-4 기반 안전 속도 제한 — factor + absolute cap 이중 제한 | `adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` | 2026-04-05 |
 
 ---
 
@@ -123,6 +125,8 @@
 |------|----------|----------|
 | `core/probe-robot/src/kinematics.rs` (신규) | ForwardKinematics trait + 4 구현체, 편심 오프셋, ICC | TASK-020~023 |
 | `core/probe-robot/src/motion.rs` | VelocityShaper, 4사분면 ramp, arrival_speed_limit, apply_arrival_limit | TASK-025~026 |
+| `core/probe-robot/src/safety.rs` | SafetySpeedLimit (ISO 3691-4), 4단계 AlarmGrade, 이중 속도 제한 | TASK-027 |
+| `core/probe-robot/src/types.rs` | AlarmGrade Emergency/Caution 추가, VelocityCommand scaled/clamped | TASK-027 |
 | `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
 | `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
 | `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
