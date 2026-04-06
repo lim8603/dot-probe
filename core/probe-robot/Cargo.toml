@@ -10,6 +10,7 @@ description = "RobotRuntime domain logic — state machine, kinematics, safety, 
 probe-adapter = { path = "../probe-adapter" }
 probe-clock = { path = "../probe-clock" }
 probe-math = { path = "../probe-math" }
+probe-world = { path = "../probe-world" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

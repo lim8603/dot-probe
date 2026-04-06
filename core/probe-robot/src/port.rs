@@ -149,7 +149,7 @@ pub struct PerceptionInput {
 
 /// Port trait for perception / obstacle detection algorithms.
 ///
-/// Implementations: `Costmap2D` (TASK-029), safety scanner zones (MS-005).
+/// Implementations: `TraversalGrid` (TASK-029), safety scanner zones (MS-010).
 pub trait PerceptionPort: Send + Sync {
     /// Algorithm name for diagnostics.
     fn name(&self) -> &str;

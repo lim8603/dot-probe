@@ -13,11 +13,13 @@ pub mod motor;
 pub mod port;
 pub mod safety;
 pub mod runtime;
+pub mod traversal;
 pub mod error;
 
 pub use types::{
     KinematicsModel, LocalizationStrategy, AlarmGrade, VelocityCommand, WheelVelocities, Waypoint,
     Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile,
+    GridMetadata, ObstaclePoint, traversal_cost,
 };
 pub use motion::{VelocityShaper, arrival_speed_limit, apply_arrival_limit};
 pub use kinematics::{
@@ -36,4 +38,5 @@ pub use port::{
     LocalizationInput, NavigationInput, PerceptionInput,
     StubLocalization, StubNavigation, StubPerception,
 };
+pub use traversal::{TraversalGrid, TraversalConfig, TraversalLayer};
 pub use error::RobotError;

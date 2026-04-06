@@ -722,6 +722,7 @@ dependencies = [
  "probe-adapter",
  "probe-clock",
  "probe-math",
+ "probe-world",
  "serde",
  "serde_json",
  "thiserror",

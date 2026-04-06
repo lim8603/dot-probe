@@ -382,6 +382,88 @@ impl RobotVelocity {
     }
 }
 
+// ── Traversal Constants ─────────────────────────────────────────────────
+
+/// Well-known cost values for [`TraversalGrid`] cells.
+///
+/// Cell values range 0–255:
+/// - `FREE` (0)         — fully traversable.
+/// - 1–252              — graduated traversal difficulty (inflation zone).
+/// - `INSCRIBED` (253)  — robot inscribed-radius boundary.
+/// - `LETHAL` (254)     — definite collision.
+/// - `UNKNOWN` (255)    — unmapped / outside walkable area.
+pub mod traversal_cost {
+    pub const FREE: u8 = 0;
+    pub const INSCRIBED: u8 = 253;
+    pub const LETHAL: u8 = 254;
+    pub const UNKNOWN: u8 = 255;
+}
+
+/// Metadata shared by all traversal-grid layers and queries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridMetadata {
+    /// Number of cells along the X axis.
+    pub width: usize,
+    /// Number of cells along the Y axis.
+    pub height: usize,
+    /// Meters per cell edge.
+    pub resolution: f64,
+    /// World X coordinate of cell (0, 0) center.
+    pub origin_x: f64,
+    /// World Y coordinate of cell (0, 0) center.
+    pub origin_y: f64,
+}
+
+impl GridMetadata {
+    /// Convert world coordinates to grid cell indices.
+    /// Returns `None` if the point is outside the grid.
+    #[must_use]
+    pub fn world_to_grid(&self, wx: f64, wy: f64) -> Option<(usize, usize)> {
+        let gx = ((wx - self.origin_x) / self.resolution).floor();
+        let gy = ((wy - self.origin_y) / self.resolution).floor();
+        if gx < 0.0 || gy < 0.0 {
+            return None;
+        }
+        let gx = gx as usize;
+        let gy = gy as usize;
+        if gx >= self.width || gy >= self.height {
+            return None;
+        }
+        Some((gx, gy))
+    }
+
+    /// Convert grid cell indices to world coordinates (cell center).
+    #[must_use]
+    pub fn grid_to_world(&self, gx: usize, gy: usize) -> (f64, f64) {
+        let wx = self.origin_x + (gx as f64 + 0.5) * self.resolution;
+        let wy = self.origin_y + (gy as f64 + 0.5) * self.resolution;
+        (wx, wy)
+    }
+
+    /// Total number of cells.
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.width * self.height
+    }
+
+    /// Flat index from (gx, gy).
+    #[must_use]
+    pub fn index(&self, gx: usize, gy: usize) -> usize {
+        gy * self.width + gx
+    }
+}
+
+/// A single observed obstacle point (from sensors).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObstaclePoint {
+    /// World X in meters.
+    pub x: f64,
+    /// World Y in meters.
+    pub y: f64,
+    /// Monotonic timestamp when this point was observed.
+    pub timestamp_ms: u64,
+}
+
 // ── Waypoint ────────────────────────────────────────────────────────────
 
 /// A navigation waypoint in 2D space.
