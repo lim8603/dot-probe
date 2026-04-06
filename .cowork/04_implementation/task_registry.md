@@ -66,7 +66,7 @@
 | TASK-027A | S-curve (jerk-limited) 속도 프로필 — 고속 AGV 적재물 안전 | MS-004 | INT-003 | Forge | Done | TASK-025, TASK-027 | 8 km/h 대응, 가가속도 제한 |
 | TASK-027B | 조향 케이블 보호 + 3단계 readiness 설정화 | MS-004 | INT-003 | Forge | Done | TASK-011 | max_angle ±98°, 360° 회전 방지 |
 | | **MS-004 — (Phase 2.5: 프로세스 아키텍처)** | | | | | | |
-| TASK-028 | 프로세스 아키텍처 (ControlThread + SafetyThread + tokio runtime) | MS-004 | INT-003 | Forge | Planned | TASK-011 | RT 전용 스레드 + async 런타임 + 메시지 패싱 + Supervisor |
+| TASK-028 | 프로세스 아키텍처 (ControlThread + SafetyThread + AlgorithmThreads + tokio runtime) | MS-004 | INT-003 | Forge | Done | TASK-011 | probe-runtime 크레이트, 6스레드 + Supervisor, 25 tests |
 | | **MS-004 — (Phase 3: 네비게이션)** | | | | | | |
 | TASK-029 | Costmap2D + Layered CostMap (Static/Obstacle/Inflation) | MS-004 | INT-004 | Forge | Planned | TASK-003 | nav2_costmap_2d 기반 |
 | TASK-030 | A* Path Planner (NavfnPlanner) | MS-004 | INT-004 | Forge | Planned | TASK-029 | 기본 전역 플래너 |

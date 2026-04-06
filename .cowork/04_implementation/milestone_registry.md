@@ -28,14 +28,17 @@ Milestone은 `Phase`와 다르다.
 
 | Milestone ID | 제목 | 관련 Intent | 주 Phase | 상태 | 관련 Task | 의존 | 문서 경로 | 비고 |
 |--------------|------|-------------|----------|------|-----------|------|----------|------|
-| MS-001 | Core Framework | INT-002 | Build | Done | TASK-001~008 | 없음 | | probe-world, probe-event, probe-clock, Cargo workspace, proto, CI |
-| MS-002 | Robot Adapter Layer | INT-003 | Build | Done | TASK-009~013 | MS-001 | | probe-adapter, probe-robot, probe-adapter-sim, VDA5050 |
-| MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | MS-001 | | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
-| MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 | MS-001, MS-004 | | probe-orchestrator, plugins, servers/fleet, WebSocket, Redis |
-| MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | | servers/simulation, Event Log 3계층, Replay/Benchmark |
-| MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 | MS-003, MS-005 | | client/ 4개 뷰, 레이아웃 편집기, WASM 통합 |
-| MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | | servers/agent, servers/order-sim |
-| MS-009 | Advanced Kinematics & Locomotion | INT-003 | Build | Planned | TBD | MS-004 | | QuadSteer(MobED/Swerve), Legged(Humanoid/Quadruped), PostureControl |
+| MS-001 | Core Framework | INT-002 | Build | Done | TASK-001~008 | 없음 | `milestones/MS-001_Core_Framework.md` | probe-world, probe-event, probe-clock, 120 tests |
+| MS-002 | Robot Adapter Layer | INT-003 | Build | Done | TASK-009~013 | MS-001 | `milestones/MS-002_Robot_Adapter_Layer.md` | probe-adapter, probe-robot, probe-adapter-sim, VDA5050, 272 tests |
+| MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | MS-001 | `milestones/MS-003_Solution_Server_MVP.md` | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
+| MS-004 | Robot Control Enrichment | INT-003, INT-004 | Build | In Progress | TASK-020~043 | MS-002 | `milestones/MS-004_Robot_Control_Enrichment.md` | 7 Phase, Phase 1~2.5 Done, 392 tests |
+| MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 | MS-001, MS-004 | `milestones/MS-005_Fleet_Server_MVP.md` | probe-orchestrator, plugins, servers/fleet |
+| MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | `milestones/MS-006_Simulation_Replay.md` | servers/simulation, Event Log 3계층, Replay |
+| MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 | MS-003, MS-005 | `milestones/MS-007_Solution_Client.md` | React + WebGL + WASM, 4뷰 + 편집기 |
+| MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | `milestones/MS-008_Agent_OTA_OrderSim.md` | servers/agent, servers/order-sim |
+| MS-009 | Advanced Kinematics & Locomotion | INT-003 | Build | Planned | TBD | MS-004 | `milestones/MS-009_Advanced_Kinematics_Locomotion.md` | QuadSteer(MobED/Swerve), Legged(Humanoid/Quadruped), PostureControl |
+| MS-010 | Device & Attachment Framework | INT-003 | Build | Planned | TBD | MS-004 | `milestones/MS-010_Device_Attachment_Framework.md` | Device Port Traits, Attachment Port Traits, 설정 기반 조립 |
+| MS-011 | External Integration Framework | INT-001~007 | Build | Planned | TBD | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port, 시설 연동, 알고리즘 SDK, 영상 스트리밍 |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done` / `Deferred`

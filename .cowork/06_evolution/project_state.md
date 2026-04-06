@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-027 (안전 레벨별 속도 제한) Done |
+| 활성 Task | TASK-028 (프로세스 아키텍처) Done |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-05 |
+| 마지막 갱신일 | 2026-04-06 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-05_002.md (#014) |
+| 참조 세션 로그 | session_2026-04-06_001.md (#015) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,15 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 2 모션 제어 진행. TASK-020~027 Done, 388 tests. 다음: MS-004 Phase 3 (경로 계획) 또는 MS-003 병렬.
+**Build Phase 진행 중.** MS-004 Phase 2.5 프로세스 아키텍처 완료. TASK-020~028 Done, 392 tests. 다음: MS-004 Phase 3 (경로 계획) 또는 MS-003 병렬.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **세션 #014** — TASK-026~027B 완료 + MS-009 등록, 403 tests, 5 commits
-- **MS-004 Phase 2 Complete** — TASK-025~027B Done (모션 제어 전체)
-- **MS-009 등록** — QuadSteer/MobED, Quadruped, Humanoid (TASK-068~080)
-- MS-003과 MS-004 Phase 2.5+는 **병렬 진행 가능**
+- **세션 #015** — TASK-028 완료 (프로세스 아키텍처), probe-runtime 크레이트, 25 new tests
+- **MS-004 Phase 2.5 Complete** — probe-runtime: 6스레드 + Supervisor + AsyncBridge
+- **Algorithm Port Traits** — LocalizationPort, NavigationPort, PerceptionPort 정의
+- MS-003과 MS-004 Phase 3+는 **병렬 진행 가능**
 
 ---
 
@@ -68,20 +68,20 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 3: **TASK-028~** (경로 계획, DWA, 로컬라이제이션)
+1. MS-004 Phase 3: **TASK-029~** (Costmap2D, A*, DWA, 경로 보간)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-3. MS-005/MS-006: 안전 스캐너 존, 시뮬레이션
+3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #014**: TASK-026~027B + MS-009, 403 tests, 5 commits
-- ADR-005: ISO 3691-4 이중 제한, S-curve jerk limiting, 케이블 보호
-- tick 파이프라인: `planner(+arrival decel) → safety_limit.apply() → VelocityShaper(+S-curve) → SteeringServo(+cable protect) → Motor → FK → Localization`
-- MS-009 인스턴스 파일: `milestones/MS-009_Advanced_Kinematics_Locomotion.md`
-- 다음: MS-004 Phase 2.5 (프로세스 아키텍처) 또는 Phase 3 (경로 계획) 또는 MS-003 병렬
+- **세션 #015**: TASK-028 구현 + ADR-006 전체 아키텍처 논의, 392 tests
+- **TASK-028 Done**: probe-runtime 크레이트 (RT 3스레드 + tokio 태스크 풀 + Supervisor)
+- **ADR-006 Accepted**: Port Trait 전 계층 적용 (알고리즘/디바이스/Attachment/통신/시설)
+- 설정 기반 단일 바이너리, 예지보전 SQLite, 키오스크 뷰, 알고리즘 외부 제공 4단계
+- 다음: MS-004 Phase 3 (경로 계획, TASK-029~) 또는 MS-003 병렬 (TASK-014)
 
 ---
 
@@ -117,6 +117,7 @@
 | ADR-003 | Event Log 저장 파이프라인 — File + Redis + TimescaleDB 3계층 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | 2026-04-03 |
 | ADR-004 | Hexagonal Architecture + DDD + Event Sourcing 하이브리드 | `adrs/ADR-004_Hexagonal_Architecture.md` | 2026-04-04 |
 | ADR-005 | ISO 3691-4 기반 안전 속도 제한 — factor + absolute cap 이중 제한 | `adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` | 2026-04-05 |
+| ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | `adrs/ADR-006_Robot_Port_Architecture.md` | 2026-04-06 |
 
 ---
 
@@ -130,6 +131,8 @@
 | `core/probe-robot/src/safety.rs` | SafetySpeedLimit (ISO 3691-4), 4단계 AlarmGrade, 이중 속도 제한 | TASK-027 |
 | `core/probe-robot/src/types.rs` | AlarmGrade Emergency/Caution 추가, VelocityCommand scaled/clamped | TASK-027 |
 | `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
+| `core/probe-robot/src/port.rs` (신규) | LocalizationPort, NavigationPort, PerceptionPort trait + Stub 3종 | TASK-028 |
+| `core/probe-runtime/` (신규 크레이트) | 프로세스 아키텍처: 6스레드 + Supervisor + AsyncBridge | TASK-028 |
 | `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
 | `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
 | `core/probe-robot/src/localization.rs` | Exact 원호 적분, 휠 속도 직접 입력 | TASK-020 |
@@ -160,6 +163,8 @@
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |
 | Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
 | Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
+| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, ADR-006 기반 (Device/Attachment Port Traits, 설정 조립) |
+| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, ADR-006 기반 (통신/서비스 Port, 시설, SDK, 영상) |
 
 - `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `Milestone`: `Planned` / `In Progress` / `Review` / `Done`

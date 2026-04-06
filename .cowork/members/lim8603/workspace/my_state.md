@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009 (Planned) |
-| 마지막 갱신일 | 2026-04-05 |
-| 참조 세션 로그 | session_2026-04-05_002.md (#014) |
+| 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
+| 마지막 갱신일 | 2026-04-06 |
+| 참조 세션 로그 | session_2026-04-06_001.md (#015) |
 
 ---
 
@@ -41,30 +41,31 @@
 | #011 | 2026-04-04 | TASK-009~013 (adapter, sim, robot, vda5050, 통합 테스트) — MS-002 완료 | MS-002 | TASK-009~013 | 완료 |
 | #013 | 2026-04-05 | TASK-020~025 (FK/IK 4타입, probe-math, DriveProfile) — MS-004 Phase 1+2 | MS-004 | TASK-020~025 | 완료 |
 | #014 | 2026-04-05 | TASK-026 비대칭 가감속 + 도착 감속 | MS-004 | TASK-026 | 완료 |
+| #015 | 2026-04-06 | TASK-028 프로세스 아키텍처 | MS-004 | TASK-028 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 2.5: **TASK-028** (프로세스 아키텍처) 또는 Phase 3: **TASK-029~** (경로 계획, DWA)
+1. MS-004 Phase 3: **TASK-029~** (Costmap2D, A*, DWA, 경로 보간)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-3. MS-009: **TASK-068~** (QuadSteer/MobED, Quadruped, Humanoid) — MS-004 완료 후
+3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #014**: TASK-026~027B 완료 + MS-009 등록, 403 tests
-- MS-004 Phase 2 Complete: TASK-025~027B Done (모션 제어 전체)
-- tick 파이프라인: planner(+arrival decel) → safety_limit.apply() → VelocityShaper(+S-curve) → SteeringServo(+cable protect) → Motor → FK → Localization
+- **세션 #015**: TASK-028 구현 + ADR-006 + MS-010/011 등록, 392 tests
+- MS-004 Phase 2.5 Complete: probe-runtime (RT 3스레드 + tokio + Supervisor)
+- ADR-006 Accepted: Port Trait 전 계층 적용 (알고리즘/디바이스/Attachment/통신/시설/영상)
+- MS-010 (Device & Attachment Framework), MS-011 (External Integration Framework) 등록
 
 ---
 
 ## 이월 항목
 
 - 환경 준비: protoc 로컬 설치, Docker 설치
-- MS-004 Phase 2.5+: TASK-028~ (프로세스 아키텍처, 네비게이션, 로컬라이제이션)
-- MS-004 Phase 3+: TASK-028~043 (경로 계획, DWA, 로컬라이제이션 등)
+- MS-004 Phase 3+: TASK-029~043 (경로 계획, DWA, 로컬라이제이션 등)
 - MS-003 (Solution Server MVP): TASK-014~019 (병렬 진행 가능)
 
 ---
@@ -86,3 +87,4 @@
 | #011 | 2026-04-04 | TASK-009~013 완료 (adapter+sim+robot+vda5050+통합), MS-002 Complete, 272 tests |
 | #013 | 2026-04-05 | TASK-020~025 완료 (FK/IK 4타입+probe-math+DriveProfile), MS-004 Phase 1+2, 361 tests |
 | #014 | 2026-04-05 | TASK-026~027B 완료 (모션 제어 Phase 2) + MS-009 등록, 403 tests, 5 commits |
+| #015 | 2026-04-06 | TASK-028 프로세스 아키텍처, probe-runtime 크레이트, Algorithm Port Traits, 392 tests |

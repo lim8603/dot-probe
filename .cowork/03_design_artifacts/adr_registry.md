@@ -29,6 +29,7 @@
 | ADR-002 | Capability 동적 Set 모델 — HashSet + Well-Known 상수 | Accepted | 2026-03-30 | INT-003, INT-004, INT-001 | 없음 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 개념설계 §11.3 대비 변경 |
 | ADR-003 | Event Log 저장 파이프라인 — Append-only File + Redis Stream + TimescaleDB 3계층 | Accepted | 2026-04-03 | INT-002, INT-004, INT-005 | 없음 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | CON-006 확정, Live Rewind 도입 |
 | ADR-004 | Hexagonal Architecture + DDD 전술 패턴 + Event Sourcing 하이브리드 | Accepted | 2026-04-04 | INT-001 ~ INT-007 | MS-001 ~ MS-007 | `adrs/ADR-004_Hexagonal_Architecture.md` | 폴더 구조 core/plugins/adapters/servers 확정 |
+| ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | Accepted | 2026-04-06 | INT-001 ~ INT-007 | MS-004 ~ MS-009 | `adrs/ADR-006_Robot_Port_Architecture.md` | ADR-004 확장, Port Trait 전 계층 적용, 설정 기반 조립 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`
