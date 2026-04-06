@@ -1,0 +1,23 @@
+[package]
+name = "probe-runtime"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Process architecture — RT control/safety threads, algorithm threads, async bridge, supervisor."
+
+[dependencies]
+probe-robot = { path = "../probe-robot" }
+probe-adapter = { path = "../probe-adapter" }
+probe-clock = { path = "../probe-clock" }
+tokio = { workspace = true }
+crossbeam-channel = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
+
+[lints]
+workspace = true

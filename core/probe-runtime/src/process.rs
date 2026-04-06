@@ -1,0 +1,300 @@
+//! RobotProcess — unified lifecycle for all robot threads.
+//!
+//! `RobotProcess::spawn()` creates SafetyThread, ControlThread,
+//! AlgorithmThreads, AsyncBridge, and Supervisor in one call.
+//! `shutdown()` tears everything down gracefully.
+
+use probe_robot::port::{LocalizationPort, NavigationPort, PerceptionPort};
+use probe_robot::runtime::RobotRuntimeConfig;
+
+use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
+use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
+use crate::error::RuntimeError;
+use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
+use crate::supervisor::SupervisorConfig;
+use crate::thread::ShutdownSignal;
+
+/// Configuration for spawning a complete robot process.
+pub struct RobotProcessConfig {
+    pub robot: RobotRuntimeConfig,
+    pub control_interval_ms: u64,
+    pub safety: SafetyThreadConfig,
+    pub async_bridge: AsyncBridgeConfig,
+    pub supervisor: SupervisorConfig,
+}
+
+impl RobotProcessConfig {
+    /// Create a config with defaults and the given robot config.
+    #[must_use]
+    pub fn new(robot: RobotRuntimeConfig) -> Self {
+        Self {
+            robot,
+            control_interval_ms: 20,
+            safety: SafetyThreadConfig::default(),
+            async_bridge: AsyncBridgeConfig::default(),
+            supervisor: SupervisorConfig::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_control_interval(mut self, ms: u64) -> Self {
+        self.control_interval_ms = ms;
+        self
+    }
+
+    #[must_use]
+    pub fn with_safety(mut self, config: SafetyThreadConfig) -> Self {
+        self.safety = config;
+        self
+    }
+
+    #[must_use]
+    pub fn with_supervisor(mut self, config: SupervisorConfig) -> Self {
+        self.supervisor = config;
+        self
+    }
+}
+
+/// A running robot process — owns all threads and the async bridge.
+///
+/// Drop triggers graceful shutdown.
+pub struct RobotProcess {
+    shutdown: ShutdownSignal,
+    safety_handle: Option<SafetyThreadHandle>,
+    control_handle: Option<ControlThreadHandle>,
+    supervisor_handle: Option<tokio::task::JoinHandle<()>>,
+    pub async_handle: AsyncHandle,
+}
+
+impl RobotProcess {
+    /// Spawn all threads and the async bridge.
+    ///
+    /// Must be called from within a tokio runtime context.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — process configuration.
+    /// * `localization` — localization algorithm plugin.
+    /// * `navigation` — navigation algorithm plugin.
+    /// * `perception` — perception algorithm plugin.
+    pub fn spawn(
+        config: RobotProcessConfig,
+        localization: Box<dyn LocalizationPort>,
+        navigation: Box<dyn NavigationPort>,
+        perception: Box<dyn PerceptionPort>,
+    ) -> Self {
+        let shutdown = ShutdownSignal::new();
+
+        // 1. Safety thread
+        let safety_handle =
+            crate::safety_thread::spawn(config.safety, shutdown.clone());
+
+        // 2. Control thread + algorithm threads
+        let control_config = ControlThreadConfig {
+            interval_ms: config.control_interval_ms,
+            robot_config: config.robot,
+        };
+        let mut control_handle = crate::control_thread::spawn(
+            control_config,
+            safety_handle.safety_state.clone(),
+            safety_handle.inputs.clone(),
+            shutdown.clone(),
+            localization,
+            navigation,
+            perception,
+        );
+
+        // 3. Async bridge — takes ownership of pose_rx from control handle
+        let pose_rx = control_handle
+            .pose_rx
+            .take()
+            .expect("pose_rx should be present");
+        let async_handle = crate::async_bridge::spawn(
+            config.async_bridge,
+            control_handle.command_tx.clone(),
+            control_handle.event_rx.clone(),
+            pose_rx,
+            shutdown.clone(),
+        );
+
+        // 4. Supervisor
+        let supervisor_handle = crate::supervisor::spawn(
+            config.supervisor,
+            vec![
+                ("SafetyThread".into(), safety_handle.heartbeat.clone()),
+                ("ControlThread".into(), control_handle.heartbeat.clone()),
+            ],
+            shutdown.clone(),
+        );
+
+        Self {
+            shutdown,
+            safety_handle: Some(safety_handle),
+            control_handle: Some(control_handle),
+            supervisor_handle: Some(supervisor_handle),
+            async_handle,
+        }
+    }
+
+    /// Send a command to the control thread (async).
+    pub async fn send_command(&self, cmd: ControlCommand) -> Result<(), RuntimeError> {
+        self.async_handle
+            .command_tx
+            .send(cmd)
+            .await
+            .map_err(|_| RuntimeError::ChannelClosed("command".into()))
+    }
+
+    /// Check if the process is still running.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.shutdown.is_triggered()
+    }
+
+    /// Trigger graceful shutdown and wait for all threads to finish.
+    pub async fn shutdown(mut self) -> Result<(), RuntimeError> {
+        tracing::info!("RobotProcess: initiating shutdown");
+        self.shutdown.trigger();
+
+        // Wait for supervisor
+        if let Some(sup) = self.supervisor_handle.take() {
+            let _ = sup.await;
+        }
+
+        // Join control thread (includes algorithm threads)
+        if let Some(ctrl) = self.control_handle.take() {
+            // Use tokio::task::spawn_blocking to avoid blocking the async runtime
+            tokio::task::spawn_blocking(move || ctrl.join())
+                .await
+                .map_err(|e| RuntimeError::ThreadPanic {
+                    name: "ControlThread-join".into(),
+                    message: format!("{e}"),
+                })??;
+        }
+
+        // Join safety thread
+        if let Some(safety) = self.safety_handle.take() {
+            tokio::task::spawn_blocking(move || safety.join())
+                .await
+                .map_err(|e| RuntimeError::ThreadPanic {
+                    name: "SafetyThread-join".into(),
+                    message: format!("{e}"),
+                })??;
+        }
+
+        tracing::info!("RobotProcess: shutdown complete");
+        Ok(())
+    }
+
+    /// Get a reference to the shutdown signal (for external monitoring).
+    #[must_use]
+    pub fn shutdown_signal(&self) -> &ShutdownSignal {
+        &self.shutdown
+    }
+}
+
+impl Drop for RobotProcess {
+    fn drop(&mut self) {
+        // Ensure shutdown is triggered even if shutdown() wasn't called
+        self.shutdown.trigger();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_adapter::types::{capability, Capabilities};
+    use probe_robot::port::{StubLocalization, StubNavigation, StubPerception};
+    use probe_robot::types::Pose;
+
+    fn test_process_config() -> RobotProcessConfig {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let robot = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        RobotProcessConfig::new(robot)
+            .with_supervisor(SupervisorConfig {
+                check_interval_ms: 50,
+                max_stall_count: 10,
+            })
+    }
+
+    #[tokio::test]
+    async fn spawn_and_shutdown() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        assert!(process.is_running());
+
+        // Let threads warm up
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn send_command_and_receive_event() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        // Subscribe to events
+        let mut event_rx = process.async_handle.subscribe_events();
+
+        // Initialize
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+
+        // Wait for event
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        // Should have received state change event
+        let mut found = false;
+        while let Ok(evt) = event_rx.try_recv() {
+            if matches!(
+                evt,
+                probe_robot::runtime::RuntimeEvent::StateChanged {
+                    to: probe_robot::RobotInternalState::Idle,
+                    ..
+                }
+            ) {
+                found = true;
+            }
+        }
+        assert!(found, "should have received Idle state change");
+
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pose_updates_via_async() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        let pose_rx = &process.async_handle.pose_rx;
+
+        // Wait for pose to be published
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        let pose = *pose_rx.borrow();
+        // Should be near origin (robot hasn't moved)
+        assert!(
+            pose.x.abs() < 1.0 && pose.y.abs() < 1.0,
+            "pose should be near origin: {pose:?}",
+        );
+
+        process.shutdown().await.unwrap();
+    }
+}

@@ -10,6 +10,7 @@ pub mod localization;
 pub mod motion;
 pub mod planner;
 pub mod motor;
+pub mod port;
 pub mod safety;
 pub mod runtime;
 pub mod error;
@@ -29,4 +30,10 @@ pub use planner::PathPlanner;
 pub use motor::{MotorController, SteeringServo, SteeringReadiness};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
+pub use port::{
+    LocalizationPort, NavigationPort, PerceptionPort,
+    LocalizationEstimate, NavigationOutput, PerceptionOutput,
+    LocalizationInput, NavigationInput, PerceptionInput,
+    StubLocalization, StubNavigation, StubPerception,
+};
 pub use error::RobotError;

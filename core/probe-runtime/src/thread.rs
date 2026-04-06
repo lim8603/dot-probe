@@ -1,0 +1,277 @@
+//! Shared threading primitives — heartbeat, shutdown, timing.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+// ── Shutdown Signal ────────────────────────────────────────────────────
+
+/// Cooperative shutdown flag shared across all threads.
+#[derive(Debug, Clone)]
+pub struct ShutdownSignal {
+    flag: Arc<AtomicBool>,
+}
+
+impl ShutdownSignal {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Signal all threads to shut down.
+    pub fn trigger(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+
+    /// Check if shutdown has been requested.
+    #[must_use]
+    pub fn is_triggered(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+}
+
+impl Default for ShutdownSignal {
+    fn default() -> Self { Self::new() }
+}
+
+// ── Heartbeat ──────────────────────────────────────────────────────────
+
+/// Atomic heartbeat counter — each thread increments on every cycle.
+///
+/// The supervisor checks that the counter advances within the expected
+/// interval. If it stalls, the thread is presumed hung or panicked.
+#[derive(Debug, Clone)]
+pub struct Heartbeat {
+    counter: Arc<AtomicU64>,
+}
+
+impl Heartbeat {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            counter: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Called by the owning thread at the end of each cycle.
+    pub fn beat(&self) {
+        self.counter.fetch_add(1, Ordering::Release);
+    }
+
+    /// Read the current counter value (called by supervisor).
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.counter.load(Ordering::Acquire)
+    }
+}
+
+impl Default for Heartbeat {
+    fn default() -> Self { Self::new() }
+}
+
+// ── Safety State (lock-free) ───────────────────────────────────────────
+
+/// Atomic safety state shared between SafetyThread and ControlThread.
+///
+/// Encoding: 0 = Normal, 1 = Caution, 2 = Warning, 3 = Emergency.
+/// ControlThread reads this without locking — always gets the latest
+/// safety assessment from SafetyThread.
+#[derive(Debug, Clone)]
+pub struct SharedSafetyState {
+    state: Arc<AtomicU8>,
+}
+
+impl SharedSafetyState {
+    /// Safety grade encoding constants.
+    pub const NORMAL: u8 = 0;
+    pub const CAUTION: u8 = 1;
+    pub const WARNING: u8 = 2;
+    pub const EMERGENCY: u8 = 3;
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state: Arc::new(AtomicU8::new(Self::NORMAL)),
+        }
+    }
+
+    /// Update the safety state (called by SafetyThread).
+    pub fn set(&self, grade: u8) {
+        self.state.store(grade, Ordering::Release);
+    }
+
+    /// Read the current safety state (called by ControlThread).
+    #[must_use]
+    pub fn get(&self) -> u8 {
+        self.state.load(Ordering::Acquire)
+    }
+
+    /// Convert atomic value to `Option<AlarmGrade>`.
+    #[must_use]
+    pub fn to_alarm_grade(&self) -> Option<probe_robot::AlarmGrade> {
+        match self.get() {
+            Self::EMERGENCY => Some(probe_robot::AlarmGrade::Emergency),
+            Self::WARNING => Some(probe_robot::AlarmGrade::Warning),
+            Self::CAUTION => Some(probe_robot::AlarmGrade::Caution),
+            _ => None,
+        }
+    }
+
+    /// Convert `Option<AlarmGrade>` to atomic value.
+    #[must_use]
+    pub fn from_alarm_grade(grade: Option<probe_robot::AlarmGrade>) -> u8 {
+        match grade {
+            Some(probe_robot::AlarmGrade::Emergency) => Self::EMERGENCY,
+            Some(probe_robot::AlarmGrade::Warning) => Self::WARNING,
+            Some(probe_robot::AlarmGrade::Caution) => Self::CAUTION,
+            Some(probe_robot::AlarmGrade::Info) | None => Self::NORMAL,
+        }
+    }
+}
+
+impl Default for SharedSafetyState {
+    fn default() -> Self { Self::new() }
+}
+
+// ── TickTimer ──────────────────────────────────────────────────────────
+
+/// Fixed-interval tick timer that compensates for execution time.
+///
+/// ```text
+/// loop {
+///     let _guard = timer.begin();
+///     // ... do work ...
+///     // guard dropped → sleep for remaining interval
+/// }
+/// ```
+pub struct TickTimer {
+    interval: std::time::Duration,
+}
+
+impl TickTimer {
+    #[must_use]
+    pub fn from_ms(ms: u64) -> Self {
+        Self {
+            interval: std::time::Duration::from_millis(ms),
+        }
+    }
+
+    /// Begin a tick cycle. Returns the instant it started.
+    #[must_use]
+    pub fn begin(&self) -> Instant {
+        Instant::now()
+    }
+
+    /// Sleep for the remaining interval after work is done.
+    /// Returns the actual elapsed time.
+    pub fn wait(&self, started: Instant) -> std::time::Duration {
+        let elapsed = started.elapsed();
+        if let Some(remaining) = self.interval.checked_sub(elapsed) {
+            std::thread::sleep(remaining);
+        } else {
+            tracing::warn!(
+                "tick overrun: {:?} > {:?}",
+                elapsed,
+                self.interval,
+            );
+        }
+        started.elapsed()
+    }
+
+    /// The configured interval.
+    #[must_use]
+    pub fn interval(&self) -> std::time::Duration {
+        self.interval
+    }
+
+    /// The configured interval in milliseconds.
+    #[must_use]
+    pub fn interval_ms(&self) -> u64 {
+        self.interval.as_millis() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_signal() {
+        let sig = ShutdownSignal::new();
+        assert!(!sig.is_triggered());
+        sig.trigger();
+        assert!(sig.is_triggered());
+    }
+
+    #[test]
+    fn shutdown_signal_clone() {
+        let sig1 = ShutdownSignal::new();
+        let sig2 = sig1.clone();
+        sig1.trigger();
+        assert!(sig2.is_triggered());
+    }
+
+    #[test]
+    fn heartbeat_increments() {
+        let hb = Heartbeat::new();
+        assert_eq!(hb.count(), 0);
+        hb.beat();
+        hb.beat();
+        assert_eq!(hb.count(), 2);
+    }
+
+    #[test]
+    fn heartbeat_clone_shares() {
+        let hb1 = Heartbeat::new();
+        let hb2 = hb1.clone();
+        hb1.beat();
+        assert_eq!(hb2.count(), 1);
+    }
+
+    #[test]
+    fn safety_state_roundtrip() {
+        let ss = SharedSafetyState::new();
+        assert_eq!(ss.get(), SharedSafetyState::NORMAL);
+        assert!(ss.to_alarm_grade().is_none());
+
+        ss.set(SharedSafetyState::EMERGENCY);
+        assert_eq!(ss.get(), SharedSafetyState::EMERGENCY);
+        assert_eq!(
+            ss.to_alarm_grade(),
+            Some(probe_robot::AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn safety_state_from_alarm_grade() {
+        assert_eq!(
+            SharedSafetyState::from_alarm_grade(Some(probe_robot::AlarmGrade::Warning)),
+            SharedSafetyState::WARNING,
+        );
+        assert_eq!(
+            SharedSafetyState::from_alarm_grade(None),
+            SharedSafetyState::NORMAL,
+        );
+    }
+
+    #[test]
+    fn tick_timer_interval() {
+        let timer = TickTimer::from_ms(20);
+        assert_eq!(timer.interval_ms(), 20);
+        assert_eq!(timer.interval(), std::time::Duration::from_millis(20));
+    }
+
+    #[test]
+    fn tick_timer_wait_compensates() {
+        let timer = TickTimer::from_ms(50);
+        let started = timer.begin();
+        // Simulate 10ms of work
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let total = timer.wait(started);
+        // Should have waited ~40ms more, total ~50ms
+        assert!(total >= std::time::Duration::from_millis(45));
+        assert!(total < std::time::Duration::from_millis(70));
+    }
+}

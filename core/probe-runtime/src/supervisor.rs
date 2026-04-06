@@ -1,0 +1,168 @@
+//! Supervisor — heartbeat monitoring and health reporting.
+//!
+//! Runs as a tokio task. Periodically checks that each RT thread's
+//! heartbeat counter is advancing. If a thread stalls, logs a warning
+//! and triggers shutdown.
+
+use crate::thread::{Heartbeat, ShutdownSignal};
+
+/// Supervisor configuration.
+#[derive(Debug, Clone)]
+pub struct SupervisorConfig {
+    /// How often to check heartbeats (ms). Default: 200.
+    pub check_interval_ms: u64,
+    /// How many consecutive stalls before declaring failure. Default: 5.
+    pub max_stall_count: u32,
+}
+
+impl Default for SupervisorConfig {
+    fn default() -> Self {
+        Self {
+            check_interval_ms: 200,
+            max_stall_count: 5,
+        }
+    }
+}
+
+/// A thread being monitored.
+#[derive(Debug)]
+struct MonitoredThread {
+    name: String,
+    heartbeat: Heartbeat,
+    last_count: u64,
+    stall_count: u32,
+}
+
+/// Spawn the supervisor as a tokio task.
+///
+/// Monitors the given heartbeats and triggers shutdown if any thread
+/// is detected as stalled.
+pub fn spawn(
+    config: SupervisorConfig,
+    threads: Vec<(String, Heartbeat)>,
+    shutdown: ShutdownSignal,
+) -> tokio::task::JoinHandle<()> {
+    let monitored: Vec<MonitoredThread> = threads
+        .into_iter()
+        .map(|(name, hb)| MonitoredThread {
+            name,
+            heartbeat: hb,
+            last_count: 0,
+            stall_count: 0,
+        })
+        .collect();
+
+    tokio::spawn(supervisor_task(config, monitored, shutdown))
+}
+
+async fn supervisor_task(
+    config: SupervisorConfig,
+    mut monitored: Vec<MonitoredThread>,
+    shutdown: ShutdownSignal,
+) {
+    let mut interval =
+        tokio::time::interval(std::time::Duration::from_millis(config.check_interval_ms));
+
+    tracing::info!(
+        "Supervisor started (monitoring {} threads, interval={}ms)",
+        monitored.len(),
+        config.check_interval_ms,
+    );
+
+    loop {
+        interval.tick().await;
+
+        if shutdown.is_triggered() {
+            break;
+        }
+
+        for thread in &mut monitored {
+            let current = thread.heartbeat.count();
+            if current == thread.last_count {
+                thread.stall_count += 1;
+                if thread.stall_count >= config.max_stall_count {
+                    tracing::error!(
+                        "Thread '{}' stalled ({} consecutive misses) — triggering shutdown",
+                        thread.name,
+                        thread.stall_count,
+                    );
+                    shutdown.trigger();
+                    return;
+                }
+                tracing::warn!(
+                    "Thread '{}' heartbeat stall ({}/{})",
+                    thread.name,
+                    thread.stall_count,
+                    config.max_stall_count,
+                );
+            } else {
+                thread.stall_count = 0;
+                thread.last_count = current;
+            }
+        }
+    }
+
+    tracing::info!("Supervisor shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn healthy_threads_no_shutdown() {
+        let shutdown = ShutdownSignal::new();
+        let hb = Heartbeat::new();
+
+        // Simulate heartbeats in background
+        let hb_clone = hb.clone();
+        let sd_clone = shutdown.clone();
+        let beater = tokio::spawn(async move {
+            loop {
+                if sd_clone.is_triggered() {
+                    break;
+                }
+                hb_clone.beat();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        });
+
+        let config = SupervisorConfig {
+            check_interval_ms: 50,
+            max_stall_count: 3,
+        };
+
+        let sup = spawn(config, vec![("test".into(), hb)], shutdown.clone());
+
+        // Let it run for a while
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+        // Should NOT have triggered shutdown
+        assert!(!shutdown.is_triggered());
+
+        shutdown.trigger();
+        sup.await.unwrap();
+        beater.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_thread_triggers_shutdown() {
+        let shutdown = ShutdownSignal::new();
+        let hb = Heartbeat::new();
+        // Don't beat — simulate a stalled thread
+
+        let config = SupervisorConfig {
+            check_interval_ms: 20,
+            max_stall_count: 3,
+        };
+
+        let sup = spawn(config, vec![("stalled".into(), hb)], shutdown.clone());
+
+        // Wait for detection
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        assert!(shutdown.is_triggered(), "supervisor should have triggered shutdown");
+
+        sup.await.unwrap();
+    }
+}

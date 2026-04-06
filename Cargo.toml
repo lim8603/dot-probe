@@ -8,6 +8,7 @@ members = [
     "core/probe-adapter",
     "core/probe-math",
     "core/probe-robot",
+    "core/probe-runtime",
     "core/probe-tests",
     "adapters/probe-adapter-sim",
     "adapters/probe-adapter-vda5050",
@@ -22,6 +23,9 @@ repository = "https://github.com/lim8603/probe"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Concurrency
+crossbeam-channel = "0.5"
 
 # Error handling
 thiserror = "2"

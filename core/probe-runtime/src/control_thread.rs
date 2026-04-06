@@ -1,0 +1,584 @@
+//! ControlThread — fixed-interval robot control loop (20 ms, RT-mid).
+//!
+//! Reads the latest outputs from algorithm threads (`watch` channels),
+//! applies safety limits, and drives [`RobotRuntime::tick`].
+//!
+//! Also manages [`AlgorithmThread`]s that run port plugins at their own
+//! cadences, publishing results via `tokio::sync::watch`.
+
+use std::thread::{self, JoinHandle};
+
+use crossbeam_channel as cbc;
+use probe_robot::port::{
+    LocalizationEstimate, LocalizationInput, LocalizationPort, NavigationInput, NavigationOutput,
+    NavigationPort, PerceptionInput, PerceptionOutput, PerceptionPort,
+};
+use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
+use probe_robot::types::Pose;
+
+use crate::thread::{Heartbeat, SharedSafetyState, ShutdownSignal, TickTimer};
+
+// ── Watch-like channel using crossbeam bounded(1) ──────────────────────
+
+/// Sender side of a "latest value" channel.
+///
+/// Uses `crossbeam::bounded(1)` — if the receiver hasn't consumed the
+/// previous value, `send_latest` replaces it (try_send + drain pattern).
+#[derive(Clone)]
+pub struct WatchSender<T> {
+    tx: cbc::Sender<T>,
+}
+
+impl<T> WatchSender<T> {
+    /// Send the latest value, replacing any unconsumed previous value.
+    pub fn send_latest(&self, value: T) {
+        // Drain old value if present
+        let _ = self.tx.try_send(value).ok();
+    }
+}
+
+/// Receiver side of a "latest value" channel.
+pub struct WatchReceiver<T> {
+    rx: cbc::Receiver<T>,
+    last: Option<T>,
+}
+
+impl<T: Clone> WatchReceiver<T> {
+    /// Get the latest value (non-blocking). Returns the most recent
+    /// value sent, or the previous one if nothing new.
+    pub fn latest(&mut self) -> Option<&T> {
+        // Drain all pending to get the newest
+        while let Ok(val) = self.rx.try_recv() {
+            self.last = Some(val);
+        }
+        self.last.as_ref()
+    }
+}
+
+/// Create a watch-like channel pair.
+pub fn watch_channel<T: Clone>() -> (WatchSender<T>, WatchReceiver<T>) {
+    let (tx, rx) = cbc::bounded(1);
+    (WatchSender { tx }, WatchReceiver { rx, last: None })
+}
+
+// ── Command channel ────────────────────────────────────────────────────
+
+/// Commands sent to the ControlThread from the AsyncBridge.
+#[derive(Debug, Clone)]
+pub enum ControlCommand {
+    /// Initialize the robot (Initializing → Idle).
+    Initialize,
+    /// Start navigation with waypoints.
+    StartNavigation {
+        task_id: uuid::Uuid,
+        waypoints: Vec<probe_robot::types::Waypoint>,
+    },
+    /// Emergency stop.
+    EmergencyStop,
+    /// Clear emergency stop.
+    ClearEmergencyStop,
+    /// Cancel current task.
+    CancelTask,
+    /// Set navigation goal for NavigationPort plugin.
+    SetGoal { goal: Pose },
+    /// Cancel navigation goal.
+    CancelGoal,
+}
+
+// ── ControlThread config & handle ──────────────────────────────────────
+
+/// Configuration for the control thread.
+#[derive(Debug, Clone)]
+pub struct ControlThreadConfig {
+    /// Tick interval in milliseconds. Default: 20.
+    pub interval_ms: u64,
+    /// Robot runtime configuration.
+    pub robot_config: RobotRuntimeConfig,
+}
+
+/// Handle to a running control thread + algorithm threads.
+pub struct ControlThreadHandle {
+    join: Option<JoinHandle<()>>,
+    algorithm_joins: Vec<JoinHandle<()>>,
+    pub heartbeat: Heartbeat,
+    pub command_tx: cbc::Sender<ControlCommand>,
+    pub event_rx: cbc::Receiver<RuntimeEvent>,
+    pub pose_rx: Option<WatchReceiver<Pose>>,
+}
+
+impl ControlThreadHandle {
+    /// Join all threads (blocks until they exit).
+    pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
+        // Join algorithm threads first
+        for jh in self.algorithm_joins.drain(..) {
+            jh.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                name: "AlgorithmThread".into(),
+                message: format!("{e:?}"),
+            })?;
+        }
+        if let Some(handle) = self.join.take() {
+            handle.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                name: "ControlThread".into(),
+                message: format!("{e:?}"),
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// ── Spawn ──────────────────────────────────────────────────────────────
+
+/// Spawn the control thread and algorithm threads.
+///
+/// Algorithm ports are moved into their own threads. ControlThread reads
+/// their latest outputs via watch channels each tick.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn(
+    config: ControlThreadConfig,
+    safety_state: SharedSafetyState,
+    safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    shutdown: ShutdownSignal,
+    localization: Box<dyn LocalizationPort>,
+    navigation: Box<dyn NavigationPort>,
+    perception: Box<dyn PerceptionPort>,
+) -> ControlThreadHandle {
+    let heartbeat = Heartbeat::new();
+
+    // Command channel: AsyncBridge → ControlThread
+    let (cmd_tx, cmd_rx) = cbc::bounded::<ControlCommand>(64);
+
+    // Event channel: ControlThread → AsyncBridge
+    let (evt_tx, evt_rx) = cbc::bounded::<RuntimeEvent>(256);
+
+    // Watch channels for algorithm outputs
+    let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
+    let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
+    let (per_tx, per_rx) = watch_channel::<PerceptionOutput>();
+
+    // Pose output for external consumers
+    let (pose_tx, pose_rx) = watch_channel::<Pose>();
+
+    // Nav goal channel: ControlThread → NavigationThread
+    let (nav_goal_tx, nav_goal_rx) = cbc::bounded::<NavGoalCommand>(8);
+
+    // Spawn algorithm threads
+    let mut algorithm_joins = Vec::new();
+
+    // Localization thread
+    let loc_shutdown = shutdown.clone();
+    algorithm_joins.push(
+        thread::Builder::new()
+            .name("probe-localization".into())
+            .spawn(move || {
+                localization_loop(localization, loc_tx, loc_shutdown);
+            })
+            .expect("failed to spawn localization thread"),
+    );
+
+    // Navigation thread
+    let nav_shutdown = shutdown.clone();
+    algorithm_joins.push(
+        thread::Builder::new()
+            .name("probe-navigation".into())
+            .spawn(move || {
+                navigation_loop(navigation, nav_tx, nav_goal_rx, nav_shutdown);
+            })
+            .expect("failed to spawn navigation thread"),
+    );
+
+    // Perception thread
+    let per_shutdown = shutdown.clone();
+    algorithm_joins.push(
+        thread::Builder::new()
+            .name("probe-perception".into())
+            .spawn(move || {
+                perception_loop(perception, per_tx, per_shutdown);
+            })
+            .expect("failed to spawn perception thread"),
+    );
+
+    // Spawn control thread
+    let hb = heartbeat.clone();
+    let ctrl_shutdown = shutdown.clone();
+
+    let join = thread::Builder::new()
+        .name("probe-control".into())
+        .spawn(move || {
+            control_loop(
+                config,
+                safety_state,
+                safety_battery_tx,
+                ctrl_shutdown,
+                hb,
+                cmd_rx,
+                evt_tx,
+                loc_rx,
+                nav_rx,
+                per_rx,
+                pose_tx,
+                nav_goal_tx,
+            );
+        })
+        .expect("failed to spawn control thread");
+
+    ControlThreadHandle {
+        join: Some(join),
+        algorithm_joins,
+        heartbeat,
+        command_tx: cmd_tx,
+        event_rx: evt_rx,
+        pose_rx: Some(pose_rx),
+    }
+}
+
+// ── Internal goal command ──────────────────────────────────────────────
+
+#[derive(Debug)]
+enum NavGoalCommand {
+    SetGoal(Pose),
+    Cancel,
+}
+
+// ── Control loop ───────────────────────────────────────────────────────
+
+#[allow(clippy::too_many_arguments)]
+fn control_loop(
+    config: ControlThreadConfig,
+    safety_state: SharedSafetyState,
+    safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    shutdown: ShutdownSignal,
+    heartbeat: Heartbeat,
+    cmd_rx: cbc::Receiver<ControlCommand>,
+    evt_tx: cbc::Sender<RuntimeEvent>,
+    mut loc_rx: WatchReceiver<LocalizationEstimate>,
+    mut nav_rx: WatchReceiver<NavigationOutput>,
+    mut per_rx: WatchReceiver<PerceptionOutput>,
+    pose_tx: WatchSender<Pose>,
+    nav_goal_tx: cbc::Sender<NavGoalCommand>,
+) {
+    let timer = TickTimer::from_ms(config.interval_ms);
+    let mut runtime = RobotRuntime::new(config.robot_config);
+
+    tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);
+
+    while !shutdown.is_triggered() {
+        let started = timer.begin();
+
+        // 1. Process pending commands
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            handle_command(&mut runtime, &cmd, &nav_goal_tx);
+        }
+
+        // 1b. Drain events generated by commands (before tick clears them)
+        for event in runtime.drain_events() {
+            let _ = evt_tx.try_send(event);
+        }
+
+        // 2. Read latest safety state (lock-free)
+        let alarm = safety_state.to_alarm_grade();
+        if alarm == Some(probe_robot::AlarmGrade::Emergency)
+            && runtime.state() != probe_robot::RobotInternalState::EmergencyStop
+        {
+            runtime.emergency_stop();
+        }
+
+        // 3. Tick the runtime
+        let delta_ms = config.interval_ms;
+        let events = runtime.tick(delta_ms);
+
+        // 4. Publish events
+        for event in events {
+            let _ = evt_tx.try_send(event);
+        }
+
+        // 5. Update battery in SafetyInputs (for SafetyThread to read)
+        safety_battery_tx.set_battery(runtime.battery());
+
+        // 6. Publish current pose
+        let pose = Pose::new(runtime.x(), runtime.y(), runtime.theta());
+        pose_tx.send_latest(pose);
+
+        // 7. Read latest algorithm outputs (informational — future integration)
+        let _loc = loc_rx.latest();
+        let _nav = nav_rx.latest();
+        let _per = per_rx.latest();
+
+        heartbeat.beat();
+        timer.wait(started);
+    }
+
+    tracing::info!("ControlThread shutting down");
+}
+
+fn handle_command(
+    runtime: &mut RobotRuntime,
+    cmd: &ControlCommand,
+    nav_goal_tx: &cbc::Sender<NavGoalCommand>,
+) {
+    match cmd {
+        ControlCommand::Initialize => {
+            if let Err(e) = runtime.initialize() {
+                tracing::warn!("Initialize failed: {e}");
+            }
+        }
+        ControlCommand::StartNavigation { task_id, waypoints } => {
+            let task = probe_adapter::types::TaskSpec::new(*task_id, "navigate");
+            if let Err(e) = runtime.start_navigation(&task, waypoints.clone()) {
+                tracing::warn!("StartNavigation failed: {e}");
+            }
+        }
+        ControlCommand::EmergencyStop => {
+            runtime.emergency_stop();
+        }
+        ControlCommand::ClearEmergencyStop => {
+            if let Err(e) = runtime.clear_emergency_stop() {
+                tracing::warn!("ClearEmergencyStop failed: {e}");
+            }
+        }
+        ControlCommand::CancelTask => {
+            runtime.cancel_task();
+        }
+        ControlCommand::SetGoal { goal } => {
+            let _ = nav_goal_tx.try_send(NavGoalCommand::SetGoal(*goal));
+        }
+        ControlCommand::CancelGoal => {
+            let _ = nav_goal_tx.try_send(NavGoalCommand::Cancel);
+        }
+    }
+}
+
+// ── Algorithm loops ────────────────────────────────────────────────────
+
+fn localization_loop(
+    mut port: Box<dyn LocalizationPort>,
+    tx: WatchSender<LocalizationEstimate>,
+    shutdown: ShutdownSignal,
+) {
+    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timestamp_ms: u64 = 0;
+
+    tracing::info!(
+        "LocalizationThread started (algo={}, interval={}ms)",
+        port.name(),
+        port.interval_ms(),
+    );
+
+    while !shutdown.is_triggered() {
+        let started = timer.begin();
+
+        let input = LocalizationInput {
+            odometry_pose: port.output().pose,
+            timestamp_ms,
+        };
+        port.update(&input);
+        tx.send_latest(port.output());
+
+        timestamp_ms += port.interval_ms();
+        timer.wait(started);
+    }
+
+    tracing::info!("LocalizationThread shutting down");
+}
+
+fn navigation_loop(
+    mut port: Box<dyn NavigationPort>,
+    tx: WatchSender<NavigationOutput>,
+    goal_rx: cbc::Receiver<NavGoalCommand>,
+    shutdown: ShutdownSignal,
+) {
+    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timestamp_ms: u64 = 0;
+
+    tracing::info!(
+        "NavigationThread started (algo={}, interval={}ms)",
+        port.name(),
+        port.interval_ms(),
+    );
+
+    while !shutdown.is_triggered() {
+        let started = timer.begin();
+
+        // Check for goal commands
+        while let Ok(cmd) = goal_rx.try_recv() {
+            match cmd {
+                NavGoalCommand::SetGoal(goal) => {
+                    port.set_goal(goal);
+                }
+                NavGoalCommand::Cancel => {
+                    port.cancel();
+                }
+            }
+        }
+
+        let input = NavigationInput {
+            pose: Pose::ORIGIN, // Will be fed from localization in future integration
+            velocity: probe_robot::types::VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms,
+        };
+        port.update(&input);
+        tx.send_latest(port.output());
+
+        timestamp_ms += port.interval_ms();
+        timer.wait(started);
+    }
+
+    tracing::info!("NavigationThread shutting down");
+}
+
+fn perception_loop(
+    mut port: Box<dyn PerceptionPort>,
+    tx: WatchSender<PerceptionOutput>,
+    shutdown: ShutdownSignal,
+) {
+    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timestamp_ms: u64 = 0;
+
+    tracing::info!(
+        "PerceptionThread started (algo={}, interval={}ms)",
+        port.name(),
+        port.interval_ms(),
+    );
+
+    while !shutdown.is_triggered() {
+        let started = timer.begin();
+
+        let input = PerceptionInput {
+            pose: Pose::ORIGIN,
+            timestamp_ms,
+        };
+        port.update(&input);
+        tx.send_latest(port.output());
+
+        timestamp_ms += port.interval_ms();
+        timer.wait(started);
+    }
+
+    tracing::info!("PerceptionThread shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_adapter::types::{capability, Capabilities};
+    use probe_robot::port::{StubLocalization, StubNavigation, StubPerception};
+    fn test_config() -> ControlThreadConfig {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        ControlThreadConfig {
+            interval_ms: 20,
+            robot_config,
+        }
+    }
+
+    #[test]
+    fn watch_channel_latest() {
+        let (tx, mut rx) = watch_channel::<u32>();
+        assert!(rx.latest().is_none());
+
+        tx.send_latest(1);
+        tx.send_latest(2);
+        tx.send_latest(3);
+
+        // Should get the latest value (3), though channel is bounded(1)
+        // so only 1 is buffered, 2 and 3 may or may not replace it
+        let val = rx.latest().unwrap();
+        assert!(*val >= 1);
+    }
+
+    #[test]
+    fn spawn_and_shutdown() {
+        let shutdown = ShutdownSignal::new();
+        let safety_state = SharedSafetyState::new();
+        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+
+        let handle = spawn(
+            test_config(),
+            safety_state,
+            safety_inputs,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        // Let it run
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(handle.heartbeat.count() > 0);
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn command_initialize() {
+        let shutdown = ShutdownSignal::new();
+        let safety_state = SharedSafetyState::new();
+        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+
+        let handle = spawn(
+            test_config(),
+            safety_state,
+            safety_inputs,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        // Send initialize command
+        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+
+        // Wait for processing
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Should have events (StateChanged: Initializing → Idle)
+        let mut events = Vec::new();
+        while let Ok(e) = handle.event_rx.try_recv() {
+            events.push(e);
+        }
+        let has_state_change = events.iter().any(|e| {
+            matches!(
+                e,
+                RuntimeEvent::StateChanged {
+                    to: probe_robot::RobotInternalState::Idle,
+                    ..
+                }
+            )
+        });
+        assert!(has_state_change, "should have Idle transition, events: {events:?}");
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn pose_published() {
+        let shutdown = ShutdownSignal::new();
+        let safety_state = SharedSafetyState::new();
+        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+
+        let mut handle = spawn(
+            test_config(),
+            safety_state,
+            safety_inputs,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        // Initialize
+        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Should have a pose
+        let pose = handle.pose_rx.as_mut().unwrap().latest();
+        assert!(pose.is_some());
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+}

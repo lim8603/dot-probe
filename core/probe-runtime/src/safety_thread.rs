@@ -1,0 +1,257 @@
+//! SafetyThread — independent safety monitoring at 10 ms (RT-high).
+//!
+//! Runs on a dedicated OS thread, separate from the control loop.
+//! Publishes safety state via [`SharedSafetyState`] (lock-free atomic).
+
+use std::thread::{self, JoinHandle};
+
+use probe_robot::safety::SafetyMonitor;
+
+use crate::thread::{Heartbeat, SharedSafetyState, ShutdownSignal, TickTimer};
+
+/// Configuration for the safety thread.
+#[derive(Debug, Clone)]
+pub struct SafetyThreadConfig {
+    /// Tick interval in milliseconds. Default: 10.
+    pub interval_ms: u64,
+    /// Battery warning threshold.
+    pub battery_warning: f64,
+    /// Battery caution threshold.
+    pub battery_caution: f64,
+    /// Battery emergency threshold.
+    pub battery_emergency: f64,
+}
+
+impl Default for SafetyThreadConfig {
+    fn default() -> Self {
+        Self {
+            interval_ms: 10,
+            battery_warning: 0.10,
+            battery_caution: 0.20,
+            battery_emergency: 0.05,
+        }
+    }
+}
+
+/// Shared state that the safety thread reads each cycle.
+///
+/// Updated by the ControlThread or AsyncBridge with the latest
+/// sensor/battery readings.
+pub struct SafetyInputs {
+    battery: std::sync::atomic::AtomicU64,
+    estop_requested: std::sync::atomic::AtomicBool,
+}
+
+impl SafetyInputs {
+    #[must_use]
+    pub fn new(initial_battery: f64) -> Self {
+        Self {
+            battery: std::sync::atomic::AtomicU64::new(initial_battery.to_bits()),
+            estop_requested: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub fn set_battery(&self, level: f64) {
+        self.battery
+            .store(level.to_bits(), std::sync::atomic::Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn battery(&self) -> f64 {
+        f64::from_bits(self.battery.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    pub fn request_estop(&self) {
+        self.estop_requested
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn clear_estop(&self) {
+        self.estop_requested
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_estop_requested(&self) -> bool {
+        self.estop_requested
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl std::fmt::Debug for SafetyInputs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SafetyInputs")
+            .field("battery", &self.battery())
+            .field("estop", &self.is_estop_requested())
+            .finish()
+    }
+}
+
+/// Handle to a running safety thread.
+pub struct SafetyThreadHandle {
+    join: Option<JoinHandle<()>>,
+    pub heartbeat: Heartbeat,
+    pub safety_state: SharedSafetyState,
+    pub inputs: std::sync::Arc<SafetyInputs>,
+}
+
+impl SafetyThreadHandle {
+    /// Join the thread (blocks until it exits).
+    pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
+        if let Some(handle) = self.join.take() {
+            handle.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                name: "SafetyThread".into(),
+                message: format!("{e:?}"),
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Spawn the safety thread.
+///
+/// Returns a handle with the heartbeat, shared safety state, and input
+/// channels for updating battery/estop from other threads.
+pub fn spawn(
+    config: SafetyThreadConfig,
+    shutdown: ShutdownSignal,
+) -> SafetyThreadHandle {
+    let heartbeat = Heartbeat::new();
+    let safety_state = SharedSafetyState::new();
+    let inputs = std::sync::Arc::new(SafetyInputs::new(1.0));
+
+    let hb = heartbeat.clone();
+    let ss = safety_state.clone();
+    let inp = inputs.clone();
+
+    let join = thread::Builder::new()
+        .name("probe-safety".into())
+        .spawn(move || {
+            safety_loop(config, shutdown, hb, ss, inp);
+        })
+        .expect("failed to spawn safety thread");
+
+    SafetyThreadHandle {
+        join: Some(join),
+        heartbeat,
+        safety_state,
+        inputs,
+    }
+}
+
+fn safety_loop(
+    config: SafetyThreadConfig,
+    shutdown: ShutdownSignal,
+    heartbeat: Heartbeat,
+    safety_state: SharedSafetyState,
+    inputs: std::sync::Arc<SafetyInputs>,
+) {
+    let timer = TickTimer::from_ms(config.interval_ms);
+    let mut monitor = SafetyMonitor::new();
+    monitor.battery_warning_threshold = config.battery_warning;
+    monitor.battery_caution_threshold = config.battery_caution;
+    monitor.battery_emergency_threshold = config.battery_emergency;
+
+    tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
+
+    while !shutdown.is_triggered() {
+        let started = timer.begin();
+
+        // Update E-Stop state
+        if inputs.is_estop_requested() {
+            monitor.activate_estop();
+        } else {
+            monitor.clear_estop();
+        }
+
+        // Check safety conditions
+        let battery = inputs.battery();
+        let alarm = monitor.check(battery);
+
+        // Publish to shared atomic state
+        safety_state.set(SharedSafetyState::from_alarm_grade(alarm));
+
+        heartbeat.beat();
+        timer.wait(started);
+    }
+
+    tracing::info!("SafetyThread shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safety_inputs_battery() {
+        let inp = SafetyInputs::new(1.0);
+        assert!((inp.battery() - 1.0).abs() < 1e-9);
+        inp.set_battery(0.5);
+        assert!((inp.battery() - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn safety_inputs_estop() {
+        let inp = SafetyInputs::new(1.0);
+        assert!(!inp.is_estop_requested());
+        inp.request_estop();
+        assert!(inp.is_estop_requested());
+        inp.clear_estop();
+        assert!(!inp.is_estop_requested());
+    }
+
+    #[test]
+    fn spawn_and_shutdown() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+
+        // Let it run a few cycles
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // Should have heartbeats
+        assert!(handle.heartbeat.count() > 0);
+
+        // Normal state
+        assert_eq!(handle.safety_state.get(), SharedSafetyState::NORMAL);
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn detects_low_battery() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+
+        // Set battery to emergency level
+        handle.inputs.set_battery(0.03);
+
+        // Wait for safety thread to detect
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        assert_eq!(handle.safety_state.get(), SharedSafetyState::EMERGENCY);
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn detects_estop() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+
+        handle.inputs.request_estop();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        assert_eq!(handle.safety_state.get(), SharedSafetyState::EMERGENCY);
+
+        handle.inputs.clear_estop();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        assert_eq!(handle.safety_state.get(), SharedSafetyState::NORMAL);
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+}
