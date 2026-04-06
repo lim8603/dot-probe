@@ -10,9 +10,10 @@
 |------|------|
 | Milestone ID | MS-007 |
 | 관련 Intent | INT-005 (Solution Client) |
+| 관련 ADR | ADR-006 (Robot Port Architecture — WebGL 공통, 키오스크 뷰, 라이브 뷰) |
 | 의존 | MS-003, MS-005 |
 | 상태 | Planned |
-| Task 범위 | TASK-057 ~ TASK-063 |
+| Task 범위 | TASK-057 ~ TASK-063 + TASK-060A, TASK-060B |
 | 프론트엔드 스택 | React 19 + Vite + MUI 7 + Storybook 10 (세션 #007~008에서 확정) |
 
 ---
@@ -23,8 +24,8 @@ Probe의 모든 사용자 인터페이스를 하나의 웹앱으로 통합한다
 
 ADR-006 논의에서 추가된 범위:
 - **WebGL 공통 렌더링 엔진**: 맵 편집기, 시뮬레이션, 모니터링이 동일 렌더러 공유
-- **키오스크 뷰**: 구역별 대형 스크린 — 작업 현황 전체화면 표시
-- **관제 라이브 뷰**: WebRTC로 로봇 카메라 영상 온디맨드 시청
+- **키오스크 뷰** → TASK-060A: 구역별 대형 스크린 — 작업 현황 전체화면 표시
+- **관제 라이브 뷰** → TASK-060B: WebRTC로 로봇 카메라 영상 온디맨드 시청
 
 ---
 
@@ -36,6 +37,8 @@ ADR-006 논의에서 추가된 범위:
 | TASK-058 | 솔루션 관리 뷰 | Lux | Planned | CRUD 화면, ui_spec §3.1 |
 | TASK-059 | 레이아웃 편집기 | Lux | Planned | CAD 임포트, Zone/Route 편집, ui_spec §4 |
 | TASK-060 | 관제 뷰 | Lux | Planned | 실시간 맵, KPI 대시보드, Live Rewind |
+| TASK-060A | 키오스크 뷰 (구역별 대형 스크린, 전체화면, 자동 새로고침) | Lux | Planned | ADR-006 §6, WebGL 공통 엔진 활용 |
+| TASK-060B | 관제 라이브 뷰 (WebRTC 플레이어 컴포넌트, 온디맨드 영상) | Lux | Planned | ADR-006 §6, MS-011 Phase 4 연계 |
 | TASK-061 | 주행 뷰 | Lux | Planned | 로봇 상태, 수동 제어, E-Stop, 새 창 전략 |
 | TASK-062 | 분석 뷰 | Lux | Planned | Replay, Benchmark, Event Log 검색 |
 | TASK-063 | WASM 통합 | Lux | Planned | probe-world, probe-event |
@@ -47,4 +50,5 @@ ADR-006 논의에서 추가된 범위:
 - ui_spec v1.0: 세션 #007에서 작성, #008에서 6건 리뷰 완료
 - Storybook 세팅: 세션 #008에서 완료
 - 크로스플랫폼 규칙 확정 (세션 #008)
-- WebGL 공통 컴포넌트, 키오스크 뷰, 라이브 뷰는 MS-011에서 상세 Task 분배 가능
+- WebGL 공통 컴포넌트는 TASK-060 내부에서 구현, 키오스크 뷰(TASK-060A)와 라이브 뷰(TASK-060B)는 ADR-006에 따라 MS-007에 배치
+- ⚠️ **구현 전 ADR-006 §6 (클라이언트 WebGL 공통 렌더링) 참조 필수**

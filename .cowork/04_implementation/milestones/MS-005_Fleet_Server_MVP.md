@@ -10,7 +10,7 @@
 |------|------|
 | Milestone ID | MS-005 |
 | 관련 Intent | INT-004 (Fleet Management) |
-| 관련 ADR | ADR-003 (EventLog Pipeline), ADR-004 (Hexagonal) |
+| 관련 ADR | ADR-003 (EventLog Pipeline), ADR-004 (Hexagonal), ADR-006 (Robot Port Architecture) |
 | 의존 | MS-001, MS-004 |
 | 상태 | Planned |
 | Task 범위 | TASK-044 ~ TASK-051 |

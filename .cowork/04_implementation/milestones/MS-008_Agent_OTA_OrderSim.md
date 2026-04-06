@@ -10,6 +10,7 @@
 |------|------|
 | Milestone ID | MS-008 |
 | 관련 Intent | INT-006 (SW Agent & OTA), INT-007 (Order Simulation) |
+| 관련 ADR | ADR-006 (Robot Port Architecture — probe-system OS 모니터링) |
 | 의존 | MS-003 |
 | 상태 | Planned |
 | Task 범위 | TASK-064 ~ TASK-067 |

@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-028 (프로세스 아키텍처) Done |
+| 활성 Task | TASK-029 (TraversalGrid) Done |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-06 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-06_001.md (#015) |
+| 참조 세션 로그 | session_2026-04-06_002.md (#016) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,14 +41,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 2.5 프로세스 아키텍처 완료. TASK-020~028 Done, 392 tests. 다음: MS-004 Phase 3 (경로 계획) 또는 MS-003 병렬.
+**Build Phase 진행 중.** MS-004 Phase 3 진입, TASK-029 Done (TraversalGrid), 458 tests. ADR-006 GAP 10건 해소, MS-010/011 세분화 완료. 다음: TASK-030 (A* PathPlanner).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **세션 #015** — TASK-028 완료 (프로세스 아키텍처), probe-runtime 크레이트, 25 new tests
-- **MS-004 Phase 2.5 Complete** — probe-runtime: 6스레드 + Supervisor + AsyncBridge
-- **Algorithm Port Traits** — LocalizationPort, NavigationPort, PerceptionPort 정의
+- **��션 #016** — ADR-006 커버리지 검사, GAP 10건 전체 해소
+- **신규 TASK 6건**: TASK-028A, 039A, 060A, 060B + MS-010/011 전체 세분화
+- **MS-010** TASK-081~089A (Device/Attachment/Factory/예지보전)
+- **MS-011** TASK-090~098 (통신/서비스/시설/알고리즘SDK/영상)
 - MS-003과 MS-004 Phase 3+는 **병렬 진행 가능**
 
 ---
@@ -77,11 +78,10 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #015**: TASK-028 구현 + ADR-006 전체 아키텍처 논의, 392 tests
-- **TASK-028 Done**: probe-runtime 크레이트 (RT 3스레드 + tokio 태스크 풀 + Supervisor)
-- **ADR-006 Accepted**: Port Trait 전 계층 적용 (알고리즘/디바이스/Attachment/통신/시설)
-- 설정 기반 단일 바이너리, 예지보전 SQLite, 키오스크 뷰, 알고리즘 외부 제공 4단계
-- 다음: MS-004 Phase 3 (경로 계획, TASK-029~) 또는 MS-003 병렬 (TASK-014)
+- **세션 #016**: ADR-006 커버리지 검사 → GAP 10건 발견 → 전체 해소
+- **GAP 해소 요약**: ADR 참조 누락 5건 수정, TASK 신규 6건, MS-010/011 세분화
+- 전체 TASK 수: 기존 80건 → **98건 + A-suffix 4건 = 102건**
+- 다음: MS-004 Phase 3 (TASK-029~) 또는 MS-003 병렬 (TASK-014)
 
 ---
 
@@ -133,6 +133,8 @@
 | `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
 | `core/probe-robot/src/port.rs` (신규) | LocalizationPort, NavigationPort, PerceptionPort trait + Stub 3종 | TASK-028 |
 | `core/probe-runtime/` (신규 크레이트) | 프로세스 아키텍처: 6스레드 + Supervisor + AsyncBridge | TASK-028 |
+| `core/probe-robot/src/traversal.rs` (신규) | TraversalGrid + 3 Layer (Static/Dynamic/Inflation), 19 tests | TASK-029 |
+| `core/probe-robot/src/types.rs` | traversal_cost 상수, GridMetadata, ObstaclePoint 추가 | TASK-029 |
 | `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
 | `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
 | `core/probe-robot/src/localization.rs` | Exact 원호 적분, 휠 속도 직접 입력 | TASK-020 |
@@ -163,8 +165,8 @@
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |
 | Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
 | Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
-| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, ADR-006 기반 (Device/Attachment Port Traits, 설정 조립) |
-| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, ADR-006 기반 (통신/서비스 Port, 시설, SDK, 영상) |
+| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089A, ADR-006 (Device/Attachment/Factory/예지보전) |
+| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098, ADR-006 (통신/서비스/시설/SDK/영상) |
 
 - `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `Milestone`: `Planned` / `In Progress` / `Review` / `Done`

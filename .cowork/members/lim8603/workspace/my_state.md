@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-06 |
-| 참조 세션 로그 | session_2026-04-06_001.md (#015) |
+| 마지막 갱신일 | 2026-04-06 (#016) |
+| 참조 세션 로그 | session_2026-04-06_002.md (#016) |
 
 ---
 
@@ -42,6 +42,7 @@
 | #013 | 2026-04-05 | TASK-020~025 (FK/IK 4타입, probe-math, DriveProfile) — MS-004 Phase 1+2 | MS-004 | TASK-020~025 | 완료 |
 | #014 | 2026-04-05 | TASK-026 비대칭 가감속 + 도착 감속 | MS-004 | TASK-026 | 완료 |
 | #015 | 2026-04-06 | TASK-028 프로세스 아키텍처 | MS-004 | TASK-028 | 완료 |
+| #016 | 2026-04-06 | ADR-006 커버리지 검사 + GAP 10건 해소 | MS-004~011 | 문서 보강 | 완료 |
 
 ---
 
@@ -55,18 +56,21 @@
 
 ## 최근 결정/작업 메모
 
-- **세션 #015**: TASK-028 구현 + ADR-006 + MS-010/011 등록, 392 tests
-- MS-004 Phase 2.5 Complete: probe-runtime (RT 3스레드 + tokio + Supervisor)
-- ADR-006 Accepted: Port Trait 전 계층 적용 (알고리즘/디바이스/Attachment/통신/시설/영상)
-- MS-010 (Device & Attachment Framework), MS-011 (External Integration Framework) 등록
+- **세션 #016**: ADR-006 커버리지 검사 → GAP 10건 전체 해소
+- 신규 TASK: 028A, 039A, 060A, 060B + MS-010(081~089A) + MS-011(090~098) 세분화
+- ADR-006 참조 주석: MS-005~009 관련 ADR 추가, 미구현 TASK에 §번호 명시
+- TASK-034 범위 명확화: MS-004=로컬라이제이션 최소 인터페이스, MS-010=전체 DevicePort 확장
+- 전체 TASK 수: 102건 (기존 80 + 신규 A-suffix 4건 + MS-010/011 세분화 18건)
 
 ---
 
 ## 이월 항목
 
 - 환경 준비: protoc 로컬 설치, Docker 설치
-- MS-004 Phase 3+: TASK-029~043 (경로 계획, DWA, 로컬라이제이션 등)
+- MS-004 Phase 3+: TASK-028A, TASK-029~043, TASK-039A
 - MS-003 (Solution Server MVP): TASK-014~019 (병렬 진행 가능)
+- MS-010: TASK-081~089A (ADR-006 세분화 완료)
+- MS-011: TASK-090~098 (ADR-006 세분화 완료)
 
 ---
 
@@ -88,3 +92,4 @@
 | #013 | 2026-04-05 | TASK-020~025 완료 (FK/IK 4타입+probe-math+DriveProfile), MS-004 Phase 1+2, 361 tests |
 | #014 | 2026-04-05 | TASK-026~027B 완료 (모션 제어 Phase 2) + MS-009 등록, 403 tests, 5 commits |
 | #015 | 2026-04-06 | TASK-028 프로세스 아키텍처, probe-runtime 크레이트, Algorithm Port Traits, 392 tests |
+| #016 | 2026-04-06 | ADR-006 커버리지 검사, GAP 10건 해소, 신규 TASK 22건, MS-010/011 세분화 |

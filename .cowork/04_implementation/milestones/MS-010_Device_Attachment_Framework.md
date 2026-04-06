@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-006 (Robot Port Architecture) |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
-| Task 범위 | TBD (TASK-081~) |
+| Task 범위 | TASK-081 ~ TASK-089A |
 | 3 Phase | Device Port Traits → Attachment Port Traits → 설정 기반 조립 |
 
 ---
@@ -38,7 +38,16 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 
 ---
 
-## Phase 1: Device Port Traits + 인프라
+## Phase 1: Device Port Traits + 인프라 (TASK-081~083)
+
+> ⚠️ **구현 전 ADR-006 §1.2, §2 참조 필수** — 디바이스 Port 전체 목록, 스레드/태스크 아키텍처.
+> MS-004 TASK-034가 로컬라이제이션용 최소 센서 인터페이스를 먼저 정의한 경우, 이를 확장하여 DeviceInfo + 전체 카테고리 Port로 일반화.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-081 | DeviceInfo 공통 trait + 카테고리 Port 정의 (Scanner/Vision/IMU/BMS/IoMap/Joystick) | Planned | core/probe-robot/device.rs, DeviceRegistry |
+| TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | Planned | probe-runtime 확장, reconnect/health check |
+| TASK-083 | JoystickThread RT 스레드 (10ms 전용) + DeviceTask\<Connectable\> | Planned | probe-runtime, 전용 OS 스레드 |
 
 ### 1.1 core/probe-robot에 추가할 Port Trait
 
@@ -62,17 +71,24 @@ device.rs
 
 ### 1.2 probe-runtime에 추가할 인프라
 
-- `SensorUpdateTask` — IoMapPort 폴링 + relay 디바이스 일괄 갱신 (tokio task)
-- `DeviceManager` — Connectable 디바이스 라이프사이클 (connect, health check, reconnect)
-- `JoystickThread` — 전용 RT 스레드 (10ms), 지연 허용 불가
+- `SensorUpdateTask` — IoMapPort 폴링 + relay 디바이스 일괄 갱신 (tokio task) → TASK-082
+- `DeviceManager` — Connectable 디바이스 라이프사이클 (connect, health check, reconnect) → TASK-082
+- `JoystickThread` — 전용 RT 스레드 (10ms), 지연 허용 불가 → TASK-083
 
-### 1.3 TASK-034 확장
+### 1.3 TASK-034와의 경계
 
-기존 TASK-034 (센서 인터페이스 trait)를 ADR-006 기준으로 확장하여 DeviceInfo + 카테고리 Port 설계 반영.
+MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (LaserScanner, IMU)만 정의. TASK-081에서 DeviceInfo + 전체 카테고리 Port로 **확장·일반화**하되, TASK-034 산출물이 있으면 이를 흡수한다.
 
 ---
 
-## Phase 2: Attachment Port Traits + 서브 런타임
+## Phase 2: Attachment Port Traits + 서브 런타임 (TASK-084~085)
+
+> ⚠️ **구현 전 ADR-006 §1.3, §3 참조 필수** — Attachment Port, ControlRuntime\<T\> 공통 골격.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-084 | AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort 정의 + AttachmentState | Planned | core/probe-robot/attachment.rs |
+| TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | Planned | probe-runtime 확장, 서브 런타임 골격, MS-009 연계 |
 
 ### 2.1 core/probe-robot에 추가할 Port Trait
 
@@ -107,7 +123,15 @@ ControlRuntime<ManipulatorProfile> → 협동로봇 (MS-009 연계)
 
 ---
 
-## Phase 3: 설정 기반 조립 (Robot Server)
+## Phase 3: 설정 기반 조립 (TASK-086~088)
+
+> ⚠️ **구현 전 ADR-006 §4, §5 참조 필수** — 크레이트 구조, 설정 기반 조립 규칙.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | Planned | 설정 파싱, trait object 조립 |
+| TASK-087 | probe-device-virtual (전 카테고리 가상 구현, 시뮬용) | Planned | devices/ 크레이트, MS-006 연계 |
+| TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) | Planned | 단일 바이너리 + ModelConfig.toml |
 
 ### 3.1 DeviceFactory + AlgoFactory
 
@@ -148,13 +172,28 @@ attachments/
 
 ---
 
-## 예지보전 (SQLite)
+## 데이터 기록 + 예지보전 (TASK-089)
+
+> ⚠️ **구현 전 ADR-006 §2 (RecordingTask, MaintenanceTask), §7 (데이터 기록 전략) 참조 필수.**
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-089 | RecordingTask (InfluxDB 시계열 전송) + MaintenanceTask (SQLite 예지보전) | Planned | tokio task 2종, 로봇 로컬 기록 + 서버 전송 |
 
 디바이스/Attachment에 수명 추적 통합:
 - DeviceInfo에 `total_hours()`, `cycle_count()`, `error_count()` 추가
-- MaintenanceTask (tokio task) → SQLite 로컬 기록
+- **RecordingTask** (tokio task) → 실시간 시계열 (pose, 속도, 센서) → InfluxDB/TimescaleDB 전송
+- **MaintenanceTask** (tokio task) → 누적 집계 (가동시간, 사이클, 에러) → SQLite 로컬 기록
 - 임계치 도달 시 Fleet에 보고
 - 분석은 로봇 밖에서 (Grafana + InfluxDB)
+
+---
+
+## 통합 테스트 (TASK-089A)
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-089A | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | Planned | 가상 디바이스 + 설정 조립 + 런타임 통합 검증 |
 
 ---
 

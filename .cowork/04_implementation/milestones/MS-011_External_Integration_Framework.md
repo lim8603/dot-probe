@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-006 (Robot Port Architecture) |
 | 의존 | MS-005 (Fleet Server MVP) |
 | 상태 | Planned |
-| Task 범위 | TBD (TASK-090~) |
+| Task 범위 | TASK-090 ~ TASK-098 |
 | 4 Phase | 통신 Port → 서비스 Port → 알고리즘 SDK → 영상 스트리밍 |
 
 ---
@@ -40,7 +40,15 @@
 
 ---
 
-## Phase 1: 통신 Port Traits (수신 방향)
+## Phase 1: 통신 Port Traits — 수신 방향 (TASK-090~092)
+
+> ⚠️ **구현 전 ADR-006 §1.4, §1.5 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-090 | FleetInterfacePort 확장 (기존 RobotAdapter → 양방향 전체) | Planned | core/probe-robot, 프로토콜 독립 trait |
+| TASK-091 | OperatorInterfacePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
+| TASK-092 | OperatorPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
 
 ### 1.1 FleetInterfacePort 확장
 
@@ -93,7 +101,15 @@ OperatorInterfacePort
 
 ---
 
-## Phase 2: 서비스 Port (제공 방향) + 시설 연동
+## Phase 2: 서비스 Port (제공) + 시설 연동 (TASK-093~095)
+
+> ⚠️ **구현 전 ADR-006 §1.5, §1.6 참조 필수** — ServicePort, FacilityPort, MCS/WMS 규칙.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-093 | ServicePort 정의 + probe-service-opcua 참조 구현 | Planned | OPC UA 노출, 프로토콜 독립 trait |
+| TASK-094 | FacilityPort 정의 + probe-facility-door-plc 참조 구현 | Planned | Fleet Task DAG 삽입, MS-005 연계 |
+| TASK-095 | Fleet Plugin: probe-plugin-mcs + probe-plugin-wms (간이) | Planned | 중소 고객용 올인원, 설정 활성화 |
 
 ### 2.1 ServicePort
 
@@ -162,7 +178,13 @@ wms = "builtin-simple"
 
 ---
 
-## Phase 3: 알고리즘 외부 제공 SDK
+## Phase 3: 알고리즘 외부 제공 SDK (TASK-096)
+
+> ⚠️ **구현 전 ADR-006 §1.1 (알고리즘 Port), 핵심 원칙 5 (알고리즘 외부 제공 4단계) 참조 필수.**
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-096 | 알고리즘 외부 제공 SDK (4 Tier: Rust 크레이트 / DynLib / WASM / gRPC) | Planned | SDK 크레이트, 문서, 테스트 하네스 |
 
 고객/파트너가 자체 알고리즘을 프레임워크에 플러그인으로 제공:
 
@@ -194,7 +216,13 @@ endpoint = "localhost:50051"
 
 ---
 
-## Phase 4: 영상 스트리밍
+## Phase 4: 영상 스트리밍 (TASK-097)
+
+> ⚠️ **구현 전 ADR-006 §1.5 (VideoStreamPort) 참조 필수** — DVR 분리 원칙, WebRTC 온디맨드.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-097 | VideoStreamPort (RTSP 엔드포인트 + WebRTC 온디맨드 스트리밍) | Planned | 동시 시청 제한, 해상도 자동 조절, MS-007 TASK-060B 연계 |
 
 ### 4.1 DVR / 블랙박스
 
@@ -221,11 +249,19 @@ VideoStreamPort
 
 ---
 
+## 통합 테스트 (TASK-098)
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-098 | MS-011 통합 테스트 (통신/서비스/시설/영상 전체 플로우) | Planned | E2E 검증 |
+
+---
+
 ## 클라이언트 뷰 확장 (MS-007 연계)
 
-기존 4개 뷰에 추가:
-- **키오스크 뷰**: 구역별 대형 스크린 — 작업 현황, 큰 글씨, 전체 화면, 자동 새로고침
-- **관제 라이브 뷰**: 영상 오버레이 컴포넌트 (WebRTC player)
+기존 뷰에 추가 (MS-007에서 TASK 배치):
+- **키오스크 뷰** → MS-007 TASK-060A
+- **관제 라이브 뷰** → MS-007 TASK-060B (TASK-097 VideoStreamPort 연계)
 
 WebGL 공통 렌더링 엔진은 기존 모든 뷰와 공유.
 

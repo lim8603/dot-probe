@@ -10,6 +10,7 @@
 |------|------|
 | Milestone ID | MS-009 |
 | 관련 Intent | INT-003 (Robot Control & Simulation) |
+| 관련 ADR | ADR-006 (Robot Port Architecture — ControlRuntime\<T\> 일반화) |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
 | Task 범위 | TASK-068 ~ TASK-080 |

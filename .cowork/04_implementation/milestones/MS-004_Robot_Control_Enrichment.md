@@ -12,7 +12,7 @@
 | 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한), ADR-006 (Port Architecture) |
 | 의존 | MS-002 |
 | 상태 | In Progress |
-| Task 범위 | TASK-020 ~ TASK-043 |
+| Task 범위 | TASK-020 ~ TASK-043 + TASK-028A, TASK-039A |
 | 테스트 | 392 tests (누적, Phase 2.5 기준) |
 
 ---
@@ -48,19 +48,22 @@
 | TASK-027A | S-curve jerk-limited 프로필 | Done | 8 km/h 고속 AGV 적재물 안전 |
 | TASK-027B | 조향 케이블 보호 | Done | max_angle ±98°, 3단계 readiness |
 
-### Phase 2.5: 프로세스 아키텍처 (TASK-028) — Done
+### Phase 2.5: 프로세스 아키텍처 (TASK-028~028A) — Done (028A Planned)
 
 멀티스레드 제어 아키텍처 + Algorithm Port Traits.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-028 | 프로세스 아키텍처 | Done | probe-runtime 크레이트, RT 3스레드 + tokio, 25 tests |
+| TASK-028A | AlgorithmThread → tokio task 전환 확인/리팩터링 | Planned | ADR-006 §2 정합성 검증, 필요 시 std::thread→tokio 전환 |
 
 ### Phase 3: 네비게이션 (TASK-029~033) — Planned
 
+> ⚠️ **구현 전 ADR-006 §1.1 (알고리즘 Port) 참조** — NavigationPort/PerceptionPort trait 기반으로 구현.
+
 | Task | 제목 | 상태 |
 |------|------|------|
-| TASK-029 | Costmap2D + Layered CostMap | Planned |
+| TASK-029 | TraversalGrid + Layered Architecture (Static/Dynamic/Inflation) | Done |
 | TASK-030 | A* Path Planner | Planned |
 | TASK-031 | 경로 보간 + Savitzky-Golay 스무딩 | Planned |
 | TASK-032 | DWA Motion Planner + 8종 Critic | Planned |
@@ -68,19 +71,24 @@
 
 ### Phase 4: 위치 추종 (TASK-034~036) — Planned
 
+> ⚠️ **구현 전 ADR-006 §1.2 (디바이스 Port) 참조 필수** — TASK-034는 로컬라이제이션용 최소 센서 인터페이스만 정의. 전체 DeviceInfo + 카테고리 Port 확장은 MS-010 Phase 1에서 수행.
+
 | Task | 제목 | 상태 |
 |------|------|------|
-| TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) | Planned |
+| TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | Planned |
 | TASK-035 | 반사판 기반 로컬라이제이션 | Planned |
 | TASK-036 | SBRH 하이브리드 (반사판+SLAM) | Planned |
 
-### Phase 5: 시스템 인프라 (TASK-037~039) — Planned
+### Phase 5: 시스템 인프라 (TASK-037~039A) — Planned
+
+> ⚠️ **구현 전 ADR-006 §2, §4 참조** — 스레드/태스크 아키텍처, 크레이트 구조 정합성 확인.
 
 | Task | 제목 | 상태 |
 |------|------|------|
 | TASK-037 | 알람 시스템 (5단계 + 디바운싱) | Planned |
 | TASK-038 | TransformTree (map→odom→base_link) | Planned |
 | TASK-039 | 필터 크레이트 (EWMA, ParticleFilter) | Planned |
+| TASK-039A | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | Planned |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 
