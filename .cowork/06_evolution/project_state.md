@@ -120,6 +120,7 @@
 | ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | `adrs/ADR-006_Robot_Port_Architecture.md` | 2026-04-06 |
 | ADR-007 | 경로 계획 알고리즘 선택 — Cost-Aware A* 우선, Hybrid A* 후속 | `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` | 2026-04-07 |
 | ADR-008 | TraversalGrid Local Costmap 전환 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | 2026-04-07 |
+| ADR-009 | 3-Tier Navigation Architecture | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | 2026-04-07 |
 
 ---
 

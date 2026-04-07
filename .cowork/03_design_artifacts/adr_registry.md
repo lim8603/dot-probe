@@ -32,6 +32,7 @@
 | ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | Accepted | 2026-04-06 | INT-001 ~ INT-007 | MS-004 ~ MS-009 | `adrs/ADR-006_Robot_Port_Architecture.md` | ADR-004 확장, Port Trait 전 계층 적용, 설정 기반 조립 |
 | ADR-007 | 경로 계획 알고리즘 선택 — Cost-Aware A* 우선, Hybrid A* 후속 | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004, MS-005 | `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` | JPS/Field D*/State Lattice/DRL 탈락 근거 포함, TASK-040 범위 변경 |
 | ADR-008 | TraversalGrid Local Costmap 전환 | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | TraversalGrid 롤링 윈도우 전환, 전체 맵 단일 그리드 확장성 문제 해소 |
+| ADR-009 | 3-Tier Navigation Architecture | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004, MS-005 | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | Fleet Routing / Robot Global / Robot Local 계층 분리, 실패 에스컬레이션 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`
