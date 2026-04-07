@@ -41,7 +41,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A Done (Cost-Aware A* + Local Costmap), 491 tests. ADR-007/008 결정. 다음: TASK-031 (경로 보간/스무딩).
+**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A/031 Done (A* + Local Costmap + Smoother), 507 tests. ADR-007/008 결정. 다음: TASK-032 (DWA 로컬 플래너).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -138,6 +138,7 @@
 | `core/probe-robot/src/traversal.rs` (신규) | TraversalGrid + 3 Layer (Static/Dynamic/Inflation), 19 tests | TASK-029 |
 | `core/probe-robot/src/types.rs` | traversal_cost 상수, GridMetadata, ObstaclePoint 추가 | TASK-029 |
 | `core/probe-robot/src/astar.rs` (신규) | AStarPlanner, Cost-Aware A* 8방향 탐색, 26 tests | TASK-030 |
+| `core/probe-robot/src/smoother.rs` (신규) | PathSmoother, Circular Arc + Iterative Smoothing, 16 tests | TASK-031 |
 | `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
 | `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
 | `core/probe-robot/src/localization.rs` | Exact 원호 적분, 휠 속도 직접 입력 | TASK-020 |

@@ -8,3 +8,4 @@ ADR은 "무엇을 왜 선택했는가"를 기록하고, 이 폴더는 "어떻게
 | 문서 | 관련 TASK | 요약 |
 |------|----------|------|
 | [cost-aware-astar.md](cost-aware-astar.md) | TASK-030 | Cost-Aware A* 글로벌 경로 계획 |
+| [path-smoothing.md](path-smoothing.md) | TASK-031 | Circular Arc + Iterative Smoothing |
