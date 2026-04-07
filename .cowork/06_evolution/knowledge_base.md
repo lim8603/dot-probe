@@ -29,7 +29,7 @@
 
 | # | 주제 | 관련 Intent | 관련 Milestone | 내용 | 출처 | 발견 날짜 |
 |---|------|-------------|----------------|------|------|----------|
-| 1 | | `INT-NNN` (해당 시) | `MS-NNN` (해당 시) | | 세션 로그 / ADR / 문서 | |
+| 1 | 글로벌 경로 계획 알고리즘 비교 | INT-003, INT-004 | MS-004 | A*/JPS/Theta*/D* Lite/Hybrid A*/State Lattice/Field D* 8종 비교 → Cost-Aware A* + Hybrid A* 채택. JPS는 non-uniform costmap 부적합, State Lattice는 Hybrid A* 대비 이점 미미. 상세: ADR-007 | ADR-007, 세션 #017 | 2026-04-07 |
 
 ---
 

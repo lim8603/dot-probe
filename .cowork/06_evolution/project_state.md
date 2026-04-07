@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-029 (TraversalGrid) Done |
+| 활성 Task | TASK-030 (Cost-Aware A*) Done |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-06 |
+| 마지막 갱신일 | 2026-04-07 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-06_002.md (#016) |
+| 참조 세션 로그 | session_2026-04-07_001.md (#017) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,7 +41,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 3 진입, TASK-029 Done (TraversalGrid), 458 tests. ADR-006 GAP 10건 해소, MS-010/011 세분화 완료. 다음: TASK-030 (A* PathPlanner).
+**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A Done (Cost-Aware A* + Local Costmap), 491 tests. ADR-007/008 결정. 다음: TASK-031 (경로 보간/스무딩).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -118,6 +118,8 @@
 | ADR-004 | Hexagonal Architecture + DDD + Event Sourcing 하이브리드 | `adrs/ADR-004_Hexagonal_Architecture.md` | 2026-04-04 |
 | ADR-005 | ISO 3691-4 기반 안전 속도 제한 — factor + absolute cap 이중 제한 | `adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` | 2026-04-05 |
 | ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | `adrs/ADR-006_Robot_Port_Architecture.md` | 2026-04-06 |
+| ADR-007 | 경로 계획 알고리즘 선택 — Cost-Aware A* 우선, Hybrid A* 후속 | `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` | 2026-04-07 |
+| ADR-008 | TraversalGrid Local Costmap 전환 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | 2026-04-07 |
 
 ---
 
@@ -135,6 +137,7 @@
 | `core/probe-runtime/` (신규 크레이트) | 프로세스 아키텍처: 6스레드 + Supervisor + AsyncBridge | TASK-028 |
 | `core/probe-robot/src/traversal.rs` (신규) | TraversalGrid + 3 Layer (Static/Dynamic/Inflation), 19 tests | TASK-029 |
 | `core/probe-robot/src/types.rs` | traversal_cost 상수, GridMetadata, ObstaclePoint 추가 | TASK-029 |
+| `core/probe-robot/src/astar.rs` (신규) | AStarPlanner, Cost-Aware A* 8방향 탐색, 26 tests | TASK-030 |
 | `core/probe-robot/src/types.rs` | Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile | TASK-020~025 |
 | `core/probe-robot/src/motor.rs` | SteeringServo PID, axle_ik, 편심 IK, Mecanum 3축 | TASK-020~023 |
 | `core/probe-robot/src/localization.rs` | Exact 원호 적분, 휠 속도 직접 입력 | TASK-020 |

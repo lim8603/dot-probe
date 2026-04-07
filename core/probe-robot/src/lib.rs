@@ -9,6 +9,7 @@ pub mod kinematics;
 pub mod localization;
 pub mod motion;
 pub mod planner;
+pub mod astar;
 pub mod motor;
 pub mod port;
 pub mod safety;
@@ -39,4 +40,5 @@ pub use port::{
     StubLocalization, StubNavigation, StubPerception,
 };
 pub use traversal::{TraversalGrid, TraversalConfig, TraversalLayer};
+pub use astar::{AStarPlanner, AStarConfig, PlannedPath, PlanError};
 pub use error::RobotError;

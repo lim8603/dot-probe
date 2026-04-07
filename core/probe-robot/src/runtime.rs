@@ -334,17 +334,16 @@ impl RobotRuntime {
         let mut wheel_vel = self.motor.compute(&self.current_velocity);
 
         // Apply steering servo PID + readiness deceleration (SingleSteer only)
-        if let Some(servo) = &mut self.steering_servo {
-            if let WheelVelocities::SingleSteer {
+        if let Some(servo) = &mut self.steering_servo
+            && let WheelVelocities::SingleSteer {
                 steering_angle,
                 ref mut drive_speed,
             } = wheel_vel
-            {
-                let dt = delta_ms as f64 / 1000.0;
-                let readiness = servo.readiness_factor(steering_angle);
-                servo.update(steering_angle, dt);
-                *drive_speed *= readiness;
-            }
+        {
+            let dt = delta_ms as f64 / 1000.0;
+            let readiness = servo.readiness_factor(steering_angle);
+            servo.update(steering_angle, dt);
+            *drive_speed *= readiness;
         }
 
         let wheel_vel = self.fk.compensate_saturation(

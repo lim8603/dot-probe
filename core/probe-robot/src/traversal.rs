@@ -61,6 +61,12 @@ pub struct TraversalConfig {
     pub inflation_radius: f64,
     /// Dynamic obstacle time-to-live in milliseconds.
     pub obstacle_ttl_ms: u64,
+    /// Half-width of the rolling window in meters. The grid covers a
+    /// square of `2 × window_radius` centered on the robot.
+    ///
+    /// Set to `0.0` to cover the entire map (legacy behavior).
+    /// Default: `25.0` (50 m × 50 m window → 1000×1000 cells at 5 cm).
+    pub window_radius: f64,
 }
 
 impl Default for TraversalConfig {
@@ -70,6 +76,7 @@ impl Default for TraversalConfig {
             inscribed_radius: 0.35,
             inflation_radius: 0.8,
             obstacle_ttl_ms: 3000,
+            window_radius: 25.0,
         }
     }
 }
@@ -85,7 +92,14 @@ pub struct TraversalGrid {
 impl TraversalGrid {
     /// Build a traversal grid from world model layers.
     ///
-    /// 1. Computes grid bounds from walkable areas.
+    /// `center` is the initial robot position (world frame). When
+    /// `config.window_radius > 0`, the grid covers a rolling window
+    /// of `2 × window_radius` centered on this point.
+    ///
+    /// When `window_radius == 0`, the grid covers the full map bounds
+    /// (legacy behavior, suitable for small maps and tests).
+    ///
+    /// 1. Computes grid bounds (windowed or full).
     /// 2. Creates the three standard layers (static → dynamic → inflation).
     /// 3. Runs initial [`recompute`](Self::recompute).
     #[must_use]
@@ -93,20 +107,9 @@ impl TraversalGrid {
         geometry: &GeometryLayer,
         semantic: &SemanticLayer,
         config: &TraversalConfig,
+        center: (f64, f64),
     ) -> Self {
-        let (min_x, min_y, max_x, max_y) = compute_bounds(geometry, config.resolution);
-        let width = ((max_x - min_x) / config.resolution).ceil() as usize;
-        let height = ((max_y - min_y) / config.resolution).ceil() as usize;
-        let width = width.max(1);
-        let height = height.max(1);
-
-        let meta = GridMetadata {
-            width,
-            height,
-            resolution: config.resolution,
-            origin_x: min_x,
-            origin_y: min_y,
-        };
+        let meta = Self::compute_window_meta(geometry, config, center);
 
         let static_layer = StaticTraversalLayer::new(geometry, semantic, &meta);
         let dynamic_layer = DynamicObstacleLayer::new(config.obstacle_ttl_ms);
@@ -123,6 +126,79 @@ impl TraversalGrid {
         let mut grid = Self { meta, cells, layers };
         grid.recompute();
         grid
+    }
+
+    /// Move the grid window to a new center position.
+    ///
+    /// Rebuilds the static layer for the new window area and runs
+    /// [`recompute`](Self::recompute). Dynamic obstacles outside the
+    /// new window are naturally clipped during layer application.
+    ///
+    /// Call this when the robot moves significantly (e.g., > 5 m from
+    /// the current center). Frequent small moves don't need recentering.
+    pub fn recenter(
+        &mut self,
+        center: (f64, f64),
+        geometry: &GeometryLayer,
+        semantic: &SemanticLayer,
+        config: &TraversalConfig,
+    ) {
+        let new_meta = Self::compute_window_meta(geometry, config, center);
+
+        // Rebuild static layer for new window.
+        for layer in &mut self.layers {
+            if let Some(static_layer) = layer.as_any_mut().downcast_mut::<StaticTraversalLayer>() {
+                static_layer.rebuild(geometry, semantic, &new_meta);
+                break;
+            }
+        }
+
+        // Resize cell buffer if dimensions changed.
+        let new_count = new_meta.cell_count();
+        self.cells.resize(new_count, traversal_cost::FREE);
+        self.meta = new_meta;
+        self.recompute();
+    }
+
+    /// Current window center in world coordinates.
+    #[must_use]
+    pub fn center(&self) -> (f64, f64) {
+        let cx = self.meta.origin_x + (self.meta.width as f64 * self.meta.resolution) / 2.0;
+        let cy = self.meta.origin_y + (self.meta.height as f64 * self.meta.resolution) / 2.0;
+        (cx, cy)
+    }
+
+    /// Compute grid metadata for a window centered on `center`.
+    fn compute_window_meta(
+        geometry: &GeometryLayer,
+        config: &TraversalConfig,
+        center: (f64, f64),
+    ) -> GridMetadata {
+        if config.window_radius <= 0.0 {
+            // Legacy: full-map bounds.
+            let (min_x, min_y, max_x, max_y) = compute_bounds(geometry, config.resolution);
+            let width = (((max_x - min_x) / config.resolution).ceil() as usize).max(1);
+            let height = (((max_y - min_y) / config.resolution).ceil() as usize).max(1);
+            GridMetadata {
+                width,
+                height,
+                resolution: config.resolution,
+                origin_x: min_x,
+                origin_y: min_y,
+            }
+        } else {
+            let r = config.window_radius;
+            let side = 2.0 * r;
+            let width = (side / config.resolution).ceil() as usize;
+            let height = width; // square window
+            GridMetadata {
+                width: width.max(1),
+                height: height.max(1),
+                resolution: config.resolution,
+                origin_x: center.0 - r,
+                origin_y: center.1 - r,
+            }
+        }
     }
 
     /// Build from pre-computed metadata and layers (for testing / custom setups).
@@ -231,7 +307,7 @@ impl std::fmt::Debug for TraversalGrid {
 /// Rasterizes walls, obstacles, walkable boundaries, and keepout zones
 /// from the world model into a cached cell buffer.
 ///
-/// Applied once at construction; the cache is reused on every `recompute`.
+/// The cache is rebuilt when the window moves via [`rebuild`](Self::rebuild).
 pub struct StaticTraversalLayer {
     cached_cells: Vec<u8>,
 }
@@ -239,6 +315,16 @@ pub struct StaticTraversalLayer {
 impl StaticTraversalLayer {
     /// Rasterize geometry + semantic layers into a cell buffer.
     fn new(geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) -> Self {
+        let cached_cells = Self::rasterize(geometry, semantic, meta);
+        Self { cached_cells }
+    }
+
+    /// Rebuild the static cache for a new window position.
+    fn rebuild(&mut self, geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) {
+        self.cached_cells = Self::rasterize(geometry, semantic, meta);
+    }
+
+    fn rasterize(geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) -> Vec<u8> {
         let mut cached_cells = vec![traversal_cost::UNKNOWN; meta.cell_count()];
 
         // 1. Mark walkable areas as FREE.
@@ -295,7 +381,7 @@ impl StaticTraversalLayer {
             }
         }
 
-        Self { cached_cells }
+        cached_cells
     }
 }
 
@@ -584,6 +670,7 @@ mod tests {
             inscribed_radius: 0.3,
             inflation_radius: 1.0,
             obstacle_ttl_ms: 3000,
+            window_radius: 0.0, // full-map for legacy tests
         }
     }
 
@@ -654,6 +741,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         assert!(grid.width() > 0);
         assert!(grid.height() > 0);
@@ -666,6 +754,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         // Center of walkable area, away from obstacle
         assert!(grid.is_passable(1.0, 1.0));
@@ -678,6 +767,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         // Center of obstacle (4..6, 4..6)
         assert!(grid.is_lethal(5.0, 5.0));
@@ -690,6 +780,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         assert_eq!(grid.traversal_at(100.0, 100.0), traversal_cost::UNKNOWN);
         assert!(grid.is_lethal(100.0, 100.0)); // UNKNOWN >= LETHAL
@@ -706,6 +797,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &config,
+            (5.0, 5.0),
         );
         // Outside walkable area but within grid bounds — still UNKNOWN
         // because compute_bounds adds padding beyond the walkable polygon.
@@ -743,7 +835,7 @@ mod tests {
             inscribed_radius: 0.0,
             ..default_config()
         };
-        let grid = TraversalGrid::from_world_model(&geo, &simple_semantic(), &config);
+        let grid = TraversalGrid::from_world_model(&geo, &simple_semantic(), &config, (5.0, 5.0));
         assert!(grid.is_lethal(2.5, 2.5));
     }
 
@@ -774,7 +866,7 @@ mod tests {
             inscribed_radius: 0.0,
             ..default_config()
         };
-        let grid = TraversalGrid::from_world_model(&simple_geometry(), &semantic, &config);
+        let grid = TraversalGrid::from_world_model(&simple_geometry(), &semantic, &config, (5.0, 5.0));
         assert!(grid.is_lethal(8.0, 8.0));
     }
 
@@ -791,6 +883,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &config,
+            (5.0, 5.0),
         );
         assert!(grid.is_passable(1.0, 1.0));
 
@@ -816,6 +909,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &config,
+            (5.0, 5.0),
         );
 
         grid.add_dynamic_obstacles(&[ObstaclePoint {
@@ -840,11 +934,13 @@ mod tests {
             inscribed_radius: 0.3,
             inflation_radius: 1.5,
             obstacle_ttl_ms: 3000,
+            window_radius: 0.0,
         };
         let grid = TraversalGrid::from_world_model(
             &simple_geometry(),
             &simple_semantic(),
             &config,
+            (5.0, 5.0),
         );
 
         // Cell right next to obstacle edge should have non-zero cost.
@@ -863,11 +959,13 @@ mod tests {
             inscribed_radius: 0.2,
             inflation_radius: 2.0,
             obstacle_ttl_ms: 3000,
+            window_radius: 0.0,
         };
         let grid = TraversalGrid::from_world_model(
             &simple_geometry(),
             &simple_semantic(),
             &config,
+            (5.0, 5.0),
         );
 
         let cost_close = grid.traversal_at(3.5, 5.0);
@@ -896,6 +994,7 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         let cells_first = grid.cells().to_vec();
         grid.recompute();
@@ -911,6 +1010,7 @@ mod tests {
             &GeometryLayer::default(),
             &simple_semantic(),
             &default_config(),
+            (0.0, 0.0),
         );
         assert!(grid.width() >= 1);
         assert!(grid.height() >= 1);
@@ -924,9 +1024,162 @@ mod tests {
             &simple_geometry(),
             &simple_semantic(),
             &default_config(),
+            (5.0, 5.0),
         );
         let debug = format!("{grid:?}");
         assert!(debug.contains("TraversalGrid"));
         assert!(debug.contains("layers: 3"));
+    }
+
+    // ── Rolling window (TASK-030A) ──────────────────────────────────
+
+    #[test]
+    fn windowed_grid_has_fixed_size() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 5.0, // 10m × 10m window = 20×20 cells
+        };
+        let grid = TraversalGrid::from_world_model(
+            &simple_geometry(),
+            &simple_semantic(),
+            &config,
+            (5.0, 5.0),
+        );
+        assert_eq!(grid.width(), 20);
+        assert_eq!(grid.height(), 20);
+    }
+
+    #[test]
+    fn windowed_grid_center() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            window_radius: 5.0,
+            ..default_config()
+        };
+        let grid = TraversalGrid::from_world_model(
+            &simple_geometry(),
+            &simple_semantic(),
+            &config,
+            (3.0, 4.0),
+        );
+        let (cx, cy) = grid.center();
+        assert!((cx - 3.0).abs() < 0.01, "center x: {cx}");
+        assert!((cy - 4.0).abs() < 0.01, "center y: {cy}");
+    }
+
+    #[test]
+    fn windowed_grid_sees_obstacle_within_window() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 10.0, // 20m × 20m — covers the 10×10 map
+        };
+        let grid = TraversalGrid::from_world_model(
+            &simple_geometry(),
+            &simple_semantic(),
+            &config,
+            (5.0, 5.0),
+        );
+        // Obstacle at (4..6, 4..6) — within window.
+        assert!(grid.is_lethal(5.0, 5.0));
+        // Free space also within window.
+        assert!(grid.is_passable(1.0, 1.0));
+    }
+
+    #[test]
+    fn windowed_grid_outside_window_is_unknown() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 2.0, // 4m × 4m — small window at center
+        };
+        let grid = TraversalGrid::from_world_model(
+            &simple_geometry(),
+            &simple_semantic(),
+            &config,
+            (5.0, 5.0), // window covers 3..7
+        );
+        // Point outside window.
+        assert_eq!(grid.traversal_at(0.5, 0.5), traversal_cost::UNKNOWN);
+    }
+
+    #[test]
+    fn recenter_moves_window() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 3.0, // 6m × 6m window
+        };
+        let geo = simple_geometry();
+        let sem = simple_semantic();
+        let mut grid = TraversalGrid::from_world_model(
+            &geo, &sem, &config, (2.0, 2.0),
+        );
+        // Center at (2,2), window covers (-1..5). Obstacle at (4..6) partially visible.
+        let (cx, cy) = grid.center();
+        assert!((cx - 2.0).abs() < 0.01);
+        assert!((cy - 2.0).abs() < 0.01);
+
+        // Recenter to (8, 8) — window covers (5..11). Free space at (9,9).
+        grid.recenter((8.0, 8.0), &geo, &sem, &config);
+        let (cx2, cy2) = grid.center();
+        assert!((cx2 - 8.0).abs() < 0.01, "recentered x: {cx2}");
+        assert!((cy2 - 8.0).abs() < 0.01, "recentered y: {cy2}");
+        // Point (9,9) should now be within window and passable.
+        assert!(grid.is_passable(9.0, 9.0));
+    }
+
+    #[test]
+    fn recenter_rebuilds_static_layer() {
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 1.5, // 3m×3m window — very small
+        };
+        let geo = simple_geometry();
+        let sem = simple_semantic();
+        // Window at (8,8) covers (6.5..9.5). Obstacle at (4..6) fully outside.
+        let mut grid = TraversalGrid::from_world_model(
+            &geo, &sem, &config, (8.0, 8.0),
+        );
+        // Point (5.0, 5.0) is outside window → UNKNOWN (not LETHAL from obstacle).
+        assert_eq!(grid.traversal_at(5.0, 5.0), traversal_cost::UNKNOWN);
+
+        // Recenter to (5, 5) — window covers (3.5..6.5). Obstacle now visible.
+        grid.recenter((5.0, 5.0), &geo, &sem, &config);
+        assert!(grid.is_lethal(5.0, 5.0), "obstacle should be visible after recenter");
+    }
+
+    #[test]
+    fn full_map_mode_when_window_radius_zero() {
+        // window_radius = 0 → legacy full-map behavior.
+        let config = TraversalConfig {
+            resolution: 0.5,
+            inscribed_radius: 0.0,
+            inflation_radius: 0.0,
+            obstacle_ttl_ms: 3000,
+            window_radius: 0.0,
+        };
+        let grid = TraversalGrid::from_world_model(
+            &simple_geometry(),
+            &simple_semantic(),
+            &config,
+            (0.0, 0.0), // center ignored in full-map mode
+        );
+        // Grid should cover the full walkable area (10×10m → 22×22 cells with padding).
+        assert!(grid.width() > 20);
+        assert!(grid.is_lethal(5.0, 5.0)); // obstacle visible
+        assert!(grid.is_passable(1.0, 1.0)); // free space visible
     }
 }
