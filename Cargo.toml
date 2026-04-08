@@ -31,6 +31,11 @@ crossbeam-channel = "0.5"
 thiserror = "2"
 anyhow = "1"
 
+# Numeric / Parallel
+rand = "0.8"
+rand_distr = "0.4"
+rayon = "1"
+
 # Async
 tokio = { version = "1", features = ["full"] }
 
