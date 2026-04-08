@@ -725,6 +725,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "probe-event"
 version = "0.1.0"
 dependencies = [
@@ -762,6 +769,7 @@ version = "0.1.0"
 dependencies = [
  "probe-adapter",
  "probe-clock",
+ "probe-device",
  "probe-math",
  "probe-world",
  "rand 0.8.5",

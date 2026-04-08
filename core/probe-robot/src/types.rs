@@ -382,6 +382,15 @@ impl RobotVelocity {
     }
 }
 
+// ── Device types (re-exported from probe-device) ──────────────────────
+pub use probe_device::{
+    ScannerType, LaserScan2D, SafetyFieldStatus, Point3D, PointCloud3D,
+    CameraIntrinsics, DepthImage, ScanData,
+    ImuCapability, ImuData,
+    SensorStatus, SensorHealth,
+    MountingPosition,
+};
+
 // ── Traversal Constants ─────────────────────────────────────────────────
 
 /// Well-known cost values for [`TraversalGrid`] cells.

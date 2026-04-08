@@ -12,8 +12,8 @@
 | 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한), ADR-006 (Port Architecture) |
 | 의존 | MS-002 |
 | 상태 | In Progress |
-| Task 범위 | TASK-020 ~ TASK-043 + TASK-028A, TASK-039A |
-| 테스트 | 392 tests (누적, Phase 2.5 기준) |
+| Task 범위 | TASK-020 ~ TASK-043 + TASK-028A, TASK-039A~039D |
+| 테스트 | 574 tests (누적, Phase 4 진행 중) |
 
 ---
 
@@ -69,17 +69,17 @@
 | TASK-032 | MPPI Local Planner + Cost Function 시스템 | Planned |
 | TASK-033 | Node-Link 그래프 + 5-Node 슬라이딩 윈도우 | Planned |
 
-### Phase 4: 위치 추종 (TASK-034~036) — Planned
+### Phase 4: 위치 추종 (TASK-034~036) — In Progress
 
-> 📌 **구현 전 ADR-006 §1.2 (디바이스 Port) 참조 필수** — TASK-034는 로컬라이제이션용 최소 센서 인터페이스만 정의. 전체 DeviceInfo + 카테고리 Port 확장은 MS-010 Phase 1에서 수행.
+> 📌 **ADR-006 §1.2 (디바이스 Port) 참조** — TASK-034는 로컬라이제이션용 최소 센서 인터페이스만 정의. 전체 DeviceInfo + 카테고리 Port 확장은 MS-010 Phase 1에서 수행.
 
 | Task | 제목 | 상태 |
 |------|------|------|
-| TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | Planned |
+| TASK-034 | 센서 인터페이스 trait — 3종 ScanData + ImuCapability + SensorHealth | Done |
 | TASK-035 | 반사판 기반 로컬라이제이션 | Planned |
 | TASK-036 | SBRH 하이브리드 (반사판+SLAM) | Planned |
 
-### Phase 5: 시스템 인프라 (TASK-037~039A) — Planned
+### Phase 5: 시스템 인프라 + BMS (TASK-037~039D) — Planned
 
 > 📌 **구현 전 ADR-006 §2, §4 참조** — 스레드/태스크 아키텍처, 크레이트 구조 정합성 확인.
 
@@ -89,6 +89,9 @@
 | TASK-038 | TransformTree (map→odom→base_link) | Planned |
 | TASK-039 | 필터 크레이트 (EWMA, ParticleFilter) | Planned |
 | TASK-039A | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | Planned |
+| TASK-039B | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 20+, Master/Slave) | Planned |
+| TASK-039C | ContactorPort (Main/Charge contactor 이중화 제어) | Planned |
+| TASK-039D | BMS → SafetySpeedLimit 연동 (저배터리 감속 → 충전 스테이션 복귀 트리거) | Planned |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 

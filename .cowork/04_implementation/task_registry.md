@@ -76,7 +76,7 @@
 | TASK-032 | MPPI Local Planner + Cost Function 시스템 | MS-004 | INT-004 | Forge | Planned | TASK-029, TASK-025 | 📌 ADR-010, DWA→MPPI 전환, 10종 Cost Function |
 | TASK-033 | Node-Link 그래프 + Node Step 슬라이딩 윈도우 (5-Node) | MS-004 | INT-004 | Forge | Planned | TASK-003, TASK-024 | Layout 경로 추종 핵심 |
 | | **MS-004 — (Phase 4: 위치 추종)** 📌 ADR-006 §1.2 참조 (TASK-034 범위: 로컬라이제이션용 최소 인터페이스만, 전체 DevicePort는 MS-010) | | | | | | |
-| TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | MS-004 | INT-003 | Forge | Planned | TASK-009 | 📌 ADR-006 §1.2 |
+| TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | MS-004 | INT-003 | Forge | Done | TASK-009 | 📌 ADR-006 §1.2, 3종 ScanData + ImuCapability + SensorHealth, 24 tests |
 | TASK-035 | 반사판 기반 로컬라이제이션 (삼각형 매칭, Motion Compensation) | MS-004 | INT-003 | Forge | Planned | TASK-034, TASK-024 | ~2,000줄 핵심 알고리즘 |
 | TASK-036 | SBRH 하이브리드 (반사판+SLAM) + Dynamic TF | MS-004 | INT-003 | Forge | Planned | TASK-035 | 센서 퓨전 |
 | | **MS-004 — (Phase 5: 시스템 인프라)** 📌 ADR-006 §2, §4 참조 | | | | | | |
@@ -84,6 +84,8 @@
 | TASK-038 | TransformTree (map→odom→base_link 프레임 체인) | MS-004 | INT-003 | Forge | Planned | TASK-024 | |
 | TASK-039 | 필터 크레이트 (EWMA, CoordinateLWMA, ParticleFilter) | MS-004 | INT-003 | Forge | Planned | TASK-024 | |
 | TASK-039A | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | MS-004 | INT-003 | Forge | Planned | 없음 | 📌 ADR-006 §4, MS-008 Agent + Robot Server 공용 |
+| TASK-039C | ContactorPort (Main/Charge contactor 이중화, 전원 릴레이 제어) | MS-004 | INT-003 | Forge | Planned | TASK-039B | 안전 차단 + 충전 접점 |
+| TASK-039D | BMS → SafetySpeedLimit 연동 (저배터리 감속 → 충전 스테이션 복귀 트리거) | MS-004 | INT-003 | Forge | Planned | TASK-039B, TASK-027 | TASK-027 AlarmGrade 확장 |
 | | **MS-004 — (Phase 6: 고급 경로 계획)** | | | | | | |
 | TASK-040 | Hybrid A* Planner (Dubins/RS 모션 모델, 비홀로노믹 글로벌 플래너) | MS-004 | INT-004 | Forge | Planned | TASK-029, TASK-030 | 📌 ADR-007, State Lattice에서 변경 |
 | TASK-041 | 드라이브 타입별 PathPlanner — 경로 추종 (Diff/Single/Double/Mecanum) | MS-004 | INT-003 | Forge | Planned | TASK-020~023, TASK-031, TASK-033 | |
@@ -99,7 +101,8 @@
 | TASK-048 | plugins/probe-plugin-traffic (TrafficManagement 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | |
 | TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | MS-005 | INT-004 | Forge | Planned | TASK-044~048 | servers/fleet |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-005 | INT-004 | Forge | Planned | TASK-049 | ADR-003 |
-| TASK-051 | Fleet Server E2E 테스트 | MS-005 | INT-004 | Sage | Planned | TASK-049~050 | |
+| TASK-050A | ChargerPort + WirelessChargerPort trait + 충전 스케줄링 (Fleet 배정 → 충전 → 복귀) | MS-005 | INT-004 | Forge | Planned | TASK-049, TASK-039B | FINETECH TCP, In2Power, BmsPort 연동 |
+| TASK-051 | Fleet Server E2E 테스트 | MS-005 | INT-004 | Sage | Planned | TASK-049~050A | |
 | | **MS-006 — Simulation & Replay** 📌 ADR-006 §4 참조 (가상 디바이스 Port Trait) | | | | | | |
 | TASK-052 | Simulation Server 조립 (probe-robot + 가상 센서) | MS-006 | INT-003 | Forge | Planned | TASK-010, TASK-011 | 📌 ADR-006 — probe-device-virtual (MS-010 TASK-087) 활용 |
 | TASK-053 | Event Log 3계층 파이프라인 (File → Redis → TimescaleDB) | MS-006 | INT-002 | Forge | Planned | TASK-004, TASK-050 | ADR-003 |
@@ -113,7 +116,6 @@
 | TASK-060 | 관제 뷰 (실시간 맵, KPI 대시보드, Live Rewind) | MS-007 | INT-005 | Lux | Planned | TASK-057, TASK-049 | ui_spec §3.2, 📌 ADR-006 §6 WebGL 공통 |
 | TASK-060A | 키오스크 뷰 (구역별 대형 스크린, 전체화면, 자동 새로고침) | MS-007 | INT-005 | Lux | Planned | TASK-060 | 📌 ADR-006 §6, WebGL 공통 엔진 활용 |
 | TASK-060B | 관제 라이브 뷰 (WebRTC 플레이어 컴포넌트, 온디맨드 영상) | MS-007 | INT-005 | Lux | Planned | TASK-060, TASK-097 | 📌 ADR-006 §6, MS-011 Phase 4 연계 |
-| TASK-061 | 주행 뷰 (로봇 상태, 수동 제어, E-Stop) | MS-007 | INT-005 | Lux | Planned | TASK-057, TASK-049 | ui_spec §3.3, 새 창 전략 |
 | TASK-062 | 분석 뷰 (Replay, Benchmark, Event Log 검색) | MS-007 | INT-005 | Lux | Planned | TASK-057, TASK-054 | ui_spec §3.4 |
 | TASK-063 | WASM 통합 (probe-world, probe-event) | MS-007 | INT-005 | Lux | Planned | TASK-006, TASK-057 | |
 | | **MS-008 — Agent, OTA & Order Sim** 📌 ADR-006 §4 참조 (probe-system) | | | | | | |
@@ -142,11 +144,15 @@
 | | | | | | | | |
 | | **MS-010 — Device & Attachment Framework** 📌 ADR-006 §1.2~§1.3, §2~§5, §7 전면 참조 | | | | | | |
 | | **(Phase 1: Device Port Traits + 인프라)** | | | | | | |
-| TASK-081 | DeviceInfo 공통 trait + 카테고리 Port 정의 (Scanner/Vision/IMU/BMS/IoMap/Joystick) | MS-010 | INT-003 | Forge | Planned | TASK-034 | 📌 ADR-006 §1.2, core/probe-robot/device.rs |
+| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort | MS-010 | INT-003 | Forge | Planned | TASK-034 | 📌 ADR-006 §1.2, Scanner/IMU는 TASK-034 완료, BMS는 MS-004 이관 |
+| TASK-081B | IndicatorPort (Tower Lamp RGBY, Safety Lamp, Direction Lamp, Guide Lamp, Buzzer, Speaker) | MS-010 | INT-003 | Forge | Planned | TASK-081 | 출력 전용 액추에이터, I/O 기반 |
+| TASK-081C | IdentSensorPort (BarcodeReader, QRCodeReader, DistanceSensor) | MS-010 | INT-003 | Forge | Planned | TASK-081 | Ethernet/Modbus 연결, 위치 식별용 |
+| TASK-081D | AbsoluteEncoderPort (외장 앱솔루트 엔코더, SSI/BiSS/EnDat, Rotary/Linear) | MS-010 | INT-003 | Forge | Planned | TASK-081 | Motor 내장과 별도, 독립 통신 |
 | TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | MS-010 | INT-003 | Forge | Planned | TASK-081, TASK-028 | 📌 ADR-006 §2, probe-runtime 확장 |
 | TASK-083 | JoystickThread RT 스레드 (10ms 전용) + DeviceTask\<Connectable\> | MS-010 | INT-003 | Forge | Planned | TASK-081, TASK-028 | 📌 ADR-006 §2, 전용 OS 스레드 |
 | | **(Phase 2: Attachment Port Traits + 서브 런타임)** | | | | | | |
 | TASK-084 | AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort 정의 + AttachmentState | MS-010 | INT-003 | Forge | Planned | TASK-081 | 📌 ADR-006 §1.3, core/probe-robot/attachment.rs |
+| TASK-084A | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | MS-010 | INT-003 | Forge | Planned | TASK-084 | HAWE CAN_IO, Attachment 확장 |
 | TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | MS-010 | INT-003 | Forge | Planned | TASK-084, TASK-028 | 📌 ADR-006 §3, MS-009 연계 |
 | | **(Phase 3: 설정 기반 조립)** | | | | | | |
 | TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | MS-010 | INT-003 | Forge | Planned | TASK-081~085 | 📌 ADR-006 §5, trait object 조립 |
@@ -169,7 +175,8 @@
 | TASK-096 | 알고리즘 외부 제공 SDK (4 Tier: Rust / DynLib / WASM / gRPC) | MS-011 | INT-003 | Forge | Planned | TASK-028 | 📌 ADR-006 §1.1 핵심원칙5, SDK + 테스트 하네스 |
 | | **(Phase 4: 영상 스트리밍)** | | | | | | |
 | TASK-097 | VideoStreamPort (RTSP + WebRTC 온디맨드) | MS-011 | INT-003 | Forge | Planned | 없음 | 📌 ADR-006 §1.5, DVR 분리, 동시 시청 제한 |
-| TASK-098 | MS-011 통합 테스트 (통신/서비스/시설/영상 전체 플로우) | MS-011 | INT-001~007 | Sage | Planned | TASK-090~097 | E2E 검증 |
+| TASK-097A | CctvPort PTZ 제어 (Pan/Tilt/Zoom, Modbus TCP 서보) | MS-011 | INT-003 | Forge | Planned | TASK-097 | ServoStar 참조, 관제 연동 |
+| TASK-098 | MS-011 통합 테스트 (통신/서비스/시설/영상 전체 플로우) | MS-011 | INT-001~007 | Sage | Planned | TASK-090~098 | E2E 검증 |
 
 - `담당`: `Human` / `AI` / `Role-*` / `(Role-* 인수자)`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done`

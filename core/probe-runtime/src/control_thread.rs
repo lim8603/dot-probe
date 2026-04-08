@@ -369,6 +369,10 @@ fn localization_loop(
 
         let input = LocalizationInput {
             odometry_pose: port.output().pose,
+            scan: None,       // TODO(TASK-081): wire ScannerPort data
+            scan_health: None,
+            imu: None,        // TODO(TASK-081): wire ImuPort data
+            imu_health: None,
             timestamp_ms,
         };
         port.update(&input);
@@ -446,6 +450,8 @@ fn perception_loop(
 
         let input = PerceptionInput {
             pose: Pose::ORIGIN,
+            scan: None,       // TODO(TASK-081): wire ScannerPort data
+            scan_health: None,
             timestamp_ms,
         };
         port.update(&input);

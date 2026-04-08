@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-08 (#018) |
-| 참조 세션 로그 | session_2026-04-08_001.md (#018) |
+| 마지막 갱신일 | 2026-04-08 (#019) |
+| 참조 세션 로그 | session_2026-04-08_002.md (#019) |
 
 ---
 
@@ -48,20 +48,21 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 4: **TASK-034~036** (센서 인터페이스, 반사판 로컬라이제이션, SBRH)
-2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
+1. MS-004 Phase 4: **TASK-035** (반사판 기반 로컬라이제이션 — 삼각형 매칭, Motion Compensation)
+2. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
+3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #018**: TASK-032 + TASK-033 완료, MS-004 Phase 3 완료
-- 리서치: DWA→MPPI 전환 결정, ADR-010 등록
-- MPPI: DynamicsModel 4종 + CostFn 10종 + rayon K=2000 + MppiNavigator (24 tests)
-- Node-Link: 5-Node 윈도우 (Passed/Target/Next/Lookahead) + LinkProgress 10% throttle (19 tests)
-- NPU/GPU 가속 아키텍처 설계: ort(Perception) + wgpu(MPPI) + MppiBackend trait
-- 영향 범위: ADR-006/007/009 전체 DWA→MPPI 치환, 사이클 50ms
+- **세션 #019**: TASK-034 완료, MS-004 Phase 4 시작
+- 리서치: 5종 스캐너 타입 + IMU Capability + 센서 상태 관리 패턴 조사
+- 3종 ScanData enum (LaserScan2D/PointCloud3D/DepthImage) + ScannerPort trait
+- ImuCapability bitflags (GYRO/ACCEL/MAG/ORIENT) + ImuPort trait
+- SensorHealth (Ok/Stale/Error) — MS-010 Connectable 확장 경로 확보
+- LocalizationInput/PerceptionInput에 센서 데이터 + health 필드 추가
+- 574 tests (+24), docs/research/ 리서치 문서 신설
 
 ---
 
@@ -96,3 +97,4 @@
 | #016 | 2026-04-06 | ADR-006 커버리지 검사, GAP 10건 해소, 신규 TASK 22건, MS-010/011 세분화 |
 | #017 | 2026-04-07 | TASK-030/030A/031 구현, ADR-007/008/009, docs/algorithms/ 신설, 507 tests |
 | #018 | 2026-04-08 | TASK-032 리서치, DWA→MPPI 전환, ADR-010, NPU/GPU 가속 아키텍처 |
+| #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait (3종 ScanData + ImuCapability + SensorHealth), 574 tests |

@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-032/033 Done, 다음: TASK-034 (센서) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | TASK-034 Done, 다음: TASK-035 (반사판 로컬라이제이션) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-08 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-08_001.md (#018) |
+| 참조 세션 로그 | session_2026-04-08_002.md (#019) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 3 완료 (A* + Smoother + MPPI + Node-Link), 550 tests. ADR-007~010 결정. 다음: Phase 4 (센서/로컬라이제이션) 또는 MS-003 (서버).
+**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-034 Done), 574 tests. ADR-007~010 결정. 다음: TASK-035 (반사판 로컬라이제이션) 또는 MS-003 (서버).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,21 +70,21 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 4: **TASK-034~036** (센서 인터페이스, 반사판 로컬라이제이션, SBRH)
-2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
+1. MS-004 Phase 4: **TASK-035** (반사판 기반 로컬라이제이션 — 삼각형 매칭, Motion Compensation)
+2. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
+3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #018**: TASK-032 + TASK-033 완료, MS-004 Phase 3 완료
-- ADR-010: DWA→MPPI 전환, DoubleSteer 3D 모델, 사이클 50ms
-- MPPI: DynamicsModel 4종 + CostFn 10종 + rayon K=2000, 24 tests
-- Node-Link: 5-Node 윈도우 + LinkProgress + 10% throttle, 19 tests
-- NPU/GPU 가속 아키텍처 설계 (ort + wgpu)
-- 다음: Phase 4 (센서/로컬라이제이션) 또는 MS-003 (서버)
+- **세션 #019**: TASK-034 완료, MS-004 Phase 4 시작
+- 센서 리서치: 5종 스캐너 타입 조사 → 3종 ScanData enum (LaserScan2D/PointCloud3D/DepthImage)
+- IMU Capability bitflags: GYROSCOPE/ACCELEROMETER/MAGNETOMETER/ORIENTATION
+- SensorHealth: Ok/Stale/Error 3상태 + MS-010 확장 경로 확보
+- ScannerPort/ImuPort trait + StubScanner/StubImu, 24 tests 추가 (574 total)
+- 다음: TASK-035 (반사판 로컬라이제이션) → TASK-036 (SBRH)
 
 ---
 
@@ -137,6 +137,9 @@
 | `core/probe-robot/src/motion.rs` | VelocityShaper, 4사분면 ramp, arrival_speed_limit, apply_arrival_limit | TASK-025~026 |
 | `core/probe-robot/src/safety.rs` | SafetySpeedLimit (ISO 3691-4), 4단계 AlarmGrade, 이중 속도 제한 | TASK-027 |
 | `core/probe-robot/src/types.rs` | AlarmGrade Emergency/Caution 추가, VelocityCommand scaled/clamped | TASK-027 |
+| `core/probe-device/` (신규 크레이트) | 센서 타입 + Port traits + Stubs + MountingPosition, 25 tests | TASK-034, 크레이트 분리 |
+| `core/probe-robot/src/types.rs` | 센서 타입 → probe-device re-export | TASK-034 |
+| `docs/research/sensor_interface_survey.md` (신규) | 5종 스캐너 + IMU Capability + 센서 상태 관리 리서치 | TASK-034 |
 | `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
 | `core/probe-robot/src/port.rs` (신규) | LocalizationPort, NavigationPort, PerceptionPort trait + Stub 3종 | TASK-028 |
 | `core/probe-runtime/` (신규 크레이트) | 프로세스 아키텍처: 6스레드 + Supervisor + AsyncBridge | TASK-028 |
@@ -168,14 +171,14 @@
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Robot Control Enrichment | In Progress | Phase 1 Done (TASK-020~024), Phase 2 시작 (TASK-025 Done) |
-| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 |
+| Milestone | MS-004 | Robot Control Enrichment | In Progress | Phase 4 진행 중, BMS 삽입(039B~D), TASK-020~043 + 028A/039A~D |
+| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 050A (충전) |
 | Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |
 | Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
 | Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
-| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089A, ADR-006 (Device/Attachment/Factory/예지보전) |
-| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098, ADR-006 (통신/서비스/시설/SDK/영상) |
+| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089A + 081A~D/084A (GAP 해소 6건) |
+| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098 + 096A/097A (MCU/CCTV) |
 
 - `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `Milestone`: `Planned` / `In Progress` / `Review` / `Done`

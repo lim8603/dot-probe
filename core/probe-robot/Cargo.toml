@@ -8,6 +8,7 @@ description = "RobotRuntime domain logic — state machine, kinematics, safety, 
 
 [dependencies]
 probe-adapter = { path = "../probe-adapter" }
+probe-device = { path = "../probe-device" }
 probe-clock = { path = "../probe-clock" }
 probe-math = { path = "../probe-math" }
 probe-world = { path = "../probe-world" }

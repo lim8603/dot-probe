@@ -20,7 +20,9 @@
 //!   }
 //! ```
 
-use crate::types::{Pose, VelocityCommand};
+use crate::types::Pose;
+use crate::types::VelocityCommand;
+use probe_device::{ImuData, ScanData, SensorHealth};
 
 // ── Shared types for port I/O ──────────────────────────────────────────
 
@@ -67,8 +69,15 @@ pub struct PerceptionOutput {
 pub struct LocalizationInput {
     /// Odometry-based pose estimate (from forward kinematics integration).
     pub odometry_pose: Pose,
-    /// Raw sensor data placeholder — will be extended with `LaserScan`, IMU
-    /// in TASK-034+. For now, algorithms can use odometry only.
+    /// Latest laser/LiDAR scan data. `None` if no scanner is configured.
+    pub scan: Option<ScanData>,
+    /// Scanner health status. `None` if no scanner is configured.
+    pub scan_health: Option<SensorHealth>,
+    /// Latest IMU reading. `None` if no IMU is configured.
+    pub imu: Option<ImuData>,
+    /// IMU health status. `None` if no IMU is configured.
+    pub imu_health: Option<SensorHealth>,
+    /// Monotonic timestamp in milliseconds.
     pub timestamp_ms: u64,
 }
 
@@ -142,8 +151,11 @@ pub trait NavigationPort: Send + Sync {
 pub struct PerceptionInput {
     /// Current robot pose (from localization).
     pub pose: Pose,
-    /// Raw sensor data placeholder — will be extended with `LaserScan`
-    /// in TASK-034. For now, stub implementations return no obstacles.
+    /// Latest laser/LiDAR scan data for obstacle detection. `None` if no scanner.
+    pub scan: Option<ScanData>,
+    /// Scanner health status. `None` if no scanner is configured.
+    pub scan_health: Option<SensorHealth>,
+    /// Monotonic timestamp in milliseconds.
     pub timestamp_ms: u64,
 }
 
@@ -305,6 +317,10 @@ mod tests {
         let mut loc = StubLocalization::new(Pose::ORIGIN);
         let input = LocalizationInput {
             odometry_pose: Pose::new(1.0, 2.0, 0.5),
+            scan: None,
+            scan_health: None,
+            imu: None,
+            imu_health: None,
             timestamp_ms: 100,
         };
         loc.update(&input);
@@ -376,6 +392,8 @@ mod tests {
         let mut per = StubPerception::new();
         let input = PerceptionInput {
             pose: Pose::ORIGIN,
+            scan: None,
+            scan_health: None,
             timestamp_ms: 250,
         };
         per.update(&input);
