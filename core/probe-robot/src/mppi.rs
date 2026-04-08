@@ -675,6 +675,115 @@ pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
     costs
 }
 
+// ── NavigationPort adapter ─────────────────────────────────────────────
+
+use crate::port::{NavigationPort, NavigationInput, NavigationOutput};
+
+/// MPPI-based [`NavigationPort`] implementation.
+///
+/// Wraps [`MppiPlanner`] with path/grid state management so it can be
+/// driven by the standard `AlgorithmThread` loop in `probe-runtime`.
+pub struct MppiNavigator {
+    planner: MppiPlanner,
+    grid: TraversalGrid,
+    path: Vec<Waypoint>,
+    goal: Option<Pose>,
+    last_output: NavigationOutput,
+    arrival_threshold: f64,
+}
+
+impl MppiNavigator {
+    pub fn new(
+        config: MppiConfig,
+        dynamics: Box<dyn DynamicsModel>,
+        costs: Vec<Box<dyn CostFn>>,
+        grid: TraversalGrid,
+    ) -> Self {
+        Self {
+            planner: MppiPlanner::new(config, dynamics, costs),
+            grid,
+            path: Vec::new(),
+            goal: None,
+            last_output: NavigationOutput {
+                velocity: VelocityCommand::ZERO,
+                remaining_waypoints: 0,
+                goal_reached: false,
+                timestamp_ms: 0,
+            },
+            arrival_threshold: 0.05,
+        }
+    }
+
+    /// Set the global path for MPPI to follow.
+    pub fn set_path(&mut self, path: Vec<Waypoint>) {
+        self.path = path;
+    }
+
+    /// Mutable access to the internal traversal grid (for dynamic obstacle updates).
+    pub fn grid_mut(&mut self) -> &mut TraversalGrid {
+        &mut self.grid
+    }
+}
+
+impl NavigationPort for MppiNavigator {
+    fn name(&self) -> &str { "MppiNavigator" }
+
+    fn interval_ms(&self) -> u64 { 50 }
+
+    fn update(&mut self, input: &NavigationInput) {
+        let goal = match self.goal {
+            Some(g) => g,
+            None => {
+                self.last_output.velocity = VelocityCommand::ZERO;
+                self.last_output.timestamp_ms = input.timestamp_ms;
+                return;
+            }
+        };
+
+        // Check arrival.
+        let dist = ((goal.x - input.pose.x).powi(2) + (goal.y - input.pose.y).powi(2)).sqrt();
+        if dist < self.arrival_threshold {
+            self.last_output.velocity = VelocityCommand::ZERO;
+            self.last_output.goal_reached = true;
+            self.last_output.remaining_waypoints = 0;
+            self.last_output.timestamp_ms = input.timestamp_ms;
+            return;
+        }
+
+        let state = [input.pose.x, input.pose.y, input.pose.theta];
+        let cmd = self.planner.plan(state, &self.grid, &self.path, goal);
+
+        self.last_output = NavigationOutput {
+            velocity: cmd,
+            remaining_waypoints: self.path.len(),
+            goal_reached: false,
+            timestamp_ms: input.timestamp_ms,
+        };
+    }
+
+    fn output(&self) -> NavigationOutput {
+        self.last_output.clone()
+    }
+
+    fn set_goal(&mut self, goal: Pose) -> bool {
+        self.goal = Some(goal);
+        self.planner.reset();
+        self.last_output.goal_reached = false;
+        true
+    }
+
+    fn cancel(&mut self) {
+        self.goal = None;
+        self.planner.reset();
+        self.last_output.velocity = VelocityCommand::ZERO;
+        self.last_output.goal_reached = false;
+    }
+
+    fn has_goal(&self) -> bool {
+        self.goal.is_some() && !self.last_output.goal_reached
+    }
+}
+
 // ── Angle utility (inline to avoid circular dep on probe-math) ────────
 
 fn normalize_angle(a: f64) -> f64 {
@@ -959,5 +1068,94 @@ mod tests {
         // Near goal — active (endpoint 0.5m away).
         let near = [[0.0, 0.0, 0.0], [9.6, 0.0, 0.0]];
         assert!(cost_fn.cost(&near, &[[0.0; 3]], &ctx) > 0.0);
+    }
+
+    // ── MppiNavigator (NavigationPort) tests ──────────────────────────
+
+    fn make_navigator() -> MppiNavigator {
+        let dynamics = create_dynamics_model(KinematicsModel::Differential, 1.0);
+        let costs = default_costs(KinematicsModel::Differential);
+        let config = MppiConfig {
+            num_samples: 200,
+            time_steps: 20,
+            seed: Some(42),
+            ..MppiConfig::default()
+        };
+        let grid = empty_grid();
+        MppiNavigator::new(config, dynamics, costs, grid)
+    }
+
+    #[test]
+    fn navigator_no_goal_returns_zero() {
+        use crate::port::NavigationPort;
+        let mut nav = make_navigator();
+        let input = NavigationInput {
+            pose: Pose::new(0.0, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        let out = nav.output();
+        assert!(out.velocity.is_stopped(), "no goal → zero velocity");
+        assert!(!out.goal_reached);
+    }
+
+    #[test]
+    fn navigator_with_goal_produces_motion() {
+        use crate::port::NavigationPort;
+        let mut nav = make_navigator();
+        nav.set_goal(Pose::new(2.0, 0.0, 0.0));
+        nav.set_path(simple_path());
+
+        let input = NavigationInput {
+            pose: Pose::new(0.0, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        let out = nav.output();
+        assert!(out.velocity.linear > 0.0, "should move toward goal");
+        assert!(!out.goal_reached);
+        assert!(nav.has_goal());
+    }
+
+    #[test]
+    fn navigator_detects_arrival() {
+        use crate::port::NavigationPort;
+        let mut nav = make_navigator();
+        nav.set_goal(Pose::new(1.0, 0.0, 0.0));
+
+        let input = NavigationInput {
+            pose: Pose::new(1.0, 0.0, 0.0), // already at goal
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        let out = nav.output();
+        assert!(out.goal_reached, "should detect arrival");
+        assert!(out.velocity.is_stopped());
+    }
+
+    #[test]
+    fn navigator_cancel_stops() {
+        use crate::port::NavigationPort;
+        let mut nav = make_navigator();
+        nav.set_goal(Pose::new(2.0, 0.0, 0.0));
+        assert!(nav.has_goal());
+
+        nav.cancel();
+        assert!(!nav.has_goal());
+        assert!(nav.output().velocity.is_stopped());
+    }
+
+    #[test]
+    fn navigator_name_and_interval() {
+        use crate::port::NavigationPort;
+        let nav = make_navigator();
+        assert_eq!(nav.name(), "MppiNavigator");
+        assert_eq!(nav.interval_ms(), 50);
     }
 }

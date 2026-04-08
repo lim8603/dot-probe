@@ -45,7 +45,8 @@ pub use traversal::{TraversalGrid, TraversalConfig, TraversalLayer};
 pub use astar::{AStarPlanner, AStarConfig, PlannedPath, PlanError};
 pub use smoother::{PathSmoother, SmootherConfig};
 pub use mppi::{
-    MppiPlanner, MppiConfig, DynamicsModel, CostFn, CostContext,
+    MppiPlanner, MppiConfig, MppiNavigator,
+    DynamicsModel, CostFn, CostContext,
     DifferentialModel, SingleSteerModel, DoubleSteerModel, MecanumModel,
     create_dynamics_model, default_costs,
 };

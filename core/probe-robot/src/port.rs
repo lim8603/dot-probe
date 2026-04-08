@@ -110,7 +110,7 @@ pub struct NavigationInput {
 
 /// Port trait for navigation / path planning algorithms.
 ///
-/// Implementations: A* (TASK-030), DWA (TASK-032), SMAC Lattice (TASK-040),
+/// Implementations: A* (TASK-030), MPPI (TASK-032), SMAC Lattice (TASK-040),
 /// Node-Link graph following (TASK-033).
 pub trait NavigationPort: Send + Sync {
     /// Algorithm name for diagnostics.
