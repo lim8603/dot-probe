@@ -12,6 +12,7 @@ pub mod planner;
 pub mod astar;
 pub mod smoother;
 pub mod mppi;
+pub mod node_link;
 pub mod motor;
 pub mod port;
 pub mod safety;
@@ -44,6 +45,10 @@ pub use port::{
 pub use traversal::{TraversalGrid, TraversalConfig, TraversalLayer};
 pub use astar::{AStarPlanner, AStarConfig, PlannedPath, PlanError};
 pub use smoother::{PathSmoother, SmootherConfig};
+pub use node_link::{
+    NodeLinkFollower, NodeLinkNavigator, NodeLinkConfig,
+    NodeWindow, WindowNode, LinkProgress, NodeState, TransitionMode,
+};
 pub use mppi::{
     MppiPlanner, MppiConfig, MppiNavigator,
     DynamicsModel, CostFn, CostContext,

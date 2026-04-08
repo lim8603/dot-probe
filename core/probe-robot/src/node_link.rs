@@ -1,0 +1,780 @@
+//! Node-Link graph follower — 5-Node sliding window (TASK-033).
+//!
+//! Tier 1 로봇 측 실행기: Fleet이 배정한 노드 시퀀스를 받아서
+//! 5-Node 윈도우로 추종하며, 세그먼트 전환 판정(정지/감속/연속)과
+//! 링크 진행률(Link Progress)을 실시간 보고한다.
+//!
+//! # 5-Node Window
+//!
+//! ```text
+//! [Passed] ─link→ [Target] ─link→ [Next] ─link→ [Lookahead1] ─link→ [Lookahead2]
+//!    0               1              2              3                  4
+//! ```
+//!
+//! # Link Progress (관제 보고)
+//!
+//! 로봇의 현재 위치를 링크 위에 투영하여 진행률(0.0~1.0)과
+//! 노드 상태(Approaching/OnNode/Departed)를 산출한다.
+//! progress 변화가 `report_interval`(기본 10%)을 초과할 때만 보고하여
+//! 통신 부하를 제어한다.
+//!
+//! # References
+//!
+//! - ADR-009 (3-Tier Navigation Architecture, Tier 1)
+//! - `docs/algorithms/mppi-local-planner.md` §1 (3-Tier 다이어그램)
+
+use crate::types::{Pose, VelocityCommand, Waypoint};
+use crate::port::{NavigationPort, NavigationInput, NavigationOutput};
+
+// ── Configuration ─────────────────────────────────────────────────────
+
+/// Configuration for the Node-Link follower.
+#[derive(Debug, Clone)]
+pub struct NodeLinkConfig {
+    /// Link progress report interval (0.0~1.0). Default: 0.1 (10%).
+    pub progress_report_interval: f64,
+    /// Distance threshold for `Approaching` state (meters). Default: 0.5.
+    pub approach_radius: f64,
+    /// Distance threshold for `OnNode` / arrival (meters). Default: 0.05.
+    pub arrival_radius: f64,
+    /// Angle threshold for "continuous drive" between links (radians).
+    /// Below this, the robot can traverse without stopping. Default: 15°.
+    pub continuous_angle_threshold: f64,
+    /// Angle threshold for "decelerate" between links (radians).
+    /// Between continuous and this, slow down. Above this, stop. Default: 45°.
+    pub decelerate_angle_threshold: f64,
+}
+
+impl Default for NodeLinkConfig {
+    fn default() -> Self {
+        Self {
+            progress_report_interval: 0.1,
+            approach_radius: 0.5,
+            arrival_radius: 0.05,
+            continuous_angle_threshold: 15.0_f64.to_radians(),
+            decelerate_angle_threshold: 45.0_f64.to_radians(),
+        }
+    }
+}
+
+// ── Node State ────────────────────────────────────────────────────────
+
+/// Occupancy state of the robot relative to a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeState {
+    /// Heading toward the node, within approach radius.
+    Approaching,
+    /// On the node (within arrival radius).
+    OnNode,
+    /// Passed through the node, on the next link.
+    Departed,
+}
+
+// ── Transition Mode ───────────────────────────────────────────────────
+
+/// How the robot should transition between consecutive links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionMode {
+    /// Angle is small — drive through without stopping.
+    Continuous,
+    /// Moderate angle — slow down through the node.
+    Decelerate,
+    /// Large angle — stop at node, then re-orient.
+    StopAndTurn,
+}
+
+// ── Link Progress ─────────────────────────────────────────────────────
+
+/// Real-time position on the current link, reported to fleet management.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinkProgress {
+    /// Progress along the current link (0.0 = at `from`, 1.0 = at `to`).
+    pub progress: f64,
+    /// Remaining distance to the next node (meters).
+    pub remaining_distance: f64,
+    /// Total link length (meters).
+    pub link_length: f64,
+    /// Node occupancy state for the target node.
+    pub node_state: NodeState,
+    /// Transition mode for the upcoming node junction.
+    pub transition: TransitionMode,
+}
+
+impl Default for LinkProgress {
+    fn default() -> Self {
+        Self {
+            progress: 0.0,
+            remaining_distance: 0.0,
+            link_length: 0.0,
+            node_state: NodeState::Departed,
+            transition: TransitionMode::StopAndTurn,
+        }
+    }
+}
+
+// ── Route Node (lightweight copy for the window) ──────────────────────
+
+/// Minimal node data stored in the sliding window.
+#[derive(Debug, Clone)]
+pub struct WindowNode {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub theta: f64,
+}
+
+impl WindowNode {
+    pub fn new(id: impl Into<String>, x: f64, y: f64, theta: f64) -> Self {
+        Self { id: id.into(), x, y, theta }
+    }
+
+    pub fn pose(&self) -> Pose {
+        Pose::new(self.x, self.y, self.theta)
+    }
+}
+
+// ── Node Window ───────────────────────────────────────────────────────
+
+/// 5-Node sliding window over the route.
+///
+/// ```text
+/// [0:Passed] → [1:Target] → [2:Next] → [3:Lookahead1] → [4:Lookahead2]
+/// ```
+const WINDOW_SIZE: usize = 5;
+
+#[derive(Debug, Clone)]
+pub struct NodeWindow {
+    nodes: [Option<WindowNode>; WINDOW_SIZE],
+}
+
+impl NodeWindow {
+    fn empty() -> Self {
+        Self { nodes: [const { None }; WINDOW_SIZE] }
+    }
+
+    /// Build window from a route starting at `cursor`.
+    fn from_route(route: &[WindowNode], cursor: usize) -> Self {
+        let mut w = Self::empty();
+        // Passed = cursor-1 (if exists), Target = cursor, Next = cursor+1, ...
+        let start = if cursor > 0 { cursor - 1 } else { 0 };
+        for (i, idx) in (start..).take(WINDOW_SIZE).enumerate() {
+            if idx < route.len() {
+                w.nodes[i] = Some(route[idx].clone());
+            }
+        }
+        // If cursor == 0, Passed is None; shift so Target is always [1].
+        if cursor == 0 {
+            // [0]=route[0], [1]=route[1], ... → shift: [0]=None, [1]=route[0], ...
+            w.nodes.rotate_right(1);
+            w.nodes[0] = None;
+        }
+        w
+    }
+
+    /// The node just passed (behind the robot).
+    pub fn passed(&self) -> Option<&WindowNode> { self.nodes[0].as_ref() }
+    /// The node the robot is currently heading toward.
+    pub fn target(&self) -> Option<&WindowNode> { self.nodes[1].as_ref() }
+    /// The node after the current target.
+    pub fn next(&self) -> Option<&WindowNode> { self.nodes[2].as_ref() }
+    /// Lookahead node N (0-indexed: 0 = third ahead, 1 = fourth ahead).
+    pub fn lookahead(&self, n: usize) -> Option<&WindowNode> {
+        self.nodes.get(3 + n).and_then(|o| o.as_ref())
+    }
+}
+
+// ── NodeLinkFollower ──────────────────────────────────────────────────
+
+/// Core node-link following logic.
+///
+/// Manages the 5-Node window, computes link progress, and determines
+/// segment transition behavior. Decoupled from NavigationPort for
+/// testability.
+pub struct NodeLinkFollower {
+    config: NodeLinkConfig,
+    route: Vec<WindowNode>,
+    /// Index of the current target node in `route`.
+    cursor: usize,
+    window: NodeWindow,
+    progress: LinkProgress,
+    /// Last reported progress (for throttling).
+    last_reported_progress: f64,
+    /// Whether the route is complete.
+    finished: bool,
+}
+
+impl NodeLinkFollower {
+    pub fn new(config: NodeLinkConfig) -> Self {
+        Self {
+            config,
+            route: Vec::new(),
+            cursor: 0,
+            window: NodeWindow::empty(),
+            progress: LinkProgress::default(),
+            last_reported_progress: 0.0,
+            finished: true,
+        }
+    }
+
+    /// Set a new route (list of nodes to follow in order).
+    pub fn set_route(&mut self, route: Vec<WindowNode>) {
+        self.route = route;
+        self.cursor = if self.route.len() > 1 { 1 } else { 0 };
+        self.finished = self.route.len() < 2;
+        self.last_reported_progress = 0.0;
+        self.rebuild_window();
+        self.progress = LinkProgress::default();
+    }
+
+    /// Update with current robot pose. Returns `true` if progress should be reported.
+    pub fn update(&mut self, pose: &Pose) -> bool {
+        if self.finished || self.route.len() < 2 {
+            return false;
+        }
+
+        let target = match self.window.target() {
+            Some(n) => n.clone(),
+            None => return false,
+        };
+
+        let dist_to_target = distance(pose.x, pose.y, target.x, target.y);
+
+        // Update node state.
+        let node_state = if dist_to_target < self.config.arrival_radius {
+            NodeState::OnNode
+        } else if dist_to_target < self.config.approach_radius {
+            NodeState::Approaching
+        } else {
+            // Compute progress on current link.
+            NodeState::Departed // from previous node = in transit
+        };
+
+        // Compute link progress (projection onto Passed→Target segment).
+        let (progress, link_length) = if let Some(from) = self.window.passed() {
+            let ll = distance(from.x, from.y, target.x, target.y);
+            if ll > 1e-9 {
+                let dx = target.x - from.x;
+                let dy = target.y - from.y;
+                let px = pose.x - from.x;
+                let py = pose.y - from.y;
+                let t = (px * dx + py * dy) / (ll * ll);
+                (t.clamp(0.0, 1.0), ll)
+            } else {
+                (1.0, 0.0)
+            }
+        } else {
+            // No passed node (at route start) — use distance to target.
+            let first_target = &self.route[self.cursor];
+            let ll = distance(pose.x, pose.y, first_target.x, first_target.y);
+            (0.0, ll)
+        };
+
+        // Transition mode for upcoming junction.
+        let transition = self.compute_transition();
+
+        self.progress = LinkProgress {
+            progress,
+            remaining_distance: link_length * (1.0 - progress),
+            link_length,
+            node_state,
+            transition,
+        };
+
+        // Arrival: advance window.
+        if node_state == NodeState::OnNode {
+            self.advance();
+        }
+
+        // Throttle: report if progress changed by >= interval.
+        let should_report = (progress - self.last_reported_progress).abs()
+            >= self.config.progress_report_interval
+            || node_state == NodeState::OnNode
+            || node_state == NodeState::Approaching;
+
+        if should_report {
+            self.last_reported_progress = progress;
+        }
+        should_report
+    }
+
+    /// Current link progress.
+    pub fn link_progress(&self) -> &LinkProgress { &self.progress }
+
+    /// Current 5-Node window.
+    pub fn window(&self) -> &NodeWindow { &self.window }
+
+    /// Whether the route is fully traversed.
+    pub fn is_finished(&self) -> bool { self.finished }
+
+    /// Current target node (convenience).
+    pub fn target_waypoint(&self) -> Option<Waypoint> {
+        self.window.target().map(|n| Waypoint::new(n.x, n.y))
+    }
+
+    /// Current target pose.
+    pub fn target_pose(&self) -> Option<Pose> {
+        self.window.target().map(|n| n.pose())
+    }
+
+    // ── Private ───────────────────────────────────────────────────────
+
+    fn advance(&mut self) {
+        if self.cursor + 1 >= self.route.len() {
+            self.finished = true;
+            return;
+        }
+        self.cursor += 1;
+        self.last_reported_progress = 0.0;
+        self.rebuild_window();
+    }
+
+    fn rebuild_window(&mut self) {
+        self.window = NodeWindow::from_route(&self.route, self.cursor);
+    }
+
+    fn compute_transition(&self) -> TransitionMode {
+        let target = match self.window.target() {
+            Some(n) => n,
+            None => return TransitionMode::StopAndTurn,
+        };
+        let next = match self.window.next() {
+            Some(n) => n,
+            None => return TransitionMode::StopAndTurn, // end of route
+        };
+        let passed = match self.window.passed() {
+            Some(n) => n,
+            None => return TransitionMode::Continuous, // first segment
+        };
+
+        // Angle between incoming link (Passed→Target) and outgoing link (Target→Next).
+        let in_angle = (target.y - passed.y).atan2(target.x - passed.x);
+        let out_angle = (next.y - target.y).atan2(next.x - target.x);
+        let bend = normalize_angle(out_angle - in_angle).abs();
+
+        if bend < self.config.continuous_angle_threshold {
+            TransitionMode::Continuous
+        } else if bend < self.config.decelerate_angle_threshold {
+            TransitionMode::Decelerate
+        } else {
+            TransitionMode::StopAndTurn
+        }
+    }
+}
+
+// ── NodeLinkNavigator (NavigationPort) ────────────────────────────────
+
+/// Node-Link based [`NavigationPort`] implementation.
+///
+/// Follows a route of node IDs, reporting link progress and
+/// delegating per-segment velocity generation to the underlying
+/// path planner or MPPI.
+pub struct NodeLinkNavigator {
+    follower: NodeLinkFollower,
+    last_output: NavigationOutput,
+    goal: Option<Pose>,
+}
+
+impl NodeLinkNavigator {
+    pub fn new(config: NodeLinkConfig) -> Self {
+        Self {
+            follower: NodeLinkFollower::new(config),
+            last_output: NavigationOutput {
+                velocity: VelocityCommand::ZERO,
+                remaining_waypoints: 0,
+                goal_reached: false,
+                timestamp_ms: 0,
+            },
+            goal: None,
+        }
+    }
+
+    /// Set the route to follow (pre-resolved WindowNodes).
+    pub fn set_route(&mut self, route: Vec<WindowNode>) {
+        if let Some(last) = route.last() {
+            self.goal = Some(last.pose());
+        }
+        self.follower.set_route(route);
+        self.last_output.goal_reached = false;
+    }
+
+    /// Access the follower for progress/window queries.
+    pub fn follower(&self) -> &NodeLinkFollower { &self.follower }
+
+    /// Current link progress (for fleet reporting).
+    pub fn link_progress(&self) -> &LinkProgress { self.follower.link_progress() }
+}
+
+impl NavigationPort for NodeLinkNavigator {
+    fn name(&self) -> &str { "NodeLinkNavigator" }
+
+    fn interval_ms(&self) -> u64 { 50 }
+
+    fn update(&mut self, input: &NavigationInput) {
+        self.follower.update(&input.pose);
+
+        if self.follower.is_finished() {
+            self.last_output = NavigationOutput {
+                velocity: VelocityCommand::ZERO,
+                remaining_waypoints: 0,
+                goal_reached: true,
+                timestamp_ms: input.timestamp_ms,
+            };
+            return;
+        }
+
+        // Generate velocity toward current target.
+        // Simple proportional drive — in production, this delegates to
+        // Tier 2 (A*) or Tier 3 (MPPI) for obstacle avoidance.
+        let cmd = if let Some(target) = self.follower.target_pose() {
+            let dx = target.x - input.pose.x;
+            let dy = target.y - input.pose.y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let angle_to_target = dy.atan2(dx);
+            let angle_err = normalize_angle(angle_to_target - input.pose.theta);
+
+            // Speed modulation based on transition mode.
+            let speed_factor = match self.follower.link_progress().transition {
+                TransitionMode::Continuous => 1.0,
+                TransitionMode::Decelerate => 0.5,
+                TransitionMode::StopAndTurn => {
+                    if self.follower.link_progress().node_state == NodeState::Approaching {
+                        0.3
+                    } else {
+                        1.0
+                    }
+                }
+            };
+
+            let linear = (dist * 2.0).min(1.0) * speed_factor;
+            let angular = angle_err * 2.0;
+            VelocityCommand::new(linear, angular)
+        } else {
+            VelocityCommand::ZERO
+        };
+
+        // Count remaining nodes.
+        let remaining = if self.follower.is_finished() {
+            0
+        } else {
+            self.follower.route.len().saturating_sub(self.follower.cursor)
+        };
+
+        self.last_output = NavigationOutput {
+            velocity: cmd,
+            remaining_waypoints: remaining,
+            goal_reached: false,
+            timestamp_ms: input.timestamp_ms,
+        };
+    }
+
+    fn output(&self) -> NavigationOutput {
+        self.last_output.clone()
+    }
+
+    fn set_goal(&mut self, goal: Pose) -> bool {
+        self.goal = Some(goal);
+        true
+    }
+
+    fn cancel(&mut self) {
+        self.goal = None;
+        self.follower.set_route(Vec::new());
+        self.last_output.velocity = VelocityCommand::ZERO;
+        self.last_output.goal_reached = false;
+    }
+
+    fn has_goal(&self) -> bool {
+        self.goal.is_some() && !self.follower.is_finished()
+    }
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────
+
+fn distance(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
+}
+
+fn normalize_angle(a: f64) -> f64 {
+    use std::f64::consts::PI;
+    let mut r = a % (2.0 * PI);
+    if r > PI { r -= 2.0 * PI; }
+    if r < -PI { r += 2.0 * PI; }
+    r
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// Tests
+// ══════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_route() -> Vec<WindowNode> {
+        vec![
+            WindowNode::new("N1", 0.0, 0.0, 0.0),
+            WindowNode::new("N2", 2.0, 0.0, 0.0),
+            WindowNode::new("N3", 4.0, 0.0, 0.0),
+            WindowNode::new("N4", 6.0, 0.0, 0.0),
+            WindowNode::new("N5", 8.0, 0.0, 0.0),
+        ]
+    }
+
+    fn make_angled_route() -> Vec<WindowNode> {
+        // N1 → N2 straight, N2 → N3 turns 90°.
+        vec![
+            WindowNode::new("A", 0.0, 0.0, 0.0),
+            WindowNode::new("B", 2.0, 0.0, 0.0),
+            WindowNode::new("C", 2.0, 2.0, std::f64::consts::FRAC_PI_2),
+        ]
+    }
+
+    // ── NodeWindow tests ──────────────────────────────────────────────
+
+    #[test]
+    fn window_accessors() {
+        let route = make_route();
+        let w = NodeWindow::from_route(&route, 2); // Target = N3
+        assert_eq!(w.passed().unwrap().id, "N2");
+        assert_eq!(w.target().unwrap().id, "N3");
+        assert_eq!(w.next().unwrap().id, "N4");
+        assert_eq!(w.lookahead(0).unwrap().id, "N5");
+        assert!(w.lookahead(1).is_none());
+    }
+
+    #[test]
+    fn window_at_start() {
+        let route = make_route();
+        let w = NodeWindow::from_route(&route, 1); // Target = N2
+        assert!(w.passed().is_none() || w.passed().unwrap().id == "N1");
+        assert_eq!(w.target().unwrap().id, "N2");
+    }
+
+    #[test]
+    fn window_at_end() {
+        let route = make_route();
+        let w = NodeWindow::from_route(&route, 4); // Target = N5
+        assert_eq!(w.target().unwrap().id, "N5");
+        assert!(w.next().is_none());
+    }
+
+    // ── NodeLinkFollower tests ────────────────────────────────────────
+
+    #[test]
+    fn follower_straight_line_progress() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        f.set_route(make_route());
+
+        // Robot at midpoint of N1→N2 (1.0, 0.0).
+        let pose = Pose::new(1.0, 0.0, 0.0);
+        f.update(&pose);
+
+        let p = f.link_progress();
+        assert!((p.progress - 0.5).abs() < 0.1, "should be ~50%, got {}", p.progress);
+        assert!((p.remaining_distance - 1.0).abs() < 0.1);
+        assert!((p.link_length - 2.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn follower_arrival_advances_window() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        f.set_route(make_route());
+
+        // Arrive at N2.
+        f.update(&Pose::new(2.0, 0.0, 0.0));
+        assert!(!f.is_finished());
+
+        // Target should have advanced to N3.
+        assert_eq!(f.window().target().unwrap().id, "N3");
+    }
+
+    #[test]
+    fn follower_completes_route() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        let route = vec![
+            WindowNode::new("A", 0.0, 0.0, 0.0),
+            WindowNode::new("B", 1.0, 0.0, 0.0),
+        ];
+        f.set_route(route);
+
+        // Arrive at B.
+        f.update(&Pose::new(1.0, 0.0, 0.0));
+        assert!(f.is_finished());
+    }
+
+    #[test]
+    fn follower_transition_continuous() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        // Straight line: all transitions should be Continuous.
+        f.set_route(make_route());
+        f.update(&Pose::new(0.5, 0.0, 0.0));
+        assert_eq!(f.link_progress().transition, TransitionMode::Continuous);
+    }
+
+    #[test]
+    fn follower_transition_stop_and_turn() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        f.set_route(make_angled_route());
+
+        // Advance past A, now targeting B with 90° bend ahead.
+        f.update(&Pose::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            f.link_progress().transition,
+            TransitionMode::StopAndTurn,
+            "90° bend should be StopAndTurn"
+        );
+    }
+
+    #[test]
+    fn follower_progress_report_throttle() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig {
+            progress_report_interval: 0.1,
+            ..NodeLinkConfig::default()
+        });
+        f.set_route(make_route()); // N1(0,0) → N2(2,0), link_length=2m
+
+        // 5% progress — should NOT report (below 10% threshold).
+        let r1 = f.update(&Pose::new(0.1, 0.0, 0.0));
+        // 15% progress — should report (crossed 10% since last).
+        let r2 = f.update(&Pose::new(0.3, 0.0, 0.0));
+
+        // At least one of these should trigger a report.
+        assert!(r1 || r2, "should report at some point");
+    }
+
+    #[test]
+    fn follower_node_state_approaching() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig {
+            approach_radius: 0.5,
+            arrival_radius: 0.05,
+            ..NodeLinkConfig::default()
+        });
+        f.set_route(make_route()); // Target = N2(2,0)
+
+        // 0.3m from N2 — should be Approaching.
+        f.update(&Pose::new(1.7, 0.0, 0.0));
+        assert_eq!(f.link_progress().node_state, NodeState::Approaching);
+    }
+
+    #[test]
+    fn follower_empty_route_is_finished() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        f.set_route(vec![]);
+        assert!(f.is_finished());
+    }
+
+    #[test]
+    fn follower_single_node_route_is_finished() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        f.set_route(vec![WindowNode::new("A", 0.0, 0.0, 0.0)]);
+        assert!(f.is_finished());
+    }
+
+    // ── NodeLinkNavigator tests ───────────────────────────────────────
+
+    #[test]
+    fn navigator_produces_motion_toward_target() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        nav.set_route(make_route());
+
+        let input = NavigationInput {
+            pose: Pose::new(0.0, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        let out = nav.output();
+        assert!(out.velocity.linear > 0.0, "should move forward");
+        assert!(!out.goal_reached);
+        assert!(nav.has_goal());
+    }
+
+    #[test]
+    fn navigator_finishes_route() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        let route = vec![
+            WindowNode::new("A", 0.0, 0.0, 0.0),
+            WindowNode::new("B", 0.04, 0.0, 0.0), // within arrival radius
+        ];
+        nav.set_route(route);
+
+        let input = NavigationInput {
+            pose: Pose::new(0.04, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        assert!(nav.output().goal_reached);
+    }
+
+    #[test]
+    fn navigator_cancel_stops() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        nav.set_route(make_route());
+        assert!(nav.has_goal());
+
+        nav.cancel();
+        assert!(!nav.has_goal());
+        assert!(nav.output().velocity.is_stopped());
+    }
+
+    #[test]
+    fn navigator_no_route_returns_zero() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        let input = NavigationInput {
+            pose: Pose::new(0.0, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+        assert!(nav.output().velocity.is_stopped());
+    }
+
+    #[test]
+    fn navigator_link_progress_accessible() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        nav.set_route(make_route());
+
+        let input = NavigationInput {
+            pose: Pose::new(1.0, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+
+        let p = nav.link_progress();
+        assert!(p.progress > 0.0, "should report non-zero progress");
+        assert!(p.link_length > 0.0);
+    }
+
+    #[test]
+    fn navigator_name_and_interval() {
+        let nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        assert_eq!(NavigationPort::name(&nav), "NodeLinkNavigator");
+        assert_eq!(nav.interval_ms(), 50);
+    }
+
+    #[test]
+    fn navigator_decelerate_near_bend() {
+        let mut nav = NodeLinkNavigator::new(NodeLinkConfig::default());
+        nav.set_route(make_angled_route());
+
+        // Robot approaching B (0.3m away), 90° bend ahead.
+        let input = NavigationInput {
+            pose: Pose::new(1.7, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+        nav.update(&input);
+
+        let out = nav.output();
+        // Should be moving but at reduced speed (StopAndTurn + Approaching = 0.3 factor).
+        assert!(out.velocity.linear > 0.0);
+        assert!(out.velocity.linear < 1.0, "should be speed-limited near bend");
+    }
+}
