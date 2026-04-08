@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-030/030A/031 Done, 다음: TASK-032 (MPPI) 또는 TASK-033 (Node-Link) |
+| 활성 Task | TASK-032/033 Done, 다음: TASK-034 (센서) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A/031 Done (A* + Local Costmap + Smoother), 507 tests. ADR-007~010 결정. 다음: TASK-032 (MPPI 로컬 플래너).
+**Build Phase 진행 중.** MS-004 Phase 3 완료 (A* + Smoother + MPPI + Node-Link), 550 tests. ADR-007~010 결정. 다음: Phase 4 (센서/로컬라이제이션) 또는 MS-003 (서버).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,7 +70,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 3 계속: **TASK-032** (MPPI 로컬 플래너) 또는 **TASK-033** (Node-Link 그래프)
+1. MS-004 Phase 4: **TASK-034~036** (센서 인터페이스, 반사판 로컬라이제이션, SBRH)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
@@ -79,10 +79,12 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #018**: TASK-032 알고리즘 리서치 완료, DWA→MPPI 전환 결정
-- ADR-010 등록: MPPI 선택 + DoubleSteer 커스텀 모델 + 사이클 50ms
-- docs/algorithms/mppi-local-planner.md: 이론/CostFunction/HAL/NPU·GPU 가속
-- 다음: TASK-032 MPPI 구현 시작
+- **세션 #018**: TASK-032 + TASK-033 완료, MS-004 Phase 3 완료
+- ADR-010: DWA→MPPI 전환, DoubleSteer 3D 모델, 사이클 50ms
+- MPPI: DynamicsModel 4종 + CostFn 10종 + rayon K=2000, 24 tests
+- Node-Link: 5-Node 윈도우 + LinkProgress + 10% throttle, 19 tests
+- NPU/GPU 가속 아키텍처 설계 (ort + wgpu)
+- 다음: Phase 4 (센서/로컬라이제이션) 또는 MS-003 (서버)
 
 ---
 

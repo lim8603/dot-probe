@@ -48,7 +48,7 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 3 계속: **TASK-032** (MPPI 로컬 플래너) 구현 시작
+1. MS-004 Phase 4: **TASK-034~036** (센서 인터페이스, 반사판 로컬라이제이션, SBRH)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
@@ -56,11 +56,12 @@
 
 ## 최근 결정/작업 메모
 
-- **세션 #018**: TASK-032 알고리즘 리서치 + DWA→MPPI 전환 결정
-- ADR-010: MPPI 로컬 플래너 선택 (DWA 대체), DoubleSteer 3D 연속 제어 모델
-- docs/algorithms/mppi-local-planner.md 신규 (리서치 전체, 10종 Cost Function, HAL 추상화)
-- NPU/GPU 가속 아키텍처: ort(Perception) + wgpu(MPPI) + rayon(CPU fallback)
-- TASK-032 이름 변경, ADR-006/007/009 영향 범위 전체 수정, 사이클 50ms default
+- **세션 #018**: TASK-032 + TASK-033 완료, MS-004 Phase 3 완료
+- 리서치: DWA→MPPI 전환 결정, ADR-010 등록
+- MPPI: DynamicsModel 4종 + CostFn 10종 + rayon K=2000 + MppiNavigator (24 tests)
+- Node-Link: 5-Node 윈도우 (Passed/Target/Next/Lookahead) + LinkProgress 10% throttle (19 tests)
+- NPU/GPU 가속 아키텍처 설계: ort(Perception) + wgpu(MPPI) + MppiBackend trait
+- 영향 범위: ADR-006/007/009 전체 DWA→MPPI 치환, 사이클 50ms
 
 ---
 
