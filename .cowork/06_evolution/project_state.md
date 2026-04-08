@@ -18,14 +18,15 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-007 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-030 (Cost-Aware A*) Done |
+| 활성 Task | TASK-030/030A/031 Done, 다음: TASK-032 (MPPI) 또는 TASK-033 (Node-Link) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-07 |
+| 마지막 갱신일 | 2026-04-08 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-07_001.md (#017) |
+| 참조 세션 로그 | session_2026-04-08_001.md (#018) |
+| 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A/031 Done (A* + Local Costmap + Smoother), 507 tests. ADR-007/008 결정. 다음: TASK-032 (DWA 로컬 플래너).
+**Build Phase 진행 중.** MS-004 Phase 3 진행, TASK-030/030A/031 Done (A* + Local Costmap + Smoother), 507 tests. ADR-007~010 결정. 다음: TASK-032 (MPPI 로컬 플래너).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -69,7 +70,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 3: **TASK-029~** (Costmap2D, A*, DWA, 경로 보간)
+1. MS-004 Phase 3 계속: **TASK-032** (MPPI 로컬 플래너) 또는 **TASK-033** (Node-Link 그래프)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
@@ -78,10 +79,10 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #016**: ADR-006 커버리지 검사 → GAP 10건 발견 → 전체 해소
-- **GAP 해소 요약**: ADR 참조 누락 5건 수정, TASK 신규 6건, MS-010/011 세분화
-- 전체 TASK 수: 기존 80건 → **98건 + A-suffix 4건 = 102건**
-- 다음: MS-004 Phase 3 (TASK-029~) 또는 MS-003 병렬 (TASK-014)
+- **세션 #018**: TASK-032 알고리즘 리서치 완료, DWA→MPPI 전환 결정
+- ADR-010 등록: MPPI 선택 + DoubleSteer 커스텀 모델 + 사이클 50ms
+- docs/algorithms/mppi-local-planner.md: 이론/CostFunction/HAL/NPU·GPU 가속
+- 다음: TASK-032 MPPI 구현 시작
 
 ---
 
@@ -121,6 +122,7 @@
 | ADR-007 | 경로 계획 알고리즘 선택 — Cost-Aware A* 우선, Hybrid A* 후속 | `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` | 2026-04-07 |
 | ADR-008 | TraversalGrid Local Costmap 전환 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | 2026-04-07 |
 | ADR-009 | 3-Tier Navigation Architecture | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | 2026-04-07 |
+| ADR-010 | MPPI 로컬 플래너 알고리즘 선택 (DWA 대체) | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | 2026-04-08 |
 
 ---
 

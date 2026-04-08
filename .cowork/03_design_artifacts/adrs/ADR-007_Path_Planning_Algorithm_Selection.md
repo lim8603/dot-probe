@@ -16,9 +16,9 @@
 TASK-030 착수 전, 글로벌 경로 계획 알고리즘을 결정해야 한다. 현재 인프라:
 
 - **TraversalGrid** (TASK-029 Done): 가중치 비용 맵 0~254, Static/Dynamic/Inflation 3레이어
-- **NavigationPort** trait (ADR-006 §1.1): 플러그인 구조, tokio task 100~200ms 주기
+- **NavigationPort** trait (ADR-006 §1.1): 플러그인 구조, 전용 OS 스레드 50ms default (ADR-010)
 - **4종 드라이브 타입**: Differential, Mecanum (홀로노믹) / SingleSteer, DoubleSteer (비홀로노믹)
-- **별도 계획**: Node-Link 그래프 (TASK-033), DWA 로컬 플래너 (TASK-032)
+- **별도 계획**: Node-Link 그래프 (TASK-033), MPPI 로컬 플래너 (TASK-032, ADR-010)
 
 기존 PathPlanner (MS-002)는 순차 웨이포인트 추종기이며, 그리드 탐색 기반 경로 생성은 없다.
 

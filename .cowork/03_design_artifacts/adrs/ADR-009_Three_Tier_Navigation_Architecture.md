@@ -20,12 +20,12 @@ MS-004 Phase 3에서 네비게이션 관련 TASK가 4건 동시에 진행되고 
 |------|---------|------|
 | TASK-030 | Cost-Aware A* | 로봇 글로벌 |
 | TASK-031 | Path Smoother | 로봇 글로벌 (후처리) |
-| TASK-032 | DWA Motion Planner | 로봇 로컬 |
+| TASK-032 | MPPI Local Planner | 로봇 로컬 |
 | TASK-033 | Node-Link 그래프 | Fleet 레벨 |
 
 ADR-006은 Port Trait 인터페이스 설계, ADR-007은 알고리즘 선택, ADR-008은 costmap 크기 문제를 다루지만, **세 계층이 어떻게 협력하는지** — 책임 경계, 데이터 흐름, 실패 격리 전략 — 을 정리한 문서가 없다.
 
-TASK-032(DWA)와 TASK-033(Node-Link)을 구현하려면 이 계층 간 협력 프로토콜이 명확해야 한다.
+TASK-032(MPPI)와 TASK-033(Node-Link)을 구현하려면 이 계층 간 협력 프로토콜이 명확해야 한다.
 
 ---
 
@@ -50,7 +50,7 @@ TASK-032(DWA)와 TASK-033(Node-Link)을 구현하려면 이 계층 간 협력 �
                         ▼
 ┌──────────────────────────────────────────────────────┐
 │  Tier 3: Robot Local Planning (NavigationPort)       │
-│  DWA Motion Planner                                  │
+│  MPPI Local Planner                                   │
 │  "어떻게 피해서" — 동적 장애물 실시간 회피               │
 └───────────────────────┬──────────────────────────────┘
                         │ VelocityCommand
@@ -120,15 +120,15 @@ TASK-032(DWA)와 TASK-033(Node-Link)을 구현하려면 이 계층 간 협력 �
 |------|------|
 | 위치 | Robot Runtime (`core/probe-robot`) |
 | 입력 | Tier 2의 경로 + 현재 센서 데이터 |
-| 알고리즘 | DWA Motion Planner (TASK-032) |
+| 알고리즘 | MPPI Local Planner (TASK-032) |
 | 출력 | `VelocityCommand` (linear, lateral, angular) |
 | 데이터 | TraversalGrid + PerceptionOutput (nearest_obstacle) |
-| 주기 | 100~200ms (NavigationPort 주기) |
+| 주기 | 50ms default (NavigationPort 주기, 설정 가능 10~200ms) |
 | 범위 | 로봇 전방 2~5m (DWA 시뮬레이션 범위) |
 
 **책임:**
 - Tier 2 경로를 추종하면서 동적 장애물 실시간 회피
-- 8종 Critic (경로 추종, 장애물 거리, 목표 접근, 속도 등) 기반 최적 속도 선택
+- 10종 Cost Function (경로 추종, 장애물 거리, 목표 접근, 속도 등) 기반 최적 제어 시퀀스 선택
 - 실행 불가 판단 시 Tier 2에 재계획 요청
 
 **책임 아님:**
@@ -164,8 +164,8 @@ VelocityShaper → SafetyMonitor → Motor
 
 | 실패 상황 | 감지 계층 | 1차 대응 | 에스컬레이션 |
 |----------|----------|---------|------------|
-| 동적 장애물 출현 | Tier 3 (DWA) | 로컬 회피 속도 조정 | — |
-| DWA가 2초 이상 Stuck | Tier 3 | — | → Tier 2: A* 재계획 요청 |
+| 동적 장애물 출현 | Tier 3 (MPPI) | 로컬 회피 속도 조정 | — |
+| MPPI가 2초 이상 Stuck | Tier 3 | — | → Tier 2: A* 재계획 요청 |
 | A* 재계획 실패 (NoPath) | Tier 2 | TraversalGrid recompute 후 재시도 | → Tier 1: SegmentFailure 보고 |
 | 세그먼트 완전 봉쇄 | Tier 1 | 대체 루트 배정 | Human 알림 (알람) |
 | 대체 루트 없음 | Tier 1 | 로봇 대기 + Human 알림 | 수동 개입 |
@@ -179,7 +179,7 @@ ADR-006의 `NavigationPort` trait은 Tier 2와 Tier 3 모두를 구현할 수 �
 | 구현체 | Tier | 역할 |
 |--------|------|------|
 | `GridAStarNav` | 2 | A* + Smoother → Vec<Waypoint> → 내부 PathPlanner로 VelocityCommand 생성 |
-| `DwaNav` | 3 | DWA → VelocityCommand 직접 생성 |
+| `MppiNav` | 3 | MPPI → VelocityCommand 직접 생성 |
 | `NodeLinkNav` | 2 | Node-Link 5-Node 윈도우 → 내부 PathPlanner로 VelocityCommand 생성 |
 | `CompositeNav` | 2+3 | Tier 2 (경로 생성) + Tier 3 (DWA 추종) 결합 |
 
@@ -188,12 +188,12 @@ ADR-006의 `NavigationPort` trait은 Tier 2와 Tier 3 모두를 구현할 수 �
 ```rust
 pub struct CompositeNav {
     global: Box<dyn GlobalPlanner>,    // A* or NodeLink
-    local: Box<dyn LocalPlanner>,      // DWA
+    local: Box<dyn LocalPlanner>,      // MPPI
     replan_trigger: ReplanPolicy,
 }
 ```
 
-이 조합은 TASK-032, 033 구현 후 별도 TASK에서 조립할 수 있다.
+이 조합은 TASK-032(MPPI), 033(Node-Link) 구현 후 별도 TASK에서 조립할 수 있다.
 
 ---
 
@@ -204,8 +204,8 @@ pub struct CompositeNav {
 Fleet이 루트를 주고, 로봇이 A*+DWA를 하나의 NavigationPort에서 모두 처리.
 
 **기각 사유:**
-- A*(100~500ms)와 DWA(100~200ms)의 주기와 관심 범위가 다름
-- A*가 재계획 중일 때도 DWA는 즉각 회피해야 함
+- A*(100~500ms)와 MPPI(50ms)의 주기와 관심 범위가 다름
+- A*가 재계획 중일 때도 MPPI는 즉각 회피해야 함
 - 단일 모듈에 넣으면 관심사 분리 불가, 테스트 어려움
 
 ### 대안 2: 4계층 (Fleet + 글로벌 + 로컬 + 반사적)
@@ -228,14 +228,14 @@ SafetyMonitor를 Tier 4로 독립.
 | Tier 2 | TASK-030 (Cost-Aware A*) | **Done** |
 | Tier 2 | TASK-031 (Path Smoother) | **Done** |
 | Tier 2 | TASK-040 (Hybrid A*) | Planned |
-| Tier 3 | TASK-032 (DWA Motion Planner) | Planned |
-| 조합 | CompositeNav 조립 | 미등록 (TASK-032/033 완료 후) |
+| Tier 3 | TASK-032 (MPPI Local Planner) | Planned |
+| 조합 | CompositeNav 조립 | 미등록 (TASK-032 MPPI/033 완료 후) |
 
 ---
 
 ## 결과
 
-- TASK-032(DWA)는 **Tier 3 로컬 플래너**로서, Tier 2 경로를 추종하면서 동적 회피에 집중
+- TASK-032(MPPI)는 **Tier 3 로컬 플래너**로서, Tier 2 경로를 추종하면서 동적 회피에 집중
 - TASK-033(Node-Link)은 **Tier 1의 로봇 측 실행기**로서, Fleet이 배정한 노드 시퀀스를 5-Node 윈도우로 추종
 - 두 TASK 모두 NavigationPort를 구현하되, 향후 CompositeNav로 결합 가능
 - 실패 에스컬레이션 경로가 명확하여 각 계층이 독립 테스트 가능

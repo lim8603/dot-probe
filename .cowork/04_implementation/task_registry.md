@@ -73,7 +73,7 @@
 | TASK-030 | Cost-Aware A* Path Planner (SmacPlanner2D 스타일) | MS-004 | INT-004 | Forge | Done | TASK-029 | 📌 ADR-007, probe-robot/astar.rs, 26 tests |
 | TASK-030A | TraversalGrid 롤링 윈도우 전환 (Local Costmap) | MS-004 | INT-003 | Forge | Done | TASK-029, TASK-030 | 📌 ADR-008, 50m×50m 윈도우, recenter() 추가, 7 tests |
 | TASK-031 | 경로 스무딩 (Circular Arc + Iterative Smoothing) | MS-004 | INT-004 | Forge | Done | TASK-024, TASK-030 | SG 필터 탈락, probe-robot/smoother.rs, 16 tests |
-| TASK-032 | DWA Motion Planner + 8종 Critic 시스템 | MS-004 | INT-004 | Forge | Planned | TASK-029, TASK-025 | 로컬 플래너 |
+| TASK-032 | MPPI Local Planner + Cost Function 시스템 | MS-004 | INT-004 | Forge | Planned | TASK-029, TASK-025 | 📌 ADR-010, DWA→MPPI 전환, 10종 Cost Function |
 | TASK-033 | Node-Link 그래프 + Node Step 슬라이딩 윈도우 (5-Node) | MS-004 | INT-004 | Forge | Planned | TASK-003, TASK-024 | Layout 경로 추종 핵심 |
 | | **MS-004 — (Phase 4: 위치 추종)** 📌 ADR-006 §1.2 참조 (TASK-034 범위: 로컬라이제이션용 최소 인터페이스만, 전체 DevicePort는 MS-010) | | | | | | |
 | TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | MS-004 | INT-003 | Forge | Planned | TASK-009 | 📌 ADR-006 §1.2 |

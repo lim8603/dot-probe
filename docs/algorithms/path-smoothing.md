@@ -47,7 +47,7 @@ AStarPlanner::plan()
 | **Catmull-Rom** | B-spline의 하위 호환. 곡률 제어 불가, G2 미달, 오버슈트 위험 |
 | **Clothoid** | Rust 크레이트 없음, Fresnel 적분 구현 복잡도 높음. B-spline이 더 실용적 |
 | **Dubins/RS** | TASK-040 (Hybrid A*) 내부 요소. 경로 스무딩이 아닌 경로 탐색 범주 |
-| **TEB** | TASK-032 (로컬 플래너) 영역. g2o 수준 최적화 필요 |
+| **TEB** | TASK-032 (MPPI 로컬 플래너) 영역. g2o 수준 최적화 필요 |
 | **Constrained Smoother** | Ceres 수준 비선형 솔버 필요. Phase 1에서 과잉 |
 
 ### 2.3 후속 (Phase 2, 필요 시)

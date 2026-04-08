@@ -41,7 +41,7 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 | Trait | 역할 | 실행 위치 | 구현 예시 |
 |-------|------|----------|----------|
 | `LocalizationPort` | 위치 추정 | tokio task (50~100ms) | 반사판, SBRH, 2D/3D LIO |
-| `NavigationPort` | 경로 계획 | tokio task (100~200ms) | A*, DWA, SMAC Lattice |
+| `NavigationPort` | 경로 계획 | 전용 OS 스레드 (50ms default, 설정 가능) | A*, MPPI, SMAC Lattice |
 | `PerceptionPort` | 장애물 인식 | tokio task (센서 FPS) | Costmap2D, 스캔 매칭 |
 
 - 고객/파트너가 자체 알고리즘을 Rust 크레이트, Dynamic library, WASM, 또는 gRPC로 제공 가능

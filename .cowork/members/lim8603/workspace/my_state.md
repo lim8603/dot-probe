@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-06 (#016) |
-| 참조 세션 로그 | session_2026-04-06_002.md (#016) |
+| 마지막 갱신일 | 2026-04-08 (#018) |
+| 참조 세션 로그 | session_2026-04-08_001.md (#018) |
 
 ---
 
@@ -48,7 +48,7 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 3: **TASK-029~** (Costmap2D, A*, DWA, 경로 보간)
+1. MS-004 Phase 3 계속: **TASK-032** (MPPI 로컬 플래너) 구현 시작
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 3. MS-004 Phase 4~: **TASK-034~** (센서 인터페이스, 로컬라이제이션)
 
@@ -56,11 +56,11 @@
 
 ## 최근 결정/작업 메모
 
-- **세션 #016**: ADR-006 커버리지 검사 → GAP 10건 전체 해소
-- 신규 TASK: 028A, 039A, 060A, 060B + MS-010(081~089A) + MS-011(090~098) 세분화
-- ADR-006 참조 주석: MS-005~009 관련 ADR 추가, 미구현 TASK에 §번호 명시
-- TASK-034 범위 명확화: MS-004=로컬라이제이션 최소 인터페이스, MS-010=전체 DevicePort 확장
-- 전체 TASK 수: 102건 (기존 80 + 신규 A-suffix 4건 + MS-010/011 세분화 18건)
+- **세션 #018**: TASK-032 알고리즘 리서치 + DWA→MPPI 전환 결정
+- ADR-010: MPPI 로컬 플래너 선택 (DWA 대체), DoubleSteer 3D 연속 제어 모델
+- docs/algorithms/mppi-local-planner.md 신규 (리서치 전체, 10종 Cost Function, HAL 추상화)
+- NPU/GPU 가속 아키텍처: ort(Perception) + wgpu(MPPI) + rayon(CPU fallback)
+- TASK-032 이름 변경, ADR-006/007/009 영향 범위 전체 수정, 사이클 50ms default
 
 ---
 
@@ -93,3 +93,5 @@
 | #014 | 2026-04-05 | TASK-026~027B 완료 (모션 제어 Phase 2) + MS-009 등록, 403 tests, 5 commits |
 | #015 | 2026-04-06 | TASK-028 프로세스 아키텍처, probe-runtime 크레이트, Algorithm Port Traits, 392 tests |
 | #016 | 2026-04-06 | ADR-006 커버리지 검사, GAP 10건 해소, 신규 TASK 22건, MS-010/011 세분화 |
+| #017 | 2026-04-07 | TASK-030/030A/031 구현, ADR-007/008/009, docs/algorithms/ 신설, 507 tests |
+| #018 | 2026-04-08 | TASK-032 리서치, DWA→MPPI 전환, ADR-010, NPU/GPU 가속 아키텍처 |
