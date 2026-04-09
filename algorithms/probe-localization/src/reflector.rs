@@ -1,0 +1,319 @@
+//! `ReflectorLocalization` — `LocalizationPort` implementation using reflector
+//! triangulation.
+//!
+//! This is the first real localization algorithm in Probe (TASK-035).
+//!
+//! # Pipeline per cycle
+//!
+//! ```text
+//! LaserScan2D → detect → match → solve_pose → HDOP → PoseQuality
+//! ```
+
+use probe_device::ScanData;
+use probe_math::coord::local_to_global;
+use probe_robot::{
+    LocalizationPort, LocalizationInput, LocalizationEstimate,
+    Pose, PoseQuality,
+};
+
+use crate::reflector_types::{
+    ReflectorConfig, ReflectorMap, ReflectorLocalizationResult, LocState,
+};
+use crate::reflector_detector::detect_reflectors;
+use crate::reflector_matcher::{match_by_position, match_by_triangle};
+use crate::pose_solver::{solve_pose_robust, compute_hdop, judge_quality};
+
+/// Reflector-based localization using triangle matching and SVD pose estimation.
+pub struct ReflectorLocalization {
+    config: ReflectorConfig,
+    map: ReflectorMap,
+    state: LocState,
+    last_pose: Pose,
+    estimate: LocalizationEstimate,
+}
+
+impl ReflectorLocalization {
+    /// Create a new reflector localization instance.
+    #[must_use]
+    pub fn new(config: ReflectorConfig, map: ReflectorMap) -> Self {
+        Self {
+            config,
+            map,
+            state: LocState::Init,
+            last_pose: Pose::ORIGIN,
+            estimate: LocalizationEstimate {
+                pose: Pose::ORIGIN,
+                quality: PoseQuality::Lost,
+                accuracy: None,
+                timestamp_ms: 0,
+            },
+        }
+    }
+
+    /// Current state machine phase.
+    #[must_use]
+    pub fn state(&self) -> LocState { self.state }
+
+    /// Latest detailed result (for diagnostics/visualization).
+    #[must_use]
+    pub fn last_result(&self) -> ReflectorLocalizationResult {
+        ReflectorLocalizationResult {
+            pose: self.estimate.pose,
+            quality: self.estimate.quality,
+            matched_count: 0,
+            hdop: f64::INFINITY,
+            matched_pairs: Vec::new(),
+        }
+    }
+
+    /// Scanner pose in map frame (applies scanner offset to robot pose).
+    fn scanner_pose(&self) -> (f64, f64, f64) {
+        let (ox, oy, ot) = self.config.scanner_offset;
+        let (sx, sy) = local_to_global(
+            ox, oy,
+            self.last_pose.x, self.last_pose.y, self.last_pose.theta,
+        );
+        (sx, sy, self.last_pose.theta + ot)
+    }
+}
+
+impl LocalizationPort for ReflectorLocalization {
+    fn name(&self) -> &str { "ReflectorLocalization" }
+
+    fn interval_ms(&self) -> u64 { 50 }
+
+    fn update(&mut self, input: &LocalizationInput) {
+        // 1. Extract LaserScan2D from input
+        let scan = match &input.scan {
+            Some(ScanData::Scan2D(s)) => s,
+            _ => {
+                self.estimate.timestamp_ms = input.timestamp_ms;
+                return;
+            }
+        };
+
+        // 2. Detect reflectors
+        let detected = detect_reflectors(scan, &self.config);
+        if detected.is_empty() {
+            self.estimate = LocalizationEstimate {
+                pose: input.odometry_pose,
+                quality: PoseQuality::Lost,
+                accuracy: None,
+                timestamp_ms: input.timestamp_ms,
+            };
+            if self.state == LocState::Tracking {
+                self.state = LocState::Lost;
+            }
+            return;
+        }
+
+        // 3. Match detected reflectors to map landmarks
+        let matches = if self.state == LocState::Tracking {
+            // Try fast position-based matching first
+            let (sx, sy, st) = self.scanner_pose();
+            let pos_matches = match_by_position(
+                &detected, &self.map, sx, sy, st, &self.config,
+            );
+            if pos_matches.len() >= self.config.min_match_count as usize {
+                pos_matches
+            } else {
+                // Fallback to triangle matching
+                match_by_triangle(&detected, &self.map, &self.config)
+            }
+        } else {
+            match_by_triangle(&detected, &self.map, &self.config)
+        };
+
+        // 4. Solve pose (need >= 2 matches for SVD)
+        let solved = if matches.len() >= 2 {
+            solve_pose_robust(&matches, &self.config)
+        } else {
+            None
+        };
+
+        if let Some(pose) = solved {
+            // 5. Compute quality
+            let landmark_positions: Vec<(f64, f64)> = matches.iter()
+                .map(|m| m.landmark_pos)
+                .collect();
+            let hdop = compute_hdop(&pose, &landmark_positions);
+            let quality = judge_quality(matches.len(), hdop, &self.config);
+
+            let accuracy = if matches.len() >= 3 {
+                let residuals = crate::pose_solver::compute_residuals(&matches, &pose);
+                let mean_res = residuals.iter().sum::<f64>() / residuals.len() as f64;
+                Some(mean_res)
+            } else {
+                None
+            };
+
+            self.estimate = LocalizationEstimate {
+                pose,
+                quality,
+                accuracy,
+                timestamp_ms: input.timestamp_ms,
+            };
+
+            self.last_pose = pose;
+            self.state = if quality == PoseQuality::Lost {
+                LocState::Lost
+            } else {
+                LocState::Tracking
+            };
+            return;
+        }
+
+        // Fallback: use odometry
+        self.estimate = LocalizationEstimate {
+            pose: input.odometry_pose,
+            quality: PoseQuality::Lost,
+            accuracy: None,
+            timestamp_ms: input.timestamp_ms,
+        };
+        if self.state == LocState::Tracking {
+            self.state = LocState::Lost;
+        }
+    }
+
+    fn output(&self) -> LocalizationEstimate {
+        self.estimate
+    }
+
+    fn reset(&mut self, pose: Pose) {
+        self.state = LocState::Init;
+        self.last_pose = pose;
+        self.estimate = LocalizationEstimate {
+            pose,
+            quality: PoseQuality::Lost,
+            accuracy: None,
+            timestamp_ms: 0,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reflector_types::{Landmark, ReflectorType};
+    use probe_device::{LaserScan2D, ScanData, SensorHealth};
+    use std::f64::consts::PI;
+
+    fn test_map() -> ReflectorMap {
+        ReflectorMap::new(vec![
+            Landmark { id: 1, x: 5.0, y: 0.0, reflector_type: ReflectorType::Flat },
+            Landmark { id: 2, x: 0.0, y: 5.0, reflector_type: ReflectorType::Flat },
+            Landmark { id: 3, x: -5.0, y: 0.0, reflector_type: ReflectorType::Flat },
+            Landmark { id: 4, x: 0.0, y: -5.0, reflector_type: ReflectorType::Flat },
+        ])
+    }
+
+    fn scan_with_reflectors_at(positions: &[(f64, f64)]) -> LaserScan2D {
+        let n = 360;
+        let mut ranges = vec![20.0; n];
+        let mut intensities = vec![0.0; n];
+        let angle_min = -PI;
+        let angle_inc = 2.0 * PI / n as f64;
+
+        for &(rx, ry) in positions {
+            let angle = ry.atan2(rx);
+            let dist = (rx * rx + ry * ry).sqrt();
+            // Find the closest scan index
+            let idx = ((angle - angle_min) / angle_inc).round() as usize;
+            if idx < n {
+                // Place reflector: 5 consecutive hits
+                for offset in 0..5 {
+                    let i = (idx + offset).min(n - 1);
+                    ranges[i] = dist;
+                    intensities[i] = 1000.0;
+                }
+            }
+        }
+
+        LaserScan2D {
+            angle_min,
+            angle_max: PI,
+            angle_increment: angle_inc,
+            range_min: 0.05,
+            range_max: 30.0,
+            scan_time_ms: 50.0,
+            timestamp_ms: 0,
+            safety_status: None,
+            ranges,
+            intensities: Some(intensities),
+        }
+    }
+
+    #[test]
+    fn new_starts_in_init() {
+        let loc = ReflectorLocalization::new(ReflectorConfig::default(), test_map());
+        assert_eq!(loc.state(), LocState::Init);
+        assert_eq!(loc.output().quality, PoseQuality::Lost);
+    }
+
+    #[test]
+    fn reset_returns_to_init() {
+        let mut loc = ReflectorLocalization::new(ReflectorConfig::default(), test_map());
+        loc.state = LocState::Tracking;
+        loc.reset(Pose::new(1.0, 2.0, 0.5));
+        assert_eq!(loc.state(), LocState::Init);
+        assert_eq!(loc.output().pose, Pose::new(1.0, 2.0, 0.5));
+    }
+
+    #[test]
+    fn no_scan_stays_lost() {
+        let mut loc = ReflectorLocalization::new(ReflectorConfig::default(), test_map());
+        let input = LocalizationInput {
+            odometry_pose: Pose::new(1.0, 2.0, 0.0),
+            scan: None,
+            scan_health: None,
+            imu: None,
+            imu_health: None,
+            timestamp_ms: 100,
+        };
+        loc.update(&input);
+        assert_eq!(loc.output().quality, PoseQuality::Lost);
+        assert_eq!(loc.output().timestamp_ms, 100);
+    }
+
+    #[test]
+    fn empty_scan_stays_lost() {
+        let mut loc = ReflectorLocalization::new(ReflectorConfig::default(), test_map());
+        let scan = LaserScan2D {
+            angle_min: -PI,
+            angle_max: PI,
+            angle_increment: 2.0 * PI / 359.0,
+            range_min: 0.05,
+            range_max: 30.0,
+            scan_time_ms: 50.0,
+            timestamp_ms: 0,
+            safety_status: None,
+            ranges: vec![10.0; 360],
+            intensities: Some(vec![0.0; 360]), // no reflectors
+        };
+        let input = LocalizationInput {
+            odometry_pose: Pose::ORIGIN,
+            scan: Some(ScanData::Scan2D(scan)),
+            scan_health: None,
+            imu: None,
+            imu_health: None,
+            timestamp_ms: 200,
+        };
+        loc.update(&input);
+        assert_eq!(loc.output().quality, PoseQuality::Lost);
+    }
+
+    #[test]
+    fn name_and_interval() {
+        let loc = ReflectorLocalization::new(ReflectorConfig::default(), test_map());
+        assert_eq!(loc.name(), "ReflectorLocalization");
+        assert_eq!(loc.interval_ms(), 50);
+    }
+
+    #[test]
+    fn trait_object_safe() {
+        let loc: Box<dyn LocalizationPort> = Box::new(
+            ReflectorLocalization::new(ReflectorConfig::default(), test_map())
+        );
+        assert_eq!(loc.name(), "ReflectorLocalization");
+    }
+}

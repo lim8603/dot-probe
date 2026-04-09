@@ -26,10 +26,27 @@ use probe_device::{ImuData, ScanData, SensorHealth};
 
 // ── Shared types for port I/O ──────────────────────────────────────────
 
+/// Localization confidence level (ADR-011).
+///
+/// Every `LocalizationPort` must report quality. Consumers (safety speed
+/// limit, fleet traffic manager) use this to decide trust level without
+/// requiring a full 6×6 covariance matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PoseQuality {
+    /// Normal tracking — position is reliable.
+    Tracking,
+    /// Tracking with reduced confidence (e.g., high DOP, few landmarks).
+    Degraded,
+    /// Position lost — cannot trust the estimate.
+    Lost,
+}
+
 /// Stamped 2D pose — output of localization algorithms.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalizationEstimate {
     pub pose: Pose,
+    /// Confidence level of this estimate (ADR-011).
+    pub quality: PoseQuality,
     /// Estimated linear accuracy (meters, 1-sigma). `None` if unknown.
     pub accuracy: Option<f64>,
     /// Monotonic timestamp in milliseconds when this estimate was computed.
@@ -192,6 +209,7 @@ impl StubLocalization {
         Self {
             estimate: LocalizationEstimate {
                 pose: initial_pose,
+                quality: PoseQuality::Lost,
                 accuracy: None,
                 timestamp_ms: 0,
             },
@@ -207,6 +225,7 @@ impl LocalizationPort for StubLocalization {
     fn update(&mut self, input: &LocalizationInput) {
         self.estimate = LocalizationEstimate {
             pose: input.odometry_pose,
+            quality: PoseQuality::Tracking,
             accuracy: None,
             timestamp_ms: input.timestamp_ms,
         };

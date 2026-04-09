@@ -746,11 +746,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-localization"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-math",
+ "probe-robot",
+]
+
+[[package]]
 name = "probe-math"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "probe-navigation"
+version = "0.1.0"
+dependencies = [
+ "probe-math",
+ "probe-robot",
+ "probe-world",
+ "rand 0.8.5",
+ "rand_distr",
+ "rayon",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

@@ -5,7 +5,9 @@
 | Task ID | TASK-035 |
 | 관련 Milestone | MS-004 (Phase 4) |
 | 담당 | Forge |
-| 상태 | Planned |
+| 상태 | Done |
+| 완료일 | 2026-04-09 |
+| 세션 | #020 |
 | 의존 | TASK-034, TASK-024 |
 | 관련 ADR | ADR-011 (LocalizationPort Contract) |
 
@@ -48,9 +50,20 @@ AGV 환경에서 가장 안정적인 로컬라이제이션 방식인 반사판 �
 
 ## 산출물
 
-- `core/probe-robot/src/localization/reflector.rs` (또는 별도 모듈)
-- `LocalizationPort` trait 구현체: `ReflectorLocalization`
-- 단위 테스트: 삼각형 매칭 정확도, DOP 계산, PoseQuality 판정
+### 알고리즘 크레이트 분리 (ADR-006 실행)
+- `algorithms/probe-navigation/` — 기존 5개 알고리즘 이동 (astar, smoother, mppi, node_link, traversal)
+- `algorithms/probe-localization/` — 반사판 로컬라이제이션 신규 크레이트
+
+### probe-localization 모듈
+- `reflector_detector.rs` — LaserScan2D → 반사판 검출 파이프라인
+- `reflector_matcher.rs` — 삼각형 매칭 (vote 기반) + position-based 매칭
+- `reflector.rs` — `ReflectorLocalization` (`LocalizationPort` 구현체)
+
+### probe-robot 변경
+- `port.rs` — `PoseQuality` enum 추가 (ADR-011)
+- `lib.rs` — 알고리즘 모듈 제거, trait + types만 유지
+
+### 테스트: 575 → 622 (+47 신규)
 
 ## 참고 문서
 

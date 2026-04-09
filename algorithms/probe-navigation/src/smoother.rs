@@ -22,7 +22,7 @@
 //! - Nav2 Simple Smoother (iterative weighted average)
 
 use crate::traversal::TraversalGrid;
-use crate::types::Waypoint;
+use probe_robot::Waypoint;
 
 // ── Configuration ────────────────────────────────────────────────────
 
@@ -358,7 +358,7 @@ impl PathSmoother {
 mod tests {
     use super::*;
     use crate::traversal::{TraversalGrid, TraversalLayer};
-    use crate::types::{traversal_cost, GridMetadata};
+    use probe_robot::{traversal_cost, GridMetadata};
 
     fn default_smoother() -> PathSmoother {
         PathSmoother::new(SmootherConfig::default())
@@ -651,8 +651,8 @@ mod tests {
     #[test]
     fn astar_output_to_smooth_to_planner() {
         use crate::astar::{AStarConfig, AStarPlanner};
-        use crate::planner::PathPlanner;
-        use crate::types::KinematicsModel;
+        use probe_robot::PathPlanner;
+        use probe_robot::KinematicsModel;
 
         // Build a grid with obstacle.
         let grid = grid_from_rows(&[

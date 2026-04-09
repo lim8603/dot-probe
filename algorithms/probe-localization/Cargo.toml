@@ -1,0 +1,15 @@
+[package]
+name = "probe-localization"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Localization algorithm implementations — reflector triangulation, SBRH hybrid."
+
+[dependencies]
+probe-robot = { path = "../../core/probe-robot" }
+probe-math = { path = "../../core/probe-math" }
+probe-device = { path = "../../core/probe-device" }
+
+[lints]
+workspace = true

@@ -26,7 +26,7 @@ use rand::{Rng, SeedableRng};
 use rand_distr::Normal;
 use rayon::prelude::*;
 
-use crate::types::{KinematicsModel, Pose, VelocityCommand, Waypoint};
+use probe_robot::{KinematicsModel, Pose, VelocityCommand, Waypoint};
 use crate::traversal::TraversalGrid;
 
 // ── Constants ─────────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ impl CostFn for ObstacleCost {
         let mut total = 0.0;
         for state in &traj[1..] {
             let cell = ctx.grid.traversal_at(state[0], state[1]);
-            if cell >= crate::types::traversal_cost::INSCRIBED {
+            if cell >= probe_robot::traversal_cost::INSCRIBED {
                 return self.collision_cost;
             }
             total += cell as f64;
@@ -397,8 +397,8 @@ impl CostFn for SmoothnessCost {
         if ctrl.len() < 2 { return 0.0; }
         let mut total = 0.0;
         for i in 1..ctrl.len() {
-            for d in 0..MAX_CTRL {
-                total += (ctrl[i][d] - ctrl[i - 1][d]).powi(2);
+            for (cd, cp) in ctrl[i].iter().zip(ctrl[i - 1].iter()).take(MAX_CTRL) {
+                total += (cd - cp).powi(2);
             }
         }
         self.weight * total / (ctrl.len() - 1) as f64
@@ -563,8 +563,8 @@ impl MppiPlanner {
             let mut trajectory = Vec::with_capacity(t + 1);
             trajectory.push(state);
             let mut s = state;
-            for j in 0..t {
-                s = dynamics_ref.step(s, &controls[j][..ctrl_dim], dt);
+            for ctrl_step in controls.iter().take(t) {
+                s = dynamics_ref.step(s, &ctrl_step[..ctrl_dim], dt);
                 trajectory.push(s);
             }
 
@@ -677,7 +677,7 @@ pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
 
 // ── NavigationPort adapter ─────────────────────────────────────────────
 
-use crate::port::{NavigationPort, NavigationInput, NavigationOutput};
+use probe_robot::{NavigationPort, NavigationInput, NavigationOutput};
 
 /// MPPI-based [`NavigationPort`] implementation.
 ///
@@ -801,7 +801,7 @@ fn normalize_angle(a: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::traversal::TraversalGrid;
-    use crate::types::GridMetadata;
+    use probe_robot::GridMetadata;
 
     fn empty_grid() -> TraversalGrid {
         let meta = GridMetadata {
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn navigator_no_goal_returns_zero() {
-        use crate::port::NavigationPort;
+        use probe_robot::NavigationPort;
         let mut nav = make_navigator();
         let input = NavigationInput {
             pose: Pose::new(0.0, 0.0, 0.0),
@@ -1103,7 +1103,7 @@ mod tests {
 
     #[test]
     fn navigator_with_goal_produces_motion() {
-        use crate::port::NavigationPort;
+        use probe_robot::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(2.0, 0.0, 0.0));
         nav.set_path(simple_path());
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[test]
     fn navigator_detects_arrival() {
-        use crate::port::NavigationPort;
+        use probe_robot::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(1.0, 0.0, 0.0));
 
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn navigator_cancel_stops() {
-        use crate::port::NavigationPort;
+        use probe_robot::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(2.0, 0.0, 0.0));
         assert!(nav.has_goal());
@@ -1153,7 +1153,7 @@ mod tests {
 
     #[test]
     fn navigator_name_and_interval() {
-        use crate::port::NavigationPort;
+        use probe_robot::NavigationPort;
         let nav = make_navigator();
         assert_eq!(nav.name(), "MppiNavigator");
         assert_eq!(nav.interval_ms(), 50);

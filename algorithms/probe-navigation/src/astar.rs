@@ -32,7 +32,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::traversal::TraversalGrid;
-use crate::types::{traversal_cost, GridMetadata, Waypoint};
+use probe_robot::{traversal_cost, GridMetadata, Waypoint};
 
 // ── 8-directional neighbors ──────────────────────────────────────────
 
@@ -898,8 +898,8 @@ mod tests {
 
     #[test]
     fn planned_path_feeds_into_waypoint_planner() {
-        use crate::planner::PathPlanner;
-        use crate::types::KinematicsModel;
+        use probe_robot::PathPlanner;
+        use probe_robot::KinematicsModel;
 
         // Plan a path on a simple grid.
         let grid = grid_from_rows(&[

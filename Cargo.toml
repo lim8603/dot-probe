@@ -13,6 +13,8 @@ members = [
     "core/probe-tests",
     "adapters/probe-adapter-sim",
     "adapters/probe-adapter-vda5050",
+    "algorithms/probe-navigation",
+    "algorithms/probe-localization",
 ]
 
 [workspace.package]

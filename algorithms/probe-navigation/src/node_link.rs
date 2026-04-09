@@ -23,8 +23,8 @@
 //! - ADR-009 (3-Tier Navigation Architecture, Tier 1)
 //! - `docs/algorithms/mppi-local-planner.md` §1 (3-Tier 다이어그램)
 
-use crate::types::{Pose, VelocityCommand, Waypoint};
-use crate::port::{NavigationPort, NavigationInput, NavigationOutput};
+use probe_robot::{Pose, VelocityCommand, Waypoint};
+use probe_robot::{NavigationPort, NavigationInput, NavigationOutput};
 
 // ── Configuration ─────────────────────────────────────────────────────
 

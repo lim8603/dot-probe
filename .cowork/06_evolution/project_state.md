@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-034 Done, 다음: TASK-035 (반사판 로컬라이제이션) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | TASK-035 Done, 다음: TASK-036 (SBRH 하이브리드) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-09 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | (논의 세션, 로그 미생성) |
+| 참조 세션 로그 | session_2026-04-09_001.md (#020) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,13 +42,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-034 Done), 574 tests. INT-008 신설 (Algorithm Ecosystem), MS-012/013 추가, 확장번호 정규화 완료. 다음: TASK-035 (반사판 로컬라이제이션) 또는 MS-003 (서버).
+**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-035 Done), 622 tests. ADR-006 실행: 알고리즘 크레이트 분리 완료 (probe-navigation + probe-localization). 다음: TASK-036 (SBRH 하이브리드) 또는 MS-003 (서버).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **��구조 재편 (2026-04-09)**: INT-008 신설, MS-012/013 추가, 확장번호 정규화 (14건 → TASK-099~121)
-- **MS-004** Phase 4 진행 중: TASK-035 (반사판 로컬라이제이션) 다음
+- **알고리즘 크레이트 분리 완료 (2026-04-09)**: `algorithms/probe-navigation/`, `algorithms/probe-localization/` 신설
+- **MS-004** Phase 4 진행 중: TASK-036 (SBRH 하이브리드) 다음
 - **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (TASK-107/108)
 - **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
 - MS-003과 MS-004는 **병렬 진행 가능**
@@ -70,8 +70,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 4: **TASK-035** (반사판 기반 로컬라이제이션 — 삼각형 매칭, Motion Compensation)
-2. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
+1. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
+2. MS-004 Phase 5: **TASK-038** (TransformTree — map→odom→base_link)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
@@ -79,13 +79,11 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **논의 세션 (2026-04-09)**: INT-008 신설, MS-012/013 추가, 확장번호 정규화 14건 (TASK-099~112), 신규 TASK 9건 (113~121)
-- MS-004 Phase 7 제거 → TASK-042/043 MS-012 이관. MS-004는 6 Phase로 축소
-- MS-006 Three-Tier 반영 (TASK-052 내용 변경), MS-010 2-Layer Device 재구조화 (TASK-107/108 신설)
-- ADR-011 (LocalizationPort: PoseQuality+CovarianceProvider), ADR-012 (2-Layer Device) 확정
-- nav_ref §1.5 Lifelong Map Management 6개 운영 레이어 미래 범위로 MS-012에 기록
-- probe-world IR ↔ nav_ref 맵 아티팩트 체인 ~70% 호환 확인 (Occupancy Grid, Docking Template 미구현)
-- 다음: TASK-035 (반사판 로컬라이제이션) → TASK-036 (SBRH)
+- **세션 #020 (2026-04-09)**: TASK-035 완료, 알고리즘 크레이트 분리 (ADR-006 실행)
+- `algorithms/probe-navigation/` — 기존 5개 알고리즘 이동 (astar, smoother, mppi, node_link, traversal)
+- `algorithms/probe-localization/` — 반사판 로컬라이제이션 신규 (SVD 포즈, HDOP, PoseQuality)
+- `core/probe-robot/` — trait + types만 유지, 구현체 제거
+- 다음: TASK-036 (SBRH 하이브리드) → TASK-038 (TransformTree) 또는 TASK-014 (PostgreSQL)
 
 ---
 

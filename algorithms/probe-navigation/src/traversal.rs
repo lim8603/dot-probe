@@ -22,7 +22,7 @@
 
 use std::any::Any;
 
-use crate::types::{traversal_cost, GridMetadata, ObstaclePoint};
+use probe_robot::{traversal_cost, GridMetadata, ObstaclePoint};
 use probe_world::layer::{GeometryLayer, SemanticLayer};
 use probe_world::types::ZoneTaxonomy;
 

@@ -1,7 +1,11 @@
-//! `RobotRuntime` domain logic — state machine, kinematics, safety, path planning.
+//! `RobotRuntime` domain logic — state machine, kinematics, safety, port traits.
 //!
 //! This crate is shared by both simulation and real robots (BR-003).
 //! No external I/O — pure domain logic only.
+//!
+//! Per ADR-006, algorithm implementations (A*, MPPI, traversal, etc.) live in
+//! separate crates under `algorithms/`. This crate contains only port traits
+//! and shared domain types.
 
 pub mod types;
 pub mod state;
@@ -9,16 +13,11 @@ pub mod kinematics;
 pub mod localization;
 pub mod motion;
 pub mod planner;
-pub mod astar;
-pub mod smoother;
-pub mod mppi;
-pub mod node_link;
 pub mod motor;
 pub mod port;
 pub mod safety;
 pub mod sensor;
 pub mod runtime;
-pub mod traversal;
 pub mod error;
 
 pub use types::{
@@ -46,20 +45,8 @@ pub use port::{
     LocalizationPort, NavigationPort, PerceptionPort,
     LocalizationEstimate, NavigationOutput, PerceptionOutput,
     LocalizationInput, NavigationInput, PerceptionInput,
+    PoseQuality,
     StubLocalization, StubNavigation, StubPerception,
-};
-pub use traversal::{TraversalGrid, TraversalConfig, TraversalLayer};
-pub use astar::{AStarPlanner, AStarConfig, PlannedPath, PlanError};
-pub use smoother::{PathSmoother, SmootherConfig};
-pub use node_link::{
-    NodeLinkFollower, NodeLinkNavigator, NodeLinkConfig,
-    NodeWindow, WindowNode, LinkProgress, NodeState, TransitionMode,
-};
-pub use mppi::{
-    MppiPlanner, MppiConfig, MppiNavigator,
-    DynamicsModel, CostFn, CostContext,
-    DifferentialModel, SingleSteerModel, DoubleSteerModel, MecanumModel,
-    create_dynamics_model, default_costs,
 };
 pub use sensor::{
     ScannerPort, ImuPort,
