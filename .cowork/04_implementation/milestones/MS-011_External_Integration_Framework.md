@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-006 (Robot Port Architecture) |
 | 의존 | MS-005 (Fleet Server MVP) |
 | 상태 | Planned |
-| Task 범위 | TASK-090 ~ TASK-098 |
+| Task 범위 | TASK-090 ~ TASK-098 + TASK-111, TASK-112 |
 | 4 Phase | 통신 Port → 서비스 Port → 알고리즘 SDK → 영상 스트리밍 |
 
 ---
@@ -216,13 +216,14 @@ endpoint = "localhost:50051"
 
 ---
 
-## Phase 4: 영상 스트리밍 (TASK-097)
+## Phase 4: 하드웨어 통신 + 영상 (TASK-111, 097, 112)
 
 > 📌 **구현 전 ADR-006 §1.5 (VideoStreamPort) 참조 필수** — DVR 분리 원칙, WebRTC 온디맨드.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-097 | VideoStreamPort (RTSP 엔드포인트 + WebRTC 온디맨드 스트리밍) | Planned | 동시 시청 제한, 해상도 자동 조절, MS-007 TASK-060B 연계 |
+| TASK-097 | VideoStreamPort (RTSP 엔드포인트 + WebRTC 온디맨드 스트리밍) | Planned | 동시 시청 제한, 해상도 자동 조절, MS-007 TASK-106 연계 |
+| TASK-112 | CctvPort PTZ 제어 (Pan/Tilt/Zoom, Modbus TCP 서보) | Planned | ServoStar 참조 (구 TASK-097A) |
 
 ### 4.1 DVR / 블랙박스
 

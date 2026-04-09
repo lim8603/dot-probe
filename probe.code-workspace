@@ -4,5 +4,9 @@
 			"path": "."
 		}
 	],
-	"settings": {}
+	"settings": {
+		"C_Cpp.files.exclude": {
+			"**/imported_context/references/**": true
+		}
+	}
 }

@@ -32,6 +32,7 @@
 | INT-005 | Solution Client (WebAssembly + Web) | Approved | Should | Build | MS-006 | `intents/INT-005.md` | INT-001~004 의존 |
 | INT-006 | SW Agent & OTA Deployment (안전 기반 업데이트 실행) | Approved | Should | Build | MS-007 | `intents/INT-006.md` | INT-001 의존 |
 | INT-007 | Order Simulation (MES/MCS Simulator) | Approved | Could | Build | MS-007 | `intents/INT-007.md` | INT-004 의존 |
+| INT-008 | Algorithm Ecosystem & Fidelity Progression (고급 로컬라이제이션, 센서 시뮬레이션, 알고리즘 SDK) | Approved | Could | Build | MS-012, MS-013 | `intents/INT-008.md` | INT-003 의존, Probe 고도화 |
 
 - `상태`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `우선순위`: `Must` / `Should` / `Could`

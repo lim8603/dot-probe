@@ -16,16 +16,16 @@
 | 팀 규모 | 소규모(1인 + AI 3역할) |
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
-| 활성 Intent | INT-001 ~ INT-007 (Approved) |
+| 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
 | 활성 Task | TASK-034 Done, 다음: TASK-035 (반사판 로컬라이제이션) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-08 |
+| 마지막 갱신일 | 2026-04-09 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-08_002.md (#019) |
+| 참조 세션 로그 | (논의 세션, 로그 미생성) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,16 +42,16 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-034 Done), 574 tests. ADR-007~010 결정. 다음: TASK-035 (반사판 로컬라이제이션) 또는 MS-003 (서버).
+**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-034 Done), 574 tests. INT-008 신설 (Algorithm Ecosystem), MS-012/013 추가, 확장번호 정규화 완료. 다음: TASK-035 (반사판 로컬라이제이션) 또는 MS-003 (서버).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **��션 #016** — ADR-006 커버리지 검사, GAP 10건 전체 해소
-- **신규 TASK 6건**: TASK-028A, 039A, 060A, 060B + MS-010/011 전체 세분화
-- **MS-010** TASK-081~089A (Device/Attachment/Factory/예지보전)
-- **MS-011** TASK-090~098 (통신/서비스/시설/알고리즘SDK/영상)
-- MS-003과 MS-004 Phase 3+는 **병렬 진행 가능**
+- **��구조 재편 (2026-04-09)**: INT-008 신설, MS-012/013 추가, 확장번호 정규화 (14건 → TASK-099~121)
+- **MS-004** Phase 4 진행 중: TASK-035 (반사판 로컬라이제이션) 다음
+- **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (TASK-107/108)
+- **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
+- MS-003과 MS-004는 **병렬 진행 가능**
 
 ---
 
@@ -79,11 +79,12 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #019**: TASK-034 완료, MS-004 Phase 4 시작
-- 센서 리서치: 5종 스캐너 타입 조사 → 3종 ScanData enum (LaserScan2D/PointCloud3D/DepthImage)
-- IMU Capability bitflags: GYROSCOPE/ACCELEROMETER/MAGNETOMETER/ORIENTATION
-- SensorHealth: Ok/Stale/Error 3상태 + MS-010 확장 경로 확보
-- ScannerPort/ImuPort trait + StubScanner/StubImu, 24 tests 추가 (574 total)
+- **논의 세션 (2026-04-09)**: INT-008 신설, MS-012/013 추가, 확장번호 정규화 14건 (TASK-099~112), 신규 TASK 9건 (113~121)
+- MS-004 Phase 7 제거 → TASK-042/043 MS-012 이관. MS-004는 6 Phase로 축소
+- MS-006 Three-Tier 반영 (TASK-052 내용 변경), MS-010 2-Layer Device 재구조화 (TASK-107/108 신설)
+- ADR-011 (LocalizationPort: PoseQuality+CovarianceProvider), ADR-012 (2-Layer Device) 확정
+- nav_ref §1.5 Lifelong Map Management 6개 운영 레이어 미래 범위로 MS-012에 기록
+- probe-world IR ↔ nav_ref 맵 아티팩트 체인 ~70% 호환 확인 (Occupancy Grid, Docking Template 미구현)
 - 다음: TASK-035 (반사판 로컬라이제이션) → TASK-036 (SBRH)
 
 ---
@@ -125,6 +126,8 @@
 | ADR-008 | TraversalGrid Local Costmap 전환 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | 2026-04-07 |
 | ADR-009 | 3-Tier Navigation Architecture | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | 2026-04-07 |
 | ADR-010 | MPPI 로컬 플래너 알고리즘 선택 (DWA 대체) | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | 2026-04-08 |
+| ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | `adrs/ADR-011_LocalizationPort_Contract.md` | 2026-04-09 |
+| ADR-012 | 2-Layer Device 추상화 — 행동 계약 + 하드웨어 확장 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | 2026-04-09 |
 
 ---
 
@@ -171,14 +174,16 @@
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Robot Control Enrichment | In Progress | Phase 4 진행 중, BMS 삽입(039B~D), TASK-020~043 + 028A/039A~D |
-| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 050A (충전) |
+| Milestone | MS-004 | Robot Control Enrichment | In Progress | 6 Phase, Phase 4 진행 중, TASK-020~041 + 099~103 |
+| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 104 |
 | Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
-| Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 |
+| Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 + 105~106 |
 | Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
 | Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
-| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089A + 081A~D/084A (GAP 해소 6건) |
-| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098 + 096A/097A (MCU/CCTV) |
+| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089 + 107~110 (2-Layer 재구조화) |
+| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098 + 111~112 |
+| Milestone | MS-012 | Advanced Localization Algorithms | Planned | MS-004 의존, TASK-042~043 + 113~116 (INT-008) |
+| Milestone | MS-013 | Sensor Simulation & Tier 3 | Planned | MS-012 의존, TASK-117~121 (INT-008) |
 
 - `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `Milestone`: `Planned` / `In Progress` / `Review` / `Done`

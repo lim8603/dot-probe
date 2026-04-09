@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-003 (EventLog Pipeline), ADR-004 (Hexagonal), ADR-006 (Robot Port Architecture) |
 | 의존 | MS-001, MS-004 |
 | 상태 | Planned |
-| Task 범위 | TASK-044 ~ TASK-051 |
+| Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
 
 ---
 
@@ -38,6 +38,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | TASK-048 | probe-plugin-traffic (참조 구현) | Forge | Planned | 기본 트래픽 관리 |
 | TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | Forge | Planned | servers/fleet |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | Forge | Planned | ADR-003 |
+| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) |
 | TASK-051 | Fleet Server E2E 테스트 | Sage | Planned | 전체 플로우 검증 |
 
 ---

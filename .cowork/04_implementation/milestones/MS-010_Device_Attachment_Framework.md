@@ -13,8 +13,8 @@
 | 관련 ADR | ADR-006 (Robot Port Architecture) |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
-| Task 범위 | TASK-081 ~ TASK-089A |
-| 3 Phase | Device Port Traits → Attachment Port Traits → 설정 기반 조립 |
+| Task 범위 | TASK-081 ~ TASK-089 + TASK-107~110 |
+| 설계 원칙 | **2-Layer Device 추상화** — Layer 1 행동 계약 (시뮬/관제 의존), Layer 2 하드웨어 상세 (실로봇 확장) |
 
 ---
 
@@ -38,44 +38,52 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 
 ---
 
-## Phase 1: Device Port Traits + 인프라 (TASK-081~083)
+## Phase 1: Layer 1 행동 포트 + 인프라 (TASK-081, 107, 108, 082, 083)
 
 > 📌 **구현 전 ADR-006 §1.2, §2 참조 필수** — 디바이스 Port 전체 목록, 스레드/태스크 아키텍처.
-> MS-004 TASK-034가 로컬라이제이션용 최소 센서 인터페이스를 먼저 정의한 경우, 이를 확장하여 DeviceInfo + 전체 카테고리 Port로 일반화.
+> **2-Layer 설계**: Layer 1(행동 계약)을 먼저 정의. Layer 2(하드웨어 상세)는 실로봇 연동 시점에 supertrait 확장.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-081 | DeviceInfo 공통 trait + 카테고리 Port 정의 (Scanner/Vision/IMU/BMS/IoMap/Joystick) | Planned | core/probe-robot/device.rs, DeviceRegistry |
+| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort | Planned | core/probe-robot/device.rs, DeviceRegistry |
+| TASK-107 | Layer 1: Safety/Power 행동 포트 (SafetyZonePort, PowerStatePort) | Planned | 행동 계약만 정의, 시뮬레이션 호환 |
+| TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | Planned | 행동 계약만 정의, 시뮬레이션 호환 |
 | TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | Planned | probe-runtime 확장, reconnect/health check |
 | TASK-083 | JoystickThread RT 스레드 (10ms 전용) + DeviceTask\<Connectable\> | Planned | probe-runtime, 전용 OS 스레드 |
 
-### 1.1 core/probe-robot에 추가할 Port Trait
+### 1.1 2-Layer Device 추상화
 
 ```
-device.rs
-  ├── DeviceInfo trait         (공통: id, type, status, health)
-  ├── ScannerPort              (2D/3D 레이저 스캔)
-  ├── VisionPort               (깊이/RGB 카메라)
-  ├── ImuPort                  (관성 측정)
-  ├── BmsPort                  (배터리 관리: SoC, 전압, 충전 상태)
-  ├── IoMapPort                (SoftPLC relay I/O: 비트/레지스터 읽기/쓰기)
-  ├── JoystickPort             (수동 조작 입력)
-  └── DeviceRegistry           (런타임 디바이스 컨테이너)
+Layer 1 — 행동 계약 (시스템 전체가 의존)
+  ├── SafetyZonePort        (E-Stop, 안전 스캐너, 범퍼 → "장애물 있는가?")
+  ├── PowerStatePort        (BMS, Contactor → "SOC, 충전 중, 운행 가능?")
+  ├── IdentificationPort    (바코드, QR, RFID → "식별된 엔티티?")
+  ├── IndicatorPort         (타워 램프, 부저 → "출력 명령")
+  └── PositionFeedbackPort  (앱솔루트 엔코더, 경사센서 → "위치/각도 값")
+
+Layer 2 — 하드웨어 상세 (실로봇 어댑터가 확장)
+  ├── EStopHardware: SafetyZonePort     (이중화 회로 진단)
+  ├── BmsHardware: PowerStatePort       (셀별 전압/온도, 보호 플래그)
+  ├── ProximitySensorHardware: SafetyZonePort  (raw distance, 센서 타입)
+  └── ... (실로봇 연동 시점에 정의)
 ```
 
-디바이스 2대 분류:
+**핵심**: 관제/시뮬레이션은 Layer 1만 의존. Layer 2는 어댑터 구현의 자유도.
+
+### 1.2 디바이스 2대 분류
+
 | 분류 | 통신 | 갱신 주체 | 예시 |
 |------|------|----------|------|
 | **Relay** | SoftPLC / EtherCAT IoMap | SensorUpdateTask (공유, 1개) | 범퍼, 문열림, 운반물 감지, 램프, 사운드 |
 | **Connectable** | 자체 프로토콜 | 각 디바이스 자체 (tokio task) | R2000, RealSense, BMS, Hilscher |
 
-### 1.2 probe-runtime에 추가할 인프라
+### 1.3 probe-runtime에 추가할 인프라
 
 - `SensorUpdateTask` — IoMapPort 폴링 + relay 디바이스 일괄 갱신 (tokio task) → TASK-082
 - `DeviceManager` — Connectable 디바이스 라이프사이클 (connect, health check, reconnect) → TASK-082
 - `JoystickThread` — 전용 RT 스레드 (10ms), 지연 허용 불가 → TASK-083
 
-### 1.3 TASK-034와의 경계
+### 1.4 TASK-034와의 경계
 
 MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (LaserScanner, IMU)만 정의. TASK-081에서 DeviceInfo + 전체 카테고리 Port로 **확장·일반화**하되, TASK-034 산출물이 있으면 이를 흡수한다.
 
@@ -88,6 +96,7 @@ MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (L
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-084 | AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort 정의 + AttachmentState | Planned | core/probe-robot/attachment.rs |
+| TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | Planned | Layer 2, HAWE CAN_IO (구 TASK-084A) |
 | TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | Planned | probe-runtime 확장, 서브 런타임 골격, MS-009 연계 |
 
 ### 2.1 core/probe-robot에 추가할 Port Trait
@@ -189,11 +198,11 @@ attachments/
 
 ---
 
-## 통합 테스트 (TASK-089A)
+## 통합 테스트 (TASK-110)
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-089A | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | Planned | 가상 디바이스 + 설정 조립 + 런타임 통합 검증 |
+| TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | Planned | 가상 디바이스 + 설정 조립 + 런타임 통합 검증 (구 TASK-089A) |
 
 ---
 

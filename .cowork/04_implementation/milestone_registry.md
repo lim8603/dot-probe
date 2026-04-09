@@ -31,14 +31,16 @@ Milestone은 `Phase`와 다르다.
 | MS-001 | Core Framework | INT-002 | Build | Done | TASK-001~008 | 없음 | `milestones/MS-001_Core_Framework.md` | probe-world, probe-event, probe-clock, 120 tests |
 | MS-002 | Robot Adapter Layer | INT-003 | Build | Done | TASK-009~013 | MS-001 | `milestones/MS-002_Robot_Adapter_Layer.md` | probe-adapter, probe-robot, probe-adapter-sim, VDA5050, 272 tests |
 | MS-003 | Solution Server MVP | INT-001 | Build | Planned | TASK-014~019 | MS-001 | `milestones/MS-003_Solution_Server_MVP.md` | servers/solution, PG 스키마, REST CRUD, 솔루션 라이프사이클 |
-| MS-004 | Robot Control Enrichment | INT-003, INT-004 | Build | In Progress | TASK-020~043 + 028A, 039A | MS-002 | `milestones/MS-004_Robot_Control_Enrichment.md` | 7 Phase, Phase 1~2.5 Done, 392 tests |
-| MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 | MS-001, MS-004 | `milestones/MS-005_Fleet_Server_MVP.md` | probe-orchestrator, plugins, servers/fleet |
+| MS-004 | Robot Control Enrichment | INT-003, INT-004 | Build | In Progress | TASK-020~041 + 099~103 | MS-002 | `milestones/MS-004_Robot_Control_Enrichment.md` | 6 Phase (Phase 7 제거→MS-012 이관), 확장번호 정규화 |
+| MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 + 104 | MS-001, MS-004 | `milestones/MS-005_Fleet_Server_MVP.md` | probe-orchestrator, plugins, servers/fleet |
 | MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | `milestones/MS-006_Simulation_Replay.md` | servers/simulation, Event Log 3계층, Replay |
-| MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 + 060A, 060B | MS-003, MS-005 | `milestones/MS-007_Solution_Client.md` | React + WebGL + WASM, 6뷰 + 편집기 (ADR-006 키오스크/라이브 뷰 추가) |
+| MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 + 105~106 | MS-003, MS-005 | `milestones/MS-007_Solution_Client.md` | React + WebGL + WASM, 6뷰 + 편집기 (ADR-006 키오스크/라이브 뷰 추가) |
 | MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | `milestones/MS-008_Agent_OTA_OrderSim.md` | servers/agent, servers/order-sim |
 | MS-009 | Advanced Kinematics & Locomotion | INT-003 | Build | Planned | TASK-068~080 | MS-004 | `milestones/MS-009_Advanced_Kinematics_Locomotion.md` | QuadSteer(MobED/Swerve), Legged(Humanoid/Quadruped), PostureControl |
-| MS-010 | Device & Attachment Framework | INT-003 | Build | Planned | TASK-081~089A | MS-004 | `milestones/MS-010_Device_Attachment_Framework.md` | Device/Attachment Port, 설정 조립, 예지보전 (ADR-006) |
-| MS-011 | External Integration Framework | INT-001~007 | Build | Planned | TASK-090~098 | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port, 시설, 알고리즘 SDK, 영상 (ADR-006) |
+| MS-010 | Device & Attachment Framework | INT-003 | Build | Planned | TASK-081~089 + 107~110 | MS-004 | `milestones/MS-010_Device_Attachment_Framework.md` | 2-Layer Device 재구조화, 설정 조립, 예지보전 (ADR-006) |
+| MS-011 | External Integration Framework | INT-001~007 | Build | Planned | TASK-090~098 + 111~112 | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port, 시설, 알고리즘 SDK, 영상 (ADR-006) |
+| MS-012 | Advanced Localization Algorithms | INT-008 | Build | Planned | TASK-042~043 + 113~116 | MS-004 | `milestones/MS-012_Advanced_Localization.md` | FAST-LIO2, Voxel-SLAM, Relocalization (MS-004에서 이관) |
+| MS-013 | Sensor Simulation & Tier 3 | INT-008 | Build | Planned | TASK-117~121 | MS-012 | `milestones/MS-013_Sensor_Simulation_Tier3.md` | SensorSimPlugin, 레이캐스팅, Neural Sensor Model |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done` / `Deferred`

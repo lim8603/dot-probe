@@ -34,6 +34,8 @@
 | ADR-008 | TraversalGrid Local Costmap 전환 | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | TraversalGrid 롤링 윈도우 전환, 전체 맵 단일 그리드 확장성 문제 해소 |
 | ADR-009 | 3-Tier Navigation Architecture | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004, MS-005 | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | Fleet Routing / Robot Global / Robot Local 계층 분리, 실패 에스컬레이션 |
 | ADR-010 | MPPI 로컬 플래너 알고리즘 선택 — DWA→MPPI 전환, DoubleSteer 커스텀 모델 | Accepted | 2026-04-08 | INT-003, INT-004 | MS-004 | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | ADR-007 대응 (글로벌→로컬), TASK-032 범위 변경 |
+| ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | Accepted | 2026-04-09 | INT-003, INT-008 | MS-004, MS-012 | `adrs/ADR-011_LocalizationPort_Contract.md` | nav_ref Covariance-first 재해석, TASK-035 선행 |
+| ADR-012 | 2-Layer Device 추상화 — 행동 계약(Layer 1) + 하드웨어 확장(Layer 2) | Accepted | 2026-04-09 | INT-003 | MS-010, MS-006 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | ADR-006 확장, 시뮬레이션 원칙 "행동, 물리 아님" 적용 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`

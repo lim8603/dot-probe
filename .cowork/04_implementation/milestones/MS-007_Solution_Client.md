@@ -13,7 +13,7 @@
 | 관련 ADR | ADR-006 (Robot Port Architecture — WebGL 공통, 키오스크 뷰, 라이브 뷰) |
 | 의존 | MS-003, MS-005 |
 | 상태 | Planned |
-| Task 범위 | TASK-057 ~ TASK-063 + TASK-060A, TASK-060B |
+| Task 범위 | TASK-057 ~ TASK-063 + TASK-105, TASK-106 |
 | 프론트엔드 스택 | React 19 + Vite + MUI 7 + Storybook 10 (세션 #007~008에서 확정) |
 
 ---
@@ -37,8 +37,8 @@ ADR-006 논의에서 추가된 범위:
 | TASK-058 | 솔루션 관리 뷰 | Lux | Planned | CRUD 화면, ui_spec §3.1 |
 | TASK-059 | 레이아웃 편집기 | Lux | Planned | CAD 임포트, Zone/Route 편집, ui_spec §4 |
 | TASK-060 | 관제 뷰 | Lux | Planned | 실시간 맵, KPI 대시보드, Live Rewind |
-| TASK-060A | 키오스크 뷰 (구역별 대형 스크린, 전체화면, 자동 새로고침) | Lux | Planned | ADR-006 §6, WebGL 공통 엔진 활용 |
-| TASK-060B | 관제 라이브 뷰 (WebRTC 플레이어 컴포넌트, 온디맨드 영상) | Lux | Planned | ADR-006 §6, MS-011 Phase 4 연계 |
+| TASK-105 | 키오스크 뷰 (구역별 대형 스크린, 전체화면, 자동 새로고침) | Lux | Planned | ADR-006 §6, WebGL 공통 엔진 활용 (구 TASK-060A) |
+| TASK-106 | 관제 라이브 뷰 (WebRTC 플레이어 컴포넌트, 온디맨드 영상) | Lux | Planned | ADR-006 §6, MS-011 Phase 4 연계 (구 TASK-060B) |
 | TASK-061 | 주행 뷰 | Lux | Planned | 로봇 상태, 수동 제어, E-Stop, 새 창 전략 |
 | TASK-062 | 분석 뷰 | Lux | Planned | Replay, Benchmark, Event Log 검색 |
 | TASK-063 | WASM 통합 | Lux | Planned | probe-world, probe-event |
