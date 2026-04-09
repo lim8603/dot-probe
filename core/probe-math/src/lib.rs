@@ -8,6 +8,7 @@ pub mod coord;
 pub mod distance;
 pub mod geometry;
 pub mod odometry;
+pub mod transform;
 
 pub use angle::{normalize_angle, normalize_angle_positive, delta_theta, bearing_angle};
 pub use coord::{global_to_local, local_to_global};
@@ -16,3 +17,4 @@ pub use geometry::{
     circle_line_intersections, circle_circle_intersections, circumscribed_circle,
 };
 pub use odometry::{differentiate_exact, find_optimal_icc};
+pub use transform::{Quaternion, Transform3D};
