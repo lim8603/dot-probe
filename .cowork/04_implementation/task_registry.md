@@ -78,7 +78,7 @@
 | | **MS-004 — (Phase 4: 위치 추종)** 📌 ADR-006 §1.2 참조 | | | | | | |
 | TASK-034 | 센서 인터페이스 trait (LaserScanner, IMU) — 로컬라이제이션용 최소 인터페이스 | MS-004 | INT-003 | Forge | Done | TASK-009 | 📌 ADR-006 §1.2, 3종 ScanData + ImuCapability + SensorHealth, 24 tests |
 | TASK-035 | 반사판 기반 로컬라이제이션 (삼각형 매칭, Motion Compensation) | MS-004 | INT-003 | Forge | Done | TASK-034, TASK-024 | SVD 포즈, HDOP, PoseQuality, 알고리즘 크레이트 분리 |
-| TASK-036 | SBRH 하이브리드 (반사판+SLAM) + Dynamic TF | MS-004 | INT-003 | Forge | Planned | TASK-035 | 센서 퓨전 |
+| TASK-036 | LocalizationFusion 프레임워크 (다중 소스 선택/퓨전 구조) | MS-004 | INT-003 | Forge | Done | TASK-035 | 3정책(BestQuality/Sticky/Selected), SLAM+반사판 퓨전은 MS-012 이후 |
 | | **MS-004 — (Phase 5: 시스템 인프라)** 📌 ADR-006 §2, §4 참조 | | | | | | |
 | TASK-037 | 알람 시스템 (5단계 Severity + SignalFilter 디바운싱) | MS-004 | INT-003 | Forge | Planned | TASK-011 | |
 | TASK-038 | TransformTree (map→odom→base_link 프레임 체인) | MS-004 | INT-003 | Forge | Planned | TASK-024 | |

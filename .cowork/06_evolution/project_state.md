@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-035 Done, 다음: TASK-036 (SBRH 하이브리드) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | TASK-036 Done, 다음: TASK-038 (TransformTree) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -42,13 +42,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-035 Done), 622 tests. ADR-006 실행: 알고리즘 크레이트 분리 완료 (probe-navigation + probe-localization). 다음: TASK-036 (SBRH 하이브리드) 또는 MS-003 (서버).
+**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-035/036 Done), 633 tests. ADR-006 실행: 알고리즘 크레이트 분리 완료. LocalizationFusion 프레임워크 구축. 다음: TASK-038 (TransformTree) 또는 MS-003 (서버).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
 - **알고리즘 크레이트 분리 완료 (2026-04-09)**: `algorithms/probe-navigation/`, `algorithms/probe-localization/` 신설
-- **MS-004** Phase 4 진행 중: TASK-036 (SBRH 하이브리드) 다음
+- **MS-004** Phase 4 진행 중: TASK-035/036 Done, TASK-038 (TransformTree) 다음
 - **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (TASK-107/108)
 - **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
 - MS-003과 MS-004는 **병렬 진행 가능**
@@ -70,8 +70,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
-2. MS-004 Phase 5: **TASK-038** (TransformTree — map→odom→base_link)
+1. MS-004 Phase 5: **TASK-038** (TransformTree — map→odom→base_link)
+2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
