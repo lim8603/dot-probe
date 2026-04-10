@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-036 Done, 다음: TASK-038 (TransformTree) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | ADR-013 Phase 1 Done (algorithms/ 정리, trait 분리, 청사진 폴더), 다음: ADR-014 Phase 2 (bundles/) 또는 TASK-039/TASK-014 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-09 |
+| 마지막 갱신일 | 2026-04-10 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-09_001.md (#020) |
+| 참조 세션 로그 | session_2026-04-10_001.md (#021) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,14 +42,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 진행 중 (TASK-035/036 Done), 633 tests. ADR-006 실행: 알고리즘 크레이트 분리 완료. LocalizationFusion 프레임워크 구축. 다음: TASK-038 (TransformTree) 또는 MS-003 (서버).
+**Build Phase 진행 중.** MS-004 Phase 4 완료 (TASK-035/036/038 Done), 670 tests. ADR-013 Phase 1 commit 완료: Plugin Architecture & Directory Layout 룰 확정, algorithms/ 카테고리/슬롯 구조로 정리, trait 단위 core 크레이트 분리, probe-robot 잔여 모듈 이름 명료화 (odometry/path_follower), 빈 청사진 폴더 + README. ADR-004/006/011/012 amend. 다음: ADR-014 Phase 2 (bundles/) 또는 TASK-039/TASK-014.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **알고리즘 크레이트 분리 완료 (2026-04-09)**: `algorithms/probe-navigation/`, `algorithms/probe-localization/` 신설
-- **MS-004** Phase 4 진행 중: TASK-035/036 Done, TASK-038 (TransformTree) 다음
-- **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (TASK-107/108)
+- **ADR-013 Phase 1 완료 (2026-04-10)**: Plugin Architecture & Directory Layout — C-2 책임 카테고리 (10개), 슬롯 단위 룰, `core/probe-port-{slot}/` 패턴, 청사진 폴더
+- **MS-004** Phase 4 완료: TASK-035/036/038 Done, 다음 Phase 5 (TASK-039 BMS) 또는 MS-003 (PostgreSQL)
+- **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (ADR-013 따라 trait 단위 분해 예정)
 - **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
 - MS-003과 MS-004는 **병렬 진행 가능**
 
@@ -70,7 +70,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 5: **TASK-038** (TransformTree — map→odom→base_link)
+1. **ADR-014 Phase 2**: bundles/ 디렉토리 + `core/probe-port-control-profile/` + ADR-006 §3 amend
 2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
@@ -79,11 +79,12 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #020 (2026-04-09)**: TASK-035 완료, 알고리즘 크레이트 분리 (ADR-006 실행)
-- `algorithms/probe-navigation/` — 기존 5개 알고리즘 이동 (astar, smoother, mppi, node_link, traversal)
-- `algorithms/probe-localization/` — 반사판 로컬라이제이션 신규 (SVD 포즈, HDOP, PoseQuality)
-- `core/probe-robot/` — trait + types만 유지, 구현체 제거
-- 다음: TASK-036 (SBRH 하이브리드) → TASK-038 (TransformTree) 또는 TASK-014 (PostgreSQL)
+- **세션 #021 (2026-04-10)**: ADR-013 Phase 1 commit 완료, 668→670 tests (+2 trait object safety)
+- **ADR-013**: 슬롯 단위 룰, C-2 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션
+- **신설**: `core/probe-port-{localization,navigation,perception}/`, `algorithms/{localizations,navigations,perceptions}/probe-{slot}-{name}/`, 청사진 빈 폴더 24개 (devices/scanners/, kinematics/, facilities/, ...)
+- **변경**: probe-robot 의 `localization.rs → odometry.rs (+ dead field 정리)`, `planner.rs → path_follower.rs`, `port.rs 삭제`, `LocalizationEngine → OdometryEngine`, `PathPlanner → PathFollower`, runtime field rename
+- **이전 ADR**: ADR-004/006/011/012 amend box 추가 (옵션 B, immutability 보존)
+- 다음: **ADR-014 Phase 2** (bundles/, ControlProfile) 또는 TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
 
 ---
 
@@ -126,6 +127,7 @@
 | ADR-010 | MPPI 로컬 플래너 알고리즘 선택 (DWA 대체) | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | 2026-04-08 |
 | ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | `adrs/ADR-011_LocalizationPort_Contract.md` | 2026-04-09 |
 | ADR-012 | 2-Layer Device 추상화 — 행동 계약 + 하드웨어 확장 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | 2026-04-09 |
+| ADR-013 | Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | 2026-04-10 |
 
 ---
 
@@ -154,6 +156,18 @@
 | `core/probe-robot/src/planner.rs` | KinematicsModel 인지, Mecanum lateral, 도착 감속 통합 | TASK-021, 026 |
 | `core/probe-robot/src/runtime.rs` | FK+VelocityShaper+SteeringServo tick 파이프라인 | TASK-020~025 |
 | `core/probe-tests/src/kinematics_integration.rs` (신규) | 15 통합 테스트 | TASK-020~022 |
+| `.cowork/03_design_artifacts/adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` (신규) | 슬롯 단위 룰, C-2 카테고리, 명명/마이그레이션/이전 ADR 관계 | ADR-013 Phase 1 |
+| `core/probe-port-localization/`, `probe-port-navigation/`, `probe-port-perception/` (신규 크레이트) | LocalizationPort, NavigationPort, PerceptionPort + I/O 타입 + Stub | ADR-013 Phase 1 |
+| `algorithms/localizations/probe-localization-reflector/` (이동+rename) | algorithms/probe-localization 에서 이동, package name 변경 | ADR-013 Phase 1 |
+| `algorithms/navigations/probe-navigation-default/` (이동+rename) | algorithms/probe-navigation 에서 이동, default stack 의미 | ADR-013 Phase 1 |
+| `algorithms/perceptions/probe-perception-traversal-grid/` (신규 크레이트) | TraversalGrid 추출, PerceptionPort 영역 | ADR-013 Phase 1 |
+| `core/probe-robot/src/odometry.rs` (rename + 정리) | localization.rs → odometry.rs, LocalizationEngine → OdometryEngine, dead field 제거 | ADR-013 Phase 1 (F1-a) |
+| `core/probe-robot/src/path_follower.rs` (rename) | planner.rs → path_follower.rs, PathPlanner → PathFollower, doc 갱신 | ADR-013 Phase 1 (F2-a) |
+| `core/probe-robot/src/port.rs` (삭제) | trait 들이 별도 core/probe-port-* 로 이동 | ADR-013 Phase 1 |
+| `core/probe-robot/src/runtime.rs` | OdometryEngine/PathFollower 적용, RobotRuntime field rename, RobotRuntimeConfig.localization 제거 | ADR-013 Phase 1 |
+| `core/probe-runtime/src/{control_thread,process}.rs` | import 경로 갱신 (probe_robot::port → probe_port_*) | ADR-013 Phase 1 |
+| 청사진 폴더 (devices/, attachments/, kinematics/, orchestration/, facilities/, externals/, services/, streams/, interfaces/) + README + .gitkeep | 미래 슬롯 청사진 시각화 | ADR-013 Phase 1 (G) |
+| `.cowork/03_design_artifacts/adrs/ADR-004/006/011/012` | amendment box 추가 (옵션 B) | ADR-013 Phase 1 |
 
 ---
 

@@ -28,14 +28,15 @@
 | ADR-001 | RobotAdapter Trait API 재설계 — dispatch/interrupt 이원 구조 | Accepted | 2026-03-30 | INT-003, INT-004 | 없음 | `adrs/ADR-001_RobotAdapter_Trait_API_Redesign.md` | 개념설계 §11.4 대비 변경 |
 | ADR-002 | Capability 동적 Set 모델 — HashSet + Well-Known 상수 | Accepted | 2026-03-30 | INT-003, INT-004, INT-001 | 없음 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 개념설계 §11.3 대비 변경 |
 | ADR-003 | Event Log 저장 파이프라인 — Append-only File + Redis Stream + TimescaleDB 3계층 | Accepted | 2026-04-03 | INT-002, INT-004, INT-005 | 없음 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | CON-006 확정, Live Rewind 도입 |
-| ADR-004 | Hexagonal Architecture + DDD 전술 패턴 + Event Sourcing 하이브리드 | Accepted | 2026-04-04 | INT-001 ~ INT-007 | MS-001 ~ MS-007 | `adrs/ADR-004_Hexagonal_Architecture.md` | 폴더 구조 core/plugins/adapters/servers 확정 |
-| ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | Accepted | 2026-04-06 | INT-001 ~ INT-007 | MS-004 ~ MS-009 | `adrs/ADR-006_Robot_Port_Architecture.md` | ADR-004 확장, Port Trait 전 계층 적용, 설정 기반 조립 |
+| ADR-004 | Hexagonal Architecture + DDD 전술 패턴 + Event Sourcing 하이브리드 | Accepted | 2026-04-04 | INT-001 ~ INT-007 | MS-001 ~ MS-007 | `adrs/ADR-004_Hexagonal_Architecture.md` | 폴더 구조 core/plugins/adapters/servers 확정. §4 디렉토리 디테일은 ADR-013 으로 amend (2026-04-10), Hexagonal 핵심은 유효 |
+| ADR-006 | Robot Port Architecture — 전체 시스템 플러그인 설계 | Accepted | 2026-04-06 | INT-001 ~ INT-007 | MS-004 ~ MS-009 | `adrs/ADR-006_Robot_Port_Architecture.md` | ADR-004 확장, Port Trait 전 계층 적용, 설정 기반 조립. §1 trait 위치 + §4 크레이트 구조 ADR-013 으로 amend (2026-04-10), §3 ControlProfile 은 ADR-014 로 확장 예정 |
 | ADR-007 | 경로 계획 알고리즘 선택 — Cost-Aware A* 우선, Hybrid A* 후속 | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004, MS-005 | `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` | JPS/Field D*/State Lattice/DRL 탈락 근거 포함, TASK-040 범위 변경 |
 | ADR-008 | TraversalGrid Local Costmap 전환 | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004 | `adrs/ADR-008_Global_Local_Costmap_Separation.md` | TraversalGrid 롤링 윈도우 전환, 전체 맵 단일 그리드 확장성 문제 해소 |
 | ADR-009 | 3-Tier Navigation Architecture | Accepted | 2026-04-07 | INT-003, INT-004 | MS-004, MS-005 | `adrs/ADR-009_Three_Tier_Navigation_Architecture.md` | Fleet Routing / Robot Global / Robot Local 계층 분리, 실패 에스컬레이션 |
 | ADR-010 | MPPI 로컬 플래너 알고리즘 선택 — DWA→MPPI 전환, DoubleSteer 커스텀 모델 | Accepted | 2026-04-08 | INT-003, INT-004 | MS-004 | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | ADR-007 대응 (글로벌→로컬), TASK-032 범위 변경 |
-| ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | Accepted | 2026-04-09 | INT-003, INT-008 | MS-004, MS-012 | `adrs/ADR-011_LocalizationPort_Contract.md` | nav_ref Covariance-first 재해석, TASK-035 선행 |
-| ADR-012 | 2-Layer Device 추상화 — 행동 계약(Layer 1) + 하드웨어 확장(Layer 2) | Accepted | 2026-04-09 | INT-003 | MS-010, MS-006 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | ADR-006 확장, 시뮬레이션 원칙 "행동, 물리 아님" 적용 |
+| ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | Accepted | 2026-04-09 | INT-003, INT-008 | MS-004, MS-012 | `adrs/ADR-011_LocalizationPort_Contract.md` | nav_ref Covariance-first 재해석, TASK-035 선행. Trait 위치 ADR-013 으로 이동 (`core/probe-port-localization`), 내용 동일 |
+| ADR-012 | 2-Layer Device 추상화 — 행동 계약(Layer 1) + 하드웨어 확장(Layer 2) | Accepted | 2026-04-09 | INT-003 | MS-010, MS-006 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | ADR-006 확장, 시뮬레이션 원칙 "행동, 물리 아님" 적용. Layer 1 trait 분산 위치는 ADR-013 따름 |
+| ADR-013 | Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화 | Accepted | 2026-04-10 | INT-001 ~ INT-008 | MS-004, MS-005, MS-009 ~ MS-013 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | ADR-004/006/011/012 amend. C-2 (10개 카테고리), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`

@@ -1,0 +1,181 @@
+//! `LocalizationPort` trait — pluggable robot localization algorithms.
+//!
+//! Per ADR-013, each Port trait lives in its own `core/probe-port-{slot}/`
+//! crate. Implementations live under `algorithms/localizations/probe-localization-{name}/`.
+//!
+//! # Design
+//!
+//! ```text
+//! AlgorithmThread<P: LocalizationPort>
+//!   loop {
+//!     port.update(&input);            // heavy computation
+//!     watch_tx.send(port.output());   // publish latest result
+//!     sleep(interval - elapsed);
+//!   }
+//! ```
+//!
+//! Per ADR-011, every implementation must report `PoseQuality`. Optional
+//! covariance is provided via the separate `CovarianceProvider` trait
+//! (defined elsewhere).
+
+use probe_device::{ImuData, ScanData, SensorHealth};
+use probe_robot::Pose;
+
+// ── Shared types ──────────────────────────────────────────────────────
+
+/// Localization confidence level (ADR-011).
+///
+/// Every `LocalizationPort` must report quality. Consumers (safety speed
+/// limit, fleet traffic manager) use this to decide trust level without
+/// requiring a full 6×6 covariance matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PoseQuality {
+    /// Normal tracking — position is reliable.
+    Tracking,
+    /// Tracking with reduced confidence (e.g., high DOP, few landmarks).
+    Degraded,
+    /// Position lost — cannot trust the estimate.
+    Lost,
+}
+
+/// Stamped 2D pose — output of localization algorithms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalizationEstimate {
+    pub pose: Pose,
+    /// Confidence level of this estimate (ADR-011).
+    pub quality: PoseQuality,
+    /// Estimated linear accuracy (meters, 1-sigma). `None` if unknown.
+    pub accuracy: Option<f64>,
+    /// Monotonic timestamp in milliseconds when this estimate was computed.
+    pub timestamp_ms: u64,
+}
+
+/// Input provided to localization algorithms each cycle.
+#[derive(Debug, Clone)]
+pub struct LocalizationInput {
+    /// Odometry-based pose estimate (from forward kinematics integration).
+    pub odometry_pose: Pose,
+    /// Latest laser/LiDAR scan data. `None` if no scanner is configured.
+    pub scan: Option<ScanData>,
+    /// Scanner health status. `None` if no scanner is configured.
+    pub scan_health: Option<SensorHealth>,
+    /// Latest IMU reading. `None` if no IMU is configured.
+    pub imu: Option<ImuData>,
+    /// IMU health status. `None` if no IMU is configured.
+    pub imu_health: Option<SensorHealth>,
+    /// Monotonic timestamp in milliseconds.
+    pub timestamp_ms: u64,
+}
+
+// ── Port trait ────────────────────────────────────────────────────────
+
+/// Port trait for localization algorithms.
+///
+/// Implementations: reflector triangulation (TASK-035), SBRH hybrid
+/// (TASK-036), 2D/3D LIO (TASK-042/043).
+pub trait LocalizationPort: Send + Sync {
+    /// Algorithm name for diagnostics.
+    fn name(&self) -> &str;
+
+    /// Recommended update interval in milliseconds.
+    fn interval_ms(&self) -> u64;
+
+    /// Run one cycle of the localization algorithm.
+    fn update(&mut self, input: &LocalizationInput);
+
+    /// Return the latest estimate. Must be cheap (no computation).
+    fn output(&self) -> LocalizationEstimate;
+
+    /// Reset the algorithm state (e.g., after teleportation or relocalization).
+    fn reset(&mut self, pose: Pose);
+}
+
+// ── Stub implementation ───────────────────────────────────────────────
+
+/// Stub localization — passes through odometry unchanged.
+///
+/// Used until a real localization algorithm is implemented (TASK-035+).
+#[derive(Debug)]
+pub struct StubLocalization {
+    estimate: LocalizationEstimate,
+}
+
+impl StubLocalization {
+    #[must_use]
+    pub fn new(initial_pose: Pose) -> Self {
+        Self {
+            estimate: LocalizationEstimate {
+                pose: initial_pose,
+                quality: PoseQuality::Lost,
+                accuracy: None,
+                timestamp_ms: 0,
+            },
+        }
+    }
+}
+
+impl LocalizationPort for StubLocalization {
+    #[allow(clippy::unnecessary_literal_bound)]
+    fn name(&self) -> &str { "StubLocalization" }
+    fn interval_ms(&self) -> u64 { 50 }
+
+    fn update(&mut self, input: &LocalizationInput) {
+        self.estimate = LocalizationEstimate {
+            pose: input.odometry_pose,
+            quality: PoseQuality::Tracking,
+            accuracy: None,
+            timestamp_ms: input.timestamp_ms,
+        };
+    }
+
+    fn output(&self) -> LocalizationEstimate {
+        self.estimate
+    }
+
+    fn reset(&mut self, pose: Pose) {
+        self.estimate.pose = pose;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stub_localization_passthrough() {
+        let mut loc = StubLocalization::new(Pose::ORIGIN);
+        let input = LocalizationInput {
+            odometry_pose: Pose::new(1.0, 2.0, 0.5),
+            scan: None,
+            scan_health: None,
+            imu: None,
+            imu_health: None,
+            timestamp_ms: 100,
+        };
+        loc.update(&input);
+        let est = loc.output();
+        assert_eq!(est.pose, Pose::new(1.0, 2.0, 0.5));
+        assert_eq!(est.timestamp_ms, 100);
+        assert!(est.accuracy.is_none());
+    }
+
+    #[test]
+    fn stub_localization_reset() {
+        let mut loc = StubLocalization::new(Pose::ORIGIN);
+        loc.reset(Pose::new(5.0, 5.0, 1.0));
+        assert_eq!(loc.output().pose, Pose::new(5.0, 5.0, 1.0));
+    }
+
+    #[test]
+    fn stub_localization_name() {
+        let loc = StubLocalization::new(Pose::ORIGIN);
+        assert_eq!(loc.name(), "StubLocalization");
+        assert_eq!(loc.interval_ms(), 50);
+    }
+
+    #[test]
+    fn trait_object_safety() {
+        let loc: Box<dyn LocalizationPort> = Box::new(StubLocalization::new(Pose::ORIGIN));
+        assert_eq!(loc.name(), "StubLocalization");
+    }
+}

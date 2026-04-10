@@ -746,11 +746,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-localization"
+name = "probe-localization-reflector"
 version = "0.1.0"
 dependencies = [
  "probe-device",
  "probe-math",
+ "probe-port-localization",
  "probe-robot",
 ]
 
@@ -763,10 +764,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-navigation"
+name = "probe-navigation-default"
 version = "0.1.0"
 dependencies = [
  "probe-math",
+ "probe-perception-traversal-grid",
+ "probe-port-navigation",
  "probe-robot",
  "probe-world",
  "rand 0.8.5",
@@ -774,6 +777,37 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "probe-perception-traversal-grid"
+version = "0.1.0"
+dependencies = [
+ "probe-robot",
+ "probe-world",
+]
+
+[[package]]
+name = "probe-port-localization"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-robot",
+]
+
+[[package]]
+name = "probe-port-navigation"
+version = "0.1.0"
+dependencies = [
+ "probe-robot",
+]
+
+[[package]]
+name = "probe-port-perception"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-robot",
 ]
 
 [[package]]
@@ -811,6 +845,9 @@ dependencies = [
  "crossbeam-channel",
  "probe-adapter",
  "probe-clock",
+ "probe-port-localization",
+ "probe-port-navigation",
+ "probe-port-perception",
  "probe-robot",
  "thiserror",
  "tokio",

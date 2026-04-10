@@ -3,24 +3,27 @@ use uuid::Uuid;
 
 use crate::error::RobotError;
 use crate::kinematics::{self, ForwardKinematics};
-use crate::localization::LocalizationEngine;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
-use crate::planner::PathPlanner;
+use crate::odometry::OdometryEngine;
+use crate::path_follower::PathFollower;
 use crate::safety::SafetyMonitor;
 use crate::state::RobotInternalState;
 use crate::types::{
-    AlarmGrade, DriveMethod, KinematicsModel, LocalizationStrategy, VelocityCommand, Waypoint,
-    WheelVelocities,
+    AlarmGrade, DriveMethod, KinematicsModel, VelocityCommand, Waypoint, WheelVelocities,
 };
 
 /// Configuration for creating a [`RobotRuntime`].
+///
+/// Localization *strategy* selection (reflector / SLAM / fusion / ...) is now
+/// the responsibility of `LocalizationPort` implementations chosen at the
+/// runtime/bundle layer (ADR-013, ADR-014). This config only carries the
+/// kinematics and wheel-odometry initial state needed by [`OdometryEngine`].
 #[derive(Debug, Clone)]
 pub struct RobotRuntimeConfig {
     pub robot_id: Uuid,
     pub capabilities: Capabilities,
     pub kinematics: KinematicsModel,
-    pub localization: LocalizationStrategy,
     pub wheelbase: f64,
     pub max_linear: f64,
     pub max_angular: f64,
@@ -38,7 +41,6 @@ impl RobotRuntimeConfig {
             robot_id,
             capabilities,
             kinematics: KinematicsModel::Differential,
-            localization: LocalizationStrategy::Slam2d,
             wheelbase: 0.5,
             max_linear: 1.5,
             max_angular: 1.0,
@@ -103,8 +105,8 @@ pub struct RobotRuntime {
     pub(crate) robot_id: Uuid,
     pub(crate) capabilities: Capabilities,
     pub(crate) state: RobotInternalState,
-    pub(crate) localization: LocalizationEngine,
-    pub(crate) planner: PathPlanner,
+    pub(crate) odometry: OdometryEngine,
+    pub(crate) path_follower: PathFollower,
     pub(crate) motor: MotorController,
     pub(crate) fk: Box<dyn ForwardKinematics + Send + Sync>,
     pub(crate) shaper: VelocityShaper,
@@ -130,8 +132,7 @@ impl RobotRuntime {
     /// Create a new runtime from config. Starts in `Initializing` state.
     #[must_use]
     pub fn new(config: RobotRuntimeConfig) -> Self {
-        let localization = LocalizationEngine::new(
-            config.localization,
+        let odometry = OdometryEngine::new(
             config.kinematics,
             config.wheelbase,
             config.initial_x,
@@ -142,7 +143,7 @@ impl RobotRuntime {
         motor.max_linear = config.max_linear;
         motor.max_angular = config.max_angular;
         motor.eccentric_offset = config.eccentric_offset;
-        let planner = PathPlanner::new(config.kinematics, config.max_linear, config.max_angular);
+        let path_follower = PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
 
         let fk: Box<dyn ForwardKinematics + Send + Sync> =
             if config.kinematics == KinematicsModel::SingleSteer
@@ -166,8 +167,8 @@ impl RobotRuntime {
             robot_id: config.robot_id,
             capabilities: config.capabilities,
             state: RobotInternalState::Initializing,
-            localization,
-            planner,
+            odometry,
+            path_follower,
             motor,
             fk,
             shaper: VelocityShaper::new(DriveMethod::Straight),
@@ -189,13 +190,13 @@ impl RobotRuntime {
     pub fn state(&self) -> RobotInternalState { self.state }
 
     #[must_use]
-    pub fn x(&self) -> f64 { self.localization.x() }
+    pub fn x(&self) -> f64 { self.odometry.x() }
 
     #[must_use]
-    pub fn y(&self) -> f64 { self.localization.y() }
+    pub fn y(&self) -> f64 { self.odometry.y() }
 
     #[must_use]
-    pub fn theta(&self) -> f64 { self.localization.theta() }
+    pub fn theta(&self) -> f64 { self.odometry.theta() }
 
     #[must_use]
     pub fn battery(&self) -> f64 { self.battery }
@@ -233,7 +234,7 @@ impl RobotRuntime {
         if waypoints.is_empty() {
             return Err(RobotError::NoWaypoints);
         }
-        self.planner.set_waypoints(waypoints);
+        self.path_follower.set_waypoints(waypoints);
         self.current_task_id = Some(task.task_id);
         self.transition(RobotInternalState::Navigating)
     }
@@ -243,7 +244,7 @@ impl RobotRuntime {
         self.safety.activate_estop();
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
-        self.planner.clear();
+        self.path_follower.clear();
         let _task_id = self.current_task_id.take();
         let _ = self.transition(RobotInternalState::EmergencyStop);
     }
@@ -260,7 +261,7 @@ impl RobotRuntime {
 
     /// Cancel current task and return to Idle.
     pub fn cancel_task(&mut self) {
-        self.planner.clear();
+        self.path_follower.clear();
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.current_task_id = None;
@@ -299,9 +300,9 @@ impl RobotRuntime {
         match self.state {
             RobotInternalState::Navigating => {
                 // Advance waypoint tracking
-                self.planner.advance_if_arrived(self.localization.x(), self.localization.y());
+                self.path_follower.advance_if_arrived(self.odometry.x(), self.odometry.y());
 
-                if self.planner.is_complete() {
+                if self.path_follower.is_complete() {
                     // Navigation done
                     self.current_velocity = VelocityCommand::ZERO;
                     if let Some(task_id) = self.current_task_id.take() {
@@ -311,10 +312,10 @@ impl RobotRuntime {
                     let _ = self.transition(RobotInternalState::Idle);
                 } else {
                     // Compute velocity towards next waypoint
-                    let cmd = self.planner.compute_velocity(
-                        self.localization.x(),
-                        self.localization.y(),
-                        self.localization.theta(),
+                    let cmd = self.path_follower.compute_velocity(
+                        self.odometry.x(),
+                        self.odometry.y(),
+                        self.odometry.theta(),
                     );
                     // ISO 3691-4: apply proportional factor + absolute cap
                     let target = safety_limit.apply(&cmd);
@@ -350,16 +351,16 @@ impl RobotRuntime {
             &wheel_vel,
             self.motor.max_linear,
         );
-        self.localization.update_from_wheels(&wheel_vel, delta_ms);
+        self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
         // 4. Battery drain
         self.battery = (self.battery - 0.000_001 * delta_ms as f64).max(0.0);
 
         // 5. Position event
         self.pending_events.push(RuntimeEvent::PositionUpdated {
-            x: self.localization.x(),
-            y: self.localization.y(),
-            theta: self.localization.theta(),
+            x: self.odometry.x(),
+            y: self.odometry.y(),
+            theta: self.odometry.theta(),
             velocity: self.current_velocity.speed(),
         });
 

@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-08 (#019) |
-| 참조 세션 로그 | session_2026-04-08_002.md (#019) |
+| 마지막 갱신일 | 2026-04-10 (#021) |
+| 참조 세션 로그 | session_2026-04-10_001.md (#021) |
 
 ---
 
@@ -43,26 +43,31 @@
 | #014 | 2026-04-05 | TASK-026 비대칭 가감속 + 도착 감속 | MS-004 | TASK-026 | 완료 |
 | #015 | 2026-04-06 | TASK-028 프로세스 아키텍처 | MS-004 | TASK-028 | 완료 |
 | #016 | 2026-04-06 | ADR-006 커버리지 검사 + GAP 10건 해소 | MS-004~011 | 문서 보강 | 완료 |
+| #017 | 2026-04-07 | TASK-030/030A/031 + ADR-007/008/009 + docs/algorithms/ | MS-004 | TASK-030~031 | 완료 |
+| #018 | 2026-04-08 | TASK-032 리서치 + DWA→MPPI 전환 + ADR-010 | MS-004 | TASK-032 | 완료 |
+| #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait + probe-device 신설 | MS-004 | TASK-034 | 완료 |
+| #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree | MS-004 | TASK-035/036/038 | 완료 |
+| #021 | 2026-04-10 | ADR-013 Plugin Architecture & Directory Layout (Phase 1) | MS-004 | ADR-013 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 4: **TASK-035** (반사판 기반 로컬라이제이션 — 삼각형 매칭, Motion Compensation)
-2. MS-004 Phase 4: **TASK-036** (SBRH 하이브리드 — 반사판+SLAM + Dynamic TF)
+1. **ADR-014 Phase 2**: bundles/ 디렉토리 + `core/probe-port-control-profile/` + ADR-006 §3 amend
+2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #019**: TASK-034 완료, MS-004 Phase 4 시작
-- 리서치: 5종 스캐너 타입 + IMU Capability + 센서 상태 관리 패턴 조사
-- 3종 ScanData enum (LaserScan2D/PointCloud3D/DepthImage) + ScannerPort trait
-- ImuCapability bitflags (GYRO/ACCEL/MAG/ORIENT) + ImuPort trait
-- SensorHealth (Ok/Stale/Error) — MS-010 Connectable 확장 경로 확보
-- LocalizationInput/PerceptionInput에 센서 데이터 + health 필드 추가
-- 574 tests (+24), docs/research/ 리서치 문서 신설
+- **세션 #021**: ADR-013 Phase 1 commit, 668→670 tests
+- **ADR-013**: Plugin Architecture & Directory Layout — 슬롯 단위 룰, C-2 책임 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외
+- **신설**: `core/probe-port-{localization,navigation,perception}/`, `algorithms/{localizations,navigations,perceptions}/`, 청사진 빈 폴더 24개
+- **rename**: probe-robot 의 `localization.rs → odometry.rs (+ dead field 정리)`, `planner.rs → path_follower.rs`
+- **이전 ADR amend** (옵션 B, immutability 보존): ADR-004 §4, ADR-006 §1+§4, ADR-011 본문 끝, ADR-012 정합성 섹션
+- **SDx framing**: 외부 계약 이행자 친화 + 오픈소스 생태계 가정
+- **이기종 fleet**: bundles/ 안에 robot-bundle-{model} + fleet-bundle-{deployment} (Phase 2)
 
 ---
 
@@ -98,3 +103,5 @@
 | #017 | 2026-04-07 | TASK-030/030A/031 구현, ADR-007/008/009, docs/algorithms/ 신설, 507 tests |
 | #018 | 2026-04-08 | TASK-032 리서치, DWA→MPPI 전환, ADR-010, NPU/GPU 가속 아키텍처 |
 | #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait (3종 ScanData + ImuCapability + SensorHealth), 574 tests |
+| #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree, 크레이트 분리, 668 tests |
+| #021 | 2026-04-10 | ADR-013 Plugin Architecture & Directory Layout — 슬롯 단위 룰, C-2 카테고리, probe-port-* 분리, 청사진 폴더, ADR-004/006/011/012 amend, 670 tests |

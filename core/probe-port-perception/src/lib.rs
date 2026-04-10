@@ -1,0 +1,146 @@
+//! `PerceptionPort` trait — pluggable robot perception/obstacle detection algorithms.
+//!
+//! Per ADR-013, each Port trait lives in its own `core/probe-port-{slot}/`
+//! crate. Implementations live under `algorithms/perceptions/probe-perception-{name}/`.
+//!
+//! # Design
+//!
+//! ```text
+//! AlgorithmThread<P: PerceptionPort>
+//!   loop {
+//!     port.update(&input);            // heavy computation
+//!     watch_tx.send(port.output());   // publish latest result
+//!     sleep(interval - elapsed);
+//!   }
+//! ```
+
+use probe_device::{ScanData, SensorHealth};
+use probe_robot::Pose;
+
+// ── Shared types ──────────────────────────────────────────────────────
+
+/// Obstacle map update — output of perception algorithms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerceptionOutput {
+    /// Nearest obstacle distance in meters. `f64::INFINITY` if none detected.
+    pub nearest_obstacle: f64,
+    /// Nearest obstacle bearing in radians relative to robot heading.
+    pub obstacle_bearing: f64,
+    /// Whether the current path is blocked.
+    pub path_blocked: bool,
+    /// Monotonic timestamp in milliseconds.
+    pub timestamp_ms: u64,
+}
+
+/// Input provided to perception algorithms each cycle.
+#[derive(Debug, Clone)]
+pub struct PerceptionInput {
+    /// Current robot pose (from localization).
+    pub pose: Pose,
+    /// Latest laser/LiDAR scan data for obstacle detection. `None` if no scanner.
+    pub scan: Option<ScanData>,
+    /// Scanner health status. `None` if no scanner is configured.
+    pub scan_health: Option<SensorHealth>,
+    /// Monotonic timestamp in milliseconds.
+    pub timestamp_ms: u64,
+}
+
+// ── Port trait ────────────────────────────────────────────────────────
+
+/// Port trait for perception / obstacle detection algorithms.
+///
+/// Implementations: `TraversalGrid` (TASK-029), safety scanner zones (MS-010).
+pub trait PerceptionPort: Send + Sync {
+    /// Algorithm name for diagnostics.
+    fn name(&self) -> &str;
+
+    /// Recommended update interval in milliseconds.
+    fn interval_ms(&self) -> u64;
+
+    /// Run one cycle of the perception algorithm.
+    fn update(&mut self, input: &PerceptionInput);
+
+    /// Return the latest perception output. Must be cheap.
+    fn output(&self) -> PerceptionOutput;
+}
+
+// ── Stub implementation ───────────────────────────────────────────────
+
+/// Stub perception — reports no obstacles.
+///
+/// Used until sensor interfaces are implemented (TASK-034+).
+#[derive(Debug)]
+pub struct StubPerception {
+    out: PerceptionOutput,
+}
+
+impl StubPerception {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            out: PerceptionOutput {
+                nearest_obstacle: f64::INFINITY,
+                obstacle_bearing: 0.0,
+                path_blocked: false,
+                timestamp_ms: 0,
+            },
+        }
+    }
+}
+
+impl Default for StubPerception {
+    fn default() -> Self { Self::new() }
+}
+
+impl PerceptionPort for StubPerception {
+    #[allow(clippy::unnecessary_literal_bound)]
+    fn name(&self) -> &str { "StubPerception" }
+    fn interval_ms(&self) -> u64 { 100 }
+
+    fn update(&mut self, input: &PerceptionInput) {
+        self.out.timestamp_ms = input.timestamp_ms;
+    }
+
+    fn output(&self) -> PerceptionOutput {
+        self.out.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stub_perception_no_obstacles() {
+        let per = StubPerception::new();
+        let out = per.output();
+        assert!(out.nearest_obstacle.is_infinite());
+        assert!(!out.path_blocked);
+    }
+
+    #[test]
+    fn stub_perception_update_timestamp() {
+        let mut per = StubPerception::new();
+        let input = PerceptionInput {
+            pose: Pose::ORIGIN,
+            scan: None,
+            scan_health: None,
+            timestamp_ms: 250,
+        };
+        per.update(&input);
+        assert_eq!(per.output().timestamp_ms, 250);
+    }
+
+    #[test]
+    fn stub_perception_name() {
+        let per = StubPerception::new();
+        assert_eq!(per.name(), "StubPerception");
+        assert_eq!(per.interval_ms(), 100);
+    }
+
+    #[test]
+    fn trait_object_safety() {
+        let per: Box<dyn PerceptionPort> = Box::new(StubPerception::new());
+        assert_eq!(per.name(), "StubPerception");
+    }
+}

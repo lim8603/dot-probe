@@ -1,20 +1,20 @@
-//! `RobotRuntime` domain logic — state machine, kinematics, safety, port traits.
+//! `RobotRuntime` domain logic — state machine, kinematics, safety, motion control.
 //!
 //! This crate is shared by both simulation and real robots (BR-003).
 //! No external I/O — pure domain logic only.
 //!
-//! Per ADR-006, algorithm implementations (A*, MPPI, traversal, etc.) live in
-//! separate crates under `algorithms/`. This crate contains only port traits
-//! and shared domain types.
+//! Per ADR-013, algorithm Port traits (LocalizationPort, NavigationPort,
+//! PerceptionPort) live in separate `core/probe-port-{slot}/` crates.
+//! Algorithm implementations live under `algorithms/{slot}s/probe-{slot}-{name}/`.
+//! This crate contains domain models and the common control skeleton only.
 
 pub mod types;
 pub mod state;
 pub mod kinematics;
-pub mod localization;
+pub mod odometry;
 pub mod motion;
-pub mod planner;
+pub mod path_follower;
 pub mod motor;
-pub mod port;
 pub mod safety;
 pub mod sensor;
 pub mod runtime;
@@ -37,18 +37,11 @@ pub use kinematics::{
     DifferentialFK, SingleSteerFK, DoubleSteerFK, MecanumFK,
 };
 pub use state::RobotInternalState;
-pub use localization::LocalizationEngine;
-pub use planner::PathPlanner;
+pub use odometry::OdometryEngine;
+pub use path_follower::PathFollower;
 pub use motor::{MotorController, SteeringServo, SteeringReadiness};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
-pub use port::{
-    LocalizationPort, NavigationPort, PerceptionPort,
-    LocalizationEstimate, NavigationOutput, PerceptionOutput,
-    LocalizationInput, NavigationInput, PerceptionInput,
-    PoseQuality,
-    StubLocalization, StubNavigation, StubPerception,
-};
 pub use sensor::{
     ScannerPort, ImuPort,
     StubScanner, StubImu,

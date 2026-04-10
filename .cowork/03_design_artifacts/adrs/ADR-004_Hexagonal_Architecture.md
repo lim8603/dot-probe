@@ -157,6 +157,8 @@ CQRS(Command Query Responsibility Segregation)는 채택하지 않는다.
 - 서버 API(REST/gRPC) 노출 시점에는 일반 Repository 패턴으로 충분
 - CQRS가 빛나는 상황(수천 사용자 동시 쓰기/읽기)과 Probe(단일 시뮬레이션 프로세스)의 요구가 다름
 
+> **Amendment 2026-04-10 (ADR-013)**: 본 §4 에 정의된 디렉토리 구조 — 특히 `plugins/` 의 *알고리즘 플러그인* 정의 — 는 ADR-013 (Plugin Architecture & Directory Layout) 에 의해 갱신됨. ADR-013 에서는 `plugins/` 폴더 자체를 폐기하고 책임 카테고리 (`algorithms/`, `devices/`, `attachments/`, `kinematics/`, `orchestration/`, `facilities/`, `externals/`, `services/`, `streams/`, `interfaces/`) 로 분해. core 크레이트 구조도 trait 단위 (`core/probe-port-{slot}/`) 로 세분화됨. 본 §4 의 코드 블록은 historical reference 로만 의미가 있고, 현재 디렉토리는 ADR-013 §결정 의 카테고리 세트를 따른다. **Hexagonal Architecture 패턴, core/plugin/adapter 분리 원칙, DDD 전술 패턴은 모두 유효**. 단지 그 표현 형식이 ADR-013 으로 진화한 것.
+
 ### 4. 폴더 구조 확정
 
 domain_model.md §1.1의 설계를 그대로 적용한다. `probe-proto`는 독립 위치에 배치:

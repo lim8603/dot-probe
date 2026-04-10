@@ -1,0 +1,13 @@
+[package]
+name = "probe-port-navigation"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "NavigationPort trait — pluggable robot navigation/path planning algorithms (ADR-013)."
+
+[dependencies]
+probe-robot = { path = "../probe-robot" }
+
+[lints]
+workspace = true

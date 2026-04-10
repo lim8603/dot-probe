@@ -115,3 +115,7 @@ Probe LocalizationPort (시스템 포트 계약) ← ADR-011 범위
 3. MS-012 알고리즘(FAST-LIO2, Voxel-SLAM)은 두 trait 모두 구현.
 4. 안전 시스템은 PoseQuality 기반 속도 제한. CovarianceProvider가 있으면 추가 세분화.
 5. nav_ref v3.0a는 INT-008 범위의 알고리즘 가이드로 유효성 유지. Port trait 수준에서만 재해석.
+
+---
+
+> **Amendment 2026-04-10 (ADR-013)**: `LocalizationPort` trait 의 *위치* 가 ADR-013 (Plugin Architecture & Directory Layout) 에 의해 `core/probe-robot/src/port.rs` 에서 별도 크레이트 `core/probe-port-localization/` 으로 이동. trait 의 *내용* (`PoseQuality` 필수 + `CovarianceProvider` 선택) 과 §1~§5 의 핵심 결정은 모두 유효, 변경 없음. 외부 사용처는 `use probe_port_localization::{LocalizationPort, LocalizationInput, LocalizationEstimate, PoseQuality}` 로 import 한다. 첫 in-tree builtin 구현체 `probe-localization-reflector` (TASK-035) 는 `algorithms/localizations/probe-localization-reflector/` 에 위치.

@@ -11,10 +11,17 @@ members = [
     "core/probe-robot",
     "core/probe-runtime",
     "core/probe-tests",
+    # ADR-013: Port trait crates (1 trait = 1 core crate)
+    "core/probe-port-localization",
+    "core/probe-port-navigation",
+    "core/probe-port-perception",
+    # Communication adapters
     "adapters/probe-adapter-sim",
     "adapters/probe-adapter-vda5050",
-    "algorithms/probe-navigation",
-    "algorithms/probe-localization",
+    # ADR-013: Algorithm slot implementations (algorithms/{slot}s/probe-{slot}-{name})
+    "algorithms/localizations/probe-localization-reflector",
+    "algorithms/navigations/probe-navigation-default",
+    "algorithms/perceptions/probe-perception-traversal-grid",
 ]
 
 [workspace.package]
