@@ -37,6 +37,7 @@
 | ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | Accepted | 2026-04-09 | INT-003, INT-008 | MS-004, MS-012 | `adrs/ADR-011_LocalizationPort_Contract.md` | nav_ref Covariance-first 재해석, TASK-035 선행. Trait 위치 ADR-013 으로 이동 (`core/probe-port-localization`), 내용 동일 |
 | ADR-012 | 2-Layer Device 추상화 — 행동 계약(Layer 1) + 하드웨어 확장(Layer 2) | Accepted | 2026-04-09 | INT-003 | MS-010, MS-006 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | ADR-006 확장, 시뮬레이션 원칙 "행동, 물리 아님" 적용. Layer 1 trait 분산 위치는 ADR-013 따름 |
 | ADR-013 | Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화 | Accepted | 2026-04-10 | INT-001 ~ INT-008 | MS-004, MS-005, MS-009 ~ MS-013 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | ADR-004/006/011/012 amend. C-2 (10개 카테고리), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션 |
+| ADR-014 | Bundle Architecture — robot-bundle/fleet-bundle 빌드/배포 단위 + 이기종 fleet | Accepted | 2026-04-10 | INT-001 ~ INT-008 | MS-004, MS-005, MS-009, MS-010 | `adrs/ADR-014_Bundle_Architecture.md` | ADR-006 §3 amend. ControlProfile = `core/probe-port-control-profile`, bundles/ 옵션 4, 이기종 fleet (fleet-bundle 이 여러 robot-bundle 에 의존), 첫 인스턴스는 MS-005/MS-009 진입 시 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`

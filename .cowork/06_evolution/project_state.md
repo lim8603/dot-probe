@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | ADR-013 Phase 1 Done (algorithms/ 정리, trait 분리, 청사진 폴더), 다음: ADR-014 Phase 2 (bundles/) 또는 TASK-039/TASK-014 |
+| 활성 Task | ADR-013/014 Done (Phase 1+2), 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -42,12 +42,12 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 완료 (TASK-035/036/038 Done), 670 tests. ADR-013 Phase 1 commit 완료: Plugin Architecture & Directory Layout 룰 확정, algorithms/ 카테고리/슬롯 구조로 정리, trait 단위 core 크레이트 분리, probe-robot 잔여 모듈 이름 명료화 (odometry/path_follower), 빈 청사진 폴더 + README. ADR-004/006/011/012 amend. 다음: ADR-014 Phase 2 (bundles/) 또는 TASK-039/TASK-014.
+**Build Phase 진행 중.** MS-004 Phase 4 완료 (TASK-035/036/038 Done), 674 tests. ADR-013 (Plugin Architecture, Phase 1) + ADR-014 (Bundle Architecture, Phase 2) 모두 commit 완료. Plugin 카테고리/슬롯 구조 + bundle 빌드 단위 + ControlProfile trait 확립. 첫 bundle 인스턴스는 MS-005/MS-009 진입 시 자연 신설 예정. 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **ADR-013 Phase 1 완료 (2026-04-10)**: Plugin Architecture & Directory Layout — C-2 책임 카테고리 (10개), 슬롯 단위 룰, `core/probe-port-{slot}/` 패턴, 청사진 폴더
+- **ADR-013/014 완료 (2026-04-10)**: Plugin Architecture (Phase 1) + Bundle Architecture (Phase 2) — C-2 책임 카테고리 10개, 슬롯 단위 룰, `core/probe-port-{slot}/` 패턴, 청사진 폴더, ControlProfile trait, bundles/ 디렉토리
 - **MS-004** Phase 4 완료: TASK-035/036/038 Done, 다음 Phase 5 (TASK-039 BMS) 또는 MS-003 (PostgreSQL)
 - **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (ADR-013 따라 trait 단위 분해 예정)
 - **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
@@ -70,8 +70,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **ADR-014 Phase 2**: bundles/ 디렉토리 + `core/probe-port-control-profile/` + ADR-006 §3 amend
-2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+2. MS-004 Phase 5: **TASK-039A** (SafetySpeedLimit ↔ PoseQuality 연동)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
@@ -79,12 +79,13 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #021 (2026-04-10)**: ADR-013 Phase 1 commit 완료, 668→670 tests (+2 trait object safety)
+- **세션 #021 (2026-04-10)**: ADR-013 Phase 1 + ADR-014 Phase 2 commit 완료, 668→674 tests (+6 trait object safety/profile)
 - **ADR-013**: 슬롯 단위 룰, C-2 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션
-- **신설**: `core/probe-port-{localization,navigation,perception}/`, `algorithms/{localizations,navigations,perceptions}/probe-{slot}-{name}/`, 청사진 빈 폴더 24개 (devices/scanners/, kinematics/, facilities/, ...)
-- **변경**: probe-robot 의 `localization.rs → odometry.rs (+ dead field 정리)`, `planner.rs → path_follower.rs`, `port.rs 삭제`, `LocalizationEngine → OdometryEngine`, `PathPlanner → PathFollower`, runtime field rename
-- **이전 ADR**: ADR-004/006/011/012 amend box 추가 (옵션 B, immutability 보존)
-- 다음: **ADR-014 Phase 2** (bundles/, ControlProfile) 또는 TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
+- **ADR-014**: bundle 빌드 단위, robot-bundle/fleet-bundle, bundles/ 디렉토리 (옵션 4), ControlProfile trait = `core/probe-port-control-profile/`, 이기종 fleet 운영 (fleet-bundle 이 여러 robot-bundle 에 의존)
+- **신설**: `core/probe-port-{localization,navigation,perception,control-profile}/`, `algorithms/{localizations,navigations,perceptions}/probe-{slot}-{name}/`, `bundles/`, 청사진 빈 폴더 24개
+- **변경**: probe-robot 의 `localization.rs → odometry.rs`, `planner.rs → path_follower.rs`, `port.rs 삭제`, `LocalizationEngine → OdometryEngine`, `PathPlanner → PathFollower`, runtime field rename
+- **이전 ADR amend**: ADR-004/006/011/012 amend box (옵션 B, immutability 보존). ADR-006 §3 ControlProfile 부분 ADR-014 amend 추가
+- 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
 
 ---
 
@@ -128,6 +129,7 @@
 | ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | `adrs/ADR-011_LocalizationPort_Contract.md` | 2026-04-09 |
 | ADR-012 | 2-Layer Device 추상화 — 행동 계약 + 하드웨어 확장 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | 2026-04-09 |
 | ADR-013 | Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | 2026-04-10 |
+| ADR-014 | Bundle Architecture — robot-bundle/fleet-bundle 빌드/배포 단위 + 이기종 fleet | `adrs/ADR-014_Bundle_Architecture.md` | 2026-04-10 |
 
 ---
 
@@ -168,6 +170,10 @@
 | `core/probe-runtime/src/{control_thread,process}.rs` | import 경로 갱신 (probe_robot::port → probe_port_*) | ADR-013 Phase 1 |
 | 청사진 폴더 (devices/, attachments/, kinematics/, orchestration/, facilities/, externals/, services/, streams/, interfaces/) + README + .gitkeep | 미래 슬롯 청사진 시각화 | ADR-013 Phase 1 (G) |
 | `.cowork/03_design_artifacts/adrs/ADR-004/006/011/012` | amendment box 추가 (옵션 B) | ADR-013 Phase 1 |
+| `.cowork/03_design_artifacts/adrs/ADR-014_Bundle_Architecture.md` (신규) | Bundle 빌드 단위, ControlProfile 위치, 이기종 fleet, 옵션 4 | ADR-014 Phase 2 |
+| `core/probe-port-control-profile/` (신규 크레이트) | ControlProfile trait + ProfileFamily enum + tests | ADR-014 Phase 2 |
+| `bundles/` (신규 디렉토리) | bundle 청사진 + README + .gitkeep | ADR-014 Phase 2 |
+| `.cowork/03_design_artifacts/adrs/ADR-006_Robot_Port_Architecture.md` | §3 위에 ADR-014 amendment box 추가 | ADR-014 Phase 2 |
 
 ---
 

@@ -53,21 +53,21 @@
 
 ## 다음 시작점
 
-1. **ADR-014 Phase 2**: bundles/ 디렉토리 + `core/probe-port-control-profile/` + ADR-006 §3 amend
-2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+2. MS-004 Phase 5: **TASK-039A** (SafetySpeedLimit ↔ PoseQuality 연동)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #021**: ADR-013 Phase 1 commit, 668→670 tests
+- **세션 #021**: ADR-013 Phase 1 + ADR-014 Phase 2 commit, 668→674 tests
 - **ADR-013**: Plugin Architecture & Directory Layout — 슬롯 단위 룰, C-2 책임 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외
-- **신설**: `core/probe-port-{localization,navigation,perception}/`, `algorithms/{localizations,navigations,perceptions}/`, 청사진 빈 폴더 24개
-- **rename**: probe-robot 의 `localization.rs → odometry.rs (+ dead field 정리)`, `planner.rs → path_follower.rs`
-- **이전 ADR amend** (옵션 B, immutability 보존): ADR-004 §4, ADR-006 §1+§4, ADR-011 본문 끝, ADR-012 정합성 섹션
+- **ADR-014**: Bundle Architecture — robot-bundle/fleet-bundle 빌드 단위, bundles/ 디렉토리 (옵션 4), ControlProfile trait = `core/probe-port-control-profile/`, 이기종 fleet 운영
+- **신설**: `core/probe-port-{localization,navigation,perception,control-profile}/`, `algorithms/{localizations,navigations,perceptions}/`, `bundles/`, 청사진 빈 폴더 24개
+- **rename**: probe-robot 의 `localization.rs → odometry.rs`, `planner.rs → path_follower.rs`
+- **이전 ADR amend** (옵션 B, immutability 보존): ADR-004 §4, ADR-006 §1+§3+§4, ADR-011 본문 끝, ADR-012 정합성 섹션
 - **SDx framing**: 외부 계약 이행자 친화 + 오픈소스 생태계 가정
-- **이기종 fleet**: bundles/ 안에 robot-bundle-{model} + fleet-bundle-{deployment} (Phase 2)
 
 ---
 
@@ -104,4 +104,4 @@
 | #018 | 2026-04-08 | TASK-032 리서치, DWA→MPPI 전환, ADR-010, NPU/GPU 가속 아키텍처 |
 | #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait (3종 ScanData + ImuCapability + SensorHealth), 574 tests |
 | #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree, 크레이트 분리, 668 tests |
-| #021 | 2026-04-10 | ADR-013 Plugin Architecture & Directory Layout — 슬롯 단위 룰, C-2 카테고리, probe-port-* 분리, 청사진 폴더, ADR-004/006/011/012 amend, 670 tests |
+| #021 | 2026-04-10 | ADR-013 Plugin Architecture (Phase 1) + ADR-014 Bundle Architecture (Phase 2) — 슬롯 단위 룰, C-2 카테고리, bundles/ + ControlProfile, ADR-004/006/011/012 amend, 674 tests |

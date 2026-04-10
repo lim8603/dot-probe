@@ -156,6 +156,8 @@ RobotProcess
 
 ---
 
+> **Amendment 2026-04-10 (ADR-014)**: 본 §3 의 `ControlProfile` trait 의 *위치/구조* 는 ADR-014 (Bundle Architecture) 에 의해 정의됨. ControlProfile 은 별도 trait 크레이트 `core/probe-port-control-profile/` 에 위치하며 (ADR-013 의 슬롯 단위 룰), 구체 type-level 조립은 `bundles/robot-bundle-{model}/` 크레이트의 `ControlProfile` 구현체에서 한다. **§3 의 핵심 (ControlRuntime\<T\> 패턴, MobileProfile/AttachmentProfile/ManipulatorProfile 분류) 은 모두 유효**, 단지 ControlProfile 이 어디에 정의되고 어떻게 조립되는지가 ADR-014 에 명시된 것. 이기종 fleet 운영 (한 fleet-bundle 이 여러 robot-bundle 에 의존) 은 ADR-014 §결정 §2 참조.
+
 ## 3. 공통 제어 골격 — ControlRuntime\<T\>
 
 이동체와 Attachment가 동일한 제어 구조를 공유:
