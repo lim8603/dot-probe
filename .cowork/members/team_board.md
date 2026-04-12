@@ -53,8 +53,8 @@
 | TASK-027~030 | MS-005 | Forge | Planned | Simulation & Replay |
 | TASK-031 | MS-005 | Sage | Planned | Determinism 검증 |
 | TASK-032~038 | MS-006 | Lux | Planned | Solution Client |
-| TASK-039~041 | MS-007 | Forge | Planned | Agent, OTA, Order Sim |
-| TASK-042 | MS-007 | Sage | Planned | Agent/OrderSim E2E |
+| TASK-039~041 | MS-008 | Forge | Planned | Agent, OTA, Host Sim |
+| TASK-042 | MS-008 | Sage | Planned | Agent/HostSim E2E |
 
 ---
 
@@ -63,7 +63,7 @@
 - MS-001 (Core) → MS-002 (Adapter), MS-003 (Solution), MS-004 (Fleet)
 - MS-002 + MS-004 → MS-005 (Simulation)
 - MS-003 + MS-004 → MS-006 (Client)
-- MS-003 → MS-007 (Agent/OTA/OrderSim)
+- MS-003 → MS-008 (Agent/OTA/HostSim)
 - 상세 Task 의존은 `task_registry.md` 참조
 
 ---

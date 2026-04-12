@@ -35,7 +35,7 @@ Milestone은 `Phase`와 다르다.
 | MS-005 | Fleet Server MVP | INT-004 | Build | Planned | TASK-044~051 + 104 | MS-001, MS-004 | `milestones/MS-005_Fleet_Server_MVP.md` | probe-orchestrator, plugins, servers/fleet |
 | MS-006 | Simulation & Replay | INT-002, INT-003 | Build | Planned | TASK-052~056 | MS-002, MS-004 | `milestones/MS-006_Simulation_Replay.md` | servers/simulation, Event Log 3계층, Replay |
 | MS-007 | Solution Client | INT-005 | Build | Planned | TASK-057~063 + 105~106 | MS-003, MS-005 | `milestones/MS-007_Solution_Client.md` | React + WebGL + WASM, 6뷰 + 편집기 (ADR-006 키오스크/라이브 뷰 추가) |
-| MS-008 | Agent, OTA & Order Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | `milestones/MS-008_Agent_OTA_OrderSim.md` | servers/agent, servers/order-sim |
+| MS-008 | Agent, OTA & Host Sim | INT-006, INT-007 | Build | Planned | TASK-064~067 | MS-003 | `milestones/MS-008_Agent_OTA_OrderSim.md` (파일명 유지, 내용은 Host Sim으로 갱신됨) | servers/agent, servers/host-sim |
 | MS-009 | Advanced Kinematics & Locomotion | INT-003 | Build | Planned | TASK-068~080 | MS-004 | `milestones/MS-009_Advanced_Kinematics_Locomotion.md` | QuadSteer(MobED/Swerve), Legged(Humanoid/Quadruped), PostureControl |
 | MS-010 | Device & Attachment Framework | INT-003 | Build | Planned | TASK-081~089 + 107~110 | MS-004 | `milestones/MS-010_Device_Attachment_Framework.md` | 2-Layer Device 재구조화, 설정 조립, 예지보전 (ADR-006) |
 | MS-011 | External Integration Framework | INT-001~007 | Build | Planned | TASK-090~098 + 111~112 | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port, 시설, 알고리즘 SDK, 영상 (ADR-006) |

@@ -99,7 +99,7 @@ trait ProximitySensorHardware: SafetyZonePort {
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: 본 ADR 의 Layer 1 행동 포트들 (`SafetyZonePort`, `PowerStatePort`, `IdentificationPort`, `IndicatorPort`, `PositionFeedbackPort`) 의 *위치* 는 ADR-013 (Plugin Architecture & Directory Layout) 에 의해 갱신됨. 현재의 `core/probe-device` 단일 크레이트는 MS-010 진입 시점에 trait 단위로 분해되어 각각 `core/probe-port-{slot}/` 로 이동 (예: `core/probe-port-scanner/`, `core/probe-port-imu/`, `core/probe-port-bms/`, `core/probe-port-safety-zone/`, `core/probe-port-power-state/`, ...). Layer 1 / Layer 2 supertrait 패턴 자체는 그대로 유효. **2-Layer 추상화 (행동 계약 + 하드웨어 supertrait) 의 본질은 변경 없음**, 단지 trait 들이 어느 크레이트에 위치하는지가 ADR-013 의 슬롯 단위 룰을 따른다.
+> **Amendment 2026-04-10 (ADR-013)**: 본 ADR 의 Layer 1 행동 포트들 (`SafetyZonePort`, `PowerStatePort`, `IdentificationPort`, `IndicatorPort`, `PositionFeedbackPort`) 의 *위치* 는 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 갱신됨. 현재의 `core/probe-device` 단일 크레이트는 MS-010 진입 시점에 trait 단위로 분해되어 각각 `core/probe-port-{slot}/` 로 이동 (예: `core/probe-port-scanner/`, `core/probe-port-imu/`, `core/probe-port-bms/`, `core/probe-port-safety-zone/`, `core/probe-port-power-state/`, ...). Layer 1 / Layer 2 supertrait 패턴 자체는 그대로 유효. **2-Layer 추상화 (행동 계약 + 하드웨어 supertrait) 의 본질은 변경 없음**, 단지 trait 들이 어느 크레이트에 위치하는지가 ADR-013 의 슬롯 단위 룰을 따른다.
 
 ## ADR-006과의 정합성
 

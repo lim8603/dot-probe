@@ -535,7 +535,7 @@ SELECT add_retention_policy('robot_states', INTERVAL '90 days');
 
 ### 3.5 `order_tracking`
 
-외부 시스템(MES/WMS/OrderSim)에서 수신한 Order의 추적 레코드. Order의 소유자는 외부 시스템이며, 관제 서버는 수신·변환·결과 추적만 담당한다.
+외부 시스템(MES/WMS/HostSim)에서 수신한 Order의 추적 레코드. Order의 소유자는 외부 시스템이며, 관제 서버는 수신·변환·결과 추적만 담당한다.
 
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|

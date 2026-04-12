@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-10 (#021) |
-| 참조 세션 로그 | session_2026-04-10_001.md (#021) |
+| 마지막 갱신일 | 2026-04-12 (#022) |
+| 참조 세션 로그 | session_2026-04-12_001.md (#022) |
 
 ---
 
@@ -48,26 +48,28 @@
 | #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait + probe-device 신설 | MS-004 | TASK-034 | 완료 |
 | #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree | MS-004 | TASK-035/036/038 | 완료 |
 | #021 | 2026-04-10 | ADR-013 Plugin Architecture & Directory Layout (Phase 1) | MS-004 | ADR-013 | 완료 |
+| #022 | 2026-04-12 | ADR 회고 + 명칭/구조 정합성 개선 (HMI, builtins, HostInterface, HostSim) | 공통 | 공통 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
-2. MS-004 Phase 5: **TASK-039A** (SafetySpeedLimit ↔ PoseQuality 연동)
+1. **Fleet Server 내부 아키텍처 ADR** — FPS 유사 아키텍처 검토 (다음 세션 첫 안건)
+2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #021**: ADR-013 Phase 1 + ADR-014 Phase 2 commit, 668→674 tests
-- **ADR-013**: Plugin Architecture & Directory Layout — 슬롯 단위 룰, C-2 책임 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외
-- **ADR-014**: Bundle Architecture — robot-bundle/fleet-bundle 빌드 단위, bundles/ 디렉토리 (옵션 4), ControlProfile trait = `core/probe-port-control-profile/`, 이기종 fleet 운영
-- **신설**: `core/probe-port-{localization,navigation,perception,control-profile}/`, `algorithms/{localizations,navigations,perceptions}/`, `bundles/`, 청사진 빈 폴더 24개
-- **rename**: probe-robot 의 `localization.rs → odometry.rs`, `planner.rs → path_follower.rs`
-- **이전 ADR amend** (옵션 B, immutability 보존): ADR-004 §4, ADR-006 §1+§3+§4, ADR-011 본문 끝, ADR-012 정합성 섹션
-- **SDx framing**: 외부 계약 이행자 친화 + 오픈소스 생태계 가정
+- **세션 #022**: ADR 회고 + 명칭/구조 정합성 대폭 개선
+- **Operator → HMI**: `OperatorInterfacePort` → `HmiRemotePort`, `OperatorPanelPort` → `HmiPanelPort` (한국 현장 용어 이슈)
+- **externals → builtins**: 간이 MCS/WMS는 통신 어댑터가 아니라 서버. `builtins/`로 rename
+- **HostInterfacePort 신설**: Fleet ↔ 상위 시스템 단일 오더 계약 (ADR-006 §1.7). MES/MCS/WMS 공통
+- **Order Simulator → Host Simulator**: `servers/host-sim`, INT-007/MS-008 전면 갱신
+- **ADR-013 제목**: "Plugin Architecture" → "Port Slot Layout & Directory Convention"
+- **plugins/ 삭제**: ADR-013 카테고리로 대체 완료
+- **Fleet Server ADR 필요**: 다음 세션 첫 안건 (FPS 유사 아키텍처 검토)
 
 ---
 

@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | ADR-013/014 Done (Phase 1+2), 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | 다음: Fleet Server ADR → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-10 |
+| 마지막 갱신일 | 2026-04-12 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-10_001.md (#021) |
+| 참조 세션 로그 | session_2026-04-12_001.md (#022) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 완료 (TASK-035/036/038 Done), 674 tests. ADR-013 (Plugin Architecture, Phase 1) + ADR-014 (Bundle Architecture, Phase 2) 모두 commit 완료. Plugin 카테고리/슬롯 구조 + bundle 빌드 단위 + ControlProfile trait 확립. 첫 bundle 인스턴스는 MS-005/MS-009 진입 시 자연 신설 예정. 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
+**Build Phase 진행 중.** MS-004 Phase 4 완료, 674 tests. 세션 #022에서 ADR 회고 + 명칭/구조 대폭 정비: Operator→HMI, externals→builtins, HostInterfacePort 신설, OrderSim→HostSim, ADR-013 제목 변경. 다음: Fleet Server 내부 아키텍처 ADR → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,8 +70,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
-2. MS-004 Phase 5: **TASK-039A** (SafetySpeedLimit ↔ PoseQuality 연동)
+1. **Fleet Server 내부 아키텍처 ADR** — FPS 유사 아키텍처(빠른 통신+동기화) 검토
+2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
@@ -79,13 +79,13 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #021 (2026-04-10)**: ADR-013 Phase 1 + ADR-014 Phase 2 commit 완료, 668→674 tests (+6 trait object safety/profile)
-- **ADR-013**: 슬롯 단위 룰, C-2 카테고리 (10개), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션
-- **ADR-014**: bundle 빌드 단위, robot-bundle/fleet-bundle, bundles/ 디렉토리 (옵션 4), ControlProfile trait = `core/probe-port-control-profile/`, 이기종 fleet 운영 (fleet-bundle 이 여러 robot-bundle 에 의존)
-- **신설**: `core/probe-port-{localization,navigation,perception,control-profile}/`, `algorithms/{localizations,navigations,perceptions}/probe-{slot}-{name}/`, `bundles/`, 청사진 빈 폴더 24개
-- **변경**: probe-robot 의 `localization.rs → odometry.rs`, `planner.rs → path_follower.rs`, `port.rs 삭제`, `LocalizationEngine → OdometryEngine`, `PathPlanner → PathFollower`, runtime field rename
-- **이전 ADR amend**: ADR-004/006/011/012 amend box (옵션 B, immutability 보존). ADR-006 §3 ControlProfile 부분 ADR-014 amend 추가
-- 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
+- **세션 #022 (2026-04-12)**: ADR 전반 회고 + 명칭/구조 정합성 대폭 개선
+- **명칭 변경**: Operator→HMI, externals→builtins, OrderSim→HostSim, ADR-013 "Plugin Architecture"→"Port Slot Layout"
+- **신설**: `HostInterfacePort` (ADR-006 §1.7), `interfaces/host-interfaces/`, TASK-090A
+- **삭제**: `plugins/` 폴더
+- **rename**: `externals/`→`builtins/`, `operator-interfaces/`→`hmi-remotes/`, `operator-panels/`→`hmi-panels/`
+- **갱신 범위**: ADR-004/006/011/012/013/014, INT-004/007, MS-002/008/011, domain_model, data_model, interface_contract, task_registry, milestone_registry, intent_registry, team_board, project_state
+- **다음**: Fleet Server 내부 아키텍처 ADR (FPS 유사 아키텍처) → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
 
 ---
 
@@ -128,7 +128,7 @@
 | ADR-010 | MPPI 로컬 플래너 알고리즘 선택 (DWA 대체) | `adrs/ADR-010_MPPI_Local_Planner_Selection.md` | 2026-04-08 |
 | ADR-011 | LocalizationPort 계약 — PoseQuality 필수 + CovarianceProvider 선택 | `adrs/ADR-011_LocalizationPort_Contract.md` | 2026-04-09 |
 | ADR-012 | 2-Layer Device 추상화 — 행동 계약 + 하드웨어 확장 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | 2026-04-09 |
-| ADR-013 | Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | 2026-04-10 |
+| ADR-013 | Port Slot Layout & Directory Convention — 슬롯 단위 룰 + 책임 카테고리 그룹화 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | 2026-04-10 |
 | ADR-014 | Bundle Architecture — robot-bundle/fleet-bundle 빌드/배포 단위 + 이기종 fleet | `adrs/ADR-014_Bundle_Architecture.md` | 2026-04-10 |
 
 ---
@@ -168,7 +168,7 @@
 | `core/probe-robot/src/port.rs` (삭제) | trait 들이 별도 core/probe-port-* 로 이동 | ADR-013 Phase 1 |
 | `core/probe-robot/src/runtime.rs` | OdometryEngine/PathFollower 적용, RobotRuntime field rename, RobotRuntimeConfig.localization 제거 | ADR-013 Phase 1 |
 | `core/probe-runtime/src/{control_thread,process}.rs` | import 경로 갱신 (probe_robot::port → probe_port_*) | ADR-013 Phase 1 |
-| 청사진 폴더 (devices/, attachments/, kinematics/, orchestration/, facilities/, externals/, services/, streams/, interfaces/) + README + .gitkeep | 미래 슬롯 청사진 시각화 | ADR-013 Phase 1 (G) |
+| 청사진 폴더 (devices/, attachments/, kinematics/, orchestration/, facilities/, builtins/, services/, streams/, interfaces/) + README + .gitkeep | 미래 슬롯 청사진 시각화 | ADR-013 Phase 1 (G) |
 | `.cowork/03_design_artifacts/adrs/ADR-004/006/011/012` | amendment box 추가 (옵션 B) | ADR-013 Phase 1 |
 | `.cowork/03_design_artifacts/adrs/ADR-014_Bundle_Architecture.md` (신규) | Bundle 빌드 단위, ControlProfile 위치, 이기종 fleet, 옵션 4 | ADR-014 Phase 2 |
 | `core/probe-port-control-profile/` (신규 크레이트) | ControlProfile trait + ProfileFamily enum + tests | ADR-014 Phase 2 |
@@ -188,7 +188,7 @@
 | Intent | INT-004 | Fleet Management (Orchestrator, Traffic, Task Allocation) | Approved | 승인 완료 |
 | Intent | INT-005 | Solution Client (WebAssembly + Web) | Approved | 승인 완료 |
 | Intent | INT-006 | SW Agent & OTA Deployment | Approved | 승인 완료 |
-| Intent | INT-007 | Order Simulation (MES/MCS Simulator) | Approved | 승인 완료 |
+| Intent | INT-007 | Host Simulation (상위 시스템 시뮬레이터) | Approved | 승인 완료 |
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
@@ -196,7 +196,7 @@
 | Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 104 |
 | Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 + 105~106 |
-| Milestone | MS-008 | Agent, OTA & Order Sim | Planned | MS-003 의존, TASK-064~067 |
+| Milestone | MS-008 | Agent, OTA & Host Sim | Planned | MS-003 의존, TASK-064~067 |
 | Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
 | Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089 + 107~110 (2-Layer 재구조화) |
 | Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098 + 111~112 |

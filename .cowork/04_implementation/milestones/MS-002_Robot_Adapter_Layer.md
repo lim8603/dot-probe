@@ -56,3 +56,11 @@
 | TASK-011 | probe-robot (RobotRuntime) | Forge | Done | 상태머신, 플래너, 모터, 안전, FK |
 | TASK-012 | probe-adapter-vda5050 초안 | Forge | Done | 도메인 타입 + 매핑 레이어 |
 | TASK-013 | Adapter/Robot 통합 테스트 | Sage | Done | 3모듈 15 통합 테스트 |
+
+---
+
+## 후속 진화
+
+- `RobotAdapter` trait은 MS-011 TASK-090에서 `FleetInterfacePort`로 확장 예정
+- `adapters/` 디렉토리는 `interfaces/fleet-interfaces/`로 점진 통합 (ADR-013)
+- 현장 조작은 `HmiRemotePort` / `HmiPanelPort`로 분리 (ADR-006 §1.4)

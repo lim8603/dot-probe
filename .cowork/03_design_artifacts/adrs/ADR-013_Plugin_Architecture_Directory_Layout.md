@@ -1,4 +1,4 @@
-# ADR-013: Plugin Architecture & Directory Layout — 슬롯 단위 룰 + 책임 카테고리 그룹화
+# ADR-013: Port Slot Layout & Directory Convention — 슬롯 단위 룰 + 책임 카테고리 그룹화
 
 | 항목 | 내용 |
 |------|------|
@@ -64,10 +64,10 @@
 | `kinematics/` | kinematics (=슬롯, step 2 예외) | Robot |
 | `orchestration/` | scheduler, fleet-planner, traffic | Fleet |
 | `facilities/` | facility (door, elevator, charger, autogate) | Fleet |
-| `externals/` | mcs, wms | Fleet |
+| `builtins/` | mcs, wms (간이 상위 시스템 서버) | Fleet |
 | `services/` | service (opcua, mqtt-pub, rest, custom) | Fleet |
 | `streams/` | video, cctv | Robot ↔ Fleet (양쪽) |
-| `interfaces/` | fleet-interface (= RobotAdapter 진화), operator-interface, operator-panel | 통신 |
+| `interfaces/` | fleet-interface (= RobotAdapter 진화), host-interface, hmi-remote, hmi-panel | 통신 |
 
 기존 톱-레벨 `adapters/` 는 `interfaces/` 로 통합되어 사라진다 (점진).
 
@@ -92,8 +92,8 @@ probe/
 │   ├── probe-port-scanner/, -imu/, -bms/, ...   ⏳ (MS-010)
 │   ├── probe-port-conveyor/, -lift/, -manipulator/ ⏳ (MS-010)
 │   ├── probe-port-scheduler/, -traffic/, -fleet-planner/ ⏳ (MS-005)
-│   ├── probe-port-facility/, -mcs/, -wms/, -service/, -video/, -cctv/ ⏳ (MS-011)
-│   ├── probe-port-fleet-interface/, -operator-interface/, -operator-panel/ ⏳ (MS-011)
+│   ├── probe-port-facility/, -service/, -video/, -cctv/ ⏳ (MS-011)
+│   ├── probe-port-fleet-interface/, -host-interface/, -hmi-remote/, -hmi-panel/ ⏳ (MS-011)
 │   └── probe-port-control-profile/      🆕 (ADR-014)
 │
 ├── algorithms/                          Robot 알고리즘
@@ -113,13 +113,13 @@ probe/
 │   └── schedulers/, fleet-planners/, traffics/
 │
 ├── facilities/                          ⏳ (MS-011) — 카테고리=슬롯
-├── externals/                           ⏳ (MS-011)
+├── builtins/                            ⏳ (MS-011) — 간이 상위 시스템 서버
 │   └── mcs/, wms/
 ├── services/                            ⏳ (MS-011) — 카테고리=슬롯
 ├── streams/                             ⏳ (MS-011)
 │   └── videos/, cctvs/
 ├── interfaces/                          ⏳ (MS-011)
-│   └── fleet-interfaces/, operator-interfaces/, operator-panels/
+│   └── fleet-interfaces/, host-interfaces/, hmi-remotes/, hmi-panels/
 │
 ├── bundles/                             ⏳ (ADR-014, Phase 2)
 │
@@ -154,7 +154,7 @@ impl = "probe-kinematics-doublesteer"
 [fleet.orchestration.scheduler]
 impl = "probe-scheduler-greedy"
 
-[fleet.externals.mcs]
+[fleet.builtins.mcs]
 impl = "probe-mcs-builtin-simple"
 ```
 
@@ -170,7 +170,7 @@ impl = "probe-mcs-builtin-simple"
   - 빈 미래 슬롯 폴더 + .gitkeep + README (청사진 시각화)
   - 이전 ADR amend 표시
 - **Phase 2 (Phase 1 commit 후)** — ADR-014 작성 + bundles/ 디렉토리 + ControlProfile trait
-- **점진 (TASK 진입 시점)** — 나머지 슬롯들 (kinematics, devices, attachments, orchestration, facilities, externals, services, streams, interfaces) 은 해당 MS/TASK 시작 시 룰에 따라 신설
+- **점진 (TASK 진입 시점)** — 나머지 슬롯들 (kinematics, devices, attachments, orchestration, facilities, builtins, services, streams, interfaces) 은 해당 MS/TASK 시작 시 룰에 따라 신설
 
 ### 카테고리=슬롯 예외 (step 2)
 
@@ -210,8 +210,9 @@ ADR-001/002/003/005/007/008/009/010 은 본 ADR 과 직교하므로 amend 불필
 | `devices/scanners/, imus/, bms/, visions/, joysticks/, iomaps/` + 각 core | MS-010 (TASK-081+) | 기존 `core/probe-device` 해체 |
 | `attachments/conveyors/, lifts/, manipulators/` + 각 core | MS-010 | Attachment Port trait 정의 |
 | `orchestration/schedulers/, traffics/, fleet-planners/` + 각 core | MS-005 (TASK-044+) | Fleet Orchestrator Port trait 신설 |
-| `externals/mcs/, wms/, facilities/, services/, streams/videos/, cctvs/` + 각 core | MS-011 (TASK-090+) | External Integration |
-| `interfaces/fleet-interfaces/, operator-interfaces/, operator-panels/` + 각 core | MS-011 | RobotAdapter → FleetInterfacePort 진화 |
+| `builtins/mcs/, wms/` | MS-011 (TASK-095) | 간이 상위 시스템 서버 (MCS/WMS) |
+| `facilities/, services/, streams/videos/, cctvs/` + 각 core | MS-011 (TASK-090+) | Fleet 시설/서비스/스트리밍 |
+| `interfaces/fleet-interfaces/, host-interfaces/, hmi-remotes/, hmi-panels/` + 각 core | MS-011 | 통신 인터페이스 (Fleet↔Robot, Fleet↔Host, HMI) |
 | `bundles/robot-bundle-*`, `bundles/fleet-bundle-*` 첫 instance | MS-005 / MS-009 진입 시 | 실제 robot 모델 등장과 함께 |
 
 ---

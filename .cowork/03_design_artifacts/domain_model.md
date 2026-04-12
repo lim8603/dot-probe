@@ -9,7 +9,7 @@
 | 항목 | 내용 |
 |------|------|
 | 관련 Intent | INT-001 ~ INT-007 |
-| Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, OrderSim) |
+| Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, HostSim) |
 | 버전 | 1.1 |
 | 상태 | Approved |
 | 작성일 | 2026-04-01 |
@@ -30,7 +30,7 @@ probe/                                     Workspace Root
 │   ├── fleet.proto                          관제 서비스
 │   ├── simulation.proto                     시뮬레이션 서비스
 │   ├── agent.proto                          SW 에이전트 서비스
-│   └── order.proto                           Order 서비스 (MES/WMS 및 order-sim 공용)
+│   └── order.proto                           Order 서비스 (MES/WMS 및 host-sim 공용)
 │
 ├── core/                                  공유 라이브러리 크레이트 (BC 핵심)
 │   ├── probe-world/                         BC: World — World Model IR
@@ -55,7 +55,7 @@ probe/                                     Workspace Root
 │   ├── robot/                               주행 서버 — 조립 레이어 (probe-robot + HW)
 │   ├── simulation/                          주행 시뮬레이션 서버 — 조립 레이어 (probe-robot + 가상센서)
 │   ├── agent/                               SW 에이전트 — BC: Agent
-│   └── order-sim/                           상위 시뮬레이션 서버 — BC: OrderSim
+│   └── host-sim/                           상위 시뮬레이션 서버 — BC: HostSim
 │
 ├── client/                                솔루션 통합 클라이언트 (React + TS)
 │   └── src/wasm/                            WASM 바인딩 (probe-world, probe-event)
@@ -83,7 +83,7 @@ probe/                                     Workspace Root
 | **Server** | `servers/robot` | 실로봇 바이너리 (probe-robot + HW 드라이버 조립) | — (조립) |
 | **Server** | `servers/simulation` | 시뮬레이션 바이너리 (probe-robot + 가상 센서 조립) | — (조립) |
 | **Server** | `servers/agent` | 장치 등록, 헬스, OTA 실행 | Agent |
-| **Server** | `servers/order-sim` | Order 패턴 생성 | OrderSim |
+| **Server** | `servers/host-sim` | Order 패턴 생성 | HostSim |
 | **Client** | `client` | React + TS + WASM, 4개 뷰 통합 | — (소비자) |
 
 ### 1.3 크레이트 의존 방향
@@ -96,7 +96,7 @@ probe/                                     Workspace Root
           ┌────────────────────────────┼────────────────────────────┐
           ▼                            ▼                            ▼
    servers/solution             servers/fleet                servers/agent
-   servers/order-sim            (조립 레이어)                servers/order-sim
+   servers/host-sim            (조립 레이어)                servers/host-sim
                                        │
                     ┌──────────────────┼──────────────────┐
                     ▼                  ▼                  ▼
@@ -176,7 +176,7 @@ probe/                                     Workspace Root
          ▲ Shared Kernel          ▲ Published Language
          │                        │ (Trait 계약)
    ┌─────┴─────┐           ┌─────┴─────┐
-   │  Solution  │──gRPC──→ │   Fleet    │ ←─gRPC─── OrderSim
+   │  Solution  │──gRPC──→ │   Fleet    │ ←─gRPC─── HostSim
    │ (INT-001)  │          │(BC+조립)    │
    └─────┬─────┘          └─────┬─────┘
          │                      │ VDA5050/MQTT
@@ -199,7 +199,7 @@ probe/                                     Workspace Root
 | **Solution** | `servers/solution` | INT-001 | 기준정보, 솔루션 라이프사이클, OTA | 7 |
 | **Fleet** | `servers/fleet` | INT-002, INT-004 | core 조립 + 운영 도메인 (교통, 자원, 충전) | 3 |
 | **Agent** | `servers/agent` | INT-006 | 장치 등록, 헬스, OTA 실행 | 1 |
-| **OrderSim** | `servers/order-sim` | INT-007 | Order 패턴 생성 | 1 |
+| **HostSim** | `servers/host-sim` | INT-007 | Order 패턴 생성 | 1 |
 
 ---
 
@@ -540,7 +540,7 @@ InProgress → Cancelled (interrupt 경유)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `OrderId` | UUID |
-| Value Object | `OrderSource` | MES / WMS / OrderSimulator |
+| Value Object | `OrderSource` | MES / WMS / HostSimulator |
 | Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
 | Value Object | `OrderSpec` | 출발지, 목적지, 페이로드 타입, 우선순위 |
 
@@ -858,7 +858,7 @@ Installing → Failed → RollingBack
 
 ---
 
-### 3.10 BC: OrderSim — `servers/order-sim`
+### 3.10 BC: HostSim — `servers/host-sim`
 
 #### Aggregate: OrderPattern
 
@@ -914,7 +914,7 @@ Installing → Failed → RollingBack
 | Solution → Fleet | Solution (기동/정지 명령) | Fleet (실행) | Customer/Supplier | gRPC |
 | Solution → Simulation | Solution (가상 로봇 구성) | Simulation (실행) | Customer/Supplier | gRPC |
 | Solution ↔ Agent | Solution (OTA 배포 명령, 등록 관리) / Agent (헬스 보고, 버전 보고) | 양방향 | Customer/Supplier | gRPC + HTTP (파일) |
-| OrderSim → Orchestration | OrderSim (Order 전송) | Orchestration (Order 수신) | Conformist | gRPC |
+| HostSim → Orchestration | HostSim (Order 전송) | Orchestration (Order 수신) | Conformist | gRPC |
 | Adapter ← Fleet | Adapter (VDA5050/Sim 구현) | Fleet (Adapter 인스턴스 조립) | OHS | MQTT / in-process |
 | Client → core/* | core/* (WASM 공개 API) | Client (호출) | Published Language | WASM |
 

@@ -34,7 +34,7 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: §1.1~§1.6 에 명시된 trait 위치 — 예를 들어 §1.1 의 `core/probe-robot/src/port.rs`, §1.2 의 `core/probe-robot/src/device.rs (예정)`, §1.3 의 `core/probe-robot/src/attachment.rs (예정)` — 는 ADR-013 (Plugin Architecture & Directory Layout) 에 의해 갱신됨. ADR-013 에서는 "1 Port trait = 1 슬롯 = 1 core 크레이트" 룰을 채택하여 모든 trait 이 별도 `core/probe-port-{slot}/` 크레이트에 위치한다. 현재 (Phase 1 commit 시점) 분리된 trait 들: `core/probe-port-localization/`, `core/probe-port-navigation/`, `core/probe-port-perception/`. 나머지 trait 들은 해당 MS/TASK 진입 시점에 점진 분리된다. **Port trait 패턴 자체, 6 카테고리 Port 분류, 설정 기반 조립, RT/tokio 분리 등 §1~§7 의 핵심 결정은 모두 유효**. 단지 trait 들의 *위치* 가 ADR-013 으로 갱신된 것.
+> **Amendment 2026-04-10 (ADR-013)**: §1.1~§1.6 에 명시된 trait 위치 — 예를 들어 §1.1 의 `core/probe-robot/src/port.rs`, §1.2 의 `core/probe-robot/src/device.rs (예정)`, §1.3 의 `core/probe-robot/src/attachment.rs (예정)` — 는 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 갱신됨. ADR-013 에서는 "1 Port trait = 1 슬롯 = 1 core 크레이트" 룰을 채택하여 모든 trait 이 별도 `core/probe-port-{slot}/` 크레이트에 위치한다. 현재 (Phase 1 commit 시점) 분리된 trait 들: `core/probe-port-localization/`, `core/probe-port-navigation/`, `core/probe-port-perception/`. 나머지 trait 들은 해당 MS/TASK 진입 시점에 점진 분리된다. **Port trait 패턴 자체, 6 카테고리 Port 분류, 설정 기반 조립, RT/tokio 분리 등 §1~§7 의 핵심 결정은 모두 유효**. 단지 trait 들의 *위치* 가 ADR-013 으로 갱신된 것.
 >
 > §3 의 `ControlProfile` 위치/구조는 ADR-014 (Bundle Architecture) 에서 추가로 명시될 예정 (Phase 2).
 
@@ -97,11 +97,11 @@ Mobile Manipulator (코봇 N대 협조): Attachment가 아닌 KinematicsModel에
 | Trait | 역할 | 구현 예시 |
 |-------|------|----------|
 | `FleetInterfacePort` | 관제 명령 수신/상태 보고 | VDA5050/MQTT, 자체 프로토콜, REST |
-| `OperatorInterfacePort` | 주행 UI 통신 (현장 엔지니어) | WebSocket, REST |
-| `OperatorPanelPort` | 물리 패널 / 터치 LCD | IoMap relay, 로컬 웹서버 |
+| `HmiRemotePort` | 주행 UI 통신 (현장 엔지니어) | WebSocket, REST |
+| `HmiPanelPort` | 물리 패널 / 터치 LCD | IoMap relay, 로컬 웹서버 |
 
 - 관제 통신과 주행 UI 통신은 **별개 채널**, 동시 존재 가능
-- 우선순위: E-Stop > Operator Manual > Fleet 미션
+- 우선순위: E-Stop > HMI Manual > Fleet 미션
 
 ### 1.5 통신 Port — 제공 방향
 
@@ -121,6 +121,16 @@ Mobile Manipulator (코봇 N대 협조): Attachment가 아닌 KinematicsModel에
 | `FacilityPort` | 시설/설비 제어 | 차단문 PLC, 엘리베이터, 자동문, 충전기 |
 
 Fleet Orchestrator가 경로에 시설이 있으면 Task DAG에 자동 삽입.
+
+### 1.7 상위 시스템 연동 Port (Fleet 영역)
+
+| Trait | 역할 | 구현 예시 |
+|-------|------|----------|
+| `HostInterfacePort` | 상위 시스템(MES/MCS/WMS)과의 오더 수신/상태 보고 | REST/gRPC adapter, 고객별 프로토콜 |
+
+- 상위 시스템이 MES든 MCS든 WMS든, Fleet에 내리는 **오더 계약은 동일** — 단일 Port trait으로 통일
+- 자체 상위 시스템이 없는 고객은 `builtins/`의 간이 서버(probe-mcs-builtin-simple 등)를 사용
+- 대기업 고객은 자사 MES/MCS/WMS에 맞는 `HostInterfacePort` 구현체로 연동
 
 ---
 
@@ -176,7 +186,7 @@ ManipulatorProfile → 협동로봇 (관절 기구학)
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: 본 §4 의 디렉토리 트리는 ADR-013 에 의해 갱신됨. 핵심 변화: (1) `plugins/` 폴더 폐기, Robot/Fleet 영역 모두 책임 카테고리 축으로 통일 (`algorithms/`, `devices/`, `attachments/`, `kinematics/`, `orchestration/`, `facilities/`, `externals/`, `services/`, `streams/`, `interfaces/`). (2) 각 카테고리 안에 슬롯 폴더 (`{category}/{slot}s/probe-{slot}-{name}/`) 로 한 단계 더 세분화. (3) 카테고리=슬롯 케이스 (kinematics, facilities, services) 는 step 2 예외. 현재 디렉토리는 ADR-013 §결정 의 카테고리 세트를 따른다. **§4 의 의도 (core 에는 trait 만, 구현체는 별도 크레이트) 와 명명 패턴 (`probe-{prefix}-{name}`) 은 그대로 유효**.
+> **Amendment 2026-04-10 (ADR-013)**: 본 §4 의 디렉토리 트리는 ADR-013 에 의해 갱신됨. 핵심 변화: (1) `plugins/` 폴더 폐기, Robot/Fleet 영역 모두 책임 카테고리 축으로 통일 (`algorithms/`, `devices/`, `attachments/`, `kinematics/`, `orchestration/`, `facilities/`, `builtins/`, `services/`, `streams/`, `interfaces/`). (2) 각 카테고리 안에 슬롯 폴더 (`{category}/{slot}s/probe-{slot}-{name}/`) 로 한 단계 더 세분화. (3) 카테고리=슬롯 케이스 (kinematics, facilities, services) 는 step 2 예외. (4) `externals/` → `builtins/` (간이 상위 시스템 서버), `interfaces/` 에 `host-interface` 슬롯 추가 (Fleet↔상위 시스템 통신). 현재 디렉토리는 ADR-013 §결정 의 카테고리 세트를 따른다. **§4 의 의도 (core 에는 trait 만, 구현체는 별도 크레이트) 와 명명 패턴 (`probe-{prefix}-{name}`) 은 그대로 유효**.
 
 ## 4. 크레이트 구조
 
@@ -232,7 +242,7 @@ servers/                        (앱 바이너리)
   ├── robot/                    (단일 바이너리 + ModelConfig.toml)
   ├── simulation/
   ├── agent/
-  └── order-sim/
+  └── host-sim/
 
 client/                         (React + TypeScript + WASM)
   └── WebGL 공통 렌더링 엔진
@@ -276,7 +286,7 @@ type = "conveyor"
 control = "direct"
 driver = "conveyor-io"
 
-[operator_panel]
+[hmi_panel]
 type = "touch_lcd"
 local_ui_port = 8080
 

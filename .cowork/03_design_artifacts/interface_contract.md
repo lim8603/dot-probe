@@ -171,7 +171,7 @@ proto/
 ├── fleet.proto           관제 서비스
 ├── simulation.proto      시뮬레이션 서비스
 ├── agent.proto           SW 에이전트 서비스
-└── order.proto           Order 서비스 (MES/WMS + OrderSim 공용)
+└── order.proto           Order 서비스 (MES/WMS + HostSim 공용)
 ```
 
 ### 3.2 SolutionService — `proto/solution.proto`

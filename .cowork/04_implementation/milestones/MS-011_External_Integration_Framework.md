@@ -26,7 +26,7 @@
 
 1. **관제 프로토콜**: VDA5050일 수도, 자체 개발 프로토콜일 수도 있다
 2. **주행 UI**: 관제 통신과 별개 채널 — 현장 엔지니어가 직접 로봇을 조작/튜닝
-3. **오퍼레이터 패널**: 물리 버튼/키 패널일 수도, 터치 LCD일 수도, 없을 수도 있다
+3. **HMI 패널**: 물리 버튼/키 패널일 수도, 터치 LCD일 수도, 없을 수도 있다
 4. **고객 서비스 프로토콜**: OPC UA로 로봇 데이터를 자사 MES/SCADA에 직접 연동
 5. **시설 연동**: 차단문 PLC 직접 제어, 엘리베이터 호출, 충전 스테이션 도킹
 6. **간이 MCS/WMS**: 중소 고객은 별도 상위 시스템 없이 관제에서 모든 걸 원한다
@@ -40,15 +40,16 @@
 
 ---
 
-## Phase 1: 통신 Port Traits — 수신 방향 (TASK-090~092)
+## Phase 1: 통신 Port Traits (TASK-090~092, 090A)
 
-> 📌 **구현 전 ADR-006 §1.4, §1.5 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙.
+> 📌 **구현 전 ADR-006 §1.4, §1.5, §1.7 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙, 상위 시스템 연동.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-090 | FleetInterfacePort 확장 (기존 RobotAdapter → 양방향 전체) | Planned | core/probe-robot, 프로토콜 독립 trait |
-| TASK-091 | OperatorInterfacePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
-| TASK-092 | OperatorPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
+| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, core/probe-port-host-interface |
+| TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
+| TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
 
 ### 1.1 FleetInterfacePort 확장
 
@@ -69,12 +70,12 @@ FleetInterfacePort
 | probe-adapter-custom-* | 자체 프로토콜 | 고객별 |
 | probe-adapter-rest | REST/WebSocket | 범용 |
 
-### 1.2 OperatorInterfacePort (주행 UI)
+### 1.2 HmiRemotePort (주행 UI)
 
 관제 통신과 **별개 채널** — 현장 엔지니어용:
 
 ```
-OperatorInterfacePort
+HmiRemotePort
   ├── 수동 모드 전환 (Auto/Manual/Maintenance)
   ├── 수동 속도 명령
   ├── 파라미터 튜닝
@@ -82,7 +83,7 @@ OperatorInterfacePort
   └── 진단/로그 접근
 ```
 
-### 1.3 OperatorPanelPort (물리 패널)
+### 1.3 HmiPanelPort (물리 패널)
 
 | 타입 | 구현 | UI 필요 |
 |------|------|---------|
@@ -90,12 +91,28 @@ OperatorInterfacePort
 | 터치 LCD | 로컬 웹서버 (경량 Axum) | **Yes** |
 | 패널 없음 | 더미 구현 (항상 Auto) | No |
 
-### 1.4 우선순위 규칙
+### 1.4 HostInterfacePort (상위 시스템 연동)
+
+상위 시스템(MES/MCS/WMS)과의 통신 계약. 단일 Port trait으로 통일:
+
+```
+HostInterfacePort
+  ├── 오더 수신 (반송 요청, 작업 지시)
+  ├── 상태 보고 (오더 진행률, 완료/실패)
+  ├── 마스터 데이터 동기화 (맵, 포인트, 존)
+  └── 프로토콜 독립
+```
+
+- 상위 시스템 종류(MES/MCS/WMS)에 관계없이 동일한 오더 계약 사용
+- 자체 상위 시스템이 없는 고객 → `builtins/`의 간이 서버 사용
+- 대기업 고객 → 자사 시스템에 맞는 `HostInterfacePort` 구현체로 연동
+
+### 1.5 우선순위 규칙
 
 | 상황 | 우선 | 이유 |
 |------|------|------|
 | E-Stop (어디서든) | 최우선 | 안전 |
-| Operator → Manual 전환 | Fleet보다 우선 | 현장 판단 |
+| HMI → Manual 전환 | Fleet보다 우선 | 현장 판단 |
 | Fleet 미션 중 UI 모니터링 | 공존 | 읽기는 항상 가능 |
 | Maintenance 모드 | Fleet 명령 거부 | 정비 중 미션 불가 |
 
@@ -109,7 +126,7 @@ OperatorInterfacePort
 |------|------|------|------------|
 | TASK-093 | ServicePort 정의 + probe-service-opcua 참조 구현 | Planned | OPC UA 노출, 프로토콜 독립 trait |
 | TASK-094 | FacilityPort 정의 + probe-facility-door-plc 참조 구현 | Planned | Fleet Task DAG 삽입, MS-005 연계 |
-| TASK-095 | Fleet Plugin: probe-plugin-mcs + probe-plugin-wms (간이) | Planned | 중소 고객용 올인원, 설정 활성화 |
+| TASK-095 | 간이 상위 시스템: probe-mcs-builtin-simple + probe-wms-builtin-simple | Planned | builtins/, HostInterfacePort 사용, 중소 고객 올인원 |
 
 ### 2.1 ServicePort
 
@@ -153,14 +170,14 @@ FacilityPort
 A → 차단문 앞 → FacilityRequest(Open) → 대기 → 통과 → FacilityRequest(Close) → B
 ```
 
-### 2.3 Fleet Plugin: 간이 MCS / WMS
+### 2.3 간이 상위 시스템 서버 (builtins/)
 
-중소 고객용 올인원 옵션:
+중소 고객용 올인원 옵션 — `HostInterfacePort`를 통해 Fleet과 통신:
 
-| Plugin | 기능 | 활성화 조건 |
-|--------|------|------------|
-| probe-plugin-mcs | 반송 명령 큐, 우선순위, 설비 호출 | 고객에 MCS 없을 때 |
-| probe-plugin-wms | 재고 위치, 입출고 오더, 재고 조회 | 고객에 WMS 없을 때 |
+| 서버 | 기능 | 활성화 조건 |
+|------|------|------------|
+| probe-mcs-builtin-simple | 반송 명령 큐, 우선순위, 설비 호출 | 고객에 MCS 없을 때 |
+| probe-wms-builtin-simple | 재고 위치, 입출고 오더, 재고 조회 | 고객에 WMS 없을 때 |
 
 ```toml
 # 대기업: plugin 비활성, API 연동

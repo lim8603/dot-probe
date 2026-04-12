@@ -6,7 +6,7 @@
 | 날짜 | 2026-04-10 |
 | 관련 Intent | INT-001 ~ INT-008 |
 | 관련 Milestone | MS-004, MS-005, MS-009, MS-010 |
-| 선행 ADR | ADR-006 (Robot Port Architecture, §3 ControlRuntime), ADR-013 (Plugin Architecture & Directory Layout) |
+| 선행 ADR | ADR-006 (Robot Port Architecture, §3 ControlRuntime), ADR-013 (Port Slot Layout & Directory Convention) |
 | 결정자 | lim8603 (Master) |
 | 제안자 | Forge (AI) |
 
@@ -149,8 +149,8 @@ probe-port-control-profile = { path = "../../core/probe-port-control-profile" }
 # Fleet plugin
 probe-scheduler-greedy     = { path = "../../orchestration/schedulers/probe-scheduler-greedy" }    # MS-005
 probe-traffic-default      = { path = "../../orchestration/traffics/probe-traffic-default" }      # MS-005
-probe-mcs-builtin-simple   = { path = "../../externals/mcs/probe-mcs-builtin-simple" }            # MS-011
-probe-wms-builtin-simple   = { path = "../../externals/wms/probe-wms-builtin-simple" }            # MS-011
+probe-mcs-builtin-simple   = { path = "../../builtins/mcs/probe-mcs-builtin-simple" }             # MS-011
+probe-wms-builtin-simple   = { path = "../../builtins/wms/probe-wms-builtin-simple" }             # MS-011
 # 운영하는 이기종 robot bundle 들
 robot-bundle-warehouse-agv         = { path = "../robot-bundle-warehouse-agv" }
 robot-bundle-pallet-jack           = { path = "../robot-bundle-pallet-jack" }
@@ -229,7 +229,7 @@ ADR-014 자체는 룰 + 디렉토리 + ControlProfile trait 만 즉시 정의한
 | ADR | 갱신/연결되는 부분 | 유효한 핵심 결정 |
 |------|------------|--------------|
 | ADR-006 (Robot Port Architecture) | §3 `ControlRuntime<T: ControlProfile>` — ControlProfile 의 구체 위치/구조 가 ADR-014 에 의해 정의됨 | ControlRuntime 패턴, MobileProfile/AttachmentProfile/ManipulatorProfile 분류, RT/tokio 분리 |
-| ADR-013 (Plugin Architecture & Directory Layout) | bundle 은 ADR-013 의 plugin 카테고리 위에 조립됨. ControlProfile 자체도 ADR-013 의 슬롯 단위 룰을 따른다 (`core/probe-port-control-profile/`) | 슬롯 단위 룰, C-2 카테고리, 명명 패턴 모두 그대로 |
+| ADR-013 (Port Slot Layout & Directory Convention) | bundle 은 ADR-013 의 plugin 카테고리 위에 조립됨. ControlProfile 자체도 ADR-013 의 슬롯 단위 룰을 따른다 (`core/probe-port-control-profile/`) | 슬롯 단위 룰, C-2 카테고리, 명명 패턴 모두 그대로 |
 
 ADR-006 §3 에는 ADR-014 amendment box 가 추가되어 ControlProfile 의 구체 위치/구조 가 ADR-014 에 정의됨을 명시한다.
 

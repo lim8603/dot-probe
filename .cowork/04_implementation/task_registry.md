@@ -116,11 +116,11 @@
 | TASK-061 | 주행 뷰 (로봇 상태, 수동 제어, E-Stop) | MS-007 | INT-005 | Lux | Planned | TASK-057, TASK-049 | ui_spec §3.3, 새 창 전략, 📌 디바이스 상태 LED 오버레이 |
 | TASK-062 | 분석 뷰 (Replay, Benchmark, Event Log 검색) | MS-007 | INT-005 | Lux | Planned | TASK-057, TASK-054 | ui_spec §3.4 |
 | TASK-063 | WASM 통합 (probe-world, probe-event) | MS-007 | INT-005 | Lux | Planned | TASK-006, TASK-057 | |
-| | **MS-008 — Agent, OTA & Order Sim** 📌 ADR-006 §4 참조 (probe-system) | | | | | | |
+| | **MS-008 — Agent, OTA & Host Sim** 📌 ADR-006 §4 참조 (probe-system) | | | | | | |
 | TASK-064 | servers/agent (장치 등록, 헬스, OTA 실행) | MS-008 | INT-006 | Forge | Planned | TASK-002, TASK-014, TASK-100 | 📌 ADR-006 — probe-system 활용 |
 | TASK-065 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-008 | INT-006 | Forge | Planned | TASK-017, TASK-064 | |
-| TASK-066 | servers/order-sim (Order 패턴 생성) | MS-008 | INT-007 | Forge | Planned | TASK-044 | |
-| TASK-067 | Agent/OrderSim E2E 테스트 | MS-008 | INT-007 | Sage | Planned | TASK-064~066 | |
+| TASK-066 | servers/host-sim (Host 시뮬레이션, Order 패턴 생성, HostInterfacePort 사용) | MS-008 | INT-007 | Forge | Planned | TASK-044, TASK-090A | 📌 ADR-006 §1.7, 시뮬레이션 전용 상위 시스템 대역 |
+| TASK-067 | Agent/HostSim E2E 테스트 | MS-008 | INT-007 | Sage | Planned | TASK-064~066 | |
 | | | | | | | | |
 | | **MS-009 — Advanced Kinematics & Locomotion** 📌 ADR-006 §3 참조 (ControlRuntime\<T\> 일반화) | | | | | | |
 | | **(Phase 1: Wheeled — QuadSteer / MobED)** | | | | | | |
@@ -159,15 +159,16 @@
 | TASK-089 | RecordingTask (InfluxDB 시계열) + MaintenanceTask (SQLite 예지보전) | MS-010 | INT-003 | Forge | Planned | TASK-082 | 📌 ADR-006 §2, §7, tokio task 2종 |
 | TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | MS-010 | INT-003 | Sage | Planned | TASK-081~089 | 가상 디바이스 + 설정 조립 + 런타임 검증 (구 TASK-089A) |
 | | | | | | | | |
-| | **MS-011 — External Integration Framework** 📌 ADR-006 §1.4~§1.6, §5, §6 참조 | | | | | | |
+| | **MS-011 — External Integration Framework** 📌 ADR-006 §1.4~§1.7, §5, §6 참조 | | | | | | |
 | | **(Phase 1: 통신 Port — 수신)** | | | | | | |
 | TASK-090 | FleetInterfacePort 확장 (기존 RobotAdapter → 양방향 전체) | MS-011 | INT-004 | Forge | Planned | TASK-009 | 📌 ADR-006 §1.4, 프로토콜 독립 |
-| TASK-091 | OperatorInterfacePort (주행 UI 통신, 현장 엔지니어용) | MS-011 | INT-003 | Forge | Planned | TASK-090 | 📌 ADR-006 §1.4, 관제와 별개 채널 |
-| TASK-092 | OperatorPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | MS-011 | INT-003 | Forge | Planned | TASK-091 | 📌 ADR-006 §1.4, E-Stop > Operator > Fleet |
+| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | MS-011 | INT-004 | Forge | Planned | TASK-090 | 📌 ADR-006 §1.7, MES/MCS/WMS 공통 계약 |
+| TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | MS-011 | INT-003 | Forge | Planned | TASK-090 | 📌 ADR-006 §1.4, 관제와 별개 채널 |
+| TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | MS-011 | INT-003 | Forge | Planned | TASK-091 | 📌 ADR-006 §1.4, E-Stop > HMI > Fleet |
 | | **(Phase 2: 서비스 Port + 시설 연동)** | | | | | | |
 | TASK-093 | ServicePort 정의 + probe-service-opcua 참조 구현 | MS-011 | INT-001 | Forge | Planned | TASK-090 | 📌 ADR-006 §1.5, OPC UA 노출 |
 | TASK-094 | FacilityPort 정의 + probe-facility-door-plc 참조 구현 | MS-011 | INT-004 | Forge | Planned | TASK-044 | 📌 ADR-006 §1.6, Fleet Task DAG 삽입 |
-| TASK-095 | Fleet Plugin: probe-plugin-mcs + probe-plugin-wms (간이) | MS-011 | INT-004 | Forge | Planned | TASK-049 | 📌 ADR-006, 중소 고객 올인원 |
+| TASK-095 | 간이 상위 시스템: probe-mcs-builtin-simple + probe-wms-builtin-simple | MS-011 | INT-004 | Forge | Planned | TASK-090A | 📌 ADR-006 §1.7, builtins/, 중소 고객 올인원 |
 | | **(Phase 3: 알고리즘 SDK)** | | | | | | |
 | TASK-096 | 알고리즘 외부 제공 SDK (4 Tier: Rust / DynLib / WASM / gRPC) | MS-011 | INT-003 | Forge | Planned | TASK-028 | 📌 ADR-006 §1.1 핵심원칙5, SDK + 테스트 하네스, INT-008 연계 |
 | | **(Phase 4: 하드웨어 통신 + 영상)** | | | | | | |
