@@ -87,11 +87,23 @@ pub enum ProbeEvent {
         reason: String,
     },
 
-    // ── Safety ───────────────────────────────────────────────────────
+    // ── Safety / Alarm ────────────────────────────────────────────────
     EmergencyTriggered {
         envelope: EventEnvelope,
         robot_id: String,
         trigger: String,
+    },
+    AlarmRaised {
+        envelope: EventEnvelope,
+        source: String,
+        alarm_code: String,
+        grade: String,
+        message: String,
+    },
+    AlarmCleared {
+        envelope: EventEnvelope,
+        source: String,
+        alarm_code: String,
     },
 
     // ── World ────────────────────────────────────────────────────────
@@ -137,6 +149,8 @@ impl ProbeEvent {
             | Self::ZoneEntryGranted { envelope, .. }
             | Self::ZoneEntryDenied { envelope, .. }
             | Self::EmergencyTriggered { envelope, .. }
+            | Self::AlarmRaised { envelope, .. }
+            | Self::AlarmCleared { envelope, .. }
             | Self::WorldStateChanged { envelope, .. }
             | Self::OrderReceived { envelope, .. }
             | Self::OrderCompleted { envelope, .. }
@@ -214,6 +228,13 @@ mod tests {
             ProbeEvent::EmergencyTriggered {
                 envelope: env(), robot_id: "R1".into(), trigger: "e-stop".into(),
             },
+            ProbeEvent::AlarmRaised {
+                envelope: env(), source: "R1".into(), alarm_code: "battery_low".into(),
+                grade: "Warning".into(), message: "Battery 12%".into(),
+            },
+            ProbeEvent::AlarmCleared {
+                envelope: env(), source: "R1".into(), alarm_code: "battery_low".into(),
+            },
             ProbeEvent::WorldStateChanged {
                 envelope: env(), changes: serde_json::json!({"door": "open"}),
             },
@@ -225,7 +246,7 @@ mod tests {
                 envelope: env(), order_id: "O1".into(), error: "cancelled".into(),
             },
         ];
-        assert_eq!(events.len(), 18, "should cover all 18 variants");
+        assert_eq!(events.len(), 20, "should cover all 20 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();

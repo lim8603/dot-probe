@@ -75,7 +75,8 @@ impl Default for Heartbeat {
 
 /// Atomic safety state shared between SafetyThread and ControlThread.
 ///
-/// Encoding: 0 = Normal, 1 = Caution, 2 = Warning, 3 = Emergency.
+/// Encoding: 0 = Normal, 1 = Caution, 2 = Warning, 3 = Danger,
+/// 4 = Emergency, 5 = Critical.
 /// ControlThread reads this without locking — always gets the latest
 /// safety assessment from SafetyThread.
 #[derive(Debug, Clone)]
@@ -88,7 +89,9 @@ impl SharedSafetyState {
     pub const NORMAL: u8 = 0;
     pub const CAUTION: u8 = 1;
     pub const WARNING: u8 = 2;
-    pub const EMERGENCY: u8 = 3;
+    pub const DANGER: u8 = 3;
+    pub const EMERGENCY: u8 = 4;
+    pub const CRITICAL: u8 = 5;
 
     #[must_use]
     pub fn new() -> Self {
@@ -112,7 +115,9 @@ impl SharedSafetyState {
     #[must_use]
     pub fn to_alarm_grade(&self) -> Option<probe_robot::AlarmGrade> {
         match self.get() {
+            Self::CRITICAL => Some(probe_robot::AlarmGrade::Critical),
             Self::EMERGENCY => Some(probe_robot::AlarmGrade::Emergency),
+            Self::DANGER => Some(probe_robot::AlarmGrade::Danger),
             Self::WARNING => Some(probe_robot::AlarmGrade::Warning),
             Self::CAUTION => Some(probe_robot::AlarmGrade::Caution),
             _ => None,
@@ -123,10 +128,12 @@ impl SharedSafetyState {
     #[must_use]
     pub fn from_alarm_grade(grade: Option<probe_robot::AlarmGrade>) -> u8 {
         match grade {
+            Some(probe_robot::AlarmGrade::Critical) => Self::CRITICAL,
             Some(probe_robot::AlarmGrade::Emergency) => Self::EMERGENCY,
+            Some(probe_robot::AlarmGrade::Danger) => Self::DANGER,
             Some(probe_robot::AlarmGrade::Warning) => Self::WARNING,
             Some(probe_robot::AlarmGrade::Caution) => Self::CAUTION,
-            Some(probe_robot::AlarmGrade::Info) | None => Self::NORMAL,
+            None => Self::NORMAL,
         }
     }
 }

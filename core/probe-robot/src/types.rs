@@ -175,22 +175,29 @@ pub enum LocalizationStrategy {
 
 // ── AlarmGrade ──────────────────────────────────────────────────────────
 
-/// Safety alarm severity, aligned with ISO 3691-4 safety speed zones.
+/// Safety alarm severity — 5 levels from operational degradation to
+/// service-required shutdown.
 ///
+/// - `Critical` → service/repair required, robot must not operate.
 /// - `Emergency` → immediate motor stop, transition to `EmergencyStop`.
-/// - `Warning` → severe deceleration (factor 0.3 + absolute cap).
-/// - `Caution` → moderate deceleration (factor 0.6 + absolute cap).
-/// - `Info` → log only, remain operational.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// - `Danger` → near-critical condition, aggressive deceleration.
+/// - `Warning` → significant degradation, moderate deceleration.
+/// - `Caution` → minor anomaly, slight deceleration.
+///
+/// Used system-wide: speed limit decisions (ISO 3691-4), alarm event
+/// recording, and UI/operator notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlarmGrade {
+    /// Minor anomaly — slight speed reduction (factor 0.8 + cap).
+    Caution,
+    /// Significant degradation — moderate speed reduction (factor 0.5 + cap).
+    Warning,
+    /// Near-critical — aggressive deceleration (factor 0.2 + cap).
+    Danger,
     /// Immediate stop — E-Stop, critical battery, safety scanner breach.
     Emergency,
-    /// Severe speed reduction — low battery, sensor degradation.
-    Warning,
-    /// Moderate speed reduction — speed-limited zone, minor anomaly.
-    Caution,
-    /// Informational — log only, no speed impact.
-    Info,
+    /// Service required — robot must not operate until repaired.
+    Critical,
 }
 
 // ── VelocityCommand ─────────────────────────────────────────────────────
@@ -540,7 +547,7 @@ mod tests {
 
     #[test]
     fn alarm_grade_serde() {
-        for g in [AlarmGrade::Emergency, AlarmGrade::Warning, AlarmGrade::Caution, AlarmGrade::Info] {
+        for g in [AlarmGrade::Caution, AlarmGrade::Warning, AlarmGrade::Danger, AlarmGrade::Emergency, AlarmGrade::Critical] {
             let json = serde_json::to_string(&g).unwrap();
             let parsed: AlarmGrade = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, g);

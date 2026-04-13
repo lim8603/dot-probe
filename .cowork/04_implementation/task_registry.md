@@ -80,7 +80,7 @@
 | TASK-035 | 반사판 기반 로컬라이제이션 (삼각형 매칭, Motion Compensation) | MS-004 | INT-003 | Forge | Done | TASK-034, TASK-024 | SVD 포즈, HDOP, PoseQuality, 알고리즘 크레이트 분리 |
 | TASK-036 | LocalizationFusion 프레임워크 (다중 소스 선택/퓨전 구조) | MS-004 | INT-003 | Forge | Done | TASK-035 | 3정책(BestQuality/Sticky/Selected), SLAM+반사판 퓨전은 MS-012 이후 |
 | | **MS-004 — (Phase 5: 시스템 인프라)** 📌 ADR-006 §2, §4 참조 | | | | | | |
-| TASK-037 | 알람 시스템 (5단계 Severity + SignalFilter 디바운싱) | MS-004 | INT-003 | Forge | Planned | TASK-011 | |
+| TASK-037 | 알람 시스템 (AlarmGrade 5단계 통합 + Debounce + AlarmManager + ProbeEvent 확장) | MS-004 | INT-003 | Forge | Done | TASK-011 | AlarmGrade 4→5단계(Info삭제, Danger/Critical추가), probe-alarm 크레이트, Debounce<T>, 43 tests |
 | TASK-038 | TransformTree (map→odom→base_link 프레임 체인) | MS-004 | INT-003 | Forge | Done | TASK-024 | 3D SE(3), Quaternion, chain lookup, 2D convenience |
 | TASK-039 | 필터 크레이트 (ScalarFilter trait + Ewma/Lwma + PoseFilter + 각도 원형 평균) | MS-004 | INT-003 | Forge | Done | TASK-024 | 33 tests, ParticleFilter 는 MS-012 진입 시 논의 |
 | TASK-100 | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | MS-004 | INT-003 | Forge | Planned | 없음 | 📌 ADR-006 §4, MS-008 Agent + Robot Server 공용 (구 TASK-039A) |

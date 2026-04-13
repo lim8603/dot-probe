@@ -1,0 +1,142 @@
+//! Alarm and alarm code definitions.
+
+use probe_robot::AlarmGrade;
+use serde::{Deserialize, Serialize};
+
+/// Structured alarm code following the pattern:
+/// `{source}_{condition}` — e.g. `battery_low`, `scanner_disconnect`.
+///
+/// Alarm codes are simple strings for flexibility.  Well-known codes
+/// are defined as constants on [`AlarmCode`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AlarmCode(pub String);
+
+impl AlarmCode {
+    /// Create a new alarm code.
+    #[must_use]
+    pub fn new(code: impl Into<String>) -> Self {
+        Self(code.into())
+    }
+
+    /// The code string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    // ── Well-known codes ────────────────────────────────────────────
+
+    /// Battery level below caution threshold.
+    pub const BATTERY_LOW: &str = "battery_low";
+    /// Battery level below danger threshold.
+    pub const BATTERY_CRITICAL: &str = "battery_critical";
+    /// Emergency stop activated.
+    pub const ESTOP_ACTIVATED: &str = "estop_activated";
+    /// Scanner communication lost.
+    pub const SCANNER_DISCONNECT: &str = "scanner_disconnect";
+    /// IMU communication lost.
+    pub const IMU_DISCONNECT: &str = "imu_disconnect";
+    /// Sensor data stale beyond threshold.
+    pub const SENSOR_STALE: &str = "sensor_stale";
+    /// Motor overheated.
+    pub const MOTOR_OVERHEAT: &str = "motor_overheat";
+    /// Localization quality degraded.
+    pub const LOCALIZATION_DEGRADED: &str = "localization_degraded";
+}
+
+impl std::fmt::Display for AlarmCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An active alarm instance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Alarm {
+    /// Structured alarm code.
+    pub code: AlarmCode,
+    /// Severity grade.
+    pub grade: AlarmGrade,
+    /// Human-readable message.
+    pub message: String,
+    /// Source identifier (e.g. robot ID, device ID).
+    pub source: String,
+    /// Timestamp when the alarm was raised (simulation time in ms).
+    pub raised_at_ms: u64,
+    /// Optional timeout: if set, the alarm auto-clears after this
+    /// many ms without being refreshed.
+    pub timeout_ms: Option<u64>,
+}
+
+impl Alarm {
+    /// Create a new alarm.
+    #[must_use]
+    pub fn new(
+        code: impl Into<String>,
+        grade: AlarmGrade,
+        message: impl Into<String>,
+        source: impl Into<String>,
+        raised_at_ms: u64,
+    ) -> Self {
+        Self {
+            code: AlarmCode::new(code),
+            grade,
+            message: message.into(),
+            source: source.into(),
+            raised_at_ms,
+            timeout_ms: None,
+        }
+    }
+
+    /// Set an auto-clear timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    /// Whether this alarm has expired at the given simulation time.
+    #[must_use]
+    pub fn is_expired(&self, now_ms: u64) -> bool {
+        self.timeout_ms
+            .is_some_and(|t| now_ms >= self.raised_at_ms + t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alarm_code_display() {
+        let code = AlarmCode::new("battery_low");
+        assert_eq!(code.to_string(), "battery_low");
+        assert_eq!(code.as_str(), "battery_low");
+    }
+
+    #[test]
+    fn alarm_not_expired_without_timeout() {
+        let alarm = Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000);
+        assert!(!alarm.is_expired(999_999));
+    }
+
+    #[test]
+    fn alarm_expired_with_timeout() {
+        let alarm = Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000)
+            .with_timeout(5000);
+        assert!(!alarm.is_expired(5999)); // 1000 + 5000 = 6000, not yet
+        assert!(alarm.is_expired(6000));  // exactly at deadline
+        assert!(alarm.is_expired(7000));  // past deadline
+    }
+
+    #[test]
+    fn serde_roundtrip() {
+        let alarm = Alarm::new("battery_low", AlarmGrade::Caution, "Battery 18%", "R-01", 500)
+            .with_timeout(10_000);
+        let json = serde_json::to_string(&alarm).unwrap();
+        let restored: Alarm = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.code, alarm.code);
+        assert_eq!(restored.grade, alarm.grade);
+        assert_eq!(restored.timeout_ms, Some(10_000));
+    }
+}

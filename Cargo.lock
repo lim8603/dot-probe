@@ -714,6 +714,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-alarm"
+version = "0.1.0"
+dependencies = [
+ "probe-filter",
+ "probe-robot",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "probe-clock"
 version = "0.1.0"
 dependencies = [

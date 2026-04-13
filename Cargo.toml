@@ -17,6 +17,8 @@ members = [
     "core/probe-port-perception",
     # TASK-039: Signal filtering utilities
     "core/probe-filter",
+    # TASK-037: Alarm management
+    "core/probe-alarm",
     # ADR-014: ControlProfile trait
     "core/probe-port-control-profile",
     # Communication adapters

@@ -125,6 +125,8 @@ fn event_type_name(event: &ProbeEvent) -> &'static str {
         ProbeEvent::ZoneEntryGranted { .. } => "ZoneEntryGranted",
         ProbeEvent::ZoneEntryDenied { .. } => "ZoneEntryDenied",
         ProbeEvent::EmergencyTriggered { .. } => "EmergencyTriggered",
+        ProbeEvent::AlarmRaised { .. } => "AlarmRaised",
+        ProbeEvent::AlarmCleared { .. } => "AlarmCleared",
         ProbeEvent::WorldStateChanged { .. } => "WorldStateChanged",
         ProbeEvent::OrderReceived { .. } => "OrderReceived",
         ProbeEvent::OrderCompleted { .. } => "OrderCompleted",

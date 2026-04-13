@@ -287,7 +287,9 @@ impl RobotRuntime {
         let alarm = self.safety.check(self.battery);
         if let Some(grade) = alarm {
             self.pending_events.push(RuntimeEvent::SafetyAlarm { grade });
-            if grade == AlarmGrade::Emergency && self.state != RobotInternalState::EmergencyStop {
+            if matches!(grade, AlarmGrade::Emergency | AlarmGrade::Critical)
+                && self.state != RobotInternalState::EmergencyStop
+            {
                 self.current_velocity = VelocityCommand::ZERO;
                 let _ = self.transition(RobotInternalState::EmergencyStop);
                 return std::mem::take(&mut self.pending_events);
@@ -545,8 +547,8 @@ mod tests {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
 
-        // Set battery to warning level (below 0.10 threshold)
-        rt.battery = 0.08;
+        // Set battery to warning level (between warning 0.15 and danger 0.08)
+        rt.battery = 0.12;
         rt.tick(100);
 
         let events = rt.tick(100);
@@ -564,8 +566,8 @@ mod tests {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
 
-        // Set battery to caution level (below 0.20 threshold)
-        rt.battery = 0.15;
+        // Set battery to caution level (between caution 0.20 and warning 0.15)
+        rt.battery = 0.18;
         let events = rt.tick(100);
         let has_caution = events
             .iter()
