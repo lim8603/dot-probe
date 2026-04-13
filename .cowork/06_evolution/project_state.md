@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | 다음: Fleet Server ADR → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-12 |
+| 마지막 갱신일 | 2026-04-13 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-12_001.md (#022) |
+| 참조 세션 로그 | session_2026-04-13_001.md (#023) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,15 +42,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 완료, 674 tests. 세션 #022에서 ADR 회고 + 명칭/구조 대폭 정비: Operator→HMI, externals→builtins, HostInterfacePort 신설, OrderSim→HostSim, ADR-013 제목 변경. 다음: Fleet Server 내부 아키텍처 ADR → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
+**Build Phase 진행 중.** MS-004 Phase 4 완료, 674 tests. 세션 #023에서 ADR-015 (Fleet Server Internal Architecture) 확정: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설. 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop (5 Hz + Fast Path), Robot Session Actor (Digital Twin), core/probe-fleet/ 신설
 - **ADR-013/014 완료 (2026-04-10)**: Plugin Architecture (Phase 1) + Bundle Architecture (Phase 2) — C-2 책임 카테고리 10개, 슬롯 단위 룰, `core/probe-port-{slot}/` 패턴, 청사진 폴더, ControlProfile trait, bundles/ 디렉토리
 - **MS-004** Phase 4 완료: TASK-035/036/038 Done, 다음 Phase 5 (TASK-039 BMS) 또는 MS-003 (PostgreSQL)
-- **MS-010** 2-Layer Device 재구조화 — Layer 1 행동 포트 5종 (ADR-013 따라 trait 단위 분해 예정)
-- **MS-006** Three-Tier 시뮬레이션 모델 반영 — Tier 1/2 구현, Tier 3 slot만 정의
 - MS-003과 MS-004는 **병렬 진행 가능**
 
 ---
@@ -70,22 +69,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **Fleet Server 내부 아키텍처 ADR** — FPS 유사 아키텍처(빠른 통신+동기화) 검토
-2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #022 (2026-04-12)**: ADR 전반 회고 + 명칭/구조 정합성 대폭 개선
-- **명칭 변경**: Operator→HMI, externals→builtins, OrderSim→HostSim, ADR-013 "Plugin Architecture"→"Port Slot Layout"
-- **신설**: `HostInterfacePort` (ADR-006 §1.7), `interfaces/host-interfaces/`, TASK-090A
-- **삭제**: `plugins/` 폴더
-- **rename**: `externals/`→`builtins/`, `operator-interfaces/`→`hmi-remotes/`, `operator-panels/`→`hmi-panels/`
-- **갱신 범위**: ADR-004/006/011/012/013/014, INT-004/007, MS-002/008/011, domain_model, data_model, interface_contract, task_registry, milestone_registry, intent_registry, team_board, project_state
-- **다음**: Fleet Server 내부 아키텍처 ADR (FPS 유사 아키텍처) → TASK-039 (BMS) 또는 TASK-014 (PostgreSQL)
+- **세션 #023 (2026-04-13)**: ADR-015 Fleet Server Internal Architecture 확정
+- **ADR-015**: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설
+- **산업 패턴 기반**: Actor Model + Digital Twin + Supervisor Tree + SCADA Scan Cycle + Game Server Tick
+- **다음**: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL), ADR-001 재점검 (HostInterfacePort 적용 여부)
 
 ---
 
@@ -130,6 +125,7 @@
 | ADR-012 | 2-Layer Device 추상화 — 행동 계약 + 하드웨어 확장 | `adrs/ADR-012_Two_Layer_Device_Abstraction.md` | 2026-04-09 |
 | ADR-013 | Port Slot Layout & Directory Convention — 슬롯 단위 룰 + 책임 카테고리 그룹화 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | 2026-04-10 |
 | ADR-014 | Bundle Architecture — robot-bundle/fleet-bundle 빌드/배포 단위 + 이기종 fleet | `adrs/ADR-014_Bundle_Architecture.md` | 2026-04-10 |
+| ADR-015 | Fleet Server Internal Architecture — Dual-Loop + Robot Session Actor | `adrs/ADR-015_Fleet_Server_Internal_Architecture.md` | 2026-04-13 |
 
 ---
 
@@ -174,6 +170,7 @@
 | `core/probe-port-control-profile/` (신규 크레이트) | ControlProfile trait + ProfileFamily enum + tests | ADR-014 Phase 2 |
 | `bundles/` (신규 디렉토리) | bundle 청사진 + README + .gitkeep | ADR-014 Phase 2 |
 | `.cowork/03_design_artifacts/adrs/ADR-006_Robot_Port_Architecture.md` | §3 위에 ADR-014 amendment box 추가 | ADR-014 Phase 2 |
+| `.cowork/03_design_artifacts/adrs/ADR-015_Fleet_Server_Internal_Architecture.md` (신규) | Fleet Server 내부 아키텍처: Dual-Loop, Robot Session Actor, Plugin 분리, Host/Client 연동 | ADR-015 |
 
 ---
 

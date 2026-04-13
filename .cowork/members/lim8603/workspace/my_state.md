@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-12 (#022) |
-| 참조 세션 로그 | session_2026-04-12_001.md (#022) |
+| 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
+| 마지막 갱신일 | 2026-04-13 (#023) |
+| 참조 세션 로그 | session_2026-04-13_001.md (#023) |
 
 ---
 
@@ -48,28 +48,28 @@
 | #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait + probe-device 신설 | MS-004 | TASK-034 | 완료 |
 | #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree | MS-004 | TASK-035/036/038 | 완료 |
 | #021 | 2026-04-10 | ADR-013 Plugin Architecture & Directory Layout (Phase 1) | MS-004 | ADR-013 | 완료 |
+| #023 | 2026-04-13 | ADR-015 Fleet Server Internal Architecture 확정 (Dual-Loop, Robot Session Actor, Host/Client) |
 | #022 | 2026-04-12 | ADR 회고 + 명칭/구조 정합성 개선 (HMI, builtins, HostInterface, HostSim) | 공통 | 공통 | 완료 |
+| #023 | 2026-04-13 | ADR-015 Fleet Server Internal Architecture 확정 | MS-005 | ADR-015 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. **Fleet Server 내부 아키텍처 ADR** — FPS 유사 아키텍처 검토 (다음 세션 첫 안건)
-2. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #022**: ADR 회고 + 명칭/구조 정합성 대폭 개선
-- **Operator → HMI**: `OperatorInterfacePort` → `HmiRemotePort`, `OperatorPanelPort` → `HmiPanelPort` (한국 현장 용어 이슈)
-- **externals → builtins**: 간이 MCS/WMS는 통신 어댑터가 아니라 서버. `builtins/`로 rename
-- **HostInterfacePort 신설**: Fleet ↔ 상위 시스템 단일 오더 계약 (ADR-006 §1.7). MES/MCS/WMS 공통
-- **Order Simulator → Host Simulator**: `servers/host-sim`, INT-007/MS-008 전면 갱신
-- **ADR-013 제목**: "Plugin Architecture" → "Port Slot Layout & Directory Convention"
-- **plugins/ 삭제**: ADR-013 카테고리로 대체 완료
-- **Fleet Server ADR 필요**: 다음 세션 첫 안건 (FPS 유사 아키텍처 검토)
+- **세션 #023**: ADR-015 Fleet Server Internal Architecture 확정
+- **ADR-015**: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리
+- **core/probe-fleet/ 신설 결정**: Fleet 도메인을 core 레이어에 별도 크레이트로 배치
+- **Robot Session Actor**: lim8603 제안 — 로봇 인스턴스가 자기 상태 갱신, 외부는 읽기만 (Actor + Digital Twin)
+- **Host/Client 연동 패턴**: 안전/중단 = Fast Path, 운영/계획 = 다음 tick
+- **Dead Reckoning**: 선형 보간 시작, 필요 시 곡선 전환
+- **장애 격리**: 도메인 레벨 종속 — 상세 정책은 Fleet 도메인 구현 시 별도 논의
 
 ---
 
