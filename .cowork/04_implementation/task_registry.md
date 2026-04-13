@@ -82,7 +82,7 @@
 | | **MS-004 — (Phase 5: 시스템 인프라)** 📌 ADR-006 §2, §4 참조 | | | | | | |
 | TASK-037 | 알람 시스템 (5단계 Severity + SignalFilter 디바운싱) | MS-004 | INT-003 | Forge | Planned | TASK-011 | |
 | TASK-038 | TransformTree (map→odom→base_link 프레임 체인) | MS-004 | INT-003 | Forge | Done | TASK-024 | 3D SE(3), Quaternion, chain lookup, 2D convenience |
-| TASK-039 | 필터 크레이트 (EWMA, CoordinateLWMA, ParticleFilter) | MS-004 | INT-003 | Forge | Planned | TASK-024 | |
+| TASK-039 | 필터 크레이트 (ScalarFilter trait + Ewma/Lwma + PoseFilter + 각도 원형 평균) | MS-004 | INT-003 | Forge | Done | TASK-024 | 33 tests, ParticleFilter 는 MS-012 진입 시 논의 |
 | TASK-100 | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | MS-004 | INT-003 | Forge | Planned | 없음 | 📌 ADR-006 §4, MS-008 Agent + Robot Server 공용 (구 TASK-039A) |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화, 전원 릴레이 제어) | MS-004 | INT-003 | Forge | Planned | TASK-101 | 안전 차단 + 충전 접점 (구 TASK-039C) |
 | TASK-103 | BMS → SafetySpeedLimit 연동 (저배터리 감속 → 충전 스테이션 복귀 트리거) | MS-004 | INT-003 | Forge | Planned | TASK-101, TASK-027 | TASK-027 AlarmGrade 확장 (구 TASK-039D) |
@@ -177,7 +177,7 @@
 | TASK-098 | MS-011 통합 테스트 (통신/서비스/시설/영상 전체 플로우) | MS-011 | INT-001~007 | Sage | Planned | TASK-090~098, TASK-111~112 | E2E 검증 |
 | | | | | | | | |
 | | **MS-012 — Advanced Localization Algorithms** 📌 INT-008 | | | | | | |
-| TASK-042 | 2D LIO (라인 피처 + IMU 사전적분 + 비선형 최적화) | MS-012 | INT-008 | Forge | Planned | TASK-034, TASK-039 | Ceres 대체 전략, 최고 난이도 (MS-004에서 이관) |
+| TASK-042 | 2D LIO (라인 피처 + IMU 사전적분 + 비선형 최적화) | MS-012 | INT-008 | Forge | Planned | TASK-034, TASK-039 | Ceres 대체 전략, 최고 난이도 (MS-004에서 이관). ParticleFilter 필요 여부 MS-012 착수 시 논의 |
 | TASK-043 | 3D LIO (2D LIO + 3D 포인트 클라우드 확장) | MS-012 | INT-008 | Forge | Planned | TASK-042 | MS-004에서 이관 |
 | TASK-113 | FAST-LIO2 Plugin 통합 (ikd-tree, 실시간 포인트 맵) | MS-012 | INT-008 | Forge | Planned | TASK-043 | nav_ref v3.0a §1.3 |
 | TASK-114 | Voxel-SLAM Plugin 평가 (완전 SLAM — 루프클로저 + relocalization 내장) | MS-012 | INT-008 | Forge | Planned | TASK-113 | nav_ref v3.0a §1.3 |

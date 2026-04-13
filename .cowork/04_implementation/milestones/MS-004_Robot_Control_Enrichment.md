@@ -89,7 +89,7 @@
 |------|------|------|
 | TASK-037 | 알람 시스템 (5단계 + 디바운싱) | Planned |
 | TASK-038 | TransformTree (map→odom→base_link) | Planned |
-| TASK-039 | 필터 크레이트 (EWMA, ParticleFilter) | Planned |
+| TASK-039 | 필터 크레이트 (ScalarFilter + Ewma/Lwma + PoseFilter) | Done |
 | TASK-100 | probe-system (OS 모니터링 유틸) | Planned |
 | TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 20+) | Planned |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Planned |

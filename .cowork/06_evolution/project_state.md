@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | 다음: TASK-039 (필터 크레이트) 또는 TASK-014 (PostgreSQL) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -42,14 +42,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 4 완료, 674 tests. 세션 #023에서 ADR-015 (Fleet Server Internal Architecture) 확정: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설. 다음: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, 707 tests. 세션 #023에서 ADR-015 (Fleet Server Internal Architecture) 확정 + TASK-039 (필터 크레이트) 완료. 다음: TASK-014 (PostgreSQL) 또는 TASK-037 (알람 시스템).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
 - **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop (5 Hz + Fast Path), Robot Session Actor (Digital Twin), core/probe-fleet/ 신설
 - **ADR-013/014 완료 (2026-04-10)**: Plugin Architecture (Phase 1) + Bundle Architecture (Phase 2) — C-2 책임 카테고리 10개, 슬롯 단위 룰, `core/probe-port-{slot}/` 패턴, 청사진 폴더, ControlProfile trait, bundles/ 디렉토리
-- **MS-004** Phase 4 완료: TASK-035/036/038 Done, 다음 Phase 5 (TASK-039 BMS) 또는 MS-003 (PostgreSQL)
+- **MS-004** Phase 4 완료: TASK-035/036/038 Done, 다음 Phase 5 (TASK-039 필터 크레이트) 또는 MS-003 (PostgreSQL)
 - MS-003과 MS-004는 **병렬 진행 가능**
 
 ---
@@ -80,7 +80,7 @@
 - **세션 #023 (2026-04-13)**: ADR-015 Fleet Server Internal Architecture 확정
 - **ADR-015**: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설
 - **산업 패턴 기반**: Actor Model + Digital Twin + Supervisor Tree + SCADA Scan Cycle + Game Server Tick
-- **다음**: TASK-039 (BMS) 또는 TASK-014 (PostgreSQL), ADR-001 재점검 (HostInterfacePort 적용 여부)
+- **다음**: TASK-039 (필터 크레이트) 또는 TASK-014 (PostgreSQL), ADR-001 재점검 (HostInterfacePort 적용 여부)
 
 ---
 
@@ -171,6 +171,7 @@
 | `bundles/` (신규 디렉토리) | bundle 청사진 + README + .gitkeep | ADR-014 Phase 2 |
 | `.cowork/03_design_artifacts/adrs/ADR-006_Robot_Port_Architecture.md` | §3 위에 ADR-014 amendment box 추가 | ADR-014 Phase 2 |
 | `.cowork/03_design_artifacts/adrs/ADR-015_Fleet_Server_Internal_Architecture.md` (신규) | Fleet Server 내부 아키텍처: Dual-Loop, Robot Session Actor, Plugin 분리, Host/Client 연동 | ADR-015 |
+| `core/probe-filter/` (신규 크레이트) | ScalarFilter trait + Ewma + Lwma + PoseFilter (각도 원형 평균), 33 tests | TASK-039 |
 
 ---
 

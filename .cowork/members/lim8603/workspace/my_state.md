@@ -56,7 +56,7 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
+1. MS-004 Phase 5: **TASK-039** (필터 크레이트: EWMA, CoordinateLWMA, ParticleFilter)
 2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
