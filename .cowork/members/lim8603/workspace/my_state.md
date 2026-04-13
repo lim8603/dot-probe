@@ -56,8 +56,10 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-039** (필터 크레이트: EWMA, CoordinateLWMA, ParticleFilter)
-2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+4. **ADR-001 dispatch/interrupt 재점검** — HostInterfacePort 적용 여부
 
 ---
 

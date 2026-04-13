@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, 707 tests. 세션 #023에서 ADR-015 (Fleet Server Internal Architecture) 확정 + TASK-039 (필터 크레이트) 완료. 다음: TASK-014 (PostgreSQL) 또는 TASK-037 (알람 시스템).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, ~735 tests. 세션 #023에서 ADR-015 확정 + TASK-039 (필터) + TASK-037 (알람) 완료. AlarmGrade 5단계 통합, probe-filter/probe-alarm 신규 크레이트. 다음: TASK-101 (BmsPort) 또는 TASK-014 (PostgreSQL).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -69,18 +69,21 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 5: **TASK-039** (BMS Port trait + 충전 상태 모니터링)
-2. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+4. ADR-001 dispatch/interrupt 재점검 — HostInterfacePort 적용 여부
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #023 (2026-04-13)**: ADR-015 Fleet Server Internal Architecture 확정
-- **ADR-015**: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설
-- **산업 패턴 기반**: Actor Model + Digital Twin + Supervisor Tree + SCADA Scan Cycle + Game Server Tick
-- **다음**: TASK-039 (필터 크레이트) 또는 TASK-014 (PostgreSQL), ADR-001 재점검 (HostInterfacePort 적용 여부)
+- **세션 #023 (2026-04-13)**: ADR-015 + TASK-039 + TASK-037 완료 (3커밋)
+- **ADR-015**: Fleet Server Dual-Loop (5 Hz + Fast Path) + Robot Session Actor (Digital Twin)
+- **TASK-039**: probe-filter (ScalarFilter + Ewma/Lwma + PoseFilter + Debounce), 43 tests
+- **TASK-037**: AlarmGrade 4→5단계 통합 (Info삭제, Danger/Critical추가) + probe-alarm + ProbeEvent 확장
+- **다음**: TASK-101 (BmsPort) / TASK-100 (probe-system) / TASK-014 (PostgreSQL) 병렬 가능
 
 ---
 
