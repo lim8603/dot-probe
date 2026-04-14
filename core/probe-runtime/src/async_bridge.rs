@@ -106,6 +106,8 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
 
     loop {
         tokio::select! {
+            biased; // Prioritize commands (safety-critical) over periodic polling.
+
             // Forward async commands → sync ControlThread
             Some(cmd) = bridge.async_cmd_rx.recv() => {
                 if bridge.sync_cmd_tx.try_send(cmd).is_err() {

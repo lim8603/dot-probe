@@ -111,6 +111,9 @@ impl RobotProcess {
             .pose_rx
             .take()
             .expect("pose_rx should be present");
+        // Note: event_rx.clone() creates a second consumer on the same
+        // crossbeam MPMC channel. AsyncBridge becomes the sole consumer;
+        // the original in ControlThreadHandle is no longer drained.
         let async_handle = crate::async_bridge::spawn(
             config.async_bridge,
             control_handle.command_tx.clone(),

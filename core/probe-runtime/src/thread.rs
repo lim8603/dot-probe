@@ -7,6 +7,9 @@ use std::time::Instant;
 // ── Shutdown Signal ────────────────────────────────────────────────────
 
 /// Cooperative shutdown flag shared across all threads.
+///
+/// One-shot: once triggered, it cannot be reset. Create a new instance
+/// for each process lifecycle.
 #[derive(Debug, Clone)]
 pub struct ShutdownSignal {
     flag: Arc<AtomicBool>,
@@ -56,6 +59,9 @@ impl Heartbeat {
     }
 
     /// Called by the owning thread at the end of each cycle.
+    ///
+    /// Wraps on u64 overflow — practically unreachable at any realistic
+    /// tick rate (~58 billion years at 10ms ticks).
     pub fn beat(&self) {
         self.counter.fetch_add(1, Ordering::Release);
     }
@@ -166,9 +172,9 @@ impl Default for SharedSafetyState {
 ///
 /// ```text
 /// loop {
-///     let _guard = timer.begin();
+///     let started = timer.begin();
 ///     // ... do work ...
-///     // guard dropped → sleep for remaining interval
+///     timer.wait(started); // sleep for remaining interval
 /// }
 /// ```
 pub struct TickTimer {
@@ -219,9 +225,14 @@ impl TickTimer {
     }
 
     /// The configured interval in milliseconds.
+    ///
+    /// Safe: `from_ms(u64)` is the only constructor, so the value always
+    /// fits in u64.
     #[must_use]
     pub fn interval_ms(&self) -> u64 {
-        self.interval.as_millis() as u64
+        #[allow(clippy::cast_possible_truncation)]
+        let ms = self.interval.as_millis() as u64;
+        ms
     }
 }
 

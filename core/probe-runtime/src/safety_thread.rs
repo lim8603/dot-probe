@@ -99,11 +99,36 @@ impl std::fmt::Debug for SafetyInputs {
 }
 
 /// Handle to a running safety thread.
+///
+/// Safety-critical state is accessed via methods to prevent accidental
+/// direct mutation (e.g. resetting safety_state to NORMAL).
 pub struct SafetyThreadHandle {
     join: Option<JoinHandle<()>>,
-    pub heartbeat: Heartbeat,
-    pub safety_state: SharedSafetyState,
-    pub inputs: std::sync::Arc<SafetyInputs>,
+    pub(crate) heartbeat: Heartbeat,
+    pub(crate) safety_state: SharedSafetyState,
+    pub(crate) inputs: std::sync::Arc<SafetyInputs>,
+}
+
+impl SafetyThreadHandle {
+    /// Get the heartbeat for supervisor monitoring.
+    pub fn heartbeat(&self) -> &Heartbeat {
+        &self.heartbeat
+    }
+
+    /// Read the current safety grade.
+    pub fn safety_grade(&self) -> Option<probe_robot::AlarmGrade> {
+        self.safety_state.to_alarm_grade()
+    }
+
+    /// Request E-Stop activation.
+    pub fn request_estop(&self) {
+        self.inputs.request_estop();
+    }
+
+    /// Get shared inputs (for battery updates from control thread).
+    pub fn inputs(&self) -> &std::sync::Arc<SafetyInputs> {
+        &self.inputs
+    }
 }
 
 impl SafetyThreadHandle {
@@ -136,10 +161,20 @@ pub fn spawn(
     let ss = safety_state.clone();
     let inp = inputs.clone();
 
+    let ss_panic = ss.clone();
+    let shutdown_panic = shutdown.clone();
     let join = thread::Builder::new()
         .name("probe-safety".into())
         .spawn(move || {
-            safety_loop(config, shutdown, hb, ss, inp);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                safety_loop(config, shutdown.clone(), hb, ss.clone(), inp);
+            }));
+            if result.is_err() {
+                // Fail-safe: set EMERGENCY and trigger shutdown on panic.
+                ss_panic.set_grade(Some(probe_robot::AlarmGrade::Emergency));
+                shutdown_panic.trigger();
+                tracing::error!("SafetyThread panicked — set EMERGENCY and triggered shutdown");
+            }
         })
         .expect("failed to spawn safety thread");
 

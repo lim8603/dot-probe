@@ -22,3 +22,9 @@ pub mod async_bridge;
 pub mod supervisor;
 pub mod process;
 pub mod error;
+
+// Convenience re-exports for the most commonly used types.
+pub use process::{RobotProcess, RobotProcessConfig};
+pub use error::RuntimeError;
+pub use async_bridge::AsyncHandle;
+pub use control_thread::ControlCommand;
