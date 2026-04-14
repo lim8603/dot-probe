@@ -19,24 +19,25 @@ pub struct GeometryLayer {
     pub walkable_areas: Vec<WalkableArea>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Structure {
     pub id: String,
     pub polygon: Polygon,
     /// Structure type (e.g. "wall", "column", "boundary").
-    #[serde(default)]
-    pub structure_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Obstacle {
     pub id: String,
     pub polygon: Polygon,
-    #[serde(default)]
-    pub obstacle_type: String,
+    /// Obstacle type (e.g. "column", "equipment-footprint").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obstacle_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkableArea {
     pub id: String,
     pub polygon: Polygon,
@@ -58,12 +59,15 @@ pub struct SemanticLayer {
 // ── Operational Layer ───────────────────────────────────────────────
 
 /// Dynamic state — event-sourced at runtime.
+///
+/// `initial_state` keys should be a subset of `state_variables` keys.
+/// On scenario reset, `state_variables` is overwritten with `initial_state`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OperationalLayer {
     /// Runtime key-value state variables.
     #[serde(default)]
     pub state_variables: serde_json::Map<String, serde_json::Value>,
-    /// Scenario initial state (loaded from IR).
+    /// Scenario initial state (loaded from IR). Keys must exist in `state_variables`.
     #[serde(default)]
     pub initial_state: serde_json::Map<String, serde_json::Value>,
     /// Mutual-exclusion resource reservations.
@@ -72,7 +76,9 @@ pub struct OperationalLayer {
 }
 
 /// A resource reservation (elevator, charger, dock, narrow passage).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// When `expires_at_ms` is `Some`, it must be > `acquired_at_ms`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reservation {
     pub resource_id: String,
     pub holder_id: String,
@@ -105,12 +111,12 @@ mod tests {
             structures: vec![Structure {
                 id: "wall-1".into(),
                 polygon: Polygon::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 0.5], [0.0, 0.5]]),
-                structure_type: "wall".into(),
+                structure_type: Some("wall".into()),
             }],
             obstacles: vec![Obstacle {
                 id: "pillar-1".into(),
                 polygon: Polygon::new(vec![[5.0, 5.0], [5.5, 5.0], [5.5, 5.5], [5.0, 5.5]]),
-                obstacle_type: "column".into(),
+                obstacle_type: Some("column".into()),
             }],
             walkable_areas: vec![WalkableArea {
                 id: "wa-1".into(),
@@ -137,6 +143,7 @@ mod tests {
         let layer = SemanticLayer {
             zones: vec![Zone {
                 id: "z1".into(),
+                label: None,
                 polygon: Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
                 tags: vec![],
                 rules_ref: None,
@@ -183,6 +190,7 @@ mod tests {
         let layer = NavigationLayer {
             route_nodes: vec![RouteNode {
                 id: "N1".into(),
+                label: None,
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
             }],

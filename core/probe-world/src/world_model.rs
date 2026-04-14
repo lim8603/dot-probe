@@ -52,6 +52,7 @@ impl WorldModel {
         self.check_unique_route_node_ids()?;
         self.check_route_link_references()?;
         self.check_zone_polygons()?;
+        self.check_geometry_polygons()?;
         Ok(())
     }
 
@@ -73,21 +74,31 @@ impl WorldModel {
 
     /// Find all zones matching a taxonomy tag.
     #[must_use]
-    pub fn zones_by_taxonomy(&self, taxonomy: ZoneTaxonomy) -> Vec<&Zone> {
+    pub fn zones_by_taxonomy(&self, taxonomy: &ZoneTaxonomy) -> Vec<&Zone> {
         self.semantic
             .zones
             .iter()
-            .filter(|z| z.tags.contains(&taxonomy))
+            .filter(|z| z.tags.contains(taxonomy))
             .collect()
     }
 
-    /// Find the zone containing a 2D point.
+    /// Find the first zone containing a 2D point.
     #[must_use]
     pub fn zone_at_point(&self, x: f64, y: f64) -> Option<&Zone> {
         self.semantic
             .zones
             .iter()
             .find(|z| z.polygon.contains_point(x, y))
+    }
+
+    /// Find all zones containing a 2D point (zones may overlap).
+    #[must_use]
+    pub fn zones_at_point(&self, x: f64, y: f64) -> Vec<&Zone> {
+        self.semantic
+            .zones
+            .iter()
+            .filter(|z| z.polygon.contains_point(x, y))
+            .collect()
     }
 
     // ── Equipment Queries ───────────────────────────────────────────
@@ -220,6 +231,20 @@ impl WorldModel {
             }
             if !node_ids.contains(link.to.as_str()) {
                 return Err(WorldError::RouteNodeNotFound(link.to.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_geometry_polygons(&self) -> Result<(), WorldError> {
+        for s in &self.geometry.structures {
+            if s.polygon.is_self_intersecting() {
+                return Err(WorldError::SelfIntersectingPolygon(s.id.clone()));
+            }
+        }
+        for obs in &self.geometry.obstacles {
+            if obs.polygon.is_self_intersecting() {
+                return Err(WorldError::SelfIntersectingPolygon(obs.id.clone()));
             }
         }
         Ok(())

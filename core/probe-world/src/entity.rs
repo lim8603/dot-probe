@@ -6,6 +6,9 @@ use crate::types::{Polygon, Pose, ZoneTaxonomy};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Zone {
     pub id: String,
+    /// Human-readable display name (for UI/maps).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub polygon: Polygon,
     pub tags: Vec<ZoneTaxonomy>,
     /// Reference to rules (e.g. speed limit, access control).
@@ -20,6 +23,9 @@ pub struct Zone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Equipment {
     pub id: String,
+    /// Human-readable display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Equipment type. Use well-known constants from [`equipment_type`] module.
     pub equipment_type: String,
     pub pose: Pose,
@@ -32,6 +38,9 @@ pub struct Equipment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     pub id: String,
+    /// Human-readable display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub pose: Pose,
     /// Workspace polygon around the anchor (optional).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -42,8 +51,12 @@ pub struct Anchor {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteNode {
     pub id: String,
+    /// Human-readable display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub position: Pose,
-    /// Node constraints (e.g. "charging only", "bidirectional").
+    /// Node constraints as free-form strings (e.g. "charging-only").
+    /// Consider using [`node_constraint`] constants for well-known values.
     #[serde(default)]
     pub constraints: Vec<String>,
 }
@@ -63,12 +76,20 @@ pub struct RouteLink {
     pub from: String,
     pub to: String,
     pub direction: Direction,
-    /// Maximum speed on this link (m/s).
+    /// Maximum speed on this link (m/s). Must be ≥ 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_limit: Option<f64>,
-    /// Traversal cost (distance by default, overridable).
+    /// Traversal cost (distance by default, overridable). Must be ≥ 0.
+    /// Negative costs may produce incorrect A* results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+}
+
+/// Well-known node constraint constants.
+pub mod node_constraint {
+    pub const CHARGING_ONLY: &str = "charging-only";
+    pub const BIDIRECTIONAL: &str = "bidirectional";
+    pub const NO_STOP: &str = "no-stop";
 }
 
 /// Well-known equipment type constants.
@@ -88,6 +109,7 @@ mod tests {
     fn zone_serde_roundtrip() {
         let zone = Zone {
             id: "zone-1".into(),
+            label: None,
             polygon: Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
             tags: vec![ZoneTaxonomy::Semantic, ZoneTaxonomy::Safety],
             rules_ref: Some("speed-limit-5".into()),
@@ -113,6 +135,7 @@ mod tests {
     fn equipment_serde_roundtrip() {
         let eq = Equipment {
             id: "charger-1".into(),
+            label: None,
             equipment_type: "charger".into(),
             pose: Pose::new(10.0, 20.0, 1.57),
             properties: serde_json::json!({"power_kw": 7.5}),
@@ -134,6 +157,7 @@ mod tests {
     fn anchor_serde_roundtrip() {
         let anchor = Anchor {
             id: "a-1".into(),
+            label: None,
             pose: Pose::new(5.0, 5.0, 0.0),
             workspace: Some(Polygon::new(vec![[4.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]])),
         };
@@ -147,6 +171,7 @@ mod tests {
     fn route_node_serde_roundtrip() {
         let node = RouteNode {
             id: "N1".into(),
+            label: None,
             position: Pose::new(1.0, 2.0, 0.0),
             constraints: vec!["charging-only".into()],
         };

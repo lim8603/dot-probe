@@ -6,8 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# cdylib removed — use `wasm-pack build` with --crate-type cdylib for WASM builds.
+# Native builds only need rlib.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
 default = []

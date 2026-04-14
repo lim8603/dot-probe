@@ -16,8 +16,8 @@ pub mod wasm;
 
 pub use error::WorldError;
 pub use types::{Pose, Polygon, ZoneTaxonomy};
-pub use entity::{Zone, Equipment, Anchor, RouteNode, RouteLink, Direction};
-pub use layer::{GeometryLayer, SemanticLayer, OperationalLayer, NavigationLayer};
-pub use route_graph::RouteGraph;
+pub use entity::{Zone, Equipment, Anchor, RouteNode, RouteLink, Direction, equipment_type, node_constraint};
+pub use layer::{GeometryLayer, SemanticLayer, OperationalLayer, NavigationLayer, Structure, Obstacle, WalkableArea, Reservation};
+pub use route_graph::{RouteGraph, PathResult};
 pub use world_model::WorldModel;
 pub use world_pack::{WorldPack, WorldPackManifest, WorldPackHash};

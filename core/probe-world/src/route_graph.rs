@@ -227,6 +227,8 @@ impl RouteGraph {
                 link_ids.push(link.clone());
                 current = prev.clone();
             } else {
+                // Should never happen if A* terminated at goal correctly.
+                debug_assert!(false, "reconstruct_path: broken came_from chain at {current}");
                 break;
             }
         }
@@ -253,6 +255,7 @@ mod tests {
     fn make_node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
             id: id.to_owned(),
+            label: None,
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
         }

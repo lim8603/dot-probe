@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// `theta` is in radians. Callers should keep it in `[-π, π]`.
 /// The constructor does not normalize; use external normalization if needed.
+///
+/// **Note:** `PartialEq` uses exact f64 comparison. For approximate
+/// equality, use `distance_to()` with a tolerance instead of `==`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
     pub x: f64,
@@ -78,6 +81,10 @@ impl Polygon {
     }
 
     /// Check if a 2D point lies inside the polygon (ray-casting).
+    ///
+    /// Points exactly on the polygon boundary may return either `true` or
+    /// `false` due to floating-point precision — this is inherent to the
+    /// ray-casting algorithm.
     #[must_use]
     pub fn contains_point(&self, x: f64, y: f64) -> bool {
         let mut inside = false;
@@ -132,14 +139,15 @@ fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 /// Zone classification taxonomy (6 types).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ZoneTaxonomy {
     Physical,
     Semantic,
     Traffic,
     Safety,
     Thermal,
-    Custom,
+    /// Custom taxonomy with a user-defined name.
+    Custom(String),
 }
 
 #[cfg(test)]

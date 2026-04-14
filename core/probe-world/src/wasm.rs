@@ -62,7 +62,7 @@ impl WasmWorldModel {
     #[wasm_bindgen(js_name = "equipmentById")]
     pub fn equipment_by_id(&self, id: &str) -> Result<JsValue, JsError> {
         match self.inner.equipment_by_id(id) {
-            Some(e) => serde_wasm_bindgen::to_value(e).map_err(|e| JsError::new(&e.to_string())),
+            Some(eq) => serde_wasm_bindgen::to_value(eq).map_err(|err| JsError::new(&err.to_string())),
             None => Ok(JsValue::UNDEFINED),
         }
     }

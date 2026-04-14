@@ -650,7 +650,7 @@ mod tests {
                     [6.0, 6.0],
                     [4.0, 6.0],
                 ]),
-                obstacle_type: "column".into(),
+                obstacle_type: Some("column".into()),
             }],
             structures: vec![],
         }
@@ -827,7 +827,7 @@ mod tests {
                     [3.0, 3.0],
                     [2.0, 3.0],
                 ]),
-                structure_type: "wall".into(),
+                structure_type: Some("wall".into()),
             }],
         };
         let config = TraversalConfig {
@@ -848,6 +848,7 @@ mod tests {
         let semantic = SemanticLayer {
             zones: vec![Zone {
                 id: "keepout".into(),
+                label: None,
                 polygon: Polygon::new(vec![
                     [7.0, 7.0],
                     [9.0, 7.0],
