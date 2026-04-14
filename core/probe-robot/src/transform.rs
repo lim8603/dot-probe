@@ -142,62 +142,22 @@ impl TransformTree {
         let source_chain = self.ancestors(source);
         let target_chain = self.ancestors(target);
 
-        // Find common ancestor
+        // Find common ancestor.
         let common = source_chain.iter()
             .find(|s| target_chain.contains(s))?;
 
-        // Compose source → common (inverse direction: child→parent)
-        let mut transform = Transform3D::IDENTITY;
-        let mut min_ts = u64::MAX;
-        for w in source_chain.windows(2) {
-            let (child, parent) = (&w[0], &w[1]);
-            let edge = self.get(parent, child)?;
-            transform = edge.transform.inverse().compose(&transform);
-            min_ts = min_ts.min(edge.timestamp_ms);
-            if parent == common {
-                break;
-            }
-        }
-
-        // Compose common → target (forward direction: parent→child)
-        let target_to_common: Vec<&String> = target_chain.iter()
-            .take_while(|s| *s != common)
-            .collect();
-
-        // We need to compose in reverse: common→...→target
-        // target_to_common is [target, ..., child_of_common]
-        // We walk it in reverse to go common→...→target
-        for w in target_chain.windows(2) {
-            let (child, parent) = (&w[0], &w[1]);
-            if !target_to_common.contains(&&child.to_string()) && child != target {
-                continue;
-            }
-            let edge = self.get(parent, child)?;
-            transform = transform.compose(&edge.transform);
-            min_ts = min_ts.min(edge.timestamp_ms);
-            if parent == common {
-                // We've reached common from target side — but we need to
-                // walk from common to target, so let's use a cleaner approach.
-            }
-        }
-
-        // Cleaner re-implementation: walk from common down to target
-        let mut common_to_target = Vec::new();
-        {
+        // Build path from common down to target.
+        // target_chain is [target, parent(target), ..., common, ..., root].
+        // Elements 0..idx reversed give: common → ... → target.
+        let common_to_target: Vec<&String> = {
             let idx = target_chain.iter().position(|s| s == common)?;
-            // target_chain is [target, parent(target), ..., common, ..., root]
-            // Elements from 0..idx are the path from target up to common
-            // Reversed: common → ... → target
-            for i in (0..idx).rev() {
-                common_to_target.push(&target_chain[i]);
-            }
-        }
+            (0..idx).rev().map(|i| &target_chain[i]).collect()
+        };
 
-        // Reset and recompute properly
         let mut result = Transform3D::IDENTITY;
         let mut result_ts = u64::MAX;
 
-        // source → common: walk up, compose inverses
+        // source → common: walk up, compose inverses.
         {
             let idx = source_chain.iter().position(|s| s == common)?;
             for i in 0..idx {
@@ -209,7 +169,7 @@ impl TransformTree {
             }
         }
 
-        // common → target: walk down, compose forwards
+        // common → target: walk down, compose forwards.
         let mut current = common.clone();
         for next in &common_to_target {
             let edge = self.get(&current, next)?;

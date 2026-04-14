@@ -217,6 +217,11 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
 /// acceleration itself is ramped at `max_jerk` (m/s³). This produces
 /// smooth S-shaped velocity transitions critical for high-speed or
 /// heavy-load AGV operation.
+///
+/// **Direction reversal**: when `vel` and `target` have opposite signs,
+/// the function first targets zero (using decel rate) before accelerating
+/// toward the actual target (using accel rate). This mirrors the
+/// zero-crossing split in the trapezoidal `ramp()` function.
 fn ramp_with_jerk(
     vel: f64,
     target: f64,
@@ -233,9 +238,21 @@ fn ramp_with_jerk(
         return (target, 0.0);
     }
 
-    // Determine desired acceleration (same logic as trapezoidal).
-    let is_decelerating = vel.abs() > target.abs()
-        || (vel.signum() != target.signum() && vel.abs() > 1e-9);
+    // Direction reversal: decelerate to zero first, then accelerate.
+    // Once vel reaches ~0 with ~0 accel, the next tick will naturally
+    // start accelerating toward the real target (reversing = false).
+    let reversing = vel.abs() > 1e-9
+        && target.abs() > 1e-9
+        && vel.signum() != target.signum();
+
+    let effective_target = if reversing { 0.0 } else { target };
+    let effective_error = effective_target - vel;
+
+    // When reversing toward zero, always use decel rate.
+    // Otherwise, select accel/decel based on whether we're speeding up or slowing down.
+    let is_decelerating = reversing
+        || vel.abs() > effective_target.abs()
+        || (vel.signum() != effective_target.signum() && vel.abs() > 1e-9);
     let max_rate = if is_decelerating { max_decel } else { max_accel };
 
     // Velocity consumed while braking acceleration from |cur_accel| to 0:
@@ -244,10 +261,10 @@ fn ramp_with_jerk(
 
     // If remaining velocity error ≤ braking distance, start reducing
     // acceleration to zero so we land at the target smoothly.
-    let desired_accel = if error.abs() <= v_brake + cur_accel.abs() * dt {
+    let desired_accel = if effective_error.abs() <= v_brake + cur_accel.abs() * dt {
         0.0
     } else {
-        error.signum() * max_rate
+        effective_error.signum() * max_rate
     };
 
     // Jerk-limit the acceleration change.
@@ -262,11 +279,11 @@ fn ramp_with_jerk(
     // Apply acceleration (trapezoidal integration for better accuracy).
     let new_vel = vel + 0.5 * (cur_accel + new_accel) * dt;
 
-    // Overshoot protection: if we crossed the target, snap.
-    let crossed = (vel <= target && new_vel > target + 1e-9)
-        || (vel >= target && new_vel < target - 1e-9);
+    // Overshoot protection: if we crossed the effective target, snap.
+    let crossed = (vel <= effective_target && new_vel > effective_target + 1e-9)
+        || (vel >= effective_target && new_vel < effective_target - 1e-9);
     if crossed {
-        return (target, 0.0);
+        return (effective_target, 0.0);
     }
 
     (new_vel, new_accel)
@@ -800,6 +817,66 @@ mod tests {
                 jerk,
             );
         }
+    }
+
+    #[test]
+    fn scurve_direction_reversal_decelerates_first() {
+        // Start at +1.5, target -1.0.
+        // S-curve should decelerate to zero before reversing.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(high_speed_profile());
+
+        // Accelerate to ~1.5 m/s
+        let cruise = VelocityCommand::new(1.5, 0.0);
+        for _ in 0..300 {
+            let _ = shaper.shape(&cruise, 0.02);
+        }
+        let v_before = shaper.current_velocity().linear;
+        assert!(v_before > 1.0, "should be near 1.5, got {}", v_before);
+
+        // Reverse: target = -1.0
+        let reverse = VelocityCommand::new(-1.0, 0.0);
+        let mut crossed_zero = false;
+        let mut was_positive = true;
+        let mut max_speed_after_zero = 0.0_f64;
+
+        for _ in 0..500 {
+            let v = shaper.shape(&reverse, 0.02);
+            if was_positive && v.linear <= 0.0 {
+                crossed_zero = true;
+                was_positive = false;
+            }
+            if crossed_zero {
+                max_speed_after_zero = max_speed_after_zero.max(v.linear.abs());
+            }
+            if (v.linear - (-1.0)).abs() < 0.05 {
+                break;
+            }
+        }
+
+        assert!(crossed_zero, "should cross zero");
+        let final_v = shaper.current_velocity().linear;
+        assert!(
+            (final_v - (-1.0)).abs() < 0.1,
+            "should reach -1.0, got {}", final_v,
+        );
+    }
+
+    #[test]
+    fn scurve_reversal_reaches_target() {
+        let mut v = 1.0_f64;
+        let mut a = 0.0_f64;
+        let target = -1.0;
+
+        for _ in 0..1000 {
+            let (nv, na) = ramp_with_jerk(v, target, 1.0, 2.0, 5.0, a, 0.02);
+            v = nv;
+            a = na;
+        }
+        assert!(
+            (v - target).abs() < 0.01,
+            "should reach -1.0, got {}", v,
+        );
     }
 
     #[test]

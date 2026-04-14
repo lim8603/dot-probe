@@ -149,9 +149,14 @@ fn safety_loop(
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
     let mut monitor = SafetyMonitor::new();
-    monitor.battery_warning_threshold = config.battery_warning;
-    monitor.battery_caution_threshold = config.battery_caution;
-    monitor.battery_emergency_threshold = config.battery_emergency;
+    // Danger threshold is not in config yet — keep default (0.08).
+    let (_, _, danger_default, _) = monitor.battery_thresholds();
+    let _ = monitor.set_battery_thresholds(
+        config.battery_caution,
+        config.battery_warning,
+        danger_default,
+        config.battery_emergency,
+    );
 
     tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
 

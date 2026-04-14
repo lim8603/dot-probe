@@ -28,14 +28,25 @@ impl SafetySpeedLimit {
 
     /// Apply this limit to a velocity command.
     ///
-    /// 1. Scale by proportional factor.
+    /// 1. Scale by proportional factor (capped at 1.0 — safety never amplifies).
     /// 2. Clamp to absolute caps.
+    ///
+    /// **Fail-safe**: NaN or invalid inputs produce immediate stop.
     #[must_use]
     pub fn apply(&self, cmd: &VelocityCommand) -> VelocityCommand {
-        if self.factor <= 0.0 {
+        // Fail-safe: NaN in any input → immediate stop.
+        if cmd.linear.is_nan() || cmd.angular.is_nan() || cmd.lateral.is_nan() {
             return VelocityCommand::ZERO;
         }
-        cmd.scaled(self.factor).clamped(self.max_linear, self.max_angular)
+        if self.factor.is_nan() || self.factor <= 0.0 {
+            return VelocityCommand::ZERO;
+        }
+        // Safety module must never amplify speed.
+        let safe_factor = self.factor.min(1.0);
+        // Defend against NaN/negative caps.
+        let max_lin = if self.max_linear.is_nan() { 0.0 } else { self.max_linear.max(0.0) };
+        let max_ang = if self.max_angular.is_nan() { 0.0 } else { self.max_angular.max(0.0) };
+        cmd.scaled(safe_factor).clamped(max_lin, max_ang)
     }
 
     /// Look up the default speed limit for a given alarm grade.
@@ -76,16 +87,19 @@ impl SafetySpeedLimit {
 ///
 /// Provides battery-level and E-Stop based alarm grading.
 /// Dynamic safety scanner zones are deferred to MS-005.
+///
+/// **Fail-safe principle**: abnormal inputs (NaN, out-of-range) always
+/// produce the highest applicable alarm grade, never silence.
 #[derive(Debug)]
 pub struct SafetyMonitor {
     /// Battery level below which a Caution alarm is raised.
-    pub battery_caution_threshold: f64,
+    battery_caution_threshold: f64,
     /// Battery level below which a Warning alarm is raised.
-    pub battery_warning_threshold: f64,
+    battery_warning_threshold: f64,
     /// Battery level below which a Danger alarm is raised.
-    pub battery_danger_threshold: f64,
+    battery_danger_threshold: f64,
     /// Battery level below which an Emergency alarm is raised.
-    pub battery_emergency_threshold: f64,
+    battery_emergency_threshold: f64,
     /// Whether E-Stop is currently active.
     estop_active: bool,
 }
@@ -100,6 +114,41 @@ impl SafetyMonitor {
             battery_emergency_threshold: 0.03,
             estop_active: false,
         }
+    }
+
+    /// Current battery thresholds: `(caution, warning, danger, emergency)`.
+    #[must_use]
+    pub fn battery_thresholds(&self) -> (f64, f64, f64, f64) {
+        (
+            self.battery_caution_threshold,
+            self.battery_warning_threshold,
+            self.battery_danger_threshold,
+            self.battery_emergency_threshold,
+        )
+    }
+
+    /// Set battery thresholds with validation.
+    ///
+    /// Must satisfy: `0 < emergency < danger < warning < caution ≤ 1.0`.
+    /// Returns `Err` if the ordering is violated.
+    pub fn set_battery_thresholds(
+        &mut self,
+        caution: f64,
+        warning: f64,
+        danger: f64,
+        emergency: f64,
+    ) -> Result<(), &'static str> {
+        if emergency.is_nan() || danger.is_nan() || warning.is_nan() || caution.is_nan() {
+            return Err("thresholds must not be NaN");
+        }
+        if !(0.0 < emergency && emergency < danger && danger < warning && warning < caution && caution <= 1.0) {
+            return Err("must satisfy: 0 < emergency < danger < warning < caution <= 1.0");
+        }
+        self.battery_emergency_threshold = emergency;
+        self.battery_danger_threshold = danger;
+        self.battery_warning_threshold = warning;
+        self.battery_caution_threshold = caution;
+        Ok(())
     }
 
     /// Whether E-Stop is currently active.
@@ -121,9 +170,17 @@ impl SafetyMonitor {
     /// Check current conditions and return the highest alarm grade, if any.
     ///
     /// Checks are evaluated in priority order (highest severity first).
+    ///
+    /// **Fail-safe**: NaN or infinite battery readings produce `Emergency`
+    /// (sensor fault assumed).
     #[must_use]
     pub fn check(&self, battery: f64) -> Option<AlarmGrade> {
         if self.estop_active {
+            return Some(AlarmGrade::Emergency);
+        }
+
+        // Fail-safe: abnormal sensor reading → Emergency.
+        if battery.is_nan() || battery.is_infinite() {
             return Some(AlarmGrade::Emergency);
         }
 
@@ -218,15 +275,37 @@ mod tests {
     #[test]
     fn custom_thresholds() {
         let mut monitor = SafetyMonitor::new();
-        monitor.battery_caution_threshold = 0.40;
-        monitor.battery_warning_threshold = 0.30;
-        monitor.battery_danger_threshold = 0.15;
-        monitor.battery_emergency_threshold = 0.05;
+        monitor.set_battery_thresholds(0.40, 0.30, 0.15, 0.05).unwrap();
         assert_eq!(monitor.check(0.35), Some(AlarmGrade::Caution));
         assert_eq!(monitor.check(0.25), Some(AlarmGrade::Warning));
         assert_eq!(monitor.check(0.10), Some(AlarmGrade::Danger));
         assert_eq!(monitor.check(0.03), Some(AlarmGrade::Emergency));
         assert!(monitor.check(0.50).is_none());
+    }
+
+    #[test]
+    fn threshold_inversion_rejected() {
+        let mut monitor = SafetyMonitor::new();
+        // emergency > danger → invalid
+        assert!(monitor.set_battery_thresholds(0.40, 0.30, 0.05, 0.10).is_err());
+    }
+
+    #[test]
+    fn threshold_nan_rejected() {
+        let mut monitor = SafetyMonitor::new();
+        assert!(monitor.set_battery_thresholds(f64::NAN, 0.30, 0.15, 0.05).is_err());
+    }
+
+    #[test]
+    fn nan_battery_produces_emergency() {
+        let monitor = SafetyMonitor::new();
+        assert_eq!(monitor.check(f64::NAN), Some(AlarmGrade::Emergency));
+    }
+
+    #[test]
+    fn infinite_battery_produces_emergency() {
+        let monitor = SafetyMonitor::new();
+        assert_eq!(monitor.check(f64::INFINITY), Some(AlarmGrade::Emergency));
     }
 
     #[test]
@@ -336,6 +415,54 @@ mod tests {
             "angular should be capped at 0.4, got {}",
             result.angular,
         );
+    }
+
+    #[test]
+    fn safety_never_amplifies_speed() {
+        let limit = SafetySpeedLimit {
+            factor: 2.0, // misconfigured: > 1.0
+            max_linear: 10.0,
+            max_angular: 10.0,
+        };
+        let cmd = VelocityCommand::new(1.0, 0.5);
+        let result = limit.apply(&cmd);
+        // factor capped at 1.0 — output must not exceed input.
+        assert!(result.linear <= 1.0 + 1e-12, "got {}", result.linear);
+        assert!(result.angular <= 0.5 + 1e-12, "got {}", result.angular);
+    }
+
+    #[test]
+    fn nan_input_produces_stop() {
+        let limit = SafetySpeedLimit::NONE;
+        let nan_cmd = VelocityCommand::new(f64::NAN, 1.0);
+        assert!(limit.apply(&nan_cmd).is_stopped(), "NaN linear → stop");
+
+        let nan_cmd2 = VelocityCommand::new(1.0, f64::NAN);
+        assert!(limit.apply(&nan_cmd2).is_stopped(), "NaN angular → stop");
+    }
+
+    #[test]
+    fn nan_factor_produces_stop() {
+        let limit = SafetySpeedLimit {
+            factor: f64::NAN,
+            max_linear: 1.0,
+            max_angular: 1.0,
+        };
+        let cmd = VelocityCommand::new(1.0, 0.5);
+        assert!(limit.apply(&cmd).is_stopped());
+    }
+
+    #[test]
+    fn negative_max_linear_does_not_panic() {
+        let limit = SafetySpeedLimit {
+            factor: 0.5,
+            max_linear: -1.0, // misconfigured
+            max_angular: 1.0,
+        };
+        let cmd = VelocityCommand::new(1.0, 0.5);
+        let result = limit.apply(&cmd);
+        // max_linear clamped to 0.0 → linear must be 0.
+        assert!((result.linear).abs() < 1e-12);
     }
 
     #[test]
