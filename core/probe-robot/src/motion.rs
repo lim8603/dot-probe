@@ -119,7 +119,9 @@ impl VelocityShaper {
             );
         }
 
-        // Lateral axis (same jerk as linear)
+        // Lateral axis — reuses linear accel/decel/jerk parameters.
+        // Mecanum strafing may warrant separate lateral params in the future;
+        // for now, linear values are a reasonable approximation.
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_lateral, target.lateral,
@@ -341,11 +343,8 @@ pub fn arrival_speed_limit(distance: f64, decel: f64, min_speed: f64) -> f64 {
     // The last `min_speed_dist` meters are covered at min_speed,
     // so we only need to decelerate over the portion beyond that.
     // min_speed_dist = min_speed² / (2 · decel)
-    let min_speed_dist = if decel > 1e-12 {
-        min_speed * min_speed / (2.0 * decel)
-    } else {
-        0.0
-    };
+    // Note: decel > 0 is guaranteed by the guard above.
+    let min_speed_dist = min_speed * min_speed / (2.0 * decel);
 
     let effective_dist = distance - min_speed_dist;
     if effective_dist <= 0.0 {

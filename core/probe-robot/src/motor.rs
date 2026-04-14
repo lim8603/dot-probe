@@ -115,7 +115,9 @@ impl SteeringServo {
     /// - error ≤ slow_deg  → factor 1.0 (full speed)
     #[must_use]
     pub fn readiness_factor(&self, target_angle: f64) -> f64 {
-        let error_deg = (target_angle - self.current_angle).abs().to_degrees();
+        // Clamp target to mechanical limits — match update() behavior.
+        let safe_target = target_angle.clamp(-self.max_angle, self.max_angle);
+        let error_deg = (safe_target - self.current_angle).abs().to_degrees();
         let r = &self.readiness;
         if error_deg > r.stop_deg {
             0.0
@@ -352,10 +354,14 @@ impl MotorController {
     }
 
     /// Mecanum (omnidirectional): full 3-axis (vx, vy, ω) support.
+    ///
+    /// Assumes **X-configuration** rollers (rollers form an X pattern
+    /// when viewed from above). O-configuration would negate `vy` terms.
+    ///
     /// Uses `wheelbase` (≈ lx+ly for square chassis) as the omega coefficient
     /// so that `FK(IK(cmd)) == cmd`.
     fn compute_mecanum(&self, cmd: &VelocityCommand) -> WheelVelocities {
-        // Standard Mecanum inverse kinematics (45° roller angle):
+        // Standard Mecanum inverse kinematics (45° roller angle, X-config):
         // FL = vx - vy - (lx+ly)·ω
         // FR = vx + vy + (lx+ly)·ω
         // RL = vx + vy - (lx+ly)·ω
@@ -726,6 +732,28 @@ mod tests {
             "reset should clamp, got {:.1}°",
             servo.current_angle.to_degrees(),
         );
+    }
+
+    // ── m-14: axle_ik boundary continuity test ────────────────────
+
+    #[test]
+    fn axle_ik_boundary_continuity() {
+        // vx near zero, vy positive: angle should be near ±π/2
+        // At the π/2 boundary, sign flip of drive_speed is expected (reverse).
+        // Verify that the angle stays within [-π/2, π/2] and speed magnitude is correct.
+        use super::axle_ik;
+
+        // vx = +ε, vy > 0 → angle just under π/2, forward
+        let (angle_pos, speed_pos) = axle_ik(1e-6, 1.0);
+        // vx = -ε, vy > 0 → angle just over π/2 → flipped to reverse
+        let (angle_neg, speed_neg) = axle_ik(-1e-6, 1.0);
+
+        // Both angles must stay within [-π/2, π/2] (steering constraint).
+        assert!(angle_pos.abs() <= std::f64::consts::FRAC_PI_2 + 1e-6);
+        assert!(angle_neg.abs() <= std::f64::consts::FRAC_PI_2 + 1e-6);
+        // Speed magnitude should be ~1.0 for both.
+        assert!((speed_pos.abs() - 1.0).abs() < 0.01, "got {speed_pos}");
+        assert!((speed_neg.abs() - 1.0).abs() < 0.01, "got {speed_neg}");
     }
 
     // ── M-10/M-24: Eccentric offset IK roundtrip tests ─────────────

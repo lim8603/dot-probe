@@ -77,6 +77,9 @@ impl OdometryEngine {
     /// simulation and on real hardware.
     #[allow(clippy::cast_precision_loss)]
     pub fn update_from_wheels(&mut self, wheels: &WheelVelocities, delta_ms: u64) {
+        if delta_ms == 0 {
+            return;
+        }
         let dt = delta_ms as f64 / 1000.0;
         self.pose = self.fk.integrate_odometry(&self.pose, wheels, dt);
     }

@@ -244,7 +244,10 @@ impl RobotRuntime {
         self.shaper.stop();
         self.path_follower.clear();
         let _task_id = self.current_task_id.take();
-        let _ = self.transition(RobotInternalState::EmergencyStop);
+        // Guard: skip redundant transition + event when already in EmergencyStop.
+        if self.state != RobotInternalState::EmergencyStop {
+            let _ = self.transition(RobotInternalState::EmergencyStop);
+        }
     }
 
     /// Clear emergency stop and return to Idle.
@@ -287,7 +290,6 @@ impl RobotRuntime {
     /// Advance the runtime by `delta_ms` milliseconds.
     ///
     /// Returns events produced during this tick.
-    #[allow(clippy::cast_precision_loss)]
     pub fn tick(&mut self, delta_ms: u64) -> Vec<RuntimeEvent> {
         self.pending_events.clear();
 
@@ -316,12 +318,16 @@ impl RobotRuntime {
         }
 
         let safety_limit = SafetyMonitor::speed_limit(alarm);
+        #[allow(clippy::cast_precision_loss)]
+        let dt = delta_ms as f64 / 1000.0;
 
         // 2. State-specific logic
         match self.state {
             RobotInternalState::Navigating => {
                 // Advance waypoint tracking
-                self.path_follower.advance_if_arrived(self.odometry.x(), self.odometry.y());
+                self.path_follower.advance_if_arrived(
+                    self.odometry.x(), self.odometry.y(), self.odometry.theta(),
+                );
 
                 if self.path_follower.is_complete() {
                     // Navigation done
@@ -340,7 +346,6 @@ impl RobotRuntime {
                     );
                     // ISO 3691-4: apply proportional factor + absolute cap
                     let target = safety_limit.apply(&cmd);
-                    let dt = delta_ms as f64 / 1000.0;
                     self.current_velocity = self.shaper.shape(&target, dt);
                 }
             }
@@ -355,14 +360,15 @@ impl RobotRuntime {
         // 3. Inverse kinematics → steering servo → saturation → exact odometry
         let mut wheel_vel = self.motor.compute(&self.current_velocity);
 
-        // Apply steering servo PID + readiness deceleration (SingleSteer only)
+        // Apply steering servo PID + readiness deceleration (SingleSteer only).
+        // Readiness is evaluated BEFORE servo.update(): this uses the previous
+        // tick's servo position, matching real hardware feedback latency (1-tick).
         if let Some(servo) = &mut self.steering_servo
             && let WheelVelocities::SingleSteer {
                 steering_angle,
                 ref mut drive_speed,
             } = wheel_vel
         {
-            let dt = delta_ms as f64 / 1000.0;
             let readiness = servo.readiness_factor(steering_angle);
             servo.update(steering_angle, dt);
             *drive_speed *= readiness;
@@ -374,8 +380,10 @@ impl RobotRuntime {
         );
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
-        // 4. Battery drain
-        self.battery = (self.battery - 0.000_001 * delta_ms as f64).max(0.0);
+        // 4. Battery drain — base idle drain + load-proportional drain.
+        let base_drain = 0.000_000_5 * delta_ms as f64;
+        let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms as f64;
+        self.battery = (self.battery - base_drain - load_drain).max(0.0);
 
         // 5. Position event
         self.pending_events.push(RuntimeEvent::PositionUpdated {

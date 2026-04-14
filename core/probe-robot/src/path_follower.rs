@@ -23,10 +23,16 @@ pub struct PathFollower {
     kinematics: KinematicsModel,
     /// Arrival threshold (meters). Default: 0.15.
     pub arrival_threshold: f64,
+    /// Heading arrival threshold (radians). Default: 0.1 (~5.7°).
+    pub heading_threshold: f64,
     /// Maximum linear velocity (m/s).
     pub max_linear: f64,
     /// Maximum angular velocity (rad/s).
     pub max_angular: f64,
+    /// Angular proportional gain for non-holonomic control. Default: 2.0.
+    pub angular_gain: f64,
+    /// Gentle heading gain for Mecanum facing control. Default: 0.5.
+    pub gentle_heading_gain: f64,
     /// Drive profile for arrival deceleration. When `Some`, the planner
     /// caps velocity using physics-based arrival deceleration.
     arrival_profile: Option<DriveProfile>,
@@ -40,8 +46,11 @@ impl PathFollower {
             current_index: 0,
             kinematics,
             arrival_threshold: 0.15,
+            heading_threshold: 0.1,
             max_linear,
             max_angular,
+            angular_gain: 2.0,
+            gentle_heading_gain: 0.5,
             arrival_profile: None,
         }
     }
@@ -131,11 +140,21 @@ impl PathFollower {
 
     /// Advance to the next waypoint if the current one has been reached.
     ///
+    /// Checks both position (`arrival_threshold`) and heading
+    /// (`heading_threshold`, when the waypoint specifies a `theta`).
+    ///
     /// Returns `true` if advanced (or all waypoints are done).
-    pub fn advance_if_arrived(&mut self, robot_x: f64, robot_y: f64) -> bool {
+    pub fn advance_if_arrived(&mut self, robot_x: f64, robot_y: f64, robot_theta: f64) -> bool {
         if let Some(wp) = self.current_waypoint()
             && wp.distance_to(robot_x, robot_y) < self.arrival_threshold
         {
+            // If waypoint specifies heading, also check heading arrival.
+            if let Some(target_theta) = wp.theta {
+                let heading_err = kinematics::delta_theta(robot_theta, target_theta).abs();
+                if heading_err > self.heading_threshold {
+                    return false; // position reached but heading not yet
+                }
+            }
             self.current_index += 1;
             return true;
         }
@@ -162,7 +181,7 @@ impl PathFollower {
         let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
 
         // Proportional control: turn first, then drive
-        let angular = (angle_error * 2.0).clamp(-self.max_angular, self.max_angular);
+        let angular = (angle_error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
 
         // Reduce linear speed when turning sharply
         let turn_factor = 1.0 - (angle_error.abs() / std::f64::consts::PI).min(1.0);
@@ -197,12 +216,12 @@ impl PathFollower {
         // gradually face the direction of travel
         let angular = if let Some(target_theta) = wp.theta {
             let angle_error = kinematics::delta_theta(robot_theta, target_theta);
-            (angle_error * 2.0).clamp(-self.max_angular, self.max_angular)
+            (angle_error * self.angular_gain).clamp(-self.max_angular, self.max_angular)
         } else {
             // Gently face direction of travel (but don't require it)
             let desired_theta = dy.atan2(dx);
             let angle_error = kinematics::delta_theta(robot_theta, desired_theta);
-            (angle_error * 0.5).clamp(-self.max_angular, self.max_angular)
+            (angle_error * self.gentle_heading_gain).clamp(-self.max_angular, self.max_angular)
         };
 
         VelocityCommand::new_3axis(vx, vy, angular)
@@ -244,7 +263,7 @@ mod tests {
         p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
 
         // Robot very close to first waypoint
-        assert!(p.advance_if_arrived(1.0, 0.0));
+        assert!(p.advance_if_arrived(1.0, 0.0, 0.0));
         assert_eq!(p.remaining(), 1);
         assert_eq!(p.current_waypoint().unwrap().x, 2.0);
     }
@@ -253,7 +272,7 @@ mod tests {
     fn all_waypoints_done() {
         let mut p = planner(KinematicsModel::Differential);
         p.set_waypoints(vec![Waypoint::new(0.0, 0.0)]);
-        p.advance_if_arrived(0.0, 0.0);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
         assert!(p.is_complete());
     }
 

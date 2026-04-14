@@ -19,7 +19,7 @@
 //! - `odom → base_link`: updated by odometry (FK integration)
 //! - `base_link → sensor_*`: static mounting offsets (calibration)
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use probe_math::transform::Transform3D;
 
 // ── Well-known frame names ───────────────────────────────────────────
@@ -192,16 +192,14 @@ impl TransformTree {
     /// List all registered frame names.
     #[must_use]
     pub fn frames(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.parents.keys().cloned().collect();
-        // Add root frames (frames that are parents but not children)
-        for key in self.edges.keys() {
-            if !names.contains(&key.parent) {
-                names.push(key.parent.clone());
-            }
+        let mut names = BTreeSet::new();
+        for key in self.parents.keys() {
+            names.insert(key.clone());
         }
-        names.sort();
-        names.dedup();
-        names
+        for key in self.edges.keys() {
+            names.insert(key.parent.clone());
+        }
+        names.into_iter().collect()
     }
 
     /// Get the parent of a frame. Returns `None` for root frames.
@@ -219,7 +217,9 @@ impl TransformTree {
         let mut chain: Vec<&str> = vec![frame_name];
         let mut current = frame_name;
         // Limit to prevent infinite loops in case of cycles.
-        for _ in 0..100 {
+        // A well-formed transform tree should never reach this depth.
+        const MAX_DEPTH: usize = 100;
+        for _ in 0..MAX_DEPTH {
             match self.parents.get(current) {
                 Some(parent) => {
                     chain.push(parent.as_str());
@@ -228,6 +228,10 @@ impl TransformTree {
                 None => break,
             }
         }
+        debug_assert!(
+            chain.len() <= MAX_DEPTH,
+            "ancestors() hit depth limit — possible cycle in transform tree",
+        );
         chain
     }
 }

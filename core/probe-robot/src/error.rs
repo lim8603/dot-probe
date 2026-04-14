@@ -17,7 +17,7 @@ pub enum RobotError {
     #[error("no waypoints set")]
     NoWaypoints,
 
-    #[error("safety alarm: {0:?}")]
+    #[error("safety alarm: {0}")]
     SafetyAlarm(crate::types::AlarmGrade),
 
     #[error("robot error: {0}")]
@@ -44,6 +44,10 @@ mod tests {
             ),
             (RobotError::NoWaypoints, "no waypoints set"),
             (RobotError::Other("test".into()), "robot error: test"),
+            (
+                RobotError::SafetyAlarm(crate::types::AlarmGrade::Emergency),
+                "safety alarm: Emergency",
+            ),
         ];
         for (err, expected) in cases {
             assert_eq!(err.to_string(), expected);

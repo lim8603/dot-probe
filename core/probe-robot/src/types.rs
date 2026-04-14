@@ -63,7 +63,7 @@ pub enum DriveMethod {
 /// All fields use SI units: m/s, m/s², rad/s, rad/s².
 /// Acceleration and deceleration are **asymmetric** — real vehicles
 /// brake harder than they accelerate due to friction/load differences.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DriveProfile {
     pub max_linear_speed: f64,
     pub min_linear_speed: f64,
@@ -200,6 +200,18 @@ pub enum AlarmGrade {
     Critical,
 }
 
+impl std::fmt::Display for AlarmGrade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Caution => write!(f, "Caution"),
+            Self::Warning => write!(f, "Warning"),
+            Self::Danger => write!(f, "Danger"),
+            Self::Emergency => write!(f, "Emergency"),
+            Self::Critical => write!(f, "Critical"),
+        }
+    }
+}
+
 // ── VelocityCommand ─────────────────────────────────────────────────────
 
 /// Velocity command: linear (m/s) + lateral (m/s) + angular (rad/s).
@@ -299,7 +311,7 @@ impl VelocityCommand {
 // ── WheelVelocities ─────────────────────────────────────────────────────
 
 /// Output of kinematics computation — wheel-level velocities.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum WheelVelocities {
     /// Differential drive output.
     Differential {
@@ -307,6 +319,9 @@ pub enum WheelVelocities {
         right: f64,
     },
     /// Single-steer drive output.
+    ///
+    /// `drive_speed` is measured at the tire contact point (not the
+    /// steering axis). This matches the FK model in `kinematics.rs`.
     SingleSteer {
         steering_angle: f64,
         drive_speed: f64,
@@ -440,7 +455,7 @@ pub mod traversal_cost {
 }
 
 /// Metadata shared by all traversal-grid layers and queries.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GridMetadata {
     /// Number of cells along the X axis.
     pub width: usize,
@@ -489,12 +504,14 @@ impl GridMetadata {
     /// Flat index from (gx, gy).
     #[must_use]
     pub fn index(&self, gx: usize, gy: usize) -> usize {
+        debug_assert!(gx < self.width && gy < self.height,
+            "index out of bounds: ({gx}, {gy}) in {}x{}", self.width, self.height);
         gy * self.width + gx
     }
 }
 
 /// A single observed obstacle point (from sensors).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ObstaclePoint {
     /// World X in meters.
     pub x: f64,
@@ -522,9 +539,16 @@ impl Waypoint {
         Self { x, y, theta: None }
     }
 
+    /// Distance to a point given by raw coordinates.
     #[must_use]
     pub fn distance_to(&self, other_x: f64, other_y: f64) -> f64 {
         ((self.x - other_x).powi(2) + (self.y - other_y).powi(2)).sqrt()
+    }
+
+    /// Distance to another waypoint.
+    #[must_use]
+    pub fn distance_to_waypoint(&self, other: &Self) -> f64 {
+        self.distance_to(other.x, other.y)
     }
 }
 

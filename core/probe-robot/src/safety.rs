@@ -16,7 +16,11 @@ pub struct SafetySpeedLimit {
 }
 
 impl SafetySpeedLimit {
-    /// No restriction.
+    /// No restriction — passes through any velocity unchanged.
+    ///
+    /// Uses `INFINITY` for caps so that `apply()` produces `cmd × 1.0`
+    /// without clamping. This is safe because `apply()` defends against
+    /// NaN/negative caps at runtime.
     pub const NONE: Self = Self {
         factor: 1.0,
         max_linear: f64::INFINITY,
@@ -230,19 +234,19 @@ impl SafetyMonitor {
             return Some(AlarmGrade::Emergency);
         }
 
-        if battery < self.battery_emergency_threshold {
+        if battery <= self.battery_emergency_threshold {
             return Some(AlarmGrade::Emergency);
         }
 
-        if battery < self.battery_danger_threshold {
+        if battery <= self.battery_danger_threshold {
             return Some(AlarmGrade::Danger);
         }
 
-        if battery < self.battery_warning_threshold {
+        if battery <= self.battery_warning_threshold {
             return Some(AlarmGrade::Warning);
         }
 
-        if battery < self.battery_caution_threshold {
+        if battery <= self.battery_caution_threshold {
             return Some(AlarmGrade::Caution);
         }
 

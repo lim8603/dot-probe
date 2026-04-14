@@ -37,11 +37,16 @@ pub trait ForwardKinematics: std::fmt::Debug {
 // ── Factory ────────────────────────────────────────────────────────────
 
 /// Create the appropriate FK implementation for a kinematics model.
+///
+/// `wheelbase` must be positive. Uses default parameters (symmetric
+/// geometry, no eccentric offset). For custom settings, construct the
+/// FK struct directly.
 #[must_use]
 pub fn create_forward_kinematics(
     model: KinematicsModel,
     wheelbase: f64,
 ) -> Box<dyn ForwardKinematics + Send + Sync> {
+    debug_assert!(wheelbase > 0.0, "wheelbase must be positive, got {wheelbase}");
     match model {
         KinematicsModel::Differential => Box::new(DifferentialFK { wheelbase }),
         KinematicsModel::SingleSteer => Box::new(SingleSteerFK::ideal(wheelbase)),
@@ -56,6 +61,7 @@ pub fn create_forward_kinematics(
 ///
 /// When `|ω| < ε` → straight-line. Otherwise circular arc.
 fn integrate_exact(pose: &Pose, vel: &RobotVelocity, dt: f64) -> Pose {
+    debug_assert!(dt >= 0.0, "dt must be non-negative, got {dt}");
     let omega = vel.omega;
     let theta_old = pose.theta;
 
@@ -127,7 +133,7 @@ impl ForwardKinematics for DifferentialFK {
             WheelVelocities::Differential { left, right } => {
                 let max_abs = left.abs().max(right.abs());
                 if max_abs <= max_speed {
-                    return wheels.clone();
+                    return *wheels;
                 }
                 // Preserve omega (right - left), scale down v (right + left)
                 let omega_component = (right - left) / 2.0;
@@ -153,7 +159,7 @@ impl ForwardKinematics for DifferentialFK {
                     }
                 }
             }
-            _ => wheels.clone(),
+            _ => *wheels,
         }
     }
 }
@@ -191,6 +197,7 @@ pub struct SingleSteerFK {
     /// Set to 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
     /// Maximum steering angle (radians). Default: 45° ≈ 0.785 rad.
+    /// Used by IK (motor.rs) for fallback clamping; FK ignores this field.
     pub max_steer_angle: f64,
 }
 
@@ -277,7 +284,7 @@ impl ForwardKinematics for SingleSteerFK {
                     drive_speed: drive_speed.clamp(-max_speed, max_speed),
                 }
             }
-            _ => wheels.clone(),
+            _ => *wheels,
         }
     }
 }
@@ -316,8 +323,11 @@ pub struct DoubleSteerFK {
 
 impl DoubleSteerFK {
     /// Create with symmetric geometry (robot center at midpoint).
+    ///
+    /// Invariant: `front_offset + rear_offset == wheelbase`.
     #[must_use]
     pub fn symmetric(wheelbase: f64) -> Self {
+        debug_assert!(wheelbase > 0.0, "wheelbase must be positive, got {wheelbase}");
         Self {
             wheelbase,
             front_offset: wheelbase / 2.0,
@@ -361,7 +371,11 @@ impl ForwardKinematics for DoubleSteerFK {
                     0.0
                 };
 
-                let vy = vy_f - omega * self.front_offset;
+                // Average of front/rear vy estimates for robustness when
+                // inputs are slightly inconsistent (over-determined system).
+                let vy_from_front = vy_f - omega * self.front_offset;
+                let vy_from_rear = vy_r + omega * self.rear_offset;
+                let vy = (vy_from_front + vy_from_rear) / 2.0;
 
                 RobotVelocity::new(vx, vy, omega)
             }
@@ -388,7 +402,7 @@ impl ForwardKinematics for DoubleSteerFK {
             } => {
                 let max_abs = front_drive.abs().max(rear_drive.abs());
                 if max_abs <= max_speed {
-                    return wheels.clone();
+                    return *wheels;
                 }
                 // Scale drive speeds proportionally, preserve steering angles
                 let scale = max_speed / max_abs;
@@ -399,7 +413,7 @@ impl ForwardKinematics for DoubleSteerFK {
                     rear_drive: rear_drive * scale,
                 }
             }
-            _ => wheels.clone(),
+            _ => *wheels,
         }
     }
 }
@@ -474,7 +488,7 @@ impl ForwardKinematics for MecanumFK {
                     .max(rear_left.abs())
                     .max(rear_right.abs());
                 if max_abs <= max_speed {
-                    return wheels.clone();
+                    return *wheels;
                 }
                 // Uniform scaling preserves the vx:vy:omega ratio
                 let scale = max_speed / max_abs;
@@ -485,7 +499,7 @@ impl ForwardKinematics for MecanumFK {
                     rear_right: rear_right * scale,
                 }
             }
-            _ => wheels.clone(),
+            _ => *wheels,
         }
     }
 }

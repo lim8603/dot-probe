@@ -16,7 +16,6 @@ pub mod motion;
 pub mod path_follower;
 pub mod motor;
 pub mod safety;
-pub mod sensor;
 pub mod runtime;
 pub mod transform;
 pub mod error;
@@ -42,7 +41,7 @@ pub use path_follower::PathFollower;
 pub use motor::{MotorController, SteeringServo, SteeringReadiness};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
-pub use sensor::{
+pub use probe_device::sensor::{
     ScannerPort, ImuPort,
     StubScanner, StubImu,
 };
