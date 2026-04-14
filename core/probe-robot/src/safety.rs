@@ -10,12 +10,9 @@ use crate::types::{AlarmGrade, VelocityCommand};
 /// absolute ceiling to defend against misconfigured profiles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SafetySpeedLimit {
-    /// Proportional factor (0.0–1.0) applied to commanded speed.
-    pub factor: f64,
-    /// Absolute maximum linear speed (m/s). Overrides factor if lower.
-    pub max_linear: f64,
-    /// Absolute maximum angular speed (rad/s). Overrides factor if lower.
-    pub max_angular: f64,
+    factor: f64,
+    max_linear: f64,
+    max_angular: f64,
 }
 
 impl SafetySpeedLimit {
@@ -25,6 +22,27 @@ impl SafetySpeedLimit {
         max_linear: f64::INFINITY,
         max_angular: f64::INFINITY,
     };
+
+    /// Create a safety speed limit.
+    ///
+    /// `apply()` defends against invalid values at runtime, but prefer
+    /// using `for_grade()` or `NONE` for standard configurations.
+    #[must_use]
+    pub const fn new(factor: f64, max_linear: f64, max_angular: f64) -> Self {
+        Self { factor, max_linear, max_angular }
+    }
+
+    /// Proportional factor.
+    #[must_use]
+    pub fn factor(&self) -> f64 { self.factor }
+
+    /// Absolute maximum linear speed (m/s).
+    #[must_use]
+    pub fn max_linear(&self) -> f64 { self.max_linear }
+
+    /// Absolute maximum angular speed (rad/s).
+    #[must_use]
+    pub fn max_angular(&self) -> f64 { self.max_angular }
 
     /// Apply this limit to a velocity command.
     ///
@@ -471,11 +489,7 @@ mod tests {
 
     #[test]
     fn safety_never_amplifies_speed() {
-        let limit = SafetySpeedLimit {
-            factor: 2.0, // misconfigured: > 1.0
-            max_linear: 10.0,
-            max_angular: 10.0,
-        };
+        let limit = SafetySpeedLimit::new(2.0, 10.0, 10.0); // misconfigured: > 1.0
         let cmd = VelocityCommand::new(1.0, 0.5);
         let result = limit.apply(&cmd);
         // factor capped at 1.0 — output must not exceed input.
@@ -495,22 +509,14 @@ mod tests {
 
     #[test]
     fn nan_factor_produces_stop() {
-        let limit = SafetySpeedLimit {
-            factor: f64::NAN,
-            max_linear: 1.0,
-            max_angular: 1.0,
-        };
+        let limit = SafetySpeedLimit::new(f64::NAN, 1.0, 1.0);
         let cmd = VelocityCommand::new(1.0, 0.5);
         assert!(limit.apply(&cmd).is_stopped());
     }
 
     #[test]
     fn negative_max_linear_does_not_panic() {
-        let limit = SafetySpeedLimit {
-            factor: 0.5,
-            max_linear: -1.0, // misconfigured
-            max_angular: 1.0,
-        };
+        let limit = SafetySpeedLimit::new(0.5, -1.0, 1.0); // misconfigured
         let cmd = VelocityCommand::new(1.0, 0.5);
         let result = limit.apply(&cmd);
         // max_linear clamped to 0.0 → linear must be 0.

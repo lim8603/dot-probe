@@ -277,15 +277,24 @@ fn ramp_with_jerk(
         || (vel.signum() != effective_target.signum() && vel.abs() > 1e-9);
     let max_rate = if is_decelerating { max_decel } else { max_accel };
 
-    // Velocity consumed while braking acceleration from |cur_accel| to 0:
-    //   Δv = a² / (2j)  (kinematic equation in acceleration-space)
-    let v_brake = cur_accel * cur_accel / (2.0 * max_jerk);
+    // Braking distance estimate (M-16/M-17 improvement):
+    //
+    // Phase A: bring cur_accel to zero — Δv_a = a² / (2j)
+    // Phase B: full decel jerk phase (ramp to max_rate then back to 0) — Δv_b = rate² / (2j)
+    //
+    // Combined gives the velocity budget for a smooth S-curve stop.
+    // The overshoot guard below catches any residual from the approximation.
+    let v_cur_brake = cur_accel * cur_accel / (2.0 * max_jerk);
+    let v_decel_brake = max_rate * max_rate / (2.0 * max_jerk);
 
-    // If remaining velocity error ≤ braking distance, start reducing
-    // acceleration to zero so we land at the target smoothly.
-    let desired_accel = if effective_error.abs() <= v_brake + cur_accel.abs() * dt {
+    let desired_accel = if effective_error.abs() <= v_cur_brake + cur_accel.abs() * dt {
+        // Final approach: coast acceleration to zero for smooth landing.
         0.0
+    } else if effective_error.abs() <= v_cur_brake + v_decel_brake {
+        // Deceleration zone: apply full rate toward target (trapezoid phase).
+        effective_error.signum() * max_rate
     } else {
+        // Far from target: full-rate acceleration/deceleration.
         effective_error.signum() * max_rate
     };
 

@@ -727,4 +727,87 @@ mod tests {
             servo.current_angle.to_degrees(),
         );
     }
+
+    // ── M-10/M-24: Eccentric offset IK roundtrip tests ─────────────
+
+    #[test]
+    fn eccentric_offset_ik_roundtrip() {
+        // Verify IK → FK roundtrip for single-steer with eccentric offset.
+        use crate::kinematics::{SingleSteerFK, ForwardKinematics};
+
+        let e = 0.1; // 10cm eccentric offset
+        let wheelbase = 1.2;
+        let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
+        motor.eccentric_offset = e;
+        let fk = SingleSteerFK::with_offset(wheelbase, e);
+
+        // Test case: v=1.0 m/s, omega=0.3 rad/s
+        let cmd = VelocityCommand::new(1.0, 0.3);
+        let wheels = motor.compute(&cmd);
+
+        // FK should recover approximately the same velocity.
+        let recovered = fk.forward(&wheels);
+        assert!(
+            (recovered.vx - 1.0).abs() < 0.05,
+            "vx roundtrip: expected ~1.0, got {}",
+            recovered.vx,
+        );
+        assert!(
+            (recovered.omega - 0.3).abs() < 0.05,
+            "omega roundtrip: expected ~0.3, got {}",
+            recovered.omega,
+        );
+    }
+
+    #[test]
+    fn eccentric_offset_ik_straight_line() {
+        // Straight line (omega=0) with eccentric offset should produce δ=0.
+        let e = 0.15;
+        let wheelbase = 1.0;
+        let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
+        motor.eccentric_offset = e;
+
+        let cmd = VelocityCommand::new(1.0, 0.0);
+        let wheels = motor.compute(&cmd);
+        match wheels {
+            WheelVelocities::SingleSteer { steering_angle, drive_speed } => {
+                assert!(
+                    steering_angle.abs() < 1e-6,
+                    "straight line should have δ≈0, got {}",
+                    steering_angle,
+                );
+                assert!(
+                    (drive_speed - 1.0).abs() < 0.01,
+                    "drive_speed should be ≈v, got {}",
+                    drive_speed,
+                );
+            }
+            _ => panic!("expected SingleSteer variant"),
+        }
+    }
+
+    #[test]
+    fn eccentric_offset_ik_disc_negative_fallback() {
+        // Extreme omega/v ratio — discriminant may go negative.
+        let e = 0.2;
+        let wheelbase = 0.8;
+        let mut motor = MotorController::new(KinematicsModel::SingleSteer, wheelbase);
+        motor.eccentric_offset = e;
+
+        // Very tight turn: large omega, small v → may exceed geometric limit.
+        let cmd = VelocityCommand::new(0.3, 5.0);
+        let wheels = motor.compute(&cmd);
+        match wheels {
+            WheelVelocities::SingleSteer { steering_angle, .. } => {
+                // Should clamp to max_steer_angle, not produce NaN.
+                assert!(!steering_angle.is_nan(), "steering_angle must not be NaN");
+                assert!(
+                    steering_angle.abs() <= std::f64::consts::FRAC_PI_2 + 1e-6,
+                    "steering_angle should be clamped, got {}",
+                    steering_angle,
+                );
+            }
+            _ => panic!("expected SingleSteer variant"),
+        }
+    }
 }

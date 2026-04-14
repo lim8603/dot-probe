@@ -273,11 +273,24 @@ impl VelocityCommand {
     }
 
     /// Clamp each axis magnitude to the given absolute limits.
+    ///
+    /// Lateral axis shares `max_linear` limit. For independent lateral
+    /// limiting, use [`clamped_3axis`].
     #[must_use]
     pub fn clamped(&self, max_linear: f64, max_angular: f64) -> Self {
         Self {
             linear: self.linear.clamp(-max_linear, max_linear),
             lateral: self.lateral.clamp(-max_linear, max_linear),
+            angular: self.angular.clamp(-max_angular, max_angular),
+        }
+    }
+
+    /// Clamp each axis independently (Mecanum lateral has different max).
+    #[must_use]
+    pub fn clamped_3axis(&self, max_linear: f64, max_lateral: f64, max_angular: f64) -> Self {
+        Self {
+            linear: self.linear.clamp(-max_linear, max_linear),
+            lateral: self.lateral.clamp(-max_lateral, max_lateral),
             angular: self.angular.clamp(-max_angular, max_angular),
         }
     }
@@ -319,7 +332,8 @@ pub enum WheelVelocities {
 /// 2D pose: position (x, y) + orientation (theta).
 ///
 /// Used for odometry integration and position estimation.
-/// Theta is in radians, normalized to [-π, π].
+/// Theta is in radians. Callers should keep theta in `[-π, π]`; use
+/// [`normalized()`](Self::normalized) to enforce this after arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
     /// X position in meters.
@@ -340,6 +354,16 @@ impl Pose {
     #[must_use]
     pub const fn new(x: f64, y: f64, theta: f64) -> Self {
         Self { x, y, theta }
+    }
+
+    /// Return a copy with theta normalized to `[-π, π]`.
+    #[must_use]
+    pub fn normalized(self) -> Self {
+        Self {
+            x: self.x,
+            y: self.y,
+            theta: probe_math::angle::normalize_angle(self.theta),
+        }
     }
 
     /// Euclidean distance to another point.

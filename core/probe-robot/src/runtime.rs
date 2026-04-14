@@ -2,7 +2,7 @@ use probe_adapter::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
 use crate::error::RobotError;
-use crate::kinematics::{self, ForwardKinematics};
+use crate::kinematics;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
@@ -108,7 +108,6 @@ pub struct RobotRuntime {
     pub(crate) odometry: OdometryEngine,
     pub(crate) path_follower: PathFollower,
     pub(crate) motor: MotorController,
-    pub(crate) fk: Box<dyn ForwardKinematics + Send + Sync>,
     pub(crate) shaper: VelocityShaper,
     pub(crate) steering_servo: Option<SteeringServo>,
     pub(crate) safety: SafetyMonitor,
@@ -132,20 +131,8 @@ impl RobotRuntime {
     /// Create a new runtime from config. Starts in `Initializing` state.
     #[must_use]
     pub fn new(config: RobotRuntimeConfig) -> Self {
-        let odometry = OdometryEngine::new(
-            config.kinematics,
-            config.wheelbase,
-            config.initial_x,
-            config.initial_y,
-            config.initial_theta,
-        );
-        let mut motor = MotorController::new(config.kinematics, config.wheelbase);
-        motor.max_linear = config.max_linear;
-        motor.max_angular = config.max_angular;
-        motor.eccentric_offset = config.eccentric_offset;
-        let path_follower = PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
-
-        let fk: Box<dyn ForwardKinematics + Send + Sync> =
+        // Build FK instance — shared by OdometryEngine (integration + saturation).
+        let fk: Box<dyn kinematics::ForwardKinematics + Send + Sync> =
             if config.kinematics == KinematicsModel::SingleSteer
                 && config.eccentric_offset.abs() > 1e-9
             {
@@ -156,6 +143,18 @@ impl RobotRuntime {
             } else {
                 kinematics::create_forward_kinematics(config.kinematics, config.wheelbase)
             };
+
+        let odometry = OdometryEngine::with_fk(
+            fk,
+            config.initial_x,
+            config.initial_y,
+            config.initial_theta,
+        );
+        let mut motor = MotorController::new(config.kinematics, config.wheelbase);
+        motor.max_linear = config.max_linear;
+        motor.max_angular = config.max_angular;
+        motor.eccentric_offset = config.eccentric_offset;
+        let path_follower = PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
             Some(SteeringServo::new())
@@ -170,7 +169,6 @@ impl RobotRuntime {
             odometry,
             path_follower,
             motor,
-            fk,
             shaper: VelocityShaper::new(DriveMethod::Straight),
             steering_servo,
             safety: SafetyMonitor::new(),
@@ -370,7 +368,7 @@ impl RobotRuntime {
             *drive_speed *= readiness;
         }
 
-        let wheel_vel = self.fk.compensate_saturation(
+        let wheel_vel = self.odometry.compensate_saturation(
             &wheel_vel,
             self.motor.max_linear,
         );

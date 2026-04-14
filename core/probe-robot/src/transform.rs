@@ -106,6 +106,16 @@ impl TransformTree {
     /// If the edge already exists, the transform is updated.
     /// If the child already has a different parent, it is **re-parented**.
     pub fn set(&mut self, parent: &str, child: &str, stamped: StampedTransform) {
+        // M-22: Remove stale edge if child is being re-parented.
+        if let Some(old_parent) = self.parents.get(child) {
+            if old_parent != parent {
+                let old_key = EdgeKey {
+                    parent: old_parent.clone(),
+                    child: child.to_string(),
+                };
+                self.edges.remove(&old_key);
+            }
+        }
         let key = EdgeKey {
             parent: parent.to_string(),
             child: child.to_string(),
@@ -138,7 +148,7 @@ impl TransformTree {
             return Some(StampedTransform::identity());
         }
 
-        // Collect ancestors of source (including itself)
+        // Collect ancestors (as &str references — no heap allocation per frame).
         let source_chain = self.ancestors(source);
         let target_chain = self.ancestors(target);
 
@@ -147,11 +157,9 @@ impl TransformTree {
             .find(|s| target_chain.contains(s))?;
 
         // Build path from common down to target.
-        // target_chain is [target, parent(target), ..., common, ..., root].
-        // Elements 0..idx reversed give: common → ... → target.
-        let common_to_target: Vec<&String> = {
+        let common_to_target: Vec<&str> = {
             let idx = target_chain.iter().position(|s| s == common)?;
-            (0..idx).rev().map(|i| &target_chain[i]).collect()
+            (0..idx).rev().map(|i| target_chain[i]).collect()
         };
 
         let mut result = Transform3D::IDENTITY;
@@ -161,8 +169,8 @@ impl TransformTree {
         {
             let idx = source_chain.iter().position(|s| s == common)?;
             for i in 0..idx {
-                let child = &source_chain[i];
-                let parent = &source_chain[i + 1];
+                let child = source_chain[i];
+                let parent = source_chain[i + 1];
                 let edge = self.get(parent, child)?;
                 result = edge.transform.inverse().compose(&result);
                 result_ts = result_ts.min(edge.timestamp_ms);
@@ -170,12 +178,12 @@ impl TransformTree {
         }
 
         // common → target: walk down, compose forwards.
-        let mut current = common.clone();
-        for next in &common_to_target {
-            let edge = self.get(&current, next)?;
+        let mut current: &str = common;
+        for &next in &common_to_target {
+            let edge = self.get(current, next)?;
             result = result.compose(&edge.transform);
             result_ts = result_ts.min(edge.timestamp_ms);
-            current = (*next).clone();
+            current = next;
         }
 
         Some(StampedTransform::new(result, if result_ts == u64::MAX { 0 } else { result_ts }))
@@ -203,15 +211,19 @@ impl TransformTree {
     }
 
     /// Get the chain of ancestors from `frame` to root (inclusive).
-    fn ancestors(&self, frame_name: &str) -> Vec<String> {
-        let mut chain = vec![frame_name.to_string()];
-        let mut current = frame_name.to_string();
-        // Limit to prevent infinite loops in case of cycles
+    ///
+    /// Returns `&str` references into the `parents` HashMap — no heap
+    /// allocation per frame name. The first element is `frame_name` itself
+    /// (borrowed from the caller or from `parents` values).
+    fn ancestors<'a>(&'a self, frame_name: &'a str) -> Vec<&'a str> {
+        let mut chain: Vec<&str> = vec![frame_name];
+        let mut current = frame_name;
+        // Limit to prevent infinite loops in case of cycles.
         for _ in 0..100 {
-            match self.parents.get(&current) {
+            match self.parents.get(current) {
                 Some(parent) => {
-                    chain.push(parent.clone());
-                    current = parent.clone();
+                    chain.push(parent.as_str());
+                    current = parent.as_str();
                 }
                 None => break,
             }

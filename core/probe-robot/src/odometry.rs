@@ -33,6 +33,20 @@ impl OdometryEngine {
         }
     }
 
+    /// Create with a custom FK instance (e.g. SingleSteer with eccentric offset).
+    #[must_use]
+    pub fn with_fk(
+        fk: Box<dyn ForwardKinematics + Send + Sync>,
+        x: f64,
+        y: f64,
+        theta: f64,
+    ) -> Self {
+        Self {
+            pose: Pose::new(x, y, theta),
+            fk,
+        }
+    }
+
     /// Current estimated pose.
     #[must_use]
     pub fn pose(&self) -> &Pose {
@@ -70,6 +84,13 @@ impl OdometryEngine {
     /// Reset position (e.g. after re-localization).
     pub fn reset_position(&mut self, x: f64, y: f64, theta: f64) {
         self.pose = Pose::new(x, y, theta);
+    }
+
+    /// Delegate wheel speed saturation to the internal FK instance.
+    ///
+    /// This avoids the need for a second FK allocation in the runtime.
+    pub fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+        self.fk.compensate_saturation(wheels, max_speed)
     }
 }
 
