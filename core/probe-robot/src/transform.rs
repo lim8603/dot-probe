@@ -331,7 +331,7 @@ mod tests {
         tree.set("odom", "base_link", tf_2d(1.0, 0.0, 0.0));
 
         let tf = tree.lookup("base_link", "map").unwrap();
-        let (x, y, _) = tf.transform.to_2d();
+        let (x, _y, _) = tf.transform.to_2d();
         assert!((x - (-11.0)).abs() < TOL, "x={x}");
     }
 
@@ -358,7 +358,7 @@ mod tests {
 
         // scanner_front → base_link → scanner_rear
         let tf = tree.lookup("scanner_front", "scanner_rear").unwrap();
-        let (x, y, _) = tf.transform.to_2d();
+        let (x, _y, _) = tf.transform.to_2d();
         // front at 0.5, rear at -0.5 → relative = -1.0
         assert!((x - (-1.0)).abs() < TOL, "x={x}");
     }
