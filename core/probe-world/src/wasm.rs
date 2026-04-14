@@ -76,31 +76,14 @@ impl WasmWorldModel {
 
     // ── Route Queries ───────────────────────────────────────────────
 
-    /// A* shortest path. Returns `{ nodeIds, linkIds, totalCost }`.
+    /// A* shortest path. Returns `{ node_ids, link_ids, total_cost }`.
     #[wasm_bindgen(js_name = "shortestPath")]
     pub fn shortest_path(&self, start: &str, goal: &str) -> Result<JsValue, JsError> {
         let result = self
             .inner
             .shortest_path(start, goal)
             .map_err(|e| JsError::new(&e.to_string()))?;
-        let js_obj = js_sys::Object::new();
-        js_sys::Reflect::set(
-            &js_obj,
-            &"nodeIds".into(),
-            &serde_wasm_bindgen::to_value(&result.node_ids)
-                .map_err(|e| JsError::new(&e.to_string()))?,
-        )
-        .map_err(|e| JsError::new(&format!("{e:?}")))?;
-        js_sys::Reflect::set(
-            &js_obj,
-            &"linkIds".into(),
-            &serde_wasm_bindgen::to_value(&result.link_ids)
-                .map_err(|e| JsError::new(&e.to_string()))?,
-        )
-        .map_err(|e| JsError::new(&format!("{e:?}")))?;
-        js_sys::Reflect::set(&js_obj, &"totalCost".into(), &JsValue::from_f64(result.total_cost))
-            .map_err(|e| JsError::new(&format!("{e:?}")))?;
-        Ok(js_obj.into())
+        serde_wasm_bindgen::to_value(&result).map_err(|e| JsError::new(&e.to_string()))
     }
 
     /// Number of route nodes in the graph.

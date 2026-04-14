@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::{Polygon, Pose, ZoneTaxonomy};
 
 /// A classified region in the world model.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Zone {
     pub id: String,
     pub polygon: Polygon,
@@ -17,10 +17,10 @@ pub struct Zone {
 }
 
 /// A physical device placed in the world (charger, door, elevator, workstation).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Equipment {
     pub id: String,
-    /// Equipment type (e.g. "charger", "door", "elevator", "workstation").
+    /// Equipment type. Use well-known constants from [`equipment_type`] module.
     pub equipment_type: String,
     pub pose: Pose,
     /// Free-form properties as JSON value.
@@ -29,7 +29,7 @@ pub struct Equipment {
 }
 
 /// A fixed reference point for robots or equipment.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     pub id: String,
     pub pose: Pose,
@@ -39,7 +39,7 @@ pub struct Anchor {
 }
 
 /// A node in the route graph.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteNode {
     pub id: String,
     pub position: Pose,
@@ -57,7 +57,7 @@ pub enum Direction {
 }
 
 /// A directed or bidirectional link between two route nodes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteLink {
     pub id: String,
     pub from: String,
@@ -69,6 +69,14 @@ pub struct RouteLink {
     /// Traversal cost (distance by default, overridable).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+}
+
+/// Well-known equipment type constants.
+pub mod equipment_type {
+    pub const CHARGER: &str = "charger";
+    pub const DOOR: &str = "door";
+    pub const ELEVATOR: &str = "elevator";
+    pub const WORKSTATION: &str = "workstation";
 }
 
 #[cfg(test)]

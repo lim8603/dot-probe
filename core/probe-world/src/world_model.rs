@@ -9,14 +9,20 @@ use crate::types::ZoneTaxonomy;
 /// Root aggregate — the single source of truth for the world.
 ///
 /// Combines the four IR layers and provides query APIs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorldModel {
+    #[serde(default)]
     pub geometry: GeometryLayer,
+    #[serde(default)]
     pub semantic: SemanticLayer,
+    #[serde(default)]
     pub operational: OperationalLayer,
+    #[serde(default)]
     pub navigation: NavigationLayer,
 
     /// Built at load time, not serialized.
+    /// Use `from_json()` to load — direct `serde_json::from_str` will leave
+    /// this as `None`, causing `shortest_path()` to return an error.
     #[serde(skip)]
     route_graph: Option<RouteGraph>,
 }
@@ -42,6 +48,9 @@ impl WorldModel {
     pub fn validate(&self) -> Result<(), WorldError> {
         self.check_unique_zone_ids()?;
         self.check_unique_equipment_ids()?;
+        self.check_unique_anchor_ids()?;
+        self.check_unique_route_node_ids()?;
+        self.check_route_link_references()?;
         self.check_zone_polygons()?;
         Ok(())
     }
@@ -172,7 +181,45 @@ impl WorldModel {
     fn check_zone_polygons(&self) -> Result<(), WorldError> {
         for zone in &self.semantic.zones {
             if zone.polygon.is_self_intersecting() {
-                return Err(WorldError::SelfIntersectingPolygon);
+                return Err(WorldError::SelfIntersectingPolygon(zone.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_unique_anchor_ids(&self) -> Result<(), WorldError> {
+        let mut seen = std::collections::HashSet::new();
+        for anchor in &self.semantic.anchors {
+            if !seen.insert(&anchor.id) {
+                return Err(WorldError::DuplicateAnchorId(anchor.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_unique_route_node_ids(&self) -> Result<(), WorldError> {
+        let mut seen = std::collections::HashSet::new();
+        for node in &self.navigation.route_nodes {
+            if !seen.insert(&node.id) {
+                return Err(WorldError::DuplicateRouteNodeId(node.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_route_link_references(&self) -> Result<(), WorldError> {
+        let node_ids: std::collections::HashSet<&str> = self
+            .navigation
+            .route_nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        for link in &self.navigation.route_links {
+            if !node_ids.contains(link.from.as_str()) {
+                return Err(WorldError::RouteNodeNotFound(link.from.clone()));
+            }
+            if !node_ids.contains(link.to.as_str()) {
+                return Err(WorldError::RouteNodeNotFound(link.to.clone()));
             }
         }
         Ok(())

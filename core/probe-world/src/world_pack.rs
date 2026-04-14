@@ -46,14 +46,35 @@ pub struct WorldPack {
 
 impl WorldPack {
     /// Compute the deterministic hash of the pack content.
+    ///
+    /// Uses length-prefixed fields and presence markers to prevent
+    /// hash collisions from field boundary ambiguity.
     #[must_use]
     pub fn compute_hash(&self) -> WorldPackHash {
         let mut hasher = Sha256::new();
-        hasher.update(serde_json::to_string(&self.manifest).unwrap_or_default().as_bytes());
+
+        // Manifest — length-prefixed to avoid boundary ambiguity.
+        let manifest_bytes = serde_json::to_string(&self.manifest)
+            .expect("WorldPackManifest serialization must not fail");
+        hasher.update((manifest_bytes.len() as u64).to_le_bytes());
+        hasher.update(manifest_bytes.as_bytes());
+
+        // World IR — length-prefixed.
+        hasher.update((self.world_ir_json.len() as u64).to_le_bytes());
         hasher.update(self.world_ir_json.as_bytes());
-        if let Some(meta) = &self.meta_mapping_json {
-            hasher.update(meta.as_bytes());
+
+        // Meta mapping — presence marker + optional content.
+        match &self.meta_mapping_json {
+            Some(meta) => {
+                hasher.update(&[1u8]); // present
+                hasher.update((meta.len() as u64).to_le_bytes());
+                hasher.update(meta.as_bytes());
+            }
+            None => {
+                hasher.update(&[0u8]); // absent
+            }
         }
+
         WorldPackHash(hex::encode(hasher.finalize()))
     }
 

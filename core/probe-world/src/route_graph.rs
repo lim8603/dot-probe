@@ -42,16 +42,15 @@ impl PartialOrd for AStarEntry {
 
 impl Ord for AStarEntry {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse for min-heap.
-        other
-            .f_score
-            .partial_cmp(&self.f_score)
-            .unwrap_or(Ordering::Equal)
+        // Reverse for min-heap. NaN is treated as INFINITY (worst priority).
+        let a = if self.f_score.is_nan() { f64::INFINITY } else { self.f_score };
+        let b = if other.f_score.is_nan() { f64::INFINITY } else { other.f_score };
+        b.partial_cmp(&a).unwrap_or(Ordering::Equal)
     }
 }
 
 /// Result of a shortest-path query.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PathResult {
     /// Ordered node IDs from start to goal.
     pub node_ids: Vec<String>,
@@ -77,20 +76,34 @@ impl RouteGraph {
                 Self::euclidean_cost(&node_map, &link.from, &link.to)
             });
 
-            // Forward direction.
-            adjacency.entry(link.from.clone()).or_default().push(Neighbor {
-                node_id: link.to.clone(),
-                cost,
-                link_id: link.id.clone(),
-            });
-
-            // Reverse for bidirectional links.
-            if link.direction == Direction::Bidirectional {
-                adjacency.entry(link.to.clone()).or_default().push(Neighbor {
-                    node_id: link.from.clone(),
-                    cost,
-                    link_id: link.id.clone(),
-                });
+            match link.direction {
+                Direction::Forward => {
+                    adjacency.entry(link.from.clone()).or_default().push(Neighbor {
+                        node_id: link.to.clone(),
+                        cost,
+                        link_id: link.id.clone(),
+                    });
+                }
+                Direction::Backward => {
+                    // Backward: only to → from direction is traversable.
+                    adjacency.entry(link.to.clone()).or_default().push(Neighbor {
+                        node_id: link.from.clone(),
+                        cost,
+                        link_id: link.id.clone(),
+                    });
+                }
+                Direction::Bidirectional => {
+                    adjacency.entry(link.from.clone()).or_default().push(Neighbor {
+                        node_id: link.to.clone(),
+                        cost,
+                        link_id: link.id.clone(),
+                    });
+                    adjacency.entry(link.to.clone()).or_default().push(Neighbor {
+                        node_id: link.from.clone(),
+                        cost,
+                        link_id: link.id.clone(),
+                    });
+                }
             }
         }
 
@@ -138,6 +151,12 @@ impl RouteGraph {
             }
 
             let current_g = g_score.get(&current.node_id).copied().unwrap_or(f64::INFINITY);
+
+            // Skip stale entries: this node was already expanded with a better g_score.
+            let current_f = current_g + self.heuristic(&current.node_id, goal_pos);
+            if current.f_score > current_f + 1e-9 {
+                continue;
+            }
 
             if let Some(neighbors) = self.adjacency.get(&current.node_id) {
                 for neighbor in neighbors {
@@ -363,11 +382,9 @@ mod tests {
             cost: None,
         }];
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
-        // Backward link from A→B means only the forward edge A→B is created
-        // (Backward is treated as forward-only, since the code only creates
-        // reverse edges for Bidirectional).
-        assert!(graph.shortest_path("A", "B").is_ok());
-        assert!(graph.shortest_path("B", "A").is_err());
+        // Backward: only to → from (B → A) is traversable.
+        assert!(graph.shortest_path("A", "B").is_err());
+        assert!(graph.shortest_path("B", "A").is_ok());
     }
 
     #[test]

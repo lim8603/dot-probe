@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 /// 2D/2.5D position with orientation.
+///
+/// `theta` is in radians. Callers should keep it in `[-π, π]`.
+/// The constructor does not normalize; use external normalization if needed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
     pub x: f64,
@@ -44,6 +47,8 @@ pub struct Polygon {
 impl Polygon {
     #[must_use]
     pub fn new(vertices: Vec<[f64; 2]>) -> Self {
+        debug_assert!(vertices.len() >= 3,
+            "Polygon requires at least 3 vertices, got {}", vertices.len());
         Self { vertices }
     }
 
@@ -91,17 +96,35 @@ impl Polygon {
 }
 
 /// Proper intersection test for two line segments (a1-a2) and (b1-b2).
+///
+/// Handles collinear cases (T-junctions, overlapping segments) that the
+/// naive cross-product-only test misses.
 fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
     let d1 = cross(a1, a2, b1);
     let d2 = cross(a1, a2, b2);
     let d3 = cross(b1, b2, a1);
     let d4 = cross(b1, b2, a2);
+
+    // General case: segments straddle each other.
     if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
     {
         return true;
     }
+
+    // Collinear cases: check if an endpoint lies on the other segment.
+    if d1 == 0.0 && on_segment(a1, b1, a2) { return true; }
+    if d2 == 0.0 && on_segment(a1, b2, a2) { return true; }
+    if d3 == 0.0 && on_segment(b1, a1, b2) { return true; }
+    if d4 == 0.0 && on_segment(b1, a2, b2) { return true; }
+
     false
+}
+
+/// Check if point `q` lies on segment `p-r` (given they are collinear).
+fn on_segment(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> bool {
+    q[0] <= p[0].max(r[0]) && q[0] >= p[0].min(r[0])
+        && q[1] <= p[1].max(r[1]) && q[1] >= p[1].min(r[1])
 }
 
 fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
