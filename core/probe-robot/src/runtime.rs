@@ -251,11 +251,25 @@ impl RobotRuntime {
 
     /// Clear emergency stop and return to Idle.
     ///
+    /// Verifies that no other alarm condition (battery, critical fault) still
+    /// requires Emergency/Critical before clearing. If conditions are still
+    /// unsafe, the E-Stop is not cleared and an error is returned.
+    ///
     /// # Errors
     ///
-    /// Returns error if not in `EmergencyStop` state.
+    /// Returns error if not in `EmergencyStop` state, or if residual alarm
+    /// conditions prevent safe resumption.
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
+        // Check residual alarm conditions (excluding E-Stop itself).
         self.safety.clear_estop();
+        let residual = self.safety.check(self.battery);
+        if matches!(residual, Some(AlarmGrade::Emergency | AlarmGrade::Critical)) {
+            // Unsafe to resume — re-activate E-Stop.
+            self.safety.activate_estop();
+            return Err(RobotError::Other(
+                "cannot clear E-Stop: residual alarm condition".into(),
+            ));
+        }
         self.transition(RobotInternalState::Idle)
     }
 
@@ -292,6 +306,13 @@ impl RobotRuntime {
             {
                 self.current_velocity = VelocityCommand::ZERO;
                 let _ = self.transition(RobotInternalState::EmergencyStop);
+                // Emit position even on early return so consumers see every tick.
+                self.pending_events.push(RuntimeEvent::PositionUpdated {
+                    x: self.odometry.x(),
+                    y: self.odometry.y(),
+                    theta: self.odometry.theta(),
+                    velocity: 0.0,
+                });
                 return std::mem::take(&mut self.pending_events);
             }
         }
@@ -326,10 +347,10 @@ impl RobotRuntime {
                 }
             }
             _ => {
-                // Non-navigating states: no movement
-                if !self.state.is_active() {
-                    self.current_velocity = VelocityCommand::ZERO;
-                }
+                // Non-navigating active states (Working, Avoiding, ManualControl)
+                // are not yet implemented — safe-stop to prevent stale velocity.
+                // Non-active states (Idle, EmergencyStop, Fault, etc.) also stop.
+                self.current_velocity = VelocityCommand::ZERO;
             }
         }
 
@@ -500,6 +521,16 @@ mod tests {
         rt.emergency_stop();
         rt.clear_emergency_stop().unwrap();
         assert_eq!(rt.state(), RobotInternalState::Idle);
+    }
+
+    #[test]
+    fn clear_estop_rejected_when_battery_critical() {
+        let mut rt = make_runtime();
+        rt.emergency_stop();
+        rt.battery = 0.01; // below emergency threshold (0.03)
+        let result = rt.clear_emergency_stop();
+        assert!(result.is_err(), "should reject: battery still critical");
+        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
     }
 
     #[test]

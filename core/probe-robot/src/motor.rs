@@ -88,6 +88,11 @@ impl SteeringServo {
 
         let error = safe_target - self.current_angle;
         self.integral += error * dt;
+        // Anti-windup: clamp integral to prevent accumulation during saturation.
+        // Limit is derived from max_angle / ki to bound the integral contribution
+        // to at most the full output range.
+        let integral_limit = self.max_angle / self.ki.max(1e-6);
+        self.integral = self.integral.clamp(-integral_limit, integral_limit);
         let derivative = (error - self.prev_error) / dt;
         self.prev_error = error;
 
@@ -292,11 +297,13 @@ impl MotorController {
         // With eccentric offset, the drive speed accounts for the
         // additional path length: v_drive = vx / cos(δ) approximately,
         // but for the actual wheel, we use the geometric relationship.
+        // cos(δ) ≈ 0 means δ ≈ ±90°, which is physically unreachable for
+        // single-steer (max ~45°). Fallback to 0 as a safe default.
         let drive_speed = if steering_angle.cos().abs() > 1e-9 {
             v / steering_angle.cos()
                 + omega * e * steering_angle.sin() / steering_angle.cos()
         } else {
-            v
+            0.0
         };
 
         WheelVelocities::SingleSteer {

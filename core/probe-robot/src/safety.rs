@@ -102,6 +102,9 @@ pub struct SafetyMonitor {
     battery_emergency_threshold: f64,
     /// Whether E-Stop is currently active.
     estop_active: bool,
+    /// Whether a critical fault has been reported (hardware failure, etc.).
+    /// Only clearable via explicit `clear_critical_fault()` after inspection.
+    critical_fault: bool,
 }
 
 impl SafetyMonitor {
@@ -113,6 +116,7 @@ impl SafetyMonitor {
             battery_danger_threshold: 0.08,
             battery_emergency_threshold: 0.03,
             estop_active: false,
+            critical_fault: false,
         }
     }
 
@@ -167,6 +171,25 @@ impl SafetyMonitor {
         self.estop_active = false;
     }
 
+    /// Report a critical fault (hardware failure, unrecoverable error).
+    ///
+    /// Once set, `check()` returns `AlarmGrade::Critical` until the fault
+    /// is explicitly cleared via `clear_critical_fault()`.
+    pub fn report_critical_fault(&mut self) {
+        self.critical_fault = true;
+    }
+
+    /// Clear a previously reported critical fault (after physical inspection).
+    pub fn clear_critical_fault(&mut self) {
+        self.critical_fault = false;
+    }
+
+    /// Whether a critical fault is active.
+    #[must_use]
+    pub fn is_critical_fault(&self) -> bool {
+        self.critical_fault
+    }
+
     /// Check current conditions and return the highest alarm grade, if any.
     ///
     /// Checks are evaluated in priority order (highest severity first).
@@ -175,6 +198,11 @@ impl SafetyMonitor {
     /// (sensor fault assumed).
     #[must_use]
     pub fn check(&self, battery: f64) -> Option<AlarmGrade> {
+        // Critical fault has highest priority — robot must not operate.
+        if self.critical_fault {
+            return Some(AlarmGrade::Critical);
+        }
+
         if self.estop_active {
             return Some(AlarmGrade::Emergency);
         }
@@ -300,6 +328,30 @@ mod tests {
     fn nan_battery_produces_emergency() {
         let monitor = SafetyMonitor::new();
         assert_eq!(monitor.check(f64::NAN), Some(AlarmGrade::Emergency));
+    }
+
+    #[test]
+    fn critical_fault_produces_critical_grade() {
+        let mut monitor = SafetyMonitor::new();
+        monitor.report_critical_fault();
+        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Critical));
+    }
+
+    #[test]
+    fn critical_fault_overrides_estop() {
+        let mut monitor = SafetyMonitor::new();
+        monitor.activate_estop();
+        monitor.report_critical_fault();
+        // Critical > Emergency
+        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Critical));
+    }
+
+    #[test]
+    fn clear_critical_fault() {
+        let mut monitor = SafetyMonitor::new();
+        monitor.report_critical_fault();
+        monitor.clear_critical_fault();
+        assert!(monitor.check(0.8).is_none());
     }
 
     #[test]

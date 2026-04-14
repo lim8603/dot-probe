@@ -67,6 +67,7 @@ impl RobotInternalState {
                 Self::Initializing
                     | Self::Navigating
                     | Self::Working
+                    | Self::Avoiding
                     | Self::EmergencyStop
                     | Self::Fault
                     | Self::ManualControl,
@@ -224,6 +225,15 @@ mod tests {
         // Navigating → Working is not allowed
         let result = RobotInternalState::Navigating.transition_to(RobotInternalState::Working);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn avoiding_to_idle() {
+        let s = RobotInternalState::Avoiding;
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle,
+        );
     }
 
     #[test]

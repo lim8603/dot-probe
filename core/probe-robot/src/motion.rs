@@ -59,14 +59,36 @@ impl VelocityShaper {
     }
 
     /// Switch drive method and its associated profile.
+    ///
+    /// Clamps internal acceleration state to the new profile limits so that
+    /// the next `shape()` call produces a smooth transition instead of
+    /// applying stale acceleration values from the previous profile.
     pub fn set_method(&mut self, method: DriveMethod) {
         self.method = method;
         self.profile = DriveProfile::for_method(method);
+        self.clamp_accel_to_profile();
     }
 
     /// Override the profile (e.g. for custom tuning).
     pub fn set_profile(&mut self, profile: DriveProfile) {
         self.profile = profile;
+        self.clamp_accel_to_profile();
+    }
+
+    /// Clamp internal acceleration state to current profile limits.
+    fn clamp_accel_to_profile(&mut self) {
+        self.accel_linear = self.accel_linear.clamp(
+            -self.profile.linear_decel,
+            self.profile.linear_accel,
+        );
+        self.accel_lateral = self.accel_lateral.clamp(
+            -self.profile.linear_decel,
+            self.profile.linear_accel,
+        );
+        self.accel_angular = self.accel_angular.clamp(
+            -self.profile.angular_decel,
+            self.profile.angular_accel,
+        );
     }
 
     /// Shape the target velocity command over `dt` seconds.

@@ -204,9 +204,9 @@ pub enum AlarmGrade {
 
 /// Velocity command: linear (m/s) + lateral (m/s) + angular (rad/s).
 ///
-/// `lateral` is the Y-axis (strafing) component, non-zero only for
-/// omnidirectional drives like Mecanum. For Differential/SingleSteer/
-/// DoubleSteer, `lateral` is ignored by the inverse kinematics.
+/// `lateral` is the Y-axis (strafing) component. Used by Mecanum (full
+/// 3-axis) and DoubleSteer (crab steering). For Differential and
+/// SingleSteer, `lateral` is ignored by the inverse kinematics.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VelocityCommand {
     /// Forward linear velocity in m/s (robot X-axis).

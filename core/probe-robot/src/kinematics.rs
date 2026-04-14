@@ -14,6 +14,10 @@ pub use probe_math::angle::{normalize_angle, delta_theta};
 /// Below this angular velocity the robot is considered moving in a straight line.
 const OMEGA_EPSILON: f64 = 1e-9;
 
+/// Below this length (meters) a denominator is considered zero.
+/// Used for zero-division guards in length-dimension calculations.
+const LENGTH_EPSILON: f64 = 1e-9;
+
 // ── ForwardKinematics trait ────────────────────────────────────────────
 
 /// Forward kinematics interface for all drive types.
@@ -105,7 +109,10 @@ impl ForwardKinematics for DifferentialFK {
                 let omega = (right - left) / self.wheelbase;
                 RobotVelocity::new(vx, 0.0, omega)
             }
-            _ => RobotVelocity::ZERO,
+            _ => {
+                debug_assert!(false, "DifferentialFK received non-Differential WheelVelocities");
+                RobotVelocity::ZERO
+            }
         }
     }
 
@@ -115,6 +122,7 @@ impl ForwardKinematics for DifferentialFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
         match *wheels {
             WheelVelocities::Differential { left, right } => {
                 let max_abs = left.abs().max(right.abs());
@@ -235,7 +243,7 @@ impl ForwardKinematics for SingleSteerFK {
 
                 let denominator = self.wheelbase + e * cos_d;
 
-                let omega = if denominator.abs() > OMEGA_EPSILON {
+                let omega = if denominator.abs() > LENGTH_EPSILON {
                     drive_speed * sin_d / denominator
                 } else {
                     0.0
@@ -245,7 +253,10 @@ impl ForwardKinematics for SingleSteerFK {
 
                 RobotVelocity::new(vx, 0.0, omega)
             }
-            _ => RobotVelocity::ZERO,
+            _ => {
+                debug_assert!(false, "SingleSteerFK received non-SingleSteer WheelVelocities");
+                RobotVelocity::ZERO
+            }
         }
     }
 
@@ -255,6 +266,7 @@ impl ForwardKinematics for SingleSteerFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
         match *wheels {
             WheelVelocities::SingleSteer {
                 steering_angle,
@@ -353,7 +365,10 @@ impl ForwardKinematics for DoubleSteerFK {
 
                 RobotVelocity::new(vx, vy, omega)
             }
-            _ => RobotVelocity::ZERO,
+            _ => {
+                debug_assert!(false, "DoubleSteerFK received non-DoubleSteer WheelVelocities");
+                RobotVelocity::ZERO
+            }
         }
     }
 
@@ -363,6 +378,7 @@ impl ForwardKinematics for DoubleSteerFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
         match *wheels {
             WheelVelocities::DoubleSteer {
                 front_steering,
@@ -431,7 +447,10 @@ impl ForwardKinematics for MecanumFK {
 
                 RobotVelocity::new(vx, vy, omega)
             }
-            _ => RobotVelocity::ZERO,
+            _ => {
+                debug_assert!(false, "MecanumFK received non-Mecanum WheelVelocities");
+                RobotVelocity::ZERO
+            }
         }
     }
 
@@ -441,6 +460,7 @@ impl ForwardKinematics for MecanumFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
         match *wheels {
             WheelVelocities::Mecanum {
                 front_left,
