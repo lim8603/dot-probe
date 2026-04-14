@@ -23,9 +23,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-13 |
+| 마지막 갱신일 | 2026-04-14 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-13_001.md (#023) |
+| 참조 세션 로그 | session_2026-04-14_001.md (#024) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, ~735 tests. 세션 #023에서 ADR-015 확정 + TASK-039 (필터) + TASK-037 (알람) 완료. AlarmGrade 5단계 통합, probe-filter/probe-alarm 신규 크레이트. 다음: TASK-101 (BmsPort) 또는 TASK-014 (PostgreSQL).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, 727 tests, 0 warnings. 세션 #024에서 핵심 3개 크레이트 코드 리뷰 153건 전수 수정 완료 (probe-robot 75건, probe-runtime 43건, probe-world 35건). 다음: 나머지 도메인/알고리즘 크레이트 코드 리뷰 → TASK-101 (BmsPort).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -69,21 +69,22 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-4. ADR-001 dispatch/interrupt 재점검 — HostInterfacePort 적용 여부
+1. **코드 리뷰 계속**: 핵심 도메인 + 알고리즘 크레이트 (probe-adapter, probe-clock, probe-event, probe-device, probe-math, probe-filter, probe-alarm, probe-port-*, algorithms/)
+2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #023 (2026-04-13)**: ADR-015 + TASK-039 + TASK-037 완료 (3커밋)
-- **ADR-015**: Fleet Server Dual-Loop (5 Hz + Fast Path) + Robot Session Actor (Digital Twin)
-- **TASK-039**: probe-filter (ScalarFilter + Ewma/Lwma + PoseFilter + Debounce), 43 tests
-- **TASK-037**: AlarmGrade 4→5단계 통합 (Info삭제, Danger/Critical추가) + probe-alarm + ProbeEvent 확장
-- **다음**: TASK-101 (BmsPort) / TASK-100 (probe-system) / TASK-014 (PostgreSQL) 병렬 가능
+- **세션 #024 (2026-04-14)**: 핵심 3크레이트 코드 리뷰 153건 전수 수정 (9커밋)
+- **probe-robot** (75건): 안전 모듈 방어 체계, S-curve 완성, 상태 머신 결함, FK 통합, sensor.rs 삭제
+- **probe-runtime** (43건): WatchSender 재설계, SharedSafetyState 타입 안전, E-Stop 래칭, 알고리즘 timestamp
+- **probe-world** (35건): segments_intersect collinear, Direction::Backward, 해시 무결성, 검증 확대
+- **테스트**: 704 → 727 (+23), 경고 1 → 0
+- **다음**: 나머지 도메인/알고리즘 크레이트 코드 리뷰 (probe-adapter, clock, event, device, math, filter, alarm, port-*, algorithms/)
 
 ---
 
