@@ -976,4 +976,33 @@ mod tests {
         assert!((vel.vx - cmd.linear).abs() < TOL);
         assert!((vel.omega - cmd.angular).abs() < TOL);
     }
+
+    // ── s-4: FK-IK roundtrip for all drive types ────────────────────
+
+    #[test]
+    fn single_steer_inverse_forward_roundtrip() {
+        use crate::motor::MotorController;
+        let mc = MotorController::new(KinematicsModel::SingleSteer, 1.0);
+        let fk = SingleSteerFK::ideal(1.0);
+
+        let cmd = VelocityCommand::new(1.0, 0.3);
+        let wheels = mc.compute(&cmd);
+        let vel = fk.forward(&wheels);
+        assert!((vel.vx - cmd.linear).abs() < 0.05, "vx: {}", vel.vx);
+        assert!((vel.omega - cmd.angular).abs() < 0.05, "omega: {}", vel.omega);
+    }
+
+    #[test]
+    fn mecanum_inverse_forward_roundtrip() {
+        use crate::motor::MotorController;
+        let mc = MotorController::new(KinematicsModel::Mecanum, 0.6);
+        let fk = MecanumFK { wheelbase: 0.6 };
+
+        let cmd = VelocityCommand::new_3axis(1.0, 0.5, 0.3);
+        let wheels = mc.compute(&cmd);
+        let vel = fk.forward(&wheels);
+        assert!((vel.vx - cmd.linear).abs() < TOL, "vx: {}", vel.vx);
+        assert!((vel.vy - cmd.lateral).abs() < TOL, "vy: {}", vel.vy);
+        assert!((vel.omega - cmd.angular).abs() < TOL, "omega: {}", vel.omega);
+    }
 }

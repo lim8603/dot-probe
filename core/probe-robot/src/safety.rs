@@ -9,6 +9,7 @@ use crate::types::{AlarmGrade, VelocityCommand};
 /// each safety zone has both a proportional reduction and a hard
 /// absolute ceiling to defend against misconfigured profiles.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[must_use = "safety speed limits must be applied via .apply()"]
 pub struct SafetySpeedLimit {
     factor: f64,
     max_linear: f64,

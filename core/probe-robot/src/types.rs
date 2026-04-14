@@ -20,6 +20,9 @@ pub enum KinematicsModel {
 
 /// Drive mode automatically selected by DoubleSteer IK based on the
 /// commanded velocity. This is a diagnostic output, not a user input.
+///
+/// Currently defined for future diagnostic use — IK auto-detects the
+/// mode but does not yet populate it in `WheelVelocities`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DoubleSteerMode {
     /// No steering, both axles drive forward.
@@ -66,6 +69,10 @@ pub enum DriveMethod {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DriveProfile {
     pub max_linear_speed: f64,
+    /// Minimum linear speed (m/s). Serves two roles:
+    /// 1. Dead-zone threshold — speeds below this snap to zero when stopping.
+    /// 2. Arrival approach speed — minimum speed maintained during final deceleration.
+    /// A future profile version may split these into separate fields.
     pub min_linear_speed: f64,
     pub max_angular_speed: f64,
     pub min_angular_speed: f64,
@@ -186,6 +193,13 @@ pub enum LocalizationStrategy {
 ///
 /// Used system-wide: speed limit decisions (ISO 3691-4), alarm event
 /// recording, and UI/operator notification.
+///
+/// # Ordering
+///
+/// Variant declaration order defines severity:
+/// `Caution` (lowest) → `Critical` (highest).
+/// `PartialOrd`/`Ord` are derived from this order —
+/// **do not reorder variants** without updating all ordering-dependent code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlarmGrade {
     /// Minor anomaly — slight speed reduction (factor 0.8 + cap).

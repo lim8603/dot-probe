@@ -130,6 +130,26 @@ impl SteeringServo {
         }
     }
 
+    /// Smooth (linearly interpolated) steering readiness factor.
+    ///
+    /// Unlike [`readiness_factor`] which uses discrete steps, this produces
+    /// continuous output that avoids velocity jumps at threshold boundaries.
+    /// Range: 0.0 (stop) → 1.0 (full speed).
+    #[must_use]
+    pub fn smooth_readiness_factor(&self, target_angle: f64) -> f64 {
+        let safe_target = target_angle.clamp(-self.max_angle, self.max_angle);
+        let error_deg = (safe_target - self.current_angle).abs().to_degrees();
+        let r = &self.readiness;
+        if error_deg >= r.stop_deg {
+            0.0
+        } else if error_deg <= r.slow_deg {
+            1.0
+        } else {
+            // Linear interpolation: stop_deg → 0.0, slow_deg → 1.0
+            1.0 - (error_deg - r.slow_deg) / (r.stop_deg - r.slow_deg)
+        }
+    }
+
     /// Whether the steering is currently at its mechanical limit.
     #[must_use]
     pub fn is_at_limit(&self) -> bool {
@@ -189,7 +209,7 @@ fn axle_ik(vx: f64, vy: f64) -> (f64, f64) {
 
 /// Motor controller — translates `VelocityCommand` to wheel-level velocities
 /// using the configured kinematics model.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct MotorController {
     model: KinematicsModel,
     /// Wheelbase width in meters (distance between left and right wheels).

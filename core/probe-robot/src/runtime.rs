@@ -101,6 +101,10 @@ pub enum RuntimeEvent {
 ///
 /// Shared by both simulation and real robots (BR-003).
 /// Advances via [`tick`](Self::tick), producing [`RuntimeEvent`]s.
+///
+/// Fields are `pub(crate)` for test access. Production code should use
+/// accessor methods; direct field mutation may break invariants
+/// (e.g. `state` must go through `transition()`).
 pub struct RobotRuntime {
     pub(crate) robot_id: Uuid,
     pub(crate) capabilities: Capabilities,
@@ -232,6 +236,8 @@ impl RobotRuntime {
         if waypoints.is_empty() {
             return Err(RobotError::NoWaypoints);
         }
+        // Reset shaper to avoid stale velocity/accel from a prior navigation.
+        self.shaper.stop();
         self.path_follower.set_waypoints(waypoints);
         self.current_task_id = Some(task.task_id);
         self.transition(RobotInternalState::Navigating)
@@ -264,12 +270,10 @@ impl RobotRuntime {
         // Check residual alarm conditions (excluding E-Stop itself).
         self.safety.clear_estop();
         let residual = self.safety.check(self.battery);
-        if matches!(residual, Some(AlarmGrade::Emergency | AlarmGrade::Critical)) {
+        if let Some(grade @ (AlarmGrade::Emergency | AlarmGrade::Critical)) = residual {
             // Unsafe to resume — re-activate E-Stop.
             self.safety.activate_estop();
-            return Err(RobotError::Other(
-                "cannot clear E-Stop: residual alarm condition".into(),
-            ));
+            return Err(RobotError::SafetyAlarm(grade));
         }
         self.transition(RobotInternalState::Idle)
     }
@@ -313,7 +317,7 @@ impl RobotRuntime {
                     theta: self.odometry.theta(),
                     velocity: 0.0,
                 });
-                return std::mem::take(&mut self.pending_events);
+                return self.pending_events.drain(..).collect();
             }
         }
 
@@ -393,12 +397,12 @@ impl RobotRuntime {
             velocity: self.current_velocity.speed(),
         });
 
-        std::mem::take(&mut self.pending_events)
+        self.pending_events.drain(..).collect()
     }
 
     /// Drain pending events (alternative to collecting tick return value).
     pub fn drain_events(&mut self) -> Vec<RuntimeEvent> {
-        std::mem::take(&mut self.pending_events)
+        self.pending_events.drain(..).collect()
     }
 
     // ── Private ─────────────────────────────────────────────────────

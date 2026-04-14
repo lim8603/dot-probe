@@ -387,6 +387,7 @@ pub fn apply_arrival_limit(
 /// Clamp speed: if magnitude is above max, clamp. If magnitude is
 /// below min (but non-zero), snap to zero (dead zone).
 fn clamp_speed(value: f64, max: f64, min: f64) -> f64 {
+    debug_assert!(min <= max, "clamp_speed: min ({min}) > max ({max})");
     let abs = value.abs();
     if abs < 1e-12 {
         return 0.0;

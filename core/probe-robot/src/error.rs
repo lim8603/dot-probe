@@ -4,6 +4,7 @@ use crate::state::RobotInternalState;
 
 /// Errors produced by the robot domain logic.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum RobotError {
     #[error("invalid state transition: {from} → {to}")]
     InvalidTransition {
