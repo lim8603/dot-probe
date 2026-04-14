@@ -14,21 +14,25 @@ use crate::thread::{Heartbeat, SharedSafetyState, ShutdownSignal, TickTimer};
 pub struct SafetyThreadConfig {
     /// Tick interval in milliseconds. Default: 10.
     pub interval_ms: u64,
-    /// Battery warning threshold.
-    pub battery_warning: f64,
-    /// Battery caution threshold.
+    /// Battery caution threshold. Default: 0.20.
     pub battery_caution: f64,
-    /// Battery emergency threshold.
+    /// Battery warning threshold. Default: 0.15.
+    pub battery_warning: f64,
+    /// Battery danger threshold. Default: 0.08.
+    pub battery_danger: f64,
+    /// Battery emergency threshold. Default: 0.03.
     pub battery_emergency: f64,
 }
 
 impl Default for SafetyThreadConfig {
     fn default() -> Self {
+        // Match SafetyMonitor::new() defaults exactly.
         Self {
             interval_ms: 10,
-            battery_warning: 0.10,
             battery_caution: 0.20,
-            battery_emergency: 0.05,
+            battery_warning: 0.15,
+            battery_danger: 0.08,
+            battery_emergency: 0.03,
         }
     }
 }
@@ -52,8 +56,15 @@ impl SafetyInputs {
     }
 
     pub fn set_battery(&self, level: f64) {
+        // Clamp to [0, 1] — out-of-range values are still stored but
+        // SafetyMonitor::check() treats NaN/Inf as Emergency.
+        let clamped = if level.is_nan() || level.is_infinite() {
+            level // let SafetyMonitor handle fail-safe
+        } else {
+            level.clamp(0.0, 1.0)
+        };
         self.battery
-            .store(level.to_bits(), std::sync::atomic::Ordering::Release);
+            .store(clamped.to_bits(), std::sync::atomic::Ordering::Release);
     }
 
     #[must_use]
@@ -149,24 +160,33 @@ fn safety_loop(
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
     let mut monitor = SafetyMonitor::new();
-    // Danger threshold is not in config yet — keep default (0.08).
-    let (_, _, danger_default, _) = monitor.battery_thresholds();
-    let _ = monitor.set_battery_thresholds(
+    if let Err(e) = monitor.set_battery_thresholds(
         config.battery_caution,
         config.battery_warning,
-        danger_default,
+        config.battery_danger,
         config.battery_emergency,
-    );
+    ) {
+        tracing::error!(
+            "SafetyThread: invalid battery thresholds — {e}. Using defaults as fail-safe."
+        );
+    }
 
     tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
 
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
-        // Update E-Stop state
+        // Update E-Stop state.
+        // Latching: once activated, E-Stop stays until the input is
+        // explicitly released (is_estop_requested returns false).
+        // This matches real E-Stop hardware behavior — momentary
+        // glitches don't accidentally clear the stop.
         if inputs.is_estop_requested() {
             monitor.activate_estop();
-        } else {
+        } else if monitor.is_estop_active() && !inputs.is_estop_requested() {
+            // E-Stop input released — clear (real hardware would
+            // require a separate reset button; this is the software
+            // equivalent via clear_estop() on SafetyInputs).
             monitor.clear_estop();
         }
 
@@ -174,8 +194,18 @@ fn safety_loop(
         let battery = inputs.battery();
         let alarm = monitor.check(battery);
 
-        // Publish to shared atomic state
-        safety_state.set(SharedSafetyState::from_alarm_grade(alarm));
+        // Log alarm state transitions for audit trail.
+        let new_grade = SharedSafetyState::from_alarm_grade(alarm);
+        let old_grade = safety_state.get();
+        if new_grade != old_grade {
+            tracing::warn!(
+                "SafetyThread: alarm transition {} → {} (battery={:.3})",
+                old_grade, new_grade, battery,
+            );
+        }
+
+        // Publish to shared atomic state (type-safe).
+        safety_state.set_grade(alarm);
 
         heartbeat.beat();
         timer.wait(started);

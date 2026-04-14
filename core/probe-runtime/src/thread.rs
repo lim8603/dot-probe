@@ -101,8 +101,18 @@ impl SharedSafetyState {
     }
 
     /// Update the safety state (called by SafetyThread).
+    ///
+    /// Accepts `Option<AlarmGrade>` for type safety — callers cannot
+    /// pass invalid u8 values that would be misinterpreted as NORMAL.
+    pub fn set_grade(&self, grade: Option<probe_robot::AlarmGrade>) {
+        self.state.store(Self::from_alarm_grade(grade), Ordering::Release);
+    }
+
+    /// Raw u8 setter — for internal/test use only.
+    /// Clamps unknown values to CRITICAL as fail-safe.
     pub fn set(&self, grade: u8) {
-        self.state.store(grade, Ordering::Release);
+        let safe = if grade > Self::CRITICAL { Self::CRITICAL } else { grade };
+        self.state.store(safe, Ordering::Release);
     }
 
     /// Read the current safety state (called by ControlThread).
@@ -112,15 +122,23 @@ impl SharedSafetyState {
     }
 
     /// Convert atomic value to `Option<AlarmGrade>`.
+    ///
+    /// Fail-safe: unknown values (should never occur after `set()` clamp)
+    /// map to `Critical` rather than `None`, to avoid masking faults.
     #[must_use]
     pub fn to_alarm_grade(&self) -> Option<probe_robot::AlarmGrade> {
         match self.get() {
-            Self::CRITICAL => Some(probe_robot::AlarmGrade::Critical),
-            Self::EMERGENCY => Some(probe_robot::AlarmGrade::Emergency),
-            Self::DANGER => Some(probe_robot::AlarmGrade::Danger),
-            Self::WARNING => Some(probe_robot::AlarmGrade::Warning),
+            Self::NORMAL => None,
             Self::CAUTION => Some(probe_robot::AlarmGrade::Caution),
-            _ => None,
+            Self::WARNING => Some(probe_robot::AlarmGrade::Warning),
+            Self::DANGER => Some(probe_robot::AlarmGrade::Danger),
+            Self::EMERGENCY => Some(probe_robot::AlarmGrade::Emergency),
+            Self::CRITICAL => Some(probe_robot::AlarmGrade::Critical),
+            _ => {
+                // Should never reach here after set() clamp.
+                // Fail-safe: treat as Critical rather than Normal.
+                Some(probe_robot::AlarmGrade::Critical)
+            }
         }
     }
 
@@ -160,6 +178,7 @@ pub struct TickTimer {
 impl TickTimer {
     #[must_use]
     pub fn from_ms(ms: u64) -> Self {
+        assert!(ms > 0, "TickTimer interval must be > 0, got {ms}");
         Self {
             interval: std::time::Duration::from_millis(ms),
         }
@@ -173,6 +192,11 @@ impl TickTimer {
 
     /// Sleep for the remaining interval after work is done.
     /// Returns the actual elapsed time.
+    ///
+    /// On overrun, yields to avoid starving other threads on the same
+    /// core (especially important when safety and control share a core).
+    // TODO: Replace std::thread::sleep with probe-clock precision sleep
+    // for sub-16ms intervals on Windows (timer resolution ~15.6ms).
     pub fn wait(&self, started: Instant) -> std::time::Duration {
         let elapsed = started.elapsed();
         if let Some(remaining) = self.interval.checked_sub(elapsed) {
@@ -183,6 +207,7 @@ impl TickTimer {
                 elapsed,
                 self.interval,
             );
+            std::thread::yield_now();
         }
         started.elapsed()
     }

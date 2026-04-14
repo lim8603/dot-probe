@@ -108,7 +108,9 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
         tokio::select! {
             // Forward async commands → sync ControlThread
             Some(cmd) = bridge.async_cmd_rx.recv() => {
-                let _ = bridge.sync_cmd_tx.try_send(cmd);
+                if bridge.sync_cmd_tx.try_send(cmd).is_err() {
+                    tracing::warn!("AsyncBridge: command channel full or closed — command dropped");
+                }
             }
             // Periodic: drain sync events → async broadcast
             _ = interval.tick() => {
@@ -127,6 +129,11 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                 }
             }
         }
+    }
+
+    // Flush remaining events before shutdown.
+    while let Ok(evt) = bridge.sync_evt_rx.try_recv() {
+        let _ = bridge.event_broadcast_tx.send(evt);
     }
 
     tracing::info!("AsyncBridge shutting down");

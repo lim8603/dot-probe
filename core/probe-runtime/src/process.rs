@@ -197,8 +197,13 @@ impl RobotProcess {
 
 impl Drop for RobotProcess {
     fn drop(&mut self) {
-        // Ensure shutdown is triggered even if shutdown() wasn't called
+        // Ensure shutdown is triggered even if shutdown() wasn't called.
         self.shutdown.trigger();
+        if self.safety_handle.is_some() || self.control_handle.is_some() {
+            tracing::warn!(
+                "RobotProcess dropped without calling shutdown() — threads may not be joined"
+            );
+        }
     }
 }
 

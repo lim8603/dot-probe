@@ -47,7 +47,10 @@ pub fn spawn(
         .map(|(name, hb)| MonitoredThread {
             name,
             heartbeat: hb,
-            last_count: 0,
+            // Sentinel: u64::MAX ensures the first check always sees
+            // "changed" (current=0 != MAX), preventing false-positive
+            // stall detection during thread warmup.
+            last_count: u64::MAX,
             stall_count: 0,
         })
         .collect();
