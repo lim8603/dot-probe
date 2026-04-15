@@ -16,4 +16,4 @@ pub use error::EventError;
 pub use types::{EventId, SimTime, EventEnvelope};
 pub use event::ProbeEvent;
 pub use event_log::EventLog;
-pub use run_bundle::{RunBundle, DeterminismInputSet, KpiReport};
+pub use run_bundle::{RunBundle, DeterminismInputSet, ExternalInput, KpiReport};

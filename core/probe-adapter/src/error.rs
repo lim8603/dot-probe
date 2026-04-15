@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// Errors produced by the adapter layer.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum AdapterError {
     #[error("adapter not connected: {0}")]
     NotConnected(String),

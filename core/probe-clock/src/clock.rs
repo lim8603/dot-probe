@@ -6,13 +6,18 @@ use crate::types::DeterminismLevel;
 /// Drives `sim_time` via explicit ticks. Supports pause, resume, step,
 /// and rate control. All events and state must reference `sim_time`,
 /// never wall-time (enforced at Level 0).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SimClock {
     /// Current simulation time in milliseconds.
     sim_time_ms: u64,
     /// Milliseconds per tick (default: 100 ms = 10 Hz).
     tick_interval_ms: u64,
     /// Playback rate multiplier (1.0 = real-time).
+    ///
+    /// Advisory value for the external runtime loop driver. `tick()` and
+    /// `advance()` always progress by exact discrete amounts — `rate` does
+    /// not scale them. The runtime uses this to adjust how frequently it
+    /// calls `tick()`.
     rate: f64,
     paused: bool,
     determinism: DeterminismLevel,
@@ -20,8 +25,13 @@ pub struct SimClock {
 
 impl SimClock {
     /// Create a new clock starting at time 0.
+    ///
+    /// # Panics
+    ///
+    /// Debug-asserts that `tick_interval_ms > 0`.
     #[must_use]
     pub fn new(determinism: DeterminismLevel, tick_interval_ms: u64) -> Self {
+        debug_assert!(tick_interval_ms > 0, "tick_interval_ms must be > 0");
         Self {
             sim_time_ms: 0,
             tick_interval_ms,
@@ -76,13 +86,18 @@ impl SimClock {
         if self.paused {
             return Err(ClockError::Paused);
         }
-        self.sim_time_ms += self.tick_interval_ms;
+        self.sim_time_ms = self
+            .sim_time_ms
+            .checked_add(self.tick_interval_ms)
+            .ok_or(ClockError::Overflow)?;
         Ok(self.sim_time_ms)
     }
 
     /// Advance the clock by exactly one tick, even when paused (single-step).
+    ///
+    /// Uses saturating arithmetic — will not wrap on overflow.
     pub fn step(&mut self) -> u64 {
-        self.sim_time_ms += self.tick_interval_ms;
+        self.sim_time_ms = self.sim_time_ms.saturating_add(self.tick_interval_ms);
         self.sim_time_ms
     }
 
@@ -91,11 +106,15 @@ impl SimClock {
     /// # Errors
     ///
     /// Returns `ClockError::Paused` if the clock is paused.
+    /// Returns `ClockError::Overflow` if the resulting time would overflow `u64`.
     pub fn advance(&mut self, delta_ms: u64) -> Result<u64, ClockError> {
         if self.paused {
             return Err(ClockError::Paused);
         }
-        self.sim_time_ms += delta_ms;
+        self.sim_time_ms = self
+            .sim_time_ms
+            .checked_add(delta_ms)
+            .ok_or(ClockError::Overflow)?;
         Ok(self.sim_time_ms)
     }
 
@@ -127,11 +146,14 @@ impl SimClock {
 
     /// Set the playback rate multiplier (e.g. 2.0 = double speed).
     ///
+    /// Advisory for the runtime loop — does not affect `tick()` or `advance()`
+    /// increments.
+    ///
     /// # Errors
     ///
-    /// Returns `ClockError::InvalidRate` if rate is <= 0.
+    /// Returns `ClockError::InvalidRate` if rate is not finite or <= 0.
     pub fn set_rate(&mut self, rate: f64) -> Result<(), ClockError> {
-        if rate <= 0.0 {
+        if !rate.is_finite() || rate <= 0.0 {
             return Err(ClockError::InvalidRate(rate));
         }
         self.rate = rate;
@@ -139,11 +161,22 @@ impl SimClock {
     }
 
     /// Set the tick interval.
-    pub fn set_tick_interval(&mut self, ms: u64) {
+    ///
+    /// # Errors
+    ///
+    /// Returns `ClockError::InvalidTickInterval` if `ms` is 0.
+    pub fn set_tick_interval(&mut self, ms: u64) -> Result<(), ClockError> {
+        if ms == 0 {
+            return Err(ClockError::InvalidTickInterval(ms));
+        }
         self.tick_interval_ms = ms;
+        Ok(())
     }
 
     /// Reset the clock to time 0.
+    ///
+    /// Preserves `tick_interval_ms` and `determinism` (construction-time config).
+    /// Resets `sim_time_ms`, `paused`, and `rate` to initial values.
     pub fn reset(&mut self) {
         self.sim_time_ms = 0;
         self.paused = false;
@@ -213,9 +246,12 @@ mod tests {
         clock.set_rate(2.0).unwrap();
         assert!((clock.rate() - 2.0).abs() < f64::EPSILON);
 
-        // Invalid rate.
+        // Invalid rates.
         assert!(clock.set_rate(0.0).is_err());
         assert!(clock.set_rate(-1.0).is_err());
+        assert!(matches!(clock.set_rate(f64::NAN), Err(ClockError::InvalidRate(r)) if r.is_nan()));
+        assert!(clock.set_rate(f64::INFINITY).is_err());
+        assert!(clock.set_rate(f64::NEG_INFINITY).is_err());
     }
 
     #[test]
@@ -278,10 +314,16 @@ mod tests {
     fn set_tick_interval() {
         let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
         assert_eq!(clock.tick_interval_ms(), 100);
-        clock.set_tick_interval(50);
+        clock.set_tick_interval(50).unwrap();
         assert_eq!(clock.tick_interval_ms(), 50);
         clock.tick().unwrap();
         assert_eq!(clock.sim_time_ms(), 50);
+
+        // Zero interval is invalid.
+        assert_eq!(
+            clock.set_tick_interval(0),
+            Err(ClockError::InvalidTickInterval(0))
+        );
     }
 
     #[test]

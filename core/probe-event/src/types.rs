@@ -43,7 +43,7 @@ impl SimTime {
     }
 
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // Acceptable: sim time in ms fits f64 mantissa for practical values.
+    #[allow(clippy::cast_precision_loss)] // Lossless up to 2^53 ms (~104 days). Beyond that, sub-ms precision is lost.
     pub fn as_secs_f64(self) -> f64 {
         self.0 as f64 / 1000.0
     }
@@ -56,7 +56,7 @@ impl std::fmt::Display for SimTime {
 }
 
 /// Common envelope attached to every recorded event.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
     pub event_id: EventId,
     pub sim_time: SimTime,

@@ -48,8 +48,9 @@ pub struct RunBundle {
     pub event_count: u64,
     /// Total duration in sim milliseconds.
     pub duration_ms: u64,
-    /// ISO 8601 creation timestamp.
-    pub created_at: String,
+    /// ISO 8601 creation timestamp. Set by caller or server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
 }
 
 impl RunBundle {
@@ -69,7 +70,7 @@ impl RunBundle {
             kpi,
             event_count,
             duration_ms,
-            created_at: String::new(), // Set by caller or server.
+            created_at: None,
         }
     }
 }

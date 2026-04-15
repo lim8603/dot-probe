@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,12 @@ impl CapabilityId {
 
     #[must_use]
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for CapabilityId {
+    fn borrow(&self) -> &str {
         &self.0
     }
 }
@@ -94,13 +101,13 @@ impl Capabilities {
     /// Check if this set contains a capability.
     #[must_use]
     pub fn has(&self, id: &str) -> bool {
-        self.entries.contains(&CapabilityId(id.to_owned()))
+        self.entries.contains(id)
     }
 
     /// Get the parameter for a capability, if any.
     #[must_use]
     pub fn param(&self, id: &str) -> Option<&serde_json::Value> {
-        self.parameters.get(&CapabilityId(id.to_owned()))
+        self.parameters.get(id)
     }
 }
 
@@ -110,7 +117,7 @@ impl Capabilities {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskSpec {
     pub task_id: Uuid,
-    /// Task type identifier (e.g. "navigate", "dock", "execute\_wi").
+    /// Task type identifier (e.g. "navigate", "dock", "execute_wi").
     pub task_type: String,
     /// Target node or location identifier.
     #[serde(skip_serializing_if = "Option::is_none")]

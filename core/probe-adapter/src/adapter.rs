@@ -52,9 +52,17 @@ pub trait RobotAdapter: Send + Sync {
     /// Returns [`AdapterError`] if the adapter is disconnected or the interrupt fails.
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError>;
 
-    /// Subscribe to robot state snapshots (position, battery, mode).
+    /// Take the robot state receiver (position, battery, mode).
+    ///
+    /// **One-shot**: the underlying `mpsc::Receiver` is created once at
+    /// construction and handed out here. A second call will return the
+    /// channel for a *new* internal sender, or may panic depending on the
+    /// adapter implementation. Treat this as a `take` semantic — call once
+    /// after construction and hold the receiver for the adapter's lifetime.
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated>;
 
-    /// Subscribe to task progress events (started, progress, completed, failed).
+    /// Take the task-event receiver (started, progress, completed, failed).
+    ///
+    /// **One-shot**: same `take` semantic as [`subscribe_state`](Self::subscribe_state).
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent>;
 }

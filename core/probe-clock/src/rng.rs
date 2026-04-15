@@ -6,7 +6,7 @@ use rand_chacha::ChaCha8Rng;
 ///
 /// All plugins and adapters **must** use this RNG instead of wall-time
 /// random sources (BR-004). Same seed → same sequence. Always.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SeededRng {
     seed: u64,
     inner: ChaCha8Rng,
@@ -39,7 +39,12 @@ impl SeededRng {
     }
 
     /// Generate a random `u32` in `[0, max)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `max == 0` (empty range).
     pub fn next_u32_below(&mut self, max: u32) -> u32 {
+        assert!(max > 0, "next_u32_below: max must be > 0");
         self.inner.random_range(0..max)
     }
 

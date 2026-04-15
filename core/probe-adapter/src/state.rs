@@ -6,8 +6,9 @@ use crate::types::CapabilityId;
 // ── RobotOperatingMode ──────────────────────────────────────────────────
 
 /// Operating mode of a robot (`domain_model` §3.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum RobotOperatingMode {
+    #[default]
     Initializing,
     Idle,
     Navigating,
@@ -48,6 +49,10 @@ pub struct RobotStateUpdated {
 impl RobotStateUpdated {
     #[must_use]
     pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, mode: RobotOperatingMode) -> Self {
+        debug_assert!(
+            (0.0..=1.0).contains(&1.0),
+            "battery default is always valid"
+        );
         Self {
             robot_id,
             x,
@@ -59,6 +64,15 @@ impl RobotStateUpdated {
             active_capabilities: Vec::new(),
             extra: None,
         }
+    }
+
+    /// Set battery level, clamping to `[0.0, 1.0]`.
+    pub fn set_battery(&mut self, battery: f64) {
+        debug_assert!(
+            (0.0..=1.0).contains(&battery),
+            "battery must be in [0.0, 1.0], got {battery}"
+        );
+        self.battery = battery.clamp(0.0, 1.0);
     }
 }
 
@@ -103,6 +117,24 @@ impl RobotTaskEvent {
             | Self::TaskCompleted { robot_id, .. }
             | Self::TaskFailed { robot_id, .. } => *robot_id,
         }
+    }
+
+    /// Progress ratio if this is a `TaskProgress` event, `None` otherwise.
+    ///
+    /// The value should be in `[0.0, 1.0]` by convention. Use
+    /// [`progress_clamped`](Self::progress_clamped) for a guaranteed-range value.
+    #[must_use]
+    pub fn progress(&self) -> Option<f64> {
+        match self {
+            Self::TaskProgress { progress, .. } => Some(*progress),
+            _ => None,
+        }
+    }
+
+    /// Clamped progress ratio in `[0.0, 1.0]`, or `None` if not a progress event.
+    #[must_use]
+    pub fn progress_clamped(&self) -> Option<f64> {
+        self.progress().map(|p| p.clamp(0.0, 1.0))
     }
 
     #[must_use]

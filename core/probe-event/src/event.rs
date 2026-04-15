@@ -5,7 +5,7 @@ use crate::types::EventEnvelope;
 /// A recorded event in the Probe system.
 ///
 /// Every variant carries an `EventEnvelope` for tracing and ordering.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ProbeEvent {
     // ── Clock ───────────────────────────────────────────────────────
@@ -13,7 +13,9 @@ pub enum ProbeEvent {
         envelope: EventEnvelope,
         solution_id: String,
         seed: u64,
+        /// Determinism level (0 = `FullyDeterministic`, 1 = `SemiDeterministic`, 2 = `NonDeterministic`).
         determinism_level: u8,
+        /// Simulation fidelity (0 = Low/Logic, 1 = Medium/Kinematics, 2 = High/Dynamics).
         fidelity: u8,
     },
     SimulationStopped {
@@ -71,6 +73,7 @@ pub enum ProbeEvent {
         envelope: EventEnvelope,
         robot_id: String,
         step_id: String,
+        /// Step execution status (e.g. "ok", "failed", "skipped").
         status: String,
     },
 
@@ -97,6 +100,7 @@ pub enum ProbeEvent {
         envelope: EventEnvelope,
         source: String,
         alarm_code: String,
+        /// Alarm severity grade (e.g. "Emergency", "Critical", "Warning", "Info").
         grade: String,
         message: String,
     },
@@ -162,6 +166,33 @@ impl ProbeEvent {
     #[must_use]
     pub fn sim_time(&self) -> crate::types::SimTime {
         self.envelope().sim_time
+    }
+
+    /// Discriminant name matching the serde `type` tag.
+    #[must_use]
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::SimulationStarted { .. } => "SimulationStarted",
+            Self::SimulationStopped { .. } => "SimulationStopped",
+            Self::MissionStarted { .. } => "MissionStarted",
+            Self::MissionCompleted { .. } => "MissionCompleted",
+            Self::MissionFailed { .. } => "MissionFailed",
+            Self::TaskStarted { .. } => "TaskStarted",
+            Self::TaskCompleted { .. } => "TaskCompleted",
+            Self::TaskFailed { .. } => "TaskFailed",
+            Self::RobotStateUpdated { .. } => "RobotStateUpdated",
+            Self::InstructionDownloaded { .. } => "InstructionDownloaded",
+            Self::InstructionStepReported { .. } => "InstructionStepReported",
+            Self::ZoneEntryGranted { .. } => "ZoneEntryGranted",
+            Self::ZoneEntryDenied { .. } => "ZoneEntryDenied",
+            Self::EmergencyTriggered { .. } => "EmergencyTriggered",
+            Self::AlarmRaised { .. } => "AlarmRaised",
+            Self::AlarmCleared { .. } => "AlarmCleared",
+            Self::WorldStateChanged { .. } => "WorldStateChanged",
+            Self::OrderReceived { .. } => "OrderReceived",
+            Self::OrderCompleted { .. } => "OrderCompleted",
+            Self::OrderFailed { .. } => "OrderFailed",
+        }
     }
 }
 

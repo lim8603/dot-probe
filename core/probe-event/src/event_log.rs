@@ -63,15 +63,13 @@ impl EventLog {
     }
 
     /// Events within a sim time range (inclusive).
+    ///
+    /// Leverages monotonic ordering for O(log n) binary search.
     #[must_use]
-    pub fn events_in_range(&self, from: SimTime, to: SimTime) -> Vec<&ProbeEvent> {
-        self.events
-            .iter()
-            .filter(|e| {
-                let t = e.sim_time();
-                t >= from && t <= to
-            })
-            .collect()
+    pub fn events_in_range(&self, from: SimTime, to: SimTime) -> &[ProbeEvent] {
+        let start = self.events.partition_point(|e| e.sim_time() < from);
+        let end = self.events.partition_point(|e| e.sim_time() <= to);
+        &self.events[start..end]
     }
 
     /// Events matching a specific type name (JSON `type` tag).
@@ -79,7 +77,7 @@ impl EventLog {
     pub fn events_by_type(&self, type_name: &str) -> Vec<&ProbeEvent> {
         self.events
             .iter()
-            .filter(|e| event_type_name(e) == type_name)
+            .filter(|e| e.type_name() == type_name)
             .collect()
     }
 
@@ -105,32 +103,6 @@ impl EventLog {
             log.append(event)?;
         }
         Ok(log)
-    }
-}
-
-/// Extract the discriminant name from a `ProbeEvent`.
-fn event_type_name(event: &ProbeEvent) -> &'static str {
-    match event {
-        ProbeEvent::SimulationStarted { .. } => "SimulationStarted",
-        ProbeEvent::SimulationStopped { .. } => "SimulationStopped",
-        ProbeEvent::MissionStarted { .. } => "MissionStarted",
-        ProbeEvent::MissionCompleted { .. } => "MissionCompleted",
-        ProbeEvent::MissionFailed { .. } => "MissionFailed",
-        ProbeEvent::TaskStarted { .. } => "TaskStarted",
-        ProbeEvent::TaskCompleted { .. } => "TaskCompleted",
-        ProbeEvent::TaskFailed { .. } => "TaskFailed",
-        ProbeEvent::RobotStateUpdated { .. } => "RobotStateUpdated",
-        ProbeEvent::InstructionDownloaded { .. } => "InstructionDownloaded",
-        ProbeEvent::InstructionStepReported { .. } => "InstructionStepReported",
-        ProbeEvent::ZoneEntryGranted { .. } => "ZoneEntryGranted",
-        ProbeEvent::ZoneEntryDenied { .. } => "ZoneEntryDenied",
-        ProbeEvent::EmergencyTriggered { .. } => "EmergencyTriggered",
-        ProbeEvent::AlarmRaised { .. } => "AlarmRaised",
-        ProbeEvent::AlarmCleared { .. } => "AlarmCleared",
-        ProbeEvent::WorldStateChanged { .. } => "WorldStateChanged",
-        ProbeEvent::OrderReceived { .. } => "OrderReceived",
-        ProbeEvent::OrderCompleted { .. } => "OrderCompleted",
-        ProbeEvent::OrderFailed { .. } => "OrderFailed",
     }
 }
 

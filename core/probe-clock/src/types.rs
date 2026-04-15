@@ -13,6 +13,16 @@ pub enum DeterminismLevel {
     NonDeterministic = 2,
 }
 
+impl std::fmt::Display for DeterminismLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FullyDeterministic => write!(f, "Level 0 (Fully Deterministic)"),
+            Self::SemiDeterministic => write!(f, "Level 1 (Semi-Deterministic)"),
+            Self::NonDeterministic => write!(f, "Level 2 (Non-Deterministic)"),
+        }
+    }
+}
+
 /// Simulation fidelity level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SimulationFidelity {
@@ -22,6 +32,16 @@ pub enum SimulationFidelity {
     Medium = 1,
     /// Full dynamics simulation (slow, accurate).
     High = 2,
+}
+
+impl std::fmt::Display for SimulationFidelity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Low => write!(f, "Low (Logic Only)"),
+            Self::Medium => write!(f, "Medium (Kinematics)"),
+            Self::High => write!(f, "High (Full Dynamics)"),
+        }
+    }
 }
 
 #[cfg(test)]
