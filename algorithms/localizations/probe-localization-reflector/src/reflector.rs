@@ -11,7 +11,7 @@
 
 use probe_device::ScanData;
 use probe_math::coord::local_to_global;
-use probe_port_localization::{
+use probe_localization::{
     LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
 };
 use probe_robot::Pose;

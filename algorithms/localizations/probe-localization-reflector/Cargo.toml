@@ -10,7 +10,7 @@ description = "Reflector-based LocalizationPort implementation — SVD pose, HDO
 probe-robot = { path = "../../../core/probe-robot" }
 probe-math = { path = "../../../core/probe-math" }
 probe-device = { path = "../../../core/probe-device" }
-probe-port-localization = { path = "../../../core/probe-port-localization" }
+probe-localization = { path = "../../../core/probe-localization" }
 
 [lints]
 workspace = true

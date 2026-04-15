@@ -9,9 +9,9 @@
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel as cbc;
-use probe_port_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
-use probe_port_navigation::{NavigationInput, NavigationOutput, NavigationPort};
-use probe_port_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
+use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
+use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
+use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::Pose;
 
@@ -482,9 +482,9 @@ fn perception_loop(
 mod tests {
     use super::*;
     use probe_adapter::types::{capability, Capabilities};
-    use probe_port_localization::StubLocalization;
-    use probe_port_navigation::StubNavigation;
-    use probe_port_perception::StubPerception;
+    use probe_localization::StubLocalization;
+    use probe_navigation::StubNavigation;
+    use probe_perception::StubPerception;
     fn test_config() -> ControlThreadConfig {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);

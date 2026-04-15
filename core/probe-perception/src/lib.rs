@@ -1,6 +1,6 @@
 //! `PerceptionPort` trait — pluggable robot perception/obstacle detection algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-port-{slot}/`
+//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
 //! crate. Implementations live under `algorithms/perceptions/probe-perception-{name}/`.
 //!
 //! # Design

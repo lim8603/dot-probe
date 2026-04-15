@@ -4,7 +4,7 @@
 //!
 //! Also computes HDOP for `PoseQuality` judgment (ADR-011).
 
-use probe_port_localization::PoseQuality;
+use probe_localization::PoseQuality;
 use probe_robot::Pose;
 
 use crate::reflector_types::{MatchedPair, ReflectorConfig};

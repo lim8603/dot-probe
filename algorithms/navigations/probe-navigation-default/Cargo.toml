@@ -10,7 +10,7 @@ description = "Default NavigationPort stack — A*, path smoothing, MPPI, Node-L
 probe-robot = { path = "../../../core/probe-robot" }
 probe-math = { path = "../../../core/probe-math" }
 probe-world = { path = "../../../core/probe-world" }
-probe-port-navigation = { path = "../../../core/probe-port-navigation" }
+probe-navigation = { path = "../../../core/probe-navigation" }
 probe-perception-traversal-grid = { path = "../../perceptions/probe-perception-traversal-grid" }
 serde = { workspace = true }
 thiserror = { workspace = true }

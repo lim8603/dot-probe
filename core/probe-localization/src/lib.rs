@@ -1,6 +1,6 @@
 //! `LocalizationPort` trait — pluggable robot localization algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-port-{slot}/`
+//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
 //! crate. Implementations live under `algorithms/localizations/probe-localization-{name}/`.
 //!
 //! # Design

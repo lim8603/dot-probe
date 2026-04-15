@@ -765,12 +765,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-localization"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-robot",
+]
+
+[[package]]
 name = "probe-localization-reflector"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-localization",
  "probe-math",
- "probe-port-localization",
  "probe-robot",
 ]
 
@@ -783,12 +791,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-navigation"
+version = "0.1.0"
+dependencies = [
+ "probe-robot",
+]
+
+[[package]]
 name = "probe-navigation-default"
 version = "0.1.0"
 dependencies = [
  "probe-math",
+ "probe-navigation",
  "probe-perception-traversal-grid",
- "probe-port-navigation",
  "probe-robot",
  "probe-world",
  "rand 0.8.5",
@@ -796,6 +811,14 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "probe-perception"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "probe-robot",
 ]
 
 [[package]]
@@ -807,31 +830,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-port-control-profile"
+name = "probe-profile"
 version = "0.1.0"
-
-[[package]]
-name = "probe-port-localization"
-version = "0.1.0"
-dependencies = [
- "probe-device",
- "probe-robot",
-]
-
-[[package]]
-name = "probe-port-navigation"
-version = "0.1.0"
-dependencies = [
- "probe-robot",
-]
-
-[[package]]
-name = "probe-port-perception"
-version = "0.1.0"
-dependencies = [
- "probe-device",
- "probe-robot",
-]
 
 [[package]]
 name = "probe-proto"
@@ -865,9 +865,9 @@ dependencies = [
  "crossbeam-channel",
  "probe-adapter",
  "probe-clock",
- "probe-port-localization",
- "probe-port-navigation",
- "probe-port-perception",
+ "probe-localization",
+ "probe-navigation",
+ "probe-perception",
  "probe-robot",
  "thiserror",
  "tokio",

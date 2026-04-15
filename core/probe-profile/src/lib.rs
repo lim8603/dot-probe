@@ -9,7 +9,7 @@
 //! crates, each binding a specific combination of `Kinematics`, `Scanner`,
 //! `Localization`, etc. plugins.
 //!
-//! Per ADR-013, this trait lives in its own `core/probe-port-control-profile/`
+//! Per ADR-013, this trait lives in its own `core/probe-profile/`
 //! crate so that it follows the slot-unit rule and external implementers can
 //! build custom robot model frameworks.
 
@@ -44,7 +44,7 @@ pub enum ProfileFamily {
 /// # Example
 ///
 /// ```ignore
-/// use probe_port_control_profile::{ControlProfile, ProfileFamily};
+/// use probe_profile::{ControlProfile, ProfileFamily};
 ///
 /// pub struct WarehouseAgvProfile;
 ///

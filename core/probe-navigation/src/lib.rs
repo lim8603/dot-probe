@@ -1,6 +1,6 @@
 //! `NavigationPort` trait — pluggable robot navigation/path planning algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-port-{slot}/`
+//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
 //! crate. Implementations live under `algorithms/navigations/probe-navigation-{name}/`.
 //!
 //! # Design

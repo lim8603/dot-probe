@@ -10,9 +10,9 @@ description = "Process architecture — RT control/safety threads, algorithm thr
 probe-robot = { path = "../probe-robot" }
 probe-adapter = { path = "../probe-adapter" }
 probe-clock = { path = "../probe-clock" }
-probe-port-localization = { path = "../probe-port-localization" }
-probe-port-navigation = { path = "../probe-port-navigation" }
-probe-port-perception = { path = "../probe-port-perception" }
+probe-localization = { path = "../probe-localization" }
+probe-navigation = { path = "../probe-navigation" }
+probe-perception = { path = "../probe-perception" }
 tokio = { workspace = true }
 crossbeam-channel = { workspace = true }
 tracing = { workspace = true }

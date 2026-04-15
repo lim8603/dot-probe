@@ -11,16 +11,16 @@ members = [
     "core/probe-robot",
     "core/probe-runtime",
     "core/probe-tests",
-    # ADR-013: Port trait crates (1 trait = 1 core crate)
-    "core/probe-port-localization",
-    "core/probe-port-navigation",
-    "core/probe-port-perception",
+    # Port trait crates (1 trait = 1 core crate)
+    "core/probe-localization",
+    "core/probe-navigation",
+    "core/probe-perception",
     # TASK-039: Signal filtering utilities
     "core/probe-filter",
     # TASK-037: Alarm management
     "core/probe-alarm",
-    # ADR-014: ControlProfile trait
-    "core/probe-port-control-profile",
+    # ADR-014: Profile traits
+    "core/probe-profile",
     # Communication adapters
     "adapters/probe-adapter-sim",
     "adapters/probe-adapter-vda5050",

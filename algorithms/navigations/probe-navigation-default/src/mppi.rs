@@ -677,7 +677,7 @@ pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
 
 // ── NavigationPort adapter ─────────────────────────────────────────────
 
-use probe_port_navigation::{NavigationPort, NavigationInput, NavigationOutput};
+use probe_navigation::{NavigationPort, NavigationInput, NavigationOutput};
 
 /// MPPI-based [`NavigationPort`] implementation.
 ///
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn navigator_no_goal_returns_zero() {
-        use probe_port_navigation::NavigationPort;
+        use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
         let input = NavigationInput {
             pose: Pose::new(0.0, 0.0, 0.0),
@@ -1103,7 +1103,7 @@ mod tests {
 
     #[test]
     fn navigator_with_goal_produces_motion() {
-        use probe_port_navigation::NavigationPort;
+        use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(2.0, 0.0, 0.0));
         nav.set_path(simple_path());
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[test]
     fn navigator_detects_arrival() {
-        use probe_port_navigation::NavigationPort;
+        use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(1.0, 0.0, 0.0));
 
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn navigator_cancel_stops() {
-        use probe_port_navigation::NavigationPort;
+        use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
         nav.set_goal(Pose::new(2.0, 0.0, 0.0));
         assert!(nav.has_goal());
@@ -1153,7 +1153,7 @@ mod tests {
 
     #[test]
     fn navigator_name_and_interval() {
-        use probe_port_navigation::NavigationPort;
+        use probe_navigation::NavigationPort;
         let nav = make_navigator();
         assert_eq!(nav.name(), "MppiNavigator");
         assert_eq!(nav.interval_ms(), 50);

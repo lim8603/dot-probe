@@ -1,10 +1,10 @@
 [package]
-name = "probe-port-perception"
+name = "probe-localization"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "PerceptionPort trait — pluggable robot perception/obstacle detection algorithms (ADR-013)."
+description = "LocalizationPort trait — pluggable robot localization algorithms (ADR-013)."
 
 [dependencies]
 probe-robot = { path = "../probe-robot" }

@@ -16,7 +16,7 @@
 //! - Dynamic TF between SLAM and reflector frames
 //! - Drift correction with absolute anchors
 
-use probe_port_localization::{
+use probe_localization::{
     LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
 };
 use probe_robot::Pose;
@@ -256,7 +256,7 @@ fn quality_rank(q: PoseQuality) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_port_localization::StubLocalization;
+    use probe_localization::StubLocalization;
 
     /// Test source that returns a fixed quality.
     struct FixedQualitySource {

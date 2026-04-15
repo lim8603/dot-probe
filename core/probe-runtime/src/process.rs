@@ -4,9 +4,9 @@
 //! AlgorithmThreads, AsyncBridge, and Supervisor in one call.
 //! `shutdown()` tears everything down gracefully.
 
-use probe_port_localization::LocalizationPort;
-use probe_port_navigation::NavigationPort;
-use probe_port_perception::PerceptionPort;
+use probe_localization::LocalizationPort;
+use probe_navigation::NavigationPort;
+use probe_perception::PerceptionPort;
 use probe_robot::runtime::RobotRuntimeConfig;
 
 use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
@@ -214,9 +214,9 @@ impl Drop for RobotProcess {
 mod tests {
     use super::*;
     use probe_adapter::types::{capability, Capabilities};
-    use probe_port_localization::StubLocalization;
-    use probe_port_navigation::StubNavigation;
-    use probe_port_perception::StubPerception;
+    use probe_localization::StubLocalization;
+    use probe_navigation::StubNavigation;
+    use probe_perception::StubPerception;
     use probe_robot::types::Pose;
 
     fn test_process_config() -> RobotProcessConfig {

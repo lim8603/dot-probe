@@ -1,6 +1,6 @@
 //! Data types and configuration for reflector-based localization.
 
-use probe_port_localization::PoseQuality;
+use probe_localization::PoseQuality;
 use probe_robot::Pose;
 
 // ── Reflector map ────────────────────────────────────────────────────
