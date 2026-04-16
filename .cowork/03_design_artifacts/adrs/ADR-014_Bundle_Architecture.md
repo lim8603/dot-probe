@@ -125,12 +125,12 @@ name = "robot-bundle-warehouse-agv"
 version = "0.1.0"
 
 [dependencies]
-probe-port-control-profile = { path = "../../core/probe-port-control-profile" }
-probe-kinematics-doublesteer = { path = "../../kinematics/probe-kinematics-doublesteer" }   # MS-009
-probe-scanner-r2000          = { path = "../../devices/scanners/probe-scanner-r2000" }       # MS-010
-probe-localization-reflector = { path = "../../algorithms/localizations/probe-localization-reflector" }
-probe-navigation-default     = { path = "../../algorithms/navigations/probe-navigation-default" }
-probe-perception-traversal-grid = { path = "../../algorithms/perceptions/probe-perception-traversal-grid" }
+probe-profile = { path = "../../core/probe-profile" }
+probe-kinematics-doublesteer = { path = "../../plugins/kinematics/probe-kinematics-doublesteer" }   # MS-009
+probe-scanner-r2000          = { path = "../../plugins/devices/scanners/probe-scanner-r2000" }       # MS-010
+probe-localization-reflector = { path = "../../plugins/localizations/probe-localization-reflector" }
+probe-navigation-default     = { path = "../../plugins/navigations/probe-navigation-default" }
+probe-perception-traversal-grid = { path = "../../plugins/perceptions/probe-perception-traversal-grid" }
 # ... 등등
 ```
 

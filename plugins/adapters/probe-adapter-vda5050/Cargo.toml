@@ -7,7 +7,7 @@ repository.workspace = true
 description = "VDA5050 3.0 domain types and Probe mapping layer (draft — no MQTT I/O)."
 
 [dependencies]
-probe-adapter = { path = "../../core/probe-adapter" }
+probe-adapter = { path = "../../../core/probe-adapter" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

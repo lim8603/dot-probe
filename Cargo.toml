@@ -21,13 +21,13 @@ members = [
     "core/probe-alarm",
     # ADR-014: Profile traits
     "core/probe-profile",
-    # Communication adapters
-    "adapters/probe-adapter-sim",
-    "adapters/probe-adapter-vda5050",
-    # ADR-013: Algorithm slot implementations (algorithms/{slot}s/probe-{slot}-{name})
-    "algorithms/localizations/probe-localization-reflector",
-    "algorithms/navigations/probe-navigation-default",
-    "algorithms/perceptions/probe-perception-traversal-grid",
+    # Communication adapters (Deprecated — plugins/interfaces/ 로 점진 통합)
+    "plugins/adapters/probe-adapter-sim",
+    "plugins/adapters/probe-adapter-vda5050",
+    # ADR-013: Plugin slot implementations (plugins/{slot}s/probe-{slot}-{name})
+    "plugins/localizations/probe-localization-reflector",
+    "plugins/navigations/probe-navigation-default",
+    "plugins/perceptions/probe-perception-traversal-grid",
 ]
 
 [workspace.package]

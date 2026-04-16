@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-13 (#023) |
-| 참조 세션 로그 | session_2026-04-13_001.md (#023) |
+| 마지막 갱신일 | 2026-04-16 (#026) |
+| 참조 세션 로그 | session_2026-04-16_001.md (#026) |
 
 ---
 
@@ -56,22 +56,21 @@
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-4. **ADR-001 dispatch/interrupt 재점검** — HostInterfacePort 적용 여부
+1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, algorithms/)
+2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+5. **ADR-013 amendment 검토**: algorithms/{slot}s/에 `{slot}-common` 크레이트 convention 추가 여부
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #023**: ADR-015 Fleet Server Internal Architecture 확정
-- **ADR-015**: Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리
-- **core/probe-fleet/ 신설 결정**: Fleet 도메인을 core 레이어에 별도 크레이트로 배치
-- **Robot Session Actor**: lim8603 제안 — 로봇 인스턴스가 자기 상태 갱신, 외부는 읽기만 (Actor + Digital Twin)
-- **Host/Client 연동 패턴**: 안전/중단 = Fast Path, 운영/계획 = 다음 tick
-- **Dead Reckoning**: 선형 보간 시작, 필요 시 곡선 전환
-- **장애 격리**: 도메인 레벨 종속 — 상세 정책은 Fleet 도메인 구현 시 별도 논의
+- **세션 #026**: 루트 디렉토리 구조 개선 — `plugins/` 도입, ADR-013 Amendment
+- **구조 변경**: C-2 카테고리 12개 → `plugins/` 하위 이동, `algorithms/` 해체, 루트 18개 → 7개
+- **네이밍 통일**: `probe-{slot}-{name}` free-form (sim, 알고리즘, 벤더, 프로토콜)
+- **ADR 갱신**: ADR-013 본문 + ADR-004/006/011/014 amendment box
+- **검증**: 757 tests 통과, 0 failed
 
 ---
 
