@@ -73,7 +73,7 @@
 | `devices/` | 카테고리 폴더 | scanner, imu, bms, vision, iomap, joystick, mcu | Robot |
 | `attachments/` | 카테고리 폴더 | conveyor, lift, manipulator | Robot |
 | `kinematics/` | 슬롯 폴더 | kinematics | Robot |
-| `orchestration/` | 카테고리 폴더 | scheduler, fleet-planner, traffic | Fleet |
+| `orchestration/` | 카테고리 폴더 | scheduler, router, traffic | Fleet |
 | `facilities/` | 슬롯 폴더 | facility (door, elevator, charger, autogate) | Fleet |
 | `builtins/` | 카테고리 폴더 | mcs, wms (간이 상위 시스템 서버) | Fleet |
 | `services/` | 슬롯 폴더 | service (opcua, mqtt-pub, rest, custom) | Fleet |
@@ -117,7 +117,7 @@ probe/
 │   ├── probe-kinematics/               ⏳ (MS-009)
 │   ├── probe-scanner/, -imu/, -bms/, ...   ⏳ (MS-010)
 │   ├── probe-conveyor/, -lift/, -manipulator/ ⏳ (MS-010)
-│   ├── probe-scheduler/, -traffic/, -fleet-planner/ ⏳ (MS-005)
+│   ├── probe-scheduler/, -traffic/, -router/ ⏳ (MS-005)
 │   ├── probe-facility/, -service/, -video/, -cctv/ ⏳ (MS-011)
 │   └── probe-fleet-interface/, -host-interface/, -hmi-remote/, -hmi-panel/ ⏳ (MS-011)
 │
@@ -134,7 +134,7 @@ probe/
 │   │   └── conveyors/, lifts/, manipulators/
 │   ├── kinematics/                      슬롯 폴더 ⏳ (MS-009)
 │   ├── orchestration/                   카테고리 폴더 ⏳ (MS-005)
-│   │   └── schedulers/, fleet-planners/, traffics/
+│   │   └── schedulers/, routers/, traffics/
 │   ├── facilities/                      슬롯 폴더 ⏳ (MS-011)
 │   ├── builtins/                        카테고리 폴더 ⏳ (MS-011)
 │   │   └── mcs/, wms/
@@ -235,7 +235,7 @@ ADR-001/002/003/005/007/008/009/010 은 본 ADR 과 직교하므로 amend 불필
 | `kinematics/` 4종 + `core/probe-port-kinematics/` | MS-009 (TASK-068+) | ForwardKinematics trait 이동, motor/motion 일부 분리 검토 |
 | `devices/scanners/, imus/, bms/, visions/, joysticks/, iomaps/` + 각 core | MS-010 (TASK-081+) | 기존 `core/probe-device` 해체 |
 | `attachments/conveyors/, lifts/, manipulators/` + 각 core | MS-010 | Attachment Port trait 정의 |
-| `orchestration/schedulers/, traffics/, fleet-planners/` + 각 core | MS-005 (TASK-044+) | Fleet Orchestrator Port trait 신설 |
+| `orchestration/schedulers/, traffics/, routers/` + 각 core | MS-005 (TASK-044+) | Fleet Orchestrator Port trait 신설 |
 | `builtins/mcs/, wms/` | MS-011 (TASK-095) | 간이 상위 시스템 서버 (MCS/WMS) |
 | `facilities/, services/, streams/videos/, cctvs/` + 각 core | MS-011 (TASK-090+) | Fleet 시설/서비스/스트리밍 |
 | `interfaces/fleet-interfaces/, host-interfaces/, hmi-remotes/, hmi-panels/` + 각 core | MS-011 | 통신 인터페이스 (Fleet↔Robot, Fleet↔Host, HMI) |

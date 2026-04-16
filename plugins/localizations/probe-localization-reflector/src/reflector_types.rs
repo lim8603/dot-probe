@@ -60,6 +60,10 @@ impl ReflectorMap {
     pub fn is_empty(&self) -> bool { self.landmarks.is_empty() }
 
     /// Access a landmark by index.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `idx >= self.len()`.
     #[must_use]
     pub fn get(&self, idx: usize) -> &Landmark { &self.landmarks[idx] }
 
@@ -68,6 +72,10 @@ impl ReflectorMap {
     pub fn landmarks(&self) -> &[Landmark] { &self.landmarks }
 
     /// Pairwise distance between two landmarks (by index).
+    ///
+    /// # Panics
+    ///
+    /// Panics if either index is out of bounds.
     #[must_use]
     pub fn distance(&self, i: usize, j: usize) -> f64 { self.pairwise[i][j] }
 
@@ -174,6 +182,10 @@ pub struct ReflectorConfig {
     /// Enable scan-time motion compensation.
     pub motion_compensation: bool,
 
+    // ── Timing ──
+    /// Localization update interval in milliseconds.
+    pub interval_ms: u64,
+
     // ── Scanner geometry ──
     /// Scanner mounting offset from robot center: (x, y, theta).
     pub scanner_offset: (f64, f64, f64),
@@ -200,6 +212,8 @@ impl Default for ReflectorConfig {
             max_residual: 0.15,
             // Motion compensation
             motion_compensation: true,
+            // Timing
+            interval_ms: 50,
             // Scanner
             scanner_offset: (0.0, 0.0, 0.0),
         }

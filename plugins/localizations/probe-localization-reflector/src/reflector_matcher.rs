@@ -1,10 +1,13 @@
 //! Triangle-based reflector matching.
 //!
-//! distance-hash + vote algorithm achieving O(R²×L) average case.
+//! Uses distance-hash + vote algorithm achieving O(R²×L) average case
+//! (where R = detected count, L = landmark count).
 //!
 //! Two matching modes:
 //! - **Triangle matching** (initialization / recovery): geometry-only, no prior pose needed
 //! - **Position-based matching** (tracking): fast nearest-neighbor using known pose
+
+use std::collections::HashMap;
 
 use probe_math::coord::global_to_local;
 
@@ -16,13 +19,17 @@ use crate::reflector_types::{
 
 /// Match detected reflectors to map landmarks using triangle geometry.
 ///
-/// Algorithm:
-/// 1. For each pair of detected reflectors, compute their distance.
-/// 2. Find landmark pairs with matching distance (via pairwise cache).
-/// 3. For each candidate pair, try all third detected reflectors against
-///    remaining landmarks — validate triangle (side lengths + chirality).
-/// 4. Accumulate votes: `votes[detected_idx][landmark_idx] += 1`.
+/// Algorithm (distance-hash accelerated):
+/// 1. Build a hash map: landmark pair distance (bucketed) → list of (li, lj).
+/// 2. For each pair of detected reflectors, look up landmark pairs with
+///    matching distance via hash.
+/// 3. For each candidate pair, try all third detected reflectors — use
+///    distance pre-filter before full triangle validation.
+/// 4. Accumulate votes per validated triangle (each triangle votes once
+///    per `(detected, landmark)` pair to avoid bias).
 /// 5. Assign best-voted landmark to each detected reflector.
+///
+/// Average complexity: O(R² × B × R) where B = average bucket size (≪ L²).
 #[must_use]
 pub fn match_by_triangle(
     detected: &[DetectedReflector],
@@ -31,7 +38,7 @@ pub fn match_by_triangle(
 ) -> Vec<MatchedPair> {
     let r = detected.len();
     let l = map.len();
-    if r < 2 || l < 2 {
+    if r < 3 || l < 3 {
         return Vec::new();
     }
 
@@ -40,30 +47,66 @@ pub fn match_by_triangle(
 
     let dist_tol = config.max_distance_error;
     let angle_tol = config.max_angle_error;
+    let bucket_size = config.distance_bucket_size;
 
-    // For each detected pair (i, j)
+    // 1. Build distance-hash: bucket_key → Vec<(li, lj)>
+    let mut dist_hash: HashMap<i64, Vec<(usize, usize)>> = HashMap::new();
+    for li in 0..l {
+        for lj in (li + 1)..l {
+            let d = map.distance(li, lj);
+            let key = (d / bucket_size).round() as i64;
+            dist_hash.entry(key).or_default().push((li, lj));
+        }
+    }
+
+    // Pre-compute detected pairwise distances
+    let mut det_dist = vec![vec![0.0f64; r]; r];
     for i in 0..r {
         for j in (i + 1)..r {
-            let d_det = dist_2d(
-                detected[i].x, detected[i].y,
-                detected[j].x, detected[j].y,
-            );
+            let d = dist_2d(detected[i].x, detected[i].y, detected[j].x, detected[j].y);
+            det_dist[i][j] = d;
+            det_dist[j][i] = d;
+        }
+    }
 
-            // Find landmark pairs with matching distance
-            for li in 0..l {
-                for lj in (li + 1)..l {
+    // 2. For each detected pair (i, j), look up matching landmark pairs
+    for i in 0..r {
+        for j in (i + 1)..r {
+            let d_det = det_dist[i][j];
+            let center_key = (d_det / bucket_size).round() as i64;
+
+            // Check adjacent buckets to handle tolerance across bucket boundaries
+            for key_offset in -1i64..=1 {
+                let key = center_key + key_offset;
+                let candidates = match dist_hash.get(&key) {
+                    Some(v) => v,
+                    None => continue,
+                };
+
+                for &(li, lj) in candidates {
                     let d_lmk = map.distance(li, lj);
                     if (d_det - d_lmk).abs() > dist_tol {
                         continue;
                     }
 
-                    // Try all third points
+                    // 3. Try all third detected points with distance pre-filter
                     for k in 0..r {
                         if k == i || k == j {
                             continue;
                         }
+                        // Pre-filter: check d(i,k) against at least one landmark pair
+                        let d_ik = det_dist[i][k];
+                        let d_jk = det_dist[j][k];
+
                         for lk in 0..l {
                             if lk == li || lk == lj {
+                                continue;
+                            }
+                            // Distance pre-filter on remaining two sides
+                            if (d_ik - map.distance(li, lk)).abs() > dist_tol {
+                                continue;
+                            }
+                            if (d_jk - map.distance(lj, lk)).abs() > dist_tol {
                                 continue;
                             }
 
@@ -77,6 +120,7 @@ pub fn match_by_triangle(
                                 dist_tol,
                                 angle_tol,
                             ) {
+                                // Vote once per validated triangle
                                 votes[i][li] += 1;
                                 votes[j][lj] += 1;
                                 votes[k][lk] += 1;
@@ -122,9 +166,14 @@ fn validate_triangle(
         }
     }
 
-    // Chirality (same winding order)
+    // Reject degenerate (collinear) triangles
     let cross_det = cross_2d(det[0], det[1], det[2]);
     let cross_lmk = cross_2d(lmk[0], lmk[1], lmk[2]);
+    if cross_det.abs() < 1e-9 || cross_lmk.abs() < 1e-9 {
+        return false;
+    }
+
+    // Chirality (same winding order)
     cross_det.signum() == cross_lmk.signum()
 }
 
@@ -147,6 +196,14 @@ pub fn match_by_position(
     let mut result = Vec::new();
     let mut used_landmarks: Vec<bool> = vec![false; map.len()];
 
+    // Pre-compute landmark positions in scanner frame (avoids repeated trig)
+    let local_landmarks: Vec<(f64, f64)> = (0..map.len())
+        .map(|j| global_to_local(
+            map.get(j).x, map.get(j).y,
+            scanner_pose_x, scanner_pose_y, scanner_pose_theta,
+        ))
+        .collect();
+
     // Sort detected by distance (closest first — less likely to be outlier)
     let mut sorted_idx: Vec<usize> = (0..detected.len()).collect();
     sorted_idx.sort_by(|&a, &b| detected[a].distance.partial_cmp(&detected[b].distance)
@@ -163,12 +220,7 @@ pub fn match_by_position(
                 continue;
             }
 
-            // Transform landmark to scanner frame
-            let (lx, ly) = global_to_local(
-                map.get(lj).x, map.get(lj).y,
-                scanner_pose_x, scanner_pose_y, scanner_pose_theta,
-            );
-
+            let (lx, ly) = local_landmarks[lj];
             let dx = det.x - lx;
             let dy = det.y - ly;
             let d2 = dx * dx + dy * dy;
@@ -227,11 +279,11 @@ fn assign_matches(
     }
 
     // Resolve conflicts: if multiple detected map to the same landmark,
-    // keep the one with higher votes (ties: keep closer)
+    // keep the one with higher votes; ties broken by closer distance
     let mut used_landmarks: Vec<bool> = vec![false; l];
     let mut result = Vec::new();
 
-    // Sort by vote count descending
+    // Sort by vote count descending, then by distance ascending for tie-break
     let mut sorted_di: Vec<usize> = (0..r)
         .filter(|&di| best[di].is_some())
         .collect();
@@ -239,6 +291,8 @@ fn assign_matches(
         let va = best[a].unwrap().1;
         let vb = best[b].unwrap().1;
         vb.cmp(&va)
+            .then_with(|| detected[a].distance.partial_cmp(&detected[b].distance)
+                .unwrap_or(std::cmp::Ordering::Equal))
     });
 
     for di in sorted_di {

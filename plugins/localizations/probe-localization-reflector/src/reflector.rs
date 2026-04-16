@@ -30,6 +30,8 @@ pub struct ReflectorLocalization {
     state: LocState,
     last_pose: Pose,
     estimate: LocalizationEstimate,
+    /// Cached detailed result for diagnostics/visualization.
+    last_detailed: ReflectorLocalizationResult,
 }
 
 impl ReflectorLocalization {
@@ -47,6 +49,13 @@ impl ReflectorLocalization {
                 accuracy: None,
                 timestamp_ms: 0,
             },
+            last_detailed: ReflectorLocalizationResult {
+                pose: Pose::ORIGIN,
+                quality: PoseQuality::Lost,
+                matched_count: 0,
+                hdop: f64::INFINITY,
+                matched_pairs: Vec::new(),
+            },
         }
     }
 
@@ -56,14 +65,8 @@ impl ReflectorLocalization {
 
     /// Latest detailed result (for diagnostics/visualization).
     #[must_use]
-    pub fn last_result(&self) -> ReflectorLocalizationResult {
-        ReflectorLocalizationResult {
-            pose: self.estimate.pose,
-            quality: self.estimate.quality,
-            matched_count: 0,
-            hdop: f64::INFINITY,
-            matched_pairs: Vec::new(),
-        }
+    pub fn last_result(&self) -> &ReflectorLocalizationResult {
+        &self.last_detailed
     }
 
     /// Scanner pose in map frame (applies scanner offset to robot pose).
@@ -80,7 +83,7 @@ impl ReflectorLocalization {
 impl LocalizationPort for ReflectorLocalization {
     fn name(&self) -> &str { "ReflectorLocalization" }
 
-    fn interval_ms(&self) -> u64 { 50 }
+    fn interval_ms(&self) -> u64 { self.config.interval_ms }
 
     fn update(&mut self, input: &LocalizationInput) {
         // 1. Extract LaserScan2D from input
@@ -101,6 +104,9 @@ impl LocalizationPort for ReflectorLocalization {
                 accuracy: None,
                 timestamp_ms: input.timestamp_ms,
             };
+            // Keep last_pose in sync with odometry so position-based matching
+            // can search the right area when tracking resumes
+            self.last_pose = input.odometry_pose;
             if self.state == LocState::Tracking {
                 self.state = LocState::Lost;
             }
@@ -141,10 +147,19 @@ impl LocalizationPort for ReflectorLocalization {
 
             let accuracy = if matches.len() >= 3 {
                 let residuals = crate::pose_solver::compute_residuals(&matches, &pose);
-                let mean_res = residuals.iter().sum::<f64>() / residuals.len() as f64;
-                Some(mean_res)
+                let rms = (residuals.iter().map(|r| r * r).sum::<f64>()
+                    / residuals.len() as f64).sqrt();
+                Some(rms)
             } else {
                 None
+            };
+
+            self.last_detailed = ReflectorLocalizationResult {
+                pose,
+                quality,
+                matched_count: matches.len(),
+                hdop,
+                matched_pairs: matches,
             };
 
             self.estimate = LocalizationEstimate {
@@ -170,6 +185,8 @@ impl LocalizationPort for ReflectorLocalization {
             accuracy: None,
             timestamp_ms: input.timestamp_ms,
         };
+        // Keep last_pose in sync with odometry for tracking recovery
+        self.last_pose = input.odometry_pose;
         if self.state == LocState::Tracking {
             self.state = LocState::Lost;
         }
@@ -187,6 +204,13 @@ impl LocalizationPort for ReflectorLocalization {
             quality: PoseQuality::Lost,
             accuracy: None,
             timestamp_ms: 0,
+        };
+        self.last_detailed = ReflectorLocalizationResult {
+            pose,
+            quality: PoseQuality::Lost,
+            matched_count: 0,
+            hdop: f64::INFINITY,
+            matched_pairs: Vec::new(),
         };
     }
 }

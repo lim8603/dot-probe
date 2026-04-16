@@ -12,9 +12,12 @@ use crate::reflector_types::{MatchedPair, ReflectorConfig};
 /// Solve the optimal 2D rigid-body transform (rotation + translation) that
 /// maps detected reflector positions to their corresponding landmark positions.
 ///
-/// Uses the closed-form solution for the 2D Procrustes problem:
-///   θ = atan2(H₁₀ − H₀₁, H₀₀ + H₁₁)
-/// where H is the cross-covariance matrix of centroid-centered point sets.
+/// Uses the closed-form solution for the 2D Procrustes problem.
+/// H is the cross-covariance matrix `Σ p_centered * q_centered^T`, and
+/// S = H^T gives `θ = atan2(S₁₀ − S₀₁, S₀₀ + S₁₁) = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁)`.
+///
+/// The returned `Pose` represents the scanner position in map frame:
+/// `landmark = R(θ) * detected + t`.
 ///
 /// Returns `None` if fewer than 2 matches are provided.
 #[must_use]
@@ -53,7 +56,7 @@ pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
     }
 
     // 3. Optimal rotation angle (2D Procrustes closed-form)
-    //    S = Σ q_c * p_c^T = H^T, θ = atan2(S₁₀ − S₀₁, S₀₀ + S₁₁)
+    //    S = H^T, θ = atan2(S₁₀ − S₀₁, S₀₀ + S₁₁) = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁)
     let theta = (h01 - h10).atan2(h00 + h11);
 
     // 4. Translation
@@ -80,24 +83,38 @@ pub fn compute_residuals(matches: &[MatchedPair], pose: &Pose) -> Vec<f64> {
     }).collect()
 }
 
-/// Solve pose with outlier rejection: remove matches with residual > threshold,
-/// then re-solve.
+/// Solve pose with iterative outlier rejection: remove matches with
+/// residual > threshold, re-solve, repeat until stable (max 3 iterations).
+///
+/// Returns `None` if fewer than `min_match_count` inliers remain.
 #[must_use]
 pub fn solve_pose_robust(matches: &[MatchedPair], config: &ReflectorConfig) -> Option<Pose> {
-    let pose = solve_pose(matches)?;
-    let residuals = compute_residuals(matches, &pose);
+    let mut current = matches.to_vec();
+    let mut pose = solve_pose(&current)?;
+    let min_inliers = (config.min_match_count as usize).max(2);
 
-    let inliers: Vec<MatchedPair> = matches.iter().zip(residuals.iter())
-        .filter(|(_, r)| **r <= config.max_residual)
-        .map(|(m, _)| m.clone())
-        .collect();
+    for _ in 0..3 {
+        let residuals = compute_residuals(&current, &pose);
 
-    if inliers.len() < 2 || inliers.len() == matches.len() {
-        return Some(pose);
+        let inliers: Vec<MatchedPair> = current.iter().zip(residuals.iter())
+            .filter(|(_, r)| **r <= config.max_residual)
+            .map(|(m, _)| m.clone())
+            .collect();
+
+        if inliers.len() < min_inliers {
+            // Not enough inliers — return None instead of polluted pose
+            return None;
+        }
+        if inliers.len() == current.len() {
+            // Converged — no more outliers to remove
+            break;
+        }
+
+        current = inliers;
+        pose = solve_pose(&current)?;
     }
 
-    // Re-solve with inliers only
-    solve_pose(&inliers)
+    Some(pose)
 }
 
 /// Compute Horizontal Dilution of Precision from the robot pose and matched
@@ -114,8 +131,9 @@ pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
         return f64::INFINITY;
     }
 
-    // Build H^T H (2×2) directly
+    // Build H^T H (2×2) directly, tracking effective landmark count
     let (mut a, mut b, mut d) = (0.0, 0.0, 0.0);
+    let mut effective_count = 0usize;
     for &(lx, ly) in landmark_positions {
         let dx = lx - pose.x;
         let dy = ly - pose.y;
@@ -123,6 +141,7 @@ pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
         if r2 < 1e-12 {
             continue;
         }
+        effective_count += 1;
         // Unit direction vector
         let r = r2.sqrt();
         let ux = dx / r;
@@ -133,23 +152,35 @@ pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
         d += uy * uy;
     }
 
+    if effective_count < 2 {
+        return f64::INFINITY;
+    }
+
     // 2×2 inverse: [[d, -b], [-b, a]] / det
     let det = a * d - b * b;
     if det.abs() < 1e-12 {
         return f64::INFINITY;
     }
 
-    let trace_inv = (a + d) / det;
-    if trace_inv < 0.0 {
+    let trace_of_inv = (a + d) / det;
+    debug_assert!(trace_of_inv >= 0.0, "H^T H is PSD — inverse trace must be non-negative");
+    if trace_of_inv < 0.0 {
         return f64::INFINITY;
     }
 
-    trace_inv.sqrt()
+    trace_of_inv.sqrt()
 }
 
 /// Judge localization quality from match count and HDOP.
+///
+/// Requires `dop_tracking_threshold <= dop_degraded_threshold` in config.
 #[must_use]
 pub fn judge_quality(matched_count: usize, hdop: f64, config: &ReflectorConfig) -> PoseQuality {
+    debug_assert!(
+        config.dop_tracking_threshold <= config.dop_degraded_threshold,
+        "dop_tracking_threshold ({}) must be <= dop_degraded_threshold ({})",
+        config.dop_tracking_threshold, config.dop_degraded_threshold,
+    );
     if matched_count < config.min_match_count as usize {
         return PoseQuality::Lost;
     }

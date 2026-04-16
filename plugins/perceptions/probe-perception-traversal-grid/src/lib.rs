@@ -153,9 +153,9 @@ impl TraversalGrid {
             }
         }
 
-        // Resize cell buffer if dimensions changed.
+        // Reallocate cell buffer for new dimensions.
         let new_count = new_meta.cell_count();
-        self.cells.resize(new_count, traversal_cost::FREE);
+        self.cells = vec![traversal_cost::FREE; new_count];
         self.meta = new_meta;
         self.recompute();
     }
@@ -329,55 +329,23 @@ impl StaticTraversalLayer {
 
         // 1. Mark walkable areas as FREE.
         for wa in &geometry.walkable_areas {
-            let (bb_min, bb_max) = polygon_grid_bounds(&wa.polygon.vertices, meta);
-            for gy in bb_min.1..=bb_max.1 {
-                for gx in bb_min.0..=bb_max.0 {
-                    let (wx, wy) = meta.grid_to_world(gx, gy);
-                    if wa.polygon.contains_point(wx, wy) {
-                        cached_cells[meta.index(gx, gy)] = traversal_cost::FREE;
-                    }
-                }
-            }
+            stamp_polygon(&mut cached_cells, &wa.polygon, meta, traversal_cost::FREE);
         }
 
         // 2. Mark obstacles as LETHAL.
         for obs in &geometry.obstacles {
-            let (bb_min, bb_max) = polygon_grid_bounds(&obs.polygon.vertices, meta);
-            for gy in bb_min.1..=bb_max.1 {
-                for gx in bb_min.0..=bb_max.0 {
-                    let (wx, wy) = meta.grid_to_world(gx, gy);
-                    if obs.polygon.contains_point(wx, wy) {
-                        cached_cells[meta.index(gx, gy)] = traversal_cost::LETHAL;
-                    }
-                }
-            }
+            stamp_polygon(&mut cached_cells, &obs.polygon, meta, traversal_cost::LETHAL);
         }
 
         // 3. Mark structures (walls, columns) as LETHAL.
         for structure in &geometry.structures {
-            let (bb_min, bb_max) = polygon_grid_bounds(&structure.polygon.vertices, meta);
-            for gy in bb_min.1..=bb_max.1 {
-                for gx in bb_min.0..=bb_max.0 {
-                    let (wx, wy) = meta.grid_to_world(gx, gy);
-                    if structure.polygon.contains_point(wx, wy) {
-                        cached_cells[meta.index(gx, gy)] = traversal_cost::LETHAL;
-                    }
-                }
-            }
+            stamp_polygon(&mut cached_cells, &structure.polygon, meta, traversal_cost::LETHAL);
         }
 
         // 4. Mark Safety zones as LETHAL (keepout).
         for zone in &semantic.zones {
             if zone.tags.contains(&ZoneTaxonomy::Safety) {
-                let (bb_min, bb_max) = polygon_grid_bounds(&zone.polygon.vertices, meta);
-                for gy in bb_min.1..=bb_max.1 {
-                    for gx in bb_min.0..=bb_max.0 {
-                        let (wx, wy) = meta.grid_to_world(gx, gy);
-                        if zone.polygon.contains_point(wx, wy) {
-                            cached_cells[meta.index(gx, gy)] = traversal_cost::LETHAL;
-                        }
-                    }
-                }
+                stamp_polygon(&mut cached_cells, &zone.polygon, meta, traversal_cost::LETHAL);
             }
         }
 
@@ -391,7 +359,10 @@ impl TraversalLayer for StaticTraversalLayer {
     }
 
     fn apply(&self, cells: &mut [u8], _meta: &GridMetadata) {
-        cells.copy_from_slice(&self.cached_cells);
+        debug_assert_eq!(cells.len(), self.cached_cells.len());
+        for (dst, &src) in cells.iter_mut().zip(self.cached_cells.iter()) {
+            *dst = (*dst).max(src);
+        }
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -459,38 +430,45 @@ impl TraversalLayer for DynamicObstacleLayer {
 /// - Cells within `inscribed_radius` → `INSCRIBED` (253).
 /// - Cells within `inflation_radius` → exponentially decaying (252 → 1).
 /// - Cells beyond `inflation_radius` → unchanged.
+///
+/// The inflation kernel (cell offset → cost) is pre-computed at construction
+/// time, so `apply()` requires no `sqrt` calls.
 pub struct InflationLayer {
-    inscribed_radius: f64,
-    inflation_radius: f64,
-    cell_inflation_radius: usize,
-    resolution: f64,
+    /// Pre-computed kernel: `(dx_cells, dy_cells, cost)` for every cell offset
+    /// within `inflation_radius` that has cost > FREE.
+    kernel: Vec<(isize, isize, u8)>,
 }
 
 impl InflationLayer {
     fn new(inscribed_radius: f64, inflation_radius: f64, resolution: f64) -> Self {
         let cell_inflation_radius = (inflation_radius / resolution).ceil() as usize;
-        Self {
-            inscribed_radius,
-            inflation_radius,
-            cell_inflation_radius,
-            resolution,
-        }
+        let kernel = Self::build_kernel(
+            inscribed_radius, inflation_radius, resolution, cell_inflation_radius,
+        );
+        Self { kernel }
     }
 
-    /// Compute inflated cost for a cell at `distance` meters from a LETHAL cell.
-    fn cost_at_distance(&self, distance: f64) -> u8 {
-        if distance <= self.inscribed_radius {
-            return traversal_cost::INSCRIBED;
+    /// Pre-compute all (dx, dy, cost) entries for the inflation kernel.
+    fn build_kernel(
+        inscribed_radius: f64,
+        inflation_radius: f64,
+        resolution: f64,
+        cell_radius: usize,
+    ) -> Vec<(isize, isize, u8)> {
+        let r = cell_radius as isize;
+        let mut kernel = Vec::with_capacity(((2 * r + 1) * (2 * r + 1)) as usize);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let dist = ((dx as f64 * resolution).powi(2)
+                    + (dy as f64 * resolution).powi(2))
+                    .sqrt();
+                let cost = cost_at_distance(inscribed_radius, inflation_radius, dist);
+                if cost > traversal_cost::FREE {
+                    kernel.push((dx, dy, cost));
+                }
+            }
         }
-        if distance >= self.inflation_radius {
-            return traversal_cost::FREE;
-        }
-        // Exponential decay from INSCRIBED-1 (252) down to 1.
-        let ratio = (distance - self.inscribed_radius)
-            / (self.inflation_radius - self.inscribed_radius);
-        let decay = (-2.0 * ratio).exp();
-        let cost = (252.0 * decay) as u8;
-        cost.max(1) // minimum 1 in inflation zone
+        kernel
     }
 }
 
@@ -505,34 +483,26 @@ impl TraversalLayer for InflationLayer {
 
     fn apply(&self, cells: &mut [u8], meta: &GridMetadata) {
         // Collect LETHAL cell positions first (avoid aliasing issues).
-        let mut lethal_positions = Vec::new();
+        let mut lethal_positions = Vec::with_capacity(256);
         for gy in 0..meta.height {
             for gx in 0..meta.width {
                 if cells[gy * meta.width + gx] == traversal_cost::LETHAL {
-                    lethal_positions.push((gx, gy));
+                    lethal_positions.push((gx as isize, gy as isize));
                 }
             }
         }
 
-        let r = self.cell_inflation_radius;
+        let w = meta.width as isize;
+        let h = meta.height as isize;
 
+        // Apply pre-computed kernel around each LETHAL cell — no sqrt needed.
         for &(lx, ly) in &lethal_positions {
-            let min_x = lx.saturating_sub(r);
-            let min_y = ly.saturating_sub(r);
-            let max_x = (lx + r).min(meta.width - 1);
-            let max_y = (ly + r).min(meta.height - 1);
-
-            for gy in min_y..=max_y {
-                for gx in min_x..=max_x {
-                    let dx = (gx as f64 - lx as f64) * self.resolution;
-                    let dy = (gy as f64 - ly as f64) * self.resolution;
-                    let distance = (dx * dx + dy * dy).sqrt();
-
-                    let cost = self.cost_at_distance(distance);
-                    if cost > traversal_cost::FREE {
-                        let idx = meta.index(gx, gy);
-                        cells[idx] = cells[idx].max(cost);
-                    }
+            for &(dx, dy, cost) in &self.kernel {
+                let gx = lx + dx;
+                let gy = ly + dy;
+                if gx >= 0 && gy >= 0 && gx < w && gy < h {
+                    let idx = (gy as usize) * meta.width + (gx as usize);
+                    cells[idx] = cells[idx].max(cost);
                 }
             }
         }
@@ -540,6 +510,25 @@ impl TraversalLayer for InflationLayer {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
+
+/// Compute inflated cost for a cell at `distance` meters from a LETHAL cell.
+fn cost_at_distance(inscribed_radius: f64, inflation_radius: f64, distance: f64) -> u8 {
+    if distance <= inscribed_radius {
+        return traversal_cost::INSCRIBED;
+    }
+    if distance >= inflation_radius {
+        return traversal_cost::FREE;
+    }
+    let denom = inflation_radius - inscribed_radius;
+    if denom < 1e-12 {
+        return traversal_cost::INSCRIBED;
+    }
+    // Exponential decay from INSCRIBED-1 (252) down to 1.
+    let ratio = (distance - inscribed_radius) / denom;
+    let decay = (-2.0 * ratio).exp();
+    let cost = (252.0 * decay) as u8;
+    cost.max(1) // minimum 1 in inflation zone
+}
 
 /// Compute grid bounding box from walkable areas (with one-cell padding).
 fn compute_bounds(geometry: &GeometryLayer, resolution: f64) -> (f64, f64, f64, f64) {
@@ -616,6 +605,24 @@ fn polygon_grid_bounds(
         .unwrap_or((meta.width.saturating_sub(1), meta.height.saturating_sub(1)));
 
     (min, max)
+}
+
+/// Rasterize a polygon into cells, setting each covered cell to `cost`.
+fn stamp_polygon(
+    cells: &mut [u8],
+    polygon: &probe_world::types::Polygon,
+    meta: &GridMetadata,
+    cost: u8,
+) {
+    let (bb_min, bb_max) = polygon_grid_bounds(&polygon.vertices, meta);
+    for gy in bb_min.1..=bb_max.1 {
+        for gx in bb_min.0..=bb_max.0 {
+            let (wx, wy) = meta.grid_to_world(gx, gy);
+            if polygon.contains_point(wx, wy) {
+                cells[meta.index(gx, gy)] = cost;
+            }
+        }
+    }
 }
 
 /// Downcast helper — access the dynamic obstacle layer for mutation.
@@ -979,11 +986,11 @@ mod tests {
 
     #[test]
     fn inflation_layer_cost_at_distance() {
-        let layer = InflationLayer::new(0.3, 1.0, 0.05);
-        assert_eq!(layer.cost_at_distance(0.0), traversal_cost::INSCRIBED);
-        assert_eq!(layer.cost_at_distance(0.3), traversal_cost::INSCRIBED);
-        assert_eq!(layer.cost_at_distance(1.5), traversal_cost::FREE);
-        let mid_cost = layer.cost_at_distance(0.5);
+        let (inscribed, inflation) = (0.3, 1.0);
+        assert_eq!(cost_at_distance(inscribed, inflation, 0.0), traversal_cost::INSCRIBED);
+        assert_eq!(cost_at_distance(inscribed, inflation, 0.3), traversal_cost::INSCRIBED);
+        assert_eq!(cost_at_distance(inscribed, inflation, 1.5), traversal_cost::FREE);
+        let mid_cost = cost_at_distance(inscribed, inflation, 0.5);
         assert!(mid_cost > 0 && mid_cost < traversal_cost::INSCRIBED);
     }
 

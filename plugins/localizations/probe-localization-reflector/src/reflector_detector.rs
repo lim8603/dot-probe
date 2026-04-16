@@ -5,6 +5,8 @@
 //!
 //! unified, scanner-agnostic implementation in meters/radians.
 
+use std::borrow::Cow;
+
 use probe_device::LaserScan2D;
 
 use crate::reflector_types::{DetectedReflector, ReflectorConfig};
@@ -12,10 +14,10 @@ use crate::reflector_types::{DetectedReflector, ReflectorConfig};
 /// Detect reflectors from a 2D laser scan.
 #[must_use]
 pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<DetectedReflector> {
-    let ranges = if config.low_pass_filter {
-        low_pass_filter(&scan.ranges)
+    let ranges: Cow<'_, [f64]> = if config.low_pass_filter {
+        Cow::Owned(low_pass_filter(&scan.ranges))
     } else {
-        scan.ranges.clone()
+        Cow::Borrowed(&scan.ranges)
     };
 
     let intensities = scan.intensities.as_deref().unwrap_or(&[]);
@@ -24,11 +26,10 @@ pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<De
     }
 
     let n = ranges.len().min(intensities.len());
-    let angle_increment = if scan.angle_max > scan.angle_min && n > 1 {
-        (scan.angle_max - scan.angle_min) / (n - 1) as f64
-    } else {
+    let angle_increment = scan.angle_increment;
+    if !(angle_increment > 0.0) || n < 2 {
         return Vec::new();
-    };
+    }
 
     // Group consecutive high-intensity points
     let groups = group_by_intensity(intensities, n, config.min_intensity);
@@ -63,7 +64,7 @@ pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<De
     reflectors
 }
 
-/// 1/4-1/2-1/4 weighted moving average with circular boundary handling.
+/// 1/4-1/2-1/4 weighted moving average with edge-clamped boundary handling.
 fn low_pass_filter(ranges: &[f64]) -> Vec<f64> {
     let n = ranges.len();
     if n < 3 {
@@ -123,8 +124,11 @@ fn compute_center(
     let count = (end - start + 1) as f64;
 
     for i in start..=end {
-        let angle = angle_min + i as f64 * angle_increment;
         let r = ranges[i];
+        if !r.is_finite() {
+            continue;
+        }
+        let angle = angle_min + i as f64 * angle_increment;
         let w = intensities[i];
 
         wx_sum += r * angle.cos() * w;
@@ -151,7 +155,8 @@ fn merge_overlaps(reflectors: &mut Vec<DetectedReflector>, min_gap: f64) {
         return;
     }
 
-    // Sort by angle for easier neighbor comparison
+    // Sort by angle (not strictly required for correctness since we compare
+    // all pairs, but produces deterministic output ordering)
     reflectors.sort_by(|a, b| a.angle.partial_cmp(&b.angle).unwrap_or(std::cmp::Ordering::Equal));
 
     let gap2 = min_gap * min_gap;

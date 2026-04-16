@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-16 (#026) |
-| 참조 세션 로그 | session_2026-04-16_001.md (#026) |
+| 마지막 갱신일 | 2026-04-16 (#028) |
+| 참조 세션 로그 | session_2026-04-16_003.md (#028) |
 
 ---
 
@@ -52,27 +52,29 @@
 | #022 | 2026-04-12 | ADR 회고 + 명칭/구조 정합성 개선 (HMI, builtins, HostInterface, HostSim) | 공통 | 공통 | 완료 |
 | #023 | 2026-04-13 | ADR-015 Fleet Server Internal Architecture 확정 | MS-005 | ADR-015 | 완료 |
 | #025 | 2026-04-15 | 도메인 3크레이트 코드 리뷰 + core 리네이밍 | MS-004 | 리뷰/리팩토링 | 완료 |
+| #026 | 2026-04-16 | 루트 구조 개선 — plugins/ 도입 + 경고 정리, navigation 코드 리뷰 31건 | 공통, MS-004 | 리팩토링/리뷰 | 완료 |
 | #026 | 2026-04-16 | 루트 구조 개선 — plugins/ 도입 + 경고 정리 | 공통 | ADR-013 amend | 완료 |
+| #027 | 2026-04-16 | navigation 크레이트 리네이밍 + 코드 리뷰 31건 수정 | MS-004 | 리뷰/리팩토링 | 완료 |
+| #028 | 2026-04-16 | fleet-planners→routers 리네이밍 + localization/perception 코드 리뷰 39건 | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. **probe-robot clippy 에러 5건 정리** (must_use 중복 3건, doc list indent 1건, if collapse 1건)
-2. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/)
-3. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-4. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-5. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/ 나머지)
+2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #026**: 루트 디렉토리 구조 개선 — `plugins/` 도입, ADR-013 Amendment
-- **구조 변경**: C-2 카테고리 12개 → `plugins/` 하위 이동, `algorithms/` 해체, 루트 18개 → 7개
-- **네이밍 통일**: `probe-{slot}-{name}` free-form (sim, 알고리즘, 벤더, 프로토콜)
-- **ADR 갱신**: ADR-013 본문 + ADR-004/006/011/014 amendment box
-- **검증**: 757 tests 통과, 0 failed
+- **세션 #028**: fleet-planners→routers 리네이밍 + 2크레이트 코드 리뷰 39건 수정
+- **리네이밍**: `fleet-planners` → `routers`, `PathPlanningPort` → `RouterPort`
+- **localization-reflector 28건**: distance-hash 삼각매칭, iterative outlier rejection, last_pose 동기, NaN 필터, Cow, RMS accuracy
+- **traversal-grid 11건**: StaticLayer max 시맨틱, InflationLayer 커널 사전계산, stamp_polygon 헬퍼
+- **검증**: 758 tests 통과, 0 failed
 
 ---
 

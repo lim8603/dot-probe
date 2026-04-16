@@ -25,7 +25,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-16 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-16_001.md (#026) |
+| 참조 세션 로그 | session_2026-04-16_003.md (#028) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,13 +42,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, 757 tests. 세션 #026에서 루트 디렉토리 구조 개선: C-2 카테고리 12개를 `plugins/` 아래로 이동, `algorithms/` 해체, 루트 18개 → 7개 폴더. ADR-013 amendment 반영. 다음: 나머지 크레이트 코드 리뷰 → TASK-101 (BmsPort).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, 758 tests. 세션 #028에서 fleet-planners→routers 리네이밍 + probe-localization-reflector 코드 리뷰 28건 수정 (distance-hash 삼각매칭, iterative outlier rejection, last_pose 동기) + probe-perception-traversal-grid 11건 수정 (InflationLayer 커널 사전계산, StaticLayer max 시맨틱). 다음: 나머지 크레이트 코드 리뷰 → TASK-101 (BmsPort).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **루트 구조 개선 (2026-04-16)**: ADR-013 Amendment — C-2 카테고리 → `plugins/` 하위 이동, `algorithms/` 해체, 루트 18개 → 7개 (core, plugins, servers, client, proto, bundles, docs)
-- **네이밍 통일 (2026-04-16)**: `probe-{slot}-{name}` free-form (`{name}` = sim, 알고리즘명, 벤더, 벤더-모델, 프로토콜)
+- **코드 리뷰 진행 중 (2026-04-16)**: localization-reflector 28건 + traversal-grid 11건 수정 완료. 나머지 크레이트(device, math, filter, alarm) 리뷰 예정
+- **fleet-planners → routers 리네이밍 (2026-04-16)**: ADR-013/README 반영, `RouterPort` trait명 확정
 - **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop (5 Hz + Fast Path), Robot Session Actor (Digital Twin)
 - **MS-004** Phase 4 완료: 다음 Phase 5 (TASK-101 BmsPort) 또는 MS-003 (PostgreSQL)
 - MS-003과 MS-004는 **병렬 진행 가능**
@@ -70,23 +70,22 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **probe-robot clippy 에러 5건 정리** (must_use 중복 3건, doc list indent 1건, if collapse 1건)
-2. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/)
-3. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-4. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-5. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/ 나머지)
+2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #026 (2026-04-16)**: 루트 디렉토리 구조 개선 — `plugins/` 도입
-- **ADR-013 Amendment**: C-2 카테고리 12개 → `plugins/` 하위, `algorithms/` 해체, 네이밍 free-form 통일
-- **디렉토리 이동**: adapters, devices, attachments, interfaces, orchestration, facilities, builtins, kinematics, services, streams + localizations, navigations, perceptions → `plugins/`
-- **Cargo.toml**: workspace members + 3개 크레이트 dependency path 수정
-- **테스트**: 757 유지, 0 failed
-- **다음**: 나머지 크레이트 코드 리뷰 (probe-device, math, filter, alarm, plugins/) → TASK-101 (BmsPort)
+- **세션 #028 (2026-04-16)**: fleet-planners→routers 리네이밍 + 2크레이트 코드 리뷰 39건 수정
+- **리네이밍**: `fleet-planners` → `routers`, `PathPlanningPort` → `RouterPort`
+- **localization-reflector**: 28건 (Critical 1: distance-hash 삼각매칭, Major 9, Minor 18)
+- **traversal-grid**: 11건 (Critical 1: StaticLayer max 시맨틱, Major 2, Minor 8) + 보류 5건
+- **테스트**: 758 tests, 0 failed
+- **다음**: 나머지 크레이트 코드 리뷰 (probe-device, math, filter, alarm) → TASK-101 (BmsPort)
 
 ---
 

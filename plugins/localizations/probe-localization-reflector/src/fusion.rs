@@ -160,7 +160,11 @@ impl LocalizationFusion {
 
     fn select_best_quality(&self) -> usize {
         let mut best_idx = 0;
-        let mut best_quality = quality_rank(self.sources[0].port.output().quality);
+        let mut best_quality = if self.is_timed_out(&self.sources[0]) {
+            0 // timed-out source treated as lowest rank
+        } else {
+            quality_rank(self.sources[0].port.output().quality)
+        };
 
         for (i, entry) in self.sources.iter().enumerate().skip(1) {
             if self.is_timed_out(entry) {
@@ -179,10 +183,13 @@ impl LocalizationFusion {
 
     fn select_sticky(&self) -> usize {
         let current = &self.sources[self.active_idx];
-        if current.port.output().quality == PoseQuality::Tracking && !self.is_timed_out(current) {
+        let q = current.port.output().quality;
+        if (q == PoseQuality::Tracking || q == PoseQuality::Degraded)
+            && !self.is_timed_out(current)
+        {
             return self.active_idx;
         }
-        // Current source degraded — fall back to best quality
+        // Current source lost — fall back to best quality
         self.select_best_quality()
     }
 
