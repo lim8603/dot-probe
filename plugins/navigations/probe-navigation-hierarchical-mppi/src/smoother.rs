@@ -21,8 +21,18 @@
 //! - ADR-007 (Algorithm Selection)
 //! - Nav2 Simple Smoother (iterative weighted average)
 
+use std::f64::consts::PI;
+
 use probe_perception_traversal_grid::TraversalGrid;
 use probe_robot::Waypoint;
+
+// ── Constants ────────────────────────────────────────────────────────
+
+/// Bends below this angle are considered nearly straight (skip arc insertion).
+const NEARLY_STRAIGHT_RAD: f64 = 0.087; // ~5°
+
+/// Bends above this angle are considered near-U-turn (use semicircle arc).
+const NEAR_U_TURN_RAD: f64 = 3.054; // ~175°
 
 // ── Configuration ────────────────────────────────────────────────────
 
@@ -119,7 +129,7 @@ impl PathSmoother {
             return waypoints.to_vec();
         }
 
-        let mut result = Vec::with_capacity(waypoints.len() * 4);
+        let mut result = Vec::with_capacity(waypoints.len() * 20);
         result.push(waypoints[0].clone());
 
         for i in 1..waypoints.len() - 1 {
@@ -170,13 +180,13 @@ impl PathSmoother {
         let dot = (u1x * u2x + u1y * u2y).clamp(-1.0, 1.0);
         let bend_angle = dot.acos(); // 0 = straight, π = U-turn
 
-        // Skip if nearly straight (< 5 degrees).
-        if bend_angle < 0.087 {
+        // Skip if nearly straight.
+        if bend_angle < NEARLY_STRAIGHT_RAD {
             return vec![];
         }
 
-        // Near-U-turn (> 175°): use semicircle with clamped radius.
-        if bend_angle > 3.054 {
+        // Near-U-turn: use semicircle with clamped radius.
+        if bend_angle > NEAR_U_TURN_RAD {
             let actual_radius = self.config.arc_radius.min(len1 / 2.0).min(len2 / 2.0);
             if actual_radius < 1e-6 {
                 return vec![];
@@ -187,27 +197,18 @@ impl PathSmoother {
             let p2x = curr.x + u2x * actual_radius;
             let p2y = curr.y + u2y * actual_radius;
 
-            // Center is perpendicular to incoming direction at curr.
+            // Arc center: perpendicular from curr at the bend vertex.
             let cross = u1x * u2y - u1y * u2x;
             let sign = if cross >= 0.0 { 1.0 } else { -1.0 };
             let n1x = -u1y * sign;
             let n1y = u1x * sign;
-            let cx = (p1x + p2x) / 2.0 + n1x * actual_radius;
-            let cy = (p1y + p2y) / 2.0 + n1y * actual_radius;
+            let cx = curr.x + n1x * actual_radius;
+            let cy = curr.y + n1y * actual_radius;
 
             let start_angle = (p1y - cy).atan2(p1x - cx);
             let end_angle = (p2y - cy).atan2(p2x - cx);
-            let mut sweep = end_angle - start_angle;
-            if cross >= 0.0 {
-                if sweep < 0.0 { sweep += 2.0 * std::f64::consts::PI; }
-            } else if sweep > 0.0 {
-                sweep -= 2.0 * std::f64::consts::PI;
-            }
-            // For near-U-turn, ensure we take the long way around.
-            if sweep.abs() < std::f64::consts::PI {
-                if cross >= 0.0 { sweep += 2.0 * std::f64::consts::PI; }
-                else { sweep -= 2.0 * std::f64::consts::PI; }
-            }
+            let ccw = cross >= 0.0;
+            let sweep = normalize_sweep(end_angle - start_angle, ccw, true);
 
             let arc_length = actual_radius * sweep.abs();
             let steps = (arc_length / self.config.arc_step_distance).ceil().max(4.0) as usize;
@@ -266,18 +267,8 @@ impl PathSmoother {
         let end_angle = (p2y - cy).atan2(p2x - cx);
 
         // Sweep angle (shortest arc in the correct direction).
-        let mut sweep = end_angle - start_angle;
-        if cross >= 0.0 {
-            // CCW arc.
-            if sweep < 0.0 {
-                sweep += 2.0 * std::f64::consts::PI;
-            }
-        } else {
-            // CW arc.
-            if sweep > 0.0 {
-                sweep -= 2.0 * std::f64::consts::PI;
-            }
-        }
+        let ccw = cross >= 0.0;
+        let sweep = normalize_sweep(end_angle - start_angle, ccw, false);
 
         // Number of arc points.
         let arc_length = actual_radius * sweep.abs();
@@ -312,22 +303,25 @@ impl PathSmoother {
 
         let original: Vec<(f64, f64)> = points.iter().map(|w| (w.x, w.y)).collect();
         let mut current = original.clone();
+        let mut previous = current.clone();
         let n = current.len();
 
         for _ in 0..self.config.max_iterations {
             let mut max_displacement: f64 = 0.0;
+            previous.clone_from(&current);
 
             for i in 1..n - 1 {
-                let mid_x = (current[i - 1].0 + current[i + 1].0) / 2.0;
-                let mid_y = (current[i - 1].1 + current[i + 1].1) / 2.0;
+                let mid_x = (previous[i - 1].0 + previous[i + 1].0) / 2.0;
+                let mid_y = (previous[i - 1].1 + previous[i + 1].1) / 2.0;
 
                 // Smooth: pull toward neighbor midpoint.
-                let sx = current[i].0 + self.config.w_smooth * (mid_x - current[i].0);
-                let sy = current[i].1 + self.config.w_smooth * (mid_y - current[i].1);
-
                 // Data: pull back toward original position.
-                let cx = sx + self.config.w_data * (original[i].0 - sx);
-                let cy = sy + self.config.w_data * (original[i].1 - sy);
+                let cx = previous[i].0
+                    + self.config.w_smooth * (mid_x - previous[i].0)
+                    + self.config.w_data * (original[i].0 - previous[i].0);
+                let cy = previous[i].1
+                    + self.config.w_smooth * (mid_y - previous[i].1)
+                    + self.config.w_data * (original[i].1 - previous[i].1);
 
                 // Obstacle safety check.
                 let safe = grid.is_none_or(|g| g.is_passable(cx, cy));
@@ -350,6 +344,29 @@ impl PathSmoother {
             .map(|(x, y)| Waypoint::new(x, y))
             .collect()
     }
+}
+
+// ── Sweep normalization helper ───────────────────────────────────────
+
+/// Normalize a raw sweep angle into the correct arc direction.
+///
+/// - `ccw`: true for counter-clockwise, false for clockwise.
+/// - `reflex`: true to force the reflex (long) arc for near-U-turns.
+fn normalize_sweep(raw: f64, ccw: bool, reflex: bool) -> f64 {
+    let two_pi = 2.0 * PI;
+    let mut s = raw.rem_euclid(two_pi);
+    if !ccw {
+        s -= two_pi;
+    }
+    // For reflex arcs (near-U-turn), ensure |sweep| >= π.
+    if reflex && s.abs() < PI {
+        if ccw {
+            s += two_pi;
+        } else {
+            s -= two_pi;
+        }
+    }
+    s
 }
 
 // ── Tests ────────────────────────────────────────────────────────────

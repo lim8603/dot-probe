@@ -171,8 +171,8 @@ impl AStarPlanner {
         let goal_idx = meta.index(gx, gy);
 
         // Validate start — allow LETHAL/INSCRIBED (robot may already be there)
-        // but reject UNKNOWN (outside walkable area entirely).
-        if cells[start_idx] == traversal_cost::UNKNOWN {
+        // but reject UNKNOWN unless allow_unknown is enabled.
+        if cells[start_idx] == traversal_cost::UNKNOWN && !self.config.allow_unknown {
             return Err(PlanError::StartBlocked);
         }
 
@@ -208,10 +208,11 @@ impl AStarPlanner {
         let width = meta.width;
         let height = meta.height;
 
+        let capacity = width * height;
         let mut open = BinaryHeap::new();
-        let mut g_scores: HashMap<usize, f64> = HashMap::new();
+        let mut g_scores: HashMap<usize, f64> = HashMap::with_capacity(capacity);
         // parent_index, incoming direction index
-        let mut parents: HashMap<usize, (usize, u8)> = HashMap::new();
+        let mut parents: HashMap<usize, (usize, u8)> = HashMap::with_capacity(capacity);
         let mut expansions: usize = 0;
 
         let sx = start_idx % width;
@@ -226,7 +227,15 @@ impl AStarPlanner {
         g_scores.insert(start_idx, 0.0);
 
         while let Some(current) = open.pop() {
-            // Goal reached.
+            // Skip stale entries (a shorter path was already found).
+            if g_scores
+                .get(&current.index)
+                .is_some_and(|&best_g| current.g_cost > best_g)
+            {
+                continue;
+            }
+
+            // Goal reached — guaranteed optimal after stale check.
             if current.index == goal_idx {
                 let path = reconstruct_and_simplify(
                     &parents, start_idx, goal_idx, meta,
@@ -236,14 +245,6 @@ impl AStarPlanner {
                     total_cost: current.g_cost,
                     expansions,
                 });
-            }
-
-            // Skip stale entries (a shorter path was already found).
-            if g_scores
-                .get(&current.index)
-                .is_some_and(|&best_g| current.g_cost > best_g)
-            {
-                continue;
             }
 
             expansions += 1;
@@ -293,10 +294,11 @@ impl AStarPlanner {
                 // 1. Base distance: 1.0 (cardinal) or √2 (diagonal).
                 // 2. Traversal penalty: proportional to cell cost.
                 // 3. Direction change penalty: added when direction differs.
+                let max_traversable = traversal_cost::INSCRIBED as f64 - 1.0;
                 let traversal_penalty = if cell_cost == traversal_cost::UNKNOWN {
                     self.config.cost_weight
                 } else {
-                    self.config.cost_weight * (cell_cost as f64) / 252.0
+                    self.config.cost_weight * (cell_cost as f64) / max_traversable
                 };
 
                 let dir_penalty = if current.direction != NO_DIRECTION
@@ -383,6 +385,7 @@ impl PartialOrd for Node {
 // ── Internal: heuristic ──────────────────────────────────────────────
 
 /// Octile distance heuristic — admissible and consistent for 8-dir grids.
+#[inline]
 #[allow(clippy::cast_precision_loss)]
 fn octile_heuristic(x: usize, y: usize, gx: usize, gy: usize) -> f64 {
     let dx = (x as f64 - gx as f64).abs();
@@ -409,7 +412,9 @@ fn reconstruct_and_simplify(
                 indices.push(parent);
                 current = parent;
             }
-            None => break,
+            None => unreachable!(
+                "A* path reconstruction: node {current} has no parent (start={start_idx})"
+            ),
         }
     }
     indices.reverse();

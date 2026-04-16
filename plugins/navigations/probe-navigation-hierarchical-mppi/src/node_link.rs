@@ -23,6 +23,7 @@
 //! - ADR-009 (3-Tier Navigation Architecture, Tier 1)
 //! - `docs/algorithms/mppi-local-planner.md` §1 (3-Tier 다이어그램)
 
+use probe_math::normalize_angle;
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_robot::{Pose, VelocityCommand, Waypoint};
 
@@ -153,20 +154,27 @@ impl NodeWindow {
     }
 
     /// Build window from a route starting at `cursor`.
+    ///
+    /// `cursor` is the index of the current target node in the route.
+    /// `first_visit`: if true, treat cursor-1 as not-yet-visited (Passed = None).
     fn from_route(route: &[WindowNode], cursor: usize) -> Self {
         let mut w = Self::empty();
-        // Passed = cursor-1 (if exists), Target = cursor, Next = cursor+1, ...
-        let start = if cursor > 0 { cursor - 1 } else { 0 };
-        for (i, idx) in (start..).take(WINDOW_SIZE).enumerate() {
-            if idx < route.len() {
-                w.nodes[i] = Some(route[idx].clone());
-            }
-        }
-        // If cursor == 0, Passed is None; shift so Target is always [1].
         if cursor == 0 {
-            // [0]=route[0], [1]=route[1], ... → shift: [0]=None, [1]=route[0], ...
-            w.nodes.rotate_right(1);
-            w.nodes[0] = None;
+            // No passed node — Target at slot [1].
+            for i in 0..WINDOW_SIZE - 1 {
+                let idx = i;
+                if idx < route.len() {
+                    w.nodes[i + 1] = Some(route[idx].clone());
+                }
+            }
+        } else {
+            // Normal: Passed = cursor-1, Target = cursor, ...
+            let start = cursor - 1;
+            for (i, idx) in (start..).take(WINDOW_SIZE).enumerate() {
+                if idx < route.len() {
+                    w.nodes[i] = Some(route[idx].clone());
+                }
+            }
         }
         w
     }
@@ -201,6 +209,8 @@ pub struct NodeLinkFollower {
     last_reported_progress: f64,
     /// Whether the route is complete.
     finished: bool,
+    /// True until the robot first arrives at a node.
+    first_visit: bool,
 }
 
 impl NodeLinkFollower {
@@ -213,6 +223,7 @@ impl NodeLinkFollower {
             progress: LinkProgress::default(),
             last_reported_progress: 0.0,
             finished: true,
+            first_visit: true,
         }
     }
 
@@ -221,9 +232,15 @@ impl NodeLinkFollower {
         self.route = route;
         self.cursor = if self.route.len() > 1 { 1 } else { 0 };
         self.finished = self.route.len() < 2;
+        self.first_visit = true;
         self.last_reported_progress = 0.0;
         self.rebuild_window();
         self.progress = LinkProgress::default();
+    }
+
+    /// Remaining nodes to visit (excluding already-passed nodes).
+    pub fn remaining_count(&self) -> usize {
+        if self.finished { 0 } else { self.route.len().saturating_sub(self.cursor) }
     }
 
     /// Update with current robot pose. Returns `true` if progress should be reported.
@@ -324,6 +341,7 @@ impl NodeLinkFollower {
             return;
         }
         self.cursor += 1;
+        self.first_visit = false;
         self.last_reported_progress = 0.0;
         self.rebuild_window();
     }
@@ -333,6 +351,10 @@ impl NodeLinkFollower {
     }
 
     fn compute_transition(&self) -> TransitionMode {
+        // First visit: no prior segment to compute angle from — use safe default.
+        if self.first_visit {
+            return TransitionMode::StopAndTurn;
+        }
         let target = match self.window.target() {
             Some(n) => n,
             None => return TransitionMode::StopAndTurn,
@@ -343,7 +365,7 @@ impl NodeLinkFollower {
         };
         let passed = match self.window.passed() {
             Some(n) => n,
-            None => return TransitionMode::Continuous, // first segment
+            None => return TransitionMode::StopAndTurn, // no prior segment — safe default
         };
 
         // Angle between incoming link (Passed→Target) and outgoing link (Target→Next).
@@ -440,24 +462,19 @@ impl NavigationPort for NodeLinkNavigator {
                     if self.follower.link_progress().node_state == NodeState::Approaching {
                         0.3
                     } else {
-                        1.0
+                        0.5
                     }
                 }
             };
 
             let linear = (dist * 2.0).min(1.0) * speed_factor;
-            let angular = angle_err * 2.0;
+            let angular = (angle_err * 2.0).clamp(-2.0, 2.0);
             VelocityCommand::new(linear, angular)
         } else {
             VelocityCommand::ZERO
         };
 
-        // Count remaining nodes.
-        let remaining = if self.follower.is_finished() {
-            0
-        } else {
-            self.follower.route.len().saturating_sub(self.follower.cursor)
-        };
+        let remaining = self.follower.remaining_count();
 
         self.last_output = NavigationOutput {
             velocity: cmd,
@@ -473,7 +490,8 @@ impl NavigationPort for NodeLinkNavigator {
 
     fn set_goal(&mut self, goal: Pose) -> bool {
         self.goal = Some(goal);
-        true
+        // Route must be set separately via set_route() — goal alone is insufficient.
+        !self.follower.is_finished()
     }
 
     fn cancel(&mut self) {
@@ -492,14 +510,6 @@ impl NavigationPort for NodeLinkNavigator {
 
 fn distance(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
     ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
-}
-
-fn normalize_angle(a: f64) -> f64 {
-    use std::f64::consts::PI;
-    let mut r = a % (2.0 * PI);
-    if r > PI { r -= 2.0 * PI; }
-    if r < -PI { r += 2.0 * PI; }
-    r
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -546,7 +556,8 @@ mod tests {
     fn window_at_start() {
         let route = make_route();
         let w = NodeWindow::from_route(&route, 1); // Target = N2
-        assert!(w.passed().is_none() || w.passed().unwrap().id == "N1");
+        // cursor=1 → Passed slot has route[0]=N1 (for progress calculation).
+        assert_eq!(w.passed().unwrap().id, "N1");
         assert_eq!(w.target().unwrap().id, "N2");
     }
 
@@ -603,11 +614,21 @@ mod tests {
     }
 
     #[test]
-    fn follower_transition_continuous() {
+    fn follower_transition_first_visit_is_safe() {
         let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
-        // Straight line: all transitions should be Continuous.
+        // First visit has no Passed node → safe default StopAndTurn.
         f.set_route(make_route());
         f.update(&Pose::new(0.5, 0.0, 0.0));
+        assert_eq!(f.link_progress().transition, TransitionMode::StopAndTurn);
+    }
+
+    #[test]
+    fn follower_transition_continuous_after_advance() {
+        let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
+        // Straight line: after arriving at first node, transitions become Continuous.
+        f.set_route(make_route());
+        f.update(&Pose::new(2.0, 0.0, 0.0)); // arrive at N2 → advance to N3
+        f.update(&Pose::new(2.5, 0.0, 0.0)); // in transit to N3
         assert_eq!(f.link_progress().transition, TransitionMode::Continuous);
     }
 

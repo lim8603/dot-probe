@@ -798,7 +798,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-navigation-default"
+name = "probe-navigation-hierarchical-mppi"
 version = "0.1.0"
 dependencies = [
  "probe-math",

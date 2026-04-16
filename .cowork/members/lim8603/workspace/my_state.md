@@ -51,16 +51,18 @@
 | #023 | 2026-04-13 | ADR-015 Fleet Server Internal Architecture 확정 (Dual-Loop, Robot Session Actor, Host/Client) |
 | #022 | 2026-04-12 | ADR 회고 + 명칭/구조 정합성 개선 (HMI, builtins, HostInterface, HostSim) | 공통 | 공통 | 완료 |
 | #023 | 2026-04-13 | ADR-015 Fleet Server Internal Architecture 확정 | MS-005 | ADR-015 | 완료 |
+| #025 | 2026-04-15 | 도메인 3크레이트 코드 리뷰 + core 리네이밍 | MS-004 | 리뷰/리팩토링 | 완료 |
+| #026 | 2026-04-16 | 루트 구조 개선 — plugins/ 도입 + 경고 정리 | 공통 | ADR-013 amend | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, algorithms/)
-2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-5. **ADR-013 amendment 검토**: algorithms/{slot}s/에 `{slot}-common` 크레이트 convention 추가 여부
+1. **probe-robot clippy 에러 5건 정리** (must_use 중복 3건, doc list indent 1건, if collapse 1건)
+2. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/)
+3. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+4. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+5. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 

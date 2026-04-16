@@ -107,14 +107,14 @@ impl TransformTree {
     /// If the child already has a different parent, it is **re-parented**.
     pub fn set(&mut self, parent: &str, child: &str, stamped: StampedTransform) {
         // M-22: Remove stale edge if child is being re-parented.
-        if let Some(old_parent) = self.parents.get(child) {
-            if old_parent != parent {
-                let old_key = EdgeKey {
-                    parent: old_parent.clone(),
-                    child: child.to_string(),
-                };
-                self.edges.remove(&old_key);
-            }
+        if let Some(old_parent) = self.parents.get(child)
+            && old_parent != parent
+        {
+            let old_key = EdgeKey {
+                parent: old_parent.clone(),
+                child: child.to_string(),
+            };
+            self.edges.remove(&old_key);
         }
         let key = EdgeKey {
             parent: parent.to_string(),

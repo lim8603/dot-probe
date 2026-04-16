@@ -70,10 +70,11 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, algorithms/)
-2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **probe-robot clippy 에러 5건 정리** (must_use 중복 3건, doc list indent 1건, if collapse 1건)
+2. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/)
+3. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
+4. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+5. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
@@ -162,7 +163,7 @@
 | `.cowork/03_design_artifacts/adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` (신규) | 슬롯 단위 룰, C-2 카테고리, 명명/마이그레이션/이전 ADR 관계 | ADR-013 Phase 1 |
 | `core/probe-port-localization/`, `probe-port-navigation/`, `probe-port-perception/` (신규 크레이트) | LocalizationPort, NavigationPort, PerceptionPort + I/O 타입 + Stub | ADR-013 Phase 1 |
 | `plugins/localizations/probe-localization-reflector/` (이동+rename) | algorithms/probe-localization 에서 이동, package name 변경 | ADR-013 Phase 1 |
-| `plugins/navigations/probe-navigation-default/` (이동+rename) | algorithms/probe-navigation 에서 이동, default stack 의미 | ADR-013 Phase 1 |
+| `plugins/navigations/probe-navigation-hierarchical-mppi/` (이동+rename) | algorithms/probe-navigation 에서 이동, Hierarchical MPPI stack | ADR-013 Phase 1 |
 | `plugins/perceptions/probe-perception-traversal-grid/` (신규 크레이트) | TraversalGrid 추출, PerceptionPort 영역 | ADR-013 Phase 1 |
 | `core/probe-robot/src/odometry.rs` (rename + 정리) | localization.rs → odometry.rs, LocalizationEngine → OdometryEngine, dead field 제거 | ADR-013 Phase 1 (F1-a) |
 | `core/probe-robot/src/path_follower.rs` (rename) | planner.rs → path_follower.rs, PathPlanner → PathFollower, doc 갱신 | ADR-013 Phase 1 (F2-a) |

@@ -32,7 +32,6 @@ impl SafetySpeedLimit {
     ///
     /// `apply()` defends against invalid values at runtime, but prefer
     /// using `for_grade()` or `NONE` for standard configurations.
-    #[must_use]
     pub const fn new(factor: f64, max_linear: f64, max_angular: f64) -> Self {
         Self { factor, max_linear, max_angular }
     }
@@ -76,7 +75,6 @@ impl SafetySpeedLimit {
     ///
     /// Default absolute caps follow ISO 3691-4 recommended values
     /// for indoor industrial AGV/AMR applications.
-    #[must_use]
     pub fn for_grade(grade: Option<AlarmGrade>) -> Self {
         match grade {
             Some(AlarmGrade::Critical | AlarmGrade::Emergency) => Self {
@@ -255,7 +253,6 @@ impl SafetyMonitor {
     }
 
     /// Compute the speed limit for the current alarm grade.
-    #[must_use]
     pub fn speed_limit(alarm: Option<AlarmGrade>) -> SafetySpeedLimit {
         SafetySpeedLimit::for_grade(alarm)
     }

@@ -199,6 +199,7 @@ pub struct CostContext<'a> {
     pub path: &'a [Waypoint],
     pub goal: Pose,
     pub dt: f64,
+    pub ctrl_dim: usize,
 }
 
 // ── Built-in cost functions ───────────────────────────────────────────
@@ -247,12 +248,15 @@ impl CostFn for PathFollowCost {
         if ctx.path.is_empty() {
             return 0.0;
         }
-        // Find how far along the path the trajectory endpoint reaches.
+        // Reward reaching further along the path (index-based progress).
         let end = traj.last().unwrap();
-        let min_dist = ctx.path.iter()
-            .map(|wp| ((wp.x - end[0]).powi(2) + (wp.y - end[1]).powi(2)).sqrt())
-            .fold(f64::INFINITY, f64::min);
-        self.weight * min_dist
+        let (nearest_idx, nearest_dist) = ctx.path.iter().enumerate()
+            .map(|(idx, wp)| (idx, ((wp.x - end[0]).powi(2) + (wp.y - end[1]).powi(2)).sqrt()))
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap();
+        // Cost = lateral deviation + distance to path end (inverse progress).
+        let remaining = ctx.path.len().saturating_sub(nearest_idx + 1) as f64;
+        self.weight * (nearest_dist + remaining * 0.1)
     }
 }
 
@@ -299,11 +303,10 @@ impl CostFn for PathAngleCost {
         if ctx.path.len() < 2 {
             return 0.0;
         }
-        // Use first two waypoints to determine path direction.
-        let path_angle = (ctx.path[1].y - ctx.path[0].y)
-            .atan2(ctx.path[1].x - ctx.path[0].x);
         let mut total = 0.0;
         for state in &traj[1..] {
+            // Find nearest path segment and use its direction.
+            let path_angle = nearest_segment_angle(state[0], state[1], ctx.path);
             let angle_err = normalize_angle(state[2] - path_angle).abs();
             total += angle_err;
         }
@@ -439,8 +442,8 @@ impl Default for TwirlingCost {
 impl CostFn for TwirlingCost {
     fn name(&self) -> &str { "TwirlingCost" }
 
-    fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], _ctx: &CostContext) -> f64 {
-        let omega_idx = MAX_CTRL - 1; // last dim is always angular
+    fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
+        let omega_idx = ctx.ctrl_dim - 1;
         let total: f64 = ctrl.iter().map(|c| c[omega_idx].abs()).sum();
         self.weight * total / ctrl.len() as f64
     }
@@ -540,38 +543,39 @@ impl MppiPlanner {
         let nominal = self.control_seq.clone();
 
         // 3. Parallel rollout + cost evaluation (rayon CpuBackend).
-        let context = CostContext { grid, path, goal, dt };
+        let context = CostContext { grid, path, goal, dt, ctrl_dim };
         let costs_ref = &self.costs;
         let dynamics_ref = &*self.dynamics;
         let max_vel = self.config.max_velocity;
 
         let sample_costs: Vec<f64> = (0..k).into_par_iter().map(|i| {
-            let noise_offset = i * t * ctrl_dim;
+            let base = i * t * ctrl_dim;
 
-            // Build perturbed controls for this sample.
-            let mut controls = Vec::with_capacity(t);
+            // Build perturbed controls for this sample (no heap alloc).
+            let mut controls = [[0.0; MAX_CTRL]; 128];
+            debug_assert!(t <= 128, "time_steps exceeds inline buffer size");
             for j in 0..t {
-                let mut ctrl = [0.0; MAX_CTRL];
                 for d in 0..ctrl_dim {
-                    let perturbed = nominal[j][d] + noise[noise_offset + j * ctrl_dim + d];
-                    ctrl[d] = perturbed.clamp(-max_vel[d], max_vel[d]);
+                    let perturbed = nominal[j][d] + noise[base + j * ctrl_dim + d];
+                    controls[j][d] = perturbed.clamp(-max_vel[d], max_vel[d]);
                 }
-                controls.push(ctrl);
             }
+            let controls_slice = &controls[..t];
 
-            // Forward rollout.
-            let mut trajectory = Vec::with_capacity(t + 1);
-            trajectory.push(state);
+            // Forward rollout (no heap alloc).
+            let mut trajectory = [[0.0; STATE_DIM]; 129];
+            trajectory[0] = state;
             let mut s = state;
-            for ctrl_step in controls.iter().take(t) {
+            for (j, ctrl_step) in controls_slice.iter().enumerate() {
                 s = dynamics_ref.step(s, &ctrl_step[..ctrl_dim], dt);
-                trajectory.push(s);
+                trajectory[j + 1] = s;
             }
+            let traj_slice = &trajectory[..t + 1];
 
             // Sum cost functions.
             let mut total = 0.0;
             for cost_fn in costs_ref.iter() {
-                total += cost_fn.cost(&trajectory, &controls, &context);
+                total += cost_fn.cost(traj_slice, controls_slice, &context);
             }
             total
         }).collect();
@@ -584,18 +588,28 @@ impl MppiPlanner {
         let weight_sum: f64 = weights.iter().sum();
 
         // 5. Weighted update of the nominal control sequence.
+        //    Loop order: i (sample) outer for sequential noise access.
         if weight_sum > 1e-30 {
+            let mut deltas = vec![[0.0; MAX_CTRL]; t];
+            for i in 0..k {
+                let w = weights[i];
+                let base = i * t * ctrl_dim;
+                for j in 0..t {
+                    for d in 0..ctrl_dim {
+                        deltas[j][d] += w * noise[base + j * ctrl_dim + d];
+                    }
+                }
+            }
             for j in 0..t {
                 for d in 0..ctrl_dim {
-                    let mut delta = 0.0;
-                    for i in 0..k {
-                        let noise_val = noise[i * t * ctrl_dim + j * ctrl_dim + d];
-                        delta += weights[i] * noise_val;
-                    }
-                    self.control_seq[j][d] = (nominal[j][d] + delta / weight_sum)
+                    self.control_seq[j][d] = (nominal[j][d] + deltas[j][d] / weight_sum)
                         .clamp(-max_vel[d], max_vel[d]);
                 }
             }
+        } else {
+            // Degenerate weights — reset to zero rather than using stale controls.
+            self.reset();
+            return VelocityCommand::ZERO;
         }
 
         // 6. Extract first control and shift sequence left (warm-start).
@@ -622,21 +636,26 @@ impl MppiPlanner {
 
     // ── Private helpers ───────────────────────────────────────────────
 
-    fn generate_noise(&mut self, k: usize, t: usize, ctrl_dim: usize, base_seed: u64) -> Vec<f64> {
+    fn generate_noise(&self, k: usize, t: usize, ctrl_dim: usize, base_seed: u64) -> Vec<f64> {
         let total = k * t * ctrl_dim;
-        let mut noise = vec![0.0; total];
         let sigma = &self.config.noise_sigma;
 
-        // Per-trajectory deterministic seeding for reproducibility.
-        for i in 0..k {
+        // Pre-build Normal distributions (avoid per-sample reconstruction).
+        let distributions: Vec<Normal<f64>> = (0..ctrl_dim)
+            .map(|d| Normal::new(0.0, sigma[d]).unwrap())
+            .collect();
+
+        // Parallel noise generation — each trajectory gets its own deterministic RNG.
+        let mut noise = vec![0.0; total];
+        let chunk_size = t * ctrl_dim;
+        noise.par_chunks_mut(chunk_size).enumerate().for_each(|(i, chunk)| {
             let mut rng = StdRng::seed_from_u64(base_seed ^ (i as u64));
             for j in 0..t {
                 for d in 0..ctrl_dim {
-                    let dist = Normal::new(0.0, sigma[d]).unwrap();
-                    noise[i * t * ctrl_dim + j * ctrl_dim + d] = rng.sample(dist);
+                    chunk[j * ctrl_dim + d] = rng.sample(distributions[d]);
                 }
             }
-        }
+        });
         noise
     }
 
@@ -644,7 +663,7 @@ impl MppiPlanner {
         match self.ctrl_dim {
             2 => VelocityCommand::new(ctrl[0], ctrl[1]),
             3 => VelocityCommand::new_3axis(ctrl[0], ctrl[1], ctrl[2]),
-            _ => VelocityCommand::ZERO,
+            _ => unreachable!("unexpected ctrl_dim: {}", self.ctrl_dim),
         }
     }
 }
@@ -743,6 +762,7 @@ impl NavigationPort for MppiNavigator {
         // Check arrival.
         let dist = ((goal.x - input.pose.x).powi(2) + (goal.y - input.pose.y).powi(2)).sqrt();
         if dist < self.arrival_threshold {
+            self.goal = None;
             self.last_output.velocity = VelocityCommand::ZERO;
             self.last_output.goal_reached = true;
             self.last_output.remaining_waypoints = 0;
@@ -791,6 +811,32 @@ fn normalize_angle(a: f64) -> f64 {
     if r > PI { r -= 2.0 * PI; }
     if r < -PI { r += 2.0 * PI; }
     r
+}
+
+/// Find the direction angle of the nearest path segment to a point.
+fn nearest_segment_angle(x: f64, y: f64, path: &[Waypoint]) -> f64 {
+    debug_assert!(path.len() >= 2);
+    let mut best_dist = f64::INFINITY;
+    let mut best_angle = 0.0;
+    for seg in path.windows(2) {
+        let dx = seg[1].x - seg[0].x;
+        let dy = seg[1].y - seg[0].y;
+        let seg_len_sq = dx * dx + dy * dy;
+        let t = if seg_len_sq > 1e-12 {
+            ((x - seg[0].x) * dx + (y - seg[0].y) * dy) / seg_len_sq
+        } else {
+            0.0
+        };
+        let t_clamped = t.clamp(0.0, 1.0);
+        let px = seg[0].x + t_clamped * dx;
+        let py = seg[0].y + t_clamped * dy;
+        let dist = (x - px).powi(2) + (y - py).powi(2);
+        if dist < best_dist {
+            best_dist = dist;
+            best_angle = dy.atan2(dx);
+        }
+    }
+    best_angle
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -1015,6 +1061,7 @@ mod tests {
             path: &[],
             goal: Pose::new(2.0, 0.0, 0.0),
             dt: 0.05,
+            ctrl_dim: 2,
         };
         let c = cost_fn.cost(&traj, &ctrl, &ctx);
         assert!(c >= 1e5, "out-of-bounds should return collision cost, got {c}");
@@ -1032,6 +1079,7 @@ mod tests {
             path: &[],
             goal: Pose::new(2.0, 0.0, 0.0),
             dt: 0.05,
+            ctrl_dim: 2,
         };
         let c = cost_fn.cost(&traj, &ctrl, &ctx);
         assert!(c < 1.0, "free space should have near-zero cost, got {c}");
@@ -1042,7 +1090,7 @@ mod tests {
         let cost_fn = SmoothnessCost::default();
         let grid = empty_grid();
         let ctx = CostContext {
-            grid: &grid, path: &[], goal: Pose::new(0.0, 0.0, 0.0), dt: 0.05,
+            grid: &grid, path: &[], goal: Pose::new(0.0, 0.0, 0.0), dt: 0.05, ctrl_dim: 2,
         };
 
         let smooth = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
@@ -1059,7 +1107,7 @@ mod tests {
         let cost_fn = GoalCost { weight: 5.0, threshold: 1.0 };
         let grid = empty_grid();
         let goal = Pose::new(10.0, 0.0, 0.0);
-        let ctx = CostContext { grid: &grid, path: &[], goal, dt: 0.05 };
+        let ctx = CostContext { grid: &grid, path: &[], goal, dt: 0.05, ctrl_dim: 2 };
 
         // Far from goal — inactive (endpoint 10m away).
         let far = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];

@@ -26,7 +26,7 @@ members = [
     "plugins/adapters/probe-adapter-vda5050",
     # ADR-013: Plugin slot implementations (plugins/{slot}s/probe-{slot}-{name})
     "plugins/localizations/probe-localization-reflector",
-    "plugins/navigations/probe-navigation-default",
+    "plugins/navigations/probe-navigation-hierarchical-mppi",
     "plugins/perceptions/probe-perception-traversal-grid",
 ]
 

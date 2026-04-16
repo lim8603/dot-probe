@@ -129,7 +129,7 @@ probe-profile = { path = "../../core/probe-profile" }
 probe-kinematics-doublesteer = { path = "../../plugins/kinematics/probe-kinematics-doublesteer" }   # MS-009
 probe-scanner-r2000          = { path = "../../plugins/devices/scanners/probe-scanner-r2000" }       # MS-010
 probe-localization-reflector = { path = "../../plugins/localizations/probe-localization-reflector" }
-probe-navigation-default     = { path = "../../plugins/navigations/probe-navigation-default" }
+probe-navigation-hierarchical-mppi = { path = "../../plugins/navigations/probe-navigation-hierarchical-mppi" }
 probe-perception-traversal-grid = { path = "../../plugins/perceptions/probe-perception-traversal-grid" }
 # ... 등등
 ```

@@ -13,7 +13,7 @@ In-tree builtin implementations of algorithm Port traits (ADR-013).
 ## Naming pattern
 
 `probe-{slot}-{name}` — for example, `probe-localization-reflector`,
-`probe-navigation-default`, `probe-perception-traversal-grid`.
+`probe-navigation-hierarchical-mppi`, `probe-perception-traversal-grid`.
 
 Multiple variants of the same algorithm family live side by side as separate
 crates inside their slot folder. SemVer is tracked in each crate's
