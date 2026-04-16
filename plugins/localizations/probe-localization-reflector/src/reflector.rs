@@ -195,7 +195,7 @@ impl LocalizationPort for ReflectorLocalization {
 mod tests {
     use super::*;
     use crate::reflector_types::{Landmark, ReflectorType};
-    use probe_device::{LaserScan2D, ScanData, SensorHealth};
+    use probe_device::{LaserScan2D, ScanData};
     use std::f64::consts::PI;
 
     fn test_map() -> ReflectorMap {
@@ -207,6 +207,7 @@ mod tests {
         ])
     }
 
+    #[allow(dead_code)]
     fn scan_with_reflectors_at(positions: &[(f64, f64)]) -> LaserScan2D {
         let n = 360;
         let mut ranges = vec![20.0; n];

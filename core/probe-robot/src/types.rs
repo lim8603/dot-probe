@@ -70,8 +70,10 @@ pub enum DriveMethod {
 pub struct DriveProfile {
     pub max_linear_speed: f64,
     /// Minimum linear speed (m/s). Serves two roles:
+    ///
     /// 1. Dead-zone threshold — speeds below this snap to zero when stopping.
     /// 2. Arrival approach speed — minimum speed maintained during final deceleration.
+    ///
     /// A future profile version may split these into separate fields.
     pub min_linear_speed: f64,
     pub max_angular_speed: f64,

@@ -291,7 +291,6 @@ fn cross_2d(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
 mod tests {
     use super::*;
     use crate::reflector_types::{Landmark, ReflectorType};
-    use std::f64::consts::PI;
 
     fn make_landmark(id: u32, x: f64, y: f64) -> Landmark {
         Landmark { id, x, y, reflector_type: ReflectorType::Flat }
@@ -333,7 +332,6 @@ mod tests {
 
     #[test]
     fn validate_rotated_triangle() {
-        use std::f64::consts::FRAC_PI_2;
         // Rotate 90° CCW: (x,y) → (-y, x)
         let det = [(0.0, 0.0), (3.0, 0.0), (0.0, 4.0)];
         let lmk = [(0.0, 0.0), (0.0, 3.0), (-4.0, 0.0)];

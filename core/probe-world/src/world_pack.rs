@@ -49,6 +49,10 @@ impl WorldPack {
     ///
     /// Uses length-prefixed fields and presence markers to prevent
     /// hash collisions from field boundary ambiguity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `WorldPackManifest` serialization fails (should never happen).
     #[must_use]
     pub fn compute_hash(&self) -> WorldPackHash {
         let mut hasher = Sha256::new();
@@ -66,12 +70,12 @@ impl WorldPack {
         // Meta mapping — presence marker + optional content.
         match &self.meta_mapping_json {
             Some(meta) => {
-                hasher.update(&[1u8]); // present
+                hasher.update([1u8]); // present
                 hasher.update((meta.len() as u64).to_le_bytes());
                 hasher.update(meta.as_bytes());
             }
             None => {
-                hasher.update(&[0u8]); // absent
+                hasher.update([0u8]); // absent
             }
         }
 

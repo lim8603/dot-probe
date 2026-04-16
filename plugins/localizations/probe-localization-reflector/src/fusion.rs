@@ -274,7 +274,7 @@ mod tests {
     impl LocalizationPort for FixedQualitySource {
         fn name(&self) -> &str { &self.label }
         fn interval_ms(&self) -> u64 { 50 }
-        fn update(&mut self, input: &LocalizationInput) {}
+        fn update(&mut self, _input: &LocalizationInput) {}
         fn output(&self) -> LocalizationEstimate {
             LocalizationEstimate {
                 pose: self.pose,
