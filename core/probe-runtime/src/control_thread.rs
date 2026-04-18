@@ -15,7 +15,7 @@ use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::Pose;
 
-use crate::thread::{Heartbeat, SharedSafetyState, ShutdownSignal, TickTimer};
+use crate::thread::{Heartbeat, SharedHealthState, SharedSafetyState, ShutdownSignal, TickTimer};
 
 // ── Watch-like channel using Arc<Mutex<Option<T>>> ───────────────────
 
@@ -141,11 +141,19 @@ impl ControlThreadHandle {
 ///
 /// Algorithm ports are moved into their own threads. ControlThread reads
 /// their latest outputs via watch channels each tick.
+///
+/// `health_state` carries the [`MotionEnvelope`](probe_robot::MotionEnvelope)
+/// published by the safety thread; the control loop reads it every tick
+/// and forwards it to [`RobotRuntime::tick_with_envelope`]. Passing an
+/// independent [`SharedHealthState::new()`] leaves the runtime under an
+/// `UNRESTRICTED` envelope — useful for tests that do not spin up the
+/// safety thread.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     config: ControlThreadConfig,
     safety_state: SharedSafetyState,
     safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    health_state: SharedHealthState,
     shutdown: ShutdownSignal,
     localization: Box<dyn LocalizationPort>,
     navigation: Box<dyn NavigationPort>,
@@ -217,6 +225,7 @@ pub fn spawn(
                 config,
                 safety_state,
                 safety_battery_tx,
+                health_state,
                 ctrl_shutdown,
                 hb,
                 cmd_rx,
@@ -255,6 +264,7 @@ fn control_loop(
     config: ControlThreadConfig,
     safety_state: SharedSafetyState,
     safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    health_state: SharedHealthState,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     cmd_rx: cbc::Receiver<ControlCommand>,
@@ -300,24 +310,31 @@ fn control_loop(
             runtime.emergency_stop();
         }
 
-        // 3. Tick the runtime (actual elapsed time for physics accuracy)
-        let events = runtime.tick(delta_ms);
+        // 3. Sample the motion envelope published by the safety thread.
+        //    `envelope()` takes the mutex only for the duration of a Copy
+        //    read, so the critical section here is bounded and does not
+        //    block the safety loop's periodic publish.
+        let envelope = health_state.envelope();
 
-        // 4. Publish events
+        // 4. Tick the runtime (actual elapsed time for physics accuracy)
+        //    under the current motion envelope.
+        let events = runtime.tick_with_envelope(delta_ms, envelope);
+
+        // 5. Publish events
         for event in events {
             if evt_tx.try_send(event).is_err() {
                 tracing::warn!("ControlThread: event channel full — RuntimeEvent dropped");
             }
         }
 
-        // 5. Update battery in SafetyInputs (for SafetyThread to read)
+        // 6. Update battery in SafetyInputs (for SafetyThread to read)
         safety_battery_tx.set_battery(runtime.battery());
 
-        // 6. Publish current pose
+        // 7. Publish current pose
         let pose = Pose::new(runtime.x(), runtime.y(), runtime.theta());
         pose_tx.send_latest(pose);
 
-        // 7. Read latest algorithm outputs (informational — future integration)
+        // 8. Read latest algorithm outputs (informational — future integration)
         let _loc = loc_rx.latest();
         let _nav = nav_rx.latest();
         let _per = per_rx.latest();
@@ -519,11 +536,13 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let health_state = SharedHealthState::new();
 
         let handle = spawn(
             test_config(),
             safety_state,
             safety_inputs,
+            health_state,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -543,11 +562,13 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let health_state = SharedHealthState::new();
 
         let handle = spawn(
             test_config(),
             safety_state,
             safety_inputs,
+            health_state,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -588,11 +609,13 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let health_state = SharedHealthState::new();
 
         let mut handle = spawn(
             test_config(),
             safety_state,
             safety_inputs,
+            health_state,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -606,6 +629,67 @@ mod tests {
         // Should have a pose
         let pose = handle.pose_rx.as_mut().unwrap().latest();
         assert!(pose.is_some());
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn envelope_flows_into_control_loop() {
+        // Smoke test for the Phase G plumbing: once a waypoint is
+        // dispatched, flipping the shared envelope to FULL_STOP must
+        // hold the runtime at zero velocity. The `RobotRuntime` tick
+        // path is already unit-tested for envelope behaviour — this
+        // test only verifies that `SharedHealthState::envelope()` is
+        // what the control loop reads each tick (not a default captured
+        // at spawn time).
+        use probe_robot::MotionEnvelope;
+        use probe_robot::types::Waypoint;
+
+        let shutdown = ShutdownSignal::new();
+        let safety_state = SharedSafetyState::new();
+        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let health_state = SharedHealthState::new();
+
+        let handle = spawn(
+            test_config(),
+            safety_state,
+            safety_inputs,
+            health_state.clone(),
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+        // Clamp motion before navigation starts so the very first
+        // Navigating tick already observes FULL_STOP — avoids racing
+        // the first ramp step.
+        health_state.set_envelope(MotionEnvelope::FULL_STOP);
+        handle
+            .command_tx
+            .send(ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(10.0, 0.0)],
+            })
+            .unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        // Drain events, find the most recent PositionUpdated.
+        let mut last_velocity = f64::NAN;
+        while let Ok(e) = handle.event_rx.try_recv() {
+            if let RuntimeEvent::PositionUpdated { velocity, .. } = e {
+                last_velocity = velocity;
+            }
+        }
+        assert!(last_velocity.is_finite(), "should have a position event");
+        assert!(
+            last_velocity.abs() < 1e-6,
+            "FULL_STOP envelope must hold control-loop velocity at 0, got {}",
+            last_velocity,
+        );
 
         shutdown.trigger();
         handle.join().unwrap();

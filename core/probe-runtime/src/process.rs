@@ -99,6 +99,7 @@ impl RobotProcess {
             control_config,
             safety_handle.safety_state.clone(),
             safety_handle.inputs.clone(),
+            safety_handle.health_state.clone(),
             shutdown.clone(),
             localization,
             navigation,

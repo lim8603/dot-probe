@@ -1,6 +1,7 @@
 use probe_adapter::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
+use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::kinematics;
 use crate::motion::VelocityShaper;
@@ -334,7 +335,30 @@ impl RobotRuntime {
     /// Advance the runtime by `delta_ms` milliseconds.
     ///
     /// Returns events produced during this tick.
+    ///
+    /// Equivalent to [`tick_with_envelope`](Self::tick_with_envelope) with
+    /// [`MotionEnvelope::UNRESTRICTED`]. Runtime hosts wired to the safety
+    /// thread's [`SharedHealthState`](../../probe_runtime/thread/struct.SharedHealthState.html)
+    /// should prefer `tick_with_envelope` so that the power-envelope
+    /// derate reaches the motion shaper (TASK-103 Phase G).
     pub fn tick(&mut self, delta_ms: u64) -> Vec<RuntimeEvent> {
+        self.tick_with_envelope(delta_ms, MotionEnvelope::UNRESTRICTED)
+    }
+
+    /// Advance the runtime by `delta_ms` milliseconds under the supplied
+    /// dynamic [`MotionEnvelope`] cap.
+    ///
+    /// The envelope is consulted exactly once — at the
+    /// [`VelocityShaper`] stage — so the `SafetyMonitor` alarm decision
+    /// and `SafetySpeedLimit` clamp remain independent of the battery-
+    /// derived envelope. Emergency / Critical alarms still short-circuit
+    /// into the emergency-stop path without consulting the envelope, so
+    /// a tighter envelope can never delay a hard stop.
+    pub fn tick_with_envelope(
+        &mut self,
+        delta_ms: u64,
+        envelope: MotionEnvelope,
+    ) -> Vec<RuntimeEvent> {
         self.pending_events.clear();
 
         if delta_ms == 0 {
@@ -343,10 +367,9 @@ impl RobotRuntime {
 
         // 1. Safety check
         //
-        // TASK-103 Step 7 will replace `ContactorBankStatus::UNKNOWN`
-        // with a live snapshot once the SafetyInputs carry one; for now
-        // the SoC is the only battery-derived signal this runtime wires
-        // up and the contactor bank is treated as permissive.
+        // The standalone runtime is driven by a scalar SoC until a
+        // full snapshot publisher is wired in (MS-010); the safety
+        // thread variant feeds the real BatteryStatus / ContactorBank.
         let alarm = self
             .safety
             .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
@@ -400,7 +423,7 @@ impl RobotRuntime {
                     );
                     // ISO 3691-4: apply proportional factor + absolute cap
                     let target = safety_limit.apply(&cmd);
-                    self.current_velocity = self.shaper.shape(&target, dt);
+                    self.current_velocity = self.shaper.shape_with_envelope(&target, envelope, dt);
                 }
             }
             _ => {
@@ -708,6 +731,140 @@ mod tests {
         let mut rt = make_runtime();
         let events = rt.tick(0);
         assert!(events.is_empty());
+    }
+
+    // ── MotionEnvelope plumbing tests (TASK-103 Step 8) ─────────────
+
+    #[test]
+    fn tick_and_tick_with_envelope_unrestricted_match() {
+        // Parity: tick() must be bit-identical to
+        // tick_with_envelope(UNRESTRICTED). Guards the delegate so
+        // pre-TASK-103 callers keep their exact trajectories.
+        let run = |use_envelope: bool| -> Vec<(f64, f64, f64)> {
+            let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
+                .with_position(0.0, 0.0, 0.0);
+            let mut rt = RobotRuntime::new(config);
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::nil(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(3.0, 0.0)])
+                .unwrap();
+            let mut trail = Vec::new();
+            for _ in 0..40 {
+                if use_envelope {
+                    let _ = rt.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
+                } else {
+                    let _ = rt.tick(100);
+                }
+                trail.push((rt.x(), rt.y(), rt.current_velocity().linear));
+            }
+            trail
+        };
+        let a = run(false);
+        let b = run(true);
+        assert_eq!(
+            a, b,
+            "tick() and tick_with_envelope(UNRESTRICTED) must agree"
+        );
+    }
+
+    #[test]
+    fn envelope_velocity_factor_limits_cruise_speed() {
+        // factor = 0.3 must throttle the cruise speed even when the
+        // planner issues its usual full-speed target. Sampled after
+        // enough ticks for the ramp to settle.
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(50.0, 0.0)])
+            .unwrap();
+
+        let env = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.3);
+        for _ in 0..60 {
+            let _ = rt.tick_with_envelope(100, env);
+        }
+        let v = rt.current_velocity().linear;
+        // max_linear = 1.5 × 0.3 = 0.45 m/s.
+        assert!(
+            v <= 0.45 + 1e-6,
+            "cruise must respect envelope factor (0.45 m/s ceiling), got {}",
+            v,
+        );
+        assert!(v > 0.1, "must still make forward progress, got {}", v);
+    }
+
+    #[test]
+    fn envelope_accel_cap_slows_ramp_up() {
+        // A tight accel cap must reduce how fast the runtime ramps from
+        // rest compared to an unrestricted tick. Uses the first tick
+        // after `start_navigation` so the ramp starts at 0.
+        let accel_under = |env: MotionEnvelope| -> f64 {
+            let mut rt = make_runtime();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(50.0, 0.0)])
+                .unwrap();
+            rt.tick_with_envelope(100, env);
+            rt.current_velocity().linear
+        };
+        let wide = accel_under(MotionEnvelope::UNRESTRICTED);
+        let tight = accel_under(MotionEnvelope::new(0.1, f64::INFINITY, 1.0));
+        assert!(
+            tight < wide,
+            "tight accel envelope must slow ramp-up (tight={}, wide={})",
+            tight,
+            wide,
+        );
+    }
+
+    #[test]
+    fn envelope_full_stop_freezes_navigation() {
+        // FULL_STOP envelope must keep velocity at 0 even while the
+        // planner asks for forward motion. Exercises the `shape_with_envelope`
+        // integration path end-to-end.
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
+
+        for _ in 0..50 {
+            let _ = rt.tick_with_envelope(100, MotionEnvelope::FULL_STOP);
+        }
+        assert!(
+            rt.current_velocity().linear.abs() < 1e-6,
+            "FULL_STOP envelope must hold velocity at 0, got {}",
+            rt.current_velocity().linear,
+        );
+        assert!(
+            rt.x().abs() < 0.05,
+            "FULL_STOP envelope must stop progress, x={}",
+            rt.x(),
+        );
+    }
+
+    #[test]
+    fn envelope_does_not_delay_emergency_stop() {
+        // Even under an UNRESTRICTED envelope, a Critical BMS fault
+        // must snap the runtime into EmergencyStop without waiting on
+        // any ramp. Regression guard for the envelope path: the alarm
+        // short-circuit must not consult the envelope.
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
+        rt.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
+
+        // Drop battery below emergency threshold.
+        rt.battery = 0.01;
+        let events = rt.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
+        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert!(rt.current_velocity().is_stopped());
+        let has_alarm = events.iter().any(|e| {
+            matches!(
+                e,
+                RuntimeEvent::SafetyAlarm {
+                    grade: AlarmGrade::Emergency
+                }
+            )
+        });
+        assert!(has_alarm);
     }
 
     #[test]

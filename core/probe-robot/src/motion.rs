@@ -4,6 +4,7 @@
 //! The shaper sits between the planner output and the motor input in the
 //! tick pipeline: `planner → VelocityShaper → MotorController`.
 
+use crate::envelope::MotionEnvelope;
 use crate::types::{DriveMethod, DriveProfile, VelocityCommand};
 
 /// Shapes velocity commands using a [`DriveProfile`] for the active
@@ -98,18 +99,91 @@ impl VelocityShaper {
     /// Otherwise uses trapezoidal ramps (instant accel transitions).
     ///
     /// Returns the shaped velocity command to send to the motor.
+    ///
+    /// Equivalent to [`shape_with_envelope`](Self::shape_with_envelope) with
+    /// [`MotionEnvelope::UNRESTRICTED`]. Callers wired to
+    /// [`SharedHealthState`](../../probe_runtime/thread/struct.SharedHealthState.html)
+    /// should prefer `shape_with_envelope` to propagate the power-envelope
+    /// derate (TASK-103 Phase G).
     #[must_use]
     pub fn shape(&mut self, target: &VelocityCommand, dt: f64) -> VelocityCommand {
+        self.shape_with_envelope(target, MotionEnvelope::UNRESTRICTED, dt)
+    }
+
+    /// Shape the target velocity command over `dt` seconds under a dynamic
+    /// [`MotionEnvelope`] cap.
+    ///
+    /// The envelope composes pointwise-minimum with the active
+    /// [`DriveProfile`] on three axes:
+    ///
+    /// - **Acceleration**: `effective_accel = min(profile.accel, envelope.max_accel)`.
+    ///   Stale internal `accel_*` state is clamped to this cap on entry so
+    ///   jerk-limited S-curve runs stay consistent when the envelope
+    ///   tightens between ticks.
+    /// - **Deceleration**: **unchanged** from the profile — brakes are
+    ///   never gated by battery output. A narrowing envelope may reduce
+    ///   how fast the robot can speed up, but it must never slow down how
+    ///   fast it can stop. Regenerative-braking (CCL) limits are out of
+    ///   scope for the current single-accel-field envelope schema and
+    ///   will be addressed by a follow-up task.
+    /// - **Velocity**: `target` is scaled by `envelope.velocity_factor`
+    ///   so the ramp converges onto the reduced target naturally. The
+    ///   final `clamp_speed` ceiling also reuses the scaled factor as a
+    ///   stale-accel guardrail.
+    ///
+    /// `jerk` limits are **never** capped by the envelope because jerk is
+    /// a mechanical motor/load property and has no meaningful
+    /// relationship to battery output.
+    ///
+    /// **Fail-safe**: NaN or negative envelope fields are neutralised
+    /// (`max_*_accel → 0`, `velocity_factor → 0`) so a misconfigured
+    /// publisher never amplifies the profile limits.
+    /// [`MotionEnvelope::UNRESTRICTED`] is the identity and leaves the
+    /// shaper's behaviour bit-identical to the pre-TASK-103 path.
+    #[must_use]
+    pub fn shape_with_envelope(
+        &mut self,
+        target: &VelocityCommand,
+        envelope: MotionEnvelope,
+        dt: f64,
+    ) -> VelocityCommand {
         if dt <= 0.0 {
             return self.current_velocity();
         }
+
+        let lin_accel_cap = sanitize_accel_cap(envelope.max_linear_accel);
+        let ang_accel_cap = sanitize_accel_cap(envelope.max_angular_accel);
+        let vel_factor = sanitize_velocity_factor(envelope.velocity_factor);
+
+        let effective_linear_accel = self.profile.linear_accel.min(lin_accel_cap);
+        let effective_angular_accel = self.profile.angular_accel.min(ang_accel_cap);
+
+        // Clamp stale internal accel to the new positive cap so the next
+        // jerk-limited step cannot pick up from an acceleration that
+        // exceeds the envelope. Decel side keeps the full profile rate —
+        // a tighter envelope must not slow down how fast we can stop.
+        self.accel_linear = self
+            .accel_linear
+            .clamp(-self.profile.linear_decel, effective_linear_accel);
+        self.accel_lateral = self
+            .accel_lateral
+            .clamp(-self.profile.linear_decel, effective_linear_accel);
+        self.accel_angular = self
+            .accel_angular
+            .clamp(-self.profile.angular_decel, effective_angular_accel);
+
+        // Scale the target by velocity_factor so the ramp converges onto
+        // the reduced goal naturally. `scaled` preserves NaN, which is
+        // the right fail-safe: a NaN-tainted target is caught upstream
+        // by SafetySpeedLimit before reaching here.
+        let target_eff = target.scaled(vel_factor);
 
         // Linear axis
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_linear,
-                target.linear,
-                self.profile.linear_accel,
+                target_eff.linear,
+                effective_linear_accel,
                 self.profile.linear_decel,
                 self.profile.linear_jerk,
                 self.accel_linear,
@@ -120,8 +194,8 @@ impl VelocityShaper {
         } else {
             self.current_linear = ramp(
                 self.current_linear,
-                target.linear,
-                self.profile.linear_accel,
+                target_eff.linear,
+                effective_linear_accel,
                 self.profile.linear_decel,
                 dt,
             );
@@ -133,8 +207,8 @@ impl VelocityShaper {
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_lateral,
-                target.lateral,
-                self.profile.linear_accel,
+                target_eff.lateral,
+                effective_linear_accel,
                 self.profile.linear_decel,
                 self.profile.linear_jerk,
                 self.accel_lateral,
@@ -145,8 +219,8 @@ impl VelocityShaper {
         } else {
             self.current_lateral = ramp(
                 self.current_lateral,
-                target.lateral,
-                self.profile.linear_accel,
+                target_eff.lateral,
+                effective_linear_accel,
                 self.profile.linear_decel,
                 dt,
             );
@@ -156,8 +230,8 @@ impl VelocityShaper {
         if self.profile.angular_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
                 self.current_angular,
-                target.angular,
-                self.profile.angular_accel,
+                target_eff.angular,
+                effective_angular_accel,
                 self.profile.angular_decel,
                 self.profile.angular_jerk,
                 self.accel_angular,
@@ -168,16 +242,19 @@ impl VelocityShaper {
         } else {
             self.current_angular = ramp(
                 self.current_angular,
-                target.angular,
-                self.profile.angular_accel,
+                target_eff.angular,
+                effective_angular_accel,
                 self.profile.angular_decel,
                 dt,
             );
         }
 
-        // Clamp to profile limits.
-        // Min-speed dead zone only applies when target is near zero (stopping).
-        // During acceleration, allow speeds below min_speed.
+        // Clamp to profile × envelope limits.
+        //
+        // Min-speed dead zone uses the original `target` (pre-scaling) so
+        // a `velocity_factor == 0` envelope still applies the dead zone
+        // when the caller commands a stop, and a non-zero command still
+        // bypasses the dead zone during acceleration.
         let lin_min = if target.linear.abs() < 1e-9 {
             self.profile.min_linear_speed
         } else {
@@ -194,15 +271,20 @@ impl VelocityShaper {
             0.0
         };
 
-        self.current_linear =
-            clamp_speed(self.current_linear, self.profile.max_linear_speed, lin_min);
-        self.current_lateral =
-            clamp_speed(self.current_lateral, self.profile.max_linear_speed, lat_min);
-        self.current_angular = clamp_speed(
-            self.current_angular,
-            self.profile.max_angular_speed,
-            ang_min,
-        );
+        let effective_max_linear = self.profile.max_linear_speed * vel_factor;
+        let effective_max_angular = self.profile.max_angular_speed * vel_factor;
+
+        // Dead-zone guard: when the envelope collapses `max_speed` below
+        // `min_speed` for a non-stopping command, the `min > max` branch
+        // of clamp_speed would debug-assert. Clip `min` to the new ceiling
+        // so the dead-zone degrades gracefully alongside the envelope.
+        let lin_min = lin_min.min(effective_max_linear);
+        let lat_min = lat_min.min(effective_max_linear);
+        let ang_min = ang_min.min(effective_max_angular);
+
+        self.current_linear = clamp_speed(self.current_linear, effective_max_linear, lin_min);
+        self.current_lateral = clamp_speed(self.current_lateral, effective_max_linear, lat_min);
+        self.current_angular = clamp_speed(self.current_angular, effective_max_angular, ang_min);
 
         self.current_velocity()
     }
@@ -353,6 +435,33 @@ fn ramp_with_jerk(
     }
 
     (new_vel, new_accel)
+}
+
+// ── Envelope sanitisers ───────────────────────────────────────────────
+
+/// Normalise a [`MotionEnvelope`] acceleration cap.
+///
+/// NaN or negative inputs collapse to `0.0` (no-acceleration fail-safe).
+/// Finite non-negative inputs — including `+INFINITY`, the
+/// [`MotionEnvelope::UNRESTRICTED`] sentinel — pass through unchanged so
+/// that `profile.accel.min(cap)` leaves the profile rate intact when no
+/// derate is active.
+fn sanitize_accel_cap(cap: f64) -> f64 {
+    if cap.is_nan() || cap < 0.0 { 0.0 } else { cap }
+}
+
+/// Normalise a [`MotionEnvelope`] `velocity_factor` into `[0.0, 1.0]`.
+///
+/// NaN and negative values collapse to `0.0` (full-stop fail-safe).
+/// Values above `1.0` clamp to `1.0` — safety must never amplify a
+/// commanded velocity, matching [`SafetySpeedLimit`](crate::safety::SafetySpeedLimit)'s
+/// own factor discipline.
+fn sanitize_velocity_factor(factor: f64) -> f64 {
+    if factor.is_nan() || factor < 0.0 {
+        0.0
+    } else {
+        factor.min(1.0)
+    }
 }
 
 // ── Arrival deceleration ──────────────────────────────────────────────
@@ -964,5 +1073,381 @@ mod tests {
         assert_eq!(shaper.accel_linear, 0.0);
         assert_eq!(shaper.accel_lateral, 0.0);
         assert_eq!(shaper.accel_angular, 0.0);
+    }
+
+    // ── MotionEnvelope dynamic cap tests (TASK-103 Step 8) ──────────
+
+    /// Profile with explicit, easily-distinguishable rates so that
+    /// envelope composition is observable without S-curve smoothing
+    /// (`linear_jerk = 0` → trapezoidal path).
+    fn envelope_profile() -> DriveProfile {
+        DriveProfile {
+            max_linear_speed: 2.0,
+            min_linear_speed: 0.05,
+            max_angular_speed: 1.5,
+            min_angular_speed: 0.0,
+            linear_accel: 1.0,
+            linear_decel: 2.0,
+            angular_accel: 0.8,
+            angular_decel: 1.2,
+            linear_jerk: 0.0,
+            angular_jerk: 0.0,
+        }
+    }
+
+    #[test]
+    fn shape_with_envelope_unrestricted_matches_shape() {
+        // Delegate parity: shape() and shape_with_envelope(UNRESTRICTED)
+        // must produce bit-identical trajectories from the same initial
+        // state, preserving backwards compatibility with all pre-TASK-103
+        // callers.
+        let mut a = VelocityShaper::new(DriveMethod::Straight);
+        let mut b = VelocityShaper::new(DriveMethod::Straight);
+        a.set_profile(envelope_profile());
+        b.set_profile(envelope_profile());
+
+        let target = VelocityCommand::new_3axis(1.5, 0.3, 0.5);
+        for _ in 0..40 {
+            let va = a.shape(&target, 0.05);
+            let vb = b.shape_with_envelope(&target, MotionEnvelope::UNRESTRICTED, 0.05);
+            assert!((va.linear - vb.linear).abs() < TOL);
+            assert!((va.lateral - vb.lateral).abs() < TOL);
+            assert!((va.angular - vb.angular).abs() < TOL);
+        }
+    }
+
+    #[test]
+    fn envelope_caps_linear_accel() {
+        // profile.linear_accel = 1.0 m/s². Envelope caps at 0.4 m/s².
+        // After 0.1s the velocity must not exceed envelope_rate * dt.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+
+        let env = MotionEnvelope::new(0.4, f64::INFINITY, 1.0);
+        let target = VelocityCommand::new(2.0, 0.0);
+
+        let v = shaper.shape_with_envelope(&target, env, 0.1);
+        // Trapezoidal: envelope-capped accel × dt = 0.04 m/s.
+        assert!(
+            (v.linear - 0.04).abs() < TOL,
+            "envelope must cap accel to 0.04 m/s, got {}",
+            v.linear,
+        );
+    }
+
+    #[test]
+    fn envelope_caps_angular_accel() {
+        // profile.angular_accel = 0.8 rad/s². Envelope caps at 0.3 rad/s².
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+
+        let env = MotionEnvelope::new(f64::INFINITY, 0.3, 1.0);
+        let target = VelocityCommand::new(0.0, 1.0);
+
+        let v = shaper.shape_with_envelope(&target, env, 0.1);
+        assert!(
+            (v.angular - 0.03).abs() < TOL,
+            "envelope must cap angular accel to 0.03 rad/s, got {}",
+            v.angular,
+        );
+    }
+
+    #[test]
+    fn envelope_does_not_limit_decel() {
+        // Brakes must always be available at the full profile rate,
+        // independent of envelope. Precondition: current_linear = 1.0 m/s,
+        // target = 0. profile.linear_decel = 2.0 m/s² → 1 tick of 0.1s
+        // produces 0.8 m/s. A zero-accel envelope must NOT throttle this.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        // Seed current velocity via a few full-accel ticks.
+        let cruise = VelocityCommand::new(1.0, 0.0);
+        for _ in 0..50 {
+            let _ = shaper.shape_with_envelope(&cruise, MotionEnvelope::UNRESTRICTED, 0.05);
+        }
+        assert!((shaper.current_linear - 1.0).abs() < 0.01);
+
+        // Envelope denies acceleration entirely but must not gate decel.
+        let env = MotionEnvelope::new(0.0, 0.0, 1.0);
+        let stop = VelocityCommand::ZERO;
+        let v = shaper.shape_with_envelope(&stop, env, 0.1);
+
+        // Expected: 1.0 − 2.0 × 0.1 = 0.8 m/s.
+        assert!(
+            (v.linear - 0.8).abs() < TOL,
+            "decel must stay at profile rate under zero-accel envelope, got {}",
+            v.linear,
+        );
+    }
+
+    #[test]
+    fn envelope_velocity_factor_scales_target() {
+        // factor = 0.3 with profile.max_linear_speed = 2.0 → cruise
+        // should settle around 0.6 m/s even though target is 2.0.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let env = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.3);
+        let target = VelocityCommand::new(2.0, 0.0);
+
+        for _ in 0..200 {
+            let _ = shaper.shape_with_envelope(&target, env, 0.05);
+        }
+        let v = shaper.current_velocity().linear;
+        assert!(
+            (v - 0.6).abs() < TOL,
+            "factor 0.3 × target 2.0 → 0.6 m/s, got {}",
+            v,
+        );
+    }
+
+    #[test]
+    fn envelope_full_stop_drives_to_zero() {
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        // Seed non-zero velocity.
+        for _ in 0..30 {
+            let _ = shaper.shape_with_envelope(
+                &VelocityCommand::new(1.0, 0.0),
+                MotionEnvelope::UNRESTRICTED,
+                0.05,
+            );
+        }
+        assert!(shaper.current_linear > 0.5);
+
+        // FULL_STOP envelope — target does not matter, must ramp to 0.
+        let target = VelocityCommand::new(5.0, 0.0);
+        for _ in 0..200 {
+            let _ = shaper.shape_with_envelope(&target, MotionEnvelope::FULL_STOP, 0.05);
+        }
+        assert!(
+            shaper.current_linear.abs() < TOL,
+            "FULL_STOP envelope must drive velocity to 0, got {}",
+            shaper.current_linear,
+        );
+    }
+
+    #[test]
+    fn envelope_nan_accel_fails_safe() {
+        // NaN accel cap must behave like 0.0 — no acceleration produced.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let env = MotionEnvelope::new(f64::NAN, f64::NAN, 1.0);
+        let target = VelocityCommand::new(1.0, 0.0);
+
+        let v = shaper.shape_with_envelope(&target, env, 0.1);
+        assert!(
+            v.linear.abs() < TOL,
+            "NaN accel cap must collapse to 0, got {}",
+            v.linear,
+        );
+    }
+
+    #[test]
+    fn envelope_negative_accel_fails_safe() {
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let env = MotionEnvelope::new(-1.0, -1.0, 1.0);
+        let target = VelocityCommand::new(1.0, 0.0);
+
+        let v = shaper.shape_with_envelope(&target, env, 0.1);
+        assert!(
+            v.linear.abs() < TOL,
+            "negative accel cap must collapse to 0, got {}",
+            v.linear,
+        );
+    }
+
+    #[test]
+    fn envelope_factor_nan_fails_safe() {
+        // NaN velocity_factor must behave like 0.0 — target scales to 0,
+        // shaper decelerates to 0 over time.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        // Seed cruise velocity first under a sane envelope.
+        for _ in 0..50 {
+            let _ = shaper.shape_with_envelope(
+                &VelocityCommand::new(1.0, 0.0),
+                MotionEnvelope::UNRESTRICTED,
+                0.05,
+            );
+        }
+
+        let bad = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, f64::NAN);
+        for _ in 0..200 {
+            let _ = shaper.shape_with_envelope(&VelocityCommand::new(1.0, 0.0), bad, 0.05);
+        }
+        assert!(
+            shaper.current_linear.abs() < TOL,
+            "NaN velocity_factor must collapse target to 0, got {}",
+            shaper.current_linear,
+        );
+    }
+
+    #[test]
+    fn envelope_factor_above_one_clamped() {
+        // Misconfigured factor > 1 must not amplify target. Must settle
+        // at profile.max_linear_speed, never above.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let env = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 3.0);
+        let target = VelocityCommand::new(10.0, 0.0);
+
+        for _ in 0..400 {
+            let _ = shaper.shape_with_envelope(&target, env, 0.05);
+        }
+        assert!(
+            shaper.current_linear <= 2.0 + TOL,
+            "factor > 1 must not amplify max speed beyond profile (2.0), got {}",
+            shaper.current_linear,
+        );
+        assert!(shaper.current_linear > 1.9, "must reach profile max");
+    }
+
+    #[test]
+    fn envelope_tightening_mid_run_clamps_accel_state() {
+        // S-curve profile accumulates internal accel_linear. When the
+        // envelope tightens mid-flight, accel_linear must be clamped to
+        // the new cap so the next tick's ramp does not carry forward
+        // a value that violates the envelope.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(high_speed_profile());
+
+        // Build up acceleration under a permissive envelope.
+        let target = VelocityCommand::new(2.0, 0.0);
+        for _ in 0..20 {
+            let _ = shaper.shape_with_envelope(&target, MotionEnvelope::UNRESTRICTED, 0.02);
+        }
+        assert!(shaper.accel_linear > 0.3, "should have built accel");
+
+        // Tighten envelope dramatically — accel cap = 0.1 m/s².
+        let tight = MotionEnvelope::new(0.1, f64::INFINITY, 1.0);
+        let _ = shaper.shape_with_envelope(&target, tight, 0.02);
+        assert!(
+            shaper.accel_linear <= 0.1 + TOL,
+            "accel_linear must be clamped to envelope cap on entry, got {}",
+            shaper.accel_linear,
+        );
+    }
+
+    #[test]
+    fn envelope_preserves_jerk_limit() {
+        // Jerk is a mechanical property; envelope must not alter it.
+        // Under a tight accel cap, jerk-step = profile.linear_jerk × dt
+        // should still bound the accel delta per tick.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(high_speed_profile());
+        let env = MotionEnvelope::new(0.2, f64::INFINITY, 1.0);
+        let target = VelocityCommand::new(2.0, 0.0);
+
+        let dt = 0.02;
+        let jerk_step = 5.0 * dt; // high_speed_profile().linear_jerk = 5.0
+        let mut prev_accel = 0.0;
+        for _ in 0..50 {
+            let _ = shaper.shape_with_envelope(&target, env, dt);
+            let delta = (shaper.accel_linear - prev_accel).abs();
+            assert!(
+                delta <= jerk_step + 1e-9,
+                "accel delta {} exceeded jerk step {}",
+                delta,
+                jerk_step,
+            );
+            prev_accel = shaper.accel_linear;
+        }
+    }
+
+    #[test]
+    fn envelope_factor_applies_to_lateral_axis() {
+        // factor = 0.4 must also scale the lateral (strafe) target for
+        // Mecanum/DoubleSteer parity with the linear axis.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let env = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.4);
+        let target = VelocityCommand::new_3axis(0.0, 1.0, 0.0);
+
+        for _ in 0..300 {
+            let _ = shaper.shape_with_envelope(&target, env, 0.05);
+        }
+        assert!(
+            (shaper.current_lateral - 0.4).abs() < TOL,
+            "lateral must converge to factor × target, got {}",
+            shaper.current_lateral,
+        );
+    }
+
+    #[test]
+    fn envelope_factor_caps_max_speed_guardrail() {
+        // Even if a caller somehow planted a current_velocity above the
+        // envelope-scaled max (e.g. the envelope tightens after cruise),
+        // the clamp_speed guardrail must bring it down on the next tick.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        // Cruise to 2.0 m/s unrestricted.
+        for _ in 0..200 {
+            let _ = shaper.shape_with_envelope(
+                &VelocityCommand::new(2.0, 0.0),
+                MotionEnvelope::UNRESTRICTED,
+                0.05,
+            );
+        }
+        assert!((shaper.current_linear - 2.0).abs() < TOL);
+
+        // Now pinch the factor. One tick should clip current_linear
+        // below profile.max_linear_speed × factor = 1.0 via the ceiling.
+        let env = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.5);
+        let _ = shaper.shape_with_envelope(&VelocityCommand::new(2.0, 0.0), env, 0.05);
+        assert!(
+            shaper.current_linear <= 1.0 + TOL,
+            "envelope factor must cap max speed to 1.0 m/s, got {}",
+            shaper.current_linear,
+        );
+    }
+
+    #[test]
+    fn envelope_full_stop_with_nonzero_target_honours_dead_zone() {
+        // When the envelope is FULL_STOP (factor=0, accel=0) the scaled
+        // target is 0 and the ramp must converge there. Crucially,
+        // clamp_speed's `min > max` path must not trip — the dead-zone
+        // guard clips min to the effective ceiling.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        for _ in 0..30 {
+            let _ = shaper.shape_with_envelope(
+                &VelocityCommand::new(0.5, 0.0),
+                MotionEnvelope::UNRESTRICTED,
+                0.05,
+            );
+        }
+        for _ in 0..200 {
+            // Caller still commands forward motion — envelope overrides.
+            let _ = shaper.shape_with_envelope(
+                &VelocityCommand::new(0.5, 0.0),
+                MotionEnvelope::FULL_STOP,
+                0.05,
+            );
+        }
+        assert!(
+            shaper.current_linear.abs() < TOL,
+            "FULL_STOP envelope must drive even a non-zero target to 0, got {}",
+            shaper.current_linear,
+        );
+    }
+
+    #[test]
+    fn sanitize_accel_cap_behaviour() {
+        assert_eq!(sanitize_accel_cap(0.0), 0.0);
+        assert_eq!(sanitize_accel_cap(1.5), 1.5);
+        assert_eq!(sanitize_accel_cap(f64::INFINITY), f64::INFINITY);
+        assert_eq!(sanitize_accel_cap(-0.1), 0.0);
+        assert_eq!(sanitize_accel_cap(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn sanitize_velocity_factor_behaviour() {
+        assert_eq!(sanitize_velocity_factor(0.0), 0.0);
+        assert!((sanitize_velocity_factor(0.5) - 0.5).abs() < TOL);
+        assert_eq!(sanitize_velocity_factor(1.0), 1.0);
+        assert_eq!(sanitize_velocity_factor(2.0), 1.0);
+        assert_eq!(sanitize_velocity_factor(-0.1), 0.0);
+        assert_eq!(sanitize_velocity_factor(f64::NAN), 0.0);
     }
 }
