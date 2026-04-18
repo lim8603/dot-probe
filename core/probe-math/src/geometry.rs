@@ -1,5 +1,7 @@
 //! Geometric intersection and construction utilities.
 
+use crate::epsilon::{SQUARED_LENGTH_EPSILON, ZERO_DENOMINATOR_EPSILON};
+
 /// Intersection points of a circle `(cx, cy, r)` with the infinite line
 /// through `(lx1, ly1)` and `(lx2, ly2)`.
 ///
@@ -25,7 +27,7 @@ pub fn circle_line_intersections(
 
     let disc = b * b - 4.0 * a * c;
 
-    if disc < -1e-12 || a.abs() < 1e-30 {
+    if disc < -ZERO_DENOMINATOR_EPSILON || a.abs() < SQUARED_LENGTH_EPSILON {
         return Vec::new();
     }
 
@@ -35,7 +37,7 @@ pub fn circle_line_intersections(
     let t1 = (-b - disc) / (2.0 * a);
     results.push((lx1 + t1 * dx, ly1 + t1 * dy));
 
-    if disc.abs() > 1e-12 {
+    if disc.abs() > ZERO_DENOMINATOR_EPSILON {
         let t2 = (-b + disc) / (2.0 * a);
         results.push((lx1 + t2 * dx, ly1 + t2 * dy));
     }
@@ -60,14 +62,17 @@ pub fn circle_circle_intersections(
     let d = (dx * dx + dy * dy).sqrt();
 
     // No intersection: too far apart or one inside the other
-    if d > r1 + r2 + 1e-12 || d < (r1 - r2).abs() - 1e-12 || d < 1e-15 {
+    if d > r1 + r2 + ZERO_DENOMINATOR_EPSILON
+        || d < (r1 - r2).abs() - ZERO_DENOMINATOR_EPSILON
+        || d < crate::epsilon::LENGTH_EPSILON
+    {
         return Vec::new();
     }
 
     let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
     let h_sq = r1 * r1 - a * a;
 
-    if h_sq < -1e-12 {
+    if h_sq < -ZERO_DENOMINATOR_EPSILON {
         return Vec::new();
     }
 
@@ -75,7 +80,7 @@ pub fn circle_circle_intersections(
     let px = cx1 + a * dx / d;
     let py = cy1 + a * dy / d;
 
-    if h < 1e-12 {
+    if h < ZERO_DENOMINATOR_EPSILON {
         // Tangent — single intersection
         return vec![(px, py)];
     }
@@ -104,7 +109,7 @@ pub fn circumscribed_circle(
     let by = y3 - y1;
 
     let d = 2.0 * (ax * by - ay * bx);
-    if d.abs() < 1e-12 {
+    if d.abs() < ZERO_DENOMINATOR_EPSILON {
         return None; // Collinear
     }
 

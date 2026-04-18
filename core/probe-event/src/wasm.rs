@@ -73,11 +73,16 @@ impl WasmEventLog {
     }
 
     /// Events within a sim time range (inclusive), in milliseconds.
+    ///
+    /// Rejects `from_ms > to_ms` with an error rather than silently
+    /// returning an empty slice — client-supplied bounds reach this code
+    /// directly, and the underlying slice indexing would otherwise panic.
     #[wasm_bindgen(js_name = "eventsInRange")]
     pub fn events_in_range(&self, from_ms: u64, to_ms: u64) -> Result<JsValue, JsError> {
         let events = self
             .inner
-            .events_in_range(SimTime::from_ms(from_ms), SimTime::from_ms(to_ms));
+            .events_in_range(SimTime::from_ms(from_ms), SimTime::from_ms(to_ms))
+            .map_err(|e| JsError::new(&e.to_string()))?;
         serde_wasm_bindgen::to_value(&events).map_err(|e| JsError::new(&e.to_string()))
     }
 

@@ -19,11 +19,39 @@ pub struct DeterminismInputSet {
 }
 
 /// A recorded external input event (Level 1 only).
+///
+/// # Why `u64` millis and not [`SimTime`]?
+///
+/// `sim_time_ms` is intentionally the raw `u64` rather than the typed
+/// [`SimTime`] used by `EventLog`. This type is part of the on-disk
+/// `RunBundle` JSON schema and is shared with non-Rust tools
+/// (analytics, replay viewers, CLI utilities) that parse the bundle
+/// directly. Keeping the field a plain number avoids committing those
+/// tools to the Rust-side `SimTime` serde tag representation.
+///
+/// In-process Rust callers wrap the field through the
+/// [`sim_time`](Self::sim_time) accessor which returns a `SimTime`.
+/// Always use milliseconds here — consistent with every other sim-time
+/// field in the crate.
+///
+/// [`SimTime`]: crate::types::SimTime
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalInput {
+    /// Sim-time of the input in milliseconds. Must align with the
+    /// producing `EventLog`'s monotonic clock.
     pub sim_time_ms: u64,
     pub source: String,
     pub payload: serde_json::Value,
+}
+
+impl ExternalInput {
+    /// Typed view of [`sim_time_ms`](Self::sim_time_ms) as a [`SimTime`].
+    ///
+    /// [`SimTime`]: crate::types::SimTime
+    #[must_use]
+    pub fn sim_time(&self) -> crate::types::SimTime {
+        crate::types::SimTime::from_ms(self.sim_time_ms)
+    }
 }
 
 /// KPI report — the three measurement axes.
@@ -114,6 +142,9 @@ mod tests {
         let json = serde_json::to_string(&input).unwrap();
         let parsed: ExternalInput = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.sim_time_ms, 5000);
+        // The typed accessor should return a SimTime that round-trips to
+        // the same millisecond value.
+        assert_eq!(parsed.sim_time().as_ms(), 5000);
         assert_eq!(parsed.source, "joystick");
     }
 

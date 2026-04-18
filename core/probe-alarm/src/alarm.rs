@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 ///
 /// Alarm codes are simple strings for flexibility.  Well-known codes
 /// are defined as constants on [`AlarmCode`].
+///
+/// The inner `String` is private so external callers cannot mutate an
+/// existing `AlarmCode` in place. Construct via [`AlarmCode::new`] or
+/// the well-known constants; read via [`as_str`](Self::as_str) or the
+/// `Display` impl.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AlarmCode(pub String);
+pub struct AlarmCode(String);
 
 impl AlarmCode {
     /// Create a new alarm code.
@@ -96,6 +101,11 @@ impl Alarm {
     }
 
     /// Whether this alarm has expired at the given simulation time.
+    ///
+    /// Uses `>=` (inclusive) so an alarm raised at `t = 1000` with
+    /// `timeout_ms = 5000` expires at exactly `t = 6000`, not
+    /// `t = 6001`. Inclusive deadlines match the expectations of
+    /// timeout consumers that sample the clock on fixed ticks.
     #[must_use]
     pub fn is_expired(&self, now_ms: u64) -> bool {
         self.timeout_ms

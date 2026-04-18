@@ -72,7 +72,21 @@ enum ThetaMode {
 
 impl<F: ScalarFilter> PoseFilter<F> {
     /// Feed a new raw pose and return the smoothed pose.
+    ///
+    /// # Non-finite inputs
+    ///
+    /// If any of `pose.x`, `pose.y`, or `pose.theta` is `NaN` or
+    /// `±Infinity`, the update is rejected as a unit — no component is
+    /// advanced. This is stricter than the per-axis scalar filter guard
+    /// because a partial update would desynchronise (x, y, θ) into a
+    /// physically impossible pose. The previous smoothed pose is returned
+    /// (or the zero pose if no prior sample exists).
     pub fn update(&mut self, pose: Pose2D) -> Pose2D {
+        if !pose.x.is_finite() || !pose.y.is_finite() || !pose.theta.is_finite() {
+            return self
+                .value()
+                .unwrap_or(Pose2D { x: 0.0, y: 0.0, theta: 0.0 });
+        }
         let x = self.x_filter.update(pose.x);
         let y = self.y_filter.update(pose.y);
         let theta = self.update_theta(pose.theta);
@@ -159,7 +173,13 @@ impl<F: ScalarFilter> PoseFilter<F> {
     }
 }
 
-/// Circular LWMA: linear weights (oldest=1 … newest=N) over sin/cos.
+/// Circular LWMA — linear-weighted average of unit vectors
+/// `(sin θᵢ, cos θᵢ)` with weights `1, 2, …, N` (oldest to newest).
+///
+/// The averaged vector is then projected back to an angle via `atan2`
+/// and normalised to `[-π, π]`. This is the standard correct way to
+/// average headings: arithmetic averaging fails at the ±π wrap-around
+/// (e.g., `mean(170°, −170°) = 0°` instead of `±180°`).
 #[allow(clippy::cast_precision_loss)] // window index ≪ 2^52
 fn circular_lwma(buffer: &VecDeque<f64>) -> f64 {
     let mut sin_sum = 0.0;
@@ -338,11 +358,69 @@ mod tests {
         f.update(Pose2D::new(1.0, 2.0, 3.0));
         f.reset();
         assert!(f.value().is_none());
+        // After reset, every component must reinitialise from the raw
+        // value — not carry over the pre-reset smoothed state.
         let p = f.update(Pose2D::new(10.0, 20.0, 0.5));
         assert!((p.x - 10.0).abs() < TOL);
+        assert!((p.y - 20.0).abs() < TOL);
+        assert!((p.theta - 0.5).abs() < TOL);
     }
 
     // ── Serde ───────────────────────────────────────────────────────
+
+    // ── S3.2: NaN / Infinity defence ────────────────────────────────
+
+    #[test]
+    fn nan_in_any_component_rejects_whole_update() {
+        let mut f = PoseFilter::ewma(0.3);
+        f.update(Pose2D::new(1.0, 2.0, 0.5));
+        let before = f.value().unwrap();
+        let returned = f.update(Pose2D::new(f64::NAN, 99.0, 99.0));
+        // Returned pose equals the prior smoothed state — no partial update.
+        assert!((returned.x - before.x).abs() < TOL);
+        assert!((returned.y - before.y).abs() < TOL);
+        assert!((returned.theta - before.theta).abs() < TOL);
+        // State must still equal the prior value.
+        let after = f.value().unwrap();
+        assert!((after.x - before.x).abs() < TOL);
+        assert!((after.y - before.y).abs() < TOL);
+        assert!((after.theta - before.theta).abs() < TOL);
+    }
+
+    #[test]
+    fn nan_theta_rejects_update() {
+        let mut f = PoseFilter::ewma(0.3);
+        f.update(Pose2D::new(1.0, 2.0, 0.5));
+        f.update(Pose2D::new(10.0, 20.0, f64::NAN));
+        let after = f.value().unwrap();
+        // x and y must NOT have advanced (reject-as-a-unit policy).
+        assert!((after.x - 1.0).abs() < TOL);
+        assert!((after.y - 2.0).abs() < TOL);
+        assert!((after.theta - 0.5).abs() < TOL);
+    }
+
+    #[test]
+    fn infinity_rejects_update_in_lwma_variant() {
+        let mut f = PoseFilter::lwma(3);
+        f.update(Pose2D::new(1.0, 2.0, 0.5));
+        f.update(Pose2D::new(f64::INFINITY, 0.0, 0.0));
+        let p = f.value().unwrap();
+        assert!((p.x - 1.0).abs() < TOL);
+    }
+
+    #[test]
+    fn nan_before_first_update_returns_zero_pose() {
+        let mut f = PoseFilter::ewma(0.5);
+        let p = f.update(Pose2D::new(f64::NAN, 0.0, 0.0));
+        assert!(p.x.abs() < TOL);
+        assert!(p.y.abs() < TOL);
+        assert!(p.theta.abs() < TOL);
+        // A legitimate update after rejection initialises normally.
+        let q = f.update(Pose2D::new(5.0, 6.0, 1.0));
+        assert!((q.x - 5.0).abs() < TOL);
+        assert!((q.y - 6.0).abs() < TOL);
+        assert!((q.theta - 1.0).abs() < TOL);
+    }
 
     #[test]
     fn serde_ewma_roundtrip() {

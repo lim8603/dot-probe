@@ -73,22 +73,27 @@ fn integrate_exact(pose: &Pose, vel: &RobotVelocity, dt: f64) -> Pose {
             normalize_angle(theta_old),
         )
     } else {
-        // Circular arc
+        // Circular arc — exact integration of
+        //   dx/dt = vx·cos(θ(t)) - vy·sin(θ(t))
+        //   dy/dt = vx·sin(θ(t)) + vy·cos(θ(t))
+        // over t ∈ [0, dt] with θ(t) = θ_old + ω·t, ω ≠ 0.
+        //
+        // Using ∫cos(θ_old+ωt)dt = (sin(θ_new) - sin(θ_old))/ω
+        //   and ∫sin(θ_old+ωt)dt = (cos(θ_old) - cos(θ_new))/ω:
+        //
+        //   Δx = (vx·(sin_new - sin_old) + vy·(cos_new - cos_old)) / ω
+        //   Δy = (vx·(cos_old - cos_new) + vy·(sin_new - sin_old)) / ω
+        //
+        // The `+vy·(cos_new - cos_old)` sign comes from
+        //   ∫-vy·sin(θ(t))dt = -vy·(cos_old - cos_new)/ω = vy·(cos_new - cos_old)/ω.
         let theta_new = theta_old + omega * dt;
         let sin_new = theta_new.sin();
         let sin_old = theta_old.sin();
         let cos_new = theta_new.cos();
         let cos_old = theta_old.cos();
 
-        // For vx (forward) component: arc integration
-        // For vy (lateral) component: perpendicular arc integration
-        let dx = (vel.vx * (sin_new - sin_old) - vel.vy * (cos_new - cos_old)) / omega;
+        let dx = (vel.vx * (sin_new - sin_old) + vel.vy * (cos_new - cos_old)) / omega;
         let dy = (vel.vx * (cos_old - cos_new) + vel.vy * (sin_new - sin_old)) / omega;
-
-        // NOTE on vy arc derivation:
-        //   vy contributes along the perpendicular direction.
-        //   ∫vy·cos(θ+π/2)dt over arc = vy·(-sin) integral → -vy(cos_new - cos_old)/ω for x
-        //   ∫vy·sin(θ+π/2)dt over arc = vy·(cos) integral → vy(sin_new - sin_old)/ω for y
 
         Pose::new(
             pose.x + dx,
@@ -895,6 +900,39 @@ mod tests {
         //   y += vx·sin(0) + vy·cos(0) = 1
         assert!(new_pose.x.abs() < TOL);
         assert!((new_pose.y - 1.0).abs() < TOL);
+    }
+
+    /// Arc + lateral regression test.
+    ///
+    /// With ω=1 rad/s and pure lateral vy=1 m/s starting at (0,0,0), after
+    /// dt=π/2 the robot has rotated a quarter turn CCW while strafing. The
+    /// closed-form exact integral gives (−1, 1, π/2), verified against
+    /// a 100k-step midpoint numerical integration. An earlier sign bug in
+    /// the arc formula produced (+1, 1) instead — undetected because prior
+    /// tests only exercised ω=0 or vy=0 separately.
+    #[test]
+    fn arc_integration_with_lateral_velocity() {
+        use std::f64::consts::FRAC_PI_2;
+        let fk = MecanumFK { wheelbase: 0.5 };
+        let pose = Pose::ORIGIN;
+        // Target (vx=0, vy=1, ω=1) with wheelbase=0.5. Solving the MecanumFK
+        // forward equations yields fl=-1, fr=2, rl=0, rr=-1.
+        let wv = WheelVelocities::Mecanum {
+            front_left: -1.0,
+            front_right: 2.0,
+            rear_left: 0.0,
+            rear_right: -1.0,
+        };
+        let vel = fk.forward(&wv);
+        assert!(vel.vx.abs() < 1e-9, "setup: expected vx=0, got {}", vel.vx);
+        assert!((vel.vy - 1.0).abs() < 1e-9, "setup: expected vy=1, got {}", vel.vy);
+        assert!((vel.omega - 1.0).abs() < 1e-9, "setup: expected ω=1, got {}", vel.omega);
+
+        let new_pose = fk.integrate_odometry(&pose, &wv, FRAC_PI_2);
+        // Closed-form expected: (−1, 1, π/2).
+        assert!((new_pose.x - (-1.0)).abs() < 1e-9, "x={}", new_pose.x);
+        assert!((new_pose.y - 1.0).abs() < 1e-9, "y={}", new_pose.y);
+        assert!((new_pose.theta - FRAC_PI_2).abs() < 1e-9, "θ={}", new_pose.theta);
     }
 
     #[test]

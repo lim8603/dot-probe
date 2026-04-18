@@ -90,7 +90,9 @@ fn event_log_range_query_with_clock_ticks() {
     }
 
     // Query events in the middle range [300ms, 700ms].
-    let range = log.events_in_range(SimTime::from_ms(300), SimTime::from_ms(700));
+    let range = log
+        .events_in_range(SimTime::from_ms(300), SimTime::from_ms(700))
+        .expect("from <= to");
     assert_eq!(range.len(), 5); // ticks at 300, 400, 500, 600, 700
 }
 

@@ -9,6 +9,9 @@ pub enum EventError {
     #[error("event not found: {0}")]
     EventNotFound(String),
 
+    #[error("invalid time range: from ({from}) > to ({to})")]
+    InvalidRange { from: u64, to: u64 },
+
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }

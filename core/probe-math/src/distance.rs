@@ -1,5 +1,7 @@
 //! Distance calculations between geometric primitives.
 
+use crate::epsilon::{LENGTH_EPSILON, SQUARED_LENGTH_EPSILON};
+
 /// Euclidean distance between two points.
 #[must_use]
 pub fn point_to_point(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
@@ -22,7 +24,7 @@ pub fn point_to_line(
     let dx = lx2 - lx1;
     let dy = ly2 - ly1;
     let len = (dx * dx + dy * dy).sqrt();
-    if len < 1e-15 {
+    if len < LENGTH_EPSILON {
         return point_to_point(px, py, lx1, ly1);
     }
     // Cross product of line direction × (point - line_start)
@@ -46,7 +48,7 @@ pub fn point_to_segment(
     let dy = sy2 - sy1;
     let len_sq = dx * dx + dy * dy;
 
-    if len_sq < 1e-30 {
+    if len_sq < SQUARED_LENGTH_EPSILON {
         return point_to_point(px, py, sx1, sy1);
     }
 

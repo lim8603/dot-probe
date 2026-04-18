@@ -43,7 +43,20 @@ impl Ewma {
 }
 
 impl ScalarFilter for Ewma {
+    /// Feed a new raw value.
+    ///
+    /// # Non-finite inputs
+    ///
+    /// `NaN` and `±Infinity` are treated as a transient sensor glitch:
+    /// state is left untouched and the previous smoothed value is
+    /// returned. Without this guard, a single `NaN` would poison the
+    /// recurrence — all subsequent outputs would be `NaN` regardless of
+    /// later inputs. Callers that want strict behaviour should validate
+    /// at the source and never forward non-finite samples.
     fn update(&mut self, value: f64) -> f64 {
+        if !value.is_finite() {
+            return self.state.unwrap_or(0.0);
+        }
         let smoothed = match self.state {
             Some(prev) => self.alpha * value + (1.0 - self.alpha) * prev,
             None => value,
@@ -70,7 +83,7 @@ mod tests {
     #[test]
     fn first_update_returns_raw() {
         let mut f = Ewma::new(0.3);
-        assert_eq!(f.update(10.0), 10.0);
+        assert!((f.update(10.0) - 10.0).abs() < TOL);
     }
 
     #[test]
@@ -141,6 +154,51 @@ mod tests {
     #[should_panic(expected = "alpha must be in (0, 1]")]
     fn alpha_over_one_panics() {
         let _ = Ewma::new(1.1);
+    }
+
+    // ── S3.2: NaN / Infinity defence ────────────────────────────────
+
+    #[test]
+    fn nan_input_preserves_state() {
+        let mut f = Ewma::new(0.3);
+        f.update(10.0);
+        let before = f.value().unwrap();
+        let returned = f.update(f64::NAN);
+        assert!((returned - before).abs() < TOL);
+        assert!((f.value().unwrap() - before).abs() < TOL);
+    }
+
+    #[test]
+    fn infinity_input_preserves_state() {
+        let mut f = Ewma::new(0.3);
+        f.update(10.0);
+        f.update(f64::INFINITY);
+        f.update(f64::NEG_INFINITY);
+        // State still equals the single 10.0 we fed.
+        assert!((f.value().unwrap() - 10.0).abs() < TOL);
+    }
+
+    #[test]
+    fn nan_before_first_update_returns_neutral_zero() {
+        let mut f = Ewma::new(0.5);
+        let v = f.update(f64::NAN);
+        assert!(v.abs() < TOL);
+        assert!(f.value().is_none()); // state still uninitialized
+        // A legitimate first sample now initialises normally.
+        assert!((f.update(7.0) - 7.0).abs() < TOL);
+    }
+
+    #[test]
+    fn nan_does_not_propagate_through_long_sequence() {
+        // Regression: a non-finite sample used to set state = Some(NaN),
+        // poisoning every subsequent output.
+        let mut f = Ewma::new(0.3);
+        f.update(5.0);
+        f.update(f64::NAN);
+        f.update(f64::INFINITY);
+        let v = f.update(10.0);
+        // 0.3 * 10 + 0.7 * 5 = 6.5
+        assert!((v - 6.5).abs() < TOL, "got {v}");
     }
 
     #[test]

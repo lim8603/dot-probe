@@ -23,9 +23,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-16 |
+| 마지막 갱신일 | 2026-04-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-16_003.md (#028) |
+| 참조 세션 로그 | session_2026-04-18_001.md (#029) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,14 +42,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, 758 tests. 세션 #028에서 fleet-planners→routers 리네이밍 + probe-localization-reflector 코드 리뷰 28건 수정 (distance-hash 삼각매칭, iterative outlier rejection, last_pose 동기) + probe-perception-traversal-grid 11건 수정 (InflationLayer 커널 사전계산, StaticLayer max 시맨틱). 다음: 나머지 크레이트 코드 리뷰 → TASK-101 (BmsPort).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, **847 tests (+89)**. 세션 #029에서 5개 core 크레이트(probe-event/math/device/filter/alarm) 병렬 코드 리뷰 32건 + 구현 중 발견한 kinematics arc dx 부호 버그(S2.0) 1건 = **33건 전면 수정**. 특기: `differentiate_exact` 2×2 Cramer 재작성으로 forward/reverse 일치, LWMA O(1) 증분 갱신, AlarmTransition Escalated/Degraded 분리, ADR-005 amendment(4→5등급). 다음: MS-004 Phase 5 TASK-101 (BmsPort).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **코드 리뷰 진행 중 (2026-04-16)**: localization-reflector 28건 + traversal-grid 11건 수정 완료. 나머지 크레이트(device, math, filter, alarm) 리뷰 예정
-- **fleet-planners → routers 리네이밍 (2026-04-16)**: ADR-013/README 반영, `RouterPort` trait명 확정
-- **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop (5 Hz + Fast Path), Robot Session Actor (Digital Twin)
+- **코드 리뷰 완료 (2026-04-18)**: probe-event/math/device/filter/alarm 병렬 리뷰 32건 + kinematics 부호 버그 1건 전면 수정, 847 tests
+- **ADR-005 amendment (2026-04-18)**: 실제 5등급 AlarmGrade (Caution/Warning/Danger/Emergency/Critical) + factor 테이블 + Critical vs Emergency 의도
+- **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop + Robot Session Actor
 - **MS-004** Phase 4 완료: 다음 Phase 5 (TASK-101 BmsPort) 또는 MS-003 (PostgreSQL)
 - MS-003과 MS-004는 **병렬 진행 가능**
 
@@ -80,12 +80,10 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #028 (2026-04-16)**: fleet-planners→routers 리네이밍 + 2크레이트 코드 리뷰 39건 수정
-- **리네이밍**: `fleet-planners` → `routers`, `PathPlanningPort` → `RouterPort`
-- **localization-reflector**: 28건 (Critical 1: distance-hash 삼각매칭, Major 9, Minor 18)
-- **traversal-grid**: 11건 (Critical 1: StaticLayer max 시맨틱, Major 2, Minor 8) + 보류 5건
-- **테스트**: 758 tests, 0 failed
-- **다음**: 나머지 크레이트 코드 리뷰 (probe-device, math, filter, alarm) → TASK-101 (BmsPort)
+- **세션 #029 (2026-04-18)**: 5개 core 크레이트 코드 리뷰 32건 + **kinematics arc dx 부호 버그 1건 발견·수정** = 33건 완료, 847 tests, 0 failed
+- **Critical 이슈**: probe-device NaN·capability 계약, probe-alarm Escalated/Degraded 분리, **probe-math differentiate_exact 2×2 Cramer 재구현**, kinematics arc 공식 버그 S2.0
+- **ADR-005 amendment**: 4→5등급 + Critical vs Emergency 의도 문서화
+- **다음**: TASK-101 (BmsPort) 또는 TASK-014 (PostgreSQL)
 
 ---
 

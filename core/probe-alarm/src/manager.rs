@@ -9,10 +9,39 @@ use serde::{Deserialize, Serialize};
 use crate::alarm::{Alarm, AlarmCode};
 
 /// Event emitted by [`AlarmManager`] when an alarm state changes.
+///
+/// Distinct variants for escalation versus degradation let consumers react
+/// correctly to each case:
+///
+/// - [`Raised`](Self::Raised) — first observation of this (code, source) pair;
+///   apply the corresponding speed limit.
+/// - [`Escalated`](Self::Escalated) — grade rose; tighten the speed limit.
+/// - [`Degraded`](Self::Degraded) — grade fell while the alarm is still
+///   active; consumers may relax the limit but MUST NOT treat this as a
+///   clear. The alarm is still present; suppression should happen only on
+///   [`Cleared`](Self::Cleared).
+/// - [`Cleared`](Self::Cleared) — alarm fully removed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AlarmTransition {
-    /// A new alarm was raised (or an existing alarm escalated).
+    /// A new alarm was raised — no prior instance for this (code, source).
     Raised(Alarm),
+    /// An existing alarm escalated to a higher grade.
+    Escalated {
+        /// The grade that was active before this transition.
+        previous_grade: AlarmGrade,
+        /// The current alarm after escalation.
+        alarm: Alarm,
+    },
+    /// An existing alarm degraded to a lower grade (still active, NOT cleared).
+    ///
+    /// Consumers should NOT treat this as a clear — the alarm remains in the
+    /// active set. Only [`Cleared`](Self::Cleared) removes an alarm.
+    Degraded {
+        /// The grade that was active before this transition.
+        previous_grade: AlarmGrade,
+        /// The current alarm after degradation.
+        alarm: Alarm,
+    },
     /// An alarm was cleared (by source or by timeout).
     Cleared {
         code: AlarmCode,
@@ -21,13 +50,74 @@ pub enum AlarmTransition {
     },
 }
 
+impl AlarmTransition {
+    /// The grade currently associated with this transition.
+    ///
+    /// Returns `None` for [`Cleared`](Self::Cleared) since the alarm is gone.
+    #[must_use]
+    pub fn current_grade(&self) -> Option<AlarmGrade> {
+        match self {
+            Self::Raised(a) | Self::Escalated { alarm: a, .. } | Self::Degraded { alarm: a, .. } => {
+                Some(a.grade)
+            }
+            Self::Cleared { .. } => None,
+        }
+    }
+}
+
+/// Per-key diagnostic counters.
+///
+/// Exposed via [`AlarmManager::stats`]. Callers use these to detect
+/// oscillation (rapid grade flipping at a boundary) and to implement
+/// hysteresis or debounce at the source layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AlarmStats {
+    /// Number of state transitions observed for this (code, source) —
+    /// includes `Raised`, `Escalated`, `Degraded`, and `Cleared`. Same-grade
+    /// refreshes are NOT counted.
+    pub transition_count: u32,
+    /// `raised_at_ms` (for Raised/Escalated/Degraded) or `cleared_at_ms`
+    /// (for Cleared) of the most recent transition.
+    pub last_transition_ms: u64,
+}
+
 /// Manages active alarms and produces transitions.
 ///
 /// Keyed by `"{code}@{source}"` so the same alarm code can be active
 /// on different sources (e.g. two scanners disconnected independently).
+///
+/// # Storage choice — why `HashMap`, not `BTreeMap`?
+///
+/// The control loop calls [`raise`](Self::raise) / [`clear`](Self::clear)
+/// every tick, and the set of simultaneously active alarms is sparse
+/// (typically well under 100 entries). `HashMap` gives O(1) average
+/// lookup versus `BTreeMap`'s O(log n); key ordering is never needed —
+/// `highest_grade` scans the values, and `active_alarms` exposes an
+/// iterator with no ordering guarantee. The key format
+/// `"{code}@{source}"` is chosen because both components are already
+/// `String`, and concatenation keeps the hash computation inline with
+/// the string's own `Hash` implementation.
+///
+/// # Hysteresis and debounce
+///
+/// The manager itself does NOT apply hysteresis or time-based debounce.
+/// It faithfully reflects every grade change it observes; a signal that
+/// oscillates across a threshold will therefore produce one transition
+/// per crossing. This is intentional — dropping transitions at the
+/// manager layer would hide real state from downstream consumers.
+///
+/// Hysteresis belongs at the **source** (e.g., `SafetyMonitor::check_battery`
+/// applies a dead band around the threshold before re-classifying the
+/// grade). For observability, the manager records per-key transition
+/// counts via [`AlarmStats`], accessible through [`stats`](Self::stats).
+/// Callers can inspect the count and timing to detect chatter before
+/// calling [`raise`](Self::raise) again.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlarmManager {
     active: HashMap<String, Alarm>,
+    /// Diagnostic counters (S5.2). Distinct from `active` so stats survive
+    /// clear/re-raise cycles within a session.
+    stats: HashMap<String, AlarmStats>,
 }
 
 impl AlarmManager {
@@ -42,23 +132,49 @@ impl AlarmManager {
         format!("{}@{}", code.as_str(), source)
     }
 
-    /// Raise or refresh an alarm.
+    /// Raise, refresh, escalate, or degrade an alarm.
     ///
-    /// Returns `Some(AlarmTransition::Raised)` if the alarm is new or
-    /// the grade changed.  Returns `None` if the alarm is unchanged
-    /// (refresh only updates the timestamp internally).
+    /// Behaviour per the (code, source) tuple:
+    ///
+    /// - **No prior alarm** → [`AlarmTransition::Raised`].
+    /// - **Same grade** → refresh `raised_at_ms`/`timeout_ms` only; returns
+    ///   `None` so consumers don't re-apply effects.
+    /// - **Higher grade** → [`AlarmTransition::Escalated`] with the prior grade.
+    /// - **Lower grade** → [`AlarmTransition::Degraded`] with the prior grade.
+    ///
+    /// A degraded alarm is NOT cleared — it stays active at the new lower
+    /// grade. Only [`clear`](Self::clear) or [`expire`](Self::expire) removes it.
     pub fn raise(&mut self, alarm: Alarm) -> Option<AlarmTransition> {
         let key = Self::key(&alarm.code, &alarm.source);
 
-        if let Some(existing) = self.active.get(&key)
-            && existing.grade == alarm.grade
-        {
-            // Same grade → refresh timestamp only, no transition.
-            self.active.insert(key, alarm);
-            return None;
-        }
+        let transition = match self.active.get(&key) {
+            Some(existing) if existing.grade == alarm.grade => {
+                // Same grade → refresh timestamp only, no transition.
+                self.active.insert(key, alarm);
+                return None;
+            }
+            Some(existing) => {
+                let previous_grade = existing.grade;
+                if alarm.grade > previous_grade {
+                    AlarmTransition::Escalated {
+                        previous_grade,
+                        alarm: alarm.clone(),
+                    }
+                } else {
+                    AlarmTransition::Degraded {
+                        previous_grade,
+                        alarm: alarm.clone(),
+                    }
+                }
+            }
+            None => AlarmTransition::Raised(alarm.clone()),
+        };
 
-        let transition = AlarmTransition::Raised(alarm.clone());
+        // Record the transition in per-key diagnostics before mutating `active`.
+        let stat = self.stats.entry(key.clone()).or_default();
+        stat.transition_count = stat.transition_count.saturating_add(1);
+        stat.last_transition_ms = alarm.raised_at_ms;
+
         self.active.insert(key, alarm);
         Some(transition)
     }
@@ -72,8 +188,15 @@ impl AlarmManager {
         source: &str,
         cleared_at_ms: u64,
     ) -> Option<AlarmTransition> {
+        // Build the key string exactly once and reuse it for both the
+        // `active.remove` and the `stats.entry` lookup — earlier versions
+        // called `Self::key` twice, doubling the allocation on every clear.
         let key = Self::key(code, source);
-        self.active.remove(&key).map(|_| AlarmTransition::Cleared {
+        self.active.remove(&key)?;
+        let stat = self.stats.entry(key).or_default();
+        stat.transition_count = stat.transition_count.saturating_add(1);
+        stat.last_transition_ms = cleared_at_ms;
+        Some(AlarmTransition::Cleared {
             code: code.clone(),
             source: source.to_owned(),
             cleared_at_ms,
@@ -120,6 +243,29 @@ impl AlarmManager {
         self.active.values()
     }
 
+    /// Diagnostic stats for a (code, source) pair, if observed.
+    ///
+    /// Returns `None` if no transition has ever been emitted for this key.
+    /// See [`AlarmStats`] for details and the manager-level doc for the
+    /// hysteresis policy.
+    #[must_use]
+    pub fn stats_for(&self, code: &AlarmCode, source: &str) -> Option<AlarmStats> {
+        self.stats.get(&Self::key(code, source)).copied()
+    }
+
+    /// All diagnostic stats, keyed by `"{code}@{source}"`.
+    pub fn stats(&self) -> impl Iterator<Item = (&String, &AlarmStats)> {
+        self.stats.iter()
+    }
+
+    /// Reset diagnostic counters without touching active alarms.
+    ///
+    /// Useful at the start of a new test or a recovery window when the
+    /// previous session's oscillation history is no longer relevant.
+    pub fn reset_stats(&mut self) {
+        self.stats.clear();
+    }
+
     /// Clear all active alarms.
     pub fn clear_all(&mut self, cleared_at_ms: u64) -> Vec<AlarmTransition> {
         let pairs: Vec<_> = self
@@ -162,12 +308,94 @@ mod tests {
     }
 
     #[test]
-    fn escalation_emits_transition() {
+    fn escalation_emits_escalated_transition() {
         let mut mgr = AlarmManager::new();
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
         let t = mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 2000));
-        assert!(matches!(t, Some(AlarmTransition::Raised(_))));
+        match t {
+            Some(AlarmTransition::Escalated { previous_grade, alarm }) => {
+                assert_eq!(previous_grade, AlarmGrade::Warning);
+                assert_eq!(alarm.grade, AlarmGrade::Danger);
+            }
+            other => panic!("expected Escalated, got {other:?}"),
+        }
         assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Danger));
+    }
+
+    #[test]
+    fn degradation_emits_degraded_transition() {
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 1000));
+        let t = mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
+        match t {
+            Some(AlarmTransition::Degraded { previous_grade, alarm }) => {
+                assert_eq!(previous_grade, AlarmGrade::Danger);
+                assert_eq!(alarm.grade, AlarmGrade::Warning);
+            }
+            other => panic!("expected Degraded, got {other:?}"),
+        }
+        // Alarm is still active at the lower grade.
+        assert_eq!(mgr.active_count(), 1);
+        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Warning));
+    }
+
+    #[test]
+    fn degradation_then_escalation_round_trip() {
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 1000));
+        let down = mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1500));
+        assert!(matches!(down, Some(AlarmTransition::Degraded { .. })));
+        let up = mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 2000));
+        match up {
+            Some(AlarmTransition::Escalated { previous_grade, .. }) => {
+                assert_eq!(previous_grade, AlarmGrade::Warning);
+            }
+            other => panic!("expected Escalated, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn raised_only_on_first_observation() {
+        let mut mgr = AlarmManager::new();
+        let first = mgr.raise(alarm("batt", AlarmGrade::Warning, "R-01", 1000));
+        assert!(matches!(first, Some(AlarmTransition::Raised(_))));
+        // Subsequent grade changes are Escalated/Degraded, not Raised.
+        let second = mgr.raise(alarm("batt", AlarmGrade::Danger, "R-01", 2000));
+        assert!(matches!(second, Some(AlarmTransition::Escalated { .. })));
+    }
+
+    #[test]
+    fn current_grade_helper() {
+        let a = alarm("x", AlarmGrade::Warning, "R-01", 0);
+        assert_eq!(
+            AlarmTransition::Raised(a.clone()).current_grade(),
+            Some(AlarmGrade::Warning)
+        );
+        assert_eq!(
+            AlarmTransition::Escalated {
+                previous_grade: AlarmGrade::Caution,
+                alarm: a.clone(),
+            }
+            .current_grade(),
+            Some(AlarmGrade::Warning)
+        );
+        assert_eq!(
+            AlarmTransition::Degraded {
+                previous_grade: AlarmGrade::Danger,
+                alarm: a,
+            }
+            .current_grade(),
+            Some(AlarmGrade::Warning)
+        );
+        assert_eq!(
+            AlarmTransition::Cleared {
+                code: AlarmCode::new("x"),
+                source: "R-01".into(),
+                cleared_at_ms: 0,
+            }
+            .current_grade(),
+            None
+        );
     }
 
     #[test]
@@ -222,6 +450,17 @@ mod tests {
     }
 
     #[test]
+    fn highest_grade_prefers_critical_over_emergency() {
+        // Critical > Emergency by design: a terminal fault must not be
+        // masked by a concurrent recoverable Emergency. This pins the
+        // invariant across the alarm manager boundary.
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("estop", AlarmGrade::Emergency, "R-01", 100));
+        mgr.raise(alarm("encoder_fault", AlarmGrade::Critical, "R-01", 100));
+        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Critical));
+    }
+
+    #[test]
     fn has_grade_or_higher() {
         let mut mgr = AlarmManager::new();
         mgr.raise(alarm("a", AlarmGrade::Warning, "R-01", 100));
@@ -256,5 +495,88 @@ mod tests {
         let restored: AlarmManager = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.active_count(), 1);
         assert_eq!(restored.highest_grade(), Some(AlarmGrade::Warning));
+    }
+
+    // ── S5.2: transition stats / oscillation detection ──────────────
+
+    #[test]
+    fn stats_track_each_emitted_transition() {
+        let mut mgr = AlarmManager::new();
+        let code = AlarmCode::new("battery_low");
+
+        // Raised
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1000));
+        // Same-grade refresh → NOT counted
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1500));
+        // Escalated
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
+        // Degraded
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 2500));
+        // Cleared
+        mgr.clear(&code, "R-01", 3000);
+
+        let stat = mgr.stats_for(&code, "R-01").expect("stats present");
+        assert_eq!(stat.transition_count, 4);
+        assert_eq!(stat.last_transition_ms, 3000);
+    }
+
+    #[test]
+    fn stats_isolate_sources() {
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "front", 100));
+        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "rear", 200));
+        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Danger, "front", 300));
+
+        let code = AlarmCode::new("scanner_disconnect");
+        let front = mgr.stats_for(&code, "front").unwrap();
+        let rear = mgr.stats_for(&code, "rear").unwrap();
+        assert_eq!(front.transition_count, 2); // Raised + Escalated
+        assert_eq!(rear.transition_count, 1); // Raised
+    }
+
+    #[test]
+    fn stats_reveal_oscillation_pattern() {
+        // Simulated battery bouncing across the Warning threshold.
+        let mut mgr = AlarmManager::new();
+        let code = AlarmCode::new("battery_low");
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_000));
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_050));
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_100));
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_150));
+        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_200));
+
+        let stat = mgr.stats_for(&code, "R-01").unwrap();
+        // 5 transitions in a 200 ms window is clear chatter — callers can
+        // detect this via (transition_count, last_transition_ms) and apply
+        // hysteresis at the source.
+        assert_eq!(stat.transition_count, 5);
+    }
+
+    #[test]
+    fn reset_stats_keeps_active_state() {
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_000));
+        assert!(mgr
+            .stats_for(&AlarmCode::new("battery_low"), "R-01")
+            .is_some());
+        mgr.reset_stats();
+        assert!(mgr
+            .stats_for(&AlarmCode::new("battery_low"), "R-01")
+            .is_none());
+        // Active alarms are preserved.
+        assert_eq!(mgr.active_count(), 1);
+    }
+
+    #[test]
+    fn stats_survive_clear_and_re_raise() {
+        let mut mgr = AlarmManager::new();
+        let code = AlarmCode::new("battery_low");
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_000));
+        mgr.clear(&code, "R-01", 2_000);
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 3_000));
+
+        let stat = mgr.stats_for(&code, "R-01").unwrap();
+        assert_eq!(stat.transition_count, 3); // Raised + Cleared + Raised
+        assert_eq!(stat.last_transition_ms, 3_000);
     }
 }

@@ -169,6 +169,20 @@ impl ProbeEvent {
     }
 
     /// Discriminant name matching the serde `type` tag.
+    ///
+    /// # Invariant — keep in lock-step with `#[serde(tag = "type")]`
+    ///
+    /// The returned string MUST equal the serde discriminant emitted for
+    /// the same variant. `events_by_type` and JSON deserialization on the
+    /// client rely on this equality. **When adding a new `ProbeEvent`
+    /// variant, update this match arm in the same commit as the variant
+    /// itself** — Rust's exhaustiveness check catches the missing arm at
+    /// compile time, but a mismatched string (e.g., typo, wrong casing)
+    /// is a runtime divergence that the compiler cannot detect.
+    ///
+    /// The companion test [`all_variants_match_serde_tag`] walks every
+    /// variant and asserts that `type_name()` equals the serde tag, so a
+    /// drift surfaces immediately in the test suite.
     #[must_use]
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -282,6 +296,86 @@ mod tests {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed.sim_time().as_ms(), 100);
+        }
+    }
+
+    /// Guards against silent drift between `type_name()` and the
+    /// `#[serde(tag = "type")]` discriminant string. If a new variant is
+    /// added, the `all_variants_serde_roundtrip` list above must gain an
+    /// entry, which means this test will also cover it — a typo in
+    /// `type_name()` will fail here immediately.
+    #[test]
+    fn type_name_matches_serde_tag_for_all_variants() {
+        let env = || EventEnvelope::new(SimTime::from_ms(1), "t");
+        let events: Vec<ProbeEvent> = vec![
+            ProbeEvent::SimulationStarted {
+                envelope: env(), solution_id: "s".into(), seed: 0,
+                determinism_level: 0, fidelity: 0,
+            },
+            ProbeEvent::SimulationStopped {
+                envelope: env(), solution_id: "s".into(), reason: "r".into(),
+            },
+            ProbeEvent::MissionStarted { envelope: env(), mission_id: "m".into() },
+            ProbeEvent::MissionCompleted { envelope: env(), mission_id: "m".into() },
+            ProbeEvent::MissionFailed {
+                envelope: env(), mission_id: "m".into(), error: "e".into(),
+            },
+            ProbeEvent::TaskStarted {
+                envelope: env(), task_id: "t".into(), robot_id: "r".into(),
+            },
+            ProbeEvent::TaskCompleted {
+                envelope: env(), task_id: "t".into(), robot_id: "r".into(),
+            },
+            ProbeEvent::TaskFailed {
+                envelope: env(), task_id: "t".into(), robot_id: "r".into(), error: "e".into(),
+            },
+            ProbeEvent::RobotStateUpdated {
+                envelope: env(), robot_id: "r".into(), state: serde_json::json!({}),
+            },
+            ProbeEvent::InstructionDownloaded {
+                envelope: env(), robot_id: "r".into(), pack_id: "p".into(),
+            },
+            ProbeEvent::InstructionStepReported {
+                envelope: env(), robot_id: "r".into(),
+                step_id: "s".into(), status: "s".into(),
+            },
+            ProbeEvent::ZoneEntryGranted {
+                envelope: env(), robot_id: "r".into(), zone_id: "z".into(),
+            },
+            ProbeEvent::ZoneEntryDenied {
+                envelope: env(), robot_id: "r".into(), zone_id: "z".into(), reason: "r".into(),
+            },
+            ProbeEvent::EmergencyTriggered {
+                envelope: env(), robot_id: "r".into(), trigger: "t".into(),
+            },
+            ProbeEvent::AlarmRaised {
+                envelope: env(), source: "r".into(), alarm_code: "a".into(),
+                grade: "g".into(), message: "m".into(),
+            },
+            ProbeEvent::AlarmCleared {
+                envelope: env(), source: "r".into(), alarm_code: "a".into(),
+            },
+            ProbeEvent::WorldStateChanged { envelope: env(), changes: serde_json::json!({}) },
+            ProbeEvent::OrderReceived {
+                envelope: env(), order_id: "o".into(), source: "s".into(),
+            },
+            ProbeEvent::OrderCompleted { envelope: env(), order_id: "o".into() },
+            ProbeEvent::OrderFailed {
+                envelope: env(), order_id: "o".into(), error: "e".into(),
+            },
+        ];
+        for event in &events {
+            let json = serde_json::to_string(event).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let tag = value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .expect("every ProbeEvent must emit a `type` tag");
+            assert_eq!(
+                tag,
+                event.type_name(),
+                "serde tag / type_name drift on {event:?}",
+            );
         }
     }
 

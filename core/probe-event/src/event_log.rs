@@ -4,8 +4,28 @@ use crate::types::SimTime;
 
 /// In-memory append-only event log.
 ///
-/// Enforces monotonically increasing `sim_time`. File/DB persistence
-/// is handled at the server level (TASK-028).
+/// # Role in the three-tier pipeline (ADR-003)
+///
+/// This is an **in-memory buffer** used inside a single process. It is NOT
+/// the SSOT for persisted events. Durability guarantees come from:
+///
+/// - **Tier 1 (SSOT)** — the append-only file with `fdatasync`, written by
+///   the server (TASK-028). Callers MUST persist each event here before
+///   acknowledging it to producers.
+/// - **Tier 2 (fan-out)** — `Redis` Streams for real-time subscribers.
+/// - **Tier 3 (analytics)** — `TimescaleDB` for batch queries.
+///
+/// `EventLog` exists to support:
+/// - Tick-local buffering during a simulation step.
+/// - Level 0 / Level 1 deterministic replay when `external_inputs` is
+///   provided alongside the event stream (see ADR-003 §8 & §12).
+/// - Range queries over a loaded event set (WASM analytics, CLI tools).
+///
+/// Dropping an `EventLog` discards the buffer. If the owning process is
+/// also responsible for persistence (single-node setup), invoke the
+/// appropriate writer before drop.
+///
+/// Enforces monotonically increasing `sim_time` on append.
 #[derive(Debug, Default)]
 pub struct EventLog {
     events: Vec<ProbeEvent>,
@@ -62,14 +82,31 @@ impl EventLog {
         &self.events
     }
 
-    /// Events within a sim time range (inclusive).
+    /// Events within a sim time range, inclusive on both boundaries.
     ///
-    /// Leverages monotonic ordering for O(log n) binary search.
-    #[must_use]
-    pub fn events_in_range(&self, from: SimTime, to: SimTime) -> &[ProbeEvent] {
+    /// Returns all events `e` with `from <= e.sim_time() <= to`.
+    /// Leverages monotonic ordering for an O(log n) binary search.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::InvalidRange`] when `from > to`. WASM/API
+    /// consumers forward client-supplied bounds here, so validating is
+    /// required at the boundary — without this check the downstream slice
+    /// indexing would panic.
+    pub fn events_in_range(
+        &self,
+        from: SimTime,
+        to: SimTime,
+    ) -> Result<&[ProbeEvent], EventError> {
+        if from > to {
+            return Err(EventError::InvalidRange {
+                from: from.as_ms(),
+                to: to.as_ms(),
+            });
+        }
         let start = self.events.partition_point(|e| e.sim_time() < from);
         let end = self.events.partition_point(|e| e.sim_time() <= to);
-        &self.events[start..end]
+        Ok(&self.events[start..end])
     }
 
     /// Events matching a specific type name (JSON `type` tag).
@@ -165,7 +202,9 @@ mod tests {
         log.append(make_event(200, "task")).unwrap();
         log.append(make_event(300, "world")).unwrap();
 
-        let range = log.events_in_range(SimTime::from_ms(150), SimTime::from_ms(250));
+        let range = log
+            .events_in_range(SimTime::from_ms(150), SimTime::from_ms(250))
+            .unwrap();
         assert_eq!(range.len(), 1);
         assert_eq!(range[0].sim_time().as_ms(), 200);
     }
@@ -196,7 +235,9 @@ mod tests {
         let mut log = EventLog::new();
         log.append(make_event(100, "mission")).unwrap();
         log.append(make_event(200, "task")).unwrap();
-        let range = log.events_in_range(SimTime::from_ms(300), SimTime::from_ms(400));
+        let range = log
+            .events_in_range(SimTime::from_ms(300), SimTime::from_ms(400))
+            .unwrap();
         assert!(range.is_empty());
     }
 
@@ -207,8 +248,71 @@ mod tests {
         log.append(make_event(200, "task")).unwrap();
         log.append(make_event(300, "world")).unwrap();
         // Boundary values should be included.
-        let range = log.events_in_range(SimTime::from_ms(100), SimTime::from_ms(300));
+        let range = log
+            .events_in_range(SimTime::from_ms(100), SimTime::from_ms(300))
+            .unwrap();
         assert_eq!(range.len(), 3);
+    }
+
+    #[test]
+    fn events_in_range_exact_single_point() {
+        // S3.3: pin that from==to==X includes events exactly at X.
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(200, "task")).unwrap();
+        log.append(make_event(300, "world")).unwrap();
+
+        let range = log
+            .events_in_range(SimTime::from_ms(200), SimTime::from_ms(200))
+            .unwrap();
+        assert_eq!(range.len(), 1);
+        assert_eq!(range[0].sim_time().as_ms(), 200);
+
+        // A point with no events returns empty, not an error.
+        let empty = log
+            .events_in_range(SimTime::from_ms(150), SimTime::from_ms(150))
+            .unwrap();
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn events_in_range_duplicate_times_both_included() {
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(100, "task")).unwrap(); // same sim_time allowed
+        log.append(make_event(200, "world")).unwrap();
+
+        let range = log
+            .events_in_range(SimTime::from_ms(100), SimTime::from_ms(100))
+            .unwrap();
+        assert_eq!(range.len(), 2);
+    }
+
+    #[test]
+    fn events_in_range_rejects_inverted_bounds() {
+        // S3.1: from > to must surface as InvalidRange, not panic.
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(200, "task")).unwrap();
+        let err = log
+            .events_in_range(SimTime::from_ms(300), SimTime::from_ms(100))
+            .expect_err("inverted range must fail");
+        match err {
+            EventError::InvalidRange { from, to } => {
+                assert_eq!(from, 300);
+                assert_eq!(to, 100);
+            }
+            other => panic!("expected InvalidRange, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn events_in_range_on_empty_log_is_ok() {
+        let log = EventLog::new();
+        let range = log
+            .events_in_range(SimTime::from_ms(0), SimTime::from_ms(1000))
+            .unwrap();
+        assert!(range.is_empty());
     }
 
     #[test]

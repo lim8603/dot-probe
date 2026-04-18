@@ -196,12 +196,26 @@ pub enum LocalizationStrategy {
 /// Used system-wide: speed limit decisions (ISO 3691-4), alarm event
 /// recording, and UI/operator notification.
 ///
-/// # Ordering
+/// # Ordering (`Critical > Emergency`)
 ///
 /// Variant declaration order defines severity:
 /// `Caution` (lowest) → `Critical` (highest).
 /// `PartialOrd`/`Ord` are derived from this order —
 /// **do not reorder variants** without updating all ordering-dependent code.
+///
+/// `Critical` ranks above `Emergency` by design: `Emergency` is a
+/// recoverable hard-stop (e.g., an obstacle enters a safety zone — motors
+/// stop now, but operation resumes when the zone clears). `Critical` is
+/// terminal until a human services the robot (e.g., encoder failure,
+/// persistent fault). Speed-limit behaviour is identical (both produce
+/// factor = 0.0 in `SafetySpeedLimit::for_grade`), but lifecycle and
+/// operator-notification semantics differ — `highest_grade()` on a manager
+/// that holds both returns `Critical`, which correctly signals "do not
+/// resume automatically even if Emergency clears."
+///
+/// Prefer [`is_full_stop`](Self::is_full_stop) and
+/// [`is_operational`](Self::is_operational) over raw ordering comparisons
+/// when the caller wants a stop/move decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlarmGrade {
     /// Minor anomaly — slight speed reduction (factor 0.8 + cap).
@@ -211,9 +225,35 @@ pub enum AlarmGrade {
     /// Near-critical — aggressive deceleration (factor 0.2 + cap).
     Danger,
     /// Immediate stop — E-Stop, critical battery, safety scanner breach.
+    /// Recoverable once the triggering condition clears.
     Emergency,
-    /// Service required — robot must not operate until repaired.
+    /// Service required — robot must not operate until serviced by a human.
+    /// NOT automatically recoverable; higher priority than `Emergency` so
+    /// `highest_grade()` does not let an Emergency clear mask a Critical fault.
     Critical,
+}
+
+impl AlarmGrade {
+    /// Whether this grade requires the robot to fully stop (factor 0.0).
+    ///
+    /// Returns `true` for [`Emergency`](Self::Emergency) and
+    /// [`Critical`](Self::Critical). Use this in control code instead of
+    /// `grade >= AlarmGrade::Emergency` so the predicate survives any
+    /// future reordering of variants.
+    #[must_use]
+    pub const fn is_full_stop(self) -> bool {
+        matches!(self, Self::Emergency | Self::Critical)
+    }
+
+    /// Whether the robot may still move (possibly at reduced speed) under
+    /// this grade.
+    ///
+    /// Logical inverse of [`is_full_stop`](Self::is_full_stop):
+    /// returns `true` for `Caution`, `Warning`, `Danger`.
+    #[must_use]
+    pub const fn is_operational(self) -> bool {
+        !self.is_full_stop()
+    }
 }
 
 impl std::fmt::Display for AlarmGrade {
@@ -616,6 +656,47 @@ mod tests {
             let parsed: AlarmGrade = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, g);
         }
+    }
+
+    #[test]
+    fn alarm_grade_ordering_is_ascending_severity() {
+        // Declaration order defines severity; Critical is the highest so a
+        // terminal fault wins over a recoverable Emergency when both are active.
+        assert!(AlarmGrade::Caution < AlarmGrade::Warning);
+        assert!(AlarmGrade::Warning < AlarmGrade::Danger);
+        assert!(AlarmGrade::Danger < AlarmGrade::Emergency);
+        assert!(AlarmGrade::Emergency < AlarmGrade::Critical);
+    }
+
+    #[test]
+    fn alarm_grade_is_full_stop_covers_both_critical_and_emergency() {
+        assert!(AlarmGrade::Emergency.is_full_stop());
+        assert!(AlarmGrade::Critical.is_full_stop());
+        assert!(!AlarmGrade::Danger.is_full_stop());
+        assert!(!AlarmGrade::Warning.is_full_stop());
+        assert!(!AlarmGrade::Caution.is_full_stop());
+    }
+
+    #[test]
+    fn alarm_grade_is_operational_is_inverse_of_full_stop() {
+        for g in [
+            AlarmGrade::Caution,
+            AlarmGrade::Warning,
+            AlarmGrade::Danger,
+            AlarmGrade::Emergency,
+            AlarmGrade::Critical,
+        ] {
+            assert_eq!(g.is_operational(), !g.is_full_stop(), "{g:?}");
+        }
+    }
+
+    #[test]
+    fn alarm_grade_max_of_critical_and_emergency_is_critical() {
+        // Guards against accidental variant reordering: if someone swaps the
+        // order, this test fails and we catch it before it masks a Critical
+        // fault in `highest_grade()`.
+        let grades = [AlarmGrade::Emergency, AlarmGrade::Critical];
+        assert_eq!(grades.iter().copied().max(), Some(AlarmGrade::Critical));
     }
 
     #[test]

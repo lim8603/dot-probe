@@ -407,6 +407,44 @@ mod tests {
     }
 
     #[test]
+    fn speed_limit_critical_and_emergency_are_equivalent() {
+        // Both full-stop grades MUST produce identical speed limits — the
+        // Critical > Emergency ordering governs lifecycle only, never
+        // velocity output. If they diverge, either would mask the other
+        // depending on iteration order in `highest_grade`.
+        let critical = SafetySpeedLimit::for_grade(Some(AlarmGrade::Critical));
+        let emergency = SafetySpeedLimit::for_grade(Some(AlarmGrade::Emergency));
+        assert_eq!(critical, emergency);
+    }
+
+    #[test]
+    fn for_grade_is_exhaustive_over_all_variants() {
+        // Compile-time exhaustiveness via match is implicit in for_grade;
+        // this test pins the full-stop predicate to each variant.
+        for g in [
+            AlarmGrade::Caution,
+            AlarmGrade::Warning,
+            AlarmGrade::Danger,
+            AlarmGrade::Emergency,
+            AlarmGrade::Critical,
+        ] {
+            let limit = SafetySpeedLimit::for_grade(Some(g));
+            if g.is_full_stop() {
+                assert!(
+                    (limit.factor() - 0.0).abs() < 1e-12,
+                    "grade {g:?} is full-stop but factor != 0"
+                );
+            } else {
+                assert!(
+                    limit.factor() > 0.0 && limit.factor() <= 1.0,
+                    "operational grade {g:?} has invalid factor {}",
+                    limit.factor()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn speed_limit_danger_aggressive_reduction() {
         let limit = SafetySpeedLimit::for_grade(Some(AlarmGrade::Danger));
         // 1.5 * 0.2 = 0.3, cap 0.3 → 0.3
