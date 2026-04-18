@@ -13,6 +13,8 @@ probe-event = { path = "../probe-event" }
 probe-clock = { path = "../probe-clock" }
 probe-adapter = { path = "../probe-adapter" }
 probe-robot = { path = "../probe-robot" }
+probe-device = { path = "../probe-device" }
+probe-runtime = { path = "../probe-runtime" }
 probe-adapter-sim = { path = "../../plugins/adapters/probe-adapter-sim" }
 probe-adapter-vda5050 = { path = "../../plugins/adapters/probe-adapter-vda5050" }
 serde_json.workspace = true

@@ -26,3 +26,6 @@ mod adapter_determinism;
 
 #[cfg(test)]
 mod kinematics_integration;
+
+#[cfg(test)]
+mod safety_bms_integration;
