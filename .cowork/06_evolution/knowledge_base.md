@@ -30,6 +30,8 @@
 | # | 주제 | 관련 Intent | 관련 Milestone | 내용 | 출처 | 발견 날짜 |
 |---|------|-------------|----------------|------|------|----------|
 | 1 | 글로벌 경로 계획 알고리즘 비교 | INT-003, INT-004 | MS-004 | A*/JPS/Theta*/D* Lite/Hybrid A*/State Lattice/Field D* 8종 비교 → Cost-Aware A* + Hybrid A* 채택. JPS는 non-uniform costmap 부적합, State Lattice는 Hybrid A* 대비 이점 미미. 상세: ADR-007 | ADR-007, 세션 #017 | 2026-04-07 |
+| 2 | SoC hysteresis delta 케미스트리 종속성 | INT-003 | MS-004 / MS-010 | `SafetyMonitor` 의 `BAND_HYSTERESIS_DELTA = 0.03` (3pp) 고정은 LiFePO4 (SoC 곡선 평탄 — 3pp 가 노이즈 안) 와 NMC/NCA 고C-rate 팩 (3pp 과도) 에서 부적절할 수 있음. **재검토 trigger**: `TASK-089B` (BrakePort + power-logic, MS-010) 또는 MS-010 의 실 BMS driver 통합 TASK 착수 시 첫 LiFePO4 팩 통합 단계. custom delta API 필요 시 `SafetyMonitor::set_band_hysteresis(delta)` 추가 고려 | TASK-103 RV-103-03 | 2026-04-18 |
+| 3 | `SharedHealthState` Mutex 의 RT priority inversion 가능성 | INT-003 | MS-004 | `probe-runtime::thread::SharedHealthState` 는 `Mutex<MotionEnvelope>` + `Mutex<HealthDemand>` 로 16~48 byte payload. control_thread 가 RT priority 로 승격될 경우 `envelope()` lock 대기 중 safety_thread 에 의한 priority inversion 가능. **재검토 trigger**: `TASK-099` (AlgoThread → tokio task 전환) 착수 시. 대안: `arc-swap` / `seqlock` lock-free atomic snapshot 전환 | TASK-103 RV-103-04 | 2026-04-18 |
 
 ---
 
@@ -37,7 +39,7 @@
 
 | # | 패턴 | 적용 맥락 | 관련 Intent | 관련 Milestone | 결과 | 출처 |
 |---|------|----------|-------------|----------------|------|------|
-| 1 | | | `INT-NNN` (해당 시) | `MS-NNN` (해당 시) | | 세션 로그 / ADR / 문서 |
+| 1 | Single-thread ownership 불변식 debug-assert 패턴 | stateful mutator (예: hysteresis latch) 의 "단일 caller" 불변식을 `&mut self` 만으론 강제 못함 (ownership transfer 가능). lazy thread_id capture + subsequent call `debug_assert_eq` 로 debug 빌드에서 pin, release 는 ownership 신뢰 → 저비용 패턴. `#[cfg(debug_assertions)]` conditional field + guard block. `SafetyMonitor::check` 에 적용 | INT-003 | MS-004 | 다중 thread 호출 즉시 panic, release 제로 오버헤드. 미래 추가 caller 등장 시 즉각 회귀 탐지 | TASK-103 RV-103-07 세션 #037 |
 
 ---
 

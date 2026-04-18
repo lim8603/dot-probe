@@ -38,6 +38,15 @@ use super::types::{BmsCapability, BmsTelemetry};
 /// Timestamps returned from consecutive [`latest_telemetry`](Self::latest_telemetry)
 /// calls MUST be monotonically non-decreasing — drivers enforce this by
 /// dropping or correcting out-of-order samples before publish.
+///
+/// # Timestamp clock source
+///
+/// Drivers MUST stamp [`BmsTelemetry::timestamp_ms`] using a local
+/// monotonic clock (e.g. `std::time::Instant` relative to driver
+/// start) — **not** the BMS IC on-chip clock. BMS IC clocks drift and
+/// reset on power-cycle, which breaks the "now" reference used by
+/// downstream time-series monitors such as `ChargeProgressMonitor`.
+/// See [`BmsTelemetry::timestamp_ms`] for full contract.
 pub trait BmsPort: Send + Sync {
     /// Unique device identifier (e.g., `"bms_main"`, `"bms_aux"`).
     fn device_id(&self) -> &str;

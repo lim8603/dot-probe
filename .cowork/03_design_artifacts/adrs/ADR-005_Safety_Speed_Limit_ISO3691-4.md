@@ -2,7 +2,9 @@
 
 > 아키텍처 의사결정 기록 — 왜 이 결정을 했는가를 미래의 우리에게 남기는 문서
 
-> **Amendment (2026-04-18)**: 본문의 원래 4단계(Emergency/Warning/Caution/Info) + Warning factor 0.3 테이블은 실제 구현과 불일치했다. 실제 코드는 5단계(Caution/Warning/Danger/Emergency/Critical)로 확장되었고 factor/cap 값도 조정되었다. 아래 **§ Amendment 2026-04-18** 섹션에 현행 구현과 의도를 명시한다. 신규 작성자는 **Amendment 테이블을 정답**으로 본다. 본문의 원래 결정(§결정) 섹션은 역사적 기록 목적으로만 유지한다.
+> **Amendment #1 (2026-04-18)**: 본문의 원래 4단계(Emergency/Warning/Caution/Info) + Warning factor 0.3 테이블은 실제 구현과 불일치했다. 실제 코드는 5단계(Caution/Warning/Danger/Emergency/Critical)로 확장되었고 factor/cap 값도 조정되었다. 아래 **§ Amendment 2026-04-18 (#1)** 섹션에 현행 구현과 의도를 명시한다. 신규 작성자는 **Amendment 테이블을 정답**으로 본다. 본문의 원래 결정(§결정) 섹션은 역사적 기록 목적으로만 유지한다.
+
+> **Amendment #2 (2026-04-18, post-TASK-103)**: TASK-103 완료 (세션 #036) 로 SafetySpeedLimit 과 **직교하는** 새로운 제한 축 `MotionEnvelope` 이 `VelocityShaper` 단계에 도입되었다. SafetySpeedLimit (AlarmGrade 기반 commanded-velocity clamp) 는 변경되지 않으나, 파이프라인에는 MotionEnvelope (BMS 출력 한계 기반 `max_accel` + `velocity_factor`) 이 추가로 합성된다. 아래 **§ Amendment 2026-04-18 (#2, post-TASK-103)** 섹션에 합성 순서와 분리 의도를 명시한다.
 
 ---
 
@@ -13,10 +15,10 @@
 안전 레벨별 속도 제한에 ISO 3691-4 이중 제한 방식(비례 감속 + 절대 상한) 채택
 
 ## 상태
-`Accepted` (2026-04-18 amended — 5 grades)
+`Accepted` (2026-04-18 amended #1 — 5 grades, #2 — MotionEnvelope 직교 축 추가)
 
 ## 날짜
-2026-04-05 (초안) · 2026-04-18 (amendment)
+2026-04-05 (초안) · 2026-04-18 (#1 5-grade 정합) · 2026-04-18 (#2 post-TASK-103 MotionEnvelope)
 
 ---
 
@@ -95,7 +97,7 @@ planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor �
 
 ---
 
-## Amendment 2026-04-18 — 현행 구현 기준 (정답)
+## Amendment 2026-04-18 (#1) — 5-grade 정합
 
 ### 배경
 
@@ -143,4 +145,87 @@ assert_eq!(
 ### 변경 기록
 
 - 2026-04-05: 원본 ADR (4단계)
-- 2026-04-18: Amendment — 실제 5단계 구현에 맞춰 테이블 갱신. Critical/Emergency 정렬 의도 명시. `is_full_stop` / `is_operational` 헬퍼 추가 (probe-robot types.rs).
+- 2026-04-18: Amendment #1 — 실제 5단계 구현에 맞춰 테이블 갱신. Critical/Emergency 정렬 의도 명시. `is_full_stop` / `is_operational` 헬퍼 추가 (probe-robot types.rs).
+- 2026-04-18: Amendment #2 (post-TASK-103) — MotionEnvelope 직교 축 추가. 아래 섹션 참조.
+
+---
+
+## Amendment 2026-04-18 (#2, post-TASK-103) — MotionEnvelope 직교 축
+
+### 배경
+
+TASK-103 (세션 #032~#037) 구현으로 **SafetySpeedLimit 과 직교하는** 새로운 제한 축이 도입되었다:
+
+- `SafetySpeedLimit` (이 ADR 본문 + Amendment #1) — **AlarmGrade 기반**, `commanded velocity` 를 factor × cap 으로 제한.
+- `MotionEnvelope` (신규) — **BMS 출력 한계 기반**, `VelocityShaper` 내부의 `max_accel` 과 추가 `velocity_factor` 를 제한.
+
+두 축은 개념적으로 독립적이며 파이프라인에서 **순차 합성** 된다. Amendment #1 이 현행 AlarmGrade 테이블의 정답을 명시한 것처럼, Amendment #2 는 현행 파이프라인과 MotionEnvelope 의 자리를 명시한다.
+
+### 현행 파이프라인 (TASK-103 이후)
+
+```
+planner (+ arrival decel)
+  ↓
+safety_limit.apply(&cmd)              ← AlarmGrade 기반 (이 ADR 본문)
+  ↓                                      factor × cap, commanded velocity clamp
+VelocityShaper::shape_with_envelope()  ← MotionEnvelope 기반 (TASK-103)
+  │                                      ├── max_linear_accel / max_angular_accel (accel cap)
+  │                                      └── velocity_factor (target scale + effective max clamp)
+  ↓
+SteeringServo (+ cable protect)
+  ↓
+Motor → FK → Localization
+```
+
+### MotionEnvelope 의 트리거 원천
+
+`MotionEnvelope` 은 `PowerEnvelope` 이 `BatteryStatus` (SoC, pack current, cell temperature, DCL) 로부터 도출한다:
+
+| 입력 | 영향 |
+|------|------|
+| BMS `discharge_current_limit_a` (DCL) | 있으면 DCL-first 로 `max_linear_accel` / `max_angular_accel` 캡 도출 |
+| DCL 미제공 | `DerateTable` (SoC × CellTemp → factor) fallback |
+| SoC < 10% | factor 0.5 |
+| SoC 10~20% | factor 0.8 |
+| CellTemp 55~60°C or -10~0°C | factor 0.2 + Warning AlarmGrade 별도 |
+| CellTemp > 60°C or < -10°C | factor 0.0 + Emergency |
+
+상세는 TASK-103.md Phase C (PowerEnvelope) 및 Q7 (본질 결정) 참조.
+
+### 왜 SafetySpeedLimit 과 분리했는가
+
+| 차원 | SafetySpeedLimit | MotionEnvelope |
+|------|------------------|----------------|
+| **트리거** | AlarmGrade (discrete, 5-step) | BMS 연속 상태 (SoC/Temp 연속함수) |
+| **대상** | commanded velocity | accel cap + velocity factor (jerk 무관) |
+| **의미** | "얼마나 빠르게 움직여도 되는가" (safety rating) | "얼마나 세게 가속/감속해도 되는가" (전기 화학 한계) |
+| **복구** | AlarmGrade 해소 시 원복 | 배터리 상태 개선 시 연속적으로 원복 |
+| **감속** | 영향 있음 (cap = 0 → 정지) | **영향 없음** (decel 은 profile 유지 — 브레이크 우선) |
+
+두 축을 한 구조체로 묶었다면 "AlarmGrade 에서 SoC 를 읽어서 grade 를 정한다" 같은 결합이 발생해 AlarmGrade 의 순수 safety semantic 이 흐려진다. 분리는 이 오염을 막는다.
+
+### MotionEnvelope 이 영향 주지 않는 것
+
+- **Emergency/Critical short-circuit**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical 분기는 envelope 을 읽기 전에 early-return. 빠른 정지 경로는 BMS 상태와 무관히 보장.
+- **jerk limit**: `VelocityShaper` 의 jerk-limited S-curve 연속성은 motor/load mechanical 특성이라 envelope 와 독립.
+- **decel cap**: `profile.linear_decel` / `angular_decel` 유지 — 브레이크는 BMS 출력과 무관하게 항상 가능해야 안전. 회생 제동 CCL 제약은 현재 단일 accel 필드 스키마로 표현 불가 (TASK-104 후속에서 `max_regen_accel` 분리 필드 고려).
+
+### 관련 산출물
+
+- `core/probe-robot/src/envelope.rs` — `MotionEnvelope` (UNRESTRICTED / FULL_STOP 상수)
+- `core/probe-robot/src/power_envelope.rs` — `PowerEnvelope` + `DerateTable`
+- `core/probe-robot/src/motion.rs` — `VelocityShaper::shape_with_envelope`
+- `core/probe-robot/src/runtime.rs` — `RobotRuntime::tick_with_envelope`
+- `core/probe-runtime/src/thread.rs` — `SharedHealthState`
+- `core/probe-runtime/src/control_thread.rs` — 매 tick `health_state.envelope()` → `tick_with_envelope`
+- TASK-103.md §Q7 (PowerEnvelope 본질 결정) + Phase G (VelocityShaper dynamic cap)
+
+### 향후 독립 ADR 승격 기준
+
+`MotionEnvelope` 이 아래 조건 중 하나를 만족할 때 별도 ADR 로 승격 검토:
+
+1. BMS 외 **다른 출처** (fleet-wide coordination, external brake command, attachment mass variation) 에서 envelope 이 주입되기 시작하는 경우.
+2. envelope 스키마가 `max_accel` / `velocity_factor` 2-field 를 넘어 구조적으로 확장되는 경우 (예: `max_regen_accel`, per-axis factor).
+3. 다른 서브시스템 (host integration, OTA policy) 이 MotionEnvelope 을 명시적으로 참조/조작하게 되는 경우.
+
+현재 시점에서는 TASK-103 essence + 이 amendment 조합으로 충분. 별도 ADR 작성은 YAGNI.

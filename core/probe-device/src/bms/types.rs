@@ -464,6 +464,15 @@ impl std::ops::Sub for BmsProtectionFlags {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BmsTelemetry {
     /// Monotonic timestamp in milliseconds.
+    ///
+    /// **Clock source contract**: drivers MUST stamp frames using a
+    /// local monotonic clock (e.g. `std::time::Instant` relative to
+    /// driver start). BMS IC on-chip clocks MUST NOT be used directly —
+    /// those drift, reset on power-cycle, and are unrelated to the
+    /// consumer's wall-time frame. Downstream monitors such as
+    /// `ChargeProgressMonitor` use this field as their "now" reference
+    /// to detect SoC stagnation / no-current-flow windows, so any
+    /// jump or rewind here produces false positives or false negatives.
     pub timestamp_ms: u64,
 
     // ── State of charge / health ──

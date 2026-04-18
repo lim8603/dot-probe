@@ -6,10 +6,11 @@
 | 관련 Milestone | MS-004 (Phase 5) |
 | 관련 ADR | ADR-005 (ISO 3691-4 Safety Speed), ADR-006 §1.2 (Device Port), ADR-012 (2-Layer Device), ADR-015 (Fleet Server Internal) |
 | 담당 | Forge |
-| 상태 | In Progress (8/10 steps) |
+| 상태 | **Done (2026-04-18 #037 — Human Review 승인)** |
 | 의존 | TASK-101 (BmsPort), TASK-102 (ContactorPort), TASK-027 (AlarmGrade 5단계) |
 | 시작일 | 2026-04-18 |
-| 세션 | #032, #033, #034, #035 |
+| 완료일 | 2026-04-18 |
+| 세션 | #032, #033, #034, #035, #036, #037 |
 
 ---
 
@@ -220,46 +221,94 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 
 **결과**: probe-robot 332 → 354 tests (+22), probe-runtime 34 → 35 tests (+1), workspace 1135 → **1158 tests (+23), 0 failed, clippy 0 errors, fmt 적용**.
 
-### Phase H — 통합 테스트
+### Phase H — 통합 테스트 ✅ (Step 9, 세션 #036)
 
-- probe-tests 통합 시나리오:
-  1. battery drain → speed+envelope 동시 축소
-  2. charge 시작 → stagnation 5분 → Warning + HealthDemand::ChargerNotProgressing
-  3. charge contactor 닫힘 → motion = 0
-  4. ThermalRunaway 플래그 → Critical + ThermalDemand::Evacuate
+**본 구현**:
 
-### Phase I — 문서/상태 동기화
+- `core/probe-tests/src/safety_bms_integration.rs` 신규 — 4 cross-crate 통합 시나리오. `probe-device` (BMS/Contactor enum + flags) + `probe-robot` (snapshot / health / envelope / grade) + `probe-runtime` (safety_thread spawn + `SafetyInputs` snapshot 채널) 을 end-to-end 로 결선. `probe-tests/Cargo.toml` 에 `probe-device` + `probe-runtime` 신규 의존성 추가.
+- **`SafetyTestRig` 하네스**: `SafetyThreadHandle` + `ShutdownSignal` 을 묶어 `Drop` 에서 자동 shutdown + join — 테스트 panic 시에도 thread leak 없음. `inputs()` / `handle()` accessor 로 snapshot 주입과 출력 관측을 분리.
+- **`wait_until(pred, msg)` 폴링**: 2ms × 100 iterations (200ms 예산) 로 safety 루프 20 주기분의 스케줄러 jitter 내성. timeout 시 어떤 수렴이 실패했는지 msg 로 surface.
+- **synthetic timestamp 기반 stagnation**: `ChargeProgressMonitor::update` 가 `battery.timestamp_ms` 를 "now" 로 사용하는 점을 이용해 `(ts=0, Charging) → 30ms settlement → (ts=300_000, Charging)` 로 5분 stagnation window 를 2 tick 안에 재생. config 축소 없이 프로덕션 기본값 (300_000ms) 그대로 검증.
+- **초기 envelope trap 회피**: 첫 publish 이전에는 `SharedHealthState` 가 `MotionEnvelope::UNRESTRICTED` (max_linear_accel = ∞, factor = 1.0). `velocity_factor ≈ 1.0` 만으로 wait 하면 초기 UNRESTRICTED 에 걸려서 baseline assertion 이 ∞ 값에 부딪힘 — baseline wait 조건에 `max_linear_accel - DEFAULT_MAX_LINEAR_ACCEL` 의 finite-값 pin 을 추가해 `PowerEnvelope` 이 실제 한 번 이상 돌았음을 보장.
 
-- 세션 로그, project_state, my_state 갱신
-- TASK-101 amendment 표시
-- 필요 시 ADR-005 amendment (interlock 추가)
+**4 시나리오 assertion 맵**:
+
+| # | 시나리오 | Drive | 핵심 검증 |
+|---|---------|-------|----------|
+| 1 | battery drain | SoC `0.50 → 0.12 → 0.05` | grade `None → Warning → Danger`, envelope factor `1.0 → 0.8 → 0.5` (accel cap 도 동시 축소), `ChargeDemand` ladder 동반, thermal/service 축 비오염 |
+| 2 | charge stagnation | `(ts=0, Charging, 0.50) → (ts=300_000, Charging, 0.50)` | `ServiceDemand::ChargerNotProgressing` + grade `Warning` (worst-wins), `ChargeDemand::None` (SoC 건강) / `ThermalDemand::None` (25 °C) 유지 — routing 분리 |
+| 3 | charge contactor Closed | `set_contactor_status(charge=Closed)` | grade `Emergency` (interlock), `HealthDemand::NONE` + envelope factor 1.0 — interlock 은 AlarmGrade 전용 경로임을 증명 |
+| 4 | ThermalRunaway flag | `BmsProtectionFlags::THERMAL_RUNAWAY` + 25 °C | grade `Critical`, `ThermalDemand::Evacuate`, `service != ChargerNotProgressing && service != ProtectionTripped` — `ServiceDemand::from_signals` routing rule 고정 |
+
+**추가 발견**:
+
+- **워크스페이스 clippy drift (Rust/clippy 1.94.0 대응 필요)**: `cargo clippy --workspace --all-targets -- -D warnings` 실행 시 develop 브랜치 baseline 에 이미 **~70건의 pre-existing clippy 에러** (float_cmp on `assert_eq!(f, 0.0)`, doc_markdown `SoC`/`base_link`/`VelocityCommand` 등, too_many_lines, manual_range_contains, single_char_names). 내 신규 `safety_bms_integration.rs` 는 0 error. 이 drift 는 toolchain 업그레이드 후 후속 세션에서 일괄 cleanup TASK 로 분리 필요 (가칭 `TASK-clippy-drift-1.94`).
+- 프로덕션 default `ChargeProgressConfig::stagnation_window_ms = 300_000` 을 축소 없이 시험할 수 있다는 점이 설계의 testability 입증 — `timestamp_ms` 가 호출자-주입 "now" 라는 의도된 선택이 통합 테스트에서 실증.
+
+**결과**: workspace 1158 → **1162 tests (+4), 0 failed, fmt clean**. 신규 파일 clippy 0 error. 10× 반복 실행 플래키 0회.
+
+### Phase I — 문서/상태 동기화 ✅ (Step 10, 세션 #037)
+
+**본 구현**:
+
+- `TASK-103.md` (이 문서) 상태 `In Progress (9/10)` → `Review (10/10)`. 세션 #037 추가. Phase I ✅ 기록 + 실제 산출물 섹션으로 "산출물 (예상)" 갱신.
+- `TASK-101.md` 에 **Amendment 2026-04-18 (#032)** 박스 추가 — `discharge_current_limit_a` / `charge_current_limit_a` Option<f32> 필드 + `BmsCapability::CurrentLimitReporting` (12개째) + `validate_for_capabilities` 연동 + 8 신규 tests. 근거: TASK-103 PowerEnvelope 의 DCL-first 경로 구현 요구.
+- `task_registry.md` TASK-103 비고 갱신 — "Step 8/10 완료" → "Step 9~10 완료 + Review 대기", 상태 `In Progress` → `Review`.
+- `MS-004_Robot_Control_Enrichment.md` Phase 5 표 TASK-103 `(7/10)` → `Review (10/10)`. 누적 테스트 574 (Phase 4 시점) → **1162 (현행)** 로 Milestone 본문 주석 갱신 + MS-004 전반 진행 반영.
+- `ADR-005` **Amendment 2026-04-18 (post-TASK-103)** 추가 (2차 amendment) — 파이프라인 다이어그램을 `planner → safety_limit.apply() → VelocityShaper(+MotionEnvelope) → Motor → FK → Localization` 로 갱신. MotionEnvelope 을 **직교 축** (BMS 출력 한계 기반 `max_accel` + `velocity_factor`) 으로 정의 — SafetySpeedLimit (AlarmGrade 기반, commanded velocity clamp) 과 독립 조합. 본질 결정 + 트리거 매핑 상세는 TASK-103.md (이 문서) 참조.
+- `project_state.md` 활성 Task `In Progress (9/10)` → `Review (10/10, Human 리뷰 대기)`. 테스트 1162 유지 (Step 10 은 문서 전용). 다음 시작점 1순위 재정렬: TASK-103 Human 리뷰 → Done 처리 → TASK-clippy-drift-1.94 착수 → TASK-100 / TASK-014.
+- `my_state.md` — #037 row 추가 + 다음 시작점 갱신.
+- `session_2026-04-18_009.md` (#037) 신규 세션 로그 — Step 10 작업 항목 + 변경 파일 + Human 결정 기록.
+
+**Step 10 범위 외 (후속)**:
+
+- ADR-013 Amendment 2026-04-18 은 TASK-101 (#030) 에서 이미 등록 완료 — TASK-103 Step 10 범위 아님.
+- ADR-016 (별도 ADR — MotionEnvelope 독립 문서화) 은 현재 필요 없음 결론. TASK-103 essence + ADR-005 Amendment 조합으로 충분. 미래에 MotionEnvelope 가 BMS 외 출처 (fleet-wide coordination, external brake 등) 에서도 주입되는 시점에 승격 검토.
+- `safety/` 폴더 전환 (Phase E 예상) 은 **미이행** — 실제 구현 규모가 단일 `safety.rs` 유지로 충분했음. 산출물 섹션 갱신으로 문서 정합성 회복.
 
 ---
 
-## 산출물 (예상)
+## 산출물 (실제 — 세션 #037 갱신)
 
 ### 신규 파일
 
-- `core/probe-robot/src/safety/mod.rs` — 기존 safety.rs 를 폴더 구조로 전환
-- `core/probe-robot/src/safety/monitor.rs` — SafetyMonitor 리팩터 (기존 safety.rs 의 핵심)
-- `core/probe-robot/src/safety/snapshot.rs` — BmsSnapshot + ContactorSnapshot
-- `core/probe-robot/src/safety/envelope.rs` — MotionEnvelope
-- `core/probe-robot/src/safety/mapping.rs` — bms/contactor flag → grade + interlock
-- `core/probe-robot/src/power_envelope.rs` — PowerEnvelope + DerateTable
-- `core/probe-robot/src/charge_progress.rs` — ChargeProgressMonitor
-- `core/probe-robot/src/health.rs` — HealthDemand + sub-enums
-- `core/probe-tests/src/safety_bms_integration.rs` — 통합 시나리오
+**probe-robot (루트 모듈 6종)** — `safety/` 폴더 전환은 미이행, 전부 루트 모듈로 구현:
+
+- `core/probe-robot/src/snapshot.rs` — `BatteryStatus` + `ContactorBankStatus` (safety-oriented lean DTO, BmsSnapshot/ContactorSnapshot 을 실명으로 리네이밍)
+- `core/probe-robot/src/envelope.rs` — `MotionEnvelope` (max_linear_accel + max_angular_accel + velocity_factor, UNRESTRICTED / FULL_STOP 상수)
+- `core/probe-robot/src/mapping.rs` — `bms_protection_to_grade` + `contactor_protection_to_grade` + `contactor_state_to_grade` + `check_interlocks` (3 rules) + `InterlockViolation` enum
+- `core/probe-robot/src/power_envelope.rs` — `DerateTable` (SoC × Temp lookup) + `PowerEnvelope` (DCL-first / table fallback) + `PowerEnvelopeConfig`
+- `core/probe-robot/src/charge_progress.rs` — `ChargeProgressMonitor` stateful + `ChargeProgressFault` (SocStagnant / NoCurrentFlow) + 95% CV suppression
+- `core/probe-robot/src/health.rs` — `HealthDemand` + `ChargeDemand` / `ThermalDemand` / `ServiceDemand` (3축 × 4단계) + `SocThresholds` + `HealthDemand::from_signals`
+
+**probe-tests**:
+
+- `core/probe-tests/src/safety_bms_integration.rs` — 4 cross-crate 통합 시나리오 + `SafetyTestRig` + `wait_until`
 
 ### 수정 파일
 
-- `core/probe-device/src/bms/types.rs` — DCL/CCL 필드 + CurrentLimitReporting capability
-- `core/probe-device/src/bms/stub.rs` — 필드 반영
-- `core/probe-robot/src/lib.rs` — 모듈 재구성
-- `core/probe-robot/src/motion.rs` — VelocityShaper dynamic cap
-- `core/probe-runtime/src/safety_thread.rs` — 3 monitor 구동 통합
-- `core/probe-runtime/src/thread.rs` — SharedHealthState 추가 (SharedSafetyState 확장)
-- `.cowork/04_implementation/tasks/TASK-101.md` — amendment (DCL/CCL 필드 추가, 2026-04-18 #032)
+- `core/probe-device/src/bms/{types,stub,mod}.rs` — DCL/CCL 필드 + `CURRENT_LIMIT_REPORTING` capability (12개째) + validate 연동 + idle_frame 기본값 (TASK-101 amendment)
+- `core/probe-robot/src/safety.rs` — `SafetyMonitor::check` 시그니처 교체 (`&BatteryStatus, &ContactorBankStatus, estop_active`), `SocBand` hysteresis, worst-wins 집계, band-width validation. **단일 파일 유지** (폴더 전환 미이행)
+- `core/probe-robot/src/motion.rs` — `shape_with_envelope(target, envelope, dt)` + `shape()` UNRESTRICTED delegate. 가속 cap 만 envelope 적용 (decel 유지). velocity_factor 이중 적용. jerk 무관. dead-zone vs effective max 상호작용 해소
+- `core/probe-robot/src/runtime.rs` — `tick_with_envelope(delta_ms, envelope)` + `tick()` UNRESTRICTED delegate. Navigating 분기 `shape_with_envelope` 로 교체. Emergency/Critical short-circuit 은 envelope 과 독립. `battery_status()` 헬퍼
+- `core/probe-robot/src/lib.rs` — 6 신규 모듈 등록 + re-export (`SocThresholds`, `BmsProtectionFlags`, `ChargeState`, `ContactorState`)
+- `core/probe-runtime/src/safety_thread.rs` — `SafetyInputs` 에 `Mutex<BatteryStatus>` + `Mutex<ContactorBankStatus>` snapshot 채널. `SafetyThreadConfig` 에 `power_envelope` / `charge_progress` / `soc_thresholds` 추가. 3 monitor 구동 + worst-wins alarm + demand 조립. panic 가드 FULL_STOP envelope 추가
+- `core/probe-runtime/src/thread.rs` — `SharedHealthState` 신설 (`Mutex<MotionEnvelope>` + `Mutex<HealthDemand>`, setter/getter, Clone, Default)
+- `core/probe-runtime/src/control_thread.rs` — `spawn(...)` 시그니처에 `health_state: SharedHealthState` 파라미터 추가. 매 tick `health_state.envelope()` → `runtime.tick_with_envelope`
+- `core/probe-runtime/src/process.rs` — `RobotProcess::spawn` 이 `safety_handle.health_state.clone()` 을 `control_thread::spawn` 에 연결
+- `core/probe-tests/Cargo.toml` + `src/lib.rs` — `probe-device` + `probe-runtime` dev-dep 추가 + `safety_bms_integration` 모듈 등록
+
+### 문서 갱신 (세션 #037)
+
+- `.cowork/04_implementation/tasks/TASK-101.md` — Amendment 2026-04-18 (#032) 박스
+- `.cowork/04_implementation/tasks/TASK-103.md` — 이 문서 (Phase I ✅ + 실제 산출물)
+- `.cowork/04_implementation/task_registry.md` — TASK-103 상태 Review + 비고 갱신
+- `.cowork/04_implementation/milestones/MS-004_Robot_Control_Enrichment.md` — Phase 5 TASK-103 Review, 누적 테스트 갱신
+- `.cowork/03_design_artifacts/adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` — Amendment 2026-04-18 (post-TASK-103) 2차 amendment
 - `.cowork/06_evolution/project_state.md` + `members/lim8603/workspace/my_state.md` — 세션 결과 동기화
+- `.cowork/members/lim8603/workspace/session_logs/session_2026-04-18_009.md` — #037 세션 로그 신규
+
+> **Note**: 세션 #037 후반부에 추가된 변경 (risk_register.md RSK-009/010/011 승격, BmsPort / BmsTelemetry doc 의 timestamp clock source 규약, task_registry TASK-104 spec input 메모, TASK-103R 신규 등록) 은 아래 **§ Post-Implementation Review Findings** 섹션에서 상세 정리. 본 "문서 갱신" 리스트는 Step 10 전반부 (문서 동기화) 범위만 열거한다.
 
 ---
 
@@ -290,3 +339,50 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 - **arc-swap 도입 여부**: workspace 의존 추가. `Arc<Mutex<Option<T>>>` 대체 가능하면 보류. Tick 10ms × 읽기만 → lock contention 미미, Mutex 로 충분할 가능성.
 - **파일 재구성**: `safety.rs` (578 줄) → `safety/` 디렉토리. 기존 커밋 히스토리 파편화 주의 — rename 먼저 commit 후 내용 변경 분리 가능.
 - **BmsChargeState::allows_motion() 신설 필요**: TASK-101 에서 언급됐으나 미구현 — 이 TASK 내에서 추가.
+
+---
+
+## Post-Implementation Review Findings (세션 #037)
+
+> TASK-103 Review 준비 중 식별된 open items. 각 항목은 **Landing** 에 따라 (a) 이 세션 내 즉시 해결, (b) 프로젝트 level risk 로 승격 (`risk_register.md`), (c) 후속 TASK 로 이월, (d) tech debt (knowledge_base.md), (e) 후속 Task spec input 중 하나로 귀속된다. Landing 이 명시된 항목만 Review Findings 에 남기고, 애매한 항목은 등록하지 않는다.
+
+### Findings 목록
+
+| ID | 요약 | 심각도 | Landing | 상태 |
+|----|------|-------|---------|------|
+| RV-103-01 | Thermal safety grade 가 BMS flag 에 100% 의존 — 온도 연속값 기반 grade 없음 | High | RSK-009 승격 + **ADR-005 Amendment #3 신규 세션 (단기 착수 확정, 2026-04-18 #037 Human 승인)** — `TASK-clippy-drift-1.94` 다음, `TASK-100` 전 | Open (Scheduled) |
+| RV-103-02 | 정상 충전 세션에서 charge contactor Closed → 항상 `AlarmGrade::Emergency` 표면화, 관제 UI 오탐 가능 | High | RSK-010 승격 + TASK-104 spec input | Open (Scheduled) |
+| RV-103-03 | `BAND_HYSTERESIS_DELTA=0.03` 고정 — LiFePO4 / NMC 케미스트리별 튜닝 불가 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #2) — **trigger: `TASK-089B` (MS-010) 또는 실 BMS driver 통합 TASK 착수 시 첫 LiFePO4 팩 통합 단계** | Deferred |
+| RV-103-04 | `SharedHealthState` Mutex — control_thread RT 승격 시 priority inversion 가능 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #3) — **trigger: `TASK-099` (AlgoThread → tokio) 착수 시** | Deferred |
+| RV-103-05 | Fleet adapter consistent health snapshot 불가 — `SharedSafetyState`(grade) + `SharedHealthState`(envelope/demand) 3 API 분산 read 시 race | Medium | RSK-011 승격 + MS-005 설계 input | Open (Scheduled) |
+| RV-103-06 | probe-tests 통합 시나리오 4건만 — recovery / multi-axis mix / thermal ladder 부재 | Medium | **TASK-103R 신규 TASK 분리 (2026-04-18 #037 Human 승인, task_registry 등록 완료)** | Open (Scheduled) |
+| RV-103-07 | `SafetyMonitor::check(&mut self)` SoC band latch — multi-caller race 위험 (doc 경고만) | Low | **즉시 해결** — `SafetyMonitor` 에 `#[cfg(debug_assertions)] first_caller_thread_id` field + lazy capture + `debug_assert_eq` guard 추가 + `knowledge_base.md` §효과적이었던 패턴 #1 등록 | **Resolved (세션 #037)** |
+| RV-103-08 | `battery.timestamp_ms` 기반 `ChargeProgressMonitor::update` now() — driver clock source 규약 doc 부재 | Low | **즉시 해결** — BmsPort + BmsTelemetry doc 보완 | **Resolved (세션 #037)** |
+| RV-103-09 | HealthDemand publish rate "1~5Hz" (Q5+Q8) 은 네트워크 publishing 계층 미구현 — TASK-104 Fleet spec 에서 rate throttling 의무 명시 필요 | Low | TASK-104 spec input (task_registry 비고에 메모) | **Resolved (세션 #037)** — spec input 등록 |
+
+### 상태 코드
+
+- `Open (Scheduled)` — 승격/후속 TASK 지정됨, 해당 landing 에서 처리
+- `Open (Backlog)` — backlog 등록, 우선순위 미정
+- `Deferred` — tech debt 로 `knowledge_base.md` 에 등록, 재검토 시점 trigger 확정 시 재분류
+- `Resolved` — 이 세션 내 해결 (즉시 해결 이력 참조)
+
+### 즉시 해결 이력 (세션 #037)
+
+- **RV-103-07 Resolved** (§5 리뷰 중 승격): `core/probe-robot/src/safety.rs` 의 `SafetyMonitor` 에 `#[cfg(debug_assertions)] first_caller_thread_id: Option<std::thread::ThreadId>` 필드 추가 + `check()` 진입 시 lazy capture / `debug_assert_eq` guard. Debug 빌드에서 두 번째 스레드의 호출 시 즉시 panic (SoC band 교란 방지), release 빌드 제로 오버헤드. 단일 thread ownership 불변식이 이제 코드로 pin 됨. 재사용 가능 패턴은 `knowledge_base.md` §효과적이었던 패턴 #1 에 등록.
+- **RV-103-08 Resolved**: `core/probe-device/src/bms/types.rs` 의 `BmsTelemetry::timestamp_ms` 필드 doc 에 "driver 는 publish 시점 local monotonic clock (예: `std::time::Instant` 기반) 으로 timestamp 설정. BMS IC 자체 clock 사용 금지 — drift / power-cycle 후 jump 로 ChargeProgressMonitor 의 시간축 판정이 교란됨" 규약 추가. `BmsPort` trait doc 에도 "Timestamp clock source" 규약 언급.
+- **RV-103-09 Resolved (partial)**: 이 세션은 새 문서 작성 범위가 아니므로, `task_registry.md` 의 TASK-104 row 비고에 "HealthDemand publish rate 1~5 Hz throttling 의무 — TASK-103 RV-103-09 input" 메모 추가. TASK-104 실행 문서 작성 시 이 의무를 spec 에 반영.
+
+### 승격 상세 (risk_register.md)
+
+| 신규 RSK ID | 원 RV ID | 제목 | 카테고리 | 등급 | 처리 일정 |
+|------------|----------|------|---------|------|----------|
+| RSK-009 | RV-103-01 | Thermal safety grade 의 BMS IC 품질 종속성 — 저품질 BMS 시 safety weakest link | 기술 | High | **단기 — `TASK-clippy-drift-1.94` 다음 세션** (ADR-005 Amendment #3) |
+| RSK-010 | RV-103-02 | 충전 세션 중 Emergency alarm UI 오탐 — presentation 계층 contract 부재 | 기술 | Medium | TASK-104 착수 시 (MS-005) |
+| RSK-011 | RV-103-05 | Fleet-facing 로봇 health snapshot consistency — multi-mutex race 가능성 | 기술 | Low | MS-005 TASK-044 설계 시 |
+
+### 운영 규약
+
+- 신규 findings 가 발견되면 동일 섹션에 `RV-103-NN` 번호로 append — Landing 이 정해지기 전까지는 등록하지 않음 (미정 open item 누적 방지).
+- `Deferred` 상태 항목은 trigger (예: TASK-099 착수, 현장 피드백 수집) 가 발생하면 `knowledge_base.md` 본문에서 다시 끌어와 재분류.
+- `Open (Scheduled)` 항목의 landing TASK / ADR 이 실제 수행되면 해당 문서에서 본 섹션을 back-link 하고 상태를 `Resolved` 로 갱신.

@@ -23,6 +23,9 @@ AI는 기술적 리스크를, Human은 비즈니스/조직적 리스크를 주�
 | RSK-006 | 현장 네트워크 100ms 지연 가정 위반 — 공장/물류 현장 Wi-Fi 환경에 따라 지연 초과 가능 | 외부 | M | M | Medium | 완화: 로봇 자율 안전 정지(로컬 판단), Graceful Degradation 설계. 네트워크 품질 모니터링 포함 | Joint | Open |
 | RSK-007 | 분산 시스템에서 완전 결정론 달성 난이도 — Plugin/Adapter 확장 시 비결정적 요소 유입 가능 | 기술 | M | H | High | 완화: Core 중앙 시드 관리, Event Sourcing 아키텍처. Plugin 개발 가이드에 결정론 규칙 명시 | AI | Open |
 | RSK-008 | WASM↔React 하이브리드 통합 복잡성 — 메모리 관리, 타입 브릿징, 디버깅 도구 미성숙 | 기술 | M | M | Medium | 완화: WASM 사용 범위를 핵심 연산 로직(World IR 파싱, Event 역직렬화)으로 제한. UI 로직은 TS로 유지 | AI | Open |
+| RSK-009 | Thermal safety grade 가 BMS flag 에만 의존 — 온도 연속값(`max_cell_temp_c`) 기반 독립 grade 경로 없음. 저품질 BMS IC 가 flag 를 올리지 않으면 55°C 에서도 Emergency 미발동 — safety weakest link 가 BMS 벤더에 종속 | 기술 | M | H | High | 완화: **ADR-005 Amendment #3 신규 세션 (단기 착수 확정, 2026-04-18 #037 Human 승인)** — "온도값 직접 기반 보조 grade 경로" 설계 + 코드 반영. 최소 Warning/Danger 는 온도 임계값으로도 독립 판정. 세션 순서: TASK-103 Human 리뷰 → Done → `TASK-clippy-drift-1.94` → **ADR-005 Amendment #3** → TASK-100. TASK-103 RV-103-01 승격 | AI | Mitigating |
+| RSK-010 | 충전 세션 중 `charge contactor Closed` 상태가 항상 `AlarmGrade::Emergency` 로 표면화 — 정상 충전이 관제 UI 에 Emergency 알람으로 오탐될 수 있음. interlock 의도는 맞지만 presentation 계층 contract 누락 | 기술 | M | M | Medium | 완화: TASK-104 (Fleet 충전 오케스트레이션) spec 작성 시 결정 — (a) `charging_session_active` 상태로 alarm routing 필터, (b) AlarmGrade 에 `InterlockStop` 변형 신설, (c) 관제 UI 측 expected-interlock 처리. TASK-103 RV-103-02 승격 (2026-04-18) | Joint | Open |
+| RSK-011 | Fleet adapter 가 로봇 건강 스냅샷을 consistent tick 에 읽기 어려움 — `SharedSafetyState` (grade) + `SharedHealthState::envelope` (Mutex) + `SharedHealthState::demand` (Mutex) 3 곳 분산. 순차 read 중 safety_thread 가 갱신하면 inconsistent view 가능 | 기술 | L | M | Low | 완화: MS-005 Fleet Server 설계 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 추가 검토. 현재 단위 테스트는 독립이라 race 미노출. TASK-103 RV-103-05 승격 (2026-04-18) | AI | Open |
 
 ---
 

@@ -9,11 +9,11 @@
 |------|------|
 | Milestone ID | MS-004 |
 | 관련 Intent | INT-003 (Robot Control), INT-004 (Fleet) |
-| 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한), ADR-006 (Port Architecture) |
+| 관련 ADR | ADR-005 (ISO 3691-4 안전 속도 제한 + Amendment 2026-04-18 post-TASK-103), ADR-006 (Port Architecture), ADR-013 (Slot Layout + Amendment 2026-04-18) |
 | 의존 | MS-002 |
-| 상태 | In Progress |
+| 상태 | In Progress (Phase 5 진행 중) |
 | Task 범위 | TASK-020 ~ TASK-041 + TASK-099~103 (Phase 7 제거 → MS-012 이관) |
-| 테스트 | 574 tests (누적, Phase 4 진행 중) |
+| 테스트 | **1162 tests (누적, Phase 5 TASK-103 Review 완료 시점)** |
 
 ---
 
@@ -91,9 +91,10 @@
 | TASK-038 | TransformTree (map→odom→base_link) | Done |
 | TASK-039 | 필터 크레이트 (ScalarFilter + Ewma/Lwma + PoseFilter) | Done |
 | TASK-100 | probe-system (OS 모니터링 유틸) | Planned |
-| TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 23) | Done |
+| TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 23) | Done (+Amendment 2026-04-18 #032 — DCL/CCL + CURRENT_LIMIT_REPORTING) |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Done |
-| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | In Progress (7/10) |
+| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | **Done (2026-04-18 #037)** |
+| TASK-103R | Safety Integration Test Scenarios 확장 (recovery / multi-axis mix / thermal ladder / BatteryStateBlocksMotion release / Critical→Emergency 이행) | Planned — TASK-103 RV-103-06 분리 |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 

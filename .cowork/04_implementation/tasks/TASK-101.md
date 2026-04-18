@@ -1,14 +1,18 @@
 # TASK-101: BmsPort trait — SoC/SoH/전압/전류/셀 온도/보호 플래그
 
+> **Amendment 2026-04-18 (#032 — TASK-103 driven)**: 본 TASK 의 `BmsTelemetry` 에 **DCL/CCL 필드 2 개** + **`CURRENT_LIMIT_REPORTING` capability (12개째)** 가 사후 추가되었다. 아래 **§ Amendment 2026-04-18** 섹션에 변경 내용, 사유, 산출물 델타를 명시한다. 본문의 "구현 내용" 섹션은 TASK-101 원 구현 시점 기록으로 유지하고, 신규 작성자는 Amendment 섹션을 **현행 정답**으로 본다.
+
+---
+
 | 항목 | 내용 |
 |------|------|
 | Task ID | TASK-101 |
 | 관련 Milestone | MS-004 (Phase 5) |
 | 관련 ADR | ADR-006 §1.2 (Device Port), ADR-012 (2-Layer Device), ADR-013 (Slot Layout) + Amendment 2026-04-18 |
 | 담당 | Forge |
-| 상태 | In Progress |
+| 상태 | Done (원 구현 #030, Amendment #032) |
 | 시작일 | 2026-04-18 |
-| 세션 | #030 |
+| 세션 | #030 (원 구현), #032 (Amendment — TASK-103 요구) |
 
 ---
 
@@ -214,3 +218,80 @@ core/probe-device/src/bms/
 - **`pack_current_a` 부호 규약**: `+` = 방전, `−` = 충전 — 자동차 업계 관습 따름
 - **온도 범위 [-50, 100]°C**: validate 단계에서 plausibility 체크. 진짜 thermal_runaway 는 protection_flags 로 별도 표시
 - **min/max/avg 셀 전압 derived 필드 동봉**: 안전 로직(저배터리 컷오프)이 자주 참조 — 매번 셀 배열 순회 비용 절약. driver 가 publish 시 계산 책임
+
+---
+
+## Amendment 2026-04-18 (#032 — TASK-103 driven)
+
+### 배경
+
+TASK-103 Step 4 (PowerEnvelope) 구현 중 `DerateTable` fallback 과 **BMS-reported DCL (Discharge Current Limit)** 을 "DCL-first, table fallback" 으로 조합하려면 BmsTelemetry 에 DCL/CCL 필드가 필요함이 확인됨. 원 TASK-101 설계에는 이 두 필드가 누락되어 있었다. capability 게이트 패턴을 유지하기 위해 신규 capability 도 함께 도입.
+
+### 변경 내용
+
+#### 1. `BmsTelemetry` 필드 추가 (types.rs)
+
+```rust
+pub struct BmsTelemetry {
+    // ... (기존 필드)
+    /// Discharge Current Limit (A) — BMS 가 현재 허용 가능한 최대 방전 전류.
+    /// `CURRENT_LIMIT_REPORTING` capability 선언 시 필수.
+    pub discharge_current_limit_a: Option<f32>,
+
+    /// Charge Current Limit (A) — 충전 시 BMS 가 허용하는 최대 전류.
+    pub charge_current_limit_a: Option<f32>,
+}
+```
+
+- 타입: `Option<f32>` — capability 미선언 BMS 에서 `None` 허용.
+- 부호: 절대값 (방향은 `pack_current_a` 로 추론). `>= 0.0`.
+- `validate()`: finite + `>= 0.0` (Some 일 때만).
+
+#### 2. `BmsCapability` 확장 — 12개째 추가
+
+```rust
+pub const CURRENT_LIMIT_REPORTING: Self = Self(1 << 11);
+```
+
+- 기존 11개 → 12개.
+- `validate_for_capabilities`: `CURRENT_LIMIT_REPORTING` 선언 시 두 필드 모두 `Some` 필요.
+
+#### 3. `StubBms::idle_at` / `idle_frame` 기본값
+
+- 신규 필드를 `None` 으로 초기화 (기본 stub 은 capability 미선언 상태).
+
+#### 4. `ValidationError` 확장
+
+- 기존 BMS variants 재사용 (`ValueOutOfRange`, `MissingCapabilityField`) — 신규 variant 불필요.
+
+### 테스트 델타
+
+- BmsTelemetry validate (DCL/CCL range + NaN 거부): **+4 tests**
+- BmsCapability `CURRENT_LIMIT_REPORTING` 선언/미선언 경로: **+2 tests**
+- validate_for_capabilities (DCL 누락 시 거부): **+2 tests**
+- **합계: +8 BMS tests** (세션 #032 기록)
+
+### 산출물 델타
+
+| 파일 | 변경 |
+|------|------|
+| `core/probe-device/src/bms/types.rs` | DCL/CCL Option<f32> 필드 + `CURRENT_LIMIT_REPORTING` capability + validate/validate_for_capabilities 갱신 |
+| `core/probe-device/src/bms/stub.rs` | `idle_at` 기본값 (`None`) |
+| `core/probe-device/src/bms/mod.rs` | doc 갱신 (capability 수 11→12) |
+
+### 호환성 영향
+
+- **Source-breaking**: `BmsTelemetry` 리터럴 구성 시 두 필드를 반드시 적어야 함. 구 호출자 수정 필요 (세션 #032 에서 일괄 처리 완료).
+- **Binary/ABI**: Rust 의 기본 구조체 레이아웃이라 캡슐화 변경 무관.
+- **Wire format**: 현재 proto/JSON 외부 교환이 없어 영향 없음. 추후 proto 정의 시 optional field 로 편입.
+
+### 왜 별도 TASK 가 아닌 amendment 인가
+
+- 범위가 단일 필드 2 개 + 단일 capability 로 작음.
+- 의도적 보강이 아닌 **TASK-103 구현 중 발견된 선행 요구**. TASK-103 이 BmsPort consumer 이므로 BmsPort 정의 자체를 확장하는 것이 합당.
+- 원 TASK-101 의 본질 결정 (Q1~Q4) 은 그대로 유효 — 그 밑에 정보를 얇게 확장한 것.
+
+### 참조
+
+- TASK-103 Phase C (PowerEnvelope 구현), Phase A (BmsTelemetry amendment 선행)
+- 세션 #032 로그 (본질 결정 Q7 "PowerEnvelope — 분리 축 신설" 의 BmsTelemetry amendment 항목)

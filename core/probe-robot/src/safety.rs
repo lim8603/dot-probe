@@ -207,6 +207,17 @@ pub struct SafetyMonitor {
     /// the Caution / Warning transitions can resist noise near the
     /// entry thresholds.
     soc_band: SocBand,
+    /// Thread ID of the first caller of [`check`](Self::check), captured
+    /// lazily on the first call. Subsequent calls from a different
+    /// thread trigger a `debug_assert` — the `SoC` band hysteresis advance
+    /// is not designed for multi-thread callers (each call mutates the
+    /// latch), and the monitor is expected to be owned by a single
+    /// thread (typically `safety_thread`).
+    ///
+    /// Debug-only; zero cost in release builds. Release builds trust
+    /// the ownership invariant without runtime verification.
+    #[cfg(debug_assertions)]
+    first_caller_thread_id: Option<std::thread::ThreadId>,
 }
 
 impl SafetyMonitor {
@@ -220,6 +231,8 @@ impl SafetyMonitor {
             estop_active: false,
             critical_fault: false,
             soc_band: SocBand::Healthy,
+            #[cfg(debug_assertions)]
+            first_caller_thread_id: None,
         }
     }
 
@@ -373,6 +386,26 @@ impl SafetyMonitor {
         bank: &ContactorBankStatus,
         estop_active: bool,
     ) -> Option<AlarmGrade> {
+        // Single-thread ownership guard (debug only). The SoC band
+        // hysteresis latch is advanced on every call — if two threads
+        // call `check` against the same monitor they race each other's
+        // latch in semantically surprising ways. Lazy-capture the first
+        // caller's thread id and assert subsequent calls match.
+        #[cfg(debug_assertions)]
+        {
+            let current = std::thread::current().id();
+            match self.first_caller_thread_id {
+                None => self.first_caller_thread_id = Some(current),
+                Some(expected) => debug_assert_eq!(
+                    current, expected,
+                    "SafetyMonitor::check was first called from {expected:?} but now from \
+                     {current:?}. SoC band hysteresis is not safe under multi-thread caller \
+                     advance — the monitor must be owned by a single thread (typically \
+                     safety_thread).",
+                ),
+            }
+        }
+
         // Advance hysteresis state first so it stays consistent with
         // the battery reading regardless of whether a higher-severity
         // signal from another source wins this tick.
