@@ -370,10 +370,7 @@ impl VelocityCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum WheelVelocities {
     /// Differential drive output.
-    Differential {
-        left: f64,
-        right: f64,
-    },
+    Differential { left: f64, right: f64 },
     /// Single-steer drive output.
     ///
     /// `drive_speed` is measured at the tire contact point (not the
@@ -486,11 +483,8 @@ impl RobotVelocity {
 
 // ── Device types (re-exported from probe-device) ──────────────────────
 pub use probe_device::{
-    ScannerType, LaserScan2D, SafetyFieldStatus, Point3D, PointCloud3D,
-    CameraIntrinsics, DepthImage, ScanData,
-    ImuCapability, ImuData,
-    SensorStatus, SensorHealth,
-    MountingPosition,
+    CameraIntrinsics, DepthImage, ImuCapability, ImuData, LaserScan2D, MountingPosition, Point3D,
+    PointCloud3D, SafetyFieldStatus, ScanData, ScannerType, SensorHealth, SensorStatus,
 };
 
 // ── Traversal Constants ─────────────────────────────────────────────────
@@ -560,8 +554,12 @@ impl GridMetadata {
     /// Flat index from (gx, gy).
     #[must_use]
     pub fn index(&self, gx: usize, gy: usize) -> usize {
-        debug_assert!(gx < self.width && gy < self.height,
-            "index out of bounds: ({gx}, {gy}) in {}x{}", self.width, self.height);
+        debug_assert!(
+            gx < self.width && gy < self.height,
+            "index out of bounds: ({gx}, {gy}) in {}x{}",
+            self.width,
+            self.height
+        );
         gy * self.width + gx
     }
 }
@@ -627,7 +625,12 @@ mod tests {
 
     #[test]
     fn kinematics_model_serde() {
-        for model in [KinematicsModel::SingleSteer, KinematicsModel::Differential, KinematicsModel::Mecanum, KinematicsModel::DoubleSteer] {
+        for model in [
+            KinematicsModel::SingleSteer,
+            KinematicsModel::Differential,
+            KinematicsModel::Mecanum,
+            KinematicsModel::DoubleSteer,
+        ] {
             let json = serde_json::to_string(&model).unwrap();
             let parsed: KinematicsModel = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, model);
@@ -651,7 +654,13 @@ mod tests {
 
     #[test]
     fn alarm_grade_serde() {
-        for g in [AlarmGrade::Caution, AlarmGrade::Warning, AlarmGrade::Danger, AlarmGrade::Emergency, AlarmGrade::Critical] {
+        for g in [
+            AlarmGrade::Caution,
+            AlarmGrade::Warning,
+            AlarmGrade::Danger,
+            AlarmGrade::Emergency,
+            AlarmGrade::Critical,
+        ] {
             let json = serde_json::to_string(&g).unwrap();
             let parsed: AlarmGrade = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, g);
@@ -701,7 +710,10 @@ mod tests {
 
     #[test]
     fn wheel_velocities_differential_serde() {
-        let wv = WheelVelocities::Differential { left: 1.0, right: 1.2 };
+        let wv = WheelVelocities::Differential {
+            left: 1.0,
+            right: 1.2,
+        };
         let json = serde_json::to_string(&wv).unwrap();
         let parsed: WheelVelocities = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, wv);

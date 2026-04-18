@@ -322,8 +322,7 @@ impl MotorController {
         // cos(δ) ≈ 0 means δ ≈ ±90°, which is physically unreachable for
         // single-steer (max ~45°). Fallback to 0 as a safe default.
         let drive_speed = if steering_angle.cos().abs() > 1e-9 {
-            v / steering_angle.cos()
-                + omega * e * steering_angle.sin() / steering_angle.cos()
+            v / steering_angle.cos() + omega * e * steering_angle.sin() / steering_angle.cos()
         } else {
             0.0
         };
@@ -451,7 +450,10 @@ mod tests {
         let mc = MotorController::new(KinematicsModel::SingleSteer, 1.0);
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.0));
         match wv {
-            WheelVelocities::SingleSteer { steering_angle, drive_speed } => {
+            WheelVelocities::SingleSteer {
+                steering_angle,
+                drive_speed,
+            } => {
                 assert!(steering_angle.abs() < 1e-10);
                 assert!((drive_speed - 1.0).abs() < 1e-10);
             }
@@ -464,7 +466,10 @@ mod tests {
         let mc = MotorController::new(KinematicsModel::SingleSteer, 1.0);
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.5));
         match wv {
-            WheelVelocities::SingleSteer { steering_angle, drive_speed } => {
+            WheelVelocities::SingleSteer {
+                steering_angle,
+                drive_speed,
+            } => {
                 // δ = atan(ω·L/v) = atan(0.5)
                 let expected_angle = (0.5_f64).atan();
                 assert!((steering_angle - expected_angle).abs() < 1e-10);
@@ -489,7 +494,10 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.0));
         match wv {
             WheelVelocities::DoubleSteer {
-                front_steering, rear_steering, front_drive, rear_drive,
+                front_steering,
+                rear_steering,
+                front_drive,
+                rear_drive,
             } => {
                 assert!(front_steering.abs() < 1e-10);
                 assert!(rear_steering.abs() < 1e-10);
@@ -511,7 +519,10 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.5));
         match wv {
             WheelVelocities::DoubleSteer {
-                front_steering, rear_steering, front_drive, rear_drive,
+                front_steering,
+                rear_steering,
+                front_drive,
+                rear_drive,
             } => {
                 let expected_angle = (0.25_f64).atan2(1.0);
                 assert!((front_steering - expected_angle).abs() < 1e-10);
@@ -531,7 +542,9 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new(1.0, 1.0));
         match wv {
             WheelVelocities::DoubleSteer {
-                front_steering, rear_steering, ..
+                front_steering,
+                rear_steering,
+                ..
             } => {
                 assert!(front_steering > 0.0, "front should steer positive");
                 assert!(rear_steering < 0.0, "rear should steer negative");
@@ -553,7 +566,10 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new(0.0, 1.0));
         match wv {
             WheelVelocities::DoubleSteer {
-                front_steering, rear_steering, front_drive, rear_drive,
+                front_steering,
+                rear_steering,
+                front_drive,
+                rear_drive,
             } => {
                 assert!(
                     (front_steering - std::f64::consts::FRAC_PI_2).abs() < 1e-10,
@@ -579,7 +595,9 @@ mod tests {
         let wv = mc.compute(&VelocityCommand::new_3axis(1.0, 0.5, 0.0));
         match wv {
             WheelVelocities::DoubleSteer {
-                front_steering, rear_steering, ..
+                front_steering,
+                rear_steering,
+                ..
             } => {
                 // Both axles have same vy (0.5), same vx (1.0)
                 let expected_angle = (0.5_f64).atan2(1.0);
@@ -605,7 +623,12 @@ mod tests {
         let mc = MotorController::new(KinematicsModel::Mecanum, 0.5);
         let wv = mc.compute(&VelocityCommand::new(1.0, 0.0));
         match wv {
-            WheelVelocities::Mecanum { front_left, front_right, rear_left, rear_right } => {
+            WheelVelocities::Mecanum {
+                front_left,
+                front_right,
+                rear_left,
+                rear_right,
+            } => {
                 assert!((front_left - 1.0).abs() < 1e-10);
                 assert!((front_right - 1.0).abs() < 1e-10);
                 assert!((rear_left - 1.0).abs() < 1e-10);
@@ -781,7 +804,7 @@ mod tests {
     #[test]
     fn eccentric_offset_ik_roundtrip() {
         // Verify IK → FK roundtrip for single-steer with eccentric offset.
-        use crate::kinematics::{SingleSteerFK, ForwardKinematics};
+        use crate::kinematics::{ForwardKinematics, SingleSteerFK};
 
         let e = 0.1; // 10cm eccentric offset
         let wheelbase = 1.2;
@@ -818,7 +841,10 @@ mod tests {
         let cmd = VelocityCommand::new(1.0, 0.0);
         let wheels = motor.compute(&cmd);
         match wheels {
-            WheelVelocities::SingleSteer { steering_angle, drive_speed } => {
+            WheelVelocities::SingleSteer {
+                steering_angle,
+                drive_speed,
+            } => {
                 assert!(
                     steering_angle.abs() < 1e-6,
                     "straight line should have δ≈0, got {}",

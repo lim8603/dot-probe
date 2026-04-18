@@ -66,7 +66,6 @@ pub fn watch_channel<T: Clone>() -> (WatchSender<T>, WatchReceiver<T>) {
     )
 }
 
-
 // ── Command channel ────────────────────────────────────────────────────
 
 /// Commands sent to the ControlThread from the AsyncBridge.
@@ -117,16 +116,19 @@ impl ControlThreadHandle {
     pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
         // Join algorithm threads first
         for jh in self.algorithm_joins.drain(..) {
-            jh.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
-                name: "AlgorithmThread".into(),
-                message: format!("{e:?}"),
-            })?;
+            jh.join()
+                .map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                    name: "AlgorithmThread".into(),
+                    message: format!("{e:?}"),
+                })?;
         }
         if let Some(handle) = self.join.take() {
-            handle.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
-                name: "ControlThread".into(),
-                message: format!("{e:?}"),
-            })
+            handle
+                .join()
+                .map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                    name: "ControlThread".into(),
+                    message: format!("{e:?}"),
+                })
         } else {
             Ok(())
         }
@@ -290,8 +292,10 @@ fn control_loop(
 
         // 2. Read latest safety state (lock-free)
         let alarm = safety_state.to_alarm_grade();
-        if matches!(alarm, Some(probe_robot::AlarmGrade::Emergency | probe_robot::AlarmGrade::Critical))
-            && runtime.state() != probe_robot::RobotInternalState::EmergencyStop
+        if matches!(
+            alarm,
+            Some(probe_robot::AlarmGrade::Emergency | probe_robot::AlarmGrade::Critical)
+        ) && runtime.state() != probe_robot::RobotInternalState::EmergencyStop
         {
             runtime.emergency_stop();
         }
@@ -386,9 +390,9 @@ fn localization_loop(
         // TODO: wire actual odometry pose from ControlThread via watch channel.
         let input = LocalizationInput {
             odometry_pose: port.output().pose,
-            scan: None,       // TODO(TASK-081): wire ScannerPort data
+            scan: None, // TODO(TASK-081): wire ScannerPort data
             scan_health: None,
-            imu: None,        // TODO(TASK-081): wire ImuPort data
+            imu: None, // TODO(TASK-081): wire ImuPort data
             imu_health: None,
             timestamp_ms,
         };
@@ -466,7 +470,7 @@ fn perception_loop(
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
         let input = PerceptionInput {
             pose: Pose::ORIGIN, // TODO: wire from localization
-            scan: None,       // TODO(TASK-081): wire ScannerPort data
+            scan: None,         // TODO(TASK-081): wire ScannerPort data
             scan_health: None,
             timestamp_ms,
         };
@@ -481,7 +485,7 @@ fn perception_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::{capability, Capabilities};
+    use probe_adapter::types::{Capabilities, capability};
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
@@ -570,7 +574,10 @@ mod tests {
                 }
             )
         });
-        assert!(has_state_change, "should have Idle transition, events: {events:?}");
+        assert!(
+            has_state_change,
+            "should have Idle transition, events: {events:?}"
+        );
 
         shutdown.trigger();
         handle.join().unwrap();

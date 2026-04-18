@@ -20,13 +20,7 @@ pub struct OdometryEngine {
 
 impl OdometryEngine {
     #[must_use]
-    pub fn new(
-        kinematics: KinematicsModel,
-        wheelbase: f64,
-        x: f64,
-        y: f64,
-        theta: f64,
-    ) -> Self {
+    pub fn new(kinematics: KinematicsModel, wheelbase: f64, x: f64, y: f64, theta: f64) -> Self {
         Self {
             pose: Pose::new(x, y, theta),
             fk: kinematics::create_forward_kinematics(kinematics, wheelbase),
@@ -92,7 +86,11 @@ impl OdometryEngine {
     /// Delegate wheel speed saturation to the internal FK instance.
     ///
     /// This avoids the need for a second FK allocation in the runtime.
-    pub fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
+    pub fn compensate_saturation(
+        &self,
+        wheels: &WheelVelocities,
+        max_speed: f64,
+    ) -> WheelVelocities {
         self.fk.compensate_saturation(wheels, max_speed)
     }
 }
@@ -102,24 +100,12 @@ mod tests {
     use super::*;
 
     fn make_engine() -> OdometryEngine {
-        OdometryEngine::new(
-            KinematicsModel::Differential,
-            0.5,
-            0.0,
-            0.0,
-            0.0,
-        )
+        OdometryEngine::new(KinematicsModel::Differential, 0.5, 0.0, 0.0, 0.0)
     }
 
     #[test]
     fn initial_position() {
-        let engine = OdometryEngine::new(
-            KinematicsModel::Differential,
-            0.5,
-            1.0,
-            2.0,
-            0.5,
-        );
+        let engine = OdometryEngine::new(KinematicsModel::Differential, 0.5, 1.0, 2.0, 0.5);
         assert_eq!(engine.x(), 1.0);
         assert_eq!(engine.y(), 2.0);
         assert_eq!(engine.theta(), 0.5);

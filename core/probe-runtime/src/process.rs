@@ -88,8 +88,7 @@ impl RobotProcess {
         let shutdown = ShutdownSignal::new();
 
         // 1. Safety thread
-        let safety_handle =
-            crate::safety_thread::spawn(config.safety, shutdown.clone());
+        let safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
 
         // 2. Control thread + algorithm threads
         let control_config = ControlThreadConfig {
@@ -213,7 +212,7 @@ impl Drop for RobotProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::{capability, Capabilities};
+    use probe_adapter::types::{Capabilities, capability};
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
@@ -223,11 +222,10 @@ mod tests {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
         let robot = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
-        RobotProcessConfig::new(robot)
-            .with_supervisor(SupervisorConfig {
-                check_interval_ms: 50,
-                max_stall_count: 10,
-            })
+        RobotProcessConfig::new(robot).with_supervisor(SupervisorConfig {
+            check_interval_ms: 50,
+            max_stall_count: 10,
+        })
     }
 
     #[tokio::test]

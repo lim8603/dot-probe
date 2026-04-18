@@ -99,8 +99,9 @@ pub fn spawn(
 }
 
 async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownSignal) {
-    let mut interval =
-        tokio::time::interval(std::time::Duration::from_millis(bridge.config.poll_interval_ms));
+    let mut interval = tokio::time::interval(std::time::Duration::from_millis(
+        bridge.config.poll_interval_ms,
+    ));
 
     tracing::info!("AsyncBridge started");
 

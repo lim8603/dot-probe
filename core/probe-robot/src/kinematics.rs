@@ -7,7 +7,7 @@
 use crate::types::{KinematicsModel, Pose, RobotVelocity, WheelVelocities};
 
 // Re-export angle utilities from probe-math for public API compatibility.
-pub use probe_math::angle::{normalize_angle, delta_theta};
+pub use probe_math::angle::{delta_theta, normalize_angle};
 
 // ── Tolerance ──────────────────────────────────────────────────────────
 
@@ -46,7 +46,10 @@ pub fn create_forward_kinematics(
     model: KinematicsModel,
     wheelbase: f64,
 ) -> Box<dyn ForwardKinematics + Send + Sync> {
-    debug_assert!(wheelbase > 0.0, "wheelbase must be positive, got {wheelbase}");
+    debug_assert!(
+        wheelbase > 0.0,
+        "wheelbase must be positive, got {wheelbase}"
+    );
     match model {
         KinematicsModel::Differential => Box::new(DifferentialFK { wheelbase }),
         KinematicsModel::SingleSteer => Box::new(SingleSteerFK::ideal(wheelbase)),
@@ -95,11 +98,7 @@ fn integrate_exact(pose: &Pose, vel: &RobotVelocity, dt: f64) -> Pose {
         let dx = (vel.vx * (sin_new - sin_old) + vel.vy * (cos_new - cos_old)) / omega;
         let dy = (vel.vx * (cos_old - cos_new) + vel.vy * (sin_new - sin_old)) / omega;
 
-        Pose::new(
-            pose.x + dx,
-            pose.y + dy,
-            normalize_angle(theta_new),
-        )
+        Pose::new(pose.x + dx, pose.y + dy, normalize_angle(theta_new))
     }
 }
 
@@ -121,7 +120,10 @@ impl ForwardKinematics for DifferentialFK {
                 RobotVelocity::new(vx, 0.0, omega)
             }
             _ => {
-                debug_assert!(false, "DifferentialFK received non-Differential WheelVelocities");
+                debug_assert!(
+                    false,
+                    "DifferentialFK received non-Differential WheelVelocities"
+                );
                 RobotVelocity::ZERO
             }
         }
@@ -133,7 +135,10 @@ impl ForwardKinematics for DifferentialFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
-        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
+        debug_assert!(
+            max_speed > 0.0,
+            "max_speed must be positive, got {max_speed}"
+        );
         match *wheels {
             WheelVelocities::Differential { left, right } => {
                 let max_abs = left.abs().max(right.abs());
@@ -266,7 +271,10 @@ impl ForwardKinematics for SingleSteerFK {
                 RobotVelocity::new(vx, 0.0, omega)
             }
             _ => {
-                debug_assert!(false, "SingleSteerFK received non-SingleSteer WheelVelocities");
+                debug_assert!(
+                    false,
+                    "SingleSteerFK received non-SingleSteer WheelVelocities"
+                );
                 RobotVelocity::ZERO
             }
         }
@@ -278,17 +286,18 @@ impl ForwardKinematics for SingleSteerFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
-        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
+        debug_assert!(
+            max_speed > 0.0,
+            "max_speed must be positive, got {max_speed}"
+        );
         match *wheels {
             WheelVelocities::SingleSteer {
                 steering_angle,
                 drive_speed,
-            } => {
-                WheelVelocities::SingleSteer {
-                    steering_angle,
-                    drive_speed: drive_speed.clamp(-max_speed, max_speed),
-                }
-            }
+            } => WheelVelocities::SingleSteer {
+                steering_angle,
+                drive_speed: drive_speed.clamp(-max_speed, max_speed),
+            },
             _ => *wheels,
         }
     }
@@ -332,7 +341,10 @@ impl DoubleSteerFK {
     /// Invariant: `front_offset + rear_offset == wheelbase`.
     #[must_use]
     pub fn symmetric(wheelbase: f64) -> Self {
-        debug_assert!(wheelbase > 0.0, "wheelbase must be positive, got {wheelbase}");
+        debug_assert!(
+            wheelbase > 0.0,
+            "wheelbase must be positive, got {wheelbase}"
+        );
         Self {
             wheelbase,
             front_offset: wheelbase / 2.0,
@@ -385,7 +397,10 @@ impl ForwardKinematics for DoubleSteerFK {
                 RobotVelocity::new(vx, vy, omega)
             }
             _ => {
-                debug_assert!(false, "DoubleSteerFK received non-DoubleSteer WheelVelocities");
+                debug_assert!(
+                    false,
+                    "DoubleSteerFK received non-DoubleSteer WheelVelocities"
+                );
                 RobotVelocity::ZERO
             }
         }
@@ -397,7 +412,10 @@ impl ForwardKinematics for DoubleSteerFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
-        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
+        debug_assert!(
+            max_speed > 0.0,
+            "max_speed must be positive, got {max_speed}"
+        );
         match *wheels {
             WheelVelocities::DoubleSteer {
                 front_steering,
@@ -479,7 +497,10 @@ impl ForwardKinematics for MecanumFK {
     }
 
     fn compensate_saturation(&self, wheels: &WheelVelocities, max_speed: f64) -> WheelVelocities {
-        debug_assert!(max_speed > 0.0, "max_speed must be positive, got {max_speed}");
+        debug_assert!(
+            max_speed > 0.0,
+            "max_speed must be positive, got {max_speed}"
+        );
         match *wheels {
             WheelVelocities::Mecanum {
                 front_left,
@@ -776,7 +797,11 @@ mod tests {
         };
         let vel = fk.forward(&wv);
         // ω = (sin(0.3) - sin(0.3)) / 1.0 = 0
-        assert!(vel.omega.abs() < TOL, "crab should not rotate, got ω={}", vel.omega);
+        assert!(
+            vel.omega.abs() < TOL,
+            "crab should not rotate, got ω={}",
+            vel.omega
+        );
         // vy = sin(0.3) - 0 * 0.5 = sin(0.3)
         assert!((vel.vy - angle.sin()).abs() < TOL, "crab vy={}", vel.vy);
         // vx = cos(0.3)
@@ -925,14 +950,26 @@ mod tests {
         };
         let vel = fk.forward(&wv);
         assert!(vel.vx.abs() < 1e-9, "setup: expected vx=0, got {}", vel.vx);
-        assert!((vel.vy - 1.0).abs() < 1e-9, "setup: expected vy=1, got {}", vel.vy);
-        assert!((vel.omega - 1.0).abs() < 1e-9, "setup: expected ω=1, got {}", vel.omega);
+        assert!(
+            (vel.vy - 1.0).abs() < 1e-9,
+            "setup: expected vy=1, got {}",
+            vel.vy
+        );
+        assert!(
+            (vel.omega - 1.0).abs() < 1e-9,
+            "setup: expected ω=1, got {}",
+            vel.omega
+        );
 
         let new_pose = fk.integrate_odometry(&pose, &wv, FRAC_PI_2);
         // Closed-form expected: (−1, 1, π/2).
         assert!((new_pose.x - (-1.0)).abs() < 1e-9, "x={}", new_pose.x);
         assert!((new_pose.y - 1.0).abs() < 1e-9, "y={}", new_pose.y);
-        assert!((new_pose.theta - FRAC_PI_2).abs() < 1e-9, "θ={}", new_pose.theta);
+        assert!(
+            (new_pose.theta - FRAC_PI_2).abs() < 1e-9,
+            "θ={}",
+            new_pose.theta
+        );
     }
 
     #[test]
@@ -996,7 +1033,10 @@ mod tests {
                 },
             };
             let vel = fk.forward(&zero_wv);
-            assert!(vel.is_stopped(), "zero wheels should produce zero velocity for {model:?}");
+            assert!(
+                vel.is_stopped(),
+                "zero wheels should produce zero velocity for {model:?}"
+            );
         }
     }
 
@@ -1027,7 +1067,11 @@ mod tests {
         let wheels = mc.compute(&cmd);
         let vel = fk.forward(&wheels);
         assert!((vel.vx - cmd.linear).abs() < 0.05, "vx: {}", vel.vx);
-        assert!((vel.omega - cmd.angular).abs() < 0.05, "omega: {}", vel.omega);
+        assert!(
+            (vel.omega - cmd.angular).abs() < 0.05,
+            "omega: {}",
+            vel.omega
+        );
     }
 
     #[test]
@@ -1041,6 +1085,10 @@ mod tests {
         let vel = fk.forward(&wheels);
         assert!((vel.vx - cmd.linear).abs() < TOL, "vx: {}", vel.vx);
         assert!((vel.vy - cmd.lateral).abs() < TOL, "vy: {}", vel.vy);
-        assert!((vel.omega - cmd.angular).abs() < TOL, "omega: {}", vel.omega);
+        assert!(
+            (vel.omega - cmd.angular).abs() < TOL,
+            "omega: {}",
+            vel.omega
+        );
     }
 }

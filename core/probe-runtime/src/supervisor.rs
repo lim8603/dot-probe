@@ -164,7 +164,10 @@ mod tests {
         // Wait for detection
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-        assert!(shutdown.is_triggered(), "supervisor should have triggered shutdown");
+        assert!(
+            shutdown.is_triggered(),
+            "supervisor should have triggered shutdown"
+        );
 
         sup.await.unwrap();
     }

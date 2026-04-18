@@ -208,7 +208,11 @@ impl PathFollower {
 
         // Scale to max speed, proportional to distance
         let speed = distance.min(self.max_linear);
-        let scale = if distance > 1e-9 { speed / distance } else { 0.0 };
+        let scale = if distance > 1e-9 {
+            speed / distance
+        } else {
+            0.0
+        };
         let vx = local_x * scale;
         let vy = local_y * scale;
 
@@ -354,7 +358,10 @@ mod tests {
         // Target is to the side — differential must turn, not strafe
         p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
         let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        assert_eq!(cmd.lateral, 0.0, "differential should never produce lateral");
+        assert_eq!(
+            cmd.lateral, 0.0,
+            "differential should never produce lateral"
+        );
     }
 
     // ── Arrival deceleration tests (TASK-026) ─────────────────────────
@@ -389,7 +396,10 @@ mod tests {
         // but 0.3m away should still produce proportional velocity.
         let cmd = p.compute_velocity(9.7, 0.0, 0.0);
         // This just runs normal proportional control, no arrival cap.
-        assert!(cmd.linear > 0.0, "should produce velocity without arrival profile");
+        assert!(
+            cmd.linear > 0.0,
+            "should produce velocity without arrival profile"
+        );
     }
 
     #[test]

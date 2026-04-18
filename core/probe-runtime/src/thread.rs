@@ -1,7 +1,7 @@
 //! Shared threading primitives — heartbeat, shutdown, timing.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 // ── Shutdown Signal ────────────────────────────────────────────────────
@@ -36,7 +36,9 @@ impl ShutdownSignal {
 }
 
 impl Default for ShutdownSignal {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ── Heartbeat ──────────────────────────────────────────────────────────
@@ -74,7 +76,9 @@ impl Heartbeat {
 }
 
 impl Default for Heartbeat {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ── Safety State (lock-free) ───────────────────────────────────────────
@@ -111,13 +115,18 @@ impl SharedSafetyState {
     /// Accepts `Option<AlarmGrade>` for type safety — callers cannot
     /// pass invalid u8 values that would be misinterpreted as NORMAL.
     pub fn set_grade(&self, grade: Option<probe_robot::AlarmGrade>) {
-        self.state.store(Self::from_alarm_grade(grade), Ordering::Release);
+        self.state
+            .store(Self::from_alarm_grade(grade), Ordering::Release);
     }
 
     /// Raw u8 setter — for internal/test use only.
     /// Clamps unknown values to CRITICAL as fail-safe.
     pub fn set(&self, grade: u8) {
-        let safe = if grade > Self::CRITICAL { Self::CRITICAL } else { grade };
+        let safe = if grade > Self::CRITICAL {
+            Self::CRITICAL
+        } else {
+            grade
+        };
         self.state.store(safe, Ordering::Release);
     }
 
@@ -163,7 +172,9 @@ impl SharedSafetyState {
 }
 
 impl Default for SharedSafetyState {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ── TickTimer ──────────────────────────────────────────────────────────
@@ -208,11 +219,7 @@ impl TickTimer {
         if let Some(remaining) = self.interval.checked_sub(elapsed) {
             std::thread::sleep(remaining);
         } else {
-            tracing::warn!(
-                "tick overrun: {:?} > {:?}",
-                elapsed,
-                self.interval,
-            );
+            tracing::warn!("tick overrun: {:?} > {:?}", elapsed, self.interval,);
             std::thread::yield_now();
         }
         started.elapsed()

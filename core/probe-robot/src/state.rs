@@ -101,7 +101,10 @@ mod tests {
     #[test]
     fn init_to_idle() {
         let s = RobotInternalState::Initializing;
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
@@ -128,7 +131,10 @@ mod tests {
         let s = RobotInternalState::Navigating;
         assert!(!s.can_dispatch());
         assert!(s.is_active());
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
@@ -154,7 +160,10 @@ mod tests {
     fn working_to_idle() {
         let s = RobotInternalState::Working;
         assert!(s.is_active());
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
@@ -193,13 +202,19 @@ mod tests {
         let s = RobotInternalState::EmergencyStop;
         assert!(!s.can_dispatch());
         assert!(!s.is_active());
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
     fn fault_to_idle() {
         let s = RobotInternalState::Fault;
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
@@ -217,7 +232,10 @@ mod tests {
     #[test]
     fn manual_control_to_idle() {
         let s = RobotInternalState::ManualControl;
-        assert_eq!(s.transition_to(RobotInternalState::Idle).unwrap(), RobotInternalState::Idle);
+        assert_eq!(
+            s.transition_to(RobotInternalState::Idle).unwrap(),
+            RobotInternalState::Idle
+        );
     }
 
     #[test]
@@ -245,6 +263,9 @@ mod tests {
     #[test]
     fn display() {
         assert_eq!(RobotInternalState::Navigating.to_string(), "Navigating");
-        assert_eq!(RobotInternalState::EmergencyStop.to_string(), "EmergencyStop");
+        assert_eq!(
+            RobotInternalState::EmergencyStop.to_string(),
+            "EmergencyStop"
+        );
     }
 }

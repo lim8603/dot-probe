@@ -19,8 +19,8 @@
 //! - `odom → base_link`: updated by odometry (FK integration)
 //! - `base_link → sensor_*`: static mounting offsets (calibration)
 
-use std::collections::{BTreeSet, HashMap};
 use probe_math::transform::Transform3D;
+use std::collections::{BTreeSet, HashMap};
 
 // ── Well-known frame names ───────────────────────────────────────────
 
@@ -44,12 +44,18 @@ pub struct StampedTransform {
 impl StampedTransform {
     #[must_use]
     pub fn new(transform: Transform3D, timestamp_ms: u64) -> Self {
-        Self { transform, timestamp_ms }
+        Self {
+            transform,
+            timestamp_ms,
+        }
     }
 
     #[must_use]
     pub fn identity() -> Self {
-        Self { transform: Transform3D::IDENTITY, timestamp_ms: 0 }
+        Self {
+            transform: Transform3D::IDENTITY,
+            timestamp_ms: 0,
+        }
     }
 }
 
@@ -153,8 +159,7 @@ impl TransformTree {
         let target_chain = self.ancestors(target);
 
         // Find common ancestor.
-        let common = source_chain.iter()
-            .find(|s| target_chain.contains(s))?;
+        let common = source_chain.iter().find(|s| target_chain.contains(s))?;
 
         // Build path from common down to target.
         let common_to_target: Vec<&str> = {
@@ -186,7 +191,10 @@ impl TransformTree {
             current = next;
         }
 
-        Some(StampedTransform::new(result, if result_ts == u64::MAX { 0 } else { result_ts }))
+        Some(StampedTransform::new(
+            result,
+            if result_ts == u64::MAX { 0 } else { result_ts },
+        ))
     }
 
     /// List all registered frame names.
@@ -237,7 +245,9 @@ impl TransformTree {
 }
 
 impl Default for TransformTree {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -354,7 +364,11 @@ mod tests {
     fn lookup_sibling_frames() {
         let mut tree = TransformTree::new();
         tree.set("base_link", "scanner_front", tf_2d(0.5, 0.0, 0.0));
-        tree.set("base_link", "scanner_rear", tf_2d(-0.5, 0.0, std::f64::consts::PI));
+        tree.set(
+            "base_link",
+            "scanner_rear",
+            tf_2d(-0.5, 0.0, std::f64::consts::PI),
+        );
 
         // scanner_front → base_link → scanner_rear
         let tf = tree.lookup("scanner_front", "scanner_rear").unwrap();
@@ -393,8 +407,16 @@ mod tests {
     #[test]
     fn timestamp_propagation() {
         let mut tree = TransformTree::new();
-        tree.set("map", "odom", StampedTransform::new(Transform3D::IDENTITY, 100));
-        tree.set("odom", "base_link", StampedTransform::new(Transform3D::IDENTITY, 200));
+        tree.set(
+            "map",
+            "odom",
+            StampedTransform::new(Transform3D::IDENTITY, 100),
+        );
+        tree.set(
+            "odom",
+            "base_link",
+            StampedTransform::new(Transform3D::IDENTITY, 200),
+        );
 
         let tf = tree.lookup("map", "base_link").unwrap();
         // Should report the oldest timestamp in the chain
@@ -405,11 +427,12 @@ mod tests {
     fn transform_3d_in_tree() {
         let mut tree = TransformTree::new();
         // 3D transform: sensor tilted 30° down (pitch)
-        let sensor_tf = Transform3D::new(
-            0.3, 0.0, 0.5,
-            Quaternion::from_euler(0.0, -0.5, 0.0),
+        let sensor_tf = Transform3D::new(0.3, 0.0, 0.5, Quaternion::from_euler(0.0, -0.5, 0.0));
+        tree.set(
+            "base_link",
+            "lidar_3d",
+            StampedTransform::new(sensor_tf, 100),
         );
-        tree.set("base_link", "lidar_3d", StampedTransform::new(sensor_tf, 100));
 
         let tf = tree.get("base_link", "lidar_3d").unwrap();
         assert!((tf.transform.z() - 0.5).abs() < TOL);

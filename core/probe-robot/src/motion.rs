@@ -55,7 +55,11 @@ impl VelocityShaper {
     /// Current shaped velocity.
     #[must_use]
     pub fn current_velocity(&self) -> VelocityCommand {
-        VelocityCommand::new_3axis(self.current_linear, self.current_lateral, self.current_angular)
+        VelocityCommand::new_3axis(
+            self.current_linear,
+            self.current_lateral,
+            self.current_angular,
+        )
     }
 
     /// Switch drive method and its associated profile.
@@ -77,18 +81,15 @@ impl VelocityShaper {
 
     /// Clamp internal acceleration state to current profile limits.
     fn clamp_accel_to_profile(&mut self) {
-        self.accel_linear = self.accel_linear.clamp(
-            -self.profile.linear_decel,
-            self.profile.linear_accel,
-        );
-        self.accel_lateral = self.accel_lateral.clamp(
-            -self.profile.linear_decel,
-            self.profile.linear_accel,
-        );
-        self.accel_angular = self.accel_angular.clamp(
-            -self.profile.angular_decel,
-            self.profile.angular_accel,
-        );
+        self.accel_linear = self
+            .accel_linear
+            .clamp(-self.profile.linear_decel, self.profile.linear_accel);
+        self.accel_lateral = self
+            .accel_lateral
+            .clamp(-self.profile.linear_decel, self.profile.linear_accel);
+        self.accel_angular = self
+            .accel_angular
+            .clamp(-self.profile.angular_decel, self.profile.angular_accel);
     }
 
     /// Shape the target velocity command over `dt` seconds.
@@ -106,16 +107,23 @@ impl VelocityShaper {
         // Linear axis
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
-                self.current_linear, target.linear,
-                self.profile.linear_accel, self.profile.linear_decel,
-                self.profile.linear_jerk, self.accel_linear, dt,
+                self.current_linear,
+                target.linear,
+                self.profile.linear_accel,
+                self.profile.linear_decel,
+                self.profile.linear_jerk,
+                self.accel_linear,
+                dt,
             );
             self.current_linear = v;
             self.accel_linear = a;
         } else {
             self.current_linear = ramp(
-                self.current_linear, target.linear,
-                self.profile.linear_accel, self.profile.linear_decel, dt,
+                self.current_linear,
+                target.linear,
+                self.profile.linear_accel,
+                self.profile.linear_decel,
+                dt,
             );
         }
 
@@ -124,52 +132,72 @@ impl VelocityShaper {
         // for now, linear values are a reasonable approximation.
         if self.profile.linear_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
-                self.current_lateral, target.lateral,
-                self.profile.linear_accel, self.profile.linear_decel,
-                self.profile.linear_jerk, self.accel_lateral, dt,
+                self.current_lateral,
+                target.lateral,
+                self.profile.linear_accel,
+                self.profile.linear_decel,
+                self.profile.linear_jerk,
+                self.accel_lateral,
+                dt,
             );
             self.current_lateral = v;
             self.accel_lateral = a;
         } else {
             self.current_lateral = ramp(
-                self.current_lateral, target.lateral,
-                self.profile.linear_accel, self.profile.linear_decel, dt,
+                self.current_lateral,
+                target.lateral,
+                self.profile.linear_accel,
+                self.profile.linear_decel,
+                dt,
             );
         }
 
         // Angular axis
         if self.profile.angular_jerk > 0.0 {
             let (v, a) = ramp_with_jerk(
-                self.current_angular, target.angular,
-                self.profile.angular_accel, self.profile.angular_decel,
-                self.profile.angular_jerk, self.accel_angular, dt,
+                self.current_angular,
+                target.angular,
+                self.profile.angular_accel,
+                self.profile.angular_decel,
+                self.profile.angular_jerk,
+                self.accel_angular,
+                dt,
             );
             self.current_angular = v;
             self.accel_angular = a;
         } else {
             self.current_angular = ramp(
-                self.current_angular, target.angular,
-                self.profile.angular_accel, self.profile.angular_decel, dt,
+                self.current_angular,
+                target.angular,
+                self.profile.angular_accel,
+                self.profile.angular_decel,
+                dt,
             );
         }
 
         // Clamp to profile limits.
         // Min-speed dead zone only applies when target is near zero (stopping).
         // During acceleration, allow speeds below min_speed.
-        let lin_min = if target.linear.abs() < 1e-9 { self.profile.min_linear_speed } else { 0.0 };
-        let lat_min = if target.lateral.abs() < 1e-9 { self.profile.min_linear_speed } else { 0.0 };
-        let ang_min = if target.angular.abs() < 1e-9 { self.profile.min_angular_speed } else { 0.0 };
+        let lin_min = if target.linear.abs() < 1e-9 {
+            self.profile.min_linear_speed
+        } else {
+            0.0
+        };
+        let lat_min = if target.lateral.abs() < 1e-9 {
+            self.profile.min_linear_speed
+        } else {
+            0.0
+        };
+        let ang_min = if target.angular.abs() < 1e-9 {
+            self.profile.min_angular_speed
+        } else {
+            0.0
+        };
 
-        self.current_linear = clamp_speed(
-            self.current_linear,
-            self.profile.max_linear_speed,
-            lin_min,
-        );
-        self.current_lateral = clamp_speed(
-            self.current_lateral,
-            self.profile.max_linear_speed,
-            lat_min,
-        );
+        self.current_linear =
+            clamp_speed(self.current_linear, self.profile.max_linear_speed, lin_min);
+        self.current_lateral =
+            clamp_speed(self.current_lateral, self.profile.max_linear_speed, lat_min);
         self.current_angular = clamp_speed(
             self.current_angular,
             self.profile.max_angular_speed,
@@ -204,9 +232,8 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
 
     // Direction reversal: split the tick at zero.
     // Phase 1: decel current → 0, Phase 2: accel 0 → target.
-    let reversing = current.abs() > 1e-9
-        && target.abs() > 1e-9
-        && current.signum() != target.signum();
+    let reversing =
+        current.abs() > 1e-9 && target.abs() > 1e-9 && current.signum() != target.signum();
 
     if reversing {
         // Phase 1: decelerate toward zero.
@@ -219,7 +246,11 @@ fn ramp(current: f64, target: f64, accel: f64, decel: f64, dt: f64) -> f64 {
         let dt_remaining = dt - current.abs() / decel;
         let accel_dist = accel * dt_remaining;
         let result = target.signum() * accel_dist;
-        return if result.abs() >= target.abs() { target } else { result };
+        return if result.abs() >= target.abs() {
+            target
+        } else {
+            result
+        };
     }
 
     // Same-sign or one side is near zero: single-phase ramp.
@@ -265,9 +296,7 @@ fn ramp_with_jerk(
     // Direction reversal: decelerate to zero first, then accelerate.
     // Once vel reaches ~0 with ~0 accel, the next tick will naturally
     // start accelerating toward the real target (reversing = false).
-    let reversing = vel.abs() > 1e-9
-        && target.abs() > 1e-9
-        && vel.signum() != target.signum();
+    let reversing = vel.abs() > 1e-9 && target.abs() > 1e-9 && vel.signum() != target.signum();
 
     let effective_target = if reversing { 0.0 } else { target };
     let effective_error = effective_target - vel;
@@ -277,7 +306,11 @@ fn ramp_with_jerk(
     let is_decelerating = reversing
         || vel.abs() > effective_target.abs()
         || (vel.signum() != effective_target.signum() && vel.abs() > 1e-9);
-    let max_rate = if is_decelerating { max_decel } else { max_accel };
+    let max_rate = if is_decelerating {
+        max_decel
+    } else {
+        max_accel
+    };
 
     // Braking distance estimate (M-16/M-17 improvement):
     //
@@ -668,7 +701,11 @@ mod tests {
 
         // Close to goal: should cap linear speed.
         let limited = apply_arrival_limit(&target, 0.3, f64::INFINITY, &profile);
-        assert!(limited.linear < 1.5, "should be capped, got {}", limited.linear);
+        assert!(
+            limited.linear < 1.5,
+            "should be capped, got {}",
+            limited.linear
+        );
         assert!(limited.linear > 0.0, "should still be positive");
     }
 
@@ -679,7 +716,11 @@ mod tests {
 
         // Small remaining angle.
         let limited = apply_arrival_limit(&target, f64::INFINITY, 0.1, &profile);
-        assert!(limited.angular < 1.0, "angular should be capped, got {}", limited.angular);
+        assert!(
+            limited.angular < 1.0,
+            "angular should be capped, got {}",
+            limited.angular
+        );
     }
 
     #[test]
@@ -689,7 +730,10 @@ mod tests {
 
         let limited = apply_arrival_limit(&target, 0.3, 0.2, &profile);
         assert!(limited.linear < 0.0, "should preserve negative sign");
-        assert!(limited.angular < 0.0, "should preserve negative angular sign");
+        assert!(
+            limited.angular < 0.0,
+            "should preserve negative angular sign"
+        );
     }
 
     // ── S-curve (jerk-limited) tests (TASK-027A) ─────────────────────
@@ -697,7 +741,7 @@ mod tests {
     /// Helper: create a high-speed profile with jerk limiting enabled.
     fn high_speed_profile() -> DriveProfile {
         DriveProfile {
-            max_linear_speed: 2.5,   // ~9 km/h
+            max_linear_speed: 2.5, // ~9 km/h
             min_linear_speed: 0.05,
             max_angular_speed: 0.8,
             min_angular_speed: 0.0,
@@ -705,8 +749,8 @@ mod tests {
             linear_decel: 2.0,
             angular_accel: 0.6,
             angular_decel: 1.0,
-            linear_jerk: 5.0,   // m/s³
-            angular_jerk: 3.0,  // rad/s³
+            linear_jerk: 5.0,  // m/s³
+            angular_jerk: 3.0, // rad/s³
         }
     }
 
@@ -889,7 +933,8 @@ mod tests {
         let final_v = shaper.current_velocity().linear;
         assert!(
             (final_v - (-1.0)).abs() < 0.1,
-            "should reach -1.0, got {}", final_v,
+            "should reach -1.0, got {}",
+            final_v,
         );
     }
 
@@ -904,10 +949,7 @@ mod tests {
             v = nv;
             a = na;
         }
-        assert!(
-            (v - target).abs() < 0.01,
-            "should reach -1.0, got {}", v,
-        );
+        assert!((v - target).abs() < 0.01, "should reach -1.0, got {}", v,);
     }
 
     #[test]
