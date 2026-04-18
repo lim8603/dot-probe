@@ -6,10 +6,10 @@
 | 관련 Milestone | MS-004 (Phase 5) |
 | 관련 ADR | ADR-005 (ISO 3691-4 Safety Speed), ADR-006 §1.2 (Device Port), ADR-012 (2-Layer Device), ADR-015 (Fleet Server Internal) |
 | 담당 | Forge |
-| 상태 | In Progress (6/10 steps) |
+| 상태 | In Progress (7/10 steps) |
 | 의존 | TASK-101 (BmsPort), TASK-102 (ContactorPort), TASK-027 (AlarmGrade 5단계) |
 | 시작일 | 2026-04-18 |
-| 세션 | #032, #033 |
+| 세션 | #032, #033, #034 |
 
 ---
 
@@ -180,11 +180,25 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 - safety_thread 에서 `monitor.activate_estop/clear_estop` 미러링 경로 제거 — `SafetyInputs::is_estop_requested()` 을 `check` 파라미터로 직접 전달 (단일 소스 원칙)
 - probe-robot 290 → 304 tests (+14), workspace 1082 → 1098 tests (+16), 0 failed, clippy 0 errors
 
-### Phase F — safety_thread 통합
+### Phase F — safety_thread 통합 ✅ (Step 7, 세션 #034)
 
-- SafetyInputs: snapshot atomic 공유 필드
-- safety_thread: SafetyMonitor + PowerEnvelope + ChargeProgressMonitor 구동
-- 출력: SharedSafetyState (grade) + SharedHealthState (envelope + demand)
+**Step 6 이월 리스크 선행 처리**:
+
+- 🔴 **[리스크 1] Charging vs 회생 제동 충돌** — 옵션 (b) 확정: `BatteryStateBlocksMotion` 룰을 `PreCharging | Balancing | Fault` 로 축소, `ChargeState::Charging` 는 motion block 요인 아님. 전기 결합 판단은 `bank.charge_conducting()` 단일 소스. 회생 시 `pack_current<0` 로 BMS adapter 가 `Charging` 으로 오보하더라도 motion 허용. regression guard: `interlock_battery_charging_alone_does_not_block_motion` + `interlock_charging_with_contactor_closed_is_electrical_hazard`.
+- 🟡 **[리스크 3] band-width validation** — `set_battery_thresholds` 에 `(caution - warning) ≥ BAND_HYSTERESIS_DELTA` + `(caution + BAND_HYSTERESIS_DELTA) ≤ 1.0` 검증 추가. 전자는 Warning exit 이 Caution entry 를 넘어가 hysteresis 모순을 방지, 후자는 Caution exit 이 `[0, 1]` SoC 범위 밖으로 나가 영구 latch 되는 케이스 방지. 테스트 2건.
+- 🟡 **[리스크 5] `&mut self` 부작용 doc** — `check()` doc 에 "SoC band latch 는 매 호출 전진 (다른 signal 이 winner 라도)" 명시.
+
+**Phase F 본 구현**:
+
+- `SafetyInputs` 구조 교체: `AtomicU64 battery` + `AtomicBool estop` → `Mutex<BatteryStatus>` + `Mutex<ContactorBankStatus>` + `AtomicBool estop_requested`. 동기화 후보 중 `arc-swap` 크레이트 도입 vs std `Mutex` 비교 결과 Mutex 선택 — 100 Hz 읽기 × μs 수준 critical section 에서 contention 문제 없고 신규 dep 회피. `Option` 생략 — `BatteryStatus::UNKNOWN` / `ContactorBankStatus::UNKNOWN` 이 이미 permissive baseline 역할.
+- API 신규: `set_battery_status` / `battery_status()` / `set_contactor_status` / `contactor_status()`. 기존 `set_battery(f64)` / `battery()` 는 내부에서 snapshot 경유로 backward compat 유지.
+- `SharedHealthState` 신설 (probe-runtime/src/thread.rs): `Mutex<MotionEnvelope>` + `Mutex<HealthDemand>`. 분리 이유 — `SharedSafetyState` 는 hot path (motion gating) atomic u8 유지, health 는 cold path + payload 크기 때문.
+- `HealthDemand::from_signals()` 신규 (probe-robot::health): BMS flag + SoC + thermal + progress fault → 3축 독립 분류. `SocThresholds` helper 구조체로 safety monitor threshold 와 mirror (Default 동일), fleet escalation 독립 튜닝 가능.
+- safety_thread 리팩터: `SafetyThreadConfig` 에 `power_envelope` / `charge_progress` / `soc_thresholds` 추가. `safety_loop` 에서 3 monitor 구동 + worst-wins alarm (safety ⊕ progress fault) + demand 조립. panic 가드에 `FULL_STOP` envelope 추가 publish.
+- `SafetyThreadHandle` 확장: `health_state: SharedHealthState` 필드 + `motion_envelope()` + `health_demand()` + `health_state()` clone accessor.
+- **배터리팩 멀티팩 확장 여지**: `BatteryStatus` doc 에 "단일 팩 aggregated view, 멀티팩 / hot-swap 은 BmsPort 합성으로 기저 감춤" 의도 한 줄 추가. 실제 multi-pack 지원은 MS-009 / MS-010 에서 별도 TASK.
+
+**결과**: probe-robot 304 → 332 tests (+28), probe-runtime 29 → 34 tests (+5), workspace 1098 → **1135 tests (+37), 0 failed, clippy 0 errors**.
 
 ### Phase G — VelocityShaper dynamic cap
 

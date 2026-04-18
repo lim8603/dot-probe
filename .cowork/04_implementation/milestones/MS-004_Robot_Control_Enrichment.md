@@ -93,7 +93,7 @@
 | TASK-100 | probe-system (OS 모니터링 유틸) | Planned |
 | TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 23) | Done |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Done |
-| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | In Progress (6/10) |
+| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | In Progress (7/10) |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 
