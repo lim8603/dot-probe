@@ -69,7 +69,7 @@ mod tests {
         assert!((normalize_angle_positive(0.5) - 0.5).abs() < TOL);
         let a = normalize_angle_positive(-0.5);
         assert!((a - (2.0 * PI - 0.5)).abs() < TOL);
-        assert!(a >= 0.0 && a < 2.0 * PI);
+        assert!((0.0..2.0 * PI).contains(&a));
     }
 
     #[test]

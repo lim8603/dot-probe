@@ -591,8 +591,7 @@ impl MppiPlanner {
         //    Loop order: i (sample) outer for sequential noise access.
         if weight_sum > 1e-30 {
             let mut deltas = vec![[0.0; MAX_CTRL]; t];
-            for i in 0..k {
-                let w = weights[i];
+            for (i, &w) in weights.iter().enumerate().take(k) {
                 let base = i * t * ctrl_dim;
                 for j in 0..t {
                     for d in 0..ctrl_dim {

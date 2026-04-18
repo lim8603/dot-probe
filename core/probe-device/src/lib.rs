@@ -15,9 +15,10 @@
 //! probe-runtime (wires device ports to algorithm threads)
 //! ```
 
+pub mod bms;
 pub mod error;
-pub mod types;
 pub mod sensor;
+pub mod types;
 
 pub use error::ValidationError;
 

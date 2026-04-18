@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-18 (#029) |
-| 참조 세션 로그 | session_2026-04-18_001.md (#029) |
+| 마지막 갱신일 | 2026-04-18 (#030) |
+| 참조 세션 로그 | session_2026-04-18_002.md (#030) |
 
 ---
 
@@ -57,27 +57,27 @@
 | #027 | 2026-04-16 | navigation 크레이트 리네이밍 + 코드 리뷰 31건 수정 | MS-004 | 리뷰/리팩토링 | 완료 |
 | #028 | 2026-04-16 | fleet-planners→routers 리네이밍 + localization/perception 코드 리뷰 39건 | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
 | #029 | 2026-04-18 | 5 core 크레이트 코드 리뷰 32건 + kinematics 부호 버그 1건 = 33건 / 847 tests | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
+| #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 (BmsPort) 완성 + ADR-013 Amendment 2026-04-18 | MS-004 | clippy + TASK-101 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
-4. Pre-existing clippy 잔여 2건 cleanup (probe-math angle.rs manual Range, probe-alarm/localization-reflector 별도 세션)
+1. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+2. MS-004 Phase 5: **TASK-102** (ContactorPort — Main/Charge contactor 이중화 제어)
+3. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동)
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #029**: 5 core 크레이트(probe-event/math/device/filter/alarm) 코드 리뷰 32건 + **kinematics.rs arc dx 부호 버그 발견·수정** = 33건 완료
-- **Critical 발견**: kinematics arc 공식에서 `vy·(cos_new-cos_old)` 항 부호 역전 — 수치 적분 검증, 회귀 테스트 추가
-- **probe-math 재구현**: `differentiate_exact` → `inverse_odometry_exact` (2×2 Cramer 정확 해법, dead code 제거)
-- **probe-alarm**: `AlarmTransition` Escalated/Degraded variant 분리, `AlarmStats` 진단 API
-- **probe-device**: `ValidationError` + `validate()` 3종 + capability 계약 검증
-- **ADR-005 amendment**: 4→5등급 + factor 테이블 + Critical vs Emergency 의도 명시
-- **검증**: 847 tests 통과 (기준점 758 → +89), 0 failed
+- **세션 #030**: (1) clippy 잔여 4건 cleanup (probe-math/probe-localization-reflector/probe-navigation-hierarchical-mppi/probe-runtime), (2) **TASK-101 BmsPort 완성** (`core/probe-device/src/bms/` 모듈 형태, 58 tests), (3) ADR-013 Amendment 2026-04-18
+- **본질 결정 (BMS 위치)**: `core/probe-device/src/bms/` 폴더 모듈 형태 — TASK-034 sensor 모듈 precedent 일치 + YAGNI. 신규 크레이트 신설 X. ADR-013 §10 "MS-010 일괄 해체" 유지.
+- **clippy F2 NaN 가드**: `!(x > 0.0)` → `!(x.is_finite() && x > 0.0)` — 의도 보존 (단순 `<= 0.0` 변환 시 NaN 누락)
+- **clippy F4 let-chain**: edition 2024 `if let ... && let ...` 활용
+- **BMS 도메인**: BmsTelemetry (SoC reported/estimated 분리, soh, pack_v/i, pack_temp Optional, cell vectors capability-gated, derived min/max/avg, cycle_count, protection_flags 23, charge_state 6) + ChargeState 머신 (`can_transition_to`, `allows_motion` helper) + StubBms (try_set_telemetry/set_health/clear/idle_frame factory)
+- **검증**: 905 tests 통과 (기준점 847 → +58), 0 failed, workspace clippy 0 errors
 
 ---
 
@@ -115,3 +115,4 @@
 | #019 | 2026-04-08 | TASK-034 센서 인터페이스 trait (3종 ScanData + ImuCapability + SensorHealth), 574 tests |
 | #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree, 크레이트 분리, 668 tests |
 | #021 | 2026-04-10 | ADR-013 Plugin Architecture (Phase 1) + ADR-014 Bundle Architecture (Phase 2) — 슬롯 단위 룰, C-2 카테고리, bundles/ + ControlProfile, ADR-004/006/011/012 amend, 674 tests |
+| #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 BmsPort 완성 (`probe-device::bms` 모듈, 58 tests) + ADR-013 Amendment 2026-04-18, 905 tests |

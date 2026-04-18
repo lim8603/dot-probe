@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | 다음: TASK-039 (필터 크레이트) 또는 TASK-014 (PostgreSQL) |
+| 활성 Task | 다음: TASK-100 (probe-system), TASK-102 (Contactor), TASK-103 (BMS↔SafetyLimit) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-18_001.md (#029) |
+| 참조 세션 로그 | session_2026-04-18_002.md (#030) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,15 +42,15 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, **847 tests (+89)**. 세션 #029에서 5개 core 크레이트(probe-event/math/device/filter/alarm) 병렬 코드 리뷰 32건 + 구현 중 발견한 kinematics arc dx 부호 버그(S2.0) 1건 = **33건 전면 수정**. 특기: `differentiate_exact` 2×2 Cramer 재작성으로 forward/reverse 일치, LWMA O(1) 증분 갱신, AlarmTransition Escalated/Degraded 분리, ADR-005 amendment(4→5등급). 다음: MS-004 Phase 5 TASK-101 (BmsPort).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, **905 tests (+58)**. 세션 #030에서 (1) clippy 잔여 4건 cleanup (probe-math angle, probe-localization-reflector NaN 가드, probe-navigation-hierarchical-mppi loop, probe-runtime let-chain), (2) **TASK-101 BmsPort 완성** — `core/probe-device/src/bms/{mod,types,port,stub}.rs` 모듈 형태 (BmsTelemetry/BmsCapability 11종/BmsProtectionFlags 23종/ChargeState 6상태 + validate + StubBms + 58 tests), (3) ADR-013 Amendment 2026-04-18 — device 카테고리 Port 슬롯은 `core/probe-device/src/{slot}/` 모듈로 시작 명문화 (MS-010 일괄 해체 시점까지). 다음: TASK-100 (probe-system) / TASK-102 (Contactor) / TASK-103 (BMS↔SafetyLimit).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **코드 리뷰 완료 (2026-04-18)**: probe-event/math/device/filter/alarm 병렬 리뷰 32건 + kinematics 부호 버그 1건 전면 수정, 847 tests
-- **ADR-005 amendment (2026-04-18)**: 실제 5등급 AlarmGrade (Caution/Warning/Danger/Emergency/Critical) + factor 테이블 + Critical vs Emergency 의도
-- **ADR-015 확정 (2026-04-13)**: Fleet Server Internal Architecture — Dual-Loop + Robot Session Actor
-- **MS-004** Phase 4 완료: 다음 Phase 5 (TASK-101 BmsPort) 또는 MS-003 (PostgreSQL)
+- **TASK-101 완료 (2026-04-18)**: BmsPort trait + 데이터 타입 + StubBms, `core/probe-device/src/bms/` 모듈, 58 신규 tests
+- **ADR-013 Amendment 2026-04-18**: device 카테고리 Port 슬롯은 신규 크레이트 신설 X, `probe-device::{slot}` 모듈로 시작 (BMS 첫 사례) — MS-010 일괄 해체 시점에 분리
+- **clippy 잔여 4건 cleanup (2026-04-18)**: probe-math/probe-localization-reflector/probe-navigation-hierarchical-mppi/probe-runtime — workspace clippy 0 errors
+- **MS-004 Phase 5** 진행: TASK-100/102/103 남음
 - MS-003과 MS-004는 **병렬 진행 가능**
 
 ---
@@ -70,9 +70,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **코드 리뷰 계속**: 나머지 크레이트 (probe-device, probe-math, probe-filter, probe-alarm, plugins/ 나머지)
-2. MS-004 Phase 5: **TASK-101** (BmsPort trait — SoC/SoH/전압/전류/셀 온도)
-3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+1. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
+2. MS-004 Phase 5: **TASK-102** (ContactorPort — Main/Charge contactor 이중화 제어)
+3. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동 — 저배터리 감속 → 충전 복귀)
 4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
@@ -80,10 +80,11 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #029 (2026-04-18)**: 5개 core 크레이트 코드 리뷰 32건 + **kinematics arc dx 부호 버그 1건 발견·수정** = 33건 완료, 847 tests, 0 failed
-- **Critical 이슈**: probe-device NaN·capability 계약, probe-alarm Escalated/Degraded 분리, **probe-math differentiate_exact 2×2 Cramer 재구현**, kinematics arc 공식 버그 S2.0
-- **ADR-005 amendment**: 4→5등급 + Critical vs Emergency 의도 문서화
-- **다음**: TASK-101 (BmsPort) 또는 TASK-014 (PostgreSQL)
+- **세션 #030 (2026-04-18)**: clippy 4건 cleanup + **TASK-101 BmsPort 완성** (`probe-device::bms` 모듈, 58 tests) + ADR-013 Amendment 2026-04-18, **905 tests, 0 failed, workspace clippy 0 errors**
+- **본질 결정 (BMS 위치)**: `core/probe-device/src/bms/` 폴더 모듈 — TASK-034 sensor 모듈 precedent 일치 + YAGNI. 신규 크레이트 만들지 않음. ADR-013 §10 "MS-010 일괄 해체" 계획은 그대로 (device 카테고리 7개 동시 분리 시점).
+- **TASK-102 의존**: BmsCapability::CONTACTOR_CONTROL flag 가 이미 Port 에 있음. ContactorPort 명령 인터페이스 신설 시 이 flag 와 정합성 유지.
+- **TASK-103 의존**: BmsTelemetry::soc_estimated (Option<f32>), pack_current_a 부호 규약 (+방전/-충전), ChargeState::allows_motion() helper 활용.
+- **다음**: TASK-100 / TASK-102 / TASK-103
 
 ---
 
@@ -175,6 +176,14 @@
 | `.cowork/03_design_artifacts/adrs/ADR-006_Robot_Port_Architecture.md` | §3 위에 ADR-014 amendment box 추가 | ADR-014 Phase 2 |
 | `.cowork/03_design_artifacts/adrs/ADR-015_Fleet_Server_Internal_Architecture.md` (신규) | Fleet Server 내부 아키텍처: Dual-Loop, Robot Session Actor, Plugin 분리, Host/Client 연동 | ADR-015 |
 | `core/probe-filter/` (신규 크레이트) | ScalarFilter trait + Ewma + Lwma + PoseFilter (각도 원형 평균), 33 tests | TASK-039 |
+| `core/probe-device/src/bms/{mod,types,port,stub}.rs` (신규 모듈) | BmsPort trait + BmsTelemetry + BmsCapability(11) + BmsProtectionFlags(23) + ChargeState(6) + StubBms + 58 tests | TASK-101 |
+| `core/probe-device/src/error.rs` | ValidationError 에 BMS 4 variant 추가 (BmsValueOutOfRange/CellCountMismatch/MissingCapabilityField/DerivedVoltageInconsistent) | TASK-101 |
+| `core/probe-device/src/lib.rs` | bms 모듈 등록 | TASK-101 |
+| `.cowork/03_design_artifacts/adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | Amendment 2026-04-18 — device 카테고리 Port 슬롯은 신규 크레이트 신설 X, `probe-device::{slot}` 모듈로 시작 (BMS 첫 사례) | ADR-013 amend |
+| `core/probe-math/src/angle.rs` | clippy `manual_range_contains` 수정 (`(0.0..2.0*PI).contains(&a)`) | clippy F1 |
+| `plugins/localizations/probe-localization-reflector/src/reflector_detector.rs` | clippy `neg_cmp_on_partial_ord` 수정 (NaN 가드 의도 보존: `is_finite() && > 0.0`) | clippy F2 |
+| `plugins/navigations/probe-navigation-hierarchical-mppi/src/mppi.rs` | clippy `needless_range_loop` 수정 (`weights.iter().enumerate().take(k)`) | clippy F3 |
+| `core/probe-runtime/src/control_thread.rs` | clippy `collapsible_if` 수정 (edition 2024 let-chain `if let ... && let ...`) | clippy F4 |
 
 ---
 
@@ -193,7 +202,7 @@
 | Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
 | Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
 | Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Robot Control Enrichment | In Progress | 6 Phase, Phase 4 진행 중, TASK-020~041 + 099~103 |
+| Milestone | MS-004 | Robot Control Enrichment | In Progress | 6 Phase, Phase 5 진행 중 (TASK-101 Done), TASK-020~041 + 099~103 |
 | Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 104 |
 | Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
 | Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 + 105~106 |

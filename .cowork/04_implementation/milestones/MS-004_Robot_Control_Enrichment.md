@@ -91,7 +91,7 @@
 | TASK-038 | TransformTree (map→odom→base_link) | Done |
 | TASK-039 | 필터 크레이트 (ScalarFilter + Ewma/Lwma + PoseFilter) | Done |
 | TASK-100 | probe-system (OS 모니터링 유틸) | Planned |
-| TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 20+) | Planned |
+| TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 23) | Done |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Planned |
 | TASK-103 | BMS → SafetySpeedLimit 연동 (저배터리 감속 → 충전 복귀) | Planned |
 

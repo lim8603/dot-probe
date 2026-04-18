@@ -27,7 +27,7 @@ pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<De
 
     let n = ranges.len().min(intensities.len());
     let angle_increment = scan.angle_increment;
-    if !(angle_increment > 0.0) || n < 2 {
+    if !(angle_increment.is_finite() && angle_increment > 0.0) || n < 2 {
         return Vec::new();
     }
 

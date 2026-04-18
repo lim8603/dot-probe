@@ -79,4 +79,45 @@ pub enum ValidationError {
         capability: &'static str,
         field: &'static str,
     },
+
+    // ── BMS variants (TASK-101) ──
+
+    /// A BMS telemetry value is non-finite or outside its plausibility window.
+    /// Used for SoC/SoH (must be in `[0, 1]`), cell/pack temperatures
+    /// (must be in `[TEMPERATURE_MIN_C, TEMPERATURE_MAX_C]`), pack/cell
+    /// voltages (must be non-negative), etc.
+    #[error("BMS field `{field}` value {value} outside plausible range [{min}, {max}]")]
+    BmsValueOutOfRange {
+        field: &'static str,
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+
+    /// A `BmsTelemetry` cell vector length disagrees with the port's
+    /// declared `cell_count` for a capability that promises per-cell data.
+    #[error(
+        "BMS capability {capability} requires cell vector length {expected}, got {actual}"
+    )]
+    BmsCellCountMismatch {
+        capability: &'static str,
+        expected: u32,
+        actual: usize,
+    },
+
+    /// A `BmsCapability` was declared but the corresponding non-vector
+    /// telemetry field is missing or NaN.
+    #[error("BMS capability {capability} is advertised but `{field}` is missing or non-finite")]
+    BmsMissingCapabilityField {
+        capability: &'static str,
+        field: &'static str,
+    },
+
+    /// Driver-supplied derived cell voltage fields (`min_cell_voltage_v`,
+    /// `avg_cell_voltage_v`, `max_cell_voltage_v`) are inconsistent with
+    /// each other or with the `cell_voltages_v` vector.
+    #[error(
+        "BMS derived cell voltages inconsistent: min={min}, avg={avg}, max={max}"
+    )]
+    BmsDerivedVoltageInconsistent { min: f32, avg: f32, max: f32 },
 }

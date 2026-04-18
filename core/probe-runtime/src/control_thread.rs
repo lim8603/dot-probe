@@ -48,10 +48,10 @@ impl<T: Clone> WatchReceiver<T> {
     /// Get the latest value (non-blocking). Returns the most recent
     /// value sent, or the previous one if nothing new.
     pub fn latest(&mut self) -> Option<&T> {
-        if let Ok(mut guard) = self.slot.lock() {
-            if let Some(val) = guard.take() {
-                self.last = Some(val);
-            }
+        if let Ok(mut guard) = self.slot.lock()
+            && let Some(val) = guard.take()
+        {
+            self.last = Some(val);
         }
         self.last.as_ref()
     }
