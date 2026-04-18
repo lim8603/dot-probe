@@ -81,7 +81,6 @@ pub enum ValidationError {
     },
 
     // ── BMS variants (TASK-101) ──
-
     /// A BMS telemetry value is non-finite or outside its plausibility window.
     /// Used for SoC/SoH (must be in `[0, 1]`), cell/pack temperatures
     /// (must be in `[TEMPERATURE_MIN_C, TEMPERATURE_MAX_C]`), pack/cell
@@ -96,9 +95,7 @@ pub enum ValidationError {
 
     /// A `BmsTelemetry` cell vector length disagrees with the port's
     /// declared `cell_count` for a capability that promises per-cell data.
-    #[error(
-        "BMS capability {capability} requires cell vector length {expected}, got {actual}"
-    )]
+    #[error("BMS capability {capability} requires cell vector length {expected}, got {actual}")]
     BmsCellCountMismatch {
         capability: &'static str,
         expected: u32,
@@ -116,8 +113,39 @@ pub enum ValidationError {
     /// Driver-supplied derived cell voltage fields (`min_cell_voltage_v`,
     /// `avg_cell_voltage_v`, `max_cell_voltage_v`) are inconsistent with
     /// each other or with the `cell_voltages_v` vector.
-    #[error(
-        "BMS derived cell voltages inconsistent: min={min}, avg={avg}, max={max}"
-    )]
+    #[error("BMS derived cell voltages inconsistent: min={min}, avg={avg}, max={max}")]
     BmsDerivedVoltageInconsistent { min: f32, avg: f32, max: f32 },
+
+    // ── Contactor variants (TASK-102) ──
+    /// A Contactor telemetry value is non-finite or outside its plausibility window.
+    /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
+    /// coil / controller temperature (must be in
+    /// `[COIL_TEMPERATURE_MIN_C, COIL_TEMPERATURE_MAX_C]`).
+    #[error("Contactor field `{field}` value {value} outside plausible range [{min}, {max}]")]
+    ContactorValueOutOfRange {
+        field: &'static str,
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+
+    /// `ContactorTelemetry::snapshots` contains more than one entry with
+    /// the same `ContactorId`.
+    #[error("Contactor telemetry contains duplicate snapshot for id `{id}`")]
+    ContactorDuplicateId { id: String },
+
+    /// A `ContactorPort::supported_ids` entry has no matching snapshot in
+    /// the current telemetry frame.
+    #[error("Contactor telemetry is missing a snapshot for supported id `{id}`")]
+    ContactorSnapshotMissingId { id: String },
+
+    /// A `ContactorCapability` was declared but the corresponding
+    /// telemetry field is missing on at least one snapshot, or a required
+    /// [`ContactorId`](crate::contactor::ContactorId) is not exposed via
+    /// `supported_ids`.
+    #[error("Contactor capability {capability} is advertised but `{field}` is missing")]
+    ContactorCapabilityFieldMissing {
+        capability: &'static str,
+        field: &'static str,
+    },
 }

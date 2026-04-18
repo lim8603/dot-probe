@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-18 (#030) |
-| 참조 세션 로그 | session_2026-04-18_002.md (#030) |
+| 마지막 갱신일 | 2026-04-18 (#031) |
+| 참조 세션 로그 | session_2026-04-18_003.md (#031) |
 
 ---
 
@@ -58,26 +58,30 @@
 | #028 | 2026-04-16 | fleet-planners→routers 리네이밍 + localization/perception 코드 리뷰 39건 | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
 | #029 | 2026-04-18 | 5 core 크레이트 코드 리뷰 32건 + kinematics 부호 버그 1건 = 33건 / 847 tests | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
 | #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 (BmsPort) 완성 + ADR-013 Amendment 2026-04-18 | MS-004 | clippy + TASK-101 | 완료 |
+| #031 | 2026-04-18 | TASK-102 (ContactorPort) 완성 — 본질 결정 5건 + Phase A~F 체계 + Fault trap + is_conducting/is_controllably_closed 분리, 988 tests | MS-004 | TASK-102 | 완료 |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링)
-2. MS-004 Phase 5: **TASK-102** (ContactorPort — Main/Charge contactor 이중화 제어)
-3. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동)
-4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동 — 저배터리 감속 → 충전 복귀). TASK-101 + TASK-102 의존 모두 해결됨
+2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링) — 독립
+3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
-- **세션 #030**: (1) clippy 잔여 4건 cleanup (probe-math/probe-localization-reflector/probe-navigation-hierarchical-mppi/probe-runtime), (2) **TASK-101 BmsPort 완성** (`core/probe-device/src/bms/` 모듈 형태, 58 tests), (3) ADR-013 Amendment 2026-04-18
-- **본질 결정 (BMS 위치)**: `core/probe-device/src/bms/` 폴더 모듈 형태 — TASK-034 sensor 모듈 precedent 일치 + YAGNI. 신규 크레이트 신설 X. ADR-013 §10 "MS-010 일괄 해체" 유지.
-- **clippy F2 NaN 가드**: `!(x > 0.0)` → `!(x.is_finite() && x > 0.0)` — 의도 보존 (단순 `<= 0.0` 변환 시 NaN 누락)
-- **clippy F4 let-chain**: edition 2024 `if let ... && let ...` 활용
-- **BMS 도메인**: BmsTelemetry (SoC reported/estimated 분리, soh, pack_v/i, pack_temp Optional, cell vectors capability-gated, derived min/max/avg, cycle_count, protection_flags 23, charge_state 6) + ChargeState 머신 (`can_transition_to`, `allows_motion` helper) + StubBms (try_set_telemetry/set_health/clear/idle_frame factory)
-- **검증**: 905 tests 통과 (기준점 847 → +58), 0 failed, workspace clippy 0 errors
+- **세션 #031**: **TASK-102 ContactorPort 완성** — 본질 결정 5건 사전 합의 후 Phase A~F 체계로 진행. `core/probe-device/src/contactor/{mod,types,port,stub}.rs` 모듈, 83 신규 tests, **988 tests 통과 (기준점 905 → +83)**, 0 failed, workspace clippy 0 errors, contactor fmt clean
+- **본질 결정 (Contactor, #031)**: Q1 Bank + ContactorId enum / Q2 desired-state + feedback / Q3 BMS 독립 adapter 가능 / Q4 Main+Charge+Precharge(cap)+Custom(u8) / Q5 Interlock 상위 (TASK-103)
+- **세부 결정 (사용자 승인)**: 
+  - `is_conducting()` (Closed∪Welded, 에너지 흐름) vs `is_controllably_closed()` (Closed only, 제어권) 분리 — Welded "conducting but uncontrollable" 안전 semantic 명시
+  - `Fault → Welded` 금지 — Fault state를 trap state로. weld 검출은 정상 운영 중에만. driver 재초기화 경로 강제
+  - ContactorCapability 11개 (BMS와 동수): PRECHARGE / WELD_DETECTION / AUX_FEEDBACK / COIL_CURRENT_MONITOR / COIL_TEMPERATURE / CYCLE_COUNTING / CONTROLLER_TEMPERATURE / SUPPLY_VOLTAGE_MONITOR / CHARGE_SEPARATION_INTERLOCK / EMERGENCY_STOP_INPUT / REMOTE_RESET
+  - ContactorProtectionFlags 12개 (4그룹: Coil 3 / Aux 2 / Sequence 3 / Controller 4), 전부 fault (BMS와 달리 informational state 그룹 없음)
+  - 상수: COIL_TEMPERATURE_MIN_C=-40 / MAX_C=150 / COIL_CURRENT_MAX_MA=5000 / CONTROLLER_SUPPLY_VOLTAGE_MIN_V=9 / MAX_V=32 (외부 수정 X, 하드코드)
+- **Stub 설계**: 이중 mutability 패턴 — `&mut self` (telemetry 주입/clear/inject) + `&self` + `Mutex<CommandState>` (desired state 기록, trait `&self` 계약 충족). 자동 전이 시뮬 배제 (테스트 결정성 우선), idle_frame factory, inject_weld/inject_fault 편의 제공
+- **Trait object safety**: MinimalPort inline impl 로 default `reset_bank` 동작 독립 증명
 
 ---
 
@@ -116,3 +120,4 @@
 | #020 | 2026-04-09 | TASK-035/036/038 반사판 로컬라이제이션 + 퓨전 + TransformTree, 크레이트 분리, 668 tests |
 | #021 | 2026-04-10 | ADR-013 Plugin Architecture (Phase 1) + ADR-014 Bundle Architecture (Phase 2) — 슬롯 단위 룰, C-2 카테고리, bundles/ + ControlProfile, ADR-004/006/011/012 amend, 674 tests |
 | #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 BmsPort 완성 (`probe-device::bms` 모듈, 58 tests) + ADR-013 Amendment 2026-04-18, 905 tests |
+| #031 | 2026-04-18 | TASK-102 ContactorPort 완성 — 본질 결정 5건 + Phase A~F 체계 + is_conducting/is_controllably_closed 분리 + Fault trap, 83 신규 tests → 988 tests |

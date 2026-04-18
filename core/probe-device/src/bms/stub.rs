@@ -4,9 +4,7 @@ use crate::error::ValidationError;
 use crate::types::SensorHealth;
 
 use super::port::BmsPort;
-use super::types::{
-    BmsCapability, BmsProtectionFlags, BmsTelemetry, ChargeState,
-};
+use super::types::{BmsCapability, BmsProtectionFlags, BmsTelemetry, ChargeState};
 
 /// Stub BMS — returns configurable static telemetry frames.
 #[derive(Debug)]

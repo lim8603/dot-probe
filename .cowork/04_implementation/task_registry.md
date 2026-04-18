@@ -84,7 +84,8 @@
 | TASK-038 | TransformTree (map→odom→base_link 프레임 체인) | MS-004 | INT-003 | Forge | Done | TASK-024 | 3D SE(3), Quaternion, chain lookup, 2D convenience |
 | TASK-039 | 필터 크레이트 (ScalarFilter trait + Ewma/Lwma + PoseFilter + 각도 원형 평균) | MS-004 | INT-003 | Forge | Done | TASK-024 | 33 tests, ParticleFilter 는 MS-012 진입 시 논의 |
 | TASK-100 | probe-system (OS 모니터링 유틸: CPU/메모리/디스크, sysinfo 래핑) | MS-004 | INT-003 | Forge | Planned | 없음 | 📌 ADR-006 §4, MS-008 Agent + Robot Server 공용 (구 TASK-039A) |
-| TASK-102 | ContactorPort (Main/Charge contactor 이중화, 전원 릴레이 제어) | MS-004 | INT-003 | Forge | Planned | TASK-101 | 안전 차단 + 충전 접점 (구 TASK-039C) |
+| TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 20+, Master/Slave) | MS-004 | INT-003 | Forge | Done | TASK-034 | `probe-device::bms` 모듈, 11 capabilities, 23 protection flags, 58 tests, ADR-013 Amendment 2026-04-18 (2026-04-18 #030) |
+| TASK-102 | ContactorPort (Main/Charge contactor 이중화, 전원 릴레이 제어) | MS-004 | INT-003 | Forge | Done | TASK-101 | `probe-device::contactor` 모듈, 11 capabilities, state-based command, 83 tests, Fault trap state 보장 (2026-04-18 #031) |
 | TASK-103 | BMS → SafetySpeedLimit 연동 (저배터리 감속 → 충전 스테이션 복귀 트리거) | MS-004 | INT-003 | Forge | Planned | TASK-101, TASK-027 | TASK-027 AlarmGrade 확장 (구 TASK-039D) |
 | | **MS-004 — (Phase 6: 고급 경로 계획)** | | | | | | |
 | TASK-040 | Hybrid A* Planner (Dubins/RS 모션 모델, 비홀로노믹 글로벌 플래너) | MS-004 | INT-004 | Forge | Planned | TASK-029, TASK-030 | 📌 ADR-007, State Lattice에서 변경 |

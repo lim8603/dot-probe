@@ -309,8 +309,12 @@ impl DepthImage {
         }
 
         let CameraIntrinsics { fx, fy, cx, cy } = self.intrinsics;
-        if !fx.is_finite() || fx <= 0.0 || !fy.is_finite() || fy <= 0.0
-            || !cx.is_finite() || !cy.is_finite()
+        if !fx.is_finite()
+            || fx <= 0.0
+            || !fy.is_finite()
+            || fy <= 0.0
+            || !cx.is_finite()
+            || !cy.is_finite()
         {
             return Err(ValidationError::InvalidIntrinsics { fx, fy, cx, cy });
         }
@@ -405,37 +409,53 @@ impl ImuCapability {
 
     /// No capabilities.
     #[must_use]
-    pub const fn empty() -> Self { Self(0) }
+    pub const fn empty() -> Self {
+        Self(0)
+    }
 
     /// All capabilities.
     #[must_use]
-    pub const fn all() -> Self { Self(0b0000_1111) }
+    pub const fn all() -> Self {
+        Self(0b0000_1111)
+    }
 
     /// Combine two capability sets.
     #[must_use]
-    pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
 
     /// Check if all bits in `other` are present in `self`.
     #[must_use]
-    pub const fn contains(self, other: Self) -> bool { (self.0 & other.0) == other.0 }
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
 
     /// Check if any bits in `other` are present in `self`.
     #[must_use]
-    pub const fn intersects(self, other: Self) -> bool { (self.0 & other.0) != 0 }
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
 
     /// Raw bits value.
     #[must_use]
-    pub const fn bits(self) -> u8 { self.0 }
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
 }
 
 impl std::ops::BitOr for ImuCapability {
     type Output = Self;
-    fn bitor(self, rhs: Self) -> Self { self.union(rhs) }
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
 }
 
 impl std::ops::BitAnd for ImuCapability {
     type Output = Self;
-    fn bitand(self, rhs: Self) -> Self { Self(self.0 & rhs.0) }
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
 }
 
 impl std::ops::Not for ImuCapability {
@@ -443,14 +463,18 @@ impl std::ops::Not for ImuCapability {
     /// Bitwise complement across the declared capability bits (not the
     /// full `u8`) — only flags defined in [`ImuCapability::all`] can flip.
     /// This avoids unused high bits leaking into equality comparisons.
-    fn not(self) -> Self { Self((!self.0) & Self::all().0) }
+    fn not(self) -> Self {
+        Self((!self.0) & Self::all().0)
+    }
 }
 
 impl std::ops::Sub for ImuCapability {
     type Output = Self;
     /// Set difference: `self − rhs = self ∩ ¬rhs`. Reads naturally at
     /// call sites: `ImuCapability::all() - ImuCapability::MAGNETOMETER`.
-    fn sub(self, rhs: Self) -> Self { Self(self.0 & !rhs.0) }
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 & !rhs.0)
+    }
 }
 
 /// IMU measurement — all fields are `Option` gated by [`ImuCapability`].
@@ -497,8 +521,7 @@ impl ImuData {
                 field: "angular_velocity",
             });
         }
-        if capabilities.contains(ImuCapability::ACCELEROMETER)
-            && self.linear_acceleration.is_none()
+        if capabilities.contains(ImuCapability::ACCELEROMETER) && self.linear_acceleration.is_none()
         {
             return Err(ValidationError::MissingCapabilityField {
                 capability: "ACCELEROMETER",
@@ -638,7 +661,12 @@ pub struct MountingPosition {
 }
 
 impl MountingPosition {
-    pub const ORIGIN: Self = Self { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0 };
+    pub const ORIGIN: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        yaw: 0.0,
+    };
 
     #[must_use]
     pub const fn new(x: f64, y: f64, z: f64, yaw: f64) -> Self {
@@ -686,10 +714,6 @@ impl MountingPosition {
         let s = self.yaw.sin();
         let dx = p_base[0] - self.x;
         let dy = p_base[1] - self.y;
-        [
-            c * dx + s * dy,
-            -s * dx + c * dy,
-            p_base[2] - self.z,
-        ]
+        [c * dx + s * dy, -s * dx + c * dy, p_base[2] - self.z]
     }
 }

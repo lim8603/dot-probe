@@ -16,9 +16,7 @@
 //! Traits define **what data** algorithms can consume, not **how** the
 //! sensor connects or refreshes. Connection management comes in MS-010.
 
-use crate::types::{
-    ImuCapability, ImuData, ScanData, ScannerType, SensorHealth,
-};
+use crate::types::{ImuCapability, ImuData, ScanData, ScannerType, SensorHealth};
 
 // ── Scanner Port ──────────────────────────────────────────────────────
 
@@ -155,11 +153,21 @@ impl StubScanner {
 }
 
 impl ScannerPort for StubScanner {
-    fn device_id(&self) -> &str { &self.id }
-    fn scanner_type(&self) -> ScannerType { self.scanner_type }
-    fn update_rate_hz(&self) -> f64 { self.rate_hz }
-    fn latest_scan(&self) -> Option<&ScanData> { self.scan.as_ref() }
-    fn health(&self) -> SensorHealth { self.health }
+    fn device_id(&self) -> &str {
+        &self.id
+    }
+    fn scanner_type(&self) -> ScannerType {
+        self.scanner_type
+    }
+    fn update_rate_hz(&self) -> f64 {
+        self.rate_hz
+    }
+    fn latest_scan(&self) -> Option<&ScanData> {
+        self.scan.as_ref()
+    }
+    fn health(&self) -> SensorHealth {
+        self.health
+    }
 }
 
 /// Stub IMU — returns configurable static readings.
@@ -281,11 +289,21 @@ impl StubImu {
 }
 
 impl ImuPort for StubImu {
-    fn device_id(&self) -> &str { &self.id }
-    fn capabilities(&self) -> ImuCapability { self.capabilities }
-    fn update_rate_hz(&self) -> f64 { self.rate_hz }
-    fn latest_reading(&self) -> Option<&ImuData> { self.reading.as_ref() }
-    fn health(&self) -> SensorHealth { self.health }
+    fn device_id(&self) -> &str {
+        &self.id
+    }
+    fn capabilities(&self) -> ImuCapability {
+        self.capabilities
+    }
+    fn update_rate_hz(&self) -> f64 {
+        self.rate_hz
+    }
+    fn latest_reading(&self) -> Option<&ImuData> {
+        self.reading.as_ref()
+    }
+    fn health(&self) -> SensorHealth {
+        self.health
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────
@@ -294,8 +312,8 @@ impl ImuPort for StubImu {
 mod tests {
     use super::*;
     use crate::types::{
-        CameraIntrinsics, DepthImage, LaserScan2D, Point3D, PointCloud3D,
-        SafetyFieldStatus, SensorStatus,
+        CameraIntrinsics, DepthImage, LaserScan2D, Point3D, PointCloud3D, SafetyFieldStatus,
+        SensorStatus,
     };
 
     fn sample_scan_2d() -> ScanData {
@@ -365,8 +383,11 @@ mod tests {
     #[test]
     fn stub_scanner_types() {
         for st in [
-            ScannerType::Lidar2D, ScannerType::Lidar3D, ScannerType::SolidState3D,
-            ScannerType::SafetyScanner, ScannerType::ToFCamera,
+            ScannerType::Lidar2D,
+            ScannerType::Lidar3D,
+            ScannerType::SolidState3D,
+            ScannerType::SafetyScanner,
+            ScannerType::ToFCamera,
         ] {
             let s = StubScanner::new("test", st, 10.0);
             assert_eq!(s.scanner_type(), st);
@@ -377,7 +398,10 @@ mod tests {
     fn stub_imu_6dof() {
         let imu = StubImu::new_6dof("imu_main", 200.0);
         assert_eq!(imu.device_id(), "imu_main");
-        assert!(imu.capabilities().contains(ImuCapability::GYROSCOPE | ImuCapability::ACCELEROMETER));
+        assert!(
+            imu.capabilities()
+                .contains(ImuCapability::GYROSCOPE | ImuCapability::ACCELEROMETER)
+        );
         assert!(!imu.capabilities().contains(ImuCapability::MAGNETOMETER));
         assert!(!imu.capabilities().contains(ImuCapability::ORIENTATION));
     }
@@ -423,9 +447,8 @@ mod tests {
 
     #[test]
     fn scanner_trait_object_safe() {
-        let scanner: Box<dyn ScannerPort> = Box::new(
-            StubScanner::new("dyn_test", ScannerType::Lidar2D, 15.0),
-        );
+        let scanner: Box<dyn ScannerPort> =
+            Box::new(StubScanner::new("dyn_test", ScannerType::Lidar2D, 15.0));
         assert_eq!(scanner.device_id(), "dyn_test");
     }
 
@@ -444,13 +467,21 @@ mod tests {
 
     #[test]
     fn sensor_health_stale_is_usable() {
-        let h = SensorHealth { status: SensorStatus::Stale, last_update_ms: 100, error_count: 0 };
+        let h = SensorHealth {
+            status: SensorStatus::Stale,
+            last_update_ms: 100,
+            error_count: 0,
+        };
         assert!(h.is_usable());
     }
 
     #[test]
     fn sensor_health_error_not_usable() {
-        let h = SensorHealth { status: SensorStatus::Error, last_update_ms: 0, error_count: 3 };
+        let h = SensorHealth {
+            status: SensorStatus::Error,
+            last_update_ms: 0,
+            error_count: 3,
+        };
         assert!(!h.is_usable());
     }
 
@@ -500,7 +531,10 @@ mod tests {
 
     #[test]
     fn imu_capability_bits() {
-        assert_eq!((ImuCapability::GYROSCOPE | ImuCapability::ACCELEROMETER).bits(), 3);
+        assert_eq!(
+            (ImuCapability::GYROSCOPE | ImuCapability::ACCELEROMETER).bits(),
+            3
+        );
     }
 
     #[test]
@@ -511,18 +545,27 @@ mod tests {
     #[test]
     fn laser_scan_2d_no_return() {
         let scan = LaserScan2D {
-            ranges: vec![1.5, f64::INFINITY, 2.0], intensities: None,
-            angle_min: 0.0, angle_max: std::f64::consts::PI,
+            ranges: vec![1.5, f64::INFINITY, 2.0],
+            intensities: None,
+            angle_min: 0.0,
+            angle_max: std::f64::consts::PI,
             angle_increment: std::f64::consts::FRAC_PI_2,
-            range_min: 0.05, range_max: 30.0, scan_time_ms: 66.7,
-            timestamp_ms: 100, safety_status: None,
+            range_min: 0.05,
+            range_max: 30.0,
+            scan_time_ms: 66.7,
+            timestamp_ms: 100,
+            safety_status: None,
         };
         assert!(scan.ranges[1].is_infinite());
     }
 
     #[test]
     fn safety_field_status() {
-        let s = SafetyFieldStatus { protective_violated: true, warning_violated: false, contamination_level: 1 };
+        let s = SafetyFieldStatus {
+            protective_violated: true,
+            warning_violated: false,
+            contamination_level: 1,
+        };
         assert!(s.protective_violated);
     }
 
@@ -530,10 +573,24 @@ mod tests {
     fn point_cloud_3d_basic() {
         let cloud = PointCloud3D {
             points: vec![
-                Point3D { x: 1.0, y: 0.0, z: 0.5, intensity: Some(0.9), ring_id: Some(0) },
-                Point3D { x: 2.0, y: 1.0, z: 0.3, intensity: None, ring_id: None },
+                Point3D {
+                    x: 1.0,
+                    y: 0.0,
+                    z: 0.5,
+                    intensity: Some(0.9),
+                    ring_id: Some(0),
+                },
+                Point3D {
+                    x: 2.0,
+                    y: 1.0,
+                    z: 0.3,
+                    intensity: None,
+                    ring_id: None,
+                },
             ],
-            is_dense: true, scan_time_ms: 100.0, timestamp_ms: 2000,
+            is_dense: true,
+            scan_time_ms: 100.0,
+            timestamp_ms: 2000,
         };
         assert_eq!(ScanData::Cloud3D(cloud).timestamp_ms(), 2000);
     }
@@ -541,9 +598,17 @@ mod tests {
     #[test]
     fn depth_image_basic() {
         let img = DepthImage {
-            width: 2, height: 2, depths: vec![1.0, 1.5, 2.0, f64::NAN],
-            intrinsics: CameraIntrinsics { fx: 500.0, fy: 500.0, cx: 320.0, cy: 240.0 },
-            intensity: None, timestamp_ms: 3000,
+            width: 2,
+            height: 2,
+            depths: vec![1.0, 1.5, 2.0, f64::NAN],
+            intrinsics: CameraIntrinsics {
+                fx: 500.0,
+                fy: 500.0,
+                cx: 320.0,
+                cy: 240.0,
+            },
+            intensity: None,
+            timestamp_ms: 3000,
         };
         assert_eq!(ScanData::Depth(img).timestamp_ms(), 3000);
     }
@@ -773,7 +838,10 @@ mod tests {
         s.angle_min = f64::NAN;
         assert!(matches!(
             s.validate(),
-            Err(ValidationError::NonFiniteMetadata { field: "angle_min", .. })
+            Err(ValidationError::NonFiniteMetadata {
+                field: "angle_min",
+                ..
+            })
         ));
     }
 
@@ -855,8 +923,20 @@ mod tests {
     fn validate_point_cloud_dense_contract_ok() {
         let cloud = PointCloud3D {
             points: vec![
-                Point3D { x: 1.0, y: 2.0, z: 3.0, intensity: None, ring_id: None },
-                Point3D { x: -1.0, y: 0.0, z: 0.5, intensity: None, ring_id: None },
+                Point3D {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 3.0,
+                    intensity: None,
+                    ring_id: None,
+                },
+                Point3D {
+                    x: -1.0,
+                    y: 0.0,
+                    z: 0.5,
+                    intensity: None,
+                    ring_id: None,
+                },
             ],
             is_dense: true,
             scan_time_ms: 100.0,
@@ -869,8 +949,20 @@ mod tests {
     fn validate_point_cloud_dense_contract_violated() {
         let cloud = PointCloud3D {
             points: vec![
-                Point3D { x: 1.0, y: 2.0, z: 3.0, intensity: None, ring_id: None },
-                Point3D { x: f64::NAN, y: 0.0, z: 0.0, intensity: None, ring_id: None },
+                Point3D {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 3.0,
+                    intensity: None,
+                    ring_id: None,
+                },
+                Point3D {
+                    x: f64::NAN,
+                    y: 0.0,
+                    z: 0.0,
+                    intensity: None,
+                    ring_id: None,
+                },
             ],
             is_dense: true,
             scan_time_ms: 100.0,
@@ -885,9 +977,13 @@ mod tests {
     #[test]
     fn validate_point_cloud_sparse_allows_nan() {
         let cloud = PointCloud3D {
-            points: vec![
-                Point3D { x: f64::NAN, y: f64::NAN, z: f64::NAN, intensity: None, ring_id: None },
-            ],
+            points: vec![Point3D {
+                x: f64::NAN,
+                y: f64::NAN,
+                z: f64::NAN,
+                intensity: None,
+                ring_id: None,
+            }],
             is_dense: false,
             scan_time_ms: 100.0,
             timestamp_ms: 500,
@@ -900,7 +996,12 @@ mod tests {
             width: 4,
             height: 3,
             depths: vec![1.0; 12],
-            intrinsics: CameraIntrinsics { fx: 500.0, fy: 500.0, cx: 2.0, cy: 1.5 },
+            intrinsics: CameraIntrinsics {
+                fx: 500.0,
+                fy: 500.0,
+                cx: 2.0,
+                cy: 1.5,
+            },
             intensity: None,
             timestamp_ms: 1000,
         }
@@ -935,7 +1036,10 @@ mod tests {
         img.depths.push(1.0);
         assert!(matches!(
             img.validate(),
-            Err(ValidationError::DepthsLengthMismatch { expected: 12, actual: 13 })
+            Err(ValidationError::DepthsLengthMismatch {
+                expected: 12,
+                actual: 13
+            })
         ));
     }
 
@@ -945,7 +1049,10 @@ mod tests {
         img.intensity = Some(vec![0; 10]);
         assert!(matches!(
             img.validate(),
-            Err(ValidationError::IntensityLengthMismatch { expected: 12, actual: 10 })
+            Err(ValidationError::IntensityLengthMismatch {
+                expected: 12,
+                actual: 10
+            })
         ));
     }
 
@@ -957,7 +1064,12 @@ mod tests {
             img.validate(),
             Err(ValidationError::InvalidIntrinsics { .. })
         ));
-        img.intrinsics = CameraIntrinsics { fx: 500.0, fy: 500.0, cx: f64::NAN, cy: 1.5 };
+        img.intrinsics = CameraIntrinsics {
+            fx: 500.0,
+            fy: 500.0,
+            cx: f64::NAN,
+            cy: 1.5,
+        };
         assert!(matches!(
             img.validate(),
             Err(ValidationError::InvalidIntrinsics { .. })
@@ -970,7 +1082,9 @@ mod tests {
         // cx=2.0, cy=1.5, depth at (u=2, v=1) is 1.0.
         // x = (2 - 2) * 1 / 500 = 0
         // y = (1 - 1.5) * 1 / 500 = -0.001
-        let p = img.pixel_to_point(2, 1).expect("in-bounds with finite depth");
+        let p = img
+            .pixel_to_point(2, 1)
+            .expect("in-bounds with finite depth");
         assert!(p.x.abs() < 1e-12);
         assert!((p.y - (-0.001)).abs() < 1e-12);
         assert!((p.z - 1.0).abs() < 1e-12);

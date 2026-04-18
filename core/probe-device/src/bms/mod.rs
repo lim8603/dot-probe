@@ -25,8 +25,8 @@ pub mod types;
 pub use port::BmsPort;
 pub use stub::StubBms;
 pub use types::{
-    BmsCapability, BmsProtectionFlags, BmsTelemetry, ChargeState,
-    TEMPERATURE_MAX_C, TEMPERATURE_MIN_C,
+    BmsCapability, BmsProtectionFlags, BmsTelemetry, ChargeState, TEMPERATURE_MAX_C,
+    TEMPERATURE_MIN_C,
 };
 
 // ── Tests ─────────────────────────────────────────────────────────────
@@ -259,7 +259,9 @@ mod tests {
             }
         }
         // Union of all groups equals ALL declared bits.
-        let union = groups.iter().fold(BmsProtectionFlags::empty(), |acc, g| acc | *g);
+        let union = groups
+            .iter()
+            .fold(BmsProtectionFlags::empty(), |acc, g| acc | *g);
         assert_eq!(union, BmsProtectionFlags::all());
     }
 
@@ -286,7 +288,11 @@ mod tests {
             BmsProtectionFlags::BALANCING_ACTIVE,
             BmsProtectionFlags::PRE_CHARGE_ACTIVE,
         ] {
-            assert!(!state.has_any_fault(), "state flag {:?} flagged as fault", state.bits());
+            assert!(
+                !state.has_any_fault(),
+                "state flag {:?} flagged as fault",
+                state.bits()
+            );
         }
     }
 
@@ -344,7 +350,10 @@ mod tests {
         t.soc_reported = 1.5;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "soc_reported", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "soc_reported",
+                ..
+            })
         ));
     }
 
@@ -354,7 +363,10 @@ mod tests {
         t.soc_reported = -0.01;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "soc_reported", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "soc_reported",
+                ..
+            })
         ));
     }
 
@@ -364,7 +376,10 @@ mod tests {
         t.soc_reported = f32::NAN;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "soc_reported", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "soc_reported",
+                ..
+            })
         ));
     }
 
@@ -381,7 +396,10 @@ mod tests {
         t.soc_estimated = Some(1.2);
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "soc_estimated", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "soc_estimated",
+                ..
+            })
         ));
     }
 
@@ -391,7 +409,10 @@ mod tests {
         t.pack_voltage_v = -0.1;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "pack_voltage_v", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "pack_voltage_v",
+                ..
+            })
         ));
     }
 
@@ -401,7 +422,10 @@ mod tests {
         t.pack_current_a = f32::NAN;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::NonFiniteMetadata { field: "pack_current_a", .. })
+            Err(ValidationError::NonFiniteMetadata {
+                field: "pack_current_a",
+                ..
+            })
         ));
     }
 
@@ -418,7 +442,10 @@ mod tests {
         t.cell_temperatures_c[0] = 150.0;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "cell_temperatures_c[i]", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "cell_temperatures_c[i]",
+                ..
+            })
         ));
     }
 
@@ -428,7 +455,10 @@ mod tests {
         t.cell_temperatures_c[0] = -75.0;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "cell_temperatures_c[i]", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "cell_temperatures_c[i]",
+                ..
+            })
         ));
     }
 
@@ -438,7 +468,10 @@ mod tests {
         t.pack_temperature_c = Some(200.0);
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "pack_temperature_c", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "pack_temperature_c",
+                ..
+            })
         ));
     }
 
@@ -448,7 +481,10 @@ mod tests {
         t.cell_voltages_v[0] = 12.0;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "cell_voltages_v[i]", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "cell_voltages_v[i]",
+                ..
+            })
         ));
     }
 
@@ -458,7 +494,10 @@ mod tests {
         t.cell_voltages_v[0] = -0.1;
         assert!(matches!(
             t.validate(),
-            Err(ValidationError::BmsValueOutOfRange { field: "cell_voltages_v[i]", .. })
+            Err(ValidationError::BmsValueOutOfRange {
+                field: "cell_voltages_v[i]",
+                ..
+            })
         ));
     }
 

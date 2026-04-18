@@ -16,6 +16,7 @@
 //! ```
 
 pub mod bms;
+pub mod contactor;
 pub mod error;
 pub mod sensor;
 pub mod types;
@@ -23,18 +24,23 @@ pub mod types;
 pub use error::ValidationError;
 
 pub use types::{
-    // Scanner
-    ScannerType, LaserScan2D, SafetyFieldStatus, Point3D, PointCloud3D,
-    CameraIntrinsics, DepthImage, ScanData,
+    CameraIntrinsics,
+    DepthImage,
     // IMU
-    ImuCapability, ImuData,
-    // Health
-    SensorStatus, SensorHealth,
+    ImuCapability,
+    ImuData,
+    LaserScan2D,
     // Mounting
     MountingPosition,
+    Point3D,
+    PointCloud3D,
+    SafetyFieldStatus,
+    ScanData,
+    // Scanner
+    ScannerType,
+    SensorHealth,
+    // Health
+    SensorStatus,
 };
 
-pub use sensor::{
-    ScannerPort, ImuPort,
-    StubScanner, StubImu,
-};
+pub use sensor::{ImuPort, ScannerPort, StubImu, StubScanner};

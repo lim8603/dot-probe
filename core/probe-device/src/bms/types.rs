@@ -106,13 +106,12 @@ impl ChargeState {
             ) | (
                 Self::Discharging,
                 Self::Discharging | Self::Idle | Self::Fault,
-            ) | (
-                Self::Balancing,
-                Self::Balancing | Self::Idle | Self::Fault,
-            ) | (
-                Self::PreCharging,
-                Self::PreCharging | Self::Charging | Self::Idle | Self::Fault,
-            ) | (Self::Fault, Self::Fault | Self::Idle)
+            ) | (Self::Balancing, Self::Balancing | Self::Idle | Self::Fault,)
+                | (
+                    Self::PreCharging,
+                    Self::PreCharging | Self::Charging | Self::Idle | Self::Fault,
+                )
+                | (Self::Fault, Self::Fault | Self::Idle)
         )
     }
 }
@@ -698,9 +697,7 @@ fn check_finite_value(field: &'static str, value: f32) -> Result<(), ValidationE
 }
 
 fn check_temperature(field: &'static str, value: f32) -> Result<(), ValidationError> {
-    if !value.is_finite()
-        || !(TEMPERATURE_MIN_C..=TEMPERATURE_MAX_C).contains(&value)
-    {
+    if !value.is_finite() || !(TEMPERATURE_MIN_C..=TEMPERATURE_MAX_C).contains(&value) {
         return Err(ValidationError::BmsValueOutOfRange {
             field,
             value: f64::from(value),
