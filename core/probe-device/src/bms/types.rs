@@ -160,8 +160,14 @@ impl BmsCapability {
     /// itself lives in `ContactorPort` (TASK-102) — this flag declares
     /// only that the BMS *exposes* it.
     pub const CONTACTOR_CONTROL: Self = Self(1 << 10);
+    /// BMS publishes real-time discharge / charge current limits
+    /// (`discharge_current_limit_a`, `charge_current_limit_a`), typically
+    /// derived internally from SoC, temperature, and SoH. When declared,
+    /// both fields MUST be `Some` on every telemetry frame; safety / motion
+    /// derate consumers prefer these over fallback lookup tables.
+    pub const CURRENT_LIMIT_REPORTING: Self = Self(1 << 11);
 
-    const ALL_BITS: u16 = (1 << 11) - 1;
+    const ALL_BITS: u16 = (1 << 12) - 1;
 
     /// No capabilities.
     #[must_use]
@@ -498,6 +504,20 @@ pub struct BmsTelemetry {
     /// Completed full-equivalent cycles. `0` when not tracked.
     pub cycle_count: u32,
 
+    // ── Current envelope (capability-gated) ──
+    /// Maximum allowed discharge current (A), as computed by the BMS from
+    /// SoC, cell temperature, and SoH. `None` when the BMS does not report
+    /// this value — consumers fall back to a static derate table.
+    /// Always non-negative (magnitude); the `pack_current_a` sign convention
+    /// applies to instantaneous current, not to this envelope.
+    /// Requires [`BmsCapability::CURRENT_LIMIT_REPORTING`].
+    pub discharge_current_limit_a: Option<f32>,
+    /// Maximum allowed charge current (A), as computed by the BMS from
+    /// SoC, cell temperature, and SoH. `None` when the BMS does not report
+    /// this value. Always non-negative (magnitude).
+    /// Requires [`BmsCapability::CURRENT_LIMIT_REPORTING`].
+    pub charge_current_limit_a: Option<f32>,
+
     // ── Status ──
     /// Active protection and state flags.
     pub protection_flags: BmsProtectionFlags,
@@ -525,6 +545,13 @@ impl BmsTelemetry {
 
         if let Some(t) = self.pack_temperature_c {
             check_temperature("pack_temperature_c", t)?;
+        }
+
+        if let Some(dcl) = self.discharge_current_limit_a {
+            check_current_limit("discharge_current_limit_a", dcl)?;
+        }
+        if let Some(ccl) = self.charge_current_limit_a {
+            check_current_limit("charge_current_limit_a", ccl)?;
         }
 
         for &v in &self.cell_voltages_v {
@@ -656,6 +683,21 @@ impl BmsTelemetry {
             });
         }
 
+        if capabilities.contains(BmsCapability::CURRENT_LIMIT_REPORTING) {
+            if self.discharge_current_limit_a.is_none() {
+                return Err(ValidationError::BmsMissingCapabilityField {
+                    capability: "CURRENT_LIMIT_REPORTING",
+                    field: "discharge_current_limit_a",
+                });
+            }
+            if self.charge_current_limit_a.is_none() {
+                return Err(ValidationError::BmsMissingCapabilityField {
+                    capability: "CURRENT_LIMIT_REPORTING",
+                    field: "charge_current_limit_a",
+                });
+            }
+        }
+
         Ok(())
     }
 }
@@ -703,6 +745,19 @@ fn check_temperature(field: &'static str, value: f32) -> Result<(), ValidationEr
             value: f64::from(value),
             min: f64::from(TEMPERATURE_MIN_C),
             max: f64::from(TEMPERATURE_MAX_C),
+        });
+    }
+    Ok(())
+}
+
+fn check_current_limit(field: &'static str, value: f32) -> Result<(), ValidationError> {
+    // DCL / CCL are magnitudes — negative or NaN indicates driver error.
+    if !value.is_finite() || value < 0.0 {
+        return Err(ValidationError::BmsValueOutOfRange {
+            field,
+            value: f64::from(value),
+            min: 0.0,
+            max: f64::INFINITY,
         });
     }
     Ok(())

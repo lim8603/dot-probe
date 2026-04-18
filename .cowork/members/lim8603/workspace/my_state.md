@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-18 (#031) |
-| 참조 세션 로그 | session_2026-04-18_003.md (#031) |
+| 마지막 갱신일 | 2026-04-18 (#033) |
+| 참조 세션 로그 | session_2026-04-18_005.md (#033) |
 
 ---
 
@@ -20,7 +20,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 진행률 | 블로커 |
 |---------|------|----------------|------|--------|--------|
-| 없음 | - | - | - | - | - |
+| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal | MS-004 | In Progress | 6/10 steps | 없음 |
 
 ---
 
@@ -59,19 +59,26 @@
 | #029 | 2026-04-18 | 5 core 크레이트 코드 리뷰 32건 + kinematics 부호 버그 1건 = 33건 / 847 tests | 공통, MS-004 | 리뷰/리팩토링 | 완료 |
 | #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 (BmsPort) 완성 + ADR-013 Amendment 2026-04-18 | MS-004 | clippy + TASK-101 | 완료 |
 | #031 | 2026-04-18 | TASK-102 (ContactorPort) 완성 — 본질 결정 5건 + Phase A~F 체계 + Fault trap + is_conducting/is_controllably_closed 분리, 988 tests | MS-004 | TASK-102 | 완료 |
+| #032 | 2026-04-18 | TASK-103 본질 결정 Q1~Q9 승인 + Step 1~5/10 구현 (BmsTelemetry DCL/CCL + snapshot/health/envelope/mapping + PowerEnvelope + ChargeProgressMonitor, +94 tests → 1082) | MS-004 | TASK-103 | 중단 (Step 6~10 이월) |
+| #033 | 2026-04-18 | TASK-103 Step 6 완료 — SafetyMonitor 리팩터 (`check(&BatteryStatus, &ContactorBankStatus, estop_active)`) + SocBand hysteresis + worst-wins 집계 + runtime/safety_thread 연동 + power_envelope clippy 4건 cleanup, +16 tests → 1098 | MS-004 | TASK-103 | 진행 중 (Step 7~10 이월) |
 
 ---
 
 ## 다음 시작점
 
-1. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동 — 저배터리 감속 → 충전 복귀). TASK-101 + TASK-102 의존 모두 해결됨
-2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링) — 독립
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **TASK-103 재개 — Step 7** (최우선): `SafetyInputs` 에 `BatteryStatus` + `ContactorBankStatus` atomic snapshot 필드 — `arc-swap` 크레이트 도입 vs `Arc<Mutex<Option<T>>>` 최종 결정. safety_thread 에서 `SafetyMonitor` + `PowerEnvelope` + `ChargeProgressMonitor` 3 monitor 구동. `SharedSafetyState` 확장 혹은 신규 `SharedHealthState` (envelope + demand)
+2. TASK-103 이어서 Step 8 (VelocityShaper dynamic cap — MotionEnvelope 수신) → Step 9 (probe-tests 통합 시나리오 4건 + clippy/fmt) → Step 10 (문서 동기화 + TASK-101 amendment)
+3. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링) — 독립, TASK-103 완료 후
+4. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 
 ---
 
 ## 최근 결정/작업 메모
 
+- **세션 #033**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터. `check(&BatteryStatus, &ContactorBankStatus, estop_active) -> Option<AlarmGrade>` 시그니처 교체, 내부 `SocBand` 상태 + 3pp hysteresis (Caution 20↔23%, Warning 15↔18%), worst-wins 집계 (`critical_fault` + contactor weld + BMS/Contactor flag + interlocks + E-Stop), `BAND_HYSTERESIS_DELTA` 상수로 custom thresholds 호환, `set_battery_thresholds` 시 band latch 리셋. runtime/safety_thread 호출처 갱신 (`ContactorBankStatus::UNKNOWN` 기본 + scalar-from-f64 헬퍼 — Step 7 에서 실 snapshot 연결). power_envelope `manual_range_contains` clippy 4건 cleanup. **1098 tests (1082 → +16), 0 failed, workspace clippy 0 errors**
+- **세션 #032 (중단)**: **TASK-103 본질 결정 Q1~Q9 승인 + Step 5/10 까지 구현**. Step 6 (SafetyMonitor 리팩터) 이전에 의도적 중단 — 컨텍스트 여유 확보 후 재개. 전체 essence 는 `tasks/TASK-103.md` 에 보존. **1082 tests (988 → +94), 0 failed**. 제목 변경 확정: "BMS/Contactor → Safety Degrade + Charge/Health Demand Signal" (실제 충전 복귀 오케스트레이션은 TASK-104 Fleet 로 범위 분리 명확화)
+- **세션 #032 신규 모듈 (probe-robot)**: `snapshot`(BatteryStatus+ContactorBankStatus)/`health`(HealthDemand+3 demand enums)/`envelope`(MotionEnvelope)/`mapping`(flag→grade + interlocks)/`power_envelope`(DerateTable+PowerEnvelope)/`charge_progress`(ChargeProgressMonitor). 총 6 모듈
+- **BmsTelemetry amendment (TASK-101 확장)**: DCL/CCL Option<f32> 필드 + `CURRENT_LIMIT_REPORTING` capability (12개째) 추가. validate/validate_for_capabilities 연동. +8 BMS tests
 - **세션 #031**: **TASK-102 ContactorPort 완성** — 본질 결정 5건 사전 합의 후 Phase A~F 체계로 진행. `core/probe-device/src/contactor/{mod,types,port,stub}.rs` 모듈, 83 신규 tests, **988 tests 통과 (기준점 905 → +83)**, 0 failed, workspace clippy 0 errors, contactor fmt clean
 - **본질 결정 (Contactor, #031)**: Q1 Bank + ContactorId enum / Q2 desired-state + feedback / Q3 BMS 독립 adapter 가능 / Q4 Main+Charge+Precharge(cap)+Custom(u8) / Q5 Interlock 상위 (TASK-103)
 - **세부 결정 (사용자 승인)**: 
@@ -121,3 +128,5 @@
 | #021 | 2026-04-10 | ADR-013 Plugin Architecture (Phase 1) + ADR-014 Bundle Architecture (Phase 2) — 슬롯 단위 룰, C-2 카테고리, bundles/ + ControlProfile, ADR-004/006/011/012 amend, 674 tests |
 | #030 | 2026-04-18 | clippy 잔여 4건 cleanup + TASK-101 BmsPort 완성 (`probe-device::bms` 모듈, 58 tests) + ADR-013 Amendment 2026-04-18, 905 tests |
 | #031 | 2026-04-18 | TASK-102 ContactorPort 완성 — 본질 결정 5건 + Phase A~F 체계 + is_conducting/is_controllably_closed 분리 + Fault trap, 83 신규 tests → 988 tests |
+| #032 | 2026-04-18 | TASK-103 본질 결정 Q1~Q9 + Step 1~5/10 — BmsTelemetry DCL/CCL + probe-robot 6 신규 모듈 (snapshot/health/envelope/mapping/power_envelope/charge_progress), 94 신규 tests → 1082 tests |
+| #033 | 2026-04-18 | TASK-103 Step 6 — SafetyMonitor 리팩터 (`check(&BatteryStatus, &ContactorBankStatus, estop_active)`) + SocBand hysteresis + worst-wins 집계 + runtime/safety_thread 연동, 16 신규 tests → 1098 tests |

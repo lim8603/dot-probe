@@ -6,6 +6,7 @@
 use std::thread::{self, JoinHandle};
 
 use probe_robot::safety::SafetyMonitor;
+use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
 
 use crate::thread::{Heartbeat, SharedSafetyState, ShutdownSignal, TickTimer};
 
@@ -135,10 +136,12 @@ impl SafetyThreadHandle {
     /// Join the thread (blocks until it exits).
     pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
         if let Some(handle) = self.join.take() {
-            handle.join().map_err(|e| crate::error::RuntimeError::ThreadPanic {
-                name: "SafetyThread".into(),
-                message: format!("{e:?}"),
-            })
+            handle
+                .join()
+                .map_err(|e| crate::error::RuntimeError::ThreadPanic {
+                    name: "SafetyThread".into(),
+                    message: format!("{e:?}"),
+                })
         } else {
             Ok(())
         }
@@ -149,10 +152,7 @@ impl SafetyThreadHandle {
 ///
 /// Returns a handle with the heartbeat, shared safety state, and input
 /// channels for updating battery/estop from other threads.
-pub fn spawn(
-    config: SafetyThreadConfig,
-    shutdown: ShutdownSignal,
-) -> SafetyThreadHandle {
+pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
     let safety_state = SharedSafetyState::new();
     let inputs = std::sync::Arc::new(SafetyInputs::new(1.0));
@@ -211,31 +211,27 @@ fn safety_loop(
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
-        // Update E-Stop state.
-        // Latching: once activated, E-Stop stays until the input is
-        // explicitly released (is_estop_requested returns false).
-        // This matches real E-Stop hardware behavior — momentary
-        // glitches don't accidentally clear the stop.
-        if inputs.is_estop_requested() {
-            monitor.activate_estop();
-        } else if monitor.is_estop_active() && !inputs.is_estop_requested() {
-            // E-Stop input released — clear (real hardware would
-            // require a separate reset button; this is the software
-            // equivalent via clear_estop() on SafetyInputs).
-            monitor.clear_estop();
-        }
-
-        // Check safety conditions
+        // E-Stop is passed to `SafetyMonitor::check` as a parameter
+        // rather than latched inside the monitor: `SafetyInputs` is
+        // already the authoritative software E-Stop state (held until
+        // `clear_estop()`), so mirroring the flag would only create a
+        // second source of truth that can drift. The parameter path
+        // produces the same worst-wins Emergency without any sync.
         let battery = inputs.battery();
-        let alarm = monitor.check(battery);
+        let estop = inputs.is_estop_requested();
+        let battery_status = battery_status_from_scalar(battery);
+        let alarm = monitor.check(&battery_status, &ContactorBankStatus::UNKNOWN, estop);
 
         // Log alarm state transitions for audit trail.
         let new_grade = SharedSafetyState::from_alarm_grade(alarm);
         let old_grade = safety_state.get();
         if new_grade != old_grade {
             tracing::warn!(
-                "SafetyThread: alarm transition {} → {} (battery={:.3})",
-                old_grade, new_grade, battery,
+                "SafetyThread: alarm transition {} → {} (battery={:.3}, estop={})",
+                old_grade,
+                new_grade,
+                battery,
+                estop,
             );
         }
 
@@ -247,6 +243,30 @@ fn safety_loop(
     }
 
     tracing::info!("SafetyThread shutting down");
+}
+
+/// Build a minimal [`BatteryStatus`] from a scalar SoC reading.
+///
+/// The `SafetyInputs` struct currently carries only the battery level,
+/// so the safety thread can't populate protection flags or charge
+/// state from live BMS telemetry. The synthesised status leaves those
+/// fields at their permissive defaults and feeds the SoC as
+/// `preferred_soc`; NaN / Inf propagate unchanged so the monitor can
+/// apply the sensor-fail-safe path.
+///
+/// TASK-103 Step 7 will replace this helper with a real snapshot once
+/// `SafetyInputs` is widened to carry a full [`BatteryStatus`] /
+/// [`ContactorBankStatus`] atomic pair.
+fn battery_status_from_scalar(soc: f64) -> BatteryStatus {
+    // Cast is safe: SoC is a normalized level in `[0, 1]` plus the
+    // NaN / Inf fail-safe inputs, all of which survive an `f32` round
+    // trip without changing the alarm classification.
+    #[allow(clippy::cast_possible_truncation)]
+    let preferred_soc = soc as f32;
+    BatteryStatus {
+        preferred_soc,
+        ..BatteryStatus::UNKNOWN
+    }
 }
 
 #[cfg(test)]

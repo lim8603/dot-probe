@@ -1,0 +1,458 @@
+//! BMS / Contactor protection-flag to [`AlarmGrade`] mapping, plus the
+//! bank-level interlock rules that gate motion on battery / contactor
+//! state.
+//!
+//! These functions are pure — they take a [`BatteryStatus`] /
+//! [`ContactorBankStatus`] reference and return the alarm grade (or
+//! interlock violation) those inputs imply. They are consumed by the
+//! [`SafetyMonitor`](crate::safety::SafetyMonitor) which combines their
+//! outputs with E-Stop / critical-fault state.
+
+use probe_device::bms::{BmsProtectionFlags, ChargeState};
+use probe_device::contactor::ContactorProtectionFlags;
+
+use crate::snapshot::{BatteryStatus, ContactorBankStatus};
+use crate::types::AlarmGrade;
+
+// ── BMS flag → AlarmGrade ─────────────────────────────────────────────
+
+/// Map the active BMS protection flags to the worst-case alarm grade
+/// they imply. Informational state flags (`*_FET_OFF`,
+/// `BALANCING_ACTIVE`, `PRE_CHARGE_ACTIVE`) are ignored.
+///
+/// Returns `None` when no fault flags are set.
+#[must_use]
+pub fn bms_protection_to_grade(flags: BmsProtectionFlags) -> Option<AlarmGrade> {
+    // Critical — driver-reinit-required faults.
+    if flags.intersects(
+        BmsProtectionFlags::THERMAL_RUNAWAY
+            | BmsProtectionFlags::INTERNAL_FAULT
+            | BmsProtectionFlags::SHORT_CIRCUIT_DISCHARGE,
+    ) {
+        return Some(AlarmGrade::Critical);
+    }
+    // Emergency — hard trips that require immediate full-stop.
+    if flags.intersects(
+        BmsProtectionFlags::CELL_OVERVOLTAGE
+            | BmsProtectionFlags::CELL_UNDERVOLTAGE
+            | BmsProtectionFlags::CELL_OVERTEMP_CHARGE
+            | BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE
+            | BmsProtectionFlags::CELL_UNDERTEMP_CHARGE
+            | BmsProtectionFlags::CELL_UNDERTEMP_DISCHARGE
+            | BmsProtectionFlags::DISCHARGE_OVERCURRENT
+            | BmsProtectionFlags::PACK_OVERVOLTAGE
+            | BmsProtectionFlags::PACK_UNDERVOLTAGE,
+    ) {
+        return Some(AlarmGrade::Emergency);
+    }
+    // Danger — serious but recoverable; safety takes conservative
+    // defaults. Includes communication loss (stale data is assumed-
+    // worst-case).
+    if flags.intersects(
+        BmsProtectionFlags::CELL_OV_WARNING
+            | BmsProtectionFlags::CELL_UV_WARNING
+            | BmsProtectionFlags::CHARGE_OVERCURRENT
+            | BmsProtectionFlags::CELL_IMBALANCE
+            | BmsProtectionFlags::COMMUNICATION_LOST,
+    ) {
+        return Some(AlarmGrade::Danger);
+    }
+    // Warning — trust-degrading (estimates are less reliable) but not
+    // an immediate safety concern.
+    if flags.intersects(BmsProtectionFlags::CALIBRATION_INVALID | BmsProtectionFlags::SENSOR_FAULT)
+    {
+        return Some(AlarmGrade::Warning);
+    }
+    None
+}
+
+// ── Contactor flag → AlarmGrade ───────────────────────────────────────
+
+/// Map the active contactor bank protection flags to their worst-case
+/// alarm grade.
+///
+/// `AUX_FEEDBACK_MISMATCH` / `WELD_DETECTED` are escalated from the flag
+/// map when the per-contactor state indicates welded — see
+/// [`contactor_state_to_grade`] for that path. This function operates on
+/// flag bits alone.
+///
+/// Returns `None` when no flags are set.
+#[must_use]
+pub fn contactor_protection_to_grade(flags: ContactorProtectionFlags) -> Option<AlarmGrade> {
+    if flags.contains(ContactorProtectionFlags::WELD_DETECTED) {
+        return Some(AlarmGrade::Critical);
+    }
+    if flags.intersects(
+        ContactorProtectionFlags::AUX_FEEDBACK_MISMATCH
+            | ContactorProtectionFlags::PRECHARGE_TIMEOUT
+            | ContactorProtectionFlags::PRECHARGE_VOLTAGE_LOW
+            | ContactorProtectionFlags::COMMAND_TIMEOUT
+            | ContactorProtectionFlags::CONTROLLER_FIRMWARE_FAULT,
+    ) {
+        return Some(AlarmGrade::Emergency);
+    }
+    if flags.intersects(
+        ContactorProtectionFlags::COIL_OPEN_CIRCUIT
+            | ContactorProtectionFlags::COIL_OVER_TEMPERATURE
+            | ContactorProtectionFlags::COIL_OVERCURRENT
+            | ContactorProtectionFlags::CONTROLLER_COMM_LOSS
+            | ContactorProtectionFlags::CONTROLLER_SUPPLY_LOW
+            | ContactorProtectionFlags::CONTROLLER_SUPPLY_HIGH,
+    ) {
+        return Some(AlarmGrade::Danger);
+    }
+    None
+}
+
+/// Escalate contactor state to an alarm grade — a welded contactor is
+/// always `Critical` regardless of whether the bank-level
+/// `WELD_DETECTED` flag has been latched yet.
+#[must_use]
+pub fn contactor_state_to_grade(bank: &ContactorBankStatus) -> Option<AlarmGrade> {
+    if bank.any_welded() {
+        Some(AlarmGrade::Critical)
+    } else {
+        None
+    }
+}
+
+// ── Interlocks ────────────────────────────────────────────────────────
+
+/// A violated interlock rule that forces motion to zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InterlockViolation {
+    /// The charge contactor is conducting. Motion must remain at zero
+    /// until the charge cable is electrically separated
+    /// (`Charge` → `Open`).
+    ChargeContactorConducting,
+    /// The bank reported an E-Stop input assertion.
+    EmergencyStopInput,
+    /// Battery is in a charge-state transient (`PreCharging` /
+    /// `Balancing` / `Fault`) that does not permit motion.
+    BatteryStateBlocksMotion,
+}
+
+impl InterlockViolation {
+    /// Alarm grade a violation should raise. All current rules map to
+    /// `Emergency` — a lower grade would allow residual motion and defeat
+    /// the interlock.
+    #[must_use]
+    pub const fn grade(self) -> AlarmGrade {
+        AlarmGrade::Emergency
+    }
+}
+
+/// Pure function that evaluates the three bank-level interlock rules
+/// against the current [`BatteryStatus`] / [`ContactorBankStatus`].
+///
+/// Returns the first violated rule in priority order: charge-conducting
+/// first (electrical hazard), then E-Stop (upstream control), then
+/// battery-state gate. Returns `None` when no rule is violated.
+#[must_use]
+pub fn check_interlocks(
+    battery: &BatteryStatus,
+    bank: &ContactorBankStatus,
+) -> Option<InterlockViolation> {
+    if bank.charge_conducting() {
+        return Some(InterlockViolation::ChargeContactorConducting);
+    }
+    if bank.estop_asserted {
+        return Some(InterlockViolation::EmergencyStopInput);
+    }
+    if !battery.charge_state.allows_motion()
+        && !matches!(
+            battery.charge_state,
+            ChargeState::Idle | ChargeState::Discharging
+        )
+    {
+        return Some(InterlockViolation::BatteryStateBlocksMotion);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_device::contactor::ContactorState;
+
+    // ── BMS flag mapping ──────────────────────────────────────────────
+
+    #[test]
+    fn bms_no_flags_returns_none() {
+        assert_eq!(bms_protection_to_grade(BmsProtectionFlags::empty()), None);
+    }
+
+    #[test]
+    fn bms_thermal_runaway_is_critical() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::THERMAL_RUNAWAY),
+            Some(AlarmGrade::Critical),
+        );
+    }
+
+    #[test]
+    fn bms_internal_fault_is_critical() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::INTERNAL_FAULT),
+            Some(AlarmGrade::Critical),
+        );
+    }
+
+    #[test]
+    fn bms_cell_overvoltage_is_emergency() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_OVERVOLTAGE),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn bms_cell_undervoltage_is_emergency() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_UNDERVOLTAGE),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn bms_cell_overtemp_discharge_is_emergency() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn bms_early_warnings_are_danger() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_OV_WARNING),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_UV_WARNING),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn bms_communication_lost_is_danger() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::COMMUNICATION_LOST),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn bms_cell_imbalance_is_danger() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CELL_IMBALANCE),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn bms_calibration_invalid_is_warning() {
+        assert_eq!(
+            bms_protection_to_grade(BmsProtectionFlags::CALIBRATION_INVALID),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn bms_state_flags_not_classified_as_faults() {
+        let state_only = BmsProtectionFlags::CHARGE_FET_OFF
+            | BmsProtectionFlags::BALANCING_ACTIVE
+            | BmsProtectionFlags::PRE_CHARGE_ACTIVE;
+        assert_eq!(bms_protection_to_grade(state_only), None);
+    }
+
+    #[test]
+    fn bms_worst_wins_when_multiple_flags_set() {
+        let mixed = BmsProtectionFlags::THERMAL_RUNAWAY
+            | BmsProtectionFlags::CELL_OV_WARNING
+            | BmsProtectionFlags::CALIBRATION_INVALID;
+        // Critical dominates Danger and Warning.
+        assert_eq!(bms_protection_to_grade(mixed), Some(AlarmGrade::Critical));
+    }
+
+    // ── Contactor flag mapping ────────────────────────────────────────
+
+    #[test]
+    fn contactor_no_flags_returns_none() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::empty()),
+            None,
+        );
+    }
+
+    #[test]
+    fn contactor_weld_detected_is_critical() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::WELD_DETECTED),
+            Some(AlarmGrade::Critical),
+        );
+    }
+
+    #[test]
+    fn contactor_aux_mismatch_is_emergency() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::AUX_FEEDBACK_MISMATCH),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn contactor_coil_fault_is_danger() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::COIL_OVER_TEMPERATURE),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn contactor_controller_supply_out_of_range_is_danger() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::CONTROLLER_SUPPLY_LOW),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::CONTROLLER_SUPPLY_HIGH),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn contactor_precharge_timeout_is_emergency() {
+        assert_eq!(
+            contactor_protection_to_grade(ContactorProtectionFlags::PRECHARGE_TIMEOUT),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    // ── Contactor state mapping ───────────────────────────────────────
+
+    #[test]
+    fn contactor_state_welded_is_critical_even_without_flag() {
+        let bank = ContactorBankStatus {
+            main_state: Some(ContactorState::Welded),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(contactor_state_to_grade(&bank), Some(AlarmGrade::Critical));
+    }
+
+    #[test]
+    fn contactor_state_no_welded_returns_none() {
+        let bank = ContactorBankStatus {
+            main_state: Some(ContactorState::Closed),
+            charge_state: Some(ContactorState::Open),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(contactor_state_to_grade(&bank), None);
+    }
+
+    // ── Interlocks ────────────────────────────────────────────────────
+
+    fn battery_healthy() -> BatteryStatus {
+        BatteryStatus {
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        }
+    }
+
+    #[test]
+    fn interlock_no_violation_when_healthy() {
+        let bank = ContactorBankStatus::UNKNOWN;
+        assert_eq!(check_interlocks(&battery_healthy(), &bank), None);
+    }
+
+    #[test]
+    fn interlock_charge_contactor_closed_violates() {
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            check_interlocks(&battery_healthy(), &bank),
+            Some(InterlockViolation::ChargeContactorConducting),
+        );
+    }
+
+    #[test]
+    fn interlock_charge_contactor_welded_also_violates() {
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Welded),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            check_interlocks(&battery_healthy(), &bank),
+            Some(InterlockViolation::ChargeContactorConducting),
+        );
+    }
+
+    #[test]
+    fn interlock_estop_violates() {
+        let bank = ContactorBankStatus {
+            estop_asserted: true,
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            check_interlocks(&battery_healthy(), &bank),
+            Some(InterlockViolation::EmergencyStopInput),
+        );
+    }
+
+    #[test]
+    fn interlock_battery_precharging_blocks_motion() {
+        let battery = BatteryStatus {
+            charge_state: ChargeState::PreCharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus::UNKNOWN;
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::BatteryStateBlocksMotion),
+        );
+    }
+
+    #[test]
+    fn interlock_battery_fault_blocks_motion() {
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Fault,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus::UNKNOWN;
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::BatteryStateBlocksMotion),
+        );
+    }
+
+    #[test]
+    fn interlock_charge_wins_over_estop_and_battery() {
+        // Priority check: charge-conducting is evaluated first.
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Fault,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            estop_asserted: true,
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::ChargeContactorConducting),
+        );
+    }
+
+    #[test]
+    fn interlock_violation_grade_is_emergency() {
+        for v in [
+            InterlockViolation::ChargeContactorConducting,
+            InterlockViolation::EmergencyStopInput,
+            InterlockViolation::BatteryStateBlocksMotion,
+        ] {
+            assert_eq!(v.grade(), AlarmGrade::Emergency);
+        }
+    }
+}

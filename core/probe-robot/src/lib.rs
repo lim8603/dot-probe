@@ -8,42 +8,76 @@
 //! Algorithm implementations live under `algorithms/{slot}s/probe-{slot}-{name}/`.
 //! This crate contains domain models and the common control skeleton only.
 
-pub mod types;
-pub mod state;
-pub mod kinematics;
-pub mod odometry;
-pub mod motion;
-pub mod path_follower;
-pub mod motor;
-pub mod safety;
-pub mod runtime;
-pub mod transform;
+pub mod charge_progress;
+pub mod envelope;
 pub mod error;
+pub mod health;
+pub mod kinematics;
+pub mod mapping;
+pub mod motion;
+pub mod motor;
+pub mod odometry;
+pub mod path_follower;
+pub mod power_envelope;
+pub mod runtime;
+pub mod safety;
+pub mod snapshot;
+pub mod state;
+pub mod transform;
+pub mod types;
 
-pub use types::{
-    KinematicsModel, LocalizationStrategy, AlarmGrade, VelocityCommand, WheelVelocities, Waypoint,
-    Pose, RobotVelocity, DoubleSteerMode, DriveMethod, DriveProfile,
-    GridMetadata, ObstaclePoint, traversal_cost,
-    // Sensor data types (TASK-034)
-    ScannerType, LaserScan2D, SafetyFieldStatus, Point3D, PointCloud3D,
-    CameraIntrinsics, DepthImage, ScanData,
-    ImuCapability, ImuData,
-    SensorStatus, SensorHealth,
-};
-pub use motion::{VelocityShaper, arrival_speed_limit, apply_arrival_limit};
+pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
+pub use envelope::MotionEnvelope;
+pub use error::RobotError;
+pub use health::{ChargeDemand, HealthDemand, ServiceDemand, ThermalDemand};
 pub use kinematics::{
-    ForwardKinematics, create_forward_kinematics, normalize_angle, delta_theta,
-    DifferentialFK, SingleSteerFK, DoubleSteerFK, MecanumFK,
+    DifferentialFK, DoubleSteerFK, ForwardKinematics, MecanumFK, SingleSteerFK,
+    create_forward_kinematics, delta_theta, normalize_angle,
 };
-pub use state::RobotInternalState;
+pub use mapping::{
+    InterlockViolation, bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
+    contactor_state_to_grade,
+};
+pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
+pub use motor::{MotorController, SteeringReadiness, SteeringServo};
 pub use odometry::OdometryEngine;
 pub use path_follower::PathFollower;
-pub use motor::{MotorController, SteeringServo, SteeringReadiness};
-pub use safety::{SafetyMonitor, SafetySpeedLimit};
-pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
-pub use probe_device::sensor::{
-    ScannerPort, ImuPort,
-    StubScanner, StubImu,
+pub use power_envelope::{
+    DEFAULT_AMPERES_PER_MPS2, DEFAULT_MAX_ANGULAR_ACCEL, DEFAULT_MAX_LINEAR_ACCEL, DerateTable,
+    PowerEnvelope, PowerEnvelopeConfig,
 };
-pub use transform::{TransformTree, StampedTransform, frame};
-pub use error::RobotError;
+pub use probe_device::sensor::{ImuPort, ScannerPort, StubImu, StubScanner};
+pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
+pub use safety::{SafetyMonitor, SafetySpeedLimit};
+pub use snapshot::{BatteryStatus, ContactorBankStatus};
+pub use state::RobotInternalState;
+pub use transform::{StampedTransform, TransformTree, frame};
+pub use types::{
+    AlarmGrade,
+    CameraIntrinsics,
+    DepthImage,
+    DoubleSteerMode,
+    DriveMethod,
+    DriveProfile,
+    GridMetadata,
+    ImuCapability,
+    ImuData,
+    KinematicsModel,
+    LaserScan2D,
+    LocalizationStrategy,
+    ObstaclePoint,
+    Point3D,
+    PointCloud3D,
+    Pose,
+    RobotVelocity,
+    SafetyFieldStatus,
+    ScanData,
+    // Sensor data types (TASK-034)
+    ScannerType,
+    SensorHealth,
+    SensorStatus,
+    VelocityCommand,
+    Waypoint,
+    WheelVelocities,
+    traversal_cost,
+};

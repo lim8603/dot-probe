@@ -29,6 +29,9 @@ target
 # Personal notice (not tracked)
 NOTICE.md
 
+# Claude Code local settings (per-user)
+.claude/
+
 # Upgrade staging area
 .cowork/.upgrade/
 

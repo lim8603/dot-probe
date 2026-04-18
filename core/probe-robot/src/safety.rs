@@ -1,3 +1,8 @@
+use crate::mapping::{
+    bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
+    contactor_state_to_grade,
+};
+use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::types::{AlarmGrade, VelocityCommand};
 
 // ── SafetySpeedLimit ──────────────────────────────────────────────────
@@ -33,20 +38,30 @@ impl SafetySpeedLimit {
     /// `apply()` defends against invalid values at runtime, but prefer
     /// using `for_grade()` or `NONE` for standard configurations.
     pub const fn new(factor: f64, max_linear: f64, max_angular: f64) -> Self {
-        Self { factor, max_linear, max_angular }
+        Self {
+            factor,
+            max_linear,
+            max_angular,
+        }
     }
 
     /// Proportional factor.
     #[must_use]
-    pub fn factor(&self) -> f64 { self.factor }
+    pub fn factor(&self) -> f64 {
+        self.factor
+    }
 
     /// Absolute maximum linear speed (m/s).
     #[must_use]
-    pub fn max_linear(&self) -> f64 { self.max_linear }
+    pub fn max_linear(&self) -> f64 {
+        self.max_linear
+    }
 
     /// Absolute maximum angular speed (rad/s).
     #[must_use]
-    pub fn max_angular(&self) -> f64 { self.max_angular }
+    pub fn max_angular(&self) -> f64 {
+        self.max_angular
+    }
 
     /// Apply this limit to a velocity command.
     ///
@@ -66,8 +81,16 @@ impl SafetySpeedLimit {
         // Safety module must never amplify speed.
         let safe_factor = self.factor.min(1.0);
         // Defend against NaN/negative caps.
-        let max_lin = if self.max_linear.is_nan() { 0.0 } else { self.max_linear.max(0.0) };
-        let max_ang = if self.max_angular.is_nan() { 0.0 } else { self.max_angular.max(0.0) };
+        let max_lin = if self.max_linear.is_nan() {
+            0.0
+        } else {
+            self.max_linear.max(0.0)
+        };
+        let max_ang = if self.max_angular.is_nan() {
+            0.0
+        } else {
+            self.max_angular.max(0.0)
+        };
         cmd.scaled(safe_factor).clamped(max_lin, max_ang)
     }
 
@@ -102,30 +125,88 @@ impl SafetySpeedLimit {
     }
 }
 
+// ── SoC band + hysteresis ────────────────────────────────────────────
+
+/// SoC band tracked by [`SafetyMonitor`] for hysteresis latching.
+///
+/// Distinct from [`AlarmGrade`] because only battery-derived severity is
+/// tracked here — other signals (interlocks, flags, E-Stop) are
+/// recomputed fresh each tick and never latch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SocBand {
+    /// SoC above the caution entry threshold — no battery alarm.
+    Healthy,
+    /// SoC in the caution band (between caution and warning entry).
+    Caution,
+    /// SoC in the warning band (between warning and danger entry).
+    Warning,
+    /// SoC in the danger band (between danger and emergency entry).
+    /// No hysteresis — immediate classification on each call.
+    Danger,
+    /// SoC below the emergency threshold, or NaN/Inf sensor input.
+    /// No hysteresis — immediate fail-safe.
+    Emergency,
+}
+
+impl SocBand {
+    const fn to_grade(self) -> Option<AlarmGrade> {
+        match self {
+            Self::Healthy => None,
+            Self::Caution => Some(AlarmGrade::Caution),
+            Self::Warning => Some(AlarmGrade::Warning),
+            Self::Danger => Some(AlarmGrade::Danger),
+            Self::Emergency => Some(AlarmGrade::Emergency),
+        }
+    }
+}
+
+/// Hysteresis margin above the entry threshold required to exit a
+/// sticky band. Matches the Q6 specification: Caution 20 ↔ 23 %,
+/// Warning 15 ↔ 18 % (both 3 percentage points of delta).
+///
+/// Expressed as a delta so that custom thresholds set via
+/// [`SafetyMonitor::set_battery_thresholds`] keep the same band width.
+const BAND_HYSTERESIS_DELTA: f64 = 0.03;
+
 // ── SafetyMonitor ─────────────────────────────────────────────────────
 
 /// Safety monitor — evaluates alarm conditions and grades them.
 ///
-/// Provides battery-level and E-Stop based alarm grading.
-/// Dynamic safety scanner zones are deferred to MS-005.
+/// Aggregates the worst-case [`AlarmGrade`] across multiple independent
+/// signals on every [`check`](Self::check) call:
+///
+/// - Persistent critical fault flag (latched until cleared).
+/// - Contactor weld / protection flag escalation
+///   ([`contactor_state_to_grade`], [`contactor_protection_to_grade`]).
+/// - BMS protection flag escalation ([`bms_protection_to_grade`]).
+/// - Interlock rules ([`check_interlocks`]) — all map to Emergency.
+/// - E-Stop (either the external wire parameter or the latched
+///   software E-Stop managed via [`activate_estop`](Self::activate_estop)).
+/// - SoC band with hysteresis on the Caution / Warning transitions.
 ///
 /// **Fail-safe principle**: abnormal inputs (NaN, out-of-range) always
-/// produce the highest applicable alarm grade, never silence.
+/// produce the highest applicable alarm grade, never silence. A
+/// [`report_critical_fault`](Self::report_critical_fault) call latches
+/// Critical until [`clear_critical_fault`](Self::clear_critical_fault).
 #[derive(Debug)]
 pub struct SafetyMonitor {
-    /// Battery level below which a Caution alarm is raised.
+    /// SoC below which a Caution alarm is raised.
     battery_caution_threshold: f64,
-    /// Battery level below which a Warning alarm is raised.
+    /// SoC below which a Warning alarm is raised.
     battery_warning_threshold: f64,
-    /// Battery level below which a Danger alarm is raised.
+    /// SoC below which a Danger alarm is raised.
     battery_danger_threshold: f64,
-    /// Battery level below which an Emergency alarm is raised.
+    /// SoC below which an Emergency alarm is raised.
     battery_emergency_threshold: f64,
-    /// Whether E-Stop is currently active.
+    /// Whether software E-Stop is currently active (latched).
     estop_active: bool,
     /// Whether a critical fault has been reported (hardware failure, etc.).
     /// Only clearable via explicit `clear_critical_fault()` after inspection.
     critical_fault: bool,
+    /// Latched SoC band — retained across ticks so that hysteresis on
+    /// the Caution / Warning transitions can resist noise near the
+    /// entry thresholds.
+    soc_band: SocBand,
 }
 
 impl SafetyMonitor {
@@ -138,6 +219,7 @@ impl SafetyMonitor {
             battery_emergency_threshold: 0.03,
             estop_active: false,
             critical_fault: false,
+            soc_band: SocBand::Healthy,
         }
     }
 
@@ -155,7 +237,9 @@ impl SafetyMonitor {
     /// Set battery thresholds with validation.
     ///
     /// Must satisfy: `0 < emergency < danger < warning < caution ≤ 1.0`.
-    /// Returns `Err` if the ordering is violated.
+    /// Returns `Err` if the ordering is violated. Also clears any
+    /// latched SoC band so the next [`check`](Self::check) re-evaluates
+    /// against the new thresholds cleanly.
     pub fn set_battery_thresholds(
         &mut self,
         caution: f64,
@@ -166,36 +250,52 @@ impl SafetyMonitor {
         if emergency.is_nan() || danger.is_nan() || warning.is_nan() || caution.is_nan() {
             return Err("thresholds must not be NaN");
         }
-        if !(0.0 < emergency && emergency < danger && danger < warning && warning < caution && caution <= 1.0) {
+        if !(0.0 < emergency
+            && emergency < danger
+            && danger < warning
+            && warning < caution
+            && caution <= 1.0)
+        {
             return Err("must satisfy: 0 < emergency < danger < warning < caution <= 1.0");
         }
         self.battery_emergency_threshold = emergency;
         self.battery_danger_threshold = danger;
         self.battery_warning_threshold = warning;
         self.battery_caution_threshold = caution;
+        // Discard stale hysteresis state — old-threshold bands are not
+        // comparable with new-threshold bands.
+        self.soc_band = SocBand::Healthy;
         Ok(())
     }
 
-    /// Whether E-Stop is currently active.
+    /// Whether software E-Stop is currently latched active.
+    ///
+    /// Distinct from the `estop_active` parameter passed to
+    /// [`check`](Self::check): that parameter is an instantaneous wire
+    /// input, this flag is the software-latched E-Stop managed by
+    /// [`activate_estop`](Self::activate_estop) /
+    /// [`clear_estop`](Self::clear_estop). Either path is sufficient to
+    /// raise Emergency.
     #[must_use]
     pub fn is_estop_active(&self) -> bool {
         self.estop_active
     }
 
-    /// Activate E-Stop.
+    /// Latch software E-Stop.
     pub fn activate_estop(&mut self) {
         self.estop_active = true;
     }
 
-    /// Clear E-Stop (after inspection).
+    /// Clear the software-latched E-Stop (after inspection).
     pub fn clear_estop(&mut self) {
         self.estop_active = false;
     }
 
     /// Report a critical fault (hardware failure, unrecoverable error).
     ///
-    /// Once set, `check()` returns `AlarmGrade::Critical` until the fault
-    /// is explicitly cleared via `clear_critical_fault()`.
+    /// Once set, [`check`](Self::check) returns `AlarmGrade::Critical`
+    /// until the fault is explicitly cleared via
+    /// [`clear_critical_fault`](Self::clear_critical_fault).
     pub fn report_critical_fault(&mut self) {
         self.critical_fault = true;
     }
@@ -205,56 +305,130 @@ impl SafetyMonitor {
         self.critical_fault = false;
     }
 
-    /// Whether a critical fault is active.
+    /// Whether a critical fault is currently latched.
     #[must_use]
     pub fn is_critical_fault(&self) -> bool {
         self.critical_fault
     }
 
-    /// Check current conditions and return the highest alarm grade, if any.
+    /// The SoC band latched by the last [`check`](Self::check) call,
+    /// exposed for tests and observability. Fresh monitors start in
+    /// `Healthy`.
+    #[cfg(test)]
+    fn soc_band(&self) -> SocBand {
+        self.soc_band
+    }
+
+    /// Evaluate the current safety state and return the worst-case
+    /// [`AlarmGrade`].
     ///
-    /// Checks are evaluated in priority order (highest severity first).
+    /// The monitor inspects every independent signal and returns the
+    /// highest grade encountered. Signals are, in increasing severity
+    /// priority but without short-circuit (worst-wins):
     ///
-    /// **Fail-safe**: NaN or infinite battery readings produce `Emergency`
-    /// (sensor fault assumed).
+    /// 1. SoC band (with hysteresis on Caution / Warning).
+    /// 2. Interlock rules (`ChargeContactorConducting`, `EmergencyStopInput`,
+    ///    `BatteryStateBlocksMotion`).
+    /// 3. E-Stop (parameter or latched software E-Stop).
+    /// 4. Contactor bank protection flags.
+    /// 5. BMS protection flags.
+    /// 6. Contactor welded state (always Critical).
+    /// 7. Persistent critical fault.
+    ///
+    /// **Fail-safe**: NaN or infinite SoC produces `Emergency` via the
+    /// SoC band classifier.
     #[must_use]
-    pub fn check(&self, battery: f64) -> Option<AlarmGrade> {
-        // Critical fault has highest priority — robot must not operate.
+    pub fn check(
+        &mut self,
+        battery: &BatteryStatus,
+        bank: &ContactorBankStatus,
+        estop_active: bool,
+    ) -> Option<AlarmGrade> {
+        // Advance hysteresis state first so it stays consistent with
+        // the battery reading regardless of whether a higher-severity
+        // signal from another source wins this tick.
+        let soc_grade = self.classify_soc(battery.preferred_soc);
+
+        let mut highest: Option<AlarmGrade> = soc_grade;
+
+        bump(
+            &mut highest,
+            bms_protection_to_grade(battery.protection_flags),
+        );
+        bump(
+            &mut highest,
+            contactor_protection_to_grade(bank.protection_flags),
+        );
+        bump(&mut highest, contactor_state_to_grade(bank));
+
+        if check_interlocks(battery, bank).is_some() {
+            bump(&mut highest, Some(AlarmGrade::Emergency));
+        }
+
+        if estop_active || self.estop_active {
+            bump(&mut highest, Some(AlarmGrade::Emergency));
+        }
+
         if self.critical_fault {
-            return Some(AlarmGrade::Critical);
+            bump(&mut highest, Some(AlarmGrade::Critical));
         }
 
-        if self.estop_active {
-            return Some(AlarmGrade::Emergency);
-        }
-
-        // Fail-safe: abnormal sensor reading → Emergency.
-        if battery.is_nan() || battery.is_infinite() {
-            return Some(AlarmGrade::Emergency);
-        }
-
-        if battery <= self.battery_emergency_threshold {
-            return Some(AlarmGrade::Emergency);
-        }
-
-        if battery <= self.battery_danger_threshold {
-            return Some(AlarmGrade::Danger);
-        }
-
-        if battery <= self.battery_warning_threshold {
-            return Some(AlarmGrade::Warning);
-        }
-
-        if battery <= self.battery_caution_threshold {
-            return Some(AlarmGrade::Caution);
-        }
-
-        None
+        highest
     }
 
     /// Compute the speed limit for the current alarm grade.
     pub fn speed_limit(alarm: Option<AlarmGrade>) -> SafetySpeedLimit {
         SafetySpeedLimit::for_grade(alarm)
+    }
+
+    /// Classify SoC into a band with Caution / Warning hysteresis, and
+    /// update the latched band. Returns the alarm grade for the new
+    /// band (if any).
+    ///
+    /// `preferred_soc` is a raw sensor reading; NaN / Inf collapses to
+    /// `Emergency` (sensor fault assumed) without touching any
+    /// threshold comparison path.
+    fn classify_soc(&mut self, preferred_soc: f32) -> Option<AlarmGrade> {
+        let soc = f64::from(preferred_soc);
+
+        if !soc.is_finite() {
+            self.soc_band = SocBand::Emergency;
+            return Some(AlarmGrade::Emergency);
+        }
+
+        // Pure (ratcheting-down) classification against absolute
+        // thresholds, most-severe first.
+        let pure = if soc <= self.battery_emergency_threshold {
+            SocBand::Emergency
+        } else if soc <= self.battery_danger_threshold {
+            SocBand::Danger
+        } else if soc <= self.battery_warning_threshold {
+            SocBand::Warning
+        } else if soc <= self.battery_caution_threshold {
+            SocBand::Caution
+        } else {
+            SocBand::Healthy
+        };
+
+        // Hysteresis applies only on the upward (recovery) transitions
+        // out of Caution / Warning — matching Q6. Danger / Emergency
+        // always use immediate classification (no latching).
+        let next = match (self.soc_band, pure) {
+            (SocBand::Warning, SocBand::Caution | SocBand::Healthy)
+                if soc < self.battery_warning_threshold + BAND_HYSTERESIS_DELTA =>
+            {
+                SocBand::Warning
+            }
+            (SocBand::Caution, SocBand::Healthy)
+                if soc < self.battery_caution_threshold + BAND_HYSTERESIS_DELTA =>
+            {
+                SocBand::Caution
+            }
+            _ => pure,
+        };
+
+        self.soc_band = next;
+        next.to_grade()
     }
 }
 
@@ -264,97 +438,208 @@ impl Default for SafetyMonitor {
     }
 }
 
+/// Update `current` to the max of itself and `candidate`. Used as a
+/// small helper so each source of evidence in [`SafetyMonitor::check`]
+/// reads as a single line at the call site.
+fn bump(current: &mut Option<AlarmGrade>, candidate: Option<AlarmGrade>) {
+    if let Some(c) = candidate {
+        *current = Some(match *current {
+            Some(existing) => existing.max(c),
+            None => c,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use probe_device::bms::{BmsProtectionFlags, ChargeState};
+    use probe_device::contactor::{ContactorProtectionFlags, ContactorState};
 
-    // ── SafetyMonitor tests ──────────────────────────────────────────
+    // ── Test fixtures ────────────────────────────────────────────────
+
+    /// Healthy BatteryStatus with a given SoC — all other fields at
+    /// their permissive defaults (matches `BatteryStatus::UNKNOWN`
+    /// except for the configurable SoC and a Discharging state so that
+    /// interlocks don't block motion).
+    fn battery(soc: f32) -> BatteryStatus {
+        BatteryStatus {
+            preferred_soc: soc,
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        }
+    }
+
+    /// Healthy ContactorBankStatus — no welded / conducting contactors,
+    /// no flags, no E-Stop.
+    fn healthy_bank() -> ContactorBankStatus {
+        ContactorBankStatus::UNKNOWN
+    }
+
+    // ── SafetyMonitor grade tests ─────────────────────────────────────
 
     #[test]
     fn no_alarm_when_healthy() {
-        let monitor = SafetyMonitor::new();
-        assert!(monitor.check(0.8).is_none());
+        let mut monitor = SafetyMonitor::new();
+        assert!(
+            monitor
+                .check(&battery(0.8), &healthy_bank(), false)
+                .is_none()
+        );
     }
 
     #[test]
     fn caution_on_moderate_battery() {
-        let monitor = SafetyMonitor::new();
+        let mut monitor = SafetyMonitor::new();
         // Between caution (0.20) and warning (0.15)
-        assert_eq!(monitor.check(0.18), Some(AlarmGrade::Caution));
+        assert_eq!(
+            monitor.check(&battery(0.18), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
     }
 
     #[test]
     fn warning_on_low_battery() {
-        let monitor = SafetyMonitor::new();
+        let mut monitor = SafetyMonitor::new();
         // Between warning (0.15) and danger (0.08)
-        assert_eq!(monitor.check(0.12), Some(AlarmGrade::Warning));
+        assert_eq!(
+            monitor.check(&battery(0.12), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
     }
 
     #[test]
     fn danger_on_very_low_battery() {
-        let monitor = SafetyMonitor::new();
+        let mut monitor = SafetyMonitor::new();
         // Between danger (0.08) and emergency (0.03)
-        assert_eq!(monitor.check(0.05), Some(AlarmGrade::Danger));
+        assert_eq!(
+            monitor.check(&battery(0.05), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
     }
 
     #[test]
     fn emergency_on_critical_battery() {
-        let monitor = SafetyMonitor::new();
-        assert_eq!(monitor.check(0.02), Some(AlarmGrade::Emergency));
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(
+            monitor.check(&battery(0.02), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
     }
 
     #[test]
-    fn emergency_on_estop() {
+    fn emergency_on_latched_estop() {
         let mut monitor = SafetyMonitor::new();
         monitor.activate_estop();
         assert!(monitor.is_estop_active());
-        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Emergency));
+        assert_eq!(
+            monitor.check(&battery(0.8), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
     }
 
     #[test]
-    fn clear_estop() {
+    fn emergency_on_parameter_estop() {
+        let mut monitor = SafetyMonitor::new();
+        assert!(!monitor.is_estop_active());
+        // Parameter-driven E-Stop (e.g. wire input) — no internal latch.
+        assert_eq!(
+            monitor.check(&battery(0.8), &healthy_bank(), true),
+            Some(AlarmGrade::Emergency),
+        );
+        // Still no latch after the call.
+        assert!(!monitor.is_estop_active());
+    }
+
+    #[test]
+    fn clear_estop_removes_alarm() {
         let mut monitor = SafetyMonitor::new();
         monitor.activate_estop();
         monitor.clear_estop();
         assert!(!monitor.is_estop_active());
-        assert!(monitor.check(0.8).is_none());
+        assert!(
+            monitor
+                .check(&battery(0.8), &healthy_bank(), false)
+                .is_none()
+        );
     }
 
     #[test]
     fn custom_thresholds() {
         let mut monitor = SafetyMonitor::new();
-        monitor.set_battery_thresholds(0.40, 0.30, 0.15, 0.05).unwrap();
-        assert_eq!(monitor.check(0.35), Some(AlarmGrade::Caution));
-        assert_eq!(monitor.check(0.25), Some(AlarmGrade::Warning));
-        assert_eq!(monitor.check(0.10), Some(AlarmGrade::Danger));
-        assert_eq!(monitor.check(0.03), Some(AlarmGrade::Emergency));
-        assert!(monitor.check(0.50).is_none());
+        monitor
+            .set_battery_thresholds(0.40, 0.30, 0.15, 0.05)
+            .unwrap();
+        assert_eq!(
+            monitor.check(&battery(0.35), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.25), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.10), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.03), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+        assert!(
+            monitor
+                .check(&battery(0.50), &healthy_bank(), false)
+                .is_none()
+        );
     }
 
     #[test]
     fn threshold_inversion_rejected() {
         let mut monitor = SafetyMonitor::new();
         // emergency > danger → invalid
-        assert!(monitor.set_battery_thresholds(0.40, 0.30, 0.05, 0.10).is_err());
+        assert!(
+            monitor
+                .set_battery_thresholds(0.40, 0.30, 0.05, 0.10)
+                .is_err()
+        );
     }
 
     #[test]
     fn threshold_nan_rejected() {
         let mut monitor = SafetyMonitor::new();
-        assert!(monitor.set_battery_thresholds(f64::NAN, 0.30, 0.15, 0.05).is_err());
+        assert!(
+            monitor
+                .set_battery_thresholds(f64::NAN, 0.30, 0.15, 0.05)
+                .is_err()
+        );
     }
 
     #[test]
     fn nan_battery_produces_emergency() {
-        let monitor = SafetyMonitor::new();
-        assert_eq!(monitor.check(f64::NAN), Some(AlarmGrade::Emergency));
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(
+            monitor.check(&battery(f32::NAN), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn infinite_battery_produces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(
+            monitor.check(&battery(f32::INFINITY), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
     }
 
     #[test]
     fn critical_fault_produces_critical_grade() {
         let mut monitor = SafetyMonitor::new();
         monitor.report_critical_fault();
-        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Critical));
+        assert_eq!(
+            monitor.check(&battery(0.8), &healthy_bank(), false),
+            Some(AlarmGrade::Critical),
+        );
     }
 
     #[test]
@@ -362,8 +647,11 @@ mod tests {
         let mut monitor = SafetyMonitor::new();
         monitor.activate_estop();
         monitor.report_critical_fault();
-        // Critical > Emergency
-        assert_eq!(monitor.check(0.8), Some(AlarmGrade::Critical));
+        // Critical > Emergency — worst-wins must survive both being set.
+        assert_eq!(
+            monitor.check(&battery(0.8), &healthy_bank(), false),
+            Some(AlarmGrade::Critical),
+        );
     }
 
     #[test]
@@ -371,13 +659,11 @@ mod tests {
         let mut monitor = SafetyMonitor::new();
         monitor.report_critical_fault();
         monitor.clear_critical_fault();
-        assert!(monitor.check(0.8).is_none());
-    }
-
-    #[test]
-    fn infinite_battery_produces_emergency() {
-        let monitor = SafetyMonitor::new();
-        assert_eq!(monitor.check(f64::INFINITY), Some(AlarmGrade::Emergency));
+        assert!(
+            monitor
+                .check(&battery(0.8), &healthy_bank(), false)
+                .is_none()
+        );
     }
 
     #[test]
@@ -386,6 +672,245 @@ mod tests {
         assert!(AlarmGrade::Warning < AlarmGrade::Danger);
         assert!(AlarmGrade::Danger < AlarmGrade::Emergency);
         assert!(AlarmGrade::Emergency < AlarmGrade::Critical);
+    }
+
+    // ── SoC hysteresis ────────────────────────────────────────────────
+
+    #[test]
+    fn hysteresis_caution_sticks_in_recovery_zone() {
+        let mut monitor = SafetyMonitor::new();
+        // Enter Caution (below 0.20).
+        assert_eq!(
+            monitor.check(&battery(0.19), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+        // Recover into 0.20–0.23 hysteresis zone — stay Caution.
+        assert_eq!(
+            monitor.check(&battery(0.22), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+        // Cross the 0.23 exit threshold — drop to Healthy.
+        assert_eq!(monitor.check(&battery(0.23), &healthy_bank(), false), None);
+    }
+
+    #[test]
+    fn hysteresis_warning_sticks_in_recovery_zone() {
+        let mut monitor = SafetyMonitor::new();
+        // Enter Warning.
+        assert_eq!(
+            monitor.check(&battery(0.14), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        // Recover into 0.15–0.18 hysteresis zone — stay Warning.
+        assert_eq!(
+            monitor.check(&battery(0.17), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        // Cross the 0.18 exit — drop to Caution (still below 0.20).
+        assert_eq!(
+            monitor.check(&battery(0.19), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+    }
+
+    #[test]
+    fn hysteresis_large_recovery_skips_intermediate_bands() {
+        let mut monitor = SafetyMonitor::new();
+        // Enter Warning.
+        assert_eq!(
+            monitor.check(&battery(0.14), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        // A jump clear of every exit threshold releases all alarms in
+        // one step — hysteresis only guards single-band noise, not
+        // legitimate rapid-recovery readings (e.g. a BMS reconnect
+        // delivering a fresh SoC estimate).
+        assert_eq!(monitor.check(&battery(0.80), &healthy_bank(), false), None);
+    }
+
+    #[test]
+    fn hysteresis_downward_transitions_immediate() {
+        let mut monitor = SafetyMonitor::new();
+        // Values chosen just below each entry threshold so that the
+        // test is robust to the f32 → f64 promotion that happens
+        // inside the monitor (exact-threshold probes would be
+        // sensitive to representation error on the `0.2 / 0.15 / ...`
+        // constants).
+        assert_eq!(
+            monitor.check(&battery(0.199), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.149), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.079), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(
+            monitor.check(&battery(0.029), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn hysteresis_danger_emergency_no_sticky_recovery() {
+        let mut monitor = SafetyMonitor::new();
+        // Enter Danger.
+        assert_eq!(
+            monitor.check(&battery(0.05), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        // Recover just above the danger threshold — Danger/Emergency
+        // bands carry no hysteresis so the classifier drops to Warning.
+        assert_eq!(
+            monitor.check(&battery(0.09), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn hysteresis_cleared_on_threshold_change() {
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(
+            monitor.check(&battery(0.19), &healthy_bank(), false),
+            Some(AlarmGrade::Caution),
+        );
+        monitor
+            .set_battery_thresholds(0.50, 0.30, 0.15, 0.05)
+            .unwrap();
+        // Latch should have been reset to Healthy — 0.19 now qualifies
+        // as Warning under the new thresholds (0.19 ≤ 0.30 > 0.15).
+        assert_eq!(
+            monitor.check(&battery(0.19), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn soc_band_tracks_latched_state() {
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(monitor.soc_band(), SocBand::Healthy);
+        let _ = monitor.check(&battery(0.18), &healthy_bank(), false);
+        assert_eq!(monitor.soc_band(), SocBand::Caution);
+        let _ = monitor.check(&battery(0.12), &healthy_bank(), false);
+        assert_eq!(monitor.soc_band(), SocBand::Warning);
+    }
+
+    // ── Interlock integration ────────────────────────────────────────
+
+    #[test]
+    fn charge_contactor_closed_forces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery(0.8), &bank, false),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn bank_estop_forces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        let bank = ContactorBankStatus {
+            estop_asserted: true,
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery(0.8), &bank, false),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn battery_precharging_forces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        let b = BatteryStatus {
+            charge_state: ChargeState::PreCharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&b, &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+    }
+
+    // ── BMS / Contactor flag integration ─────────────────────────────
+
+    #[test]
+    fn bms_thermal_runaway_elevates_to_critical() {
+        let mut monitor = SafetyMonitor::new();
+        let b = BatteryStatus {
+            protection_flags: BmsProtectionFlags::THERMAL_RUNAWAY,
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&b, &healthy_bank(), false),
+            Some(AlarmGrade::Critical),
+        );
+    }
+
+    #[test]
+    fn contactor_welded_elevates_to_critical() {
+        let mut monitor = SafetyMonitor::new();
+        let bank = ContactorBankStatus {
+            main_state: Some(ContactorState::Welded),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery(0.8), &bank, false),
+            Some(AlarmGrade::Critical),
+        );
+    }
+
+    #[test]
+    fn contactor_coil_fault_is_danger() {
+        let mut monitor = SafetyMonitor::new();
+        let bank = ContactorBankStatus {
+            protection_flags: ContactorProtectionFlags::COIL_OVER_TEMPERATURE,
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery(0.8), &bank, false),
+            Some(AlarmGrade::Danger),
+        );
+    }
+
+    #[test]
+    fn bms_warning_combines_with_soc_caution_worst_wins() {
+        let mut monitor = SafetyMonitor::new();
+        // SoC at Caution (0.18) AND BMS calibration-invalid (Warning):
+        // worst-wins → Warning.
+        let b = BatteryStatus {
+            preferred_soc: 0.18,
+            protection_flags: BmsProtectionFlags::CALIBRATION_INVALID,
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&b, &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn critical_fault_overrides_contactor_welded() {
+        let mut monitor = SafetyMonitor::new();
+        monitor.report_critical_fault();
+        let bank = ContactorBankStatus {
+            main_state: Some(ContactorState::Welded),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        // Both yield Critical — result must not degrade.
+        assert_eq!(
+            monitor.check(&battery(0.8), &bank, false),
+            Some(AlarmGrade::Critical),
+        );
     }
 
     // ── SafetySpeedLimit tests ────────────────────────────────────────

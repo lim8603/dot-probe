@@ -1,0 +1,381 @@
+//! Stateful watcher that detects a charging session that is not making
+//! progress.
+//!
+//! Two independent failure modes are covered:
+//!
+//! 1. **SoC stagnation** — `ChargeState::Charging` persists for longer
+//!    than `stagnation_window_ms` without the SoC rising by at least
+//!    `soc_delta_threshold`. Catches slow-degradation failures such as
+//!    contact-resistance buildup, stuck SoC estimators, or end-of-life
+//!    packs that no longer accept charge.
+//! 2. **No current flow** — `ChargeState::Charging` persists for longer
+//!    than `no_current_window_ms` while `pack_current_a` stays within
+//!    `no_current_threshold_a` of zero. Catches fast failures such as
+//!    a welded-open charge contactor, a charger cable disconnect, or an
+//!    external supply shutoff.
+//!
+//! To avoid false positives in the CV trickle phase, stagnation
+//! detection is suppressed above `suppress_above_soc` — the top-of-
+//! charge plateau is expected to be slow.
+//!
+//! A fault, once latched, is cleared by the next state transition out
+//! of `Charging` (`Idle` / `Fault` / `Discharging`) or when the BMS
+//! rises above the suppression band.
+
+use probe_device::bms::ChargeState;
+
+use crate::snapshot::BatteryStatus;
+
+/// Configuration for the charge-progress monitor. Defaults are calibrated
+/// from the TASK-103 / session #032 essence decisions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChargeProgressConfig {
+    /// SoC must rise by at least this much for the stagnation timer to
+    /// reset. `0.01` = 1 % SoC.
+    pub soc_delta_threshold: f32,
+    /// Window after which sustained SoC stagnation is treated as a
+    /// fault. `300_000` ms = 5 minutes.
+    pub stagnation_window_ms: u64,
+    /// SoC above which stagnation detection is suppressed (CV trickle
+    /// phase). `0.95` = 95 %.
+    pub suppress_above_soc: f32,
+    /// Window after which sustained near-zero pack current is treated
+    /// as a fault while `Charging`. `30_000` ms = 30 s.
+    pub no_current_window_ms: u64,
+    /// Threshold below which `|pack_current_a|` is treated as "no
+    /// flow". `0.5` A.
+    pub no_current_threshold_a: f32,
+}
+
+impl Default for ChargeProgressConfig {
+    fn default() -> Self {
+        Self {
+            soc_delta_threshold: 0.01,
+            stagnation_window_ms: 300_000,
+            suppress_above_soc: 0.95,
+            no_current_window_ms: 30_000,
+            no_current_threshold_a: 0.5,
+        }
+    }
+}
+
+/// Active fault classification. Produced by
+/// [`ChargeProgressMonitor::update`] whenever a window expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChargeProgressFault {
+    /// SoC failed to rise by `soc_delta_threshold` within
+    /// `stagnation_window_ms` — suspect degraded charger / stuck
+    /// estimator / end-of-life pack.
+    SocStagnant { elapsed_ms: u64 },
+    /// Pack current stayed below `no_current_threshold_a` for
+    /// `no_current_window_ms` while Charging — suspect welded-open
+    /// contactor / charger off / cable disconnect.
+    NoCurrentFlow { elapsed_ms: u64 },
+}
+
+/// Internal tracking state. `Inactive` while the pack is not charging;
+/// `Tracking` while the stagnation / no-current timers are ticking.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TrackingState {
+    Inactive,
+    Tracking {
+        /// Timestamp at which `Charging` was first observed.
+        entered_charging_ms: u64,
+        /// Timestamp of the most recent meaningful SoC rise, or
+        /// `entered_charging_ms` if none yet.
+        last_soc_rise_ms: u64,
+        /// SoC at the most recent meaningful rise point (baseline for
+        /// the next comparison).
+        baseline_soc: f32,
+        /// Timestamp of the most recent frame with current flow above
+        /// `no_current_threshold_a`, or `entered_charging_ms` if none
+        /// yet.
+        last_current_flow_ms: u64,
+    },
+}
+
+/// Progress monitor — call [`update`](Self::update) once per safety
+/// tick with the latest [`BatteryStatus`].
+#[derive(Debug, Clone, Copy)]
+pub struct ChargeProgressMonitor {
+    config: ChargeProgressConfig,
+    state: TrackingState,
+}
+
+impl ChargeProgressMonitor {
+    /// Construct a new monitor.
+    #[must_use]
+    pub const fn new(config: ChargeProgressConfig) -> Self {
+        Self {
+            config,
+            state: TrackingState::Inactive,
+        }
+    }
+
+    /// Reset to `Inactive` (e.g., after driver re-init).
+    pub fn reset(&mut self) {
+        self.state = TrackingState::Inactive;
+    }
+
+    /// Feed the latest [`BatteryStatus`] and receive any fault detected
+    /// on this tick. Returns `None` either because the pack is not
+    /// charging or because no window has expired yet.
+    pub fn update(&mut self, battery: &BatteryStatus) -> Option<ChargeProgressFault> {
+        let now_ms = battery.timestamp_ms;
+        let soc = battery.preferred_soc;
+        let current = battery.pack_current_a;
+        let is_charging = battery.charge_state == ChargeState::Charging;
+
+        if !is_charging {
+            self.state = TrackingState::Inactive;
+            return None;
+        }
+
+        // Enter tracking on the first Charging frame we see.
+        let TrackingState::Tracking {
+            entered_charging_ms: _,
+            last_soc_rise_ms,
+            baseline_soc,
+            last_current_flow_ms,
+        } = &mut self.state
+        else {
+            self.state = TrackingState::Tracking {
+                entered_charging_ms: now_ms,
+                last_soc_rise_ms: now_ms,
+                baseline_soc: soc,
+                last_current_flow_ms: now_ms,
+            };
+            return None;
+        };
+
+        // SoC rise refreshes the stagnation baseline.
+        if soc >= *baseline_soc + self.config.soc_delta_threshold {
+            *baseline_soc = soc;
+            *last_soc_rise_ms = now_ms;
+        }
+
+        // Current flow refreshes the no-current baseline.
+        if current.abs() >= self.config.no_current_threshold_a {
+            *last_current_flow_ms = now_ms;
+        }
+
+        // No-current is evaluated first — it's the faster failure mode
+        // and doesn't interact with SoC suppression.
+        let no_current_elapsed = now_ms.saturating_sub(*last_current_flow_ms);
+        if no_current_elapsed >= self.config.no_current_window_ms {
+            return Some(ChargeProgressFault::NoCurrentFlow {
+                elapsed_ms: no_current_elapsed,
+            });
+        }
+
+        // Stagnation detection is suppressed near the top of charge
+        // (CV trickle plateau is expected to be slow).
+        if soc >= self.config.suppress_above_soc {
+            return None;
+        }
+
+        let stagnation_elapsed = now_ms.saturating_sub(*last_soc_rise_ms);
+        if stagnation_elapsed >= self.config.stagnation_window_ms {
+            return Some(ChargeProgressFault::SocStagnant {
+                elapsed_ms: stagnation_elapsed,
+            });
+        }
+
+        None
+    }
+
+    /// Current configuration snapshot.
+    #[must_use]
+    pub fn config(&self) -> ChargeProgressConfig {
+        self.config
+    }
+}
+
+impl Default for ChargeProgressMonitor {
+    fn default() -> Self {
+        Self::new(ChargeProgressConfig::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn battery_charging(ts_ms: u64, soc: f32, current_a: f32) -> BatteryStatus {
+        BatteryStatus {
+            timestamp_ms: ts_ms,
+            preferred_soc: soc,
+            pack_current_a: current_a,
+            charge_state: ChargeState::Charging,
+            ..BatteryStatus::UNKNOWN
+        }
+    }
+
+    #[test]
+    fn monitor_inactive_when_not_charging() {
+        let mut m = ChargeProgressMonitor::default();
+        let idle = BatteryStatus {
+            charge_state: ChargeState::Idle,
+            timestamp_ms: 0,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(m.update(&idle), None);
+    }
+
+    #[test]
+    fn monitor_starts_tracking_on_charging_entry() {
+        let mut m = ChargeProgressMonitor::default();
+        // First Charging frame seeds the tracker; no fault yet.
+        assert_eq!(m.update(&battery_charging(0, 0.5, -5.0)), None);
+        // Tiny time delta — still within windows.
+        assert_eq!(m.update(&battery_charging(1_000, 0.5, -5.0)), None);
+    }
+
+    #[test]
+    fn monitor_resets_on_transition_out_of_charging() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        let idle = BatteryStatus {
+            charge_state: ChargeState::Idle,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(m.update(&idle), None);
+        // Re-entering Charging begins a new tracking session.
+        assert_eq!(m.update(&battery_charging(1_000_000, 0.5, -5.0)), None);
+    }
+
+    // ── SoC stagnation ────────────────────────────────────────────────
+
+    #[test]
+    fn stagnation_triggers_after_window_with_flat_soc() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        // 4 minutes 59 seconds of flat SoC with meaningful current —
+        // stagnation window not yet expired.
+        assert_eq!(m.update(&battery_charging(299_000, 0.5, -5.0)), None);
+        // 5 minutes — fault latches.
+        let fault = m.update(&battery_charging(300_000, 0.5, -5.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::SocStagnant { .. })
+        ));
+    }
+
+    #[test]
+    fn stagnation_resets_on_soc_rise() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        // Rise 2 % after 4 min — resets stagnation timer.
+        assert_eq!(m.update(&battery_charging(240_000, 0.52, -5.0)), None);
+        // Another 4 min 59 s from the rise → still OK (not 5 min since rise).
+        assert_eq!(m.update(&battery_charging(539_000, 0.52, -5.0)), None);
+    }
+
+    #[test]
+    fn stagnation_suppressed_above_cv_threshold() {
+        let mut m = ChargeProgressMonitor::default();
+        // Start near top of charge — SoC already above suppression band.
+        let _ = m.update(&battery_charging(0, 0.96, -1.0));
+        // 10 minutes later, still at 96 %. CV trickle is expected to be slow.
+        assert_eq!(m.update(&battery_charging(600_000, 0.96, -1.0)), None);
+    }
+
+    #[test]
+    fn stagnation_tiny_rise_below_threshold_does_not_reset() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        // 0.5 % rise — below default 1 % threshold.
+        assert_eq!(m.update(&battery_charging(240_000, 0.505, -5.0)), None);
+        // After another minute, stagnation window expires.
+        let fault = m.update(&battery_charging(300_001, 0.505, -5.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::SocStagnant { .. })
+        ));
+    }
+
+    // ── No-current flow ───────────────────────────────────────────────
+
+    #[test]
+    fn no_current_triggers_after_30s() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        // 29 s with near-zero current — still within window.
+        assert_eq!(m.update(&battery_charging(29_000, 0.5, 0.1)), None);
+        // 30 s — fault latches.
+        let fault = m.update(&battery_charging(30_000, 0.5, 0.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::NoCurrentFlow { .. })
+        ));
+    }
+
+    #[test]
+    fn no_current_ignores_direction_sign() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, 0.0));
+        // Negative current (charging) also counts as flow.
+        assert_eq!(m.update(&battery_charging(15_000, 0.5, -2.0)), None);
+        // 20 s later, still well within refresh window.
+        assert_eq!(m.update(&battery_charging(34_000, 0.5, -2.0)), None);
+    }
+
+    #[test]
+    fn no_current_resets_on_flow_resumption() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, 0.0));
+        // Small flow, under threshold — does not reset.
+        assert_eq!(m.update(&battery_charging(20_000, 0.5, 0.2)), None);
+        // Meaningful flow — resets the timer.
+        assert_eq!(m.update(&battery_charging(25_000, 0.5, -3.0)), None);
+        // 25 s after reset — still within window.
+        assert_eq!(m.update(&battery_charging(50_000, 0.5, 0.0)), None);
+    }
+
+    #[test]
+    fn no_current_not_suppressed_by_cv_plateau() {
+        // Even at 97 % SoC, a welded-open charge contactor must still
+        // register as NoCurrentFlow — stagnation suppression only
+        // protects SoC-based detection.
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.97, 0.0));
+        let fault = m.update(&battery_charging(30_000, 0.97, 0.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::NoCurrentFlow { .. })
+        ));
+    }
+
+    #[test]
+    fn no_current_priority_over_stagnation() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, 0.0));
+        // 5 min with no current and no rise → both windows expire;
+        // no-current is reported first (faster / more actionable).
+        let fault = m.update(&battery_charging(400_000, 0.5, 0.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::NoCurrentFlow { .. })
+        ));
+    }
+
+    #[test]
+    fn reset_returns_to_inactive() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, -5.0));
+        m.reset();
+        // After reset, next Charging frame starts a fresh session.
+        let fault_at_300k = m.update(&battery_charging(300_000, 0.5, -5.0));
+        assert_eq!(fault_at_300k, None);
+    }
+
+    #[test]
+    fn config_accessor_roundtrips() {
+        let cfg = ChargeProgressConfig {
+            stagnation_window_ms: 120_000,
+            ..ChargeProgressConfig::default()
+        };
+        let m = ChargeProgressMonitor::new(cfg);
+        assert_eq!(m.config().stagnation_window_ms, 120_000);
+    }
+}

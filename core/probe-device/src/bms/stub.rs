@@ -137,6 +137,14 @@ impl StubBms {
         } else {
             None
         };
+        // Idle baseline: full nominal envelope when the BMS declares it.
+        // Concrete numbers are a reasonable AMR placeholder (1C-ish for a
+        // 40 Ah pack) — tests override as needed.
+        let (dcl, ccl) = if capabilities.contains(BmsCapability::CURRENT_LIMIT_REPORTING) {
+            (Some(40.0_f32), Some(20.0_f32))
+        } else {
+            (None, None)
+        };
 
         BmsTelemetry {
             timestamp_ms,
@@ -152,6 +160,8 @@ impl StubBms {
             max_cell_voltage_v: max,
             avg_cell_voltage_v: avg,
             cycle_count: 0,
+            discharge_current_limit_a: dcl,
+            charge_current_limit_a: ccl,
             protection_flags: BmsProtectionFlags::empty(),
             charge_state: ChargeState::Idle,
         }

@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | 다음: TASK-100 (probe-system), TASK-102 (Contactor), TASK-103 (BMS↔SafetyLimit) |
+| 활성 Task | TASK-103 (In Progress, 6/10 steps) — Step 7 부터 재개 예정 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-18_003.md (#031) |
+| 참조 세션 로그 | session_2026-04-18_005.md (#033) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,15 +42,16 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, **988 tests (+83)**. 세션 #031에서 **TASK-102 ContactorPort 완성** — `core/probe-device/src/contactor/{mod,types,port,stub}.rs` 모듈 (ContactorId 4-variant/ContactorState 6상태 + Fault trap state/RequestableState/TransitionResult/ContactorCapability 11종/ContactorProtectionFlags 12종/ContactorTelemetry + validate + StubContactorBank + state-based command API + 83 tests). 본질 결정 5건 Q1~Q5 확정 (Bank 추상화 / desired-state + feedback / BMS 독립 / Main+Charge+Precharge+Custom / Interlock 상위). 안전 semantic 분리 — `is_conducting()` (Closed∪Welded) vs `is_controllably_closed()` (Closed only). 다음: TASK-100 (probe-system) / TASK-103 (BMS↔SafetyLimit).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, **1098 tests (+16 이번 세션)**. 세션 #033 에서 **TASK-103 Step 6 완료** — `SafetyMonitor::check(&BatteryStatus, &ContactorBankStatus, estop_active)` 시그니처 교체 + SoC band hysteresis (Caution 20↔23%, Warning 15↔18%) + interlock/BMS·Contactor flag/weld 통합 (worst-wins). runtime.rs + safety_thread.rs 호출처 업데이트 (Step 7 snapshot 연결 전까지 `ContactorBankStatus::UNKNOWN` + scalar-from f64 경로 유지). Step 4 잔여 clippy `manual_range_contains` 4건 cleanup. **0 failed, workspace clippy 0 errors**. 다음: Step 7 (SafetyInputs atomic snapshot + safety_thread 3 monitor 구동 — arc-swap vs Mutex 결정).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-102 완료 (2026-04-18 #031)**: ContactorPort trait + types + StubContactorBank, `core/probe-device/src/contactor/` 모듈, 83 신규 tests. 본질 결정 5건 확정 + 안전 semantic (Welded 분리)
-- **TASK-101 완료 (2026-04-18 #030)**: BmsPort trait + 데이터 타입 + StubBms, `core/probe-device/src/bms/` 모듈, 58 tests
+- **TASK-103 진행 (2026-04-18 #033)**: Safety Degrade + Health Demand 체계. Step 6 완료 (SafetyMonitor 리팩터 + hysteresis + interlock/flag 통합, +16 tests). **Step 7 (SafetyInputs 확장 — atomic snapshot) 부터 재개**. 전체 설계는 `tasks/TASK-103.md` 에 보존
+- **TASK-102 완료 (2026-04-18 #031)**: ContactorPort trait + types + StubContactorBank, `core/probe-device/src/contactor/` 모듈, 83 tests. Welded semantic 분리
+- **TASK-101 완료 (2026-04-18 #030)**: BmsPort trait + 데이터 타입 + StubBms, `core/probe-device/src/bms/` 모듈, 58 tests (세션 #032 에 +8 amendment → 66)
 - **ADR-013 Amendment 2026-04-18**: device 카테고리 Port 슬롯은 신규 크레이트 신설 X, `probe-device::{slot}` 모듈로 시작 (BMS + Contactor 두 사례 적용) — MS-010 일괄 해체 시점에 분리
-- **MS-004 Phase 5** 진행: TASK-100/103 남음
+- **MS-004 Phase 5** 진행: TASK-103 재개 + TASK-100 대기
 - MS-003과 MS-004는 **병렬 진행 가능**
 
 ---
@@ -60,7 +61,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| 없음 | - | - | - | - | - |
+| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal | Forge | In Progress (6/10) | 2026-04-18 | **Step 7**: SafetyInputs atomic snapshot + safety_thread 3 monitor 구동 (arc-swap vs Mutex 결정) |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -70,21 +71,19 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. MS-004 Phase 5: **TASK-103** (BMS → SafetySpeedLimit 연동 — 저배터리 감속 → 충전 복귀). TASK-101 BmsTelemetry (soc_estimated/pack_current_a/ChargeState::allows_motion) + TASK-102 ContactorPort (desired-state API, is_conducting/is_controllably_closed) 의존
-2. MS-004 Phase 5: **TASK-100** (probe-system OS 모니터링) — 독립
-3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **TASK-103 재개 — Step 7**: `SafetyInputs` 에 atomic snapshot 필드 (`BatteryStatus` + `ContactorBankStatus`) 추가 — arc-swap 도입 vs `Arc<Mutex<Option<T>>>` 최종 결정. safety_thread 에서 `SafetyMonitor` + `PowerEnvelope` + `ChargeProgressMonitor` 3 monitor 구동, `SharedSafetyState` 확장 (grade + envelope + demand) 또는 `SharedHealthState` 신설
+2. TASK-103 이어서: Step 8 (VelocityShaper dynamic cap — MotionEnvelope 수신) → Step 9 (probe-tests 통합 시나리오 4건 + clippy/fmt) → Step 10 (문서 동기화 + TASK-101 amendment 표기)
+3. TASK-103 완료 후 MS-004 Phase 5: **TASK-100** (probe-system) / MS-003 병렬 **TASK-014** (PostgreSQL)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #031 (2026-04-18)**: **TASK-102 ContactorPort 완성** (`probe-device::contactor` 모듈, 83 tests) — 본질 결정 5건 사전 합의 + Phase A~F 체계 진행, **988 tests, 0 failed, workspace clippy 0 errors, contactor 모듈 fmt clean**
-- **본질 결정 (Contactor, 2026-04-18 #031)**: (Q1) Bank 추상화 + ContactorId enum, (Q2) desired-state + feedback, (Q3) BMS 독립 adapter 가능, (Q4) Main+Charge+Precharge(cap)+Custom(u8), (Q5) Interlock 상위 (TASK-103)
-- **안전 semantic 결정**: `is_conducting()` (Closed∪Welded, 에너지 흐름 체크) vs `is_controllably_closed()` (Closed only, 제어권 체크) 분리 — Welded 의 "conducting but uncontrollable" 구분 명시
-- **Fault state trap 결정**: `Fault → Welded` 금지 — weld 검출은 정상 운영 중에만. Fault 진입 후 weld 의심 시 driver 재초기화 경로 강제. 안전 해석 한층 엄격
-- **TASK-103 의존 상세**: BmsTelemetry::soc_estimated + pack_current_a 부호 + ChargeState::allows_motion() + ContactorPort::set_desired_state / desired_state + is_controllably_closed (상위 safety 판단) + CONTROLLER_SUPPLY / EMERGENCY_STOP 플래그
-- **다음**: TASK-103 / TASK-100
+- **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터. `check(&BatteryStatus, &ContactorBankStatus, estop_active) -> Option<AlarmGrade>`. 내부 `SocBand` 상태 + hysteresis (Caution 20↔23%, Warning 15↔18%, `BAND_HYSTERESIS_DELTA=0.03` 상수로 custom thresholds 호환). worst-wins 집계: `critical_fault` + contactor weld + BMS/Contactor flag + interlocks + E-Stop (param OR latched) + SoC band. runtime.rs `battery_status()` 헬퍼 + safety_thread.rs `battery_status_from_scalar()` 헬퍼 — Step 7 snapshot 연결 전까지 scalar-from-f64 경로 유지. Step 4 power_envelope `manual_range_contains` clippy 4건 cleanup. **1098 tests (+16), 0 failed, workspace clippy 0 errors**
+- **재개 지점**: **Step 7 — SafetyInputs atomic snapshot**. `SafetyInputs` 에 `AtomicArc<BatteryStatus>` + `AtomicArc<ContactorBankStatus>` (또는 `Arc<Mutex<Option<T>>>`) 추가. safety_thread 에서 `SafetyMonitor` + `PowerEnvelope` + `ChargeProgressMonitor` 3 monitor 구동. `SharedSafetyState` 확장 혹은 신규 `SharedHealthState` (envelope + demand) 결정
+- **참조**: 전체 설계는 `.cowork/04_implementation/tasks/TASK-103.md` (Phase A~I + 본질 결정 9건 + 산출물 리스트)
+- **다음**: TASK-103 Step 7~10 (같은 Task 내) → TASK-100 → MS-003 TASK-014
 
 ---
 
@@ -185,6 +184,20 @@
 | `plugins/localizations/probe-localization-reflector/src/reflector_detector.rs` | clippy `neg_cmp_on_partial_ord` 수정 (NaN 가드 의도 보존: `is_finite() && > 0.0`) | clippy F2 |
 | `plugins/navigations/probe-navigation-hierarchical-mppi/src/mppi.rs` | clippy `needless_range_loop` 수정 (`weights.iter().enumerate().take(k)`) | clippy F3 |
 | `core/probe-runtime/src/control_thread.rs` | clippy `collapsible_if` 수정 (edition 2024 let-chain `if let ... && let ...`) | clippy F4 |
+| `core/probe-device/src/bms/{types,stub,mod}.rs` | BmsTelemetry DCL/CCL Option<f32> 필드 + `CURRENT_LIMIT_REPORTING` capability (12개째) + validate/validate_for_capabilities 연동 + idle_frame 기본값 + 8 신규 tests | TASK-103 Step 2 (TASK-101 amendment) |
+| `core/probe-robot/src/snapshot.rs` (신규) | BatteryStatus + ContactorBankStatus — safety 측 lean DTO, From<&BmsTelemetry/ContactorTelemetry>, 15 tests | TASK-103 Step 3 |
+| `core/probe-robot/src/health.rs` (신규) | HealthDemand + ChargeDemand/ThermalDemand/ServiceDemand (3축 각 4단계, Ord, Serialize), union() pointwise max, 4 tests | TASK-103 Step 3 |
+| `core/probe-robot/src/envelope.rs` (신규) | MotionEnvelope (linear/angular accel + velocity_factor), UNRESTRICTED/FULL_STOP 상수, min() NaN fail-safe, 5 tests | TASK-103 Step 3 |
+| `core/probe-robot/src/mapping.rs` (신규) | bms_protection_to_grade + contactor_protection_to_grade + contactor_state_to_grade + check_interlocks (3 rules) + InterlockViolation enum, 30 tests | TASK-103 Step 3 |
+| `core/probe-robot/src/power_envelope.rs` (신규) | DerateTable (SoC×Temp lookup) + PowerEnvelope (DCL-first / table fallback) + PowerEnvelopeConfig, 기본값 AMR 1C 가정, 18 tests | TASK-103 Step 4 |
+| `core/probe-robot/src/charge_progress.rs` (신규) | ChargeProgressMonitor stateful + ChargeProgressFault (SocStagnant/NoCurrentFlow) + 95% CV suppress + Inactive/Tracking 상태 머신, 14 tests | TASK-103 Step 5 |
+| `core/probe-robot/src/lib.rs` | 6 신규 모듈 등록 + re-export | TASK-103 Step 3~5 |
+| `core/probe-robot/src/safety.rs` | SafetyMonitor 시그니처 교체 (`check(&BatteryStatus, &ContactorBankStatus, estop_active)`), SocBand hysteresis, worst-wins 집계 (BMS/Contactor flag + weld + interlocks + estop), set_battery_thresholds 시 band latch 리셋, +16 tests | TASK-103 Step 6 |
+| `core/probe-robot/src/runtime.rs` | `battery_status()` 헬퍼 신설 + `safety.check` 2 호출점 시그니처 갱신 (ContactorBankStatus::UNKNOWN, estop=false) | TASK-103 Step 6 |
+| `core/probe-runtime/src/safety_thread.rs` | `battery_status_from_scalar()` 헬퍼 신설 + `monitor.check` 시그니처 갱신 (estop 파라미터 전달 방식으로 `activate_estop/clear_estop` 미러링 제거 — `SafetyInputs` 단일 소스 원칙) | TASK-103 Step 6 |
+| `core/probe-robot/src/power_envelope.rs` | Step 4 잔여 clippy `manual_range_contains` 4건 cleanup (`!(-10.0..=60.0).contains(&t)` 등) | TASK-103 Step 6 cleanup |
+| `.cowork/04_implementation/tasks/TASK-103.md` (신규) | 전체 essence 결정 Q1~Q9 + 10단계 구현 계획 + 산출물 리스트 | TASK-103 Step 1 |
+| `.cowork/04_implementation/task_registry.md` + `milestones/MS-004_Robot_Control_Enrichment.md` | TASK-103 제목 갱신 (Safety Degrade + Health Demand 구조 명시) | TASK-103 Step 1 |
 
 ---
 

@@ -8,6 +8,7 @@ use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::PathFollower;
 use crate::safety::SafetyMonitor;
+use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::state::RobotInternalState;
 use crate::types::{
     AlarmGrade, DriveMethod, KinematicsModel, VelocityCommand, Waypoint, WheelVelocities,
@@ -94,7 +95,12 @@ pub enum RuntimeEvent {
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
     /// Position/velocity update.
-    PositionUpdated { x: f64, y: f64, theta: f64, velocity: f64 },
+    PositionUpdated {
+        x: f64,
+        y: f64,
+        theta: f64,
+        velocity: f64,
+    },
 }
 
 /// Robot runtime — Aggregate Root (`domain_model` §3.5).
@@ -136,29 +142,26 @@ impl RobotRuntime {
     #[must_use]
     pub fn new(config: RobotRuntimeConfig) -> Self {
         // Build FK instance — shared by OdometryEngine (integration + saturation).
-        let fk: Box<dyn kinematics::ForwardKinematics + Send + Sync> =
-            if config.kinematics == KinematicsModel::SingleSteer
-                && config.eccentric_offset.abs() > 1e-9
-            {
-                Box::new(kinematics::SingleSteerFK::with_offset(
-                    config.wheelbase,
-                    config.eccentric_offset,
-                ))
-            } else {
-                kinematics::create_forward_kinematics(config.kinematics, config.wheelbase)
-            };
+        let fk: Box<dyn kinematics::ForwardKinematics + Send + Sync> = if config.kinematics
+            == KinematicsModel::SingleSteer
+            && config.eccentric_offset.abs() > 1e-9
+        {
+            Box::new(kinematics::SingleSteerFK::with_offset(
+                config.wheelbase,
+                config.eccentric_offset,
+            ))
+        } else {
+            kinematics::create_forward_kinematics(config.kinematics, config.wheelbase)
+        };
 
-        let odometry = OdometryEngine::with_fk(
-            fk,
-            config.initial_x,
-            config.initial_y,
-            config.initial_theta,
-        );
+        let odometry =
+            OdometryEngine::with_fk(fk, config.initial_x, config.initial_y, config.initial_theta);
         let mut motor = MotorController::new(config.kinematics, config.wheelbase);
         motor.max_linear = config.max_linear;
         motor.max_angular = config.max_angular;
         motor.eccentric_offset = config.eccentric_offset;
-        let path_follower = PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
+        let path_follower =
+            PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
             Some(SteeringServo::new())
@@ -186,28 +189,63 @@ impl RobotRuntime {
     // ── Accessors ───────────────────────────────────────────────────
 
     #[must_use]
-    pub fn robot_id(&self) -> Uuid { self.robot_id }
+    pub fn robot_id(&self) -> Uuid {
+        self.robot_id
+    }
 
     #[must_use]
-    pub fn state(&self) -> RobotInternalState { self.state }
+    pub fn state(&self) -> RobotInternalState {
+        self.state
+    }
 
     #[must_use]
-    pub fn x(&self) -> f64 { self.odometry.x() }
+    pub fn x(&self) -> f64 {
+        self.odometry.x()
+    }
 
     #[must_use]
-    pub fn y(&self) -> f64 { self.odometry.y() }
+    pub fn y(&self) -> f64 {
+        self.odometry.y()
+    }
 
     #[must_use]
-    pub fn theta(&self) -> f64 { self.odometry.theta() }
+    pub fn theta(&self) -> f64 {
+        self.odometry.theta()
+    }
 
     #[must_use]
-    pub fn battery(&self) -> f64 { self.battery }
+    pub fn battery(&self) -> f64 {
+        self.battery
+    }
+
+    /// Synthesise a [`BatteryStatus`] for the safety monitor from the
+    /// runtime's scalar `battery` field. Used until TASK-103 Step 7
+    /// wires a real BMS snapshot into the runtime.
+    ///
+    /// The synthesised status preserves `BatteryStatus::UNKNOWN`'s
+    /// permissive defaults for every field except SoC, so the only
+    /// signal the safety monitor will act on is the battery level.
+    fn battery_status(&self) -> BatteryStatus {
+        // Cast is safe: `self.battery` is a normalized level in
+        // `[0, 1]` and `f32` carries it without meaningful loss; NaN /
+        // Inf propagate unchanged and trigger the SoC fail-safe path.
+        #[allow(clippy::cast_possible_truncation)]
+        let preferred_soc = self.battery as f32;
+        BatteryStatus {
+            preferred_soc,
+            ..BatteryStatus::UNKNOWN
+        }
+    }
 
     #[must_use]
-    pub fn current_velocity(&self) -> &VelocityCommand { &self.current_velocity }
+    pub fn current_velocity(&self) -> &VelocityCommand {
+        &self.current_velocity
+    }
 
     #[must_use]
-    pub fn capabilities(&self) -> &Capabilities { &self.capabilities }
+    pub fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
 
     // ── Commands ────────────────────────────────────────────────────
 
@@ -269,7 +307,9 @@ impl RobotRuntime {
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
         // Check residual alarm conditions (excluding E-Stop itself).
         self.safety.clear_estop();
-        let residual = self.safety.check(self.battery);
+        let residual =
+            self.safety
+                .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
         if let Some(grade @ (AlarmGrade::Emergency | AlarmGrade::Critical)) = residual {
             // Unsafe to resume — re-activate E-Stop.
             self.safety.activate_estop();
@@ -302,9 +342,17 @@ impl RobotRuntime {
         }
 
         // 1. Safety check
-        let alarm = self.safety.check(self.battery);
+        //
+        // TASK-103 Step 7 will replace `ContactorBankStatus::UNKNOWN`
+        // with a live snapshot once the SafetyInputs carry one; for now
+        // the SoC is the only battery-derived signal this runtime wires
+        // up and the contactor bank is treated as permissive.
+        let alarm = self
+            .safety
+            .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
         if let Some(grade) = alarm {
-            self.pending_events.push(RuntimeEvent::SafetyAlarm { grade });
+            self.pending_events
+                .push(RuntimeEvent::SafetyAlarm { grade });
             if matches!(grade, AlarmGrade::Emergency | AlarmGrade::Critical)
                 && self.state != RobotInternalState::EmergencyStop
             {
@@ -330,7 +378,9 @@ impl RobotRuntime {
             RobotInternalState::Navigating => {
                 // Advance waypoint tracking
                 self.path_follower.advance_if_arrived(
-                    self.odometry.x(), self.odometry.y(), self.odometry.theta(),
+                    self.odometry.x(),
+                    self.odometry.y(),
+                    self.odometry.theta(),
                 );
 
                 if self.path_follower.is_complete() {
@@ -378,10 +428,9 @@ impl RobotRuntime {
             *drive_speed *= readiness;
         }
 
-        let wheel_vel = self.odometry.compensate_saturation(
-            &wheel_vel,
-            self.motor.max_linear,
-        );
+        let wheel_vel = self
+            .odometry
+            .compensate_saturation(&wheel_vel, self.motor.max_linear);
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
         // 4. Battery drain — base idle drain + load-proportional drain.
@@ -469,7 +518,8 @@ mod tests {
     fn cannot_dispatch_when_busy() {
         let mut rt = make_runtime();
         let task1 = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task1, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task1, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
         let task2 = TaskSpec::new(Uuid::new_v4(), "navigate");
         let result = rt.start_navigation(&task2, vec![Waypoint::new(20.0, 0.0)]);
         assert!(result.is_err());
@@ -479,7 +529,8 @@ mod tests {
     fn tick_moves_towards_waypoint() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
 
         // Tick a few times
         for _ in 0..5 {
@@ -494,14 +545,16 @@ mod tests {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         let task_id = task.task_id;
-        rt.start_navigation(&task, vec![Waypoint::new(0.5, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(0.5, 0.0)])
+            .unwrap();
 
         // Tick until completion (0.5m at max 1.5m/s → ~333ms)
         let mut completed = false;
         for _ in 0..50 {
             let events = rt.tick(100);
             for e in &events {
-                if matches!(e, RuntimeEvent::NavigationCompleted { task_id: tid } if *tid == task_id) {
+                if matches!(e, RuntimeEvent::NavigationCompleted { task_id: tid } if *tid == task_id)
+                {
                     completed = true;
                 }
             }
@@ -517,7 +570,8 @@ mod tests {
     fn emergency_stop_from_navigating() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
         rt.tick(100);
 
         rt.emergency_stop();
@@ -547,7 +601,8 @@ mod tests {
     fn cancel_task_returns_to_idle() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
         rt.tick(100);
 
         rt.cancel_task();
@@ -569,15 +624,21 @@ mod tests {
     fn critical_battery_triggers_estop() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
 
         // Force battery to critical
         rt.battery = 0.01;
         let events = rt.tick(100);
 
-        let has_alarm = events
-            .iter()
-            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Emergency }));
+        let has_alarm = events.iter().any(|e| {
+            matches!(
+                e,
+                RuntimeEvent::SafetyAlarm {
+                    grade: AlarmGrade::Emergency
+                }
+            )
+        });
         assert!(has_alarm);
         assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
     }
@@ -586,16 +647,22 @@ mod tests {
     fn warning_battery_decelerates() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
 
         // Set battery to warning level (between warning 0.15 and danger 0.08)
         rt.battery = 0.12;
         rt.tick(100);
 
         let events = rt.tick(100);
-        let has_warning = events
-            .iter()
-            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Warning }));
+        let has_warning = events.iter().any(|e| {
+            matches!(
+                e,
+                RuntimeEvent::SafetyAlarm {
+                    grade: AlarmGrade::Warning
+                }
+            )
+        });
         assert!(has_warning);
         // Should still be navigating (not stopped)
         assert_eq!(rt.state(), RobotInternalState::Navigating);
@@ -605,14 +672,20 @@ mod tests {
     fn caution_battery_reduces_speed() {
         let mut rt = make_runtime();
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
 
         // Set battery to caution level (between caution 0.20 and warning 0.15)
         rt.battery = 0.18;
         let events = rt.tick(100);
-        let has_caution = events
-            .iter()
-            .any(|e| matches!(e, RuntimeEvent::SafetyAlarm { grade: AlarmGrade::Caution }));
+        let has_caution = events.iter().any(|e| {
+            matches!(
+                e,
+                RuntimeEvent::SafetyAlarm {
+                    grade: AlarmGrade::Caution
+                }
+            )
+        });
         assert!(has_caution);
         assert_eq!(rt.state(), RobotInternalState::Navigating);
     }
@@ -645,7 +718,8 @@ mod tests {
             let mut rt = RobotRuntime::new(config);
             rt.initialize().unwrap();
             let task = TaskSpec::new(Uuid::nil(), "navigate");
-            rt.start_navigation(&task, vec![Waypoint::new(3.0, 4.0)]).unwrap();
+            rt.start_navigation(&task, vec![Waypoint::new(3.0, 4.0)])
+                .unwrap();
             let mut positions = Vec::new();
             for _ in 0..30 {
                 rt.tick(100);

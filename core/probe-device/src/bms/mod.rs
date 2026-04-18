@@ -162,7 +162,9 @@ mod tests {
     #[test]
     fn capability_empty_and_all() {
         assert_eq!(BmsCapability::empty().bits(), 0);
-        assert_eq!(BmsCapability::all().bits(), (1 << 11) - 1);
+        // 12 capabilities: 11 original (TASK-101) + CURRENT_LIMIT_REPORTING (TASK-103).
+        assert_eq!(BmsCapability::all().bits(), (1 << 12) - 1);
+        assert_eq!(BmsCapability::all().bits().count_ones(), 12);
     }
 
     #[test]
@@ -181,7 +183,7 @@ mod tests {
         let none = !BmsCapability::all();
         assert_eq!(none.bits(), 0);
         let without_cv = !BmsCapability::CELL_VOLTAGE;
-        // Only the 10 remaining declared capabilities remain set.
+        // Only the 11 remaining declared capabilities remain set.
         assert_eq!(
             without_cv.bits(),
             BmsCapability::all().bits() & !BmsCapability::CELL_VOLTAGE.bits(),
@@ -217,6 +219,7 @@ mod tests {
             BmsCapability::CHARGE_PROTECTION,
             BmsCapability::DISCHARGE_PROTECTION,
             BmsCapability::CONTACTOR_CONTROL,
+            BmsCapability::CURRENT_LIMIT_REPORTING,
         ];
         // Every flag must be a single bit and disjoint from the others.
         for (i, &a) in flags.iter().enumerate() {
@@ -716,5 +719,93 @@ mod tests {
         // in types.rs; finiteness is the only runtime-meaningful check left.
         assert!(TEMPERATURE_MIN_C.is_finite());
         assert!(TEMPERATURE_MAX_C.is_finite());
+    }
+
+    // ── Current limit (DCL/CCL, TASK-103) ─────────────────────────────
+
+    #[test]
+    fn current_limit_fields_default_none_without_capability() {
+        // Capability not declared → idle_frame leaves both as None.
+        let frame = StubBms::idle_frame(BmsCapability::SOC_REPORTING, 12, 3.7, 0);
+        assert!(frame.discharge_current_limit_a.is_none());
+        assert!(frame.charge_current_limit_a.is_none());
+        assert_eq!(frame.validate(), Ok(()));
+    }
+
+    #[test]
+    fn current_limit_fields_populated_with_capability() {
+        let caps = BmsCapability::SOC_REPORTING | BmsCapability::CURRENT_LIMIT_REPORTING;
+        let frame = StubBms::idle_frame(caps, 12, 3.7, 0);
+        assert!(frame.discharge_current_limit_a.is_some());
+        assert!(frame.charge_current_limit_a.is_some());
+        assert_eq!(frame.validate(), Ok(()));
+        assert_eq!(frame.validate_for_capabilities(caps, 12), Ok(()));
+    }
+
+    #[test]
+    fn validate_rejects_negative_discharge_current_limit() {
+        let mut frame = StubBms::idle_frame(BmsCapability::SOC_REPORTING, 12, 3.7, 0);
+        frame.discharge_current_limit_a = Some(-1.0);
+        assert!(matches!(
+            frame.validate(),
+            Err(ValidationError::BmsValueOutOfRange { field, .. }) if field == "discharge_current_limit_a"
+        ));
+    }
+
+    #[test]
+    fn validate_rejects_nan_charge_current_limit() {
+        let mut frame = StubBms::idle_frame(BmsCapability::SOC_REPORTING, 12, 3.7, 0);
+        frame.charge_current_limit_a = Some(f32::NAN);
+        assert!(matches!(
+            frame.validate(),
+            Err(ValidationError::BmsValueOutOfRange { field, .. }) if field == "charge_current_limit_a"
+        ));
+    }
+
+    #[test]
+    fn capability_gated_current_limit_requires_dcl() {
+        let caps = BmsCapability::SOC_REPORTING | BmsCapability::CURRENT_LIMIT_REPORTING;
+        let mut frame = StubBms::idle_frame(caps, 12, 3.7, 0);
+        frame.discharge_current_limit_a = None;
+        assert!(matches!(
+            frame.validate_for_capabilities(caps, 12),
+            Err(ValidationError::BmsMissingCapabilityField {
+                capability: "CURRENT_LIMIT_REPORTING",
+                field: "discharge_current_limit_a",
+            })
+        ));
+    }
+
+    #[test]
+    fn capability_gated_current_limit_requires_ccl() {
+        let caps = BmsCapability::SOC_REPORTING | BmsCapability::CURRENT_LIMIT_REPORTING;
+        let mut frame = StubBms::idle_frame(caps, 12, 3.7, 0);
+        frame.charge_current_limit_a = None;
+        assert!(matches!(
+            frame.validate_for_capabilities(caps, 12),
+            Err(ValidationError::BmsMissingCapabilityField {
+                capability: "CURRENT_LIMIT_REPORTING",
+                field: "charge_current_limit_a",
+            })
+        ));
+    }
+
+    #[test]
+    fn current_limit_fields_undeclared_capability_tolerates_none() {
+        // No CURRENT_LIMIT_REPORTING capability declared → None values
+        // are valid and validate_for_capabilities does not complain.
+        let caps = BmsCapability::SOC_REPORTING;
+        let frame = StubBms::idle_frame(caps, 12, 3.7, 0);
+        assert_eq!(frame.validate_for_capabilities(caps, 12), Ok(()));
+    }
+
+    #[test]
+    fn current_limit_zero_is_permitted() {
+        // Zero = "cannot deliver any current" — a valid state (e.g. pack
+        // at emergency low SoC). Not an error.
+        let mut frame = StubBms::idle_frame(BmsCapability::SOC_REPORTING, 12, 3.7, 0);
+        frame.discharge_current_limit_a = Some(0.0);
+        frame.charge_current_limit_a = Some(0.0);
+        assert_eq!(frame.validate(), Ok(()));
     }
 }
