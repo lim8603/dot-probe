@@ -26,6 +26,22 @@ use probe_device::contactor::{
 /// the cell vector is empty, and to a neutral `25.0 °C` when neither is
 /// available. Consumers that need the original raw frame should hold a
 /// reference to the [`BmsTelemetry`] separately.
+///
+/// # Pack topology (single-pack, aggregated view)
+///
+/// Today every field is a single scalar — the baseline assumption is a
+/// single battery pack. Multi-pack topologies (e.g. humanoid hot-swap
+/// with two parallel packs) are expected to be surfaced via the
+/// [`BmsPort`](probe_device::bms::BmsPort) implementation, which
+/// aggregates per-pack telemetry into one [`BmsTelemetry`] frame before
+/// the conversion runs. This keeps the safety / envelope path
+/// pack-count agnostic. A dedicated multi-pack / hot-swap task
+/// (planned for MS-009 / MS-010) will decide the aggregation rules
+/// (min `SoC`, summed `DCL`, worst-case temperature, swap-transient
+/// handling, …) and may introduce a `PackStatus` sub-struct that this
+/// type wraps. The current consumers should not assume pack count = 1,
+/// only that the fields describe whatever the adapter layer calls
+/// "the battery".
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatteryStatus {
     /// Timestamp of the underlying telemetry frame (ms, monotonic).

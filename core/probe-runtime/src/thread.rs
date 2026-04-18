@@ -1,8 +1,10 @@
 //! Shared threading primitives — heartbeat, shutdown, timing.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+use probe_robot::{HealthDemand, MotionEnvelope};
 
 // ── Shutdown Signal ────────────────────────────────────────────────────
 
@@ -177,6 +179,87 @@ impl Default for SharedSafetyState {
     }
 }
 
+// ── Health State ────────────────────────────────────────────────────────
+
+/// Shared health signals published alongside [`SharedSafetyState`].
+///
+/// While [`SharedSafetyState`] drives hot-path motion gating (full-stop
+/// on Emergency / Critical), [`SharedHealthState`] carries the two
+/// auxiliary outputs the control thread and fleet telemetry need:
+///
+/// - [`MotionEnvelope`] — dynamic acceleration / velocity cap derived
+///   from the power envelope. Consumed by
+///   [`VelocityShaper`](probe_robot::motion::VelocityShaper) every tick.
+/// - [`HealthDemand`] — orthogonal charge / thermal / service
+///   requests published periodically to the fleet.
+///
+/// Both fields are guarded by their own `Mutex` so publishers and
+/// readers do not contend on the same critical section. Critical
+/// sections hold each mutex only for the duration of a `Copy` struct
+/// read / write — cheap compared to the safety-loop period.
+#[derive(Debug, Clone)]
+pub struct SharedHealthState {
+    envelope: Arc<Mutex<MotionEnvelope>>,
+    demand: Arc<Mutex<HealthDemand>>,
+}
+
+impl SharedHealthState {
+    /// Construct with permissive defaults: [`MotionEnvelope::UNRESTRICTED`]
+    /// and [`HealthDemand::NONE`]. Safety-thread publishes the real
+    /// values once the first tick executes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            envelope: Arc::new(Mutex::new(MotionEnvelope::UNRESTRICTED)),
+            demand: Arc::new(Mutex::new(HealthDemand::NONE)),
+        }
+    }
+
+    /// Publish a new motion envelope. Called by the safety thread each
+    /// cycle after running the power envelope monitor.
+    pub fn set_envelope(&self, envelope: MotionEnvelope) {
+        let mut guard = self
+            .envelope
+            .lock()
+            .expect("SharedHealthState::envelope mutex poisoned");
+        *guard = envelope;
+    }
+
+    /// Read the latest motion envelope. The returned value is a `Copy`
+    /// snapshot so the mutex is released before the caller uses it.
+    #[must_use]
+    pub fn envelope(&self) -> MotionEnvelope {
+        *self
+            .envelope
+            .lock()
+            .expect("SharedHealthState::envelope mutex poisoned")
+    }
+
+    /// Publish a new health demand record.
+    pub fn set_demand(&self, demand: HealthDemand) {
+        let mut guard = self
+            .demand
+            .lock()
+            .expect("SharedHealthState::demand mutex poisoned");
+        *guard = demand;
+    }
+
+    /// Read the latest health demand record.
+    #[must_use]
+    pub fn demand(&self) -> HealthDemand {
+        *self
+            .demand
+            .lock()
+            .expect("SharedHealthState::demand mutex poisoned")
+    }
+}
+
+impl Default for SharedHealthState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ── TickTimer ──────────────────────────────────────────────────────────
 
 /// Fixed-interval tick timer that compensates for execution time.
@@ -304,6 +387,36 @@ mod tests {
             SharedSafetyState::from_alarm_grade(None),
             SharedSafetyState::NORMAL,
         );
+    }
+
+    #[test]
+    fn health_state_defaults_are_permissive() {
+        let hs = SharedHealthState::new();
+        assert_eq!(hs.envelope(), MotionEnvelope::UNRESTRICTED);
+        assert_eq!(hs.demand(), HealthDemand::NONE);
+    }
+
+    #[test]
+    fn health_state_publishes_envelope_and_demand() {
+        let hs = SharedHealthState::new();
+        let env = MotionEnvelope::new(1.2, 0.8, 0.6);
+        let demand = HealthDemand {
+            charge: probe_robot::ChargeDemand::Warning,
+            thermal: probe_robot::ThermalDemand::Monitor,
+            service: probe_robot::ServiceDemand::ChargerNotProgressing,
+        };
+        hs.set_envelope(env);
+        hs.set_demand(demand);
+        assert_eq!(hs.envelope(), env);
+        assert_eq!(hs.demand(), demand);
+    }
+
+    #[test]
+    fn health_state_clone_shares_storage() {
+        let hs1 = SharedHealthState::new();
+        let hs2 = hs1.clone();
+        hs1.set_envelope(MotionEnvelope::FULL_STOP);
+        assert_eq!(hs2.envelope(), MotionEnvelope::FULL_STOP);
     }
 
     #[test]

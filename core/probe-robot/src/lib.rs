@@ -29,7 +29,7 @@ pub mod types;
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
-pub use health::{ChargeDemand, HealthDemand, ServiceDemand, ThermalDemand};
+pub use health::{ChargeDemand, HealthDemand, ServiceDemand, SocThresholds, ThermalDemand};
 pub use kinematics::{
     DifferentialFK, DoubleSteerFK, ForwardKinematics, MecanumFK, SingleSteerFK,
     create_forward_kinematics, delta_theta, normalize_angle,
@@ -46,6 +46,8 @@ pub use power_envelope::{
     DEFAULT_AMPERES_PER_MPS2, DEFAULT_MAX_ANGULAR_ACCEL, DEFAULT_MAX_LINEAR_ACCEL, DerateTable,
     PowerEnvelope, PowerEnvelopeConfig,
 };
+pub use probe_device::bms::{BmsProtectionFlags, ChargeState};
+pub use probe_device::contactor::ContactorState;
 pub use probe_device::sensor::{ImuPort, ScannerPort, StubImu, StubScanner};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};

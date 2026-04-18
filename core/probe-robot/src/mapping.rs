@@ -129,6 +129,13 @@ pub enum InterlockViolation {
     EmergencyStopInput,
     /// Battery is in a charge-state transient (`PreCharging` /
     /// `Balancing` / `Fault`) that does not permit motion.
+    ///
+    /// [`ChargeState::Charging`] is intentionally *not* listed: some
+    /// BMS adapters flip to `Charging` whenever `pack_current < 0`,
+    /// which includes regenerative braking. Electrical coupling to an
+    /// external charger is instead judged exclusively by
+    /// [`InterlockViolation::ChargeContactorConducting`], so regen
+    /// may continue while the charge contactor stays open.
     BatteryStateBlocksMotion,
 }
 
@@ -145,9 +152,19 @@ impl InterlockViolation {
 /// Pure function that evaluates the three bank-level interlock rules
 /// against the current [`BatteryStatus`] / [`ContactorBankStatus`].
 ///
-/// Returns the first violated rule in priority order: charge-conducting
-/// first (electrical hazard), then E-Stop (upstream control), then
-/// battery-state gate. Returns `None` when no rule is violated.
+/// Priority order (first violated rule wins):
+///
+/// 1. [`InterlockViolation::ChargeContactorConducting`] — electrical
+///    hazard; an externally coupled charger must stop motion
+///    regardless of the reported BMS state.
+/// 2. [`InterlockViolation::EmergencyStopInput`] — upstream wired
+///    E-Stop assertion on the contactor bank.
+/// 3. [`InterlockViolation::BatteryStateBlocksMotion`] — battery-side
+///    transient states (`PreCharging` / `Balancing` / `Fault`).
+///    [`ChargeState::Charging`] alone does not block motion — see the
+///    variant doc for the regen-braking rationale.
+///
+/// Returns `None` when no rule is violated.
 #[must_use]
 pub fn check_interlocks(
     battery: &BatteryStatus,
@@ -159,12 +176,10 @@ pub fn check_interlocks(
     if bank.estop_asserted {
         return Some(InterlockViolation::EmergencyStopInput);
     }
-    if !battery.charge_state.allows_motion()
-        && !matches!(
-            battery.charge_state,
-            ChargeState::Idle | ChargeState::Discharging
-        )
-    {
+    if matches!(
+        battery.charge_state,
+        ChargeState::PreCharging | ChargeState::Balancing | ChargeState::Fault,
+    ) {
         return Some(InterlockViolation::BatteryStateBlocksMotion);
     }
     None
@@ -415,6 +430,19 @@ mod tests {
     }
 
     #[test]
+    fn interlock_battery_balancing_blocks_motion() {
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Balancing,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus::UNKNOWN;
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::BatteryStateBlocksMotion),
+        );
+    }
+
+    #[test]
     fn interlock_battery_fault_blocks_motion() {
         let battery = BatteryStatus {
             charge_state: ChargeState::Fault,
@@ -424,6 +452,40 @@ mod tests {
         assert_eq!(
             check_interlocks(&battery, &bank),
             Some(InterlockViolation::BatteryStateBlocksMotion),
+        );
+    }
+
+    #[test]
+    fn interlock_battery_charging_alone_does_not_block_motion() {
+        // Regression guard: some BMS adapters flip to `Charging` during
+        // regenerative braking (pack_current < 0) while the charge
+        // contactor stays open. Interlock must allow motion in that
+        // scenario — the contactor path remains the authoritative gate
+        // for "externally coupled to a charger".
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Charging,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus::UNKNOWN;
+        assert_eq!(check_interlocks(&battery, &bank), None);
+    }
+
+    #[test]
+    fn interlock_charging_with_contactor_closed_is_electrical_hazard() {
+        // The other half of the regen split: when the charge contactor
+        // *is* closed, the hazard is real and must trip — via the
+        // contactor rule, not the battery-state rule.
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Charging,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::ChargeContactorConducting),
         );
     }
 

@@ -236,10 +236,21 @@ impl SafetyMonitor {
 
     /// Set battery thresholds with validation.
     ///
-    /// Must satisfy: `0 < emergency < danger < warning < caution ≤ 1.0`.
-    /// Returns `Err` if the ordering is violated. Also clears any
-    /// latched SoC band so the next [`check`](Self::check) re-evaluates
-    /// against the new thresholds cleanly.
+    /// Must satisfy all of the following:
+    ///
+    /// - `0 < emergency < danger < warning < caution ≤ 1.0` (strict
+    ///   ordering).
+    /// - `caution − warning ≥ BAND_HYSTERESIS_DELTA` — otherwise the
+    ///   Warning recovery exit (`warning + BAND_HYSTERESIS_DELTA`) would
+    ///   sit above the Caution entry, making Warning stick in a range
+    ///   the classifier would otherwise call Caution.
+    /// - `caution + BAND_HYSTERESIS_DELTA ≤ 1.0` — `SoC` is normalized
+    ///   to `[0, 1]`, so an unreachable Caution exit above 1.0 would
+    ///   leave the latch permanently stuck.
+    ///
+    /// Returns `Err` if any invariant is violated. On success also
+    /// clears the latched `SoC` band so the next [`check`](Self::check)
+    /// re-evaluates against the new thresholds cleanly.
     pub fn set_battery_thresholds(
         &mut self,
         caution: f64,
@@ -257,6 +268,18 @@ impl SafetyMonitor {
             && caution <= 1.0)
         {
             return Err("must satisfy: 0 < emergency < danger < warning < caution <= 1.0");
+        }
+        if caution - warning < BAND_HYSTERESIS_DELTA {
+            return Err(
+                "caution - warning must be >= BAND_HYSTERESIS_DELTA (0.03) so the \
+                 Warning recovery exit stays below the Caution entry",
+            );
+        }
+        if caution + BAND_HYSTERESIS_DELTA > 1.0 {
+            return Err(
+                "caution + BAND_HYSTERESIS_DELTA (0.03) must stay <= 1.0 so the \
+                 Caution recovery exit is reachable within [0, 1] SoC",
+            );
         }
         self.battery_emergency_threshold = emergency;
         self.battery_danger_threshold = danger;
@@ -337,6 +360,12 @@ impl SafetyMonitor {
     ///
     /// **Fail-safe**: NaN or infinite SoC produces `Emergency` via the
     /// SoC band classifier.
+    ///
+    /// **Side effect**: advances the internal `SoC` band latch on every
+    /// call, even when a higher-severity signal from another source
+    /// wins. This keeps the latch consistent with the freshest battery
+    /// reading so later ticks — after the other signal clears — recover
+    /// through the hysteresis path rather than from a stale band.
     #[must_use]
     pub fn check(
         &mut self,
@@ -610,6 +639,33 @@ mod tests {
         assert!(
             monitor
                 .set_battery_thresholds(f64::NAN, 0.30, 0.15, 0.05)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn threshold_narrow_caution_warning_gap_rejected() {
+        // caution - warning = 0.02 < BAND_HYSTERESIS_DELTA (0.03). With
+        // this gap the Warning exit (warning + 0.03 = 0.18) would sit
+        // above the Caution entry (0.17), which breaks the hysteresis
+        // invariant.
+        let mut monitor = SafetyMonitor::new();
+        assert!(
+            monitor
+                .set_battery_thresholds(0.17, 0.15, 0.08, 0.03)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn threshold_caution_exit_above_one_rejected() {
+        // caution + BAND_HYSTERESIS_DELTA > 1.0 means the Caution
+        // recovery exit is unreachable (SoC ≤ 1.0), so the latch would
+        // never release.
+        let mut monitor = SafetyMonitor::new();
+        assert!(
+            monitor
+                .set_battery_thresholds(0.99, 0.30, 0.15, 0.05)
                 .is_err()
         );
     }

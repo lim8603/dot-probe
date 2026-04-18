@@ -25,6 +25,7 @@
 use probe_device::bms::ChargeState;
 
 use crate::snapshot::BatteryStatus;
+use crate::types::AlarmGrade;
 
 /// Configuration for the charge-progress monitor. Defaults are calibrated
 /// from the TASK-103 / session #032 essence decisions.
@@ -71,6 +72,22 @@ pub enum ChargeProgressFault {
     /// `no_current_window_ms` while Charging — suspect welded-open
     /// contactor / charger off / cable disconnect.
     NoCurrentFlow { elapsed_ms: u64 },
+}
+
+impl ChargeProgressFault {
+    /// Alarm grade a progress fault should raise. Both variants map to
+    /// [`AlarmGrade::Warning`]: the pack is still safe to operate, but
+    /// the fleet must take action (release this charger, schedule a
+    /// service check) before the pack gets stranded at low SoC.
+    ///
+    /// The grade is intentionally the same for both variants — they
+    /// are different diagnoses of the same "charge session is not
+    /// working" symptom, and consumers rarely need to discriminate via
+    /// the grade itself (they inspect the enum variant directly).
+    #[must_use]
+    pub const fn grade(self) -> AlarmGrade {
+        AlarmGrade::Warning
+    }
 }
 
 /// Internal tracking state. `Inactive` while the pack is not charging;
