@@ -6,10 +6,10 @@
 | 관련 Milestone | MS-004 (Phase 5) |
 | 관련 ADR | ADR-005 (ISO 3691-4 Safety Speed), ADR-006 §1.2 (Device Port), ADR-012 (2-Layer Device), ADR-015 (Fleet Server Internal) |
 | 담당 | Forge |
-| 상태 | In Progress (7/10 steps) |
+| 상태 | In Progress (8/10 steps) |
 | 의존 | TASK-101 (BmsPort), TASK-102 (ContactorPort), TASK-027 (AlarmGrade 5단계) |
 | 시작일 | 2026-04-18 |
-| 세션 | #032, #033, #034 |
+| 세션 | #032, #033, #034, #035 |
 
 ---
 
@@ -200,10 +200,25 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 
 **결과**: probe-robot 304 → 332 tests (+28), probe-runtime 29 → 34 tests (+5), workspace 1098 → **1135 tests (+37), 0 failed, clippy 0 errors**.
 
-### Phase G — VelocityShaper dynamic cap
+### Phase G — VelocityShaper dynamic cap ✅ (Step 8, 세션 #035)
 
-- MotionEnvelope 수신 → 기존 accel ramp 와 min 합성
-- 기본 envelope (무제약) 제공
+**본 구현**:
+
+- `VelocityShaper::shape_with_envelope(target, envelope, dt)` 신규 — `shape()` 는 `shape_with_envelope(target, MotionEnvelope::UNRESTRICTED, dt)` 로 delegate. 기존 60+ 호출처 · 테스트 무중단. parity 회귀 가드 `shape_with_envelope_unrestricted_matches_shape`.
+- **가속 cap**: `effective_accel = profile.accel.min(envelope.max_accel)` — linear / angular 각 축. 매 tick 진입 시 stale `accel_linear/lateral/angular` 를 `[-profile.decel, effective_accel_cap]` 범위로 clamp — jerk-limited S-curve 연속성 유지.
+- **감속 cap 제외**: `profile.linear_decel / angular_decel` 그대로 유지 — 브레이크는 BMS 출력과 무관하게 항상 가능해야 안전. 회생 제동 CCL 제약은 현재 단일 accel 필드 MotionEnvelope 스키마로 표현 불가 — TASK-104 후속에서 스키마 확장 여지 (`max_regen_accel` 분리 필드 고려).
+- **velocity_factor 이중 적용**: (1) `target_eff = target.scaled(factor)` 로 ramp 가 자연스러운 경로로 수렴, (2) `effective_max_* = profile.max_* × factor` 로 `clamp_speed` 천장에도 반영. MotionEnvelope::min 이 `[0,1]` 보장 + `sanitize_velocity_factor` (NaN/음수→0, >1→1) 이중 방어.
+- **jerk 무관**: motor/load mechanical 특성이라 envelope 와 독립. `envelope_preserves_jerk_limit` 로 가드.
+- **Dead-zone vs effective max 상호작용**: envelope 이 `max_speed` 를 `min_speed` 아래로 끌어내리는 케이스에서 `clamp_speed` 의 `debug_assert!(min <= max)` 가 트립되지 않도록 `lin_min = lin_min.min(effective_max_linear)` 패턴으로 dead-zone 을 effective 천장까지만 사용. `envelope_full_stop_with_nonzero_target_honours_dead_zone` 로 regression guard.
+- **Fail-safe**: `sanitize_accel_cap` (NaN/음수→0) + `sanitize_velocity_factor` (NaN/음수→0, >1→1). `MotionEnvelope::UNRESTRICTED` 는 identity, 모든 accel 은 `+INFINITY`, factor=1.0 이라 profile 유지.
+- **RobotRuntime 결선**: `RobotRuntime::tick_with_envelope(delta_ms, envelope)` 신규 — `tick(delta_ms)` 는 UNRESTRICTED delegate. Navigating 분기에서 `shaper.shape(...)` → `shaper.shape_with_envelope(...)` 로 교체. Emergency/Critical short-circuit 은 envelope 과 독립 (early-return 보존, 빠른 정지 unaffected). regression guard `envelope_does_not_delay_emergency_stop`.
+- **control_thread 결선**: `control_thread::spawn` 시그니처에 `health_state: SharedHealthState` 파라미터 추가. `control_loop` 가 매 tick `health_state.envelope()` 을 `Copy` 읽기로 가져와 `runtime.tick_with_envelope(delta_ms, envelope)` 에 전달. 섹션 주석 번호 4~7 → 5~8 로 밀어 envelope 샘플 step 과 일관 유지. `RobotProcess::spawn` 이 `safety_handle.health_state.clone()` 을 `control_thread::spawn` 에 연결.
+- **Integration smoke test** (`control_thread::envelope_flows_into_control_loop`): spawn 후 Initialize + StartNavigation 명령 전에 `health_state.set_envelope(MotionEnvelope::FULL_STOP)` 를 적용하고, 이후 200ms 내 `RuntimeEvent::PositionUpdated.velocity` 가 `< 1e-6` 임을 검증. `SharedHealthState::envelope()` 이 control loop 에서 매 tick 읽히는 path 를 end-to-end 로 guard.
+
+**추가 발견 (Human 질문으로 발굴)**:
+
+
+**결과**: probe-robot 332 → 354 tests (+22), probe-runtime 34 → 35 tests (+1), workspace 1135 → **1158 tests (+23), 0 failed, clippy 0 errors, fmt 적용**.
 
 ### Phase H — 통합 테스트
 

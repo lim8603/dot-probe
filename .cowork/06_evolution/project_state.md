@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress |
-| 활성 Task | TASK-103 (In Progress, 7/10 steps) — Step 8 부터 재개 예정 |
+| 활성 Task | TASK-103 (In Progress, 8/10 steps) — Step 9 부터 재개 예정 |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-18_006.md (#034) |
+| 참조 세션 로그 | session_2026-04-18_007.md (#035) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,12 +42,12 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 진행, **1135 tests (+37 이번 세션)**. 세션 #034 에서 **TASK-103 Step 7 완료** — (1) Step 6 이월 리스크 선행 처리: interlock `BatteryStateBlocksMotion` 룰을 `PreCharging|Balancing|Fault` 로 축소 (`Charging` 제외 → 회생 제동 허용), `set_battery_thresholds` 에 band-width validation 추가, `check()` 부작용 doc 보강. (2) `SafetyInputs` 에 `Mutex<BatteryStatus>` + `Mutex<ContactorBankStatus>` snapshot 필드 추가 (arc-swap 보류, std Mutex 선택). (3) `SharedHealthState` 신설 — `Mutex<MotionEnvelope>` + `Mutex<HealthDemand>`. (4) `HealthDemand::from_signals()` + `SocThresholds` + sub-enum 빌더 추가. (5) safety_thread 에서 `SafetyMonitor` + `PowerEnvelope` + `ChargeProgressMonitor` 3 monitor 구동, worst-wins alarm 합성, demand 조립. (6) `BatteryStatus` doc 에 단일 팩 aggregated view + 멀티팩 확장 여지 명시. **0 failed, workspace clippy 0 errors**. 다음: Step 8 (VelocityShaper dynamic cap — MotionEnvelope 수신).
+**Build Phase 진행 중.** MS-004 Phase 5 진행, **1158 tests (+23 이번 세션)**. 세션 #035 에서 **TASK-103 Step 8 완료** — VelocityShaper dynamic cap 결선. (1) `VelocityShaper::shape_with_envelope(target, envelope, dt)` 신규 — accel cap (profile × envelope min), decel 은 profile 유지(브레이크 무게), velocity_factor 가 target scale + max-speed clamp 이중 적용, stale accel 매 tick clamp. `shape()` 는 UNRESTRICTED delegate. (2) `RobotRuntime::tick_with_envelope(delta_ms, envelope)` 신규, Navigating 분기에서 envelope 적용. Emergency short-circuit 은 envelope 과 독립. (3) `control_thread::spawn` 에 `SharedHealthState` 파라미터 추가, 매 tick `health_state.envelope()` 을 runtime 에 전달. `RobotProcess` 가 safety_handle.health_state 를 연결. (4) envelope flow smoke test (FULL_STOP → 속도 0). (5) 추가 발견: 브레이크 power-logic (off/on) 옵션 미모델링 — MS-010 TASK-089B 후보로 분리. **0 failed, workspace clippy 0 errors**. 다음: Step 9 (probe-tests 통합 시나리오 4건).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-103 진행 (2026-04-18 #034)**: Safety Degrade + Health Demand 체계. Step 7 완료 (SafetyInputs snapshot + SharedHealthState + 3 monitor 통합 + Step 6 이월 리스크 해결, +37 tests). **Step 8 (VelocityShaper dynamic cap) 부터 재개**. 전체 설계는 `tasks/TASK-103.md` 에 보존
+- **TASK-103 진행 (2026-04-18 #035)**: Safety Degrade + Health Demand 체계. Step 8 완료 (VelocityShaper dynamic cap + control_thread envelope 플로우 통합, +23 tests). **Step 9 (probe-tests 통합 시나리오 4건) 부터 재개**. 전체 설계는 `tasks/TASK-103.md` 에 보존
 - **TASK-102 완료 (2026-04-18 #031)**: ContactorPort trait + types + StubContactorBank, `core/probe-device/src/contactor/` 모듈, 83 tests. Welded semantic 분리
 - **TASK-101 완료 (2026-04-18 #030)**: BmsPort trait + 데이터 타입 + StubBms, `core/probe-device/src/bms/` 모듈, 58 tests (세션 #032 에 +8 amendment → 66)
 - **ADR-013 Amendment 2026-04-18**: device 카테고리 Port 슬롯은 신규 크레이트 신설 X, `probe-device::{slot}` 모듈로 시작 (BMS + Contactor 두 사례 적용) — MS-010 일괄 해체 시점에 분리
@@ -61,7 +61,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal | Forge | In Progress (7/10) | 2026-04-18 | **Step 8**: VelocityShaper dynamic cap — `SharedHealthState::envelope()` 수신 + 기존 accel ramp 와 `min` 합성 |
+| TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal | Forge | In Progress (8/10) | 2026-04-18 | **Step 9**: probe-tests 통합 시나리오 4건 (battery drain, stagnation, charge contactor interlock, thermal runaway) |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -71,20 +71,22 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-103 재개 — Step 8**: `VelocityShaper` 에 dynamic cap 결선. `SharedHealthState::envelope()` 을 tick 마다 읽어 기존 accel ramp 와 `min` 합성. control_thread + runtime.rs 통합. 기본 envelope (무제약) 유지
-2. TASK-103 이어서: Step 9 (probe-tests 통합 시나리오 4건 + clippy/fmt) → Step 10 (문서 동기화 + TASK-101 amendment 표기 + Phase E 계획/실제 불일치 정리)
+1. **TASK-103 재개 — Step 9**: probe-tests 통합 시나리오 4건 — (1) battery drain → speed+envelope 동시 축소, (2) charge 시작 → stagnation → Warning + `ServiceDemand::ChargerNotProgressing` (stagnation window 테스트용 축소 주입 필요), (3) charge contactor 닫힘 → motion=0, (4) ThermalRunaway 플래그 → Critical + `ThermalDemand::Evacuate`
+2. TASK-103 Step 10: 문서 동기화 + TASK-101 amendment 표기 + Phase E 계획/실제 불일치 정리 (safety.rs 폴더 전환 미이행 반영) + ADR-005 amendment 여부 검토
 3. TASK-103 완료 후 MS-004 Phase 5: **TASK-100** (probe-system) / MS-003 병렬 **TASK-014** (PostgreSQL)
+4. MS-010 신규 TASK 후보: `TASK-089B — BrakePort + power-logic 옵션` (off/on 브레이크 전원 유형 모델링, Step 8 세션 #035 에서 Human 발굴)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #034 (2026-04-18)**: **TASK-103 Step 7 완료** — SafetyInputs atomic snapshot + SharedHealthState + 3 monitor 통합. (1) Step 6 이월 리스크 1/3/5 선행 해결. (2) `SafetyInputs` 에 `Mutex<BatteryStatus>` + `Mutex<ContactorBankStatus>` 필드 (arc-swap 보류, std Mutex). (3) `SharedHealthState` 신설 — envelope + demand Mutex. (4) `HealthDemand::from_signals()` + `SocThresholds` + 3축 빌더. (5) safety_thread 에서 `SafetyMonitor` + `PowerEnvelope` + `ChargeProgressMonitor` 3 monitor 구동, worst-wins alarm (safety+progress), demand 조립. (6) `BatteryStatus` doc 에 단일 팩 aggregated view + 멀티팩 확장 여지. **1135 tests (+37), 0 failed, workspace clippy 0 errors**
-- **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터. `check(&BatteryStatus, &ContactorBankStatus, estop_active) -> Option<AlarmGrade>`. SoC band hysteresis (Caution 20↔23%, Warning 15↔18%), worst-wins 집계. **1098 tests (+16), 0 failed**
-- **재개 지점**: **Step 8 — VelocityShaper dynamic cap**. `SharedHealthState::envelope()` 을 tick 마다 읽어 기존 accel ramp 와 `min` 합성. control_thread + runtime.rs 통합. 기본 envelope (무제약) 유지
+- **세션 #035 (2026-04-18)**: **TASK-103 Step 8 완료** — VelocityShaper dynamic cap. (1) `shape_with_envelope(target, envelope, dt)` 신규 + `shape()` 는 UNRESTRICTED delegate. Accel cap = profile.accel × envelope min (decel 은 profile 유지 — 브레이크 무게), velocity_factor 이중 적용 (target scale + max-speed clamp), stale accel 매 tick clamp. (2) `RobotRuntime::tick_with_envelope(delta_ms, envelope)` 신규 + `tick()` delegate. Emergency short-circuit 은 envelope 독립. (3) `control_thread::spawn` 에 `SharedHealthState` 파라미터, 매 tick `health_state.envelope()` 샘플 → `tick_with_envelope`. `RobotProcess` 가 safety_handle.health_state 연결. (4) `envelope_flows_into_control_loop` smoke test (FULL_STOP → velocity=0). (5) 추가 발견: 브레이크 power-logic (off/on) 옵션 미모델링 — MS-010 `TASK-089B` 후보로 분리. **1158 tests (+23), 0 failed, clippy 0 errors**
+- **세션 #034 (2026-04-18)**: **TASK-103 Step 7 완료** — SafetyInputs atomic snapshot + SharedHealthState + 3 monitor 통합 (상세는 세션 로그)
+- **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터, SoC band hysteresis, worst-wins 집계
+- **재개 지점**: **Step 9 — probe-tests 통합 시나리오 4건**. stagnation 시나리오는 `ChargeProgressConfig` window 테스트용 축소 주입 선행 필요
 - **참조**: 전체 설계는 `.cowork/04_implementation/tasks/TASK-103.md` (Phase A~I + 본질 결정 9건 + 산출물 리스트)
-- **다음**: TASK-103 Step 8~10 (같은 Task 내) → TASK-100 → MS-003 TASK-014
+- **다음**: TASK-103 Step 9~10 (같은 Task 내) → TASK-100 → MS-003 TASK-014. MS-010 에 `TASK-089B (BrakePort + power-logic)` 추가 검토
 
 ---
 
@@ -207,6 +209,10 @@
 | `core/probe-runtime/src/safety_thread.rs` | `SafetyInputs` 에 `Mutex<BatteryStatus>` + `Mutex<ContactorBankStatus>` 필드 + snapshot API. `SafetyThreadConfig` 에 `power_envelope` / `charge_progress` / `soc_thresholds` 추가. `safety_loop` 에서 3 monitor 구동 + worst-wins alarm + demand 조립. `SafetyThreadHandle` 에 `health_state` + `motion_envelope()` / `health_demand()` accessor. panic 가드 `FULL_STOP` envelope 추가. 기존 `battery_status_from_scalar` 통합. 7 신규 tests | TASK-103 Step 7 |
 | `.cowork/04_implementation/tasks/TASK-103.md` (신규) | 전체 essence 결정 Q1~Q9 + 10단계 구현 계획 + 산출물 리스트 | TASK-103 Step 1 |
 | `.cowork/04_implementation/task_registry.md` + `milestones/MS-004_Robot_Control_Enrichment.md` | TASK-103 제목 갱신 (Safety Degrade + Health Demand 구조 명시) | TASK-103 Step 1 |
+| `core/probe-robot/src/motion.rs` | `shape_with_envelope(target, envelope, dt)` 신규. `shape()` 는 `shape_with_envelope(UNRESTRICTED)` delegate. accel cap = profile × envelope min, decel 은 profile 유지 (브레이크 무게), velocity_factor 가 target scale + max-speed clamp 이중 적용, 매 tick stale accel 상태 clamp, dead-zone `min` 을 effective `max` 로 clip (clamp_speed debug_assert 회피). `sanitize_accel_cap` / `sanitize_velocity_factor` 헬퍼. 17 신규 tests | TASK-103 Step 8 |
+| `core/probe-robot/src/runtime.rs` | `tick_with_envelope(delta_ms, envelope)` 신규. `tick(delta_ms)` 는 UNRESTRICTED delegate. Navigating 분기의 `shaper.shape` → `shaper.shape_with_envelope`. Emergency/Critical short-circuit 은 envelope 과 독립 (early-return 보존). 5 신규 tests | TASK-103 Step 8 |
+| `core/probe-runtime/src/control_thread.rs` | `spawn(...)` 시그니처에 `health_state: SharedHealthState` 파라미터 추가. `control_loop` 가 매 tick `health_state.envelope()` 읽어 `runtime.tick_with_envelope` 에 전달. 기존 spawn 테스트 3건 업데이트 + `envelope_flows_into_control_loop` smoke test (FULL_STOP envelope → PositionUpdated.velocity=0). control_loop 섹션 넘버 4~7 → 5~8 정리 | TASK-103 Step 8 |
+| `core/probe-runtime/src/process.rs` | `RobotProcess::spawn` 이 `safety_handle.health_state.clone()` 을 `control_thread::spawn` 에 전달 | TASK-103 Step 8 |
 
 ---
 
