@@ -175,7 +175,10 @@ mod tests {
     #[test]
     fn works_with_enum() {
         #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-        enum Signal { Ok, Error }
+        enum Signal {
+            Ok,
+            Error,
+        }
 
         let mut d = Debounce::new(3);
         d.update(Signal::Error);

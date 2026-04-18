@@ -43,8 +43,16 @@ impl PartialOrd for AStarEntry {
 impl Ord for AStarEntry {
     fn cmp(&self, other: &Self) -> Ordering {
         // Reverse for min-heap. NaN is treated as INFINITY (worst priority).
-        let a = if self.f_score.is_nan() { f64::INFINITY } else { self.f_score };
-        let b = if other.f_score.is_nan() { f64::INFINITY } else { other.f_score };
+        let a = if self.f_score.is_nan() {
+            f64::INFINITY
+        } else {
+            self.f_score
+        };
+        let b = if other.f_score.is_nan() {
+            f64::INFINITY
+        } else {
+            other.f_score
+        };
         b.partial_cmp(&a).unwrap_or(Ordering::Equal)
     }
 }
@@ -63,46 +71,55 @@ pub struct PathResult {
 impl RouteGraph {
     /// Build from raw nodes and links.
     #[must_use]
-    pub fn from_nodes_and_links(
-        nodes: Vec<RouteNode>,
-        links: &[RouteLink],
-    ) -> Self {
+    pub fn from_nodes_and_links(nodes: Vec<RouteNode>, links: &[RouteLink]) -> Self {
         let node_map: HashMap<String, RouteNode> =
             nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
         for link in links {
-            let cost = link.cost.unwrap_or_else(|| {
-                Self::euclidean_cost(&node_map, &link.from, &link.to)
-            });
+            let cost = link
+                .cost
+                .unwrap_or_else(|| Self::euclidean_cost(&node_map, &link.from, &link.to));
 
             match link.direction {
                 Direction::Forward => {
-                    adjacency.entry(link.from.clone()).or_default().push(Neighbor {
-                        node_id: link.to.clone(),
-                        cost,
-                        link_id: link.id.clone(),
-                    });
+                    adjacency
+                        .entry(link.from.clone())
+                        .or_default()
+                        .push(Neighbor {
+                            node_id: link.to.clone(),
+                            cost,
+                            link_id: link.id.clone(),
+                        });
                 }
                 Direction::Backward => {
                     // Backward: only to → from direction is traversable.
-                    adjacency.entry(link.to.clone()).or_default().push(Neighbor {
-                        node_id: link.from.clone(),
-                        cost,
-                        link_id: link.id.clone(),
-                    });
+                    adjacency
+                        .entry(link.to.clone())
+                        .or_default()
+                        .push(Neighbor {
+                            node_id: link.from.clone(),
+                            cost,
+                            link_id: link.id.clone(),
+                        });
                 }
                 Direction::Bidirectional => {
-                    adjacency.entry(link.from.clone()).or_default().push(Neighbor {
-                        node_id: link.to.clone(),
-                        cost,
-                        link_id: link.id.clone(),
-                    });
-                    adjacency.entry(link.to.clone()).or_default().push(Neighbor {
-                        node_id: link.from.clone(),
-                        cost,
-                        link_id: link.id.clone(),
-                    });
+                    adjacency
+                        .entry(link.from.clone())
+                        .or_default()
+                        .push(Neighbor {
+                            node_id: link.to.clone(),
+                            cost,
+                            link_id: link.id.clone(),
+                        });
+                    adjacency
+                        .entry(link.to.clone())
+                        .or_default()
+                        .push(Neighbor {
+                            node_id: link.from.clone(),
+                            cost,
+                            link_id: link.id.clone(),
+                        });
                 }
             }
         }
@@ -118,11 +135,7 @@ impl RouteGraph {
     /// # Errors
     ///
     /// Returns `RouteNodeNotFound` if start/goal are unknown, or `NoPath` if unreachable.
-    pub fn shortest_path(
-        &self,
-        start: &str,
-        goal: &str,
-    ) -> Result<PathResult, WorldError> {
+    pub fn shortest_path(&self, start: &str, goal: &str) -> Result<PathResult, WorldError> {
         if !self.nodes.contains_key(start) {
             return Err(WorldError::RouteNodeNotFound(start.to_owned()));
         }
@@ -150,7 +163,10 @@ impl RouteGraph {
                 return Ok(Self::reconstruct_path(&came_from, &g_score, start, goal));
             }
 
-            let current_g = g_score.get(&current.node_id).copied().unwrap_or(f64::INFINITY);
+            let current_g = g_score
+                .get(&current.node_id)
+                .copied()
+                .unwrap_or(f64::INFINITY);
 
             // Skip stale entries: this node was already expanded with a better g_score.
             let current_f = current_g + self.heuristic(&current.node_id, goal_pos);
@@ -161,7 +177,10 @@ impl RouteGraph {
             if let Some(neighbors) = self.adjacency.get(&current.node_id) {
                 for neighbor in neighbors {
                     let tentative_g = current_g + neighbor.cost;
-                    let prev_g = g_score.get(&neighbor.node_id).copied().unwrap_or(f64::INFINITY);
+                    let prev_g = g_score
+                        .get(&neighbor.node_id)
+                        .copied()
+                        .unwrap_or(f64::INFINITY);
 
                     if tentative_g < prev_g {
                         came_from.insert(
@@ -228,7 +247,10 @@ impl RouteGraph {
                 current = prev.clone();
             } else {
                 // Should never happen if A* terminated at goal correctly.
-                debug_assert!(false, "reconstruct_path: broken came_from chain at {current}");
+                debug_assert!(
+                    false,
+                    "reconstruct_path: broken came_from chain at {current}"
+                );
                 break;
             }
         }

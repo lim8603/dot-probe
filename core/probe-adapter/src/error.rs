@@ -30,15 +30,27 @@ mod tests {
     #[test]
     fn display_all_variants() {
         let cases: Vec<(AdapterError, &str)> = vec![
-            (AdapterError::NotConnected("sim-01".into()), "adapter not connected: sim-01"),
-            (AdapterError::DispatchFailed("timeout".into()), "dispatch failed: timeout"),
-            (AdapterError::InterruptFailed("busy".into()), "interrupt failed: busy"),
+            (
+                AdapterError::NotConnected("sim-01".into()),
+                "adapter not connected: sim-01",
+            ),
+            (
+                AdapterError::DispatchFailed("timeout".into()),
+                "dispatch failed: timeout",
+            ),
+            (
+                AdapterError::InterruptFailed("busy".into()),
+                "interrupt failed: busy",
+            ),
             (
                 AdapterError::UnsupportedCapability("manipulation".into()),
                 "unsupported capability: manipulation",
             ),
             (AdapterError::ChannelClosed, "channel closed"),
-            (AdapterError::Other("unknown".into()), "adapter error: unknown"),
+            (
+                AdapterError::Other("unknown".into()),
+                "adapter error: unknown",
+            ),
         ];
         for (err, expected) in cases {
             assert_eq!(err.to_string(), expected);

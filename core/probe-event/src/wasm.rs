@@ -68,8 +68,7 @@ impl WasmEventLog {
     /// All events as a JS array.
     #[wasm_bindgen(js_name = "allEvents")]
     pub fn all_events(&self) -> Result<JsValue, JsError> {
-        serde_wasm_bindgen::to_value(self.inner.events())
-            .map_err(|e| JsError::new(&e.to_string()))
+        serde_wasm_bindgen::to_value(self.inner.events()).map_err(|e| JsError::new(&e.to_string()))
     }
 
     /// Events within a sim time range (inclusive), in milliseconds.
@@ -97,7 +96,6 @@ impl WasmEventLog {
 /// Parse a `RunBundle` JSON string into a JS object.
 #[wasm_bindgen(js_name = "parseRunBundle")]
 pub fn parse_run_bundle(json: &str) -> Result<JsValue, JsError> {
-    let bundle: RunBundle =
-        serde_json::from_str(json).map_err(|e| JsError::new(&e.to_string()))?;
+    let bundle: RunBundle = serde_json::from_str(json).map_err(|e| JsError::new(&e.to_string()))?;
     serde_wasm_bindgen::to_value(&bundle).map_err(|e| JsError::new(&e.to_string()))
 }

@@ -132,17 +132,23 @@ mod tests {
 
     #[test]
     fn alarm_expired_with_timeout() {
-        let alarm = Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000)
-            .with_timeout(5000);
+        let alarm =
+            Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000).with_timeout(5000);
         assert!(!alarm.is_expired(5999)); // 1000 + 5000 = 6000, not yet
-        assert!(alarm.is_expired(6000));  // exactly at deadline
-        assert!(alarm.is_expired(7000));  // past deadline
+        assert!(alarm.is_expired(6000)); // exactly at deadline
+        assert!(alarm.is_expired(7000)); // past deadline
     }
 
     #[test]
     fn serde_roundtrip() {
-        let alarm = Alarm::new("battery_low", AlarmGrade::Caution, "Battery 18%", "R-01", 500)
-            .with_timeout(10_000);
+        let alarm = Alarm::new(
+            "battery_low",
+            AlarmGrade::Caution,
+            "Battery 18%",
+            "R-01",
+            500,
+        )
+        .with_timeout(10_000);
         let json = serde_json::to_string(&alarm).unwrap();
         let restored: Alarm = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.code, alarm.code);

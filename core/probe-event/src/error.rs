@@ -22,7 +22,10 @@ mod tests {
 
     #[test]
     fn display_all_variants() {
-        let err = EventError::NonMonotonicTime { last: 200, new: 100 };
+        let err = EventError::NonMonotonicTime {
+            last: 200,
+            new: 100,
+        };
         assert_eq!(
             err.to_string(),
             "sim_time 100 is not monotonically increasing (last: 200)"

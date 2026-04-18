@@ -187,7 +187,10 @@ mod tests {
     #[test]
     fn robot_state_updated_serde_roundtrip() {
         let state = RobotStateUpdated::new(
-            Uuid::new_v4(), 10.0, 20.0, 1.57,
+            Uuid::new_v4(),
+            10.0,
+            20.0,
+            1.57,
             RobotOperatingMode::Navigating,
         );
         let json = serde_json::to_string(&state).unwrap();
@@ -201,13 +204,24 @@ mod tests {
         let rid = Uuid::new_v4();
         let tid = Uuid::new_v4();
         let events: Vec<RobotTaskEvent> = vec![
-            RobotTaskEvent::TaskStarted { robot_id: rid, task_id: tid },
-            RobotTaskEvent::TaskProgress {
-                robot_id: rid, task_id: tid, progress: 0.5, message: None,
+            RobotTaskEvent::TaskStarted {
+                robot_id: rid,
+                task_id: tid,
             },
-            RobotTaskEvent::TaskCompleted { robot_id: rid, task_id: tid },
+            RobotTaskEvent::TaskProgress {
+                robot_id: rid,
+                task_id: tid,
+                progress: 0.5,
+                message: None,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: rid,
+                task_id: tid,
+            },
             RobotTaskEvent::TaskFailed {
-                robot_id: rid, task_id: tid, error: "timeout".into(),
+                robot_id: rid,
+                task_id: tid,
+                error: "timeout".into(),
             },
         ];
         for event in &events {

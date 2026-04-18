@@ -108,11 +108,7 @@ impl PathSmoother {
     ///
     /// Returns the smoothed waypoint sequence.
     #[must_use]
-    pub fn smooth(
-        &self,
-        waypoints: &[Waypoint],
-        grid: Option<&TraversalGrid>,
-    ) -> Vec<Waypoint> {
+    pub fn smooth(&self, waypoints: &[Waypoint], grid: Option<&TraversalGrid>) -> Vec<Waypoint> {
         if waypoints.len() < 2 {
             return waypoints.to_vec();
         }
@@ -272,9 +268,7 @@ impl PathSmoother {
 
         // Number of arc points.
         let arc_length = actual_radius * sweep.abs();
-        let steps = (arc_length / self.config.arc_step_distance)
-            .ceil()
-            .max(2.0) as usize;
+        let steps = (arc_length / self.config.arc_step_distance).ceil().max(2.0) as usize;
 
         let mut points = Vec::with_capacity(steps + 1);
         for s in 0..=steps {
@@ -292,11 +286,7 @@ impl PathSmoother {
     // ── Phase 2: Iterative Weighted Average Smoothing ────────────────
 
     /// Apply iterative weighted-average smoothing.
-    fn iterative_smooth(
-        &self,
-        points: &[Waypoint],
-        grid: Option<&TraversalGrid>,
-    ) -> Vec<Waypoint> {
+    fn iterative_smooth(&self, points: &[Waypoint], grid: Option<&TraversalGrid>) -> Vec<Waypoint> {
         if points.len() < 3 || self.config.max_iterations == 0 {
             return points.to_vec();
         }
@@ -375,7 +365,7 @@ fn normalize_sweep(raw: f64, ccw: bool, reflex: bool) -> f64 {
 mod tests {
     use super::*;
     use probe_perception_traversal_grid::{TraversalGrid, TraversalLayer};
-    use probe_robot::{traversal_cost, GridMetadata};
+    use probe_robot::{GridMetadata, traversal_cost};
 
     fn default_smoother() -> PathSmoother {
         PathSmoother::new(SmootherConfig::default())
@@ -392,11 +382,15 @@ mod tests {
     }
 
     impl TraversalLayer for FixedLayer {
-        fn name(&self) -> &str { "FixedLayer" }
+        fn name(&self) -> &str {
+            "FixedLayer"
+        }
         fn apply(&self, cells: &mut [u8], _meta: &GridMetadata) {
             cells.copy_from_slice(&self.cells);
         }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
     }
 
     fn grid_from_rows(rows: &[Vec<u8>]) -> TraversalGrid {
@@ -540,8 +534,7 @@ mod tests {
         // Points should barely move (already straight).
         for (orig, smoothed) in path.iter().zip(result.iter()) {
             assert!(
-                (orig.x - smoothed.x).abs() < 0.01
-                    && (orig.y - smoothed.y).abs() < 0.01,
+                (orig.x - smoothed.x).abs() < 0.01 && (orig.y - smoothed.y).abs() < 0.01,
                 "straight path should not change significantly",
             );
         }
@@ -569,9 +562,15 @@ mod tests {
 
         // Interior points should move toward y=0.5 (average).
         let y_range_before: f64 = path.iter().map(|w| w.y).fold(0.0_f64, |a, b| a.max(b))
-            - path.iter().map(|w| w.y).fold(f64::INFINITY, |a, b| a.min(b));
+            - path
+                .iter()
+                .map(|w| w.y)
+                .fold(f64::INFINITY, |a, b| a.min(b));
         let y_range_after: f64 = result.iter().map(|w| w.y).fold(0.0_f64, |a, b| a.max(b))
-            - result.iter().map(|w| w.y).fold(f64::INFINITY, |a, b| a.min(b));
+            - result
+                .iter()
+                .map(|w| w.y)
+                .fold(f64::INFINITY, |a, b| a.min(b));
 
         assert!(
             y_range_after < y_range_before,
@@ -668,8 +667,8 @@ mod tests {
     #[test]
     fn astar_output_to_smooth_to_planner() {
         use crate::astar::{AStarConfig, AStarPlanner};
-        use probe_robot::PathFollower;
         use probe_robot::KinematicsModel;
+        use probe_robot::PathFollower;
 
         // Build a grid with obstacle.
         let grid = grid_from_rows(&[
@@ -693,8 +692,7 @@ mod tests {
         let smoothed = smoother.smooth(&planned.waypoints, Some(&grid));
 
         // Feed to PathFollower.
-        let mut follower =
-            PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
+        let mut follower = PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
         follower.set_waypoints(smoothed.clone());
 
         assert!(!follower.is_complete());
@@ -721,12 +719,7 @@ mod tests {
             max_iterations: 50,
             ..Default::default()
         });
-        let path = vec![
-            wp(0.0, 0.0),
-            wp(3.0, 0.0),
-            wp(3.0, 3.0),
-            wp(6.0, 3.0),
-        ];
+        let path = vec![wp(0.0, 0.0), wp(3.0, 0.0), wp(3.0, 3.0), wp(6.0, 3.0)];
         let result = smoother.smooth(&path, None);
         // No arcs inserted, but smoothing should still run.
         // Start and goal preserved.

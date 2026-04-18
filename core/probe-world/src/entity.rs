@@ -159,7 +159,12 @@ mod tests {
             id: "a-1".into(),
             label: None,
             pose: Pose::new(5.0, 5.0, 0.0),
-            workspace: Some(Polygon::new(vec![[4.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]])),
+            workspace: Some(Polygon::new(vec![
+                [4.0, 4.0],
+                [6.0, 4.0],
+                [6.0, 6.0],
+                [4.0, 6.0],
+            ])),
         };
         let json = serde_json::to_string(&anchor).unwrap();
         let parsed: Anchor = serde_json::from_str(&json).unwrap();

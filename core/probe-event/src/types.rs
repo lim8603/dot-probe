@@ -28,7 +28,9 @@ impl std::fmt::Display for EventId {
 /// Simulation time in milliseconds.
 ///
 /// Must be monotonically increasing within an `EventLog`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct SimTime(pub u64);
 
 impl SimTime {

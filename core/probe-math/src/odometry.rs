@@ -214,8 +214,7 @@ mod tests {
             );
         }
         let theta1 = theta0 + omega * dt;
-        let (sin0, cos0, sin1, cos1) =
-            (theta0.sin(), theta0.cos(), theta1.sin(), theta1.cos());
+        let (sin0, cos0, sin1, cos1) = (theta0.sin(), theta0.cos(), theta1.sin(), theta1.cos());
         let dx = (vx * (sin1 - sin0) + vy * (cos1 - cos0)) / omega;
         let dy = (vx * (cos0 - cos1) + vy * (sin1 - sin0)) / omega;
         (x0 + dx, y0 + dy, theta1)

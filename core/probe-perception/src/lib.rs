@@ -89,13 +89,19 @@ impl StubPerception {
 }
 
 impl Default for StubPerception {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PerceptionPort for StubPerception {
     #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str { "StubPerception" }
-    fn interval_ms(&self) -> u64 { 100 }
+    fn name(&self) -> &str {
+        "StubPerception"
+    }
+    fn interval_ms(&self) -> u64 {
+        100
+    }
 
     fn update(&mut self, input: &PerceptionInput) {
         self.out.timestamp_ms = input.timestamp_ms;

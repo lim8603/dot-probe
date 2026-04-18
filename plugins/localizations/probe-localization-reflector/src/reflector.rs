@@ -10,18 +10,16 @@
 //! ```
 
 use probe_device::ScanData;
+use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality};
 use probe_math::coord::local_to_global;
-use probe_localization::{
-    LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
-};
 use probe_robot::Pose;
 
-use crate::reflector_types::{
-    ReflectorConfig, ReflectorMap, ReflectorLocalizationResult, LocState,
-};
+use crate::pose_solver::{compute_hdop, judge_quality, solve_pose_robust};
 use crate::reflector_detector::detect_reflectors;
 use crate::reflector_matcher::{match_by_position, match_by_triangle};
-use crate::pose_solver::{solve_pose_robust, compute_hdop, judge_quality};
+use crate::reflector_types::{
+    LocState, ReflectorConfig, ReflectorLocalizationResult, ReflectorMap,
+};
 
 /// Reflector-based localization using triangle matching and SVD pose estimation.
 pub struct ReflectorLocalization {
@@ -61,7 +59,9 @@ impl ReflectorLocalization {
 
     /// Current state machine phase.
     #[must_use]
-    pub fn state(&self) -> LocState { self.state }
+    pub fn state(&self) -> LocState {
+        self.state
+    }
 
     /// Latest detailed result (for diagnostics/visualization).
     #[must_use]
@@ -73,17 +73,24 @@ impl ReflectorLocalization {
     fn scanner_pose(&self) -> (f64, f64, f64) {
         let (ox, oy, ot) = self.config.scanner_offset;
         let (sx, sy) = local_to_global(
-            ox, oy,
-            self.last_pose.x, self.last_pose.y, self.last_pose.theta,
+            ox,
+            oy,
+            self.last_pose.x,
+            self.last_pose.y,
+            self.last_pose.theta,
         );
         (sx, sy, self.last_pose.theta + ot)
     }
 }
 
 impl LocalizationPort for ReflectorLocalization {
-    fn name(&self) -> &str { "ReflectorLocalization" }
+    fn name(&self) -> &str {
+        "ReflectorLocalization"
+    }
 
-    fn interval_ms(&self) -> u64 { self.config.interval_ms }
+    fn interval_ms(&self) -> u64 {
+        self.config.interval_ms
+    }
 
     fn update(&mut self, input: &LocalizationInput) {
         // 1. Extract LaserScan2D from input
@@ -117,9 +124,7 @@ impl LocalizationPort for ReflectorLocalization {
         let matches = if self.state == LocState::Tracking {
             // Try fast position-based matching first
             let (sx, sy, st) = self.scanner_pose();
-            let pos_matches = match_by_position(
-                &detected, &self.map, sx, sy, st, &self.config,
-            );
+            let pos_matches = match_by_position(&detected, &self.map, sx, sy, st, &self.config);
             if pos_matches.len() >= self.config.min_match_count as usize {
                 pos_matches
             } else {
@@ -139,16 +144,15 @@ impl LocalizationPort for ReflectorLocalization {
 
         if let Some(pose) = solved {
             // 5. Compute quality
-            let landmark_positions: Vec<(f64, f64)> = matches.iter()
-                .map(|m| m.landmark_pos)
-                .collect();
+            let landmark_positions: Vec<(f64, f64)> =
+                matches.iter().map(|m| m.landmark_pos).collect();
             let hdop = compute_hdop(&pose, &landmark_positions);
             let quality = judge_quality(matches.len(), hdop, &self.config);
 
             let accuracy = if matches.len() >= 3 {
                 let residuals = crate::pose_solver::compute_residuals(&matches, &pose);
-                let rms = (residuals.iter().map(|r| r * r).sum::<f64>()
-                    / residuals.len() as f64).sqrt();
+                let rms =
+                    (residuals.iter().map(|r| r * r).sum::<f64>() / residuals.len() as f64).sqrt();
                 Some(rms)
             } else {
                 None
@@ -224,10 +228,30 @@ mod tests {
 
     fn test_map() -> ReflectorMap {
         ReflectorMap::new(vec![
-            Landmark { id: 1, x: 5.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 2, x: 0.0, y: 5.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 3, x: -5.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 4, x: 0.0, y: -5.0, reflector_type: ReflectorType::Flat },
+            Landmark {
+                id: 1,
+                x: 5.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 2,
+                x: 0.0,
+                y: 5.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 3,
+                x: -5.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 4,
+                x: 0.0,
+                y: -5.0,
+                reflector_type: ReflectorType::Flat,
+            },
         ])
     }
 
@@ -336,9 +360,10 @@ mod tests {
 
     #[test]
     fn trait_object_safe() {
-        let loc: Box<dyn LocalizationPort> = Box::new(
-            ReflectorLocalization::new(ReflectorConfig::default(), test_map())
-        );
+        let loc: Box<dyn LocalizationPort> = Box::new(ReflectorLocalization::new(
+            ReflectorConfig::default(),
+            test_map(),
+        ));
         assert_eq!(loc.name(), "ReflectorLocalization");
     }
 }

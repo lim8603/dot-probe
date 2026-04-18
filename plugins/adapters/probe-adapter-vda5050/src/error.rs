@@ -35,7 +35,10 @@ mod tests {
                 Vda5050AdapterError::UnknownOperatingMode("UNKNOWN".into()),
                 "unknown operating mode: UNKNOWN",
             ),
-            (Vda5050AdapterError::Other("test".into()), "VDA5050 adapter error: test"),
+            (
+                Vda5050AdapterError::Other("test".into()),
+                "VDA5050 adapter error: test",
+            ),
         ];
         for (err, expected) in cases {
             assert_eq!(err.to_string(), expected);

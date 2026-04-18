@@ -2,9 +2,9 @@
 //!
 //! Same seed + same dispatch/tick sequence → identical event stream.
 
-use probe_adapter::state::RobotTaskEvent;
-use probe_adapter::types::{capability, Capabilities, TaskSpec};
 use probe_adapter::RobotAdapter;
+use probe_adapter::state::RobotTaskEvent;
+use probe_adapter::types::{Capabilities, TaskSpec, capability};
 use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, Waypoint};
 use uuid::Uuid;
@@ -75,23 +75,27 @@ fn sim_adapter_work_timing_seed_sensitivity() {
     let seeds = [1, 7, 42, 99, 123, 9999];
     let timings: Vec<u64> = seeds.iter().map(|&s| run(s)).collect();
     let all_same = timings.windows(2).all(|w| w[0] == w[1]);
-    assert!(!all_same, "different seeds should produce at least one different timing: {timings:?}");
+    assert!(
+        !all_same,
+        "different seeds should produce at least one different timing: {timings:?}"
+    );
 }
 
 /// RobotRuntime produces identical trajectories for same input.
 #[test]
 fn runtime_deterministic_navigation() {
     let run = || -> Vec<(f64, f64)> {
-        let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
-            .with_position(0.0, 0.0, 0.0);
+        let config =
+            RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()).with_position(0.0, 0.0, 0.0);
         let mut rt = RobotRuntime::new(config);
         rt.initialize().unwrap();
 
         let task = TaskSpec::new(Uuid::nil(), "navigate");
-        rt.start_navigation(&task, vec![
-            Waypoint::new(2.0, 0.0),
-            Waypoint::new(2.0, 2.0),
-        ]).unwrap();
+        rt.start_navigation(
+            &task,
+            vec![Waypoint::new(2.0, 0.0), Waypoint::new(2.0, 2.0)],
+        )
+        .unwrap();
 
         let mut positions = Vec::new();
         for _ in 0..50 {
@@ -103,7 +107,10 @@ fn runtime_deterministic_navigation() {
 
     let a = run();
     let b = run();
-    assert_eq!(a, b, "same input must produce identical multi-waypoint trajectory");
+    assert_eq!(
+        a, b,
+        "same input must produce identical multi-waypoint trajectory"
+    );
 }
 
 /// Verify SimAdapter position matches after identical tick sequences.

@@ -13,14 +13,7 @@ pub fn point_to_point(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
 ///
 /// Returns the signed distance (positive = left of line direction).
 #[must_use]
-pub fn point_to_line(
-    px: f64,
-    py: f64,
-    lx1: f64,
-    ly1: f64,
-    lx2: f64,
-    ly2: f64,
-) -> f64 {
+pub fn point_to_line(px: f64, py: f64, lx1: f64, ly1: f64, lx2: f64, ly2: f64) -> f64 {
     let dx = lx2 - lx1;
     let dy = ly2 - ly1;
     let len = (dx * dx + dy * dy).sqrt();
@@ -36,14 +29,7 @@ pub fn point_to_line(
 ///
 /// Returns the unsigned (absolute) shortest distance.
 #[must_use]
-pub fn point_to_segment(
-    px: f64,
-    py: f64,
-    sx1: f64,
-    sy1: f64,
-    sx2: f64,
-    sy2: f64,
-) -> f64 {
+pub fn point_to_segment(px: f64, py: f64, sx1: f64, sy1: f64, sx2: f64, sy2: f64) -> f64 {
     let dx = sx2 - sx1;
     let dy = sy2 - sy1;
     let len_sq = dx * dx + dy * dy;

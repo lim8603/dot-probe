@@ -70,14 +70,22 @@ mod tests {
 
     struct TestMobileProfile;
     impl ControlProfile for TestMobileProfile {
-        fn name(&self) -> &str { "test-mobile" }
-        fn family(&self) -> ProfileFamily { ProfileFamily::Mobile }
+        fn name(&self) -> &str {
+            "test-mobile"
+        }
+        fn family(&self) -> ProfileFamily {
+            ProfileFamily::Mobile
+        }
     }
 
     struct TestAttachmentProfile;
     impl ControlProfile for TestAttachmentProfile {
-        fn name(&self) -> &str { "test-attachment" }
-        fn family(&self) -> ProfileFamily { ProfileFamily::Attachment }
+        fn name(&self) -> &str {
+            "test-attachment"
+        }
+        fn family(&self) -> ProfileFamily {
+            ProfileFamily::Attachment
+        }
     }
 
     #[test]

@@ -126,7 +126,12 @@ pub struct WindowNode {
 
 impl WindowNode {
     pub fn new(id: impl Into<String>, x: f64, y: f64, theta: f64) -> Self {
-        Self { id: id.into(), x, y, theta }
+        Self {
+            id: id.into(),
+            x,
+            y,
+            theta,
+        }
     }
 
     pub fn pose(&self) -> Pose {
@@ -150,7 +155,9 @@ pub struct NodeWindow {
 
 impl NodeWindow {
     fn empty() -> Self {
-        Self { nodes: [const { None }; WINDOW_SIZE] }
+        Self {
+            nodes: [const { None }; WINDOW_SIZE],
+        }
     }
 
     /// Build window from a route starting at `cursor`.
@@ -180,11 +187,17 @@ impl NodeWindow {
     }
 
     /// The node just passed (behind the robot).
-    pub fn passed(&self) -> Option<&WindowNode> { self.nodes[0].as_ref() }
+    pub fn passed(&self) -> Option<&WindowNode> {
+        self.nodes[0].as_ref()
+    }
     /// The node the robot is currently heading toward.
-    pub fn target(&self) -> Option<&WindowNode> { self.nodes[1].as_ref() }
+    pub fn target(&self) -> Option<&WindowNode> {
+        self.nodes[1].as_ref()
+    }
     /// The node after the current target.
-    pub fn next(&self) -> Option<&WindowNode> { self.nodes[2].as_ref() }
+    pub fn next(&self) -> Option<&WindowNode> {
+        self.nodes[2].as_ref()
+    }
     /// Lookahead node N (0-indexed: 0 = third ahead, 1 = fourth ahead).
     pub fn lookahead(&self, n: usize) -> Option<&WindowNode> {
         self.nodes.get(3 + n).and_then(|o| o.as_ref())
@@ -240,7 +253,11 @@ impl NodeLinkFollower {
 
     /// Remaining nodes to visit (excluding already-passed nodes).
     pub fn remaining_count(&self) -> usize {
-        if self.finished { 0 } else { self.route.len().saturating_sub(self.cursor) }
+        if self.finished {
+            0
+        } else {
+            self.route.len().saturating_sub(self.cursor)
+        }
     }
 
     /// Update with current robot pose. Returns `true` if progress should be reported.
@@ -315,13 +332,19 @@ impl NodeLinkFollower {
     }
 
     /// Current link progress.
-    pub fn link_progress(&self) -> &LinkProgress { &self.progress }
+    pub fn link_progress(&self) -> &LinkProgress {
+        &self.progress
+    }
 
     /// Current 5-Node window.
-    pub fn window(&self) -> &NodeWindow { &self.window }
+    pub fn window(&self) -> &NodeWindow {
+        &self.window
+    }
 
     /// Whether the route is fully traversed.
-    pub fn is_finished(&self) -> bool { self.finished }
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
 
     /// Current target node (convenience).
     pub fn target_waypoint(&self) -> Option<Waypoint> {
@@ -420,16 +443,24 @@ impl NodeLinkNavigator {
     }
 
     /// Access the follower for progress/window queries.
-    pub fn follower(&self) -> &NodeLinkFollower { &self.follower }
+    pub fn follower(&self) -> &NodeLinkFollower {
+        &self.follower
+    }
 
     /// Current link progress (for fleet reporting).
-    pub fn link_progress(&self) -> &LinkProgress { self.follower.link_progress() }
+    pub fn link_progress(&self) -> &LinkProgress {
+        self.follower.link_progress()
+    }
 }
 
 impl NavigationPort for NodeLinkNavigator {
-    fn name(&self) -> &str { "NodeLinkNavigator" }
+    fn name(&self) -> &str {
+        "NodeLinkNavigator"
+    }
 
-    fn interval_ms(&self) -> u64 { 50 }
+    fn interval_ms(&self) -> u64 {
+        50
+    }
 
     fn update(&mut self, input: &NavigationInput) {
         self.follower.update(&input.pose);
@@ -581,7 +612,11 @@ mod tests {
         f.update(&pose);
 
         let p = f.link_progress();
-        assert!((p.progress - 0.5).abs() < 0.1, "should be ~50%, got {}", p.progress);
+        assert!(
+            (p.progress - 0.5).abs() < 0.1,
+            "should be ~50%, got {}",
+            p.progress
+        );
         assert!((p.remaining_distance - 1.0).abs() < 0.1);
         assert!((p.link_length - 2.0).abs() < 0.1);
     }
@@ -796,6 +831,9 @@ mod tests {
         let out = nav.output();
         // Should be moving but at reduced speed (StopAndTurn + Approaching = 0.3 factor).
         assert!(out.velocity.linear > 0.0);
-        assert!(out.velocity.linear < 1.0, "should be speed-limited near bend");
+        assert!(
+            out.velocity.linear < 1.0,
+            "should be speed-limited near bend"
+        );
     }
 }

@@ -50,8 +50,11 @@ pub struct Polygon {
 impl Polygon {
     #[must_use]
     pub fn new(vertices: Vec<[f64; 2]>) -> Self {
-        debug_assert!(vertices.len() >= 3,
-            "Polygon requires at least 3 vertices, got {}", vertices.len());
+        debug_assert!(
+            vertices.len() >= 3,
+            "Polygon requires at least 3 vertices, got {}",
+            vertices.len()
+        );
         Self { vertices }
     }
 
@@ -120,18 +123,28 @@ fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) ->
     }
 
     // Collinear cases: check if an endpoint lies on the other segment.
-    if d1 == 0.0 && on_segment(a1, b1, a2) { return true; }
-    if d2 == 0.0 && on_segment(a1, b2, a2) { return true; }
-    if d3 == 0.0 && on_segment(b1, a1, b2) { return true; }
-    if d4 == 0.0 && on_segment(b1, a2, b2) { return true; }
+    if d1 == 0.0 && on_segment(a1, b1, a2) {
+        return true;
+    }
+    if d2 == 0.0 && on_segment(a1, b2, a2) {
+        return true;
+    }
+    if d3 == 0.0 && on_segment(b1, a1, b2) {
+        return true;
+    }
+    if d4 == 0.0 && on_segment(b1, a2, b2) {
+        return true;
+    }
 
     false
 }
 
 /// Check if point `q` lies on segment `p-r` (given they are collinear).
 fn on_segment(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> bool {
-    q[0] <= p[0].max(r[0]) && q[0] >= p[0].min(r[0])
-        && q[1] <= p[1].max(r[1]) && q[1] >= p[1].min(r[1])
+    q[0] <= p[0].max(r[0])
+        && q[0] >= p[0].min(r[0])
+        && q[1] <= p[1].max(r[1])
+        && q[1] >= p[1].min(r[1])
 }
 
 fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {

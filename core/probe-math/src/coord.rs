@@ -7,13 +7,7 @@
 ///
 /// Returns `(local_x, local_y)`.
 #[must_use]
-pub fn global_to_local(
-    gx: f64,
-    gy: f64,
-    rx: f64,
-    ry: f64,
-    rtheta: f64,
-) -> (f64, f64) {
+pub fn global_to_local(gx: f64, gy: f64, rx: f64, ry: f64, rtheta: f64) -> (f64, f64) {
     let dx = gx - rx;
     let dy = gy - ry;
     let cos_t = rtheta.cos();
@@ -30,13 +24,7 @@ pub fn global_to_local(
 ///
 /// Returns `(global_x, global_y)`.
 #[must_use]
-pub fn local_to_global(
-    lx: f64,
-    ly: f64,
-    rx: f64,
-    ry: f64,
-    rtheta: f64,
-) -> (f64, f64) {
+pub fn local_to_global(lx: f64, ly: f64, rx: f64, ry: f64, rtheta: f64) -> (f64, f64) {
     let cos_t = rtheta.cos();
     let sin_t = rtheta.sin();
     let gx = lx * cos_t - ly * sin_t + rx;

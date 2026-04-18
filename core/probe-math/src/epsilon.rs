@@ -48,9 +48,18 @@ mod tests {
         let b = ZERO_DENOMINATOR_EPSILON;
         let c = LENGTH_EPSILON;
         let d = ANGLE_EPSILON;
-        assert!(a < b, "SQUARED_LENGTH_EPSILON ({a}) >= ZERO_DENOMINATOR_EPSILON ({b})");
-        assert!(b < c, "ZERO_DENOMINATOR_EPSILON ({b}) >= LENGTH_EPSILON ({c})");
-        assert!((c - d).abs() < f64::EPSILON, "LENGTH_EPSILON != ANGLE_EPSILON");
+        assert!(
+            a < b,
+            "SQUARED_LENGTH_EPSILON ({a}) >= ZERO_DENOMINATOR_EPSILON ({b})"
+        );
+        assert!(
+            b < c,
+            "ZERO_DENOMINATOR_EPSILON ({b}) >= LENGTH_EPSILON ({c})"
+        );
+        assert!(
+            (c - d).abs() < f64::EPSILON,
+            "LENGTH_EPSILON != ANGLE_EPSILON"
+        );
     }
 
     #[test]

@@ -22,7 +22,12 @@ pub struct Quaternion {
 
 impl Quaternion {
     /// Identity rotation.
-    pub const IDENTITY: Self = Self { w: 1.0, x: 0.0, y: 0.0, z: 0.0 };
+    pub const IDENTITY: Self = Self {
+        w: 1.0,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
 
     /// Create from components. Normalizes automatically.
     #[must_use]
@@ -36,7 +41,12 @@ impl Quaternion {
     #[must_use]
     pub fn from_yaw(yaw: f64) -> Self {
         let half = yaw * 0.5;
-        Self { w: half.cos(), x: 0.0, y: 0.0, z: half.sin() }
+        Self {
+            w: half.cos(),
+            x: 0.0,
+            y: 0.0,
+            z: half.sin(),
+        }
     }
 
     /// Create from Euler angles (roll, pitch, yaw) in radians.
@@ -107,7 +117,12 @@ impl Quaternion {
     /// Conjugate (inverse for unit quaternions).
     #[must_use]
     pub fn conjugate(&self) -> Self {
-        Self { w: self.w, x: -self.x, y: -self.y, z: -self.z }
+        Self {
+            w: self.w,
+            x: -self.x,
+            y: -self.y,
+            z: -self.z,
+        }
     }
 
     /// Rotate a 3D point by this quaternion: q * p * q⁻¹.
@@ -160,7 +175,10 @@ impl Transform3D {
     /// Create a full 3D transform.
     #[must_use]
     pub fn new(tx: f64, ty: f64, tz: f64, rotation: Quaternion) -> Self {
-        Self { translation: [tx, ty, tz], rotation }
+        Self {
+            translation: [tx, ty, tz],
+            rotation,
+        }
     }
 
     /// Create from 2D pose (x, y, yaw). Sets z=0, roll=pitch=0.
@@ -175,7 +193,11 @@ impl Transform3D {
     /// Extract 2D pose (x, y, yaw) by projecting onto the XY plane.
     #[must_use]
     pub fn to_2d(&self) -> (f64, f64, f64) {
-        (self.translation[0], self.translation[1], self.rotation.yaw())
+        (
+            self.translation[0],
+            self.translation[1],
+            self.rotation.yaw(),
+        )
     }
 
     /// Compose two transforms: `self * other`.
@@ -226,9 +248,15 @@ impl Transform3D {
 
     /// Monotonic timestamp (milliseconds) — set externally.
     /// Not stored in the transform itself; tracked by the tree.
-    pub fn x(&self) -> f64 { self.translation[0] }
-    pub fn y(&self) -> f64 { self.translation[1] }
-    pub fn z(&self) -> f64 { self.translation[2] }
+    pub fn x(&self) -> f64 {
+        self.translation[0]
+    }
+    pub fn y(&self) -> f64 {
+        self.translation[1]
+    }
+    pub fn z(&self) -> f64 {
+        self.translation[2]
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────

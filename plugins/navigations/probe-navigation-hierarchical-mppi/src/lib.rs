@@ -16,19 +16,17 @@
 //! - [`NodeLinkFollower`] / [`NodeLinkNavigator`] — Node-Link graph follower
 
 pub mod astar;
-pub mod smoother;
 pub mod mppi;
 pub mod node_link;
+pub mod smoother;
 
-pub use astar::{AStarPlanner, AStarConfig, PlannedPath, PlanError};
-pub use smoother::{PathSmoother, SmootherConfig};
-pub use node_link::{
-    NodeLinkFollower, NodeLinkNavigator, NodeLinkConfig,
-    NodeWindow, WindowNode, LinkProgress, NodeState, TransitionMode,
-};
+pub use astar::{AStarConfig, AStarPlanner, PlanError, PlannedPath};
 pub use mppi::{
-    MppiPlanner, MppiConfig, MppiNavigator,
-    DynamicsModel, CostFn, CostContext,
-    DifferentialModel, SingleSteerModel, DoubleSteerModel, MecanumModel,
-    create_dynamics_model, default_costs,
+    CostContext, CostFn, DifferentialModel, DoubleSteerModel, DynamicsModel, MecanumModel,
+    MppiConfig, MppiNavigator, MppiPlanner, SingleSteerModel, create_dynamics_model, default_costs,
 };
+pub use node_link::{
+    LinkProgress, NodeLinkConfig, NodeLinkFollower, NodeLinkNavigator, NodeState, NodeWindow,
+    TransitionMode, WindowNode,
+};
+pub use smoother::{PathSmoother, SmootherConfig};

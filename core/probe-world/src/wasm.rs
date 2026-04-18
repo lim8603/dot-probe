@@ -62,7 +62,9 @@ impl WasmWorldModel {
     #[wasm_bindgen(js_name = "equipmentById")]
     pub fn equipment_by_id(&self, id: &str) -> Result<JsValue, JsError> {
         match self.inner.equipment_by_id(id) {
-            Some(eq) => serde_wasm_bindgen::to_value(eq).map_err(|err| JsError::new(&err.to_string())),
+            Some(eq) => {
+                serde_wasm_bindgen::to_value(eq).map_err(|err| JsError::new(&err.to_string()))
+            }
             None => Ok(JsValue::UNDEFINED),
         }
     }
@@ -89,9 +91,7 @@ impl WasmWorldModel {
     /// Number of route nodes in the graph.
     #[wasm_bindgen(js_name = "routeNodeCount")]
     pub fn route_node_count(&self) -> usize {
-        self.inner
-            .route_graph()
-            .map_or(0, RouteGraph::node_count)
+        self.inner.route_graph().map_or(0, RouteGraph::node_count)
     }
 
     // ── Geometry Queries ────────────────────────────────────────────
@@ -146,7 +146,6 @@ impl WasmWorldPack {
     /// Get the manifest as a JS object.
     #[wasm_bindgen(getter)]
     pub fn manifest(&self) -> Result<JsValue, JsError> {
-        serde_wasm_bindgen::to_value(&self.inner.manifest)
-            .map_err(|e| JsError::new(&e.to_string()))
+        serde_wasm_bindgen::to_value(&self.inner.manifest).map_err(|e| JsError::new(&e.to_string()))
     }
 }

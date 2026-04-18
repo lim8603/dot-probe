@@ -87,11 +87,7 @@ impl Capabilities {
     }
 
     /// Add a capability with a parameter value.
-    pub fn add_with_param(
-        &mut self,
-        id: impl Into<String>,
-        param: serde_json::Value,
-    ) -> &mut Self {
+    pub fn add_with_param(&mut self, id: impl Into<String>, param: serde_json::Value) -> &mut Self {
         let cap_id = CapabilityId::new(id);
         self.entries.insert(cap_id.clone());
         self.parameters.insert(cap_id, param);
@@ -218,8 +214,7 @@ mod tests {
     #[test]
     fn capabilities_add_and_has() {
         let mut caps = Capabilities::new();
-        caps.add(capability::NAVIGATION)
-            .add(capability::DOCKING);
+        caps.add(capability::NAVIGATION).add(capability::DOCKING);
         assert!(caps.has(capability::NAVIGATION));
         assert!(caps.has(capability::DOCKING));
         assert!(!caps.has(capability::MANIPULATION));
@@ -228,7 +223,10 @@ mod tests {
     #[test]
     fn capabilities_with_param() {
         let mut caps = Capabilities::new();
-        caps.add_with_param(capability::MANIPULATION, serde_json::json!({"max_payload_kg": 10}));
+        caps.add_with_param(
+            capability::MANIPULATION,
+            serde_json::json!({"max_payload_kg": 10}),
+        );
         assert!(caps.has(capability::MANIPULATION));
         let param = caps.param(capability::MANIPULATION).unwrap();
         assert_eq!(param["max_payload_kg"], 10);
@@ -244,13 +242,18 @@ mod tests {
     #[test]
     fn capabilities_serde_roundtrip() {
         let mut caps = Capabilities::new();
-        caps.add(capability::NAVIGATION)
-            .add_with_param(capability::SAFETY, serde_json::json!({"scanner_range_m": 3.0}));
+        caps.add(capability::NAVIGATION).add_with_param(
+            capability::SAFETY,
+            serde_json::json!({"scanner_range_m": 3.0}),
+        );
         let json = serde_json::to_string(&caps).unwrap();
         let parsed: Capabilities = serde_json::from_str(&json).unwrap();
         assert!(parsed.has(capability::NAVIGATION));
         assert!(parsed.has(capability::SAFETY));
-        assert_eq!(parsed.param(capability::SAFETY).unwrap()["scanner_range_m"], 3.0);
+        assert_eq!(
+            parsed.param(capability::SAFETY).unwrap()["scanner_range_m"],
+            3.0
+        );
     }
 
     #[test]
@@ -277,8 +280,7 @@ mod tests {
 
     #[test]
     fn task_spec_serde_roundtrip() {
-        let spec = TaskSpec::new(Uuid::new_v4(), "dock")
-            .with_target("DOCK-01");
+        let spec = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
         let json = serde_json::to_string(&spec).unwrap();
         let parsed: TaskSpec = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.task_type, "dock");
@@ -295,13 +297,17 @@ mod tests {
 
     #[test]
     fn adapter_ack_rejected() {
-        let ack = AdapterAck::Rejected { reason: "busy".into() };
+        let ack = AdapterAck::Rejected {
+            reason: "busy".into(),
+        };
         assert!(!ack.is_accepted());
     }
 
     #[test]
     fn adapter_ack_serde_roundtrip() {
-        let ack = AdapterAck::Rejected { reason: "no capability".into() };
+        let ack = AdapterAck::Rejected {
+            reason: "no capability".into(),
+        };
         let json = serde_json::to_string(&ack).unwrap();
         let parsed: AdapterAck = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, ack);
@@ -319,7 +325,9 @@ mod tests {
     #[test]
     fn interrupt_serde_roundtrip() {
         let variants: Vec<Interrupt> = vec![
-            Interrupt::CancelTask { task_id: Uuid::new_v4() },
+            Interrupt::CancelTask {
+                task_id: Uuid::new_v4(),
+            },
             Interrupt::EmergencyStop,
             Interrupt::Pause,
             Interrupt::Resume,

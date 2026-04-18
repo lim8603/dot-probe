@@ -48,19 +48,49 @@ mod tests {
     fn display_all_variants() {
         let cases: Vec<(WorldError, &str)> = vec![
             (WorldError::ZoneNotFound("z1".into()), "zone not found: z1"),
-            (WorldError::EquipmentNotFound("e1".into()), "equipment not found: e1"),
-            (WorldError::AnchorNotFound("a1".into()), "anchor not found: a1"),
-            (WorldError::RouteNodeNotFound("N1".into()), "route node not found: N1"),
-            (WorldError::DuplicateZoneId("z1".into()), "duplicate zone id: z1"),
-            (WorldError::DuplicateEquipmentId("e1".into()), "duplicate equipment id: e1"),
-            (WorldError::SelfIntersectingPolygon("z1".into()), "self-intersecting polygon in entity: z1"),
-            (WorldError::DuplicateAnchorId("a1".into()), "duplicate anchor id: a1"),
-            (WorldError::DuplicateRouteNodeId("N1".into()), "duplicate route node id: N1"),
             (
-                WorldError::NoPath { from: "A".into(), to: "B".into() },
+                WorldError::EquipmentNotFound("e1".into()),
+                "equipment not found: e1",
+            ),
+            (
+                WorldError::AnchorNotFound("a1".into()),
+                "anchor not found: a1",
+            ),
+            (
+                WorldError::RouteNodeNotFound("N1".into()),
+                "route node not found: N1",
+            ),
+            (
+                WorldError::DuplicateZoneId("z1".into()),
+                "duplicate zone id: z1",
+            ),
+            (
+                WorldError::DuplicateEquipmentId("e1".into()),
+                "duplicate equipment id: e1",
+            ),
+            (
+                WorldError::SelfIntersectingPolygon("z1".into()),
+                "self-intersecting polygon in entity: z1",
+            ),
+            (
+                WorldError::DuplicateAnchorId("a1".into()),
+                "duplicate anchor id: a1",
+            ),
+            (
+                WorldError::DuplicateRouteNodeId("N1".into()),
+                "duplicate route node id: N1",
+            ),
+            (
+                WorldError::NoPath {
+                    from: "A".into(),
+                    to: "B".into(),
+                },
                 "no path found from A to B",
             ),
-            (WorldError::InvalidWorldPack("bad".into()), "invalid world pack: bad"),
+            (
+                WorldError::InvalidWorldPack("bad".into()),
+                "invalid world pack: bad",
+            ),
         ];
         for (err, expected) in cases {
             assert_eq!(err.to_string(), expected);

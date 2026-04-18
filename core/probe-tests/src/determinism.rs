@@ -30,7 +30,8 @@ fn test_world_pack() -> WorldPack {
                     {"id":"L2","from":"B","to":"C","direction":"Bidirectional"}
                 ]
             }
-        }"#.into(),
+        }"#
+        .into(),
         meta_mapping_json: None,
     }
 }
@@ -115,7 +116,10 @@ fn same_seed_produces_identical_event_log() {
     let run_b = deterministic_run(42);
     let a = strip_event_ids(&run_a);
     let b = strip_event_ids(&run_b);
-    assert_eq!(a, b, "same seed must produce identical event log (ignoring event_id UUIDs)");
+    assert_eq!(
+        a, b,
+        "same seed must produce identical event log (ignoring event_id UUIDs)"
+    );
 }
 
 #[test]
@@ -136,9 +140,15 @@ fn deterministic_run_is_replayable() {
     assert_eq!(log.len(), 22); // 1 start + 20 ticks + 1 stop
 
     // First event is SimulationStarted.
-    assert!(matches!(log.events()[0], ProbeEvent::SimulationStarted { .. }));
+    assert!(matches!(
+        log.events()[0],
+        ProbeEvent::SimulationStarted { .. }
+    ));
     // Last event is SimulationStopped.
-    assert!(matches!(log.events()[21], ProbeEvent::SimulationStopped { .. }));
+    assert!(matches!(
+        log.events()[21],
+        ProbeEvent::SimulationStopped { .. }
+    ));
 
     // All events are monotonically ordered.
     for pair in log.events().windows(2) {

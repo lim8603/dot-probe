@@ -42,8 +42,14 @@ pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<De
         }
 
         // Compute center using intensity-weighted average angle
-        let (cx, cy, center_angle, avg_intensity) =
-            compute_center(&ranges, intensities, scan.angle_min, angle_increment, *start, *end);
+        let (cx, cy, center_angle, avg_intensity) = compute_center(
+            &ranges,
+            intensities,
+            scan.angle_min,
+            angle_increment,
+            *start,
+            *end,
+        );
 
         let distance = (cx * cx + cy * cy).sqrt();
         if distance < 1e-6 {
@@ -157,7 +163,11 @@ fn merge_overlaps(reflectors: &mut Vec<DetectedReflector>, min_gap: f64) {
 
     // Sort by angle (not strictly required for correctness since we compare
     // all pairs, but produces deterministic output ordering)
-    reflectors.sort_by(|a, b| a.angle.partial_cmp(&b.angle).unwrap_or(std::cmp::Ordering::Equal));
+    reflectors.sort_by(|a, b| {
+        a.angle
+            .partial_cmp(&b.angle)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let gap2 = min_gap * min_gap;
     let mut i = 0;
@@ -187,7 +197,11 @@ mod tests {
 
     fn make_scan(ranges: Vec<f64>, intensities: Vec<f64>) -> LaserScan2D {
         let n = ranges.len();
-        let angle_inc = if n > 1 { 2.0 * PI / (n - 1) as f64 } else { 0.0 };
+        let angle_inc = if n > 1 {
+            2.0 * PI / (n - 1) as f64
+        } else {
+            0.0
+        };
         LaserScan2D {
             angle_min: -PI,
             angle_max: PI,
@@ -280,7 +294,11 @@ mod tests {
         }
 
         let scan = make_scan(ranges, intensities);
-        let config = ReflectorConfig { min_hit_count: 3, min_intensity: 500.0, ..Default::default() };
+        let config = ReflectorConfig {
+            min_hit_count: 3,
+            min_intensity: 500.0,
+            ..Default::default()
+        };
         let result = detect_reflectors(&scan, &config);
         assert_eq!(result.len(), 1);
         assert!((result[0].distance - 3.0).abs() < 0.5);
@@ -293,7 +311,10 @@ mod tests {
         let mut intensities = vec![0.0; n];
         intensities[100] = 1000.0; // Only 1 hit
         let scan = make_scan(vec![3.0; n], intensities);
-        let config = ReflectorConfig { min_hit_count: 3, ..Default::default() };
+        let config = ReflectorConfig {
+            min_hit_count: 3,
+            ..Default::default()
+        };
         let result = detect_reflectors(&scan, &config);
         assert!(result.is_empty());
     }
@@ -301,8 +322,22 @@ mod tests {
     #[test]
     fn merge_close_reflectors() {
         let mut refs = vec![
-            DetectedReflector { x: 1.0, y: 0.0, distance: 1.0, angle: 0.0, intensity: 500.0, hit_count: 5 },
-            DetectedReflector { x: 1.05, y: 0.0, distance: 1.05, angle: 0.01, intensity: 800.0, hit_count: 7 },
+            DetectedReflector {
+                x: 1.0,
+                y: 0.0,
+                distance: 1.0,
+                angle: 0.0,
+                intensity: 500.0,
+                hit_count: 5,
+            },
+            DetectedReflector {
+                x: 1.05,
+                y: 0.0,
+                distance: 1.05,
+                angle: 0.01,
+                intensity: 800.0,
+                hit_count: 7,
+            },
         ];
         merge_overlaps(&mut refs, 0.1);
         assert_eq!(refs.len(), 1);
@@ -313,8 +348,22 @@ mod tests {
     #[test]
     fn merge_distant_reflectors_unchanged() {
         let mut refs = vec![
-            DetectedReflector { x: 1.0, y: 0.0, distance: 1.0, angle: 0.0, intensity: 500.0, hit_count: 5 },
-            DetectedReflector { x: 5.0, y: 0.0, distance: 5.0, angle: 0.0, intensity: 800.0, hit_count: 7 },
+            DetectedReflector {
+                x: 1.0,
+                y: 0.0,
+                distance: 1.0,
+                angle: 0.0,
+                intensity: 500.0,
+                hit_count: 5,
+            },
+            DetectedReflector {
+                x: 5.0,
+                y: 0.0,
+                distance: 5.0,
+                angle: 0.0,
+                intensity: 800.0,
+                hit_count: 7,
+            },
         ];
         merge_overlaps(&mut refs, 0.1);
         assert_eq!(refs.len(), 2);

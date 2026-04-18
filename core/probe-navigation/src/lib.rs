@@ -98,13 +98,19 @@ impl StubNavigation {
 }
 
 impl Default for StubNavigation {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl NavigationPort for StubNavigation {
     #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str { "StubNavigation" }
-    fn interval_ms(&self) -> u64 { 100 }
+    fn name(&self) -> &str {
+        "StubNavigation"
+    }
+    fn interval_ms(&self) -> u64 {
+        100
+    }
 
     fn update(&mut self, input: &NavigationInput) {
         self.out.timestamp_ms = input.timestamp_ms;
@@ -114,12 +120,16 @@ impl NavigationPort for StubNavigation {
         self.out.clone()
     }
 
-    fn set_goal(&mut self, _goal: Pose) -> bool { false }
+    fn set_goal(&mut self, _goal: Pose) -> bool {
+        false
+    }
     fn cancel(&mut self) {
         self.out.velocity = VelocityCommand::ZERO;
         self.out.goal_reached = false;
     }
-    fn has_goal(&self) -> bool { false }
+    fn has_goal(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

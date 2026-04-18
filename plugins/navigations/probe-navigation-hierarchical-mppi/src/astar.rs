@@ -32,20 +32,20 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
 use probe_perception_traversal_grid::TraversalGrid;
-use probe_robot::{traversal_cost, GridMetadata, Waypoint};
+use probe_robot::{GridMetadata, Waypoint, traversal_cost};
 
 // ── 8-directional neighbors ──────────────────────────────────────────
 
 /// (dx, dy, base_distance) for each of 8 directions.
 const NEIGHBORS: [(i32, i32, f64); 8] = [
-    (1, 0, 1.0),                         // East
-    (-1, 0, 1.0),                        // West
-    (0, 1, 1.0),                         // North
-    (0, -1, 1.0),                        // South
-    (1, 1, std::f64::consts::SQRT_2),    // NE
-    (1, -1, std::f64::consts::SQRT_2),   // SE
-    (-1, 1, std::f64::consts::SQRT_2),   // NW
-    (-1, -1, std::f64::consts::SQRT_2),  // SW
+    (1, 0, 1.0),                        // East
+    (-1, 0, 1.0),                       // West
+    (0, 1, 1.0),                        // North
+    (0, -1, 1.0),                       // South
+    (1, 1, std::f64::consts::SQRT_2),   // NE
+    (1, -1, std::f64::consts::SQRT_2),  // SE
+    (-1, 1, std::f64::consts::SQRT_2),  // NW
+    (-1, -1, std::f64::consts::SQRT_2), // SW
 ];
 
 /// Sentinel direction value for the start node (no incoming direction).
@@ -237,9 +237,7 @@ impl AStarPlanner {
 
             // Goal reached — guaranteed optimal after stale check.
             if current.index == goal_idx {
-                let path = reconstruct_and_simplify(
-                    &parents, start_idx, goal_idx, meta,
-                );
+                let path = reconstruct_and_simplify(&parents, start_idx, goal_idx, meta);
                 return Ok(PlannedPath {
                     waypoints: path,
                     total_cost: current.g_cost,
@@ -248,9 +246,7 @@ impl AStarPlanner {
             }
 
             expansions += 1;
-            if self.config.max_expansions > 0
-                && expansions >= self.config.max_expansions
-            {
+            if self.config.max_expansions > 0 && expansions >= self.config.max_expansions {
                 return Err(PlanError::MaxExpansionsReached);
             }
 
@@ -262,11 +258,7 @@ impl AStarPlanner {
                 let ny_i32 = cy as i32 + dy;
 
                 // Bounds check.
-                if nx_i32 < 0
-                    || ny_i32 < 0
-                    || nx_i32 >= width as i32
-                    || ny_i32 >= height as i32
-                {
+                if nx_i32 < 0 || ny_i32 < 0 || nx_i32 >= width as i32 || ny_i32 >= height as i32 {
                     continue;
                 }
 
@@ -301,13 +293,12 @@ impl AStarPlanner {
                     self.config.cost_weight * (cell_cost as f64) / max_traversable
                 };
 
-                let dir_penalty = if current.direction != NO_DIRECTION
-                    && current.direction != dir_idx as u8
-                {
-                    self.config.direction_change_penalty
-                } else {
-                    0.0
-                };
+                let dir_penalty =
+                    if current.direction != NO_DIRECTION && current.direction != dir_idx as u8 {
+                        self.config.direction_change_penalty
+                    } else {
+                        0.0
+                    };
 
                 let new_g = current.g_cost + base_dist + traversal_penalty + dir_penalty;
 
@@ -518,9 +509,9 @@ mod tests {
     }
 
     /// Cell aliases.
-    const F: u8 = traversal_cost::FREE;      // 0
-    const L: u8 = traversal_cost::LETHAL;     // 254
-    const U: u8 = traversal_cost::UNKNOWN;    // 255
+    const F: u8 = traversal_cost::FREE; // 0
+    const L: u8 = traversal_cost::LETHAL; // 254
+    const U: u8 = traversal_cost::UNKNOWN; // 255
 
     // ── Basic path finding ──────────────────────────────────────────
 
@@ -539,11 +530,7 @@ mod tests {
     #[test]
     fn diagonal_path() {
         // 3×3 grid, all free. Path from (0,0) to (2,2) should be diagonal.
-        let grid = grid_from_rows(&[
-            vec![F, F, F],
-            vec![F, F, F],
-            vec![F, F, F],
-        ]);
+        let grid = grid_from_rows(&[vec![F, F, F], vec![F, F, F], vec![F, F, F]]);
         let planner = default_planner();
         let result = planner.plan(&grid, (0.5, 0.5), (2.5, 2.5)).unwrap();
         assert!(!result.waypoints.is_empty());
@@ -642,11 +629,7 @@ mod tests {
     #[test]
     fn no_path_when_fully_blocked() {
         // Start and goal separated by a full wall, no opening.
-        let grid = grid_from_rows(&[
-            vec![F, F, F],
-            vec![L, L, L],
-            vec![F, F, F],
-        ]);
+        let grid = grid_from_rows(&[vec![F, F, F], vec![L, L, L], vec![F, F, F]]);
         let planner = default_planner();
         assert_eq!(
             planner.plan(&grid, (0.5, 0.5), (0.5, 2.5)),
@@ -676,11 +659,7 @@ mod tests {
     #[test]
     fn start_on_lethal_plans_escape() {
         // Robot is on a LETHAL cell but neighbors are free.
-        let grid = grid_from_rows(&[
-            vec![F, F, F],
-            vec![F, L, F],
-            vec![F, F, F],
-        ]);
+        let grid = grid_from_rows(&[vec![F, F, F], vec![F, L, F], vec![F, F, F]]);
         let planner = default_planner();
         // Start at (1,1) = LETHAL, goal at (2,2) = FREE.
         let result = planner.plan(&grid, (1.5, 1.5), (2.5, 2.5));
@@ -689,10 +668,7 @@ mod tests {
 
     #[test]
     fn start_on_inscribed_plans_escape() {
-        let grid = grid_from_rows(&[
-            vec![F, F],
-            vec![traversal_cost::INSCRIBED, F],
-        ]);
+        let grid = grid_from_rows(&[vec![F, F], vec![traversal_cost::INSCRIBED, F]]);
         let planner = default_planner();
         let result = planner.plan(&grid, (0.5, 1.5), (1.5, 0.5));
         assert!(result.is_ok(), "should allow planning from INSCRIBED start");
@@ -711,9 +687,9 @@ mod tests {
         // From (0,1) to (4,1): going through y=1 is costly.
         // Planner should prefer going via y=0 or y=2.
         let grid = grid_from_rows(&[
-            vec![F, F, F, F, F],     // y=0
+            vec![F, F, F, F, F],           // y=0
             vec![200, 200, 200, 200, 200], // y=1
-            vec![F, F, F, F, F],     // y=2
+            vec![F, F, F, F, F],           // y=2
         ]);
         let planner = AStarPlanner::new(AStarConfig {
             cost_weight: 5.0, // strong cost avoidance
@@ -725,9 +701,10 @@ mod tests {
 
         // The path should NOT go straight through the high-cost row.
         // Check that at least one waypoint is on y=0 or y=2.
-        let detoured = result.waypoints.iter().any(|wp| {
-            (wp.y - 0.5).abs() < 0.01 || (wp.y - 2.5).abs() < 0.01
-        });
+        let detoured = result
+            .waypoints
+            .iter()
+            .any(|wp| (wp.y - 0.5).abs() < 0.01 || (wp.y - 2.5).abs() < 0.01);
         assert!(detoured, "planner should detour around high-cost row");
     }
 
@@ -903,8 +880,8 @@ mod tests {
 
     #[test]
     fn planned_path_feeds_into_waypoint_planner() {
-        use probe_robot::PathFollower;
         use probe_robot::KinematicsModel;
+        use probe_robot::PathFollower;
 
         // Plan a path on a simple grid.
         let grid = grid_from_rows(&[
@@ -918,8 +895,7 @@ mod tests {
         let planned = planner.plan(&grid, (0.5, 0.5), (0.5, 4.5)).unwrap();
 
         // Feed into PathFollower.
-        let mut follower =
-            PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
+        let mut follower = PathFollower::new(KinematicsModel::Differential, 1.5, 1.0);
         follower.set_waypoints(planned.waypoints.clone());
 
         assert!(!follower.is_complete());

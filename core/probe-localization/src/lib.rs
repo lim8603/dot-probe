@@ -116,8 +116,12 @@ impl StubLocalization {
 
 impl LocalizationPort for StubLocalization {
     #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str { "StubLocalization" }
-    fn interval_ms(&self) -> u64 { 50 }
+    fn name(&self) -> &str {
+        "StubLocalization"
+    }
+    fn interval_ms(&self) -> u64 {
+        50
+    }
 
     fn update(&mut self, input: &LocalizationInput) {
         self.estimate = LocalizationEstimate {

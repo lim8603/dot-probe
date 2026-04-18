@@ -11,9 +11,7 @@ use std::collections::HashMap;
 
 use probe_math::coord::global_to_local;
 
-use crate::reflector_types::{
-    DetectedReflector, MatchedPair, ReflectorConfig, ReflectorMap,
-};
+use crate::reflector_types::{DetectedReflector, MatchedPair, ReflectorConfig, ReflectorMap};
 
 // ── Triangle matching ────────────────────────────────────────────────
 
@@ -111,12 +109,16 @@ pub fn match_by_triangle(
                             }
 
                             if validate_triangle(
-                                [(detected[i].x, detected[i].y),
-                                 (detected[j].x, detected[j].y),
-                                 (detected[k].x, detected[k].y)],
-                                [(map.get(li).x, map.get(li).y),
-                                 (map.get(lj).x, map.get(lj).y),
-                                 (map.get(lk).x, map.get(lk).y)],
+                                [
+                                    (detected[i].x, detected[i].y),
+                                    (detected[j].x, detected[j].y),
+                                    (detected[k].x, detected[k].y),
+                                ],
+                                [
+                                    (map.get(li).x, map.get(li).y),
+                                    (map.get(lj).x, map.get(lj).y),
+                                    (map.get(lk).x, map.get(lk).y),
+                                ],
                                 dist_tol,
                                 angle_tol,
                             ) {
@@ -198,16 +200,25 @@ pub fn match_by_position(
 
     // Pre-compute landmark positions in scanner frame (avoids repeated trig)
     let local_landmarks: Vec<(f64, f64)> = (0..map.len())
-        .map(|j| global_to_local(
-            map.get(j).x, map.get(j).y,
-            scanner_pose_x, scanner_pose_y, scanner_pose_theta,
-        ))
+        .map(|j| {
+            global_to_local(
+                map.get(j).x,
+                map.get(j).y,
+                scanner_pose_x,
+                scanner_pose_y,
+                scanner_pose_theta,
+            )
+        })
         .collect();
 
     // Sort detected by distance (closest first — less likely to be outlier)
     let mut sorted_idx: Vec<usize> = (0..detected.len()).collect();
-    sorted_idx.sort_by(|&a, &b| detected[a].distance.partial_cmp(&detected[b].distance)
-        .unwrap_or(std::cmp::Ordering::Equal));
+    sorted_idx.sort_by(|&a, &b| {
+        detected[a]
+            .distance
+            .partial_cmp(&detected[b].distance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     for &di in &sorted_idx {
         let det = &detected[di];
@@ -284,15 +295,16 @@ fn assign_matches(
     let mut result = Vec::new();
 
     // Sort by vote count descending, then by distance ascending for tie-break
-    let mut sorted_di: Vec<usize> = (0..r)
-        .filter(|&di| best[di].is_some())
-        .collect();
+    let mut sorted_di: Vec<usize> = (0..r).filter(|&di| best[di].is_some()).collect();
     sorted_di.sort_by(|&a, &b| {
         let va = best[a].unwrap().1;
         let vb = best[b].unwrap().1;
-        vb.cmp(&va)
-            .then_with(|| detected[a].distance.partial_cmp(&detected[b].distance)
-                .unwrap_or(std::cmp::Ordering::Equal))
+        vb.cmp(&va).then_with(|| {
+            detected[a]
+                .distance
+                .partial_cmp(&detected[b].distance)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
     });
 
     for di in sorted_di {
@@ -347,13 +359,25 @@ mod tests {
     use crate::reflector_types::{Landmark, ReflectorType};
 
     fn make_landmark(id: u32, x: f64, y: f64) -> Landmark {
-        Landmark { id, x, y, reflector_type: ReflectorType::Flat }
+        Landmark {
+            id,
+            x,
+            y,
+            reflector_type: ReflectorType::Flat,
+        }
     }
 
     fn make_detected(x: f64, y: f64) -> DetectedReflector {
         let distance = (x * x + y * y).sqrt();
         let angle = y.atan2(x);
-        DetectedReflector { x, y, distance, angle, intensity: 1000.0, hit_count: 5 }
+        DetectedReflector {
+            x,
+            y,
+            distance,
+            angle,
+            intensity: 1000.0,
+            hit_count: 5,
+        }
     }
 
     #[test]
@@ -403,9 +427,9 @@ mod tests {
 
         // Detected at scanner origin with same relative geometry
         let detected = vec![
-            make_detected(2.0, 0.0),   // maps to landmark 1 (shifted -8)
-            make_detected(5.0, 0.0),   // maps to landmark 2
-            make_detected(2.0, 4.0),   // maps to landmark 3
+            make_detected(2.0, 0.0), // maps to landmark 1 (shifted -8)
+            make_detected(5.0, 0.0), // maps to landmark 2
+            make_detected(2.0, 4.0), // maps to landmark 3
         ];
 
         let config = ReflectorConfig {
@@ -416,7 +440,12 @@ mod tests {
         };
 
         let matches = match_by_triangle(&detected, &map, &config);
-        assert_eq!(matches.len(), 3, "expected 3 matches, got {}", matches.len());
+        assert_eq!(
+            matches.len(),
+            3,
+            "expected 3 matches, got {}",
+            matches.len()
+        );
     }
 
     #[test]
@@ -469,12 +498,13 @@ mod tests {
 
     #[test]
     fn position_matching_no_match() {
-        let map = ReflectorMap::new(vec![
-            make_landmark(1, 100.0, 100.0),
-        ]);
+        let map = ReflectorMap::new(vec![make_landmark(1, 100.0, 100.0)]);
 
         let detected = vec![make_detected(1.0, 0.0)];
-        let config = ReflectorConfig { match_radius: 0.5, ..Default::default() };
+        let config = ReflectorConfig {
+            match_radius: 0.5,
+            ..Default::default()
+        };
 
         let matches = match_by_position(&detected, &map, 0.0, 0.0, 0.0, &config);
         assert!(matches.is_empty());

@@ -93,11 +93,7 @@ impl EventLog {
     /// consumers forward client-supplied bounds here, so validating is
     /// required at the boundary — without this check the downstream slice
     /// indexing would panic.
-    pub fn events_in_range(
-        &self,
-        from: SimTime,
-        to: SimTime,
-    ) -> Result<&[ProbeEvent], EventError> {
+    pub fn events_in_range(&self, from: SimTime, to: SimTime) -> Result<&[ProbeEvent], EventError> {
         if from > to {
             return Err(EventError::InvalidRange {
                 from: from.as_ms(),

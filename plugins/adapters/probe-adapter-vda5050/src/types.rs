@@ -297,7 +297,10 @@ mod tests {
                 sequence_id: 0,
                 released: true,
                 node_position: Some(NodePosition {
-                    x: 1.0, y: 2.0, theta: 0.0, map_id: None,
+                    x: 1.0,
+                    y: 2.0,
+                    theta: 0.0,
+                    map_id: None,
                 }),
                 actions: vec![],
             }],
@@ -322,12 +325,21 @@ mod tests {
             paused: false,
             operating_mode: OperatingMode::Automatic,
             agv_position: Some(AgvPosition {
-                x: 1.0, y: 2.0, theta: 0.5,
+                x: 1.0,
+                y: 2.0,
+                theta: 0.5,
                 map_id: Some("floor-1".into()),
                 localized: true,
             }),
-            velocity: Some(Velocity { vx: 0.5, vy: 0.0, omega: 0.0 }),
-            battery_state: BatteryState { state_of_charge: 85.0, charging: false },
+            velocity: Some(Velocity {
+                vx: 0.5,
+                vy: 0.0,
+                omega: 0.0,
+            }),
+            battery_state: BatteryState {
+                state_of_charge: 85.0,
+                charging: false,
+            },
             action_states: vec![],
             errors: vec![],
         };
@@ -418,7 +430,12 @@ mod tests {
             node_id: "N1".into(),
             sequence_id: 0,
             released: true,
-            node_position: Some(NodePosition { x: 1.0, y: 2.0, theta: 0.0, map_id: None }),
+            node_position: Some(NodePosition {
+                x: 1.0,
+                y: 2.0,
+                theta: 0.0,
+                map_id: None,
+            }),
             actions: vec![Vda5050Action {
                 action_type: "pick".into(),
                 action_id: "A-001".into(),

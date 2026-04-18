@@ -3,11 +3,11 @@
 //! Validates that the exact arc integration produces physically correct
 //! trajectories when driven through the full RobotRuntime tick loop.
 
-use probe_adapter::types::{capability, Capabilities};
+use probe_adapter::types::{Capabilities, capability};
 use probe_robot::{
-    DifferentialFK, ForwardKinematics, KinematicsModel, MecanumFK,
-    Pose, RobotRuntime, RobotRuntimeConfig, RuntimeEvent,
-    Waypoint, WheelVelocities, create_forward_kinematics, delta_theta, normalize_angle,
+    DifferentialFK, ForwardKinematics, KinematicsModel, MecanumFK, Pose, RobotRuntime,
+    RobotRuntimeConfig, RuntimeEvent, Waypoint, WheelVelocities, create_forward_kinematics,
+    delta_theta, normalize_angle,
 };
 use uuid::Uuid;
 
@@ -139,7 +139,10 @@ fn mecanum_navigates_to_lateral_target() {
         }
     }
 
-    assert!(completed, "Mecanum should reach lateral target via strafing");
+    assert!(
+        completed,
+        "Mecanum should reach lateral target via strafing"
+    );
     assert!(
         (rt.y() - 2.0).abs() < 0.5,
         "y should be near 2.0, got {}",
@@ -256,7 +259,11 @@ fn double_steer_ik_fk_roundtrip() {
     let cmd = VelocityCommand::new(0.0, 1.0);
     let wheels = mc.compute(&cmd);
     let vel = fk.forward(&wheels);
-    assert!(vel.vx.abs() < 0.01, "PivotTurn vx should be ~0, got {}", vel.vx);
+    assert!(
+        vel.vx.abs() < 0.01,
+        "PivotTurn vx should be ~0, got {}",
+        vel.vx
+    );
     assert!(
         (vel.omega - cmd.angular).abs() < 0.01,
         "PivotTurn omega: {} vs {}",

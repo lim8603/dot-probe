@@ -1,9 +1,9 @@
-use std::sync::{mpsc, Mutex};
+use std::sync::{Mutex, mpsc};
 
+use probe_adapter::RobotAdapter;
 use probe_adapter::error::AdapterError;
 use probe_adapter::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
 use probe_adapter::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
-use probe_adapter::RobotAdapter;
 use uuid::Uuid;
 
 use crate::sim_robot::{SimEvent, SimRobot, SimRobotConfig};
@@ -384,9 +384,9 @@ mod tests {
         while let Ok(e) = event_rx.try_recv() {
             events.push(e);
         }
-        let has_failed = events.iter().any(|e| {
-            matches!(e, RobotTaskEvent::TaskFailed { error, .. } if error == "emergency_stop")
-        });
+        let has_failed = events.iter().any(
+            |e| matches!(e, RobotTaskEvent::TaskFailed { error, .. } if error == "emergency_stop"),
+        );
         assert!(has_failed);
     }
 

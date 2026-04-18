@@ -48,16 +48,23 @@ impl ReflectorMap {
                 pairwise[j][i] = d;
             }
         }
-        Self { landmarks, pairwise }
+        Self {
+            landmarks,
+            pairwise,
+        }
     }
 
     /// Number of landmarks.
     #[must_use]
-    pub fn len(&self) -> usize { self.landmarks.len() }
+    pub fn len(&self) -> usize {
+        self.landmarks.len()
+    }
 
     /// Whether the map is empty.
     #[must_use]
-    pub fn is_empty(&self) -> bool { self.landmarks.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.landmarks.is_empty()
+    }
 
     /// Access a landmark by index.
     ///
@@ -65,11 +72,15 @@ impl ReflectorMap {
     ///
     /// Panics if `idx >= self.len()`.
     #[must_use]
-    pub fn get(&self, idx: usize) -> &Landmark { &self.landmarks[idx] }
+    pub fn get(&self, idx: usize) -> &Landmark {
+        &self.landmarks[idx]
+    }
 
     /// All landmarks.
     #[must_use]
-    pub fn landmarks(&self) -> &[Landmark] { &self.landmarks }
+    pub fn landmarks(&self) -> &[Landmark] {
+        &self.landmarks
+    }
 
     /// Pairwise distance between two landmarks (by index).
     ///
@@ -77,13 +88,17 @@ impl ReflectorMap {
     ///
     /// Panics if either index is out of bounds.
     #[must_use]
-    pub fn distance(&self, i: usize, j: usize) -> f64 { self.pairwise[i][j] }
+    pub fn distance(&self, i: usize, j: usize) -> f64 {
+        self.pairwise[i][j]
+    }
 
     /// Find landmark indices within `radius` of `(x, y)`.
     #[must_use]
     pub fn within_radius(&self, x: f64, y: f64, radius: f64) -> Vec<usize> {
         let r2 = radius * radius;
-        self.landmarks.iter().enumerate()
+        self.landmarks
+            .iter()
+            .enumerate()
             .filter(|(_, lm)| {
                 let dx = lm.x - x;
                 let dy = lm.y - y;
@@ -240,9 +255,24 @@ mod tests {
     #[test]
     fn reflector_map_pairwise_distances() {
         let map = ReflectorMap::new(vec![
-            Landmark { id: 1, x: 0.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 2, x: 3.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 3, x: 0.0, y: 4.0, reflector_type: ReflectorType::Cylindrical },
+            Landmark {
+                id: 1,
+                x: 0.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 2,
+                x: 3.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 3,
+                x: 0.0,
+                y: 4.0,
+                reflector_type: ReflectorType::Cylindrical,
+            },
         ]);
         assert_eq!(map.len(), 3);
         assert!((map.distance(0, 1) - 3.0).abs() < 1e-10);
@@ -255,9 +285,24 @@ mod tests {
     #[test]
     fn reflector_map_within_radius() {
         let map = ReflectorMap::new(vec![
-            Landmark { id: 1, x: 0.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 2, x: 1.0, y: 0.0, reflector_type: ReflectorType::Flat },
-            Landmark { id: 3, x: 10.0, y: 10.0, reflector_type: ReflectorType::Flat },
+            Landmark {
+                id: 1,
+                x: 0.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 2,
+                x: 1.0,
+                y: 0.0,
+                reflector_type: ReflectorType::Flat,
+            },
+            Landmark {
+                id: 3,
+                x: 10.0,
+                y: 10.0,
+                reflector_type: ReflectorType::Flat,
+            },
         ]);
         let nearby = map.within_radius(0.5, 0.0, 1.5);
         assert_eq!(nearby.len(), 2);

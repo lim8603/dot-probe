@@ -3,10 +3,10 @@
 use probe_adapter::state::RobotOperatingMode;
 use probe_adapter::types::{Interrupt, TaskSpec};
 use probe_adapter_vda5050::{
-    action_state_to_task_event, interrupt_to_instant_actions, operating_mode_from_vda5050,
-    operating_mode_to_vda5050, state_to_robot_state_updated, task_spec_to_order, ActionState,
-    ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header, Vda5050Order,
-    Vda5050State, Velocity,
+    ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
+    Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
+    operating_mode_from_vda5050, operating_mode_to_vda5050, state_to_robot_state_updated,
+    task_spec_to_order,
 };
 use uuid::Uuid;
 
@@ -39,7 +39,12 @@ fn task_spec_to_order_json_roundtrip() {
 #[test]
 fn all_interrupts_to_instant_actions_roundtrip() {
     let interrupts = vec![
-        ("cancelOrder", Interrupt::CancelTask { task_id: Uuid::new_v4() }),
+        (
+            "cancelOrder",
+            Interrupt::CancelTask {
+                task_id: Uuid::new_v4(),
+            },
+        ),
         ("startPause", Interrupt::Pause),
         ("stopPause", Interrupt::Resume),
         ("emergencyStop", Interrupt::EmergencyStop),
@@ -48,7 +53,10 @@ fn all_interrupts_to_instant_actions_roundtrip() {
     for (expected_type, interrupt) in interrupts {
         let ia = interrupt_to_instant_actions(&interrupt, header());
         let json = serde_json::to_string(&ia).unwrap();
-        assert!(json.contains(expected_type), "JSON should contain {expected_type}");
+        assert!(
+            json.contains(expected_type),
+            "JSON should contain {expected_type}"
+        );
 
         // Deserialize back
         let parsed: probe_adapter_vda5050::Vda5050InstantActions =
@@ -76,8 +84,15 @@ fn state_to_probe_full_conversion() {
             map_id: Some("floor-1".into()),
             localized: true,
         }),
-        velocity: Some(Velocity { vx: 0.8, vy: 0.6, omega: 0.0 }),
-        battery_state: BatteryState { state_of_charge: 42.0, charging: false },
+        velocity: Some(Velocity {
+            vx: 0.8,
+            vy: 0.6,
+            omega: 0.0,
+        }),
+        battery_state: BatteryState {
+            state_of_charge: 42.0,
+            charging: false,
+        },
         action_states: vec![],
         errors: vec![],
     };
@@ -150,7 +165,11 @@ fn action_state_mapping_coverage() {
     ));
 
     // Non-terminal states return None
-    for status in [ActionStatus::Waiting, ActionStatus::Initializing, ActionStatus::Paused] {
+    for status in [
+        ActionStatus::Waiting,
+        ActionStatus::Initializing,
+        ActionStatus::Paused,
+    ] {
         let as_ = ActionState {
             action_id: "A-x".into(),
             action_type: "test".into(),

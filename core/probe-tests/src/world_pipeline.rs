@@ -112,8 +112,14 @@ fn pathfinding_across_world() {
     let path_direct = model.shortest_path("N-dock", "N-exit").unwrap();
     let path_via_center = {
         // Cost through center would be longer.
-        let a = model.shortest_path("N-dock", "N-center").unwrap().total_cost;
-        let b = model.shortest_path("N-center", "N-exit").unwrap().total_cost;
+        let a = model
+            .shortest_path("N-dock", "N-center")
+            .unwrap()
+            .total_cost;
+        let b = model
+            .shortest_path("N-center", "N-exit")
+            .unwrap()
+            .total_cost;
         a + b
     };
     assert!(path_direct.total_cost <= path_via_center);

@@ -83,9 +83,11 @@ impl<F: ScalarFilter> PoseFilter<F> {
     /// (or the zero pose if no prior sample exists).
     pub fn update(&mut self, pose: Pose2D) -> Pose2D {
         if !pose.x.is_finite() || !pose.y.is_finite() || !pose.theta.is_finite() {
-            return self
-                .value()
-                .unwrap_or(Pose2D { x: 0.0, y: 0.0, theta: 0.0 });
+            return self.value().unwrap_or(Pose2D {
+                x: 0.0,
+                y: 0.0,
+                theta: 0.0,
+            });
         }
         let x = self.x_filter.update(pose.x);
         let y = self.y_filter.update(pose.y);
@@ -145,7 +147,9 @@ impl<F: ScalarFilter> PoseFilter<F> {
 
     fn theta_value(&self) -> Option<f64> {
         match &self.theta_mode {
-            ThetaMode::Exponential { sin_avg, cos_avg, .. } => {
+            ThetaMode::Exponential {
+                sin_avg, cos_avg, ..
+            } => {
                 let s = (*sin_avg)?;
                 let c = (*cos_avg)?;
                 Some(normalize_angle(s.atan2(c)))

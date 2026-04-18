@@ -1,8 +1,8 @@
 //! Integration: SimAdapter + RobotRuntime cross-crate scenarios.
 
-use probe_adapter::state::{RobotOperatingMode, RobotTaskEvent};
-use probe_adapter::types::{capability, AdapterAck, Capabilities, Interrupt, TaskSpec};
 use probe_adapter::RobotAdapter;
+use probe_adapter::state::{RobotOperatingMode, RobotTaskEvent};
+use probe_adapter::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent, Waypoint};
 use uuid::Uuid;
@@ -109,7 +109,8 @@ fn emergency_stop_adapter_and_runtime_consistency() {
     // RobotRuntime side — same scenario
     let mut rt = make_runtime();
     let task2 = TaskSpec::new(Uuid::new_v4(), "navigate");
-    rt.start_navigation(&task2, vec![Waypoint::new(50.0, 0.0)]).unwrap();
+    rt.start_navigation(&task2, vec![Waypoint::new(50.0, 0.0)])
+        .unwrap();
     rt.tick(100);
     rt.emergency_stop();
 
@@ -123,7 +124,8 @@ fn runtime_navigation_completion_event() {
     let mut rt = make_runtime();
     let task = TaskSpec::new(Uuid::new_v4(), "navigate");
     let task_id = task.task_id;
-    rt.start_navigation(&task, vec![Waypoint::new(0.3, 0.0)]).unwrap();
+    rt.start_navigation(&task, vec![Waypoint::new(0.3, 0.0)])
+        .unwrap();
 
     let mut completed = false;
     for _ in 0..30 {
@@ -160,7 +162,11 @@ fn reject_dispatch_when_busy() {
     // Runtime
     let mut rt = make_runtime();
     let task1 = TaskSpec::new(Uuid::new_v4(), "navigate");
-    rt.start_navigation(&task1, vec![Waypoint::new(10.0, 0.0)]).unwrap();
+    rt.start_navigation(&task1, vec![Waypoint::new(10.0, 0.0)])
+        .unwrap();
     let task2 = TaskSpec::new(Uuid::new_v4(), "navigate");
-    assert!(rt.start_navigation(&task2, vec![Waypoint::new(20.0, 0.0)]).is_err());
+    assert!(
+        rt.start_navigation(&task2, vec![Waypoint::new(20.0, 0.0)])
+            .is_err()
+    );
 }

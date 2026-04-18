@@ -2,8 +2,7 @@
 
 use probe_clock::{DeterminismLevel, SeededRng, SimClock};
 use probe_event::{
-    EventEnvelope, EventLog, KpiReport, ProbeEvent, RunBundle,
-    DeterminismInputSet, SimTime,
+    DeterminismInputSet, EventEnvelope, EventLog, KpiReport, ProbeEvent, RunBundle, SimTime,
 };
 use probe_world::{WorldPack, WorldPackManifest};
 
@@ -136,7 +135,10 @@ fn full_simulation_lifecycle() {
     // First event is SimulationStarted.
     assert!(matches!(events[0], ProbeEvent::SimulationStarted { .. }));
     // Last event is SimulationStopped.
-    assert!(matches!(events[events.len() - 1], ProbeEvent::SimulationStopped { .. }));
+    assert!(matches!(
+        events[events.len() - 1],
+        ProbeEvent::SimulationStopped { .. }
+    ));
 
     // Time is monotonically increasing.
     for pair in events.windows(2) {

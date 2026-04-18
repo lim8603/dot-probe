@@ -243,8 +243,7 @@ mod tests {
 
     #[test]
     fn task_spec_to_order_dock() {
-        let task = TaskSpec::new(Uuid::new_v4(), "dock")
-            .with_target("DOCK-01");
+        let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
         let order = task_spec_to_order(&task, sample_header());
         assert_eq!(order.nodes[1].actions.len(), 1);
         assert_eq!(order.nodes[1].actions[0].action_type, "dock");
@@ -261,10 +260,8 @@ mod tests {
     #[test]
     fn interrupt_cancel_to_instant_action() {
         let tid = Uuid::new_v4();
-        let ia = interrupt_to_instant_actions(
-            &Interrupt::CancelTask { task_id: tid },
-            sample_header(),
-        );
+        let ia =
+            interrupt_to_instant_actions(&Interrupt::CancelTask { task_id: tid }, sample_header());
         assert_eq!(ia.instant_actions.len(), 1);
         assert_eq!(ia.instant_actions[0].action_type, "cancelOrder");
     }
@@ -287,15 +284,26 @@ mod tests {
     fn operating_mode_probe_to_vda5050() {
         let cases = [
             (RobotOperatingMode::Idle, OperatingMode::Automatic, false),
-            (RobotOperatingMode::Navigating, OperatingMode::Automatic, true),
+            (
+                RobotOperatingMode::Navigating,
+                OperatingMode::Automatic,
+                true,
+            ),
             (RobotOperatingMode::Working, OperatingMode::Automatic, false),
-            (RobotOperatingMode::ManualControl, OperatingMode::Manual, false),
+            (
+                RobotOperatingMode::ManualControl,
+                OperatingMode::Manual,
+                false,
+            ),
             (RobotOperatingMode::Fault, OperatingMode::Service, false),
         ];
         for (probe_mode, expected_vda, expected_driving) in cases {
             let (vda_mode, driving) = operating_mode_to_vda5050(probe_mode);
             assert_eq!(vda_mode, expected_vda, "mode mismatch for {probe_mode:?}");
-            assert_eq!(driving, expected_driving, "driving mismatch for {probe_mode:?}");
+            assert_eq!(
+                driving, expected_driving,
+                "driving mismatch for {probe_mode:?}"
+            );
         }
     }
 
@@ -338,11 +346,21 @@ mod tests {
             paused: false,
             operating_mode: OperatingMode::Automatic,
             agv_position: Some(AgvPosition {
-                x: 5.0, y: 10.0, theta: 1.0,
-                map_id: None, localized: true,
+                x: 5.0,
+                y: 10.0,
+                theta: 1.0,
+                map_id: None,
+                localized: true,
             }),
-            velocity: Some(Velocity { vx: 1.0, vy: 0.0, omega: 0.0 }),
-            battery_state: BatteryState { state_of_charge: 75.0, charging: false },
+            velocity: Some(Velocity {
+                vx: 1.0,
+                vy: 0.0,
+                omega: 0.0,
+            }),
+            battery_state: BatteryState {
+                state_of_charge: 75.0,
+                charging: false,
+            },
             action_states: vec![],
             errors: vec![],
         };
@@ -370,7 +388,10 @@ mod tests {
             operating_mode: OperatingMode::Automatic,
             agv_position: None,
             velocity: None,
-            battery_state: BatteryState { state_of_charge: 100.0, charging: false },
+            battery_state: BatteryState {
+                state_of_charge: 100.0,
+                charging: false,
+            },
             action_states: vec![],
             errors: vec![],
         };

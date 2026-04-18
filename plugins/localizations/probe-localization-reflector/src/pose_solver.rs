@@ -74,13 +74,16 @@ pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
 pub fn compute_residuals(matches: &[MatchedPair], pose: &Pose) -> Vec<f64> {
     let cos_t = pose.theta.cos();
     let sin_t = pose.theta.sin();
-    matches.iter().map(|m| {
-        let tx = m.detected_pos.0 * cos_t - m.detected_pos.1 * sin_t + pose.x;
-        let ty = m.detected_pos.0 * sin_t + m.detected_pos.1 * cos_t + pose.y;
-        let dx = tx - m.landmark_pos.0;
-        let dy = ty - m.landmark_pos.1;
-        (dx * dx + dy * dy).sqrt()
-    }).collect()
+    matches
+        .iter()
+        .map(|m| {
+            let tx = m.detected_pos.0 * cos_t - m.detected_pos.1 * sin_t + pose.x;
+            let ty = m.detected_pos.0 * sin_t + m.detected_pos.1 * cos_t + pose.y;
+            let dx = tx - m.landmark_pos.0;
+            let dy = ty - m.landmark_pos.1;
+            (dx * dx + dy * dy).sqrt()
+        })
+        .collect()
 }
 
 /// Solve pose with iterative outlier rejection: remove matches with
@@ -96,7 +99,9 @@ pub fn solve_pose_robust(matches: &[MatchedPair], config: &ReflectorConfig) -> O
     for _ in 0..3 {
         let residuals = compute_residuals(&current, &pose);
 
-        let inliers: Vec<MatchedPair> = current.iter().zip(residuals.iter())
+        let inliers: Vec<MatchedPair> = current
+            .iter()
+            .zip(residuals.iter())
             .filter(|(_, r)| **r <= config.max_residual)
             .map(|(m, _)| m.clone())
             .collect();
@@ -163,7 +168,10 @@ pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
     }
 
     let trace_of_inv = (a + d) / det;
-    debug_assert!(trace_of_inv >= 0.0, "H^T H is PSD — inverse trace must be non-negative");
+    debug_assert!(
+        trace_of_inv >= 0.0,
+        "H^T H is PSD — inverse trace must be non-negative"
+    );
     if trace_of_inv < 0.0 {
         return f64::INFINITY;
     }
@@ -179,7 +187,8 @@ pub fn judge_quality(matched_count: usize, hdop: f64, config: &ReflectorConfig) 
     debug_assert!(
         config.dop_tracking_threshold <= config.dop_degraded_threshold,
         "dop_tracking_threshold ({}) must be <= dop_degraded_threshold ({})",
-        config.dop_tracking_threshold, config.dop_degraded_threshold,
+        config.dop_tracking_threshold,
+        config.dop_degraded_threshold,
     );
     if matched_count < config.min_match_count as usize {
         return PoseQuality::Lost;
@@ -249,11 +258,14 @@ mod tests {
 
         // Generate matches: landmark = R * detected + t
         let detected = [(1.0, 0.0), (0.0, 1.0), (2.0, 1.0)];
-        let matches: Vec<_> = detected.iter().map(|&(dx, dy)| {
-            let lx = dx * cos45 - dy * sin45 + tx;
-            let ly = dx * sin45 + dy * cos45 + ty;
-            mp(dx, dy, lx, ly)
-        }).collect();
+        let matches: Vec<_> = detected
+            .iter()
+            .map(|&(dx, dy)| {
+                let lx = dx * cos45 - dy * sin45 + tx;
+                let ly = dx * sin45 + dy * cos45 + ty;
+                mp(dx, dy, lx, ly)
+            })
+            .collect();
 
         let pose = solve_pose(&matches).unwrap();
         assert!((pose.x - tx).abs() < TOL, "x={}", pose.x);
@@ -269,10 +281,7 @@ mod tests {
 
     #[test]
     fn solve_two_matches() {
-        let matches = vec![
-            mp(0.0, 0.0, 1.0, 0.0),
-            mp(1.0, 0.0, 2.0, 0.0),
-        ];
+        let matches = vec![mp(0.0, 0.0, 1.0, 0.0), mp(1.0, 0.0, 2.0, 0.0)];
         let pose = solve_pose(&matches).unwrap();
         assert!((pose.x - 1.0).abs() < TOL);
         assert!(pose.y.abs() < TOL);
@@ -304,11 +313,19 @@ mod tests {
             mp(0.0, 2.0, 5.0, 5.0),
             mp(1.0, 1.0, 6.5, 4.5), // outlier — should be (6, 4)
         ];
-        let config = ReflectorConfig { max_residual: 0.15, ..Default::default() };
+        let config = ReflectorConfig {
+            max_residual: 0.15,
+            ..Default::default()
+        };
         let pose = solve_pose_robust(&matches, &config).unwrap();
         // After removing the outlier, should converge to (5, 3, 0)
         let err = ((pose.x - 5.0).powi(2) + (pose.y - 3.0).powi(2)).sqrt();
-        assert!(err < 0.5, "robust pose error={err}, x={}, y={}", pose.x, pose.y);
+        assert!(
+            err < 0.5,
+            "robust pose error={err}, x={}, y={}",
+            pose.x,
+            pose.y
+        );
     }
 
     #[test]

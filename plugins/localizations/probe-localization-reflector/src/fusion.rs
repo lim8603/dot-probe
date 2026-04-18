@@ -16,9 +16,7 @@
 //! - Dynamic TF between SLAM and reflector frames
 //! - Drift correction with absolute anchors
 
-use probe_localization::{
-    LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
-};
+use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality};
 use probe_robot::Pose;
 
 // ── Configuration ────────────────────────────────────────────────────
@@ -102,9 +100,16 @@ impl LocalizationFusion {
     /// Panics if `sources` is empty.
     #[must_use]
     pub fn new(config: FusionConfig, sources: Vec<Box<dyn LocalizationPort>>) -> Self {
-        assert!(!sources.is_empty(), "LocalizationFusion requires at least one source");
-        let entries: Vec<SourceEntry> = sources.into_iter()
-            .map(|port| SourceEntry { port, consecutive_lost: 0 })
+        assert!(
+            !sources.is_empty(),
+            "LocalizationFusion requires at least one source"
+        );
+        let entries: Vec<SourceEntry> = sources
+            .into_iter()
+            .map(|port| SourceEntry {
+                port,
+                consecutive_lost: 0,
+            })
             .collect();
         Self {
             config,
@@ -121,27 +126,35 @@ impl LocalizationFusion {
 
     /// Number of sources.
     #[must_use]
-    pub fn source_count(&self) -> usize { self.sources.len() }
+    pub fn source_count(&self) -> usize {
+        self.sources.len()
+    }
 
     /// Index of the currently active source.
     #[must_use]
-    pub fn active_index(&self) -> usize { self.active_idx }
+    pub fn active_index(&self) -> usize {
+        self.active_idx
+    }
 
     /// Name of the currently active source.
     #[must_use]
-    pub fn active_name(&self) -> &str { self.sources[self.active_idx].port.name() }
+    pub fn active_name(&self) -> &str {
+        self.sources[self.active_idx].port.name()
+    }
 
     /// Diagnostic snapshot of all sources.
     #[must_use]
     pub fn diagnostics(&self) -> Vec<SourceDiagnostic> {
-        self.sources.iter().enumerate().map(|(i, s)| {
-            SourceDiagnostic {
+        self.sources
+            .iter()
+            .enumerate()
+            .map(|(i, s)| SourceDiagnostic {
                 name: s.port.name().to_string(),
                 quality: s.port.output().quality,
                 active: i == self.active_idx,
                 consecutive_lost: s.consecutive_lost,
-            }
-        }).collect()
+            })
+            .collect()
     }
 
     /// Select the best source index based on policy.
@@ -184,8 +197,7 @@ impl LocalizationFusion {
     fn select_sticky(&self) -> usize {
         let current = &self.sources[self.active_idx];
         let q = current.port.output().quality;
-        if (q == PoseQuality::Tracking || q == PoseQuality::Degraded)
-            && !self.is_timed_out(current)
+        if (q == PoseQuality::Tracking || q == PoseQuality::Degraded) && !self.is_timed_out(current)
         {
             return self.active_idx;
         }
@@ -200,11 +212,14 @@ impl LocalizationFusion {
 }
 
 impl LocalizationPort for LocalizationFusion {
-    fn name(&self) -> &str { "LocalizationFusion" }
+    fn name(&self) -> &str {
+        "LocalizationFusion"
+    }
 
     fn interval_ms(&self) -> u64 {
         // Use the fastest source's interval
-        self.sources.iter()
+        self.sources
+            .iter()
             .map(|s| s.port.interval_ms())
             .min()
             .unwrap_or(50)
@@ -274,13 +289,21 @@ mod tests {
 
     impl FixedQualitySource {
         fn new(label: &str, quality: PoseQuality, x: f64, y: f64) -> Self {
-            Self { label: label.to_string(), quality, pose: Pose::new(x, y, 0.0) }
+            Self {
+                label: label.to_string(),
+                quality,
+                pose: Pose::new(x, y, 0.0),
+            }
         }
     }
 
     impl LocalizationPort for FixedQualitySource {
-        fn name(&self) -> &str { &self.label }
-        fn interval_ms(&self) -> u64 { 50 }
+        fn name(&self) -> &str {
+            &self.label
+        }
+        fn interval_ms(&self) -> u64 {
+            50
+        }
         fn update(&mut self, _input: &LocalizationInput) {}
         fn output(&self) -> LocalizationEstimate {
             LocalizationEstimate {
@@ -290,7 +313,9 @@ mod tests {
                 timestamp_ms: 0,
             }
         }
-        fn reset(&mut self, pose: Pose) { self.pose = pose; }
+        fn reset(&mut self, pose: Pose) {
+            self.pose = pose;
+        }
     }
 
     fn make_input() -> LocalizationInput {
@@ -307,8 +332,18 @@ mod tests {
     #[test]
     fn selects_highest_quality() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("degraded", PoseQuality::Degraded, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("tracking", PoseQuality::Tracking, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "degraded",
+                PoseQuality::Degraded,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "tracking",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
             Box::new(FixedQualitySource::new("lost", PoseQuality::Lost, 3.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
@@ -322,8 +357,18 @@ mod tests {
     #[test]
     fn priority_breaks_ties() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("first", PoseQuality::Tracking, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("second", PoseQuality::Tracking, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "first",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "second",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
         fusion.update(&make_input());
@@ -335,8 +380,18 @@ mod tests {
     #[test]
     fn fallback_when_primary_lost() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("primary", PoseQuality::Lost, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("backup", PoseQuality::Degraded, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "primary",
+                PoseQuality::Lost,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "backup",
+                PoseQuality::Degraded,
+                2.0,
+                0.0,
+            )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
         fusion.update(&make_input());
@@ -348,10 +403,23 @@ mod tests {
     #[test]
     fn sticky_policy_keeps_current() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("A", PoseQuality::Tracking, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("B", PoseQuality::Tracking, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "A",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "B",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
         ];
-        let config = FusionConfig { policy: FusionPolicy::Sticky, ..Default::default() };
+        let config = FusionConfig {
+            policy: FusionPolicy::Sticky,
+            ..Default::default()
+        };
         let mut fusion = LocalizationFusion::new(config, sources);
         fusion.update(&make_input());
 
@@ -363,23 +431,50 @@ mod tests {
 
     #[test]
     fn sticky_switches_on_degradation() {
-        struct DegradingSource { cycle: u32 }
+        struct DegradingSource {
+            cycle: u32,
+        }
         impl LocalizationPort for DegradingSource {
-            fn name(&self) -> &str { "degrading" }
-            fn interval_ms(&self) -> u64 { 50 }
-            fn update(&mut self, _input: &LocalizationInput) { self.cycle += 1; }
-            fn output(&self) -> LocalizationEstimate {
-                let q = if self.cycle < 3 { PoseQuality::Tracking } else { PoseQuality::Lost };
-                LocalizationEstimate { pose: Pose::new(1.0, 0.0, 0.0), quality: q, accuracy: None, timestamp_ms: 0 }
+            fn name(&self) -> &str {
+                "degrading"
             }
-            fn reset(&mut self, _pose: Pose) { self.cycle = 0; }
+            fn interval_ms(&self) -> u64 {
+                50
+            }
+            fn update(&mut self, _input: &LocalizationInput) {
+                self.cycle += 1;
+            }
+            fn output(&self) -> LocalizationEstimate {
+                let q = if self.cycle < 3 {
+                    PoseQuality::Tracking
+                } else {
+                    PoseQuality::Lost
+                };
+                LocalizationEstimate {
+                    pose: Pose::new(1.0, 0.0, 0.0),
+                    quality: q,
+                    accuracy: None,
+                    timestamp_ms: 0,
+                }
+            }
+            fn reset(&mut self, _pose: Pose) {
+                self.cycle = 0;
+            }
         }
 
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
             Box::new(DegradingSource { cycle: 0 }),
-            Box::new(FixedQualitySource::new("backup", PoseQuality::Tracking, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "backup",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
         ];
-        let config = FusionConfig { policy: FusionPolicy::Sticky, ..Default::default() };
+        let config = FusionConfig {
+            policy: FusionPolicy::Sticky,
+            ..Default::default()
+        };
         let mut fusion = LocalizationFusion::new(config, sources);
 
         // First 2 cycles: degrading source is Tracking → stays active
@@ -396,10 +491,23 @@ mod tests {
     #[test]
     fn lost_timeout_skips_source() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("always_lost", PoseQuality::Lost, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("backup", PoseQuality::Degraded, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "always_lost",
+                PoseQuality::Lost,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "backup",
+                PoseQuality::Degraded,
+                2.0,
+                0.0,
+            )),
         ];
-        let config = FusionConfig { lost_timeout_cycles: 3, ..Default::default() };
+        let config = FusionConfig {
+            lost_timeout_cycles: 3,
+            ..Default::default()
+        };
         let mut fusion = LocalizationFusion::new(config, sources);
 
         // After 3 cycles, always_lost should be timed out → backup selected
@@ -413,7 +521,12 @@ mod tests {
     fn reset_resets_all_sources() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
             Box::new(FixedQualitySource::new("A", PoseQuality::Lost, 0.0, 0.0)),
-            Box::new(FixedQualitySource::new("B", PoseQuality::Tracking, 5.0, 5.0)),
+            Box::new(FixedQualitySource::new(
+                "B",
+                PoseQuality::Tracking,
+                5.0,
+                5.0,
+            )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
         fusion.update(&make_input());
@@ -427,7 +540,12 @@ mod tests {
     #[test]
     fn diagnostics_reports_all_sources() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("reflector", PoseQuality::Tracking, 0.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "reflector",
+                PoseQuality::Tracking,
+                0.0,
+                0.0,
+            )),
             Box::new(FixedQualitySource::new("slam", PoseQuality::Lost, 0.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
@@ -443,9 +561,8 @@ mod tests {
 
     #[test]
     fn single_source_works() {
-        let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(StubLocalization::new(Pose::ORIGIN)),
-        ];
+        let sources: Vec<Box<dyn LocalizationPort>> =
+            vec![Box::new(StubLocalization::new(Pose::ORIGIN))];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
         fusion.update(&make_input());
         assert_eq!(fusion.active_name(), "StubLocalization");
@@ -456,11 +573,20 @@ mod tests {
     fn interval_uses_fastest_source() {
         struct FastSource;
         impl LocalizationPort for FastSource {
-            fn name(&self) -> &str { "fast" }
-            fn interval_ms(&self) -> u64 { 20 }
+            fn name(&self) -> &str {
+                "fast"
+            }
+            fn interval_ms(&self) -> u64 {
+                20
+            }
             fn update(&mut self, _: &LocalizationInput) {}
             fn output(&self) -> LocalizationEstimate {
-                LocalizationEstimate { pose: Pose::ORIGIN, quality: PoseQuality::Lost, accuracy: None, timestamp_ms: 0 }
+                LocalizationEstimate {
+                    pose: Pose::ORIGIN,
+                    quality: PoseQuality::Lost,
+                    accuracy: None,
+                    timestamp_ms: 0,
+                }
             }
             fn reset(&mut self, _: Pose) {}
         }
@@ -476,10 +602,23 @@ mod tests {
     #[test]
     fn selected_forces_specific_source() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("best", PoseQuality::Tracking, 1.0, 0.0)),
-            Box::new(FixedQualitySource::new("forced", PoseQuality::Lost, 2.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "best",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "forced",
+                PoseQuality::Lost,
+                2.0,
+                0.0,
+            )),
         ];
-        let config = FusionConfig { policy: FusionPolicy::Selected(1), ..Default::default() };
+        let config = FusionConfig {
+            policy: FusionPolicy::Selected(1),
+            ..Default::default()
+        };
         let mut fusion = LocalizationFusion::new(config, sources);
         fusion.update(&make_input());
 
@@ -491,10 +630,16 @@ mod tests {
 
     #[test]
     fn selected_clamps_out_of_bounds() {
-        let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("only", PoseQuality::Tracking, 1.0, 0.0)),
-        ];
-        let config = FusionConfig { policy: FusionPolicy::Selected(99), ..Default::default() };
+        let sources: Vec<Box<dyn LocalizationPort>> = vec![Box::new(FixedQualitySource::new(
+            "only",
+            PoseQuality::Tracking,
+            1.0,
+            0.0,
+        ))];
+        let config = FusionConfig {
+            policy: FusionPolicy::Selected(99),
+            ..Default::default()
+        };
         let mut fusion = LocalizationFusion::new(config, sources);
         fusion.update(&make_input());
 
@@ -505,7 +650,12 @@ mod tests {
     #[test]
     fn set_policy_runtime_switch() {
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(FixedQualitySource::new("A", PoseQuality::Tracking, 1.0, 0.0)),
+            Box::new(FixedQualitySource::new(
+                "A",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
             Box::new(FixedQualitySource::new("B", PoseQuality::Lost, 2.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
@@ -525,12 +675,10 @@ mod tests {
 
     #[test]
     fn trait_object_safe() {
-        let sources: Vec<Box<dyn LocalizationPort>> = vec![
-            Box::new(StubLocalization::new(Pose::ORIGIN)),
-        ];
-        let fusion: Box<dyn LocalizationPort> = Box::new(
-            LocalizationFusion::new(FusionConfig::default(), sources)
-        );
+        let sources: Vec<Box<dyn LocalizationPort>> =
+            vec![Box::new(StubLocalization::new(Pose::ORIGIN))];
+        let fusion: Box<dyn LocalizationPort> =
+            Box::new(LocalizationFusion::new(FusionConfig::default(), sources));
         assert_eq!(fusion.name(), "LocalizationFusion");
     }
 }

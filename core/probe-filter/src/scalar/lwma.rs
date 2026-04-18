@@ -107,7 +107,10 @@ impl Lwma {
     /// Panics if `window_size` is zero.
     #[must_use]
     pub fn new(window_size: usize) -> Self {
-        assert!(window_size > 0, "window_size must be ≥ 1, got {window_size}");
+        assert!(
+            window_size > 0,
+            "window_size must be ≥ 1, got {window_size}"
+        );
         Self {
             window_size,
             buffer: VecDeque::with_capacity(window_size),
@@ -350,7 +353,9 @@ mod tests {
         // step. Any drift in the incremental math would surface here.
         let mut f = Lwma::new(5);
         let mut naive_buffer = Vec::<f64>::new();
-        let samples = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 1.5, 2.5, 3.5];
+        let samples = [
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 1.5, 2.5, 3.5,
+        ];
         for &x in &samples {
             let incremental = f.update(x);
             if naive_buffer.len() == 5 {
@@ -386,7 +391,8 @@ mod tests {
         // Sums that do not agree with the buffer are silently replaced by
         // the correct recomputation — stale or tampered caches cannot
         // produce wrong output.
-        let tampered = r#"{"window_size":3,"buffer":[10.0,20.0,30.0],"raw_sum":9999.0,"weighted_sum":9999.0}"#;
+        let tampered =
+            r#"{"window_size":3,"buffer":[10.0,20.0,30.0],"raw_sum":9999.0,"weighted_sum":9999.0}"#;
         let f: Lwma = serde_json::from_str(tampered).unwrap();
         assert!((f.value().unwrap() - 140.0 / 6.0).abs() < TOL);
     }

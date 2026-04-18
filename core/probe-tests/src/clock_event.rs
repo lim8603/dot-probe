@@ -1,7 +1,7 @@
 //! Integration: `SimClock` + `EventLog` time-ordered event pipeline.
 
 use probe_clock::{DeterminismLevel, SimClock};
-use probe_event::{EventLog, ProbeEvent, EventEnvelope, SimTime};
+use probe_event::{EventEnvelope, EventLog, ProbeEvent, SimTime};
 
 fn make_robot_event(sim_time_ms: u64, robot_id: &str) -> ProbeEvent {
     ProbeEvent::RobotStateUpdated {
@@ -39,9 +39,11 @@ fn clock_pause_step_resume_with_events() {
 
     // Tick twice.
     clock.tick().unwrap();
-    log.append(make_robot_event(clock.sim_time_ms(), "R-01")).unwrap();
+    log.append(make_robot_event(clock.sim_time_ms(), "R-01"))
+        .unwrap();
     clock.tick().unwrap();
-    log.append(make_robot_event(clock.sim_time_ms(), "R-01")).unwrap();
+    log.append(make_robot_event(clock.sim_time_ms(), "R-01"))
+        .unwrap();
 
     // Pause, step once.
     clock.pause().unwrap();
@@ -51,7 +53,8 @@ fn clock_pause_step_resume_with_events() {
     // Resume, tick once more.
     clock.resume().unwrap();
     clock.tick().unwrap();
-    log.append(make_robot_event(clock.sim_time_ms(), "R-01")).unwrap();
+    log.append(make_robot_event(clock.sim_time_ms(), "R-01"))
+        .unwrap();
 
     assert_eq!(log.len(), 4);
     // Times: 50, 100, 150, 200.

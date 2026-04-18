@@ -22,7 +22,7 @@
 
 use std::any::Any;
 
-use probe_robot::{traversal_cost, GridMetadata, ObstaclePoint};
+use probe_robot::{GridMetadata, ObstaclePoint, traversal_cost};
 use probe_world::layer::{GeometryLayer, SemanticLayer};
 use probe_world::types::ZoneTaxonomy;
 
@@ -113,8 +113,11 @@ impl TraversalGrid {
 
         let static_layer = StaticTraversalLayer::new(geometry, semantic, &meta);
         let dynamic_layer = DynamicObstacleLayer::new(config.obstacle_ttl_ms);
-        let inflation_layer =
-            InflationLayer::new(config.inscribed_radius, config.inflation_radius, config.resolution);
+        let inflation_layer = InflationLayer::new(
+            config.inscribed_radius,
+            config.inflation_radius,
+            config.resolution,
+        );
 
         let cells = vec![traversal_cost::FREE; meta.cell_count()];
         let layers: Vec<Box<dyn TraversalLayer>> = vec![
@@ -123,7 +126,11 @@ impl TraversalGrid {
             Box::new(inflation_layer),
         ];
 
-        let mut grid = Self { meta, cells, layers };
+        let mut grid = Self {
+            meta,
+            cells,
+            layers,
+        };
         grid.recompute();
         grid
     }
@@ -205,7 +212,11 @@ impl TraversalGrid {
     #[must_use]
     pub fn new(meta: GridMetadata, layers: Vec<Box<dyn TraversalLayer>>) -> Self {
         let cells = vec![traversal_cost::FREE; meta.cell_count()];
-        let mut grid = Self { meta, cells, layers };
+        let mut grid = Self {
+            meta,
+            cells,
+            layers,
+        };
         grid.recompute();
         grid
     }
@@ -324,7 +335,11 @@ impl StaticTraversalLayer {
         self.cached_cells = Self::rasterize(geometry, semantic, meta);
     }
 
-    fn rasterize(geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) -> Vec<u8> {
+    fn rasterize(
+        geometry: &GeometryLayer,
+        semantic: &SemanticLayer,
+        meta: &GridMetadata,
+    ) -> Vec<u8> {
         let mut cached_cells = vec![traversal_cost::UNKNOWN; meta.cell_count()];
 
         // 1. Mark walkable areas as FREE.
@@ -334,18 +349,33 @@ impl StaticTraversalLayer {
 
         // 2. Mark obstacles as LETHAL.
         for obs in &geometry.obstacles {
-            stamp_polygon(&mut cached_cells, &obs.polygon, meta, traversal_cost::LETHAL);
+            stamp_polygon(
+                &mut cached_cells,
+                &obs.polygon,
+                meta,
+                traversal_cost::LETHAL,
+            );
         }
 
         // 3. Mark structures (walls, columns) as LETHAL.
         for structure in &geometry.structures {
-            stamp_polygon(&mut cached_cells, &structure.polygon, meta, traversal_cost::LETHAL);
+            stamp_polygon(
+                &mut cached_cells,
+                &structure.polygon,
+                meta,
+                traversal_cost::LETHAL,
+            );
         }
 
         // 4. Mark Safety zones as LETHAL (keepout).
         for zone in &semantic.zones {
             if zone.tags.contains(&ZoneTaxonomy::Safety) {
-                stamp_polygon(&mut cached_cells, &zone.polygon, meta, traversal_cost::LETHAL);
+                stamp_polygon(
+                    &mut cached_cells,
+                    &zone.polygon,
+                    meta,
+                    traversal_cost::LETHAL,
+                );
             }
         }
 
@@ -443,7 +473,10 @@ impl InflationLayer {
     fn new(inscribed_radius: f64, inflation_radius: f64, resolution: f64) -> Self {
         let cell_inflation_radius = (inflation_radius / resolution).ceil() as usize;
         let kernel = Self::build_kernel(
-            inscribed_radius, inflation_radius, resolution, cell_inflation_radius,
+            inscribed_radius,
+            inflation_radius,
+            resolution,
+            cell_inflation_radius,
         );
         Self { kernel }
     }
@@ -459,9 +492,8 @@ impl InflationLayer {
         let mut kernel = Vec::with_capacity(((2 * r + 1) * (2 * r + 1)) as usize);
         for dy in -r..=r {
             for dx in -r..=r {
-                let dist = ((dx as f64 * resolution).powi(2)
-                    + (dy as f64 * resolution).powi(2))
-                    .sqrt();
+                let dist =
+                    ((dx as f64 * resolution).powi(2) + (dy as f64 * resolution).powi(2)).sqrt();
                 let cost = cost_at_distance(inscribed_radius, inflation_radius, dist);
                 if cost > traversal_cost::FREE {
                     kernel.push((dx, dy, cost));
@@ -597,9 +629,7 @@ fn polygon_grid_bounds(
         max_wy = max_wy.max(y);
     }
 
-    let min = meta
-        .world_to_grid(min_wx, min_wy)
-        .unwrap_or((0, 0));
+    let min = meta.world_to_grid(min_wx, min_wy).unwrap_or((0, 0));
     let max = meta
         .world_to_grid(max_wx, max_wy)
         .unwrap_or((meta.width.saturating_sub(1), meta.height.saturating_sub(1)));
@@ -642,21 +672,11 @@ mod tests {
         GeometryLayer {
             walkable_areas: vec![WalkableArea {
                 id: "wa-1".into(),
-                polygon: Polygon::new(vec![
-                    [0.0, 0.0],
-                    [10.0, 0.0],
-                    [10.0, 10.0],
-                    [0.0, 10.0],
-                ]),
+                polygon: Polygon::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
             }],
             obstacles: vec![Obstacle {
                 id: "obs-1".into(),
-                polygon: Polygon::new(vec![
-                    [4.0, 4.0],
-                    [6.0, 4.0],
-                    [6.0, 6.0],
-                    [4.0, 6.0],
-                ]),
+                polygon: Polygon::new(vec![[4.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]]),
                 obstacle_type: Some("column".into()),
             }],
             structures: vec![],
@@ -818,22 +838,12 @@ mod tests {
         let geo = GeometryLayer {
             walkable_areas: vec![WalkableArea {
                 id: "wa".into(),
-                polygon: Polygon::new(vec![
-                    [0.0, 0.0],
-                    [10.0, 0.0],
-                    [10.0, 10.0],
-                    [0.0, 10.0],
-                ]),
+                polygon: Polygon::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
             }],
             obstacles: vec![],
             structures: vec![Structure {
                 id: "wall-1".into(),
-                polygon: Polygon::new(vec![
-                    [2.0, 2.0],
-                    [3.0, 2.0],
-                    [3.0, 3.0],
-                    [2.0, 3.0],
-                ]),
+                polygon: Polygon::new(vec![[2.0, 2.0], [3.0, 2.0], [3.0, 3.0], [2.0, 3.0]]),
                 structure_type: Some("wall".into()),
             }],
         };
@@ -856,12 +866,7 @@ mod tests {
             zones: vec![Zone {
                 id: "keepout".into(),
                 label: None,
-                polygon: Polygon::new(vec![
-                    [7.0, 7.0],
-                    [9.0, 7.0],
-                    [9.0, 9.0],
-                    [7.0, 9.0],
-                ]),
+                polygon: Polygon::new(vec![[7.0, 7.0], [9.0, 7.0], [9.0, 9.0], [7.0, 9.0]]),
                 tags: vec![ZoneTaxonomy::Safety],
                 rules_ref: None,
                 work_instruction_ref: None,
@@ -874,7 +879,8 @@ mod tests {
             inscribed_radius: 0.0,
             ..default_config()
         };
-        let grid = TraversalGrid::from_world_model(&simple_geometry(), &semantic, &config, (5.0, 5.0));
+        let grid =
+            TraversalGrid::from_world_model(&simple_geometry(), &semantic, &config, (5.0, 5.0));
         assert!(grid.is_lethal(8.0, 8.0));
     }
 
@@ -956,7 +962,10 @@ mod tests {
         // Cell far from obstacle should be free.
         let cost_far = grid.traversal_at(1.0, 1.0);
 
-        assert!(cost_near > traversal_cost::FREE, "near obstacle: {cost_near}");
+        assert!(
+            cost_near > traversal_cost::FREE,
+            "near obstacle: {cost_near}"
+        );
         assert_eq!(cost_far, traversal_cost::FREE);
     }
 
@@ -987,9 +996,18 @@ mod tests {
     #[test]
     fn inflation_layer_cost_at_distance() {
         let (inscribed, inflation) = (0.3, 1.0);
-        assert_eq!(cost_at_distance(inscribed, inflation, 0.0), traversal_cost::INSCRIBED);
-        assert_eq!(cost_at_distance(inscribed, inflation, 0.3), traversal_cost::INSCRIBED);
-        assert_eq!(cost_at_distance(inscribed, inflation, 1.5), traversal_cost::FREE);
+        assert_eq!(
+            cost_at_distance(inscribed, inflation, 0.0),
+            traversal_cost::INSCRIBED
+        );
+        assert_eq!(
+            cost_at_distance(inscribed, inflation, 0.3),
+            traversal_cost::INSCRIBED
+        );
+        assert_eq!(
+            cost_at_distance(inscribed, inflation, 1.5),
+            traversal_cost::FREE
+        );
         let mid_cost = cost_at_distance(inscribed, inflation, 0.5);
         assert!(mid_cost > 0 && mid_cost < traversal_cost::INSCRIBED);
     }
@@ -1129,9 +1147,7 @@ mod tests {
         };
         let geo = simple_geometry();
         let sem = simple_semantic();
-        let mut grid = TraversalGrid::from_world_model(
-            &geo, &sem, &config, (2.0, 2.0),
-        );
+        let mut grid = TraversalGrid::from_world_model(&geo, &sem, &config, (2.0, 2.0));
         // Center at (2,2), window covers (-1..5). Obstacle at (4..6) partially visible.
         let (cx, cy) = grid.center();
         assert!((cx - 2.0).abs() < 0.01);
@@ -1158,15 +1174,16 @@ mod tests {
         let geo = simple_geometry();
         let sem = simple_semantic();
         // Window at (8,8) covers (6.5..9.5). Obstacle at (4..6) fully outside.
-        let mut grid = TraversalGrid::from_world_model(
-            &geo, &sem, &config, (8.0, 8.0),
-        );
+        let mut grid = TraversalGrid::from_world_model(&geo, &sem, &config, (8.0, 8.0));
         // Point (5.0, 5.0) is outside window → UNKNOWN (not LETHAL from obstacle).
         assert_eq!(grid.traversal_at(5.0, 5.0), traversal_cost::UNKNOWN);
 
         // Recenter to (5, 5) — window covers (3.5..6.5). Obstacle now visible.
         grid.recenter((5.0, 5.0), &geo, &sem, &config);
-        assert!(grid.is_lethal(5.0, 5.0), "obstacle should be visible after recenter");
+        assert!(
+            grid.is_lethal(5.0, 5.0),
+            "obstacle should be visible after recenter"
+        );
     }
 
     #[test]

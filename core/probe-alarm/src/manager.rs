@@ -57,9 +57,9 @@ impl AlarmTransition {
     #[must_use]
     pub fn current_grade(&self) -> Option<AlarmGrade> {
         match self {
-            Self::Raised(a) | Self::Escalated { alarm: a, .. } | Self::Degraded { alarm: a, .. } => {
-                Some(a.grade)
-            }
+            Self::Raised(a)
+            | Self::Escalated { alarm: a, .. }
+            | Self::Degraded { alarm: a, .. } => Some(a.grade),
             Self::Cleared { .. } => None,
         }
     }
@@ -313,7 +313,10 @@ mod tests {
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
         let t = mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 2000));
         match t {
-            Some(AlarmTransition::Escalated { previous_grade, alarm }) => {
+            Some(AlarmTransition::Escalated {
+                previous_grade,
+                alarm,
+            }) => {
                 assert_eq!(previous_grade, AlarmGrade::Warning);
                 assert_eq!(alarm.grade, AlarmGrade::Danger);
             }
@@ -328,7 +331,10 @@ mod tests {
         mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-01", 1000));
         let t = mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
         match t {
-            Some(AlarmTransition::Degraded { previous_grade, alarm }) => {
+            Some(AlarmTransition::Degraded {
+                previous_grade,
+                alarm,
+            }) => {
                 assert_eq!(previous_grade, AlarmGrade::Danger);
                 assert_eq!(alarm.grade, AlarmGrade::Warning);
             }
@@ -417,8 +423,7 @@ mod tests {
     #[test]
     fn timeout_expiry() {
         let mut mgr = AlarmManager::new();
-        let a = alarm("sensor_stale", AlarmGrade::Caution, "R-01", 1000)
-            .with_timeout(3000);
+        let a = alarm("sensor_stale", AlarmGrade::Caution, "R-01", 1000).with_timeout(3000);
         mgr.raise(a);
 
         let expired = mgr.expire(3999);
@@ -432,8 +437,18 @@ mod tests {
     #[test]
     fn multiple_sources_same_code() {
         let mut mgr = AlarmManager::new();
-        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "scanner-front", 100));
-        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "scanner-rear", 100));
+        mgr.raise(alarm(
+            "scanner_disconnect",
+            AlarmGrade::Warning,
+            "scanner-front",
+            100,
+        ));
+        mgr.raise(alarm(
+            "scanner_disconnect",
+            AlarmGrade::Warning,
+            "scanner-rear",
+            100,
+        ));
         assert_eq!(mgr.active_count(), 2);
 
         mgr.clear(&AlarmCode::new("scanner_disconnect"), "scanner-front", 200);
@@ -523,9 +538,24 @@ mod tests {
     #[test]
     fn stats_isolate_sources() {
         let mut mgr = AlarmManager::new();
-        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "front", 100));
-        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Warning, "rear", 200));
-        mgr.raise(alarm("scanner_disconnect", AlarmGrade::Danger, "front", 300));
+        mgr.raise(alarm(
+            "scanner_disconnect",
+            AlarmGrade::Warning,
+            "front",
+            100,
+        ));
+        mgr.raise(alarm(
+            "scanner_disconnect",
+            AlarmGrade::Warning,
+            "rear",
+            200,
+        ));
+        mgr.raise(alarm(
+            "scanner_disconnect",
+            AlarmGrade::Danger,
+            "front",
+            300,
+        ));
 
         let code = AlarmCode::new("scanner_disconnect");
         let front = mgr.stats_for(&code, "front").unwrap();
@@ -556,13 +586,15 @@ mod tests {
     fn reset_stats_keeps_active_state() {
         let mut mgr = AlarmManager::new();
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_000));
-        assert!(mgr
-            .stats_for(&AlarmCode::new("battery_low"), "R-01")
-            .is_some());
+        assert!(
+            mgr.stats_for(&AlarmCode::new("battery_low"), "R-01")
+                .is_some()
+        );
         mgr.reset_stats();
-        assert!(mgr
-            .stats_for(&AlarmCode::new("battery_low"), "R-01")
-            .is_none());
+        assert!(
+            mgr.stats_for(&AlarmCode::new("battery_low"), "R-01")
+                .is_none()
+        );
         // Active alarms are preserved.
         assert_eq!(mgr.active_count(), 1);
     }

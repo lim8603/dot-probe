@@ -4,12 +4,12 @@
 //! the core domain interacts with robot adapters. Adapter implementations
 //! live in `adapters/` crates (e.g. `probe-adapter-sim`, `probe-adapter-vda5050`).
 
-pub mod types;
-pub mod state;
 pub mod adapter;
 pub mod error;
+pub mod state;
+pub mod types;
 
-pub use types::{CapabilityId, Capabilities, TaskSpec, AdapterAck, Interrupt, capability};
-pub use state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
 pub use adapter::RobotAdapter;
 pub use error::AdapterError;
+pub use state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
+pub use types::{AdapterAck, Capabilities, CapabilityId, Interrupt, TaskSpec, capability};
