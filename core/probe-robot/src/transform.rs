@@ -213,12 +213,14 @@ impl TransformTree {
     /// Get the parent of a frame. Returns `None` for root frames.
     #[must_use]
     pub fn parent_of(&self, frame_name: &str) -> Option<&str> {
-        self.parents.get(frame_name).map(|s| s.as_str())
+        self.parents
+            .get(frame_name)
+            .map(std::string::String::as_str)
     }
 
     /// Get the chain of ancestors from `frame` to root (inclusive).
     ///
-    /// Returns `&str` references into the `parents` HashMap — no heap
+    /// Returns `&str` references into the `parents` `HashMap` — no heap
     /// allocation per frame name. The first element is `frame_name` itself
     /// (borrowed from the caller or from `parents` values).
     fn ancestors<'a>(&'a self, frame_name: &'a str) -> Vec<&'a str> {

@@ -1,4 +1,4 @@
-//! TraversalGrid — layered 2D cost grid for path planning and obstacle avoidance.
+//! `TraversalGrid` — layered 2D cost grid for path planning and obstacle avoidance.
 //!
 //! The grid is a robot-owned runtime artifact (not part of [`WorldModel`]).
 //! It is built from the world model's geometry/semantic layers at startup,
@@ -384,7 +384,7 @@ impl StaticTraversalLayer {
 }
 
 impl TraversalLayer for StaticTraversalLayer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "StaticTraversalLayer"
     }
 
@@ -435,7 +435,7 @@ impl DynamicObstacleLayer {
 }
 
 impl TraversalLayer for DynamicObstacleLayer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "DynamicObstacleLayer"
     }
 
@@ -505,7 +505,7 @@ impl InflationLayer {
 }
 
 impl TraversalLayer for InflationLayer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "InflationLayer"
     }
 

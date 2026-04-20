@@ -2,12 +2,12 @@
 //!
 //! Wraps [`probe_robot::RobotRuntime`] in a multi-threaded architecture:
 //!
-//! - **SafetyThread** (10 ms, RT-high): independent safety monitoring, E-Stop.
-//! - **ControlThread** (20 ms, RT-mid): tick loop — reads latest algorithm
+//! - **`SafetyThread`** (10 ms, RT-high): independent safety monitoring, E-Stop.
+//! - **`ControlThread`** (20 ms, RT-mid): tick loop — reads latest algorithm
 //!   outputs via `watch` channels, drives motor commands.
-//! - **AlgorithmThreads**: one per [`AlgorithmPort`](probe_robot::port) plugin
+//! - **`AlgorithmThreads`**: one per [`AlgorithmPort`](probe_robot::port) plugin
 //!   (localization, navigation, perception), each at its own cadence.
-//! - **AsyncBridge** (tokio): command ingress, event/state broadcast.
+//! - **`AsyncBridge`** (tokio): command ingress, event/state broadcast.
 //! - **Supervisor** (tokio task): heartbeat monitoring, panic recovery.
 //!
 //! # No I/O in domain logic

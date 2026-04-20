@@ -1,7 +1,7 @@
-//! RobotProcess — unified lifecycle for all robot threads.
+//! `RobotProcess` — unified lifecycle for all robot threads.
 //!
-//! `RobotProcess::spawn()` creates SafetyThread, ControlThread,
-//! AlgorithmThreads, AsyncBridge, and Supervisor in one call.
+//! `RobotProcess::spawn()` creates `SafetyThread`, `ControlThread`,
+//! `AlgorithmThreads`, `AsyncBridge`, and Supervisor in one call.
 //! `shutdown()` tears everything down gracefully.
 
 use probe_localization::LocalizationPort;
@@ -79,6 +79,7 @@ impl RobotProcess {
     /// * `localization` — localization algorithm plugin.
     /// * `navigation` — navigation algorithm plugin.
     /// * `perception` — perception algorithm plugin.
+    #[must_use]
     pub fn spawn(
         config: RobotProcessConfig,
         localization: Box<dyn LocalizationPort>,

@@ -301,8 +301,8 @@ impl PathSmoother {
             previous.clone_from(&current);
 
             for i in 1..n - 1 {
-                let mid_x = (previous[i - 1].0 + previous[i + 1].0) / 2.0;
-                let mid_y = (previous[i - 1].1 + previous[i + 1].1) / 2.0;
+                let mid_x = f64::midpoint(previous[i - 1].0, previous[i + 1].0);
+                let mid_y = f64::midpoint(previous[i - 1].1, previous[i + 1].1);
 
                 // Smooth: pull toward neighbor midpoint.
                 // Data: pull back toward original position.
@@ -382,7 +382,7 @@ mod tests {
     }
 
     impl TraversalLayer for FixedLayer {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "FixedLayer"
         }
         fn apply(&self, cells: &mut [u8], _meta: &GridMetadata) {
@@ -561,16 +561,10 @@ mod tests {
         let result = smoother.smooth(&path, None);
 
         // Interior points should move toward y=0.5 (average).
-        let y_range_before: f64 = path.iter().map(|w| w.y).fold(0.0_f64, |a, b| a.max(b))
-            - path
-                .iter()
-                .map(|w| w.y)
-                .fold(f64::INFINITY, |a, b| a.min(b));
-        let y_range_after: f64 = result.iter().map(|w| w.y).fold(0.0_f64, |a, b| a.max(b))
-            - result
-                .iter()
-                .map(|w| w.y)
-                .fold(f64::INFINITY, |a, b| a.min(b));
+        let y_range_before: f64 = path.iter().map(|w| w.y).fold(0.0_f64, f64::max)
+            - path.iter().map(|w| w.y).fold(f64::INFINITY, f64::min);
+        let y_range_after: f64 = result.iter().map(|w| w.y).fold(0.0_f64, f64::max)
+            - result.iter().map(|w| w.y).fold(f64::INFINITY, f64::min);
 
         assert!(
             y_range_after < y_range_before,

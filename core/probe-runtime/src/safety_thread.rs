@@ -1,4 +1,4 @@
-//! SafetyThread — independent safety monitoring at 10 ms (RT-high).
+//! `SafetyThread` — independent safety monitoring at 10 ms (RT-high).
 //!
 //! Runs on a dedicated OS thread, separate from the control loop.
 //! Publishes the worst-case [`AlarmGrade`](probe_robot::AlarmGrade) via
@@ -218,7 +218,7 @@ fn battery_status_from_scalar(soc: f64) -> BatteryStatus {
 /// Handle to a running safety thread.
 ///
 /// Safety-critical state is accessed via methods to prevent accidental
-/// direct mutation (e.g. resetting safety_state to NORMAL).
+/// direct mutation (e.g. resetting `safety_state` to NORMAL).
 pub struct SafetyThreadHandle {
     join: Option<JoinHandle<()>>,
     pub(crate) heartbeat: Heartbeat,
@@ -229,23 +229,27 @@ pub struct SafetyThreadHandle {
 
 impl SafetyThreadHandle {
     /// Get the heartbeat for supervisor monitoring.
+    #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat
     }
 
     /// Read the current safety grade.
+    #[must_use]
     pub fn safety_grade(&self) -> Option<probe_robot::AlarmGrade> {
         self.safety_state.to_alarm_grade()
     }
 
     /// Read the latest motion envelope published by the power-envelope
     /// monitor. Consumers (e.g. `VelocityShaper`) call this each tick.
+    #[must_use]
     pub fn motion_envelope(&self) -> MotionEnvelope {
         self.health_state.envelope()
     }
 
     /// Read the latest health demand record published alongside the
     /// alarm grade. Typically forwarded to fleet telemetry at 1–5 Hz.
+    #[must_use]
     pub fn health_demand(&self) -> HealthDemand {
         self.health_state.demand()
     }
@@ -260,6 +264,7 @@ impl SafetyThreadHandle {
     /// Exposed so the control thread or async bridge can feed fresh
     /// telemetry into the safety loop without going through a helper
     /// layer each tick.
+    #[must_use]
     pub fn inputs(&self) -> &std::sync::Arc<SafetyInputs> {
         &self.inputs
     }
@@ -267,6 +272,7 @@ impl SafetyThreadHandle {
     /// Clone of the shared health state — exposed so downstream
     /// threads can take their own reader handle without going through
     /// the safety-thread handle every tick.
+    #[must_use]
     pub fn health_state(&self) -> SharedHealthState {
         self.health_state.clone()
     }
@@ -293,6 +299,7 @@ impl SafetyThreadHandle {
 /// Returns a handle carrying the heartbeat, shared alarm / health
 /// state, and the input channels used to feed battery / contactor
 /// snapshots and E-Stop requests from other threads.
+#[must_use]
 pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
     let safety_state = SharedSafetyState::new();

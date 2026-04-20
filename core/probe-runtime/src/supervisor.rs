@@ -37,6 +37,7 @@ struct MonitoredThread {
 ///
 /// Monitors the given heartbeats and triggers shutdown if any thread
 /// is detected as stalled.
+#[must_use]
 pub fn spawn(
     config: SupervisorConfig,
     threads: Vec<(String, Heartbeat)>,

@@ -36,7 +36,7 @@ use probe_robot::{GridMetadata, Waypoint, traversal_cost};
 
 // ── 8-directional neighbors ──────────────────────────────────────────
 
-/// (dx, dy, base_distance) for each of 8 directions.
+/// (dx, dy, `base_distance`) for each of 8 directions.
 const NEIGHBORS: [(i32, i32, f64); 8] = [
     (1, 0, 1.0),                        // East
     (-1, 0, 1.0),                       // West
@@ -286,11 +286,11 @@ impl AStarPlanner {
                 // 1. Base distance: 1.0 (cardinal) or √2 (diagonal).
                 // 2. Traversal penalty: proportional to cell cost.
                 // 3. Direction change penalty: added when direction differs.
-                let max_traversable = traversal_cost::INSCRIBED as f64 - 1.0;
+                let max_traversable = f64::from(traversal_cost::INSCRIBED) - 1.0;
                 let traversal_penalty = if cell_cost == traversal_cost::UNKNOWN {
                     self.config.cost_weight
                 } else {
-                    self.config.cost_weight * (cell_cost as f64) / max_traversable
+                    self.config.cost_weight * f64::from(cell_cost) / max_traversable
                 };
 
                 let dir_penalty =
@@ -470,7 +470,7 @@ mod tests {
     }
 
     impl TraversalLayer for FixedLayer {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "FixedLayer"
         }
         fn apply(&self, cells: &mut [u8], _meta: &GridMetadata) {

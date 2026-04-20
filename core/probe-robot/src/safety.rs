@@ -127,23 +127,23 @@ impl SafetySpeedLimit {
 
 // ── SoC band + hysteresis ────────────────────────────────────────────
 
-/// SoC band tracked by [`SafetyMonitor`] for hysteresis latching.
+/// `SoC` band tracked by [`SafetyMonitor`] for hysteresis latching.
 ///
 /// Distinct from [`AlarmGrade`] because only battery-derived severity is
 /// tracked here — other signals (interlocks, flags, E-Stop) are
 /// recomputed fresh each tick and never latch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SocBand {
-    /// SoC above the caution entry threshold — no battery alarm.
+    /// `SoC` above the caution entry threshold — no battery alarm.
     Healthy,
-    /// SoC in the caution band (between caution and warning entry).
+    /// `SoC` in the caution band (between caution and warning entry).
     Caution,
-    /// SoC in the warning band (between warning and danger entry).
+    /// `SoC` in the warning band (between warning and danger entry).
     Warning,
-    /// SoC in the danger band (between danger and emergency entry).
+    /// `SoC` in the danger band (between danger and emergency entry).
     /// No hysteresis — immediate classification on each call.
     Danger,
-    /// SoC below the emergency threshold, or NaN/Inf sensor input.
+    /// `SoC` below the emergency threshold, or NaN/Inf sensor input.
     /// No hysteresis — immediate fail-safe.
     Emergency,
 }
@@ -182,7 +182,7 @@ const BAND_HYSTERESIS_DELTA: f64 = 0.03;
 /// - Interlock rules ([`check_interlocks`]) — all map to Emergency.
 /// - E-Stop (either the external wire parameter or the latched
 ///   software E-Stop managed via [`activate_estop`](Self::activate_estop)).
-/// - SoC band with hysteresis on the Caution / Warning transitions.
+/// - `SoC` band with hysteresis on the Caution / Warning transitions.
 ///
 /// **Fail-safe principle**: abnormal inputs (NaN, out-of-range) always
 /// produce the highest applicable alarm grade, never silence. A
@@ -190,20 +190,20 @@ const BAND_HYSTERESIS_DELTA: f64 = 0.03;
 /// Critical until [`clear_critical_fault`](Self::clear_critical_fault).
 #[derive(Debug)]
 pub struct SafetyMonitor {
-    /// SoC below which a Caution alarm is raised.
+    /// `SoC` below which a Caution alarm is raised.
     battery_caution_threshold: f64,
-    /// SoC below which a Warning alarm is raised.
+    /// `SoC` below which a Warning alarm is raised.
     battery_warning_threshold: f64,
-    /// SoC below which a Danger alarm is raised.
+    /// `SoC` below which a Danger alarm is raised.
     battery_danger_threshold: f64,
-    /// SoC below which an Emergency alarm is raised.
+    /// `SoC` below which an Emergency alarm is raised.
     battery_emergency_threshold: f64,
     /// Whether software E-Stop is currently active (latched).
     estop_active: bool,
     /// Whether a critical fault has been reported (hardware failure, etc.).
     /// Only clearable via explicit `clear_critical_fault()` after inspection.
     critical_fault: bool,
-    /// Latched SoC band — retained across ticks so that hysteresis on
+    /// Latched `SoC` band — retained across ticks so that hysteresis on
     /// the Caution / Warning transitions can resist noise near the
     /// entry thresholds.
     soc_band: SocBand,
@@ -347,7 +347,7 @@ impl SafetyMonitor {
         self.critical_fault
     }
 
-    /// The SoC band latched by the last [`check`](Self::check) call,
+    /// The `SoC` band latched by the last [`check`](Self::check) call,
     /// exposed for tests and observability. Fresh monitors start in
     /// `Healthy`.
     #[cfg(test)]
@@ -362,7 +362,7 @@ impl SafetyMonitor {
     /// highest grade encountered. Signals are, in increasing severity
     /// priority but without short-circuit (worst-wins):
     ///
-    /// 1. SoC band (with hysteresis on Caution / Warning).
+    /// 1. `SoC` band (with hysteresis on Caution / Warning).
     /// 2. Interlock rules (`ChargeContactorConducting`, `EmergencyStopInput`,
     ///    `BatteryStateBlocksMotion`).
     /// 3. E-Stop (parameter or latched software E-Stop).
@@ -371,8 +371,8 @@ impl SafetyMonitor {
     /// 6. Contactor welded state (always Critical).
     /// 7. Persistent critical fault.
     ///
-    /// **Fail-safe**: NaN or infinite SoC produces `Emergency` via the
-    /// SoC band classifier.
+    /// **Fail-safe**: NaN or infinite `SoC` produces `Emergency` via the
+    /// `SoC` band classifier.
     ///
     /// **Side effect**: advances the internal `SoC` band latch on every
     /// call, even when a higher-severity signal from another source
@@ -443,7 +443,7 @@ impl SafetyMonitor {
         SafetySpeedLimit::for_grade(alarm)
     }
 
-    /// Classify SoC into a band with Caution / Warning hysteresis, and
+    /// Classify `SoC` into a band with Caution / Warning hysteresis, and
     /// update the latched band. Returns the alarm grade for the new
     /// band (if any).
     ///
@@ -520,9 +520,9 @@ mod tests {
 
     // ── Test fixtures ────────────────────────────────────────────────
 
-    /// Healthy BatteryStatus with a given SoC — all other fields at
+    /// Healthy `BatteryStatus` with a given `SoC` — all other fields at
     /// their permissive defaults (matches `BatteryStatus::UNKNOWN`
-    /// except for the configurable SoC and a Discharging state so that
+    /// except for the configurable `SoC` and a Discharging state so that
     /// interlocks don't block motion).
     fn battery(soc: f32) -> BatteryStatus {
         BatteryStatus {
@@ -532,7 +532,7 @@ mod tests {
         }
     }
 
-    /// Healthy ContactorBankStatus — no welded / conducting contactors,
+    /// Healthy `ContactorBankStatus` — no welded / conducting contactors,
     /// no flags, no E-Stop.
     fn healthy_bank() -> ContactorBankStatus {
         ContactorBankStatus::UNKNOWN

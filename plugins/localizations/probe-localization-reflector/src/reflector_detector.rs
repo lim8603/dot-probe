@@ -89,7 +89,7 @@ fn low_pass_filter(ranges: &[f64]) -> Vec<f64> {
 }
 
 /// Find groups of consecutive scan indices where intensity exceeds threshold.
-/// Returns (start_index, end_index) pairs (inclusive).
+/// Returns (`start_index`, `end_index`) pairs (inclusive).
 fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usize, usize)> {
     let mut groups = Vec::new();
     let mut in_group = false;
@@ -114,7 +114,7 @@ fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usi
 }
 
 /// Compute reflector center using intensity-weighted average of hit points.
-/// Returns (x, y, center_angle, average_intensity).
+/// Returns (x, y, `center_angle`, `average_intensity`).
 fn compute_center(
     ranges: &[f64],
     intensities: &[f64],

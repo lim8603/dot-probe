@@ -1,4 +1,4 @@
-//! Integration: SimAdapter + RobotRuntime cross-crate scenarios.
+//! Integration: `SimAdapter` + `RobotRuntime` cross-crate scenarios.
 
 use probe_adapter::RobotAdapter;
 use probe_adapter::state::{RobotOperatingMode, RobotTaskEvent};
@@ -23,7 +23,7 @@ fn make_runtime() -> RobotRuntime {
     rt
 }
 
-/// SimAdapter dispatch → tick → TaskCompleted event received.
+/// `SimAdapter` dispatch → tick → `TaskCompleted` event received.
 #[test]
 fn sim_adapter_full_dispatch_cycle() {
     let mut adapter = make_adapter();
@@ -54,7 +54,7 @@ fn sim_adapter_full_dispatch_cycle() {
     assert_eq!(adapter.mode(), RobotOperatingMode::Idle);
 }
 
-/// SimAdapter dispatch → pause → resume → complete cycle.
+/// `SimAdapter` dispatch → pause → resume → complete cycle.
 #[test]
 fn sim_adapter_pause_resume_cycle() {
     let mut adapter = make_adapter();
@@ -80,7 +80,7 @@ fn sim_adapter_pause_resume_cycle() {
     assert!(adapter.x() > x_moving, "should move after resume");
 }
 
-/// EmergencyStop consistency between SimAdapter and RobotRuntime.
+/// `EmergencyStop` consistency between `SimAdapter` and `RobotRuntime`.
 #[test]
 fn emergency_stop_adapter_and_runtime_consistency() {
     // SimAdapter side
@@ -118,7 +118,7 @@ fn emergency_stop_adapter_and_runtime_consistency() {
     assert!(rt.current_velocity().is_stopped());
 }
 
-/// RobotRuntime navigation completes and produces NavigationCompleted event.
+/// `RobotRuntime` navigation completes and produces `NavigationCompleted` event.
 #[test]
 fn runtime_navigation_completion_event() {
     let mut rt = make_runtime();

@@ -70,7 +70,7 @@ mod tests {
 
     struct TestMobileProfile;
     impl ControlProfile for TestMobileProfile {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "test-mobile"
         }
         fn family(&self) -> ProfileFamily {
@@ -80,7 +80,7 @@ mod tests {
 
     struct TestAttachmentProfile;
     impl ControlProfile for TestAttachmentProfile {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "test-attachment"
         }
         fn family(&self) -> ProfileFamily {

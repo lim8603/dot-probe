@@ -85,12 +85,12 @@ impl Default for Heartbeat {
 
 // ── Safety State (lock-free) ───────────────────────────────────────────
 
-/// Atomic safety state shared between SafetyThread and ControlThread.
+/// Atomic safety state shared between `SafetyThread` and `ControlThread`.
 ///
 /// Encoding: 0 = Normal, 1 = Caution, 2 = Warning, 3 = Danger,
 /// 4 = Emergency, 5 = Critical.
-/// ControlThread reads this without locking — always gets the latest
-/// safety assessment from SafetyThread.
+/// `ControlThread` reads this without locking — always gets the latest
+/// safety assessment from `SafetyThread`.
 #[derive(Debug, Clone)]
 pub struct SharedSafetyState {
     state: Arc<AtomicU8>,
@@ -112,7 +112,7 @@ impl SharedSafetyState {
         }
     }
 
-    /// Update the safety state (called by SafetyThread).
+    /// Update the safety state (called by `SafetyThread`).
     ///
     /// Accepts `Option<AlarmGrade>` for type safety — callers cannot
     /// pass invalid u8 values that would be misinterpreted as NORMAL.
@@ -132,7 +132,7 @@ impl SharedSafetyState {
         self.state.store(safe, Ordering::Release);
     }
 
-    /// Read the current safety state (called by ControlThread).
+    /// Read the current safety state (called by `ControlThread`).
     #[must_use]
     pub fn get(&self) -> u8 {
         self.state.load(Ordering::Acquire)

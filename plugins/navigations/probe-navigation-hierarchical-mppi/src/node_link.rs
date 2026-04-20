@@ -134,6 +134,7 @@ impl WindowNode {
         }
     }
 
+    #[must_use]
     pub fn pose(&self) -> Pose {
         Pose::new(self.x, self.y, self.theta)
     }
@@ -187,18 +188,22 @@ impl NodeWindow {
     }
 
     /// The node just passed (behind the robot).
+    #[must_use]
     pub fn passed(&self) -> Option<&WindowNode> {
         self.nodes[0].as_ref()
     }
     /// The node the robot is currently heading toward.
+    #[must_use]
     pub fn target(&self) -> Option<&WindowNode> {
         self.nodes[1].as_ref()
     }
     /// The node after the current target.
+    #[must_use]
     pub fn next(&self) -> Option<&WindowNode> {
         self.nodes[2].as_ref()
     }
     /// Lookahead node N (0-indexed: 0 = third ahead, 1 = fourth ahead).
+    #[must_use]
     pub fn lookahead(&self, n: usize) -> Option<&WindowNode> {
         self.nodes.get(3 + n).and_then(|o| o.as_ref())
     }
@@ -209,7 +214,7 @@ impl NodeWindow {
 /// Core node-link following logic.
 ///
 /// Manages the 5-Node window, computes link progress, and determines
-/// segment transition behavior. Decoupled from NavigationPort for
+/// segment transition behavior. Decoupled from `NavigationPort` for
 /// testability.
 pub struct NodeLinkFollower {
     config: NodeLinkConfig,
@@ -227,6 +232,7 @@ pub struct NodeLinkFollower {
 }
 
 impl NodeLinkFollower {
+    #[must_use]
     pub fn new(config: NodeLinkConfig) -> Self {
         Self {
             config,
@@ -243,7 +249,7 @@ impl NodeLinkFollower {
     /// Set a new route (list of nodes to follow in order).
     pub fn set_route(&mut self, route: Vec<WindowNode>) {
         self.route = route;
-        self.cursor = if self.route.len() > 1 { 1 } else { 0 };
+        self.cursor = usize::from(self.route.len() > 1);
         self.finished = self.route.len() < 2;
         self.first_visit = true;
         self.last_reported_progress = 0.0;
@@ -252,6 +258,7 @@ impl NodeLinkFollower {
     }
 
     /// Remaining nodes to visit (excluding already-passed nodes).
+    #[must_use]
     pub fn remaining_count(&self) -> usize {
         if self.finished {
             0
@@ -332,28 +339,33 @@ impl NodeLinkFollower {
     }
 
     /// Current link progress.
+    #[must_use]
     pub fn link_progress(&self) -> &LinkProgress {
         &self.progress
     }
 
     /// Current 5-Node window.
+    #[must_use]
     pub fn window(&self) -> &NodeWindow {
         &self.window
     }
 
     /// Whether the route is fully traversed.
+    #[must_use]
     pub fn is_finished(&self) -> bool {
         self.finished
     }
 
     /// Current target node (convenience).
+    #[must_use]
     pub fn target_waypoint(&self) -> Option<Waypoint> {
         self.window.target().map(|n| Waypoint::new(n.x, n.y))
     }
 
     /// Current target pose.
+    #[must_use]
     pub fn target_pose(&self) -> Option<Pose> {
-        self.window.target().map(|n| n.pose())
+        self.window.target().map(WindowNode::pose)
     }
 
     // ── Private ───────────────────────────────────────────────────────
@@ -420,6 +432,7 @@ pub struct NodeLinkNavigator {
 }
 
 impl NodeLinkNavigator {
+    #[must_use]
     pub fn new(config: NodeLinkConfig) -> Self {
         Self {
             follower: NodeLinkFollower::new(config),
@@ -433,7 +446,7 @@ impl NodeLinkNavigator {
         }
     }
 
-    /// Set the route to follow (pre-resolved WindowNodes).
+    /// Set the route to follow (pre-resolved `WindowNodes`).
     pub fn set_route(&mut self, route: Vec<WindowNode>) {
         if let Some(last) = route.last() {
             self.goal = Some(last.pose());
@@ -443,18 +456,20 @@ impl NodeLinkNavigator {
     }
 
     /// Access the follower for progress/window queries.
+    #[must_use]
     pub fn follower(&self) -> &NodeLinkFollower {
         &self.follower
     }
 
     /// Current link progress (for fleet reporting).
+    #[must_use]
     pub fn link_progress(&self) -> &LinkProgress {
         self.follower.link_progress()
     }
 }
 
 impl NavigationPort for NodeLinkNavigator {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "NodeLinkNavigator"
     }
 

@@ -30,16 +30,16 @@ use crate::snapshot::BatteryStatus;
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
 )]
 pub enum ChargeDemand {
-    /// SoC healthy, no request.
+    /// `SoC` healthy, no request.
     #[default]
     None,
-    /// SoC entered the caution band — fleet may schedule a top-up when
+    /// `SoC` entered the caution band — fleet may schedule a top-up when
     /// convenient.
     Caution,
-    /// SoC entered the warning band — fleet should prefer a top-up over
+    /// `SoC` entered the warning band — fleet should prefer a top-up over
     /// new missions.
     Warning,
-    /// SoC entered the danger band — fleet must prioritise recall.
+    /// `SoC` entered the danger band — fleet must prioritise recall.
     Danger,
 }
 
@@ -80,10 +80,10 @@ pub enum ServiceDemand {
     /// No service request.
     #[default]
     None,
-    /// SoC counter, cell reference, or similar calibration data went
+    /// `SoC` counter, cell reference, or similar calibration data went
     /// stale — robot continues on degraded estimates until serviced.
     CalibrationInvalid,
-    /// Charge session is not progressing (SoC stagnant or no current
+    /// Charge session is not progressing (`SoC` stagnant or no current
     /// flow while Charging). Fleet should release this charger and
     /// re-dispatch.
     ChargerNotProgressing,

@@ -1,4 +1,4 @@
-//! ControlThread — fixed-interval robot control loop (20 ms, RT-mid).
+//! `ControlThread` — fixed-interval robot control loop (20 ms, RT-mid).
 //!
 //! Reads the latest outputs from algorithm threads (`watch` channels),
 //! applies safety limits, and drives [`RobotRuntime::tick`].
@@ -68,7 +68,7 @@ pub fn watch_channel<T: Clone>() -> (WatchSender<T>, WatchReceiver<T>) {
 
 // ── Command channel ────────────────────────────────────────────────────
 
-/// Commands sent to the ControlThread from the AsyncBridge.
+/// Commands sent to the `ControlThread` from the `AsyncBridge`.
 #[derive(Debug, Clone)]
 pub enum ControlCommand {
     /// Initialize the robot (Initializing → Idle).
@@ -84,7 +84,7 @@ pub enum ControlCommand {
     ClearEmergencyStop,
     /// Cancel current task.
     CancelTask,
-    /// Set navigation goal for NavigationPort plugin.
+    /// Set navigation goal for `NavigationPort` plugin.
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
     CancelGoal,
@@ -139,7 +139,7 @@ impl ControlThreadHandle {
 
 /// Spawn the control thread and algorithm threads.
 ///
-/// Algorithm ports are moved into their own threads. ControlThread reads
+/// Algorithm ports are moved into their own threads. `ControlThread` reads
 /// their latest outputs via watch channels each tick.
 ///
 /// `health_state` carries the [`MotionEnvelope`](probe_robot::MotionEnvelope)
@@ -687,8 +687,7 @@ mod tests {
         assert!(last_velocity.is_finite(), "should have a position event");
         assert!(
             last_velocity.abs() < 1e-6,
-            "FULL_STOP envelope must hold control-loop velocity at 0, got {}",
-            last_velocity,
+            "FULL_STOP envelope must hold control-loop velocity at 0, got {last_velocity}",
         );
 
         shutdown.trigger();

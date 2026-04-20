@@ -1,9 +1,9 @@
-//! AsyncBridge — tokio-based command ingress and event broadcast.
+//! `AsyncBridge` — tokio-based command ingress and event broadcast.
 //!
 //! Bridges the synchronous RT threads with the async world:
-//! - Receives commands from external async callers → forwards to ControlThread.
-//! - Reads events from ControlThread → broadcasts to async subscribers.
-//! - Reads pose from ControlThread → publishes via `watch`.
+//! - Receives commands from external async callers → forwards to `ControlThread`.
+//! - Reads events from `ControlThread` → broadcasts to async subscribers.
+//! - Reads pose from `ControlThread` → publishes via `watch`.
 
 use crossbeam_channel as cbc;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -67,6 +67,7 @@ pub struct AsyncBridge {
 ///
 /// Returns an [`AsyncHandle`] for external consumers and spawns a tokio
 /// task that relays between crossbeam (sync) and tokio (async) channels.
+#[must_use]
 pub fn spawn(
     config: AsyncBridgeConfig,
     sync_cmd_tx: cbc::Sender<ControlCommand>,

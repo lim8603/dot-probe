@@ -24,7 +24,7 @@ use probe_robot::Pose;
 /// Fusion source selection policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FusionPolicy {
-    /// Always pick the source with the best PoseQuality, breaking ties by
+    /// Always pick the source with the best `PoseQuality`, breaking ties by
     /// priority order. Switches immediately when a better source appears.
     BestQuality,
     /// Stick with the current source as long as it reports Tracking.
@@ -212,7 +212,7 @@ impl LocalizationFusion {
 }
 
 impl LocalizationPort for LocalizationFusion {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "LocalizationFusion"
     }
 
@@ -264,7 +264,7 @@ impl LocalizationPort for LocalizationFusion {
     }
 }
 
-/// Rank PoseQuality for comparison (higher = better).
+/// Rank `PoseQuality` for comparison (higher = better).
 fn quality_rank(q: PoseQuality) -> u8 {
     match q {
         PoseQuality::Tracking => 2,
@@ -435,7 +435,7 @@ mod tests {
             cycle: u32,
         }
         impl LocalizationPort for DegradingSource {
-            fn name(&self) -> &str {
+            fn name(&self) -> &'static str {
                 "degrading"
             }
             fn interval_ms(&self) -> u64 {
@@ -573,7 +573,7 @@ mod tests {
     fn interval_uses_fastest_source() {
         struct FastSource;
         impl LocalizationPort for FastSource {
-            fn name(&self) -> &str {
+            fn name(&self) -> &'static str {
                 "fast"
             }
             fn interval_ms(&self) -> u64 {

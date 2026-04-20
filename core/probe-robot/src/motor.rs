@@ -109,10 +109,10 @@ impl SteeringServo {
     /// Steering readiness factor based on the angle error.
     ///
     /// 3-stage deceleration from field experience:
-    /// - error > stop_deg  → factor 0.0 (don't move, wait for steering)
-    /// - error > creep_deg → factor 0.3 (creep only)
-    /// - error > slow_deg  → factor 0.6 (low speed)
-    /// - error ≤ slow_deg  → factor 1.0 (full speed)
+    /// - error > `stop_deg`  → factor 0.0 (don't move, wait for steering)
+    /// - error > `creep_deg` → factor 0.3 (creep only)
+    /// - error > `slow_deg`  → factor 0.6 (low speed)
+    /// - error ≤ `slow_deg`  → factor 1.0 (full speed)
     #[must_use]
     pub fn readiness_factor(&self, target_angle: f64) -> f64 {
         // Clamp target to mechanical limits — match update() behavior.
@@ -218,7 +218,7 @@ pub struct MotorController {
     pub max_linear: f64,
     /// Maximum angular velocity (rad/s).
     pub max_angular: f64,
-    /// SingleSteer eccentric offset (meters). 0.0 for ideal bicycle model.
+    /// `SingleSteer` eccentric offset (meters). 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
 }
 
@@ -333,7 +333,7 @@ impl MotorController {
         }
     }
 
-    /// Maximum steering angle for SingleSteer.
+    /// Maximum steering angle for `SingleSteer`.
     fn max_steer_angle(&self) -> f64 {
         45.0_f64.to_radians()
     }
@@ -342,9 +342,9 @@ impl MotorController {
     ///
     /// Given `(vx, vy, ω)`, computes steering angles and drive speeds for
     /// front and rear axles. The mode is automatically determined:
-    /// - `vx ≈ 0, vy ≈ 0, ω ≠ 0` → PivotTurn
-    /// - `vy ≠ 0, ω ≈ 0`           → CrabSteer
-    /// - `ω ≠ 0, vx ≠ 0`           → CounterSteer (general curved)
+    /// - `vx ≈ 0, vy ≈ 0, ω ≠ 0` → `PivotTurn`
+    /// - `vy ≠ 0, ω ≈ 0`           → `CrabSteer`
+    /// - `ω ≠ 0, vx ≠ 0`           → `CounterSteer` (general curved)
     /// - `ω ≈ 0, vy ≈ 0`           → Straight
     ///
     /// Assumes symmetric geometry: front/rear offsets = wheelbase / 2.
@@ -477,9 +477,7 @@ mod tests {
                 let expected_speed = 1.0 / expected_angle.cos();
                 assert!(
                     (drive_speed - expected_speed).abs() < 1e-10,
-                    "drive_speed: {} vs {}",
-                    drive_speed,
-                    expected_speed,
+                    "drive_speed: {drive_speed} vs {expected_speed}",
                 );
             }
             _ => panic!("expected SingleSteer"),
@@ -573,13 +571,11 @@ mod tests {
             } => {
                 assert!(
                     (front_steering - std::f64::consts::FRAC_PI_2).abs() < 1e-10,
-                    "front should steer +90°, got {}",
-                    front_steering,
+                    "front should steer +90°, got {front_steering}",
                 );
                 assert!(
                     (rear_steering - (-std::f64::consts::FRAC_PI_2)).abs() < 1e-10,
-                    "rear should steer -90°, got {}",
-                    rear_steering,
+                    "rear should steer -90°, got {rear_steering}",
                 );
                 assert!((front_drive - 0.5).abs() < 1e-10);
                 assert!((rear_drive - 0.5).abs() < 1e-10);
@@ -603,13 +599,11 @@ mod tests {
                 let expected_angle = (0.5_f64).atan2(1.0);
                 assert!(
                     (front_steering - expected_angle).abs() < 1e-10,
-                    "crab front={}",
-                    front_steering,
+                    "crab front={front_steering}",
                 );
                 assert!(
                     (rear_steering - expected_angle).abs() < 1e-10,
-                    "crab rear={} (should equal front)",
-                    rear_steering,
+                    "crab rear={rear_steering} (should equal front)",
                 );
             }
             _ => panic!("expected DoubleSteer"),
@@ -709,8 +703,7 @@ mod tests {
         let margin_deg = servo.angle_margin().to_degrees();
         assert!(
             (margin_deg - 98.0).abs() < 0.1,
-            "margin should be ~98°, got {:.1}°",
-            margin_deg,
+            "margin should be ~98°, got {margin_deg:.1}°",
         );
     }
 
@@ -847,13 +840,11 @@ mod tests {
             } => {
                 assert!(
                     steering_angle.abs() < 1e-6,
-                    "straight line should have δ≈0, got {}",
-                    steering_angle,
+                    "straight line should have δ≈0, got {steering_angle}",
                 );
                 assert!(
                     (drive_speed - 1.0).abs() < 0.01,
-                    "drive_speed should be ≈v, got {}",
-                    drive_speed,
+                    "drive_speed should be ≈v, got {drive_speed}",
                 );
             }
             _ => panic!("expected SingleSteer variant"),
@@ -877,8 +868,7 @@ mod tests {
                 assert!(!steering_angle.is_nan(), "steering_angle must not be NaN");
                 assert!(
                     steering_angle.abs() <= std::f64::consts::FRAC_PI_2 + 1e-6,
-                    "steering_angle should be clamped, got {}",
-                    steering_angle,
+                    "steering_angle should be clamped, got {steering_angle}",
                 );
             }
             _ => panic!("expected SingleSteer variant"),

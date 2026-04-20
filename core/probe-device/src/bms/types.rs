@@ -162,7 +162,7 @@ impl BmsCapability {
     pub const CONTACTOR_CONTROL: Self = Self(1 << 10);
     /// BMS publishes real-time discharge / charge current limits
     /// (`discharge_current_limit_a`, `charge_current_limit_a`), typically
-    /// derived internally from SoC, temperature, and SoH. When declared,
+    /// derived internally from `SoC`, temperature, and `SoH`. When declared,
     /// both fields MUST be `Some` on every telemetry frame; safety / motion
     /// derate consumers prefer these over fallback lookup tables.
     pub const CURRENT_LIMIT_REPORTING: Self = Self(1 << 11);
@@ -471,7 +471,7 @@ pub struct BmsTelemetry {
     /// those drift, reset on power-cycle, and are unrelated to the
     /// consumer's wall-time frame. Downstream monitors such as
     /// `ChargeProgressMonitor` use this field as their "now" reference
-    /// to detect SoC stagnation / no-current-flow windows, so any
+    /// to detect `SoC` stagnation / no-current-flow windows, so any
     /// jump or rewind here produces false positives or false negatives.
     pub timestamp_ms: u64,
 
@@ -515,14 +515,14 @@ pub struct BmsTelemetry {
 
     // ── Current envelope (capability-gated) ──
     /// Maximum allowed discharge current (A), as computed by the BMS from
-    /// SoC, cell temperature, and SoH. `None` when the BMS does not report
+    /// `SoC`, cell temperature, and `SoH`. `None` when the BMS does not report
     /// this value — consumers fall back to a static derate table.
     /// Always non-negative (magnitude); the `pack_current_a` sign convention
     /// applies to instantaneous current, not to this envelope.
     /// Requires [`BmsCapability::CURRENT_LIMIT_REPORTING`].
     pub discharge_current_limit_a: Option<f32>,
     /// Maximum allowed charge current (A), as computed by the BMS from
-    /// SoC, cell temperature, and SoH. `None` when the BMS does not report
+    /// `SoC`, cell temperature, and `SoH`. `None` when the BMS does not report
     /// this value. Always non-negative (magnitude).
     /// Requires [`BmsCapability::CURRENT_LIMIT_REPORTING`].
     pub charge_current_limit_a: Option<f32>,

@@ -14,7 +14,7 @@ fn header() -> Vda5050Header {
     Vda5050Header::new(1, "2026-04-04T12:00:00Z", "ProbeTest", "SR-001")
 }
 
-/// TaskSpec → Vda5050Order → JSON → deserialize → verify lossless.
+/// `TaskSpec` → `Vda5050Order` → JSON → deserialize → verify lossless.
 #[test]
 fn task_spec_to_order_json_roundtrip() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")
@@ -35,7 +35,7 @@ fn task_spec_to_order_json_roundtrip() {
     assert_eq!(pos.y, 20.0);
 }
 
-/// All 4 Interrupt types → InstantActions → JSON roundtrip.
+/// All 4 Interrupt types → `InstantActions` → JSON roundtrip.
 #[test]
 fn all_interrupts_to_instant_actions_roundtrip() {
     let interrupts = vec![
@@ -65,7 +65,7 @@ fn all_interrupts_to_instant_actions_roundtrip() {
     }
 }
 
-/// Vda5050State → RobotStateUpdated: position, velocity, battery, mode.
+/// `Vda5050State` → `RobotStateUpdated`: position, velocity, battery, mode.
 #[test]
 fn state_to_probe_full_conversion() {
     let state = Vda5050State {
@@ -130,7 +130,7 @@ fn operating_mode_roundtrip_consistency() {
     }
 }
 
-/// ActionState mapping: all terminal states produce events.
+/// `ActionState` mapping: all terminal states produce events.
 #[test]
 fn action_state_mapping_coverage() {
     let rid = Uuid::new_v4();

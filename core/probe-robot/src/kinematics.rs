@@ -113,19 +113,16 @@ pub struct DifferentialFK {
 
 impl ForwardKinematics for DifferentialFK {
     fn forward(&self, wheels: &WheelVelocities) -> RobotVelocity {
-        match *wheels {
-            WheelVelocities::Differential { left, right } => {
-                let vx = (left + right) / 2.0;
-                let omega = (right - left) / self.wheelbase;
-                RobotVelocity::new(vx, 0.0, omega)
-            }
-            _ => {
-                debug_assert!(
-                    false,
-                    "DifferentialFK received non-Differential WheelVelocities"
-                );
-                RobotVelocity::ZERO
-            }
+        if let WheelVelocities::Differential { left, right } = *wheels {
+            let vx = f64::midpoint(left, right);
+            let omega = (right - left) / self.wheelbase;
+            RobotVelocity::new(vx, 0.0, omega)
+        } else {
+            debug_assert!(
+                false,
+                "DifferentialFK received non-Differential WheelVelocities"
+            );
+            RobotVelocity::ZERO
         }
     }
 
@@ -147,7 +144,7 @@ impl ForwardKinematics for DifferentialFK {
                 }
                 // Preserve omega (right - left), scale down v (right + left)
                 let omega_component = (right - left) / 2.0;
-                let v_component = (right + left) / 2.0;
+                let v_component = f64::midpoint(right, left);
 
                 // First keep omega, see how much room is left for v
                 let omega_wheel = omega_component.abs();
@@ -235,48 +232,46 @@ impl SingleSteerFK {
 
 impl ForwardKinematics for SingleSteerFK {
     fn forward(&self, wheels: &WheelVelocities) -> RobotVelocity {
-        match *wheels {
-            WheelVelocities::SingleSteer {
-                steering_angle,
-                drive_speed,
-            } => {
-                // With eccentric offset e, the effective turning geometry changes.
-                // The contact point traces a circle at distance e from the steering axis.
-                //
-                // Effective front-wheel velocity decomposition:
-                //   vx_wheel = drive_speed · cos(δ)
-                //   vy_wheel = drive_speed · sin(δ)
-                //
-                // The eccentric offset shifts the effective lateral velocity:
-                //   vy_effective = drive_speed · sin(δ) + ω · e
-                //
-                // From the bicycle constraint (rear axle is fixed):
-                //   ω = drive_speed · sin(δ) / (L + e · cos(δ))
-                //   vx = drive_speed · cos(δ) - ω · e · sin(δ)
+        if let WheelVelocities::SingleSteer {
+            steering_angle,
+            drive_speed,
+        } = *wheels
+        {
+            // With eccentric offset e, the effective turning geometry changes.
+            // The contact point traces a circle at distance e from the steering axis.
+            //
+            // Effective front-wheel velocity decomposition:
+            //   vx_wheel = drive_speed · cos(δ)
+            //   vy_wheel = drive_speed · sin(δ)
+            //
+            // The eccentric offset shifts the effective lateral velocity:
+            //   vy_effective = drive_speed · sin(δ) + ω · e
+            //
+            // From the bicycle constraint (rear axle is fixed):
+            //   ω = drive_speed · sin(δ) / (L + e · cos(δ))
+            //   vx = drive_speed · cos(δ) - ω · e · sin(δ)
 
-                let sin_d = steering_angle.sin();
-                let cos_d = steering_angle.cos();
-                let e = self.eccentric_offset;
+            let sin_d = steering_angle.sin();
+            let cos_d = steering_angle.cos();
+            let e = self.eccentric_offset;
 
-                let denominator = self.wheelbase + e * cos_d;
+            let denominator = self.wheelbase + e * cos_d;
 
-                let omega = if denominator.abs() > LENGTH_EPSILON {
-                    drive_speed * sin_d / denominator
-                } else {
-                    0.0
-                };
+            let omega = if denominator.abs() > LENGTH_EPSILON {
+                drive_speed * sin_d / denominator
+            } else {
+                0.0
+            };
 
-                let vx = drive_speed * cos_d - omega * e * sin_d;
+            let vx = drive_speed * cos_d - omega * e * sin_d;
 
-                RobotVelocity::new(vx, 0.0, omega)
-            }
-            _ => {
-                debug_assert!(
-                    false,
-                    "SingleSteerFK received non-SingleSteer WheelVelocities"
-                );
-                RobotVelocity::ZERO
-            }
+            RobotVelocity::new(vx, 0.0, omega)
+        } else {
+            debug_assert!(
+                false,
+                "SingleSteerFK received non-SingleSteer WheelVelocities"
+            );
+            RobotVelocity::ZERO
         }
     }
 
@@ -309,8 +304,8 @@ impl ForwardKinematics for SingleSteerFK {
 ///
 /// Uses proper ICC (Instantaneous Center of Curvature) geometry with
 /// wheel-center / robot-center coordinate separation. Supports all 6
-/// drive modes: Straight, CounterSteer, FrontSteer, RearSteer, CrabSteer,
-/// PivotTurn.
+/// drive modes: Straight, `CounterSteer`, `FrontSteer`, `RearSteer`, `CrabSteer`,
+/// `PivotTurn`.
 ///
 /// ## Geometry
 /// ```text
@@ -356,53 +351,51 @@ impl DoubleSteerFK {
 
 impl ForwardKinematics for DoubleSteerFK {
     fn forward(&self, wheels: &WheelVelocities) -> RobotVelocity {
-        match *wheels {
-            WheelVelocities::DoubleSteer {
-                front_steering,
-                rear_steering,
-                front_drive,
-                rear_drive,
-            } => {
-                // Front axle velocity in robot frame:
-                //   vx_f = v_f · cos(δf)
-                //   vy_f = v_f · sin(δf)
-                // Robot center velocity from front axle:
-                //   vx = vx_f,  vy = vy_f - ω · L_f
-                //
-                // Similarly from rear:
-                //   vx = v_r · cos(δr),  vy = v_r · sin(δr) + ω · L_r
-                //
-                // From the two vy equations:
-                //   ω = (v_f·sin(δf) - v_r·sin(δr)) / (L_f + L_r)
+        if let WheelVelocities::DoubleSteer {
+            front_steering,
+            rear_steering,
+            front_drive,
+            rear_drive,
+        } = *wheels
+        {
+            // Front axle velocity in robot frame:
+            //   vx_f = v_f · cos(δf)
+            //   vy_f = v_f · sin(δf)
+            // Robot center velocity from front axle:
+            //   vx = vx_f,  vy = vy_f - ω · L_f
+            //
+            // Similarly from rear:
+            //   vx = v_r · cos(δr),  vy = v_r · sin(δr) + ω · L_r
+            //
+            // From the two vy equations:
+            //   ω = (v_f·sin(δf) - v_r·sin(δr)) / (L_f + L_r)
 
-                let vx_f = front_drive * front_steering.cos();
-                let vy_f = front_drive * front_steering.sin();
-                let vx_r = rear_drive * rear_steering.cos();
-                let vy_r = rear_drive * rear_steering.sin();
+            let vx_f = front_drive * front_steering.cos();
+            let vy_f = front_drive * front_steering.sin();
+            let vx_r = rear_drive * rear_steering.cos();
+            let vy_r = rear_drive * rear_steering.sin();
 
-                let vx = (vx_f + vx_r) / 2.0;
+            let vx = f64::midpoint(vx_f, vx_r);
 
-                let omega = if self.wheelbase.abs() > OMEGA_EPSILON {
-                    (vy_f - vy_r) / self.wheelbase
-                } else {
-                    0.0
-                };
+            let omega = if self.wheelbase.abs() > OMEGA_EPSILON {
+                (vy_f - vy_r) / self.wheelbase
+            } else {
+                0.0
+            };
 
-                // Average of front/rear vy estimates for robustness when
-                // inputs are slightly inconsistent (over-determined system).
-                let vy_from_front = vy_f - omega * self.front_offset;
-                let vy_from_rear = vy_r + omega * self.rear_offset;
-                let vy = (vy_from_front + vy_from_rear) / 2.0;
+            // Average of front/rear vy estimates for robustness when
+            // inputs are slightly inconsistent (over-determined system).
+            let vy_from_front = vy_f - omega * self.front_offset;
+            let vy_from_rear = vy_r + omega * self.rear_offset;
+            let vy = f64::midpoint(vy_from_front, vy_from_rear);
 
-                RobotVelocity::new(vx, vy, omega)
-            }
-            _ => {
-                debug_assert!(
-                    false,
-                    "DoubleSteerFK received non-DoubleSteer WheelVelocities"
-                );
-                RobotVelocity::ZERO
-            }
+            RobotVelocity::new(vx, vy, omega)
+        } else {
+            debug_assert!(
+                false,
+                "DoubleSteerFK received non-DoubleSteer WheelVelocities"
+            );
+            RobotVelocity::ZERO
         }
     }
 
@@ -462,32 +455,30 @@ pub struct MecanumFK {
 
 impl ForwardKinematics for MecanumFK {
     fn forward(&self, wheels: &WheelVelocities) -> RobotVelocity {
-        match *wheels {
-            WheelVelocities::Mecanum {
-                front_left,
-                front_right,
-                rear_left,
-                rear_right,
-            } => {
-                // Standard Mecanum inverse matrix (each wheel at 45°):
-                //   FL = vx - vy - (lx+ly)·ω
-                //   FR = vx + vy + (lx+ly)·ω
-                //   RL = vx + vy - (lx+ly)·ω
-                //   RR = vx - vy + (lx+ly)·ω
-                //
-                // Forward (pseudoinverse): average of 4 wheels
-                let vx = (front_left + front_right + rear_left + rear_right) / 4.0;
-                let vy = (-front_left + front_right + rear_left - rear_right) / 4.0;
-                // lx + ly ≈ wheelbase (square chassis assumption)
-                let omega =
-                    (-front_left + front_right - rear_left + rear_right) / (4.0 * self.wheelbase);
+        if let WheelVelocities::Mecanum {
+            front_left,
+            front_right,
+            rear_left,
+            rear_right,
+        } = *wheels
+        {
+            // Standard Mecanum inverse matrix (each wheel at 45°):
+            //   FL = vx - vy - (lx+ly)·ω
+            //   FR = vx + vy + (lx+ly)·ω
+            //   RL = vx + vy - (lx+ly)·ω
+            //   RR = vx - vy + (lx+ly)·ω
+            //
+            // Forward (pseudoinverse): average of 4 wheels
+            let vx = (front_left + front_right + rear_left + rear_right) / 4.0;
+            let vy = (-front_left + front_right + rear_left - rear_right) / 4.0;
+            // lx + ly ≈ wheelbase (square chassis assumption)
+            let omega =
+                (-front_left + front_right - rear_left + rear_right) / (4.0 * self.wheelbase);
 
-                RobotVelocity::new(vx, vy, omega)
-            }
-            _ => {
-                debug_assert!(false, "MecanumFK received non-Mecanum WheelVelocities");
-                RobotVelocity::ZERO
-            }
+            RobotVelocity::new(vx, vy, omega)
+        } else {
+            debug_assert!(false, "MecanumFK received non-Mecanum WheelVelocities");
+            RobotVelocity::ZERO
         }
     }
 

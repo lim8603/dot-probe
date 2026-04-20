@@ -5,7 +5,7 @@
 //! magnitude in response to ISO-3691-4 safety grades. [`MotionEnvelope`]
 //! is a separate axis: it caps **acceleration** (and optionally velocity
 //! via a factor) based on the battery's current delivery capability
-//! (SoC, cell temperature, DCL). The two compose — the
+//! (`SoC`, cell temperature, DCL). The two compose — the
 //! [`VelocityShaper`](crate::motion::VelocityShaper) clamps first by the
 //! safety grade, then by the motion envelope, then by its own jerk /
 //! comfort ramp.

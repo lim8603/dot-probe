@@ -7,7 +7,7 @@
 //! [`SafetySpeedLimit`](crate::safety::SafetySpeedLimit): where
 //! `SafetySpeedLimit` caps velocity magnitude in response to
 //! ISO-3691-4 safety grades, [`PowerEnvelope`] caps acceleration in
-//! response to SoC / cell temperature / DCL. The two compose
+//! response to `SoC` / cell temperature / DCL. The two compose
 //! independently.
 //!
 //! # Source of truth for current limits
@@ -17,7 +17,7 @@
 //! and publishes `discharge_current_limit_a`, that value is trusted
 //! directly — the BMS IC has a better model of the pack than a lookup
 //! table. When the capability is absent, `PowerEnvelope` falls back to
-//! [`DerateTable`] which maps (SoC, max cell temp) to a dimensionless
+//! [`DerateTable`] which maps (`SoC`, max cell temp) to a dimensionless
 //! factor in `[0.0, 1.0]`.
 
 use crate::envelope::MotionEnvelope;
@@ -42,7 +42,7 @@ pub const DEFAULT_MAX_ANGULAR_ACCEL: f64 = 1.5;
 /// [`PowerEnvelopeConfig`].
 pub const DEFAULT_AMPERES_PER_MPS2: f64 = 20.0;
 
-/// Derate lookup — (SoC, max cell temperature) → factor in `[0.0, 1.0]`.
+/// Derate lookup — (`SoC`, max cell temperature) → factor in `[0.0, 1.0]`.
 ///
 /// Used when the BMS does not publish a real-time current limit. The
 /// factor is applied multiplicatively to the nominal acceleration cap;
@@ -61,13 +61,13 @@ pub const DEFAULT_AMPERES_PER_MPS2: f64 = 20.0;
 /// | `soc < 20 %`                      | `0.8`               |
 /// | otherwise                         | `1.0`               |
 ///
-/// Temperature rules take precedence over SoC rules because thermal
-/// damage is less recoverable than SoC depletion.
+/// Temperature rules take precedence over `SoC` rules because thermal
+/// damage is less recoverable than `SoC` depletion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DerateTable;
 
 impl DerateTable {
-    /// Look up the derate factor for the given SoC and worst-case cell
+    /// Look up the derate factor for the given `SoC` and worst-case cell
     /// temperature. `soc` is clamped to `[0, 1]` and `max_cell_temp_c`
     /// is taken at face value (NaN coerces to `0.0` factor).
     #[must_use]
@@ -171,7 +171,7 @@ impl PowerEnvelope {
     /// 2. Otherwise, look up the derate factor via [`DerateTable`] and
     ///    scale the configured nominals.
     ///
-    /// In both cases `velocity_factor` tracks the temperature / SoC
+    /// In both cases `velocity_factor` tracks the temperature / `SoC`
     /// derate so the shaper can also reduce velocity when the pack is
     /// distressed.
     #[must_use]

@@ -29,7 +29,7 @@ pub struct RobotRuntimeConfig {
     pub wheelbase: f64,
     pub max_linear: f64,
     pub max_angular: f64,
-    /// SingleSteer eccentric offset in meters. 0.0 for ideal bicycle model.
+    /// `SingleSteer` eccentric offset in meters. 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
     pub initial_x: f64,
     pub initial_y: f64,
@@ -75,7 +75,7 @@ impl RobotRuntimeConfig {
         self
     }
 
-    /// Set SingleSteer eccentric offset (meters).
+    /// Set `SingleSteer` eccentric offset (meters).
     #[must_use]
     pub fn with_eccentric_offset(mut self, offset: f64) -> Self {
         self.eccentric_offset = offset;
@@ -224,7 +224,7 @@ impl RobotRuntime {
     /// wires a real BMS snapshot into the runtime.
     ///
     /// The synthesised status preserves `BatteryStatus::UNKNOWN`'s
-    /// permissive defaults for every field except SoC, so the only
+    /// permissive defaults for every field except `SoC`, so the only
     /// signal the safety monitor will act on is the battery level.
     fn battery_status(&self) -> BatteryStatus {
         // Cast is safe: `self.battery` is a normalized level in
@@ -785,10 +785,9 @@ mod tests {
         // max_linear = 1.5 × 0.3 = 0.45 m/s.
         assert!(
             v <= 0.45 + 1e-6,
-            "cruise must respect envelope factor (0.45 m/s ceiling), got {}",
-            v,
+            "cruise must respect envelope factor (0.45 m/s ceiling), got {v}",
         );
-        assert!(v > 0.1, "must still make forward progress, got {}", v);
+        assert!(v > 0.1, "must still make forward progress, got {v}");
     }
 
     #[test]
@@ -808,9 +807,7 @@ mod tests {
         let tight = accel_under(MotionEnvelope::new(0.1, f64::INFINITY, 1.0));
         assert!(
             tight < wide,
-            "tight accel envelope must slow ramp-up (tight={}, wide={})",
-            tight,
-            wide,
+            "tight accel envelope must slow ramp-up (tight={tight}, wide={wide})",
         );
     }
 

@@ -1,7 +1,7 @@
-//! Integration: Forward kinematics + RobotRuntime odometry accuracy.
+//! Integration: Forward kinematics + `RobotRuntime` odometry accuracy.
 //!
 //! Validates that the exact arc integration produces physically correct
-//! trajectories when driven through the full RobotRuntime tick loop.
+//! trajectories when driven through the full `RobotRuntime` tick loop.
 
 use probe_adapter::types::{Capabilities, capability};
 use probe_robot::{
@@ -38,7 +38,7 @@ fn differential_full_circle_returns_to_origin() {
     // Integrate in small steps for accuracy
     let steps = 1000;
     let total_time = 2.0 * std::f64::consts::PI;
-    let dt = total_time / steps as f64;
+    let dt = total_time / f64::from(steps);
 
     for _ in 0..steps {
         pose = fk.integrate_odometry(&pose, &wv, dt);

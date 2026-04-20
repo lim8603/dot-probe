@@ -84,7 +84,7 @@ impl ReflectorLocalization {
 }
 
 impl LocalizationPort for ReflectorLocalization {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ReflectorLocalization"
     }
 
@@ -94,12 +94,11 @@ impl LocalizationPort for ReflectorLocalization {
 
     fn update(&mut self, input: &LocalizationInput) {
         // 1. Extract LaserScan2D from input
-        let scan = match &input.scan {
-            Some(ScanData::Scan2D(s)) => s,
-            _ => {
-                self.estimate.timestamp_ms = input.timestamp_ms;
-                return;
-            }
+        let scan = if let Some(ScanData::Scan2D(s)) = &input.scan {
+            s
+        } else {
+            self.estimate.timestamp_ms = input.timestamp_ms;
+            return;
         };
 
         // 2. Detect reflectors

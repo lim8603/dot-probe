@@ -3,8 +3,8 @@
 //! This crate is shared by both simulation and real robots (BR-003).
 //! No external I/O — pure domain logic only.
 //!
-//! Per ADR-013, algorithm Port traits (LocalizationPort, NavigationPort,
-//! PerceptionPort) live in separate `core/probe-{slot}/` crates.
+//! Per ADR-013, algorithm Port traits (`LocalizationPort`, `NavigationPort`,
+//! `PerceptionPort`) live in separate `core/probe-{slot}/` crates.
 //! Algorithm implementations live under `algorithms/{slot}s/probe-{slot}-{name}/`.
 //! This crate contains domain models and the common control skeleton only.
 

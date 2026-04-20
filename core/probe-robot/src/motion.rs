@@ -619,9 +619,7 @@ mod tests {
 
         assert!(
             ticks_to_decel < ticks_to_accel,
-            "decel ({} ticks) should be faster than accel ({} ticks)",
-            ticks_to_decel,
-            ticks_to_accel,
+            "decel ({ticks_to_decel} ticks) should be faster than accel ({ticks_to_accel} ticks)",
         );
     }
 
@@ -702,7 +700,7 @@ mod tests {
 
         // First few ticks: should be decelerating (moving toward zero).
         let v1 = ramp(v, target, accel, decel, dt);
-        assert!(v1 < v, "should decrease: {} < {}", v1, v);
+        assert!(v1 < v, "should decrease: {v1} < {v}");
         assert!(v1 > 0.0, "should not cross zero in one tick from 0.5");
 
         // Run until we cross zero.
@@ -736,7 +734,7 @@ mod tests {
         for _ in 0..500 {
             v = ramp(v, target, 0.8, 1.2, 0.02);
         }
-        assert!((v - target).abs() < TOL, "should reach -1.0, got {}", v);
+        assert!((v - target).abs() < TOL, "should reach -1.0, got {v}");
     }
 
     #[test]
@@ -763,7 +761,7 @@ mod tests {
     fn arrival_limit_far_away_no_restriction() {
         // Far from goal: arrival limit should be very high.
         let limit = arrival_speed_limit(10.0, 1.2, 0.05);
-        assert!(limit > 4.0, "far away limit should be high, got {}", limit);
+        assert!(limit > 4.0, "far away limit should be high, got {limit}");
     }
 
     #[test]
@@ -773,7 +771,7 @@ mod tests {
         // sqrt(0.05^2 + 2 * 1.2 * (0.5 - 0.05^2/(2*1.2)))
         // ≈ sqrt(0.0025 + 2 * 1.2 * 0.4990) ≈ sqrt(1.2001) ≈ 1.095
         assert!(limit > 0.05, "should be above min_speed");
-        assert!(limit < 1.5, "should be capped for 0.5m, got {}", limit);
+        assert!(limit < 1.5, "should be capped for 0.5m, got {limit}");
     }
 
     #[test]
@@ -786,8 +784,7 @@ mod tests {
         let limit = arrival_speed_limit(min_speed_dist, decel, min_speed);
         assert!(
             (limit - min_speed).abs() < TOL,
-            "at min_speed_dist, limit should be min_speed, got {}",
-            limit,
+            "at min_speed_dist, limit should be min_speed, got {limit}",
         );
     }
 
@@ -921,7 +918,7 @@ mod tests {
             let _ = shaper.shape(&target, 0.02);
         }
         let v_before = shaper.current_velocity().linear;
-        assert!(v_before > 1.5, "should be near 2.0, got {}", v_before);
+        assert!(v_before > 1.5, "should be near 2.0, got {v_before}");
 
         // Now decelerate to 0.5 (simulating Warning safety limit).
         let warning_target = VelocityCommand::new(0.5, 0.0);
@@ -942,8 +939,7 @@ mod tests {
         // It takes decel/jerk = 0.4s to reach full 2.0 m/s².
         assert!(
             max_decel_seen <= 2.0 + 0.1,
-            "decel should not exceed profile max, got {}",
-            max_decel_seen,
+            "decel should not exceed profile max, got {max_decel_seen}",
         );
     }
 
@@ -963,7 +959,7 @@ mod tests {
             let _ = shaper.shape(&cruise, 0.02);
         }
         let v_cruise = shaper.current_velocity().linear;
-        assert!(v_cruise > 2.0, "should reach ~8 km/h, got {}", v_cruise);
+        assert!(v_cruise > 2.0, "should reach ~8 km/h, got {v_cruise}");
 
         // Warning kicks in: target drops to 0.5 m/s
         let warning = VelocityCommand::new(0.5, 0.0);
@@ -976,19 +972,17 @@ mod tests {
             prev_vel = v.linear;
             if (v.linear - 0.5).abs() < 0.02 {
                 // Verify it stops in reasonable distance
-                let elapsed_s = (tick + 1) as f64 * 0.02;
+                let elapsed_s = f64::from(tick + 1) * 0.02;
                 assert!(
                     elapsed_s < 3.0,
-                    "should reach warning speed within 3s, took {}s",
-                    elapsed_s,
+                    "should reach warning speed within 3s, took {elapsed_s}s",
                 );
                 break;
             }
         }
         assert!(
             (prev_vel - 0.5).abs() < 0.05,
-            "should reach 0.5 m/s, got {}",
-            prev_vel,
+            "should reach 0.5 m/s, got {prev_vel}",
         );
 
         // Verify jerk is bounded: consecutive accel changes should be ≤ jerk*dt
@@ -996,9 +990,7 @@ mod tests {
             let jerk = (accel_history[i] - accel_history[i - 1]).abs() / 0.02;
             assert!(
                 jerk <= 5.0 + 1.0, // tolerance for discrete integration
-                "jerk at tick {} = {} exceeds limit",
-                i,
-                jerk,
+                "jerk at tick {i} = {jerk} exceeds limit",
             );
         }
     }
@@ -1016,7 +1008,7 @@ mod tests {
             let _ = shaper.shape(&cruise, 0.02);
         }
         let v_before = shaper.current_velocity().linear;
-        assert!(v_before > 1.0, "should be near 1.5, got {}", v_before);
+        assert!(v_before > 1.0, "should be near 1.5, got {v_before}");
 
         // Reverse: target = -1.0
         let reverse = VelocityCommand::new(-1.0, 0.0);
@@ -1042,8 +1034,7 @@ mod tests {
         let final_v = shaper.current_velocity().linear;
         assert!(
             (final_v - (-1.0)).abs() < 0.1,
-            "should reach -1.0, got {}",
-            final_v,
+            "should reach -1.0, got {final_v}",
         );
     }
 
@@ -1058,7 +1049,7 @@ mod tests {
             v = nv;
             a = na;
         }
-        assert!((v - target).abs() < 0.01, "should reach -1.0, got {}", v,);
+        assert!((v - target).abs() < 0.01, "should reach -1.0, got {v}",);
     }
 
     #[test]
@@ -1195,8 +1186,7 @@ mod tests {
         let v = shaper.current_velocity().linear;
         assert!(
             (v - 0.6).abs() < TOL,
-            "factor 0.3 × target 2.0 → 0.6 m/s, got {}",
-            v,
+            "factor 0.3 × target 2.0 → 0.6 m/s, got {v}",
         );
     }
 
@@ -1347,9 +1337,7 @@ mod tests {
             let delta = (shaper.accel_linear - prev_accel).abs();
             assert!(
                 delta <= jerk_step + 1e-9,
-                "accel delta {} exceeded jerk step {}",
-                delta,
-                jerk_step,
+                "accel delta {delta} exceeded jerk step {jerk_step}",
             );
             prev_accel = shaper.accel_linear;
         }

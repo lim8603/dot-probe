@@ -12,21 +12,21 @@ use serde::{Deserialize, Serialize};
 /// Scanner hardware category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ScannerType {
-    /// Single-plane 2D LiDAR (SICK TiM, R2000, Hokuyo).
+    /// Single-plane 2D `LiDAR` (SICK `TiM`, R2000, Hokuyo).
     Lidar2D,
-    /// Multi-layer mechanical spinning 3D LiDAR (Ouster, Velodyne).
+    /// Multi-layer mechanical spinning 3D `LiDAR` (Ouster, Velodyne).
     Lidar3D,
-    /// Solid-state 3D LiDAR — non-repetitive pattern (Livox).
+    /// Solid-state 3D `LiDAR` — non-repetitive pattern (Livox).
     SolidState3D,
     /// SIL2/PLd certified safety scanner (SICK microScan3, Keyence SZ).
     SafetyScanner,
-    /// Time-of-Flight depth camera (RealSense, Basler ToF).
+    /// Time-of-Flight depth camera (`RealSense`, Basler `ToF`).
     ToFCamera,
 }
 
 /// 2D laser scan — single-plane polar range array.
 ///
-/// Covers both standard 2D LiDAR and safety scanners.
+/// Covers both standard 2D `LiDAR` and safety scanners.
 /// Angular samples are uniformly spaced: `angle_min + i * angle_increment`.
 ///
 /// # Empty scans
@@ -176,11 +176,11 @@ pub struct Point3D {
     pub z: f64,
     /// Reflectance intensity (0.0–1.0 normalized). `None` if not available.
     pub intensity: Option<f64>,
-    /// Ring/layer index for multi-layer LiDAR. `None` for solid-state.
+    /// Ring/layer index for multi-layer `LiDAR`. `None` for solid-state.
     pub ring_id: Option<u16>,
 }
 
-/// 3D point cloud — from spinning or solid-state LiDAR.
+/// 3D point cloud — from spinning or solid-state `LiDAR`.
 ///
 /// # Validation
 ///
@@ -354,11 +354,11 @@ impl DepthImage {
 /// Algorithms use `match` to handle supported data types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScanData {
-    /// Single-plane 2D LiDAR / safety scanner.
+    /// Single-plane 2D `LiDAR` / safety scanner.
     Scan2D(LaserScan2D),
-    /// 3D point cloud (spinning or solid-state LiDAR).
+    /// 3D point cloud (spinning or solid-state `LiDAR`).
     Cloud3D(PointCloud3D),
-    /// Depth image (ToF camera).
+    /// Depth image (`ToF` camera).
     Depth(DepthImage),
 }
 
@@ -493,7 +493,7 @@ impl std::ops::Sub for ImuCapability {
 /// [`ImuPort::capabilities`]: crate::sensor::ImuPort::capabilities
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImuData {
-    /// 3-axis angular velocity in rad/s [roll_rate, pitch_rate, yaw_rate].
+    /// 3-axis angular velocity in rad/s [`roll_rate`, `pitch_rate`, `yaw_rate`].
     pub angular_velocity: Option<[f64; 3]>,
     /// 3-axis linear acceleration in m/s² [ax, ay, az].
     pub linear_acceleration: Option<[f64; 3]>,
@@ -650,11 +650,11 @@ impl SensorHealth {
 /// point into `base_link` without building the full matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MountingPosition {
-    /// X offset from base_link origin in meters (forward positive).
+    /// X offset from `base_link` origin in meters (forward positive).
     pub x: f64,
-    /// Y offset from base_link origin in meters (left positive).
+    /// Y offset from `base_link` origin in meters (left positive).
     pub y: f64,
-    /// Z offset from base_link origin in meters (up positive).
+    /// Z offset from `base_link` origin in meters (up positive).
     pub z: f64,
     /// Yaw rotation in radians (positive CCW about Z).
     pub yaw: f64,

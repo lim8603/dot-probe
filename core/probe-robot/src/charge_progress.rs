@@ -3,10 +3,10 @@
 //!
 //! Two independent failure modes are covered:
 //!
-//! 1. **SoC stagnation** — `ChargeState::Charging` persists for longer
-//!    than `stagnation_window_ms` without the SoC rising by at least
+//! 1. **`SoC` stagnation** — `ChargeState::Charging` persists for longer
+//!    than `stagnation_window_ms` without the `SoC` rising by at least
 //!    `soc_delta_threshold`. Catches slow-degradation failures such as
-//!    contact-resistance buildup, stuck SoC estimators, or end-of-life
+//!    contact-resistance buildup, stuck `SoC` estimators, or end-of-life
 //!    packs that no longer accept charge.
 //! 2. **No current flow** — `ChargeState::Charging` persists for longer
 //!    than `no_current_window_ms` while `pack_current_a` stays within
@@ -31,13 +31,13 @@ use crate::types::AlarmGrade;
 /// from the TASK-103 / session #032 essence decisions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChargeProgressConfig {
-    /// SoC must rise by at least this much for the stagnation timer to
-    /// reset. `0.01` = 1 % SoC.
+    /// `SoC` must rise by at least this much for the stagnation timer to
+    /// reset. `0.01` = 1 % `SoC`.
     pub soc_delta_threshold: f32,
-    /// Window after which sustained SoC stagnation is treated as a
+    /// Window after which sustained `SoC` stagnation is treated as a
     /// fault. `300_000` ms = 5 minutes.
     pub stagnation_window_ms: u64,
-    /// SoC above which stagnation detection is suppressed (CV trickle
+    /// `SoC` above which stagnation detection is suppressed (CV trickle
     /// phase). `0.95` = 95 %.
     pub suppress_above_soc: f32,
     /// Window after which sustained near-zero pack current is treated
@@ -64,7 +64,7 @@ impl Default for ChargeProgressConfig {
 /// [`ChargeProgressMonitor::update`] whenever a window expires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChargeProgressFault {
-    /// SoC failed to rise by `soc_delta_threshold` within
+    /// `SoC` failed to rise by `soc_delta_threshold` within
     /// `stagnation_window_ms` — suspect degraded charger / stuck
     /// estimator / end-of-life pack.
     SocStagnant { elapsed_ms: u64 },
@@ -78,7 +78,7 @@ impl ChargeProgressFault {
     /// Alarm grade a progress fault should raise. Both variants map to
     /// [`AlarmGrade::Warning`]: the pack is still safe to operate, but
     /// the fleet must take action (release this charger, schedule a
-    /// service check) before the pack gets stranded at low SoC.
+    /// service check) before the pack gets stranded at low `SoC`.
     ///
     /// The grade is intentionally the same for both variants — they
     /// are different diagnoses of the same "charge session is not
@@ -98,10 +98,10 @@ enum TrackingState {
     Tracking {
         /// Timestamp at which `Charging` was first observed.
         entered_charging_ms: u64,
-        /// Timestamp of the most recent meaningful SoC rise, or
+        /// Timestamp of the most recent meaningful `SoC` rise, or
         /// `entered_charging_ms` if none yet.
         last_soc_rise_ms: u64,
-        /// SoC at the most recent meaningful rise point (baseline for
+        /// `SoC` at the most recent meaningful rise point (baseline for
         /// the next comparison).
         baseline_soc: f32,
         /// Timestamp of the most recent frame with current flow above

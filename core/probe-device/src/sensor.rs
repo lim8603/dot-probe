@@ -32,7 +32,7 @@ use crate::types::{ImuCapability, ImuData, ScanData, ScannerType, SensorHealth};
 /// monotonically non-decreasing — drivers enforce this by dropping or
 /// correcting out-of-order samples before publish.
 pub trait ScannerPort: Send + Sync {
-    /// Unique device identifier (e.g., "lidar_front", "safety_rear").
+    /// Unique device identifier (e.g., "`lidar_front`", "`safety_rear`").
     fn device_id(&self) -> &str;
 
     /// Hardware category of this scanner.
@@ -65,7 +65,7 @@ pub trait ScannerPort: Send + Sync {
 /// [`latest_reading`](Self::latest_reading). Use
 /// [`ImuData::validate_for_capabilities`] on the driver side before publish.
 pub trait ImuPort: Send + Sync {
-    /// Unique device identifier (e.g., "imu_main", "imu_backup").
+    /// Unique device identifier (e.g., "`imu_main`", "`imu_backup`").
     fn device_id(&self) -> &str;
 
     /// Capability flags — what data fields this IMU provides.

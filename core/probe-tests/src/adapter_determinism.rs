@@ -9,7 +9,7 @@ use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, Waypoint};
 use uuid::Uuid;
 
-/// Same seed produces identical SimAdapter event stream.
+/// Same seed produces identical `SimAdapter` event stream.
 #[test]
 fn sim_adapter_same_seed_identical_events() {
     let run = |seed: u64| -> Vec<String> {
@@ -81,7 +81,7 @@ fn sim_adapter_work_timing_seed_sensitivity() {
     );
 }
 
-/// RobotRuntime produces identical trajectories for same input.
+/// `RobotRuntime` produces identical trajectories for same input.
 #[test]
 fn runtime_deterministic_navigation() {
     let run = || -> Vec<(f64, f64)> {
@@ -113,7 +113,7 @@ fn runtime_deterministic_navigation() {
     );
 }
 
-/// Verify SimAdapter position matches after identical tick sequences.
+/// Verify `SimAdapter` position matches after identical tick sequences.
 #[test]
 fn sim_adapter_position_determinism() {
     let run = |seed: u64| -> (f64, f64, f64) {

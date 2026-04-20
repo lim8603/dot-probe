@@ -248,12 +248,15 @@ impl Transform3D {
 
     /// Monotonic timestamp (milliseconds) — set externally.
     /// Not stored in the transform itself; tracked by the tree.
+    #[must_use]
     pub fn x(&self) -> f64 {
         self.translation[0]
     }
+    #[must_use]
     pub fn y(&self) -> f64 {
         self.translation[1]
     }
+    #[must_use]
     pub fn z(&self) -> f64 {
         self.translation[2]
     }

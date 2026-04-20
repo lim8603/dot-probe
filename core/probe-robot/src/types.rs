@@ -18,7 +18,7 @@ pub enum KinematicsModel {
 
 // ── DoubleSteerMode ────────────────────────────────────────────────────
 
-/// Drive mode automatically selected by DoubleSteer IK based on the
+/// Drive mode automatically selected by `DoubleSteer` IK based on the
 /// commanded velocity. This is a diagnostic output, not a user input.
 ///
 /// Currently defined for future diagnostic use — IK auto-detects the
@@ -273,8 +273,8 @@ impl std::fmt::Display for AlarmGrade {
 /// Velocity command: linear (m/s) + lateral (m/s) + angular (rad/s).
 ///
 /// `lateral` is the Y-axis (strafing) component. Used by Mecanum (full
-/// 3-axis) and DoubleSteer (crab steering). For Differential and
-/// SingleSteer, `lateral` is ignored by the inverse kinematics.
+/// 3-axis) and `DoubleSteer` (crab steering). For Differential and
+/// `SingleSteer`, `lateral` is ignored by the inverse kinematics.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VelocityCommand {
     /// Forward linear velocity in m/s (robot X-axis).

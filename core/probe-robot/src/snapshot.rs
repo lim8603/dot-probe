@@ -17,7 +17,7 @@ use probe_device::contactor::{
 
 /// Lean battery status for safety / power envelope consumers.
 ///
-/// Derived from a [`BmsTelemetry`] frame. Carries the preferred SoC
+/// Derived from a [`BmsTelemetry`] frame. Carries the preferred `SoC`
 /// (estimator-corrected when available), the worst-case cell temperature
 /// (for derate decisions), and the protection / charge-state flags.
 ///
@@ -70,7 +70,7 @@ pub struct BatteryStatus {
 }
 
 impl BatteryStatus {
-    /// Neutral placeholder — full SoC, room temperature, no faults. Used
+    /// Neutral placeholder — full `SoC`, room temperature, no faults. Used
     /// as the "no BMS wired up" baseline so safety defaults to permissive
     /// (motion allowed) until real telemetry arrives.
     pub const UNKNOWN: Self = Self {
@@ -89,13 +89,13 @@ impl BatteryStatus {
 impl From<&BmsTelemetry> for BatteryStatus {
     fn from(t: &BmsTelemetry) -> Self {
         let preferred_soc = t.soc_estimated.unwrap_or(t.soc_reported);
-        let max_cell_temp_c = if !t.cell_temperatures_c.is_empty() {
+        let max_cell_temp_c = if t.cell_temperatures_c.is_empty() {
+            t.pack_temperature_c.unwrap_or(25.0)
+        } else {
             t.cell_temperatures_c
                 .iter()
                 .copied()
                 .fold(f32::NEG_INFINITY, f32::max)
-        } else {
-            t.pack_temperature_c.unwrap_or(25.0)
         };
         Self {
             timestamp_ms: t.timestamp_ms,

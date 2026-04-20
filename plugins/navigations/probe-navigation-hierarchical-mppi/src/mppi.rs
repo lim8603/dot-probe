@@ -105,13 +105,13 @@ impl DynamicsModel for SingleSteerModel {
 
 // ── DoubleSteer (4WIS) ────────────────────────────────────────────────
 
-/// DoubleSteer: control = [v, ω_front, ω_rear].
+/// `DoubleSteer`: control = [v, `ω_front`, `ω_rear`].
 ///
 /// `ω_total  = ω_front + ω_rear`  (rotation)
 /// `lateral  = (ω_front − ω_rear) × half_wheelbase` (crab)
 ///
-/// CounterSteer, ParallelSteer, FrontSteer modes emerge naturally from
-/// the signs/magnitudes of ω_front and ω_rear — no explicit mode switch.
+/// `CounterSteer`, `ParallelSteer`, `FrontSteer` modes emerge naturally from
+/// the signs/magnitudes of `ω_front` and `ω_rear` — no explicit mode switch.
 #[derive(Debug, Clone)]
 pub struct DoubleSteerModel {
     pub half_wheelbase: f64,
@@ -225,7 +225,7 @@ impl Default for ObstacleCost {
 }
 
 impl CostFn for ObstacleCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ObstacleCost"
     }
 
@@ -236,7 +236,7 @@ impl CostFn for ObstacleCost {
             if cell >= probe_robot::traversal_cost::INSCRIBED {
                 return self.collision_cost;
             }
-            total += cell as f64;
+            total += f64::from(cell);
         }
         self.weight * total / (traj.len() - 1) as f64
     }
@@ -254,7 +254,7 @@ impl Default for PathFollowCost {
 }
 
 impl CostFn for PathFollowCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "PathFollowCost"
     }
 
@@ -294,7 +294,7 @@ impl Default for PathAlignCost {
 }
 
 impl CostFn for PathAlignCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "PathAlignCost"
     }
 
@@ -327,7 +327,7 @@ impl Default for PathAngleCost {
 }
 
 impl CostFn for PathAngleCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "PathAngleCost"
     }
 
@@ -362,7 +362,7 @@ impl Default for GoalCost {
 }
 
 impl CostFn for GoalCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "GoalCost"
     }
 
@@ -392,7 +392,7 @@ impl Default for GoalAngleCost {
 }
 
 impl CostFn for GoalAngleCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "GoalAngleCost"
     }
 
@@ -424,7 +424,7 @@ impl Default for ConstraintCost {
 }
 
 impl CostFn for ConstraintCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ConstraintCost"
     }
 
@@ -440,7 +440,7 @@ impl CostFn for ConstraintCost {
 }
 
 /// Penalizes abrupt control changes (Δu) for smooth trajectories.
-/// Structurally replaces DWA OscillationCritic.
+/// Structurally replaces DWA `OscillationCritic`.
 pub struct SmoothnessCost {
     pub weight: f64,
 }
@@ -452,7 +452,7 @@ impl Default for SmoothnessCost {
 }
 
 impl CostFn for SmoothnessCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "SmoothnessCost"
     }
 
@@ -486,7 +486,7 @@ impl Default for PreferForwardCost {
 }
 
 impl CostFn for PreferForwardCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "PreferForwardCost"
     }
 
@@ -516,7 +516,7 @@ impl Default for TwirlingCost {
 }
 
 impl CostFn for TwirlingCost {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "TwirlingCost"
     }
 
@@ -540,9 +540,9 @@ pub struct MppiConfig {
     pub dt: f64,
     /// Temperature (inverse selectiveness). Default: 0.3.
     pub lambda: f64,
-    /// Noise standard deviations per control dimension [v, ω/vy, ω_rear].
+    /// Noise standard deviations per control dimension [v, ω/vy, `ω_rear`].
     pub noise_sigma: [f64; MAX_CTRL],
-    /// Velocity limits [max_linear, max_lateral_or_angular, max_angular].
+    /// Velocity limits [`max_linear`, `max_lateral_or_angular`, `max_angular`].
     pub max_velocity: [f64; MAX_CTRL],
     /// RNG seed for deterministic simulation. `None` for random.
     pub seed: Option<u64>,
@@ -569,7 +569,7 @@ pub struct MppiPlanner {
     config: MppiConfig,
     dynamics: Box<dyn DynamicsModel>,
     costs: Vec<Box<dyn CostFn>>,
-    /// Optimal control sequence [T × MAX_CTRL]. Warm-started across cycles.
+    /// Optimal control sequence [T × `MAX_CTRL`]. Warm-started across cycles.
     control_seq: Vec<[f64; MAX_CTRL]>,
     /// RNG for noise generation.
     rng: StdRng,
@@ -578,6 +578,7 @@ pub struct MppiPlanner {
 
 impl MppiPlanner {
     /// Create a new MPPI planner.
+    #[must_use]
     pub fn new(
         config: MppiConfig,
         dynamics: Box<dyn DynamicsModel>,
@@ -656,11 +657,11 @@ impl MppiPlanner {
                     s = dynamics_ref.step(s, &ctrl_step[..ctrl_dim], dt);
                     trajectory[j + 1] = s;
                 }
-                let traj_slice = &trajectory[..t + 1];
+                let traj_slice = &trajectory[..=t];
 
                 // Sum cost functions.
                 let mut total = 0.0;
-                for cost_fn in costs_ref.iter() {
+                for cost_fn in costs_ref {
                     total += cost_fn.cost(traj_slice, controls_slice, &context);
                 }
                 total
@@ -668,7 +669,7 @@ impl MppiPlanner {
             .collect();
 
         // 4. Exponential weighting.
-        let min_cost = sample_costs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let min_cost = sample_costs.iter().copied().fold(f64::INFINITY, f64::min);
         let weights: Vec<f64> = sample_costs
             .iter()
             .map(|c| (-(c - min_cost) / lambda).exp())
@@ -804,6 +805,7 @@ pub struct MppiNavigator {
 }
 
 impl MppiNavigator {
+    #[must_use]
     pub fn new(
         config: MppiConfig,
         dynamics: Box<dyn DynamicsModel>,
@@ -837,7 +839,7 @@ impl MppiNavigator {
 }
 
 impl NavigationPort for MppiNavigator {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "MppiNavigator"
     }
 
@@ -846,13 +848,12 @@ impl NavigationPort for MppiNavigator {
     }
 
     fn update(&mut self, input: &NavigationInput) {
-        let goal = match self.goal {
-            Some(g) => g,
-            None => {
-                self.last_output.velocity = VelocityCommand::ZERO;
-                self.last_output.timestamp_ms = input.timestamp_ms;
-                return;
-            }
+        let goal = if let Some(g) = self.goal {
+            g
+        } else {
+            self.last_output.velocity = VelocityCommand::ZERO;
+            self.last_output.timestamp_ms = input.timestamp_ms;
+            return;
         };
 
         // Check arrival.

@@ -27,7 +27,7 @@ impl OdometryEngine {
         }
     }
 
-    /// Create with a custom FK instance (e.g. SingleSteer with eccentric offset).
+    /// Create with a custom FK instance (e.g. `SingleSteer` with eccentric offset).
     #[must_use]
     pub fn with_fk(
         fk: Box<dyn ForwardKinematics + Send + Sync>,
@@ -86,6 +86,7 @@ impl OdometryEngine {
     /// Delegate wheel speed saturation to the internal FK instance.
     ///
     /// This avoids the need for a second FK allocation in the runtime.
+    #[must_use]
     pub fn compensate_saturation(
         &self,
         wheels: &WheelVelocities,

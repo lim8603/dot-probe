@@ -113,7 +113,7 @@ impl Capabilities {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskSpec {
     pub task_id: Uuid,
-    /// Task type identifier (e.g. "navigate", "dock", "execute_wi").
+    /// Task type identifier (e.g. "navigate", "dock", "`execute_wi`").
     pub task_type: String,
     /// Target node or location identifier.
     #[serde(skip_serializing_if = "Option::is_none")]
