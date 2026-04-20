@@ -104,6 +104,9 @@ mod tests {
         OdometryEngine::new(KinematicsModel::Differential, 0.5, 0.0, 0.0, 0.0)
     }
 
+    // RATIONALE: constructor stores x/y/theta bit-exact — getters must
+    //            return the stored literal sentinels.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn initial_position() {
         let engine = OdometryEngine::new(KinematicsModel::Differential, 0.5, 1.0, 2.0, 0.5);
@@ -139,6 +142,9 @@ mod tests {
         assert!(engine.y().abs() < 1e-9);
     }
 
+    // RATIONALE: `reset_position` assigns bit-exact — getters must
+    //            return the stored literal sentinels.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn reset_position() {
         let mut engine = make_engine();
@@ -156,6 +162,8 @@ mod tests {
             left: 0.75,
             right: 1.25,
         };
+        // SAFETY: FRAC_PI_2 * 1000 ≈ 1570.8 — well within u64 range and positive.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let dt_ms = (std::f64::consts::FRAC_PI_2 * 1000.0) as u64;
         engine.update_from_wheels(&wv, dt_ms);
         assert!((engine.x() - 1.0).abs() < 0.01);

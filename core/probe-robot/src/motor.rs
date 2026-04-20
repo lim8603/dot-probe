@@ -281,6 +281,13 @@ impl MotorController {
     /// to find `δ` given `(v, ω)`.
     ///
     /// For `e == 0`, simplifies to `δ = atan(ω·L/v)`.
+    //
+    // RATIONALE: bicycle-model + eccentric-offset IK uses the conventional
+    //            single-letter symbols from the closed-form derivation
+    //            (`v`, `e`, `a`, `b`, `c` in the `A·sin + B·cos = C` form).
+    //            Renaming to descriptive identifiers would obscure the
+    //            algebra documented in the comments above.
+    #[allow(clippy::many_single_char_names)]
     fn compute_single_steer(&self, cmd: &VelocityCommand) -> WheelVelocities {
         let v = cmd.linear;
         let omega = cmd.angular;
@@ -334,6 +341,10 @@ impl MotorController {
     }
 
     /// Maximum steering angle for `SingleSteer`.
+    ///
+    /// Currently a fixed 45°. The `&self` receiver is preserved so future
+    /// introduced without touching the call sites.
+    #[allow(clippy::unused_self)]
     fn max_steer_angle(&self) -> f64 {
         45.0_f64.to_radians()
     }
@@ -721,6 +732,10 @@ mod tests {
         );
     }
 
+    // RATIONALE: `readiness_factor` is a stepwise function returning
+    //            discrete literal factors (`0.0`, `0.3`, `0.6`, `1.0`);
+    //            sentinels must be asserted bit-exact to detect drift.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn readiness_3stage_default() {
         let servo = SteeringServo::new();
@@ -736,6 +751,8 @@ mod tests {
         assert_eq!(servo.readiness_factor(0.0), 1.0);
     }
 
+    // RATIONALE: same stepwise sentinel contract with custom thresholds.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn readiness_custom_thresholds() {
         let mut servo = SteeringServo::new();
@@ -750,6 +767,8 @@ mod tests {
         assert_eq!(servo.readiness_factor(10.0_f64.to_radians()), 0.6);
     }
 
+    // RATIONALE: misalignment block returns literal `0.0` sentinel.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn readiness_blocks_drive_when_misaligned() {
         // Scenario: steering at 0°, trying to drive with target angle 40°.

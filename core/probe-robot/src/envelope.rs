@@ -110,6 +110,9 @@ mod tests {
         assert!((m.velocity_factor - 0.5).abs() < 1e-12);
     }
 
+    // RATIONALE: asserts the NaN fail-safe contract — fields must be
+    //            coerced to the literal sentinel `0.0` bit-exact.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn min_coerces_nan_inputs_to_zero() {
         let bad = MotionEnvelope::new(f64::NAN, f64::NAN, f64::NAN);

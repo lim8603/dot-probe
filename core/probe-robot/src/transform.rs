@@ -224,11 +224,11 @@ impl TransformTree {
     /// allocation per frame name. The first element is `frame_name` itself
     /// (borrowed from the caller or from `parents` values).
     fn ancestors<'a>(&'a self, frame_name: &'a str) -> Vec<&'a str> {
-        let mut chain: Vec<&str> = vec![frame_name];
-        let mut current = frame_name;
         // Limit to prevent infinite loops in case of cycles.
         // A well-formed transform tree should never reach this depth.
         const MAX_DEPTH: usize = 100;
+        let mut chain: Vec<&str> = vec![frame_name];
+        let mut current = frame_name;
         for _ in 0..MAX_DEPTH {
             match self.parents.get(current) {
                 Some(parent) => {

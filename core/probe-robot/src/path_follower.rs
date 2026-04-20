@@ -269,7 +269,11 @@ mod tests {
         // Robot very close to first waypoint
         assert!(p.advance_if_arrived(1.0, 0.0, 0.0));
         assert_eq!(p.remaining(), 1);
-        assert_eq!(p.current_waypoint().unwrap().x, 2.0);
+        // RATIONALE: `Waypoint::new(2.0, …)` stores `x` bit-exact.
+        #[allow(clippy::float_cmp)]
+        {
+            assert_eq!(p.current_waypoint().unwrap().x, 2.0);
+        }
     }
 
     #[test]
@@ -358,10 +362,15 @@ mod tests {
         // Target is to the side — differential must turn, not strafe
         p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
         let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        assert_eq!(
-            cmd.lateral, 0.0,
-            "differential should never produce lateral"
-        );
+        // RATIONALE: architectural contract — differential kinematics MUST
+        //            emit literal `0.0` for the lateral axis.
+        #[allow(clippy::float_cmp)]
+        {
+            assert_eq!(
+                cmd.lateral, 0.0,
+                "differential should never produce lateral"
+            );
+        }
     }
 
     // ── Arrival deceleration tests (TASK-026) ─────────────────────────

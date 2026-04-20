@@ -350,6 +350,10 @@ impl DoubleSteerFK {
 }
 
 impl ForwardKinematics for DoubleSteerFK {
+    // RATIONALE: quadsteer FK domain convention — (vx_f, vy_f) and
+    //            (vx_r, vy_r) are standard front/rear axle velocity
+    //            components; renaming would reduce formula clarity.
+    #[allow(clippy::similar_names)]
     fn forward(&self, wheels: &WheelVelocities) -> RobotVelocity {
         if let WheelVelocities::DoubleSteer {
             front_steering,

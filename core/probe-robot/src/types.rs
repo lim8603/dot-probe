@@ -529,7 +529,19 @@ impl GridMetadata {
         if gx < 0.0 || gy < 0.0 {
             return None;
         }
+        // SAFETY: `gx`/`gy` are finite non-negative after the guard above
+        //         (NaN propagates through `<` as false → the guard rejects
+        //         it before we reach here only when compared against 0.0;
+        //         we re-check finiteness to be explicit). The subsequent
+        //         bounds check against `self.width`/`self.height` rejects
+        //         truncation outside the grid. Expected grid sizes (≤ 10^5
+        //         cells per side) fit comfortably in `usize`.
+        if !gx.is_finite() || !gy.is_finite() {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let gx = gx as usize;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let gy = gy as usize;
         if gx >= self.width || gy >= self.height {
             return None;
@@ -539,9 +551,19 @@ impl GridMetadata {
 
     /// Convert grid cell indices to world coordinates (cell center).
     #[must_use]
+    #[allow(clippy::similar_names)]
     pub fn grid_to_world(&self, gx: usize, gy: usize) -> (f64, f64) {
-        let wx = self.origin_x + (gx as f64 + 0.5) * self.resolution;
-        let wy = self.origin_y + (gy as f64 + 0.5) * self.resolution;
+        // SAFETY: expected grid sizes (≤ 10^5 cells per side) fit within
+        //         the f64 mantissa (2^52) — precision loss is domain-benign.
+        // RATIONALE: `gx_f` / `gy_f` mirror the `gx` / `gy` parameter
+        //            naming by design (grid X/Y as f64); renaming would
+        //            hurt the symmetry with `world_to_grid`.
+        #[allow(clippy::cast_precision_loss)]
+        let gx_f = gx as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let gy_f = gy as f64;
+        let wx = self.origin_x + (gx_f + 0.5) * self.resolution;
+        let wy = self.origin_y + (gy_f + 0.5) * self.resolution;
         (wx, wy)
     }
 
@@ -610,6 +632,9 @@ impl Waypoint {
 mod tests {
     use super::*;
 
+    // RATIONALE: `VelocityCommand::ZERO` is a literal `0.0` sentinel —
+    //            `speed()` must return the stored `0.0` bit-exact.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn velocity_command_zero() {
         assert!(VelocityCommand::ZERO.is_stopped());

@@ -261,9 +261,16 @@ impl SafetyMonitor {
     ///   to `[0, 1]`, so an unreachable Caution exit above 1.0 would
     ///   leave the latch permanently stuck.
     ///
-    /// Returns `Err` if any invariant is violated. On success also
-    /// clears the latched `SoC` band so the next [`check`](Self::check)
-    /// re-evaluates against the new thresholds cleanly.
+    /// On success also clears the latched `SoC` band so the next
+    /// [`check`](Self::check) re-evaluates against the new thresholds cleanly.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(&'static str)` describing the first violated invariant:
+    /// - any threshold is `NaN`,
+    /// - strict ordering `0 < emergency < danger < warning < caution ≤ 1.0` is broken,
+    /// - `caution − warning < BAND_HYSTERESIS_DELTA` (hysteresis gap violated),
+    /// - `caution + BAND_HYSTERESIS_DELTA > 1.0` (Caution recovery exit unreachable).
     pub fn set_battery_thresholds(
         &mut self,
         caution: f64,
@@ -1111,6 +1118,9 @@ mod tests {
         );
     }
 
+    // RATIONALE: `SafetySpeedLimit::for_grade(None)` is a pass-through —
+    //            input `10.0` must propagate bit-exact.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn speed_limit_none_no_restriction() {
         let limit = SafetySpeedLimit::for_grade(None);

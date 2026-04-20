@@ -140,6 +140,14 @@ impl VelocityShaper {
     /// publisher never amplifies the profile limits.
     /// [`MotionEnvelope::UNRESTRICTED`] is the identity and leaves the
     /// shaper's behaviour bit-identical to the pre-TASK-103 path.
+    //
+    // RATIONALE: shape_with_envelope is a 3-axis (linear/lateral/angular) ×
+    //            2-mode (jerk/no-jerk) state machine. Splitting it into
+    //            per-axis helpers fragments the sanitize→clamp→ramp→cap
+    //            sequence that must read as a single pipeline to stay
+    //            verifiable against ADR-005 Amendment #2. The 105-line
+    //            length is intrinsic to the problem shape.
+    #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn shape_with_envelope(
         &mut self,
@@ -639,6 +647,8 @@ mod tests {
         );
     }
 
+    // RATIONALE: dead-zone snap is a bit-exact literal `0.0` sentinel.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn min_speed_dead_zone() {
         // Below min_linear_speed → snap to 0
@@ -1052,6 +1062,8 @@ mod tests {
         assert!((v - target).abs() < 0.01, "should reach -1.0, got {v}",);
     }
 
+    // RATIONALE: `stop()` resets each accel field to the literal `0.0` sentinel.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn scurve_stop_resets_acceleration() {
         let mut shaper = VelocityShaper::new(DriveMethod::Straight);
@@ -1420,6 +1432,9 @@ mod tests {
         );
     }
 
+    // RATIONALE: asserts bit-exact pass-through and clamp-to-sentinel
+    //            (`0.0`, `1.5`, `f64::INFINITY`) — the sanitize contract.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn sanitize_accel_cap_behaviour() {
         assert_eq!(sanitize_accel_cap(0.0), 0.0);
@@ -1429,6 +1444,9 @@ mod tests {
         assert_eq!(sanitize_accel_cap(f64::NAN), 0.0);
     }
 
+    // RATIONALE: asserts bit-exact pass-through and clamp-to-sentinel
+    //            (`0.0`, `1.0`) — the sanitize contract.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn sanitize_velocity_factor_behaviour() {
         assert_eq!(sanitize_velocity_factor(0.0), 0.0);

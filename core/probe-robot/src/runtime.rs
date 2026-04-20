@@ -457,8 +457,12 @@ impl RobotRuntime {
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
         // 4. Battery drain — base idle drain + load-proportional drain.
-        let base_drain = 0.000_000_5 * delta_ms as f64;
-        let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms as f64;
+        // SAFETY: delta_ms is a per-tick millisecond budget (realistically
+        //         ≤ 10^4 ms); well within f64 mantissa precision.
+        #[allow(clippy::cast_precision_loss)]
+        let delta_ms_f = delta_ms as f64;
+        let base_drain = 0.000_000_5 * delta_ms_f;
+        let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms_f;
         self.battery = (self.battery - base_drain - load_drain).max(0.0);
 
         // 5. Position event
@@ -713,6 +717,9 @@ mod tests {
         assert_eq!(rt.state(), RobotInternalState::Navigating);
     }
 
+    // RATIONALE: `with_position` stores x/y bit-exact — getters must
+    //            return the stored literal sentinels.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn config_builder() {
         let mut caps = Capabilities::new();
