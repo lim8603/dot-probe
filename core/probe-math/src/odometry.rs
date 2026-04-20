@@ -253,9 +253,15 @@ mod tests {
     #[test]
     fn inverse_odometry_zero_dt() {
         let (vx, vy, omega) = inverse_odometry_exact(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0);
-        assert_eq!(vx, 0.0);
-        assert_eq!(vy, 0.0);
-        assert_eq!(omega, 0.0);
+        // RATIONALE: bit-exact sentinel — `inverse_odometry_exact` short-circuits
+        // with literal `(0.0, 0.0, 0.0)` when `dt.abs() < DT_EPSILON`, so these
+        // asserts must match the exact returned bit pattern.
+        #[allow(clippy::float_cmp)]
+        {
+            assert_eq!(vx, 0.0);
+            assert_eq!(vy, 0.0);
+            assert_eq!(omega, 0.0);
+        }
     }
 
     /// Round-trip: for any plausible body velocity and time step, applying

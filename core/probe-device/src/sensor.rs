@@ -617,8 +617,15 @@ mod tests {
     fn mounting_position_origin() {
         use crate::types::MountingPosition;
         let m = MountingPosition::ORIGIN;
-        assert_eq!(m.x, 0.0);
-        assert_eq!(m.yaw, 0.0);
+        // RATIONALE: bit-exact sentinel — `MountingPosition::ORIGIN` is a
+        // `const` with literal `0.0` initializers, so these reads must
+        // return the exact bit pattern. Any drift would be a regression
+        // in the const definition itself.
+        #[allow(clippy::float_cmp)]
+        {
+            assert_eq!(m.x, 0.0);
+            assert_eq!(m.yaw, 0.0);
+        }
     }
 
     // ── S4.1: MountingPosition transform ────────────────────────────

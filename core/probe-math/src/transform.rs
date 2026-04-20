@@ -30,6 +30,10 @@ impl Quaternion {
     };
 
     /// Create from components. Normalizes automatically.
+    // RATIONALE: `w, x, y, z` is the canonical Hamilton-quaternion component
+    // naming (see §Quaternion convention above). Renaming would harm
+    // readability for every reader familiar with the domain.
+    #[allow(clippy::many_single_char_names)]
     #[must_use]
     pub fn new(w: f64, x: f64, y: f64, z: f64) -> Self {
         let mut q = Self { w, x, y, z };
@@ -74,6 +78,12 @@ impl Quaternion {
     }
 
     /// Extract (roll, pitch, yaw) Euler angles in radians.
+    // RATIONALE: `sinr_cosp` / `siny_cosp` and `cosr_cosp` / `cosy_cosp`
+    // are the standard Euler-from-quaternion intermediate names (see the
+    // ZYX rotation sequence convention). Renaming would obscure the
+    // symmetry between the roll and yaw formulas and break recognition
+    // with published references.
+    #[allow(clippy::similar_names)]
     #[must_use]
     pub fn to_euler(&self) -> (f64, f64, f64) {
         // Roll (X)

@@ -79,6 +79,13 @@ impl LaserScan2D {
     /// Tolerates rounding of one sample in `ranges` length versus the
     /// implied sweep count, since drivers often trim one overlap sample at
     /// the `angle_max` boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] when metadata is non-finite, angles are
+    /// out of order, range bounds are invalid, or `ranges`/`intensities`
+    /// length disagrees with the sweep count (within the tolerated 1-sample
+    /// overlap rounding).
     pub fn validate(&self) -> Result<(), ValidationError> {
         // Metadata finiteness.
         check_finite("angle_min", self.angle_min)?;
@@ -205,6 +212,13 @@ impl PointCloud3D {
     /// When `is_dense == true`, every point's `x`/`y`/`z` must be finite.
     /// When `is_dense == false`, non-finite coordinates are permitted and
     /// signal missing returns that consumers must filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::InvalidScanTime`] when `scan_time_ms` is
+    /// non-finite or negative. Returns
+    /// [`ValidationError::DenseContractViolated`] when `is_dense == true`
+    /// but any point contains a non-finite coordinate.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if !self.scan_time_ms.is_finite() || self.scan_time_ms < 0.0 {
             return Err(ValidationError::InvalidScanTime(self.scan_time_ms));
@@ -283,6 +297,16 @@ impl DepthImage {
     /// Checks dimensions, row-major length, intensity length (if present),
     /// and intrinsic sanity. Does NOT inspect individual depth values —
     /// `NaN` is allowed per the field contract.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::ZeroImageDimension`] when either
+    /// `width` or `height` is zero,
+    /// [`ValidationError::DepthsLengthMismatch`] or
+    /// [`ValidationError::IntensityLengthMismatch`] when buffer length
+    /// disagrees with `width * height`, or
+    /// [`ValidationError::InvalidIntrinsics`] when focal lengths are
+    /// non-positive/non-finite or principal point is non-finite.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.width == 0 || self.height == 0 {
             return Err(ValidationError::ZeroImageDimension {
@@ -379,6 +403,12 @@ impl ScanData {
     /// call this before forwarding data through a [`ScannerPort`].
     ///
     /// [`ScannerPort`]: crate::sensor::ScannerPort
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ValidationError`] raised by the inner variant —
+    /// see [`LaserScan2D::validate`], [`PointCloud3D::validate`], or
+    /// [`DepthImage::validate`].
     pub fn validate(&self) -> Result<(), ValidationError> {
         match self {
             Self::Scan2D(s) => s.validate(),
@@ -511,6 +541,11 @@ impl ImuData {
     /// Returns the first missing field as a [`ValidationError::MissingCapabilityField`].
     /// Fields NOT declared in `capabilities` are ignored regardless of whether
     /// they are `Some` or `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::MissingCapabilityField`] for the first
+    /// capability flag whose corresponding optional field is `None`.
     pub fn validate_for_capabilities(
         &self,
         capabilities: ImuCapability,
