@@ -103,20 +103,21 @@
 | TASK-040 | SMAC Lattice Planner | Planned |
 | TASK-041 | 드라이브 타입별 경로 추종 | Planned |
 
-### Infra / Quality: Workspace Pedantic Drift 전량 정리 (TASK-123A~H) — In Progress (Phase A)
+### Infra / Quality: Workspace Pedantic Drift 전량 정리 (TASK-123A~H) — In Progress (Phase B Done)
 
-> 📌 **활성 milestone 귀속 (실제 영향 범위는 workspace 전체)**. 2026-04-04 TASK-001 부터 누적된 `clippy::pedantic="warn"` drift ~400건 (14 크레이트) 을 정식으로 정리 + CI 에 `-D warnings` gate 수립.
+> 📌 **활성 milestone 귀속 (실제 영향 범위는 workspace 전체)**. 2026-04-04 TASK-001 부터 누적된 `clippy::pedantic="warn"` drift 를 정식으로 정리 + CI 에 `-D warnings` gate 수립.
 > 📌 Essence (Q1~Q7, 세션 #038 Human 승인): Hybrid 전략 / No ADR / `coding_convention.md` Appendix C / minimal `#[allow]` scope / mandatory rationale / `approx` crate for test float_cmp / SAFETY-style cast comments / tests 포함.
+> 📌 실측: 세션 #039 baseline 기준 **537 warnings** (TASK-123A 추정 ~400보다 +137). Phase B auto-fix 후 **247 warnings** (-290, -54%). 잔여는 Phase C~G 에서 수동 트리아지.
 
 | Task | 제목 | 상태 |
 |------|------|------|
-| TASK-123A | Phase A — Policy & Convention (Appendix C 작성 + 시리즈 등록) | **In Progress** (2026-04-20 #038) |
-| TASK-123B | Phase B — Workspace auto-fix pass | Planned |
-| TASK-123C | Phase C — probe-device + probe-math | Planned |
-| TASK-123D | Phase D — probe-robot | Planned |
-| TASK-123E | Phase E — probe-localization-reflector + probe-perception-traversal-grid | Planned |
-| TASK-123F | Phase F — probe-navigation-hierarchical-mppi + probe-runtime | Planned |
-| TASK-123G | Phase G — probe-tests + 나머지 작은 크레이트 | Planned |
+| TASK-123A | Phase A — Policy & Convention (Appendix C 확정 + 시리즈 등록) | **Done** (2026-04-20 #038) |
+| TASK-123B | Phase B — Workspace auto-fix pass (537→247, 39 files, 1162 tests 유지) | **Done** (2026-04-20 #039, `c3b3a42`) |
+| TASK-123C | Phase C — probe-device (7) + probe-math (6) = 13 잔여 | Planned |
+| TASK-123D | Phase D — probe-robot (54 잔여) | Planned |
+| TASK-123E | Phase E — probe-localization-reflector (17) + probe-perception-traversal-grid (25) = 42 잔여 | Planned |
+| TASK-123F | Phase F — probe-navigation-hierarchical-mppi (40) + probe-runtime (45) = 85 잔여 | Planned |
+| TASK-123G | Phase G — probe-tests (9) + 나머지 (vda5050/adapter/adapter-sim/event/filter ≈ 21) = 30 잔여 | Planned |
 | TASK-123H | Phase H — 최종 검증 + CI `-D warnings` 강화 | Planned |
 
 ### ~~Phase 7: 고급 위치 추종~~ → **MS-012로 이관**

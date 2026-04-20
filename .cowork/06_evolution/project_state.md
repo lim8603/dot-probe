@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress (Phase 5 Done + Infra/Quality 착수) |
-| 활성 Task | **TASK-123A** (Clippy Drift Cleanup — Phase A: Policy & Convention) In Progress |
+| 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress (Phase 5 Done + Infra/Quality Phase B Done) |
+| 활성 Task | 없음 (TASK-123B Done, 다음: TASK-123C) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-20 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-20_001.md (#038) |
+| 참조 세션 로그 | session_2026-04-20_002.md (#039) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,12 +42,13 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 완료 (TASK-103 Done #037), **MS-004 Infra/Quality 진입 — TASK-123A (Clippy Drift Cleanup, Phase A: Policy & Convention) In Progress**. 1162 tests 유지 (Phase A 는 문서/코드 영향 없음). 세션 #038 (2026-04-20): 가칭 `TASK-clippy-drift-1.94` 를 정식 네이밍 규약에 따라 **TASK-123A~H 시리즈** 로 재편. Scope 재확인 — 메모리 "~70건" 은 1.94 신규 lint 부분집합, 실측 전체 pedantic drift = **~400건 (14 크레이트)**. Essence Q1~Q7 Human 승인 (Hybrid / No ADR / min scope / mandatory rationale / `approx` crate / SAFETY comment / tests 포함). 산출물: `coding_convention.md` Appendix C (Clippy Policy + Allow Convention + Lint Triage Matrix) + TASK-123A~H 8개 문서 + registry/milestone 등록. 다음: (1) TASK-123B (workspace auto-fix pass) → (2) TASK-123C~G (크레이트별 수동 정리) → (3) TASK-123H (최종 검증 + CI `-D warnings`) → (4) ADR-005 Amendment #3 (RSK-009) → (5) TASK-100 + TASK-103R 병렬 → (6) TASK-014.
+**Build Phase 진행 중.** MS-004 Phase 5 완료 (TASK-103 Done #037), **MS-004 Infra/Quality — TASK-123A + TASK-123B Done**. 1162 tests 유지. 세션 #039 (2026-04-20): TASK-123B (workspace auto-fix pass) 완료 — `cargo clippy --fix --workspace --allow-dirty --all-targets` 일괄 적용, **39 files +374/-384**, warning **537 → 247 (-290, -54%)**, 회귀 0, `#[allow]`/`#![allow]` 신규 추가 0 (Appendix C.2 5원칙 무위배). Baseline 실측치 537 (TASK-123A 추정 ~400 대비 +137) — 대부분 `probe-robot` 169 / `probe-navigation-hierarchical-mppi` 103 / `probe-runtime` 82 에 집중. Phase C~G 입력용 크레이트별 잔여 집계표 산출 (`tasks/TASK-123B.md`). 다음: (1) **TASK-123C** (probe-device 7 + probe-math 6 = 13, `approx` crate 첫 도입) → (2) D/E/F/G 순차 → (3) TASK-123H (최종 검증 + CI `-D warnings`) → (4) ADR-005 Amendment #3 (RSK-009) → (5) TASK-100 + TASK-103R 병렬 → (6) TASK-014.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **TASK-123A In Progress (2026-04-20 #038)**: Clippy Drift Cleanup 시리즈 Phase A — Policy & Convention. `coding_convention.md` Appendix C (Clippy Policy + `#[allow]` Convention + Lint Triage Matrix) 확정. TASK-123A~H 시리즈 등록 (registry + milestone). Essence Q1~Q7 Human 승인. 실측 drift ~400건 (14 크레이트) 확인. Phase B~H 는 후속 세션에서 실행
+- **TASK-123B Done (2026-04-20 #039)**: Clippy Drift Cleanup 시리즈 Phase B — Workspace Auto-fix Pass. `cargo clippy --fix --workspace --allow-dirty --all-targets` + `cargo fmt --all`. 39 files changed (+374/-384), warning 537→247 (-290). 회귀 0 (1162 tests 유지). 성공기준 (≥200 감소) 초과 달성. Phase C~G 크레이트별 잔여 집계표 `tasks/TASK-123B.md` 에 기록. Commits: `c3b3a42` (refactor) + docs sync
+- **TASK-123A Done (2026-04-20 #038)**: Clippy Drift Cleanup 시리즈 Phase A — Policy & Convention. `coding_convention.md` Appendix C 확정. TASK-123A~H 시리즈 등록
 - **TASK-103 Done (2026-04-18 #037)**: Safety Degrade + Health Demand 체계 **10/10 완료 + Human Review 승인**. 전체 설계 + 실제 산출물 + Review Findings (RV-103-01~09) 는 `tasks/TASK-103.md` 에 보존. 부수 산출: ADR-005 Amendment #2 (MotionEnvelope 직교 축), TASK-101 Amendment (DCL/CCL + CURRENT_LIMIT_REPORTING), **RSK-009/010/011 (risk_register 승격)**, TASK-103R (RV-103-06 분리)
 - **TASK-102 완료 (2026-04-18 #031)**: ContactorPort trait + types + StubContactorBank, `core/probe-device/src/contactor/` 모듈, 83 tests. Welded semantic 분리
 - **TASK-101 Done + Amendment (2026-04-18 #030 원 + #032 amendment)**: BmsPort trait + 데이터 타입 + StubBms, `core/probe-device/src/bms/` 모듈, 58 tests. Amendment (세션 #032): DCL/CCL Option<f32> + `CURRENT_LIMIT_REPORTING` capability (12개째) + 8 tests → 66
@@ -63,7 +64,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-123A | Clippy Drift Cleanup — Phase A (Policy & Convention) | Forge | In Progress | 2026-04-20 | 세션 종료 + TASK-123B 다음 세션 착수 |
+| TASK-123C | Clippy Drift Cleanup — Phase C (probe-device + probe-math) | Forge | Planned | 2026-04-20 | 13 잔여 warning 수동 트리아지 + `approx = "0.5"` workspace dev-dep 첫 도입 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -73,8 +74,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-123B 착수** (Phase B — Workspace auto-fix pass): `cargo clippy --fix --workspace --allow-dirty --all-targets` 일괄 + 회귀 테스트 (1162 유지) + 남은 warning 크레이트별 재집계
-2. **TASK-123C~G 순차 실행** (per-crate 수동 판단): C (probe-device + probe-math, `approx` 첫 도입) → D (probe-robot, 최대 볼륨) → E (plugins/localization+perception) → F (plugins/navigation + runtime) → G (probe-tests + 나머지)
+1. **TASK-123C 착수** (Phase C — probe-device + probe-math): 잔여 13건 (device 7 + math 6) 수동 트리아지. **`approx = "0.5"` workspace [dev-dependencies] 첫 도입 예상** (probe-math float 테스트용). Appendix C.6 참조
+2. **TASK-123D~G 순차 실행** (per-crate 수동 판단): D (probe-robot 54) → E (localization 17 + perception 25) → F (navigation 40 + runtime 45) → G (probe-tests 9 + adapter/sim/vda5050/event/filter 21)
 3. **TASK-123H** (최종 검증 + CI `-D warnings` gate 수립)
 4. **ADR-005 Amendment #3** (RV-103-01 / RSK-009 단기 착수 — 세션 #037 Human 승인): Thermal safety grade 독립 경로 설계 + probe-robot 코드 반영
 5. MS-004 Phase 5 남은 Task: **TASK-100** (probe-system, Forge) + **TASK-103R** (Safety Integration Scenarios 확장, Sage) — 병렬 가능
@@ -86,15 +87,16 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #038 (2026-04-20)**: **TASK-123A (Clippy Drift Cleanup — Phase A) 착수 + 완료** — 가칭 `TASK-clippy-drift-1.94` 를 정식 네이밍 (TASK-123{A..H}) 으로 재편. Scope 재확인 — 실측 pedantic drift = ~400건 (14 크레이트, `pedantic="warn"` 이 TASK-001 부터 누적). Essence Q1~Q7 Human 승인. 산출물: (1) `coding_convention.md` Appendix C — Clippy Policy & `#[allow]` Convention + 8개 섹션 (C.1~C.8) 의 Lint Triage Matrix (수치 cast / float 비교 / doc / 네이밍 / 제어흐름 / auto-fix 프로세스 / `approx` 사용 / 시리즈 참조). (2) TASK-123A.md (full essence) + TASK-123B~H.md (7개 stub). (3) `task_registry.md` 에 "MS-004 Infra/Quality" 서브섹션 + 8 rows. (4) `MS-004` milestone 에 Infra/Quality 섹션. (5) project_state / my_state / 세션 로그 동기화. **테스트 델타 0 (문서 + task 등록 only)**. 다음: TASK-123B (auto-fix pass)
+- **세션 #039 (2026-04-20)**: **TASK-123B Done** — Workspace Auto-fix Pass. `cargo clippy --fix --workspace --allow-dirty --all-targets` 일괄 + `cargo fmt --all`. 실측 baseline **537 warnings** (TASK-123A 추정 ~400 대비 +137). Post-fix **247 warnings** — **-290 (-54%)**, 성공기준 (≥200) 초과 달성. 39 files changed, +374/-384. 회귀 0 (1162 passed / 0 failed / 2 ignored, baseline 동일). Policy 위배 점검 통과 — `#[allow]`/`#![allow]` 신규 추가 0, 신규 `as` cast 0. 자동 변환된 주요 lint: `doc_markdown` / `uninlined_format_args` / `cast_lossless` / `single_match_else` / `manual_midpoint` / `range_plus_one` / `cloned_instead_of_copied` / `bool_to_int_with_if` / `#[must_use]` / trait impl `&str` → `&'static str`. semantic-touching 변환 (`match X { A => .., _ => .. }` → `if let A = X { .. } else { .. }`) 은 kinematics.rs 4건 + mppi.rs 1건 + reflector_detector 1건 — 회귀 테스트로 등가성 확인. Phase C~G 입력용 per-crate 잔여 집계: robot 54 / navigation 40 / runtime 45 / device 7 / tests 9 / perception 25 / localization 17 / math 6 / vda5050 8 / adapter 5 / adapter-sim 5 / event 2 / filter 1 / profile 0. Commits: `c3b3a42` (refactor) + docs sync. 다음: TASK-123C (probe-device 7 + probe-math 6, `approx` 도입)
+- **세션 #038 (2026-04-20)**: **TASK-123A Done** — Policy & Convention. `coding_convention.md` Appendix C 확정 + TASK-123A~H 시리즈 등록. Essence Q1~Q7 Human 승인
 - **세션 #037 (2026-04-18)**: **TASK-103 Step 10 완료 → Review 전환** — 문서 동기화. (1) `TASK-103.md` Phase I ✅ + 실제 산출물 섹션 (safety.rs 폴더 전환 미이행 명시). (2) `TASK-101.md` Amendment 2026-04-18 (#032) 박스 — DCL/CCL Option<f32> + `CURRENT_LIMIT_REPORTING` capability + 8 tests, 사유: TASK-103 PowerEnvelope DCL-first 요구. (3) `ADR-005` Amendment #2 (post-TASK-103) — 파이프라인 다이어그램 갱신 + MotionEnvelope 직교 축 정의 + 분리 의도 (AlarmGrade discrete vs BMS 연속, commanded velocity clamp vs accel cap, decel 영향 없음 등) + 별도 ADR 승격 조건 3가지. (4) `task_registry.md` TASK-103 Review 전환. (5) MS-004 milestone TASK-101 Amendment 표기 + TASK-103 Review + 누적 1162 tests. **테스트 델타 0 (문서 전용)**. 산출물은 TASK-103.md, TASK-101.md, ADR-005, task_registry.md, MS-004, project_state.md, my_state.md, 세션 로그 #037
 - **세션 #036 (2026-04-18)**: **TASK-103 Step 9 완료** — probe-tests 통합 시나리오 4건. `safety_bms_integration.rs` 신규, `SafetyTestRig` + `wait_until` 폴링. 4 scenarios (battery drain / charge stagnation / contactor Closed / ThermalRunaway) 10× flake-free. 추가 발견: Rust/clippy 1.94.0 drift ~70건 → `TASK-clippy-drift-1.94` 후보. **1162 tests (+4), 0 failed**
 - **세션 #035 (2026-04-18)**: **TASK-103 Step 8 완료** — VelocityShaper dynamic cap. `shape_with_envelope` + `tick_with_envelope` + control_thread envelope 플로우. 브레이크 power-logic 미모델링 발굴 → `TASK-089B` 후보. **1158 tests (+23)**
 - **세션 #034 (2026-04-18)**: **TASK-103 Step 7 완료** — SafetyInputs atomic snapshot + SharedHealthState + 3 monitor 통합
 - **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터, SoC band hysteresis, worst-wins 집계
-- **재개 지점**: **`TASK-clippy-drift-1.94` 등록 + 착수 → ADR-005 Amendment #3 (RSK-009 해결) → TASK-100 + TASK-103R 병렬**
-- **참조**: 전체 설계는 `.cowork/04_implementation/tasks/TASK-103.md` (Phase A~I + 본질 결정 9건 + 실제 산출물 리스트). ADR-005 Amendment #2 에 MotionEnvelope 직교 축 정의
-- **다음**: `TASK-clippy-drift-1.94` 등록 + 착수 → **ADR-005 Amendment #3 (RSK-009)** → TASK-100 + TASK-103R 병렬 → MS-003 TASK-014. MS-010 에 `TASK-089B (BrakePort + power-logic)` 추가 검토
+- **재개 지점**: **TASK-123C 착수 (device 7 + math 6, `approx` 첫 도입) → D~G 순차 → H 최종 → ADR-005 Amendment #3 (RSK-009) → TASK-100 + TASK-103R 병렬**
+- **참조**: TASK-123B 결과 전체는 `.cowork/04_implementation/tasks/TASK-123B.md` (실행 결과 섹션 + 크레이트별 잔여 집계표). Appendix C.3 Lint Triage Matrix 는 Phase C~G 의 기준 문서
+- **다음**: TASK-123C → D → E → F → G → H → ADR-005 Amendment #3 → TASK-100 + TASK-103R 병렬 → MS-003 TASK-014. MS-010 에 `TASK-089B (BrakePort + power-logic)` 추가 검토
 
 ---
 
