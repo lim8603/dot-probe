@@ -28,7 +28,16 @@ use crate::reflector_types::{DetectedReflector, MatchedPair, ReflectorConfig, Re
 /// 5. Assign best-voted landmark to each detected reflector.
 ///
 /// Average complexity: O(R² × B × R) where B = average bucket size (≪ L²).
+///
+/// RATIONALE: `d_ik`/`d_jk` follow the conventional triangle-geometry
+/// notation for pairwise distances — `d_<a><b>` is unambiguous inside this
+/// function.
+///
+/// SAFETY: `.round() as i64` distance-hash key — distances are non-negative
+/// meters (typ. ≤ 100m) divided by positive `bucket_size`; result stays well
+/// inside i64 range.
 #[must_use]
+#[allow(clippy::similar_names, clippy::cast_possible_truncation)]
 pub fn match_by_triangle(
     detected: &[DetectedReflector],
     map: &ReflectorMap,
@@ -76,9 +85,8 @@ pub fn match_by_triangle(
             // Check adjacent buckets to handle tolerance across bucket boundaries
             for key_offset in -1i64..=1 {
                 let key = center_key + key_offset;
-                let candidates = match dist_hash.get(&key) {
-                    Some(v) => v,
-                    None => continue,
+                let Some(candidates) = dist_hash.get(&key) else {
+                    continue;
                 };
 
                 for &(li, lj) in candidates {

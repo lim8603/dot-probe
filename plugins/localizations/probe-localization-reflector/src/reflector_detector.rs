@@ -12,7 +12,11 @@ use probe_device::LaserScan2D;
 use crate::reflector_types::{DetectedReflector, ReflectorConfig};
 
 /// Detect reflectors from a 2D laser scan.
+///
+/// SAFETY: `hit_count = (end - start + 1) as u32` — consecutive scan-index
+/// group size, bounded by scan length (typically < 10^4), well under u32.
 #[must_use]
+#[allow(clippy::cast_possible_truncation)]
 pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<DetectedReflector> {
     let ranges: Cow<'_, [f64]> = if config.low_pass_filter {
         Cow::Owned(low_pass_filter(&scan.ranges))
@@ -115,6 +119,13 @@ fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usi
 
 /// Compute reflector center using intensity-weighted average of hit points.
 /// Returns (x, y, `center_angle`, `average_intensity`).
+///
+/// RATIONALE: `wx_sum`/`wy_sum` are the intensity-weighted x/y accumulators
+/// — standard naming for weighted-average integration.
+///
+/// SAFETY: `count as f64` + `i as f64` — both are scan-indices (< 10^4),
+/// inside f64 mantissa.
+#[allow(clippy::similar_names, clippy::cast_precision_loss)]
 fn compute_center(
     ranges: &[f64],
     intensities: &[f64],
@@ -195,6 +206,8 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
+    // SAFETY: test fixture — `n = ranges.len()` is a small constant.
+    #[allow(clippy::cast_precision_loss)]
     fn make_scan(ranges: Vec<f64>, intensities: Vec<f64>) -> LaserScan2D {
         let n = ranges.len();
         let angle_inc = if n > 1 {

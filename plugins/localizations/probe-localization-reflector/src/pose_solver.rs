@@ -20,7 +20,16 @@ use crate::reflector_types::{MatchedPair, ReflectorConfig};
 /// `landmark = R(θ) * detected + t`.
 ///
 /// Returns `None` if fewer than 2 matches are provided.
+///
+/// RATIONALE: `cx_d`/`cy_d` (detected centroid) and `cx_l`/`cy_l` (landmark
+/// centroid) follow the 2D Procrustes literature convention — the `_d`/`_l`
+/// suffixes disambiguate the two point sets while preserving the `cx`/`cy`
+/// centroid notation.
+///
+/// SAFETY: `matches.len() as f64` — match counts are typically small
+/// (< 100), well within f64 mantissa.
 #[must_use]
+#[allow(clippy::similar_names, clippy::cast_precision_loss)]
 pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
     if matches.len() < 2 {
         return None;

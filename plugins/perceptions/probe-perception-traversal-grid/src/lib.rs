@@ -168,7 +168,11 @@ impl TraversalGrid {
     }
 
     /// Current window center in world coordinates.
+    ///
+    /// SAFETY: `width`/`height` are grid cell counts. Practical grids stay
+    /// well under 10^6 cells, which is inside the f64 mantissa (2^52).
     #[must_use]
+    #[allow(clippy::cast_precision_loss)]
     pub fn center(&self) -> (f64, f64) {
         let cx = self.meta.origin_x + (self.meta.width as f64 * self.meta.resolution) / 2.0;
         let cy = self.meta.origin_y + (self.meta.height as f64 * self.meta.resolution) / 2.0;
@@ -176,6 +180,12 @@ impl TraversalGrid {
     }
 
     /// Compute grid metadata for a window centered on `center`.
+    ///
+    /// SAFETY: `.ceil() as usize` is applied to non-negative quantities
+    /// (`max - min`, `side = 2r`) divided by a positive `resolution`. Sign-loss
+    /// is impossible (`.ceil()` on non-negative f64); truncation is bounded
+    /// by practical map dimensions (≤ 10^5 cells).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn compute_window_meta(
         geometry: &GeometryLayer,
         config: &TraversalConfig,
@@ -302,6 +312,11 @@ impl TraversalGrid {
     }
 }
 
+// RATIONALE: `cells: Vec<u8>` is intentionally omitted from Debug output.
+// A rolling-window grid holds up to ~10^5 cells; dumping the raw buffer
+// would flood diagnostic logs. The summary (width × height × resolution +
+// layer count) gives enough context for debugging.
+#[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for TraversalGrid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TraversalGrid")
@@ -470,6 +485,10 @@ pub struct InflationLayer {
 }
 
 impl InflationLayer {
+    // SAFETY: `(inflation_radius / resolution).ceil() as usize` — both inputs
+    // are non-negative meters, `.ceil()` keeps the value non-negative; cell
+    // radius stays well under usize max (practical ≤ 10^3).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn new(inscribed_radius: f64, inflation_radius: f64, resolution: f64) -> Self {
         let cell_inflation_radius = (inflation_radius / resolution).ceil() as usize;
         let kernel = Self::build_kernel(
@@ -482,6 +501,18 @@ impl InflationLayer {
     }
 
     /// Pre-compute all (dx, dy, cost) entries for the inflation kernel.
+    ///
+    /// SAFETY:
+    /// - `cell_radius as isize`: practical ≤ ~10^3 (inflation radius divided
+    ///   by meter-scale resolution), well under `isize::MAX`.
+    /// - `((2*r + 1)^2) as usize`: `r ≥ 0`, product is non-negative and
+    ///   bounded by `(2*10^3 + 1)^2 ≈ 4×10^6`, inside usize.
+    /// - `dx`/`dy as f64`: range `[-r, r]`, `|r| ≤ 10^3`, inside f64 mantissa.
+    #[allow(
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     fn build_kernel(
         inscribed_radius: f64,
         inflation_radius: f64,
@@ -513,6 +544,11 @@ impl TraversalLayer for InflationLayer {
         self
     }
 
+    // SAFETY: `usize ↔ isize` casts are bounded by the grid cell count
+    // (meta.width × meta.height ≤ ~10^5), well within isize range. The
+    // `as usize` casts at the inner loop are guarded by the explicit
+    // `gx >= 0 && gy >= 0 && gx < w && gy < h` range check directly above.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
     fn apply(&self, cells: &mut [u8], meta: &GridMetadata) {
         // Collect LETHAL cell positions first (avoid aliasing issues).
         let mut lethal_positions = Vec::with_capacity(256);
@@ -544,6 +580,11 @@ impl TraversalLayer for InflationLayer {
 // ── Helpers ───────────────────────────────────────────────────────────
 
 /// Compute inflated cost for a cell at `distance` meters from a LETHAL cell.
+///
+/// SAFETY: `(252.0 * decay) as u8` — `decay = exp(-2*ratio)` ∈ (0, 1] for
+/// `ratio ∈ [0, 1]`, so the product is in `(0, 252]`, inside u8 range and
+/// always non-negative.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn cost_at_distance(inscribed_radius: f64, inflation_radius: f64, distance: f64) -> u8 {
     if distance <= inscribed_radius {
         return traversal_cost::INSCRIBED;
@@ -613,6 +654,11 @@ fn compute_bounds(geometry: &GeometryLayer, resolution: f64) -> (f64, f64, f64, 
 }
 
 /// Compute grid-space bounding box for a polygon's vertices.
+///
+/// RATIONALE: `min_wx`/`min_wy`/`max_wx`/`max_wy` follow the conventional
+/// axis-aligned bounding-box naming for 2D world coordinates; the `w`
+/// (world) prefix disambiguates from grid-space indices.
+#[allow(clippy::similar_names)]
 fn polygon_grid_bounds(
     vertices: &[[f64; 2]],
     meta: &GridMetadata,

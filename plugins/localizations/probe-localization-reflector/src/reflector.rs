@@ -94,9 +94,7 @@ impl LocalizationPort for ReflectorLocalization {
 
     fn update(&mut self, input: &LocalizationInput) {
         // 1. Extract LaserScan2D from input
-        let scan = if let Some(ScanData::Scan2D(s)) = &input.scan {
-            s
-        } else {
+        let Some(ScanData::Scan2D(scan)) = &input.scan else {
             self.estimate.timestamp_ms = input.timestamp_ms;
             return;
         };
@@ -150,6 +148,9 @@ impl LocalizationPort for ReflectorLocalization {
 
             let accuracy = if matches.len() >= 3 {
                 let residuals = crate::pose_solver::compute_residuals(&matches, &pose);
+                // SAFETY: `residuals.len() as f64` — residual count equals
+                // matches.len() (typically < 100), inside f64 mantissa.
+                #[allow(clippy::cast_precision_loss)]
                 let rms =
                     (residuals.iter().map(|r| r * r).sum::<f64>() / residuals.len() as f64).sqrt();
                 Some(rms)
@@ -254,7 +255,15 @@ mod tests {
         ])
     }
 
+    // SAFETY: test fixture. `n = 360` is a constant; `(angle - angle_min) /
+    // angle_inc` is bounded by the scan range (non-negative after `.round()`),
+    // well within usize.
     #[allow(dead_code)]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     fn scan_with_reflectors_at(positions: &[(f64, f64)]) -> LaserScan2D {
         let n = 360;
         let mut ranges = vec![20.0; n];
