@@ -74,7 +74,7 @@
 | `types.rs:527` | `cast_possible_truncation` + `cast_sign_loss` × 2 | SAFETY + `#[allow]` + `is_finite()` 가드 추가 | grid 크기 ≤ 10^5 cells, `floor + < 0` + `>=width` 2단 가드 |
 | `types.rs:542` | `cast_precision_loss` × 2 | SAFETY + `#[allow]` | grid index ≤ 2^52 |
 | `odometry.rs:159` | `cast_possible_truncation` + `cast_sign_loss` | SAFETY + `#[allow]` | `FRAC_PI_2 * 1000 ≈ 1570.8` literal |
-| 12 test fns | `float_cmp` × 37 | `#[allow]` + RATIONALE | **전량 bit-exact sentinel** (생성자 pass-through / 대수 통과 / 스텝 함수 / 아키텍처 contract) |
+| 15 test fns | `float_cmp` × 37 | `#[allow]` + RATIONALE | **전량 bit-exact sentinel** (생성자 pass-through / 대수 통과 / 스텝 함수 / 아키텍처 contract) |
 
 ### 개별 test 함수 (float_cmp)
 
