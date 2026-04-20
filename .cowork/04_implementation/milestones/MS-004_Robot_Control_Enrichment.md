@@ -103,6 +103,22 @@
 | TASK-040 | SMAC Lattice Planner | Planned |
 | TASK-041 | 드라이브 타입별 경로 추종 | Planned |
 
+### Infra / Quality: Workspace Pedantic Drift 전량 정리 (TASK-123A~H) — In Progress (Phase A)
+
+> 📌 **활성 milestone 귀속 (실제 영향 범위는 workspace 전체)**. 2026-04-04 TASK-001 부터 누적된 `clippy::pedantic="warn"` drift ~400건 (14 크레이트) 을 정식으로 정리 + CI 에 `-D warnings` gate 수립.
+> 📌 Essence (Q1~Q7, 세션 #038 Human 승인): Hybrid 전략 / No ADR / `coding_convention.md` Appendix C / minimal `#[allow]` scope / mandatory rationale / `approx` crate for test float_cmp / SAFETY-style cast comments / tests 포함.
+
+| Task | 제목 | 상태 |
+|------|------|------|
+| TASK-123A | Phase A — Policy & Convention (Appendix C 작성 + 시리즈 등록) | **In Progress** (2026-04-20 #038) |
+| TASK-123B | Phase B — Workspace auto-fix pass | Planned |
+| TASK-123C | Phase C — probe-device + probe-math | Planned |
+| TASK-123D | Phase D — probe-robot | Planned |
+| TASK-123E | Phase E — probe-localization-reflector + probe-perception-traversal-grid | Planned |
+| TASK-123F | Phase F — probe-navigation-hierarchical-mppi + probe-runtime | Planned |
+| TASK-123G | Phase G — probe-tests + 나머지 작은 크레이트 | Planned |
+| TASK-123H | Phase H — 최종 검증 + CI `-D warnings` 강화 | Planned |
+
 ### ~~Phase 7: 고급 위치 추종~~ → **MS-012로 이관**
 
 TASK-042 (2D LIO), TASK-043 (3D LIO)은 알고리즘 구현체로서 INT-008/MS-012 "Advanced Localization Algorithms"로 이관됨. MS-004는 6 Phase로 축소.

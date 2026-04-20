@@ -179,3 +179,179 @@ strategy:
 | 스타일링 | MUI `sx` prop + `styled()` (CSS 파일 최소화) |
 | 타입 | `interface` 우선 (`type`은 유니온/인터섹션에만) |
 | import 순서 | React → 외부 라이브러리 → 내부 모듈 → 타입 |
+
+---
+
+## Appendix C — Clippy Policy & `#[allow]` Convention (Rust)
+
+> 최초 확정: 2026-04-20 (세션 #038, TASK-123A).
+> 참조: TASK-123A~H 시리즈 (Workspace Pedantic Drift 전량 정리, clippy 1.94.1 기준).
+> 재사용 범위: 이후 rustc/clippy 업그레이드 (1.95, 1.96, ...) 에서도 동일 정책 적용. 본 Appendix 는 "언어/프레임워크별 컨벤션 → Rust" 섹션의 구체 규약으로서 작동한다.
+
+### C.1 Lint Group 정책 (Workspace Baseline)
+
+| 구분 | 정책 | 위치 |
+|------|------|------|
+| `clippy::all` | **deny** — errors 로 격상 | `[workspace.lints.clippy]` in root `Cargo.toml` |
+| `clippy::pedantic` | **warn** — CI 의 `-D warnings` 를 통해 실질 gate | 동상 |
+| `unsafe_code` | **forbid** (`[workspace.lints.rust]`) | 동상 |
+
+**"workspace clippy 0 warnings" 기준선 의미**:
+- `cargo clippy --workspace --all-targets` 기준.
+- `tests` 포함 (`--all-targets` 가 포함).
+- 새로 추가되는 코드도 동일 기준 — PR 머지 전 clippy 통과 필수.
+- TASK-123H 완료 후 CI 에 `-D warnings` 을 추가하여 회귀 방지.
+
+### C.2 `#[allow]` 사용 규약 (5원칙)
+
+1. **최소 scope 원칙** — 함수 / 변수 / expression 수준에 attribute 부착. 모듈 `#![allow]` 는 모듈 성격과 일치할 때만. 크레이트 `#![allow]` 는 **금지**.
+2. **필수 rationale 원칙** — 모든 `#[allow(...)]` 직전 줄에 주석. 경계조건 / 관용 표기 / 성능 근거 등 **왜 예외인지** 를 명시.
+3. **증명 가능성 원칙** — 경계조건이 증명되지 않은 cast 는 `#[allow]` 금지. 실제 bound check 또는 `.try_into()` 로 해결.
+4. **검토 단위 원칙** — PR 리뷰어는 rationale 누락 시 reject. 신규 `#[allow]` 는 TASK-123 Appendix C 기준 matrix 에 부합해야 함.
+5. **만료 원칙** — 임시 허용 (예: legacy migration 기간) 은 `TODO(TASK-xxx):` 주석과 함께 사용하고, 해당 TASK 완료 시 제거.
+
+**기본 템플릿**:
+
+```rust
+// SAFETY: grid index bounded by width*height ≤ usize::MAX/4 (guaranteed by TraversalGrid::new)
+#[allow(clippy::cast_possible_truncation)]
+let idx = (y * width + x) as usize;
+
+// RATIONALE: mathematical convention — sinr_cosp / siny_cosp from Euler angle formula
+//            (see ISO 9001 rotation sequence); rename would reduce readability.
+#[allow(clippy::similar_names)]
+{
+    let sinr_cosp = 2.0 * (self.w * self.x + self.y * self.z);
+    let siny_cosp = 2.0 * (self.w * self.z + self.x * self.y);
+    // ...
+}
+```
+
+### C.3 Lint Triage Matrix
+
+> 각 lint 별 **기본 대응 방향**. 실제 적용은 크레이트별 세션 (Phase C~G) 에서 Appendix 기준으로 판단. 특수 케이스는 근거 주석과 함께 예외 허용.
+
+#### 수치 cast 계열
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `cast_possible_truncation` | `// SAFETY:` + `#[allow]` | 시뮬 domain 의 `f64 → i32/usize` 캐스트가 의도적 (grid index, timestamp_ms) |
+| `cast_sign_loss` | `// SAFETY:` + `#[allow]` | `i64 → u64` monotonic counter, `i32 → usize` 양수 guaranteed |
+| `cast_precision_loss` | `// SAFETY:` + `#[allow]` | `i64 → f64` 시각 표현, 정밀도 손실이 용인되는 범위 내 |
+| `cast_lossless` | 실제 fix (`from` / `into` 사용) | `u8 → u32` 등 무손실 변환은 명시적 `.into()` 권장 |
+| `cast_possible_wrap` | `// SAFETY:` + `#[allow]` 또는 `.try_into()` | `usize → i32` 등, 실사용 범위가 i32 범위 내임이 명백할 때 |
+
+#### Float 비교
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `float_cmp` (production) | `(a - b).abs() < EPS` 또는 도메인 `approx_eq()` | epsilon 선택은 도메인별 (1e-6 for positions, 1e-9 for quaternions) |
+| `float_cmp` (tests) | `approx` crate 사용 | `assert_relative_eq!(actual, expected, epsilon = 1e-6)` 또는 `assert_abs_diff_eq!` |
+| `float_cmp` (bit-exact) | `// RATIONALE: bit-exact sentinel` + `#[allow]` | 확정 sentinel (`0.0`, `1.0`, `f64::INFINITY`) 비교만 허용 |
+
+**`approx` crate 도입 규약**:
+- workspace `[dev-dependencies]` 로 `approx = "0.5"` 등록 (Phase C 의 첫 사용 시점).
+- production 코드에서는 사용하지 않음 (도메인 epsilon 판단을 강제하기 위해).
+
+#### 도큐멘트 / API 표면
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `doc_markdown` | 실제 fix (백틱 감싸기) | `e.g. \`execute_wi\`` 형태로 identifier 감싸기. auto-fix 안전 |
+| `must_use_candidate` | 실제 fix (`#[must_use]` 추가) | builder / query 함수에 붙이면 API 가독성 향상. 단, side-effect free 만 |
+| `missing_errors_doc` | 실제 fix (doc 추가) | `# Errors` 섹션 추가. 단순 반환 문서가 충분한 경우 `#[allow]` 허용 |
+| `missing_panics_doc` | 실제 fix (doc 추가) | `# Panics` 섹션. debug_assert 는 제외, release panic 만 기술 |
+
+#### 네이밍
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `similar_names` | 수학/도메인 관용표기는 `#[allow]` + 공식 주석 | `sinr_cosp/siny_cosp`, `ku/ki/kd` PID, 도메인 약어 |
+| `many_single_char_names` | 쿼터니언/벡터 은 `#[allow]` + 관용 주석 | `w, x, y, z` 쿼터니언, `p, q, r` 각속도 |
+| `used_underscore_binding` | 실제 fix (underscore 제거 또는 `#[allow(dead_code)]`) | 유지 필요시 `_unused` 명시적 명명 |
+| `module_name_repetitions` | 실제 fix 또는 재네이밍 | 대부분 실제 fix 권장. 단, 도메인 표현력이 더 중요하면 `#[allow]` |
+
+#### 제어 흐름 / 구조
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `single_match_else` | 실제 fix (`if let ... else` 로 전환) | 가독성 향상 |
+| `manual_let_else` | 실제 fix (`let ... else` 구문) | edition 2024 let-chain 적극 활용 |
+| `manual_midpoint` | 실제 fix (`a.midpoint(b)` 사용) | 표준 메서드 활용 |
+| `needless_range_loop` | 실제 fix (`iter().enumerate()`) | 관용적 Rust |
+| `redundant_closure_for_method_calls` | 실제 fix (method reference) | `.map(|x| x.foo())` → `.map(Foo::foo)` |
+| `uninlined_format_args` | 실제 fix 또는 `#[allow]` | 복잡한 `tracing::info!` 는 가독성 우선 `#[allow]` 허용 |
+| `collapsible_if` | 실제 fix (edition 2024 let-chain `if let ... && let ...`) | |
+| `too_many_lines` | 구조 리팩터 고려 → 과하면 `#[allow]` + rationale | state machine 같이 분할이 오히려 가독성 저하되는 케이스 존재 |
+
+#### 기타
+
+| Lint | 기본 대응 | 근거 / 예시 |
+|------|----------|------------|
+| `unnecessary_literal_bound` | 실제 fix (bound 제거) | 대부분 trivial |
+| `unused_self` | 상황별 — private 은 free fn 화, trait impl 은 `#[allow]` | trait 계약상 필요한 receiver |
+| `neg_cmp_on_partial_ord` | NaN 가드 의도 보존 (`is_finite() && > 0.0`) | NaN 시 false 반환 의도 명시 |
+| `manual_range_contains` | 실제 fix (`(a..=b).contains(&v)`) | auto-fix 안전 |
+
+### C.4 Auto-fix 프로세스 규약 (TASK-123B 참조)
+
+- `cargo clippy --fix --workspace --allow-dirty --all-targets` 로 일괄 적용 가능. 단, 아래 조건 충족 후:
+  1. Baseline 테스트 pass 확인 (`cargo test --workspace`)
+  2. Working tree clean (또는 WIP commit 후)
+  3. Auto-fix 실행 후 `git diff --stat` 로 변경 규모 파악
+  4. **의심 lint 는 개별 확인**: `manual_let_else` / `single_match_else` 등 구조 변경은 semantic 등가성 확인
+  5. Post 테스트 pass 확인 (`cargo test --workspace`)
+- 커밋 분리: `refactor(clippy-<version>): auto-fix pass` 단독 커밋.
+
+### C.5 Module-level `#![allow]` 허용 사례
+
+- FFI 바인딩 모듈의 `cast_sign_loss` / `cast_possible_truncation` (C ABI 특성)
+- 자동 생성 코드 모듈 (tonic-build / prost-build 출력)
+- 벤치마크 / 예제 모듈 (`examples/`, `benches/`)
+
+그 외는 **function 이하 scope 로 좁힐 것**.
+
+### C.6 `approx` Crate 사용 가이드
+
+```toml
+# root Cargo.toml
+[workspace.dependencies]
+approx = "0.5"
+# ...
+
+# 크레이트별 Cargo.toml
+[dev-dependencies]
+approx = { workspace = true }
+```
+
+```rust
+#[cfg(test)]
+mod tests {
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
+
+    #[test]
+    fn foo() {
+        // 절대 오차 기준 (상수 비교)
+        assert_abs_diff_eq!(actual, 1.0, epsilon = 1e-6);
+
+        // 상대 오차 기준 (계산 결과 비교)
+        assert_relative_eq!(actual, expected, epsilon = 1e-6, max_relative = 1e-4);
+    }
+}
+```
+
+### C.7 TASK-123 시리즈 참조 링크
+
+- `.cowork/04_implementation/tasks/TASK-123A.md` — Policy & Convention (이 Appendix 의 정문)
+- `.cowork/04_implementation/tasks/TASK-123B.md` — Workspace auto-fix pass
+- `.cowork/04_implementation/tasks/TASK-123C.md` — probe-device + probe-math
+- `.cowork/04_implementation/tasks/TASK-123D.md` — probe-robot
+- `.cowork/04_implementation/tasks/TASK-123E.md` — probe-localization-reflector + probe-perception-traversal-grid
+- `.cowork/04_implementation/tasks/TASK-123F.md` — probe-navigation-hierarchical-mppi + probe-runtime
+- `.cowork/04_implementation/tasks/TASK-123G.md` — probe-tests + 나머지 작은 크레이트
+- `.cowork/04_implementation/tasks/TASK-123H.md` — 최종 검증 + CI `-D warnings` gate
+
+### C.8 검증 상태
+
+- **2026-04-20 (세션 #038)**: Appendix 확정. TASK-123B~H 실행 전이므로 "workspace 0 warnings" 는 미달성 상태.
+- (TASK-123H 완료 시 이 섹션에 "Verified at <commit-hash>" pin 추가 예정)
