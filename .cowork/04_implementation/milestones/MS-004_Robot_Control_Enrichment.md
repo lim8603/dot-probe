@@ -115,7 +115,7 @@
 | TASK-123A | Phase A — Policy & Convention (Appendix C 확정 + 시리즈 등록) | **Done** (2026-04-20 #038) |
 | TASK-123B | Phase B — Workspace auto-fix pass (537→247, 39 files, 1162 tests 유지) | **Done** (2026-04-20 #039, `c3b3a42`) |
 | TASK-123C | Phase C — probe-device (7) + probe-math (6) = 13 잔여 → 0 | **Done** (2026-04-20 #040) |
-| TASK-123D | Phase D — probe-robot (54 잔여) | Planned |
+| TASK-123D | Phase D — probe-robot (54 → 0, 10 files +118/-14, 1162 tests 유지) | **Done** (2026-04-20 #041) |
 | TASK-123E | Phase E — probe-localization-reflector (17) + probe-perception-traversal-grid (25) = 42 잔여 | Planned |
 | TASK-123F | Phase F — probe-navigation-hierarchical-mppi (40) + probe-runtime (45) = 85 잔여 | Planned |
 | TASK-123G | Phase G — probe-tests (9) + 나머지 (vda5050/adapter/adapter-sim/event/filter ≈ 21) = 30 잔여 | Planned |

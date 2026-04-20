@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-004 (In Progress, Infra/Quality Phase C Done) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-20 (#040) |
-| 참조 세션 로그 | session_2026-04-20_003.md (#040) |
+| 활성 Milestone | MS-004 (In Progress, Infra/Quality Phase D Done) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
+| 마지막 갱신일 | 2026-04-20 (#041) |
+| 참조 세션 로그 | session_2026-04-20_004.md (#041) |
 
 ---
 
@@ -22,8 +22,9 @@
 |---------|------|----------------|------|--------|--------|
 | TASK-123A | Clippy Drift Cleanup — Phase A (Policy & Convention) | MS-004 (Infra/Quality) | **Done** | 100% | 없음 |
 | TASK-123B | Clippy Drift Cleanup — Phase B (Workspace Auto-fix Pass) | MS-004 (Infra/Quality) | **Done** | 100% (537→247) | 없음 |
-| TASK-123C | Clippy Drift Cleanup — Phase C (probe-device + probe-math) | MS-004 (Infra/Quality) | **Done** | 100% (이 세션 내 완료, 13→0) | 없음 |
-| TASK-123D~H | Per-crate 수동 정리 → 최종 검증 + CI gate | MS-004 (Infra/Quality) | Planned | 0% | 없음 |
+| TASK-123C | Clippy Drift Cleanup — Phase C (probe-device + probe-math) | MS-004 (Infra/Quality) | **Done** | 100% (13→0) | 없음 |
+| TASK-123D | Clippy Drift Cleanup — Phase D (probe-robot) | MS-004 (Infra/Quality) | **Done** | 100% (이 세션 내 완료, 54→0) | 없음 |
+| TASK-123E~H | Per-crate 수동 정리 → 최종 검증 + CI gate | MS-004 (Infra/Quality) | Planned | 0% | 없음 |
 
 ---
 
@@ -71,13 +72,14 @@
 | #038 | 2026-04-20 | **TASK-123A 착수 + 완료** — Clippy Drift Cleanup 시리즈 Phase A (Policy & Convention). 가칭 `TASK-clippy-drift-1.94` 를 정식 네이밍 규약 (TASK-번호{Phase letter}) 에 따라 **TASK-123A~H 8-Phase 시리즈** 로 재편. Scope 재확인: 메모리 "~70건 drift" 는 1.94 신규 lint 부분집합, 추정 전체 = **~400건 (14 크레이트, `pedantic="warn"` 이 TASK-001 부터 누적)**. Essence Q1~Q7 Human 승인 (Hybrid 전략 / No ADR / min scope `#[allow]` / mandatory rationale / `approx` crate for test float_cmp / SAFETY-style cast comments / tests 포함). 산출물: (1) `coding_convention.md` Appendix C (Clippy Policy + `#[allow]` Convention + Lint Triage Matrix, C.1~C.8) (2) `tasks/TASK-123A.md` full + TASK-123B~H.md stubs (3) `task_registry.md` MS-004 Infra/Quality 서브섹션 + 8 rows (4) `MS-004` milestone Infra/Quality 섹션 (5) project_state / my_state / 세션 로그 sync. **테스트 델타 0 (문서 + task 등록 only)**. | MS-004 Infra/Quality | TASK-123A | **Done (Phase A)** |
 | #039 | 2026-04-20 | **TASK-123B Done** — Workspace Auto-fix Pass. baseline 실측 **537 warnings** (TASK-123A 추정 ~400 대비 +137, 대부분 robot/navigation/runtime 3 크레이트 집중). `cargo clippy --fix --workspace --allow-dirty --all-targets` + `cargo fmt --all` 일괄. **39 files +374/-384**. Post: **247 warnings** (-290, -54%, 성공기준 ≥200 초과). 회귀 0 (1162 passed / 0 failed / 2 ignored). Policy 점검 통과 — `#[allow]`/`#![allow]` 신규 0, 신규 `as` cast 0. 변환된 주요 lint: doc_markdown / uninlined_format_args / cast_lossless / single_match_else (→if let else, semantic 등가) / manual_midpoint / range_plus_one / cloned_instead_of_copied / bool_to_int_with_if / #[must_use] / trait impl `&str`→`&'static str`. Phase C~G 입력용 per-crate 잔여 집계표 `tasks/TASK-123B.md` 에 기록 (robot 54 / navigation 40 / runtime 45 / device 7 / tests 9 / perception 25 / localization 17 / math 6 / vda5050 8 / adapter 5 / adapter-sim 5 / event 2 / filter 1 / profile 0). Commits: `c3b3a42` (refactor) + docs sync. 다음: TASK-123C (device + math, `approx` 첫 도입) | MS-004 Infra/Quality | TASK-123B | **Done (Phase B)** |
 | #040 | 2026-04-20 | **TASK-123C Done** — Phase C (probe-device + probe-math). 13 warnings → 0 (device 7 + math 6). **4 files +63/-5**. probe-device: 5x `missing_errors_doc` 를 `# Errors` 섹션 추가로 해결 + 2x `float_cmp` 는 `MountingPosition::ORIGIN` bit-exact sentinel `#[allow]` + RATIONALE. probe-math: `many_single_char_names` (Quaternion `w,x,y,z`) + `similar_names` 2건 (`sinr_cosp/siny_cosp`, `cosr_cosp/cosy_cosp` Euler ZYX 관례) + `float_cmp` 3건 (`inverse_odometry_exact` dt=0 short-circuit sentinel) 모두 `#[allow]` + RATIONALE. **approx 크레이트 도입 연기 결정** — 계획서의 "첫 도입 예상" 은 실제 triage 결과 모두 bit-exact sentinel 로 판명되어 Appendix C.3 상 `#[allow]` 가 올바름. 첫 non-sentinel 비교 지점 (Phase D~G 중) 으로 도입 연기. 1162 tests 유지 (0 failed). knowledge_base 인사이트 #5 승격 (float_cmp bit-exact vs. tolerance 분기 규약). 대화 규칙 피드백 수용 — 한국어 존댓말 대화체 메모리 저장 (`feedback_tone_formal_korean.md`). 다음: TASK-123D (probe-robot 54) | MS-004 Infra/Quality | TASK-123C | **Done (Phase C)** |
+| #041 | 2026-04-20 | **TASK-123D Done** — Phase D (probe-robot). 54 warnings → 0. **10 files +118/-14**. (a) float_cmp 37건: 12 test 함수 (`min_coerces_nan_inputs_to_zero` / `min_speed_dead_zone` / `scurve_stop_resets_acceleration` / `sanitize_accel_cap_behaviour` / `sanitize_velocity_factor_behaviour` / `readiness_3stage_default` / `readiness_custom_thresholds` / `readiness_blocks_drive_when_misaligned` / `initial_position` / `reset_position` / `advance_on_arrival` / `differential_ignores_lateral` / `config_builder` / `speed_limit_none_no_restriction` / `velocity_command_zero`) 에 함수/블록 단위 `#[allow(clippy::float_cmp)]` + RATIONALE — 5 패턴 (생성자 pass-through / 대수 통과 / stepwise 함수 / architectural contract / sentinel 반환). (b) cast_* 11건: `runtime.rs` battery drain (u64→f64, delta_ms bound) / `types.rs` world_to_grid (`f64→usize` with `is_finite()` + `<0.0` + `>=width` 3단 가드) / `types.rs` grid_to_world (`usize→f64`, ≤ 2^52) / `odometry.rs` test literal `FRAC_PI_2*1000` 각각 SAFETY + `#[allow]`. (c) similar_names 2건 (quadsteer FK `vx_f/vy_f/vx_r/vy_r`) → `fn forward` level `#[allow]`. (d) many_single_char_names (bicycle-model IK 닫힌형 해 `v, omega, e, a, b, c`) / too_many_lines (`shape_with_envelope` 3축×2모드 pipeline) / unused_self (`max_steer_angle` 향후 per-robot 확장 보존) 각각 `#[allow]` + RATIONALE. (e) missing_errors_doc (`set_battery_thresholds`) → `# Errors` 섹션 추가. (f) items_after_statements (`ancestors`) → const 이동 (실제 fix). **approx 크레이트 2차 연기** — Phase D 37건도 전량 sentinel 로 판명, 인사이트 #5 견고성 확인. `cargo clippy --workspace` 잔여 157 = Phase E/F/G 대상. 1162 tests 유지. 다음: TASK-123E (localization 17 + perception 25 = 42) | MS-004 Infra/Quality | TASK-123D | **Done (Phase D)** |
 
 ---
 
 ## 다음 시작점
 
-1. **TASK-123D 착수** (Phase D — probe-robot): 잔여 54건. safety/kinematics/motion/snapshot/health/envelope/mapping/power_envelope/charge_progress 등 TASK-103 신규 모듈 포함. Phase C 인사이트 적용 — 각 `float_cmp` 를 "production 계산 결과 vs. sentinel 반환" 으로 먼저 분류 후 `#[allow]` 또는 `approx` 선택
-2. **TASK-123E~G 순차 실행** (per-crate 수동 판단): E (localization 17 + perception 25) → F (navigation 40 + runtime 45) → G (probe-tests 9 + adapter/sim/vda5050/event/filter 21)
+1. **TASK-123E 착수** (Phase E — probe-localization-reflector + probe-perception-traversal-grid): 잔여 42건 (localization 17 + perception 25). Phase C/D 인사이트 적용 — 각 `float_cmp` 를 "production 계산 결과 vs. sentinel 반환" 으로 먼저 분류, 첫 non-sentinel 등장 시 `approx = "0.5"` workspace dev-dep 등록 후 `#[allow]` 또는 `approx` 선택
+2. **TASK-123F~G 순차 실행** (per-crate 수동 판단): F (navigation 40 + runtime 45 = 85) → G (probe-tests 9 + adapter/sim/vda5050/event/filter 21 = 30)
 3. **TASK-123H** (최종 검증 + CI `-D warnings` gate 수립)
 4. **ADR-005 Amendment #3** (세션 #037 Human 승인, RV-103-01 / RSK-009 단기 착수): Thermal safety grade 독립 경로 설계 + 코드 반영
 5. MS-004 Phase 5 남은 Task: **TASK-100** (probe-system, Forge) + **TASK-103R** (Safety Integration Test Scenarios 확장, Sage) 병렬
@@ -159,3 +161,4 @@
 | #038 | 2026-04-20 | **TASK-123A Clippy Drift Cleanup Phase A** — 가칭 `TASK-clippy-drift-1.94` 를 TASK-123A~H 8-Phase 시리즈로 재편. 추정 drift ~400건 (메모리 ~70 정정). Essence Q1~Q7 Human 승인. `coding_convention.md` Appendix C (Clippy Policy + `#[allow]` 5원칙 + Lint Triage Matrix 8개 섹션) + TASK-123A~H 8 문서 + registry/milestone 등록. 테스트 델타 0. 다음: TASK-123B auto-fix |
 | #039 | 2026-04-20 | **TASK-123B Clippy Drift Cleanup Phase B** — Workspace auto-fix pass. 실측 baseline **537** (추정 ~400 보다 +137). `cargo clippy --fix` + `fmt`, 39 files +374/-384, **537→247 (-290, -54%)**. 회귀 0 (1162 유지). `#[allow]` / `#![allow]` / `as` cast 신규 추가 0. semantic-touching 변환 (single_match_else, manual_midpoint 등) 모두 테스트 통과로 등가성 확인. Phase C~G 입력용 per-crate 잔여 집계표 기록. 커밋: `c3b3a42` + docs sync |
 | #040 | 2026-04-20 | **TASK-123C Clippy Drift Cleanup Phase C** — probe-device + probe-math 수동 트리아지. 13 → 0 warnings, 4 files +63/-5. device: 5x `missing_errors_doc` `# Errors` doc 추가 + 2x `float_cmp` bit-exact sentinel `#[allow]`. math: `many_single_char_names` (quaternion w,x,y,z) + 2x `similar_names` (ZYX Euler sinr_cosp/siny_cosp) + 3x `float_cmp` (zero-dt short-circuit sentinel) 모두 `#[allow]` + RATIONALE. **approx 도입 연기** — 모두 bit-exact sentinel. knowledge_base 인사이트 #5 승격. 대화 규칙 feedback 수용 (존댓말 메모리 저장). 1162 tests 유지 |
+| #041 | 2026-04-20 | **TASK-123D Clippy Drift Cleanup Phase D** — probe-robot 수동 트리아지. 54 → 0 warnings, 10 files +118/-14. float_cmp 37건 (12 test 함수, 5 sentinel 패턴) + cast_* 11건 (battery drain / world↔grid 2방향 / test literal) + similar_names 2건 (quadsteer FK) + many_single_char_names (bicycle-model IK) + too_many_lines (shape_with_envelope) + unused_self (max_steer_angle) `#[allow]` + RATIONALE, missing_errors_doc `# Errors` 섹션 추가, items_after_statements const 이동 (실제 fix). **approx 2차 연기** — 인사이트 #5 견고성 확인. workspace 잔여 157건 (Phase E/F/G 대상). 1162 tests 유지 |
