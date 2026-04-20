@@ -113,6 +113,10 @@ pub struct ControlThreadHandle {
 
 impl ControlThreadHandle {
     /// Join all threads (blocks until they exit).
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ThreadPanic`](crate::error::RuntimeError::ThreadPanic)
+    /// if any algorithm thread or the control thread panicked before exiting.
     pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
         // Join algorithm threads first
         for jh in self.algorithm_joins.drain(..) {
@@ -148,7 +152,17 @@ impl ControlThreadHandle {
 /// independent [`SharedHealthState::new()`] leaves the runtime under an
 /// `UNRESTRICTED` envelope — useful for tests that do not spin up the
 /// safety thread.
-#[allow(clippy::too_many_arguments)]
+///
+/// # Panics
+/// Panics if the OS rejects spawning any of the four worker threads
+/// (localization / navigation / perception / control). Spawn failure here
+/// is unrecoverable — the robot process cannot start.
+// RATIONALE: every by-value argument (`safety_state`, `health_state`,
+// `shutdown`, `localization`, `navigation`, `perception`, channels) is moved
+// into the spawned worker thread's closure. Borrowing would force callers to
+// keep originals alive across the thread's lifetime, which is architecturally
+// wrong.
+#[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 pub fn spawn(
     config: ControlThreadConfig,
     safety_state: SharedSafetyState,
@@ -259,7 +273,17 @@ enum NavGoalCommand {
 
 // ── Control loop ───────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
+// RATIONALE: this is the thread body; every by-value argument is owned for
+// the thread's lifetime (shutdown signal, channel endpoints, shared state).
+// Borrowing is not an option across a `thread::spawn` boundary.
+// SAFETY (cast_possible_truncation): `actual_delta.as_millis()` is clamped to
+// `config.interval_ms * 2` (≤ u32 by construction) before the `as u64` cast,
+// so truncation cannot occur in practice.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    clippy::cast_possible_truncation
+)]
 fn control_loop(
     config: ControlThreadConfig,
     safety_state: SharedSafetyState,
@@ -385,6 +409,11 @@ fn handle_command(
 
 // ── Algorithm loops ────────────────────────────────────────────────────
 
+// RATIONALE: thread body — owns `port`, `tx`, `shutdown` for its lifetime.
+// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
+// would only overflow after ~584M years of process uptime; for our robot
+// lifecycle this is mathematically unreachable.
+#[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
     tx: WatchSender<LocalizationEstimate>,
@@ -421,6 +450,10 @@ fn localization_loop(
     tracing::info!("LocalizationThread shutting down");
 }
 
+// RATIONALE: thread body — owns `port`, `tx`, `goal_rx`, `shutdown`.
+// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
+// unreachable ~584M-year overflow boundary.
+#[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn navigation_loop(
     mut port: Box<dyn NavigationPort>,
     tx: WatchSender<NavigationOutput>,
@@ -467,6 +500,10 @@ fn navigation_loop(
     tracing::info!("NavigationThread shutting down");
 }
 
+// RATIONALE: thread body — owns `port`, `tx`, `shutdown`.
+// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
+// unreachable ~584M-year overflow boundary.
+#[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn perception_loop(
     mut port: Box<dyn PerceptionPort>,
     tx: WatchSender<PerceptionOutput>,

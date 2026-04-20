@@ -229,6 +229,8 @@ impl CostFn for ObstacleCost {
         "ObstacleCost"
     }
 
+    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         let mut total = 0.0;
         for state in &traj[1..] {
@@ -258,6 +260,9 @@ impl CostFn for PathFollowCost {
         "PathFollowCost"
     }
 
+    // RATIONALE: `path.len()` and `nearest_idx` are bounded by waypoint count
+    // (≤ ~thousands), well under f64 mantissa — precision loss impossible.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.is_empty() {
             return 0.0;
@@ -298,6 +303,8 @@ impl CostFn for PathAlignCost {
         "PathAlignCost"
     }
 
+    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.is_empty() {
             return 0.0;
@@ -331,6 +338,8 @@ impl CostFn for PathAngleCost {
         "PathAngleCost"
     }
 
+    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.len() < 2 {
             return 0.0;
@@ -428,6 +437,8 @@ impl CostFn for ConstraintCost {
         "ConstraintCost"
     }
 
+    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], _ctx: &CostContext) -> f64 {
         let mut total = 0.0;
         for c in ctrl {
@@ -456,6 +467,8 @@ impl CostFn for SmoothnessCost {
         "SmoothnessCost"
     }
 
+    // RATIONALE: `ctrl.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], _ctx: &CostContext) -> f64 {
         if ctrl.len() < 2 {
             return 0.0;
@@ -490,6 +503,8 @@ impl CostFn for PreferForwardCost {
         "PreferForwardCost"
     }
 
+    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         let end = traj.last().unwrap();
         let dist = ((ctx.goal.x - end[0]).powi(2) + (ctx.goal.y - end[1]).powi(2)).sqrt();
@@ -520,6 +535,8 @@ impl CostFn for TwirlingCost {
         "TwirlingCost"
     }
 
+    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         let omega_idx = ctx.ctrl_dim - 1;
         let total: f64 = ctrl.iter().map(|c| c[omega_idx].abs()).sum();
@@ -848,9 +865,7 @@ impl NavigationPort for MppiNavigator {
     }
 
     fn update(&mut self, input: &NavigationInput) {
-        let goal = if let Some(g) = self.goal {
-            g
-        } else {
+        let Some(goal) = self.goal else {
             self.last_output.velocity = VelocityCommand::ZERO;
             self.last_output.timestamp_ms = input.timestamp_ms;
             return;
@@ -1090,6 +1105,10 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: determinism test — same seed must yield bit-exact identical
+    // f64 outputs (RNG + weighted average is deterministic at bit level).
+    // `float_cmp` is the correct comparison here (not tolerance-based).
+    #[allow(clippy::float_cmp)]
     fn planner_deterministic_with_seed() {
         let grid = empty_grid();
         let path = simple_path();
@@ -1243,6 +1262,9 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: `GoalCost::cost` returns bit-exact `0.0` sentinel when far
+    // from goal (early return before computation). Not tolerance-based.
+    #[allow(clippy::float_cmp)]
     fn goal_cost_activates_near_goal() {
         let cost_fn = GoalCost {
             weight: 5.0,

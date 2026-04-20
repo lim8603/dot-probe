@@ -79,6 +79,11 @@ impl RobotProcess {
     /// * `localization` — localization algorithm plugin.
     /// * `navigation` — navigation algorithm plugin.
     /// * `perception` — perception algorithm plugin.
+    ///
+    /// # Panics
+    /// Panics if any worker thread (safety / control / algorithm / bridge /
+    /// supervisor) fails to spawn, or if `pose_rx` is unexpectedly absent
+    /// from the `ControlThreadHandle`. Both are unrecoverable startup errors.
     #[must_use]
     pub fn spawn(
         config: RobotProcessConfig,
@@ -143,6 +148,10 @@ impl RobotProcess {
     }
 
     /// Send a command to the control thread (async).
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ChannelClosed`] if the async→sync command
+    /// channel has been closed (e.g., after shutdown).
     pub async fn send_command(&self, cmd: ControlCommand) -> Result<(), RuntimeError> {
         self.async_handle
             .command_tx
@@ -158,6 +167,10 @@ impl RobotProcess {
     }
 
     /// Trigger graceful shutdown and wait for all threads to finish.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ThreadPanic`] if the control thread or safety
+    /// thread panicked, or if the `spawn_blocking` join task itself failed.
     pub async fn shutdown(mut self) -> Result<(), RuntimeError> {
         tracing::info!("RobotProcess: initiating shutdown");
         self.shutdown.trigger();

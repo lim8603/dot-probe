@@ -217,6 +217,9 @@ impl SharedHealthState {
 
     /// Publish a new motion envelope. Called by the safety thread each
     /// cycle after running the power envelope monitor.
+    ///
+    /// # Panics
+    /// Panics if the `envelope` mutex is poisoned — fail-fast for safety.
     pub fn set_envelope(&self, envelope: MotionEnvelope) {
         let mut guard = self
             .envelope
@@ -227,6 +230,9 @@ impl SharedHealthState {
 
     /// Read the latest motion envelope. The returned value is a `Copy`
     /// snapshot so the mutex is released before the caller uses it.
+    ///
+    /// # Panics
+    /// Panics if the `envelope` mutex is poisoned.
     #[must_use]
     pub fn envelope(&self) -> MotionEnvelope {
         *self
@@ -236,6 +242,9 @@ impl SharedHealthState {
     }
 
     /// Publish a new health demand record.
+    ///
+    /// # Panics
+    /// Panics if the `demand` mutex is poisoned.
     pub fn set_demand(&self, demand: HealthDemand) {
         let mut guard = self
             .demand
@@ -245,6 +254,9 @@ impl SharedHealthState {
     }
 
     /// Read the latest health demand record.
+    ///
+    /// # Panics
+    /// Panics if the `demand` mutex is poisoned.
     #[must_use]
     pub fn demand(&self) -> HealthDemand {
         *self
@@ -276,6 +288,11 @@ pub struct TickTimer {
 }
 
 impl TickTimer {
+    /// Build a `TickTimer` with the given interval in milliseconds.
+    ///
+    /// # Panics
+    /// Panics if `ms == 0` — a zero-interval timer is ambiguous and
+    /// almost certainly a configuration bug.
     #[must_use]
     pub fn from_ms(ms: u64) -> Self {
         assert!(ms > 0, "TickTimer interval must be > 0, got {ms}");

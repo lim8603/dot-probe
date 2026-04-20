@@ -108,6 +108,11 @@ impl SafetyInputs {
     /// Publish a new battery snapshot. Typically called from the
     /// control thread or async bridge after converting a fresh `BMS`
     /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`.
+    ///
+    /// # Panics
+    /// Panics if the `battery_status` mutex is poisoned (i.e. another
+    /// thread panicked while holding it) — a fail-fast signal for the
+    /// safety subsystem.
     pub fn set_battery_status(&self, status: BatteryStatus) {
         let mut guard = self
             .battery_status
@@ -119,6 +124,9 @@ impl SafetyInputs {
     /// Read the latest published battery snapshot. Returns a fresh
     /// [`BatteryStatus`] copy so callers never hold the mutex across
     /// safety-monitor evaluation.
+    ///
+    /// # Panics
+    /// Panics if the `battery_status` mutex is poisoned.
     #[must_use]
     pub fn battery_status(&self) -> BatteryStatus {
         *self
@@ -131,6 +139,9 @@ impl SafetyInputs {
     /// the control thread or async bridge after converting a fresh
     /// contactor telemetry frame via
     /// `ContactorBankStatus::from(&contactor_telemetry)`.
+    ///
+    /// # Panics
+    /// Panics if the `contactor_status` mutex is poisoned.
     pub fn set_contactor_status(&self, status: ContactorBankStatus) {
         let mut guard = self
             .contactor_status
@@ -141,6 +152,9 @@ impl SafetyInputs {
 
     /// Read the latest published contactor bank snapshot. Returns a
     /// fresh copy to keep the mutex scope minimal.
+    ///
+    /// # Panics
+    /// Panics if the `contactor_status` mutex is poisoned.
     #[must_use]
     pub fn contactor_status(&self) -> ContactorBankStatus {
         *self
@@ -280,6 +294,10 @@ impl SafetyThreadHandle {
 
 impl SafetyThreadHandle {
     /// Join the thread (blocks until it exits).
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ThreadPanic`](crate::error::RuntimeError::ThreadPanic)
+    /// if the safety thread panicked before exiting.
     pub fn join(mut self) -> Result<(), crate::error::RuntimeError> {
         if let Some(handle) = self.join.take() {
             handle
@@ -299,6 +317,13 @@ impl SafetyThreadHandle {
 /// Returns a handle carrying the heartbeat, shared alarm / health
 /// state, and the input channels used to feed battery / contactor
 /// snapshots and E-Stop requests from other threads.
+///
+/// # Panics
+/// Panics if the OS rejects spawning the safety worker thread — an
+/// unrecoverable startup error.
+// RATIONALE: `shutdown` is moved into the spawned thread's closure
+// (alongside cloned `heartbeat` / `safety_state` / `health_state` / `inputs`).
+#[allow(clippy::needless_pass_by_value)]
 #[must_use]
 pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
@@ -341,6 +366,10 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
     }
 }
 
+// RATIONALE: thread body — every argument is owned for the worker thread's
+// lifetime (config, shutdown handle, heartbeat publisher, shared state,
+// input Arc). Borrowing is not an option across `thread::spawn`.
+#[allow(clippy::needless_pass_by_value)]
 fn safety_loop(
     config: SafetyThreadConfig,
     shutdown: ShutdownSignal,

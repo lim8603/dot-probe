@@ -390,17 +390,14 @@ impl NodeLinkFollower {
         if self.first_visit {
             return TransitionMode::StopAndTurn;
         }
-        let target = match self.window.target() {
-            Some(n) => n,
-            None => return TransitionMode::StopAndTurn,
+        let Some(target) = self.window.target() else {
+            return TransitionMode::StopAndTurn;
         };
-        let next = match self.window.next() {
-            Some(n) => n,
-            None => return TransitionMode::StopAndTurn, // end of route
+        let Some(next) = self.window.next() else {
+            return TransitionMode::StopAndTurn; // end of route
         };
-        let passed = match self.window.passed() {
-            Some(n) => n,
-            None => return TransitionMode::StopAndTurn, // no prior segment — safe default
+        let Some(passed) = self.window.passed() else {
+            return TransitionMode::StopAndTurn; // no prior segment — safe default
         };
 
         // Angle between incoming link (Passed→Target) and outgoing link (Target→Next).

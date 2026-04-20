@@ -181,14 +181,14 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_broadcasts_events() {
-        let (_sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
+        let (sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
         let (sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
         let (_pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(
             AsyncBridgeConfig::default(),
-            _sync_cmd_tx,
+            sync_cmd_tx,
             sync_evt_rx,
             pose_recv,
             shutdown.clone(),
@@ -217,14 +217,14 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_publishes_pose() {
-        let (_sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
+        let (sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
         let (_sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
         let (pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(
             AsyncBridgeConfig::default(),
-            _sync_cmd_tx,
+            sync_cmd_tx,
             sync_evt_rx,
             pose_recv,
             shutdown.clone(),

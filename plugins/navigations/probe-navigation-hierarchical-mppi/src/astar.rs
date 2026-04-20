@@ -195,7 +195,17 @@ impl AStarPlanner {
     }
 
     /// Core A* loop.
-    #[allow(clippy::similar_names)]
+    // RATIONALE: A* grid coordinates round-trip through `i32` for bounds-checked
+    // neighbor offsets (x/y ± 1), then back to `usize` after the 3-guard check
+    // (`< 0`, `>= width as i32`, `>= height as i32`). `dir_idx` ranges 0..8
+    // (NEIGHBORS len), safely fits `u8`. `similar_names` covers `sx/sy/gx/gy`
+    // (start/goal grid coordinates) and `nx/ny` (neighbor) — A* convention.
+    #[allow(
+        clippy::similar_names,
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss
+    )]
     fn search(
         &self,
         cells: &[u8],
@@ -564,6 +574,9 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: same-cell short-circuit returns bit-exact `0.0` sentinel
+    // (see `plan()` early-return before `search`) — not a computed float.
+    #[allow(clippy::float_cmp)]
     fn same_cell_returns_single_waypoint() {
         let grid = grid_from_rows(&[vec![F, F], vec![F, F]]);
         let planner = default_planner();
@@ -879,6 +892,9 @@ mod tests {
     // ── Integration: PlannedPath feeds into PathFollower ─────────────
 
     #[test]
+    // RATIONALE: `planned`/`planner` share a stem ("plan") by design —
+    // `planner` is the A* planner instance, `planned` is its output.
+    #[allow(clippy::similar_names)]
     fn planned_path_feeds_into_waypoint_planner() {
         use probe_robot::KinematicsModel;
         use probe_robot::PathFollower;

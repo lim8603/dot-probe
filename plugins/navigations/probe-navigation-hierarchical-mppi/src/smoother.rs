@@ -148,6 +148,14 @@ impl PathSmoother {
 
     /// Compute fillet arc points for the bend at `curr` between
     /// segments prev→curr and curr→next.
+    // RATIONALE: arc_length ≤ ~10^3 m / arc_step_distance ≥ 10^-2 m → steps ≤ 10^5,
+    // bit-exact round-trip (`.ceil() as usize` then back to `f64`) is precision-safe.
+    // `.ceil().max(2.0/4.0)` guarantees positive value — no sign loss.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     fn compute_fillet_arc(
         &self,
         prev: &Waypoint,
@@ -659,6 +667,10 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: integration test crosses 3 domains (planner/smoother/follower),
+    // variable names `planned`/`smoothed` mirror the source-of-truth identifiers
+    // `planner`/`smoother` — shared stems are by design.
+    #[allow(clippy::similar_names)]
     fn astar_output_to_smooth_to_planner() {
         use crate::astar::{AStarConfig, AStarPlanner};
         use probe_robot::KinematicsModel;
