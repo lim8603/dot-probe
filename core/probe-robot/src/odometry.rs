@@ -69,6 +69,8 @@ impl OdometryEngine {
     ///
     /// This is the Simulation-First path: the same physics model runs in
     /// simulation and on real hardware.
+    // SAFETY: `delta_ms` is a tick interval (control loop period in ms),
+    // typically ≤ 10^4; `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
     #[allow(clippy::cast_precision_loss)]
     pub fn update_from_wheels(&mut self, wheels: &WheelVelocities, delta_ms: u64) {
         if delta_ms == 0 {

@@ -352,7 +352,6 @@ impl DepthImage {
     /// non-finite or non-positive. The returned point is in meters, with
     /// `Z` forward, `X` right, `Y` down.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn pixel_to_point(&self, u: u32, v: u32) -> Option<Point3D> {
         if u >= self.width || v >= self.height {
             return None;

@@ -164,6 +164,8 @@ impl SimRobot {
     /// Advance the simulation by `delta_ms` milliseconds.
     ///
     /// Produces events in `pending_events` that the caller should drain.
+    // SAFETY: `delta_ms` is a simulation tick interval (typically ≤ 10^4 ms);
+    // `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
     #[allow(clippy::cast_precision_loss)]
     pub fn tick(&mut self, delta_ms: u64) {
         if delta_ms == 0 {
@@ -191,6 +193,8 @@ impl SimRobot {
 
     // ── Private ─────────────────────────────────────────────────────
 
+    // SAFETY: `delta_ms` is a simulation tick interval (typically ≤ 10^4 ms);
+    // `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
     #[allow(clippy::cast_precision_loss)]
     fn tick_navigate(&mut self, delta_ms: u64) {
         let Some(task) = self.current_task.as_mut() else {
@@ -253,6 +257,9 @@ impl SimRobot {
             self.pending_events
                 .push(SimEvent::TaskCompleted { task_id });
         } else {
+            // SAFETY: `elapsed_ms` and `work_duration_ms` are ms counters
+            // bounded by the 3000ms + ≤1000ms jitter work duration; far
+            // below `f64` mantissa (2^52).
             #[allow(clippy::cast_precision_loss)]
             let progress = task.elapsed_ms as f64 / work_duration_ms as f64;
             self.pending_events.push(SimEvent::TaskProgress {

@@ -86,6 +86,8 @@ impl From<LwmaRepr> for Lwma {
     }
 }
 
+// SAFETY: `i` is bounded by `buffer.len() ≤ Lwma::window_size`. Typical
+// robotics window sizes are 5–50 samples, far below `f64` mantissa (2^52).
 #[allow(clippy::cast_precision_loss)]
 fn recompute_sums(buffer: &VecDeque<f64>) -> (f64, f64) {
     let mut raw = 0.0;
@@ -138,6 +140,8 @@ impl Lwma {
     }
 
     /// Triangular weight total `1 + 2 + … + n = n(n+1)/2` as `f64`.
+    // SAFETY: `n` is `self.buffer.len()` which is bounded by `window_size`.
+    // Typical windows are 5–50 samples, far below `f64` mantissa (2^52).
     #[allow(clippy::cast_precision_loss)]
     fn weight_total(n: usize) -> f64 {
         (n as f64) * ((n as f64) + 1.0) / 2.0
@@ -168,6 +172,9 @@ impl ScalarFilter for Lwma {
     /// returned. Without this guard a non-finite sample would persist
     /// inside the window for up to `window_size` steps, silently
     /// corrupting every output until it was evicted.
+    // SAFETY: `window_size` and `buffer.len()` are both bounded by the
+    // window size chosen at construction. Typical robotics windows are
+    // 5–50 samples, far below `f64` mantissa (2^52).
     #[allow(clippy::cast_precision_loss)]
     fn update(&mut self, value: f64) -> f64 {
         if !value.is_finite() {

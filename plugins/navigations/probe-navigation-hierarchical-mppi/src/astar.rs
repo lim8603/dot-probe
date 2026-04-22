@@ -386,6 +386,9 @@ impl PartialOrd for Node {
 // ── Internal: heuristic ──────────────────────────────────────────────
 
 /// Octile distance heuristic — admissible and consistent for 8-dir grids.
+// SAFETY: grid coordinates `(x, y, gx, gy)` are bounded by `GridMetadata`
+// width/height; typical maps ≤ 10^4 cells per axis, far below `f64`
+// mantissa (2^52).
 #[inline]
 #[allow(clippy::cast_precision_loss)]
 fn octile_heuristic(x: usize, y: usize, gx: usize, gy: usize) -> f64 {
@@ -425,6 +428,11 @@ fn reconstruct_and_simplify(
 
 /// Remove collinear intermediate waypoints, keeping only direction-change
 /// points plus start and goal.
+// SAFETY: `dir_of` casts `usize → i32` for grid coordinates. Grids are
+// bounded by `GridMetadata::width × height`, typically ≤ 10^4 cells per
+// axis — well within `i32::MAX` (~2.1×10^9). Deltas `bx - ax` / `by - ay`
+// stay in `{-1, 0, +1}` because consecutive A* waypoints are 8-neighbors,
+// so wrap is impossible.
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 fn simplify_collinear(indices: &[usize], meta: &GridMetadata) -> Vec<Waypoint> {
     let to_waypoint = |idx: usize| {

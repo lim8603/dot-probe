@@ -115,6 +115,10 @@ impl StubLocalization {
 }
 
 impl LocalizationPort for StubLocalization {
+    // RATIONALE: trait signature pins the return type to `&str` (not
+    // `&'static str`), so the `"StubLocalization"` literal appears to clippy
+    // as an unnecessary lifetime bound. Widening the trait would break every
+    // other impl; the allow is scoped to this single stub fn.
     #[allow(clippy::unnecessary_literal_bound)]
     fn name(&self) -> &str {
         "StubLocalization"

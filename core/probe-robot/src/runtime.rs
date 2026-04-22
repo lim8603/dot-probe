@@ -393,6 +393,8 @@ impl RobotRuntime {
         }
 
         let safety_limit = SafetyMonitor::speed_limit(alarm);
+        // SAFETY: `delta_ms` is a control-loop tick interval (typically ≤ 10^4
+        // ms); `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
 
