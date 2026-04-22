@@ -15,6 +15,11 @@ fn header() -> Vda5050Header {
 }
 
 /// `TaskSpec` → `Vda5050Order` → JSON → deserialize → verify lossless.
+// RATIONALE: bit-exact sentinel — f64 literals (10.0, 20.0) attached to
+// `TaskSpec` params flow through `task_spec_to_order` / serde roundtrip /
+// deserialize back into `NodePosition` without any arithmetic. Strict
+// equality is the lossless-roundtrip invariant.
+#[allow(clippy::float_cmp)]
 #[test]
 fn task_spec_to_order_json_roundtrip() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")
@@ -66,6 +71,12 @@ fn all_interrupts_to_instant_actions_roundtrip() {
 }
 
 /// `Vda5050State` → `RobotStateUpdated`: position, velocity, battery, mode.
+// RATIONALE: bit-exact sentinel — position fields (x = 5.5, y = 10.2,
+// theta = 1.57) are copied verbatim from `AgvPosition` into
+// `RobotStateUpdated` with no arithmetic. The subsequent derived fields
+// (velocity from sqrt, battery from /100) already use `.abs() < 1e-10`
+// tolerance form. Strict equality checks only the pass-through invariant.
+#[allow(clippy::float_cmp)]
 #[test]
 fn state_to_probe_full_conversion() {
     let state = Vda5050State {

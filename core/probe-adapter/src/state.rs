@@ -171,6 +171,10 @@ mod tests {
         }
     }
 
+    // RATIONALE: bit-exact sentinel — constructor pass-through of f64 literals
+    // (1.0, 2.0, 0.5) + default-init fields (velocity = 0.0, battery = 1.0).
+    // No arithmetic transformation → strict equality is the correct contract.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn robot_state_updated_new() {
         let id = Uuid::new_v4();

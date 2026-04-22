@@ -55,6 +55,11 @@ fn sim_adapter_full_dispatch_cycle() {
 }
 
 /// `SimAdapter` dispatch → pause → resume → complete cycle.
+// RATIONALE: bit-exact sentinel — paused-state snapshot comparison
+// (`adapter.x() == x_moving` where x_moving was captured before pause).
+// The pause contract guarantees byte-for-byte position freeze, so strict
+// equality is the precise invariant under test.
+#[allow(clippy::float_cmp)]
 #[test]
 fn sim_adapter_pause_resume_cycle() {
     let mut adapter = make_adapter();

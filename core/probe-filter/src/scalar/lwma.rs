@@ -346,6 +346,10 @@ mod tests {
 
     // ── S5.6: incremental O(1) update correctness ───────────────────
 
+    // SAFETY: `i` is bounded by `naive_buffer.len() ≤ 5` (window size),
+    // so `(i + 1) as f64` produces exact values in [1.0, 5.0] — well within
+    // f64 mantissa range. No precision loss possible for such small indices.
+    #[allow(clippy::cast_precision_loss)]
     #[test]
     fn incremental_matches_recomputation_over_many_samples() {
         // Feed a varied sequence through the incremental filter and

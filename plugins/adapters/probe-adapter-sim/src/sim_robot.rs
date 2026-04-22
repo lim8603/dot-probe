@@ -303,6 +303,10 @@ mod tests {
             .with_param("target_y", serde_json::json!(y))
     }
 
+    // RATIONALE: bit-exact sentinel — default-init constant (`battery = 1.0`)
+    // set by `SimRobot::new` with no arithmetic. Strict equality verifies
+    // the default-constant contract.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn initial_state() {
         let robot = make_robot();
@@ -361,6 +365,10 @@ mod tests {
         assert!(robot.battery < 1.0);
     }
 
+    // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
+    // (`robot.x == x_before` after Pause interrupt). Pause contract freezes
+    // position byte-for-byte; strict equality is the precise invariant.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn pause_and_resume() {
         let mut robot = make_robot();

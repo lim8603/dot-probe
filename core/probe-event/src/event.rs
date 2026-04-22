@@ -227,6 +227,13 @@ mod tests {
         assert_eq!(parsed.sim_time().as_ms(), 500);
     }
 
+    // RATIONALE: exhaustive coverage of every `ProbeEvent` variant for
+    // serde roundtrip + type tag assertions. The length (112 lines) is
+    // dominated by a flat `Vec<ProbeEvent>` literal that enumerates all
+    // variants — extracting helper builders would spread the variant list
+    // across functions and obscure the "every variant is covered here"
+    // contract that the test name promises.
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn all_variants_serde_roundtrip() {
         let env = || EventEnvelope::new(SimTime::from_ms(100), "test");
@@ -348,6 +355,13 @@ mod tests {
     /// added, the `all_variants_serde_roundtrip` list above must gain an
     /// entry, which means this test will also cover it — a typo in
     /// `type_name()` will fail here immediately.
+    // RATIONALE: same exhaustive-variant-enumeration pattern as
+    // `all_variants_serde_roundtrip` — 119 lines dominated by a flat
+    // `Vec<ProbeEvent>` literal that must enumerate every variant so a
+    // missing `type_name()` case or a typo fails compilation or this test.
+    // Extracting helpers would break the same-file guarantee the doc-comment
+    // above describes.
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn type_name_matches_serde_tag_for_all_variants() {
         let env = || EventEnvelope::new(SimTime::from_ms(1), "t");

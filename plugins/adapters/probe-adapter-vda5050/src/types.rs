@@ -313,6 +313,10 @@ mod tests {
         assert_eq!(parsed.nodes[0].node_id, "N1");
     }
 
+    // RATIONALE: bit-exact sentinel — JSON serde roundtrip of the literal
+    // 85.0 through serialize → deserialize preserves f64 bit pattern exactly.
+    // Strict equality is the lossless-roundtrip invariant.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn state_serde_roundtrip() {
         let state = Vda5050State {

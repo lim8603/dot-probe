@@ -349,6 +349,11 @@ mod tests {
         assert!(has_completed);
     }
 
+    // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
+    // (`adapter.x() == x_moving` after Pause interrupt). The pause contract
+    // guarantees byte-for-byte position freeze; strict equality is the
+    // precise invariant under test.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn interrupt_pause_resume_via_trait() {
         let mut adapter = make_adapter();
@@ -390,6 +395,10 @@ mod tests {
         assert!(has_failed);
     }
 
+    // RATIONALE: bit-exact sentinel — `with_position(5.0, 10.0, 1.57)` literal
+    // pass-through into `adapter.x()` / `adapter.y()` with no arithmetic.
+    // Strict equality is the builder-assignment invariant.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn config_builder() {
         let mut caps = Capabilities::new();

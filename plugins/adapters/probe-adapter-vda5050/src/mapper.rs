@@ -224,6 +224,10 @@ mod tests {
 
     // ── Probe → VDA5050 ─────────────────────────────────────────────
 
+    // RATIONALE: bit-exact sentinel — f64 literals (10.0, 20.0) flow from
+    // `TaskSpec` params through `task_spec_to_order` into `NodePosition.x/y`
+    // without any arithmetic. Strict equality is the pass-through invariant.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn task_spec_to_order_navigate() {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate")
@@ -334,6 +338,11 @@ mod tests {
 
     // ── VDA5050 → Probe ─────────────────────────────────────────────
 
+    // RATIONALE: bit-exact sentinel — `AgvPosition` literals (5.0, 10.0, 1.0)
+    // are copied verbatim into `RobotStateUpdated.x/y/theta` with no
+    // arithmetic. Derived fields already use `.abs() < 1e-10` tolerance form;
+    // the strict checks here cover only the pass-through invariant.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn state_to_robot_state() {
         let state = Vda5050State {
@@ -375,6 +384,10 @@ mod tests {
         assert_eq!(updated.mode, RobotOperatingMode::Navigating);
     }
 
+    // RATIONALE: bit-exact sentinel — `agv_position = None` / `velocity = None`
+    // causes `state_to_robot_state_updated` to write `0.0` default constants.
+    // Strict equality verifies the None-branch constant semantics.
+    #[allow(clippy::float_cmp)]
     #[test]
     fn state_without_position() {
         let state = Vda5050State {

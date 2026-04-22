@@ -114,6 +114,11 @@ fn runtime_deterministic_navigation() {
 }
 
 /// Verify `SimAdapter` position matches after identical tick sequences.
+// RATIONALE: bit-exact sentinel — determinism test. Two runs with seed=42
+// must produce byte-identical (x, y, battery) triples. Using tolerance
+// comparison here would hide determinism regressions. The whole point is
+// strict equality: any drift, no matter how small, is a bug.
+#[allow(clippy::float_cmp)]
 #[test]
 fn sim_adapter_position_determinism() {
     let run = |seed: u64| -> (f64, f64, f64) {
