@@ -95,6 +95,7 @@
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Done |
 | TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | **Done (2026-04-18 #037)** |
 | TASK-103R | Safety Integration Test Scenarios 확장 (recovery / multi-axis mix / thermal ladder / BatteryStateBlocksMotion release / Critical→Emergency 이행) | Planned — TASK-103 RV-103-06 분리 |
+| TASK-124 | probe-system I/O saturation (Linux PSI + Windows PDH) | **Done** (2026-04-22 #047, io_backend.rs ~300 LOC, workspace 1192 tests, clippy 0, `unsafe_code` 예외 Appendix C.9 선례 적용) |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 

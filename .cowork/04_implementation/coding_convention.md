@@ -362,8 +362,13 @@ mod tests {
   - 시리즈 누적: 537 → 0 warnings (TASK-123A ~ TASK-123H)
   - CI gate (`.github/workflows/ci.yml`): `cargo clippy --workspace --all-targets -- -D warnings` 3-OS matrix (Ubuntu / Windows / macOS) 에서 강제
   - Over-allow audit (H1): 101건 `#[allow(clippy::...)]` 전수 감사 결과 → unnecessary allow 1건 제거 (probe-device `pixel_to_point`), cast_* SAFETY 주석 누락 9건 보강, stub `unnecessary_literal_bound` RATIONALE 3건 추가. 시리즈 누적 100건 `#[allow]` 모두 rationale 존재 확인
-  - Proto 예외: `proto/probe-proto` 는 tonic-build auto-generated 이므로 workspace lints 미적용 (명시적 NOTE 주석 추가). 이는 Appendix C 의 단 하나의 workspace 예외
+  - Proto 예외: `proto/probe-proto` 는 tonic-build auto-generated 이므로 workspace lints 미적용 (명시적 NOTE 주석 추가)
+  - FFI 예외 (TASK-124, 2026-04-22 #047): `core/probe-system` 은 workspace `unsafe_code="forbid"` 대신 자체 `[lints.rust] unsafe_code="deny"` + Windows PDH FFI 모듈만 `#[allow(unsafe_code, reason=...)]` 적용. 선례 패턴 재사용
 
-### C.9 Proto 예외 (Auto-generated 코드)
+### C.9 Workspace Lints 예외 (Auto-generated / FFI 코드)
 
-`proto/probe-proto/Cargo.toml` 은 **workspace lints 에서 의도적으로 제외**. 이유: tonic-build 가 빌드 시 생성하는 gRPC 코드가 pedantic clippy 규칙을 따르지 않음 (ex: `too_many_lines` 117건). 공식 tonic 도 같은 접근. 해당 크레이트의 Cargo.toml 에 NOTE 주석으로 근거 명시. 다른 auto-generated 크레이트 추가 시 동일 패턴 적용.
+두 가지 카테고리의 workspace lints 예외가 존재한다. 추가 예외는 본 섹션에 먼저 등록한 뒤 Cargo.toml 에 반영한다.
+
+**(1) Auto-generated 코드**: `proto/probe-proto/Cargo.toml` 은 workspace lints 에서 의도적으로 제외. tonic-build 가 빌드 시 생성하는 gRPC 코드가 pedantic clippy 규칙을 따르지 않음 (ex: `too_many_lines` 117건). 공식 tonic 도 같은 접근. 해당 크레이트의 Cargo.toml 에 NOTE 주석으로 근거 명시. 다른 auto-generated 크레이트 추가 시 동일 패턴 적용.
+
+**(2) FFI 코드 (TASK-124 신규)**: `core/probe-system/Cargo.toml` 은 workspace `unsafe_code="forbid"` 를 자체 `unsafe_code="deny"` 로 완화 (forbid 는 `#[allow]` 로 override 불가). Windows PDH FFI (`src/io_backend.rs` `windows_pdh` 모듈) 에 한정하여 모듈 레벨 `#[allow(unsafe_code, reason="...")]` + 각 `unsafe` 블록에 `// SAFETY:` 주석 부착. 그 외 코드 경로는 workspace 기본 lints 유지. 신규 FFI 크레이트 추가 시 동일 패턴 적용 (예외 범위는 FFI 블록 최소 단위, crate-wide `#![allow]` 금지).
