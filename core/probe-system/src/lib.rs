@@ -22,7 +22,7 @@
 //! | [`MemoryIndicators::available_ratio`] | "How much headroom is left?" | `[0.0, 1.0]` | `available / total` from sysinfo. |
 //! | [`MemoryIndicators::swap_in_use_ratio`] | "Are we thrashing?" | `Option<[0.0, 1.0]>` | `swap_used / swap_total` (`None` if no swap). |
 //! | [`DiskIndicators::available_ratio`] | "Is this mount filling up?" | `[0.0, 1.0]` | `available / total` per mount. |
-//! | [`IoIndicators::saturation`] | "Is storage keeping up?" | `[0.0, 1.0]` | **Not populated** in this revision — `SystemSnapshot::io` is always `None`. |
+//! | [`IoIndicators::saturation`] | "Is storage keeping up?" | `[0.0, 1.0]` | Linux: `/proc/pressure/io` (`some avg10`). Windows: PDH `\PhysicalDisk(_Total)\% Disk Time`. macOS / other: `None`. |
 //!
 //! # Recommended thresholds (platform-independent)
 //!
@@ -57,6 +57,9 @@
 pub mod error;
 pub mod stub;
 pub mod types;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod io_backend;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sysinfo_backend;

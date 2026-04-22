@@ -8,6 +8,7 @@
 //! counters; we translate them into the consumer-facing indicators defined
 //! in [`crate::types`].
 
+use crate::io_backend::IoBackend;
 use crate::{
     CpuIndicators, DiskIndicators, MemoryIndicators, SystemError, SystemMonitorPort, SystemSnapshot,
 };
@@ -22,6 +23,7 @@ pub struct SysinfoBackend {
     system: System,
     disks: Disks,
     epoch: Instant,
+    io: IoBackend,
 }
 
 impl SysinfoBackend {
@@ -41,10 +43,12 @@ impl SysinfoBackend {
     pub fn new() -> Result<Self, SystemError> {
         let system = System::new_all();
         let disks = Disks::new_with_refreshed_list();
+        let io = IoBackend::new();
         Ok(Self {
             system,
             disks,
             epoch: Instant::now(),
+            io,
         })
     }
 
@@ -156,7 +160,7 @@ impl SystemMonitorPort for SysinfoBackend {
             cpu,
             memory,
             disks,
-            io: None,
+            io: self.io.sample(),
         })
     }
 }
@@ -211,7 +215,17 @@ mod tests {
         assert!(snap.memory.is_some(), "memory should be present");
         assert!(snap.disks.is_some(), "disks enumeration returns Some(_)");
         assert!(snap.core_count > 0, "core_count must be positive");
-        assert!(snap.io.is_none(), "io is not populated in this revision");
+        // `io` is platform-dependent: Linux with PSI will populate it;
+        // Windows may need warmup (2nd sample) before returning Some;
+        // macOS returns None. Either `Some` or `None` is a legitimate
+        // outcome for a single-shot test.
+        if let Some(io) = snap.io {
+            assert!(
+                (0.0..=1.0).contains(&io.saturation),
+                "io.saturation out of [0,1]: {}",
+                io.saturation
+            );
+        }
     }
 
     #[test]
