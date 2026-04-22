@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | MS-004 (In Progress, Infra/Quality Phase F Done) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-20 (#044) |
-| 참조 세션 로그 | session_2026-04-20_007.md (#044) |
+| 활성 Milestone | MS-004 (In Progress, Infra/Quality Phase G Done — workspace 0 warnings 달성) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
+| 마지막 갱신일 | 2026-04-22 (#045) |
+| 참조 세션 로그 | session_2026-04-22_001.md (#045) |
 
 ---
 
@@ -26,7 +26,8 @@
 | TASK-123D | Clippy Drift Cleanup — Phase D (probe-robot) | MS-004 (Infra/Quality) | **Done** | 100% (이 세션 내 완료, 54→0) | 없음 |
 | TASK-123E | Clippy Drift Cleanup — Phase E (probe-localization-reflector + probe-perception-traversal-grid) | MS-004 (Infra/Quality) | **Done** | 100% (43 → 0, 1162 tests 유지) | 없음 |
 | TASK-123F | Clippy Drift Cleanup — Phase F (probe-navigation-hierarchical-mppi + probe-runtime) | MS-004 (Infra/Quality) | **Done** | 100% (79 → 0, 1162 tests 유지) | 없음 |
-| TASK-123G~H | Per-crate 수동 정리 → 최종 검증 + CI gate | MS-004 (Infra/Quality) | Planned | 0% | 없음 |
+| TASK-123G | Clippy Drift Cleanup — Phase G (probe-tests + vda5050 + adapter + adapter-sim + event + filter) | MS-004 (Infra/Quality) | **Done** | 100% (30 → 0, 10 files +77/-0, 1162 tests 유지, approx 5차 연기 최종) | 없음 |
+| TASK-123H | Clippy Drift Cleanup — Phase H (Final Verification + CI `-D warnings` Gate) | MS-004 (Infra/Quality) | Planned | 0% | 없음 |
 
 ---
 
@@ -74,6 +75,7 @@
 | #038 | 2026-04-20 | **TASK-123A 착수 + 완료** — Clippy Drift Cleanup 시리즈 Phase A (Policy & Convention). 가칭 `TASK-clippy-drift-1.94` 를 정식 네이밍 규약 (TASK-번호{Phase letter}) 에 따라 **TASK-123A~H 8-Phase 시리즈** 로 재편. Scope 재확인: 메모리 "~70건 drift" 는 1.94 신규 lint 부분집합, 추정 전체 = **~400건 (14 크레이트, `pedantic="warn"` 이 TASK-001 부터 누적)**. Essence Q1~Q7 Human 승인 (Hybrid 전략 / No ADR / min scope `#[allow]` / mandatory rationale / `approx` crate for test float_cmp / SAFETY-style cast comments / tests 포함). 산출물: (1) `coding_convention.md` Appendix C (Clippy Policy + `#[allow]` Convention + Lint Triage Matrix, C.1~C.8) (2) `tasks/TASK-123A.md` full + TASK-123B~H.md stubs (3) `task_registry.md` MS-004 Infra/Quality 서브섹션 + 8 rows (4) `MS-004` milestone Infra/Quality 섹션 (5) project_state / my_state / 세션 로그 sync. **테스트 델타 0 (문서 + task 등록 only)**. | MS-004 Infra/Quality | TASK-123A | **Done (Phase A)** |
 | #039 | 2026-04-20 | **TASK-123B Done** — Workspace Auto-fix Pass. baseline 실측 **537 warnings** (TASK-123A 추정 ~400 대비 +137, 대부분 robot/navigation/runtime 3 크레이트 집중). `cargo clippy --fix --workspace --allow-dirty --all-targets` + `cargo fmt --all` 일괄. **39 files +374/-384**. Post: **247 warnings** (-290, -54%, 성공기준 ≥200 초과). 회귀 0 (1162 passed / 0 failed / 2 ignored). Policy 점검 통과 — `#[allow]`/`#![allow]` 신규 0, 신규 `as` cast 0. 변환된 주요 lint: doc_markdown / uninlined_format_args / cast_lossless / single_match_else (→if let else, semantic 등가) / manual_midpoint / range_plus_one / cloned_instead_of_copied / bool_to_int_with_if / #[must_use] / trait impl `&str`→`&'static str`. Phase C~G 입력용 per-crate 잔여 집계표 `tasks/TASK-123B.md` 에 기록 (robot 54 / navigation 40 / runtime 45 / device 7 / tests 9 / perception 25 / localization 17 / math 6 / vda5050 8 / adapter 5 / adapter-sim 5 / event 2 / filter 1 / profile 0). Commits: `c3b3a42` (refactor) + docs sync. 다음: TASK-123C (device + math, `approx` 첫 도입) | MS-004 Infra/Quality | TASK-123B | **Done (Phase B)** |
 | #040 | 2026-04-20 | **TASK-123C Done** — Phase C (probe-device + probe-math). 13 warnings → 0 (device 7 + math 6). **4 files +63/-5**. probe-device: 5x `missing_errors_doc` 를 `# Errors` 섹션 추가로 해결 + 2x `float_cmp` 는 `MountingPosition::ORIGIN` bit-exact sentinel `#[allow]` + RATIONALE. probe-math: `many_single_char_names` (Quaternion `w,x,y,z`) + `similar_names` 2건 (`sinr_cosp/siny_cosp`, `cosr_cosp/cosy_cosp` Euler ZYX 관례) + `float_cmp` 3건 (`inverse_odometry_exact` dt=0 short-circuit sentinel) 모두 `#[allow]` + RATIONALE. **approx 크레이트 도입 연기 결정** — 계획서의 "첫 도입 예상" 은 실제 triage 결과 모두 bit-exact sentinel 로 판명되어 Appendix C.3 상 `#[allow]` 가 올바름. 첫 non-sentinel 비교 지점 (Phase D~G 중) 으로 도입 연기. 1162 tests 유지 (0 failed). knowledge_base 인사이트 #5 승격 (float_cmp bit-exact vs. tolerance 분기 규약). 대화 규칙 피드백 수용 — 한국어 존댓말 대화체 메모리 저장 (`feedback_tone_formal_korean.md`). 다음: TASK-123D (probe-robot 54) | MS-004 Infra/Quality | TASK-123C | **Done (Phase C)** |
+| #045 | 2026-04-22 | **TASK-123G Done** — Phase G (probe-tests + probe-adapter-vda5050 + probe-adapter + probe-adapter-sim + probe-event + probe-filter). 30 → 0 warnings. **10 files +77/-0**. (a) float_cmp 27건 fn-level `#[allow]` + RATIONALE — **3 sub-pattern**: (i) **literal pass-through 19건** (`TaskSpec.with_param` / `AgvPosition` literal / JSON serde → 필드 strict 비교), (ii) **paused-state snapshot 4건** (Pause 인터럽트 contract — byte-for-byte freeze), (iii) **determinism 3건** (`sim_adapter_position_determinism` seed=42 두 실행 byte-identical 검증 — tolerance 시 determinism 회귀 은폐). (b) too_many_lines 2건 (`all_variants_serde_roundtrip` 112/100 + `type_name_matches_serde_tag_for_all_variants` 119/100 — exhaustive variant enum) fn-level `#[allow]`. (c) cast_precision_loss 1건 (`lwma.rs:368 (i+1) as f64`, `i ≤ 5`) fn-level `#[allow]` + SAFETY. **approx 크레이트 5차 연기 — 최종** — 시리즈 누적 (C+D+E+F+G = 74건 float_cmp) 중 approx 후보 0건. production path tolerance 비교 첫 등장 시점으로 최종 이월. knowledge_base 인사이트 #5 에 "Phase G 3 sub-pattern + 최종 결론" 추가. **workspace 누적 537 → 0 warnings 달성**. 1162 tests 유지 | MS-004 Infra/Quality | TASK-123G | **Done (Phase G)** |
 | #044 | 2026-04-20 | **TASK-123F Done** — Phase F (probe-navigation-hierarchical-mppi + probe-runtime). 79 → 0 warnings. **9 files +162/-19**. (a) cast_* 21건 fn-level `#[allow]` + SAFETY (A* 좌표 wrap + usize→u8 direction idx + cost normalization bounded + epoch.elapsed u128→u64). (b) similar_names 3건 (A* search + planner/smoother 통합 테스트). (c) float_cmp 4건 sentinel `#[allow]` (same-cell 0.0, determinism bit-exact seed, GoalCost far-early-return). (d) **manual_let_else 4건 실제 fix** (node_link.rs 3 + mppi.rs 1). (e) **needless_pass_by_value 20건** fn-level `#[allow]` (thread body 소유 자원). (f) **# Panics/# Errors 섹션 15건 추가** (mutex poisoning, spawn panic, join error). (g) **used_underscore_binding 2건 rename fix** (async_bridge test). **approx 4차 연기** — Phase F float_cmp 4건 전부 bit-exact sentinel. 시리즈 누적 47건에서 approx 후보 0건, Phase G 마지막 기회. workspace 잔여 114 → 30. 1162 tests 유지 | MS-004 Infra/Quality | TASK-123F | **Done (Phase F)** |
 | #043 | 2026-04-20 | **TASK-123E Done** — Phase E (probe-localization-reflector + probe-perception-traversal-grid). 세션 #042 Low finding 정정 8곳 ("12 test 함수" → "15 test 함수") 선행 수행. 실측 43 → 0 warnings (localization 18 + perception 25). cast_* 30건 SAFETY + `#[allow]`, similar_names 6건 (Procrustes / AABB / weighted sum / 삼각 거리) fn-level `#[allow]`+RATIONALE, **manual_let_else 2건 실제 fix** (let-else 변환), **missing_fields_in_debug** impl-level `#[allow]` (TraversalGrid cells Vec 의도적 생략). **approx 3차 연기** — float_cmp 0건. knowledge_base 인사이트 #5 "float_cmp 없음" 3분기 추가. workspace 잔여 157 → 114. 1162 tests 유지 | MS-004 Infra/Quality | TASK-123E | **Done (Phase E)** |
 | #042 | 2026-04-20 | TASK-123D Post-Commit Review — `b7ee72c` + `0cce979` 커밋 재검증. clippy -p probe-robot 0 warnings + workspace 1162 passed 재확인. **Low finding 1건** 식별 (`float_cmp` triage 요약 "12 test 함수" vs 실측 15곳 불일치, 8곳 표기 정정 필요). 세션 #043 으로 이월 후 일괄 정정 | MS-004 Infra/Quality | TASK-123D | Closed |
@@ -83,9 +85,8 @@
 
 ## 다음 시작점
 
-1. **TASK-123F 착수** (Phase F — probe-navigation-hierarchical-mppi + probe-runtime): 잔여 85건 (navigation 40 + runtime 45). MPPI 수식 관례 `similar_names`/`many_single_char_names` 다수 예상. **`approx` 도입 1차 후보 지점** (첫 non-sentinel float 비교 가능성). 실제 triage 결과에 따라 도입 여부 결정
-2. **TASK-123G 순차 실행** (probe-tests 9 + adapter/sim/vda5050/event/filter 21 = 30)
-3. **TASK-123H** (최종 검증 + CI `-D warnings` gate 수립)
+1. **TASK-123H 착수** (Phase H — 최종 검증 + CI `-D warnings` gate): workspace 전체 0 warnings 기준선 pin + CI 에 `-D warnings` 도입 + Appendix C "verified" 표기. Phase G 에서 달성한 0 warnings 의 regression gate 확립
+2. (완료됨) ~~TASK-123G~~ — Done 2026-04-22 (30 → 0, approx 5차 연기 최종)
 4. **ADR-005 Amendment #3** (세션 #037 Human 승인, RV-103-01 / RSK-009 단기 착수): Thermal safety grade 독립 경로 설계 + 코드 반영
 5. MS-004 Phase 5 남은 Task: **TASK-100** (probe-system, Forge) + **TASK-103R** (Safety Integration Test Scenarios 확장, Sage) 병렬
 6. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
