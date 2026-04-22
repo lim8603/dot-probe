@@ -10,6 +10,7 @@ members = [
     "core/probe-device",
     "core/probe-robot",
     "core/probe-runtime",
+    "core/probe-system",
     "core/probe-tests",
     # Port trait crates (1 trait = 1 core crate)
     "core/probe-localization",

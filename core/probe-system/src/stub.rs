@@ -1,0 +1,178 @@
+//! Deterministic fixture implementation of [`crate::SystemMonitorPort`].
+//!
+//! `StubSystemMonitor` replays a pre-built queue of snapshots for tests. It
+//! never calls the OS and therefore compiles on every target, including wasm.
+
+use crate::{SystemError, SystemMonitorPort, SystemSnapshot};
+use std::collections::VecDeque;
+
+/// Deterministic stub for [`SystemMonitorPort`] backed by a queue of
+/// pre-built snapshots.
+///
+/// When the queue is exhausted, behavior depends on [`StubExhaustion`]
+/// configured at construction:
+/// - `RepeatLast`: repeat the last snapshot indefinitely (useful for
+///   steady-state tests).
+/// - `ErrorAfter`: return [`SystemError::Refresh`] (useful for exercising
+///   error-handling paths).
+#[derive(Debug)]
+pub struct StubSystemMonitor {
+    queue: VecDeque<SystemSnapshot>,
+    last: Option<SystemSnapshot>,
+    exhaustion: StubExhaustion,
+}
+
+/// Behavior when the stub's pre-built queue runs out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StubExhaustion {
+    /// Repeat the last snapshot forever. Requires at least one enqueued
+    /// snapshot or the first call returns an error.
+    RepeatLast,
+    /// Return [`SystemError::Refresh`] on every call past the last one.
+    ErrorAfter,
+}
+
+impl StubSystemMonitor {
+    /// Create a stub that repeats the last snapshot once the queue is empty.
+    #[must_use]
+    pub fn repeating(snapshots: Vec<SystemSnapshot>) -> Self {
+        Self {
+            queue: snapshots.into(),
+            last: None,
+            exhaustion: StubExhaustion::RepeatLast,
+        }
+    }
+
+    /// Create a stub that errors after the queue is drained.
+    #[must_use]
+    pub fn erroring(snapshots: Vec<SystemSnapshot>) -> Self {
+        Self {
+            queue: snapshots.into(),
+            last: None,
+            exhaustion: StubExhaustion::ErrorAfter,
+        }
+    }
+
+    /// Remaining queued snapshots.
+    #[must_use]
+    pub fn remaining(&self) -> usize {
+        self.queue.len()
+    }
+}
+
+impl SystemMonitorPort for StubSystemMonitor {
+    fn snapshot(&mut self) -> Result<SystemSnapshot, SystemError> {
+        if let Some(next) = self.queue.pop_front() {
+            self.last = Some(next.clone());
+            return Ok(next);
+        }
+        match self.exhaustion {
+            StubExhaustion::RepeatLast => self.last.clone().ok_or_else(|| {
+                SystemError::Refresh("stub queue empty, no last snapshot".to_string())
+            }),
+            StubExhaustion::ErrorAfter => {
+                Err(SystemError::Refresh("stub queue exhausted".to_string()))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CpuStat, LoadAverage, MemoryStat, SystemSnapshot};
+
+    fn make_snap(ts: u64) -> SystemSnapshot {
+        SystemSnapshot {
+            timestamp_ms: ts,
+            cpu: Some(CpuStat {
+                core_count: 4,
+                global_usage_percent: 10.0,
+            }),
+            memory: Some(MemoryStat {
+                total_bytes: 1024,
+                used_bytes: 512,
+                available_bytes: 512,
+                swap_total_bytes: 0,
+                swap_used_bytes: 0,
+            }),
+            disks: Some(vec![]),
+            load_average: LoadAverage::default(),
+            uptime_seconds: ts / 1000,
+        }
+    }
+
+    #[test]
+    fn drains_queue_in_order() {
+        let mut stub = StubSystemMonitor::repeating(vec![make_snap(1), make_snap(2), make_snap(3)]);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 1);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 2);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 3);
+    }
+
+    #[test]
+    fn repeating_replays_last_after_drain() {
+        let mut stub = StubSystemMonitor::repeating(vec![make_snap(7)]);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 7);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 7);
+        assert_eq!(stub.snapshot().unwrap().timestamp_ms, 7);
+    }
+
+    #[test]
+    fn erroring_returns_refresh_error_after_drain() {
+        let mut stub = StubSystemMonitor::erroring(vec![make_snap(1)]);
+        assert!(stub.snapshot().is_ok());
+        let err = stub.snapshot().unwrap_err();
+        assert!(matches!(err, SystemError::Refresh(_)));
+    }
+
+    #[test]
+    fn empty_repeating_stub_errors_on_first_call() {
+        let mut stub = StubSystemMonitor::repeating(vec![]);
+        assert!(stub.snapshot().is_err());
+    }
+
+    #[test]
+    fn remaining_reflects_queue_length() {
+        let stub = StubSystemMonitor::repeating(vec![make_snap(1), make_snap(2)]);
+        assert_eq!(stub.remaining(), 2);
+    }
+
+    #[test]
+    fn remaining_decreases_as_snapshots_consumed() {
+        let mut stub = StubSystemMonitor::repeating(vec![make_snap(1), make_snap(2)]);
+        let _ = stub.snapshot();
+        assert_eq!(stub.remaining(), 1);
+        let _ = stub.snapshot();
+        assert_eq!(stub.remaining(), 0);
+    }
+
+    #[test]
+    fn erroring_preserves_error_after_multiple_calls() {
+        let mut stub = StubSystemMonitor::erroring(vec![]);
+        assert!(stub.snapshot().is_err());
+        assert!(stub.snapshot().is_err());
+    }
+
+    #[test]
+    fn repeating_clones_last_snapshot() {
+        let mut stub = StubSystemMonitor::repeating(vec![make_snap(42)]);
+        let a = stub.snapshot().unwrap();
+        let b = stub.snapshot().unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn stub_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<StubSystemMonitor>();
+    }
+
+    #[test]
+    fn stub_works_for_wasm_target_compilation() {
+        // Compile-time smoke: StubSystemMonitor has no cfg gates, so this
+        // test exists primarily to document that wasm consumers can use it.
+        let mut stub = StubSystemMonitor::repeating(vec![make_snap(0)]);
+        assert!(stub.snapshot().is_ok());
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "probe-system"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OS resource monitoring utility for Probe — CPU / memory / disk / load average / uptime via sysinfo wrapping. Used by Agent (MS-008) and Robot Server self-protection paths."
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+# NOTE: sysinfo does not compile to wasm32; the `SysinfoBackend` impl is cfg-gated
+# off for wasm targets. Consumers compiling for wasm must use `StubSystemMonitor`
+# or wrap `SystemMonitorPort` with their own backend.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sysinfo = "0.38"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
