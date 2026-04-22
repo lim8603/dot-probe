@@ -1,29 +1,56 @@
 //! OS resource monitoring utility for Probe.
 //!
 //! `probe-system` provides a pull-only snapshot API over OS resources (CPU,
-//! memory, disk, load average, uptime). It is a **pure data producer**:
-//! consumers (Agent telemetry, Robot Server self-protection) translate the
-//! snapshot into their own event domains (`ProbeEvent`, `AlarmGrade`, gRPC
-//! telemetry). `probe-system` itself does not emit events or apply thresholds.
+//! memory, disk, I/O). It is a **pure data producer** in the sense of having
+//! no side effects (no event emission, no threshold evaluation, no alarm
+//! routing), but it is **not** raw: the crate's core responsibility is to
+//! normalize platform-specific semantics at the source so that consumers
+//! (Agent telemetry, Robot Server self-protection) can apply a single
+//! threshold policy without branching on the host OS.
+//!
+//! # Consumer indicator catalog
+//!
+//! Every [`SystemSnapshot`] field is defined in terms of a consumer-facing
+//! question. Platform implementations map the native counter to the common
+//! meaning; ambiguous cases become `Option::None` rather than fabricated
+//! numbers.
+//!
+//! | Indicator | Consumer question | Range | Platform derivation |
+//! |-----------|-------------------|-------|---------------------|
+//! | [`CpuIndicators::utilization`] | "Is the CPU busy?" | `[0.0, 1.0]` | Global non-idle fraction (sysinfo). |
+//! | [`CpuIndicators::pressure`] | "Is demand exceeding capacity?" | `[0.0, ∞)` | Unix: `max(0, load_avg.one / core - 1.0)`; Windows: `cpu_queue / core`. |
+//! | [`MemoryIndicators::available_ratio`] | "How much headroom is left?" | `[0.0, 1.0]` | `available / total` from sysinfo. |
+//! | [`MemoryIndicators::swap_in_use_ratio`] | "Are we thrashing?" | `Option<[0.0, 1.0]>` | `swap_used / swap_total` (`None` if no swap). |
+//! | [`DiskIndicators::available_ratio`] | "Is this mount filling up?" | `[0.0, 1.0]` | `available / total` per mount. |
+//! | [`IoIndicators::saturation`] | "Is storage keeping up?" | `[0.0, 1.0]` | **Not populated** in this revision — `SystemSnapshot::io` is always `None`. |
+//!
+//! # Recommended thresholds (platform-independent)
+//!
+//! Consumers should treat these as starting points; individual deployments
+//! may need tighter or looser limits based on workload.
+//!
+//! | Indicator | Caution | Warning | Danger |
+//! |-----------|---------|---------|--------|
+//! | `cpu.utilization` | `> 0.70` | `> 0.85` | `> 0.95` sustained 30 s+ |
+//! | `cpu.pressure` | `> 0.3` | `> 0.7` | `> 1.0` |
+//! | `memory.available_ratio` | `< 0.20` | `< 0.10` | `< 0.05` |
+//! | `memory.swap_in_use_ratio` | `> 0.10` | `> 0.30` | `> 0.50` |
+//! | `disk.available_ratio` | `< 0.20` | `< 0.10` | `< 0.05` |
 //!
 //! # Design
+//!
 //! - [`SystemMonitorPort`] is the trait consumers depend on.
 //! - [`SysinfoBackend`] is the real implementation, wrapping the `sysinfo`
-//!   crate. Not compiled on wasm targets.
+//!   crate and applying platform-specific normalization. Not compiled on
+//!   wasm targets.
 //! - [`StubSystemMonitor`] is a deterministic fixture for tests.
 //!
 //! # Performance
+//!
 //! `sysinfo::System::refresh_*` acquires an internal lock and issues OS
 //! syscalls (milliseconds on typical hardware). Callers **must not** invoke
 //! `snapshot()` from hard-real-time threads (e.g. the 100 Hz safety loop);
 //! schedule it on a slow cadence thread or the Agent scheduler instead.
-//!
-//! # Platform notes
-//! - Load average on Windows is emulated via the `\System\Cpu Queue Length`
-//!   PDH counter (psutil-compatible). The numeric value differs in meaning
-//!   from Unix load average; tune consumer thresholds per platform.
-//! - Some disk properties (mount points, filesystem names) vary across
-//!   platforms; [`DiskStat`] captures the common subset.
 
 #![deny(missing_docs)]
 
@@ -36,7 +63,7 @@ pub mod sysinfo_backend;
 
 pub use error::SystemError;
 pub use stub::StubSystemMonitor;
-pub use types::{CpuStat, DiskStat, LoadAverage, MemoryStat, SystemSnapshot};
+pub use types::{CpuIndicators, DiskIndicators, IoIndicators, MemoryIndicators, SystemSnapshot};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use sysinfo_backend::SysinfoBackend;

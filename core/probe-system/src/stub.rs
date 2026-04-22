@@ -80,25 +80,29 @@ impl SystemMonitorPort for StubSystemMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CpuStat, LoadAverage, MemoryStat, SystemSnapshot};
+    use crate::{CpuIndicators, MemoryIndicators, SystemSnapshot};
 
     fn make_snap(ts: u64) -> SystemSnapshot {
         SystemSnapshot {
             timestamp_ms: ts,
-            cpu: Some(CpuStat {
-                core_count: 4,
-                global_usage_percent: 10.0,
+            core_count: 4,
+            uptime_seconds: ts / 1000,
+            cpu: Some(CpuIndicators {
+                utilization: 0.10,
+                pressure: 0.0,
+                global_usage_raw_percent: 10.0,
             }),
-            memory: Some(MemoryStat {
+            memory: Some(MemoryIndicators {
                 total_bytes: 1024,
                 used_bytes: 512,
                 available_bytes: 512,
+                available_ratio: 0.5,
                 swap_total_bytes: 0,
                 swap_used_bytes: 0,
+                swap_in_use_ratio: None,
             }),
             disks: Some(vec![]),
-            load_average: LoadAverage::default(),
-            uptime_seconds: ts / 1000,
+            io: None,
         }
     }
 

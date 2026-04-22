@@ -1,10 +1,15 @@
 //! Real [`crate::SystemMonitorPort`] implementation wrapping the `sysinfo` crate.
 //!
 //! Not compiled on wasm targets. Call `snapshot()` from a slow-cadence thread
-//! (1–5 Hz typical) — each call triggers CPU / memory / disk refresh syscalls.
+//! (1–5 Hz typical) — each call triggers CPU / memory / disk refresh
+//! syscalls.
+//!
+//! This file is where platform normalization happens. `sysinfo` reports raw
+//! counters; we translate them into the consumer-facing indicators defined
+//! in [`crate::types`].
 
 use crate::{
-    CpuStat, DiskStat, LoadAverage, MemoryStat, SystemError, SystemMonitorPort, SystemSnapshot,
+    CpuIndicators, DiskIndicators, MemoryIndicators, SystemError, SystemMonitorPort, SystemSnapshot,
 };
 use std::time::Instant;
 use sysinfo::{Disks, MemoryRefreshKind, System};
@@ -43,31 +48,60 @@ impl SysinfoBackend {
         })
     }
 
-    fn collect_cpu(&mut self) -> Option<CpuStat> {
-        self.system.refresh_cpu_usage();
-        let core_count = self.system.cpus().len();
+    fn core_count(&self) -> usize {
+        self.system.cpus().len()
+    }
+
+    fn build_cpu_indicators(&mut self, core_count: usize) -> Option<CpuIndicators> {
         if core_count == 0 {
             return None;
         }
-        Some(CpuStat {
-            core_count,
-            global_usage_percent: self.system.global_cpu_usage(),
+        self.system.refresh_cpu_usage();
+        let raw_percent = self.system.global_cpu_usage();
+        let utilization = f64::from(raw_percent) / 100.0;
+        let la_one = System::load_average().one;
+        // SAFETY: core_count is `usize` with a real CPU upper bound (≪ 2^52),
+        // so precision loss via f64 is impossible.
+        #[allow(clippy::cast_precision_loss)]
+        let core_f = core_count as f64;
+        let pressure = platform_cpu_pressure(la_one, core_f);
+        Some(CpuIndicators {
+            utilization,
+            pressure,
+            global_usage_raw_percent: raw_percent,
         })
     }
 
-    fn collect_memory(&mut self) -> Option<MemoryStat> {
+    fn build_memory_indicators(&mut self) -> Option<MemoryIndicators> {
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::everything());
         let total = self.system.total_memory();
         if total == 0 {
             return None;
         }
-        Some(MemoryStat {
+        let available = self.system.available_memory();
+        let swap_total = self.system.total_swap();
+        let swap_used = self.system.used_swap();
+        // SAFETY: byte counts fit within `u64::MAX`; f64 precision only
+        // degrades above 2^53 bytes (~9 PB) — not reachable on realistic
+        // hosts.
+        #[allow(clippy::cast_precision_loss)]
+        let available_ratio = available as f64 / total as f64;
+        let swap_in_use_ratio = if swap_total == 0 {
+            None
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            let r = swap_used as f64 / swap_total as f64;
+            Some(r)
+        };
+        Some(MemoryIndicators {
             total_bytes: total,
             used_bytes: self.system.used_memory(),
-            available_bytes: self.system.available_memory(),
-            swap_total_bytes: self.system.total_swap(),
-            swap_used_bytes: self.system.used_swap(),
+            available_bytes: available,
+            available_ratio,
+            swap_total_bytes: swap_total,
+            swap_used_bytes: swap_used,
+            swap_in_use_ratio,
         })
     }
 
@@ -75,16 +109,30 @@ impl SysinfoBackend {
     // helper always succeeds; the `SystemSnapshot::disks` field stays
     // `Option<_>` so future backends can report enumeration failure by
     // returning `None` at the call site.
-    fn collect_disks(&mut self) -> Vec<DiskStat> {
+    fn build_disk_indicators(&mut self) -> Vec<DiskIndicators> {
         self.disks.refresh(true);
         self.disks
             .list()
             .iter()
-            .map(|d| DiskStat {
-                mount_point: d.mount_point().to_string_lossy().into_owned(),
-                name: d.name().to_string_lossy().into_owned(),
-                total_bytes: d.total_space(),
-                available_bytes: d.available_space(),
+            .map(|d| {
+                let total = d.total_space();
+                let available = d.available_space();
+                let available_ratio = if total == 0 {
+                    0.0
+                } else {
+                    // SAFETY: byte counts within u64 range, f64 precision
+                    // only degrades above 2^53 bytes — not reachable.
+                    #[allow(clippy::cast_precision_loss)]
+                    let r = available as f64 / total as f64;
+                    r
+                };
+                DiskIndicators {
+                    mount_point: d.mount_point().to_string_lossy().into_owned(),
+                    name: d.name().to_string_lossy().into_owned(),
+                    total_bytes: total,
+                    available_bytes: available,
+                    available_ratio,
+                }
             })
             .collect()
     }
@@ -92,15 +140,10 @@ impl SysinfoBackend {
 
 impl SystemMonitorPort for SysinfoBackend {
     fn snapshot(&mut self) -> Result<SystemSnapshot, SystemError> {
-        let cpu = self.collect_cpu();
-        let memory = self.collect_memory();
-        let disks = Some(self.collect_disks());
-        let la = System::load_average();
-        let load_average = LoadAverage {
-            one: la.one,
-            five: la.five,
-            fifteen: la.fifteen,
-        };
+        let core_count = self.core_count();
+        let cpu = self.build_cpu_indicators(core_count);
+        let memory = self.build_memory_indicators();
+        let disks = Some(self.build_disk_indicators());
         // SAFETY: elapsed().as_millis() returns u128; Probe process lifetimes
         // will not exceed u64::MAX milliseconds (~584 million years).
         #[allow(clippy::cast_possible_truncation)]
@@ -108,13 +151,46 @@ impl SystemMonitorPort for SysinfoBackend {
 
         Ok(SystemSnapshot {
             timestamp_ms,
+            core_count,
+            uptime_seconds: System::uptime(),
             cpu,
             memory,
             disks,
-            load_average,
-            uptime_seconds: System::uptime(),
+            io: None,
         })
     }
+}
+
+/// Platform-normalized CPU pressure derivation — Windows.
+///
+/// Exposed as a free function so unit tests can exercise the arithmetic
+/// without spinning up a real `sysinfo::System`.
+#[cfg(target_os = "windows")]
+fn platform_cpu_pressure(load_avg_one: f64, core_count: f64) -> f64 {
+    // `sysinfo` maps Windows load_average to the `\System\Cpu Queue Length`
+    // PDH counter, which excludes currently-running threads. Dividing by
+    // core count yields "extra waiting work per core" directly — no `-1.0`
+    // adjustment is needed.
+    if core_count <= 0.0 {
+        return 0.0;
+    }
+    (load_avg_one / core_count).max(0.0)
+}
+
+/// Platform-normalized CPU pressure derivation — Unix (Linux / macOS / BSD).
+///
+/// Exposed as a free function so unit tests can exercise the arithmetic
+/// without spinning up a real `sysinfo::System`.
+#[cfg(not(target_os = "windows"))]
+fn platform_cpu_pressure(load_avg_one: f64, core_count: f64) -> f64 {
+    // Unix `loadavg.one` counts R + D threads; steady state on a fully-loaded
+    // but not-backlogged system is `load == core_count`. Subtract that
+    // baseline before dividing so `0.0` means "no backlog" regardless of
+    // core count.
+    if core_count <= 0.0 {
+        return 0.0;
+    }
+    (load_avg_one / core_count - 1.0).max(0.0)
 }
 
 #[cfg(test)]
@@ -128,27 +204,105 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_produces_cpu_and_memory() {
+    fn snapshot_produces_cpu_memory_and_disks() {
         let mut backend = SysinfoBackend::new().expect("backend init");
         let snap = backend.snapshot().expect("snapshot");
-        // On any machine capable of running this test, CPU and memory are
-        // both populated. Load average / uptime may vary wildly, so we only
-        // assert presence of the always-populated items.
         assert!(snap.cpu.is_some(), "cpu should be present");
         assert!(snap.memory.is_some(), "memory should be present");
         assert!(snap.disks.is_some(), "disks enumeration returns Some(_)");
+        assert!(snap.core_count > 0, "core_count must be positive");
+        assert!(snap.io.is_none(), "io is not populated in this revision");
     }
 
     #[test]
     fn snapshot_timestamps_are_monotonic() {
         let mut backend = SysinfoBackend::new().expect("backend init");
         let a = backend.snapshot().expect("first snapshot");
-        // Spin briefly to guarantee monotonic clock advances at least 1 ms.
         std::thread::sleep(std::time::Duration::from_millis(2));
         let b = backend.snapshot().expect("second snapshot");
         assert!(
             b.timestamp_ms >= a.timestamp_ms,
             "timestamps must be monotonic"
         );
+    }
+
+    #[test]
+    fn cpu_indicators_have_bounded_utilization() {
+        let mut backend = SysinfoBackend::new().expect("backend init");
+        let snap = backend.snapshot().expect("snapshot");
+        let cpu = snap.cpu.expect("cpu present");
+        assert!(
+            (0.0..=1.0).contains(&cpu.utilization),
+            "utilization must be in [0, 1], got {}",
+            cpu.utilization
+        );
+        assert!(cpu.pressure >= 0.0, "pressure is non-negative");
+    }
+
+    #[test]
+    fn memory_indicators_have_bounded_available_ratio() {
+        let mut backend = SysinfoBackend::new().expect("backend init");
+        let snap = backend.snapshot().expect("snapshot");
+        let mem = snap.memory.expect("memory present");
+        assert!(
+            (0.0..=1.0).contains(&mem.available_ratio),
+            "available_ratio must be in [0, 1], got {}",
+            mem.available_ratio
+        );
+    }
+
+    #[test]
+    fn pressure_saturation_point_matches_platform_definition() {
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Unix: load == cores means no backlog.
+            let p = platform_cpu_pressure(4.0, 4.0);
+            assert!(p < f64::EPSILON, "Unix: load==cores means pressure 0");
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // Windows: queue==cores means pressure 1.0 (one core-worth
+            // waiting in addition to running threads).
+            let p = platform_cpu_pressure(4.0, 4.0);
+            assert!((p - 1.0).abs() < f64::EPSILON);
+        }
+    }
+
+    #[test]
+    fn pressure_rises_with_oversubscription() {
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Unix load 8 on 4 cores → (8/4) - 1 = 1.0.
+            let p = platform_cpu_pressure(8.0, 4.0);
+            assert!((p - 1.0).abs() < f64::EPSILON);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // Windows queue 8 on 4 cores → 2.0.
+            let p = platform_cpu_pressure(8.0, 4.0);
+            assert!((p - 2.0).abs() < f64::EPSILON);
+        }
+    }
+
+    #[test]
+    fn pressure_clamps_to_zero_when_core_count_is_zero() {
+        let p = platform_cpu_pressure(5.0, 0.0);
+        assert!(p < f64::EPSILON);
+    }
+
+    #[test]
+    fn pressure_never_negative_under_light_load() {
+        #[cfg(not(target_os = "windows"))]
+        {
+            // load 1 on 4 cores → raw -0.75, clamped to 0.
+            let p = platform_cpu_pressure(1.0, 4.0);
+            assert!(p < f64::EPSILON);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // queue 1 on 4 cores → 0.25.
+            let p = platform_cpu_pressure(1.0, 4.0);
+            assert!(p > 0.0 && p < 0.5);
+        }
     }
 }
