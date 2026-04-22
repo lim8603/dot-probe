@@ -25,7 +25,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-22 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-22_002.md (#046) |
+| 참조 세션 로그 | session_2026-04-22_003.md (#047) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 완료 (TASK-103 Done #037), **MS-004 Infra/Quality — TASK-123A~H 전량 완료, 시리즈 종결 (2026-04-22 #045)**. 세션 #046 (2026-04-22) 는 초기 개념 설계서(probe_concept_design.md)와 현재 진행 상황 크로스 체크를 수행하여, Simulation-First 및 Capability-based 아키텍처 등 초기 컨셉이 단단하게 안착됨을 확인함. 다음: (1) **ADR-005 Amendment #3** (RSK-009 Thermal safety 독립 경로) → (2) TASK-100 + TASK-103R 병렬 → (3) TASK-014.
+**Build Phase 진행 중.** MS-004 Phase 5 완료 (TASK-103 Done #037), **MS-004 Infra/Quality — TASK-123A~H 전량 완료, 시리즈 종결 (2026-04-22 #045)**. 세션 #047 (2026-04-22) 에서 **TASK-100 (probe-system) Done** — `SystemMonitorPort` trait + `SysinfoBackend` (sysinfo 0.38 래핑, wasm cfg-gated) + `StubSystemMonitor` + 5 타입 + `SystemError`. 6 files / +~700 LOC / 19 신규 tests. workspace 1162 → 1181 tests, clippy 0 warnings 유지. Q5 producer/consumer 분리 (probe-event 연동 안 함 — pure data producer). 다음: (1) **ADR-005 Amendment #3** (RSK-009 Thermal safety 독립 경로) → (2) TASK-103R → (3) TASK-014.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,7 +70,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| (없음) | TASK-123 시리즈 종결. 다음 후보는 ADR-005 Amendment #3 또는 TASK-100 / TASK-103R | — | — | 2026-04-22 | Human 방향 선택 대기 |
+| (없음) | TASK-100 Done (#047). 다음 후보: ADR-005 Amendment #3 / TASK-103R / TASK-014 | — | — | 2026-04-22 | Human 방향 선택 대기 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -81,7 +81,7 @@
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
 1. **ADR-005 Amendment #3** (RV-103-01 / RSK-009 단기 착수 — 세션 #037 Human 승인): Thermal safety grade 독립 경로 설계 + probe-robot 코드 반영
-2. MS-004 Phase 5 남은 Task: **TASK-100** (probe-system, Forge) + **TASK-103R** (Safety Integration Scenarios 확장, Sage) — 병렬 가능
+2. MS-004 Phase 5 남은 Task: **TASK-103R** (Safety Integration Scenarios 확장, Sage) — TASK-100 완료로 Phase 5 거의 종료
 3. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
 4. MS-010 신규 TASK 후보: `TASK-089B — BrakePort + power-logic 옵션` (Step 8 세션 #035 에서 Human 발굴)
 
@@ -90,6 +90,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #047 (2026-04-22, TASK-100 완료)**: **TASK-100 Done** — `core/probe-system/` 신규 크레이트. `sysinfo = "0.38"` 래핑 (target-gated off wasm32). `SystemMonitorPort` trait + `SysinfoBackend::new()` / `snapshot()` + `StubSystemMonitor::repeating` / `::erroring` 두 모드. 타입: `SystemSnapshot { timestamp_ms, cpu: Option<CpuStat>, memory: Option<MemoryStat>, disks: Option<Vec<DiskStat>>, load_average: LoadAverage, uptime_seconds }` — per-field Option 은 부분 실패 허용 (Q4), top-level `SystemError` (`BackendInit` / `Refresh`) 는 whole-snapshot 실패. `LoadAverage` 는 전 플랫폼 값 반환 (Windows 는 `\System\Cpu Queue Length` PDH counter 기반 근사 — 의미 차이 doc 명시). **핵심 본질 결정 Q5**: probe-system 은 pure data producer — `ProbeEvent` variant 도입 안 함 (producer/consumer 가 프로세스 경계 분리. Agent telemetry vs Robot Server AlarmGrade 로 이벤트 의미 상이). 6 files / +~700 LOC / 19 신규 tests (types 6 + stub 10 + sysinfo backend 3). workspace 1162 → 1181 tests. clippy 0 warnings 유지 (fn-level `#[allow(cast_possible_truncation)]` 1건 SAFETY + `#[allow(float_cmp)]` 1건 test RATIONALE). **성능 주의**: `snapshot()` 은 수 ms syscall — 100Hz safety_thread 금지, 1~5Hz slow thread 또는 Agent scheduler 전용. 다음: ADR-005 Amendment #3 (RSK-009)
 - **세션 #046 (2026-04-22)**: 개념 설계서(`probe_concept_design.md`)와 현재 진행 상황 크로스 체크 리뷰. Simulation-First, Capability 기반 확장, Rust 통일 및 Plugin 아키텍처 등 초기 컨셉이 훼손 없이 단단히 구현되고 있음을 확인. 향후 MS-003 및 클라이언트 연동(INT-005) 준비 제언. 다음 작업: ADR-005 Amendment #3.
 - **세션 #045 (2026-04-22, TASK-123G + TASK-123H 연속)**: **TASK-123H Done — 시리즈 종결**. Human 요청 "과도한 allow 잘 판단" 기반 전수 감사. 3 subagent (cast_* / float_cmp / 기타) 병렬 감사로 101건 → 14건 실제 조치. **핵심 발견**: `probe-device/src/types.rs` `pixel_to_point` 의 `#[allow(cast_precision_loss)]` 이 완전히 불필요 (실제 `as` cast 없음, `f64::from()` 만 사용) — 이전 Phase 잔존. 제거 + clippy 재실행으로 확인. 그 외 cast_* SAFETY 주석 9건 보강 (lwma.rs recompute_sums/weight_total/update, odometry.rs update_from_wheels, runtime.rs step, sim_robot.rs tick/tick_navigate/tick_work inline, astar.rs octile_heuristic, astar.rs simplify_collinear dir_of), stub `unnecessary_literal_bound` RATIONALE 3건 (3 core port stubs). float_cmp 7건 "missing RATIONALE" agent finding 은 전부 false positive (이미 `// RATIONALE:` 주석 존재). H1 commit `55fa969` (9 files +38/-1). H2 CI gate 실상: `.github/workflows/ci.yml:52` 에 이미 `-D warnings` 존재 — 537 warnings 상태에서는 실질 효과 없었고 Phase G 완료로 regression-gate 로 실제 작동 시작. `probe-proto` (tonic-build auto-generated) 은 workspace lints 예외로 명시 (Cargo.toml NOTE + Appendix C.9). Appendix C.8 에 "Verified at commit 55fa969" pin. 최종: `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings + `cargo test --workspace` 1162 passed + `cargo fmt --all -- --check` clean + `cargo build --workspace --release` clean. 시리즈 누적: 537 → 0 warnings, `#[allow]` 100건 rationale 전수, module-level `#![allow]` 0건, approx 미도입. 다음: ADR-005 Amendment #3 (RSK-009)
 - **세션 #045 (2026-04-22, TASK-123G 진행 단계)**: **TASK-123G Done** — probe-tests + probe-adapter-vda5050 + probe-adapter + probe-adapter-sim + probe-event + probe-filter 수동 트리아지. 실측 **30 warnings → 0** (tests 9 + vda5050 8 + adapter 5 + adapter-sim 5 + event 2 + filter 1). **10 files +77/-0**. (a) float_cmp 27건 fn-level `#[allow]` + RATIONALE — **3 sub-pattern**: (i) **literal pass-through 19건** — `TaskSpec.with_param` / `AgvPosition` literal / JSON serde 로 주입된 f64 가 변환 없이 `pos.x / updated.x / state.x` 등 strict 비교 (`mapper.rs:238-239, 370-372, 399-400`, `types.rs:350`, `vda5050_mapping.rs:34-35, 104-106`, `state.rs:179-183`, `sim_adapter.rs:401-402`, `sim_robot.rs:310`, `vda5050 types.rs:350`), (ii) **paused-state snapshot 4건** — Pause 인터럽트 contract 로 position 이 byte-for-byte freeze (`adapter_robot.rs:75`, `sim_adapter.rs:363`, `sim_robot.rs:376`), (iii) **determinism 3건** — `sim_adapter_position_determinism` 이 같은 seed=42 두 실행의 (x,y,battery) triple byte-identical 검증 (tolerance 사용 시 determinism 회귀 은폐 — approx 부적절). (b) too_many_lines 2건 (`event.rs:231 all_variants_serde_roundtrip` 112/100 + `event.rs:352 type_name_matches_serde_tag_for_all_variants` 119/100) fn-level `#[allow]` + RATIONALE — exhaustive variant enum. (c) cast_precision_loss 1건 (`lwma.rs:368 (i+1) as f64`, `i ≤ 5`) fn-level `#[allow]` + SAFETY. **approx 크레이트 5차 연기 — 최종**: 시리즈 누적 (C+D+E+F+G = 74건 float_cmp) 중 후보 0건. production path tolerance 비교 첫 등장 시점 (TASK-123H 이후 또는 MS-005) 으로 최종 이월. knowledge_base 인사이트 #5 에 "Phase G 3 sub-pattern + 최종 결론" 추가. `cargo test --workspace` **1162 passed / 0 failed / 2 ignored** (baseline 동일). `cargo clippy --workspace --all-targets` **0 warnings** (시리즈 누적 537 → 0). 다음: TASK-123H (CI `-D warnings` gate)
