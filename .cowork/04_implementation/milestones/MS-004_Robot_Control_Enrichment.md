@@ -119,7 +119,7 @@
 | TASK-123E | Phase E — probe-localization-reflector (18) + probe-perception-traversal-grid (25) = 43 → 0, 1162 tests | **Done** (2026-04-20 #043) |
 | TASK-123F | Phase F — probe-navigation-hierarchical-mppi (34) + probe-runtime (45) = 79 → 0, 9 files +162/-19, 1162 tests | **Done** (2026-04-20 #044) |
 | TASK-123G | Phase G — probe-tests (9) + vda5050 (8) + adapter (5) + adapter-sim (5) + event (2) + filter (1) = 30 → 0, 10 files +77/-0, 1162 tests, approx 5차 연기 (최종) | **Done** (2026-04-22 #045) |
-| TASK-123H | Phase H — 최종 검증 + CI `-D warnings` 강화 | Planned |
+| TASK-123H | Phase H — Final Verification + CI Gate + 101 `#[allow]` 전수 감사. 14건 실제 조치 (unnecessary 1 제거 + SAFETY 9 + RATIONALE 3 + false-pos 7). workspace 537 → 0 warnings 시리즈 종결, Appendix C.8 Verified pin, proto auto-gen 예외 C.9 명시 | **Done** (2026-04-22 #045) |
 
 ### ~~Phase 7: 고급 위치 추종~~ → **MS-012로 이관**
 

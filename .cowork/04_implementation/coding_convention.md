@@ -354,4 +354,16 @@ mod tests {
 ### C.8 검증 상태
 
 - **2026-04-20 (세션 #038)**: Appendix 확정. TASK-123B~H 실행 전이므로 "workspace 0 warnings" 는 미달성 상태.
-- (TASK-123H 완료 시 이 섹션에 "Verified at <commit-hash>" pin 추가 예정)
+- **2026-04-22 (세션 #045)** — **VERIFIED at commit `55fa969`** (TASK-123H H1 완료 시점, 이 Appendix 의 이후 docs 커밋 직전):
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings, 0 errors**
+  - `cargo test --workspace`: **1162 passed / 0 failed / 2 ignored**
+  - `cargo fmt --all -- --check`: **clean**
+  - `cargo build --workspace --release`: **clean**
+  - 시리즈 누적: 537 → 0 warnings (TASK-123A ~ TASK-123H)
+  - CI gate (`.github/workflows/ci.yml`): `cargo clippy --workspace --all-targets -- -D warnings` 3-OS matrix (Ubuntu / Windows / macOS) 에서 강제
+  - Over-allow audit (H1): 101건 `#[allow(clippy::...)]` 전수 감사 결과 → unnecessary allow 1건 제거 (probe-device `pixel_to_point`), cast_* SAFETY 주석 누락 9건 보강, stub `unnecessary_literal_bound` RATIONALE 3건 추가. 시리즈 누적 100건 `#[allow]` 모두 rationale 존재 확인
+  - Proto 예외: `proto/probe-proto` 는 tonic-build auto-generated 이므로 workspace lints 미적용 (명시적 NOTE 주석 추가). 이는 Appendix C 의 단 하나의 workspace 예외
+
+### C.9 Proto 예외 (Auto-generated 코드)
+
+`proto/probe-proto/Cargo.toml` 은 **workspace lints 에서 의도적으로 제외**. 이유: tonic-build 가 빌드 시 생성하는 gRPC 코드가 pedantic clippy 규칙을 따르지 않음 (ex: `too_many_lines` 117건). 공식 tonic 도 같은 접근. 해당 크레이트의 Cargo.toml 에 NOTE 주석으로 근거 명시. 다른 auto-generated 크레이트 추가 시 동일 패턴 적용.
