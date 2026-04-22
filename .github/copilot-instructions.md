@@ -3,11 +3,6 @@
 이 프로젝트는 **AI-Human Cowork 프레임워크** 기반으로 GitHub Copilot과 함께 개발된다.
 이 파일은 GitHub Copilot이 세션 시작 시 참조하는 **프로젝트 컨텍스트 파일**이다.
 
-> Claude Code 사용자는 프로젝트 루트의 `CLAUDE.md`를 참조한다.
-> OpenAI Codex, Cursor 사용자는 프로젝트 루트의 `AGENTS.md`를 참조한다.
-> Gemini Code Assist 사용자는 프로젝트 루트의 `GEMINI.md`를 참조한다.
-> 네 파일은 동일한 `.cowork/` 체계를 공유한다.
-
 ---
 
 ## 세션 시작 시 (Session Start Checklist)
@@ -77,27 +72,6 @@ Copilot은 다음 행동을 **별도 허락 없이 자동으로** 수행한다:
 
 ---
 
-## Copilot 사용 팁
-
-### 세션 시작
-
-VS Code에서 프로젝트를 열고, Copilot Chat 패널에서 자연스럽게 시작한다.
-
-```text
-.github/copilot-instructions.md를 읽고 현재 프로젝트 상태에서 이번 세션을 시작해줘.
-```
-
-AI가 프로젝트 현황과 활성 Intent / Milestone, Task 목록을 브리핑으로 보여주면, 원하는 작업을 선택하면 된다.
-
-### 효과적인 컨텍스트 전달
-
-```text
-.github/copilot-instructions.md를 읽고 현재 프로젝트 상태에서 이어서 진행해줘.
-TASK-003 이어서 하자.
-```
-
----
-
 ## 키워드 요약
 
 | 키워드 | 자동 동작 |
@@ -110,31 +84,3 @@ TASK-003 이어서 하자.
 | `업그레이드` | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 
 ---
-
-## 프로젝트 컨텍스트
-
-> 아래 항목은 프로젝트 시작 시 채워야 하며, 변경 시 Copilot이 자동 업데이트한다.
-
-- **프로젝트:**
-- **기술 스택:**
-- **주 언어:**
-- **핵심 문서:**
-- **현재 Phase:**
-- **마일스톤:**
-
----
-
-## AI 도구 동시 사용 안내
-
-이 프로젝트는 **GitHub Copilot, Claude Code, OpenAI Codex, Cursor, Gemini Code Assist를 동시에** 사용할 수 있도록 설계되었다.
-
-| 파일 | 읽는 도구 | 역할 |
-|------|----------|------|
-| `GEMINI.md` (프로젝트 루트) | Gemini Code Assist | Gemini 세션 진입점 |
-| `AGENTS.md` (프로젝트 루트) | OpenAI Codex | Codex 세션 진입점 |
-| `AGENTS.md` (프로젝트 루트) | Cursor | Cursor 세션 진입점 |
-| `CLAUDE.md` (프로젝트 루트) | Claude Code | Claude Code 세션 진입점 |
-| `.github/copilot-instructions.md` | GitHub Copilot | Copilot 세션 진입점 |
-| `.cowork/` 전체 | 공통 | 프로젝트 컨텍스트 공유 저장소 |
-
-다섯 도구 모두 동일한 `.cowork/` 문서를 참조하며, OpenAI Codex와 Cursor는 같은 `AGENTS.md`를 공유하므로 **어느 도구를 사용하든 일관된 협업 규칙이 적용된다.**
