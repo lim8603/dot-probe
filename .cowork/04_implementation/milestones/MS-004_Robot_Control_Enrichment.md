@@ -90,7 +90,7 @@
 | TASK-037 | 알람 시스템 (AlarmGrade 5단계 + Debounce + AlarmManager) | Done |
 | TASK-038 | TransformTree (map→odom→base_link) | Done |
 | TASK-039 | 필터 크레이트 (ScalarFilter + Ewma/Lwma + PoseFilter) | Done |
-| TASK-100 | probe-system (OS 모니터링 유틸: CPU/메모리/디스크/load average/uptime) | **Done** (2026-04-22 #047, 6 files +~700 LOC, 19 신규 tests, workspace 1181 tests, clippy 0 warnings) |
+| TASK-100 | probe-system (OS 모니터링 유틸: 정규화 지표, sysinfo 래핑) | **Done** (2026-04-22 #047 + mid-session redesign, 6 files +~900 LOC, 27 신규 tests, workspace 1189 tests, clippy 0 warnings, Q7 플랫폼 의미 정규화 도입) |
 | TASK-101 | BmsPort trait (SoC/SoH/전압/전류/셀 온도/보호 플래그 23) | Done (+Amendment 2026-04-18 #032 — DCL/CCL + CURRENT_LIMIT_REPORTING) |
 | TASK-102 | ContactorPort (Main/Charge contactor 이중화 제어) | Done |
 | TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | **Done (2026-04-18 #037)** |
