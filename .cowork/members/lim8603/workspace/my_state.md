@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (In Progress, **Infra/Quality 시리즈 종결 — TASK-123A~H 전량 Done**) / MS-003 (Planned) / MS-005 (Planned) / MS-009~011 (Planned) |
-| 마지막 갱신일 | 2026-04-22 (#047) |
-| 참조 세션 로그 | session_2026-04-22_003.md (#047) |
+| 마지막 갱신일 | 2026-04-23 (#048) |
+| 참조 세션 로그 | session_2026-04-23_001.md (#048) |
 
 ---
 
@@ -30,6 +30,7 @@
 | TASK-123H | Clippy Drift Cleanup — Phase H (Over-allow Audit + Final Verification + CI `-D warnings` Gate) | MS-004 (Infra/Quality) | **Done** | 100% (101 `#[allow]` 전수 감사 → 14건 실제 조치, Appendix C.8 Verified at `55fa969`, 시리즈 종결) | 없음 |
 | TASK-100 | probe-system (OS 모니터링 유틸: 정규화 지표, sysinfo 래핑) | MS-004 (Phase 5) | **Done** | 100% (6 files +~900 LOC, 27 신규 tests, workspace 1189 tests, clippy 0, mid-session redesign — Q7 플랫폼 정규화) | 없음 |
 | TASK-124 | probe-system I/O saturation (Linux PSI + Windows PDH) | MS-004 (Phase 5) | **Done** | 100% (io_backend.rs ~300 LOC, +3~6 tests, workspace 1192 tests, clippy 0, unsafe_code 예외 Appendix C.9 선례) | 없음 |
+| TASK-125 | Thermal Safety Grade 독립 경로 (RSK-009) — ADR-005 Amendment #3 수반 | MS-004 (Phase 5) | **In Progress** | 20% (Phase A Done — Essence Q1~Q7 Human 승인, ADR Amendment 섹션 작성, TASK 등록, docs sync). Phase B~E 후속 | 없음 |
 
 ---
 
@@ -85,18 +86,17 @@
 | #043 | 2026-04-20 | **TASK-123E Done** — Phase E (probe-localization-reflector + probe-perception-traversal-grid). 세션 #042 Low finding 정정 8곳 ("12 test 함수" → "15 test 함수") 선행 수행. 실측 43 → 0 warnings (localization 18 + perception 25). cast_* 30건 SAFETY + `#[allow]`, similar_names 6건 (Procrustes / AABB / weighted sum / 삼각 거리) fn-level `#[allow]`+RATIONALE, **manual_let_else 2건 실제 fix** (let-else 변환), **missing_fields_in_debug** impl-level `#[allow]` (TraversalGrid cells Vec 의도적 생략). **approx 3차 연기** — float_cmp 0건. knowledge_base 인사이트 #5 "float_cmp 없음" 3분기 추가. workspace 잔여 157 → 114. 1162 tests 유지 | MS-004 Infra/Quality | TASK-123E | **Done (Phase E)** |
 | #042 | 2026-04-20 | TASK-123D Post-Commit Review — `b7ee72c` + `0cce979` 커밋 재검증. clippy -p probe-robot 0 warnings + workspace 1162 passed 재확인. **Low finding 1건** 식별 (`float_cmp` triage 요약 "12 test 함수" vs 실측 15곳 불일치, 8곳 표기 정정 필요). 세션 #043 으로 이월 후 일괄 정정 | MS-004 Infra/Quality | TASK-123D | Closed |
 | #041 | 2026-04-20 | **TASK-123D Done** — Phase D (probe-robot). 54 warnings → 0. **10 files +118/-14**. (a) float_cmp 37건: 15 test 함수 (`min_coerces_nan_inputs_to_zero` / `min_speed_dead_zone` / `scurve_stop_resets_acceleration` / `sanitize_accel_cap_behaviour` / `sanitize_velocity_factor_behaviour` / `readiness_3stage_default` / `readiness_custom_thresholds` / `readiness_blocks_drive_when_misaligned` / `initial_position` / `reset_position` / `advance_on_arrival` / `differential_ignores_lateral` / `config_builder` / `speed_limit_none_no_restriction` / `velocity_command_zero`) 에 함수/블록 단위 `#[allow(clippy::float_cmp)]` + RATIONALE — 5 패턴 (생성자 pass-through / 대수 통과 / stepwise 함수 / architectural contract / sentinel 반환). (b) cast_* 11건: `runtime.rs` battery drain (u64→f64, delta_ms bound) / `types.rs` world_to_grid (`f64→usize` with `is_finite()` + `<0.0` + `>=width` 3단 가드) / `types.rs` grid_to_world (`usize→f64`, ≤ 2^52) / `odometry.rs` test literal `FRAC_PI_2*1000` 각각 SAFETY + `#[allow]`. (c) similar_names 2건 (quadsteer FK `vx_f/vy_f/vx_r/vy_r`) → `fn forward` level `#[allow]`. (d) many_single_char_names (bicycle-model IK 닫힌형 해 `v, omega, e, a, b, c`) / too_many_lines (`shape_with_envelope` 3축×2모드 pipeline) / unused_self (`max_steer_angle` 향후 per-robot 확장 보존) 각각 `#[allow]` + RATIONALE. (e) missing_errors_doc (`set_battery_thresholds`) → `# Errors` 섹션 추가. (f) items_after_statements (`ancestors`) → const 이동 (실제 fix). **approx 크레이트 2차 연기** — Phase D 37건도 전량 sentinel 로 판명, 인사이트 #5 견고성 확인. `cargo clippy --workspace` 잔여 157 = Phase E/F/G 대상. 1162 tests 유지. 다음: TASK-123E (localization 17 + perception 25 = 42) | MS-004 Infra/Quality | TASK-123D | **Done (Phase D)** |
+| #048 | 2026-04-23 | (i) **4대 진입점 프로젝트 컨텍스트 5-field 복원** (CLAUDE/GEMINI/AGENTS/copilot-instructions, 프로젝트/기술 스택/주 언어/시각화 모드/핵심 문서). commit `4f72091` (4 files +52/-4). `tech_stack.md` + `communication_convention.md` 기준. (ii) **ADR-005 Amendment #3 착수 — TASK-125 신규 등록** (Thermal Safety Grade 독립 경로, RSK-009). **Essence Q1~Q7 Human 승인**: Q1 소스 `max(max(cell_temperatures_c), pack_temperature_c)` 상한, Q2 3단계 (Warning/Danger/Emergency, Caution 은 DerateTable 중복), **Q3 기본값 Warning 50 / Danger 55 / Emergency 60 / Low -10°C + 배터리 모델 가변성 대응 위해 `set_thermal_thresholds()` API + UI 설정 가능 (Human 수정 반영)**, Q4 MotionEnvelope 과 직교 (accel cap vs velocity cap), Q5 BMS flag 와 worst-wins 독립 bump, Q6 Danger→Warning 하강 2°C hysteresis + 센서 fault → Emergency, Q7 단위 8~10 + 통합 1 (저품질 BMS — flag 미발동 + temperature ladder). Phase A 산출: `ADR-005` Amendment #3 섹션 (+~100 LOC), `TASK-125.md` 신규 (Phase A~E + 구현 설계 + 검증), task_registry / milestone / risk_register / adr_registry / project_state / my_state / session log sync. 다음: Phase B — `core/probe-robot/src/safety.rs` `ThermalBand` enum + `classify_thermal` + `set_thermal_thresholds` + `check()` bump | MS-004 Phase 5 | TASK-125 | **In Progress (Phase A Done)** |
 
 ---
 
 ## 다음 시작점
 
-1. **ADR-005 Amendment #3 착수** (RV-103-01 / RSK-009 — Thermal safety grade 독립 경로 설계 + probe-robot 코드 반영). 세션 #037 Human 승인
-2. (완료됨) ~~TASK-123G~~ — Done 2026-04-22 (30 → 0, approx 5차 연기 최종)
-3. (완료됨) ~~TASK-123H~~ — Done 2026-04-22 (시리즈 종결, over-allow 감사 14 조치, Appendix C.8 Verified at `55fa969`)
-4. **ADR-005 Amendment #3** (세션 #037 Human 승인, RV-103-01 / RSK-009 단기 착수): Thermal safety grade 독립 경로 설계 + 코드 반영
-5. (완료됨) ~~TASK-100~~ — Done 2026-04-22 #047 (`core/probe-system/` 신규, sysinfo 0.38 래핑, 19 신규 tests, workspace 1181)
-6. MS-004 Phase 5 남은 Task: **TASK-103R** (Safety Integration Test Scenarios 확장, Sage) — TASK-100 완료로 Phase 5 거의 종료
-7. MS-003 병렬: **TASK-014** (PostgreSQL 스키마 마이그레이션)
+1. **TASK-125 Phase B** — `core/probe-robot/src/safety.rs` 확장: `ThermalBand` enum + 4 field (warning/danger/emergency/low_emergency) + `SafetyConfigError::InvalidThermalThresholds` + `set_thermal_thresholds()` + `classify_thermal()` + `check()` 내부 `bump(&mut highest, self.classify_thermal(battery))` 추가
+2. TASK-125 Phase C — SafetyMonitor 단위 8~10 (healthy / warning / danger / emergency high+low / hysteresis / sensor fault / worst-wins with flag / validation)
+3. TASK-125 Phase D — probe-tests `safety_bms_integration.rs` "저품질 BMS thermal ladder" 1건 (10× flake-free)
+4. TASK-125 Phase E — RSK-009 `Mitigating → Resolved`, TASK-103 RV-103-01 Landing Resolved, 문서 6~8건 sync
+5. 후속 TASK: **TASK-103R** (Safety Integration Scenarios 확장, Sage), **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬), MS-010 TASK-089B (BrakePort + power-logic) 검토
 8. MS-010 신규 TASK 후보: **TASK-089B — BrakePort + power-logic 옵션** (세션 #035 발굴)
 
 ---

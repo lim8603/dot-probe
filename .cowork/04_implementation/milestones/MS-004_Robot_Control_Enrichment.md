@@ -96,6 +96,7 @@
 | TASK-103 | BMS/Contactor → Safety Degrade + Charge/Health Demand Signal (저배터리 감속 + 가속 derate + Interlock + 충전/격리 요청 신호) | **Done (2026-04-18 #037)** |
 | TASK-103R | Safety Integration Test Scenarios 확장 (recovery / multi-axis mix / thermal ladder / BatteryStateBlocksMotion release / Critical→Emergency 이행) | Planned — TASK-103 RV-103-06 분리 |
 | TASK-124 | probe-system I/O saturation (Linux PSI + Windows PDH) | **Done** (2026-04-22 #047, io_backend.rs ~300 LOC, workspace 1192 tests, clippy 0, `unsafe_code` 예외 Appendix C.9 선례 적용) |
+| TASK-125 | Thermal Safety Grade 독립 경로 (RSK-009) — SafetyMonitor 가 cell/pack 온도 연속값 직접 판정, BMS flag 와 worst-wins 독립 bump | **In Progress** (Phase A, 2026-04-23 #048). ADR-005 Amendment #3 수반. Essence Q1~Q7 Human 승인 — 3단계 (Warning 50/Danger 55/Emergency 60/Low -10°C 기본값, **배터리 모델 가변성 대응 위해 `set_thermal_thresholds()` API + UI 설정 가능**), 2°C hysteresis, 센서 fault → Emergency. Phase B (코드) → C (단위 8~10) → D (통합 1, 저품질 BMS ladder) → E (docs sync). 완료 시 RSK-009 Resolved |
 
 ### Phase 6: 고급 경로 계획 (TASK-040~041) — Planned
 

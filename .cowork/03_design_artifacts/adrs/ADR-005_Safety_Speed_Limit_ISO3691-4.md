@@ -15,10 +15,10 @@
 안전 레벨별 속도 제한에 ISO 3691-4 이중 제한 방식(비례 감속 + 절대 상한) 채택
 
 ## 상태
-`Accepted` (2026-04-18 amended #1 — 5 grades, #2 — MotionEnvelope 직교 축 추가)
+`Accepted` (2026-04-18 amended #1 — 5 grades, #2 — MotionEnvelope 직교 축 추가, 2026-04-23 amended #3 — Thermal Grade 독립 경로 (RSK-009))
 
 ## 날짜
-2026-04-05 (초안) · 2026-04-18 (#1 5-grade 정합) · 2026-04-18 (#2 post-TASK-103 MotionEnvelope)
+2026-04-05 (초안) · 2026-04-18 (#1 5-grade 정합) · 2026-04-18 (#2 post-TASK-103 MotionEnvelope) · 2026-04-23 (#3 Thermal Grade 독립 경로, RSK-009)
 
 ---
 
@@ -147,6 +147,7 @@ assert_eq!(
 - 2026-04-05: 원본 ADR (4단계)
 - 2026-04-18: Amendment #1 — 실제 5단계 구현에 맞춰 테이블 갱신. Critical/Emergency 정렬 의도 명시. `is_full_stop` / `is_operational` 헬퍼 추가 (probe-robot types.rs).
 - 2026-04-18: Amendment #2 (post-TASK-103) — MotionEnvelope 직교 축 추가. 아래 섹션 참조.
+- 2026-04-23: Amendment #3 (RSK-009, TASK-125) — Thermal Grade 독립 경로 추가. BMS flag 에만 의존하던 thermal safety 를 `SafetyMonitor` 가 cell/pack 온도 연속값에서 직접 판정하도록 worst-wins 독립 bump 소스 신설. 아래 섹션 참조.
 
 ---
 
@@ -229,3 +230,82 @@ Motor → FK → Localization
 3. 다른 서브시스템 (host integration, OTA policy) 이 MotionEnvelope 을 명시적으로 참조/조작하게 되는 경우.
 
 현재 시점에서는 TASK-103 essence + 이 amendment 조합으로 충분. 별도 ADR 작성은 YAGNI.
+
+---
+
+## Amendment 2026-04-23 (#3, RSK-009, TASK-125) — Thermal Grade 독립 경로
+
+### 배경
+
+본문 + Amendment #1 의 AlarmGrade 판정에서 thermal 관련 grade 는 **BMS `protection_flags`** (`CellOvertempCharge/Discharge`, `CellUndertempCharge/Discharge`, `ThermalRunaway` 등) 에만 의존했다. `BatteryStatus` 가 이미 연속값 `cell_temperatures_c: Vec<f32>` + `pack_temperature_c: Option<f32>` 를 포함하고 있음에도 SafetyMonitor 는 이 값을 **직접 판정에 사용하지 않고** BMS IC 가 먼저 flag 를 올려 주길 의존했다.
+
+이 설계는 BMS 벤더의 품질에 safety 의 weakest link 를 연결한다 — 저품질 BMS IC 가 flag 를 올리지 않으면 cell 이 60°C 를 넘어도 Emergency 가 발동하지 않는다. Amendment #2 의 `MotionEnvelope::DerateTable` 은 온도를 읽지만 이것은 **accel cap** 축(전기 화학 한계) 이지 safety rating 축이 아니다.
+
+RSK-009 (High 등급) 의 근본 완화로, SafetyMonitor 가 cell/pack 온도 연속값을 **직접** 읽어 BMS flag 와 **독립된** AlarmGrade bump 소스를 갖는다. 두 축은 `bump(&mut highest, ...)` worst-wins 로 합쳐져 둘 중 하나만 발화해도 grade 가 상승한다.
+
+### 현행 파이프라인에서의 위치
+
+Amendment #2 의 다이어그램과 동일한 자리, **SafetyMonitor::check 내부** 에만 변화가 있다. 파이프라인 외형은 불변:
+
+```
+planner (+ arrival decel)
+  ↓
+safety_limit.apply(&cmd)              ← AlarmGrade (본문 + Amendment #1)
+  │                                      AlarmGrade 판정의 입력 축이 2 → 3 으로 확장:
+  │                                        (a) bms_protection_to_grade  (기존, BMS flag)
+  │                                        (b) contactor_* / interlock   (기존)
+  │                                        (c) classify_thermal          ← 신규 (Amendment #3)
+  │                                      worst-wins 집계
+  ↓
+VelocityShaper::shape_with_envelope()  ← MotionEnvelope (Amendment #2, accel cap)
+  ↓
+SteeringServo → Motor → FK → Localization
+```
+
+### `classify_thermal` 규약
+
+| 항목 | 값 | 근거 |
+|------|-----|------|
+| **소스** | `max(max(cell_temperatures_c), pack_temperature_c)` 상한 | cell max 는 ThermalRunaway 선행 지표 (local hot-spot), pack 은 smoothing 된 평균. 상한이 보수적 |
+| **기본 임계값** | Warning 50°C / Danger 55°C / Emergency 60°C (High) · Emergency -10°C (Low) | 일반 Li-ion / NMC 기준 |
+| **사용자 설정 가능성** | `SafetyMonitor::set_thermal_thresholds(warning, danger, emergency, low_emergency)` API 로 런타임 변경 가능. 향후 probe-admin UI 에서 배터리 프로파일별 노출 | **배터리 모델에 따라 안전 임계값이 달라진다** (LiFePO4 vs NMC vs LTO) — 하드코딩은 safety weakest link 를 프로젝트 자체로 이동시키는 셈 |
+| **단계 수** | 3 (Warning / Danger / Emergency). Caution 제외 | Caution 은 MotionEnvelope `DerateTable` factor 0.8 과 의미 중복. AlarmGrade 축은 safety rating 축으로 유지 |
+| **Hysteresis** | Danger → Warning 하강 시 2°C 히스테리시스. Emergency / Warning 진입은 즉시 | SoC band (`BAND_HYSTERESIS_DELTA = 0.03`) 선례 재사용. 정상 복귀 시 진동 방지 |
+| **센서 fault** | `cell_temperatures_c.is_empty() && pack_temperature_c.is_none()` → Emergency. 부분 fault (일부 NaN/Inf) 는 유효 소스로 fallback, 전부 무효 시에만 Emergency | SoC `classify_soc` 의 NaN/Inf → Emergency 선례. "의심스러우면 Emergency" 원칙 |
+| **BMS flag 와 결합** | **독립 bump, worst-wins**. `bms_protection_to_grade` 와 별개 소스로 `bump(&mut highest, classify_thermal(...))` | 두 축 중 하나만 발화해도 grade 상승. BMS 고품질 환경에서는 flag 가 빠르고, 저품질 환경에서는 연속값 경로가 safety net |
+
+### SafetySpeedLimit / MotionEnvelope / ThermalDemand 축 정리
+
+세 축이 모두 온도를 참조하므로 의미를 분리하여 명시:
+
+| 축 | 정의 위치 | 소스 | 작용 대상 | 축 성격 |
+|----|----------|------|---------|--------|
+| **SafetySpeedLimit** (본문 + Amendment #1 + **Amendment #3**) | AlarmGrade → `SafetySpeedLimit::for_grade` | (a) BMS flag · (b) contactor/interlock · (c) **thermal 연속값 (Amendment #3)** worst-wins | commanded velocity clamp (factor × cap) | **safety rating** — "얼마나 빨라도 되는가" |
+| **MotionEnvelope** (Amendment #2) | `PowerEnvelope` / `DerateTable` → `MotionEnvelope` | BMS DCL + SoC + CellTemp 연속값 | accel cap + velocity_factor | **전기 화학 한계** — "얼마나 세게 가속해도 되는가" |
+| **ThermalDemand** (TASK-103 Q5) | `HealthDemand::from_signals` | BMS ThermalRunaway flag + cell temp band | fleet 라우팅 (Monitor / Isolate / Evacuate) | **fleet routing** — "어디로 보내야 하는가" |
+
+세 축은 **독립 연산** 되고 각자 다른 방향으로 전달된다. Amendment #3 은 (1) 에만 영향.
+
+### 영향 주지 않는 것
+
+- **Emergency short-circuit 경로**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical early-return 은 불변. thermal 이 Emergency 에 도달하면 기존 경로를 그대로 타게 된다.
+- **MotionEnvelope DerateTable**: Amendment #2 의 덴케이팅 테이블 (SoC × Temp → factor) 는 그대로 유지. 목적이 다른 축이므로 `classify_thermal` 신설에도 제거/변경하지 않음. 두 경로가 동일 온도에서 동시 반응하는 것은 의도된 설계 (safety = velocity cap, envelope = accel cap).
+- **ThermalDemand**: fleet routing 축은 Amendment #3 의 영향 없이 `HealthDemand::from_signals` 가 계속 판정. Amendment #3 의 임계값과 ThermalDemand 의 임계값 (Monitor 45 / Isolate 55 / Evacuate ThermalRunaway flag) 은 **의도적으로 다를 수 있다** (UI 설정 노출 시 두 축을 독립 파라미터로 취급).
+
+### 관련 산출물 (구현 후 갱신)
+
+- `core/probe-robot/src/safety.rs` — `ThermalBand` enum + 4 field + `classify_thermal` + `set_thermal_thresholds` + `check()` bump 확장
+- `core/probe-tests/src/safety_bms_integration.rs` — "저품질 BMS thermal ladder" 통합 시나리오 1건
+- TASK-125.md — 본 amendment 수반 TASK, Phase A~E 로그
+- `risk_register.md` RSK-009 상태 `Mitigating → Resolved` (Phase E 에서)
+- `TASK-103.md` RV-103-01 Landing Resolved (Phase E 에서)
+
+### 향후 독립 ADR 승격 기준
+
+`classify_thermal` 이 아래 조건 중 하나를 만족할 때 별도 ADR 로 승격 검토:
+
+1. 온도 소스가 BMS 외 **다른 sensor** (차체 ambient, 모터 winding temp, wireless charger coupling temp) 로 확장되어 구조적 multi-input 판정이 필요해지는 경우.
+2. 단순 임계값 비교가 아닌 **시간 미분** (dT/dt rate-of-rise → ThermalRunaway 조기 탐지) 이나 **fusion rule** (BMS flag + cell temp + 셀 전압 drop 상관) 이 도입되는 경우.
+3. 배터리 모델별 profile 을 coding-time 에 나열하여 build-time config 로 확장하는 경우 (현재는 runtime set_thermal_thresholds 만).
+
+현재 시점에서는 이 amendment + TASK-125 essence 조합으로 충분. 별도 ADR 작성은 YAGNI.
