@@ -8,8 +8,9 @@
 | 관련 Risk | **RSK-009** (mitigation 완료 대상) · TASK-103 RV-103-01 Landing |
 | 관련 Intent | INT-003 |
 | 담당 | Forge (코드) + Sage (통합 테스트) |
-| 상태 | **In Progress** (Phase A, 2026-04-23 #048) |
+| 상태 | **Done (2026-04-23 #048)** |
 | 시작일 | 2026-04-23 (#048) |
+| 완료일 | 2026-04-23 (#048) |
 | 의존 | TASK-103 (Done) — SafetyMonitor / SafetyInputs / SharedHealthState 기반 확장 |
 | 후속 의존자 | TASK-103R (thermal ladder 통합 케이스는 본 TASK 에서 흡수, 잔여는 TASK-103R 에서 커버) |
 
@@ -131,73 +132,100 @@ Danger→Warning 하강 시 `temp_c > warning_c + DELTA` 여야 해제. Emergenc
 
 ## Phase 구성
 
-### Phase A — Essence + ADR (본 세션)
-- Q1~Q7 Human 확정 ✅
-- ADR-005 Amendment #3 섹션 추가
+### Phase A — Essence + ADR ✅ (2026-04-23 #048, commit `545e9f7` + `bbc4ce5`)
+- Q1~Q7 Human 확정 (Q3 UI 설정 가능 + Q6 재정의 — serial 간헐 loss 는 driver 책임)
+- ADR-005 Amendment #3 섹션 추가 + Driver contract 서브섹션
 - TASK-125 등록 + 본 문서 생성
-- risk_register / milestone / project_state / my_state / session log 동기화
+- registry / milestone / risk_register / adr_registry / project_state / my_state / session log 동기화
 
-**완료 기준**: ADR Amendment 문서화 완료 + registry/state 문서 동기화 완료.
+**완료 기준 충족**: ADR Amendment 문서화 + registry/state 문서 동기화 완료.
 
-### Phase B — 코드 반영
+### Phase B — 코드 반영 ✅ (2026-04-23 #048, commit `a7c0ea7`)
 - `safety.rs`:
-  - `ThermalBand` enum
+  - `ThermalBand` enum (Healthy / Warning / Danger / Emergency — Caution 제외)
   - `thermal_warning_c` / `thermal_danger_c` / `thermal_emergency_c` / `thermal_low_emergency_c` / `thermal_band` field
-  - `SafetyConfigError::InvalidThermalThresholds` variant
-  - `set_thermal_thresholds()`
-  - `classify_thermal()` (SoC `classify_soc` 패턴 재사용)
-  - `check()` 내부 bump 추가
-- `coding_convention.md` 변경 없음 (config error enum 확장만).
+  - `thermal_thresholds()` getter + `set_thermal_thresholds(warning, danger, emergency, low_emergency)` — `Result<(), &'static str>` (finite + ordering + hysteresis gap validation, 기존 `set_battery_thresholds` 패턴 재사용, 신규 error enum 미도입)
+  - `classify_thermal(max_cell_temp_c: f32)` (SoC `classify_soc` 패턴 재사용 — NaN/Inf Emergency 가드, 고온 ladder + 저온 sentinel, Danger→Warning hysteresis 2°C)
+  - `check()` 내부 `bump(&mut highest, thermal_grade)` 추가 (BMS flag 경로와 독립, worst-wins). check() rustdoc 신호 순서 8개로 확장.
+- `snapshot.rs` 변경 없음 (Q6 재정의 반영).
+- `coding_convention.md` 변경 없음.
+- 산출: `core/probe-robot/src/safety.rs` +232/-7.
 
-**완료 기준**: `cargo build --workspace --release` clean + `cargo fmt --all` + `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings.
+**완료 기준 충족**: `cargo build --workspace` clean + `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings + `cargo fmt --all --check` clean + `cargo test --workspace` baseline 1192 유지.
 
-### Phase C — 단위 테스트 (probe-robot)
-- `thermal_healthy_below_warning` (45°C)
-- `thermal_warning_at_threshold` (50°C)
-- `thermal_danger_between` (57°C)
-- `thermal_emergency_high` (62°C)
-- `thermal_emergency_low` (-12°C)
-- `thermal_hysteresis_danger_to_warning` (55 → 52 → Danger 유지 / 55 → 47 → Warning)
-- `thermal_hysteresis_not_applied_on_entry` (49 → 50 → Warning 즉시)
-- `thermal_sensor_fault_nan_collapses_to_emergency` (NaN/Inf 만 — "empty vec + None pack" 은 Q6 재정의로 SafetyMonitor 범위 밖)
-- `thermal_worst_wins_with_bms_flag` (flag=CellOvertempDischarge + temp=45 → Emergency from flag, flag=NONE + temp=62 → Emergency from classify_thermal)
+### Phase C — 단위 테스트 (probe-robot) ✅ (2026-04-23 #048, commit `054d586`)
+
+**16 신규 테스트 전부 pass** (probe-robot lib 354 → **370**):
+
+Threshold ladder (5):
+- `thermal_healthy_below_warning_threshold` (45°C → None)
+- `thermal_warning_at_entry_threshold` (50°C → Warning)
+- `thermal_danger_between_thresholds` (57°C → Danger)
+- `thermal_emergency_high_at_entry_threshold` (60°C → Emergency)
+- `thermal_emergency_low_at_entry_threshold` (-10°C → Emergency)
+
+Sensor fault (2):
+- `thermal_nan_produces_emergency`
+- `thermal_inf_produces_emergency`
+
+Hysteresis (3):
+- `thermal_hysteresis_latches_danger_within_delta` (57 → 54 → Danger 유지)
+- `thermal_hysteresis_releases_below_delta` (57 → 52 → Warning)
+- `thermal_warning_entry_is_immediate_no_hysteresis` (49.9 → None, 50 → Warning)
+
+Worst-wins (1):
+- `thermal_bumps_worst_wins_with_bms_flag` (flag empty + 62°C → Emergency [**RSK-009 regression**] 와 flag=CalibrationInvalid + 25°C → Warning 양방향)
+
+Validation (5):
+- `set_thermal_thresholds_accepts_lifepo4_profile` (55/60/65/-20 재설정 + 57°C → Warning 로 동작 변경 확인)
 - `set_thermal_thresholds_rejects_non_monotonic`
+- `set_thermal_thresholds_rejects_narrow_hysteresis_gap`
+- `set_thermal_thresholds_rejects_nan_and_inf`
+- `set_thermal_thresholds_clears_latched_band`
 
-기존 `bms_thermal_runaway_elevates_to_critical` 회귀 유지 확인.
+`thermal_band()` test accessor 재도입. 기존 `bms_thermal_runaway_elevates_to_critical` 회귀 유지.
 
-**완료 기준**: `cargo test -p probe-robot` baseline + 8~10 신규 pass.
+**완료 기준 충족**: probe-robot lib 370 passed + clippy 0 warnings + fmt clean.
 
-### Phase D — probe-tests 통합 시나리오
-- `safety_bms_integration.rs` 에 1건 추가:
-  - **"저품질 BMS — flag 미발동 thermal ladder"**:
-    - BMS `protection_flags = NONE` 고정
-    - cell_temperatures_c: `[25] → [47] → [52] → [57] → [62]`
-    - 단계별 grade: `None → None → Warning → Danger → Emergency`
-    - envelope factor 는 영향 없음 (MotionEnvelope 축 직교) — DerateTable 가 별도 반응하지만 본 시나리오는 AlarmGrade 축만 검증
-- 10× flake-free 실행
+### Phase D — probe-tests 통합 시나리오 ✅ (2026-04-23 #048, commit `d111d70`)
 
-**완료 기준**: `cargo test -p probe-tests` 신규 1건 pass + 기존 4건 회귀 0.
+`safety_bms_integration.rs` scenario 5: `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag`
+- `BmsProtectionFlags::empty()` 고정
+- max_cell_temp_c ladder `25 → 47 → 52 → 57 → 62°C`
+- 단계별 grade: `None → None → Warning → Danger → Emergency`
+- **Dual-axis `climb()` helper**: `(safety_grade, health_demand.thermal)` 둘 다 예상치 수렴 시까지 polling — 연속 step 이 같은 grade 공유 시 (None/None) 조기 복귀 방지
+- **축 독립성 교차 검증**: 47°C 에서 AlarmGrade=None + ThermalDemand=Monitor (서로 다른 임계값), 52°C 에서 AlarmGrade=Warning + ThermalDemand=Isolate 동시 확인
+- **RSK-009 core assertion**: 62°C + flag empty → Emergency (pre-Amendment #3 에서 None 이었을 상태)
+- Service axis 비오염 검증 (`ServiceDemand::ProtectionTripped` 부재)
+- **10× flake-free** (convergence budget 200ms, 2ms poll interval)
 
-### Phase E — 문서 / 상태 동기화
-- `risk_register.md` RSK-009: `Mitigating → Resolved` (본 TASK 완료 기준)
-- `TASK-103.md` RV-103-01 Landing: `Open (Scheduled) → Resolved` + 세션/commit pin
-- `project_state.md` 활성 Task / 작업 스트림 / AI 핸드오프 메모
-- `milestone_registry.md` + MS-004 문서 (Phase 5 보강)
-- `my_state.md`
-- `adr_registry.md` ADR-005 amendment 박스 `#3` 추가
-- `knowledge_base.md` 에 "thermal grade 독립 경로 — BMS 품질 디커플링" 패턴 등록 검토
+**완료 기준 충족**: probe-tests 신규 1건 pass + 기존 4건 회귀 0 + 10× flake-free.
 
-**완료 기준**: 6~8 docs sync commit + 세션 로그 Enrichment Check.
+### Phase E — 문서 / 상태 동기화 ✅ (2026-04-23 #048)
+- `risk_register.md` RSK-009: **Mitigating → Closed** (대응 상태 Closed, 세션/commit pin)
+- `TASK-103.md` RV-103-01 Landing: **Open (Scheduled) → Resolved** + 세션/commit pin
+- `project_state.md` 활성 Task / 작업 스트림 / AI 핸드오프 메모 / 다음 시작점
+- `task_registry.md` TASK-125 In Progress → Done
+- `MS-004_Robot_Control_Enrichment.md` TASK-125 Done 행 업데이트
+- `my_state.md` #048 세션 엔트리 Phase B~E 결과 갱신
+- 본 TASK-125.md Phase A~E 체크 + commit pin
+- `adr_registry.md` ADR-005 amendment 박스는 Phase A 에서 이미 `#3` 추가됨
+- `knowledge_base.md` 인사이트 등록 — 선택적 (향후 별도 세션 검토)
+
+**완료 기준 충족**: 전체 docs sync commit + 세션 로그 Enrichment Check.
 
 ---
 
-## 검증 기준
+## 검증 기준 (실측 결과)
 
-- `cargo test --workspace`: 1192 → **1200~1203** (8~10 단위 + 1 통합, 경계 ±1)
-- `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings** 유지 (Appendix C.8 regression-gate)
+- `cargo test --workspace`: 1192 → **1209** (+17, 예상 범위 1200~1203 상회 — 단위 16 + 통합 1)
+- `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings** 유지 (Appendix C.8 regression-gate 유지)
 - `cargo fmt --all -- --check`: clean
-- `cargo build --workspace --release`: clean
-- **RSK-009 회귀 재현 테스트**: BMS `protection_flags = NONE` + `max_cell_temp_c = 62.0` → `check()` 결과 `Some(AlarmGrade::Emergency)`. SafetyMonitor 단위 + probe-tests 통합 양쪽에서 확인. (Q6 재정의 반영 — Driver-level telemetry 구성은 `From<&BmsTelemetry>` 가 `max_cell_temp_c = 62.0` 으로 환산. 소비자 테스트는 BatteryStatus 만 직접 조작.)
+- `cargo build --workspace`: clean
+- **RSK-009 회귀 재현 테스트 통과**:
+  - 단위: `thermal_bumps_worst_wins_with_bms_flag` (`BmsProtectionFlags::empty()` + 62°C → Emergency)
+  - 통합: `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` (ladder step 5 — flag empty + 62°C → grade=Emergency, demand.thermal=Isolate, demand.thermal ≠ Evacuate, demand.service ≠ ProtectionTripped)
+  - 10× flake-free 실행 확인
 
 ---
 

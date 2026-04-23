@@ -350,7 +350,7 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 
 | ID | 요약 | 심각도 | Landing | 상태 |
 |----|------|-------|---------|------|
-| RV-103-01 | Thermal safety grade 가 BMS flag 에 100% 의존 — 온도 연속값 기반 grade 없음 | High | RSK-009 승격 + **ADR-005 Amendment #3 신규 세션 (단기 착수 확정, 2026-04-18 #037 Human 승인)** — `TASK-clippy-drift-1.94` 다음, `TASK-100` 전 | Open (Scheduled) |
+| RV-103-01 | Thermal safety grade 가 BMS flag 에 100% 의존 — 온도 연속값 기반 grade 없음 | High | **Resolved (2026-04-23 #048)** — ADR-005 Amendment #3 + TASK-125 Done. `SafetyMonitor::classify_thermal` 가 `battery.max_cell_temp_c` 연속값 직접 판정 + worst-wins 독립 bump, UI-설정 가능 임계값 (배터리 모델별 튜닝). Q6 Human 재정의 반영 — sensor fault 판정은 NaN/Inf 만, "데이터 부재" 는 driver 책임 경계 (serial 간헐 패킷 손실 흡수). 통합 회귀 `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` 10× flake-free. RSK-009 Closed | Resolved |
 | RV-103-02 | 정상 충전 세션에서 charge contactor Closed → 항상 `AlarmGrade::Emergency` 표면화, 관제 UI 오탐 가능 | High | RSK-010 승격 + TASK-104 spec input | Open (Scheduled) |
 | RV-103-03 | `BAND_HYSTERESIS_DELTA=0.03` 고정 — LiFePO4 / NMC 케미스트리별 튜닝 불가 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #2) — **trigger: `TASK-089B` (MS-010) 또는 실 BMS driver 통합 TASK 착수 시 첫 LiFePO4 팩 통합 단계** | Deferred |
 | RV-103-04 | `SharedHealthState` Mutex — control_thread RT 승격 시 priority inversion 가능 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #3) — **trigger: `TASK-099` (AlgoThread → tokio) 착수 시** | Deferred |
