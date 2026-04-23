@@ -266,12 +266,12 @@ SteeringServo → Motor → FK → Localization
 
 | 항목 | 값 | 근거 |
 |------|-----|------|
-| **소스** | `max(max(cell_temperatures_c), pack_temperature_c)` 상한 | cell max 는 ThermalRunaway 선행 지표 (local hot-spot), pack 은 smoothing 된 평균. 상한이 보수적 |
+| **소스** | `battery.max_cell_temp_c: f32` 스칼라. `BatteryStatus::from(&BmsTelemetry)` 가 상한 집계 (`max(cell_temperatures_c.max(), pack_temperature_c).unwrap_or(25.0)`) 를 upstream 에서 완료 | SafetyMonitor 는 스칼라 하나만 읽으면 Q1 의 "cell max + pack 상한" 의도 충족. BatteryStatus 스키마 변경 없음 |
 | **기본 임계값** | Warning 50°C / Danger 55°C / Emergency 60°C (High) · Emergency -10°C (Low) | 일반 Li-ion / NMC 기준 |
 | **사용자 설정 가능성** | `SafetyMonitor::set_thermal_thresholds(warning, danger, emergency, low_emergency)` API 로 런타임 변경 가능. 향후 probe-admin UI 에서 배터리 프로파일별 노출 | **배터리 모델에 따라 안전 임계값이 달라진다** (LiFePO4 vs NMC vs LTO) — 하드코딩은 safety weakest link 를 프로젝트 자체로 이동시키는 셈 |
 | **단계 수** | 3 (Warning / Danger / Emergency). Caution 제외 | Caution 은 MotionEnvelope `DerateTable` factor 0.8 과 의미 중복. AlarmGrade 축은 safety rating 축으로 유지 |
 | **Hysteresis** | Danger → Warning 하강 시 2°C 히스테리시스. Emergency / Warning 진입은 즉시 | SoC band (`BAND_HYSTERESIS_DELTA = 0.03`) 선례 재사용. 정상 복귀 시 진동 방지 |
-| **센서 fault** | `cell_temperatures_c.is_empty() && pack_temperature_c.is_none()` → Emergency. 부분 fault (일부 NaN/Inf) 는 유효 소스로 fallback, 전부 무효 시에만 Emergency | SoC `classify_soc` 의 NaN/Inf → Emergency 선례. "의심스러우면 Emergency" 원칙 |
+| **센서 fault** | `max_cell_temp_c.is_nan() \|\| !max_cell_temp_c.is_finite()` → Emergency. "데이터 부재" 는 SafetyMonitor 범위 밖 — driver 책임 (아래 "Driver contract" 섹션 참조) | SoC `classify_soc` 의 NaN/Inf → Emergency 선례. **Serial 통신의 간헐 패킷 손실은 driver 가 흡수해야 하는 책임이지 SafetyMonitor 가 매 tick 판정할 영역이 아니다.** 단발 loss 에 Emergency false-positive 를 내지 않기 위해 NaN/Inf 값 자체만 fault 로 본다 |
 | **BMS flag 와 결합** | **독립 bump, worst-wins**. `bms_protection_to_grade` 와 별개 소스로 `bump(&mut highest, classify_thermal(...))` | 두 축 중 하나만 발화해도 grade 상승. BMS 고품질 환경에서는 flag 가 빠르고, 저품질 환경에서는 연속값 경로가 safety net |
 
 ### SafetySpeedLimit / MotionEnvelope / ThermalDemand 축 정리
@@ -291,6 +291,29 @@ SteeringServo → Motor → FK → Localization
 - **Emergency short-circuit 경로**: `RobotRuntime::tick_with_envelope` 의 Emergency/Critical early-return 은 불변. thermal 이 Emergency 에 도달하면 기존 경로를 그대로 타게 된다.
 - **MotionEnvelope DerateTable**: Amendment #2 의 덴케이팅 테이블 (SoC × Temp → factor) 는 그대로 유지. 목적이 다른 축이므로 `classify_thermal` 신설에도 제거/변경하지 않음. 두 경로가 동일 온도에서 동시 반응하는 것은 의도된 설계 (safety = velocity cap, envelope = accel cap).
 - **ThermalDemand**: fleet routing 축은 Amendment #3 의 영향 없이 `HealthDemand::from_signals` 가 계속 판정. Amendment #3 의 임계값과 ThermalDemand 의 임계값 (Monitor 45 / Isolate 55 / Evacuate ThermalRunaway flag) 은 **의도적으로 다를 수 있다** (UI 설정 노출 시 두 축을 독립 파라미터로 취급).
+- **BatteryStatus 스키마**: `max_cell_temp_c: f32` 스칼라 그대로 유지. `From<&BmsTelemetry>` 의 `unwrap_or(25.0)` fallback 도 유지 — 초기 부트 / unit-test fixture 의 permissive default 역할.
+
+### Driver contract (Amendment #3 가 의존하는 경계)
+
+Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 책임** 을 전제로 한다. 즉 SafetyMonitor 가 매 tick 마다 "센서 데이터가 유효한가" 를 재판정하지 않고, driver 가 표면화한 상태를 신뢰한다.
+
+이 경계는 특히 **serial 통신 기반 BMS driver** 에 중요하다. RS-232/485/CAN 등 line-of-sight serial link 는 본질적으로 1~2 cycle 의 단발 패킷 손실이 일반적이며, 이를 매번 Emergency 로 올리면 safety 가 false-positive 로 무력화된다.
+
+| 상황 | driver 책임 | SafetyMonitor 입력 상태 | 결과 grade |
+|------|-----------|----------------------|----------|
+| **단발/간헐 serial 패킷 손실** (< N cycles) | **last-known-good 유지**, BatteryStatus 를 flap 시키지 않음 | `max_cell_temp_c` = 직전 유효 값 | 직전 grade 유지 (Emergency false-positive 없음) |
+| **회복 불가 staleness** (초 이상) | `BmsProtectionFlags::CommunicationLost` 발행 | `max_cell_temp_c` = 마지막 유효 값 + `CommunicationLost` flag set | `bms_protection_to_grade` → **Danger** (TASK-103 Q2 기존 매핑, Amendment #3 경로와 worst-wins 독립) |
+| **센서 HW 장애 (단선/교정 오류)** | `BmsProtectionFlags::SensorFault` 발행 또는 `max_cell_temp_c = NaN` 으로 surface | flag 경로 or NaN 경로 | flag → **Warning** (TASK-103 Q2), NaN → **Emergency** (Amendment #3) |
+| **BMS 자체 미접속** (초기 부트 / 시뮬) | 어떠한 BatteryStatus 도 publish 하지 않거나, `BatteryStatus::UNKNOWN` 을 baseline 으로 반환 | `max_cell_temp_c = 25.0` (permissive default) | grade 영향 없음 (Healthy) — 시뮬/테스트 baseline 보존 |
+
+**Driver 구현 지침 (BmsPort doc 에 반영될 계약)**:
+
+1. 단발 serial 손실은 driver 내부 retry + last-known-good buffer 로 조용히 흡수한다. SafetyMonitor 가 알 필요 없다.
+2. Driver 가 자체적으로 staleness window (예: 1~3 초) 를 판단하여 회복 불가로 판정되면 `CommunicationLost` flag 를 set 한다. 이 flag 는 SafetyMonitor 의 `bms_protection_to_grade` 경로로 자연스럽게 Danger grade 로 연결된다.
+3. Driver 가 `max_cell_temp_c` 를 NaN 으로 surface 하는 것은 **"방금 측정한 값이 물리적으로 invalid"** 의미이지 "데이터 부재" 의미가 아니다. "데이터 부재" 는 (1) + (2) 로 처리한다.
+4. BMS capability 에 temperature 보고가 포함되어 있으면 driver 는 반드시 cell_temperatures_c 또는 pack_temperature_c 중 하나는 non-empty 로 publish 해야 한다. 둘 다 비운 상태의 publish 는 contract 위반이며 디버그 로그로 경고한다 (향후 capability verifier TASK 에서 강제화 검토).
+
+이 driver contract 는 BMS port 계약의 확장으로 간주하며, BmsPort / BmsTelemetry 의 rustdoc 에 반영된다 (TASK-125 Phase B 에서는 safety.rs 에 한정, 문서 확장은 별도 TASK 또는 Phase E 범위).
 
 ### 관련 산출물 (구현 후 갱신)
 

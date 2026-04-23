@@ -27,12 +27,12 @@
 
 | Q | 결정 | 근거 |
 |---|------|------|
-| **Q1** 온도 소스 | `max(max(cell_temperatures_c), pack_temperature_c)` — 상한 선택 | `cell_temperatures_c` 는 ThermalRunaway 의 선행 지표 (local hot-spot), `pack_temperature_c` 는 smoothing 된 평균. 상한이 보수적으로 안전. `cell_temperatures_c` 가 비어 있으면 `pack_temperature_c` 만 사용, 둘 다 없으면 센서 fault 경로 (Q6) |
+| **Q1** 온도 소스 | `battery.max_cell_temp_c: f32` (스칼라) 를 그대로 읽음 | `BatteryStatus` 의 `From<&BmsTelemetry>` 변환이 이미 `max(cell_temperatures_c.max(), pack_temperature_c).unwrap_or(25.0)` 을 upstream 에서 수행. 상한 집계는 완료된 사전 값이므로 SafetyMonitor 는 `max_cell_temp_c` 하나만 읽으면 Q1 의 "cell max + pack 상한" 의도 충족. **snapshot.rs 스키마 무변경** |
 | **Q2** 임계 단계 수 | **3단계** (Warning / Danger / Emergency) | Caution 은 이미 `MotionEnvelope::DerateTable` 의 factor 0.8 역할과 중복 — AlarmGrade 축은 safety rating 이지 throughput 조절이 아님 |
 | **Q3** 임계값 (°C) **기본값** | High: Warning 50 / Danger 55 / Emergency 60. Low: Emergency -10 | 일반 Li-ion / NMC 기준. **배터리 모델에 따라 가변 — 사용자 UI 에서 조정 가능해야 함** → `SafetyMonitor::set_thermal_thresholds()` API + 향후 probe-admin UI 노출. `ThermalDemand` (TASK-103 Q5, fleet routing 축) 의 Monitor 45 / Isolate 55 / Evacuate ThermalRunaway 와는 별도 축 (ThermalGrade = speed throttle, ThermalDemand = fleet routing) |
 | **Q4** DerateTable (ADR-005 Amendment #2) 와 직교 | **유지 — 서로 다른 축**: DerateTable → MotionEnvelope (accel cap), ThermalGrade → SafetySpeedLimit (velocity cap). 동일 온도를 읽어도 작용 대상 다름 | ADR-005 Amendment #3 본문에 매트릭스로 명시 |
 | **Q5** BMS flag 와의 상호작용 | **worst-wins 독립 bump**. 기존 `bms_protection_to_grade(...)` 유지 + 신규 `classify_thermal(...)` 을 별도 source 로 `bump(&mut highest, ...)` | 두 축 중 하나만 발화해도 grade 상승. flag 발화가 빠르지만 저품질 BMS 에서는 연속값 경로가 safety net |
-| **Q6** Hysteresis | **Danger → Warning 하강 시 2°C 히스테리시스** (SoC band 선례 재사용). Emergency 즉시 (no hysteresis), Warning 진입도 즉시. **센서 fault (NaN/Inf/empty_vec 동시) → Emergency** (SoC `classify_soc` 의 NaN/Inf → Emergency 선례) | 과열→정상 복귀 시 진동 방지. safety 경로는 "의심스러우면 Emergency" 원칙 |
+| **Q6** Hysteresis + sensor fault | **Hysteresis**: Danger → Warning 하강 시 2°C (SoC band 선례). Emergency / Warning 진입은 즉시. **Sensor fault**: `max_cell_temp_c.is_nan() \|\| !max_cell_temp_c.is_finite()` → Emergency. **"empty cell + None pack" 은 SafetyMonitor 책임 밖** — serial BMS 의 간헐 패킷 손실은 driver 가 last-known-good 으로 흡수하고, 회복 불가 staleness 는 `CommunicationLost` flag (→ Danger, 기존 경로) 로 surface 함. snapshot.rs 의 25.0 fallback 유지 | SoC band 선례 + TASK-103 Q2 flag 매핑 활용. "단발 serial 패킷 drop" 에 false-positive 를 내지 않기 위해 driver 책임 경계를 명확히 유지 (Human 지적 2026-04-23 #048) |
 | **Q7** 테스트 범위 | SafetyMonitor 단위 8~10건 + probe-tests 통합 1건 (**저품질 BMS 시나리오** — flag 미발동 + temperature 만 상승 → Emergency 도달) | RSK-009 회귀 증명. 기존 `bms_thermal_runaway_elevates_to_critical` 회귀 유지 |
 
 ---
@@ -46,10 +46,11 @@ core/probe-robot/src/
 ├── safety.rs                      (+ classify_thermal / ThermalBand / set_thermal_thresholds)
 │                                   + 단위 테스트 8~10
 ├── types.rs                       (변경 없음 — AlarmGrade 재사용)
+├── snapshot.rs                    (변경 없음 — Q6 재정의에 따라 unwrap_or(25.0) 유지, driver 책임 경계)
 core/probe-tests/src/
 └── safety_bms_integration.rs     (+ "저품질 BMS thermal ladder" 시나리오 1)
 .cowork/03_design_artifacts/adrs/
-└── ADR-005_Safety_Speed_Limit_ISO3691-4.md   (+ Amendment #3 섹션)
+└── ADR-005_Safety_Speed_Limit_ISO3691-4.md   (+ Amendment #3 섹션 + Driver contract 서브섹션)
 ```
 
 ### `SafetyMonitor` API 확장
@@ -113,11 +114,14 @@ const THERMAL_HYSTERESIS_DELTA_C: f64 = 2.0;
 
 Danger→Warning 하강 시 `temp_c > warning_c + DELTA` 여야 해제. Emergency 는 즉시 해제.
 
-### 센서 fault 처리 (Q6)
+### 센서 fault 처리 (Q6 — 재정의 2026-04-23 #048)
 
-- `cell_temperatures_c.is_empty() && pack_temperature_c.is_none()` → Emergency (sensor fault).
-- `cell_temperatures_c` 중 NaN/Inf 요소 무시하되 모든 값이 유효하지 않으면 pack 으로 fallback. 둘 다 무효하면 Emergency.
-- `pack_temperature_c = Some(NaN|Inf)` → pack 값 버리고 cell 만 사용. cell 도 무효하면 Emergency.
+- `battery.max_cell_temp_c.is_nan() || !battery.max_cell_temp_c.is_finite()` → **Emergency**. 값 자체가 물리적으로 불가능 (HW 레벨 고장).
+- 그 외 "데이터 부재" 상황은 **SafetyMonitor 책임 밖**:
+  - 단발/간헐 serial 패킷 손실 (1~2 cycles) → driver 가 last-known-good 유지. `BatteryStatus` 는 flap 하지 않음.
+  - 회복 불가 staleness → driver 가 `BmsProtectionFlags::CommunicationLost` 발행 → `bms_protection_to_grade` 에서 **Danger** (TASK-103 Q2 기존 매핑).
+  - 센서 HW 장애 → driver 가 `BmsProtectionFlags::SensorFault` 발행 → **Warning** (TASK-103 Q2 기존 매핑), 또는 `max_cell_temp_c = NaN` 으로 위의 Emergency 경로.
+- snapshot.rs 의 `unwrap_or(25.0)` fallback 은 **유지** — BMS 가 전혀 연결되지 않은 초기 부트 / unit-test fixture 의 permissive default 역할. driver-connected 상태에서는 위 3경로로 표면화되어야 함 (driver contract, ADR-005 Amendment #3 참조).
 
 ### UI 통합 경로 (Q3 Human 수정)
 
@@ -155,8 +159,7 @@ Danger→Warning 하강 시 `temp_c > warning_c + DELTA` 여야 해제. Emergenc
 - `thermal_emergency_low` (-12°C)
 - `thermal_hysteresis_danger_to_warning` (55 → 52 → Danger 유지 / 55 → 47 → Warning)
 - `thermal_hysteresis_not_applied_on_entry` (49 → 50 → Warning 즉시)
-- `thermal_sensor_fault_empty_vec_and_no_pack_is_emergency`
-- `thermal_sensor_fault_nan_collapses_to_emergency`
+- `thermal_sensor_fault_nan_collapses_to_emergency` (NaN/Inf 만 — "empty vec + None pack" 은 Q6 재정의로 SafetyMonitor 범위 밖)
 - `thermal_worst_wins_with_bms_flag` (flag=CellOvertempDischarge + temp=45 → Emergency from flag, flag=NONE + temp=62 → Emergency from classify_thermal)
 - `set_thermal_thresholds_rejects_non_monotonic`
 
@@ -194,7 +197,7 @@ Danger→Warning 하강 시 `temp_c > warning_c + DELTA` 여야 해제. Emergenc
 - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings** 유지 (Appendix C.8 regression-gate)
 - `cargo fmt --all -- --check`: clean
 - `cargo build --workspace --release`: clean
-- **RSK-009 회귀 재현 테스트**: BMS `protection_flags = NONE` + `cell_temperatures_c = [58.0]` + `pack_temperature_c = None` → `check()` 결과 `Some(AlarmGrade::Emergency)` 확정. SafetyMonitor 단위 + probe-tests 통합 양쪽에서 확인.
+- **RSK-009 회귀 재현 테스트**: BMS `protection_flags = NONE` + `max_cell_temp_c = 62.0` → `check()` 결과 `Some(AlarmGrade::Emergency)`. SafetyMonitor 단위 + probe-tests 통합 양쪽에서 확인. (Q6 재정의 반영 — Driver-level telemetry 구성은 `From<&BmsTelemetry>` 가 `max_cell_temp_c = 62.0` 으로 환산. 소비자 테스트는 BatteryStatus 만 직접 조작.)
 
 ---
 
