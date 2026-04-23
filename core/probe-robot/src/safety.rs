@@ -517,6 +517,14 @@ impl SafetyMonitor {
         self.soc_band
     }
 
+    /// The thermal band latched by the last [`check`](Self::check) call,
+    /// exposed for tests and observability. Fresh monitors start in
+    /// `Healthy`.
+    #[cfg(test)]
+    fn thermal_band(&self) -> ThermalBand {
+        self.thermal_band
+    }
+
     /// Evaluate the current safety state and return the worst-case
     /// [`AlarmGrade`].
     ///
@@ -1423,5 +1431,270 @@ mod tests {
             "lateral should be capped at 1.2, got {}",
             result.lateral,
         );
+    }
+
+    // ── Thermal grade independent path (ADR-005 Amendment #3 / TASK-125) ──
+
+    /// `BatteryStatus` helper with a configurable temperature. `SoC`
+    /// held at a permissive 0.8 so the thermal axis is the only grade
+    /// source unless the test explicitly configures otherwise.
+    fn battery_with_temp(temp_c: f32) -> BatteryStatus {
+        BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: temp_c,
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        }
+    }
+
+    #[test]
+    fn thermal_healthy_below_warning_threshold() {
+        let mut monitor = SafetyMonitor::new();
+        // Default warning = 50.0; 45 °C is comfortably below.
+        assert_eq!(
+            monitor.check(&battery_with_temp(45.0), &healthy_bank(), false),
+            None,
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Healthy);
+    }
+
+    #[test]
+    fn thermal_warning_at_entry_threshold() {
+        let mut monitor = SafetyMonitor::new();
+        // Entry uses `>= warning`, so 50.0 (default warning) itself
+        // must produce Warning.
+        assert_eq!(
+            monitor.check(&battery_with_temp(50.0), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Warning);
+    }
+
+    #[test]
+    fn thermal_danger_between_thresholds() {
+        let mut monitor = SafetyMonitor::new();
+        // Default danger = 55.0, emergency = 60.0.
+        assert_eq!(
+            monitor.check(&battery_with_temp(57.0), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+    }
+
+    #[test]
+    fn thermal_emergency_high_at_entry_threshold() {
+        let mut monitor = SafetyMonitor::new();
+        // Entry uses `>= emergency`, so 60.0 (default) itself must
+        // produce Emergency on the high side.
+        assert_eq!(
+            monitor.check(&battery_with_temp(60.0), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Emergency);
+    }
+
+    #[test]
+    fn thermal_emergency_low_at_entry_threshold() {
+        let mut monitor = SafetyMonitor::new();
+        // Low-side uses `<= low_emergency`, so -10.0 (default) itself
+        // must produce Emergency.
+        assert_eq!(
+            monitor.check(&battery_with_temp(-10.0), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Emergency);
+    }
+
+    #[test]
+    fn thermal_nan_produces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        // NaN = "physically impossible reading" — HW-level sensor fault.
+        // Distinct from "missing data", which is the driver's
+        // responsibility to absorb (ADR-005 Amendment #3 Driver contract).
+        assert_eq!(
+            monitor.check(&battery_with_temp(f32::NAN), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Emergency);
+    }
+
+    #[test]
+    fn thermal_inf_produces_emergency() {
+        let mut monitor = SafetyMonitor::new();
+        assert_eq!(
+            monitor.check(&battery_with_temp(f32::INFINITY), &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Emergency);
+    }
+
+    #[test]
+    fn thermal_hysteresis_latches_danger_within_delta() {
+        let mut monitor = SafetyMonitor::new();
+        // Step 1: enter Danger at 57 °C.
+        assert_eq!(
+            monitor.check(&battery_with_temp(57.0), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+        // Step 2: drop to 54 °C (danger − 1 °C, within the 2 °C
+        // hysteresis window of `danger - THERMAL_HYSTERESIS_DELTA_C =
+        // 53.0`). Pure band would be Warning, but the latch must
+        // sustain Danger.
+        assert_eq!(
+            monitor.check(&battery_with_temp(54.0), &healthy_bank(), false),
+            Some(AlarmGrade::Danger),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+    }
+
+    #[test]
+    fn thermal_hysteresis_releases_below_delta() {
+        let mut monitor = SafetyMonitor::new();
+        // Step 1: enter Danger.
+        let _ = monitor.check(&battery_with_temp(57.0), &healthy_bank(), false);
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+        // Step 2: drop to 52 °C — below `danger (55) -
+        // THERMAL_HYSTERESIS_DELTA_C (2)` = 53, so the latch must
+        // release to Warning (52 is still ≥ warning=50).
+        assert_eq!(
+            monitor.check(&battery_with_temp(52.0), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+        assert_eq!(monitor.thermal_band(), ThermalBand::Warning);
+    }
+
+    #[test]
+    fn thermal_warning_entry_is_immediate_no_hysteresis() {
+        let mut monitor = SafetyMonitor::new();
+        // Healthy → Warning at the threshold must be instantaneous;
+        // hysteresis applies only to Danger → Warning downward.
+        assert_eq!(
+            monitor.check(&battery_with_temp(49.9), &healthy_bank(), false),
+            None,
+        );
+        assert_eq!(
+            monitor.check(&battery_with_temp(50.0), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn thermal_bumps_worst_wins_with_bms_flag() {
+        let mut monitor = SafetyMonitor::new();
+        // Case A: temperature triggers Emergency (62 °C ≥ emergency=60)
+        //         while BMS flag reports nothing — classify_thermal
+        //         must lift the grade to Emergency on its own.
+        //         This is the RSK-009 regression scenario: a
+        //         low-quality BMS IC that doesn't raise a thermal flag.
+        let battery_hot_no_flag = BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: 62.0,
+            protection_flags: BmsProtectionFlags::empty(),
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery_hot_no_flag, &healthy_bank(), false),
+            Some(AlarmGrade::Emergency),
+            "RSK-009: continuous-value thermal path must lift Emergency \
+             when BMS flag is silent"
+        );
+
+        // Case B: flag triggers Warning (CalibrationInvalid → Warning
+        //         per TASK-103 Q2) while temperature is healthy —
+        //         worst-wins must honor the flag grade.
+        let mut monitor = SafetyMonitor::new();
+        let battery_cold_with_flag = BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: 25.0,
+            protection_flags: BmsProtectionFlags::CALIBRATION_INVALID,
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        };
+        assert_eq!(
+            monitor.check(&battery_cold_with_flag, &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+            "flag-derived Warning must survive when thermal path is Healthy"
+        );
+    }
+
+    #[test]
+    fn set_thermal_thresholds_accepts_lifepo4_profile() {
+        let mut monitor = SafetyMonitor::new();
+        // LiFePO4 typically tolerates higher temperatures than NMC —
+        // test fixture only; actual profile values belong to UI config.
+        monitor
+            .set_thermal_thresholds(55.0, 60.0, 65.0, -20.0)
+            .expect("LiFePO4-style thresholds are monotonic with 5 °C gaps");
+        assert_eq!(monitor.thermal_thresholds(), (55.0, 60.0, 65.0, -20.0));
+        // 57 °C is still Warning under the new thresholds (was Danger
+        // under defaults) — confirms the runtime reconfiguration took
+        // effect.
+        assert_eq!(
+            monitor.check(&battery_with_temp(57.0), &healthy_bank(), false),
+            Some(AlarmGrade::Warning),
+        );
+    }
+
+    #[test]
+    fn set_thermal_thresholds_rejects_non_monotonic() {
+        let mut monitor = SafetyMonitor::new();
+        // warning ≥ danger breaks strict ordering.
+        assert!(
+            monitor
+                .set_thermal_thresholds(55.0, 55.0, 60.0, -10.0)
+                .is_err()
+        );
+        // low_emergency ≥ warning breaks ordering.
+        assert!(
+            monitor
+                .set_thermal_thresholds(50.0, 55.0, 60.0, 60.0)
+                .is_err()
+        );
+        // Original defaults must still be intact after failed calls.
+        assert_eq!(monitor.thermal_thresholds(), (50.0, 55.0, 60.0, -10.0));
+    }
+
+    #[test]
+    fn set_thermal_thresholds_rejects_narrow_hysteresis_gap() {
+        let mut monitor = SafetyMonitor::new();
+        // danger − warning = 1 °C < THERMAL_HYSTERESIS_DELTA_C (2 °C)
+        // would leave the Danger recovery exit at or below the Warning
+        // entry, blocking the downward transition.
+        assert!(
+            monitor
+                .set_thermal_thresholds(54.0, 55.0, 60.0, -10.0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn set_thermal_thresholds_rejects_nan_and_inf() {
+        let mut monitor = SafetyMonitor::new();
+        assert!(
+            monitor
+                .set_thermal_thresholds(f64::NAN, 55.0, 60.0, -10.0)
+                .is_err()
+        );
+        assert!(
+            monitor
+                .set_thermal_thresholds(50.0, 55.0, f64::INFINITY, -10.0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn set_thermal_thresholds_clears_latched_band() {
+        let mut monitor = SafetyMonitor::new();
+        // Latch Danger first.
+        let _ = monitor.check(&battery_with_temp(57.0), &healthy_bank(), false);
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+        // Reconfiguration must reset the latch so stale hysteresis
+        // state does not carry across threshold semantics.
+        monitor
+            .set_thermal_thresholds(55.0, 60.0, 65.0, -20.0)
+            .expect("valid thresholds");
+        assert_eq!(monitor.thermal_band(), ThermalBand::Healthy);
     }
 }
