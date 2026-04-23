@@ -27,6 +27,19 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 
 ---
 
+## 설계 시 해소해야 할 Open Risks
+
+본 Milestone 착수 시 다음 리스크가 자연스럽게 해소되는 지점이 포함되어야 한다. risk_register 에 등재된 Open 리스크 중 MS-005 설계가 커버해야 하는 항목:
+
+| Risk | 내용 요약 | 해소 지점 | 연결 TASK |
+|------|-----------|----------|----------|
+| **RSK-010** | 충전 세션 중 `charge contactor Closed` → 항상 `AlarmGrade::Emergency` 로 표면화 (정상 충전이 Emergency 오탐). Interlock 의도는 맞지만 presentation 계층 contract 누락 | **TASK-104** spec 작성 시 `charging_session_active` 상태 기반 alarm routing 필터 / `InterlockStop` AlarmGrade 변형 신설 / 관제 UI expected-interlock 처리 중 택1 | TASK-104 |
+| **RSK-011** | Fleet adapter 가 로봇 건강 스냅샷을 consistent tick 으로 읽기 어려움 — `SharedSafetyState` + `SharedHealthState::envelope` + `SharedHealthState::demand` 3 Mutex 분산. 순차 read 중 safety_thread 갱신 시 inconsistent view 가능 | **TASK-049** Fleet Server 조립 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 검토. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 Mutex 자체 제거 가능 | TASK-049 |
+
+> 참고: RSK-010 은 TASK-103 RV-103-02 승격 (2026-04-18), RSK-011 은 TASK-103 RV-103-05 승격. 상세 원인/영향은 `risk_register.md` 참조.
+
+---
+
 ## Task 요약
 
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
@@ -36,9 +49,9 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | TASK-046 | probe-plugin-scheduler (참조 구현) | Forge | Planned | Greedy 알고리즘 |
 | TASK-047 | probe-plugin-planner (참조 구현) | Forge | Planned | A* |
 | TASK-048 | probe-plugin-traffic (참조 구현) | Forge | Planned | 기본 트래픽 관리 |
-| TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | Forge | Planned | servers/fleet |
+| TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | Forge | Planned | servers/fleet — **RSK-011 해소 지점** (`RobotHealthSnapshot` atomic-swap 설계) |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | Forge | Planned | ADR-003 |
-| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) |
+| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) — **RSK-010 해소 지점** (charging-session-aware alarm routing) |
 | TASK-051 | Fleet Server E2E 테스트 | Sage | Planned | 전체 플로우 검증 |
 
 ---

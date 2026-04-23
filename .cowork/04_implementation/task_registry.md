@@ -109,7 +109,7 @@
 | TASK-046 | plugins/probe-plugin-scheduler (TaskAllocation 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | Greedy 알고리즘 |
 | TASK-047 | plugins/probe-plugin-planner (PathPlanning 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | A* |
 | TASK-048 | plugins/probe-plugin-traffic (TrafficManagement 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | |
-| TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | MS-005 | INT-004 | Forge | Planned | TASK-044~048 | servers/fleet |
+| TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | MS-005 | INT-004 | Forge | Planned | TASK-044~048 | servers/fleet. **TASK-103 Review input**: `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 — Fleet adapter 의 consistent-tick 건강 스냅샷 보장. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 현재 3 Mutex 분산 구조 제거 가능 (RSK-011 / RV-103-05) |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-005 | INT-004 | Forge | Planned | TASK-049 | ADR-003 |
 | TASK-104 | ChargerPort + WirelessChargerPort trait + 충전 스케줄링 (Fleet 배정 → 충전 → 복귀) | MS-005 | INT-004 | Forge | Planned | TASK-049, TASK-101 | FINETECH TCP, In2Power, BmsPort 연동 (구 TASK-050A). **TASK-103 Review inputs**: (1) HealthDemand publish rate 1~5 Hz throttling 의무 구현 (RV-103-09), (2) charging-session UX — 정상 충전 중 `contactor Closed → Emergency` 오탐 방지 presentation contract (RSK-010 / RV-103-02), (3) charge recovery orchestration 본체 범위 |
 | TASK-051 | Fleet Server E2E 테스트 | MS-005 | INT-004 | Sage | Planned | TASK-049, TASK-104 | |
