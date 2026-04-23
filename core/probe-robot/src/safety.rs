@@ -168,6 +168,60 @@ impl SocBand {
 /// [`SafetyMonitor::set_battery_thresholds`] keep the same band width.
 const BAND_HYSTERESIS_DELTA: f64 = 0.03;
 
+// ── Thermal band + hysteresis (ADR-005 Amendment #3, TASK-125) ───────
+
+/// Thermal band tracked by [`SafetyMonitor`] for Danger→Warning
+/// hysteresis latching.
+///
+/// Independent of [`SocBand`] because the Q6 Amendment #3 hysteresis
+/// applies only to the thermal axis. Healthy / Warning / Danger /
+/// Emergency roughly mirror [`AlarmGrade`] except that `Caution` is
+/// intentionally absent — `MotionEnvelope::DerateTable` already covers
+/// the throughput-reduction role at that severity level; the thermal
+/// `AlarmGrade` axis is reserved for safety-rated speed throttling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThermalBand {
+    /// Temperature within normal operating range — no thermal alarm.
+    Healthy,
+    /// Temperature in the warning band (warning ≤ t < danger on the
+    /// high side). Entry is immediate on upward crossing; exit is
+    /// immediate on downward crossing.
+    Warning,
+    /// Temperature in the danger band (danger ≤ t < emergency on the
+    /// high side). Entry is immediate; exit applies a
+    /// [`THERMAL_HYSTERESIS_DELTA_C`] margin on the downward transition
+    /// into `Warning` to suppress flap near the boundary.
+    Danger,
+    /// Temperature at or above the high emergency threshold, at or
+    /// below the low emergency threshold, or a non-finite (NaN/Inf)
+    /// sensor value. No hysteresis — immediate fail-safe.
+    Emergency,
+}
+
+impl ThermalBand {
+    const fn to_grade(self) -> Option<AlarmGrade> {
+        match self {
+            Self::Healthy => None,
+            Self::Warning => Some(AlarmGrade::Warning),
+            Self::Danger => Some(AlarmGrade::Danger),
+            Self::Emergency => Some(AlarmGrade::Emergency),
+        }
+    }
+}
+
+/// Hysteresis margin (°C) required below the Danger entry threshold
+/// before the latched band drops from `Danger` back to `Warning`.
+///
+/// Applies only to the downward Danger→Warning transition — matches the
+/// Q6 Amendment #3 specification. Warning entry, Warning exit
+/// (downward), and all Emergency transitions (entry and exit) are
+/// immediate.
+///
+/// Chosen as a fixed 2°C margin rather than a percentage of the
+/// threshold because thermal sensor noise is additive (≈ ±1°C typical)
+/// rather than multiplicative.
+const THERMAL_HYSTERESIS_DELTA_C: f64 = 2.0;
+
 // ── SafetyMonitor ─────────────────────────────────────────────────────
 
 /// Safety monitor — evaluates alarm conditions and grades them.
@@ -198,6 +252,25 @@ pub struct SafetyMonitor {
     battery_danger_threshold: f64,
     /// `SoC` below which an Emergency alarm is raised.
     battery_emergency_threshold: f64,
+    /// Cell/pack temperature (°C) at or above which a Warning alarm is
+    /// raised (ADR-005 Amendment #3 / TASK-125). Defaults to `50.0`;
+    /// battery-model specific values are expected to be configured via
+    /// [`set_thermal_thresholds`](Self::set_thermal_thresholds).
+    thermal_warning_c: f64,
+    /// Cell/pack temperature (°C) at or above which a Danger alarm is
+    /// raised. Default `55.0`.
+    thermal_danger_c: f64,
+    /// Cell/pack temperature (°C) at or above which an Emergency alarm
+    /// is raised (high side). Default `60.0`.
+    thermal_emergency_c: f64,
+    /// Cell/pack temperature (°C) at or below which an Emergency alarm
+    /// is raised (low side — sub-zero / below safe charge window).
+    /// Default `-10.0`.
+    thermal_low_emergency_c: f64,
+    /// Latched thermal band — retained across ticks so that the
+    /// Danger→Warning downward transition can apply
+    /// [`THERMAL_HYSTERESIS_DELTA_C`] without flapping at the boundary.
+    thermal_band: ThermalBand,
     /// Whether software E-Stop is currently active (latched).
     estop_active: bool,
     /// Whether a critical fault has been reported (hardware failure, etc.).
@@ -228,6 +301,11 @@ impl SafetyMonitor {
             battery_warning_threshold: 0.15,
             battery_danger_threshold: 0.08,
             battery_emergency_threshold: 0.03,
+            thermal_warning_c: 50.0,
+            thermal_danger_c: 55.0,
+            thermal_emergency_c: 60.0,
+            thermal_low_emergency_c: -10.0,
+            thermal_band: ThermalBand::Healthy,
             estop_active: false,
             critical_fault: false,
             soc_band: SocBand::Healthy,
@@ -311,6 +389,83 @@ impl SafetyMonitor {
         Ok(())
     }
 
+    /// Current thermal thresholds (°C):
+    /// `(warning, danger, emergency, low_emergency)`.
+    ///
+    /// Matches the axes exposed by
+    /// [`set_thermal_thresholds`](Self::set_thermal_thresholds).
+    #[must_use]
+    pub fn thermal_thresholds(&self) -> (f64, f64, f64, f64) {
+        (
+            self.thermal_warning_c,
+            self.thermal_danger_c,
+            self.thermal_emergency_c,
+            self.thermal_low_emergency_c,
+        )
+    }
+
+    /// Set thermal thresholds (°C) for the Amendment #3 classifier.
+    ///
+    /// Defaults follow generic Li-ion / NMC practice (Warning 50 / Danger
+    /// 55 / Emergency 60 / Low Emergency -10). Battery chemistry varies
+    /// (`LiFePO4`, LTO, NMC, solid-state, …) so this is expected to be
+    /// surfaced via UI and tuned per deployment / per battery profile.
+    ///
+    /// Must satisfy all of the following:
+    ///
+    /// - `low_emergency < warning < danger < emergency` (strict ordering
+    ///   of the three-stage high ladder plus the low sentinel).
+    /// - `danger − warning ≥ THERMAL_HYSTERESIS_DELTA_C` — otherwise the
+    ///   Danger recovery exit (`danger − THERMAL_HYSTERESIS_DELTA_C`)
+    ///   would sit at or below the Warning entry, leaving the latch
+    ///   unable to drop from Danger in a range the classifier would
+    ///   otherwise call Warning.
+    /// - No threshold may be `NaN` or non-finite.
+    ///
+    /// On success also clears the latched thermal band so the next
+    /// [`check`](Self::check) re-evaluates against the new thresholds cleanly.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(&'static str)` describing the first violated invariant:
+    /// - any threshold is `NaN` or infinite,
+    /// - strict ordering `low_emergency < warning < danger < emergency` is broken,
+    /// - `danger − warning < THERMAL_HYSTERESIS_DELTA_C` (hysteresis gap violated).
+    pub fn set_thermal_thresholds(
+        &mut self,
+        warning: f64,
+        danger: f64,
+        emergency: f64,
+        low_emergency: f64,
+    ) -> Result<(), &'static str> {
+        if !warning.is_finite()
+            || !danger.is_finite()
+            || !emergency.is_finite()
+            || !low_emergency.is_finite()
+        {
+            return Err("thermal thresholds must be finite (no NaN / Inf)");
+        }
+        if !(low_emergency < warning && warning < danger && danger < emergency) {
+            return Err(
+                "must satisfy: low_emergency < warning < danger < emergency (°C, strict ordering)",
+            );
+        }
+        if danger - warning < THERMAL_HYSTERESIS_DELTA_C {
+            return Err(
+                "danger - warning must be >= THERMAL_HYSTERESIS_DELTA_C (2.0 °C) so the \
+                 Danger recovery exit stays above the Warning entry",
+            );
+        }
+        self.thermal_warning_c = warning;
+        self.thermal_danger_c = danger;
+        self.thermal_emergency_c = emergency;
+        self.thermal_low_emergency_c = low_emergency;
+        // Discard stale hysteresis — old-threshold bands are not
+        // comparable with new-threshold bands.
+        self.thermal_band = ThermalBand::Healthy;
+        Ok(())
+    }
+
     /// Whether software E-Stop is currently latched active.
     ///
     /// Distinct from the `estop_active` parameter passed to
@@ -370,16 +525,25 @@ impl SafetyMonitor {
     /// priority but without short-circuit (worst-wins):
     ///
     /// 1. `SoC` band (with hysteresis on Caution / Warning).
-    /// 2. Interlock rules (`ChargeContactorConducting`, `EmergencyStopInput`,
+    /// 2. Thermal band on `battery.max_cell_temp_c` (ADR-005
+    ///    Amendment #3 / TASK-125 — independent of BMS protection flags
+    ///    so that a low-quality BMS IC that fails to raise a thermal
+    ///    flag still produces a safety grade from the continuous
+    ///    temperature reading).
+    /// 3. Interlock rules (`ChargeContactorConducting`, `EmergencyStopInput`,
     ///    `BatteryStateBlocksMotion`).
-    /// 3. E-Stop (parameter or latched software E-Stop).
-    /// 4. Contactor bank protection flags.
-    /// 5. BMS protection flags.
-    /// 6. Contactor welded state (always Critical).
-    /// 7. Persistent critical fault.
+    /// 4. E-Stop (parameter or latched software E-Stop).
+    /// 5. Contactor bank protection flags.
+    /// 6. BMS protection flags.
+    /// 7. Contactor welded state (always Critical).
+    /// 8. Persistent critical fault.
     ///
     /// **Fail-safe**: NaN or infinite `SoC` produces `Emergency` via the
-    /// `SoC` band classifier.
+    /// `SoC` band classifier. NaN / non-finite `max_cell_temp_c`
+    /// produces `Emergency` via the thermal classifier. "Missing data"
+    /// (e.g. transient serial packet loss) is the driver's
+    /// responsibility to absorb via last-known-good — see the Driver
+    /// contract section of ADR-005 Amendment #3.
     ///
     /// **Side effect**: advances the internal `SoC` band latch on every
     /// call, even when a higher-severity signal from another source
@@ -417,9 +581,15 @@ impl SafetyMonitor {
         // the battery reading regardless of whether a higher-severity
         // signal from another source wins this tick.
         let soc_grade = self.classify_soc(battery.preferred_soc);
+        let thermal_grade = self.classify_thermal(battery.max_cell_temp_c);
 
         let mut highest: Option<AlarmGrade> = soc_grade;
 
+        // Independent source from `bms_protection_to_grade` (worst-wins
+        // combines them). ADR-005 Amendment #3 / RSK-009: a low-quality
+        // BMS that fails to raise a thermal protection flag must not
+        // silence the safety grade — continuous-value path catches it.
+        bump(&mut highest, thermal_grade);
         bump(
             &mut highest,
             bms_protection_to_grade(battery.protection_flags),
@@ -497,6 +667,61 @@ impl SafetyMonitor {
         };
 
         self.soc_band = next;
+        next.to_grade()
+    }
+
+    /// Classify `max_cell_temp_c` into a thermal band with Danger→Warning
+    /// hysteresis and update the latched band. Returns the alarm grade
+    /// for the new band (if any).
+    ///
+    /// ADR-005 Amendment #3 (TASK-125, RSK-009) — independent of BMS
+    /// protection flags; both are combined via worst-wins in
+    /// [`check`](Self::check).
+    ///
+    /// **Sensor fault**: NaN or non-finite `max_cell_temp_c` collapses
+    /// to `Emergency` (sensor hardware fault). "Missing data" (transient
+    /// serial packet loss, etc.) is the driver's responsibility to
+    /// absorb via last-known-good — this classifier does not attempt to
+    /// detect staleness. Per ADR-005 Amendment #3 Driver contract, the
+    /// driver surfaces extended communication loss via
+    /// `BmsProtectionFlags::CommunicationLost` (→ Danger).
+    fn classify_thermal(&mut self, max_cell_temp_c: f32) -> Option<AlarmGrade> {
+        let temp = f64::from(max_cell_temp_c);
+
+        if !temp.is_finite() {
+            self.thermal_band = ThermalBand::Emergency;
+            return Some(AlarmGrade::Emergency);
+        }
+
+        // Pure classification against the high-side ladder plus the
+        // low-side emergency sentinel. Most-severe first on the high
+        // side so that the `if` chain short-circuits correctly when
+        // thresholds are close to each other.
+        let pure = if temp >= self.thermal_emergency_c || temp <= self.thermal_low_emergency_c {
+            ThermalBand::Emergency
+        } else if temp >= self.thermal_danger_c {
+            ThermalBand::Danger
+        } else if temp >= self.thermal_warning_c {
+            ThermalBand::Warning
+        } else {
+            ThermalBand::Healthy
+        };
+
+        // Hysteresis applies only on the downward Danger → Warning
+        // transition — matching Q6 Amendment #3. Emergency entry/exit
+        // and Warning entry/exit are immediate. The latched band sticks
+        // at Danger until the temperature drops by
+        // `THERMAL_HYSTERESIS_DELTA_C` below the Danger entry.
+        let next = match (self.thermal_band, pure) {
+            (ThermalBand::Danger, ThermalBand::Warning | ThermalBand::Healthy)
+                if temp > self.thermal_danger_c - THERMAL_HYSTERESIS_DELTA_C =>
+            {
+                ThermalBand::Danger
+            }
+            _ => pure,
+        };
+
+        self.thermal_band = next;
         next.to_grade()
     }
 }
