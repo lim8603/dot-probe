@@ -84,3 +84,15 @@ Gemini는 다음 행동을 **별도 허락 없이 자동으로** 수행한다:
 | `업그레이드` | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 
 ---
+
+## 프로젝트 컨텍스트
+
+> 아래 항목은 프로젝트 시작 시 채워야 하며, 변경 시 AI가 자동 업데이트한다.
+
+- **프로젝트:** Probe — AMR 관제/로봇 제어 시스템 (Rust 통일, Plugin·Port 아키텍처, Simulation-First, AI-Human Cowork 프레임워크 기반)
+- **기술 스택:** Rust stable + Cargo workspace · Tokio + Axum + tonic (gRPC) · rumqttd(내장)/rumqttc (VDA5050 3.0 over MQTT) · PostgreSQL 16 + TimescaleDB + Redis 7 + SQLite 3 + InfluxDB 2.x · React 19 + TypeScript 5 + Vite + MUI + ECharts + Redux Toolkit + MapLibre GL · rustls · OpenTelemetry + Prometheus (상세: `.cowork/03_design_artifacts/tech_stack.md`)
+- **주 언어:** 대화/문서 한국어 · 코드/커밋 메시지 영문 · 백엔드 Rust · 프론트엔드 TypeScript · 프로토콜 Protobuf(tonic) / VDA5050 JSON
+- **시각화 모드:** Mermaid (기본, `.cowork/01_cowork_protocol/communication_convention.md` §시각화 정책)
+- **핵심 문서:** `.cowork/cowork.md` · `.cowork/01_cowork_protocol/document_role_inventory.md` · `.cowork/01_cowork_protocol/decision_authority_matrix.md` · `.cowork/01_cowork_protocol/communication_convention.md` · `.cowork/01_cowork_protocol/tooling_environment_guide.md` · `.cowork/06_evolution/project_state.md` · `.cowork/03_design_artifacts/tech_stack.md` · `.cowork/03_design_artifacts/adr_registry.md` · `.cowork/04_implementation/coding_convention.md`
+
+---
