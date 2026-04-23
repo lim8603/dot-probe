@@ -9,7 +9,10 @@
 //! per-scenario spec in `.cowork/04_implementation/tasks/TASK-103.md`
 //! (Phase H).
 //!
-//! The four scenarios cover the essence decisions from session #032:
+//! The nine scenarios cover the essence decisions from session #032
+//! (TASK-103 Q1~Q9) plus the Amendment #3 extensions (TASK-125 RSK-009)
+//! and the TASK-103R (RV-103-06) recovery / multi-axis / release
+//! extensions:
 //!
 //! 1. **Battery drain** — a descending `SoC` ladder drives the safety
 //!    grade, the [`PowerEnvelope`](probe_robot::PowerEnvelope) derate,
@@ -26,6 +29,26 @@
 //!    elevates to `Critical` and routes cleanly onto
 //!    [`ThermalDemand::Evacuate`] without contaminating
 //!    [`ServiceDemand`].
+//! 5. **Low-quality BMS thermal ladder** (TASK-125 Phase D, RSK-009) —
+//!    a flag-free continuous-temperature ladder drives the grade
+//!    through `Warning → Danger → Emergency` proving Amendment #3's
+//!    independent thermal path is wired end-to-end.
+//! 6. **`SoC` recovery hysteresis** (TASK-103R S-6, RV-103-06) — on
+//!    the upward recovery from Danger, the Warning (15 ↔ 18 %) and
+//!    Caution (20 ↔ 23 %) bands latch so transient `SoC` rebounds do
+//!    not prematurely clear the alarm.
+//! 7. **Critical releases to Emergency on flag clear** (TASK-103R S-7)
+//!    — `THERMAL_RUNAWAY` clear releases Critical, but the Amendment #3
+//!    continuous thermal path holds Emergency until the pack cools
+//!    through the Danger→Warning hysteresis (53 °C exit).
+//! 8. **Multi-axis mix: calibration + stagnation** (TASK-103R S-8) —
+//!    `CALIBRATION_INVALID` (AlarmGrade=Warning) and a 5-minute
+//!    charge-stagnation (ServiceDemand=ChargerNotProgressing) surface
+//!    *concurrently* on independent axes — neither masks the other.
+//! 9. **`BatteryStateBlocksMotion` release** (TASK-103R S-9) — the
+//!    `ChargeState::PreCharging` interlock forces Emergency and
+//!    clears on transition back to `Idle`; the release is a regression
+//!    guard against a stale-latch bug.
 //!
 //! # Time source
 //!
@@ -128,6 +151,30 @@ fn wait_until(mut pred: impl FnMut() -> bool, msg: &str) {
     assert!(
         pred(),
         "wait_until timed out after {CONVERGE_TIMEOUT:?}: {msg}"
+    );
+}
+
+/// Wait until the safety grade matches `expected_grade` AND the
+/// published [`HealthDemand`] satisfies `demand_pred`. Ladder scenarios
+/// need dual-axis convergence because a single-axis predicate can
+/// return on a stale tick when consecutive steps share one of the two
+/// values (e.g. `ThermalDemand::Isolate` persists across both the
+/// Warning and Danger thermal steps, so waiting on the grade alone or
+/// the thermal axis alone would race). The caller supplies the demand
+/// side as a closure so each scenario can target the axis it actually
+/// exercises — charge (S-6), thermal (S-5 / S-7), or service (S-8).
+fn converge_to(
+    rig: &SafetyTestRig,
+    expected_grade: Option<AlarmGrade>,
+    demand_pred: impl Fn(&HealthDemand) -> bool,
+    note: &str,
+) {
+    wait_until(
+        || {
+            rig.handle().safety_grade() == expected_grade
+                && demand_pred(&rig.handle().health_demand())
+        },
+        note,
     );
 }
 
@@ -450,17 +497,16 @@ fn scenario_thermal_runaway_raises_critical_and_evacuate() {
 fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
     let rig = SafetyTestRig::spawn();
 
-    // Helper: publish a battery snapshot with an explicit temperature
-    // and no BMS protection flags, then wait for BOTH axes to
-    // converge. Dual-axis convergence is required because successive
-    // steps in the ladder may share the same grade (e.g. steps 1 & 2
-    // both expect `None`) or the same thermal demand (e.g. steps 3 &
-    // 4 both expect `Isolate`) — a single-axis predicate could return
-    // immediately before the safety loop processes the new snapshot.
-    let climb = |temp_c: f32,
-                 expected_grade: Option<AlarmGrade>,
-                 expected_thermal: ThermalDemand,
-                 note: &str| {
+    // Helper: publish a flag-free battery snapshot at `temp_c` and
+    // await dual-axis convergence on (grade, thermal) via the module-
+    // level `converge_to` helper. Dual-axis is required because
+    // consecutive ladder steps share one axis (e.g. `Isolate` persists
+    // across steps 3-5 while the grade still climbs) — a single-axis
+    // wait could return on a stale tick.
+    let step = |temp_c: f32,
+                expected_grade: Option<AlarmGrade>,
+                expected_thermal: ThermalDemand,
+                note: &str| {
         rig.inputs().set_battery_status(BatteryStatus {
             preferred_soc: 0.80,
             max_cell_temp_c: temp_c,
@@ -468,11 +514,10 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
             charge_state: ChargeState::Discharging,
             ..BatteryStatus::UNKNOWN
         });
-        wait_until(
-            || {
-                rig.handle().safety_grade() == expected_grade
-                    && rig.handle().health_demand().thermal == expected_thermal
-            },
+        converge_to(
+            &rig,
+            expected_grade,
+            |d| d.thermal == expected_thermal,
             &format!(
                 "{note}: (grade, thermal) must converge to \
                      ({expected_grade:?}, {expected_thermal:?}) at {temp_c} °C",
@@ -482,7 +527,7 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
 
     // Step 1: baseline 25 °C — well below the Warning entry (50 °C).
     // Safety grade and demand must stay clean.
-    climb(25.0, None, ThermalDemand::None, "baseline healthy");
+    step(25.0, None, ThermalDemand::None, "baseline healthy");
     let demand = rig.handle().health_demand();
     assert_ne!(
         demand.service,
@@ -499,7 +544,7 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
     // but still below the safety Warning entry (50). Amendment #3's
     // axis independence is visible here: the fleet-routing axis lights
     // up while the safety grade stays clean.
-    climb(
+    step(
         47.0,
         None,
         ThermalDemand::Monitor,
@@ -509,8 +554,8 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
     // Step 3: 52 °C — crosses the safety Warning entry (50) AND the
     // fleet Isolate threshold (50). Both axes tighten together but via
     // independent classifiers — a point asserted by the dual-axis
-    // convergence in `climb`.
-    climb(
+    // convergence in `converge_to`.
+    step(
         52.0,
         Some(AlarmGrade::Warning),
         ThermalDemand::Isolate,
@@ -519,7 +564,7 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
 
     // Step 4: 57 °C — crosses the safety Danger entry (55). The fleet
     // axis already at `Isolate` stays there.
-    climb(
+    step(
         57.0,
         Some(AlarmGrade::Danger),
         ThermalDemand::Isolate,
@@ -530,7 +575,7 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
     // is the core RSK-009 regression assertion: Emergency is reached
     // **without any BMS flag**, purely from the continuous temperature
     // reading. Pre-Amendment #3 this would have stayed at None.
-    climb(
+    step(
         62.0,
         Some(AlarmGrade::Emergency),
         ThermalDemand::Isolate,
@@ -547,5 +592,331 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
         demand.service,
         ServiceDemand::ProtectionTripped,
         "thermal concern at 62 °C without flags must not contaminate the service axis",
+    );
+}
+
+// ── Scenario 6: SoC recovery hysteresis (TASK-103R S-6, RV-103-06) ───
+
+/// As `SoC` recovers upward from the Warning band, the Warning (15 ↔
+/// 18 %) and Caution (20 ↔ 23 %) hysteresis windows latch the grade so
+/// a transient rebound cannot prematurely clear the alarm. The ladder
+/// here interleaves "just inside the hysteresis window" steps (Warning
+/// latched at 17 %, Caution latched at 22 %) with "past the window"
+/// exit steps (Caution at 19 %, Healthy at 24 %) to prove both the
+/// latch-on-entry and release-on-exit edges.
+///
+/// Hysteresis applies **only** on the upward recovery out of Warning /
+/// Caution (per [`SafetyMonitor::classify_soc`] — Q6 from the TASK-103
+/// essence). Danger → Warning is immediate by design; this scenario
+/// therefore starts from an initial Warning entry rather than a Danger
+/// entry so the whole ladder covers the hysteresis windows that
+/// actually latch.
+#[test]
+fn scenario_soc_recovery_hysteresis_upward() {
+    let rig = SafetyTestRig::spawn();
+
+    // Seed at 10 % SoC — within the Warning band (8 % < SoC ≤ 15 %)
+    // so the monitor latches `SocBand::Warning` on the first tick that
+    // the safety loop observes. This is the starting point from which
+    // the recovery ladder climbs.
+    rig.inputs().set_battery_status(discharging_at_soc(0.10));
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Warning),
+        |d| d.charge == ChargeDemand::Warning,
+        "baseline: grade=Warning at SoC 0.10",
+    );
+
+    // Step 1: 17 % — pure classification would exit to Caution (17 ≤
+    // 20 = caution threshold), but the hysteresis window is [15, 18)
+    // so the monitor must STAY at Warning. This is the core
+    // "transient rebound does not clear the alarm" assertion.
+    rig.inputs().set_battery_status(discharging_at_soc(0.17));
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Warning),
+        |d| d.charge == ChargeDemand::Warning,
+        "hysteresis latch: 0.17 stays Warning (pure=Caution, gated by 15 + 0.03 = 0.18)",
+    );
+
+    // Step 2: 19 % — past the Warning hysteresis exit (≥ 0.18) so
+    // the band releases to Caution. ChargeDemand tracks.
+    rig.inputs().set_battery_status(discharging_at_soc(0.19));
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Caution),
+        |d| d.charge == ChargeDemand::Caution,
+        "hysteresis release: 0.19 exits Warning to Caution",
+    );
+
+    // Step 3: 22 % — pure classification would exit to Healthy (22 >
+    // 20 = caution threshold), but the Caution hysteresis window is
+    // [20, 23) so the band must STAY at Caution.
+    rig.inputs().set_battery_status(discharging_at_soc(0.22));
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Caution),
+        |d| d.charge == ChargeDemand::Caution,
+        "hysteresis latch: 0.22 stays Caution (pure=Healthy, gated by 20 + 0.03 = 0.23)",
+    );
+
+    // Step 4: 24 % — past the Caution hysteresis exit (≥ 0.23) so
+    // the band releases to Healthy. ChargeDemand clears.
+    rig.inputs().set_battery_status(discharging_at_soc(0.24));
+    converge_to(
+        &rig,
+        None,
+        |d| d.charge == ChargeDemand::None,
+        "hysteresis release: 0.24 exits Caution to Healthy",
+    );
+
+    // Cross-axis sanity: the recovery must not have contaminated
+    // thermal or service axes (the pack is room-temp with no flags).
+    let demand = rig.handle().health_demand();
+    assert_eq!(
+        demand.thermal,
+        ThermalDemand::None,
+        "SoC recovery must not spill onto the thermal axis",
+    );
+    assert_eq!(
+        demand.service,
+        ServiceDemand::None,
+        "SoC recovery must not spill onto the service axis",
+    );
+}
+
+// ── Scenario 7: Critical releases to Emergency on flag clear (S-7) ──
+
+/// `THERMAL_RUNAWAY` assert pins the grade at `Critical` (TASK-103 Q2
+/// flag mapping). When the flag clears but the pack is still over the
+/// 60 °C Emergency threshold, the grade must release *downward* to
+/// `Emergency` — not to `None` — because the Amendment #3 continuous
+/// thermal path holds the alarm independently of the BMS flag.
+///
+/// This is the regression guard for the pre-Amendment #3 weakness
+/// where thermal severity depended entirely on BMS flags: a flag clear
+/// at 65 °C would have dropped the grade to `None` even though the
+/// pack was still baking. Post-Amendment #3, the continuous path keeps
+/// the alarm alive until the pack actually cools.
+///
+/// The scenario walks the grade all the way down: Critical → Emergency
+/// → Danger (57 °C) → Danger latched by hysteresis (54 °C stays
+/// Danger because `temp > 55 − 2 = 53`) → Warning (52 °C exits the
+/// Danger hysteresis window). The hysteresis latch step is the
+/// regression guard for the Danger → Warning transition documented in
+/// [`SafetyMonitor::classify_thermal`].
+#[test]
+fn scenario_critical_releases_to_emergency_on_flag_clear() {
+    let rig = SafetyTestRig::spawn();
+
+    // Step 0: 65 °C + THERMAL_RUNAWAY flag — flag maps to Critical
+    // and the continuous path maps to Emergency; worst-wins surfaces
+    // Critical because Critical > Emergency in `AlarmGrade`.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        max_cell_temp_c: 65.0,
+        protection_flags: BmsProtectionFlags::THERMAL_RUNAWAY,
+        charge_state: ChargeState::Discharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Critical),
+        |d| d.thermal == ThermalDemand::Evacuate,
+        "Critical entry: THERMAL_RUNAWAY + 65 °C → Critical + Evacuate",
+    );
+
+    // Step 1: 65 °C, flag CLEARED — Critical releases, but the
+    // continuous thermal path still reads 65 °C which is ≥ 60 so the
+    // grade drops only to Emergency. This is the RV-103-06 S-7 core
+    // assertion: Amendment #3's continuous path prevents a flag-only
+    // drop to `None`.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        max_cell_temp_c: 65.0,
+        protection_flags: BmsProtectionFlags::empty(),
+        charge_state: ChargeState::Discharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Emergency),
+        |d| d.thermal == ThermalDemand::Isolate,
+        "flag clear at 65 °C releases Critical to Emergency (continuous path holds)",
+    );
+
+    // Step 2: 57 °C — crosses back below Emergency (60) but still
+    // within Danger (≥ 55). Fleet-routing stays at `Isolate`.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        max_cell_temp_c: 57.0,
+        protection_flags: BmsProtectionFlags::empty(),
+        charge_state: ChargeState::Discharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Danger),
+        |d| d.thermal == ThermalDemand::Isolate,
+        "cool to 57 °C: Emergency → Danger",
+    );
+
+    // Step 3: 54 °C — pure classification would exit to Warning (54
+    // < 55) but the Danger → Warning hysteresis window is
+    // (55 − 2, 55] = (53, 55]. 54 is inside so the band STAYS at
+    // Danger. This is the thermal equivalent of the SoC hysteresis
+    // latch in S-6.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        max_cell_temp_c: 54.0,
+        protection_flags: BmsProtectionFlags::empty(),
+        charge_state: ChargeState::Discharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Danger),
+        |d| d.thermal == ThermalDemand::Isolate,
+        "hysteresis latch: 54 °C stays Danger (pure=Warning, gated by 55 − 2 = 53)",
+    );
+
+    // Step 4: 52 °C — past the Danger hysteresis exit (≤ 53) so
+    // the band releases to Warning. Fleet axis stays `Isolate`
+    // because its threshold is ≥ 50 — a TASK-125 Q3 axis-independence
+    // property: safety grade thresholds and ThermalDemand thresholds
+    // live on different knobs.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        max_cell_temp_c: 52.0,
+        protection_flags: BmsProtectionFlags::empty(),
+        charge_state: ChargeState::Discharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Warning),
+        |d| d.thermal == ThermalDemand::Isolate,
+        "hysteresis release: 52 °C exits Danger to Warning",
+    );
+}
+
+// ── Scenario 8: Multi-axis mix — calibration + stagnation (S-8) ──────
+
+/// `CALIBRATION_INVALID` flag routes to `AlarmGrade::Warning` (TASK-103
+/// Q2 flag mapping) AND to `ServiceDemand::CalibrationInvalid`. A
+/// concurrent 5-minute charge stagnation raises the progress fault,
+/// which ALSO escalates the grade to Warning via the worst-wins
+/// combiner AND surfaces `ServiceDemand::ChargerNotProgressing`.
+///
+/// Per the current `ServiceDemand` priority ordering
+/// (`ChargerNotProgressing > CalibrationInvalid` — see
+/// `ServiceDemand::from_signals` in `probe_robot::health`), the service
+/// axis resolves to `ChargerNotProgressing`. The calibration concern
+/// still surfaces on the grade axis as Warning.
+///
+/// The assertion target is **axis independence**: the grade axis and
+/// the service axis each carry one of the two concerns concurrently,
+/// and neither masks the other. This mirrors the axis-independence
+/// pattern from scenario 5 but across grade/service instead of
+/// grade/thermal.
+#[test]
+fn scenario_multi_axis_mix_calibration_and_charger_not_progressing() {
+    let rig = SafetyTestRig::spawn();
+
+    // Seed the progress tracker at ts = 0 with CALIBRATION_INVALID
+    // set and charging current flowing. Same settlement pattern as
+    // scenario 2.
+    rig.inputs().set_battery_status(BatteryStatus {
+        timestamp_ms: 0,
+        preferred_soc: 0.50,
+        pack_current_a: -5.0,
+        protection_flags: BmsProtectionFlags::CALIBRATION_INVALID,
+        charge_state: ChargeState::Charging,
+        ..BatteryStatus::UNKNOWN
+    });
+    thread::sleep(TRACKER_SEED_SETTLEMENT);
+
+    // Advance past the 5 min stagnation window while keeping the
+    // calibration flag asserted. Both signals now drive the safety
+    // loop concurrently.
+    rig.inputs().set_battery_status(BatteryStatus {
+        timestamp_ms: 300_000,
+        preferred_soc: 0.50,
+        pack_current_a: -5.0,
+        protection_flags: BmsProtectionFlags::CALIBRATION_INVALID,
+        charge_state: ChargeState::Charging,
+        ..BatteryStatus::UNKNOWN
+    });
+
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Warning),
+        |d| d.service == ServiceDemand::ChargerNotProgressing,
+        "multi-axis mix: grade=Warning (calibration + stagnation worst-wins) + \
+         service=ChargerNotProgressing (priority > CalibrationInvalid)",
+    );
+
+    // Axis-independence guardrails: the charge and thermal axes must
+    // stay clean (50 % SoC, 25 °C default, no runaway flag).
+    let demand = rig.handle().health_demand();
+    assert_eq!(
+        demand.charge,
+        ChargeDemand::None,
+        "50 % SoC must not raise charge demand on the mix scenario",
+    );
+    assert_eq!(
+        demand.thermal,
+        ThermalDemand::None,
+        "calibration + stagnation must not spill onto the thermal axis",
+    );
+}
+
+// ── Scenario 9: BatteryStateBlocksMotion release (TASK-103R S-9) ─────
+
+/// The `BatteryStateBlocksMotion` interlock
+/// (`ChargeState::PreCharging | Balancing | Fault`) forces the grade
+/// to `Emergency` regardless of battery health. This scenario drives
+/// the state `PreCharging → Idle` and asserts that the interlock
+/// releases on the transition — a regression guard against any future
+/// stale-latch bug in the interlock path.
+///
+/// Motion factor is not asserted here (that belongs to
+/// `envelope_flows_into_control_loop` in `probe_robot::runtime` — see
+/// scenario 3's note on the interlock B-side). This test focuses on
+/// the grade-axis release only.
+#[test]
+fn scenario_battery_state_blocks_motion_release_timing() {
+    let rig = SafetyTestRig::spawn();
+
+    // Step 0: PreCharging — interlock fires, grade=Emergency.
+    // Battery is otherwise healthy (80 % SoC, 25 °C) so the ONLY
+    // source of Emergency is the interlock rule.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        charge_state: ChargeState::PreCharging,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        Some(AlarmGrade::Emergency),
+        |_| true,
+        "PreCharging: BatteryStateBlocksMotion forces Emergency",
+    );
+
+    // Step 1: Idle — interlock releases; no other alarm source is
+    // active, so the grade must clear to None. This is the release
+    // regression: prior to TASK-103 the interlock path shared state
+    // with the SoC band and a sticky re-evaluation could have kept
+    // Emergency asserted.
+    rig.inputs().set_battery_status(BatteryStatus {
+        preferred_soc: 0.80,
+        charge_state: ChargeState::Idle,
+        ..BatteryStatus::UNKNOWN
+    });
+    converge_to(
+        &rig,
+        None,
+        |d| d == &HealthDemand::NONE,
+        "Idle: interlock released, grade and all demand axes clear",
     );
 }
