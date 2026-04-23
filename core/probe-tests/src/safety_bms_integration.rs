@@ -417,3 +417,135 @@ fn scenario_thermal_runaway_raises_critical_and_evacuate() {
         "80 % SoC must NOT raise charge demand",
     );
 }
+
+// ── Scenario 5: Low-quality BMS thermal ladder (RSK-009 regression) ──
+
+/// A low-quality BMS IC fails to raise any thermal protection flag as
+/// cell temperature climbs. Under the pre-Amendment #3 pipeline this
+/// was the RSK-009 weakest-link scenario: safety grade stayed
+/// `None` / `Healthy` even while the pack baked toward thermal
+/// runaway, because the grade-path depended entirely on BMS flags.
+///
+/// ADR-005 Amendment #3 (TASK-125) added a continuous-value thermal
+/// path in [`SafetyMonitor::classify_thermal`] that reads
+/// `max_cell_temp_c` directly and bumps the grade independently of
+/// `protection_flags`. This scenario drives a temperature ladder with
+/// `protection_flags = empty()` the entire way and asserts that the
+/// grade still walks through `Warning` → `Danger` → `Emergency` at the
+/// configured thresholds.
+///
+/// The scenario also cross-checks that the thermal axis stays
+/// independent of:
+///
+/// - `ThermalDemand` (fleet-routing axis, different thresholds per
+///   TASK-103 Q5 — `Monitor` 45 / `Isolate` 50 / `Evacuate`
+///   `THERMAL_RUNAWAY`). `ThermalDemand::Evacuate` must NOT appear here
+///   because no runaway flag is ever set — only the continuous value
+///   climbs. Amendment #3 explicitly keeps `ThermalDemand` thresholds
+///   on a separate UI axis from the safety grade thresholds.
+/// - `ServiceDemand`. Thermal concern must not contaminate the service
+///   axis (mirrors the guardrail scenario 4 already enforces for the
+///   flag-driven Critical path).
+#[test]
+fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
+    let rig = SafetyTestRig::spawn();
+
+    // Helper: publish a battery snapshot with an explicit temperature
+    // and no BMS protection flags, then wait for BOTH axes to
+    // converge. Dual-axis convergence is required because successive
+    // steps in the ladder may share the same grade (e.g. steps 1 & 2
+    // both expect `None`) or the same thermal demand (e.g. steps 3 &
+    // 4 both expect `Isolate`) — a single-axis predicate could return
+    // immediately before the safety loop processes the new snapshot.
+    let climb = |temp_c: f32,
+                 expected_grade: Option<AlarmGrade>,
+                 expected_thermal: ThermalDemand,
+                 note: &str| {
+        rig.inputs().set_battery_status(BatteryStatus {
+            preferred_soc: 0.80,
+            max_cell_temp_c: temp_c,
+            protection_flags: BmsProtectionFlags::empty(),
+            charge_state: ChargeState::Discharging,
+            ..BatteryStatus::UNKNOWN
+        });
+        wait_until(
+            || {
+                rig.handle().safety_grade() == expected_grade
+                    && rig.handle().health_demand().thermal == expected_thermal
+            },
+            &format!(
+                "{note}: (grade, thermal) must converge to \
+                     ({expected_grade:?}, {expected_thermal:?}) at {temp_c} °C",
+            ),
+        );
+    };
+
+    // Step 1: baseline 25 °C — well below the Warning entry (50 °C).
+    // Safety grade and demand must stay clean.
+    climb(25.0, None, ThermalDemand::None, "baseline healthy");
+    let demand = rig.handle().health_demand();
+    assert_ne!(
+        demand.service,
+        ServiceDemand::ChargerNotProgressing,
+        "thermal ladder must not touch the service axis",
+    );
+    assert_ne!(
+        demand.service,
+        ServiceDemand::ProtectionTripped,
+        "thermal ladder without a flag must not route to ProtectionTripped",
+    );
+
+    // Step 2: 47 °C — within the `ThermalDemand::Monitor` band (> 45)
+    // but still below the safety Warning entry (50). Amendment #3's
+    // axis independence is visible here: the fleet-routing axis lights
+    // up while the safety grade stays clean.
+    climb(
+        47.0,
+        None,
+        ThermalDemand::Monitor,
+        "monitor band below warning entry",
+    );
+
+    // Step 3: 52 °C — crosses the safety Warning entry (50) AND the
+    // fleet Isolate threshold (50). Both axes tighten together but via
+    // independent classifiers — a point asserted by the dual-axis
+    // convergence in `climb`.
+    climb(
+        52.0,
+        Some(AlarmGrade::Warning),
+        ThermalDemand::Isolate,
+        "warning entry",
+    );
+
+    // Step 4: 57 °C — crosses the safety Danger entry (55). The fleet
+    // axis already at `Isolate` stays there.
+    climb(
+        57.0,
+        Some(AlarmGrade::Danger),
+        ThermalDemand::Isolate,
+        "danger entry",
+    );
+
+    // Step 5: 62 °C — crosses the safety Emergency entry (60). This
+    // is the core RSK-009 regression assertion: Emergency is reached
+    // **without any BMS flag**, purely from the continuous temperature
+    // reading. Pre-Amendment #3 this would have stayed at None.
+    climb(
+        62.0,
+        Some(AlarmGrade::Emergency),
+        ThermalDemand::Isolate,
+        "emergency entry (RSK-009)",
+    );
+    let demand = rig.handle().health_demand();
+    assert_ne!(
+        demand.thermal,
+        ThermalDemand::Evacuate,
+        "Evacuate is reserved for THERMAL_RUNAWAY flag — must stay unreachable \
+         on a flag-free ladder even at 62 °C",
+    );
+    assert_ne!(
+        demand.service,
+        ServiceDemand::ProtectionTripped,
+        "thermal concern at 62 °C without flags must not contaminate the service axis",
+    );
+}
