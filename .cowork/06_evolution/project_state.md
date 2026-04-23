@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress (Phase 5 Done + Infra/Quality TASK-123 시리즈 종결 + **TASK-125 Done — ADR-005 Amendment #3 완료, RSK-009 Closed**) |
-| 활성 Task | 없음 (TASK-125 Done, 다음 후보: TASK-103R / TASK-014 / MS-010 TASK-089B) |
+| 활성 Task | 없음 (TASK-103R Done, 다음 후보: TASK-014 / MS-010 TASK-089B) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-23 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-23_001.md (#048) |
+| 참조 세션 로그 | session_2026-04-23_002.md (#049) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality TASK-123 시리즈 종결. 세션 #047 (2026-04-22) TASK-100 + TASK-124 연속 Done. **세션 #048 (2026-04-23)**: (i) 4대 진입점 컨텍스트 5-field 복원 (commit `4f72091`), (ii) **ADR-005 Amendment #3 + TASK-125 Done — Phase A~E 전량 완료, 단일 세션 마무리** (RSK-009 Closed, TASK-103 RV-103-01 Resolved). Q6 Human 재정의 ("serial 간헐 패킷 손실은 driver 책임 — SafetyMonitor 가 Emergency false-positive 로 확대 금지"): NaN/Inf 만 Emergency, "데이터 부재" 는 driver 의 last-known-good / `CommunicationLost` / `SensorFault` 경로. `SafetyMonitor::classify_thermal` 가 `battery.max_cell_temp_c` 연속값 직접 판정 + BMS flag 와 worst-wins 독립 bump + 2°C Danger→Warning hysteresis + `set_thermal_thresholds()` API (배터리 모델별 UI 튜닝). snapshot.rs 스키마 무변경. workspace 1192 → **1209 tests** (+17: probe-robot 단위 16 + probe-tests 통합 1 `scenario_low_quality_bms_thermal_ladder` 10× flake-free). clippy 0 warnings 유지 (Appendix C.8 regression-gate). 5 커밋: `4f72091`/`dbe52db`/`545e9f7`/`a7c0ea7`/`bbc4ce5`/`054d586`/`d111d70` + Phase E docs sync. 다음: TASK-103R / TASK-014 / MS-010 TASK-089B.
+**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality TASK-123 시리즈 종결, TASK-125 Done (#048). **세션 #049 (2026-04-23)**: (i) **열린 리스크 cross-reference 각인** — RSK-010 은 [task_registry TASK-104] + [MS-005 milestone] 에 "TASK-104 spec 시점 charging-session-aware alarm routing" 으로, RSK-011 은 [task_registry TASK-049] + [MS-005 Open Risks 섹션] 에 "TASK-049 Fleet Server 조립 시 `RobotHealthSnapshot` atomic-swap 래퍼 설계 (ADR-015 Robot Session Actor 경계)" 로 명시. 현 단독 수정은 상위 설계 미확정으로 비실행 — 자연스러운 해소 지점에 묶음. (ii) **TASK-103R Done — 단일 세션 Phase A → C → D 완료** (RV-103-06 Resolved). Essence Q1~Q7 Human 승인, Q3 discovery: 현 `ServiceDemand` 우선순위 (`ChargerNotProgressing > CalibrationInvalid`, [health.rs:373-375]) 가 AI 초안 (a) 와 반대 → (b) 로 정정 승인, **code 수정 없음**, S-8 은 axis 독립성 검증으로 재정의. `safety_bms_integration.rs` 에 S-6 (SoC recovery hysteresis 5-step: Warning 진입 → 17% latch → 19% exit → 22% Caution latch → 24% Healthy exit) / S-7 (Critical → Emergency → Danger → Warning 5-step ladder-down, 65 °C flag clear 후 TASK-125 continuous path 가 Emergency 유지, 54 °C Danger hysteresis latch + 52 °C 해제 검증) / S-8 (CALIBRATION_INVALID flag + 5min stagnation 동시, grade=Warning + service=ChargerNotProgressing 동시 surface) / S-9 (PreCharging → Emergency → Idle → clear). `climb` closure → module-level `converge_to(rig, grade, demand_pred, note)` helper 승격, scenario 5 refactor. workspace 1209 → **1213 tests** (+4 통합 시나리오). 각 신규 시나리오 10× flake-free. clippy 0 warnings 유지 (3 `doc_markdown` errors 수정) / fmt clean. 다음: TASK-014 / MS-010 TASK-089B 중 Human 선택.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,7 +70,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| (없음) | TASK-125 Done (#048, RSK-009 Closed). 다음 후보: TASK-103R / TASK-014 / MS-010 TASK-089B | — | — | 2026-04-23 | Human 방향 선택 대기 |
+| (없음) | TASK-103R Done (#049). 다음 후보: TASK-014 / MS-010 TASK-089B | — | — | 2026-04-23 | Human 방향 선택 대기 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -80,9 +80,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-103R** (Safety Integration Scenarios 확장, Sage) — TASK-103 RV-103-06 분리, TASK-125 Phase D 에서 "thermal ladder" 커버리지 일부 선점됨. 잔여: recovery hysteresis upward / Critical→Emergency 이행 / multi-axis mix / `BatteryStateBlocksMotion` 해제
-2. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
-3. MS-010 신규 TASK 후보: `TASK-089B — BrakePort + power-logic 옵션` (세션 #035 Human 발굴)
+1. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
+2. MS-010 신규 TASK 후보: `TASK-089B — BrakePort + power-logic 옵션` (세션 #035 Human 발굴)
+3. (선택) knowledge_base 인사이트 승격 — "Safety 판정의 driver 책임 경계" (세션 #048 보류분) 또는 "dual-axis `converge_to` helper 패턴" (세션 #049 신규)
 
 ---
 
@@ -107,9 +107,10 @@
 - **세션 #034 (2026-04-18)**: **TASK-103 Step 7 완료** — SafetyInputs atomic snapshot + SharedHealthState + 3 monitor 통합
 - **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터, SoC band hysteresis, worst-wins 집계
 - **세션 #048 (2026-04-23, TASK-125 Phase A~E 전량 단일 세션)**: (i) 4대 진입점 컨텍스트 5-field 복원 (`4f72091` + `dbe52db`). (ii) **ADR-005 Amendment #3 + TASK-125 Done — RSK-009 Closed**. Phase A (Essence Q1~Q7 + ADR 섹션 + Driver contract 서브섹션 + TASK 등록, `545e9f7` + `bbc4ce5`): Q1 소스 = `battery.max_cell_temp_c` 스칼라 (snapshot.rs 가 이미 `max(cell_temps.max(), pack_temp)` 상한 집계 완료), Q2 3단계 Warning/Danger/Emergency (Caution 은 DerateTable factor 0.8 과 중복), Q3 기본 50/55/60/-10°C + **`set_thermal_thresholds()` API + UI 설정 가능** (Human 수정), Q4 MotionEnvelope 와 직교 (accel cap vs velocity cap), Q5 BMS flag 와 worst-wins 독립 bump, **Q6 Human 재정의**: NaN/Inf 만 Emergency, "데이터 부재" 는 driver 책임 경계 (serial 간헐 패킷 손실을 Emergency false-positive 로 확대 금지, Human 지적), Q7 단위 8~10 + 통합 1. Phase B (`safety.rs` 코드, `a7c0ea7`): `ThermalBand` enum + 4 field + `set_thermal_thresholds` (finite + monotonic + hysteresis gap validation) + `classify_thermal` (NaN/Inf 가드 + 고온 ladder + 저온 sentinel + 2°C Danger→Warning hysteresis) + `check()` bump 추가. snapshot.rs 무변경. Phase C (probe-robot 단위 16, `054d586`): threshold 5 + sensor fault 2 + hysteresis 3 + worst-wins 1 (RSK-009 regression + inverse) + validation 5. Phase D (probe-tests 통합 1, `d111d70`): `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` — flag empty ladder 25→47→52→57→62°C, dual-axis `climb()` helper (grade + thermal demand 둘 다 수렴), 축 독립성 (47°C: AlarmGrade=None + ThermalDemand=Monitor) + RSK-009 core (62°C + flag empty → Emergency) + 10× flake-free. Phase E (docs sync): risk_register RSK-009 Closed, TASK-103 RV-103-01 Resolved, task_registry / MS-004 / TASK-125 / project_state / my_state / session log. workspace 1192 → **1209 tests** (+17). clippy 0 warnings 유지 (Appendix C.8 regression-gate).
-- **재개 지점**: TASK-125 Done — Human 방향 선택 대기. 후보: TASK-103R / TASK-014 / MS-010 TASK-089B.
-- **참조**: `adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` Amendment #3 + Driver contract. 구현은 `core/probe-robot/src/safety.rs` `classify_thermal` / `set_thermal_thresholds` / `ThermalBand`. 통합 회귀는 `core/probe-tests/src/safety_bms_integration.rs::scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag`. `TASK-125.md` 가 전 Phase 요약. CI `-D warnings` gate (`.github/workflows/ci.yml:52`) + Appendix C.8 Verified at `55fa969` 유지.
-- **다음**: TASK-103R (TASK-125 Phase D 에서 thermal ladder 일부 선점 반영) / TASK-014 / MS-010 TASK-089B
+- **재개 지점**: TASK-103R Done — Human 방향 선택 대기. 후보: TASK-014 / MS-010 TASK-089B.
+- **참조**: TASK-103R 는 `tasks/TASK-103R.md`. 구현은 `core/probe-tests/src/safety_bms_integration.rs` 의 module-level `converge_to` helper + scenario 5~9. 선행 TASK-125 의 continuous thermal path (`safety.rs` `classify_thermal`) 와 ADR-005 Amendment #3 에 의존. CI `-D warnings` gate (`.github/workflows/ci.yml:52`) + Appendix C.8 Verified at `55fa969` 유지.
+- **세션 #049 (2026-04-23)**: (i) RSK-010 / RSK-011 cross-ref 각인 — MS-005 milestone "설계 시 해소해야 할 Open Risks" 섹션 신설, task_registry TASK-049 / TASK-104 비고 명시. (ii) **TASK-103R Done 단일 세션 완료 (A → C → D)** — Essence Q1~Q7 Human 승인 + Q3 discovery (b) 현 `ServiceDemand` 우선순위 유지 (code 수정 없음), 4 신규 통합 시나리오 (S-6 SoC recovery hysteresis / S-7 Critical→Emergency ladder-down / S-8 calibration + stagnation axis 독립 / S-9 BatteryStateBlocksMotion release), `climb` → module-level `converge_to` helper 승격, scenario 5 refactor. workspace 1209 → **1213 tests** (+4). 각 신규 시나리오 10× flake-free. clippy 0 / fmt clean. RV-103-06 Resolved.
+- **다음**: TASK-014 (PostgreSQL 스키마, MS-003 병렬) / MS-010 TASK-089B (BrakePort + power-logic) / knowledge_base 인사이트 승격 중 Human 선택
 
 ---
 
