@@ -38,7 +38,7 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 
 ---
 
-## Phase 1: Layer 1 행동 포트 + 인프라 (TASK-081, 107, 108, 082, 083)
+## Phase 1: Layer 1 행동 포트 + 인프라 (TASK-081, 107, 108, 089B, 082, 083)
 
 > 📌 **구현 전 ADR-006 §1.2, §2 참조 필수** — 디바이스 Port 전체 목록, 스레드/태스크 아키텍처.
 > **2-Layer 설계**: Layer 1(행동 계약)을 먼저 정의. Layer 2(하드웨어 상세)는 실로봇 연동 시점에 supertrait 확장.
@@ -48,6 +48,7 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 | TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort | Planned | core/probe-robot/device.rs, DeviceRegistry |
 | TASK-107 | Layer 1: Safety/Power 행동 포트 (SafetyZonePort, PowerStatePort) | Planned | 행동 계약만 정의, 시뮬레이션 호환 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | Planned | 행동 계약만 정의, 시뮬레이션 호환 |
+| TASK-089B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081) |
 | TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | Planned | probe-runtime 확장, reconnect/health check |
 | TASK-083 | JoystickThread RT 스레드 (10ms 전용) + DeviceTask\<Connectable\> | Planned | probe-runtime, 전용 OS 스레드 |
 
@@ -203,6 +204,23 @@ attachments/
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | Planned | 가상 디바이스 + 설정 조립 + 런타임 통합 검증 (구 TASK-089A) |
+
+---
+
+## Safety 통합 (TASK-103S)
+
+> TASK-089B (BrakePort) 완료 후 safety runtime 소비 경로 연결. MS-010 Phase 1 진행과 병행 또는 후속.
+
+| Task | 제목 | 상태 | 핵심 산출물 |
+|------|------|------|------------|
+| TASK-103S | Safety Integration — Brake Binding (E-Stop / `AlarmGrade::Critical·Emergency` → `BrakeState::Engaged` + RELEASE/ENGAGE_TIMEOUT → health degrade) | Planned | 2026-04-24 #050 등록. TASK-089B 후속 트리거 1 — safety runtime 에서 `BrakePort` 소비. ADR-005 Amendment 수반 가능. Essence 사이클 (Q1~Q7) 재사용 |
+
+---
+
+## Open Risks / Design Gaps
+
+- **DeviceInfo supertrait 흡수 (TASK-081 확장 범위)**: MS-010 Phase 1 완료 기준에 "기존 Port 3종 (`BmsPort` / `ContactorPort` / `BrakePort`) 을 `DeviceInfo` supertrait 로 승격" 포함. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지, trait 계층만 통합
+- **회생 제동 CCL 통합 (RSK-012)**: `MotionEnvelope` 단일 `max_accel` 필드로 regen 제약 표현 불가. TASK-104 (Fleet ChargerPort) spec 시점에 해소 + ADR-005 후속 Amendment 수반
 
 ---
 

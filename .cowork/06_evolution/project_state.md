@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | MS-004 (Robot Control Enrichment) — In Progress (Phase 5 Done + Infra/Quality TASK-123 시리즈 종결 + **TASK-125 Done — ADR-005 Amendment #3 완료, RSK-009 Closed**) |
-| 활성 Task | 없음 (TASK-103R Done, 다음 후보: TASK-014 / MS-010 TASK-089B) |
+| 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 착수 — TASK-089B Done (2026-04-24 #050)** |
+| 활성 Task | 없음 (TASK-089B Done, 다음 후보: TASK-014 / knowledge_base 인사이트 승격) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-04-23 |
+| 마지막 갱신일 | 2026-04-24 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-23_002.md (#049) |
+| 참조 세션 로그 | session_2026-04-24_001.md (#050) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality TASK-123 시리즈 종결, TASK-125 Done (#048). **세션 #049 (2026-04-23)**: (i) **열린 리스크 cross-reference 각인** — RSK-010 은 [task_registry TASK-104] + [MS-005 milestone] 에 "TASK-104 spec 시점 charging-session-aware alarm routing" 으로, RSK-011 은 [task_registry TASK-049] + [MS-005 Open Risks 섹션] 에 "TASK-049 Fleet Server 조립 시 `RobotHealthSnapshot` atomic-swap 래퍼 설계 (ADR-015 Robot Session Actor 경계)" 로 명시. 현 단독 수정은 상위 설계 미확정으로 비실행 — 자연스러운 해소 지점에 묶음. (ii) **TASK-103R Done — 단일 세션 Phase A → C → D 완료** (RV-103-06 Resolved). Essence Q1~Q7 Human 승인, Q3 discovery: 현 `ServiceDemand` 우선순위 (`ChargerNotProgressing > CalibrationInvalid`, [health.rs:373-375]) 가 AI 초안 (a) 와 반대 → (b) 로 정정 승인, **code 수정 없음**, S-8 은 axis 독립성 검증으로 재정의. `safety_bms_integration.rs` 에 S-6 (SoC recovery hysteresis 5-step: Warning 진입 → 17% latch → 19% exit → 22% Caution latch → 24% Healthy exit) / S-7 (Critical → Emergency → Danger → Warning 5-step ladder-down, 65 °C flag clear 후 TASK-125 continuous path 가 Emergency 유지, 54 °C Danger hysteresis latch + 52 °C 해제 검증) / S-8 (CALIBRATION_INVALID flag + 5min stagnation 동시, grade=Warning + service=ChargerNotProgressing 동시 surface) / S-9 (PreCharging → Emergency → Idle → clear). `climb` closure → module-level `converge_to(rig, grade, demand_pred, note)` helper 승격, scenario 5 refactor. workspace 1209 → **1213 tests** (+4 통합 시나리오). 각 신규 시나리오 10× flake-free. clippy 0 warnings 유지 (3 `doc_markdown` errors 수정) / fmt clean. 다음: TASK-014 / MS-010 TASK-089B 중 Human 선택.
+**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality 종결, MS-010 Phase 1 착수. **세션 #050 (2026-04-24, TASK-089B Done — 단일 세션 A→B→C)**: MS-010 신규 TASK **TASK-089B (BrakePort + power-logic 옵션)** 완료. 세션 #035 에서 발굴된 "브레이크 전원 유형 off/on 미모델링" 정식 등록 + 구현. Essence Q1~Q7 Human 승인 — **Q1 소비자는 `desired=Engaged/Released` 의미 기반만, driver 가 power-wiring 내부 처리** (fail-safe semantic: off-브레이크 = 전원 차단 시 engage, on-브레이크 = 전원 인가 시 engage). Contactor 선례 답습한 state-based command + idempotent. Bank 추상화 `BrakeId::{DriveAxleFront, DriveAxleRear, Parking, MotorIntegrated(u8), Custom(u8)}`. `BrakeCapability` 5 flags (COIL_CURRENT / COIL_TEMPERATURE / RELEASE_SWITCH_FEEDBACK / POWER_LOGIC_REPORTING / REMOTE_RESET). `BrakeProtectionFlags` 6 flags / 3 groups. 산출물: `core/probe-device/src/brake/{mod,types,port,stub}.rs` 신규 4 파일 + `lib.rs` + `error.rs` 4 variants 추가. Stub 2종 (StubBrake + StubBrakeNone). workspace **1213 → 1247 tests (+34)**, clippy 0 warnings (Appendix C.8 regression-gate 유지), fmt clean.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,7 +70,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| (없음) | TASK-103R Done (#049). 다음 후보: TASK-014 / MS-010 TASK-089B | — | — | 2026-04-23 | Human 방향 선택 대기 |
+| (없음) | TASK-089B Done (#050). 다음 후보: TASK-014 (MS-003) / knowledge_base 인사이트 승격 | — | — | 2026-04-24 | Human 방향 선택 대기 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -81,8 +81,8 @@
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
 1. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
-2. MS-010 신규 TASK 후보: `TASK-089B — BrakePort + power-logic 옵션` (세션 #035 Human 발굴)
-3. (선택) knowledge_base 인사이트 승격 — "Safety 판정의 driver 책임 경계" (세션 #048 보류분) 또는 "dual-axis `converge_to` helper 패턴" (세션 #049 신규)
+2. **MS-010 Phase 1 다른 TASK** (TASK-081 DeviceInfo 공통 trait, TASK-107 SafetyZonePort/PowerStatePort, TASK-108 Operational 포트 3종) — TASK-089B 와 함께 Phase 1 완성 흐름
+3. (선택) knowledge_base 인사이트 승격 — "power-logic driver abstraction 원칙" (TASK-089B #050 신규) / "Safety 판정의 driver 책임 경계" (세션 #048 보류분) / "dual-axis `converge_to` helper 패턴" (#049 보류분)
 
 ---
 
@@ -110,7 +110,7 @@
 - **재개 지점**: TASK-103R Done — Human 방향 선택 대기. 후보: TASK-014 / MS-010 TASK-089B.
 - **참조**: TASK-103R 는 `tasks/TASK-103R.md`. 구현은 `core/probe-tests/src/safety_bms_integration.rs` 의 module-level `converge_to` helper + scenario 5~9. 선행 TASK-125 의 continuous thermal path (`safety.rs` `classify_thermal`) 와 ADR-005 Amendment #3 에 의존. CI `-D warnings` gate (`.github/workflows/ci.yml:52`) + Appendix C.8 Verified at `55fa969` 유지.
 - **세션 #049 (2026-04-23)**: (i) RSK-010 / RSK-011 cross-ref 각인 — MS-005 milestone "설계 시 해소해야 할 Open Risks" 섹션 신설, task_registry TASK-049 / TASK-104 비고 명시. (ii) **TASK-103R Done 단일 세션 완료 (A → C → D)** — Essence Q1~Q7 Human 승인 + Q3 discovery (b) 현 `ServiceDemand` 우선순위 유지 (code 수정 없음), 4 신규 통합 시나리오 (S-6 SoC recovery hysteresis / S-7 Critical→Emergency ladder-down / S-8 calibration + stagnation axis 독립 / S-9 BatteryStateBlocksMotion release), `climb` → module-level `converge_to` helper 승격, scenario 5 refactor. workspace 1209 → **1213 tests** (+4). 각 신규 시나리오 10× flake-free. clippy 0 / fmt clean. RV-103-06 Resolved.
-- **다음**: TASK-014 (PostgreSQL 스키마, MS-003 병렬) / MS-010 TASK-089B (BrakePort + power-logic) / knowledge_base 인사이트 승격 중 Human 선택
+- **다음**: TASK-014 (PostgreSQL 스키마, MS-003 병렬) / knowledge_base 인사이트 승격 (power-logic driver abstraction 원칙 + Safety driver 책임 경계) / MS-010 Phase 1 나머지 TASK (TASK-107/108/081) 중 Human 선택
 
 ---
 
@@ -133,6 +133,7 @@
 |----|------|-----------|------|
 | RSK-010 | 충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화, 관제 UI 오탐 가능 | Open | `risk_register.md` / TASK-103 RV-103-02 / TASK-104 spec input |
 | RSK-011 | Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성 | Open | `risk_register.md` / TASK-103 RV-103-05 / MS-005 설계 input |
+| RSK-012 | `MotionEnvelope` 회생 제동 CCL 제약 미표현 — 단일 `max_accel` 필드로 traction vs regen 분리 불가 | Open | `risk_register.md` / TASK-089B 후속 트리거 3 / TASK-104 spec input / ADR-005 후속 Amendment 후보 |
 | ~~RSK-009~~ | ~~Thermal safety grade 가 BMS flag 에만 의존~~ | **Closed (2026-04-23 #048)** | ADR-005 Amendment #3 + TASK-125 Done |
 
 - `대응 상태`: `Open` / `Mitigating` / `Closed`
