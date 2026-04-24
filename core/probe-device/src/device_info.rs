@@ -11,7 +11,7 @@
 //!
 //! # Relationship to ADR-012 Layer 1
 //!
-//! ADR-012 defines Layer 1 *behavioural* contracts (`SafetyZonePort`,
+//! ADR-012 defines Layer 1 *behavioural* contracts (`ProtectiveStopPort`,
 //! `PowerStatePort`, `IdentificationPort`, ...). `DeviceInfo` is
 //! orthogonal: every Port — Layer 1 behavioural or MS-010 Phase 1
 //! read/command — inherits `DeviceInfo` to expose common metadata to

@@ -3,7 +3,7 @@
 //! TASK-081B (MS-010 Phase 1) — Layer 1 behavioural contract per ADR-012.
 //! The `IoMap` slot is an "infrastructure" port: it exposes a flat
 //! `signal_name → value` snapshot that higher-level behavioural ports
-//! (`SafetyZonePort` in TASK-107, `IndicatorPort` in TASK-108) can
+//! (`ProtectiveStopPort` in TASK-107, `IndicatorPort` in TASK-108) can
 //! consume as a driver when their hardware happens to be wired through
 //! a fieldbus.
 //!

@@ -4,7 +4,7 @@
 //! TASK-081B (MS-010 Phase 1). The `IoMap` is a flat
 //! `signal_name → value` container: drivers publish a single snapshot
 //! per polling cycle, and consumers (including higher-level behavioural
-//! ports such as `SafetyZonePort` / `IndicatorPort`) read scalar signals
+//! ports such as `ProtectiveStopPort` / `IndicatorPort`) read scalar signals
 //! by name. Signal-key → hardware-address binding is a driver-side
 //! configuration concern and is deliberately **not** part of the Layer 1
 //! contract.

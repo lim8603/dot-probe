@@ -50,7 +50,7 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 | TASK-081B | VisionPort + IoMapPort 신규 정의 | **Done (2026-04-24 #053)** | 단일 세션 A→B→C. `vision/` + `iomap/` 각 4-파일 slot 모듈 8 신규 + `Point3D`/`CameraIntrinsics` `crate::types` 승격 + error.rs 3 variants. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0 warnings, fmt clean |
 | TASK-081C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | **Done (2026-04-24 #052)** | 단일 세션 A→B→C. `scanner/` + `imu/` 8 신규 + types.rs 축소 (3종 공통만, 754→210 lines) + sensor.rs 삭제 (1252 lines). 5 Port `: DeviceInfo` 통일 완성. workspace 1255 → 1256 tests (+1), clippy 0 warnings, fmt clean. 호출처 touch 1줄 |
 | TASK-081D | probe-device 크레이트 해체 (슬롯별 core 크레이트 분리) | Planned | ADR-013 Amendment 2026-04-18 명문화 실행. MS-010 Phase 3 목표 (TASK-086 DeviceFactory 직전). TASK-081A/B/C 의존 |
-| TASK-107 | Layer 1: Safety/Power 행동 포트 (SafetyZonePort, PowerStatePort) | Planned | 행동 계약만 정의, 시뮬레이션 호환. TASK-081A Done 시 선행 충족 |
+| TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) | Planned | 행동 계약만 정의, 시뮬레이션 호환. TASK-081A Done 시 선행 충족. **리네임 완료 2026-04-25 #054**: `SafetyZonePort` → `ProtectiveStopPort` (HC-2026-04-24-001 Closed, ADR-012 Amendment 2026-04-25) |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | Planned | 행동 계약만 정의, 시뮬레이션 호환. TASK-081A Done 시 선행 충족 |
 | TASK-089B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081A 진행 중) |
 | TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | Planned | probe-runtime 확장, reconnect/health check. Connectable lifecycle 은 본 TASK 범위 |
@@ -60,16 +60,16 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 
 ```
 Layer 1 — 행동 계약 (시스템 전체가 의존)
-  ├── SafetyZonePort        (E-Stop, 안전 스캐너, 범퍼 → "장애물 있는가?")
+  ├── ProtectiveStopPort    (E-Stop, 안전 스캐너, 범퍼 → "정지해야 하는가?")
   ├── PowerStatePort        (BMS, Contactor → "SOC, 충전 중, 운행 가능?")
   ├── IdentificationPort    (바코드, QR, RFID → "식별된 엔티티?")
   ├── IndicatorPort         (타워 램프, 부저 → "출력 명령")
   └── PositionFeedbackPort  (앱솔루트 엔코더, 경사센서 → "위치/각도 값")
 
 Layer 2 — 하드웨어 상세 (실로봇 어댑터가 확장)
-  ├── EStopHardware: SafetyZonePort     (이중화 회로 진단)
-  ├── BmsHardware: PowerStatePort       (셀별 전압/온도, 보호 플래그)
-  ├── ProximitySensorHardware: SafetyZonePort  (raw distance, 센서 타입)
+  ├── EStopHardware: ProtectiveStopPort     (이중화 회로 진단)
+  ├── BmsHardware: PowerStatePort           (셀별 전압/온도, 보호 플래그)
+  ├── ProximitySensorHardware: ProtectiveStopPort  (raw distance, 센서 타입)
   └── ... (실로봇 연동 시점에 정의)
 ```
 

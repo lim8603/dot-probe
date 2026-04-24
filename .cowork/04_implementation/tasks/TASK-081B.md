@@ -40,8 +40,8 @@ MS-010 Phase 1 Layer 1 행동 포트 중 **시각 센서 (VisionPort)** 와 **I/
 
 ### 추가 결정
 
-- **IoMapPort 존재 근거**: 진단 + TASK-107 SafetyZonePort / TASK-108 IndicatorPort 의 가능한 driver
-- **SafetyZonePort 리네임 논의**: 추후 별도 세션 (Human 2026-04-24 요청)
+- **IoMapPort 존재 근거**: 진단 + TASK-107 ProtectiveStopPort / TASK-108 IndicatorPort 의 가능한 driver
+- **SafetyZonePort 리네임 논의**: **Closed 2026-04-25 #054** — `ProtectiveStopPort` 로 확정 (HC-2026-04-24-001 Closed, ADR-012 Amendment 2026-04-25)
 
 ## 검증 기준
 
@@ -107,6 +107,6 @@ MS-010 Phase 1 Layer 1 행동 포트 중 **시각 센서 (VisionPort)** 와 **I/
 | 후속 | 트리거 | 상태 |
 |------|--------|------|
 | TASK-082 (SensorUpdateTask + DeviceManager) | IoMapPort fieldbus cycle 의 write path 도입 | Planned (의존 충족) |
-| TASK-107 (SafetyZonePort + PowerStatePort) | IoMapPort 를 가능한 driver 로 의존 가능 (bumper 등) | Planned (의존 충족), **SafetyZonePort 리네임 논의 선행 권장** (HC-2026-04-24-001) |
+| TASK-107 (ProtectiveStopPort + PowerStatePort) | IoMapPort 를 가능한 driver 로 의존 가능 (bumper 등) | Planned (의존 충족). 리네임 완료 2026-04-25 #054 (HC-2026-04-24-001 Closed) |
 | TASK-108 (IndicatorPort + IdentificationPort + PositionFeedbackPort) | IoMapPort 를 가능한 driver 로 의존 가능 (lamp 출력, encoder 읽기) | Planned (의존 충족) |
 | TASK-081D (probe-device 크레이트 해체) | 6 slot 모듈 (bms/contactor/brake/scanner/imu/vision/iomap) 모두 4-파일 구조 통일 완성 | Planned (선행 충족) |

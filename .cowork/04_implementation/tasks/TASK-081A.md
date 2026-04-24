@@ -31,7 +31,7 @@
 
 시그니처가 **완전히 동일**하다. `DeviceInfo` supertrait 로 추출하면:
 
-- **장점**: (1) 미래 신규 device Port (VisionPort, IoMapPort, SafetyZonePort 등) 에서 공통 계약 재사용, (2) `DeviceManager` / `SensorUpdateTask` (TASK-082) 에서 `&dyn DeviceInfo` 로 일괄 health check 가능, (3) 문서화 중복 제거
+- **장점**: (1) 미래 신규 device Port (VisionPort, IoMapPort, ProtectiveStopPort 등) 에서 공통 계약 재사용, (2) `DeviceManager` / `SensorUpdateTask` (TASK-082) 에서 `&dyn DeviceInfo` 로 일괄 health check 가능, (3) 문서화 중복 제거
 - **위험**: (1) trait object 다형성 깨짐 가능성 — `dyn BmsPort` 가 여전히 `dyn DeviceInfo` 로 up-cast 가능한지 확인 필요, (2) 호출처 (safety_thread, probe-runtime, probe-tests) 가 각 Port 의 3 메서드를 직접 호출하는 부분이 supertrait 메서드로 해석되는지
 
 ---
@@ -43,7 +43,7 @@
 | **Q1** TASK 범위 축 분리 | TASK-081 umbrella 유지, 본 TASK 는 **TASK-081A (supertrait 흡수만)** 로 좁힘. VisionPort/IoMapPort 는 TASK-081B, 크레이트 해체는 TASK-081D 로 분리 | supertrait 흡수와 신규 Port 설계는 위험/검증 범위가 다름. Phase-series 규약 (TASK-123A~H, TASK-089B 선례) 일관성 |
 | **Q2** 크레이트 해체 시점 | **후속 TASK-081D 로 미룸**. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지 | (a) `SensorHealth` / `MountingPosition` / `ValidationError` 공통 타입이 `probe-device` 에 공유, (b) supertrait 흡수 선행 필요, (c) 해체는 별 TASK (TASK-081D 또는 MS-010 Phase 3 조립 시점) |
 | **Q3** `DeviceInfo` 시그니처 | `pub trait DeviceInfo: Send + Sync { fn device_id(&self) -> &str; fn update_rate_hz(&self) -> f64; fn health(&self) -> SensorHealth; }` — **최소 공통만**. `capabilities()` 는 각 Port 에 유지 (타입 파라미터 다름) | associated type 도입은 trait object 사용을 복잡하게 만듦. `capabilities()` 는 각 도메인별 bitflags 이므로 공통 추출 부적합 |
-| **Q4** ADR-012 Layer 1 과의 관계 | `DeviceInfo` 는 **별개 개념**. ADR-012 Layer 1 = "도메인 행동 계약 (안전/전원/식별/표시/피드백)" · `DeviceInfo` = "디바이스 공통 메타 (id/rate/health)". 직교 축 | ADR-012 재해석 대신 ADR Amendment 로 별도 개념 추가. 향후 `SafetyZonePort: DeviceInfo`, `PowerStatePort: DeviceInfo` 등 Layer 1 행동 포트도 자연스럽게 `DeviceInfo` 상속 가능 |
+| **Q4** ADR-012 Layer 1 과의 관계 | `DeviceInfo` 는 **별개 개념**. ADR-012 Layer 1 = "도메인 행동 계약 (안전/전원/식별/표시/피드백)" · `DeviceInfo` = "디바이스 공통 메타 (id/rate/health)". 직교 축 | ADR-012 재해석 대신 ADR Amendment 로 별도 개념 추가. 향후 `ProtectiveStopPort: DeviceInfo`, `PowerStatePort: DeviceInfo` 등 Layer 1 행동 포트도 자연스럽게 `DeviceInfo` 상속 가능 |
 | **Q5** `Connectable` lifecycle 포함 여부 | **TASK-082 로 위임**. 본 TASK 범위 밖 | 3 기존 Port 는 Stub 기반이라 현재 connect 의미 불명확. 실 디바이스 매핑 시점 (TASK-082 DeviceManager) 에 정의 자연스러움 |
 | **Q6** `VisionPort` / `IoMapPort` 신규 정의 | **TASK-081B 로 분리**. 본 TASK 범위 밖 | Scope 1 TASK 로 좁혀 supertrait 흡수 회귀 위험 최소화 |
 | **Q7** 검증 기준 | workspace 1247 → ~1252~1257 (+5~10 tests). clippy 0 warnings (Appendix C.8 regression-gate at `55fa969` 유지). fmt clean. 호출처 (safety_thread / runtime / probe-tests) 컴파일 통과 + 기존 테스트 회귀 0 | supertrait 흡수는 trait 메서드 이동만, 시맨틱 변화 없음. 신규 테스트는 trait object 다형성 + 3 Stub 의 `DeviceInfo` 호환성 검증 위주 |

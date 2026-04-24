@@ -40,7 +40,7 @@ ADR-006에서 Robot Port Architecture를 확정하며, MS-010에서 디바이스
 시스템(관제, 주행, 시뮬레이션)이 의존하는 최소 계약.
 
 ```rust
-trait SafetyZonePort {
+trait ProtectiveStopPort {
     fn emergency_stop_active(&self) -> bool;
     fn is_zone_violated(&self, zone: SafetyZone) -> bool;
 }
@@ -71,7 +71,7 @@ trait PositionFeedbackPort {
 Layer 1을 supertrait으로 포함하는 하드웨어 상세 trait.
 
 ```rust
-trait EStopHardware: SafetyZonePort {
+trait EStopHardware: ProtectiveStopPort {
     fn circuit_status(&self) -> DualCircuitStatus;
     fn raw_input_state(&self) -> [bool; 2];
 }
@@ -82,7 +82,7 @@ trait BmsHardware: PowerStatePort {
     fn protection_flags(&self) -> BmsProtectionFlags;
 }
 
-trait ProximitySensorHardware: SafetyZonePort {
+trait ProximitySensorHardware: ProtectiveStopPort {
     fn raw_distance_mm(&self) -> u16;
     fn sensor_type(&self) -> ProximitySensorType;
 }
@@ -92,14 +92,16 @@ trait ProximitySensorHardware: SafetyZonePort {
 
 | Tier | Layer 1 | Layer 2 |
 |------|---------|---------|
-| Tier 1 (관제) | SafetyZonePort → always false, PowerStatePort → SOC 선형 감소 | 불필요 |
+| Tier 1 (관제) | ProtectiveStopPort → always false, PowerStatePort → SOC 선형 감소 | 불필요 |
 | Tier 2 (주행) | 동일 + Costmap 주입 | 불필요 |
 | Tier 3 (로컬라이제이션) | 동일 | 센서 시뮬레이터 구현 시 선택적 |
 | 실로봇 | 동일 (행동 동일) | 하드웨어 진단 가능 |
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: 본 ADR 의 Layer 1 행동 포트들 (`SafetyZonePort`, `PowerStatePort`, `IdentificationPort`, `IndicatorPort`, `PositionFeedbackPort`) 의 *위치* 는 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 갱신됨. 현재의 `core/probe-device` 단일 크레이트는 MS-010 진입 시점에 trait 단위로 분해되어 각각 `core/probe-port-{slot}/` 로 이동 (예: `core/probe-port-scanner/`, `core/probe-port-imu/`, `core/probe-port-bms/`, `core/probe-port-safety-zone/`, `core/probe-port-power-state/`, ...). Layer 1 / Layer 2 supertrait 패턴 자체는 그대로 유효. **2-Layer 추상화 (행동 계약 + 하드웨어 supertrait) 의 본질은 변경 없음**, 단지 trait 들이 어느 크레이트에 위치하는지가 ADR-013 의 슬롯 단위 룰을 따른다.
+> **Amendment 2026-04-10 (ADR-013)**: 본 ADR 의 Layer 1 행동 포트들 (`ProtectiveStopPort`, `PowerStatePort`, `IdentificationPort`, `IndicatorPort`, `PositionFeedbackPort`) 의 *위치* 는 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 갱신됨. 현재의 `core/probe-device` 단일 크레이트는 MS-010 진입 시점에 trait 단위로 분해되어 각각 `core/probe-port-{slot}/` 로 이동 (예: `core/probe-port-scanner/`, `core/probe-port-imu/`, `core/probe-port-bms/`, `core/probe-port-protective-stop/`, `core/probe-port-power-state/`, ...). Layer 1 / Layer 2 supertrait 패턴 자체는 그대로 유효. **2-Layer 추상화 (행동 계약 + 하드웨어 supertrait) 의 본질은 변경 없음**, 단지 trait 들이 어느 크레이트에 위치하는지가 ADR-013 의 슬롯 단위 룰을 따른다.
+
+> **Amendment 2026-04-25 (#054, Rename `SafetyZonePort` → `ProtectiveStopPort`)**: 본 ADR 의 Layer 1 행동 포트 `SafetyZonePort` 를 **`ProtectiveStopPort`** 로 리네임. HC-2026-04-24-001 (Human 2026-04-24 #053 제기) Closed. **근거**: (1) IEC 61800-5-2 SS1/SS2 + ISO 13849 "Protective Stop" 산업 표준 용어 직접 매핑, (2) Port 의 본질 (정지 trigger 소스 — E-Stop + Zone 침범 통합) 이 이름으로 그대로 드러남, (3) Probe 내 이미 존재하는 `SafetyMonitor` / `SafetyInputs` / `SafetyDemand` / `safety_thread` 와의 명칭 혼동 해소 — `SafetyMonitor`(소비자/판정기) ↔ `ProtectiveStopPort`(입력 소스) 의 역할 분리가 이름 수준에서도 명확, (4) "Zone" 이 메서드 파라미터 `is_zone_violated(zone: SafetyZone)` 에 이미 등장하는데 Port 이름에도 중복되어 "Zone 을 관리하는 Port" 로 오독될 소지 제거. **메서드 시그니처 무변경** — `emergency_stop_active()` + `is_zone_violated(zone: SafetyZone)` 유지. `SafetyZone` enum 자체는 "zone 분류 데이터" 로 그대로 유효 (Port 이름과 분리). **Layer 2 supertrait** `EStopHardware: ProtectiveStopPort` / `ProximitySensorHardware: ProtectiveStopPort` 로 자연스럽게 상속. ADR-013 슬롯 예시 `probe-port-safety-zone/` → `probe-port-protective-stop/` 로 함께 갱신. 리네임 시점에 실제 Rust `trait` 선언은 TASK-107 Planned 상태라 아직 존재하지 않음 → 문서/doc-comment 12 파일만 치환하는 저비용 리네임. 후보 비교 (ProtectiveStopPort / SafetyStopPort / HazardDetectionPort / StopSourcePort / SafeguardPort) 및 선택 근거 상세는 세션 로그 #054 참조.
 
 ## ADR-006과의 정합성
 
@@ -112,7 +114,7 @@ ADR-006 §1.2에서 정의한 디바이스 Port 카테고리를 2-Layer로 재�
 | VisionPort | TASK-081에서 정의 | — |
 | BmsPort | PowerStatePort (TASK-107) | BmsHardware (TASK-101과 연계) |
 | IoMapPort | TASK-081에서 정의 (인프라) | — |
-| DetectSensorPort 계열 | SafetyZonePort (TASK-107) | EStopHardware 등 |
+| DetectSensorPort 계열 | ProtectiveStopPort (TASK-107) | EStopHardware 등 |
 | IndicatorPort | IndicatorPort (TASK-108) | 하드웨어별 확장 |
 | IdentSensorPort | IdentificationPort (TASK-108) | 프로토콜별 확장 |
 | AbsoluteEncoderPort | PositionFeedbackPort (TASK-108) | SSI/BiSS 확장 |
