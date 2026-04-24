@@ -21,16 +21,22 @@ pub mod contactor;
 pub mod device_info;
 pub mod error;
 pub mod imu;
+pub mod iomap;
 pub mod scanner;
 pub mod types;
+pub mod vision;
 
 pub use device_info::DeviceInfo;
 pub use error::ValidationError;
 
-pub use types::{MountingPosition, SensorHealth, SensorStatus};
+pub use types::{CameraIntrinsics, MountingPosition, Point3D, SensorHealth, SensorStatus};
 
 pub use imu::{ImuCapability, ImuData, ImuPort, StubImu};
+pub use iomap::{IoMap, IoMapCapability, IoMapPort, IoSignalValue, StubIoMap};
 pub use scanner::{
-    CameraIntrinsics, DepthImage, LaserScan2D, Point3D, PointCloud3D, SafetyFieldStatus, ScanData,
-    ScannerPort, ScannerType, StubScanner,
+    DepthImage, LaserScan2D, PointCloud3D, SafetyFieldStatus, ScanData, ScannerPort, ScannerType,
+    StubScanner,
+};
+pub use vision::{
+    PixelFormat, RgbFrame, StereoFrame, StubVision, VisionCapability, VisionFrame, VisionPort,
 };

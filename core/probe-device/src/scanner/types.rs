@@ -2,13 +2,14 @@
 //!
 //! TASK-081C (MS-010 Phase 1): extracted from the monolithic
 //! `sensor.rs` into the `scanner/` slot module to match the
-//! four-file slot layout used by BMS / Contactor / Brake. `Point3D`
-//! and `CameraIntrinsics` currently live here because Scanner
-//! (`LiDAR` / `ToF`) is the only consumer; when `VisionPort` lands
-//! (TASK-081B) these can be promoted to `crate::types` if sharing
-//! is demonstrated.
+//! four-file slot layout used by BMS / Contactor / Brake.
+//!
+//! TASK-081B (MS-010 Phase 1): `Point3D` and `CameraIntrinsics`
+//! promoted to `crate::types` — now shared with the Vision slot
+//! (RGB / RGB-D / Stereo frames). Scanner imports them back here.
 
 use crate::error::ValidationError;
+use crate::types::{CameraIntrinsics, Point3D};
 use serde::{Deserialize, Serialize};
 
 /// Scanner hardware category.
@@ -177,18 +178,6 @@ pub struct SafetyFieldStatus {
     pub contamination_level: u8,
 }
 
-/// A single 3D point with optional metadata.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Point3D {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    /// Reflectance intensity (0.0–1.0 normalized). `None` if not available.
-    pub intensity: Option<f64>,
-    /// Ring/layer index for multi-layer `LiDAR`. `None` for solid-state.
-    pub ring_id: Option<u16>,
-}
-
 /// 3D point cloud — from spinning or solid-state `LiDAR`.
 ///
 /// # Validation
@@ -234,19 +223,6 @@ impl PointCloud3D {
         }
         Ok(())
     }
-}
-
-/// Camera intrinsic parameters for depth → 3D conversion.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CameraIntrinsics {
-    /// Focal length X in pixels.
-    pub fx: f64,
-    /// Focal length Y in pixels.
-    pub fy: f64,
-    /// Principal point X in pixels.
-    pub cx: f64,
-    /// Principal point Y in pixels.
-    pub cy: f64,
 }
 
 /// Depth image from a Time-of-Flight camera.

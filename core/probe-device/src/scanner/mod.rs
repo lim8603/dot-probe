@@ -20,10 +20,7 @@ pub mod types;
 
 pub use port::ScannerPort;
 pub use stub::StubScanner;
-pub use types::{
-    CameraIntrinsics, DepthImage, LaserScan2D, Point3D, PointCloud3D, SafetyFieldStatus, ScanData,
-    ScannerType,
-};
+pub use types::{DepthImage, LaserScan2D, PointCloud3D, SafetyFieldStatus, ScanData, ScannerType};
 
 // ── Tests ─────────────────────────────────────────────────────────────
 
@@ -32,7 +29,7 @@ mod tests {
     use super::*;
     use crate::device_info::DeviceInfo;
     use crate::error::ValidationError;
-    use crate::types::{MountingPosition, SensorHealth, SensorStatus};
+    use crate::types::{CameraIntrinsics, MountingPosition, Point3D, SensorHealth, SensorStatus};
 
     // ── Helpers ───────────────────────────────────────────────────────
 

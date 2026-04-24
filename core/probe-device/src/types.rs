@@ -1,10 +1,14 @@
-//! Shared device types — sensor health, status, and physical mounting.
+//! Shared device types — sensor health, status, physical mounting, and
+//! 3D geometry primitives shared across Scanner / Vision slots.
 //!
-//! TASK-081C (MS-010 Phase 1): this module now carries only the
-//! device-agnostic primitives that every slot (Scanner / IMU / BMS /
-//! Contactor / Brake) shares. Category-specific frame types live in
-//! each slot's own `types.rs` (`scanner::types`, `imu::types`,
-//! `bms::types`, ...).
+//! TASK-081C (MS-010 Phase 1): this module carries the device-agnostic
+//! primitives that every slot (Scanner / IMU / BMS / Contactor / Brake)
+//! shares. Category-specific frame types live in each slot's own
+//! `types.rs` (`scanner::types`, `imu::types`, `bms::types`, ...).
+//!
+//! TASK-081B (MS-010 Phase 1): `Point3D` and `CameraIntrinsics` promoted
+//! from `scanner::types` to this module — now shared by Scanner (depth →
+//! 3D conversion) and Vision (stereo reconstruction / visual servoing).
 
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +75,48 @@ impl SensorHealth {
     pub const fn is_usable(&self) -> bool {
         matches!(self.status, SensorStatus::Ok | SensorStatus::Stale)
     }
+}
+
+// ── 3D Geometry Primitives ─────────────────────────────────────────────
+
+/// A single 3D point with optional metadata.
+///
+/// Used by `ScanData::Cloud3D` for `LiDAR` points and by Vision
+/// algorithms for stereo-reconstructed 3D points / visual-servoing
+/// feature points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point3D {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    /// Reflectance intensity (0.0–1.0 normalized). `None` if not available.
+    pub intensity: Option<f64>,
+    /// Ring/layer index for multi-layer `LiDAR`. `None` for solid-state
+    /// sensors and Vision-derived points.
+    pub ring_id: Option<u16>,
+}
+
+/// Camera intrinsic parameters — shared by depth-camera `DepthImage`
+/// (Scanner) and RGB / stereo frames (Vision).
+///
+/// For a finite positive depth `z` at pixel `(u, v)`, the 3D point in
+/// the camera frame (Z forward, X right, Y down) is:
+///
+/// ```text
+/// x = (u - cx) * z / fx
+/// y = (v - cy) * z / fy
+/// z = z
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraIntrinsics {
+    /// Focal length X in pixels.
+    pub fx: f64,
+    /// Focal length Y in pixels.
+    pub fy: f64,
+    /// Principal point X in pixels.
+    pub cx: f64,
+    /// Principal point Y in pixels.
+    pub cy: f64,
 }
 
 // ── Device Mounting ────────────────────────────────────────────────────

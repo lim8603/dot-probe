@@ -149,6 +149,27 @@ pub enum ValidationError {
         field: &'static str,
     },
 
+    // ── IoMap variants (TASK-081B) ──
+    /// An `IoMap` contains a signal with an empty tag key.
+    #[error("IoMap signal key must be non-empty")]
+    IoMapEmptySignalKey,
+
+    // ── Vision variants (TASK-081B) ──
+    /// `RgbFrame::data` length disagrees with `width * height *
+    /// bytes_per_pixel` (or `width * height * 3 / 2` for YUV420).
+    #[error(
+        "vision frame buffer length {actual} does not match expected {expected} for format `{format}`"
+    )]
+    VisionBufferLengthMismatch {
+        expected: usize,
+        actual: usize,
+        format: &'static str,
+    },
+
+    /// `StereoFrame::baseline_m` is non-finite or non-positive.
+    #[error("stereo baseline must be finite and positive, got {0}")]
+    StereoBaselineInvalid(f64),
+
     // ── Brake variants (TASK-089B) ──
     /// A Brake telemetry value is non-finite or outside its plausibility window.
     /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
