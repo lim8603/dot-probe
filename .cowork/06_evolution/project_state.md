@@ -17,14 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 진행 중 — TASK-107 Done (2026-04-25 #055, Human 리뷰 승인), 9 Port DeviceInfo 통일** |
-| 활성 Task | 없음 (TASK-107 Done — ProtectiveStopPort + PowerStatePort 행동 요약 포트. 다음 후보: TASK-014 / TASK-108 / TASK-081D / knowledge_base 인사이트 승격) |
+| 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 진행 중 — TASK-107+108 Done (2026-04-25 #055), ADR-012 Layer 1 5종 완성, 12 Port DeviceInfo 통일** |
+| 활성 Task | 없음 (TASK-108 Done — ADR-012 Layer 1 행동 포트 5종 전부 완성. 다음 후보: TASK-014 / TASK-081D / TASK-082 / knowledge_base 인사이트 승격) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-25 |
 | 마지막 갱신자 | AI |
+| 마지막 갱신일 | 2026-04-25 |
 | 참조 세션 로그 | session_2026-04-25_002.md (#055) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -80,17 +81,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-108** (Operational 3종: IdentificationPort / IndicatorPort / PositionFeedbackPort — MS-010 Phase 1 완성)
-2. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
-3. **TASK-081D** (probe-device 크레이트 해체 — 9 slot 모두 4-파일 구조 통일 완료)
-4. (선택) knowledge_base 인사이트 승격 — "SafetyZone reset 메커니즘 분류" (#055 신규) / "행동 요약 포트 vs device-level 텔레메트리 포트 패턴 차이" (#055 신규) / "power-logic driver abstraction 원칙" (#050) / "Safety 판정의 driver 책임 경계" (#048) / "dual-axis `converge_to` helper 패턴" (#049)
+1. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
+2. **TASK-081D** (probe-device 크레이트 해체 — 12 slot 4-파일 구조 통일. Cargo workspace 재편)
+3. **TASK-082** (SensorUpdateTask + DeviceManager Connectable lifecycle)
+4. (선택) knowledge_base 인사이트 승격 — 행동 요약 포트 패턴 / SafetyZone reset 분류 등 — "SafetyZone reset 메커니즘 분류" (#055 신규) / "행동 요약 포트 vs device-level 텔레메트리 포트 패턴 차이" (#055 신규) / "power-logic driver abstraction 원칙" (#050) / "Safety 판정의 driver 책임 경계" (#048) / "dual-axis `converge_to` helper 패턴" (#049)
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **세션 #055 (2026-04-25, TASK-107 Done)**: `ProtectiveStopPort` + `PowerStatePort` 행동 요약 포트 구현. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 — 소비자가 bool/scalar 질의만 (기존 7 Port의 device-level 텔레메트리와 구별되는 새 패턴). `SafetyZone` 3 variants (`SoftwareProtective`/`HardwareProtective`/`Custom(u8)`) — Human 현장 도메인 지식 기반 reset 메커니즘 분류 (Warning/ProtectiveField 학술 분류 기각). ProtectiveStopCapability (`E_STOP`/`ZONE_MONITORING`/`MUTING`) + PowerStateCapability (`SOC_REPORTING`/`CHARGING_DETECTION`/`TEMPERATURE_AWARE`) 각 3 flags. Stub 4종. **9 Port `: DeviceInfo` 통일**. workspace 1310 → **1353 tests (+43)**, clippy 0, fmt clean. 호출처 touch 0. 다음: TASK-108 (Operational 3종) / TASK-014 / TASK-081D
+- **세션 #055 (2026-04-25, TASK-107+108 Done)**: **ADR-012 Layer 1 행동 포트 5종 전부 완성**. TASK-107: `ProtectiveStopPort` + `PowerStatePort`. TASK-108: `IdentificationPort` + `IndicatorPort` + `PositionFeedbackPort`. `protective_stop/` + `power_state/` + `identification/` + `indicator/` + `position_feedback/` 각 4-파일 slot 모듈 20 신규. IndicatorPort = 유일한 출력(command) 포트 (`set_mode(&self)` + Mutex). Human 리뷰: SafetyZone `Warning` 추가 + `Ord` derive 긴급도 순 + probe-device 배치 확정 + 관제 E-Stop은 `Interrupt` 별도 경로. **12 Port `: DeviceInfo` 통일**. workspace 1310 → **1397 tests (+87)**, clippy 0, fmt clean. 호출처 touch 0. 이전 #055 TASK-107 단독 블록 ↓ 삭제.
+- **(이전 #055 TASK-107 단독)**: `ProtectiveStopPort` + `PowerStatePort` 행동 요약 포트 구현. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 — 소비자가 bool/scalar 질의만 (기존 7 Port의 device-level 텔레메트리와 구별되는 새 패턴). `SafetyZone` 3 variants (`SoftwareProtective`/`HardwareProtective`/`Custom(u8)`) — Human 현장 도메인 지식 기반 reset 메커니즘 분류 (Warning/ProtectiveField 학술 분류 기각). ProtectiveStopCapability (`E_STOP`/`ZONE_MONITORING`/`MUTING`) + PowerStateCapability (`SOC_REPORTING`/`CHARGING_DETECTION`/`TEMPERATURE_AWARE`) 각 3 flags. Stub 4종. **9 Port `: DeviceInfo` 통일**. workspace 1310 → **1353 tests (+43)**, clippy 0, fmt clean. 호출처 touch 0. 다음: TASK-108 (Operational 3종) / TASK-014 / TASK-081D
 - **세션 #047 (2026-04-22, TASK-100 + redesign + TASK-124 연속)**: **TASK-124 Done — probe-system I/O saturation 실구현**. TASK-100 Q7 redesign 에서 `IoIndicators::saturation` 가 sysinfo 0.38 미지원으로 `None` 이월된 것을 정식 TASK 로 승격 후 완료. `core/probe-system/src/io_backend.rs` 신규 (~300 LOC): `IoBackend` 공개 진입점 + `IoBackendImpl` enum 3 variant (Linux `Psi(PsiBackend)` / Windows `Pdh(PdhBackend)` / `Unsupported`). **Linux**: `/proc/pressure/io` 존재 확인 + `parse_some_avg10` free function (6 PSI parser unit tests). **Windows**: `PdhOpenQueryW` → `PdhAddEnglishCounterW(\\PhysicalDisk(_Total)\\% Disk Time)` → warmup Collect → sample 마다 Collect + `PdhGetFormattedCounterValue(PDH_FMT_DOUBLE)` + `clamp(0,100)/100` + `Drop::PdhCloseQuery`. `windows = "0.62"` target-gated dep (sysinfo transitive 와 major 일치, lock file 중복 없음). **workspace `unsafe_code="forbid"` 예외 처리**: probe-system Cargo.toml 에서 `[lints]` workspace 상속 해제, `unsafe_code="deny"` 로 완화 + FFI 모듈만 `#[allow(unsafe_code, reason="Windows PDH FFI...")]` (Appendix C.9 proto 선례 패턴 재사용). 각 `unsafe` 블록에 `// SAFETY:` 주석 부착. clippy `borrow_as_ptr` 2건은 `&raw mut _` 변환으로 대응. probe-system 27 → **30 tests** (+3 Win io_backend / +6 Linux PSI parser cfg-gated). workspace 1189 → **1192 tests pass**. clippy 0 warnings 유지 (Appendix C.8 regression-gate). fmt clean. 다음: ADR-005 Amendment #3 (RSK-009)
 - **세션 #047 (2026-04-22, TASK-100 완료 + mid-session redesign)**: **TASK-100 Done**. (1) 초기 구현: `core/probe-system/` 신규, `sysinfo = "0.38"` 래핑, `SystemMonitorPort` + `SysinfoBackend` + `StubSystemMonitor`, raw `LoadAverage { one, five, fifteen }` 필드 포함 19 tests. (2) **Human 지적 → 전면 재설계** ("소비자가 플랫폼 분기 = 추상화 실패, Agent 의 본질 역할이 이런 정규화 아닌가?"). 소비자 질문부터 역순 설계 — Q7 신설: probe-system 이 플랫폼 의미 정규화를 수행, 소비자는 OS 무관 단일 임계값. (3) 재설계 결과 타입: `SystemSnapshot { timestamp_ms, core_count, uptime_seconds, cpu: Option<CpuIndicators>, memory: Option<MemoryIndicators>, disks: Option<Vec<DiskIndicators>>, io: Option<IoIndicators> }`. `CpuIndicators { utilization [0,1], pressure [0,∞), global_usage_raw_percent }` — pressure 는 Unix `max(0, load/core - 1)` / Windows `queue/core` 플랫폼 정규화 (의미: "초과 대기 비율"). `MemoryIndicators` 에 `available_ratio` + `swap_in_use_ratio`. `DiskIndicators` per-mount `available_ratio`. `IoIndicators::saturation` 은 **sysinfo 0.38 미지원으로 항상 None** (후속 TASK: Linux `/proc/pressure/io` PSI + Windows PDH `PhysicalDisk`). raw `LoadAverage` 타입 제거 (5/15분 이동평균은 원격 측 시계열에서 집계). (4) 크레이트 doc 에 지표 카탈로그 표 + 임계값 가이드 표 + 플랫폼 정규화 공식 기록. (5) 최종: 6 files / +~900 LOC / **27 신규 tests** (types 8 + stub 10 + sysinfo backend 9 — pressure 산술 cfg-gated 단위 테스트 포함). workspace 1162 → 1189 tests. clippy 0 warnings 유지 (`cast_precision_loss` SAFETY 4 + `cast_possible_truncation` SAFETY 1). **성능 주의**: `snapshot()` 수 ms syscall — 100Hz safety_thread 금지. 다음: ADR-005 Amendment #3 (RSK-009)
 - **세션 #046 (2026-04-22)**: 개념 설계서(`probe_concept_design.md`)와 현재 진행 상황 크로스 체크 리뷰. Simulation-First, Capability 기반 확장, Rust 통일 및 Plugin 아키텍처 등 초기 컨셉이 훼손 없이 단단히 구현되고 있음을 확인. 향후 MS-003 및 클라이언트 연동(INT-005) 준비 제언. 다음 작업: ADR-005 Amendment #3.
