@@ -20,8 +20,11 @@ pub mod brake;
 pub mod contactor;
 pub mod device_info;
 pub mod error;
+pub mod identification;
 pub mod imu;
+pub mod indicator;
 pub mod iomap;
+pub mod position_feedback;
 pub mod power_state;
 pub mod protective_stop;
 pub mod scanner;
@@ -43,6 +46,17 @@ pub use vision::{
     PixelFormat, RgbFrame, StereoFrame, StubVision, VisionCapability, VisionFrame, VisionPort,
 };
 
+pub use identification::{
+    EntityId, IdSource, IdentificationCapability, IdentificationPort, StubIdentification,
+    StubIdentificationNone,
+};
+pub use indicator::{
+    IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator, StubIndicatorNone,
+};
+pub use position_feedback::{
+    PositionFeedbackCapability, PositionFeedbackPort, StubPositionFeedback,
+    StubPositionFeedbackNone,
+};
 pub use power_state::{PowerStateCapability, PowerStatePort, StubPowerState, StubPowerStateNone};
 pub use protective_stop::{
     ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, StubProtectiveStop,
