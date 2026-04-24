@@ -22,6 +22,8 @@ pub mod device_info;
 pub mod error;
 pub mod imu;
 pub mod iomap;
+pub mod power_state;
+pub mod protective_stop;
 pub mod scanner;
 pub mod types;
 pub mod vision;
@@ -39,4 +41,10 @@ pub use scanner::{
 };
 pub use vision::{
     PixelFormat, RgbFrame, StereoFrame, StubVision, VisionCapability, VisionFrame, VisionPort,
+};
+
+pub use power_state::{PowerStateCapability, PowerStatePort, StubPowerState, StubPowerStateNone};
+pub use protective_stop::{
+    ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, StubProtectiveStop,
+    StubProtectiveStopNone,
 };
