@@ -48,7 +48,7 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 | TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort (umbrella) | Planned (Phase-series) | 081A (supertrait 흡수) / 081B (VisionPort + IoMapPort) / 081D (크레이트 해체) 로 분할 — 2026-04-24 #051 |
 | TASK-081A | DeviceInfo supertrait 흡수 (BmsPort / ContactorPort / BrakePort 3종 통합) | **Done (2026-04-24 #051)** | 단일 세션 A→B→C. `core/probe-device/src/device_info.rs` 신규 + 3 Port supertrait 전환 + 4 Stub impl 분리. workspace 1247 → 1255 tests (+8), clippy 0 |
 | TASK-081B | VisionPort + IoMapPort 신규 정의 | Planned | RealSense / ModbusTCP / EtherCAT 공통 계약. DeviceInfo supertrait 상속. TASK-081A 의존 |
-| TASK-081C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | Planned (**2026-04-24 #051 신규**) | sensor.rs → `scanner/` + `imu/` 4-파일 slot 모듈. types.rs 공통/domain 분류. ScannerPort + ImuPort `: DeviceInfo` 흡수 (5 Port 통일). TASK-081B 선행 권장, TASK-081D 단순화 |
+| TASK-081C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | **Done (2026-04-24 #052)** | 단일 세션 A→B→C. `scanner/` + `imu/` 8 신규 + types.rs 축소 (3종 공통만, 754→210 lines) + sensor.rs 삭제 (1252 lines). 5 Port `: DeviceInfo` 통일 완성. workspace 1255 → 1256 tests (+1), clippy 0 warnings, fmt clean. 호출처 touch 1줄 |
 | TASK-081D | probe-device 크레이트 해체 (슬롯별 core 크레이트 분리) | Planned | ADR-013 Amendment 2026-04-18 명문화 실행. MS-010 Phase 3 목표 (TASK-086 DeviceFactory 직전). TASK-081A/B/C 의존 |
 | TASK-107 | Layer 1: Safety/Power 행동 포트 (SafetyZonePort, PowerStatePort) | Planned | 행동 계약만 정의, 시뮬레이션 호환. TASK-081A Done 시 선행 충족 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | Planned | 행동 계약만 정의, 시뮬레이션 호환. TASK-081A Done 시 선행 충족 |
