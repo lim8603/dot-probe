@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 착수 — TASK-089B Done (2026-04-24 #050)** |
-| 활성 Task | 없음 (TASK-089B Done, 다음 후보: TASK-014 / knowledge_base 인사이트 승격) |
+| 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 진행 중 — TASK-081A Done (2026-04-24 #051)** |
+| 활성 Task | 없음 (TASK-081A Done, 다음 후보: TASK-014 / TASK-081B / TASK-107/108 / knowledge_base 인사이트 승격) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-04-24 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-04-24_001.md (#050) |
+| 참조 세션 로그 | session_2026-04-24_002.md (#051) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality 종결, MS-010 Phase 1 착수. **세션 #050 (2026-04-24, TASK-089B Done — 단일 세션 A→B→C)**: MS-010 신규 TASK **TASK-089B (BrakePort + power-logic 옵션)** 완료. 세션 #035 에서 발굴된 "브레이크 전원 유형 off/on 미모델링" 정식 등록 + 구현. Essence Q1~Q7 Human 승인 — **Q1 소비자는 `desired=Engaged/Released` 의미 기반만, driver 가 power-wiring 내부 처리** (fail-safe semantic: off-브레이크 = 전원 차단 시 engage, on-브레이크 = 전원 인가 시 engage). Contactor 선례 답습한 state-based command + idempotent. Bank 추상화 `BrakeId::{DriveAxleFront, DriveAxleRear, Parking, MotorIntegrated(u8), Custom(u8)}`. `BrakeCapability` 5 flags (COIL_CURRENT / COIL_TEMPERATURE / RELEASE_SWITCH_FEEDBACK / POWER_LOGIC_REPORTING / REMOTE_RESET). `BrakeProtectionFlags` 6 flags / 3 groups. 산출물: `core/probe-device/src/brake/{mod,types,port,stub}.rs` 신규 4 파일 + `lib.rs` + `error.rs` 4 variants 추가. Stub 2종 (StubBrake + StubBrakeNone). workspace **1213 → 1247 tests (+34)**, clippy 0 warnings (Appendix C.8 regression-gate 유지), fmt clean.
+**Build Phase 진행 중.** MS-004 Phase 5 + Infra/Quality 종결, MS-010 Phase 1 진행 중. **세션 #051 (2026-04-24, TASK-081A Done — 단일 세션 A→B→C)**: MS-010 Phase 1 **DeviceInfo supertrait 흡수** 작업 완료. Human 브리핑 승인 → TASK-081 (umbrella) 을 Phase-series 로 분할 (**TASK-081A** supertrait 흡수 본 세션 / TASK-081B VisionPort·IoMapPort / TASK-081D 크레이트 해체). Essence Q1~Q7 Human 승인 — Q3 `DeviceInfo` 최소 3 메서드 (`device_id() -> &str` / `update_rate_hz() -> f64` / `health() -> SensorHealth`), Q4 ADR-012 Layer 1 과 직교, Q5 Connectable 는 TASK-082 위임. 산출물: `core/probe-device/src/device_info.rs` 신규 (trait + 8 단위 테스트) + `lib.rs` export + 3 Port (`bms`/`contactor`/`brake`/port.rs) supertrait 전환 + 4 Stub impl DeviceInfo 분리 + MinimalPort test fixture 갱신. edition 2024 trait upcasting 으로 `Box<dyn BmsPort>` → `&dyn DeviceInfo` 자동 cast. 호출처 (safety_thread/runtime/probe-tests) **touch 없음** (snapshot 경유 구조 덕분). workspace **1247 → 1255 tests (+8)**, clippy 0 warnings 유지, fmt clean.
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -70,7 +70,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| (없음) | TASK-089B Done (#050). 다음 후보: TASK-014 (MS-003) / knowledge_base 인사이트 승격 | — | — | 2026-04-24 | Human 방향 선택 대기 |
+| (없음) | TASK-081A Done (#051) + TASK-081C 신규 등록. 다음 후보: TASK-014 (MS-003) / TASK-081C (Scanner+IMU slot 분리) / TASK-081B (VisionPort·IoMapPort) / TASK-107·108 (Layer 1) / knowledge_base 인사이트 승격 | — | — | 2026-04-24 | Human 방향 선택 대기 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -107,10 +107,11 @@
 - **세션 #034 (2026-04-18)**: **TASK-103 Step 7 완료** — SafetyInputs atomic snapshot + SharedHealthState + 3 monitor 통합
 - **세션 #033 (2026-04-18)**: **TASK-103 Step 6 완료** — SafetyMonitor 리팩터, SoC band hysteresis, worst-wins 집계
 - **세션 #048 (2026-04-23, TASK-125 Phase A~E 전량 단일 세션)**: (i) 4대 진입점 컨텍스트 5-field 복원 (`4f72091` + `dbe52db`). (ii) **ADR-005 Amendment #3 + TASK-125 Done — RSK-009 Closed**. Phase A (Essence Q1~Q7 + ADR 섹션 + Driver contract 서브섹션 + TASK 등록, `545e9f7` + `bbc4ce5`): Q1 소스 = `battery.max_cell_temp_c` 스칼라 (snapshot.rs 가 이미 `max(cell_temps.max(), pack_temp)` 상한 집계 완료), Q2 3단계 Warning/Danger/Emergency (Caution 은 DerateTable factor 0.8 과 중복), Q3 기본 50/55/60/-10°C + **`set_thermal_thresholds()` API + UI 설정 가능** (Human 수정), Q4 MotionEnvelope 와 직교 (accel cap vs velocity cap), Q5 BMS flag 와 worst-wins 독립 bump, **Q6 Human 재정의**: NaN/Inf 만 Emergency, "데이터 부재" 는 driver 책임 경계 (serial 간헐 패킷 손실을 Emergency false-positive 로 확대 금지, Human 지적), Q7 단위 8~10 + 통합 1. Phase B (`safety.rs` 코드, `a7c0ea7`): `ThermalBand` enum + 4 field + `set_thermal_thresholds` (finite + monotonic + hysteresis gap validation) + `classify_thermal` (NaN/Inf 가드 + 고온 ladder + 저온 sentinel + 2°C Danger→Warning hysteresis) + `check()` bump 추가. snapshot.rs 무변경. Phase C (probe-robot 단위 16, `054d586`): threshold 5 + sensor fault 2 + hysteresis 3 + worst-wins 1 (RSK-009 regression + inverse) + validation 5. Phase D (probe-tests 통합 1, `d111d70`): `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` — flag empty ladder 25→47→52→57→62°C, dual-axis `climb()` helper (grade + thermal demand 둘 다 수렴), 축 독립성 (47°C: AlarmGrade=None + ThermalDemand=Monitor) + RSK-009 core (62°C + flag empty → Emergency) + 10× flake-free. Phase E (docs sync): risk_register RSK-009 Closed, TASK-103 RV-103-01 Resolved, task_registry / MS-004 / TASK-125 / project_state / my_state / session log. workspace 1192 → **1209 tests** (+17). clippy 0 warnings 유지 (Appendix C.8 regression-gate).
-- **재개 지점**: TASK-103R Done — Human 방향 선택 대기. 후보: TASK-014 / MS-010 TASK-089B.
+- **재개 지점**: TASK-081A Done — Human 방향 선택 대기. 후보: TASK-014 / TASK-081B / TASK-107·108 / knowledge_base 인사이트 승격.
 - **참조**: TASK-103R 는 `tasks/TASK-103R.md`. 구현은 `core/probe-tests/src/safety_bms_integration.rs` 의 module-level `converge_to` helper + scenario 5~9. 선행 TASK-125 의 continuous thermal path (`safety.rs` `classify_thermal`) 와 ADR-005 Amendment #3 에 의존. CI `-D warnings` gate (`.github/workflows/ci.yml:52`) + Appendix C.8 Verified at `55fa969` 유지.
 - **세션 #049 (2026-04-23)**: (i) RSK-010 / RSK-011 cross-ref 각인 — MS-005 milestone "설계 시 해소해야 할 Open Risks" 섹션 신설, task_registry TASK-049 / TASK-104 비고 명시. (ii) **TASK-103R Done 단일 세션 완료 (A → C → D)** — Essence Q1~Q7 Human 승인 + Q3 discovery (b) 현 `ServiceDemand` 우선순위 유지 (code 수정 없음), 4 신규 통합 시나리오 (S-6 SoC recovery hysteresis / S-7 Critical→Emergency ladder-down / S-8 calibration + stagnation axis 독립 / S-9 BatteryStateBlocksMotion release), `climb` → module-level `converge_to` helper 승격, scenario 5 refactor. workspace 1209 → **1213 tests** (+4). 각 신규 시나리오 10× flake-free. clippy 0 / fmt clean. RV-103-06 Resolved.
-- **다음**: TASK-014 (PostgreSQL 스키마, MS-003 병렬) / knowledge_base 인사이트 승격 (power-logic driver abstraction 원칙 + Safety driver 책임 경계) / MS-010 Phase 1 나머지 TASK (TASK-107/108/081) 중 Human 선택
+- **세션 #051 (2026-04-24, TASK-081A Done — 단일 세션 A→B→C)**: MS-010 Phase 1 **DeviceInfo supertrait 흡수** 완료. TASK-081 umbrella 를 Phase-series 로 분할 (**TASK-081A** 본 세션 / TASK-081B VisionPort+IoMapPort / TASK-081D 크레이트 해체). Essence Q1~Q7 Human 승인. Phase A (scaffolding: TASK-081A/B/D.md 신규 + registry/milestone/state sync) → Phase B (code: `device_info.rs` 신규 + 3 Port supertrait 전환 + 4 Stub impl 분리 + MinimalPort fixture 갱신 + `DeviceInfo` import 3 mod.rs test 모듈) → Phase C (docs sync). edition 2024 trait upcasting 으로 `Box<dyn BmsPort>` → `&dyn DeviceInfo` 자동 cast 확인. `Send + Sync` 는 `DeviceInfo` supertrait 으로 전파. 호출처 (safety_thread / runtime / probe-tests) 는 snapshot (`BatteryStatus` / `ContactorBankStatus`) 경유라 **touch 0**. `cargo test -p probe-device --lib` 254 → **262 passed** (+8 신규 in `device_info::tests`: object safety / 각 Stub 호환성 4건 / trait upcasting / heterogeneous collection / health override). `cargo test --workspace` 1247 → **1255 passed / 0 failed / 2 ignored**. `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings (used_underscore_items 1건 해소 후). `cargo fmt --all -- --check` clean. 다음: TASK-014 / TASK-081B / TASK-107/108 / knowledge_base 인사이트 승격
+- **다음**: TASK-014 (PostgreSQL 스키마, MS-003 병렬) / **TASK-081C (Scanner + IMU slot 모듈 분리 — 2026-04-24 #051 신규 등록, sensor.rs single-file 해체 + ScannerPort/ImuPort `: DeviceInfo` 흡수)** / TASK-081B (VisionPort + IoMapPort — TASK-081C 선행 권장) / TASK-107·108 (Layer 1 행동 포트) / knowledge_base 인사이트 승격 중 Human 선택
 
 ---
 
