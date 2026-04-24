@@ -35,7 +35,7 @@
 
 use thiserror::Error;
 
-use crate::types::SensorHealth;
+use crate::device_info::DeviceInfo;
 
 use super::types::{
     ContactorCapability, ContactorId, ContactorState, ContactorTelemetry, RequestableState,
@@ -120,10 +120,7 @@ pub enum ContactorCommandError {
 /// Command methods operate through interior mutability (`&self`): the
 /// underlying driver wraps shared state in a mutex / watch channel so
 /// the port can be shared across tasks without external synchronisation.
-pub trait ContactorPort: Send + Sync {
-    /// Unique device identifier (e.g., `"contactor_bank_main"`).
-    fn device_id(&self) -> &str;
-
+pub trait ContactorPort: DeviceInfo {
     /// Capability flags — what the bank supports / reports. Consumers
     /// check this once at initialization.
     fn capabilities(&self) -> ContactorCapability;
@@ -133,19 +130,12 @@ pub trait ContactorPort: Send + Sync {
     /// [`ContactorTelemetry::snapshots`] on every published frame.
     fn supported_ids(&self) -> &[ContactorId];
 
-    /// Nominal telemetry update rate in Hz.
-    fn update_rate_hz(&self) -> f64;
-
     /// Latest telemetry frame. `None` if no data has been received yet.
     ///
     /// Implementations guarantee the returned frame has already passed
     /// [`ContactorTelemetry::validate`] and
     /// [`ContactorTelemetry::validate_for_capabilities`].
     fn latest_telemetry(&self) -> Option<&ContactorTelemetry>;
-
-    /// Current health/freshness status (sensor-level — distinct from
-    /// bank-level [`ContactorTelemetry::protection_flags`]).
-    fn health(&self) -> SensorHealth;
 
     /// Declare the desired physical state for one contactor in the bank.
     ///

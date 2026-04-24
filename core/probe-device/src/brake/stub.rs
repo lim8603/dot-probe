@@ -35,6 +35,7 @@ use std::sync::Mutex;
 
 use thiserror::Error;
 
+use crate::device_info::DeviceInfo;
 use crate::error::ValidationError;
 use crate::types::{SensorHealth, SensorStatus};
 
@@ -245,11 +246,21 @@ impl StubBrake {
     }
 }
 
-impl BrakePort for StubBrake {
+impl DeviceInfo for StubBrake {
     fn device_id(&self) -> &str {
         &self.id
     }
 
+    fn update_rate_hz(&self) -> f64 {
+        self.rate_hz
+    }
+
+    fn health(&self) -> SensorHealth {
+        self.health
+    }
+}
+
+impl BrakePort for StubBrake {
     fn capabilities(&self) -> BrakeCapability {
         self.capabilities
     }
@@ -258,16 +269,8 @@ impl BrakePort for StubBrake {
         &self.supported_ids
     }
 
-    fn update_rate_hz(&self) -> f64 {
-        self.rate_hz
-    }
-
     fn latest_telemetry(&self) -> Option<&BrakeTelemetry> {
         self.telemetry.as_ref()
-    }
-
-    fn health(&self) -> SensorHealth {
-        self.health
     }
 
     fn set_desired_state(
@@ -336,25 +339,13 @@ impl StubBrakeNone {
     }
 }
 
-impl BrakePort for StubBrakeNone {
+impl DeviceInfo for StubBrakeNone {
     fn device_id(&self) -> &str {
         &self.id
     }
 
-    fn capabilities(&self) -> BrakeCapability {
-        BrakeCapability::empty()
-    }
-
-    fn supported_ids(&self) -> &[BrakeId] {
-        &[]
-    }
-
     fn update_rate_hz(&self) -> f64 {
         0.0
-    }
-
-    fn latest_telemetry(&self) -> Option<&BrakeTelemetry> {
-        None
     }
 
     fn health(&self) -> SensorHealth {
@@ -363,6 +354,20 @@ impl BrakePort for StubBrakeNone {
             last_update_ms: 0,
             error_count: 0,
         }
+    }
+}
+
+impl BrakePort for StubBrakeNone {
+    fn capabilities(&self) -> BrakeCapability {
+        BrakeCapability::empty()
+    }
+
+    fn supported_ids(&self) -> &[BrakeId] {
+        &[]
+    }
+
+    fn latest_telemetry(&self) -> Option<&BrakeTelemetry> {
+        None
     }
 
     fn set_desired_state(

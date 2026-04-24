@@ -47,7 +47,7 @@
 
 use thiserror::Error;
 
-use crate::types::SensorHealth;
+use crate::device_info::DeviceInfo;
 
 use super::types::{BrakeCapability, BrakeId, BrakeState, BrakeTelemetry, RequestableBrakeState};
 
@@ -136,10 +136,7 @@ pub enum BrakeCommandError {
 /// empty `snapshots` vector. Consumers MAY treat "empty `supported_ids` +
 /// health `Ok`" as a positive declaration that the vehicle has no brake
 /// hardware rather than an unconfigured port.
-pub trait BrakePort: Send + Sync {
-    /// Unique device identifier (e.g., `"brake_main"`).
-    fn device_id(&self) -> &str;
-
+pub trait BrakePort: DeviceInfo {
     /// Capability flags — what the bank supports / reports. Consumers
     /// check this once at initialization.
     fn capabilities(&self) -> BrakeCapability;
@@ -149,19 +146,12 @@ pub trait BrakePort: Send + Sync {
     /// published frame.
     fn supported_ids(&self) -> &[BrakeId];
 
-    /// Nominal telemetry update rate in Hz.
-    fn update_rate_hz(&self) -> f64;
-
     /// Latest telemetry frame. `None` if no data has been received yet.
     ///
     /// Implementations guarantee the returned frame has already passed
     /// [`BrakeTelemetry::validate`] and
     /// [`BrakeTelemetry::validate_for_capabilities`].
     fn latest_telemetry(&self) -> Option<&BrakeTelemetry>;
-
-    /// Current health/freshness status (sensor-level — distinct from
-    /// bank-level [`BrakeTelemetry::protection_flags`]).
-    fn health(&self) -> SensorHealth;
 
     /// Declare the desired physical state for one brake in the bank.
     ///

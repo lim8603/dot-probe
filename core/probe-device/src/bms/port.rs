@@ -18,7 +18,7 @@
 //! Drivers MUST publish only frames that pass both
 //! [`BmsTelemetry::validate`] and [`BmsTelemetry::validate_for_capabilities`].
 
-use crate::types::SensorHealth;
+use crate::device_info::DeviceInfo;
 
 use super::types::{BmsCapability, BmsTelemetry};
 
@@ -47,10 +47,7 @@ use super::types::{BmsCapability, BmsTelemetry};
 /// reset on power-cycle, which breaks the "now" reference used by
 /// downstream time-series monitors such as `ChargeProgressMonitor`.
 /// See [`BmsTelemetry::timestamp_ms`] for full contract.
-pub trait BmsPort: Send + Sync {
-    /// Unique device identifier (e.g., `"bms_main"`, `"bms_aux"`).
-    fn device_id(&self) -> &str;
-
+pub trait BmsPort: DeviceInfo {
     /// Capability flags — what the BMS reports / supports. Algorithms
     /// check this once at initialization.
     fn capabilities(&self) -> BmsCapability;
@@ -60,17 +57,10 @@ pub trait BmsPort: Send + Sync {
     /// per-cell vectors.
     fn cell_count(&self) -> u32;
 
-    /// Nominal telemetry update rate in Hz.
-    fn update_rate_hz(&self) -> f64;
-
     /// Latest telemetry frame. `None` if no data has been received yet.
     ///
     /// Implementations guarantee the returned frame has already passed
     /// [`BmsTelemetry::validate`] and
     /// [`BmsTelemetry::validate_for_capabilities`].
     fn latest_telemetry(&self) -> Option<&BmsTelemetry>;
-
-    /// Current health/freshness status (sensor-level — distinct from
-    /// pack-level [`BmsTelemetry::protection_flags`]).
-    fn health(&self) -> SensorHealth;
 }

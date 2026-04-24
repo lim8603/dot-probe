@@ -18,10 +18,12 @@
 pub mod bms;
 pub mod brake;
 pub mod contactor;
+pub mod device_info;
 pub mod error;
 pub mod sensor;
 pub mod types;
 
+pub use device_info::DeviceInfo;
 pub use error::ValidationError;
 
 pub use types::{

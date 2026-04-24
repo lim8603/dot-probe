@@ -28,6 +28,7 @@ pub use types::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_info::DeviceInfo;
     use crate::error::ValidationError;
     use crate::types::{SensorHealth, SensorStatus};
 
@@ -1113,24 +1114,26 @@ mod tests {
         struct MinimalPort {
             name: String,
         }
-        impl ContactorPort for MinimalPort {
+        impl DeviceInfo for MinimalPort {
             fn device_id(&self) -> &str {
                 &self.name
             }
+            fn update_rate_hz(&self) -> f64 {
+                1.0
+            }
+            fn health(&self) -> SensorHealth {
+                SensorHealth::ok(0)
+            }
+        }
+        impl ContactorPort for MinimalPort {
             fn capabilities(&self) -> ContactorCapability {
                 ContactorCapability::empty()
             }
             fn supported_ids(&self) -> &[ContactorId] {
                 &[]
             }
-            fn update_rate_hz(&self) -> f64 {
-                1.0
-            }
             fn latest_telemetry(&self) -> Option<&ContactorTelemetry> {
                 None
-            }
-            fn health(&self) -> SensorHealth {
-                SensorHealth::ok(0)
             }
             fn set_desired_state(
                 &self,

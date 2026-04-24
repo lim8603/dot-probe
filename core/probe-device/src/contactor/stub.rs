@@ -27,6 +27,7 @@ use std::sync::Mutex;
 
 use thiserror::Error;
 
+use crate::device_info::DeviceInfo;
 use crate::error::ValidationError;
 use crate::types::SensorHealth;
 
@@ -249,11 +250,21 @@ impl StubContactorBank {
     }
 }
 
-impl ContactorPort for StubContactorBank {
+impl DeviceInfo for StubContactorBank {
     fn device_id(&self) -> &str {
         &self.id
     }
 
+    fn update_rate_hz(&self) -> f64 {
+        self.rate_hz
+    }
+
+    fn health(&self) -> SensorHealth {
+        self.health
+    }
+}
+
+impl ContactorPort for StubContactorBank {
     fn capabilities(&self) -> ContactorCapability {
         self.capabilities
     }
@@ -262,16 +273,8 @@ impl ContactorPort for StubContactorBank {
         &self.supported_ids
     }
 
-    fn update_rate_hz(&self) -> f64 {
-        self.rate_hz
-    }
-
     fn latest_telemetry(&self) -> Option<&ContactorTelemetry> {
         self.telemetry.as_ref()
-    }
-
-    fn health(&self) -> SensorHealth {
-        self.health
     }
 
     fn set_desired_state(

@@ -1,5 +1,6 @@
 //! Stub BMS — used for unit tests and simulation until real drivers (MS-010).
 
+use crate::device_info::DeviceInfo;
 use crate::error::ValidationError;
 use crate::types::SensorHealth;
 
@@ -168,23 +169,26 @@ impl StubBms {
     }
 }
 
-impl BmsPort for StubBms {
+impl DeviceInfo for StubBms {
     fn device_id(&self) -> &str {
         &self.id
     }
+    fn update_rate_hz(&self) -> f64 {
+        self.rate_hz
+    }
+    fn health(&self) -> SensorHealth {
+        self.health
+    }
+}
+
+impl BmsPort for StubBms {
     fn capabilities(&self) -> BmsCapability {
         self.capabilities
     }
     fn cell_count(&self) -> u32 {
         self.cell_count
     }
-    fn update_rate_hz(&self) -> f64 {
-        self.rate_hz
-    }
     fn latest_telemetry(&self) -> Option<&BmsTelemetry> {
         self.telemetry.as_ref()
-    }
-    fn health(&self) -> SensorHealth {
-        self.health
     }
 }

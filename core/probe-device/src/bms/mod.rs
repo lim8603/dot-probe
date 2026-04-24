@@ -34,6 +34,7 @@ pub use types::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_info::DeviceInfo;
     use crate::error::ValidationError;
     use crate::types::{SensorHealth, SensorStatus};
 
