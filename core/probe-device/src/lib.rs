@@ -20,30 +20,17 @@ pub mod brake;
 pub mod contactor;
 pub mod device_info;
 pub mod error;
-pub mod sensor;
+pub mod imu;
+pub mod scanner;
 pub mod types;
 
 pub use device_info::DeviceInfo;
 pub use error::ValidationError;
 
-pub use types::{
-    CameraIntrinsics,
-    DepthImage,
-    // IMU
-    ImuCapability,
-    ImuData,
-    LaserScan2D,
-    // Mounting
-    MountingPosition,
-    Point3D,
-    PointCloud3D,
-    SafetyFieldStatus,
-    ScanData,
-    // Scanner
-    ScannerType,
-    SensorHealth,
-    // Health
-    SensorStatus,
-};
+pub use types::{MountingPosition, SensorHealth, SensorStatus};
 
-pub use sensor::{ImuPort, ScannerPort, StubImu, StubScanner};
+pub use imu::{ImuCapability, ImuData, ImuPort, StubImu};
+pub use scanner::{
+    CameraIntrinsics, DepthImage, LaserScan2D, Point3D, PointCloud3D, SafetyFieldStatus, ScanData,
+    ScannerPort, ScannerType, StubScanner,
+};
