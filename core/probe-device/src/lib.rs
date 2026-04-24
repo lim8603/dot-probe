@@ -16,6 +16,7 @@
 //! ```
 
 pub mod bms;
+pub mod brake;
 pub mod contactor;
 pub mod error;
 pub mod sensor;

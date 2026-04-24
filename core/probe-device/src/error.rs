@@ -148,4 +148,35 @@ pub enum ValidationError {
         capability: &'static str,
         field: &'static str,
     },
+
+    // ── Brake variants (TASK-089B) ──
+    /// A Brake telemetry value is non-finite or outside its plausibility window.
+    /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
+    /// coil temperature (must be in
+    /// `[COIL_TEMPERATURE_MIN_C, COIL_TEMPERATURE_MAX_C]`).
+    #[error("Brake field `{field}` value {value} outside plausible range [{min}, {max}]")]
+    BrakeValueOutOfRange {
+        field: &'static str,
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+
+    /// `BrakeTelemetry::snapshots` contains more than one entry with the
+    /// same `BrakeId`.
+    #[error("Brake telemetry contains duplicate snapshot for id `{id}`")]
+    BrakeDuplicateId { id: String },
+
+    /// A `BrakePort::supported_ids` entry has no matching snapshot in the
+    /// current telemetry frame.
+    #[error("Brake telemetry is missing a snapshot for supported id `{id}`")]
+    BrakeSnapshotMissingId { id: String },
+
+    /// A `BrakeCapability` was declared but the corresponding telemetry
+    /// field is missing on at least one snapshot.
+    #[error("Brake capability {capability} is advertised but `{field}` is missing")]
+    BrakeCapabilityFieldMissing {
+        capability: &'static str,
+        field: &'static str,
+    },
 }
