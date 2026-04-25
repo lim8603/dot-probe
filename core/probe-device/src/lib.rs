@@ -19,6 +19,7 @@ pub mod bms;
 pub mod brake;
 pub mod contactor;
 pub mod device_info;
+pub mod driver;
 pub mod error;
 pub mod identification;
 pub mod imu;
@@ -32,6 +33,7 @@ pub mod types;
 pub mod vision;
 
 pub use device_info::DeviceInfo;
+pub use driver::{Connectable, DeviceDriver, DeviceError};
 pub use error::ValidationError;
 
 pub use types::{CameraIntrinsics, MountingPosition, Point3D, SensorHealth, SensorStatus};

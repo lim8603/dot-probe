@@ -39,6 +39,7 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 > **Amendment 2026-04-16 (ADR-013 Phase 3)**: §4 의 디렉토리 구조에서 구현체 카테고리 폴더들이 루트에서 `plugins/` 하위로 이동됨. 예: `algorithms/localizations/` → `plugins/localizations/`, `devices/` → `plugins/devices/`. core 크레이트 명명도 `core/probe-port-{slot}/` → `core/probe-{slot}/` 로 갱신됨. 상세는 ADR-013 Amendment 2026-04-16 참조.
 >
 > §3 의 `ControlProfile` 위치/구조는 ADR-014 (Bundle Architecture) 에서 추가로 명시될 예정 (Phase 2).
+>
 
 ## 1. Port Trait 전체 목록
 
