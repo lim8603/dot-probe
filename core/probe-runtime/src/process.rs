@@ -11,6 +11,7 @@ use probe_robot::runtime::RobotRuntimeConfig;
 
 use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
 use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
+use crate::device_manager::DeviceManager;
 use crate::error::RuntimeError;
 use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
 use crate::supervisor::SupervisorConfig;
@@ -62,6 +63,7 @@ impl RobotProcessConfig {
 /// Drop triggers graceful shutdown.
 pub struct RobotProcess {
     shutdown: ShutdownSignal,
+    device_manager: DeviceManager,
     safety_handle: Option<SafetyThreadHandle>,
     control_handle: Option<ControlThreadHandle>,
     supervisor_handle: Option<tokio::task::JoinHandle<()>>,
@@ -92,6 +94,9 @@ impl RobotProcess {
         perception: Box<dyn PerceptionPort>,
     ) -> Self {
         let shutdown = ShutdownSignal::new();
+
+        // 0. Device manager (shares shutdown signal; devices added post-spawn)
+        let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
         let safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
@@ -140,6 +145,7 @@ impl RobotProcess {
 
         Self {
             shutdown,
+            device_manager,
             safety_handle: Some(safety_handle),
             control_handle: Some(control_handle),
             supervisor_handle: Some(supervisor_handle),
@@ -160,6 +166,14 @@ impl RobotProcess {
             .map_err(|_| RuntimeError::ChannelClosed("command".into()))
     }
 
+    /// Mutable access to the device manager for adding/querying devices.
+    ///
+    /// Devices are added post-spawn via
+    /// [`DeviceManager::add_connectable`] / [`DeviceManager::add_relay`].
+    pub fn device_manager(&mut self) -> &mut DeviceManager {
+        &mut self.device_manager
+    }
+
     /// Check if the process is still running.
     #[must_use]
     pub fn is_running(&self) -> bool {
@@ -175,7 +189,16 @@ impl RobotProcess {
         tracing::info!("RobotProcess: initiating shutdown");
         self.shutdown.trigger();
 
-        // Wait for supervisor
+        // 0. Shutdown device tasks first (blocking joins)
+        let mut dm = std::mem::take(&mut self.device_manager);
+        tokio::task::spawn_blocking(move || dm.shutdown_all())
+            .await
+            .map_err(|e| RuntimeError::ThreadPanic {
+                name: "DeviceManager-shutdown".into(),
+                message: format!("{e}"),
+            })?;
+
+        // 1. Wait for supervisor
         if let Some(sup) = self.supervisor_handle.take() {
             let _ = sup.await;
         }
@@ -216,6 +239,7 @@ impl Drop for RobotProcess {
     fn drop(&mut self) {
         // Ensure shutdown is triggered even if shutdown() wasn't called.
         self.shutdown.trigger();
+        // DeviceManager::drop will handle its own shutdown_all.
         if self.safety_handle.is_some() || self.control_handle.is_some() {
             tracing::warn!(
                 "RobotProcess dropped without calling shutdown() — threads may not be joined"
@@ -227,7 +251,11 @@ impl Drop for RobotProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_task::{DeviceState, DeviceTaskConfig, ReconnectConfig};
     use probe_adapter::types::{Capabilities, capability};
+    use probe_device::{
+        Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
+    };
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
@@ -296,6 +324,91 @@ mod tests {
         }
         assert!(found, "should have received Idle state change");
 
+        process.shutdown().await.unwrap();
+    }
+
+    // ── Stub device for integration tests ────────────────
+
+    struct StubDevice {
+        connected: bool,
+    }
+
+    impl DeviceInfo for StubDevice {
+        #[allow(clippy::unnecessary_literal_bound)]
+        // RATIONALE: trait signature returns `&str`, literal is acceptable for test stubs.
+        fn device_id(&self) -> &str {
+            "stub-dev"
+        }
+        fn update_rate_hz(&self) -> f64 {
+            10.0
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth {
+                status: SensorStatus::Ok,
+                last_update_ms: 0,
+                error_count: 0,
+            }
+        }
+    }
+
+    impl DeviceDriver for StubDevice {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for StubDevice {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+    }
+
+    // ── Integration tests ──────────────────────────────────
+
+    #[tokio::test]
+    async fn spawn_with_device_and_shutdown() {
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        // Add a device post-spawn
+        process.device_manager().add_connectable(
+            Box::new(StubDevice { connected: false }),
+            DeviceTaskConfig {
+                device_id: "stub-dev".into(),
+                cycle_interval_ms: 5,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
+            },
+        );
+
+        // Let everything warm up
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        // Device should be running
+        let states = process.device_manager().device_states();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].1, DeviceState::Running);
+
+        // Shutdown should clean up everything
         process.shutdown().await.unwrap();
     }
 

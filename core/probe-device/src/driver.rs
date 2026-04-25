@@ -138,27 +138,67 @@ pub trait DeviceDriver: DeviceInfo {
 /// Disconnected → connect() → Connected → disconnect() → Disconnected
 ///                    ↑                         │
 ///                    └─── reconnect (DeviceManager) ──┘
+///
+///   (any state) → reset() → Disconnected  (operator-triggered)
 /// ```
+///
+/// # Dirty Reconnect Contract
+///
+/// `connect()` may be called after a failed `disconnect()`. Implementations
+/// must handle this gracefully — close stale handles, clear buffers, and
+/// establish a fresh connection as if starting from `Disconnected`.
 pub trait Connectable: DeviceDriver {
     /// Establishes the transport connection.
     ///
     /// Blocking is acceptable — the runtime calls this from a
-    /// dedicated context (not the main event loop).
+    /// dedicated context (not the main event loop). However,
+    /// implementations **must** respect the given `timeout` and return
+    /// [`DeviceError::Timeout`] if the connection cannot be established
+    /// within the deadline (e.g., `TcpStream::connect_timeout()`).
+    ///
+    /// Must handle "dirty reconnect" — being called after a failed
+    /// `disconnect()`. See trait-level documentation.
     ///
     /// # Errors
     ///
-    /// Returns [`DeviceError`] if the connection cannot be established.
-    fn connect(&mut self) -> Result<(), DeviceError>;
+    /// Returns [`DeviceError`] if the connection cannot be established,
+    /// or [`DeviceError::Timeout`] if the deadline expires.
+    fn connect(&mut self, timeout: std::time::Duration) -> Result<(), DeviceError>;
 
     /// Tears down the transport connection gracefully.
     ///
+    /// Implementations **must** respect the given `timeout` and return
+    /// [`DeviceError::Timeout`] if cleanup cannot complete in time.
+    ///
     /// # Errors
     ///
-    /// Returns [`DeviceError`] if cleanup fails.
-    fn disconnect(&mut self) -> Result<(), DeviceError>;
+    /// Returns [`DeviceError`] if cleanup fails. The runtime will log
+    /// the failure and may proceed with reconnect or reset.
+    fn disconnect(&mut self, timeout: std::time::Duration) -> Result<(), DeviceError>;
 
     /// Returns `true` when the transport connection is established.
     fn is_connected(&self) -> bool;
+
+    /// Forcefully reinitializes the driver to a clean disconnected state.
+    ///
+    /// This is the software equivalent of "unplug and replug." Called
+    /// when an operator requests a device reset, or as a last resort
+    /// by the runtime before entering error state.
+    ///
+    /// Implementations should:
+    /// - Close any open sockets/handles (ignoring individual errors)
+    /// - Clear internal buffers, command queues, and cached state
+    /// - Return to a state equivalent to a freshly constructed driver
+    ///
+    /// After a successful reset, `is_connected()` returns `false` and
+    /// `connect()` can be called to re-establish the connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if the driver cannot be reset (e.g.,
+    /// hardware is completely unresponsive). In this case, hardware
+    /// intervention is required.
+    fn reset(&mut self) -> Result<(), DeviceError>;
 }
 
 // ── Tests ──────────────────────────────────────────────────
@@ -172,7 +212,10 @@ mod tests {
 
     #[test]
     fn device_error_display() {
-        assert_eq!(DeviceError::NotConnected.to_string(), "device not connected");
+        assert_eq!(
+            DeviceError::NotConnected.to_string(),
+            "device not connected"
+        );
         assert_eq!(
             DeviceError::Transport("socket closed".into()).to_string(),
             "transport error: socket closed"
@@ -261,18 +304,27 @@ mod tests {
     }
 
     impl Connectable for StubConnectableDriver {
-        fn connect(&mut self) -> Result<(), DeviceError> {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
             self.connected = true;
             Ok(())
         }
 
-        fn disconnect(&mut self) -> Result<(), DeviceError> {
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
             self.connected = false;
             Ok(())
         }
 
         fn is_connected(&self) -> bool {
             self.connected
+        }
+
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            self.connected = false;
+            self.read_count = 0;
+            self.write_count = 0;
+            self.value = 0;
+            self.fail_read = false;
+            Ok(())
         }
     }
 
@@ -281,7 +333,7 @@ mod tests {
     #[test]
     fn read_write_cycle() {
         let mut driver = StubConnectableDriver::new("test-1");
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
 
         driver.read().unwrap();
         driver.write().unwrap();
@@ -312,7 +364,7 @@ mod tests {
     #[test]
     fn read_propagates_transport_error() {
         let mut driver = StubConnectableDriver::new("test-1");
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         driver.fail_read = true;
 
         let err = driver.read().unwrap_err();
@@ -326,24 +378,28 @@ mod tests {
         let mut driver = StubConnectableDriver::new("test-1");
         assert!(!driver.is_connected());
 
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         assert!(driver.is_connected());
 
-        driver.disconnect().unwrap();
+        driver
+            .disconnect(std::time::Duration::from_secs(3))
+            .unwrap();
         assert!(!driver.is_connected());
     }
 
     #[test]
     fn reconnect_cycle() {
         let mut driver = StubConnectableDriver::new("test-1");
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         driver.read().unwrap();
         assert_eq!(driver.value, 1);
 
-        driver.disconnect().unwrap();
+        driver
+            .disconnect(std::time::Duration::from_secs(3))
+            .unwrap();
         assert!(driver.read().is_err());
 
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         driver.read().unwrap();
         assert_eq!(driver.value, 2);
     }
@@ -355,17 +411,19 @@ mod tests {
         let mut driver = StubConnectableDriver::new("test-1");
         assert_eq!(driver.health().status, SensorStatus::Error);
 
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(driver.health().status, SensorStatus::Ok);
 
-        driver.disconnect().unwrap();
+        driver
+            .disconnect(std::time::Duration::from_secs(3))
+            .unwrap();
         assert_eq!(driver.health().status, SensorStatus::Error);
     }
 
     #[test]
     fn device_info_accessible_via_device_driver() {
         let mut driver = StubConnectableDriver::new("scanner-sick-1");
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         let dd: &dyn DeviceDriver = &driver;
         assert_eq!(dd.device_id(), "scanner-sick-1");
     }
@@ -373,10 +431,57 @@ mod tests {
     #[test]
     fn connectable_is_device_driver_superset() {
         let mut driver = StubConnectableDriver::new("test-1");
-        driver.connect().unwrap();
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
         // Connectable → DeviceDriver → DeviceInfo chain
         let conn: &dyn Connectable = &driver;
         assert_eq!(conn.device_id(), "test-1");
         assert!(conn.is_connected());
+    }
+
+    // ── Reset tests ───────────────────────────────────────
+
+    #[test]
+    fn reset_returns_to_initial_state() {
+        let mut driver = StubConnectableDriver::new("test-1");
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
+        driver.read().unwrap();
+        driver.write().unwrap();
+        assert!(driver.is_connected());
+        assert_eq!(driver.value, 1);
+
+        driver.reset().unwrap();
+        assert!(!driver.is_connected());
+        assert_eq!(driver.value, 0);
+        assert_eq!(driver.read_count, 0);
+        assert_eq!(driver.write_count, 0);
+    }
+
+    #[test]
+    fn reset_then_reconnect() {
+        let mut driver = StubConnectableDriver::new("test-1");
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
+        driver.read().unwrap();
+        assert_eq!(driver.value, 1);
+
+        driver.reset().unwrap();
+        assert!(!driver.is_connected());
+
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
+        driver.read().unwrap();
+        // value was reset to 0, so after one read it's 1 again
+        assert_eq!(driver.value, 1);
+    }
+
+    #[test]
+    fn reset_clears_error_state() {
+        let mut driver = StubConnectableDriver::new("test-1");
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
+        driver.fail_read = true;
+        assert!(driver.read().is_err());
+
+        driver.reset().unwrap();
+        // fail_read cleared by reset
+        driver.connect(std::time::Duration::from_secs(5)).unwrap();
+        assert!(driver.read().is_ok());
     }
 }

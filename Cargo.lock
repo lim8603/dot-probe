@@ -894,6 +894,7 @@ dependencies = [
  "crossbeam-channel",
  "probe-adapter",
  "probe-clock",
+ "probe-device",
  "probe-localization",
  "probe-navigation",
  "probe-perception",

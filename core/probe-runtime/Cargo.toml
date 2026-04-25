@@ -8,6 +8,7 @@ description = "Process architecture — RT control/safety threads, algorithm thr
 
 [dependencies]
 probe-robot = { path = "../probe-robot" }
+probe-device = { path = "../probe-device" }
 probe-adapter = { path = "../probe-adapter" }
 probe-clock = { path = "../probe-clock" }
 probe-localization = { path = "../probe-localization" }
