@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) / **MS-010 Phase 1 진행 중 (TASK-107+108 Done, ADR-012 Layer 1 5종 완성, 12 Port DeviceInfo 통일)** / MS-003 (Planned) / MS-005 (Planned) / MS-009/011 (Planned) |
-| 마지막 갱신일 | 2026-04-25 (#055) |
-| 참조 세션 로그 | session_2026-04-25_002.md (#055) |
+| 마지막 갱신일 | 2026-04-25 (#057) |
+| 참조 세션 로그 | session_2026-04-25_004.md (#057) |
 
 ---
 
@@ -38,6 +38,10 @@
 | TASK-081B | VisionPort + IoMapPort 신규 정의 — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-24 #053)** | 100% (단일 세션 A→B→C 완료. vision/ + iomap/ 각 4-파일 slot 모듈 8 신규 + Point3D/CameraIntrinsics `crate::types` 승격 + error.rs 3 variants. VisionFrame 3 variants / IoMap HashMap. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0, fmt clean. 호출처 touch 0) | 없음 |
 | TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-25 #055)** | 100% (단일 세션 A→B→C 완료. protective_stop/ + power_state/ 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 (행동 요약 포트). SafetyZone 4 variants (HW/SW/Warning/Custom, Ord derive). 9 Port `: DeviceInfo` 통일. workspace 1310 → 1355 tests (+45), clippy 0, fmt clean. 호출처 touch 0. Human 리뷰 승인) | 없음 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-25 #055)** | 100% (단일 세션. identification/ + indicator/ + position_feedback/ 각 4-파일 12 신규. IndicatorPort = 유일한 출력 포트. ADR-012 Layer 1 5종 완성. 12 Port DeviceInfo 통일. workspace 1355 → 1397 tests (+42), clippy 0, fmt clean. Human 리뷰 승인) | 없음 |
+| **TASK-127A** | 🚨 긴급 스프린트 — Deferred Decision Audit | MS-004 (Infra/Quality) | **Planned (#057 계획)** | 0% (다음 세션 즉시 착수 — `.cowork/` 전반 deferred 결정 인벤토리화) | — |
+| TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | MS-004 (Infra/Quality) | **Planned (#057 계획)** | 0% (127A 후 — DD-001 TASK-081D 잔재 정리 + DD-002 adapter→interface 처리) | TASK-127A |
+| TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | MS-010 | **Planned (#057 계획)** | 0% (127B 후 — F vs G 최종 결정 + ADR-013 hard rewrite, amendment trail 제거) | TASK-127A, 127B |
+| TASK-127D | 긴급 스프린트 마무리 — TASK-086 DeviceFactory | MS-010 (Phase 3) | **Planned (#057 계획)** | 0% (127C 후 — ModelConfig.toml → trait object 조립) | TASK-127A~C |
 
 ---
 

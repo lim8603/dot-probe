@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 진행 중 — TASK-107+108 Done, ADR-012 Layer 1 5종 완성, 12 Port DeviceInfo 통일, TASK-082 Phase B~C Done** |
-| 활성 Task | **TASK-082 Review (Phase A~C Done, Phase D 진행 중)** — DeviceDriver + Connectable + reset() + DeviceTask + SensorUpdateTask + DeviceManager + RobotProcess 통합. 1432 tests |
+| 활성 Task | **🚨 긴급 스프린트 TASK-127A~D (#057 계획)** — deferred 결정 부채 정리 + device 크레이트 hard reset + TASK-086 진입. (TASK-082 Done, 1432 tests, #056 종결) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -26,7 +26,7 @@
 | 마지막 갱신일 | 2026-04-25 |
 | 마지막 갱신자 | AI |
 | 마지막 갱신일 | 2026-04-25 |
-| 참조 세션 로그 | session_2026-04-25_003.md (#056) |
+| 참조 세션 로그 | session_2026-04-25_004.md (#057) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -71,7 +71,10 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| TASK-082 | DeviceTask + DeviceManager + RobotProcess 통합 | Forge | **Review** | 2026-04-25 | Phase D 커밋 → Done. 다음 후보: TASK-014 / TASK-086 |
+| **TASK-127A** | 🚨 긴급 스프린트 — Deferred Decision Audit | Forge + Sage | **Planned** | 2026-04-25 | 다음 세션 즉시 착수. cowork 전반 deferred 결정 인벤토리화 |
+| TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | Forge | **Planned** | 2026-04-25 | 127A 완료 후. DD-001 (TASK-081D 잔재) + DD-002 (adapter→interface) + 기타 |
+| TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | Forge + Sage | **Planned** | 2026-04-25 | 127B 완료 후. F vs G 최종 + ADR-013 hard rewrite (amendment trail 제거) |
+| TASK-127D | 긴급 스프린트 마무리 — TASK-086 DeviceFactory | Forge | **Planned** | 2026-04-25 | 127C 완료 후. ModelConfig.toml → trait object 조립 |
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`을 사용한다.
 - `담당`, `상태`, `마지막 갱신일`, `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
@@ -81,14 +84,16 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-082 커밋 → Done** (Phase D 마무리)
-2. **다음 후보**: TASK-086 (DeviceFactory) / TASK-014 (PostgreSQL 스키마, MS-003) / MS-010 Phase 2
+1. **TASK-127A 즉시 착수** — Deferred Decision Audit. `.cowork/` 전반 검색으로 deferred 결정 인벤토리 작성 (`deferred_decisions_inventory.md` 신규)
+2. **127A → 127B → 127C → 127D** 순차 진행 — 4 TASK 안에 누적 부채 전량 해소 목표 (Human 명시 긴급 스프린트)
+3. **하드 리셋 원칙** — 127C ADR 재작성 시 amendment trail 보존 X, "원래부터 이 결정이었던 것처럼" 재작성
 
 ---
 
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #057 (2026-04-25, 긴급 스프린트 계획)**: TASK-086 진입 시도 중 deferred 결정 부채 2건 발견 (TASK-081D Cancelled 잔재, adapter→interface deferred) — 둘 다 새 결정의 잘못된 precedent 로 인용됨. Human 지시: 긴급 스프린트로 **TASK-127A~D 4 TASK 안에 누적 부채 전량 해소**. ADR 번복 amendment 누적 거부 → **hard reset** 방식 ("원래부터 이 결정이었던 것처럼" 재작성). 본 세션은 4 TASK 계획 + 파일 생성 + 세션 마감. 코드 변경 0. 다음 세션 #058 부터 127A 즉시 착수.
 - **세션 #056 (2026-04-25, TASK-082 Phase B~D)**: **DeviceTask + SensorUpdateTask + DeviceManager + RobotProcess 통합**. `device_task.rs` + `device_manager.rs` 신규. `Connectable::reset()` trait 추가 + dirty reconnect 계약. 이중 카운터 (`connect_failures`/`cycle_failures`) + auto_connect 옵션 (reconnect만 제어, 현재 연결 불간섭). shutdown 순서: DeviceManager → Supervisor → Control → Safety. workspace 1408 → **1432 tests (+24)**, clippy 0, fmt clean.
 - **세션 #055 (2026-04-25, TASK-107+108 Done)**: **ADR-012 Layer 1 행동 포트 5종 전부 완성**. TASK-107: `ProtectiveStopPort` + `PowerStatePort`. TASK-108: `IdentificationPort` + `IndicatorPort` + `PositionFeedbackPort`. `protective_stop/` + `power_state/` + `identification/` + `indicator/` + `position_feedback/` 각 4-파일 slot 모듈 20 신규. IndicatorPort = 유일한 출력(command) 포트 (`set_mode(&self)` + Mutex). Human 리뷰: SafetyZone `Warning` 추가 + `Ord` derive 긴급도 순 + probe-device 배치 확정 + 관제 E-Stop은 `Interrupt` 별도 경로. **12 Port `: DeviceInfo` 통일**. workspace 1310 → **1397 tests (+87)**, clippy 0, fmt clean. 호출처 touch 0. 이전 #055 TASK-107 단독 블록 ↓ 삭제.
 - **(이전 #055 TASK-107 단독)**: `ProtectiveStopPort` + `PowerStatePort` 행동 요약 포트 구현. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 — 소비자가 bool/scalar 질의만 (기존 7 Port의 device-level 텔레메트리와 구별되는 새 패턴). `SafetyZone` 3 variants (`SoftwareProtective`/`HardwareProtective`/`Custom(u8)`) — Human 현장 도메인 지식 기반 reset 메커니즘 분류 (Warning/ProtectiveField 학술 분류 기각). ProtectiveStopCapability (`E_STOP`/`ZONE_MONITORING`/`MUTING`) + PowerStateCapability (`SOC_REPORTING`/`CHARGING_DETECTION`/`TEMPERATURE_AWARE`) 각 3 flags. Stub 4종. **9 Port `: DeviceInfo` 통일**. workspace 1310 → **1353 tests (+43)**, clippy 0, fmt clean. 호출처 touch 0. 다음: TASK-108 (Operational 3종) / TASK-014 / TASK-081D
