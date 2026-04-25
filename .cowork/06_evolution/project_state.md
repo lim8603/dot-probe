@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | MS-004 (Phase 5 + Infra/Quality 종결) · **MS-010 Phase 1 진행 중 — TASK-107+108 Done (2026-04-25 #055), ADR-012 Layer 1 5종 완성, 12 Port DeviceInfo 통일** |
-| 활성 Task | 없음 (TASK-108 Done + TASK-081D Cancelled — ADR-013 Amendment device 예외. 다음 후보: TASK-014 / TASK-082 / knowledge_base 인사이트 승격) |
+| 활성 Task | **TASK-082 In Progress (Phase A Done, Phase B 대기)** — DeviceDriver + Connectable trait 완료. 다음: Phase B (DeviceTask/SensorUpdateTask/DeviceManager in probe-runtime) |
 | 상태 | Green |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -81,9 +81,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-1. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬)
-2. **TASK-082** (SensorUpdateTask + DeviceManager Connectable lifecycle)
-3. (선택) knowledge_base 인사이트 승격 — 행동 요약 포트 패턴 / SafetyZone reset 분류 등 — "SafetyZone reset 메커니즘 분류" (#055 신규) / "행동 요약 포트 vs device-level 텔레메트리 포트 패턴 차이" (#055 신규) / "power-logic driver abstraction 원칙" (#050) / "Safety 판정의 driver 책임 경계" (#048) / "dual-axis `converge_to` helper 패턴" (#049)
+1. **TASK-082 Phase B 이어가기** (DeviceTask + SensorUpdateTask + DeviceManager in probe-runtime)
+2. **TASK-014** (PostgreSQL 스키마 마이그레이션, MS-003 병렬) — "SafetyZone reset 메커니즘 분류" (#055 신규) / "행동 요약 포트 vs device-level 텔레메트리 포트 패턴 차이" (#055 신규) / "power-logic driver abstraction 원칙" (#050) / "Safety 판정의 driver 책임 경계" (#048) / "dual-axis `converge_to` helper 패턴" (#049)
 
 ---
 
