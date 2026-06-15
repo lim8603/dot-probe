@@ -7,8 +7,8 @@ repository.workspace = true
 description = "PerceptionPort trait — pluggable robot perception/obstacle detection algorithms (ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../probe-robot" }
-probe-device = { path = "../probe-device" }
+probe-robot = { path = "../../core/probe-robot" }
+probe-device = { path = "../../core/probe-device" }
 
 [lints]
 workspace = true

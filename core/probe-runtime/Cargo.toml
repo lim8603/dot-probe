@@ -12,8 +12,8 @@ probe-device = { path = "../probe-device" }
 probe-adapter = { path = "../probe-adapter" }
 probe-clock = { path = "../probe-clock" }
 probe-localization = { path = "../../ports/probe-localization" }
-probe-navigation = { path = "../probe-navigation" }
-probe-perception = { path = "../probe-perception" }
+probe-navigation = { path = "../../ports/probe-navigation" }
+probe-perception = { path = "../../ports/probe-perception" }
 tokio = { workspace = true }
 crossbeam-channel = { workspace = true }
 tracing = { workspace = true }

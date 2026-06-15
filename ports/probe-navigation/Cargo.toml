@@ -7,7 +7,7 @@ repository.workspace = true
 description = "NavigationPort trait — pluggable robot navigation/path planning algorithms (ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../probe-robot" }
+probe-robot = { path = "../../core/probe-robot" }
 
 [lints]
 workspace = true

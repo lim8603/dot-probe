@@ -7,8 +7,8 @@ repository.workspace = true
 description = "TraversalGrid — layered 2D cost grid (PerceptionPort implementation, ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../../../core/probe-robot" }
-probe-world = { path = "../../../core/probe-world" }
+probe-robot = { path = "../../../../core/probe-robot" }
+probe-world = { path = "../../../../core/probe-world" }
 
 [lints]
 workspace = true

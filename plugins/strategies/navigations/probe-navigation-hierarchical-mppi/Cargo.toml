@@ -7,10 +7,10 @@ repository.workspace = true
 description = "Hierarchical MPPI NavigationPort stack — A*, path smoothing, MPPI, Node-Link (ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../../../core/probe-robot" }
-probe-math = { path = "../../../core/probe-math" }
-probe-world = { path = "../../../core/probe-world" }
-probe-navigation = { path = "../../../core/probe-navigation" }
+probe-robot = { path = "../../../../core/probe-robot" }
+probe-math = { path = "../../../../core/probe-math" }
+probe-world = { path = "../../../../core/probe-world" }
+probe-navigation = { path = "../../../../ports/probe-navigation" }
 probe-perception-traversal-grid = { path = "../../perceptions/probe-perception-traversal-grid" }
 serde = { workspace = true }
 thiserror = { workspace = true }

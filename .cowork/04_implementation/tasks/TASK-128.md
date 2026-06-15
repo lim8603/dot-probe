@@ -169,9 +169,27 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 
 **검증 완료 (2026-06-15 #061)**: 신규 PC Rust 툴체인 설치(winget Rustlang.Rustup, stable-msvc) 후 — `cargo build -p probe-robot-server` Finished + `cargo run` exit 0 (1 tick) + 영향 4 크레이트 `cargo test` 0 failed. **R1~R4 컴파일러 증명 → ADR-016 Accepted 승격.** E2(Strangler Fig) 첫 씨앗 — 나머지 22 크레이트 기존 위치 유지, 회귀 0. ⚠️ 전체 워크스페이스(1432)는 `protoc` 미설치로 미실행 (무관 환경 의존성).
 
+### 세션 #061 (이어서) — 환경 셋업 + Strategy 3종 이주
+
+- protoc 설치(`winget Google.Protobuf`, libprotoc 35.0) → 전체 워크스페이스 빌드/테스트 복구. **1432 tests 전부 통과 (0 failed)**.
+- 슬라이스 + #060 문서 commit `4e2397c`.
+- **Strategy 카테고리 이주 완료** (E2 2차 증분): `core/probe-navigation`·`core/probe-perception` → `ports/`, `plugins/{navigations,perceptions}/*` → `plugins/strategies/{navigations,perceptions}/`. path dep 갱신. 전체 워크스페이스 0 failed 재확인. → **`ports/{localization,navigation,perception}` + `plugins/strategies/{localizations,navigations,perceptions}` 정렬 완료.**
+
+## E2 이주 진행 현황
+
+| 대상 | 상태 |
+|------|------|
+| ports/: localization, navigation, perception (Strategy 포트) | ✅ 완료 |
+| plugins/strategies/: localizations, navigations, perceptions | ✅ 완료 |
+| servers/robot (hexagon 슬라이스) | ✅ 완료 |
+| ports/: probe-device, probe-adapter, probe-profile | ⏳ 미이주 (core/ 잔류) |
+| core/ 정리: probe-alarm 위치, probe-robot/probe-runtime/probe-system 분류 (D2) | ⏳ |
+| plugins/ 나머지: adapters/(위치 OK), devices/·attachments/·interfaces/·streams/·orchestration/·facilities/·services/·builtins/ — R3 종류 재배치 | ⏳ |
+| servers/: fleet, simulation, solution, agent, order-sim (나머지 5 hexagon) | ⏳ (해당 코드 미존재 — MS 진입 시) |
+
 ## 다음 단계
 
-1. (선택) **protoc 설치** → 전체 워크스페이스 빌드/테스트 복구.
-2. **commit** (슬라이스 + cowork 문서, Master 승인 시).
-3. **ADR-001/004/006/013 hard reset** + 나머지 22 크레이트 E2 점진 이주 + 코드/명명 정합화.
+1. **나머지 ports 이주** — probe-device / probe-adapter / probe-profile → `ports/` (probe-device·adapter 는 의존처 多, blast radius 큼 — 신중).
+2. **ADR-001/004/006/013 hard reset** — ADR-016 정합, amendment trail 제거 (R0).
+3. plugins/ 나머지 카테고리 R3 종류 재배치 (adapters/ 는 이미 정합).
 4. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가.
