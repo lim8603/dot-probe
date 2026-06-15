@@ -202,7 +202,21 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 - **plugins/ 최상위 = 정확히 3종**(strategies/adapters/devices): kinematics·orchestration → strategies/, interfaces·services·streams·facilities·builtins → adapters/, attachments → devices/. 카테고리→종류 매핑 ADR-016 R3 에 명시. (빈 scaffold, Cargo.toml 이동 0)
 - **DD-002 Resolved**: Master 결정(crate+trait 모두 rename) — `probe-adapter` → `ports/probe-fleet-interface`, trait `RobotAdapter` → `FleetInterfacePort`. .rs/Cargo.toml 전 참조 갱신, ADR-001/registry/ADR-016 동기화. **1432 tests 통과**. (재부팅으로 중단됐다가 #061 재개분에서 Cargo.toml 잔여 처리 후 완료)
 
+## 보류 Milestone 룰북 영향 재평가 (#061)
+
+**핵심 결론: 보류 사유(룰북 미정)가 ADR-016 확정으로 해소됨 → 보류 milestone 전부 UNBLOCK. 구조적 재설계(replan) 필요 없음 — 위치/명명만 ADR-016 정합하면 진행 가능.**
+
+| Milestone | ADR-016 영향 | 재계획 필요? |
+|-----------|-------------|-------------|
+| **MS-005 (Fleet Server)** | Fleet = hexagon(`servers/fleet/`). Plugin Port(scheduler/router/traffic) → `ports/`, 구현 → `plugins/strategies/orchestration/`. `FleetInterfacePort` 이미 존재(rename 완료). | ❌ 불필요 — TASK-045 가 trait 을 `ports/`, 구현을 `plugins/strategies/orchestration/` 에 두도록 위치만 정합. ADR-015 내부 아키텍처는 유효 |
+| **MS-010 Phase 2~3 (Device/Attachment)** | R4 로 4단 동치 약화 → `probe-device` 단일 크레이트가 예외가 아닌 기본. Attachment Port(TASK-084)는 `ports/`(모듈 or 별도), 구현 → `plugins/devices/attachments/`. DeviceFactory(TASK-086) 설정 조립은 ADR-016 정합 | ❌ 불필요 — 위치 정합만. 구 "MS-010 시점 probe-device 해체" 계획은 ADR-013 supersede 로 소멸 |
+| **MS-011 (External Integration)** | **가장 직접 수혜** — adapter↔interface 명명(DD-002) 해소. `FleetInterfacePort` 존재. HostInterface/HmiRemote/HmiPanel Port → `ports/`, 구현 → `plugins/adapters/interfaces/`. service/stream/facility → `plugins/adapters/` | ❌ 불필요 — 명명 확정으로 오히려 진입 장벽 제거 |
+| **MS-003 (External DB, TASK-014)** | 룰북 무영향 (DB 스키마) | ❌ 불필요 — 언제든 진행 가능 |
+
+→ **Yellow 보류 해제.** TASK-128 종결 조건 3개 ((a) 룰북 ADR (b) ADR hard reset (c) 코드/디렉토리/명명 정합) 충족. 잔여는 per-MS 진입 시 자연 적용 + 선택적 impl 크레이트 rename.
+
 ## 다음 단계
 
-1. (follow-up) impl 크레이트 `probe-adapter-sim`/`-vda5050` 명을 `probe-fleet-interface-{sim,vda5050}` 로 rename (ADR-013 `probe-{slot}-{name}` 규약) — 선택.
-2. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가 (남은 본작업 item 3).
+1. **TASK-128 → Review/Done 전환 가능** (Human Review Pass 후). 룰북 확립 + 슬라이스 검증 + ADR reset + 구조 정합 완료.
+2. (follow-up, 선택) impl 크레이트 `probe-adapter-sim`/`-vda5050` → `probe-fleet-interface-{sim,vda5050}` (ADR-013 `probe-{slot}-{name}` 규약).
+3. 보류 해제된 milestone 중 우선순위 선택 (MS-003 TASK-014 / MS-005 / MS-010 Phase 2~3 / MS-011).
