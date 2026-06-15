@@ -143,6 +143,6 @@ ADR-013 의 책임 카테고리들을 R3 의 3 종류(kind) 안으로 배치한�
 |------|------|
 | 관련 Intent | `INT-001` ~ `INT-008` (아키텍처 토대) |
 | 관련 Milestone | 전 Milestone (특히 MS-005 / MS-010 / MS-011 직접) |
-| 관련 ADR | `ADR-013` (Superseded by 본 ADR), `ADR-004` / `ADR-006` (hard reset 완료 — 위치 정본 본 ADR 로 일원화), `ADR-001` (구조와 직교, 변경 없음), `ADR-014` / `ADR-015` (영향 평가 대상) |
+| 관련 ADR | `ADR-013` (Superseded by 본 ADR), `ADR-004` / `ADR-006` (hard reset 완료 — 위치 정본 본 ADR 로 일원화), `ADR-001` (FleetInterfacePort rename), `ADR-017` (Simulation Architecture — D2 Robot↔Simulator 관련), `ADR-014` / `ADR-015` (영향 평가 대상) |
 | 근거 Proposal | `members/lim8603/proposals/PROP-001_minimal_rulebook_target_tree.md` (Approved 2026-06-15) |
 | 관련 Task | `TASK-128` (Architecture Refactoring) |

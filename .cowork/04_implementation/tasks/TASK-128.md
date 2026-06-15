@@ -218,5 +218,5 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 ## 다음 단계
 
 1. **TASK-128 → Review/Done 전환 가능** (Human Review Pass 후). 룰북 확립 + 슬라이스 검증 + ADR reset + 구조 정합 완료.
-2. (follow-up, 선택) impl 크레이트 `probe-adapter-sim`/`-vda5050` → `probe-fleet-interface-{sim,vda5050}` (ADR-013 `probe-{slot}-{name}` 규약).
+2. (follow-up, 선택) impl 크레이트 정리: `probe-adapter-vda5050` → `probe-fleet-interface-vda5050` (규약 정합). `probe-adapter-sim` 은 **ADR-017 에서 테스트 stub 으로 재분류 결정** → TASK-130 (de-sim, retire 아님).
 3. 보류 해제된 milestone 중 우선순위 선택 (MS-003 TASK-014 / MS-005 / MS-010 Phase 2~3 / MS-011).

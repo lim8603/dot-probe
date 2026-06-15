@@ -128,6 +128,8 @@
 | TASK-054 | Replay 엔진 (RunBundle 로드, SimClock 재생) | MS-006 | INT-002 | Forge | Planned | TASK-053 | ADR-004 §3 ES 하이브리드 |
 | TASK-055 | Benchmark 비교 (Plugin 조합별 KPI) | MS-006 | INT-002 | Forge | Planned | TASK-054 | |
 | TASK-056 | Determinism 검증 테스트 (동일 seed → 동일 결과) | MS-006 | INT-002 | Sage | Planned | TASK-052, TASK-054 | 핵심 검증 |
+| TASK-129 | SimulatorControlPort 정의 (Solution↔Simulator 관리 평면) — 솔루션 인스턴스화(로봇 roster·모델·comm·world·fidelity) + start/stop/reset + speed/scenario + sim 상태 보고 | MS-006 | INT-002, INT-004 | Forge | Planned | TASK-052, TASK-087, TASK-016 | 📌 ADR-017. driver=Solution. `ports/` 신설 슬롯, 구현은 `plugins/adapters/`. 로봇 *제어*는 ①FleetInterfacePort 로 별개(Fleet↔로봇). Benchmark(개념 §6.1)가 본 포트를 소비하는지 본 TASK 에서 확정 |
+| TASK-130 | probe-adapter-sim → 테스트 stub 정체성 정정 (de-sim) — sim 이름 제거(`probe-fleet-interface-stub` or probe-tests 픽스처화), "시뮬레이터 아님" 명시 | MS-006 | INT-003 | Forge | Planned | TASK-129 | 📌 ADR-017. retire 아님 — 빠른 contract 테스트 더블로 유지. 실제 거취는 `servers/simulation`(TASK-052+) 도입 시 재결정. blast radius: probe-tests (use probe_adapter_sim 3곳) + members + Cargo dep |
 | | **MS-007 — Solution Client** 📌 ADR-006 §6 참조 (WebGL 공통, 키오스크/라이브 뷰) | | | | | | |
 | TASK-057 | AppShell + 라우팅 + Redux Store 기본 구조 | MS-007 | INT-005 | Lux | Planned | 없음 | Storybook 기반 |
 | TASK-058 | 솔루션 관리 뷰 (CRUD 화면, 솔루션 라이프사이클) | MS-007 | INT-005 | Lux | Planned | TASK-057 | ui_spec §3.1 |
