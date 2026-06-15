@@ -10,7 +10,7 @@
 |------|------|
 | Milestone ID | MS-010 |
 | 관련 Intent | INT-003 (Robot Control & Simulation) |
-| 관련 ADR | ADR-006 (Robot Port Architecture) |
+| 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
 | Task 범위 | TASK-081 ~ TASK-089 + TASK-107~110 |
@@ -29,12 +29,12 @@
 - **통신 방식**: 제각각 (ModbusTCP, EtherCAT, Serial, REST/TCP, PoE, USB)
 - **제어 방식**: Relay(공유 IoMap) vs Connectable(자체 통신), Direct vs Command
 
-core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고, 무관한 앱(client, fleet 등)까지 종속된다.
+Port 계약과 구현(드라이버)을 한곳에 섞으면 디바이스 추가마다 비대해지고, 무관한 앱(client, fleet 등)까지 종속된다. → 계약은 `ports/`, 드라이버는 `plugins/devices/` 로 분리한다 (ADR-016 R2/R3).
 
 ### 핵심 원칙
 
-**core에는 카테고리 Port Trait만, 구현체는 별도 크레이트.**
-새 디바이스 = 새 크레이트, core 무변경. (ADR-004 Hexagonal Architecture + ADR-006)
+**Port Trait 는 `ports/probe-device` 단일 크레이트 내 모듈(1 Port = 1 module), 하드웨어 드라이버는 `plugins/devices/<category>/`.**
+새 디바이스 카테고리 = `ports/probe-device` 에 모듈 추가, 새 HW 드라이버 = `plugins/devices/` 에 plugin 추가. 별도 크레이트는 무거운 의존성 격리·독립 버전·외부 퍼블리시 등 실익이 있을 때만 승격한다 (ADR-016 R4 YAGNI — **probe-device 는 예외가 아니라 기본값**).
 
 ---
 
@@ -45,11 +45,11 @@ core에 구현체를 넣으면 디바이스 추가마다 core가 비대해지고
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort (umbrella) | Planned (Phase-series) | 081A (supertrait 흡수) / 081B (VisionPort + IoMapPort) / 081D (크레이트 해체) 로 분할 — 2026-04-24 #051 |
+| TASK-081 | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort + IoMapPort (umbrella) | Planned (Phase-series) | 081A (supertrait 흡수) / 081B (VisionPort + IoMapPort) 로 분할 — 2026-04-24 #051 (081D 크레이트 해체는 **Cancelled** — ADR-016 R4 YAGNI: probe-device 단일 크레이트 영구 유지) |
 | TASK-081A | DeviceInfo supertrait 흡수 (BmsPort / ContactorPort / BrakePort 3종 통합) | **Done (2026-04-24 #051)** | 단일 세션 A→B→C. `core/probe-device/src/device_info.rs` 신규 + 3 Port supertrait 전환 + 4 Stub impl 분리. workspace 1247 → 1255 tests (+8), clippy 0 |
 | TASK-081B | VisionPort + IoMapPort 신규 정의 | **Done (2026-04-24 #053)** | 단일 세션 A→B→C. `vision/` + `iomap/` 각 4-파일 slot 모듈 8 신규 + `Point3D`/`CameraIntrinsics` `crate::types` 승격 + error.rs 3 variants. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0 warnings, fmt clean |
 | TASK-081C | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | **Done (2026-04-24 #052)** | 단일 세션 A→B→C. `scanner/` + `imu/` 8 신규 + types.rs 축소 (3종 공통만, 754→210 lines) + sensor.rs 삭제 (1252 lines). 5 Port `: DeviceInfo` 통일 완성. workspace 1255 → 1256 tests (+1), clippy 0 warnings, fmt clean. 호출처 touch 1줄 |
-| TASK-081D | ~~probe-device 크레이트 해체~~ | **Cancelled (2026-04-25 #055)** | ADR-013 Amendment 2026-04-25 — device 슬롯은 `probe-device` 단일 크레이트 내 모듈로 영구 유지. 분리 실익 없음 (YAGNI) |
+| TASK-081D | ~~probe-device 크레이트 해체~~ | **Cancelled (2026-04-25 #055)** | ADR-016 R4 YAGNI 확정 (구 ADR-013 Amendment, ADR-013 은 ADR-016 으로 Superseded) — device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 영구 유지. 분리 실익 없음 |
 | TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) | **Done (2026-04-25 #055)** | 단일 세션 A→B→C. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 (행동 요약 포트). SafetyZone 4 variants (HW/SW/Warning/Custom, `Ord` derive — 긴급도 순). 9 Port `: DeviceInfo` 통일. workspace 1310 → 1355 tests (+45), clippy 0, fmt clean. 호출처 touch 0 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | **Done (2026-04-25 #055)** | ADR-012 Layer 1 5종 완성. 12 Port DeviceInfo 통일. workspace 1355 → 1397 tests (+42), clippy 0, fmt clean |
 | TASK-089B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081A 진행 중) |
@@ -100,11 +100,11 @@ MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (L
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-084 | AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort 정의 + AttachmentState | Planned | core/probe-robot/attachment.rs |
+| TASK-084 | AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort 정의 + AttachmentState | Planned | Port trait → `ports/` (R2); 정확한 크레이트는 MS-010 진입 시 D2 확정 (attachment.rs) |
 | TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | Planned | Layer 2, HAWE CAN_IO (구 TASK-084A) |
 | TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | Planned | probe-runtime 확장, 서브 런타임 골격, MS-009 연계 |
 
-### 2.1 core/probe-robot에 추가할 Port Trait
+### 2.1 추가할 Attachment Port Trait (`ports/`, ADR-016 R2)
 
 ```
 attachment.rs
@@ -144,7 +144,7 @@ ControlRuntime<ManipulatorProfile> → 협동로봇 (MS-009 연계)
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | Planned | 설정 파싱, trait object 조립 |
-| TASK-087 | probe-device-virtual (전 카테고리 가상 구현, 시뮬용) | Planned | devices/ 크레이트, MS-006 연계 |
+| TASK-087 | probe-device-virtual (전 카테고리 가상 구현 — 실 device 도메인 재사용 + 가상 구현 주입, "행동 not 물리") | Planned | `plugins/devices/probe-device-virtual`, ADR-017 sim / MS-006 연계 |
 | TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) | Planned | 단일 바이너리 + ModelConfig.toml |
 
 ### 3.1 DeviceFactory + AlgoFactory
@@ -161,23 +161,23 @@ ModelConfig.toml → Factory → 동적 조립:
 [algorithms.navigation] source, path
 ```
 
-### 3.2 크레이트 구조
+### 3.2 plugin 구조 (ADR-016 R3 — `plugins/devices/<category>/`)
 
 ```
-devices/
-  ├── probe-device-r2000/          ScannerPort (REST/TCP)
-  ├── probe-device-realsense/      VisionPort (RJ45/PoE)
-  ├── probe-device-bms-can/        BmsPort (CAN/Serial)
-  ├── probe-device-modbus/         IoMapPort (ModbusTCP)
-  ├── probe-device-hilscher/       IoMapPort (EtherCAT)
-  └── probe-device-virtual/        전 카테고리 가상 구현 (시뮬용)
-
-attachments/
-  ├── probe-attachment-conveyor-io/     Direct Control, relay
-  ├── probe-attachment-lift-hydraulic/  Direct Control, 유압+비례밸브
-  ├── probe-attachment-cobot-ur/        Command Control, UR SDK
-  └── probe-attachment-virtual/         시뮬용
+plugins/devices/
+  ├── scanners/probe-device-r2000/       ScannerPort (REST/TCP)
+  ├── visions/probe-device-realsense/    VisionPort (RJ45/PoE)
+  ├── bms/probe-device-bms-can/          BmsPort (CAN/Serial)
+  ├── iomaps/probe-device-modbus/        IoMapPort (ModbusTCP)
+  ├── iomaps/probe-device-hilscher/      IoMapPort (EtherCAT)
+  ├── probe-device-virtual/              전 카테고리 가상 구현 (ADR-017 sim — 행동 가상 구현)
+  └── attachments/
+        ├── probe-attachment-conveyor-io/     Direct Control, relay
+        ├── probe-attachment-lift-hydraulic/  Direct Control, 유압+비례밸브
+        ├── probe-attachment-cobot-ur/        Command Control, UR SDK
+        └── probe-attachment-virtual/         시뮬용 (가상 구현)
 ```
+> 디바이스 드라이버는 모두 `plugins/devices/` 하위 카테고리에 둔다 (R3). Port 계약(trait)은 `ports/probe-device` 단일 크레이트의 모듈 (R4 YAGNI). 무거운 SDK 격리가 필요한 드라이버만 별도 크레이트로 승격.
 
 ### 3.3 단일 바이너리 원칙
 
@@ -224,14 +224,15 @@ attachments/
 ## Open Risks / Design Gaps
 
 - **DeviceInfo supertrait 흡수**: 2026-04-24 #051 에 **TASK-081A** 로 분리 후 착수. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지, trait 계층만 통합
-- ~~**probe-device 크레이트 해체**~~: **TASK-081D Cancelled (2026-04-25 #055)**. ADR-013 결정으로 device 슬롯은 `probe-device` 단일 크레이트 내 모듈로 **영구 유지**. 분리 실익 없음 (YAGNI)
+- ~~**probe-device 크레이트 해체**~~: **TASK-081D Cancelled (2026-04-25 #055)**. ADR-016 R4 YAGNI 확정으로 device 포트는 `ports/probe-device` 단일 크레이트 내 12 모듈로 **영구 유지** (구 ADR-013 Amendment, ADR-013 Superseded). 분리 실익 없음
 - **회생 제동 CCL 통합 (RSK-012)**: `MotionEnvelope` 단일 `max_accel` 필드로 regen 제약 표현 불가. TASK-104 (Fleet ChargerPort) spec 시점에 해소 + ADR-005 후속 Amendment 수반
 
 ---
 
 ## 관련 문서
 
-- ADR-006: Robot Port Architecture
-- ADR-004: Hexagonal Architecture
+- ADR-016: Probe Variant Hexagonal Architecture (현 구조 권위 — R3 plugins/devices/, R4 단일 크레이트, ADR-013 supersede)
+- ADR-017: Simulation Architecture (probe-device-virtual — 가상 device 주입)
+- ADR-006: Robot Port Architecture (ADR-016 으로 hard reset)
 - MS-004: Robot Control Enrichment (선행 — 알고리즘 Port 기반)
 - MS-009: Advanced Kinematics (연계 — ControlRuntime\<T\> 일반화)

@@ -6,7 +6,7 @@
 | 관련 Milestone | 전 Milestone (특히 MS-005 / MS-010 / MS-011 직접 영향, MS-003 간접) |
 | 관련 Intent | 전 Intent (아키텍처 토대) |
 | 담당 | Master(lim8603) + Forge + Sage (룰북 결정은 Master 단독) |
-| 상태 | **In Progress (long-running)** — 본 TASK 종결 전까지 다른 TASK 진행 보류 |
+| 상태 | **Done (2026-06-15 #062, Human Review Pass)** — 룰북 확립 + 슬라이스 검증 + ADR reset + 구조 정합 + 보류 milestone 정합화. 잔여 이주는 per-MS |
 | 의존 | 없음 (백지 재고) |
 | 시작 시점 | 2026-04-25 #060 |
 | 종결 조건 | (a) Probe Variant Hexagonal 룰북 ADR 확정 (b) 룰북 기반 ADR-001/004/006/013 hard reset (c) 코드/디렉토리/명명 룰북 정합 |
@@ -138,12 +138,12 @@
 
 ## 검증 기준
 
-- [ ] 룰북 ADR 확정 (Probe Variant Hexagonal Architecture)
-- [ ] ADR-001/004/006/013 hard reset 완료 (amendment trail 정리, 본질 재작성)
-- [ ] 기존 코드/디렉토리/명명이 룰북 100% 정합 (예외는 룰북에 명시된 것만)
-- [ ] 모든 hexagon 의 Port trait crate 가 4단 동치 정합 (또는 룰북 명시 예외)
-- [ ] 보류된 milestone TASK 들의 룰북 영향 평가 + 필요 시 재계획
-- [ ] Human Review Pass
+- [x] 룰북 ADR 확정 (ADR-016 Probe Variant Hexagonal Architecture, Accepted)
+- [x] ADR-001/004/006/013 hard reset 완료 (ADR-013 Superseded, 004/006 amendment 청산, 001 직교 무변경)
+- [x] 룰북 + **이주 완료분** 코드/디렉토리/명명 100% 정합 (ports/ 6종, plugins/strategies 3종, servers/robot, FleetInterfacePort — RobotAdapter/probe-adapter 잔존 0). 나머지 22 크레이트는 E2 Strangler Fig per-MS 잔여 — 본 TASK 범위 외 (L216 종결 조건 재정의)
+- [x] ports/ 6 Port trait crate 정합 + R4 YAGNI 예외(probe-device 단일 크레이트) 명시
+- [x] 보류 milestone(MS-005/010/011/003) 룰북 영향 평가 + #062 문서 정합화 수정 반영
+- [x] Human Review Pass (2026-06-15 #062)
 
 ---
 
@@ -220,3 +220,19 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 1. **TASK-128 → Review/Done 전환 가능** (Human Review Pass 후). 룰북 확립 + 슬라이스 검증 + ADR reset + 구조 정합 완료.
 2. (follow-up, 선택) impl 크레이트 정리: `probe-adapter-vda5050` → `probe-fleet-interface-vda5050` (규약 정합). `probe-adapter-sim` 은 **ADR-017 에서 테스트 stub 으로 재분류 결정** → TASK-130 (de-sim, retire 아님).
 3. 보류 해제된 milestone 중 우선순위 선택 (MS-003 TASK-014 / MS-005 / MS-010 Phase 2~3 / MS-011).
+
+---
+
+## 세션 #062 (2026-06-15) — 보류 milestone 정합화 + Review Pass → Done
+
+**보류 MS/TASK 문서를 ADR-016/017 룰북에 대조(5문서 병렬 감사) → 정합화 수정**:
+
+- **MS-010**: 핵심원칙/§3.2 크레이트 구조를 R4(`ports/probe-device` 단일 크레이트) + R3(`plugins/devices/<category>/`)로, ADR-013→ADR-016 인용 이관, probe-device-virtual ADR-017 연계, 관련 ADR 보강.
+- **MS-011**: "별도 크레이트"→`ports/` 모듈 + `plugins/adapters/`, `probe-adapter*`/`RobotAdapter`→`probe-fleet-interface`/`FleetInterfacePort`, `builtins/`→`plugins/adapters/builtins/`, Phase preamble ADR-016 보강.
+- **MS-005**: `core/`→`ports/` Trait, orchestration→`plugins/strategies/orchestration/`, Fleet sim-agnostic 명시.
+- **MS-003**: ADR-017 Solution=`SimulatorControlPort` driver 책임 본문 + 연계노트 신설 (GAP 해소).
+- **task_registry / milestone_registry**: TASK-080/081 umbrella naming, TASK-081D ADR-016 인용, Done행 현재-진실 주석, MS-005/010/011/003 unblock 노트.
+
+**Review (Sage) — 실측 검증**: `ports/` 6종 · `RobotAdapter`/`probe-adapter` 잔존 0 · ADR-013 Superseded(L5) · git 9커밋 일관 · 워크스페이스 Cargo.toml R1/R2/R3 정합. 검증 기준 **6/6 충족** (#3은 "이주 완료분 정합 + per-MS 잔여"로 재해석). Findings: **F1** (Cargo.toml:23 주석 `plugins/interfaces/`→`plugins/adapters/interfaces/` 정정 — 반영), **F2** (기준 #3 범위 명료화), **F3** (정합화는 docs-only, 코드 0).
+
+**→ Human Review Pass (2026-06-15 #062) → TASK-128 Done.** 종결 조건 (a)(b)(c) 전부 충족. 잔여 22 크레이트 이주는 E2 Strangler Fig per-MS 진입 시 자연 적용.

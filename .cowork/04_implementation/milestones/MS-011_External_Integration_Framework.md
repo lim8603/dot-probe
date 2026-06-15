@@ -10,7 +10,7 @@
 |------|------|
 | Milestone ID | MS-011 |
 | 관련 Intent | INT-001 ~ INT-007 |
-| 관련 ADR | ADR-006 (Robot Port Architecture) |
+| 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation Architecture), ADR-001 (FleetInterfacePort), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-005 (Fleet Server MVP) |
 | 상태 | Planned |
 | Task 범위 | TASK-090 ~ TASK-098 + TASK-111, TASK-112 |
@@ -35,25 +35,25 @@
 
 ### 핵심 원칙
 
-**모든 외부 인터페이스도 Port Trait + 별도 크레이트.**
-새 프로토콜/연동 = 새 어댑터 크레이트, core 무변경. (ADR-006)
+**모든 외부 인터페이스도 Port Trait 로 정의한다 (`ports/` 의 모듈, 기본 1 Port = 1 module — R4 YAGNI).**
+새 프로토콜/연동 = `plugins/adapters/` 아래 새 어댑터 구현, `ports/` 무변경. 별도 크레이트는 실익이 있을 때만 승격. (ADR-016 R2/R3/R4)
 
 ---
 
 ## Phase 1: 통신 Port Traits (TASK-090~092, 090A)
 
-> 📌 **구현 전 ADR-006 §1.4, §1.5, §1.7 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙, 상위 시스템 연동.
+> 📌 **구현 전 ADR-016 (헥사곤·플러그인 구조) 및 ADR-006 §1.4, §1.5, §1.7 참조 필수** — 통신 Port 전체 목록, 우선순위 규칙, 상위 시스템 연동.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-090 | FleetInterfacePort 확장 (기존 RobotAdapter → 양방향 전체) | Planned | core/probe-robot, 프로토콜 독립 trait |
-| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, core/probe-port-host-interface |
+| TASK-090 | FleetInterfacePort 확장 (양방향 전체) | Planned | `ports/probe-fleet-interface`, 프로토콜 독립 trait |
+| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, `ports/probe-host-interface` (기본 모듈; order-sim 헥사곤 연동) |
 | TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
 | TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
 
 ### 1.1 FleetInterfacePort 확장
 
-기존 `probe-adapter`의 `RobotAdapter` trait을 양방향 전체로 확장:
+기존 `probe-fleet-interface`의 `FleetInterfacePort` (구 `RobotAdapter`) trait을 양방향 전체로 확장:
 
 ```
 FleetInterfacePort
@@ -66,9 +66,10 @@ FleetInterfacePort
 구현체:
 | 어댑터 | 프로토콜 | 대상 |
 |--------|---------|------|
-| probe-adapter-vda5050 (기존) | MQTT + VDA5050 3.0 | 표준 관제 |
-| probe-adapter-custom-* | 자체 프로토콜 | 고객별 |
-| probe-adapter-rest | REST/WebSocket | 범용 |
+| probe-fleet-interface-vda5050 (기존) | MQTT + VDA5050 3.0 | 표준 관제 |
+| probe-fleet-interface-custom-* | 자체 프로토콜 | 고객별 |
+| probe-fleet-interface-rest | REST/WebSocket | 범용 |
+(위 구현체는 모두 `plugins/adapters/` 에 위치)
 
 ### 1.2 HmiRemotePort (주행 UI)
 
@@ -104,7 +105,7 @@ HostInterfacePort
 ```
 
 - 상위 시스템 종류(MES/MCS/WMS)에 관계없이 동일한 오더 계약 사용
-- 자체 상위 시스템이 없는 고객 → `builtins/`의 간이 서버 사용
+- 자체 상위 시스템이 없는 고객 → `plugins/adapters/builtins/`의 간이 서버 사용
 - 대기업 고객 → 자사 시스템에 맞는 `HostInterfacePort` 구현체로 연동
 
 ### 1.5 우선순위 규칙
@@ -120,7 +121,7 @@ HostInterfacePort
 
 ## Phase 2: 서비스 Port (제공) + 시설 연동 (TASK-093~095)
 
-> 📌 **구현 전 ADR-006 §1.5, §1.6 참조 필수** — ServicePort, FacilityPort, MCS/WMS 규칙.
+> 📌 **구현 전 ADR-016 (헥사곤·플러그인 구조) 및 ADR-006 §1.5, §1.6 참조 필수** — ServicePort, FacilityPort, MCS/WMS 규칙.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
@@ -170,7 +171,8 @@ FacilityPort
 A → 차단문 앞 → FacilityRequest(Open) → 대기 → 통과 → FacilityRequest(Close) → B
 ```
 
-### 2.3 간이 상위 시스템 서버 (builtins/)
+### 2.3 간이 상위 시스템 서버 (`plugins/adapters/builtins/`)
+(NOTE: ADR-016 R3 매핑상 builtins 는 잠정적으로 adapters/ 에 두며, 향후 servers/order-sim 과의 관계에 따라 재분류 여지 있음)
 
 중소 고객용 올인원 옵션 — `HostInterfacePort`를 통해 Fleet과 통신:
 
@@ -197,7 +199,7 @@ wms = "builtin-simple"
 
 ## Phase 3: 알고리즘 외부 제공 SDK (TASK-096)
 
-> 📌 **구현 전 ADR-006 §1.1 (알고리즘 Port), 핵심 원칙 5 (알고리즘 외부 제공 4단계) 참조 필수.**
+> 📌 **구현 전 ADR-016 (헥사곤·플러그인 구조) 및 ADR-006 §1.1 (알고리즘 Port), 핵심 원칙 5 (알고리즘 외부 제공 4단계) 참조 필수.**
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
@@ -235,7 +237,7 @@ endpoint = "localhost:50051"
 
 ## Phase 4: 하드웨어 통신 + 영상 (TASK-111, 097, 112)
 
-> 📌 **구현 전 ADR-006 §1.5 (VideoStreamPort) 참조 필수** — DVR 분리 원칙, WebRTC 온디맨드.
+> 📌 **구현 전 ADR-016 (헥사곤·플러그인 구조) 및 ADR-006 §1.5 (VideoStreamPort) 참조 필수** — DVR 분리 원칙, WebRTC 온디맨드.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
@@ -287,9 +289,10 @@ WebGL 공통 렌더링 엔진은 기존 모든 뷰와 공유.
 
 ## 관련 문서
 
-- ADR-006: Robot Port Architecture
-- ADR-004: Hexagonal Architecture
-- ADR-001: RobotAdapter Trait API (FleetInterfacePort 선행)
+- ADR-016: Probe Variant Hexagonal Architecture (현 구조 권위 — R3 plugins/adapters/, ADR-013 supersede)
+- ADR-017: Simulation Architecture (order-sim 헥사곤, sim-agnostic Fleet)
+- ADR-006: Robot Port Architecture (ADR-016 으로 hard reset)
+- ADR-001: RobotAdapter Trait API (구 명칭 — 현 FleetInterfacePort 의 선행, ADR-016 에서 개명)
 - MS-005: Fleet Server MVP (선행 — Orchestrator, Plugin 구조)
 - MS-007: Solution Client (연계 — 키오스크 뷰, 라이브 뷰)
 - MS-010: Device & Attachment Framework (연계 — 디바이스 Port)

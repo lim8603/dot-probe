@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **보류 해제 (#061)** — ADR-016 룰북 확정으로 MS-005/010 Phase2~3/011/003 UNBLOCK. TASK-128 핵심 완료(Review/Done 전환 가능). 다음: 보류 해제 milestone 우선순위 선택 |
-| 마지막 갱신일 | 2026-06-15 (#061) |
-| 참조 세션 로그 | session_2026-06-15_001.md (#061) |
+| 활성 Milestone | **보류 해제 (#061) + 문서 정합화 (#062)** — ADR-016 룰북 확정으로 MS-005/010 Phase2~3/011/003 UNBLOCK. #062 에서 보류 milestone 문서 ADR-016/017 정합화 + **TASK-128 Done (Review Pass)**. 다음: 보류 해제 milestone 우선순위 선택 |
+| 마지막 갱신일 | 2026-06-15 (#062) |
+| 참조 세션 로그 | session_2026-06-15_002.md (#062) |
 
 ---
 
@@ -42,7 +42,7 @@
 | TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | MS-004 (Infra/Quality) | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | B0/B1/B4 산출물 보존 (Rule 1+2, TASK-081D stale 정리, slot_common 메모리). B2/B3/B5 미실행 | TASK-128 룰북 |
 | TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | MS-010 | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 4단 동치 예외 정책이 룰북 결정 항목 | TASK-128 룰북 |
 | TASK-127D | 긴급 스프린트 마무리 — TASK-086 DeviceFactory | MS-010 (Phase 3) | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 룰북 확정 후 MS-010 Phase 3 재계획 시 재정의 | TASK-128 룰북 |
-| **TASK-128** | **Architecture Refactoring (Probe Variant Hexagonal 룰북 정합화)** | 전 milestone | **핵심 완료 (#061) — Review/Done 전환 가능** | ADR-016 Accepted + 슬라이스 검증 + 6 ports 이주 + plugins 3종 + ADR hard reset + fleet-interface rename. 잔여=선택적 cleanup | 없음 |
+| **TASK-128** | **Architecture Refactoring (Probe Variant Hexagonal 룰북 정합화)** | 전 milestone | **Done (#062, Human Review Pass)** | ADR-016 Accepted + 슬라이스 검증 + 6 ports 이주 + plugins 3종 + ADR hard reset + fleet-interface rename + 보류 milestone 문서 정합화(#062). 잔여 22 크레이트 이주는 E2 per-MS | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | **Planned** | ADR-017 신설 | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | **In Progress** | 크레이트 rename Done(#061), struct명 de-sim + 거취 잔여 | TASK-129 |
 
@@ -111,9 +111,9 @@
 
 ## 다음 시작점
 
-1. **TASK-128 → Review/Done 전환** (Human Review Pass 후) — 룰북 확립 + 슬라이스 검증 + ADR reset + 구조/명명 정합 완료.
-2. **보류 해제 milestone 중 우선순위 선택** — MS-003 TASK-014 (PostgreSQL, 룰북 무영향) / MS-005 (Fleet Server) / MS-010 Phase 2~3 (Device/Attachment) / MS-011 (External Integration). 전부 ADR-016 으로 UNBLOCK, 재설계 불필요 (위치/명명만 정합).
-3. **(선택) follow-up** — TASK-129 (SimulatorControlPort 정의) / TASK-130 (probe-fleet-interface-stub 의 SimAdapter/SimRobot struct de-sim) / 빈 plugins scaffold 의 fleet-interface 크레이트를 `adapters/interfaces/fleet-interfaces/` 슬롯 폴더로 이주(선택).
+1. **TASK-128 Done (#062, Review Pass).** 보류 milestone 문서도 ADR-016/017 정합화 완료 → 다음은 **보류 해제 milestone 우선순위 선택**.
+2. **보류 해제 milestone 중 우선순위 선택** — MS-003 TASK-014 (PostgreSQL, 룰북 무영향) / MS-005 (Fleet Server) / MS-010 Phase 2~3 (Device/Attachment) / MS-011 (External Integration). 전부 ADR-016 UNBLOCK + 문서 정합화 완료 → 어느 것이든 바로 진입 가능.
+3. **(선택) follow-up** — TASK-129 (SimulatorControlPort 정의) / TASK-130 (probe-fleet-interface-stub 의 SimAdapter/SimRobot struct de-sim) / 나머지 22 크레이트 E2 점진 이주는 per-MS 진입 시 자연 적용.
 4. **환경 메모**: 신규 PC — Rust(stable-msvc)+protoc 설치 완료. cargo 는 `%USERPROFILE%\.cargo\bin\`, `--workspace` 빌드 시 `$env:PROTOC` 지정 필요 (외부 메모리 `env-no-rust-toolchain.md` 참조).
 
 ---

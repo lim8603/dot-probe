@@ -10,7 +10,7 @@
 |------|------|
 | Milestone ID | MS-005 |
 | 관련 Intent | INT-004 (Fleet Management) |
-| 관련 ADR | ADR-003 (EventLog Pipeline), ADR-004 (Hexagonal), ADR-006 (Robot Port Architecture) |
+| 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation — Fleet sim-agnostic), ADR-003 (EventLog Pipeline), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-001, MS-004 |
 | 상태 | Planned |
 | Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
@@ -19,7 +19,7 @@
 
 ## 배경 및 의도
 
-Fleet Server는 Probe의 중앙 오케스트레이션 서버로, 로봇 N대를 관리한다. ADR-004의 Plugin Port Trait 패턴을 적용하여 스케줄러, 트래픽, 경로 계획 알고리즘을 교체 가능하게 설계한다.
+Fleet Server는 Probe의 중앙 오케스트레이션 서버(`servers/fleet`)로, 로봇 N대를 관리한다. ADR-016 룰북(R2 계약·구현·커널 3분리 / R3 plugins 종류 분류)을 적용하여 스케줄러·트래픽·경로 계획 알고리즘을 `plugins/strategies/orchestration/`(schedulers/routers/traffics)의 교체 가능한 전략으로 설계한다. Fleet 은 sim/실물을 구분하지 않는다 (sim-agnostic, ADR-017) — sim 로봇도 동일 `FleetInterfacePort` 로 통신.
 
 ADR-006 논의에서 추가로 확인된 요구사항:
 - **시설 연동** (FacilityPort): 차단문, 엘리베이터, 충전 스테이션 → Task DAG 자동 삽입
@@ -34,7 +34,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | Risk | 내용 요약 | 해소 지점 | 연결 TASK |
 |------|-----------|----------|----------|
 | **RSK-010** | 충전 세션 중 `charge contactor Closed` → 항상 `AlarmGrade::Emergency` 로 표면화 (정상 충전이 Emergency 오탐). Interlock 의도는 맞지만 presentation 계층 contract 누락 | **TASK-104** spec 작성 시 `charging_session_active` 상태 기반 alarm routing 필터 / `InterlockStop` AlarmGrade 변형 신설 / 관제 UI expected-interlock 처리 중 택1 | TASK-104 |
-| **RSK-011** | Fleet adapter 가 로봇 건강 스냅샷을 consistent tick 으로 읽기 어려움 — `SharedSafetyState` + `SharedHealthState::envelope` + `SharedHealthState::demand` 3 Mutex 분산. 순차 read 중 safety_thread 갱신 시 inconsistent view 가능 | **TASK-049** Fleet Server 조립 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 검토. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 Mutex 자체 제거 가능 | TASK-049 |
+| **RSK-011** | Fleet 이 `FleetInterfacePort` 를 통해 로봇 건강 스냅샷을 consistent tick 으로 읽기 어려움 — `SharedSafetyState` + `SharedHealthState::envelope` + `SharedHealthState::demand` 3 Mutex 분산. 순차 read 중 safety_thread 갱신 시 inconsistent view 가능 | **TASK-049** Fleet Server 조립 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 검토. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 Mutex 자체 제거 가능 | TASK-049 |
 
 > 참고: RSK-010 은 TASK-103 RV-103-02 승격 (2026-04-18), RSK-011 은 TASK-103 RV-103-05 승격. 상세 원인/영향은 `risk_register.md` 참조.
 
@@ -44,20 +44,20 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
 |------|------|------|------|------------|
-| TASK-044 | probe-orchestrator (Mission, Task DAG, Order) | Forge | Planned | core 도메인 타입 |
-| TASK-045 | Plugin Port Trait (Scheduler, Planner, Traffic) | Forge | Planned | core/에 Trait 정의, ADR-004 §1 |
+| TASK-044 | probe-orchestrator (Mission, Task DAG, Order) | Forge | Planned | fleet 도메인 타입 (`servers/fleet`, 공유 커널 `core/` 아님) |
+| TASK-045 | Plugin Port Trait (Scheduler, Planner, Traffic) | Forge | Planned | `ports/` 에 Trait 정의 (R2), 구현은 `plugins/strategies/orchestration/`, ADR-016 |
 | TASK-046 | probe-plugin-scheduler (참조 구현) | Forge | Planned | Greedy 알고리즘 |
 | TASK-047 | probe-plugin-planner (참조 구현) | Forge | Planned | A* |
 | TASK-048 | probe-plugin-traffic (참조 구현) | Forge | Planned | 기본 트래픽 관리 |
-| TASK-049 | Fleet Server 조립 (core + plugins + WebSocket) | Forge | Planned | servers/fleet — **RSK-011 해소 지점** (`RobotHealthSnapshot` atomic-swap 설계) |
+| TASK-049 | Fleet Server 조립 (ports 계약 + plugins 구현 + core 커널 + WebSocket) | Forge | Planned | servers/fleet — **RSK-011 해소 지점** (`RobotHealthSnapshot` atomic-swap 설계) |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | Forge | Planned | ADR-003 |
 | TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) — **RSK-010 해소 지점** (charging-session-aware alarm routing) |
 | TASK-051 | Fleet Server E2E 테스트 | Sage | Planned | 전체 플로우 검증 |
 
 ---
 
-## ADR-006에서 추가된 범위 (MS-011 연계)
+## 추가 범위 (MS-011 연계, ADR-016 R3 매핑)
 
-- FacilityPort 통합 (차단문/엘리베이터 Task DAG 삽입)
-- Plugin MCS/WMS (간이 반송 관리, 간이 재고 관리)
+- FacilityPort 통합 (차단문/엘리베이터 Task DAG 삽입) → `plugins/adapters/facilities/`
+- 간이 MCS/WMS (간이 반송 관리, 간이 재고 관리) → `plugins/adapters/builtins/` (R3 잠정 분류, servers/order-sim 관계에 따라 재분류 여지)
 - 이 항목들은 MS-011에서 상세 Task 분배 예정
