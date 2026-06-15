@@ -2,7 +2,7 @@
 
 use probe_fleet_interface::state::RobotOperatingMode;
 use probe_fleet_interface::types::{Interrupt, TaskSpec};
-use probe_adapter_vda5050::{
+use probe_fleet_interface_vda5050::{
     ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
     Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
     operating_mode_from_vda5050, operating_mode_to_vda5050, state_to_robot_state_updated,
@@ -64,7 +64,7 @@ fn all_interrupts_to_instant_actions_roundtrip() {
         );
 
         // Deserialize back
-        let parsed: probe_adapter_vda5050::Vda5050InstantActions =
+        let parsed: probe_fleet_interface_vda5050::Vda5050InstantActions =
             serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.instant_actions[0].action_type, expected_type);
     }

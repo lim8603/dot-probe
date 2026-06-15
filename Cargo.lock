@@ -710,28 +710,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-adapter-sim"
-version = "0.1.0"
-dependencies = [
- "probe-clock",
- "probe-fleet-interface",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "probe-adapter-vda5050"
-version = "0.1.0"
-dependencies = [
- "probe-fleet-interface",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
 name = "probe-alarm"
 version = "0.1.0"
 dependencies = [
@@ -787,6 +765,28 @@ dependencies = [
 name = "probe-fleet-interface"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "probe-fleet-interface-stub"
+version = "0.1.0"
+dependencies = [
+ "probe-clock",
+ "probe-fleet-interface",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "probe-fleet-interface-vda5050"
+version = "0.1.0"
+dependencies = [
+ "probe-fleet-interface",
  "serde",
  "serde_json",
  "thiserror",
@@ -929,12 +929,12 @@ dependencies = [
 name = "probe-tests"
 version = "0.1.0"
 dependencies = [
- "probe-adapter-sim",
- "probe-adapter-vda5050",
  "probe-clock",
  "probe-device",
  "probe-event",
  "probe-fleet-interface",
+ "probe-fleet-interface-stub",
+ "probe-fleet-interface-vda5050",
  "probe-robot",
  "probe-runtime",
  "probe-world",

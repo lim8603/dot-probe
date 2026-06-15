@@ -5,7 +5,7 @@
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::state::RobotTaskEvent;
 use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
-use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, Waypoint};
 use uuid::Uuid;
 

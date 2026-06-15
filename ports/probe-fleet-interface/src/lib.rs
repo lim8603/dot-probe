@@ -2,7 +2,7 @@
 //!
 //! This crate defines the **Port** (Hexagonal Architecture) through which
 //! the core domain interacts with robot adapters. Adapter implementations
-//! live in `adapters/` crates (e.g. `probe-adapter-sim`, `probe-adapter-vda5050`).
+//! live in `adapters/` crates (e.g. `probe-fleet-interface-stub`, `probe-fleet-interface-vda5050`).
 
 pub mod adapter;
 pub mod error;
