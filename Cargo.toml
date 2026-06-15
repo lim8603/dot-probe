@@ -18,7 +18,7 @@ members = [
     "ports/probe-navigation",
     "ports/probe-perception",
     "ports/probe-device",
-    "ports/probe-adapter",
+    "ports/probe-fleet-interface",
     "ports/probe-profile",
     # Communication adapters (Deprecated — plugins/interfaces/ 로 점진 통합)
     "plugins/adapters/probe-adapter-sim",

@@ -4,10 +4,10 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "In-process simulation adapter — virtual robot implementing RobotAdapter trait."
+description = "In-process simulation adapter — virtual robot implementing FleetInterfacePort trait."
 
 [dependencies]
-probe-adapter = { path = "../../../ports/probe-adapter" }
+probe-fleet-interface = { path = "../../../ports/probe-fleet-interface" }
 probe-clock = { path = "../../../core/probe-clock" }
 serde = { workspace = true }
 serde_json = { workspace = true }

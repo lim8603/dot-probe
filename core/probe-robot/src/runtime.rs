@@ -1,4 +1,4 @@
-use probe_adapter::types::{Capabilities, TaskSpec};
+use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
 use crate::envelope::MotionEnvelope;
@@ -500,7 +500,7 @@ impl RobotRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::capability;
+    use probe_fleet_interface::types::capability;
 
     fn make_config() -> RobotRuntimeConfig {
         let mut caps = Capabilities::new();

@@ -710,21 +710,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "probe-adapter"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
 name = "probe-adapter-sim"
 version = "0.1.0"
 dependencies = [
- "probe-adapter",
  "probe-clock",
+ "probe-fleet-interface",
  "serde",
  "serde_json",
  "uuid",
@@ -734,7 +724,7 @@ dependencies = [
 name = "probe-adapter-vda5050"
 version = "0.1.0"
 dependencies = [
- "probe-adapter",
+ "probe-fleet-interface",
  "serde",
  "serde_json",
  "thiserror",
@@ -791,6 +781,16 @@ dependencies = [
  "probe-math",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "probe-fleet-interface"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -876,9 +876,9 @@ dependencies = [
 name = "probe-robot"
 version = "0.1.0"
 dependencies = [
- "probe-adapter",
  "probe-clock",
  "probe-device",
+ "probe-fleet-interface",
  "probe-math",
  "probe-world",
  "serde",
@@ -901,9 +901,9 @@ name = "probe-runtime"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
- "probe-adapter",
  "probe-clock",
  "probe-device",
+ "probe-fleet-interface",
  "probe-localization",
  "probe-navigation",
  "probe-perception",
@@ -929,12 +929,12 @@ dependencies = [
 name = "probe-tests"
 version = "0.1.0"
 dependencies = [
- "probe-adapter",
  "probe-adapter-sim",
  "probe-adapter-vda5050",
  "probe-clock",
  "probe-device",
  "probe-event",
+ "probe-fleet-interface",
  "probe-robot",
  "probe-runtime",
  "probe-world",

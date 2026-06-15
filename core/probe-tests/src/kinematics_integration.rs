@@ -3,7 +3,7 @@
 //! Validates that the exact arc integration produces physically correct
 //! trajectories when driven through the full `RobotRuntime` tick loop.
 
-use probe_adapter::types::{Capabilities, capability};
+use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::{
     DifferentialFK, ForwardKinematics, KinematicsModel, MecanumFK, Pose, RobotRuntime,
     RobotRuntimeConfig, RuntimeEvent, Waypoint, WheelVelocities, create_forward_kinematics,
@@ -89,7 +89,7 @@ fn mecanum_diagonal_movement() {
 #[test]
 fn runtime_navigation_uses_exact_odometry() {
     let mut rt = make_runtime_with(KinematicsModel::Differential, 0.5);
-    let task = probe_adapter::types::TaskSpec::new(Uuid::new_v4(), "nav");
+    let task = probe_fleet_interface::types::TaskSpec::new(Uuid::new_v4(), "nav");
     rt.start_navigation(&task, vec![Waypoint::new(2.0, 0.0)])
         .unwrap();
 
@@ -122,7 +122,7 @@ fn runtime_navigation_uses_exact_odometry() {
 fn mecanum_navigates_to_lateral_target() {
     // Target is directly to the side — Mecanum should strafe there
     let mut rt = make_runtime_with(KinematicsModel::Mecanum, 0.5);
-    let task = probe_adapter::types::TaskSpec::new(Uuid::new_v4(), "nav");
+    let task = probe_fleet_interface::types::TaskSpec::new(Uuid::new_v4(), "nav");
     rt.start_navigation(&task, vec![Waypoint::new(0.0, 2.0)])
         .unwrap();
 
@@ -153,7 +153,7 @@ fn mecanum_navigates_to_lateral_target() {
 #[test]
 fn mecanum_diagonal_navigation() {
     let mut rt = make_runtime_with(KinematicsModel::Mecanum, 0.5);
-    let task = probe_adapter::types::TaskSpec::new(Uuid::new_v4(), "nav");
+    let task = probe_fleet_interface::types::TaskSpec::new(Uuid::new_v4(), "nav");
     rt.start_navigation(&task, vec![Waypoint::new(2.0, 2.0)])
         .unwrap();
 
@@ -275,7 +275,7 @@ fn double_steer_ik_fk_roundtrip() {
 #[test]
 fn double_steer_navigation_completes() {
     let mut rt = make_runtime_with(KinematicsModel::DoubleSteer, 1.0);
-    let task = probe_adapter::types::TaskSpec::new(Uuid::new_v4(), "nav");
+    let task = probe_fleet_interface::types::TaskSpec::new(Uuid::new_v4(), "nav");
     rt.start_navigation(&task, vec![Waypoint::new(2.0, 0.0)])
         .unwrap();
 
@@ -384,7 +384,7 @@ fn saturation_does_not_break_navigation() {
     let mut rt = RobotRuntime::new(config);
     rt.initialize().unwrap();
 
-    let task = probe_adapter::types::TaskSpec::new(Uuid::new_v4(), "nav");
+    let task = probe_fleet_interface::types::TaskSpec::new(Uuid::new_v4(), "nav");
     rt.start_navigation(&task, vec![Waypoint::new(1.0, 0.0)])
         .unwrap();
 

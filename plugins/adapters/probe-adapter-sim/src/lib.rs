@@ -1,4 +1,4 @@
-//! In-process simulation adapter — virtual robot implementing `RobotAdapter`.
+//! In-process simulation adapter — virtual robot implementing `FleetInterfacePort`.
 //!
 //! Create a [`SimAdapter`] with [`SimAdapterConfig`], then call
 //! [`tick`](SimAdapter::tick) each simulation step to advance the virtual robot.

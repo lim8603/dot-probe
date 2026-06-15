@@ -2,9 +2,9 @@
 //!
 //! Same seed + same dispatch/tick sequence → identical event stream.
 
-use probe_adapter::RobotAdapter;
-use probe_adapter::state::RobotTaskEvent;
-use probe_adapter::types::{Capabilities, TaskSpec, capability};
+use probe_fleet_interface::FleetInterfacePort;
+use probe_fleet_interface::state::RobotTaskEvent;
+use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
 use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, Waypoint};
 use uuid::Uuid;

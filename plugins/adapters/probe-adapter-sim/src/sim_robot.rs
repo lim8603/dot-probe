@@ -1,5 +1,5 @@
-use probe_adapter::state::RobotOperatingMode;
-use probe_adapter::types::{Capabilities, Interrupt, TaskSpec};
+use probe_fleet_interface::state::RobotOperatingMode;
+use probe_fleet_interface::types::{Capabilities, Interrupt, TaskSpec};
 use probe_clock::SeededRng;
 use uuid::Uuid;
 
@@ -287,7 +287,7 @@ impl SimRobot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::capability;
+    use probe_fleet_interface::types::capability;
 
     fn make_robot() -> SimRobot {
         let mut caps = Capabilities::new();

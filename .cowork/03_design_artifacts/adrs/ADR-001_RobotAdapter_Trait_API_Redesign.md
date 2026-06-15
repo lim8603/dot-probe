@@ -16,6 +16,8 @@ RobotAdapter Trait API를 `send_task`+`cancel_task`+`interrupt` 3개에서 `disp
 ## 날짜
 2026-03-30
 
+> **2026-06-15 (ADR-016 / DD-002)**: 본 trait 은 `RobotAdapter` → **`FleetInterfacePort`** 로 리네임, 크레이트는 `ports/probe-fleet-interface` (구 `probe-adapter`). "adapter" 단어가 hexagonal Adapter / `plugins/adapters/` KIND 와 충돌하여 정리. **아래 dispatch/interrupt 이원 설계 자체는 불변** — 이름만 변경. 구현체(vda5050/sim)는 `plugins/adapters/` 의 adapter 로 남는다.
+
 ---
 
 ## ADR 필요성 판단
@@ -67,7 +69,7 @@ INT-003 상세 등록 과정에서 이 API의 의미적 중복과 방향성 모�
 **Option B 채택.** `dispatch` + `interrupt(Interrupt)` 이원 구조.
 
 ```rust
-trait RobotAdapter: Send + Sync {
+trait FleetInterfacePort: Send + Sync {
     fn adapter_id(&self) -> Uuid;
     fn robot_id(&self) -> Uuid;
     fn capabilities(&self) -> &Capabilities;

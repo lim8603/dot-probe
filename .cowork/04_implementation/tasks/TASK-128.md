@@ -197,8 +197,12 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 - **ADR-001** → 구조와 직교(amend 이력 0) → **변경 없음**. probe-adapter 최종 명명(adapter↔interface)은 미결 룰북 항목.
 - adr_registry + ADR-016 status/관련ADR 동기화. 순수 문서 변경(코드 0).
 
+### 세션 #061 (이어서) — plugins R3 재그룹 + probe-adapter rename (DD-002)
+
+- **plugins/ 최상위 = 정확히 3종**(strategies/adapters/devices): kinematics·orchestration → strategies/, interfaces·services·streams·facilities·builtins → adapters/, attachments → devices/. 카테고리→종류 매핑 ADR-016 R3 에 명시. (빈 scaffold, Cargo.toml 이동 0)
+- **DD-002 Resolved**: Master 결정(crate+trait 모두 rename) — `probe-adapter` → `ports/probe-fleet-interface`, trait `RobotAdapter` → `FleetInterfacePort`. .rs/Cargo.toml 전 참조 갱신, ADR-001/registry/ADR-016 동기화. **1432 tests 통과**. (재부팅으로 중단됐다가 #061 재개분에서 Cargo.toml 잔여 처리 후 완료)
+
 ## 다음 단계
 
-1. plugins/ 나머지 카테고리 R3 종류 재배치 (devices/·interfaces/ 등 — 대부분 빈 scaffold, 저위험).
-2. probe-adapter 명명(adapter↔interface) 룰북 항목 결정 (DD-002 잔여).
-3. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가.
+1. (follow-up) impl 크레이트 `probe-adapter-sim`/`-vda5050` 명을 `probe-fleet-interface-{sim,vda5050}` 로 rename (ADR-013 `probe-{slot}-{name}` 규약) — 선택.
+2. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가 (남은 본작업 item 3).

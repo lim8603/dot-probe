@@ -13,7 +13,7 @@
 | ID | 제목 | 결정 시점 | 처리 우선순위 | 처리 후보 |
 |----|------|----------|-------------|----------|
 | **DD-001** | TASK-081D Cancelled 잔재 | 2026-04-25 #055 | 즉시 (127B 시작점) | **✅ Resolved (#059 B1)** — TASK-081D.md 본문 재작성, MS-010:235 갱신 |
-| **DD-002** | adapter → interface 리네임 deferred | 2026-04-04 #022 | 즉시 (127B/C 토대) | **B1 즉시 실행 결정 (#059)** — 127B Phase B2 (별도 세션) 에서 코드 리네임 |
+| **DD-002** | adapter → interface 리네임 deferred | 2026-04-04 #022 | 즉시 (127B/C 토대) | **✅ Resolved (#061, 2026-06-15)** — Master 결정(crate+trait 모두 rename): `probe-adapter` → `ports/probe-fleet-interface`, `RobotAdapter` → `FleetInterfacePort`. 1432 tests 통과. impl 크레이트(probe-adapter-sim/vda5050) 명 rename 은 follow-up |
 | **DD-003** | slot-common 크레이트 패턴 ADR-013 amendment 예정 | 메모리 등록 시점 | 다음 MS (MS-005~007 plugin 작성기) | **✅ Resolved (#059 B4)** — 외부 auto memory 갱신 (해제 트리거 명시 + Rule 2 적용). 인용 금지 |
 | **DD-004** | ADR Amendment trail 누적 정책 적용 범위 미정 | 2026-04-25 #057 | 즉시 (127C 결정 전제) | **D2 전 ADR hard reset 정책화 결정 (#059)** — Rule 1 신규 ADR 즉시 적용. 기존 trail 은 127B Phase B3 (ADR-004/005/006/011/012) + 127C (ADR-013) 일괄 정리 |
 | **DD-005** | probe-device 크레이트 분리 vs 영구 유지 amendment 번복 | ADR-013 2026-04-18 → 2026-04-25 | 즉시 (127C 1순위) | **127C 위임** — ADR-013 hard rewrite 시 두 amendment 박스 모두 제거. DD-001 stale 표기 정리는 #059 에서 완료 |

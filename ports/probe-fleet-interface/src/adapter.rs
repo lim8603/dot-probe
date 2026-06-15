@@ -23,7 +23,7 @@ use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 ///
 /// `dispatch` and `interrupt` return [`AdapterAck`] — a receipt confirmation.
 /// Actual execution outcomes arrive through the event channel (BR-002).
-pub trait RobotAdapter: Send + Sync {
+pub trait FleetInterfacePort: Send + Sync {
     /// Unique adapter instance identifier.
     fn adapter_id(&self) -> Uuid;
 

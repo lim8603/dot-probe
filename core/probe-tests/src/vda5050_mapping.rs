@@ -1,7 +1,7 @@
 //! Integration: VDA5050 mapping E2E — Probe types ↔ VDA5050 JSON roundtrip.
 
-use probe_adapter::state::RobotOperatingMode;
-use probe_adapter::types::{Interrupt, TaskSpec};
+use probe_fleet_interface::state::RobotOperatingMode;
+use probe_fleet_interface::types::{Interrupt, TaskSpec};
 use probe_adapter_vda5050::{
     ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
     Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
@@ -172,7 +172,7 @@ fn action_state_mapping_coverage() {
     let event = action_state_to_task_event(&failed, rid, tid);
     assert!(matches!(
         event,
-        Some(probe_adapter::state::RobotTaskEvent::TaskFailed { error, .. }) if error == "timeout"
+        Some(probe_fleet_interface::state::RobotTaskEvent::TaskFailed { error, .. }) if error == "timeout"
     ));
 
     // Non-terminal states return None

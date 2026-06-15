@@ -1,9 +1,9 @@
 use std::sync::{Mutex, mpsc};
 
-use probe_adapter::RobotAdapter;
-use probe_adapter::error::AdapterError;
-use probe_adapter::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
-use probe_adapter::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
+use probe_fleet_interface::FleetInterfacePort;
+use probe_fleet_interface::error::AdapterError;
+use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
 use crate::sim_robot::{SimEvent, SimRobot, SimRobotConfig};
@@ -54,12 +54,12 @@ impl SimAdapterConfig {
     }
 }
 
-/// In-process simulation adapter implementing [`RobotAdapter`].
+/// In-process simulation adapter implementing [`FleetInterfacePort`].
 ///
 /// Call [`tick`](Self::tick) to advance the virtual robot's internal clock.
 /// State updates and task events are pushed through mpsc channels
-/// returned by [`subscribe_state`](RobotAdapter::subscribe_state) and
-/// [`subscribe_events`](RobotAdapter::subscribe_events).
+/// returned by [`subscribe_state`](FleetInterfacePort::subscribe_state) and
+/// [`subscribe_events`](FleetInterfacePort::subscribe_events).
 pub struct SimAdapter {
     adapter_id: Uuid,
     robot: SimRobot,
@@ -186,7 +186,7 @@ impl SimAdapter {
     }
 }
 
-impl RobotAdapter for SimAdapter {
+impl FleetInterfacePort for SimAdapter {
     fn adapter_id(&self) -> Uuid {
         self.adapter_id
     }
@@ -264,7 +264,7 @@ impl SimAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::capability;
+    use probe_fleet_interface::types::capability;
 
     fn make_adapter() -> SimAdapter {
         let mut caps = Capabilities::new();

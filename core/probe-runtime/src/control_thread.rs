@@ -382,7 +382,7 @@ fn handle_command(
             }
         }
         ControlCommand::StartNavigation { task_id, waypoints } => {
-            let task = probe_adapter::types::TaskSpec::new(task_id, "navigate");
+            let task = probe_fleet_interface::types::TaskSpec::new(task_id, "navigate");
             if let Err(e) = runtime.start_navigation(&task, waypoints) {
                 tracing::warn!("StartNavigation failed: {e}");
             }
@@ -539,7 +539,7 @@ fn perception_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_adapter::types::{Capabilities, capability};
+    use probe_fleet_interface::types::{Capabilities, capability};
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;

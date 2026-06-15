@@ -1,8 +1,8 @@
 //! Integration: `SimAdapter` + `RobotRuntime` cross-crate scenarios.
 
-use probe_adapter::RobotAdapter;
-use probe_adapter::state::{RobotOperatingMode, RobotTaskEvent};
-use probe_adapter::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::FleetInterfacePort;
+use probe_fleet_interface::state::{RobotOperatingMode, RobotTaskEvent};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_adapter_sim::{SimAdapter, SimAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent, Waypoint};
 use uuid::Uuid;

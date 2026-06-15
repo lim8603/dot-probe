@@ -1,5 +1,5 @@
-use probe_adapter::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
-use probe_adapter::types::{Interrupt, TaskSpec};
+use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::types::{Interrupt, TaskSpec};
 use uuid::Uuid;
 
 use crate::types::{

@@ -9,7 +9,7 @@
 Probe Variant Hexagonal Architecture — 시스템 최상위 분류(hexagon) + 계약/구현/커널 3분리 + YAGNI 크레이트 승격
 
 ## 상태
-Accepted — 얇은 수직 슬라이스(robot hexagon) 컴파일 검증 완료 (2026-06-15 #061). ADR-004/006 hard reset 완료 (위치 정본 일원화), ADR-013 Superseded. ADR-001 은 구조와 직교 — 변경 없음.
+Accepted — 얇은 수직 슬라이스(robot hexagon) 컴파일 검증 완료 (2026-06-15 #061). ADR-004/006 hard reset 완료 (위치 정본 일원화), ADR-013 Superseded. ADR-001: trait `RobotAdapter` → `FleetInterfacePort`, 크레이트 `probe-adapter` → `ports/probe-fleet-interface` (DD-002, 2026-06-15).
 
 > **검증 기록 (2026-06-15 #061)**: `servers/robot`(probe-robot-server) 가 `ports/probe-localization` 계약을 통해 `plugins/strategies/localizations/probe-localization-reflector` 를 `Box<dyn LocalizationPort>` 로 물려 빌드 + 1 tick 구동 성공. `cargo build -p probe-robot-server` Finished / `cargo run` exit 0 / 영향 크레이트(probe-localization·reflector·probe-runtime·probe-robot-server) `cargo test` 0 failed → R1~R4 컴파일러 증명. **전체 워크스페이스 테스트(1432)는 `protoc` 미설치(probe-proto build.rs)로 미실행 — 본 결정과 무관한 환경 의존성, 별도 해소 예정.**
 

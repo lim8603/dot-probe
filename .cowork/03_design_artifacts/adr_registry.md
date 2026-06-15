@@ -25,7 +25,7 @@
 
 | ADR ID | 제목 | 상태 | 날짜 | 관련 Intent | 관련 Milestone | 문서 경로 | 비고 |
 |--------|------|------|------|-------------|----------------|----------|------|
-| ADR-001 | RobotAdapter Trait API 재설계 — dispatch/interrupt 이원 구조 | Accepted | 2026-03-30 | INT-003, INT-004 | 없음 | `adrs/ADR-001_RobotAdapter_Trait_API_Redesign.md` | 개념설계 §11.4 대비 변경 |
+| ADR-001 | FleetInterfacePort Trait API (구 RobotAdapter) — dispatch/interrupt 이원 구조 | Accepted | 2026-03-30 | INT-003, INT-004 | 없음 | `adrs/ADR-001_RobotAdapter_Trait_API_Redesign.md` | 개념설계 §11.4 대비 변경. **2026-06-15 (DD-002): trait RobotAdapter → FleetInterfacePort, 크레이트 probe-adapter → ports/probe-fleet-interface. dispatch/interrupt 설계 불변** |
 | ADR-002 | Capability 동적 Set 모델 — HashSet + Well-Known 상수 | Accepted | 2026-03-30 | INT-003, INT-004, INT-001 | 없음 | `adrs/ADR-002_Capability_Dynamic_Set_Model.md` | 개념설계 §11.3 대비 변경 |
 | ADR-003 | Event Log 저장 파이프라인 — Append-only File + Redis Stream + TimescaleDB 3계층 | Accepted | 2026-04-03 | INT-002, INT-004, INT-005 | 없음 | `adrs/ADR-003_EventLog_Storage_Pipeline.md` | CON-006 확정, Live Rewind 도입 |
 | ADR-004 | Hexagonal Architecture + DDD 전술 패턴 + Event Sourcing 하이브리드 | Accepted | 2026-04-04 | INT-001 ~ INT-007 | MS-001 ~ MS-007 | `adrs/ADR-004_Hexagonal_Architecture.md` | Hexagonal/DDD/ES 핵심 결정 유효. **디렉토리 정본 = ADR-016** (R0 hard reset 2026-06-15: §4 구 트리 + amendment box 제거) |

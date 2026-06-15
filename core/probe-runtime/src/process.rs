@@ -252,7 +252,7 @@ impl Drop for RobotProcess {
 mod tests {
     use super::*;
     use crate::device_task::{DeviceState, DeviceTaskConfig, ReconnectConfig};
-    use probe_adapter::types::{Capabilities, capability};
+    use probe_fleet_interface::types::{Capabilities, capability};
     use probe_device::{
         Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
     };
