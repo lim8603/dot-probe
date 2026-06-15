@@ -7,10 +7,11 @@
 | 관련 Intent | 전 Intent (cowork 운영) |
 | Phase 시리즈 | **TASK-127A → 127B → 127C → 127D** (긴급 스프린트, 본 시리즈 안에 누적 부채 전량 해소) |
 | 담당 | Forge + Sage |
-| 상태 | **Planned** |
+| 상태 | **Done (2026-04-25 #058)** |
 | 의존 | — |
-| 시작 시점 | 다음 세션 (#058 이후) |
-| 참조 세션 | #057 (계획 수립) |
+| 시작 시점 | 세션 #058 (착수 즉시) |
+| 참조 세션 | #057 (계획 수립) · **#058 (실행 + Done)** |
+| 산출물 | `.cowork/06_evolution/deferred_decisions_inventory.md` (신규, 6 entries: DD-001~006) |
 
 ---
 
@@ -69,10 +70,19 @@
 
 ## 검증 기준
 
-- [ ] 알려진 2건 (TASK-081D Cancelled 잔재, adapter → interface deferred) 인벤토리에 포함
-- [ ] cowork 전체 검색으로 추가 deferred 항목 ≥ 3건 발굴 (총 5건+)
-- [ ] 각 항목이 위치 / 영향 / 처리 후보까지 기록되어 127B 가 즉시 실행 가능
-- [ ] Sage 리뷰 1회 (인벤토리 누락 점검)
+- [x] 알려진 2건 (TASK-081D Cancelled 잔재 = DD-001, adapter → interface deferred = DD-002) 인벤토리에 포함
+- [x] cowork 전체 검색으로 추가 deferred 항목 ≥ 3건 발굴 — **DD-003 (slot-common) / DD-004 (Amendment 정책 적용 범위) / DD-005 (probe-device 분리 vs 유지 번복) / DD-006 (knowledge_base 인사이트 승격) 4건 추가, 총 6건**
+- [x] 각 항목이 위치 / 영향 / 처리 후보까지 기록되어 127B 가 즉시 실행 가능 (8필드 + 정확 좌표)
+- [x] Sage 리뷰 1회 (인벤토리 누락 점검) — Explore 서브에이전트 5영역 검증, 누락 0건. ADR-004:160 / ADR-011:121 좌표 보강, DD-006 메모리 위치 정정 (외부 auto memory)
+
+## 결과 요약
+
+- **DD-001~006 (6건)** 인벤토리화 완료
+- **127B 시작 시 Human 결정 포인트 2개**: DD-002 (B1/B2/B3) + DD-004 (D1/D2/D3/D4)
+- **즉시 처리 가능**: DD-001 / DD-005 (127B 에서 일괄 정리)
+- **다음 MS 위임**: DD-003 / DD-006 (deferred 재확인 룰만 추가)
+- **코드 변경**: 0
+- **Human 승인**: 2026-04-25 #058
 
 ---
 

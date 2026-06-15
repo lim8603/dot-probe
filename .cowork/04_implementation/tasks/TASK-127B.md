@@ -7,10 +7,14 @@
 | 관련 Intent | 전 Intent (cowork 운영) |
 | Phase 시리즈 | TASK-127A (선행) → **127B (본)** → 127C → 127D |
 | 담당 | Forge |
-| 상태 | **Planned** |
-| 의존 | TASK-127A (인벤토리) |
-| 시작 시점 | 127A 완료 직후 |
-| 참조 세션 | #057 (계획 수립) |
+| 상태 | **Cancelled (2026-04-25 #060)** — TASK-128 (Architecture Refactoring) 산하로 흡수 |
+| 의존 | TASK-127A (인벤토리, Done #058) |
+| 시작 시점 | 2026-04-25 #059 |
+| Cancel 시점 | 2026-04-25 #060 |
+| 참조 세션 | #057 (계획) · #058 (127A Done) · #059 (B0/B1/B4 Done) · **#060 (Cancel — 5 hexagon 발견 + Hexagonal 변종 룰북 미정 발견)** |
+| Cancel 사유 | 본 TASK 의 전제 (단순 명명 정정 + ADR amendment 정리) 가 #060 발견들로 기반 부족: (1) Adapter/Interface/Port 단어 정의 불일치, (2) Hexagonal 정통 driving/driven 이 Probe 양방향 도메인에 부적합, (3) Strategy/Adapter Pattern 분류축 혼합, (4) 5 hexagon 모델 (fleet/robot/simulator/agent/host) 의 비대칭 분류 미반영. 룰북 미정 상태에서 코드 mv/rename 강행 시 새 stale precedent 생성 위험. |
+| 산출물 보존 | **B0/B1/B4 Done 산출물 보존** — TASK-128 룰북 결정 시 재참고/재흡수 |
+| Human 결정 (#059, 보존) | DD-002 = B1 즉시 실행 / DD-004 = D2 전 ADR hard reset 정책화 → **두 결정 모두 TASK-128 룰북 확정 후 재검토 (현 시점 보류)** |
 
 ---
 
@@ -63,13 +67,42 @@
 
 ---
 
+## Phase 분할 (#059 결정)
+
+| Phase | 범위 | 세션 | 상태 |
+|-------|------|------|------|
+| **B0** | 운영 룰 명문화 (decision_authority_matrix Rule 1 + Rule 2) | #059 | ✅ Done |
+| **B1** | DD-001/DD-005 stale 정리 (TASK-081D.md + MS-010:235) | #059 | ✅ Done (ADR-013 amendment 박스 제거는 127C hands-off) |
+| B2 | DD-002 B1 — `probe-adapter*` → `probe-interface*` 3 크레이트 리네임 (코드) | #060 (별도 세션 권장) | ⏳ Pending |
+| B3 | DD-004 D2 — ADR-004/005/006/011/012 hard reset (ADR-013 은 127C) | #061 (별도 세션 권장) | ⏳ Pending |
+| **B4** | DD-003/DD-006 deferred 재확인 룰 | #059 | ✅ Done (DD-006 은 TASK-126 으로 이미 해소된 stale 인벤토리, slot_common 메모리만 갱신) |
+| B5 | docs sync + Done | B3 완료 세션 | ⏳ Pending |
+
 ## 검증 기준
 
-- [ ] 인벤토리 모든 entry 가 처리 상태 (Done / Deferred-explicit / Withdrawn) 표기됨
-- [ ] DD-001 (TASK-081D 잔재) 전 위치 stale 참조 0건
-- [ ] DD-002 (adapter → interface) 처리 방향 (B1/B2/B3) 결정됨
-- [ ] 새로 추가된 deferred 항목은 모두 risk_register / timeline 명시
-- [ ] 본 TASK 후 127C 시작에 토대 부족 없음
+- [x] 인벤토리 모든 entry 가 처리 상태 표기됨
+- [x] DD-001 (TASK-081D 잔재) 전 위치 stale 참조 정리 (TASK-081D.md 본문 재작성, MS-010:235 갱신)
+- [x] DD-002 처리 방향 결정됨 = **B1 즉시 실행** (Phase B2 에서 코드 작업)
+- [x] DD-004 처리 방향 결정됨 = **D2 전 ADR hard reset 정책화** (Phase B3 에서 ADR 작업)
+- [x] DD-003 deferred 재확인 룰 명시 (slot_common 메모리 갱신 + Rule 2 적용)
+- [x] DD-006 stale 확인 (TASK-126 으로 이미 해소)
+- [ ] B2 (코드 리네임) + B3 (ADR hard reset) 완료 → 127C 시작에 토대 부족 없음
+
+## Phase B0/B1/B4 결과 요약 (2026-04-25 #059)
+
+**B0 — 운영 룰 명문화**:
+- `.cowork/01_cowork_protocol/decision_authority_matrix.md` 끝에 "운영 룰 (Operational Rules)" 섹션 신설
+- Rule 1 (ADR Hard Reset 원칙) + Rule 2 (Deferred Precedent 인용 금지) 등록
+- 신규 ADR 부터 Rule 1 즉시 적용, 기존 amendment trail 은 B3 + 127C 에서 일괄 정리
+
+**B1 — DD-001/005 stale 정리**:
+- `tasks/TASK-081D.md` 본문 재작성 — 상태 Cancelled, Phase 시리즈/의존/위험/검증 박스 제거, Cancel 사유와 호출처 영향만 보존
+- `milestones/MS-010_Device_Attachment_Framework.md:235` 문장 갱신 — "TASK-081D 로 분리 — MS-010 Phase 3 직전" → "TASK-081D Cancelled, probe-device 단일 크레이트 영구 유지"
+- ADR-013 amendment 박스 제거는 127C hands-off (TASK-127C hard rewrite 의 일부)
+
+**B4 — DD-003/006 deferred 재확인**:
+- DD-003 (slot_common): 외부 auto memory `~\memory\project_slot_common_pattern.md` 갱신 — 해제 트리거 명시 (MS-005 첫 plugin / MS-012 2번째 알고리즘) + Rule 2 적용 (precedent 인용 금지). MEMORY.md:17 인덱스도 동기화
+- DD-006 (knowledge_base 인사이트 승격): TASK-126 (Done 2026-04-25 #055) 으로 이미 4건 승격 완료된 stale 인벤토리 항목. 인벤토리에 stale 표기
 
 ---
 

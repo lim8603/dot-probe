@@ -11,7 +11,7 @@ probe-robot = { path = "../probe-robot" }
 probe-device = { path = "../probe-device" }
 probe-adapter = { path = "../probe-adapter" }
 probe-clock = { path = "../probe-clock" }
-probe-localization = { path = "../probe-localization" }
+probe-localization = { path = "../../ports/probe-localization" }
 probe-navigation = { path = "../probe-navigation" }
 probe-perception = { path = "../probe-perception" }
 tokio = { workspace = true }

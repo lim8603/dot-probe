@@ -1,0 +1,15 @@
+[package]
+name = "probe-robot-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Robot Control Server (hexagon) — thin vertical slice wiring LocalizationPort (ADR-016 Part C)."
+
+[dependencies]
+probe-robot = { path = "../../core/probe-robot" }
+probe-localization = { path = "../../ports/probe-localization" }
+probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector" }
+
+[lints]
+workspace = true

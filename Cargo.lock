@@ -888,6 +888,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-robot-server"
+version = "0.1.0"
+dependencies = [
+ "probe-localization",
+ "probe-localization-reflector",
+ "probe-robot",
+]
+
+[[package]]
 name = "probe-runtime"
 version = "0.1.0"
 dependencies = [

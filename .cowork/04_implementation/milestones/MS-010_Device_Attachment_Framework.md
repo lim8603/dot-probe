@@ -224,7 +224,7 @@ attachments/
 ## Open Risks / Design Gaps
 
 - **DeviceInfo supertrait 흡수**: 2026-04-24 #051 에 **TASK-081A** 로 분리 후 착수. 현 `probe-device::{bms,contactor,brake}` 모듈 구조 유지, trait 계층만 통합
-- **probe-device 크레이트 해체 (ADR-013 Amendment 2026-04-18)**: **TASK-081D** 로 분리 — MS-010 Phase 3 TASK-086 DeviceFactory 직전 목표
+- ~~**probe-device 크레이트 해체**~~: **TASK-081D Cancelled (2026-04-25 #055)**. ADR-013 결정으로 device 슬롯은 `probe-device` 단일 크레이트 내 모듈로 **영구 유지**. 분리 실익 없음 (YAGNI)
 - **회생 제동 CCL 통합 (RSK-012)**: `MotionEnvelope` 단일 `max_accel` 필드로 regen 제약 표현 불가. TASK-104 (Fleet ChargerPort) spec 시점에 해소 + ADR-005 후속 Amendment 수반
 
 ---

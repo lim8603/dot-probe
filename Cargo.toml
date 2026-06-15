@@ -13,7 +13,8 @@ members = [
     "core/probe-system",
     "core/probe-tests",
     # Port trait crates (1 trait = 1 core crate)
-    "core/probe-localization",
+    # ADR-016 R2: ports/ separated from core/ (migrating — localization first)
+    "ports/probe-localization",
     "core/probe-navigation",
     "core/probe-perception",
     # TASK-039: Signal filtering utilities
@@ -26,9 +27,12 @@ members = [
     "plugins/adapters/probe-adapter-sim",
     "plugins/adapters/probe-adapter-vda5050",
     # ADR-013: Plugin slot implementations (plugins/{slot}s/probe-{slot}-{name})
-    "plugins/localizations/probe-localization-reflector",
+    # ADR-016 R3: plugins grouped by kind (strategies/ — localization migrated first)
+    "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/navigations/probe-navigation-hierarchical-mppi",
     "plugins/perceptions/probe-perception-traversal-grid",
+    # ADR-016 R1: servers/ = hexagon (robot thin slice, Part C)
+    "servers/robot",
 ]
 
 [workspace.package]

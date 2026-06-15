@@ -39,6 +39,7 @@
 | ADR-013 | Port Slot Layout & Directory Convention — 슬롯 단위 룰 + 책임 카테고리 그룹화 | Accepted | 2026-04-10 | INT-001 ~ INT-008 | MS-004, MS-005, MS-009 ~ MS-013 | `adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` | ADR-004/006/011/012 amend. C-2 (10개 카테고리), `probe-port-X` prefix, 복수형, kinematics/facilities/services 카테고리=슬롯 예외, Option D 마이그레이션 |
 | ADR-014 | Bundle Architecture — robot-bundle/fleet-bundle 빌드/배포 단위 + 이기종 fleet | Accepted | 2026-04-10 | INT-001 ~ INT-008 | MS-004, MS-005, MS-009, MS-010 | `adrs/ADR-014_Bundle_Architecture.md` | ADR-006 §3 amend. ControlProfile = `core/probe-port-control-profile`, bundles/ 옵션 4, 이기종 fleet (fleet-bundle 이 여러 robot-bundle 에 의존), 첫 인스턴스는 MS-005/MS-009 진입 시 |
 | ADR-015 | Fleet Server Internal Architecture — Dual-Loop + Robot Session Actor | Accepted | 2026-04-13 | INT-001 ~ INT-008 | MS-005, MS-011 | `adrs/ADR-015_Fleet_Server_Internal_Architecture.md` | ADR-004/006/014 확장. Dual-Loop (5 Hz tick + Fast Path), Robot Session Actor (Digital Twin), Plugin 동기/비동기 분리, Host/Client 연동 패턴, core/probe-fleet/ 신설 |
+| ADR-016 | Probe Variant Hexagonal Architecture — 시스템 최상위 분류(hexagon) + 계약/구현/커널 3분리 + YAGNI 크레이트 승격 | Accepted | 2026-06-15 | INT-001 ~ INT-008 | 전 Milestone (특히 MS-005/MS-010/MS-011) | `adrs/ADR-016_Probe_Variant_Hexagonal_Architecture.md` | TASK-128 / PROP-001 (Approved) 근거. 룰북 R0~R4 + 목표 트리 + D1~D6. **robot hexagon 슬라이스 빌드+구동 검증 완료 (#061)** → 후속 ADR-001/004/006/013 hard reset + 나머지 크레이트 E2 점진 이주 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`

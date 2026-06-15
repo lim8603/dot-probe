@@ -7,10 +7,12 @@
 | 관련 Intent | INT-003 |
 | Phase 시리즈 | 127A → 127B (선행) → **127C (본)** → 127D |
 | 담당 | Forge + Sage |
-| 상태 | **Planned** |
+| 상태 | **Cancelled (2026-04-25 #060)** — TASK-128 (Architecture Refactoring) 산하로 흡수 |
 | 의존 | TASK-127A (인벤토리), TASK-127B (부채 정리) |
-| 시작 시점 | 127B 완료 직후 |
-| 참조 세션 | #057 (계획 수립), 세션 #057 의 옵션 비교 분석 (F vs G) |
+| 시작 시점 | 127B 완료 직후 (취소됨) |
+| Cancel 시점 | 2026-04-25 #060 |
+| 참조 세션 | #057 (계획 수립), #060 (Cancel) |
+| Cancel 사유 | device 크레이트 구조 결정 (F vs G) 의 전제가 본 TASK 진입 전 무너짐 — Probe Variant Hexagonal 룰북 미정 상태에서 4단 동치 (1 Port = 1 crate) 의 적용 범위 + 예외 정책 (probe-device 12 port 통합) 자체가 룰북 결정 항목. TASK-128 룰북 확정 후 재정의. |
 
 ---
 

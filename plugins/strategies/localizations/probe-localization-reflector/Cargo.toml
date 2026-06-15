@@ -7,10 +7,10 @@ repository.workspace = true
 description = "Reflector-based LocalizationPort implementation — SVD pose, HDOP, triangle voting (TASK-035, ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../../../core/probe-robot" }
-probe-math = { path = "../../../core/probe-math" }
-probe-device = { path = "../../../core/probe-device" }
-probe-localization = { path = "../../../core/probe-localization" }
+probe-robot = { path = "../../../../core/probe-robot" }
+probe-math = { path = "../../../../core/probe-math" }
+probe-device = { path = "../../../../core/probe-device" }
+probe-localization = { path = "../../../../ports/probe-localization" }
 
 [lints]
 workspace = true

@@ -7,10 +7,12 @@
 | 관련 Intent | INT-003 |
 | Phase 시리즈 | 127A → 127B → 127C (선행) → **127D (본)** |
 | 담당 | Forge |
-| 상태 | **Planned** |
+| 상태 | **Cancelled (2026-04-25 #060)** — TASK-128 (Architecture Refactoring) 산하로 흡수 |
 | 의존 | TASK-127C (device 크레이트 구조 확정), TASK-082 (Done), TASK-081A/B/C (Done) |
-| 시작 시점 | 127C 완료 직후 |
-| 참조 | ADR-006 §5 (설정 기반 조립), task_registry TASK-086 행 |
+| 시작 시점 | 127C 완료 직후 (취소됨) |
+| Cancel 시점 | 2026-04-25 #060 |
+| 참조 | ADR-006 §5 (설정 기반 조립), task_registry TASK-086 행, #060 (Cancel) |
+| Cancel 사유 | DeviceFactory 의 구조가 device 크레이트 구조 (TASK-127C, Cancelled) + Hexagonal 룰북 (TASK-128) 의 직접 산물. 룰북 미정 상태 진행 시 새 stale precedent 위험. TASK-128 룰북 확정 후 MS-010 Phase 3 재계획 시 본 작업 재정의. |
 
 ---
 

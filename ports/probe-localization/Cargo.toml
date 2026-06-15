@@ -7,8 +7,8 @@ repository.workspace = true
 description = "LocalizationPort trait — pluggable robot localization algorithms (ADR-013)."
 
 [dependencies]
-probe-robot = { path = "../probe-robot" }
-probe-device = { path = "../probe-device" }
+probe-robot = { path = "../../core/probe-robot" }
+probe-device = { path = "../../core/probe-device" }
 
 [lints]
 workspace = true
