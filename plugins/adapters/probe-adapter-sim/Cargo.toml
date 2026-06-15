@@ -7,7 +7,7 @@ repository.workspace = true
 description = "In-process simulation adapter — virtual robot implementing RobotAdapter trait."
 
 [dependencies]
-probe-adapter = { path = "../../../core/probe-adapter" }
+probe-adapter = { path = "../../../ports/probe-adapter" }
 probe-clock = { path = "../../../core/probe-clock" }
 serde = { workspace = true }
 serde_json = { workspace = true }

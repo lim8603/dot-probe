@@ -180,16 +180,17 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 | 대상 | 상태 |
 |------|------|
 | ports/: localization, navigation, perception (Strategy 포트) | ✅ 완료 |
+| ports/: probe-device, probe-adapter, probe-profile | ✅ 완료 (#061, 1432 tests 0 failed) |
 | plugins/strategies/: localizations, navigations, perceptions | ✅ 완료 |
 | servers/robot (hexagon 슬라이스) | ✅ 완료 |
-| ports/: probe-device, probe-adapter, probe-profile | ⏳ 미이주 (core/ 잔류) |
-| core/ 정리: probe-alarm 위치, probe-robot/probe-runtime/probe-system 분류 (D2) | ⏳ |
-| plugins/ 나머지: adapters/(위치 OK), devices/·attachments/·interfaces/·streams/·orchestration/·facilities/·services/·builtins/ — R3 종류 재배치 | ⏳ |
+| core/ 잔류: world·event·clock·math·filter·alarm·robot·runtime·system·tests (커널+도메인) | ✅ 정리됨 (D2: robot/runtime/system 은 도메인 코어로 core/ 유지) |
+| plugins/ 나머지: adapters/(위치 OK), devices/·attachments/·interfaces/·streams/·orchestration/·facilities/·services/·builtins/ — R3 종류 재배치 | ⏳ (대부분 빈 scaffold) |
 | servers/: fleet, simulation, solution, agent, order-sim (나머지 5 hexagon) | ⏳ (해당 코드 미존재 — MS 진입 시) |
+
+> **ports/ 6종 이주 완료** (#061). 모든 Port trait 계약이 `ports/`에 정렬, `core/`는 공유 커널+robot 도메인만 잔류. blast radius 큰 device/adapter 도 1432 tests 0 failed 로 검증.
 
 ## 다음 단계
 
-1. **나머지 ports 이주** — probe-device / probe-adapter / probe-profile → `ports/` (probe-device·adapter 는 의존처 多, blast radius 큼 — 신중).
-2. **ADR-001/004/006/013 hard reset** — ADR-016 정합, amendment trail 제거 (R0).
-3. plugins/ 나머지 카테고리 R3 종류 재배치 (adapters/ 는 이미 정합).
-4. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가.
+1. **ADR-001/004/006/013 hard reset** — ADR-016 정합, amendment trail 제거 (R0). (범위 합의 후 착수)
+2. plugins/ 나머지 카테고리 R3 종류 재배치 (대부분 빈 scaffold — 저위험).
+3. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가.

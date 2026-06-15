@@ -9,7 +9,7 @@ description = "Reflector-based LocalizationPort implementation — SVD pose, HDO
 [dependencies]
 probe-robot = { path = "../../../../core/probe-robot" }
 probe-math = { path = "../../../../core/probe-math" }
-probe-device = { path = "../../../../core/probe-device" }
+probe-device = { path = "../../../../ports/probe-device" }
 probe-localization = { path = "../../../../ports/probe-localization" }
 
 [lints]

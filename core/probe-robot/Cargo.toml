@@ -7,8 +7,8 @@ repository.workspace = true
 description = "RobotRuntime domain logic — state machine, kinematics, safety, path planning."
 
 [dependencies]
-probe-adapter = { path = "../probe-adapter" }
-probe-device = { path = "../probe-device" }
+probe-adapter = { path = "../../ports/probe-adapter" }
+probe-device = { path = "../../ports/probe-device" }
 probe-clock = { path = "../probe-clock" }
 probe-math = { path = "../probe-math" }
 probe-world = { path = "../probe-world" }

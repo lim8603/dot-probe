@@ -2,26 +2,24 @@
 resolver = "3"
 members = [
     "proto/probe-proto",
+    # core/ — shared kernel + robot domain (ADR-016 R2)
     "core/probe-world",
     "core/probe-event",
     "core/probe-clock",
-    "core/probe-adapter",
     "core/probe-math",
-    "core/probe-device",
+    "core/probe-filter",
+    "core/probe-alarm",
     "core/probe-robot",
     "core/probe-runtime",
     "core/probe-system",
     "core/probe-tests",
-    # ADR-016 R2: Port trait contracts live in ports/ (separated from core/)
+    # ports/ — Port trait contracts, separated from core/ (ADR-016 R2)
     "ports/probe-localization",
     "ports/probe-navigation",
     "ports/probe-perception",
-    # TASK-039: Signal filtering utilities
-    "core/probe-filter",
-    # TASK-037: Alarm management
-    "core/probe-alarm",
-    # ADR-014: Profile traits
-    "core/probe-profile",
+    "ports/probe-device",
+    "ports/probe-adapter",
+    "ports/probe-profile",
     # Communication adapters (Deprecated — plugins/interfaces/ 로 점진 통합)
     "plugins/adapters/probe-adapter-sim",
     "plugins/adapters/probe-adapter-vda5050",
