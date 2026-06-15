@@ -109,6 +109,18 @@ probe/
 └─ proto/   docs/           (worlds/  tools/ — 개념설계서 §7, 후속)
 ```
 
+#### R3 카테고리 → 종류(kind) 매핑 (2026-06-15 확정)
+
+ADR-013 의 책임 카테고리들을 R3 의 3 종류(kind) 안으로 배치한다 (plugins/ 최상위 = 정확히 3 디렉토리):
+
+| kind | 포함 카테고리 (2차 분류) | 근거 |
+|------|------------------------|------|
+| **strategies/** | localizations, navigations, perceptions, kinematics, orchestration(schedulers/routers/traffics) | 정책/알고리즘 — 한 시점 한 구현체로 교체되는 swappable 로직 |
+| **adapters/** | (vda5050, sim), interfaces(fleet/host/hmi), services(opcua/mqtt/rest), streams(video/cctv), facilities(door/elevator/charger), builtins(mcs/wms) | 외부 기술·프로토콜·시스템과의 경계 어댑트 |
+| **devices/** | bms, scanners, imus, visions, iomaps, joysticks, mcus, attachments(conveyors/lifts/manipulators) | 하드웨어 드라이버 |
+
+> **판단 유보(Master 검토 가능)**: `facilities` / `builtins` 는 "외부 시스템 연동"으로 보아 adapters/ 에 두었으나, builtins(간이 MCS/WMS)는 향후 `servers/order-sim` 과의 관계에 따라 재분류 여지 있음. `orchestration`(Fleet 스케줄링)을 strategies/ 로 둔 것도 robot 알고리즘과 동거 — 필요 시 분리 가능.
+
 ### 검증 (Part C — 얇은 수직 슬라이스)
 
 룰북 항목을 더 결정하기 *전에*, robot hexagon 하나를 목표 트리 위에 세운다: `servers/robot/` 최소 `main` + 1 Port 소비 + 기존 구현 1종을 `ports/`+`plugins/` 위치에서 물려 **컴파일 + 1 tick 구동**. `core → ports → plugins → servers` 배선이 목표 레이아웃에서 성립하면 R1~R4 가 가설에서 사실로 승격 → 본 ADR 을 Accepted 로 전환.
