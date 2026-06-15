@@ -9,7 +9,7 @@
 Probe Variant Hexagonal Architecture — 시스템 최상위 분류(hexagon) + 계약/구현/커널 3분리 + YAGNI 크레이트 승격
 
 ## 상태
-Accepted — 얇은 수직 슬라이스(robot hexagon) 컴파일 검증 완료 (2026-06-15 #061). 후속: ADR-001/004/006/013 hard reset.
+Accepted — 얇은 수직 슬라이스(robot hexagon) 컴파일 검증 완료 (2026-06-15 #061). ADR-004/006 hard reset 완료 (위치 정본 일원화), ADR-013 Superseded. ADR-001 은 구조와 직교 — 변경 없음.
 
 > **검증 기록 (2026-06-15 #061)**: `servers/robot`(probe-robot-server) 가 `ports/probe-localization` 계약을 통해 `plugins/strategies/localizations/probe-localization-reflector` 를 `Box<dyn LocalizationPort>` 로 물려 빌드 + 1 tick 구동 성공. `cargo build -p probe-robot-server` Finished / `cargo run` exit 0 / 영향 크레이트(probe-localization·reflector·probe-runtime·probe-robot-server) `cargo test` 0 failed → R1~R4 컴파일러 증명. **전체 워크스페이스 테스트(1432)는 `protoc` 미설치(probe-proto build.rs)로 미실행 — 본 결정과 무관한 환경 의존성, 별도 해소 예정.**
 
@@ -131,6 +131,6 @@ probe/
 |------|------|
 | 관련 Intent | `INT-001` ~ `INT-008` (아키텍처 토대) |
 | 관련 Milestone | 전 Milestone (특히 MS-005 / MS-010 / MS-011 직접) |
-| 관련 ADR | `ADR-001` / `ADR-004` / `ADR-006` / `ADR-013` (본 ADR 확정 후 hard reset 대상), `ADR-014` / `ADR-015` (영향 평가 대상) |
+| 관련 ADR | `ADR-013` (Superseded by 본 ADR), `ADR-004` / `ADR-006` (hard reset 완료 — 위치 정본 본 ADR 로 일원화), `ADR-001` (구조와 직교, 변경 없음), `ADR-014` / `ADR-015` (영향 평가 대상) |
 | 근거 Proposal | `members/lim8603/proposals/PROP-001_minimal_rulebook_target_tree.md` (Approved 2026-06-15) |
 | 관련 Task | `TASK-128` (Architecture Refactoring) |

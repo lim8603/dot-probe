@@ -189,8 +189,16 @@ robot hexagon LocalizationPort 수직 슬라이스 코드 전량 적용 (git mv 
 
 > **ports/ 6종 이주 완료** (#061). 모든 Port trait 계약이 `ports/`에 정렬, `core/`는 공유 커널+robot 도메인만 잔류. blast radius 큰 device/adapter 도 1432 tests 0 failed 로 검증.
 
+### 세션 #061 (이어서) — ADR hard reset (R0)
+
+- **ADR-013** → **Superseded by ADR-016** (디렉토리 룰북 대체, amendment trail 3건 제거 — device 분리↔유지 번복 포함).
+- **ADR-004** → §4 구 디렉토리 트리 + amendment box 제거, 디렉토리 정본 = ADR-016. Hexagonal/DDD/ES 핵심 결정 유지.
+- **ADR-006** → amendment 5건 제거. trait/크레이트 위치 정본 = ADR-016, ControlProfile 조립 = ADR-014. **TASK-082 device runtime 설계는 §2 본문으로 흡수** (amendment 프레이밍만 제거, 내용 보존).
+- **ADR-001** → 구조와 직교(amend 이력 0) → **변경 없음**. probe-adapter 최종 명명(adapter↔interface)은 미결 룰북 항목.
+- adr_registry + ADR-016 status/관련ADR 동기화. 순수 문서 변경(코드 0).
+
 ## 다음 단계
 
-1. **ADR-001/004/006/013 hard reset** — ADR-016 정합, amendment trail 제거 (R0). (범위 합의 후 착수)
-2. plugins/ 나머지 카테고리 R3 종류 재배치 (대부분 빈 scaffold — 저위험).
+1. plugins/ 나머지 카테고리 R3 종류 재배치 (devices/·interfaces/ 등 — 대부분 빈 scaffold, 저위험).
+2. probe-adapter 명명(adapter↔interface) 룰북 항목 결정 (DD-002 잔여).
 3. 보류 milestone(MS-005/010 Phase2~3/011) 룰북 영향 재평가.

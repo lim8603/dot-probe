@@ -34,12 +34,10 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: §1.1~§1.6 에 명시된 trait 위치 — 예를 들어 §1.1 의 `core/probe-robot/src/port.rs`, §1.2 의 `core/probe-robot/src/device.rs (예정)`, §1.3 의 `core/probe-robot/src/attachment.rs (예정)` — 는 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 갱신됨. ADR-013 에서는 "1 Port trait = 1 슬롯 = 1 core 크레이트" 룰을 채택하여 모든 trait 이 별도 `core/probe-{slot}/` 크레이트에 위치한다. 현재 분리된 trait 들: `core/probe-localization/`, `core/probe-navigation/`, `core/probe-perception/`. 나머지 trait 들은 해당 MS/TASK 진입 시점에 점진 분리된다. **Port trait 패턴 자체, 6 카테고리 Port 분류, 설정 기반 조립, RT/tokio 분리 등 §1~§7 의 핵심 결정은 모두 유효**. 단지 trait 들의 *위치* 가 ADR-013 으로 갱신된 것.
->
-> **Amendment 2026-04-16 (ADR-013 Phase 3)**: §4 의 디렉토리 구조에서 구현체 카테고리 폴더들이 루트에서 `plugins/` 하위로 이동됨. 예: `algorithms/localizations/` → `plugins/localizations/`, `devices/` → `plugins/devices/`. core 크레이트 명명도 `core/probe-port-{slot}/` → `core/probe-{slot}/` 로 갱신됨. 상세는 ADR-013 Amendment 2026-04-16 참조.
->
-> §3 의 `ControlProfile` 위치/구조는 ADR-014 (Bundle Architecture) 에서 추가로 명시될 예정 (Phase 2).
->
+> **위치 정본 (ADR-016, 2026-06-15).** §1~§7 의 Port trait 들의 *위치* 는 ADR-016 (Probe Variant Hexagonal Architecture) 을 따른다 — 모든 Port 계약은 `ports/probe-{slot}/` 에 위치 (R2), 구현체는 `plugins/{strategies,adapters,devices}/` (R3), "1 슬롯 = 1 core 크레이트" 4단 동치는 R4 로 약화(1 Port = 1 모듈 기본). §3 `ControlProfile` 의 위치/조립은 ADR-014 (Bundle Architecture). **본 ADR 의 핵심 결정 — Port trait 패턴, 6 카테고리 Port 분류, 설정 기반 조립, RT/tokio 분리, ControlRuntime 패턴 — 은 모두 유효.** (R0 hard reset: ADR-013 관련 위치 amendment 2건 제거, 위치 정본은 ADR-016 으로 일원화.)
+
+### §2 디바이스 갱신 구조 (확정 — TASK-082)
+
 
 ## 1. Port Trait 전체 목록
 
@@ -169,7 +167,7 @@ RobotProcess
 
 ---
 
-> **Amendment 2026-04-10 (ADR-014)**: 본 §3 의 `ControlProfile` trait 의 *위치/구조* 는 ADR-014 (Bundle Architecture) 에 의해 정의됨. ControlProfile 은 별도 trait 크레이트 `core/probe-port-control-profile/` 에 위치하며 (ADR-013 의 슬롯 단위 룰), 구체 type-level 조립은 `bundles/robot-bundle-{model}/` 크레이트의 `ControlProfile` 구현체에서 한다. **§3 의 핵심 (ControlRuntime\<T\> 패턴, MobileProfile/AttachmentProfile/ManipulatorProfile 분류) 은 모두 유효**, 단지 ControlProfile 이 어디에 정의되고 어떻게 조립되는지가 ADR-014 에 명시된 것. 이기종 fleet 운영 (한 fleet-bundle 이 여러 robot-bundle 에 의존) 은 ADR-014 §결정 §2 참조.
+> **ControlProfile 정본 (ADR-014).** §3 의 `ControlProfile` trait 의 위치/구조는 ADR-014 (Bundle Architecture) 가 정의한다 — 계약은 `ports/probe-profile`, 구체 type-level 조립은 `bundles/robot-bundle-{model}/` 의 구현체. **§3 핵심 (ControlRuntime\<T\> 패턴, Mobile/Attachment/ManipulatorProfile 분류) 은 모두 유효.** 이기종 fleet (한 fleet-bundle 이 여러 robot-bundle 에 의존) 은 ADR-014 §결정 §2. (R0 hard reset: amendment 프레이밍 제거, 위치 정본 일원화.)
 
 ## 3. 공통 제어 골격 — ControlRuntime\<T\>
 
@@ -189,72 +187,9 @@ ManipulatorProfile → 협동로봇 (관절 기구학)
 
 ---
 
-> **Amendment 2026-04-10 (ADR-013)**: 본 §4 의 디렉토리 트리는 ADR-013 에 의해 갱신됨. 핵심 변화: (1) 모든 구현체 카테고리가 `plugins/` 아래에 배치 (`plugins/localizations/`, `plugins/devices/`, `plugins/attachments/`, `plugins/kinematics/`, `plugins/orchestration/`, `plugins/facilities/`, `plugins/builtins/`, `plugins/services/`, `plugins/streams/`, `plugins/interfaces/` 등). (2) 각 카테고리 안에 슬롯 폴더로 세분화. (3) `externals/` → `builtins/` (간이 상위 시스템 서버), `interfaces/` 에 `host-interface` 슬롯 추가 (Fleet↔상위 시스템 통신). 현재 디렉토리는 ADR-013 §결정 의 카테고리 세트를 따른다. **§4 의 의도 (core 에는 trait 만, 구현체는 별도 크레이트) 와 명명 패턴 (`probe-{slot}-{name}`) 은 그대로 유효**.
-
 ## 4. 크레이트 구조
 
-```
-core/                           (Port Trait만 — 도메인 계층)
-  ├── probe-world
-  ├── probe-event
-  ├── probe-clock
-  ├── probe-adapter
-  ├── probe-robot               (알고리즘/디바이스/Attachment/통신 Port Trait)
-  ├── probe-runtime             (스레드/태스크 인프라)
-  ├── probe-orchestrator        (미션, Task DAG)
-  ├── probe-math
-  ├── probe-system              (OS 리소스 모니터링 유틸)
-  └── probe-tests
-
-devices/                        (디바이스 구현체 크레이트)
-  ├── probe-device-r2000/
-  ├── probe-device-realsense/
-  ├── probe-device-bms-can/
-  ├── probe-device-modbus/
-  ├── probe-device-hilscher/
-  ├── probe-device-virtual/     (시뮬용 전 카테고리)
-  └── ...
-
-attachments/                    (Attachment 구현체 크레이트)
-  ├── probe-attachment-conveyor-io/
-  ├── probe-attachment-lift-hydraulic/
-  ├── probe-attachment-cobot-ur/
-  ├── probe-attachment-virtual/
-  └── ...
-
-adapters/                       (통신 어댑터)
-  ├── probe-adapter-vda5050/
-  ├── probe-adapter-sim/
-  ├── probe-adapter-custom/
-  ├── probe-service-opcua/
-  └── ...
-
-plugins/                        (Fleet 확장 플러그인)
-  ├── probe-plugin-scheduler/
-  ├── probe-plugin-traffic/
-  ├── probe-plugin-mcs/         (간이 MCS)
-  ├── probe-plugin-wms/         (간이 WMS)
-  ├── probe-plugin-facility/    (시설 연동 프레임워크)
-  ├── probe-facility-door-plc/
-  ├── probe-facility-elevator/
-  └── ...
-
-servers/                        (앱 바이너리)
-  ├── solution/
-  ├── fleet/
-  ├── robot/                    (단일 바이너리 + ModelConfig.toml)
-  ├── simulation/
-  ├── agent/
-  └── host-sim/
-
-client/                         (React + TypeScript + WASM)
-  └── WebGL 공통 렌더링 엔진
-        ├── 관제 뷰
-        ├── 맵 편집기 뷰
-        ├── 시뮬레이션 뷰
-        ├── 주행 뷰
-        └── 키오스크 뷰 (구역별 대형 스크린)
-```
+> 크레이트/디렉토리 구조의 정본은 **ADR-016 (Probe Variant Hexagonal Architecture)** 이다: 공유 커널은 `core/`, Port 계약은 `ports/probe-{slot}/`, 구현체는 종류별 `plugins/{strategies,adapters,devices}/`, hexagon 바이너리는 `servers/{robot,simulation,fleet,solution,agent,order-sim}/`, 프론트엔드는 `client/`. **§4 의 의도 (core 에는 trait 만, 구현체는 별도 크레이트) 와 명명 패턴 (`probe-{slot}-{name}`) 은 그대로 유효** — 단 위치/그룹화는 ADR-016 R1~R4 로 갱신. (R0 hard reset: 구 크레이트 트리 + ADR-013 amendment box 제거, 위치 정본 ADR-016 일원화.)
 
 ---
 
