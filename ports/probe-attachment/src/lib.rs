@@ -28,6 +28,7 @@ pub mod gripper;
 pub mod lift;
 pub mod manipulator;
 pub mod types;
+pub mod valve;
 
 pub use attachment::AttachmentPort;
 pub use conveyor::{ConveyorCapability, ConveyorMotion, ConveyorPort, StubConveyor};
@@ -35,3 +36,4 @@ pub use gripper::{GripMotion, GripperCapability, GripperPort, StubGripper};
 pub use lift::{LiftCapability, LiftMotion, LiftPort, StubLift};
 pub use manipulator::{ManipulatorCapability, ManipulatorPort, StubManipulator};
 pub use types::{AttachmentError, AttachmentState, AttachmentType, ControlMode};
+pub use valve::{StubValveController, ValveControllerCapability, ValveControllerPort};
