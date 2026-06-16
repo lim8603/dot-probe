@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **보류 해제 (#061) + 문서 정합화 (#062)** — ADR-016 룰북 확정으로 MS-005 / MS-010 Phase2~3 / MS-011 / MS-003(TASK-014) UNBLOCK. #062 에서 4 milestone + 2 registry 를 ADR-016/017 정합화. 우선순위 선택 대기 |
-| 활성 Task | **없음** — TASK-128 **Done** (2026-06-15 #062, Human Review Pass). 다음: 보류 해제 milestone 우선순위 선택 (MS-003 TASK-014 / MS-005 / MS-010 Phase2~3 / MS-011) |
-| 상태 | **Green** — 룰북 확립으로 보류 해제. 신규 PC Rust+protoc 설치, 전체 워크스페이스 통과 |
+| 활성 Milestone | **MS-010 (Device & Attachment Framework) — Phase 1 완료 (#063)** — 행동 포트(TASK-081A~C/089B/107/108) + 인프라(TASK-082) + JoystickThread(TASK-083) 전부 Done. 잔여: Phase 2(TASK-084 Attachment Ports → 109/085) → Phase 3(086~088) |
+| 활성 Task | **없음** — TASK-082 + TASK-083 **Done** (2026-06-16 #063). 다음: MS-010 Phase 2 TASK-084 (Attachment Ports) |
+| 상태 | **Green** — MS-010 Phase 1 완료. 전체 워크스페이스 build 통과 + 1455 tests 0 failed (PROTOC 설정) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-06-15 |
+| 마지막 갱신일 | 2026-06-16 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-06-15_002.md (#062) |
+| 참조 세션 로그 | session_2026-06-16_001.md (#063) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -84,11 +84,12 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#062 완료: 보류 milestone 문서 ADR-016/017 정합화 + TASK-128 Review Pass → Done.** 다음 우선 행동:
+**#063: MS-010 Phase 1 완료 — TASK-082 + TASK-083 Done.** 다음 우선 행동:
 
-1. **보류 해제 milestone 우선순위 선택** — MS-003(TASK-014, DB) / MS-005(Fleet) / MS-010 Phase2~3(Device) / MS-011(External). 전부 UNBLOCK + 문서도 ADR-016 정합화 완료 → 어느 것이든 바로 진입 가능.
-2. (선택) follow-up — TASK-129(SimulatorControlPort) / TASK-130(SimAdapter/SimRobot struct de-sim) / 나머지 22 크레이트 E2 점진 이주는 per-MS 진입 시.
-3. (환경) `--workspace` 빌드 시 `$env:PROTOC` 지정 필요.
+1. **MS-010 Phase 2 — TASK-084 (Attachment Ports)** — AttachmentPort/ConveyorPort/LiftPort/ManipulatorPort + AttachmentState → `ports/` (ADR-016 R2). 진입 시 D2(정확한 크레이트 위치) 확정 필요. 이후 TASK-109(ValveControllerPort) / TASK-085(ControlRuntime\<T\>).
+   - (병행 가능) **Teleop 3계층 (ADR-018)** — TASK-131(JoyAxes 원시축 amendment, 독립) → TASK-132(gilrs 드라이버) → TASK-133(TeleopBinding, TASK-084/085 의존). TASK-131 은 지금 바로 가능.
+2. (드리프트) **clippy 1.96.0 신규 lint** — `core/probe-robot/src/motion.rs:1062` `unnecessary_trailing_comma` 1건 (TASK-083 무관, 선행 드리프트). CI `-D warnings` gate 영향 → TASK-123 류 후속 미니 정리 후보.
+3. (환경) `--workspace` 빌드/테스트 시 `$env:PROTOC` 지정 필요 (`winget` protoc 경로). probe-device/probe-runtime 단독은 protoc 불필요.
 
 > 룰북(R0~R4) + 목표 트리 + D1~D6 은 **ADR-016 (Accepted)** 에 확정. #060 의 개별 결정 후보 목록(분류축/디렉토리/명명/4단 동치 등)은 PROP-001→ADR-016 으로 해소됨.
 
@@ -97,6 +98,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #063 (2026-06-16, MS-010 Phase 1 완료 — TASK-082 + TASK-083 Done)**: Human "MS-010 진행하자". (1) **TASK-082 종결**: registry In Progress vs task Review 불일치 발견 → `cargo test` 그린 확인 → 구현·리뷰는 #056 완료, Phase D(docs sync)만 잔여였음 → 5문서 동기화 → **TASK-082 Done**. (2) **TASK-083 (JoystickThread)** 단일 세션 A→B→C→D: Essence Q1~Q7 Human 승인 (Q3 staleness OR deadman→중립, Q6 control 중재 후속 분리). **Phase A** `ports/probe-device/src/joystick/` 4-파일 slot (JoyAxes/JoyButtons/JoystickCapability/JoystickState + JoystickPort: DeviceInfo + StubJoystick 풀스택 + StubJoystickNone, 13번째 device 포트, 16 tests). **Phase B** `core/probe-runtime/src/joystick_thread.rs` — 전용 std::thread RT(safety_thread 골격 재사용), JoystickCommand + SharedJoystickState + spawn + joystick_loop **staleness/deadman fail-safe→NEUTRAL** + catch_unwind, 6 tests. **Phase C** RobotProcess `attach_joystick` post-spawn + `joystick_command` + shutdown join 순서(device→joystick→supervisor→control→safety) + 1 통합 test. **검증**: workspace 1432 → **1455 tests (+23)**, 2-crate clippy 0, fmt clean, 전체 워크스페이스 build 통과(PROTOC). float_cmp 15건은 literal pass-through 로 fn-level `#[allow]`+RATIONALE (Appendix C 패턴). (3) **ADR-018 (Teleop Input Binding) Accepted** — Human 현장 경험("게임패드 매핑이 키네마틱스×어태치먼트마다 달랐다") 반영: 패드 입력 매핑을 3계층 분리(① JoystickPort 원시 입력·불변 / ② gilrs 게임패드 드라이버·보편 / ③ TeleopBinding ModelConfig·모델별). JoyAxes 차량의미축은 원시축으로 amendment 필요(TASK-131), gilrs 드라이버(TASK-132), TeleopBinding(TASK-133) 신규 등록. deadman=enable 버튼 홀드(teleop_twist_joy 선례). ⚠️ 선행 드리프트: probe-robot/motion.rs:1062 clippy 1.96.0 신규 lint 1건(무관).
 - **세션 #062 (2026-06-15, 보류 milestone 정합화 + TASK-128 Done)**: 대기 MS/TASK 문서를 ADR-016/017 룰북에 대조(5 병렬 감사) → **MS-010**(R4 단일크레이트+R3 `plugins/devices/`, ADR-013→016 인용 이관, §3.2 크레이트구조 교체), **MS-011**(별도크레이트→`ports/`모듈+`plugins/adapters/`, `probe-adapter*`/`RobotAdapter`→fleet-interface/FleetInterfacePort, `builtins/`→`plugins/adapters/builtins/`), **MS-005**(`core/`→`ports/` Trait, orchestration→`plugins/strategies/`, Fleet sim-agnostic), **MS-003**(ADR-017 Solution=`SimulatorControlPort` driver 책임 본문 신설 — GAP 해소), **task/milestone registry**(naming/unblock/현재-진실 주석) 정합화. **Review(Sage) 실측**: `ports/` 6종·`RobotAdapter`/`probe-adapter` 잔존 0·ADR-013 Superseded·git 9커밋 일관 → 검증기준 6/6 → **Human Review Pass → TASK-128 Done**. F1(Cargo.toml:23 주석 정정). 코드 0(docs-only).
 - **세션 #061 (2026-06-15, TASK-128 진행 방식 전환 + ADR-016 Accepted + robot 슬라이스 검증)**: 7주 공백 후 재개. AI(4.8) 진단 — churn 의 원인은 틀린 결정이 아니라 **middle-out 시공(servers/ 공백) + 층 안정성 역전(amendment trail) + 박스 개수 드리프트(#060 "5 hexagon"조차 §6.1 7컴포넌트 중 solution/client 누락) + 4단 동치 과명세**. → **PROP-001** (최소 룰북 R0~R4 + 목표 트리 + 얇은 슬라이스 검증 + D1~D6) 작성 → Master "권고대로 다 승인". → **ADR-016 (Probe Variant Hexagonal Architecture)** 신설. **검증**: 신규 PC Rust 툴체인 설치(winget Rustlang.Rustup) 후 robot hexagon 수직 슬라이스 — `core/probe-localization`→`ports/`, reflector→`plugins/strategies/`, `servers/robot` 신규 — `cargo build/run` 성공(exit 0, 1 tick) + 영향 4 크레이트 test 0 failed → **R1~R4 컴파일러 증명, ADR-016 Accepted**. E2(Strangler Fig) 첫 씨앗, 나머지 22 크레이트 기존 위치 유지(회귀 0). ⚠️ protoc 미설치로 전체 워크스페이스(1432) 미실행. 미커밋. 산출물: PROP-001, ADR-016, adr_registry, TASK-128, 슬라이스 코드, project_state/my_state/세션로그.
 - **세션 #060 (2026-04-25, 긴급 스프린트 전면 취소 + TASK-128 신설)**: TASK-127B Phase B2 (probe-adapter*→interface* 리네임) 착수 직전, 디렉토리/명명 충돌 해결 과정에서 두 본질 발견. **(1) Hexagonal 정통/변종 의식화 누락**: AI/Human 이 Adapter/Interface/Port 단어 정의 다르게 사용 + 정통 driving/driven 이 Probe 양방향 도메인에 부적합 + Strategy/Adapter Pattern 이 분류축에 혼합. **(2) 5 hexagon 비대칭 시스템**: probe_concept_design.md §6 (line 322-330) + §7 (line 481-488) 재확인 → fleet (관제) / robot (주행) / simulator (주행시뮬, robot 코드 공유) / agent (SW 에이전트, OTA 운영) / host (order-sim, MES/MCS 시뮬) — 도메인 3 + 외부시뮬 1 + 운영 1 의 비대칭. Human 결정: 긴급 스프린트 전면 취소 (TASK-127A Done 유지, 127B/C/D Cancelled) + **TASK-128 Architecture Refactoring 신설 (long-running, In Progress)** + 룰북 확정 전까지 다른 TASK 진행 보류. 코드 변경 0. 산출물: TASK-128.md 신규, 127B/C/D Cancelled 처리, task_registry/project_state/my_state 동기화, 세션 로그 #060.

@@ -10,7 +10,7 @@
 |------|------|
 | Milestone ID | MS-010 |
 | 관련 Intent | INT-003 (Robot Control & Simulation) |
-| 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
+| 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016), **ADR-018 (Teleop Input Binding — JoystickPort 후속 3계층)** |
 | 의존 | MS-004 (Robot Control Enrichment) |
 | 상태 | Planned |
 | Task 범위 | TASK-081 ~ TASK-089 + TASK-107~110 |
@@ -53,8 +53,8 @@ Port 계약과 구현(드라이버)을 한곳에 섞으면 디바이스 추가�
 | TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) | **Done (2026-04-25 #055)** | 단일 세션 A→B→C. `protective_stop/` + `power_state/` 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 (행동 요약 포트). SafetyZone 4 variants (HW/SW/Warning/Custom, `Ord` derive — 긴급도 순). 9 Port `: DeviceInfo` 통일. workspace 1310 → 1355 tests (+45), clippy 0, fmt clean. 호출처 touch 0 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) | **Done (2026-04-25 #055)** | ADR-012 Layer 1 5종 완성. 12 Port DeviceInfo 통일. workspace 1355 → 1397 tests (+42), clippy 0, fmt clean |
 | TASK-089B | BrakePort + power-logic 옵션 (Off-브레이크 / On-브레이크 fail-safe semantic) | **Done (2026-04-24 #050)** | `probe-device::brake` 모듈 4 files + error.rs 수정. 단일 세션 A→B→C. StubBrake + StubBrakeNone. workspace 1213 → 1247 tests (+34), clippy 0 warnings. 후속: Safety runtime 통합 + DeviceInfo supertrait 흡수 (TASK-081A 진행 중) |
-| TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | Planned | probe-runtime 확장, reconnect/health check. Connectable lifecycle 은 본 TASK 범위 |
-| TASK-083 | JoystickThread RT 스레드 (10ms 전용) + DeviceTask\<Connectable\> | Planned | probe-runtime, 전용 OS 스레드 |
+| TASK-082 | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable lifecycle) | **Done (2026-06-16 #063)** | `device_task.rs` + `device_manager.rs` 신규 + DeviceDriver/Connectable trait + 이중 카운터 + auto_connect + RobotProcess 통합. 착수 #055, 구현+리뷰 #056, 종결 #063. workspace → 1432 tests (+24), clippy 0 |
+| TASK-083 | JoystickThread RT 스레드 (10ms 전용) + JoystickPort | **Done (2026-06-16 #063)** | 단일 세션 A→B→C→D. `joystick/` 4-파일 slot (13번째 device 포트) + `joystick_thread.rs` 전용 std::thread (staleness/deadman fail-safe→NEUTRAL) + RobotProcess attach_joystick post-spawn 통합. workspace 1432 → 1455 tests (+23), clippy 0. 후속: control auto/manual 중재 |
 
 ### 1.1 2-Layer Device 추상화
 
@@ -87,6 +87,16 @@ Layer 2 — 하드웨어 상세 (실로봇 어댑터가 확장)
 - `SensorUpdateTask` — IoMapPort 폴링 + relay 디바이스 일괄 갱신 (tokio task) → TASK-082
 - `DeviceManager` — Connectable 디바이스 라이프사이클 (connect, health check, reconnect) → TASK-082
 - `JoystickThread` — 전용 RT 스레드 (10ms), 지연 허용 불가 → TASK-083
+
+### 1.5 Teleop Input Binding (ADR-018) — JoystickPort 후속 3계층
+
+TASK-083 으로 JoystickPort + JoystickThread(원시 입력 + staleness/deadman fail-safe) 완성. 게임패드 매핑이 **키네마틱스 × 어태치먼트 조합마다 달라** 바인딩을 데이터(ModelConfig)로 집약하는 3계층 구조를 ADR-018 로 확정:
+
+| 계층 | Task | 내용 |
+|------|------|------|
+| ① 원시 입력 디바이스 | **TASK-131** | `JoyAxes` 차량 의미축 → 원시 패드 축(left/right stick + triggers) amendment + 표준 게임패드 버튼 인덱스 |
+| ② 보편 게임패드 드라이버 | **TASK-132** | `plugins/devices/probe-device-gamepad` (gilrs, Xbox/PS/Switch 정규화 + deadman=enable 버튼) |
+| ③ 모델별 바인딩 프로파일 | **TASK-133** | TeleopBinding (ModelConfig.toml) — 키네마틱스별 축 + 어태치먼트 버튼 라우팅 + auto/manual 중재 |
 
 ### 1.4 TASK-034와의 경계
 

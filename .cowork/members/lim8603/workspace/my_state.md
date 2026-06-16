@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **보류 해제 (#061) + 문서 정합화 (#062)** — ADR-016 룰북 확정으로 MS-005/010 Phase2~3/011/003 UNBLOCK. #062 에서 보류 milestone 문서 ADR-016/017 정합화 + **TASK-128 Done (Review Pass)**. 다음: 보류 해제 milestone 우선순위 선택 |
-| 마지막 갱신일 | 2026-06-15 (#062) |
-| 참조 세션 로그 | session_2026-06-15_002.md (#062) |
+| 활성 Milestone | **MS-010 Phase 1 완료 (#063)** — 행동 포트 + 인프라(TASK-082) + JoystickThread(TASK-083) 전부 Done. 다음: Phase 2 TASK-084 (Attachment Ports) |
+| 마지막 갱신일 | 2026-06-16 (#063) |
+| 참조 세션 로그 | session_2026-06-16_001.md (#063) |
 
 ---
 
@@ -38,6 +38,11 @@
 | TASK-081B | VisionPort + IoMapPort 신규 정의 — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-24 #053)** | 100% (단일 세션 A→B→C 완료. vision/ + iomap/ 각 4-파일 slot 모듈 8 신규 + Point3D/CameraIntrinsics `crate::types` 승격 + error.rs 3 variants. VisionFrame 3 variants / IoMap HashMap. 7 Port `: DeviceInfo` 통일 완성. workspace 1256 → 1310 tests (+54), clippy 0, fmt clean. 호출처 touch 0) | 없음 |
 | TASK-107 | Layer 1: Protective Stop/Power 행동 포트 (ProtectiveStopPort, PowerStatePort) — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-25 #055)** | 100% (단일 세션 A→B→C 완료. protective_stop/ + power_state/ 각 4-파일 slot 모듈 8 신규. Telemetry frame 미적용 (행동 요약 포트). SafetyZone 4 variants (HW/SW/Warning/Custom, Ord derive). 9 Port `: DeviceInfo` 통일. workspace 1310 → 1355 tests (+45), clippy 0, fmt clean. 호출처 touch 0. Human 리뷰 승인) | 없음 |
 | TASK-108 | Layer 1: Operational 행동 포트 (IdentificationPort, IndicatorPort, PositionFeedbackPort) — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-04-25 #055)** | 100% (단일 세션. identification/ + indicator/ + position_feedback/ 각 4-파일 12 신규. IndicatorPort = 유일한 출력 포트. ADR-012 Layer 1 5종 완성. 12 Port DeviceInfo 통일. workspace 1355 → 1397 tests (+42), clippy 0, fmt clean. Human 리뷰 승인) | 없음 |
+| TASK-082 | SensorUpdateTask + DeviceManager (Connectable lifecycle) — MS-010 Phase 1 인프라 | MS-010 (Phase 1) | **Done (2026-06-16 #063)** | 100% (착수 #055, 구현+리뷰 #056, Phase D 종결 #063. `device_task.rs` + `device_manager.rs` 신규 + DeviceDriver/Connectable trait + 이중 카운터 + auto_connect + RobotProcess 통합. workspace → 1432 tests (+24), clippy 0. #063 에서 그린 재확인 후 docs sync) | 없음 |
+| TASK-083 | JoystickThread RT 스레드 (10ms 전용) + JoystickPort — MS-010 Phase 1 | MS-010 (Phase 1) | **Done (2026-06-16 #063)** | 100% (단일 세션 A→B→C→D. joystick/ 4-파일 slot(13번째 포트) + joystick_thread.rs 전용 std::thread staleness/deadman fail-safe→NEUTRAL + RobotProcess attach_joystick. workspace 1432 → 1455 tests (+23), clippy 0, fmt clean. Essence Q1~Q7 Human 승인) | 없음 |
+| TASK-131 | JoyAxes amendment — 차량 의미축 → 원시 게임패드 축 (ADR-018 ①) | MS-010 | **Planned (2026-06-16 #063)** | 0% (TASK-083 후속, 독립 진입 가능) | 없음 |
+| TASK-132 | probe-device-gamepad 드라이버 (gilrs, ADR-018 ②) | MS-010 | **Planned (2026-06-16 #063)** | 0% (TASK-131/086 의존) | 없음 |
+| TASK-133 | TeleopBinding — 모델별 입력 바인딩 프로파일 (ADR-018 ③) | MS-010 | **Planned (2026-06-16 #063)** | 0% (TASK-131/084/085/086 의존) | 없음 |
 | TASK-127A | 긴급 스프린트 — Deferred Decision Audit | MS-004 (Infra/Quality) | Done (2026-04-25 #058) | 100% (`deferred_decisions_inventory.md` 6 entries 보존, TASK-128 룰북 결정 시 재참고) | 없음 |
 | TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | MS-004 (Infra/Quality) | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | B0/B1/B4 산출물 보존 (Rule 1+2, TASK-081D stale 정리, slot_common 메모리). B2/B3/B5 미실행 | TASK-128 룰북 |
 | TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | MS-010 | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 4단 동치 예외 정책이 룰북 결정 항목 | TASK-128 룰북 |

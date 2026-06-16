@@ -6,11 +6,11 @@
 | 관련 Milestone | MS-010 (Device & Attachment Framework) |
 | 관련 Intent | INT-003 |
 | 담당 | Forge |
-| 상태 | **Review** |
+| 상태 | **Done (2026-06-16 #063)** |
 | 의존 | TASK-081A (Done), TASK-028 (Done) |
 | 시작일 | 2026-04-25 |
-| 완료일 | — |
-| 참조 세션 | #055 (Phase A), #056 (Phase B~D) |
+| 완료일 | 2026-06-16 |
+| 참조 세션 | #055 (Phase A), #056 (Phase B~D 구현+리뷰), #063 (Phase D 종결) |
 
 ---
 
@@ -70,7 +70,7 @@ driver 인스턴스 생성(Factory)은 TASK-086 범위. 본 TASK는 Stub driver�
 | **B** | `probe-runtime`: DeviceTask + SensorUpdateTask + DeviceManager + 이중 카운터 + auto_connect | **Done** (#056) |
 | **C** | RobotProcess에 DeviceManager 통합 + Stub 기반 lifecycle 테스트 | **Done** (#056) |
 | **R** | 셀프 리뷰 + Human 리뷰 | **Done** (#056) |
-| **D** | Docs & Sync | **In Progress** (#056) |
+| **D** | Docs & Sync | **Done** (#063) — registry/milestone/project_state 동기화. 재개 시 `cargo test -p probe-device -p probe-runtime` 그린 재확인 (probe-device 56 + probe-runtime 통과, 0 failed) |
 
 ---
 
