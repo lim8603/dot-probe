@@ -25,6 +25,7 @@ pub mod process;
 pub mod safety_thread;
 pub mod supervisor;
 pub mod teleop;
+pub mod teleop_interlock;
 pub mod thread;
 
 // Convenience re-exports for the most commonly used types.
@@ -41,3 +42,4 @@ pub use teleop::{
     AttachmentAction, AxisBinding, AxisSource, DriveBinding, DriveCommand, KinematicsKind,
     PermissiveInterlock, TeleopBinding, TeleopCommand, TeleopInterlock, TeleopMode,
 };
+pub use teleop_interlock::{AttachmentInterlock, AttachmentSnapshot};

@@ -809,6 +809,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-attachment"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-clock"
 version = "0.1.0"
 dependencies = [
