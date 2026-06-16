@@ -7,8 +7,12 @@
 //!
 //! A joystick is polled on a dedicated RT thread (`JoystickThread`, 10 ms)
 //! rather than a tokio task — manual driving is latency-sensitive. See
-//! [`JoystickPort`] for the read contract, [`JoystickState`] for the
+//! [`JoystickPort`] for the read contract, [`JoystickState`] for the raw
 //! snapshot, and [`StubJoystick`] for the test driver.
+//!
+//! The state is **raw** (physical sticks/triggers/buttons) — mapping it onto
+//! vehicle or attachment commands is the per-model `TeleopBinding` layer
+//! (ADR-018).
 
 pub mod port;
 pub mod stub;
@@ -16,7 +20,7 @@ pub mod types;
 
 pub use port::JoystickPort;
 pub use stub::{StubJoystick, StubJoystickNone};
-pub use types::{JoyAxes, JoyButtons, JoystickCapability, JoystickState};
+pub use types::{JoyButtons, JoyStick, JoyTriggers, JoystickCapability, JoystickState, button};
 
 #[cfg(test)]
 mod tests {
@@ -25,60 +29,85 @@ mod tests {
     use crate::driver::{Connectable, DeviceDriver};
     use crate::types::SensorStatus;
 
-    // ── JoyAxes ────────────────────────────────────────────
+    // ── JoyStick ───────────────────────────────────────────
 
     #[test]
     #[allow(clippy::float_cmp)]
-    // RATIONALE: bit-exact sentinel — comparing the `NEUTRAL` constant's
-    // `0.0` fields against the literal `0.0`. No arithmetic; tolerance would
-    // only hide a constant defined wrong.
-    fn axes_neutral_is_zero() {
-        let n = JoyAxes::NEUTRAL;
-        assert_eq!(n.longitudinal, 0.0);
-        assert_eq!(n.lateral, 0.0);
-        assert_eq!(n.yaw, 0.0);
-        assert_eq!(n.throttle, 0.0);
-        assert_eq!(JoyAxes::default(), JoyAxes::NEUTRAL);
+    // RATIONALE: bit-exact sentinel — `CENTER`'s `0.0` fields vs literal
+    // `0.0`. No arithmetic; tolerance would only hide a wrong constant.
+    fn stick_center_is_zero() {
+        let c = JoyStick::CENTER;
+        assert_eq!(c.x, 0.0);
+        assert_eq!(c.y, 0.0);
+        assert_eq!(JoyStick::default(), JoyStick::CENTER);
     }
 
     #[test]
     #[allow(clippy::float_cmp)]
-    // RATIONALE: literal pass-through — `sanitized` clamps to exact
-    // boundaries (`1.0` / `-1.0`) or passes in-range literals through
-    // unchanged, so byte-exact equality is the correct assertion.
-    fn axes_sanitized_clamps_range() {
-        let a = JoyAxes::sanitized(2.0, -3.0, 0.5, -0.5);
-        assert_eq!(a.longitudinal, 1.0);
-        assert_eq!(a.lateral, -1.0);
-        assert_eq!(a.yaw, 0.5);
-        assert_eq!(a.throttle, -0.5);
+    // RATIONALE: literal pass-through — `sanitized` clamps to exact bounds
+    // or passes in-range literals through unchanged.
+    fn stick_sanitized_clamps_and_maps_nonfinite() {
+        let a = JoyStick::sanitized(2.0, -3.0);
+        assert_eq!(a.x, 1.0);
+        assert_eq!(a.y, -1.0);
+
+        let b = JoyStick::sanitized(f64::NAN, f64::INFINITY);
+        assert_eq!(b.x, 0.0);
+        assert_eq!(b.y, 0.0);
+
+        let c = JoyStick::sanitized(0.5, -0.25);
+        assert_eq!(c.x, 0.5);
+        assert_eq!(c.y, -0.25);
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
-    // RATIONALE: bit-exact sentinel — verifies NaN/Inf collapse to exactly
-    // `0.0` and an in-range literal passes through unchanged.
-    fn axes_sanitized_maps_nan_and_inf_to_zero() {
-        let a = JoyAxes::sanitized(f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.3);
-        assert_eq!(a.longitudinal, 0.0);
-        assert_eq!(a.lateral, 0.0);
-        assert_eq!(a.yaw, 0.0);
-        assert_eq!(a.throttle, 0.3);
+    fn stick_magnitude() {
+        let s = JoyStick::sanitized(0.3, 0.4);
+        assert!((s.magnitude() - 0.5).abs() < 1e-9);
+        assert!(JoyStick::CENTER.magnitude() < 1e-12);
     }
 
-    // ── JoyButtons ─────────────────────────────────────────
+    // ── JoyTriggers ────────────────────────────────────────
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    // RATIONALE: literal pass-through — triggers clamp to `[0, 1]` exact
+    // bounds; negative and NaN collapse to `0.0`.
+    fn triggers_sanitized_clamps_unipolar() {
+        let t = JoyTriggers::sanitized(-0.5, 2.0);
+        assert_eq!(t.left, 0.0);
+        assert_eq!(t.right, 1.0);
+
+        let n = JoyTriggers::sanitized(f64::NAN, 0.3);
+        assert_eq!(n.left, 0.0);
+        assert_eq!(n.right, 0.3);
+
+        assert_eq!(JoyTriggers::default(), JoyTriggers::RELEASED);
+    }
+
+    // ── JoyButtons + standard layout ───────────────────────
 
     #[test]
     fn buttons_empty_and_press() {
         let b = JoyButtons::empty();
         assert!(b.is_empty());
-        assert!(!b.is_pressed(0));
+        assert!(!b.is_pressed(button::SOUTH));
 
-        let b = b.with(0).with(3);
-        assert!(b.is_pressed(0));
-        assert!(b.is_pressed(3));
-        assert!(!b.is_pressed(1));
+        let b = b.with(button::SOUTH).with(button::NORTH);
+        assert!(b.is_pressed(button::SOUTH));
+        assert!(b.is_pressed(button::NORTH));
+        assert!(!b.is_pressed(button::EAST));
         assert!(!b.is_empty());
+    }
+
+    #[test]
+    fn buttons_standard_indices_are_stable() {
+        // Guard against accidental renumbering of the shared vocabulary.
+        assert_eq!(button::SOUTH, 0);
+        assert_eq!(button::RIGHT_BUMPER, 5);
+        assert_eq!(button::START, 9);
+        assert_eq!(button::DPAD_UP, 12);
+        assert_eq!(button::GUIDE, 16);
     }
 
     #[test]
@@ -108,23 +137,23 @@ mod tests {
         assert_eq!(JoystickCapability::empty().bits(), 0);
 
         let all = JoystickCapability::all();
-        assert!(all.contains(JoystickCapability::ANALOG_AXES));
-        assert!(all.contains(JoystickCapability::THROTTLE));
+        assert!(all.contains(JoystickCapability::ANALOG_STICKS));
+        assert!(all.contains(JoystickCapability::ANALOG_TRIGGERS));
         assert!(all.contains(JoystickCapability::DEADMAN));
         assert!(all.contains(JoystickCapability::FORCE_FEEDBACK));
     }
 
     #[test]
     fn capability_bitops() {
-        let caps = JoystickCapability::ANALOG_AXES | JoystickCapability::DEADMAN;
-        assert!(caps.contains(JoystickCapability::ANALOG_AXES));
+        let caps = JoystickCapability::ANALOG_STICKS | JoystickCapability::DEADMAN;
+        assert!(caps.contains(JoystickCapability::ANALOG_STICKS));
         assert!(caps.contains(JoystickCapability::DEADMAN));
-        assert!(!caps.contains(JoystickCapability::THROTTLE));
+        assert!(!caps.contains(JoystickCapability::ANALOG_TRIGGERS));
         assert!(caps.intersects(JoystickCapability::DEADMAN));
 
-        let inverted = !JoystickCapability::ANALOG_AXES;
-        assert!(!inverted.contains(JoystickCapability::ANALOG_AXES));
-        assert!(inverted.contains(JoystickCapability::THROTTLE));
+        let inverted = !JoystickCapability::ANALOG_STICKS;
+        assert!(!inverted.contains(JoystickCapability::ANALOG_STICKS));
+        assert!(inverted.contains(JoystickCapability::ANALOG_TRIGGERS));
 
         let without = JoystickCapability::all() - JoystickCapability::FORCE_FEEDBACK;
         assert!(without.contains(JoystickCapability::DEADMAN));
@@ -136,7 +165,9 @@ mod tests {
     #[test]
     fn state_neutral_is_no_command() {
         let n = JoystickState::NEUTRAL;
-        assert_eq!(n.axes, JoyAxes::NEUTRAL);
+        assert_eq!(n.left_stick, JoyStick::CENTER);
+        assert_eq!(n.right_stick, JoyStick::CENTER);
+        assert_eq!(n.triggers, JoyTriggers::RELEASED);
         assert!(n.buttons.is_empty());
         assert!(!n.deadman);
         assert_eq!(n.seq, 0);
@@ -169,24 +200,26 @@ mod tests {
 
     #[test]
     #[allow(clippy::float_cmp)]
-    // RATIONALE: literal pass-through — the axis literal set via `set_state`
-    // is read straight back through `latest_state`; byte-exact equality is
-    // the intended check.
-    fn stub_set_state_preserves_seq_and_reports_axes() {
+    // RATIONALE: literal pass-through — the stick literal set via `set_state`
+    // is read straight back through `latest_state`.
+    fn stub_set_state_preserves_seq_and_reports_inputs() {
         let mut stub = StubJoystick::new("joy-1", JoystickCapability::all());
         stub.connect(std::time::Duration::from_secs(1)).unwrap();
         stub.read().unwrap(); // seq = 1
 
         stub.set_state(JoystickState {
-            axes: JoyAxes::sanitized(0.5, 0.0, -0.25, 1.0),
-            buttons: JoyButtons::empty().with(2),
+            left_stick: JoyStick::sanitized(0.5, -0.25),
+            triggers: JoyTriggers::sanitized(0.0, 1.0),
+            buttons: JoyButtons::empty().with(button::SOUTH),
             deadman: true,
             seq: 999, // ignored — running seq preserved
+            ..JoystickState::NEUTRAL
         });
         let s = stub.latest_state();
-        assert_eq!(s.axes.longitudinal, 0.5);
+        assert_eq!(s.left_stick.x, 0.5);
+        assert_eq!(s.triggers.right, 1.0);
         assert!(s.deadman);
-        assert!(s.buttons.is_pressed(2));
+        assert!(s.buttons.is_pressed(button::SOUTH));
         assert_eq!(s.seq, 1);
     }
 

@@ -31,10 +31,11 @@ use crate::device_info::DeviceInfo;
 /// # Fail-safe expectations
 ///
 /// Drivers SHOULD report `deadman = false` whenever the enabling switch is
-/// released or its state is unknown, and SHOULD sanitize axis values into
-/// `[-1, 1]` (see [`JoyAxes::sanitized`](super::JoyAxes::sanitized)). The
-/// runtime additionally forces [`JoystickState::NEUTRAL`] when reads go
-/// stale, so a disconnected joystick can never latch a motion command.
+/// released or its state is unknown, and SHOULD sanitize stick/trigger values
+/// (see [`JoyStick::sanitized`](super::JoyStick::sanitized) /
+/// [`JoyTriggers::sanitized`](super::JoyTriggers::sanitized)). The runtime
+/// additionally forces [`JoystickState::NEUTRAL`] when reads go stale, so a
+/// disconnected joystick can never latch a motion command.
 pub trait JoystickPort: DeviceInfo {
     /// Returns the capability flags declared by this driver.
     fn capabilities(&self) -> JoystickCapability;

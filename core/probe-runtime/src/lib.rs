@@ -24,6 +24,7 @@ pub mod joystick_thread;
 pub mod process;
 pub mod safety_thread;
 pub mod supervisor;
+pub mod teleop;
 pub mod thread;
 
 // Convenience re-exports for the most commonly used types.
@@ -36,3 +37,7 @@ pub use joystick_thread::{
     JoystickCommand, JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState,
 };
 pub use process::{RobotProcess, RobotProcessConfig};
+pub use teleop::{
+    AttachmentAction, AxisBinding, AxisSource, DriveBinding, DriveCommand, KinematicsKind,
+    TeleopBinding, TeleopCommand,
+};

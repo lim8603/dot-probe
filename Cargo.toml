@@ -27,6 +27,8 @@ members = [
     "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
     "plugins/strategies/perceptions/probe-perception-traversal-grid",
+    # ADR-016 R3: plugins grouped by kind — devices/ (hardware drivers)
+    "plugins/devices/joysticks/probe-device-gamepad",
     # ADR-016 R1: servers/ = hexagon (robot thin slice, Part C)
     "servers/robot",
 ]

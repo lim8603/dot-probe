@@ -356,7 +356,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use probe_device::{DeviceDriver, DeviceError, DeviceInfo, JoyAxes, JoystickCapability};
+    use probe_device::{DeviceDriver, DeviceError, DeviceInfo, JoyStick, JoystickCapability};
     use probe_device::{SensorHealth, SensorStatus};
 
     /// Test driver whose state and failure flag are shared via `Arc`, so a
@@ -381,8 +381,8 @@ mod tests {
             self.state.lock().unwrap().deadman = engaged;
         }
 
-        fn set_axes(&self, axes: JoyAxes) {
-            self.state.lock().unwrap().axes = axes;
+        fn set_left_stick(&self, stick: JoyStick) {
+            self.state.lock().unwrap().left_stick = stick;
         }
 
         fn set_fail(&self, fail: bool) {
@@ -501,7 +501,7 @@ mod tests {
 
         let cmd = JoystickCommand {
             state: JoystickState {
-                axes: JoyAxes::sanitized(0.5, 0.0, 0.0, 0.0),
+                left_stick: JoyStick::sanitized(0.5, 0.0),
                 deadman: true,
                 ..JoystickState::NEUTRAL
             },
@@ -519,7 +519,7 @@ mod tests {
     fn spawn_publishes_active_command_when_engaged() {
         let controls = JoyControls::new();
         controls.set_deadman(true);
-        controls.set_axes(JoyAxes::sanitized(0.7, 0.0, -0.3, 0.0));
+        controls.set_left_stick(JoyStick::sanitized(0.7, -0.3));
 
         let shutdown = ShutdownSignal::new();
         let handle = spawn(
@@ -535,7 +535,7 @@ mod tests {
         );
         let cmd = handle.latest();
         assert!(cmd.state.deadman);
-        assert_eq!(cmd.state.axes.longitudinal, 0.7);
+        assert_eq!(cmd.state.left_stick.x, 0.7);
         assert_eq!(handle.device_state(), DeviceState::Running);
         assert!(handle.heartbeat().count() > 0);
 
@@ -547,7 +547,7 @@ mod tests {
     fn deadman_released_forces_neutral() {
         let controls = JoyControls::new();
         controls.set_deadman(true);
-        controls.set_axes(JoyAxes::sanitized(0.7, 0.0, 0.0, 0.0));
+        controls.set_left_stick(JoyStick::sanitized(0.7, 0.0));
 
         let shutdown = ShutdownSignal::new();
         let handle = spawn(
@@ -574,7 +574,7 @@ mod tests {
     fn stale_reads_force_neutral() {
         let controls = JoyControls::new();
         controls.set_deadman(true);
-        controls.set_axes(JoyAxes::sanitized(0.6, 0.0, 0.0, 0.0));
+        controls.set_left_stick(JoyStick::sanitized(0.6, 0.0));
 
         let shutdown = ShutdownSignal::new();
         let handle = spawn(
@@ -602,7 +602,7 @@ mod tests {
     fn never_active_without_connection() {
         let controls = JoyControls::new();
         controls.set_deadman(true);
-        controls.set_axes(JoyAxes::sanitized(1.0, 0.0, 0.0, 0.0));
+        controls.set_left_stick(JoyStick::sanitized(1.0, 0.0));
         controls.set_fail(true); // connect() will fail → never connected
 
         let shutdown = ShutdownSignal::new();
@@ -625,7 +625,7 @@ mod tests {
     fn shutdown_leaves_neutral_command() {
         let controls = JoyControls::new();
         controls.set_deadman(true);
-        controls.set_axes(JoyAxes::sanitized(0.5, 0.0, 0.0, 0.0));
+        controls.set_left_stick(JoyStick::sanitized(0.5, 0.0));
 
         let shutdown = ShutdownSignal::new();
         let handle = spawn(

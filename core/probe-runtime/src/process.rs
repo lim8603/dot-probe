@@ -475,7 +475,7 @@ mod tests {
     // equality is the intended assertion.
     async fn spawn_with_joystick_and_shutdown() {
         use crate::joystick_thread::JoystickThreadConfig;
-        use probe_device::{JoyAxes, JoystickCapability, JoystickState, StubJoystick};
+        use probe_device::{JoyStick, JoystickCapability, JoystickState, StubJoystick};
 
         let mut process = RobotProcess::spawn(
             test_process_config(),
@@ -489,7 +489,7 @@ mod tests {
         // Configure an engaged joystick, then attach it post-spawn.
         let mut stub = StubJoystick::new("joy-1", JoystickCapability::all());
         stub.set_state(JoystickState {
-            axes: JoyAxes::sanitized(0.5, 0.0, 0.0, 0.0),
+            left_stick: JoyStick::sanitized(0.5, 0.0),
             deadman: true,
             ..JoystickState::NEUTRAL
         });
@@ -508,7 +508,7 @@ mod tests {
 
         let command = process.joystick_command().expect("joystick attached");
         assert!(command.is_active(), "expected active manual command");
-        assert_eq!(command.state().axes.longitudinal, 0.5);
+        assert_eq!(command.state().left_stick.x, 0.5);
 
         // Shutdown joins the joystick thread and leaves a neutral command.
         process.shutdown().await.unwrap();

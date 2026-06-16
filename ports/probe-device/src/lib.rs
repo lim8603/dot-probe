@@ -57,8 +57,8 @@ pub use indicator::{
     IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator, StubIndicatorNone,
 };
 pub use joystick::{
-    JoyAxes, JoyButtons, JoystickCapability, JoystickPort, JoystickState, StubJoystick,
-    StubJoystickNone,
+    JoyButtons, JoyStick, JoyTriggers, JoystickCapability, JoystickPort, JoystickState,
+    StubJoystick, StubJoystickNone, button,
 };
 pub use position_feedback::{
     PositionFeedbackCapability, PositionFeedbackPort, StubPositionFeedback,
