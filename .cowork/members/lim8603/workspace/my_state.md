@@ -10,7 +10,7 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-010 Phase 1 + Teleop(ADR-018) 완료 (#063)** — 082/083 + Teleop 131/132/133 전부 Done. 다음: Phase 2 TASK-084 (Attachment Ports) |
+| 활성 Milestone | **MS-010 Phase 1 + Teleop + Phase 2 TASK-084 완료 (#063)** — 082/083 + Teleop 131/132/133 + Phase 2 TASK-084(probe-attachment + AttachmentInterlock) Done. 다음: TASK-109/085 또는 Phase 3 |
 | 마지막 갱신일 | 2026-06-16 (#063) |
 | 참조 세션 로그 | session_2026-06-16_001.md (#063) |
 
@@ -43,6 +43,7 @@
 | TASK-131 | JoyAxes amendment — 차량 의미축 → 원시 게임패드 축 (ADR-018 ①) | MS-010 | **Done (2026-06-16 #063)** | 100% (JoystickState 원시축 + button 표준 인덱스 모듈, 전 참조 갱신, fail-safe 불변. clippy 0) | 없음 |
 | TASK-132 | probe-device-gamepad 드라이버 (gilrs, ADR-018 ②) | MS-010 | **Done (2026-06-16 #063)** | 100% (신규 크레이트, gilrs 0.11, Gilrs !Sync→Mutex, GamepadReader 순수 매핑 7 tests, deadman=enable 버튼) | 없음 |
 | TASK-133 | TeleopBinding — 모델별 입력 바인딩 프로파일 (ADR-018 ③ +Amendment) | MS-010 | **Done (2026-06-16 #063)** | 100% (teleop.rs. **2-모드 안전 게이팅**: drive=`L1 && !R1`/attachment=`R1` 상호배타 hold-to-run + TeleopInterlock veto(구체조건 Phase2). yaw invert. ISO 3691-4/12100 근거. 8 tests) | 없음 |
+| TASK-084 | Attachment Ports (AttachmentPort + Lift/Conveyor/Gripper/Manipulator + AttachmentState) — MS-010 Phase 2 | MS-010 (Phase 2) | **Done (2026-06-16 #063)** | 100% (D2=신규 `ports/probe-attachment`. 4 포트+Stub+AttachmentState/ControlMode. `AttachmentInterlock`(probe-runtime)로 ADR-018 인터록 규칙 완성. workspace 1490 tests, clippy 0. Human 승인 D2+GripperPort) | 없음 |
 | TASK-127A | 긴급 스프린트 — Deferred Decision Audit | MS-004 (Infra/Quality) | Done (2026-04-25 #058) | 100% (`deferred_decisions_inventory.md` 6 entries 보존, TASK-128 룰북 결정 시 재참고) | 없음 |
 | TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | MS-004 (Infra/Quality) | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | B0/B1/B4 산출물 보존 (Rule 1+2, TASK-081D stale 정리, slot_common 메모리). B2/B3/B5 미실행 | TASK-128 룰북 |
 | TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | MS-010 | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 4단 동치 예외 정책이 룰북 결정 항목 | TASK-128 룰북 |
