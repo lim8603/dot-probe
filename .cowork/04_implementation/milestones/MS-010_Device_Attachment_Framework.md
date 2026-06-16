@@ -113,7 +113,7 @@ MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (L
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-084 | AttachmentPort/ConveyorPort/LiftPort/**GripperPort**/ManipulatorPort 정의 + AttachmentState | **Done (2026-06-16 #063)** | **D2 확정: 신규 크레이트 `ports/probe-attachment`**. `AttachmentPort: DeviceInfo` + 4 포트(Stub 포함) + AttachmentState/ControlMode. AttachmentInterlock(probe-runtime)로 ADR-018 인터록 완성. 14+4 tests |
-| TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | Planned | Layer 2, HAWE CAN_IO (구 TASK-084A) |
+| TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | **Done (2026-06-16 #063)** | `probe-attachment/valve.rs`. `ValveControllerPort: DeviceInfo`(setpoint + current/pressure 피드백) + Stub. Layer 2 액추에이터(AttachmentPort 아님). 6 tests. 실드라이버(HAWE CAN) 후속 |
 | TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | Planned | probe-runtime 확장, 서브 런타임 골격, MS-009 연계 |
 
 ### 2.1 추가할 Attachment Port Trait (`ports/`, ADR-016 R2)

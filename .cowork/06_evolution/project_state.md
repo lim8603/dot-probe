@@ -17,9 +17,9 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-010 — Phase 1 + Teleop + Phase 2 진입(TASK-084 Done) (#063)** — Phase 1(082/083) + Teleop(131/132/133+안전 amendment) + **Phase 2 TASK-084(Attachment Ports) Done**. 잔여: TASK-109(ValveControllerPort)/085(ControlRuntime) → Phase 3(086~088) |
-| 활성 Task | **없음** — TASK-084 **Done** (2026-06-16 #063, `ports/probe-attachment` + AttachmentInterlock). 다음: TASK-109 / TASK-085 또는 Phase 3 |
-| 상태 | **Green** — MS-010 Phase 2 진입. 전체 워크스페이스 build 통과 + **1490 tests** 0 failed (PROTOC 설정) |
+| 활성 Milestone | **MS-010 — Phase 1 + Teleop + Phase 2(TASK-084/109 Done) (#063)** — Phase 1(082/083) + Teleop(131/132/133+안전 amendment) + Phase 2 **TASK-084(Attachment Ports) + TASK-109(ValveControllerPort) Done**. 잔여: TASK-085(ControlRuntime, **내일**) → Phase 3(086~088) |
+| 활성 Task | **없음** — TASK-084 + TASK-109 **Done** (2026-06-16 #063). 다음: **TASK-085 (ControlRuntime\<AttachmentProfile\>, 내일 — 설계 비중 큼)** 또는 Phase 3 |
+| 상태 | **Green** — MS-010 Phase 2 진행 중. 전체 워크스페이스 build 통과 + **1496 tests** 0 failed (PROTOC 설정) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -86,7 +86,7 @@
 
 **#063: MS-010 Phase 1 + Teleop(ADR-018) + Phase 2 TASK-084 완료.** 다음 우선 행동:
 
-1. **MS-010 Phase 2 잔여** — TASK-109(ValveControllerPort, Layer2 유압밸브) / TASK-085(ControlRuntime\<AttachmentProfile\> 서브런타임). 또는 Phase 3(086 Factory / 087 device-virtual / 088 Robot Server).
+1. **TASK-085 (ControlRuntime\<AttachmentProfile\> 서브런타임) — 내일 착수** (ADR-006 §3, 설계 비중 큼, 깨끗한 컨텍스트 권장). 또는 Phase 3(086 Factory / 087 device-virtual / 088 Robot Server). TASK-109(ValveControllerPort) Done.
 2. (control 통합 시) AttachmentPort 질의 → `AttachmentSnapshot` → `AttachmentInterlock` 주입(인터록 규칙 이미 구현됨), `TeleopCommand` 소비(auto/manual 중재 + 정규화 drive→KinematicsModel 속도), `AttachmentAction`→AttachmentPort 라우팅. 실 드라이버는 `plugins/devices/attachments/`.
 2. (드리프트) **clippy 1.96.0 신규 lint** — `core/probe-robot/src/motion.rs:1062` `unnecessary_trailing_comma` 1건 (TASK-083 무관, 선행 드리프트). CI `-D warnings` gate 영향 → TASK-123 류 후속 미니 정리 후보.
 3. (환경) `--workspace` 빌드/테스트 시 `$env:PROTOC` 지정 필요 (`winget` protoc 경로). probe-device/probe-runtime 단독은 protoc 불필요.

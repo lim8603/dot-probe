@@ -179,7 +179,6 @@
 | TASK-131 | JoyAxes amendment — 차량 의미축 → 원시 게임패드 축 (left/right stick + triggers) | MS-010 | INT-003 | Forge | **Done (2026-06-16 #063)** | TASK-083 (Done) | ADR-018 ①. `JoystickState` = {left_stick, right_stick, triggers, buttons, deadman, seq}. `button` 표준 인덱스 모듈(SDL/W3C). JoyStick/JoyTriggers sanitize. JoystickThread fail-safe 불변. 전 참조(stub/thread/process) 갱신. clippy 0 |
 | TASK-132 | probe-device-gamepad 드라이버 (gilrs — Xbox/PS/Switch 정규화 + deadman=enable 버튼 홀드) | MS-010 | INT-003 | Forge | **Done (2026-06-16 #063)** | TASK-131 (Done) | ADR-018 ②. `plugins/devices/joysticks/probe-device-gamepad`. gilrs 0.11. 순수 매핑(GamepadReader trait, map_button/deadzone/build_state) 테스트 + GamepadDriver(Gilrs는 !Sync → Mutex 래핑). 7 tests. workspace member 추가 |
 | | **(Phase 2: Attachment Port Traits + 서브 런타임)** | | | | | | |
-| TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | MS-010 | INT-003 | Forge | Planned | TASK-084 | HAWE CAN_IO, Attachment 확장. Layer 2 (구 TASK-084A) |
 | TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | MS-010 | INT-003 | Forge | Planned | TASK-084, TASK-028 | 📌 ADR-006 §3, MS-009 연계 |
 | | **(Phase 3: 설정 기반 조립)** | | | | | | |
 | TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | MS-010 | INT-003 | Forge | Planned | TASK-081~085 | 📌 ADR-006 §5, trait object 조립 |
