@@ -25,6 +25,7 @@ pub mod identification;
 pub mod imu;
 pub mod indicator;
 pub mod iomap;
+pub mod joystick;
 pub mod position_feedback;
 pub mod power_state;
 pub mod protective_stop;
@@ -54,6 +55,10 @@ pub use identification::{
 };
 pub use indicator::{
     IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator, StubIndicatorNone,
+};
+pub use joystick::{
+    JoyAxes, JoyButtons, JoystickCapability, JoystickPort, JoystickState, StubJoystick,
+    StubJoystickNone,
 };
 pub use position_feedback::{
     PositionFeedbackCapability, PositionFeedbackPort, StubPositionFeedback,

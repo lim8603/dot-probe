@@ -20,6 +20,7 @@ pub mod control_thread;
 pub mod device_manager;
 pub mod device_task;
 pub mod error;
+pub mod joystick_thread;
 pub mod process;
 pub mod safety_thread;
 pub mod supervisor;
@@ -31,4 +32,7 @@ pub use control_thread::ControlCommand;
 pub use device_manager::DeviceManager;
 pub use device_task::DeviceState;
 pub use error::RuntimeError;
+pub use joystick_thread::{
+    JoystickCommand, JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState,
+};
 pub use process::{RobotProcess, RobotProcessConfig};

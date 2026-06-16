@@ -4,6 +4,7 @@
 //! `AlgorithmThreads`, `AsyncBridge`, and Supervisor in one call.
 //! `shutdown()` tears everything down gracefully.
 
+use probe_device::{Connectable, JoystickPort};
 use probe_localization::LocalizationPort;
 use probe_navigation::NavigationPort;
 use probe_perception::PerceptionPort;
@@ -13,6 +14,7 @@ use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
 use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
 use crate::device_manager::DeviceManager;
 use crate::error::RuntimeError;
+use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState};
 use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
 use crate::supervisor::SupervisorConfig;
 use crate::thread::ShutdownSignal;
@@ -67,6 +69,9 @@ pub struct RobotProcess {
     safety_handle: Option<SafetyThreadHandle>,
     control_handle: Option<ControlThreadHandle>,
     supervisor_handle: Option<tokio::task::JoinHandle<()>>,
+    /// Optional manual-control input thread — present only when a joystick
+    /// has been attached via [`RobotProcess::attach_joystick`].
+    joystick_handle: Option<JoystickThreadHandle>,
     pub async_handle: AsyncHandle,
 }
 
@@ -149,8 +154,44 @@ impl RobotProcess {
             safety_handle: Some(safety_handle),
             control_handle: Some(control_handle),
             supervisor_handle: Some(supervisor_handle),
+            joystick_handle: None,
             async_handle,
         }
+    }
+
+    /// Attach a manual-control joystick, spawning its dedicated RT thread.
+    ///
+    /// Optional and post-spawn — mirrors how connectable devices are added
+    /// via [`device_manager`](RobotProcess::device_manager). The joystick
+    /// thread shares the process [`ShutdownSignal`] and is joined during
+    /// [`shutdown`](RobotProcess::shutdown). Read the published manual
+    /// command via [`joystick_command`](RobotProcess::joystick_command).
+    ///
+    /// Intended to be called at most once. If a joystick is already
+    /// attached, this logs a warning and drops `driver` without spawning,
+    /// so the running thread is never leaked.
+    pub fn attach_joystick<J>(&mut self, driver: J, config: JoystickThreadConfig)
+    where
+        J: JoystickPort + Connectable + Send + 'static,
+    {
+        if self.joystick_handle.is_some() {
+            tracing::warn!("RobotProcess: joystick already attached — ignoring second attach");
+            return;
+        }
+        let handle = crate::joystick_thread::spawn(driver, config, self.shutdown.clone());
+        self.joystick_handle = Some(handle);
+    }
+
+    /// The shared manual-input command, if a joystick is attached.
+    ///
+    /// The control loop clones this to read the latest
+    /// [`JoystickCommand`](crate::joystick_thread::JoystickCommand) each
+    /// tick. Returns `None` when no joystick is attached.
+    #[must_use]
+    pub fn joystick_command(&self) -> Option<SharedJoystickState> {
+        self.joystick_handle
+            .as_ref()
+            .map(JoystickThreadHandle::command)
     }
 
     /// Send a command to the control thread (async).
@@ -198,6 +239,18 @@ impl RobotProcess {
                 message: format!("{e}"),
             })?;
 
+        // 0b. Join the joystick thread (input device layer). It publishes
+        // a neutral command on exit, so the control loop sees no manual
+        // input once it stops.
+        if let Some(joystick) = self.joystick_handle.take() {
+            tokio::task::spawn_blocking(move || joystick.join())
+                .await
+                .map_err(|e| RuntimeError::ThreadPanic {
+                    name: "JoystickThread-join".into(),
+                    message: format!("{e}"),
+                })??;
+        }
+
         // 1. Wait for supervisor
         if let Some(sup) = self.supervisor_handle.take() {
             let _ = sup.await;
@@ -240,7 +293,10 @@ impl Drop for RobotProcess {
         // Ensure shutdown is triggered even if shutdown() wasn't called.
         self.shutdown.trigger();
         // DeviceManager::drop will handle its own shutdown_all.
-        if self.safety_handle.is_some() || self.control_handle.is_some() {
+        if self.safety_handle.is_some()
+            || self.control_handle.is_some()
+            || self.joystick_handle.is_some()
+        {
             tracing::warn!(
                 "RobotProcess dropped without calling shutdown() — threads may not be joined"
             );
@@ -252,10 +308,10 @@ impl Drop for RobotProcess {
 mod tests {
     use super::*;
     use crate::device_task::{DeviceState, DeviceTaskConfig, ReconnectConfig};
-    use probe_fleet_interface::types::{Capabilities, capability};
     use probe_device::{
         Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
     };
+    use probe_fleet_interface::types::{Capabilities, capability};
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
@@ -410,6 +466,56 @@ mod tests {
 
         // Shutdown should clean up everything
         process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::float_cmp)]
+    // RATIONALE: literal pass-through — the injected axis literal is
+    // republished verbatim through the shared command, so byte-exact
+    // equality is the intended assertion.
+    async fn spawn_with_joystick_and_shutdown() {
+        use crate::joystick_thread::JoystickThreadConfig;
+        use probe_device::{JoyAxes, JoystickCapability, JoystickState, StubJoystick};
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        assert!(process.joystick_command().is_none());
+
+        // Configure an engaged joystick, then attach it post-spawn.
+        let mut stub = StubJoystick::new("joy-1", JoystickCapability::all());
+        stub.set_state(JoystickState {
+            axes: JoyAxes::sanitized(0.5, 0.0, 0.0, 0.0),
+            deadman: true,
+            ..JoystickState::NEUTRAL
+        });
+        process.attach_joystick(
+            stub,
+            JoystickThreadConfig {
+                interval_ms: 5,
+                stale_ticks: 3,
+                connect_timeout_ms: 50,
+                auto_connect: true,
+            },
+        );
+
+        // Let the joystick thread connect and publish.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let command = process.joystick_command().expect("joystick attached");
+        assert!(command.is_active(), "expected active manual command");
+        assert_eq!(command.state().axes.longitudinal, 0.5);
+
+        // Shutdown joins the joystick thread and leaves a neutral command.
+        process.shutdown().await.unwrap();
+        assert_eq!(
+            command.get(),
+            crate::joystick_thread::JoystickCommand::NEUTRAL
+        );
     }
 
     #[tokio::test]
