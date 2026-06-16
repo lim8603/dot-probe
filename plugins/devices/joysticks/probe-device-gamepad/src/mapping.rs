@@ -12,25 +12,30 @@ use probe_device::{JoyButtons, JoyStick, JoyTriggers, JoystickState, button};
 
 /// Per-model gamepad driver configuration.
 ///
-/// Note: this is *device-level* config (deadzone, which physical button is
-/// the deadman). The *semantic* binding (which axis drives what) is the
-/// separate `TeleopBinding` layer (ADR-018 ③).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Note: this is *device-level* config (deadzone, which physical buttons
+/// count as "operator engaged"). The *semantic* binding (which axis drives
+/// what, drive-vs-attachment modes) is the separate `TeleopBinding` layer
+/// (ADR-018 ③).
+#[derive(Debug, Clone, PartialEq)]
 pub struct GamepadConfig {
     /// Radial/linear deadzone applied to stick axes, `[0, 1)`. Inputs below
     /// this magnitude read as `0.0`; above it they rescale to the full range.
     pub deadzone: f64,
-    /// Standard button index (see [`probe_device::button`]) that acts as the
-    /// deadman / enabling switch — held to enable manual motion.
-    pub enable_button: u8,
+    /// Standard button indices (see [`probe_device::button`]) that count as an
+    /// enabling / deadman switch. [`JoystickState::deadman`] is set when **any**
+    /// of these is held, so the `JoystickThread` keeps the state alive while
+    /// the operator holds either the drive- or attachment-enable. The fine
+    /// drive-vs-attachment mode logic lives in `TeleopBinding`.
+    pub enable_buttons: Vec<u8>,
 }
 
 impl Default for GamepadConfig {
     fn default() -> Self {
         Self {
             deadzone: 0.10,
-            // Hold the right bumper (RB / R1) to enable — teleop_twist_joy style.
-            enable_button: button::RIGHT_BUMPER,
+            // L1 (drive enable) + R1 (attachment enable) — ISO 3691-4
+            // hold-to-run; releasing both neutralizes (deadman = false).
+            enable_buttons: vec![button::LEFT_BUMPER, button::RIGHT_BUMPER],
         }
     }
 }
@@ -118,7 +123,8 @@ pub fn build_state(reader: &impl GamepadReader, config: &GamepadConfig, seq: u64
             buttons = buttons.with(idx);
         }
     }
-    let deadman = buttons.is_pressed(config.enable_button);
+    // Deadman engaged when any configured enable button is held.
+    let deadman = config.enable_buttons.iter().any(|&i| buttons.is_pressed(i));
 
     JoystickState {
         left_stick,
@@ -210,7 +216,7 @@ mod tests {
 
         let config = GamepadConfig {
             deadzone: 0.10,
-            enable_button: button::RIGHT_BUMPER,
+            enable_buttons: vec![button::LEFT_BUMPER, button::RIGHT_BUMPER],
         };
         let s = build_state(&pad, &config, 7);
 
@@ -228,7 +234,7 @@ mod tests {
         let mut pad = MockPad::new();
         let config = GamepadConfig {
             deadzone: 0.10,
-            enable_button: button::RIGHT_BUMPER,
+            enable_buttons: vec![button::LEFT_BUMPER, button::RIGHT_BUMPER],
         };
         // Enable button maps from Button::RightTrigger.
         pad.pressed.insert(button::RIGHT_BUMPER);

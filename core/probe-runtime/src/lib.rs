@@ -39,5 +39,5 @@ pub use joystick_thread::{
 pub use process::{RobotProcess, RobotProcessConfig};
 pub use teleop::{
     AttachmentAction, AxisBinding, AxisSource, DriveBinding, DriveCommand, KinematicsKind,
-    TeleopBinding, TeleopCommand,
+    PermissiveInterlock, TeleopBinding, TeleopCommand, TeleopInterlock, TeleopMode,
 };
