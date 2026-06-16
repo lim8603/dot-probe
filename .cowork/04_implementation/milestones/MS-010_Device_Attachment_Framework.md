@@ -92,11 +92,13 @@ Layer 2 — 하드웨어 상세 (실로봇 어댑터가 확장)
 
 TASK-083 으로 JoystickPort + JoystickThread(원시 입력 + staleness/deadman fail-safe) 완성. 게임패드 매핑이 **키네마틱스 × 어태치먼트 조합마다 달라** 바인딩을 데이터(ModelConfig)로 집약하는 3계층 구조를 ADR-018 로 확정:
 
-| 계층 | Task | 내용 |
-|------|------|------|
-| ① 원시 입력 디바이스 | **TASK-131** | `JoyAxes` 차량 의미축 → 원시 패드 축(left/right stick + triggers) amendment + 표준 게임패드 버튼 인덱스 |
-| ② 보편 게임패드 드라이버 | **TASK-132** | `plugins/devices/probe-device-gamepad` (gilrs, Xbox/PS/Switch 정규화 + deadman=enable 버튼) |
-| ③ 모델별 바인딩 프로파일 | **TASK-133** | TeleopBinding (ModelConfig.toml) — 키네마틱스별 축 + 어태치먼트 버튼 라우팅 + auto/manual 중재 |
+| 계층 | Task | 상태 | 내용 |
+|------|------|------|------|
+| ① 원시 입력 디바이스 | **TASK-131** | **Done (#063)** | 원시 패드 축(left/right stick + triggers) + `button` 표준 인덱스 모듈 |
+| ② 보편 게임패드 드라이버 | **TASK-132** | **Done (#063)** | `plugins/devices/joysticks/probe-device-gamepad` (gilrs 0.11, deadman=enable 버튼) |
+| ③ 모델별 바인딩 프로파일 | **TASK-133** | **Done (#063)** | `probe-runtime::teleop` — TeleopBinding(toml) → TeleopCommand. 키네마틱스별 축(비-omni lateral 무시) + 어태치먼트 버튼. control 중재 편입은 후속 |
+
+> Phase 1 + Teleop 3계층 완료. control 루프의 auto/manual 중재(TeleopCommand 소비)는 control 통합 시 연결.
 
 ### 1.4 TASK-034와의 경계
 
