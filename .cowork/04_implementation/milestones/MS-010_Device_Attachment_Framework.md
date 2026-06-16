@@ -98,7 +98,7 @@ TASK-083 으로 JoystickPort + JoystickThread(원시 입력 + staleness/deadman 
 | ② 보편 게임패드 드라이버 | **TASK-132** | **Done (#063)** | `plugins/devices/joysticks/probe-device-gamepad` (gilrs 0.11, deadman=enable 버튼) |
 | ③ 모델별 바인딩 프로파일 | **TASK-133** | **Done (#063)** | `probe-runtime::teleop` — TeleopBinding(toml) → TeleopCommand. 키네마틱스별 축(비-omni lateral 무시) + 어태치먼트 버튼. control 중재 편입은 후속 |
 
-> Phase 1 + Teleop 3계층 완료. control 루프의 auto/manual 중재(TeleopCommand 소비)는 control 통합 시 연결.
+> Phase 1 + Teleop 3계층 완료. **안전 모델(ADR-018 Amendment)**: 2-모드 상호배타(L1 주행 `&& !R1` / R1 어태치먼트) hold-to-run + `TeleopInterlock` veto. 근거 ISO 3691-4(hold-to-run)/12100(위험저감)/IEC 60204-1. **구체 어태치먼트 인터록 조건(Lift Up 완료/Gripper grip 등)은 Phase 2 TASK-084 AttachmentPort 상태에 바인딩하여 완성** (현재는 PermissiveInterlock + mechanism/seam). control auto/manual 중재(TeleopCommand 소비)는 control 통합 시.
 
 ### 1.4 TASK-034와의 경계
 

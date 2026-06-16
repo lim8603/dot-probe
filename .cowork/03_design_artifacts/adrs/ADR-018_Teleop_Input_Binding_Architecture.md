@@ -94,3 +94,38 @@ TASK-083 의 staleness/deadman → NEUTRAL fail-safe 는 ①/③ 무관하게 �
 - ADR-016 (Probe Variant Hexagonal — R3 plugins/devices/, R4 단일 크레이트).
 - TASK-085 (ControlRuntime\<T\>), TASK-086 (DeviceFactory/ModelConfig).
 - 선례: ROS `teleop_twist_joy` (enable_button = deadman, enable_turbo), SDL GameController / W3C Standard Gamepad 매핑, `gilrs` 크레이트.
+
+---
+
+## Amendment 2026-06-16 (#063) — 2-모드 상호배타 안전 게이팅 + 인터록
+
+### 배경
+
+
+- **어태치먼트(Lift/Grip)** — `선행 유닛 모듈:132/453`: `R1 누름` → `Y→LiftUp / A→LiftDown / X→Grip / B→Release`.
+- **인터록**: 포트 노드에서 카세트 적재 시 "Lift Up 완료 + Gripper grip 확인" 전 이동 금지(Speed/Omega=0 + 경고), grip 상태에서 Lift 제어 차단 등.
+
+즉 **2-모드 상호배타(modal)**: 주행과 어태치먼트는 각자 hold-to-run enable 버튼(L1/R1)을 가지며 **동시 불가**.
+
+### 안전 표준 근거
+
+- **ISO 3691-4** (Driverless industrial trucks): 수동 조작 = **hold-to-run**(지속 작동 동안만 동작, 떼면 정지) + 감속.
+- **IEC 60204-1 / ISO 12100**: hold-to-run 제어장치 / enabling device 일반 정의.
+- **ISO 10218-1**: 수동 모드 3-position enabling device.
+- **2-모드 상호배타 + 인터록**: ISO 12100 본질안전설계·위험저감 + ISO 3691-4 수동모드 요구의 적용(한 번에 하나의 위험동작만, 적재물 안전 확인 전 이동 금지).
+
+### 결정
+
+`TeleopBinding` 을 단일 deadman → **모드 기반**으로 일반화한다:
+
+- `drive_enable`(기본 L1=LEFT_BUMPER) + `attachment_enable`(기본 R1=RIGHT_BUMPER) 버튼 인덱스.
+- `Attachment` 모드: drive 강제 0, 버튼 → 어태치먼트 액션.
+- `Idle`: `TeleopCommand::NEUTRAL`.
+- **`JoystickState.deadman` 재정의** = "enable 버튼 **하나라도** 눌림"(`L1 || R1`). 게임패드 드라이버가 `enable_buttons` 집합으로 산출. → JoystickThread fail-safe 는 둘 다 떼야 NEUTRAL (R1만 눌러 어태치먼트 조작 중 state 가 wipe 되지 않음).
+- **인터록 seam**: `apply` 가 `TeleopInterlock` 을 받아 (a) 주행 허용 여부 (b) 개별 어태치먼트 액션 허용 여부를 veto(사유 포함). 현재(pre-Phase 2)는 `PermissiveInterlock` 기본; **구체 조건(Lift Up 완료/Gripper grip 등)은 AttachmentPort(TASK-084) 의 상태에 바인딩 — Phase 2 에서 모델별 `TeleopInterlock` 구현으로 연결**. `TeleopCommand` 은 활성 `mode` 와 veto 사유(`blocked`)를 운영자 피드백용으로 carry.
+
+### 영향
+
+- `teleop.rs` 갱신 (TASK-133 산출물 amend): `TeleopMode`, `drive_enable`/`attachment_enable`, `TeleopInterlock`/`PermissiveInterlock`, `apply`/`apply_with_interlock`.
+- gamepad 드라이버 `GamepadConfig.enable_buttons` 다중화(기본 [L1, R1]), deadman = any held.
+- 구체 어태치먼트 인터록 조건은 **Phase 2 (TASK-084 AttachmentPort)** 진입 시 모델별 구현으로 완성 — 본 amendment 는 mechanism/seam 까지.

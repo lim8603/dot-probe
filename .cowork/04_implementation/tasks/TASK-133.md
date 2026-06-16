@@ -33,5 +33,15 @@
 
 정규화 drive → 실제 속도 변환(KinematicsModel + max speed)과 auto/manual 중재는 **control 통합** 시 TeleopCommand 를 소비하는 쪽에서 (후속).
 
+## Amendment 2026-06-16 (#063) — 2-모드 상호배타 안전 게이팅 + 인터록 (ADR-018 Amendment)
+
+
+- `TeleopMode{Idle, Drive, Attachment}` — `drive_enable`(기본 L1) / `attachment_enable`(기본 R1).
+- Attachment: drive 강제 0, 버튼→액션. 주행/어태치먼트 동시 불가.
+- **`TeleopInterlock` trait + `PermissiveInterlock`** — `apply_with_interlock` 가 (a) 주행 (b) 개별 액션을 veto(사유). 구체 조건(Lift Up 완료/Gripper grip)은 **Phase 2 AttachmentPort 상태 바인딩**.
+- `TeleopCommand` 에 `mode` + `blocked`(veto 사유, 운영자 피드백) 추가. `AttachmentAction` 에 `Grip`/`Release` 추가.
+- 근거: ISO 3691-4 hold-to-run + ISO 12100 위험저감(한 번에 하나의 위험동작) + IEC 60204-1 enabling device.
+- 게임패드 드라이버 `GamepadConfig.enable_buttons`(다중, 기본 [L1,R1]) → deadman = any held.
+
 ## 검증
-- 6 tests (deadman→neutral / differential lateral 무시 / omni lateral / invert·scale / button action / toml 역직렬화). clippy 0, fmt clean.
+- 8 tests (idle→neutral / 주행 L1&&!R1 배타 / lateral 키네마틱스 / 인터록 drive veto / 인터록 액션 skip / toml enable_buttons / default 등). clippy 0, fmt clean. workspace 1472 tests.
