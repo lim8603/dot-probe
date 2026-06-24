@@ -1,36 +1,36 @@
 # interfaces/
 
-In-tree builtin implementations of communication-interface Port traits (ADR-013).
+In-tree implementations of communication-interface Port traits (ADR-016 R3).
 
 This category covers all system-to-system and system-to-human communication
-interfaces. The legacy top-level `adapters/` folder will be merged into this
-category as those crates evolve.
+interfaces. The legacy top-level `adapters/probe-fleet-interface-*` crates were
+merged here under `fleet-interfaces/` (#064).
 
-## Slots (planned — populated in MS-011)
+## Slots
 
-| Slot | Trait | Trait crate (planned) | Examples |
-|------|-------|----------------------|----------|
-| `fleet-interfaces/` | `FleetInterfacePort` | `core/probe-port-fleet-interface/` | VDA5050+MQTT, REST/WebSocket, custom protocols |
-| `host-interfaces/` | `HostInterfacePort` | `core/probe-port-host-interface/` | REST/gRPC adapter to customer MES/MCS/WMS |
-| `hmi-remotes/` | `HmiRemotePort` | `core/probe-port-hmi-remote/` | WebSocket UI for field engineers |
-| `hmi-panels/` | `HmiPanelPort` | `core/probe-port-hmi-panel/` | physical panels, touch LCD, dummy |
+| Slot | Trait | Trait crate | Status |
+|------|-------|-------------|--------|
+| `fleet-interfaces/` | `FleetInterfacePort` | `ports/probe-fleet-interface` | **populated** — `probe-fleet-interface-stub`, `probe-fleet-interface-vda5050` |
+| `host-interfaces/` | `HostInterfacePort` | `ports/probe-host-interface` (planned) | planned (MS-011) |
+| `hmi-remotes/` | `HmiRemotePort` | `ports/probe-hmi-remote` (planned) | planned (MS-011) |
+| `hmi-panels/` | `HmiPanelPort` | `ports/probe-hmi-panel` (planned) | planned (MS-011) |
 
-`FleetInterfacePort` is the evolution of the existing `RobotAdapter` trait
-(ADR-001) — bidirectional command/state/event channel between robot and
-control system. Existing `adapters/probe-adapter-vda5050` and
-`adapters/probe-adapter-sim` will migrate here as `FleetInterfacePort`
-implementations.
+`FleetInterfacePort` (the trait formerly called `RobotAdapter`, ADR-001 —
+renamed #061) is the bidirectional command/state/event channel between a robot
+and the control system. The `probe-fleet-interface-vda5050` (VDA5050 mapping)
+and `probe-fleet-interface-stub` (contract-test double, ADR-017 de-sim) crates
+implement it.
 
 `HostInterfacePort` handles communication between the Fleet server and
-upper-level systems (MES/MCS/WMS). Customers without their own upper system
-can use builtin servers from `builtins/` instead.
+upper-level systems (MES/MCS/WMS). Customers without their own upper system can
+use builtin servers from `builtins/` instead.
 
-Priority rules between `FleetInterfacePort`, `HmiRemotePort`, and
-E-Stop are defined in ADR-006 §1.4.
+Priority rules between `FleetInterfacePort`, `HmiRemotePort`, and E-Stop are
+defined in ADR-006 §1.4.
 
 ## Naming pattern
 
 `probe-{slot}-{name}` — for example, `probe-fleet-interface-vda5050`,
 `probe-host-interface-rest`, `probe-hmi-panel-touch`.
 
-See ADR-013 for the full directory layout policy.
+See ADR-016 (R1–R4) for the full directory layout policy.

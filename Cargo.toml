@@ -21,9 +21,9 @@ members = [
     "ports/probe-attachment",
     "ports/probe-fleet-interface",
     "ports/probe-profile",
-    # Communication adapters (Deprecated — plugins/adapters/interfaces/ 로 점진 통합)
-    "plugins/adapters/probe-fleet-interface-stub",
-    "plugins/adapters/probe-fleet-interface-vda5050",
+    # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (FleetInterfacePort)
+    "plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-stub",
+    "plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-vda5050",
     # ADR-016 R3: plugins grouped by kind — strategies/ (policy-swap algorithms)
     "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
