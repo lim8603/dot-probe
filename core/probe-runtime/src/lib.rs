@@ -17,6 +17,7 @@
 
 pub mod async_bridge;
 pub mod attachment_runtime;
+pub mod config;
 pub mod control_runtime;
 pub mod control_thread;
 pub mod device_manager;
@@ -35,6 +36,10 @@ pub use async_bridge::AsyncHandle;
 pub use attachment_runtime::{
     AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,
     AttachmentRuntimeHandle, DirectActuator, LiftActuator, SharedRuntimeMode,
+};
+pub use config::{
+    AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
+    RobotSection,
 };
 pub use control_runtime::{ControlRuntime, RuntimeMode};
 pub use control_thread::ControlCommand;

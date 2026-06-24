@@ -4,12 +4,31 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Robot Control Server (hexagon) — thin vertical slice wiring LocalizationPort (ADR-016 Part C)."
+description = "Robot Control Server (hexagon) — assembles a robot from a ModelConfig.toml via Algo/Device factories and runs it (ADR-006 §4/§5, TASK-088)."
 
 [dependencies]
 probe-robot = { path = "../../core/probe-robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
 probe-localization = { path = "../../ports/probe-localization" }
-probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector" }
+probe-navigation = { path = "../../ports/probe-navigation" }
+probe-perception = { path = "../../ports/probe-perception" }
+probe-device = { path = "../../ports/probe-device" }
+probe-attachment = { path = "../../ports/probe-attachment" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+# Compiled-in plugin set — feature-gated (ADR-006 §3.3 single binary + feature flags).
+probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector", optional = true }
+probe-device-virtual = { path = "../../plugins/devices/probe-device-virtual", optional = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+toml = "0.8"
+tracing = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = ["reflector", "virtual"]
+# Built-in reflector localization strategy.
+reflector = ["dep:probe-localization-reflector"]
+# Virtual (behavioural) device + attachment drivers for Simulation-First boot.
+virtual = ["dep:probe-device-virtual"]
 
 [lints]
 workspace = true

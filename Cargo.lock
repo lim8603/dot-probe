@@ -844,6 +844,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-attachment",
+ "probe-device",
+]
+
+[[package]]
 name = "probe-event"
 version = "0.1.0"
 dependencies = [
@@ -996,9 +1004,20 @@ dependencies = [
 name = "probe-robot-server"
 version = "0.1.0"
 dependencies = [
+ "probe-attachment",
+ "probe-device",
+ "probe-device-virtual",
+ "probe-fleet-interface",
  "probe-localization",
  "probe-localization-reflector",
+ "probe-navigation",
+ "probe-perception",
  "probe-robot",
+ "probe-runtime",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

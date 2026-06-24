@@ -1,0 +1,225 @@
+//! `ModelConfig` — per-robot-model assembly configuration (TASK-086, ADR-006 §5).
+//!
+//! A robot model is described by a `ModelConfig.toml`: which algorithm
+//! strategies, devices, attachment, and teleop binding to assemble. This
+//! module is the **plugin-agnostic schema + parser** — it names selections as
+//! strings and carries device params as a flexible map, but does *not* know
+//! which concrete plugin a string maps to. The concrete registry (string →
+//! constructor) lives in the assembly layer (`servers/robot`), because only
+//! that layer may depend on `plugins/` crates (ADR-016 layering). Bundle-level
+//! type assembly is ADR-014 (MS-009); this is the config-driven path (ADR-014
+//! §8 reconciles them: a bundle is the compiled plugin set, this toml selects /
+//! parameterizes within it).
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::teleop::TeleopBinding;
+
+/// Error parsing a [`ModelConfig`].
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The TOML failed to parse / deserialize into the schema.
+    #[error("invalid model config: {0}")]
+    Parse(String),
+}
+
+/// A complete per-model assembly configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModelConfig {
+    /// Robot-level settings.
+    pub robot: RobotSection,
+    /// Algorithm strategy selections (localization / navigation / perception).
+    #[serde(default)]
+    pub algorithms: AlgorithmsSection,
+    /// Device set to assemble and manage.
+    #[serde(default)]
+    pub devices: Vec<DeviceSection>,
+    /// Optional Direct-Control attachment sub-runtime.
+    #[serde(default)]
+    pub attachment: Option<AttachmentSection>,
+    /// Optional manual-input teleop binding (reuses the TASK-133 schema).
+    #[serde(default)]
+    pub teleop: Option<TeleopBinding>,
+}
+
+impl ModelConfig {
+    /// Parses a `ModelConfig` from a TOML string.
+    ///
+    /// # Errors
+    /// Returns [`ConfigError::Parse`] if the TOML is malformed or does not
+    /// match the schema.
+    pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
+        toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))
+    }
+}
+
+/// Robot-level settings.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RobotSection {
+    /// Model identifier (diagnostics / logging).
+    pub name: String,
+    /// Control thread tick interval (ms). Default: 20.
+    #[serde(default = "default_control_interval_ms")]
+    pub control_interval_ms: u64,
+}
+
+fn default_control_interval_ms() -> u64 {
+    20
+}
+
+/// Algorithm strategy selections.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AlgorithmsSection {
+    /// Localization strategy.
+    #[serde(default)]
+    pub localization: AlgoChoice,
+    /// Navigation strategy.
+    #[serde(default)]
+    pub navigation: AlgoChoice,
+    /// Perception strategy.
+    #[serde(default)]
+    pub perception: AlgoChoice,
+}
+
+/// A single algorithm strategy selection.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AlgoChoice {
+    /// Plugin selector, e.g. `"reflector"`, `"mppi"`, `"traversal_grid"`,
+    /// `"stub"`. Interpreted by the assembly layer's `AlgoFactory`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Provenance — `"builtin"` (compiled-in Rust), `"dynamic_lib"`, `"wasm"`,
+    /// `"grpc"` (ADR-006 §1.1). Defaults to builtin; non-builtin sources are a
+    /// follow-up.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl Default for AlgoChoice {
+    /// A safe, dependency-free default: the `"stub"` strategy.
+    fn default() -> Self {
+        Self {
+            kind: "stub".to_string(),
+            source: None,
+        }
+    }
+}
+
+/// A device to assemble and hand to the `DeviceManager`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeviceSection {
+    /// Unique device id within this robot.
+    pub id: String,
+    /// Plugin selector, e.g. `"virtual_battery"`, `"virtual_scanner"`,
+    /// `"gamepad"`. Interpreted by the assembly layer's `DeviceFactory`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Device-kind-specific parameters (e.g. `initial_soc`, `rate_m_s`),
+    /// interpreted by the factory. Any extra keys land here.
+    #[serde(flatten, default)]
+    pub params: BTreeMap<String, toml::Value>,
+}
+
+/// A Direct-Control attachment sub-runtime to attach.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AttachmentSection {
+    /// Unique attachment id.
+    pub id: String,
+    /// Plugin selector, e.g. `"virtual_lift"`. Interpreted by the factory.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// `"direct"` (sub-runtime) or `"command"` (delegated). Default `"direct"`.
+    #[serde(default = "default_control_mode")]
+    pub control: String,
+    /// Attachment-kind-specific parameters.
+    #[serde(flatten, default)]
+    pub params: BTreeMap<String, toml::Value>,
+}
+
+fn default_control_mode() -> String {
+    "direct".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_minimal_config_with_defaults() {
+        let cfg = ModelConfig::from_toml_str(
+            r#"
+            [robot]
+            name = "minimal"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.robot.name, "minimal");
+        assert_eq!(cfg.robot.control_interval_ms, 20);
+        // Algorithms default to the stub strategy.
+        assert_eq!(cfg.algorithms.localization.kind, "stub");
+        assert_eq!(cfg.algorithms.navigation.kind, "stub");
+        assert!(cfg.devices.is_empty());
+        assert!(cfg.attachment.is_none());
+    }
+
+    #[test]
+    fn parses_full_virtual_config() {
+        let cfg = ModelConfig::from_toml_str(
+            r#"
+            [robot]
+            name = "virtual-default"
+            control_interval_ms = 25
+
+            [algorithms.localization]
+            type = "reflector"
+
+            [algorithms.navigation]
+            type = "mppi"
+            source = "builtin"
+
+            [[devices]]
+            id = "battery_main"
+            type = "virtual_battery"
+            initial_soc = 0.8
+            drain_per_cycle = 0.001
+
+            [attachment]
+            id = "fork-1"
+            type = "virtual_lift"
+            control = "direct"
+            rate_m_s = 0.05
+            up_limit_m = 1.2
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(cfg.robot.control_interval_ms, 25);
+        assert_eq!(cfg.algorithms.localization.kind, "reflector");
+        assert_eq!(cfg.algorithms.navigation.source.as_deref(), Some("builtin"));
+
+        assert_eq!(cfg.devices.len(), 1);
+        let dev = &cfg.devices[0];
+        assert_eq!(dev.kind, "virtual_battery");
+        assert!((dev.params["initial_soc"].as_float().unwrap() - 0.8).abs() < 1e-9);
+
+        let att = cfg.attachment.unwrap();
+        assert_eq!(att.kind, "virtual_lift");
+        assert_eq!(att.control, "direct");
+        assert!((att.params["up_limit_m"].as_float().unwrap() - 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rejects_malformed_toml() {
+        let err = ModelConfig::from_toml_str("this is not = valid [toml").unwrap_err();
+        assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn missing_required_robot_section_errors() {
+        let err =
+            ModelConfig::from_toml_str("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
+        assert!(matches!(err, ConfigError::Parse(_)));
+    }
+}

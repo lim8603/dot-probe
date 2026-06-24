@@ -1,77 +1,152 @@
-//! Robot Control Server — thin vertical slice (ADR-016 Part C).
+//! Robot Control Server (hexagon) — boots a robot from a `ModelConfig.toml`
+//! (TASK-088, ADR-006 §4/§5).
 //!
-//! Proves the target 4-layer wiring compiles and runs in the new layout:
+//! Flow:
 //!
 //! ```text
-//! core/probe-robot (domain types: Pose)
-//!   -> ports/probe-localization (LocalizationPort contract)
-//!     -> plugins/strategies/localizations/...-reflector (impl)
-//!       -> servers/robot (this binary: hexagon entry)
+//! ModelConfig.toml
+//!   ── AlgoFactory ──→ localization / navigation / perception (ports)
+//!   ── DeviceFactory ─→ virtual devices (managed by DeviceManager)
+//!   ── AttachmentFactory → Direct-Control sub-runtime (TASK-085)
+//!        ↓
+//!   RobotProcess::spawn  (RT threads + tokio tasks)
+//!        ↓
+//!   demo: initialize + raise the lift, observe the attachment mode
+//!         transition Idle → Active → Holding, then graceful shutdown.
 //! ```
 //!
-//! Validates ADR-016 rules R1 (servers/ = hexagon), R2 (ports/ separated from
-//! core/), R3 (plugins grouped by kind: strategies/), R4 (no unnecessary crate
-//! split). On a successful build + tick, ADR-016 graduates Proposed -> Accepted.
+//! Every device in the default model is virtual (TASK-087), so the binary
+//! boots with no hardware — the Simulation-First payoff: the *real* control,
+//! safety, device, and attachment runtimes all run, only the device layer is
+//! swapped (ADR-017). A model is supplied as `argv[1]`, else the embedded
+//! `models/virtual_default.toml` is used.
 
-use probe_localization::{LocalizationInput, LocalizationPort};
-use probe_localization_reflector::{
-    Landmark, ReflectorConfig, ReflectorLocalization, ReflectorMap, ReflectorType,
+mod factory;
+
+use std::time::Duration;
+
+use probe_fleet_interface::types::{Capabilities, capability};
+use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
+use probe_runtime::config::ModelConfig;
+use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
+use probe_runtime::{
+    AttachmentAction, AttachmentCommand, ControlCommand, PermissiveInterlock, RobotProcess,
+    RobotProcessConfig,
 };
-use probe_robot::Pose;
 
-fn main() {
-    // ── plugins/strategies layer: pick a concrete localization strategy ──
-    let config = ReflectorConfig::default();
-    let map = ReflectorMap::new(vec![
-        Landmark {
-            id: 1,
-            x: 0.0,
-            y: 0.0,
-            reflector_type: ReflectorType::Cylindrical,
-        },
-        Landmark {
-            id: 2,
-            x: 5.0,
-            y: 0.0,
-            reflector_type: ReflectorType::Cylindrical,
-        },
-        Landmark {
-            id: 3,
-            x: 0.0,
-            y: 5.0,
-            reflector_type: ReflectorType::Cylindrical,
-        },
-    ]);
+/// Embedded default model — also the parse fixture for the factory tests.
+const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
 
-    // ── ports layer: consume the strategy through the Port contract only ──
-    let mut localization: Box<dyn LocalizationPort> =
-        Box::new(ReflectorLocalization::new(config, map));
+#[tokio::main]
+async fn main() {
+    if let Err(e) = run().await {
+        eprintln!("[robot-server] fatal: {e}");
+        std::process::exit(1);
+    }
+}
 
-    // ── servers/robot hexagon: run one localization tick ──
-    // No scanner is wired in this slice; the reflector strategy yields a
-    // graceful `Lost` estimate on `scan: None` (no panic) — sufficient to
-    // prove the cross-layer dynamic dispatch links and runs.
-    let input = LocalizationInput {
-        odometry_pose: Pose::new(1.0, 2.0, 0.5),
-        scan: None,
-        scan_health: None,
-        imu: None,
-        imu_health: None,
-        timestamp_ms: 0,
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // ── 1. Load the model config (argv[1] path, else embedded default) ──
+    let toml = match std::env::args().nth(1) {
+        Some(path) => std::fs::read_to_string(&path)?,
+        None => DEFAULT_CONFIG.to_string(),
     };
-    localization.update(&input);
-    let est = localization.output();
+    let config = ModelConfig::from_toml_str(&toml)?;
+    println!(
+        "[robot-server] model='{}' control_interval={}ms",
+        config.robot.name, config.robot.control_interval_ms
+    );
 
+    // ── 2. AlgoFactory: assemble the algorithm strategies ──
+    let localization = factory::build_localization(&config.algorithms.localization)?;
+    let navigation = factory::build_navigation(&config.algorithms.navigation)?;
+    let perception = factory::build_perception(&config.algorithms.perception)?;
     println!(
-        "[robot-hexagon slice] strategy={} interval_ms={}",
-        localization.name(),
-        localization.interval_ms()
+        "[robot-server] algorithms: localization={} navigation={} perception={}",
+        config.algorithms.localization.kind,
+        config.algorithms.navigation.kind,
+        config.algorithms.perception.kind,
     );
-    println!(
-        "[robot-hexagon slice] tick#1 -> pose=({:.3}, {:.3}, {:.3}) quality={:?} ts={}",
-        est.pose.x, est.pose.y, est.pose.theta, est.quality, est.timestamp_ms
-    );
-    println!(
-        "[robot-hexagon slice] OK — core -> ports -> plugins/strategies -> servers wiring proven (ADR-016 R1-R4)"
-    );
+
+    // ── 3. Spawn the robot process (RT threads + tokio tasks) ──
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+    let process_config = RobotProcessConfig::new(robot_config)
+        .with_control_interval(config.robot.control_interval_ms);
+    let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
+
+    // ── 4. DeviceFactory: assemble + manage virtual devices ──
+    for device in &config.devices {
+        let driver = factory::build_device(device)?;
+        process.device_manager().add_connectable(
+            driver,
+            DeviceTaskConfig {
+                device_id: device.id.clone(),
+                cycle_interval_ms: 50,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
+            },
+        );
+        println!(
+            "[robot-server] device '{}' ({}) attached",
+            device.id, device.kind
+        );
+    }
+
+    // ── 5. AttachmentFactory: attach the Direct-Control sub-runtime ──
+    if let Some(att) = &config.attachment {
+        let runtime = factory::build_attachment(att)?;
+        process.attach_attachment_runtime(
+            runtime,
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: att.id.clone(),
+                cycle_interval_ms: 20,
+            },
+        );
+        println!(
+            "[robot-server] attachment '{}' ({}) attached",
+            att.id, att.kind
+        );
+    }
+
+    // ── 6. Initialize, then demo: raise the lift and watch it complete ──
+    process.send_command(ControlCommand::Initialize).await?;
+    let has_attachment = !process.attachment_handles().is_empty();
+    if has_attachment {
+        process.attachment_handles()[0]
+            .send(AttachmentCommand::Action(AttachmentAction::LiftUp))?;
+        println!("[robot-server] attachment command: LiftUp");
+    }
+
+    // ── 7. Run for a short while, reporting state each step ──
+    for step in 0..6 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Collect owned so the &mut DeviceManager borrow ends before the
+        // immutable attachment_handles() borrow below.
+        let devices: Vec<(String, probe_runtime::DeviceState)> = process
+            .device_manager()
+            .device_states()
+            .into_iter()
+            .map(|(id, state)| (id.to_string(), state))
+            .collect();
+        let attachment_mode = process
+            .attachment_handles()
+            .first()
+            .map_or_else(|| "—".to_string(), |h| h.mode().to_string());
+        println!(
+            "[robot-server] t={}ms devices={:?} attachment_mode={}",
+            (step + 1) * 300,
+            devices,
+            attachment_mode,
+        );
+    }
+
+    // ── 8. Graceful shutdown (attachments to safe rest, then threads) ──
+    println!("[robot-server] shutting down");
+    process.shutdown().await?;
+    println!("[robot-server] OK — booted from ModelConfig, ran, and shut down cleanly");
+    Ok(())
 }

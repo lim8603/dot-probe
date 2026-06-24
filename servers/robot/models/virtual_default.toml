@@ -1,0 +1,33 @@
+# Default Robot Server model — a fully-virtual robot for Simulation-First boot.
+#
+# `probe-robot-server` reads this (or a path passed as argv[1]) and assembles
+# the robot via the Algo/Device factories (TASK-086/088). Every device is
+# virtual (TASK-087), so it boots with no hardware.
+
+[robot]
+name = "virtual-default"
+control_interval_ms = 20
+
+[algorithms.localization]
+type = "reflector"          # builtin reflector strategy (feature = "reflector")
+
+[algorithms.navigation]
+type = "stub"               # mppi assembly is a follow-up (complex constructor)
+
+[algorithms.perception]
+type = "stub"               # no traversal-grid PerceptionPort plugin yet
+
+# Connectable virtual device managed by the DeviceManager.
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.002
+
+# Direct-Control attachment sub-runtime (TASK-085) on a virtual lift.
+[attachment]
+id = "fork-1"
+type = "virtual_lift"
+control = "direct"
+rate_m_s = 2.0          # ~0.5 s to the up end-stop (Active → Holding within the demo)
+up_limit_m = 1.0
