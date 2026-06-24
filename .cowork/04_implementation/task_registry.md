@@ -42,9 +42,9 @@
 | TASK-007 | Core 크레이트 단위 테스트 | MS-001 | INT-002 | Forge | Done | TASK-003~005 | 44→102 tests |
 | TASK-008 | Core 크레이트 통합 테스트 | MS-001 | INT-002 | Sage | Done | TASK-007 | 18 integration tests |
 | TASK-009 | core/probe-adapter (RobotAdapter Port Trait, Capabilities, TaskSpec) | MS-002 | INT-003 | Forge | Done | TASK-003~005 | ADR-001, ADR-002. 21 tests. **현재: `ports/probe-fleet-interface` / `FleetInterfacePort` (ADR-016/DD-002, #061 rename)** |
-| TASK-010 | adapters/probe-adapter-sim (Simulation Adapter 구현) | MS-002 | INT-003 | Forge | Done | TASK-009 | 22 tests, tick 기반 가상 로봇. **현재: `plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-stub` (#061 rename + #064 이관, ADR-017 de-sim test stub)** |
+| TASK-010 | adapters/probe-adapter-sim (Simulation Adapter 구현) | MS-002 | INT-003 | Forge | Done | TASK-009 | 22 tests, tick 기반 가상 로봇. **현재: `plugins/adapters/interfaces/probe-fleet-interface-stub` (#061 rename + #064 이관/flat, ADR-017 de-sim test stub)** |
 | TASK-011 | core/probe-robot (위치인식, 경로계획, 모터제어, 안전감지, WI 실행) | MS-002 | INT-003 | Forge | Done | TASK-009 | 66 tests, RobotRuntime Aggregate |
-| TASK-012 | adapters/probe-adapter-vda5050 초안 | MS-002 | INT-003 | Forge | Done | TASK-009 | 25 tests, 도메인 타입 + 매핑 레이어. **현재: `plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-vda5050` (#061 rename + #064 이관)** |
+| TASK-012 | adapters/probe-adapter-vda5050 초안 | MS-002 | INT-003 | Forge | Done | TASK-009 | 25 tests, 도메인 타입 + 매핑 레이어. **현재: `plugins/adapters/interfaces/probe-fleet-interface-vda5050` (#061 rename + #064 이관/flat)** |
 | TASK-013 | Adapter/Robot 단위 테스트 | MS-002 | INT-003 | Sage | Done | TASK-009~012 | 15 integration tests (3 모듈) |
 | TASK-014 | PostgreSQL 스키마 마이그레이션 | MS-003 | INT-001 | Forge | Planned | TASK-001 | data_model.md 기반 |
 | TASK-015 | REST API 구현 (기준정보 CRUD) | MS-003 | INT-001 | Forge | Planned | TASK-002, TASK-014 | servers/solution |

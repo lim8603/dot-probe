@@ -15,8 +15,8 @@ probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-robot = { path = "../probe-robot" }
 probe-device = { path = "../../ports/probe-device" }
 probe-runtime = { path = "../probe-runtime" }
-probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-stub" }
-probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/fleet-interfaces/probe-fleet-interface-vda5050" }
+probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub" }
+probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050" }
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 

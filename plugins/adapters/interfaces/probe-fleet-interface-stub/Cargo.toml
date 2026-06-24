@@ -7,8 +7,8 @@ repository.workspace = true
 description = "FleetInterfacePort test stub — lightweight in-process fake robot for contract tests (NOT the simulator; see ADR-017)."
 
 [dependencies]
-probe-fleet-interface = { path = "../../../../../ports/probe-fleet-interface" }
-probe-clock = { path = "../../../../../core/probe-clock" }
+probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+probe-clock = { path = "../../../../core/probe-clock" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
