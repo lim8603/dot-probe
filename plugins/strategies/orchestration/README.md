@@ -1,21 +1,20 @@
 # orchestration/
 
-In-tree builtin implementations of Fleet orchestration policy Port traits (ADR-013).
+In-tree implementations of Fleet orchestration policy Port traits (ADR-016 R3).
 
-## Slots (planned — populated in MS-005)
+Crates live **directly here** — no per-Port folder — because the policy type is
+already in the package-name prefix (`probe-scheduler-*`, `probe-router-*`,
+`probe-traffic-*`), the same flat convention as `interfaces/`.
 
-| Slot | Trait | Trait crate (planned) | Examples |
-|------|-------|----------------------|----------|
-| `schedulers/` | `SchedulerPort` | `core/probe-port-scheduler/` | greedy task allocation |
-| `routers/` | `RouterPort` | `core/probe-router/` | Fleet-level routing (A* on RouteGraph) |
-| `traffics/` | `TrafficManagementPort` | `core/probe-port-traffic/` | basic traffic management, lane locks |
+## Policy types (package prefix `probe-{slot}-{name}`)
 
-The `routers/` slot covers Fleet-level routing, distinct from Robot
-local navigation under `navigations/`.
+| Prefix | Trait | Trait crate | Examples |
+|--------|-------|-------------|----------|
+| `probe-scheduler-*` | `SchedulerPort` | `ports/probe-scheduler` (planned) | greedy task allocation |
+| `probe-router-*` | `RouterPort` | `ports/probe-router` (planned) | Fleet-level routing (A* on RouteGraph) |
+| `probe-traffic-*` | `TrafficManagementPort` | `ports/probe-traffic` (planned) | basic traffic management, lane locks |
 
-## Naming pattern
+`probe-router-*` covers Fleet-level routing, distinct from Robot local
+navigation under `strategies/navigations/`. Populated in MS-005.
 
-`probe-{slot}-{name}` — for example, `probe-scheduler-greedy`,
-`probe-traffic-default`, `probe-router-astar`.
-
-See ADR-013 for the full directory layout policy.
+See ADR-016 (R1–R4) for the full directory layout policy.

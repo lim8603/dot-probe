@@ -22,7 +22,7 @@ ADR-017 의 "동일 계약, 디바이스 계층만 스왑" 을 실현하는 가�
 
 > Human 검토(#064): cross-category 단일 크레이트(`devices/probe-device-virtual`)는 "category 안에 package" 구조를 깸 → **카테고리별 `{type}-virtual` 크레이트로 분리**. 명명 `probe-{slot}-{type}-{impl}` (impl=virtual, `-hydraulic`/`-can` 과 동형).
 
-- **`plugins/devices/attachments/lifts/probe-attachment-lift-virtual`** — `VirtualLift`(`LiftPort`): **시간적분 높이**(명령시점 위치+경과시간 순수 계산, 외부 ticker 불필요 → AttachmentRuntime 주기 질의가 모션 진행 관측), 상단 도달 시 `Holding`/하단 `Idle`/중간정지 `Holding`. 데모 주인공. 6 tests.
+- **`plugins/devices/attachments/probe-attachment-lift-virtual`** — `VirtualLift`(`LiftPort`): **시간적분 높이**(명령시점 위치+경과시간 순수 계산, 외부 ticker 불필요 → AttachmentRuntime 주기 질의가 모션 진행 관측), 상단 도달 시 `Holding`/하단 `Idle`/중간정지 `Holding`. 데모 주인공. 6 tests.
 - **`plugins/devices/bms/probe-device-bms-virtual`** — `VirtualBattery`(`PowerStatePort`+`DeviceDriver`+`Connectable`): read() 사이클마다 SoC 드레인(충전 역전), `can_operate()` 최소 SoC 게이트, DeviceManager 구동. per-cycle 드레인=결정적 테스트. 6 tests.
 - 나머지 카테고리(scanner/IMU/IoMap/vision/conveyor/gripper)는 동일 패턴으로 해당 카테고리에 `{type}-virtual` 추가(MS-006 시뮬레이터와 충실도 수렴).
 

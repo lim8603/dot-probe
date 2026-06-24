@@ -18,7 +18,7 @@ probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 # Compiled-in plugin set — feature-gated (ADR-006 §3.3 single binary + feature flags).
 probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector", optional = true }
 probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual", optional = true }
-probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/lifts/probe-attachment-lift-virtual", optional = true }
+probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 toml = "0.8"
 tracing = { workspace = true }

@@ -156,7 +156,7 @@ ControlRuntime<ManipulatorProfile> → 협동로봇 (MS-009 연계)
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | **Done (2026-06-24 #064)** | `core/probe-runtime/config.rs`(ModelConfig serde 스키마, plugin 무의존) + `servers/robot/factory.rs`(구체 레지스트리, feature-gate). 계층: core ⊄ plugins. config 4 + factory 5 tests |
-| TASK-087 | 가상 디바이스 (리치 행동, 카테고리별 — "행동 not 물리") | **Done (2026-06-24 #064)** | 카테고리별 분리: `attachments/lifts/probe-attachment-lift-virtual`(VirtualLift 시간적분, Active→Holding) + `bms/probe-device-bms-virtual`(VirtualBattery SoC 드레인). §3.2 규약(`{type}-virtual`) 준수. 12 tests |
+| TASK-087 | 가상 디바이스 (리치 행동, 카테고리별 — "행동 not 물리") | **Done (2026-06-24 #064)** | 카테고리별 분리: `attachments/probe-attachment-lift-virtual`(VirtualLift 시간적분, Active→Holding) + `bms/probe-device-bms-virtual`(VirtualBattery SoC 드레인). §3.2 규약(`{type}-virtual`) 준수. 12 tests |
 | TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) | **Done (2026-06-24 #064)** | `servers/robot` `#[tokio::main]`: toml→Factory→RobotProcess→가상 디바이스/리프트→데모(Active→Holding)→shutdown. feature default=[reflector,virtual]. #061 slice 대체. workspace 1533 |
 
 ### 3.1 DeviceFactory + AlgoFactory
@@ -184,13 +184,13 @@ plugins/devices/
   ├── bms/probe-device-bms-virtual/        PowerStatePort (가상 — SoC 드레인, TASK-087)
   ├── iomaps/probe-device-modbus/          IoMapPort (ModbusTCP)
   ├── iomaps/probe-device-hilscher/        IoMapPort (EtherCAT)
-  └── attachments/
-        ├── conveyors/probe-attachment-conveyor-io/      Direct Control, relay
-        ├── lifts/probe-attachment-lift-hydraulic/       Direct Control, 유압+비례밸브
-        ├── lifts/probe-attachment-lift-virtual/         Direct Control (가상 — 시간적분, TASK-087)
-        └── manipulators/probe-attachment-cobot-ur/      Command Control, UR SDK
+  └── attachments/                         (서브타입은 package prefix 로 구분 — 하위폴더 없음)
+        ├── probe-attachment-conveyor-io/        Direct Control, relay
+        ├── probe-attachment-lift-hydraulic/     Direct Control, 유압+비례밸브
+        ├── probe-attachment-lift-virtual/       Direct Control (가상 — 시간적분, TASK-087)
+        └── probe-attachment-cobot-ur/           Command Control, UR SDK
 ```
-> **디바이스 드라이버는 모두 `plugins/devices/<category>/<package>` 형태로 카테고리 폴더 안에 둔다 (R3).** 가상 구현도 예외가 아니다 — 카테고리별로 `{type}-virtual`(예: `probe-device-bms-virtual`, `probe-attachment-lift-virtual`) 로 해당 카테고리에 배치한다 (cross-category 단일 크레이트 금지 — group 바로 아래 package 두지 않음). 명명은 `probe-{slot}-{type}-{impl}` (impl = `virtual`/`hydraulic`/`can`…). Port 계약(trait)은 `ports/probe-device`·`ports/probe-attachment` 모듈 (R4 YAGNI). 무거운 SDK 격리가 필요한 드라이버만 별도 크레이트로 승격.
+> **구조 규칙: `plugins/<group>/<category>/<package>` — 정확히 3단.** group 바로 아래 package 금지(카테고리 필수), 4단 sub-category 금지. **카테고리 폴더는 패키지명이 Port 타입을 안 담을 때 둔다** — `devices/` 의 scanner/vision/bms/iomap 은 패키지명이 모델명(`probe-device-r2000`)이라 폴더로 타입을 표기(가상도 `probe-device-bms-virtual` 처럼 카테고리에 배치). 반대로 **attachment 은 Port 타입이 prefix(`probe-attachment-{lift,conveyor,gripper}-*`)에 이미 있어** `attachments/` 카테고리에 flat 배치(하위 lifts/conveyors/ 폴더 없음 — `interfaces/` 와 동일 원리). 명명 `probe-{slot}-{type}-{impl}` (impl = `virtual`/`hydraulic`/`can`…). Port 계약(trait)은 `ports/probe-device`·`ports/probe-attachment` 모듈 (R4 YAGNI).
 
 ### 3.3 단일 바이너리 원칙
 

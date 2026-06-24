@@ -31,7 +31,7 @@ members = [
     # ADR-016 R3: plugins grouped by kind — devices/<category>/ (hardware drivers)
     "plugins/devices/joysticks/probe-device-gamepad",
     "plugins/devices/bms/probe-device-bms-virtual",
-    "plugins/devices/attachments/lifts/probe-attachment-lift-virtual",
+    "plugins/devices/attachments/probe-attachment-lift-virtual",
     # ADR-016 R1: servers/ = hexagon (robot thin slice, Part C)
     "servers/robot",
 ]

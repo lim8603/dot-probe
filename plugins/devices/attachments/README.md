@@ -1,21 +1,23 @@
 # attachments/
 
-In-tree builtin implementations of Robot attachment (actuator) Port traits (ADR-013).
+In-tree implementations of Robot attachment (actuator) Port traits (ADR-016 R3).
 
-## Slots (planned — populated in MS-010)
+Crates live **directly here** — no per-sub-type folder — because the attachment
+sub-type is already in the package-name prefix
+(`probe-attachment-{lift,conveyor,gripper,manipulator}-*`), the same flat
+convention as `interfaces/`.
 
-| Slot | Trait | Trait crate (planned) | Examples |
-|------|-------|----------------------|----------|
-| `conveyors/` | `ConveyorPort` | `core/probe-port-conveyor/` | relay-IO conveyor, vendor PLC |
-| `lifts/` | `LiftPort` | `core/probe-port-lift/` | hydraulic + proportional valve, motor + encoder |
-| `manipulators/` | `ManipulatorPort` | `core/probe-port-manipulator/` | UR SDK, Doosan SDK |
+## Sub-types (package prefix `probe-attachment-{type}-{impl}`)
 
-Direct-control attachments use a sub-`ControlRuntime<T>` (ADR-006 §3); command-
-control attachments delegate motion to the attachment's own controller.
+| Prefix | Trait | Trait crate | Examples |
+|--------|-------|-------------|----------|
+| `probe-attachment-conveyor-*` | `ConveyorPort` | `ports/probe-attachment` | relay-IO conveyor, vendor PLC |
+| `probe-attachment-lift-*` | `LiftPort` | `ports/probe-attachment` | `-hydraulic` (valve), `-virtual` (sim) |
+| `probe-attachment-gripper-*` | `GripperPort` | `ports/probe-attachment` | pneumatic, electric |
+| `probe-attachment-manipulator-*` | `ManipulatorPort` | `ports/probe-attachment` | UR SDK, Doosan SDK |
 
-## Naming pattern
+Direct-control attachments run under a sub-`ControlRuntime<AttachmentProfile>`
+(ADR-006 §3, TASK-085); command-control attachments delegate motion to the
+attachment's own controller.
 
-`probe-{slot}-{name}` — for example, `probe-conveyor-io-relay`,
-`probe-lift-hydraulic`.
-
-See ADR-013 for the full directory layout policy.
+See ADR-016 (R1–R4) for the full directory layout policy.
