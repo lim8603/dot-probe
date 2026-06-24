@@ -114,7 +114,7 @@ MS-004 TASK-034는 로컬라이제이션용 **최소 센서 인터페이스** (L
 |------|------|------|------------|
 | TASK-084 | AttachmentPort/ConveyorPort/LiftPort/**GripperPort**/ManipulatorPort 정의 + AttachmentState | **Done (2026-06-16 #063)** | **D2 확정: 신규 크레이트 `ports/probe-attachment`**. `AttachmentPort: DeviceInfo` + 4 포트(Stub 포함) + AttachmentState/ControlMode. AttachmentInterlock(probe-runtime)로 ADR-018 인터록 완성. 14+4 tests |
 | TASK-109 | ValveControllerPort (유압 비례 밸브, CAN 기반 SetPoint/압력 제어) | **Done (2026-06-16 #063)** | `probe-attachment/valve.rs`. `ValveControllerPort: DeviceInfo`(setpoint + current/pressure 피드백) + Stub. Layer 2 액추에이터(AttachmentPort 아님). 6 tests. 실드라이버(HAWE CAN) 후속 |
-| TASK-085 | ControlRuntime\<T\> 일반화 (MobileProfile/AttachmentProfile/ManipulatorProfile) | Planned | probe-runtime 확장, 서브 런타임 골격, MS-009 연계 |
+| TASK-085 | ControlRuntime\<T\> 일반화 (제네릭 골격 + AttachmentProfile 서브런타임) | **Done (2026-06-24 #064)** | `control_runtime.rs`(`ControlRuntime<P>` + `RuntimeMode` fail-safe 상태머신 골격) + `attachment_runtime.rs`(`AttachmentProfile`/`DirectActuator`/`LiftActuator`/`AttachmentRuntime`, **tokio task**) + RobotProcess `attach_attachment_runtime`. ControlProfile 최소 유지(ADR-014). mobile 통합·Manipulator 는 MS-009. workspace 1512 (+16), clippy 0 |
 
 ### 2.1 추가할 Attachment Port Trait (`ports/`, ADR-016 R2)
 
