@@ -155,9 +155,9 @@ ControlRuntime<ManipulatorProfile> → 협동로봇 (MS-009 연계)
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | Planned | 설정 파싱, trait object 조립 |
-| TASK-087 | probe-device-virtual (전 카테고리 가상 구현 — 실 device 도메인 재사용 + 가상 구현 주입, "행동 not 물리") | Planned | `plugins/devices/probe-device-virtual`, ADR-017 sim / MS-006 연계 |
-| TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) | Planned | 단일 바이너리 + ModelConfig.toml |
+| TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) | **Done (2026-06-24 #064)** | `core/probe-runtime/config.rs`(ModelConfig serde 스키마, plugin 무의존) + `servers/robot/factory.rs`(구체 레지스트리, feature-gate). 계층: core ⊄ plugins. config 4 + factory 5 tests |
+| TASK-087 | probe-device-virtual (리치 행동 가상 디바이스 — "행동 not 물리") | **Done (2026-06-24 #064)** | 신규 `plugins/devices/probe-device-virtual`: `VirtualLift`(시간적분, Active→Holding) + `VirtualBattery`(SoC 드레인, Connectable). 나머지 카테고리 동형 후속. 12 tests |
+| TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) | **Done (2026-06-24 #064)** | `servers/robot` `#[tokio::main]`: toml→Factory→RobotProcess→가상 디바이스/리프트→데모(Active→Holding)→shutdown. feature default=[reflector,virtual]. #061 slice 대체. workspace 1533 |
 
 ### 3.1 DeviceFactory + AlgoFactory
 
