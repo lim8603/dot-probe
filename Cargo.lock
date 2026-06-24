@@ -816,6 +816,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-attachment-lift-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-attachment",
+ "probe-device",
+]
+
+[[package]]
 name = "probe-clock"
 version = "0.1.0"
 dependencies = [
@@ -835,20 +843,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-bms-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-device-gamepad"
 version = "0.1.0"
 dependencies = [
  "gilrs",
  "probe-device",
  "tracing",
-]
-
-[[package]]
-name = "probe-device-virtual"
-version = "0.1.0"
-dependencies = [
- "probe-attachment",
- "probe-device",
 ]
 
 [[package]]
@@ -1005,8 +1012,9 @@ name = "probe-robot-server"
 version = "0.1.0"
 dependencies = [
  "probe-attachment",
+ "probe-attachment-lift-virtual",
  "probe-device",
- "probe-device-virtual",
+ "probe-device-bms-virtual",
  "probe-fleet-interface",
  "probe-localization",
  "probe-localization-reflector",

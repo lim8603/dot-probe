@@ -176,7 +176,7 @@ pub fn build_device(section: &DeviceSection) -> Result<Box<dyn Connectable + Sen
             #[allow(clippy::cast_possible_truncation)]
             // RATIONALE: SOC / drain are [0, 1] ratios; the f64→f32 narrowing
             // for the VirtualBattery API loses no meaningful precision.
-            Ok(Box::new(probe_device_virtual::VirtualBattery::new(
+            Ok(Box::new(probe_device_bms_virtual::VirtualBattery::new(
                 section.id.clone(),
                 soc as f32,
                 drain as f32,
@@ -219,7 +219,7 @@ pub fn build_attachment(section: &AttachmentSection) -> Result<AttachmentRuntime
             let up = float_param(&section.params, "up_limit_m", 1.0);
             Ok(AttachmentRuntime::lift(
                 section.id.clone(),
-                probe_device_virtual::VirtualLift::new(section.id.clone(), rate, up),
+                probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up),
             ))
         }
         #[cfg(not(feature = "virtual"))]

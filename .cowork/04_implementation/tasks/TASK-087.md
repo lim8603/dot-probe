@@ -18,12 +18,13 @@ ADR-017 의 "동일 계약, 디바이스 계층만 스왑" 을 실현하는 가�
 ## Essence (Human 승인, 2026-06-24 #064)
 - Phase 3 진행=**통합 수직 슬라이스**, 가상 디바이스 깊이=**리치 행동 모델 신규**(Stub 재사용 아님).
 
-## 산출물
+## 산출물 (카테고리별 분리 — `<group>/<category>/<package>` 불변식 준수)
 
-**신규 크레이트 `plugins/devices/probe-device-virtual`** (ADR-016 R3):
-- `VirtualLift` (`LiftPort`) — **시간적분 높이**: 명령 시점 위치+경과시간으로 순수 계산(외부 ticker 불필요 → AttachmentRuntime 주기 질의가 모션 진행을 관측), 상단 도달 시 `Holding`/하단 `Idle`/중간정지 `Holding`. 데모 주인공.
-- `VirtualBattery` (`PowerStatePort` + `DeviceDriver` + `Connectable`) — read() 사이클마다 SoC 드레인(충전 시 역전), `can_operate()` 최소 SoC 게이트. DeviceManager 가 구동. per-cycle 드레인으로 결정적 테스트.
-- 나머지 카테고리(scanner/IMU/IoMap/vision/BMS telemetry/conveyor/gripper)는 동형 패턴 — 시뮬 필요 시 추가(MS-006 시뮬레이터와 충실도 수렴).
+> Human 검토(#064): cross-category 단일 크레이트(`devices/probe-device-virtual`)는 "category 안에 package" 구조를 깸 → **카테고리별 `{type}-virtual` 크레이트로 분리**. 명명 `probe-{slot}-{type}-{impl}` (impl=virtual, `-hydraulic`/`-can` 과 동형).
+
+- **`plugins/devices/attachments/lifts/probe-attachment-lift-virtual`** — `VirtualLift`(`LiftPort`): **시간적분 높이**(명령시점 위치+경과시간 순수 계산, 외부 ticker 불필요 → AttachmentRuntime 주기 질의가 모션 진행 관측), 상단 도달 시 `Holding`/하단 `Idle`/중간정지 `Holding`. 데모 주인공. 6 tests.
+- **`plugins/devices/bms/probe-device-bms-virtual`** — `VirtualBattery`(`PowerStatePort`+`DeviceDriver`+`Connectable`): read() 사이클마다 SoC 드레인(충전 역전), `can_operate()` 최소 SoC 게이트, DeviceManager 구동. per-cycle 드레인=결정적 테스트. 6 tests.
+- 나머지 카테고리(scanner/IMU/IoMap/vision/conveyor/gripper)는 동일 패턴으로 해당 카테고리에 `{type}-virtual` 추가(MS-006 시뮬레이터와 충실도 수렴).
 
 ## 검증
 - probe-device-virtual **12 tests** (lift 6 + battery 6, integrate 순수함수 결정적 + Instant 기반 통합), clippy 0(match_same_arms 병합), fmt clean.
