@@ -11,12 +11,16 @@ use probe_perception::PerceptionPort;
 use probe_robot::runtime::RobotRuntimeConfig;
 
 use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
+use crate::attachment_runtime::{
+    AttachmentRuntime, AttachmentRuntimeConfig, AttachmentRuntimeHandle,
+};
 use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
 use crate::device_manager::DeviceManager;
 use crate::error::RuntimeError;
 use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState};
 use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
 use crate::supervisor::SupervisorConfig;
+use crate::teleop::TeleopInterlock;
 use crate::thread::ShutdownSignal;
 
 /// Configuration for spawning a complete robot process.
@@ -72,6 +76,10 @@ pub struct RobotProcess {
     /// Optional manual-control input thread — present only when a joystick
     /// has been attached via [`RobotProcess::attach_joystick`].
     joystick_handle: Option<JoystickThreadHandle>,
+    /// Direct-Control attachment sub-runtimes (tokio tasks), attached
+    /// post-spawn via [`RobotProcess::attach_attachment_runtime`]. A robot may
+    /// carry more than one (e.g. a lift + a conveyor).
+    attachment_handles: Vec<AttachmentRuntimeHandle>,
     pub async_handle: AsyncHandle,
 }
 
@@ -155,6 +163,7 @@ impl RobotProcess {
             control_handle: Some(control_handle),
             supervisor_handle: Some(supervisor_handle),
             joystick_handle: None,
+            attachment_handles: Vec::new(),
             async_handle,
         }
     }
@@ -192,6 +201,40 @@ impl RobotProcess {
         self.joystick_handle
             .as_ref()
             .map(JoystickThreadHandle::command)
+    }
+
+    /// Attach a Direct-Control attachment sub-runtime, spawning its tokio task.
+    ///
+    /// Optional and post-spawn — mirrors [`attach_joystick`](Self::attach_joystick)
+    /// and the device manager. The runtime shares the process
+    /// [`ShutdownSignal`] and is joined first during
+    /// [`shutdown`](Self::shutdown) so actuators reach a safe rest before the
+    /// control / safety threads stop. May be called more than once for robots
+    /// carrying multiple Direct attachments.
+    ///
+    /// Pass [`PermissiveInterlock`](crate::teleop::PermissiveInterlock) until
+    /// the control integration binds a whole-robot interlock. Query the
+    /// resulting handle via [`attachment_handles`](Self::attachment_handles).
+    ///
+    /// Must be called from within a tokio runtime context.
+    pub fn attach_attachment_runtime(
+        &mut self,
+        runtime: AttachmentRuntime,
+        interlock: Box<dyn TeleopInterlock + Send>,
+        config: AttachmentRuntimeConfig,
+    ) {
+        let handle =
+            crate::attachment_runtime::spawn(runtime, interlock, config, self.shutdown.clone());
+        self.attachment_handles.push(handle);
+    }
+
+    /// The attached attachment sub-runtime handles, in attach order.
+    ///
+    /// Used to inject [`AttachmentCommand`](crate::attachment_runtime::AttachmentCommand)s
+    /// and read each attachment's [`RuntimeMode`](crate::control_runtime::RuntimeMode).
+    #[must_use]
+    pub fn attachment_handles(&self) -> &[AttachmentRuntimeHandle] {
+        &self.attachment_handles
     }
 
     /// Send a command to the control thread (async).
@@ -238,6 +281,12 @@ impl RobotProcess {
                 name: "DeviceManager-shutdown".into(),
                 message: format!("{e}"),
             })?;
+
+        // 0a. Join attachment sub-runtimes (tokio tasks). Each brings its
+        // actuator to a safe rest on shutdown before exiting.
+        for handle in std::mem::take(&mut self.attachment_handles) {
+            handle.join().await?;
+        }
 
         // 0b. Join the joystick thread (input device layer). It publishes
         // a neutral command on exit, so the control loop sees no manual
@@ -296,6 +345,7 @@ impl Drop for RobotProcess {
         if self.safety_handle.is_some()
             || self.control_handle.is_some()
             || self.joystick_handle.is_some()
+            || !self.attachment_handles.is_empty()
         {
             tracing::warn!(
                 "RobotProcess dropped without calling shutdown() — threads may not be joined"
@@ -516,6 +566,51 @@ mod tests {
             command.get(),
             crate::joystick_thread::JoystickCommand::NEUTRAL
         );
+    }
+
+    #[tokio::test]
+    async fn spawn_with_attachment_runtime_and_shutdown() {
+        use crate::attachment_runtime::{
+            AttachmentCommand, AttachmentRuntime, AttachmentRuntimeConfig,
+        };
+        use crate::control_runtime::RuntimeMode;
+        use crate::teleop::{AttachmentAction, PermissiveInterlock};
+        use probe_attachment::{LiftCapability, StubLift};
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        assert!(process.attachment_handles().is_empty());
+
+        // Attach a Direct-Control lift sub-runtime post-spawn.
+        process.attach_attachment_runtime(
+            AttachmentRuntime::lift("fork-1", StubLift::new("lift-1", LiftCapability::all())),
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: "fork-1".into(),
+                cycle_interval_ms: 5,
+            },
+        );
+
+        // Drive the lift up via the runtime's command channel.
+        assert_eq!(process.attachment_handles().len(), 1);
+        process.attachment_handles()[0]
+            .send(AttachmentCommand::Action(AttachmentAction::LiftUp))
+            .unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+        let handle = &process.attachment_handles()[0];
+        assert_eq!(handle.attachment_id(), "fork-1");
+        assert_eq!(handle.mode(), RuntimeMode::Active);
+        assert!(handle.heartbeat().count() > 0);
+
+        // Shutdown joins the attachment task (actuator brought to safe rest).
+        process.shutdown().await.unwrap();
     }
 
     #[tokio::test]

@@ -16,6 +16,8 @@
 //! threading, channel, and lifecycle infrastructure.
 
 pub mod async_bridge;
+pub mod attachment_runtime;
+pub mod control_runtime;
 pub mod control_thread;
 pub mod device_manager;
 pub mod device_task;
@@ -30,6 +32,11 @@ pub mod thread;
 
 // Convenience re-exports for the most commonly used types.
 pub use async_bridge::AsyncHandle;
+pub use attachment_runtime::{
+    AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,
+    AttachmentRuntimeHandle, DirectActuator, LiftActuator, SharedRuntimeMode,
+};
+pub use control_runtime::{ControlRuntime, RuntimeMode};
 pub use control_thread::ControlCommand;
 pub use device_manager::DeviceManager;
 pub use device_task::DeviceState;

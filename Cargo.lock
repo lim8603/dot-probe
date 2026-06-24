@@ -1006,12 +1006,14 @@ name = "probe-runtime"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "probe-attachment",
  "probe-clock",
  "probe-device",
  "probe-fleet-interface",
  "probe-localization",
  "probe-navigation",
  "probe-perception",
+ "probe-profile",
  "probe-robot",
  "serde",
  "thiserror",
