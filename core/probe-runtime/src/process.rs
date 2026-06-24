@@ -14,14 +14,18 @@ use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
 use crate::attachment_runtime::{
     AttachmentRuntime, AttachmentRuntimeConfig, AttachmentRuntimeHandle,
 };
+use crate::brake_binding::BrakeBinding;
 use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
 use crate::device_manager::DeviceManager;
 use crate::error::RuntimeError;
 use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState};
+use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
+use crate::recording::{RecordingConfig, RecordingHandle};
 use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
 use crate::supervisor::SupervisorConfig;
 use crate::teleop::TeleopInterlock;
 use crate::thread::ShutdownSignal;
+use probe_recording::{MaintenanceStore, RecordingSink};
 
 /// Configuration for spawning a complete robot process.
 pub struct RobotProcessConfig {
@@ -30,6 +34,10 @@ pub struct RobotProcessConfig {
     pub safety: SafetyThreadConfig,
     pub async_bridge: AsyncBridgeConfig,
     pub supervisor: SupervisorConfig,
+    /// Optional safety brake bound to the safety thread (TASK-103S). The
+    /// safety loop force-engages it on a full-stop condition. `None` for a
+    /// vehicle configured without a safety brake.
+    pub brake: Option<BrakeBinding>,
 }
 
 impl RobotProcessConfig {
@@ -42,7 +50,15 @@ impl RobotProcessConfig {
             safety: SafetyThreadConfig::default(),
             async_bridge: AsyncBridgeConfig::default(),
             supervisor: SupervisorConfig::default(),
+            brake: None,
         }
+    }
+
+    /// Bind a safety brake to the safety thread (TASK-103S).
+    #[must_use]
+    pub fn with_brake(mut self, brake: BrakeBinding) -> Self {
+        self.brake = Some(brake);
+        self
     }
 
     #[must_use]
@@ -80,6 +96,12 @@ pub struct RobotProcess {
     /// post-spawn via [`RobotProcess::attach_attachment_runtime`]. A robot may
     /// carry more than one (e.g. a lift + a conveyor).
     attachment_handles: Vec<AttachmentRuntimeHandle>,
+    /// Optional time-series recording task (TASK-089), attached post-spawn
+    /// via [`RobotProcess::attach_recording`].
+    recording_handle: Option<RecordingHandle>,
+    /// Optional predictive-maintenance task (TASK-089), attached post-spawn
+    /// via [`RobotProcess::attach_maintenance`].
+    maintenance_handle: Option<MaintenanceHandle>,
     pub async_handle: AsyncHandle,
 }
 
@@ -112,7 +134,8 @@ impl RobotProcess {
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
-        let safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
+        let safety_handle =
+            crate::safety_thread::spawn(config.safety, shutdown.clone(), config.brake);
 
         // 2. Control thread + algorithm threads
         let control_config = ControlThreadConfig {
@@ -164,6 +187,8 @@ impl RobotProcess {
             supervisor_handle: Some(supervisor_handle),
             joystick_handle: None,
             attachment_handles: Vec::new(),
+            recording_handle: None,
+            maintenance_handle: None,
             async_handle,
         }
     }
@@ -235,6 +260,59 @@ impl RobotProcess {
     #[must_use]
     pub fn attachment_handles(&self) -> &[AttachmentRuntimeHandle] {
         &self.attachment_handles
+    }
+
+    /// Attach the time-series recording task (TASK-089), spawning its tokio
+    /// task. Optional and post-spawn. The task shares the process
+    /// [`ShutdownSignal`] and is joined last during
+    /// [`shutdown`](Self::shutdown) so it drains the final samples produced
+    /// while the control / device threads were stopping.
+    ///
+    /// Push samples via [`recording`](Self::recording). Intended to be
+    /// called at most once; a second call logs a warning and drops `sink`.
+    ///
+    /// Must be called from within a tokio runtime context.
+    pub fn attach_recording(&mut self, sink: Box<dyn RecordingSink>, config: RecordingConfig) {
+        if self.recording_handle.is_some() {
+            tracing::warn!("RobotProcess: recording already attached — ignoring second attach");
+            return;
+        }
+        self.recording_handle = Some(crate::recording::spawn(sink, config));
+    }
+
+    /// The recording task handle, if attached. Use it to push
+    /// [`RecordPoint`](probe_recording::RecordPoint)s from the control loop
+    /// or device tasks.
+    #[must_use]
+    pub fn recording(&self) -> Option<&RecordingHandle> {
+        self.recording_handle.as_ref()
+    }
+
+    /// Attach the predictive-maintenance task (TASK-089), spawning its tokio
+    /// task. Optional and post-spawn, mirroring
+    /// [`attach_recording`](Self::attach_recording).
+    ///
+    /// Push records via [`maintenance`](Self::maintenance). Intended to be
+    /// called at most once; a second call logs a warning and drops `store`.
+    ///
+    /// Must be called from within a tokio runtime context.
+    pub fn attach_maintenance(
+        &mut self,
+        store: Box<dyn MaintenanceStore>,
+        config: MaintenanceConfig,
+    ) {
+        if self.maintenance_handle.is_some() {
+            tracing::warn!("RobotProcess: maintenance already attached — ignoring second attach");
+            return;
+        }
+        self.maintenance_handle = Some(crate::maintenance::spawn(store, config));
+    }
+
+    /// The maintenance task handle, if attached. Use it to push
+    /// [`MaintenanceRecord`](probe_recording::MaintenanceRecord)s.
+    #[must_use]
+    pub fn maintenance(&self) -> Option<&MaintenanceHandle> {
+        self.maintenance_handle.as_ref()
     }
 
     /// Send a command to the control thread (async).
@@ -326,6 +404,16 @@ impl RobotProcess {
                 })??;
         }
 
+        // Observability tasks last — their producers (control / device
+        // threads) have now stopped, so the final drain captures the tail
+        // of the run before the sinks flush.
+        if let Some(recording) = self.recording_handle.take() {
+            recording.join().await?;
+        }
+        if let Some(maintenance) = self.maintenance_handle.take() {
+            maintenance.join().await?;
+        }
+
         tracing::info!("RobotProcess: shutdown complete");
         Ok(())
     }
@@ -341,11 +429,21 @@ impl Drop for RobotProcess {
     fn drop(&mut self) {
         // Ensure shutdown is triggered even if shutdown() wasn't called.
         self.shutdown.trigger();
+        // The observability tasks own their stop flag (not the shared signal),
+        // so signal them too or they would keep draining a closed channel.
+        if let Some(recording) = &self.recording_handle {
+            recording.stop();
+        }
+        if let Some(maintenance) = &self.maintenance_handle {
+            maintenance.stop();
+        }
         // DeviceManager::drop will handle its own shutdown_all.
         if self.safety_handle.is_some()
             || self.control_handle.is_some()
             || self.joystick_handle.is_some()
             || !self.attachment_handles.is_empty()
+            || self.recording_handle.is_some()
+            || self.maintenance_handle.is_some()
         {
             tracing::warn!(
                 "RobotProcess dropped without calling shutdown() — threads may not be joined"
@@ -611,6 +709,83 @@ mod tests {
 
         // Shutdown joins the attachment task (actuator brought to safe rest).
         process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn spawn_with_recording_and_maintenance_and_shutdown() {
+        use probe_recording::{MaintenanceRecord, MemorySink, MemoryStore, RecordPoint};
+        use std::sync::Arc;
+
+        // Shared sinks: hand a Box to the process, keep an Arc to inspect.
+        let sink = Arc::new(MemorySink::new());
+        let store = Arc::new(MemoryStore::new());
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        assert!(process.recording().is_none());
+        assert!(process.maintenance().is_none());
+
+        process.attach_recording(
+            Box::new(RecSink(sink.clone())),
+            crate::recording::RecordingConfig {
+                channel_capacity: 16,
+                batch_size: 4,
+                flush_interval_ms: 5,
+            },
+        );
+        process.attach_maintenance(
+            Box::new(MntStore(store.clone())),
+            crate::maintenance::MaintenanceConfig {
+                channel_capacity: 16,
+                batch_size: 4,
+                flush_interval_ms: 5,
+            },
+        );
+
+        assert!(
+            process
+                .recording()
+                .expect("recording attached")
+                .submit(RecordPoint::new("pose").field("x", 1.0_f64))
+        );
+        assert!(
+            process
+                .maintenance()
+                .expect("maintenance attached")
+                .submit(MaintenanceRecord::new("lift-1", 3.0, 2, 0, 1_000))
+        );
+
+        // Shutdown joins both tasks last; the final drain flushes the tail.
+        process.shutdown().await.unwrap();
+        assert_eq!(sink.len(), 1);
+        assert_eq!(store.len(), 1);
+    }
+
+    // Shared-sink test adapters (mirror the recording/maintenance module tests).
+    struct RecSink(std::sync::Arc<probe_recording::MemorySink>);
+    #[async_trait::async_trait]
+    impl probe_recording::RecordingSink for RecSink {
+        async fn write(
+            &self,
+            points: &[probe_recording::RecordPoint],
+        ) -> Result<(), probe_recording::RecordingError> {
+            self.0.write(points).await
+        }
+    }
+    struct MntStore(std::sync::Arc<probe_recording::MemoryStore>);
+    #[async_trait::async_trait]
+    impl probe_recording::MaintenanceStore for MntStore {
+        async fn upsert(
+            &self,
+            records: &[probe_recording::MaintenanceRecord],
+        ) -> Result<(), probe_recording::MaintenanceError> {
+            self.0.upsert(records).await
+        }
     }
 
     #[tokio::test]

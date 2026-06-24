@@ -29,6 +29,7 @@ use probe_robot::{
     PowerEnvelopeConfig, SocThresholds,
 };
 
+use crate::brake_binding::{self, BrakeBinding};
 use crate::thread::{Heartbeat, SharedHealthState, SharedSafetyState, ShutdownSignal, TickTimer};
 
 /// Configuration for the safety thread.
@@ -318,14 +319,24 @@ impl SafetyThreadHandle {
 /// state, and the input channels used to feed battery / contactor
 /// snapshots and E-Stop requests from other threads.
 ///
+/// `brake` optionally binds a [`BrakePort`](probe_device::brake::BrakePort)
+/// to the safety loop (TASK-103S): the loop force-engages it on every
+/// full-stop tick and folds brake faults back into the published alarm
+/// grade. Pass `None` for vehicles configured without a safety brake.
+///
 /// # Panics
 /// Panics if the OS rejects spawning the safety worker thread — an
 /// unrecoverable startup error.
-// RATIONALE: `shutdown` is moved into the spawned thread's closure
-// (alongside cloned `heartbeat` / `safety_state` / `health_state` / `inputs`).
+// RATIONALE: `shutdown` / `brake` are moved into the spawned thread's
+// closure (alongside cloned `heartbeat` / `safety_state` / `health_state` /
+// `inputs`).
 #[allow(clippy::needless_pass_by_value)]
 #[must_use]
-pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThreadHandle {
+pub fn spawn(
+    config: SafetyThreadConfig,
+    shutdown: ShutdownSignal,
+    brake: Option<BrakeBinding>,
+) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
     let safety_state = SharedSafetyState::new();
     let health_state = SharedHealthState::new();
@@ -336,6 +347,10 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
     let hs = health_state.clone();
     let inp = inputs.clone();
 
+    // Shared handle to the brake so the panic path can force a safe engage
+    // even if the loop unwinds, without taking the binding out of the loop.
+    let brake_panic = brake.as_ref().map(BrakeBinding::port);
+
     let ss_panic = ss.clone();
     let hs_panic = hs.clone();
     let shutdown_panic = shutdown.clone();
@@ -343,14 +358,25 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
         .name("probe-safety".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                safety_loop(config, shutdown.clone(), hb, ss.clone(), hs.clone(), inp);
+                safety_loop(
+                    config,
+                    shutdown.clone(),
+                    hb,
+                    ss.clone(),
+                    hs.clone(),
+                    inp,
+                    brake,
+                );
             }));
             if result.is_err() {
-                // Fail-safe: set EMERGENCY + FULL_STOP envelope and
-                // trigger shutdown on panic. The demand axis is left
-                // as-is — consumers see the alarm grade first.
+                // Fail-safe: set EMERGENCY + FULL_STOP envelope, force the
+                // brake engaged, and trigger shutdown on panic. The demand
+                // axis is left as-is — consumers see the alarm grade first.
                 ss_panic.set_grade(Some(probe_robot::AlarmGrade::Emergency));
                 hs_panic.set_envelope(MotionEnvelope::FULL_STOP);
+                if let Some(brake) = &brake_panic {
+                    brake_binding::engage_all(brake.as_ref());
+                }
                 shutdown_panic.trigger();
                 tracing::error!("SafetyThread panicked — set EMERGENCY and triggered shutdown");
             }
@@ -368,7 +394,8 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
 
 // RATIONALE: thread body — every argument is owned for the worker thread's
 // lifetime (config, shutdown handle, heartbeat publisher, shared state,
-// input Arc). Borrowing is not an option across `thread::spawn`.
+// input Arc, optional brake binding). Borrowing is not an option across
+// `thread::spawn`.
 #[allow(clippy::needless_pass_by_value)]
 fn safety_loop(
     config: SafetyThreadConfig,
@@ -377,6 +404,7 @@ fn safety_loop(
     safety_state: SharedSafetyState,
     health_state: SharedHealthState,
     inputs: std::sync::Arc<SafetyInputs>,
+    brake: Option<BrakeBinding>,
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
     let mut monitor = SafetyMonitor::new();
@@ -425,8 +453,20 @@ fn safety_loop(
         };
         let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
 
+        // Brake binding (TASK-103S): force-engage on a full-stop demand, then
+        // fold any brake fault back into the worst-wins grade. The escalation
+        // uses `combined_alarm` (pre-brake) for the engage decision and feeds
+        // a brake fault forward — a brake that cannot hold latches Critical.
+        let final_alarm = match brake.as_ref().and_then(|b| b.tick(combined_alarm, estop)) {
+            Some(escalation) => Some(match combined_alarm {
+                Some(existing) => existing.max(escalation),
+                None => escalation,
+            }),
+            None => combined_alarm,
+        };
+
         // Log alarm state transitions for audit trail.
-        let new_grade = SharedSafetyState::from_alarm_grade(combined_alarm);
+        let new_grade = SharedSafetyState::from_alarm_grade(final_alarm);
         let old_grade = safety_state.get();
         if new_grade != old_grade {
             tracing::warn!(
@@ -439,12 +479,18 @@ fn safety_loop(
         }
 
         // Publish outputs.
-        safety_state.set_grade(combined_alarm);
+        safety_state.set_grade(final_alarm);
         health_state.set_envelope(envelope);
         health_state.set_demand(demand);
 
         heartbeat.beat();
         timer.wait(started);
+    }
+
+    // Safe rest on shutdown: leave the brake engaged so the vehicle holds
+    // once the safety loop stops re-asserting state each tick.
+    if let Some(brake) = &brake {
+        brake_binding::engage_all(brake.port().as_ref());
     }
 
     tracing::info!("SafetyThread shutting down");
@@ -514,7 +560,7 @@ mod tests {
     #[test]
     fn spawn_and_shutdown() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         // Let it run a few cycles
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -542,7 +588,7 @@ mod tests {
     #[test]
     fn detects_low_battery() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         // Set battery to emergency level
         handle.inputs.set_battery(0.03);
@@ -561,7 +607,7 @@ mod tests {
     #[test]
     fn detects_estop() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         handle.inputs.request_estop();
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -584,7 +630,7 @@ mod tests {
         // through to the monitor and raise Emergency without any
         // scalar-battery coupling.
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         let bank = ContactorBankStatus {
             charge_state: Some(ContactorState::Closed),
@@ -602,7 +648,7 @@ mod tests {
     #[test]
     fn hot_battery_drives_thermal_monitor_demand() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         let battery = BatteryStatus {
             preferred_soc: 0.8,
@@ -621,9 +667,79 @@ mod tests {
     }
 
     #[test]
+    fn brake_binding_engages_on_estop() {
+        use crate::brake_binding::BrakeBinding;
+        use probe_device::brake::{
+            BrakeCapability, BrakeId, BrakePort, RequestableBrakeState, StubBrake,
+        };
+        use std::sync::Arc;
+
+        let ids = [BrakeId::Parking];
+        let mut stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids.to_vec(), 50.0);
+        stub.try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+            .unwrap();
+        let brake: Arc<dyn BrakePort> = Arc::new(stub);
+
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(
+            SafetyThreadConfig::default(),
+            shutdown.clone(),
+            Some(BrakeBinding::new(brake.clone())),
+        );
+
+        // No E-Stop, healthy pack → safety has no full-stop demand, so the
+        // brake is left to motion control (no desired state asserted).
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert_eq!(brake.desired_state(BrakeId::Parking), None);
+
+        // Request E-Stop → safety loop force-engages the brake.
+        handle.inputs.request_estop();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged),
+        );
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn brake_engage_timeout_escalates_safety_grade_to_critical() {
+        use crate::brake_binding::BrakeBinding;
+        use probe_device::brake::{
+            BrakeCapability, BrakeId, BrakePort, BrakeProtectionFlags, StubBrake,
+        };
+        use std::sync::Arc;
+
+        let ids = [BrakeId::Parking];
+        let mut stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids.to_vec(), 50.0);
+        stub.try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+            .unwrap();
+        // Inject a stuck-released brake — commanded engage will never reach.
+        stub.inject_fault(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+            .unwrap();
+        let brake: Arc<dyn BrakePort> = Arc::new(stub);
+
+        let shutdown = ShutdownSignal::new();
+        // Healthy pack, no E-Stop — the only escalation source is the brake.
+        let handle = spawn(
+            SafetyThreadConfig::default(),
+            shutdown.clone(),
+            Some(BrakeBinding::new(brake)),
+        );
+
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn thermal_runaway_flag_raises_critical_and_evacuate() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
 
         let battery = BatteryStatus {
             preferred_soc: 0.8,

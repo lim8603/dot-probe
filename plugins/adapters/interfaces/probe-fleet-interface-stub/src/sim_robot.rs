@@ -1,6 +1,6 @@
+use probe_clock::SeededRng;
 use probe_fleet_interface::state::RobotOperatingMode;
 use probe_fleet_interface::types::{Capabilities, Interrupt, TaskSpec};
-use probe_clock::SeededRng;
 use uuid::Uuid;
 
 /// Configuration for creating a [`SimRobot`].

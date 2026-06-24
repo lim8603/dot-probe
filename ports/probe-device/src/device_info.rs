@@ -23,6 +23,43 @@
 
 use crate::types::SensorHealth;
 
+/// Cumulative lifetime counters for predictive maintenance.
+///
+/// TASK-089 (MS-010) — aggregated by the runtime's `MaintenanceTask` and
+/// persisted to the robot-local store (`SQLite`). These are **monotonic
+/// lifetime aggregates**, distinct from
+/// [`SensorHealth::error_count`](crate::types::SensorHealth::error_count),
+/// which tracks only the *recent* freshness-error count reset on recovery.
+///
+/// A device that does not track maintenance data reports
+/// [`MaintenanceCounters::ZERO`] (the [`DeviceInfo::maintenance`] default).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaintenanceCounters {
+    /// Total powered-on / operating hours over the device's lifetime.
+    pub total_hours: f64,
+    /// Completed actuation cycles (lift raise/lower, gripper grasp,
+    /// contactor close, etc.) — `0` for devices with no cyclic action.
+    pub cycle_count: u64,
+    /// Cumulative lifetime error / fault count.
+    pub error_count: u64,
+}
+
+impl MaintenanceCounters {
+    /// All-zero counters — the baseline for a freshly commissioned device
+    /// and the [`DeviceInfo::maintenance`] default.
+    pub const ZERO: Self = Self {
+        total_hours: 0.0,
+        cycle_count: 0,
+        error_count: 0,
+    };
+}
+
+impl Default for MaintenanceCounters {
+    fn default() -> Self {
+        Self::ZERO
+    }
+}
+
 /// Common metadata contract shared by all device-category Port traits.
 ///
 /// Implementations expose identity, nominal update rate, and sensor-level
@@ -41,6 +78,9 @@ use crate::types::SensorHealth;
 /// - `health()` reflects sensor-level freshness and error state,
 ///   distinct from domain-level protection flags carried inside
 ///   telemetry frames.
+/// - `maintenance()` reports cumulative lifetime counters for predictive
+///   maintenance; the default returns [`MaintenanceCounters::ZERO`] so
+///   only devices that track wear need override it.
 pub trait DeviceInfo: Send + Sync {
     /// Unique device identifier (e.g., `"bms_main"`,
     /// `"contactor_bank_main"`, `"brake_main"`).
@@ -52,6 +92,15 @@ pub trait DeviceInfo: Send + Sync {
     /// Current health/freshness status (sensor-level — distinct from
     /// domain-level protection flags reported inside telemetry frames).
     fn health(&self) -> SensorHealth;
+
+    /// Cumulative lifetime maintenance counters (TASK-089).
+    ///
+    /// The default returns [`MaintenanceCounters::ZERO`]; devices that
+    /// track operating hours / actuation cycles / lifetime errors override
+    /// this so the runtime's `MaintenanceTask` can persist them.
+    fn maintenance(&self) -> MaintenanceCounters {
+        MaintenanceCounters::ZERO
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +192,31 @@ mod tests {
                 .iter()
                 .all(|d| d.health().status == SensorStatus::Ok)
         );
+    }
+
+    #[test]
+    fn maintenance_default_is_zero() {
+        // Stubs that don't override `maintenance()` report ZERO.
+        let stub = StubBms::new("bms_main", BmsCapability::empty(), 12, 10.0);
+        let info: &dyn DeviceInfo = &stub;
+        assert_eq!(info.maintenance(), super::MaintenanceCounters::ZERO);
+        assert_eq!(
+            super::MaintenanceCounters::default(),
+            super::MaintenanceCounters::ZERO
+        );
+    }
+
+    #[test]
+    fn maintenance_counters_fields() {
+        let c = super::MaintenanceCounters {
+            total_hours: 12.5,
+            cycle_count: 3,
+            error_count: 1,
+        };
+        assert!((c.total_hours - 12.5).abs() < f64::EPSILON);
+        assert_eq!(c.cycle_count, 3);
+        assert_eq!(c.error_count, 1);
+        assert_ne!(c, super::MaintenanceCounters::ZERO);
     }
 
     #[test]

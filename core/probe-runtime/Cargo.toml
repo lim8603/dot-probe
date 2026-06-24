@@ -16,8 +16,10 @@ probe-clock = { path = "../probe-clock" }
 probe-localization = { path = "../../ports/probe-localization" }
 probe-navigation = { path = "../../ports/probe-navigation" }
 probe-perception = { path = "../../ports/probe-perception" }
+probe-recording = { path = "../../ports/probe-recording" }
 tokio = { workspace = true }
 crossbeam-channel = { workspace = true }
+async-trait = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

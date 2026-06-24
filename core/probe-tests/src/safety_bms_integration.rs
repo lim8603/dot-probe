@@ -103,7 +103,7 @@ struct SafetyTestRig {
 impl SafetyTestRig {
     fn spawn() -> Self {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
         Self {
             handle: Some(handle),
             shutdown,

@@ -1059,7 +1059,7 @@ mod tests {
             v = nv;
             a = na;
         }
-        assert!((v - target).abs() < 0.01, "should reach -1.0, got {v}",);
+        assert!((v - target).abs() < 0.01, "should reach -1.0, got {v}");
     }
 
     // RATIONALE: `stop()` resets each accel field to the literal `0.0` sentinel.

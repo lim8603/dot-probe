@@ -21,9 +21,13 @@ members = [
     "ports/probe-attachment",
     "ports/probe-fleet-interface",
     "ports/probe-profile",
+    "ports/probe-recording",
     # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (Port type in package prefix)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
+    # ADR-016 R3: plugins/adapters/ — recording/maintenance storage drivers (TASK-089)
+    "plugins/adapters/recording/probe-recording-influxdb",
+    "plugins/adapters/maintenance/probe-maintenance-sqlite",
     # ADR-016 R3: plugins grouped by kind — strategies/ (policy-swap algorithms)
     "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
@@ -39,7 +43,7 @@ members = [
 [workspace.package]
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/lim8603/probe"
+repository = "https://github.com/lim8603/dot-probe"
 
 [workspace.dependencies]
 # Serialization
@@ -60,6 +64,7 @@ rayon = "1"
 
 # Async
 tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
 
 # Logging / Tracing
 tracing = "0.1"

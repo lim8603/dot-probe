@@ -29,3 +29,6 @@ mod kinematics_integration;
 
 #[cfg(test)]
 mod safety_bms_integration;
+
+#[cfg(test)]
+mod ms010_device_attachment;

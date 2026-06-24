@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-010 Phase 1+2+3 완료 (#064)** — Phase 1/2(082~085,109) + Teleop(131~133) + **Phase 3 TASK-086/087/088 Done**. 잔여: TASK-089/110/103S |
-| 마지막 갱신일 | 2026-06-24 (#064) |
-| 참조 세션 로그 | session_2026-06-24_001.md (#064) |
+| 활성 Milestone | **MS-010 Done (#065)** — Phase 1~3 + 089(Recording/Maintenance) + 103S(Safety Brake) + 110(통합테스트) 전부 Done. 다음: 신규 milestone |
+| 마지막 갱신일 | 2026-06-24 (#065) |
+| 참조 세션 로그 | session_2026-06-24_002.md (#065) |
 
 ---
 
@@ -48,6 +48,9 @@
 | TASK-087 | 가상 디바이스 (리치 행동, 카테고리별) — MS-010 Phase 3 | MS-010 (Phase 3) | **Done (2026-06-24 #064)** | 100% (카테고리별 분리(Human 검토): `attachments/probe-attachment-lift-virtual`(VirtualLift 시간적분, Active→Holding) + `bms/probe-device-bms-virtual`(VirtualBattery SoC 드레인). 명명 `probe-{slot}-{type}-virtual`, §3.2 규약. ADR-017. 12 tests, clippy 0) | 없음 |
 | TASK-086 | DeviceFactory + AlgoFactory (ModelConfig.toml → 동적 조립) — MS-010 Phase 3 | MS-010 (Phase 3) | **Done (2026-06-24 #064)** | 100% (`core/probe-runtime/config.rs` ModelConfig serde 스키마(plugin 무의존, teleop 재사용) + `servers/robot/factory.rs` 구체 레지스트리(feature-gate, UnknownKind/FeatureDisabled). 계층 core⊄plugins. config 4 + factory 5 tests) | 없음 |
 | TASK-088 | Robot Server 단일 바이너리 조립 (servers/robot + feature flag) — MS-010 Phase 3 | MS-010 (Phase 3) | **Done (2026-06-24 #064)** | 100% (`servers/robot` #[tokio::main]: toml→Factory→RobotProcess→가상 디바이스/리프트→Initialize+LiftUp 데모(Active→Holding)→shutdown. feature default=[reflector,virtual]. #061 thin slice 대체. workspace 1512 → 1533 (+21), 실행 검증) | 없음 |
+| TASK-103S | Safety Integration — Brake Binding (SafetyThread 내부 결선) — MS-010 | MS-010 | **Done (2026-06-24 #065)** | 100% (`core/probe-runtime/brake_binding.rs` 신규. one-way override(Engaged only) + engage_demanded=estop‖is_full_stop + 고장 에스컬레이션(ENGAGE_TIMEOUT→Critical/기타→Danger 피드포워드) + panic·종료 safe-rest. RobotProcessConfig with_brake. Essence: SafetyThread 내부. brake_binding 13 + safety 2 tests) | 없음 |
+| TASK-089 | RecordingTask(InfluxDB) + MaintenanceTask(SQLite) + DeviceInfo maintenance() — MS-010 | MS-010 | **Done (2026-06-24 #065)** | 100% (DeviceInfo maintenance()/MaintenanceCounters + `ports/probe-recording`(RecordingSink/MaintenanceStore async-trait + Memory stubs) + runtime recording.rs/maintenance.rs(tokio best-effort) + 실드라이버 `plugins/adapters/recording/probe-recording-influxdb`(line-protocol+reqwest 무TLS, mock 서버) · `plugins/adapters/maintenance/probe-maintenance-sqlite`(rusqlite bundled). VS2026 C++ 툴체인으로 빌드. clippy 0) | 없음 |
+| TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) — MS-010 | MS-010 | **Done (2026-06-24 #065)** | 100% (`core/probe-tests/ms010_device_attachment.rs` — VirtualBattery+VirtualLift+Brake+Recording+Maintenance(실 SqliteStore) 1 RobotProcess end-to-end. LiftUp→Holding·brake safe-rest·recording 캡처·sqlite 영속) | 없음 |
 | TASK-127A | 긴급 스프린트 — Deferred Decision Audit | MS-004 (Infra/Quality) | Done (2026-04-25 #058) | 100% (`deferred_decisions_inventory.md` 6 entries 보존, TASK-128 룰북 결정 시 재참고) | 없음 |
 | TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | MS-004 (Infra/Quality) | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | B0/B1/B4 산출물 보존 (Rule 1+2, TASK-081D stale 정리, slot_common 메모리). B2/B3/B5 미실행 | TASK-128 룰북 |
 | TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | MS-010 | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 4단 동치 예외 정책이 룰북 결정 항목 | TASK-128 룰북 |

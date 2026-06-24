@@ -17,6 +17,8 @@
 
 pub mod async_bridge;
 pub mod attachment_runtime;
+pub mod batch_task;
+pub mod brake_binding;
 pub mod config;
 pub mod control_runtime;
 pub mod control_thread;
@@ -24,7 +26,9 @@ pub mod device_manager;
 pub mod device_task;
 pub mod error;
 pub mod joystick_thread;
+pub mod maintenance;
 pub mod process;
+pub mod recording;
 pub mod safety_thread;
 pub mod supervisor;
 pub mod teleop;
@@ -37,6 +41,7 @@ pub use attachment_runtime::{
     AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,
     AttachmentRuntimeHandle, DirectActuator, LiftActuator, SharedRuntimeMode,
 };
+pub use brake_binding::BrakeBinding;
 pub use config::{
     AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
     RobotSection,
@@ -49,7 +54,9 @@ pub use error::RuntimeError;
 pub use joystick_thread::{
     JoystickCommand, JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState,
 };
+pub use maintenance::{MaintenanceConfig, MaintenanceHandle};
 pub use process::{RobotProcess, RobotProcessConfig};
+pub use recording::{RecordingConfig, RecordingHandle};
 pub use teleop::{
     AttachmentAction, AxisBinding, AxisSource, DriveBinding, DriveCommand, KinematicsKind,
     PermissiveInterlock, TeleopBinding, TeleopCommand, TeleopInterlock, TeleopMode,

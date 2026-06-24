@@ -12,8 +12,8 @@
 | 관련 Intent | INT-003 (Robot Control & Simulation) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — R3/R4 권위), ADR-017 (Simulation — 가상 device), ADR-012 (2-Layer Device), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016), **ADR-018 (Teleop Input Binding — JoystickPort 후속 3계층)** |
 | 의존 | MS-004 (Robot Control Enrichment) |
-| 상태 | Planned |
-| Task 범위 | TASK-081 ~ TASK-089 + TASK-107~110 |
+| 상태 | **Done (2026-06-24 #065)** — Phase 1~3 + 데이터기록/예지보전(089) + Safety Brake(103S) + 통합테스트(110) 전부 Done |
+| Task 범위 | TASK-081 ~ TASK-089 + TASK-103S + TASK-107~110 |
 | 설계 원칙 | **2-Layer Device 추상화** — Layer 1 행동 계약 (시뮬/관제 의존), Layer 2 하드웨어 상세 (실로봇 확장) |
 
 ---
@@ -205,7 +205,7 @@ plugins/devices/
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-089 | RecordingTask (InfluxDB 시계열 전송) + MaintenanceTask (SQLite 예지보전) | Planned | tokio task 2종, 로봇 로컬 기록 + 서버 전송 |
+| TASK-089 | RecordingTask (InfluxDB 시계열 전송) + MaintenanceTask (SQLite 예지보전) | **Done (2026-06-24 #065)** | DeviceInfo `maintenance()` + `ports/probe-recording`(RecordingSink/MaintenanceStore) + RecordingTask/MaintenanceTask(tokio, best-effort) + 실드라이버 `plugins/adapters/recording/probe-recording-influxdb`(line-protocol/reqwest) · `plugins/adapters/maintenance/probe-maintenance-sqlite`(rusqlite bundled) |
 
 디바이스/Attachment에 수명 추적 통합:
 - DeviceInfo에 `total_hours()`, `cycle_count()`, `error_count()` 추가
@@ -214,13 +214,24 @@ plugins/devices/
 - 임계치 도달 시 Fleet에 보고
 - 분석은 로봇 밖에서 (Grafana + InfluxDB)
 
+### 생산자 와이어링 — 후속 (Deferred, #065 결정)
+
+TASK-089 은 **인프라(Port + Task + 실드라이버)만** 완성. 데이터를 실제로 push 하는 **생산자(sampler)는 의도적으로 후속**으로 분리한다 — 소비자/데이터원천이 없는 상태에서 미리 결선하면 검증 불가(빈 곳에 기록하거나 0만 기록). 두 생산자는 트리거가 다르다:
+
+| 생산자 | 선행 의존 | 결선 트리거 |
+|--------|-----------|-------------|
+| **Recording** (control tick → pose/속도/센서 RecordPoint) | 시계열을 볼 소비자 = 로컬 InfluxDB + Grafana 스택 | Docker 데이터 티어 구성 시점 (**MS-003 인프라** / 모니터링 도입 시) |
+| **Maintenance** (device `maintenance()` 폴링 → MaintenanceRecord) | ① 카운터를 실제로 채우는 디바이스 (현 가상 디바이스는 `MaintenanceCounters::ZERO` default만 반환 → override 필요) ② 임계치 보고 소비자 = Fleet | **MS-005 (Fleet Server)** 와 묶어 — 가상 디바이스 카운터 누적 + Fleet 보고 동시 |
+
+각 생산자는 해당 milestone의 첫 슬라이스로 처리한다. (런타임 경로 자체는 TASK-110 통합테스트에서 MemorySink/실 SQLite로 검증 완료.)
+
 ---
 
 ## 통합 테스트 (TASK-110)
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | Planned | 가상 디바이스 + 설정 조립 + 런타임 통합 검증 (구 TASK-089A) |
+| TASK-110 | MS-010 통합 테스트 (Device/Attachment/Factory 전체 플로우) | **Done (2026-06-24 #065)** | `core/probe-tests/ms010_device_attachment.rs` — VirtualBattery+VirtualLift+Brake+Recording+Maintenance(실 SQLite) 1 RobotProcess end-to-end |
 
 ---
 
@@ -230,7 +241,7 @@ plugins/devices/
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
-| TASK-103S | Safety Integration — Brake Binding (E-Stop / `AlarmGrade::Critical·Emergency` → `BrakeState::Engaged` + RELEASE/ENGAGE_TIMEOUT → health degrade) | Planned | 2026-04-24 #050 등록. TASK-089B 후속 트리거 1 — safety runtime 에서 `BrakePort` 소비. ADR-005 Amendment 수반 가능. Essence 사이클 (Q1~Q7) 재사용 |
+| TASK-103S | Safety Integration — Brake Binding (E-Stop / `AlarmGrade::Critical·Emergency` → `BrakeState::Engaged` + RELEASE/ENGAGE_TIMEOUT → health degrade) | **Done (2026-06-24 #065)** | `core/probe-runtime/brake_binding.rs` — SafetyThread 내부 결선(Essence 승인). one-way override(Engaged only) + ENGAGE_TIMEOUT→Critical / 기타→Danger 피드포워드 + panic·종료 safe-rest engage. RobotProcessConfig `with_brake` |
 
 ---
 

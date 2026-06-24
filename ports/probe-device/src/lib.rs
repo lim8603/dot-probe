@@ -33,7 +33,7 @@ pub mod scanner;
 pub mod types;
 pub mod vision;
 
-pub use device_info::DeviceInfo;
+pub use device_info::{DeviceInfo, MaintenanceCounters};
 pub use driver::{Connectable, DeviceDriver, DeviceError};
 pub use error::ValidationError;
 
