@@ -1600,7 +1600,13 @@ dependencies = [
 name = "probe-fleet-server"
 version = "0.1.0"
 dependencies = [
+ "probe-event",
  "probe-fleet-interface",
+ "probe-orchestration",
+ "probe-router-astar",
+ "probe-scheduler-greedy",
+ "probe-traffic-basic",
+ "probe-world",
  "serde",
  "serde_json",
  "thiserror",
