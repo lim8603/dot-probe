@@ -1764,6 +1764,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-router-astar"
+version = "0.1.0"
+dependencies = [
+ "probe-orchestration",
+ "probe-world",
+ "uuid",
+]
+
+[[package]]
 name = "probe-runtime"
 version = "0.1.0"
 dependencies = [
