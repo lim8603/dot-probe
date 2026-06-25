@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (착수 준비, #068 선택)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). 다음: TASK-044 probe-orchestrator |
-| 마지막 갱신일 | 2026-06-25 (#068) |
-| 참조 세션 로그 | session_2026-06-25_003.md (#068) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 1/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044 Done. 다음: TASK-045 Plugin Port Trait |
+| 마지막 갱신일 | 2026-06-25 (#069) |
+| 참조 세션 로그 | session_2026-06-25_004.md (#069) |
 
 ---
 
@@ -62,6 +62,7 @@
 | TASK-017 | OTA API (업로드 + Ed25519 서명검증 + 배포) | MS-003 | **Done (2026-06-25 #068)** | 100% (`entities/sw_packages.rs` multipart 업로드 + Ed25519 서명검증(BR-SOL-04 실패 즉시 422) + SHA-256 + 로컬 storage_root 저장 + list/get/delete + `POST /deploy`(파일 재검증 해시+서명+호환성, S-SOL-05 1~3). `config.rs` OtaConfig(env). 에이전트 rollout(S-SOL-05 4~6)은 MS-008. 단위 7 + 통합 10(ota 3 포함). clippy 0, fmt clean) | 없음 |
 | TASK-018 | World Pack 생성 파이프라인 | MS-003 | **Done (2026-06-25 #068)** | 100% (`entities/world_packs.rs` — `POST /layouts/{id}/world-packs`: layout확인(404) → IR 정규화 → `probe-world::WorldModel::from_json` 검증(422) → `WorldPack::compute_hash`(시스템 공용 결정적, 재현성) → INSERT(201). list/get. 불변 BR-SOL-07(동일내용=409, update/delete 없음). probe-world 재사용. 통합 3) | 없음 |
 | TASK-019 | Solution Server E2E 테스트 | MS-003 | **Done (2026-06-25 #068)** | 100% (`tests/e2e.rs` `full_solution_lifecycle_flow` — layout→World Pack→robot_model→solution(LIVE)→게이트없이 start 422→gate 통과→Running(Live)→stop→OTA 업로드+deploy→teardown. 교차-엔티티 통합. **MS-003 종결 6/6**) | 없음 |
+| TASK-044 | probe-orchestrator (Mission, Task DAG, Order — fleet 도메인) | MS-005 | **Done (2026-06-25 #069)** | 100% (ADR-015 §8 Amendment: `core/probe-fleet`→`servers/fleet`. `servers/fleet`(`probe-fleet-server`) lib: ids 3 newtype + Task/TaskState 가드전이·TaskDag 비순환 smart constructor(Kahn topo·ready_tasks·roots) + Mission/MissionState(is_completable) + Order/OrderState/Source/Spec. Rich 도메인, `to_task_spec()` 포트변환, 이벤트는 커널 probe-event 재사용. Essence 3결정 Human 승인(범위 Mission/Task/Order만·Rich·단일크레이트). 26 tests, clippy 0, fmt clean) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | **Planned** | ADR-017 신설 | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | **In Progress** | 크레이트 rename Done(#061), struct명 de-sim + 거취 잔여 | TASK-129 |
 

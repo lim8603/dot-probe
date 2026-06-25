@@ -113,7 +113,7 @@
 | TASK-041 | 드라이브 타입별 PathPlanner — 경로 추종 (Diff/Single/Double/Mecanum) | MS-004 | INT-003 | Forge | Planned | TASK-020~023, TASK-031, TASK-033 | |
 | | | | | | | | |
 | | **MS-005 — Fleet Server MVP** 📌 ADR-006 §1.6, §5 참조 | | | | | | |
-| TASK-044 | probe-orchestrator (Mission, Task DAG, Order — fleet 도메인) | MS-005 | INT-004 | Forge | Planned | TASK-003~005, TASK-009 | 📌 ADR-016 R2 (fleet 도메인, 공유 커널 아님), ADR-006 §1.6 FacilityPort DAG 삽입 고려 |
+| TASK-044 | probe-orchestrator (Mission, Task DAG, Order — fleet 도메인) | MS-005 | INT-004 | Forge | **Done (2026-06-25 #069)** | TASK-003~005, TASK-009 | 📌 ADR-016 R2 (fleet 도메인, 공유 커널 아님 — ADR-015 §8 Amendment 2026-06-25 로 `servers/fleet` 확정). `servers/fleet` 단일 크레이트(`probe-fleet-server`) lib: ids(MissionId/TaskId/OrderId newtype) + task(Task/TaskState 가드 전이 + TaskDag smart constructor: 비순환·dup·ref 검증, Kahn topo·ready_tasks·roots) + mission(Mission/MissionState, is_completable 가드) + order(Order/OrderState/OrderSource/OrderSpec). Rich 도메인(상태머신 전이 메서드 Result, DAG 불변식 강제). `Task::to_task_spec()` → 포트 `TaskSpec` 변환. 도메인 이벤트는 커널 `probe-event::ProbeEvent` 재사용. 26 단위 테스트, clippy 0, fmt clean. 런타임/액터/채널은 TASK-049. TrafficIncident/ResourceLease/EnergySchedule 는 소비자 Task(048/104)로 연기 |
 | TASK-045 | Plugin Port Trait 정의 (Scheduler, Planner, Traffic) | MS-005 | INT-004 | Forge | Planned | TASK-044 | `ports/` 에 Trait 정의 (R2), 구현 `plugins/strategies/orchestration/`, ADR-016 |
 | TASK-046 | plugins/strategies/orchestration/schedulers (TaskAllocation 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | Greedy 알고리즘 |
 | TASK-047 | plugins/strategies/orchestration/routers (PathPlanning 참조 구현) | MS-005 | INT-004 | Forge | Planned | TASK-045 | A* |

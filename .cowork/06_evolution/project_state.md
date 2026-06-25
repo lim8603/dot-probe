@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (착수 준비, #068 선택)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). MS-003 종결 후 선택. Task 범위 TASK-044~051 + 104 |
-| 활성 Task | **TASK-044** (probe-orchestrator — Mission/Task DAG/Order fleet 도메인, Planned, 다음 착수) — 미착수. **결정 필요**: 도메인 크레이트 위치(ADR-015 §8 `core/probe-fleet` vs ADR-016 R2 `servers/fleet`, ADR-016 우선) |
-| 상태 | **Green** — **MS-003 Solution Server MVP 종결(#068, 6/6)**: 데이터티어 + 마이그레이션 0001~0014 + 기준정보 6종 CRUD + 라이프사이클·Promotion Gate + OTA(multipart+Ed25519 BR-SOL-04) + World Pack(probe-world IR+compute_hash 재현, 불변 BR-SOL-07) + E2E. `probe-solution-server` clippy 0, fmt clean, 단위 7 + 통합 14(crud 4 + e2e 1 + lifecycle 3 + ota 3 + world_packs 3, 실 DB·실 Ed25519). (develop CI 그린 #066 유지) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 1/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). Task 범위 TASK-044~051 + 104. TASK-044 Done |
+| 활성 Task | **TASK-045** (Plugin Port Trait — Scheduler/Planner/Traffic, `ports/` 정의, Planned, 다음 착수). TASK-044 Done(#069) |
+| 상태 | **Green** — **MS-005 착수: TASK-044 Done(#069)**: ADR-015 §8 Amendment(fleet 도메인 위치 `core/probe-fleet`→`servers/fleet`, ADR-016 R2 supersede, 공유 소비자 테스트). `servers/fleet`(`probe-fleet-server`) lib 도메인: ids newtype 3종 + Task/TaskState(가드 전이)·TaskDag(비순환 smart constructor, Kahn topo·ready_tasks·roots) + Mission/MissionState(is_completable 가드) + Order/OrderState/Source/Spec. Rich 도메인, `Task::to_task_spec()` 포트 변환, 도메인 이벤트는 커널 `probe-event::ProbeEvent` 재사용(재정의 안 함). 26 단위 테스트, clippy 0, fmt clean. ──── **MS-003 Solution Server MVP 종결(#068, 6/6)**: 데이터티어 + 마이그레이션 0001~0014 + 기준정보 6종 CRUD + 라이프사이클·Promotion Gate + OTA(multipart+Ed25519 BR-SOL-04) + World Pack(probe-world IR+compute_hash 재현, 불변 BR-SOL-07) + E2E. (develop CI 그린 #066 유지) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-06-25 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-06-25_003.md (#068) |
+| 참조 세션 로그 | session_2026-06-25_004.md (#069) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -84,7 +84,13 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#068: MS-003 Solution Server MVP 종결 (TASK-014~019, 6/6).** 다음 우선 행동:
+**#069: MS-005 착수 — TASK-044 Done + ADR-015 §8 Amendment.** 다음 우선 행동:
+
+1. **TASK-045 착수** (Forge) — Plugin Port Trait 정의(Scheduler/Planner/Traffic). ADR-016 R2: Trait 는 `ports/`(신규 포트 크레이트 또는 `servers/fleet` 내부 포트 모듈 — Essence 결정), 구현은 `plugins/strategies/orchestration/`(schedulers/routers/traffics). TASK-044 도메인(`probe-fleet-server`) 소비.
+2. (도메인 후속) TrafficIncident/ResourceLease/EnergySchedule 는 소비자 Task 에서 정의 — TASK-048(traffic), TASK-104(charger/energy). 도메인 이벤트는 커널 `probe-event::ProbeEvent` 에 이미 존재(재정의 금지).
+3. (참고) `servers/fleet` 는 lib 만 존재(도메인). bin + Dual-Loop 런타임 + Robot Session Actor + WebSocket 은 TASK-049 조립에서. RSK-011(`RobotHealthSnapshot` atomic-swap) 해소 지점도 TASK-049.
+
+> **#068: MS-003 Solution Server MVP 종결 (TASK-014~019, 6/6).** 다음 우선 행동:
 
 1. **다음 milestone 선택** (Human) — 후보:
    - **MS-005 Fleet Server MVP** — 관제 서버(Dual-Loop, Robot Session Actor, FleetInterfacePort). MS-003/MS-002 의존 충족. Maintenance 생산자 결선·Redis 도입 동반.

@@ -12,7 +12,7 @@
 | 관련 Intent | INT-004 (Fleet Management) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation — Fleet sim-agnostic), ADR-003 (EventLog Pipeline), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-001, MS-004 |
-| 상태 | Planned |
+| 상태 | In Progress (1/9 — TASK-044 Done #069) |
 | Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
 
 ---
@@ -44,7 +44,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
 |------|------|------|------|------------|
-| TASK-044 | probe-orchestrator (Mission, Task DAG, Order) | Forge | Planned | fleet 도메인 타입 (`servers/fleet`, 공유 커널 `core/` 아님) |
+| TASK-044 | probe-orchestrator (Mission, Task DAG, Order) | Forge | **Done (#069)** | fleet 도메인 타입 (`servers/fleet` 단일 크레이트 lib, 공유 커널 `core/` 아님 — ADR-015 §8 Amendment). Mission/Task/TaskDag/Order Rich 도메인, 26 tests, clippy 0 |
 | TASK-045 | Plugin Port Trait (Scheduler, Planner, Traffic) | Forge | Planned | `ports/` 에 Trait 정의 (R2), 구현은 `plugins/strategies/orchestration/`, ADR-016 |
 | TASK-046 | probe-plugin-scheduler (참조 구현) | Forge | Planned | Greedy 알고리즘 |
 | TASK-047 | probe-plugin-planner (참조 구현) | Forge | Planned | A* |

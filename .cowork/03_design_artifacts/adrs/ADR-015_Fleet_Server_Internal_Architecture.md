@@ -2,8 +2,8 @@
 
 | 항목 | 내용 |
 |------|------|
-| 상태 | Accepted |
-| 날짜 | 2026-04-13 |
+| 상태 | Accepted (§8 Amendment 2026-06-25 — 위치 정본 ADR-016 R2로 이관) |
+| 날짜 | 2026-04-13 (Amendment 2026-06-25) |
 | 관련 Intent | INT-001 ~ INT-008 |
 | 관련 Milestone | MS-005, MS-011 |
 | 선행 ADR | ADR-004 (Hexagonal Architecture), ADR-006 (Robot Port Architecture), ADR-014 (Bundle Architecture) |
@@ -184,9 +184,17 @@ Fleet 레벨에서 로봇 위치를 보간하는 기법. 로봇의 state 보고 
 
 ### 8. Fleet 도메인 크레이트 위치
 
-> **`core/probe-fleet/`** — 별도 코어 크레이트.
+> **위치 정본: `servers/fleet/` — ADR-016 R2 (Amendment 2026-06-25).**
 
-Robot 도메인이 `core/probe-robot/` 인 것과 동일하게, Fleet 도메인 (Mission, Order, TrafficIncident, ResourceLease, EnergySchedule) 도 core 레이어에 위치한다. ADR-004 의 헥사고날 규칙 (core = pure domain, no I/O) 을 따른다.
+**Amendment 2026-06-25 (#069, R0 hard-reset 정신):** 원안은 `core/probe-fleet/` 별도 코어 크레이트였으나, **ADR-016 R2가 본 결정을 supersede 한다.** Fleet 도메인 (Mission, Order, TrafficIncident, ResourceLease, EnergySchedule) 은 **`servers/fleet/` hexagon 내부 도메인**에 위치한다.
+
+근거:
+
+- ADR-016 R2 는 `core/` 를 "**공유 커널만**"(probe-world / probe-event / probe-clock / probe-math / probe-filter)으로 재정의했다. 원안이 인용하던 ADR-004 의 "core = pure domain, no I/O" 정의는 ADR-016 에 의해 hard reset 되었다 ("위치 정본 본 ADR 로 일원화").
+- **공유 소비자 테스트**: Fleet 도메인 타입의 실질 소비자는 Fleet hexagon **하나뿐**이다 (Solution·Robot·Simulation·Order-sim 은 API/proto/경계 계약으로 참조하지 내부 도메인 타입을 import 하지 않는다). 따라서 커널 자격 미달 → hexagon-내부 도메인.
+- 원안의 "Robot 이 `core/probe-robot` 이니 **대칭으로** Fleet 도 core" 논리는 ADR-016 R1 "**대칭 강요 금지**" 에 저촉된다. 또한 ADR-016 D2 가 `probe-robot`/`probe-runtime` 위치를 잠정·미확정으로 남겼으므로 대칭의 기준점 자체가 불확정이다.
+
+> **참고 (대비)**: `probe-robot` 은 robot + simulation 두 hexagon 이 공유(ADR-016 트리 "simulation = robot 코드 공유")하므로 커널 자격을 통과한다. 현재 `core/probe-robot` 잔류는 오배치가 아니라 ADR-016 D2 의 결정 보류 상태이며, 최종 거취는 MS-006(Simulation) 에서 확정한다. Fleet 과 Robot 의 차이는 "규칙"이 아니라 **공유 소비자 유무**라는 일관된 원리에서 갈린다.
 
 ### 9. Host System 연동
 
@@ -339,7 +347,7 @@ Robot 도메인이 `core/probe-robot/` 인 것과 동일하게, Fleet 도메인 
 | 기존 ADR | 이 ADR 에서의 역할 |
 |---------|-------------------|
 | ADR-001 (dispatch/interrupt) | dispatch → tick 의 Dispatch 단계, interrupt → Fast Path. HostInterfacePort 적용 여부는 별도 검토 |
-| ADR-004 (Hexagonal) | Tick Loop 가 Application Layer. Plugin 은 Port trait. core/probe-fleet/ 는 core 레이어 |
+| ADR-004 (Hexagonal) | Tick Loop 가 Application Layer. Plugin 은 Port trait. Fleet 도메인 크레이트 위치는 `servers/fleet/` (§8 Amendment 2026-06-25, ADR-016 R2) |
 | ADR-006 (Port Architecture) | FleetInterfacePort/HostInterfacePort 가 tick 의 입출력 경계 |
 | ADR-009 (3-Tier Navigation) | Tier 1 (Fleet Routing) 이 tick 의 PathPlanning 단계와 직결 |
 | ADR-013/014 (Slot/Bundle) | fleet-bundle 이 이 아키텍처를 조립하는 단위 |
