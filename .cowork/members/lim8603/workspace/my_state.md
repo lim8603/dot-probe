@@ -10,7 +10,7 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 4/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044~047 Done. 다음: TASK-048 probe-traffic(기본 트래픽) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 5/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044~048 Done. 다음: TASK-049 Fleet Server 조립(대형, Essence 필요) |
 | 마지막 갱신일 | 2026-06-25 (#069) |
 | 참조 세션 로그 | session_2026-06-25_004.md (#069) |
 
@@ -66,6 +66,7 @@
 | TASK-045 | Plugin Port Trait (Scheduler, Planner, Traffic) | MS-005 | **Done (2026-06-25 #069)** | 100% (`ports/probe-orchestration` 단일 크레이트 R4: SchedulerPort/PlannerPort/TrafficPort. 경계=Uuid(선례), Capabilities 재사용, seam-first 최소 컨텍스트, object-safe Box<dyn> 검증. Essence 3결정 Human 승인(단일크레이트·Required 3종·최소 seam). 구현은 plugins/strategies/orchestration/. 5 tests, clippy 0, fmt clean) | 없음 |
 | TASK-046 | probe-scheduler-greedy (TaskAllocation 참조구현) | MS-005 | **Done (2026-06-25 #069)** | 100% (`plugins/strategies/orchestration/probe-scheduler-greedy`. `GreedyScheduler` first-fit: Capability 전부 매칭+available 첫 로봇, 로봇당 tick 1개, 결정적(BR-004 입력순서). cost/nearest 는 위치 컨텍스트 확장 후. README 단일 ports/probe-orchestration 정정. 5 tests, clippy 0, fmt clean) | 없음 |
 | TASK-047 | probe-router-astar (PathPlanning 참조구현) | MS-005 | **Done (2026-06-25 #069)** | 100% (`plugins/strategies/orchestration/probe-router-astar`. `AstarRouter` 얇은 어댑터 — `probe-world::RouteGraph::shortest_path` 커널 A* 재사용, PlannerPort 구현, PathResult→ExecutionPlan waypoints + WorldError→PlanError 매핑. A* 재구현 안 함(세계 IR 일관성). graph 생성자 주입. 4 tests, clippy 0, fmt clean) | 없음 |
+| TASK-048 | probe-traffic-basic (TrafficManagement 참조구현) | MS-005 | **Done (2026-06-25 #069)** | 100% (`plugins/strategies/orchestration/probe-traffic-basic`. `BasicTrafficManager` 1구역 1로봇: 재진입 Grant/빈 구역 Grant+틱예약/타로봇 Wait. 포트 seam 확장: TrafficContext에 occupancy(서버 매 틱 계산) → 순수함수. 결정적. Essence: occupancy 필드 추가(Human 승인). 6 tests, clippy 0, fmt clean) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | **Planned** | ADR-017 신설 | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | **In Progress** | 크레이트 rename Done(#061), struct명 de-sim + 거취 잔여 | TASK-129 |
 
