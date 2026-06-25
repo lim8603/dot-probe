@@ -1788,6 +1788,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-scheduler-greedy"
+version = "0.1.0"
+dependencies = [
+ "probe-fleet-interface",
+ "probe-orchestration",
+ "uuid",
+]
+
+[[package]]
 name = "probe-solution-server"
 version = "0.1.0"
 dependencies = [

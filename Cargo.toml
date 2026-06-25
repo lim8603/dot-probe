@@ -33,6 +33,7 @@ members = [
     "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
     "plugins/strategies/perceptions/probe-perception-traversal-grid",
+    "plugins/strategies/orchestration/probe-scheduler-greedy",
     # ADR-016 R3: plugins grouped by kind — devices/<category>/ (hardware drivers)
     "plugins/devices/joysticks/probe-device-gamepad",
     "plugins/devices/bms/probe-device-bms-virtual",
