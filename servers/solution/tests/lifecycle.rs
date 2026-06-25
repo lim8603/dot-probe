@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt as _;
 use probe_solution_server::app::{AppState, build_router};
+use probe_solution_server::config::OtaConfig;
 use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -28,7 +29,11 @@ async fn fixture() -> Option<Fixture> {
     let pool = connect_and_migrate(&url)
         .await
         .expect("connect + migrate test database");
-    let app = build_router(AppState { pool: pool.clone() });
+    let ota = OtaConfig::for_tests(std::env::temp_dir());
+    let app = build_router(AppState {
+        pool: pool.clone(),
+        ota,
+    });
     Some(Fixture { app, pool })
 }
 

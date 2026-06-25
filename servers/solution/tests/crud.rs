@@ -14,6 +14,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt as _;
 use probe_solution_server::app::{AppState, build_router};
+use probe_solution_server::config::OtaConfig;
 use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use tower::ServiceExt as _; // for `oneshot`
@@ -23,7 +24,8 @@ async fn router() -> Option<Router> {
     let pool = connect_and_migrate(&url)
         .await
         .expect("connect + migrate test database");
-    Some(build_router(AppState { pool }))
+    let ota = OtaConfig::for_tests(std::env::temp_dir());
+    Some(build_router(AppState { pool, ota }))
 }
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {

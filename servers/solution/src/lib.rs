@@ -10,6 +10,7 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 
 pub mod app;
+pub mod config;
 pub mod entities;
 pub mod error;
 

@@ -12,6 +12,10 @@ pub enum ApiError {
     #[error("not found")]
     NotFound,
 
+    /// A malformed request (e.g. a missing multipart field or bad encoding).
+    #[error("{0}")]
+    BadRequest(String),
+
     /// A uniqueness/constraint conflict (e.g. duplicate serial number).
     #[error("{0}")]
     Conflict(String),
@@ -23,6 +27,10 @@ pub enum ApiError {
     /// An otherwise-unclassified database error.
     #[error("database error")]
     Database(#[source] sqlx::Error),
+
+    /// An internal failure not tied to the database (e.g. package file IO).
+    #[error("{0}")]
+    Internal(String),
 }
 
 /// Convenience alias for handler results.
@@ -47,10 +55,15 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Database(ref err) => {
                 tracing::error!(error = %err, "database error");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::Internal(ref msg) => {
+                tracing::error!(error = %msg, "internal error");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         };

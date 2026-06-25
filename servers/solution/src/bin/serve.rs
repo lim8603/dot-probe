@@ -5,11 +5,14 @@
 //!
 //! ```bash
 //! export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export OTA_PUBLIC_KEY=<64 hex chars, Ed25519 public key>   # required for OTA
+//! export OTA_STORAGE_ROOT=./ota-storage                      # optional
 //! cargo run -p probe-solution-server --bin serve   # listens on 0.0.0.0:8080
 //! ```
 
 use anyhow::Context as _;
 use probe_solution_server::app::{AppState, build_router};
+use probe_solution_server::config::OtaConfig;
 use probe_solution_server::connect_and_migrate;
 
 #[tokio::main]
@@ -26,11 +29,13 @@ async fn main() -> anyhow::Result<()> {
     )?;
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_owned());
 
+    let ota = OtaConfig::from_env().context("invalid OTA configuration")?;
+
     let pool = connect_and_migrate(&database_url)
         .await
         .context("failed to connect / migrate")?;
 
-    let app = build_router(AppState { pool });
+    let app = build_router(AppState { pool, ota });
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
