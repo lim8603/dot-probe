@@ -1,0 +1,19 @@
+//! Baseline-data entities (`data_model.md` §2) — one module per table, each
+//! exposing a `routes()` Router with list/get/create/update/delete handlers.
+
+pub mod equipments;
+pub mod layouts;
+pub mod payload_instances;
+pub mod payloads;
+pub mod robot_instances;
+pub mod robot_models;
+
+/// Default JSON value `[]` for optional JSONB array columns.
+pub(crate) fn empty_array() -> serde_json::Value {
+    serde_json::json!([])
+}
+
+/// Default JSON value `{}` for optional JSONB object columns.
+pub(crate) fn empty_object() -> serde_json::Value {
+    serde_json::json!({})
+}

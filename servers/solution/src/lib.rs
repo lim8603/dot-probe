@@ -9,6 +9,10 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 
+pub mod app;
+pub mod entities;
+pub mod error;
+
 /// Embedded schema migrations (`migrations/0001`–`0014`, `data_model.md` §2).
 ///
 /// `sqlx::migrate!` validates the migration directory at compile time, so a

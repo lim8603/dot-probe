@@ -71,6 +71,13 @@ async-trait = "0.1"
 # Database (Solution server — MS-003). Crates opt into engine/runtime features.
 sqlx = { version = "0.8", default-features = false, features = ["macros"] }
 
+# Web (Solution server REST — MS-003)
+axum = "0.8"
+
+# Common value types (DB rows / JSON DTOs)
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+
 # Logging / Tracing
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

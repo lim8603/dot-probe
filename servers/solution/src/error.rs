@@ -1,0 +1,59 @@
+//! REST error type — maps domain/database failures to HTTP responses.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+/// Errors surfaced by the Solution REST API.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    /// The requested row does not exist.
+    #[error("not found")]
+    NotFound,
+
+    /// A uniqueness/constraint conflict (e.g. duplicate serial number).
+    #[error("{0}")]
+    Conflict(String),
+
+    /// A referenced row is missing or the payload violates a constraint.
+    #[error("{0}")]
+    Validation(String),
+
+    /// An otherwise-unclassified database error.
+    #[error("database error")]
+    Database(#[source] sqlx::Error),
+}
+
+/// Convenience alias for handler results.
+pub type ApiResult<T> = Result<T, ApiError>;
+
+impl From<sqlx::Error> for ApiError {
+    fn from(err: sqlx::Error) -> Self {
+        match &err {
+            sqlx::Error::RowNotFound => Self::NotFound,
+            sqlx::Error::Database(db) => match db.code().as_deref() {
+                // 23505 unique_violation, 23503 foreign_key_violation, 23514 check_violation
+                Some("23505") => Self::Conflict(db.message().to_owned()),
+                Some("23503" | "23514") => Self::Validation(db.message().to_owned()),
+                _ => Self::Database(err),
+            },
+            _ => Self::Database(err),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Database(ref err) => {
+                tracing::error!(error = %err, "database error");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        };
+        (status, Json(json!({ "error": self.to_string() }))).into_response()
+    }
+}
