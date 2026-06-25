@@ -17,9 +17,9 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-003 — In Progress (#068)** — Solution Server MVP. Phase 0 + TASK-014/015/016/017/018 Done (5/6). 다음: TASK-019 E2E |
-| 활성 Task | **TASK-019** (Solution Server E2E 테스트 — 전체 플로우, Sage, Planned) — 014~018 Done. 잔여 MS-003: 019 |
-| 상태 | **Green** — MS-003 진행(#068): 데이터티어 + 마이그레이션 0001~0014 + 기준정보 6종 CRUD + 솔루션 라이프사이클·Promotion Gate + **OTA(multipart+Ed25519 BR-SOL-04+SHA-256+deploy)** + **World Pack(probe-world IR 검증+compute_hash 재현, 불변 BR-SOL-07)**. `probe-solution-server` clippy 0, fmt clean, 단위 7 + 통합 13(crud 4 + lifecycle 3 + ota 3 + world_packs 3, 실 DB·실 Ed25519). (develop CI 그린 #066 유지) |
+| 활성 Milestone | **없음 (선택 대기)** — MS-003 종결(#068, 6/6). 후보: MS-005(Fleet) / MS-006(Simulation) / MS-007(Client) / MS-009(Kinematics) |
+| 활성 Task | **없음** — 다음 milestone 선택 후 할당. (MS-006 착수 시 TASK-129 SimulatorControlPort가 ADR-017 평면② 자연 연계) |
+| 상태 | **Green** — **MS-003 Solution Server MVP 종결(#068, 6/6)**: 데이터티어 + 마이그레이션 0001~0014 + 기준정보 6종 CRUD + 라이프사이클·Promotion Gate + OTA(multipart+Ed25519 BR-SOL-04) + World Pack(probe-world IR+compute_hash 재현, 불변 BR-SOL-07) + E2E. `probe-solution-server` clippy 0, fmt clean, 단위 7 + 통합 14(crud 4 + e2e 1 + lifecycle 3 + ota 3 + world_packs 3, 실 DB·실 Ed25519). (develop CI 그린 #066 유지) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -84,13 +84,16 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#068: MS-003 진행 — Phase 0 + TASK-014/015/016/017/018 Done (5/6).** 다음 우선 행동:
+**#068: MS-003 Solution Server MVP 종결 (TASK-014~019, 6/6).** 다음 우선 행동:
 
-1. **TASK-019 — Solution Server E2E**(Sage) 착수 — MS-003 마지막. 전체 플로우 1개 테스트: layout 생성 → **World Pack 생성(POST /layouts/{id}/world-packs)** → 기준정보(robot_model 등) 등록 → solution 생성(world_pack_hash 참조) → promotion gate → start/stop → **OTA 업로드/deploy**. 기존 통합테스트(crud/lifecycle/ota/world_packs)가 슬라이스를 커버하므로 E2E는 교차-엔티티 시나리오 1~2개로 묶음. 완료 시 MS-003 종결.
-2. (테스트 정리 후보) lifecycle.rs/ota.rs가 world_packs를 직접 INSERT로 시드 중 → TASK-019에서 새 `POST /world-packs` 엔드포인트 경유로 교체 가능(선택).
-3. **데이터티어/서버 실행**: `cd deploy && docker compose up -d`(PG·Influx healthy 확인됨). 스키마: `DATABASE_URL=... cargo run -p probe-solution-server --bin migrate`. 서버: `OTA_PUBLIC_KEY=<64hex> DATABASE_URL=... cargo run -p probe-solution-server --bin serve`. 통합테스트: `TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution cargo test -p probe-solution-server`(미설정 시 skip → CI 무해). (Ed25519 키페어 필요 시 `uv run --with cryptography python` 사용 — bare python은 Store 스텁.)
-4. (MS-008 후속) OTA 에이전트 rollout(다운로드 URL 전송·설치 모니터링, S-SOL-05 4~6단계)은 servers/agent(TASK-064/065)에서 TASK-017의 deploy 검증 게이트를 소비.
-5. (MS-010 후속 — Recording 생산자 결선) InfluxDB+Grafana 가동 중 → control tick→pose/속도 RecordPoint 샘플러 결선 가능. Maintenance 생산자는 MS-005 Fleet와 묶음 유지.
+1. **다음 milestone 선택** (Human) — 후보:
+   - **MS-005 Fleet Server MVP** — 관제 서버(Dual-Loop, Robot Session Actor, FleetInterfacePort). MS-003/MS-002 의존 충족. Maintenance 생산자 결선·Redis 도입 동반.
+   - **MS-006 Simulation & Replay** — servers/simulation + Event Log 3계층 + Replay. **TASK-129 SimulatorControlPort**(ADR-017 평면②, Solution↔Simulator 관리)가 여기서 Solution의 driver 역할 완성.
+   - **MS-007 Solution Client** — React+WASM 6뷰+편집기(World Pack 편집기가 TASK-018 IR 생성 입력 제공). MS-003+MS-005 의존.
+   - **MS-009 Advanced Kinematics** — QuadSteer/Legged/PostureControl(#064/#085에서 연기된 mobile ControlRuntime 통합 포함).
+2. (MS-003 후속/위임) TASK-129 SimulatorControlPort는 MS-006에서. OTA 에이전트 rollout(S-SOL-05 4~6)은 MS-008 servers/agent(TASK-064/065)가 TASK-017 deploy 게이트 소비. lifecycle.rs/ota.rs의 world_packs 직접 시드를 새 엔드포인트로 교체(선택).
+3. **데이터티어/서버 실행**: `cd deploy && docker compose up -d`(PG·Influx healthy). `OTA_PUBLIC_KEY=<64hex> DATABASE_URL=... cargo run -p probe-solution-server --bin serve`. 통합테스트: `TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution cargo test -p probe-solution-server`(미설정 시 skip → CI 무해). Ed25519 키페어 필요 시 `uv run --with cryptography python`(bare python은 Store 스텁).
+4. (MS-010 후속 — Recording 생산자 결선) InfluxDB+Grafana 가동 중 → control tick→pose/속도 RecordPoint 샘플러 결선 가능. Maintenance 생산자는 MS-005 Fleet와 묶음 유지.
 
 > **#066: develop CI 그린화 완료** — run 28154476074 5/5 통과. WSL Ubuntu 24.04 상시 검증 환경 보유(푸시 전 Linux clippy/wasm/client 사전검증). 미결: CI ANNOTATION Node20→24 deprecation 경고(비차단).
 
