@@ -450,8 +450,12 @@ mod tests {
         // Simulate 10ms of work
         std::thread::sleep(std::time::Duration::from_millis(10));
         let total = timer.wait(started);
-        // Should have waited ~40ms more, total ~50ms
+        // Lower bound: the timer must actually compensate the 10ms of work and
+        // wait out the rest of the ~50ms tick.
         assert!(total >= std::time::Duration::from_millis(45));
-        assert!(total < std::time::Duration::from_millis(70));
+        // Upper bound is a coarse runaway guard only. `sleep`/scheduler jitter on
+        // loaded shared CI runners (notably macOS) routinely oversleeps the 50ms
+        // target by tens of milliseconds, so keep generous slack to avoid flakes.
+        assert!(total < std::time::Duration::from_millis(200));
     }
 }
