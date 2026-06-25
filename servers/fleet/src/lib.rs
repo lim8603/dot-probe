@@ -1,0 +1,33 @@
+//! Fleet Server orchestration domain (ADR-015 §8, ADR-016 R1).
+//!
+//! Pure domain logic for the Fleet hexagon — no I/O, no runtime, no actors.
+//! The Dual-Loop tick, Robot Session Actors, channels, and plugin pipeline
+//! (ADR-015 §1–§6) are assembled later in `TASK-049`; this crate (`TASK-044`)
+//! defines only the orchestration aggregates:
+//!
+//! - **Mission** ([`Mission`], [`MissionState`], [`MissionSpec`]) — the
+//!   structured operator intent. A Mission owns a [`TaskDag`].
+//! - **Task** ([`Task`], [`TaskState`], [`TaskDag`]) — the minimal unit of
+//!   execution and its acyclic dependency graph.
+//! - **Order** ([`Order`], [`OrderState`], [`OrderSource`], [`OrderSpec`]) —
+//!   an external command from a host system (MES/WMS) or host simulator.
+//!
+//! Per BR-008 a Mission carries no robot id, route, or algorithm — "who" and
+//! "how" are decided by plugins. Domain *events* (`MissionStarted`,
+//! `TaskCompleted`, `OrderReceived`, …) are not redefined here: they live in
+//! the shared kernel as [`probe_event::ProbeEvent`] and are emitted by the
+//! runtime in `TASK-049`.
+//!
+//! [`probe_event::ProbeEvent`]: https://docs.rs/probe-event
+
+pub mod error;
+pub mod ids;
+pub mod mission;
+pub mod order;
+pub mod task;
+
+pub use error::FleetDomainError;
+pub use ids::{MissionId, OrderId, TaskId};
+pub use mission::{Mission, MissionSpec, MissionState};
+pub use order::{Order, OrderSource, OrderSpec, OrderState};
+pub use task::{Task, TaskDag, TaskState};

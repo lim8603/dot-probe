@@ -1,0 +1,558 @@
+//! Task entity, its state machine, and the acyclic dependency graph.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use probe_fleet_interface::{CapabilityId, TaskSpec};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::FleetDomainError;
+use crate::ids::TaskId;
+
+/// Lifecycle state of a [`Task`] (`domain_model` Aggregate: Mission).
+///
+/// ```text
+/// Pending -> Assigned -> Dispatched -> InProgress -> Completed
+///                                                 -> Failed -> Assigned (reassign)
+/// Assigned   -> Cancelled  (via interrupt, BR-FLT-03)
+/// InProgress -> Cancelled  (via interrupt, BR-FLT-03)
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TaskState {
+    /// Created, not yet allocated to a robot.
+    Pending,
+    /// Allocated to a robot (Capability-matched) but not dispatched.
+    Assigned,
+    /// Dispatched to the robot adapter, awaiting execution start.
+    Dispatched,
+    /// The robot reported the task started.
+    InProgress,
+    /// Finished successfully.
+    Completed,
+    /// Execution failed; may be reassigned to another robot.
+    Failed,
+    /// Cancelled via an interrupt.
+    Cancelled,
+}
+
+impl TaskState {
+    /// Whether no further transition is possible from this state.
+    #[must_use]
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Cancelled)
+    }
+
+    /// Whether `to` is a legal next state from `self`.
+    #[must_use]
+    pub fn can_transition_to(self, to: Self) -> bool {
+        matches!(
+            (self, to),
+            (Self::Pending | Self::Failed, Self::Assigned)
+                | (Self::Assigned, Self::Dispatched | Self::Cancelled)
+                | (Self::Dispatched, Self::InProgress)
+                | (
+                    Self::InProgress,
+                    Self::Completed | Self::Failed | Self::Cancelled
+                )
+        )
+    }
+}
+
+/// The minimal unit of execution within a [`Mission`](crate::mission::Mission).
+///
+/// A task carries *what* to do (`task_type`, `target`, required capabilities,
+/// parameters) and its dependencies, but never *who* or *how* — robot, route,
+/// and algorithm are decided by plugins (BR-008).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "`task_type` is the canonical field name shared with `TaskSpec` and domain_model"
+)]
+pub struct Task {
+    id: TaskId,
+    task_type: String,
+    target: Option<String>,
+    required_capabilities: Vec<CapabilityId>,
+    parameters: HashMap<String, Value>,
+    depends_on: Vec<TaskId>,
+    state: TaskState,
+}
+
+impl Task {
+    /// Create a `Pending` task of the given type with a fresh [`TaskId`].
+    #[must_use]
+    pub fn new(task_type: impl Into<String>) -> Self {
+        Self {
+            id: TaskId::new(),
+            task_type: task_type.into(),
+            target: None,
+            required_capabilities: Vec::new(),
+            parameters: HashMap::new(),
+            depends_on: Vec::new(),
+            state: TaskState::Pending,
+        }
+    }
+
+    /// Override the generated id (e.g. when rehydrating from storage).
+    #[must_use]
+    pub fn with_id(mut self, id: TaskId) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Set the navigation/work target node.
+    #[must_use]
+    pub fn with_target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// Require a capability for allocation (Capability-based, BR-FLT-02).
+    #[must_use]
+    pub fn with_capability(mut self, capability: impl Into<String>) -> Self {
+        self.required_capabilities
+            .push(CapabilityId::new(capability));
+        self
+    }
+
+    /// Attach a task-specific parameter.
+    #[must_use]
+    pub fn with_param(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.parameters.insert(key.into(), value);
+        self
+    }
+
+    /// Declare that this task depends on `dependency` completing first.
+    #[must_use]
+    pub fn with_dependency(mut self, dependency: TaskId) -> Self {
+        self.depends_on.push(dependency);
+        self
+    }
+
+    /// This task's id.
+    #[must_use]
+    pub fn id(&self) -> TaskId {
+        self.id
+    }
+
+    /// The task type identifier (e.g. `"navigate"`, `"dock"`).
+    #[must_use]
+    pub fn task_type(&self) -> &str {
+        &self.task_type
+    }
+
+    /// The target node, if any.
+    #[must_use]
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    /// Capabilities required to allocate this task.
+    #[must_use]
+    pub fn required_capabilities(&self) -> &[CapabilityId] {
+        &self.required_capabilities
+    }
+
+    /// Task-specific parameters.
+    #[must_use]
+    pub fn parameters(&self) -> &HashMap<String, Value> {
+        &self.parameters
+    }
+
+    /// Ids of tasks that must complete before this one may start.
+    #[must_use]
+    pub fn dependencies(&self) -> &[TaskId] {
+        &self.depends_on
+    }
+
+    /// Current lifecycle state.
+    #[must_use]
+    pub fn state(&self) -> TaskState {
+        self.state
+    }
+
+    /// Build the dispatch payload sent to a robot adapter (ADR-001).
+    ///
+    /// The orchestration `Task` is the durable entity; [`TaskSpec`] is the
+    /// transport DTO derived from it at dispatch time.
+    #[must_use]
+    pub fn to_task_spec(&self) -> TaskSpec {
+        TaskSpec {
+            task_id: self.id.as_uuid(),
+            task_type: self.task_type.clone(),
+            target: self.target.clone(),
+            required_capabilities: self.required_capabilities.clone(),
+            parameters: self.parameters.clone(),
+        }
+    }
+
+    /// Allocate a `Pending` task to a robot, or re-allocate a `Failed` one.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `Pending` or `Failed`.
+    pub fn assign(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::Assigned)
+    }
+
+    /// Dispatch an `Assigned` task to its robot adapter.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `Assigned`.
+    pub fn dispatch(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::Dispatched)
+    }
+
+    /// Mark a `Dispatched` task as started by the robot.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `Dispatched`.
+    pub fn start(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::InProgress)
+    }
+
+    /// Complete an `InProgress` task.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `InProgress`.
+    pub fn complete(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::Completed)
+    }
+
+    /// Fail an `InProgress` task (it may later be reassigned via [`assign`]).
+    ///
+    /// [`assign`]: Self::assign
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `InProgress`.
+    pub fn fail(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::Failed)
+    }
+
+    /// Cancel an `Assigned` or `InProgress` task via an interrupt (BR-FLT-03).
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
+    /// `Assigned` or `InProgress`.
+    pub fn cancel(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(TaskState::Cancelled)
+    }
+
+    fn transition(&mut self, to: TaskState) -> Result<(), FleetDomainError> {
+        if self.state.can_transition_to(to) {
+            self.state = to;
+            Ok(())
+        } else {
+            Err(FleetDomainError::InvalidTaskTransition {
+                from: self.state,
+                to,
+            })
+        }
+    }
+}
+
+/// A directed acyclic graph of [`Task`]s with their dependency edges.
+///
+/// Acyclicity, dependency-reference validity, id uniqueness, and non-emptiness
+/// are enforced at construction, so any `TaskDag` value is well-formed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskDag {
+    tasks: Vec<Task>,
+}
+
+impl TaskDag {
+    /// Build a validated DAG from `tasks` (each task carries its own
+    /// dependencies via [`Task::with_dependency`]).
+    ///
+    /// # Errors
+    /// - [`FleetDomainError::EmptyTaskDag`] if `tasks` is empty.
+    /// - [`FleetDomainError::DuplicateTask`] if two tasks share an id.
+    /// - [`FleetDomainError::UnknownDependency`] if a dependency id is not in
+    ///   the task set.
+    /// - [`FleetDomainError::TaskDagCycle`] if the dependencies form a cycle.
+    pub fn new(tasks: Vec<Task>) -> Result<Self, FleetDomainError> {
+        if tasks.is_empty() {
+            return Err(FleetDomainError::EmptyTaskDag);
+        }
+
+        let mut ids = HashSet::with_capacity(tasks.len());
+        for task in &tasks {
+            if !ids.insert(task.id()) {
+                return Err(FleetDomainError::DuplicateTask(task.id()));
+            }
+        }
+
+        for task in &tasks {
+            for dep in task.dependencies() {
+                if !ids.contains(dep) {
+                    return Err(FleetDomainError::UnknownDependency(*dep));
+                }
+            }
+        }
+
+        let dag = Self { tasks };
+        // Validate acyclicity; the order itself is discarded here.
+        dag.topological_order()?;
+        Ok(dag)
+    }
+
+    /// All tasks, in insertion order.
+    #[must_use]
+    pub fn tasks(&self) -> &[Task] {
+        &self.tasks
+    }
+
+    /// Number of tasks.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.tasks.len()
+    }
+
+    /// Always `false` — a valid DAG has at least one task.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    /// Borrow a task by id.
+    #[must_use]
+    pub fn task(&self, id: TaskId) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id() == id)
+    }
+
+    /// Mutably borrow a task by id (e.g. to drive a state transition).
+    #[must_use]
+    pub fn task_mut(&mut self, id: TaskId) -> Option<&mut Task> {
+        self.tasks.iter_mut().find(|t| t.id() == id)
+    }
+
+    /// Tasks with no dependencies — the entry points of the graph.
+    #[must_use]
+    pub fn roots(&self) -> Vec<TaskId> {
+        self.tasks
+            .iter()
+            .filter(|t| t.dependencies().is_empty())
+            .map(Task::id)
+            .collect()
+    }
+
+    /// Tasks whose dependencies are all in `completed` and which are not
+    /// themselves in `completed` — the set eligible to run next.
+    #[must_use]
+    pub fn ready_tasks(&self, completed: &HashSet<TaskId>) -> Vec<TaskId> {
+        self.tasks
+            .iter()
+            .filter(|t| !completed.contains(&t.id()))
+            .filter(|t| t.dependencies().iter().all(|d| completed.contains(d)))
+            .map(Task::id)
+            .collect()
+    }
+
+    /// A dependency-respecting linear order via Kahn's algorithm.
+    ///
+    /// Deterministic: ties are broken by insertion order.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::TaskDagCycle`] if no such order exists.
+    pub fn topological_order(&self) -> Result<Vec<TaskId>, FleetDomainError> {
+        let mut in_degree: HashMap<TaskId, usize> = self
+            .tasks
+            .iter()
+            .map(|t| (t.id(), t.dependencies().len()))
+            .collect();
+
+        // dependency -> tasks that depend on it
+        let mut dependents: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+        for task in &self.tasks {
+            for dep in task.dependencies() {
+                dependents.entry(*dep).or_default().push(task.id());
+            }
+        }
+
+        // Seed with zero-dependency tasks in insertion order (determinism).
+        let mut queue: VecDeque<TaskId> = self
+            .tasks
+            .iter()
+            .map(Task::id)
+            .filter(|id| in_degree[id] == 0)
+            .collect();
+
+        let mut order = Vec::with_capacity(self.tasks.len());
+        while let Some(id) = queue.pop_front() {
+            order.push(id);
+            if let Some(children) = dependents.get(&id) {
+                for child in children {
+                    if let Some(degree) = in_degree.get_mut(child) {
+                        *degree -= 1;
+                        if *degree == 0 {
+                            queue.push_back(*child);
+                        }
+                    }
+                }
+            }
+        }
+
+        if order.len() == self.tasks.len() {
+            Ok(order)
+        } else {
+            Err(FleetDomainError::TaskDagCycle)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_happy_path_transitions() {
+        let mut task = Task::new("navigate").with_target("NODE-7");
+        assert_eq!(task.state(), TaskState::Pending);
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.start().unwrap();
+        task.complete().unwrap();
+        assert_eq!(task.state(), TaskState::Completed);
+        assert!(task.state().is_terminal());
+    }
+
+    #[test]
+    fn task_rejects_illegal_transition() {
+        let mut task = Task::new("dock");
+        let err = task.start().unwrap_err();
+        assert_eq!(
+            err,
+            FleetDomainError::InvalidTaskTransition {
+                from: TaskState::Pending,
+                to: TaskState::InProgress,
+            }
+        );
+    }
+
+    #[test]
+    fn failed_task_can_be_reassigned() {
+        let mut task = Task::new("navigate");
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.start().unwrap();
+        task.fail().unwrap();
+        assert_eq!(task.state(), TaskState::Failed);
+        // Reassign: Failed -> Assigned.
+        task.assign().unwrap();
+        assert_eq!(task.state(), TaskState::Assigned);
+    }
+
+    #[test]
+    fn task_can_be_cancelled_in_progress() {
+        let mut task = Task::new("navigate");
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.start().unwrap();
+        task.cancel().unwrap();
+        assert_eq!(task.state(), TaskState::Cancelled);
+    }
+
+    #[test]
+    fn to_task_spec_preserves_identity_and_fields() {
+        let task = Task::new("dock")
+            .with_target("DOCK-1")
+            .with_capability("docking")
+            .with_param("slot", serde_json::json!(3));
+        let spec = task.to_task_spec();
+        assert_eq!(spec.task_id, task.id().as_uuid());
+        assert_eq!(spec.task_type, "dock");
+        assert_eq!(spec.target.as_deref(), Some("DOCK-1"));
+        assert_eq!(spec.required_capabilities, task.required_capabilities());
+        assert_eq!(spec.parameters["slot"], serde_json::json!(3));
+    }
+
+    #[test]
+    fn dag_rejects_empty() {
+        assert_eq!(
+            TaskDag::new(vec![]).unwrap_err(),
+            FleetDomainError::EmptyTaskDag
+        );
+    }
+
+    #[test]
+    fn dag_rejects_duplicate_ids() {
+        let a = Task::new("a");
+        let dup = Task::new("b").with_id(a.id());
+        assert_eq!(
+            TaskDag::new(vec![a.clone(), dup]).unwrap_err(),
+            FleetDomainError::DuplicateTask(a.id())
+        );
+    }
+
+    #[test]
+    fn dag_rejects_unknown_dependency() {
+        let ghost = TaskId::new();
+        let a = Task::new("a").with_dependency(ghost);
+        assert_eq!(
+            TaskDag::new(vec![a]).unwrap_err(),
+            FleetDomainError::UnknownDependency(ghost)
+        );
+    }
+
+    #[test]
+    fn dag_detects_cycle() {
+        // a -> b -> a
+        let a = Task::new("a");
+        let b = Task::new("b");
+        let a = a.clone().with_dependency(b.id());
+        let b = b.with_dependency(a.id());
+        assert_eq!(
+            TaskDag::new(vec![a, b]).unwrap_err(),
+            FleetDomainError::TaskDagCycle
+        );
+    }
+
+    #[test]
+    fn dag_topological_order_respects_dependencies() {
+        // root -> mid -> leaf
+        let root = Task::new("root");
+        let mid = Task::new("mid").with_dependency(root.id());
+        let leaf = Task::new("leaf").with_dependency(mid.id());
+        let (rid, midd, lid) = (root.id(), mid.id(), leaf.id());
+        // Provide out of order to prove the sort works.
+        let dag = TaskDag::new(vec![leaf, mid, root]).unwrap();
+        assert_eq!(dag.topological_order().unwrap(), vec![rid, midd, lid]);
+        assert_eq!(dag.roots(), vec![rid]);
+        assert_eq!(dag.len(), 3);
+    }
+
+    #[test]
+    fn dag_ready_tasks_tracks_completion_frontier() {
+        let root = Task::new("root");
+        let a = Task::new("a").with_dependency(root.id());
+        let b = Task::new("b").with_dependency(root.id());
+        let (rid, aid, bid) = (root.id(), a.id(), b.id());
+        let dag = TaskDag::new(vec![root, a, b]).unwrap();
+
+        // Nothing done yet: only the root is ready.
+        assert_eq!(dag.ready_tasks(&HashSet::new()), vec![rid]);
+
+        // Root done: a and b unblocked.
+        let mut completed = HashSet::new();
+        completed.insert(rid);
+        let mut ready = dag.ready_tasks(&completed);
+        ready.sort();
+        let mut expected = vec![aid, bid];
+        expected.sort();
+        assert_eq!(ready, expected);
+    }
+
+    #[test]
+    fn dag_serde_roundtrip() {
+        let root = Task::new("root");
+        let leaf = Task::new("leaf").with_dependency(root.id());
+        let dag = TaskDag::new(vec![root, leaf]).unwrap();
+        let json = serde_json::to_string(&dag).unwrap();
+        let parsed: TaskDag = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, dag);
+    }
+}

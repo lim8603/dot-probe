@@ -40,6 +40,8 @@ members = [
     "servers/robot",
     # ADR-016 R1: servers/ = hexagon (Solution master server, MS-003)
     "servers/solution",
+    # ADR-016 R1: servers/ = hexagon (Fleet orchestration server, MS-005)
+    "servers/fleet",
 ]
 
 [workspace.package]

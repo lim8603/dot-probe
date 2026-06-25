@@ -1,0 +1,281 @@
+//! Mission aggregate root — structured operator intent over a [`TaskDag`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::FleetDomainError;
+use crate::ids::MissionId;
+use crate::task::{TaskDag, TaskState};
+
+/// Lifecycle state of a [`Mission`] (`domain_model` Aggregate: Mission).
+///
+/// ```text
+/// Created -> Running -> Completed
+///                    -> Failed
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MissionState {
+    /// Accepted, tasks not yet executing.
+    Created,
+    /// Tasks are being allocated and executed.
+    Running,
+    /// Every task is completed (or cancelled).
+    Completed,
+    /// An unrecoverable task failure ended the mission.
+    Failed,
+}
+
+impl MissionState {
+    /// Whether no further transition is possible from this state.
+    #[must_use]
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed)
+    }
+
+    /// Whether `to` is a legal next state from `self`.
+    #[must_use]
+    pub fn can_transition_to(self, to: Self) -> bool {
+        matches!(
+            (self, to),
+            (Self::Created, Self::Running) | (Self::Running, Self::Completed | Self::Failed)
+        )
+    }
+}
+
+/// The operator's original request — a name plus the raw mission JSON.
+///
+/// The Mission never embeds robot ids, routes, or algorithms (BR-008); those
+/// are resolved by plugins from the task specs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MissionSpec {
+    /// Human-facing mission name.
+    pub name: String,
+    /// The original mission JSON, preserved verbatim.
+    pub source: Value,
+}
+
+impl MissionSpec {
+    /// A spec with the given name and no source payload.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            source: Value::Null,
+        }
+    }
+
+    /// Attach the original mission JSON.
+    #[must_use]
+    pub fn with_source(mut self, source: Value) -> Self {
+        self.source = source;
+        self
+    }
+}
+
+/// Aggregate root binding a [`MissionSpec`] to its [`TaskDag`] and lifecycle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mission {
+    id: MissionId,
+    spec: MissionSpec,
+    dag: TaskDag,
+    state: MissionState,
+}
+
+impl Mission {
+    /// Create a `Created` mission with a fresh [`MissionId`].
+    #[must_use]
+    pub fn new(spec: MissionSpec, dag: TaskDag) -> Self {
+        Self {
+            id: MissionId::new(),
+            spec,
+            dag,
+            state: MissionState::Created,
+        }
+    }
+
+    /// Override the generated id (e.g. when rehydrating from storage).
+    #[must_use]
+    pub fn with_id(mut self, id: MissionId) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// This mission's id.
+    #[must_use]
+    pub fn id(&self) -> MissionId {
+        self.id
+    }
+
+    /// The mission spec.
+    #[must_use]
+    pub fn spec(&self) -> &MissionSpec {
+        &self.spec
+    }
+
+    /// The task graph.
+    #[must_use]
+    pub fn dag(&self) -> &TaskDag {
+        &self.dag
+    }
+
+    /// Mutable access to the task graph (e.g. to drive task transitions).
+    #[must_use]
+    pub fn dag_mut(&mut self) -> &mut TaskDag {
+        &mut self.dag
+    }
+
+    /// Current lifecycle state.
+    #[must_use]
+    pub fn state(&self) -> MissionState {
+        self.state
+    }
+
+    /// Whether every task has reached a non-pending terminal state
+    /// (`Completed` or `Cancelled`) — the precondition for [`complete`].
+    ///
+    /// [`complete`]: Self::complete
+    #[must_use]
+    pub fn is_completable(&self) -> bool {
+        self.dag
+            .tasks()
+            .iter()
+            .all(|t| matches!(t.state(), TaskState::Completed | TaskState::Cancelled))
+    }
+
+    /// Begin execution.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidMissionTransition`] unless the
+    /// mission is `Created`.
+    pub fn start(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(MissionState::Running)
+    }
+
+    /// Complete a `Running` mission once all tasks are completed or cancelled.
+    ///
+    /// # Errors
+    /// - [`FleetDomainError::InvalidMissionTransition`] unless the mission is
+    ///   `Running`.
+    /// - [`FleetDomainError::MissionNotCompletable`] if any task is still
+    ///   outstanding.
+    pub fn complete(&mut self) -> Result<(), FleetDomainError> {
+        if self.state != MissionState::Running {
+            return Err(FleetDomainError::InvalidMissionTransition {
+                from: self.state,
+                to: MissionState::Completed,
+            });
+        }
+        if !self.is_completable() {
+            return Err(FleetDomainError::MissionNotCompletable);
+        }
+        self.state = MissionState::Completed;
+        Ok(())
+    }
+
+    /// Fail a `Running` mission (unrecoverable task failure).
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidMissionTransition`] unless the
+    /// mission is `Running`.
+    pub fn fail(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(MissionState::Failed)
+    }
+
+    fn transition(&mut self, to: MissionState) -> Result<(), FleetDomainError> {
+        if self.state.can_transition_to(to) {
+            self.state = to;
+            Ok(())
+        } else {
+            Err(FleetDomainError::InvalidMissionTransition {
+                from: self.state,
+                to,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::Task;
+
+    fn single_task_dag() -> TaskDag {
+        TaskDag::new(vec![Task::new("navigate")]).unwrap()
+    }
+
+    #[test]
+    fn mission_starts_and_completes() {
+        let mut mission = Mission::new(MissionSpec::new("pick-and-place"), single_task_dag());
+        assert_eq!(mission.state(), MissionState::Created);
+        mission.start().unwrap();
+        assert_eq!(mission.state(), MissionState::Running);
+
+        // Drive the sole task to completion.
+        let task_id = mission.dag().tasks()[0].id();
+        let task = mission.dag_mut().task_mut(task_id).unwrap();
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.start().unwrap();
+        task.complete().unwrap();
+
+        mission.complete().unwrap();
+        assert_eq!(mission.state(), MissionState::Completed);
+        assert!(mission.state().is_terminal());
+    }
+
+    #[test]
+    fn complete_blocked_until_tasks_resolved() {
+        let mut mission = Mission::new(MissionSpec::new("m"), single_task_dag());
+        mission.start().unwrap();
+        // Task still Pending.
+        assert!(!mission.is_completable());
+        assert_eq!(
+            mission.complete().unwrap_err(),
+            FleetDomainError::MissionNotCompletable
+        );
+    }
+
+    #[test]
+    fn cannot_complete_before_start() {
+        let mut mission = Mission::new(MissionSpec::new("m"), single_task_dag());
+        assert_eq!(
+            mission.complete().unwrap_err(),
+            FleetDomainError::InvalidMissionTransition {
+                from: MissionState::Created,
+                to: MissionState::Completed,
+            }
+        );
+    }
+
+    #[test]
+    fn running_mission_can_fail() {
+        let mut mission = Mission::new(MissionSpec::new("m"), single_task_dag());
+        mission.start().unwrap();
+        mission.fail().unwrap();
+        assert_eq!(mission.state(), MissionState::Failed);
+    }
+
+    #[test]
+    fn cancelled_tasks_count_as_completable() {
+        let mut mission = Mission::new(MissionSpec::new("m"), single_task_dag());
+        mission.start().unwrap();
+        let task_id = mission.dag().tasks()[0].id();
+        let task = mission.dag_mut().task_mut(task_id).unwrap();
+        task.assign().unwrap();
+        task.cancel().unwrap();
+        assert!(mission.is_completable());
+        mission.complete().unwrap();
+        assert_eq!(mission.state(), MissionState::Completed);
+    }
+
+    #[test]
+    fn mission_serde_roundtrip() {
+        let mission = Mission::new(
+            MissionSpec::new("m").with_source(serde_json::json!({"k": 1})),
+            single_task_dag(),
+        );
+        let json = serde_json::to_string(&mission).unwrap();
+        let parsed: Mission = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, mission);
+    }
+}

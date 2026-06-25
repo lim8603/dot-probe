@@ -1597,6 +1597,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-fleet-server"
+version = "0.1.0"
+dependencies = [
+ "probe-fleet-interface",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "probe-localization"
 version = "0.1.0"
 dependencies = [
