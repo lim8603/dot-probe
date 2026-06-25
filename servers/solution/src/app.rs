@@ -24,7 +24,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::equipments::routes())
         .merge(entities::payloads::routes())
         .merge(entities::payload_instances::routes())
-        .merge(entities::layouts::routes());
+        .merge(entities::layouts::routes())
+        .merge(entities::solutions::routes())
+        .merge(entities::promotion_gates::routes());
 
     Router::new()
         .route("/health", get(health))

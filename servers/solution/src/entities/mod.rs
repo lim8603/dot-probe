@@ -5,8 +5,10 @@ pub mod equipments;
 pub mod layouts;
 pub mod payload_instances;
 pub mod payloads;
+pub mod promotion_gates;
 pub mod robot_instances;
 pub mod robot_models;
+pub mod solutions;
 
 /// Default JSON value `[]` for optional JSONB array columns.
 pub(crate) fn empty_array() -> serde_json::Value {
@@ -16,4 +18,14 @@ pub(crate) fn empty_array() -> serde_json::Value {
 /// Default JSON value `{}` for optional JSONB object columns.
 pub(crate) fn empty_object() -> serde_json::Value {
     serde_json::json!({})
+}
+
+/// Default solution environment profile (`data_model.md` §2.12).
+pub(crate) fn default_profile() -> String {
+    "SIMULATION".to_owned()
+}
+
+/// Allowed `environment_profile` values (`data_model.md` §2.12).
+pub(crate) fn valid_profile(profile: &str) -> bool {
+    matches!(profile, "SIMULATION" | "SHADOW" | "CANARY" | "LIVE")
 }

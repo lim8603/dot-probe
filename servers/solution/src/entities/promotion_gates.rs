@@ -1,0 +1,145 @@
+//! `promotion_gates` — per-solution promotion gate records (`data_model.md` §2.13,
+//! TASK-016).
+//!
+//! A gate passes when all four checks (replay, benchmark, contract, compatibility)
+//! are green, or when it is force-approved. Force approval requires a reason
+//! (BR-SOL-03). Mounted under `/solutions/{id}/promotion-gates`.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use sqlx::prelude::FromRow;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+
+// RATIONALE: these flags map 1:1 to the promotion_gates columns (data_model.md
+// §2.13). They are independent persisted check results, not a state that would
+// be better expressed as an enum, so the >3-bool lint does not apply here.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Serialize, FromRow)]
+pub struct PromotionGate {
+    pub id: Uuid,
+    pub solution_id: Uuid,
+    pub replay_passed: bool,
+    pub benchmark_passed: bool,
+    pub contract_test_passed: bool,
+    pub compatibility_passed: bool,
+    pub force_approved: bool,
+    pub force_reason: Option<String>,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl PromotionGate {
+    /// A gate passes when every check is green, or it is force-approved.
+    fn passes(&self) -> bool {
+        self.force_approved
+            || (self.replay_passed
+                && self.benchmark_passed
+                && self.contract_test_passed
+                && self.compatibility_passed)
+    }
+}
+
+// RATIONALE: mirrors the persisted check flags (see `PromotionGate`); independent
+// inputs, not enum-shaped state.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Deserialize)]
+pub struct CreateGate {
+    #[serde(default)]
+    pub replay_passed: bool,
+    #[serde(default)]
+    pub benchmark_passed: bool,
+    #[serde(default)]
+    pub contract_test_passed: bool,
+    #[serde(default)]
+    pub compatibility_passed: bool,
+    #[serde(default)]
+    pub force_approved: bool,
+    pub force_reason: Option<String>,
+    pub approved_by: Option<Uuid>,
+}
+
+/// Routes nested under the `/solutions/{id}` namespace.
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/solutions/{id}/promotion-gates", get(list).post(create))
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Path(solution_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<PromotionGate>>> {
+    let rows = sqlx::query_as::<_, PromotionGate>(
+        "SELECT * FROM promotion_gates WHERE solution_id = $1 ORDER BY created_at",
+    )
+    .bind(solution_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Path(solution_id): Path<Uuid>,
+    Json(body): Json<CreateGate>,
+) -> ApiResult<(StatusCode, Json<PromotionGate>)> {
+    // BR-SOL-03: a force approval must carry a non-empty reason.
+    if body.force_approved
+        && body
+            .force_reason
+            .as_ref()
+            .is_none_or(|r| r.trim().is_empty())
+    {
+        return Err(ApiError::Validation(
+            "force_reason is required when force_approved is true".to_owned(),
+        ));
+    }
+
+    let passes = body.force_approved
+        || (body.replay_passed
+            && body.benchmark_passed
+            && body.contract_test_passed
+            && body.compatibility_passed);
+
+    let row = sqlx::query_as::<_, PromotionGate>(
+        "INSERT INTO promotion_gates
+            (solution_id, replay_passed, benchmark_passed, contract_test_passed,
+             compatibility_passed, force_approved, force_reason, approved_by, approved_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() ELSE NULL END)
+         RETURNING *",
+    )
+    .bind(solution_id)
+    .bind(body.replay_passed)
+    .bind(body.benchmark_passed)
+    .bind(body.contract_test_passed)
+    .bind(body.compatibility_passed)
+    .bind(body.force_approved)
+    .bind(&body.force_reason)
+    .bind(body.approved_by)
+    .bind(passes)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// Whether the most recent gate for `solution_id` passes. Returns `false` when
+/// no gate exists. Used by the solution lifecycle to guard `LIVE` starts.
+pub(crate) async fn latest_gate_passes(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let latest = sqlx::query_as::<_, PromotionGate>(
+        "SELECT * FROM promotion_gates WHERE solution_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(latest.is_some_and(|g| g.passes()))
+}
