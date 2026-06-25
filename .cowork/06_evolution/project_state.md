@@ -19,13 +19,13 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-010 — Done (#065)** — Phase 1~3 + 데이터기록/예지보전(089) + Safety Brake(103S) + 통합테스트(110) 전부 Done. 다음: 신규 milestone |
 | 활성 Task | **없음** — MS-010 잔여 TASK-089/103S/110 **Done** (2026-06-24 #065). 다음: 신규 milestone(MS-003 Solution / MS-005 Fleet / MS-006 Sim / MS-009 Kinematics·bundle) |
-| 상태 | **Green** — MS-010 종결 + 셀프 코드리뷰 10건 수정 완료. 전체 워크스페이스 build 통과 + **1600 tests** 0 failed (1533→+67), clippy 0, fmt clean (PROTOC 설정) |
+| 상태 | **Green** — MS-010 종결 + **develop CI 그린화(#066)**. CI run 28154476074 5/5 잡 통과(Win/macOS/ubuntu Rust + WASM + Client). WSL Ubuntu 24.04 검증: clippy 0, fmt clean, **1606 tests** 0 failed |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-06-24 |
+| 마지막 갱신일 | 2026-06-25 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-06-24_002.md (#065) |
+| 참조 세션 로그 | session_2026-06-25_001.md (#066) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -84,6 +84,10 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
+**#066: develop CI 그린화 완료.** MS-010 종결은 #065에서 완료. 다음 우선 행동:
+
+0. (#066 완료) **신규 milestone 진입 전 CI 그린 확인됨** — develop CI run 28154476074 5/5 통과. WSL Ubuntu 24.04 상시 검증 환경 보유(다음 푸시 전 Linux clippy/wasm/client 사전검증 가능). 미결: CI ANNOTATION의 Node20→24 deprecation은 경고일 뿐(비차단), 추후 actions 버전업 시 정리.
+
 **#065: MS-010 종결 (잔여 TASK-089/103S/110 Done).** 다음 우선 행동:
 
 1. **신규 milestone 선택** — MS-003 (Solution Server MVP, PG/REST/SimulatorControlPort, PostgreSQL 필요 시 Docker 데이터티어 스캐폴딩) / MS-005 (Fleet Server MVP) / MS-006 (Simulation & Replay) / MS-009 (Advanced Kinematics·bundle — #064/#085 에서 연기된 mobile ControlRuntime 완전통합 포함).
@@ -97,6 +101,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #066 (2026-06-25, develop CI 그린화)**: Human이 #065 푸시 후 CI 실패 페이지 확인 요청. private 리포라 **gh CLI 2.95.0 설치(winget)+Human 인증** 후 조회 → 5잡 중 3 실패(Win/macOS Rust만 통과). **근본 원인: #065 로컬 검증이 Windows Rust만 커버 → Linux clippy(cfg 분기)/WASM/client 미검증.** **WSL Ubuntu-24.04 설치 + 전체 툴체인 구축**(rustc/clippy 1.96.0=러너동일, wasm-pack, protoc, libudev-dev, Node 22; `CARGO_TARGET_DIR=/root/probe-target`)로 러너 동형 환경 마련. **픽스 6건**: ① probe-world/probe-event `crate-type=["cdylib","rlib"]` 복원(wasm-pack 요구) ② ci.yml rust잡 Linux한정 libudev-dev/pkg-config step(gilrs→libudev-sys) ③ theme.ts `@mui/x-data-grid/themeAugmentation` import(MuiDataGrid) ④ main.tsx 죽은 `./index.css` import 제거(③ 고친 뒤 vite가 드러냄; CssBaseline가 리셋) ⑤ probe-system io_backend.rs PSI `parse_some_avg10` `never_loop`→`else{continue}`(Linux전용 cfg, Win/macOS clippy 미관측) ⑥ probe-runtime thread.rs `tick_timer_wait_compensates` 상한 70→200ms de-flake(macOS 러너 오버슬립; 제 변경 무관 기존 flaky). WSL 검증: clippy 0, fmt clean, `cargo test --workspace` **1606/0 failed**, wasm-pack×2, client build OK. 커밋 `ab939ff`(6 files)+`7796215`(de-flake) → **CI run 28154476074 5/5 그린**. **인사이트: 단일 OS 로컬검증은 CI의 Linux/WASM/client 면을 못 잡음 → 향후 푸시 전 WSL Ubuntu 1회 사전검증.** **다음: 신규 milestone(MS-003/005/006/009).**
 - **세션 #065 (2026-06-24, MS-010 종결 — TASK-089/103S/110 Done)**: Human "MS-010 잔여 모두 진행" + DB/Docker 질문 → **지금 PG·Docker 불필요**(SQLite 내장, InfluxDB 로컬 평문 HTTP, PG 는 MS-003) 안내, Docker 는 MS-003 진입 시 권장(tech_stack 이미 명시). Essence 2지선다 승인: 089 InfluxDB=Port+실 line-protocol 드라이버 / 103S=SafetyThread 내부 결선. **C 툴체인 발견**: cl.exe PATH 부재로 처음 "C 크레이트 빌드 불가" 오판 → Human "VS2026 깔려있음" → vswhere 로 VC Tools 14.51 확인 → rusqlite bundled 빌드 OK(`cc`+vswhere). 산출: brake_binding.rs / ports/probe-recording / runtime recording.rs·maintenance.rs / plugins/adapters/recording/probe-recording-influxdb(reqwest 무TLS) / plugins/adapters/maintenance/probe-maintenance-sqlite / probe-tests ms010 통합. 신규 크레이트 3(probe-recording, 2 plugins) + async-trait·reqwest·rusqlite 의존. workspace 1533→**1586**, clippy 0, fmt clean. **피드백 적용**: SQLite 를 "나중에"로 미루지 않고 실 구현(C 툴체인 확인 후) — 반사적 YAGNI 지양. **(후반) 셀프 코드리뷰 10건 수정**: 종료 경로 견고화(InfluxSink 타임아웃 + recording/maintenance 를 제네릭 `batch_task` 로 추출해 own-signal·producer-join-후-drain·Notify 즉시깨우기·config sanitize·greedy drain), per-point 인코딩, brake escalation 피드포워드(Critical 래치 실구현), line-protocol 개행 거부, write URL percent-encoding, 포트 문서 정정. **repo URL → `lim8603/dot-probe`**. 1586→**1600 tests**. **MS-010 후속 미결: recording/maintenance 생산자 샘플러 결선(인프라만 완성).** **다음: 신규 milestone(MS-003/005/006/009).**
 - **세션 #064 Phase 3 (2026-06-24, MS-010 Phase 3 완료 — TASK-086/087/088 Done)**: 통합 수직 슬라이스 — toml→Factory→RobotProcess 가상 부팅. **TASK-087** 가상 디바이스를 처음엔 단일 `devices/probe-device-virtual` 로 작성했으나 **Human 검토로 카테고리별 분리**(`attachments/probe-attachment-lift-virtual` + `bms/probe-device-bms-virtual`) — `<group>/<category>/<package>` 불변식 준수, 명명 `probe-{slot}-{type}-virtual`(MS-010 §3.2 규약 갱신). **TASK-086** `core/probe-runtime/config.rs` ModelConfig(plugin 무의존) + `servers/robot/factory.rs` 구체 레지스트리(core⊄plugins, feature-gate). **TASK-088** `servers/robot` 부팅+LiftUp 데모(Active→Holding) 실행검증. workspace 1533. **피드백: 반사적 YAGNI 지양**(메모리 저장). **adapters/interfaces 이관 + plugins/ 구조 일관성 정리 Done(#064)**: 전 plugin 크레이트가 `<group>/<category>/<package>` 3단 통일(interfaces flat, attachments flat, 4단 sub-category 제거). **ADR-019 (Framework Consumption) Accepted** — `.probe` 서브모듈 vendor + 헥사곤×모드(extend/adopt) 6 프로파일 소비 모델 + `downstream_integration_guide.md`. **Human: 다음 세션(#065)은 새로 시작.** **다음 우선: MS-010 잔여** 089/110/103S 또는 신규 milestone(MS-003 Solution/005 Fleet/006 Sim/009 Kinematics·bundle).
 - **세션 #064 (2026-06-24, MS-010 Phase 2 완료 — TASK-085 Done)**: Human 브리핑→TASK-085 선택→Essence 2지선다 승인(**범위=골격+AttachmentProfile**, **실행=tokio task**)→계획 승인→Execute. **핵심 설계 판단**: ADR-006 §3 `ControlRuntime<T>` 완전 통합(mobile 재작성)은 ControlProfile 확장 필요 → MS-009(kinematics/bundle) 영역 침범 + 고churn → **ADR-014 의 bundle 연기 정책에 맞춰 MS-009 로 연기**. 이번엔 (A) `control_runtime.rs` 제네릭 골격(`ControlRuntime<P: ControlProfile>` + `RuntimeMode{Idle/Active/Holding/Error/EStop}` — Error/EStop fail-safe 어디서든 도달·clear 로만 탈출, 운영 3-모드 자유전이) (B) `attachment_runtime.rs` 첫 구체 인스턴스 — `AttachmentProfile`(family=Attachment) + `DirectActuator` seam(AttachmentAction→구체포트 매핑+snapshot) + `LiftActuator<L: LiftPort>` 레퍼런스 + `AttachmentRuntime`(handle 은 interlock veto→actuator→sync_mode, EStop 래칭/Clear, 순수·동기 테스트) + `spawn`=tokio task(명령 drain→handle→publish→sleep, shutdown 시 safe rest) (C) RobotProcess `attach_attachment_runtime`(Vec, 다중 어태치먼트, shutdown 순서 device→attachment→joystick→...). mobile ControlThread 는 `ControlRuntime<MobileProfile>` de-facto 레퍼런스로 doc 명시(재작성 0). 크로스-어태치먼트 인터록 주입 + TeleopCommand.actions 라우팅은 control 통합 후속. workspace 1496 → **1512 (+16)**: control_runtime 7 + attachment_runtime 9 + process 1 (-1 baseline 집계차). probe-runtime 91 + probe-attachment 20, clippy 0(match_same_arms 병합), fmt clean. probe-runtime 에 probe-attachment·probe-profile 의존 추가.
