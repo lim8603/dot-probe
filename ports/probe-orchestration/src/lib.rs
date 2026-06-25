@@ -32,4 +32,4 @@ pub mod traffic;
 
 pub use planner::{ExecutionPlan, PlanError, PlanRequest, PlannerPort};
 pub use scheduler::{Allocation, AllocationContext, RobotView, SchedulerPort, TaskView};
-pub use traffic::{TrafficContext, TrafficDecision, TrafficPort, ZoneRequest};
+pub use traffic::{TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy, ZoneRequest};

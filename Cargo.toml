@@ -35,6 +35,7 @@ members = [
     "plugins/strategies/perceptions/probe-perception-traversal-grid",
     "plugins/strategies/orchestration/probe-scheduler-greedy",
     "plugins/strategies/orchestration/probe-router-astar",
+    "plugins/strategies/orchestration/probe-traffic-basic",
     # ADR-016 R3: plugins grouped by kind — devices/<category>/ (hardware drivers)
     "plugins/devices/joysticks/probe-device-gamepad",
     "plugins/devices/bms/probe-device-bms-virtual",

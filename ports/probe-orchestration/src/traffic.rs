@@ -12,13 +12,26 @@ pub struct ZoneRequest {
     pub zone_id: String,
 }
 
+/// A zone currently held by a robot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZoneOccupancy {
+    /// The occupied zone.
+    pub zone_id: String,
+    /// The robot currently in the zone.
+    pub robot_id: Uuid,
+}
+
 /// Inputs to a traffic decision (one tick).
 ///
-/// Seam-first: only the pending requests are modelled. Zone occupancy,
-/// reservations, and priority are introduced by the reference traffic manager
-/// (`TASK-048`).
+/// Zone locks are cross-tick state, so the server provides the current
+/// `occupancy` (recomputed each tick from robot positions during
+/// Gather/Reconcile, ADR-015 §1) alongside the pending `requests`. This keeps
+/// the traffic plugin a deterministic pure function of (occupancy, requests)
+/// rather than holding lock state of its own (TASK-048).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrafficContext {
+    /// Zones already held by a robot at the start of this tick.
+    pub occupancy: Vec<ZoneOccupancy>,
     /// Zone-entry requests to arbitrate this tick.
     pub requests: Vec<ZoneRequest>,
 }
@@ -94,6 +107,7 @@ mod tests {
         }
 
         let ctx = TrafficContext {
+            occupancy: vec![],
             requests: vec![
                 ZoneRequest {
                     robot_id: Uuid::new_v4(),

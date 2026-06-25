@@ -1867,6 +1867,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-traffic-basic"
+version = "0.1.0"
+dependencies = [
+ "probe-orchestration",
+ "uuid",
+]
+
+[[package]]
 name = "probe-world"
 version = "0.1.0"
 dependencies = [
