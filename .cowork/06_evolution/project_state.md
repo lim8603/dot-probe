@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-010 — Done (#065)** — Phase 1~3 + 데이터기록/예지보전(089) + Safety Brake(103S) + 통합테스트(110) 전부 Done. 다음: 신규 milestone |
-| 활성 Task | **없음** — MS-010 잔여 TASK-089/103S/110 **Done** (2026-06-24 #065). 다음: 신규 milestone(MS-003 Solution / MS-005 Fleet / MS-006 Sim / MS-009 Kinematics·bundle) |
-| 상태 | **Green** — MS-010 종결 + **develop CI 그린화(#066)**. CI run 28154476074 5/5 잡 통과(Win/macOS/ubuntu Rust + WASM + Client). WSL Ubuntu 24.04 검증: clippy 0, fmt clean, **1606 tests** 0 failed |
+| 활성 Milestone | **MS-003 — In Progress (#067)** — Solution Server MVP. Phase 0(데이터티어 `deploy/`) + TASK-014(PG 스키마) Done. 다음: TASK-015 REST CRUD |
+| 활성 Task | **TASK-015** (REST API 기준정보 CRUD, Planned) — TASK-014 Done(#067). 잔여 MS-003: 015~019 |
+| 상태 | **Green** — MS-003 착수(#067): 데이터티어 기동(PG/Influx/Grafana, PG·Influx healthy) + sqlx 마이그레이션 0001~0014 실 PG 적용·검증. `probe-solution-server` clippy 0, fmt clean, 3 tests. (develop CI 그린 #066 유지) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-06-25 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-06-25_001.md (#066) |
+| 참조 세션 로그 | session_2026-06-25_002.md (#067) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -84,9 +84,13 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#066: develop CI 그린화 완료.** MS-010 종결은 #065에서 완료. 다음 우선 행동:
+**#067: MS-003 착수 — Phase 0(데이터티어) + TASK-014(PG 스키마) Done.** 다음 우선 행동:
 
-0. (#066 완료) **신규 milestone 진입 전 CI 그린 확인됨** — develop CI run 28154476074 5/5 통과. WSL Ubuntu 24.04 상시 검증 환경 보유(다음 푸시 전 Linux clippy/wasm/client 사전검증 가능). 미결: CI ANNOTATION의 Node20→24 deprecation은 경고일 뿐(비차단), 추후 actions 버전업 시 정리.
+1. **TASK-015 — REST API (기준정보 CRUD)** 착수. `servers/solution`에 Axum 추가 → users/layouts/robot_models/instances/equipments/payloads/WI packs/sw_packages CRUD. `sqlx::query!`(컴파일타임 검증)는 `DATABASE_URL` 또는 `cargo sqlx prepare` 오프라인 캐시 필요 — 결정 항목.
+2. **데이터티어 사용법**: `cd deploy && docker compose up -d`(PG 5432 / Influx 8086 / Grafana 3000). 스키마 적용: `DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution cargo run -p probe-solution-server --bin migrate`. `.env`는 gitignore(템플릿 `.env.example` 추적).
+3. (MS-010 후속 — Recording 생산자 결선) 이제 InfluxDB+Grafana 가동 중 → control tick→pose/속도 RecordPoint 샘플러 결선 가능(MS-003 인프라 위). Maintenance 생산자는 MS-005 Fleet와 묶음 유지.
+
+> **#066: develop CI 그린화 완료** — run 28154476074 5/5 통과. WSL Ubuntu 24.04 상시 검증 환경 보유(푸시 전 Linux clippy/wasm/client 사전검증). 미결: CI ANNOTATION Node20→24 deprecation 경고(비차단).
 
 **#065: MS-010 종결 (잔여 TASK-089/103S/110 Done).** 다음 우선 행동:
 
@@ -101,6 +105,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #067 (2026-06-25, MS-003 착수 — Phase 0 + TASK-014 Done)**: 브리핑 → Human **MS-003 선택**. Docker 미설치 확인 → Human이 **Docker Desktop 설치 + 재시작**(Docker 29.5.3 + Compose v5.1.4, WSL 통합 동작). 범위 결정(AskUserQuestion): **이번 세션 = Phase 0 + Phase 1**, **Redis 보류**(MS-005 영역). **Phase 0 — 데이터티어**: `deploy/docker-compose.yml`(`timescale/timescaledb:2.17.2-pg16` + `influxdb:2.7` + `grafana:11.3.1`) + `.env.example`(+`.gitignore` `.env`) + Grafana datasource provisioning + `deploy/README.md`. `docker compose up -d` → **PG·Influx healthy**, Grafana up. **Phase 1 — TASK-014**: 신규 크레이트 `servers/solution`(`probe-solution-server`) — `migrations/0001~0014`(data_model.md §2 14테이블 1:1, FK/UNIQUE/partial-index 포함) + `lib.rs`(`MIGRATOR`=`sqlx::migrate!` + `connect_and_migrate`) + `bin/migrate.rs`(DATABASE_URL→적용). 워크스페이스 `sqlx 0.8`(default-features=false, runtime-tokio + **tls-rustls** + postgres/uuid/chrono/json/migrate) 의존 등록 + 멤버 추가. 실 PG 적용 → **15 relations**(14테이블+`_sqlx_migrations`), 원장 14건 success. 단위 3 tests(개수14/순번1~14/비가역), clippy 0(doc_markdown 3건 백틱 처리), fmt clean. **미커밋(워킹트리)**: 커밋 여부 Human 결정 대기. **인사이트: sqlx tls-rustls → ring C 빌드는 VS2026 vswhere 툴체인으로 통과(rusqlite와 동일 경로).** **다음: TASK-015 REST CRUD.**
 - **세션 #066 (2026-06-25, develop CI 그린화)**: Human이 #065 푸시 후 CI 실패 페이지 확인 요청. private 리포라 **gh CLI 2.95.0 설치(winget)+Human 인증** 후 조회 → 5잡 중 3 실패(Win/macOS Rust만 통과). **근본 원인: #065 로컬 검증이 Windows Rust만 커버 → Linux clippy(cfg 분기)/WASM/client 미검증.** **WSL Ubuntu-24.04 설치 + 전체 툴체인 구축**(rustc/clippy 1.96.0=러너동일, wasm-pack, protoc, libudev-dev, Node 22; `CARGO_TARGET_DIR=/root/probe-target`)로 러너 동형 환경 마련. **픽스 6건**: ① probe-world/probe-event `crate-type=["cdylib","rlib"]` 복원(wasm-pack 요구) ② ci.yml rust잡 Linux한정 libudev-dev/pkg-config step(gilrs→libudev-sys) ③ theme.ts `@mui/x-data-grid/themeAugmentation` import(MuiDataGrid) ④ main.tsx 죽은 `./index.css` import 제거(③ 고친 뒤 vite가 드러냄; CssBaseline가 리셋) ⑤ probe-system io_backend.rs PSI `parse_some_avg10` `never_loop`→`else{continue}`(Linux전용 cfg, Win/macOS clippy 미관측) ⑥ probe-runtime thread.rs `tick_timer_wait_compensates` 상한 70→200ms de-flake(macOS 러너 오버슬립; 제 변경 무관 기존 flaky). WSL 검증: clippy 0, fmt clean, `cargo test --workspace` **1606/0 failed**, wasm-pack×2, client build OK. 커밋 `ab939ff`(6 files)+`7796215`(de-flake) → **CI run 28154476074 5/5 그린**. **인사이트: 단일 OS 로컬검증은 CI의 Linux/WASM/client 면을 못 잡음 → 향후 푸시 전 WSL Ubuntu 1회 사전검증.** **다음: 신규 milestone(MS-003/005/006/009).**
 - **세션 #065 (2026-06-24, MS-010 종결 — TASK-089/103S/110 Done)**: Human "MS-010 잔여 모두 진행" + DB/Docker 질문 → **지금 PG·Docker 불필요**(SQLite 내장, InfluxDB 로컬 평문 HTTP, PG 는 MS-003) 안내, Docker 는 MS-003 진입 시 권장(tech_stack 이미 명시). Essence 2지선다 승인: 089 InfluxDB=Port+실 line-protocol 드라이버 / 103S=SafetyThread 내부 결선. **C 툴체인 발견**: cl.exe PATH 부재로 처음 "C 크레이트 빌드 불가" 오판 → Human "VS2026 깔려있음" → vswhere 로 VC Tools 14.51 확인 → rusqlite bundled 빌드 OK(`cc`+vswhere). 산출: brake_binding.rs / ports/probe-recording / runtime recording.rs·maintenance.rs / plugins/adapters/recording/probe-recording-influxdb(reqwest 무TLS) / plugins/adapters/maintenance/probe-maintenance-sqlite / probe-tests ms010 통합. 신규 크레이트 3(probe-recording, 2 plugins) + async-trait·reqwest·rusqlite 의존. workspace 1533→**1586**, clippy 0, fmt clean. **피드백 적용**: SQLite 를 "나중에"로 미루지 않고 실 구현(C 툴체인 확인 후) — 반사적 YAGNI 지양. **(후반) 셀프 코드리뷰 10건 수정**: 종료 경로 견고화(InfluxSink 타임아웃 + recording/maintenance 를 제네릭 `batch_task` 로 추출해 own-signal·producer-join-후-drain·Notify 즉시깨우기·config sanitize·greedy drain), per-point 인코딩, brake escalation 피드포워드(Critical 래치 실구현), line-protocol 개행 거부, write URL percent-encoding, 포트 문서 정정. **repo URL → `lim8603/dot-probe`**. 1586→**1600 tests**. **MS-010 후속 미결: recording/maintenance 생산자 샘플러 결선(인프라만 완성).** **다음: 신규 milestone(MS-003/005/006/009).**
 - **세션 #064 Phase 3 (2026-06-24, MS-010 Phase 3 완료 — TASK-086/087/088 Done)**: 통합 수직 슬라이스 — toml→Factory→RobotProcess 가상 부팅. **TASK-087** 가상 디바이스를 처음엔 단일 `devices/probe-device-virtual` 로 작성했으나 **Human 검토로 카테고리별 분리**(`attachments/probe-attachment-lift-virtual` + `bms/probe-device-bms-virtual`) — `<group>/<category>/<package>` 불변식 준수, 명명 `probe-{slot}-{type}-virtual`(MS-010 §3.2 규약 갱신). **TASK-086** `core/probe-runtime/config.rs` ModelConfig(plugin 무의존) + `servers/robot/factory.rs` 구체 레지스트리(core⊄plugins, feature-gate). **TASK-088** `servers/robot` 부팅+LiftUp 데모(Active→Holding) 실행검증. workspace 1533. **피드백: 반사적 YAGNI 지양**(메모리 저장). **adapters/interfaces 이관 + plugins/ 구조 일관성 정리 Done(#064)**: 전 plugin 크레이트가 `<group>/<category>/<package>` 3단 통일(interfaces flat, attachments flat, 4단 sub-category 제거). **ADR-019 (Framework Consumption) Accepted** — `.probe` 서브모듈 vendor + 헥사곤×모드(extend/adopt) 6 프로파일 소비 모델 + `downstream_integration_guide.md`. **Human: 다음 세션(#065)은 새로 시작.** **다음 우선: MS-010 잔여** 089/110/103S 또는 신규 milestone(MS-003 Solution/005 Fleet/006 Sim/009 Kinematics·bundle).

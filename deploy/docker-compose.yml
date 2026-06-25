@@ -1,0 +1,109 @@
+# Probe data tier (dev) — MS-003 Phase 0
+#
+# Brings up the persistence backends the Solution server (and the MS-010 recording
+# follow-up) depend on:
+#   - postgres   : Solution-server RDBMS (PostgreSQL 16 + TimescaleDB ext). data_model.md §2
+#   - influxdb   : Robot/sim sensor time-series (MS-010 Recording producer target). data_model.md §5.2
+#   - grafana    : Dashboards over influxdb + postgres
+#
+# Redis (data_model.md §4) is intentionally omitted here — it belongs to the Fleet
+# server (MS-005). A commented stub is left below as a placeholder.
+#
+# Usage:
+#   cp .env.example .env          # then edit secrets
+#   docker compose up -d
+#   docker compose ps             # all services should report (healthy)
+#
+# Connection (defaults from .env.example):
+#   postgres : postgresql://probe:probe@localhost:5432/probe_solution
+#   influxdb : http://localhost:8086   (org=probe, bucket=robot_telemetry)
+#   grafana  : http://localhost:3000   (admin / from .env)
+
+name: probe-data-tier
+
+services:
+  postgres:
+    # TimescaleDB image bundles PostgreSQL 16 + the timescaledb extension, so the
+    # same image serves the Solution server now and the Fleet/control server later.
+    image: timescale/timescaledb:2.17.2-pg16
+    container_name: probe-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-probe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-probe}
+      POSTGRES_DB: ${POSTGRES_DB:-probe_solution}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-probe} -d ${POSTGRES_DB:-probe_solution}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: probe-influxdb
+    restart: unless-stopped
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_USERNAME:-probe}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_PASSWORD:-probe-influx-pw}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG:-probe}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUXDB_BUCKET:-robot_telemetry}
+      DOCKER_INFLUXDB_INIT_RETENTION: ${INFLUXDB_RETENTION:-7d}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_TOKEN:-probe-dev-token}
+    ports:
+      - "${INFLUXDB_PORT:-8086}:8086"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: probe-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Passed through to the provisioned datasources (see grafana/provisioning).
+      PROBE_INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:-probe-dev-token}
+      PROBE_INFLUXDB_ORG: ${INFLUXDB_ORG:-probe}
+      PROBE_INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-robot_telemetry}
+      PROBE_POSTGRES_USER: ${POSTGRES_USER:-probe}
+      PROBE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-probe}
+      PROBE_POSTGRES_DB: ${POSTGRES_DB:-probe_solution}
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # Redis (data_model.md §4) belongs to the Fleet server — added in MS-005.
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: probe-redis
+  #   command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+  #   ports:
+  #     - "${REDIS_PORT:-6379}:6379"
+  #   volumes:
+  #     - redis-data:/data
+
+volumes:
+  postgres-data:
+  influxdb-data:
+  influxdb-config:
+  grafana-data:
+  # redis-data:

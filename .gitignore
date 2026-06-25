@@ -35,6 +35,10 @@ NOTICE.md
 # Upgrade staging area
 .cowork/.upgrade/
 
+# Local env files (data-tier secrets) — templates (*.example) are tracked
+.env
+**/.env
+
 # Node.js
 node_modules/
 

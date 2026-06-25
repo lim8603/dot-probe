@@ -12,9 +12,9 @@
 | 관련 Intent | INT-001 (Solution Management) |
 | 관련 ADR | ADR-017 (Simulation — Solution = SimulatorControlPort driver) |
 | 의존 | MS-001 |
-| 상태 | Planned |
+| 상태 | In Progress |
 | Task 범위 | TASK-014 ~ TASK-019 |
-| 세션 | 미착수 |
+| 세션 | #067 (2026-06-25) — Phase 0(데이터티어) + TASK-014(스키마) Done |
 
 ---
 
@@ -40,7 +40,7 @@ Probe 시스템의 마스터 서버. 현장(솔루션)을 생성하고, 기준�
 
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
 |------|------|------|------|------------|
-| TASK-014 | PostgreSQL 스키마 마이그레이션 | Forge | Planned | data_model.md → SQL DDL |
+| TASK-014 | PostgreSQL 스키마 마이그레이션 | Forge | **Done (#067)** | data_model.md §2 → sqlx migrations 0001~0014 (14 tables), `servers/solution` 신설 |
 | TASK-015 | REST API (기준정보 CRUD) | Forge | Planned | servers/solution, Axum |
 | TASK-016 | 솔루션 라이프사이클 | Forge | Planned | Draft→Active→Archived, Promotion Gate |
 | TASK-017 | OTA API (업로드, 서명, 배포) | Forge | Planned | Ed25519 서명 검증 |
@@ -55,3 +55,5 @@ Probe 시스템의 마스터 서버. 현장(솔루션)을 생성하고, 기준�
 - MS-005 (Fleet), MS-007 (Client), MS-008 (Agent)이 이 서버에 의존
 - ADR-017 평면 ②: Solution 의 `SimulatorControlPort` driver 역할은 TASK-016(라이프사이클)/TASK-018(World Pack)의 자연 확장이며, 포트 메서드 설계는 **TASK-129** 에서 확정 → MS-006(Simulation) 연계
 - 환경 준비 필요: Docker (PostgreSQL), protoc 로컬 설치
+- **Phase 0 (#067, 데이터티어)**: `deploy/docker-compose.yml` — PostgreSQL(`timescale/timescaledb:2.17.2-pg16`) + InfluxDB 2.7 + Grafana 11. InfluxDB/Grafana 는 MS-010 후속(Recording 생산자 결선) 대비 동봉. Redis(§4)는 MS-005(Fleet) 영역이라 주석 스텁으로 보류. `deploy/.env.example`(+`.gitignore` `.env` 제외), Grafana datasource provisioning 포함. `docker compose up` → PG/Influx healthy 검증
+- **TASK-014 (#067)**: `servers/solution` 크레이트(`probe-solution-server`) + `migrations/0001~0014` (data_model.md §2 14테이블 1:1) + `MIGRATOR`/`connect_and_migrate` + `migrate` 바이너리. 워크스페이스 `sqlx 0.8`(runtime-tokio + tls-rustls) 의존 등록. 실 PG 적용 → 14테이블 + `_sqlx_migrations` 원장 검증, 단위 3 tests(개수/순번/비가역), clippy 0, fmt clean

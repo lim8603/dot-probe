@@ -38,6 +38,8 @@ members = [
     "plugins/devices/attachments/probe-attachment-lift-virtual",
     # ADR-016 R1: servers/ = hexagon (robot thin slice, Part C)
     "servers/robot",
+    # ADR-016 R1: servers/ = hexagon (Solution master server, MS-003)
+    "servers/solution",
 ]
 
 [workspace.package]
@@ -65,6 +67,9 @@ rayon = "1"
 # Async
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
+
+# Database (Solution server — MS-003). Crates opt into engine/runtime features.
+sqlx = { version = "0.8", default-features = false, features = ["macros"] }
 
 # Logging / Tracing
 tracing = "0.1"
