@@ -17,8 +17,8 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **없음 (선택 대기)** — MS-003 종결(#068, 6/6). 후보: MS-005(Fleet) / MS-006(Simulation) / MS-007(Client) / MS-009(Kinematics) |
-| 활성 Task | **없음** — 다음 milestone 선택 후 할당. (MS-006 착수 시 TASK-129 SimulatorControlPort가 ADR-017 평면② 자연 연계) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (착수 준비, #068 선택)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). MS-003 종결 후 선택. Task 범위 TASK-044~051 + 104 |
+| 활성 Task | **TASK-044** (probe-orchestrator — Mission/Task DAG/Order fleet 도메인, Planned, 다음 착수) — 미착수. **결정 필요**: 도메인 크레이트 위치(ADR-015 §8 `core/probe-fleet` vs ADR-016 R2 `servers/fleet`, ADR-016 우선) |
 | 상태 | **Green** — **MS-003 Solution Server MVP 종결(#068, 6/6)**: 데이터티어 + 마이그레이션 0001~0014 + 기준정보 6종 CRUD + 라이프사이클·Promotion Gate + OTA(multipart+Ed25519 BR-SOL-04) + World Pack(probe-world IR+compute_hash 재현, 불변 BR-SOL-07) + E2E. `probe-solution-server` clippy 0, fmt clean, 단위 7 + 통합 14(crud 4 + e2e 1 + lifecycle 3 + ota 3 + world_packs 3, 실 DB·실 Ed25519). (develop CI 그린 #066 유지) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |

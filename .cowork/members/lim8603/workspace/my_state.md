@@ -10,7 +10,7 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **없음 (선택 대기)** — MS-003 Solution Server MVP 종결(#068, 6/6). 후보: MS-005/006/007/009 |
+| 활성 Milestone | **MS-005 Fleet Server MVP (착수 준비, #068 선택)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). 다음: TASK-044 probe-orchestrator |
 | 마지막 갱신일 | 2026-06-25 (#068) |
 | 참조 세션 로그 | session_2026-06-25_003.md (#068) |
 
