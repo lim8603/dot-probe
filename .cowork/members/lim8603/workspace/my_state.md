@@ -10,7 +10,7 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 2/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044/045 Done. 다음: TASK-046 probe-plugin-scheduler(Greedy) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 3/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044/045/046 Done. 다음: TASK-047 probe-router(A* Fleet 라우팅) |
 | 마지막 갱신일 | 2026-06-25 (#069) |
 | 참조 세션 로그 | session_2026-06-25_004.md (#069) |
 
@@ -64,6 +64,7 @@
 | TASK-019 | Solution Server E2E 테스트 | MS-003 | **Done (2026-06-25 #068)** | 100% (`tests/e2e.rs` `full_solution_lifecycle_flow` — layout→World Pack→robot_model→solution(LIVE)→게이트없이 start 422→gate 통과→Running(Live)→stop→OTA 업로드+deploy→teardown. 교차-엔티티 통합. **MS-003 종결 6/6**) | 없음 |
 | TASK-044 | probe-orchestrator (Mission, Task DAG, Order — fleet 도메인) | MS-005 | **Done (2026-06-25 #069)** | 100% (ADR-015 §8 Amendment: `core/probe-fleet`→`servers/fleet`. `servers/fleet`(`probe-fleet-server`) lib: ids 3 newtype + Task/TaskState 가드전이·TaskDag 비순환 smart constructor(Kahn topo·ready_tasks·roots) + Mission/MissionState(is_completable) + Order/OrderState/Source/Spec. Rich 도메인, `to_task_spec()` 포트변환, 이벤트는 커널 probe-event 재사용. Essence 3결정 Human 승인(범위 Mission/Task/Order만·Rich·단일크레이트). 26 tests, clippy 0, fmt clean) | 없음 |
 | TASK-045 | Plugin Port Trait (Scheduler, Planner, Traffic) | MS-005 | **Done (2026-06-25 #069)** | 100% (`ports/probe-orchestration` 단일 크레이트 R4: SchedulerPort/PlannerPort/TrafficPort. 경계=Uuid(선례), Capabilities 재사용, seam-first 최소 컨텍스트, object-safe Box<dyn> 검증. Essence 3결정 Human 승인(단일크레이트·Required 3종·최소 seam). 구현은 plugins/strategies/orchestration/. 5 tests, clippy 0, fmt clean) | 없음 |
+| TASK-046 | probe-scheduler-greedy (TaskAllocation 참조구현) | MS-005 | **Done (2026-06-25 #069)** | 100% (`plugins/strategies/orchestration/probe-scheduler-greedy`. `GreedyScheduler` first-fit: Capability 전부 매칭+available 첫 로봇, 로봇당 tick 1개, 결정적(BR-004 입력순서). cost/nearest 는 위치 컨텍스트 확장 후. README 단일 ports/probe-orchestration 정정. 5 tests, clippy 0, fmt clean) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | **Planned** | ADR-017 신설 | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | **In Progress** | 크레이트 rename Done(#061), struct명 de-sim + 거취 잔여 | TASK-129 |
 
