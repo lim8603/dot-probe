@@ -34,6 +34,12 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # gilrs (probe-device-gamepad) pulls libudev-sys on Linux, which needs the
+      # libudev system library + pkg-config. Windows/macOS use other backends.
+      - name: Install libudev (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+
       - name: Cache Cargo registry & build
         uses: actions/cache@v4
         with:

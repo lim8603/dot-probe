@@ -106,7 +106,11 @@ mod linux_psi {
     /// real `/proc/pressure/io`.
     pub(super) fn parse_some_avg10(psi_text: &str) -> Option<f64> {
         for line in psi_text.lines() {
-            let rest = line.strip_prefix("some ")?;
+            // PSI files carry both a `some` and a `full` line; skip anything
+            // that is not the `some` line we want.
+            let Some(rest) = line.strip_prefix("some ") else {
+                continue;
+            };
             // After "some " the tokens look like: `avg10=0.12 avg60=... avg300=... total=...`
             for token in rest.split_whitespace() {
                 if let Some(v) = token.strip_prefix("avg10=") {

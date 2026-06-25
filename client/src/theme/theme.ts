@@ -1,4 +1,6 @@
 import { createTheme } from '@mui/material/styles';
+// Registers MuiDataGrid in the MUI theme `components` type (module augmentation).
+import type {} from '@mui/x-data-grid/themeAugmentation';
 
 /**
  * Probe MUI Theme
