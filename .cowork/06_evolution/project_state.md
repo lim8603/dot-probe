@@ -17,9 +17,9 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress 5/9, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). Task 범위 TASK-044~051 + 104. TASK-044~048 Done |
-| 활성 Task | **TASK-049** (Fleet Server 조립 — servers/fleet bin + Dual-Loop + Robot Session Actor + plugin 결선 + WebSocket, RSK-011 RobotHealthSnapshot atomic-swap, Planned, 다음 착수). **대형 Task — Essence 체크포인트 필요**. TASK-044~048 Done(#069) |
-| 상태 | **Green** — **MS-005 진행: TASK-044~048 Done(#069)**. **TASK-048** `probe-traffic-basic`: `BasicTrafficManager` 1구역 1로봇 순수함수 + **TrafficContext occupancy seam 확장**(서버가 매 틱 계산). 6 tests. **TASK-047** `probe-router-astar`: `probe-world::RouteGraph` A* 재사용 어댑터. 4 tests. **TASK-046** `probe-scheduler-greedy` first-fit. 5 tests. **TASK-045** `ports/probe-orchestration` 단일(Scheduler/Planner/Traffic Port, 경계=Uuid, object-safe). 5 tests. **TASK-044** ADR-015 §8 Amendment + `probe-fleet-server` lib 도메인(Rich, Kahn topo). 26 tests. 5 크레이트 clippy 0, fmt clean. ──── **MS-003 종결(#068, 6/6)**. (develop CI 그린 #066 유지) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress, #069)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). Task 범위 TASK-044~051 + 104. TASK-044~048 Done + TASK-049 런타임 코어 슬라이스 |
+| 활성 Task | **TASK-049** (Fleet Server 조립 — **런타임 코어 슬라이스 Done**, 잔여: tokio Actor/async run-loop·Fast Path·WebSocket/gRPC·planner/traffic tick 자동결선). 다음: 049 잔여 또는 TASK-050(Redis). TASK-044~048 Done(#069) |
+| 상태 | **Green** — **MS-005 진행: TASK-044~048 Done + 049 코어 슬라이스(#069)**. **TASK-049** `servers/fleet` 런타임 코어(Human 승인 MVP=수직슬라이스): FleetServer.tick = ADR-015 Dual-Loop 틱(Reconcile→Gather→scheduler.allocate→Dispatch→mission complete→EventLog) + RobotSession(포트 소유·reconcile) + Supervisor(circuit breaker) + **RSK-011 RobotHealthSnapshot 원자 스왑**(3 Mutex 해소) + 3 plugin Box<dyn> 결선. 38 tests(ScriptedPort 전 라이프사이클 통합). 잔여: tokio Actor/async·Fast Path·WebSocket/gRPC·planner/traffic tick 자동결선. **TASK-048** `probe-traffic-basic` + TrafficContext occupancy 확장. 6 tests. **TASK-047** `probe-router-astar`(RouteGraph A* 재사용). 4 tests. **TASK-046** `probe-scheduler-greedy`. 5 tests. **TASK-045** `ports/probe-orchestration`. 5 tests. **TASK-044** ADR-015 §8 Amendment + `probe-fleet-server` 도메인. 26 tests. clippy 0, fmt clean. ──── **MS-003 종결(#068, 6/6)**. (develop CI 그린 #066 유지) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -84,11 +84,11 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#069: MS-005 진행 — TASK-044~048 Done + ADR-015 §8 Amendment.** 다음 우선 행동:
+**#069: MS-005 진행 — TASK-044~048 Done + 049 런타임 코어 슬라이스 + ADR-015 §8 Amendment.** 다음 우선 행동:
 
-1. **TASK-049 착수** (Forge) — **대형 Task, Essence 체크포인트 먼저**. Fleet Server 조립: `servers/fleet` bin + ADR-015 Dual-Loop(Fast Path + 5Hz tick: Gather→Reconcile→Decide→Dispatch→Broadcast→Record) + Robot Session Actor(로봇당 tokio task, watch/mpsc) + Robot Supervisor + scheduler/router/traffic plugin 결선(Box<dyn> + WorldModel→RouteGraph 주입) + WebSocket fanout + **RSK-011 RobotHealthSnapshot{grade,envelope,demand} atomic-swap**. 결정 필요: tokio 런타임 구조, FleetInterfacePort 연결 방식(sim/실물 sim-agnostic), tick clock(probe-clock), 점진 범위(MVP 경계).
-2. (이후) 050 Redis Stream(ADR-003 이벤트 팬아웃) → 104 Charger(ChargerPort+충전 스케줄링, RSK-010 charging-session-aware alarm) → 051 E2E.
-3. (참고) 3 plugin 참조구현 완비(scheduler-greedy/router-astar/traffic-basic). 조립 시 occupancy 는 서버가 로봇 위치에서 계산(TrafficContext), RouteGraph 는 WorldModel 에서 빌드.
+1. **TASK-049 잔여** (Forge) — 코어 슬라이스(틱/세션/supervisor/RSK-011/plugin 결선/EventLog) 완료. 잔여: (a) 퍼-로봇 tokio Actor + async `run()` 루프(watch/mpsc, FleetInterfacePort 의 std::mpsc 브리지), (b) Fast Path(즉시 안전 이벤트), (c) WebSocket fanout(+ gRPC SubmitMission/Cancel), (d) planner/traffic tick 자동결선(로봇 위치→노드 매핑 origin, zone 요청 입력 모델), (e) `bin/serve.rs` 데모(probe-fleet-interface-stub SimAdapter 결선). **결정 필요**: tokio 구조, sim-agnostic 연결, MVP 경계 추가 분할.
+2. (또는) **TASK-050 Redis Stream**(ADR-003 이벤트 팬아웃)으로 진행 — EventLog→Redis. 104 Charger(RSK-010) → 051 E2E.
+3. (참고) 런타임 코어는 동기 틱(테스트 용이). FleetInterfacePort 가 동기(std::mpsc)라 tick 로직은 tokio 없이 성립 → Actor/async 는 그 위 래핑. RouteGraph 는 WorldModel 에서 빌드해 AstarRouter 주입(plan_route 경유), occupancy 는 서버가 로봇 위치에서 계산(evaluate_traffic).
 3. (도메인 후속) TrafficIncident/ResourceLease/EnergySchedule 는 소비자 Task(048/104)에서 정의. 도메인 이벤트는 커널 `probe-event::ProbeEvent` 에 이미 존재(재정의 금지). Optional plugin(Energy→104/LoadBalancer)도 소비자와 함께.
 
 > **#068: MS-003 Solution Server MVP 종결 (TASK-014~019, 6/6).** 다음 우선 행동:

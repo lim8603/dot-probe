@@ -12,7 +12,7 @@
 | 관련 Intent | INT-004 (Fleet Management) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation — Fleet sim-agnostic), ADR-003 (EventLog Pipeline), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-001, MS-004 |
-| 상태 | In Progress (5/9 — TASK-044~048 Done #069) |
+| 상태 | In Progress (5/9 Done + TASK-049 런타임 코어 슬라이스 #069) |
 | Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
 
 ---
@@ -49,7 +49,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | TASK-046 | probe-scheduler-greedy (참조 구현) | Forge | **Done (#069)** | `GreedyScheduler` first-fit Capability 매칭, 로봇당 tick 1개, 결정적. 5 tests, clippy 0 |
 | TASK-047 | probe-router-astar (참조 구현) | Forge | **Done (#069)** | `AstarRouter` 얇은 어댑터 — `probe-world::RouteGraph` A* 재사용, PlannerPort 구현. 4 tests, clippy 0 |
 | TASK-048 | probe-traffic-basic (참조 구현) | Forge | **Done (#069)** | `BasicTrafficManager` 1구역 1로봇(occupancy 기반 순수함수). TrafficContext에 occupancy seam 확장. 6 tests, clippy 0 |
-| TASK-049 | Fleet Server 조립 (ports 계약 + plugins 구현 + core 커널 + WebSocket) | Forge | Planned | servers/fleet — **RSK-011 해소 지점** (`RobotHealthSnapshot` atomic-swap 설계) |
+| TASK-049 | Fleet Server 조립 (ports 계약 + plugins 구현 + core 커널 + WebSocket) | Forge | **In Progress (코어 슬라이스 Done #069)** | servers/fleet 런타임 코어: Dual-Loop 틱 + RobotSession + Supervisor + 3 plugin 결선 + **RSK-011 RobotHealthSnapshot atomic-swap** + EventLog. 38 tests. 잔여: tokio Actor/async run-loop, Fast Path, WebSocket/gRPC, planner/traffic tick 자동결선 |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | Forge | Planned | ADR-003 |
 | TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) — **RSK-010 해소 지점** (charging-session-aware alarm routing) |
 | TASK-051 | Fleet Server E2E 테스트 | Sage | Planned | 전체 플로우 검증 |
