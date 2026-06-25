@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-003 In Progress (#067)** — Solution Server MVP, Phase 0 + TASK-014/015/016 Done (3/6). 다음: TASK-017 OTA |
-| 마지막 갱신일 | 2026-06-25 (#067) |
-| 참조 세션 로그 | session_2026-06-25_002.md (#067) |
+| 활성 Milestone | **MS-003 In Progress (#068)** — Solution Server MVP, Phase 0 + TASK-014/015/016/017/018 Done (5/6). 다음: TASK-019 E2E |
+| 마지막 갱신일 | 2026-06-25 (#068) |
+| 참조 세션 로그 | session_2026-06-25_003.md (#068) |
 
 ---
 
@@ -59,6 +59,8 @@
 | TASK-014 | PostgreSQL 스키마 마이그레이션 (data_model §2) | MS-003 | **Done (2026-06-25 #067)** | 100% (`servers/solution` 신설 + sqlx migrations 0001~0014 14테이블 + `migrate` 바이너리. 데이터티어 `deploy/` compose(PG+Influx+Grafana) 선행. 실 PG 적용·검증, 단위 3 tests, clippy 0) | 없음 |
 | TASK-015 | REST API 기준정보 CRUD | MS-003 | **Done (2026-06-25 #067)** | 100% (Axum + sqlx 런타임쿼리. 기준정보 6종(robot_models/robot_instances/equipments/payloads/payload_instances/layouts) + ApiError(404/409/422/500) + `serve` 바이너리. 통합 4 tests(실 DB 게이트). 라이브 HTTP 스모크) | 없음 |
 | TASK-016 | 솔루션 라이프사이클 + Promotion Gate | MS-003 | **Done (2026-06-25 #067)** | 100% (solutions 상태머신 Created→Running(Sim/Live)→Stopped + start/stop/profile 전이, BR-SOL-01/02 가드 + LIVE 게이트 게이팅. promotion_gates(통과=4체크∨force, BR-SOL-03). 삭제 시 게이트 트랜잭션 동반제거. 통합 3 tests, clippy 0) | 없음 |
+| TASK-017 | OTA API (업로드 + Ed25519 서명검증 + 배포) | MS-003 | **Done (2026-06-25 #068)** | 100% (`entities/sw_packages.rs` multipart 업로드 + Ed25519 서명검증(BR-SOL-04 실패 즉시 422) + SHA-256 + 로컬 storage_root 저장 + list/get/delete + `POST /deploy`(파일 재검증 해시+서명+호환성, S-SOL-05 1~3). `config.rs` OtaConfig(env). 에이전트 rollout(S-SOL-05 4~6)은 MS-008. 단위 7 + 통합 10(ota 3 포함). clippy 0, fmt clean) | 없음 |
+| TASK-018 | World Pack 생성 파이프라인 | MS-003 | **Done (2026-06-25 #068)** | 100% (`entities/world_packs.rs` — `POST /layouts/{id}/world-packs`: layout확인(404) → IR 정규화 → `probe-world::WorldModel::from_json` 검증(422) → `WorldPack::compute_hash`(시스템 공용 결정적, 재현성) → INSERT(201). list/get. 불변 BR-SOL-07(동일내용=409, update/delete 없음). probe-world 재사용. 통합 3) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | **Planned** | ADR-017 신설 | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | **In Progress** | 크레이트 rename Done(#061), struct명 de-sim + 거취 잔여 | TASK-129 |
 

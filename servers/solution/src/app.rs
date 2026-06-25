@@ -18,9 +18,8 @@ pub struct AppState {
 
 /// Build the full Solution-server router over the given state.
 ///
-/// Baseline-data CRUD (TASK-015), solution lifecycle (TASK-016) and OTA
-/// (TASK-017) are mounted under `/api/v1`; World Pack routes (TASK-018) extend
-/// this in a later task.
+/// Baseline-data CRUD (TASK-015), solution lifecycle (TASK-016), OTA (TASK-017)
+/// and World Pack generation (TASK-018) are all mounted under `/api/v1`.
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .merge(entities::robot_models::routes())
@@ -31,7 +30,8 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::layouts::routes())
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
-        .merge(entities::sw_packages::routes());
+        .merge(entities::sw_packages::routes())
+        .merge(entities::world_packs::routes());
 
     Router::new()
         .route("/health", get(health))

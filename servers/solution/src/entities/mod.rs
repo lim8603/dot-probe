@@ -10,6 +10,7 @@ pub mod robot_instances;
 pub mod robot_models;
 pub mod solutions;
 pub mod sw_packages;
+pub mod world_packs;
 
 /// Default JSON value `[]` for optional JSONB array columns.
 pub(crate) fn empty_array() -> serde_json::Value {
