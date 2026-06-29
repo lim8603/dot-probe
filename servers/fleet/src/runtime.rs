@@ -1,0 +1,594 @@
+//! Fleet Runtime (asynchronous) — the Robot Session Actor model over tokio
+//! (ADR-015 §2–§5).
+//!
+//! Where [`FleetServer`](crate::server::FleetServer) drives the shared
+//! [`FleetCore`] from one thread, [`FleetRuntime`] gives every robot its own
+//! tokio task — a *Robot Session Actor* (Digital Twin, ADR-015 §2) — and lets
+//! the 5 Hz tick read from and write to those Actors over channels:
+//!
+//! ```text
+//! Actor → Tick   watch<RobotReport>   "latest only"   (snapshot + breaker count)
+//! Tick  → Actor  mpsc<Command>        "no loss"        (dispatch / interrupt)
+//! Actor → Safety mpsc<SafetyEvent>    "no loss"        (Fast Path, immediate)
+//! ```
+//!
+//! # `std::mpsc` → async bridge
+//!
+//! [`FleetInterfacePort`](probe_fleet_interface::FleetInterfacePort) is
+//! synchronous (`std::sync::mpsc`). For the MVP each Actor **polls** its port on
+//! a sub-tick interval ([`DEFAULT_POLL_DT_MS`]) via the existing synchronous
+//! [`RobotSession::reconcile`], then republishes onto the async channels. This
+//! keeps the decision core unchanged and spawns **zero** blocking threads
+//! (ADR-015 §5 resource rationale). The planned evolution — polling →
+//! per-robot `spawn_blocking` `recv()` (latency-minimal, re-introduces the
+//! per-robot blocking thread §5 avoids) → an async-native push port (removes
+//! the bridge entirely; a separate ADR, as it changes the ADR-001/006 port
+//! contract) — and the trigger for each step are recorded in
+//! `.cowork/06_evolution/knowledge_base.md` (insight #8).
+//!
+//! # Scope (TASK-049 async slice)
+//!
+//! Implemented: per-robot Actor + async run loop + the Fast Path **seam**
+//! (safety events are routed immediately and recorded). Deferred to follow-ups:
+//! planner/traffic in-tick auto-wiring, and the WebSocket/gRPC/Redis edges
+//! (TASK-050+).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
+
+use probe_event::EventLog;
+use probe_fleet_interface::{
+    Capabilities, Interrupt, RobotOperatingMode, RobotTaskEvent, TaskSpec,
+};
+use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
+
+use crate::fleet_core::{FleetCore, RobotInput, TickReport};
+use crate::mission::Mission;
+use crate::session::RobotSession;
+use crate::snapshot::RobotSnapshot;
+use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
+
+/// Default Actor poll period — how often each Actor drains its port's sync
+/// channels and republishes (sub-tick: 5 polls per 200 ms tick).
+pub const DEFAULT_POLL_DT_MS: u64 = 40;
+
+/// Default bound on how long the tick waits for an Actor's dispatch ack before
+/// treating the task as not-accepted-this-tick.
+pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
+
+const COMMAND_BUFFER: usize = 32;
+const EVENTS_BUFFER: usize = 1024;
+const SAFETY_BUFFER: usize = 256;
+
+/// What kind of safety-critical condition the Fast Path observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SafetyKind {
+    /// The robot entered an emergency stop.
+    EmergencyStop,
+    /// The robot's session lost contact (channel closed). *(seam — not yet wired)*
+    ConnectionLost,
+}
+
+/// A safety-critical event routed on the immediate Fast Path (ADR-015 §1),
+/// independent of the 5 Hz tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SafetyEvent {
+    /// The robot that raised the event.
+    pub robot_id: Uuid,
+    /// The kind of safety condition.
+    pub kind: SafetyKind,
+}
+
+/// The value an Actor publishes over its `watch` channel: the latest snapshot
+/// plus its circuit-breaker count (so the tick can compute `tripped`).
+#[derive(Debug, Clone)]
+pub struct RobotReport {
+    /// Latest digital-twin snapshot.
+    pub snapshot: RobotSnapshot,
+    /// Consecutive task failures since the last success.
+    pub consecutive_failures: u32,
+}
+
+/// A command the tick sends to a Robot Session Actor.
+enum Command {
+    /// Dispatch a task; the Actor replies whether the adapter accepted it.
+    Dispatch {
+        spec: TaskSpec,
+        ack: oneshot::Sender<bool>,
+    },
+    /// Intervene mid-task (cancel, pause, emergency stop, …).
+    Interrupt(Interrupt),
+    /// Stop the Actor task.
+    Shutdown,
+}
+
+/// The tick-side handle to one Robot Session Actor.
+pub struct RobotActorHandle {
+    robot_id: Uuid,
+    capabilities: Capabilities,
+    report_rx: watch::Receiver<RobotReport>,
+    command_tx: mpsc::Sender<Command>,
+    join: JoinHandle<()>,
+}
+
+impl RobotActorHandle {
+    /// The robot this Actor manages.
+    #[must_use]
+    pub fn robot_id(&self) -> Uuid {
+        self.robot_id
+    }
+
+    /// The robot's declared capabilities.
+    #[must_use]
+    pub fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    /// The latest report this Actor published.
+    #[must_use]
+    pub fn latest_report(&self) -> RobotReport {
+        self.report_rx.borrow().clone()
+    }
+}
+
+impl std::fmt::Debug for RobotActorHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RobotActorHandle")
+            .field("robot_id", &self.robot_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One robot's Actor: owns the [`RobotSession`] and bridges its synchronous
+/// port to the async tick over channels.
+struct RobotActor {
+    session: RobotSession,
+    report_tx: watch::Sender<RobotReport>,
+    events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
+    safety_tx: mpsc::Sender<SafetyEvent>,
+    command_rx: mpsc::Receiver<Command>,
+    poll_dt_ms: u64,
+    last_mode: RobotOperatingMode,
+}
+
+impl RobotActor {
+    async fn run(mut self) {
+        let mut poll = tokio::time::interval(Duration::from_millis(self.poll_dt_ms));
+        poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = poll.tick() => self.poll_once(),
+                cmd = self.command_rx.recv() => match cmd {
+                    Some(Command::Dispatch { spec, ack }) => {
+                        let accepted = self.session.dispatch(&spec).unwrap_or(false);
+                        let _ = ack.send(accepted);
+                    }
+                    Some(Command::Interrupt(interrupt)) => {
+                        let _ = self.session.interrupt(&interrupt);
+                    }
+                    Some(Command::Shutdown) | None => break,
+                },
+            }
+        }
+    }
+
+    /// One sub-tick poll: step any in-process sim, drain the sync port channels,
+    /// emit safety events on the Fast Path, forward task events, publish report.
+    fn poll_once(&mut self) {
+        self.session.advance(self.poll_dt_ms);
+        let events = self.session.reconcile();
+        let robot_id = self.session.robot_id();
+
+        // Fast Path: emit on the rising edge into emergency stop so we don't
+        // re-fire every poll while latched.
+        let mode = self.session.snapshot().mode;
+        if matches!(mode, RobotOperatingMode::EmergencyStop)
+            && !matches!(self.last_mode, RobotOperatingMode::EmergencyStop)
+        {
+            let _ = self.safety_tx.try_send(SafetyEvent {
+                robot_id,
+                kind: SafetyKind::EmergencyStop,
+            });
+        }
+        self.last_mode = mode;
+
+        for event in events {
+            // try_send: events are bounded; on overflow the tick is far behind
+            // and dropping the oldest signal is acceptable for the MVP.
+            let _ = self.events_tx.try_send((robot_id, event));
+        }
+
+        let report = RobotReport {
+            snapshot: self.session.snapshot().clone(),
+            consecutive_failures: self.session.consecutive_failures(),
+        };
+        let _ = self.report_tx.send(report);
+    }
+}
+
+/// The asynchronous Fleet runtime: a shared [`FleetCore`] plus one
+/// [`RobotActor`] per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
+pub struct FleetRuntime {
+    core: FleetCore,
+    handles: Vec<RobotActorHandle>,
+    events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
+    events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
+    safety_tx: mpsc::Sender<SafetyEvent>,
+    safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
+    threshold: u32,
+    poll_dt_ms: u64,
+    ack_timeout_ms: u64,
+    _fast_path: JoinHandle<()>,
+}
+
+impl std::fmt::Debug for FleetRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FleetRuntime")
+            .field("robots", &self.handles.len())
+            .field("missions", &self.core.missions().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FleetRuntime {
+    /// Build a runtime from its three orchestration plugins.
+    ///
+    /// Spawns the Fast Path task, so this must be called from within a tokio
+    /// runtime (e.g. under `#[tokio::main]` / `#[tokio::test]`).
+    #[must_use]
+    pub fn new(
+        scheduler: Box<dyn SchedulerPort>,
+        planner: Box<dyn PlannerPort>,
+        traffic: Box<dyn TrafficPort>,
+    ) -> Self {
+        let (events_tx, events_rx) = mpsc::channel(EVENTS_BUFFER);
+        let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
+        let safety_log = Arc::new(Mutex::new(Vec::new()));
+        let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
+
+        Self {
+            core: FleetCore::new(scheduler, planner, traffic),
+            handles: Vec::new(),
+            events_tx,
+            events_rx,
+            safety_tx,
+            safety_log,
+            threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+            poll_dt_ms: DEFAULT_POLL_DT_MS,
+            ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
+            _fast_path: fast_path,
+        }
+    }
+
+    /// Configure the topology (route graph + zones) that enables in-tick
+    /// planner routing and per-hop traffic gating ([`FleetCore::with_world`]).
+    #[must_use]
+    pub fn with_world(
+        mut self,
+        graph: probe_world::RouteGraph,
+        zones: Vec<probe_world::Zone>,
+    ) -> Self {
+        self.core.set_world(graph, zones);
+        self
+    }
+
+    /// Register a robot, spawning its Actor task. Returns the robot id.
+    pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
+        let robot_id = session.robot_id();
+        let capabilities = session.capabilities().clone();
+        let initial = RobotReport {
+            snapshot: session.snapshot().clone(),
+            consecutive_failures: session.consecutive_failures(),
+        };
+        let (report_tx, report_rx) = watch::channel(initial);
+        let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
+
+        let actor = RobotActor {
+            session,
+            report_tx,
+            events_tx: self.events_tx.clone(),
+            safety_tx: self.safety_tx.clone(),
+            command_rx,
+            poll_dt_ms: self.poll_dt_ms,
+            last_mode: RobotOperatingMode::Initializing,
+        };
+        let join = tokio::spawn(actor.run());
+
+        self.handles.push(RobotActorHandle {
+            robot_id,
+            capabilities,
+            report_rx,
+            command_tx,
+            join,
+        });
+        robot_id
+    }
+
+    /// Number of registered robots.
+    #[must_use]
+    pub fn robot_count(&self) -> usize {
+        self.handles.len()
+    }
+
+    /// Active missions.
+    #[must_use]
+    pub fn missions(&self) -> &[Mission] {
+        self.core.missions()
+    }
+
+    /// The recorded event log.
+    #[must_use]
+    pub fn event_log(&self) -> &EventLog {
+        self.core.event_log()
+    }
+
+    /// Safety events seen on the Fast Path so far (for the demo / tests).
+    #[must_use]
+    pub fn safety_events(&self) -> Vec<SafetyEvent> {
+        self.safety_log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Send an interrupt to a robot's Actor (operator pause / cancel / estop →
+    /// Fast Path, ADR-015 §10). Returns whether the command was delivered to the
+    /// Actor; the actual outcome arrives later as a task event (BR-002).
+    pub async fn interrupt_robot(&self, robot_id: Uuid, interrupt: Interrupt) -> bool {
+        let command_tx = self
+            .handles
+            .iter()
+            .find(|h| h.robot_id == robot_id)
+            .map(|h| h.command_tx.clone());
+        match command_tx {
+            Some(tx) => tx.send(Command::Interrupt(interrupt)).await.is_ok(),
+            None => false,
+        }
+    }
+
+    /// Accept and start a mission.
+    ///
+    /// # Errors
+    /// Returns the domain error if the mission cannot transition to `Running`.
+    pub fn submit_mission(&mut self, mission: Mission) -> Result<(), crate::FleetDomainError> {
+        self.core.submit_mission(mission)
+    }
+
+    /// Run one Fleet tick: drain Actor events and reports into [`RobotInput`]s,
+    /// let the core decide, dispatch the decided tasks to their Actors (awaiting
+    /// each ack), confirm the accepted ones, and complete finished missions.
+    pub async fn tick(&mut self) -> TickReport {
+        // Drain task events accumulated since the last tick, grouped per robot.
+        let mut events_by_robot: HashMap<Uuid, Vec<RobotTaskEvent>> = HashMap::new();
+        while let Ok((robot_id, event)) = self.events_rx.try_recv() {
+            events_by_robot.entry(robot_id).or_default().push(event);
+        }
+
+        // Gather inputs from each Actor's latest report.
+        let inputs: Vec<RobotInput> = self
+            .handles
+            .iter()
+            .map(|handle| {
+                let report = handle.report_rx.borrow().clone();
+                RobotInput {
+                    robot_id: handle.robot_id,
+                    capabilities: handle.capabilities.clone(),
+                    available: report.snapshot.is_available(),
+                    tripped: report.consecutive_failures >= self.threshold,
+                    position: (report.snapshot.x, report.snapshot.y),
+                    task_events: events_by_robot.remove(&handle.robot_id).unwrap_or_default(),
+                }
+            })
+            .collect();
+
+        let decision = self.core.begin_tick(&inputs);
+
+        // Deliver per-hop traffic-gating interrupts (Pause/Resume).
+        for intent in &decision.interrupts {
+            let command_tx = self
+                .handles
+                .iter()
+                .find(|h| h.robot_id == intent.robot_id)
+                .map(|h| h.command_tx.clone());
+            if let Some(command_tx) = command_tx {
+                let _ = command_tx
+                    .send(Command::Interrupt(intent.interrupt.clone()))
+                    .await;
+            }
+        }
+
+        let mut dispatched = 0;
+        for intent in &decision.dispatches {
+            // Clone the sender out so we don't hold a borrow of `self.handles`
+            // across the `self.core` mutation below.
+            let command_tx = self
+                .handles
+                .iter()
+                .find(|h| h.robot_id == intent.robot_id)
+                .map(|h| h.command_tx.clone());
+            let Some(command_tx) = command_tx else {
+                continue;
+            };
+
+            let (ack_tx, ack_rx) = oneshot::channel();
+            let sent = command_tx
+                .send(Command::Dispatch {
+                    spec: intent.spec.clone(),
+                    ack: ack_tx,
+                })
+                .await
+                .is_ok();
+            if !sent {
+                continue;
+            }
+
+            let timeout = Duration::from_millis(self.ack_timeout_ms);
+            if let Ok(Ok(true)) = tokio::time::timeout(timeout, ack_rx).await {
+                self.core.confirm_dispatch(intent.task_uuid);
+                dispatched += 1;
+            }
+        }
+
+        let missions_completed = self.core.finish_tick();
+
+        TickReport {
+            sim_time_ms: decision.sim_time_ms,
+            allocations: decision.allocations,
+            dispatched,
+            missions_completed,
+        }
+    }
+
+    /// Drive the tick at 5 Hz for `n` ticks, returning the final report.
+    pub async fn run_for_ticks(&mut self, n: usize) -> TickReport {
+        let mut interval = tokio::time::interval(Duration::from_millis(crate::DEFAULT_TICK_DT_MS));
+        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut last = TickReport::default();
+        for _ in 0..n {
+            interval.tick().await;
+            last = self.tick().await;
+        }
+        last
+    }
+
+    /// Stop every Actor and wait for the tasks to finish.
+    pub async fn shutdown(self) {
+        for handle in &self.handles {
+            let _ = handle.command_tx.send(Command::Shutdown).await;
+        }
+        for handle in self.handles {
+            let _ = handle.join.await;
+        }
+    }
+}
+
+/// The Fast Path loop (ADR-015 §1): records safety events the instant they
+/// arrive, independent of the 5 Hz tick.
+async fn fast_path_loop(
+    mut safety_rx: mpsc::Receiver<SafetyEvent>,
+    log: Arc<Mutex<Vec<SafetyEvent>>>,
+) {
+    while let Some(event) = safety_rx.recv().await {
+        tracing::warn!(robot_id = %event.robot_id, kind = ?event.kind, "fast-path safety event");
+        log.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event);
+        // SEAM: real reactions land here — broadcast EmergencyStop to all
+        // Actors' command channels, update the World Model safety layer, and
+        // mirror onto the EventLog. Wired in a follow-up (ADR-015 §1/§11).
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_fleet_interface::{Capabilities, FleetInterfacePort, capability};
+    use probe_router_astar::AstarRouter;
+    use probe_scheduler_greedy::GreedyScheduler;
+    use probe_traffic_basic::BasicTrafficManager;
+    use probe_world::RouteGraph;
+
+    use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+
+    use crate::mission::MissionSpec;
+    use crate::task::{Task, TaskDag};
+
+    fn nav_caps() -> Capabilities {
+        let mut c = Capabilities::new();
+        c.add(capability::NAVIGATION);
+        c
+    }
+
+    fn runtime() -> FleetRuntime {
+        FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(RouteGraph::default())),
+            Box::new(BasicTrafficManager::new()),
+        )
+    }
+
+    fn nav_mission() -> Mission {
+        let task = Task::new("navigate").with_capability(capability::NAVIGATION);
+        let dag = TaskDag::new(vec![task]).unwrap();
+        Mission::new(MissionSpec::new("m"), dag)
+    }
+
+    #[tokio::test]
+    async fn sim_robot_completes_a_mission_through_the_runtime() {
+        let robot_id = Uuid::new_v4();
+        let adapter = SimAdapter::new(SimAdapterConfig::new(robot_id, nav_caps(), 42));
+
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(adapter)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        assert_eq!(runtime.robot_count(), 1);
+
+        // The Actor polls its port every DEFAULT_POLL_DT_MS; sleep a poll
+        // period each iteration so the sync→async bridge actually advances
+        // before each tick reads it.
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        let mut completed = false;
+        for _ in 0..40 {
+            tokio::time::sleep(poll).await;
+            let report = runtime.tick().await;
+            if report.missions_completed > 0 {
+                completed = true;
+                break;
+            }
+        }
+        assert!(
+            completed,
+            "mission should complete through the async runtime"
+        );
+
+        let types: Vec<&str> = runtime
+            .event_log()
+            .events()
+            .iter()
+            .map(probe_event::ProbeEvent::type_name)
+            .collect();
+        assert!(types.contains(&"MissionStarted"));
+        assert!(types.contains(&"MissionCompleted"));
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn emergency_stop_reaches_the_fast_path() {
+        let robot_id = Uuid::new_v4();
+        let mut adapter = SimAdapter::new(SimAdapterConfig::new(robot_id, nav_caps(), 7));
+        // Drive the sim into emergency stop before registering.
+        adapter
+            .interrupt(&Interrupt::EmergencyStop)
+            .expect("interrupt");
+
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(adapter)));
+
+        // A few poll periods give the Actor time to step the sim (which emits a
+        // state update carrying the estop mode), observe it, and fire the Fast
+        // Path.
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+
+        let safety = runtime.safety_events();
+        assert!(
+            safety
+                .iter()
+                .any(|e| e.robot_id == robot_id && e.kind == SafetyKind::EmergencyStop),
+            "emergency stop should reach the fast path, got {safety:?}"
+        );
+
+        runtime.shutdown().await;
+    }
+}

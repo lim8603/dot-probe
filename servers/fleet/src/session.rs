@@ -124,4 +124,11 @@ impl RobotSession {
     pub fn interrupt(&mut self, interrupt: &Interrupt) -> Result<bool, AdapterError> {
         Ok(self.port.interrupt(interrupt)?.is_accepted())
     }
+
+    /// Advance any adapter-internal state by `dt_ms` (e.g. step an in-process
+    /// simulator). No-op for real I/O-driven adapters. See
+    /// [`FleetInterfacePort::advance`](probe_fleet_interface::FleetInterfacePort::advance).
+    pub fn advance(&mut self, dt_ms: u64) {
+        self.port.advance(dt_ms);
+    }
 }

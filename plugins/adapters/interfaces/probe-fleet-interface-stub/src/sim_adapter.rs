@@ -231,6 +231,12 @@ impl FleetInterfacePort for SimAdapter {
             .take()
             .expect("event receiver already taken")
     }
+
+    /// Step the in-process virtual robot so the Fleet runtime can drive a
+    /// simulated session uniformly with real ones. Delegates to [`tick`](Self::tick).
+    fn advance(&mut self, dt_ms: u64) {
+        self.tick(dt_ms);
+    }
 }
 
 impl SimAdapter {

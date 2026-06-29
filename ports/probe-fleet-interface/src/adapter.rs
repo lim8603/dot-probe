@@ -65,4 +65,17 @@ pub trait FleetInterfacePort: Send + Sync {
     ///
     /// **One-shot**: same `take` semantic as [`subscribe_state`](Self::subscribe_state).
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent>;
+
+    /// Advance any adapter-internal state by `dt_ms` milliseconds.
+    ///
+    /// This is an optional hook for adapters that hold an in-process model and
+    /// must be stepped on a timer — e.g. an in-process simulator (the test/demo
+    /// stub). Real I/O-driven adapters (MQTT, gRPC) are event-driven: the robot
+    /// advances itself and pushes state/events through the channels, so they
+    /// leave this as the default no-op.
+    ///
+    /// Keeping it on the trait lets the Fleet runtime drive every robot session
+    /// uniformly without knowing whether the robot behind the port is real or
+    /// simulated (BR-003 sim-agnostic).
+    fn advance(&mut self, _dt_ms: u64) {}
 }

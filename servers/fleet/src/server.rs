@@ -1,73 +1,43 @@
-//! Fleet Server runtime core — the 5 Hz tick that orchestrates robots
-//! (ADR-015 §1 Dual-Loop, tick path).
+//! Fleet Server (synchronous) — the single-threaded driver of the Dual-Loop
+//! tick (ADR-015 §1).
 //!
-//! This is the synchronous heart of the Dual-Loop. The MVP wires the
-//! Gather → Reconcile → Decide(allocate) → Dispatch → Record stages over
-//! registered [`RobotSession`]s and active [`Mission`]s, driving task lifecycle
-//! from robot events and emitting [`ProbeEvent`]s to an [`EventLog`].
+//! [`FleetServer`] owns the robot [`RobotSession`]s directly and drives the
+//! [`FleetCore`] from one thread: each tick it reconciles every session
+//! synchronously into [`RobotInput`]s, lets the core decide, dispatches the
+//! decided tasks, and confirms the accepted ones. The decision logic lives in
+//! [`FleetCore`]; this type only owns the synchronous session I/O.
 //!
-//! Deferred to follow-ups (kept out of the MVP core, per TASK-049 scope):
-//! the Fast Path (immediate safety events), the per-robot tokio Actor + async
-//! run loop, auto-invocation of the planner/traffic plugins in-tick (they are
-//! held and exercised via [`FleetServer::plan_route`] /
-//! [`FleetServer::evaluate_traffic`] until their tick inputs — node-mapped
-//! origins and zone requests — are modelled), and the WebSocket/gRPC/Redis
-//! edges (TASK-050+).
+//! The asynchronous, one-Actor-per-robot variant ([`FleetRuntime`]) shares the
+//! same [`FleetCore`] — see [`crate::runtime`]. Fast Path, planner/traffic
+//! auto-wiring, and the WebSocket/gRPC/Redis edges land there and in later
+//! tasks (TASK-050+).
+//!
+//! [`FleetRuntime`]: crate::runtime::FleetRuntime
 
-use std::collections::HashSet;
-
-use probe_event::types::{EventEnvelope, SimTime};
-use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::RobotTaskEvent;
-use probe_orchestration::{
-    AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
-    SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort,
-};
 use uuid::Uuid;
 
-use crate::ids::TaskId;
-use crate::mission::{Mission, MissionState};
+use probe_fleet_interface::TaskSpec;
+use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext, TrafficDecision};
+
+use crate::fleet_core::{FleetCore, RobotInput};
+use crate::mission::Mission;
 use crate::session::RobotSession;
 use crate::supervisor::RobotSupervisor;
-use crate::task::{Task, TaskState};
 
-/// Default Fleet tick period — 5 Hz (ADR-015 §1).
-pub const DEFAULT_TICK_DT_MS: u64 = 200;
+pub use crate::fleet_core::{DEFAULT_TICK_DT_MS, TickReport};
 
-/// Producer label for emitted events.
-const PRODUCER: &str = "fleet";
-
-/// Summary of one tick's effects (observability / tests).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TickReport {
-    /// Simulated time after this tick (ms).
-    pub sim_time_ms: u64,
-    /// Allocations the scheduler produced.
-    pub allocations: usize,
-    /// Tasks actually dispatched (adapter accepted).
-    pub dispatched: usize,
-    /// Missions that completed this tick.
-    pub missions_completed: usize,
-}
-
-/// The Fleet Server runtime: supervisor + orchestration plugins + missions.
+/// The synchronous Fleet Server: a [`FleetCore`] plus the robot supervisor.
 pub struct FleetServer {
+    core: FleetCore,
     supervisor: RobotSupervisor,
-    scheduler: Box<dyn SchedulerPort>,
-    planner: Box<dyn PlannerPort>,
-    traffic: Box<dyn TrafficPort>,
-    missions: Vec<Mission>,
-    event_log: EventLog,
-    sim_time_ms: u64,
-    tick_dt_ms: u64,
 }
 
 impl std::fmt::Debug for FleetServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FleetServer")
             .field("robots", &self.supervisor.len())
-            .field("missions", &self.missions.len())
-            .field("sim_time_ms", &self.sim_time_ms)
+            .field("missions", &self.core.missions().len())
+            .field("sim_time_ms", &self.core.sim_time_ms())
             .finish_non_exhaustive()
     }
 }
@@ -76,20 +46,26 @@ impl FleetServer {
     /// Build a Fleet Server from its three orchestration plugins.
     #[must_use]
     pub fn new(
-        scheduler: Box<dyn SchedulerPort>,
-        planner: Box<dyn PlannerPort>,
-        traffic: Box<dyn TrafficPort>,
+        scheduler: Box<dyn probe_orchestration::SchedulerPort>,
+        planner: Box<dyn probe_orchestration::PlannerPort>,
+        traffic: Box<dyn probe_orchestration::TrafficPort>,
     ) -> Self {
         Self {
+            core: FleetCore::new(scheduler, planner, traffic),
             supervisor: RobotSupervisor::default(),
-            scheduler,
-            planner,
-            traffic,
-            missions: Vec::new(),
-            event_log: EventLog::new(),
-            sim_time_ms: 0,
-            tick_dt_ms: DEFAULT_TICK_DT_MS,
         }
+    }
+
+    /// Configure the topology (route graph + zones) that enables in-tick
+    /// planner routing and per-hop traffic gating ([`FleetCore::with_world`]).
+    #[must_use]
+    pub fn with_world(
+        mut self,
+        graph: probe_world::RouteGraph,
+        zones: Vec<probe_world::Zone>,
+    ) -> Self {
+        self.core.set_world(graph, zones);
+        self
     }
 
     /// Register a robot session.
@@ -106,28 +82,21 @@ impl FleetServer {
     /// Active missions.
     #[must_use]
     pub fn missions(&self) -> &[Mission] {
-        &self.missions
+        self.core.missions()
     }
 
     /// The recorded event log.
     #[must_use]
-    pub fn event_log(&self) -> &EventLog {
-        &self.event_log
+    pub fn event_log(&self) -> &probe_event::EventLog {
+        self.core.event_log()
     }
 
     /// Accept and start a mission.
     ///
     /// # Errors
     /// Returns the domain error if the mission cannot transition to `Running`.
-    pub fn submit_mission(&mut self, mut mission: Mission) -> Result<(), crate::FleetDomainError> {
-        mission.start()?;
-        let event = ProbeEvent::MissionStarted {
-            envelope: self.envelope(),
-            mission_id: mission.id().to_string(),
-        };
-        self.append(event);
-        self.missions.push(mission);
-        Ok(())
+    pub fn submit_mission(&mut self, mission: Mission) -> Result<(), crate::FleetDomainError> {
+        self.core.submit_mission(mission)
     }
 
     /// Plan a route via the held planner plugin (Tier 1 routing).
@@ -135,207 +104,67 @@ impl FleetServer {
     /// # Errors
     /// Propagates [`PlanError`] from the planner.
     pub fn plan_route(&mut self, req: &PlanRequest) -> Result<ExecutionPlan, PlanError> {
-        self.planner.plan(req)
+        self.core.plan_route(req)
     }
 
     /// Arbitrate zone entry via the held traffic plugin.
     pub fn evaluate_traffic(&mut self, ctx: &TrafficContext) -> Vec<TrafficDecision> {
-        self.traffic.evaluate(ctx)
+        self.core.evaluate_traffic(ctx)
     }
 
     /// Run one Fleet tick (ADR-015 §1):
     /// Reconcile → Gather → Decide(allocate) → Dispatch → complete missions.
     pub fn tick(&mut self) -> TickReport {
-        self.sim_time_ms += self.tick_dt_ms;
+        let threshold = self.supervisor.circuit_breaker_threshold();
+        let inputs: Vec<RobotInput> = self
+            .supervisor
+            .sessions_mut()
+            .iter_mut()
+            .map(|session| {
+                let task_events = session.reconcile();
+                let snapshot = session.snapshot();
+                RobotInput {
+                    robot_id: session.robot_id(),
+                    capabilities: session.capabilities().clone(),
+                    available: snapshot.is_available(),
+                    tripped: session.consecutive_failures() >= threshold,
+                    position: (snapshot.x, snapshot.y),
+                    task_events,
+                }
+            })
+            .collect();
 
-        self.reconcile();
+        let decision = self.core.begin_tick(&inputs);
 
-        let context = AllocationContext {
-            tasks: self.gather_task_views(),
-            robots: self.gather_robot_views(),
-        };
-        let allocations = self.scheduler.allocate(&context);
+        for intent in &decision.interrupts {
+            if let Some(session) = self.supervisor.session_mut(intent.robot_id) {
+                let _ = session.interrupt(&intent.interrupt);
+            }
+        }
 
         let mut dispatched = 0;
-        for allocation in &allocations {
-            let Some(spec) = self.pending_task_spec(allocation.task_id) else {
-                continue;
-            };
-            if self.dispatch_to(allocation.robot_id, &spec) {
-                self.mark_dispatched(allocation.task_id, allocation.robot_id);
+        for intent in &decision.dispatches {
+            if self.dispatch_to(intent.robot_id, &intent.spec) {
+                self.core.confirm_dispatch(intent.task_uuid);
                 dispatched += 1;
             }
         }
 
-        let missions_completed = self.complete_finished_missions();
+        let missions_completed = self.core.finish_tick();
 
         TickReport {
-            sim_time_ms: self.sim_time_ms,
-            allocations: allocations.len(),
+            sim_time_ms: decision.sim_time_ms,
+            allocations: decision.allocations,
             dispatched,
             missions_completed,
         }
     }
 
-    // ── Tick stages ─────────────────────────────────────────────────────
-
-    /// Reconcile: drain robot channels and fold their task events into the
-    /// mission domain.
-    fn reconcile(&mut self) {
-        let mut events: Vec<RobotTaskEvent> = Vec::new();
-        for session in self.supervisor.sessions_mut() {
-            events.extend(session.reconcile());
-        }
-        for event in &events {
-            self.apply_robot_event(event);
-        }
-    }
-
-    fn gather_task_views(&self) -> Vec<TaskView> {
-        let mut views = Vec::new();
-        for mission in &self.missions {
-            if mission.state() != MissionState::Running {
-                continue;
-            }
-            let completed: HashSet<TaskId> = mission
-                .dag()
-                .tasks()
-                .iter()
-                .filter(|t| t.state() == TaskState::Completed)
-                .map(Task::id)
-                .collect();
-            for task_id in mission.dag().ready_tasks(&completed) {
-                if let Some(task) = mission.dag().task(task_id)
-                    && task.state() == TaskState::Pending
-                {
-                    views.push(TaskView {
-                        task_id: task.id().as_uuid(),
-                        required_capabilities: task.required_capabilities().to_vec(),
-                    });
-                }
-            }
-        }
-        views
-    }
-
-    fn gather_robot_views(&self) -> Vec<RobotView> {
-        self.supervisor
-            .sessions()
-            .iter()
-            .filter(|s| !self.supervisor.is_tripped(s))
-            .map(|s| RobotView {
-                robot_id: s.robot_id(),
-                capabilities: s.capabilities().clone(),
-                available: s.snapshot().is_available(),
-            })
-            .collect()
-    }
-
-    fn complete_finished_missions(&mut self) -> usize {
-        let mut completed = 0;
-        for i in 0..self.missions.len() {
-            if self.missions[i].state() == MissionState::Running
-                && self.missions[i].is_completable()
-                && self.missions[i].complete().is_ok()
-            {
-                completed += 1;
-                let event = ProbeEvent::MissionCompleted {
-                    envelope: self.envelope(),
-                    mission_id: self.missions[i].id().to_string(),
-                };
-                self.append(event);
-            }
-        }
-        completed
-    }
-
-    // ── Helpers ─────────────────────────────────────────────────────────
-
-    fn apply_robot_event(&mut self, event: &RobotTaskEvent) {
-        let robot_id = event.robot_id().to_string();
-        match event {
-            RobotTaskEvent::TaskStarted { task_id, .. } => {
-                if let Some(task) = self.find_task_mut(*task_id) {
-                    let _ = task.start();
-                }
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskStarted {
-                    envelope,
-                    task_id: task_id.to_string(),
-                    robot_id,
-                });
-            }
-            RobotTaskEvent::TaskCompleted { task_id, .. } => {
-                if let Some(task) = self.find_task_mut(*task_id) {
-                    let _ = task.complete();
-                }
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskCompleted {
-                    envelope,
-                    task_id: task_id.to_string(),
-                    robot_id,
-                });
-            }
-            RobotTaskEvent::TaskFailed { task_id, error, .. } => {
-                if let Some(task) = self.find_task_mut(*task_id) {
-                    let _ = task.fail();
-                }
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskFailed {
-                    envelope,
-                    task_id: task_id.to_string(),
-                    robot_id,
-                    error: error.clone(),
-                });
-            }
-            RobotTaskEvent::TaskProgress { .. } => {}
-        }
-    }
-
-    fn pending_task_spec(&self, task_uuid: Uuid) -> Option<probe_fleet_interface::TaskSpec> {
-        let task_id = TaskId::from_uuid(task_uuid);
-        for mission in &self.missions {
-            if let Some(task) = mission.dag().task(task_id) {
-                return (task.state() == TaskState::Pending).then(|| task.to_task_spec());
-            }
-        }
-        None
-    }
-
-    fn dispatch_to(&mut self, robot_uuid: Uuid, spec: &probe_fleet_interface::TaskSpec) -> bool {
+    fn dispatch_to(&mut self, robot_uuid: Uuid, spec: &TaskSpec) -> bool {
         self.supervisor
             .session_mut(robot_uuid)
             .and_then(|session| session.dispatch(spec).ok())
             .unwrap_or(false)
-    }
-
-    /// Move a freshly-dispatched task `Pending → Assigned → Dispatched`.
-    fn mark_dispatched(&mut self, task_uuid: Uuid, _robot_uuid: Uuid) {
-        if let Some(task) = self.find_task_mut(task_uuid)
-            && task.assign().is_ok()
-        {
-            let _ = task.dispatch();
-        }
-    }
-
-    fn find_task_mut(&mut self, task_uuid: Uuid) -> Option<&mut Task> {
-        let task_id = TaskId::from_uuid(task_uuid);
-        for mission in &mut self.missions {
-            if mission.dag().task(task_id).is_some() {
-                return mission.dag_mut().task_mut(task_id);
-            }
-        }
-        None
-    }
-
-    fn envelope(&self) -> EventEnvelope {
-        EventEnvelope::new(SimTime::from_ms(self.sim_time_ms), PRODUCER)
-    }
-
-    fn append(&mut self, event: ProbeEvent) {
-        // EventLog only rejects out-of-order sim times; the fleet emits
-        // monotonically per tick, so this cannot fail in practice.
-        let _ = self.event_log.append(event);
     }
 }
 
@@ -345,16 +174,17 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
 
+    use probe_event::ProbeEvent;
     use probe_fleet_interface::{
         AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotOperatingMode,
-        RobotStateUpdated, TaskSpec, capability,
+        RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
     };
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
     use probe_world::RouteGraph;
 
-    use crate::mission::MissionSpec;
+    use crate::mission::{MissionSpec, MissionState};
     use crate::task::{Task, TaskDag};
 
     /// Test-controllable robot interface: the test keeps the tx handles to

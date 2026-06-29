@@ -79,6 +79,12 @@ impl RobotSupervisor {
     pub fn is_tripped(&self, session: &RobotSession) -> bool {
         session.consecutive_failures() >= self.circuit_breaker_threshold
     }
+
+    /// The consecutive-failure threshold at which a robot trips offline.
+    #[must_use]
+    pub fn circuit_breaker_threshold(&self) -> u32 {
+        self.circuit_breaker_threshold
+    }
 }
 
 impl Default for RobotSupervisor {

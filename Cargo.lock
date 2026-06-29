@@ -1602,6 +1602,7 @@ version = "0.1.0"
 dependencies = [
  "probe-event",
  "probe-fleet-interface",
+ "probe-fleet-interface-stub",
  "probe-orchestration",
  "probe-router-astar",
  "probe-scheduler-greedy",
@@ -1610,6 +1611,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

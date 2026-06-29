@@ -216,6 +216,21 @@ impl RouteGraph {
         self.nodes.len()
     }
 
+    /// The graph node whose position is closest to `(x, y)`, if any.
+    ///
+    /// Used to snap a continuous robot pose onto the topological graph (e.g. the
+    /// Fleet tick mapping a robot position to a route origin / current node).
+    /// `None` only when the graph has no nodes.
+    #[must_use]
+    pub fn nearest_node(&self, x: f64, y: f64) -> Option<&RouteNode> {
+        let probe = Pose::new(x, y, 0.0);
+        self.nodes.values().min_by(|a, b| {
+            a.position
+                .distance_to(&probe)
+                .total_cmp(&b.position.distance_to(&probe))
+        })
+    }
+
     /// Euclidean heuristic (admissible for A*).
     fn heuristic(&self, node_id: &str, goal_pos: &Pose) -> f64 {
         self.nodes
@@ -393,6 +408,20 @@ mod tests {
         let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
         assert!(graph.get_node("A").is_some());
         assert!(graph.get_node("Z").is_none());
+    }
+
+    #[test]
+    fn nearest_node_snaps_to_closest() {
+        let nodes = vec![
+            make_node("A", 0.0, 0.0),
+            make_node("B", 10.0, 0.0),
+            make_node("C", 10.0, 10.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
+        assert_eq!(graph.nearest_node(1.0, 0.5).unwrap().id, "A");
+        assert_eq!(graph.nearest_node(9.0, 1.0).unwrap().id, "B");
+        assert_eq!(graph.nearest_node(8.0, 9.0).unwrap().id, "C");
+        assert!(RouteGraph::default().nearest_node(0.0, 0.0).is_none());
     }
 
     #[test]

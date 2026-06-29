@@ -21,10 +21,12 @@
 //! [`probe_event::ProbeEvent`]: https://docs.rs/probe-event
 
 pub mod error;
+pub mod fleet_core;
 pub mod health;
 pub mod ids;
 pub mod mission;
 pub mod order;
+pub mod runtime;
 pub mod server;
 pub mod session;
 pub mod snapshot;
@@ -32,11 +34,15 @@ pub mod supervisor;
 pub mod task;
 
 pub use error::FleetDomainError;
+pub use fleet_core::{
+    DEFAULT_TICK_DT_MS, DispatchIntent, FleetCore, RobotInput, TickDecision, TickReport,
+};
 pub use health::{HealthGrade, RobotHealthSnapshot};
 pub use ids::{MissionId, OrderId, TaskId};
 pub use mission::{Mission, MissionSpec, MissionState};
 pub use order::{Order, OrderSource, OrderSpec, OrderState};
-pub use server::{DEFAULT_TICK_DT_MS, FleetServer, TickReport};
+pub use runtime::{FleetRuntime, RobotActorHandle, SafetyEvent, SafetyKind};
+pub use server::FleetServer;
 pub use session::RobotSession;
 pub use snapshot::RobotSnapshot;
 pub use supervisor::{DEFAULT_CIRCUIT_BREAKER_THRESHOLD, RobotSupervisor};
