@@ -45,3 +45,6 @@ node_modules/
 # Vite / Storybook build output
 client/dist/
 client/storybook-static/
+
+# Editor (machine-specific rust-analyzer PROTOC path)
+.vscode/
