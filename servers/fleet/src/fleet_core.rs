@@ -27,7 +27,7 @@ use probe_orchestration::{
 use probe_world::{Pose, RouteGraph, Zone};
 use uuid::Uuid;
 
-use crate::ids::TaskId;
+use crate::ids::{MissionId, TaskId};
 use crate::mission::{Mission, MissionState};
 use crate::task::{Task, TaskState};
 
@@ -268,6 +268,37 @@ impl FleetCore {
         };
         self.append(event);
         self.missions.push(mission);
+        Ok(())
+    }
+
+    /// Cancel an active mission (operator request, ADR-015 §10): mark it
+    /// `Cancelled` so it is no longer allocated, and best-effort cancel its
+    /// in-flight tasks. Soft cancel — the robot finishes its current motion and
+    /// frees naturally; immediate robot interrupt (hard cancel) is a follow-up.
+    ///
+    /// # Errors
+    /// [`FleetDomainError::MissionNotFound`] if no active mission has that id, or
+    /// [`FleetDomainError::InvalidMissionTransition`] if it is already terminal.
+    pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
+        let mission_id = MissionId::from_uuid(mission_uuid);
+        let mission = self
+            .missions
+            .iter_mut()
+            .find(|m| m.id() == mission_id)
+            .ok_or(crate::FleetDomainError::MissionNotFound(mission_id))?;
+        mission.cancel()?;
+        let in_flight: Vec<TaskId> = mission
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| !t.state().is_terminal())
+            .map(Task::id)
+            .collect();
+        for task_id in in_flight {
+            if let Some(task) = mission.dag_mut().task_mut(task_id) {
+                let _ = task.cancel();
+            }
+        }
         Ok(())
     }
 

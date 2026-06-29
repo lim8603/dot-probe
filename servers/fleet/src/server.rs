@@ -99,6 +99,14 @@ impl FleetServer {
         self.core.submit_mission(mission)
     }
 
+    /// Cancel an active mission (ADR-015 §10).
+    ///
+    /// # Errors
+    /// Propagates [`crate::FleetDomainError`] (not found / already terminal).
+    pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
+        self.core.cancel_mission(mission_uuid)
+    }
+
     /// Plan a route via the held planner plugin (Tier 1 routing).
     ///
     /// # Errors

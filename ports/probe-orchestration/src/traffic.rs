@@ -68,7 +68,7 @@ pub enum TrafficDecision {
 ///
 /// Runs synchronously inside the Fleet tick (ADR-015 §6 — safety-relevant) and
 /// must be deterministic (BR-004).
-pub trait TrafficPort {
+pub trait TrafficPort: Send {
     /// Decide each pending [`ZoneRequest`] in `ctx`.
     fn evaluate(&mut self, ctx: &TrafficContext) -> Vec<TrafficDecision>;
 }

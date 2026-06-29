@@ -55,4 +55,8 @@ pub enum FleetDomainError {
     /// while some tasks are neither completed nor cancelled.
     #[error("cannot complete mission: not all tasks are completed or cancelled")]
     MissionNotCompletable,
+
+    /// A mission referenced by id (e.g. `CancelMission`) is not active.
+    #[error("mission not found: {0}")]
+    MissionNotFound(crate::ids::MissionId),
 }

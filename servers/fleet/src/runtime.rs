@@ -317,6 +317,15 @@ impl FleetRuntime {
         self.handles.len()
     }
 
+    /// The latest digital-twin snapshot of every robot (for status / fanout).
+    #[must_use]
+    pub fn robot_snapshots(&self) -> Vec<RobotSnapshot> {
+        self.handles
+            .iter()
+            .map(|h| h.latest_report().snapshot)
+            .collect()
+    }
+
     /// Active missions.
     #[must_use]
     pub fn missions(&self) -> &[Mission] {
@@ -359,6 +368,14 @@ impl FleetRuntime {
     /// Returns the domain error if the mission cannot transition to `Running`.
     pub fn submit_mission(&mut self, mission: Mission) -> Result<(), crate::FleetDomainError> {
         self.core.submit_mission(mission)
+    }
+
+    /// Cancel an active mission (ADR-015 §10).
+    ///
+    /// # Errors
+    /// Propagates [`crate::FleetDomainError`] (not found / already terminal).
+    pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
+        self.core.cancel_mission(mission_uuid)
     }
 
     /// Run one Fleet tick: drain Actor events and reports into [`RobotInput`]s,

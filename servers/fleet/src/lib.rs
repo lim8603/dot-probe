@@ -27,6 +27,8 @@ pub mod ids;
 pub mod mission;
 pub mod order;
 pub mod runtime;
+#[cfg(feature = "serve")]
+pub mod serve;
 pub mod server;
 pub mod session;
 pub mod snapshot;

@@ -52,7 +52,7 @@ pub enum PlanError {
 /// Dispatched to `spawn_blocking` by the Fleet Server (ADR-015 §6) because
 /// planning can exceed the tick budget; the trait method is synchronous.
 /// Implementations must be deterministic (BR-004).
-pub trait PlannerPort {
+pub trait PlannerPort: Send {
     /// Plan a route for `req`.
     ///
     /// # Errors

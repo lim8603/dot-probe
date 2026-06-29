@@ -23,13 +23,15 @@ pub enum MissionState {
     Completed,
     /// An unrecoverable task failure ended the mission.
     Failed,
+    /// Cancelled by an operator (gRPC `CancelMission`, ADR-015 §10 Fast Path).
+    Cancelled,
 }
 
 impl MissionState {
     /// Whether no further transition is possible from this state.
     #[must_use]
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed)
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
 
     /// Whether `to` is a legal next state from `self`.
@@ -37,7 +39,11 @@ impl MissionState {
     pub fn can_transition_to(self, to: Self) -> bool {
         matches!(
             (self, to),
-            (Self::Created, Self::Running) | (Self::Running, Self::Completed | Self::Failed)
+            (Self::Created, Self::Running | Self::Cancelled)
+                | (
+                    Self::Running,
+                    Self::Completed | Self::Failed | Self::Cancelled
+                )
         )
     }
 }
@@ -179,6 +185,15 @@ impl Mission {
     /// mission is `Running`.
     pub fn fail(&mut self) -> Result<(), FleetDomainError> {
         self.transition(MissionState::Failed)
+    }
+
+    /// Cancel a `Created` or `Running` mission (operator request).
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidMissionTransition`] if the mission is
+    /// already terminal.
+    pub fn cancel(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(MissionState::Cancelled)
     }
 
     fn transition(&mut self, to: MissionState) -> Result<(), FleetDomainError> {

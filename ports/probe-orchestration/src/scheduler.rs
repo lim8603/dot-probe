@@ -62,7 +62,7 @@ pub struct Allocation {
 /// absent from the result and reconsidered next tick. Implementations run
 /// synchronously inside the Fleet tick (ADR-015 §6) and must be deterministic
 /// (BR-004 — no wall-clock or uncontrolled RNG).
-pub trait SchedulerPort {
+pub trait SchedulerPort: Send {
     /// Produce the allocations chosen for this tick.
     fn allocate(&mut self, ctx: &AllocationContext) -> Vec<Allocation>;
 }
