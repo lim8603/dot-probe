@@ -86,9 +86,9 @@
 
 **#070: MS-005 진행 — TASK-049 코어+async+(d)+(c)+잔여 5종 Done + 리뷰 5수정. Review Pass→Done 전환 후보.** 다음 우선 행동:
 
+0. **★무조건 먼저(Human 지시 #070): Smart App Control off 진행/확인★** — SAC가 서명없는 proc-macro DLL(async-trait/pin-project) + protoc.exe를 차단해 **빌드가 반복 실패하는 근본원인**. 다음 세션 시작 시 **이 항목부터** 다룬다. (a) Human이 아직 안 껐으면 끄는 절차 안내(설정→개인정보·보안→Windows 보안→앱·브라우저 컨트롤→Smart App Control→Off, **비가역**, 재부팅) → 끈 뒤 `cargo clean` 1회. (b) 이미 껐으면 `(Get-MpComputerStatus).SmartAppControlState`로 Off 확인 + `cargo clean` 후 워크스페이스 풀 빌드로 차단 해소 검증. (c) 안 끌 거면 이후 빌드마다 `cargo clean -p <proc-macro>` + PROTOC 명시 회피 지속. **이 결정/검증 전까지 1~2 진행 보류 권장**(빌드 불안정). [[env-no-rust-toolchain]] 참조.
 1. **TASK-049 Done 전환** (Sage Review→Master) — 4 슬라이스 + 잔여 5종(hard-cancel/리치 GetFleetStatus·GetMissionStatus/ShutdownFleet/Fast Path 실반응=전 로봇 estop 브로드캐스트/probe-clock SimClock rate·pause) 완료. `/code-review high` 5수정(cancel clear_route·pause 동결·estop 피드백·Lagged fail-safe·proto 어휘). 4 RPC(InitFleet/RunBundle/ListRunBundles/FetchWorkInstructionPack)는 타 마일스톤(MS-003/MS-006/Solution) unimplemented 유지. default 44/serve 46, clippy 0. **리뷰 노트 3건 이월**(task_robot 누수·interrupt send 타임아웃·rate hot-loop, 저심각).
 2. (또는) **TASK-050 Redis Stream** / **TASK-104 Charger** / **TASK-051 E2E**.
-3. **환경 권고: Smart App Control off** — SAC가 서명없는 proc-macro DLL 차단→빌드 반복 실패 근본원인. 끄면 비가역(Human 결정). rust-analyzer는 `.vscode/settings.json` PROTOC로 해결됨.
 2. (또는) **TASK-050 Redis Stream**(ADR-003 이벤트 팬아웃)으로 진행 — EventLog→Redis. 104 Charger(RSK-010) → 051 E2E.
 3. (참고) `FleetCore`(`fleet_core.rs`)가 sync(`FleetServer`)/async(`FleetRuntime`) 공유 결정 코어 + Optional `WorldContext`(graph+zones). (d) per-hop: pose→노드 스냅(`RouteGraph::nearest_node`), occupancy=pose zone, request=경로 다음 hop zone, Grant/Wait/Deny→Resume/Pause interrupt. dispatch 시점 plan-at-dispatch(route 저장·spec param 부착). **(d) 한계(후속)**: 이동중 재계획 없음, 1존1로봇(우선순위/예약 미구현), head-on 데드락 미해소.
 3. (도메인 후속) TrafficIncident/ResourceLease/EnergySchedule 는 소비자 Task(048/104)에서 정의. 도메인 이벤트는 커널 `probe-event::ProbeEvent` 에 이미 존재(재정의 금지). Optional plugin(Energy→104/LoadBalancer)도 소비자와 함께.

@@ -140,14 +140,12 @@
 
 ## 다음 시작점
 
-> **#067 마감 — 다음 세션은 Human 지시로 새로 시작 (깨끗한 컨텍스트). MS-003 In Progress(3/6), develop push 완료.**
+> **#070 마감 — develop push 완료(c8c7578). TASK-049 Review Pass→Done 후보. MS-005 진행.**
 
-1. **TASK-017 — OTA API** 착수 (MS-003 4번째). `sw_packages`(§2.11 package_hash UNIQUE, signature Ed25519, storage_path) 업로드 + **Ed25519 서명검증**(BR-SOL-04 실패 즉시 거부) + 배포. ed25519-dalek 의존 추가. 파일 저장은 storage_path 로컬 디렉토리(MVP). 이후 018(World Pack)·019(E2E).
-2. **데이터티어/서버 실행**: `cd deploy && docker compose up -d`(PG 5432/Influx 8086/Grafana 3000). 스키마 `DATABASE_URL=... cargo run -p probe-solution-server --bin migrate`, 서버 `... --bin serve`, 통합테스트 `TEST_DATABASE_URL=... cargo test -p probe-solution-server`(미설정 skip). 자세히 `deploy/README.md`.
-3. **(권장 작업 습관)** Rust(OS-gated/device/gilrs)·WASM(probe-world/event)·client 변경 푸시 전 **WSL Ubuntu에서 clippy/wasm/client 1회 사전검증** (메모리 `wsl-ubuntu-ci-verify-env`). gh CLI로 `gh run watch`. (solution 크레이트는 proto/wasm/client 무관, PROTOC 불필요)
-3. **ADR-019 후속(실 다운스트림 등장 시)** — 등록형 Factory 승격 / ports semver 정책 명문화 / agent(OTA·데이터수집) 헥사곤 본체 설계.
-4. **(이전 follow-up)** TASK-129(SimulatorControlPort) / TASK-130(de-sim) / 나머지 22 크레이트 E2 점진 이주는 per-MS 진입 시.
-4. **환경 메모**: 신규 PC — Rust(stable-msvc)+protoc 설치 완료. cargo 는 `%USERPROFILE%\.cargo\bin\`, `--workspace` 빌드 시 `$env:PROTOC` 지정 필요 (외부 메모리 `env-no-rust-toolchain.md` 참조).
+0. **★★무조건 먼저 (Human 지시 #070): Smart App Control(SAC) off 진행/확인부터 시작★★** — SAC가 서명없는 proc-macro DLL(async-trait/pin-project) + protoc.exe 차단 → **빌드 반복 실패 근본원인**. 다음 세션은 **이 항목부터** 다룬다. (a) 아직 안 껐으면: 설정→개인정보·보안→Windows 보안→앱·브라우저 컨트롤→**Smart App Control→Off**(**비가역**, 재부팅) 안내 → 끈 뒤 `cargo clean` 1회. (b) 이미 껐으면: `(Get-MpComputerStatus).SmartAppControlState`로 Off 확인 + `cargo clean` 후 워크스페이스 풀빌드로 차단 해소 검증. (c) 안 끌 거면: 빌드마다 `cargo clean -p <proc-macro>` + PROTOC 명시 회피 지속. 메모리 [[env-no-rust-toolchain]] 참조.
+1. **TASK-049 Done 전환** (Sage Review→Master) — 잔여5종+리뷰5수정 완료. 4 RPC(InitFleet/RunBundle/ListRunBundles/FetchWorkInstructionPack) 타 마일스톤 unimplemented. **리뷰 노트 3건 이월**(task_robot 누수·interrupt send 타임아웃·rate hot-loop, 저심각).
+2. (또는) **TASK-050 Redis Stream** / **TASK-104 Charger** / **TASK-051 E2E**.
+3. **환경 메모**: Rust(stable-msvc)+protoc 설치됨. `--workspace`/`--features serve` 빌드 시 `$env:PROTOC` 지정 필요. rust-analyzer는 `.vscode/settings.json`(gitignore, 로컬) PROTOC로 해결됨. WSL Ubuntu CI 사전검증 환경 보유([[wsl-ubuntu-ci-verify-env]]).
 
 ---
 
