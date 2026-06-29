@@ -1610,6 +1610,7 @@ name = "probe-fleet-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "probe-clock",
  "probe-event",
  "probe-fleet-interface",
  "probe-fleet-interface-stub",

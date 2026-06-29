@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec};
@@ -175,8 +176,9 @@ pub struct FleetCore {
     traffic: Box<dyn TrafficPort>,
     missions: Vec<Mission>,
     event_log: EventLog,
-    sim_time_ms: u64,
-    tick_dt_ms: u64,
+    /// Simulation clock — the sim-time authority (ADR-015 §1). Supports rate
+    /// scaling and pause for accelerated / frozen operation.
+    clock: SimClock,
     /// Topology for planner/traffic auto-wiring; `None` disables both.
     world: Option<WorldContext>,
     /// Planned route (node ids) per robot with an in-flight task; drives per-hop
@@ -187,13 +189,16 @@ pub struct FleetCore {
     /// The zone each robot was most recently granted entry to, so a `Grant` is
     /// recorded once per zone-entry rather than every tick it re-requests.
     last_grant: HashMap<Uuid, String>,
+    /// Which robot each in-flight task was dispatched to (task uuid → robot
+    /// uuid), so a hard cancel can interrupt the executing robot.
+    task_robot: HashMap<Uuid, Uuid>,
 }
 
 impl std::fmt::Debug for FleetCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FleetCore")
             .field("missions", &self.missions.len())
-            .field("sim_time_ms", &self.sim_time_ms)
+            .field("sim_time_ms", &self.clock.sim_time_ms())
             .finish_non_exhaustive()
     }
 }
@@ -212,12 +217,12 @@ impl FleetCore {
             traffic,
             missions: Vec::new(),
             event_log: EventLog::new(),
-            sim_time_ms: 0,
-            tick_dt_ms: DEFAULT_TICK_DT_MS,
+            clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
             routes: HashMap::new(),
             paused: HashSet::new(),
             last_grant: HashMap::new(),
+            task_robot: HashMap::new(),
         }
     }
 
@@ -253,7 +258,49 @@ impl FleetCore {
     /// Simulated time so far (ms).
     #[must_use]
     pub fn sim_time_ms(&self) -> u64 {
-        self.sim_time_ms
+        self.clock.sim_time_ms()
+    }
+
+    /// The sim-clock tick interval (ms) — the per-tick sim-time step.
+    #[must_use]
+    pub fn tick_interval_ms(&self) -> u64 {
+        self.clock.tick_interval_ms()
+    }
+
+    /// The clock playback rate (advisory; the runtime loop paces wall-time by it).
+    #[must_use]
+    pub fn rate(&self) -> f64 {
+        self.clock.rate()
+    }
+
+    /// Whether the sim clock is paused (the runtime loop freezes ticking).
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.clock.is_paused()
+    }
+
+    /// Set the clock playback rate (e.g. 2.0 = twice real-time).
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] for a non-positive rate.
+    pub fn set_rate(&mut self, rate: f64) -> Result<(), probe_clock::ClockError> {
+        self.clock.set_rate(rate)
+    }
+
+    /// Pause the sim clock.
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] if already paused.
+    pub fn pause(&mut self) -> Result<(), probe_clock::ClockError> {
+        self.clock.pause()
+    }
+
+    /// Resume the sim clock.
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] if not paused.
+    pub fn resume(&mut self) -> Result<(), probe_clock::ClockError> {
+        self.clock.resume()
     }
 
     /// Accept and start a mission.
@@ -272,34 +319,54 @@ impl FleetCore {
     }
 
     /// Cancel an active mission (operator request, ADR-015 §10): mark it
-    /// `Cancelled` so it is no longer allocated, and best-effort cancel its
-    /// in-flight tasks. Soft cancel — the robot finishes its current motion and
-    /// frees naturally; immediate robot interrupt (hard cancel) is a follow-up.
+    /// `Cancelled` so it is no longer allocated, cancel its in-flight tasks, and
+    /// return the `(robot_uuid, task_uuid)` pairs the I/O layer should interrupt
+    /// (`CancelTask`) for a hard cancel — robots stop their current task instead
+    /// of finishing it.
     ///
     /// # Errors
     /// [`FleetDomainError::MissionNotFound`] if no active mission has that id, or
     /// [`FleetDomainError::InvalidMissionTransition`] if it is already terminal.
-    pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
+    pub fn cancel_mission(
+        &mut self,
+        mission_uuid: Uuid,
+    ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let mission_id = MissionId::from_uuid(mission_uuid);
-        let mission = self
+        let idx = self
             .missions
-            .iter_mut()
-            .find(|m| m.id() == mission_id)
-            .ok_or(crate::FleetDomainError::MissionNotFound(mission_id))?;
-        mission.cancel()?;
-        let in_flight: Vec<TaskId> = mission
-            .dag()
-            .tasks()
             .iter()
-            .filter(|t| !t.state().is_terminal())
-            .map(Task::id)
-            .collect();
-        for task_id in in_flight {
-            if let Some(task) = mission.dag_mut().task_mut(task_id) {
-                let _ = task.cancel();
+            .position(|m| m.id() == mission_id)
+            .ok_or(crate::FleetDomainError::MissionNotFound(mission_id))?;
+        self.missions[idx].cancel()?;
+
+        let task_uuids: Vec<Uuid> = {
+            let mission = &mut self.missions[idx];
+            let in_flight: Vec<TaskId> = mission
+                .dag()
+                .tasks()
+                .iter()
+                .filter(|t| !t.state().is_terminal())
+                .map(Task::id)
+                .collect();
+            for task_id in &in_flight {
+                if let Some(task) = mission.dag_mut().task_mut(*task_id) {
+                    let _ = task.cancel();
+                }
             }
+            in_flight.iter().map(TaskId::as_uuid).collect()
+        };
+
+        let interrupts: Vec<(Uuid, Uuid)> = task_uuids
+            .into_iter()
+            .filter_map(|task| self.task_robot.remove(&task).map(|robot| (robot, task)))
+            .collect();
+        // Drop the cancelled robots' route / pause / grant state so the next
+        // tick doesn't run phantom per-hop traffic for a robot with no task
+        // (parity with the TaskCompleted / TaskFailed paths).
+        for (robot, _) in &interrupts {
+            self.clear_route(*robot);
         }
-        Ok(())
+        Ok(interrupts)
     }
 
     /// Plan a route via the held planner plugin (Tier 1 routing).
@@ -325,7 +392,17 @@ impl FleetCore {
     /// interrupts; tasks are *not* marked dispatched until the caller confirms
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
-        self.sim_time_ms += self.tick_dt_ms;
+        // Advance sim time by one tick. A paused clock returns `Err` and does
+        // not advance: the fleet is frozen — no reconcile, decide, or dispatch
+        // this tick (so pause() freezes every driver, not just the serve loop).
+        if self.clock.tick().is_err() {
+            return TickDecision {
+                sim_time_ms: self.clock.sim_time_ms(),
+                allocations: 0,
+                dispatches: Vec::new(),
+                interrupts: Vec::new(),
+            };
+        }
 
         for input in inputs {
             for event in &input.task_events {
@@ -358,7 +435,7 @@ impl FleetCore {
             .collect();
 
         TickDecision {
-            sim_time_ms: self.sim_time_ms,
+            sim_time_ms: self.clock.sim_time_ms(),
             allocations: allocations.len(),
             dispatches,
             interrupts,
@@ -506,12 +583,14 @@ impl FleetCore {
         spec
     }
 
-    /// Confirm a dispatched task was accepted: move it `Pending → Assigned → Dispatched`.
-    pub fn confirm_dispatch(&mut self, task_uuid: Uuid) {
+    /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
+    /// Dispatched` and record which robot is executing it (for hard cancel).
+    pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
             let _ = task.dispatch();
+            self.task_robot.insert(task_uuid, robot_id);
         }
     }
 
@@ -602,6 +681,7 @@ impl FleetCore {
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.complete();
                 }
+                self.task_robot.remove(task_id);
                 self.clear_route(robot_uuid);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskCompleted {
@@ -614,6 +694,7 @@ impl FleetCore {
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.fail();
                 }
+                self.task_robot.remove(task_id);
                 self.clear_route(robot_uuid);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskFailed {
@@ -648,7 +729,7 @@ impl FleetCore {
     }
 
     fn envelope(&self) -> EventEnvelope {
-        EventEnvelope::new(SimTime::from_ms(self.sim_time_ms), PRODUCER)
+        EventEnvelope::new(SimTime::from_ms(self.clock.sim_time_ms()), PRODUCER)
     }
 
     fn append(&mut self, event: ProbeEvent) {
@@ -792,7 +873,7 @@ mod tests {
         let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
         assert_eq!(d1.dispatches.len(), 2);
         for intent in &d1.dispatches {
-            core.confirm_dispatch(intent.task_uuid);
+            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
         }
         assert!(d1.interrupts.is_empty());
 

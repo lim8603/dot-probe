@@ -99,12 +99,19 @@ impl FleetServer {
         self.core.submit_mission(mission)
     }
 
-    /// Cancel an active mission (ADR-015 §10).
+    /// Cancel an active mission (ADR-015 §10), interrupting (`CancelTask`) any
+    /// robots executing its tasks (hard cancel).
     ///
     /// # Errors
     /// Propagates [`crate::FleetDomainError`] (not found / already terminal).
     pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
-        self.core.cancel_mission(mission_uuid)
+        for (robot, task) in self.core.cancel_mission(mission_uuid)? {
+            if let Some(session) = self.supervisor.session_mut(robot) {
+                let _ = session
+                    .interrupt(&probe_fleet_interface::Interrupt::CancelTask { task_id: task });
+            }
+        }
+        Ok(())
     }
 
     /// Plan a route via the held planner plugin (Tier 1 routing).
@@ -153,7 +160,8 @@ impl FleetServer {
         let mut dispatched = 0;
         for intent in &decision.dispatches {
             if self.dispatch_to(intent.robot_id, &intent.spec) {
-                self.core.confirm_dispatch(intent.task_uuid);
+                self.core
+                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
                 dispatched += 1;
             }
         }

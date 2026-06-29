@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
@@ -154,6 +154,8 @@ struct RobotActor {
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     command_rx: mpsc::Receiver<Command>,
+    /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
+    estop_rx: broadcast::Receiver<Interrupt>,
     poll_dt_ms: u64,
     last_mode: RobotOperatingMode,
 }
@@ -174,6 +176,24 @@ impl RobotActor {
                         let _ = self.session.interrupt(&interrupt);
                     }
                     Some(Command::Shutdown) | None => break,
+                },
+                // Fast Path: a fleet-wide safety interrupt is applied immediately,
+                // not waiting for this Actor's poll or the 5 Hz tick.
+                estop = self.estop_rx.recv() => match estop {
+                    Ok(interrupt) => {
+                        let _ = self.session.interrupt(&interrupt);
+                        // The robot is now estopped *because of* this broadcast;
+                        // latch last_mode so poll_once doesn't re-report it as a
+                        // fresh safety event (which would re-broadcast in a loop).
+                        self.last_mode = RobotOperatingMode::EmergencyStop;
+                    }
+                    // Fail-safe: if we lagged past the safety bus, assume the
+                    // worst and emergency-stop this robot rather than fail open.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = self.session.interrupt(&Interrupt::EmergencyStop);
+                        self.last_mode = RobotOperatingMode::EmergencyStop;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
                 },
             }
         }
@@ -222,6 +242,9 @@ pub struct FleetRuntime {
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
+    /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
+    /// broadcasts an emergency stop on it.
+    estop_tx: broadcast::Sender<Interrupt>,
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
@@ -251,7 +274,12 @@ impl FleetRuntime {
         let (events_tx, events_rx) = mpsc::channel(EVENTS_BUFFER);
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
-        let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
+        let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
+        let fast_path = tokio::spawn(fast_path_loop(
+            safety_rx,
+            Arc::clone(&safety_log),
+            estop_tx.clone(),
+        ));
 
         Self {
             core: FleetCore::new(scheduler, planner, traffic),
@@ -260,6 +288,7 @@ impl FleetRuntime {
             events_rx,
             safety_tx,
             safety_log,
+            estop_tx,
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
@@ -296,6 +325,7 @@ impl FleetRuntime {
             events_tx: self.events_tx.clone(),
             safety_tx: self.safety_tx.clone(),
             command_rx,
+            estop_rx: self.estop_tx.subscribe(),
             poll_dt_ms: self.poll_dt_ms,
             last_mode: RobotOperatingMode::Initializing,
         };
@@ -338,6 +368,42 @@ impl FleetRuntime {
         self.core.event_log()
     }
 
+    /// The sim-clock playback rate (the loop paces wall-time by it).
+    #[must_use]
+    pub fn rate(&self) -> f64 {
+        self.core.rate()
+    }
+
+    /// Whether the sim clock is paused (the loop freezes ticking).
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.core.is_paused()
+    }
+
+    /// Set the sim-clock rate (e.g. 2.0 = twice real-time).
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] for a non-positive rate.
+    pub fn set_rate(&mut self, rate: f64) -> Result<(), probe_clock::ClockError> {
+        self.core.set_rate(rate)
+    }
+
+    /// Pause / resume the sim clock.
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] on an illegal transition.
+    pub fn pause(&mut self) -> Result<(), probe_clock::ClockError> {
+        self.core.pause()
+    }
+
+    /// Resume the sim clock.
+    ///
+    /// # Errors
+    /// Propagates [`probe_clock::ClockError`] if not paused.
+    pub fn resume(&mut self) -> Result<(), probe_clock::ClockError> {
+        self.core.resume()
+    }
+
     /// Safety events seen on the Fast Path so far (for the demo / tests).
     #[must_use]
     pub fn safety_events(&self) -> Vec<SafetyEvent> {
@@ -370,12 +436,28 @@ impl FleetRuntime {
         self.core.submit_mission(mission)
     }
 
-    /// Cancel an active mission (ADR-015 §10).
+    /// Cancel an active mission (ADR-015 §10), interrupting (`CancelTask`) any
+    /// robots executing its tasks (hard cancel).
     ///
     /// # Errors
     /// Propagates [`crate::FleetDomainError`] (not found / already terminal).
-    pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
-        self.core.cancel_mission(mission_uuid)
+    pub async fn cancel_mission(
+        &mut self,
+        mission_uuid: Uuid,
+    ) -> Result<(), crate::FleetDomainError> {
+        for (robot, task) in self.core.cancel_mission(mission_uuid)? {
+            let command_tx = self
+                .handles
+                .iter()
+                .find(|h| h.robot_id == robot)
+                .map(|h| h.command_tx.clone());
+            if let Some(command_tx) = command_tx {
+                let _ = command_tx
+                    .send(Command::Interrupt(Interrupt::CancelTask { task_id: task }))
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     /// Run one Fleet tick: drain Actor events and reports into [`RobotInput`]s,
@@ -448,7 +530,8 @@ impl FleetRuntime {
 
             let timeout = Duration::from_millis(self.ack_timeout_ms);
             if let Ok(Ok(true)) = tokio::time::timeout(timeout, ack_rx).await {
-                self.core.confirm_dispatch(intent.task_uuid);
+                self.core
+                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
                 dispatched += 1;
             }
         }
@@ -486,20 +569,24 @@ impl FleetRuntime {
     }
 }
 
-/// The Fast Path loop (ADR-015 §1): records safety events the instant they
-/// arrive, independent of the 5 Hz tick.
+/// The Fast Path loop (ADR-015 §1): the instant a safety event arrives it
+/// records the event and **immediately halts the whole fleet** by broadcasting
+/// an `EmergencyStop` to every Actor — bypassing the 5 Hz tick (fail-safe).
+///
+/// A finer fault-isolation policy (stop only the affected zone, ADR-015 §11) and
+/// a World Model safety-layer / `EventLog` mirror are follow-ups.
 async fn fast_path_loop(
     mut safety_rx: mpsc::Receiver<SafetyEvent>,
     log: Arc<Mutex<Vec<SafetyEvent>>>,
+    estop_tx: broadcast::Sender<Interrupt>,
 ) {
     while let Some(event) = safety_rx.recv().await {
-        tracing::warn!(robot_id = %event.robot_id, kind = ?event.kind, "fast-path safety event");
+        tracing::warn!(robot_id = %event.robot_id, kind = ?event.kind, "fast-path safety event → fleet emergency stop");
         log.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(event);
-        // SEAM: real reactions land here — broadcast EmergencyStop to all
-        // Actors' command channels, update the World Model safety layer, and
-        // mirror onto the EventLog. Wired in a follow-up (ADR-015 §1/§11).
+        // Err only means no Actors are subscribed yet — fine.
+        let _ = estop_tx.send(Interrupt::EmergencyStop);
     }
 }
 
@@ -604,6 +691,40 @@ mod tests {
                 .iter()
                 .any(|e| e.robot_id == robot_id && e.kind == SafetyKind::EmergencyStop),
             "emergency stop should reach the fast path, got {safety:?}"
+        );
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn one_robot_estop_halts_the_whole_fleet() {
+        // Robot A starts in emergency stop; robot B is healthy.
+        let id_a = Uuid::new_v4();
+        let id_b = Uuid::new_v4();
+        let mut a = SimAdapter::new(SimAdapterConfig::new(id_a, nav_caps(), 1));
+        a.interrupt(&Interrupt::EmergencyStop).expect("interrupt");
+        let b = SimAdapter::new(SimAdapterConfig::new(id_b, nav_caps(), 2));
+
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(a)));
+        runtime.register_robot(RobotSession::new(Box::new(b)));
+
+        // A reports estop → Fast Path broadcasts EmergencyStop → B is stopped too.
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        for _ in 0..10 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+
+        let b_mode = runtime
+            .robot_snapshots()
+            .into_iter()
+            .find(|s| s.robot_id == id_b)
+            .map(|s| s.mode);
+        assert_eq!(
+            b_mode,
+            Some(RobotOperatingMode::EmergencyStop),
+            "the Fast Path should have emergency-stopped the whole fleet"
         );
 
         runtime.shutdown().await;

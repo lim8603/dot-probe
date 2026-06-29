@@ -12,14 +12,17 @@
 //!   [`FleetUpdate`] the tick task `broadcast`s each tick; every WebSocket
 //!   client owns a receiver (lagging clients skip, ADR-015 §10).
 //!
-//! Scope (TASK-049 c): SubmitMission/CancelMission/GetFleetStatus + positions/
-//! events WS. The remaining `FleetService` RPCs return `unimplemented`.
+//! Scope (TASK-049 c+): `SubmitMission`, `CancelMission` (hard cancel),
+//! `GetFleetStatus`, `GetMissionStatus`, `ShutdownFleet` + positions/events WS.
+//! The four remaining `FleetService` RPCs belong to other milestones and stay
+//! `unimplemented`: `InitFleet` (Solution↔Fleet lifecycle, MS-003/MS-008),
+//! `GetRunBundle` / `ListRunBundles` (Replay, MS-006), `FetchWorkInstructionPack`
+//! (Solution pack distribution).
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use probe_event::ProbeEvent;
@@ -52,6 +55,18 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<FleetStatusSnapshot>,
     },
+    /// Query one mission's status; `None` if unknown.
+    MissionStatus {
+        /// The mission to query.
+        mission_id: Uuid,
+        /// Reply channel.
+        reply: oneshot::Sender<Option<MissionStatusData>>,
+    },
+    /// Stop the fleet tick loop and its Actors (graceful).
+    Shutdown {
+        /// Acknowledged once the loop is stopping.
+        reply: oneshot::Sender<()>,
+    },
 }
 
 /// One robot's position in a fanout update.
@@ -78,13 +93,37 @@ pub struct FleetUpdate {
     pub events: Vec<String>,
 }
 
-/// A small status snapshot answered for `GetFleetStatus`.
-#[derive(Clone, Copy, Debug)]
+/// A status snapshot answered for `GetFleetStatus`.
+#[derive(Clone, Debug)]
 pub struct FleetStatusSnapshot {
-    /// Registered robots.
-    pub robots: usize,
-    /// Non-terminal missions.
-    pub active_missions: usize,
+    /// Latest robot snapshots.
+    pub robots: Vec<RobotSnapshot>,
+    /// Active (non-terminal) missions.
+    pub missions: Vec<MissionSummaryData>,
+}
+
+/// One active mission's summary (for `GetFleetStatus`).
+#[derive(Clone, Copy, Debug)]
+pub struct MissionSummaryData {
+    /// Mission id.
+    pub id: Uuid,
+    /// Lifecycle state.
+    pub state: crate::mission::MissionState,
+    /// Total tasks.
+    pub total_tasks: usize,
+    /// Completed tasks.
+    pub completed_tasks: usize,
+}
+
+/// One mission's detailed status (for `GetMissionStatus`).
+#[derive(Clone, Debug)]
+pub struct MissionStatusData {
+    /// Mission id.
+    pub id: Uuid,
+    /// Lifecycle state.
+    pub state: crate::mission::MissionState,
+    /// Per-task state (`task_id`, state name).
+    pub tasks: Vec<(Uuid, String)>,
 }
 
 /// Handle to a running fleet loop: send commands, subscribe to updates.
@@ -105,15 +144,32 @@ pub fn spawn_fleet_loop(mut runtime: FleetRuntime, tick_dt: Duration) -> FleetSe
     let updates = upd_tx.clone();
 
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(tick_dt);
-        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
         let mut emitted = 0usize;
 
-        loop {
-            interval.tick().await;
+        'run: loop {
+            // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
+            // SAFETY: base_ms is a tick period (~hundreds of ms) and the result
+            // is a positive wall-sleep — no meaningful precision/truncation loss.
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss
+            )]
+            let wall_ms = ((base_ms as f64) / runtime.rate().max(0.01)) as u64;
+            tokio::time::sleep(Duration::from_millis(wall_ms.max(1))).await;
 
             while let Ok(command) = cmd_rx.try_recv() {
-                apply_command(&mut runtime, command);
+                if let ServerCommand::Shutdown { reply } = command {
+                    let _ = reply.send(());
+                    break 'run;
+                }
+                apply_command(&mut runtime, command).await;
+            }
+
+            // Paused: keep serving commands/fanout but freeze sim ticking.
+            if runtime.is_paused() {
+                continue;
             }
 
             let report = runtime.tick().await;
@@ -140,6 +196,9 @@ pub fn spawn_fleet_loop(mut runtime: FleetRuntime, tick_dt: Duration) -> FleetSe
                 events: fresh,
             });
         }
+
+        // Graceful: stop every Actor before the task ends.
+        runtime.shutdown().await;
     });
 
     FleetServerHandle {
@@ -159,7 +218,7 @@ impl From<RobotSnapshot> for RobotPosition {
     }
 }
 
-fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::SubmitMission { mission, reply } => {
             let id = mission.id().as_uuid();
@@ -170,23 +229,73 @@ fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             let _ = reply.send(result);
         }
         ServerCommand::CancelMission { mission_id, reply } => {
-            let _ = reply.send(
-                runtime
-                    .cancel_mission(mission_id)
-                    .map_err(|e| e.to_string()),
-            );
+            let result = runtime
+                .cancel_mission(mission_id)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = reply.send(result);
         }
         ServerCommand::Status { reply } => {
-            let active_missions = runtime
+            let missions = runtime
                 .missions()
                 .iter()
                 .filter(|m| !m.state().is_terminal())
-                .count();
+                .map(mission_summary)
+                .collect();
             let _ = reply.send(FleetStatusSnapshot {
-                robots: runtime.robot_count(),
-                active_missions,
+                robots: runtime.robot_snapshots(),
+                missions,
             });
         }
+        ServerCommand::MissionStatus { mission_id, reply } => {
+            let mid = crate::ids::MissionId::from_uuid(mission_id);
+            let data =
+                runtime
+                    .missions()
+                    .iter()
+                    .find(|m| m.id() == mid)
+                    .map(|m| MissionStatusData {
+                        id: mission_id,
+                        state: m.state(),
+                        tasks: m
+                            .dag()
+                            .tasks()
+                            .iter()
+                            .map(|t| (t.id().as_uuid(), task_label(t.state()).to_string()))
+                            .collect(),
+                    });
+            let _ = reply.send(data);
+        }
+        // Intercepted by the loop before reaching here; ack defensively.
+        ServerCommand::Shutdown { reply } => {
+            let _ = reply.send(());
+        }
+    }
+}
+
+/// Map a task state to the proto `TaskSummary.state` vocabulary
+/// (`queued / running / completed / failed`, plus `cancelled`).
+fn task_label(state: crate::task::TaskState) -> &'static str {
+    use crate::task::TaskState;
+    match state {
+        TaskState::Pending | TaskState::Assigned => "queued",
+        TaskState::Dispatched | TaskState::InProgress => "running",
+        TaskState::Completed => "completed",
+        TaskState::Failed => "failed",
+        TaskState::Cancelled => "cancelled",
+    }
+}
+
+fn mission_summary(m: &Mission) -> MissionSummaryData {
+    let tasks = m.dag().tasks();
+    MissionSummaryData {
+        id: m.id().as_uuid(),
+        state: m.state(),
+        total_tasks: tasks.len(),
+        completed_tasks: tasks
+            .iter()
+            .filter(|t| t.state() == crate::task::TaskState::Completed)
+            .count(),
     }
 }
 
@@ -197,10 +306,47 @@ use probe_proto::fleet::{
     CancelMissionRequest, CancelMissionResponse, FetchPackRequest, FetchPackResponse, FleetState,
     FleetStatus, GetFleetStatusRequest, GetMissionStatusRequest, GetRunBundleRequest,
     InitFleetRequest, InitFleetResponse, ListRunBundlesRequest, ListRunBundlesResponse,
-    MissionStatus, RunBundleResponse, ShutdownFleetRequest, ShutdownFleetResponse,
-    SubmitMissionRequest, SubmitMissionResponse,
+    MissionState as ProtoMissionState, MissionStatus, MissionSummary, RobotSummary,
+    RunBundleResponse, ShutdownFleetRequest, ShutdownFleetResponse, SubmitMissionRequest,
+    SubmitMissionResponse, TaskSummary,
 };
 use tonic::{Request, Response, Status};
+
+use crate::mission::MissionState;
+use probe_fleet_interface::RobotOperatingMode;
+
+/// Map a domain mission state to the proto enum.
+fn proto_mission_state(state: MissionState) -> i32 {
+    let s = match state {
+        MissionState::Created => ProtoMissionState::MissionQueued,
+        MissionState::Running => ProtoMissionState::MissionActive,
+        MissionState::Completed => ProtoMissionState::MissionCompleted,
+        MissionState::Cancelled => ProtoMissionState::MissionCancelled,
+        MissionState::Failed => ProtoMissionState::MissionFailed,
+    };
+    s as i32
+}
+
+fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
+    RobotSummary {
+        robot_id: s.robot_id.to_string(),
+        serial_number: String::new(),
+        position: Some(probe_proto::common::Pose {
+            x: s.x,
+            y: s.y,
+            theta: s.theta,
+            z: None,
+            map_id: None,
+        }),
+        battery_soc: s.health.battery * 100.0,
+        operating_mode: format!("{:?}", s.mode),
+        current_task_id: s.current_task.map(|t| t.to_string()).unwrap_or_default(),
+        driving: matches!(
+            s.mode,
+            RobotOperatingMode::Navigating | RobotOperatingMode::Working
+        ),
+    }
+}
 
 /// gRPC `FleetService` backed by the command channel.
 pub struct FleetGrpc {
@@ -292,15 +438,22 @@ impl FleetService for FleetGrpc {
             .await
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         let snapshot = rx.await.map_err(|_| Status::internal("no reply"))?;
-        // MVP: report state + counts via the envelope-less summary fields are
-        // left empty (rich RobotSummary/MissionSummary/KPI are a follow-up).
-        let _ = snapshot;
         Ok(Response::new(FleetStatus {
             envelope: None,
             solution_id: String::new(),
             state: FleetState::FleetRunning as i32,
-            robots: Vec::new(),
-            active_missions: Vec::new(),
+            robots: snapshot.robots.iter().map(robot_summary).collect(),
+            active_missions: snapshot
+                .missions
+                .iter()
+                .map(|m| MissionSummary {
+                    mission_id: m.id.to_string(),
+                    state: proto_mission_state(m.state),
+                    total_tasks: i32::try_from(m.total_tasks).unwrap_or(i32::MAX),
+                    completed_tasks: i32::try_from(m.completed_tasks).unwrap_or(i32::MAX),
+                })
+                .collect(),
+            // KPI aggregation (makespan/utilization/autonomy) is a follow-up.
             kpi: None,
         }))
     }
@@ -310,7 +463,7 @@ impl FleetService for FleetGrpc {
         _request: Request<InitFleetRequest>,
     ) -> Result<Response<InitFleetResponse>, Status> {
         Err(Status::unimplemented(
-            "InitFleet is not part of the MVP slice",
+            "InitFleet: Solution-driven fleet lifecycle (MS-003/MS-008), not TASK-049",
         ))
     }
 
@@ -318,18 +471,56 @@ impl FleetService for FleetGrpc {
         &self,
         _request: Request<ShutdownFleetRequest>,
     ) -> Result<Response<ShutdownFleetResponse>, Status> {
-        Err(Status::unimplemented(
-            "ShutdownFleet is not part of the MVP slice",
-        ))
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::Shutdown { reply: tx })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let _ = rx.await;
+        Ok(Response::new(ShutdownFleetResponse {
+            envelope: None,
+            success: true,
+            error_message: String::new(),
+        }))
     }
 
     async fn get_mission_status(
         &self,
-        _request: Request<GetMissionStatusRequest>,
+        request: Request<GetMissionStatusRequest>,
     ) -> Result<Response<MissionStatus>, Status> {
-        Err(Status::unimplemented(
-            "GetMissionStatus is not part of the MVP slice",
-        ))
+        let req = request.into_inner();
+        let mission_id = Uuid::parse_str(&req.mission_id)
+            .map_err(|e| Status::invalid_argument(format!("invalid mission_id: {e}")))?;
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::MissionStatus {
+                mission_id,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let data = rx
+            .await
+            .map_err(|_| Status::internal("no reply"))?
+            .ok_or_else(|| Status::not_found("unknown mission"))?;
+        let completed = data.tasks.iter().filter(|(_, s)| s == "completed").count();
+        Ok(Response::new(MissionStatus {
+            envelope: None,
+            mission_id: data.id.to_string(),
+            state: proto_mission_state(data.state),
+            total_tasks: i32::try_from(data.tasks.len()).unwrap_or(i32::MAX),
+            completed_tasks: i32::try_from(completed).unwrap_or(i32::MAX),
+            tasks: data
+                .tasks
+                .iter()
+                .map(|(id, state)| TaskSummary {
+                    task_id: id.to_string(),
+                    assigned_robot_id: String::new(),
+                    state: state.clone(),
+                })
+                .collect(),
+            error_message: String::new(),
+        }))
     }
 
     async fn get_run_bundle(
@@ -337,7 +528,7 @@ impl FleetService for FleetGrpc {
         _request: Request<GetRunBundleRequest>,
     ) -> Result<Response<RunBundleResponse>, Status> {
         Err(Status::unimplemented(
-            "GetRunBundle is not part of the MVP slice",
+            "GetRunBundle: Replay artifact (MS-006), not TASK-049",
         ))
     }
 
@@ -346,7 +537,7 @@ impl FleetService for FleetGrpc {
         _request: Request<ListRunBundlesRequest>,
     ) -> Result<Response<ListRunBundlesResponse>, Status> {
         Err(Status::unimplemented(
-            "ListRunBundles is not part of the MVP slice",
+            "ListRunBundles: Replay artifact (MS-006), not TASK-049",
         ))
     }
 
@@ -355,7 +546,7 @@ impl FleetService for FleetGrpc {
         _request: Request<FetchPackRequest>,
     ) -> Result<Response<FetchPackResponse>, Status> {
         Err(Status::unimplemented(
-            "FetchWorkInstructionPack is not part of the MVP slice",
+            "FetchWorkInstructionPack: Solution pack distribution, not TASK-049",
         ))
     }
 }
@@ -464,7 +655,7 @@ mod tests {
             .await
             .unwrap();
         let status = rx.await.unwrap();
-        assert_eq!(status.active_missions, 1);
+        assert_eq!(status.missions.len(), 1);
 
         // Cancel it.
         let (tx, rx) = oneshot::channel();
