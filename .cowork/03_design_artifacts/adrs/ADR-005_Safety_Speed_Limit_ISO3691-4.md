@@ -332,3 +332,54 @@ Amendment #3 의 `classify_thermal` 은 **BMS driver 의 transient-loss 흡수 �
 3. 배터리 모델별 profile 을 coding-time 에 나열하여 build-time config 로 확장하는 경우 (현재는 runtime set_thermal_thresholds 만).
 
 현재 시점에서는 이 amendment + TASK-125 essence 조합으로 충분. 별도 ADR 작성은 YAGNI.
+
+---
+
+## Amendment 2026-06-30 (#4, RSK-012, TASK-104) — 회생 제동 CCL 경계 (`max_regen_accel`)
+
+### 배경
+
+본문 + Amendment #2 의 `MotionEnvelope` 는 단일 `max_linear_accel` 필드로 가속도 cap 을 표현했다. 이는 **traction (가속, 방전)** 방향만 다루고 **regen (감속, 충전)** 방향을 구분하지 못한다. `shape_with_envelope` 의 감속 경로는 `profile.linear_decel` 만 사용했고, doc 주석은 "Regenerative-braking (CCL) limits are out of scope … will be addressed by a follow-up task" 로 명시했다 — 본 amendment 가 그 follow-up 이다.
+
+물리적 문제: 회생 제동은 모터를 발전기로 써서 운동에너지를 **팩으로 충전 전류** 로 되돌린다. 저 SoH / 고 SoC / 저온 팩에서 BMS 가 강제하는 **CCL (charge current limit, `charge_current_limit_a`)** 보다 빠른 회생 감속이 발생하면 BMS 보호 차단 (charge overcurrent) 또는 bus 과전압 위험이 있다. CCL 자체는 TASK-101 Amendment 로 `BmsTelemetry` 에 이미 확보되어 있었고, 남은 작업은 **motion 계층 연결** 이었다.
+
+### 결정 — regen cap 은 정상 모터 제동만, 비상정지는 기계식 브레이크
+
+`MotionEnvelope` 에 **`max_regen_accel`** (regen 감속 cap, m/s²) 분리 필드를 추가한다. 단일 `PowerEnvelope` 가 DCL → `max_linear_accel`, **CCL → `max_regen_accel`** 를 대칭으로 유도한다 (`CCL ÷ amperes_per_mps2`, nominal cap). CCL 미보고 시 `max_regen_accel = INFINITY` (감속 무게이팅 — 근거 없는 감속 제한 금지).
+
+**핵심 안전 경계 (이 amendment 의 본질):**
+
+- `max_regen_accel` 은 **정상 (comfort) 모터 회생 제동** 만 캡한다. `shape_with_envelope` 의 linear/lateral 감속이 `min(profile.linear_decel, max_regen_accel)` 로 제한된다.
+- **비상정지·`FULL_STOP` 은 regen 에 묶이지 않는다.** 멈추는 힘은 기계식 브레이크 (`brake_binding`, TASK-103S) 가 제공하며, 이는 운동에너지를 **열로 소산** 하므로 팩 충전 수용량과 무관하다. 따라서:
+  - `MotionEnvelope::FULL_STOP.max_regen_accel = INFINITY` (0 이 아님 — 0 이면 감속 불가로 못 멈추는 위험).
+  - `MotionEnvelope::new()` (3-arg) 기본값 `max_regen_accel = INFINITY` → 기존 동작 bit-identical 보존.
+- **불변식:** "tighter envelope 가 *멈추는 속도* 를 늦춰선 안 된다" (본문 Amendment #2 의 감속 불간섭 원칙). regen cap 은 정상 주행 감속만 늦추고, 안전 정지 경로 (Emergency grade → SafetySpeedLimit factor 0 + brake engage) 는 무영향.
+
+### 4축 정리 (Amendment #2/#3 표 확장)
+
+| 축 | 입력 | 방향 | 안전 경계 |
+|----|------|------|-----------|
+| `SafetySpeedLimit` | AlarmGrade | velocity clamp | Emergency=factor 0 (정지) |
+| `MotionEnvelope.max_linear_accel` | DCL | traction accel cap | 가속만, 감속 무영향 |
+| **`MotionEnvelope.max_regen_accel` (#4)** | **CCL** | **regen decel cap** | **정상 제동만; 비상정지=기계식 브레이크 (regen 무관)** |
+| `MotionEnvelope.velocity_factor` | SoC/Temp derate | velocity scale | — |
+
+angular 감속은 `profile.angular_decel` 유지 (회전 회생은 2차, CCL→accel 변환은 병진 기준).
+
+### 영향 주지 않는 것
+
+- **비상정지 경로 불변:** Emergency AlarmGrade → factor 0 + `brake_binding` engage 는 그대로. regen cap 은 이 경로를 거치지 않음.
+- **`is_full_stop` 술어 불변:** traction/velocity 3필드만 검사 (regen 은 braking cap 이라 motion-enabling 아님, FULL_STOP 에서도 INFINITY).
+- **기존 동작 보존:** `new()` 3-arg 호출처 전부 regen=INFINITY → `min(profile.decel, INF)=profile.decel` → 감속 bit-identical. 381 tests 회귀 0.
+
+### 관련 산출물
+
+- `core/probe-robot/src/envelope.rs` — `MotionEnvelope.max_regen_accel` 필드 + `new_with_regen` + UNRESTRICTED/FULL_STOP/min/doc (4 신규 테스트)
+- `core/probe-robot/src/power_envelope.rs` — `compute` 에 CCL → `max_regen_accel` 결선 (2 신규 테스트)
+- `core/probe-robot/src/motion.rs` — `shape_with_envelope` linear/lateral 감속에 regen cap (2 신규 테스트)
+- `risk_register.md` RSK-012 `Open → Resolved`
+
+### 향후 독립 ADR 승격 기준
+
+1. regen 회수 에너지를 **충전 스케줄링/SoC 회복** 과 연동하여 fleet 에너지 정책에 피드백하는 경우 (현재는 안전 cap 만).
+2. 기계식 브레이크 마모/페이드 모델을 도입하여 "비상정지도 무제한 아님" 으로 정밀화하는 경우 (현재는 기계식=무제한 가정).

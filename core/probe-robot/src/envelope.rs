@@ -20,10 +20,23 @@
 /// produces sensible results).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MotionEnvelope {
-    /// Maximum allowed linear acceleration magnitude (m/s²).
+    /// Maximum allowed linear **traction** acceleration magnitude (m/s²) —
+    /// the speeding-up direction, drawing from the pack (bounded by DCL).
     pub max_linear_accel: f64,
     /// Maximum allowed angular acceleration magnitude (rad/s²).
     pub max_angular_accel: f64,
+    /// Maximum allowed **regenerative** (motor-braking) deceleration
+    /// magnitude (m/s²) — the slowing-down direction, pushing current *into*
+    /// the pack (bounded by the BMS charge-current limit, CCL). RSK-012 /
+    /// ADR-005 Amendment #4.
+    ///
+    /// **This caps normal regen braking only.** Emergency stops and the
+    /// `FULL_STOP` envelope are served by the mechanical brake
+    /// (`brake_binding`), which dissipates energy as heat and is *not* bounded
+    /// by the pack's charge acceptance — so this field is `INFINITY` in both
+    /// `UNRESTRICTED` and `FULL_STOP`: a robot must always be able to stop,
+    /// even when the pack cannot accept regen current.
+    pub max_regen_accel: f64,
     /// Proportional velocity cap. `1.0` = no reduction, `0.0` = full stop.
     pub velocity_factor: f64,
 }
@@ -36,24 +49,49 @@ impl MotionEnvelope {
     pub const UNRESTRICTED: Self = Self {
         max_linear_accel: f64::INFINITY,
         max_angular_accel: f64::INFINITY,
+        max_regen_accel: f64::INFINITY,
         velocity_factor: 1.0,
     };
 
-    /// Full-stop sentinel — all fields zeroed.
+    /// Full-stop sentinel — traction/velocity zeroed, but `max_regen_accel`
+    /// stays `INFINITY`: stopping must never be regen-bounded (the mechanical
+    /// brake provides the stopping force). See [`max_regen_accel`](Self::max_regen_accel).
     pub const FULL_STOP: Self = Self {
         max_linear_accel: 0.0,
         max_angular_accel: 0.0,
+        max_regen_accel: f64::INFINITY,
         velocity_factor: 0.0,
     };
 
-    /// Construct an envelope; the caller is responsible for supplying
-    /// non-negative, non-NaN values. `VelocityShaper` defends against
-    /// misconfigured values at apply time.
+    /// Construct an envelope with **unrestricted** regen (deceleration not
+    /// gated by the pack — preserves the pre-RSK-012 behaviour). Use
+    /// [`new_with_regen`](Self::new_with_regen) to also bound regen braking.
+    /// The caller supplies non-negative, non-NaN values; `VelocityShaper`
+    /// defends against misconfigured values at apply time.
     #[must_use]
     pub const fn new(max_linear_accel: f64, max_angular_accel: f64, velocity_factor: f64) -> Self {
         Self {
             max_linear_accel,
             max_angular_accel,
+            max_regen_accel: f64::INFINITY,
+            velocity_factor,
+        }
+    }
+
+    /// Construct an envelope that also bounds regenerative (motor-braking)
+    /// deceleration — used by the power-envelope monitor when the BMS reports
+    /// a charge-current limit (CCL).
+    #[must_use]
+    pub const fn new_with_regen(
+        max_linear_accel: f64,
+        max_angular_accel: f64,
+        velocity_factor: f64,
+        max_regen_accel: f64,
+    ) -> Self {
+        Self {
+            max_linear_accel,
+            max_angular_accel,
+            max_regen_accel,
             velocity_factor,
         }
     }
@@ -72,11 +110,16 @@ impl MotionEnvelope {
         Self {
             max_linear_accel: safe_min(self.max_linear_accel, other.max_linear_accel),
             max_angular_accel: safe_min(self.max_angular_accel, other.max_angular_accel),
+            max_regen_accel: safe_min(self.max_regen_accel, other.max_regen_accel),
             velocity_factor: safe_min(self.velocity_factor, other.velocity_factor).min(1.0),
         }
     }
 
-    /// `true` when every field indicates a full stop.
+    /// `true` when traction and velocity indicate a full stop.
+    ///
+    /// `max_regen_accel` is intentionally **not** part of this predicate: it
+    /// is a braking cap, not a motion-enabling field, and is `INFINITY` even
+    /// in [`FULL_STOP`](Self::FULL_STOP) (stopping is never regen-bounded).
     #[must_use]
     pub fn is_full_stop(&self) -> bool {
         self.max_linear_accel == 0.0 && self.max_angular_accel == 0.0 && self.velocity_factor == 0.0
@@ -141,5 +184,39 @@ mod tests {
     #[test]
     fn default_is_unrestricted() {
         assert_eq!(MotionEnvelope::default(), MotionEnvelope::UNRESTRICTED);
+    }
+
+    // ── Regen (RSK-012) ───────────────────────────────────────────────
+
+    #[test]
+    fn new_leaves_regen_unrestricted() {
+        // Preserves pre-RSK-012 behaviour: a 3-arg envelope does not gate
+        // deceleration.
+        let e = MotionEnvelope::new(1.5, 0.8, 0.6);
+        assert!(e.max_regen_accel.is_sign_positive() && e.max_regen_accel.is_infinite());
+    }
+
+    #[test]
+    fn new_with_regen_sets_the_regen_cap() {
+        let e = MotionEnvelope::new_with_regen(1.5, 0.8, 0.6, 0.4);
+        assert!((e.max_regen_accel - 0.4).abs() < 1e-12);
+        assert!((e.max_linear_accel - 1.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn full_stop_keeps_regen_unrestricted_so_braking_is_never_gated() {
+        // Critical safety contract: a robot must always be able to stop, so
+        // FULL_STOP must NOT zero the regen cap (the mechanical brake serves
+        // the stop, regardless of pack charge acceptance).
+        let regen = MotionEnvelope::FULL_STOP.max_regen_accel;
+        assert!(regen.is_sign_positive() && regen.is_infinite());
+        assert!(MotionEnvelope::FULL_STOP.is_full_stop());
+    }
+
+    #[test]
+    fn min_takes_narrower_regen() {
+        let a = MotionEnvelope::new_with_regen(2.0, 1.0, 0.8, 1.2);
+        let b = MotionEnvelope::new_with_regen(2.0, 1.0, 0.8, 0.5);
+        assert!((a.min(b).max_regen_accel - 0.5).abs() < 1e-12);
     }
 }

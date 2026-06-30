@@ -190,7 +190,27 @@ impl PowerEnvelope {
         };
         let angular_accel = self.config.nominal_angular_accel * f64::from(table_factor);
 
-        MotionEnvelope::new(linear_accel, angular_accel, f64::from(table_factor))
+        // Regenerative (motor-braking) deceleration cap from the BMS
+        // charge-current limit (CCL), symmetric to the DCL → traction path
+        // (RSK-012 / ADR-005 Amendment #4). A low CCL (cold / full / aged
+        // pack) limits how hard the motor may regen-brake. When the BMS does
+        // **not** report a CCL we leave regen UNRESTRICTED (INFINITY) rather
+        // than guess — gating deceleration without evidence could needlessly
+        // slow stopping, and the mechanical brake remains the safety backstop.
+        let max_regen_accel = match battery.charge_current_limit_a {
+            Some(ccl) if ccl.is_finite() && ccl >= 0.0 && self.config.amperes_per_mps2 > 0.0 => {
+                let derived = f64::from(ccl) / self.config.amperes_per_mps2;
+                derived.min(self.config.nominal_linear_accel)
+            }
+            _ => f64::INFINITY,
+        };
+
+        MotionEnvelope::new_with_regen(
+            linear_accel,
+            angular_accel,
+            f64::from(table_factor),
+            max_regen_accel,
+        )
     }
 }
 
@@ -307,6 +327,36 @@ mod tests {
         // Angular still takes derate-table path (no current → accel
         // conversion for rotation), healthy battery ⇒ nominal.
         assert!((env.max_angular_accel - DEFAULT_MAX_ANGULAR_ACCEL).abs() < 1e-9);
+    }
+
+    #[test]
+    fn envelope_uses_bms_ccl_for_regen_when_provided() {
+        // RSK-012: CCL = 6 A, 20 A/(m/s²) ⇒ 0.3 m/s² regen cap.
+        let pe = PowerEnvelope::default();
+        let b = BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: 25.0,
+            charge_current_limit_a: Some(6.0),
+            ..BatteryStatus::UNKNOWN
+        };
+        let env = pe.compute(&b);
+        assert!((env.max_regen_accel - 0.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn envelope_leaves_regen_unrestricted_without_ccl() {
+        // No CCL reported → do not gate deceleration (mechanical brake is the
+        // safety backstop). The DCL path still bounds traction.
+        let pe = PowerEnvelope::default();
+        let b = BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: 25.0,
+            discharge_current_limit_a: Some(10.0),
+            charge_current_limit_a: None,
+            ..BatteryStatus::UNKNOWN
+        };
+        let env = pe.compute(&b);
+        assert!(env.max_regen_accel.is_sign_positive() && env.max_regen_accel.is_infinite());
     }
 
     #[test]

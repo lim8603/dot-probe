@@ -120,12 +120,15 @@ impl VelocityShaper {
     ///   Stale internal `accel_*` state is clamped to this cap on entry so
     ///   jerk-limited S-curve runs stay consistent when the envelope
     ///   tightens between ticks.
-    /// - **Deceleration**: **unchanged** from the profile — brakes are
-    ///   never gated by battery output. A narrowing envelope may reduce
-    ///   how fast the robot can speed up, but it must never slow down how
-    ///   fast it can stop. Regenerative-braking (CCL) limits are out of
-    ///   scope for the current single-accel-field envelope schema and
-    ///   will be addressed by a follow-up task.
+    /// - **Deceleration (regen)**: `effective_decel = min(profile.decel,
+    ///   envelope.max_regen_accel)` on the linear / lateral axes (RSK-012 /
+    ///   ADR-005 Amendment #4). A low BMS charge-current limit (CCL) bounds
+    ///   how hard the **motor** may regen-brake into the pack. This caps
+    ///   *normal* deceleration only; emergency stops and the `FULL_STOP`
+    ///   envelope keep `max_regen_accel = INFINITY` and are served by the
+    ///   mechanical brake (`brake_binding`), so a robot can always stop even
+    ///   when the pack cannot accept regen current. Angular deceleration is
+    ///   left on the profile (rotation regen is secondary).
     /// - **Velocity**: `target` is scaled by `envelope.velocity_factor`
     ///   so the ramp converges onto the reduced target naturally. The
     ///   final `clamp_speed` ceiling also reuses the scaled factor as a
@@ -161,21 +164,26 @@ impl VelocityShaper {
 
         let lin_accel_cap = sanitize_accel_cap(envelope.max_linear_accel);
         let ang_accel_cap = sanitize_accel_cap(envelope.max_angular_accel);
+        let regen_cap = sanitize_accel_cap(envelope.max_regen_accel);
         let vel_factor = sanitize_velocity_factor(envelope.velocity_factor);
 
         let effective_linear_accel = self.profile.linear_accel.min(lin_accel_cap);
         let effective_angular_accel = self.profile.angular_accel.min(ang_accel_cap);
+        // Regen (motor-braking) decel cap — bounds normal deceleration by the
+        // pack's charge acceptance (CCL). `INFINITY` (UNRESTRICTED / FULL_STOP
+        // / 3-arg `new`) leaves the profile decel unchanged; emergency stops
+        // ride the mechanical brake, not this path (RSK-012, ADR-005 #4).
+        let effective_linear_decel = self.profile.linear_decel.min(regen_cap);
 
         // Clamp stale internal accel to the new positive cap so the next
-        // jerk-limited step cannot pick up from an acceleration that
-        // exceeds the envelope. Decel side keeps the full profile rate —
-        // a tighter envelope must not slow down how fast we can stop.
+        // jerk-limited step cannot pick up from an acceleration that exceeds
+        // the envelope. The negative bound uses the regen-capped decel.
         self.accel_linear = self
             .accel_linear
-            .clamp(-self.profile.linear_decel, effective_linear_accel);
+            .clamp(-effective_linear_decel, effective_linear_accel);
         self.accel_lateral = self
             .accel_lateral
-            .clamp(-self.profile.linear_decel, effective_linear_accel);
+            .clamp(-effective_linear_decel, effective_linear_accel);
         self.accel_angular = self
             .accel_angular
             .clamp(-self.profile.angular_decel, effective_angular_accel);
@@ -192,7 +200,7 @@ impl VelocityShaper {
                 self.current_linear,
                 target_eff.linear,
                 effective_linear_accel,
-                self.profile.linear_decel,
+                effective_linear_decel,
                 self.profile.linear_jerk,
                 self.accel_linear,
                 dt,
@@ -204,7 +212,7 @@ impl VelocityShaper {
                 self.current_linear,
                 target_eff.linear,
                 effective_linear_accel,
-                self.profile.linear_decel,
+                effective_linear_decel,
                 dt,
             );
         }
@@ -217,7 +225,7 @@ impl VelocityShaper {
                 self.current_lateral,
                 target_eff.lateral,
                 effective_linear_accel,
-                self.profile.linear_decel,
+                effective_linear_decel,
                 self.profile.linear_jerk,
                 self.accel_lateral,
                 dt,
@@ -229,7 +237,7 @@ impl VelocityShaper {
                 self.current_lateral,
                 target_eff.lateral,
                 effective_linear_accel,
-                self.profile.linear_decel,
+                effective_linear_decel,
                 dt,
             );
         }
@@ -1353,6 +1361,57 @@ mod tests {
             );
             prev_accel = shaper.accel_linear;
         }
+    }
+
+    #[test]
+    fn regen_cap_limits_normal_deceleration() {
+        // RSK-012: a tight regen cap (low CCL) must slow how fast the motor
+        // decelerates toward a *non-zero* target — but not below the cap.
+        // Bring the robot up to ~1.0 m/s first.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile()); // linear_decel = 2.0, no jerk
+        let cruise = VelocityCommand::new(1.0, 0.0);
+        for _ in 0..50 {
+            let _ = shaper.shape_with_envelope(&cruise, MotionEnvelope::UNRESTRICTED, 0.1);
+        }
+        let v0 = shaper.current_linear;
+        assert!((v0 - 1.0).abs() < TOL, "should cruise at 1.0, got {v0}");
+
+        // One decel tick toward 0.5 m/s with regen capped at 0.3 m/s².
+        let regen = MotionEnvelope::new_with_regen(f64::INFINITY, f64::INFINITY, 1.0, 0.3);
+        let _ = shaper.shape_with_envelope(&VelocityCommand::new(0.5, 0.0), regen, 0.1);
+        // Δv is bounded by the regen cap (0.3 × 0.1 = 0.03), NOT the profile
+        // decel (2.0 × 0.1 = 0.2): velocity should still be ~0.97, not 0.8.
+        let dv = v0 - shaper.current_linear;
+        assert!(
+            (dv - 0.03).abs() < TOL,
+            "decel must honour the regen cap (Δv≈0.03), got {dv}",
+        );
+    }
+
+    #[test]
+    fn unrestricted_regen_keeps_full_profile_deceleration() {
+        // Contrast with the previous test: without a regen cap, deceleration
+        // uses the full profile decel — the pre-RSK-012 behaviour.
+        let mut shaper = VelocityShaper::new(DriveMethod::Straight);
+        shaper.set_profile(envelope_profile());
+        let cruise = VelocityCommand::new(1.0, 0.0);
+        for _ in 0..50 {
+            let _ = shaper.shape_with_envelope(&cruise, MotionEnvelope::UNRESTRICTED, 0.1);
+        }
+        let v0 = shaper.current_linear;
+        // Decel toward 0.5 with UNRESTRICTED regen → profile decel 2.0 caps it,
+        // so Δv = min(2.0 × 0.1, 1.0 − 0.5) = 0.2.
+        let _ = shaper.shape_with_envelope(
+            &VelocityCommand::new(0.5, 0.0),
+            MotionEnvelope::UNRESTRICTED,
+            0.1,
+        );
+        let dv = v0 - shaper.current_linear;
+        assert!(
+            (dv - 0.2).abs() < TOL,
+            "full profile decel Δv≈0.2, got {dv}"
+        );
     }
 
     #[test]
