@@ -30,6 +30,10 @@ probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-rout
 probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic", optional = true }
 probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub", optional = true }
 tracing-subscriber = { workspace = true, optional = true }
+# Event streaming (ADR-003 layer 2, TASK-050): the port seam + the Redis driver
+# the `fleet-serve` binary wires. Real-time fanout + Live Rewind buffer.
+probe-event-stream = { path = "../../ports/probe-event-stream", optional = true }
+probe-event-stream-redis = { path = "../../plugins/adapters/eventstream/probe-event-stream-redis", optional = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService + WebSocket fanout (needs protoc) and
@@ -43,6 +47,8 @@ serve = [
     "dep:probe-traffic-basic",
     "dep:probe-fleet-interface-stub",
     "dep:tracing-subscriber",
+    "dep:probe-event-stream",
+    "dep:probe-event-stream-redis",
 ]
 
 [dev-dependencies]

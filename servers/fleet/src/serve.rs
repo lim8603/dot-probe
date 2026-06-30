@@ -20,12 +20,14 @@
 //! (Solution pack distribution).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
 use probe_event::ProbeEvent;
+use probe_event_stream::{EventStream, StreamEvent};
 
 use crate::mission::Mission;
 use crate::runtime::FleetRuntime;
@@ -33,6 +35,11 @@ use crate::snapshot::RobotSnapshot;
 
 const COMMAND_BUFFER: usize = 64;
 const UPDATE_BUFFER: usize = 256;
+/// Backpressure bound on the event-stream publisher channel. The tick loop
+/// `try_send`s here and drops on a full channel (best-effort fanout — the SSOT
+/// file is authoritative, BR-FLT-05), so the control cadence never blocks on
+/// Redis latency (ADR-003: bounded mpsc → XADD).
+const EVENT_BUFFER: usize = 256;
 
 /// A control command into the runtime-owning tick task.
 pub enum ServerCommand {
@@ -137,11 +144,35 @@ pub struct FleetServerHandle {
 
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
 /// tick and broadcasting a [`FleetUpdate`] after it. Returns the control handle.
+///
+/// When `event_stream` is `Some`, each tick's fresh `ProbeEvent`s are also
+/// published to it (ADR-003 layer 2 — Redis Stream fanout + Live Rewind buffer).
+/// Publishing is decoupled through a bounded channel and a dedicated publisher
+/// task, so a slow or unreachable backend never stalls the control loop; on
+/// backpressure the batch is dropped (the SSOT file remains authoritative).
 #[must_use]
-pub fn spawn_fleet_loop(mut runtime: FleetRuntime, tick_dt: Duration) -> FleetServerHandle {
+pub fn spawn_fleet_loop(
+    mut runtime: FleetRuntime,
+    tick_dt: Duration,
+    event_stream: Option<Arc<dyn EventStream>>,
+) -> FleetServerHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
     let updates = upd_tx.clone();
+
+    // Decoupled publisher: own the stream in a separate task fed by a bounded
+    // mpsc, so the tick loop only does a non-blocking `try_send`.
+    let event_tx = event_stream.map(|stream| {
+        let (tx, mut rx) = mpsc::channel::<Vec<StreamEvent>>(EVENT_BUFFER);
+        tokio::spawn(async move {
+            while let Some(batch) = rx.recv().await {
+                if let Err(e) = stream.publish(&batch).await {
+                    tracing::warn!("event stream publish failed: {e}");
+                }
+            }
+        });
+        tx
+    });
 
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
@@ -175,12 +206,21 @@ pub fn spawn_fleet_loop(mut runtime: FleetRuntime, tick_dt: Duration) -> FleetSe
             let report = runtime.tick().await;
 
             let events = runtime.event_log().events();
-            let fresh = events
-                .get(emitted.min(events.len())..)
-                .unwrap_or(&[])
+            let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
+            let fresh = fresh_events
                 .iter()
                 .map(|e| ProbeEvent::type_name(e).to_string())
                 .collect();
+
+            // Layer 2 (ADR-003): publish the same fresh events to the stream.
+            // Best-effort, non-blocking — drop on backpressure.
+            if let Some(tx) = &event_tx {
+                let batch: Vec<StreamEvent> =
+                    fresh_events.iter().filter_map(to_stream_event).collect();
+                if !batch.is_empty() && tx.try_send(batch).is_err() {
+                    tracing::warn!("event stream backpressure — dropping a tick's events");
+                }
+            }
             emitted = events.len();
 
             let robots = runtime
@@ -283,6 +323,28 @@ fn task_label(state: crate::task::TaskState) -> &'static str {
         TaskState::Completed => "completed",
         TaskState::Failed => "failed",
         TaskState::Cancelled => "cancelled",
+    }
+}
+
+/// Map a `ProbeEvent` onto a transport-neutral [`StreamEvent`] (sim-time key,
+/// discriminant tag, JSON body). Returns `None` only if serialization fails —
+/// the event is then dropped (rather than failing the tick) but logged, so a
+/// new event type with a non-serializable field surfaces instead of silently
+/// vanishing from the stream.
+fn to_stream_event(e: &ProbeEvent) -> Option<StreamEvent> {
+    match serde_json::to_string(e) {
+        Ok(payload) => Some(StreamEvent::new(
+            e.sim_time().as_ms(),
+            ProbeEvent::type_name(e),
+            payload,
+        )),
+        Err(err) => {
+            tracing::warn!(
+                "dropping event `{}` from the stream — serialize failed: {err}",
+                ProbeEvent::type_name(e)
+            );
+            None
+        }
     }
 }
 
@@ -633,7 +695,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_then_cancel_over_the_command_channel() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20));
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
 
         // Submit.
         let (tx, rx) = oneshot::channel();
@@ -684,7 +746,7 @@ mod tests {
 
     #[tokio::test]
     async fn fanout_broadcasts_updates() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20));
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
         let mut rx = handle.updates.subscribe();
         // A tick should broadcast within a few periods.
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -692,5 +754,46 @@ mod tests {
             .expect("an update within 2s")
             .expect("broadcast ok");
         assert!(update.sim_time_ms > 0);
+    }
+
+    #[tokio::test]
+    async fn fresh_events_publish_to_the_stream() {
+        use probe_event_stream::MemoryStream;
+
+        let stream = Arc::new(MemoryStream::new());
+        let handle = spawn_fleet_loop(
+            runtime(),
+            Duration::from_millis(20),
+            Some(stream.clone() as Arc<dyn EventStream>),
+        );
+
+        // Submit a mission so the fleet emits a MissionStarted event.
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::SubmitMission {
+                mission: Box::new(a_mission()),
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap().expect("submit ok");
+
+        // The decoupled publisher should land the event within a few ticks.
+        let deadline = Duration::from_secs(2);
+        let started = tokio::time::timeout(deadline, async {
+            loop {
+                if stream.snapshot().iter().any(|e| e.kind == "MissionStarted") {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(started.is_ok(), "MissionStarted should reach the stream");
+
+        // The published payload is the event's JSON (Live Rewind read-back).
+        let rewind = stream.read_range(0, u64::MAX, 0).await.unwrap();
+        assert!(rewind.iter().all(|e| e.payload.contains("\"type\"")));
     }
 }
