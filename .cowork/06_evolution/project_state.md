@@ -86,7 +86,18 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#073 종결: TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 Fleet Server MVP 9/9 종결.** **#074 시작점 = 다음 활성 Milestone 선정** — MS-005 종결로 dep MS-005 마일스톤 unblock: **MS-007 Solution Client**(React+WASM 6뷰, RSK-010/RV-103-02 UI 소비 포함) / **MS-011 External Integration Framework**(통신/서비스 Port·어댑터). Human 우선순위 결정 필요. 후속 이월(저심각): TASK-134 고급 traffic(priority/예약/head-on 데드락), TASK-104 실드라이버(FINETECH/In2Power)·Releasing 타임아웃·opportunity charging, e2e 테스트 헬퍼 `tests/support.rs` 추출(2번째 통합 테스트 생길 때).
+**#073 종결: TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 Fleet Server MVP 9/9 종결.**
+
+**#074 시작점 = ① `.cowork` 문서 군살 빼기(다이어트)(먼저) → ② MS-007 Solution Client 착수(그다음).** (Human 지시 #073, 2026-06-30)
+
+**① `.cowork` 문서 군살 빼기(다이어트) — "무거운 가방 가볍게" 1회 패스, 신규 사실 추가 없이 구조/분량만 정리.**
+- **동기:** `project_state.md`가 **~57.7k 토큰(117KB, 397줄)**, "한 줄 상태"가 **9,944자**, "상태" 필드 4,684자 — 매 세션 1회 읽기 상한(25k) 초과로 페이지 분할 필요 + 신호 대 잡음 저하(상태 인덱스가 과거 서사로 비대). 매 세션 append 구조라 단조 증가 → 지금 정리하면 30분, 2배 되면 복구 작업.
+- **범위:** project_state.md뿐 아니라 **`.cowork` 전반** 점검. 우선순위: (a) project_state.md — 핵심 필드의 과거 세션 누적 서술(#068~#072 등)을 `state_archive.md`(또는 `imported_context/`)로 이관, 본문엔 현재+최근 1~2세션+다음 시작점만. (b) task_registry.md / milestone_registry.md — Done Task의 거대 셀 상세를 아카이브/Task 문서로 위임. (c) knowledge_base / risk_register 등 비대 여부 점검.
+- **가드레일(중요):** 이걸 "문서 체계 개편/거버넌스 변경"으로 키우지 말 것. **분량·구조만** 줄이고 끝. 문서 역할(Governance/Canonical/Registry) 자체는 손대지 않음. ADR/룰북 무변경. 1세션 내 종료.
+
+**② MS-007 Solution Client — 얇은 수직 슬라이스부터.** dep MS-005 충족(unblock). 첫 목표는 6뷰 전부가 아니라 **백엔드 스택을 처음으로 한 줄로 꿰는 가장 얇은 슬라이스**(예: fleet WS/gRPC → 실시간 로봇 위치 1뷰 렌더). 공백 뒤 "보이는 결과"로 모멘텀 회복 + RSK-010/RV-103-02(UI 소비로 풀리는 항목) 착수 가능. (대안 MS-011 External Integration은 추가 백엔드 배관이라 후순위 권장.)
+
+**후속 이월(저심각):** TASK-134 고급 traffic(priority/예약/head-on 데드락), TASK-104 실드라이버(FINETECH/In2Power)·Releasing 타임아웃·opportunity charging, e2e 테스트 헬퍼 `tests/support.rs` 추출(2번째 통합 테스트 생길 때).
 
 - ✅ **완료(#073): TASK-051 Fleet Server E2E** — `servers/fleet/tests/e2e.rs` 신규(통합 테스트, 추가 의존성 0). **async(FleetRuntime+SimAdapter, 실 물리) 5종**: 미션 완주+ZoneEntryGranted / 충전 사이클(20%→≥90%·ChargingStarted+Completed·charger Available 복귀) / 미션+충전 동시 / zone 경합 2/2 완주(데드락 없음) / 미션 취소→Cancelled. **sync(FleetServer+ScriptedPort, 결정 드라이버) 5종**: 미션 라이프사이클 / 취소→CancelTask interrupt+Cancelled / 저SoC reserve+nav-to-dock dispatch / healthy 미충전 / zone 경합 r2 Pause+ZoneEntryGranted. **설계 사실**: sync tick은 advance 미호출+세션 mut 미노출 → sim 물리 미구동(실 어댑터 I/O-driven·advance no-op), 상태 주입 방식이 sync E2E 정석. **Sage 리뷰(/code-review high, 4 finder)**: CONFIRMED 2 수정(불필요 `#[allow(dead_code)]` 제거·sync 경합 단언 r1=0/r2=1 강화), REFUTED(충전 타이밍 오산·cancel 동기 전이·spec 실사용·헬퍼 doc-comment 비대상), 이월(실시간 sleep=기존 runtime.rs 관례·헬퍼 중복). 62 tests(52 lib + 10 e2e), clippy 0, fmt clean. **→ MS-005 MVP 종결.**
 
