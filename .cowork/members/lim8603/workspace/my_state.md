@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress, #070)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). TASK-044~048 Done + **TASK-049 코어/async/(d)/(c)/잔여5종 + 리뷰5수정 Done(Review Pass→Done 후보)**. 다음: TASK-049 Done 또는 TASK-050(Redis)/104/051 |
-| 마지막 갱신일 | 2026-06-29 (#070) |
-| 참조 세션 로그 | session_2026-06-29_001.md (#070) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress, 7/9, #071)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). **TASK-044~050 Done**(049/050 Review Pass #071). 다음: **TASK-104(Charger)** 또는 **051(E2E)** |
+| 마지막 갱신일 | 2026-06-30 (#071) |
+| 참조 세션 로그 | session_2026-06-30_001.md (#071) |
 
 ---
 
@@ -20,7 +20,8 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 진행률 | 블로커 |
 |---------|------|----------------|------|--------|--------|
-| TASK-049 | Fleet Server 조립 (런타임 코어 + async Actor + planner/traffic 자동결선 + WebSocket/gRPC) | MS-005 | **In Progress (Review Pass→Done 후보, #070)** | 95% (코어/async/(d)per-hop/(c)WS·gRPC + 잔여5종(hard-cancel/리치status/ShutdownFleet/Fast Path 실반응/probe-clock) + `/code-review high` 5수정. default 44/serve 46, clippy 0. 4 RPC 타 마일스톤 unimplemented. 리뷰 노트 3건 이월) | 없음 (Smart App Control off 권고) |
+| TASK-049 | Fleet Server 조립 (런타임 코어 + async Actor + planner/traffic 자동결선 + WebSocket/gRPC) | MS-005 | **Done (2026-06-30 #071, Sage Review Pass)** | 100% (코어/async/(d)per-hop/(c)WS·gRPC + 잔여5종 + `/code-review high` 5수정. SAC off 확정 후 클린 빌드 그린: default 44/serve 46, clippy 0. 4 RPC 타 마일스톤 unimplemented. 리뷰 노트 3건 저심각 이월→TASK-134/135) | 없음 |
+| TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-005 | **Done (2026-06-30 #071, Review Pass)** | 100% (ADR-003 layer 2 MVP=Producer+Live Rewind seam. 포트 `probe-event-stream` + 어댑터 `probe-event-stream-redis`(XADD/XRANGE 캐시드 conn) + serve.rs 디커플링 publisher(bounded mpsc→XADD 베스트에포트) + bin REDIS_URL 게이트 + deploy redis. port 3/adapter 3(WSL 라이브 라운드트립 실측)/serve 47, clippy 0. `/code-review high` 4수정. 이월: 단조성 run-scoped key·final-drain·TimescaleDB/File SSOT 후속) | 없음 |
 | TASK-123A | Clippy Drift Cleanup — Phase A (Policy & Convention) | MS-004 (Infra/Quality) | **Done** | 100% | 없음 |
 | TASK-123B | Clippy Drift Cleanup — Phase B (Workspace Auto-fix Pass) | MS-004 (Infra/Quality) | **Done** | 100% (537→247) | 없음 |
 | TASK-123C | Clippy Drift Cleanup — Phase C (probe-device + probe-math) | MS-004 (Infra/Quality) | **Done** | 100% (13→0) | 없음 |
