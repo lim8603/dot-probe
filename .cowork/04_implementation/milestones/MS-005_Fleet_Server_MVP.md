@@ -12,7 +12,7 @@
 | 관련 Intent | INT-004 (Fleet Management) |
 | 관련 ADR | ADR-016 (Probe Variant Hexagonal — 현 구조 권위), ADR-017 (Simulation — Fleet sim-agnostic), ADR-003 (EventLog Pipeline), ADR-006 (Robot Port Architecture — ADR-016 으로 hard reset), ADR-013 (Superseded by ADR-016) |
 | 의존 | MS-001, MS-004 |
-| 상태 | In Progress (7/9 Done — TASK-044~050 Done #071; 잔여 TASK-104/051) |
+| 상태 | In Progress (8/9 Done — TASK-044~050 + 104 Done #072; 잔여 TASK-051 E2E만) |
 | Task 범위 | TASK-044 ~ TASK-051 + TASK-104 |
 
 ---
@@ -51,7 +51,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | TASK-048 | probe-traffic-basic (참조 구현) | Forge | **Done (#069)** | `BasicTrafficManager` 1구역 1로봇(occupancy 기반 순수함수). TrafficContext에 occupancy seam 확장. 6 tests, clippy 0 |
 | TASK-049 | Fleet Server 조립 (ports 계약 + plugins 구현 + core 커널 + WebSocket) | Forge | **Done (#071, Sage Review Pass)** | servers/fleet 런타임 코어(#069): Dual-Loop 틱 + RobotSession + Supervisor + 3 plugin 결선 + **RSK-011 RobotHealthSnapshot atomic-swap** + EventLog. async 런타임 슬라이스(#070): `FleetCore`(순수 결정 코어) 추출 → `FleetServer`(동기)/`FleetRuntime`(async, 퍼-로봇 RobotActor + watch/mpsc, ADR-015 §2~§5) 공유. 브리지=sub-tick 폴링(KB #8). Fast Path seam + `interrupt_robot`(§10) + 포트 `advance()` sim-agnostic seam. (d) planner/traffic 자동결선 슬라이스(#070): Optional `with_world`(graph+zones) + `RouteGraph::nearest_node` + `WorldContext`(zone_of/next_hop_zone) + per-hop traffic 게이팅(occupancy/next-hop request→Grant=ZoneEntryGranted+Resume/Wait·Deny=Pause) + plan-at-dispatch(route 저장·spec 부착). `examples/serve.rs` 4노드 2로봇 큐잉 2/2 완주. (c) WebSocket+gRPC 슬라이스(#070): `serve` 피처(protoc 게이팅) — Command 채널(tick 단독 FleetRuntime + mpsc 명령 + broadcast fanout) + `FleetGrpc`(FleetService SubmitMission/CancelMission/GetFleetStatus 실구현) + axum `/ws` positions/events + `bin/serve.rs`. 도메인 MissionState::Cancelled + cancel_mission. 오케스트레이션 포트 `: Send`. **잔여 5종 + 리뷰(#070):** hard-cancel(task_robot→CancelTask), GetFleetStatus 리치+GetMissionStatus, ShutdownFleet, **Fast Path 실반응**(broadcast estop 버스, fail-safe), **probe-clock**(SimClock rate/pause). 4 RPC 타 마일스톤 unimplemented. `/code-review high` 5수정. default 44/serve 46, clippy 0, fmt clean. **Review Pass→Done 후보.** 잔여(후속): per-hop 재계획·데드락(TASK-134/135), 리뷰 노트 3건 |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | Forge | **Done (#071, Review Pass)** | ADR-003 layer 2 MVP=Producer+Live Rewind seam. 포트 `probe-event-stream`(EventStream publish/read_range + MemoryStream) + 어댑터 `probe-event-stream-redis`(XADD/XRANGE, 캐시드 conn) + serve.rs 디커플링 publisher(bounded mpsc→XADD, 베스트에포트) + bin REDIS_URL 게이트 + deploy redis. WSL 라이브 라운드트립 실측. `/code-review high` 4수정. TimescaleDB consumer/File SSOT는 후속 |
-| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | Planned | BmsPort 연동 (구 TASK-050A) — **RSK-010 해소 지점** (charging-session-aware alarm routing) |
+| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | Forge | **Done (Part A/B/C/D, #072)** | A `ports/probe-charger` / B RSK-010 expected_interlock(Closed) / C RSK-012 max_regen_accel+ADR-005 Amd#4(Closed) / **D FleetCore 전용 에너지 정책** — charger 레지스트리 + ChargeAssignment 상태머신(저SoC→reserve→dock→charge→SoC목표→release→복귀), 커널 ChargingStarted/Completed, sim charge 거동, `SimAdapter` battery 보고 버그수정. 예제 충전 사이클 실측. 실드라이버(FINETECH/In2Power)는 후속 |
 | TASK-051 | Fleet Server E2E 테스트 | Sage | Planned | 전체 플로우 검증 |
 
 ---

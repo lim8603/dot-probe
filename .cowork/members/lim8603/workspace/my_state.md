@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress, 7/9, #071)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). **TASK-044~050 Done**(049/050 Review Pass #071). 다음: **TASK-104(Charger)** 또는 **051(E2E)** |
-| 마지막 갱신일 | 2026-06-30 (#071) |
-| 참조 세션 로그 | session_2026-06-30_001.md (#071) |
+| 활성 Milestone | **MS-005 Fleet Server MVP (In Progress, 8/9, #072)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). **TASK-044~050 + 104 Done**. 다음: **TASK-051 E2E**(MS-005 9/9 종결) |
+| 마지막 갱신일 | 2026-06-30 (#072) |
+| 참조 세션 로그 | session_2026-06-30_002.md (#072) |
 
 ---
 
@@ -22,7 +22,8 @@
 |---------|------|----------------|------|--------|--------|
 | TASK-049 | Fleet Server 조립 (런타임 코어 + async Actor + planner/traffic 자동결선 + WebSocket/gRPC) | MS-005 | **Done (2026-06-30 #071, Sage Review Pass)** | 100% (코어/async/(d)per-hop/(c)WS·gRPC + 잔여5종 + `/code-review high` 5수정. SAC off 확정 후 클린 빌드 그린: default 44/serve 46, clippy 0. 4 RPC 타 마일스톤 unimplemented. 리뷰 노트 3건 저심각 이월→TASK-134/135) | 없음 |
 | TASK-050 | Redis Stream 연동 (실시간 이벤트 팬아웃) | MS-005 | **Done (2026-06-30 #071, Review Pass)** | 100% (ADR-003 layer 2 MVP=Producer+Live Rewind seam. 포트 `probe-event-stream` + 어댑터 `probe-event-stream-redis`(XADD/XRANGE 캐시드 conn) + serve.rs 디커플링 publisher(bounded mpsc→XADD 베스트에포트) + bin REDIS_URL 게이트 + deploy redis. port 3/adapter 3(WSL 라이브 라운드트립 실측)/serve 47, clippy 0. `/code-review high` 4수정. 이월: 단조성 run-scoped key·final-drain·TimescaleDB/File SSOT 후속) | 없음 |
-| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | MS-005 | **In Progress (Part A/B/C Done #071)** | 75% (Part A `aa2836f`: `ports/probe-charger` 9 tests. Part B `00f1b53`(RSK-010 Closed): `is_expected_charging_interlock` 플래그—grade Emergency 유지(모션 0)+표현 플래그, 안전 회귀 회피, UI=MS-007. Part C `9313e94`(RSK-012 Closed, ADR-005 Amendment #4): `MotionEnvelope.max_regen_accel`+CCL 결선+shaper 정상감속 캡, 비상정지=기계식 브레이크. 8 tests, 381 회귀 0. **잔여 Part D**(FleetCore 에너지 정책+sim 충전) + **TASK-051 E2E**) | 없음 |
+| TASK-104 | ChargerPort + WirelessChargerPort + 충전 스케줄링 | MS-005 | **Done (Part A/B/C/D #072)** | 100% (Part A `aa2836f` `ports/probe-charger`. Part B `00f1b53`(RSK-010 Closed) expected_interlock. Part C `9313e94`(RSK-012 Closed, ADR-005 Amd#4) max_regen_accel. **Part D #072: FleetCore 전용 에너지 정책** — charger 레지스트리+ChargeAssignment 상태머신(저SoC→reserve→dock→charge→SoC목표→release→복귀), 커널 ChargingStarted/Completed, sim charge 거동, `SimAdapter` battery 보고 버그수정. fleet_core+6/sim+1/event+2, clippy 0, 워크스페이스 0 failed, 예제 20%→100% 실측. 실드라이버(FINETECH/In2Power)는 후속) | 없음 |
+| TASK-051 | Fleet Server E2E 테스트 | MS-005 | **Planned (다음 시작점 #073)** | 충전 사이클 + fleet 전체 플로우. dep TASK-049/104 충족 | 없음 |
 | TASK-123A | Clippy Drift Cleanup — Phase A (Policy & Convention) | MS-004 (Infra/Quality) | **Done** | 100% | 없음 |
 | TASK-123B | Clippy Drift Cleanup — Phase B (Workspace Auto-fix Pass) | MS-004 (Infra/Quality) | **Done** | 100% (537→247) | 없음 |
 | TASK-123C | Clippy Drift Cleanup — Phase C (probe-device + probe-math) | MS-004 (Infra/Quality) | **Done** | 100% (13→0) | 없음 |
