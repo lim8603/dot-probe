@@ -36,7 +36,7 @@ pub use kinematics::{
 };
 pub use mapping::{
     InterlockViolation, bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
-    contactor_state_to_grade,
+    contactor_state_to_grade, is_expected_charging_interlock,
 };
 pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
 pub use motor::{MotorController, SteeringReadiness, SteeringServo};

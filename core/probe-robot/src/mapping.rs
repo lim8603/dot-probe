@@ -185,6 +185,30 @@ pub fn check_interlocks(
     None
 }
 
+/// Whether the active charge-contactor interlock is an **expected charging
+/// session** rather than a fault (RSK-010).
+///
+/// True when the charge contactor is conducting *and* the BMS reports an active
+/// charging session ([`ChargeState::Charging`]) — i.e. the robot is parked and
+/// plugged in, charging normally. A conducting charge contactor *without* an
+/// active charging session (welded contact, unexpected coupling, BMS idle /
+/// discharging) returns `false` — that is a genuine electrical hazard.
+///
+/// # This is presentation metadata only — motion stays gated
+///
+/// The [`ChargeContactorConducting`](InterlockViolation::ChargeContactorConducting)
+/// interlock still forces motion to zero through the unchanged `Emergency`
+/// alarm grade (`SafetySpeedLimit::for_grade(Emergency)` = full stop): a robot
+/// must never drive while electrically coupled to a charger. This flag does
+/// **not** lower the safety grade or relax the interlock. It lets the fleet /
+/// control UI render a normally-charging robot as "Charging" instead of a red
+/// `Emergency` *fault* alarm (RSK-010: the interlock intent is correct, only
+/// the presentation contract was missing).
+#[must_use]
+pub fn is_expected_charging_interlock(battery: &BatteryStatus, bank: &ContactorBankStatus) -> bool {
+    bank.charge_conducting() && battery.charge_state == ChargeState::Charging
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,5 +540,67 @@ mod tests {
         ] {
             assert_eq!(v.grade(), AlarmGrade::Emergency);
         }
+    }
+
+    // ── Expected charging interlock (RSK-010) ─────────────────────────
+
+    #[test]
+    fn expected_charging_interlock_true_when_conducting_and_charging() {
+        // Parked + plugged in + BMS charging = the normal charging session.
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Charging,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        // The interlock still trips (motion stays gated) ...
+        assert_eq!(
+            check_interlocks(&battery, &bank),
+            Some(InterlockViolation::ChargeContactorConducting),
+        );
+        // ... but it is flagged as an EXPECTED charging interlock.
+        assert!(is_expected_charging_interlock(&battery, &bank));
+    }
+
+    #[test]
+    fn expected_charging_interlock_false_when_conducting_but_not_charging() {
+        // Conducting charge contactor without an active charging session
+        // (welded contact / unexpected coupling) is a genuine hazard.
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        for state in [
+            ChargeState::Idle,
+            ChargeState::Discharging,
+            ChargeState::Fault,
+        ] {
+            let battery = BatteryStatus {
+                charge_state: state,
+                ..BatteryStatus::UNKNOWN
+            };
+            assert!(
+                !is_expected_charging_interlock(&battery, &bank),
+                "charge_state {state:?} with a closed contactor must NOT be expected",
+            );
+        }
+    }
+
+    #[test]
+    fn expected_charging_interlock_false_when_contactor_open() {
+        // Charging current can flow with the *charge* contactor open during
+        // regen; without a conducting charge contactor there is no interlock
+        // to explain, so the flag is false.
+        let battery = BatteryStatus {
+            charge_state: ChargeState::Charging,
+            ..BatteryStatus::UNKNOWN
+        };
+        let bank = ContactorBankStatus {
+            charge_state: Some(ContactorState::Open),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        assert!(!is_expected_charging_interlock(&battery, &bank));
     }
 }
