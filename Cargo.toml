@@ -24,6 +24,7 @@ members = [
     "ports/probe-recording",
     "ports/probe-orchestration",
     "ports/probe-event-stream",
+    "ports/probe-charger",
     # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (Port type in package prefix)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",

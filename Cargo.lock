@@ -1558,6 +1558,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-charger"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "probe-clock"
 version = "0.1.0"
 dependencies = [
