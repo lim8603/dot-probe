@@ -13,6 +13,10 @@ pub(crate) struct SimRobotConfig {
     pub theta: f64,
     pub max_velocity: f64,
     pub battery_drain_per_ms: f64,
+    /// Battery gain per millisecond while executing a `"charge"` task.
+    pub charge_rate_per_ms: f64,
+    /// Initial battery level (0.0 – 1.0).
+    pub initial_battery: f64,
     pub seed: u64,
 }
 
@@ -36,6 +40,7 @@ pub struct SimRobot {
     // Configuration
     pub(crate) max_velocity: f64,
     pub(crate) battery_drain_per_ms: f64,
+    pub(crate) charge_rate_per_ms: f64,
 
     // Runtime
     pub(crate) battery: f64,
@@ -77,7 +82,8 @@ impl SimRobot {
             velocity: 0.0,
             max_velocity: config.max_velocity,
             battery_drain_per_ms: config.battery_drain_per_ms,
-            battery: 1.0,
+            charge_rate_per_ms: config.charge_rate_per_ms,
+            battery: config.initial_battery.clamp(0.0, 1.0),
             mode: RobotOperatingMode::Idle,
             current_task: None,
             pending_events: Vec::new(),
@@ -172,11 +178,22 @@ impl SimRobot {
             return;
         }
 
-        // Battery drain
-        self.battery = (self.battery - self.battery_drain_per_ms * delta_ms as f64).max(0.0);
+        // While charging, the battery gains charge; otherwise it drains.
+        let charging = self
+            .current_task
+            .as_ref()
+            .is_some_and(|t| t.task_type == "charge");
+        if charging {
+            self.battery = (self.battery + self.charge_rate_per_ms * delta_ms as f64).min(1.0);
+        } else {
+            self.battery = (self.battery - self.battery_drain_per_ms * delta_ms as f64).max(0.0);
+        }
 
         match self.mode {
             RobotOperatingMode::Navigating => self.tick_navigate(delta_ms),
+            // A `"charge"` task stays parked at the dock and never self-completes:
+            // the fleet energy policy stops it (CancelTask) once `SoC` hits target.
+            RobotOperatingMode::Working if charging => self.tick_charge(delta_ms),
             RobotOperatingMode::Working => self.tick_work(delta_ms),
             _ => {
                 self.velocity = 0.0;
@@ -269,6 +286,23 @@ impl SimRobot {
         }
     }
 
+    /// A parked charge task: hold position while the battery (raised in
+    /// [`tick`](Self::tick)) climbs, reporting `SoC` as progress. It never
+    /// self-completes — the fleet ends the cycle with a `CancelTask` interrupt
+    /// once it observes the target `SoC` (fleet-driven termination).
+    fn tick_charge(&mut self, delta_ms: u64) {
+        let battery = self.battery;
+        let Some(task) = self.current_task.as_mut() else {
+            return;
+        };
+        task.elapsed_ms += delta_ms;
+        self.velocity = 0.0;
+        self.pending_events.push(SimEvent::TaskProgress {
+            task_id: task.task_id,
+            progress: battery.clamp(0.0, 1.0),
+        });
+    }
+
     fn parse_target(&self, task: &TaskSpec) -> (f64, f64) {
         let target_x = task
             .parameters
@@ -300,6 +334,8 @@ mod tests {
             theta: 0.0,
             max_velocity: 1.0,
             battery_drain_per_ms: 0.000_001,
+            charge_rate_per_ms: 0.000_2,
+            initial_battery: 1.0,
             seed: 42,
         })
     }
@@ -370,6 +406,39 @@ mod tests {
         let mut robot = make_robot();
         robot.tick(1_000_000);
         assert!(robot.battery < 1.0);
+    }
+
+    #[test]
+    fn charge_task_raises_battery_and_does_not_self_complete() {
+        let mut robot = SimRobot::new(SimRobotConfig {
+            robot_id: Uuid::new_v4(),
+            capabilities: Capabilities::new(),
+            x: 0.0,
+            y: 0.0,
+            theta: 0.0,
+            max_velocity: 1.0,
+            battery_drain_per_ms: 0.000_001,
+            charge_rate_per_ms: 0.001,
+            initial_battery: 0.2,
+            seed: 1,
+        });
+        let charge = TaskSpec::new(Uuid::new_v4(), "charge");
+        assert!(robot.accept_task(&charge));
+        assert_eq!(robot.mode, RobotOperatingMode::Working);
+        let before = robot.battery;
+
+        // Many ticks: battery climbs (toward the 1.0 cap) but the task never
+        // self-completes — the fleet ends it with CancelTask.
+        for _ in 0..50 {
+            robot.tick(100);
+        }
+        assert!(robot.battery > before, "charging should raise the battery");
+        assert!(robot.battery <= 1.0);
+        assert!(
+            robot.current_task.is_some(),
+            "charge task must not self-complete"
+        );
+        assert_eq!(robot.mode, RobotOperatingMode::Working);
     }
 
     // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
@@ -477,6 +546,8 @@ mod tests {
                 theta: 0.0,
                 max_velocity: 1.0,
                 battery_drain_per_ms: 0.000_001,
+                charge_rate_per_ms: 0.000_2,
+                initial_battery: 1.0,
                 seed,
             });
             let task = navigate_task(3.0, 4.0);

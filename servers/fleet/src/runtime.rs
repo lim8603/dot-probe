@@ -308,6 +308,34 @@ impl FleetRuntime {
         self
     }
 
+    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    #[must_use]
+    pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {
+        self.core.register_charger(charger);
+        self
+    }
+
+    /// Register a charge station in place.
+    pub fn register_charger(&mut self, charger: Box<dyn probe_charger::ChargerPort>) {
+        self.core.register_charger(charger);
+    }
+
+    /// Set the energy-policy `SoC` thresholds (charge at/below `low_soc`, stop at
+    /// `target_soc`).
+    #[must_use]
+    pub fn with_energy_policy(mut self, low_soc: f64, target_soc: f64) -> Self {
+        self.core.set_energy_policy(low_soc, target_soc);
+        self
+    }
+
+    /// Snapshot of every registered charger (id + readout) — for status/fanout.
+    #[must_use]
+    pub fn charger_readouts(
+        &self,
+    ) -> Vec<(probe_charger::ChargerId, probe_charger::ChargerReadout)> {
+        self.core.charger_readouts()
+    }
+
     /// Register a robot, spawning its Actor task. Returns the robot id.
     pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
@@ -481,6 +509,7 @@ impl FleetRuntime {
                     capabilities: handle.capabilities.clone(),
                     available: report.snapshot.is_available(),
                     tripped: report.consecutive_failures >= self.threshold,
+                    battery: report.snapshot.health.battery,
                     position: (report.snapshot.x, report.snapshot.y),
                     task_events: events_by_robot.remove(&handle.robot_id).unwrap_or_default(),
                 }

@@ -20,6 +20,11 @@ pub struct SimAdapterConfig {
     pub max_velocity: f64,
     /// Battery drain per millisecond. Default: 0.000001.
     pub battery_drain_per_ms: f64,
+    /// Battery gain per millisecond while executing a `"charge"` task.
+    /// Default: 0.0002 (≈0.6 `SoC` in 3 s).
+    pub charge_rate_per_ms: f64,
+    /// Initial battery level (0.0 – 1.0). Default: 1.0.
+    pub initial_battery: f64,
     /// Seed for deterministic RNG.
     pub seed: u64,
 }
@@ -35,6 +40,8 @@ impl SimAdapterConfig {
             initial_theta: 0.0,
             max_velocity: 1.5,
             battery_drain_per_ms: 0.000_001,
+            charge_rate_per_ms: 0.000_2,
+            initial_battery: 1.0,
             seed,
         }
     }
@@ -50,6 +57,21 @@ impl SimAdapterConfig {
     #[must_use]
     pub fn with_max_velocity(mut self, v: f64) -> Self {
         self.max_velocity = v;
+        self
+    }
+
+    /// Set the initial battery level (0.0 – 1.0) — e.g. to start a robot low
+    /// enough to trigger the fleet's charge policy.
+    #[must_use]
+    pub fn with_initial_battery(mut self, battery: f64) -> Self {
+        self.initial_battery = battery;
+        self
+    }
+
+    /// Set the battery gain per millisecond while charging.
+    #[must_use]
+    pub fn with_charge_rate(mut self, charge_rate_per_ms: f64) -> Self {
+        self.charge_rate_per_ms = charge_rate_per_ms;
         self
     }
 }
@@ -94,6 +116,8 @@ impl SimAdapter {
             theta: config.initial_theta,
             max_velocity: config.max_velocity,
             battery_drain_per_ms: config.battery_drain_per_ms,
+            charge_rate_per_ms: config.charge_rate_per_ms,
+            initial_battery: config.initial_battery,
             seed: config.seed,
         });
 
@@ -146,13 +170,19 @@ impl SimAdapter {
         for event in self.robot.drain_events() {
             match event {
                 SimEvent::StateUpdated => {
-                    let _ = self.state_tx.send(RobotStateUpdated::new(
+                    let mut state = RobotStateUpdated::new(
                         self.robot.robot_id,
                         self.robot.x,
                         self.robot.y,
                         self.robot.theta,
                         self.robot.mode,
-                    ));
+                    );
+                    // Report the live battery + velocity so the Fleet's digital
+                    // twin (and the energy policy's low-`SoC` detection) sees the
+                    // real values rather than the `new()` defaults.
+                    state.velocity = self.robot.velocity;
+                    state.set_battery(self.robot.battery);
+                    let _ = self.state_tx.send(state);
                 }
                 SimEvent::TaskStarted { task_id } => {
                     let _ = self.event_tx.send(RobotTaskEvent::TaskStarted {

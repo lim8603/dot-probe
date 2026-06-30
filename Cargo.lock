@@ -1679,6 +1679,7 @@ name = "probe-fleet-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "probe-charger",
  "probe-clock",
  "probe-event",
  "probe-event-stream",

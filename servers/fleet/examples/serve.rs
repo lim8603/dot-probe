@@ -1,16 +1,17 @@
-//! Fleet Server async runtime demo (TASK-049 slice).
+//! Fleet Server async runtime demo (TASK-049 + TASK-104 Part D).
 //!
 //! Wires the async [`FleetRuntime`] (one tokio Actor per robot, ADR-015 §2–§5)
 //! to in-process simulated robots ([`SimAdapter`] from `probe-fleet-interface-stub`)
-//! over a small line world `A—M—B—C` with one zone per node. Both robots start
-//! at `A` and head the same way to **different** destinations (robot 1 → `C`,
-//! robot 2 → `B`), so they **queue one zone at a time**: the per-hop traffic
-//! gate grants the leader and pauses the follower until each zone frees
-//! (ADR-015 §1), and both still complete (no head-on deadlock).
+//! over a small line world `A—M—B—C` with one zone per node. It shows two things
+//! at once:
 //!
-//! Demonstrates the in-tick planner + traffic auto-wiring (TASK-049 part d): the
-//! tick snaps each robot pose to a route node, plans `A→M→B`, and arbitrates the
-//! per-hop zone entries — emitting `ZoneEntryGranted` events along the way.
+//! - **Operator work + traffic (TASK-049):** robot 1 runs a nav mission `A→B`,
+//!   with the per-hop traffic gate arbitrating zone entries (`ZoneEntryGranted`).
+//! - **Energy policy (TASK-104 Part D):** robot 2 starts at 20% `SoC` with *no*
+//!   mission. The fleet detects the low charge, reserves the charger at `C`,
+//!   drives the robot there, charges it to target, then releases the charger —
+//!   emitting `ChargingStarted` / `ChargingCompleted`. Charging is fleet-managed
+//!   housekeeping, pinned to that robot (it never takes operator work).
 //!
 //! The runtime stays **sim-agnostic**: it only talks to the `FleetInterfacePort`;
 //! the simulator advances through the port's `advance` hook.
@@ -21,6 +22,7 @@
 //! cargo run -p probe-fleet-server --example serve
 //! ```
 
+use probe_charger::StubCharger;
 use probe_event::ProbeEvent;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
@@ -32,10 +34,14 @@ use probe_world::{Direction, Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zo
 use uuid::Uuid;
 
 fn node(id: &str, x: f64) -> RouteNode {
+    node_at(id, x, 0.0)
+}
+
+fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {
         id: id.to_string(),
         label: None,
-        position: Pose::new(x, 0.0, 0.0),
+        position: Pose::new(x, y, 0.0),
         constraints: vec![],
     }
 }
@@ -62,33 +68,44 @@ fn zone(id: &str, x0: f64, x1: f64) -> Zone {
     }
 }
 
-/// Line world `A(0) — M(10) — B(20) — C(30)` with one zone per node.
+/// Line world `A(0) — M(10) — B(20)` with a charge-dock branch `D(10, 8)` off
+/// `M`, one zone per node. The dock hangs off `M` (not at the line's end) so the
+/// charging robot's path `A→M→D` never crosses the zone where the mission robot
+/// parks at `B` — avoiding the basic traffic manager's 1-zone-1-robot block.
 fn line_world() -> (RouteGraph, Vec<Zone>) {
     let graph = RouteGraph::from_nodes_and_links(
         vec![
             node("A", 0.0),
             node("M", 10.0),
             node("B", 20.0),
-            node("C", 30.0),
+            node_at("D", 10.0, 8.0),
         ],
         &[
             link("AM", "A", "M"),
             link("MB", "M", "B"),
-            link("BC", "B", "C"),
+            link("MD", "M", "D"),
         ],
     );
     let zones = vec![
         zone("ZA", -5.0, 5.0),
         zone("ZM", 5.0, 15.0),
         zone("ZB", 15.0, 25.0),
-        zone("ZC", 25.0, 35.0),
+        // Dock zone around D(10, 8) — above the main line's y∈[-5, 5] band.
+        Zone {
+            id: "ZD".to_string(),
+            label: None,
+            polygon: Polygon::new(vec![[5.0, 5.0], [15.0, 5.0], [15.0, 11.0], [5.0, 11.0]]),
+            tags: vec![],
+            rules_ref: None,
+            work_instruction_ref: None,
+        },
     ];
     (graph, zones)
 }
 
 fn nav_caps() -> Capabilities {
     let mut caps = Capabilities::new();
-    caps.add(capability::NAVIGATION);
+    caps.add(capability::NAVIGATION).add(capability::DOCKING);
     caps
 }
 
@@ -113,51 +130,87 @@ async fn main() {
         Box::new(AstarRouter::new(graph.clone())),
         Box::new(BasicTrafficManager::new()),
     )
-    .with_world(graph, zones);
+    .with_world(graph, zones)
+    // A charge station at the dock node D (10, 8); charge an idle robot at/below
+    // 25% `SoC`, stop at 90%.
+    .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
+    .with_energy_policy(0.25, 0.9);
 
-    // Two robots starting in zone ZA, leader (robot 1) → C, follower → B. They
-    // queue one zone at a time and both finish in distinct end zones.
-    let plan = [("C", 30.0, 0.0_f64), ("B", 20.0, 1.0)];
-    for (idx, &(target, tx, lane)) in plan.iter().enumerate() {
-        let seed = 7 + u64::try_from(idx).unwrap_or(0);
-        let config = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), seed)
-            .with_position(0.0, lane, 0.0)
-            .with_max_velocity(8.0);
-        runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(config))));
-        runtime
-            .submit_mission(nav_mission(target, tx, lane))
-            .expect("submit mission");
-    }
-    let robots = plan.len();
-    println!(
-        "registered {robots} robots heading from A (robot 1→C, robot 2→B), queueing through zones"
-    );
+    // Robot 1: healthy, runs a nav mission A→B.
+    let healthy = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
+        .with_position(0.0, 0.0, 0.0)
+        .with_max_velocity(8.0);
+    let healthy_id = healthy.robot_id;
+    runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(healthy))));
+    runtime
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("submit mission");
 
-    // Drive the 5 Hz tick until both missions complete (bounded).
+    // Robot 2: starts at 20% `SoC` with NO mission → the fleet sends it to charge
+    // at C (a fast charge rate keeps the demo short).
+    let low = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
+        .with_position(0.0, 1.0, 0.0)
+        .with_max_velocity(8.0)
+        .with_initial_battery(0.2)
+        .with_charge_rate(0.002);
+    let low_id = low.robot_id;
+    runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(low))));
+
+    println!("robot 1 → nav mission A→B; robot 2 (20% `SoC`) → fleet-managed charge at dock D");
+
+    // Drive the 5 Hz tick until the mission completes AND the charge cycle ends.
     let poll = std::time::Duration::from_millis(45);
-    let mut completed = 0;
+    let mut mission_done = false;
     for tick in 1..=400 {
         let report = runtime.tick().await;
-        completed += report.missions_completed;
+        if report.missions_completed > 0 {
+            mission_done = true;
+        }
         if report.dispatched > 0 || report.missions_completed > 0 {
             println!(
                 "tick {tick:>3} | sim_t={:>5}ms | dispatched={} completed={}",
                 report.sim_time_ms, report.dispatched, report.missions_completed
             );
         }
-        if completed >= robots {
+        let charge_done = runtime
+            .event_log()
+            .events()
+            .iter()
+            .any(|e| ProbeEvent::type_name(e) == "ChargingCompleted");
+        if mission_done && charge_done {
             break;
         }
         tokio::time::sleep(poll).await;
     }
 
-    let granted = runtime
-        .event_log()
-        .events()
-        .iter()
-        .filter(|e| ProbeEvent::type_name(e) == "ZoneEntryGranted")
-        .count();
-    println!("\n{completed}/{robots} missions completed | {granted} zone entries granted");
+    let count = |name: &str| {
+        runtime
+            .event_log()
+            .events()
+            .iter()
+            .filter(|e| ProbeEvent::type_name(e) == name)
+            .count()
+    };
+    let battery = |id: Uuid| {
+        runtime
+            .robot_snapshots()
+            .into_iter()
+            .find(|s| s.robot_id == id)
+            .map_or(f64::NAN, |s| s.health.battery)
+    };
+    println!(
+        "\nmission completed={} | zone grants={} | charging started={} completed={}",
+        count("MissionCompleted"),
+        count("ZoneEntryGranted"),
+        count("ChargingStarted"),
+        count("ChargingCompleted"),
+    );
+    println!(
+        "final battery — robot 1: {:.0}% | robot 2: {:.0}% (was 20%)",
+        battery(healthy_id) * 100.0,
+        battery(low_id) * 100.0,
+    );
+    println!("chargers: {:?}", runtime.charger_readouts());
     println!("event log ({} events):", runtime.event_log().events().len());
     for event in runtime.event_log().events() {
         println!("  {}", ProbeEvent::type_name(event));

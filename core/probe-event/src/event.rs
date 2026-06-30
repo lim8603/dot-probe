@@ -110,6 +110,22 @@ pub enum ProbeEvent {
         alarm_code: String,
     },
 
+    // ── Energy / Charging (ADR-015 energy policy, TASK-104) ──────────
+    /// A robot began drawing power at a charge station (fleet energy policy
+    /// docked it and commanded the charger to deliver).
+    ChargingStarted {
+        envelope: EventEnvelope,
+        robot_id: String,
+        charger_id: String,
+    },
+    /// A robot's fleet-managed charge cycle ended (target `SoC` reached); the
+    /// charger was released back to `Available`.
+    ChargingCompleted {
+        envelope: EventEnvelope,
+        robot_id: String,
+        charger_id: String,
+    },
+
     // ── World ────────────────────────────────────────────────────────
     WorldStateChanged {
         envelope: EventEnvelope,
@@ -155,6 +171,8 @@ impl ProbeEvent {
             | Self::EmergencyTriggered { envelope, .. }
             | Self::AlarmRaised { envelope, .. }
             | Self::AlarmCleared { envelope, .. }
+            | Self::ChargingStarted { envelope, .. }
+            | Self::ChargingCompleted { envelope, .. }
             | Self::WorldStateChanged { envelope, .. }
             | Self::OrderReceived { envelope, .. }
             | Self::OrderCompleted { envelope, .. }
@@ -202,6 +220,8 @@ impl ProbeEvent {
             Self::EmergencyTriggered { .. } => "EmergencyTriggered",
             Self::AlarmRaised { .. } => "AlarmRaised",
             Self::AlarmCleared { .. } => "AlarmCleared",
+            Self::ChargingStarted { .. } => "ChargingStarted",
+            Self::ChargingCompleted { .. } => "ChargingCompleted",
             Self::WorldStateChanged { .. } => "WorldStateChanged",
             Self::OrderReceived { .. } => "OrderReceived",
             Self::OrderCompleted { .. } => "OrderCompleted",
@@ -323,6 +343,16 @@ mod tests {
                 source: "R1".into(),
                 alarm_code: "battery_low".into(),
             },
+            ProbeEvent::ChargingStarted {
+                envelope: env(),
+                robot_id: "R1".into(),
+                charger_id: "dock-1".into(),
+            },
+            ProbeEvent::ChargingCompleted {
+                envelope: env(),
+                robot_id: "R1".into(),
+                charger_id: "dock-1".into(),
+            },
             ProbeEvent::WorldStateChanged {
                 envelope: env(),
                 changes: serde_json::json!({"door": "open"}),
@@ -342,7 +372,7 @@ mod tests {
                 error: "cancelled".into(),
             },
         ];
-        assert_eq!(events.len(), 20, "should cover all 20 variants");
+        assert_eq!(events.len(), 22, "should cover all 22 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
@@ -450,6 +480,16 @@ mod tests {
                 envelope: env(),
                 source: "r".into(),
                 alarm_code: "a".into(),
+            },
+            ProbeEvent::ChargingStarted {
+                envelope: env(),
+                robot_id: "r".into(),
+                charger_id: "c".into(),
+            },
+            ProbeEvent::ChargingCompleted {
+                envelope: env(),
+                robot_id: "r".into(),
+                charger_id: "c".into(),
             },
             ProbeEvent::WorldStateChanged {
                 envelope: env(),

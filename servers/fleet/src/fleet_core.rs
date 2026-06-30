@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
@@ -34,6 +35,14 @@ use crate::task::{Task, TaskState};
 
 /// Default Fleet tick period — 5 Hz (ADR-015 §1).
 pub const DEFAULT_TICK_DT_MS: u64 = 200;
+
+/// Default state of charge (0.0–1.0) at or below which an idle robot is sent to
+/// charge by the fleet energy policy (TASK-104 Part D).
+pub const DEFAULT_LOW_SOC: f64 = 0.3;
+
+/// Default state of charge (0.0–1.0) at which the fleet stops charging and
+/// releases the charger.
+pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
 /// to a node, route between nodes) plus the zones (per-hop traffic arbitration).
@@ -126,6 +135,9 @@ pub struct RobotInput {
     pub available: bool,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
+    /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
+    /// policy's low-`SoC` detection (TASK-104 Part D).
+    pub battery: f64,
     /// The robot's latest 2D position (metres) — used to snap to a route node
     /// and to compute zone occupancy for per-hop traffic.
     pub position: (f64, f64),
@@ -169,6 +181,48 @@ pub struct TickDecision {
     pub interrupts: Vec<InterruptIntent>,
 }
 
+/// Stage of one robot's fleet-managed charge cycle (TASK-104 Part D energy
+/// policy). The fleet pins charging to the specific low-`SoC` robot by driving
+/// it directly here, outside the operator-mission scheduler path.
+///
+/// ```text
+/// Dispatching → EnRoute → Docking → Charging → Releasing → (done)
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChargeStage {
+    /// Charger reserved; the nav-to-dock dispatch is (re)emitted until accepted.
+    Dispatching,
+    /// Nav accepted; the robot is driving to the dock.
+    EnRoute,
+    /// Arrived; the charge dispatch is (re)emitted until accepted.
+    Docking,
+    /// Charger delivering; waiting for `SoC` to reach target.
+    Charging,
+    /// Target reached; charger released + stop sent, awaiting the robot to free
+    /// itself (its `CancelTask` ack) so the synthetic charge task's event is
+    /// absorbed here rather than surfacing as a mission failure.
+    Releasing,
+}
+
+/// One robot's fleet-managed charging cycle.
+#[derive(Debug, Clone)]
+struct ChargeAssignment {
+    /// The charger reserved for this robot.
+    charger: ChargerId,
+    /// Current stage of the cycle.
+    stage: ChargeStage,
+    /// Synthetic nav-to-dock task id (not part of any mission DAG).
+    nav_task: Uuid,
+    /// Synthetic charge task id.
+    charge_task: Uuid,
+    /// `SoC` (0.0–1.0) at which to stop charging.
+    target_soc: f64,
+    /// Route node nearest the charger (nav destination), if a world is configured.
+    dock_node: Option<String>,
+    /// Charger world position (nav `target_x`/`target_y` for the sim).
+    dock_xy: (f64, f64),
+}
+
 /// The Fleet decision core: orchestration plugins + missions + event log.
 pub struct FleetCore {
     scheduler: Box<dyn SchedulerPort>,
@@ -176,6 +230,14 @@ pub struct FleetCore {
     traffic: Box<dyn TrafficPort>,
     missions: Vec<Mission>,
     event_log: EventLog,
+    /// Charge stations the fleet energy policy can reserve and command.
+    chargers: Vec<Box<dyn ChargerPort>>,
+    /// Active fleet-managed charge cycles, keyed by robot id.
+    charge_assignments: HashMap<Uuid, ChargeAssignment>,
+    /// `SoC` at or below which an idle robot is sent to charge.
+    low_soc: f64,
+    /// `SoC` at which charging stops.
+    target_soc: f64,
     /// Simulation clock — the sim-time authority (ADR-015 §1). Supports rate
     /// scaling and pause for accelerated / frozen operation.
     clock: SimClock,
@@ -217,6 +279,10 @@ impl FleetCore {
             traffic,
             missions: Vec::new(),
             event_log: EventLog::new(),
+            chargers: Vec::new(),
+            charge_assignments: HashMap::new(),
+            low_soc: DEFAULT_LOW_SOC,
+            target_soc: DEFAULT_TARGET_SOC,
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
             routes: HashMap::new(),
@@ -241,6 +307,53 @@ impl FleetCore {
     /// Configure (or replace) the topology in place. See [`with_world`](Self::with_world).
     pub fn set_world(&mut self, graph: RouteGraph, zones: Vec<Zone>) {
         self.world = Some(WorldContext::new(graph, zones));
+    }
+
+    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    #[must_use]
+    pub fn with_charger(mut self, charger: Box<dyn ChargerPort>) -> Self {
+        self.register_charger(charger);
+        self
+    }
+
+    /// Register a charge station in place. See [`with_charger`](Self::with_charger).
+    pub fn register_charger(&mut self, charger: Box<dyn ChargerPort>) {
+        self.chargers.push(charger);
+    }
+
+    /// Number of registered charge stations.
+    #[must_use]
+    pub fn charger_count(&self) -> usize {
+        self.chargers.len()
+    }
+
+    /// Snapshot of every registered charger (id + live readout) — for operator
+    /// status and fanout.
+    #[must_use]
+    pub fn charger_readouts(&self) -> Vec<(ChargerId, probe_charger::ChargerReadout)> {
+        self.chargers
+            .iter()
+            .map(|c| (c.id().clone(), c.readout()))
+            .collect()
+    }
+
+    /// Set the energy-policy `SoC` thresholds: charge an idle robot at or below
+    /// `low_soc`, stop at `target_soc`. Both are clamped to `[0.0, 1.0]` and
+    /// `low_soc` is held strictly below `target_soc`.
+    #[must_use]
+    pub fn with_energy_policy(mut self, low_soc: f64, target_soc: f64) -> Self {
+        self.set_energy_policy(low_soc, target_soc);
+        self
+    }
+
+    /// Set the energy-policy `SoC` thresholds in place. See
+    /// [`with_energy_policy`](Self::with_energy_policy).
+    pub fn set_energy_policy(&mut self, low_soc: f64, target_soc: f64) {
+        let target = target_soc.clamp(0.0, 1.0);
+        // Keep low strictly below target so a charge cycle always makes progress.
+        let low = low_soc.clamp(0.0, target).min(target - f64::EPSILON);
+        self.low_soc = low.max(0.0);
+        self.target_soc = target;
     }
 
     /// Active missions.
@@ -411,34 +524,294 @@ impl FleetCore {
         }
 
         // Per-hop traffic gating for robots already moving along a route.
-        let interrupts = self.gate_traffic(inputs);
+        let mut interrupts = self.gate_traffic(inputs);
+
+        // Energy policy (TASK-104 Part D): advance in-flight charge cycles and
+        // start new ones for idle low-`SoC` robots. Runs before allocation so a
+        // robot just sent to charge is excluded from operator work this tick.
+        let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
+        interrupts.extend(energy_interrupts);
 
         let context = AllocationContext {
             tasks: self.gather_task_views(),
-            robots: Self::gather_robot_views(inputs),
+            robots: self.gather_robot_views(inputs),
         };
         let allocations = self.scheduler.allocate(&context);
 
-        let dispatches = allocations
-            .iter()
-            .filter_map(|allocation| {
-                let spec = self.pending_task_spec(allocation.task_id)?;
+        for allocation in &allocations {
+            if let Some(spec) = self.pending_task_spec(allocation.task_id) {
                 // Plan a route for the new dispatch (stores it for per-hop gating
                 // and attaches the waypoints to the dispatched spec).
                 let spec = self.plan_and_attach_route(allocation.robot_id, spec, inputs);
-                Some(DispatchIntent {
+                dispatches.push(DispatchIntent {
                     robot_id: allocation.robot_id,
                     task_uuid: allocation.task_id,
                     spec,
-                })
-            })
-            .collect();
+                });
+            }
+        }
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
             allocations: allocations.len(),
             dispatches,
             interrupts,
+        }
+    }
+
+    // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
+
+    /// Fleet-managed charging (housekeeping, distinct from operator missions).
+    /// Each tick: advance every in-flight charge cycle, then start a cycle for
+    /// any idle, healthy, low-`SoC` robot if a charger is free. The fleet pins the
+    /// cycle to *that* robot by dispatching to it directly, bypassing the
+    /// scheduler (which would not guarantee the right robot, BR-008).
+    ///
+    /// Returns the charge dispatches (nav-to-dock / charge) to deliver and any
+    /// stop interrupts (a `CancelTask` once a robot reaches target `SoC`).
+    fn energy_tick(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> (Vec<DispatchIntent>, Vec<InterruptIntent>) {
+        let mut dispatches = Vec::new();
+        let mut interrupts = Vec::new();
+        if self.chargers.is_empty() {
+            return (dispatches, interrupts);
+        }
+
+        // 1) Advance existing assignments.
+        let assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
+        for robot_id in assigned {
+            let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
+                continue; // robot not reporting this tick — hold the cycle.
+            };
+            let assignment = self.charge_assignments[&robot_id].clone();
+            // A robot whose circuit breaker tripped mid-cycle cannot finish
+            // charging: release its charger and abandon the cycle so the station
+            // is not stranded `Reserved`.
+            if input.tripped {
+                let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+                self.charge_assignments.remove(&robot_id);
+                self.clear_route(robot_id);
+                continue;
+            }
+            match assignment.stage {
+                ChargeStage::Dispatching => {
+                    // (Re)emit the nav-to-dock dispatch until the robot accepts.
+                    let spec = self.charge_nav_spec(&assignment, robot_id, inputs);
+                    dispatches.push(DispatchIntent {
+                        robot_id,
+                        task_uuid: assignment.nav_task,
+                        spec,
+                    });
+                }
+                ChargeStage::Docking => {
+                    // (Re)emit the charge dispatch until the robot accepts.
+                    dispatches.push(DispatchIntent {
+                        robot_id,
+                        task_uuid: assignment.charge_task,
+                        spec: Self::charge_task_spec(&assignment),
+                    });
+                }
+                ChargeStage::Charging => {
+                    if input.battery >= assignment.target_soc {
+                        // Target reached: release the charger, stop the robot,
+                        // and record the completion. Keep the assignment in
+                        // `Releasing` so the robot's CancelTask event is absorbed
+                        // by `apply_charge_event` rather than read as a failure.
+                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+                        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+                            a.stage = ChargeStage::Releasing;
+                        }
+                        let envelope = self.envelope();
+                        self.append(ProbeEvent::ChargingCompleted {
+                            envelope,
+                            robot_id: robot_id.to_string(),
+                            charger_id: assignment.charger.to_string(),
+                        });
+                        interrupts.push(InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::CancelTask {
+                                task_id: assignment.charge_task,
+                            },
+                        });
+                    }
+                }
+                // EnRoute waits for the arrival event; Releasing waits for the
+                // CancelTask ack — both handled in `apply_charge_event`.
+                //
+                // NOTE (deferred, TASK-104 follow-up): Releasing has no watchdog.
+                // If the stop ack never arrives (robot offline / dropped event)
+                // the assignment is stranded and the robot stays excluded from
+                // operator work. A tick-count timeout is the planned follow-up
+                // (recorded in project_state #072 이월).
+                ChargeStage::EnRoute | ChargeStage::Releasing => {}
+            }
+        }
+
+        // 2) Start cycles for idle, healthy, low-`SoC` robots without one.
+        for input in inputs {
+            if self.charge_assignments.contains_key(&input.robot_id)
+                || input.tripped
+                || !input.available
+                // A non-finite SoC reading (NaN/inf from a malformed driver) is
+                // not "low" — `NaN > low_soc` is false, which would otherwise
+                // trigger a spurious charge cycle on an unknown battery.
+                || !input.battery.is_finite()
+                || input.battery > self.low_soc
+            {
+                continue;
+            }
+            let Some(charger) = self.reserve_free_charger() else {
+                break; // no free charger — try again next tick.
+            };
+            let (dock_node, dock_xy) = self.charger_dock(&charger);
+            let assignment = ChargeAssignment {
+                charger,
+                stage: ChargeStage::Dispatching,
+                nav_task: Uuid::new_v4(),
+                charge_task: Uuid::new_v4(),
+                target_soc: self.target_soc,
+                dock_node,
+                dock_xy,
+            };
+            let spec = self.charge_nav_spec(&assignment, input.robot_id, inputs);
+            dispatches.push(DispatchIntent {
+                robot_id: input.robot_id,
+                task_uuid: assignment.nav_task,
+                spec,
+            });
+            self.charge_assignments.insert(input.robot_id, assignment);
+        }
+
+        (dispatches, interrupts)
+    }
+
+    /// Reserve the first free charger, commanding it `Reserve`. Returns its id,
+    /// or `None` if none is free.
+    ///
+    /// A charger is free only if it reports assignable **and** no active
+    /// assignment still references it: a robot in `Releasing` has commanded its
+    /// charger `Idle` but may still be physically docked, so the freshly-`Idle`
+    /// station must not be re-reserved for another robot in the same tick.
+    fn reserve_free_charger(&self) -> Option<ChargerId> {
+        let charger = self.chargers.iter().find(|c| {
+            c.readout().status.is_assignable()
+                && !self
+                    .charge_assignments
+                    .values()
+                    .any(|a| a.charger == *c.id())
+        })?;
+        // Reserve it (best-effort; a driver that rejects is skipped next tick).
+        charger.set_desired(ChargeCommand::Reserve).ok()?;
+        Some(charger.id().clone())
+    }
+
+    /// The dock node (nearest route node, if a world is configured) and world
+    /// position of a charger.
+    fn charger_dock(&self, charger_id: &ChargerId) -> (Option<String>, (f64, f64)) {
+        let Some(charger) = self.charger(charger_id) else {
+            return (None, (0.0, 0.0));
+        };
+        let xy = charger.position();
+        let node = self
+            .world
+            .as_ref()
+            .and_then(|w| w.nearest_node_id(xy.0, xy.1))
+            .map(str::to_string);
+        (node, xy)
+    }
+
+    /// Build the nav-to-dock spec for a charge cycle, planning + attaching a
+    /// route (and storing it for per-hop gating) when a world is configured.
+    fn charge_nav_spec(
+        &mut self,
+        assignment: &ChargeAssignment,
+        robot_id: Uuid,
+        inputs: &[RobotInput],
+    ) -> TaskSpec {
+        let mut spec = TaskSpec::new(assignment.nav_task, "navigate")
+            .with_param("target_x", serde_json::json!(assignment.dock_xy.0))
+            .with_param("target_y", serde_json::json!(assignment.dock_xy.1));
+        if let Some(node) = &assignment.dock_node {
+            spec = spec.with_target(node.clone());
+        }
+        self.plan_and_attach_route(robot_id, spec, inputs)
+    }
+
+    /// Build the parked-charge spec.
+    fn charge_task_spec(assignment: &ChargeAssignment) -> TaskSpec {
+        TaskSpec::new(assignment.charge_task, "charge")
+    }
+
+    /// Command a charger by id (interior-mutable `&self`).
+    fn command_charger(
+        &self,
+        charger_id: &ChargerId,
+        command: ChargeCommand,
+    ) -> Result<(), probe_charger::ChargerError> {
+        match self.charger(charger_id) {
+            Some(c) => c.set_desired(command),
+            None => Err(probe_charger::ChargerError::Unavailable(
+                charger_id.to_string(),
+            )),
+        }
+    }
+
+    fn charger(&self, charger_id: &ChargerId) -> Option<&dyn ChargerPort> {
+        self.chargers
+            .iter()
+            .find(|c| c.id() == charger_id)
+            .map(|boxed| &**boxed)
+    }
+
+    fn is_charge_task(&self, robot_id: Uuid, task_uuid: Uuid) -> bool {
+        self.charge_assignments
+            .get(&robot_id)
+            .is_some_and(|a| a.nav_task == task_uuid || a.charge_task == task_uuid)
+    }
+
+    /// Fold a charge-task event into the energy state machine (arrival at the
+    /// dock → command Charge; nav/charge failure or the stop ack → release +
+    /// drop the assignment). Synthetic charge tasks never enter the mission
+    /// stream, so these events are absorbed here.
+    fn apply_charge_event(&mut self, event: &RobotTaskEvent) {
+        let robot_id = event.robot_id();
+        let task_id = event.task_id();
+        let Some(assignment) = self.charge_assignments.get(&robot_id) else {
+            return;
+        };
+        let charger = assignment.charger.clone();
+        let nav_task = assignment.nav_task;
+
+        match event {
+            // Arrived at the dock → start delivering power and park the cycle.
+            RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task => {
+                let _ = self.command_charger(&charger, ChargeCommand::Charge);
+                if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+                    a.stage = ChargeStage::Docking;
+                }
+                // The nav route has served its purpose; drop it so the parked,
+                // charging robot stops participating in per-hop traffic gating
+                // (mirrors the mission path's clear-on-complete).
+                self.clear_route(robot_id);
+                let envelope = self.envelope();
+                self.append(ProbeEvent::ChargingStarted {
+                    envelope,
+                    robot_id: robot_id.to_string(),
+                    charger_id: charger.to_string(),
+                });
+            }
+            // The robot freed itself (the stop ack, or a nav/charge failure):
+            // release the charger and end the cycle. A successful completion was
+            // already recorded when the fleet decided to stop (`ChargingCompleted`).
+            RobotTaskEvent::TaskFailed { .. } | RobotTaskEvent::TaskCompleted { .. } => {
+                let _ = self.command_charger(&charger, ChargeCommand::Idle);
+                self.charge_assignments.remove(&robot_id);
+                self.clear_route(robot_id);
+            }
+            // Started / progress events for synthetic charge tasks are absorbed.
+            RobotTaskEvent::TaskStarted { .. } | RobotTaskEvent::TaskProgress { .. } => {}
         }
     }
 
@@ -586,6 +959,18 @@ impl FleetCore {
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
     /// Dispatched` and record which robot is executing it (for hard cancel).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        // Charge cycle: a confirmed dispatch advances the stage past its
+        // awaiting-acceptance gate (so it stops being re-emitted next tick).
+        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
+            if a.nav_task == task_uuid && a.stage == ChargeStage::Dispatching {
+                a.stage = ChargeStage::EnRoute;
+                return;
+            }
+            if a.charge_task == task_uuid && a.stage == ChargeStage::Docking {
+                a.stage = ChargeStage::Charging;
+                return;
+            }
+        }
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
@@ -650,10 +1035,14 @@ impl FleetCore {
         self.last_grant.remove(&robot_id);
     }
 
-    fn gather_robot_views(inputs: &[RobotInput]) -> Vec<RobotView> {
+    fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
         inputs
             .iter()
-            .filter(|input| !input.tripped)
+            // Exclude tripped robots and any robot in a fleet-managed charge
+            // cycle (it is reserved for charging, not operator work).
+            .filter(|input| {
+                !input.tripped && !self.charge_assignments.contains_key(&input.robot_id)
+            })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
                 capabilities: input.capabilities.clone(),
@@ -664,6 +1053,13 @@ impl FleetCore {
 
     fn apply_robot_event(&mut self, event: &RobotTaskEvent) {
         let robot_uuid = event.robot_id();
+        // Synthetic charge tasks belong to the energy state machine, not the
+        // mission DAG — absorb their events there so they never surface as
+        // mission task events.
+        if self.is_charge_task(robot_uuid, event.task_id()) {
+            self.apply_charge_event(event);
+            return;
+        }
         let robot_id = robot_uuid.to_string();
         match event {
             RobotTaskEvent::TaskStarted { task_id, .. } => {
@@ -831,6 +1227,7 @@ mod tests {
             capabilities: nav_caps(),
             available,
             tripped: false,
+            battery: 1.0,
             position: (x, y),
             task_events: Vec::new(),
         }
@@ -884,6 +1281,279 @@ mod tests {
         assert_eq!(d2.interrupts[0].robot_id, r2);
         assert!(matches!(d2.interrupts[0].interrupt, Interrupt::Pause));
         assert!(event_names(&core).contains(&"ZoneEntryGranted"));
+    }
+
+    // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
+
+    use probe_charger::{ChargerStatus, StubCharger};
+    use probe_fleet_interface::RobotTaskEvent;
+
+    /// Core with the line world + one charger at node B (20, 0), low/target
+    /// `SoC` = 0.3 / 0.9.
+    fn charge_core() -> FleetCore {
+        let (graph, zones) = line_world();
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones)
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9)
+    }
+
+    fn charge_input(
+        robot_id: Uuid,
+        x: f64,
+        y: f64,
+        available: bool,
+        battery: f64,
+        events: Vec<RobotTaskEvent>,
+    ) -> RobotInput {
+        RobotInput {
+            robot_id,
+            capabilities: nav_caps(),
+            available,
+            tripped: false,
+            battery,
+            position: (x, y),
+            task_events: events,
+        }
+    }
+
+    fn dock_status(core: &FleetCore) -> ChargerStatus {
+        core.charger_readouts()[0].1.status
+    }
+
+    #[test]
+    fn low_soc_idle_robot_is_dispatched_to_a_reserved_charger() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+
+        // Idle robot at A with 20% battery (< 0.3 low threshold).
+        let decision = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+
+        assert_eq!(decision.dispatches.len(), 1, "should dispatch a charge nav");
+        let intent = &decision.dispatches[0];
+        assert_eq!(intent.robot_id, robot);
+        assert_eq!(intent.spec.task_type, "navigate");
+        assert_eq!(intent.spec.target.as_deref(), Some("B"));
+        // Route to the dock was planned + attached.
+        let route = intent.spec.parameters.get("route").unwrap();
+        assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
+        // Charger was reserved for the robot.
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    #[test]
+    fn healthy_robot_is_not_sent_to_charge() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        // 80% battery — well above the low threshold.
+        let decision = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.8, vec![])]);
+        assert!(decision.dispatches.is_empty());
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+    }
+
+    #[test]
+    fn full_charge_cycle_reserve_dock_charge_release() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+
+        // Tick 1: low `SoC` idle → reserve + nav-to-dock dispatch.
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d1.dispatches.len(), 1);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+
+        // Tick 2: robot arrived at the dock (nav completed) → command Charge +
+        // emit the parked-charge dispatch.
+        let d2 = core.begin_tick(&[charge_input(
+            robot,
+            20.0,
+            0.0,
+            true,
+            0.2,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: nav_task,
+            }],
+        )]);
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+        assert_eq!(d2.dispatches.len(), 1, "should dispatch the charge task");
+        let charge_task = d2.dispatches[0].task_uuid;
+        assert_eq!(d2.dispatches[0].spec.task_type, "charge");
+        core.confirm_dispatch(charge_task, robot);
+
+        // Tick 3: still charging, `SoC` below target → no stop yet.
+        let d3 = core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.5, vec![])]);
+        assert!(d3.interrupts.is_empty());
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+
+        // Tick 4: `SoC` reached target → release charger + stop the robot.
+        let d4 = core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        assert_eq!(d4.interrupts.len(), 1);
+        assert!(matches!(
+            d4.interrupts[0].interrupt,
+            Interrupt::CancelTask { task_id } if task_id == charge_task
+        ));
+
+        // Tick 5: the robot freed itself (CancelTask ack) → assignment cleared,
+        // robot is eligible for work again.
+        let _d5 = core.begin_tick(&[charge_input(
+            robot,
+            20.0,
+            0.0,
+            true,
+            0.95,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: charge_task,
+                error: "cancelled".into(),
+            }],
+        )]);
+
+        // The event log tells the charge story (and no synthetic task events
+        // leaked into the mission stream).
+        let names = event_names(&core);
+        assert!(names.contains(&"ChargingStarted"));
+        assert!(names.contains(&"ChargingCompleted"));
+        assert!(!names.contains(&"TaskFailed"));
+        assert!(!names.contains(&"TaskCompleted"));
+
+        // A subsequent low-`SoC` robot can reserve the now-free charger, proving
+        // it was released.
+        let other = Uuid::new_v4();
+        let d6 = core.begin_tick(&[
+            charge_input(robot, 20.0, 0.0, true, 0.95, vec![]),
+            charge_input(other, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert_eq!(d6.dispatches.len(), 1);
+        assert_eq!(d6.dispatches[0].robot_id, other);
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    #[test]
+    fn charging_robot_is_excluded_from_operator_work() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (mission, _) = nav_mission_to("A");
+        core.submit_mission(mission).unwrap();
+
+        // Low `SoC`: the robot is sent to charge, NOT allocated the operator
+        // mission, even though it is idle and capable.
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d1.allocations, 0, "charging robot must not take a mission");
+        assert_eq!(d1.dispatches.len(), 1);
+        assert_eq!(d1.dispatches[0].spec.task_type, "navigate");
+        assert_eq!(d1.dispatches[0].spec.target.as_deref(), Some("B")); // the dock, not "A"
+    }
+
+    #[test]
+    fn tripped_robot_mid_cycle_releases_its_charger() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+
+        // Reserve + dispatch toward the dock.
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.confirm_dispatch(d1.dispatches[0].task_uuid, robot);
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+
+        // Robot's breaker trips en route → the charger is released, no further
+        // charge dispatch is emitted.
+        let mut tripped = charge_input(robot, 5.0, 0.0, false, 0.2, vec![]);
+        tripped.tripped = true;
+        let d2 = core.begin_tick(&[tripped]);
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        assert!(d2.dispatches.is_empty());
+    }
+
+    #[test]
+    fn released_charger_is_not_double_booked_while_robot_still_docked() {
+        let mut core = charge_core();
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+
+        // Drive robot A through reserve → dock → charging.
+        let d1 = core.begin_tick(&[charge_input(a, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav, a);
+        let d2 = core.begin_tick(&[charge_input(
+            a,
+            20.0,
+            0.0,
+            true,
+            0.2,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: a,
+                task_id: nav,
+            }],
+        )]);
+        let charge = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge, a);
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+
+        // A reaches target (→ Releasing, charger commanded Idle) and a second
+        // low-SoC robot B appears the SAME tick. B must NOT grab the charger
+        // while A is still physically docked (assignment still references it).
+        let d3 = core.begin_tick(&[
+            charge_input(a, 20.0, 0.0, false, 0.95, vec![]),
+            charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(
+            d3.dispatches.iter().all(|d| d.robot_id != b),
+            "B must not be dispatched to the charger A is still releasing"
+        );
+
+        // A frees itself (CancelTask ack) → its assignment clears, and only now
+        // can B reserve the freed charger.
+        let d4 = core.begin_tick(&[
+            charge_input(
+                a,
+                20.0,
+                0.0,
+                true,
+                0.95,
+                vec![RobotTaskEvent::TaskFailed {
+                    robot_id: a,
+                    task_id: charge,
+                    error: "cancelled".into(),
+                }],
+            ),
+            charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(
+            d4.dispatches.iter().any(|d| d.robot_id == b),
+            "B should reserve the charger once A has freed it"
+        );
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    #[test]
+    fn nonfinite_battery_does_not_trigger_a_charge_cycle() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        // A NaN SoC reading must not be treated as "low".
+        let decision = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, f64::NAN, vec![])]);
+        assert!(decision.dispatches.is_empty());
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+    }
+
+    #[test]
+    fn no_charger_means_no_energy_policy() {
+        // Same world but no charger registered: a low-`SoC` robot is left alone.
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.05, vec![])]);
+        assert!(decision.dispatches.is_empty());
     }
 
     #[test]

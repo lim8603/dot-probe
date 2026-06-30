@@ -68,6 +68,34 @@ impl FleetServer {
         self
     }
 
+    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    #[must_use]
+    pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {
+        self.core.register_charger(charger);
+        self
+    }
+
+    /// Register a charge station in place.
+    pub fn register_charger(&mut self, charger: Box<dyn probe_charger::ChargerPort>) {
+        self.core.register_charger(charger);
+    }
+
+    /// Set the energy-policy `SoC` thresholds (charge at/below `low_soc`, stop at
+    /// `target_soc`).
+    #[must_use]
+    pub fn with_energy_policy(mut self, low_soc: f64, target_soc: f64) -> Self {
+        self.core.set_energy_policy(low_soc, target_soc);
+        self
+    }
+
+    /// Snapshot of every registered charger (id + readout) — for status/fanout.
+    #[must_use]
+    pub fn charger_readouts(
+        &self,
+    ) -> Vec<(probe_charger::ChargerId, probe_charger::ChargerReadout)> {
+        self.core.charger_readouts()
+    }
+
     /// Register a robot session.
     pub fn register_robot(&mut self, session: RobotSession) {
         self.supervisor.register(session);
@@ -143,6 +171,7 @@ impl FleetServer {
                     capabilities: session.capabilities().clone(),
                     available: snapshot.is_available(),
                     tripped: session.consecutive_failures() >= threshold,
+                    battery: snapshot.health.battery,
                     position: (snapshot.x, snapshot.y),
                     task_events,
                 }
