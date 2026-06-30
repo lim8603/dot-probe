@@ -84,7 +84,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#071: SAC off 확정+빌드 안정화 → TASK-049 Done(Sage Review Pass) → TASK-050 착수.** 다음 우선 행동:
+**#071 종결 (마무리): SAC off 확정+빌드 안정화 → TASK-049 Done → TASK-050 Done → TASK-104 Part A/B/C Done(RSK-010·012 Closed).** **#072 시작점 = TASK-104 Part D**(아래 3번) → TASK-051 E2E. 이번 세션 우선행동 결과:
 
 0. ✅ **완료(#071): Smart App Control off 확정 + 검증** — `SmartAppControlState=Off` 확인, `cargo clean` + 풀 워크스페이스 빌드(`--all-targets`, PROTOC 명시) 28.6s 그린(proc-macro DLL/protoc/rusqlite 전부 fresh 컴파일, E0463/os 4551 미발생). `cargo clean -p <proc-macro>` 회피 절차 불필요 확정. `--workspace`는 `$env:PROTOC`만 필요. SAC-off 지시 메모리 삭제, [[env-no-rust-toolchain]] RESOLVED 갱신.
 1. ✅ **완료(#071): TASK-049 Done** — Sage Review Pass(default 44/serve 46 passed 0 failed, clippy 0 serve --all-targets, 수락기준 RSK-011 atomic-swap·Dual-Loop·3 plugin·WS/gRPC·EventLog 충족) → Master 승인 Done. 4 RPC(InitFleet/RunBundle/ListRunBundles/FetchWorkInstructionPack)는 타 마일스톤 unimplemented 유지. **리뷰 노트 3건 이월**(task_robot 누수·interrupt send 타임아웃·rate hot-loop, 저심각 → TASK-134/135 후속).
