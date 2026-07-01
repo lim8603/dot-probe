@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP — Done (9/9, #073)** — TASK-044~051 + 104 전부 Done. **다음 시작점(#074): ① `.cowork` 문서 다이어트(진행 중) → ② MS-007 Solution Client** (상세는 [project_state.md](../../../06_evolution/project_state.md) 다음 시작점) |
-| 마지막 갱신일 | 2026-07-01 (#074) |
-| 참조 세션 로그 | session_2026-07-01_001.md (#074) |
+| 활성 Milestone | **MS-005 Fleet Server MVP — Done (9/9, #073)** — TASK-044~051 + 104 전부 Done. **다음 시작점(#076): MS-007 Solution Client** (상세는 [project_state.md](../../../06_evolution/project_state.md) 다음 시작점) |
+| 마지막 갱신일 | 2026-07-01 (#075) |
+| 참조 세션 로그 | session_2026-07-01_002.md (#075) |
 
 ---
 
@@ -36,6 +36,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #075 | 2026-07-01 | 문서 내용 ↔ 구현(코드) 일치성 분석 + 정리 (활성 산출물 표 포인터화 + ADR 경로 정정) | 문서 정합 | 완료 |
 | #074 | 2026-07-01 | `.cowork` 문서 다이어트(project_state/my_state/archive) + ADR 번복 잔재 정리 + 포인터 가이드 업그레이드 | 문서 위생 | 완료 |
 | #073 | 2026-06-30 | TASK-051 Fleet Server E2E → MS-005 종결 | MS-005 | 완료 |
 | #072 | 2026-06-30 | TASK-104 Part D (FleetCore 에너지 정책) | MS-005 | 완료 |
@@ -45,10 +46,10 @@
 
 ## 다음 시작점
 
-> **#073 종결 — MS-005 Fleet Server MVP 9/9. #074 종결 — `.cowork` 다이어트 완료.**
+> **#073 종결 — MS-005 Fleet Server MVP 9/9. #074 종결 — `.cowork` 다이어트. #075 종결 — 문서↔코드 일치성 정리.**
 
-1. **(새 세션 #075) MS-007 Solution Client 착수** — 얇은 수직 슬라이스(fleet WS/gRPC → 실시간 로봇 위치 1뷰). dep MS-005 충족. 참조 `04_implementation/milestones/MS-007_Solution_Client.md`.
-2. **(#074 완료)** `.cowork` 다이어트 — project_state 119KB→22KB·my_state 89KB→5KB, 과거 서사 `state_archive.md` 이관, ADR-013 구 트리 정리(004/006/015는 기정리 확인), 포인터 가이드 역방향 인덱스 추가.
+1. **(새 세션 #076) MS-007 Solution Client 착수** — 얇은 수직 슬라이스(fleet WS/gRPC → 실시간 로봇 위치 1뷰). dep MS-005 충족. 참조 `04_implementation/milestones/MS-007_Solution_Client.md`.
+2. **(#075 완료)** 문서↔코드 일치성 — project_state 활성 산출물 표 stale MS 상태(MS-003/005/010) 발견 → registry 포인터화(중복 제거), ADR-011/014 경로 정정. Fleet 62 tests cargo 확인. 테스트 수 전수검증은 막판 보류.
 3. **환경:** Rust(stable-msvc)+protoc 설치됨. `--workspace`/`--features serve` 빌드 시 `$env:PROTOC` 필요. SAC off 확정(#071, 클린 풀빌드 그린). WSL Ubuntu CI 사전검증 환경 보유([[wsl-ubuntu-ci-verify-env]]).
 
 ---
@@ -57,6 +58,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#075 (2026-07-01)**: 문서↔코드 일치성 분석(워크스페이스 52 크레이트 지도 + cargo 실측 대조). Fleet "62 tests(52+10)" cargo로 정확 확인(grep 오카운트 반증). 수정: project_state 활성 산출물 표 MS-003/005/010 stale(Planned→실제 Done) → **표 자체를 registry 포인터화**(중복 drift 제거), MS-004 문구 갱신, ADR-011/014 비고 구경로 정정. 테스트 수 전수검증은 막판 보류.
 - **#074 (2026-07-01)**: `.cowork` 다이어트 — `state_archive.md`(Log) 신설, project_state/my_state 과거 서사 바이트 이관(사실 손실 0), task_registry 거대셀 요약, Context Loading Guide 역방향 인덱스, ADR-013 구 트리 정리(Rule 1). 다이어트 커밋 후 세션 종료.
 - **#073 (2026-06-30)**: TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 MVP 9/9 종결. `servers/fleet/tests/e2e.rs` 10종(async 5 + sync 5).
 - **#072 (2026-06-30)**: TASK-104 Part D — FleetCore 전용 에너지 정책(charger 레지스트리 + ChargeAssignment 상태머신 + sim charge). Essence Human 승인.
@@ -78,6 +80,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #075 | 2026-07-01 | 문서↔코드 일치성 분석 + 활성 산출물 표 포인터화 + ADR-011/014 경로 정정 |
 | #074 | 2026-07-01 | `.cowork` 문서 다이어트 + ADR 번복 잔재 정리 + 포인터 가이드 업그레이드 |
 | #073 | 2026-06-30 | TASK-051 Fleet Server E2E Done → MS-005 종결(9/9) |
 | #072 | 2026-06-30 | TASK-104 Part D — FleetCore 에너지 정책 |

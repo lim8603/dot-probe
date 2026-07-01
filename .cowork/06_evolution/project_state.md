@@ -25,7 +25,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-01 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-01_001.md (#074) |
+| 참조 세션 로그 | session_2026-07-01_002.md (#075) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-005 Fleet Server MVP 종결 (Green).** #073 TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 9/9 완료. #074 `.cowork` 다이어트 완료(project_state 119KB→22KB·my_state 89KB→5KB, 과거 서사 `state_archive.md` 이관, ADR-013 구 트리 정리, 포인터 가이드 업그레이드). **다음 시작점 = MS-007 Solution Client 착수(새 세션).** 과거 세션 누적 서사는 [state_archive.md](state_archive.md).
+**Build Phase — MS-005 Fleet Server MVP 종결 (Green).** #073 TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 9/9 완료. #074 `.cowork` 다이어트 완료. #075 문서↔코드 일치성 분석 — Fleet 62 tests cargo 실측 확인, 활성 산출물 표의 stale MS 상태(MS-003/005/010 Planned) 발견 → 표를 registry 포인터화(중복 drift 제거), ADR-011/014 경로 정정. **다음 시작점 = MS-007 Solution Client 착수(새 세션).** 과거 세션 누적 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -138,35 +138,14 @@
 ---
 
 ## 활성 산출물
-> 활성 상태인 항목만 유지하고, 상세 내용은 목록 문서에서 우선 찾은 뒤 필요 시 상세 문서를 본다.
+> Intent/Milestone 의 전체 목록·상태·비고는 registry 단일 소스에서 관리한다. 이 섹션은 중복 표를 두지 않고 현재 스냅샷 + 포인터만 유지한다(#075, 상태 drift 표면 제거).
 
-| 유형 | ID | 제목 | 상태 | 비고 |
-|------|----|------|------|------|
-| Intent | INT-001 | Solution Management (기준정보, 솔루션 라이프사이클, OTA 관리) | Approved | 승인 완료 |
-| Intent | INT-002 | Probe Core Framework (World Model IR, Event Log, Clock, Determinism) | Approved | 승인 완료 |
-| Intent | INT-003 | Robot Control & Simulation (Adapter Trait, Capability, Sim/Real) | Approved | 승인 완료 |
-| Intent | INT-004 | Fleet Management (Orchestrator, Traffic, Task Allocation) | Approved | 승인 완료 |
-| Intent | INT-005 | Solution Client (WebAssembly + Web) | Approved | 승인 완료 |
-| Intent | INT-006 | SW Agent & OTA Deployment | Approved | 승인 완료 |
-| Intent | INT-007 | Host Simulation (상위 시스템 시뮬레이터) | Approved | 승인 완료 |
-| Milestone | MS-001 | Core Framework | Done | TASK-001~008, 120 tests |
-| Milestone | MS-002 | Robot Adapter Layer | Done | TASK-009~013, 272 tests |
-| Milestone | MS-003 | Solution Server MVP | Planned | MS-001 의존 |
-| Milestone | MS-004 | Robot Control Enrichment | In Progress | 6 Phase, Phase 5 진행 중 (TASK-101/102 Done), TASK-020~041 + 099~103 |
-| Milestone | MS-005 | Fleet Server MVP | Planned | MS-001, MS-004 의존, TASK-044~051 + 104 |
-| Milestone | MS-006 | Simulation & Replay | Planned | MS-002, MS-004 의존, TASK-052~056 |
-| Milestone | MS-007 | Solution Client | Planned | MS-003, MS-005 의존, TASK-057~063 + 105~106 |
-| Milestone | MS-008 | Agent, OTA & Host Sim | Planned | MS-003 의존, TASK-064~067 |
-| Milestone | MS-009 | Advanced Kinematics & Locomotion | Planned | MS-004 의존, TASK-068~080 (QuadSteer/MobED, Quadruped, Humanoid) |
-| Milestone | MS-010 | Device & Attachment Framework | Planned | MS-004 의존, TASK-081~089 + 107~110 (2-Layer 재구조화) |
-| Milestone | MS-011 | External Integration Framework | Planned | MS-005 의존, TASK-090~098 + 111~112 |
-| Milestone | MS-012 | Advanced Localization Algorithms | Planned | MS-004 의존, TASK-042~043 + 113~116 (INT-008) |
-| Milestone | MS-013 | Sensor Simulation & Tier 3 | Planned | MS-012 의존, TASK-117~121 (INT-008) |
-
-- `Intent`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
-- `Milestone`: `Planned` / `In Progress` / `Review` / `Done`
-- `User Story`: `Draft` / `Approved` / `Implemented`
-- `Task`: `Planned` / `In Progress` / `Review` / `Done`
+- **Intent:** INT-001~008 전부 **Approved**. 목록/상세 = [intent_registry.md](../02_project_definition/intent_registry.md) → `intents/INT-*.md`.
+- **Milestone:** 전체 목록·상태·의존·Task 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) → `milestones/MS-*.md` (SSOT). 현재 스냅샷:
+  - **Done:** MS-001, MS-002, MS-003(#068), MS-005(9/9 #073), MS-010(#065)
+  - **In Progress:** MS-004 (Phase 6 잔여 — TASK-040/041, TASK-099)
+  - **Planned:** MS-006, MS-007(다음 착수 유력), MS-008, MS-009, MS-011, MS-012, MS-013
+- 상태값 범례(`Planned`/`In Progress`/`Review`/`Done` 등)는 각 registry 하단 정의를 따른다.
 
 ---
 
