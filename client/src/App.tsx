@@ -11,6 +11,8 @@ import { useAppSelector } from './app/hooks';
 import type { SupportedLanguage } from './i18n';
 import ErrorBoundary from './components/ErrorBoundary';
 import NotificationHost from './features/ui/NotificationHost';
+import LoginPage from './features/auth/LoginPage';
+import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
@@ -39,7 +41,15 @@ function AppRoutes() {
       <ErrorBoundary>
         <BrowserRouter>
           <Routes>
-            <Route path="/fleet" element={<FleetView />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/fleet"
+              element={
+                <ProtectedRoute permission="fleet:read">
+                  <FleetView />
+                </ProtectedRoute>
+              }
+            />
             <Route path="*" element={<Navigate to="/fleet" replace />} />
           </Routes>
         </BrowserRouter>
