@@ -14,6 +14,14 @@ export default defineConfig({
   plugins: [react()],
   test: {
     projects: [{
+      // 순수 로직(리듀서/셀렉터) node 유닛 테스트 — 브라우저 불필요
+      extends: true,
+      test: {
+        name: 'unit',
+        environment: 'node',
+        include: ['src/**/*.test.ts'],
+      },
+    }, {
       extends: true,
       plugins: [
       // The plugin will run tests for the stories defined in your Storybook config
