@@ -17,15 +17,15 @@
 | 협업 모드 | Active(Task 할당 완료) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-005 Fleet Server MVP — Done (9/9, #073)** — 관제 서버(ADR-015 Dual-Loop + Robot Session Actor). Task 범위 TASK-044~051 + 104 전부 Done. **TASK-051 Fleet Server E2E Done(#073, Sage Review Pass) → MS-005 MVP 종결.** 다음 활성 Milestone 선정 대기(MS-007 Solution Client / MS-011 External Integration 등 dep MS-005 unblock). |
-| 활성 Task | **없음 (MS-005 종결, 다음 Milestone 선정 대기)** — ──── **TASK-051 Done(#073, Review Pass):** `servers/fleet/tests/e2e.rs` E2E 10종(sync 5 + async 5)을 양 런타임(FleetServer/FleetRuntime)으로 검증 — 충전 사이클·미션 완주·미션+충전 동시·zone 경합·미션 취소. 62 tests(52 lib + 10 e2e), clippy 0, fmt clean. ──── **TASK-104 Done (Part A/B/C/D, #072):** A `ports/probe-charger`(`aa2836f`)/B RSK-010 expected_interlock(`00f1b53`,Closed)/C RSK-012 max_regen_accel+ADR-005 Amendment #4(`9313e94`,Closed)/**D(#072) FleetCore 전용 에너지 정책**(charger 레지스트리+ChargeAssignment 상태머신: 저SoC→reserve→dock→charge→SoC목표→release→복귀, sim charge 거동, 커널 ChargingStarted/Completed). |
-| 상태 | **Green** — MS-005 Fleet Server MVP 종결(9/9, #073). 활성 Task 없음, 다음 Milestone 선정 대기(MS-007 Solution Client 유력). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
+| 활성 Task | **MS-007 진행(#076, 커밋 develop):** Slice 0 `7245fa9`/`6f25daa`(Fleet WS→Redux→Canvas 실시간 렌더 + seed pose + i18n) → **Foundation Sprint P1 전역UX `dcdc31d` / P2 API클라이언트 `6ed2321` / P3 Auth+RBAC `af69f7b` / P4 AppShell+라우팅 `cce82c0`**. vitest unit 31, tsc/eslint/build 그린. **다음: Storybook→Claude Design→Claude Code 연동 프로세스, 이후 실제 기능 뷰.** |
+| 상태 | **Green** — MS-007 착수(#076): Slice 0 + Foundation Sprint(P1~P4) 완료. 클라이언트 공통 기반(다크모드·i18n·API·Auth+RBAC·AppShell) 구축. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-01 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-01_002.md (#075) |
+| 참조 세션 로그 | session_2026-07-01_003.md (#076) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,12 +42,12 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-005 Fleet Server MVP 종결 (Green).** #073 TASK-051 Fleet Server E2E Done(Sage Review Pass) → MS-005 9/9 완료. #074 `.cowork` 다이어트 완료. #075 문서↔코드 일치성 분석 — Fleet 62 tests cargo 실측 확인, 활성 산출물 표의 stale MS 상태(MS-003/005/010 Planned) 발견 → 표를 registry 포인터화(중복 drift 제거), ADR-011/014 경로 정정. **다음 시작점 = MS-007 Solution Client 착수(새 세션).** 과거 세션 누적 서사는 [state_archive.md](state_archive.md).
+**Build Phase — MS-007 Solution Client 착수 (Green).** #076 클라이언트 웹앱 착수: **Slice 0**(Fleet WS→Redux→Canvas 실시간 로봇 뷰 + 초기 위치 지정 seed + i18n ko/en/zh) + **Foundation Sprint P1~P4**(전역 UX·다크모드/API 클라이언트/Auth+RBAC/AppShell+라우팅) 완료. develop 6커밋, vitest unit 31 그린. **다음 = Storybook→Claude Design→Claude Code 연동 프로세스, 이후 실제 기능 뷰(솔루션관리/레이아웃/주행/분석).** 과거 세션 누적 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** 활성 Task 없음 — MS-005 종결(#073), #074 `.cowork` 다이어트 완료. **다음 = MS-007 Solution Client 착수(새 세션).**
+- **현재:** MS-007 Solution Client 진행(#076) — Slice 0 + Foundation Sprint(P1~P4) 완료. **다음 = Storybook→Claude Design→Claude Code 연동 프로세스, 이후 기능 뷰.**
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -74,9 +74,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#073 종결: MS-005 Fleet Server MVP 9/9. #074 종결: `.cowork` 다이어트 완료.**
+**#076: MS-007 Slice 0 + Foundation Sprint(P1~P4) 완료 (develop 6커밋).**
 
-**다음 시작점(새 세션 #075) = MS-007 Solution Client 착수 — 얇은 수직 슬라이스부터.** dep MS-005 충족(unblock). 첫 목표는 6뷰 전부가 아니라 **백엔드 스택을 처음으로 한 줄로 꿰는 가장 얇은 슬라이스**(예: fleet WS/gRPC → 실시간 로봇 위치 1뷰 렌더). 공백 뒤 "보이는 결과"로 모멘텀 회복 + RSK-010/RV-103-02(UI 소비로 풀리는 항목) 착수 가능. (대안 MS-011 External Integration은 추가 백엔드 배관이라 후순위 권장.) 참조: `04_implementation/milestones/MS-007_Solution_Client.md`.
+**다음 시작점 = ① Storybook→Claude Design→Claude Code 연동 프로세스 실행**(DesignSync 도구 실재, claude.ai 로그인/opt-in 필요 — Storybook 병행, 대체 아님) → **② 실제 기능 뷰 착수**(솔루션관리/레이아웃 편집기/주행/분석 — 현재 placeholder). 클라이언트 공통 기반은 완비: i18n(ko/en/zh)·다크모드·API 클라이언트(§7.4)·Auth+RBAC(§7.1, 스텁 로그인 — 실 `/auth/login` 연결 지점)·AppShell(§2.1). 참조: `04_implementation/milestones/MS-007_Solution_Client.md`, 세션 로그 #076.
 
 **#074 완료 요약(`.cowork` 다이어트):** project_state 119KB→22KB / my_state 89KB→5KB / task_registry MS-005 거대셀 요약 / `state_archive.md`(Log) 신설로 과거 서사 바이트 이관(사실 손실 0) / Context Loading Guide에 역방향 인덱스+archive 등록 / ADR-013 "(최종)" 구 트리→ADR-016 포인터(Rule 1). ADR-004/006/015는 #061/#062에서 이미 정리됨(무변경).
 
@@ -143,8 +143,8 @@
 - **Intent:** INT-001~008 전부 **Approved**. 목록/상세 = [intent_registry.md](../02_project_definition/intent_registry.md) → `intents/INT-*.md`.
 - **Milestone:** 전체 목록·상태·의존·Task 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) → `milestones/MS-*.md` (SSOT). 현재 스냅샷:
   - **Done:** MS-001, MS-002, MS-003(#068), MS-005(9/9 #073), MS-010(#065)
-  - **In Progress:** MS-004 (Phase 6 잔여 — TASK-040/041, TASK-099)
-  - **Planned:** MS-006, MS-007(다음 착수 유력), MS-008, MS-009, MS-011, MS-012, MS-013
+  - **In Progress:** MS-007 Solution Client(#076 착수 — Slice 0 + Foundation Sprint P1~P4), MS-004 (Phase 6 잔여 — TASK-040/041, TASK-099)
+  - **Planned:** MS-006, MS-008, MS-009, MS-011, MS-012, MS-013
 - 상태값 범례(`Planned`/`In Progress`/`Review`/`Done` 등)는 각 registry 하단 정의를 따른다.
 
 ---

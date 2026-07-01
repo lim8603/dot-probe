@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005 Fleet Server MVP — Done (9/9, #073)** — TASK-044~051 + 104 전부 Done. **다음 시작점(#076): MS-007 Solution Client** (상세는 [project_state.md](../../../06_evolution/project_state.md) 다음 시작점) |
-| 마지막 갱신일 | 2026-07-01 (#075) |
-| 참조 세션 로그 | session_2026-07-01_002.md (#075) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — Slice 0(Fleet WS 실시간 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4: 전역UX·API·Auth+RBAC·AppShell) 완료. **다음: Storybook→Claude Design→Claude Code 연동, 이후 기능 뷰** (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
+| 마지막 갱신일 | 2026-07-01 (#076) |
+| 참조 세션 로그 | session_2026-07-01_003.md (#076) |
 
 ---
 
