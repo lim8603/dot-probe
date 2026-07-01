@@ -46,10 +46,10 @@
 
 ## 다음 시작점
 
-> **#073 종결 — MS-005 Fleet Server MVP 9/9. #074 종결 — `.cowork` 다이어트. #075 종결 — 문서↔코드 일치성 정리.**
+> **#076 종결 — MS-007 착수: Slice 0 + Foundation Sprint(P1~P4) + i18n(ko/en/zh) + Claude Design 연동/로그인 재디자인. develop 8커밋 그린.**
 
-1. **(새 세션 #076) MS-007 Solution Client 착수** — 얇은 수직 슬라이스(fleet WS/gRPC → 실시간 로봇 위치 1뷰). dep MS-005 충족. 참조 `04_implementation/milestones/MS-007_Solution_Client.md`.
-2. **(#075 완료)** 문서↔코드 일치성 — project_state 활성 산출물 표 stale MS 상태(MS-003/005/010) 발견 → registry 포인터화(중복 제거), ADR-011/014 경로 정정. Fleet 62 tests cargo 확인. 테스트 수 전수검증은 막판 보류.
+1. **(새 세션 #077) MS-007 기능 뷰 실제 구현** — 현재 placeholder인 솔루션관리/레이아웃 편집기/주행/분석 뷰를 실제 구현. 공통 기반(AppShell·Auth+RBAC·API 클라이언트·i18n·다크모드) 완비. Claude Design 시안→핸드오프 루프 활용(디자인시스템 "Probe Design System" 연동됨). 참조 `04_implementation/milestones/MS-007_Solution_Client.md`, [[claude-design-designsync]].
+2. **(#076 완료)** Claude Design(DesignSync) 연동 + 로그인 핸드오프(`1104755`). claude_design MCP는 local 스코프 등록(OAuth 인증만 남음). 프론트 빌드는 Windows nvm node([[frontend-build-via-wsl]]).
 3. **환경:** Rust(stable-msvc)+protoc 설치됨. `--workspace`/`--features serve` 빌드 시 `$env:PROTOC` 필요. SAC off 확정(#071, 클린 풀빌드 그린). WSL Ubuntu CI 사전검증 환경 보유([[wsl-ubuntu-ci-verify-env]]).
 
 ---
