@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiClient, buildPageQuery, setAuthTokenProvider } from './client';
+
+function stubFetch(response: Response) {
+  const fn = vi.fn().mockResolvedValue(response);
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+function jsonOk(body: unknown, init: ResponseInit = {}) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setAuthTokenProvider(() => null);
+});
+
+describe('buildPageQuery', () => {
+  it('page/pageSize 를 스네이크케이스로 직렬화', () => {
+    expect(buildPageQuery({ page: 0, pageSize: 20 })).toBe('?page=0&page_size=20');
+  });
+
+  it('sort/filter 파라미터 포함', () => {
+    const qs = buildPageQuery({ sort: 'name:asc', filters: { status: 'active', tier: 2 } });
+    const params = new URLSearchParams(qs.slice(1));
+    expect(params.get('sort')).toBe('name:asc');
+    expect(params.get('filter[status]')).toBe('active');
+    expect(params.get('filter[tier]')).toBe('2');
+  });
+
+  it('빈 질의는 빈 문자열', () => {
+    expect(buildPageQuery({})).toBe('');
+  });
+});
+
+describe('apiClient', () => {
+  it('토큰 공급자에서 Authorization 을 주입하고 data 를 반환', async () => {
+    setAuthTokenProvider(() => 'tok123');
+    const fetchFn = stubFetch(jsonOk({ id: '1' }));
+    const data = await apiClient.get<{ id: string }>('/users/1');
+    expect(data).toEqual({ id: '1' });
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/v1/users/1');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok123');
+  });
+
+  it('mutation 에서 If-Match + JSON 본문 전송', async () => {
+    const fetchFn = stubFetch(jsonOk({ ok: true }));
+    await apiClient.put('/users/1', { name: 'a' }, { ifMatch: 'W/"5"' });
+    const init = fetchFn.mock.calls[0][1] as RequestInit;
+    const headers = init.headers as Record<string, string>;
+    expect(headers['If-Match']).toBe('W/"5"');
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(init.body).toBe(JSON.stringify({ name: 'a' }));
+  });
+
+  it('비정상 응답을 ApiError(problem detail)로 정규화', async () => {
+    stubFetch(
+      new Response(JSON.stringify({ title: 'Conflict', detail: 'stale', status: 409 }), {
+        status: 409,
+        statusText: 'Conflict',
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(apiClient.get('/users/1')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 409,
+      message: 'stale',
+    });
+  });
+
+  it('204 No Content 는 undefined 반환', async () => {
+    stubFetch(new Response(null, { status: 204 }));
+    await expect(apiClient.del('/users/1')).resolves.toBeUndefined();
+  });
+
+  it('getWithMeta 는 ETag 를 함께 반환', async () => {
+    stubFetch(jsonOk({ id: '1' }, { headers: { 'Content-Type': 'application/json', ETag: 'W/"7"' } }));
+    const res = await apiClient.getWithMeta<{ id: string }>('/users/1');
+    expect(res.data).toEqual({ id: '1' });
+    expect(res.etag).toBe('W/"7"');
+  });
+});
