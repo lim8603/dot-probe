@@ -10,6 +10,8 @@ import { store } from './app/store';
 import { useAppSelector } from './app/hooks';
 import type { SupportedLanguage } from './i18n';
 import ErrorBoundary from './components/ErrorBoundary';
+import AppShell from './components/layout/AppShell';
+import PlaceholderView from './components/PlaceholderView';
 import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
@@ -42,14 +44,34 @@ function AppRoutes() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
-            <Route
-              path="/fleet"
-              element={
-                <ProtectedRoute permission="fleet:read">
-                  <FleetView />
-                </ProtectedRoute>
-              }
-            />
+            <Route element={<AppShell />}>
+              <Route index element={<Navigate to="/fleet" replace />} />
+              <Route
+                path="solutions"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <PlaceholderView titleKey="nav.solutions" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="fleet"
+                element={
+                  <ProtectedRoute permission="fleet:read">
+                    <FleetView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="analysis"
+                element={
+                  <ProtectedRoute permission="analysis:read">
+                    <PlaceholderView titleKey="nav.analysis" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="settings" element={<PlaceholderView titleKey="nav.settings" />} />
+            </Route>
             <Route path="*" element={<Navigate to="/fleet" replace />} />
           </Routes>
         </BrowserRouter>

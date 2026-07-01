@@ -1,4 +1,14 @@
 {
+  "app": {
+    "title": "Probe Control"
+  },
+  "nav": {
+    "solutions": "Solutions",
+    "fleet": "Fleet",
+    "analysis": "Analysis",
+    "settings": "Settings",
+    "driving": "Driving"
+  },
   "connection": {
     "connected": "Connected",
     "connecting": "Connecting",
@@ -13,6 +23,12 @@
     "title": "Something went wrong",
     "description": "An error occurred while rendering this view.",
     "retry": "Try again"
+  },
+  "placeholder": {
+    "comingSoon": "This view is coming soon."
+  },
+  "user": {
+    "menu": "User menu"
   },
   "action": {
     "close": "Close"

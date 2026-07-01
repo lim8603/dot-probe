@@ -3,8 +3,6 @@ import { Chip, Paper, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import type { RenderRobot } from '../../render/MapRenderer';
-import LanguageSwitcher from '../../components/LanguageSwitcher';
-import ColorModeToggle from '../ui/ColorModeToggle';
 import FleetMap from './FleetMap';
 import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
 import {
@@ -58,7 +56,7 @@ export default function FleetView() {
   const handleClearSeed = useCallback((robotId: string) => dispatch(seedPoseCleared({ robotId })), [dispatch]);
 
   return (
-    <Stack sx={{ height: '100vh', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
+    <Stack sx={{ height: '100%', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
       {/* 상태 바 (ui_spec §2.2 StatusBar 축약) */}
       <Stack direction="row" spacing={2} alignItems="center">
         <Typography variant="h6">{t('title')}</Typography>
@@ -76,8 +74,6 @@ export default function FleetView() {
         <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
           {FLEET_WS_URL}
         </Typography>
-        <LanguageSwitcher />
-        <ColorModeToggle />
       </Stack>
 
       {/* 맵 + 사이드 패널 */}
