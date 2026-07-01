@@ -1,0 +1,8 @@
+{
+  "connection": {
+    "connected": "Connected",
+    "connecting": "Connecting",
+    "disconnected": "Disconnected"
+  },
+  "language": "Language"
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Box, useTheme } from '@mui/material';
+import { Box, Typography, useTheme } from '@mui/material';
+import { useTranslation } from 'react-i18next';
 import { CanvasRenderer } from '../../render/CanvasRenderer';
 import type { RenderRobot } from '../../render/MapRenderer';
 
@@ -13,6 +14,7 @@ interface FleetMapProps {
  * 마커 색은 테마에서 주입해 Chip 등 다른 UI 와 단일 출처를 공유한다.
  */
 export default function FleetMap({ robots }: FleetMapProps) {
+  const { t } = useTranslation('fleet');
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const theme = useTheme();
@@ -35,5 +37,25 @@ export default function FleetMap({ robots }: FleetMapProps) {
     rendererRef.current?.setRobotPositions(robots);
   }, [robots]);
 
-  return <Box ref={containerRef} sx={{ width: '100%', height: '100%', minHeight: 0 }} />;
+  return (
+    <Box sx={{ position: 'relative', width: '100%', height: '100%', minHeight: 0 }}>
+      <Box ref={containerRef} sx={{ width: '100%', height: '100%' }} />
+      {robots.length === 0 && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          {t('robots.waiting')}
+        </Typography>
+      )}
+    </Box>
+  );
 }

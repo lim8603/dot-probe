@@ -1,0 +1,22 @@
+{
+  "title": "Fleet Monitor",
+  "robotCount": "{{n}} robots",
+  "seed": {
+    "title": "Set Initial Pose",
+    "description": "Assign a temporary pose to a robot with unknown position. Live measurements take priority as soon as they arrive.",
+    "robotId": "Robot ID",
+    "submit": "Set Pose",
+    "clear": "Clear seed"
+  },
+  "robots": {
+    "header": "Robots ({{n}})",
+    "empty": "No robots received.",
+    "unknownPose": "Unknown position",
+    "waiting": "Waiting for robot positions…"
+  },
+  "source": {
+    "live": "Live",
+    "seed": "Seed",
+    "unknown": "Unknown"
+  }
+}

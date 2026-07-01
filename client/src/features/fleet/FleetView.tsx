@@ -1,7 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Chip, Paper, Stack, Typography } from '@mui/material';
+import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import type { RenderRobot } from '../../render/MapRenderer';
+import LanguageSwitcher from '../../components/LanguageSwitcher';
 import FleetMap from './FleetMap';
 import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
 import {
@@ -14,16 +16,17 @@ import {
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import type { ConnectionStatus, Pose } from './fleetTypes';
 
-const CONN_META: Record<ConnectionStatus, { label: string; color: 'success' | 'warning' | 'default' }> = {
-  connected: { label: '연결됨', color: 'success' },
-  connecting: { label: '연결 중', color: 'warning' },
-  disconnected: { label: '끊김', color: 'default' },
+const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
+  connected: 'success',
+  connecting: 'warning',
+  disconnected: 'default',
 };
 
 /**
  * 관제 뷰 (ui_spec §3.2) — Slice 0: Fleet WS 실시간 로봇 위치 + 초기 위치 지정.
  */
 export default function FleetView() {
+  const { t } = useTranslation('fleet');
   const dispatch = useAppDispatch();
   const robots = useAppSelector(robotsSelectors.selectAll);
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
@@ -49,18 +52,22 @@ export default function FleetView() {
     [rows],
   );
 
-  const conn = CONN_META[connectionStatus];
-  const handleSeed = (robotId: string, pose: Pose) => dispatch(seedPoseSet({ robotId, pose }));
-  const handleClearSeed = (robotId: string) => dispatch(seedPoseCleared({ robotId }));
+  // useCallback — InitialPosePanel 의 memo 된 SeedPoseForm 이 5Hz 리렌더에 딸려 리렌더되지 않도록 핸들러 참조 고정.
+  const handleSeed = useCallback((robotId: string, pose: Pose) => dispatch(seedPoseSet({ robotId, pose })), [dispatch]);
+  const handleClearSeed = useCallback((robotId: string) => dispatch(seedPoseCleared({ robotId })), [dispatch]);
 
   return (
     <Stack sx={{ height: '100vh', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
       {/* 상태 바 (ui_spec §2.2 StatusBar 축약) */}
       <Stack direction="row" spacing={2} alignItems="center">
-        <Typography variant="h6">관제 뷰</Typography>
-        <Chip label={conn.label} color={conn.color} size="small" />
+        <Typography variant="h6">{t('title')}</Typography>
+        <Chip
+          label={t(`connection.${connectionStatus}`, { ns: 'common' })}
+          color={CONN_COLOR[connectionStatus]}
+          size="small"
+        />
         <Typography variant="body2" color="text.secondary">
-          로봇 {robots.length}대
+          {t('robotCount', { n: robots.length })}
         </Typography>
         <Typography variant="body2" color="text.secondary">
           sim_time: {simTimeMs !== null ? `${(simTimeMs / 1000).toFixed(1)}s` : '—'}
@@ -68,6 +75,7 @@ export default function FleetView() {
         <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
           {FLEET_WS_URL}
         </Typography>
+        <LanguageSwitcher />
       </Stack>
 
       {/* 맵 + 사이드 패널 */}

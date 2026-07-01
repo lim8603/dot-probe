@@ -93,10 +93,8 @@ export class CanvasRenderer implements MapRenderer {
     ctx.fillStyle = '#FAFAFA';
     ctx.fillRect(0, 0, w, h);
 
-    if (this.robots.length === 0) {
-      this.drawEmpty(ctx, w, h);
-      return;
-    }
+    // 빈 상태 안내 문구는 React 오버레이(FleetMap)가 담당 — i18n 반응성 확보.
+    if (this.robots.length === 0) return;
 
     const project = this.makeProjection(w, h);
     for (const robot of this.robots) {
@@ -174,13 +172,5 @@ export class CanvasRenderer implements MapRenderer {
     ctx.fillText(robot.robotId.slice(0, 6), px + ROBOT_RADIUS_PX + 4, py - ROBOT_RADIUS_PX);
 
     ctx.globalAlpha = 1;
-  }
-
-  private drawEmpty(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    ctx.fillStyle = '#9E9E9E';
-    ctx.font = '13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('로봇 위치 수신 대기 중…', w / 2, h / 2);
-    ctx.textAlign = 'start';
   }
 }

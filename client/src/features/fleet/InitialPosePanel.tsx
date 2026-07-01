@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   Box,
   Button,
@@ -11,6 +11,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { useTranslation } from 'react-i18next';
 import type { Pose, PoseSource } from './fleetTypes';
 
 /** 패널에 표시할 로봇 1행 — 표시 위치와 그 출처. */
@@ -26,10 +27,10 @@ interface InitialPosePanelProps {
   onClearSeed: (robotId: string) => void;
 }
 
-const SOURCE_META: Record<PoseSource, { label: string; color: 'success' | 'warning' | 'default' }> = {
-  live: { label: '실측', color: 'success' },
-  seed: { label: '시드', color: 'warning' },
-  unknown: { label: '미상', color: 'default' },
+const SOURCE_COLOR: Record<PoseSource, 'success' | 'warning' | 'default'> = {
+  live: 'success',
+  seed: 'warning',
+  unknown: 'default',
 };
 
 function parseNumber(value: string): number | null {
@@ -38,13 +39,19 @@ function parseNumber(value: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+interface SeedPoseFormProps {
+  onSeed: (robotId: string, pose: Pose) => void;
+}
+
 /**
- * 초기 위치 지정 패널 (관제 뷰 사이드 패널).
+ * 시드 입력 폼.
  *
- * 로봇 위치를 알 수 없을 때(측위 미수렴) 운영자가 수동으로 pose 시드를 지정한다.
- * 실측(WS)이 오면 표시가 자동으로 실측으로 전환되므로, 시드는 임시 추정치다.
+ * `memo` 로 감싸고 5Hz 로 바뀌는 rows prop 을 받지 않아, 실시간 로봇 갱신에 의한
+ * 부모 리렌더와 분리된다. (리렌더 스톰이 한글 IME 조합 입력을 유실시키는 문제 방지 —
+ * onSeed 는 부모에서 useCallback 으로 안정화되어야 memo 가 유효하다.)
  */
-export default function InitialPosePanel({ rows, onSeed, onClearSeed }: InitialPosePanelProps) {
+const SeedPoseForm = memo(function SeedPoseForm({ onSeed }: SeedPoseFormProps) {
+  const { t } = useTranslation('fleet');
   const [robotId, setRobotId] = useState('');
   const [x, setX] = useState('0');
   const [y, setY] = useState('0');
@@ -56,81 +63,96 @@ export default function InitialPosePanel({ rows, onSeed, onClearSeed }: InitialP
   const canSubmit = robotId.trim() !== '' && px !== null && py !== null && pt !== null;
 
   const submit = () => {
-    if (!canSubmit) return;
+    if (px === null || py === null || pt === null || robotId.trim() === '') return;
     onSeed(robotId.trim(), { x: px, y: py, theta: pt });
   };
 
   return (
+    <Stack spacing={1.5}>
+      <TextField
+        label={t('seed.robotId')}
+        size="small"
+        value={robotId}
+        onChange={(e) => setRobotId(e.target.value)}
+        fullWidth
+      />
+      <Stack direction="row" spacing={1}>
+        <TextField label="x (m)" size="small" value={x} onChange={(e) => setX(e.target.value)} />
+        <TextField label="y (m)" size="small" value={y} onChange={(e) => setY(e.target.value)} />
+        <TextField
+          label="θ (rad)"
+          size="small"
+          value={theta}
+          onChange={(e) => setTheta(e.target.value)}
+        />
+      </Stack>
+      <Button variant="contained" onClick={submit} disabled={!canSubmit}>
+        {t('seed.submit')}
+      </Button>
+    </Stack>
+  );
+});
+
+/**
+ * 초기 위치 지정 패널 (관제 뷰 사이드 패널).
+ *
+ * 로봇 위치를 알 수 없을 때(측위 미수렴) 운영자가 수동으로 pose 시드를 지정한다.
+ * 실측(WS)이 오면 표시가 자동으로 실측으로 전환되므로, 시드는 임시 추정치다.
+ */
+export default function InitialPosePanel({ rows, onSeed, onClearSeed }: InitialPosePanelProps) {
+  const { t } = useTranslation('fleet');
+  return (
     <Stack spacing={2} sx={{ height: '100%', overflow: 'auto' }}>
       <Box>
         <Typography variant="h6" gutterBottom>
-          초기 위치 지정
+          {t('seed.title')}
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          위치 미상 로봇에 임시 pose 를 지정합니다. 실측이 도착하면 자동으로 실측이 우선됩니다.
+          {t('seed.description')}
         </Typography>
       </Box>
 
-      <Stack spacing={1.5}>
-        <TextField
-          label="로봇 ID"
-          size="small"
-          value={robotId}
-          onChange={(e) => setRobotId(e.target.value)}
-          fullWidth
-        />
-        <Stack direction="row" spacing={1}>
-          <TextField label="x (m)" size="small" value={x} onChange={(e) => setX(e.target.value)} />
-          <TextField label="y (m)" size="small" value={y} onChange={(e) => setY(e.target.value)} />
-          <TextField
-            label="θ (rad)"
-            size="small"
-            value={theta}
-            onChange={(e) => setTheta(e.target.value)}
-          />
-        </Stack>
-        <Button variant="contained" onClick={submit} disabled={!canSubmit}>
-          초기 위치 지정
-        </Button>
-      </Stack>
+      <SeedPoseForm onSeed={onSeed} />
 
       <Divider />
 
       <Box>
         <Typography variant="subtitle2" gutterBottom>
-          로봇 ({rows.length})
+          {t('robots.header', { n: rows.length })}
         </Typography>
         <List dense disablePadding>
-          {rows.map((row) => {
-            const meta = SOURCE_META[row.source];
-            return (
-              <ListItem
-                key={row.robotId}
-                disableGutters
-                secondaryAction={
-                  row.source === 'seed' ? (
-                    <Button size="small" onClick={() => onClearSeed(row.robotId)}>
-                      시드 지우기
-                    </Button>
-                  ) : undefined
+          {rows.map((row) => (
+            <ListItem
+              key={row.robotId}
+              disableGutters
+              secondaryAction={
+                row.source === 'seed' ? (
+                  <Button size="small" onClick={() => onClearSeed(row.robotId)}>
+                    {t('seed.clear')}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Chip
+                label={t(`source.${row.source}`)}
+                color={SOURCE_COLOR[row.source]}
+                size="small"
+                sx={{ mr: 1 }}
+              />
+              <ListItemText
+                primary={row.robotId.slice(0, 8)}
+                secondary={
+                  row.pose
+                    ? `x=${row.pose.x.toFixed(2)}  y=${row.pose.y.toFixed(2)}  θ=${row.pose.theta.toFixed(2)}`
+                    : t('robots.unknownPose')
                 }
-              >
-                <Chip label={meta.label} color={meta.color} size="small" sx={{ mr: 1 }} />
-                <ListItemText
-                  primary={row.robotId.slice(0, 8)}
-                  secondary={
-                    row.pose
-                      ? `x=${row.pose.x.toFixed(2)}  y=${row.pose.y.toFixed(2)}  θ=${row.pose.theta.toFixed(2)}`
-                      : '위치 미상'
-                  }
-                  slotProps={{ primary: { variant: 'body2' }, secondary: { variant: 'caption' } }}
-                />
-              </ListItem>
-            );
-          })}
+                slotProps={{ primary: { variant: 'body2' }, secondary: { variant: 'caption' } }}
+              />
+            </ListItem>
+          ))}
           {rows.length === 0 && (
             <Typography variant="caption" color="text.secondary">
-              수신된 로봇이 없습니다.
+              {t('robots.empty')}
             </Typography>
           )}
         </List>

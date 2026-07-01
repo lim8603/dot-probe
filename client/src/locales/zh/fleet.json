@@ -1,0 +1,22 @@
+{
+  "title": "车队监控",
+  "robotCount": "{{n}} 台机器人",
+  "seed": {
+    "title": "设置初始位置",
+    "description": "为位置未知的机器人指定临时位姿。一旦收到实测位置，将自动优先采用实测值。",
+    "robotId": "机器人 ID",
+    "submit": "设置位置",
+    "clear": "清除种子"
+  },
+  "robots": {
+    "header": "机器人 ({{n}})",
+    "empty": "未收到机器人。",
+    "unknownPose": "位置未知",
+    "waiting": "正在等待机器人位置…"
+  },
+  "source": {
+    "live": "实测",
+    "seed": "种子",
+    "unknown": "未知"
+  }
+}

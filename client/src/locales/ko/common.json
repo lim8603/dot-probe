@@ -1,0 +1,8 @@
+{
+  "connection": {
+    "connected": "연결됨",
+    "connecting": "연결 중",
+    "disconnected": "끊김"
+  },
+  "language": "언어"
+}
