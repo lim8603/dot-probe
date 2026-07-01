@@ -101,61 +101,9 @@
 | 프로토콜 | `vda5050`, `grpc` | `probe-fleet-interface-vda5050` |
 | 단일 구현 | 접미사 없음 | `probe-host-interface` |
 
-### 디렉토리 구조 (최종)
+### 디렉토리 구조 (원안 2026-04-10 — Superseded)
 
-```
-probe/
-├── core/                                Port trait 정의 + 도메인 모델
-│   ├── probe-world/, probe-event/, probe-clock/, probe-math/
-│   ├── probe-adapter/, probe-alarm/, probe-filter/, probe-device/
-│   ├── probe-runtime/, probe-tests/
-│   ├── probe-robot/                     Robot 도메인 모델 + 공통 제어 골격
-│   ├── probe-localization/              LocalizationPort
-│   ├── probe-navigation/                NavigationPort
-│   ├── probe-perception/                PerceptionPort
-│   ├── probe-profile/                   ControlProfile (ADR-014)
-│   ├── probe-kinematics/               ⏳ (MS-009)
-│   ├── probe-scanner/, -imu/, -bms/, ...   ⏳ (MS-010)
-│   ├── probe-conveyor/, -lift/, -manipulator/ ⏳ (MS-010)
-│   ├── probe-scheduler/, -traffic/, -router/ ⏳ (MS-005)
-│   ├── probe-facility/, -service/, -video/, -cctv/ ⏳ (MS-011)
-│   └── probe-fleet-interface/, -host-interface/, -hmi-remote/, -hmi-panel/ ⏳ (MS-011)
-│
-├── plugins/                             Port trait 구현체 (C-2 책임 카테고리)
-│   ├── localizations/                   슬롯 폴더 — LocalizationPort 구현체
-│   │   └── probe-localization-reflector/
-│   ├── navigations/                     슬롯 폴더 — NavigationPort 구현체
-│   │   └── probe-navigation-hierarchical-mppi/
-│   ├── perceptions/                     슬롯 폴더 — PerceptionPort 구현체
-│   │   └── probe-perception-traversal-grid/
-│   ├── devices/                         카테고리 폴더 ⏳ (MS-010)
-│   │   └── bms/, scanners/, imus/, visions/, joysticks/, iomaps/, mcus/
-│   ├── attachments/                     카테고리 폴더 ⏳ (MS-010)
-│   │   └── conveyors/, lifts/, manipulators/
-│   ├── kinematics/                      슬롯 폴더 ⏳ (MS-009)
-│   ├── orchestration/                   카테고리 폴더 ⏳ (MS-005)
-│   │   └── schedulers/, routers/, traffics/
-│   ├── facilities/                      슬롯 폴더 ⏳ (MS-011)
-│   ├── builtins/                        카테고리 폴더 ⏳ (MS-011)
-│   │   └── mcs/, wms/
-│   ├── services/                        슬롯 폴더 ⏳ (MS-011)
-│   ├── streams/                         카테고리 폴더 ⏳ (MS-011)
-│   │   └── videos/, cctvs/
-│   ├── interfaces/                      카테고리 폴더 ⏳ (MS-011)
-│   │   └── fleet-interfaces/, host-interfaces/, hmi-remotes/, hmi-panels/
-│   └── adapters/                        (Deprecated — interfaces/ 로 점진 통합)
-│       ├── probe-adapter-sim/
-│       └── probe-adapter-vda5050/
-│
-├── servers/                             서버 바이너리 (fleet, solution)
-├── client/                              React/TypeScript 프론트엔드
-├── proto/                               Protobuf API 정의
-│   └── probe-proto/
-├── bundles/                             배포 번들 (ADR-014)
-└── docs/                                문서
-```
-
-⏳ = 점진 마이그레이션 (해당 MS/TASK 진입 시점에 구현)
+> **현행 디렉토리 구조의 정본은 [ADR-016](ADR-016_Probe_Variant_Hexagonal_Architecture.md) (R1~R4).** 원안(2026-04-10)은 Port 계약을 `core/` 에 두고(`core/probe-adapter/`, `core/probe-localization/` 등) 구현체를 `plugins/{카테고리}/` 에 두는 트리였으나, ADR-016 R2 에서 Port 계약이 `ports/probe-{slot}/` 로, hexagon 바이너리가 `servers/{robot,fleet,...}/` 로 이관되었다(#061). 구 트리 전문은 git 이력에 보존 — 본문에서는 "(최종)" 표기가 현행으로 오독되는 것을 막기 위해 제거한다. (Rule 1: 본문 = 현 시점 결정만, 이력은 git/세션 로그.)
 
 ### Run Bundle Config 매칭
 
