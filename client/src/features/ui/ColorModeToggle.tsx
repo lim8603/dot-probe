@@ -1,0 +1,25 @@
+import { IconButton, Tooltip } from '@mui/material';
+import { DarkMode as DarkModeIcon, LightMode as LightModeIcon } from '@mui/icons-material';
+import { useTranslation } from 'react-i18next';
+import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { themeModeToggled } from './uiSlice';
+
+/** 라이트/다크 모드 토글 (AppBar 배치용). */
+export default function ColorModeToggle() {
+  const { t } = useTranslation();
+  const mode = useAppSelector((s) => s.ui.themeMode);
+  const dispatch = useAppDispatch();
+  const isDark = mode === 'dark';
+
+  return (
+    <Tooltip title={isDark ? t('theme.toggleLight') : t('theme.toggleDark')}>
+      <IconButton
+        color="inherit"
+        onClick={() => dispatch(themeModeToggled())}
+        aria-label={isDark ? t('theme.toggleLight') : t('theme.toggleDark')}
+      >
+        {isDark ? <LightModeIcon /> : <DarkModeIcon />}
+      </IconButton>
+    </Tooltip>
+  );
+}

@@ -4,13 +4,15 @@ const ROBOT_RADIUS_PX = 8;
 const PADDING_PX = 48;
 const DEFAULT_LIVE_COLOR = '#1565C0'; // theme.palette.primary.main 기본값
 const DEFAULT_SEED_COLOR = '#F57C00'; // theme.palette.warning.main 기본값
+const DEFAULT_BG_COLOR = '#FAFAFA'; // theme.palette.background.default 기본값(라이트)
 
 type Projection = (x: number, y: number) => [number, number];
 
-/** 생성 옵션 — 마커 색은 MUI 테마에서 주입(단일 출처). 미지정 시 기본 상수 사용. */
+/** 생성 옵션 — 색은 MUI 테마에서 주입(단일 출처, 다크모드 대응). 미지정 시 기본 상수 사용. */
 export interface CanvasRendererOptions {
   liveColor?: string;
   seedColor?: string;
+  bgColor?: string;
 }
 
 /**
@@ -27,6 +29,7 @@ export class CanvasRenderer implements MapRenderer {
   private resizeObserver: ResizeObserver | null = null;
   private readonly liveColor: string;
   private readonly seedColor: string;
+  private readonly bgColor: string;
 
   // 마지막으로 백킹버퍼에 적용한 크기/DPR — 변할 때만 재할당(매 프레임 churn 방지).
   private appliedW = 0;
@@ -36,6 +39,7 @@ export class CanvasRenderer implements MapRenderer {
   constructor(options: CanvasRendererOptions = {}) {
     this.liveColor = options.liveColor ?? DEFAULT_LIVE_COLOR;
     this.seedColor = options.seedColor ?? DEFAULT_SEED_COLOR;
+    this.bgColor = options.bgColor ?? DEFAULT_BG_COLOR;
   }
 
   initialize(container: HTMLElement): void {
@@ -90,7 +94,7 @@ export class CanvasRenderer implements MapRenderer {
     }
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#FAFAFA';
+    ctx.fillStyle = this.bgColor;
     ctx.fillRect(0, 0, w, h);
 
     // 빈 상태 안내 문구는 React 오버레이(FleetMap)가 담당 — i18n 반응성 확보.

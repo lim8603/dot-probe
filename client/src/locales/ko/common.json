@@ -4,5 +4,17 @@
     "connecting": "연결 중",
     "disconnected": "끊김"
   },
-  "language": "언어"
+  "language": "언어",
+  "theme": {
+    "toggleLight": "라이트 모드로 전환",
+    "toggleDark": "다크 모드로 전환"
+  },
+  "error": {
+    "title": "문제가 발생했습니다",
+    "description": "화면을 표시하는 중 오류가 발생했습니다.",
+    "retry": "다시 시도"
+  },
+  "action": {
+    "close": "닫기"
+  }
 }

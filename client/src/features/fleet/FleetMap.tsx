@@ -20,18 +20,19 @@ export default function FleetMap({ robots }: FleetMapProps) {
   const theme = useTheme();
   const liveColor = theme.palette.primary.main;
   const seedColor = theme.palette.warning.main;
+  const bgColor = theme.palette.background.default;
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const renderer = new CanvasRenderer({ liveColor, seedColor });
+    const renderer = new CanvasRenderer({ liveColor, seedColor, bgColor });
     renderer.initialize(container);
     rendererRef.current = renderer;
     return () => {
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [liveColor, seedColor]);
+  }, [liveColor, seedColor, bgColor]);
 
   useEffect(() => {
     rendererRef.current?.setRobotPositions(robots);

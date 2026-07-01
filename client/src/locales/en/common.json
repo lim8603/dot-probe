@@ -4,5 +4,17 @@
     "connecting": "Connecting",
     "disconnected": "Disconnected"
   },
-  "language": "Language"
+  "language": "Language",
+  "theme": {
+    "toggleLight": "Switch to light mode",
+    "toggleDark": "Switch to dark mode"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "description": "An error occurred while rendering this view.",
+    "retry": "Try again"
+  },
+  "action": {
+    "close": "Close"
+  }
 }

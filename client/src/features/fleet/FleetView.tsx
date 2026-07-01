@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import type { RenderRobot } from '../../render/MapRenderer';
 import LanguageSwitcher from '../../components/LanguageSwitcher';
+import ColorModeToggle from '../ui/ColorModeToggle';
 import FleetMap from './FleetMap';
 import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
 import {
@@ -76,6 +77,7 @@ export default function FleetView() {
           {FLEET_WS_URL}
         </Typography>
         <LanguageSwitcher />
+        <ColorModeToggle />
       </Stack>
 
       {/* 맵 + 사이드 패널 */}
