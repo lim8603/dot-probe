@@ -16,6 +16,19 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// Authentication failed — missing/invalid credentials or token (TASK-136).
+    #[error("{0}")]
+    Unauthorized(String),
+
+    /// Authenticated but not permitted to perform the action (TASK-136).
+    #[error("{0}")]
+    Forbidden(String),
+
+    /// The account is temporarily locked after too many failed logins
+    /// (BR-SOL-06, TASK-136).
+    #[error("{0}")]
+    Locked(String),
+
     /// A uniqueness/constraint conflict (e.g. duplicate serial number).
     #[error("{0}")]
     Conflict(String),
@@ -56,6 +69,9 @@ impl IntoResponse for ApiError {
         let status = match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::Locked(_) => StatusCode::LOCKED,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Database(ref err) => {

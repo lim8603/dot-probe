@@ -19,17 +19,27 @@ use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use tower::ServiceExt as _; // for `oneshot`
 
+mod common;
+
 async fn router() -> Option<Router> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let pool = connect_and_migrate(&url)
         .await
         .expect("connect + migrate test database");
     let ota = OtaConfig::for_tests(std::env::temp_dir());
-    Some(build_router(AppState { pool, ota }))
+    Some(build_router(AppState {
+        pool,
+        ota,
+        auth: probe_solution_server::config::AuthConfig::for_tests(),
+    }))
 }
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(uri);
+    let token = common::auth_token().await;
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
     let request = match body {
         Some(v) => request
             .header("content-type", "application/json")

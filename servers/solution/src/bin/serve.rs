@@ -7,13 +7,15 @@
 //! export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
 //! export OTA_PUBLIC_KEY=<64 hex chars, Ed25519 public key>   # required for OTA
 //! export OTA_STORAGE_ROOT=./ota-storage                      # optional
+//! export JWT_SECRET=<≥ 32-byte HMAC secret>                  # required for auth
+//! export BOOTSTRAP_ADMIN_USERNAME=admin BOOTSTRAP_ADMIN_PASSWORD=<pw>  # optional first admin
 //! cargo run -p probe-solution-server --bin serve   # listens on 0.0.0.0:8080
 //! ```
 
 use anyhow::Context as _;
 use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
+use probe_solution_server::config::{AuthConfig, OtaConfig};
+use probe_solution_server::{connect_and_migrate, ensure_bootstrap_admin};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -30,12 +32,16 @@ async fn main() -> anyhow::Result<()> {
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_owned());
 
     let ota = OtaConfig::from_env().context("invalid OTA configuration")?;
+    let auth = AuthConfig::from_env().context("invalid auth configuration")?;
 
     let pool = connect_and_migrate(&database_url)
         .await
         .context("failed to connect / migrate")?;
+    ensure_bootstrap_admin(&pool)
+        .await
+        .context("failed to seed bootstrap admin")?;
 
-    let app = build_router(AppState { pool, ota });
+    let app = build_router(AppState { pool, ota, auth });
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

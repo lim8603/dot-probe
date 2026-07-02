@@ -11,6 +11,81 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use ed25519_dalek::VerifyingKey;
 
+/// Runtime configuration for authentication (TASK-136).
+///
+/// Backs JWT issuance/verification (`interface_contract` §5.2.1) and the
+/// account-lock policy (BR-SOL-06): after [`AuthConfig::max_failed_logins`]
+/// consecutive failures an account is locked for [`AuthConfig::lock_duration`]
+/// seconds.
+#[derive(Clone)]
+pub struct AuthConfig {
+    /// HMAC secret used to sign/verify JWTs. Never leaves the server.
+    pub secret: Vec<u8>,
+    /// Access-token lifetime, in seconds.
+    pub access_ttl_secs: i64,
+    /// Refresh-token lifetime, in seconds.
+    pub refresh_ttl_secs: i64,
+    /// Consecutive failed logins that trigger a temporary lock (BR-SOL-06).
+    pub max_failed_logins: i32,
+    /// How long an account stays locked once tripped, in seconds.
+    pub lock_duration_secs: i64,
+}
+
+impl AuthConfig {
+    /// Build from the environment.
+    ///
+    /// `JWT_SECRET` (required, ≥ 32 bytes) signs tokens. Optional overrides:
+    /// `AUTH_ACCESS_TTL_SECS` (default 900 = 15 min), `AUTH_REFRESH_TTL_SECS`
+    /// (default 604800 = 7 days), `AUTH_MAX_FAILED_LOGINS` (default 5),
+    /// `AUTH_LOCK_DURATION_SECS` (default 900).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `JWT_SECRET` is unset, shorter than 32 bytes, or if
+    /// an override is present but not a valid integer.
+    pub fn from_env() -> anyhow::Result<Self> {
+        let secret = std::env::var("JWT_SECRET")
+            .context("JWT_SECRET must be set (≥ 32 bytes, HMAC signing key)")?;
+        anyhow::ensure!(
+            secret.len() >= 32,
+            "JWT_SECRET must be at least 32 bytes, got {}",
+            secret.len()
+        );
+        Ok(Self {
+            secret: secret.into_bytes(),
+            access_ttl_secs: env_i64("AUTH_ACCESS_TTL_SECS", 900)?,
+            refresh_ttl_secs: env_i64("AUTH_REFRESH_TTL_SECS", 604_800)?,
+            max_failed_logins: env_i64("AUTH_MAX_FAILED_LOGINS", 5)?
+                .try_into()
+                .context("AUTH_MAX_FAILED_LOGINS out of range")?,
+            lock_duration_secs: env_i64("AUTH_LOCK_DURATION_SECS", 900)?,
+        })
+    }
+
+    /// A deterministic config for tests / local development: a fixed secret and
+    /// the default policy. NOT for production — the secret is public.
+    #[must_use]
+    pub fn for_tests() -> Self {
+        Self {
+            secret: b"test-secret-please-do-not-use-in-prod".to_vec(),
+            access_ttl_secs: 900,
+            refresh_ttl_secs: 604_800,
+            max_failed_logins: 5,
+            lock_duration_secs: 900,
+        }
+    }
+}
+
+/// Read an optional integer env var, falling back to `default` when unset.
+fn env_i64(key: &str, default: i64) -> anyhow::Result<i64> {
+    match std::env::var(key) {
+        Ok(raw) => raw
+            .parse()
+            .with_context(|| format!("{key} must be an integer")),
+        Err(_) => Ok(default),
+    }
+}
+
 /// Runtime configuration for OTA package handling.
 #[derive(Clone)]
 pub struct OtaConfig {

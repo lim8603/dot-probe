@@ -1,11 +1,11 @@
 //! HTTP application assembly — shared state and the top-level router.
 
-use axum::Router;
 use axum::routing::get;
+use axum::{Router, middleware};
 use sqlx::PgPool;
 
-use crate::config::OtaConfig;
-use crate::entities;
+use crate::config::{AuthConfig, OtaConfig};
+use crate::{auth, entities};
 
 /// Shared application state handed to every handler.
 #[derive(Clone)]
@@ -14,14 +14,21 @@ pub struct AppState {
     pub pool: PgPool,
     /// OTA package storage + trusted verifying key (TASK-017).
     pub ota: OtaConfig,
+    /// JWT signing/verification + account-lock policy (TASK-136).
+    pub auth: AuthConfig,
 }
 
 /// Build the full Solution-server router over the given state.
 ///
-/// Baseline-data CRUD (TASK-015), solution lifecycle (TASK-016), OTA (TASK-017)
-/// and World Pack generation (TASK-018) are all mounted under `/api/v1`.
+/// Baseline-data CRUD (TASK-015), solution lifecycle (TASK-016), OTA (TASK-017),
+/// World Pack generation (TASK-018) and users + auth (TASK-136) are all mounted
+/// under `/api/v1`.
 pub fn build_router(state: AppState) -> Router {
-    let api = Router::new()
+    // Everything except login/refresh sits behind the auth gate: users + all
+    // master-data CRUD require a valid access token (TASK-136).
+    let protected = Router::new()
+        .merge(auth::protected_routes())
+        .merge(entities::users::routes())
         .merge(entities::robot_models::routes())
         .merge(entities::robot_instances::routes())
         .merge(entities::equipments::routes())
@@ -31,7 +38,13 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
         .merge(entities::sw_packages::routes())
-        .merge(entities::world_packs::routes());
+        .merge(entities::world_packs::routes())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    let api = Router::new().merge(auth::public_routes()).merge(protected);
 
     Router::new()
         .route("/health", get(health))

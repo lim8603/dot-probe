@@ -10,6 +10,7 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 
 pub mod app;
+pub mod auth;
 pub mod config;
 pub mod entities;
 pub mod error;
@@ -34,6 +35,41 @@ pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
         .await?;
     MIGRATOR.run(&pool).await?;
     Ok(pool)
+}
+
+/// Seed a bootstrap `Administrator` from `BOOTSTRAP_ADMIN_USERNAME` +
+/// `BOOTSTRAP_ADMIN_PASSWORD` when both are set (TASK-136).
+///
+/// User-management endpoints are admin-gated, so a fresh database has no way to
+/// create its first account through the API. This gives operators an env-driven
+/// bootstrap that bakes no secret into the source tree. Idempotent: it does
+/// nothing if the username already exists (`ON CONFLICT DO NOTHING`), and it is
+/// a no-op when the env vars are unset.
+///
+/// # Errors
+///
+/// Returns an error if password hashing or the insert fails.
+pub async fn ensure_bootstrap_admin(pool: &PgPool) -> anyhow::Result<()> {
+    let (Ok(username), Ok(password)) = (
+        std::env::var("BOOTSTRAP_ADMIN_USERNAME"),
+        std::env::var("BOOTSTRAP_ADMIN_PASSWORD"),
+    ) else {
+        return Ok(());
+    };
+    let hash = bcrypt::hash(&password, bcrypt::DEFAULT_COST)?;
+    let inserted = sqlx::query(
+        "INSERT INTO users (username, password_hash, role)
+         VALUES ($1, $2, 'Administrator')
+         ON CONFLICT (username) DO NOTHING",
+    )
+    .bind(&username)
+    .bind(&hash)
+    .execute(pool)
+    .await?;
+    if inserted.rows_affected() > 0 {
+        tracing::info!(%username, "bootstrap administrator created");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

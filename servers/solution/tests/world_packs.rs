@@ -19,6 +19,8 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+mod common;
+
 struct Fixture {
     app: Router,
     pool: PgPool,
@@ -33,12 +35,17 @@ async fn fixture() -> Option<Fixture> {
     let app = build_router(AppState {
         pool: pool.clone(),
         ota,
+        auth: probe_solution_server::config::AuthConfig::for_tests(),
     });
     Some(Fixture { app, pool })
 }
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(uri);
+    let token = common::auth_token().await;
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
     let request = match body {
         Some(v) => request
             .header("content-type", "application/json")

@@ -20,6 +20,8 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+mod common;
+
 /// Seed shared with [`OtaConfig::for_tests`]; the test signs with the matching
 /// private key so the server's trusted public key verifies it.
 const SEED: [u8; 32] = [7u8; 32];
@@ -46,6 +48,7 @@ async fn fixture() -> Option<Fixture> {
     let app = build_router(AppState {
         pool: pool.clone(),
         ota,
+        auth: probe_solution_server::config::AuthConfig::for_tests(),
     });
     Some(Fixture { app, pool })
 }
@@ -90,6 +93,7 @@ async fn upload(
         ],
         file,
     );
+    let token = common::auth_token().await;
     let request = Request::builder()
         .method("POST")
         .uri("/api/v1/sw-packages")
@@ -97,13 +101,18 @@ async fn upload(
             "content-type",
             format!("multipart/form-data; boundary={boundary}"),
         )
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::from(body))
         .unwrap();
     response(app, request).await
 }
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(uri);
+    let token = common::auth_token().await;
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
     let request = match body {
         Some(v) => request
             .header("content-type", "application/json")

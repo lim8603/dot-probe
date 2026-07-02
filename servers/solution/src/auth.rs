@@ -1,0 +1,495 @@
+//! Authentication — password hashing, JWT issuance/verification, the
+//! `AuthUser` request extractor, and the `/auth/*` routes (TASK-136).
+//!
+//! Tokens are stateless HS256 JWTs (`interface_contract` §5.2.1). Passwords are
+//! bcrypt-hashed (`requirement_spec` §1.2.1). Repeated failures lock an account
+//! for a configured window (BR-SOL-06).
+//!
+//! Logout is client-side token discard: a stateless JWT cannot be revoked
+//! server-side without a denylist, which is a documented follow-up (a `jti`
+//! blocklist or per-user token version). The endpoint exists so clients have a
+//! single place to call and so the follow-up is additive.
+
+use std::sync::LazyLock;
+
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use axum::middleware::Next;
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::Utc;
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::config::AuthConfig;
+use crate::error::{ApiError, ApiResult};
+
+/// The four roles of the RBAC model (`requirement_spec` SOL-USR-007).
+pub(crate) const ROLES: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
+
+/// Roles permitted to manage users (create/update/delete) — the privilege-
+/// granting surface, so it is restricted beyond mere authentication.
+pub(crate) const USER_ADMIN_ROLES: [&str; 2] = ["Developer", "Administrator"];
+
+/// Minimum accepted password length.
+pub(crate) const MIN_PASSWORD_LEN: usize = 8;
+
+/// bcrypt hashes at most the first 72 bytes of input; longer passwords would be
+/// silently truncated, so we reject them rather than accept a weakened secret.
+pub(crate) const MAX_PASSWORD_BYTES: usize = 72;
+
+/// Whether `role` is one of the four well-known roles.
+pub(crate) fn valid_role(role: &str) -> bool {
+    ROLES.contains(&role)
+}
+
+/// Enforce the password policy (`requirement_spec` §1.2.1): a minimum length and
+/// bcrypt's 72-byte input ceiling (no silent truncation).
+///
+/// # Errors
+///
+/// [`ApiError::Validation`] if the password is too short or exceeds 72 bytes.
+pub(crate) fn validate_password(password: &str) -> ApiResult<()> {
+    if password.len() < MIN_PASSWORD_LEN {
+        return Err(ApiError::Validation(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(ApiError::Validation(format!(
+            "password must not exceed {MAX_PASSWORD_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+/// A fixed bcrypt hash used to equalize login timing on the "no such user" path,
+/// so a missing account costs the same bcrypt verify as a real one and cannot be
+/// distinguished by response latency (username enumeration). Computed once.
+static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
+    bcrypt::hash("timing-equalizer-not-a-real-password", bcrypt::DEFAULT_COST)
+        .expect("hash dummy password")
+});
+
+// --- password hashing ------------------------------------------------------
+
+/// Hash a plaintext password with bcrypt at the default cost.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Internal`] if hashing fails (e.g. the password exceeds
+/// bcrypt's 72-byte input limit).
+pub(crate) fn hash_password(plaintext: &str) -> ApiResult<String> {
+    bcrypt::hash(plaintext, bcrypt::DEFAULT_COST)
+        .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))
+}
+
+/// Verify a plaintext password against a stored bcrypt hash. A malformed stored
+/// hash verifies as `false` rather than erroring, so a corrupt row cannot be
+/// used to authenticate.
+fn verify_password(plaintext: &str, hash: &str) -> bool {
+    bcrypt::verify(plaintext, hash).unwrap_or(false)
+}
+
+// --- JWT -------------------------------------------------------------------
+
+/// Which kind of token a set of claims represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenType {
+    /// Short-lived token authorizing API calls.
+    Access,
+    /// Long-lived token used only to mint fresh access tokens.
+    Refresh,
+}
+
+/// JWT payload. `sub` is the user id; `role` is carried so authorization checks
+/// need no database round-trip.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: Uuid,
+    pub role: String,
+    pub token_type: TokenType,
+    pub exp: i64,
+    pub iat: i64,
+}
+
+/// Mint a signed token of `token_type` for `user_id`/`role`.
+fn encode_token(
+    config: &AuthConfig,
+    user_id: Uuid,
+    role: &str,
+    token_type: TokenType,
+) -> ApiResult<String> {
+    let now = Utc::now().timestamp();
+    let ttl = match token_type {
+        TokenType::Access => config.access_ttl_secs,
+        TokenType::Refresh => config.refresh_ttl_secs,
+    };
+    let claims = Claims {
+        sub: user_id,
+        role: role.to_owned(),
+        token_type,
+        iat: now,
+        exp: now + ttl,
+    };
+    encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(&config.secret),
+    )
+    .map_err(|e| ApiError::Internal(format!("token encoding failed: {e}")))
+}
+
+/// Verify `token`'s signature and expiry and confirm it is of `expected` type.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] if the token is malformed, expired,
+/// signed with the wrong key, or of the wrong type.
+pub(crate) fn decode_token(
+    config: &AuthConfig,
+    token: &str,
+    expected: TokenType,
+) -> ApiResult<Claims> {
+    let data = decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(&config.secret),
+        &Validation::new(Algorithm::HS256),
+    )
+    .map_err(|e| ApiError::Unauthorized(format!("invalid token: {e}")))?;
+
+    if data.claims.token_type != expected {
+        return Err(ApiError::Unauthorized("wrong token type".to_owned()));
+    }
+    Ok(data.claims)
+}
+
+// --- AuthUser extractor ----------------------------------------------------
+
+/// An authenticated caller, resolved from a valid `Authorization: Bearer`
+/// access token. Handlers that need auth take this as an argument.
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: Uuid,
+    pub role: String,
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let header = parts
+            .headers
+            .get(AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| ApiError::Unauthorized("missing Authorization header".to_owned()))?;
+        let token = header
+            .strip_prefix("Bearer ")
+            .ok_or_else(|| ApiError::Unauthorized("expected Bearer token".to_owned()))?;
+        let claims = decode_token(&state.auth, token.trim(), TokenType::Access)?;
+        Ok(Self {
+            user_id: claims.sub,
+            role: claims.role,
+        })
+    }
+}
+
+// --- routes ----------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RefreshRequest {
+    refresh_token: String,
+}
+
+#[derive(Debug, Serialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: String,
+    token_type: &'static str,
+    /// Access-token lifetime in seconds.
+    expires_in: i64,
+    /// Authenticated user's id — carried here so the client needs no follow-up
+    /// `/auth/me` round-trip after login.
+    user_id: Uuid,
+    /// Authenticated user's role, same rationale as `user_id`.
+    role: String,
+}
+
+/// Row shape needed to authenticate a login attempt. The failure counter is not
+/// read here — it is incremented atomically via `RETURNING` on the wrong-password
+/// path — so it is intentionally absent.
+#[derive(sqlx::FromRow)]
+struct AuthRow {
+    id: Uuid,
+    password_hash: String,
+    role: String,
+    state: String,
+    locked_until: Option<chrono::DateTime<Utc>>,
+}
+
+/// Unauthenticated `/auth/*` routes — the only endpoints reachable without a
+/// token: obtaining one (`login`) and rotating one (`refresh`).
+pub fn public_routes() -> Router<AppState> {
+    Router::new()
+        .route("/auth/login", post(login))
+        .route("/auth/refresh", post(refresh))
+}
+
+/// Authenticated `/auth/*` routes — mounted behind [`require_auth`].
+pub fn protected_routes() -> Router<AppState> {
+    Router::new()
+        .route("/auth/logout", post(logout))
+        .route("/auth/me", get(me))
+}
+
+/// Middleware that rejects any request lacking a valid Bearer access token, so
+/// every route it wraps is authenticated. The resolved [`AuthUser`] is stashed
+/// in request extensions for handlers that want it without re-parsing.
+///
+/// # Errors
+///
+/// [`ApiError::Unauthorized`] when the token is missing, malformed, or invalid.
+pub async fn require_auth(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let (mut parts, body) = request.into_parts();
+    let user = AuthUser::from_request_parts(&mut parts, &state).await?;
+    request = Request::from_parts(parts, body);
+    request.extensions_mut().insert(user);
+    Ok(next.run(request).await)
+}
+
+/// Authorize a user-management action: only [`USER_ADMIN_ROLES`] may create,
+/// modify, or delete accounts, closing the "any authenticated user grants
+/// itself admin" escalation.
+///
+/// # Errors
+///
+/// [`ApiError::Unauthorized`] (403-equivalent) if the caller's role is not
+/// permitted.
+pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
+    if USER_ADMIN_ROLES.contains(&user.role.as_str()) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "user management requires an administrator role".to_owned(),
+        ))
+    }
+}
+
+/// `GET /api/v1/auth/me` — the authenticated caller's identity, resolved from
+/// the access token (SOL-USR-002 "본인 정보"). Requires a valid Bearer token.
+async fn me(user: AuthUser) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "user_id": user.user_id, "role": user.role }))
+}
+
+/// Build the access + refresh token pair for an authenticated user.
+fn issue_tokens(config: &AuthConfig, user_id: Uuid, role: &str) -> ApiResult<TokenResponse> {
+    Ok(TokenResponse {
+        access_token: encode_token(config, user_id, role, TokenType::Access)?,
+        refresh_token: encode_token(config, user_id, role, TokenType::Refresh)?,
+        token_type: "Bearer",
+        expires_in: config.access_ttl_secs,
+        user_id,
+        role: role.to_owned(),
+    })
+}
+
+/// `POST /api/v1/auth/login` — verify credentials, apply the lock policy, and
+/// issue a token pair.
+async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Json<TokenResponse>> {
+    // Generic error for "no such user" and "wrong password" alike, so login
+    // cannot be used to enumerate usernames.
+    let invalid = || ApiError::Unauthorized("invalid username or password".to_owned());
+
+    let Some(row) = sqlx::query_as::<_, AuthRow>(
+        "SELECT id, password_hash, role, state, locked_until
+         FROM users WHERE username = $1",
+    )
+    .bind(&body.username)
+    .fetch_optional(&state.pool)
+    .await?
+    else {
+        // No such user: still run one bcrypt verify against a dummy hash so the
+        // response time matches a real account, defeating username enumeration.
+        verify_password(&body.password, &DUMMY_HASH);
+        return Err(invalid());
+    };
+
+    if row.state == "Deleted" {
+        verify_password(&body.password, &DUMMY_HASH);
+        return Err(invalid());
+    }
+
+    // Still within an active lock window (BR-SOL-06).
+    if row.locked_until.is_some_and(|until| until > Utc::now()) {
+        return Err(ApiError::Locked(
+            "account temporarily locked; try again later".to_owned(),
+        ));
+    }
+
+    if !verify_password(&body.password, &row.password_hash) {
+        // Atomically increment the failure counter (RETURNING the new value) so
+        // concurrent wrong-password attempts cannot race past the threshold via
+        // lost updates.
+        let failures: i32 = sqlx::query_scalar(
+            "UPDATE users SET failed_login_count = failed_login_count + 1, updated_at = now()
+             WHERE id = $1
+             RETURNING failed_login_count",
+        )
+        .bind(row.id)
+        .fetch_one(&state.pool)
+        .await?;
+
+        if failures >= state.auth.max_failed_logins {
+            // Threshold reached — lock and reset the counter for the next window.
+            let until = Utc::now() + chrono::Duration::seconds(state.auth.lock_duration_secs);
+            sqlx::query(
+                "UPDATE users SET failed_login_count = 0, locked_until = $2, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(row.id)
+            .bind(until)
+            .execute(&state.pool)
+            .await?;
+            return Err(ApiError::Locked(
+                "too many failed attempts; account locked".to_owned(),
+            ));
+        }
+        return Err(invalid());
+    }
+
+    // Success — clear any failure state.
+    sqlx::query(
+        "UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(row.id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(issue_tokens(&state.auth, row.id, &row.role)?))
+}
+
+/// `POST /api/v1/auth/refresh` — exchange a valid refresh token for a fresh
+/// token pair (refresh-token rotation). The user must still be active; the role
+/// is re-read so a role change takes effect on the next refresh.
+async fn refresh(
+    State(state): State<AppState>,
+    Json(body): Json<RefreshRequest>,
+) -> ApiResult<Json<TokenResponse>> {
+    let claims = decode_token(&state.auth, body.refresh_token.trim(), TokenType::Refresh)?;
+
+    let (role, account_state, locked_until) =
+        sqlx::query_as::<_, (String, String, Option<chrono::DateTime<Utc>>)>(
+            "SELECT role, state, locked_until FROM users WHERE id = $1",
+        )
+        .bind(claims.sub)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| ApiError::Unauthorized("user no longer exists".to_owned()))?;
+    if account_state == "Deleted" {
+        return Err(ApiError::Unauthorized("account is disabled".to_owned()));
+    }
+    // A locked account must not be able to mint fresh tokens via refresh
+    // (BR-SOL-06) — the lock has to cover token rotation, not just the password.
+    if locked_until.is_some_and(|until| until > Utc::now()) {
+        return Err(ApiError::Locked(
+            "account temporarily locked; try again later".to_owned(),
+        ));
+    }
+
+    Ok(Json(issue_tokens(&state.auth, claims.sub, &role)?))
+}
+
+/// `POST /api/v1/auth/logout` — stateless: the client discards its tokens.
+/// Server-side revocation is a documented follow-up (see module docs).
+async fn logout() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AuthConfig, TokenType, decode_token, encode_token, hash_password, valid_role,
+        verify_password,
+    };
+    use uuid::Uuid;
+
+    #[test]
+    fn password_hash_round_trips() {
+        let hash = hash_password("hunter2").expect("hash");
+        assert!(verify_password("hunter2", &hash));
+        assert!(!verify_password("wrong", &hash));
+    }
+
+    #[test]
+    fn malformed_hash_verifies_false() {
+        assert!(!verify_password("anything", "not-a-bcrypt-hash"));
+    }
+
+    #[test]
+    fn access_token_round_trips() {
+        let cfg = AuthConfig::for_tests();
+        let id = Uuid::new_v4();
+        let token = encode_token(&cfg, id, "Operator", TokenType::Access).expect("encode");
+        let claims = decode_token(&cfg, &token, TokenType::Access).expect("decode");
+        assert_eq!(claims.sub, id);
+        assert_eq!(claims.role, "Operator");
+        assert_eq!(claims.token_type, TokenType::Access);
+    }
+
+    #[test]
+    fn wrong_token_type_is_rejected() {
+        let cfg = AuthConfig::for_tests();
+        let token =
+            encode_token(&cfg, Uuid::new_v4(), "Manager", TokenType::Refresh).expect("encode");
+        assert!(decode_token(&cfg, &token, TokenType::Access).is_err());
+    }
+
+    #[test]
+    fn token_from_another_secret_is_rejected() {
+        let signer = AuthConfig::for_tests();
+        let mut other = AuthConfig::for_tests();
+        other.secret = b"a-completely-different-secret-key-value".to_vec();
+        let token =
+            encode_token(&signer, Uuid::new_v4(), "Developer", TokenType::Access).expect("encode");
+        assert!(decode_token(&other, &token, TokenType::Access).is_err());
+    }
+
+    #[test]
+    fn expired_token_is_rejected() {
+        let mut cfg = AuthConfig::for_tests();
+        // Past the default 60s validation leeway so it reads as expired.
+        cfg.access_ttl_secs = -120;
+        let token =
+            encode_token(&cfg, Uuid::new_v4(), "Operator", TokenType::Access).expect("encode");
+        assert!(decode_token(&cfg, &token, TokenType::Access).is_err());
+    }
+
+    #[test]
+    fn role_validation() {
+        assert!(valid_role("Administrator"));
+        assert!(!valid_role("Superuser"));
+    }
+}
