@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
-| — | (활성 Task 없음 — MS-005 종결, 다음 Milestone 선정 대기) | MS-007 유력 | — | 없음 |
+| TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | In Progress (#077) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
 
@@ -46,9 +46,10 @@
 
 ## 다음 시작점
 
-> **#076 종결 — MS-007 착수: Slice 0 + Foundation Sprint(P1~P4) + i18n(ko/en/zh) + Claude Design 연동/로그인 재디자인. develop 8커밋 그린.**
+> **#077 진행 — MS-007 기능 뷰 착수 전 계획 정합화. 백엔드 갭 발견: MS-003 종결됐으나 users(인증)·WI packs 누락. 착수 방향 = 백엔드 users+auth 먼저 → 스텁 로그인 실 교체 → 기준정보 뷰.**
 
-1. **(새 세션 #077) MS-007 기능 뷰 실제 구현** — 현재 placeholder인 솔루션관리/레이아웃 편집기/주행/분석 뷰를 실제 구현. 공통 기반(AppShell·Auth+RBAC·API 클라이언트·i18n·다크모드) 완비. Claude Design 시안→핸드오프 루프 활용(디자인시스템 "Probe Design System" 연동됨). 참조 `04_implementation/milestones/MS-007_Solution_Client.md`, [[claude-design-designsync]].
+1. **[진행중] TASK-136 Solution 서버 users + auth 구현** — `entities/users.rs` CRUD(BR-SOL-05) + auth 모듈(`/api/v1/auth/login·refresh·logout`, JWT/bcrypt/계정잠금 BR-SOL-06) + Bearer 미들웨어. DB 마이그레이션(`0001`)은 완비, 핸들러 층만 구현. → 클라 스텁 로그인(#076 P3) 실 교체. 환경: `$env:PROTOC` + 실 PG(데이터티어 compose). 참조 세션 로그 #077, interface_contract §5.2.1.
+2. **다음: TASK-058 분해 → 기준정보 CRUD 뷰 착수.** work_instructions=TASK-137 후속(AGI 해석형 상세 가이드, 승인/콘텐츠 UX). 공통 기반(AppShell·Auth+RBAC·API·i18n·다크모드) 완비. [[claude-design-designsync]].
 2. **(#076 완료)** Claude Design(DesignSync) 연동 + 로그인 핸드오프(`1104755`). claude_design MCP는 local 스코프 등록(OAuth 인증만 남음). 프론트 빌드는 Windows nvm node([[frontend-build-via-wsl]]).
 3. **환경:** Rust(stable-msvc)+protoc 설치됨. `--workspace`/`--features serve` 빌드 시 `$env:PROTOC` 필요. SAC off 확정(#071, 클린 풀빌드 그린). WSL Ubuntu CI 사전검증 환경 보유([[wsl-ubuntu-ci-verify-env]]).
 

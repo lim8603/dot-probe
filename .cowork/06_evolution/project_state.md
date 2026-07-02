@@ -58,6 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
+| **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **In Progress (#077)** | 2026-07-02 | #077 발견 — MS-003 종결됐으나 users(인증)·WI packs 누락(마이그레이션 완비, 핸들러 빔). `entities/users.rs` CRUD + auth(login/refresh/logout, JWT/bcrypt/계정잠금) → 클라 스텁 로그인 실 교체. WI packs=TASK-137 후속. TASK-058 실 로그인 선행 |
 | **TASK-051** | **Fleet Server E2E 테스트** | Sage | **Done (#073, Review Pass)** | 2026-06-30 | `servers/fleet/tests/e2e.rs` 10종(sync 5 + async 5) 양 런타임 검증 — 충전 사이클·미션·zone 경합·취소. **→ MS-005 MVP 9/9 종결.** |
 | **TASK-104** | **ChargerPort + 충전 스케줄링 (Fleet 배정→충전→복귀)** | Forge | **Done (Part A/B/C/D, #072)** | 2026-06-30 | 종결 — Part D FleetCore 전용 에너지 정책(charger 레지스트리+ChargeAssignment 상태머신, sim charge, 커널 ChargingStarted/Completed). RSK-010·012 Closed. 실드라이버(FINETECH/In2Power)는 후속 |
 | **TASK-128** | **Architecture Refactoring (Probe Variant Hexagonal 룰북 정합화)** | Master + Forge + Sage | **Done (#062, Review Pass)** | 2026-06-15 | 종결 — ADR-016 룰북 + robot 슬라이스 검증 + ADR-001/004/006/013 hard reset + 6 ports 이주 + plugins 3종 + fleet-interface rename + 보류 milestone 문서 정합화. 잔여 22 크레이트 이주는 E2 Strangler Fig per-MS |
@@ -74,9 +75,11 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#076: MS-007 Slice 0 + Foundation Sprint(P1~P4) 완료 (develop 6커밋).**
+**#077: MS-007 기능 뷰 착수 전 계획 정합화 — 첫 뷰(솔루션 관리) 의도·태스크 검증. 백엔드 갭 발견 + 착수 방향 확정.**
 
-**다음 시작점 = ① Storybook→Claude Design→Claude Code 연동 프로세스 실행**(DesignSync 도구 실재, claude.ai 로그인/opt-in 필요 — Storybook 병행, 대체 아님) → **② 실제 기능 뷰 착수**(솔루션관리/레이아웃 편집기/주행/분석 — 현재 placeholder). 클라이언트 공통 기반은 완비: i18n(ko/en/zh)·다크모드·API 클라이언트(§7.4)·Auth+RBAC(§7.1, 스텁 로그인 — 실 `/auth/login` 연결 지점)·AppShell(§2.1). 참조: `04_implementation/milestones/MS-007_Solution_Client.md`, 세션 로그 #076.
+**다음 시작점 = ① [진행중] TASK-136 Solution 서버 users + auth 구현** — #077 발견: **MS-003이 "6/6 종결"됐으나 기준정보 12종 중 users(인증)·work_instruction_packs 2종 누락**(DB 마이그레이션 `0001`/`0009`/`0010`은 완비, Rust 핸들러 층만 빔; TASK-015 노트가 016/017/018로 미뤘으나 미이행). users CRUD + auth(`/api/v1/auth/login·refresh·logout`, JWT/bcrypt/계정잠금) 구현 → **클라 스텁 로그인(#076 P3)을 실 `/auth/login`으로 교체** = 전 뷰 관문 해소, 설계·백엔드·뷰 3층 재정렬. → **② TASK-058 분해 후 기준정보 CRUD 뷰 착수.** work_instructions(TASK-137)는 후속. 클라 공통 기반 완비: i18n(ko/en/zh)·다크모드·API 클라이언트·Auth+RBAC·AppShell. 참조: 세션 로그 #077, `04_implementation/milestones/MS-007_Solution_Client.md`.
+
+**(#076) MS-007 Slice 0 + Foundation Sprint(P1~P4) + i18n + Claude Design 연동 완료 (develop 8커밋 그린).**
 
 **#074 완료 요약(`.cowork` 다이어트):** project_state 119KB→22KB / my_state 89KB→5KB / task_registry MS-005 거대셀 요약 / `state_archive.md`(Log) 신설로 과거 서사 바이트 이관(사실 손실 0) / Context Loading Guide에 역방향 인덱스+archive 등록 / ADR-013 "(최종)" 구 트리→ADR-016 포인터(Rule 1). ADR-004/006/015는 #061/#062에서 이미 정리됨(무변경).
 

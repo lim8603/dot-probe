@@ -70,7 +70,7 @@
 | Resource Reservation | 자원 예약 | 충전기, 엘리베이터, 도킹 포인트, 협소 통로 등 동시에 하나의 주체만 사용할 수 있는 운영 자원을 lease 기반으로 선점/점유/해제하는 메커니즘. | INT-004 |
 | Compatibility Manifest | 호환성 매니페스트 | Core API, World IR, Protocol Adapter, Plugin ABI 범위의 호환 조건을 선언하는 메타데이터. Solution 시작과 승격 전 검증의 기준. | INT-001, INT-004 |
 | Contract Certification Pack | 계약 인증 팩 | Device/Algorithm Provider가 Adapter/Plugin 호환성을 증명하기 위해 통과해야 하는 공식 검증 묶음. Golden Run Bundle, 계약 테스트, 결정론 검증 결과 포함. | INT-003, INT-004 |
-| Work Instruction Pack | 작업지시서 팩 | Humanoid 또는 Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트. 문서, 미디어, 구조화 Step, 해시, 요구 Capability를 포함하며 시뮬레이션과 Live에서 동일하게 사용. | INT-001, INT-003 |
+| Work Instruction Pack | 작업지시서 팩 | **AGI 휴머노이드가 읽고 해석해 작업을 수행하는 상세 가이드**(경직된 opcode 스텝 머신이 아님). Humanoid/Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트 — 문서·미디어·구조화 Step(이동→인식→조작→확인)·해시·요구 Capability 포함, 시뮬레이션과 Live에서 동일 사용. 해시(SHA-256)·버전·승인은 신뢰·감사·안전용(승인된 정본만 실행, 해시 불일치 시 안전중단 BR-ROB-06). 주행 미션(Fleet 소관)과 분리된 "도착 후 무엇을 하는가" 조작 층. (#077 도메인 정합) | INT-001, INT-003 |
 | Zone Instruction Binding | 존-지시서 바인딩 | 특정 Zone에 승인된 Work Instruction Pack을 연결하는 매핑 규칙. Zone 진입 후 어떤 Pack을 어느 버전으로 내려받을지 결정하는 기준. World Pack과 함께 버전 관리. | INT-001, INT-002 |
 
 ---
