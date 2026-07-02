@@ -7,7 +7,6 @@ import {
   FormControlLabel,
   InputAdornment,
   Link,
-  MenuItem,
   TextField,
   Typography,
 } from '@mui/material';
@@ -15,9 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { login } from './authSlice';
-import type { Role } from './authTypes';
-
-const ROLES: Role[] = ['developer', 'administrator', 'manager', 'operator'];
 
 /** 좌측 브랜드 패널의 은은한 펄스 점 (Claude Design 시안 반영). */
 const PULSE_DOTS = [
@@ -35,8 +31,8 @@ interface LocationState {
  *
  * 레이아웃/비주얼은 Claude Design 시안(Login.dc.html, DesignSync 핸드오프)을 반영한
  * 스플릿 구성 — 좌측 관제 브랜드 패널 + 우측 로그인 카드. 테마 토큰(primary #1565C0,
- * Pretendard) 그대로. 인증은 현재 개발용 스텁(역할 선택) — 백엔드 연결 시 실제 인증으로 교체.
- * SSO/비밀번호 찾기 등은 UI 자리표시자.
+ * Pretendard) 그대로. 인증은 Solution 서버 `/auth/login` 실제 인증(TASK-136) — 역할은
+ * 서버가 결정한다. SSO/비밀번호 찾기 등은 UI 자리표시자.
  */
 export default function LoginPage() {
   const { t } = useTranslation('auth');
@@ -50,7 +46,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [role, setRole] = useState<Role>('developer');
 
   const from = (location.state as LocationState | null)?.from?.pathname ?? '/fleet';
 
@@ -58,7 +53,7 @@ export default function LoginPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const result = await dispatch(login({ username: email, password, role }));
+    const result = await dispatch(login({ username: email, password }));
     if (login.fulfilled.match(result)) navigate(from, { replace: true });
   };
 
@@ -189,26 +184,6 @@ export default function LoginPage() {
             control={<Checkbox checked={remember} onChange={(e) => setRemember(e.target.checked)} size="small" />}
             label={<Typography variant="body2">{t('keepSignedIn')}</Typography>}
           />
-
-          {/* 개발용 역할 선택 (백엔드 연결 시 제거) */}
-          <TextField
-            fullWidth
-            select
-            size="small"
-            label={t('role')}
-            value={role}
-            onChange={(e) => setRole(e.target.value as Role)}
-            sx={{ mb: 0.75 }}
-          >
-            {ROLES.map((r) => (
-              <MenuItem key={r} value={r}>
-                {t(`roles.${r}`)}
-              </MenuItem>
-            ))}
-          </TextField>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
-            {t('devNote')}
-          </Typography>
 
           {status === 'error' && (
             <Typography variant="caption" color="error" sx={{ display: 'block', mb: 1 }}>

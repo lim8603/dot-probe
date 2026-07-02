@@ -68,8 +68,9 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
+  // 명시적으로 전달된 Authorization 은 존중하고, 없을 때만 공급자 토큰을 주입한다.
   const token = tokenProvider();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
 
   let payload: string | undefined;

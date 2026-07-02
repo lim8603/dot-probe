@@ -46,8 +46,11 @@ listenerMiddleware.startListening({
   matcher: isAnyOf(login.fulfilled, loggedOut),
   effect: (_action, api) => {
     if (typeof localStorage === 'undefined') return;
-    const { token, user } = (api.getState() as RootState).auth;
-    if (token && user) localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, user }));
-    else localStorage.removeItem(AUTH_STORAGE_KEY);
+    const { token, refreshToken, user } = (api.getState() as RootState).auth;
+    if (token && user) {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, refreshToken, user }));
+    } else {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
   },
 });

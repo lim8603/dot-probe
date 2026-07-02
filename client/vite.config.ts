@@ -12,6 +12,16 @@ const dirname = typeof __dirname !== 'undefined' ? __dirname : path.dirname(file
 // More info at: https://storybook.js.org/docs/next/writing-tests/integrations/vitest-addon
 export default defineConfig({
   plugins: [react()],
+  // dev: /api → Solution 서버(:8080). 프로덕션은 리버스 프록시가 담당.
+  // 오버라이드: VITE_API_PROXY_TARGET (기본 http://localhost:8080).
+  server: {
+    proxy: {
+      '/api': {
+        target: process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8080',
+        changeOrigin: true,
+      },
+    },
+  },
   test: {
     projects: [{
       // 순수 로직(리듀서/셀렉터) node 유닛 테스트 — 브라우저 불필요
