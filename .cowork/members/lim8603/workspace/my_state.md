@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — TASK-058 분해 완료(A~E, #078). #079 = Fable 5 전반 리뷰(RSK-014 + TASK-138~140 + KB #11). **다음(#080): TASK-058A 착수**(공통 CRUD 프레임 + 기준정보 셸) (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
-| 마지막 갱신일 | 2026-07-03 (#079) |
-| 참조 세션 로그 | session_2026-07-03_002.md (#079) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #080 시안 검토 → **ADR-020**(Layout/Solution/Bundle 도메인) 결정 + **TASK-141** 신설. **다음: TASK-141(ADR-020 반영) → TASK-058A 착수** (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
+| 마지막 갱신일 | 2026-07-03 (#080) |
+| 참조 세션 로그 | session_2026-07-03_003.md (#080) |
 
 ---
 
@@ -23,7 +23,8 @@
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
-| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | Planned (#080 착수 예정) | 없음 |
+| TASK-141 | ADR-020 반영 (스펙/IA/시안 정합) | MS-007 | **Planned (#080 신설)** | 없음 |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | Planned (TASK-141 뒤 착수) | 없음 |
 | TASK-058B~E | 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클 | MS-007 | Planned | 058A |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
@@ -39,6 +40,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #080 | 2026-07-03 | TASK-058A 착수 전 시안(Claude Design) 검토 → 도메인 divergence(맵 누락) → 도메인 모델 결정 ADR-020 + TASK-141 신설 | MS-007 / 도메인 | 완료 (코딩 없음) |
 | #079 | 2026-07-03 | Fable 5 프로젝트 전반 리뷰(아키텍처/코드/설계 산출물) + 조치(RSK-014·TASK-138~140·KB #11) | 전 영역 | 완료 (코딩 없음) |
 | #078 | 2026-07-03 | TASK-058 분해(A~E) + registry/milestone/state 반영 (착수 전 정합: 클라 공통 기반 확인 + 갭 G1 발견) | MS-007 | 분해 반영 완료 / IA·화면설계 논의 진행 중 |
 | #077 | 2026-07-02 | MS-007 계획 정합화(백엔드 갭 발견) → TASK-136 users+auth 구현 + 클라 실 로그인 + Sage 리뷰 반영 | MS-003 갭 / MS-007 | 완료 |
@@ -52,9 +54,10 @@
 
 ## 다음 시작점
 
-> **#079 완료 — Fable 5 전반 리뷰. 조치: RSK-014(depth-first 트리거 3종) + TASK-138(맵 스파이크)/139(결정론 회귀 CI)/140(clippy unwrap 게이트) + KB #11(아키텍처 타이밍 3원칙). 058A 착수 시 스키마 우선 계약 논의 각인(registry 비고).**
+> **#080 완료 — 시안 검토 → ADR-020(Layout/Solution/Bundle 도메인) 결정. 하이브리드 레이아웃·재사용=복사·현장당 단일라이브+게이트=전환·Draft참조/Live=불변 Run Bundle·배경 불변+해시핀·게이트 Layout Integrity. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → TASK-141 신설.**
 
-1. **(#080 착수) TASK-058A — 공통 CRUD 프레임 + 기준정보 셸** — ① 서버 list 페이지네이션 계약(G1) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ `/solutions` 허브 + SideNav 서브 + `solution` i18n. 클라 공통 기반(apiClient+CrudTable+RBAC+i18n+AppShell) + dev 프록시(`/api`→:8080) 완비. Claude Design 시안→핸드오프 루프 활용. [[claude-design-designsync]].
+1. **(#081 착수) TASK-141 — ADR-020 반영** — ui_spec §2.1/2.2/3.1/§4 + domain_model(Map/Overlay/RunBundle) + ia_map(맵 그룹·현장 뷰) + **Claude Design 맵/현장 프레임 추가 요청**([[claude-design-designsync]], [[design-mockups-always-ask]]). 데이터모델 상세는 이월.
+2. **이후 TASK-058A — 공통 CRUD 프레임 + 기준정보 셸** — ⓪ IA 스파이크(ADR-020 하: 맵/현장 포함) ① 서버 페이지네이션 계약(G1) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ `/solutions` 허브 + SideNav 서브 + `solution` i18n. 클라 공통 기반(apiClient+CrudTable+RBAC+i18n+AppShell) + dev 프록시(`/api`→:8080) 완비.
 2. **TASK-137(work_instructions)** 후속 — AGI 해석형 상세 가이드(승인/해시/콘텐츠 UX).
 3. **환경:** dev 데이터티어 = `deploy/` compose(postgres, Docker Desktop). serve env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`·부트스트랩 `BOOTSTRAP_ADMIN_USERNAME/PASSWORD`. 프론트 = Windows nvm node v24([[frontend-build-via-wsl]]).
 4. **저심각 이월(TASK-136 후속):** for_tests 게이팅(cfg/feature), refresh 토큰 revocation(token_version, 비번변경 시 무효화), 401 자동 refresh 인터셉터, users list 페이지네이션.
@@ -67,6 +70,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#080 (2026-07-03)**: **시안(Claude Design "프로브") 검토 세션.** TASK-058A 착수 전 Master가 만든 시안을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: ① 하이브리드 레이아웃(배경 CAD+CRS=전역 기준정보 공유참조 / 오버레이=솔루션 소유) ② 재사용=복사(clone) ③ 트래픽=독립 축 ④ 현장당 단일 라이브 + 게이트=전환 관문(롤백=직전 번들) ⑤ Draft=최신참조 / Live=게이트시점 얼린 **불변 Run Bundle(World Pack)** → 무음 전파 소멸 + Replay 아티팩트 공짜 ⑥ 배경 버전 불변+해시 핀(GB 복제 회피) ⑦ 게이트 Layout Integrity 추가·"변경 승격 관문" 일반화. 현행 ui_spec(솔루션 전용 레이아웃, Option A)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설. 데이터모델 상세(오버레이 소유 경계·복사 계보·트래픽 서브엔티티)는 이월. 다음 = TASK-141 → TASK-058A.
 - **#079 (2026-07-03)**: **Fable 5 프로젝트 전반 리뷰 세션.** 총평 = 아키텍처 규율·코드 품질 상위권, 핵심 리스크는 코드가 아닌 진행 순서(depth-first). 조치: **RSK-014**(트리거 3종) + **TASK-138/139/140**(트립와이어) + **KB #11**(아키텍처 타이밍 3원칙: 구조는 늦게·핵심 속성은 일찍·계약은 한 곳에). 아키텍처 평가: Probe Variant Hexagonal + Shared Kernel 구조는 이 요구 조합(sim/real 공유+결정론+다중 서버)에 최적 판정 — 관찰 2건(ports/ 외부 소비자 시 semver, core/ 입주 심사 일관성). project_state 드리프트 수정(RSK-010/012 Closed). Change Proposal(tracer bullet 기본값 등 3종)은 미승인 보류.
 - **#078 (2026-07-03)**: TASK-058(솔루션 관리 뷰) **분해** → 058A(공통 CRUD 프레임+기준정보 셸)/058B(사용자)/058C(장비·SW)/058D(로봇·페이로드)/058E(라이프사이클). 착수 전 정합에서 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) 확인 + **갭 G1(서버 list 11종 페이지네이션 부재)** 발견 → Master 결정으로 058A 포함. 이번 세션은 분해 반영만. Master가 **IA/화면설계(와이어프레임) 선행 여부** 제기 → 논의 진행.
 - **#077 (2026-07-02)**: MS-007 기능 뷰 착수 전 계획 정합화 논의 → **MS-003이 6/6 종결됐으나 users(auth)·WI packs 미구현**(마이그레이션만 존재) 발견. **TASK-136** Solution 서버 users+JWT auth 구현 + 클라 스텁→실 로그인 교체. **Sage /code-review high(8 finder→9 confirmed)** — 최상위 **전 CRUD 미인증(권한상승)** 등 반영: require_auth 게이팅·user관리 admin-only·env 부트스트랩 admin·잠금 원자화·상수시간 로그인·비번정책·TokenResponse에 user_id+role(/me 왕복 제거). 실 DB 34 tests·클라 그린·스모크(operator→admin 403). develop 3커밋 pushed. work_instruction 도메인 정합(AGI 해석형 상세 가이드).

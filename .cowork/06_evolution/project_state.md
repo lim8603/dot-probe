@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-058 분해 완료(#078)** → **TASK-058A~E**(공통 CRUD 프레임+기준정보 셸 / 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클). **#079 = Fable 5 프로젝트 전반 리뷰**(코딩 없음) — RSK-014 + 트립와이어 TASK-138~140 등재. **다음(#080): TASK-058A 착수**(서버 페이지네이션 계약 + `useCrudResource` + 폼 프레임 + `/solutions` 허브). 직전 TASK-136 Done(#077). |
-| 상태 | **Green** — #079 Fable 5 전반 리뷰(RSK-014 신설 + TASK-138~140 트립와이어). #078 TASK-058 분해(A~E). #077 TASK-136(users+auth). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **#080 = 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020**(코딩 없음). TASK-058A~E 유지 + **TASK-141 신설**(ADR-020 스펙/IA/시안 반영). **다음: TASK-141(반영) → TASK-058A 착수**(058A ⓪ IA 스파이크는 ADR-020 하에 맵/현장 포함). 직전 TASK-136 Done(#077). |
+| 상태 | **Green** — #080 ADR-020(Layout/Solution/Bundle 도메인 모델, 시안 검토 발). #079 Fable 5 전반 리뷰(RSK-014 + TASK-138~140). #078 TASK-058 분해(A~E). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-03 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-03_002.md (#079) |
+| 참조 세션 로그 | session_2026-07-03_003.md (#080) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -58,7 +58,8 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (#080 착수 예정)** | 2026-07-03 | ① 서버 list 페이지네이션 계약(page/page_size/sort/total 공통 헬퍼, G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 기준정보 허브 + SideNav 서브메뉴 + `solution` i18n ns. dep TASK-057/136 충족 |
+| **TASK-141** | **ADR-020 반영 — 레이아웃/솔루션/번들 스펙·IA·시안 정합** | Master + Lux | **Planned (#080 신설)** | 2026-07-03 | ui_spec §2.1/2.2/3.1/§4 + domain_model(Map/Overlay/RunBundle) + ia_map(맵 그룹·현장 뷰) + Claude Design 맵/현장 프레임 추가 요청. 데이터모델 상세는 이월. **058A ⓪ IA 스파이크 소프트 선행** |
+| **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (TASK-141 뒤 착수)** | 2026-07-03 | ⓪ IA 스파이크(ADR-020 하: 맵/현장 포함) ① 서버 list 페이지네이션 계약(G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 허브 + SideNav + `solution` i18n. dep TASK-057/136 충족 |
 | **TASK-058B~E** | **기준정보 엔티티 뷰 + 라이프사이클** | Lux | **Planned** | 2026-07-03 | 058B 사용자 / 058C 장비·SW / 058D 로봇·페이로드 / 058E 솔루션 라이프사이클. 전부 058A(공통 프레임) 의존. 상세 = `task_registry.md` |
 | **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
 | **TASK-051** | **Fleet Server E2E 테스트** | Sage | **Done (#073, Review Pass)** | 2026-06-30 | `servers/fleet/tests/e2e.rs` 10종(sync 5 + async 5) 양 런타임 검증 — 충전 사이클·미션·zone 경합·취소. **→ MS-005 MVP 9/9 종결.** |
@@ -76,6 +77,10 @@
 
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
+
+**#080 완료: 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020 (코딩 없음).** TASK-058A 착수 전 Master가 만든 시안(프로젝트 "프로브")을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. 결정(ADR-020, Accepted): 하이브리드 레이아웃(배경 마스터 공유참조 + 오버레이 솔루션 소유) · 재사용=복사 · 현장당 단일 라이브 + 게이트=전환 관문 · Draft=참조/Live=불변 Run Bundle(무음 전파 소멸 + Replay 아티팩트) · 배경 버전 불변+해시 핀 · 게이트 Layout Integrity 일반화. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설.
+
+**다음 시작점(#081) = TASK-141**(ADR-020 반영: ui_spec/domain_model/ia_map + 시안 맵·현장 프레임 요청) **→ 이후 TASK-058A 착수**(⓪ IA 스파이크를 ADR-020 하에 맵/현장 포함해 수행).
 
 **#079 완료: Fable 5 프로젝트 전반 리뷰 (코딩 없음)** — 논평 요약은 세션 로그 #079. 조치: **RSK-014**(depth-first 순서 리스크, 트리거 3종) 신설 + 트립와이어 Task 등재: **TASK-138**(맵 스파이크 — TASK-059 필수 선행) / **TASK-139**(결정론 회귀 CI — MS-006 착수 전 조기 권장) / **TASK-140**(clippy unwrap 게이트 — 실드라이버 필수 선행). 해당 트리거 Task 착수 판단 시 자동 점검 대상.
 
@@ -98,6 +103,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #080 (2026-07-03, ADR-020 결정)**: 시안(Claude Design "프로브") 검토 → 맵/레이아웃 누락 발견 → 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: 하이브리드 레이아웃 · 재사용=복사 · 현장당 단일라이브+게이트=전환 · Draft참조/Live=불변 Run Bundle · 배경 불변+해시핀 · 게이트 Layout Integrity. **TASK-141**(스펙/IA/시안 반영) 신설. 다음 = TASK-141 → TASK-058A. 코딩 없음.
 - **세션 #073 (2026-06-30, TASK-051 Done → MS-005 종결)**: `servers/fleet/tests/e2e.rs` E2E 10종(async 5 + sync 5) 양 런타임 검증(충전 사이클·미션·zone 경합·취소). Sage 리뷰(/code-review high) Pass — CONFIRMED 2 수정. 62 tests, clippy 0, fmt clean. → **MS-005 MVP 9/9 종결.**
 - **세션 #072 (2026-06-30, TASK-104 Part D Done)**: FleetCore 전용 에너지 정책 — charger 레지스트리 + ChargeAssignment 상태머신(reserve→dock→charge→SoC목표→release→복귀) + sim charge 거동 + 커널 ChargingStarted/Completed. Essence Human 승인. → TASK-104 종결(8/9).
 - **세션 #071 (2026-06-29, 빌드 안정화 + TASK-049/050/104 A~C)**: SAC off 확정 + 클린 풀빌드 그린. TASK-049(Fleet 코어+async 런타임+WS/gRPC) Done, TASK-050(Redis Stream) Done, TASK-104 Part A/B/C(RSK-010·012 Closed).
@@ -134,7 +140,7 @@
 
 ## 최근 승인된 결정
 
-> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~019** (ADR-013 = Superseded by ADR-016). 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`.
+> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~020** (ADR-013 = Superseded by ADR-016). 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-020(#080) Layout/Solution/Bundle 도메인 모델 — 하이브리드 레이아웃·참조/스냅샷·현장당 단일라이브+게이트=전환·불변 Run Bundle. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → TASK-141로 스펙/IA/시안 반영.**
 
 ---
 
