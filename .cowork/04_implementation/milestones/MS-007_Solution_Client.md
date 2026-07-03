@@ -34,7 +34,12 @@ ADR-006 논의에서 추가된 범위:
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
 |------|------|------|------|------------|
 | TASK-057 | AppShell + 라우팅 + Redux Store | Lux | Planned | Storybook 기반 |
-| TASK-058 | 솔루션 관리 뷰 | Lux | Planned | CRUD 화면, ui_spec §3.1 |
+| TASK-058 | 솔루션 관리 뷰 | Lux | **Decomposed (#078)** | ui_spec §3.1 → TASK-058A~E로 분해 |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | Lux | Planned | ⓪ IA 1장 + 핵심 화면 와이어프레임(선행) → 서버 페이지네이션 계약 + `useCrudResource` + 폼 프레임 + `/solutions` 허브. 기반 |
+| TASK-058B | 사용자 관리 뷰 | Lux | Planned | users CRUD(역할·논리삭제·admin-only), ui_spec §3.1.1 |
+| TASK-058C | 장비 / SW 패키지 뷰 | Lux | Planned | 단순 CRUD 2종(JSON 동적 폼·파일 업로드), §3.1.1 |
+| TASK-058D | 로봇 모델·인스턴스 / 페이로드 뷰 | Lux | Planned | 마스터-디테일 2종, §3.1.1 |
+| TASK-058E | 솔루션 라이프사이클 뷰 | Lux | Planned | 목록/상세/로봇배정/Promotion Gate, §3.1.2 |
 | TASK-059 | 레이아웃 편집기 | Lux | Planned | CAD 임포트, Zone/Route 편집, ui_spec §4 |
 | TASK-060 | 관제 뷰 | Lux | Planned | 실시간 맵, KPI 대시보드, Live Rewind |
 | TASK-105 | 키오스크 뷰 (구역별 대형 스크린, 전체화면, 자동 새로고침) | Lux | Planned | ADR-006 §6, WebGL 공통 엔진 활용 (구 TASK-060A) |

@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress (#077)** — TASK-136(Solution 서버 users+auth + 클라 실 로그인, Sage Review Pass) Done. **다음(#078): TASK-058 분해 → 기준정보 CRUD 뷰** (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
-| 마지막 갱신일 | 2026-07-02 (#077) |
-| 참조 세션 로그 | session_2026-07-02_001.md (#077) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress (#078)** — TASK-058 분해 완료(A~E). **다음(#079): TASK-058A 착수**(공통 CRUD 프레임 + 기준정보 셸) (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
+| 마지막 갱신일 | 2026-07-03 (#078) |
+| 참조 세션 로그 | session_2026-07-03_001.md (#078) |
 
 ---
 
@@ -22,8 +22,10 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
+| TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | Planned (#079 착수 예정) | 없음 |
+| TASK-058B~E | 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클 | MS-007 | Planned | 058A |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
-| TASK-058 | 솔루션 관리 뷰 (분해 예정 → 기준정보 CRUD 먼저) | MS-007 | Planned (#078 착수) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
 
@@ -37,6 +39,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #078 | 2026-07-03 | TASK-058 분해(A~E) + registry/milestone/state 반영 (착수 전 정합: 클라 공통 기반 확인 + 갭 G1 발견) | MS-007 | 분해 반영 완료 / IA·화면설계 논의 진행 중 |
 | #077 | 2026-07-02 | MS-007 계획 정합화(백엔드 갭 발견) → TASK-136 users+auth 구현 + 클라 실 로그인 + Sage 리뷰 반영 | MS-003 갭 / MS-007 | 완료 |
 | #075 | 2026-07-01 | 문서 내용 ↔ 구현(코드) 일치성 분석 + 정리 (활성 산출물 표 포인터화 + ADR 경로 정정) | 문서 정합 | 완료 |
 | #074 | 2026-07-01 | `.cowork` 문서 다이어트(project_state/my_state/archive) + ADR 번복 잔재 정리 + 포인터 가이드 업그레이드 | 문서 위생 | 완료 |
@@ -48,9 +51,9 @@
 
 ## 다음 시작점
 
-> **#077 완료 — TASK-136 Done: Solution 서버 users+JWT auth + 클라 실 로그인 교체 + Sage 리뷰(9 findings) 반영. develop 3커밋 pushed(`0f751a6`/`76f16ae`/`98f6a01`).**
+> **#078 완료 — TASK-058 분해(A~E) 반영. 코딩 없음. IA/화면설계 선행 여부 논의 중(→ 결론 시 058A 정의에 반영).**
 
-1. **(#078 착수) TASK-058 분해 → 기준정보 CRUD 뷰** — 솔루션 관리 뷰(ui_spec §3.1)를 하위태스크로 분해(공통 CRUD 프레임 → 엔티티군별 화면 → 라이프사이클; OTA/Order 후속). 백엔드 REST `/api/v1` 11종(users 포함) + 진짜 로그인 완비. 클라 공통 기반 + dev 프록시(`/api`→:8080) 완비. Claude Design 시안→핸드오프 루프 활용. [[claude-design-designsync]].
+1. **(#079 착수) TASK-058A — 공통 CRUD 프레임 + 기준정보 셸** — ① 서버 list 페이지네이션 계약(G1) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ `/solutions` 허브 + SideNav 서브 + `solution` i18n. 클라 공통 기반(apiClient+CrudTable+RBAC+i18n+AppShell) + dev 프록시(`/api`→:8080) 완비. Claude Design 시안→핸드오프 루프 활용. [[claude-design-designsync]].
 2. **TASK-137(work_instructions)** 후속 — AGI 해석형 상세 가이드(승인/해시/콘텐츠 UX).
 3. **환경:** dev 데이터티어 = `deploy/` compose(postgres, Docker Desktop). serve env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`·부트스트랩 `BOOTSTRAP_ADMIN_USERNAME/PASSWORD`. 프론트 = Windows nvm node v24([[frontend-build-via-wsl]]).
 4. **저심각 이월(TASK-136 후속):** for_tests 게이팅(cfg/feature), refresh 토큰 revocation(token_version, 비번변경 시 무효화), 401 자동 refresh 인터셉터, users list 페이지네이션.
@@ -63,6 +66,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#078 (2026-07-03)**: TASK-058(솔루션 관리 뷰) **분해** → 058A(공통 CRUD 프레임+기준정보 셸)/058B(사용자)/058C(장비·SW)/058D(로봇·페이로드)/058E(라이프사이클). 착수 전 정합에서 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) 확인 + **갭 G1(서버 list 11종 페이지네이션 부재)** 발견 → Master 결정으로 058A 포함. 이번 세션은 분해 반영만. Master가 **IA/화면설계(와이어프레임) 선행 여부** 제기 → 논의 진행.
 - **#077 (2026-07-02)**: MS-007 기능 뷰 착수 전 계획 정합화 논의 → **MS-003이 6/6 종결됐으나 users(auth)·WI packs 미구현**(마이그레이션만 존재) 발견. **TASK-136** Solution 서버 users+JWT auth 구현 + 클라 스텁→실 로그인 교체. **Sage /code-review high(8 finder→9 confirmed)** — 최상위 **전 CRUD 미인증(권한상승)** 등 반영: require_auth 게이팅·user관리 admin-only·env 부트스트랩 admin·잠금 원자화·상수시간 로그인·비번정책·TokenResponse에 user_id+role(/me 왕복 제거). 실 DB 34 tests·클라 그린·스모크(operator→admin 403). develop 3커밋 pushed. work_instruction 도메인 정합(AGI 해석형 상세 가이드).
 - **#075 (2026-07-01)**: 문서↔코드 일치성 분석(워크스페이스 52 크레이트 지도 + cargo 실측 대조). Fleet "62 tests(52+10)" cargo로 정확 확인(grep 오카운트 반증). 수정: project_state 활성 산출물 표 MS-003/005/010 stale(Planned→실제 Done) → **표 자체를 registry 포인터화**(중복 drift 제거), MS-004 문구 갱신, ADR-011/014 비고 구경로 정정. 테스트 수 전수검증은 막판 보류.
 - **#074 (2026-07-01)**: `.cowork` 다이어트 — `state_archive.md`(Log) 신설, project_state/my_state 과거 서사 바이트 이관(사실 손실 0), task_registry 거대셀 요약, Context Loading Guide 역방향 인덱스, ADR-013 구 트리 정리(Rule 1). 다이어트 커밋 후 세션 종료.
@@ -86,6 +90,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #078 | 2026-07-03 | TASK-058 분해(A~E) + registry/milestone/state 반영 · 갭 G1 발견 · IA/화면설계 선행 논의 |
 | #077 | 2026-07-02 | TASK-136 Solution 서버 users+auth + 클라 실 로그인 + Sage 리뷰(9 findings) 반영 → develop 3커밋 pushed |
 | #075 | 2026-07-01 | 문서↔코드 일치성 분석 + 활성 산출물 표 포인터화 + ADR-011/014 경로 정정 |
 | #074 | 2026-07-01 | `.cowork` 문서 다이어트 + ADR 번복 잔재 정리 + 포인터 가이드 업그레이드 |

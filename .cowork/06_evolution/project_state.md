@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-136 Done(#077, Sage Review Pass)** — Solution 서버 users+JWT auth + 클라 실 로그인 교체. develop 3커밋 pushed(`0f751a6`/`76f16ae`/`98f6a01`). 실 DB 34 tests·클라 그린·스모크(escalation 403). **다음(#078): TASK-058 분해 → 기준정보 CRUD 뷰 착수.** |
-| 상태 | **Green** — #077 TASK-136 완료(users+auth 게이팅+부트스트랩, Sage 9 findings 반영). #076 Slice 0 + Foundation Sprint(P1~P4). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **TASK-058 분해 완료(#078)** → **TASK-058A~E**(공통 CRUD 프레임+기준정보 셸 / 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클). 이번 세션은 분해 반영만 — 코딩 없음. **다음(#079): TASK-058A 착수**(서버 페이지네이션 계약 + `useCrudResource` + 폼 프레임 + `/solutions` 허브). 직전 TASK-136 Done(#077). |
+| 상태 | **Green** — #078 TASK-058 분해(A~E) + registry/milestone 반영. #077 TASK-136(users+auth). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-02 |
+| 마지막 갱신일 | 2026-07-03 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-02_001.md (#077) |
+| 참조 세션 로그 | session_2026-07-03_001.md (#078) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,7 +42,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client + MS-003 갭 클로저 (Green).** #077 **TASK-136 Done**: Solution 서버 users+JWT auth 구현(MS-003이 남긴 users/auth 미구현 핸들러 층) + 클라 스텁 로그인 → 실 `/auth/login` 단일호출 교체. **Sage /code-review high(9 findings) 반영** — 전 라우트 인증 게이팅·user관리 admin-only·env 부트스트랩 admin·잠금 원자화·상수시간 로그인·비번정책. 실 DB 34 tests·클라 tsc/eslint/unit33/build 그린·실서버 스모크(operator→admin 403) 통과, develop 3커밋 pushed. **다음(#078) = TASK-058 분해 → 기준정보 CRUD 뷰 착수.** 과거 서사는 [state_archive.md](state_archive.md).
+**Build Phase — MS-007 Solution Client (Green).** #078 **TASK-058 분해**: 과대범위(솔루션 관리 뷰 = §3.1 4개 대영역)를 **TASK-058A~E**로 분해 — 058A(공통 CRUD 프레임+기준정보 셸, 서버 페이지네이션 계약 포함) → 058B(사용자) → 058C(장비·SW) → 058D(로봇·페이로드) → 058E(라이프사이클). OTA·Order 시뮬·작업지시서(TASK-137)·레이아웃 CRUD(TASK-059)는 범위 외/후속. 착수 전 정합에서 **갭 G1(서버 list 11종 페이지네이션 부재)** 발견 → 058A에 포함키로 결정(Master). 이번 세션은 분해 반영만(task_registry/milestone/state). **다음(#079) = TASK-058A 착수.** 직전 #077 TASK-136(users+auth) Done. 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -58,7 +58,9 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영 — 전 라우트 게이팅·admin-only user관리·env 부트스트랩 admin·잠금 원자화·상수시간 로그인·비번정책. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
+| **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (#079 착수 예정)** | 2026-07-03 | ① 서버 list 페이지네이션 계약(page/page_size/sort/total 공통 헬퍼, G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 기준정보 허브 + SideNav 서브메뉴 + `solution` i18n ns. dep TASK-057/136 충족 |
+| **TASK-058B~E** | **기준정보 엔티티 뷰 + 라이프사이클** | Lux | **Planned** | 2026-07-03 | 058B 사용자 / 058C 장비·SW / 058D 로봇·페이로드 / 058E 솔루션 라이프사이클. 전부 058A(공통 프레임) 의존. 상세 = `task_registry.md` |
+| **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
 | **TASK-051** | **Fleet Server E2E 테스트** | Sage | **Done (#073, Review Pass)** | 2026-06-30 | `servers/fleet/tests/e2e.rs` 10종(sync 5 + async 5) 양 런타임 검증 — 충전 사이클·미션·zone 경합·취소. **→ MS-005 MVP 9/9 종결.** |
 | **TASK-104** | **ChargerPort + 충전 스케줄링 (Fleet 배정→충전→복귀)** | Forge | **Done (Part A/B/C/D, #072)** | 2026-06-30 | 종결 — Part D FleetCore 전용 에너지 정책(charger 레지스트리+ChargeAssignment 상태머신, sim charge, 커널 ChargingStarted/Completed). RSK-010·012 Closed. 실드라이버(FINETECH/In2Power)는 후속 |
 | **TASK-128** | **Architecture Refactoring (Probe Variant Hexagonal 룰북 정합화)** | Master + Forge + Sage | **Done (#062, Review Pass)** | 2026-06-15 | 종결 — ADR-016 룰북 + robot 슬라이스 검증 + ADR-001/004/006/013 hard reset + 6 ports 이주 + plugins 3종 + fleet-interface rename + 보류 milestone 문서 정합화. 잔여 22 크레이트 이주는 E2 Strangler Fig per-MS |
@@ -75,9 +77,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#077 완료: TASK-136 Solution 서버 users+auth 구현 + 클라 실 로그인 교체 + Sage 리뷰(9 findings) 반영. develop 3커밋 pushed(`0f751a6`/`76f16ae`/`98f6a01`).**
+**#078 완료: TASK-058 분해(A~E) + registry/milestone/state 반영. 코딩 없음(분해 반영만).**
 
-**다음 시작점(#078) = ① TASK-058 분해 → 기준정보 CRUD 뷰 착수** — 솔루션 관리 뷰(ui_spec §3.1)를 실행 가능 하위태스크로 분해(공통 CRUD 프레임 → 엔티티군별 화면 → 라이프사이클; OTA/Order는 후속). 백엔드 준비: Solution 서버 REST `/api/v1` 11종(users 포함) + **진짜 로그인 완비**(스텁 제거). 클라 공통 기반(AppShell·Auth+RBAC·API·i18n·다크모드) + dev 프록시(`/api`→:8080) 완비. → **② TASK-137**(work_instructions, AGI 해석형 상세 가이드) 후속. 저심각 이월: for_tests 게이팅·토큰 revocation(token_version)·401 자동 refresh 인터셉터. 참조: 세션 로그 #077, `milestones/MS-007_Solution_Client.md`.
+**다음 시작점(#079) = TASK-058A 착수 (공통 CRUD 프레임 + 기준정보 셸)** — ⓪ **설계 스파이크(선행, #078 결정)**: IA 통합 1장(`03_design_artifacts/ia_map.md` — 사이트맵+SideNav 그룹핑+노드별 RBAC 가시성+데이터소스) + 핵심 화면 와이어프레임 3~4장(Claude Design: 허브·마스터디테일·솔루션 상세·게이트; 단순 CRUD 생략) → ① **서버 list 페이지네이션 계약**(현행 `SELECT *→Vec<T>` 11종에 page/page_size/sort/total 공통 헬퍼 도입, ui_spec §7.4; Master 결정으로 058A 포함) ② 클라 **`useCrudResource`** 훅(list/CRUD + 페이징·정렬·필터 + Optimistic Locking(ETag/If-Match) + toast) ③ **폼 다이얼로그 프레임**(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ **`/solutions` 기준정보 허브**(PlaceholderView 교체) + SideNav 서브메뉴 + `solution` i18n ns. 이후 058B(사용자)→058C(장비·SW)→058D(로봇·페이로드)→058E(라이프사이클). **범위 외/후속:** OTA(§3.1.3)·Order 시뮬(§3.1.4, INT-007)·작업지시서(TASK-137)·레이아웃 CRUD(TASK-059). 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) + dev 프록시(`/api`→:8080) 이미 완비. 참조: 세션 로그 #078, `milestones/MS-007_Solution_Client.md`, ui_spec §3.1/§7.4.
 
 **부트스트랩 메모:** serve 기동 시 `BOOTSTRAP_ADMIN_USERNAME`/`BOOTSTRAP_ADMIN_PASSWORD` env로 첫 admin 시드(소스에 시크릿 무저장). dev 데이터티어 = `deploy/` compose(postgres). 서버 env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`.
 
