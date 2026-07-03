@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-058 분해 완료(#078)** → **TASK-058A~E**(공통 CRUD 프레임+기준정보 셸 / 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클). 이번 세션은 분해 반영만 — 코딩 없음. **다음(#079): TASK-058A 착수**(서버 페이지네이션 계약 + `useCrudResource` + 폼 프레임 + `/solutions` 허브). 직전 TASK-136 Done(#077). |
-| 상태 | **Green** — #078 TASK-058 분해(A~E) + registry/milestone 반영. #077 TASK-136(users+auth). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **TASK-058 분해 완료(#078)** → **TASK-058A~E**(공통 CRUD 프레임+기준정보 셸 / 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클). **#079 = Fable 5 프로젝트 전반 리뷰**(코딩 없음) — RSK-014 + 트립와이어 TASK-138~140 등재. **다음(#080): TASK-058A 착수**(서버 페이지네이션 계약 + `useCrudResource` + 폼 프레임 + `/solutions` 허브). 직전 TASK-136 Done(#077). |
+| 상태 | **Green** — #079 Fable 5 전반 리뷰(RSK-014 신설 + TASK-138~140 트립와이어). #078 TASK-058 분해(A~E). #077 TASK-136(users+auth). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-03 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-03_001.md (#078) |
+| 참조 세션 로그 | session_2026-07-03_002.md (#079) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (#079 착수 예정)** | 2026-07-03 | ① 서버 list 페이지네이션 계약(page/page_size/sort/total 공통 헬퍼, G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 기준정보 허브 + SideNav 서브메뉴 + `solution` i18n ns. dep TASK-057/136 충족 |
+| **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (#080 착수 예정)** | 2026-07-03 | ① 서버 list 페이지네이션 계약(page/page_size/sort/total 공통 헬퍼, G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 기준정보 허브 + SideNav 서브메뉴 + `solution` i18n ns. dep TASK-057/136 충족 |
 | **TASK-058B~E** | **기준정보 엔티티 뷰 + 라이프사이클** | Lux | **Planned** | 2026-07-03 | 058B 사용자 / 058C 장비·SW / 058D 로봇·페이로드 / 058E 솔루션 라이프사이클. 전부 058A(공통 프레임) 의존. 상세 = `task_registry.md` |
 | **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
 | **TASK-051** | **Fleet Server E2E 테스트** | Sage | **Done (#073, Review Pass)** | 2026-06-30 | `servers/fleet/tests/e2e.rs` 10종(sync 5 + async 5) 양 런타임 검증 — 충전 사이클·미션·zone 경합·취소. **→ MS-005 MVP 9/9 종결.** |
@@ -77,9 +77,11 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
+**#079 완료: Fable 5 프로젝트 전반 리뷰 (코딩 없음)** — 논평 요약은 세션 로그 #079. 조치: **RSK-014**(depth-first 순서 리스크, 트리거 3종) 신설 + 트립와이어 Task 등재: **TASK-138**(맵 스파이크 — TASK-059 필수 선행) / **TASK-139**(결정론 회귀 CI — MS-006 착수 전 조기 권장) / **TASK-140**(clippy unwrap 게이트 — 실드라이버 필수 선행). 해당 트리거 Task 착수 판단 시 자동 점검 대상.
+
 **#078 완료: TASK-058 분해(A~E) + registry/milestone/state 반영. 코딩 없음(분해 반영만).**
 
-**다음 시작점(#079) = TASK-058A 착수 (공통 CRUD 프레임 + 기준정보 셸)** — ⓪ **설계 스파이크(선행, #078 결정)**: IA 통합 1장(`03_design_artifacts/ia_map.md` — 사이트맵+SideNav 그룹핑+노드별 RBAC 가시성+데이터소스) + 핵심 화면 와이어프레임 3~4장(Claude Design: 허브·마스터디테일·솔루션 상세·게이트; 단순 CRUD 생략) → ① **서버 list 페이지네이션 계약**(현행 `SELECT *→Vec<T>` 11종에 page/page_size/sort/total 공통 헬퍼 도입, ui_spec §7.4; Master 결정으로 058A 포함) ② 클라 **`useCrudResource`** 훅(list/CRUD + 페이징·정렬·필터 + Optimistic Locking(ETag/If-Match) + toast) ③ **폼 다이얼로그 프레임**(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ **`/solutions` 기준정보 허브**(PlaceholderView 교체) + SideNav 서브메뉴 + `solution` i18n ns. 이후 058B(사용자)→058C(장비·SW)→058D(로봇·페이로드)→058E(라이프사이클). **범위 외/후속:** OTA(§3.1.3)·Order 시뮬(§3.1.4, INT-007)·작업지시서(TASK-137)·레이아웃 CRUD(TASK-059). 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) + dev 프록시(`/api`→:8080) 이미 완비. 참조: 세션 로그 #078, `milestones/MS-007_Solution_Client.md`, ui_spec §3.1/§7.4.
+**다음 시작점(#080) = TASK-058A 착수 (공통 CRUD 프레임 + 기준정보 셸)** — ⓪ **설계 스파이크(선행, #078 결정)**: IA 통합 1장(`03_design_artifacts/ia_map.md` — 사이트맵+SideNav 그룹핑+노드별 RBAC 가시성+데이터소스) + 핵심 화면 와이어프레임 3~4장(Claude Design: 허브·마스터디테일·솔루션 상세·게이트; 단순 CRUD 생략) → ① **서버 list 페이지네이션 계약**(현행 `SELECT *→Vec<T>` 11종에 page/page_size/sort/total 공통 헬퍼 도입, ui_spec §7.4; Master 결정으로 058A 포함) ② 클라 **`useCrudResource`** 훅(list/CRUD + 페이징·정렬·필터 + Optimistic Locking(ETag/If-Match) + toast) ③ **폼 다이얼로그 프레임**(react-hook-form+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ **`/solutions` 기준정보 허브**(PlaceholderView 교체) + SideNav 서브메뉴 + `solution` i18n ns. 이후 058B(사용자)→058C(장비·SW)→058D(로봇·페이로드)→058E(라이프사이클). **범위 외/후속:** OTA(§3.1.3)·Order 시뮬(§3.1.4, INT-007)·작업지시서(TASK-137)·레이아웃 CRUD(TASK-059). 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) + dev 프록시(`/api`→:8080) 이미 완비. 참조: 세션 로그 #078, `milestones/MS-007_Solution_Client.md`, ui_spec §3.1/§7.4.
 
 **부트스트랩 메모:** serve 기동 시 `BOOTSTRAP_ADMIN_USERNAME`/`BOOTSTRAP_ADMIN_PASSWORD` env로 첫 admin 시드(소스에 시크릿 무저장). dev 데이터티어 = `deploy/` compose(postgres). 서버 env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`.
 
@@ -120,9 +122,10 @@
 
 | ID | 내용 | 대응 상태 | 비고 |
 |----|------|-----------|------|
-| RSK-010 | 충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화, 관제 UI 오탐 가능 | Open | `risk_register.md` / TASK-103 RV-103-02 / TASK-104 spec input |
+| ~~RSK-010~~ | ~~충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화~~ | **Closed (2026-06-30 #071, TASK-104 Part B)** | `is_expected_charging_interlock` presentation contract — UI 소비는 MS-007 |
 | RSK-011 | Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성 | Open | `risk_register.md` / TASK-103 RV-103-05 / MS-005 설계 input |
-| RSK-012 | `MotionEnvelope` 회생 제동 CCL 제약 미표현 — 단일 `max_accel` 필드로 traction vs regen 분리 불가 | Open | `risk_register.md` / TASK-089B 후속 트리거 3 / TASK-104 spec input / ADR-005 후속 Amendment 후보 |
+| ~~RSK-012~~ | ~~`MotionEnvelope` 회생 제동 CCL 제약 미표현~~ | **Closed (2026-06-30 #071, TASK-104 Part C, ADR-005 Amendment #4)** | `max_regen_accel` 분리 필드 + CCL 결선 |
+| RSK-014 | **Depth-first 진행 순서 리스크 (트리거 3종)** — ① TASK-059 전 맵 스파이크(TASK-138) ② 플러그인 누적 전 결정론 회귀 CI(TASK-139) ③ 실드라이버 전 clippy unwrap 게이트(TASK-140) 미이행 시 등급 상승 | Open | `risk_register.md` / #079 Fable 5 리뷰 / TASK-138~140 |
 | ~~RSK-009~~ | ~~Thermal safety grade 가 BMS flag 에만 의존~~ | **Closed (2026-04-23 #048)** | ADR-005 Amendment #3 + TASK-125 Done |
 
 - `대응 상태`: `Open` / `Mitigating` / `Closed`
