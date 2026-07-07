@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #080 시안 검토 → **ADR-020**(Layout/Solution/Bundle 도메인) 결정 + **TASK-141** 신설. **다음: TASK-141(ADR-020 반영) → TASK-058A 착수** (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
-| 마지막 갱신일 | 2026-07-03 (#080) |
-| 참조 세션 로그 | session_2026-07-03_003.md (#080) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress (디자인 이터레이션)** — #081 시안 기반 SideNav IA 재설계 + 관제 뷰 구조 확정. **TASK-141 착수는 Master 명시 신호 전까지 보류.** 확정 결정은 [design_decisions_solution_client.md](../../../03_design_artifacts/design_decisions_solution_client.md)에 누적 (상세는 [project_state.md](../../../06_evolution/project_state.md)) |
+| 마지막 갱신일 | 2026-07-08 (#082) |
+| 참조 세션 로그 | session_2026-07-08_001.md (#082) |
 
 ---
 
@@ -40,6 +40,8 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #082 | 2026-07-08 | MS-007 상태 정합화 + 검증 근거 승격 + CI 프론트 테스트 추가 | 문서/CI | 완료 (코드 기능 변경 없음) |
+| #081 | 2026-07-06 | 시안 검토 기반 SideNav IA 재설계(운영/솔루션/기준정보) + 관제 뷰 구조(라이브 셀렉터·운영현황 통합 타임라인) 결정 | MS-007 / IA·관제 | 완료 (디자인 이터레이션, 코딩 없음) |
 | #080 | 2026-07-03 | TASK-058A 착수 전 시안(Claude Design) 검토 → 도메인 divergence(맵 누락) → 도메인 모델 결정 ADR-020 + TASK-141 신설 | MS-007 / 도메인 | 완료 (코딩 없음) |
 | #079 | 2026-07-03 | Fable 5 프로젝트 전반 리뷰(아키텍처/코드/설계 산출물) + 조치(RSK-014·TASK-138~140·KB #11) | 전 영역 | 완료 (코딩 없음) |
 | #078 | 2026-07-03 | TASK-058 분해(A~E) + registry/milestone/state 반영 (착수 전 정합: 클라 공통 기반 확인 + 갭 G1 발견) | MS-007 | 분해 반영 완료 / IA·화면설계 논의 진행 중 |
@@ -54,9 +56,10 @@
 
 ## 다음 시작점
 
-> **#080 완료 — 시안 검토 → ADR-020(Layout/Solution/Bundle 도메인) 결정. 하이브리드 레이아웃·재사용=복사·현장당 단일라이브+게이트=전환·Draft참조/Live=불변 Run Bundle·배경 불변+해시핀·게이트 Layout Integrity. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → TASK-141 신설.**
+> **#081 완료 — 디자인 이터레이션 모드 진입. 시안 임포트·리뷰 → SideNav IA 3섹션(운영/솔루션/기준정보) + 관제 뷰(라이브 셀렉터 + 운영현황 통합 타임라인: 오더·미션·알람=이벤트/로봇=상태) 확정. 충전=로봇필터 흡수, 트래픽/충전소/상세KPI=후속, "맵/CAD" 네이밍. 확정분은 `design_decisions_solution_client.md` 누적. [[ms007-design-iteration-gate]]**
 
-1. **(#081 착수) TASK-141 — ADR-020 반영** — ui_spec §2.1/2.2/3.1/§4 + domain_model(Map/Overlay/RunBundle) + ia_map(맵 그룹·현장 뷰) + **Claude Design 맵/현장 프레임 추가 요청**([[claude-design-designsync]], [[design-mockups-always-ask]]). 데이터모델 상세는 이월.
+0. **(현재 모드) 디자인 이터레이션** — Master가 시안을 반복 다듬어 옴 → 임포트·리뷰·결정 누적. **TASK-141 착수는 Master "시작해도 됨" 명시 신호 전까지 보류.** ([[claude-design-designsync]], [[design-mockups-always-ask]])
+1. **(신호 시) TASK-141 — 정식 반영** — `design_decisions_solution_client.md` → ia_map(3섹션 IA) + ui_spec §2·§3.2(관제 개편) + domain_model(Map/Overlay/RunBundle). ADR-020 정합. 데이터모델 상세는 이월.
 2. **이후 TASK-058A — 공통 CRUD 프레임 + 기준정보 셸** — ⓪ IA 스파이크(ADR-020 하: 맵/현장 포함) ① 서버 페이지네이션 계약(G1) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ `/solutions` 허브 + SideNav 서브 + `solution` i18n. 클라 공통 기반(apiClient+CrudTable+RBAC+i18n+AppShell) + dev 프록시(`/api`→:8080) 완비.
 2. **TASK-137(work_instructions)** 후속 — AGI 해석형 상세 가이드(승인/해시/콘텐츠 UX).
 3. **환경:** dev 데이터티어 = `deploy/` compose(postgres, Docker Desktop). serve env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`·부트스트랩 `BOOTSTRAP_ADMIN_USERNAME/PASSWORD`. 프론트 = Windows nvm node v24([[frontend-build-via-wsl]]).
@@ -70,6 +73,8 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#082 (2026-07-08)**: 분석 결과 중 즉시 적용 가능한 1/3/4 항목 반영. MS-007 registry/detail 상태를 In Progress로 정합화하고 TASK-057 Done(#076)을 반영. `verification_evidence.md`에 EV-001~006 추가(cargo test/fmt/clippy, client build/lint/Vitest, Storybook build, WASM 로컬 deferred). CI client job에 `npx vitest run` 추가. `npx vitest run` 재검증 통과(9 files / 44 tests). 코드 기능 변경 없음.
+- **#081 (2026-07-06)**: **디자인 이터레이션 모드 진입.** #080 ADR-020 후, TASK-141 착수 전 시안을 계속 다듬기로. 시안 임포트(AppShell·OperationsPanel)·리뷰 → **SideNav IA 재설계**: 대분류 `기준정보/솔루션/배포`의 이질감 → **운영/솔루션/기준정보 3섹션**(비클릭 헤더·균일 뎁스·빈도 내림차순)로 확정. 근거 = 클라=3서버(솔루션/관제/로봇) 인터페이스. "현장" 단어 배제. **관제 뷰**: 라이브 셀렉터 바(라이브 복수=CAD당 1개) + **운영현황 통합 타임라인**(오더·미션·알람=이벤트 스트림 / 로봇=상태 로스터). **충전=로봇 필터 흡수, 트래픽/충전소/상세KPI=후속, 실시간KPI=선택, "맵/CAD" 네이밍.** 확정분 → 신규 `design_decisions_solution_client.md`(Log). **TASK-141 게이트 = Master 명시 신호.** 코딩 없음. [[ms007-design-iteration-gate]]
 - **#080 (2026-07-03)**: **시안(Claude Design "프로브") 검토 세션.** TASK-058A 착수 전 Master가 만든 시안을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: ① 하이브리드 레이아웃(배경 CAD+CRS=전역 기준정보 공유참조 / 오버레이=솔루션 소유) ② 재사용=복사(clone) ③ 트래픽=독립 축 ④ 현장당 단일 라이브 + 게이트=전환 관문(롤백=직전 번들) ⑤ Draft=최신참조 / Live=게이트시점 얼린 **불변 Run Bundle(World Pack)** → 무음 전파 소멸 + Replay 아티팩트 공짜 ⑥ 배경 버전 불변+해시 핀(GB 복제 회피) ⑦ 게이트 Layout Integrity 추가·"변경 승격 관문" 일반화. 현행 ui_spec(솔루션 전용 레이아웃, Option A)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설. 데이터모델 상세(오버레이 소유 경계·복사 계보·트래픽 서브엔티티)는 이월. 다음 = TASK-141 → TASK-058A.
 - **#079 (2026-07-03)**: **Fable 5 프로젝트 전반 리뷰 세션.** 총평 = 아키텍처 규율·코드 품질 상위권, 핵심 리스크는 코드가 아닌 진행 순서(depth-first). 조치: **RSK-014**(트리거 3종) + **TASK-138/139/140**(트립와이어) + **KB #11**(아키텍처 타이밍 3원칙: 구조는 늦게·핵심 속성은 일찍·계약은 한 곳에). 아키텍처 평가: Probe Variant Hexagonal + Shared Kernel 구조는 이 요구 조합(sim/real 공유+결정론+다중 서버)에 최적 판정 — 관찰 2건(ports/ 외부 소비자 시 semver, core/ 입주 심사 일관성). project_state 드리프트 수정(RSK-010/012 Closed). Change Proposal(tracer bullet 기본값 등 3종)은 미승인 보류.
 - **#078 (2026-07-03)**: TASK-058(솔루션 관리 뷰) **분해** → 058A(공통 CRUD 프레임+기준정보 셸)/058B(사용자)/058C(장비·SW)/058D(로봇·페이로드)/058E(라이프사이클). 착수 전 정합에서 클라 공통 기반(apiClient+buildPageQuery·CrudTable·RBAC·i18n·AppShell) 확인 + **갭 G1(서버 list 11종 페이지네이션 부재)** 발견 → Master 결정으로 058A 포함. 이번 세션은 분해 반영만. Master가 **IA/화면설계(와이어프레임) 선행 여부** 제기 → 논의 진행.
@@ -96,6 +101,9 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #082 | 2026-07-08 | MS-007 상태 정합화 · verification_evidence EV 승격 · CI Vitest 추가 |
+| #081 | 2026-07-06 | 디자인 이터레이션 진입 — 시안 임포트·리뷰 → SideNav IA 3섹션 + 관제 구조 확정 · design_decisions 로그 신설 · TASK-141 게이트 |
+| #080 | 2026-07-03 | 시안 검토 → ADR-020(Layout/Solution/Bundle) 결정 + TASK-141 신설 |
 | #079 | 2026-07-03 | Fable 5 전반 리뷰 → RSK-014 + TASK-138~140(트립와이어) + KB #11(타이밍 3원칙) + state 드리프트 수정 |
 | #078 | 2026-07-03 | TASK-058 분해(A~E) + registry/milestone/state 반영 · 갭 G1 발견 · IA/화면설계 선행 논의 |
 | #077 | 2026-07-02 | TASK-136 Solution 서버 users+auth + 클라 실 로그인 + Sage 리뷰(9 findings) 반영 → develop 3커밋 pushed |

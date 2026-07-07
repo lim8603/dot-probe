@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#080 = 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020**(코딩 없음). TASK-058A~E 유지 + **TASK-141 신설**(ADR-020 스펙/IA/시안 반영). **다음: TASK-141(반영) → TASK-058A 착수**(058A ⓪ IA 스파이크는 ADR-020 하에 맵/현장 포함). 직전 TASK-136 Done(#077). |
-| 상태 | **Green** — #080 ADR-020(Layout/Solution/Bundle 도메인 모델, 시안 검토 발). #079 Fable 5 전반 리뷰(RSK-014 + TASK-138~140). #078 TASK-058 분해(A~E). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **디자인 이터레이션 게이트(#081)** — TASK-141(ADR-020 스펙/IA/시안 정식 반영)은 Master 명시 신호 전까지 보류. TASK-058A~E 유지. **다음: 디자인 시안 반복 → TASK-141 → TASK-058A**. #082는 문서/검증/CI 정합화만 수행(코드 기능 변경 없음). |
+| 상태 | **Green** — #082 MS-007 상태/evidence/CI 정합화 완료. #081 디자인 이터레이션 게이트, #080 ADR-020(Layout/Solution/Bundle 도메인 모델), #079 Fable 5 전반 리뷰(RSK-014 + TASK-138~140), #078 TASK-058 분해(A~E). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-03 |
+| 마지막 갱신일 | 2026-07-08 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-03_003.md (#080) |
+| 참조 세션 로그 | session_2026-07-08_001.md (#082) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -80,7 +80,7 @@
 
 **#080 완료: 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020 (코딩 없음).** TASK-058A 착수 전 Master가 만든 시안(프로젝트 "프로브")을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. 결정(ADR-020, Accepted): 하이브리드 레이아웃(배경 마스터 공유참조 + 오버레이 솔루션 소유) · 재사용=복사 · 현장당 단일 라이브 + 게이트=전환 관문 · Draft=참조/Live=불변 Run Bundle(무음 전파 소멸 + Replay 아티팩트) · 배경 버전 불변+해시 핀 · 게이트 Layout Integrity 일반화. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설.
 
-**다음 시작점(#081) = TASK-141**(ADR-020 반영: ui_spec/domain_model/ia_map + 시안 맵·현장 프레임 요청) **→ 이후 TASK-058A 착수**(⓪ IA 스파이크를 ADR-020 하에 맵/현장 포함해 수행).
+**다음 시작점 = 디자인 이터레이션 (TASK-141 게이트 대기).** #081(2026-07-06)부터 Master가 Claude Design 시안을 반복 제작·다듬는 중 — **TASK-141(캐노니컬 ia_map/ui_spec/domain_model 정식 반영) 착수는 Master의 명시적 신호 전까지 보류**(이번·다음 세션 이어짐). 그전까지의 확정 결정은 **[design_decisions_solution_client.md](../03_design_artifacts/design_decisions_solution_client.md)** (Log)에 누적. #081 확정분: SideNav IA 3섹션(운영/솔루션/기준정보) · 관제 라이브 셀렉터 + 운영현황 통합 타임라인(오더·미션·알람=이벤트 / 로봇=상태) · 충전=로봇필터 흡수 · 트래픽/충전소/상세KPI=후속 · 실시간KPI=선택 · "맵/CAD" 네이밍. **TASK-141 완료 후 → TASK-058A**(⓪ IA 스파이크).
 
 **#079 완료: Fable 5 프로젝트 전반 리뷰 (코딩 없음)** — 논평 요약은 세션 로그 #079. 조치: **RSK-014**(depth-first 순서 리스크, 트리거 3종) 신설 + 트립와이어 Task 등재: **TASK-138**(맵 스파이크 — TASK-059 필수 선행) / **TASK-139**(결정론 회귀 CI — MS-006 착수 전 조기 권장) / **TASK-140**(clippy unwrap 게이트 — 실드라이버 필수 선행). 해당 트리거 Task 착수 판단 시 자동 점검 대상.
 
@@ -103,6 +103,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #082 (2026-07-08, 정합성/검증/CI 보완)**: MS-007 registry/detail 상태를 In Progress로 정렬하고 TASK-057 Done(#076)을 반영. `verification_evidence.md`에 최근 Green 검증(`cargo test`, fmt/clippy, client build/lint/Vitest, Storybook build)을 EV-001~006으로 승격. CI client job에 `npx vitest run` 추가. 코드 기능 변경 없음.
 - **세션 #080 (2026-07-03, ADR-020 결정)**: 시안(Claude Design "프로브") 검토 → 맵/레이아웃 누락 발견 → 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: 하이브리드 레이아웃 · 재사용=복사 · 현장당 단일라이브+게이트=전환 · Draft참조/Live=불변 Run Bundle · 배경 불변+해시핀 · 게이트 Layout Integrity. **TASK-141**(스펙/IA/시안 반영) 신설. 다음 = TASK-141 → TASK-058A. 코딩 없음.
 - **세션 #073 (2026-06-30, TASK-051 Done → MS-005 종결)**: `servers/fleet/tests/e2e.rs` E2E 10종(async 5 + sync 5) 양 런타임 검증(충전 사이클·미션·zone 경합·취소). Sage 리뷰(/code-review high) Pass — CONFIRMED 2 수정. 62 tests, clippy 0, fmt clean. → **MS-005 MVP 9/9 종결.**
 - **세션 #072 (2026-06-30, TASK-104 Part D Done)**: FleetCore 전용 에너지 정책 — charger 레지스트리 + ChargeAssignment 상태머신(reserve→dock→charge→SoC목표→release→복귀) + sim charge 거동 + 커널 ChargingStarted/Completed. Essence Human 승인. → TASK-104 종결(8/9).

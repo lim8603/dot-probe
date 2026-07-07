@@ -19,8 +19,8 @@
 
 | 항목 | 내용 |
 |------|------|
-| 관련 Intent | 활성 Intent 또는 관련 `INT-*` 참조 |
-| 관련 Milestone | 검증 근거가 연결되는 `MS-*` (해당 시) |
+| 관련 Intent | INT-001~INT-008, 현재 활성 INT-005 |
+| 관련 Milestone | MS-003, MS-005, MS-007, workspace 공통 |
 | 관련 Test Strategy | `test_strategy.md` |
 | 관련 Test Case | `test_case.md` |
 | 버전 | 프로젝트 기준 |
@@ -41,10 +41,10 @@
 
 | 영역 | 최근 상태 | 주요 근거 문서 | 마지막 갱신일 | 비고 |
 |------|----------|----------------|--------------|------|
-| Review Evidence | Not Started / In Progress / Ready | `04_implementation/review_checklist.md`, 관련 `TASK-*` | | |
-| Test Execution Evidence | Not Started / In Progress / Ready | `test_case.md`, 관련 실행 로그/리포트 | | |
-| NFR Evidence | Not Started / In Progress / Ready | `test_strategy.md`, 관련 측정 결과 | | |
-| Release Readiness Evidence | Not Started / In Progress / Ready | `quality_gate.md`, `project_state.md`, 관련 release source | | |
+| Review Evidence | In Progress | `04_implementation/review_checklist.md`, 세션 로그 #073/#077/#079 | 2026-07-08 | MS-005/TASK-136 리뷰 근거는 세션 로그에 존재, 본 문서에는 핵심 인덱스만 승격 |
+| Test Execution Evidence | Ready (Build 범위) | 본 문서 `EV-*`, `test_case.md`, 관련 실행 로그/리포트 | 2026-07-08 | Rust workspace + client lint/build/unit + Storybook build 로컬 통과 |
+| NFR Evidence | Partial | `test_strategy.md`, `risk_register.md` | 2026-07-08 | 성능/대규모 동시성/현장 네트워크 NFR은 아직 별도 실측 필요 |
+| Release Readiness Evidence | Partial | `quality_gate.md`, `project_state.md`, `deliverable_plan.md` | 2026-07-08 | Build 검증은 양호하나 Gate 5용 공식 산출물/검증 추적은 미완 |
 
 ---
 
@@ -52,7 +52,12 @@
 
 | EV ID | 유형 | 검증 대상 / 범위 | 판정 | 관련 Gate | 원본 근거 위치 | 마지막 갱신일 | 비고 |
 |-------|------|------------------|------|-----------|----------------|--------------|------|
-| EV-001 | Review / Unit / Integration / E2E / NFR / Release | | Pass / Fail / Partial / Deferred | Gate 4 / Gate 5 | | YYYY-MM-DD | |
+| EV-001 | Unit / Integration / E2E | Rust workspace 전체 `cargo test --workspace` | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `cargo test --workspace` | 2026-07-08 | 전체 workspace 테스트 및 doctest 통과 |
+| EV-002 | Lint / Convention | Rust fmt + clippy 기준선 | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | 2026-07-08 | fmt clean, clippy 0 warning |
+| EV-003 | Client Build / Lint / Unit | React client build/lint/unit | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `npm run build`, `npm run lint`, `npx vitest run` | 2026-07-08 | Vitest 9 files / 44 tests 통과. Build chunk size warning은 있음 |
+| EV-004 | Client Component Build | Storybook 정적 빌드 | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `npm run build-storybook` | 2026-07-08 | Storybook build 통과. 일부 대형 chunk warning은 있음 |
+| EV-005 | CI Gate | GitHub Actions client job에 Vitest 추가 | Pass | Gate 4 | `.github/workflows/ci.yml` | 2026-07-08 | client lint/build 외 `npx vitest run`을 CI에 추가 |
+| EV-006 | WASM Build | `probe-world`, `probe-event` wasm-pack build | Deferred | Gate 4 / Gate 5 | `.github/workflows/ci.yml` wasm job | 2026-07-08 | 로컬에는 `wasm-pack` 미설치. CI에서 설치 후 빌드하도록 구성되어 있음 |
 
 ---
 
@@ -60,8 +65,8 @@
 
 | Gate | 판정 상태 | 핵심 EV ID | 요약 | 비고 |
 |------|-----------|------------|------|------|
-| Gate 4 | Ready / Blocked / Partial | `EV-*` | | |
-| Gate 5 | Ready / Blocked / Partial | `EV-*` | | |
+| Gate 4 | Partial / Build 범위 Ready | EV-001~EV-006 | 현재 Build 범위의 코드 품질과 자동 테스트는 Green. 공식 테스트 전략/케이스 추적은 추가 승격 필요 | MS-007 기능 전체 완료 판정은 아직 아님 |
+| Gate 5 | Partial | EV-001~EV-006 | Release용 NFR/문서 산출물/공식 test case 추적은 아직 부족 | Deliver 단계 전 보완 필요 |
 
 ---
 
@@ -69,4 +74,6 @@
 
 | ID | 항목 | 부족한 근거 | 다음 액션 | 상태 |
 |----|------|------------|----------|------|
-| GAP-001 | | | | Open / Resolved / Deferred |
+| GAP-001 | Test Strategy/Test Case 상세화 | 실제 테스트는 풍부하나 `test_strategy.md`/`test_case.md`가 아직 템플릿 수준 | 현재 Gate 판정에 필요한 핵심 `TS-*`/`TC-*`부터 점진 등록 | Open |
+| GAP-002 | WASM 로컬 재현 | 로컬 Windows 환경에 `wasm-pack` 미설치 | 필요 시 로컬 설치 또는 CI 결과로 대체 확인 | Deferred |
+| GAP-003 | NFR 실측 | 100대 관제 성능, 네트워크 지연, rumqttd 부하 등 NFR 실측 근거 부족 | 관련 Milestone/Task 착수 시 성능 시나리오와 EV ID 등록 | Open |
