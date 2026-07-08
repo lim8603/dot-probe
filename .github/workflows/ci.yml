@@ -120,6 +120,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # The `storybook` vitest project runs component stories in a real
+      # Chromium via @vitest/browser-playwright, so the browser binary must
+      # be provisioned before `vitest run` (the `unit` project alone is node).
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
       - name: Test
         run: npx vitest run
 
