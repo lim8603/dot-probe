@@ -503,6 +503,26 @@ mod tests {
         AlarmGrade, BmsProtectionFlags, ChargeDemand, ChargeState, ContactorState, ThermalDemand,
     };
 
+    /// Block until the safety loop's heartbeat advances by at least
+    /// `ticks` cycles, so assertions synchronise on real loop progress
+    /// instead of a fixed wall-clock sleep (which is flaky under CI load).
+    /// Each tick publishes its outputs before calling `heartbeat.beat()`,
+    /// so once the counter has advanced past a state change the resulting
+    /// outputs are guaranteed visible. Panics on a generous timeout so a
+    /// genuinely stalled loop still fails the test instead of hanging.
+    fn wait_for_ticks(handle: &SafetyThreadHandle, ticks: u64) {
+        let target = handle.heartbeat().count() + ticks;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while handle.heartbeat().count() < target {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "safety heartbeat stalled at {} (target {target})",
+                handle.heartbeat().count(),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn safety_inputs_battery() {
         let inp = SafetyInputs::new(1.0);
@@ -688,13 +708,17 @@ mod tests {
         );
 
         // No E-Stop, healthy pack → safety has no full-stop demand, so the
-        // brake is left to motion control (no desired state asserted).
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        // brake is left to motion control (no desired state asserted). Sync
+        // on real ticks rather than a wall-clock sleep.
+        wait_for_ticks(&handle, 2);
         assert_eq!(brake.desired_state(BrakeId::Parking), None);
 
-        // Request E-Stop → safety loop force-engages the brake.
+        // Request E-Stop → safety loop force-engages the brake. Wait for two
+        // fresh heartbeats past the request: a tick already in flight may have
+        // sampled the pre-request flag, so the second guarantees a full cycle
+        // observed E-Stop and published the engage.
         handle.inputs.request_estop();
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        wait_for_ticks(&handle, 2);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
