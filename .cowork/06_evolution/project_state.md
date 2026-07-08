@@ -25,7 +25,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-08 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-08_002.md (#083) |
+| 참조 세션 로그 | session_2026-07-08_003.md (#084) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -78,7 +78,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 세션 최우선 = CI 정식 수정 2건 (#083 발견, 둘 다):** **TASK-147**(Client vitest 브라우저/storybook 프로젝트 — ci.yml에 `npx playwright install --with-deps chromium` 추가) + **TASK-148**(probe-runtime flaky `safety_thread::brake_binding_engages_on_estop` 결정론화). develop CI 실패 2건(서로 무관, vitest는 #082부터 지속·macOS 테스트는 간헐). 임시회피 아닌 정식 수정으로.
+**✅ 완료(#084): CI 정식 수정 2건.** **TASK-147** Done — `ci.yml` client job에 `npx playwright install --with-deps chromium` 스텝 추가(storybook vitest 프로젝트 = 실제 Chromium, 로컬 4 story/11 tests 확인). **TASK-148** Done — `safety_thread::brake_binding_engages_on_estop`를 `wait_for_ticks`(heartbeat 폴링) 헬퍼로 결정론화(sleep 제거), 15/15 반복·clippy `-D warnings`·fmt clean. develop CI 실패 2건 근본 해소. **다음 = 디자인 이터레이션(B) 재개(TASK-141 게이트 대기).**
 
 **#080 완료: 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020 (코딩 없음).** TASK-058A 착수 전 Master가 만든 시안(프로젝트 "프로브")을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. 결정(ADR-020, Accepted): 하이브리드 레이아웃(배경 마스터 공유참조 + 오버레이 솔루션 소유) · 재사용=복사 · 현장당 단일 라이브 + 게이트=전환 관문 · Draft=참조/Live=불변 Run Bundle(무음 전파 소멸 + Replay 아티팩트) · 배경 버전 불변+해시 핀 · 게이트 Layout Integrity 일반화. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설.
 
