@@ -25,7 +25,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-08 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-08_001.md (#082) |
+| 참조 세션 로그 | session_2026-07-08_002.md (#083) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -103,6 +103,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #083 (2026-07-08, 작업 명령 도메인 설계)**: 관제 메뉴 검토 → 작업 명령 도메인 전체 설계. **VDA5050 3.0=L0 경계, 우리 도메인 L1~L4.** 기존 `Order`/`Mission`/`Task` 3-tier 채택(새 타입 없음), 신규는 `JobTemplate`+`MissionGroup`/`CompositeRobot`. 고정작업(primitive)/지시작업(pack-ref). **폭발반경 스캔 = 재작업 거의 없음**(캐노니컬 domain_model이 ResourceLease(Elevator)·WorkInstructionPack·EnergySchedule 등 ~80% 보유). 산출: `task_command_use_cases/blast_radius/design_decisions/domain_model`(4종) + **ADR-021/022 + ADR-002 Amendment** + 도메인사전 8종 + 정합 백로그 **TASK-142~146**(AB-4→137 흡수). 도메인 초안은 큰 줄기만 확정(속성=구현 때). 캐노니컬 편입은 TASK-141 게이트. 코드 변경 0.
 - **세션 #082 (2026-07-08, 정합성/검증/CI 보완)**: MS-007 registry/detail 상태를 In Progress로 정렬하고 TASK-057 Done(#076)을 반영. `verification_evidence.md`에 최근 Green 검증(`cargo test`, fmt/clippy, client build/lint/Vitest, Storybook build)을 EV-001~006으로 승격. CI client job에 `npx vitest run` 추가. 코드 기능 변경 없음.
 - **세션 #080 (2026-07-03, ADR-020 결정)**: 시안(Claude Design "프로브") 검토 → 맵/레이아웃 누락 발견 → 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: 하이브리드 레이아웃 · 재사용=복사 · 현장당 단일라이브+게이트=전환 · Draft참조/Live=불변 Run Bundle · 배경 불변+해시핀 · 게이트 Layout Integrity. **TASK-141**(스펙/IA/시안 반영) 신설. 다음 = TASK-141 → TASK-058A. 코딩 없음.
 - **세션 #073 (2026-06-30, TASK-051 Done → MS-005 종결)**: `servers/fleet/tests/e2e.rs` E2E 10종(async 5 + sync 5) 양 런타임 검증(충전 사이클·미션·zone 경합·취소). Sage 리뷰(/code-review high) Pass — CONFIRMED 2 수정. 62 tests, clippy 0, fmt clean. → **MS-005 MVP 9/9 종결.**
@@ -141,7 +142,7 @@
 
 ## 최근 승인된 결정
 
-> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~020** (ADR-013 = Superseded by ADR-016). 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-020(#080) Layout/Solution/Bundle 도메인 모델 — 하이브리드 레이아웃·참조/스냅샷·현장당 단일라이브+게이트=전환·불변 Run Bundle. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → TASK-141로 스펙/IA/시안 반영.**
+> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~022** (ADR-013 = Superseded by ADR-016). 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-021·ADR-022 + ADR-002 Amendment(#083, 작업 명령 도메인) — ADR-021(Order/Mission/Task 3-tier + L0~L4 + VDA5050 3.0 경계 + StepKind 고정/지시 + 신규 JobTemplate·MissionGroup) · ADR-022(크로스맵 미션, "CAD당 단일 라이브"→"관제 연결" 정정) · ADR-002 Amendment(능력 원천=factsheet + Capacity 정량 층). 캐노니컬 domain_model/ui_spec/ia_map 편입은 TASK-141. 직전 ADR-020(#080) Layout/Solution/Bundle.**
 
 ---
 

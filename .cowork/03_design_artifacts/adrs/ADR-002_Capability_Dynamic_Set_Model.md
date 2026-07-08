@@ -120,3 +120,21 @@ impl CapabilityId {
 | 관련 ADR | `ADR-001` (RobotAdapter Trait — `capabilities()` 반환 타입) |
 | 개념설계 원안 | `imported_context/probe_concept_design.md` §11.3 |
 | 결정 세션 | `session_2026-03-30_002.md` |
+
+---
+
+## Amendment 2026-07-08 (#083) — Capability 원천 = Factsheet + Capacity 정량 층
+
+### 배경
+작업 명령 도메인 설계(#083)에서 VDA5050 3.0을 로봇↔관제 경계로 확정하며 능력 선언의 **원천**과 **정량 매칭**을 정식화할 필요가 생겼다. 폭발반경 스캔 결과: 현재 `Capabilities.parameters`는 저장되나 매칭(`can_perform`, `probe-orchestration/scheduler.rs:32`)에서 소비되지 않고, factsheet 수집 경로가 부재하다.
+
+### 결정
+1. **능력 원천 = VDA5050 3.0 Factsheet (하이브리드 거버넌스).** CapabilityId 어휘/의미는 기준정보로 관리하되, 로봇의 *보유* 능력은 factsheet(`protocolFeatures.agvActions`·`typeSpecification`·`supportedZones`)에서 자동 수집·정규화한다. 수기 선언 대체. 매핑: `actionType → CapabilityId`(Well-Known + `custom:<vendor>`).
+2. **Capacity / Attribute 정량 층 형식화.** 기존 `parameters: HashMap<CapabilityId, Value>`를 슬롯 수·최대 무게·치수·환경등급·battery·supportedZones 등 정량 속성 채널로 정식 사용(loadSpecification·physicalParameters·battery에서 급전).
+3. **매칭 계약 2단.** 배정 가능 ⟺ `required.capabilities ⊆ robot.capabilities` **∧** `∀c∈constraints: c(robot.attributes)`. 이산 부분집합 매칭에 정량 제약 만족을 추가.
+4. **매칭 granularity 2단.** 작업 배정 = coarse Capability, 실제 디스패치 = VDA5050 action 레벨.
+
+### 결과
+- ADR-002의 동적 HashSet + `custom:<vendor>` 설계가 VDA5050 custom action 확장 모델과 구조적으로 정합함이 확인됨(사후 정당화).
+- `parameters` 채널이 dead weight에서 정량 매칭 입력으로 승격.
+- 정합 백로그: AB-1(VDA5050 3.0 factsheet 실구현), AB-2(capacity 매칭 로직). 상세 = `task_command_domain_model.md` §2 E2/E3, `design_decisions_task_command.md` §B.
