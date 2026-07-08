@@ -78,7 +78,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**✅ 완료(#084): CI 정식 수정 2건.** **TASK-147** Done — `ci.yml` client job에 `npx playwright install --with-deps chromium` 스텝 추가(storybook vitest 프로젝트 = 실제 Chromium, 로컬 4 story/11 tests 확인). **TASK-148** Done — `safety_thread::brake_binding_engages_on_estop`를 `wait_for_ticks`(heartbeat 폴링) 헬퍼로 결정론화(sleep 제거), 15/15 반복·clippy `-D warnings`·fmt clean. develop CI 실패 2건 근본 해소. **다음 = 디자인 이터레이션(B) 재개(TASK-141 게이트 대기).**
+**✅ 완료(#084) A — CI 정식 수정 2건.** **TASK-147** Done(`ci.yml`에 chromium 설치, storybook vitest=실제 Chromium) + **TASK-148** Done(`safety_thread::brake_binding_engages_on_estop` heartbeat 폴링으로 결정론화). develop CI 전 잡 그린 검증.
+
+**✅ 완료(#084) B — 대량 디자인 이터레이션(문서만).** AppShell 메뉴 완결성 점검 → 근본 논의 다수. **결정 누적 = `design_decisions §7~10`.** (1) **ADR-020 본문 개정**: 축4·5 "참조/스냅샷 분리"→**"핀 통일"**(Draft·Live 배경 버전 핀, 게이트=검증+전환·빌드없음, 명시 "배경 업데이트", Run Bundle에 상시규칙 핀). 구현 전이라 Amendment 아닌 직접 개정. (2) **SideNav 확정**: 운영=관제·**규칙**·분석 / 기준정보 9종=**조직**·사용자·배경·로봇·장비·페이로드·작업지시서·작업템플릿·SW. (3) **규칙**(OrderPattern)=솔루션 소유·운영 배치(셀렉터 필수), §1 근거 "3서버→3접근모드". (4) **조직**=그룹/식별 라벨(격리 아님, 테넌시 파킹). (5) **기준정보 UI 패턴 카탈로그**(§10, 2 아키타입 A/B)→TASK-058A 입력. 배경 라벨=역할 기반(맵/CAD·도면·BIM 소스 중립). 기준정보 9종 시안 프롬프트 작성. KB #12 승격. **다음 = 기준정보 시안 세부 콘텐츠 다듬기 + 운영 그룹 논의 계속. TASK-141 게이트 유지.**
 
 **#080 완료: 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020 (코딩 없음).** TASK-058A 착수 전 Master가 만든 시안(프로젝트 "프로브")을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. 결정(ADR-020, Accepted): 하이브리드 레이아웃(배경 마스터 공유참조 + 오버레이 솔루션 소유) · 재사용=복사 · 현장당 단일 라이브 + 게이트=전환 관문 · Draft=참조/Live=불변 Run Bundle(무음 전파 소멸 + Replay 아티팩트) · 배경 버전 불변+해시 핀 · 게이트 Layout Integrity 일반화. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설.
 
