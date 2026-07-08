@@ -57,6 +57,8 @@
 
 ## 다음 시작점
 
+> **⭐ 다음 세션 최우선 = CI 정식 수정 2건 (#083 발견):** **TASK-147**(Client vitest 브라우저/storybook — ci.yml에 chromium 설치 스텝) + **TASK-148**(probe-runtime flaky `safety_thread::brake_binding_engages_on_estop` 결정론화). 둘 다 정식 수정으로(임시회피 아님).
+>
 > **#083 완료 — 작업 명령 도메인 설계.** 디자인 이터레이션 중 관제 메뉴 검토 계기로 작업/작업지시서 도메인을 설계: 유즈케이스 31종 · 폭발반경 스캔(재작업 거의 없음, 기존 3-tier+캐노니컬 ~80% 보유) · 도메인 모델 초안(델타: 확장 E1~4/신규 N1~3) · **ADR-021(L0~L4 레이어링·3-tier 채택)/ADR-022(크로스맵)/ADR-002 Amendment(factsheet)** · 도메인사전 8종 · 정합 백로그 TASK-142~146 등재. **도메인 모델 초안은 "큰 줄기 확정, 속성은 구현 때 다듬기"로 두고 캐노니컬 편입은 TASK-141 게이트.** 문서: `task_command_*`(4종). 코딩 없음.
 >
 > **#081 — 디자인 이터레이션 모드.** 시안 임포트·리뷰 → SideNav IA 3섹션(운영/솔루션/기준정보) + 관제 뷰(라이브 셀렉터 + 운영현황 통합 타임라인). 확정분은 `design_decisions_solution_client.md` 누적. [[ms007-design-iteration-gate]]

@@ -78,6 +78,8 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
+**⭐ 다음 세션 최우선 = CI 정식 수정 2건 (#083 발견, 둘 다):** **TASK-147**(Client vitest 브라우저/storybook 프로젝트 — ci.yml에 `npx playwright install --with-deps chromium` 추가) + **TASK-148**(probe-runtime flaky `safety_thread::brake_binding_engages_on_estop` 결정론화). develop CI 실패 2건(서로 무관, vitest는 #082부터 지속·macOS 테스트는 간헐). 임시회피 아닌 정식 수정으로.
+
 **#080 완료: 시안(Claude Design) 검토 → 도메인 모델 결정 ADR-020 (코딩 없음).** TASK-058A 착수 전 Master가 만든 시안(프로젝트 "프로브")을 DesignSync로 임포트·검토 → **맵/레이아웃 누락** 발견 계기로 솔루션↔레이아웃 도메인 재정련. 결정(ADR-020, Accepted): 하이브리드 레이아웃(배경 마스터 공유참조 + 오버레이 솔루션 소유) · 재사용=복사 · 현장당 단일 라이브 + 게이트=전환 관문 · Draft=참조/Live=불변 Run Bundle(무음 전파 소멸 + Replay 아티팩트) · 배경 버전 불변+해시 핀 · 게이트 Layout Integrity 일반화. 현행 ui_spec(솔루션 전용 레이아웃)과 상충 → **TASK-141**(스펙/IA/시안 반영) 신설.
 
 **다음 시작점 = 디자인 이터레이션 (TASK-141 게이트 대기).** #081(2026-07-06)부터 Master가 Claude Design 시안을 반복 제작·다듬는 중 — **TASK-141(캐노니컬 ia_map/ui_spec/domain_model 정식 반영) 착수는 Master의 명시적 신호 전까지 보류**(이번·다음 세션 이어짐). 그전까지의 확정 결정은 **[design_decisions_solution_client.md](../03_design_artifacts/design_decisions_solution_client.md)** (Log)에 누적. #081 확정분: SideNav IA 3섹션(운영/솔루션/기준정보) · 관제 라이브 셀렉터 + 운영현황 통합 타임라인(오더·미션·알람=이벤트 / 로봇=상태) · 충전=로봇필터 흡수 · 트래픽/충전소/상세KPI=후속 · 실시간KPI=선택 · "맵/CAD" 네이밍. **TASK-141 완료 후 → TASK-058A**(⓪ IA 스파이크).

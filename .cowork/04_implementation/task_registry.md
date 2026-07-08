@@ -158,6 +158,10 @@
 | TASK-145 | PayloadInstance task-completion 이벤트 갱신 | MS-005 | INT-001, INT-004 | Forge | Planned | 없음 | 📌 **#083 AB-5(저심각).** solution `payload_instances`(계보 필드) 존재하나 usage/location 수동 갱신만. task-completion 이벤트로 위치·계보 전진 |
 | TASK-146 | 스텝 모델 그래프 확장 (분기·동기·보상) | MS-005 | INT-004 | Forge | Planned | TASK-141, ADR-021 | 📌 **#083 AB-6(모델 상세화 후).** 현 TaskDag=의존 그래프(선형 실행); UC-E(분기·루프·보상)·UC-D4(동기) 표현 위해 제어흐름 확장. StepKind(고정/지시)·바인딩 스키마 포함 |
 | | | | | | | | |
+| | **CI 정식 수정 (#083 발견 — 다음 세션 최우선, 둘 다)** 📌 develop CI 실패 2건, 서로 무관 | | | | | | |
+| TASK-147 | CI Client 테스트 정식화 — vitest 브라우저(storybook) 프로젝트 CI 실행 | MS-007 | INT-005 | Lux/Forge | **Planned (다음 세션 최우선)** | 없음 | 📌 **#083 발견.** `npx vitest run`이 `unit`+`storybook`(chromium 브라우저, `@vitest/browser-playwright`) 2프로젝트 실행 → CI에 chromium 미설치로 `browserType.launch: Executable doesn't exist` 실패(exit 1, #082부터 지속). **정식 수정 = `.github/workflows/ci.yml` Test 앞에 `npx playwright install --with-deps chromium` 스텝 추가**(풀 커버리지). 임시회피(`--project unit`)는 채택 안 함 |
+| TASK-148 | probe-runtime flaky 테스트 결정론화 — `safety_thread::brake_binding_engages_on_estop` | MS-004 | INT-003 | Forge | **Planned (다음 세션 최우선)** | 없음 | 📌 **#083 발견.** E-Stop 후 브레이크 스레드가 바인딩 처리 전 단언 → 스레드 경합(`left: None, right: Some(Engaged)`), **macOS 간헐 실패**(#080 등; #082 통과). **수정 = 고정 가정 대신 타임아웃 폴링으로 브레이크 상태 대기**(결정론화). `core/probe-runtime` |
+| | | | | | | | |
 | | **MS-008 — Agent, OTA & Host Sim** 📌 ADR-006 §4 참조 (probe-system) | | | | | | |
 | TASK-064 | servers/agent (장치 등록, 헬스, OTA 실행) | MS-008 | INT-006 | Forge | Planned | TASK-002, TASK-014, TASK-100 | 📌 ADR-006 — probe-system 활용 |
 | TASK-065 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-008 | INT-006 | Forge | Planned | TASK-017, TASK-064 | |
