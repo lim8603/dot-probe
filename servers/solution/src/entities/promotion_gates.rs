@@ -5,7 +5,9 @@
 //! are green, or when it is force-approved. Force approval requires a reason
 //! (BR-SOL-03). Mounted under `/solutions/{id}/promotion-gates`.
 
-use axum::extract::{Path, State};
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -13,16 +15,25 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page};
+
+const SPEC: ListSpec = ListSpec {
+    table: "promotion_gates",
+    sortable: &["created_at", "approved_at"],
+    filter_exact: &["force_approved"],
+    filter_like: &[],
+};
 
 // RATIONALE: these flags map 1:1 to the promotion_gates columns (data_model.md
 // §2.13). They are independent persisted check results, not a state that would
 // be better expressed as an enum, so the >3-bool lint does not apply here.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct PromotionGate {
     pub id: Uuid,
     pub solution_id: Uuid,
@@ -51,7 +62,7 @@ impl PromotionGate {
 // RATIONALE: mirrors the persisted check flags (see `PromotionGate`); independent
 // inputs, not enum-shaped state.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateGate {
     #[serde(default)]
     pub replay_passed: bool,
@@ -75,14 +86,18 @@ pub fn routes() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Path(solution_id): Path<Uuid>,
-) -> ApiResult<Json<Vec<PromotionGate>>> {
-    let rows = sqlx::query_as::<_, PromotionGate>(
-        "SELECT * FROM promotion_gates WHERE solution_id = $1 ORDER BY created_at",
-    )
-    .bind(solution_id)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(Json(rows))
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<PromotionGate>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(
+        fetch_page(
+            &state.pool,
+            &SPEC,
+            &params,
+            Some(("solution_id", solution_id)),
+        )
+        .await?,
+    ))
 }
 
 async fn create(

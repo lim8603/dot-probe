@@ -1,0 +1,34 @@
+{
+  "equipments": {
+    "title": "장비",
+    "columns": {
+      "name": "이름",
+      "type": "타입",
+      "createdAt": "등록일"
+    },
+    "form": {
+      "createTitle": "장비 추가",
+      "editTitle": "장비 편집",
+      "name": "이름",
+      "nameHelp": "장비를 식별하는 고유 이름",
+      "type": "장비 타입",
+      "properties": "속성 (JSON)",
+      "propertiesHelp": "타입별 제원 — JSON 객체 형식 (동적 폼은 후속)",
+      "lastEdited": "마지막 수정: {{when}}"
+    },
+    "types": {
+      "Charger": "충전기",
+      "SwapStation": "배터리 교환소",
+      "Shutter": "셔터",
+      "Door": "도어",
+      "Conveyor": "컨베이어",
+      "Elevator": "엘리베이터",
+      "Workstation": "워크스테이션"
+    },
+    "validation": {
+      "nameRequired": "필수 항목입니다",
+      "propertiesJson": "JSON 객체 형식이어야 합니다"
+    },
+    "filterPlaceholder": "이름으로 검색…"
+  }
+}

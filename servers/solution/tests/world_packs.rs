@@ -137,10 +137,11 @@ async fn generate_then_fetch_and_reproducible_hash() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["world_pack_hash"], hash);
 
-    // Listed under the layout.
+    // Listed under the layout (paged envelope, TASK-058A).
     let (status, list) = send(&fx.app, "GET", &base, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list["total"], 1);
 
     // Same IR + same layout -> same hash -> 409 (immutable, BR-SOL-07).
     let (status, _) = send(
@@ -184,7 +185,7 @@ async fn invalid_ir_is_rejected() {
     // Nothing was persisted.
     let (status, list) = send(&fx.app, "GET", &base, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(list.as_array().unwrap().is_empty());
+    assert!(list["items"].as_array().unwrap().is_empty());
 
     teardown(&fx.pool, layout_id).await;
 }

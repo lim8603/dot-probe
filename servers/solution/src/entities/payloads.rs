@@ -1,18 +1,30 @@
 //! `payloads` — payload type master data (`data_model.md` §2.7).
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
 
-#[derive(Debug, Serialize, FromRow)]
+const SPEC: ListSpec = ListSpec {
+    table: "payloads",
+    sortable: &["name", "material", "created_at", "updated_at"],
+    filter_exact: &["instance_tracking", "material"],
+    filter_like: &["name"],
+};
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Payload {
     pub id: Uuid,
     pub name: String,
@@ -25,7 +37,7 @@ pub struct Payload {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertPayload {
     pub name: String,
     pub weight_kg: Option<f64>,
@@ -43,20 +55,21 @@ pub fn routes() -> Router<AppState> {
         .route("/payloads/{id}", get(get_one).put(update).delete(delete))
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<Payload>>> {
-    let rows = sqlx::query_as::<_, Payload>("SELECT * FROM payloads ORDER BY created_at")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<Payload>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
-async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Payload>> {
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = sqlx::query_as::<_, Payload>("SELECT * FROM payloads WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(row))
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn create(
@@ -83,8 +96,10 @@ async fn create(
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(body): Json<UpsertPayload>,
-) -> ApiResult<Json<Payload>> {
+) -> ApiResult<Response> {
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     let row = sqlx::query_as::<_, Payload>(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
@@ -102,10 +117,15 @@ async fn update(
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(Json(row))
+    Ok(json_with_etag(row.updated_at, row))
 }
 
-async fn delete(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     let result = sqlx::query("DELETE FROM payloads WHERE id = $1")
         .bind(id)
         .execute(&state.pool)

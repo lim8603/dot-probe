@@ -119,15 +119,17 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(updated["name"], "test-amr-v2");
     assert_eq!(updated["capabilities"], json!(["NAVIGATION"]));
 
-    // List contains it.
+    // List contains it (paged envelope, TASK-058A).
     let (status, list) = send(&app, "GET", "/api/v1/robot-models", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        list.as_array()
+        list["items"]
+            .as_array()
             .unwrap()
             .iter()
             .any(|m| m["id"] == got["id"])
     );
+    assert!(list["total"].as_i64().unwrap() >= 1);
 
     // Delete.
     let (status, _) = send(&app, "DELETE", &format!("/api/v1/robot-models/{id}"), None).await;

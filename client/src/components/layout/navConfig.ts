@@ -1,19 +1,120 @@
-import { Analytics, Apps, Hub, Settings, type SvgIconComponent } from '@mui/icons-material';
+import {
+  Analytics,
+  Apps,
+  Badge,
+  CompareArrows,
+  CorporateFare,
+  Description,
+  Hub,
+  Inventory2,
+  Map as MapIcon,
+  Memory,
+  PrecisionManufacturing,
+  Publish,
+  RocketLaunch,
+  Rule,
+  Schema,
+  SmartToy,
+  type SvgIconComponent,
+} from '@mui/icons-material';
 import type { Permission } from '../../features/auth/rbac';
 
-/** 사이드 네비게이션 최상위 항목 (ui_spec §2.1, §2.2). */
+/**
+ * SideNav 3섹션 트리 (ui_spec §2.1, ia_map §3 — TASK-141 확정 IA).
+ *
+ * 운영 / 솔루션 / 기준정보 — 섹션 헤더는 비클릭 라벨, 전 항목 동일 뎁스.
+ * 라우트는 TASK-058A 에서 확정된 `/master/*` 프리픽스(IA-Q4).
+ */
+
+/** SideNav 항목 키 — `common:nav.<key>` 라벨과 1:1 (타입 안전 t() 용 리터럴 유니언). */
+export type NavKey =
+  | 'fleet'
+  | 'rules'
+  | 'analysis'
+  | 'solutions'
+  | 'compare'
+  | 'promote'
+  | 'deploy'
+  | 'organizations'
+  | 'users'
+  | 'backgrounds'
+  | 'robots'
+  | 'equipments'
+  | 'payloads'
+  | 'workInstructions'
+  | 'jobTemplates'
+  | 'swPackages';
+
 export interface NavItem {
-  /** common:nav.<key> 라벨 키 */
-  key: 'solutions' | 'fleet' | 'analysis' | 'settings';
+  /** `common:nav.<key>` 라벨 키 */
+  key: NavKey;
   path: string;
   /** 접근에 필요한 권한(미지정 시 인증만) */
   permission?: Permission;
   Icon: SvgIconComponent;
 }
 
-export const NAV_ITEMS: NavItem[] = [
-  { key: 'solutions', path: '/solutions', permission: 'solution:read', Icon: Apps },
-  { key: 'fleet', path: '/fleet', permission: 'fleet:read', Icon: Hub },
-  { key: 'analysis', path: '/analysis', permission: 'analysis:read', Icon: Analytics },
-  { key: 'settings', path: '/settings', Icon: Settings },
+export interface NavSection {
+  /** `common:nav.section.<key>` 라벨 키 */
+  key: 'operations' | 'solutions' | 'master';
+  items: NavItem[];
+}
+
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    key: 'operations',
+    items: [
+      { key: 'fleet', path: '/fleet', permission: 'fleet:read', Icon: Hub },
+      { key: 'rules', path: '/rules', permission: 'solution:read', Icon: Rule },
+      { key: 'analysis', path: '/analysis', permission: 'analysis:read', Icon: Analytics },
+    ],
+  },
+  {
+    key: 'solutions',
+    items: [
+      { key: 'solutions', path: '/solutions', permission: 'solution:read', Icon: Apps },
+      {
+        key: 'compare',
+        path: '/solutions/compare',
+        permission: 'solution:read',
+        Icon: CompareArrows,
+      },
+      { key: 'promote', path: '/solutions/promote', permission: 'solution:read', Icon: Publish },
+      { key: 'deploy', path: '/solutions/deploy', permission: 'solution:read', Icon: RocketLaunch },
+    ],
+  },
+  {
+    key: 'master',
+    items: [
+      {
+        key: 'organizations',
+        path: '/master/organizations',
+        permission: 'solution:read',
+        Icon: CorporateFare,
+      },
+      { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Badge },
+      { key: 'backgrounds', path: '/master/backgrounds', permission: 'solution:read', Icon: MapIcon },
+      { key: 'robots', path: '/master/robots', permission: 'solution:read', Icon: SmartToy },
+      {
+        key: 'equipments',
+        path: '/master/equipments',
+        permission: 'solution:read',
+        Icon: PrecisionManufacturing,
+      },
+      { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
+      {
+        key: 'workInstructions',
+        path: '/master/work-instructions',
+        permission: 'solution:read',
+        Icon: Description,
+      },
+      {
+        key: 'jobTemplates',
+        path: '/master/job-templates',
+        permission: 'solution:read',
+        Icon: Schema,
+      },
+      { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Memory },
+    ],
+  },
 ];

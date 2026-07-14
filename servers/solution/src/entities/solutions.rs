@@ -10,22 +10,40 @@
 //! profile can only change while not running (BR-SOL-02); starting in a `LIVE`
 //! profile requires a passing promotion gate (see [`super::promotion_gates`]).
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::promotion_gates::latest_gate_passes;
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
 
-#[derive(Debug, Serialize, FromRow)]
+const SPEC: ListSpec = ListSpec {
+    table: "solutions",
+    sortable: &[
+        "name",
+        "state",
+        "environment_profile",
+        "created_at",
+        "updated_at",
+    ],
+    filter_exact: &["state", "environment_profile", "layout_id"],
+    filter_like: &["name"],
+};
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Solution {
     pub id: Uuid,
     pub name: String,
@@ -41,7 +59,7 @@ pub struct Solution {
     pub version: i32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateSolution {
     pub name: String,
     pub layout_id: Uuid,
@@ -54,7 +72,7 @@ pub struct CreateSolution {
     pub environment_profile: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSolution {
     pub name: String,
     #[serde(default = "empty_array")]
@@ -63,7 +81,7 @@ pub struct UpdateSolution {
     pub sw_package_ids: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct SetProfile {
     pub profile: String,
 }
@@ -83,15 +101,17 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}/environment-profile", put(set_profile))
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<Solution>>> {
-    let rows = sqlx::query_as::<_, Solution>("SELECT * FROM solutions ORDER BY created_at")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<Solution>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
-async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Solution>> {
-    Ok(Json(fetch(&state, id).await?))
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let row = fetch(&state, id).await?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn create(
@@ -126,8 +146,10 @@ async fn create(
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(body): Json<UpdateSolution>,
-) -> ApiResult<Json<Solution>> {
+) -> ApiResult<Response> {
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
@@ -143,12 +165,17 @@ async fn update(
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(Json(row))
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 /// Delete — refused while running (BR-SOL-01). Promotion gates belong to the
 /// solution, so they are removed in the same transaction.
-async fn delete(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
         return Err(ApiError::Conflict(

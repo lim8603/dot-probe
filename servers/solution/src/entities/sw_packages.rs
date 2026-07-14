@@ -13,10 +13,11 @@
 //! owns the parts the Solution server is responsible for: verification, hashing,
 //! storage, and deploy-time compatibility.
 
+use std::collections::HashMap;
 use std::path::Path as FsPath;
 
 use axum::extract::multipart::MultipartError;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -26,16 +27,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page};
+
+const SPEC: ListSpec = ListSpec {
+    table: "sw_packages",
+    sortable: &["name", "version", "target_device_type", "created_at"],
+    filter_exact: &["target_device_type"],
+    filter_like: &["name", "version"],
+};
 
 /// Upper bound on an uploaded package body (256 MiB). The global Axum default
 /// (2 MiB) is far too small for firmware images.
 const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwPackage {
     pub id: Uuid,
     pub name: String,
@@ -48,7 +58,7 @@ pub struct SwPackage {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct DeployRequest {
     /// Device type the package is deployed to; must match the package's
     /// `target_device_type` (S-SOL-05 compatibility check).
@@ -64,11 +74,12 @@ pub fn routes() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<SwPackage>>> {
-    let rows = sqlx::query_as::<_, SwPackage>("SELECT * FROM sw_packages ORDER BY created_at")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<SwPackage>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
 async fn get_one(

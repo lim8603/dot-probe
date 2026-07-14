@@ -1,0 +1,907 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Probe Solution Server API",
+    "description": "Master baseline-data CRUD + solution lifecycle. Lists take `?page&page_size&sort=field:asc&filter[field]=v` and return `{ items, page, page_size, total }`.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "CreateGate": {
+        "type": "object",
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "benchmark_passed": {
+            "type": "boolean"
+          },
+          "compatibility_passed": {
+            "type": "boolean"
+          },
+          "contract_test_passed": {
+            "type": "boolean"
+          },
+          "force_approved": {
+            "type": "boolean"
+          },
+          "force_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replay_passed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CreateSolution": {
+        "type": "object",
+        "required": [
+          "name",
+          "layout_id",
+          "world_pack_hash"
+        ],
+        "properties": {
+          "environment_profile": {
+            "type": "string"
+          },
+          "layout_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy_json": {},
+          "robot_assignments": {},
+          "sw_package_ids": {},
+          "world_pack_hash": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateUser": {
+        "type": "object",
+        "required": [
+          "username",
+          "password",
+          "role"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "DeployRequest": {
+        "type": "object",
+        "required": [
+          "target_device_type"
+        ],
+        "properties": {
+          "target_device_type": {
+            "type": "string",
+            "description": "Device type the package is deployed to; must match the package's\n`target_device_type` (S-SOL-05 compatibility check)."
+          }
+        }
+      },
+      "Equipment": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "equipment_type",
+          "properties",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "equipment_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "properties": {},
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GenerateWorldPack": {
+        "type": "object",
+        "required": [
+          "world_ir"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_mapping": {
+            "description": "Optional `meta_mapping.json` content."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pack format version recorded in the manifest (defaults to `1.0`)."
+          },
+          "world_ir": {
+            "description": "The world IR (a `probe_world::WorldModel` shape)."
+          }
+        }
+      },
+      "Layout": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "cad_source_filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cad_source_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "Payload": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "instance_tracking",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "handling_notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_tracking": {
+            "type": "boolean"
+          },
+          "material": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "volume_m3": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "weight_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "PayloadInstance": {
+        "type": "object",
+        "required": [
+          "id",
+          "payload_id",
+          "serial_number",
+          "state",
+          "usage_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_known_zone_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "last_tracked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "max_usage": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "payload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serial_number": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usage_count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PromotionGate": {
+        "type": "object",
+        "required": [
+          "id",
+          "solution_id",
+          "replay_passed",
+          "benchmark_passed",
+          "contract_test_passed",
+          "compatibility_passed",
+          "force_approved",
+          "created_at"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "benchmark_passed": {
+            "type": "boolean"
+          },
+          "compatibility_passed": {
+            "type": "boolean"
+          },
+          "contract_test_passed": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "force_approved": {
+            "type": "boolean"
+          },
+          "force_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replay_passed": {
+            "type": "boolean"
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RobotInstance": {
+        "type": "object",
+        "required": [
+          "id",
+          "model_id",
+          "serial_number",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "capabilities_override": {},
+          "capability_params_override": {},
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serial_number": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RobotModel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "manufacturer",
+          "robot_type",
+          "capabilities",
+          "capability_params",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "capabilities": {},
+          "capability_params": {},
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kinematics_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localization_strategy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manufacturer": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "robot_type": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SetProfile": {
+        "type": "object",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "type": "string"
+          }
+        }
+      },
+      "Solution": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "layout_id",
+          "world_pack_hash",
+          "robot_assignments",
+          "state",
+          "environment_profile",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "environment_profile": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layout_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy_json": {},
+          "robot_assignments": {},
+          "state": {
+            "type": "string"
+          },
+          "sw_package_ids": {},
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "world_pack_hash": {
+            "type": "string"
+          }
+        }
+      },
+      "SwPackage": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "target_device_type",
+          "package_hash",
+          "signature",
+          "storage_path",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "file_size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "package_hash": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "storage_path": {
+            "type": "string"
+          },
+          "target_device_type": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateSolution": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "policy_json": {},
+          "robot_assignments": {},
+          "sw_package_ids": {}
+        }
+      },
+      "UpdateUser": {
+        "type": "object",
+        "required": [
+          "username",
+          "role"
+        ],
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional — when present, the password is rotated; when absent, kept."
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertEquipment": {
+        "type": "object",
+        "required": [
+          "name",
+          "equipment_type"
+        ],
+        "properties": {
+          "equipment_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "properties": {}
+        }
+      },
+      "UpsertLayout": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "cad_source_filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cad_source_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertPayload": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "handling_notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instance_tracking": {
+            "type": "boolean"
+          },
+          "material": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "volume_m3": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "weight_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "UpsertPayloadInstance": {
+        "type": "object",
+        "required": [
+          "payload_id",
+          "serial_number"
+        ],
+        "properties": {
+          "last_known_zone_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "last_tracked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "max_usage": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "payload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serial_number": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "usage_count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "UpsertRobotInstance": {
+        "type": "object",
+        "required": [
+          "model_id",
+          "serial_number"
+        ],
+        "properties": {
+          "capabilities_override": {},
+          "capability_params_override": {},
+          "model_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serial_number": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertRobotModel": {
+        "type": "object",
+        "required": [
+          "name",
+          "manufacturer",
+          "robot_type"
+        ],
+        "properties": {
+          "capabilities": {},
+          "capability_params": {},
+          "kinematics_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localization_strategy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manufacturer": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "robot_type": {
+            "type": "string"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "role",
+          "state",
+          "failed_login_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failed_login_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locked_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "role": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "WorldPackRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "layout_id",
+          "world_pack_hash",
+          "manifest",
+          "world_ir",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layout_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "manifest": {},
+          "meta_mapping": {},
+          "world_ir": {},
+          "world_pack_hash": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

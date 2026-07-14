@@ -6,25 +6,38 @@
 //! account-lock fields (`failed_login_count`, `locked_until`) are handled in
 //! [`crate::auth`].
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthUser, hash_password, require_user_admin, valid_role, validate_password};
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
 
-#[derive(Debug, Serialize, FromRow)]
+const SPEC: ListSpec = ListSpec {
+    table: "users",
+    sortable: &["username", "role", "state", "created_at", "updated_at"],
+    filter_exact: &["role", "state"],
+    filter_like: &["username"],
+};
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct User {
     pub id: Uuid,
     pub username: String,
     /// Present so `SELECT *` maps cleanly; never leaves the server.
     #[serde(skip_serializing)]
+    #[schema(ignore)]
     pub password_hash: String,
     pub role: String,
     pub state: String,
@@ -34,14 +47,14 @@ pub struct User {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateUser {
     pub username: String,
     pub password: String,
     pub role: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateUser {
     pub username: String,
     pub role: String,
@@ -56,20 +69,21 @@ pub fn routes() -> Router<AppState> {
         .route("/users/{id}", get(get_one).put(update).delete(delete))
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<User>>> {
-    let rows = sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY created_at")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<User>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
-async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<User>> {
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(row))
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn create(
@@ -100,9 +114,11 @@ async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(body): Json<UpdateUser>,
-) -> ApiResult<Json<User>> {
+) -> ApiResult<Response> {
     require_user_admin(&user)?;
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
@@ -131,7 +147,7 @@ async fn update(
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(Json(row))
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 /// Logical delete (BR-SOL-05): move to state `Deleted`; the username stays taken
@@ -141,8 +157,10 @@ async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     require_user_admin(&user)?;
+    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
     let result =
         sqlx::query("UPDATE users SET state = 'Deleted', updated_at = now() WHERE id = $1 AND state <> 'Deleted'")
             .bind(id)

@@ -83,6 +83,9 @@ sqlx = { version = "0.8", default-features = false, features = ["macros"] }
 # Web (Solution server REST — MS-003)
 axum = "0.8"
 
+# OpenAPI schema export — schema-first list contract (TASK-058A, gap G1)
+utoipa = { version = "5", features = ["chrono", "uuid"] }
+
 # OTA package signing / integrity (Solution server — MS-003, CON-010)
 ed25519-dalek = "2"
 sha2 = "0.10"

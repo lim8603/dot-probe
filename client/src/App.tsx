@@ -16,6 +16,7 @@ import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
+import EquipmentsView from './features/master/EquipmentsView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -46,19 +47,20 @@ function AppRoutes() {
             <Route path="/login" element={<LoginPage />} />
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/fleet" replace />} />
-              <Route
-                path="solutions"
-                element={
-                  <ProtectedRoute permission="solution:read">
-                    <PlaceholderView titleKey="nav.solutions" />
-                  </ProtectedRoute>
-                }
-              />
+              {/* 운영 (ia_map §3) */}
               <Route
                 path="fleet"
                 element={
                   <ProtectedRoute permission="fleet:read">
                     <FleetView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="rules"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <PlaceholderView titleKey="nav.rules" />
                   </ProtectedRoute>
                 }
               />
@@ -70,6 +72,57 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* 솔루션 */}
+              <Route
+                path="solutions"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <PlaceholderView titleKey="nav.solutions" />
+                  </ProtectedRoute>
+                }
+              />
+              {(['compare', 'promote', 'deploy'] as const).map((sub) => (
+                <Route
+                  key={sub}
+                  path={`solutions/${sub}`}
+                  element={
+                    <ProtectedRoute permission="solution:read">
+                      <PlaceholderView titleKey={`nav.${sub}`} />
+                    </ProtectedRoute>
+                  }
+                />
+              ))}
+              {/* 기준정보 — /master/* (IA-Q4 확정). 장비 = 공통 프레임 레퍼런스(058A). */}
+              <Route
+                path="master/equipments"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <EquipmentsView />
+                  </ProtectedRoute>
+                }
+              />
+              {(
+                [
+                  ['organizations', 'nav.organizations'],
+                  ['users', 'nav.users'],
+                  ['backgrounds', 'nav.backgrounds'],
+                  ['robots', 'nav.robots'],
+                  ['payloads', 'nav.payloads'],
+                  ['work-instructions', 'nav.workInstructions'],
+                  ['job-templates', 'nav.jobTemplates'],
+                  ['sw-packages', 'nav.swPackages'],
+                ] as const
+              ).map(([slug, titleKey]) => (
+                <Route
+                  key={slug}
+                  path={`master/${slug}`}
+                  element={
+                    <ProtectedRoute permission="solution:read">
+                      <PlaceholderView titleKey={titleKey} />
+                    </ProtectedRoute>
+                  }
+                />
+              ))}
               <Route path="settings" element={<PlaceholderView titleKey="nav.settings" />} />
             </Route>
             <Route path="*" element={<Navigate to="/fleet" replace />} />

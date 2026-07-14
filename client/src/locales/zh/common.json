@@ -3,9 +3,27 @@
     "title": "Probe 管控"
   },
   "nav": {
-    "solutions": "解决方案",
+    "section": {
+      "operations": "运营",
+      "solutions": "解决方案",
+      "master": "基础数据"
+    },
     "fleet": "管控",
+    "rules": "规则",
     "analysis": "分析",
+    "solutions": "管理",
+    "compare": "比较",
+    "promote": "晋级",
+    "deploy": "部署",
+    "organizations": "组织",
+    "users": "用户",
+    "backgrounds": "背景",
+    "robots": "机器人",
+    "equipments": "设备",
+    "payloads": "载荷",
+    "workInstructions": "作业指导书",
+    "jobTemplates": "作业模板",
+    "swPackages": "软件包",
     "settings": "设置",
     "driving": "驾驶"
   },
@@ -31,6 +49,24 @@
     "menu": "用户菜单"
   },
   "action": {
-    "close": "关闭"
+    "close": "关闭",
+    "add": "添加",
+    "edit": "编辑",
+    "delete": "删除",
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "crud": {
+    "created": "已创建。",
+    "updated": "已保存。",
+    "deleted": "已删除。",
+    "failed": "请求失败：{{detail}}",
+    "saving": "保存中…",
+    "conflictTitle": "其他用户已先修改了此项目",
+    "conflictCaption": "重新加载将丢弃正在输入的内容。",
+    "conflictReload": "重新加载最新内容",
+    "deleteTitle": "确认删除",
+    "deleteMessage": "确定删除“{{name}}”吗？",
+    "deleteCaption": "如有其他数据引用，删除将被拒绝。"
   }
 }

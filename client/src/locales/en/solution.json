@@ -1,0 +1,34 @@
+{
+  "equipments": {
+    "title": "Equipment",
+    "columns": {
+      "name": "Name",
+      "type": "Type",
+      "createdAt": "Registered"
+    },
+    "form": {
+      "createTitle": "Add equipment",
+      "editTitle": "Edit equipment",
+      "name": "Name",
+      "nameHelp": "Unique name identifying the equipment",
+      "type": "Equipment type",
+      "properties": "Properties (JSON)",
+      "propertiesHelp": "Type-specific specs as a JSON object (dynamic form to follow)",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "types": {
+      "Charger": "Charger",
+      "SwapStation": "Swap station",
+      "Shutter": "Shutter",
+      "Door": "Door",
+      "Conveyor": "Conveyor",
+      "Elevator": "Elevator",
+      "Workstation": "Workstation"
+    },
+    "validation": {
+      "nameRequired": "This field is required",
+      "propertiesJson": "Must be a JSON object"
+    },
+    "filterPlaceholder": "Search by name…"
+  }
+}

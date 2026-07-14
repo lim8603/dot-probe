@@ -3,9 +3,27 @@
     "title": "Probe Control"
   },
   "nav": {
-    "solutions": "Solutions",
+    "section": {
+      "operations": "Operations",
+      "solutions": "Solutions",
+      "master": "Master Data"
+    },
     "fleet": "Fleet",
+    "rules": "Rules",
     "analysis": "Analysis",
+    "solutions": "Manage",
+    "compare": "Compare",
+    "promote": "Promote",
+    "deploy": "Deploy",
+    "organizations": "Organizations",
+    "users": "Users",
+    "backgrounds": "Backgrounds",
+    "robots": "Robots",
+    "equipments": "Equipment",
+    "payloads": "Payloads",
+    "workInstructions": "Work Instructions",
+    "jobTemplates": "Job Templates",
+    "swPackages": "SW Packages",
     "settings": "Settings",
     "driving": "Driving"
   },
@@ -31,6 +49,24 @@
     "menu": "User menu"
   },
   "action": {
-    "close": "Close"
+    "close": "Close",
+    "add": "Add",
+    "edit": "Edit",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "crud": {
+    "created": "Created.",
+    "updated": "Saved.",
+    "deleted": "Deleted.",
+    "failed": "Request failed: {{detail}}",
+    "saving": "Saving…",
+    "conflictTitle": "Someone else modified this item first",
+    "conflictCaption": "Reloading will discard your unsaved input.",
+    "conflictReload": "Reload latest",
+    "deleteTitle": "Confirm deletion",
+    "deleteMessage": "Delete “{{name}}”?",
+    "deleteCaption": "Deletion is refused while other data references it."
   }
 }

@@ -14,6 +14,8 @@ pub mod auth;
 pub mod config;
 pub mod entities;
 pub mod error;
+pub mod openapi;
+pub mod page;
 
 /// Embedded schema migrations (`migrations/0001`–`0014`, `data_model.md` §2).
 ///

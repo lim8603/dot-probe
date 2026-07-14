@@ -55,7 +55,7 @@
 
 ### 2.1 IA — SideNav 3섹션 트리 + SPA 라우팅
 
-> 확정 IA(#081~#086, `design_decisions_solution_client.md` §1/§7.2/§9.4). 통합 IA 1장(사이트맵·RBAC·데이터소스) = [ia_map.md](ia_map.md). 라우트 경로는 잠정(058A 확정).
+> 확정 IA(#081~#086, `design_decisions_solution_client.md` §1/§7.2/§9.4). 통합 IA 1장(사이트맵·RBAC·데이터소스) = [ia_map.md](ia_map.md). 라우트 경로는 **확정(#087 TASK-058A, IA-Q4)**.
 
 ```
 운영        관제 · 규칙 · 분석
@@ -606,11 +606,13 @@ client/src/locales/
 
 | 패턴 | 구현 |
 |------|------|
-| 서버사이드 페이지네이션 | Tanstack Table + REST `?page=0&page_size=20` |
-| 정렬 | Tanstack Table → REST `?sort=field:asc` |
-| 필터 | MUI TextField/Select → REST `?filter[field]=value` |
-| 폼 유효성 | react-hook-form + yup/zod 스키마 |
-| Optimistic Locking | `If-Match` / `ETag` 헤더 |
+| 서버사이드 페이지네이션 | DataGrid(단순 CRUD) 또는 Tanstack Table(복합) → REST `?page=0&page_size=20`, 응답 = `{ items, page, page_size, total }` 봉투 |
+| 정렬 | 컨트롤드 sort model → REST `?sort=field:asc` (서버 화이트리스트 검증 — 미허용 필드 400) |
+| 필터 | MUI TextField/Select → REST `?filter[field]=value` (exact/ILIKE, 화이트리스트) |
+| 폼 유효성 | react-hook-form + zod 스키마 (`CrudFormDialog` 프레임) |
+| Optimistic Locking | `If-Match` / `ETag`(`updated_at` 유래) — 불일치 시 412 → 폼 conflict 배너 + 재로드 |
+| 계약 SSOT | **스키마 우선(#087)**: 서버 Rust DTO(utoipa `ToSchema`) → `servers/solution/openapi.json` → `npm run gen:api` → `client/src/api/generated.ts` (G1류 드리프트 방지) |
+| 공통 훅 | `useCrudResource` — list 상태(페이징·정렬·필터) + CRUD + 낙관 잠금 + 토스트 |
 
 ---
 

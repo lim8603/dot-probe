@@ -12,7 +12,9 @@
 //! (409) rather than creating a duplicate. There is deliberately no update or
 //! delete route.
 
-use axum::extract::{Path, State};
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -21,12 +23,21 @@ use probe_world::{WorldModel, WorldPack, WorldPackManifest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::page::{ListSpec, PageParams, Paged, fetch_page};
 
-#[derive(Debug, Serialize, FromRow)]
+const SPEC: ListSpec = ListSpec {
+    table: "world_packs",
+    sortable: &["world_pack_hash", "created_at"],
+    filter_exact: &["layout_id", "world_pack_hash"],
+    filter_like: &[],
+};
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct WorldPackRow {
     pub id: Uuid,
     pub layout_id: Uuid,
@@ -38,7 +49,7 @@ pub struct WorldPackRow {
     // `pack_data` (BYTEA) is left NULL in the MVP — the JSONB IR is sufficient.
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct GenerateWorldPack {
     /// The world IR (a `probe_world::WorldModel` shape).
     pub world_ir: Value,
@@ -61,24 +72,23 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn list_all(State(state): State<AppState>) -> ApiResult<Json<Vec<WorldPackRow>>> {
-    let rows = sqlx::query_as::<_, WorldPackRow>("SELECT * FROM world_packs ORDER BY created_at")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+async fn list_all(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<WorldPackRow>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
 async fn list_for_layout(
     State(state): State<AppState>,
     Path(layout_id): Path<Uuid>,
-) -> ApiResult<Json<Vec<WorldPackRow>>> {
-    let rows = sqlx::query_as::<_, WorldPackRow>(
-        "SELECT * FROM world_packs WHERE layout_id = $1 ORDER BY created_at",
-    )
-    .bind(layout_id)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(Json(rows))
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<WorldPackRow>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(
+        fetch_page(&state.pool, &SPEC, &params, Some(("layout_id", layout_id))).await?,
+    ))
 }
 
 async fn get_one(

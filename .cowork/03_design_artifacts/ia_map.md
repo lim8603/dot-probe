@@ -37,7 +37,7 @@ SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는
 
 ## 2. 사이트맵 (Sitemap)
 
-> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). 라우트 경로는 **잠정**(TASK-058A 착수 시 확정) — 현행 구현은 `/solutions` `/fleet` `/analysis` `/settings` 4종만 존재.
+> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). **라우트 경로 확정(#087 TASK-058A, IA-Q4 해소)** — 전 노드 라우트 골격 + Placeholder 구현됨, 장비(`/master/equipments`) = 공통 CRUD 프레임 레퍼런스 🟢.
 
 ```
 /                                     → redirect → /fleet (인증 시) | /login
@@ -64,7 +64,7 @@ SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는
 │  ├─ /master/users                   사용자                              ⚪058B
 │  ├─ /master/backgrounds             배경 (버전 계열 마스터, CAD/BIM 임포트) ⚪
 │  ├─ /master/robots                  로봇 (모델 → 인스턴스 2-tier)         ⚪058D
-│  ├─ /master/equipments              장비 (타입 → 설치 유닛 2-tier)        ⚪058C
+│  ├─ /master/equipments              장비 (타입 → 설치 유닛 2-tier)        🟢058A 레퍼런스(단일 목록) → 058C 확장
 │  ├─ /master/payloads                페이로드 (타입 → 개체 2-tier)         ⚪058D
 │  ├─ /master/work-instructions       작업지시서 (Pack 정의, 버전·승인)      ⛔TASK-137
 │  ├─ /master/job-templates           작업 템플릿 (미션 골격, 버전)          ⛔후속
@@ -178,7 +178,7 @@ SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는
 | ID | 항목 | 상태 |
 |----|------|------|
 | IA-Q1 | 사용자관리 admin-only·규칙 권한 키 표현(`users:manage` 등 신설 vs role 직접 확인) | 058B/규칙 구현 시 결정 |
-| IA-Q4 | 라우트 경로 확정(`/master/*` 프리픽스, `/rules` 등) — 본 문서 값은 잠정 | 058A 착수 시 확정 |
+| ~~IA-Q4~~ | ~~라우트 경로 확정~~ — **해소(#087 TASK-058A)**: `/master/*` 프리픽스 + `/rules` + `/solutions/{compare,promote,deploy}` 확정, App.tsx/navConfig 구현 | Resolved |
 | IA-Q5 | 규칙 노드 라벨 확정(규칙/스케줄/자동화) | 규칙 뷰 구현 전(저위험) |
 | IA-Q6 | 플릿 전역 작업 큐 노출 위치(라이브 셀렉터 '전체' 뷰 등 — ADR-022 크로스맵) | 관제 상세 슬라이스 전 논의(§7.3) |
 | IA-Q7 | SW 패키지 라벨 재검토(실제 스코프 = 배포·에이전트·서버 구성 축) | 파킹(#084 §9.3) |

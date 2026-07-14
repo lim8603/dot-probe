@@ -5,6 +5,7 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  ListSubheader,
   Toolbar,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -12,12 +13,13 @@ import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { sidebarSet } from '../../features/ui/uiSlice';
 import { hasPermission } from '../../features/auth/rbac';
-import { NAV_ITEMS } from './navConfig';
+import { NAV_SECTIONS } from './navConfig';
 
 export const DRAWER_WIDTH = 220;
 
 /**
- * 사이드 네비게이션 (ui_spec §2.2). 역할별로 접근 가능한 항목만 표시.
+ * 사이드 네비게이션 — 3섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3).
+ * 섹션 헤더 = 비클릭 라벨, 항목은 역할별로 접근 가능한 것만 표시.
  * 데스크톱(md+): 상시 Drawer. 모바일(<md): sidebarOpen 으로 토글되는 임시 Drawer.
  */
 export default function SideNav() {
@@ -27,27 +29,47 @@ export default function SideNav() {
   const role = useAppSelector((s) => s.auth.user?.role);
   const open = useAppSelector((s) => s.ui.sidebarOpen);
 
-  const items = NAV_ITEMS.filter((item) => !item.permission || hasPermission(role, item.permission));
+  /** 현재 경로와 가장 길게 일치하는 항목만 선택 표시 (`/solutions` vs `/solutions/compare`). */
+  const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
+    .map((i) => i.path)
+    .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+    .sort((a, b) => b.length - a.length)[0];
 
   const content = (
     <>
       <Toolbar variant="dense" />
-      <List>
-        {items.map(({ key, path, Icon }) => (
-          <ListItemButton
-            key={path}
-            component={RouterLink}
-            to={path}
-            selected={location.pathname.startsWith(path)}
-            onClick={() => dispatch(sidebarSet(false))}
+      {NAV_SECTIONS.map((section) => {
+        const items = section.items.filter(
+          (item) => !item.permission || hasPermission(role, item.permission),
+        );
+        if (items.length === 0) return null;
+        return (
+          <List
+            key={section.key}
+            dense
+            subheader={
+              <ListSubheader component="div" disableSticky sx={{ lineHeight: '32px' }}>
+                {t(`nav.section.${section.key}`)}
+              </ListSubheader>
+            }
           >
-            <ListItemIcon sx={{ minWidth: 40 }}>
-              <Icon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText primary={t(`nav.${key}`)} />
-          </ListItemButton>
-        ))}
-      </List>
+            {items.map(({ key, path, Icon }) => (
+              <ListItemButton
+                key={path}
+                component={RouterLink}
+                to={path}
+                selected={path === selectedPath}
+                onClick={() => dispatch(sidebarSet(false))}
+              >
+                <ListItemIcon sx={{ minWidth: 40 }}>
+                  <Icon fontSize="small" />
+                </ListItemIcon>
+                <ListItemText primary={t(`nav.${key}`)} />
+              </ListItemButton>
+            ))}
+          </List>
+        );
+      })}
     </>
   );
 

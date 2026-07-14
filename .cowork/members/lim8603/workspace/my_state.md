@@ -24,7 +24,8 @@
 |---------|------|----------------|------|--------|
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
 | TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **Done (#087)** — ia_map v1.0 + ui_spec v2.0 + domain_model v1.2 + adr_registry 표기 | 없음 |
-| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 (+선행 JIT 시안 2장: 폼 프레임·버전/승인 계보) | MS-007 | **Planned — 착수 가능 (#088)** | JIT 시안 2장(Master 제작) |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | **Review (#087 구현 완료)** — 스키마 우선 계약+G1 페이지네이션+낙관 잠금+클라 프레임+3섹션 셸+장비 레퍼런스. 실DB 47·vitest 50 그린 | Sage 리뷰 |
+| TASK-058B | 사용자 관리 뷰 (+실서버 브라우저 E2E) | MS-007 | Planned — 058A 리뷰 후 | 058A 리뷰 |
 | TASK-058B~E | 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클 | MS-007 | Planned | 058A |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
@@ -40,7 +41,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
-| #087 | 2026-07-14 | **TASK-141** — design_decisions §1~13 캐노니컬 반영(ia_map 신설 + ui_spec/domain_model 개정 + ADR 정합) | MS-007 / 문서 | 완료 (코드 변경 0) |
+| #087 | 2026-07-14 | **TASK-141 Done** + JIT 시안 2장(제작·리뷰 클린) + **TASK-058A 구현 완료(Review)** — 스키마 우선 계약·G1·낙관 잠금·클라 프레임·3섹션 셸·장비 레퍼런스 | MS-007 / 문서+코드 | 완료 (서버 47·클라 50 tests 그린) |
 | #086 | 2026-07-14 | #085 이월 해소 + 1차 뎁스 완성(6종 프롬프트→제작→전수 리뷰 클린) + 결정 §11~13 + **TASK-141 게이트 해제** | MS-007 / 디자인 | 완료 (코드 변경 0) |
 | #085 | 2026-07-09 | 기준정보 9종+AppShell 시안 리뷰(결정위반 2·경계 3·제안 4·확인 1) — 후속 처리는 #086 이월 | MS-007 / 디자인 | 리뷰 완료, 미마감 이월 |
 | #084 | 2026-07-08 | A: CI 정식 수정(TASK-147/148 커밋·CI그린) / B: AppShell 메뉴 완결성 점검 → ADR-020 핀 통일 개정 + SideNav 확정 + 기준정보 패턴 카탈로그(§10) + 9종 프롬프트 | MS-007 / 디자인·CI | 완료 (CI 2건 외 코드 변경 0) |
@@ -61,7 +62,9 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#088) = TASK-058A 착수.** ⓪ 착수 직전 **JIT 시안 2장**(CRUD 폼 프레임·버전/승인 계보) Master에게 Claude Design 제작 요청 ① 서버 list 페이지네이션 계약(G1 — 스키마 우선+TS 코드젠 여부 논의, #079 KB #11-③) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ 기준정보 셸(SideNav 3섹션 = ia_map §3 + `/master/*` 라우트 확정 IA-Q4). **구현 전략 = 순차 구현+JIT 시안(§13)**: 로그인(✅)→기준정보→솔루션→관제. 2차 백로그 트리(34건·★14) = 세션 로그 #086.
+> **⭐ 다음 시작점(#088) = TASK-058A Sage 리뷰(/code-review) → TASK-058B(사용자 관리 뷰).** 058B = 프레임 계약 최우선 검증 — admin-only 게이팅 + IA-Q1 권한 키(`users:manage` 신설 vs role 직접) + **실서버 브라우저 E2E**(058A 이월: 로그인→장비/사용자 CRUD→충돌 412 흐름). 구현 전략 = 순차 구현+JIT 시안(§13): 로그인(✅)→기준정보(진행 중)→솔루션→관제.
+>
+> **#087 후반 완료 — TASK-058A 구현(Review).** Master 결정: **G1 계약 = 스키마 우선**(utoipa → `servers/solution/openapi.json` → `npm run gen:api` → `generated.ts`; coding_convention "API 계약" 절) · **라우트 = `/master/*` 확정**(IA-Q4). 서버 `page.rs`(Paged·ListSpec 화이트리스트·400)+ETag/If-Match(412) → 11종 전환+8종 ETag+`list_contract.rs`, **실DB 47 tests**(Docker postgres 기동). 클라 `useCrudResource`+`CrudFormDialog`/`ConfirmDeleteDialog`(+스토리)+CrudTable 컨트롤드+SideNav 3섹션+전 노드 라우트+`solution` ns(3언어)+**EquipmentsView**(트레이서 불릿). build/lint/vitest 50 그린. deps: utoipa / rhf·zod·resolvers·openapi-typescript. 이월: 브라우저 E2E(058B)·VersionLineagePanel 구현(배경/WI/SW 뷰)·JSON 동적 폼(058C)·시안 "능력"→"기능" 라벨(극경미).
 >
 > **#087 완료 — TASK-141 Done (캐노니컬 반영).** ① `ia_map.md` v1.0 전면 개정(구 #078 Draft 대체 — 3섹션 사이트맵·SideNav 트리·RBAC·데이터소스·패턴 매핑·열린 항목 IA-Q4~7) ② `ui_spec` v2.0(§2 IA 3섹션+AppBar 탭 폐지 · §3.1.1 기준정보 패턴 카탈로그 · §3.1.2 핀 통일 라이프사이클 · §3.1.3 배포 하이브리드 · §3.1.5 비교 이동 · §3.2 관제 개편(§3.2.0 라이브 셀렉터) · §3.5 규칙 뷰 신설 · §4 편집기=배경 핀+오버레이 · §7.1 RBAC 갱신) ③ `domain_model` v1.2(Map(배경)이 Layout 대체 · Solution=핀 합성+승격 축 · Organization/JobTemplate/MissionGroup 신설 · OrderPattern 소유 HostSim→Solution · StepKind · RunBundle 핀 매니페스트 · OQ-DM-008/009 이월) ④ adr_registry 020/021/022 반영 완료 표기 ⑤ task_registry 141 Done + 058A 비고 갱신, project_state 구시효 "다음 시작점" 2건 정리. 코드 변경 0.
 >

@@ -33,6 +33,11 @@ pub enum ApiError {
     #[error("{0}")]
     Conflict(String),
 
+    /// Optimistic-lock failure — the `If-Match` `ETag` no longer matches the row
+    /// (`ui_spec` §7.4, TASK-058A).
+    #[error("precondition failed: the resource was modified by someone else")]
+    PreconditionFailed,
+
     /// A referenced row is missing or the payload violates a constraint.
     #[error("{0}")]
     Validation(String),
@@ -73,6 +78,7 @@ impl IntoResponse for ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Locked(_) => StatusCode::LOCKED,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Database(ref err) => {
                 tracing::error!(error = %err, "database error");

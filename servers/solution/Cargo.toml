@@ -18,6 +18,10 @@ path = "src/bin/migrate.rs"
 name = "serve"
 path = "src/bin/serve.rs"
 
+[[bin]]
+name = "openapi"
+path = "src/bin/openapi.rs"
+
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "fs"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }
@@ -35,6 +39,7 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 jsonwebtoken = { workspace = true }
 bcrypt = { workspace = true }
+utoipa = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
 
 [dev-dependencies]

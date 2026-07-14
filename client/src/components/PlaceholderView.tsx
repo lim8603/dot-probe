@@ -1,8 +1,26 @@
 import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
-/** common:nav.* 제목 키 (미구현 뷰 자리표시자용). */
-type NavTitleKey = `nav.${'solutions' | 'fleet' | 'analysis' | 'settings' | 'driving'}`;
+/** common:nav.* 제목 키 (미구현 뷰 자리표시자용 — ia_map §3 IA 노드). */
+type NavTitleKey = `nav.${
+  | 'fleet'
+  | 'rules'
+  | 'analysis'
+  | 'solutions'
+  | 'compare'
+  | 'promote'
+  | 'deploy'
+  | 'organizations'
+  | 'users'
+  | 'backgrounds'
+  | 'robots'
+  | 'equipments'
+  | 'payloads'
+  | 'workInstructions'
+  | 'jobTemplates'
+  | 'swPackages'
+  | 'settings'
+  | 'driving'}`;
 
 interface PlaceholderViewProps {
   titleKey: NavTitleKey;

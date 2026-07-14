@@ -3,9 +3,27 @@
     "title": "Probe 관제"
   },
   "nav": {
-    "solutions": "솔루션",
+    "section": {
+      "operations": "운영",
+      "solutions": "솔루션",
+      "master": "기준정보"
+    },
     "fleet": "관제",
+    "rules": "규칙",
     "analysis": "분석",
+    "solutions": "관리",
+    "compare": "비교",
+    "promote": "승격",
+    "deploy": "배포",
+    "organizations": "조직",
+    "users": "사용자",
+    "backgrounds": "배경",
+    "robots": "로봇",
+    "equipments": "장비",
+    "payloads": "페이로드",
+    "workInstructions": "작업지시서",
+    "jobTemplates": "작업 템플릿",
+    "swPackages": "SW 패키지",
     "settings": "설정",
     "driving": "주행"
   },
@@ -31,6 +49,24 @@
     "menu": "사용자 메뉴"
   },
   "action": {
-    "close": "닫기"
+    "close": "닫기",
+    "add": "추가",
+    "edit": "편집",
+    "delete": "삭제",
+    "cancel": "취소",
+    "save": "저장"
+  },
+  "crud": {
+    "created": "생성되었습니다.",
+    "updated": "저장되었습니다.",
+    "deleted": "삭제되었습니다.",
+    "failed": "요청이 실패했습니다: {{detail}}",
+    "saving": "저장 중…",
+    "conflictTitle": "다른 사용자가 이 항목을 먼저 수정했습니다",
+    "conflictCaption": "불러오면 입력 중인 값은 초기화됩니다.",
+    "conflictReload": "최신 내용 다시 불러오기",
+    "deleteTitle": "삭제 확인",
+    "deleteMessage": "‘{{name}}’을(를) 삭제할까요?",
+    "deleteCaption": "다른 데이터가 참조 중이면 삭제가 거부됩니다."
   }
 }
