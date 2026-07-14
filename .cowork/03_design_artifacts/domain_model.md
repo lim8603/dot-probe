@@ -10,10 +10,11 @@
 |------|------|
 | 관련 Intent | INT-001 ~ INT-007 |
 | Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, HostSim) |
-| 버전 | 1.1 |
+| 버전 | 1.2 |
 | 상태 | Approved |
 | 작성일 | 2026-04-01 |
 | 승인일 | 2026-04-03 |
+| 개정일 | 2026-07-14 (#087, TASK-141) — ADR-020(핀 통일: Map/Overlay/Run Bundle)·ADR-021(작업 명령 3-tier + StepKind + JobTemplate/MissionGroup)·ADR-022(크로스맵) 반영 + Organization 신설 + OrderPattern 소유 = Solution BC. 데이터모델 레벨 상세(스키마·오버레이 소유 경계 최종형·복사 계보)는 이월 |
 
 ---
 
@@ -195,11 +196,11 @@ probe/                                     Workspace Root
 | **Clock** | `core/probe-clock` | INT-002 | 결정론적 시간 엔진, RNG | 1 |
 | **Adapter** | `core/probe-adapter` | INT-003 | 로봇 추상화 계약 (Trait + 타입) | — (Trait) |
 | **Robot** | `core/probe-robot` | INT-003 | 로봇 도메인 구현 (위치인식, 경로계획, 제어, 안전, 지시서) | 1 |
-| **Orchestration** | `core/probe-orchestrator` | INT-004 | Mission 실행, Task DAG, Plugin 계약 | 2 |
-| **Solution** | `servers/solution` | INT-001 | 기준정보, 솔루션 라이프사이클, OTA | 7 |
+| **Orchestration** | `core/probe-orchestrator` | INT-004 | Mission 실행, Task DAG, Plugin 계약 | 3 |
+| **Solution** | `servers/solution` | INT-001 | 기준정보, 솔루션 라이프사이클, OTA | 10 |
 | **Fleet** | `servers/fleet` | INT-002, INT-004 | core 조립 + 운영 도메인 (교통, 자원, 충전) | 3 |
 | **Agent** | `servers/agent` | INT-006 | 장치 등록, 헬스, OTA 실행 | 1 |
-| **HostSim** | `servers/host-sim` | INT-007 | Order 패턴 생성 | 1 |
+| **HostSim** | `servers/host-sim` | INT-007 | Order 생성 (Solution 소유 OrderPattern 소비) | — (Generator) |
 
 ---
 
@@ -292,13 +293,14 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 
 **Root Entity:** `RunBundle`
 
-"한 번의 실행"을 재현 가능하게 포장한 실험 단위.
+"한 번의 실행"을 재현 가능하게 포장한 실험 단위. **ADR-020(핀 통일)에서 "항상 존재하는 핀 매니페스트"로 일반화** — 게이트 산출물이 아니라 Draft·Live 모두 이미 번들이며, 게이트는 검증 + active 전환만 한다(빌드/스냅샷 생성 단계 없음). 재현(Replay)이 Draft·Live 균일.
 
 **구성 요소:**
 
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `DeterminismInputSet` | seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + determinism_level + fidelity_level + external_inputs |
+| Value Object | `PinManifest` | 배경(Map) 버전@해시 + 오버레이 + 트래픽 정책 + 로봇 배정 + SW 패키지 버전들 + **상시 규칙(`OrderPattern`) 핀** (ADR-020 축 4) |
 | Value Object | `KpiReport` | Makespan, Utilization, Autonomy (3축) |
 | Entity | `Snapshot` | 특정 sim_time의 World State 저장 |
 | Value Object | `RunBundleId` | UUID |
@@ -307,6 +309,8 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 
 - 동일 `DeterminismInputSet` → 동일 Event Log + 동일 `KpiReport`. 항상 (Level 0 기준)
 - Snapshot + 이후 Events로 빠른 Replay 재현 가능
+- 핀은 전부 불변 대상(배경 버전 불변+해시, 콘텐츠 주소화) — 번들이 배경을 물리 복제하지 않음 (ADR-020 축 5)
+- ※ ADR-014의 "bundle"(크레이트 빌드/배포 단위)과 다른 개념 — 이쪽은 런타임 월드 데이터 스냅샷
 
 **도메인 이벤트:**
 
@@ -483,6 +487,8 @@ Working → Idle (작업 완료)
 
 ### 3.6 BC: Orchestration — `core/probe-orchestrator`
 
+> **작업 명령 레이어링(ADR-021):** L0 = VDA5050 3.0 경계(로봇 통신·factsheet·표준/커스텀 action) / L1 = Mission(다중스텝 잡, TaskDag) / L2 = 조율(자원·교통·에너지·다중로봇 결합) / L3 = 작업정의·워크플로우(작업지시서·템플릿) / L4 = 원천(상위계·상시규칙·수동). 기존 `Order`(트리거) / `Mission`(잡) / `Task`(스텝) 3-tier가 캐노니컬 척추 — 새 최상위 타입 없음. VDA5050 것은 `Vda5050Order`로 분리. **포괄 모델 ≠ 포괄 구현** — 모델엔 그룹/의존 포함, 코어 구현은 1미션=단일로봇부터.
+
 #### Aggregate: Mission
 
 **Root Entity:** `Mission`
@@ -494,8 +500,9 @@ Working → Idle (작업 완료)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Entity | `Task` | 최소 실행 단위 (type, target, constraints, parameters) |
+| Value Object | `StepKind` | **Primitive**(고정작업 — VDA5050 표준 action) / **PackRef**(지시작업 — Work Instruction Pack 참조) (ADR-021) |
 | Value Object | `MissionSpec` | Mission JSON 원본 |
-| Value Object | `TaskDAG` | Task 간 의존성 방향 비순환 그래프 |
+| Value Object | `TaskDAG` | Task 간 의존성 방향 비순환 그래프 (분기·동기·보상 확장 = TASK-146) |
 | Value Object | `TaskState` | Pending → Assigned → Dispatched → InProgress → Completed / Failed / Cancelled |
 | Value Object | `MissionState` | Created → Running → Completed / Failed |
 | Value Object | `TaskId` | UUID (Probe가 발급) |
@@ -507,6 +514,8 @@ Working → Idle (작업 완료)
 - Task ID는 Probe가 발급하는 UUID — 벤더 내부 Task ID는 Adapter 내부에서만 사용 (BR-007)
 - TaskAllocation은 Capability 기반 — 선언되지 않은 Capability가 필요한 Task는 할당 불가 (BR-FLT-02)
 - Task 취소는 `dispatch`가 아닌 `interrupt(Interrupt::CancelTask)` 경유 (BR-FLT-03)
+- **Mission은 맵(층/CAD) 경계를 넘을 수 있으며 소유는 플릿 전역** — 맵 전환 = `ResourceLease{Elevator}` 등 공유 자원 예약·해제 경유(L2). "라이브"(관제 연결)는 뷰 축이며 미션 소유·라우팅 축과 분리 (ADR-022)
+- 스텝 시퀀스는 Fleet에 항상 열려 있고, 불투명은 Pack 내부에만 허용 (ADR-021)
 
 **Task 상태 전이:**
 
@@ -557,6 +566,20 @@ InProgress → Cancelled (interrupt 경유)
 | `OrderCompleted` | 연결된 Mission 전체 완료 | |
 | `OrderFailed` | 연결된 Mission 실패 | |
 
+#### Aggregate: MissionGroup / CompositeRobot (신규 — ADR-021, 모델 자리)
+
+**Root Entity:** `MissionGroup`
+
+다중로봇 결합(협동 이송·군집) 표현. 협동 그룹을 상위 계층엔 **단일 논리 AGV(`CompositeRobot`)로 캡슐화**한다 — 관제/스케줄러는 그룹을 한 대처럼 취급.
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `GroupId` | UUID |
+| Entity | `CompositeRobot` | 멤버 로봇 집합 + 결합 기하/역할 — 상위엔 단일 논리 로봇 |
+| Value Object | `CoordinationMode` | 결합 이동(동기) / 편대 등 (상세 = 구현 시) |
+
+- **포괄 모델 ≠ 포괄 구현**: 실시간 결합 제어 구현은 후속(ADR-021 ⓓ). 클라 노출 = 관제 작업 명령 내부(메뉴 아님, design_decisions §7.1).
+
 #### Plugin Traits (Published Language)
 
 | Trait | 역할 | Required |
@@ -589,20 +612,26 @@ Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사�
 - 로그인 실패 연속 N회 시 일시 잠금 (BR-SOL-06)
 - 비밀번호 bcrypt 해싱 (CON-009)
 
-#### Aggregate: Layout
+#### Aggregate: Map (배경) — 구 Layout 대체 (ADR-020)
 
-**Root Entity:** `Layout`
+**Root Entity:** `Map`
+
+**전역 기준정보 마스터.** 원본(CAD/도면/BIM 등 소스 중립) + 파생 타일(래스터, 팬/줌 LOD) + 좌표계(CRS·원점·스케일)의 버전 계열. 물리 현장 1개 = 배경 1개(버전 계열). 여러 솔루션이 버전@해시로 핀 참조한다. UI 라벨 = **"배경"**(역할 기반 명명 — 소스 포맷·표현에 독립).
 
 | 타입 | 이름 | 설명 |
 |------|------|------|
-| Value Object | `LayoutId` | UUID |
-| Value Object | `WorldPack` | manifest.json + world.ir.json + meta_mapping.json |
-| Value Object | `WorldPackHash` | SHA-256 — 버전·재현성 관리 |
-| Value Object | `CadSource` | DXF/DWG 원본 메타데이터 |
+| Value Object | `MapId` | UUID (버전 계열 식별) |
+| Entity | `MapVersion` | 발행 단위 — 원본 + 파생 타일 + CRS. **발행되면 불변** |
+| Value Object | `ContentHash` | SHA-256 콘텐츠 해시 — 핀·콘텐츠 주소화 대상 |
+| Value Object | `CadSource` | DXF/DWG/BIM 원본 메타데이터 (소스 중립) |
+| Value Object | `Crs` | 좌표계 (원점·축·단위·스케일) |
 
 **불변식:**
-- World Pack 생성 시 `WorldPackHash` 자동 부여 (BR-SOL-07)
-- 수정 시 새 hash 발급 (기존 버전 보존)
+- 배경 버전은 immutable-once-published — "변경" = 새 버전 발급 (기존 버전 보존, ADR-020 축 5)
+- 핀은 버전 ID + 콘텐츠 해시로만 — 물리 복제 없음 (콘텐츠 주소화, 초대형 타일 저장소 폭발 회피)
+- 새 버전 발행이 참조 솔루션에 자동 전파되지 않음 — 솔루션 측 명시적 "배경 업데이트" 액션(재핀 + Layout Integrity 재검증)만 존재
+
+> **레이아웃 = 합성(composition):** 레이아웃은 애그리거트가 아니다. 솔루션이 [배경 버전 핀 + 자기 오버레이]를 조립한 결과/뷰. 관계: `Solution → Map (핀 참조, N:1)` + `Solution → Overlay (소유, 1:1)`. 구 `WorldPack`(합성 IR)은 이 합성의 산출물로 재해석 — World BC의 `WorldModel` IR 생성 입력.
 
 #### Aggregate: RobotModel
 
@@ -623,26 +652,40 @@ Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사�
 
 **Root Entity:** `Solution`
 
+솔루션 = [배경 핀 + 오버레이 + 트래픽 정책 + 규칙 + 로봇 배정 + SW 핀]의 합성 소유자 (ADR-020 핀 통일).
+
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `SolutionId` | UUID |
-| Value Object | `SolutionConfig` | 레이아웃 + 로봇 구성 + 관제 정책 + SW 선택 |
-| Value Object | `SolutionState` | Created / Running(Simulation) / Running(Live) / Stopped / Error |
+| Value Object | `MapPin` | 배경 버전@해시 핀 — **Draft부터 핀** ("움직이는 최신 참조" 상태 없음) |
+| Entity | `Overlay` | **솔루션 소유 (1:1)** — 노드(정차/작업)·링크/엣지(경로)·포트/앵커(도킹·충전·픽)·존(교통규칙·속도·진입제한)·배치 |
+| Value Object | `TrafficPolicy` | 트래픽 알고리즘/정책 — 오버레이(기하)와 독립 축 (같은 오버레이에 트래픽만 다른 변형 가능) |
+| Value Object | `SolutionConfig` | 로봇 배정 + 관제 정책 + SW 패키지 버전 핀 + 상시 규칙(OrderPattern) 참조 |
+| Value Object | `PromotionState` | **Draft → (게이트 통과) → Live ⇄ (스위칭) → Retired/보존** (승격 축, ADR-020 축 3·4) |
+| Value Object | `SolutionState` | Created / Running(Simulation) / Running(Live) / Stopped / Error (실행 축 — 승격 축과 별개) |
 | Value Object | `EnvironmentProfile` | simulation / shadow / canary / live |
-| Entity | `PromotionGate` | Replay, Benchmark, Contract Test, Compatibility Manifest 점검 결과 + 승인 이력 |
+| Entity | `PromotionGate` | Replay, Benchmark, Contract Test, Compatibility Manifest, **Layout Integrity**(벽 통과 링크·도달 불가 노드 검출) 점검 결과 + 승인 이력 |
 
 **불변식:**
 - Running 상태에서 삭제 불가 — 먼저 정지 (BR-SOL-01)
 - Environment Profile 전환은 Stopped 상태에서만 (BR-SOL-02)
 - Promotion Gate 강제 승인 시 사유 필수 입력 + 감사 로그 (BR-SOL-03)
+- **배경(CAD) 1개당 LIVE 솔루션의 "관제 연결" ≤ 1** (ADR-020 축 3을 ADR-022가 "관제 연결" 축으로 좁힘 — 미션 소유·라우팅과 무관)
+- **게이트 = 검증 + active 전환** — 빌드/스냅샷 생성 단계 없음. Live = 게이트를 통과해 active 표시된 Draft(같은 핀)
+- **재사용 = 복사(clone)** — 배경 핀 유지 + 오버레이/트래픽/정책/배정 deep copy → 이후 독립 수정. 공유되는 것은 배경뿐
+- 롤백 = 직전 번들 재활성화 (별도 메커니즘 불필요)
+- 배경 새 버전 적용 = 명시적 "배경 업데이트" 액션(재핀 + Layout Integrity 재검증) → 게이트 → 스위칭. 무음 전파 없음
+- 게이트 = "무엇이 바뀌었든(SW/배경/오버레이/트래픽) 편집됨 → 프로덕션 적용 경계를 지키는 변경 승격 관문"으로 일반화 (ADR-020 축 6)
 
-**상태 전이:**
+**상태 전이 (실행 축):**
 ```
 Created → Running(Simulation) → Stopped
 Created → Running(Live)       → Stopped
 Running(*) → Error            → Stopped
 Stopped → Running(*)          (재시작 가능)
 ```
+
+- 돌고 있는 fleet의 원자적 런타임 전환(진행 미션 드레인·재경로·트래픽 규칙 교체)은 Fleet 서버(MS-005 계열) 영역 — 모델엔 두되 구현은 그쪽 (ADR-020 경계).
 
 #### Aggregate: Equipment
 
@@ -693,6 +736,70 @@ Stopped → Running(*)          (재시작 가능)
 - Approved 상태만 솔루션에서 사용 가능
 - 해시 불일치 시 절대 실행하지 않음 — 안전 중단 (BR-ROB-06)
 - Approved 시 이전 버전 자동 비활성 (BR-SOL-08)
+
+#### Aggregate: Organization (신규 — #084/#086, 기준정보)
+
+**Root Entity:** `Organization`
+
+**용도 중립 그룹/식별 라벨.** 고객사로 고정하지 않는다 — 고객사일 수도, 고객사 내부 부서/팀일 수도 있으며 사용자가 자기 단위로 정해 쓴다(#086 §12). 벤더 내부 시뮬레이션 서버가 고객별 데이터셋(CAD·설비·작업)을 그룹화하는 현재 가치 + 미래 멀티테넌시 대비 `org_id` 스레딩.
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `OrgId` | UUID |
+| Value Object | `OrgProfile` | 명칭 · 코드 · 연락처 · 메모 |
+
+**불변식:**
+- **조직 = 라벨이다. 격리·권한·과금 경계가 아니다** — 어떤 코드도 조직 기반 격리를 가정하지 않는다 (실제 멀티테넌시는 별도 ADR 후속, 파킹)
+- 각 엔티티의 org 참조는 **선택적** — 고객 특정 데이터(배경·장비·작업정의)엔 적용, 벤더 전역 카탈로그(로봇 모델·SW)는 null 허용
+- 계층(상위 조직 참조) 필요 여부는 구현 시 재판단 (파킹)
+
+#### Aggregate: JobTemplate (신규 — ADR-021, 기준정보)
+
+**Root Entity:** `JobTemplate`
+
+저장된 재사용 **미션 골격**(L3). 사용은 선택 — 관제에서 파라미터를 채워 미션을 생성한다("관제에서 미션 생성 →" 핸드오프, 인스턴스화 개념 없음). 작업지시서(WorkInstructionPack)와는 별개 레퍼런스 — 템플릿 스텝이 Pack을 참조할 수 있다(StepKind::PackRef).
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `TemplateId` | UUID |
+| Value Object | `MissionSkeleton` | 스텝 시퀀스/DAG 골격 + 파라미터 슬롯 |
+| Value Object | `TemplateVersion` | 버전 계보 (버전/승인 계보 서브컴포넌트 공유) |
+
+**불변식:**
+- 템플릿은 정의(기준정보) — 실행(Mission/Task)은 운영 소속. 인스턴스 tier 없음
+- 스텝의 Pack 참조는 Approved Pack만 허용 (WorkInstructionPack 불변식 연동)
+
+#### Aggregate: OrderPattern (상시 규칙 — 소유 이관 #084 §9.1, 구 §3.10 HostSim 소유)
+
+**Root Entity:** `OrderPattern`
+
+"조건/시각 → 오더 자동 생성" 상시 규칙 묶음. **데이터 소유 = Solution BC** — 규칙은 솔루션 구성물이며 Run Bundle에 핀된다(트래픽 정책과 동일 취급 → 라이브 시 활성·복사 시 따라옴·Replay 결정론). 메뉴 배치 = 운영 > 규칙(접근 패턴 축, ui_spec §3.5). 소비자 = HostSim Generator(시뮬 시나리오)와 관제(라이브 자동 오더).
+
+**구성 요소:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `PatternId` | UUID |
+| Entity | `OrderRule` | 개별 Order 생성 규칙 (아래 참조) |
+| Value Object | `PatternName` | 시나리오 이름 (예: "물류센터 피크 시나리오") |
+
+**OrderRule 구성:**
+
+| 타입 | 이름 | 설명 |
+|------|------|------|
+| Value Object | `RuleId` | UUID |
+| Value Object | `Source` | 출발지 (AnchorId 또는 ZoneId) |
+| Value Object | `Destination` | 목적지 (AnchorId 또는 ZoneId) |
+| Value Object | `GenerationPattern` | Uniform (간격) / Random (포아송) / Peak (시간대별) |
+| Value Object | `Interval` | Duration (Uniform일 때 — 예: 20분) |
+| Value Object | `PayloadSpec` | 페이로드 타입, 무게 (optional) |
+| Value Object | `Priority` | Low / Normal / High / Urgent |
+
+**불변식:**
+- Order 발생은 sim_time 기반 — wall-time 기반 타이머 사용 금지 (BR-OSIM-02)
+- OrderRule은 OrderPattern 밖에서 독립적으로 존재하지 않음
+- Source와 Destination은 World Model에 존재하는 Anchor 또는 Zone이어야 함
+- 규칙은 솔루션 소유 — Run Bundle 핀 대상 (ADR-020 축 4)
 
 ---
 
@@ -860,36 +967,17 @@ Installing → Failed → RollingBack
 
 ### 3.10 BC: HostSim — `servers/host-sim`
 
-#### Aggregate: OrderPattern
+#### Order Generator (OrderPattern 소유 이관 — #084 §9.1)
 
-**Root Entity:** `OrderPattern`
+`OrderPattern` 애그리거트의 **소유는 Solution BC로 이관**되었다(§3.7 참조 — 규칙 = 솔루션 구성물, Run Bundle 핀 대상). HostSim은 솔루션이 소유한 OrderPattern을 소비하는 **Generator 서비스**다: sim_time 기준으로 모든 Rule을 순회하며 Order를 생성해 관제(Orchestration)에 전송한다(Conformist).
 
-시뮬레이션 시나리오를 구성하는 Order 생성 규칙 묶음. Generator가 sim_time 기준으로 모든 Rule을 순회하며 Order를 생성한다.
-
-**구성 요소:**
-
-| 타입 | 이름 | 설명 |
-|------|------|------|
-| Value Object | `PatternId` | UUID |
-| Entity | `OrderRule` | 개별 Order 생성 규칙 (아래 참조) |
-| Value Object | `PatternName` | 시나리오 이름 (예: "물류센터 피크 시나리오") |
-
-**OrderRule 구성:**
-
-| 타입 | 이름 | 설명 |
-|------|------|------|
-| Value Object | `RuleId` | UUID |
-| Value Object | `Source` | 출발지 (AnchorId 또는 ZoneId) |
-| Value Object | `Destination` | 목적지 (AnchorId 또는 ZoneId) |
-| Value Object | `GenerationPattern` | Uniform (간격) / Random (포아송) / Peak (시간대별) |
-| Value Object | `Interval` | Duration (Uniform일 때 — 예: 20분) |
-| Value Object | `PayloadSpec` | 페이로드 타입, 무게 (optional) |
-| Value Object | `Priority` | Low / Normal / High / Urgent |
+| 서비스 | 책임 | 입력 | 출력 |
+|--------|------|------|------|
+| `OrderGenerator` | Rule 순회 → sim_time 기반 Order 생성 | OrderPattern (Solution 소유, Run Bundle 핀) + SimClock | Order (gRPC → Orchestration) |
 
 **불변식:**
 - Order 발생은 sim_time 기반 — wall-time 기반 타이머 사용 금지 (BR-OSIM-02)
-- OrderRule은 OrderPattern 밖에서 독립적으로 존재하지 않음
-- Source와 Destination은 World Model에 존재하는 Anchor 또는 Zone이어야 함
+- Generator는 OrderPattern을 수정하지 않는다 (읽기 전용 소비)
 
 ---
 
@@ -899,7 +987,8 @@ Installing → Failed → RollingBack
 
 | 관계 | Upstream (제공) | Downstream (소비) | 패턴 | 통신 |
 |------|----------------|-------------------|------|------|
-| World ← Solution | Solution (WorldPack 생성) | World (IR 로딩) | OHS | gRPC (fleet 서버 경유) |
+| World ← Solution | Solution (WorldPack 생성 — 배경 핀 + 오버레이 합성, ADR-020) | World (IR 로딩) | OHS | gRPC (fleet 서버 경유) |
+| Solution → HostSim | Solution (OrderPattern — 솔루션 소유, Run Bundle 핀) | HostSim (Generator가 읽기 전용 소비) | Customer/Supplier | gRPC |
 | Adapter ← Orchestration | Adapter (Trait 정의) | Orchestration (dispatch/interrupt 호출) | Published Language | in-process |
 | Adapter ← Robot | Adapter (Trait 정의) | Robot (Trait 구현, 도메인 로직) | Published Language | in-process |
 | World ← Robot | World (IR 질의 API) | Robot (경로계획 시 Zone/Route 참조) | Shared Kernel | in-process |
@@ -1008,6 +1097,8 @@ WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한�
 | OQ-DM-005 | Robot [lib] 경계 | core/probe-robot으로 승격 완료. 전체 로봇 도메인 로직 포함 | Resolved |
 | OQ-DM-006 | Equipment Aggregate | Solution BC 내 독립 Aggregate로 확정 | Resolved |
 | OQ-DM-007 | Fleet/Robot 크레이트 분리 | Fleet 고유 도메인을 probe-fleet으로 분리할지 servers/fleet/src/domain/에 유지할지. Robot은 core/probe-robot으로 확정 | Open (Fleet만 미결) |
+| OQ-DM-008 | ADR-020 데이터모델 상세 | 오버레이 소유 경계 최종형 · 복사 계보(provenance) 추적 여부 · 트래픽 정책 서브엔티티화 · 배경버전/번들 DB 스키마 | Open (TASK-141에서 이월 — 후속 데이터모델 설계 or MS-006 진입 시) |
+| OQ-DM-009 | ADR-021 상세 | thin `Order`와 리치 수동 저작 정합(`OrderSource::Manual` 도입 여부) · TaskDag 제어흐름 확장(분기·동기·보상 = TASK-146) · MissionGroup 실시간 결합 제어 | Open (구현 시) |
 
 ---
 
@@ -1022,3 +1113,7 @@ WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한�
 | SRC-DM-005 | 기능 명세 시나리오 | `functional_spec.md` (7 FUNC-*) | §3 Aggregate 도출 |
 | SRC-DM-006 | 요구사항 명세 | `requirement_spec.md` (152건) | §3 불변식 도출 |
 | SRC-DM-007 | 기술 스택 | `tech_stack.md` | §1 크레이트 구조 |
+| SRC-DM-008 | 핀 통일 레이아웃 모델 (Map/Overlay/Run Bundle, 게이트 일반화) | ADR-020 (개정 #084) | §3.2, §3.7 (v1.2) |
+| SRC-DM-009 | 작업 명령 도메인 (3-tier, StepKind, JobTemplate/MissionGroup, L0~L4) | ADR-021, `task_command_domain_model.md` | §3.6, §3.7 (v1.2) |
+| SRC-DM-010 | 크로스맵 미션 / 라이브 = 관제 연결 축 | ADR-022 | §3.6, §3.7 (v1.2) |
+| SRC-DM-011 | 조직 = 용도 중립 라벨 · 규칙 소유 = 솔루션 | `design_decisions_solution_client.md` §9.1/§10.6/§12 | §3.7, §3.10 (v1.2) |

@@ -1,6 +1,6 @@
 # IA Map — Solution Client 정보구조
 
-> 클라이언트 정보구조(IA) 통합 1장 — 사이트맵 · SideNav 그룹핑 · 노드별 RBAC 가시성 · 서버/데이터소스. ui_spec §2.1/§2.2/§3/§7.1의 흩어진 IA 요소를 코딩 전 한 장으로 정렬한다.
+> 클라이언트 정보구조(IA) 통합 1장 — 사이트맵 · SideNav 3섹션 트리 · 노드별 RBAC 가시성 · 서버/데이터소스. `design_decisions_solution_client.md` §1~13(#081~#086 확정)과 ADR-020/021/022를 캐노니컬로 정렬한 결과다.
 
 ---
 
@@ -9,134 +9,178 @@
 | 항목 | 내용 |
 |------|------|
 | 관련 Intent | INT-005 (Solution Client) |
-| 상위 문서 | [ui_spec.md](ui_spec.md) (§2.1 라우팅, §2.2 레이아웃, §3 화면 명세, §7.1 RBAC) |
-| 관련 Task | TASK-058A ⓪ 설계 스파이크 (#078 결정) |
-| 버전 | 0.1 (Draft) |
-| 작성 | 2026-07-03 (#078) |
-| 상태 | Draft — Master 리뷰 대기 |
+| 상위 문서 | [ui_spec.md](ui_spec.md) (§2 앱 구조, §3 화면 명세, §7.1 RBAC) |
+| 원천 결정 | [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 · ADR-020(핀 통일) · ADR-021(작업 명령) · ADR-022(크로스맵/라이브 경계) |
+| 관련 Task | TASK-141 (캐노니컬 반영, #087) → TASK-058A~E (구현) |
+| 버전 | 1.0 |
+| 상태 | Active (TASK-141 반영, 2026-07-14 #087) |
 
-- **역할:** 이 문서는 ui_spec의 파생 정렬 뷰(Instance)다. 요구/화면 명세의 SSOT는 ui_spec이며, 충돌 시 ui_spec이 우선한다.
+- **역할:** ui_spec의 파생 정렬 뷰(Instance). 화면 명세의 SSOT는 ui_spec이며, 충돌 시 ui_spec이 우선한다. (v0.1 Draft의 구 IA — 기준정보/솔루션/배포 3그룹, AppBar 뷰 탭 — 는 본 개정으로 대체됨.)
 
 ---
 
-## 1. 사이트맵 (Sitemap)
+## 1. IA 원칙 (3섹션 = 3접근모드)
 
-> 열: 경로 / 뷰 / 서버 / 접근 권한(뷰 진입) / 구현 상태 / 범위. 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외).
+SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는 **비클릭 대분류 라벨**, 모든 항목은 **동일 뎁스(1레벨)**, 섹션 순서는 **사용 빈도 내림차순**.
+
+| 섹션 | 접근 모드 | 설명 |
+|------|-----------|------|
+| **운영** | within-one-solution 동작 | 하나의 라이브/솔루션 컨텍스트 안에서의 현재(관제)·미래(규칙)·과거(분석) |
+| **솔루션** | across-solutions 관리 | 솔루션들을 가로지르는 관리·비교·승격·배포 |
+| **기준정보** | 선택 불필요 전역 마스터 | 솔루션 컨텍스트 없이 접근하는 전역 마스터 데이터 ("무엇이 존재하는가") |
+
+- 근거: 초기 "3섹션=3서버" 정식화를 **"3섹션=3접근모드"**로 재정식화(#084 §9.1). 규칙처럼 데이터 소유(솔루션 서버)와 메뉴 배치(운영)가 갈리는 항목이 있어, 네비게이션은 서버가 아니라 **사용자 행위** 기준.
+- AppBar = 로고 · 언어 · 알림 · 사용자 (구 뷰 전환 탭 폐지 — SideNav 트리로 흡수).
+- "현장(Site)" 단어는 IA 전체에서 배제(#081). 배경 마스터 항목명 = **"배경"**(소스/표현 중립, §4 네이밍).
+
+---
+
+## 2. 사이트맵 (Sitemap)
+
+> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). 라우트 경로는 **잠정**(TASK-058A 착수 시 확정) — 현행 구현은 `/solutions` `/fleet` `/analysis` `/settings` 4종만 존재.
 
 ```
-/                                    → redirect → /fleet (인증 시) | /login
-/login                               로그인                      🟢
-─────────────────────────────────────────────────────────────────────
-[AppShell]  (AppBar + SideNav + Main + StatusBar)
+/                                     → redirect → /fleet (인증 시) | /login
+/login                                로그인                          🟢
+──────────────────────────────────────────────────────────────────────
+[AppShell]  (AppBar + SideNav 3섹션 + Main + StatusBar)
 │
-├─ /solutions                        솔루션 관리 뷰 (홈/허브)     🟡→058A
-│  │   서버: 솔루션 관리(REST/WS) · 진입: 로그인 후 기본
-│  │
-│  ├─ 【기준정보】 (SideNav 그룹 1)
-│  │  ├─ /solutions/users            사용자 관리                 ⚪058B
-│  │  ├─ /solutions/robot-models     로봇 모델·인스턴스          ⚪058D
-│  │  ├─ /solutions/equipments       장비 관리                   ⚪058C
-│  │  ├─ /solutions/payloads         페이로드 관리               ⚪058D
-│  │  ├─ /solutions/sw-packages      SW 패키지 관리              ⚪058C
-│  │  └─ /solutions/work-instructions 작업지시서 관리            ⛔TASK-137
-│  │
-│  ├─ 【솔루션】 (SideNav 그룹 2)
-│  │  ├─ /solutions (목록)           솔루션 목록                 ⚪058E
-│  │  ├─ /solutions/:id              솔루션 상세(탭)             ⚪058E
-│  │  │     탭: 구성 / 로봇 배정 / 정책(Promotion Gate) / 실행 이력
-│  │  └─ /solutions/:id/layout       레이아웃 편집기             ⛔TASK-059
-│  │
-│  └─ 【배포】 (SideNav 그룹 3)
-│     └─ (OTA 배포 §3.1.3)           에이전트/배포/진행          ⛔후속(타 서버)
-│         (Order 시뮬 §3.1.4)        Order 패턴 편집기           ⛔후속(INT-007)
+├─ 【운영】
+│  ├─ /fleet                          관제 (라이브 셀렉터 + 맵 + 운영현황)   🟢 Slice 0
+│  │  └─ /fleet/:solutionId/robot/:robotId   주행 뷰 (새 창)               ⛔TASK-061
+│  ├─ /rules                          규칙 (상시 자동화 — 솔루션 셀렉터 필수) ⚪
+│  └─ /analysis                       분석 (Replay · 이벤트 로그 · 트렌드)   🟡→TASK-062
 │
-├─ /fleet                            관제 뷰                     🟢(Slice0)
-│  └─ /fleet/:solutionId/robot/:robotId  주행 뷰(새 창)         ⛔TASK-061
+├─ 【솔루션】
+│  ├─ /solutions                      관리 (목록/상세)                     🟡→058E
+│  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/실행이력) ⚪058E
+│  │  └─ /solutions/:id/layout        레이아웃 편집기 (배경 핀 + 오버레이)   ⛔TASK-059
+│  ├─ /solutions/compare              비교 (Run Bundle 벤치마크 2~5)        ⚪
+│  ├─ /solutions/promote              승격 (게이트 체크리스트·전환)          ⚪
+│  └─ /solutions/deploy               배포 (하이브리드: 전역 OTA + 솔루션 필터) ⛔후속(Agent 서버)
 │
-├─ /analysis                         분석 뷰                     🟡→TASK-062
-└─ /settings                         사용자 설정/프로필          🟡
+├─ 【기준정보】
+│  ├─ /master/organizations           조직 (용도 중립 그룹 라벨)            ⚪
+│  ├─ /master/users                   사용자                              ⚪058B
+│  ├─ /master/backgrounds             배경 (버전 계열 마스터, CAD/BIM 임포트) ⚪
+│  ├─ /master/robots                  로봇 (모델 → 인스턴스 2-tier)         ⚪058D
+│  ├─ /master/equipments              장비 (타입 → 설치 유닛 2-tier)        ⚪058C
+│  ├─ /master/payloads                페이로드 (타입 → 개체 2-tier)         ⚪058D
+│  ├─ /master/work-instructions       작업지시서 (Pack 정의, 버전·승인)      ⛔TASK-137
+│  ├─ /master/job-templates           작업 템플릿 (미션 골격, 버전)          ⛔후속
+│  └─ /master/sw-packages             SW 패키지 (버전 카탈로그 → 배포 인스턴스) ⚪058C
+│
+└─ /settings                          사용자 설정/프로필                    🟡
 ```
 
-- **MS-007 / TASK-058 범위:** `/solutions` 허브 + 기준정보 5화면(사용자·로봇·장비·페이로드·SW) + 솔루션 라이프사이클(058E). **작업지시서·레이아웃 편집기·OTA·Order 시뮬은 범위 외(후속).**
-- ui_spec §2.1의 `/solutions/robot-instances`는 로봇 모델 화면의 **마스터-디테일 하위 목록**으로 통합(별도 최상위 메뉴 아님). 페이로드 인스턴스도 동일.
+- **MS-007 / TASK-058A~E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 장비·SW(058C) → 로봇·페이로드(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업 템플릿·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
+- 로봇/페이로드/장비/SW 인스턴스는 각 레퍼런스 화면의 **마스터-디테일 하위 목록**(별도 최상위 메뉴 아님). Pattern B, §5.
+- `/solutions/:id` 와 `/solutions/compare` 등의 라우트 충돌은 정적 세그먼트 우선 매칭으로 해소(구현 시 확인).
 
 ---
 
-## 2. SideNav 그룹핑 (솔루션 관리 뷰)
+## 3. SideNav 3섹션 트리
 
-> ui_spec §2.2: "SideNav = 뷰별 서브 메뉴". 솔루션 관리 뷰의 서브 메뉴를 3그룹으로 조직한다.
+> 확정 트리(#084 §9.4, #086 §12). i18n 키는 잠정(058A에서 ns 배정 확정).
 
-| 그룹 | 항목 | 라우트 | i18n 키(`solution` ns) |
-|------|------|--------|------------------------|
-| **기준정보** | 사용자 | `/solutions/users` | `nav.users` |
-| | 로봇 | `/solutions/robot-models` | `nav.robots` |
-| | 장비 | `/solutions/equipments` | `nav.equipments` |
-| | 페이로드 | `/solutions/payloads` | `nav.payloads` |
-| | SW 패키지 | `/solutions/sw-packages` | `nav.swPackages` |
-| | (작업지시서) | `/solutions/work-instructions` | `nav.workInstructions` — ⛔후속 비활성 |
-| **솔루션** | 솔루션 목록 | `/solutions` | `nav.solutions` |
-| **배포** | (OTA / Order) | — | ⛔후속 |
+| 섹션 | 항목 | 라우트(잠정) | i18n 키(잠정) | 비고 |
+|------|------|--------------|---------------|------|
+| **운영** | 관제 | `/fleet` | `nav.fleet` | 라이브 셀렉터 바 내장(뷰 내부) |
+| | 규칙 | `/rules` | `nav.rules` | **솔루션 셀렉터 필수**. 라벨 후보(규칙/스케줄/자동화)는 후속 확정 |
+| | 분석 | `/analysis` | `nav.analysis` | 벤치마크 비교는 여기 아님(솔루션>비교, #086 §12) |
+| **솔루션** | 관리 | `/solutions` | `nav.solutions` | 목록 → 상세(탭) |
+| | 비교 | `/solutions/compare` | `nav.compare` | Run Bundle 벤치마크(2~5개) |
+| | 승격 | `/solutions/promote` | `nav.promote` | 게이트 = 검증 + 전환(빌드 없음, ADR-020) |
+| | 배포 | `/solutions/deploy` | `nav.deploy` | 하이브리드(#086 §12): 전역 OTA 골격 + 소속 솔루션 컬럼·필터 + "솔루션에서 채우기" |
+| **기준정보** | 조직 | `/master/organizations` | `nav.organizations` | 용도 중립 그룹 라벨(격리 아님) |
+| | 사용자 | `/master/users` | `nav.users` | |
+| | 배경 | `/master/backgrounds` | `nav.backgrounds` | 버전 계열 + 해시, 임포트(CAD/도면/BIM 소스 중립) |
+| | 로봇 | `/master/robots` | `nav.robots` | factsheet/능력 = 상세 탭(메뉴 아님) |
+| | 장비 | `/master/equipments` | `nav.equipments` | 충전소/도킹 스테이션 흡수(#084 §9.2) |
+| | 페이로드 | `/master/payloads` | `nav.payloads` | |
+| | 작업지시서 | `/master/work-instructions` | `nav.workInstructions` | ⛔TASK-137까지 비활성 |
+| | 작업 템플릿 | `/master/job-templates` | `nav.jobTemplates` | 미션 생성은 관제 핸드오프("관제에서 미션 생성 →", #086 §11) |
+| | SW 패키지 | `/master/sw-packages` | `nav.swPackages` | 상위 시스템 연동(MES/WMS) 설정 흡수(#084 §9.2). 라벨 재검토 파킹 |
 
-- 상단 AppBar 뷰 탭(솔루션 관리 / 관제 / 분석)은 [navConfig.ts](../../client/src/components/layout/navConfig.ts)의 `NAV_ITEMS`(최상위 4종) 유지. 본 그룹핑은 **솔루션 관리 뷰 내부 SideNav**용 별도 구성(058A에서 신설).
-- 기준정보 허브(`/solutions` 랜딩)는 그룹/항목을 카드로 요약 노출(각 엔티티 건수 + 바로가기).
-
----
-
-## 3. 노드별 RBAC 가시성
-
-> ui_spec §7.1 + TASK-136 서버 게이팅. **뷰 진입 = `solution:read`**(전 역할 보유). **쓰기(생성/수정/삭제)**는 화면별로 분기.
-
-| 화면 | 조회(read) | 쓰기(create/update/delete) | 서버 강제 |
-|------|-----------|---------------------------|-----------|
-| 사용자 관리 | 전 역할 | **Developer/Administrator만** | `require_user_admin` (TASK-136) → 403 |
-| 로봇/장비/페이로드/SW | 전 역할 | `solution:write` = **Developer/Administrator** (Manager/Operator 조회만) | `require_auth` + 클라 `usePermission('solution:write')` |
-| 솔루션 라이프사이클 | 전 역할 | 생성/시작·정지 = `solution:operate`(Manager 이상) | `require_auth` |
-
-- 클라: 쓰기 액션(추가/편집/삭제 버튼)은 `usePermission`으로 **가림**(hide) + 라우트는 `solution:read`로 진입 허용. 사용자 관리 쓰기는 `solution:write` 대신 별도 판정(admin-only) 필요 → 058B에서 `usePermission` 확장 또는 role 직접 확인.
-- **정합 메모:** 현행 [rbac.ts](../../client/src/features/auth/rbac.ts)에는 사용자관리 admin-only를 표현할 권한 키가 없음(`solution:write`는 dev/admin 공통이라 우연히 일치하나 의미가 다름). 058B에서 `users:manage` 같은 명시 권한 추가 검토(저심각).
+- 기준정보 내부 순서 = 셋업 프로세스 순(유연) — 축의 존재가 본질(#084 §9.3).
+- 메뉴가 아닌 것(nested): 능력/Factsheet=로봇 상세 탭 · 역할/RBAC=사용자 내부 · 존/트래픽=솔루션 오버레이 · MissionGroup/편대=관제 작업 명령 내부 · PayloadInstance 런타임 추적=defer.
 
 ---
 
-## 4. 화면 ↔ 데이터소스 맵
+## 4. 노드별 RBAC 가시성
 
-> ui_spec §3.1.1 + 서버 엔티티 실측([servers/solution/src/entities/](../../servers/solution/src/entities/)). 전 엔드포인트 `/api/v1` 하위, `require_auth` 게이트.
+> ui_spec §7.1(역할 4종) + TASK-136 서버 게이팅 기준. 조회는 전 역할, 쓰기/실행은 노드별 분기. 권한 키 상세(예: `users:manage`, `rules:*`)는 구현 시 확정(IA-Q1 계승).
 
-| 화면 | REST 엔드포인트 | 형태 | 특이사항 |
-|------|-----------------|------|----------|
-| 사용자 | `/users` | list/get/post/put/delete | 역할 4종·논리삭제(state→Deleted)·비번(password_hash 비노출)·admin-only 쓰기 |
-| 로봇 모델 | `/robot-models` | CRUD | Capability(Chip+Autocomplete) |
-| 로봇 인스턴스 | `/robot-instances` | CRUD | 모델의 마스터-디테일 하위 목록 |
-| 장비 | `/equipments` | CRUD | `properties` JSON → 동적 폼 |
-| 페이로드 | `/payloads` | CRUD | 마스터 |
-| 페이로드 인스턴스 | `/payloads/:id/instances` | CRUD | instance_tracking 활성 시 하위 목록 |
-| SW 패키지 | `/sw-packages` | CRUD | 파일 업로드·서명 검증 결과 표시 |
-| 솔루션 | `/solutions` | CRUD | 상태 Chip(Created/Running/Stopped/Error) |
-| Promotion Gate | `/promotion-gates` | — | 솔루션 상세 정책 탭 |
-| (작업지시서) | `/work-instructions` | — | ⛔ TASK-137 (핸들러 미구현) |
+| 노드 | 조회 | 쓰기/실행 | 서버 강제 |
+|------|------|-----------|-----------|
+| 관제 | 전 역할 | 수동 오더/미션 생성 = Operator 이상(`fleet` 조작) · 표시 설정은 개인 설정 | 관제 서버 |
+| 규칙 | 전 역할 | 활성/비활성 = Manager 이상(잠정) · 저작/편집 = Developer/Administrator(솔루션 구성물) | 솔루션 서버 |
+| 분석 | 전 역할 | — (읽기 전용 + 리포트 내보내기) | 관제 서버 |
+| 솔루션 관리 | 전 역할 | 생성·복사·시작/정지 = `solution:operate`(Manager 이상) · 구성 편집 = `solution:write`(Dev/Admin) | `require_auth` |
+| 비교 | 전 역할 | — (읽기 전용) | |
+| 승격 | 전 역할 | 게이트 실행·승인 = Manager 이상 · **강제 승인 = 사유 필수 + 감사 로그**(BR-SOL-03) | |
+| 배포 | 전 역할 | 배포 실행 = Developer/Administrator(잠정) · 서명 검증 실패 = 무조건 거부(BR-SOL-04) | |
+| 기준정보 공통 | 전 역할 | `solution:write` = Developer/Administrator (Manager/Operator 조회만) | `require_auth` + 클라 `usePermission` |
+| 기준정보 > 사용자 | 전 역할 | **Developer/Administrator만** | `require_user_admin`(TASK-136) → 403 |
+
+- 클라: 쓰기 액션(추가/편집/삭제 버튼)은 `usePermission`으로 가림(hide), 라우트 진입은 조회 권한으로 허용.
+- **정합 메모(IA-Q1):** 현행 [rbac.ts](../../client/src/features/auth/rbac.ts)에 사용자관리 admin-only·규칙 권한을 표현할 키가 없음 → 058B/규칙 구현 시 명시 권한 추가 검토.
+
+---
+
+## 5. 화면 ↔ 데이터소스 맵
+
+> 서버 실측([servers/solution/src/entities/](../../servers/solution/src/entities/)) + 신규(서버 미구현 ⚪) 구분. 전 REST 엔드포인트 `/api/v1` 하위, `require_auth` 게이트.
+
+| 노드 | 서버 | 소스 | 상태/특이사항 |
+|------|------|------|---------------|
+| 관제 | 관제(Fleet) | WS `fleet.robots.positions`/`fleet.events`/`fleet.alerts` + REST `/fleet/missions` | 🟢 Slice 0 (WS 실시간 로봇 뷰). 라이브 셀렉터 = 가동 중 라이브 솔루션 목록(솔루션 서버 조회) |
+| 규칙 | 솔루션 | `/order-patterns`(⚪ 신규) | **규칙(OrderPattern) 데이터 소유 = 솔루션 서버**(§9.1) — Run Bundle에 핀. 운영 뷰는 관측·on/off, 저작은 솔루션 상세(Draft)에서도 |
+| 분석 | 관제 | REST Run Bundle/EventLog/KPI | Replay·이벤트 검색·트렌드 |
+| 솔루션 관리 | 솔루션 | `/solutions` CRUD | 상태 Chip. 복사(clone)·배경 핀·상태 모델은 ADR-020 |
+| 비교 | 관제(+솔루션) | Run Bundle 다중 조회 | KPI 3축 비교 |
+| 승격 | 솔루션 | `/promotion-gates` | 게이트 항목: Replay/Benchmark/Contract/Compatibility/**Layout Integrity**(ADR-020 §6) |
+| 배포 | 솔루션↔Agent | OTA 명령 + 에이전트 헬스 | ⛔ Agent 서버 후속. "솔루션에서 채우기" = Run Bundle 핀 SW 자동 선택 + 배정 로봇 자동 체크 |
+| 조직 | 솔루션 | `/organizations`(⚪ 신규) | 라벨 전용(id·명칭·코드·연락처·메모). 각 엔티티 **선택적** org 참조/필터 |
+| 사용자 | 솔루션 | `/users` | 역할 4종 · 논리삭제 · admin-only 쓰기(TASK-136 완비) |
+| 배경 | 솔루션 | `/maps`(⚪ 신규 — 구 Layout 대체) | 버전 계열(불변+해시) · "이 배경을 핀한 솔루션" · "업데이트 가능" 칩 · 임포트. **미리보기 = 배경만**(오버레이 렌더 금지, #086 §11) |
+| 로봇 | 솔루션 | `/robot-models` + `/robot-instances` | Pattern B. 인스턴스: 시리얼·**초기 위치(시드 지정/미지정)**·"운영" 딥링크(#086 §11) |
+| 장비 | 솔루션 | `/equipments` | `properties` JSON → 동적 폼 |
+| 페이로드 | 솔루션 | `/payloads` + `/payloads/:id/instances` | Pattern B. 인스턴스: 시리얼·등록일·"운영" 딥링크(계보/현재 구역 없음) |
+| 작업지시서 | 솔루션 | `/work-instructions`(⛔ 핸들러 미구현) | TASK-137. 버전·승인 계보 |
+| 작업 템플릿 | 솔루션 | `/job-templates`(⚪ 신규) | ADR-021 신규 애그리거트. 버전 계보 |
+| SW 패키지 | 솔루션 | `/sw-packages` | 파일 업로드·서명 검증. 서버 인스턴스 설치·연동 설정 확장은 후속 논의(§13 도메인 미결) |
 
 - **공통 갭 G1:** 현행 list = `SELECT * ORDER BY created_at → Vec<T>` (페이지네이션/total/sort 없음). 058A에서 `?page&page_size&sort` + total 계약 도입(ui_spec §7.4). 클라 [buildPageQuery](../../client/src/api/client.ts)는 이미 해당 쿼리스트링 생성.
 
 ---
 
-## 5. 핵심 화면 와이어프레임 대상 (⓪ 후속 — Claude Design)
+## 6. 기준정보 UI 패턴 매핑 (요약)
 
-> 발산 리스크가 큰 4화면만 시각 와이어프레임. 단순 CRUD(사용자·장비·SW)는 CrudTable 패턴이 규정 → 생략.
+> 상세 = ui_spec §3.1.1 (패턴 카탈로그). 2 아키타입 + 2 서브컴포넌트로 9종 전부 커버.
 
-| # | 화면 | 왜 와이어프레임이 필요한가 |
-|---|------|---------------------------|
-| W1 | 기준정보 허브 랜딩(`/solutions`) | 그룹/항목 카드 배치·건수 요약·바로가기 레이아웃 미규정 |
-| W2 | 마스터-디테일(로봇 모델→인스턴스 / 페이로드→인스턴스) | 좌우 분할 vs 아코디언 vs 하위 DataGrid — 상호작용 결정 필요 |
-| W3 | 솔루션 상세(탭: 구성/로봇배정/정책/실행이력) | 탭 구성·로봇 배정 UX(drag-drop vs select) |
-| W4 | Promotion Gate | 체크리스트 + 강제 승인 사유 입력 흐름 |
-
-- 산출: Claude Design 시안 → DesignSync 핸드오프. **claude_design MCP OAuth 인증 필요**(local 스코프 등록됨, #076) — 인증 후 진행 가능.
+| 기준정보 | 아키타입 | 버전/승인 계보 | 인스턴스 런타임 딥링크 |
+|---|:-:|:-:|:-:|
+| 조직 | A 단일 마스터 | — | — |
+| 사용자 | A | — | — |
+| 배경 | A | ✅ (버전+해시) | — |
+| 로봇 | B 레퍼런스+인스턴스 | — | ✅ ("운영") |
+| 장비 | B | — | — |
+| 페이로드 | B | — | ✅ ("운영") |
+| SW 패키지 | B | ✅ | — |
+| 작업지시서 | A | ✅ (버전+승인) | — |
+| 작업 템플릿 | A | ✅ | — |
 
 ---
 
-## 6. 열린 항목
+## 7. 열린 항목
 
 | ID | 항목 | 상태 |
 |----|------|------|
-| IA-Q1 | 사용자관리 admin-only 권한 표현(`users:manage` 신설 vs role 직접 확인) | 058B에서 결정 |
-| IA-Q2 | 기준정보 허브를 별도 랜딩 카드 뷰로 둘지, 첫 항목(사용자)로 바로 리다이렉트할지 | W1 와이어프레임에서 결정 |
-| IA-Q3 | SideNav 3그룹(기준정보/솔루션/배포) 표기 — 배포 그룹은 후속이라 초기엔 숨길지 | 058A |
+| IA-Q1 | 사용자관리 admin-only·규칙 권한 키 표현(`users:manage` 등 신설 vs role 직접 확인) | 058B/규칙 구현 시 결정 |
+| IA-Q4 | 라우트 경로 확정(`/master/*` 프리픽스, `/rules` 등) — 본 문서 값은 잠정 | 058A 착수 시 확정 |
+| IA-Q5 | 규칙 노드 라벨 확정(규칙/스케줄/자동화) | 규칙 뷰 구현 전(저위험) |
+| IA-Q6 | 플릿 전역 작업 큐 노출 위치(라이브 셀렉터 '전체' 뷰 등 — ADR-022 크로스맵) | 관제 상세 슬라이스 전 논의(§7.3) |
+| IA-Q7 | SW 패키지 라벨 재검토(실제 스코프 = 배포·에이전트·서버 구성 축) | 파킹(#084 §9.3) |
+
+- (해소) 구 IA-Q2 기준정보 허브 랜딩 → 3섹션 IA로 허브 개념 소멸. 구 IA-Q3 배포 그룹 표기 → 솔루션 섹션 통합으로 소멸.

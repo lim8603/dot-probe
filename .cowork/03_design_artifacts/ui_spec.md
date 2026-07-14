@@ -10,9 +10,10 @@
 |------|------|
 | 관련 Intent | INT-005 (Solution Client) |
 | 기술 스택 | React 19+ / TypeScript 5+ / Vite / MUI / ECharts / Redux Toolkit / react-i18next |
-| 버전 | 1.0 |
+| 버전 | 2.0 |
 | 상태 | Review |
 | 작성일 | 2026-04-03 |
+| 개정일 | 2026-07-14 (#087, TASK-141) — IA 3섹션(운영/솔루션/기준정보)·관제 개편·기준정보 패턴 카탈로그·핀 통일 반영. 원천: [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 + ADR-020/021/022 |
 
 ---
 
@@ -52,38 +53,53 @@
 
 ## 2. 앱 구조
 
-### 2.1 SPA 라우팅
+### 2.1 IA — SideNav 3섹션 트리 + SPA 라우팅
+
+> 확정 IA(#081~#086, `design_decisions_solution_client.md` §1/§7.2/§9.4). 통합 IA 1장(사이트맵·RBAC·데이터소스) = [ia_map.md](ia_map.md). 라우트 경로는 잠정(058A 확정).
 
 ```
-/                           → 리다이렉트 → /login 또는 /solutions
-/login                      → 로그인
-/solutions                  → 솔루션 관리 뷰 (홈)
-/solutions/users            → 사용자 관리
-/solutions/robot-models     → 로봇 모델 관리
-/solutions/robot-instances  → 로봇 인스턴스 관리
-/solutions/equipments       → 장비 관리
-/solutions/payloads         → 페이로드 관리
-/solutions/work-instructions → 작업지시서 관리
-/solutions/sw-packages      → SW 패키지 관리
-/solutions/:id              → 솔루션 상세
-/solutions/:id/layout       → 레이아웃 편집기
-/fleet/:solutionId          → 관제 뷰
-/fleet/:solutionId/robot/:robotId → 주행 뷰
-/analysis/:solutionId       → 분석 뷰
-/settings                   → 사용자 설정, 프로필
+운영        관제 · 규칙 · 분석
+솔루션      관리 · 비교 · 승격 · 배포
+기준정보    조직 · 사용자 · 배경 · 로봇 · 장비 · 페이로드 · 작업지시서 · 작업 템플릿 · SW 패키지
+```
+
+- **3섹션 = 3접근모드**: 운영 = within-one-solution 동작(현재 관제 · 미래 규칙 · 과거 분석) / 솔루션 = across-solutions 관리 / 기준정보 = 선택 불필요 전역 마스터.
+- 섹션 헤더 = 비클릭 대분류 라벨, 전 항목 동일 뎁스(1레벨), 외톨이 항목 없음.
+- "현장(Site)" 단어 배제. 배경 마스터 항목 = **"배경"**(CAD/도면/BIM 소스·표현 중립, 역할 기반 명명).
+
+```
+/                                 → 리다이렉트 → /fleet (인증 시) 또는 /login
+/login                            → 로그인
+--- 운영 ---
+/fleet                            → 관제 뷰 (라이브 셀렉터 내장)
+/fleet/:solutionId/robot/:robotId → 주행 뷰 (새 창)
+/rules                            → 규칙 뷰 (솔루션 셀렉터 필수)
+/analysis                         → 분석 뷰
+--- 솔루션 ---
+/solutions                        → 솔루션 관리 (목록)
+/solutions/:id                    → 솔루션 상세 (탭)
+/solutions/:id/layout             → 레이아웃 편집기 (배경 핀 + 오버레이)
+/solutions/compare                → 비교 (Run Bundle 벤치마크)
+/solutions/promote                → 승격 (게이트)
+/solutions/deploy                 → 배포 (하이브리드 OTA)
+--- 기준정보 ---
+/master/{organizations|users|backgrounds|robots|equipments|payloads|
+         work-instructions|job-templates|sw-packages}
+--- 공통 ---
+/settings                         → 사용자 설정, 프로필
 ```
 
 ### 2.2 레이아웃 구조
 
 ```
 ┌──────────────────────────────────────────────┐
-│  AppBar (로고, 뷰 탭, 솔루션 선택, 언어, 사용자)│
+│  AppBar (로고, 언어, 알림, 사용자)             │
 ├──────┬───────────────────────────────────────┤
 │      │                                       │
 │ Side │          Main Content                 │
 │ Nav  │                                       │
-│      │                                       │
-│      │                                       │
+│ (3섹 │                                       │
+│  션) │                                       │
 │      │                                       │
 ├──────┴───────────────────────────────────────┤
 │  StatusBar (연결 상태, sim_time, 알림 배지)    │
@@ -92,25 +108,26 @@
 
 | 영역 | 설명 |
 |------|------|
-| AppBar | 뷰 전환 탭, 솔루션 컨텍스트 표시, 언어 전환, 사용자 메뉴 |
-| SideNav | 뷰별 서브 메뉴 (솔루션 관리: 기준정보/레이아웃/솔루션/SW / 관제: 로봇/작업/트래픽/충전 / 분석: Replay/KPI/이벤트) |
-| Main Content | 현재 활성 화면 |
+| AppBar | 로고, 언어 전환, 알림, 사용자 메뉴 — **뷰 전환 탭 폐지**(SideNav 트리로 흡수, #081) |
+| SideNav | **전역 3섹션 고정 트리** (운영 / 솔루션 / 기준정보, §2.1) — 구 "뷰별 서브 메뉴" 모델 폐지 |
+| Main Content | 현재 활성 화면. 관제/분석 세부는 메뉴가 아니라 뷰 내부(라이브 콤보·필터·탭)에서 |
 | StatusBar | 서버 연결 상태 (WebSocket), 시간 표시 (Simulation: sim_time, Live: wall_time — Environment Profile에 따라 전환), 미확인 알림 수 |
 
 ### 2.3 뷰 전환 흐름
 
 ```
-[로그인] → [솔루션 관리 뷰]
-                ↓ 솔루션 실행 후 "모니터링"
-           [관제 뷰] (관제 서버 WebSocket 연결)
-                ↓ 로봇 우클릭 → 컨텍스트 메뉴
-                ├─ "주행 뷰 열기" → [주행 뷰] (새 창, window.open)
-                └─ "링크 복사"   → 클립보드
-           [관제 뷰]는 유지 (다중 모니터 / 동시 모니터링)
-                ↓ "뒤로"
-           [솔루션 관리 뷰]
+[로그인] → [관제 뷰] (기본 진입)
+              │ 라이브 셀렉터 바: 가동 중 라이브 솔루션 선택 → 해당 관제 서버 연결
+              │   (라이브 복수 동시 가동 가능 — 배경(CAD) 1개당 단일 라이브 "관제 연결", ADR-022)
+              ↓ 로봇 우클릭 → 컨텍스트 메뉴
+              ├─ "주행 뷰 열기" → [주행 뷰] (새 창, window.open)
+              └─ "링크 복사"   → 클립보드
+         [관제 뷰]는 유지 (다중 모니터 / 동시 모니터링)
 
-[분석 뷰] ← 솔루션 관리 뷰 또는 관제 뷰에서 진입
+[기준정보] 인스턴스 상세 "운영" 딥링크 → [관제 뷰] (해당 로봇/페이로드 포커스)
+[작업 템플릿] "관제에서 미션 생성 →" 핸드오프 → [관제 뷰] (파라미터 전달 — 미션 생성 = 운영 소속)
+[분석 뷰] ← 관제 뷰 또는 SideNav에서 진입
+[솔루션 > 승격] 게이트 통과 → 라이브 전환 → 관제 라이브 셀렉터에 반영
 ```
 
 **주행 뷰 새 창 전략:**
@@ -153,53 +170,92 @@ interface FleetState {
 
 ## 3. 뷰별 화면 명세
 
-### 3.1 솔루션 관리 뷰
+### 3.1 기준정보 + 솔루션 섹션
 
 **서버:** 솔루션 관리 서버 (REST + WebSocket)
-**진입:** 로그인 후 기본 뷰
+**진입:** SideNav 기준정보/솔루션 섹션 (로그인 후 기본 진입은 관제 뷰)
 
-#### 3.1.1 기준정보 관리
+#### 3.1.1 기준정보 — UI 패턴 카탈로그 (9종)
 
-CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이지네이션.
+기준정보 9종은 **2 아키타입 + 2 재사용 서브컴포넌트**로 구성한다(#084 §10). 화면은 패턴 반복이며 커스텀은 스키마/컬럼/필드뿐 — TASK-058A 공통 CRUD 프레임(`useCrudResource` + `CrudTable` + 폼 다이얼로그)의 직접 입력.
 
-| 화면 | 주요 구성 요소 | 데이터 소스 (REST) |
-|------|-------------|------------------|
-| 사용자 관리 | DataGrid (목록), Dialog (생성/편집), 역할 선택 | `/api/v1/users` |
-| 로봇 모델 관리 | DataGrid, Capability 편집 (Chip + Autocomplete), 인스턴스 하위 목록 | `/api/v1/robot-models`, `/api/v1/robot-instances` |
-| 장비 관리 | DataGrid, 타입별 속성 폼 (JSON Schema 기반 동적 폼) | `/api/v1/equipments` |
-| 페이로드 관리 | DataGrid, 인스턴스 하위 목록 (instance_tracking 활성 시) | `/api/v1/payloads`, `/api/v1/payloads/:id/instances` |
-| 작업지시서 관리 | DataGrid, Step 편집기 (순서 drag-and-drop), 승인 워크플로우 | `/api/v1/work-instructions` |
-| SW 패키지 관리 | DataGrid, 파일 업로드 (서명 검증 결과 표시) | `/api/v1/sw-packages` |
+**관통 원리:** 기준정보 = "무엇이 존재하는가(정의+등록)" / 운영 = "지금 어떤 상태인가(런타임)". 인스턴스는 양쪽에 다른 얼굴을 가진다(기준정보=레지스트리, 운영=실시간 상태 — 중복 아님). 런타임 값은 기준정보 화면에 인라인하지 않고 **"운영" 딥링크**로만 연결한다(#086 §11).
 
-#### 3.1.2 솔루션 라이프사이클
+| 아키타입 | 구조 |
+|----------|------|
+| **A. 단일 마스터** | 목록 → 상세 (+ 선택적 버전/승인 계보) |
+| **B. 레퍼런스+인스턴스(2-tier)** | 레퍼런스 목록 → 상세 **+** 인스턴스 목록 → 상세(마스터-디테일 하위 목록) |
+
+| 재사용 서브컴포넌트 | 공유 대상 |
+|--------------------|-----------|
+| 버전/승인 계보 (불변 버전 + 해시 + 승인 이력) | 배경 · 작업지시서 · 작업 템플릿 · SW 패키지 |
+| 인스턴스 런타임 링크 (컬럼 헤더 = **"운영"**, 실시간 상태 복제 금지) | 로봇 · 페이로드 인스턴스 |
+
+| 화면 | 타입 | 주요 구성 요소 | 데이터 소스 (REST) |
+|------|:-:|-------------|------------------|
+| 조직 | A | 그룹/식별 라벨 CRUD (id·명칭·코드·연락처·메모) — **용도 중립**(고객사도, 내부 부서도 가능, #086 §12). 격리·권한·과금 경계 아님 | `/api/v1/organizations` (신규) |
+| 사용자 | A | DataGrid, Dialog (생성/편집), 역할 선택, admin-only 쓰기 | `/api/v1/users` |
+| 배경 | A | 버전 계열(불변+해시) 목록, CAD/도면/BIM **임포트**, "이 배경을 핀한 솔루션", "업데이트 가능" 칩. **미리보기 = 배경만**(오버레이 렌더 금지 — 오버레이는 레이아웃 편집기에서, #086 §11) | `/api/v1/maps` (신규 — 구 Layout 대체) |
+| 로봇 | B | 모델(factsheet·능력 Chip+Autocomplete·기구학 = 상세 탭) → 인스턴스(시리얼·**초기 위치(시드 지정/미지정)**·"운영" 딥링크) | `/api/v1/robot-models`, `/api/v1/robot-instances` |
+| 장비 | B | 타입(제원, JSON Schema 동적 폼) → 설치 유닛(위치별). 충전소/도킹 스테이션 포함(#084 §9.2) | `/api/v1/equipments` |
+| 페이로드 | B | 타입(규격) → 개체(시리얼·등록일·"운영" 딥링크) | `/api/v1/payloads`, `/api/v1/payloads/:id/instances` |
+| 작업지시서 | A | Pack 정의, Step 편집기 (순서 drag-and-drop), 버전·승인 워크플로우 — 실행(Task/Mission)은 운영 소속 | `/api/v1/work-instructions` (TASK-137) |
+| 작업 템플릿 | A | 미션 골격(+버전), 스텝이 작업지시서 참조 가능. **"관제에서 미션 생성 →"** 핸드오프(인스턴스화 없음) | `/api/v1/job-templates` (신규, ADR-021) |
+| SW 패키지 | B | 패키지+버전 카탈로그 → 배포 인스턴스(서버/로봇). 파일 업로드(서명 검증 결과 표시). 상위 시스템 연동(MES/WMS) 설정 흡수 | `/api/v1/sw-packages` |
+
+- CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이지네이션(§7.4, 갭 G1 해소는 058A).
+- Simulation-First 관점: 기준정보 = "고객에게 받아 미리 돌려보는 시뮬레이션 입력 데이터" → 화면은 임포트/수집 성격(CAD/BIM 임포트, 콘텐츠 입력)을 가진다(#084 §10.6).
+
+#### 3.1.2 솔루션 라이프사이클 (ADR-020 핀 통일)
+
+솔루션 = [배경 버전@해시 핀 + 자기 오버레이 + 트래픽 정책 + 규칙 + 로봇 배정 + SW 핀]의 합성. **Draft부터 배경을 핀**하며(움직이는 참조 없음), Run Bundle = 항상 존재하는 핀 매니페스트(Draft·Live 균일).
 
 | 화면 | 주요 구성 요소 | 인터랙션 |
 |------|-------------|---------|
-| 솔루션 목록 | Card 그리드 또는 DataGrid, 상태 Chip (Created/Running/Stopped/Error) | 생성, 상세 보기 |
-| 솔루션 상세 | 탭: 구성 / 로봇 배정 / 정책 / 실행 이력 | 시작/정지, Profile 전환, Promotion Gate |
+| 솔루션 목록 | Card 그리드 또는 DataGrid, 상태 Chip, 배경 핀(버전) 표시 | 생성, **복사(clone)** — 배경 핀 유지 + 오버레이/트래픽/정책/배정 deep copy, 상세 보기 |
+| 솔루션 상세 | 탭: 구성 / 로봇 배정 / 정책(규칙 저작 포함, Draft) / 실행 이력 | 시작/정지, Profile 전환, **"배경 업데이트"**(재핀 + Layout Integrity 재검증 — 자동 전파 없음), Promotion Gate |
 | 로봇 배정 | 모델 선택 → 수량(시뮬레이션) 또는 인스턴스 선택(Live) | Drag-and-drop 또는 Select |
-| Promotion Gate | 체크리스트 (Replay/Benchmark/Contract/Compatibility), 강제 승인 사유 입력 | 자동 점검 + 수동 승인 |
+| Promotion Gate (승격) | 체크리스트 (Replay/Benchmark/Contract/Compatibility/**Layout Integrity**), 강제 승인 사유 입력 | 자동 점검 + 수동 승인. **게이트 = 검증 + active 전환**(빌드/스냅샷 단계 없음). 통과 시 라이브 전환(스위칭), 롤백 = 직전 번들 재활성화 |
 
-#### 3.1.3 OTA 배포
+- 상태 모델(승격 축): `Draft → (게이트 통과) → Live ⇄ (스위칭) → Retired/보존`. 실행 축(Created/Running/Stopped/Error)과 별개.
+- 불변식: **배경(CAD) 1개당 단일 라이브 "관제 연결"**(ADR-022로 좁힌 해석 — 미션 소유·라우팅 축과 분리).
 
-| 화면 | 주요 구성 요소 |
-|------|-------------|
-| 에이전트 목록 | DataGrid (장치명, 상태, SW 버전, 헬스) |
-| 배포 실행 | 패키지 선택 → 대상 에이전트 선택 → 배포 모드 (즉시/예약) |
-| 배포 진행 | Progress 표시 (Safety Check → Download → Install → Health Check → Complete) |
+#### 3.1.3 배포 — 하이브리드 (전역 OTA + 솔루션 필터)
 
-#### 3.1.4 Order 시뮬레이션 설정
+전역 OTA 골격을 유지하되 솔루션 컨텍스트를 1급으로 결합한다(#086 §12). 근거: 배포 동기 대부분 = 솔루션 롤아웃(버전 섞임 방지), 그러나 전사 보안 패치·관제 서버(인프라) 배포는 솔루션 무관 — 두 시나리오 모두 1급.
 
 | 화면 | 주요 구성 요소 |
 |------|-------------|
-| Order 패턴 편집기 | Rule 목록 (출발지/목적지 Zone 선택, 빈도 패턴, 페이로드 타입), 시간대별 프로파일 |
+| 에이전트/대상 목록 | DataGrid (장치명, 상태, SW 버전, 헬스) + **소속 솔루션 컬럼·필터** |
+| 배포 실행 | 패키지 선택 → 대상 선택 → 배포 모드 (즉시/예약). **"솔루션에서 채우기"** 단축: 솔루션 선택 → Run Bundle이 핀한 SW 버전 자동 선택 + 배정 로봇 자동 체크 → 선택 요약 칩 |
+| 배포 진행 | Progress 표시 (Safety Check → Download → Install → Health Check → Complete), 실패 시 자동 롤백 캡션 |
+
+#### 3.1.4 (이동) Order 시뮬레이션 설정 → 규칙 뷰
+
+구 "Order 패턴 편집기"는 상시 규칙(`OrderPattern`) 도메인으로 재정의되어 **운영 > 규칙 뷰(§3.5)**로 이동했다(#084 §9.1). 규칙 데이터 소유 = 솔루션 서버(Run Bundle에 핀), 저작은 솔루션 상세 정책 탭(Draft)에서도 가능.
+
+#### 3.1.5 솔루션 비교 (벤치마크 — 구 §3.4.2에서 이동)
+
+비교 = **across-solutions 행위**(후보들의 시뮬 결과를 견줘 승격 결정) → 솔루션 섹션 소속(#086 §12). 분석(§3.4)은 within-one-solution 회고로 분리.
+
+| 구성 요소 | 설명 |
+|----------|------|
+| Run Bundle 다중 선택 | 체크박스로 2~5개 선택 (2~5 제약 + diff 하이라이트) |
+| KPI 비교 차트 | ECharts Bar/Radar 차트 (Makespan, Utilization, Autonomy **3축** — 레이더 그리드 = 3축 삼각) |
+| Plugin 조합 비교 | 테이블 (Run Bundle별 Plugin 세트 + KPI) |
 
 ---
 
-### 3.2 관제 뷰
+### 3.2 관제 뷰 (#081/#083/#086 개편)
 
 **서버:** 관제 서버 (REST + WebSocket)
-**진입:** 솔루션 Running 상태에서 "모니터링" (BR-CLI-01)
+**진입:** 로그인 후 기본 뷰 (운영 > 관제). 솔루션 Running 상태의 라이브에 연결 (BR-CLI-01)
+
+#### 3.2.0 라이브 셀렉터 바
+
+- 뷰 상단 고정. 가동 중 라이브 솔루션을 세그먼트/콤보로 나열(예: `1층 피킹 [Live] · 2층 반송 [Live]`) → 선택 시 해당 **관제 서버 연결**.
+- 라이브는 복수 동시 가동 가능 — **배경(CAD) 1개당 단일 라이브 "관제 연결"**(ADR-022). 한 건물 1·2·3층 = 배경 3개 → 라이브 3개 동시.
+- 라이브 셀렉터 = **뷰(관제 연결) 축**. 미션 소유는 플릿 전역이며 맵 경계를 넘을 수 있다(크로스맵, ADR-022) — 플릿 전역 작업 큐의 노출 위치(셀렉터 '전체' 뷰 등)는 관제 상세 슬라이스에서 확정(열린 항목 IA-Q6).
 
 #### 3.2.1 실시간 맵
 
@@ -219,16 +275,26 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 - 장비 클릭 → 장비 상태 (충전기: 사용 중/가용, 도어: 열림/닫힘)
 - **Live Rewind**: 시간 슬라이더로 최근 N분 되감기 (ADR-003, Redis XRANGE)
 
-#### 3.2.2 사이드 패널
+#### 3.2.2 "운영 현황" 통합 패널 (구 사이드 패널 대체, #081 1a 통합 타임라인)
 
-| 패널 | 구성 요소 | 데이터 소스 |
-|------|----------|-----------|
-| 로봇 목록 | 로봇별 카드 (이름, 상태 아이콘, 배터리, 현재 Task) | WS `fleet.robots.positions` |
-| 작업 현황 | Mission/Order 목록, 상태 필터 (진행중/완료/실패), 수동 Task 생성 버튼 → Dialog (목적지·로봇·페이로드 선택) (Should, CLI-FLT-007) | REST `/api/v1/fleet/missions` |
-| KPI 대시보드 | ECharts Gauge 3개 (Makespan, Utilization, Autonomy) + 트렌드 라인 | WS `fleet.kpi` |
-| 알람 | 알림 목록, 심각도 색상 (Critical/Warning/Info), 확인 처리 | WS `fleet.alerts` |
-| 충전 | 충전소 가용성, 충전 스케줄, 로봇별 SOC 바 | REST `/api/v1/fleet/energy-schedules` |
-| 트래픽 | 교통 인시던트 목록 (Deadlock/Congestion), 상태 | WS `fleet.traffic` |
+| 구성 | 설명 | 데이터 소스 |
+|------|------|-----------|
+| 필터 칩 | **전체 · 오더 · 미션 · 로봇 · 알람** (알람 미읽음 배지) | — |
+| 통합 타임라인 | **오더·미션·알람 = 시간축 이벤트 스트림** | WS `fleet.events` / `fleet.alerts` + REST `/api/v1/fleet/missions` |
+| 로봇 로스터 | **로봇 = 현재상태 로스터** ("로봇은 이벤트가 아니라 상태") — 로봇 필터 선택 시 타임라인 대신 실시간 목록으로 전환. 세부 상태: 준비/작업중/**충전중**/오류 (충전 = 로봇 필터 흡수, §3 결정) | WS `fleet.robots.positions` |
+| 컨텍스트 통계 행 | 통계 행 = 필터 (선택 칩마다 세부 상태로 재구성) | — |
+| 컨트롤 바 | 컨텍스트 액션: **오더 추가 / 미션 추가**(수동 작업 명령의 홈, #084 §7.1 — Dialog: 목적지·로봇·페이로드 선택, CLI-FLT-007) / 로봇 등록 / 모두 읽음 + 삭제 | REST |
+
+**배치/이월 결정(#081 §3):**
+
+| 항목 | 결정 |
+|------|------|
+| 충전(로봇) | 운영현황 > 로봇 > 충전중 상태 필터로 흡수 |
+| 충전소 가용성·스케줄 | 후속(고급) defer — 충전소 관점(TASK-104 에너지 정책 산출물) |
+| 트래픽 패널 | defer — 기본 사항 완비 후 재판단(TASK-134 정합) |
+| KPI (회고형) | 분석 뷰로 (§3.4) |
+| KPI (실시간 앰비언트) | 선택 — 미정 (경량 스트립 or 상태바 흡수 or defer) |
+| 관제 뷰 설정(톱니바퀴) | **표시 설정만**(색상·범주·필터 프리셋). 관제 서버 설치·등록·연동은 기준정보 > SW 패키지 소관(#084 §9.3) |
 
 #### 3.2.3 Live Rewind 컨트롤
 
@@ -271,7 +337,8 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 ### 3.4 분석 뷰
 
 **서버:** 관제 서버 (REST)
-**진입:** 솔루션 관리 뷰 또는 관제 뷰에서 진입
+**진입:** SideNav 운영 > 분석 (관제 뷰에서 딥링크 가능)
+**성격:** within-one-solution 회고 (Replay · 이벤트 로그 · 트렌드). across-solutions 비교(벤치마크)는 §3.1.5로 이동(#086 §12).
 
 #### 3.4.1 Replay
 
@@ -283,13 +350,9 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 | 타임라인 | sim_time 슬라이더, 이벤트 마커 (MissionStarted, TaskFailed 등) |
 | KPI 패널 | ECharts 라인 차트 (시간 경과에 따른 KPI 변화) |
 
-#### 3.4.2 Benchmark 비교
+#### 3.4.2 (이동) Benchmark 비교 → 솔루션 > 비교
 
-| 구성 요소 | 설명 |
-|----------|------|
-| Run Bundle 다중 선택 | 체크박스로 2~5개 선택 |
-| KPI 비교 차트 | ECharts Bar/Radar 차트 (Makespan, Utilization, Autonomy 3축) |
-| Plugin 조합 비교 | 테이블 (Run Bundle별 Plugin 세트 + KPI) |
+**§3.1.5로 이동**(#086 §12) — 비교는 across-solutions 행위(승격 결정 입력)라 솔루션 섹션 소속.
 
 #### 3.4.3 Event Log 검색
 
@@ -308,9 +371,27 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 
 ---
 
+### 3.5 규칙 뷰 (신규 — 운영 > 규칙, #084 §9.1)
+
+**서버:** 솔루션 관리 서버 (규칙 = 솔루션 구성물, Run Bundle에 핀 — 트래픽 정책과 동일 취급)
+**진입:** SideNav 운영 > 규칙. **솔루션 셀렉터 필수** (관제 라이브 셀렉터와 동형)
+
+상시 규칙(`OrderPattern`) = "조건/시각 → 오더 자동 생성" (cron/스케줄 유비). 실시간 관제와 다른 정신 모드라 분리 — 운영 = 관제(현재) · 규칙(미래·반복 자동화) · 분석(과거)의 시간축 삼분. 일회성 수동 오더/미션은 관제 흡수 유지(§3.2.2 컨트롤 바).
+
+| 구성 요소 | 설명 |
+|----------|------|
+| 솔루션 셀렉터 | 필수 — 선택한 솔루션(핀 버전)의 규칙 표시 |
+| 규칙 목록 | Rule 목록 (출발지/목적지 Zone 선택, 빈도 패턴(Uniform/Random/Peak), 페이로드 타입, 우선순위), 시간대별 프로파일 |
+| 관측/토글 | 활성/비활성 on-off, 최근 생성 오더 관측 |
+| 저작 이중성 | 저작(규칙을 솔루션 레시피로 편집) = 솔루션 상세 정책 탭(Draft)에서도 가능 — 레이아웃의 "솔루션 저작/관제 관측" 이중성과 동형 |
+
+- 라벨 후보(규칙/스케줄/자동화)는 후속 확정(저위험, IA-Q5).
+
+---
+
 ## 4. 레이아웃 편집기
 
-솔루션 관리 뷰의 핵심 기능. CAD 임포트 → Semantic 매핑 → Route 편집 → World Pack 생성.
+솔루션 상세의 핵심 기능(`/solutions/:id/layout`). **레이아웃 = 애그리거트가 아니라 솔루션이 [배경 핀 + 오버레이]를 조립한 합성**(ADR-020) — 편집기는 "빈 캔버스"가 아니라 **핀한 배경(전역 기준정보 마스터, 버전@해시)을 로드한 위에** 솔루션 소유 오버레이(노드·링크·포트/앵커·존·배치)를 편집한다. 배경 임포트(CAD/도면/BIM)는 기준정보 > 배경 화면 소관(§3.1.1). "레이아웃"이라는 단어는 합성이 일어나는 솔루션 상세에만 사용한다(§4 네이밍 결정, design_decisions §4).
 
 ### 4.1 편집기 구조
 
@@ -362,20 +443,25 @@ CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이
 | 이력 상한 | 100단계 (메모리 제한) |
 | 단위 | 사용자 동작 1회 = Command 1건 (드래그 이동은 mouseup 시점에 1건) |
 
-### 4.3 CAD 임포트 흐름
+### 4.3 배경 임포트 → 오버레이 편집 흐름 (ADR-020 반영)
 
 ```
-1. DXF 파일 업로드
+[기준정보 > 배경 (§3.1.1)]
+1. DXF(CAD/도면/BIM) 파일 업로드 → 배경 버전 생성 (발행 후 불변 + 콘텐츠 해시)
 2. dxf-rs (WASM)로 파싱 → 레이어 구조 추출
-3. Layer Panel에 DXF 레이어 목록 표시
-4. 사용자가 레이어별 Semantic 매핑:
+3. 레이어별 Semantic 매핑:
    - "벽" 레이어 → Geometry (structures)
    - "장비" 레이어 → Semantic (equipments)
    - "작업존" 레이어 → Semantic (zones)
-5. 기준 좌표계 설정 (원점, 축, 단위)
-6. 자동 변환 → Canvas에 IR 기반 렌더링
-7. 수동 편집 (Zone 추가, Route 편집 등)
-8. 저장 → REST API → World Pack 생성
+4. 기준 좌표계(CRS) 설정 (원점, 축, 단위) → 파생 타일 생성
+
+[솔루션 상세 > 레이아웃 편집기]
+5. 솔루션이 핀한 배경 버전@해시 로드 → Canvas에 렌더링
+6. 오버레이 편집 (Zone 추가, Route Node/Link, Anchor, Equipment 배치)
+7. 저장 → REST API → 솔루션 오버레이 갱신 (Run Bundle 핀 매니페스트에 반영)
+
+[배경 새 버전 발행 시]
+8. 자동 전파 없음 — 솔루션 상세에서 명시적 "배경 업데이트"(재핀) → Layout Integrity 재검증 → 게이트 → 스위칭
 ```
 
 ---
@@ -468,12 +554,14 @@ core/probe-event/ → wasm-pack build --target web → client/src/wasm/probe-eve
 
 ### 7.1 권한 (RBAC)
 
-| 역할 | 솔루션 관리 뷰 | 관제 뷰 | 주행 뷰 | 분석 뷰 |
-|------|-------------|---------|---------|---------|
-| Developer | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
-| Administrator | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
-| Manager | 조회 + 솔루션 운영 | 전체 접근 | 전체 접근 | 전체 접근 |
-| Operator | 조회만 (설정 변경 불가) | 조회 + 수동 Task | 조회 + 수동 제어 | 조회만 |
+| 역할 | 기준정보/솔루션 섹션 | 관제 뷰 | 주행 뷰 | 규칙 뷰 | 분석 뷰 |
+|------|-------------|---------|---------|---------|---------|
+| Developer | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
+| Administrator | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
+| Manager | 조회 + 솔루션 운영(생성·복사·시작/정지·승격 승인) | 전체 접근 | 전체 접근 | 조회 + 활성/비활성 | 전체 접근 |
+| Operator | 조회만 (설정 변경 불가) | 조회 + 수동 오더/미션 | 조회 + 수동 제어 | 조회만 | 조회만 |
+
+- 사용자 관리 쓰기 = Developer/Administrator만(서버 `require_user_admin`, TASK-136). 노드별 상세 가시성/권한 키 = [ia_map.md](ia_map.md) §4.
 
 ```typescript
 // 권한 체크 Hook
@@ -593,3 +681,8 @@ client/src/locales/
 | SRC-007 | Live Rewind (Redis XRANGE) | ADR-003 | |
 | SRC-008 | WASM 공유 크레이트 | domain_model.md §6 | probe-world, probe-event |
 | SRC-009 | 미확정 라이브러리 후보 | tech_stack.md 프론트엔드 섹션 | 본 문서에서 확정 |
+| SRC-011 | IA 3섹션·관제 개편·기준정보 패턴·비교/배포/조직 결정 (#081~#086) | design_decisions_solution_client.md §1~13 | v2.0 개정 원천 (TASK-141) |
+| SRC-012 | 핀 통일 레이아웃 모델 (배경 마스터 + 솔루션 오버레이 + Run Bundle) | ADR-020 (개정 #084) | §3.1.2, §4 |
+| SRC-013 | 작업 명령 도메인 (Order/Mission/Task 3-tier, JobTemplate, 작업지시서=기준정보) | ADR-021 | §3.1.1, §3.2.2 |
+| SRC-014 | 크로스맵 미션 / 라이브 = 관제 연결 축 | ADR-022 | §3.2.0 |
+| SRC-015 | 1차 뎁스 시안 16페이지 (Claude Design "프로브") | 세션 로그 #086 | 시안 리뷰 클린 |
