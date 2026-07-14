@@ -20,12 +20,12 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page};
+use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 const SPEC: ListSpec = ListSpec {
     table: "promotion_gates",
     sortable: &["created_at", "approved_at"],
-    filter_exact: &["force_approved"],
+    filter_exact: &[("force_approved", ExactKind::Bool)],
     filter_like: &[],
 };
 

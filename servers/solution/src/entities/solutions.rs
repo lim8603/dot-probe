@@ -28,7 +28,10 @@ use super::promotion_gates::latest_gate_passes;
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
+    stale_or_missing,
+};
 
 const SPEC: ListSpec = ListSpec {
     table: "solutions",
@@ -39,7 +42,11 @@ const SPEC: ListSpec = ListSpec {
         "created_at",
         "updated_at",
     ],
-    filter_exact: &["state", "environment_profile", "layout_id"],
+    filter_exact: &[
+        ("state", ExactKind::Text),
+        ("environment_profile", ExactKind::Text),
+        ("layout_id", ExactKind::Uuid),
+    ],
     filter_like: &["name"],
 };
 
@@ -111,7 +118,9 @@ async fn list(
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = fetch(&state, id).await?;
-    Ok(json_with_etag(row.updated_at, row))
+    // Solutions carry a `version` optimistic-lock counter — derive the ETag
+    // from it (exact, monotonic) instead of the updated_at timestamp.
+    Ok(json_with_version_etag(row.version, row))
 }
 
 async fn create(
@@ -149,12 +158,12 @@ async fn update(
     headers: HeaderMap,
     Json(body): Json<UpdateSolution>,
 ) -> ApiResult<Response> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_version(&headers)?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
             version = version + 1, updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND ($6::integer IS NULL OR version = $6)
          RETURNING *",
     )
     .bind(id)
@@ -162,10 +171,13 @@ async fn update(
     .bind(&body.robot_assignments)
     .bind(&body.policy_json)
     .bind(&body.sw_package_ids)
+    .bind(expected)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    }
 }
 
 /// Delete — refused while running (BR-SOL-01). Promotion gates belong to the
@@ -175,8 +187,11 @@ async fn delete(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_version(&headers)?;
     let current = fetch(&state, id).await?;
+    if expected.is_some_and(|version| version != current.version) {
+        return Err(ApiError::PreconditionFailed);
+    }
     if is_running(&current.state) {
         return Err(ApiError::Conflict(
             "cannot delete a running solution".to_owned(),
@@ -187,10 +202,17 @@ async fn delete(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM solutions WHERE id = $1")
+    // Pin the version we inspected so a concurrent update between the fetch
+    // and this DELETE surfaces as 412 instead of silently removing newer state.
+    let result = sqlx::query("DELETE FROM solutions WHERE id = $1 AND version = $2")
         .bind(id)
+        .bind(current.version)
         .execute(&mut *tx)
         .await?;
+    if result.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

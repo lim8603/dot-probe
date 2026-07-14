@@ -1,26 +1,15 @@
 import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import type { NavKey } from './layout/navConfig';
 
-/** common:nav.* 제목 키 (미구현 뷰 자리표시자용 — ia_map §3 IA 노드). */
-type NavTitleKey = `nav.${
-  | 'fleet'
-  | 'rules'
-  | 'analysis'
-  | 'solutions'
-  | 'compare'
-  | 'promote'
-  | 'deploy'
-  | 'organizations'
-  | 'users'
-  | 'backgrounds'
-  | 'robots'
-  | 'equipments'
-  | 'payloads'
-  | 'workInstructions'
-  | 'jobTemplates'
-  | 'swPackages'
-  | 'settings'
-  | 'driving'}`;
+/**
+ * common:nav.* 제목 키 (미구현 뷰 자리표시자용) — SideNav 의 NavKey 에서 파생해
+ * 두 목록이 드리프트하지 않게 한다. 섹션 라벨 키는 페이지 제목으로 쓰는 경우
+ * (`/solutions` = "솔루션")를 위해 허용.
+ */
+type NavTitleKey =
+  | `nav.${NavKey | 'settings' | 'driving'}`
+  | `nav.section.${'operations' | 'solutions' | 'master'}`;
 
 interface PlaceholderViewProps {
   titleKey: NavTitleKey;

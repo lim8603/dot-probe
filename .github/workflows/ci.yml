@@ -120,6 +120,14 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Schema-first contract guard (TASK-058A): generated.ts must match the
+      # committed openapi.json. The server-side half (openapi.json vs live
+      # ApiDoc) is a Rust unit test (openapi::tests::committed_openapi_json_is_current).
+      - name: API codegen drift check
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/generated.ts
+
       # The `storybook` vitest project runs component stories in a real
       # Chromium via @vitest/browser-playwright, so the browser binary must
       # be provisioned before `vitest run` (the `unit` project alone is node).

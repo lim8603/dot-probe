@@ -42,7 +42,8 @@ export interface UseCrudResourceResult<T, TUpsert> {
   create: (body: TUpsert) => Promise<T>;
   /** `etag` 가 있으면 If-Match 로 조건부 갱신 — 412 는 호출자가 처리. */
   update: (id: string, body: TUpsert, etag?: string | null) => Promise<T>;
-  remove: (id: string) => Promise<void>;
+  /** `etag` 가 있으면 If-Match 로 조건부 삭제 — 412 는 호출자가 처리. */
+  remove: (id: string, etag?: string | null) => Promise<void>;
 }
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
@@ -75,6 +76,13 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
       });
       const paged = await apiClient.get<Paged<T>>(`${base}${qs}`);
       if (seq !== requestSeq.current) return;
+      // 범위 밖 페이지(예: 마지막 페이지의 마지막 행 삭제 직후)는 마지막
+      // 유효 페이지로 되돌린다 — setQuery 가 재로드를 트리거한다.
+      const lastPage = Math.max(0, Math.ceil(paged.total / query.pageSize) - 1);
+      if (query.page > lastPage) {
+        setQuery((q) => ({ ...q, page: lastPage }));
+        return;
+      }
       setItems(paged.items);
       setTotal(paged.total);
       setListError(null);
@@ -154,7 +162,11 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
       [base, t, write],
     ),
     remove: useCallback(
-      (id: string) => write(() => apiClient.del<void>(`${base}/${id}`), t('crud.deleted')),
+      (id: string, etag?: string | null) =>
+        write(
+          () => apiClient.del<void>(`${base}/${id}`, etag ? { ifMatch: etag } : undefined),
+          t('crud.deleted'),
+        ),
       [base, t, write],
     ),
   };

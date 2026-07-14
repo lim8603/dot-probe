@@ -17,7 +17,10 @@ use uuid::Uuid;
 use super::{empty_array, empty_object};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+    stale_or_missing,
+};
 
 const SPEC: ListSpec = ListSpec {
     table: "robot_models",
@@ -28,7 +31,7 @@ const SPEC: ListSpec = ListSpec {
         "created_at",
         "updated_at",
     ],
-    filter_exact: &["robot_type"],
+    filter_exact: &[("robot_type", ExactKind::Text)],
     filter_like: &["name", "manufacturer"],
 };
 
@@ -115,13 +118,13 @@ async fn update(
     headers: HeaderMap,
     Json(body): Json<UpsertRobotModel>,
 ) -> ApiResult<Response> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, RobotModel>(
         "UPDATE robot_models SET
             name = $2, manufacturer = $3, robot_type = $4, capabilities = $5,
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
             updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
     )
     .bind(id)
@@ -132,10 +135,13 @@ async fn update(
     .bind(&body.capability_params)
     .bind(&body.kinematics_model)
     .bind(&body.localization_strategy)
+    .bind(expected)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    }
 }
 
 async fn delete(
@@ -143,13 +149,17 @@ async fn delete(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
-    let result = sqlx::query("DELETE FROM robot_models WHERE id = $1")
-        .bind(id)
-        .execute(&state.pool)
-        .await?;
+    let expected = expected_updated_at(&headers)?;
+    let result = sqlx::query(
+        "DELETE FROM robot_models
+         WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

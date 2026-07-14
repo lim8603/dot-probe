@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Box, Button, IconButton, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import {
@@ -65,34 +65,43 @@ export default function CrudTable({
   });
   const controlledPagination = paginationModel !== undefined;
   const serverSorting = onSortModelChange !== undefined;
-  const hasActions = onEdit !== undefined || onDelete !== undefined;
 
-  const actionColumn: GridColDef = {
-    field: '_actions',
-    headerName: '',
-    width: 100,
-    sortable: false,
-    filterable: false,
-    disableColumnMenu: true,
-    renderCell: (params) => (
-      <Box>
-        {onEdit && (
-          <IconButton size="small" onClick={() => onEdit(params.row.id)} aria-label={t('action.edit')}>
-            <EditIcon fontSize="small" />
-          </IconButton>
-        )}
-        {onDelete && (
-          <IconButton
-            size="small"
-            onClick={() => onDelete(params.row.id)}
-            aria-label={t('action.delete')}
-          >
-            <DeleteIcon fontSize="small" />
-          </IconButton>
-        )}
-      </Box>
-    ),
-  };
+  // DataGrid requires a stable `columns` reference — a fresh array per render
+  // forces it to re-initialize column state every state tick.
+  const gridColumns: GridColDef[] = useMemo(() => {
+    if (onEdit === undefined && onDelete === undefined) return columns;
+    const actionColumn: GridColDef = {
+      field: '_actions',
+      headerName: '',
+      width: 100,
+      sortable: false,
+      filterable: false,
+      disableColumnMenu: true,
+      renderCell: (params) => (
+        <Box>
+          {onEdit && (
+            <IconButton
+              size="small"
+              onClick={() => onEdit(params.row.id)}
+              aria-label={t('action.edit')}
+            >
+              <EditIcon fontSize="small" />
+            </IconButton>
+          )}
+          {onDelete && (
+            <IconButton
+              size="small"
+              onClick={() => onDelete(params.row.id)}
+              aria-label={t('action.delete')}
+            >
+              <DeleteIcon fontSize="small" />
+            </IconButton>
+          )}
+        </Box>
+      ),
+    };
+    return [...columns, actionColumn];
+  }, [columns, onEdit, onDelete, t]);
 
   return (
     <Box sx={{ width: '100%' }}>
@@ -109,7 +118,7 @@ export default function CrudTable({
       </Toolbar>
       <DataGrid
         rows={rows}
-        columns={hasActions ? [...columns, actionColumn] : columns}
+        columns={gridColumns}
         paginationModel={controlledPagination ? paginationModel : internalPagination}
         onPaginationModelChange={
           controlledPagination ? onPaginationModelChange : setInternalPagination

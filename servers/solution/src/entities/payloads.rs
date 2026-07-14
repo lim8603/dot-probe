@@ -15,12 +15,18 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+    stale_or_missing,
+};
 
 const SPEC: ListSpec = ListSpec {
     table: "payloads",
     sortable: &["name", "material", "created_at", "updated_at"],
-    filter_exact: &["instance_tracking", "material"],
+    filter_exact: &[
+        ("instance_tracking", ExactKind::Bool),
+        ("material", ExactKind::Text),
+    ],
     filter_like: &["name"],
 };
 
@@ -99,12 +105,12 @@ async fn update(
     headers: HeaderMap,
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<Response> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, Payload>(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
             handling_notes = $6, instance_tracking = $7, updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND ($8::timestamptz IS NULL OR updated_at = $8)
          RETURNING *",
     )
     .bind(id)
@@ -114,10 +120,13 @@ async fn update(
     .bind(&body.material)
     .bind(&body.handling_notes)
     .bind(body.instance_tracking)
+    .bind(expected)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    }
 }
 
 async fn delete(
@@ -125,13 +134,17 @@ async fn delete(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
-    let result = sqlx::query("DELETE FROM payloads WHERE id = $1")
-        .bind(id)
-        .execute(&state.pool)
-        .await?;
+    let expected = expected_updated_at(&headers)?;
+    let result = sqlx::query(
+        "DELETE FROM payloads
+         WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

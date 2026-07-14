@@ -19,12 +19,15 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
+    stale_or_missing,
+};
 
 const SPEC: ListSpec = ListSpec {
     table: "layouts",
     sortable: &["name", "version", "created_at", "updated_at"],
-    filter_exact: &["cad_source_type"],
+    filter_exact: &[("cad_source_type", ExactKind::Text)],
     filter_like: &["name"],
 };
 
@@ -71,7 +74,9 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    // Layouts carry a `version` optimistic-lock counter — derive the ETag from
+    // it (exact, monotonic) instead of the updated_at timestamp.
+    Ok(json_with_version_etag(row.version, row))
 }
 
 async fn create(
@@ -100,13 +105,13 @@ async fn update(
     headers: HeaderMap,
     Json(body): Json<UpsertLayout>,
 ) -> ApiResult<Response> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_version(&headers)?;
     let row = sqlx::query_as::<_, Layout>(
         "UPDATE layouts SET
             name = $2, description = $3, cad_source_type = $4,
             cad_source_filename = $5, created_by = $6,
             version = version + 1, updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND ($7::integer IS NULL OR version = $7)
          RETURNING *",
     )
     .bind(id)
@@ -115,10 +120,13 @@ async fn update(
     .bind(&body.cad_source_type)
     .bind(&body.cad_source_filename)
     .bind(body.created_by)
+    .bind(expected)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    }
 }
 
 async fn delete(
@@ -126,13 +134,17 @@ async fn delete(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
-    let result = sqlx::query("DELETE FROM layouts WHERE id = $1")
-        .bind(id)
-        .execute(&state.pool)
-        .await?;
+    let expected = expected_version(&headers)?;
+    let result = sqlx::query(
+        "DELETE FROM layouts
+         WHERE id = $1 AND ($2::integer IS NULL OR version = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

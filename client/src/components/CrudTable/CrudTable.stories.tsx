@@ -44,6 +44,10 @@ export const RobotModels: Story = {
     title: '로봇 모델 관리',
     columns: robotModelColumns,
     rows: robotModelRows,
+    // 액션 컬럼은 onEdit/onDelete 가 주어질 때만 렌더된다(RBAC 게이팅은 호출자 몫).
+    onAdd: () => {},
+    onEdit: () => {},
+    onDelete: () => {},
   },
 };
 
@@ -66,6 +70,18 @@ const equipmentRows = [
 ];
 
 export const Equipments: Story = {
+  args: {
+    title: '장비 관리',
+    columns: equipmentColumns,
+    rows: equipmentRows,
+    onAdd: () => {},
+    onEdit: () => {},
+    onDelete: () => {},
+  },
+};
+
+/** 조회 전용(쓰기 권한 없음) — 액션 컬럼과 추가 버튼이 숨는다. */
+export const ReadOnly: Story = {
   args: {
     title: '장비 관리',
     columns: equipmentColumns,

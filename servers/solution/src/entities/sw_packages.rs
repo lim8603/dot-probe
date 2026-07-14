@@ -32,12 +32,12 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page};
+use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 const SPEC: ListSpec = ListSpec {
     table: "sw_packages",
     sortable: &["name", "version", "target_device_type", "created_at"],
-    filter_exact: &["target_device_type"],
+    filter_exact: &[("target_device_type", ExactKind::Text)],
     filter_like: &["name", "version"],
 };
 

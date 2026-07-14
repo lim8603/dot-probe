@@ -119,8 +119,15 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(updated["name"], "test-amr-v2");
     assert_eq!(updated["capabilities"], json!(["NAVIGATION"]));
 
-    // List contains it (paged envelope, TASK-058A).
-    let (status, list) = send(&app, "GET", "/api/v1/robot-models", None).await;
+    // List contains it (paged envelope, TASK-058A). Sort newest-first so the
+    // just-created row is on page 0 even when a shared test DB has leftovers.
+    let (status, list) = send(
+        &app,
+        "GET",
+        "/api/v1/robot-models?page_size=100&sort=created_at:desc",
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         list["items"]

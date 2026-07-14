@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -10,6 +10,8 @@ import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { usePermission } from '../auth/usePermission';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { ApiError, type components } from '../../api/types';
 
 type Equipment = components['schemas']['Equipment'];
@@ -31,11 +33,15 @@ const EQUIPMENT_TYPES = [
  *
  * `useCrudResource`(서버 페이징·정렬·필터 + 낙관적 잠금) + `CrudTable` +
  * `CrudFormDialog`(rhf+zod) + `ConfirmDeleteDialog` 를 전부 관통한다.
+ * 편집/삭제 모두 단건 조회로 얻은 ETag 를 If-Match 로 보내고, 412 는 폼에서는
+ * conflict 배너, 삭제에서는 경고 토스트 + 목록 새로고침으로 처리한다.
  * `properties` JSON 동적 폼은 TASK-058C 에서 다듬는다 — 여기서는 JSON 텍스트 입력.
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const canWrite = usePermission('solution:write');
+  const dispatch = useAppDispatch();
   const crud = useCrudResource<Equipment, UpsertEquipment>('equipments');
 
   const formSchema = useMemo(
@@ -56,46 +62,72 @@ export default function EquipmentsView() {
     [t],
   );
   type FormValues = z.infer<typeof formSchema>;
+  const emptyForm = useMemo<FormValues>(
+    () => ({ name: '', equipment_type: 'Charger', properties: '{}' }),
+    [],
+  );
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: '', equipment_type: 'Charger', properties: '{}' },
+    defaultValues: emptyForm,
   });
 
-  // 다이얼로그/낙관 잠금 상태 — 편집 대상 id 와 그 시점의 ETag 를 함께 보관한다.
+  // 다이얼로그/낙관 잠금 상태 — 편집 대상 id 와 그 시점의 ETag·수정 시각을 보관.
   const [dialog, setDialog] = useState<'closed' | 'create' | 'edit'>('closed');
-  const [editing, setEditing] = useState<{ id: string; etag: string | null } | null>(null);
+  const [editing, setEditing] = useState<{
+    id: string;
+    etag: string | null;
+    updatedAt: string;
+  } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState<Equipment | null>(null);
+  const [deleting, setDeleting] = useState<{ row: Equipment; etag: string | null } | null>(null);
   const [removing, setRemoving] = useState(false);
   const filterDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const columns: GridColDef[] = [
-    { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 160 },
-    {
-      field: 'equipment_type',
-      headerName: t('equipments.columns.type'),
-      width: 160,
-      valueFormatter: (value: string) =>
-        t(`equipments.types.${value}`, { defaultValue: value }),
-    },
-    {
-      field: 'created_at',
-      headerName: t('equipments.columns.createdAt'),
-      width: 180,
-      valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
-    },
-  ];
+  // 언마운트 시 대기 중인 디바운스 타이머 정리.
+  useEffect(() => () => clearTimeout(filterDebounce.current), []);
 
-  const sortModel: GridSortModel = crud.query.sort
-    ? [
-        {
-          field: crud.query.sort.split(':')[0],
-          sort: crud.query.sort.endsWith(':desc') ? 'desc' : 'asc',
-        },
-      ]
-    : [];
+  const columns: GridColDef[] = useMemo(
+    () => [
+      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 160 },
+      {
+        field: 'equipment_type',
+        headerName: t('equipments.columns.type'),
+        width: 160,
+        valueFormatter: (value: string) => t(`equipments.types.${value}`, { defaultValue: value }),
+      },
+      {
+        field: 'created_at',
+        headerName: t('equipments.columns.createdAt'),
+        width: 180,
+        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+      },
+    ],
+    [t, i18n.language],
+  );
+
+  const sortModel: GridSortModel = useMemo(
+    () =>
+      crud.query.sort
+        ? [
+            {
+              field: crud.query.sort.split(':')[0],
+              sort: crud.query.sort.endsWith(':desc') ? 'desc' : 'asc',
+            },
+          ]
+        : [],
+    [crud.query.sort],
+  );
+  const paginationModel = useMemo(
+    () => ({ page: crud.query.page, pageSize: crud.query.pageSize }),
+    [crud.query.page, crud.query.pageSize],
+  );
+
+  const toastError = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+  };
 
   const resetTo = (values: FormValues) => {
     form.reset(values);
@@ -103,14 +135,14 @@ export default function EquipmentsView() {
   };
 
   const openCreate = () => {
-    resetTo({ name: '', equipment_type: 'Charger', properties: '{}' });
+    resetTo(emptyForm);
     setEditing(null);
     setDialog('create');
   };
 
   const loadForEdit = async (id: string) => {
     const { data, etag } = await crud.getForEdit(id);
-    setEditing({ id, etag });
+    setEditing({ id, etag, updatedAt: data.updated_at });
     resetTo({
       name: data.name,
       equipment_type: data.equipment_type as FormValues['equipment_type'],
@@ -119,8 +151,35 @@ export default function EquipmentsView() {
   };
 
   const openEdit = async (id: string | number) => {
-    await loadForEdit(String(id));
-    setDialog('edit');
+    try {
+      await loadForEdit(String(id));
+      setDialog('edit');
+    } catch (error) {
+      // 예: 다른 사용자가 방금 삭제한 행 — 무피드백 클릭이 되지 않도록 토스트.
+      toastError(error);
+      crud.refresh();
+    }
+  };
+
+  const reloadConflicted = async () => {
+    if (!editing) return;
+    try {
+      await loadForEdit(editing.id);
+    } catch (error) {
+      toastError(error);
+      setDialog('closed');
+      crud.refresh();
+    }
+  };
+
+  const openDelete = async (id: string | number) => {
+    try {
+      const { data, etag } = await crud.getForEdit(String(id));
+      setDeleting({ row: data, etag });
+    } catch (error) {
+      toastError(error);
+      crud.refresh();
+    }
   };
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -151,10 +210,16 @@ export default function EquipmentsView() {
     if (!deleting) return;
     setRemoving(true);
     try {
-      await crud.remove(deleting.id);
+      await crud.remove(deleting.row.id, deleting.etag);
       setDeleting(null);
-    } catch {
-      // 실패 토스트는 훅이 처리 — 다이얼로그는 유지.
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        // 삭제 충돌: 대상이 그 사이 수정됨 — 닫고 새로고침해 최신 상태를 보인다.
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setDeleting(null);
+        crud.refresh();
+      }
+      // 그 외 실패 토스트는 훅이 처리 — 다이얼로그는 유지.
     } finally {
       setRemoving(false);
     }
@@ -168,7 +233,7 @@ export default function EquipmentsView() {
         rows={crud.items as unknown as Array<Record<string, unknown>>}
         rowCount={crud.total}
         loading={crud.loading}
-        paginationModel={{ page: crud.query.page, pageSize: crud.query.pageSize }}
+        paginationModel={paginationModel}
         onPaginationModelChange={(model) => {
           if (model.pageSize !== crud.query.pageSize) crud.setPageSize(model.pageSize);
           else crud.setPage(model.page);
@@ -192,11 +257,7 @@ export default function EquipmentsView() {
         }
         onAdd={canWrite ? openCreate : undefined}
         onEdit={canWrite ? (id) => void openEdit(id) : undefined}
-        onDelete={
-          canWrite
-            ? (id) => setDeleting(crud.items.find((item) => item.id === id) ?? null)
-            : undefined
-        }
+        onDelete={canWrite ? (id) => void openDelete(id) : undefined}
       />
 
       <CrudFormDialog
@@ -206,7 +267,14 @@ export default function EquipmentsView() {
         onClose={() => setDialog('closed')}
         saving={saving}
         conflict={conflict}
-        onReload={() => editing && void loadForEdit(editing.id)}
+        onReload={() => void reloadConflicted()}
+        footerCaption={
+          dialog === 'edit' && editing
+            ? t('equipments.form.lastEdited', {
+                when: new Date(editing.updatedAt).toLocaleString(i18n.language),
+              })
+            : undefined
+        }
       >
         <Controller
           name="name"
@@ -254,7 +322,7 @@ export default function EquipmentsView() {
 
       <ConfirmDeleteDialog
         open={deleting !== null}
-        targetName={deleting?.name ?? ''}
+        targetName={deleting?.row.name ?? ''}
         onConfirm={() => void onDeleteConfirm()}
         onClose={() => setDeleting(null)}
         deleting={removing}

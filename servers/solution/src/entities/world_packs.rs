@@ -28,12 +28,15 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page};
+use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 const SPEC: ListSpec = ListSpec {
     table: "world_packs",
     sortable: &["world_pack_hash", "created_at"],
-    filter_exact: &["layout_id", "world_pack_hash"],
+    filter_exact: &[
+        ("layout_id", ExactKind::Uuid),
+        ("world_pack_hash", ExactKind::Text),
+    ],
     filter_like: &[],
 };
 

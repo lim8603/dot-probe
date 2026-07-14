@@ -1,5 +1,6 @@
 import {
   Box,
+  Divider,
   Drawer,
   List,
   ListItemButton,
@@ -8,6 +9,7 @@ import {
   ListSubheader,
   Toolbar,
 } from '@mui/material';
+import { Settings as SettingsIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
@@ -30,8 +32,7 @@ export default function SideNav() {
   const open = useAppSelector((s) => s.ui.sidebarOpen);
 
   /** 현재 경로와 가장 길게 일치하는 항목만 선택 표시 (`/solutions` vs `/solutions/compare`). */
-  const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
-    .map((i) => i.path)
+  const selectedPath = [...NAV_SECTIONS.flatMap((s) => s.items).map((i) => i.path), '/settings']
     .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
     .sort((a, b) => b.length - a.length)[0];
 
@@ -70,6 +71,21 @@ export default function SideNav() {
           </List>
         );
       })}
+      {/* 설정 — IA 3섹션 밖의 공통 항목(개인 설정)이라 트리 하단에 분리 배치. */}
+      <Divider />
+      <List dense>
+        <ListItemButton
+          component={RouterLink}
+          to="/settings"
+          selected={selectedPath === '/settings'}
+          onClick={() => dispatch(sidebarSet(false))}
+        >
+          <ListItemIcon sx={{ minWidth: 40 }}>
+            <SettingsIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary={t('nav.settings')} />
+        </ListItemButton>
+      </List>
     </>
   );
 

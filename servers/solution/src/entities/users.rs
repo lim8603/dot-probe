@@ -22,14 +22,33 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthUser, hash_password, require_user_admin, valid_role, validate_password};
 use crate::error::{ApiError, ApiResult};
-use crate::page::{ListSpec, PageParams, Paged, fetch_page, json_with_etag, require_if_match};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+};
 
 const SPEC: ListSpec = ListSpec {
     table: "users",
     sortable: &["username", "role", "state", "created_at", "updated_at"],
-    filter_exact: &["role", "state"],
+    filter_exact: &[("role", ExactKind::Text), ("state", ExactKind::Text)],
     filter_like: &["username"],
 };
+
+/// Disambiguate a zero-row conditional write on `users`: a live (non-deleted)
+/// row still exists ⇒ the `If-Match` predicate failed (412); missing or
+/// logically deleted ⇒ 404 (BR-SOL-05 semantics, unlike the generic
+/// `page::stale_or_missing` which would report a deleted user as 412).
+async fn stale_or_missing_user(state: &AppState, id: Uuid) -> ApiError {
+    let exists: Result<Option<i32>, sqlx::Error> =
+        sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 AND state <> 'Deleted'")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await;
+    match exists {
+        Ok(Some(_)) => ApiError::PreconditionFailed,
+        Ok(None) => ApiError::NotFound,
+        Err(err) => err.into(),
+    }
+}
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct User {
@@ -118,7 +137,7 @@ async fn update(
     Json(body): Json<UpdateUser>,
 ) -> ApiResult<Response> {
     require_user_admin(&user)?;
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
+    let expected = expected_updated_at(&headers)?;
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
@@ -138,16 +157,20 @@ async fn update(
             password_hash = COALESCE($4, password_hash),
             updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
+           AND ($5::timestamptz IS NULL OR updated_at = $5)
          RETURNING *",
     )
     .bind(id)
     .bind(&body.username)
     .bind(&body.role)
     .bind(new_hash)
+    .bind(expected)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+        None => Err(stale_or_missing_user(&state, id).await),
+    }
 }
 
 /// Logical delete (BR-SOL-05): move to state `Deleted`; the username stays taken
@@ -160,14 +183,18 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     require_user_admin(&user)?;
-    require_if_match(&state.pool, SPEC.table, id, &headers).await?;
-    let result =
-        sqlx::query("UPDATE users SET state = 'Deleted', updated_at = now() WHERE id = $1 AND state <> 'Deleted'")
-            .bind(id)
-            .execute(&state.pool)
-            .await?;
+    let expected = expected_updated_at(&headers)?;
+    let result = sqlx::query(
+        "UPDATE users SET state = 'Deleted', updated_at = now()
+         WHERE id = $1 AND state <> 'Deleted'
+           AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
+        return Err(stale_or_missing_user(&state, id).await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

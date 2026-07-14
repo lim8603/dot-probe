@@ -77,7 +77,9 @@ function AppRoutes() {
                 path="solutions"
                 element={
                   <ProtectedRoute permission="solution:read">
-                    <PlaceholderView titleKey="nav.solutions" />
+                    {/* nav.solutions("관리")는 섹션 하위 라벨 — 단독 페이지 제목으로는
+                        섹션 라벨("솔루션")을 쓴다. */}
+                    <PlaceholderView titleKey="nav.section.solutions" />
                   </ProtectedRoute>
                 }
               />

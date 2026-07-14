@@ -22,6 +22,8 @@ const meta = {
     title: '로봇 모델 추가',
     onSubmit: (e) => e.preventDefault(),
     onClose: () => {},
+    // 실제 필드는 render 가 채운다 — args 타입 충족용 기본값.
+    children: null,
   },
   render: (args) => (
     <CrudFormDialog {...args}>

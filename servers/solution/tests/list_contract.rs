@@ -125,6 +125,18 @@ async fn pagination_sort_and_filter() {
     let (status, _, _) = send(&app, "GET", "/api/v1/equipments?filter[evil]=x", None, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // A page value that would overflow the OFFSET multiplication is a 400,
+    // not a 500 (92233720368547759 * 100 > i64::MAX).
+    let (status, _, _) = send(
+        &app,
+        "GET",
+        "/api/v1/equipments?page=92233720368547759&page_size=100",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     for id in ids {
         send(
             &app,
@@ -135,6 +147,240 @@ async fn pagination_sort_and_filter() {
         )
         .await;
     }
+}
+
+const UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+/// One whitelist-sweep row: endpoint, sortable columns, `filter[key]=value` pairs.
+type SweepRow = (
+    &'static str,
+    &'static [&'static str],
+    &'static [(&'static str, &'static str)],
+);
+
+/// Every whitelisted sort/filter column per top-level list endpoint — must
+/// mirror the entity `ListSpec` constants.
+const SWEEP: &[SweepRow] = &[
+    (
+        "/api/v1/users",
+        &["username", "role", "state", "created_at", "updated_at"],
+        &[
+            ("role", "Administrator"),
+            ("state", "Active"),
+            ("username", "x"),
+        ],
+    ),
+    (
+        "/api/v1/robot-models",
+        &[
+            "name",
+            "manufacturer",
+            "robot_type",
+            "created_at",
+            "updated_at",
+        ],
+        &[("robot_type", "AMR"), ("name", "x"), ("manufacturer", "x")],
+    ),
+    (
+        "/api/v1/robot-instances",
+        &["serial_number", "created_at", "updated_at"],
+        &[("model_id", UUID), ("serial_number", "x")],
+    ),
+    (
+        "/api/v1/equipments",
+        &["name", "equipment_type", "created_at", "updated_at"],
+        &[("equipment_type", "Charger"), ("name", "x")],
+    ),
+    (
+        "/api/v1/payloads",
+        &["name", "material", "created_at", "updated_at"],
+        &[
+            ("instance_tracking", "true"),
+            ("material", "x"),
+            ("name", "x"),
+        ],
+    ),
+    (
+        "/api/v1/payload-instances",
+        &[
+            "serial_number",
+            "state",
+            "usage_count",
+            "created_at",
+            "updated_at",
+        ],
+        &[
+            ("payload_id", UUID),
+            ("state", "Active"),
+            ("serial_number", "x"),
+        ],
+    ),
+    (
+        "/api/v1/layouts",
+        &["name", "version", "created_at", "updated_at"],
+        &[("cad_source_type", "DXF"), ("name", "x")],
+    ),
+    (
+        "/api/v1/solutions",
+        &[
+            "name",
+            "state",
+            "environment_profile",
+            "created_at",
+            "updated_at",
+        ],
+        &[
+            ("state", "Created"),
+            ("environment_profile", "SIMULATION"),
+            ("layout_id", UUID),
+            ("name", "x"),
+        ],
+    ),
+    (
+        "/api/v1/sw-packages",
+        &["name", "version", "target_device_type", "created_at"],
+        &[
+            ("target_device_type", "robot"),
+            ("name", "x"),
+            ("version", "x"),
+        ],
+    ),
+    (
+        "/api/v1/world-packs",
+        &["world_pack_hash", "created_at"],
+        &[("layout_id", UUID), ("world_pack_hash", "x")],
+    ),
+];
+
+/// Every whitelisted sort/filter column of every top-level list endpoint must
+/// survive a live query — a typo'd column name in a `ListSpec` would otherwise
+/// compile, pass CI, and 500 at the first click on that column header.
+/// (Scoped lists — promotion gates, per-layout world packs — share the same
+/// helper and specs, so the top-level sweep covers their whitelists too.)
+#[tokio::test]
+async fn every_whitelisted_sort_and_filter_column_works() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    for (endpoint, sortable, filters) in SWEEP {
+        for col in *sortable {
+            let (status, _, body) = send(
+                &app,
+                "GET",
+                &format!("{endpoint}?sort={col}:desc"),
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "sort {endpoint}?sort={col} -> {body}"
+            );
+        }
+        for (key, value) in *filters {
+            let uri = format!("{endpoint}?filter[{key}]={value}");
+            let (status, _, body) = send(&app, "GET", &uri, None, None).await;
+            assert_eq!(status, StatusCode::OK, "filter {uri} -> {body}");
+        }
+    }
+
+    // Typed exact filters: uuid values match case-insensitively (bound as
+    // uuid, not text), malformed values are 400s instead of silent misses.
+    let upper = format!(
+        "/api/v1/world-packs?filter[layout_id]={}",
+        UUID.to_uppercase()
+    );
+    let (status, _, _) = send(&app, "GET", &upper, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(
+        &app,
+        "GET",
+        "/api/v1/world-packs?filter[layout_id]=not-a-uuid",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = send(
+        &app,
+        "GET",
+        "/api/v1/payloads?filter[instance_tracking]=TRUE",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(
+        &app,
+        "GET",
+        "/api/v1/payloads?filter[instance_tracking]=yes",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// Uppercase-UUID exact filter must match rows (regression: `col::text = $v`
+/// compared strings case-sensitively and silently returned zero rows).
+#[tokio::test]
+async fn uuid_filter_matches_case_insensitively() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    // A robot model + instance give us a real uuid FK to filter on.
+    let (status, _, model) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(
+            json!({ "name": format!("lc-uuid-{}", &Uuid::new_v4().to_string()[..8]),
+                     "manufacturer": "probe", "robot_type": "AMR" }),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let model_id = model["id"].as_str().unwrap().to_owned();
+    let (status, _, instance) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances",
+        Some(json!({ "model_id": model_id, "serial_number": format!("lc-sn-{}", &Uuid::new_v4().to_string()[..8]) })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {instance}");
+
+    let uri = format!(
+        "/api/v1/robot-instances?filter[model_id]={}",
+        model_id.to_uppercase()
+    );
+    let (status, _, list) = send(&app, "GET", &uri, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 1, "uppercase uuid filter must match: {list}");
+
+    // Cleanup.
+    let instance_id = instance["id"].as_str().unwrap();
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/robot-instances/{instance_id}"),
+        None,
+        None,
+    )
+    .await;
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/robot-models/{model_id}"),
+        None,
+        None,
+    )
+    .await;
 }
 
 #[tokio::test]

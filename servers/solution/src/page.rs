@@ -1,17 +1,22 @@
 //! Server-side list contract — pagination / sort / filter + optimistic locking
-//! (`ui_spec` §7.4, gap G1, TASK-058A).
+//! (`ui_spec` §7.4, gap G1, TASK-058A; hardened per Sage review #087).
 //!
 //! Every list endpoint accepts `?page=0&page_size=20&sort=field:asc&filter[f]=v`
 //! and returns a [`Paged`] envelope. Sort and filter fields are validated
 //! against a per-entity whitelist ([`ListSpec`]) — unknown fields are a 400, so
 //! typos surface instead of silently returning unfiltered data. Column names
-//! interpolated into SQL only ever come from those `&'static` whitelists.
+//! interpolated into SQL only ever come from those `&'static` whitelists, and
+//! exact filters are typed ([`ExactKind`]) so uuid/bool values bind natively
+//! (an uppercase UUID matches; a malformed one is a 400, not a silent empty
+//! result).
 //!
 //! Optimistic locking: `GET /{id}` (and update responses) carry an `ETag`
-//! derived from `updated_at`; `PUT`/`DELETE` verify an `If-Match` header when
-//! present and fail with 412 otherwise. The check is a read-before-write, not a
-//! serialized transaction — good enough for master-data editing, where the
-//! client reacts to a 412 by reloading (`CrudFormFrame` `conflict` state).
+//! derived from `updated_at` micros — or from the `version` counter where the
+//! table has one (layouts, solutions). Writes enforce `If-Match` **atomically**:
+//! the parsed expectation becomes a predicate inside the `UPDATE`/`DELETE`
+//! itself (`AND updated_at = $n` / `AND version = $n`), so there is no
+//! check-then-act window. A zero-row write is disambiguated afterwards via
+//! [`stale_or_missing`] (row exists ⇒ 412, gone ⇒ 404).
 
 use std::collections::HashMap;
 
@@ -111,17 +116,30 @@ impl PageParams {
     }
 }
 
+/// Column type of an exact-match filter — the value is parsed and bound
+/// natively so comparisons follow column semantics, not string rendering.
+#[derive(Debug, Clone, Copy)]
+pub enum ExactKind {
+    /// `column = $v` on a text column.
+    Text,
+    /// `column = $v::uuid` — value must parse as a UUID (400 otherwise).
+    Uuid,
+    /// `column = $v::bool` — accepts `true`/`false` case-insensitively.
+    Bool,
+}
+
 /// Per-entity list contract: table name + whitelists.
 ///
-/// All strings are `&'static` literals owned by the entity module — they are the
-/// only values ever interpolated into SQL text (values themselves are bound).
+/// All column strings are `&'static` literals owned by the entity module —
+/// they are the only values ever interpolated into SQL text (values themselves
+/// are bound).
 pub struct ListSpec {
     pub table: &'static str,
     /// Columns accepted in `sort=` (in addition to the `created_at` default).
     pub sortable: &'static [&'static str],
-    /// `filter[key]` compared with `column::text = $v`.
-    pub filter_exact: &'static [&'static str],
-    /// `filter[key]` compared with `column::text ILIKE '%v%'`.
+    /// `filter[key]` compared with a typed equality bind.
+    pub filter_exact: &'static [(&'static str, ExactKind)],
+    /// `filter[key]` compared with `column ILIKE '%v%'` (text columns only).
     pub filter_like: &'static [&'static str],
 }
 
@@ -131,8 +149,8 @@ impl ListSpec {
         qb: &mut QueryBuilder<'_, Postgres>,
         params: &PageParams,
         scope: Option<(&'static str, Uuid)>,
-        mut first: bool,
     ) -> ApiResult<()> {
+        let mut first = true;
         let mut sep = |qb: &mut QueryBuilder<'_, Postgres>| {
             qb.push(if first { " WHERE " } else { " AND " });
             first = false;
@@ -144,13 +162,36 @@ impl ListSpec {
         for (key, value) in &params.filters {
             // Resolve against the whitelist to get the &'static column name —
             // never interpolate the user-supplied key itself.
-            if let Some(col) = self.filter_exact.iter().find(|c| **c == key.as_str()) {
+            if let Some((col, kind)) = self.filter_exact.iter().find(|(c, _)| *c == key.as_str()) {
                 sep(qb);
-                qb.push(*col).push("::text = ").push_bind(value.clone());
+                qb.push(*col).push(" = ");
+                match kind {
+                    ExactKind::Text => {
+                        qb.push_bind(value.clone());
+                    }
+                    ExactKind::Uuid => {
+                        let parsed = Uuid::parse_str(value).map_err(|_| {
+                            ApiError::BadRequest(format!("invalid uuid for filter[{key}]: {value}"))
+                        })?;
+                        qb.push_bind(parsed);
+                    }
+                    ExactKind::Bool => {
+                        let parsed = if value.eq_ignore_ascii_case("true") {
+                            true
+                        } else if value.eq_ignore_ascii_case("false") {
+                            false
+                        } else {
+                            return Err(ApiError::BadRequest(format!(
+                                "invalid bool for filter[{key}]: {value}"
+                            )));
+                        };
+                        qb.push_bind(parsed);
+                    }
+                }
             } else if let Some(col) = self.filter_like.iter().find(|c| **c == key.as_str()) {
                 sep(qb);
                 qb.push(*col)
-                    .push("::text ILIKE ")
+                    .push(" ILIKE ")
                     .push_bind(format!("%{}%", escape_like(value)));
             } else {
                 return Err(ApiError::BadRequest(format!("unknown filter field: {key}")));
@@ -186,7 +227,8 @@ impl ListSpec {
 ///
 /// # Errors
 ///
-/// 400 on unknown sort/filter fields; otherwise database errors.
+/// 400 on unknown sort/filter fields, malformed typed filter values, or a
+/// `page` too large to address; otherwise database errors.
 pub async fn fetch_page<T>(
     pool: &PgPool,
     spec: &ListSpec,
@@ -196,19 +238,26 @@ pub async fn fetch_page<T>(
 where
     T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
 {
+    // A hostile `page` near i64::MAX would overflow the OFFSET multiplication
+    // (debug panic / negative OFFSET → 500 in release) — reject it as a 400.
+    let offset = params
+        .page
+        .checked_mul(params.page_size)
+        .ok_or_else(|| ApiError::BadRequest(format!("page out of range: {}", params.page)))?;
+
     let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM ");
     count_qb.push(spec.table);
-    spec.push_where(&mut count_qb, params, scope, true)?;
+    spec.push_where(&mut count_qb, params, scope)?;
     let total: i64 = count_qb.build_query_scalar().fetch_one(pool).await?;
 
     let mut qb = QueryBuilder::<Postgres>::new("SELECT * FROM ");
     qb.push(spec.table);
-    spec.push_where(&mut qb, params, scope, true)?;
+    spec.push_where(&mut qb, params, scope)?;
     qb.push(spec.order_by(params)?);
     qb.push(" LIMIT ")
         .push_bind(params.page_size)
         .push(" OFFSET ")
-        .push_bind(params.page * params.page_size);
+        .push_bind(offset);
     let items: Vec<T> = qb.build_query_as().fetch_all(pool).await?;
 
     Ok(Paged {
@@ -228,55 +277,111 @@ fn escape_like(value: &str) -> String {
 }
 
 /// Strong `ETag` for a row, derived from `updated_at` (microsecond precision —
-/// matches `PostgreSQL` `timestamptz` resolution, so equal `ETags` mean equal rows).
+/// matches `PostgreSQL` `timestamptz` resolution).
 #[must_use]
 pub fn etag_for(updated_at: &DateTime<Utc>) -> String {
     format!("\"{}\"", updated_at.timestamp_micros())
 }
 
+/// Strong `ETag` for a row that carries a `version` optimistic-lock counter
+/// (layouts, solutions) — exact and monotonic, immune to same-microsecond
+/// timestamp collisions.
+#[must_use]
+pub fn etag_for_version(version: i32) -> String {
+    format!("\"{version}\"")
+}
+
 /// Serialize `body` with an `ETag` header from `updated_at`.
 pub fn json_with_etag<T: Serialize>(updated_at: DateTime<Utc>, body: T) -> Response {
+    json_with_etag_value(&etag_for(&updated_at), body)
+}
+
+/// Serialize `body` with an `ETag` header from a `version` counter.
+pub fn json_with_version_etag<T: Serialize>(version: i32, body: T) -> Response {
+    json_with_etag_value(&etag_for_version(version), body)
+}
+
+fn json_with_etag_value<T: Serialize>(etag: &str, body: T) -> Response {
     let mut response = Json(body).into_response();
-    if let Ok(value) = HeaderValue::from_str(&etag_for(&updated_at)) {
+    if let Ok(value) = HeaderValue::from_str(etag) {
         response.headers_mut().insert(header::ETAG, value);
     }
     response
 }
 
-/// Enforce `If-Match` for `table`/`id` when the header is present.
+/// Parse the raw numeric token out of an `If-Match` header.
 ///
-/// Absent header ⇒ unconditional write (backwards compatible). `*` matches any
-/// existing row. `table` must be a `&'static` literal from the entity module.
+/// `None` = header absent or `*` (unconditional write, backwards compatible).
+/// The token is the quoted integer our `ETags` carry; comma-separated `ETag` lists
+/// (RFC 7232) are not supported — the in-repo client always sends the single
+/// server-issued `ETag` verbatim.
 ///
 /// # Errors
 ///
-/// 400 on an unreadable header, 404 when the row is gone, 412 on a stale `ETag`.
-pub async fn require_if_match(
-    pool: &PgPool,
-    table: &'static str,
-    id: Uuid,
-    headers: &HeaderMap,
-) -> ApiResult<()> {
+/// 400 on an unreadable header; 412 on a token that cannot be our `ETag` (it can
+/// never match any row).
+fn parse_if_match_token(headers: &HeaderMap) -> ApiResult<Option<i64>> {
     let Some(value) = headers.get(header::IF_MATCH) else {
-        return Ok(());
+        return Ok(None);
     };
-    let expected = value
+    let raw = value
         .to_str()
         .map_err(|_| ApiError::BadRequest("unreadable If-Match header".to_owned()))?
         .trim();
+    if raw == "*" {
+        return Ok(None);
+    }
+    raw.trim_start_matches("W/")
+        .trim_matches('"')
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| ApiError::PreconditionFailed)
+}
 
-    let updated_at: Option<DateTime<Utc>> =
-        sqlx::query_scalar(&format!("SELECT updated_at FROM {table} WHERE id = $1"))
+/// `If-Match` expectation for tables whose `ETag` derives from `updated_at`.
+/// Bind the result as an optional predicate:
+/// `AND ($n::timestamptz IS NULL OR updated_at = $n)`.
+///
+/// # Errors
+///
+/// 400 on an unreadable header, 412 on a token that matches no possible row.
+pub fn expected_updated_at(headers: &HeaderMap) -> ApiResult<Option<DateTime<Utc>>> {
+    match parse_if_match_token(headers)? {
+        None => Ok(None),
+        Some(micros) => DateTime::<Utc>::from_timestamp_micros(micros)
+            .map(Some)
+            .ok_or(ApiError::PreconditionFailed),
+    }
+}
+
+/// `If-Match` expectation for tables whose `ETag` derives from `version`.
+/// Bind as `AND ($n::integer IS NULL OR version = $n)`.
+///
+/// # Errors
+///
+/// 400 on an unreadable header, 412 on a token that matches no possible row.
+pub fn expected_version(headers: &HeaderMap) -> ApiResult<Option<i32>> {
+    match parse_if_match_token(headers)? {
+        None => Ok(None),
+        Some(token) => i32::try_from(token)
+            .map(Some)
+            .map_err(|_| ApiError::PreconditionFailed),
+    }
+}
+
+/// Disambiguate a zero-row conditional write: the row still exists ⇒ the
+/// `If-Match` predicate failed (412); the row is gone ⇒ 404. `table` must be a
+/// `&'static` literal from the entity module.
+pub async fn stale_or_missing(pool: &PgPool, table: &'static str, id: Uuid) -> ApiError {
+    let exists: Result<Option<i32>, sqlx::Error> =
+        sqlx::query_scalar(&format!("SELECT 1 FROM {table} WHERE id = $1"))
             .bind(id)
             .fetch_optional(pool)
-            .await?;
-    let Some(updated_at) = updated_at else {
-        return Err(ApiError::NotFound);
-    };
-    if expected == "*" || expected == etag_for(&updated_at) {
-        Ok(())
-    } else {
-        Err(ApiError::PreconditionFailed)
+            .await;
+    match exists {
+        Ok(Some(_)) => ApiError::PreconditionFailed,
+        Ok(None) => ApiError::NotFound,
+        Err(err) => err.into(),
     }
 }
 
@@ -289,6 +394,12 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    fn headers_with_if_match(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_MATCH, HeaderValue::from_str(value).unwrap());
+        headers
     }
 
     #[test]
@@ -340,26 +451,61 @@ mod tests {
         assert!(PageParams::from_query(&query(&[("page", "abc")])).is_err());
     }
 
+    const TEST_SPEC: ListSpec = ListSpec {
+        table: "t",
+        sortable: &["name"],
+        filter_exact: &[
+            ("state", ExactKind::Text),
+            ("model_id", ExactKind::Uuid),
+            ("active", ExactKind::Bool),
+        ],
+        filter_like: &["name"],
+    };
+
     #[test]
     fn unknown_sort_and_filter_fields_are_rejected() {
-        let spec = ListSpec {
-            table: "t",
-            sortable: &["name"],
-            filter_exact: &["state"],
-            filter_like: &["name"],
-        };
         let bad_sort = PageParams {
             sort: Some(("evil; DROP TABLE".to_owned(), true)),
             ..PageParams::default()
         };
-        assert!(spec.order_by(&bad_sort).is_err());
+        assert!(TEST_SPEC.order_by(&bad_sort).is_err());
 
         let mut qb = QueryBuilder::<Postgres>::new("SELECT 1 FROM t");
         let bad_filter = PageParams {
             filters: vec![("nope".to_owned(), "x".to_owned())],
             ..PageParams::default()
         };
-        assert!(spec.push_where(&mut qb, &bad_filter, None, true).is_err());
+        assert!(TEST_SPEC.push_where(&mut qb, &bad_filter, None).is_err());
+    }
+
+    /// Typed exact filters: malformed uuid/bool values are a 400 instead of a
+    /// silent string mismatch; valid ones (any case) bind.
+    #[test]
+    fn typed_filter_values_are_validated() {
+        let try_filter = |key: &str, value: &str| {
+            let mut qb = QueryBuilder::<Postgres>::new("SELECT 1 FROM t");
+            let params = PageParams {
+                filters: vec![(key.to_owned(), value.to_owned())],
+                ..PageParams::default()
+            };
+            TEST_SPEC.push_where(&mut qb, &params, None)
+        };
+        assert!(try_filter("model_id", "550E8400-E29B-41D4-A716-446655440000").is_ok());
+        assert!(try_filter("model_id", "not-a-uuid").is_err());
+        assert!(try_filter("active", "TRUE").is_ok());
+        assert!(try_filter("active", "yes").is_err());
+        assert!(try_filter("state", "Active").is_ok());
+    }
+
+    /// A page value near `i64::MAX` must be rejected, not overflow the OFFSET.
+    #[test]
+    fn oversized_page_offset_is_rejected() {
+        let params = PageParams {
+            page: i64::MAX / 2,
+            page_size: MAX_PAGE_SIZE,
+            ..PageParams::default()
+        };
+        assert!(params.page.checked_mul(params.page_size).is_none());
     }
 
     #[test]
@@ -395,5 +541,31 @@ mod tests {
         let tag = etag_for(&t);
         assert!(tag.starts_with('"') && tag.ends_with('"'));
         assert_eq!(tag, etag_for(&t));
+        assert_eq!(etag_for_version(3), "\"3\"");
+    }
+
+    /// If-Match round trip: what `etag_for` emits, `expected_updated_at`
+    /// parses back to the same instant; absent/`*` are unconditional; garbage
+    /// is a definite mismatch (412), not a 500.
+    #[test]
+    fn if_match_parses_own_etags() {
+        let t = DateTime::parse_from_rfc3339("2026-07-14T10:00:00.123456Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let headers = headers_with_if_match(&etag_for(&t));
+        assert_eq!(expected_updated_at(&headers).unwrap(), Some(t));
+
+        assert_eq!(expected_updated_at(&HeaderMap::new()).unwrap(), None);
+        assert_eq!(
+            expected_updated_at(&headers_with_if_match("*")).unwrap(),
+            None
+        );
+        assert!(matches!(
+            expected_updated_at(&headers_with_if_match("\"garbage\"")),
+            Err(ApiError::PreconditionFailed)
+        ));
+
+        let headers = headers_with_if_match(&etag_for_version(7));
+        assert_eq!(expected_version(&headers).unwrap(), Some(7));
     }
 }

@@ -93,4 +93,20 @@ mod tests {
             "password_hash leaked into the schema"
         );
     }
+
+    /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a
+    /// DTO change that skipped regeneration silently reintroduces the very
+    /// schema drift (gap G1) this module exists to prevent. The client-side
+    /// half (`generated.ts`) is guarded by a CI `gen:api` diff step.
+    #[test]
+    fn committed_openapi_json_is_current() {
+        let committed: serde_json::Value = serde_json::from_str(include_str!("../openapi.json"))
+            .expect("parse committed openapi.json");
+        let current =
+            serde_json::to_value(ApiDoc::openapi()).expect("serialize live OpenAPI document");
+        assert_eq!(
+            committed, current,
+            "openapi.json is stale — regenerate: cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json && cd client && npm run gen:api"
+        );
+    }
 }
