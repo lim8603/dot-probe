@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **디자인 이터레이션 게이트(#081)** — TASK-141(ADR-020 스펙/IA/시안 정식 반영)은 Master 명시 신호 전까지 보류. TASK-058A~E 유지. **다음: 디자인 시안 반복 → TASK-141 → TASK-058A**. #082는 문서/검증/CI 정합화만 수행(코드 기능 변경 없음). |
-| 상태 | **Green** — #082 MS-007 상태/evidence/CI 정합화 완료. #081 디자인 이터레이션 게이트, #080 ADR-020(Layout/Solution/Bundle 도메인 모델), #079 Fable 5 전반 리뷰(RSK-014 + TASK-138~140), #078 TASK-058 분해(A~E). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **TASK-141 착수 확정(#086 게이트 해제)** — 다음 세션(#087) 첫 작업 = design_decisions §1~13 캐노니컬 반영(ia_map/ui_spec/domain_model). 이후 TASK-058A~E → 솔루션 그룹 → 관제 상세(구현 전략 = 순차 구현+JIT 시안, design_decisions §13). |
+| 상태 | **Green** — #086 **1차 뎁스 시안 16페이지 완성(전수 리뷰 클린)** + 결정 §11~13 확정 + **디자인 이터레이션 모드(#081~#086) 종료·TASK-141 게이트 해제**. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-08 |
+| 마지막 갱신일 | 2026-07-14 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-08_003.md (#084) |
+| 참조 세션 로그 | session_2026-07-14_001.md (#086) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
@@ -42,12 +42,12 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #078 **TASK-058 분해**: 과대범위(솔루션 관리 뷰 = §3.1 4개 대영역)를 **TASK-058A~E**로 분해 — 058A(공통 CRUD 프레임+기준정보 셸, 서버 페이지네이션 계약 포함) → 058B(사용자) → 058C(장비·SW) → 058D(로봇·페이로드) → 058E(라이프사이클). OTA·Order 시뮬·작업지시서(TASK-137)·레이아웃 CRUD(TASK-059)는 범위 외/후속. 착수 전 정합에서 **갭 G1(서버 list 11종 페이지네이션 부재)** 발견 → 058A에 포함키로 결정(Master). 이번 세션은 분해 반영만(task_registry/milestone/state). **다음(#079) = TASK-058A 착수.** 직전 #077 TASK-136(users+auth) Done. 과거 서사는 [state_archive.md](state_archive.md).
+**Build Phase — MS-007 Solution Client (Green).** 디자인 이터레이션(#081~#086) 종료 — **1차 뎁스 시안 16페이지 완성·리뷰 클린(#086)**, 확정 결정은 `design_decisions_solution_client.md` §1~13 누적. **다음(#087) = TASK-141**(캐노니컬 ia_map/ui_spec/domain_model 반영) → TASK-058A~E(기준정보, 갭 G1 페이지네이션 포함) → 솔루션 → 관제, **순차 구현 + JIT 시안**(§13). 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** MS-007 Solution Client 진행(#076) — Slice 0 + Foundation Sprint(P1~P4) 완료. **다음 = Storybook→Claude Design→Claude Code 연동 프로세스, 이후 기능 뷰.**
+- **현재:** MS-007 Solution Client — **1차 뎁스 시안 16페이지 완성(#086)**, 확정 결정 = `design_decisions_solution_client.md` §1~13. **다음 = TASK-141(캐노니컬 반영, #087) → TASK-058A~E(기준정보) → 솔루션 → 관제** (순차 구현 + JIT 시안).
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -58,7 +58,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-141** | **ADR-020 반영 — 레이아웃/솔루션/번들 스펙·IA·시안 정합** | Master + Lux | **Planned (#080 신설)** | 2026-07-03 | ui_spec §2.1/2.2/3.1/§4 + domain_model(Map/Overlay/RunBundle) + ia_map(맵 그룹·현장 뷰) + Claude Design 맵/현장 프레임 추가 요청. 데이터모델 상세는 이월. **058A ⓪ IA 스파이크 소프트 선행** |
+| **TASK-141** | **design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model)** | Master + Lux | **착수 확정 — #087 첫 작업 (게이트 해제 #086)** | 2026-07-14 | ① ia_map 신설(3섹션 IA) ② ui_spec 개정(§2 IA·§3.2 관제·벤치마크→비교 이동·배포 하이브리드·기준정보 패턴) ③ domain_model(핀 통일 Map/Overlay/RunBundle + 규칙 + 조직=중립 라벨). ADR-020(개정)·021·022 정합. 데이터모델 상세 이월 |
 | **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Planned (TASK-141 뒤 착수)** | 2026-07-03 | ⓪ IA 스파이크(ADR-020 하: 맵/현장 포함) ① 서버 list 페이지네이션 계약(G1) ② 클라 `useCrudResource`(CRUD+페이징·정렬·필터+Optimistic Locking+toast) ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 서버 정렬/필터 배선 ⑤ `/solutions` 허브 + SideNav + `solution` i18n. dep TASK-057/136 충족 |
 | **TASK-058B~E** | **기준정보 엔티티 뷰 + 라이프사이클** | Lux | **Planned** | 2026-07-03 | 058B 사용자 / 058C 장비·SW / 058D 로봇·페이로드 / 058E 솔루션 라이프사이클. 전부 058A(공통 프레임) 의존. 상세 = `task_registry.md` |
 | **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
@@ -77,6 +77,10 @@
 
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
+
+**⭐ 다음 시작점(#087) = TASK-141 착수 (게이트 해제 #086, Master 명시 신호).** `03_design_artifacts/design_decisions_solution_client.md` **§1~13**(SSOT)을 캐노니컬에 반영: ① **ia_map 신설**(운영 관제·규칙·분석 / 솔루션 관리·비교·승격·배포 / 기준정보 9종 + 노드별 RBAC·데이터소스) ② **ui_spec 개정**(§2 IA·§3.2 관제 개편·§3.4 벤치마크→솔루션>비교 이동·배포=하이브리드·기준정보 패턴 카탈로그) ③ **domain_model 개정**(핀 통일 Map/Overlay/RunBundle + 규칙(OrderPattern) 노출 + 조직=용도 중립 라벨). ADR-020(핀 통일 개정본)·ADR-021/022와 정합 확인. 완료 후 → **TASK-058A**(착수 직전 JIT 시안 2장: CRUD 폼 프레임·버전/승인 계보).
+
+**✅ 완료(#086) — 1차 뎁스 시안 완성 + 게이트 해제.** #085 이월 해소(수정 5건 확인·§11 확정 3건·Claude Design 18파일 정리) + 미제작 6종(규칙/분석/솔루션 관리/비교/승격/배포) 프롬프트→제작→**전수 리뷰 클린** + §12 확정(벤치마크=비교 소속·배포=하이브리드·조직=중립 라벨) + 다듬기 4건 재검증 + **구현 전략 §13**(순차 구현 로그인→기준정보→솔루션→관제 + JIT 시안 — 2차 시안 34건 전량 선행 안 함, 신규 패턴만 착수 직전). 2차 백로그 트리 = 세션 로그 #086. 코드 변경 0.
 
 **✅ 완료(#084) A — CI 정식 수정 2건.** **TASK-147** Done(`ci.yml`에 chromium 설치, storybook vitest=실제 Chromium) + **TASK-148** Done(`safety_thread::brake_binding_engages_on_estop` heartbeat 폴링으로 결정론화). develop CI 전 잡 그린 검증.
 
@@ -107,6 +111,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #086 (2026-07-14, 1차 뎁스 완성 + TASK-141 게이트 해제)**: 로그인 이후 1차 뎁스 16페이지 시안 완성·리뷰 클린. 확정 = design_decisions **§11**(배경 미리보기=배경만·딥링크 헤더 "운영"·초기 위치) / **§12**(벤치마크 비교=솔루션>비교·**배포=하이브리드**·**조직=용도 중립 라벨**) / **§13**(구현 전략 = 순차 구현+JIT 시안). **#087 첫 작업 = TASK-141**(§1~13 → ia_map 신설+ui_spec+domain_model, ADR-020 개정본·021·022 정합). 2차 뎁스 백로그 트리(34건·★14) = 세션 로그 #086. Claude Design "프로브"는 현행 세트 16파일로 정리됨.
 - **세션 #083 (2026-07-08, 작업 명령 도메인 설계)**: 관제 메뉴 검토 → 작업 명령 도메인 전체 설계. **VDA5050 3.0=L0 경계, 우리 도메인 L1~L4.** 기존 `Order`/`Mission`/`Task` 3-tier 채택(새 타입 없음), 신규는 `JobTemplate`+`MissionGroup`/`CompositeRobot`. 고정작업(primitive)/지시작업(pack-ref). **폭발반경 스캔 = 재작업 거의 없음**(캐노니컬 domain_model이 ResourceLease(Elevator)·WorkInstructionPack·EnergySchedule 등 ~80% 보유). 산출: `task_command_use_cases/blast_radius/design_decisions/domain_model`(4종) + **ADR-021/022 + ADR-002 Amendment** + 도메인사전 8종 + 정합 백로그 **TASK-142~146**(AB-4→137 흡수). 도메인 초안은 큰 줄기만 확정(속성=구현 때). 캐노니컬 편입은 TASK-141 게이트. 코드 변경 0.
 - **세션 #082 (2026-07-08, 정합성/검증/CI 보완)**: MS-007 registry/detail 상태를 In Progress로 정렬하고 TASK-057 Done(#076)을 반영. `verification_evidence.md`에 최근 Green 검증(`cargo test`, fmt/clippy, client build/lint/Vitest, Storybook build)을 EV-001~006으로 승격. CI client job에 `npx vitest run` 추가. 코드 기능 변경 없음.
 - **세션 #080 (2026-07-03, ADR-020 결정)**: 시안(Claude Design "프로브") 검토 → 맵/레이아웃 누락 발견 → 솔루션↔레이아웃 도메인 재정련. **ADR-020 Accepted**: 하이브리드 레이아웃 · 재사용=복사 · 현장당 단일라이브+게이트=전환 · Draft참조/Live=불변 Run Bundle · 배경 불변+해시핀 · 게이트 Layout Integrity. **TASK-141**(스펙/IA/시안 반영) 신설. 다음 = TASK-141 → TASK-058A. 코딩 없음.

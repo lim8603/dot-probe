@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress (디자인 이터레이션)** — #084 SideNav IA 확정(운영 3 + 기준정보 9) + ADR-020 핀 통일 개정 + 기준정보 UI 패턴 카탈로그(§10). **TASK-141 착수는 Master 명시 신호 전까지 보류.** 확정 결정은 [design_decisions_solution_client.md](../../../03_design_artifacts/design_decisions_solution_client.md) §7~10에 누적 |
-| 마지막 갱신일 | 2026-07-08 (#084) |
-| 참조 세션 로그 | session_2026-07-08_003.md (#084) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #086 **1차 뎁스 시안 16페이지 완성(리뷰 클린)** + 구현 전략 확정(순차 구현+JIT 시안, §13) + **TASK-141 게이트 해제(다음 세션 착수)**. 확정 결정 = [design_decisions_solution_client.md](../../../03_design_artifacts/design_decisions_solution_client.md) §1~13 |
+| 마지막 갱신일 | 2026-07-14 (#086) |
+| 참조 세션 로그 | session_2026-07-14_001.md (#086) |
 
 ---
 
@@ -23,8 +23,8 @@
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
-| TASK-141 | ADR-020 반영 (스펙/IA/시안 정합) | MS-007 | **Planned (#080 신설)** | 없음 |
-| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | Planned (TASK-141 뒤 착수) | 없음 |
+| TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **착수 확정 — #087 첫 작업 (게이트 해제 #086)** | 없음 |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 (+선행 시안 2장: 폼 프레임·버전/승인 계보) | MS-007 | Planned (TASK-141 뒤 착수) | 없음 |
 | TASK-058B~E | 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클 | MS-007 | Planned | 058A |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
@@ -40,6 +40,8 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #086 | 2026-07-14 | #085 이월 해소 + 1차 뎁스 완성(6종 프롬프트→제작→전수 리뷰 클린) + 결정 §11~13 + **TASK-141 게이트 해제** | MS-007 / 디자인 | 완료 (코드 변경 0) |
+| #085 | 2026-07-09 | 기준정보 9종+AppShell 시안 리뷰(결정위반 2·경계 3·제안 4·확인 1) — 후속 처리는 #086 이월 | MS-007 / 디자인 | 리뷰 완료, 미마감 이월 |
 | #084 | 2026-07-08 | A: CI 정식 수정(TASK-147/148 커밋·CI그린) / B: AppShell 메뉴 완결성 점검 → ADR-020 핀 통일 개정 + SideNav 확정 + 기준정보 패턴 카탈로그(§10) + 9종 프롬프트 | MS-007 / 디자인·CI | 완료 (CI 2건 외 코드 변경 0) |
 | #083 | 2026-07-08 | 작업 명령 도메인 설계(유즈케이스·폭발반경·도메인모델) + ADR 3건 + 도메인사전 + 정합 백로그 등재 | MS-007 / 도메인 | 완료 (코딩 없음) |
 | #082 | 2026-07-08 | MS-007 상태 정합화 + 검증 근거 승격 + CI 프론트 테스트 추가 | 문서/CI | 완료 (코드 기능 변경 없음) |
@@ -58,7 +60,9 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#085) = 기준정보 시안 세부 콘텐츠 다듬기 + 운영 그룹 논의 계속.** 틀(SideNav IA·기준정보 9종 패턴·프롬프트)은 #084에서 완성 → Master가 시안 제작해 오면 DesignSync 임포트→리뷰. 이후 운영 그룹(관제/규칙/분석 뷰 본문) 논의. **TASK-141 게이트 유지.** 미커밋 문서 변경 다수(원할 때 커밋).
+> **⭐ 다음 시작점(#087) = TASK-141 착수 (게이트 해제됨 #086, Master 명시 신호).** `design_decisions_solution_client.md` **§1~13** → ① `ia_map.md` 신설(SideNav 3섹션 IA + 노드별 RBAC/데이터소스) ② `ui_spec` 개정(§2 IA·§3.2 관제 개편·벤치마크→솔루션>비교 이동·배포 하이브리드·기준정보 §3.1 패턴 카탈로그 반영) ③ `domain_model` 개정(Map/Overlay/RunBundle 핀 통일 + 규칙(OrderPattern) 노출 + 조직=중립 라벨). ADR-020(개정본)·021·022 정합. 완료 후 → TASK-058A(착수 직전 시안 2장: CRUD 폼 프레임·버전/승인 계보). **구현 전략 = 순차 구현+JIT 시안(§13)**: 로그인(✅)→기준정보→솔루션→관제, 2차 시안은 신규 패턴만 착수 직전. 2차 백로그 트리(34건·★14) = 세션 로그 #086. 미커밋 문서 변경 다수(원할 때 커밋).
+>
+> **#086 완료 — 1차 뎁스 시안 완성 + 게이트 해제.** A: #085 이월 해소(수정 5건 확인 + §11 확정 3건 + Claude Design 파일 18종 정리). B: 미제작 6종(규칙/분석/솔루션 관리/비교/승격/배포) 프롬프트→제작→전수 리뷰 클린 + §12 확정(벤치마크=비교, 배포=하이브리드, 조직=용도 중립 라벨) + 다듬기 4건 재검증. C: 구현 전략 §13 + TASK-141 게이트 해제. **로그인 이후 1차 뎁스 16페이지 완성.** 코드 변경 0.
 >
 > **#084 완료 — A(CI 정식 수정 TASK-147/148, 커밋·CI그린) + B(대량 디자인 이터레이션).** B: AppShell 메뉴 완결성 점검 → ADR-020 축4·5 **핀 통일** 본문 개정 · SideNav 확정(운영=관제·규칙·분석 / 기준정보 9종=조직·사용자·배경·로봇·장비·페이로드·작업지시서·작업템플릿·SW) · 규칙=솔루션 소유·운영 배치(셀렉터 필수, §1 근거 3접근모드) · 조직=그룹 라벨(테넌시 파킹) · 기준정보 UI 패턴 카탈로그(§10, 2 아키타입)→TASK-058A 입력 · 배경 라벨=역할 기반 · 9종 시안 프롬프트 · KB #12. 결정 누적 = `design_decisions §7~10`.
 >
@@ -66,8 +70,8 @@
 >
 > **#081 — 디자인 이터레이션 모드.** 시안 임포트·리뷰 → SideNav IA 3섹션(운영/솔루션/기준정보) + 관제 뷰(라이브 셀렉터 + 운영현황 통합 타임라인). 확정분은 `design_decisions_solution_client.md` 누적. [[ms007-design-iteration-gate]]
 
-0. **(현재 모드) 디자인 이터레이션** — Master가 시안을 반복 다듬어 옴 → 임포트·리뷰·결정 누적. **TASK-141 착수는 Master "시작해도 됨" 명시 신호 전까지 보류.** ([[claude-design-designsync]], [[design-mockups-always-ask]])
-1. **(신호 시) TASK-141 — 정식 반영** — `design_decisions_solution_client.md` → ia_map(3섹션 IA) + ui_spec §2·§3.2(관제 개편) + domain_model(Map/Overlay/RunBundle). ADR-020 정합. 데이터모델 상세는 이월.
+0. ~~(구 모드) 디자인 이터레이션~~ — **#086 종료.** 게이트 해제, 시안 임포트 루프는 JIT로만 유지 ([[claude-design-designsync]], [[design-mockups-always-ask]])
+1. **(#087 첫 작업) TASK-141 — 정식 반영** — `design_decisions_solution_client.md` §1~13 → ia_map(신설) + ui_spec + domain_model. ADR-020(핀 통일 개정본)·021·022 정합. 데이터모델 상세는 이월.
 2. **이후 TASK-058A — 공통 CRUD 프레임 + 기준정보 셸** — ⓪ IA 스파이크(ADR-020 하: 맵/현장 포함) ① 서버 페이지네이션 계약(G1) ② `useCrudResource` ③ 폼 다이얼로그(rhf+zod) ④ CrudTable 정렬/필터 ⑤ `/solutions` 허브 + SideNav 서브 + `solution` i18n. 클라 공통 기반(apiClient+CrudTable+RBAC+i18n+AppShell) + dev 프록시(`/api`→:8080) 완비.
 2. **TASK-137(work_instructions)** 후속 — AGI 해석형 상세 가이드(승인/해시/콘텐츠 UX).
 3. **환경:** dev 데이터티어 = `deploy/` compose(postgres, Docker Desktop). serve env: `DATABASE_URL`·`OTA_PUBLIC_KEY`·`JWT_SECRET`(≥32B)·`PROTOC`·부트스트랩 `BOOTSTRAP_ADMIN_USERNAME/PASSWORD`. 프론트 = Windows nvm node v24([[frontend-build-via-wsl]]).
@@ -81,6 +85,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#086 (2026-07-14)**: **1차 뎁스 완성 + 게이트 해제 세션.** #085 리뷰 결과 반영 확인(수정 5건, 결정위반 0) → 신규 관찰 3건 확정(§11: 배경 미리보기=배경만 / 딥링크 헤더 "운영" / "실측"=런타임→"초기 위치") → Claude Design 정리 18파일(빈 파일·쇼케이스 래퍼 6·구 IA SolutionHub+HubCard·탐색 잔재·스크린샷) → 미제작 6종 프롬프트 제작·전달 → Master 제작 후 전수 리뷰(§12: 벤치마크 비교=솔루션>비교 / **배포=하이브리드**(소속 솔루션 칩·필터+"솔루션에서 채우기") / **조직=용도 중립 그룹 라벨**(고객사 고정 아님, 계층은 파킹)) → 다듬기 4건(GatePanel props·레이더 3축·핀 버전 연동·"기능" 통일) 재검증 완료 → **구현 전략 §13**(순차 구현+JIT 시안, 2차 시안 전량 선행 ✗) → **TASK-141 게이트 해제(다음 세션 착수)**. 2차 백로그 트리 34건(★14) 세션 로그 기록. 코드 변경 0.
 - **#084 (2026-07-08)**: **A(CI) + B(디자인 이터레이션 대량).** A: TASK-147(vitest chromium)·TASK-148(brake 테스트 heartbeat 결정론화) 커밋·push·CI 전잡 그린. B: AppShell 왼쪽 메뉴 적절성 검토가 근본 논의로 확대 → **ADR-020 축4·5 핀 통일 본문 개정**(구현 전이라 Amendment 아닌 직접 개정, KB #12-(1)). SideNav "3섹션=3서버"→**3접근모드** 재정식화(규칙 소유≠섹션 노출 계기). **규칙**=솔루션 소유·운영 배치·셀렉터 필수·Run Bundle 핀. **조직**=그룹/식별 라벨(격리 아님, 테넌시 파킹, 시뮬 서버 고객 데이터셋 그룹화 근거). **배경** 라벨=역할 기반(소스/표현 중립). **기준정보 UI 패턴 카탈로그**(§10): 2 아키타입(A 단일/B 레퍼런스+인스턴스)+2 서브(버전계보/인스턴스 딥링크), 기준정보=존재/운영=런타임. RobotMasterDetail=Pattern B 레퍼런스 확인. 9종 시안 프롬프트 작성(2 베이스+엔티티 스펙). 문서: ADR-020·design_decisions §4/5/7~10·adr_registry·KB #12. 코드 변경=CI 2건뿐.
 - **#083 (2026-07-08)**: **작업 명령 도메인 설계 세션.** 관제 메뉴 검토 → "작업/작업지시서=기준정보?" 논의 → 작업(Order/Mission)=운영 / 작업지시서(Pack)=기준정보 분할. Capability(ADR-002)↔Task type↔Pack 체인 + 고정작업(primitive)/지시작업(pack-ref) 축. VDA5050 **3.0** 확정을 L0 경계로, 우리 도메인 L1~L4. 다중스텝/군집/크로스맵 유즈케이스로 stress test → **UC 31종 카탈로그**. **폭발반경 스캔**(병렬 Explore 3전선): 재작업 거의 없음 — ADR-002 Capabilities·Task DAG·payload_instances·work_instruction 스키마·ResourceLease(Elevator)·VDA5050 "3.0" 스탬프 이미 존재. **AB-7 해소**: 실코드 확인 → 기존 `Order`/`Mission`/`Task` 3-tier 채택, 새 JobOrder 폐기, 신규는 JobTemplate+MissionGroup만. 캐노니컬 domain_model이 이미 ~80% 보유. **ADR 3건 승격**(021 레이어링/022 크로스맵/002 Amendment) + 도메인사전 8종 + 정합 백로그 TASK-142~146(AB-4→137 흡수). 4문서 신규. 코드 변경 0. Master 방향: 포괄 모델 지금 수립(v1 최소화 아님), 도메인 초안은 이대로 두고 구현 때 다듬기.
 - **#082 (2026-07-08)**: 분석 결과 중 즉시 적용 가능한 1/3/4 항목 반영. MS-007 registry/detail 상태를 In Progress로 정합화하고 TASK-057 Done(#076)을 반영. `verification_evidence.md`에 EV-001~006 추가(cargo test/fmt/clippy, client build/lint/Vitest, Storybook build, WASM 로컬 deferred). CI client job에 `npx vitest run` 추가. `npx vitest run` 재검증 통과(9 files / 44 tests). 코드 기능 변경 없음.
@@ -111,6 +116,8 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #086 | 2026-07-14 | 1차 뎁스 16페이지 완성(신규 6종)·전수 리뷰 클린 · §11~13 확정(배경 미리보기=배경만·운영 헤더·초기 위치·벤치마크=비교·배포 하이브리드·조직 중립·구현 전략 JIT) · Claude Design 18파일 정리 · **TASK-141 게이트 해제** |
+| #085 | 2026-07-09 | 기준정보 9종+AppShell 시안 리뷰 — 지적 10건 도출(#086에서 해소) |
 | #084 | 2026-07-08 | A: CI 정식 수정(TASK-147/148 커밋·그린) / B: AppShell 메뉴 → ADR-020 핀 통일 개정 · SideNav 확정(운영3+기준정보9) · 규칙=솔루션소유·운영배치 · 조직=그룹라벨 · 기준정보 패턴 카탈로그 §10 · 9종 프롬프트 · KB #12 |
 | #083 | 2026-07-08 | 작업 명령 도메인 설계 — UC 31종·폭발반경·도메인모델 초안 · ADR-021/022/002A · 도메인사전 8종 · 정합 백로그 TASK-142~146 |
 | #082 | 2026-07-08 | MS-007 상태 정합화 · verification_evidence EV 승격 · CI Vitest 추가 |
