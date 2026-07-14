@@ -24,8 +24,8 @@
 |---------|------|----------------|------|--------|
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
 | TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **Done (#087)** — ia_map v1.0 + ui_spec v2.0 + domain_model v1.2 + adr_registry 표기 | 없음 |
-| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | **Review (#087 구현 완료)** — 스키마 우선 계약+G1 페이지네이션+낙관 잠금+클라 프레임+3섹션 셸+장비 레퍼런스. 실DB 47·vitest 50 그린 | Sage 리뷰 |
-| TASK-058B | 사용자 관리 뷰 (+실서버 브라우저 E2E) | MS-007 | Planned — 058A 리뷰 후 | 058A 리뷰 |
+| TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | **Done (#087, Sage Review Pass)** — 리뷰 Top10+다듬기 반영(원자 If-Match·version ETag·타입형 필터·설정 메뉴 복원 등). 실DB 47·vitest 51 그린 | 없음 |
+| TASK-058B | 사용자 관리 뷰 (+실서버 브라우저 E2E + useCrudEditDialog 추출) | MS-007 | **Planned — #088 첫 작업** | 없음 |
 | TASK-058B~E | 사용자 / 장비·SW / 로봇·페이로드 / 라이프사이클 | MS-007 | Planned | 058A |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |

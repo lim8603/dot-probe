@@ -18,8 +18,8 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-141 Done + TASK-058A 구현 완료(Review, #087)** — 공통 CRUD 프레임(서버 페이지네이션 계약+낙관 잠금+스키마 우선 코드젠 / useCrudResource+CrudFormDialog+CrudTable / 3섹션 셸+장비 레퍼런스 뷰). **다음 = 058A Sage 리뷰 → TASK-058B(사용자)** → 058C~E → 솔루션 그룹 → 관제 상세(§13). |
-| 상태 | **Green** — #087 **TASK-141 완료 + JIT 시안 2장 리뷰 클린 + TASK-058A 구현 완료**(서버 실DB 47 tests·클라 build/lint/vitest 50 그린). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **TASK-141 Done + TASK-058A Done(#087, Sage Review Pass)** — 공통 CRUD 프레임(원자 If-Match 낙관 잠금+타입형 필터+스키마 우선 코드젠 / useCrudResource+CrudFormDialog+CrudTable / 3섹션 셸+장비 레퍼런스 뷰). **다음 = TASK-058B(사용자, 실서버 브라우저 E2E 포함)** → 058C~E → 솔루션 그룹 → 관제 상세(§13). |
+| 상태 | **Green** — #087 **TASK-141 + JIT 시안 2장 + TASK-058A 완주**(Sage /code-review high: 41후보→C17/P6/R4 → Top10+다듬기 반영, 서버 실DB 47·클라 51 tests 그린). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -78,7 +78,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#088) = TASK-058A Sage 리뷰(/code-review) → TASK-058B(사용자 관리 뷰) 착수.** 058B = 공통 프레임 계약 최우선 검증(admin-only 게이팅 + IA-Q1 권한 키 + **실서버 브라우저 E2E** — 058A에서 이월). 이후 058C(장비 확장·SW)→058D(로봇·페이로드)→058E(라이프사이클) → 솔루션 그룹 → 관제 상세(§13 순차 구현+JIT).
+**⭐ 다음 시작점(#088) = TASK-058B(사용자 관리 뷰) 착수.** 공통 프레임 계약 최우선 검증: admin-only 게이팅 + IA-Q1 권한 키 결정 + **실서버 브라우저 E2E**(로그인→CRUD→412 충돌 흐름 — 058A 이월) + 2번째 뷰가 나오는 시점에 **useCrudEditDialog 추출**(리뷰 백로그 — 뷰별 etag/conflict 안무 복붙 방지). 이후 058C(장비 확장·SW)→058D(로봇·페이로드)→058E(라이프사이클) → 솔루션 그룹 → 관제 상세(§13 순차 구현+JIT).
+
+**✅ 완료(#087 종반) — TASK-058A Sage 리뷰 + 반영 → Done.** /code-review high(파인더 8앵글 41후보 → 검증 CONFIRMED 17·PLAUSIBLE 6·REFUTED 4). Top10 전부 + 다듬기 반영: **원자 If-Match**(선검사→UPDATE/DELETE WHERE 술어, TOCTOU 소멸) · **version 유래 ETag**(layouts/solutions) · **타입형 필터 ExactKind**(대문자 UUID 무음 0건→네이티브 바인드, 오값=400) · OFFSET checked_mul→400 · **설정 메뉴 SideNav 복원** · 삭제 If-Match+412 UX · 페이지 클램프 · getForEdit 에러 토스트 · **화이트리스트 스윕 테스트**(10 엔드포인트 전 칼럼) · **openapi.json 드리프트 테스트 + CI gen:api 가드** · crud.rs 플레이크 픽스 · DataGrid 참조 안정화·디바운스 클린업·footerCaption 배선 등. 리뷰 백로그(의도적 이월) = 테스트 헬퍼 common 승격·라우트-navConfig 단일화·useCrudEditDialog(058B)·RFC 7232 목록. 검증 = 실DB 47·클라 51 tests 그린. 커밋 분리 원칙 준수(소스/문서 분리 — 직전 혼입은 리뷰 지적으로 기록).
 
 **✅ 완료(#087 후반) — TASK-058A 구현 (커밋 예정, Review 대기).** **Master 결정 2건**: G1 계약 = **스키마 우선**(utoipa ToSchema → `servers/solution/openapi.json` → `npm run gen:api` → `client/src/api/generated.ts`; coding_convention "API 계약" 절 신설) · 기준정보 라우트 = **`/master/*` 확정**(IA-Q4 해소). **서버**: `page.rs`(Paged 봉투·ListSpec 화이트리스트·QueryBuilder — 미허용 sort/filter=400) + ETag/If-Match 낙관 잠금(`PreconditionFailed` 412) → 11종 list 전환 + 8종 ETag, `list_contract.rs` 통합 테스트 2종, **실DB 47 tests 그린**(Docker postgres). **클라**: `useCrudResource` + `CrudFormDialog`(rhf+zod, 시안 정합)+`ConfirmDeleteDialog`+스토리 6종 + CrudTable 컨트롤드 서버 정렬/페이징 + SideNav 3섹션 트리 + 전 IA 노드 라우트(Placeholder) + `solution` i18n ns(한/영/중) + **장비 레퍼런스 뷰**(트레이서 불릿). build/lint/vitest 50 그린. deps 추가: utoipa(서버) · react-hook-form/zod/@hookform/resolvers/openapi-typescript(클라).
 
