@@ -63,7 +63,7 @@
 
 | # | 안티패턴 | 발생 맥락 | 관련 Intent | 관련 Milestone | 교훈 | 출처 |
 |---|---------|----------|-------------|----------------|------|------|
-| 1 | | | `INT-NNN` (해당 시) | `MS-NNN` (해당 시) | | 세션 로그 / ADR / 문서 |
+| 1 | **폼이 못 보는 값을 그대로 되쓰기 = 무언의 데이터 소실** ("lossy round-trip") | 서버 필드가 느슨한 타입(JSONB `Value`, 자유 문자열)인데 폼은 그 부분집합만 렌더 → 저장 시 **폼 상태를 통째로 PUT** 하면, 폼이 표현하지 못한 값이 조용히 사라진다. **#089·#090 리뷰에서 최상위 지적으로 연속 재발**: (a) #089 장비 — 서버 목록 밖 `equipment_type` 을 셀렉트 첫 옵션으로 강제 변환 → 이름만 고친 저장이 타입·제원을 재작성 (b) #089 장비 — 타입 전환 시 구 타입 제원이 폴백 JSON 에 잔류·enum 밖 저장값이 첫 옵션으로 덮임 (c) #090 로봇 — `asStringArray` 가 비문자열 능력(`{name,max_kg}`)을 필터 → 되쓰기에서 삭제 (d) #090 페이로드 — 런타임 필드(usage_count·last_*)를 폼이 안 다뤄 기본값으로 덮일 뻔 | INT-005 | MS-007 | **원칙: 폼은 자기가 못 보는 값의 소유자가 아니다.** 저장 시 **원본 보존 병합**이 기본값 — 편집 진입 시점의 원본을 잡아두고(`useState`, ref 는 lint `react-hooks/refs` 위반), 폼이 표현한 부분만 덮고 나머지는 원본 그대로 되돌려 보낸다(`capabilityList.mergeCapabilities` / `specsToProperties(base)` / 런타임 필드 패스스루). **적발 신호 3종**: (i) `filter(v => typeof v === 'string')` 류로 좁힌 값을 그대로 다시 PUT (ii) 서버 enum/목록 밖 저장값을 UI 기본값으로 "정규화" (iii) 폼에 없는 필드가 DTO 에서 리터럴/기본값으로 채워짐. **함께 볼 것**: 검증 규칙도 필드 타입에 종속 — `SPEC_NUMBER_RE`(장비 제원 f64, 소수 허용)를 int32 카운트(`max_usage`)에 재사용해 "3.7"이 서버까지 가 원인 불명 422 (#090). 공용 정규식은 **어느 타입을 위한 것인지** 이름·주석에 박아라 | 세션 로그 #089·#090 (Sage /code-review high), `client/src/features/master/capabilityList.ts`, `components/CrudForm/schemaSpec.ts` |
 
 ---
 
