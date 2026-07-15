@@ -19,6 +19,8 @@ import FleetView from './features/fleet/FleetView';
 import EquipmentsView from './features/master/EquipmentsView';
 import UsersView from './features/master/UsersView';
 import SwPackagesView from './features/master/SwPackagesView';
+import RobotsView from './features/master/RobotsView';
+import PayloadsView from './features/master/PayloadsView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -123,12 +125,27 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* 로봇·페이로드 — Pattern B 레퍼런스+인스턴스 2-tier (TASK-058D). */}
+              <Route
+                path="master/robots"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <RobotsView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="master/payloads"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <PayloadsView />
+                  </ProtectedRoute>
+                }
+              />
               {(
                 [
                   ['organizations', 'nav.organizations'],
                   ['backgrounds', 'nav.backgrounds'],
-                  ['robots', 'nav.robots'],
-                  ['payloads', 'nav.payloads'],
                   ['work-instructions', 'nav.workInstructions'],
                   ['job-templates', 'nav.jobTemplates'],
                 ] as const

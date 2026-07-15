@@ -158,5 +158,130 @@
       "all": "전체"
     },
     "filterPlaceholder": "사용자명으로 검색…"
+  },
+  "common": {
+    "runtimeLink": "운영"
+  },
+  "robots": {
+    "title": "로봇",
+    "filterPlaceholder": "모델명으로 검색…",
+    "columns": {
+      "name": "모델",
+      "manufacturer": "제조사",
+      "type": "타입",
+      "capabilities": "능력",
+      "createdAt": "등록일"
+    },
+    "detail": {
+      "manufacturer": "제조사",
+      "type": "타입",
+      "kinematics": "기구학",
+      "localization": "측위 전략",
+      "noCapabilities": "등록된 능력이 없습니다"
+    },
+    "form": {
+      "createTitle": "로봇 모델 추가",
+      "editTitle": "로봇 모델 편집",
+      "name": "모델명",
+      "manufacturer": "제조사",
+      "type": "타입",
+      "capabilities": "능력",
+      "capabilitiesHelp": "Enter로 능력을 추가합니다 (예: lift, tow, conveyor)",
+      "kinematics": "기구학 모델",
+      "localization": "측위 전략",
+      "capabilityParams": "능력 파라미터 (JSON)",
+      "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다",
+      "lastEdited": "마지막 수정: {{when}}"
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "json": "JSON 객체 형식이어야 합니다"
+    },
+    "instances": {
+      "title": "인스턴스 (실물 유닛)",
+      "caption": "실물 로봇 개체를 등록합니다. 초기 위치(시드 pose)·측위 상태·실시간 위치는 운영(관제)에서 지정·확인합니다.",
+      "inherited": "모델 상속",
+      "overridden": "재정의 {{count}}",
+      "columns": {
+        "serial": "시리얼",
+        "override": "능력",
+        "registeredAt": "등록일",
+        "runtime": "운영"
+      },
+      "form": {
+        "createTitle": "인스턴스 추가 — {{model}}",
+        "editTitle": "인스턴스 편집",
+        "serial": "시리얼 번호",
+        "serialHelp": "실물 유닛을 식별하는 고유 시리얼",
+        "override": "능력 재정의",
+        "overrideHelp": "비워 두면 모델 능력을 그대로 상속합니다"
+      },
+      "validation": {
+        "serialRequired": "필수 항목입니다"
+      }
+    }
+  },
+  "payloads": {
+    "title": "페이로드",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "weight": "중량",
+      "material": "재질",
+      "tracking": "개체 추적",
+      "createdAt": "등록일"
+    },
+    "tracking": {
+      "on": "추적함",
+      "off": "추적 안 함"
+    },
+    "detail": {
+      "weight": "중량",
+      "volume": "부피",
+      "material": "재질"
+    },
+    "form": {
+      "createTitle": "페이로드 타입 추가",
+      "editTitle": "페이로드 타입 편집",
+      "name": "이름",
+      "weight": "중량 (kg)",
+      "volume": "부피 (m³)",
+      "material": "재질",
+      "handlingNotes": "취급 주의사항",
+      "instanceTracking": "개체를 시리얼로 추적",
+      "lastEdited": "마지막 수정: {{when}}"
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "number": "숫자만 입력할 수 있습니다"
+    },
+    "instances": {
+      "title": "개체 (인스턴스)",
+      "caption": "추적 대상 개체를 등록합니다. 사용 이력·마지막 위치·마지막 로봇은 운영(관제)에서 갱신·확인합니다.",
+      "notTracked": "이 타입은 개체 추적을 하지 않습니다. 추적하려면 타입 편집에서 \"개체를 시리얼로 추적\"을 켜세요.",
+      "columns": {
+        "serial": "시리얼",
+        "state": "상태",
+        "registeredAt": "등록일",
+        "runtime": "운영"
+      },
+      "states": {
+        "Active": "활성",
+        "Quarantined": "격리",
+        "Retired": "폐기"
+      },
+      "form": {
+        "createTitle": "개체 추가 — {{type}}",
+        "editTitle": "개체 편집",
+        "serial": "시리얼 번호",
+        "state": "상태",
+        "maxUsage": "최대 사용횟수",
+        "maxUsageHelp": "선택 — 소진 관리를 위한 상한 (비우면 무제한)"
+      },
+      "validation": {
+        "serialRequired": "필수 항목입니다",
+        "number": "숫자만 입력할 수 있습니다"
+      }
+    }
   }
 }

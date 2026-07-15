@@ -82,6 +82,10 @@ export interface CrudTableProps {
   onSortModelChange?: (model: GridSortModel) => void;
   /** 툴바 우측(추가 버튼 왼쪽) 슬롯 — 필터 입력 등 */
   toolbarSlot?: ReactNode;
+  /** 행 클릭 — 지정 시 행이 클릭 가능해진다(마스터-디테일 레퍼런스 선택, Pattern B). */
+  onRowClick?: (id: string | number) => void;
+  /** 현재 선택된 행 id — 지정 시 해당 행을 강조한다(`onRowClick` 과 함께 사용). */
+  selectedRowId?: string | number | null;
 }
 
 /**
@@ -107,6 +111,8 @@ export default function CrudTable({
   sortModel,
   onSortModelChange,
   toolbarSlot,
+  onRowClick,
+  selectedRowId,
 }: CrudTableProps) {
   const { t } = useTranslation('common');
   const [internalPagination, setInternalPagination] = useState<GridPaginationModel>({
@@ -168,7 +174,20 @@ export default function CrudTable({
           loading={loading}
           disableRowSelectionOnClick
           autoHeight
-          sx={{ border: 0 }}
+          onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
+          getRowClassName={(params) =>
+            selectedRowId != null && params.id === selectedRowId ? 'crud-row--selected' : ''
+          }
+          sx={{
+            border: 0,
+            ...(onRowClick && {
+              '& .MuiDataGrid-row': { cursor: 'pointer' },
+            }),
+            '& .crud-row--selected': {
+              bgcolor: 'action.selected',
+              '&:hover': { bgcolor: 'action.selected' },
+            },
+          }}
         />
       </Box>
     </RowActionsContext.Provider>

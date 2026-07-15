@@ -1,0 +1,249 @@
+import { useCallback, useMemo, useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { Box, Chip, MenuItem, TextField, Typography } from '@mui/material';
+import type { GridColDef } from '@mui/x-data-grid';
+import { useTranslation } from 'react-i18next';
+import CrudTable from '../../components/CrudTable/CrudTable';
+import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
+import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
+import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
+import { useCrudResource } from '../../hooks/useCrudResource';
+import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
+import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { type components } from '../../api/types';
+
+type Payload = components['schemas']['Payload'];
+type PayloadInstance = components['schemas']['PayloadInstance'];
+type UpsertPayloadInstance = components['schemas']['UpsertPayloadInstance'];
+
+/** 등록 시점에 설정 가능한 개체 상태 — 런타임 전이(사용/소진)는 운영이 갱신한다. */
+const STATES = ['Active', 'Quarantined', 'Retired'] as const;
+
+interface InstanceFormValues {
+  serial_number: string;
+  state: string;
+  max_usage: string;
+}
+
+const EMPTY_FORM: InstanceFormValues = { serial_number: '', state: 'Active', max_usage: '' };
+
+/**
+ * 페이로드 개체(인스턴스) 하위 목록 — 선택된 타입에 속한 개체만 보인다
+ * (`payload_id` 필터). Pattern B 인스턴스 tier.
+ *
+ * 등록 시점 정보(시리얼·상태·최대 사용횟수)만 편집한다. 사용 이력(usage_count)·
+ * 마지막 위치·마지막 로봇·마지막 추적 시각은 런타임 값이라 기준정보에서 복제하지
+ * 않고 "운영" 딥링크로만 연결한다(§11.3).
+ */
+export default function PayloadInstancePanel({
+  payload,
+  canWrite,
+}: {
+  payload: Payload;
+  canWrite: boolean;
+}) {
+  const { t, i18n } = useTranslation('solution');
+  const crud = useCrudResource<PayloadInstance, UpsertPayloadInstance>('payload-instances', {
+    filters: { payload_id: payload.id },
+  });
+  const grid = useCrudGridModels(crud);
+
+  // 폼이 편집하지 않는 런타임 필드는 저장 시 원본을 보존한다.
+  const [originalRuntime, setOriginalRuntime] = useState<Pick<
+    PayloadInstance,
+    'usage_count' | 'last_known_zone_id' | 'last_robot_id' | 'last_tracked_at'
+  > | null>(null);
+
+  const formSchema = useMemo(
+    () =>
+      z
+        .object({
+          serial_number: z.string().trim().min(1, t('payloads.instances.validation.serialRequired')),
+          state: z.string(),
+          max_usage: z.string(),
+        })
+        .superRefine((values, ctx) => {
+          const s = values.max_usage.trim();
+          if (s && !SPEC_NUMBER_RE.test(s)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['max_usage'],
+              message: t('payloads.instances.validation.number'),
+            });
+          }
+        }),
+    [t],
+  );
+  const form = useForm<InstanceFormValues>({
+    resolver: zodResolver(formSchema),
+    defaultValues: EMPTY_FORM,
+  });
+
+  const resetForm = useCallback(
+    (data: PayloadInstance | null) => {
+      setOriginalRuntime(data
+        ? {
+            usage_count: data.usage_count,
+            last_known_zone_id: data.last_known_zone_id,
+            last_robot_id: data.last_robot_id,
+            last_tracked_at: data.last_tracked_at,
+          }
+        : null);
+      form.reset({
+        serial_number: data?.serial_number ?? '',
+        state: data?.state ?? 'Active',
+        max_usage: data?.max_usage != null ? String(data.max_usage) : '',
+      });
+    },
+    [form],
+  );
+  const edit = useCrudEditDialog<PayloadInstance, UpsertPayloadInstance>(crud, resetForm);
+
+  const columns: GridColDef[] = useMemo(
+    () => [
+      { field: 'serial_number', headerName: t('payloads.instances.columns.serial'), flex: 1, minWidth: 160 },
+      {
+        field: 'state',
+        headerName: t('payloads.instances.columns.state'),
+        width: 130,
+        renderCell: (params) => (
+          <Chip
+            label={t(`payloads.instances.states.${String(params.value)}`, {
+              defaultValue: String(params.value),
+            })}
+            size="small"
+            variant="outlined"
+          />
+        ),
+      },
+      {
+        field: 'created_at',
+        headerName: t('payloads.instances.columns.registeredAt'),
+        width: 170,
+        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+      },
+      {
+        field: '_runtime',
+        headerName: t('payloads.instances.columns.runtime'),
+        width: 110,
+        sortable: false,
+        filterable: false,
+        renderCell: (params) => (
+          <InstanceRuntimeLink
+            to={`/fleet?payload=${encodeURIComponent(String(params.row.serial_number))}`}
+          />
+        ),
+      },
+    ],
+    [t, i18n.language],
+  );
+
+  const onSubmit = form.handleSubmit(async (values) => {
+    const runtime = originalRuntime;
+    const body: UpsertPayloadInstance = {
+      payload_id: payload.id,
+      serial_number: values.serial_number,
+      state: values.state,
+      max_usage: values.max_usage.trim() ? Number(values.max_usage) : null,
+      usage_count: runtime?.usage_count ?? 0,
+      last_known_zone_id: runtime?.last_known_zone_id ?? null,
+      last_robot_id: runtime?.last_robot_id ?? null,
+      last_tracked_at: runtime?.last_tracked_at ?? null,
+    };
+    await edit.submit(body);
+  });
+
+  return (
+    <Box>
+      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+        {t('payloads.instances.title')}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+        {t('payloads.instances.caption')}
+      </Typography>
+      <CrudTable
+        title=""
+        columns={columns}
+        rows={crud.items as unknown as Array<Record<string, unknown>>}
+        rowCount={crud.total}
+        loading={crud.loading}
+        {...grid}
+        onAdd={canWrite ? edit.openCreate : undefined}
+        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+      />
+
+      <CrudFormDialog
+        open={edit.dialog !== 'closed'}
+        title={
+          edit.dialog === 'edit'
+            ? t('payloads.instances.form.editTitle')
+            : t('payloads.instances.form.createTitle', { type: payload.name })
+        }
+        onSubmit={(e) => void onSubmit(e)}
+        onClose={edit.closeDialog}
+        saving={edit.saving}
+        conflict={edit.conflict}
+        onReload={() => void edit.reloadConflicted()}
+        footerCaption={
+          edit.dialog === 'edit' && edit.editing
+            ? t('payloads.form.lastEdited', {
+                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
+              })
+            : undefined
+        }
+      >
+        <Controller
+          name="serial_number"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              label={t('payloads.instances.form.serial')}
+              required
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+              autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="state"
+          control={form.control}
+          render={({ field }) => (
+            <TextField {...field} select label={t('payloads.instances.form.state')}>
+              {STATES.map((s) => (
+                <MenuItem key={s} value={s}>
+                  {t(`payloads.instances.states.${s}`, { defaultValue: s })}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        <Controller
+          name="max_usage"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              label={t('payloads.instances.form.maxUsage')}
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message ?? t('payloads.instances.form.maxUsageHelp')}
+            />
+          )}
+        />
+      </CrudFormDialog>
+
+      <ConfirmDeleteDialog
+        open={edit.deleting !== null}
+        targetName={edit.deleting?.row.serial_number ?? ''}
+        onConfirm={() => void edit.confirmDelete()}
+        onClose={edit.closeDelete}
+        deleting={edit.removing}
+      />
+    </Box>
+  );
+}

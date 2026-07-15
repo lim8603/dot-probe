@@ -158,5 +158,130 @@
       "all": "全部"
     },
     "filterPlaceholder": "按用户名搜索…"
+  },
+  "common": {
+    "runtimeLink": "运行"
+  },
+  "robots": {
+    "title": "机器人",
+    "filterPlaceholder": "按型号搜索…",
+    "columns": {
+      "name": "型号",
+      "manufacturer": "制造商",
+      "type": "类型",
+      "capabilities": "能力",
+      "createdAt": "登记日期"
+    },
+    "detail": {
+      "manufacturer": "制造商",
+      "type": "类型",
+      "kinematics": "运动学",
+      "localization": "定位策略",
+      "noCapabilities": "未登记能力"
+    },
+    "form": {
+      "createTitle": "添加机器人型号",
+      "editTitle": "编辑机器人型号",
+      "name": "型号名称",
+      "manufacturer": "制造商",
+      "type": "类型",
+      "capabilities": "能力",
+      "capabilitiesHelp": "按回车添加能力（如 lift、tow、conveyor）",
+      "kinematics": "运动学模型",
+      "localization": "定位策略",
+      "capabilityParams": "能力参数 (JSON)",
+      "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "json": "必须为 JSON 对象格式"
+    },
+    "instances": {
+      "title": "实例（实物单元）",
+      "caption": "登记实物机器人单元。初始位置（种子 pose）、定位状态和实时位置在运行（管控）中指定与查看。",
+      "inherited": "继承型号",
+      "overridden": "覆盖 {{count}}",
+      "columns": {
+        "serial": "序列号",
+        "override": "能力",
+        "registeredAt": "登记日期",
+        "runtime": "运行"
+      },
+      "form": {
+        "createTitle": "添加实例 — {{model}}",
+        "editTitle": "编辑实例",
+        "serial": "序列号",
+        "serialHelp": "标识实物单元的唯一序列号",
+        "override": "能力覆盖",
+        "overrideHelp": "留空则继承型号能力"
+      },
+      "validation": {
+        "serialRequired": "此项为必填项"
+      }
+    }
+  },
+  "payloads": {
+    "title": "载荷",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "weight": "重量",
+      "material": "材质",
+      "tracking": "个体追踪",
+      "createdAt": "登记日期"
+    },
+    "tracking": {
+      "on": "追踪",
+      "off": "不追踪"
+    },
+    "detail": {
+      "weight": "重量",
+      "volume": "体积",
+      "material": "材质"
+    },
+    "form": {
+      "createTitle": "添加载荷类型",
+      "editTitle": "编辑载荷类型",
+      "name": "名称",
+      "weight": "重量 (kg)",
+      "volume": "体积 (m³)",
+      "material": "材质",
+      "handlingNotes": "搬运注意事项",
+      "instanceTracking": "按序列号追踪个体",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "number": "只能输入数字"
+    },
+    "instances": {
+      "title": "个体（实例）",
+      "caption": "登记受追踪的个体。使用次数、最后位置和最后机器人在运行（管控）中更新与查看。",
+      "notTracked": "该类型不追踪个体。若要追踪，请在类型编辑中开启\"按序列号追踪个体\"。",
+      "columns": {
+        "serial": "序列号",
+        "state": "状态",
+        "registeredAt": "登记日期",
+        "runtime": "运行"
+      },
+      "states": {
+        "Active": "启用",
+        "Quarantined": "隔离",
+        "Retired": "报废"
+      },
+      "form": {
+        "createTitle": "添加个体 — {{type}}",
+        "editTitle": "编辑个体",
+        "serial": "序列号",
+        "state": "状态",
+        "maxUsage": "最大使用次数",
+        "maxUsageHelp": "可选 — 用于损耗管理的上限（留空为无限制）"
+      },
+      "validation": {
+        "serialRequired": "此项为必填项",
+        "number": "只能输入数字"
+      }
+    }
   }
 }

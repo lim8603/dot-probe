@@ -158,5 +158,130 @@
       "all": "All"
     },
     "filterPlaceholder": "Search by username…"
+  },
+  "common": {
+    "runtimeLink": "Operations"
+  },
+  "robots": {
+    "title": "Robots",
+    "filterPlaceholder": "Search by model name…",
+    "columns": {
+      "name": "Model",
+      "manufacturer": "Manufacturer",
+      "type": "Type",
+      "capabilities": "Capabilities",
+      "createdAt": "Registered"
+    },
+    "detail": {
+      "manufacturer": "Manufacturer",
+      "type": "Type",
+      "kinematics": "Kinematics",
+      "localization": "Localization",
+      "noCapabilities": "No capabilities registered"
+    },
+    "form": {
+      "createTitle": "Add robot model",
+      "editTitle": "Edit robot model",
+      "name": "Model name",
+      "manufacturer": "Manufacturer",
+      "type": "Type",
+      "capabilities": "Capabilities",
+      "capabilitiesHelp": "Press Enter to add a capability (e.g. lift, tow, conveyor)",
+      "kinematics": "Kinematics model",
+      "localization": "Localization strategy",
+      "capabilityParams": "Capability parameters (JSON)",
+      "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "required": "This field is required",
+      "json": "Must be a JSON object"
+    },
+    "instances": {
+      "title": "Instances (physical units)",
+      "caption": "Register physical robot units. Initial pose (seed), localization state, and live position are set and viewed in Operations.",
+      "inherited": "Inherits model",
+      "overridden": "{{count}} overridden",
+      "columns": {
+        "serial": "Serial",
+        "override": "Capabilities",
+        "registeredAt": "Registered",
+        "runtime": "Operations"
+      },
+      "form": {
+        "createTitle": "Add instance — {{model}}",
+        "editTitle": "Edit instance",
+        "serial": "Serial number",
+        "serialHelp": "Unique serial identifying the physical unit",
+        "override": "Capability override",
+        "overrideHelp": "Leave empty to inherit the model's capabilities"
+      },
+      "validation": {
+        "serialRequired": "This field is required"
+      }
+    }
+  },
+  "payloads": {
+    "title": "Payloads",
+    "filterPlaceholder": "Search by name…",
+    "columns": {
+      "name": "Name",
+      "weight": "Weight",
+      "material": "Material",
+      "tracking": "Instance tracking",
+      "createdAt": "Registered"
+    },
+    "tracking": {
+      "on": "Tracked",
+      "off": "Not tracked"
+    },
+    "detail": {
+      "weight": "Weight",
+      "volume": "Volume",
+      "material": "Material"
+    },
+    "form": {
+      "createTitle": "Add payload type",
+      "editTitle": "Edit payload type",
+      "name": "Name",
+      "weight": "Weight (kg)",
+      "volume": "Volume (m³)",
+      "material": "Material",
+      "handlingNotes": "Handling notes",
+      "instanceTracking": "Track individual units by serial",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "required": "This field is required",
+      "number": "Must be a number"
+    },
+    "instances": {
+      "title": "Units (instances)",
+      "caption": "Register tracked units. Usage history, last location, and last robot are updated and viewed in Operations.",
+      "notTracked": "This type does not track individual units. To track them, enable \"Track individual units by serial\" in the type editor.",
+      "columns": {
+        "serial": "Serial",
+        "state": "State",
+        "registeredAt": "Registered",
+        "runtime": "Operations"
+      },
+      "states": {
+        "Active": "Active",
+        "Quarantined": "Quarantined",
+        "Retired": "Retired"
+      },
+      "form": {
+        "createTitle": "Add unit — {{type}}",
+        "editTitle": "Edit unit",
+        "serial": "Serial number",
+        "state": "State",
+        "maxUsage": "Max usage count",
+        "maxUsageHelp": "Optional — cap for wear management (empty = unlimited)"
+      },
+      "validation": {
+        "serialRequired": "This field is required",
+        "number": "Must be a number"
+      }
+    }
   }
 }
