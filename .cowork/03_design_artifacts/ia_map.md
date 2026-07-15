@@ -124,7 +124,7 @@ SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는
 | 기준정보 > 사용자 | 전 역할 | **Developer/Administrator만** | `require_user_admin`(TASK-136) → 403 |
 
 - 클라: 쓰기 액션(추가/편집/삭제 버튼)은 `usePermission`으로 가림(hide), 라우트 진입은 조회 권한으로 허용.
-- **정합 메모(IA-Q1):** 현행 [rbac.ts](../../client/src/features/auth/rbac.ts)에 사용자관리 admin-only·규칙 권한을 표현할 키가 없음 → 058B/규칙 구현 시 명시 권한 추가 검토.
+- **정합 메모(IA-Q1, 해소 #088):** [rbac.ts](../../client/src/features/auth/rbac.ts)에 `users:manage` 키 신설(TASK-058B) — 사용자 쓰기 액션은 `usePermission('users:manage')` 게이팅. 규칙 권한 키는 규칙 뷰 구현 시 동일 패턴.
 
 ---
 
@@ -177,7 +177,7 @@ SideNav는 **운영 / 솔루션 / 기준정보** 3섹션이다. 섹션 헤더는
 
 | ID | 항목 | 상태 |
 |----|------|------|
-| IA-Q1 | 사용자관리 admin-only·규칙 권한 키 표현(`users:manage` 등 신설 vs role 직접 확인) | 058B/규칙 구현 시 결정 |
+| ~~IA-Q1~~ | ~~사용자관리 admin-only 권한 키 표현~~ — **해소(#088 TASK-058B)**: `users:manage` 키 신설(rbac.ts, Developer/Administrator만) — 서버 `require_user_admin`과 1:1 대응. 규칙 권한 키(`rules:*`)는 규칙 뷰 구현 시 같은 방식으로 신설 | Resolved |
 | ~~IA-Q4~~ | ~~라우트 경로 확정~~ — **해소(#087 TASK-058A)**: `/master/*` 프리픽스 + `/rules` + `/solutions/{compare,promote,deploy}` 확정, App.tsx/navConfig 구현 | Resolved |
 | IA-Q5 | 규칙 노드 라벨 확정(규칙/스케줄/자동화) | 규칙 뷰 구현 전(저위험) |
 | IA-Q6 | 플릿 전역 작업 큐 노출 위치(라이브 셀렉터 '전체' 뷰 등 — ADR-022 크로스맵) | 관제 상세 슬라이스 전 논의(§7.3) |
