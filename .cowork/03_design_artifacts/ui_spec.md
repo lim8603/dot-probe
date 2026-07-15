@@ -197,11 +197,11 @@ interface FleetState {
 | 사용자 | A | DataGrid, Dialog (생성/편집), 역할 선택, admin-only 쓰기 | `/api/v1/users` |
 | 배경 | A | 버전 계열(불변+해시) 목록, CAD/도면/BIM **임포트**, "이 배경을 핀한 솔루션", "업데이트 가능" 칩. **미리보기 = 배경만**(오버레이 렌더 금지 — 오버레이는 레이아웃 편집기에서, #086 §11) | `/api/v1/maps` (신규 — 구 Layout 대체) |
 | 로봇 | B | 모델(factsheet·능력 Chip+Autocomplete·기구학 = 상세 탭) → 인스턴스(시리얼·**초기 위치(시드 지정/미지정)**·"운영" 딥링크) | `/api/v1/robot-models`, `/api/v1/robot-instances` |
-| 장비 | B | 타입(제원, JSON Schema 동적 폼) → 설치 유닛(위치별). 충전소/도킹 스테이션 포함(#084 §9.2) | `/api/v1/equipments` |
+| 장비 | B | 타입(제원, JSON Schema 동적 폼) → 설치 유닛(위치별). 충전소/도킹 스테이션 포함(#084 §9.2). **#089: 058C는 단일 마스터(A)+동적 폼까지 — 설치 유닛 2-tier는 서버 확장 시점으로 이월** | `/api/v1/equipments` |
 | 페이로드 | B | 타입(규격) → 개체(시리얼·등록일·"운영" 딥링크) | `/api/v1/payloads`, `/api/v1/payloads/:id/instances` |
 | 작업지시서 | A | Pack 정의, Step 편집기 (순서 drag-and-drop), 버전·승인 워크플로우 — 실행(Task/Mission)은 운영 소속 | `/api/v1/work-instructions` (TASK-137) |
 | 작업 템플릿 | A | 미션 골격(+버전), 스텝이 작업지시서 참조 가능. **"관제에서 미션 생성 →"** 핸드오프(인스턴스화 없음) | `/api/v1/job-templates` (신규, ADR-021) |
-| SW 패키지 | B | 패키지+버전 카탈로그 → 배포 인스턴스(서버/로봇). 파일 업로드(서명 검증 결과 표시). 상위 시스템 연동(MES/WMS) 설정 흡수 | `/api/v1/sw-packages` |
+| SW 패키지 | B | 패키지+버전 카탈로그 → 배포 인스턴스(서버/로봇). 파일 업로드(서명 검증 결과 표시). 상위 시스템 연동(MES/WMS) 설정 흡수. **#089: 058C는 카탈로그+업로드까지 — 배포 인스턴스 2-tier는 MS-008 Agent 연계 시점으로 이월** | `/api/v1/sw-packages` |
 
 - CRUD 공통 패턴: MUI DataGrid + Tanstack Table 조합, 서버사이드 페이지네이션(§7.4, 갭 G1 해소는 058A).
 - Simulation-First 관점: 기준정보 = "고객에게 받아 미리 돌려보는 시뮬레이션 입력 데이터" → 화면은 임포트/수집 성격(CAD/BIM 임포트, 콘텐츠 입력)을 가진다(#084 §10.6).

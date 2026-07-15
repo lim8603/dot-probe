@@ -96,3 +96,5 @@ OpenAI Codex 또는 Cursor는 다음 행동을 **별도 허락 없이 자동으�
 - **핵심 문서:** `.cowork/cowork.md` · `.cowork/01_cowork_protocol/document_role_inventory.md` · `.cowork/01_cowork_protocol/decision_authority_matrix.md` · `.cowork/01_cowork_protocol/communication_convention.md` · `.cowork/01_cowork_protocol/tooling_environment_guide.md` · `.cowork/06_evolution/project_state.md` · `.cowork/03_design_artifacts/tech_stack.md` · `.cowork/03_design_artifacts/adr_registry.md` · `.cowork/04_implementation/coding_convention.md`
 
 ---
+
+## Imported Claude Cowork project instructions

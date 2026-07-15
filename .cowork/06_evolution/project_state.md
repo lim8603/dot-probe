@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-058B Done(#088, Sage Review 반영)** — 사용자 관리 뷰 + `users:manage`(IA-Q1 해소) + useCrudEditDialog 추출 + **Playwright 실서버 E2E 신설(3/3)** + 부트스트랩 admin/admin·예약 사용자명(Master 지시). **다음 = TASK-058C(장비 확장·SW 패키지)** → 058D~E → 솔루션 그룹 → 관제 상세(§13). |
-| 상태 | **Green** — #088 **TASK-058B 완주**(Sage /code-review high 10건 확정·전건 반영 — 부트스트랩 재시드 백도어 차단·필터 stale 클로저·aria-hidden 근본 차단 등. 서버 실DB 56·클라 52·E2E 3/3 그린). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **TASK-058C Done(#089, Sage Review 반영)** — 장비 동적 폼(서버 스키마 유래) + SW 패키지 업로드(서명 검증 표시) + 공통 훅 3종 추출 + E2E 3종 신설. **다음 = TASK-058D(로봇·페이로드, Pattern B 마스터-디테일 + JIT 시안 확인)** → 058E → 솔루션 그룹 → 관제 상세(§13). |
+| 상태 | **Green** — #089 **TASK-058C 완주**(Sage /code-review high 10건 확정·8건 반영 — 스키마 레이스 게이트·타입 원문 유지·422 구분 배너 등. 서버 실DB 58·클라 59·E2E 6/6 그린). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-15 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-15_001.md (#088) |
+| 참조 세션 로그 | session_2026-07-15_002.md (#089) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,12 +41,12 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #088 **TASK-058B Done** — 사용자 관리 뷰(공통 프레임 2번째 소비자, 계약 검증 완료) + `users:manage` 권한 키(IA-Q1 해소) + `useCrudEditDialog` 추출(Equipments/Users 공용) + **Playwright 실서버 브라우저 E2E 신설**(로그인→CRUD→412 충돌→논리삭제, 3/3 그린 — 058A 이월 해소) + Master 지시 2건(부트스트랩 기본 admin/admin + 예약 사용자명 422). E2E가 **앱 전체 aria-hidden 접근성 버그**(temporary Drawer 열린 Modal)를 발견 → 근본 수정. Sage 리뷰 10건 전건 반영(재시드 백도어·케이스 개명·필터 레이스 등). 서버 실DB 56·클라 52·E2E 3/3 그린. **다음 = 058C(장비 확장·SW)**. 과거 서사는 [state_archive.md](state_archive.md).
+**Build Phase — MS-007 Solution Client (Green).** #089 **TASK-058C Done** — 장비 **동적 폼**(서버 제공 JSON Schema `GET /equipment-types` → `schemaSpec`+`SchemaFields` 공용 렌더러, no-schema 타입은 JSON 폴백) + **SW 패키지 뷰**(multipart 업로드 + Ed25519 서명 검증 표시, 시안 J4 정합) + 공통 훅 3종 추출(useCrudGridModels·useDebouncedCallback·patchFilter — 058B 백로그 이행) + **E2E 3종 신설**(픽스처 키 실서명 검증 포함, 6/6 그린) + `e2e/helpers.ts`. Sage 리뷰 10건 확정·8건 반영(스키마 도착 레이스 게이트·미등록 타입 강제 변환 제거·업로드 에러 422 구분 등). 서버 실DB 58·클라 59·E2E 6/6 그린. **다음 = 058D(로봇·페이로드, Pattern B + JIT 시안)**. 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** MS-007 Solution Client — **TASK-058B Done(#088)**. **다음 = TASK-058C(장비 확장·SW) → 058D~E → 솔루션 → 관제** (순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 리뷰 이월 백로그(공통 그리드 모델·디바운스 훅 추출 = 058C 트리거, E2E storageState, 서버 자기삭제/마지막 admin 가드) = 세션 로그 #088.
+- **현재:** MS-007 Solution Client — **TASK-058C Done(#089)**. **다음 = TASK-058D(로봇·페이로드, Pattern B) → 058E → 솔루션 → 관제** (순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 리뷰 이월 백로그(CrudFormDialog 슬롯화·서버 target 허용목록=Forge·E2E storageState·서버 자기삭제/마지막 admin 가드) = 세션 로그 #088·#089.
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -60,7 +60,8 @@
 | **TASK-141** | **design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model)** | Master + Lux | **Done (#087)** | 2026-07-14 | 완료 — ia_map v1.0 신설(3섹션 IA+RBAC+데이터소스+패턴 매핑) · ui_spec v2.0(§2 IA·§3.1 기준정보 패턴+배포 하이브리드·§3.1.5 비교 이동·§3.2 관제 개편·§3.5 규칙 신설·§4 편집기) · domain_model v1.2(Map/Overlay/RunBundle 핀 통일·Organization·JobTemplate·OrderPattern 소유 이관·StepKind·MissionGroup) · adr_registry 020/021/022 반영 표기. 데이터모델 상세 이월(OQ-DM-008/009) |
 | **TASK-058A** | **공통 CRUD 프레임 + 기준정보 셸** | Lux | **Review — #087 구현 완료, Sage 리뷰 대기** | 2026-07-14 | 완료 범위 = ⓪ JIT 시안 2장 리뷰 클린 ① 서버 페이지네이션 계약(11종)+ETag/If-Match(412)+**스키마 우선 코드젠**(openapi.json→generated.ts) ② `useCrudResource` ③ `CrudFormDialog`+`ConfirmDeleteDialog`(+스토리) ④ CrudTable 서버 정렬/페이징 ⑤ 3섹션 셸+`/master/*` 확정(IA-Q4)+`solution` i18n+**장비 레퍼런스 뷰**. 검증 = 실DB 47 tests·클라 build/lint/vitest 50 그린. 이월 = 브라우저 E2E(058B에서)·계보 패널 구현·JSON 동적 폼(058C) |
 | **TASK-058B** | **사용자 관리 뷰 + 실서버 E2E** | Lux | **Done (#088, Sage Review 반영)** | 2026-07-15 | UsersView + `users:manage`(IA-Q1 해소) + useCrudEditDialog 추출 + Playwright E2E 3종 신설 + 부트스트랩 admin/admin·예약 사용자명(Master 지시). 리뷰 10건 전건 반영. 서버 56·클라 52·E2E 3/3 그린 |
-| **TASK-058C~E** | **기준정보 엔티티 뷰 + 라이프사이클** | Lux | **Planned — 058C가 #089 첫 작업** | 2026-07-15 | 058C 장비 확장·SW(JSON 동적 폼 — 058A 이월) / 058D 로봇·페이로드(Pattern B 마스터-디테일) / 058E 솔루션 라이프사이클. **058C 착수 시 리뷰 백로그 이행: useCrudGridModels·useDebouncedCallback 추출**(3번째 뷰 = 추출 시점). 상세 = `task_registry.md` |
+| **TASK-058C** | **장비 확장·SW 패키지 뷰** | Lux | **Done (#089, Sage Review 반영)** | 2026-07-15 | 시안 J3/J4 리뷰 클린 → 장비 동적 폼(schemaSpec+SchemaFields, 서버 스키마 유래) + SW 업로드(multipart+Ed25519 검증 표시) + patchFilter/그리드/디바운스 훅 추출 + E2E 3종 신설(픽스처 키 실서명 포함). Sage 10건 확정·8건 반영(스키마 레이스·타입 원문 유지·422 구분 등). 서버 58·클라 59·E2E 6/6 그린 |
+| TASK-058D~E | 로봇·페이로드 / 솔루션 라이프사이클 | Lux | **Planned — 058D가 #090 첫 작업** | 2026-07-15 | 058D 로봇·페이로드(Pattern B 마스터-디테일 — 신규 패턴, JIT 시안 확인 필요·1차 뎁스 RobotMasterDetail 준용 검토) / 058E 솔루션 라이프사이클(VersionLineagePanel 구현). 상세 = `task_registry.md` |
 | **TASK-136** | **Solution 서버 users + auth (MS-003 갭 클로저)** | Forge | **Done (#077, Sage Review Pass)** | 2026-07-02 | users CRUD + JWT auth 구현 + 클라 실 로그인 교체. Sage /code-review high(9 findings) 반영. 실 DB 34 tests·클라 그린·스모크 통과. commit `0f751a6`/`76f16ae`/`98f6a01` pushed. WI packs=TASK-137 후속 |
 | **TASK-051** | **Fleet Server E2E 테스트** | Sage | **Done (#073, Review Pass)** | 2026-06-30 | `servers/fleet/tests/e2e.rs` 10종(sync 5 + async 5) 양 런타임 검증 — 충전 사이클·미션·zone 경합·취소. **→ MS-005 MVP 9/9 종결.** |
 | **TASK-104** | **ChargerPort + 충전 스케줄링 (Fleet 배정→충전→복귀)** | Forge | **Done (Part A/B/C/D, #072)** | 2026-06-30 | 종결 — Part D FleetCore 전용 에너지 정책(charger 레지스트리+ChargeAssignment 상태머신, sim charge, 커널 ChargingStarted/Completed). RSK-010·012 Closed. 실드라이버(FINETECH/In2Power)는 후속 |
@@ -78,7 +79,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#089) = TASK-058C(장비 확장·SW 패키지 뷰) 착수.** ① 착수 시 리뷰 백로그 이행 — **useCrudGridModels + useDebouncedCallback 추출**(3번째 뷰 = 추출 시점, sortModel/paginationModel/디바운스 복붙 소멸) ② equipments JSON properties **동적 폼**(058A 이월) ③ sw_packages 파일 업로드+서명 검증 표시. JIT 시안 필요 여부 = 신규 패턴(동적 폼·업로드) 있으므로 **Master 시안 확인 필요**. 이후 058D(로봇·페이로드, Pattern B)→058E(라이프사이클, VersionLineagePanel 구현) → 솔루션 그룹 → 관제 상세(§13).
+**⭐ 다음 시작점(#090) = TASK-058D(로봇 모델·인스턴스 / 페이로드 뷰) 착수.** Pattern B 마스터-디테일(레퍼런스→인스턴스 2-tier) = **신규 패턴 → 착수 전 JIT 시안 Master 확인**(1차 뎁스 `RobotMasterDetail` 시안 존재 — 준용 가능 여부 리뷰부터). 로봇 = 모델(factsheet·기능 Chip) → 인스턴스(시리얼·초기 위치·"운영" 딥링크), 페이로드 = 타입 → 개체. 이후 058E(라이프사이클, VersionLineagePanel=J2 시안 구현) → 솔루션 그룹 → 관제 상세(§13).
+
+**✅ 완료(#089) — TASK-058C 장비 동적 폼 + SW 패키지 뷰 (Done, Sage Review 반영).** **Master 결정 4건**: 스코프=단순 CRUD(2-tier 이월) · 동적 폼 스키마=**서버 제공**(`GET /equipment-types`) · JIT 시안=프롬프트→Master 제작 · AGENTS.md 그대로 커밋. **시안 J3/J4 리뷰 클린**(콘텐츠 확정 3건 서버 스키마 반영 — 반송 방향 3종·전압/속도 필수). **구현**: `schemaSpec`+`SchemaFields`(JSON Schema 동적 폼 공용 — `x-unit` 어도먼트·`x-field-order`) + EquipmentsView 동적 폼(no-schema JSON 폴백) + SwPackagesView/업로드 다이얼로그(multipart+Ed25519 검증 표시·해시+검증 칩) + **공통 훅 3종 추출**(useCrudGridModels·useDebouncedCallback·patchFilter — 058B 백로그 이행) + **E2E 3종 신설**(장비 동적 폼 / SW 업로드 성공[E2E 픽스처 키 실서명]·실패 배너) + `e2e/helpers.ts`. **Sage /code-review high 10건 확정·8건 반영**: 스키마 도착 레이스(로드 게이트) · 미등록 타입 강제 변환 제거(데이터 손상 차단) · 업로드 에러 422 구분 · 타입 전환 JSON 재시드 · 파일 재선택 · enum 원문 보존 · 256MiB 마진 · no-op 필터 가드. **검증 = 서버 실DB 58·클라 59·E2E 6/6 그린.** 이월 = 세션 로그 #089 리뷰 백로그(서버 target 허용목록=Forge 등).
 
 **✅ 완료(#088) — TASK-058B 사용자 관리 뷰 + 실서버 E2E (Done, Sage Review 반영).** **Master 결정 3건**: IA-Q1 = `users:manage` 신설(A안) · JIT 시안 생략(Pattern A 재사용) · 논리삭제 기본 Active 필터. **Master 지시 2건**: 부트스트랩 기본 admin/admin(env 미설정 시) + 예약 사용자명(admin·역할명 4종, 대소문자 무시) 생성/개명 422. **구현**: UsersView(역할/상태 필터·비번 로테이션·412 안무·자기삭제/삭제행 아이콘 비활성) + `useCrudEditDialog` 추출(Equipments 리팩터 포함) + **Playwright 실서버 E2E 하네스 신설**(`client/e2e/`, 3 시나리오) + `useCrudResource` initialQuery/함수형 setFilters + CrudTable editableRow/deletableRow(컨텍스트 액션 셀). **E2E가 발견한 실버그**: `sidebarOpen:true` 초기값 → 열린(안 보이는) temporary Drawer Modal이 #root aria-hidden → 앱 전체 접근성 트리 소실 — uiSlice 초기값 + SideNav `open && !isDesktop` 근본 수정. **Sage /code-review high(8앵글) 10건 확정·전건 반영**: 시더를 "활성 Administrator 부재 시만"으로 게이트(개명→재시작 admin/admin 재시드 백도어 차단 + 마지막 admin 삭제 복구 부수효과) · keep-own-name 정확 일치('admin'→'ADMIN' 차단) · 반변수 env 폴백 경고 · 필터 stale 클로저(함수형 setFilters+필터 단일소스) · 삭제행 편집 데드엔드 · 비번 min 바이트 단위(서버 정합) · 컬럼 참조 안정화(컨텍스트 셀) · 예약검사 404 계약 정렬 · 경고 스팸/기동 bcrypt 제거 · SideNav 근본 수정. **검증 = 서버 실DB 56 tests·fmt/clippy 클린·클라 build/lint/vitest 52·E2E 3/3 그린.** 이월 = 세션 로그 #088 리뷰 백로그.
 
@@ -115,6 +118,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #089 (2026-07-15, TASK-058C Done)**: 장비 동적 폼(서버 스키마 SSOT — `GET /equipment-types`, 클라 목록은 폴백 강등) + SW 업로드(`apiClient.postForm`). E2E 실행법 동일(`npm run e2e`) — **SW 성공 경로는 서버를 픽스처 OTA 키로 기동해야 돔**(playwright.config 헤더, 아니면 자동 skip). **다음(#090) = 058D** — Pattern B 마스터-디테일 JIT 시안 확인부터. 리뷰 이월: CrudFormDialog 프레임 재사용 슬롯화 · 서버 target_device_type 허용목록(Forge) · schema minimum 매핑 — 세션 로그 #089.
 - **세션 #088 (2026-07-15, TASK-058B Done)**: 사용자 뷰 + `users:manage` + useCrudEditDialog + **Playwright 실서버 E2E**(`client/e2e/`, `npm run e2e` — Docker postgres + `cargo run --bin serve` 선기동, config 헤더 참조) + 부트스트랩 admin/admin(활성 admin 부재 시만 시드) + 예약 사용자명. Sage 10건 전건 반영. **다음(#089) = 058C** — 착수 시 useCrudGridModels/useDebouncedCallback 추출 + JIT 시안(동적 폼·업로드 신규 패턴) Master 확인. 리뷰 이월: E2E storageState 로그인 1회화 · 서버 자기삭제/마지막 admin 가드(Forge) · 예약명/비번정책 계약화(openapi 주석) — 세션 로그 #088.
 - **세션 #087 (2026-07-14, TASK-141 Done + JIT 시안 + TASK-058A 구현)**: ① TASK-141 — 캐노니컬 3종(ia_map v1.0 / ui_spec v2.0 / domain_model v1.2) + ADR 표기 (`8cdf279`) ② JIT 시안 2장(CrudFormFrame·VersionLineagePanel) 프롬프트→제작→리뷰 클린(다듬기 1건: "능력"→"기능") ③ **TASK-058A 구현 완료(Review)** — 스키마 우선 계약 + G1 페이지네이션(11종) + 낙관 잠금 + 클라 프레임(useCrudResource/CrudFormDialog/CrudTable) + 3섹션 셸 + 장비 레퍼런스 뷰. 실DB 47 tests·클라 vitest 50 그린. **다음(#088) = 058A Sage 리뷰 → 058B**(브라우저 E2E 포함). 잔여 극경미: 시안 "능력"→"기능" 라벨(구현은 "기능" 사용).
 - **세션 #086 (2026-07-14, 1차 뎁스 완성 + TASK-141 게이트 해제)**: 로그인 이후 1차 뎁스 16페이지 시안 완성·리뷰 클린. 확정 = design_decisions **§11**(배경 미리보기=배경만·딥링크 헤더 "운영"·초기 위치) / **§12**(벤치마크 비교=솔루션>비교·**배포=하이브리드**·**조직=용도 중립 라벨**) / **§13**(구현 전략 = 순차 구현+JIT 시안). **#087 첫 작업 = TASK-141**(§1~13 → ia_map 신설+ui_spec+domain_model, ADR-020 개정본·021·022 정합). 2차 뎁스 백로그 트리(34건·★14) = 세션 로그 #086. Claude Design "프로브"는 현행 세트 16파일로 정리됨.
