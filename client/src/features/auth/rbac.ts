@@ -7,11 +7,15 @@ import type { Role } from './authTypes';
  * - Developer/Administrator: 전체 접근
  * - Manager: 조회 + 솔루션 운영, 관제/주행/분석 전체
  * - Operator: 솔루션 조회만, 관제 조회+수동Task, 주행 조회+수동제어, 분석 조회만
+ *
+ * `users:manage`는 사용자 관리(생성/수정/삭제) 전용 키로, 서버의
+ * `require_user_admin`(Developer/Administrator)과 1:1 대응한다 (IA-Q1, #088).
  */
 export type Permission =
   | 'solution:read'
   | 'solution:write'
   | 'solution:operate'
+  | 'users:manage'
   | 'fleet:read'
   | 'fleet:manualTask'
   | 'robot:read'
@@ -24,6 +28,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'solution:read',
   'solution:write',
   'solution:operate',
+  'users:manage',
   'fleet:read',
   'fleet:manualTask',
   'robot:read',

@@ -25,7 +25,10 @@ function initialThemeMode(): PaletteMode {
 
 const initialState: UiState = {
   themeMode: initialThemeMode(),
-  sidebarOpen: true,
+  // 모바일 임시 Drawer 전용 상태(데스크톱 Drawer 는 상시) — 열림으로 시작하면
+  // 안 보이는 MUI Modal 이 #root 에 aria-hidden 을 걸어 접근성 트리 전체를
+  // 가린다 (TASK-058B E2E 에서 발견). 닫힘이 올바른 초기값.
+  sidebarOpen: false,
   notifications: [],
 };
 

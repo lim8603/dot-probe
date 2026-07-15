@@ -30,5 +30,46 @@
       "propertiesJson": "必须是 JSON 对象格式"
     },
     "filterPlaceholder": "按名称搜索…"
+  },
+  "users": {
+    "title": "用户",
+    "columns": {
+      "username": "用户名",
+      "role": "角色",
+      "state": "状态",
+      "createdAt": "注册日期"
+    },
+    "roles": {
+      "Developer": "开发者",
+      "Administrator": "管理员",
+      "Manager": "经理",
+      "Operator": "操作员"
+    },
+    "states": {
+      "Active": "启用",
+      "Deleted": "已删除"
+    },
+    "form": {
+      "createTitle": "添加用户",
+      "editTitle": "编辑用户",
+      "username": "用户名",
+      "usernameHelp": "用于登录的唯一名称",
+      "role": "角色",
+      "password": "密码",
+      "passwordHelp": "至少 {{min}} 个字符",
+      "passwordEditHelp": "留空则保留当前密码",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "usernameRequired": "此项为必填项",
+      "usernameReserved": "该名称为保留名称（不允许使用 admin 或角色名）",
+      "passwordRequired": "此项为必填项",
+      "passwordMin": "至少需要 {{min}} 个字符",
+      "passwordMax": "不能超过 {{max}} 字节"
+    },
+    "filter": {
+      "all": "全部"
+    },
+    "filterPlaceholder": "按用户名搜索…"
   }
 }

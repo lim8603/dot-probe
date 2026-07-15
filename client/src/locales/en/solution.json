@@ -30,5 +30,46 @@
       "propertiesJson": "Must be a JSON object"
     },
     "filterPlaceholder": "Search by name…"
+  },
+  "users": {
+    "title": "Users",
+    "columns": {
+      "username": "Username",
+      "role": "Role",
+      "state": "State",
+      "createdAt": "Registered"
+    },
+    "roles": {
+      "Developer": "Developer",
+      "Administrator": "Administrator",
+      "Manager": "Manager",
+      "Operator": "Operator"
+    },
+    "states": {
+      "Active": "Active",
+      "Deleted": "Deleted"
+    },
+    "form": {
+      "createTitle": "Add user",
+      "editTitle": "Edit user",
+      "username": "Username",
+      "usernameHelp": "Unique name used for login",
+      "role": "Role",
+      "password": "Password",
+      "passwordHelp": "At least {{min}} characters",
+      "passwordEditHelp": "Leave blank to keep the current password",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "usernameRequired": "This field is required",
+      "usernameReserved": "This name is reserved (admin and role names are not allowed)",
+      "passwordRequired": "This field is required",
+      "passwordMin": "Must be at least {{min}} characters",
+      "passwordMax": "Must not exceed {{max}} bytes"
+    },
+    "filter": {
+      "all": "All"
+    },
+    "filterPlaceholder": "Search by username…"
   }
 }

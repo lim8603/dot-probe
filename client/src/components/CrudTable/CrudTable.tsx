@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Box, Button, IconButton, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import {
@@ -8,6 +8,50 @@ import {
   type GridSortModel,
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+
+/** 액션 셀이 읽는 최신 핸들러/행 판정자 — 컬럼 배열 아이덴티티와 분리한다. */
+interface RowActions {
+  onEdit?: (id: string | number) => void;
+  onDelete?: (id: string | number) => void;
+  editableRow?: (row: Record<string, unknown>) => boolean;
+  deletableRow?: (row: Record<string, unknown>) => boolean;
+}
+
+const RowActionsContext = createContext<RowActions>({});
+
+/**
+ * 편집/삭제 아이콘 셀. 핸들러는 컨텍스트로 받아 컬럼 정의(renderCell)가
+ * 핸들러 아이덴티티에 의존하지 않게 한다 — 인라인 람다를 props 로 넘겨도
+ * 컬럼 배열은 안정적으로 유지된다 (DataGrid 컬럼 상태 재초기화 방지).
+ */
+function RowActionsCell({ id, row }: { id: string | number; row: Record<string, unknown> }) {
+  const { t } = useTranslation('common');
+  const actions = useContext(RowActionsContext);
+  return (
+    <Box>
+      {actions.onEdit && (
+        <IconButton
+          size="small"
+          onClick={() => actions.onEdit?.(id)}
+          disabled={actions.editableRow ? !actions.editableRow(row) : false}
+          aria-label={t('action.edit')}
+        >
+          <EditIcon fontSize="small" />
+        </IconButton>
+      )}
+      {actions.onDelete && (
+        <IconButton
+          size="small"
+          onClick={() => actions.onDelete?.(id)}
+          disabled={actions.deletableRow ? !actions.deletableRow(row) : false}
+          aria-label={t('action.delete')}
+        >
+          <DeleteIcon fontSize="small" />
+        </IconButton>
+      )}
+    </Box>
+  );
+}
 
 export interface CrudTableProps {
   /** 테이블 제목 */
@@ -22,6 +66,10 @@ export interface CrudTableProps {
   onEdit?: (id: string | number) => void;
   /** 삭제 버튼 클릭 — 미지정 시 액션 컬럼에서 숨김 */
   onDelete?: (id: string | number) => void;
+  /** 행별 편집 가능 여부 — false 면 편집 아이콘 비활성 (예: 논리삭제된 행) */
+  editableRow?: (row: Record<string, unknown>) => boolean;
+  /** 행별 삭제 가능 여부 — false 면 삭제 아이콘 비활성 (예: 자기 계정) */
+  deletableRow?: (row: Record<string, unknown>) => boolean;
   /** 서버사이드 페이지네이션 총 행 수 */
   rowCount?: number;
   /** 로딩 상태 */
@@ -50,6 +98,8 @@ export default function CrudTable({
   onAdd,
   onEdit,
   onDelete,
+  editableRow,
+  deletableRow,
   rowCount,
   loading = false,
   paginationModel,
@@ -67,9 +117,13 @@ export default function CrudTable({
   const serverSorting = onSortModelChange !== undefined;
 
   // DataGrid requires a stable `columns` reference — a fresh array per render
-  // forces it to re-initialize column state every state tick.
+  // forces it to re-initialize column state every state tick. 핸들러/행
+  // 판정자는 인라인 람다(매 렌더 새 아이덴티티)여도 컨텍스트로 전달되므로
+  // 메모는 존재 여부(불리언)에만 의존한다.
+  const hasEdit = onEdit !== undefined;
+  const hasDelete = onDelete !== undefined;
   const gridColumns: GridColDef[] = useMemo(() => {
-    if (onEdit === undefined && onDelete === undefined) return columns;
+    if (!hasEdit && !hasDelete) return columns;
     const actionColumn: GridColDef = {
       field: '_actions',
       headerName: '',
@@ -78,62 +132,45 @@ export default function CrudTable({
       filterable: false,
       disableColumnMenu: true,
       renderCell: (params) => (
-        <Box>
-          {onEdit && (
-            <IconButton
-              size="small"
-              onClick={() => onEdit(params.row.id)}
-              aria-label={t('action.edit')}
-            >
-              <EditIcon fontSize="small" />
-            </IconButton>
-          )}
-          {onDelete && (
-            <IconButton
-              size="small"
-              onClick={() => onDelete(params.row.id)}
-              aria-label={t('action.delete')}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          )}
-        </Box>
+        <RowActionsCell id={params.row.id} row={params.row as Record<string, unknown>} />
       ),
     };
     return [...columns, actionColumn];
-  }, [columns, onEdit, onDelete, t]);
+  }, [columns, hasEdit, hasDelete]);
 
   return (
-    <Box sx={{ width: '100%' }}>
-      <Toolbar disableGutters sx={{ px: 1, justifyContent: 'space-between', gap: 2 }}>
-        <Typography variant="h6">{title}</Typography>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          {toolbarSlot}
-          {onAdd && (
-            <Button variant="contained" startIcon={<AddIcon />} onClick={onAdd}>
-              {t('action.add')}
-            </Button>
-          )}
-        </Box>
-      </Toolbar>
-      <DataGrid
-        rows={rows}
-        columns={gridColumns}
-        paginationModel={controlledPagination ? paginationModel : internalPagination}
-        onPaginationModelChange={
-          controlledPagination ? onPaginationModelChange : setInternalPagination
-        }
-        pageSizeOptions={[10, 20, 50]}
-        rowCount={rowCount}
-        paginationMode={rowCount !== undefined ? 'server' : 'client'}
-        sortingMode={serverSorting ? 'server' : 'client'}
-        sortModel={serverSorting ? sortModel : undefined}
-        onSortModelChange={serverSorting ? onSortModelChange : undefined}
-        loading={loading}
-        disableRowSelectionOnClick
-        autoHeight
-        sx={{ border: 0 }}
-      />
-    </Box>
+    <RowActionsContext.Provider value={{ onEdit, onDelete, editableRow, deletableRow }}>
+      <Box sx={{ width: '100%' }}>
+        <Toolbar disableGutters sx={{ px: 1, justifyContent: 'space-between', gap: 2 }}>
+          <Typography variant="h6">{title}</Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            {toolbarSlot}
+            {onAdd && (
+              <Button variant="contained" startIcon={<AddIcon />} onClick={onAdd}>
+                {t('action.add')}
+              </Button>
+            )}
+          </Box>
+        </Toolbar>
+        <DataGrid
+          rows={rows}
+          columns={gridColumns}
+          paginationModel={controlledPagination ? paginationModel : internalPagination}
+          onPaginationModelChange={
+            controlledPagination ? onPaginationModelChange : setInternalPagination
+          }
+          pageSizeOptions={[10, 20, 50]}
+          rowCount={rowCount}
+          paginationMode={rowCount !== undefined ? 'server' : 'client'}
+          sortingMode={serverSorting ? 'server' : 'client'}
+          sortModel={serverSorting ? sortModel : undefined}
+          onSortModelChange={serverSorting ? onSortModelChange : undefined}
+          loading={loading}
+          disableRowSelectionOnClick
+          autoHeight
+          sx={{ border: 0 }}
+        />
+      </Box>
+    </RowActionsContext.Provider>
   );
 }

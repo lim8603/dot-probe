@@ -43,9 +43,39 @@ pub(crate) const MIN_PASSWORD_LEN: usize = 8;
 /// silently truncated, so we reject them rather than accept a weakened secret.
 pub(crate) const MAX_PASSWORD_BYTES: usize = 72;
 
+/// Usernames that cannot be claimed through the API (TASK-058B): the bootstrap
+/// admin account name plus the four role names, which would invite privilege
+/// confusion (a user literally named `Administrator`). Compared
+/// case-insensitively. The bootstrap seeder inserts `admin` directly via SQL,
+/// so reserving it here makes that identity unsquattable.
+pub(crate) const RESERVED_USERNAMES: [&str; 5] =
+    ["admin", "administrator", "developer", "manager", "operator"];
+
 /// Whether `role` is one of the four well-known roles.
 pub(crate) fn valid_role(role: &str) -> bool {
     ROLES.contains(&role)
+}
+
+/// Whether `username` collides with a reserved name (case-insensitive).
+pub(crate) fn reserved_username(username: &str) -> bool {
+    RESERVED_USERNAMES
+        .iter()
+        .any(|reserved| username.eq_ignore_ascii_case(reserved))
+}
+
+/// Reject reserved usernames with a single, shared validation error so the
+/// create and update paths cannot drift.
+///
+/// # Errors
+///
+/// [`ApiError::Validation`] if the username is reserved.
+pub(crate) fn validate_username(username: &str) -> ApiResult<()> {
+    if reserved_username(username) {
+        return Err(ApiError::Validation(format!(
+            "username '{username}' is reserved"
+        )));
+    }
+    Ok(())
 }
 
 /// Enforce the password policy (`requirement_spec` §1.2.1): a minimum length and
@@ -431,8 +461,8 @@ async fn logout() -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthConfig, TokenType, decode_token, encode_token, hash_password, valid_role,
-        verify_password,
+        AuthConfig, TokenType, decode_token, encode_token, hash_password, reserved_username,
+        valid_role, verify_password,
     };
     use uuid::Uuid;
 
@@ -491,5 +521,19 @@ mod tests {
     fn role_validation() {
         assert!(valid_role("Administrator"));
         assert!(!valid_role("Superuser"));
+    }
+
+    /// Reserved names cover the bootstrap admin and all role names,
+    /// case-insensitively; ordinary names pass.
+    #[test]
+    fn reserved_username_matching() {
+        assert!(reserved_username("admin"));
+        assert!(reserved_username("ADMIN"));
+        assert!(reserved_username("Administrator"));
+        assert!(reserved_username("developer"));
+        assert!(reserved_username("Manager"));
+        assert!(reserved_username("oPeRaToR"));
+        assert!(!reserved_username("admin2"));
+        assert!(!reserved_username("alice"));
     }
 }

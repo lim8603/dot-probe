@@ -397,3 +397,126 @@ async fn update_cannot_revive_deleted_user() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// The bootstrap seeder must be a no-op while an active `Administrator`
+/// exists (TASK-058B) — otherwise renaming the bootstrap account would let a
+/// restart silently resurrect a default-credential admin. `common::auth_token`
+/// guarantees the shared DB already has an active administrator (`test-admin`).
+#[tokio::test]
+async fn bootstrap_admin_noops_while_an_active_admin_exists() {
+    let Some(_app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let _admin = common::auth_token().await;
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let pool = connect_and_migrate(&url).await.expect("connect");
+
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
+            .fetch_one(&pool)
+            .await
+            .expect("count users")
+    };
+    let before = count().await;
+    probe_solution_server::ensure_bootstrap_admin(&pool)
+        .await
+        .expect("bootstrap admin");
+    assert_eq!(
+        before,
+        count().await,
+        "seeder must not create rows while an active admin exists"
+    );
+}
+
+/// Usernames colliding with the bootstrap admin or a role name are rejected
+/// with 422 on create and on rename, case-insensitively — but a row that
+/// already holds a reserved name may keep it EXACTLY as-is (TASK-058B): a
+/// case-changed variant is a real rename (login + unique index are
+/// case-sensitive) and must be rejected too.
+#[tokio::test]
+async fn reserved_usernames_are_rejected() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let admin = common::auth_token().await;
+
+    for reserved in ["admin", "ADMIN", "Administrator", "developer", "Manager"] {
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/v1/users",
+            Some(json!({ "username": reserved, "password": "pw123456", "role": "Operator" })),
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "create '{reserved}': {body}"
+        );
+    }
+
+    // Renaming an existing user TO a reserved name is rejected too.
+    let username = format!("rsv-{}", Uuid::new_v4());
+    let id = create_user(&app, &username, "pw123456", "Operator").await;
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{id}"),
+        Some(json!({ "username": "Operator", "role": "Operator" })),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "rename: {body}");
+
+    // A row that already holds the reserved name (seeded like the bootstrap
+    // path, via SQL) may keep it — same-name PUT must succeed, otherwise its
+    // password could never rotate. A case-changed variant must be rejected.
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let pool = connect_and_migrate(&url).await.expect("connect");
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, role)
+         VALUES ('admin', 'not-a-real-hash', 'Administrator')
+         ON CONFLICT (username) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed reserved-name row");
+    let boot_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'")
+        .fetch_one(&pool)
+        .await
+        .expect("query admin id");
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{boot_id}"),
+        Some(json!({ "username": "admin", "role": "Administrator" })),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "same-name keep: {body}");
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{boot_id}"),
+        Some(json!({ "username": "ADMIN", "role": "Administrator" })),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "case-changed rename must be rejected: {body}"
+    );
+
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/users/{id}"),
+        None,
+        Some(&admin),
+    )
+    .await;
+}

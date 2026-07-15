@@ -20,7 +20,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthUser, hash_password, require_user_admin, valid_role, validate_password};
+use crate::auth::{
+    AuthUser, hash_password, require_user_admin, reserved_username, valid_role, validate_password,
+    validate_username,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -114,6 +117,7 @@ async fn create(
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
+    validate_username(&body.username)?;
     validate_password(&body.password)?;
     let password_hash = hash_password(&body.password)?;
     let row = sqlx::query_as::<_, User>(
@@ -140,6 +144,26 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
+    }
+    // Renaming TO a reserved name is rejected, but a row that already holds
+    // one (the bootstrap `admin`) may keep it — otherwise rotating that
+    // account's password would be impossible. The exemption is exact-match
+    // only: login and the unique index are case-sensitive, so a case-changed
+    // variant ('admin' → 'ADMIN') is a real rename and must be rejected.
+    // Deleted rows are excluded so this pre-check keeps the 404 contract of
+    // `stale_or_missing_user` (BR-SOL-05).
+    if reserved_username(&body.username) {
+        let current: Option<String> =
+            sqlx::query_scalar("SELECT username FROM users WHERE id = $1 AND state <> 'Deleted'")
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await?;
+        match current {
+            Some(current) if current == body.username => {}
+            // Always an error here — this branch is only reached for reserved names.
+            Some(_) => validate_username(&body.username)?,
+            None => return Err(ApiError::NotFound),
+        }
     }
     if let Some(password) = body.password.as_deref() {
         validate_password(password)?;

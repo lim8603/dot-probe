@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -9,10 +9,9 @@ import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
+import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { usePermission } from '../auth/usePermission';
-import { useAppDispatch } from '../../app/hooks';
-import { notificationEnqueued } from '../ui/uiSlice';
-import { ApiError, type components } from '../../api/types';
+import { type components } from '../../api/types';
 
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
@@ -31,17 +30,14 @@ const EQUIPMENT_TYPES = [
 /**
  * 장비 기준정보 뷰 — 공통 CRUD 프레임의 레퍼런스 구현 (TASK-058A tracer bullet).
  *
- * `useCrudResource`(서버 페이징·정렬·필터 + 낙관적 잠금) + `CrudTable` +
- * `CrudFormDialog`(rhf+zod) + `ConfirmDeleteDialog` 를 전부 관통한다.
- * 편집/삭제 모두 단건 조회로 얻은 ETag 를 If-Match 로 보내고, 412 는 폼에서는
- * conflict 배너, 삭제에서는 경고 토스트 + 목록 새로고침으로 처리한다.
+ * `useCrudResource`(서버 페이징·정렬·필터 + 낙관적 잠금) + `useCrudEditDialog`
+ * (편집/삭제/412 안무) + `CrudTable` + `CrudFormDialog`(rhf+zod) +
+ * `ConfirmDeleteDialog` 를 전부 관통한다.
  * `properties` JSON 동적 폼은 TASK-058C 에서 다듬는다 — 여기서는 JSON 텍스트 입력.
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
-  const { t: tc } = useTranslation('common');
   const canWrite = usePermission('solution:write');
-  const dispatch = useAppDispatch();
   const crud = useCrudResource<Equipment, UpsertEquipment>('equipments');
 
   const formSchema = useMemo(
@@ -72,19 +68,23 @@ export default function EquipmentsView() {
     defaultValues: emptyForm,
   });
 
-  // 다이얼로그/낙관 잠금 상태 — 편집 대상 id 와 그 시점의 ETag·수정 시각을 보관.
-  const [dialog, setDialog] = useState<'closed' | 'create' | 'edit'>('closed');
-  const [editing, setEditing] = useState<{
-    id: string;
-    etag: string | null;
-    updatedAt: string;
-  } | null>(null);
-  const [conflict, setConflict] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState<{ row: Equipment; etag: string | null } | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const filterDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const resetForm = useCallback(
+    (data: Equipment | null) => {
+      form.reset(
+        data
+          ? {
+              name: data.name,
+              equipment_type: data.equipment_type as FormValues['equipment_type'],
+              properties: JSON.stringify(data.properties ?? {}, null, 2),
+            }
+          : emptyForm,
+      );
+    },
+    [form, emptyForm],
+  );
+  const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, resetForm);
 
+  const filterDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
   // 언마운트 시 대기 중인 디바운스 타이머 정리.
   useEffect(() => () => clearTimeout(filterDebounce.current), []);
 
@@ -124,64 +124,6 @@ export default function EquipmentsView() {
     [crud.query.page, crud.query.pageSize],
   );
 
-  const toastError = (error: unknown) => {
-    const detail = error instanceof Error ? error.message : String(error);
-    dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
-  };
-
-  const resetTo = (values: FormValues) => {
-    form.reset(values);
-    setConflict(false);
-  };
-
-  const openCreate = () => {
-    resetTo(emptyForm);
-    setEditing(null);
-    setDialog('create');
-  };
-
-  const loadForEdit = async (id: string) => {
-    const { data, etag } = await crud.getForEdit(id);
-    setEditing({ id, etag, updatedAt: data.updated_at });
-    resetTo({
-      name: data.name,
-      equipment_type: data.equipment_type as FormValues['equipment_type'],
-      properties: JSON.stringify(data.properties ?? {}, null, 2),
-    });
-  };
-
-  const openEdit = async (id: string | number) => {
-    try {
-      await loadForEdit(String(id));
-      setDialog('edit');
-    } catch (error) {
-      // 예: 다른 사용자가 방금 삭제한 행 — 무피드백 클릭이 되지 않도록 토스트.
-      toastError(error);
-      crud.refresh();
-    }
-  };
-
-  const reloadConflicted = async () => {
-    if (!editing) return;
-    try {
-      await loadForEdit(editing.id);
-    } catch (error) {
-      toastError(error);
-      setDialog('closed');
-      crud.refresh();
-    }
-  };
-
-  const openDelete = async (id: string | number) => {
-    try {
-      const { data, etag } = await crud.getForEdit(String(id));
-      setDeleting({ row: data, etag });
-    } catch (error) {
-      toastError(error);
-      crud.refresh();
-    }
-  };
-
   const onSubmit = form.handleSubmit(async (values) => {
     const body: UpsertEquipment = {
       name: values.name,
@@ -190,40 +132,8 @@ export default function EquipmentsView() {
         ? (JSON.parse(values.properties) as Record<string, unknown>)
         : {},
     };
-    setSaving(true);
-    try {
-      if (dialog === 'edit' && editing) {
-        await crud.update(editing.id, body, editing.etag);
-      } else {
-        await crud.create(body);
-      }
-      setDialog('closed');
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 412) setConflict(true);
-      // 그 외 에러 토스트는 useCrudResource 가 처리 — 다이얼로그는 유지한다.
-    } finally {
-      setSaving(false);
-    }
+    await edit.submit(body);
   });
-
-  const onDeleteConfirm = async () => {
-    if (!deleting) return;
-    setRemoving(true);
-    try {
-      await crud.remove(deleting.row.id, deleting.etag);
-      setDeleting(null);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 412) {
-        // 삭제 충돌: 대상이 그 사이 수정됨 — 닫고 새로고침해 최신 상태를 보인다.
-        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
-        setDeleting(null);
-        crud.refresh();
-      }
-      // 그 외 실패 토스트는 훅이 처리 — 다이얼로그는 유지.
-    } finally {
-      setRemoving(false);
-    }
-  };
 
   return (
     <Box sx={{ p: 2 }}>
@@ -255,23 +165,25 @@ export default function EquipmentsView() {
             }}
           />
         }
-        onAdd={canWrite ? openCreate : undefined}
-        onEdit={canWrite ? (id) => void openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void openDelete(id) : undefined}
+        onAdd={canWrite ? edit.openCreate : undefined}
+        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
       />
 
       <CrudFormDialog
-        open={dialog !== 'closed'}
-        title={dialog === 'edit' ? t('equipments.form.editTitle') : t('equipments.form.createTitle')}
+        open={edit.dialog !== 'closed'}
+        title={
+          edit.dialog === 'edit' ? t('equipments.form.editTitle') : t('equipments.form.createTitle')
+        }
         onSubmit={(e) => void onSubmit(e)}
-        onClose={() => setDialog('closed')}
-        saving={saving}
-        conflict={conflict}
-        onReload={() => void reloadConflicted()}
+        onClose={edit.closeDialog}
+        saving={edit.saving}
+        conflict={edit.conflict}
+        onReload={() => void edit.reloadConflicted()}
         footerCaption={
-          dialog === 'edit' && editing
+          edit.dialog === 'edit' && edit.editing
             ? t('equipments.form.lastEdited', {
-                when: new Date(editing.updatedAt).toLocaleString(i18n.language),
+                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
               })
             : undefined
         }
@@ -321,11 +233,11 @@ export default function EquipmentsView() {
       </CrudFormDialog>
 
       <ConfirmDeleteDialog
-        open={deleting !== null}
-        targetName={deleting?.row.name ?? ''}
-        onConfirm={() => void onDeleteConfirm()}
-        onClose={() => setDeleting(null)}
-        deleting={removing}
+        open={edit.deleting !== null}
+        targetName={edit.deleting?.row.name ?? ''}
+        onConfirm={() => void edit.confirmDelete()}
+        onClose={edit.closeDelete}
+        deleting={edit.removing}
       />
     </Box>
   );

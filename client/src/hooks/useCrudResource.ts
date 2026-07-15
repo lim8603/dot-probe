@@ -35,7 +35,10 @@ export interface UseCrudResourceResult<T, TUpsert> {
   setPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   setSort: (sort: string | undefined) => void;
-  setFilters: (filters: Record<string, string>) => void;
+  /** 함수형 업데이트 지원 — 디바운스 콜백의 stale 클로저로 인한 필터 유실 방지. */
+  setFilters: (
+    filters: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>),
+  ) => void;
   refresh: () => void;
   /** 편집 진입용 단건 조회 — 낙관적 잠금을 위해 ETag 를 함께 반환. */
   getForEdit: (id: string) => Promise<{ data: T; etag: string | null }>;
@@ -51,6 +54,8 @@ const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
 export function useCrudResource<T, TUpsert = Partial<T>>(
   /** 리소스 경로 세그먼트 (예: `equipments` → `/api/v1/equipments`). */
   resource: string,
+  /** 초기 목록 상태 오버라이드 (예: 기본 필터) — 마운트 시 1회만 반영. */
+  initialQuery?: Partial<CrudQuery>,
 ): UseCrudResourceResult<T, TUpsert> {
   const { t } = useTranslation('common');
   const dispatch = useAppDispatch();
@@ -58,7 +63,7 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [query, setQuery] = useState<CrudQuery>(INITIAL_QUERY);
+  const [query, setQuery] = useState<CrudQuery>({ ...INITIAL_QUERY, ...initialQuery });
   // 응답 역전 방지 — 최신 요청만 상태에 반영한다.
   const requestSeq = useRef(0);
 
@@ -141,7 +146,16 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
       [],
     ),
     setFilters: useCallback(
-      (filters: Record<string, string>) => setQuery((q) => ({ ...q, filters, page: 0 })),
+      (
+        filters:
+          | Record<string, string>
+          | ((prev: Record<string, string>) => Record<string, string>),
+      ) =>
+        setQuery((q) => ({
+          ...q,
+          filters: typeof filters === 'function' ? filters(q.filters) : filters,
+          page: 0,
+        })),
       [],
     ),
     refresh: useCallback(() => void load(), [load]),

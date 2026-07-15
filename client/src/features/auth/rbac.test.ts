@@ -24,6 +24,13 @@ describe('rbac 매트릭스 (ui_spec §7.1)', () => {
     expect(hasPermission('operator', 'robot:manualControl')).toBe(true);
   });
 
+  it('users:manage 는 developer/administrator 만 (IA-Q1)', () => {
+    expect(hasPermission('developer', 'users:manage')).toBe(true);
+    expect(hasPermission('administrator', 'users:manage')).toBe(true);
+    expect(hasPermission('manager', 'users:manage')).toBe(false);
+    expect(hasPermission('operator', 'users:manage')).toBe(false);
+  });
+
   it('역할이 없으면 모두 거부', () => {
     expect(hasPermission(undefined, 'fleet:read')).toBe(false);
   });

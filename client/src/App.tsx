@@ -17,6 +17,7 @@ import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 import EquipmentsView from './features/master/EquipmentsView';
+import UsersView from './features/master/UsersView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -103,10 +104,18 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* 사용자 — 조회는 전 역할, 쓰기는 users:manage 로 뷰 내부 게이팅(TASK-058B). */}
+              <Route
+                path="master/users"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <UsersView />
+                  </ProtectedRoute>
+                }
+              />
               {(
                 [
                   ['organizations', 'nav.organizations'],
-                  ['users', 'nav.users'],
                   ['backgrounds', 'nav.backgrounds'],
                   ['robots', 'nav.robots'],
                   ['payloads', 'nav.payloads'],

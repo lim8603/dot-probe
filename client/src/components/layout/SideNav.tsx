@@ -8,6 +8,8 @@ import {
   ListItemText,
   ListSubheader,
   Toolbar,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Settings as SettingsIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
@@ -30,6 +32,8 @@ export default function SideNav() {
   const dispatch = useAppDispatch();
   const role = useAppSelector((s) => s.auth.user?.role);
   const open = useAppSelector((s) => s.ui.sidebarOpen);
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
 
   /** 현재 경로와 가장 길게 일치하는 항목만 선택 표시 (`/solutions` vs `/solutions/compare`). */
   const selectedPath = [...NAV_SECTIONS.flatMap((s) => s.items).map((i) => i.path), '/settings']
@@ -91,10 +95,12 @@ export default function SideNav() {
 
   return (
     <Box component="nav" sx={{ width: { md: DRAWER_WIDTH }, flexShrink: { md: 0 } }}>
-      {/* 모바일 — 임시 Drawer */}
+      {/* 모바일 — 임시 Drawer. 데스크톱에선 Modal 자체를 닫는다: CSS 로만 숨기면
+          열린(안 보이는) Modal 이 #root 에 aria-hidden 을 걸어 접근성 트리
+          전체가 가려진다 (TASK-058B E2E 에서 발견된 버그의 근본 차단). */}
       <Drawer
         variant="temporary"
-        open={open}
+        open={open && !isDesktop}
         onClose={() => dispatch(sidebarSet(false))}
         ModalProps={{ keepMounted: true }}
         sx={{

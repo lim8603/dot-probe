@@ -39,29 +39,51 @@ pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
     Ok(pool)
 }
 
-/// Seed a bootstrap `Administrator` from `BOOTSTRAP_ADMIN_USERNAME` +
-/// `BOOTSTRAP_ADMIN_PASSWORD` when both are set (TASK-136).
+/// Default bootstrap administrator credentials, used when the
+/// `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` env vars are unset
+/// (TASK-058B, Master decision #088). `admin` is a reserved username
+/// (`auth::RESERVED_USERNAMES`), so the API cannot create a competing account.
+pub const DEFAULT_ADMIN_USERNAME: &str = "admin";
+const DEFAULT_ADMIN_PASSWORD: &str = "admin";
+
+/// Ensure at least one active `Administrator` exists, seeding one from
+/// `BOOTSTRAP_ADMIN_USERNAME` + `BOOTSTRAP_ADMIN_PASSWORD` (default
+/// `admin`/`admin` per var) when none does (TASK-136, defaults + guard in
+/// TASK-058B).
 ///
 /// User-management endpoints are admin-gated, so a fresh database has no way to
-/// create its first account through the API. This gives operators an env-driven
-/// bootstrap that bakes no secret into the source tree. Idempotent: it does
-/// nothing if the username already exists (`ON CONFLICT DO NOTHING`), and it is
-/// a no-op when the env vars are unset.
+/// create its first account through the API. Seeding is gated on "no active
+/// administrator exists" rather than username conflict alone — otherwise
+/// renaming the bootstrap account would free its username and the next restart
+/// would silently resurrect a default-credential admin. The same gate makes a
+/// restart recover a deployment whose last admin was deleted.
 ///
 /// # Errors
 ///
-/// Returns an error if password hashing or the insert fails.
+/// Returns an error if the existence check, password hashing, or the insert
+/// fails.
 pub async fn ensure_bootstrap_admin(pool: &PgPool) -> anyhow::Result<()> {
-    let (Ok(username), Ok(password)) = (
-        std::env::var("BOOTSTRAP_ADMIN_USERNAME"),
-        std::env::var("BOOTSTRAP_ADMIN_PASSWORD"),
-    ) else {
+    let has_admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE role = 'Administrator' AND state <> 'Deleted')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has_admin {
         return Ok(());
-    };
+    }
+    let username = std::env::var("BOOTSTRAP_ADMIN_USERNAME")
+        .unwrap_or_else(|_| DEFAULT_ADMIN_USERNAME.to_owned());
+    let password = std::env::var("BOOTSTRAP_ADMIN_PASSWORD")
+        .unwrap_or_else(|_| DEFAULT_ADMIN_PASSWORD.to_owned());
     let hash = bcrypt::hash(&password, bcrypt::DEFAULT_COST)?;
+    // The NOT EXISTS re-check keeps two racing instances from double-seeding
+    // even under a different username; ON CONFLICT covers the same-name race.
     let inserted = sqlx::query(
         "INSERT INTO users (username, password_hash, role)
-         VALUES ($1, $2, 'Administrator')
+         SELECT $1, $2, 'Administrator'
+         WHERE NOT EXISTS (
+             SELECT 1 FROM users WHERE role = 'Administrator' AND state <> 'Deleted'
+         )
          ON CONFLICT (username) DO NOTHING",
     )
     .bind(&username)
@@ -70,6 +92,12 @@ pub async fn ensure_bootstrap_admin(pool: &PgPool) -> anyhow::Result<()> {
     .await?;
     if inserted.rows_affected() > 0 {
         tracing::info!(%username, "bootstrap administrator created");
+        if password == DEFAULT_ADMIN_PASSWORD {
+            tracing::warn!(
+                %username,
+                "bootstrap administrator uses the default password — change it before production use"
+            );
+        }
     }
     Ok(())
 }
