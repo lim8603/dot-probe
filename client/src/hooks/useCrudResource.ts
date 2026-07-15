@@ -35,10 +35,13 @@ export interface UseCrudResourceResult<T, TUpsert> {
   setPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   setSort: (sort: string | undefined) => void;
-  /** 함수형 업데이트 지원 — 디바운스 콜백의 stale 클로저로 인한 필터 유실 방지. */
+  /** 함수형 업데이트 지원 — 디바운스 콜백의 stale 클로저로 인한 필터 유실 방지.
+   *  업데이터가 이전 객체를 그대로 반환하면 no-op(재조회·페이지 리셋 없음). */
   setFilters: (
     filters: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>),
   ) => void;
+  /** 단일 필터 키 병합 패치 — 빈 값 = 키 제거, 동일 값 = no-op. 다른 필터는 보존한다. */
+  patchFilter: (key: string, value: string) => void;
   refresh: () => void;
   /** 편집 진입용 단건 조회 — 낙관적 잠금을 위해 ETag 를 함께 반환. */
   getForEdit: (id: string) => Promise<{ data: T; etag: string | null }>;
@@ -50,6 +53,18 @@ export interface UseCrudResourceResult<T, TUpsert> {
 }
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
+
+function patchedFilters(
+  prev: Record<string, string>,
+  key: string,
+  value: string,
+): Record<string, string> {
+  if ((prev[key] ?? '') === value) return prev;
+  const next = { ...prev };
+  if (value) next[key] = value;
+  else delete next[key];
+  return next;
+}
 
 export function useCrudResource<T, TUpsert = Partial<T>>(
   /** 리소스 경로 세그먼트 (예: `equipments` → `/api/v1/equipments`). */
@@ -151,11 +166,21 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
           | Record<string, string>
           | ((prev: Record<string, string>) => Record<string, string>),
       ) =>
-        setQuery((q) => ({
-          ...q,
-          filters: typeof filters === 'function' ? filters(q.filters) : filters,
-          page: 0,
-        })),
+        setQuery((q) => {
+          const next = typeof filters === 'function' ? filters(q.filters) : filters;
+          // 변화 없음(동일 참조) — 재조회·페이지 리셋을 일으키지 않는다.
+          if (next === q.filters) return q;
+          return { ...q, filters: next, page: 0 };
+        }),
+      [],
+    ),
+    patchFilter: useCallback(
+      (key: string, value: string) =>
+        setQuery((q) => {
+          const next = patchedFilters(q.filters, key, value);
+          if (next === q.filters) return q;
+          return { ...q, filters: next, page: 0 };
+        }),
       [],
     ),
     refresh: useCallback(() => void load(), [load]),

@@ -134,6 +134,21 @@
           }
         }
       },
+      "EquipmentTypeDef": {
+        "type": "object",
+        "description": "One equipment type plus the JSON Schema of its `properties` payload.",
+        "required": [
+          "equipment_type"
+        ],
+        "properties": {
+          "equipment_type": {
+            "type": "string"
+          },
+          "schema": {
+            "description": "JSON Schema (object) for `Equipment::properties`, or `null` when the\ntype has no structured spec yet."
+          }
+        }
+      },
       "GenerateWorldPack": {
         "type": "object",
         "required": [

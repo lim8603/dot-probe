@@ -54,7 +54,9 @@
     "edit": "Edit",
     "delete": "Delete",
     "cancel": "Cancel",
-    "save": "Save"
+    "save": "Save",
+    "copy": "Copy",
+    "copied": "Copied"
   },
   "crud": {
     "created": "Created.",

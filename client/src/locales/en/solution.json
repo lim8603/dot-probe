@@ -12,8 +12,12 @@
       "name": "Name",
       "nameHelp": "Unique name identifying the equipment",
       "type": "Equipment type",
-      "properties": "Properties (JSON)",
-      "propertiesHelp": "Type-specific specs as a JSON object (dynamic form to follow)",
+      "typeHelp": "The spec fields below depend on the type",
+      "specSection": "Type specs",
+      "specSectionCaption": "Varies by equipment type",
+      "noSchema": "This type has no spec schema — edit the JSON directly.",
+      "propertiesJson": "Specs JSON",
+      "propertiesJsonHelp": "Validated as JSON on save",
       "lastEdited": "Last edited: {{when}}"
     },
     "types": {
@@ -25,11 +29,94 @@
       "Elevator": "Elevator",
       "Workstation": "Workstation"
     },
+    "props": {
+      "rated_power_kw": "Rated power",
+      "supported_voltage_v": "Supported robot voltage",
+      "connector_type": "Connector type",
+      "auto_docking": "Auto docking",
+      "belt_width_mm": "Belt width",
+      "drive_speed_mps": "Drive speed",
+      "transfer_direction": "Transfer direction"
+    },
+    "propHelp": {
+      "rated_power_kw": "Maximum charging output",
+      "supported_voltage_v": "Battery voltage of compatible robots",
+      "connector_type": "Physical connection method",
+      "auto_docking": "Allow robots to dock to this charger automatically",
+      "belt_width_mm": "Effective transfer width",
+      "drive_speed_mps": "Rated transfer speed",
+      "transfer_direction": "Default in/out direction"
+    },
+    "propOptions": {
+      "connector_type": {
+        "CCS": "CCS",
+        "PinContact": "Pin contact",
+        "Wireless": "Wireless"
+      },
+      "transfer_direction": {
+        "Forward": "Forward",
+        "Reverse": "Reverse",
+        "Bidirectional": "Bidirectional"
+      }
+    },
     "validation": {
       "nameRequired": "This field is required",
-      "propertiesJson": "Must be a JSON object"
+      "propertiesJson": "Must be a JSON object",
+      "specRequired": "This field is required",
+      "specNumber": "Numbers only"
     },
     "filterPlaceholder": "Search by name…"
+  },
+  "swPackages": {
+    "title": "SW packages",
+    "verified": "Verified",
+    "columns": {
+      "name": "Name",
+      "version": "Version",
+      "target": "Target device type",
+      "hash": "SHA-256",
+      "size": "Size",
+      "createdAt": "Registered"
+    },
+    "targets": {
+      "server": "Server",
+      "robot_controller": "Robot controller",
+      "charger_fw": "Charger firmware"
+    },
+    "filter": {
+      "all": "All"
+    },
+    "filterPlaceholder": "Search by name…",
+    "upload": {
+      "title": "Register SW package",
+      "name": "Name",
+      "nameHelp": "Package identifier — unique within the target device type",
+      "version": "Version",
+      "versionHelp": "Semantic version format",
+      "target": "Target device type",
+      "file": "Package file",
+      "dropTitle": "Drag a file here or click to select",
+      "dropSub": ".bin, .tar.gz, .zip",
+      "maxSize": "Up to 256 MB",
+      "removeFile": "Remove",
+      "signature": "Signature",
+      "signatureHelp": "Ed25519 signature issued at package build time",
+      "submit": "Register",
+      "submitting": "Registering…",
+      "submitted": "Registered",
+      "permissionNote": "Registration requires Dev/Admin permission",
+      "failTitle": "Signature verification failed — the package was not registered",
+      "failCaption": "Check the signature value and register again. Your input is kept.",
+      "successTitle": "Package registered",
+      "verifiedChip": "Signature verified",
+      "errorTitle": "Registration failed"
+    },
+    "validation": {
+      "required": "This field is required",
+      "signatureHex": "Must be a 128-character hex signature",
+      "fileRequired": "Select a package file",
+      "fileTooLarge": "Exceeds 256 MB"
+    }
   },
   "users": {
     "title": "Users",

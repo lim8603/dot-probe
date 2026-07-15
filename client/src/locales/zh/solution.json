@@ -12,8 +12,12 @@
       "name": "名称",
       "nameHelp": "用于识别设备的唯一名称",
       "type": "设备类型",
-      "properties": "属性 (JSON)",
-      "propertiesHelp": "按类型的规格 — JSON 对象格式（动态表单将在后续提供）",
+      "typeHelp": "下方规格项随类型而变化",
+      "specSection": "类型规格",
+      "specSectionCaption": "随设备类型而不同",
+      "noSchema": "该类型没有规格架构 — 请直接编辑 JSON。",
+      "propertiesJson": "规格 JSON",
+      "propertiesJsonHelp": "保存时校验是否为有效 JSON",
       "lastEdited": "最后修改：{{when}}"
     },
     "types": {
@@ -25,11 +29,94 @@
       "Elevator": "电梯",
       "Workstation": "工作站"
     },
+    "props": {
+      "rated_power_kw": "额定功率",
+      "supported_voltage_v": "支持的机器人电压",
+      "connector_type": "连接器类型",
+      "auto_docking": "自动对接",
+      "belt_width_mm": "皮带宽度",
+      "drive_speed_mps": "驱动速度",
+      "transfer_direction": "输送方向"
+    },
+    "propHelp": {
+      "rated_power_kw": "最大充电输出",
+      "supported_voltage_v": "兼容机器人的电池电压",
+      "connector_type": "物理连接方式",
+      "auto_docking": "允许机器人自动对接此充电器",
+      "belt_width_mm": "有效输送宽度",
+      "drive_speed_mps": "额定输送速度",
+      "transfer_direction": "默认进出方向"
+    },
+    "propOptions": {
+      "connector_type": {
+        "CCS": "CCS",
+        "PinContact": "针式触点",
+        "Wireless": "无线"
+      },
+      "transfer_direction": {
+        "Forward": "正向",
+        "Reverse": "反向",
+        "Bidirectional": "双向"
+      }
+    },
     "validation": {
       "nameRequired": "此项为必填项",
-      "propertiesJson": "必须是 JSON 对象格式"
+      "propertiesJson": "必须是 JSON 对象格式",
+      "specRequired": "此项为必填项",
+      "specNumber": "只能输入数字"
     },
     "filterPlaceholder": "按名称搜索…"
+  },
+  "swPackages": {
+    "title": "SW 软件包",
+    "verified": "已验证",
+    "columns": {
+      "name": "名称",
+      "version": "版本",
+      "target": "目标设备类型",
+      "hash": "SHA-256",
+      "size": "大小",
+      "createdAt": "注册日期"
+    },
+    "targets": {
+      "server": "服务器",
+      "robot_controller": "机器人控制器",
+      "charger_fw": "充电器固件"
+    },
+    "filter": {
+      "all": "全部"
+    },
+    "filterPlaceholder": "按名称搜索…",
+    "upload": {
+      "title": "注册 SW 软件包",
+      "name": "名称",
+      "nameHelp": "软件包标识名 — 在目标设备类型内须唯一",
+      "version": "版本",
+      "versionHelp": "语义化版本格式",
+      "target": "目标设备类型",
+      "file": "软件包文件",
+      "dropTitle": "拖拽文件到此处或点击选择",
+      "dropSub": ".bin, .tar.gz, .zip",
+      "maxSize": "最大 256 MB",
+      "removeFile": "移除",
+      "signature": "签名",
+      "signatureHelp": "软件包构建时签发的 Ed25519 签名",
+      "submit": "注册",
+      "submitting": "注册中…",
+      "submitted": "已注册",
+      "permissionNote": "注册需要 Dev/Admin 权限",
+      "failTitle": "签名验证失败 — 软件包未注册",
+      "failCaption": "请检查签名值后重新注册。您输入的内容已保留。",
+      "successTitle": "软件包已注册",
+      "verifiedChip": "签名已验证",
+      "errorTitle": "注册失败"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "signatureHex": "必须是 128 位十六进制签名",
+      "fileRequired": "请选择软件包文件",
+      "fileTooLarge": "超过 256 MB"
+    }
   },
   "users": {
     "title": "用户",

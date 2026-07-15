@@ -31,6 +31,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::users::routes())
         .merge(entities::robot_models::routes())
         .merge(entities::robot_instances::routes())
+        .merge(entities::equipment_types::routes())
         .merge(entities::equipments::routes())
         .merge(entities::payloads::routes())
         .merge(entities::payload_instances::routes())

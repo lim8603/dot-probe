@@ -50,6 +50,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description One equipment type plus the JSON Schema of its `properties` payload. */
+        EquipmentTypeDef: {
+            equipment_type: string;
+            /**
+             * @description JSON Schema (object) for `Equipment::properties`, or `null` when the
+             *     type has no structured spec yet.
+             */
+            schema?: unknown;
+        };
         GenerateWorldPack: {
             description?: string | null;
             /** @description Optional `meta_mapping.json` content. */

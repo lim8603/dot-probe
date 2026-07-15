@@ -73,8 +73,11 @@ async function request<T>(
   if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
 
-  let payload: string | undefined;
-  if (body !== undefined) {
+  let payload: string | FormData | undefined;
+  if (body instanceof FormData) {
+    // multipart — Content-Type 은 브라우저가 boundary 와 함께 설정한다.
+    payload = body;
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
@@ -103,6 +106,9 @@ export const apiClient = {
   get: <T>(path: string, options?: RequestOptions) => requestData<T>('GET', path, undefined, options),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     requestData<T>('POST', path, body, options),
+  /** multipart/form-data POST (예: SW 패키지 업로드). */
+  postForm: <T>(path: string, form: FormData, options?: RequestOptions) =>
+    requestData<T>('POST', path, form, options),
   put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     requestData<T>('PUT', path, body, options),
   patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>

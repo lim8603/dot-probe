@@ -1,42 +1,12 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { ADMIN_USER, apiToken, loginAsAdmin, rowByName } from './helpers';
 
 /**
- * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분).
- *
- * 전제: Solution 서버(:8080)가 postgres 와 함께 떠 있고(부트스트랩 admin/admin
- * 자동 시드), vite dev(:5173)가 /api 를 프록시한다 — playwright.config.ts 참조.
+ * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분). 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 로그인 → 사용자 CRUD → 동시 수정 412 충돌(배너→재조회→재저장) →
  * 삭제 → 상태 필터(논리삭제 조회) → 예약 사용자명 거부 → 자기 계정 삭제 가드.
- * UI 텍스트는 기본 언어(ko) 기준.
  */
-
-const ADMIN_USER = process.env.E2E_ADMIN_USERNAME ?? 'admin';
-const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
-
-async function loginAsAdmin(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('이메일 또는 사번').fill(ADMIN_USER);
-  await page.getByLabel('비밀번호', { exact: true }).fill(ADMIN_PASS);
-  await page.getByRole('button', { name: '로그인', exact: true }).click();
-  await page.waitForURL('**/fleet');
-}
-
-async function apiToken(request: APIRequestContext): Promise<string> {
-  const res = await request.post('/api/v1/auth/login', {
-    data: { username: ADMIN_USER, password: ADMIN_PASS },
-  });
-  expect(res.ok(), `admin API login (${res.status()})`).toBeTruthy();
-  const body = (await res.json()) as { access_token: string };
-  return body.access_token;
-}
-
-/** 사용자명 셀이 정확히 일치하는 DataGrid 행 — 부분일치('admin' ⊂ 'smoke-admin')를 배제한다. */
-function rowByName(page: Page, username: string) {
-  return page
-    .getByRole('row')
-    .filter({ has: page.getByRole('gridcell', { name: username, exact: true }) });
-}
 
 async function searchUsername(page: Page, username: string) {
   const search = page.getByPlaceholder('사용자명으로 검색…');

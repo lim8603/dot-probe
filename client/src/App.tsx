@@ -18,6 +18,7 @@ import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 import EquipmentsView from './features/master/EquipmentsView';
 import UsersView from './features/master/UsersView';
+import SwPackagesView from './features/master/SwPackagesView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -113,6 +114,15 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* SW 패키지 — 업로드+서명 검증 표시 (TASK-058C). */}
+              <Route
+                path="master/sw-packages"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <SwPackagesView />
+                  </ProtectedRoute>
+                }
+              />
               {(
                 [
                   ['organizations', 'nav.organizations'],
@@ -121,7 +131,6 @@ function AppRoutes() {
                   ['payloads', 'nav.payloads'],
                   ['work-instructions', 'nav.workInstructions'],
                   ['job-templates', 'nav.jobTemplates'],
-                  ['sw-packages', 'nav.swPackages'],
                 ] as const
               ).map(([slug, titleKey]) => (
                 <Route

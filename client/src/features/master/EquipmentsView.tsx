@@ -1,23 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, MenuItem, TextField } from '@mui/material';
-import type { GridColDef, GridSortModel } from '@mui/x-data-grid';
+import { Alert, Box, Divider, MenuItem, TextField, Typography } from '@mui/material';
+import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import SchemaFields from '../../components/CrudForm/SchemaFields';
+import {
+  SPEC_NUMBER_RE,
+  seedSpecValues,
+  specFieldsOf,
+  specsToProperties,
+  type SpecFieldDef,
+  type SpecValues,
+} from '../../components/CrudForm/schemaSpec';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
+import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { usePermission } from '../auth/usePermission';
+import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
+type EquipmentTypeDef = components['schemas']['EquipmentTypeDef'];
 
-/** 장비 타입 목록 (domain_model §3.7 EquipmentType). */
-const EQUIPMENT_TYPES = [
+/**
+ * 타입 목록/스키마의 SSOT 는 서버(`GET /equipment-types`) — 이 상수는 그
+ * 요청이 실패했을 때만 쓰는 폴백이다 (domain_model §3.7 스냅샷, 058C 리뷰 반영).
+ */
+const FALLBACK_EQUIPMENT_TYPES = [
   'Charger',
   'SwapStation',
   'Shutter',
@@ -25,7 +41,34 @@ const EQUIPMENT_TYPES = [
   'Conveyor',
   'Elevator',
   'Workstation',
-] as const;
+];
+
+// 정의는 서버 측 정적 데이터 — 세션당 1회만 가져온다(마운트마다 재요청 방지).
+let typeDefsPromise: Promise<EquipmentTypeDef[]> | null = null;
+function fetchTypeDefs(): Promise<EquipmentTypeDef[]> {
+  typeDefsPromise ??= apiClient.get<EquipmentTypeDef[]>('/equipment-types').catch((error) => {
+    typeDefsPromise = null; // 실패는 캐시하지 않는다 — 다음 마운트에서 재시도.
+    throw error;
+  });
+  return typeDefsPromise;
+}
+
+interface FormValues {
+  name: string;
+  /** 서버 목록 유래 — 목록 밖 저장값도 원문 유지한다(강제 변환 없음). */
+  equipment_type: string;
+  /** 스키마 모드 제원 값 (숫자/enum = 문자열, 스위치 = boolean). */
+  specs: SpecValues;
+  /** 폴백(no-schema) 모드의 JSON 텍스트. */
+  propertiesJson: string;
+}
+
+const EMPTY_FORM: FormValues = {
+  name: '',
+  equipment_type: 'Charger',
+  specs: {},
+  propertiesJson: '{}',
+};
 
 /**
  * 장비 기준정보 뷰 — 공통 CRUD 프레임의 레퍼런스 구현 (TASK-058A tracer bullet).
@@ -33,60 +76,156 @@ const EQUIPMENT_TYPES = [
  * `useCrudResource`(서버 페이징·정렬·필터 + 낙관적 잠금) + `useCrudEditDialog`
  * (편집/삭제/412 안무) + `CrudTable` + `CrudFormDialog`(rhf+zod) +
  * `ConfirmDeleteDialog` 를 전부 관통한다.
- * `properties` JSON 동적 폼은 TASK-058C 에서 다듬는다 — 여기서는 JSON 텍스트 입력.
+ *
+ * `properties` 는 서버 제공 타입별 JSON Schema(`GET /equipment-types`)로
+ * 렌더되는 **동적 폼**(TASK-058C, 시안 J3 `DynamicPropertiesForm`)이다.
+ * 스키마 없는 타입은 원시 JSON 에디터로 폴백한다. 추가/편집은 타입 정의
+ * 로드가 끝난 뒤에만 열린다 — 로드 중 열린 폼이 스키마 도착과 어긋나
+ * 값을 잃는 레이스를 원천 차단한다(058C 리뷰 반영).
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Equipment, UpsertEquipment>('equipments');
 
+  // null = 로딩 중(추가/편집 게이트) · [] = 로드 실패(폴백 목록 + 전 타입 JSON 모드).
+  const [typeDefs, setTypeDefs] = useState<EquipmentTypeDef[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchTypeDefs()
+      .then((defs) => {
+        if (!cancelled) setTypeDefs(defs);
+      })
+      .catch(() => {
+        if (!cancelled) setTypeDefs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const ready = typeDefs !== null;
+
+  const typeOptions = useMemo(
+    () =>
+      typeDefs && typeDefs.length > 0
+        ? typeDefs.map((d) => d.equipment_type)
+        : FALLBACK_EQUIPMENT_TYPES,
+    [typeDefs],
+  );
+  const typeFields = useMemo(() => {
+    const entries = (typeDefs ?? [])
+      .filter((d) => d.schema != null)
+      .map((d) => [d.equipment_type, specFieldsOf(d.schema)] as const)
+      .filter(([, fields]) => fields.length > 0);
+    return Object.fromEntries(entries) as Record<string, SpecFieldDef[]>;
+  }, [typeDefs]);
+
   const formSchema = useMemo(
     () =>
-      z.object({
-        name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
-        equipment_type: z.enum(EQUIPMENT_TYPES),
-        properties: z.string().refine((raw) => {
-          if (!raw.trim()) return true;
+      z
+        .object({
+          name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
+          equipment_type: z.string().min(1),
+          specs: z.record(z.string(), z.union([z.string(), z.boolean()])),
+          propertiesJson: z.string(),
+        })
+        .superRefine((values, ctx) => {
+          const fields = typeFields[values.equipment_type];
+          if (fields) {
+            for (const f of fields) {
+              if (f.kind === 'boolean') continue;
+              const raw = values.specs[f.key];
+              const s = typeof raw === 'string' ? raw.trim() : '';
+              if (f.required && !s) {
+                ctx.addIssue({
+                  code: 'custom',
+                  path: ['specs', f.key],
+                  message: t('equipments.validation.specRequired'),
+                });
+              } else if (s && f.kind === 'number' && !SPEC_NUMBER_RE.test(s)) {
+                ctx.addIssue({
+                  code: 'custom',
+                  path: ['specs', f.key],
+                  message: t('equipments.validation.specNumber'),
+                });
+              }
+            }
+            return;
+          }
+          const raw = values.propertiesJson;
+          if (!raw.trim()) return;
+          let ok = false;
           try {
             const parsed: unknown = JSON.parse(raw);
-            return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+            ok = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
           } catch {
-            return false;
+            ok = false;
           }
-        }, t('equipments.validation.propertiesJson')),
-      }),
-    [t],
-  );
-  type FormValues = z.infer<typeof formSchema>;
-  const emptyForm = useMemo<FormValues>(
-    () => ({ name: '', equipment_type: 'Charger', properties: '{}' }),
-    [],
+          if (!ok) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['propertiesJson'],
+              message: t('equipments.validation.propertiesJson'),
+            });
+          }
+        }),
+    [t, typeFields],
   );
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: emptyForm,
+    defaultValues: EMPTY_FORM,
   });
+
+  // 편집 진입 시점의 원본 properties/타입 — 스키마 밖 키 보존과 "원래 타입으로
+  // 되돌아오면 원본 값 복원" 시딩의 기준. 다른 타입으로 바꾸면 빈 기반을 쓴다.
+  const [original, setOriginal] = useState<{
+    type: string | null;
+    props: Record<string, unknown>;
+  }>({ type: null, props: {} });
+  const baseFor = useCallback(
+    (type: string) => (type === original.type ? original.props : {}),
+    [original],
+  );
 
   const resetForm = useCallback(
     (data: Equipment | null) => {
-      form.reset(
-        data
-          ? {
-              name: data.name,
-              equipment_type: data.equipment_type as FormValues['equipment_type'],
-              properties: JSON.stringify(data.properties ?? {}, null, 2),
-            }
-          : emptyForm,
-      );
+      // 서버 저장값을 그대로 쓴다 — 목록 밖 타입을 기본값으로 강제 변환하면
+      // 이름만 고친 저장이 타입/제원을 재작성한다(058C 리뷰 반영).
+      const type = data?.equipment_type ?? typeOptions[0];
+      const props =
+        data?.properties && typeof data.properties === 'object' && !Array.isArray(data.properties)
+          ? (data.properties as Record<string, unknown>)
+          : {};
+      setOriginal({ type: data ? type : null, props });
+      const fields = typeFields[type];
+      form.reset({
+        name: data?.name ?? '',
+        equipment_type: type,
+        specs: fields ? seedSpecValues(fields, props) : {},
+        propertiesJson: JSON.stringify(props, null, 2),
+      });
     },
-    [form, emptyForm],
+    [form, typeFields, typeOptions],
   );
   const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, resetForm);
+  const grid = useCrudGridModels(crud);
 
-  const filterDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // 언마운트 시 대기 중인 디바운스 타이머 정리.
-  useEffect(() => () => clearTimeout(filterDebounce.current), []);
+  const { patchFilter } = crud;
+  const onNameFilterChange = useDebouncedCallback((value: string) => {
+    patchFilter('name', value);
+  });
+
+  const currentType = useWatch({ control: form.control, name: 'equipment_type' });
+  const activeFields = typeFields[currentType];
+  // 편집 중인 행의 타입이 서버 목록에 없어도(레거시/API 유래) 보이고 유지되게.
+  const selectOptions = useMemo(
+    () =>
+      original.type && !typeOptions.includes(original.type)
+        ? [...typeOptions, original.type]
+        : typeOptions,
+    [typeOptions, original.type],
+  );
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -107,30 +246,16 @@ export default function EquipmentsView() {
     [t, i18n.language],
   );
 
-  const sortModel: GridSortModel = useMemo(
-    () =>
-      crud.query.sort
-        ? [
-            {
-              field: crud.query.sort.split(':')[0],
-              sort: crud.query.sort.endsWith(':desc') ? 'desc' : 'asc',
-            },
-          ]
-        : [],
-    [crud.query.sort],
-  );
-  const paginationModel = useMemo(
-    () => ({ page: crud.query.page, pageSize: crud.query.pageSize }),
-    [crud.query.page, crud.query.pageSize],
-  );
-
   const onSubmit = form.handleSubmit(async (values) => {
+    const fields = typeFields[values.equipment_type];
     const body: UpsertEquipment = {
       name: values.name,
       equipment_type: values.equipment_type,
-      properties: values.properties.trim()
-        ? (JSON.parse(values.properties) as Record<string, unknown>)
-        : {},
+      properties: fields
+        ? specsToProperties(fields, values.specs, baseFor(values.equipment_type))
+        : values.propertiesJson.trim()
+          ? (JSON.parse(values.propertiesJson) as Record<string, unknown>)
+          : {},
     };
     await edit.submit(body);
   });
@@ -143,30 +268,16 @@ export default function EquipmentsView() {
         rows={crud.items as unknown as Array<Record<string, unknown>>}
         rowCount={crud.total}
         loading={crud.loading}
-        paginationModel={paginationModel}
-        onPaginationModelChange={(model) => {
-          if (model.pageSize !== crud.query.pageSize) crud.setPageSize(model.pageSize);
-          else crud.setPage(model.page);
-        }}
-        sortModel={sortModel}
-        onSortModelChange={(model) =>
-          crud.setSort(model[0] ? `${model[0].field}:${model[0].sort ?? 'asc'}` : undefined)
-        }
+        {...grid}
         toolbarSlot={
           <TextField
             size="small"
             placeholder={t('equipments.filterPlaceholder')}
-            onChange={(e) => {
-              clearTimeout(filterDebounce.current);
-              const value = e.target.value.trim();
-              filterDebounce.current = setTimeout(() => {
-                crud.setFilters(value ? { name: value } : {});
-              }, 300);
-            }}
+            onChange={(e) => onNameFilterChange(e.target.value.trim())}
           />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+        onAdd={canWrite && ready ? edit.openCreate : undefined}
+        onEdit={canWrite && ready ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
       />
 
@@ -206,30 +317,79 @@ export default function EquipmentsView() {
           name="equipment_type"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} select label={t('equipments.form.type')} required>
-              {EQUIPMENT_TYPES.map((type) => (
+            <TextField
+              {...field}
+              select
+              label={t('equipments.form.type')}
+              required
+              helperText={t('equipments.form.typeHelp')}
+              onChange={(e) => {
+                field.onChange(e);
+                // 타입 전환 = 두 표현(스키마 필드·JSON 폴백) 모두 재시드 —
+                // 이전 타입의 제원이 폴백 JSON 에 잔류해 저장되는 누출 차단.
+                const type = e.target.value;
+                const base = baseFor(type);
+                const fields = typeFields[type];
+                form.setValue('specs', fields ? seedSpecValues(fields, base) : {});
+                form.setValue('propertiesJson', JSON.stringify(base, null, 2));
+              }}
+            >
+              {selectOptions.map((type) => (
                 <MenuItem key={type} value={type}>
-                  {t(`equipments.types.${type}`)}
+                  {t(`equipments.types.${type}`, { defaultValue: type })}
                 </MenuItem>
               ))}
             </TextField>
           )}
         />
-        <Controller
-          name="properties"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              label={t('equipments.form.properties')}
-              multiline
-              minRows={3}
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('equipments.form.propertiesHelp')}
-              slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+
+        {/* 타입 제원 섹션 (시안 J3) — 스키마 모드 또는 JSON 폴백. */}
+        <Divider sx={{ mt: 0.5 }} />
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+          <Typography
+            variant="overline"
+            sx={{ fontWeight: 700, letterSpacing: '.06em', color: 'text.disabled', lineHeight: 1.6 }}
+          >
+            {t('equipments.form.specSection')}
+          </Typography>
+          <Typography variant="caption" color="text.disabled">
+            {t('equipments.form.specSectionCaption')}
+          </Typography>
+        </Box>
+
+        {activeFields ? (
+          <SchemaFields<FormValues>
+            fields={activeFields}
+            control={form.control}
+            namePrefix="specs"
+            getLabel={(f) => t(`equipments.props.${f.key}`, { defaultValue: f.title ?? f.key })}
+            getHelp={(f) => t(`equipments.propHelp.${f.key}`, { defaultValue: '' })}
+            getOptionLabel={(f, option) =>
+              t(`equipments.propOptions.${f.key}.${option}`, { defaultValue: option })
+            }
+          />
+        ) : (
+          <>
+            <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
+              <Typography variant="caption">{t('equipments.form.noSchema')}</Typography>
+            </Alert>
+            <Controller
+              name="propertiesJson"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  label={t('equipments.form.propertiesJson')}
+                  multiline
+                  minRows={4}
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message ?? t('equipments.form.propertiesJsonHelp')}
+                  slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+                />
+              )}
             />
-          )}
-        />
+          </>
+        )}
       </CrudFormDialog>
 
       <ConfirmDeleteDialog

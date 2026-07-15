@@ -12,7 +12,10 @@ import { defineConfig, devices } from '@playwright/test';
  * # 2) Solution 서버 (부트스트랩 admin/admin 자동 시드)
  * $env:DATABASE_URL = "postgresql://probe:probe@localhost:5432/probe_solution"
  * $env:JWT_SECRET = "<32바이트 이상>"
- * $env:OTA_PUBLIC_KEY = "<64 hex>"
+ * # SW 패키지 업로드 성공 경로(sw-packages.spec.ts)까지 돌리려면 E2E 픽스처
+ * # 공개키를 써야 한다(쌍인 개인키는 해당 spec 에 포함 — 테스트 전용).
+ * # 다른 키면 성공 경로만 자동 skip 된다.
+ * $env:OTA_PUBLIC_KEY = "032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4"
  * cargo run -p probe-solution-server --bin serve
  * # 3) E2E
  * npm run e2e

@@ -12,8 +12,12 @@
       "name": "이름",
       "nameHelp": "장비를 식별하는 고유 이름",
       "type": "장비 타입",
-      "properties": "속성 (JSON)",
-      "propertiesHelp": "타입별 제원 — JSON 객체 형식 (동적 폼은 후속)",
+      "typeHelp": "타입에 따라 아래 제원 항목이 달라집니다",
+      "specSection": "타입 제원",
+      "specSectionCaption": "장비 타입에 따라 달라집니다",
+      "noSchema": "이 타입은 제원 스키마가 없어 JSON으로 직접 편집합니다.",
+      "propertiesJson": "제원 JSON",
+      "propertiesJsonHelp": "저장 시 유효한 JSON인지 검사합니다",
       "lastEdited": "마지막 수정: {{when}}"
     },
     "types": {
@@ -25,11 +29,94 @@
       "Elevator": "엘리베이터",
       "Workstation": "워크스테이션"
     },
+    "props": {
+      "rated_power_kw": "정격 출력",
+      "supported_voltage_v": "지원 로봇 전압",
+      "connector_type": "커넥터 타입",
+      "auto_docking": "자동 도킹",
+      "belt_width_mm": "벨트 폭",
+      "drive_speed_mps": "구동 속도",
+      "transfer_direction": "반송 방향"
+    },
+    "propHelp": {
+      "rated_power_kw": "최대 충전 출력",
+      "supported_voltage_v": "호환 로봇의 배터리 전압",
+      "connector_type": "물리적 접속 방식",
+      "auto_docking": "로봇이 이 충전기에 자동으로 도킹하도록 허용합니다",
+      "belt_width_mm": "유효 반송 폭",
+      "drive_speed_mps": "정격 반송 속도",
+      "transfer_direction": "반입출 기본 방향"
+    },
+    "propOptions": {
+      "connector_type": {
+        "CCS": "CCS",
+        "PinContact": "핀 접점",
+        "Wireless": "무선"
+      },
+      "transfer_direction": {
+        "Forward": "정방향",
+        "Reverse": "역방향",
+        "Bidirectional": "양방향"
+      }
+    },
     "validation": {
       "nameRequired": "필수 항목입니다",
-      "propertiesJson": "JSON 객체 형식이어야 합니다"
+      "propertiesJson": "JSON 객체 형식이어야 합니다",
+      "specRequired": "필수 항목입니다",
+      "specNumber": "숫자만 입력할 수 있습니다"
     },
     "filterPlaceholder": "이름으로 검색…"
+  },
+  "swPackages": {
+    "title": "SW 패키지",
+    "verified": "검증됨",
+    "columns": {
+      "name": "이름",
+      "version": "버전",
+      "target": "대상 장치 타입",
+      "hash": "SHA-256",
+      "size": "크기",
+      "createdAt": "등록일"
+    },
+    "targets": {
+      "server": "서버",
+      "robot_controller": "로봇 컨트롤러",
+      "charger_fw": "충전기 펌웨어"
+    },
+    "filter": {
+      "all": "전체"
+    },
+    "filterPlaceholder": "이름으로 검색…",
+    "upload": {
+      "title": "SW 패키지 등록",
+      "name": "이름",
+      "nameHelp": "패키지 식별명 — 대상 장치 타입 내에서 고유해야 합니다",
+      "version": "버전",
+      "versionHelp": "시맨틱 버전 형식",
+      "target": "대상 장치 타입",
+      "file": "패키지 파일",
+      "dropTitle": "파일을 드래그하거나 클릭하여 선택",
+      "dropSub": ".bin, .tar.gz, .zip",
+      "maxSize": "최대 256 MB",
+      "removeFile": "제거",
+      "signature": "서명",
+      "signatureHelp": "패키지 빌드 시 발급된 Ed25519 서명",
+      "submit": "등록",
+      "submitting": "등록 중…",
+      "submitted": "등록됨",
+      "permissionNote": "등록은 Dev/Admin 권한이 필요합니다",
+      "failTitle": "서명 검증에 실패했습니다 — 패키지가 등록되지 않았습니다",
+      "failCaption": "서명 값을 확인한 뒤 다시 등록해 주세요. 입력한 내용은 유지됩니다.",
+      "successTitle": "패키지가 등록되었습니다",
+      "verifiedChip": "서명 검증됨",
+      "errorTitle": "등록에 실패했습니다"
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "signatureHex": "128자리 16진수 서명이어야 합니다",
+      "fileRequired": "패키지 파일을 선택해 주세요",
+      "fileTooLarge": "256 MB를 초과합니다"
+    }
   },
   "users": {
     "title": "사용자",

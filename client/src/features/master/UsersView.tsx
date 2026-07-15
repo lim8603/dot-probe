@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Box, Chip, MenuItem, TextField } from '@mui/material';
-import type { GridColDef, GridSortModel } from '@mui/x-data-grid';
+import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
+import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { usePermission } from '../auth/usePermission';
 import { useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
@@ -134,25 +136,16 @@ export default function UsersView() {
     [form, emptyForm],
   );
   const edit = useCrudEditDialog<User, CreateUser | UpdateUser>(crud, resetForm);
+  const grid = useCrudGridModels(crud);
   const isEdit = edit.dialog === 'edit';
 
   // 필터 단일 소스 = crud.query.filters. 셀렉트 값은 여기서 읽고, 변경은
-  // 함수형 패치로 병합한다 — 디바운스 콜백의 stale 클로저가 다른 필터를
-  // 되돌리는 문제가 원천 차단된다.
-  const { setFilters } = crud;
-  const patchFilter = useCallback(
-    (key: string, value: string) => {
-      setFilters((prev) => {
-        const next = { ...prev };
-        if (value) next[key] = value;
-        else delete next[key];
-        return next;
-      });
-    },
-    [setFilters],
+  // 병합 패치(crud.patchFilter)로 반영한다 — 디바운스 콜백의 stale 클로저가
+  // 다른 필터를 되돌리는 문제가 원천 차단된다.
+  const { patchFilter } = crud;
+  const onUsernameFilterChange = useDebouncedCallback((value: string) =>
+    patchFilter('username', value),
   );
-  const filterDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(filterDebounce.current), []);
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -186,23 +179,6 @@ export default function UsersView() {
     [t, i18n.language],
   );
 
-  const sortModel: GridSortModel = useMemo(
-    () =>
-      crud.query.sort
-        ? [
-            {
-              field: crud.query.sort.split(':')[0],
-              sort: crud.query.sort.endsWith(':desc') ? 'desc' : 'asc',
-            },
-          ]
-        : [],
-    [crud.query.sort],
-  );
-  const paginationModel = useMemo(
-    () => ({ page: crud.query.page, pageSize: crud.query.pageSize }),
-    [crud.query.page, crud.query.pageSize],
-  );
-
   const onSubmit = form.handleSubmit(async (values) => {
     const body: CreateUser | UpdateUser = isEdit
       ? // 편집: 비밀번호 빈칸 = 유지(필드 생략), 입력 = 교체 (UpdateUser).
@@ -223,25 +199,13 @@ export default function UsersView() {
         rows={crud.items as unknown as Array<Record<string, unknown>>}
         rowCount={crud.total}
         loading={crud.loading}
-        paginationModel={paginationModel}
-        onPaginationModelChange={(model) => {
-          if (model.pageSize !== crud.query.pageSize) crud.setPageSize(model.pageSize);
-          else crud.setPage(model.page);
-        }}
-        sortModel={sortModel}
-        onSortModelChange={(model) =>
-          crud.setSort(model[0] ? `${model[0].field}:${model[0].sort ?? 'asc'}` : undefined)
-        }
+        {...grid}
         toolbarSlot={
           <>
             <TextField
               size="small"
               placeholder={t('users.filterPlaceholder')}
-              onChange={(e) => {
-                clearTimeout(filterDebounce.current);
-                const value = e.target.value.trim();
-                filterDebounce.current = setTimeout(() => patchFilter('username', value), 300);
-              }}
+              onChange={(e) => onUsernameFilterChange(e.target.value.trim())}
             />
             <TextField
               size="small"

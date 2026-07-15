@@ -54,7 +54,9 @@
     "edit": "편집",
     "delete": "삭제",
     "cancel": "취소",
-    "save": "저장"
+    "save": "저장",
+    "copy": "복사",
+    "copied": "복사됨"
   },
   "crud": {
     "created": "생성되었습니다.",
