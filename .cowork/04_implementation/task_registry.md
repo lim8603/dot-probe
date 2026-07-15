@@ -167,6 +167,8 @@
 | TASK-065 | OTA 배포 파이프라인 (Safety Check → Install → Health Check) | MS-008 | INT-006 | Forge | Planned | TASK-017, TASK-064 | |
 | TASK-066 | servers/host-sim (Host 시뮬레이션, Order 패턴 생성, HostInterfacePort 사용) | MS-008 | INT-007 | Forge | Planned | TASK-044, TASK-090A | 📌 ADR-006 §1.7, 시뮬레이션 전용 상위 시스템 대역 |
 | TASK-067 | Agent/HostSim E2E 테스트 | MS-008 | INT-007 | Sage | Planned | TASK-064~066 | |
+| TASK-149 | SW 패키지 서명 발급 도구 + 키 관리 절차 | MS-008 | INT-006 | Forge | Planned | TASK-017 | 📌 **#089 갭 등재.** 서버 검증(BR-SOL-04)·클라 업로드 UI(058C)는 있으나 **서명을 만드는 쪽이 공백** — sign-package CLI(Ed25519, 예: `cargo run --bin sign-package <file>`) + 키 생성/보관/교체 절차 문서. TASK-065 배포 파이프라인의 필수 선행. 개발 환경은 E2E 픽스처 키로 대체 중(`client/e2e/sw-packages.spec.ts`) |
+| TASK-150 | 배포 개방성 설계 — 설치 매니페스트 규격 + 신뢰 모델 | MS-008 | INT-006 | Master + Forge | Planned | TASK-064 | 📌 **#089 Master 방향 = 타사 SW 수용 지향.** ① 규격화된 설치 config(매니페스트: 대상 장치·의존성·설치 엔트리포인트·헬스체크·롤백) — 타사 SW도 배포 시스템 활용 가능하게 ② 신뢰 모델 결정: A 인증 서명(게이트키퍼) / B 벤더 키 레지스트리 / C 신뢰 등급(무서명=미검증 배지+경고) — **서명 검증 자체는 유지**(AMR 펌웨어 안전, AI 우려 1회 표명 #089), 매니페스트는 서명 대상에 포함. 결정 시 ADR + BR-SOL-04 개정 |
 | | | | | | | | |
 | | **MS-009 — Advanced Kinematics & Locomotion** 📌 ADR-006 §3 참조 (ControlRuntime\<T\> 일반화) | | | | | | |
 | | **(Phase 1: Wheeled — QuadSteer / MobED)** | | | | | | |
