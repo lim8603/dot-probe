@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
@@ -25,6 +25,7 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 
@@ -70,12 +71,11 @@ export default function PayloadsView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Payload, UpsertPayload>('payloads');
   const grid = useCrudGridModels(crud);
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedPayload = useMemo(
-    () => crud.items.find((p) => p.id === selectedId) ?? null,
-    [crud.items, selectedId],
-  );
+  const {
+    selected: selectedPayload,
+    selectedId,
+    toggle: toggleSelected,
+  } = useMasterDetailSelection(crud.items);
 
   const formSchema = useMemo(
     () =>
@@ -104,8 +104,13 @@ export default function PayloadsView() {
     defaultValues: EMPTY_FORM,
   });
 
+  // 편집 진입 시점의 추적 설정 — 켜져 있던 것을 끄면 기존 개체가 목록에서
+  // 사라지므로(삭제는 아님) 경고를 띄우는 기준이 된다(058D 리뷰).
+  const [originalTracking, setOriginalTracking] = useState(false);
+
   const resetForm = useCallback(
     (data: Payload | null) => {
+      setOriginalTracking(data?.instance_tracking ?? false);
       form.reset({
         name: data?.name ?? '',
         weight_kg: data?.weight_kg != null ? String(data.weight_kg) : '',
@@ -118,6 +123,9 @@ export default function PayloadsView() {
     [form],
   );
   const edit = useCrudEditDialog<Payload, UpsertPayload>(crud, resetForm);
+
+  const trackingNow = useWatch({ control: form.control, name: 'instance_tracking' });
+  const trackingTurnedOff = edit.dialog === 'edit' && originalTracking && !trackingNow;
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -178,7 +186,7 @@ export default function PayloadsView() {
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
-        onRowClick={(id) => setSelectedId((prev) => (prev === id ? null : String(id)))}
+        onRowClick={toggleSelected}
         selectedRowId={selectedId}
         toolbarSlot={
           <TextField
@@ -319,6 +327,13 @@ export default function PayloadsView() {
             />
           )}
         />
+        {/* 추적을 끄면 등록된 개체가 화면에서 사라진다(서버에는 남는다) — 무언의
+            고아화가 되지 않도록 저장 전에 알린다(058D 리뷰). */}
+        {trackingTurnedOff && (
+          <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
+            <Typography variant="caption">{t('payloads.form.trackingOffWarning')}</Typography>
+          </Alert>
+        )}
       </CrudFormDialog>
 
       <ConfirmDeleteDialog

@@ -249,7 +249,8 @@
       "material": "Material",
       "handlingNotes": "Handling notes",
       "instanceTracking": "Track individual units by serial",
-      "lastEdited": "Last edited: {{when}}"
+      "lastEdited": "Last edited: {{when}}",
+      "trackingOffWarning": "Turning tracking off hides units already registered for this type. They are not deleted — turning it back on restores them."
     },
     "validation": {
       "required": "This field is required",
@@ -280,7 +281,8 @@
       },
       "validation": {
         "serialRequired": "This field is required",
-        "number": "Must be a number"
+        "integer": "Must be a whole number (0 or greater)",
+        "tooLarge": "Must be {{max}} or less"
       }
     }
   }

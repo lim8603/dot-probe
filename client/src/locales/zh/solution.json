@@ -249,7 +249,8 @@
       "material": "材质",
       "handlingNotes": "搬运注意事项",
       "instanceTracking": "按序列号追踪个体",
-      "lastEdited": "最后修改：{{when}}"
+      "lastEdited": "最后修改：{{when}}",
+      "trackingOffWarning": "关闭追踪后，已登记的个体将不再显示在此画面。个体不会被删除，重新开启即可恢复。"
     },
     "validation": {
       "required": "此项为必填项",
@@ -280,7 +281,8 @@
       },
       "validation": {
         "serialRequired": "此项为必填项",
-        "number": "只能输入数字"
+        "integer": "只能输入 0 以上的整数",
+        "tooLarge": "必须小于或等于 {{max}}"
       }
     }
   }

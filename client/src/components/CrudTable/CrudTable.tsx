@@ -23,6 +23,9 @@ const RowActionsContext = createContext<RowActions>({});
  * 편집/삭제 아이콘 셀. 핸들러는 컨텍스트로 받아 컬럼 정의(renderCell)가
  * 핸들러 아이덴티티에 의존하지 않게 한다 — 인라인 람다를 props 로 넘겨도
  * 컬럼 배열은 안정적으로 유지된다 (DataGrid 컬럼 상태 재초기화 방지).
+ *
+ * 클릭은 행까지 전파시키지 않는다 — 마스터-디테일(`onRowClick`)에서 편집·삭제
+ * 아이콘이 선택 토글까지 일으켜 상세 패널이 닫히는 것을 막는다(058D 리뷰).
  */
 function RowActionsCell({ id, row }: { id: string | number; row: Record<string, unknown> }) {
   const { t } = useTranslation('common');
@@ -32,7 +35,10 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
       {actions.onEdit && (
         <IconButton
           size="small"
-          onClick={() => actions.onEdit?.(id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onEdit?.(id);
+          }}
           disabled={actions.editableRow ? !actions.editableRow(row) : false}
           aria-label={t('action.edit')}
         >
@@ -42,7 +48,10 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
       {actions.onDelete && (
         <IconButton
           size="small"
-          onClick={() => actions.onDelete?.(id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onDelete?.(id);
+          }}
           disabled={actions.deletableRow ? !actions.deletableRow(row) : false}
           aria-label={t('action.delete')}
         >
@@ -54,8 +63,8 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
 }
 
 export interface CrudTableProps {
-  /** 테이블 제목 */
-  title: string;
+  /** 테이블 제목 — 생략하면 제목 요소를 렌더하지 않는다(상위가 이미 제목을 가진 하위 목록). */
+  title?: string;
   /** DataGrid 컬럼 정의 */
   columns: GridColDef[];
   /** 데이터 행 */
@@ -148,7 +157,8 @@ export default function CrudTable({
     <RowActionsContext.Provider value={{ onEdit, onDelete, editableRow, deletableRow }}>
       <Box sx={{ width: '100%' }}>
         <Toolbar disableGutters sx={{ px: 1, justifyContent: 'space-between', gap: 2 }}>
-          <Typography variant="h6">{title}</Typography>
+          {/* 제목 없는 하위 목록도 우측 정렬(space-between)을 유지하도록 빈 칸을 둔다. */}
+          {title ? <Typography variant="h6">{title}</Typography> : <Box />}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             {toolbarSlot}
             {onAdd && (

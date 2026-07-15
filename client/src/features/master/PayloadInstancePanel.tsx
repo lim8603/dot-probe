@@ -9,7 +9,6 @@ import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
-import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -21,6 +20,10 @@ type UpsertPayloadInstance = components['schemas']['UpsertPayloadInstance'];
 
 /** 등록 시점에 설정 가능한 개체 상태 — 런타임 전이(사용/소진)는 운영이 갱신한다. */
 const STATES = ['Active', 'Quarantined', 'Retired'] as const;
+
+/** `max_usage` 는 서버가 int32 — 소수/음수를 허용하는 장비 제원용 규칙과 다르다(058D 리뷰). */
+const COUNT_RE = /^\d+$/;
+const INT32_MAX = 2_147_483_647;
 
 interface InstanceFormValues {
   serial_number: string;
@@ -67,11 +70,18 @@ export default function PayloadInstancePanel({
         })
         .superRefine((values, ctx) => {
           const s = values.max_usage.trim();
-          if (s && !SPEC_NUMBER_RE.test(s)) {
+          if (!s) return;
+          if (!COUNT_RE.test(s)) {
             ctx.addIssue({
               code: 'custom',
               path: ['max_usage'],
-              message: t('payloads.instances.validation.number'),
+              message: t('payloads.instances.validation.integer'),
+            });
+          } else if (Number(s) > INT32_MAX) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['max_usage'],
+              message: t('payloads.instances.validation.tooLarge', { max: INT32_MAX }),
             });
           }
         }),
@@ -165,7 +175,6 @@ export default function PayloadInstancePanel({
         {t('payloads.instances.caption')}
       </Typography>
       <CrudTable
-        title=""
         columns={columns}
         rows={crud.items as unknown as Array<Record<string, unknown>>}
         rowCount={crud.total}

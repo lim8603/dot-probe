@@ -52,6 +52,15 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   await expect(rowByName(page, serial)).toBeVisible();
   await expect(rowByName(page, serial).getByRole('link', { name: '운영' })).toBeVisible();
 
+  // 058D 리뷰 회귀: 레퍼런스 행의 편집 아이콘 클릭이 행 선택까지 토글해
+  // 상세 패널을 닫아버리면 안 된다(액션 셀 stopPropagation).
+  await rowByName(page, model).getByRole('button', { name: '편집' }).click();
+  await expect(dialog.getByText('로봇 모델 편집')).toBeVisible();
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
+  await expect(rowByName(page, serial)).toBeVisible();
+
   // ── API 확인: 인스턴스가 이 모델에 결속됐고 능력 배열이 저장됐다 ───────────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };

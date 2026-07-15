@@ -22,16 +22,13 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
+import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
-
-/** 서버 저장값(`unknown`)을 문자열 배열(능력 목록)로 안전 변환. */
-function asStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-}
 
 interface ModelFormValues {
   name: string;
@@ -71,12 +68,11 @@ export default function RobotsView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<RobotModel, UpsertRobotModel>('robot-models');
   const grid = useCrudGridModels(crud);
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedModel = useMemo(
-    () => crud.items.find((m) => m.id === selectedId) ?? null,
-    [crud.items, selectedId],
-  );
+  const {
+    selected: selectedModel,
+    selectedId,
+    toggle: toggleSelected,
+  } = useMasterDetailSelection(crud.items);
 
   const formSchema = useMemo(
     () =>
@@ -116,6 +112,9 @@ export default function RobotsView() {
     defaultValues: EMPTY_FORM,
   });
 
+  // 폼이 편집하지 못하는 비문자열 능력 항목은 저장 시 원본을 보존한다(058D 리뷰).
+  const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
+
   const resetForm = useCallback(
     (data: RobotModel | null) => {
       const params =
@@ -124,6 +123,7 @@ export default function RobotsView() {
         !Array.isArray(data.capability_params)
           ? data.capability_params
           : {};
+      setOriginalCapabilities(data?.capabilities ?? null);
       form.reset({
         name: data?.name ?? '',
         manufacturer: data?.manufacturer ?? '',
@@ -184,7 +184,7 @@ export default function RobotsView() {
       name: values.name,
       manufacturer: values.manufacturer,
       robot_type: values.robot_type,
-      capabilities: values.capabilities,
+      capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       capability_params: values.capabilityParamsJson.trim()
         ? (JSON.parse(values.capabilityParamsJson) as Record<string, unknown>)
         : {},
@@ -203,7 +203,7 @@ export default function RobotsView() {
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
-        onRowClick={(id) => setSelectedId((prev) => (prev === id ? null : String(id)))}
+        onRowClick={toggleSelected}
         selectedRowId={selectedId}
         toolbarSlot={
           <TextField
@@ -325,7 +325,9 @@ export default function RobotsView() {
               freeSolo
               options={[]}
               value={field.value}
-              onChange={(_, value) => field.onChange(value)}
+              // freeSolo 는 중복/공백을 걸러주지 않는다 — 정규화해서 중복 Chip
+              // (키 충돌)과 중복 저장을 막는다(058D 리뷰).
+              onChange={(_, value) => field.onChange(normalizeChips(value))}
               renderTags={(value, getTagProps) =>
                 value.map((option, index) => (
                   <Chip label={option} size="small" {...getTagProps({ index })} key={option} />

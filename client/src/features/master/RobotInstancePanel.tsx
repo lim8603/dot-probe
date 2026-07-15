@@ -12,15 +12,12 @@ import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
 import { type components } from '../../api/types';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
 type UpsertRobotInstance = components['schemas']['UpsertRobotInstance'];
-
-function asStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-}
 
 interface InstanceFormValues {
   serial_number: string;
@@ -53,8 +50,10 @@ export default function RobotInstancePanel({
   });
   const grid = useCrudGridModels(crud);
 
-  // 폼이 편집하지 않는 capability_params_override 는 저장 시 원본을 보존한다.
+  // 폼이 편집하지 않는 capability_params_override, 그리고 능력 오버라이드의
+  // 비문자열 항목은 저장 시 원본을 보존한다(058D 리뷰).
   const [originalParamsOverride, setOriginalParamsOverride] = useState<unknown>(null);
+  const [originalOverride, setOriginalOverride] = useState<unknown>(null);
 
   const formSchema = useMemo(
     () =>
@@ -72,6 +71,7 @@ export default function RobotInstancePanel({
   const resetForm = useCallback(
     (data: RobotInstance | null) => {
       setOriginalParamsOverride(data?.capability_params_override ?? null);
+      setOriginalOverride(data?.capabilities_override ?? null);
       form.reset({
         serial_number: data?.serial_number ?? '',
         capabilities_override: asStringArray(data?.capabilities_override),
@@ -124,11 +124,12 @@ export default function RobotInstancePanel({
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
+    // 비문자열 항목까지 합친 결과가 비어 있을 때만 "모델 상속"(null)으로 저장한다.
+    const merged = mergeCapabilities(originalOverride, values.capabilities_override);
     const body: UpsertRobotInstance = {
       model_id: model.id,
       serial_number: values.serial_number,
-      capabilities_override:
-        values.capabilities_override.length > 0 ? values.capabilities_override : null,
+      capabilities_override: merged.length > 0 ? merged : null,
       capability_params_override: originalParamsOverride,
     };
     await edit.submit(body);
@@ -143,7 +144,6 @@ export default function RobotInstancePanel({
         {t('robots.instances.caption')}
       </Typography>
       <CrudTable
-        title=""
         columns={columns}
         rows={crud.items as unknown as Array<Record<string, unknown>>}
         rowCount={crud.total}
@@ -197,7 +197,7 @@ export default function RobotInstancePanel({
               freeSolo
               options={asStringArray(model.capabilities)}
               value={field.value}
-              onChange={(_, value) => field.onChange(value)}
+              onChange={(_, value) => field.onChange(normalizeChips(value))}
               renderTags={(value, getTagProps) =>
                 value.map((option, index) => (
                   <Chip label={option} size="small" {...getTagProps({ index })} key={option} />

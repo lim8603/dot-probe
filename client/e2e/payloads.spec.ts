@@ -41,6 +41,14 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
   await page.getByRole('button', { name: '추가' }).last().click();
   await expect(dialog.getByText(`개체 추가 — ${tracked}`)).toBeVisible();
   await dialog.getByLabel('시리얼 번호').fill(serial);
+
+  // 058D 리뷰 회귀: max_usage 는 서버가 int32 — 소수는 폼에서 막아야 한다
+  // (서버까지 보내면 원인 불명 실패가 된다).
+  await dialog.getByLabel('최대 사용횟수').fill('3.7');
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(dialog.getByText('0 이상의 정수만 입력할 수 있습니다')).toBeVisible();
+
+  await dialog.getByLabel('최대 사용횟수').fill('10');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
   await expect(rowByName(page, serial)).toBeVisible();
@@ -64,10 +72,14 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
     auth,
   );
   const instances = (await instRes.json()) as {
-    items: Array<{ serial_number: string; payload_id: string }>;
+    items: Array<{ serial_number: string; payload_id: string; max_usage: number | null }>;
   };
   expect(instances.items.length).toBe(1);
-  expect(instances.items[0]).toMatchObject({ serial_number: serial, payload_id: payloadId });
+  expect(instances.items[0]).toMatchObject({
+    serial_number: serial,
+    payload_id: payloadId,
+    max_usage: 10,
+  });
 
   // ── 정리: 개체(타입 선택 유지) → 타입 삭제 ────────────────────────────────
   await rowByName(page, serial).getByRole('button', { name: '삭제' }).click();
