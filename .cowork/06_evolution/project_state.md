@@ -80,7 +80,11 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#091) = TASK-058E(솔루션 라이프사이클 뷰) 착수.** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity 포함) + 복사(clone) + VersionLineagePanel(J2 시안, 배경/WI/SW 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단. 이후 솔루션 그룹 → 관제 상세(§13).
+**⭐ 다음 시작점(#091) — ① 먼저 TASK-151(CI 액션 Node 20 deprecation 선제 상향) 처리 후 ② TASK-058E 착수.**
+
+**① TASK-151 (Master 지시 #090 — 058E 착수 전 처리):** `.github/workflows/ci.yml` 액션 상향 — checkout v4→v7(L25·L72·L108) · cache v4→v6.1(L44·L83) · setup-node v4→v7(L111). **`arduino/setup-protoc`(L33)는 v3이 이미 최신인데 Node 20 → 상향 불가**, 선택지 3안(경고 수용/SHA 핀/수동 설치)은 착수 시 판단. 수락 = develop CI 5잡 그린. 상세 = `task_registry.md` TASK-151.
+
+**② 다음 시작점(#091) = TASK-058E(솔루션 라이프사이클 뷰) 착수.** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity 포함) + 복사(clone) + VersionLineagePanel(J2 시안, 배경/WI/SW 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단. 이후 솔루션 그룹 → 관제 상세(§13).
 
 **✅ 완료(#090) — TASK-058D 로봇·페이로드 Pattern B (Done).** **Master 결정 2건**: JIT 시안=기존 임포트 선택 → RobotMasterDetail 캔버스가 DesignSync(design-system 타입) 밖임 확인 → **스펙+디자인시스템 토큰으로 진행**. **구현(순수 클라·서버 변경 0)**: 서버 4종(robot_models/instances·payloads/instances) 완비 재사용 → `RobotsView`(모델 factsheet+능력 Chip Autocomplete)→`RobotInstancePanel`(model_id 필터·능력 오버라이드·운영 딥링크) · `PayloadsView`(instance_tracking 게이팅)→`PayloadInstancePanel`(상태 칩·운영 딥링크) + `CrudTable` onRowClick/selectedRowId 확장 + `InstanceRuntimeLink`(§10.5 재사용, 헤더="운영"·런타임 복제 금지) + 라우트 2종 + solution i18n 3언어. **AI 스코프 판단**: robot_instances에 seed_pose 필드 부재 → "초기 위치(시드/미지정)" 영속은 서버 확장 이월, 현재는 등록정보+"운영" 딥링크(§11.3). **검증 = 클라 build/lint/vitest 67·E2E 8/8**(신설 로봇·페이로드 2 + 회귀 단언 2, Docker+캐시 serve 실서버 관통). **Sage /code-review high 9건 확정·전건 반영**: 능력 비문자열 보존(`capabilityList` 신설 — 이름만 고쳐도 구조화 능력이 지워지던 데이터 손상 차단, 058C "강제 변환 제거"와 동형) · `max_usage` int32 검증(장비용 소수 허용 규칙 오용) · 액션 셀 stopPropagation(편집 클릭이 상세 패널을 닫던 문제) · freeSolo 중복 제거 · 추적 off 경고 · `useMasterDetailSelection` 추출 · `CrudTable.title` 옵셔널. **선택 수명 1건은 되돌림** — 최초 수정안이 디바운스된 필터가 직전 선택을 지우는 레이스를 유발(E2E가 잡음), 원 finding이 과대평가였다고 판단.
 

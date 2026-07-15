@@ -67,7 +67,11 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#091) = TASK-058E(솔루션 라이프사이클 뷰).** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity) + 복사(clone) + VersionLineagePanel(J2 시안, 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단([[design-mockups-always-ask]]). 구현 전략 §13: 로그인✅→기준정보(사용자✅·장비✅·SW✅·로봇✅·페이로드✅; 조직·배경·작업지시서·작업템플릿 미착수)→**솔루션(지금)**→관제.
+> **⭐ 다음 시작점(#091) = ① TASK-151(CI 액션 상향) → ② TASK-058E.**
+>
+> **① TASK-151 (Master 지시 #090 — 058E 착수 전 먼저):** CI 전 잡의 "Node.js 20 is deprecated" 경고 선제 대응. `.github/workflows/ci.yml`: checkout v4→v7 · cache v4→v6.1 · setup-node v4→v7. **`arduino/setup-protoc`는 v3이 최신인데도 Node 20 → 상향 불가**(3안 = 경고 수용/SHA 핀/protoc 수동 설치). 지금은 경고일 뿐이나 강제 실행이 끊기면 5잡 동시 붕괴. 수락 = develop CI 5잡 그린. 상세 = `task_registry.md` TASK-151.
+>
+> **② TASK-058E(솔루션 라이프사이클 뷰).** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity) + 복사(clone) + VersionLineagePanel(J2 시안, 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단([[design-mockups-always-ask]]). 구현 전략 §13: 로그인✅→기준정보(사용자✅·장비✅·SW✅·로봇✅·페이로드✅; 조직·배경·작업지시서·작업템플릿 미착수)→**솔루션(지금)**→관제.
 >
 > **#090 완료 — TASK-058D Done.** Master 결정: JIT 시안=기존 임포트 → RobotMasterDetail 캔버스가 DesignSync(design-system 타입) 밖 확인 → **스펙+디자인시스템 토큰 진행**. 서버 4종 완비라 **순수 클라**: RobotsView(능력 Chip Autocomplete·factsheet)→RobotInstancePanel(model_id 필터) · PayloadsView(instance_tracking 게이팅)→PayloadInstancePanel(payload_id 필터) + CrudTable onRowClick/selectedRowId + InstanceRuntimeLink(§10.5, 헤더="운영"). **초기 위치 시드 pose 영속은 서버 확장 이월**(robot_instances에 필드 부재, §11.3 = 운영 딥링크). 클라 build/lint/**vitest 67**·E2E 8/8(신설 2, Docker+캐시 serve 실서버) 그린. **Sage /code-review high 9건 전건 반영** — 능력 비문자열 보존(`capabilityList.mergeCapabilities`)·max_usage int32 검증·액션 셀 stopPropagation·freeSolo 중복제거·추적off 경고·`useMasterDetailSelection` 추출·CrudTable title 옵셔널. 선택 수명 1건은 디바운스 레이스 유발로 되돌림(원 finding 과대평가). 이월 = seed_pose 서버필드(Forge)·override 동적폼·레이아웃 공통화(3번째 뷰).
 >
