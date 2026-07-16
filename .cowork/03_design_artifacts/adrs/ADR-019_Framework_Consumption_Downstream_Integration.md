@@ -47,9 +47,9 @@ Probe 는 단일 제품이 아니라 **여러 AMR 프로젝트가 공유하는 �
 | # | 프로파일 | 헥사곤 | 모드 | 다운스트림이 하는 일 | 본체 |
 |---|---|---|---|---|---|
 | A | 로봇 통합사 | robot | extend | 자사 device 드라이버 + bundle + robot server | 부분구현 (#064) |
-| B | 관제 통합사 | fleet | extend | 자사 scheduler/traffic/host-interface + fleet bundle + server | 계획(MS-005) |
+| B | 관제 통합사 | fleet | extend | 자사 scheduler/traffic/host-interface + fleet bundle + server | 포트 심 가용(MS-005 MVP Done #073 — Scheduler/Planner/Traffic `Box<dyn>` 주입 검증). 소비 절차 상세·등록형 조립 잔여(#091) |
 | C | 풀스택 | robot+fleet | extend | A + B | — |
-| D | 솔루션만 | solution | adopt | Probe solution 서버 배포 + config (기준정보/미션 lifecycle) | 계획(MS-003) |
+| D | 솔루션만 | solution | adopt | Probe solution 서버 배포 + config (기준정보/미션 lifecycle) | 본체 가용(MS-003 MVP Done #068). adopt 배포 절차 문서화 잔여(#091) |
 | E | 데이터 수집만 | agent | adopt | Probe data agent 임베드 + 엔드포인트 config | 계획 |
 | F | 안전 자동업데이트만 | agent | adopt | Probe OTA agent 배포 + 롤백/단계배포/서명검증 정책 config | 계획 |
 

@@ -27,8 +27,8 @@
 | 서버 프레임워크 | Axum | 최신 stable | Tokio 공식, Tower 미들웨어 생태계, tonic과 동일 Hyper 기반 | |
 | gRPC | tonic | 최신 stable | 서버 간 내부 통신. Protobuf 스키마 강제, 코드 자동 생성. Axum과 동일 Tokio/Hyper 기반 | .proto → 서버 간 계약 SSOT |
 | 직렬화 | serde + serde_json | 최신 | Rust 표준 직렬화 | Protobuf(tonic), JSON(REST/설정) 병행 |
-| MQTT 브로커 | rumqttd (내장) | 최신 stable | 기본값: 관제 서버에 임베드하여 별도 설치 불필요 | 옵션: 외부 브로커(EMQX, Mosquitto 등) 연결 가능 |
-| MQTT 클라이언트 | rumqttc | 최신 stable | Tokio 네이티브, rumqttd와 동일 프로젝트 | 관제↔로봇 VDA5050 통신 |
+| MQTT 브로커 | rumqttd (내장) | 최신 stable | 기본값: 관제 서버에 임베드하여 별도 설치 불필요 | 옵션: 외부 브로커(EMQX, Mosquitto 등) 연결 가능. **📌 미도입 — 구현 = TASK-142(#091 확인: 코드/Cargo.toml에 rumqttd 부재)** |
+| MQTT 클라이언트 | rumqttc | 최신 stable | Tokio 네이티브, rumqttd와 동일 프로젝트 | 관제↔로봇 VDA5050 통신. **📌 미도입 — 구현 = TASK-142** |
 
 ### 데이터 저장
 
@@ -77,7 +77,7 @@
 
 | 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
 |------|------|----------|----------|------|
-| 기본 프로토콜 | VDA5050 over MQTT | 3.0 | 산업 표준, AGV/AMR | CON-007 |
+| 기본 프로토콜 | VDA5050 over MQTT | 3.0 | 산업 표준, AGV/AMR | CON-007. **📌 현재 타입/매핑 초안만(probe-fleet-interface-vda5050) — MQTT I/O 미구현, 실기능 = TASK-142** |
 | 확장 프로토콜 | ROS2 | | 선택적 지원 | Protocol Adapter로 추가 |
 | 커스텀 프로토콜 | Custom Adapter | | 벤더별 커스텀 | Protocol Adapter로 추가 |
 

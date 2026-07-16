@@ -23,15 +23,15 @@
 | 프로파일 | 헥사곤 | 모드 | 진입점 | 본체 |
 |---|---|---|---|---|
 | **A. 로봇 통합사** | robot | extend | **이 가이드 §1~§5** | 부분구현 |
-| B. 관제 통합사 | fleet | extend | fleet ports/server + 자사 scheduler/traffic | 계획(MS-005) |
+| B. 관제 통합사 | fleet | extend | fleet ports/server + 자사 scheduler/traffic | 포트 심 가용(MS-005 Done) — 절차 문서화 잔여 |
 | C. 풀스택 | robot+fleet | extend | A + B | — |
-| D. 솔루션만 | solution | adopt | Probe solution 서버 배포 + config | 계획(MS-003) |
+| D. 솔루션만 | solution | adopt | Probe solution 서버 배포 + config | 본체 가용(MS-003 Done) — 절차 문서화 잔여 |
 | E. 데이터 수집만 | agent | adopt | Probe data agent + 엔드포인트 config | 계획 |
 | F. 안전 자동업데이트만 | agent | adopt | Probe OTA agent + 롤백/단계배포 정책 | 계획 |
 
 - **Extend** 프로파일(A/B/C): §1~§5 의 "서브모듈 + 자사 plugin/bundle/server" 패턴을 해당 헥사곤의 ports/server 에 적용.
 - **Adopt** 프로파일(D/E/F): 코드 작성 없이 Probe 헥사곤 바이너리를 배포하고 `*.toml` 로 설정만. (standalone agent 는 port adapter 로 비-Probe 로봇에도 연결 — ADR-019 §0 원칙 3.)
-- B/D/E/F 는 해당 헥사곤 **본체가 구현되는 milestone 에서 상세 절차 확정**. 아래는 현존하는 **Profile A(robot)** 의 완전한 절차다.
+- B/D 는 본체 MVP가 구현됨(MS-005/MS-003 Done) — **상세 소비 절차 문서화가 잔여**(#091 정정: "계획" 표기는 stale였음). E/F 는 agent 헥사곤 본체가 구현되는 milestone(MS-008)에서 확정. 아래는 현존하는 **Profile A(robot)** 의 완전한 절차다.
 
 ---
 

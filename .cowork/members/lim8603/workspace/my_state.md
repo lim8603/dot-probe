@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress** — #090 **TASK-058D Done**(로봇·페이로드 Pattern B 마스터-디테일, 순수 클라). 다음 = TASK-058E(솔루션 라이프사이클, §13) |
-| 마지막 갱신일 | 2026-07-15 (#090) |
-| 참조 세션 로그 | session_2026-07-15_003.md (#090) |
+| 마지막 갱신일 | 2026-07-16 (#091) |
+| 참조 세션 로그 | session_2026-07-16_001.md (#091) |
 
 ---
 
@@ -43,6 +43,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #091 | 2026-07-16 | **Fable 5 아키텍트 종합 리뷰** (Master 지시, 진행과 별개) — SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성 평가. 기준 = "계획 등재분은 OK". 병렬 Explore 3전선 코드 실사 + 설계 문서 교차 | 전 영역 / 문서만 | 완료 (TASK-152/153 등재 + 문서 정정 4건 + KB #13, 코드 변경 0) |
 | #090 | 2026-07-15 | **TASK-058D Done** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라, 서버 완비 재사용) + CrudTable 행선택 확장 + InstanceRuntimeLink(§10.5) + E2E 2종 신설. JIT=스펙+디자인시스템 토큰(RobotMasterDetail 캔버스 DesignSync 밖) | MS-007 / 코드+E2E | 완료 (Sage 9건 전건 반영, 클라 67·E2E 8/8 그린) |
 | #089 | 2026-07-15 | **TASK-058C Done** — JIT 시안 2장(J3/J4) 프롬프트→Master 제작→리뷰 클린 + 장비 동적 폼(서버 스키마 SSOT) + SW 업로드(Ed25519 검증 표시) + 공통 훅 3종 추출 + E2E 3종 신설(픽스처 키 실서명) + Sage 리뷰 10건 확정·8건 반영 | MS-007 / 코드+E2E | 완료 (서버 58·클라 59·E2E 6/6 그린) |
 | #088 | 2026-07-15 | **TASK-058B Done** — 사용자 뷰 + users:manage(IA-Q1) + useCrudEditDialog + **Playwright 실서버 E2E 신설**(aria-hidden 실버그 발견·근본수정) + 부트스트랩 admin/admin·예약 사용자명(Master 지시) + Sage 리뷰 10건 전건 반영 | MS-007 / 코드+E2E | 완료 (서버 56·클라 52·E2E 3/3 그린) |
@@ -106,6 +107,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#091 (2026-07-16)**: **Fable 5 아키텍트 리뷰 세션.** 브리핑(TASK-151→058E 제시) 후 Master가 리뷰 모드로 전환. **Master 결정 = 평가 기준 "계획 등재분은 OK"** → 잔존 갭 2건만 조치: TASK-152(ports API 표면 경화 — KB #13 "YAGNI 예외=API 형태 속성" 근거, OQ-DM-002 해소 경로) · TASK-153(Fleet 실시간 계약화 — `FleetUpdate` openapi 밖·`/fleet?robot=` 죽은 딥링크). 문서 정정 4건(domain_model v1.3 — #087 때 §1 누락 발견 / ADR-019 B·D stale / tech_stack MQTT / MS-002 주기). **트리거 알림: TASK-138·139 도래 중 — 058E 전후 착수 판단.** 다음(#092) = TASK-151 → 058E 그대로.
 - **#090 (2026-07-15)**: **TASK-058D 로봇·페이로드 Pattern B 세션.** 브리핑→"진행하자"→Plan(서버 4종 완비 발견=순수 클라)→JIT 시안 결정 2건(기존 임포트→캔버스 DesignSync 밖→스펙+토큰)→구현. 신규: RobotsView·RobotInstancePanel·PayloadsView·PayloadInstancePanel·InstanceRuntimeLink + CrudTable 행선택 확장 + 라우트 2 + i18n 3언어 + E2E 2. **마스터-디테일 구현 관용구**: 인스턴스 패널을 `key={parent.id}`로 렌더 → useCrudResource 초기 필터(model_id/payload_id)가 부모 전환마다 재고정(effect 불필요). **AI 스코프 판단(우려 표명 없이 tracer)**: robot_instances에 seed_pose 없음 → 초기 위치 영속 이월, 운영 딥링크로 대체. 검증 클라 59·E2E 8/8. Sage 리뷰는 미실행(다음 후보). 코드 커밋 대기.
 - **#087 (2026-07-14)**: **TASK-141 완료 세션 (캐노니컬 반영, 문서만).** design_decisions §1~13 + ADR-020/021/022 → ia_map v1.0(3섹션 IA — 신규 열린 항목 IA-Q4 라우트 확정/IA-Q5 규칙 라벨/IA-Q6 플릿 전역 큐/IA-Q7 SW 라벨) · ui_spec v2.0 · domain_model v1.2. 도메인 모델 주요 변화: **Map(배경) 애그리거트가 구 Layout 대체**(버전 불변+해시), **Solution = [배경 핀+Overlay+TrafficPolicy+규칙+배정+SW 핀] 합성 소유자**(PromotionState 승격 축 신설), **Organization**(용도 중립 라벨)·**JobTemplate**·**MissionGroup/CompositeRobot** 신설, **OrderPattern 소유 HostSim→Solution 이관**(HostSim=Generator), Task **StepKind{Primitive|PackRef}**, RunBundle=**핀 매니페스트**(Draft·Live 균일). 데이터모델 상세 이월 = OQ-DM-008/009. 잠정 값(058A 확정): `/master/*` 라우트·i18n 키·규칙 노드 권한. 코드 변경 0.
 - **#086 (2026-07-14)**: **1차 뎁스 완성 + 게이트 해제 세션.** #085 리뷰 결과 반영 확인(수정 5건, 결정위반 0) → 신규 관찰 3건 확정(§11: 배경 미리보기=배경만 / 딥링크 헤더 "운영" / "실측"=런타임→"초기 위치") → Claude Design 정리 18파일(빈 파일·쇼케이스 래퍼 6·구 IA SolutionHub+HubCard·탐색 잔재·스크린샷) → 미제작 6종 프롬프트 제작·전달 → Master 제작 후 전수 리뷰(§12: 벤치마크 비교=솔루션>비교 / **배포=하이브리드**(소속 솔루션 칩·필터+"솔루션에서 채우기") / **조직=용도 중립 그룹 라벨**(고객사 고정 아님, 계층은 파킹)) → 다듬기 4건(GatePanel props·레이더 3축·핀 버전 연동·"기능" 통일) 재검증 완료 → **구현 전략 §13**(순차 구현+JIT 시안, 2차 시안 전량 선행 ✗) → **TASK-141 게이트 해제(다음 세션 착수)**. 2차 백로그 트리 34건(★14) 세션 로그 기록. 코드 변경 0.
@@ -139,6 +141,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #091 | 2026-07-16 | **Fable 5 아키텍트 리뷰** — 계획 필터 판정 "계획-코드 정합" · TASK-152/153 등재(트리거 게이트) · 문서 정정 4건(domain_model v1.3 등) · KB #13 · TASK-138/139 트리거 알림. 다음 = TASK-151 → 058E |
 | #090 | 2026-07-15 | **TASK-058D Done** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라·서버 변경 0)·CrudTable 행선택 확장·InstanceRuntimeLink(§10.5)·E2E 2종 신설. JIT=스펙+토큰(캔버스 DesignSync 밖). Sage 9건 전건 반영. 클라 67·E2E 8/8. 다음 = TASK-058E |
 | #089 | 2026-07-15 | **TASK-058C Done** — 시안 J3/J4 리뷰 클린 · 장비 동적 폼(서버 스키마 SSOT)·SW 업로드(서명 검증)·공통 훅 3종·E2E 3종 신설(픽스처 키 실서명) · Sage 10건 확정·8건 반영. 다음 = TASK-058D |
 | #088 | 2026-07-15 | **TASK-058B Done** — 사용자 뷰·users:manage·useCrudEditDialog·Playwright E2E 신설(aria-hidden 버그 발견) · 부트스트랩 admin/admin+예약 사용자명 · Sage 10건 반영. 다음 = TASK-058C |

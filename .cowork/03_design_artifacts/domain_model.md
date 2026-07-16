@@ -10,11 +10,11 @@
 |------|------|
 | 관련 Intent | INT-001 ~ INT-007 |
 | Bounded Context | 10개 (World, Event, Clock, Adapter, Robot, Orchestration, Solution, Fleet, Agent, HostSim) |
-| 버전 | 1.2 |
+| 버전 | 1.3 |
 | 상태 | Approved |
 | 작성일 | 2026-04-01 |
 | 승인일 | 2026-04-03 |
-| 개정일 | 2026-07-14 (#087, TASK-141) — ADR-020(핀 통일: Map/Overlay/Run Bundle)·ADR-021(작업 명령 3-tier + StepKind + JobTemplate/MissionGroup)·ADR-022(크로스맵) 반영 + Organization 신설 + OrderPattern 소유 = Solution BC. 데이터모델 레벨 상세(스키마·오버레이 소유 경계 최종형·복사 계보)는 이월 |
+| 개정일 | 2026-07-16 (#091, Fable 5 리뷰) — §1 크레이트 구조를 ADR-016 실제 워크스페이스로 정합(구 `core/probe-adapter`·`adapters/`·`probe-plugin-*` 잔재 정리 — #087 개정 시 §3만 갱신되고 §1 누락). 직전: 2026-07-14 (#087, TASK-141) — ADR-020(핀 통일: Map/Overlay/Run Bundle)·ADR-021(작업 명령 3-tier + StepKind + JobTemplate/MissionGroup)·ADR-022(크로스맵) 반영 + Organization 신설 + OrderPattern 소유 = Solution BC. 데이터모델 레벨 상세(스키마·오버레이 소유 경계 최종형·복사 계보)는 이월 |
 
 ---
 
@@ -22,117 +22,110 @@
 
 ### 1.1 구조 개요
 
+> **정본 = ADR-016** (R1~R4: hexagon 최상위 · 계약/구현/커널 3분리 · plugins 종류 1차 분류 · YAGNI 승격). 아래 트리는 현재 워크스페이스(40 멤버) 실측 + `(계획)` 표기.
+
 ```
-probe/                                     Workspace Root
+probe/                                     Workspace Root (ADR-016)
 │
-├── proto/                                 gRPC Protobuf 정의 (.proto SSOT)
-│   ├── common.proto                         공통 메시지 봉투, 공유 타입
-│   ├── solution.proto                       솔루션 관리 서비스
-│   ├── fleet.proto                          관제 서비스
-│   ├── simulation.proto                     시뮬레이션 서비스
-│   ├── agent.proto                          SW 에이전트 서비스
-│   └── order.proto                           Order 서비스 (MES/WMS 및 host-sim 공용)
+├── proto/probe-proto                      gRPC Protobuf 정의 (.proto SSOT — common/solution/fleet/simulation/agent/order)
 │
-├── core/                                  공유 라이브러리 크레이트 (BC 핵심)
+├── core/                                  R2: 공유 커널 (BC 핵심)
 │   ├── probe-world/                         BC: World — World Model IR
 │   ├── probe-event/                         BC: Event — Event Log, RunBundle
 │   ├── probe-clock/                         BC: Clock — Simulation Clock, RNG
-│   ├── probe-adapter/                       BC: Adapter — RobotAdapter Trait
-│   ├── probe-robot/                         BC: Robot — 위치인식, 경로계획, 제어, 안전, 지시서
-│   └── probe-orchestrator/                  BC: Orchestration — Mission, Task DAG
+│   ├── probe-robot/                         BC: Robot — 위치인식·제어·안전·지시서 도메인
+│   ├── probe-runtime/                       RobotProcess/ControlRuntime/ModelConfig (프로세스 아키텍처)
+│   └── probe-math/ probe-filter/ probe-alarm/ probe-system/ probe-tests/
 │
-├── plugins/                               Algorithm Plugin 구현 (INT-004)
-│   ├── probe-plugin-scheduler/              TaskAllocation 참조 구현
-│   ├── probe-plugin-planner/                PathPlanning 참조 구현
-│   └── probe-plugin-traffic/                TrafficManagement 참조 구현
+├── ports/                                 R2: Port trait 계약만 (semver 안정면 — ADR-019 §4)
+│   ├── probe-fleet-interface/               BC: Adapter — FleetInterfacePort(구 RobotAdapter), Capabilities, TaskSpec
+│   ├── probe-orchestration/                 SchedulerPort / PlannerPort / TrafficPort (Orchestration 계약)
+│   ├── probe-localization/ probe-navigation/ probe-perception/
+│   ├── probe-device/ probe-attachment/ probe-charger/
+│   └── probe-profile/ probe-recording/ probe-event-stream/
 │
-├── adapters/                              Protocol Adapter 구현 (INT-003)
-│   ├── probe-adapter-vda5050/               VDA5050 3.0 over MQTT
-│   └── probe-adapter-sim/                   Simulation (in-process)
+├── plugins/                               R3: 종류 1차 분류 (strategies / adapters / devices)
+│   ├── strategies/                          localizations/reflector · navigations/hierarchical-mppi ·
+│   │                                        perceptions/traversal-grid ·
+│   │                                        orchestration/{scheduler-greedy, router-astar, traffic-basic}
+│   ├── adapters/                            interfaces/{probe-fleet-interface-stub, -vda5050†} ·
+│   │                                        recording/influxdb · maintenance/sqlite · eventstream/redis ·
+│   │                                        (facilities/ services/ streams/ builtins/ — 계획, MS-011)
+│   └── devices/                             joysticks/gamepad · bms/bms-virtual · attachments/lift-virtual ·
+│                                            (scanners/ imus/ visions/ 등 — 계획)
 │
-├── servers/                               서버 바이너리
-│   ├── solution/                            솔루션 관리 서버 — BC: Solution
-│   ├── fleet/                               관제 서버 — BC: Fleet
-│   ├── robot/                               주행 서버 — 조립 레이어 (probe-robot + HW)
-│   ├── simulation/                          주행 시뮬레이션 서버 — 조립 레이어 (probe-robot + 가상센서)
-│   ├── agent/                               SW 에이전트 — BC: Agent
-│   └── host-sim/                           상위 시뮬레이션 서버 — BC: HostSim
+├── servers/                               R1: hexagon (비대칭 노출)
+│   ├── solution/                            관리 — BC: Solution (기준정보/라이프사이클/OTA/users)
+│   ├── fleet/                               관제 — BC: Fleet + Orchestration 도메인 (Mission/Task/Order — ADR-015 §8)
+│   ├── robot/                               주행 — 조립 레이어 (factory + ModelConfig)
+│   ├── simulation/                          (계획 — MS-006) 주행 시뮬레이션, probe-robot 코드 공유
+│   ├── agent/                               (계획 — MS-008) SW 에이전트 — BC: Agent
+│   └── host-sim/                            (계획 — MS-008) 상위 시뮬레이션 — BC: HostSim
 │
-├── client/                                솔루션 통합 클라이언트 (React + TS)
-│   └── src/wasm/                            WASM 바인딩 (probe-world, probe-event)
+├── client/                                솔루션 통합 클라이언트 (React + TS) — workspace 외부
+│   └── src/wasm/                            (계획) WASM 바인딩 (probe-world, probe-event)
 │
 └── docs/                                  공식 산출물 export
 ```
+
+† `probe-fleet-interface-vda5050` = 타입 + 매핑 함수 초안 — MQTT I/O 미구현 (실기능 = TASK-142). `-stub` = in-process sim/테스트 어댑터 (ADR-017 재분류).
 
 ### 1.2 크레이트 역할 분류
 
 | 분류 | 크레이트 | 역할 | BC 소유 |
 |------|---------|------|---------|
-| **Core** | `probe-world` | World Model IR 4-Layer, Zone, RouteGraph | World |
-| **Core** | `probe-event` | ProbeEvent, EventLog, RunBundle, KPI | Event |
-| **Core** | `probe-clock` | SimClock, DeterminismLevel, Seeded RNG | Clock |
-| **Core** | `probe-adapter` | RobotAdapter Trait, Capabilities, TaskSpec | Adapter |
-| **Core** | `probe-robot` | 위치인식, 경로계획, 모터제어, 안전감지, 작업지시서 실행 | Robot |
-| **Core** | `probe-orchestrator` | Mission, Task DAG, Order, Plugin Traits | Orchestration |
-| **Plugin** | `probe-plugin-scheduler` | TaskAllocation 참조 구현 (Greedy) | — |
-| **Plugin** | `probe-plugin-planner` | PathPlanning 참조 구현 (A*) | — |
-| **Plugin** | `probe-plugin-traffic` | TrafficManagement 참조 구현 | — |
-| **Adapter** | `probe-adapter-vda5050` | VDA5050 3.0 Protocol Adapter | — |
-| **Adapter** | `probe-adapter-sim` | Simulation Adapter (in-process) | — |
-| **Server** | `servers/solution` | 기준정보, 솔루션 라이프사이클, OTA | Solution |
-| **Server** | `servers/fleet` | core 조립 + Fleet 고유 도메인 (TrafficIncident, ResourceLease, ChargingSchedule) | Fleet |
-| **Server** | `servers/robot` | 실로봇 바이너리 (probe-robot + HW 드라이버 조립) | — (조립) |
-| **Server** | `servers/simulation` | 시뮬레이션 바이너리 (probe-robot + 가상 센서 조립) | — (조립) |
-| **Server** | `servers/agent` | 장치 등록, 헬스, OTA 실행 | Agent |
-| **Server** | `servers/host-sim` | Order 패턴 생성 | HostSim |
+| **Core** | `core/probe-world` | World Model IR 4-Layer, Zone, RouteGraph | World |
+| **Core** | `core/probe-event` | ProbeEvent, EventLog, RunBundle, KPI | Event |
+| **Core** | `core/probe-clock` | SimClock, DeterminismLevel, Seeded RNG | Clock |
+| **Core** | `core/probe-robot` | 위치인식, 모터제어, 안전감지, 작업지시서 실행 도메인 | Robot |
+| **Core** | `core/probe-runtime` | RobotProcess / ControlRuntime / ModelConfig(설정 조립 스키마) | — (프로세스 아키텍처) |
+| **Ports** | `ports/probe-fleet-interface` | FleetInterfacePort(구 RobotAdapter — DD-002), Capabilities, TaskSpec | Adapter |
+| **Ports** | `ports/probe-orchestration` | SchedulerPort / PlannerPort / TrafficPort 계약 | Orchestration (계약) |
+| **Ports** | `ports/probe-{localization,navigation,perception,device,attachment,charger,profile,recording,event-stream}` | 각 슬롯 Port trait 계약 | — |
+| **Plugin** | `plugins/strategies/orchestration/probe-{scheduler-greedy, router-astar, traffic-basic}` | Fleet 오케스트레이션 참조 구현 | — |
+| **Plugin** | `plugins/strategies/{localizations/reflector, navigations/hierarchical-mppi, perceptions/traversal-grid}` | 로봇 알고리즘 참조 구현 | — |
+| **Plugin** | `plugins/adapters/interfaces/probe-fleet-interface-{stub, vda5050}` | stub = in-process sim/테스트 어댑터 · vda5050 = 타입/매핑 초안(MQTT I/O = TASK-142) | — |
+| **Plugin** | `plugins/adapters/{recording/influxdb, maintenance/sqlite, eventstream/redis}` · `plugins/devices/*` | 인프라 어댑터 · 디바이스 드라이버 | — |
+| **Server** | `servers/solution` | 기준정보, 솔루션 라이프사이클, OTA, users/auth | Solution |
+| **Server** | `servers/fleet` | ports/plugins 조립 + Orchestration 도메인(Mission/Task DAG/Order — ADR-015 §8) + Fleet 고유 도메인(TrafficIncident, ResourceLease, EnergySchedule) | Fleet + Orchestration (구현) |
+| **Server** | `servers/robot` | 실로봇 바이너리 (probe-robot/runtime + factory 조립) | — (조립) |
+| **Server** | `servers/simulation` *(계획 — MS-006)* | 시뮬레이션 바이너리 (probe-robot + 가상 센서 조립) | — (조립) |
+| **Server** | `servers/agent` *(계획 — MS-008)* | 장치 등록, 헬스, OTA 실행 | Agent |
+| **Server** | `servers/host-sim` *(계획 — MS-008)* | Order 패턴 생성 | HostSim |
 | **Client** | `client` | React + TS + WASM, 4개 뷰 통합 | — (소비자) |
 
 ### 1.3 크레이트 의존 방향
 
 ```
                         ┌─────────────────────────────────┐
-                        │          proto/ (.proto)         │
+                        │       proto/ (probe-proto)       │
                         └──────────────┬──────────────────┘
                                        │ tonic codegen
-          ┌────────────────────────────┼────────────────────────────┐
-          ▼                            ▼                            ▼
-   servers/solution             servers/fleet                servers/agent
-   servers/host-sim            (조립 레이어)                servers/host-sim
+                        servers/* (solution · fleet 현존 / agent · host-sim 계획)
                                        │
                     ┌──────────────────┼──────────────────┐
                     ▼                  ▼                  ▼
-              plugins/*          adapters/*           core/*
-              (Trait 구현)       (Trait 구현)      (Trait + 타입 정의)
+              plugins/*            ports/*             core/*
+              (Port 구현)      (Port trait 계약)     (공유 커널)
                     │                  │                  │
-                    └──────────────────┼──────────────────┘
-                                       ▼
-                              ┌── core/ 내부 의존 ──┐
-                              │                     │
-                    probe-orchestrator              │
-                      ├→ probe-world                │
-                      ├→ probe-event                │
-                      ├→ probe-clock                │
-                      └→ probe-adapter              │
-                                                    │
-                    probe-robot                     │
-                      ├→ probe-adapter (Trait 구현)  │
-                      ├→ probe-world (IR 질의)      │
-                      └→ probe-event (이벤트 발행)  │
-                                                    │
-                    probe-adapter                   │
-                      └→ probe-event (RobotStateUpdated)
-                                                    │
-                    probe-event                     │
-                      └→ probe-clock (sim_time)     │
-                                                    │
-                    probe-world ── (독립)           │
-                    probe-clock ── (독립)           │
-                              └─────────────────────┘
+                    └── plugins → ports → core   (의존 방향; servers 는 셋 모두 소비)
 
-   servers/robot ──→ core/probe-robot + HW 드라이버
-   servers/simulation ──→ core/probe-robot + probe-adapter-sim + 가상 센서
+   core 내부:
+     probe-robot  ─→ probe-world (IR 질의) · probe-event (이벤트 발행)
+     probe-event  ─→ probe-clock (sim_time)
+     probe-world / probe-clock ── (독립)
 
-   client/src/wasm/ ──→ probe-world, probe-event (WASM target)
+   ports:
+     probe-fleet-interface ─→ probe-event (RobotStateUpdated)
+     probe-orchestration   ─→ probe-world (RouteGraph) · probe-fleet-interface (Capabilities)
+
+   servers:
+     servers/robot  ─→ core/probe-runtime(factory·ModelConfig) + ports/* + plugins/strategies·devices
+     servers/fleet  ─→ ports/probe-{orchestration, fleet-interface, charger, event-stream}
+                        + plugins 주입 (Box<dyn> 생성자 주입 — Scheduler/Planner/Traffic)
+     servers/simulation (계획) ─→ core/probe-robot + 가상 디바이스 (ADR-017)
+
+   client/src/wasm/ (계획) ─→ probe-world, probe-event (WASM target)
 ```
 
 ### 1.4 조립 레이어와 소비자
@@ -141,14 +134,14 @@ probe/                                     Workspace Root
 
 | 서버 | 조립 대상 | 자체 로직 |
 |------|----------|----------|
-| `servers/robot` | probe-robot + probe-adapter-vda5050 + HW 드라이버 | 실로봇 하드웨어 초기화, 센서 연결 |
-| `servers/simulation` | probe-robot + probe-adapter-sim + 가상 센서 | 가상 로봇 N개 인스턴스, Fidelity 모델 |
+| `servers/robot` | probe-robot/runtime + ports/* + plugins(strategies·devices) — factory 조립 | 실로봇 하드웨어 초기화, 센서 연결 |
+| `servers/simulation` *(계획 — MS-006)* | probe-robot + 가상 디바이스 (ADR-017; 현재 in-process sim = probe-fleet-interface-stub) | 가상 로봇 N개 인스턴스, Fidelity 모델 |
 
 **자체 BC + 조립 서버** — core 크레이트를 조립하면서 고유 도메인도 소유한다.
 
 | 서버 | 조립 대상 | 자체 BC | 고유 도메인 |
 |------|----------|---------|-----------|
-| `servers/fleet` | core/* + plugins/* + adapters/* | Fleet | TrafficIncident, ResourceLease, ChargingSchedule |
+| `servers/fleet` | core/* + ports/* + plugins/* | Fleet | TrafficIncident, ResourceLease, EnergySchedule |
 
 **소비자** — core 크레이트의 공개 API를 WASM으로 호출한다. 도메인을 소유하지 않는다.
 
@@ -187,6 +180,8 @@ probe/                                     Workspace Root
     (INT-006)      ([lib]+[bin])  (조립)
 ```
 
+> **위치 주기**: Context Map의 `probe-adapter`/`probe-orchestrator` 라벨은 개념 BC 명칭이다. 실제 크레이트 위치는 ADR-016 기준 — Adapter = `ports/probe-fleet-interface`, Orchestration = `ports/probe-orchestration`(계약) + `servers/fleet`(구현).
+
 ### 2.2 BC 목록
 
 | BC | 크레이트/서버 | Intent | 핵심 책임 | Aggregate 수 |
@@ -194,9 +189,9 @@ probe/                                     Workspace Root
 | **World** | `core/probe-world` | INT-002 | 세계의 SSOT 데이터 모델 (IR 4-Layer) | 1 |
 | **Event** | `core/probe-event` | INT-002 | 실행의 SSOT 사건열, Run Bundle, KPI | 2 |
 | **Clock** | `core/probe-clock` | INT-002 | 결정론적 시간 엔진, RNG | 1 |
-| **Adapter** | `core/probe-adapter` | INT-003 | 로봇 추상화 계약 (Trait + 타입) | — (Trait) |
+| **Adapter** | `ports/probe-fleet-interface` (구 `core/probe-adapter`) | INT-003 | 로봇 추상화 계약 (Trait + 타입) | — (Trait) |
 | **Robot** | `core/probe-robot` | INT-003 | 로봇 도메인 구현 (위치인식, 경로계획, 제어, 안전, 지시서) | 1 |
-| **Orchestration** | `core/probe-orchestrator` | INT-004 | Mission 실행, Task DAG, Plugin 계약 | 3 |
+| **Orchestration** | `ports/probe-orchestration` (계약) + `servers/fleet` (구현 — ADR-015 §8) | INT-004 | Mission 실행, Task DAG, Plugin 계약 | 3 |
 | **Solution** | `servers/solution` | INT-001 | 기준정보, 솔루션 라이프사이클, OTA | 10 |
 | **Fleet** | `servers/fleet` | INT-002, INT-004 | core 조립 + 운영 도메인 (교통, 자원, 충전) | 3 |
 | **Agent** | `servers/agent` | INT-006 | 장치 등록, 헬스, OTA 실행 | 1 |
@@ -355,14 +350,14 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 
 ---
 
-### 3.4 BC: Adapter — `core/probe-adapter`
+### 3.4 BC: Adapter — `ports/probe-fleet-interface`
 
-Trait 기반 BC. Aggregate 인스턴스를 직접 소유하지 않고, 계약(Trait + 타입)을 정의한다. 인스턴스는 `adapters/*` 구현체와 서버에서 생성된다.
+Trait 기반 BC. Aggregate 인스턴스를 직접 소유하지 않고, 계약(Trait + 타입)을 정의한다. 인스턴스는 `plugins/adapters/interfaces/*` 구현체와 서버에서 생성된다.
 
-#### Published Language: RobotAdapter Trait (ADR-001)
+#### Published Language: FleetInterfacePort Trait (ADR-001, 구 RobotAdapter — DD-002 rename)
 
 ```rust
-trait RobotAdapter: Send + Sync {
+trait FleetInterfacePort {   // 개념 시그니처 — 정본 = ports/probe-fleet-interface/src/adapter.rs
     fn adapter_id(&self) -> Uuid;
     fn robot_id(&self) -> Uuid;
     fn capabilities(&self) -> &Capabilities;
@@ -379,7 +374,7 @@ trait RobotAdapter: Send + Sync {
 
 | 타입 | 이름 | 설명 |
 |------|------|------|
-| Trait | `RobotAdapter` | Sim/Real 구분 없는 단일 계약 (ADR-001) |
+| Trait | `FleetInterfacePort` | Sim/Real 구분 없는 단일 계약 (ADR-001, 구 RobotAdapter) |
 | Value Object | `Capabilities` | `HashSet<CapabilityId>` + `HashMap<CapabilityId, Value>` (ADR-002) |
 | Value Object | `CapabilityId` | Well-Known 상수 + `custom:<vendor>` 네임스페이스 |
 | Value Object | `TaskSpec` | Task의 실행 명세 (type, target, constraints, parameters) |
@@ -415,7 +410,7 @@ trait RobotAdapter: Send + Sync {
 
 ### 3.5 BC: Robot — `core/probe-robot`
 
-Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 도메인 로직**을 공유한다. probe-adapter가 "무엇을 할 수 있는가"(계약)를 정의한다면, probe-robot은 "어떻게 하는가"(도메인 구현)를 담당한다.
+Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 도메인 로직**을 공유한다. ports/probe-fleet-interface가 "무엇을 할 수 있는가"(계약)를 정의한다면, probe-robot은 "어떻게 하는가"(도메인 구현)를 담당한다.
 
 #### Aggregate: RobotRuntime
 
@@ -485,7 +480,7 @@ Working → Idle (작업 완료)
 
 ---
 
-### 3.6 BC: Orchestration — `core/probe-orchestrator`
+### 3.6 BC: Orchestration — `ports/probe-orchestration` (계약) + `servers/fleet` (구현)
 
 > **작업 명령 레이어링(ADR-021):** L0 = VDA5050 3.0 경계(로봇 통신·factsheet·표준/커스텀 action) / L1 = Mission(다중스텝 잡, TaskDag) / L2 = 조율(자원·교통·에너지·다중로봇 결합) / L3 = 작업정의·워크플로우(작업지시서·템플릿) / L4 = 원천(상위계·상시규칙·수동). 기존 `Order`(트리거) / `Mission`(잡) / `Task`(스텝) 3-tier가 캐노니컬 척추 — 새 최상위 타입 없음. VDA5050 것은 `Vda5050Order`로 분리. **포괄 모델 ≠ 포괄 구현** — 모델엔 그룹/의존 포함, 코어 구현은 1미션=단일로봇부터.
 
@@ -641,7 +636,7 @@ Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사�
 |------|------|------|
 | Entity | `RobotInstance` | 시리얼 번호, 모델 상속 Capability, 인스턴스별 오버라이드 |
 | Value Object | `RobotType` | AGV / AMR / Mobile-Manipulator / Humanoid / Quadruped / Fixed Robot |
-| Value Object | `Capabilities` | `HashSet<CapabilityId>` + parameters (probe-adapter 타입 공유) |
+| Value Object | `Capabilities` | `HashSet<CapabilityId>` + parameters (probe-fleet-interface 타입 공유) |
 | Value Object | `RobotModelId` | UUID |
 
 **불변식:**
@@ -1011,8 +1006,8 @@ Installing → Failed → RollingBack
 
 | ACL | 위치 | 변환 책임 |
 |-----|------|----------|
-| **Protocol Abstraction Layer** | `adapters/*` | Probe 내부 모델(Level 1) ↔ Protocol 메시지(Level 2: VDA5050/ROS2/Custom) |
-| **Order Adapter** | `probe-orchestrator` 내부 | 외부 Order → Probe Mission 변환 |
+| **Protocol Abstraction Layer** | `plugins/adapters/*` | Probe 내부 모델(Level 1) ↔ Protocol 메시지(Level 2: VDA5050/ROS2/Custom) |
+| **Order Adapter** | `servers/fleet` (Orchestration 구현) 내부 | 외부 Order → Probe Mission 변환 |
 
 ---
 
@@ -1069,8 +1064,8 @@ WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한�
 
 ### 6.2 공유 타입 원칙
 
-- `SimTime`, `WorldPackHash`, `MessageEnvelope`: probe-clock / probe-world / probe-adapter에서 각각 정의하되, re-export로 단일 import 경로 제공
-- `Capabilities`, `CapabilityId`: probe-adapter에서 정의, Solution BC에서 그대로 사용 (Conformist)
+- `SimTime`, `WorldPackHash`, `MessageEnvelope`: probe-clock / probe-world / probe-fleet-interface에서 각각 정의하되, re-export로 단일 import 경로 제공
+- `Capabilities`, `CapabilityId`: ports/probe-fleet-interface에서 정의, Solution BC에서 그대로 사용 (Conformist)
 - `ProbeEvent` enum: probe-event에서 정의, 모든 BC에서 소비
 
 ---
@@ -1091,7 +1086,7 @@ WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한�
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
 | OQ-DM-001 | Event Log 2차 저장소 | TimescaleDB vs 대안 비교 → ADR-003 | Open |
-| OQ-DM-002 | Plugin Trait 시그니처 | async 여부, 입출력 타입 상세 | Open |
+| OQ-DM-002 | Plugin Trait 시그니처 | async 여부, 입출력 타입 상세 | Open — 해소 경로 = TASK-152 ③(알고리즘 포트 Result화, #091) |
 | OQ-DM-003 | 클라이언트 ↔ 서버 통신 | gRPC-Web vs WebSocket vs 혼합 | Open |
 | OQ-DM-004 | Fleet 서버 수평 확장 | Zone Affinity / Hand-off 크레이트 분리 여부 | Open (Fleet BC 확정으로 분리 기반 확보) |
 | OQ-DM-005 | Robot [lib] 경계 | core/probe-robot으로 승격 완료. 전체 로봇 도메인 로직 포함 | Resolved |
