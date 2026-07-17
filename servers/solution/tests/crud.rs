@@ -148,6 +148,66 @@ async fn robot_models_full_lifecycle() {
 }
 
 #[tokio::test]
+async fn organization_full_lifecycle_and_unique_code() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    // A unique code isolates this test from a shared test DB's leftovers.
+    let code = format!("ORG-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+
+    // Create.
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": "물류1센터", "code": code, "contact": "김현수 010-0000-0000" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().expect("id").to_owned();
+    assert_eq!(created["name"], "물류1센터");
+    assert_eq!(created["code"], code);
+
+    // Get.
+    let (status, got) = send(&app, "GET", &format!("/api/v1/organizations/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got["id"], created["id"]);
+
+    // Duplicate code -> unique violation -> 409.
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": "다른 조직", "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Update (full replace) — code may be cleared to null.
+    let (status, updated) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/organizations/{id}"),
+        Some(json!({ "name": "물류1센터(개편)", "notes": "라벨 전용" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["name"], "물류1센터(개편)");
+    assert_eq!(updated["code"], Value::Null);
+    assert_eq!(updated["notes"], "라벨 전용");
+
+    // Delete.
+    let (status, _) = send(&app, "DELETE", &format!("/api/v1/organizations/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Gone -> 404.
+    let (status, _) = send(&app, "GET", &format!("/api/v1/organizations/{id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn unknown_id_is_404() {
     let Some(app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");

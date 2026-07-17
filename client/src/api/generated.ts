@@ -103,6 +103,18 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        Organization: {
+            code?: string | null;
+            contact?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            notes?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
         Payload: {
             /** Format: date-time */
             created_at: string;
@@ -278,6 +290,12 @@ export interface components {
             created_by?: string | null;
             description?: string | null;
             name: string;
+        };
+        UpsertOrganization: {
+            code?: string | null;
+            contact?: string | null;
+            name: string;
+            notes?: string | null;
         };
         UpsertPayload: {
             handling_notes?: string | null;

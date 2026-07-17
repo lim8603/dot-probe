@@ -1,4 +1,27 @@
 {
+  "organizations": {
+    "title": "组织",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "code": "代码",
+      "contact": "联系方式",
+      "createdAt": "创建时间"
+    },
+    "form": {
+      "createTitle": "添加组织",
+      "editTitle": "编辑组织",
+      "name": "名称",
+      "code": "代码",
+      "codeHelper": "可选 — 标识代码（例如 ACME-KR）",
+      "contact": "联系方式",
+      "notes": "备注",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    }
+  },
   "equipments": {
     "title": "设备",
     "columns": {

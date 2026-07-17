@@ -5,6 +5,7 @@ pub mod audit;
 pub mod equipment_types;
 pub mod equipments;
 pub mod layouts;
+pub mod organizations;
 pub mod payload_instances;
 pub mod payloads;
 pub mod promotion_gates;

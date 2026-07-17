@@ -171,6 +171,11 @@ const SWEEP: &[SweepRow] = &[
         ],
     ),
     (
+        "/api/v1/organizations",
+        &["name", "code", "created_at", "updated_at"],
+        &[("name", "x"), ("code", "x")],
+    ),
+    (
         "/api/v1/robot-models",
         &[
             "name",

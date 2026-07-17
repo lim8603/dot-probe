@@ -1,4 +1,27 @@
 {
+  "organizations": {
+    "title": "Organizations",
+    "filterPlaceholder": "Search by name…",
+    "columns": {
+      "name": "Name",
+      "code": "Code",
+      "contact": "Contact",
+      "createdAt": "Created"
+    },
+    "form": {
+      "createTitle": "Add organization",
+      "editTitle": "Edit organization",
+      "name": "Name",
+      "code": "Code",
+      "codeHelper": "Optional — identifier code (e.g. ACME-KR)",
+      "contact": "Contact",
+      "notes": "Notes",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "required": "This field is required"
+    }
+  },
   "equipments": {
     "title": "Equipment",
     "columns": {

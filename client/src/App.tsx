@@ -21,6 +21,7 @@ import UsersView from './features/master/UsersView';
 import SwPackagesView from './features/master/SwPackagesView';
 import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
+import OrganizationsView from './features/master/OrganizationsView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
 
@@ -150,9 +151,17 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* 조직 — 용도 중립 그룹 라벨, Pattern A 단일 마스터 (TASK-155). */}
+              <Route
+                path="master/organizations"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <OrganizationsView />
+                  </ProtectedRoute>
+                }
+              />
               {(
                 [
-                  ['organizations', 'nav.organizations'],
                   ['backgrounds', 'nav.backgrounds'],
                   ['work-instructions', 'nav.workInstructions'],
                   ['job-templates', 'nav.jobTemplates'],

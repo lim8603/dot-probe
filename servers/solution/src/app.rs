@@ -29,6 +29,7 @@ pub fn build_router(state: AppState) -> Router {
     let protected = Router::new()
         .merge(auth::protected_routes())
         .merge(entities::users::routes())
+        .merge(entities::organizations::routes())
         .merge(entities::robot_models::routes())
         .merge(entities::robot_instances::routes())
         .merge(entities::equipment_types::routes())

@@ -1,4 +1,27 @@
 {
+  "organizations": {
+    "title": "조직",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "명칭",
+      "code": "코드",
+      "contact": "연락처",
+      "createdAt": "등록일"
+    },
+    "form": {
+      "createTitle": "조직 추가",
+      "editTitle": "조직 편집",
+      "name": "명칭",
+      "code": "코드",
+      "codeHelper": "선택 — 식별 코드 (예: ACME-KR)",
+      "contact": "연락처",
+      "notes": "메모",
+      "lastEdited": "마지막 수정: {{when}}"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    }
+  },
   "equipments": {
     "title": "장비",
     "columns": {
