@@ -18,7 +18,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-151 Done(#092)** — CI 액션 Node 20 deprecation 선제 상향(checkout v7·cache v6·setup-node v7, setup-protoc=경고 수용) → develop CI 5잡 그린. **다음 = TASK-058E(솔루션 라이프사이클, VersionLineagePanel=J2 시안)** 또는 솔루션 그룹 → 관제 상세(§13). |
+| 활성 Task | **TASK-151 Done + TASK-058E Done(#092)** — 솔루션 라이프사이클: 서버 승격 축(ADR-020, 단일 라이브·게이트·clone·audit) + 클라 J5/J6/J2 구현 + Sage 10건 전건 반영. **다음 = 솔루션 그룹(비교·승격·배포 뷰) 또는 관제 상세(§13)** — TASK-138(MapLibre 스파이크) 착수 시점 판단 선행 권장. |
 | 상태 | **Green** — #091 **Fable 5 아키텍트 종합 리뷰**(코드 변경 0, 문서만): 판정 = "계획-코드 정합 중간 단계". 계획 밖 갭 2건 → **TASK-152(ports API 표면 경화)·TASK-153(Fleet 실시간 계약화) 등재** + 문서 드리프트 정정(domain_model **v1.3**·ADR-019 Profile B/D·tech_stack MQTT·MS-002 비고) + KB #13. **트리거 알림: TASK-138(MapLibre 스파이크)·139(결정론 CI) 도래 중.** 직전 #090 TASK-058D Done(클라 67·E2E 8/8). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -80,7 +80,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점 — TASK-058E(솔루션 라이프사이클 뷰) 착수.** (058E 전후로 TASK-138(MapLibre 스파이크) 착수 시점 판단 권장.)
+**⭐ 다음 시작점(#093) — ① TASK-138(MapLibre 스파이크) 착수 시점 판단(트리거 도래 중, 관제 상세 선행 필수) ② 다음 슬라이스 = 솔루션 그룹(비교 §3.1.5·배포 §3.1.3) 또는 관제 상세(§13 순서).**
+
+**✅ 완료(#092) — TASK-058E 솔루션 라이프사이클 (Done, Sage Review 반영).** 스코프=C안(Master 승인): **서버** = migration 0015(승격 축 lifecycle·layout_integrity 5번째 체크·배경당 단일 라이브 partial unique) + promote(서버 평가형 게이트+원자 스위칭, Admin 전용, retired 재승격=롤백) + clone + live/retired 불변(배정만 예외) + 재핀(draft·same-layout 검증) + audit_log 최초 배선(history API). **클라** = SolutionsView·SolutionDetailView(J5 탭 4종)·PromotionGateDialog(J6 강제 승인)·VersionLineagePanel(J2)·solution:promote(Admin만)·i18n 3언어. **Sage /code-review high 확정 10건 전건 반영**(핵심: 실행 중 라이브 스위칭 409 · set_profile draft 전용 · 게이트 자가신고 위조 차단 · start Live 자격=lifecycle(실패 promote가 시작 자격 뺏던 결함 해소) · 클라 412 conflict 안무 · SW 핀 사전 밖 보존). **검증 = 서버 실DB 그린·클라 vitest 67·E2E 10/10.** 커밋 `92854e7`/`3260058`. 이월 = 탭 사전 리프트·useWorldPacks·서버 쓰기 역할 티어(Forge) — 세션 로그 #092.
 
 **✅ 완료(#092) — TASK-151 CI 액션 Node 20 deprecation 선제 상향 (Done).** `ci.yml` 단일 파일(`90f7051`): checkout v4→v7(3곳) · cache v4→v6(2곳) · setup-node v4→v7(1곳) — changelog 전수 확인, 우리 워크플로우 해당 breaking change 없음. **setup-protoc = (a) 경고 수용**(업스트림 main조차 node20 실측 → (b) SHA 핀 무효, (c) 수동 설치는 3-OS 분기 부담; deprecation = 차단 아닌 Node 24 강제 실행) + ci.yml 인라인 추적 주석. **수락 기준 충족 = develop CI 5잡 전부 그린**(Rust 3-OS·WASM·Client).
 
