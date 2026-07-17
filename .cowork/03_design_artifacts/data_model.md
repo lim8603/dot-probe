@@ -294,15 +294,25 @@ BC: Solution (INT-001)
 | robot_assignments | JSONB | NOT NULL | 로봇 구성 (모델 ID, 수량, 인스턴스 ID 배열) |
 | policy_json | JSONB | | 관제 정책 (Plugin 선택, 파라미터) |
 | sw_package_ids | JSONB | | 연결된 SW 패키지 ID 배열 |
-| state | VARCHAR(30) | NOT NULL, DEFAULT 'Created' | Created / Running(Simulation) / Running(Live) / Stopped / Error |
+| state | VARCHAR(30) | NOT NULL, DEFAULT 'Created' | 실행 축: Created / Running(Simulation) / Running(Live) / Stopped / Error |
+| lifecycle | VARCHAR(10) | NOT NULL, DEFAULT 'draft' | 승격 축 (ADR-020, #092 0015): draft / live / retired — 실행 축과 직교 |
 | environment_profile | VARCHAR(20) | NOT NULL, DEFAULT 'SIMULATION' | SIMULATION / SHADOW / CANARY / LIVE |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | version | INT | NOT NULL, DEFAULT 1 | Optimistic Locking |
 
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 |
+|------|------|------|
+| uniq_solutions_live_per_layout | layout_id WHERE lifecycle = 'live' | Partial Unique — 배경당 단일 라이브 (ADR-022) |
+
 **비즈니스 규칙:**
 - Running 상태에서 삭제 불가 (BR-SOL-01)
 - Environment Profile 전환은 Stopped 상태에서만 (BR-SOL-02)
+- **live/retired 정의는 불변** — 수정은 복사(clone) 후 (ADR-020). 예외 = `robot_assignments`(운영 매핑, draft·live 쓰기 가능)
+- **live 삭제 불가**(다른 솔루션 승격으로 스위칭 후) · retired 는 start 불가(재승격 = 롤백)
+- 승격(`POST /solutions/{id}/promote`) = 게이트 5체크 서버 평가 + 기존 라이브 retire + 본건 live 를 **단일 트랜잭션**으로. Administrator 전용 (#092)
 
 ---
 
@@ -315,7 +325,8 @@ BC: Solution (INT-001)
 | replay_passed | BOOLEAN | NOT NULL, DEFAULT false | Replay 재현성 통과 |
 | benchmark_passed | BOOLEAN | NOT NULL, DEFAULT false | Benchmark KPI 임계치 충족 |
 | contract_test_passed | BOOLEAN | NOT NULL, DEFAULT false | Contract Test 통과 |
-| compatibility_passed | BOOLEAN | NOT NULL, DEFAULT false | Compatibility Manifest 검증 |
+| compatibility_passed | BOOLEAN | NOT NULL, DEFAULT false | Compatibility Manifest 검증 (현행 = SW 핀 전건 존재 실검사) |
+| layout_integrity_passed | BOOLEAN | NOT NULL, DEFAULT false | Layout Integrity (ADR-020 5번째 체크, #092 0015 — 현행 = 핀 월드팩이 핀 배경 소속인지 실검사) |
 | force_approved | BOOLEAN | NOT NULL, DEFAULT false | 강제 승인 여부 |
 | force_reason | TEXT | | 강제 승인 사유 (BR-SOL-03) |
 | approved_by | UUID | FK → users(id) | 승인자 |
@@ -330,7 +341,7 @@ BC: Solution (INT-001)
 |------|------|------|------|
 | id | BIGSERIAL | PK | 자동 증가 ID |
 | user_id | UUID | FK → users(id) | 행위자 |
-| action | VARCHAR(50) | NOT NULL | CREATE / UPDATE / DELETE / LOGIN / APPROVE / DEPLOY / FORCE_APPROVE |
+| action | VARCHAR(50) | NOT NULL | CREATE / UPDATE / DELETE / LOGIN / APPROVE / DEPLOY / FORCE_APPROVE. **현행 기록(#092)**: `solution.start/stop/promote/retire/clone` — 솔루션 라이프사이클 전이가 기록하며 `GET /solutions/{id}/history` 가 소비 |
 | target_type | VARCHAR(50) | NOT NULL | 대상 엔티티 타입 |
 | target_id | UUID | | 대상 엔티티 ID |
 | detail | JSONB | | 변경 전후 값, 추가 정보 |
@@ -1008,6 +1019,7 @@ migrations/
   012_create_solutions.sql
   013_create_promotion_gates.sql
   014_create_audit_log.sql
+  015_solution_promotion_axis.sql   -- lifecycle 컬럼 + layout_integrity + 단일 라이브 인덱스 (#092)
 ```
 
 ### 7.2 관제 서버 (TimescaleDB)
