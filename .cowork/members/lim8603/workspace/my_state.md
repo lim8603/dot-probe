@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #090 **TASK-058D Done**(로봇·페이로드 Pattern B 마스터-디테일, 순수 클라). 다음 = TASK-058E(솔루션 라이프사이클, §13) |
-| 마지막 갱신일 | 2026-07-16 (#091) |
-| 참조 세션 로그 | session_2026-07-16_001.md (#091) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #092 **TASK-151 + TASK-058E Done**(솔루션 라이프사이클 — 서버 승격 축+클라 J5/J6/J2). 다음(#093) = TASK-138 착수 판단 → 솔루션 그룹 또는 관제 상세(§13) |
+| 마지막 갱신일 | 2026-07-17 (#092) |
+| 참조 세션 로그 | session_2026-07-17_001.md (#092) |
 
 ---
 
@@ -28,7 +28,8 @@
 | TASK-058B | 사용자 관리 뷰 + 실서버 E2E + useCrudEditDialog | MS-007 | **Done (#088, Sage Review 반영)** — users:manage(IA-Q1)·E2E 하네스 신설·리뷰 10건 반영. 서버 56·클라 52·E2E 3/3 그린 | 없음 |
 | TASK-058C | 장비 동적 폼 + SW 패키지 뷰 | MS-007 | **Done (#089, Sage Review 반영)** — 서버 스키마 유래 동적 폼·SW 업로드(서명 검증)·공통 훅 3종·E2E 3종 신설. 서버 58·클라 59·E2E 6/6 그린 | 없음 |
 | TASK-058D | 로봇·페이로드 뷰 (Pattern B) | MS-007 | **Done (#090, Sage Review 반영)** — 마스터-디테일 2종 신설(순수 클라·서버 변경 0)·CrudTable 행선택·InstanceRuntimeLink. 리뷰 9건 전건 반영. 클라 67·E2E 8/8 그린 | 없음 |
-| TASK-058E | 솔루션 라이프사이클 | MS-007 | **Planned — #091 후보** (솔루션 목록/상세 탭·Promotion Gate·복사·VersionLineagePanel=J2) | 없음 |
+| TASK-058E | 솔루션 라이프사이클 | MS-007 | **Done (#092, Sage Review 반영)** — 서버 승격 축(0015: lifecycle·단일 라이브·Layout Integrity)+promote/clone/audit + 클라 J5 탭 상세·J6 게이트·J2 계보. Sage 확정 10건 전건 반영. 서버 실DB 그린·클라 67·E2E 10/10 | 없음 |
+| TASK-151 | CI 액션 Node 20 deprecation 대응 | MS-007 | **Done (#092)** — checkout v7·cache v6·setup-node v7, setup-protoc=경고 수용(업스트림 node20). CI 5잡 그린 | 없음 |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
@@ -43,6 +44,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #092 | 2026-07-17 | **TASK-151 Done + TASK-058E Done** — CI 액션 상향(5잡 그린) → 058E C안(최소 서버 확장+클라): JIT 시안 J5/J6 제작→임포트→구현, 서버 승격 축(단일 라이브·서버 평가형 게이트·audit 배선) + 클라 탭 상세/게이트/계보 + Sage /code-review high 확정 10건 전건 반영(핵심: start Live 자격=lifecycle 재정의) | MS-007 / CI+코드+E2E | 완료 (서버 실DB 그린·클라 67·E2E 10/10, 6커밋 push) |
 | #091 | 2026-07-16 | **Fable 5 아키텍트 종합 리뷰** (Master 지시, 진행과 별개) — SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성 평가. 기준 = "계획 등재분은 OK". 병렬 Explore 3전선 코드 실사 + 설계 문서 교차 | 전 영역 / 문서만 | 완료 (TASK-152/153 등재 + 문서 정정 4건 + KB #13, 코드 변경 0) |
 | #090 | 2026-07-15 | **TASK-058D Done** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라, 서버 완비 재사용) + CrudTable 행선택 확장 + InstanceRuntimeLink(§10.5) + E2E 2종 신설. JIT=스펙+디자인시스템 토큰(RobotMasterDetail 캔버스 DesignSync 밖) | MS-007 / 코드+E2E | 완료 (Sage 9건 전건 반영, 클라 67·E2E 8/8 그린) |
 | #089 | 2026-07-15 | **TASK-058C Done** — JIT 시안 2장(J3/J4) 프롬프트→Master 제작→리뷰 클린 + 장비 동적 폼(서버 스키마 SSOT) + SW 업로드(Ed25519 검증 표시) + 공통 훅 3종 추출 + E2E 3종 신설(픽스처 키 실서명) + Sage 리뷰 10건 확정·8건 반영 | MS-007 / 코드+E2E | 완료 (서버 58·클라 59·E2E 6/6 그린) |
