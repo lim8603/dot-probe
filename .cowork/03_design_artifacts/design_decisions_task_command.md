@@ -52,6 +52,22 @@
 - **도메인 사전 반영 완료:** `domain_glossary.md`에 Payload Instance · Step Kind(고정/지시) · Job Template · Mission Group · Composite Robot · Cross-Map Mission · Factsheet · Capacity/Attribute 추가.
 - TASK-141 때 캐노니컬(`domain_model`·`ui_spec`·`ia_map`) 정식 반영. 회귀 점검 = `task_command_use_cases.md`.
 
+## F. 작업지시서 콘텐츠 모델 & "활용 조건" (확정 — #094, TASK-137 구현 착수 중 발견)
+
+> 원천: #094(2026-07-17) 작업지시서 서버 구현 후 시안 리뷰 → Master와 도메인 논의. WI Pack 클라 구현 전 콘텐츠 모델 확정.
+
+- **F1 콘텐츠 모델 = 책임 분할.** **리치 = 작업지시서(WI Pack)** / **구조 스텝 = 작업양식(JobTemplate)**.
+  - **작업지시서(WI Pack)** = 로봇(AGI)이 읽는 **해석형 리치 가이드**. 내부는 순차 리치 스텝(자연어 지시문), **구조화 파라미터/opcode 아님**. `instruction_steps.parameters`(JSONB)에 `{body}` 컨벤션으로 담고 `step_type`은 선택적 서술 카테고리(이동/인식/조작/확인 — enum 강제 아님).
+  - **작업양식(JobTemplate)** = 관제가 다루는 **미션 골격**(스텝 시퀀스/DAG + 파라미터 슬롯). 구조/파라미터는 여기 소속.
+  - **Opt 2(WI Pack을 step_type+정형 params로 구조화) 기각** — 그 구조는 JobTemplate 책임과 **중복**. TASK-137 "opcode 빌더 아님"이 이 중복을 막는 규칙이었음.
+- **F2 주체 비대칭.** 작업양식 = **관제**가 가져가 봄(계획 시). 작업지시서 = **로봇**이 가져가 봄(실행 시). 주체가 달라 Capability와의 관계도 다름.
+- **F3 "이행 가능한가" = 활용 조건의 합성, Capability는 그 중 한 축.**
+  - `이행가능 = Capability(정적 자격) ∧ 승인상태(Approved, BR-SOL-08) ∧ zone/자원 바인딩 ∧ 동적 스케줄링(가용·에너지·트래픽)`.
+  - **WI Pack**(로봇·단일 실행): `robot.capabilities ⊇ pack.required_capabilities`가 직접 성립. 리치 텍스트라 능력을 파싱 도출 불가 → **선언**해야 함(Pack-레벨 required_capabilities, 시안 "필수 역량").
+  - **JobTemplate**(관제·함대 오케스트레이션): 단일 로봇 capability로 **환원 불가**. 요구 능력은 스텝에서 파생·집계, 이행가능성은 스케줄링 속성. → JobTemplate에 **평면 required_capabilities 복사 금지**(설계 시 못박을 노트).
+- **F4 층 분리 — 활용 조건 로직 = 관제(MS-006) 소유.** 작업지시서/작업양식은 "조건에 쓰일 재료를 선언"할 뿐, 조건을 **판정·활성화**하는 건 관제. → **WI Pack 슬라이스(TASK-137)는 리치 가이드 콘텐츠 + 승인 워크플로우로 얇게 마감**. required_capabilities 선언·capability 매칭·활성화 조건 일체는 **관제/작업양식 설계로 이월**(어휘 공유·정량 Capacity·Mission 집계와 한 번에 정합).
+- **F5 구현 함의.** 서버(#094 완료분)는 그대로 유효(rich 담기 가능). **W1 `InstructionStepEditor` 시안 = 리치 텍스트 본문 에디터로 재작업 필요**(타입별 정형 폼 → 순번+본문+선택 카테고리, 첨부=스코프 A 블롭 이월). W2 승인 헤더·master-detail 읽기뷰·서버는 유효.
+
 ---
 
 ## 열린 잔여(모델 작성 중 해소)

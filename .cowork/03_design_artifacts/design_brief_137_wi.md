@@ -1,7 +1,9 @@
 # Design Brief — TASK-137 작업지시서(Work Instruction Pack) JIT 시안 (Claude Design 핸드오프)
 
 > Claude Design(프로젝트 "프로브")이 읽고 시안을 제작하기 위한 작업 계획서. 산출물(`.dc.html`)은 DesignSync `get_file`로 임포트되어 React+MUI로 구현된다.
-> **v1 (#094)** — 작업지시서(WI Pack) 착수 직전 JIT 시안. 이 도메인은 조직/페이로드보다 복잡한 **패턴 시안 대표작**으로, 미뤄둔 "더 복잡한 도메인 패턴 시안"에 해당(#094 Master 결정). **신규 패턴 2종**: **W1 Step 편집기**(순서 drag-and-drop) · **W2 승인 워크플로우 헤더**(Draft→Review→Approved + 버전 계보). 목록/폼 골격(J1 CrudFormFrame) · 버전·승인 계보(J2 VersionLineagePanel)는 기존 준용이라 재제작하지 않는다.
+> **v2 (#094 종반) — W1 재작업 대상.** 시안 리뷰·도메인 논의 결과 **콘텐츠 모델 확정 = 리치 가이드**(design_decisions_task_command §F): 작업지시서 = 로봇이 읽는 **해석형 리치 가이드**, 구조/파라미터는 작업양식(JobTemplate) 책임. 따라서 **W1을 구조화 파라미터 폼 → 리치 텍스트 본문 에디터로 재작업**한다(§3 v2). **W2 `ApprovalWorkflowHeader` · `WorkInstructionMasterDetail`(리치 스텝 읽기뷰) 은 제작 완료·유효 — 재작업 대상 아님.** 첨부(사진/도면)는 스코프 A(블롭) 이월. required_capabilities·활용 조건은 관제(MS-006) 이월.
+>
+> ~~v1 (#094)~~ — W1을 구조화 스텝 편집기(step_type+params)로 설계했으나, 그 구조는 작업양식 책임과 중복이라 기각(§F Opt 2 기각).
 
 ---
 
@@ -24,21 +26,29 @@
 ## 2. 데이터 형태
 
 **Pack:** name(명칭) · family_id(계보, 숨김) · pack_hash(SHA-256, 표시 전용) · approval_state · approved_by/at · zone_binding(**이번 범위 밖 — 시안 제외**).
-**Step(순차):** sequence(순서) · step_type(스텝 종류) · parameters(JSON 파라미터).
+**Step(순차, 리치):** sequence(순서) · **body(자연어 지시문 — 스텝의 본체)** · step_type(**선택적 서술 카테고리** — 강제 enum 아님). parameters=JSON 은 `{ body }` 컨벤션으로 본문을 담는다(서버 스키마 유효).
 
-- **step_type 데모 어휘**(로봇 내부 해석 층): 이동(Move) · 인식(Perceive) · 조작(Manipulate) · 확인(Verify) — domain_model "이동/인식/조작/확인 순차 흐름".
+- **body 예시**(AGI가 읽고 해석): "지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다.", "적재함을 개방하고 대상 품목을 픽업한다. 파손 위험 품목은 저속 모드로 전환한다."
+- **step_type 선택 태그 어휘**(있으면 분류/색): 이동(Move) · 인식(Perceive) · 조작(Manipulate) · 확인(Verify). **없어도 됨** — 구조가 아니라 서술.
+- **첨부(사진/도면/체크리스트) = 이월**(파일 저장=스코프 A 블롭). 이번 시안엔 placeholder(칩/아이콘)만 표시, 실제 업로드 없음.
 
 ---
 
-## 3. 시안 W1 — Step 편집기 (`InstructionStepEditor.dc.html`)
+## 3. 시안 W1 (v2 재작업) — 리치 Step 편집기 (`InstructionStepEditor.dc.html`)
 
-**목적:** 작업지시서 상세의 **스텝 시퀀스 편집** 패턴 확정 — 순서 있는 스텝 목록을 drag-and-drop 으로 재정렬 + 스텝별 파라미터 편집. `instruction_steps`(pack_id·sequence·step_type·parameters) 2-tier 의 하위 tier.
+**목적:** 작업지시서 상세의 **리치 스텝 시퀀스 편집** 패턴 확정 — 순서 있는 스텝 목록을 drag-and-drop 재정렬 + **각 스텝의 자연어 지시문(본문) 편집**. (v1의 타입별 정형 파라미터 폼은 폐기 — 구조는 작업양식 책임.)
 
 **구성:**
-- 섹션 헤더 "작업 스텝" + "스텝 추가" 버튼. 하단에 "총 N 스텝 · 예상 해시 갱신" 캡션.
-- **스텝 행(카드형 리스트):** 각 행 = 좌측 **drag 핸들**(⋮⋮) + 순번 배지(1,2,3…) + step_type 칩(이동/인식/조작/확인 — 종류별 색) + 요약(파라미터 1줄 프리뷰) + 우측 편집/삭제 아이콘. 행을 잡아 위아래로 옮기면 순번이 재계산됨이 시각적으로 읽혀야 함(drag 중 플레이스홀더/그림자).
-- **스텝 편집(인라인 확장 또는 우측 패널):** step_type 셀렉트 + parameters 동적 폼(058C `SchemaFields` 준용 — 종류별 파라미터). 데모: 이동=목표 지점+속도 / 인식=대상+신뢰도 임계 / 조작=그립 힘+접근각 / 확인=판정 기준.
-- **Draft 전용 편집**: Approved/Review/Superseded 상태에선 편집기가 **읽기 전용**(잠금 아이콘 + "승인된 지시서는 편집할 수 없습니다 — 새 버전을 만드세요" 캡션).
+- 섹션 헤더 "작업 스텝" + "스텝 추가" 버튼. 하단 "총 N 스텝 · 예상 해시 갱신" 캡션.
+- **스텝 행(카드형 리스트):** 좌측 **drag 핸들**(⋮⋮) + 순번 배지(1,2,3…) + (선택) step_type 칩(이동/인식/조작/확인 — 있으면 색) + **본문 1~2줄 프리뷰** + 우측 편집/삭제 아이콘. drag 시 순번 재계산이 읽혀야 함(플레이스홀더/그림자).
+- **스텝 편집(인라인 확장 또는 우측 패널):** 
+  - **본문 = 멀티라인 리치 텍스트 영역**(주 입력 — "무엇을 어떻게 수행하는지 자연어로 기술"). 필수.
+  - (선택) **카테고리 셀렉트**(이동/인식/조작/확인 — 분류/색용, 비워도 됨).
+  - (선택) **첨부 placeholder**(사진/도면/체크리스트 칩 자리 — 실제 업로드는 스코프 A 이월, 시안엔 "첨부 추가" 비활성 힌트만).
+  - 하단 "저장 시 이 스텝의 변경이 pack_hash 재계산에 반영됩니다" 캡션.
+- **Draft 전용 편집**: Approved/Review/Superseded 상태에선 편집기 **읽기 전용**(잠금 아이콘 + "승인된 지시서는 편집할 수 없습니다 — 새 버전을 만드세요").
+
+**변경 요지 vs v1**: 타입별 정형 필드(목표지점·속도·그립힘…) **전면 제거** → **자연어 본문 텍스트 영역**이 스텝의 본체. step_type 은 필수 구조 드라이버가 아니라 **선택적 서술 태그**로 강등. `$preview` props(mode/dragState/stepCount)는 v1 유지.
 
 **상태(`$preview` props):**
 | prop | 값 | 표현 |
