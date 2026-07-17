@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-058D Done(#090)** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라, 서버 완비 재사용) + CrudTable 행선택 확장 + InstanceRuntimeLink. **다음 = TASK-058E(솔루션 라이프사이클, VersionLineagePanel=J2 시안)** 또는 솔루션 그룹 → 관제 상세(§13). |
+| 활성 Task | **TASK-151 Done(#092)** — CI 액션 Node 20 deprecation 선제 상향(checkout v7·cache v6·setup-node v7, setup-protoc=경고 수용) → develop CI 5잡 그린. **다음 = TASK-058E(솔루션 라이프사이클, VersionLineagePanel=J2 시안)** 또는 솔루션 그룹 → 관제 상세(§13). |
 | 상태 | **Green** — #091 **Fable 5 아키텍트 종합 리뷰**(코드 변경 0, 문서만): 판정 = "계획-코드 정합 중간 단계". 계획 밖 갭 2건 → **TASK-152(ports API 표면 경화)·TASK-153(Fleet 실시간 계약화) 등재** + 문서 드리프트 정정(domain_model **v1.3**·ADR-019 Profile B/D·tech_stack MQTT·MS-002 비고) + KB #13. **트리거 알림: TASK-138(MapLibre 스파이크)·139(결정론 CI) 도래 중.** 직전 #090 TASK-058D Done(클라 67·E2E 8/8). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-16 |
+| 마지막 갱신일 | 2026-07-17 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-16_001.md (#091) |
+| 참조 세션 로그 | session_2026-07-17_001.md (#092) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -80,13 +80,13 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#092) — ① 먼저 TASK-151(CI 액션 Node 20 deprecation 선제 상향) 처리 후 ② TASK-058E 착수.** (#091은 리뷰 세션이라 미착수 — 순서 그대로 이월. 058E 전후로 TASK-138(MapLibre 스파이크) 착수 시점 판단 권장.)
+**⭐ 다음 시작점 — TASK-058E(솔루션 라이프사이클 뷰) 착수.** (058E 전후로 TASK-138(MapLibre 스파이크) 착수 시점 판단 권장.)
+
+**✅ 완료(#092) — TASK-151 CI 액션 Node 20 deprecation 선제 상향 (Done).** `ci.yml` 단일 파일(`90f7051`): checkout v4→v7(3곳) · cache v4→v6(2곳) · setup-node v4→v7(1곳) — changelog 전수 확인, 우리 워크플로우 해당 breaking change 없음. **setup-protoc = (a) 경고 수용**(업스트림 main조차 node20 실측 → (b) SHA 핀 무효, (c) 수동 설치는 3-OS 분기 부담; deprecation = 차단 아닌 Node 24 강제 실행) + ci.yml 인라인 추적 주석. **수락 기준 충족 = develop CI 5잡 전부 그린**(Rust 3-OS·WASM·Client).
 
 **✅ 완료(#091) — Fable 5 아키텍트 종합 리뷰 (코드 변경 0, 문서만).** Master 지시로 프로젝트 진행과 별개 수행. 병렬 Explore 3전선(core/ports 35 trait · plugins/servers 조립 14 plugin · 클라이언트/계약) + 설계 문서 교차 검증. **평가 기준 = "계획 등재분은 OK"(Master 결정)** → 판정 "계획-코드 정합 중간 단계". 산출: **TASK-152**(ports API 표면 경화 — semver 이행 장치, OQ-DM-002 해소 경로 포함, 트리거=첫 실어댑터/다운스트림 전) · **TASK-153**(Fleet 실시간 채널 계약화 + `/fleet?robot=` 딥링크 배선, 트리거=관제 상세 전) · 문서 정정 4건(domain_model **v1.3** §1 ADR-016 정합 + RobotAdapter→FleetInterfacePort 표기 정리 / ADR-019·다운스트림 가이드 Profile B·D "계획"→"본체 가용, 절차 문서화 잔여" / tech_stack rumqttd·rumqttc·VDA5050 미도입 표기(구현=TASK-142) / milestone_registry MS-002 범위 주기) · **KB #13**(YAGNI 예외 = API 형태 속성). 강점 확인 = Fleet 오케스트레이션 포트 3종 진짜 확장점·FleetInterfacePort 프로토콜 중립·Capability 개방 스키마·계약/리뷰 규율 상위권. 상세 = 세션 로그 #091.
 
-**① TASK-151 (Master 지시 #090 — 058E 착수 전 처리):** `.github/workflows/ci.yml` 액션 상향 — checkout v4→v7(L25·L72·L108) · cache v4→v6.1(L44·L83) · setup-node v4→v7(L111). **`arduino/setup-protoc`(L33)는 v3이 이미 최신인데 Node 20 → 상향 불가**, 선택지 3안(경고 수용/SHA 핀/수동 설치)은 착수 시 판단. 수락 = develop CI 5잡 그린. 상세 = `task_registry.md` TASK-151.
-
-**② 다음 시작점(#091) = TASK-058E(솔루션 라이프사이클 뷰) 착수.** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity 포함) + 복사(clone) + VersionLineagePanel(J2 시안, 배경/WI/SW 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단. 이후 솔루션 그룹 → 관제 상세(§13).
+**TASK-058E(솔루션 라이프사이클 뷰) 범위:** 솔루션 목록/상세(구성·로봇배정·정책·실행이력 탭) + Promotion Gate(Layout Integrity 포함) + 복사(clone) + VersionLineagePanel(J2 시안, 배경/WI/SW 버전 계보). ADR-020 핀 통일 상태 모델(Draft→Live⇄스위칭→Retired). 신규 패턴(탭 상세·게이트 체크리스트) → JIT 시안 확인 판단. 이후 솔루션 그룹 → 관제 상세(§13).
 
 **✅ 완료(#090) — TASK-058D 로봇·페이로드 Pattern B (Done).** **Master 결정 2건**: JIT 시안=기존 임포트 선택 → RobotMasterDetail 캔버스가 DesignSync(design-system 타입) 밖임 확인 → **스펙+디자인시스템 토큰으로 진행**. **구현(순수 클라·서버 변경 0)**: 서버 4종(robot_models/instances·payloads/instances) 완비 재사용 → `RobotsView`(모델 factsheet+능력 Chip Autocomplete)→`RobotInstancePanel`(model_id 필터·능력 오버라이드·운영 딥링크) · `PayloadsView`(instance_tracking 게이팅)→`PayloadInstancePanel`(상태 칩·운영 딥링크) + `CrudTable` onRowClick/selectedRowId 확장 + `InstanceRuntimeLink`(§10.5 재사용, 헤더="운영"·런타임 복제 금지) + 라우트 2종 + solution i18n 3언어. **AI 스코프 판단**: robot_instances에 seed_pose 필드 부재 → "초기 위치(시드/미지정)" 영속은 서버 확장 이월, 현재는 등록정보+"운영" 딥링크(§11.3). **검증 = 클라 build/lint/vitest 67·E2E 8/8**(신설 로봇·페이로드 2 + 회귀 단언 2, Docker+캐시 serve 실서버 관통). **Sage /code-review high 9건 확정·전건 반영**: 능력 비문자열 보존(`capabilityList` 신설 — 이름만 고쳐도 구조화 능력이 지워지던 데이터 손상 차단, 058C "강제 변환 제거"와 동형) · `max_usage` int32 검증(장비용 소수 허용 규칙 오용) · 액션 셀 stopPropagation(편집 클릭이 상세 패널을 닫던 문제) · freeSolo 중복 제거 · 추적 off 경고 · `useMasterDetailSelection` 추출 · `CrudTable.title` 옵셔널. **선택 수명 1건은 되돌림** — 최초 수정안이 디바운스된 필터가 직전 선택을 지우는 레이스를 유발(E2E가 잡음), 원 finding이 과대평가였다고 판단.
 
