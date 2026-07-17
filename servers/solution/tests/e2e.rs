@@ -213,7 +213,7 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 6. Record a fully-passing promotion gate.
+    // 6. Record a fully-passing promotion gate (all five checks, ADR-020).
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -222,7 +222,8 @@ async fn full_solution_lifecycle_flow() {
             "replay_passed": true,
             "benchmark_passed": true,
             "contract_test_passed": true,
-            "compatibility_passed": true
+            "compatibility_passed": true,
+            "layout_integrity_passed": true
         })),
     )
     .await;

@@ -1,9 +1,11 @@
 //! `promotion_gates` — per-solution promotion gate records (`data_model.md` §2.13,
-//! TASK-016).
+//! TASK-016; fifth check `layout_integrity_passed` per ADR-020, TASK-058E).
 //!
-//! A gate passes when all four checks (replay, benchmark, contract, compatibility)
-//! are green, or when it is force-approved. Force approval requires a reason
-//! (BR-SOL-03). Mounted under `/solutions/{id}/promotion-gates`.
+//! A gate passes when all five checks (replay, benchmark, contract,
+//! compatibility, layout integrity) are green, or when it is force-approved.
+//! Force approval requires a reason (BR-SOL-03). Mounted under
+//! `/solutions/{id}/promotion-gates`; the promotion transition itself lives in
+//! [`super::solutions`] (`POST /solutions/{id}/promote`).
 
 use std::collections::HashMap;
 
@@ -41,6 +43,7 @@ pub struct PromotionGate {
     pub benchmark_passed: bool,
     pub contract_test_passed: bool,
     pub compatibility_passed: bool,
+    pub layout_integrity_passed: bool,
     pub force_approved: bool,
     pub force_reason: Option<String>,
     pub approved_by: Option<Uuid>,
@@ -50,12 +53,13 @@ pub struct PromotionGate {
 
 impl PromotionGate {
     /// A gate passes when every check is green, or it is force-approved.
-    fn passes(&self) -> bool {
+    pub(crate) fn passes(&self) -> bool {
         self.force_approved
             || (self.replay_passed
                 && self.benchmark_passed
                 && self.contract_test_passed
-                && self.compatibility_passed)
+                && self.compatibility_passed
+                && self.layout_integrity_passed)
     }
 }
 
@@ -72,6 +76,8 @@ pub struct CreateGate {
     pub contract_test_passed: bool,
     #[serde(default)]
     pub compatibility_passed: bool,
+    #[serde(default)]
+    pub layout_integrity_passed: bool,
     #[serde(default)]
     pub force_approved: bool,
     pub force_reason: Option<String>,
@@ -121,13 +127,29 @@ async fn create(
         || (body.replay_passed
             && body.benchmark_passed
             && body.contract_test_passed
-            && body.compatibility_passed);
+            && body.compatibility_passed
+            && body.layout_integrity_passed);
 
-    let row = sqlx::query_as::<_, PromotionGate>(
+    let row = insert_gate(&state.pool, solution_id, &body, passes).await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// Persist one gate record; `passes` stamps `approved_at`.
+pub(crate) async fn insert_gate<'e, E>(
+    executor: E,
+    solution_id: Uuid,
+    body: &CreateGate,
+    passes: bool,
+) -> Result<PromotionGate, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query_as::<_, PromotionGate>(
         "INSERT INTO promotion_gates
             (solution_id, replay_passed, benchmark_passed, contract_test_passed,
-             compatibility_passed, force_approved, force_reason, approved_by, approved_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() ELSE NULL END)
+             compatibility_passed, layout_integrity_passed, force_approved,
+             force_reason, approved_by, approved_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() ELSE NULL END)
          RETURNING *",
     )
     .bind(solution_id)
@@ -135,13 +157,13 @@ async fn create(
     .bind(body.benchmark_passed)
     .bind(body.contract_test_passed)
     .bind(body.compatibility_passed)
+    .bind(body.layout_integrity_passed)
     .bind(body.force_approved)
     .bind(&body.force_reason)
     .bind(body.approved_by)
     .bind(passes)
-    .fetch_one(&state.pool)
-    .await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    .fetch_one(executor)
+    .await
 }
 
 /// Whether the most recent gate for `solution_id` passes. Returns `false` when

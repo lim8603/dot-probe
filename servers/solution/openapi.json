@@ -12,6 +12,59 @@
   "paths": {},
   "components": {
     "schemas": {
+      "AuditEntry": {
+        "type": "object",
+        "description": "One audit trail entry, as served by history endpoints.",
+        "required": [
+          "id",
+          "action",
+          "target_type",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "detail": {},
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_type": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "CloneSolution": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name for the copy; defaults to `\"<source name> (copy)\"`."
+          }
+        }
+      },
       "CreateGate": {
         "type": "object",
         "properties": {
@@ -39,6 +92,9 @@
               "string",
               "null"
             ]
+          },
+          "layout_integrity_passed": {
+            "type": "boolean"
           },
           "replay_passed": {
             "type": "boolean"
@@ -355,6 +411,41 @@
           }
         }
       },
+      "PromoteOutcome": {
+        "type": "object",
+        "description": "`POST /solutions/{id}/promote` outcome. `promoted: false` means the gate\ndid not pass — the persisted `gate` carries the per-check results so the\nclient can render the failure and offer the force-approval path.",
+        "required": [
+          "promoted",
+          "solution",
+          "gate"
+        ],
+        "properties": {
+          "gate": {
+            "$ref": "#/components/schemas/PromotionGate"
+          },
+          "promoted": {
+            "type": "boolean"
+          },
+          "solution": {
+            "$ref": "#/components/schemas/Solution"
+          }
+        }
+      },
+      "PromoteRequest": {
+        "type": "object",
+        "description": "`POST /solutions/{id}/promote` input. The five checks are evaluated by the\nserver — the client only chooses whether to force-approve a failing gate.",
+        "properties": {
+          "force_approved": {
+            "type": "boolean"
+          },
+          "force_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "PromotionGate": {
         "type": "object",
         "required": [
@@ -364,6 +455,7 @@
           "benchmark_passed",
           "contract_test_passed",
           "compatibility_passed",
+          "layout_integrity_passed",
           "force_approved",
           "created_at"
         ],
@@ -407,6 +499,9 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "layout_integrity_passed": {
+            "type": "boolean"
           },
           "replay_passed": {
             "type": "boolean"
@@ -500,6 +595,16 @@
           }
         }
       },
+      "SetAssignments": {
+        "type": "object",
+        "description": "`PUT /solutions/{id}/robot-assignments` — the one field that stays writable\non a live solution (operational instance mapping, not a pinned definition).",
+        "required": [
+          "robot_assignments"
+        ],
+        "properties": {
+          "robot_assignments": {}
+        }
+      },
       "SetProfile": {
         "type": "object",
         "required": [
@@ -520,6 +625,7 @@
           "world_pack_hash",
           "robot_assignments",
           "state",
+          "lifecycle",
           "environment_profile",
           "created_at",
           "updated_at",
@@ -540,6 +646,9 @@
           "layout_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "lifecycle": {
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -622,7 +731,14 @@
           },
           "policy_json": {},
           "robot_assignments": {},
-          "sw_package_ids": {}
+          "sw_package_ids": {},
+          "world_pack_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ADR-020 \"배경 업데이트\" — explicit re-pin to another world pack of the\nsame layout (draft only, like every definition edit). Absent = keep."
+          }
         }
       },
       "UpdateUser": {

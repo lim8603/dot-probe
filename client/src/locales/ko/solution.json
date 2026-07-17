@@ -285,5 +285,178 @@
         "tooLarge": "{{max}} 이하여야 합니다"
       }
     }
+  },
+  "solutions": {
+    "title": "솔루션",
+    "filterPlaceholder": "이름으로 검색",
+    "columns": {
+      "name": "이름",
+      "lifecycle": "상태",
+      "state": "실행",
+      "background": "배경 핀",
+      "createdAt": "생성일"
+    },
+    "lifecycle": {
+      "draft": "Draft",
+      "live": "Live",
+      "retired": "Retired"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "form": {
+      "createTitle": "솔루션 생성",
+      "name": "이름",
+      "background": "배경",
+      "backgroundHelp": "이 솔루션이 핀할 배경(맵/CAD)",
+      "noBackgrounds": "등록된 배경이 없습니다",
+      "worldPack": "배경 버전(월드팩)",
+      "worldPackHelp": "Draft부터 배경 버전을 해시로 핀합니다 — 자동 전파 없음",
+      "worldPackLoading": "불러오는 중…",
+      "noWorldPacks": "이 배경에 발행된 월드팩이 없습니다"
+    }
+  },
+  "detail": {
+    "backToList": "목록으로",
+    "promote": "승격",
+    "reactivate": "재활성화",
+    "updateBackground": "배경 업데이트",
+    "clone": "복사",
+    "start": "시작",
+    "stop": "정지",
+    "started": "솔루션을 시작했습니다",
+    "stopped": "솔루션을 정지했습니다",
+    "cloned": "복사본을 생성했습니다",
+    "cloneName": "{{name}} (복사)",
+    "rbacCaption": "승격은 Admin, 그 외 변경은 Dev/Admin 권한이 필요합니다",
+    "backgroundPin": "배경 {{name}}",
+    "repinCaption": "재핀 + Layout Integrity 재검증 — 자동 전파 없음",
+    "tabs": {
+      "composition": "구성",
+      "robots": "로봇 배정",
+      "policies": "정책",
+      "history": "실행 이력"
+    },
+    "manifest": {
+      "caption": "이 번들이 고정한 구성 — Draft·Live 동일한 형식으로 표시됩니다",
+      "background": "배경",
+      "viewLineage": "버전 계보 보기",
+      "policies": "정책·규칙",
+      "policyCount": "{{count}}건",
+      "noPolicies": "설정된 정책이 없습니다",
+      "swPins": "SW 핀",
+      "noSwPins": "핀된 SW 패키지가 없습니다",
+      "swPlaceholder": "SW 패키지 선택",
+      "swUpdated": "SW 핀을 갱신했습니다"
+    },
+    "robots": {
+      "simNote": "시뮬레이션 배정 모드 — 로봇 모델별 수량을 지정합니다",
+      "liveNote": "실 인스턴스 배정 모드 — 개별 로봇을 지정합니다",
+      "retiredNote": "보관된 솔루션 — 배정 내역은 읽기 전용입니다",
+      "model": "로봇 모델",
+      "count": "수량",
+      "countValue": "{{count}}대",
+      "instances": "인스턴스",
+      "instancesPlaceholder": "예: R-014, R-015",
+      "assignedInstances": "배정된 인스턴스",
+      "add": "배정 추가",
+      "added": "배정을 추가했습니다",
+      "remove": "해제",
+      "removed": "배정을 해제했습니다",
+      "actions": "액션",
+      "empty": "배정된 로봇이 없습니다"
+    },
+    "policies": {
+      "draftNote": "규칙·트래픽 정책 JSON — 규칙 저작 UI는 운영 > 규칙 뷰에서 제공될 예정입니다",
+      "jsonHelp": "저장 시 유효한 JSON인지 검사합니다",
+      "invalidJson": "유효한 JSON이 아닙니다",
+      "save": "저장",
+      "saved": "정책을 저장했습니다",
+      "liveLock": "Live 솔루션의 정책은 편집할 수 없습니다 — 복사 후 수정",
+      "retiredLock": "보관된 솔루션의 정책은 읽기 전용입니다"
+    },
+    "history": {
+      "time": "시각",
+      "event": "이벤트",
+      "detail": "상세",
+      "empty": "기록된 이력이 없습니다",
+      "forced": "강제 승인",
+      "actions": {
+        "solution.start": "시작",
+        "solution.stop": "정지",
+        "solution.promote": "승격 (라이브 전환)",
+        "solution.retire": "라이브 해제 (전환됨)",
+        "solution.clone": "복사 생성"
+      }
+    },
+    "repin": {
+      "title": "배경 업데이트 (재핀)",
+      "caption": "선택한 배경 버전으로 명시적으로 재핀합니다. 승격 시 Layout Integrity가 재검증됩니다.",
+      "version": "배경 버전",
+      "current": "현재 핀",
+      "submit": "재핀",
+      "done": "배경을 재핀했습니다"
+    }
+  },
+  "gate": {
+    "title": "승격 — {{name}} (Draft → Live)",
+    "subtitle": "게이트 통과 시 이 배경의 라이브가 전환됩니다",
+    "replaceLive": "현재 라이브: {{name}} → 전환됨",
+    "firstLive": "이 배경의 첫 라이브입니다",
+    "checklist": "검증 체크리스트",
+    "checkPending": "대기 중",
+    "checkRunning": "검증 진행 중…",
+    "checks": {
+      "replay_passed": "Replay",
+      "benchmark_passed": "Benchmark",
+      "contract_test_passed": "Contract",
+      "compatibility_passed": "Compatibility",
+      "layout_integrity_passed": "Layout Integrity"
+    },
+    "results": {
+      "replay_passed": {
+        "pass": "통과 — 재생 엔진 도입 전까지 무조건 통과",
+        "fail": "실패"
+      },
+      "benchmark_passed": {
+        "pass": "통과 — 벤치마크 엔진 도입 전까지 무조건 통과",
+        "fail": "실패"
+      },
+      "contract_test_passed": {
+        "pass": "통과 — 계약 테스트 엔진 도입 전까지 무조건 통과",
+        "fail": "실패"
+      },
+      "compatibility_passed": {
+        "pass": "SW 핀 호환성 확인됨",
+        "fail": "핀된 SW 패키지 중 존재하지 않는 항목이 있습니다"
+      },
+      "layout_integrity_passed": {
+        "pass": "배경·월드팩 정합 확인됨",
+        "fail": "핀된 월드팩이 이 배경에 속하지 않습니다"
+      }
+    },
+    "forceTitle": "일부 검증 항목이 실패했습니다",
+    "forceCaption": "사유를 입력하고 강제 승인 후에만 승격할 수 있습니다 (실패 {{count}}건)",
+    "forceReason": "사유",
+    "forceReasonPlaceholder": "강제 승인 사유를 입력하세요",
+    "forceAck": "실패 항목을 무시하고 승격합니다",
+    "rbacCaption": "승격은 Admin 권한이 필요합니다",
+    "cancel": "취소",
+    "submit": "승격 실행",
+    "forceSubmit": "강제 승격 실행",
+    "checking": "검증 중…",
+    "promoted": "{{name}} 솔루션이 라이브로 전환되었습니다"
+  },
+  "lineage": {
+    "title": "버전 계보",
+    "subtitle": "배경 · {{name}}",
+    "empty": "발행된 월드팩이 없습니다",
+    "published": "발행됨(불변)",
+    "pinnedHere": "이 솔루션의 핀",
+    "copyHash": "해시 복사",
+    "pinsTitle": "이 배경을 핀한 솔루션",
+    "noPins": "이 배경을 핀한 솔루션이 없습니다",
+    "stale": "업데이트 가능",
+    "noAutoPropagate": "자동 반영되지 않습니다 — 각 솔루션에서 '배경 업데이트'를 실행해야 합니다"
   }
 }

@@ -21,6 +21,8 @@ import UsersView from './features/master/UsersView';
 import SwPackagesView from './features/master/SwPackagesView';
 import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
+import SolutionsView from './features/solution/SolutionsView';
+import SolutionDetailView from './features/solution/SolutionDetailView';
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -76,14 +78,20 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 솔루션 */}
+              {/* 솔루션 — 목록 + 상세(J5 탭 레이아웃, TASK-058E) */}
               <Route
                 path="solutions"
                 element={
                   <ProtectedRoute permission="solution:read">
-                    {/* nav.solutions("관리")는 섹션 하위 라벨 — 단독 페이지 제목으로는
-                        섹션 라벨("솔루션")을 쓴다. */}
-                    <PlaceholderView titleKey="nav.section.solutions" />
+                    <SolutionsView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="solutions/:id"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <SolutionDetailView />
                   </ProtectedRoute>
                 }
               />

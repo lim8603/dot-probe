@@ -1,6 +1,7 @@
 //! Baseline-data entities (`data_model.md` §2) — one module per table, each
 //! exposing a `routes()` Router with list/get/create/update/delete handlers.
 
+pub mod audit;
 pub mod equipment_types;
 pub mod equipments;
 pub mod layouts;

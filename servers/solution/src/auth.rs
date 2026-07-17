@@ -324,6 +324,23 @@ pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
     }
 }
 
+/// Authorize a promotion: switching which solution is live is an
+/// Administrator-only action (#092 Master decision — stricter than the
+/// Dev/Admin write tier the rest of the solution surface uses).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller is not an `Administrator`.
+pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
+    if user.role == "Administrator" {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "promotion requires the Administrator role".to_owned(),
+        ))
+    }
+}
+
 /// `GET /api/v1/auth/me` — the authenticated caller's identity, resolved from
 /// the access token (SOL-USR-002 "본인 정보"). Requires a valid Bearer token.
 async fn me(user: AuthUser) -> Json<serde_json::Value> {

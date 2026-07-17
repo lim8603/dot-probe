@@ -285,5 +285,178 @@
         "tooLarge": "Must be {{max}} or less"
       }
     }
+  },
+  "solutions": {
+    "title": "Solutions",
+    "filterPlaceholder": "Search by name",
+    "columns": {
+      "name": "Name",
+      "lifecycle": "Status",
+      "state": "Execution",
+      "background": "Background pin",
+      "createdAt": "Created"
+    },
+    "lifecycle": {
+      "draft": "Draft",
+      "live": "Live",
+      "retired": "Retired"
+    },
+    "validation": {
+      "required": "Required"
+    },
+    "form": {
+      "createTitle": "Create solution",
+      "name": "Name",
+      "background": "Background",
+      "backgroundHelp": "The background (map/CAD) this solution pins",
+      "noBackgrounds": "No backgrounds registered",
+      "worldPack": "Background version (world pack)",
+      "worldPackHelp": "Pinned by hash from Draft — no automatic propagation",
+      "worldPackLoading": "Loading…",
+      "noWorldPacks": "No world packs published for this background"
+    }
+  },
+  "detail": {
+    "backToList": "Back to list",
+    "promote": "Promote",
+    "reactivate": "Reactivate",
+    "updateBackground": "Update background",
+    "clone": "Clone",
+    "start": "Start",
+    "stop": "Stop",
+    "started": "Solution started",
+    "stopped": "Solution stopped",
+    "cloned": "Copy created",
+    "cloneName": "{{name}} (copy)",
+    "rbacCaption": "Promotion requires Admin; other changes require Dev/Admin",
+    "backgroundPin": "Background {{name}}",
+    "repinCaption": "Re-pin + Layout Integrity re-check — no automatic propagation",
+    "tabs": {
+      "composition": "Composition",
+      "robots": "Robot assignment",
+      "policies": "Policies",
+      "history": "History"
+    },
+    "manifest": {
+      "caption": "What this bundle pins — shown identically for Draft and Live",
+      "background": "Background",
+      "viewLineage": "View version lineage",
+      "policies": "Policies & rules",
+      "policyCount": "{{count}} item(s)",
+      "noPolicies": "No policies configured",
+      "swPins": "SW pins",
+      "noSwPins": "No SW packages pinned",
+      "swPlaceholder": "Select SW packages",
+      "swUpdated": "SW pins updated"
+    },
+    "robots": {
+      "simNote": "Simulation assignment mode — set a quantity per robot model",
+      "liveNote": "Instance assignment mode — assign individual robots",
+      "retiredNote": "Retired solution — assignments are read-only",
+      "model": "Robot model",
+      "count": "Count",
+      "countValue": "{{count}} unit(s)",
+      "instances": "Instances",
+      "instancesPlaceholder": "e.g. R-014, R-015",
+      "assignedInstances": "Assigned instances",
+      "add": "Add assignment",
+      "added": "Assignment added",
+      "remove": "Remove",
+      "removed": "Assignment removed",
+      "actions": "Actions",
+      "empty": "No robots assigned"
+    },
+    "policies": {
+      "draftNote": "Rules & traffic policy JSON — a rule authoring UI will live in Operations > Rules",
+      "jsonHelp": "Validated as JSON on save",
+      "invalidJson": "Not valid JSON",
+      "save": "Save",
+      "saved": "Policies saved",
+      "liveLock": "A live solution's policies cannot be edited — clone to modify",
+      "retiredLock": "A retired solution's policies are read-only"
+    },
+    "history": {
+      "time": "Time",
+      "event": "Event",
+      "detail": "Detail",
+      "empty": "No history recorded",
+      "forced": "force-approved",
+      "actions": {
+        "solution.start": "Started",
+        "solution.stop": "Stopped",
+        "solution.promote": "Promoted (live switch)",
+        "solution.retire": "Retired (switched out)",
+        "solution.clone": "Cloned"
+      }
+    },
+    "repin": {
+      "title": "Update background (re-pin)",
+      "caption": "Explicitly re-pin to the selected background version. Layout Integrity is re-checked at promotion.",
+      "version": "Background version",
+      "current": "current pin",
+      "submit": "Re-pin",
+      "done": "Background re-pinned"
+    }
+  },
+  "gate": {
+    "title": "Promote — {{name}} (Draft → Live)",
+    "subtitle": "Passing the gate switches this background's live solution",
+    "replaceLive": "Current live: {{name}} → will be switched out",
+    "firstLive": "This will be the first live solution for this background",
+    "checklist": "Verification checklist",
+    "checkPending": "Pending",
+    "checkRunning": "Verifying…",
+    "checks": {
+      "replay_passed": "Replay",
+      "benchmark_passed": "Benchmark",
+      "contract_test_passed": "Contract",
+      "compatibility_passed": "Compatibility",
+      "layout_integrity_passed": "Layout Integrity"
+    },
+    "results": {
+      "replay_passed": {
+        "pass": "Passed — vacuously until the replay engine lands",
+        "fail": "Failed"
+      },
+      "benchmark_passed": {
+        "pass": "Passed — vacuously until the benchmark engine lands",
+        "fail": "Failed"
+      },
+      "contract_test_passed": {
+        "pass": "Passed — vacuously until the contract-test engine lands",
+        "fail": "Failed"
+      },
+      "compatibility_passed": {
+        "pass": "SW pin compatibility confirmed",
+        "fail": "Some pinned SW packages do not exist"
+      },
+      "layout_integrity_passed": {
+        "pass": "Background/world-pack integrity confirmed",
+        "fail": "The pinned world pack does not belong to this background"
+      }
+    },
+    "forceTitle": "Some checks failed",
+    "forceCaption": "Promotion requires a reason and explicit force approval ({{count}} failed)",
+    "forceReason": "Reason",
+    "forceReasonPlaceholder": "Enter the force-approval reason",
+    "forceAck": "Promote despite the failed checks",
+    "rbacCaption": "Promotion requires the Admin role",
+    "cancel": "Cancel",
+    "submit": "Promote",
+    "forceSubmit": "Force promote",
+    "checking": "Verifying…",
+    "promoted": "Solution {{name}} is now live"
+  },
+  "lineage": {
+    "title": "Version lineage",
+    "subtitle": "Background · {{name}}",
+    "empty": "No world packs published",
+    "published": "Published (immutable)",
+    "pinnedHere": "Pinned by this solution",
+    "copyHash": "Copy hash",
+    "pinsTitle": "Solutions pinning this background",
+    "noPins": "No solutions pin this background",
+    "stale": "Update available",
+    "noAutoPropagate": "Never propagated automatically — run 'Update background' in each solution"
   }
 }

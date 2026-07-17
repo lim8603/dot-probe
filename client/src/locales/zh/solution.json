@@ -285,5 +285,178 @@
         "tooLarge": "必须小于或等于 {{max}}"
       }
     }
+  },
+  "solutions": {
+    "title": "解决方案",
+    "filterPlaceholder": "按名称搜索",
+    "columns": {
+      "name": "名称",
+      "lifecycle": "状态",
+      "state": "运行",
+      "background": "背景引用",
+      "createdAt": "创建时间"
+    },
+    "lifecycle": {
+      "draft": "Draft",
+      "live": "Live",
+      "retired": "Retired"
+    },
+    "validation": {
+      "required": "必填项"
+    },
+    "form": {
+      "createTitle": "创建解决方案",
+      "name": "名称",
+      "background": "背景",
+      "backgroundHelp": "该解决方案固定引用的背景（地图/CAD）",
+      "noBackgrounds": "没有已登记的背景",
+      "worldPack": "背景版本（World Pack）",
+      "worldPackHelp": "自 Draft 起按哈希固定 — 不会自动传播",
+      "worldPackLoading": "加载中…",
+      "noWorldPacks": "该背景没有已发布的 World Pack"
+    }
+  },
+  "detail": {
+    "backToList": "返回列表",
+    "promote": "晋级",
+    "reactivate": "重新激活",
+    "updateBackground": "更新背景",
+    "clone": "复制",
+    "start": "启动",
+    "stop": "停止",
+    "started": "解决方案已启动",
+    "stopped": "解决方案已停止",
+    "cloned": "已创建副本",
+    "cloneName": "{{name}}（副本）",
+    "rbacCaption": "晋级需要 Admin 权限，其余变更需要 Dev/Admin 权限",
+    "backgroundPin": "背景 {{name}}",
+    "repinCaption": "重新固定 + 重新校验 Layout Integrity — 不会自动传播",
+    "tabs": {
+      "composition": "构成",
+      "robots": "机器人分配",
+      "policies": "策略",
+      "history": "运行历史"
+    },
+    "manifest": {
+      "caption": "该 Bundle 固定的构成 — Draft 与 Live 以相同形式展示",
+      "background": "背景",
+      "viewLineage": "查看版本谱系",
+      "policies": "策略与规则",
+      "policyCount": "{{count}} 项",
+      "noPolicies": "未配置策略",
+      "swPins": "SW 固定",
+      "noSwPins": "未固定 SW 包",
+      "swPlaceholder": "选择 SW 包",
+      "swUpdated": "SW 固定已更新"
+    },
+    "robots": {
+      "simNote": "仿真分配模式 — 按机器人型号指定数量",
+      "liveNote": "实机分配模式 — 指定具体机器人",
+      "retiredNote": "已归档的解决方案 — 分配为只读",
+      "model": "机器人型号",
+      "count": "数量",
+      "countValue": "{{count}} 台",
+      "instances": "实例",
+      "instancesPlaceholder": "例：R-014, R-015",
+      "assignedInstances": "已分配实例",
+      "add": "添加分配",
+      "added": "已添加分配",
+      "remove": "移除",
+      "removed": "已移除分配",
+      "actions": "操作",
+      "empty": "尚未分配机器人"
+    },
+    "policies": {
+      "draftNote": "规则与交通策略 JSON — 规则编辑界面将在 运营 > 规则 中提供",
+      "jsonHelp": "保存时校验 JSON 是否有效",
+      "invalidJson": "不是有效的 JSON",
+      "save": "保存",
+      "saved": "策略已保存",
+      "liveLock": "Live 解决方案的策略不可编辑 — 请复制后修改",
+      "retiredLock": "已归档解决方案的策略为只读"
+    },
+    "history": {
+      "time": "时间",
+      "event": "事件",
+      "detail": "详情",
+      "empty": "暂无历史记录",
+      "forced": "强制批准",
+      "actions": {
+        "solution.start": "启动",
+        "solution.stop": "停止",
+        "solution.promote": "晋级（切换 Live）",
+        "solution.retire": "解除 Live（被切换）",
+        "solution.clone": "复制创建"
+      }
+    },
+    "repin": {
+      "title": "更新背景（重新固定）",
+      "caption": "显式重新固定到所选背景版本。晋级时将重新校验 Layout Integrity。",
+      "version": "背景版本",
+      "current": "当前固定",
+      "submit": "重新固定",
+      "done": "背景已重新固定"
+    }
+  },
+  "gate": {
+    "title": "晋级 — {{name}}（Draft → Live）",
+    "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
+    "replaceLive": "当前 Live：{{name}} → 将被切换",
+    "firstLive": "这将是该背景的第一个 Live 解决方案",
+    "checklist": "验证清单",
+    "checkPending": "等待中",
+    "checkRunning": "验证进行中…",
+    "checks": {
+      "replay_passed": "Replay",
+      "benchmark_passed": "Benchmark",
+      "contract_test_passed": "Contract",
+      "compatibility_passed": "Compatibility",
+      "layout_integrity_passed": "Layout Integrity"
+    },
+    "results": {
+      "replay_passed": {
+        "pass": "通过 — 回放引擎上线前默认通过",
+        "fail": "失败"
+      },
+      "benchmark_passed": {
+        "pass": "通过 — 基准引擎上线前默认通过",
+        "fail": "失败"
+      },
+      "contract_test_passed": {
+        "pass": "通过 — 契约测试引擎上线前默认通过",
+        "fail": "失败"
+      },
+      "compatibility_passed": {
+        "pass": "SW 固定兼容性已确认",
+        "fail": "部分固定的 SW 包不存在"
+      },
+      "layout_integrity_passed": {
+        "pass": "背景/World Pack 一致性已确认",
+        "fail": "固定的 World Pack 不属于该背景"
+      }
+    },
+    "forceTitle": "部分验证项失败",
+    "forceCaption": "需填写理由并强制批准后才能晋级（失败 {{count}} 项）",
+    "forceReason": "理由",
+    "forceReasonPlaceholder": "请输入强制批准理由",
+    "forceAck": "忽略失败项并晋级",
+    "rbacCaption": "晋级需要 Admin 权限",
+    "cancel": "取消",
+    "submit": "执行晋级",
+    "forceSubmit": "强制晋级",
+    "checking": "验证中…",
+    "promoted": "解决方案 {{name}} 已切换为 Live"
+  },
+  "lineage": {
+    "title": "版本谱系",
+    "subtitle": "背景 · {{name}}",
+    "empty": "没有已发布的 World Pack",
+    "published": "已发布（不可变）",
+    "pinnedHere": "该解决方案的固定",
+    "copyHash": "复制哈希",
+    "pinsTitle": "固定该背景的解决方案",
+    "noPins": "没有解决方案固定该背景",
+    "stale": "可更新",
+    "noAutoPropagate": "不会自动传播 — 需在各解决方案中执行「更新背景」"
   }
 }

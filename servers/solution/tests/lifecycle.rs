@@ -246,7 +246,7 @@ async fn live_start_requires_passing_gate() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A fully-passing gate unblocks LIVE start.
+    // A fully-passing gate (all five checks, ADR-020) unblocks LIVE start.
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -255,7 +255,8 @@ async fn live_start_requires_passing_gate() {
             "replay_passed": true,
             "benchmark_passed": true,
             "contract_test_passed": true,
-            "compatibility_passed": true
+            "compatibility_passed": true,
+            "layout_integrity_passed": true
         })),
     )
     .await;
@@ -279,6 +280,388 @@ async fn live_start_requires_passing_gate() {
     )
     .await;
     send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
+/// Create a second solution on the same layout/world-pack as `hash`.
+async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
+    let layout_id: Uuid =
+        sqlx::query_scalar("SELECT layout_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": name,
+            "layout_id": layout_id,
+            "world_pack_hash": hash,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    sol["id"].as_str().unwrap().to_owned()
+}
+
+/// Raw-SQL teardown for promotion tests — live solutions refuse API deletion
+/// by design, so tests clean their rows (gates, audit trail, solution) directly.
+async fn sql_cleanup(pool: &PgPool, solution_ids: &[&str]) {
+    for id in solution_ids {
+        let id = Uuid::parse_str(id).unwrap();
+        sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM audit_log WHERE target_type = 'solution' AND target_id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM solutions WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn promote_switches_the_single_live_solution() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol_a = create_solution(&fx, "SIMULATION").await;
+    let a = &sol_a.id;
+    let b = create_solution_on(&fx, &sol_a.hash, "lifecycle-sol-b").await;
+
+    // Fresh solutions are drafts.
+    let (_, row) = send(&fx.app, "GET", &format!("/api/v1/solutions/{a}"), None).await;
+    assert_eq!(row["lifecycle"], "draft");
+
+    // Promote A — server-evaluated checks pass (pack belongs to layout, no SW
+    // pins), so it goes live and the profile flips to LIVE.
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{a}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["solution"]["lifecycle"], "live");
+    assert_eq!(outcome["solution"]["environment_profile"], "LIVE");
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+    assert_eq!(outcome["gate"]["force_approved"], false);
+
+    // Promoting A again -> 409 (already live).
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{a}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Promote B on the same layout — the switch retires A atomically.
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{b}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    let (_, row_a) = send(&fx.app, "GET", &format!("/api/v1/solutions/{a}"), None).await;
+    assert_eq!(row_a["lifecycle"], "retired");
+
+    // A retired solution cannot start...
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{a}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // ...but promoting it again is the rollback path: B retires, A is live.
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{a}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["solution"]["lifecycle"], "live");
+    let (_, row_b) = send(&fx.app, "GET", &format!("/api/v1/solutions/{b}"), None).await;
+    assert_eq!(row_b["lifecycle"], "retired");
+
+    // Deleting the live solution is refused (ADR-022 single live connection).
+    let (status, _) = send(&fx.app, "DELETE", &format!("/api/v1/solutions/{a}"), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    sql_cleanup(&fx.pool, &[a, &b]).await;
+    teardown_seed(&fx.pool, &sol_a.hash).await;
+}
+
+#[tokio::test]
+async fn promote_integrity_failure_persists_gate_and_allows_force() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    // Pack from one layout pinned against a *different* layout — the layout
+    // integrity check must fail.
+    let hash_a = seed_world_pack(&fx.pool).await;
+    let hash_b = seed_world_pack(&fx.pool).await;
+    let layout_b: Uuid =
+        sqlx::query_scalar("SELECT layout_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash_b)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": "integrity-mismatch",
+            "layout_id": layout_b,
+            "world_pack_hash": hash_a,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+
+    // Not forced -> outcome carries the failing gate, no transition.
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false);
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    assert_eq!(outcome["solution"]["lifecycle"], "draft");
+
+    // Force without a reason -> 422 (BR-SOL-03).
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({ "force_approved": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Force with a reason -> promoted despite the failing check.
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "override for test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["gate"]["force_approved"], true);
+    assert_eq!(outcome["solution"]["lifecycle"], "live");
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash_a).await;
+    teardown_seed(&fx.pool, &hash_b).await;
+}
+
+#[tokio::test]
+async fn live_definition_is_immutable_except_assignments() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Definition update on a live solution -> 409 (clone to modify).
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": "renamed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Robot assignments stay writable on live (operational mapping).
+    let (status, row) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/robot-assignments"),
+        Some(json!({ "robot_assignments": [{ "model": "AMR-L200", "instances": ["R-1"] }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["robot_assignments"][0]["model"], "AMR-L200");
+
+    // Clone keeps the pins and comes back as an editable draft.
+    let (status, copy) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/clone"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    assert_eq!(copy["lifecycle"], "draft");
+    assert_eq!(copy["state"], "Created");
+    assert_eq!(copy["world_pack_hash"], sol.hash);
+    assert_eq!(copy["name"], "lifecycle-sol (copy)");
+    let copy_id = copy["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{copy_id}"),
+        Some(json!({ "name": "renamed-copy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    sql_cleanup(&fx.pool, &[id, &copy_id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
+#[tokio::test]
+async fn history_records_lifecycle_transitions() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/stop"),
+        None,
+    )
+    .await;
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, entries) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{id}/history"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {entries}");
+    let actions: Vec<&str> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    // Newest first.
+    assert_eq!(
+        actions,
+        vec!["solution.promote", "solution.stop", "solution.start"]
+    );
+    assert!(entries[0]["user_id"].is_string(), "actor recorded");
+
+    // Unknown solution -> 404 rather than an empty list.
+    let (status, _) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}/history", Uuid::new_v4()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    sql_cleanup(&fx.pool, &[id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
+#[tokio::test]
+async fn promote_requires_administrator_role() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+
+    // Seed an Operator and log in as them.
+    let hash = bcrypt::hash("operator-pw", 4).unwrap();
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, role)
+         VALUES ('test-operator', $1, 'Operator')
+         ON CONFLICT (username) DO UPDATE
+           SET password_hash = EXCLUDED.password_hash, state = 'Active',
+               failed_login_count = 0, locked_until = NULL",
+    )
+    .bind(&hash)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "username": "test-operator", "password": "operator-pw" }).to_string(),
+        ))
+        .unwrap();
+    let response = fx.app.clone().oneshot(request).await.unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let token: Value = serde_json::from_slice(&bytes).unwrap();
+    let operator_token = token["access_token"].as_str().unwrap();
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/solutions/{id}/promote"))
+        .header("authorization", format!("Bearer {operator_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({}).to_string()))
+        .unwrap();
+    let response = fx.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    sql_cleanup(&fx.pool, &[id]).await;
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 

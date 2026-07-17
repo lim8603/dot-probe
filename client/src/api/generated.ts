@@ -7,6 +7,24 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One audit trail entry, as served by history endpoints. */
+        AuditEntry: {
+            action: string;
+            /** Format: date-time */
+            created_at: string;
+            detail?: unknown;
+            /** Format: int64 */
+            id: number;
+            /** Format: uuid */
+            target_id?: string | null;
+            target_type: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
+        CloneSolution: {
+            /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
+            name?: string | null;
+        };
         CreateGate: {
             /** Format: uuid */
             approved_by?: string | null;
@@ -15,6 +33,7 @@ export interface components {
             contract_test_passed?: boolean;
             force_approved?: boolean;
             force_reason?: string | null;
+            layout_integrity_passed?: boolean;
             replay_passed?: boolean;
         };
         CreateSolution: {
@@ -121,6 +140,24 @@ export interface components {
             /** Format: int32 */
             usage_count: number;
         };
+        /**
+         * @description `POST /solutions/{id}/promote` outcome. `promoted: false` means the gate
+         *     did not pass — the persisted `gate` carries the per-check results so the
+         *     client can render the failure and offer the force-approval path.
+         */
+        PromoteOutcome: {
+            gate: components["schemas"]["PromotionGate"];
+            promoted: boolean;
+            solution: components["schemas"]["Solution"];
+        };
+        /**
+         * @description `POST /solutions/{id}/promote` input. The five checks are evaluated by the
+         *     server — the client only chooses whether to force-approve a failing gate.
+         */
+        PromoteRequest: {
+            force_approved?: boolean;
+            force_reason?: string | null;
+        };
         PromotionGate: {
             /** Format: date-time */
             approved_at?: string | null;
@@ -135,6 +172,7 @@ export interface components {
             force_reason?: string | null;
             /** Format: uuid */
             id: string;
+            layout_integrity_passed: boolean;
             replay_passed: boolean;
             /** Format: uuid */
             solution_id: string;
@@ -167,6 +205,13 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description `PUT /solutions/{id}/robot-assignments` — the one field that stays writable
+         *     on a live solution (operational instance mapping, not a pinned definition).
+         */
+        SetAssignments: {
+            robot_assignments: unknown;
+        };
         SetProfile: {
             profile: string;
         };
@@ -178,6 +223,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             layout_id: string;
+            lifecycle: string;
             name: string;
             policy_json?: unknown;
             robot_assignments: unknown;
@@ -208,6 +254,11 @@ export interface components {
             policy_json?: unknown;
             robot_assignments?: unknown;
             sw_package_ids?: unknown;
+            /**
+             * @description ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
+             *     same layout (draft only, like every definition edit). Absent = keep.
+             */
+            world_pack_hash?: string | null;
         };
         UpdateUser: {
             /** @description Optional — when present, the password is rotated; when absent, kept. */

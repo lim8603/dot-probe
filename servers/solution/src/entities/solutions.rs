@@ -1,14 +1,21 @@
-//! `solutions` — solution lifecycle (`data_model.md` §2.12, TASK-016).
+//! `solutions` — solution lifecycle (`data_model.md` §2.12, TASK-016; promotion
+//! axis per ADR-020, TASK-058E).
 //!
-//! Beyond plain CRUD this module owns the lifecycle state machine:
+//! Beyond plain CRUD this module owns two orthogonal state machines:
 //!
-//! - `state`: `Created` -> `Running(Simulation)` | `Running(Live)` -> `Stopped`,
-//!   plus a fault `Error` state.
+//! - execution axis `state`: `Created` -> `Running(Simulation)` |
+//!   `Running(Live)` -> `Stopped`, plus a fault `Error` state.
+//! - promotion axis `lifecycle`: `draft` -> (gate) -> `live` <-> (switch) ->
+//!   `retired`. Promoting from `retired` is the ADR-020 rollback (re-activate
+//!   the previous bundle). At most one `live` per layout (ADR-022, enforced by
+//!   a partial unique index).
 //! - `environment_profile`: `SIMULATION` / `SHADOW` / `CANARY` / `LIVE`.
 //!
 //! Guards: a running solution cannot be deleted (BR-SOL-01); the environment
 //! profile can only change while not running (BR-SOL-02); starting in a `LIVE`
-//! profile requires a passing promotion gate (see [`super::promotion_gates`]).
+//! profile requires a passing promotion gate (see [`super::promotion_gates`]);
+//! a live/retired solution's definition is immutable — clone to modify
+//! (ADR-020), with robot assignments as the one operational exception.
 
 use std::collections::HashMap;
 
@@ -24,9 +31,11 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::promotion_gates::latest_gate_passes;
+use super::audit::{self, AuditEntry};
+use super::promotion_gates::{CreateGate, PromotionGate, insert_gate, latest_gate_passes};
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
+use crate::auth::{AuthUser, require_administrator};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
@@ -38,17 +47,22 @@ const SPEC: ListSpec = ListSpec {
     sortable: &[
         "name",
         "state",
+        "lifecycle",
         "environment_profile",
         "created_at",
         "updated_at",
     ],
     filter_exact: &[
         ("state", ExactKind::Text),
+        ("lifecycle", ExactKind::Text),
         ("environment_profile", ExactKind::Text),
         ("layout_id", ExactKind::Uuid),
     ],
     filter_like: &["name"],
 };
+
+/// How many history rows one solution serves at most.
+const HISTORY_LIMIT: i64 = 200;
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Solution {
@@ -60,6 +74,7 @@ pub struct Solution {
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
     pub state: String,
+    pub lifecycle: String,
     pub environment_profile: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -86,11 +101,46 @@ pub struct UpdateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
+    /// ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
+    /// same layout (draft only, like every definition edit). Absent = keep.
+    pub world_pack_hash: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetProfile {
     pub profile: String,
+}
+
+/// `PUT /solutions/{id}/robot-assignments` — the one field that stays writable
+/// on a live solution (operational instance mapping, not a pinned definition).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetAssignments {
+    pub robot_assignments: Value,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CloneSolution {
+    /// Name for the copy; defaults to `"<source name> (copy)"`.
+    pub name: Option<String>,
+}
+
+/// `POST /solutions/{id}/promote` input. The five checks are evaluated by the
+/// server — the client only chooses whether to force-approve a failing gate.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct PromoteRequest {
+    #[serde(default)]
+    pub force_approved: bool,
+    pub force_reason: Option<String>,
+}
+
+/// `POST /solutions/{id}/promote` outcome. `promoted: false` means the gate
+/// did not pass — the persisted `gate` carries the per-check results so the
+/// client can render the failure and offer the force-approval path.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PromoteOutcome {
+    pub promoted: bool,
+    pub solution: Solution,
+    pub gate: PromotionGate,
 }
 
 /// True while the solution is in either running state.
@@ -106,6 +156,10 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}/start", post(start))
         .route("/solutions/{id}/stop", post(stop))
         .route("/solutions/{id}/environment-profile", put(set_profile))
+        .route("/solutions/{id}/robot-assignments", put(set_assignments))
+        .route("/solutions/{id}/clone", post(clone_solution))
+        .route("/solutions/{id}/promote", post(promote))
+        .route("/solutions/{id}/history", get(history))
 }
 
 async fn list(
@@ -152,6 +206,9 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// Update the definition — draft only (ADR-020: live/retired bundles are
+/// immutable; clone to modify). The lifecycle predicate rides in the UPDATE so
+/// the guard is as atomic as the version check.
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -162,8 +219,9 @@ async fn update(
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
+            world_pack_hash = COALESCE($7, world_pack_hash),
             version = version + 1, updated_at = now()
-         WHERE id = $1 AND ($6::integer IS NULL OR version = $6)
+         WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
     )
     .bind(id)
@@ -172,11 +230,58 @@ async fn update(
     .bind(&body.policy_json)
     .bind(&body.sw_package_ids)
     .bind(expected)
+    .bind(&body.world_pack_hash)
     .fetch_optional(&state.pool)
     .await?;
     match row {
         Some(row) => Ok(json_with_version_etag(row.version, row)),
-        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+        None => Err(update_refusal(&state, id).await),
+    }
+}
+
+/// Why did a lifecycle-guarded UPDATE match zero rows? Immutable bundle beats
+/// stale-version in the message because it is the non-retryable condition.
+async fn update_refusal(state: &AppState, id: Uuid) -> ApiError {
+    match fetch(state, id).await {
+        Ok(current) if current.lifecycle != "draft" => ApiError::Conflict(format!(
+            "a {} solution is immutable — clone it to modify (ADR-020)",
+            current.lifecycle
+        )),
+        Ok(_) => ApiError::PreconditionFailed,
+        Err(err) => err,
+    }
+}
+
+/// Robot assignments stay writable on draft *and* live (operational instance
+/// mapping); retired solutions are fully read-only.
+async fn set_assignments(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<SetAssignments>,
+) -> ApiResult<Response> {
+    let expected = expected_version(&headers)?;
+    let row = sqlx::query_as::<_, Solution>(
+        "UPDATE solutions SET
+            robot_assignments = $2, version = version + 1, updated_at = now()
+         WHERE id = $1 AND ($3::integer IS NULL OR version = $3)
+           AND lifecycle IN ('draft', 'live')
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(&body.robot_assignments)
+    .bind(expected)
+    .fetch_optional(&state.pool)
+    .await?;
+    match row {
+        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        None => match fetch(&state, id).await {
+            Ok(current) if current.lifecycle == "retired" => Err(ApiError::Conflict(
+                "a retired solution is read-only".to_owned(),
+            )),
+            Ok(_) => Err(ApiError::PreconditionFailed),
+            Err(err) => Err(err),
+        },
     }
 }
 
@@ -195,6 +300,13 @@ async fn delete(
     if is_running(&current.state) {
         return Err(ApiError::Conflict(
             "cannot delete a running solution".to_owned(),
+        ));
+    }
+    // ADR-022: deleting the live solution would silently drop the layout's
+    // single live "관제 연결" — switch live to another solution first.
+    if current.lifecycle == "live" {
+        return Err(ApiError::Conflict(
+            "cannot delete the live solution — promote another solution first".to_owned(),
         ));
     }
     let mut tx = state.pool.begin().await?;
@@ -218,11 +330,21 @@ async fn delete(
 }
 
 /// Start — `Created`/`Stopped`/`Error` -> running. A `LIVE` profile additionally
-/// requires the latest promotion gate to pass (else 422).
-async fn start(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Solution>> {
+/// requires the latest promotion gate to pass (else 422). Retired solutions are
+/// archives and cannot start.
+async fn start(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+) -> ApiResult<Json<Solution>> {
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
         return Err(ApiError::Conflict("solution is already running".to_owned()));
+    }
+    if current.lifecycle == "retired" {
+        return Err(ApiError::Conflict(
+            "a retired solution cannot start — promote it back to live first".to_owned(),
+        ));
     }
 
     let target = if current.environment_profile == "LIVE" {
@@ -236,14 +358,40 @@ async fn start(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult
         "Running(Simulation)"
     };
 
-    Ok(Json(set_state(&state, id, target).await?))
+    let row = set_state(&state, id, target).await?;
+    audit::record(
+        &state.pool,
+        user.user_id,
+        "solution.start",
+        "solution",
+        id,
+        serde_json::json!({ "from": current.state, "to": target }),
+    )
+    .await?;
+    Ok(Json(row))
 }
 
 /// Stop — any state -> `Stopped` (idempotent).
-async fn stop(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Solution>> {
+async fn stop(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+) -> ApiResult<Json<Solution>> {
     // Surface 404 for an unknown id rather than silently updating zero rows.
-    fetch(&state, id).await?;
-    Ok(Json(set_state(&state, id, "Stopped").await?))
+    let current = fetch(&state, id).await?;
+    let row = set_state(&state, id, "Stopped").await?;
+    if current.state != "Stopped" {
+        audit::record(
+            &state.pool,
+            user.user_id,
+            "solution.stop",
+            "solution",
+            id,
+            serde_json::json!({ "from": current.state, "to": "Stopped" }),
+        )
+        .await?;
+    }
+    Ok(Json(row))
 }
 
 /// Change the environment profile — only while not running (BR-SOL-02).
@@ -274,6 +422,225 @@ async fn set_profile(
     .fetch_one(&state.pool)
     .await?;
     Ok(Json(row))
+}
+
+/// Clone — ADR-020 "재사용 = 복사": keep the background pins (layout +
+/// world-pack hash), deep-copy the owned composition (assignments, policy,
+/// SW pins), and start the copy as a fresh draft.
+async fn clone_solution(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+    Json(body): Json<CloneSolution>,
+) -> ApiResult<(StatusCode, Json<Solution>)> {
+    let source = fetch(&state, id).await?;
+    let name = body
+        .name
+        .unwrap_or_else(|| format!("{} (copy)", source.name));
+    let mut tx = state.pool.begin().await?;
+    let row = sqlx::query_as::<_, Solution>(
+        "INSERT INTO solutions
+            (name, layout_id, world_pack_hash, robot_assignments, policy_json,
+             sw_package_ids, environment_profile)
+         VALUES ($1, $2, $3, $4, $5, $6, 'SIMULATION')
+         RETURNING *",
+    )
+    .bind(&name)
+    .bind(source.layout_id)
+    .bind(&source.world_pack_hash)
+    .bind(&source.robot_assignments)
+    .bind(&source.policy_json)
+    .bind(&source.sw_package_ids)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "solution.clone",
+        "solution",
+        row.id,
+        serde_json::json!({ "source_id": source.id, "source_name": source.name }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// Promote — evaluate the five ADR-020 gate checks server-side, persist the
+/// gate record, and (when it passes) atomically switch the layout's live
+/// solution: the current live one retires, this one goes live. Promoting a
+/// retired solution is the rollback path. Administrator only (#092).
+///
+/// Check evaluation today:
+/// - `layout_integrity`: the pinned world pack exists and belongs to the
+///   pinned layout (overlay-collision checks arrive with the layout editor).
+/// - `compatibility`: every pinned SW package id exists.
+/// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
+///   MS-006 scope; they gain teeth as those land, without an API change.
+async fn promote(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+    Json(body): Json<PromoteRequest>,
+) -> ApiResult<Json<PromoteOutcome>> {
+    require_administrator(&user)?;
+    // BR-SOL-03: force approval must carry a non-empty reason.
+    if body.force_approved
+        && body
+            .force_reason
+            .as_ref()
+            .is_none_or(|r| r.trim().is_empty())
+    {
+        return Err(ApiError::Validation(
+            "force_reason is required when force_approved is true".to_owned(),
+        ));
+    }
+
+    let current = fetch(&state, id).await?;
+    if current.lifecycle == "live" {
+        return Err(ApiError::Conflict("solution is already live".to_owned()));
+    }
+    if is_running(&current.state) {
+        return Err(ApiError::Conflict(
+            "stop the solution before promoting".to_owned(),
+        ));
+    }
+
+    let layout_integrity_passed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM world_packs
+          WHERE world_pack_hash = $1 AND layout_id = $2)",
+    )
+    .bind(&current.world_pack_hash)
+    .bind(current.layout_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let compatibility_passed = sw_pins_exist(&state, current.sw_package_ids.as_ref()).await?;
+
+    let checks = CreateGate {
+        replay_passed: true,
+        benchmark_passed: true,
+        contract_test_passed: true,
+        compatibility_passed,
+        layout_integrity_passed,
+        force_approved: body.force_approved,
+        force_reason: body.force_reason,
+        approved_by: Some(user.user_id),
+    };
+    let passes = checks.force_approved || (compatibility_passed && layout_integrity_passed);
+
+    let mut tx = state.pool.begin().await?;
+    let gate = insert_gate(&mut *tx, id, &checks, passes).await?;
+    if !passes {
+        // Keep the failed attempt on record, but no transition happens.
+        tx.commit().await?;
+        return Ok(Json(PromoteOutcome {
+            promoted: false,
+            solution: current,
+            gate,
+        }));
+    }
+
+    let promoted = switch_live(&mut tx, &user, &current, &gate).await?;
+    tx.commit().await?;
+    Ok(Json(PromoteOutcome {
+        promoted: true,
+        solution: promoted,
+        gate,
+    }))
+}
+
+/// The live switch (ADR-020): retire the layout's current live solution (if
+/// any), then set `current` live. Runs inside the caller's transaction; the
+/// partial unique index backstops races.
+async fn switch_live(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user: &AuthUser,
+    current: &Solution,
+    gate: &PromotionGate,
+) -> ApiResult<Solution> {
+    let displaced: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
+         WHERE layout_id = $1 AND lifecycle = 'live' AND id <> $2
+         RETURNING id",
+    )
+    .bind(current.layout_id)
+    .bind(current.id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let promoted = sqlx::query_as::<_, Solution>(
+        "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
+            version = version + 1, updated_at = now()
+         WHERE id = $1
+         RETURNING *",
+    )
+    .bind(current.id)
+    .fetch_one(&mut **tx)
+    .await?;
+    audit::record(
+        &mut **tx,
+        user.user_id,
+        "solution.promote",
+        "solution",
+        current.id,
+        serde_json::json!({
+            "from": current.lifecycle,
+            "gate_id": gate.id,
+            "forced": gate.force_approved,
+            "displaced": displaced,
+        }),
+    )
+    .await?;
+    if let Some(displaced) = displaced {
+        audit::record(
+            &mut **tx,
+            user.user_id,
+            "solution.retire",
+            "solution",
+            displaced,
+            serde_json::json!({ "displaced_by": current.id }),
+        )
+        .await?;
+    }
+    Ok(promoted)
+}
+
+/// Whether every id pinned in `sw_package_ids` exists. An empty/absent pin
+/// list is vacuously compatible; a malformed entry (non-UUID) fails the check.
+async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool> {
+    let Some(Value::Array(items)) = pins else {
+        return Ok(true);
+    };
+    if items.is_empty() {
+        return Ok(true);
+    }
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items {
+        match item.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+            Some(id) => ids.push(id),
+            None => return Ok(false),
+        }
+    }
+    let found: i64 =
+        sqlx::query_scalar("SELECT COUNT(DISTINCT id) FROM sw_packages WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_one(&state.pool)
+            .await?;
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(found == i64::try_from(ids.len()).unwrap_or(i64::MAX))
+}
+
+/// The solution's audit trail (promotions, retires, starts/stops, clone
+/// provenance), newest first.
+async fn history(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<AuditEntry>>> {
+    // 404 for an unknown solution rather than an empty list.
+    fetch(&state, id).await?;
+    Ok(Json(
+        audit::for_target(&state.pool, "solution", id, HISTORY_LIMIT).await?,
+    ))
 }
 
 /// Fetch a solution or map a missing row to 404.

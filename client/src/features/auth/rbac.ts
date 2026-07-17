@@ -15,6 +15,8 @@ export type Permission =
   | 'solution:read'
   | 'solution:write'
   | 'solution:operate'
+  /** 승격(라이브 전환) — Administrator 전용 (#092 Master 확정, 서버 `require_administrator` 대응). */
+  | 'solution:promote'
   | 'users:manage'
   | 'fleet:read'
   | 'fleet:manualTask'
@@ -38,7 +40,7 @@ const ALL_PERMISSIONS: Permission[] = [
 
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   developer: new Set(ALL_PERMISSIONS),
-  administrator: new Set(ALL_PERMISSIONS),
+  administrator: new Set([...ALL_PERMISSIONS, 'solution:promote']),
   manager: new Set([
     'solution:read',
     'solution:operate',
