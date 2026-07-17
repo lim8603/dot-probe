@@ -37,7 +37,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
-import { apiClient, buildPageQuery } from '../../api/client';
+import { apiClient, buildPageQuery, type ApiResponse } from '../../api/client';
 import { ApiError, type Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { asStringArray } from '../master/capabilityList';
@@ -45,11 +45,11 @@ import { usePermission } from '../auth/usePermission';
 import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { useWorldPacks } from './useWorldPacks';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
 type Layout = components['schemas']['Layout'];
-type WorldPackRow = components['schemas']['WorldPackRow'];
 type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
 type AuditEntry = components['schemas']['AuditEntry'];
@@ -153,17 +153,71 @@ export default function SolutionDetailView() {
     });
   }, [load]);
 
+  // 탭 사전(SW 패키지·로봇 모델)은 해당 탭 첫 활성화 때 로드하고, 성공하면
+  // 상세 수명 동안 재사용한다 — 탭 전환 리마운트마다 재조회하지 않는다(#092
+  // 리뷰 백로그). 실패는 null 로 남겨 탭 재진입 때 재시도한다 — 1회 실패가
+  // 세션 내내 빈 사전으로 굳지 않게(구 per-tab 자가회복 보존, #093 Sage 리뷰).
+  // 로봇 모델은 로봇 탭 전용이라 미방문 시 조회 자체가 없다.
+  const [swPackages, setSwPackages] = useState<SwPackage[] | null>(null);
+  const [models, setModels] = useState<RobotModel[] | null>(null);
+  useEffect(() => {
+    if (tab !== 'composition' || swPackages !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<SwPackage>>(`/sw-packages${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
+      .then((paged) => {
+        if (!cancelled) setSwPackages(paged.items);
+      })
+      .catch(() => {
+        /* SW 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, swPackages]);
+  useEffect(() => {
+    if (tab !== 'robots' || models !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<RobotModel>>(`/robot-models${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
+      .then((paged) => {
+        if (!cancelled) setModels(paged.items);
+      })
+      .catch(() => {
+        /* 모델 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, models]);
+
   /**
    * 서버 액션 공통 래퍼 — 성공 여부를 돌려준다.
    * 412 = 낙관 잠금 충돌(coding_convention) → 경고 토스트, 그 외 = 에러 토스트.
-   * 성공/실패 모두 상세를 재조회해 ETag 를 항상 최신으로 유지한다(실패 후
-   * 재시도가 연쇄 412 로 빠지지 않게, #092 Sage 리뷰).
+   * sync 모드가 성공 후 동기화를 명시한다(#093 Sage — null 컨벤션은 타입으로
+   * 강제되지 않아 오용 함정):
+   * - 'apply'  = 액션이 돌려준 갱신 엔티티+ETag 를 그대로 반영(재조회 왕복
+   *              제거) — 서버가 ETag 를 반환하는 putWithMeta 호출에만 쓴다.
+   * - 'reload' = 재조회 동기화(기본) — 전이(시작/정지) 응답은 ETag 미반환.
+   * - 'none'   = 화면을 떠나는 액션(복사 → 새 상세 이동), 구 화면 재조회 생략.
+   * 실패 시에는 모드와 무관하게 재조회한다 — 상태와 ETag 를 재동기화해
+   * 재시도가 연쇄 412 로 빠지지 않는다(#092 Sage 리뷰).
    */
   const act = useCallback(
-    async (action: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
+    async (
+      action: () => Promise<ApiResponse<Solution> | void>,
+      successMessage: string,
+      sync: 'apply' | 'reload' | 'none' = 'reload',
+    ): Promise<boolean> => {
       setBusy(true);
       try {
-        await action();
+        const result = await action();
+        if (sync === 'apply' && result && result.etag && idRef.current === id) {
+          setSolution(result.data);
+          setEtag(result.etag);
+        } else if (sync !== 'none') {
+          await load();
+        }
         toast(successMessage, 'success');
         return true;
       } catch (error) {
@@ -172,13 +226,13 @@ export default function SolutionDetailView() {
         } else {
           toast(error instanceof Error ? error.message : String(error), 'error');
         }
+        await load();
         return false;
       } finally {
-        await load();
         setBusy(false);
       }
     },
-    [toast, tc, load],
+    [toast, tc, load, id],
   );
 
   /** 정의(전체 치환 PUT) 저장 — ETag/updateBody 는 여기서만 다룬다. */
@@ -188,12 +242,13 @@ export default function SolutionDetailView() {
       if (!current) return Promise.resolve(false);
       return act(
         () =>
-          apiClient.put(
+          apiClient.putWithMeta<Solution>(
             `/solutions/${current.id}`,
             updateBody(current, patch),
             etag ? { ifMatch: etag } : undefined,
           ),
         successMessage,
+        'apply',
       );
     },
     [act, solution, etag],
@@ -206,12 +261,13 @@ export default function SolutionDetailView() {
       if (!current) return Promise.resolve(false);
       return act(
         () =>
-          apiClient.put(
+          apiClient.putWithMeta<Solution>(
             `/solutions/${current.id}/robot-assignments`,
             { robot_assignments: rows },
             etag ? { ifMatch: etag } : undefined,
           ),
         successMessage,
+        'apply',
       );
     },
     [act, solution, etag],
@@ -249,12 +305,16 @@ export default function SolutionDetailView() {
         void act(() => apiClient.post(`/solutions/${solution.id}/start`), t('detail.started'));
 
   const cloneSolution = () =>
-    void act(async () => {
-      const copy = await apiClient.post<Solution>(`/solutions/${solution.id}/clone`, {
-        name: t('detail.cloneName', { name: solution.name }),
-      });
-      void navigate(`/solutions/${copy.id}`);
-    }, t('detail.cloned'));
+    void act(
+      async () => {
+        const copy = await apiClient.post<Solution>(`/solutions/${solution.id}/clone`, {
+          name: t('detail.cloneName', { name: solution.name }),
+        });
+        void navigate(`/solutions/${copy.id}`);
+      },
+      t('detail.cloned'),
+      'none',
+    );
 
   return (
     <Box sx={{ p: 2 }}>
@@ -368,6 +428,7 @@ export default function SolutionDetailView() {
             <CompositionTab
               solution={solution}
               layout={layout}
+              swPackages={swPackages ?? []}
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
@@ -377,6 +438,7 @@ export default function SolutionDetailView() {
           {tab === 'robots' && (
             <RobotsTab
               solution={solution}
+              models={models ?? []}
               editable={(isDraft || isLive) && canWrite}
               busy={busy}
               saveAssignments={saveAssignments}
@@ -445,6 +507,7 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
 function CompositionTab({
   solution,
   layout,
+  swPackages,
   editable,
   busy,
   saveDefinition,
@@ -452,27 +515,13 @@ function CompositionTab({
 }: {
   solution: Solution;
   layout: Layout | null;
+  swPackages: SwPackage[];
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
-  const [swPackages, setSwPackages] = useState<SwPackage[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void apiClient
-      .get<Paged<SwPackage>>(`/sw-packages${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setSwPackages(paged.items);
-      })
-      .catch(() => {
-        /* SW 사전 실패 시 id 로만 표기 */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const pinnedIds = asStringArray(solution.sw_package_ids);
   const pinned = pinnedIds.map(
@@ -586,11 +635,13 @@ function CompositionTab({
 
 function RobotsTab({
   solution,
+  models,
   editable,
   busy,
   saveAssignments,
 }: {
   solution: Solution;
+  models: RobotModel[];
   editable: boolean;
   busy: boolean;
   saveAssignments: SaveAssignmentsFn;
@@ -598,25 +649,9 @@ function RobotsTab({
   const { t } = useTranslation('solution');
   const isDraft = solution.lifecycle === 'draft';
   const rows = parseAssignments(solution.robot_assignments);
-  const [models, setModels] = useState<RobotModel[]>([]);
   const [newModelId, setNewModelId] = useState('');
   const [newCount, setNewCount] = useState('1');
   const [newInstances, setNewInstances] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    void apiClient
-      .get<Paged<RobotModel>>(`/robot-models${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setModels(paged.items);
-      })
-      .catch(() => {
-        /* 모델 사전 실패 시 id 로만 표기 */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const modelName = (mid: string) => models.find((m) => m.id === mid)?.name ?? shortHash(mid);
 
@@ -906,29 +941,8 @@ function RepinDialog({
   saveDefinition: SaveDefinitionFn;
 }) {
   const { t, i18n } = useTranslation('solution');
-  const [packs, setPacks] = useState<WorldPackRow[]>([]);
+  const { packs } = useWorldPacks(open ? solution.layout_id : null);
   const [selected, setSelected] = useState('');
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    void apiClient
-      .get<Paged<WorldPackRow>>(
-        `/layouts/${solution.layout_id}/world-packs${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          sort: 'created_at:desc',
-          filters: {},
-        })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setPacks(paged.items);
-      })
-      .catch(() => setPacks([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [open, solution.layout_id]);
 
   // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
   const repin = () => {

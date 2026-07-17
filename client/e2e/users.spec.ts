@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_USER, apiToken, loginAsAdmin, rowByName } from './helpers';
+import { ADMIN_USER, apiToken, rowByName } from './helpers';
 
 /**
  * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분). 전제/헬퍼 = ./helpers.ts.
@@ -15,7 +15,6 @@ async function searchUsername(page: Page, username: string) {
 
 test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request }) => {
   const username = `e2e-${Date.now()}`;
-  await loginAsAdmin(page);
   await page.goto('/master/users');
   await expect(page.getByRole('heading', { name: '사용자' })).toBeVisible();
 
@@ -87,7 +86,6 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
 });
 
 test('예약 사용자명은 폼에서 거부된다', async ({ page }) => {
-  await loginAsAdmin(page);
   await page.goto('/master/users');
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
@@ -99,7 +97,6 @@ test('예약 사용자명은 폼에서 거부된다', async ({ page }) => {
 });
 
 test('자기 계정 행의 삭제 아이콘은 비활성', async ({ page }) => {
-  await loginAsAdmin(page);
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);
   const adminRow = rowByName(page, ADMIN_USER);

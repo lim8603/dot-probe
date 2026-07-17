@@ -26,3 +26,6 @@ dist-ssr
 # Playwright E2E artifacts (TASK-058B)
 test-results/
 playwright-report/
+
+# Playwright auth session (auth.setup.ts, #093)
+e2e/.auth/

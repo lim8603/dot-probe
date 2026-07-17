@@ -116,4 +116,7 @@ export const apiClient = {
   del: <T>(path: string, options?: RequestOptions) => requestData<T>('DELETE', path, undefined, options),
   /** Optimistic locking 소비용 — 응답 데이터 + ETag 를 함께 반환. */
   getWithMeta: <T>(path: string, options?: RequestOptions) => request<T>('GET', path, undefined, options),
+  /** 갱신 엔티티 + 새 ETag 를 함께 반환 — 성공 응답을 재조회 없이 반영할 때. */
+  putWithMeta: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('PUT', path, body, options),
 };

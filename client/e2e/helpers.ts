@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 /**
@@ -11,6 +12,15 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 export const ADMIN_USER = process.env.E2E_ADMIN_USERNAME ?? 'admin';
 export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
 
+/**
+ * auth.setup.ts 가 저장하고 chromium 프로젝트가 물려받는 로그인 세션 (#093).
+ * cwd 가 아니라 이 모듈 기준 절대 경로로 고정한다 — Playwright 는 이 값을
+ * 쓰기/읽기 모두 cwd 로 해석하므로, 상대 경로면 client/ 밖에서 실행할 때
+ * 토큰 파일이 gitignore(client/e2e/.auth/) 밖에 생긴다(#093 Sage 리뷰).
+ */
+export const STORAGE_STATE = fileURLToPath(new URL('.auth/admin.json', import.meta.url));
+
+/** UI 로그인 — auth.setup.ts 전용. spec 은 저장된 storageState 로 바로 시작한다. */
 export async function loginAsAdmin(page: Page) {
   await page.goto('/login');
   await page.getByLabel('이메일 또는 사번').fill(ADMIN_USER);

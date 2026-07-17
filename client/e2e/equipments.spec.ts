@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { apiToken, loginAsAdmin, rowByName } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * 장비 동적 폼 실서버 E2E (TASK-058C, 시안 J3 `DynamicPropertiesForm`).
@@ -12,7 +12,6 @@ import { apiToken, loginAsAdmin, rowByName } from './helpers';
 
 test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request }) => {
   const name = `e2e-charger-${Date.now()}`;
-  await loginAsAdmin(page);
   await page.goto('/master/equipments');
   await expect(page.getByRole('heading', { name: '장비' })).toBeVisible();
 

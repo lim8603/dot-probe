@@ -19,11 +19,11 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { useWorldPacks } from './useWorldPacks';
 
 type Solution = components['schemas']['Solution'];
 type CreateSolution = components['schemas']['CreateSolution'];
 type Layout = components['schemas']['Layout'];
-type WorldPackRow = components['schemas']['WorldPackRow'];
 
 interface FormValues {
   name: string;
@@ -68,27 +68,6 @@ export default function SolutionsView() {
     [layouts],
   );
 
-  // 생성 폼에서 배경 선택 시 그 배경의 월드팩(버전) 목록을 로드한다.
-  const [packs, setPacks] = useState<WorldPackRow[]>([]);
-  const [packsLoading, setPacksLoading] = useState(false);
-  const loadPacks = useCallback(async (layoutId: string) => {
-    if (!layoutId) {
-      setPacks([]);
-      return;
-    }
-    setPacksLoading(true);
-    try {
-      const paged = await apiClient.get<Paged<WorldPackRow>>(
-        `/layouts/${layoutId}/world-packs${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`,
-      );
-      setPacks(paged.items);
-    } catch {
-      setPacks([]);
-    } finally {
-      setPacksLoading(false);
-    }
-  }, []);
-
   const formSchema = useMemo(
     () =>
       z.object({
@@ -100,6 +79,10 @@ export default function SolutionsView() {
   );
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
+  // 생성 폼에서 선택한 배경의 월드팩(버전) 목록이 따라온다 — 배경 미선택이면 빈 목록.
+  const layoutIdValue = form.watch('layout_id');
+  const { packs, loading: packsLoading } = useWorldPacks(layoutIdValue);
+
   const resetForm = useCallback(
     (data: Solution | null) => {
       form.reset(
@@ -107,7 +90,6 @@ export default function SolutionsView() {
           ? { name: data.name, layout_id: data.layout_id, world_pack_hash: data.world_pack_hash }
           : EMPTY_FORM,
       );
-      setPacks([]);
     },
     [form],
   );
@@ -181,8 +163,6 @@ export default function SolutionsView() {
     });
   });
 
-  const layoutIdValue = form.watch('layout_id');
-
   return (
     <Box sx={{ p: 2 }}>
       <CrudTable
@@ -242,7 +222,6 @@ export default function SolutionsView() {
               onChange={(e) => {
                 field.onChange(e);
                 form.setValue('world_pack_hash', '');
-                void loadPacks(e.target.value);
               }}
             >
               {layouts.length === 0 && (

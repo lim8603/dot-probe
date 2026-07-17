@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { apiToken, loginAsAdmin, rowByName } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * 솔루션 라이프사이클 실서버 E2E (TASK-058E).
@@ -34,7 +34,6 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   });
   expect(packRes.ok(), `world pack seed (${packRes.status()})`).toBeTruthy();
 
-  await loginAsAdmin(page);
   await page.goto('/solutions');
   await expect(page.getByRole('heading', { name: '솔루션' })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -127,7 +126,6 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const sol = (await solRes.json()) as { id: string };
 
-  await loginAsAdmin(page);
   await page.goto(`/solutions/${sol.id}`);
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
   const dialog = page.getByRole('dialog');

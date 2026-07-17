@@ -1,6 +1,6 @@
 import { createPrivateKey, sign as edSign } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { apiToken, loginAsAdmin, rowByName } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * SW 패키지 업로드 실서버 E2E (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
@@ -55,7 +55,6 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
   const name = `e2e-pkg-${Date.now()}`;
   const fileBytes = Buffer.from(`e2e package payload ${name}`);
 
-  await loginAsAdmin(page);
   await page.goto('/master/sw-packages');
   await expect(page.getByRole('heading', { name: 'SW 패키지' })).toBeVisible();
 
@@ -91,7 +90,6 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
 
 test('SW 패키지 업로드 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({ page }) => {
   const name = `e2e-badsig-${Date.now()}`;
-  await loginAsAdmin(page);
   await page.goto('/master/sw-packages');
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { apiToken, loginAsAdmin, rowByName } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * 로봇 Pattern B(레퍼런스+인스턴스) 실서버 E2E (TASK-058D).
@@ -16,7 +16,6 @@ import { apiToken, loginAsAdmin, rowByName } from './helpers';
 test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링크', async ({ page, request }) => {
   const model = `e2e-amr-${Date.now()}`;
   const serial = `SN-${Date.now()}`;
-  await loginAsAdmin(page);
   await page.goto('/master/robots');
   await expect(page.getByRole('heading', { name: '로봇' })).toBeVisible();
   const dialog = page.getByRole('dialog');

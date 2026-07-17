@@ -5,13 +5,7 @@ import { z } from 'zod';
 import {
   Alert,
   Box,
-  Button,
   Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Grid,
   IconButton,
   LinearProgress,
@@ -21,13 +15,13 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  Close as CloseIcon,
   ContentCopy as CopyIcon,
   Delete as DeleteIcon,
   InsertDriveFileOutlined as FileIcon,
   UploadFile as UploadIcon,
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { apiClient } from '../../api/client';
 import { ApiError } from '../../api/types';
 import { type components } from '../../api/types';
@@ -53,6 +47,10 @@ type Phase = 'form' | 'uploading' | 'verify-failed' | 'error' | 'success';
 
 /**
  * SW 패키지 등록 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ *
+ * 골격은 [`FormDialogFrame`](../../components/CrudForm/FormDialogFrame.tsx)
+ * (#093 슬롯화 — J4 가 CrudFrame 프레임에 정합하도록 설계된 시안)을 쓰고,
+ * 여기서는 업로드 고유분(배너·파일 존·문구)만 조립한다.
  *
  * multipart 업로드 + Ed25519 서명 검증 결과 표시. 서버는 서명 검증 실패 시
  * 등록 자체를 거부하므로(BR-SOL-04) "실패했지만 저장됨" 상태는 없다 —
@@ -142,15 +140,26 @@ export default function SwPackageUploadDialog({
   const hashShort = uploaded?.package_hash.slice(0, 8) ?? '';
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
-      <form onSubmit={(e) => void onSubmit(e)} noValidate>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          {t('swPackages.upload.title')}
-          <IconButton size="small" onClick={onClose} disabled={busy} aria-label={tc('action.close')}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers>
+    <FormDialogFrame
+      open={open}
+      title={t('swPackages.upload.title')}
+      onSubmit={(e) => void onSubmit(e)}
+      onClose={onClose}
+      busy={busy}
+      contentDimmed={busy || done}
+      submitDisabled={done}
+      cancelLabel={done ? tc('action.close') : tc('action.cancel')}
+      submitLabel={
+        busy
+          ? t('swPackages.upload.submitting')
+          : done
+            ? t('swPackages.upload.submitted')
+            : t('swPackages.upload.submit')
+      }
+      footerCaption={t('swPackages.upload.permissionNote')}
+      belowFields={busy && <LinearProgress sx={{ mt: 2 }} />}
+      banner={
+        <>
           {(phase === 'verify-failed' || phase === 'error') && (
             <Alert severity="error" sx={{ mb: 2 }}>
               <Typography variant="body2" fontWeight={600}>
@@ -198,179 +207,153 @@ export default function SwPackageUploadDialog({
               </Stack>
             </Alert>
           )}
-
-          <Stack spacing={2} sx={busy || done ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
-            <Controller
-              name="name"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  label={t('swPackages.upload.name')}
-                  required
-                  autoFocus
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message ?? t('swPackages.upload.nameHelp')}
-                />
-              )}
-            />
-            <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <Controller
-                  name="version"
-                  control={form.control}
-                  render={({ field, fieldState }) => (
-                    <TextField
-                      {...field}
-                      fullWidth
-                      label={t('swPackages.upload.version')}
-                      required
-                      placeholder="2.4.1"
-                      error={!!fieldState.error}
-                      helperText={fieldState.error?.message ?? t('swPackages.upload.versionHelp')}
-                    />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <Controller
-                  name="target_device_type"
-                  control={form.control}
-                  render={({ field }) => (
-                    <TextField {...field} select fullWidth label={t('swPackages.upload.target')} required>
-                      {SW_TARGET_DEVICE_TYPES.map((target) => (
-                        <MenuItem key={target} value={target}>
-                          {t(`swPackages.targets.${target}`)}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  )}
-                />
-              </Grid>
-            </Grid>
-
-            <Box>
-              <Typography variant="caption" fontWeight={600} color="text.secondary">
-                {t('swPackages.upload.file')} *
-              </Typography>
-              <input
-                ref={fileInput}
-                type="file"
-                hidden
-                onChange={(e) => {
-                  pickFile(e.target.files?.[0] ?? null);
-                  // 같은 파일을 다시 선택해도 change 가 발화하도록 값은 비운다
-                  // (제거 후 동일 파일 재선택 데드엔드 방지).
-                  e.target.value = '';
-                }}
+        </>
+      }
+    >
+      <Controller
+        name="name"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            label={t('swPackages.upload.name')}
+            required
+            autoFocus
+            error={!!fieldState.error}
+            helperText={fieldState.error?.message ?? t('swPackages.upload.nameHelp')}
+          />
+        )}
+      />
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12, sm: 6 }}>
+          <Controller
+            name="version"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                fullWidth
+                label={t('swPackages.upload.version')}
+                required
+                placeholder="2.4.1"
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('swPackages.upload.versionHelp')}
               />
-              {file ? (
-                <Stack
-                  direction="row"
-                  spacing={1.5}
-                  alignItems="center"
-                  sx={{ mt: 0.75, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}
-                >
-                  <FileIcon color="primary" />
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
-                      {file.name}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {formatFileSize(file.size)}
-                    </Typography>
-                  </Box>
-                  <IconButton
-                    size="small"
-                    aria-label={t('swPackages.upload.removeFile')}
-                    onClick={() => setFile(null)}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Stack>
-              ) : (
-                <Box
-                  onClick={() => fileInput.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    pickFile(e.dataTransfer.files?.[0] ?? null);
-                  }}
-                  sx={{
-                    mt: 0.75,
-                    p: 3,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 0.5,
-                    border: 2,
-                    borderStyle: 'dashed',
-                    borderColor: fileError ? 'error.main' : 'divider',
-                    borderRadius: 1,
-                    cursor: 'pointer',
-                    bgcolor: 'action.hover',
-                  }}
-                >
-                  <UploadIcon color="action" />
-                  <Typography variant="body2" fontWeight={600}>
-                    {t('swPackages.upload.dropTitle')}
-                  </Typography>
-                  <Typography variant="caption" color="text.disabled">
-                    {t('swPackages.upload.dropSub')}
-                  </Typography>
-                </Box>
-              )}
-              <Typography
-                variant="caption"
-                color={fileError ? 'error' : 'text.disabled'}
-                sx={{ display: 'block', mt: 0.5 }}
-              >
-                {fileError ?? t('swPackages.upload.maxSize')}
+            )}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, sm: 6 }}>
+          <Controller
+            name="target_device_type"
+            control={form.control}
+            render={({ field }) => (
+              <TextField {...field} select fullWidth label={t('swPackages.upload.target')} required>
+                {SW_TARGET_DEVICE_TYPES.map((target) => (
+                  <MenuItem key={target} value={target}>
+                    {t(`swPackages.targets.${target}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+          />
+        </Grid>
+      </Grid>
+
+      <Box>
+        <Typography variant="caption" fontWeight={600} color="text.secondary">
+          {t('swPackages.upload.file')} *
+        </Typography>
+        <input
+          ref={fileInput}
+          type="file"
+          hidden
+          onChange={(e) => {
+            pickFile(e.target.files?.[0] ?? null);
+            // 같은 파일을 다시 선택해도 change 가 발화하도록 값은 비운다
+            // (제거 후 동일 파일 재선택 데드엔드 방지).
+            e.target.value = '';
+          }}
+        />
+        {file ? (
+          <Stack
+            direction="row"
+            spacing={1.5}
+            alignItems="center"
+            sx={{ mt: 0.75, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}
+          >
+            <FileIcon color="primary" />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
+                {file.name}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {formatFileSize(file.size)}
               </Typography>
             </Box>
-
-            <Controller
-              name="signature"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  label={t('swPackages.upload.signature')}
-                  required
-                  placeholder="3f8a…c91e"
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message ?? t('swPackages.upload.signatureHelp')}
-                  slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
-                />
-              )}
-            />
-          </Stack>
-
-          {busy && <LinearProgress sx={{ mt: 2 }} />}
-        </DialogContent>
-        <DialogActions sx={{ justifyContent: 'space-between', px: 3, py: 1.5 }}>
-          <Typography variant="caption" color="text.disabled">
-            {t('swPackages.upload.permissionNote')}
-          </Typography>
-          <Stack direction="row" spacing={1.25}>
-            <Button onClick={onClose} disabled={busy} color="inherit" variant="outlined">
-              {done ? tc('action.close') : tc('action.cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="contained"
-              disabled={busy || done}
-              startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
+            <IconButton
+              size="small"
+              aria-label={t('swPackages.upload.removeFile')}
+              onClick={() => setFile(null)}
             >
-              {busy
-                ? t('swPackages.upload.submitting')
-                : done
-                  ? t('swPackages.upload.submitted')
-                  : t('swPackages.upload.submit')}
-            </Button>
+              <DeleteIcon fontSize="small" />
+            </IconButton>
           </Stack>
-        </DialogActions>
-      </form>
-    </Dialog>
+        ) : (
+          <Box
+            onClick={() => fileInput.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              pickFile(e.dataTransfer.files?.[0] ?? null);
+            }}
+            sx={{
+              mt: 0.75,
+              p: 3,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 0.5,
+              border: 2,
+              borderStyle: 'dashed',
+              borderColor: fileError ? 'error.main' : 'divider',
+              borderRadius: 1,
+              cursor: 'pointer',
+              bgcolor: 'action.hover',
+            }}
+          >
+            <UploadIcon color="action" />
+            <Typography variant="body2" fontWeight={600}>
+              {t('swPackages.upload.dropTitle')}
+            </Typography>
+            <Typography variant="caption" color="text.disabled">
+              {t('swPackages.upload.dropSub')}
+            </Typography>
+          </Box>
+        )}
+        <Typography
+          variant="caption"
+          color={fileError ? 'error' : 'text.disabled'}
+          sx={{ display: 'block', mt: 0.5 }}
+        >
+          {fileError ?? t('swPackages.upload.maxSize')}
+        </Typography>
+      </Box>
+
+      <Controller
+        name="signature"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            label={t('swPackages.upload.signature')}
+            required
+            placeholder="3f8a…c91e"
+            error={!!fieldState.error}
+            helperText={fieldState.error?.message ?? t('swPackages.upload.signatureHelp')}
+            slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+          />
+        )}
+      />
+    </FormDialogFrame>
   );
 }

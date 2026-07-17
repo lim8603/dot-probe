@@ -21,9 +21,9 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { shortHash } from './solutionMeta';
+import { useWorldPacks } from './useWorldPacks';
 
 type Layout = components['schemas']['Layout'];
-type WorldPackRow = components['schemas']['WorldPackRow'];
 type Solution = components['schemas']['Solution'];
 
 interface Props {
@@ -44,36 +44,27 @@ interface Props {
  */
 export default function VersionLineagePanel({ layout, pinnedHash, open, onClose }: Props) {
   const { t, i18n } = useTranslation('solution');
-  const [packs, setPacks] = useState<WorldPackRow[]>([]);
+  const { packs, error: packsError } = useWorldPacks(open ? layout?.id : null);
   const [pins, setPins] = useState<Solution[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pinsError, setPinsError] = useState<string | null>(null);
+  const loadError = packsError ?? pinsError;
 
   useEffect(() => {
     if (!open || !layout) return;
     let cancelled = false;
-    const query = buildPageQuery({
-      page: 0,
-      pageSize: 100,
-      sort: 'created_at:desc',
-      filters: {},
-    });
-    void Promise.all([
-      apiClient.get<Paged<WorldPackRow>>(`/layouts/${layout.id}/world-packs${query}`),
-      apiClient.get<Paged<Solution>>(
+    void apiClient
+      .get<Paged<Solution>>(
         `/solutions${buildPageQuery({
           page: 0,
           pageSize: 100,
           filters: { layout_id: layout.id },
         })}`,
-      ),
-    ])
-      .then(([packPage, pinPage]) => {
-        if (cancelled) return;
-        setPacks(packPage.items);
-        setPins(pinPage.items);
+      )
+      .then((pinPage) => {
+        if (!cancelled) setPins(pinPage.items);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
+        if (!cancelled) setPinsError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       cancelled = true;

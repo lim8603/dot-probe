@@ -1,18 +1,7 @@
 import type { FormEventHandler, ReactNode } from 'react';
-import {
-  Alert,
-  Button,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Stack,
-  Typography,
-} from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import { Alert, Button, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import FormDialogFrame from './FormDialogFrame';
 
 export interface CrudFormDialogProps {
   open: boolean;
@@ -35,9 +24,10 @@ export interface CrudFormDialogProps {
 /**
  * 기준정보 생성/편집 다이얼로그 공통 프레임 (TASK-058A ③).
  *
- * 시각 기준 = Claude Design `CrudFormFrame.dc.html`(#087 JIT 시안): 헤더(타이틀+
- * 닫기) / 충돌 경고 배너 / 필드 영역(children — react-hook-form + zod 는 호출자
- * 소관) / 푸터(수정 캡션 · 취소 · 저장+스피너). 삭제 확인은 별도
+ * 시각 기준 = Claude Design `CrudFormFrame.dc.html`(#087 JIT 시안). 골격
+ * (헤더/배너/필드/푸터)은 [`FormDialogFrame`](./FormDialogFrame.tsx)이 담당
+ * (#093 슬롯화)하고, 여기서는 CRUD 고유분 — 412 충돌 배너와 저장/취소 문구 —
+ * 만 얹는다. react-hook-form + zod 는 호출자 소관. 삭제 확인은 별도
  * [`ConfirmDeleteDialog`](./ConfirmDeleteDialog.tsx).
  */
 export default function CrudFormDialog({
@@ -54,56 +44,36 @@ export default function CrudFormDialog({
   const { t } = useTranslation('common');
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
-      <form onSubmit={onSubmit} noValidate>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          {title}
-          <IconButton size="small" onClick={onClose} disabled={saving} aria-label={t('action.close')}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers>
-          {conflict && (
-            <Alert
-              severity="warning"
-              sx={{ mb: 2 }}
-              action={
-                onReload && (
-                  <Button color="inherit" size="small" onClick={onReload}>
-                    {t('crud.conflictReload')}
-                  </Button>
-                )
-              }
-            >
-              <Typography variant="body2" fontWeight={600}>
-                {t('crud.conflictTitle')}
-              </Typography>
-              <Typography variant="caption">{t('crud.conflictCaption')}</Typography>
-            </Alert>
-          )}
-          <Stack spacing={2} sx={saving ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
-            {children}
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ justifyContent: 'space-between', px: 3, py: 1.5 }}>
-          <Typography variant="caption" color="text.secondary">
-            {footerCaption ?? ''}
-          </Typography>
-          <Stack direction="row" spacing={1.25}>
-            <Button onClick={onClose} disabled={saving} color="inherit" variant="outlined">
-              {t('action.cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="contained"
-              disabled={saving || conflict}
-              startIcon={saving ? <CircularProgress size={14} color="inherit" /> : undefined}
-            >
-              {saving ? t('crud.saving') : t('action.save')}
-            </Button>
-          </Stack>
-        </DialogActions>
-      </form>
-    </Dialog>
+    <FormDialogFrame
+      open={open}
+      title={title}
+      onSubmit={onSubmit}
+      onClose={onClose}
+      busy={saving}
+      submitDisabled={conflict}
+      footerCaption={footerCaption}
+      banner={
+        conflict && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 2 }}
+            action={
+              onReload && (
+                <Button color="inherit" size="small" onClick={onReload}>
+                  {t('crud.conflictReload')}
+                </Button>
+              )
+            }
+          >
+            <Typography variant="body2" fontWeight={600}>
+              {t('crud.conflictTitle')}
+            </Typography>
+            <Typography variant="caption">{t('crud.conflictCaption')}</Typography>
+          </Alert>
+        )
+      }
+    >
+      {children}
+    </FormDialogFrame>
   );
 }

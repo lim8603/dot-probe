@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { apiToken, loginAsAdmin, rowByName } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * 페이로드 Pattern B 실서버 E2E (TASK-058D).
@@ -17,7 +17,6 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
   const tracked = `e2e-tote-${Date.now()}`;
   const untracked = `e2e-box-${Date.now()}`;
   const serial = `PL-${Date.now()}`;
-  await loginAsAdmin(page);
   await page.goto('/master/payloads');
   await expect(page.getByRole('heading', { name: '페이로드' })).toBeVisible();
   const dialog = page.getByRole('dialog');
