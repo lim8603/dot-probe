@@ -14,6 +14,7 @@ pub mod robot_models;
 pub mod solutions;
 pub mod sw_packages;
 pub mod users;
+pub mod work_instruction_packs;
 pub mod world_packs;
 
 /// Default JSON value `[]` for optional JSONB array columns.

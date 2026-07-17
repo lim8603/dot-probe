@@ -106,14 +106,20 @@ pub async fn ensure_bootstrap_admin(pool: &PgPool) -> anyhow::Result<()> {
 mod tests {
     use super::MIGRATOR;
 
-    /// The embedded set = the 14 baseline-data tables of `data_model.md` §2
-    /// plus the 0015 promotion-axis alteration (ADR-020, TASK-058E). This
-    /// guards against an accidentally dropped or duplicated migration file
-    /// without needing a live database.
+    /// Current embedded set = the 14 baseline-data tables of `data_model.md` §2,
+    /// the 0015 promotion-axis alteration (ADR-020, TASK-058E), 0016
+    /// organizations (TASK-155) and 0017 WI-pack family/supersede (TASK-137).
+    /// Bump when a migration is added. Guards against an accidentally dropped or
+    /// duplicated migration file without needing a live database.
+    const MIGRATION_COUNT: usize = 17;
+
     #[test]
-    fn migrator_has_fifteen_schema_migrations() {
+    fn migrator_has_all_schema_migrations() {
         let count = MIGRATOR.iter().count();
-        assert_eq!(count, 15, "expected migrations 0001-0015, found {count}");
+        assert_eq!(
+            count, MIGRATION_COUNT,
+            "expected migrations 0001-{MIGRATION_COUNT:04}, found {count}"
+        );
     }
 
     /// Versions must be strictly increasing and start at 1 — `sqlx` applies them
@@ -121,7 +127,9 @@ mod tests {
     #[test]
     fn migration_versions_are_sequential() {
         let versions: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
-        let expected: Vec<i64> = (1..=15).collect();
+        let expected: Vec<i64> = (1..=MIGRATION_COUNT)
+            .map(|v| i64::try_from(v).expect("migration count fits i64"))
+            .collect();
         assert_eq!(versions, expected);
     }
 

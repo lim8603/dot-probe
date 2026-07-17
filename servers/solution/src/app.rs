@@ -40,6 +40,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
         .merge(entities::sw_packages::routes())
+        .merge(entities::work_instruction_packs::routes())
         .merge(entities::world_packs::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

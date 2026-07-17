@@ -208,6 +208,151 @@ async fn organization_full_lifecycle_and_unique_code() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn work_instruction_pack_approval_lifecycle_and_supersede() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let name = format!("wi-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+
+    // Create Draft with two steps; server computes the hash.
+    let (status, v1) = send(
+        &app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": name,
+            "steps": [
+                { "step_type": "Move", "parameters": { "to": "dock-1" } },
+                { "step_type": "Verify", "parameters": { "criteria": "aligned" } }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {v1}");
+    assert_eq!(v1["pack"]["approval_state"], "Draft");
+    assert_eq!(v1["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(v1["steps"][0]["sequence"], 0);
+    let v1_id = v1["pack"]["id"].as_str().unwrap().to_owned();
+    let family = v1["pack"]["family_id"].as_str().unwrap().to_owned();
+    let hash1 = v1["pack"]["pack_hash"].as_str().unwrap().to_owned();
+    assert_eq!(hash1.len(), 64, "SHA-256 hex");
+
+    // Editing content changes the hash (Draft only).
+    let (status, edited) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/work-instructions/{v1_id}"),
+        Some(json!({
+            "name": name,
+            "steps": [ { "step_type": "Move", "parameters": { "to": "dock-2" } } ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(
+        edited["pack"]["pack_hash"], hash1,
+        "content edit must rehash"
+    );
+    assert_eq!(edited["steps"].as_array().unwrap().len(), 1);
+
+    // Draft -> Review -> Approved (approved_by recorded).
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/work-instructions/{v1_id}/submit"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, approved) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/work-instructions/{v1_id}/approve"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {approved}");
+    assert_eq!(approved["approval_state"], "Approved");
+    assert!(approved["approved_by"].is_string(), "approved_by set");
+
+    // Editing an Approved pack is rejected (409) — must clone instead.
+    let (status, _) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/work-instructions/{v1_id}"),
+        Some(json!({ "name": name, "steps": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Clone -> new Draft in the SAME family.
+    let (status, v2) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/work-instructions/{v1_id}/clone"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(v2["pack"]["approval_state"], "Draft");
+    assert_eq!(v2["pack"]["family_id"], family);
+    let v2_id = v2["pack"]["id"].as_str().unwrap().to_owned();
+
+    // Approve v2 -> BR-SOL-08: v1 is auto-superseded.
+    send(
+        &app,
+        "POST",
+        &format!("/api/v1/work-instructions/{v2_id}/submit"),
+        None,
+    )
+    .await;
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/work-instructions/{v2_id}/approve"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, v1_now) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/work-instructions/{v1_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        v1_now["pack"]["approval_state"], "Superseded",
+        "prior approved version must be deactivated (BR-SOL-08)"
+    );
+
+    // Cleanup — supersede state allows delete; approved v2 must be un-approved
+    // path-free, so delete the whole family via the non-approved rows first.
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/work-instructions/{v1_id}"),
+        None,
+    )
+    .await;
+    // v2 is Approved -> delete is 409; that is the invariant, leave it (test DB).
+    let (status, _) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/work-instructions/{v2_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "approved pack cannot be deleted"
+    );
+}
+
+#[tokio::test]
 async fn unknown_id_is_404() {
     let Some(app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");

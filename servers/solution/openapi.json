@@ -232,6 +232,34 @@
           }
         }
       },
+      "InstructionStep": {
+        "type": "object",
+        "required": [
+          "id",
+          "pack_id",
+          "sequence",
+          "step_type",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pack_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parameters": {},
+          "sequence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "step_type": {
+            "type": "string"
+          }
+        }
+      },
       "Layout": {
         "type": "object",
         "required": [
@@ -329,6 +357,25 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PackDetail": {
+        "type": "object",
+        "description": "상세 응답 — 팩 + 순차 스텝(sequence 오름차순).",
+        "required": [
+          "pack",
+          "steps"
+        ],
+        "properties": {
+          "pack": {
+            "$ref": "#/components/schemas/WorkInstructionPack"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstructionStep"
+            }
           }
         }
       },
@@ -716,6 +763,20 @@
           }
         }
       },
+      "StepInput": {
+        "type": "object",
+        "description": "스텝 입력 — sequence 는 서버가 배열 순서로 배정한다(0-based).",
+        "required": [
+          "step_type",
+          "parameters"
+        ],
+        "properties": {
+          "parameters": {},
+          "step_type": {
+            "type": "string"
+          }
+        }
+      },
       "SwPackage": {
         "type": "object",
         "required": [
@@ -886,6 +947,32 @@
               "null"
             ]
           }
+        }
+      },
+      "UpsertPack": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "family_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "생성 시: `None`=새 계보, `Some`=해당 계보의 새 버전. 편집(PUT) 시 무시."
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepInput"
+            }
+          },
+          "zone_binding": {}
         }
       },
       "UpsertPayload": {
@@ -1073,6 +1160,60 @@
           "username": {
             "type": "string"
           }
+        }
+      },
+      "WorkInstructionPack": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "family_id",
+          "pack_hash",
+          "approval_state",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "approval_state": {
+            "type": "string"
+          },
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "family_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pack_hash": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "zone_binding": {}
         }
       },
       "WorldPackRow": {

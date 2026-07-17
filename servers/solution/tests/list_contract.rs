@@ -255,6 +255,11 @@ const SWEEP: &[SweepRow] = &[
         &["world_pack_hash", "created_at"],
         &[("layout_id", UUID), ("world_pack_hash", "x")],
     ),
+    (
+        "/api/v1/work-instructions",
+        &["name", "approval_state", "created_at", "updated_at"],
+        &[("name", "x")],
+    ),
 ];
 
 /// Every whitelisted sort/filter column of every top-level list endpoint must

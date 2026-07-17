@@ -15,7 +15,8 @@ use utoipa::OpenApi;
 
 use crate::entities::{
     audit, equipment_types, equipments, layouts, organizations, payload_instances, payloads,
-    promotion_gates, robot_instances, robot_models, solutions, sw_packages, users, world_packs,
+    promotion_gates, robot_instances, robot_models, solutions, sw_packages, users,
+    work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -58,6 +59,11 @@ use crate::entities::{
         audit::AuditEntry,
         sw_packages::SwPackage,
         sw_packages::DeployRequest,
+        work_instruction_packs::WorkInstructionPack,
+        work_instruction_packs::InstructionStep,
+        work_instruction_packs::PackDetail,
+        work_instruction_packs::StepInput,
+        work_instruction_packs::UpsertPack,
         world_packs::WorldPackRow,
         world_packs::GenerateWorldPack,
     ))
@@ -88,6 +94,7 @@ mod tests {
             "Solution",
             "PromotionGate",
             "SwPackage",
+            "WorkInstructionPack",
             "WorldPackRow",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
