@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #092 **TASK-151 + TASK-058E Done**(솔루션 라이프사이클 — 서버 승격 축+클라 J5/J6/J2). 다음(#093) = TASK-138 착수 판단 → 솔루션 그룹 또는 관제 상세(§13) |
-| 마지막 갱신일 | 2026-07-17 (#092) |
-| 참조 세션 로그 | session_2026-07-17_001.md (#092) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #093 **이월 백로그 정리 완료**(클라 5건+Sage 10건 반영, TASK-154 신설). 다음(#094) = CI 확인 → TASK-138 착수 판단 → 솔루션 그룹 또는 관제 상세(§13) |
+| 마지막 갱신일 | 2026-07-17 (#093) |
+| 참조 세션 로그 | session_2026-07-17_002.md (#093) |
 
 ---
 
@@ -30,6 +30,7 @@
 | TASK-058D | 로봇·페이로드 뷰 (Pattern B) | MS-007 | **Done (#090, Sage Review 반영)** — 마스터-디테일 2종 신설(순수 클라·서버 변경 0)·CrudTable 행선택·InstanceRuntimeLink. 리뷰 9건 전건 반영. 클라 67·E2E 8/8 그린 | 없음 |
 | TASK-058E | 솔루션 라이프사이클 | MS-007 | **Done (#092, Sage Review 반영)** — 서버 승격 축(0015: lifecycle·단일 라이브·Layout Integrity)+promote/clone/audit + 클라 J5 탭 상세·J6 게이트·J2 계보. Sage 확정 10건 전건 반영. 서버 실DB 그린·클라 67·E2E 10/10 | 없음 |
 | TASK-151 | CI 액션 Node 20 deprecation 대응 | MS-007 | **Done (#092)** — checkout v7·cache v6·setup-node v7, setup-protoc=경고 수용(업스트림 node20). CI 5잡 그린 | 없음 |
+| TASK-154 | Solution 서버 백로그 스위프 (쓰기 역할 티어·seed_pose·admin 가드·target 허용목록·promote 병렬화·전이 ETag 통일) | MS-007 | **Planned (#093 신설)** — 관제 상세 전 Forge 세션, TASK-153 묶음 권장 | 없음 |
 | TASK-136 | Solution 서버 users + auth (MS-003 갭 클로저) | MS-003→MS-007 관문 | Done (#077, Sage Review Pass) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
@@ -44,6 +45,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #093 | 2026-07-17 | **이월 백로그 정리** — 클라 5건(useWorldPacks·사전 lazy+재시도·act sync 모드·E2E storageState·FormDialogFrame) + Sage /code-review high(28후보→확정 10건 승인·전건 반영) + TASK-154 신설(서버 이월 격상, Master 지시) | MS-007 / 코드+E2E+문서 | 완료 (lint·build·vitest 67·E2E 11/11 그린, 커밋 `922b950`/`263b2b2` 푸시) |
 | #092 | 2026-07-17 | **TASK-151 Done + TASK-058E Done** — CI 액션 상향(5잡 그린) → 058E C안(최소 서버 확장+클라): JIT 시안 J5/J6 제작→임포트→구현, 서버 승격 축(단일 라이브·서버 평가형 게이트·audit 배선) + 클라 탭 상세/게이트/계보 + Sage /code-review high 확정 10건 전건 반영(핵심: start Live 자격=lifecycle 재정의) | MS-007 / CI+코드+E2E | 완료 (서버 실DB 그린·클라 67·E2E 10/10, 6커밋 push) |
 | #091 | 2026-07-16 | **Fable 5 아키텍트 종합 리뷰** (Master 지시, 진행과 별개) — SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성 평가. 기준 = "계획 등재분은 OK". 병렬 Explore 3전선 코드 실사 + 설계 문서 교차 | 전 영역 / 문서만 | 완료 (TASK-152/153 등재 + 문서 정정 4건 + KB #13, 코드 변경 0) |
 | #090 | 2026-07-15 | **TASK-058D Done** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라, 서버 완비 재사용) + CrudTable 행선택 확장 + InstanceRuntimeLink(§10.5) + E2E 2종 신설. JIT=스펙+디자인시스템 토큰(RobotMasterDetail 캔버스 DesignSync 밖) | MS-007 / 코드+E2E | 완료 (Sage 9건 전건 반영, 클라 67·E2E 8/8 그린) |
@@ -70,7 +72,9 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#091) = ① TASK-151(CI 액션 상향) → ② TASK-058E.**
+> **⭐ 다음 시작점(#094) = ① develop CI(run 29561603856) 그린 확인 ② TASK-138(MapLibre 스파이크) 착수 시점 판단 ③ 다음 슬라이스 = 솔루션 그룹(비교 §3.1.5·배포 §3.1.3) 또는 관제 상세(§13 — 선행 = TASK-153+TASK-154 Forge 세션).**
+>
+> **#093 완료 — 이월 백로그 정리.** 클라 5건 + Sage high 10건 반영(훅 stale 캐시 폐기·사전 lazy 재시도·act sync 모드·STORAGE_STATE 절대 경로 등). **E2E는 이제 storageState 로그인 1회**(auth.setup 셋업 프로젝트, 기동법은 playwright.config 헤더 동일). 서버 이월은 전부 **TASK-154**로 격상. 리뷰 이월 = usePagedList 일반화(다음 페이징 fetch 소비자 때). 상세 = 세션 로그 #093.
 >
 > **① TASK-151 (Master 지시 #090 — 058E 착수 전 먼저):** CI 전 잡의 "Node.js 20 is deprecated" 경고 선제 대응. `.github/workflows/ci.yml`: checkout v4→v7 · cache v4→v6.1 · setup-node v4→v7. **`arduino/setup-protoc`는 v3이 최신인데도 Node 20 → 상향 불가**(3안 = 경고 수용/SHA 핀/protoc 수동 설치). 지금은 경고일 뿐이나 강제 실행이 끊기면 5잡 동시 붕괴. 수락 = develop CI 5잡 그린. 상세 = `task_registry.md` TASK-151.
 >

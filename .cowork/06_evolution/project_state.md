@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-151 Done + TASK-058E Done(#092)** — 솔루션 라이프사이클: 서버 승격 축(ADR-020, 단일 라이브·게이트·clone·audit) + 클라 J5/J6/J2 구현 + Sage 10건 전건 반영. **다음 = 솔루션 그룹(비교·승격·배포 뷰) 또는 관제 상세(§13)** — TASK-138(MapLibre 스파이크) 착수 시점 판단 선행 권장. |
+| 활성 Task | **#093 이월 백로그 정리 완료** — 클라 5건(useWorldPacks·사전 lazy+재시도·act sync 모드·E2E storageState·FormDialogFrame) + Sage high 확정 10건 반영 + **TASK-154 신설**(Solution 서버 백로그 스위프, 관제 전 Forge 세션). **다음 = 솔루션 그룹(비교·배포 뷰) 또는 관제 상세(§13)** — TASK-138(MapLibre 스파이크) 착수 시점 판단 선행 권장. |
 | 상태 | **Green** — #091 **Fable 5 아키텍트 종합 리뷰**(코드 변경 0, 문서만): 판정 = "계획-코드 정합 중간 단계". 계획 밖 갭 2건 → **TASK-152(ports API 표면 경화)·TASK-153(Fleet 실시간 계약화) 등재** + 문서 드리프트 정정(domain_model **v1.3**·ADR-019 Profile B/D·tech_stack MQTT·MS-002 비고) + KB #13. **트리거 알림: TASK-138(MapLibre 스파이크)·139(결정론 CI) 도래 중.** 직전 #090 TASK-058D Done(클라 67·E2E 8/8). **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-17 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-17_001.md (#092) |
+| 참조 세션 로그 | session_2026-07-17_002.md (#093) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -80,7 +80,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#093) — ① TASK-138(MapLibre 스파이크) 착수 시점 판단(트리거 도래 중, 관제 상세 선행 필수) ② 다음 슬라이스 = 솔루션 그룹(비교 §3.1.5·배포 §3.1.3) 또는 관제 상세(§13 순서).**
+**⭐ 다음 시작점(#094) — ① develop CI(run 29561603856) 그린 확인 ② TASK-138(MapLibre 스파이크) 착수 시점 판단(트리거 도래 중, 관제 상세 선행 필수) ③ 다음 슬라이스 = 솔루션 그룹(비교 §3.1.5·배포 §3.1.3) 또는 관제 상세(§13 — 선행 = TASK-153+TASK-154 Forge 세션).**
+
+**✅ 완료(#093) — 이월 백로그 정리 (클라 5건 + Sage 리뷰 반영, Done).** Master 선택(브리핑 4택)으로 세션 방향 확정, 보류 3건은 **TASK-154**(Solution 서버 백로그 스위프 — 쓰기 역할 티어·seed_pose·admin 가드·target 허용목록·promote 병렬화·**전이 응답 ETag 통일**)로 격상 등재. **구현** = ① `useWorldPacks` 훅(3곳 복제 제거·최신순 통일·키 전환 시 캐시 폐기+truncated 신호) ② 탭 사전 lazy 활성화+실패 시 탭 재진입 재시도(리마운트 재조회 제거 유지) ③ act 명시적 sync 모드('apply'/'reload'/'none')+`putWithMeta`(PUT 2종 응답 직반영, clone 구 화면 재조회 생략) ④ Playwright storageState 로그인 1회화(모듈 기준 절대 경로) ⑤ `FormDialogFrame` 골격 추출(CrudFormDialog 래퍼화·SW 업로드 복제 프레임 제거). **Sage /code-review high**: 8앵글 28후보→검증 CONFIRMED 9·PLAUSIBLE 5·REFUTED 2, 상위 10건 Master 승인 후 전건 반영/등재. 이월 = usePagedList 일반화(다음 소비자 때). **검증 = lint·build·vitest 67·E2E 11/11 그린.** 커밋 `922b950`/`263b2b2` 푸시.
 
 **✅ 완료(#092) — TASK-058E 솔루션 라이프사이클 (Done, Sage Review 반영).** 스코프=C안(Master 승인): **서버** = migration 0015(승격 축 lifecycle·layout_integrity 5번째 체크·배경당 단일 라이브 partial unique) + promote(서버 평가형 게이트+원자 스위칭, Admin 전용, retired 재승격=롤백) + clone + live/retired 불변(배정만 예외) + 재핀(draft·same-layout 검증) + audit_log 최초 배선(history API). **클라** = SolutionsView·SolutionDetailView(J5 탭 4종)·PromotionGateDialog(J6 강제 승인)·VersionLineagePanel(J2)·solution:promote(Admin만)·i18n 3언어. **Sage /code-review high 확정 10건 전건 반영**(핵심: 실행 중 라이브 스위칭 409 · set_profile draft 전용 · 게이트 자가신고 위조 차단 · start Live 자격=lifecycle(실패 promote가 시작 자격 뺏던 결함 해소) · 클라 412 conflict 안무 · SW 핀 사전 밖 보존). **검증 = 서버 실DB 그린·클라 vitest 67·E2E 10/10.** 커밋 `92854e7`/`3260058`. 이월 = 탭 사전 리프트·useWorldPacks·서버 쓰기 역할 티어(Forge) — 세션 로그 #092.
 
@@ -129,6 +131,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #093 (2026-07-17, 이월 백로그 정리)**: 클라 5건(훅·사전·act·E2E·프레임) + Sage high 10건 반영, **TASK-154 신설**(서버 이월 6항목 — 세션 로그 매몰 방지 격상, Master 지시). **다음(#094) = CI 확인 → TASK-138 판단 → 솔루션 그룹 or 관제**(관제면 TASK-153+154 Forge 세션 선행). E2E는 이제 storageState 로그인 1회(서버 기동법 동일 — playwright.config 헤더). 리뷰 이월 = usePagedList 일반화. 상세 = 세션 로그 #093.
 - **세션 #091 (2026-07-16, Fable 5 아키텍트 리뷰)**: 코드 변경 0. **TASK-152/153 등재**(task_registry "#091 트리거 게이트" 섹션 — 152=ports API 표면 경화(첫 실어댑터 전), 153=Fleet 실시간 계약화(관제 상세 전)) + 문서 정정 4건(domain_model v1.3·ADR-019 B/D·tech_stack MQTT·MS-002) + KB #13. **다음(#092) = TASK-151 → 058E**(변동 없음). 참고: TASK-138·139 트리거 도래 중 — 058E 전후 착수 판단. 코드 실사 참고 사실(SimRobot=점질량 Fidelity Low·robot factory 다수 arm stub·클라 뷰당 ~350줄 복제 — 전부 계획/백로그 커버)은 세션 로그 #091 리뷰 요약 참조.
 - **세션 #090 (2026-07-15, TASK-058D Done)**: 로봇·페이로드 Pattern B 마스터-디테일 신설 — **서버 완비(4종)라 순수 클라 작업**. RobotsView→RobotInstancePanel(model_id 필터·`key={model.id}` 재마운트로 초기 필터 고정) · PayloadsView→PayloadInstancePanel(payload_id 필터·instance_tracking=true만 개체 tier). CrudTable에 onRowClick/selectedRowId 추가. InstanceRuntimeLink(§10.5, "/fleet?robot=|payload=serial"). **다음(#091) = 058E**(솔루션 라이프사이클). **E2E 기동법**: Docker Desktop→`docker compose -f deploy/docker-compose.yml up -d postgres`→캐시 `target/debug/serve`(env: DATABASE_URL·JWT_SECRET·OTA_PUBLIC_KEY 픽스처키·BOOTSTRAP admin/admin)→`npx playwright test`. E2E 판정 = 다이얼로그 닫힘+행 등장(연속 생성 시 토스트 스택 strict 위반 회피). **Sage 리뷰 9건 전건 반영 완료** — 폼이 못 보는 값(비문자열 능력·런타임 필드)은 저장 시 원본 보존이 이 프레임의 규칙(`capabilityList.mergeCapabilities`). **이월(중요)**: robot_instances.seed_pose 서버 필드(Forge) · 인스턴스 override 동적 폼(058C schemaSpec 재사용) · 마스터-디테일 **레이아웃** 공통화(3번째 Pattern B 뷰에서 — 선택 로직은 `useMasterDetailSelection`으로 이미 공통화).
 - **세션 #089 (2026-07-15, TASK-058C Done)**: 장비 동적 폼(서버 스키마 SSOT — `GET /equipment-types`, 클라 목록은 폴백 강등) + SW 업로드(`apiClient.postForm`). E2E 실행법 동일(`npm run e2e`) — **SW 성공 경로는 서버를 픽스처 OTA 키로 기동해야 돔**(playwright.config 헤더, 아니면 자동 skip). **다음(#090) = 058D** — Pattern B 마스터-디테일 JIT 시안 확인부터. 리뷰 이월: CrudFormDialog 프레임 재사용 슬롯화 · 서버 target_device_type 허용목록(Forge) · schema minimum 매핑 — 세션 로그 #089. 종반 신규 등재 = **TASK-149**(서명 발급 CLI+키 관리, MS-008 선행 갭) · **TASK-150**(배포 개방성 — 설치 매니페스트+신뢰 모델, Master 방향=타사 SW 수용).
