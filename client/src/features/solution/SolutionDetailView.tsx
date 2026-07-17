@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -38,12 +38,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
 import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { ApiError, type Paged } from '../../api/types';
 import { type components } from '../../api/types';
+import { asStringArray } from '../master/capabilityList';
 import { usePermission } from '../auth/usePermission';
 import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
-import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -80,10 +81,6 @@ function parseAssignments(value: unknown): AssignmentRow[] {
   });
 }
 
-function asStringIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === 'string');
-}
 
 /**
  * 솔루션 상세 — 탭 레이아웃 아키타입 (TASK-058E, J5 시안 / ui_spec §3.1.2 상세 행).
@@ -97,6 +94,7 @@ function asStringIds(value: unknown): string[] {
 export default function SolutionDetailView() {
   const { id = '' } = useParams();
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
@@ -114,20 +112,31 @@ export default function SolutionDetailView() {
   const [repinOpen, setRepinOpen] = useState(false);
 
   const toast = useCallback(
-    (message: string, severity: 'success' | 'error') =>
+    (message: string, severity: 'success' | 'error' | 'warning') =>
       dispatch(notificationEnqueued(message, severity)),
     [dispatch],
   );
 
+  // 라우트가 바뀐 뒤(예: 복사 → 새 상세로 이동) 지연 도착한 구 응답이 새
+  // 화면을 덮지 않도록, load 는 자신이 뜬 시점의 id 가 여전히 현재일 때만
+  // 상태를 반영한다.
+  const idRef = useRef(id);
+  useEffect(() => {
+    idRef.current = id;
+  }, [id]);
+
   const load = useCallback(async () => {
     try {
       const { data, etag: nextEtag } = await apiClient.getWithMeta<Solution>(`/solutions/${id}`);
+      if (idRef.current !== id) return null;
       setSolution(data);
       setEtag(nextEtag);
       setLoadError(null);
       return data;
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
+      if (idRef.current === id) {
+        setLoadError(error instanceof Error ? error.message : String(error));
+      }
       return null;
     }
   }, [id]);
@@ -144,21 +153,68 @@ export default function SolutionDetailView() {
     });
   }, [load]);
 
-  /** 서버 액션 공통 래퍼 — 성공 시 상세 재조회(ETag 갱신). */
+  /**
+   * 서버 액션 공통 래퍼 — 성공 여부를 돌려준다.
+   * 412 = 낙관 잠금 충돌(coding_convention) → 경고 토스트, 그 외 = 에러 토스트.
+   * 성공/실패 모두 상세를 재조회해 ETag 를 항상 최신으로 유지한다(실패 후
+   * 재시도가 연쇄 412 로 빠지지 않게, #092 Sage 리뷰).
+   */
   const act = useCallback(
-    async (action: () => Promise<unknown>, successMessage: string) => {
+    async (action: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
       setBusy(true);
       try {
         await action();
         toast(successMessage, 'success');
-        await load();
+        return true;
       } catch (error) {
-        toast(error instanceof Error ? error.message : String(error), 'error');
+        if (error instanceof ApiError && error.status === 412) {
+          toast(tc('crud.conflictTitle'), 'warning');
+        } else {
+          toast(error instanceof Error ? error.message : String(error), 'error');
+        }
+        return false;
       } finally {
+        await load();
         setBusy(false);
       }
     },
-    [toast, load],
+    [toast, tc, load],
+  );
+
+  /** 정의(전체 치환 PUT) 저장 — ETag/updateBody 는 여기서만 다룬다. */
+  const saveDefinition = useCallback(
+    (patch: Partial<UpdateSolution>, successMessage: string): Promise<boolean> => {
+      const current = solution;
+      if (!current) return Promise.resolve(false);
+      return act(
+        () =>
+          apiClient.put(
+            `/solutions/${current.id}`,
+            updateBody(current, patch),
+            etag ? { ifMatch: etag } : undefined,
+          ),
+        successMessage,
+      );
+    },
+    [act, solution, etag],
+  );
+
+  /** 로봇 배정 저장 — draft·live 공용 전용 엔드포인트. */
+  const saveAssignments = useCallback(
+    (rows: AssignmentRow[], successMessage: string): Promise<boolean> => {
+      const current = solution;
+      if (!current) return Promise.resolve(false);
+      return act(
+        () =>
+          apiClient.put(
+            `/solutions/${current.id}/robot-assignments`,
+            { robot_assignments: rows },
+            etag ? { ifMatch: etag } : undefined,
+          ),
+        successMessage,
+      );
+    },
+    [act, solution, etag],
   );
 
   if (loadError) {
@@ -192,21 +248,13 @@ export default function SolutionDetailView() {
     : () =>
         void act(() => apiClient.post(`/solutions/${solution.id}/start`), t('detail.started'));
 
-  const cloneSolution = () => {
-    setBusy(true);
-    apiClient
-      .post<Solution>(`/solutions/${solution.id}/clone`, {
+  const cloneSolution = () =>
+    void act(async () => {
+      const copy = await apiClient.post<Solution>(`/solutions/${solution.id}/clone`, {
         name: t('detail.cloneName', { name: solution.name }),
-      })
-      .then((copy) => {
-        toast(t('detail.cloned'), 'success');
-        void navigate(`/solutions/${copy.id}`);
-      })
-      .catch((error: unknown) =>
-        toast(error instanceof Error ? error.message : String(error), 'error'),
-      )
-      .finally(() => setBusy(false));
-  };
+      });
+      void navigate(`/solutions/${copy.id}`);
+    }, t('detail.cloned'));
 
   return (
     <Box sx={{ p: 2 }}>
@@ -320,26 +368,29 @@ export default function SolutionDetailView() {
             <CompositionTab
               solution={solution}
               layout={layout}
-              etag={etag}
               editable={isDraft && canWrite}
               busy={busy}
-              act={act}
+              saveDefinition={saveDefinition}
               onOpenLineage={() => setLineageOpen(true)}
             />
           )}
           {tab === 'robots' && (
             <RobotsTab
               solution={solution}
-              etag={etag}
               editable={(isDraft || isLive) && canWrite}
               busy={busy}
-              act={act}
+              saveAssignments={saveAssignments}
             />
           )}
           {tab === 'policies' && (
-            <PoliciesTab solution={solution} etag={etag} editable={isDraft && canWrite} busy={busy} act={act} />
+            <PoliciesTab
+              solution={solution}
+              editable={isDraft && canWrite}
+              busy={busy}
+              saveDefinition={saveDefinition}
+            />
           )}
-          {tab === 'history' && <HistoryTab solutionId={solution.id} lifecycle={lifecycle} />}
+          {tab === 'history' && <HistoryTab solutionId={solution.id} version={solution.version} />}
         </Box>
       </Paper>
 
@@ -363,17 +414,20 @@ export default function SolutionDetailView() {
       {repinOpen && (
         <RepinDialog
           solution={solution}
-          etag={etag}
           open
           onClose={() => setRepinOpen(false)}
-          act={act}
+          saveDefinition={saveDefinition}
         />
       )}
     </Box>
   );
 }
 
-type ActFn = (action: () => Promise<unknown>, successMessage: string) => Promise<void>;
+type SaveDefinitionFn = (
+  patch: Partial<UpdateSolution>,
+  successMessage: string,
+) => Promise<boolean>;
+type SaveAssignmentsFn = (rows: AssignmentRow[], successMessage: string) => Promise<boolean>;
 
 /** 정의 전체 갱신 바디 — 서버 UpdateSolution은 전체 치환 계약이라 현재 값을 승계한다. */
 function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
@@ -391,18 +445,16 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
 function CompositionTab({
   solution,
   layout,
-  etag,
   editable,
   busy,
-  act,
+  saveDefinition,
   onOpenLineage,
 }: {
   solution: Solution;
   layout: Layout | null;
-  etag: string | null;
   editable: boolean;
   busy: boolean;
-  act: ActFn;
+  saveDefinition: SaveDefinitionFn;
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
@@ -422,7 +474,7 @@ function CompositionTab({
     };
   }, []);
 
-  const pinnedIds = asStringIds(solution.sw_package_ids);
+  const pinnedIds = asStringArray(solution.sw_package_ids);
   const pinned = pinnedIds.map(
     (pid) => swPackages.find((p) => p.id === pid) ?? null,
   );
@@ -463,29 +515,36 @@ function CompositionTab({
     {
       label: t('detail.manifest.swPins'),
       content: editable ? (
-        <Autocomplete
-          multiple
-          size="small"
-          options={swPackages}
-          getOptionLabel={(p) => `${p.name} ${p.version}`}
-          isOptionEqualToValue={(a, b) => a.id === b.id}
-          value={swPackages.filter((p) => pinnedIds.includes(p.id))}
-          disabled={busy}
-          onChange={(_, value) =>
-            void act(
-              () =>
-                apiClient.put(
-                  `/solutions/${solution.id}`,
-                  updateBody(solution, { sw_package_ids: value.map((p) => p.id) }),
-                  etag ? { ifMatch: etag } : undefined,
-                ),
-              t('detail.manifest.swUpdated'),
-            )
-          }
-          renderInput={(params) => (
-            <TextField {...params} placeholder={t('detail.manifest.swPlaceholder')} sx={{ minWidth: 320 }} />
-          )}
-        />
+        <Stack spacing={0.5} sx={{ minWidth: 320 }}>
+          <Autocomplete
+            multiple
+            size="small"
+            options={swPackages}
+            getOptionLabel={(p) => `${p.name} ${p.version}`}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            value={swPackages.filter((p) => pinnedIds.includes(p.id))}
+            disabled={busy}
+            onChange={(_, value) => {
+              // Autocomplete 가 못 보는 핀(사전 100건 밖·사전 로드 실패)은
+              // 저장 시 원본을 보존한다 — 058D capabilityList 와 동일 규칙.
+              const known = new Set(swPackages.map((p) => p.id));
+              const preserved = pinnedIds.filter((pid) => !known.has(pid));
+              const next = [...new Set([...value.map((p) => p.id), ...preserved])];
+              void saveDefinition({ sw_package_ids: next }, t('detail.manifest.swUpdated'));
+            }}
+            renderInput={(params) => (
+              <TextField {...params} placeholder={t('detail.manifest.swPlaceholder')} />
+            )}
+          />
+          {pinnedIds.some((pid) => !swPackages.some((p) => p.id === pid)) &&
+            swPackages.length > 0 && (
+              <Typography variant="caption" color="text.disabled">
+                {t('detail.manifest.swPreserved', {
+                  count: pinnedIds.filter((pid) => !swPackages.some((p) => p.id === pid)).length,
+                })}
+              </Typography>
+            )}
+        </Stack>
       ) : (
         <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
           {pinned.length === 0 && (
@@ -527,16 +586,14 @@ function CompositionTab({
 
 function RobotsTab({
   solution,
-  etag,
   editable,
   busy,
-  act,
+  saveAssignments,
 }: {
   solution: Solution;
-  etag: string | null;
   editable: boolean;
   busy: boolean;
-  act: ActFn;
+  saveAssignments: SaveAssignmentsFn;
 }) {
   const { t } = useTranslation('solution');
   const isDraft = solution.lifecycle === 'draft';
@@ -563,16 +620,7 @@ function RobotsTab({
 
   const modelName = (mid: string) => models.find((m) => m.id === mid)?.name ?? shortHash(mid);
 
-  const save = (next: AssignmentRow[], message: string) =>
-    void act(
-      () =>
-        apiClient.put(
-          `/solutions/${solution.id}/robot-assignments`,
-          { robot_assignments: next },
-          etag ? { ifMatch: etag } : undefined,
-        ),
-      message,
-    );
+  const save = (next: AssignmentRow[], message: string) => void saveAssignments(next, message);
 
   const addRow = () => {
     if (!newModelId) return;
@@ -699,16 +747,14 @@ function RobotsTab({
 
 function PoliciesTab({
   solution,
-  etag,
   editable,
   busy,
-  act,
+  saveDefinition,
 }: {
   solution: Solution;
-  etag: string | null;
   editable: boolean;
   busy: boolean;
-  act: ActFn;
+  saveDefinition: SaveDefinitionFn;
 }) {
   const { t } = useTranslation('solution');
   const [draft, setDraft] = useState(() => JSON.stringify(solution.policy_json ?? {}, null, 2));
@@ -723,15 +769,7 @@ function PoliciesTab({
       return;
     }
     setJsonError(null);
-    void act(
-      () =>
-        apiClient.put(
-          `/solutions/${solution.id}`,
-          updateBody(solution, { policy_json: parsed }),
-          etag ? { ifMatch: etag } : undefined,
-        ),
-      t('detail.policies.saved'),
-    );
+    void saveDefinition({ policy_json: parsed }, t('detail.policies.saved'));
   };
 
   if (!editable) {
@@ -777,7 +815,7 @@ function PoliciesTab({
 
 // ── 실행 이력 탭 — 감사 타임라인 (J5, 두 축 혼재 #092 확정) ─────────────
 
-function HistoryTab({ solutionId, lifecycle }: { solutionId: string; lifecycle: string }) {
+function HistoryTab({ solutionId, version }: { solutionId: string; version: number }) {
   const { t, i18n } = useTranslation('solution');
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -795,8 +833,9 @@ function HistoryTab({ solutionId, lifecycle }: { solutionId: string; lifecycle: 
     return () => {
       cancelled = true;
     };
-    // lifecycle 전이(승격/재활성화) 직후 갱신되도록 의존성에 포함한다.
-  }, [solutionId, lifecycle]);
+    // version 은 모든 전이(시작/정지/승격/재핀)마다 증가한다 — 탭을 열어둔 채
+    // 수행한 액션의 감사 기록이 곧바로 타임라인에 반영되게 한다(#092 리뷰).
+  }, [solutionId, version]);
 
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
 
@@ -857,16 +896,14 @@ function HistoryTab({ solutionId, lifecycle }: { solutionId: string; lifecycle: 
 
 function RepinDialog({
   solution,
-  etag,
   open,
   onClose,
-  act,
+  saveDefinition,
 }: {
   solution: Solution;
-  etag: string | null;
   open: boolean;
   onClose: () => void;
-  act: ActFn;
+  saveDefinition: SaveDefinitionFn;
 }) {
   const { t, i18n } = useTranslation('solution');
   const [packs, setPacks] = useState<WorldPackRow[]>([]);
@@ -893,17 +930,12 @@ function RepinDialog({
     };
   }, [open, solution.layout_id]);
 
+  // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
   const repin = () => {
     if (!selected) return;
-    void act(
-      () =>
-        apiClient.put(
-          `/solutions/${solution.id}`,
-          updateBody(solution, { world_pack_hash: selected }),
-          etag ? { ifMatch: etag } : undefined,
-        ),
-      t('detail.repin.done'),
-    ).then(onClose);
+    void saveDefinition({ world_pack_hash: selected }, t('detail.repin.done')).then((ok) => {
+      if (ok) onClose();
+    });
   };
 
   return (
@@ -923,7 +955,7 @@ function RepinDialog({
         >
           {packs.map((p) => (
             <MenuItem key={p.world_pack_hash} value={p.world_pack_hash} disabled={p.world_pack_hash === solution.world_pack_hash}>
-              {`${new Date(p.created_at).toLocaleString(i18n.language)} · @${shortHash(p.world_pack_hash)}`}
+              {formatWorldPackOption(p.created_at, p.world_pack_hash, i18n.language)}
               {p.world_pack_hash === solution.world_pack_hash ? ` (${t('detail.repin.current')})` : ''}
             </MenuItem>
           ))}

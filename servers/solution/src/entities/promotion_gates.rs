@@ -15,7 +15,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -51,18 +50,6 @@ pub struct PromotionGate {
     pub created_at: DateTime<Utc>,
 }
 
-impl PromotionGate {
-    /// A gate passes when every check is green, or it is force-approved.
-    pub(crate) fn passes(&self) -> bool {
-        self.force_approved
-            || (self.replay_passed
-                && self.benchmark_passed
-                && self.contract_test_passed
-                && self.compatibility_passed
-                && self.layout_integrity_passed)
-    }
-}
-
 // RATIONALE: mirrors the persisted check flags (see `PromotionGate`); independent
 // inputs, not enum-shaped state.
 #[allow(clippy::struct_excessive_bools)]
@@ -82,6 +69,19 @@ pub struct CreateGate {
     pub force_approved: bool,
     pub force_reason: Option<String>,
     pub approved_by: Option<Uuid>,
+}
+
+impl CreateGate {
+    /// Same pass rule as [`PromotionGate::passes`], evaluated before
+    /// persistence — the single source both `create` and `promote` use.
+    pub(crate) fn passes(&self) -> bool {
+        self.force_approved
+            || (self.replay_passed
+                && self.benchmark_passed
+                && self.contract_test_passed
+                && self.compatibility_passed
+                && self.layout_integrity_passed)
+    }
 }
 
 /// Routes nested under the `/solutions/{id}` namespace.
@@ -106,11 +106,17 @@ async fn list(
     ))
 }
 
+/// Record a gate manually. Administrator only — the check booleans are
+/// caller-asserted, so an open endpoint would let any authenticated user forge
+/// an all-green gate (#092 Sage review). The promotion transition itself
+/// evaluates checks server-side (`solutions::promote`).
 async fn create(
     State(state): State<AppState>,
     Path(solution_id): Path<Uuid>,
+    user: crate::auth::AuthUser,
     Json(body): Json<CreateGate>,
 ) -> ApiResult<(StatusCode, Json<PromotionGate>)> {
+    crate::auth::require_administrator(&user)?;
     // BR-SOL-03: a force approval must carry a non-empty reason.
     if body.force_approved
         && body
@@ -123,13 +129,7 @@ async fn create(
         ));
     }
 
-    let passes = body.force_approved
-        || (body.replay_passed
-            && body.benchmark_passed
-            && body.contract_test_passed
-            && body.compatibility_passed
-            && body.layout_integrity_passed);
-
+    let passes = body.passes();
     let row = insert_gate(&state.pool, solution_id, &body, passes).await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -166,17 +166,8 @@ where
     .await
 }
 
-/// Whether the most recent gate for `solution_id` passes. Returns `false` when
-/// no gate exists. Used by the solution lifecycle to guard `LIVE` starts.
-pub(crate) async fn latest_gate_passes(
-    pool: &PgPool,
-    solution_id: Uuid,
-) -> Result<bool, sqlx::Error> {
-    let latest = sqlx::query_as::<_, PromotionGate>(
-        "SELECT * FROM promotion_gates WHERE solution_id = $1 ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(solution_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(latest.is_some_and(|g| g.passes()))
-}
+// NOTE: the former `latest_gate_passes` start-guard is gone (#092 Sage review):
+// a failed promote attempt persisting as the newest gate was silently revoking
+// startability. `Running(Live)` eligibility is now the promotion axis itself —
+// `solutions::start` checks `lifecycle == "live"`, and promotion is the only
+// way to get there. Gate rows are audit records, not a live authorization bit.

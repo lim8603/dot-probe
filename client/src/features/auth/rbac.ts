@@ -4,7 +4,11 @@ import type { Role } from './authTypes';
  * RBAC 권한 매트릭스 (ui_spec §7.1).
  *
  * 뷰 접근은 `<view>:read` 권한으로 판정한다.
- * - Developer/Administrator: 전체 접근
+ * - Administrator: 전체 접근 (승격 포함)
+ * - Developer: 전체 접근 — 단 `solution:promote` 제외 (#092 Master 확정:
+ *   라이브 전환은 Administrator 전용, 서버 `require_administrator` 대응).
+ *   ALL_PERMISSIONS 는 "promote 를 제외한 공통 전체"다 — promote 를 여기
+ *   추가하면 이 결정이 무너진다.
  * - Manager: 조회 + 솔루션 운영, 관제/주행/분석 전체
  * - Operator: 솔루션 조회만, 관제 조회+수동Task, 주행 조회+수동제어, 분석 조회만
  *

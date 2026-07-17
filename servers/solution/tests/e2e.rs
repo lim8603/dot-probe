@@ -203,7 +203,8 @@ async fn full_solution_lifecycle_flow() {
     let solution_id = sol["id"].as_str().unwrap().to_owned();
     assert_eq!(sol["state"], "Created");
 
-    // 5. Starting LIVE without a passing gate is refused (422).
+    // 5. Starting a LIVE-profile draft is refused (422) — promotion is the
+    //    only path to Running(Live).
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -213,21 +214,18 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 6. Record a fully-passing promotion gate (all five checks, ADR-020).
-    let (status, _) = send(
+    // 6. Promote — the server evaluates the ADR-020 gate checks and switches
+    //    the solution live atomically.
+    let (status, outcome) = send(
         &fx.app,
         "POST",
-        &format!("{api}/solutions/{solution_id}/promotion-gates"),
-        Some(json!({
-            "replay_passed": true,
-            "benchmark_passed": true,
-            "contract_test_passed": true,
-            "compatibility_passed": true,
-            "layout_integrity_passed": true
-        })),
+        &format!("{api}/solutions/{solution_id}/promote"),
+        Some(json!({})),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::OK, "promote: {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["solution"]["lifecycle"], "live");
 
     // 7. Now LIVE start succeeds, then stop.
     let (status, started) = send(
@@ -267,15 +265,24 @@ async fn full_solution_lifecycle_flow() {
     assert_eq!(status, StatusCode::OK, "deploy: {descriptor}");
     assert_eq!(descriptor["status"], "validated");
 
-    // 9. Teardown — delete via API where possible, then the FK roots.
-    let (status, _) = send(
-        &fx.app,
-        "DELETE",
-        &format!("{api}/solutions/{solution_id}"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    // 9. Teardown — the solution is live (delete-refused by design), so clean
+    //    its rows directly; the rest via API where possible, then FK roots.
+    let solution_uuid = Uuid::parse_str(&solution_id).unwrap();
+    sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
+        .bind(solution_uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM audit_log WHERE target_type = 'solution' AND target_id = $1")
+        .bind(solution_uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM solutions WHERE id = $1")
+        .bind(solution_uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
     let (status, _) = send(
         &fx.app,
         "DELETE",

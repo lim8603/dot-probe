@@ -347,7 +347,8 @@
       "swPins": "SW 固定",
       "noSwPins": "未固定 SW 包",
       "swPlaceholder": "选择 SW 包",
-      "swUpdated": "SW 固定已更新"
+      "swUpdated": "SW 固定已更新",
+      "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留"
     },
     "robots": {
       "simNote": "仿真分配模式 — 按机器人型号指定数量",
@@ -415,15 +416,15 @@
     },
     "results": {
       "replay_passed": {
-        "pass": "通过 — 回放引擎上线前默认通过",
+        "pass": "通过",
         "fail": "失败"
       },
       "benchmark_passed": {
-        "pass": "通过 — 基准引擎上线前默认通过",
+        "pass": "通过",
         "fail": "失败"
       },
       "contract_test_passed": {
-        "pass": "通过 — 契约测试引擎上线前默认通过",
+        "pass": "通过",
         "fail": "失败"
       },
       "compatibility_passed": {
@@ -445,7 +446,8 @@
     "submit": "执行晋级",
     "forceSubmit": "强制晋级",
     "checking": "验证中…",
-    "promoted": "解决方案 {{name}} 已切换为 Live"
+    "promoted": "解决方案 {{name}} 已切换为 Live",
+    "titleReactivate": "重新激活 — {{name}}（Retired → Live）"
   },
   "lineage": {
     "title": "版本谱系",

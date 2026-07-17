@@ -18,7 +18,7 @@ import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
-import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 
 type Solution = components['schemas']['Solution'];
 type CreateSolution = components['schemas']['CreateSolution'];
@@ -111,6 +111,8 @@ export default function SolutionsView() {
     },
     [form],
   );
+  // 편집(openEdit)은 의도적으로 미배선 — 정의 수정은 상세(J5)의 lifecycle 게이트가
+  // 담당하고, 이 폼의 CreateSolution 바디는 서버 UpdateSolution 계약과 다르다.
   const edit = useCrudEditDialog<Solution, CreateSolution>(crud, resetForm);
 
   const { patchFilter } = crud;
@@ -278,7 +280,7 @@ export default function SolutionsView() {
               )}
               {packs.map((p) => (
                 <MenuItem key={p.world_pack_hash} value={p.world_pack_hash}>
-                  {`${new Date(p.created_at).toLocaleString(i18n.language)} · @${shortHash(p.world_pack_hash)}`}
+                  {formatWorldPackOption(p.created_at, p.world_pack_hash, i18n.language)}
                 </MenuItem>
               ))}
             </TextField>

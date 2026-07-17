@@ -44,8 +44,8 @@ interface Props {
   onPromoted: (outcome: PromoteOutcome) => void;
 }
 
-/** J6 체크 행 상태 표기. */
-type Phase = 'idle' | 'checking' | 'failed' | 'done';
+/** J6 체크 행 상태 표기 — 성공은 즉시 닫혀 렌더될 상태가 없다(리마운트 관용구). */
+type Phase = 'idle' | 'checking' | 'failed';
 
 /**
  * Promotion Gate 다이얼로그 (TASK-058E, J6 시안 / ui_spec §3.1.2 Promotion Gate 행).
@@ -107,7 +107,6 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
         );
         setGate(outcome.gate);
         if (outcome.promoted) {
-          setPhase('done');
           dispatch(notificationEnqueued(t('gate.promoted', { name: solution.name }), 'success'));
           onPromoted(outcome);
           onClose();
@@ -141,7 +140,10 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
   return (
     <Dialog open={open} onClose={phase === 'checking' ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle>
-        {t('gate.title', { name: solution.name })}
+        {/* 재활성화(retired→live, ADR-020 롤백)와 승격(draft→live)의 문구 구분 — #092 리뷰. */}
+        {solution.lifecycle === 'retired'
+          ? t('gate.titleReactivate', { name: solution.name })
+          : t('gate.title', { name: solution.name })}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {t('gate.subtitle')}
         </Typography>

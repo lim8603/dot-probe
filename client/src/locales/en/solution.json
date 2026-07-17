@@ -347,7 +347,8 @@
       "swPins": "SW pins",
       "noSwPins": "No SW packages pinned",
       "swPlaceholder": "Select SW packages",
-      "swUpdated": "SW pins updated"
+      "swUpdated": "SW pins updated",
+      "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save"
     },
     "robots": {
       "simNote": "Simulation assignment mode — set a quantity per robot model",
@@ -415,15 +416,15 @@
     },
     "results": {
       "replay_passed": {
-        "pass": "Passed — vacuously until the replay engine lands",
+        "pass": "Passed",
         "fail": "Failed"
       },
       "benchmark_passed": {
-        "pass": "Passed — vacuously until the benchmark engine lands",
+        "pass": "Passed",
         "fail": "Failed"
       },
       "contract_test_passed": {
-        "pass": "Passed — vacuously until the contract-test engine lands",
+        "pass": "Passed",
         "fail": "Failed"
       },
       "compatibility_passed": {
@@ -445,7 +446,8 @@
     "submit": "Promote",
     "forceSubmit": "Force promote",
     "checking": "Verifying…",
-    "promoted": "Solution {{name}} is now live"
+    "promoted": "Solution {{name}} is now live",
+    "titleReactivate": "Reactivate — {{name}} (Retired → Live)"
   },
   "lineage": {
     "title": "Version lineage",

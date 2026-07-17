@@ -324,9 +324,10 @@ pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
     }
 }
 
-/// Authorize a promotion: switching which solution is live is an
-/// Administrator-only action (#092 Master decision — stricter than the
-/// Dev/Admin write tier the rest of the solution surface uses).
+/// Authorize a promotion or manual gate record: switching which solution is
+/// live is an Administrator-only action (#092 Master decision — stricter than
+/// the client-side Dev/Admin write tier; other solution writes have no
+/// server-side role gate yet, see the #092 review backlog).
 ///
 /// # Errors
 ///

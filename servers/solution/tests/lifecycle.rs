@@ -210,7 +210,7 @@ async fn start_stop_simulation_cycle() {
 }
 
 #[tokio::test]
-async fn live_start_requires_passing_gate() {
+async fn live_start_requires_live_lifecycle() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
@@ -218,7 +218,8 @@ async fn live_start_requires_passing_gate() {
     let sol = create_solution(&fx, "LIVE").await;
     let id = &sol.id;
 
-    // No gate yet -> LIVE start refused (422).
+    // A LIVE-profile draft cannot start — promotion is the only path to
+    // Running(Live) (gate rows are audit records, not an authorization bit).
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -228,25 +229,7 @@ async fn live_start_requires_passing_gate() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A gate that does not pass keeps it refused.
-    let (status, _) = send(
-        &fx.app,
-        "POST",
-        &format!("/api/v1/solutions/{id}/promotion-gates"),
-        Some(json!({ "replay_passed": true, "benchmark_passed": true })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = send(
-        &fx.app,
-        "POST",
-        &format!("/api/v1/solutions/{id}/start"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-    // A fully-passing gate (all five checks, ADR-020) unblocks LIVE start.
+    // Even a manually recorded all-green gate does not unblock start.
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -261,6 +244,25 @@ async fn live_start_requires_passing_gate() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Promote -> live -> Running(Live).
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
     let (status, started) = send(
         &fx.app,
         "POST",
@@ -271,7 +273,8 @@ async fn live_start_requires_passing_gate() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(started["state"], "Running(Live)");
 
-    // Cleanup.
+    // A failed later promote attempt on some other draft must not affect this
+    // one; and stopping + restarting live still works (no gate re-check).
     send(
         &fx.app,
         "POST",
@@ -279,7 +282,25 @@ async fn live_start_requires_passing_gate() {
         None,
     )
     .await;
-    send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
+    let (status, restarted) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restarted["state"], "Running(Live)");
+
+    // Cleanup (live refuses API delete by design).
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/stop"),
+        None,
+    )
+    .await;
+    sql_cleanup(&fx.pool, &[id]).await;
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 
@@ -392,6 +413,33 @@ async fn promote_switches_the_single_live_solution() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    // ...while B (the current live) is RUNNING, the switch is refused — a
+    // running live must be stopped before it can be displaced.
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{b}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{a}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{b}/stop"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
     // ...but promoting it again is the rollback path: B retires, A is live.
     let (status, outcome) = send(
         &fx.app,
@@ -466,6 +514,18 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
+    // Re-pin to a pack of a *different* layout is refused at write time (422)
+    // — the integrity invariant is enforced where the pin changes, not only
+    // at the gate. (The solution's layout is layout_b; hash_a is layout_a's.)
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": "integrity-mismatch", "world_pack_hash": hash_a })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // Force with a reason -> promoted despite the failing check.
     let (status, outcome) = send(
         &fx.app,
@@ -521,6 +581,16 @@ async fn live_definition_is_immutable_except_assignments() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
     assert_eq!(row["robot_assignments"][0]["model"], "AMR-L200");
+
+    // The environment profile is promotion-managed after draft -> 409.
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/environment-profile"),
+        Some(json!({ "profile": "SIMULATION" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 
     // Clone keeps the pins and comes back as an editable draft.
     let (status, copy) = send(
@@ -657,6 +727,18 @@ async fn promote_requires_administrator_role() {
         .header("authorization", format!("Bearer {operator_token}"))
         .header("content-type", "application/json")
         .body(Body::from(json!({}).to_string()))
+        .unwrap();
+    let response = fx.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    // The manual gate record is equally Administrator-only — otherwise any
+    // authenticated user could self-assert an all-green gate.
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/solutions/{id}/promotion-gates"))
+        .header("authorization", format!("Bearer {operator_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "replay_passed": true }).to_string()))
         .unwrap();
     let response = fx.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
