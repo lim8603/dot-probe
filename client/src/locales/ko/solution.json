@@ -647,10 +647,65 @@
     "untitled": "이름 없는 솔루션",
     "backgroundPin": "배경 {{name}} @{{hash}}",
     "backgroundReadOnly": "읽기 전용",
+    "newZoneName": "새 존",
+    "save": "저장",
+    "saved": "오버레이를 저장했습니다",
+    "saveFailed": "오버레이 저장에 실패했습니다",
+    "savedState": "저장됨",
+    "unsaved": "변경사항 있음",
+    "undo": "되돌리기",
+    "redo": "다시 실행",
+    "lockedByLifecycle": "Draft 솔루션만 편집할 수 있습니다 — 복사 후 수정",
+    "lockedByPermission": "편집 권한이 없습니다 (solution:write 필요)",
+    "conflictTitle": "다른 사용자가 이 레이아웃을 먼저 저장했습니다",
+    "conflictReload": "다시 불러오기",
+    "hint": {
+      "drawing": "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소",
+      "idle": "배경 {{name}} 위 오버레이 편집"
+    },
     "status": {
       "zoom": "줌 {{scale}}",
       "selection": "선택: 존 \"{{name}}\" (정점 {{vertices}})",
       "noSelection": "선택: 없음"
+    },
+    "tools": {
+      "select": "선택",
+      "zone": "존 그리기",
+      "delete": "삭제",
+      "node": "노드",
+      "link": "링크",
+      "anchor": "앵커",
+      "equipment": "장비",
+      "coordinate": "좌표계",
+      "measure": "측정",
+      "comingSoon": "{{name}} — 후속 제공"
+    },
+    "layers": {
+      "background": "배경 레이어",
+      "drawing": "도면",
+      "walls": "벽·구조물",
+      "overlay": "오버레이 레이어",
+      "zones": "존",
+      "nodes": "노드",
+      "links": "링크",
+      "anchors": "앵커",
+      "equipments": "장비"
+    },
+    "properties": {
+      "title": "속성",
+      "name": "이름",
+      "taxonomy": "분류",
+      "vertices": "정점 수",
+      "delete": "존 삭제",
+      "empty": "객체를 선택하거나 도구를 선택해 그리기를 시작하세요"
+    },
+    "taxonomy": {
+      "work": "작업존",
+      "route": "통행존",
+      "restricted": "금지존",
+      "charge": "충전존",
+      "wait": "대기존",
+      "safety": "안전존"
     }
   }
 }

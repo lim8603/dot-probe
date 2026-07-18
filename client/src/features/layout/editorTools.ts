@@ -1,0 +1,51 @@
+/**
+ * 편집기 도구 목록 (`ui_spec` §4.2 — 9종 + 단축키).
+ *
+ * 059A tracer 는 선택·존·삭제 3종만 켠다. 나머지 6종을 지금부터 **자리만**
+ * 잡아두는 이유는, 나중에 켜질 때 툴바를 재배치하지 않기 위해서다 — 사용자가
+ * 외운 도구 위치가 슬라이스마다 흔들리면 안 된다.
+ */
+import type { SvgIconComponent } from '@mui/icons-material';
+import AdjustIcon from '@mui/icons-material/Adjust';
+import AnchorIcon from '@mui/icons-material/Anchor';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import LinearScaleIcon from '@mui/icons-material/LinearScale';
+import NearMeIcon from '@mui/icons-material/NearMe';
+import PentagonOutlinedIcon from '@mui/icons-material/PentagonOutlined';
+import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing';
+import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
+import StraightenIcon from '@mui/icons-material/Straighten';
+
+export type EditorToolId =
+  | 'select'
+  | 'zone'
+  | 'delete'
+  | 'node'
+  | 'link'
+  | 'anchor'
+  | 'equipment'
+  | 'coordinate'
+  | 'measure';
+
+export interface EditorToolEntry {
+  id: EditorToolId;
+  shortcut: string;
+  icon: SvgIconComponent;
+  /** 059A 에서 동작하는가. false = 툴바에 보이되 잠김. */
+  available: boolean;
+}
+
+export const EDITOR_TOOLS: EditorToolEntry[] = [
+  { id: 'select', shortcut: 'V', icon: NearMeIcon, available: true },
+  { id: 'zone', shortcut: 'Z', icon: PentagonOutlinedIcon, available: true },
+  { id: 'delete', shortcut: 'Del', icon: DeleteOutlineIcon, available: true },
+  { id: 'node', shortcut: 'N', icon: RadioButtonUncheckedIcon, available: false },
+  { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: false },
+  { id: 'anchor', shortcut: 'A', icon: AnchorIcon, available: false },
+  { id: 'equipment', shortcut: 'E', icon: PrecisionManufacturingIcon, available: false },
+  { id: 'coordinate', shortcut: 'C', icon: AdjustIcon, available: false },
+  { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: false },
+];
+
+/** 오버레이 레이어 패널에서 아직 비활성인 종류. */
+export const FUTURE_OVERLAY_LAYERS = ['nodes', 'links', 'anchors', 'equipments'] as const;

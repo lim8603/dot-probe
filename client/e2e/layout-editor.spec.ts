@@ -1,25 +1,61 @@
 /**
  * 레이아웃 편집기 E2E (TASK-059A).
  *
- * 커버 흐름: 배경+월드팩+솔루션 시드 → 오버레이에 존 2개 주입 → 편집기 진입
- * → OpenLayers 캔버스 렌더 확인 → 배경 핀·읽기전용 표시 → 상태바 좌표/선택.
+ * 커버 흐름: 배경+월드팩+솔루션 시드 → 편집기 진입 → OpenLayers 캔버스 렌더 →
+ * 존 그리기 → 속성 편집 → 저장 → **API 로 서버 반영 확인** → Undo/Redo.
  *
  * 배경 타일 피라미드는 아직 없어 캔버스 바닥은 플레이스홀더 벡터다 — 검증
- * 대상은 "OL 이 m 좌표계 위에서 오버레이를 그린다"까지.
+ * 대상은 "OL 이 m 좌표계 위에서 오버레이를 그리고 편집한다"까지.
  */
 import { expect, test } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 
 import { apiToken } from './helpers';
 
-test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', async ({ page, request }) => {
-  const stamp = Date.now();
-  const token = await apiToken(request);
-  const auth = { headers: { authorization: `Bearer ${token}` } };
+interface SeedZone {
+  id: string;
+  name: string;
+  taxonomy: string;
+  polygon: number[][];
+}
 
-  const mapRes = await request.post('/api/v1/maps', {
-    ...auth,
-    data: { name: `e2e-editor-bg-${stamp}` },
-  });
+interface Seed {
+  solutionId: string;
+  mapName: string;
+  solutionName: string;
+}
+
+/**
+ * 존 그리기 도구로 전환하고 **실제로 붙을 때까지** 기다린다. 도구를 누른 직후
+ * 바로 클릭하면 그 클릭이 OL Draw 부착 전에 떨어져 정점 하나가 통째로 사라진다
+ * (실측). 힌트 문구 전환이 부착 완료 신호다.
+ */
+async function selectZoneTool(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '존 그리기' }).click();
+  await expect(page.getByText('클릭으로 점 추가, 더블클릭으로 완성, Esc 취소')).toBeVisible();
+}
+
+/**
+ * 폴리곤 그리기. 클릭 사이에 간격을 둔다 — 간격 없이 연속 클릭하면 브라우저가
+ * 더블클릭으로 합쳐 OL Draw 가 정점을 다 받기 전에 종료된다(실측).
+ */
+async function drawPolygon(page: Page, points: [number, number][]): Promise<void> {
+  for (const [x, y] of points) {
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(120);
+  }
+  const [lastX, lastY] = points[points.length - 1];
+  await page.mouse.dblclick(lastX, lastY);
+}
+
+async function seedSolution(
+  request: APIRequestContext,
+  auth: { headers: Record<string, string> },
+  label: string,
+  zones?: SeedZone[],
+): Promise<Seed> {
+  const mapName = `e2e-editor-bg-${label}`;
+  const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: mapName } });
   expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
   const map = (await mapRes.json()) as { id: string };
 
@@ -30,10 +66,11 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   expect(packRes.ok(), `pack seed (${packRes.status()})`).toBeTruthy();
   const pack = (await packRes.json()) as { world_pack_hash: string };
 
+  const solutionName = `e2e-editor-sol-${label}`;
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
     data: {
-      name: `e2e-editor-sol-${stamp}`,
+      name: solutionName,
       map_id: map.id,
       world_pack_hash: pack.world_pack_hash,
       environment_profile: 'SIMULATION',
@@ -42,40 +79,46 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const solution = (await solRes.json()) as { id: string };
 
-  const overlayRes = await request.put(`/api/v1/solutions/${solution.id}/overlay`, {
-    ...auth,
-    data: {
-      data: {
-        zones: [
-          {
-            id: 'z1',
-            name: '픽존 A',
-            taxonomy: 'work',
-            polygon: [
-              [100, 100],
-              [260, 100],
-              [260, 220],
-              [100, 220],
-            ],
-          },
-          {
-            id: 'z2',
-            name: '통로 1',
-            taxonomy: 'route',
-            polygon: [
-              [320, 400],
-              [700, 400],
-              [700, 460],
-              [320, 460],
-            ],
-          },
-        ],
-      },
-    },
-  });
-  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+  if (zones) {
+    const overlayRes = await request.put(`/api/v1/solutions/${solution.id}/overlay`, {
+      ...auth,
+      data: { data: { zones } },
+    });
+    expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+  }
 
-  await page.goto(`/solutions/${solution.id}/layout`);
+  return { solutionId: solution.id, mapName, solutionName };
+}
+
+test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, `render-${Date.now()}`, [
+    {
+      id: 'z1',
+      name: '픽존 A',
+      taxonomy: 'work',
+      polygon: [
+        [100, 100],
+        [260, 100],
+        [260, 220],
+        [100, 220],
+      ],
+    },
+    {
+      id: 'z2',
+      name: '통로 1',
+      taxonomy: 'route',
+      polygon: [
+        [320, 400],
+        [700, 400],
+        [700, 460],
+        [320, 460],
+      ],
+    },
+  ]);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
 
   // OpenLayers 가 실제로 마운트됐는지 — 뷰포트 + 캔버스 엘리먼트.
   const canvasHost = page.getByTestId('layout-canvas');
@@ -83,17 +126,109 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await expect(canvasHost.locator('.ol-viewport canvas')).toBeVisible();
 
   // 헤더: 솔루션 이름 + 배경 핀 + 배경은 읽기 전용이라는 표시.
-  await expect(page.getByText(`e2e-editor-sol-${stamp}`)).toBeVisible();
-  await expect(page.getByText(`배경 e2e-editor-bg-${stamp}`)).toBeVisible();
+  await expect(page.getByText(seed.solutionName)).toBeVisible();
+  await expect(page.getByTestId('background-pin')).toContainText(`배경 ${seed.mapName}`);
   await expect(page.getByText('읽기 전용')).toBeVisible();
+
+  // 레이어 패널이 시드한 존 개수를 읽는다.
+  await expect(page.getByTestId('zone-layer-count')).toHaveText('2');
 
   // 상태바: 초기 선택 없음 + 포인터 이동 시 m 좌표가 갱신된다.
   await expect(page.getByText('선택: 없음')).toBeVisible();
-  const box = await canvasHost.boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  const box = (await canvasHost.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText(/x: [\d.]+, y: [\d.]+ \(m\)/)).toBeVisible();
 
   // 정리 — 솔루션 삭제가 오버레이를 cascade 로 데려간다.
-  await request.delete(`/api/v1/solutions/${solution.id}`, auth);
+  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+});
+
+test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, `draw-${Date.now()}`);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas')).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+
+  // 존 그리기 도구 → 폴리곤 3점 + 더블클릭 완성.
+  await selectZoneTool(page);
+  await drawPolygon(page, [
+    [box.x + box.width * 0.25, box.y + box.height * 0.25],
+    [box.x + box.width * 0.6, box.y + box.height * 0.25],
+    [box.x + box.width * 0.6, box.y + box.height * 0.45],
+  ]);
+
+  // 그리기가 끝나면 새 존이 선택되고 속성 패널이 채워진다.
+  const nameField = page.getByLabel('이름');
+  await expect(nameField).toHaveValue('새 존');
+  await expect(page.getByText(/선택: 존 "새 존"/)).toBeVisible();
+  await expect(page.getByText('변경사항 있음')).toBeVisible();
+
+  // 속성 편집 — 이름과 분류.
+  await nameField.fill('픽존 A');
+  await page.getByLabel('분류').click();
+  await page.getByRole('option', { name: '충전존' }).click();
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+
+  // 서버에 실제로 남았는지 — 편집기 상태가 아니라 API 로 확인한다.
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  expect(saved.ok()).toBeTruthy();
+  const doc = (await saved.json()) as {
+    version: number;
+    data: { zones: { name: string; taxonomy: string; polygon: number[][] }[] };
+  };
+  expect(doc.version).toBe(1);
+  expect(doc.data.zones).toHaveLength(1);
+  expect(doc.data.zones[0].name).toBe('픽존 A');
+  expect(doc.data.zones[0].taxonomy).toBe('charge');
+  expect(doc.data.zones[0].polygon.length).toBeGreaterThanOrEqual(3);
+
+  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+});
+
+test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, `undo-${Date.now()}`, [
+    {
+      id: 'z1',
+      name: '기존 존',
+      taxonomy: 'work',
+      polygon: [
+        [100, 100],
+        [260, 100],
+        [260, 220],
+      ],
+    },
+  ]);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas')).toBeVisible();
+
+  const zoneCount = page.getByTestId('zone-layer-count');
+  await expect(zoneCount).toHaveText('1');
+
+  const box = (await canvas.boundingBox())!;
+  await selectZoneTool(page);
+  // 캔버스 크기에 대한 비율로 — 고정 픽셀은 폭이 좁은 실행에서 바깥에 떨어진다.
+  await drawPolygon(page, [
+    [box.x + box.width * 0.55, box.y + box.height * 0.55],
+    [box.x + box.width * 0.8, box.y + box.height * 0.55],
+    [box.x + box.width * 0.8, box.y + box.height * 0.75],
+  ]);
+  await expect(zoneCount).toHaveText('2');
+
+  await page.getByRole('button', { name: '되돌리기' }).click();
+  await expect(zoneCount).toHaveText('1');
+
+  await page.getByRole('button', { name: '다시 실행' }).click();
+  await expect(zoneCount).toHaveText('2');
+
+  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });

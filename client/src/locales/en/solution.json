@@ -647,10 +647,65 @@
     "untitled": "Untitled solution",
     "backgroundPin": "Background {{name}} @{{hash}}",
     "backgroundReadOnly": "Read-only",
+    "newZoneName": "New zone",
+    "save": "Save",
+    "saved": "Overlay saved",
+    "saveFailed": "Could not save the overlay",
+    "savedState": "Saved",
+    "unsaved": "Unsaved changes",
+    "undo": "Undo",
+    "redo": "Redo",
+    "lockedByLifecycle": "Only draft solutions can be edited — clone to modify",
+    "lockedByPermission": "You do not have edit permission (solution:write required)",
+    "conflictTitle": "Someone else saved this layout first",
+    "conflictReload": "Reload latest",
+    "hint": {
+      "drawing": "Click to add points, double-click to finish, Esc to cancel",
+      "idle": "Editing the overlay on background {{name}}"
+    },
     "status": {
       "zoom": "Zoom {{scale}}",
       "selection": "Selected: zone \"{{name}}\" ({{vertices}} vertices)",
       "noSelection": "Selected: none"
+    },
+    "tools": {
+      "select": "Select",
+      "zone": "Draw zone",
+      "delete": "Delete",
+      "node": "Node",
+      "link": "Link",
+      "anchor": "Anchor",
+      "equipment": "Equipment",
+      "coordinate": "Coordinate system",
+      "measure": "Measure",
+      "comingSoon": "{{name}} — coming later"
+    },
+    "layers": {
+      "background": "Background layers",
+      "drawing": "Drawing",
+      "walls": "Walls & structures",
+      "overlay": "Overlay layers",
+      "zones": "Zones",
+      "nodes": "Nodes",
+      "links": "Links",
+      "anchors": "Anchors",
+      "equipments": "Equipment"
+    },
+    "properties": {
+      "title": "Properties",
+      "name": "Name",
+      "taxonomy": "Taxonomy",
+      "vertices": "Vertices",
+      "delete": "Delete zone",
+      "empty": "Select an object, or pick a tool to start drawing"
+    },
+    "taxonomy": {
+      "work": "Work",
+      "route": "Route",
+      "restricted": "Restricted",
+      "charge": "Charging",
+      "wait": "Waiting",
+      "safety": "Safety"
     }
   }
 }

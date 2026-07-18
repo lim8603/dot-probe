@@ -647,10 +647,65 @@
     "untitled": "未命名方案",
     "backgroundPin": "背景 {{name}} @{{hash}}",
     "backgroundReadOnly": "只读",
+    "newZoneName": "新区域",
+    "save": "保存",
+    "saved": "已保存叠加层",
+    "saveFailed": "叠加层保存失败",
+    "savedState": "已保存",
+    "unsaved": "有未保存的更改",
+    "undo": "撤销",
+    "redo": "重做",
+    "lockedByLifecycle": "仅可编辑草稿方案 — 请复制后修改",
+    "lockedByPermission": "没有编辑权限（需要 solution:write）",
+    "conflictTitle": "其他用户已先保存此布局",
+    "conflictReload": "重新加载",
+    "hint": {
+      "drawing": "点击添加顶点，双击完成，Esc 取消",
+      "idle": "在背景 {{name}} 上编辑叠加层"
+    },
     "status": {
       "zoom": "缩放 {{scale}}",
       "selection": "已选择：区域「{{name}}」（{{vertices}} 个顶点）",
       "noSelection": "已选择：无"
+    },
+    "tools": {
+      "select": "选择",
+      "zone": "绘制区域",
+      "delete": "删除",
+      "node": "节点",
+      "link": "链路",
+      "anchor": "锚点",
+      "equipment": "设备",
+      "coordinate": "坐标系",
+      "measure": "测量",
+      "comingSoon": "{{name}} — 后续提供"
+    },
+    "layers": {
+      "background": "背景图层",
+      "drawing": "图纸",
+      "walls": "墙体与结构",
+      "overlay": "叠加图层",
+      "zones": "区域",
+      "nodes": "节点",
+      "links": "链路",
+      "anchors": "锚点",
+      "equipments": "设备"
+    },
+    "properties": {
+      "title": "属性",
+      "name": "名称",
+      "taxonomy": "分类",
+      "vertices": "顶点数",
+      "delete": "删除区域",
+      "empty": "请选择对象，或选择工具开始绘制"
+    },
+    "taxonomy": {
+      "work": "作业区",
+      "route": "通行区",
+      "restricted": "禁行区",
+      "charge": "充电区",
+      "wait": "等待区",
+      "safety": "安全区"
     }
   }
 }
