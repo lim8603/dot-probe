@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #097 **기준정보 전체 흐름 코드리뷰 Done + 실기능 버그 2건 수정**(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실). 기준정보 9/9 완결 유지. 다음(#098) = 미정(3택: 솔루션 그룹/관제(Forge 선행)/TASK-138) |
-| 마지막 갱신일 | 2026-07-18 (#097) |
-| 참조 세션 로그 | session_2026-07-18_003.md (#097) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #098 **TASK-138 맵 엔진 스파이크 Done → ADR-023 OpenLayers 단일 엔진**(MapLibre 대체, 2026-03-31 반전 정정). RSK-014 ① 해소, TASK-059 편집기 게이트 해제. 기준정보 9/9 완결 유지. 다음(#099) = 미정(솔루션 그룹/관제(Forge 선행)/TASK-059 편집기) |
+| 마지막 갱신일 | 2026-07-18 (#098) |
+| 참조 세션 로그 | session_2026-07-18_004.md (#098) |
 
 ---
 
@@ -22,6 +22,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
+| TASK-138 | 맵 엔진 비교 스파이크 (OpenLayers vs MapLibre) | MS-007 | **Done (#098, ADR-023)** — OpenLayers 단일 엔진 확정, maplibre-gl 제거, 스파이크 폐기. TASK-059 게이트 해제 | 없음 |
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
 | TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **Done (#087)** — ia_map v1.0 + ui_spec v2.0 + domain_model v1.2 + adr_registry 표기 | 없음 |
 | TASK-058A | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | **Done (#087, Sage Review Pass)** — 리뷰 Top10+다듬기 반영(원자 If-Match·version ETag·타입형 필터·설정 메뉴 복원 등). 실DB 47·vitest 51 그린 | 없음 |
@@ -47,6 +48,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #098 | 2026-07-18 | **TASK-138 맵 엔진 스파이크 → 결정** — 브리핑 3택 중 TASK-138 착수. Master 질문이 맵엔진 반전(개념설계 OL→tech_stack MapLibre, ADR 부재, 2026-03-31 품질저하 구간) 발견 → 비교형 스파이크 다축 실측(정합·성능·통합·유지보수) | MS-007 / 스파이크+ADR | 완료 (ADR-023: OpenLayers 단일 엔진. maplibre-gl 제거·스파이크 폐기·tech_stack 정정·RSK-014 ① 해소. tsc·lint·build 0, 2커밋) |
 | #097 | 2026-07-18 | **기준정보 전체 흐름 코드리뷰(클라→DTO→서버→DB·역방향·이벤트)** — 한 축 아닌 흐름 관통 중복·적절성·네이밍 점검 → 3스트림 병렬 + 상위 직접검증 → 실기능 버그 2건 수정(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실, #096 동형) + 회귀 2건, 나머지 백로그 등재(Master 결정) | MS-007 / 리뷰+코드 | 완료 (클라 vitest 67·E2E 16/16·서버 실DB 전체 그린, 백로그 11건 이월) |
 | #096 | 2026-07-18 | **기준정보 잔여 2종(배경·작업양식) → 9/9 완결** — 스코프 4택(Master=옵션1: 작업양식 풀스택+배경 얇은 카탈로그) → 배경 `BackgroundsView`(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer) + 통합 Sage(created_by 소실 수정) | MS-007 / 코드+E2E | 완료 (클라 vitest 67·서버 실DB 전체·E2E 15/15 그린) |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 포션** — W1 시안 리치 에디터 재작업 리뷰 → WorkInstructionsView(마스터-디테일)+승인 워크플로우+리치 스텝 5종+i18n+E2E → 서버+클라 통합 Sage | MS-007 / 코드+E2E | 완료 (통합 Sage HIGH 1(서버 delete FK)·MEDIUM 1 수정, 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린) |
@@ -78,7 +80,6 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#098) = 미정, 브리핑 3택(변동 없음).** MS-007 기준정보 **9/9 완결** 유지. ① 솔루션 그룹(비교/배포 — 신규 패턴, JIT 시안 판단) ② 관제 상세 착수(TASK-153+154 Forge 선행) ③ TASK-138 MapLibre 스파이크(RSK-014 트리거, 배경 임포트·미리보기·편집기=TASK-059 게이트 해제). **환경 메모(변동 없음)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin)→playwright(vite 자동). openapi 재생성=`cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json`+`npm run gen:api` — **DTO 필드에 `///` doc 주석 추가하면 utoipa가 description으로 잡아 openapi 드리프트 → 재생성 필수**(#097 교훈). 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump. 마스터-디테일 관용구=수직 스택·`useMasterDetailSelection`·`key={selected.id}` 리마운트.
 >
 > **🆕 #097 리뷰 백로그(전체 흐름 코드리뷰 이월 11건):** B1 users·승인 audit 기록(HIGH) · B2 layouts.created_by 토큰 유래(HIGH, #096 근본) · B3 audit ip_address 죽은컬럼 · B4 WI 액션 If-Match · C1 서버 8종 CRUD 스캐폴드 · C2 MasterFormDialog 래퍼 · C3 CrudTable 제네릭 · C4 경로 타입/레지스트리(A1 근본) · D1 layouts↔map ADR · D2 DTO 접미사 통일 · D3 EditStep 이름 분리 · D4 소소. **B1·B2 = 관제 상세 전 Forge 세션(TASK-154 묶음) 권장.** 상세 = 세션 로그 #097.
 >
@@ -127,6 +128,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#098 (2026-07-18)**: **맵 엔진 결정 세션.** 브리핑 3택 중 TASK-138 착수. **Master 질문이 결정 이력의 반전을 드러냄**: 개념설계 SDD §7.6.2(OpenLayers 선정)를 tech_stack(2026-03-31)이 **ADR 없이 MapLibre로 뒤집음** — 그 날짜가 공개 문서화된 Claude Code 품질저하 구간 중앙, git 2026-05 중단과 정합. **비교형 스파이크(격리 dev 하네스, Playwright 실측)**: 정합(OL 비지리 m CRS·z0~z9·편집 내장 우세) + 성능(실규모 40k/30k AOI = OL 컬링 47·Canvas2D 40·MapLibre 61, render-all만 OL 저조=비현실). **핵심 통찰**(Master의 C# 기억): 정적 콘텐츠=래스터 타일 피라미드(두 엔진 동등, ui_spec §5.2)라 "7만 live 벡터" 시나리오 자체가 비현실. **결정=OpenLayers 단일**(편집기+모니터링; 분리는 유지보수 이중화로 기각). **정정 3건**: 대형 사례=다른 엔진(웹엔진 아님)·prior-art=패턴 실증만 / 커밋문서 고객사명 금지→익명화([[no-customer-names-in-records]]) / 결정범위=실내 비지리 CAD(실외 GPS면 MapLibre 유리, 재평가 트리거). 산출=ADR-023·tech_stack·registry·task_registry·maplibre-gl 제거·스파이크 폐기(tsc·lint·build 0). 2커밋(6bfebce·7491323). **교훈**: 스택 결정을 뒤집을 땐 실측으로. 품질저하 구간(2026-03~04) 결정 코호트는 재검토 후보([[map-engine-decision-suspect]]).
 - **#096 (2026-07-18)**: **기준정보 잔여 2종 Done → 9/9 완결 세션.** 브리핑→"기준정보 잔여 시작"→병렬 Explore 2(서버/설계)로 배경=서버 완비·작업양식=서버 부재 판별→**우려 1회(RSK-014: 배경 핵심이 MapLibre 스파이크 게이트)**→스코프 4택(Master=옵션1)→Plan 승인→구현. **배경 얇은 카탈로그 관용구**: 서버 완비(layouts+world_packs) 위 순수 클라, world_pack 계보=`useWorldPacks` 재사용 읽기전용, 이연 배너로 스코프 명시. **작업양식 풀스택**: 조직(TASK-155)과 동형 + JSONB mission_skeleton, tracer 스텝 에디터(#095 `InstructionStepEditor` 위·아래 이동 재사용), PackRef=Approved 팩 셀렉트(존재성 서버 검증은 이월). **교훈 반복**: 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump(clippy `doc_markdown`=`job_templates`/`PackRef` 백틱). 통합 Sage 자체 8앵글이 배경 created_by 소실(058D 보존 규칙 위반) 발견·수정. 다음(#097)=미정 3택.
 - **#095 (2026-07-18)**: **TASK-137 작업지시서 클라 Done 세션.** 브리핑→승인→W1 시안 프롬프트→재제작·리뷰 클린→구현. 마스터-디테일(수직 스택 관용구)+승인 워크플로우(BR-SOL-08 확인)+리치 스텝(위·아래 이동 재정렬)+생성 다이얼로그. **임피던스 정합 관용구**: 리스트만 useCrudResource, 생성/상세/액션/삭제는 apiClient 직접(서버 create/get이 PackDetail 중첩이라 CRUD 프레임의 평면 T와 어긋남). **통합 Sage(자체 8앵글)가 #094 서버 결함 발견**: `delete`가 팩→스텝 순서라 FK 위반(스텝 있으면 삭제 불가) — 스텝 먼저 삭제로 수정, crud.rs cleanup에 204 단언 추가(원 테스트가 상태 미단언으로 놓쳤음). MEDIUM: 생성/clone 자동선택이 재정렬 시 페이지 밖→편집기 미개방 → setSort 최신순 스냅. **교훈**: 실서버 E2E가 단위/통합 테스트가 못 본 FK 순서 결함을 잡았다(스텝 없는 팩만 삭제 커버됐던 갭). 다음(#096)=미정 4택.
 - **#091 (2026-07-16)**: **Fable 5 아키텍트 리뷰 세션.** 브리핑(TASK-151→058E 제시) 후 Master가 리뷰 모드로 전환. **Master 결정 = 평가 기준 "계획 등재분은 OK"** → 잔존 갭 2건만 조치: TASK-152(ports API 표면 경화 — KB #13 "YAGNI 예외=API 형태 속성" 근거, OQ-DM-002 해소 경로) · TASK-153(Fleet 실시간 계약화 — `FleetUpdate` openapi 밖·`/fleet?robot=` 죽은 딥링크). 문서 정정 4건(domain_model v1.3 — #087 때 §1 누락 발견 / ADR-019 B·D stale / tech_stack MQTT / MS-002 주기). **트리거 알림: TASK-138·139 도래 중 — 058E 전후 착수 판단.** 다음(#092) = TASK-151 → 058E 그대로.
@@ -163,6 +165,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #098 | 2026-07-18 | **맵 엔진 결정 → ADR-023 OpenLayers 단일 엔진** — 비교형 스파이크(정합·성능·통합 다축 실측): OL 비지리 m CRS·편집 내장 우세, 성능은 래스터타일+컬링으로 동등(AOI 40~47fps). MapLibre 반전(2026-03-31 ADR부재, 품질저하 구간) 정정. maplibre-gl 제거·스파이크 폐기·RSK-014 ① 해소. 2커밋 |
 | #096 | 2026-07-18 | **기준정보 잔여 2종 Done → 9/9 완결** — 배경 얇은 카탈로그(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer). 통합 Sage created_by 소실 수정. 클라 vitest 67·서버 실DB 전체·E2E 15/15. 다음=미정 3택 |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 Done** — 마스터-디테일+승인 워크플로우+리치 스텝 5종+i18n+E2E 라이프사이클. 통합 Sage: 서버 delete FK 순서 버그(#094 스코프 B) 수정+생성/clone 최신순 스냅. 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린. 다음=미정 4택 |
 | #091 | 2026-07-16 | **Fable 5 아키텍트 리뷰** — 계획 필터 판정 "계획-코드 정합" · TASK-152/153 등재(트리거 게이트) · 문서 정정 4건(domain_model v1.3 등) · KB #13 · TASK-138/139 트리거 알림. 다음 = TASK-151 → 058E |
