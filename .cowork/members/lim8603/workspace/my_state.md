@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #098 **TASK-138 맵 엔진 스파이크 Done → ADR-023 OpenLayers 단일 엔진**(MapLibre 대체, 2026-03-31 반전 정정). RSK-014 ① 해소, TASK-059 편집기 게이트 해제. 기준정보 9/9 완결 유지. 다음(#099) = 미정(솔루션 그룹/관제(Forge 선행)/TASK-059 편집기) |
-| 마지막 갱신일 | 2026-07-18 (#098) |
-| 참조 세션 로그 | session_2026-07-18_004.md (#098) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #099 **TASK-059A 레이아웃 편집기 tracer Done** + **ADR-024**(배경/`Map`/레이아웃 3층 명명, `layouts`→`maps` 리네임) + 서버 `overlays`(migration 0020) + **OpenLayers 최초 실채택**. 기준정보 9/9 유지. 다음(#100) = 미정(059B 편집기 확장 / 솔루션 그룹 / 관제(Forge 선행)) |
+| 마지막 갱신일 | 2026-07-18 (#099) |
+| 참조 세션 로그 | session_2026-07-18_005.md (#099) |
 
 ---
 
@@ -22,6 +22,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
+| **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A tracer Done (#099)** — 서버 `overlays`(0020, 단일문서+ETag+draft가드+422 검증) · 클라 `features/layout/*`(OL m CRS·Draw/Modify/Snap·Command Pattern Undo/Redo 100단계·5패널 셸·RBAC·i18n 3언어·lazy 라우트) · E2E 3종. **059B 이월** = 임포트·타일 파이프라인·CRS UI·DXF 매핑·미니맵·도구 6종·extent 서버유래 | 없음 |
 | TASK-138 | 맵 엔진 비교 스파이크 (OpenLayers vs MapLibre) | MS-007 | **Done (#098, ADR-023)** — OpenLayers 단일 엔진 확정, maplibre-gl 제거, 스파이크 폐기. TASK-059 게이트 해제 | 없음 |
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
 | TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **Done (#087)** — ia_map v1.0 + ui_spec v2.0 + domain_model v1.2 + adr_registry 표기 | 없음 |
@@ -48,6 +49,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #099 | 2026-07-18 | **TASK-059A 레이아웃 편집기 tracer** — 브리핑 3택 중 TASK-059 착수. Master 결정 3건(tracer=Zone 폴리곤 / D1 명명=결정+리네임 즉시 / JIT 시안=신규 프롬프트→제작). ADR-024 3층 명명 + `layouts`→`maps` 전면 리네임 → 시안 리뷰(ZoneTaxonomy 축 불일치 발견→캐노니컬 개정) → 서버 overlays → 클라 편집기(OL 최초 실채택) | MS-007 / ADR+코드+E2E | 완료 (서버 실DB 72·클라 vitest 67·E2E 19/19 그린, 5커밋. 브라우저 구동이 실결함 3건 표면화·수정) |
 | #098 | 2026-07-18 | **TASK-138 맵 엔진 스파이크 → 결정** — 브리핑 3택 중 TASK-138 착수. Master 질문이 맵엔진 반전(개념설계 OL→tech_stack MapLibre, ADR 부재, 2026-03-31 품질저하 구간) 발견 → 비교형 스파이크 다축 실측(정합·성능·통합·유지보수) | MS-007 / 스파이크+ADR | 완료 (ADR-023: OpenLayers 단일 엔진. maplibre-gl 제거·스파이크 폐기·tech_stack 정정·RSK-014 ① 해소. tsc·lint·build 0, 2커밋) |
 | #097 | 2026-07-18 | **기준정보 전체 흐름 코드리뷰(클라→DTO→서버→DB·역방향·이벤트)** — 한 축 아닌 흐름 관통 중복·적절성·네이밍 점검 → 3스트림 병렬 + 상위 직접검증 → 실기능 버그 2건 수정(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실, #096 동형) + 회귀 2건, 나머지 백로그 등재(Master 결정) | MS-007 / 리뷰+코드 | 완료 (클라 vitest 67·E2E 16/16·서버 실DB 전체 그린, 백로그 11건 이월) |
 | #096 | 2026-07-18 | **기준정보 잔여 2종(배경·작업양식) → 9/9 완결** — 스코프 4택(Master=옵션1: 작업양식 풀스택+배경 얇은 카탈로그) → 배경 `BackgroundsView`(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer) + 통합 Sage(created_by 소실 수정) | MS-007 / 코드+E2E | 완료 (클라 vitest 67·서버 실DB 전체·E2E 15/15 그린) |
@@ -80,6 +82,10 @@
 
 ## 다음 시작점
 
+>
+> **환경 메모(#099 갱신)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin)→playwright(vite 자동). openapi 재생성=`cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json`+`npm run gen:api` — **DTO/스키마 추가 시 재생성 필수**(드리프트 가드 테스트가 잡는다, #099에서도 실제로 잡힘). 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump. **신규**: ① `cargo test` 전에 백그라운드 `serve.exe` 를 반드시 종료(파일 잠금으로 링크 실패) ② E2E 에서 OL 폴리곤 그리기는 **클릭 사이 간격 필수**(연속 클릭을 브라우저가 더블클릭으로 병합) ③ **도구 전환 후 힌트 문구를 기다린 뒤 클릭**(첫 클릭이 Draw 부착 전에 떨어져 정점 유실) ④ 캔버스 클릭 좌표는 boundingBox **비율**로(고정 px 는 폭 좁은 실행에서 바깥) ⑤ MUI `Tooltip` 은 접근성 이름을 주지 않는다 — 아이콘 버튼엔 `aria-label` 필수. **React 교훈**: setState 업데이터 안에서 다른 setState 를 호출하지 말 것(업데이터 재실행 시 이중 적용) — 맞물린 상태는 `useReducer` 로.
+>
+> **✅ #099 완료 — TASK-059A 편집기 tracer + ADR-024 + layouts→maps.** ADR-024 3층 명명(배경/`Map`/레이아웃) → #097 D1 해소, 서버·클라 전면 리네임(별칭 없음). 유지 판단 2건 = `layout_integrity_passed`(합성 무결성 검사) · `WorldPackManifest.layout_id`(공유 크레이트·팩 해시 구성요소라 개명 시 기존 해시 무효화). 서버 `overlays`(0020) 단일 문서 GET/PUT·행없음=version 0·draft 전용 SQL 가드·구조검증 422. 클라 `features/layout/*` OL 최초 실채택. **ZoneTaxonomy 캐노니컬 개정**(제약종류축→운영용도축, Master 결정 — 원인은 AI 브리프가 캐노니컬 미확인). 5커밋.
 >
 > **🆕 #097 리뷰 백로그(전체 흐름 코드리뷰 이월 11건):** B1 users·승인 audit 기록(HIGH) · B2 layouts.created_by 토큰 유래(HIGH, #096 근본) · B3 audit ip_address 죽은컬럼 · B4 WI 액션 If-Match · C1 서버 8종 CRUD 스캐폴드 · C2 MasterFormDialog 래퍼 · C3 CrudTable 제네릭 · C4 경로 타입/레지스트리(A1 근본) · D1 layouts↔map ADR · D2 DTO 접미사 통일 · D3 EditStep 이름 분리 · D4 소소. **B1·B2 = 관제 상세 전 Forge 세션(TASK-154 묶음) 권장.** 상세 = 세션 로그 #097.
 >
@@ -165,6 +171,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #099 | 2026-07-18 | **TASK-059A 편집기 tracer + ADR-024 명명 + layouts→maps** — 3층 명명 확정·전면 리네임(D1 해소) · 서버 `overlays`(0020, 단일문서·draft가드·422) · 클라 OL 편집기(m CRS·Draw/Modify/Snap·Command Pattern Undo/Redo·5패널·lazy) · ZoneTaxonomy 캐노니컬 개정 · 브라우저 구동이 실결함 3건 발견. 서버 72·클라 67·E2E 19/19. 5커밋 |
 | #098 | 2026-07-18 | **맵 엔진 결정 → ADR-023 OpenLayers 단일 엔진** — 비교형 스파이크(정합·성능·통합 다축 실측): OL 비지리 m CRS·편집 내장 우세, 성능은 래스터타일+컬링으로 동등(AOI 40~47fps). MapLibre 반전(2026-03-31 ADR부재, 품질저하 구간) 정정. maplibre-gl 제거·스파이크 폐기·RSK-014 ① 해소. 2커밋 |
 | #096 | 2026-07-18 | **기준정보 잔여 2종 Done → 9/9 완결** — 배경 얇은 카탈로그(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer). 통합 Sage created_by 소실 수정. 클라 vitest 67·서버 실DB 전체·E2E 15/15. 다음=미정 3택 |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 Done** — 마스터-디테일+승인 워크플로우+리치 스텝 5종+i18n+E2E 라이프사이클. 통합 Sage: 서버 delete FK 순서 버그(#094 스코프 B) 수정+생성/clone 최신순 스냅. 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린. 다음=미정 4택 |

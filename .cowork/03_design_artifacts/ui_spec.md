@@ -261,7 +261,7 @@ interface FleetState {
 
 | 구성 요소 | 설명 | 데이터 소스 |
 |----------|------|-----------|
-| 맵 캔버스 | MapLibre GL JS 2D 맵, CAD 기반 타일 피라미드 배경 | World Pack (정적) |
+| 맵 캔버스 | OpenLayers 2D 맵(ADR-023), CAD 기반 타일 피라미드 배경 | World Pack (정적) |
 | 로봇 오버레이 | 로봇 아이콘 (위치, 방향, 상태 색상), 선택 시 정보 팝업 | WS `fleet.robots.positions` |
 | Zone 오버레이 | Zone 폴리곤 (점유 상태 색상 코딩), Zone 라벨 | World Pack + WS `fleet.events` |
 | Route 오버레이 | Route Graph 노드/링크 (선택적 표시) | World Pack |
@@ -400,7 +400,7 @@ interface FleetState {
 │  Toolbar (도구 선택, Undo/Redo, 저장, 내보내기)│
 ├──────┬───────────────────────────────────────┤
 │      │                                       │
-│Layer │       Canvas (MapLibre GL JS)         │
+│Layer │       Canvas (OpenLayers)               │
 │Panel │       CAD 배경 + 편집 오버레이          │
 │      │                                       │
 │      │  ┌────────┐                           │
@@ -417,7 +417,7 @@ interface FleetState {
 | Layer Panel | CAD 레이어 목록 (DXF 레이어 자동 인식), Semantic 레이어 (Zone, Equipment, Anchor, RouteGraph), 가시성 토글 |
 | Property Panel | 선택된 객체의 속성 편집 (Zone: taxonomy/rules, Equipment: type/properties, RouteLink: direction/speed_limit/cost) |
 | Toolbar | 선택, Zone 그리기 (Polygon), Route Node 배치, Route Link 연결, Anchor 배치, Equipment 배치, 기준 좌표계 설정, 측정 |
-| Canvas | MapLibre GL JS 위에 편집 오버레이, snap-to-grid, 자석 커서 |
+| Canvas | OpenLayers 위에 편집 오버레이 — 내장 `Draw`/`Modify`/`Snap`(정점·모서리 스냅), 비지리 m CRS (ADR-023) |
 | Minimap | 좌하단 축소 미리보기 — 현재 뷰포트 위치 표시, 클릭으로 이동 |
 
 ### 4.2 편집 도구
@@ -472,24 +472,24 @@ interface FleetState {
 
 | 계층 | 기술 | 역할 |
 |------|------|------|
-| 배경 타일 | MapLibre GL JS | CAD 기반 타일 피라미드 렌더링 (WebGL) |
-| 벡터 오버레이 | MapLibre GL JS GeoJSON Source | Zone 폴리곤, Route Graph, 장비 아이콘 |
-| 로봇 오버레이 | MapLibre GL JS Marker 또는 Custom Layer | 로봇 아이콘 (위치/방향/상태), 경로 표시 |
-| 편집 오버레이 | MapLibre GL JS draw plugin 또는 커스텀 구현 | 레이아웃 편집기 도구 |
+| 배경 타일 | OpenLayers `TileLayer` + 커스텀 `TileGrid` | CAD 기반 타일 피라미드 렌더링 (WebGL) |
+| 벡터 오버레이 | OpenLayers `VectorLayer` | Zone 폴리곤, Route Graph, 장비 아이콘 |
+| 로봇 오버레이 | OpenLayers `WebGLPoints` 레이어 | 로봇 아이콘 (위치/방향/상태), 경로 표시 |
+| 편집 오버레이 | OpenLayers 내장 `Draw`/`Modify`/`Snap` (외부 플러그인 불요) | 레이아웃 편집기 도구 |
 
 ### 5.2 타일 피라미드
 
 ```
 CAD(DXF) → 서버사이드 타일 생성
          → /{z}/{x}/{y}.png (줌 레벨별)
-         → MapLibre raster source로 로딩
+         → OpenLayers TileLayer(커스텀 TileGrid, z0~z9)로 로딩
 ```
 
 | 항목 | 값 |
 |------|-----|
 | 타일 크기 | 256px × 256px |
-| 줌 레벨 | 0~6 (대형 공장 기준, 조정 가능) |
-| 생성 시점 | World Pack 생성 시 사전 렌더링 |
+| 줌 레벨 | **z0~z9** — z0 = 현장 전체가 타일 1장, 레벨마다 해상도 절반 (ADR-023, 구현 `client/src/features/layout/mapProjection.ts`). 편집기 뷰의 줌 계단도 같은 해상도 배열에서 파생시켜 타일과 어긋나지 않게 한다 |
+| 생성 시점 | 배경(Map) 버전 발행 시 사전 렌더링 — 구 표기 "World Pack 생성 시"는 ADR-020 이전 어휘다(Run Bundle 은 핀 매니페스트이지 타일 생성 단위가 아니다) |
 | 캐시 | 브라우저 Cache API (PWA) |
 
 ### 5.3 실시간 업데이트
@@ -497,7 +497,7 @@ CAD(DXF) → 서버사이드 타일 생성
 ```
 WebSocket fleet.robots.positions (초당 3~10)
   → Redux fleet slice 갱신
-  → React 컴포넌트 → MapLibre GeoJSON Source setData()
+  → React 컴포넌트 → OpenLayers VectorSource 갱신
   → 맵 위 로봇 위치 갱신 (requestAnimationFrame 기반 보간)
 ```
 
@@ -519,7 +519,7 @@ interface MapRenderer {
 }
 
 // 구현체
-class MapLibreRenderer implements MapRenderer { ... }  // 2D (기본)
+class OpenLayersRenderer implements MapRenderer { ... }  // 2D (기본, ADR-023)
 class ThreeJsRenderer implements MapRenderer { ... }   // 3D (확장)
 ```
 
@@ -654,7 +654,7 @@ client/src/locales/
 |----|------|------|
 | ASM-UI-001 | MUI DataGrid 무료 버전 + Tanstack Table 조합으로 CRUD 테이블 커버 가능 | 유료 DataGrid Pro 불필요 |
 | ASM-UI-002 | dxf-rs (WASM)가 DXF 2000~2018 파일을 안정적으로 파싱한다 | Build Phase 초기 검증 필요, fallback: dxf-parser |
-| ASM-UI-003 | MapLibre GL JS로 300대 로봇 위치를 초당 10회 갱신해도 60fps 유지 가능 | GeoJSON batch 업데이트 + requestAnimationFrame 보간 |
+| ASM-UI-003 | OpenLayers로 300대 로봇 위치를 초당 10회 갱신해도 60fps 유지 가능 | GeoJSON batch 업데이트 + requestAnimationFrame 보간 |
 | ASM-UI-004 | Redux Toolkit의 createListenerMiddleware로 WebSocket 이벤트 처리가 충분 | 배치 메시지(초당 3~10회) 기준 |
 
 ---
@@ -664,7 +664,7 @@ client/src/locales/
 | ID | 항목 | 질문 | 상태 |
 |----|------|------|------|
 | OQ-UI-001 | 타일 피라미드 생성 | 서버사이드 (Python/Rust CLI) vs 클라이언트 WASM 렌더링 | Open |
-| OQ-UI-002 | 레이아웃 편집기 draw 구현 | MapLibre draw plugin vs 커스텀 Canvas 구현 | Open |
+| OQ-UI-002 | 레이아웃 편집기 draw 구현 | ~~MapLibre draw plugin vs 커스텀 Canvas 구현~~ → **ADR-023(OpenLayers) 이 해소** — 내장 `Draw`/`Modify`/`Snap` 사용(외부 플러그인·커스텀 Canvas 모두 불요), TASK-059A 에서 실증 | **Closed (#099)** |
 | OQ-UI-003 | 모바일 주행 뷰 | 모바일 브라우저에서 수동 제어(조이스틱) UX 최적화 수준 | Deferred |
 | OQ-UI-004 | DWG 지원 | Rust DWG 파서 실현 가능성 (현재 라이브러리 1개, 성숙도 낮음) | Deferred |
 

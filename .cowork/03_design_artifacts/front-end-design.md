@@ -235,7 +235,7 @@
 | 트리 구조 | 솔루션 구성 트리 | MUI TreeView |
 | 탭 전환 | Order/Mission/Robot 탭 | MUI Tabs |
 | 상태 Chip | Ready/Error/Running | MUI Chip (color variant) |
-| 팝업 | 맵 위 로봇 정보 | MUI Popover 또는 MapLibre Popup |
+| 팝업 | 맵 위 로봇 정보 | MUI Popover 또는 OpenLayers Overlay (ADR-023) |
 
 ---
 
