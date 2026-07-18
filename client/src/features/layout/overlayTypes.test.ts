@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { parseOverlay, serializeOverlay } from './overlayTypes';
+
+const pose = (x: number, y: number, theta = 0) => ({ x, y, theta });
+
+describe('parseOverlay', () => {
+  it('컬렉션 5종을 파싱하고 모르는 키는 preserved 로 보존한다', () => {
+    const doc = parseOverlay({
+      zones: [{ id: 'z1', name: '픽존', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
+      nodes: [{ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] }],
+      links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward' }],
+      anchors: [{ id: 'a1', pose: pose(3, 4, 1.5) }],
+      equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(5, 6) }],
+      annotations: { future: 'kind' },
+    });
+    expect(doc.zones).toHaveLength(1);
+    expect(doc.nodes[0]).toEqual({ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] });
+    expect(doc.links).toHaveLength(1);
+    expect(doc.anchors[0].pose.theta).toBe(1.5);
+    expect(doc.equipments[0].equipment_type).toBe('Charger');
+    expect(doc.preserved).toEqual({ annotations: { future: 'kind' } });
+  });
+
+  it('끊어진 링크(없는 노드 참조)는 버린다 — 그릴 수 없는 데이터', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      links: [
+        { id: 'ok', from: 'n1', to: 'n1', direction: 'Bidirectional' },
+        { id: 'dangling', from: 'n1', to: 'ghost', direction: 'Forward' },
+      ],
+    });
+    expect(doc.links.map((l) => l.id)).toEqual(['ok']);
+  });
+
+  it('형태가 어긋난 항목은 조용히 버린다 (theta 누락은 0 보정)', () => {
+    const doc = parseOverlay({
+      nodes: [
+        { id: 'good', position: { x: 1, y: 2 } },
+        { id: 'bad', position: { x: 'left', y: 2 } },
+        { position: pose(0, 0) },
+      ],
+      anchors: [{ id: 'a1' }],
+      equipments: [{ id: 'e1', pose: pose(0, 0) }],
+    });
+    expect(doc.nodes).toHaveLength(1);
+    expect(doc.nodes[0].position.theta).toBe(0);
+    expect(doc.anchors).toHaveLength(0);
+    expect(doc.equipments).toHaveLength(0);
+  });
+
+  it('speed_limit·cost 는 숫자일 때만 싣는다', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }, { id: 'n2', position: pose(1, 1) }],
+      links: [{ id: 'l1', from: 'n1', to: 'n2', direction: 'Forward', speed_limit: '3', cost: 4 }],
+    });
+    expect(doc.links[0]).not.toHaveProperty('speed_limit');
+    expect(doc.links[0].cost).toBe(4);
+  });
+});
+
+describe('serializeOverlay', () => {
+  it('roundtrip 이 preserved 키를 되돌려준다', () => {
+    const original = {
+      zones: [{ id: 'z1', name: '', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
+      nodes: [{ id: 'n1', position: pose(1, 2) }],
+      links: [],
+      anchors: [],
+      equipments: [],
+      annotations: { future: 'kind' },
+    };
+    const out = serializeOverlay(parseOverlay(original));
+    expect(out.annotations).toEqual({ future: 'kind' });
+    expect(out.zones).toHaveLength(1);
+    expect(out.nodes).toHaveLength(1);
+  });
+});

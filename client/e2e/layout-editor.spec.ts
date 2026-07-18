@@ -123,7 +123,7 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   // OpenLayers 가 실제로 마운트됐는지 — 뷰포트 + 캔버스 엘리먼트.
   const canvasHost = page.getByTestId('layout-canvas');
   await expect(canvasHost).toBeVisible();
-  await expect(canvasHost.locator('.ol-viewport canvas')).toBeVisible();
+  await expect(canvasHost.locator('.ol-viewport canvas').first()).toBeVisible();
 
   // 헤더: 솔루션 이름 + 배경 핀 + 배경은 읽기 전용이라는 표시.
   await expect(page.getByText(seed.solutionName)).toBeVisible();
@@ -131,7 +131,7 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await expect(page.getByText('읽기 전용')).toBeVisible();
 
   // 레이어 패널이 시드한 존 개수를 읽는다.
-  await expect(page.getByTestId('zone-layer-count')).toHaveText('2');
+  await expect(page.getByTestId('zones-layer-count')).toHaveText('2');
 
   // 상태바: 초기 선택 없음 + 포인터 이동 시 m 좌표가 갱신된다.
   await expect(page.getByText('선택: 없음')).toBeVisible();
@@ -150,7 +150,7 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
-  await expect(canvas.locator('.ol-viewport canvas')).toBeVisible();
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
   const box = (await canvas.boundingBox())!;
 
   // 존 그리기 도구 → 폴리곤 3점 + 더블클릭 완성.
@@ -209,9 +209,9 @@ test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async
 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
-  await expect(canvas.locator('.ol-viewport canvas')).toBeVisible();
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
 
-  const zoneCount = page.getByTestId('zone-layer-count');
+  const zoneCount = page.getByTestId('zones-layer-count');
   await expect(zoneCount).toHaveText('1');
 
   const box = (await canvas.boundingBox())!;
@@ -229,6 +229,122 @@ test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async
 
   await page.getByRole('button', { name: '다시 실행' }).click();
   await expect(zoneCount).toHaveText('2');
+
+  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+});
+
+/**
+ * 도구를 누른 뒤 힌트 문구 전환까지 기다린다 — 존 도구와 같은 이유(부착 전
+ * 클릭 유실 방지).
+ */
+async function selectTool(page: Page, name: string, hint: string): Promise<void> {
+  await page.getByRole('button', { name, exact: true }).click();
+  await expect(page.getByText(hint)).toBeVisible();
+}
+
+test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 서버 반영 (TASK-059B)', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, `route-${Date.now()}`);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const p1: [number, number] = [box.x + box.width * 0.3, box.y + box.height * 0.4];
+  const p2: [number, number] = [box.x + box.width * 0.65, box.y + box.height * 0.4];
+
+  // 노드 2개 배치 — 도구는 유지되므로 연속 클릭으로 놓는다.
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  const nodeCount = page.getByTestId('nodes-layer-count');
+  await page.mouse.click(...p1);
+  await expect(nodeCount).toHaveText('1');
+  await page.mouse.click(...p2);
+  await expect(nodeCount).toHaveText('2');
+
+  // 링크 연결 — singleclick 은 더블클릭 판별 대기가 있어 클릭 간격을 둔다.
+  await selectTool(page, '링크', '노드 → 노드 순서로 클릭해 연결, Esc 취소');
+  const linkCount = page.getByTestId('links-layer-count');
+  await page.mouse.click(...p1);
+  await page.waitForTimeout(400);
+  await page.mouse.click(...p2);
+  await expect(linkCount).toHaveText('1');
+
+  // 새 링크가 선택되고 방향 속성이 기본 양방향이다.
+  await expect(page.getByLabel('방향')).toBeVisible();
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+
+  // 서버에 실제로 남았는지 — 편집기 상태가 아니라 API 로 확인한다.
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  expect(saved.ok()).toBeTruthy();
+  const doc = (await saved.json()) as {
+    data: {
+      nodes: { id: string; position: { x: number; y: number } }[];
+      links: { from: string; to: string; direction: string }[];
+    };
+  };
+  expect(doc.data.nodes).toHaveLength(2);
+  expect(doc.data.links).toHaveLength(1);
+  expect(doc.data.links[0].direction).toBe('Bidirectional');
+  const nodeIds = doc.data.nodes.map((n) => n.id);
+  expect(nodeIds).toContain(doc.data.links[0].from);
+  expect(nodeIds).toContain(doc.data.links[0].to);
+
+  // 노드를 선택해 지우면 딸린 링크가 함께 사라지고(batch 명령), undo 한 번에
+  // 둘 다 복원된다 — 사용자 1동작 = 이력 1건. p1 은 방금 노드를 놓은 화면
+  // 좌표라 재클릭이 확실히 맞는다.
+  await selectTool(page, '선택', '위 오버레이 편집');
+  await page.mouse.click(...p1);
+  await expect(page.getByText(/선택: 노드/)).toBeVisible();
+  await page.getByRole('button', { name: '선택 삭제' }).click();
+  await expect(nodeCount).toHaveText('1');
+  await expect(linkCount).toHaveText('0');
+
+  await page.getByRole('button', { name: '되돌리기' }).click();
+  await expect(nodeCount).toHaveText('2');
+  await expect(linkCount).toHaveText('1');
+
+  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+});
+
+test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, `place-${Date.now()}`);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+
+  await selectTool(page, '앵커', '클릭으로 앵커 배치, Esc 취소');
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.7);
+  await expect(page.getByTestId('anchors-layer-count')).toHaveText('1');
+
+  await selectTool(page, '장비', '클릭으로 장비 배치, Esc 취소');
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
+  await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
+  // 새 장비가 선택되고 타입은 서버 목록의 기본값이 잡힌다.
+  await expect(page.getByLabel('장비 타입')).toBeVisible();
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as {
+    data: {
+      anchors: { pose: { x: number; y: number; theta: number } }[];
+      equipments: { equipment_type: string }[];
+    };
+  };
+  expect(doc.data.anchors).toHaveLength(1);
+  expect(doc.data.equipments).toHaveLength(1);
+  expect(doc.data.equipments[0].equipment_type.length).toBeGreaterThan(0);
 
   await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });

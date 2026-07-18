@@ -1,18 +1,18 @@
 /**
- * 레이아웃 편집기 (TASK-059A, `ui_spec` §4 / ADR-020 / ADR-023).
+ * 레이아웃 편집기 (TASK-059A/B, `ui_spec` §4 / ADR-020 / ADR-023).
  *
  * **레이아웃 = 애그리거트가 아니라 합성**이다 — 이 화면은 빈 캔버스가 아니라
  * 솔루션이 핀한 배경(전역 마스터, 불변) 위에 솔루션 소유 오버레이를 편집한다.
  * 배경 자체는 여기서 절대 수정되지 않는다(임포트는 기준정보 > 배경 소관).
  *
- * 이번 슬라이스(059A tracer) = **존 폴리곤 1종**. 나머지 도구 6종(노드·링크·
- * 앵커·장비·좌표계·측정)은 툴바에 자리만 잡아두고 후속으로 넘긴다 — 나중에
- * 켜질 자리를 미리 확보해 두는 편이 UI 재배치보다 싸다.
+ * 059B 스트림 A 에서 오버레이가 5종(존·노드·링크·앵커·장비)으로 늘었다.
+ * 좌표계(`C`)만 잠겨 있다 — CRS 는 배경 파이프라인(스트림 B) 소관.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -38,13 +38,56 @@ import { useTranslation } from 'react-i18next';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
-import LayoutCanvas, { type EditorTool } from './LayoutCanvas';
-import { EDITOR_TOOLS, FUTURE_OVERLAY_LAYERS } from './editorTools';
+import LayoutCanvas, {
+  type CanvasTool,
+  type EditorSelection,
+  type PlaceKind,
+} from './LayoutCanvas';
+import { deleteNodeCommand } from './editorCommands';
+import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
-import { ZONE_TAXONOMY, type OverlayZone, type Vertex, type ZoneTaxonomy } from './overlayTypes';
+import {
+  LINK_DIRECTIONS,
+  ZONE_TAXONOMY,
+  type LinkDirection,
+  type OverlayAnchor,
+  type OverlayEquipment,
+  type OverlayLink,
+  type OverlayNode,
+  type OverlayPose,
+  type OverlayZone,
+  type Vertex,
+  type ZoneTaxonomy,
+} from './overlayTypes';
 import { useEditorHistory } from './useEditorHistory';
+import { useEquipmentTypeNames } from './useEquipmentTypes';
 import { useOverlayDocument } from './useOverlayDocument';
 import { useSolutionPin } from './useSolutionPin';
+
+/** probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용. */
+const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'bidirectional', 'no-stop'];
+
+const degOf = (theta: number) => Math.round(((theta * 180) / Math.PI) * 10) / 10;
+const radOf = (deg: number) => (deg * Math.PI) / 180;
+
+const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
+  zones: true,
+  links: true,
+  nodes: true,
+  anchors: true,
+  equipments: true,
+};
+
+/** 단축키 → 도구. 잠긴 도구(coordinate)는 아예 등재하지 않는다. */
+const TOOL_SHORTCUTS: Record<string, CanvasTool> = {
+  v: 'select',
+  z: 'zone',
+  n: 'node',
+  l: 'link',
+  a: 'anchor',
+  e: 'equipment',
+  m: 'measure',
+};
 
 export default function LayoutEditorView() {
   const { id } = useParams<{ id: string }>();
@@ -56,9 +99,12 @@ export default function LayoutEditorView() {
   const pin = useSolutionPin(id);
   const history = useEditorHistory();
   const { reset } = history;
+  const equipmentTypes = useEquipmentTypeNames();
 
-  const [tool, setTool] = useState<EditorTool>('select');
-  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
+  const [tool, setTool] = useState<CanvasTool>('select');
+  const [selection, setSelection] = useState<EditorSelection | null>(null);
+  const [visibility, setVisibility] = useState(ALL_VISIBLE);
+  const [measure, setMeasure] = useState<number | null>(null);
   const [pointer, setPointer] = useState<number[] | undefined>(undefined);
   const [resolution, setResolution] = useState<number | undefined>(undefined);
 
@@ -71,10 +117,57 @@ export default function LayoutEditorView() {
   const lifecycleLocked = pin.lifecycle !== null && pin.lifecycle !== 'draft';
   const readOnly = !canWrite || lifecycleLocked;
 
-  const selectedZone = useMemo(
-    () => history.doc.zones.find((z) => z.id === selectedZoneId) ?? null,
-    [history.doc.zones, selectedZoneId],
+  const doc = history.doc;
+  const selected = useMemo(() => {
+    if (!selection) return null;
+    switch (selection.kind) {
+      case 'zone':
+        return doc.zones.find((z) => z.id === selection.id) ?? null;
+      case 'node':
+        return doc.nodes.find((n) => n.id === selection.id) ?? null;
+      case 'link':
+        return doc.links.find((l) => l.id === selection.id) ?? null;
+      case 'anchor':
+        return doc.anchors.find((a) => a.id === selection.id) ?? null;
+      case 'equipment':
+        return doc.equipments.find((e) => e.id === selection.id) ?? null;
+    }
+  }, [doc, selection]);
+  // 문서에서 사라진 선택(undo 등)은 패널만 비우면 된다 — 별도 정리 effect 불요.
+  const selectedZone = selection?.kind === 'zone' ? (selected as OverlayZone | null) : null;
+  const selectedNode = selection?.kind === 'node' ? (selected as OverlayNode | null) : null;
+  const selectedLink = selection?.kind === 'link' ? (selected as OverlayLink | null) : null;
+  const selectedAnchor = selection?.kind === 'anchor' ? (selected as OverlayAnchor | null) : null;
+  const selectedEquipment =
+    selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
+
+  const nodeName = useCallback(
+    (nodeId: string) => {
+      const node = doc.nodes.find((n) => n.id === nodeId);
+      return node?.label || nodeId.slice(0, 8);
+    },
+    [doc.nodes],
   );
+
+  const selectionName = useMemo(() => {
+    if (!selection || !selected) return null;
+    switch (selection.kind) {
+      case 'zone':
+        return (selected as OverlayZone).name;
+      case 'node':
+        return (selected as OverlayNode).label || selection.id.slice(0, 8);
+      case 'anchor':
+        return (selected as OverlayAnchor).label || selection.id.slice(0, 8);
+      case 'equipment': {
+        const eq = selected as OverlayEquipment;
+        return eq.label || eq.equipment_type;
+      }
+      case 'link': {
+        const link = selected as OverlayLink;
+        return `${nodeName(link.from)} → ${nodeName(link.to)}`;
+      }
+    }
+  }, [selection, selected, nodeName]);
 
   const handleDrawZone = useCallback(
     (polygon: Vertex[]) => {
@@ -84,8 +177,8 @@ export default function LayoutEditorView() {
         taxonomy: 'work',
         polygon,
       };
-      history.run({ kind: 'add-zone', zone });
-      setSelectedZoneId(zone.id);
+      history.run({ kind: 'add', collection: 'zones', item: zone });
+      setSelection({ kind: 'zone', id: zone.id });
       setTool('select');
     },
     [history, t],
@@ -104,21 +197,76 @@ export default function LayoutEditorView() {
     [history],
   );
 
-  const handleDeleteZone = useCallback(() => {
-    if (!selectedZone) return;
-    const index = history.doc.zones.findIndex((z) => z.id === selectedZone.id);
-    history.run({ kind: 'delete-zone', zone: selectedZone, index });
-    setSelectedZoneId(null);
-  }, [history, selectedZone]);
-
-  const handleEditZone = useCallback(
-    (patch: Partial<Pick<OverlayZone, 'name' | 'taxonomy'>>) => {
-      if (!selectedZone) return;
-      const before = { name: selectedZone.name, taxonomy: selectedZone.taxonomy };
-      history.run({ kind: 'edit-zone', id: selectedZone.id, before, after: { ...before, ...patch } });
+  // 점 배치 — 도구를 유지한다(연속 배치가 기본 UX). 존만 그리기 후 선택으로 전환.
+  const handlePlace = useCallback(
+    (kind: PlaceKind, pose: OverlayPose) => {
+      const itemId = crypto.randomUUID();
+      if (kind === 'node') {
+        const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
+        history.run({ kind: 'add', collection: 'nodes', item });
+      } else if (kind === 'anchor') {
+        const item: OverlayAnchor = { id: itemId, pose };
+        history.run({ kind: 'add', collection: 'anchors', item });
+      } else {
+        const item: OverlayEquipment = {
+          id: itemId,
+          equipment_type: equipmentTypes[0] ?? 'Charger',
+          pose,
+        };
+        history.run({ kind: 'add', collection: 'equipments', item });
+      }
+      setSelection({ kind, id: itemId });
     },
-    [history, selectedZone],
+    [history, equipmentTypes],
   );
+
+  const handleLink = useCallback(
+    (from: string, to: string) => {
+      const item: OverlayLink = { id: crypto.randomUUID(), from, to, direction: 'Bidirectional' };
+      history.run({ kind: 'add', collection: 'links', item });
+      setSelection({ kind: 'link', id: item.id });
+    },
+    [history],
+  );
+
+  const handleMove = useCallback(
+    (kind: PlaceKind, itemId: string, after: OverlayPose) => {
+      const current = history.doc;
+      const before =
+        kind === 'node'
+          ? current.nodes.find((n) => n.id === itemId)?.position
+          : kind === 'anchor'
+            ? current.anchors.find((a) => a.id === itemId)?.pose
+            : current.equipments.find((e) => e.id === itemId)?.pose;
+      if (!before) return;
+      // OL 이 점을 이미 옮겨놨다. 딸린 링크 선은 문서 파생이라 즉시 따라온다.
+      history.run(
+        { kind: 'move', collection: `${kind}s` as const, id: itemId, before, after },
+        { canvasAlreadyUpdated: true },
+      );
+    },
+    [history],
+  );
+
+  const handleDelete = useCallback(() => {
+    if (!selection || !selected) return;
+    if (selection.kind === 'node') {
+      history.run(deleteNodeCommand(history.doc, selected as OverlayNode));
+    } else {
+      const collection = `${selection.kind}s` as const;
+      const items = history.doc[collection] as { id: string }[];
+      const index = items.findIndex((it) => it.id === selection.id);
+      if (index < 0) return;
+      // 컬렉션과 항목 타입은 selection.kind 로 이미 맞다 — 유니언 좁히기용 캐스트.
+      history.run({
+        kind: 'delete',
+        collection,
+        item: selected,
+        index,
+      } as Parameters<typeof history.run>[0]);
+    }
+    setSelection(null);
+  }, [history, selection, selected]);
 
   const handleSave = useCallback(async () => {
     const outcome = await overlay.save(history.doc);
@@ -147,18 +295,38 @@ export default function LayoutEditorView() {
         history.redo();
         return;
       }
+      if (mod) return;
+      const key = event.key.toLowerCase();
+      // 측정·선택은 읽기 전용에서도 쓸 수 있는 조회 도구다.
+      if (key === 'v' || key === 'm') {
+        setTool(TOOL_SHORTCUTS[key]);
+        return;
+      }
       if (readOnly) return;
-      if (event.key === 'Delete') handleDeleteZone();
-      if (event.key.toLowerCase() === 'v') setTool('select');
-      if (event.key.toLowerCase() === 'z' && !mod) setTool('zone');
+      if (event.key === 'Delete') handleDelete();
+      const shortcutTool = TOOL_SHORTCUTS[key];
+      if (shortcutTool) setTool(shortcutTool);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [history, handleDeleteZone, readOnly]);
+  }, [history, handleDelete, readOnly]);
 
   if (!id) return null;
 
-  const zoneCount = history.doc.zones.length;
+  const counts: Record<OverlayLayerKey, number> = {
+    zones: doc.zones.length,
+    links: doc.links.length,
+    nodes: doc.nodes.length,
+    anchors: doc.anchors.length,
+    equipments: doc.equipments.length,
+  };
+
+  const hintKey =
+    tool === 'zone'
+      ? 'drawing'
+      : tool === 'select'
+        ? 'idle'
+        : tool; // node·link·anchor·equipment·measure 는 도구명 그대로 힌트 키.
 
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }}>
@@ -262,7 +430,7 @@ export default function LayoutEditorView() {
       )}
 
       <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
-        {/* 도구 레일 — 9종 전부 자리를 잡되 후속 6종은 잠금 */}
+        {/* 도구 레일 — 9종. 조회 도구(선택·측정)는 읽기 전용에서도 산다 */}
         <Stack
           alignItems="center"
           spacing={1}
@@ -277,7 +445,8 @@ export default function LayoutEditorView() {
         >
           {EDITOR_TOOLS.map((entry) => {
             const Icon = entry.icon;
-            const locked = !entry.available || readOnly;
+            const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
+            const locked = !entry.available || (readOnly && !viewOnlyTool);
             const active = !locked && entry.id === tool;
             return (
               <Stack key={entry.id} alignItems="center" spacing={0.25}>
@@ -297,8 +466,8 @@ export default function LayoutEditorView() {
                       disabled={locked}
                       color={active ? 'primary' : 'default'}
                       onClick={() => {
-                        if (entry.id === 'delete') handleDeleteZone();
-                        else if (entry.id === 'select' || entry.id === 'zone') setTool(entry.id);
+                        if (entry.id === 'delete') handleDelete();
+                        else if (entry.id !== 'coordinate') setTool(entry.id);
                       }}
                       sx={{
                         width: 40,
@@ -319,7 +488,7 @@ export default function LayoutEditorView() {
           })}
         </Stack>
 
-        {/* 레이어 패널 — 배경(잠금) / 오버레이 */}
+        {/* 레이어 패널 — 배경(잠금) / 오버레이 5종(가시성 토글 + 개수) */}
         <Stack
           spacing={0.25}
           sx={{
@@ -338,7 +507,7 @@ export default function LayoutEditorView() {
               {t('layoutEditor.layers.background')}
             </Typography>
           </Stack>
-          {['drawing', 'walls'].map((key) => (
+          {(['drawing', 'walls'] as const).map((key) => (
             <Stack key={key} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.75, opacity: 0.7 }}>
               <VisibilityIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
@@ -350,36 +519,55 @@ export default function LayoutEditorView() {
           <Typography variant="overline" color="text.disabled" sx={{ mt: 2 }}>
             {t('layoutEditor.layers.overlay')}
           </Typography>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{ px: 1, py: 0.75, borderRadius: 1, bgcolor: 'action.selected' }}
-          >
-            <VisibilityIcon sx={{ fontSize: 15, color: 'primary.main' }} />
-            <Typography variant="body2" fontWeight={600} sx={{ flex: 1 }}>
-              {t('layoutEditor.layers.zones')}
-            </Typography>
-            <Typography
-              variant="caption"
-              fontWeight={700}
-              color="primary.main"
-              data-testid="zone-layer-count"
-            >
-              {zoneCount}
-            </Typography>
-          </Stack>
-          {FUTURE_OVERLAY_LAYERS.map((key) => (
-            <Stack key={key} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.75, opacity: 0.45 }}>
-              <VisibilityOffIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-              <Typography variant="body2" color="text.disabled" sx={{ flex: 1 }}>
-                {t(`layoutEditor.layers.${key}`)}
-              </Typography>
-              <Typography variant="caption" color="text.disabled">
-                0
-              </Typography>
-            </Stack>
-          ))}
+          {OVERLAY_LAYER_KEYS.map((key) => {
+            const visible = visibility[key];
+            const activeLayer = selection && `${selection.kind}s` === key;
+            return (
+              <Stack
+                key={key}
+                direction="row"
+                alignItems="center"
+                spacing={1}
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  borderRadius: 1,
+                  bgcolor: activeLayer ? 'action.selected' : undefined,
+                  opacity: visible ? 1 : 0.45,
+                }}
+              >
+                <IconButton
+                  size="small"
+                  aria-label={t('layoutEditor.layers.toggle', {
+                    name: t(`layoutEditor.layers.${key}`),
+                  })}
+                  onClick={() => setVisibility((prev) => ({ ...prev, [key]: !prev[key] }))}
+                >
+                  {visible ? (
+                    <VisibilityIcon sx={{ fontSize: 15, color: activeLayer ? 'primary.main' : 'text.secondary' }} />
+                  ) : (
+                    <VisibilityOffIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+                  )}
+                </IconButton>
+                <Typography
+                  variant="body2"
+                  fontWeight={activeLayer ? 600 : 400}
+                  sx={{ flex: 1 }}
+                  color={visible ? 'text.primary' : 'text.disabled'}
+                >
+                  {t(`layoutEditor.layers.${key}`)}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  fontWeight={700}
+                  color={counts[key] > 0 ? 'primary.main' : 'text.disabled'}
+                  data-testid={`${key}-layer-count`}
+                >
+                  {counts[key]}
+                </Typography>
+              </Stack>
+            );
+          })}
         </Stack>
 
         {/* 캔버스 */}
@@ -390,14 +578,19 @@ export default function LayoutEditorView() {
             </Stack>
           ) : (
             <LayoutCanvas
-              zones={history.doc.zones}
-              selectedZoneId={selectedZoneId}
+              doc={doc}
+              selection={selection}
               renderKey={history.renderKey}
               tool={tool}
               readOnly={readOnly}
-              onSelectZone={setSelectedZoneId}
+              visibility={visibility}
+              onSelect={setSelection}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}
+              onPlace={handlePlace}
+              onMove={handleMove}
+              onLink={handleLink}
+              onMeasure={setMeasure}
               onPointerMove={setPointer}
               onResolutionChange={setResolution}
             />
@@ -433,14 +626,12 @@ export default function LayoutEditorView() {
                 fontWeight: 600,
               }}
             >
-              {tool === 'zone'
-                ? t('layoutEditor.hint.drawing')
-                : t('layoutEditor.hint.idle', { name: pin.mapName })}
+              {t(`layoutEditor.hint.${hintKey}`, { name: pin.mapName })}
             </Typography>
           )}
         </Box>
 
-        {/* 속성 패널 */}
+        {/* 속성 패널 — 선택 종류별 형태 */}
         <Stack
           spacing={1.5}
           sx={{
@@ -473,14 +664,22 @@ export default function LayoutEditorView() {
             </Stack>
           )}
 
-          {selectedZone ? (
+          {selectedZone && (
             <>
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
                 value={selectedZone.name}
                 disabled={readOnly}
-                onChange={(event) => handleEditZone({ name: event.target.value })}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'zones',
+                    id: selectedZone.id,
+                    before: { name: selectedZone.name },
+                    after: { name: event.target.value },
+                  })
+                }
               />
               <TextField
                 select
@@ -489,7 +688,13 @@ export default function LayoutEditorView() {
                 value={selectedZone.taxonomy}
                 disabled={readOnly}
                 onChange={(event) =>
-                  handleEditZone({ taxonomy: event.target.value as ZoneTaxonomy })
+                  history.run({
+                    kind: 'edit',
+                    collection: 'zones',
+                    id: selectedZone.id,
+                    before: { taxonomy: selectedZone.taxonomy },
+                    after: { taxonomy: event.target.value as ZoneTaxonomy },
+                  })
                 }
               >
                 {ZONE_TAXONOMY.map((value) => (
@@ -498,29 +703,251 @@ export default function LayoutEditorView() {
                   </MenuItem>
                 ))}
               </TextField>
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                sx={{ px: 1.25, py: 1, borderRadius: 1, bgcolor: 'action.hover' }}
-              >
-                <Typography variant="caption" color="text.secondary">
-                  {t('layoutEditor.properties.vertices')}
-                </Typography>
-                <Typography variant="body2" fontWeight={600}>
-                  {selectedZone.polygon.length}
-                </Typography>
-              </Stack>
-              <Button
-                variant="outlined"
-                color="error"
-                size="small"
-                startIcon={<DeleteOutlineIcon />}
-                disabled={readOnly}
-                onClick={handleDeleteZone}
-              >
-                {t('layoutEditor.properties.delete')}
-              </Button>
+              <PropertyRow
+                label={t('layoutEditor.properties.vertices')}
+                value={String(selectedZone.polygon.length)}
+              />
             </>
+          )}
+
+          {selectedNode && (
+            <>
+              <TextField
+                size="small"
+                label={t('layoutEditor.properties.name')}
+                value={selectedNode.label ?? ''}
+                disabled={readOnly}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'nodes',
+                    id: selectedNode.id,
+                    before: { label: selectedNode.label },
+                    after: { label: event.target.value || undefined },
+                  })
+                }
+              />
+              <Autocomplete
+                multiple
+                freeSolo
+                size="small"
+                options={NODE_CONSTRAINT_OPTIONS}
+                value={selectedNode.constraints}
+                disabled={readOnly}
+                onChange={(_, value) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'nodes',
+                    id: selectedNode.id,
+                    before: { constraints: selectedNode.constraints },
+                    after: { constraints: [...new Set(value)] },
+                  })
+                }
+                renderTags={(value, getTagProps) =>
+                  value.map((option, index) => (
+                    <Chip size="small" label={option} {...getTagProps({ index })} key={option} />
+                  ))
+                }
+                renderInput={(params) => (
+                  <TextField {...params} label={t('layoutEditor.properties.constraints')} />
+                )}
+              />
+              <PropertyRow
+                label={t('layoutEditor.properties.position')}
+                value={`${selectedNode.position.x.toFixed(2)}, ${selectedNode.position.y.toFixed(2)} m`}
+              />
+            </>
+          )}
+
+          {selectedLink && (
+            <>
+              <PropertyRow
+                label={t('layoutEditor.properties.from')}
+                value={nodeName(selectedLink.from)}
+              />
+              <PropertyRow label={t('layoutEditor.properties.to')} value={nodeName(selectedLink.to)} />
+              <TextField
+                select
+                size="small"
+                label={t('layoutEditor.properties.direction')}
+                value={selectedLink.direction}
+                disabled={readOnly}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'links',
+                    id: selectedLink.id,
+                    before: { direction: selectedLink.direction },
+                    after: { direction: event.target.value as LinkDirection },
+                  })
+                }
+              >
+                {LINK_DIRECTIONS.map((value) => (
+                  <MenuItem key={value} value={value}>
+                    {t(`layoutEditor.direction.${value}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                size="small"
+                type="number"
+                label={t('layoutEditor.properties.speedLimit')}
+                value={selectedLink.speed_limit ?? ''}
+                disabled={readOnly}
+                inputProps={{ min: 0, step: 0.1 }}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  const parsed = raw === '' ? undefined : Math.max(0, Number(raw));
+                  history.run({
+                    kind: 'edit',
+                    collection: 'links',
+                    id: selectedLink.id,
+                    before: { speed_limit: selectedLink.speed_limit },
+                    after: { speed_limit: parsed },
+                  });
+                }}
+              />
+              <TextField
+                size="small"
+                type="number"
+                label={t('layoutEditor.properties.cost')}
+                value={selectedLink.cost ?? ''}
+                disabled={readOnly}
+                inputProps={{ min: 0, step: 0.1 }}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  const parsed = raw === '' ? undefined : Math.max(0, Number(raw));
+                  history.run({
+                    kind: 'edit',
+                    collection: 'links',
+                    id: selectedLink.id,
+                    before: { cost: selectedLink.cost },
+                    after: { cost: parsed },
+                  });
+                }}
+              />
+            </>
+          )}
+
+          {selectedAnchor && (
+            <>
+              <TextField
+                size="small"
+                label={t('layoutEditor.properties.name')}
+                value={selectedAnchor.label ?? ''}
+                disabled={readOnly}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'anchors',
+                    id: selectedAnchor.id,
+                    before: { label: selectedAnchor.label },
+                    after: { label: event.target.value || undefined },
+                  })
+                }
+              />
+              <TextField
+                size="small"
+                type="number"
+                label={t('layoutEditor.properties.theta')}
+                value={degOf(selectedAnchor.pose.theta)}
+                disabled={readOnly}
+                inputProps={{ step: 15 }}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'move',
+                    collection: 'anchors',
+                    id: selectedAnchor.id,
+                    before: selectedAnchor.pose,
+                    after: { ...selectedAnchor.pose, theta: radOf(Number(event.target.value) || 0) },
+                  })
+                }
+              />
+              <PropertyRow
+                label={t('layoutEditor.properties.position')}
+                value={`${selectedAnchor.pose.x.toFixed(2)}, ${selectedAnchor.pose.y.toFixed(2)} m`}
+              />
+            </>
+          )}
+
+          {selectedEquipment && (
+            <>
+              <TextField
+                size="small"
+                label={t('layoutEditor.properties.name')}
+                value={selectedEquipment.label ?? ''}
+                disabled={readOnly}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'equipments',
+                    id: selectedEquipment.id,
+                    before: { label: selectedEquipment.label },
+                    after: { label: event.target.value || undefined },
+                  })
+                }
+              />
+              <TextField
+                select
+                size="small"
+                label={t('layoutEditor.properties.equipmentType')}
+                value={selectedEquipment.equipment_type}
+                disabled={readOnly}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'equipments',
+                    id: selectedEquipment.id,
+                    before: { equipment_type: selectedEquipment.equipment_type },
+                    after: { equipment_type: event.target.value },
+                  })
+                }
+              >
+                {/* 서버 목록 밖 저장값도 원문 유지(058C 규칙) — 목록에 합쳐 노출 */}
+                {[...new Set([...equipmentTypes, selectedEquipment.equipment_type])].map((value) => (
+                  <MenuItem key={value} value={value}>
+                    {value}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                size="small"
+                type="number"
+                label={t('layoutEditor.properties.theta')}
+                value={degOf(selectedEquipment.pose.theta)}
+                disabled={readOnly}
+                inputProps={{ step: 15 }}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'move',
+                    collection: 'equipments',
+                    id: selectedEquipment.id,
+                    before: selectedEquipment.pose,
+                    after: {
+                      ...selectedEquipment.pose,
+                      theta: radOf(Number(event.target.value) || 0),
+                    },
+                  })
+                }
+              />
+              <PropertyRow
+                label={t('layoutEditor.properties.position')}
+                value={`${selectedEquipment.pose.x.toFixed(2)}, ${selectedEquipment.pose.y.toFixed(2)} m`}
+              />
+            </>
+          )}
+
+          {selected ? (
+            <Button
+              variant="outlined"
+              color="error"
+              size="small"
+              startIcon={<DeleteOutlineIcon />}
+              disabled={readOnly}
+              onClick={handleDelete}
+            >
+              {t('layoutEditor.properties.delete')}
+            </Button>
           ) : (
             <Stack
               alignItems="center"
@@ -560,6 +987,16 @@ export default function LayoutEditorView() {
         <Typography variant="caption" color="text.secondary" noWrap>
           {t('layoutEditor.status.zoom', { scale: formatScale(resolution) })}
         </Typography>
+        {measure !== null && (
+          <>
+            <Typography variant="caption" color="text.disabled">
+              ·
+            </Typography>
+            <Typography variant="caption" color="text.secondary" noWrap>
+              {t('layoutEditor.status.measure', { meters: measure.toFixed(2) })}
+            </Typography>
+          </>
+        )}
         <Typography variant="caption" color="text.disabled">
           ·
         </Typography>
@@ -569,9 +1006,32 @@ export default function LayoutEditorView() {
                 name: selectedZone.name,
                 vertices: selectedZone.polygon.length,
               })
-            : t('layoutEditor.status.noSelection')}
+            : selection && selectionName
+              ? t('layoutEditor.status.selectionGeneric', {
+                  kind: t(`layoutEditor.status.kind.${selection.kind}`),
+                  name: selectionName,
+                })
+              : t('layoutEditor.status.noSelection')}
         </Typography>
       </Stack>
+    </Stack>
+  );
+}
+
+/** 읽기 전용 속성 행 — 시안의 회색 요약 박스 문법. */
+function PropertyRow({ label, value }: { label: string; value: string }) {
+  return (
+    <Stack
+      direction="row"
+      justifyContent="space-between"
+      sx={{ px: 1.25, py: 1, borderRadius: 1, bgcolor: 'action.hover' }}
+    >
+      <Typography variant="caption" color="text.secondary">
+        {label}
+      </Typography>
+      <Typography variant="body2" fontWeight={600}>
+        {value}
+      </Typography>
     </Stack>
   );
 }

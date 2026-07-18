@@ -2,9 +2,14 @@
  * 오버레이 문서 타입 + 존 분류 (ADR-020 축1, domain_model §ZoneTaxonomy).
  *
  * 서버 계약은 `GET/PUT /solutions/{id}/overlay` 단일 문서다. `data` 는 열린
- * 봉투이고 이번 슬라이스(TASK-059A)는 `zones` 만 다룬다 — 노드·링크·앵커·장비는
- * 같은 봉투에 키를 추가하며 자란다. **서버가 모르는 키는 저장 시 보존해야
- * 한다**(058D 이후 이 프레임의 규칙: 폼이 못 보는 값은 원본 유지).
+ * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·앵커·장비 배치를 담는다.
+ * **서버가 모르는 키는 저장 시 보존해야 한다**(058D 이후 이 프레임의 규칙:
+ * 폼이 못 보는 값은 원본 유지).
+ *
+ * 새 오버레이 종류의 형태는 `core/probe-world/src/entity.rs` 의 캐노니컬
+ * 엔티티(RouteNode·RouteLink·Anchor·Equipment)를 그대로 따른다 — 후속
+ * 합성(overlay → World IR)이 필드 변환 없이 매핑되게 하려는 의도. 존만 예외로
+ * 059A 에서 확정한 `name`/`taxonomy`(운영 용도축) 형태를 유지한다.
  */
 
 /** 운영 용도 축 6종. 서버 `overlays::ZONE_TAXONOMY` 와 같은 순서·같은 값. */
@@ -26,6 +31,13 @@ export function isZoneTaxonomy(value: unknown): value is ZoneTaxonomy {
 /** 폴리곤 정점 — 배경과 같은 m 평면 좌표. */
 export type Vertex = [number, number];
 
+/** probe-world `Pose` — theta 는 수학 관례 CCW 라디안. */
+export interface OverlayPose {
+  x: number;
+  y: number;
+  theta: number;
+}
+
 export interface OverlayZone {
   id: string;
   name: string;
@@ -34,24 +46,104 @@ export interface OverlayZone {
   polygon: Vertex[];
 }
 
+/** probe-world `RouteNode` — position 은 Pose(노드 정렬 방향 포함). */
+export interface OverlayNode {
+  id: string;
+  label?: string;
+  position: OverlayPose;
+  constraints: string[];
+}
+
+/** probe-world `Direction` — serde 기본 표기(PascalCase) 그대로. */
+export const LINK_DIRECTIONS = ['Forward', 'Backward', 'Bidirectional'] as const;
+
+export type LinkDirection = (typeof LINK_DIRECTIONS)[number];
+
+export function isLinkDirection(value: unknown): value is LinkDirection {
+  return typeof value === 'string' && (LINK_DIRECTIONS as readonly string[]).includes(value);
+}
+
+/** probe-world `RouteLink`. from/to 는 같은 문서의 노드 id. */
+export interface OverlayLink {
+  id: string;
+  from: string;
+  to: string;
+  direction: LinkDirection;
+  speed_limit?: number;
+  cost?: number;
+}
+
+/** probe-world `Anchor` (workspace 폴리곤은 후속). */
+export interface OverlayAnchor {
+  id: string;
+  label?: string;
+  pose: OverlayPose;
+}
+
 /**
- * 오버레이 문서. `zones` 외의 키는 파싱하지 않고 그대로 들고 다니다가 저장 시
- * 되돌려준다 — 이번 슬라이스가 모르는 오버레이 종류를 지우지 않기 위해서.
+ * probe-world `Equipment` 배치. `equipment_type` 은 기준정보 장비 타입
+ * (`GET /equipment-types`) 유래지만 목록 밖 값도 원문 유지한다(058C 규칙).
+ * `properties` 동적 폼은 이월 — 파싱하지 않고 원문을 들고 다닌다.
+ */
+export interface OverlayEquipment {
+  id: string;
+  label?: string;
+  equipment_type: string;
+  pose: OverlayPose;
+  properties?: unknown;
+}
+
+/**
+ * 오버레이 문서. 아는 컬렉션 5종 외의 키는 파싱하지 않고 그대로 들고 다니다가
+ * 저장 시 되돌려준다 — 이 슬라이스가 모르는 오버레이 종류를 지우지 않기 위해서.
  */
 export interface OverlayDocument {
   zones: OverlayZone[];
-  /** `zones` 를 제외한 원본 키들 (서버가 이미 갖고 있을 수 있는 것). */
+  nodes: OverlayNode[];
+  links: OverlayLink[];
+  anchors: OverlayAnchor[];
+  equipments: OverlayEquipment[];
+  /** 컬렉션 5종을 제외한 원본 키들 (서버가 이미 갖고 있을 수 있는 것). */
   preserved: Record<string, unknown>;
 }
 
-export const EMPTY_OVERLAY: OverlayDocument = { zones: [], preserved: {} };
+export const EMPTY_OVERLAY: OverlayDocument = {
+  zones: [],
+  nodes: [],
+  links: [],
+  anchors: [],
+  equipments: [],
+  preserved: {},
+};
 
-/** 서버 응답의 열린 `data` 를 편집기 모델로. 형태가 어긋난 존은 조용히 버린다. */
+function parseArray<T>(raw: unknown, parse: (item: unknown) => T[]): T[] {
+  return Array.isArray(raw) ? raw.flatMap(parse) : [];
+}
+
+/** 서버 응답의 열린 `data` 를 편집기 모델로. 형태가 어긋난 항목은 조용히 버린다. */
 export function parseOverlay(data: unknown): OverlayDocument {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return EMPTY_OVERLAY;
-  const { zones: rawZones, ...preserved } = data as Record<string, unknown>;
-  const zones = Array.isArray(rawZones) ? rawZones.flatMap(parseZone) : [];
-  return { zones, preserved };
+  const {
+    zones: rawZones,
+    nodes: rawNodes,
+    links: rawLinks,
+    anchors: rawAnchors,
+    equipments: rawEquipments,
+    ...preserved
+  } = data as Record<string, unknown>;
+
+  const nodes = parseArray(rawNodes, parseNode);
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  return {
+    zones: parseArray(rawZones, parseZone),
+    nodes,
+    // 끊어진 링크(없는 노드 참조)는 그릴 수 없다 — 서버는 422 로 거부하지만,
+    // 외부에서 쓰인 문서가 들어올 수 있으므로 읽기는 관대하게 버린다.
+    links: parseArray(rawLinks, parseLink).filter((l) => nodeIds.has(l.from) && nodeIds.has(l.to)),
+    anchors: parseArray(rawAnchors, parseAnchor),
+    equipments: parseArray(rawEquipments, parseEquipment),
+    preserved,
+  };
 }
 
 function parseZone(raw: unknown): OverlayZone[] {
@@ -69,7 +161,82 @@ function parseZone(raw: unknown): OverlayZone[] {
   return [{ id: z.id, name: typeof z.name === 'string' ? z.name : '', taxonomy: z.taxonomy, polygon }];
 }
 
+function parsePose(raw: unknown): OverlayPose | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.x !== 'number' || typeof p.y !== 'number') return null;
+  return { x: p.x, y: p.y, theta: typeof p.theta === 'number' ? p.theta : 0 };
+}
+
+function parseLabel(raw: unknown): { label?: string } {
+  return typeof raw === 'string' && raw ? { label: raw } : {};
+}
+
+function parseNode(raw: unknown): OverlayNode[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const n = raw as Record<string, unknown>;
+  if (typeof n.id !== 'string' || !n.id) return [];
+  const position = parsePose(n.position);
+  if (!position) return [];
+  const constraints = Array.isArray(n.constraints)
+    ? n.constraints.filter((c): c is string => typeof c === 'string')
+    : [];
+  return [{ id: n.id, ...parseLabel(n.label), position, constraints }];
+}
+
+function parseLink(raw: unknown): OverlayLink[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const l = raw as Record<string, unknown>;
+  if (typeof l.id !== 'string' || !l.id) return [];
+  if (typeof l.from !== 'string' || !l.from || typeof l.to !== 'string' || !l.to) return [];
+  if (!isLinkDirection(l.direction)) return [];
+  return [
+    {
+      id: l.id,
+      from: l.from,
+      to: l.to,
+      direction: l.direction,
+      ...(typeof l.speed_limit === 'number' ? { speed_limit: l.speed_limit } : {}),
+      ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
+    },
+  ];
+}
+
+function parseAnchor(raw: unknown): OverlayAnchor[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const a = raw as Record<string, unknown>;
+  if (typeof a.id !== 'string' || !a.id) return [];
+  const pose = parsePose(a.pose);
+  if (!pose) return [];
+  return [{ id: a.id, ...parseLabel(a.label), pose }];
+}
+
+function parseEquipment(raw: unknown): OverlayEquipment[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const e = raw as Record<string, unknown>;
+  if (typeof e.id !== 'string' || !e.id) return [];
+  if (typeof e.equipment_type !== 'string' || !e.equipment_type) return [];
+  const pose = parsePose(e.pose);
+  if (!pose) return [];
+  return [
+    {
+      id: e.id,
+      ...parseLabel(e.label),
+      equipment_type: e.equipment_type,
+      pose,
+      ...('properties' in e ? { properties: e.properties } : {}),
+    },
+  ];
+}
+
 /** 편집기 모델을 서버 `data` 봉투로. 모르는 키는 그대로 돌려준다. */
 export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> {
-  return { ...doc.preserved, zones: doc.zones };
+  return {
+    ...doc.preserved,
+    zones: doc.zones,
+    nodes: doc.nodes,
+    links: doc.links,
+    anchors: doc.anchors,
+    equipments: doc.equipments,
+  };
 }

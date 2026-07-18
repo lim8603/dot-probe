@@ -661,12 +661,26 @@
     "conflictReload": "重新加载",
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
-      "idle": "在背景 {{name}} 上编辑叠加层"
+      "idle": "在背景 {{name}} 上编辑叠加层",
+      "node": "点击放置节点，Esc 取消",
+      "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
+      "anchor": "点击放置锚点，Esc 取消",
+      "equipment": "点击放置设备，Esc 取消",
+      "measure": "点击两个点测量距离"
     },
     "status": {
       "zoom": "缩放 {{scale}}",
       "selection": "已选择：区域「{{name}}」（{{vertices}} 个顶点）",
-      "noSelection": "已选择：无"
+      "selectionGeneric": "已选择：{{kind}}「{{name}}」",
+      "noSelection": "已选择：无",
+      "measure": "距离：{{meters}} m",
+      "kind": {
+        "zone": "区域",
+        "node": "节点",
+        "link": "链路",
+        "anchor": "锚点",
+        "equipment": "设备"
+      }
     },
     "tools": {
       "select": "选择",
@@ -689,15 +703,30 @@
       "nodes": "节点",
       "links": "链路",
       "anchors": "锚点",
-      "equipments": "设备"
+      "equipments": "设备",
+      "toggle": "切换{{name}}显示"
     },
     "properties": {
       "title": "属性",
       "name": "名称",
       "taxonomy": "分类",
       "vertices": "顶点数",
-      "delete": "删除区域",
+      "constraints": "约束",
+      "position": "位置",
+      "from": "起始节点",
+      "to": "结束节点",
+      "direction": "方向",
+      "speedLimit": "限速 (m/s)",
+      "cost": "成本",
+      "theta": "朝向角 (°)",
+      "equipmentType": "设备类型",
+      "delete": "删除所选",
       "empty": "请选择对象，或选择工具开始绘制"
+    },
+    "direction": {
+      "Forward": "正向",
+      "Backward": "反向",
+      "Bidirectional": "双向"
     },
     "taxonomy": {
       "work": "作业区",

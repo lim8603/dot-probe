@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyCommand,
+  deleteNodeCommand,
+  revertCommand,
+  type EditorCommand,
+} from './editorCommands';
+import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from './overlayTypes';
+
+const pose = (x: number, y: number, theta = 0) => ({ x, y, theta });
+const node = (id: string, x = 0, y = 0): OverlayNode => ({
+  id,
+  position: pose(x, y),
+  constraints: [],
+});
+
+function docWith(partial: Partial<OverlayDocument>): OverlayDocument {
+  return { ...EMPTY_OVERLAY, ...partial };
+}
+
+describe('apply/revert 대칭성', () => {
+  it('add → revert 는 원문서로 돌아온다', () => {
+    const doc = docWith({});
+    const command: EditorCommand = { kind: 'add', collection: 'nodes', item: node('n1') };
+    const applied = applyCommand(doc, command);
+    expect(applied.nodes).toHaveLength(1);
+    expect(revertCommand(applied, command)).toEqual(doc);
+  });
+
+  it('delete revert 는 원래 자리(index)로 되돌린다', () => {
+    const doc = docWith({ nodes: [node('a'), node('b'), node('c')] });
+    const command: EditorCommand = {
+      kind: 'delete',
+      collection: 'nodes',
+      item: doc.nodes[1],
+      index: 1,
+    };
+    const applied = applyCommand(doc, command);
+    expect(applied.nodes.map((n) => n.id)).toEqual(['a', 'c']);
+    expect(revertCommand(applied, command).nodes.map((n) => n.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('move 는 노드=position, 앵커=pose 키에 쓴다', () => {
+    const doc = docWith({
+      nodes: [node('n1', 1, 1)],
+      anchors: [{ id: 'a1', pose: pose(0, 0) }],
+    });
+    const moveNode: EditorCommand = {
+      kind: 'move',
+      collection: 'nodes',
+      id: 'n1',
+      before: pose(1, 1),
+      after: pose(9, 9),
+    };
+    const moveAnchor: EditorCommand = {
+      kind: 'move',
+      collection: 'anchors',
+      id: 'a1',
+      before: pose(0, 0),
+      after: pose(2, 2, 1.5),
+    };
+    const applied = applyCommand(applyCommand(doc, moveNode), moveAnchor);
+    expect(applied.nodes[0].position).toEqual(pose(9, 9));
+    expect(applied.anchors[0].pose).toEqual(pose(2, 2, 1.5));
+    expect(revertCommand(revertCommand(applied, moveAnchor), moveNode)).toEqual(doc);
+  });
+
+  it('edit 는 부분 패치를 전후로 보관한다', () => {
+    const doc = docWith({
+      links: [{ id: 'l1', from: 'a', to: 'b', direction: 'Bidirectional', speed_limit: 2 }],
+    });
+    const command: EditorCommand = {
+      kind: 'edit',
+      collection: 'links',
+      id: 'l1',
+      before: { direction: 'Bidirectional', speed_limit: 2 },
+      after: { direction: 'Forward', speed_limit: undefined },
+    };
+    const applied = applyCommand(doc, command);
+    expect(applied.links[0].direction).toBe('Forward');
+    expect(applied.links[0].speed_limit).toBeUndefined();
+    const reverted = revertCommand(applied, command);
+    expect(reverted.links[0].direction).toBe('Bidirectional');
+    expect(reverted.links[0].speed_limit).toBe(2);
+  });
+});
+
+describe('deleteNodeCommand — 딸린 링크 동반 삭제', () => {
+  it('노드를 지우면 그 노드를 물고 있는 링크가 전부 함께 지워진다', () => {
+    const doc = docWith({
+      nodes: [node('a'), node('b'), node('c')],
+      links: [
+        { id: 'ab', from: 'a', to: 'b', direction: 'Forward' },
+        { id: 'bc', from: 'b', to: 'c', direction: 'Forward' },
+        { id: 'ca', from: 'c', to: 'a', direction: 'Forward' },
+      ],
+    });
+    const command = deleteNodeCommand(doc, doc.nodes[1]);
+    const applied = applyCommand(doc, command);
+    expect(applied.nodes.map((n) => n.id)).toEqual(['a', 'c']);
+    expect(applied.links.map((l) => l.id)).toEqual(['ca']);
+  });
+
+  it('undo 하면 노드·링크가 원래 순서로 복원된다 (batch 역순 revert)', () => {
+    const doc = docWith({
+      nodes: [node('a'), node('b')],
+      links: [
+        { id: 'ab', from: 'a', to: 'b', direction: 'Forward' },
+        { id: 'ba', from: 'b', to: 'a', direction: 'Backward' },
+      ],
+    });
+    const command = deleteNodeCommand(doc, doc.nodes[0]);
+    const applied = applyCommand(doc, command);
+    expect(applied.links).toHaveLength(0);
+    expect(revertCommand(applied, command)).toEqual(doc);
+  });
+
+  it('링크가 없으면 단일 delete 명령이다 (batch 아님)', () => {
+    const doc = docWith({ nodes: [node('solo')] });
+    const command = deleteNodeCommand(doc, doc.nodes[0]);
+    expect(command.kind).toBe('delete');
+  });
+});

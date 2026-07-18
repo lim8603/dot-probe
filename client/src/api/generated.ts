@@ -140,7 +140,14 @@ export interface components {
             updated_at: string;
         };
         Overlay: {
-            /** @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ] }` */
+            /**
+             * @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
+             *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
+             *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
+             *        "anchors": [ { id, label?, pose: { x, y, theta } } ],
+             *        "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
+             *     — 노드·링크·앵커·장비 형태는 `probe_world::entity` 캐노니컬을 따른다.
+             */
             data: unknown;
             /** Format: uuid */
             solution_id: string;

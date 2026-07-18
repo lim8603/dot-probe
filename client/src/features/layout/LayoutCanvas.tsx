@@ -1,22 +1,23 @@
 /**
  * OpenLayers 캔버스 — 배경(읽기 전용) 위에 솔루션 오버레이를 렌더/편집한다.
  *
- * **ADR-023 이후 OL 을 실제로 쓰는 첫 코드.** 좌표계는 비지리 미터(투영 변환
- * 없음), 줌 계단은 배경 타일 피라미드와 같은 해상도 배열이다 —
- * `mapProjection.ts` 참조. 편집은 OL 내장 `Draw`/`Modify`/`Snap` 을 쓴다(외부
- * 플러그인 없음 — ADR-023 결정 요인).
+ * 좌표계는 비지리 미터(투영 변환 없음), 줌 계단은 배경 타일 피라미드와 같은
+ * 해상도 배열이다 — `mapProjection.ts` 참조. 편집은 OL 내장 `Draw`/`Modify`/
+ * `Snap` 을 쓴다(외부 플러그인 없음 — ADR-023 결정 요인).
  *
  * 배경은 지금 **플레이스홀더 벡터**(현장 경계 + 벽 몇 개)다. 서버 타일 생성
  * 파이프라인이 생기면 이 레이어만 `TileLayer` + `createMapTileGrid()` 로
  * 바뀌고 나머지는 그대로다.
  *
- * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: `renderKey` 가 바뀐 렌더에서만
- * 존 피처를 다시 만든다. 정점 드래그 직후에는 OL 이 이미 피처를 고쳐놨으므로
- * 재생성하지 않는다(진행 중 상호작용이 끊긴다).
+ * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: 존·노드·앵커·장비 피처는
+ * `renderKey` 가 바뀐 렌더에서만 다시 만든다 — 드래그 직후에는 OL 이 이미
+ * 피처를 고쳐놨으므로 재생성하지 않는다(진행 중 상호작용이 끊긴다). 예외가
+ * **링크**다: 링크 선은 노드 위치에서 **파생**되므로 문서가 바뀔 때마다 다시
+ * 그린다 — 노드를 끌면 딸린 선이 즉시 따라와야 한다.
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Box, useTheme } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { alpha, type Theme } from '@mui/material/styles';
 import OlMap from 'ol/Map';
 import View from 'ol/View';
 import Feature from 'ol/Feature';
@@ -26,7 +27,8 @@ import VectorSource from 'ol/source/Vector';
 import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
-import { Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
+import OverviewMap from 'ol/control/OverviewMap';
+import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
 
@@ -36,26 +38,53 @@ import {
   extentCenter,
   pyramidResolutions,
 } from './mapProjection';
-import type { OverlayZone, Vertex, ZoneTaxonomy } from './overlayTypes';
+import type { OverlayLayerKey } from './editorTools';
+import type {
+  OverlayDocument,
+  OverlayPose,
+  Vertex,
+  ZoneTaxonomy,
+} from './overlayTypes';
 
-export type EditorTool = 'select' | 'zone';
+export type CanvasTool =
+  | 'select'
+  | 'zone'
+  | 'node'
+  | 'link'
+  | 'anchor'
+  | 'equipment'
+  | 'measure';
+
+export type SelectionKind = 'zone' | 'node' | 'link' | 'anchor' | 'equipment';
+
+export interface EditorSelection {
+  kind: SelectionKind;
+  id: string;
+}
+
+export type PlaceKind = 'node' | 'anchor' | 'equipment';
 
 export interface LayoutCanvasProps {
-  zones: OverlayZone[];
-  selectedZoneId: string | null;
+  doc: OverlayDocument;
+  selection: EditorSelection | null;
   renderKey: number;
-  tool: EditorTool;
+  tool: CanvasTool;
   readOnly: boolean;
+  visibility: Record<OverlayLayerKey, boolean>;
   extent?: Extent;
-  onSelectZone?: (id: string | null) => void;
+  onSelect?: (selection: EditorSelection | null) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
+  onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
+  onMove?: (kind: PlaceKind, id: string, pose: OverlayPose) => void;
+  onLink?: (from: string, to: string) => void;
+  onMeasure?: (meters: number | null) => void;
   onPointerMove?: (coordinate: number[] | undefined) => void;
   onResolutionChange?: (resolution: number | undefined) => void;
 }
 
 /** 분류별 색. 시안과 같은 매핑 — 5종은 테마 토큰, 대기존만 별도 상수. */
-function taxonomyColors(theme: ReturnType<typeof useTheme>): Record<ZoneTaxonomy, string> {
+function taxonomyColors(theme: Theme): Record<ZoneTaxonomy, string> {
   return {
     work: theme.palette.primary.main,
     route: theme.palette.secondary.main,
@@ -77,50 +106,92 @@ function ringToPolygon(ring: number[][]): Vertex[] {
   return points;
 }
 
+const LABEL_FONT = '700 13px Pretendard, Roboto, sans-serif';
+const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
+
+/** 점 라벨 — 마커 아래에 붙는다. */
+function pointLabel(text: string | undefined, color: string): Text | undefined {
+  return text
+    ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY: 16 })
+    : undefined;
+}
+
 export default function LayoutCanvas({
-  zones,
-  selectedZoneId,
+  doc,
+  selection,
   renderKey,
   tool,
   readOnly,
+  visibility,
   extent = DEFAULT_SITE_EXTENT,
-  onSelectZone,
+  onSelect,
   onDrawZone,
   onReshapeZone,
+  onPlace,
+  onMove,
+  onLink,
+  onMeasure,
   onPointerMove,
   onResolutionChange,
 }: LayoutCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
-  const zoneSourceRef = useRef<VectorSource | null>(null);
-  const zoneLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
-  const vertexSourceRef = useRef<VectorSource | null>(null);
+  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 장비 → 핸들 → 측정.
+  const sourcesRef = useRef<{
+    background: VectorSource;
+    zones: VectorSource;
+    links: VectorSource;
+    nodes: VectorSource;
+    anchors: VectorSource;
+    equipments: VectorSource;
+    handles: VectorSource;
+    measure: VectorSource;
+  } | null>(null);
+  const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
+
+  // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
+  // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
+  const pendingLinkRef = useRef<string | null>(null);
+  const setPendingLink = useCallback((id: string | null) => {
+    if (pendingLinkRef.current === id) return;
+    pendingLinkRef.current = id;
+    layersRef.current?.nodes.changed();
+  }, []);
 
   // 지도는 마운트당 1회 만들고, 이후 변화는 ref 를 통해 읽는다. 렌더 중 ref
   // 쓰기는 concurrent 렌더에서 찢어지므로 대입은 전부 커밋 후 effect 에서 한다.
-  const zonesRef = useRef(zones);
-  const selectedRef = useRef(selectedZoneId);
+  const docRef = useRef(doc);
+  const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
-  const handlersRef = useRef({ onSelectZone, onDrawZone, onReshapeZone, onPointerMove, onResolutionChange });
+  const handlersRef = useRef({ onSelect, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange });
   useEffect(() => {
-    zonesRef.current = zones;
-    selectedRef.current = selectedZoneId;
+    docRef.current = doc;
+    selectedRef.current = selection;
     toolRef.current = tool;
     handlersRef.current = {
-      onSelectZone,
+      onSelect,
       onDrawZone,
       onReshapeZone,
+      onPlace,
+      onMove,
+      onLink,
+      onMeasure,
       onPointerMove,
       onResolutionChange,
     };
   }, [
-    zones,
-    selectedZoneId,
+    doc,
+    selection,
     tool,
-    onSelectZone,
+
+    onSelect,
     onDrawZone,
     onReshapeZone,
+    onPlace,
+    onMove,
+    onLink,
+    onMeasure,
     onPointerMove,
     onResolutionChange,
   ]);
@@ -130,27 +201,56 @@ export default function LayoutCanvas({
     if (!container) return undefined;
 
     const projection = createMapProjection(extent);
-    const backgroundSource = new VectorSource();
-    const zoneSource = new VectorSource();
-    const vertexSource = new VectorSource();
-    zoneSourceRef.current = zoneSource;
-    vertexSourceRef.current = vertexSource;
+    const sources = {
+      background: new VectorSource(),
+      zones: new VectorSource(),
+      links: new VectorSource(),
+      nodes: new VectorSource(),
+      anchors: new VectorSource(),
+      equipments: new VectorSource(),
+      handles: new VectorSource(),
+      measure: new VectorSource(),
+    };
+    sourcesRef.current = sources;
 
-    const zoneLayer = new VectorLayer({ source: zoneSource });
-    zoneLayerRef.current = zoneLayer;
+    const overlayLayers: Record<OverlayLayerKey, VectorLayer<VectorSource>> = {
+      zones: new VectorLayer({ source: sources.zones }),
+      links: new VectorLayer({ source: sources.links }),
+      nodes: new VectorLayer({ source: sources.nodes }),
+      anchors: new VectorLayer({ source: sources.anchors }),
+      equipments: new VectorLayer({ source: sources.equipments }),
+    };
+    layersRef.current = overlayLayers;
 
+    const resolutions = pyramidResolutions(extent);
     const map = new OlMap({
       target: container,
-      controls: [],
+      controls: [
+        // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
+        new OverviewMap({
+          collapsed: false,
+          collapsible: false,
+          layers: [
+            new VectorLayer({ source: sources.background }),
+            new VectorLayer({ source: sources.zones }),
+          ],
+          view: new View({ projection, resolutions }),
+        }),
+      ],
       layers: [
-        new VectorLayer({ source: backgroundSource }),
-        zoneLayer,
-        new VectorLayer({ source: vertexSource }),
+        new VectorLayer({ source: sources.background }),
+        overlayLayers.zones,
+        overlayLayers.links,
+        overlayLayers.nodes,
+        overlayLayers.anchors,
+        overlayLayers.equipments,
+        new VectorLayer({ source: sources.handles }),
+        new VectorLayer({ source: sources.measure }),
       ],
       view: new View({
         projection,
         extent,
-        resolutions: pyramidResolutions(extent),
+        resolutions,
         center: extentCenter(extent),
         zoom: 2,
       }),
@@ -162,13 +262,38 @@ export default function LayoutCanvas({
     container.addEventListener('mouseleave', leave);
 
     // `click` 이 아니라 `singleclick` 이다: 그리기를 끝내는 더블클릭도 뒤에
-    // click 을 하나 남기는데, 그 시점엔 새 존 피처가 아직 없어 "빈 곳 클릭"으로
-    // 읽히고 방금 선택한 존을 도로 해제해 버린다. `singleclick` 은 더블클릭이
+    // click 을 하나 남기는데, 그 시점엔 새 피처가 아직 없어 "빈 곳 클릭"으로
+    // 읽히고 방금 선택한 것을 도로 해제해 버린다. `singleclick` 은 더블클릭이
     // 뒤따르면 발화하지 않으므로 타이머 없이 이 경합이 사라진다.
     map.on('singleclick', (event) => {
-      if (toolRef.current === 'zone') return;
-      const hit = map.forEachFeatureAtPixel(event.pixel, (feature) => feature.get('zoneId'));
-      handlersRef.current.onSelectZone?.((hit as string | undefined) ?? null);
+      const activeTool = toolRef.current;
+      if (activeTool === 'link') {
+        // 노드 → 노드 클릭으로 연결. 노드 밖 클릭은 진행 상태 취소.
+        const hit = map.forEachFeatureAtPixel(
+          event.pixel,
+          (feature) => (feature.get('featureKind') === 'node' ? (feature.get('featureId') as string) : undefined),
+          { hitTolerance: 6 },
+        );
+        const from = pendingLinkRef.current;
+        if (!hit) setPendingLink(null);
+        else if (!from) setPendingLink(hit);
+        else if (from !== hit) {
+          handlersRef.current.onLink?.(from, hit);
+          setPendingLink(null);
+        }
+        return;
+      }
+      if (activeTool !== 'select') return;
+      const hit = map.forEachFeatureAtPixel(
+        event.pixel,
+        (feature) => {
+          const kind = feature.get('featureKind') as SelectionKind | undefined;
+          const id = feature.get('featureId') as string | undefined;
+          return kind && id ? { kind, id } : undefined;
+        },
+        { hitTolerance: 5 },
+      );
+      handlersRef.current.onSelect?.(hit ?? null);
     });
 
     const view = map.getView();
@@ -181,19 +306,17 @@ export default function LayoutCanvas({
       map.setTarget(undefined);
       map.dispose();
       mapRef.current = null;
-      zoneSourceRef.current = null;
-      zoneLayerRef.current = null;
-      vertexSourceRef.current = null;
+      sourcesRef.current = null;
+      layersRef.current = null;
     };
-  }, [extent]);
+  }, [extent, setPendingLink]);
 
   // 배경 플레이스홀더.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    const source = sourcesRef.current?.background;
+    if (!map || !source) return;
     const layer = map.getLayers().item(0) as VectorLayer<VectorSource>;
-    const source = layer.getSource();
-    if (!source) return;
 
     const [minX, minY, maxX, maxY] = extent;
     const inset = 40;
@@ -235,61 +358,199 @@ export default function LayoutCanvas({
     );
   }, [extent, theme.palette.mode]);
 
-  // 존 스타일 — zonesRef 를 읽으므로 데이터가 바뀌면 다시 칠하라고만 알린다.
+  // 레이어 가시성 — 패널 토글을 그대로 반영한다.
   useEffect(() => {
-    const layer = zoneLayerRef.current;
-    if (!layer) return;
+    const layers = layersRef.current;
+    if (!layers) return;
+    (Object.keys(layers) as OverlayLayerKey[]).forEach((key) =>
+      layers[key].setVisible(visibility[key]),
+    );
+  }, [visibility]);
+
+  // 스타일 — 문서/선택을 ref 로 읽으므로 바뀌면 다시 칠하라고만 알린다.
+  useEffect(() => {
+    const layers = layersRef.current;
+    if (!layers) return;
     const colors = taxonomyColors(theme);
-    layer.setStyle((feature) => {
-      const zoneId = feature.get('zoneId') as string;
-      const zone = zonesRef.current.find((z) => z.id === zoneId);
+    const selectedColor = theme.palette.primary.main;
+    const isSelected = (kind: SelectionKind, id: string) => {
+      const sel = selectedRef.current;
+      return sel !== null && sel.kind === kind && sel.id === id;
+    };
+
+    layers.zones.setStyle((feature) => {
+      const zone = docRef.current.zones.find((z) => z.id === feature.get('featureId'));
       if (!zone) return undefined;
       const color = colors[zone.taxonomy];
-      const selected = zone.id === selectedRef.current;
+      const selected = isSelected('zone', zone.id);
       return new Style({
         fill: new Fill({ color: alpha(color, theme.palette.mode === 'dark' ? 0.16 : 0.12) }),
-        stroke: new Stroke({
-          color: selected ? theme.palette.primary.main : color,
-          width: selected ? 3.5 : 2.5,
-        }),
+        stroke: new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
         text: zone.name
-          ? new Text({
-              text: zone.name,
-              font: '700 13px Pretendard, Roboto, sans-serif',
-              fill: new Fill({ color }),
-              overflow: true,
-            })
+          ? new Text({ text: zone.name, font: LABEL_FONT, fill: new Fill({ color }), overflow: true })
           : undefined,
       });
     });
-    layer.changed();
-  }, [theme, zones, selectedZoneId]);
 
-  // 존 피처 재생성 — renderKey 가 바뀐 렌더에서만.
+    // 링크 — 선 + 방향 화살표(중점). Bidirectional 은 화살표를 그리지 않는다.
+    layers.links.setStyle((feature) => {
+      const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
+      if (!link) return undefined;
+      const selected = isSelected('link', link.id);
+      const color = selected ? selectedColor : theme.palette.info.main;
+      const styles = [
+        new Style({ stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) }),
+      ];
+      const geometry = feature.getGeometry() as LineString;
+      const [x1, y1] = geometry.getFirstCoordinate();
+      const [x2, y2] = geometry.getLastCoordinate();
+      if (link.direction !== 'Bidirectional') {
+        // Forward = from→to, Backward = to→from. 화살표는 진행 방향을 향한다.
+        const forward = link.direction === 'Forward';
+        const angle = Math.atan2(forward ? y2 - y1 : y1 - y2, forward ? x2 - x1 : x1 - x2);
+        styles.push(
+          new Style({
+            geometry: new Point([(x1 + x2) / 2, (y1 + y2) / 2]),
+            image: new RegularShape({
+              points: 3,
+              radius: 7,
+              // RegularShape 의 rotation 은 시계방향, 좌표 각도는 반시계 —
+              // 삼각형 꼭짓점이 위(+90°)를 보므로 둘을 함께 보정한다.
+              rotation: Math.PI / 2 - angle,
+              fill: new Fill({ color }),
+            }),
+          }),
+        );
+      }
+      return styles;
+    });
+
+    layers.nodes.setStyle((feature) => {
+      const node = docRef.current.nodes.find((n) => n.id === feature.get('featureId'));
+      if (!node) return undefined;
+      const selected = isSelected('node', node.id);
+      const pending = pendingLinkRef.current === node.id;
+      const color = selected || pending ? selectedColor : theme.palette.info.main;
+      return new Style({
+        image: new CircleStyle({
+          radius: selected || pending ? 8 : 6,
+          fill: new Fill({ color: alpha(color, 0.25) }),
+          stroke: new Stroke({ color, width: pending ? 3 : 2 }),
+        }),
+        text: pointLabel(node.label, color),
+      });
+    });
+
+    layers.anchors.setStyle((feature) => {
+      const anchor = docRef.current.anchors.find((a) => a.id === feature.get('featureId'));
+      if (!anchor) return undefined;
+      const selected = isSelected('anchor', anchor.id);
+      const color = selected ? selectedColor : theme.palette.warning.main;
+      return new Style({
+        image: new RegularShape({
+          points: 3,
+          radius: selected ? 10 : 8,
+          // theta 는 수학 CCW, RegularShape rotation 은 시계방향 → 부호 반전.
+          rotation: -anchor.pose.theta,
+          fill: new Fill({ color: alpha(color, 0.3) }),
+          stroke: new Stroke({ color, width: 2 }),
+        }),
+        text: pointLabel(anchor.label, color),
+      });
+    });
+
+    layers.equipments.setStyle((feature) => {
+      const equipment = docRef.current.equipments.find((e) => e.id === feature.get('featureId'));
+      if (!equipment) return undefined;
+      const selected = isSelected('equipment', equipment.id);
+      const color = selected ? selectedColor : theme.palette.secondary.main;
+      return new Style({
+        image: new RegularShape({
+          points: 4,
+          radius: selected ? 10 : 8,
+          angle: Math.PI / 4,
+          rotation: -equipment.pose.theta,
+          fill: new Fill({ color: alpha(color, 0.3) }),
+          stroke: new Stroke({ color, width: 2 }),
+        }),
+        text: pointLabel(equipment.label ?? equipment.equipment_type, color),
+      });
+    });
+
+    (Object.values(layers) as VectorLayer<VectorSource>[]).forEach((layer) => layer.changed());
+  }, [theme, doc, selection]);
+
+  // 존·노드·앵커·장비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
   useEffect(() => {
-    const source = zoneSourceRef.current;
-    if (!source) return;
-    source.clear();
-    source.addFeatures(
-      zonesRef.current.map((zone) => {
-        const feature = new Feature(new Polygon([[...zone.polygon, zone.polygon[0]]]));
-        feature.setId(zone.id);
-        feature.set('zoneId', zone.id);
-        return feature;
-      }),
+    const sources = sourcesRef.current;
+    if (!sources) return;
+    const current = docRef.current;
+
+    const tag = (feature: Feature, kind: SelectionKind, id: string) => {
+      feature.setId(id);
+      feature.set('featureKind', kind);
+      feature.set('featureId', id);
+      return feature;
+    };
+
+    sources.zones.clear();
+    sources.zones.addFeatures(
+      current.zones.map((zone) =>
+        tag(new Feature(new Polygon([[...zone.polygon, zone.polygon[0]]])), 'zone', zone.id),
+      ),
+    );
+    sources.nodes.clear();
+    sources.nodes.addFeatures(
+      current.nodes.map((node) =>
+        tag(new Feature(new Point([node.position.x, node.position.y])), 'node', node.id),
+      ),
+    );
+    sources.anchors.clear();
+    sources.anchors.addFeatures(
+      current.anchors.map((anchor) =>
+        tag(new Feature(new Point([anchor.pose.x, anchor.pose.y])), 'anchor', anchor.id),
+      ),
+    );
+    sources.equipments.clear();
+    sources.equipments.addFeatures(
+      current.equipments.map((equipment) =>
+        tag(new Feature(new Point([equipment.pose.x, equipment.pose.y])), 'equipment', equipment.id),
+      ),
     );
   }, [renderKey]);
 
+  // 링크 선은 노드 위치의 **파생물** — 문서가 바뀔 때마다 다시 긋는다. 노드를
+  // 끌었을 때(renderKey 미변) 딸린 선이 따라오는 것이 이 effect 다.
+  useEffect(() => {
+    const sources = sourcesRef.current;
+    if (!sources) return;
+    const nodeAt = new Map(doc.nodes.map((n) => [n.id, n.position]));
+    sources.links.clear();
+    sources.links.addFeatures(
+      doc.links.flatMap((link) => {
+        const from = nodeAt.get(link.from);
+        const to = nodeAt.get(link.to);
+        if (!from || !to) return [];
+        const feature = new Feature(new LineString([[from.x, from.y], [to.x, to.y]]));
+        feature.setId(link.id);
+        feature.set('featureKind', 'link');
+        feature.set('featureId', link.id);
+        return [feature];
+      }),
+    );
+  }, [doc.nodes, doc.links]);
+
   // 선택된 존의 정점 핸들 (시안 문법 — Modify 의 hover 핸들과 별개로 상시 표시).
   useEffect(() => {
-    const source = vertexSourceRef.current;
+    const sources = sourcesRef.current;
     const map = mapRef.current;
-    if (!source || !map) return;
-    const zone = zones.find((z) => z.id === selectedZoneId);
-    source.clear();
+    if (!sources || !map) return;
+    const zone =
+      selection?.kind === 'zone' ? doc.zones.find((z) => z.id === selection.id) : undefined;
+    sources.handles.clear();
     if (!zone) return;
-    source.addFeatures(zone.polygon.map((v) => new Feature(new Point(v))));
-    const layer = map.getLayers().item(2) as VectorLayer<VectorSource>;
+    sources.handles.addFeatures(zone.polygon.map((v) => new Feature(new Point(v))));
+    const layer = map.getLayers().item(6) as VectorLayer<VectorSource>;
     layer.setStyle(
       new Style({
         image: new RegularShape({
@@ -301,44 +562,113 @@ export default function LayoutCanvas({
         }),
       }),
     );
-  }, [zones, selectedZoneId, renderKey, theme.palette.background.paper, theme.palette.primary.main]);
+  }, [doc.zones, selection, renderKey, theme.palette.background.paper, theme.palette.primary.main]);
+
+  // 도구를 떠나면 링크 진행 상태·측정 결과를 정리한다.
+  useEffect(() => {
+    if (tool !== 'link') setPendingLink(null);
+    if (tool !== 'measure') {
+      sourcesRef.current?.measure.clear();
+      handlersRef.current.onMeasure?.(null);
+    }
+  }, [tool, setPendingLink]);
 
   // 편집 상호작용 — 도구/권한에 따라 붙였다 뗀다. Snap 은 항상 마지막에.
   useEffect(() => {
     const map = mapRef.current;
-    const zoneSource = zoneSourceRef.current;
-    if (!map || !zoneSource || readOnly) return undefined;
+    const sources = sourcesRef.current;
+    if (!map || !sources) return undefined;
 
     const interactions: (Draw | Modify | Snap)[] = [];
+    const measureStyle = new Style({
+      stroke: new Stroke({ color: theme.palette.text.secondary, width: 2, lineDash: [6, 6] }),
+      text: new Text({
+        font: SMALL_LABEL_FONT,
+        fill: new Fill({ color: theme.palette.text.primary }),
+        backgroundFill: new Fill({ color: alpha(theme.palette.background.paper, 0.85) }),
+        padding: [2, 4, 2, 4],
+        placement: 'line',
+      }),
+    });
 
-    if (tool === 'zone') {
-      // source 를 주지 않는다 — 완성된 피처는 문서를 거쳐 다시 그려진다.
-      const draw = new Draw({ type: 'Polygon' });
+    // 측정은 읽기 전용에서도 허용한다 — 문서를 바꾸지 않는 조회 도구다.
+    if (tool === 'measure') {
+      const draw = new Draw({ type: 'LineString', maxPoints: 2 });
       draw.on('drawend', (event) => {
-        const geometry = event.feature.getGeometry() as Polygon;
-        const polygon = ringToPolygon(geometry.getCoordinates()[0]);
-        if (polygon.length >= 3) handlersRef.current.onDrawZone?.(polygon);
+        const geometry = event.feature.getGeometry() as LineString;
+        const meters = geometry.getLength();
+        sources.measure.clear();
+        const feature = new Feature(geometry);
+        const style = measureStyle.clone();
+        style.getText()?.setText(`${meters.toFixed(2)} m`);
+        feature.setStyle(style);
+        sources.measure.addFeature(feature);
+        handlersRef.current.onMeasure?.(meters);
       });
       interactions.push(draw);
-    } else {
-      const modify = new Modify({ source: zoneSource });
-      modify.on('modifyend', (event) => {
-        event.features.forEach((feature) => {
-          const zoneId = feature.get('zoneId') as string | undefined;
-          const geometry = feature.getGeometry();
-          if (!zoneId || !(geometry instanceof Polygon)) return;
-          handlersRef.current.onReshapeZone?.(zoneId, ringToPolygon(geometry.getCoordinates()[0]));
+    } else if (!readOnly) {
+      if (tool === 'zone') {
+        // source 를 주지 않는다 — 완성된 피처는 문서를 거쳐 다시 그려진다.
+        const draw = new Draw({ type: 'Polygon' });
+        draw.on('drawend', (event) => {
+          const geometry = event.feature.getGeometry() as Polygon;
+          const polygon = ringToPolygon(geometry.getCoordinates()[0]);
+          if (polygon.length >= 3) handlersRef.current.onDrawZone?.(polygon);
         });
-      });
-      interactions.push(modify);
-    }
+        interactions.push(draw);
+      } else if (tool === 'node' || tool === 'anchor' || tool === 'equipment') {
+        const kind = tool;
+        const draw = new Draw({ type: 'Point' });
+        draw.on('drawend', (event) => {
+          const [x, y] = (event.feature.getGeometry() as Point).getCoordinates();
+          handlersRef.current.onPlace?.(kind, { x, y, theta: 0 });
+        });
+        interactions.push(draw);
+      } else if (tool === 'select') {
+        const modifyZones = new Modify({ source: sources.zones });
+        modifyZones.on('modifyend', (event) => {
+          event.features.forEach((feature) => {
+            const id = feature.get('featureId') as string | undefined;
+            const geometry = feature.getGeometry();
+            if (!id || !(geometry instanceof Polygon)) return;
+            handlersRef.current.onReshapeZone?.(id, ringToPolygon(geometry.getCoordinates()[0]));
+          });
+        });
+        interactions.push(modifyZones);
 
-    // 정점·모서리 스냅 — 배경 벽에도 붙어야 도면에 맞춰 그릴 수 있다.
-    const backgroundSource = (
-      map.getLayers().item(0) as VectorLayer<VectorSource>
-    ).getSource();
-    interactions.push(new Snap({ source: zoneSource }));
-    if (backgroundSource) interactions.push(new Snap({ source: backgroundSource }));
+        // 점 이동 — 노드·앵커·장비. theta 는 유지한 채 위치만 바꾼다.
+        for (const kind of ['node', 'anchor', 'equipment'] as const) {
+          const source = sources[`${kind}s`];
+          const modify = new Modify({ source });
+          modify.on('modifyend', (event) => {
+            event.features.forEach((feature) => {
+              const id = feature.get('featureId') as string | undefined;
+              const geometry = feature.getGeometry();
+              if (!id || !(geometry instanceof Point)) return;
+              const [x, y] = geometry.getCoordinates();
+              const current = docRef.current;
+              const theta =
+                kind === 'node'
+                  ? current.nodes.find((n) => n.id === id)?.position.theta
+                  : kind === 'anchor'
+                    ? current.anchors.find((a) => a.id === id)?.pose.theta
+                    : current.equipments.find((e) => e.id === id)?.pose.theta;
+              handlersRef.current.onMove?.(kind, id, { x, y, theta: theta ?? 0 });
+            });
+          });
+          interactions.push(modify);
+        }
+      }
+      // 'link' 는 Draw/Modify 없이 singleclick 만 쓴다.
+
+      // 정점·모서리 스냅 — 배경 벽·기존 오버레이 양쪽에 붙어야 도면에 맞춰
+      // 그릴 수 있다. (측정·링크 모드는 스냅이 필요 없다.)
+      if (tool !== 'link') {
+        interactions.push(new Snap({ source: sources.zones }));
+        interactions.push(new Snap({ source: sources.nodes }));
+        interactions.push(new Snap({ source: sources.background }));
+      }
+    }
 
     interactions.forEach((interaction) => map.addInteraction(interaction));
 
@@ -346,6 +676,7 @@ export default function LayoutCanvas({
       if (event.key !== 'Escape') return;
       const draw = interactions.find((i): i is Draw => i instanceof Draw);
       draw?.abortDrawing();
+      setPendingLink(null);
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -353,7 +684,10 @@ export default function LayoutCanvas({
       window.removeEventListener('keydown', onKeyDown);
       interactions.forEach((interaction) => map.removeInteraction(interaction));
     };
-  }, [tool, readOnly]);
+  }, [tool, readOnly, theme, setPendingLink]);
+
+  const crosshair =
+    tool === 'measure' || (!readOnly && tool !== 'select');
 
   return (
     <Box
@@ -362,8 +696,23 @@ export default function LayoutCanvas({
       sx={{
         position: 'absolute',
         inset: 0,
-        cursor: tool === 'zone' && !readOnly ? 'crosshair' : 'default',
+        cursor: crosshair ? 'crosshair' : 'default',
         bgcolor: theme.palette.mode === 'dark' ? '#181c1f' : '#eef1f4',
+        // 미니맵(OverviewMap) — 좌하단 고정, 시안 문법.
+        '& .ol-overviewmap': {
+          left: 12,
+          bottom: 12,
+          border: 1,
+          borderColor: 'divider',
+          borderRadius: 1,
+          overflow: 'hidden',
+          bgcolor: 'background.paper',
+          boxShadow: 2,
+        },
+        '& .ol-overviewmap .ol-overviewmap-map': { width: 168, height: 126 },
+        '& .ol-overviewmap-box': {
+          border: `1.5px solid ${theme.palette.primary.main}`,
+        },
       }}
     />
   );

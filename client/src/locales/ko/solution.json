@@ -661,12 +661,26 @@
     "conflictReload": "다시 불러오기",
     "hint": {
       "drawing": "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소",
-      "idle": "배경 {{name}} 위 오버레이 편집"
+      "idle": "배경 {{name}} 위 오버레이 편집",
+      "node": "클릭으로 노드 배치, Esc 취소",
+      "link": "노드 → 노드 순서로 클릭해 연결, Esc 취소",
+      "anchor": "클릭으로 앵커 배치, Esc 취소",
+      "equipment": "클릭으로 장비 배치, Esc 취소",
+      "measure": "두 점을 클릭해 거리 측정"
     },
     "status": {
       "zoom": "줌 {{scale}}",
       "selection": "선택: 존 \"{{name}}\" (정점 {{vertices}})",
-      "noSelection": "선택: 없음"
+      "selectionGeneric": "선택: {{kind}} \"{{name}}\"",
+      "noSelection": "선택: 없음",
+      "measure": "거리: {{meters}} m",
+      "kind": {
+        "zone": "존",
+        "node": "노드",
+        "link": "링크",
+        "anchor": "앵커",
+        "equipment": "장비"
+      }
     },
     "tools": {
       "select": "선택",
@@ -689,15 +703,30 @@
       "nodes": "노드",
       "links": "링크",
       "anchors": "앵커",
-      "equipments": "장비"
+      "equipments": "장비",
+      "toggle": "{{name}} 표시 전환"
     },
     "properties": {
       "title": "속성",
       "name": "이름",
       "taxonomy": "분류",
       "vertices": "정점 수",
-      "delete": "존 삭제",
+      "constraints": "제약",
+      "position": "위치",
+      "from": "시작 노드",
+      "to": "끝 노드",
+      "direction": "방향",
+      "speedLimit": "제한 속도 (m/s)",
+      "cost": "비용",
+      "theta": "방향각 (°)",
+      "equipmentType": "장비 타입",
+      "delete": "선택 삭제",
       "empty": "객체를 선택하거나 도구를 선택해 그리기를 시작하세요"
+    },
+    "direction": {
+      "Forward": "정방향",
+      "Backward": "역방향",
+      "Bidirectional": "양방향"
     },
     "taxonomy": {
       "work": "작업존",

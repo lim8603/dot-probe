@@ -661,12 +661,26 @@
     "conflictReload": "Reload latest",
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
-      "idle": "Editing the overlay on background {{name}}"
+      "idle": "Editing the overlay on background {{name}}",
+      "node": "Click to place a node, Esc to cancel",
+      "link": "Click node → node to connect, Esc to cancel",
+      "anchor": "Click to place an anchor, Esc to cancel",
+      "equipment": "Click to place equipment, Esc to cancel",
+      "measure": "Click two points to measure distance"
     },
     "status": {
       "zoom": "Zoom {{scale}}",
       "selection": "Selected: zone \"{{name}}\" ({{vertices}} vertices)",
-      "noSelection": "Selected: none"
+      "selectionGeneric": "Selected: {{kind}} \"{{name}}\"",
+      "noSelection": "Selected: none",
+      "measure": "Distance: {{meters}} m",
+      "kind": {
+        "zone": "zone",
+        "node": "node",
+        "link": "link",
+        "anchor": "anchor",
+        "equipment": "equipment"
+      }
     },
     "tools": {
       "select": "Select",
@@ -689,15 +703,30 @@
       "nodes": "Nodes",
       "links": "Links",
       "anchors": "Anchors",
-      "equipments": "Equipment"
+      "equipments": "Equipment",
+      "toggle": "Toggle {{name}} visibility"
     },
     "properties": {
       "title": "Properties",
       "name": "Name",
       "taxonomy": "Taxonomy",
       "vertices": "Vertices",
-      "delete": "Delete zone",
+      "constraints": "Constraints",
+      "position": "Position",
+      "from": "From node",
+      "to": "To node",
+      "direction": "Direction",
+      "speedLimit": "Speed limit (m/s)",
+      "cost": "Cost",
+      "theta": "Heading (°)",
+      "equipmentType": "Equipment type",
+      "delete": "Delete selection",
       "empty": "Select an object, or pick a tool to start drawing"
+    },
+    "direction": {
+      "Forward": "Forward",
+      "Backward": "Backward",
+      "Bidirectional": "Bidirectional"
     },
     "taxonomy": {
       "work": "Work",
