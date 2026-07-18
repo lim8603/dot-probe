@@ -2,7 +2,8 @@
  * 맵 렌더링 추상화 — ui_spec §5.4.
  *
  * 현재 구현: CanvasRenderer (2D, 배경 타일 없이 pose 오토핏).
- * 향후: MapLibreRenderer (World Pack 타일), ThreeJsRenderer (3D) 로 교체.
+ * 향후: OpenLayersRenderer (World Pack 래스터 타일 + 벡터 오버레이, ADR-023),
+ *       ThreeJsRenderer (3D) 로 교체.
  */
 
 /** 렌더러에 전달하는 로봇 1개 — displayPose 기준 좌표 + 출처. */

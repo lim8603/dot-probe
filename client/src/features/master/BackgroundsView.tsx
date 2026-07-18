@@ -112,8 +112,8 @@ function BackgroundVersionLineage({ layoutId }: { layoutId: string }) {
  * 버전@해시로 핀 참조한다. 발행된 버전(월드팩)은 불변이라 하단 계보는 읽기 전용.
  *
  * **스코프 = 얇은 카탈로그(Master 결정).** 등록정보 CRUD + 발행 버전/해시 계보만.
- * CAD/도면/BIM 임포트·타일 피라미드 미리보기·오버레이 편집기(MapLibre)는 명시
- * 이연 — TASK-138(맵 스파이크)/TASK-059(편집기), OQ-UI-001/002. 데이터소스는
+ * CAD/도면/BIM 임포트·타일 피라미드 미리보기·오버레이 편집기(OpenLayers, ADR-023)는
+ * 명시 이연 — TASK-059(편집기), OQ-UI-001/002. 데이터소스는
  * 기존 `/layouts`(구 명명) 그대로 — 캐노니컬 `maps` 리네임은 서버 이월.
  */
 export default function BackgroundsView() {
