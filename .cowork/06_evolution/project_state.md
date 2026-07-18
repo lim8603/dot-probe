@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#097 기준정보 전체 흐름 코드리뷰 Done — 확인된 실기능 버그 2건 수정.** 3스트림 병렬(클라/서버-DB/계층관통) → A1(JobTemplatesView 잘못된 엔드포인트 → PackRef 팩 영구 미노출) + A2(WI update가 zone_binding NULL 소실, #096 동형) 수정 + 회귀 2건(서버 crud·클라 E2E). 나머지 findings(audit 비대칭·서버 CRUD 중복·CrudTable 제네릭·경로 타입·layouts 네이밍 등) 백로그 등재(Master 결정). 기준정보 **9/9 완결 유지**. **다음(#098) = 미정** — 솔루션 그룹 · 관제 상세(TASK-153/154 Forge 선행) · TASK-138 MapLibre 스파이크. |
+| 활성 Task | **#098 TASK-138 맵 엔진 비교 스파이크 Done → ADR-023(OpenLayers 단일 엔진).** MapLibre 채택이 개념설계(OL 선정)를 ADR 없이 뒤집은 반전(2026-03-31 품질저하 구간)임을 발견 → 비교형 스파이크 다축 실측(정합: OL 비지리 m CRS·편집 내장 우세 / 성능: 실규모 40k·30k AOI에서 OL 컬링 47·MapLibre 61 둘다 usable, 래스터타일 아키텍처로 동등). **결정 = OL 단일**(편집기+모니터링, 분리는 유지보수 이중화로 기각). tech_stack 정정·maplibre-gl 제거·스파이크 폐기. RSK-014 ① 해소. **다음(#099) = 미정** — 솔루션 그룹 · 관제 상세(TASK-153/154 Forge 선행) · TASK-059 편집기(OL 기준, 게이트 해제). |
 | 상태 | **Green** — #097 전체 흐름 코드리뷰: 흐름 골격 건강(codegen 드리프트 0·ETag/Paged 균일·SQL 가드 견고·폼 미표시 필드 보존 일관). 실기능 버그 2건만 즉시 수정(A1·A2), 구조/네이밍/audit findings는 리뷰 백로그 이월. 검증 전부 그린(클라 tsc·lint·vitest 67·**E2E 16/16** / 서버 fmt·clippy -D·실DB 전체·crud 8 신규 회귀). **트리거 알림: TASK-138·139 도래 중.** 직전 #096 기준정보 9/9 완결. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-18_003.md (#097) |
+| 참조 세션 로그 | session_2026-07-18_004.md (#098) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -80,7 +80,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#098) — 미정, 브리핑 3택(변동 없음).** MS-007 기준정보 **9/9 완결** 유지. 남은 방향: ① **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ② **관제 상세 착수**(TASK-153+154 Forge 선행 필요) ③ **TASK-138 MapLibre 스파이크 판단**(RSK-014 트리거, 배경 임포트·미리보기·편집기(TASK-059) 게이트 해제). **이월 지속**: TASK-152(ports 경화)·TASK-139(결정론 CI)·usePagedList 일반화·마스터-디테일 레이아웃 공통화 · layouts→maps 리네임·PackRef Approved 서버 검증(TASK-146).
+**⭐ 다음 시작점(#099) — 미정, 브리핑.** MS-007 기준정보 **9/9 완결** 유지. **#098에서 TASK-138 Done + ADR-023(OpenLayers 단일 엔진 확정) → RSK-014 ① 해소, TASK-059 편집기 게이트 해제.** 코드/문서 커밋 대기. 남은 방향: ① **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ② **관제 상세 착수**(TASK-153+154 Forge 선행 필요) ③ **TASK-059 레이아웃 편집기**(OpenLayers 기준 — 네이티브 m CRS·Modify/Draw/Snap·배경 래스터 타일). **이월 지속**: TASK-152(ports 경화)·TASK-139(결정론 CI)·usePagedList 일반화·마스터-디테일 레이아웃 공통화 · layouts→maps 리네임·PackRef Approved 서버 검증(TASK-146).
 
 **🆕 #097 리뷰 백로그(신규 이월 — 전체 흐름 코드리뷰):** **B1 users·승인 워크플로우 audit 기록(HIGH)** · **B2 layouts.created_by 토큰 유래로(HIGH, #096 근본원인)** · B3 audit_log.ip_address 죽은컬럼 · B4 WI 액션 라우트 If-Match · C1 서버 8종 CRUD 스캐폴드(매크로/제네릭) · C2 클라 MasterFormDialog 래퍼(8뷰 prop 복붙) · C3 CrudTable 제네릭화(9뷰 이중캐스트) · C4 경로 타입/레지스트리(A1 근본) · D1 layouts↔map↔배경 3중명 ADR 결정 · D2 DTO 접미사 규칙 통일 · D3 EditStep 동명 인터페이스 분리 · D4 소소(chip 헬퍼·인스턴스 i18n 키). **B1·B2는 관제 상세 전 Forge 세션(TASK-154 묶음) 권장.** 상세 = 세션 로그 #097.
 
@@ -141,6 +141,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #098 (2026-07-18, TASK-138 맵 엔진 스파이크 → ADR-023 OpenLayers)**: MapLibre 채택이 개념설계(OL 선정, SDD §7.6.2)를 **ADR 없이 뒤집은 반전**(2026-03-31, Claude 품질저하 구간·git 2026-05 중단과 정합)임을 발견. 비교형 스파이크(격리 dev 하네스, 정합+성능 2모드, Playwright 실측): OL 비지리 m CRS·z0~z9 피라미드·편집(Modify/Draw/Snap) 내장 우세 / 성능은 실규모(40k노드·30k링크·300로봇) AOI에서 OL 컬링 47·Canvas2D 40·MapLibre 61(둘다 usable), render-all(비현실)만 OL 저조 → 실 아키텍처=래스터타일(동등, ui_spec §5.2). **결정=OL 단일 엔진**(편집기+모니터링; 분리는 유지보수 이중화로 기각). **정정**: 대형(수만 노드) 사례는 OL 이 아닌 다른 엔진(느렸음), prior-art=패턴 실증만. **컴플라이언스**: 커밋/기록 문서 고객사명·국가·산업 특정 금지→익명화. **결정범위**: 실외 GPS면 MapLibre 유리(재평가 트리거, MapRenderer 추상화 보존). 산출=ADR-023·tech_stack 정정·registry·maplibre-gl 제거·스파이크 폐기(tsc·lint·build 0). 상세=세션 로그 #098.
 - **세션 #097 (2026-07-18, 기준정보 전체 흐름 코드리뷰 + 버그 2건 수정)**: 3스트림 병렬 리뷰(클라/서버-DB/계층관통). **수정** = A1(`JobTemplatesView`가 없는 `/work-instruction-packs` 호출 → `/work-instructions`, PackRef 팩 영구 미노출) · A2(WI `update()`가 `zone_binding = $4` 무조건 바인딩 + 클라 body 누락 → NULL 소실; **#096 layouts.created_by 동형**; update 미터치·create만 설정으로 수정). **회귀** = 서버 `crud.rs::work_instruction_pack_update_preserves_zone_binding`(실DB) + 클라 E2E job-templates PackRef 노출. **환경 메모**: A2 doc 주석이 utoipa description으로 openapi 드리프트 유발 → `cargo run --bin openapi`+`npm run gen:api` 재생성 필수. E2E는 serve(:8080, env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin) 선기동 후 playwright(vite 자동). **백로그 이월(11건)**: B1 audit 비대칭·B2 created_by 토큰유래·C1~C4 중복(서버 CRUD 스캐폴드·MasterFormDialog·CrudTable 제네릭·경로 타입)·D1~D4 네이밍 — 세션 로그 #097. **다음(#098)=미정 3택(변동 없음)**.
 - **세션 #096 (2026-07-18, 기준정보 잔여 2종 Done → 9/9 완결)**: **배경**=순수 클라 얇은 카탈로그(`BackgroundsView`, `/layouts`+world_pack 계보, 임포트·미리보기·편집기 이연=TASK-138/059). **작업양식**=풀스택 Pattern A(migration 0018 mission_skeleton JSONB+version, `job_templates.rs` 구조검증, `MissionSkeletonEditor` tracer 스텝 리스트 Primitive/PackRef). **환경 메모**: openapi 재생성=`cargo run -p probe-solution-server --bin openapi > openapi.json`+`npm run gen:api`, 마이그레이션 추가 시 **lib `MIGRATION_COUNT` 수동 bump 필수**(#094 교훈 반복). 통합 Sage: 배경 created_by 소실 수정. **다음(#097)=미정 3택**(솔루션 그룹/관제(Forge 선행)/TASK-138). 상세 = 세션 로그 #096.
 - **세션 #095 (2026-07-18, TASK-137 작업지시서 클라 Done)**: 마스터-디테일+승인 워크플로우+리치 스텝 신규 5종 + i18n 3언어 + E2E 라이프사이클. **통합 Sage가 #094 서버 결함 표면화·수정**: `delete`가 팩을 스텝보다 먼저 지워 FK 위반(스텝 있는 팩 삭제 불가) → 스텝 먼저 삭제+crud.rs 204 가드. 생성/clone 최신순 스냅(재정렬 시 편집기 미개방 해소). **환경 메모**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture)→playwright, 13/13. **다음(#096)=미정**(기준정보 잔여/TASK-138/솔루션 그룹/관제 4택). 상세 = 세션 로그 #095.
@@ -182,7 +183,7 @@
 | ~~RSK-010~~ | ~~충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화~~ | **Closed (2026-06-30 #071, TASK-104 Part B)** | `is_expected_charging_interlock` presentation contract — UI 소비는 MS-007 |
 | RSK-011 | Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성 | Open | `risk_register.md` / TASK-103 RV-103-05 / MS-005 설계 input |
 | ~~RSK-012~~ | ~~`MotionEnvelope` 회생 제동 CCL 제약 미표현~~ | **Closed (2026-06-30 #071, TASK-104 Part C, ADR-005 Amendment #4)** | `max_regen_accel` 분리 필드 + CCL 결선 |
-| RSK-014 | **Depth-first 진행 순서 리스크 (트리거 3종)** — ① TASK-059 전 맵 스파이크(TASK-138) ② 플러그인 누적 전 결정론 회귀 CI(TASK-139) ③ 실드라이버 전 clippy unwrap 게이트(TASK-140) 미이행 시 등급 상승 | Open | `risk_register.md` / #079 Fable 5 리뷰 / TASK-138~140 |
+| RSK-014 | **Depth-first 진행 순서 리스크 (트리거 3종)** — ~~① TASK-059 전 맵 스파이크(TASK-138)~~ **① 해소(#098, TASK-138 Done→ADR-023 OpenLayers)** ② 플러그인 누적 전 결정론 회귀 CI(TASK-139) ③ 실드라이버 전 clippy unwrap 게이트(TASK-140) 미이행 시 등급 상승 | Mitigating (①/3 해소) | `risk_register.md` / #079 Fable 5 리뷰 / TASK-139~140 |
 | ~~RSK-009~~ | ~~Thermal safety grade 가 BMS flag 에만 의존~~ | **Closed (2026-04-23 #048)** | ADR-005 Amendment #3 + TASK-125 Done |
 
 - `대응 상태`: `Open` / `Mitigating` / `Closed`
@@ -191,7 +192,7 @@
 
 ## 최근 승인된 결정
 
-> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~022** (ADR-013 = Superseded by ADR-016). 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-021·ADR-022 + ADR-002 Amendment(#083, 작업 명령 도메인) — ADR-021(Order/Mission/Task 3-tier + L0~L4 + VDA5050 3.0 경계 + StepKind 고정/지시 + 신규 JobTemplate·MissionGroup) · ADR-022(크로스맵 미션, "CAD당 단일 라이브"→"관제 연결" 정정) · ADR-002 Amendment(능력 원천=factsheet + Capacity 정량 층). 캐노니컬 domain_model/ui_spec/ia_map 편입은 TASK-141. 직전 ADR-020(#080) Layout/Solution/Bundle.**
+> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~023** (ADR-013 = Superseded by ADR-016). **최근: ADR-023(#098) 맵 렌더링 엔진 = OpenLayers 단일(MapLibre 대체) — 개념설계 OL 선정을 ADR 없이 뒤집은 2026-03-31 반전 정정, TASK-138 스파이크 실측 근거, 결정범위=실내 비지리 CAD.** 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-021·ADR-022 + ADR-002 Amendment(#083, 작업 명령 도메인) — ADR-021(Order/Mission/Task 3-tier + L0~L4 + VDA5050 3.0 경계 + StepKind 고정/지시 + 신규 JobTemplate·MissionGroup) · ADR-022(크로스맵 미션, "CAD당 단일 라이브"→"관제 연결" 정정) · ADR-002 Amendment(능력 원천=factsheet + Capacity 정량 층). 캐노니컬 domain_model/ui_spec/ia_map 편입은 TASK-141. 직전 ADR-020(#080) Layout/Solution/Bundle.**
 
 ---
 

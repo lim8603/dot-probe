@@ -49,7 +49,7 @@
 | 빌드 도구 | Vite | 최신 | 빠른 HMR, CSR/SPA에 최적화. SSR 불필요 (로그인 후 사용하는 웹 앱) | |
 | WASM 모듈 | wasm-pack → npm | 최신 | Rust 크레이트를 npm 패키지로 빌드, React에서 import. 서버-클라이언트 로직 공유 | probe-world, probe-event 등 |
 | PWA | vite-plugin-pwa | 최신 | PC 앱 설치(Chrome/Edge), 태블릿 홈 화면 추가, 네이티브 앱 없이 앱 경험 제공 | |
-| 맵 렌더링 (기본) | MapLibre GL JS | 최신 | WebGL 기반 2D 타일 + 벡터 오버레이, 오픈소스(MapBox 포크) | MapRenderer 인터페이스로 교체 가능 |
+| 맵 렌더링 (기본) | OpenLayers | 10.x | 비지리 미터 CRS 네이티브 + 커스텀 타일 피라미드 + 벡터/래스터 + 편집(Modify/Draw/Snap) 내장, BSD-2 | MapRenderer 인터페이스로 교체 가능. **ADR-023(#098): MapLibre 대체 — CAD 편집기+모니터링 단일 엔진** |
 | 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
 | 차트 | Apache ECharts | 5.x | Canvas 렌더링으로 대량 데이터 성능, 실시간 증분 업데이트(appendData), KPI Gauge/트렌드/비교 커버 | echarts-for-react 래퍼, ui_spec.md |
 | UI 컴포넌트 | MUI (Material UI) | 7.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid + Tanstack Table (용도별 분리), ui_spec.md §1.3 |
@@ -107,7 +107,7 @@
 | Dioxus | 프론트엔드 Rust WASM 프레임워크 | API 변경 빈도 높음 (0.6 대규모 변경), Leptos와 동일한 JS interop 문제 | React + WASM 하이브리드 채택 |
 | Yew | 프론트엔드 Rust WASM 프레임워크 | 커뮤니티 성장 정체, Leptos/Dioxus 대비 모멘텀 부족 | React + WASM 하이브리드 채택 |
 | Next.js | React SSR 프레임워크 | SSR은 Probe에 불필요 (로그인 후 사용하는 웹 앱), 서버 부하 증가 | Vite (CSR/SPA) 채택 |
-| OpenLayers | 2D 맵 렌더링 | MapLibre GL JS 대비 WebGL 활용도 낮음, 벡터 타일 성능 열세 | MapLibre GL JS 채택 |
+| MapLibre GL JS | 2D 맵 렌더링 | 비지리 미터 CRS 를 적도 트릭으로 우회해야 함(영구 마찰), 편집(Modify/Draw/Snap) 비내장(외부 plugin·지리 전제). 성능은 우세하나 우리 워크로드(래스터 타일 정적 배경)에선 OpenLayers 와 동등 | **OpenLayers 채택 (ADR-023, #098 TASK-138 스파이크 실측)** |
 | Mosquitto | MQTT 브로커 | 클러스터링 미지원, 300대 초과 시 수평 확장 불가 | rumqttd 내장 + 외부 옵션 |
 | EMQX | MQTT 브로커 | 외부 설치 필요, 오픈소스 사용자 진입 장벽 | rumqttd 내장 기본, EMQX는 외부 옵션으로 지원 |
 | NATS | 서버 간 통신 | 스키마 강제 없음, gRPC 대비 타입 안전성 부족 | gRPC (tonic) 채택 |
@@ -123,7 +123,7 @@
 ```
 [솔루션 통합 클라이언트]
   React + TypeScript + Vite (CSR/SPA/PWA)
-  MapLibre GL JS (2D) / Three.js (3D) — MapRenderer 인터페이스
+  OpenLayers (2D) / Three.js (3D) — MapRenderer 인터페이스 (ADR-023)
   Rust WASM 모듈 (wasm-pack) — 서버 로직 공유
         |
         | gRPC-Web 또는 REST (Design Phase 확정)

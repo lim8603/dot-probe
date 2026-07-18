@@ -47,6 +47,7 @@
 
 | ADR-021 | 작업 명령 도메인 & L0~L4 레이어링 — VDA5050 3.0 경계 + 기존 3-tier 채택 | Accepted | 2026-07-08 | INT-004, INT-003, INT-001 | MS-007, MS-005, MS-006 | `adrs/ADR-021_Task_Command_Domain_Layering.md` | **#083 결정**: Order/Mission/Task 3-tier를 캐노니컬 척추로 채택(새 JobOrder 타입 폐기). L0 VDA5050 3.0 경계 / L1 Mission / L2 조율 / L3 작업정의·워크플로우 / L4 원천·클라이언트. Task `StepKind{Primitive|PackRef}`(고정/지시). 신규 애그리거트 = `JobTemplate`+`MissionGroup`/`CompositeRobot`만. 원칙: 경계서 VDA5050과 안 싸움·조율 안 욱여넣음·포괄모델≠포괄구현. **✅ 캐노니컬 domain_model 편입 완료(TASK-141, #087)**: v1.2 §3.6(StepKind·L0~L4·MissionGroup)·§3.7(JobTemplate) |
 | ADR-022 | 크로스맵 미션 & 라이브 경계 분리 — ADR-020/#081 "CAD당 단일 라이브" 정정 | Accepted | 2026-07-08 | INT-002, INT-004, INT-001 | MS-007, MS-005 | `adrs/ADR-022_Cross_Map_Mission_Live_Boundary.md` | **#083 결정**: 미션은 맵(층/CAD) 경계를 넘을 수 있고(플릿 전역 소유), 맵 전환은 `ResourceLease{Elevator}` 경유. "라이브"를 뷰 셀렉터(관제 연결) 축으로 좁혀 미션 소유 축과 분리 → UC-F3 해소. ADR-020 나머지 핵심(하이브리드 레이아웃·불변 번들)은 불변. **✅ ui/ia 반영 완료(TASK-141, #087)**: ui_spec §3.2.0(라이브 셀렉터=관제 연결 축) + domain_model §3.6/§3.7 불변식 |
+| ADR-023 | 맵 렌더링 엔진 선정 — OpenLayers (MapLibre 대체, 단일 엔진) | Accepted | 2026-07-18 | INT-005 | MS-007 | `adrs/ADR-023_Map_Rendering_Engine_Selection.md` | **#098 결정(TASK-138 스파이크)**: tech_stack 의 MapLibre 채택은 개념설계 §7.6.2(OpenLayers 선정)를 ADR 없이 뒤집은 반전(2026-03-31, 품질저하 구간). 스파이크 실측 = OL 비지리 m CRS·편집 내장·통합 우세, 성능은 래스터타일+컬링으로 동등(AOI 40~47fps). 분리(편집기/모니터링 이원)는 유지보수 이중화로 기각. **maplibre-gl 제거, ol 단일.** tech_stack 정정 + TASK-138 Done + 스파이크 폐기 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`
