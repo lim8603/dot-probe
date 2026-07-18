@@ -642,5 +642,15 @@
       "countCaption": "{{count}} step(s) total",
       "invalid": "Primitive needs an action; work-instruction step needs a selection"
     }
+  },
+  "layoutEditor": {
+    "untitled": "Untitled solution",
+    "backgroundPin": "Background {{name}} @{{hash}}",
+    "backgroundReadOnly": "Read-only",
+    "status": {
+      "zoom": "Zoom {{scale}}",
+      "selection": "Selected: zone \"{{name}}\" ({{vertices}} vertices)",
+      "noSelection": "Selected: none"
+    }
   }
 }

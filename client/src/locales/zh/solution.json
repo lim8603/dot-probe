@@ -642,5 +642,15 @@
       "countCaption": "共 {{count}} 个步骤",
       "invalid": "固定作业需要动作；作业指示书步骤需要选择"
     }
+  },
+  "layoutEditor": {
+    "untitled": "未命名方案",
+    "backgroundPin": "背景 {{name}} @{{hash}}",
+    "backgroundReadOnly": "只读",
+    "status": {
+      "zoom": "缩放 {{scale}}",
+      "selection": "已选择：区域「{{name}}」（{{vertices}} 个顶点）",
+      "noSelection": "已选择：无"
+    }
   }
 }

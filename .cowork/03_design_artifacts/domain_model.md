@@ -226,7 +226,7 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 | Value Object | `WorldPackHash` | SHA-256 기반 재현성 해시 |
 | Value Object | `Polygon` | 2D 폴리곤 좌표 배열 |
 | Value Object | `Pose` | x, y, theta (+ optional z/floor) |
-| Value Object | `ZoneTaxonomy` | Physical / Semantic / Traffic / Safety / Thermal / Custom |
+| Value Object | `ZoneTaxonomy` | `work`(작업존) / `route`(통행존) / `restricted`(금지존) / `charge`(충전존) / `wait`(대기존) / `safety`(안전존) — **운영 용도 축** (#099 Master 결정으로 개정) |
 
 **불변식 (Invariants):**
 
@@ -236,6 +236,8 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 - Equipment ID는 WorldModel 내 유일
 - Zone ID는 WorldModel 내 유일
 - IR 수정 시 새 `WorldPackHash` 발급 (기존 버전 보존)
+
+> **ZoneTaxonomy 개정 이력 (#099).** 구 정의 `Physical / Semantic / Traffic / Safety / Thermal / Custom`은 *제약의 종류* 축이었으나, TASK-059 편집기 시안 리뷰에서 운영자가 실제로 구분하는 축은 *운영 용도*임이 드러났다(존을 그릴 때 고르는 값). Master 결정으로 용도 축 6종으로 대체한다. 구 축의 "제약 종류"는 필요해지면 `rules_ref`(상시 규칙)가 표현하므로 별도 필드로 되살리지 않는다.
 
 **도메인 이벤트:**
 

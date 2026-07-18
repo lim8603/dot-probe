@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Suspense, lazy, useMemo } from 'react';
 import { CssBaseline } from '@mui/material';
 import { ThemeProvider } from '@mui/material/styles';
 import { koKR, enUS, zhCN, type Localization } from '@mui/material/locale';
@@ -27,6 +27,9 @@ import BackgroundsView from './features/master/BackgroundsView';
 import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
+// 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
+// 않도록 이 라우트만 분리 로드한다.
+const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -96,6 +99,18 @@ function AppRoutes() {
                 element={
                   <ProtectedRoute permission="solution:read">
                     <SolutionDetailView />
+                  </ProtectedRoute>
+                }
+              />
+              {/* 레이아웃 편집기 (TASK-059, ADR-020 합성). 진입은 read —
+                  편집·저장만 solution:write 로 잠긴다 (ia_map RBAC). */}
+              <Route
+                path="solutions/:id/layout"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <Suspense fallback={null}>
+                      <LayoutEditorView />
+                    </Suspense>
                   </ProtectedRoute>
                 }
               />

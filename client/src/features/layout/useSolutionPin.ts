@@ -1,0 +1,69 @@
+/**
+ * 편집기 헤더가 보여주는 "무엇 위에서 편집 중인가" — 솔루션 이름 + 승격 축
+ * 상태 + **핀한 배경(버전@해시)**.
+ *
+ * ADR-020 핀 통일: 솔루션은 Draft 부터 배경을 버전@해시로 핀한다. 편집기는 그
+ * 핀을 읽기만 하고 바꾸지 않는다 — 재핀("배경 업데이트")은 솔루션 상세 소관.
+ */
+import { useEffect, useState } from 'react';
+
+import { apiClient } from '../../api/client';
+import type { components } from '../../api/generated';
+
+type Solution = components['schemas']['Solution'];
+type BackgroundMap = components['schemas']['Map'];
+
+export interface SolutionPin {
+  solutionName: string;
+  lifecycle: string | null;
+  mapName: string;
+  shortHash: string;
+  loading: boolean;
+}
+
+const EMPTY: SolutionPin = {
+  solutionName: '',
+  lifecycle: null,
+  mapName: '',
+  shortHash: '',
+  loading: true,
+};
+
+export function useSolutionPin(solutionId: string | undefined): SolutionPin {
+  const [pin, setPin] = useState<SolutionPin>(EMPTY);
+
+  useEffect(() => {
+    if (!solutionId) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void (async () => {
+      try {
+        const solution = await apiClient.get<Solution>(`/solutions/${solutionId}`, { signal });
+        if (signal.aborted) return;
+        // 배경 이름은 부가 정보다 — 실패해도 편집을 막지 않는다.
+        let mapName = '';
+        try {
+          const map = await apiClient.get<BackgroundMap>(`/maps/${solution.map_id}`, { signal });
+          mapName = map.name;
+        } catch {
+          mapName = '';
+        }
+        if (signal.aborted) return;
+        setPin({
+          solutionName: solution.name,
+          lifecycle: solution.lifecycle ?? null,
+          mapName,
+          shortHash: (solution.world_pack_hash ?? '').slice(0, 8),
+          loading: false,
+        });
+      } catch {
+        if (!signal.aborted) setPin((prev) => ({ ...prev, loading: false }));
+      }
+    })();
+
+    return () => controller.abort();
+  }, [solutionId]);
+
+  return pin;
+}
