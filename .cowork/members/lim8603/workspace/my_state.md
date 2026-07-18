@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #096 **기준정보 잔여 2종(배경·작업양식) Done → 기준정보 9/9 완결**. 다음(#097) = 미정(3택: 솔루션 그룹/관제(Forge 선행)/TASK-138) |
-| 마지막 갱신일 | 2026-07-18 (#096) |
-| 참조 세션 로그 | session_2026-07-18_002.md (#096) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #097 **기준정보 전체 흐름 코드리뷰 Done + 실기능 버그 2건 수정**(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실). 기준정보 9/9 완결 유지. 다음(#098) = 미정(3택: 솔루션 그룹/관제(Forge 선행)/TASK-138) |
+| 마지막 갱신일 | 2026-07-18 (#097) |
+| 참조 세션 로그 | session_2026-07-18_003.md (#097) |
 
 ---
 
@@ -47,6 +47,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #097 | 2026-07-18 | **기준정보 전체 흐름 코드리뷰(클라→DTO→서버→DB·역방향·이벤트)** — 한 축 아닌 흐름 관통 중복·적절성·네이밍 점검 → 3스트림 병렬 + 상위 직접검증 → 실기능 버그 2건 수정(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실, #096 동형) + 회귀 2건, 나머지 백로그 등재(Master 결정) | MS-007 / 리뷰+코드 | 완료 (클라 vitest 67·E2E 16/16·서버 실DB 전체 그린, 백로그 11건 이월) |
 | #096 | 2026-07-18 | **기준정보 잔여 2종(배경·작업양식) → 9/9 완결** — 스코프 4택(Master=옵션1: 작업양식 풀스택+배경 얇은 카탈로그) → 배경 `BackgroundsView`(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer) + 통합 Sage(created_by 소실 수정) | MS-007 / 코드+E2E | 완료 (클라 vitest 67·서버 실DB 전체·E2E 15/15 그린) |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 포션** — W1 시안 리치 에디터 재작업 리뷰 → WorkInstructionsView(마스터-디테일)+승인 워크플로우+리치 스텝 5종+i18n+E2E → 서버+클라 통합 Sage | MS-007 / 코드+E2E | 완료 (통합 Sage HIGH 1(서버 delete FK)·MEDIUM 1 수정, 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린) |
 | #094 | 2026-07-17 | **기준정보 잔여 스위프(조직) + 작업지시서 서버 + 콘텐츠 모델 확정** — TASK-155 조직 뷰(풀스택 Pattern A) + TASK-137 서버(스코프 B: 승인 워크플로우·SHA-256·BR-SOL-08 계보·family_id) + 시안 리뷰 후 콘텐츠 모델 논의(§F: 리치=작업지시서/구조=작업양식, 이행가능=활용조건 합성) | MS-007 / 코드+설계 | 완료 (클라 67·서버 실DB 9/9·E2E 12/12·clippy -D클린, 커밋 4개 로컬→푸시) |
@@ -77,7 +78,11 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#097) = 미정, 브리핑 3택.** MS-007 기준정보 **9/9 완결**(#096). ① 솔루션 그룹(비교/배포 — 신규 패턴, JIT 시안 판단) ② 관제 상세 착수(TASK-153+154 Forge 선행) ③ TASK-138 MapLibre 스파이크(RSK-014 트리거, 배경 임포트·미리보기·편집기=TASK-059 게이트 해제). **환경 메모(변동 없음)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture)→playwright. openapi 재생성=`cargo run -p probe-solution-server --bin openapi > openapi.json`+`npm run gen:api`. **마이그레이션 추가 시 lib `MIGRATION_COUNT` 수동 bump 필수**(#094·#096 반복 교훈). 마스터-디테일 관용구=수직 스택(CrudTable+하단 Paper)·`useMasterDetailSelection`·`key={selected.id}` 리마운트.
+> **⭐ 다음 시작점(#098) = 미정, 브리핑 3택(변동 없음).** MS-007 기준정보 **9/9 완결** 유지. ① 솔루션 그룹(비교/배포 — 신규 패턴, JIT 시안 판단) ② 관제 상세 착수(TASK-153+154 Forge 선행) ③ TASK-138 MapLibre 스파이크(RSK-014 트리거, 배경 임포트·미리보기·편집기=TASK-059 게이트 해제). **환경 메모(변동 없음)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin)→playwright(vite 자동). openapi 재생성=`cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json`+`npm run gen:api` — **DTO 필드에 `///` doc 주석 추가하면 utoipa가 description으로 잡아 openapi 드리프트 → 재생성 필수**(#097 교훈). 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump. 마스터-디테일 관용구=수직 스택·`useMasterDetailSelection`·`key={selected.id}` 리마운트.
+>
+> **🆕 #097 리뷰 백로그(전체 흐름 코드리뷰 이월 11건):** B1 users·승인 audit 기록(HIGH) · B2 layouts.created_by 토큰 유래(HIGH, #096 근본) · B3 audit ip_address 죽은컬럼 · B4 WI 액션 If-Match · C1 서버 8종 CRUD 스캐폴드 · C2 MasterFormDialog 래퍼 · C3 CrudTable 제네릭 · C4 경로 타입/레지스트리(A1 근본) · D1 layouts↔map ADR · D2 DTO 접미사 통일 · D3 EditStep 이름 분리 · D4 소소. **B1·B2 = 관제 상세 전 Forge 세션(TASK-154 묶음) 권장.** 상세 = 세션 로그 #097.
+>
+> **✅ #097 완료 — 기준정보 전체 흐름 코드리뷰 + 버그 2건 수정.** 흐름 골격 건강 판정(codegen 드리프트 0·ETag/Paged 균일·SQL 가드·폼 미표시 필드 보존 일관). A1(`JobTemplatesView` 잘못된 엔드포인트→PackRef 팩 영구 미노출)·A2(WI update가 zone_binding NULL 소실, #096 동형) 수정 + 회귀 2건. 나머지 백로그. 검증 클라 vitest 67·E2E 16/16·서버 실DB 전체 그린.
 >
 > **✅ #096 완료 — 기준정보 잔여 2종 Done → 9/9 완결.** 배경=순수 클라 얇은 카탈로그(`BackgroundsView`, layouts+world_pack 계보, 임포트·미리보기·편집기 이연). 작업양식=풀스택(migration 0018·`job_templates.rs` 구조검증·`MissionSkeletonEditor` tracer 스텝 Primitive/PackRef). 통합 Sage HIGH 1(배경 created_by 소실→`originalCreatedBy` 보존). 검증 클라 vitest 67·서버 실DB 전체·E2E 15/15. **이월**: 서버 layouts→maps 리네임·PackRef Approved 서버 검증·layouts delete FK 가드·작업양식 시각 DAG(TASK-146).
 >
