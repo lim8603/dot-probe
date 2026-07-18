@@ -268,6 +268,13 @@ async fn delete(
         ));
     }
     let mut tx = state.pool.begin().await?;
+    // 스텝을 먼저 지운다 — `instruction_steps.pack_id` FK 가 팩을 참조하므로
+    // 팩을 먼저 지우면 제약 위반이 난다. If-Match 가 stale 이면 팩 DELETE 가
+    // 0행이 되고 트랜잭션을 롤백해 스텝 삭제까지 원복한다.
+    sqlx::query("DELETE FROM instruction_steps WHERE pack_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let result = sqlx::query(
         "DELETE FROM work_instruction_packs
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
@@ -280,10 +287,6 @@ async fn delete(
         tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
-    sqlx::query("DELETE FROM instruction_steps WHERE pack_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

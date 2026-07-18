@@ -1,4 +1,86 @@
 {
+  "workInstructions": {
+    "title": "Work instructions",
+    "filterPlaceholder": "Search by name…",
+    "columns": {
+      "name": "Name",
+      "status": "Status",
+      "hash": "Hash",
+      "updatedAt": "Updated"
+    },
+    "status": {
+      "Draft": "Draft",
+      "Review": "Review",
+      "Approved": "Approved",
+      "Superseded": "Superseded"
+    },
+    "create": {
+      "title": "Add work instruction",
+      "name": "Name",
+      "nameHelper": "Once the draft is created you can edit its steps"
+    },
+    "validation": {
+      "required": "This field is required"
+    },
+    "detail": {
+      "name": "Name",
+      "save": "Save",
+      "saved": "Saved",
+      "delete": "Delete",
+      "deleted": "Deleted",
+      "conflict": "It was changed elsewhere first — the latest content has been reloaded",
+      "lastEdited": "Last edited: {{when}}",
+      "readonlyViewer": "Read-only — you do not have edit permission",
+      "approvedLock": "Approved instructions cannot be edited — create a new version"
+    },
+    "steps": {
+      "title": "Steps",
+      "add": "Add step",
+      "empty": "Add steps to build the instruction",
+      "emptyRead": "No steps registered",
+      "body": "Instruction body",
+      "bodyPlaceholder": "Stop in front of the designated rack and scan the QR code to confirm the location.",
+      "charCount": "{{count}} chars · the robot interprets this natural language",
+      "category": "Category (optional)",
+      "categoryNone": "None",
+      "categories": {
+        "move": "Move",
+        "perceive": "Perceive",
+        "manipulate": "Manipulate",
+        "verify": "Verify"
+      },
+      "attach": "Add attachment",
+      "attachHint": "Photo · drawing · checklist (coming later)",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "delete": "Delete step",
+      "countCaption": "{{count}} steps total · hash updates on save"
+    },
+    "approval": {
+      "hashLabel": "SHA-256 content hash",
+      "copyHash": "Copy hash",
+      "copied": "Copied",
+      "hashRecalcNote": "Hash is recomputed on save",
+      "approvedMeta": "Approved {{when}}",
+      "supersededNote": "This version has been replaced by the latest approved one",
+      "rbacCaption": "Approval requires Dev/Admin permission",
+      "saveBeforeSubmit": "Save your changes first",
+      "actions": {
+        "requestReview": "Request review",
+        "approve": "Approve",
+        "reject": "Reject",
+        "newVersion": "New version"
+      },
+      "confirmTitle": "Approve this version?",
+      "confirmBody": "Approving this version automatically deactivates (Supersedes) the previous approved version of the same work instruction.",
+      "confirmCancel": "Cancel",
+      "confirmApprove": "Confirm approval",
+      "submitted": "Review requested",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "cloned": "A new version draft was created"
+    }
+  },
   "organizations": {
     "title": "Organizations",
     "filterPlaceholder": "Search by name…",

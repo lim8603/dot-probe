@@ -328,15 +328,21 @@ async fn work_instruction_pack_approval_lifecycle_and_supersede() {
         "prior approved version must be deactivated (BR-SOL-08)"
     );
 
-    // Cleanup — supersede state allows delete; approved v2 must be un-approved
-    // path-free, so delete the whole family via the non-approved rows first.
-    send(
+    // Cleanup — Superseded allows delete. v1 carries a step, so this also guards
+    // the delete FK order: `instruction_steps` must be removed before the pack
+    // row, else the FK constraint rejects the delete.
+    let (status, _) = send(
         &app,
         "DELETE",
         &format!("/api/v1/work-instructions/{v1_id}"),
         None,
     )
     .await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "deleting a pack that still has steps must succeed (FK order)"
+    );
     // v2 is Approved -> delete is 409; that is the invariant, leave it (test DB).
     let (status, _) = send(
         &app,

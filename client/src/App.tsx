@@ -22,6 +22,7 @@ import SwPackagesView from './features/master/SwPackagesView';
 import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
 import OrganizationsView from './features/master/OrganizationsView';
+import WorkInstructionsView from './features/master/WorkInstructionsView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
 
@@ -160,10 +161,18 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              {/* 작업지시서 — 마스터-디테일 + 승인 워크플로우 + 리치 스텝 (TASK-137). */}
+              <Route
+                path="master/work-instructions"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <WorkInstructionsView />
+                  </ProtectedRoute>
+                }
+              />
               {(
                 [
                   ['backgrounds', 'nav.backgrounds'],
-                  ['work-instructions', 'nav.workInstructions'],
                   ['job-templates', 'nav.jobTemplates'],
                 ] as const
               ).map(([slug, titleKey]) => (

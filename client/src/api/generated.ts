@@ -87,6 +87,16 @@ export interface components {
             /** @description The world IR (a `probe_world::WorldModel` shape). */
             world_ir: unknown;
         };
+        InstructionStep: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            pack_id: string;
+            parameters: unknown;
+            /** Format: int32 */
+            sequence: number;
+            step_type: string;
+        };
         Layout: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
@@ -114,6 +124,11 @@ export interface components {
             notes?: string | null;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description 상세 응답 — 팩 + 순차 스텝(sequence 오름차순). */
+        PackDetail: {
+            pack: components["schemas"]["WorkInstructionPack"];
+            steps: components["schemas"]["InstructionStep"][];
         };
         Payload: {
             /** Format: date-time */
@@ -247,6 +262,11 @@ export interface components {
             version: number;
             world_pack_hash: string;
         };
+        /** @description 스텝 입력 — sequence 는 서버가 배열 순서로 배정한다(0-based). */
+        StepInput: {
+            parameters: unknown;
+            step_type: string;
+        };
         SwPackage: {
             /** Format: date-time */
             created_at: string;
@@ -296,6 +316,16 @@ export interface components {
             contact?: string | null;
             name: string;
             notes?: string | null;
+        };
+        UpsertPack: {
+            /**
+             * Format: uuid
+             * @description 생성 시: `None`=새 계보, `Some`=해당 계보의 새 버전. 편집(PUT) 시 무시.
+             */
+            family_id?: string | null;
+            name: string;
+            steps?: components["schemas"]["StepInput"][];
+            zone_binding?: unknown;
         };
         UpsertPayload: {
             handling_notes?: string | null;
@@ -352,6 +382,24 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             username: string;
+        };
+        WorkInstructionPack: {
+            approval_state: string;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: uuid */
+            approved_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            family_id: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            pack_hash: string;
+            /** Format: date-time */
+            updated_at: string;
+            zone_binding?: unknown;
         };
         WorldPackRow: {
             /** Format: date-time */

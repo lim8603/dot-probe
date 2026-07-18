@@ -1,4 +1,86 @@
 {
+  "workInstructions": {
+    "title": "作业指导书",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "status": "状态",
+      "hash": "哈希",
+      "updatedAt": "更新时间"
+    },
+    "status": {
+      "Draft": "草稿",
+      "Review": "审核",
+      "Approved": "已批准",
+      "Superseded": "已替代"
+    },
+    "create": {
+      "title": "添加作业指导书",
+      "name": "名称",
+      "nameHelper": "创建草稿后即可编辑步骤"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    },
+    "detail": {
+      "name": "名称",
+      "save": "保存",
+      "saved": "已保存",
+      "delete": "删除",
+      "deleted": "已删除",
+      "conflict": "已被他处先行修改 — 已重新加载最新内容",
+      "lastEdited": "最后修改：{{when}}",
+      "readonlyViewer": "只读 — 您没有编辑权限",
+      "approvedLock": "已批准的指导书无法编辑 — 请创建新版本"
+    },
+    "steps": {
+      "title": "作业步骤",
+      "add": "添加步骤",
+      "empty": "添加步骤以构建指导书",
+      "emptyRead": "尚无步骤",
+      "body": "指令正文",
+      "bodyPlaceholder": "在指定货架前停车并扫描二维码以确认位置。",
+      "charCount": "{{count}} 字 · 机器人以自然语言解释执行",
+      "category": "类别（可选）",
+      "categoryNone": "无",
+      "categories": {
+        "move": "移动",
+        "perceive": "感知",
+        "manipulate": "操作",
+        "verify": "确认"
+      },
+      "attach": "添加附件",
+      "attachHint": "照片 · 图纸 · 检查表（后续支持）",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "delete": "删除步骤",
+      "countCaption": "共 {{count}} 步 · 保存时更新哈希"
+    },
+    "approval": {
+      "hashLabel": "SHA-256 内容哈希",
+      "copyHash": "复制哈希",
+      "copied": "已复制",
+      "hashRecalcNote": "哈希在保存时重新计算",
+      "approvedMeta": "{{when}} 批准",
+      "supersededNote": "此版本已被最新批准版本替代",
+      "rbacCaption": "批准需要 Dev/Admin 权限",
+      "saveBeforeSubmit": "请先保存更改",
+      "actions": {
+        "requestReview": "请求审核",
+        "approve": "批准",
+        "reject": "驳回",
+        "newVersion": "新建版本"
+      },
+      "confirmTitle": "批准此版本？",
+      "confirmBody": "批准此版本将自动停用（替代）同一作业指导书的上一个已批准版本。",
+      "confirmCancel": "取消",
+      "confirmApprove": "确认批准",
+      "submitted": "已请求审核",
+      "approved": "已批准",
+      "rejected": "已驳回",
+      "cloned": "已创建新版本草稿"
+    }
+  },
   "organizations": {
     "title": "组织",
     "filterPlaceholder": "按名称搜索…",
