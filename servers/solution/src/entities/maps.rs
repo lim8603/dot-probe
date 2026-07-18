@@ -1,8 +1,12 @@
-//! `layouts` — site layout / CAD source master data (`data_model.md` §2.2).
+//! `maps` — 배경(Map) 마스터: CAD/도면/BIM 원본 + 파생 타일 + CRS
+//! (`data_model.md` §2.2, ADR-020 배경 애그리거트).
+//!
+//! 명명은 ADR-024 를 따른다: UI 라벨 = "배경", 도메인·코드·API = `Map`/`maps`,
+//! "레이아웃"은 솔루션의 합성(배경 핀 + 오버레이)에만 쓴다.
 //!
 //! `version` is an optimistic-lock counter managed server-side: it starts at 1
 //! and is incremented on each update. World Pack generation (TASK-018) consumes
-//! layouts but is out of scope here.
+//! maps but is out of scope here.
 
 use std::collections::HashMap;
 
@@ -25,14 +29,14 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    table: "layouts",
+    table: "maps",
     sortable: &["name", "version", "created_at", "updated_at"],
     filter_exact: &[("cad_source_type", ExactKind::Text)],
     filter_like: &["name"],
 };
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
-pub struct Layout {
+pub struct Map {
     pub id: Uuid,
     pub name: String,
     pub description: Option<String>,
@@ -45,7 +49,7 @@ pub struct Layout {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-pub struct UpsertLayout {
+pub struct UpsertMap {
     pub name: String,
     pub description: Option<String>,
     pub cad_source_type: Option<String>,
@@ -53,38 +57,38 @@ pub struct UpsertLayout {
     pub created_by: Option<Uuid>,
 }
 
-/// `/layouts` CRUD routes.
+/// `/maps` CRUD routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/layouts", get(list).post(create))
-        .route("/layouts/{id}", get(get_one).put(update).delete(delete))
+        .route("/maps", get(list).post(create))
+        .route("/maps/{id}", get(get_one).put(update).delete(delete))
 }
 
 async fn list(
     State(state): State<AppState>,
     Query(raw): Query<HashMap<String, String>>,
-) -> ApiResult<Json<Paged<Layout>>> {
+) -> ApiResult<Json<Paged<Map>>> {
     let params = PageParams::from_query(&raw)?;
     Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = sqlx::query_as::<_, Layout>("SELECT * FROM layouts WHERE id = $1")
+    let row = sqlx::query_as::<_, Map>("SELECT * FROM maps WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    // Layouts carry a `version` optimistic-lock counter — derive the ETag from
-    // it (exact, monotonic) instead of the updated_at timestamp.
+    // Maps carry a `version` optimistic-lock counter — derive the ETag from it
+    // (exact, monotonic) instead of the updated_at timestamp.
     Ok(json_with_version_etag(row.version, row))
 }
 
 async fn create(
     State(state): State<AppState>,
-    Json(body): Json<UpsertLayout>,
-) -> ApiResult<(StatusCode, Json<Layout>)> {
-    let row = sqlx::query_as::<_, Layout>(
-        "INSERT INTO layouts
+    Json(body): Json<UpsertMap>,
+) -> ApiResult<(StatusCode, Json<Map>)> {
+    let row = sqlx::query_as::<_, Map>(
+        "INSERT INTO maps
             (name, description, cad_source_type, cad_source_filename, created_by)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
@@ -103,11 +107,11 @@ async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<UpsertLayout>,
+    Json(body): Json<UpsertMap>,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
-    let row = sqlx::query_as::<_, Layout>(
-        "UPDATE layouts SET
+    let row = sqlx::query_as::<_, Map>(
+        "UPDATE maps SET
             name = $2, description = $3, cad_source_type = $4,
             cad_source_filename = $5, created_by = $6,
             version = version + 1, updated_at = now()
@@ -136,7 +140,7 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
     let expected = expected_version(&headers)?;
     let result = sqlx::query(
-        "DELETE FROM layouts
+        "DELETE FROM maps
          WHERE id = $1 AND ($2::integer IS NULL OR version = $2)",
     )
     .bind(id)

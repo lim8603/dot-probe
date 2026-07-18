@@ -15,20 +15,20 @@ import { apiToken, rowByName } from './helpers';
 
 test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async ({ page, request }) => {
   const stamp = Date.now();
-  const layoutName = `e2e-bg-${stamp}`;
+  const mapName = `e2e-bg-${stamp}`;
   const solName = `e2e-sol-${stamp}`;
   const cloneName = `${solName} (복사)`;
 
   // ── API 시드: 배경 + 월드팩 ───────────────────────────────────────────────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const layoutRes = await request.post('/api/v1/layouts', {
+  const mapRes = await request.post('/api/v1/maps', {
     ...auth,
-    data: { name: layoutName },
+    data: { name: mapName },
   });
-  expect(layoutRes.ok(), `layout seed (${layoutRes.status()})`).toBeTruthy();
-  const layout = (await layoutRes.json()) as { id: string };
-  const packRes = await request.post(`/api/v1/layouts/${layout.id}/world-packs`, {
+  expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
+  const map = (await mapRes.json()) as { id: string };
+  const packRes = await request.post(`/api/v1/maps/${map.id}/world-packs`, {
     ...auth,
     data: { world_ir: {} },
   });
@@ -44,7 +44,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await dialog.getByLabel('이름').fill(solName);
   // MUI Select 는 숨은 input 이 라벨을 받아 getByLabel 로는 안 잡힌다 — combobox role 로 연다.
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
-  await page.getByRole('option', { name: layoutName }).click();
+  await page.getByRole('option', { name: mapName }).click();
   await dialog.getByRole('combobox', { name: '배경 버전(월드팩)' }).click();
   await page.getByRole('option').first().click();
   await dialog.getByRole('button', { name: '저장' }).click();
@@ -56,7 +56,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('gridcell', { name: solName, exact: true }).click();
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
-  await expect(page.getByText(`배경 ${layoutName}`)).toBeVisible();
+  await expect(page.getByText(`배경 ${mapName}`)).toBeVisible();
 
   // ── Promotion Gate(J6): 체크리스트 → 승격 실행 → Live ────────────────────
   await page.getByRole('button', { name: '승격', exact: true }).click();
@@ -70,7 +70,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('button', { name: '복사' }).click();
   await expect(page.getByRole('heading', { name: cloneName })).toBeVisible();
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
-  await expect(page.getByText(`배경 ${layoutName}`)).toBeVisible();
+  await expect(page.getByText(`배경 ${mapName}`)).toBeVisible();
 
   // ── 복사본 승격 = 라이브 스위칭: 대체 안내 → 원본 Retired ────────────────
   await page.getByRole('button', { name: '승격', exact: true }).click();
@@ -107,21 +107,21 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   // 정합이 깨진 솔루션을 API 로 시드: 배경 A 의 월드팩을 배경 B 에 핀한다.
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const mkLayout = async (name: string) => {
-    const res = await request.post('/api/v1/layouts', { ...auth, data: { name } });
+  const mkMap = async (name: string) => {
+    const res = await request.post('/api/v1/maps', { ...auth, data: { name } });
     expect(res.ok()).toBeTruthy();
     return (await res.json()) as { id: string };
   };
-  const layoutA = await mkLayout(`e2e-force-a-${stamp}`);
-  const layoutB = await mkLayout(`e2e-force-b-${stamp}`);
-  const packRes = await request.post(`/api/v1/layouts/${layoutA.id}/world-packs`, {
+  const mapA = await mkMap(`e2e-force-a-${stamp}`);
+  const mapB = await mkMap(`e2e-force-b-${stamp}`);
+  const packRes = await request.post(`/api/v1/maps/${mapA.id}/world-packs`, {
     ...auth,
     data: { world_ir: {} },
   });
   const pack = (await packRes.json()) as { world_pack_hash: string };
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solName, layout_id: layoutB.id, world_pack_hash: pack.world_pack_hash },
+    data: { name: solName, map_id: mapB.id, world_pack_hash: pack.world_pack_hash },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const sol = (await solRes.json()) as { id: string };

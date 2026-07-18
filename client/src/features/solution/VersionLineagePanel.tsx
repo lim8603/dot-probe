@@ -23,11 +23,11 @@ import { type components } from '../../api/types';
 import { shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
 
-type Layout = components['schemas']['Layout'];
+type BackgroundMap = components['schemas']['Map'];
 type Solution = components['schemas']['Solution'];
 
 interface Props {
-  layout: Layout | null;
+  map: BackgroundMap | null;
   /** 열람 주체 솔루션이 핀한 해시 — 목록에서 강조 표시. */
   pinnedHash: string;
   open: boolean;
@@ -42,22 +42,22 @@ interface Props {
  * 전파는 없으며 각 솔루션의 "배경 업데이트"(명시적 재핀)로만 반영된다.
  * SW/작업지시서 변형의 계보(서명 검증·승인 이력)는 해당 도메인 구현 시 확장.
  */
-export default function VersionLineagePanel({ layout, pinnedHash, open, onClose }: Props) {
+export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: Props) {
   const { t, i18n } = useTranslation('solution');
-  const { packs, error: packsError } = useWorldPacks(open ? layout?.id : null);
+  const { packs, error: packsError } = useWorldPacks(open ? map?.id : null);
   const [pins, setPins] = useState<Solution[]>([]);
   const [pinsError, setPinsError] = useState<string | null>(null);
   const loadError = packsError ?? pinsError;
 
   useEffect(() => {
-    if (!open || !layout) return;
+    if (!open || !map) return;
     let cancelled = false;
     void apiClient
       .get<Paged<Solution>>(
         `/solutions${buildPageQuery({
           page: 0,
           pageSize: 100,
-          filters: { layout_id: layout.id },
+          filters: { map_id: map.id },
         })}`,
       )
       .then((pinPage) => {
@@ -69,7 +69,7 @@ export default function VersionLineagePanel({ layout, pinnedHash, open, onClose 
     return () => {
       cancelled = true;
     };
-  }, [open, layout]);
+  }, [open, map]);
 
   const newestHash = packs[0]?.world_pack_hash;
 
@@ -78,7 +78,7 @@ export default function VersionLineagePanel({ layout, pinnedHash, open, onClose 
       <DialogTitle>
         {t('lineage.title')}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {t('lineage.subtitle', { name: layout?.name ?? '' })}
+          {t('lineage.subtitle', { name: map?.name ?? '' })}
         </Typography>
       </DialogTitle>
       <DialogContent dividers>

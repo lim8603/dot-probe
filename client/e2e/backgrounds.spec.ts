@@ -9,7 +9,7 @@ import { apiToken, rowByName } from './helpers';
  * 등장 → 편집(명칭 변경) → API 로 값 결속 확인 → 삭제 → 행 소멸.
  *
  * 스코프 = 등록정보 + 발행 버전 계보만(임포트·미리보기·편집기 이연) — 배너로
- * 명시. 데이터소스는 기존 `/layouts`(구 명명).
+ * 명시. 데이터소스 = `/maps` (ADR-024 명명).
  */
 
 test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속', async ({ page, request }) => {
@@ -51,7 +51,7 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const res = await request.get(
-    `/api/v1/layouts?filter[name]=${encodeURIComponent(renamed)}`,
+    `/api/v1/maps?filter[name]=${encodeURIComponent(renamed)}`,
     auth,
   );
   const body = (await res.json()) as {

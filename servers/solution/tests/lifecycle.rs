@@ -64,20 +64,20 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
     (status, value)
 }
 
-/// Insert a layout + immutable `world_pack` directly (those CRUD paths belong to
+/// Insert a map + immutable `world_pack` directly (those CRUD paths belong to
 /// other tasks) and return the `world_pack_hash` a solution can reference.
 async fn seed_world_pack(pool: &PgPool) -> String {
-    let layout_id: Uuid =
-        sqlx::query_scalar("INSERT INTO layouts (name) VALUES ('lifecycle-test') RETURNING id")
+    let map_id: Uuid =
+        sqlx::query_scalar("INSERT INTO maps (name) VALUES ('lifecycle-test') RETURNING id")
             .fetch_one(pool)
             .await
             .unwrap();
     let hash = format!("test-{}", Uuid::new_v4().simple());
     sqlx::query(
-        "INSERT INTO world_packs (layout_id, world_pack_hash, manifest, world_ir)
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
          VALUES ($1, $2, '{}', '{}')",
     )
-    .bind(layout_id)
+    .bind(map_id)
     .bind(&hash)
     .execute(pool)
     .await
@@ -93,8 +93,8 @@ struct Sol {
 
 async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     let hash = seed_world_pack(&fx.pool).await;
-    let layout_id: Uuid =
-        sqlx::query_scalar("SELECT layout_id FROM world_packs WHERE world_pack_hash = $1")
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
             .bind(&hash)
             .fetch_one(&fx.pool)
             .await
@@ -105,7 +105,7 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
         "/api/v1/solutions",
         Some(json!({
             "name": "lifecycle-sol",
-            "layout_id": layout_id,
+            "map_id": map_id,
             "world_pack_hash": hash,
             "environment_profile": profile,
         })),
@@ -119,18 +119,17 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     }
 }
 
-/// Remove the seeded `world_pack` + layout (the solution must already be deleted).
+/// Remove the seeded `world_pack` + map (the solution must already be deleted).
 async fn teardown_seed(pool: &PgPool, hash: &str) {
-    let layout_id: Option<Uuid> = sqlx::query_scalar(
-        "DELETE FROM world_packs WHERE world_pack_hash = $1 RETURNING layout_id",
-    )
-    .bind(hash)
-    .fetch_optional(pool)
-    .await
-    .unwrap();
-    if let Some(layout_id) = layout_id {
-        sqlx::query("DELETE FROM layouts WHERE id = $1")
-            .bind(layout_id)
+    let map_id: Option<Uuid> =
+        sqlx::query_scalar("DELETE FROM world_packs WHERE world_pack_hash = $1 RETURNING map_id")
+            .bind(hash)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+    if let Some(map_id) = map_id {
+        sqlx::query("DELETE FROM maps WHERE id = $1")
+            .bind(map_id)
             .execute(pool)
             .await
             .unwrap();
@@ -304,10 +303,10 @@ async fn live_start_requires_live_lifecycle() {
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 
-/// Create a second solution on the same layout/world-pack as `hash`.
+/// Create a second solution on the same map/world-pack as `hash`.
 async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
-    let layout_id: Uuid =
-        sqlx::query_scalar("SELECT layout_id FROM world_packs WHERE world_pack_hash = $1")
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
             .bind(hash)
             .fetch_one(&fx.pool)
             .await
@@ -318,7 +317,7 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
         "/api/v1/solutions",
         Some(json!({
             "name": name,
-            "layout_id": layout_id,
+            "map_id": map_id,
             "world_pack_hash": hash,
         })),
     )
@@ -364,7 +363,7 @@ async fn promote_switches_the_single_live_solution() {
     let (_, row) = send(&fx.app, "GET", &format!("/api/v1/solutions/{a}"), None).await;
     assert_eq!(row["lifecycle"], "draft");
 
-    // Promote A — server-evaluated checks pass (pack belongs to layout, no SW
+    // Promote A — server-evaluated checks pass (pack belongs to map, no SW
     // pins), so it goes live and the profile flips to LIVE.
     let (status, outcome) = send(
         &fx.app,
@@ -390,7 +389,7 @@ async fn promote_switches_the_single_live_solution() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Promote B on the same layout — the switch retires A atomically.
+    // Promote B on the same map — the switch retires A atomically.
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -467,12 +466,12 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // Pack from one layout pinned against a *different* layout — the layout
+    // Pack from one map pinned against a *different* map — the map
     // integrity check must fail.
     let hash_a = seed_world_pack(&fx.pool).await;
     let hash_b = seed_world_pack(&fx.pool).await;
-    let layout_b: Uuid =
-        sqlx::query_scalar("SELECT layout_id FROM world_packs WHERE world_pack_hash = $1")
+    let map_b: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
             .bind(&hash_b)
             .fetch_one(&fx.pool)
             .await
@@ -483,7 +482,7 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         "/api/v1/solutions",
         Some(json!({
             "name": "integrity-mismatch",
-            "layout_id": layout_b,
+            "map_id": map_b,
             "world_pack_hash": hash_a,
         })),
     )
@@ -514,9 +513,9 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Re-pin to a pack of a *different* layout is refused at write time (422)
+    // Re-pin to a pack of a *different* map is refused at write time (422)
     // — the integrity invariant is enforced where the pin changes, not only
-    // at the gate. (The solution's layout is layout_b; hash_a is layout_a's.)
+    // at the gate. (The solution's map is map_b; hash_a is map_a's.)
     let (status, _) = send(
         &fx.app,
         "PUT",

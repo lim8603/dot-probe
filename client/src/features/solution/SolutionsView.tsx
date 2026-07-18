@@ -23,15 +23,15 @@ import { useWorldPacks } from './useWorldPacks';
 
 type Solution = components['schemas']['Solution'];
 type CreateSolution = components['schemas']['CreateSolution'];
-type Layout = components['schemas']['Layout'];
+type BackgroundMap = components['schemas']['Map'];
 
 interface FormValues {
   name: string;
-  layout_id: string;
+  map_id: string;
   world_pack_hash: string;
 }
 
-const EMPTY_FORM: FormValues = { name: '', layout_id: '', world_pack_hash: '' };
+const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '' };
 
 /**
  * 솔루션 목록 (TASK-058E, ui_spec §3.1.2 목록 행).
@@ -48,13 +48,13 @@ export default function SolutionsView() {
   const grid = useCrudGridModels(crud);
 
   // 배경 핀 표기용 배경(레이아웃) 이름 사전 — 목록 화면에서 1회 로드.
-  const [layouts, setLayouts] = useState<Layout[]>([]);
+  const [maps, setMaps] = useState<BackgroundMap[]>([]);
   useEffect(() => {
     let cancelled = false;
     void apiClient
-      .get<Paged<Layout>>(`/layouts${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
+      .get<Paged<BackgroundMap>>(`/maps${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
       .then((paged) => {
-        if (!cancelled) setLayouts(paged.items);
+        if (!cancelled) setMaps(paged.items);
       })
       .catch(() => {
         /* 이름 사전 실패 시 해시만 표기 — 목록 자체는 영향 없음 */
@@ -63,16 +63,16 @@ export default function SolutionsView() {
       cancelled = true;
     };
   }, []);
-  const layoutName = useCallback(
-    (id: string) => layouts.find((l) => l.id === id)?.name ?? '',
-    [layouts],
+  const mapName = useCallback(
+    (id: string) => maps.find((l) => l.id === id)?.name ?? '',
+    [maps],
   );
 
   const formSchema = useMemo(
     () =>
       z.object({
         name: z.string().trim().min(1, t('solutions.validation.required')),
-        layout_id: z.string().min(1, t('solutions.validation.required')),
+        map_id: z.string().min(1, t('solutions.validation.required')),
         world_pack_hash: z.string().min(1, t('solutions.validation.required')),
       }),
     [t],
@@ -80,14 +80,14 @@ export default function SolutionsView() {
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
   // 생성 폼에서 선택한 배경의 월드팩(버전) 목록이 따라온다 — 배경 미선택이면 빈 목록.
-  const layoutIdValue = form.watch('layout_id');
-  const { packs, loading: packsLoading } = useWorldPacks(layoutIdValue);
+  const mapIdValue = form.watch('map_id');
+  const { packs, loading: packsLoading } = useWorldPacks(mapIdValue);
 
   const resetForm = useCallback(
     (data: Solution | null) => {
       form.reset(
         data
-          ? { name: data.name, layout_id: data.layout_id, world_pack_hash: data.world_pack_hash }
+          ? { name: data.name, map_id: data.map_id, world_pack_hash: data.world_pack_hash }
           : EMPTY_FORM,
       );
     },
@@ -124,14 +124,14 @@ export default function SolutionsView() {
       },
       { field: 'state', headerName: t('solutions.columns.state'), width: 150 },
       {
-        field: 'layout_id',
+        field: 'map_id',
         headerName: t('solutions.columns.background'),
         flex: 1,
         minWidth: 200,
         sortable: false,
         renderCell: (params) => {
           const row = params.row as Solution;
-          const name = layoutName(row.layout_id);
+          const name = mapName(row.map_id);
           return (
             <Stack direction="row" spacing={0.5} alignItems="center" sx={{ overflow: 'hidden' }}>
               <PushPinOutlinedIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
@@ -152,13 +152,13 @@ export default function SolutionsView() {
         valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
       },
     ],
-    [t, i18n.language, layoutName],
+    [t, i18n.language, mapName],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
     await edit.submit({
       name: values.name,
-      layout_id: values.layout_id,
+      map_id: values.map_id,
       world_pack_hash: values.world_pack_hash,
     });
   });
@@ -209,7 +209,7 @@ export default function SolutionsView() {
           )}
         />
         <Controller
-          name="layout_id"
+          name="map_id"
           control={form.control}
           render={({ field, fieldState }) => (
             <TextField
@@ -224,12 +224,12 @@ export default function SolutionsView() {
                 form.setValue('world_pack_hash', '');
               }}
             >
-              {layouts.length === 0 && (
+              {maps.length === 0 && (
                 <MenuItem value="" disabled>
                   {t('solutions.form.noBackgrounds')}
                 </MenuItem>
               )}
-              {layouts.map((l) => (
+              {maps.map((l) => (
                 <MenuItem key={l.id} value={l.id}>
                   {l.name}
                 </MenuItem>
@@ -246,7 +246,7 @@ export default function SolutionsView() {
               select
               label={t('solutions.form.worldPack')}
               required
-              disabled={!layoutIdValue || packsLoading}
+              disabled={!mapIdValue || packsLoading}
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('solutions.form.worldPackHelp')}
             >

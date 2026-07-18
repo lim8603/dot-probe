@@ -105,14 +105,14 @@
         "type": "object",
         "required": [
           "name",
-          "layout_id",
+          "map_id",
           "world_pack_hash"
         ],
         "properties": {
           "environment_profile": {
             "type": "string"
           },
-          "layout_id": {
+          "map_id": {
             "type": "string",
             "format": "uuid"
           },
@@ -301,7 +301,7 @@
           }
         }
       },
-      "Layout": {
+      "Map": {
         "type": "object",
         "required": [
           "id",
@@ -753,7 +753,7 @@
         "required": [
           "id",
           "name",
-          "layout_id",
+          "map_id",
           "world_pack_hash",
           "robot_assignments",
           "state",
@@ -775,12 +775,12 @@
             "type": "string",
             "format": "uuid"
           },
-          "layout_id": {
-            "type": "string",
-            "format": "uuid"
-          },
           "lifecycle": {
             "type": "string"
+          },
+          "map_id": {
+            "type": "string",
+            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -883,7 +883,7 @@
               "string",
               "null"
             ],
-            "description": "ADR-020 \"배경 업데이트\" — explicit re-pin to another world pack of the\nsame layout (draft only, like every definition edit). Absent = keep."
+            "description": "ADR-020 \"배경 업데이트\" — explicit re-pin to another world pack of the\nsame map (draft only, like every definition edit). Absent = keep."
           }
         }
       },
@@ -943,7 +943,7 @@
           }
         }
       },
-      "UpsertLayout": {
+      "UpsertMap": {
         "type": "object",
         "required": [
           "name"
@@ -1281,7 +1281,7 @@
         "type": "object",
         "required": [
           "id",
-          "layout_id",
+          "map_id",
           "world_pack_hash",
           "manifest",
           "world_ir",
@@ -1296,11 +1296,11 @@
             "type": "string",
             "format": "uuid"
           },
-          "layout_id": {
+          "manifest": {},
+          "map_id": {
             "type": "string",
             "format": "uuid"
           },
-          "manifest": {},
           "meta_mapping": {},
           "world_ir": {},
           "world_pack_hash": {

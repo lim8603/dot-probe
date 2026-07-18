@@ -1,7 +1,7 @@
 //! Solution Server end-to-end integration test (TASK-019).
 //!
 //! The other suites (`crud`, `lifecycle`, `ota`, `world_packs`) each exercise one
-//! slice. This drives a single realistic flow across all of them — layout ->
+//! slice. This drives a single realistic flow across all of them — map ->
 //! World Pack -> baseline data -> solution -> promotion gate -> start/stop ->
 //! OTA — so cross-entity wiring (a solution referencing a freshly generated
 //! `world_pack_hash`, the LIVE gate path, and an OTA deploy in one run) is
@@ -147,22 +147,22 @@ async fn full_solution_lifecycle_flow() {
     };
     let api = "/api/v1";
 
-    // 1. Register a layout.
-    let (status, layout) = send(
+    // 1. Register a map.
+    let (status, map) = send(
         &fx.app,
         "POST",
-        &format!("{api}/layouts"),
+        &format!("{api}/maps"),
         Some(json!({ "name": format!("e2e-{}", Uuid::new_v4().simple()) })),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "layout: {layout}");
-    let layout_id = layout["id"].as_str().unwrap().to_owned();
+    assert_eq!(status, StatusCode::CREATED, "map: {map}");
+    let map_id = map["id"].as_str().unwrap().to_owned();
 
-    // 2. Generate the World Pack for that layout.
+    // 2. Generate the World Pack for that map.
     let (status, pack) = send(
         &fx.app,
         "POST",
-        &format!("{api}/layouts/{layout_id}/world-packs"),
+        &format!("{api}/maps/{map_id}/world-packs"),
         Some(json!({ "world_ir": sample_ir() })),
     )
     .await;
@@ -192,7 +192,7 @@ async fn full_solution_lifecycle_flow() {
         &format!("{api}/solutions"),
         Some(json!({
             "name": "e2e-solution",
-            "layout_id": layout_id,
+            "map_id": map_id,
             "world_pack_hash": world_pack_hash,
             "robot_assignments": [{ "model_id": model_id, "count": 1 }],
             "environment_profile": "LIVE"
@@ -300,14 +300,14 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // World Packs are immutable (no delete route) — clean directly, then layout.
-    cleanup_sql(&fx.pool, &world_pack_hash, &layout_id, &sw_hash).await;
+    // World Packs are immutable (no delete route) — clean directly, then map.
+    cleanup_sql(&fx.pool, &world_pack_hash, &map_id, &sw_hash).await;
 }
 
 /// Remove the rows without a delete endpoint (World Pack is immutable) plus the
-/// layout FK root, and belt-and-suspenders the OTA row in case a step bailed.
-async fn cleanup_sql(pool: &PgPool, world_pack_hash: &str, layout_id: &str, sw_hash: &str) {
-    let layout_uuid = Uuid::parse_str(layout_id).unwrap();
+/// map FK root, and belt-and-suspenders the OTA row in case a step bailed.
+async fn cleanup_sql(pool: &PgPool, world_pack_hash: &str, map_id: &str, sw_hash: &str) {
+    let map_uuid = Uuid::parse_str(map_id).unwrap();
     sqlx::query("DELETE FROM sw_packages WHERE package_hash = $1")
         .bind(sw_hash)
         .execute(pool)
@@ -318,8 +318,8 @@ async fn cleanup_sql(pool: &PgPool, world_pack_hash: &str, layout_id: &str, sw_h
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM layouts WHERE id = $1")
-        .bind(layout_uuid)
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_uuid)
         .execute(pool)
         .await
         .unwrap();

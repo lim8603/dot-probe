@@ -7,7 +7,7 @@
 //!   `Running(Live)` -> `Stopped`, plus a fault `Error` state.
 //! - promotion axis `lifecycle`: `draft` -> (gate) -> `live` <-> (switch) ->
 //!   `retired`. Promoting from `retired` is the ADR-020 rollback (re-activate
-//!   the previous bundle). At most one `live` per layout (ADR-022, enforced by
+//!   the previous bundle). At most one `live` per map (ADR-022, enforced by
 //!   a partial unique index).
 //! - `environment_profile`: `SIMULATION` / `SHADOW` / `CANARY` / `LIVE`.
 //!
@@ -57,7 +57,7 @@ const SPEC: ListSpec = ListSpec {
         ("state", ExactKind::Text),
         ("lifecycle", ExactKind::Text),
         ("environment_profile", ExactKind::Text),
-        ("layout_id", ExactKind::Uuid),
+        ("map_id", ExactKind::Uuid),
     ],
     filter_like: &["name"],
 };
@@ -69,7 +69,7 @@ const HISTORY_LIMIT: i64 = 200;
 pub struct Solution {
     pub id: Uuid,
     pub name: String,
-    pub layout_id: Uuid,
+    pub map_id: Uuid,
     pub world_pack_hash: String,
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
@@ -85,7 +85,7 @@ pub struct Solution {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateSolution {
     pub name: String,
-    pub layout_id: Uuid,
+    pub map_id: Uuid,
     pub world_pack_hash: String,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
@@ -103,7 +103,7 @@ pub struct UpdateSolution {
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
     /// ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
-    /// same layout (draft only, like every definition edit). Absent = keep.
+    /// same map (draft only, like every definition edit). Absent = keep.
     pub world_pack_hash: Option<String>,
 }
 
@@ -190,13 +190,13 @@ async fn create(
     }
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
-            (name, layout_id, world_pack_hash, robot_assignments, policy_json,
+            (name, map_id, world_pack_hash, robot_assignments, policy_json,
              sw_package_ids, environment_profile)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *",
     )
     .bind(&body.name)
-    .bind(body.layout_id)
+    .bind(body.map_id)
     .bind(&body.world_pack_hash)
     .bind(&body.robot_assignments)
     .bind(&body.policy_json)
@@ -217,23 +217,23 @@ async fn update(
     Json(body): Json<UpdateSolution>,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
-    // Re-pin ("배경 업데이트") must stay within the solution's own layout —
-    // a cross-layout hash would otherwise persist silently and only surface
+    // Re-pin ("배경 업데이트") must stay within the solution's own map —
+    // a cross-map hash would otherwise persist silently and only surface
     // as a gate failure much later (#092 Sage review). World packs are
     // immutable rows, so this pre-check cannot go stale.
     if let Some(hash) = &body.world_pack_hash {
-        let same_layout: bool = sqlx::query_scalar(
+        let same_map: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM world_packs w
               JOIN solutions s ON s.id = $2
-              WHERE w.world_pack_hash = $1 AND w.layout_id = s.layout_id)",
+              WHERE w.world_pack_hash = $1 AND w.map_id = s.map_id)",
         )
         .bind(hash)
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
-        if !same_layout {
+        if !same_map {
             return Err(ApiError::Validation(
-                "world_pack_hash does not belong to this solution's layout".to_owned(),
+                "world_pack_hash does not belong to this solution's map".to_owned(),
             ));
         }
     }
@@ -326,7 +326,7 @@ async fn delete(
             "cannot delete a running solution".to_owned(),
         ));
     }
-    // ADR-022: deleting the live solution would silently drop the layout's
+    // ADR-022: deleting the live solution would silently drop the map's
     // single live "관제 연결" — switch live to another solution first.
     if current.lifecycle == "live" {
         return Err(ApiError::Conflict(
@@ -468,7 +468,7 @@ async fn set_profile(
     }
 }
 
-/// Clone — ADR-020 "재사용 = 복사": keep the background pins (layout +
+/// Clone — ADR-020 "재사용 = 복사": keep the background pins (map +
 /// world-pack hash), deep-copy the owned composition (assignments, policy,
 /// SW pins), and start the copy as a fresh draft.
 async fn clone_solution(
@@ -484,13 +484,13 @@ async fn clone_solution(
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
-            (name, layout_id, world_pack_hash, robot_assignments, policy_json,
+            (name, map_id, world_pack_hash, robot_assignments, policy_json,
              sw_package_ids, environment_profile)
          VALUES ($1, $2, $3, $4, $5, $6, 'SIMULATION')
          RETURNING *",
     )
     .bind(&name)
-    .bind(source.layout_id)
+    .bind(source.map_id)
     .bind(&source.world_pack_hash)
     .bind(&source.robot_assignments)
     .bind(&source.policy_json)
@@ -511,13 +511,13 @@ async fn clone_solution(
 }
 
 /// Promote — evaluate the five ADR-020 gate checks server-side, persist the
-/// gate record, and (when it passes) atomically switch the layout's live
+/// gate record, and (when it passes) atomically switch the map's live
 /// solution: the current live one retires, this one goes live. Promoting a
 /// retired solution is the rollback path. Administrator only (#092).
 ///
 /// Check evaluation today:
 /// - `layout_integrity`: the pinned world pack exists and belongs to the
-///   pinned layout (overlay-collision checks arrive with the layout editor).
+///   pinned map (overlay-collision checks arrive with the layout editor).
 /// - `compatibility`: every pinned SW package id exists.
 /// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
@@ -552,10 +552,10 @@ async fn promote(
 
     let layout_integrity_passed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM world_packs
-          WHERE world_pack_hash = $1 AND layout_id = $2)",
+          WHERE world_pack_hash = $1 AND map_id = $2)",
     )
     .bind(&current.world_pack_hash)
-    .bind(current.layout_id)
+    .bind(current.map_id)
     .fetch_one(&state.pool)
     .await?;
     let compatibility_passed = sw_pins_exist(&state, current.sw_package_ids.as_ref()).await?;
@@ -596,7 +596,7 @@ async fn promote(
     }))
 }
 
-/// The live switch (ADR-020): retire the layout's current live solution (if
+/// The live switch (ADR-020): retire the map's current live solution (if
 /// any), then set `current` live. Runs inside the caller's transaction; the
 /// partial unique index backstops races.
 async fn switch_live(
@@ -607,14 +607,14 @@ async fn switch_live(
 ) -> ApiResult<Solution> {
     // A running live solution must be stopped before it can be switched out —
     // retiring it mid-run would leave a retired-but-Running(Live) orphan the
-    // UI can no longer stop, and two live executions on one layout (#092 Sage
+    // UI can no longer stop, and two live executions on one map (#092 Sage
     // review). Atomic runtime switchover is Fleet (MS-005+) territory.
     let displaced_running: Option<String> = sqlx::query_scalar(
         "SELECT state FROM solutions
-         WHERE layout_id = $1 AND lifecycle = 'live' AND id <> $2
+         WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
          FOR UPDATE",
     )
-    .bind(current.layout_id)
+    .bind(current.map_id)
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -625,10 +625,10 @@ async fn switch_live(
     }
     let displaced: Option<Uuid> = sqlx::query_scalar(
         "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
-         WHERE layout_id = $1 AND lifecycle = 'live' AND id <> $2
+         WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
          RETURNING id",
     )
-    .bind(current.layout_id)
+    .bind(current.map_id)
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;

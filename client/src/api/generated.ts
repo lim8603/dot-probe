@@ -39,7 +39,7 @@ export interface components {
         CreateSolution: {
             environment_profile?: string;
             /** Format: uuid */
-            layout_id: string;
+            map_id: string;
             name: string;
             policy_json?: unknown;
             robot_assignments?: unknown;
@@ -111,7 +111,7 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
-        Layout: {
+        Map: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
             /** Format: date-time */
@@ -262,9 +262,9 @@ export interface components {
             environment_profile: string;
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            layout_id: string;
             lifecycle: string;
+            /** Format: uuid */
+            map_id: string;
             name: string;
             policy_json?: unknown;
             robot_assignments: unknown;
@@ -302,7 +302,7 @@ export interface components {
             sw_package_ids?: unknown;
             /**
              * @description ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
-             *     same layout (draft only, like every definition edit). Absent = keep.
+             *     same map (draft only, like every definition edit). Absent = keep.
              */
             world_pack_hash?: string | null;
         };
@@ -322,7 +322,7 @@ export interface components {
             mission_skeleton?: unknown;
             name: string;
         };
-        UpsertLayout: {
+        UpsertMap: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
             /** Format: uuid */
@@ -429,9 +429,9 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            layout_id: string;
             manifest: unknown;
+            /** Format: uuid */
+            map_id: string;
             meta_mapping?: unknown;
             world_ir: unknown;
             world_pack_hash: string;

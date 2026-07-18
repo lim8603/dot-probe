@@ -13,9 +13,9 @@ export interface WorldPacksState {
   truncated: boolean;
 }
 
-/** 어느 배경의 결과인지 키를 함께 보관 — 반환값은 현재 layoutId 와 일치할 때만 쓴다. */
+/** 어느 배경의 결과인지 키를 함께 보관 — 반환값은 현재 mapId 와 일치할 때만 쓴다. */
 interface Fetched {
-  layoutId: string;
+  mapId: string;
   packs: WorldPackRow[];
   total: number;
   error: string | null;
@@ -25,7 +25,7 @@ interface Fetched {
  * 배경(레이아웃)의 발행된 월드팩 버전 목록 훅 (#093 — 058E 리뷰 백로그:
  * SolutionsView·RepinDialog·VersionLineagePanel 에 복붙되던 fetch 추출).
  *
- * - `layoutId` 가 비면 조용히 빈 목록 — 호출부는 조건 없이 항상 훅을 탄다.
+ * - `mapId` 가 비면 조용히 빈 목록 — 호출부는 조건 없이 항상 훅을 탄다.
  * - 정렬은 최신순(created_at:desc)으로 통일한다: 세 소비처 모두 "버전 선택/
  *   타임라인" 맥락이라 최신이 먼저 와야 한다.
  * - 키가 전환되면 이전 결과를 렌더 중에 즉시 폐기한다(React "adjust state on
@@ -36,21 +36,21 @@ interface Fetched {
  * - 에러는 문자열로 노출만 한다 — 표기할지(계보 패널) 무시할지(선택 셀렉트,
  *   해시만으로 성립)는 호출부 소관.
  */
-export function useWorldPacks(layoutId: string | null | undefined): WorldPacksState {
+export function useWorldPacks(mapId: string | null | undefined): WorldPacksState {
   const [fetched, setFetched] = useState<Fetched | null>(null);
-  const [prevLayoutId, setPrevLayoutId] = useState(layoutId);
+  const [prevMapId, setPrevMapId] = useState(mapId);
 
-  if (layoutId !== prevLayoutId) {
-    setPrevLayoutId(layoutId);
+  if (mapId !== prevMapId) {
+    setPrevMapId(mapId);
     if (fetched) setFetched(null);
   }
 
   useEffect(() => {
-    if (!layoutId) return;
+    if (!mapId) return;
     let cancelled = false;
     void apiClient
       .get<Paged<WorldPackRow>>(
-        `/layouts/${layoutId}/world-packs${buildPageQuery({
+        `/maps/${mapId}/world-packs${buildPageQuery({
           page: 0,
           pageSize: 100,
           sort: 'created_at:desc',
@@ -59,13 +59,13 @@ export function useWorldPacks(layoutId: string | null | undefined): WorldPacksSt
       )
       .then((paged) => {
         if (!cancelled) {
-          setFetched({ layoutId, packs: paged.items, total: paged.total, error: null });
+          setFetched({ mapId, packs: paged.items, total: paged.total, error: null });
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setFetched({
-            layoutId,
+            mapId,
             packs: [],
             total: 0,
             error: err instanceof Error ? err.message : String(err),
@@ -75,12 +75,12 @@ export function useWorldPacks(layoutId: string | null | undefined): WorldPacksSt
     return () => {
       cancelled = true;
     };
-  }, [layoutId]);
+  }, [mapId]);
 
-  const current = layoutId && fetched?.layoutId === layoutId ? fetched : null;
+  const current = mapId && fetched?.mapId === mapId ? fetched : null;
   return {
     packs: current?.packs ?? [],
-    loading: !!layoutId && !current,
+    loading: !!mapId && !current,
     error: current?.error ?? null,
     truncated: current ? current.packs.length < current.total : false,
   };

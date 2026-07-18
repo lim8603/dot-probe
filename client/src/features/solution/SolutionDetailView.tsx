@@ -49,7 +49,7 @@ import { useWorldPacks } from './useWorldPacks';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
-type Layout = components['schemas']['Layout'];
+type BackgroundMap = components['schemas']['Map'];
 type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
 type AuditEntry = components['schemas']['AuditEntry'];
@@ -102,7 +102,7 @@ export default function SolutionDetailView() {
 
   const [solution, setSolution] = useState<Solution | null>(null);
   const [etag, setEtag] = useState<string | null>(null);
-  const [layout, setLayout] = useState<Layout | null>(null);
+  const [map, setMap] = useState<BackgroundMap | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('composition');
   const [busy, setBusy] = useState(false);
@@ -145,8 +145,8 @@ export default function SolutionDetailView() {
     void load().then((data) => {
       if (!data) return;
       void apiClient
-        .get<Layout>(`/layouts/${data.layout_id}`)
-        .then(setLayout)
+        .get<BackgroundMap>(`/maps/${data.map_id}`)
+        .then(setMap)
         .catch(() => {
           /* 배경 이름은 보조 표기 — 해시만으로도 성립 */
         });
@@ -402,7 +402,7 @@ export default function SolutionDetailView() {
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
           <PushPinOutlinedIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
           <Typography variant="body2" color="text.secondary">
-            {t('detail.backgroundPin', { name: layout?.name ?? '' })}{' '}
+            {t('detail.backgroundPin', { name: map?.name ?? '' })}{' '}
             <Box component="span" sx={{ fontFamily: 'monospace' }}>
               @{shortHash(solution.world_pack_hash)}
             </Box>
@@ -427,7 +427,7 @@ export default function SolutionDetailView() {
           {tab === 'composition' && (
             <CompositionTab
               solution={solution}
-              layout={layout}
+              map={map}
               swPackages={swPackages ?? []}
               editable={isDraft && canWrite}
               busy={busy}
@@ -467,7 +467,7 @@ export default function SolutionDetailView() {
       )}
       {lineageOpen && (
         <VersionLineagePanel
-          layout={layout}
+          map={map}
           pinnedHash={solution.world_pack_hash}
           open
           onClose={() => setLineageOpen(false)}
@@ -506,7 +506,7 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
 
 function CompositionTab({
   solution,
-  layout,
+  map,
   swPackages,
   editable,
   busy,
@@ -514,7 +514,7 @@ function CompositionTab({
   onOpenLineage,
 }: {
   solution: Solution;
-  layout: Layout | null;
+  map: BackgroundMap | null;
   swPackages: SwPackage[];
   editable: boolean;
   busy: boolean;
@@ -540,7 +540,7 @@ function CompositionTab({
       content: (
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography variant="body2">
-            {layout?.name ?? ''}{' '}
+            {map?.name ?? ''}{' '}
             <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
               @{shortHash(solution.world_pack_hash)}
             </Box>
@@ -941,7 +941,7 @@ function RepinDialog({
   saveDefinition: SaveDefinitionFn;
 }) {
   const { t, i18n } = useTranslation('solution');
-  const { packs } = useWorldPacks(open ? solution.layout_id : null);
+  const { packs } = useWorldPacks(open ? solution.map_id : null);
   const [selected, setSelected] = useState('');
 
   // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).

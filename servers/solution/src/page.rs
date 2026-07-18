@@ -12,7 +12,7 @@
 //!
 //! Optimistic locking: `GET /{id}` (and update responses) carry an `ETag`
 //! derived from `updated_at` micros — or from the `version` counter where the
-//! table has one (layouts, solutions). Writes enforce `If-Match` **atomically**:
+//! table has one (maps, solutions). Writes enforce `If-Match` **atomically**:
 //! the parsed expectation becomes a predicate inside the `UPDATE`/`DELETE`
 //! itself (`AND updated_at = $n` / `AND version = $n`), so there is no
 //! check-then-act window. A zero-row write is disambiguated afterwards via
@@ -284,7 +284,7 @@ pub fn etag_for(updated_at: &DateTime<Utc>) -> String {
 }
 
 /// Strong `ETag` for a row that carries a `version` optimistic-lock counter
-/// (layouts, solutions) — exact and monotonic, immune to same-microsecond
+/// (maps, solutions) — exact and monotonic, immune to same-microsecond
 /// timestamp collisions.
 #[must_use]
 pub fn etag_for_version(version: i32) -> String {

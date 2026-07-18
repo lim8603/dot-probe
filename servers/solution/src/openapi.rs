@@ -14,7 +14,7 @@
 use utoipa::OpenApi;
 
 use crate::entities::{
-    audit, equipment_types, equipments, job_templates, layouts, organizations, payload_instances,
+    audit, equipment_types, equipments, job_templates, maps, organizations, payload_instances,
     payloads, promotion_gates, robot_instances, robot_models, solutions, sw_packages, users,
     work_instruction_packs, world_packs,
 };
@@ -44,8 +44,8 @@ use crate::entities::{
         payloads::UpsertPayload,
         payload_instances::PayloadInstance,
         payload_instances::UpsertPayloadInstance,
-        layouts::Layout,
-        layouts::UpsertLayout,
+        maps::Map,
+        maps::UpsertMap,
         job_templates::JobTemplate,
         job_templates::UpsertJobTemplate,
         solutions::Solution,
@@ -92,7 +92,7 @@ mod tests {
             "Equipment",
             "Payload",
             "PayloadInstance",
-            "Layout",
+            "Map",
             "JobTemplate",
             "Solution",
             "PromotionGate",

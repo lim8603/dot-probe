@@ -221,7 +221,7 @@ const SWEEP: &[SweepRow] = &[
         ],
     ),
     (
-        "/api/v1/layouts",
+        "/api/v1/maps",
         &["name", "version", "created_at", "updated_at"],
         &[("cad_source_type", "DXF"), ("name", "x")],
     ),
@@ -237,7 +237,7 @@ const SWEEP: &[SweepRow] = &[
         &[
             ("state", "Created"),
             ("environment_profile", "SIMULATION"),
-            ("layout_id", UUID),
+            ("map_id", UUID),
             ("name", "x"),
         ],
     ),
@@ -253,7 +253,7 @@ const SWEEP: &[SweepRow] = &[
     (
         "/api/v1/world-packs",
         &["world_pack_hash", "created_at"],
-        &[("layout_id", UUID), ("world_pack_hash", "x")],
+        &[("map_id", UUID), ("world_pack_hash", "x")],
     ),
     (
         "/api/v1/work-instructions",
@@ -265,7 +265,7 @@ const SWEEP: &[SweepRow] = &[
 /// Every whitelisted sort/filter column of every top-level list endpoint must
 /// survive a live query — a typo'd column name in a `ListSpec` would otherwise
 /// compile, pass CI, and 500 at the first click on that column header.
-/// (Scoped lists — promotion gates, per-layout world packs — share the same
+/// (Scoped lists — promotion gates, per-map world packs — share the same
 /// helper and specs, so the top-level sweep covers their whitelists too.)
 #[tokio::test]
 async fn every_whitelisted_sort_and_filter_column_works() {
@@ -298,16 +298,13 @@ async fn every_whitelisted_sort_and_filter_column_works() {
 
     // Typed exact filters: uuid values match case-insensitively (bound as
     // uuid, not text), malformed values are 400s instead of silent misses.
-    let upper = format!(
-        "/api/v1/world-packs?filter[layout_id]={}",
-        UUID.to_uppercase()
-    );
+    let upper = format!("/api/v1/world-packs?filter[map_id]={}", UUID.to_uppercase());
     let (status, _, _) = send(&app, "GET", &upper, None, None).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = send(
         &app,
         "GET",
-        "/api/v1/world-packs?filter[layout_id]=not-a-uuid",
+        "/api/v1/world-packs?filter[map_id]=not-a-uuid",
         None,
         None,
     )

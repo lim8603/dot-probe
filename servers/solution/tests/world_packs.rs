@@ -88,23 +88,23 @@ fn sample_ir() -> Value {
     })
 }
 
-async fn seed_layout(pool: &PgPool) -> Uuid {
+async fn seed_map(pool: &PgPool) -> Uuid {
     let name = format!("wp-test-{}", Uuid::new_v4().simple());
-    sqlx::query_scalar("INSERT INTO layouts (name) VALUES ($1) RETURNING id")
+    sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
         .bind(name)
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
-async fn teardown(pool: &PgPool, layout_id: Uuid) {
-    sqlx::query("DELETE FROM world_packs WHERE layout_id = $1")
-        .bind(layout_id)
+async fn teardown(pool: &PgPool, map_id: Uuid) {
+    sqlx::query("DELETE FROM world_packs WHERE map_id = $1")
+        .bind(map_id)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM layouts WHERE id = $1")
-        .bind(layout_id)
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_id)
         .execute(pool)
         .await
         .unwrap();
@@ -116,8 +116,8 @@ async fn generate_then_fetch_and_reproducible_hash() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let layout_id = seed_layout(&fx.pool).await;
-    let base = format!("/api/v1/layouts/{layout_id}/world-packs");
+    let map_id = seed_map(&fx.pool).await;
+    let base = format!("/api/v1/maps/{map_id}/world-packs");
 
     // Generate -> 201 with a 64-char content hash.
     let (status, pack) = send(
@@ -137,13 +137,13 @@ async fn generate_then_fetch_and_reproducible_hash() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["world_pack_hash"], hash);
 
-    // Listed under the layout (paged envelope, TASK-058A).
+    // Listed under the map (paged envelope, TASK-058A).
     let (status, list) = send(&fx.app, "GET", &base, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(list["total"], 1);
 
-    // Same IR + same layout -> same hash -> 409 (immutable, BR-SOL-07).
+    // Same IR + same map -> same hash -> 409 (immutable, BR-SOL-07).
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -153,7 +153,7 @@ async fn generate_then_fetch_and_reproducible_hash() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    teardown(&fx.pool, layout_id).await;
+    teardown(&fx.pool, map_id).await;
 }
 
 #[tokio::test]
@@ -162,8 +162,8 @@ async fn invalid_ir_is_rejected() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let layout_id = seed_layout(&fx.pool).await;
-    let base = format!("/api/v1/layouts/{layout_id}/world-packs");
+    let map_id = seed_map(&fx.pool).await;
+    let base = format!("/api/v1/maps/{map_id}/world-packs");
 
     // Duplicate equipment id -> world-model validation failure -> 422.
     let bad_ir = json!({
@@ -187,11 +187,11 @@ async fn invalid_ir_is_rejected() {
     assert_eq!(status, StatusCode::OK);
     assert!(list["items"].as_array().unwrap().is_empty());
 
-    teardown(&fx.pool, layout_id).await;
+    teardown(&fx.pool, map_id).await;
 }
 
 #[tokio::test]
-async fn unknown_layout_is_404() {
+async fn unknown_map_is_404() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
@@ -200,7 +200,7 @@ async fn unknown_layout_is_404() {
     let (status, _) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/layouts/{missing}/world-packs"),
+        &format!("/api/v1/maps/{missing}/world-packs"),
         Some(json!({ "world_ir": sample_ir() })),
     )
     .await;

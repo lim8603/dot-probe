@@ -75,7 +75,7 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
         `/solutions${buildPageQuery({
           page: 0,
           pageSize: 1,
-          filters: { layout_id: solution.layout_id, lifecycle: 'live' },
+          filters: { map_id: solution.map_id, lifecycle: 'live' },
         })}`,
       )
       .then((paged) => {
@@ -87,7 +87,7 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
     return () => {
       cancelled = true;
     };
-  }, [open, solution.layout_id]);
+  }, [open, solution.map_id]);
 
   const failedChecks = gate
     ? GATE_CHECKS.filter((key) => !(gate[key satisfies GateCheckKey] as boolean))

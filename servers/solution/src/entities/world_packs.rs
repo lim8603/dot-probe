@@ -2,7 +2,7 @@
 //! TASK-018, S-SOL-REF-01).
 //!
 //! A World Pack is the single source of truth a simulation and a live site both
-//! reference. The pipeline takes a layout's world IR, validates it, assembles a
+//! reference. The pipeline takes a map's (배경, ADR-024) world IR, validates it, assembles a
 //! `manifest + world.ir + meta_mapping` pack, and computes the reproducible
 //! content hash — all via the shared [`probe_world`] crate so every server in
 //! the system derives the *same* hash for the same content.
@@ -34,7 +34,7 @@ const SPEC: ListSpec = ListSpec {
     table: "world_packs",
     sortable: &["world_pack_hash", "created_at"],
     filter_exact: &[
-        ("layout_id", ExactKind::Uuid),
+        ("map_id", ExactKind::Uuid),
         ("world_pack_hash", ExactKind::Text),
     ],
     filter_like: &[],
@@ -43,7 +43,7 @@ const SPEC: ListSpec = ListSpec {
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct WorldPackRow {
     pub id: Uuid,
-    pub layout_id: Uuid,
+    pub map_id: Uuid,
     pub world_pack_hash: String,
     pub manifest: Value,
     pub world_ir: Value,
@@ -64,14 +64,14 @@ pub struct GenerateWorldPack {
     pub description: Option<String>,
 }
 
-/// `/world-packs` + nested `/layouts/{id}/world-packs` routes.
+/// `/world-packs` + nested `/maps/{id}/world-packs` routes (ADR-024).
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/world-packs", get(list_all))
         .route("/world-packs/{id}", get(get_one))
         .route(
-            "/layouts/{layout_id}/world-packs",
-            get(list_for_layout).post(generate),
+            "/maps/{map_id}/world-packs",
+            get(list_for_map).post(generate),
         )
 }
 
@@ -83,14 +83,14 @@ async fn list_all(
     Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
-async fn list_for_layout(
+async fn list_for_map(
     State(state): State<AppState>,
-    Path(layout_id): Path<Uuid>,
+    Path(map_id): Path<Uuid>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Paged<WorldPackRow>>> {
     let params = PageParams::from_query(&raw)?;
     Ok(Json(
-        fetch_page(&state.pool, &SPEC, &params, Some(("layout_id", layout_id))).await?,
+        fetch_page(&state.pool, &SPEC, &params, Some(("map_id", map_id))).await?,
     ))
 }
 
@@ -106,20 +106,19 @@ async fn get_one(
     Ok(Json(row))
 }
 
-/// Generate a World Pack from a layout's world IR (S-SOL-REF-01). Validates the
+/// Generate a World Pack from a map's world IR (S-SOL-REF-01). Validates the
 /// IR, computes the reproducible content hash, and stores the immutable pack.
 async fn generate(
     State(state): State<AppState>,
-    Path(layout_id): Path<Uuid>,
+    Path(map_id): Path<Uuid>,
     Json(body): Json<GenerateWorldPack>,
 ) -> ApiResult<(StatusCode, Json<WorldPackRow>)> {
-    // The layout must exist (the FK would also reject, but 404 is clearer).
-    let layout_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM layouts WHERE id = $1)")
-            .bind(layout_id)
-            .fetch_one(&state.pool)
-            .await?;
-    if !layout_exists {
+    // The map must exist (the FK would also reject, but 404 is clearer).
+    let map_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM maps WHERE id = $1)")
+        .bind(map_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !map_exists {
         return Err(ApiError::NotFound);
     }
 
@@ -133,9 +132,13 @@ async fn generate(
     // Assemble the pack and compute the reproducible content hash. `created_at`
     // is left empty on purpose: the hash keys on content, not wall-clock time
     // (the DB `created_at` column records the actual generation time).
+    // `WorldPackManifest.layout_id` keeps its name on purpose: it belongs to the
+    // shared `probe_world` crate and is hashed into the pack, so renaming it
+    // would invalidate every existing pack hash. ADR-024 scopes the rename to
+    // the Solution server and leaves the World BC vocabulary alone.
     let manifest = WorldPackManifest {
         version: body.version.clone().unwrap_or_else(|| "1.0".to_owned()),
-        layout_id: layout_id.to_string(),
+        layout_id: map_id.to_string(),
         created_at: String::new(),
         description: body.description.clone(),
     };
@@ -150,11 +153,11 @@ async fn generate(
 
     // Immutable insert: identical content -> identical hash -> 409 (BR-SOL-07).
     let row = sqlx::query_as::<_, WorldPackRow>(
-        "INSERT INTO world_packs (layout_id, world_pack_hash, manifest, world_ir, meta_mapping)
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir, meta_mapping)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
     )
-    .bind(layout_id)
+    .bind(map_id)
     .bind(&hash)
     .bind(&manifest_value)
     .bind(&body.world_ir)
