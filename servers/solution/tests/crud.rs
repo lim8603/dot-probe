@@ -358,6 +358,71 @@ async fn work_instruction_pack_approval_lifecycle_and_supersede() {
     );
 }
 
+/// Regression (#097): a content edit (name/steps) must NOT wipe `zone_binding`.
+/// The edit form does not carry `zone_binding`, so `UpsertPack.zone_binding`
+/// arrives as `None`; `update()` must leave the create-time value intact rather
+/// than binding NULL over it.
+#[tokio::test]
+async fn work_instruction_pack_update_preserves_zone_binding() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let name = format!("wi-zb-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+
+    // Create a Draft pack WITH a zone_binding.
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": name,
+            "steps": [ { "step_type": "Move", "parameters": { "to": "dock-1" } } ],
+            "zone_binding": { "zone": "A-3", "mode": "exclusive" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    assert_eq!(created["pack"]["zone_binding"]["zone"], "A-3");
+    let id = created["pack"]["id"].as_str().unwrap().to_owned();
+
+    // Edit name/steps WITHOUT sending zone_binding (mirrors the client save body).
+    let (status, edited) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/work-instructions/{id}"),
+        Some(json!({
+            "name": format!("{name}-v2"),
+            "steps": [ { "step_type": "Move", "parameters": { "to": "dock-2" } } ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {edited}");
+    assert_eq!(
+        edited["pack"]["zone_binding"]["zone"], "A-3",
+        "content edit must preserve zone_binding, not NULL it out"
+    );
+
+    // Confirm via a fresh read too.
+    let (_, fetched) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/work-instructions/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(fetched["pack"]["zone_binding"]["mode"], "exclusive");
+
+    // Cleanup (Draft -> deletable).
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/work-instructions/{id}"),
+        None,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn job_template_lifecycle_and_skeleton_validation() {
     let Some(app) = router().await else {

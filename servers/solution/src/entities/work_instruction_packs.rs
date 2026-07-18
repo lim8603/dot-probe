@@ -93,6 +93,8 @@ pub struct UpsertPack {
     pub family_id: Option<Uuid>,
     #[serde(default)]
     pub steps: Vec<StepInput>,
+    /// 생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면
+    /// 소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것.
     #[serde(default)]
     pub zone_binding: Option<serde_json::Value>,
 }
@@ -224,17 +226,18 @@ async fn update(
     }
     let hash = content_hash(&body.name, &body.steps);
     let mut tx = state.pool.begin().await?;
-    // family_id·승인 축은 불변 — 명칭/해시/zone_binding 만 갱신. If-Match 원자 술어.
+    // family_id·승인 축·zone_binding 은 PUT 에서 불변 — 명칭/해시/스텝만 갱신. zone_binding
+    // 은 create 로만 설정되며, 편집 폼이 값을 싣지 않으므로 여기서 건드리면 매 저장마다
+    // NULL 로 소실된다(#097 리뷰). If-Match 원자 술어.
     let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
         "UPDATE work_instruction_packs SET
-            name = $2, pack_hash = $3, zone_binding = $4, updated_at = now()
-         WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
+            name = $2, pack_hash = $3, updated_at = now()
+         WHERE id = $1 AND ($4::timestamptz IS NULL OR updated_at = $4)
          RETURNING {COLS}"
     ))
     .bind(id)
     .bind(&body.name)
     .bind(&hash)
-    .bind(&body.zone_binding)
     .bind(expected)
     .fetch_optional(&mut *tx)
     .await?;

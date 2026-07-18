@@ -1031,7 +1031,9 @@
               "$ref": "#/components/schemas/StepInput"
             }
           },
-          "zone_binding": {}
+          "zone_binding": {
+            "description": "생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면\n소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것."
+          }
         }
       },
       "UpsertPayload": {

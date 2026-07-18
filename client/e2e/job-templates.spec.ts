@@ -62,3 +62,51 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, name)).toHaveCount(0);
 });
+
+/**
+ * 회귀(#097): PackRef(지시작업) 스텝의 셀렉트가 승인된 작업지시서를 실제로 노출한다.
+ * `useApprovedPacks` 가 잘못된 엔드포인트(`/work-instruction-packs`)를 부르면 404 를
+ * 삼켜 옵션이 영영 비고 "noPacks" 만 뜨는 결함을 가드한다. Approved 팩을 API 로 시딩한
+ * 뒤 셀렉트에 그 이름이 옵션으로 나타나는지 확인한다.
+ */
+test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
+  page,
+  request,
+}) => {
+  const packName = `e2e-jt-pack-${Date.now()}`;
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+
+  // Approved 작업지시서 시딩: 생성 → 제출 → 승인.
+  const created = await request.post('/api/v1/work-instructions', {
+    ...auth,
+    data: { name: packName, steps: [{ step_type: 'Move', parameters: { to: 'dock-1' } }] },
+  });
+  expect(created.ok()).toBeTruthy();
+  const packId = ((await created.json()) as { pack: { id: string } }).pack.id;
+  expect((await request.post(`/api/v1/work-instructions/${packId}/submit`, auth)).ok()).toBeTruthy();
+  expect(
+    (await request.post(`/api/v1/work-instructions/${packId}/approve`, auth)).ok(),
+  ).toBeTruthy();
+
+  // 작업양식 추가 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
+  await page.goto('/master/job-templates');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: '추가' }).click();
+  await dialog.getByRole('button', { name: '스텝 추가' }).click();
+
+  // 종류 = 작업지시서(PackRef)로 전환.
+  await dialog.getByLabel('종류').click();
+  await page.getByRole('option', { name: '작업지시서' }).click();
+
+  // 셀렉트를 열면 시딩한 팩이 옵션으로 보이고, "noPacks" 안내는 뜨지 않는다.
+  // 종류 콤보박스의 표시값도 '작업지시서'라 라벨이 겹치므로, 팩 셀렉트만
+  // 정확 이름(값 없는 라벨 단독)으로 지정한다.
+  await expect(dialog.getByText('승인된 작업지시서가 없습니다')).toHaveCount(0);
+  await dialog.getByRole('combobox', { name: '작업지시서', exact: true }).click();
+  await expect(page.getByRole('option', { name: packName })).toBeVisible();
+
+  // 정리: 다이얼로그 취소. (Approved 팩은 삭제 불가 — 테스트 DB 잔존 허용.)
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: '취소' }).click();
+});

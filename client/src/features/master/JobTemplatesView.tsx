@@ -42,7 +42,7 @@ function useApprovedPacks(): PackOption[] {
     let cancelled = false;
     void apiClient
       .get<Paged<WorkInstructionPack>>(
-        `/work-instruction-packs${buildPageQuery({
+        `/work-instructions${buildPageQuery({
           page: 0,
           pageSize: 100,
           sort: 'created_at:desc',

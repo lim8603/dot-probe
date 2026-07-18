@@ -344,6 +344,10 @@ export interface components {
             family_id?: string | null;
             name: string;
             steps?: components["schemas"]["StepInput"][];
+            /**
+             * @description 생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면
+             *     소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것.
+             */
             zone_binding?: unknown;
         };
         UpsertPayload: {
