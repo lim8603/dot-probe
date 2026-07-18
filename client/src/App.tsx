@@ -23,6 +23,8 @@ import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
 import OrganizationsView from './features/master/OrganizationsView';
 import WorkInstructionsView from './features/master/WorkInstructionsView';
+import BackgroundsView from './features/master/BackgroundsView';
+import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
 
@@ -170,22 +172,24 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {(
-                [
-                  ['backgrounds', 'nav.backgrounds'],
-                  ['job-templates', 'nav.jobTemplates'],
-                ] as const
-              ).map(([slug, titleKey]) => (
-                <Route
-                  key={slug}
-                  path={`master/${slug}`}
-                  element={
-                    <ProtectedRoute permission="solution:read">
-                      <PlaceholderView titleKey={titleKey} />
-                    </ProtectedRoute>
-                  }
-                />
-              ))}
+              {/* 배경(Map) — Pattern A 카탈로그 + 버전 계보 (TASK-137 후속 잔여). */}
+              <Route
+                path="master/backgrounds"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <BackgroundsView />
+                  </ProtectedRoute>
+                }
+              />
+              {/* 작업양식(JobTemplate) — Pattern A + 미션 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
+              <Route
+                path="master/job-templates"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <JobTemplatesView />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="settings" element={<PlaceholderView titleKey="nav.settings" />} />
             </Route>
             <Route path="*" element={<Navigate to="/fleet" replace />} />

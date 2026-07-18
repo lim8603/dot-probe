@@ -359,6 +359,89 @@ async fn work_instruction_pack_approval_lifecycle_and_supersede() {
 }
 
 #[tokio::test]
+async fn job_template_lifecycle_and_skeleton_validation() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let pack_ref = uuid::Uuid::new_v4().to_string();
+
+    // Create with a mixed skeleton — Primitive + PackRef steps.
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({
+            "name": "pick-and-place",
+            "description": "샘플 미션 골격",
+            "mission_skeleton": [
+                { "kind": "Primitive", "action": "navigate", "params": { "to": "A1" } },
+                { "kind": "PackRef", "pack_id": pack_ref }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().expect("id").to_owned();
+    assert_eq!(created["name"], "pick-and-place");
+    assert_eq!(created["version"], 1);
+    assert_eq!(created["mission_skeleton"].as_array().unwrap().len(), 2);
+
+    // Get.
+    let (status, got) = send(&app, "GET", &format!("/api/v1/job-templates/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got["id"], created["id"]);
+
+    // Update (full replace) — version bumps, skeleton may be emptied.
+    let (status, updated) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/job-templates/{id}"),
+        Some(json!({ "name": "pick-and-place-v2", "mission_skeleton": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["name"], "pick-and-place-v2");
+    assert_eq!(updated["version"], 2);
+    assert_eq!(updated["mission_skeleton"], json!([]));
+
+    // Invalid skeleton — a Primitive step with no action -> 422.
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({
+            "name": "bad",
+            "mission_skeleton": [{ "kind": "Primitive" }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Invalid skeleton — a PackRef step with a non-UUID pack_id -> 422.
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({
+            "name": "bad2",
+            "mission_skeleton": [{ "kind": "PackRef", "pack_id": "not-a-uuid" }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Delete.
+    let (status, _) = send(&app, "DELETE", &format!("/api/v1/job-templates/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Gone -> 404.
+    let (status, _) = send(&app, "GET", &format!("/api/v1/job-templates/{id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn unknown_id_is_404() {
     let Some(app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");

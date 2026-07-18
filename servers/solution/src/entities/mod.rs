@@ -4,6 +4,7 @@
 pub mod audit;
 pub mod equipment_types;
 pub mod equipments;
+pub mod job_templates;
 pub mod layouts;
 pub mod organizations;
 pub mod payload_instances;

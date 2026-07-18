@@ -260,6 +260,47 @@
           }
         }
       },
+      "JobTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mission_skeleton",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mission_skeleton": {
+            "description": "순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Layout": {
         "type": "object",
         "required": [
@@ -882,6 +923,24 @@
             "type": "string"
           },
           "properties": {}
+        }
+      },
+      "UpsertJobTemplate": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mission_skeleton": {},
+          "name": {
+            "type": "string"
+          }
         }
       },
       "UpsertLayout": {

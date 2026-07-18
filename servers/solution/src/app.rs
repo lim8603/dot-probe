@@ -37,6 +37,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::payloads::routes())
         .merge(entities::payload_instances::routes())
         .merge(entities::layouts::routes())
+        .merge(entities::job_templates::routes())
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
         .merge(entities::sw_packages::routes())

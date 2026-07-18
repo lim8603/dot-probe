@@ -565,5 +565,82 @@
     "noPins": "没有解决方案固定该背景",
     "stale": "可更新",
     "noAutoPropagate": "不会自动传播 — 需在各解决方案中执行「更新背景」"
+  },
+  "backgrounds": {
+    "title": "背景",
+    "filterPlaceholder": "按名称搜索…",
+    "deferredNotice": "仅显示注册信息和已发布版本谱系。CAD/图纸/BIM 导入、瓦片预览和叠加层编辑器即将推出。",
+    "columns": {
+      "name": "名称",
+      "sourceType": "来源类型",
+      "sourceFile": "来源文件",
+      "version": "版本",
+      "createdAt": "创建时间"
+    },
+    "detail": {
+      "sourceType": "来源类型",
+      "version": "当前版本"
+    },
+    "lineage": {
+      "title": "已发布版本谱系",
+      "loading": "正在加载版本…",
+      "error": "加载版本列表失败",
+      "empty": "尚无已发布版本（world pack）",
+      "hash": "内容哈希",
+      "publishedAt": "发布时间",
+      "truncated": "仅显示最近 100 个版本"
+    },
+    "form": {
+      "createTitle": "添加背景",
+      "editTitle": "编辑背景",
+      "name": "名称",
+      "description": "说明",
+      "sourceType": "来源类型",
+      "sourceTypeHelper": "可选 — 例如 DXF、DWG、BIM",
+      "sourceFile": "来源文件名",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    }
+  },
+  "jobTemplates": {
+    "title": "作业模板",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "steps": "步骤数",
+      "version": "版本",
+      "createdAt": "创建时间"
+    },
+    "form": {
+      "createTitle": "添加作业模板",
+      "editTitle": "编辑作业模板",
+      "name": "名称",
+      "description": "说明",
+      "lastEdited": "最后修改：{{when}}"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    },
+    "steps": {
+      "title": "任务骨架",
+      "add": "添加步骤",
+      "empty": "暂无步骤。请添加顺序骨架。",
+      "kind": "类型",
+      "kinds": {
+        "Primitive": "固定作业",
+        "PackRef": "作业指示书"
+      },
+      "action": "动作(action)",
+      "actionPlaceholder": "例如：navigate、pick、drop",
+      "pack": "作业指示书",
+      "noPacks": "没有已批准的作业指示书",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "delete": "删除",
+      "countCaption": "共 {{count}} 个步骤",
+      "invalid": "固定作业需要动作；作业指示书步骤需要选择"
+    }
   }
 }

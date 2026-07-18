@@ -97,6 +97,20 @@ export interface components {
             sequence: number;
             step_type: string;
         };
+        JobTemplate: {
+            /** Format: date-time */
+            created_at: string;
+            description?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description 순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`. */
+            mission_skeleton: unknown;
+            name: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int32 */
+            version: number;
+        };
         Layout: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
@@ -302,6 +316,11 @@ export interface components {
             equipment_type: string;
             name: string;
             properties?: unknown;
+        };
+        UpsertJobTemplate: {
+            description?: string | null;
+            mission_skeleton?: unknown;
+            name: string;
         };
         UpsertLayout: {
             cad_source_filename?: string | null;

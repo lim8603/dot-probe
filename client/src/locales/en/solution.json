@@ -565,5 +565,82 @@
     "noPins": "No solutions pin this background",
     "stale": "Update available",
     "noAutoPropagate": "Never propagated automatically — run 'Update background' in each solution"
+  },
+  "backgrounds": {
+    "title": "Backgrounds",
+    "filterPlaceholder": "Search by name…",
+    "deferredNotice": "Shows registration details and published version lineage only. CAD/drawing/BIM import, tile preview, and the overlay editor are coming soon.",
+    "columns": {
+      "name": "Name",
+      "sourceType": "Source type",
+      "sourceFile": "Source file",
+      "version": "Version",
+      "createdAt": "Created"
+    },
+    "detail": {
+      "sourceType": "Source type",
+      "version": "Current version"
+    },
+    "lineage": {
+      "title": "Published version lineage",
+      "loading": "Loading versions…",
+      "error": "Failed to load versions",
+      "empty": "No published versions (world packs) yet",
+      "hash": "Content hash",
+      "publishedAt": "Published",
+      "truncated": "Showing the latest 100 versions only"
+    },
+    "form": {
+      "createTitle": "Add background",
+      "editTitle": "Edit background",
+      "name": "Name",
+      "description": "Description",
+      "sourceType": "Source type",
+      "sourceTypeHelper": "Optional — e.g. DXF, DWG, BIM",
+      "sourceFile": "Source filename",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "required": "This field is required"
+    }
+  },
+  "jobTemplates": {
+    "title": "Job templates",
+    "filterPlaceholder": "Search by name…",
+    "columns": {
+      "name": "Name",
+      "steps": "Steps",
+      "version": "Version",
+      "createdAt": "Created"
+    },
+    "form": {
+      "createTitle": "Add job template",
+      "editTitle": "Edit job template",
+      "name": "Name",
+      "description": "Description",
+      "lastEdited": "Last edited: {{when}}"
+    },
+    "validation": {
+      "required": "This field is required"
+    },
+    "steps": {
+      "title": "Mission skeleton",
+      "add": "Add step",
+      "empty": "No steps yet. Add a sequential skeleton.",
+      "kind": "Kind",
+      "kinds": {
+        "Primitive": "Primitive",
+        "PackRef": "Work instruction"
+      },
+      "action": "Action",
+      "actionPlaceholder": "e.g. navigate, pick, drop",
+      "pack": "Work instruction",
+      "noPacks": "No approved work instructions",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "delete": "Delete",
+      "countCaption": "{{count}} step(s) total",
+      "invalid": "Primitive needs an action; work-instruction step needs a selection"
+    }
   }
 }

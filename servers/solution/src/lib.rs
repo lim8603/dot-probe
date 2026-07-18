@@ -108,10 +108,11 @@ mod tests {
 
     /// Current embedded set = the 14 baseline-data tables of `data_model.md` §2,
     /// the 0015 promotion-axis alteration (ADR-020, TASK-058E), 0016
-    /// organizations (TASK-155) and 0017 WI-pack family/supersede (TASK-137).
-    /// Bump when a migration is added. Guards against an accidentally dropped or
-    /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 17;
+    /// organizations (TASK-155), 0017 WI-pack family/supersede (TASK-137) and
+    /// 0018 `job_templates` (ADR-021). Bump when a migration is added. Guards
+    /// against an accidentally dropped or duplicated migration file without
+    /// needing a live database.
+    const MIGRATION_COUNT: usize = 18;
 
     #[test]
     fn migrator_has_all_schema_migrations() {
