@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#099 TASK-059A 레이아웃 편집기 tracer Done + ADR-024(명명) + `layouts`→`maps` 리네임.** ① **ADR-024**: 배경(UI 라벨) / `Map`·`maps`(도메인·코드·API) / 레이아웃(솔루션 합성) 3층 확정 → #097 백로그 **D1 해소**. 서버 테이블·엔티티·라우트·`solutions.map_id`·클라 전면 리네임(별칭 없음). ② **서버 `overlays`**(migration 0020) — 단일 문서 `GET/PUT /solutions/{id}/overlay` + ETag/If-Match + **draft 전용 가드** + 구조검증(422). ③ **클라 편집기**(`features/layout/*`) — **OpenLayers 최초 실채택**: 비지리 m CRS·타일 피라미드 해상도(z0~z9)·존 폴리곤 **Draw/Modify/Snap 내장**·Command Pattern Undo/Redo(100단계)·5패널 셸·RBAC 읽기전용·i18n 3언어·라우트 lazy 분리. ④ **ZoneTaxonomy 캐노니컬 개정**(제약종류축→**운영용도축** 6종, Master 결정). **다음(#100) = 미정** — 059B(임포트·타일·CRS·도구 6종) · 솔루션 그룹 · 관제 상세(TASK-153/154 Forge 선행). |
-| 상태 | **Green** — #099 검증 전부 그린: 서버 fmt·clippy -D·**실DB 72**(overlays 5 신규) / 클라 tsc·lint·vitest 67·**E2E 19/19**(편집기 3 신규). 브라우저 구동이 실결함 3건 표면화·수정(Undo/Redo 업데이터 이중적용 → useReducer 원자화 · 그리기 후 후행 click 이 선택 해제 → OL `singleclick` · Undo/Redo 접근성 이름 부재). **RSK-014 ① 해소 유지**(② TASK-139 결정론 CI 트리거 여전히 도래 중). 직전 #098 ADR-023 맵 엔진, #097 전체 흐름 리뷰, #096 기준정보 9/9. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **#100 TASK-059B 스트림 A(오버레이 도구 확장) Done.** ① **도구 5종 활성**: 노드 `N`·링크 `L`·앵커 `A`·장비 `E`·측정 `M` — 좌표계 `C`만 잠금(배경 파이프라인=스트림 B 소관). ② **overlay 스키마 = `probe_world::entity` 캐노니컬 준수**(RouteNode/RouteLink/Anchor/Equipment 형태 그대로 — 후속 합성 시 필드 변환 0) + 서버 구조검증 확장(**끊어진 링크 422** 교차참조·pose 검증·음수 속도/비용 거부). ③ **명령 컬렉션 제네릭 + batch** — 노드 삭제가 딸린 링크를 동반 삭제, undo 1회에 함께 복원. ④ 미니맵(OL `OverviewMap`)·레이어 가시성 토글·속성 패널 4종·측정은 읽기 전용 허용. (구 #099: TASK-059A tracer + ADR-024 명명 + `layouts`→`maps` 리네임 — 상세는 세션 로그 #099.) **다음(#101) = 미정** — 059B 스트림 B(임포트·타일·CRS — JIT 시안 선행) · 솔루션 그룹 · 관제 상세(TASK-153/154 Forge 선행) · Layout Integrity 실검사(route graph 확보로 설계 가능). |
+| 상태 | **Green** — #100 검증 전부 그린: 서버 fmt·clippy -D·**실DB 74**(overlays 7 — 신규 2: 전체 문서 roundtrip+미지 키 보존 / 4컬렉션 422 스윕) / 클라 tsc(build)·lint·vitest **79**(신규 12: overlayTypes·editorCommands)·**E2E 21/21**(편집기 6 — 신규 2: 노드→링크→저장→삭제 캐스케이드 undo / 앵커·장비 배치). 표면화 결함 2건 수정: 미니맵 추가로 캔버스 2개 → E2E strict mode(`.first()`) · i18n 보간 필수 키 추가로 `${string}` 템플릿 키 형식 불통(리터럴 유니언 좁힘). **E2E 시드 잔여 누적 발견**(실패 런이 맵 107건 잔류 → solutions 셀렉트에서 신규 배경 밀림) → DB 정리 후 그린, teardown 개선은 이월. **RSK-014 ① 해소 유지**(② TASK-139 트리거 여전히 도래 중). 직전 #099 편집기 tracer, #098 ADR-023, #097 전체 흐름 리뷰. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-07-18 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-18_005.md (#099) |
+| 참조 세션 로그 | session_2026-07-18_006.md (#100) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,14 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #099 = **TASK-059A 레이아웃 편집기 tracer Done** — ADR-024 명명 확정 + `layouts`→`maps` 전면 리네임, 서버 `overlays` 단일 문서 계약(draft 가드·ETag), 클라 편집기에서 **OpenLayers 최초 실채택**(비지리 m CRS·내장 Draw/Modify/Snap·Command Pattern Undo/Redo). 기준정보 9/9 + 솔루션 라이프사이클 완결 위에 편집기 골격이 올라감. 다음(#100) = 미정(059B 확장 / 솔루션 그룹 / 관제 상세). 아래 구 서사(#091)는 이력 참고용.
+**Build Phase — MS-007 Solution Client (Green).** #100 = **TASK-059B 스트림 A Done** — 편집기 오버레이가 5종(존·노드·링크·앵커·장비)으로 확장, 도구 9종 중 8종 활성(좌표계 `C`만 스트림 B 대기). overlay 스키마는 `probe_world::entity` 캐노니컬을 그대로 따라 후속 합성이 무변환 매핑. 미니맵·레이어 토글·측정 포함, 노드 삭제 = 링크 동반 batch(undo 1회 복원). 다음(#101) = 미정(059B 스트림 B 임포트·타일·CRS / 솔루션 그룹 / 관제 상세). 아래 구 서사(#091)는 이력 참고용.
 
 **(이력) #091 = Fable 5 아키텍트 종합 리뷰 세션**(Master 지시, 코드 변경 0). 평가 축 = SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성, **기준 = "계획 등재분은 OK"**(Master). 판정: 미완성분 대부분이 등재된 마일스톤의 미도래분 — 계획과 코드가 정합. **계획 밖 갭 2건만 잔존 → 등재**: ① TASK-152 ports API 표면 경화(#[non_exhaustive] 부재·에러 6갈래·알고리즘 포트 무오류 설계·subscribe 계약 — ADR-019 "ports=semver 안정" 이행 장치, 트리거=첫 실어댑터 전) ② TASK-153 Fleet 실시간 계약화(`FleetUpdate` openapi 밖+WS 무검증 캐스트+proto 미소비+`/fleet?robot=` 죽은 딥링크, 트리거=관제 상세 전). **문서 정정 4건**: domain_model v1.3(§1 구 트리 잔재→ADR-016 실측) · ADR-019/가이드 Profile B·D stale · tech_stack MQTT 미도입 표기 · MS-002 범위 주기. KB #13(YAGNI 예외=API 형태 속성). **트리거 알림**: TASK-138·139 착수 시점 도래 중(신규 결정 불요). 직전 #090 = TASK-058D Done(Pattern B 2종, Sage 9건 반영, 클라 67·E2E 8/8). **다음 = TASK-151 → 058E**(변동 없음). 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** MS-007 Solution Client — **TASK-059A 편집기 tracer Done(#099)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격 Done(#099). **다음 = 미정**(059B 편집기 확장 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 리뷰 이월 백로그(CrudFormDialog 슬롯화·서버 target 허용목록=Forge·E2E storageState·**robot_instances.seed_pose**·마스터-디테일 스캐폴드 공통화) = 세션 로그 #088·#089·#090.
+- **현재:** MS-007 Solution Client — **TASK-059B 스트림 A Done(#100)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격+오버레이 5종 Done(#099·#100). **다음 = 미정**(059B 스트림 B 배경 파이프라인 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 리뷰 이월 백로그(CrudFormDialog 슬롯화·서버 target 허용목록=Forge·E2E storageState·**robot_instances.seed_pose**·마스터-디테일 스캐폴드 공통화) = 세션 로그 #088·#089·#090.
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -82,7 +82,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#100) — 미정, 브리핑.** MS-007 기준정보 **9/9 완결** 유지 + **TASK-059A 편집기 tracer Done(#099)**. 남은 방향: ① **TASK-059B 편집기 확장**(CAD/도면/BIM 임포트 · 타일 피라미드 생성 파이프라인 · CRS 설정 UI · DXF 레이어→Semantic 매핑 · 미니맵 · 도구 6종 N/L/A/E/C/M · 배경 extent 서버 유래) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(TASK-153+154 Forge 선행 필요). **이월 지속**: TASK-152(ports 경화)·**TASK-139(결정론 CI — RSK-014 ②, 트리거 도래 중)**·usePagedList 일반화·마스터-디테일 레이아웃 공통화·PackRef Approved 서버 검증(TASK-146)·**편집기 RBAC 읽기전용 경로 E2E 미커버**(operator 계정 + 별도 storageState 필요 — 서버측은 overlays 테스트가 커버).
+**⭐ 다음 시작점(#101) — 미정, 브리핑.** MS-007 기준정보 **9/9 완결** + 편집기 오버레이 5종 완결(#100). 남은 방향: ① **TASK-059B 스트림 B — 배경 파이프라인**(CAD/도면/BIM 임포트 · 타일 피라미드 생성 · CRS 설정 UI(도구 `C`) · DXF 레이어→Semantic 매핑 · 배경 extent 서버 유래 — **임포트 UI 신규 패턴 = JIT 시안 선행**) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(TASK-153+154 Forge 선행 필요) ④ **Layout Integrity 실검사**(route graph 확보로 도달불가 검사 설계 가능해짐). **이월 지속**: TASK-152(ports 경화)·**TASK-139(결정론 CI — RSK-014 ②, 트리거 도래 중)**·usePagedList 일반화·마스터-디테일 레이아웃 공통화·PackRef Approved 서버 검증(TASK-146)·편집기 RBAC 읽기전용 경로 E2E 미커버(operator storageState)·**E2E 시드 잔여 정리**(teardown 이 맵/월드팩 미삭제 — 실패 런 누적 시 solutions 셀렉트 밀림, #100 실측)·**probe-world `ZoneTaxonomy` 축 드리프트**(크레이트는 구 제약종류축, 캐노니컬은 #099 운영용도축 — 합성 시 매핑 또는 크레이트 개정 필요).
+
+**✅ 완료(#100) — TASK-059B 스트림 A: 편집기 오버레이 도구 확장.** Master 결정 2건(슬라이스=스트림 A 선행 / JIT 시안 생략 — 기존 셸 범위 내). **① overlay 스키마 5종**: 클라 타입·파서(끊어진 링크 drop, 미지 키 보존) + 서버 구조검증(`probe_world::entity` 형태 — 노드 position·앵커/장비 pose·링크 from/to **교차참조 422**·방향 3종·음수 speed_limit/cost 거부). **② 명령 일반화**: 컬렉션 제네릭 add/delete/edit/move + reshape-zone + **batch**(`deleteNodeCommand` — 링크 index 를 순차 시뮬레이션으로 기록해 revert 정확 복원). **③ 캔버스**: 레이어 8종(배경/존/링크/노드/앵커/장비/핸들/측정), 링크 선 = 노드 위치 **파생**(노드 드래그 시 즉시 추종, renderKey 무관), 방향 화살표(중점), Draw Point 배치·링크 2클릭 연결(`singleclick`+pending ref)·측정(LineString 2점, 읽기 전용 허용), 미니맵 = OL `OverviewMap`(소스 공유). **④ 뷰**: 선택 일반화({kind,id})·속성 패널 4종 신설·레이어 가시성 토글·단축키 N/L/A/E/M·장비 타입 서버 유래(`GET /equipment-types` 세션 캐시, 목록 밖 값 원문 유지=058C 규칙). **표면화 결함 2건**: 미니맵 캔버스 2개→E2E strict `.first()` · i18n 보간 필수 키(`layers.toggle`) 추가가 `${string}` 템플릿 키를 불통시킴→리터럴 유니언 좁힘(`as const`). **검증**: 서버 fmt·clippy -D·실DB 74 / 클라 build·lint·vitest 79·**E2E 21/21**.
 
 **✅ 완료(#099) — TASK-059A 레이아웃 편집기 tracer + ADR-024 명명 + layouts→maps.** 4커밋(`1de8b56` 리네임 소스 · `eb46137` ADR/브리프 · `29d8825` 서버 overlays · `2b40429`+`736448a` 클라 편집기). **① ADR-024**(#097 백로그 D1 해소): 배경/`Map`/레이아웃 3층 명명, 서버·클라 전면 리네임, 하위호환 별칭 없음. 판별력 실증 — `promotion_gates.layout_integrity_passed`(합성 무결성)와 `WorldPackManifest.layout_id`(공유 크레이트·팩 해시 구성요소)는 **의도적 유지**. **② 서버 overlays**(migration 0020): 1:1 단일 문서 GET/PUT, 행 없음=version 0 빈 오버레이(GET이 행 생성 안 함), draft 전용 SQL 술어 가드, 구조검증 422. **③ 클라 편집기**: OpenLayers 최초 실채택(`Projection{units:'m'}` 네이티브 — ADR-023 전제 실증), 뷰 줌 계단=타일 피라미드 해상도 배열 파생, 내장 Draw/Modify/Snap(오버레이+배경 벽 스냅), Command Pattern 델타 이력(ui_spec §4의 스냅샷 기각 준수), 편집기 라우트 lazy 분리(메인 번들 1654→1383kB). **④ ZoneTaxonomy 캐노니컬 개정**(Master 결정): 제약종류축(Physical/Semantic/…) → **운영용도축**(work/route/restricted/charge/wait/safety) — 시안 리뷰가 축 불일치를 드러냄(원인=AI 브리프가 캐노니컬 미확인). **버그 3건(브라우저 구동이 발견)**: setState 업데이터 안 setState → redo 이중적용(undo는 멱등이라 은폐) → useReducer 원자화 / 그리기 완료 더블클릭의 후행 click 이 새 존 선택 해제 → OL `singleclick` / Undo·Redo 접근성 이름 부재. **검증**: 서버 실DB 72 · 클라 vitest 67 · E2E 19/19.
 
