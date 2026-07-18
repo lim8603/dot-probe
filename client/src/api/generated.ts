@@ -139,6 +139,14 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        Overlay: {
+            /** @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ] }` */
+            data: unknown;
+            /** Format: uuid */
+            solution_id: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description 상세 응답 — 팩 + 순차 스텝(sequence 오름차순). */
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];
@@ -335,6 +343,9 @@ export interface components {
             contact?: string | null;
             name: string;
             notes?: string | null;
+        };
+        UpsertOverlay: {
+            data: unknown;
         };
         UpsertPack: {
             /**

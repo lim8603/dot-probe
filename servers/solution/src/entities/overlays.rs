@@ -1,0 +1,213 @@
+//! `overlays` — 솔루션이 소유한 오버레이 기하 (ADR-020 축1, `domain_model.md`
+//! §Solution/Overlay). 배경(`maps`)은 전역 불변 마스터이고, 그 위에 얹히는
+//! 존·노드·링크·앵커·배치는 솔루션 소유다. **레이아웃 = 이 둘의 합성**이며
+//! 레이아웃 편집기(TASK-059)가 편집하는 대상이 이 행이다.
+//!
+//! 오버레이는 솔루션당 1개(1:1)라 컬렉션 CRUD 가 아니라 **단일 문서 GET/PUT**
+//! 이다. 행이 아직 없는 솔루션은 `version: 0` 의 빈 오버레이로 읽히고, 첫
+//! PUT 이 행을 만든다 — 읽기가 쓰기를 유발하지 않게 하려는 의도.
+//!
+//! 쓰기는 **draft 전용**(ADR-020: live/retired 번들은 불변, 고치려면 clone).
+//! 가드는 `solutions::update` 선례대로 SQL 술어에 태워 버전 검사와 같은
+//! 원자성을 갖는다.
+
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+use crate::page::{expected_version, json_with_version_etag};
+
+/// TASK-059A tracer 범위 = 존만. 나머지 오버레이 종류(노드·링크·앵커·장비)는
+/// 같은 봉투에 키를 추가하며 자란다.
+const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
+
+/// 폴리곤 최소 정점 수 — 2점 이하는 면적이 없어 존이 될 수 없다.
+const MIN_POLYGON_VERTICES: usize = 3;
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct Overlay {
+    pub solution_id: Uuid,
+    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ] }`
+    pub data: Value,
+    pub version: i32,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpsertOverlay {
+    pub data: Value,
+}
+
+/// `/solutions/{id}/overlay` — 단일 문서 GET/PUT.
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/solutions/{id}/overlay", get(get_one).put(upsert))
+}
+
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let solution_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM solutions WHERE id = $1)")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if !solution_exists {
+        return Err(ApiError::NotFound);
+    }
+
+    let row = sqlx::query_as::<_, Overlay>(
+        "SELECT solution_id, data, version FROM overlays WHERE solution_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    // 행이 없는 솔루션 = 아직 아무것도 그리지 않은 상태. 404 대신 version 0 의
+    // 빈 오버레이로 답해, 편집기가 "없음"과 "빈 것"을 구분하지 않아도 되게 한다.
+    let row = row.unwrap_or(Overlay {
+        solution_id: id,
+        data: json!({ "zones": [] }),
+        version: 0,
+    });
+    Ok(json_with_version_etag(row.version, row))
+}
+
+async fn upsert(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<UpsertOverlay>,
+) -> ApiResult<Response> {
+    let expected = expected_version(&headers)?;
+    validate(&body.data)?;
+
+    // draft 가드는 solutions 를 건 SELECT 가, 버전 검사는 ON CONFLICT 의
+    // WHERE 가 맡는다.
+    //
+    // SELECT 의 마지막 절이 미묘하다: `INSERT ... SELECT` 가 행을 제안하지
+    // **않으면** 충돌 자체가 없어 `DO UPDATE` 도 발화하지 않는다. 그래서 이미
+    // 행이 있는 경우(EXISTS)는 버전 기대값과 무관하게 일단 제안시키고 판정을
+    // ON CONFLICT 로 넘긴다. 행이 없을 때만 "빈 오버레이를 전제한 If-Match"
+    // (없음 또는 0)로 좁혀, stale 한 기대값이 새 행을 만들지 못하게 한다.
+    let row = sqlx::query_as::<_, Overlay>(
+        "INSERT INTO overlays (solution_id, data)
+         SELECT $1, $2 FROM solutions s
+          WHERE s.id = $1 AND s.lifecycle = 'draft'
+            AND ($3::integer IS NULL OR $3 = 0
+                 OR EXISTS (SELECT 1 FROM overlays o WHERE o.solution_id = $1))
+         ON CONFLICT (solution_id) DO UPDATE
+            SET data = EXCLUDED.data,
+                version = overlays.version + 1,
+                updated_at = now()
+          WHERE ($3::integer IS NULL OR overlays.version = $3)
+         RETURNING solution_id, data, version",
+    )
+    .bind(id)
+    .bind(&body.data)
+    .bind(expected)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    match row {
+        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        None => Err(refusal(&state, id, expected).await),
+    }
+}
+
+/// 가드된 upsert 가 0행을 맞췄을 때의 이유 판별. 되돌릴 수 없는 조건
+/// (없는 솔루션 / draft 아님)이 재시도 가능한 stale 버전보다 우선한다
+/// — `solutions::refusal` 과 같은 규칙.
+async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError {
+    let lifecycle: Option<String> =
+        match sqlx::query_scalar("SELECT lifecycle FROM solutions WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => return ApiError::from(e),
+        };
+    match lifecycle {
+        None => ApiError::NotFound,
+        Some(lc) if lc != "draft" => ApiError::Conflict(format!(
+            "a {lc} solution refuses overlay edits — clone it to modify (ADR-020)"
+        )),
+        // draft 인데도 0행이면 남은 원인은 버전 불일치뿐. 행이 없는데 If-Match
+        // 가 0이 아닌 경우도 여기로 떨어진다 (동일하게 재시도 대상).
+        Some(_) => {
+            let _ = expected;
+            ApiError::PreconditionFailed
+        }
+    }
+}
+
+/// 오버레이 구조 검증 (422). 편집기가 보내는 기하라 서버가 형태를 안 보면
+/// 렌더 시점에야 깨진다 — `job_templates` 의 골격 검증과 같은 자리다.
+fn validate(data: &Value) -> Result<(), ApiError> {
+    let obj = data
+        .as_object()
+        .ok_or_else(|| ApiError::Validation("overlay data must be an object".to_owned()))?;
+
+    let zones = match obj.get("zones") {
+        None => return Ok(()),
+        Some(Value::Array(zones)) => zones,
+        Some(_) => return Err(ApiError::Validation("`zones` must be an array".to_owned())),
+    };
+
+    let mut seen: Vec<&str> = Vec::with_capacity(zones.len());
+    for (i, zone) in zones.iter().enumerate() {
+        let z = zone
+            .as_object()
+            .ok_or_else(|| ApiError::Validation(format!("zone[{i}] must be an object")))?;
+
+        let id = z
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                ApiError::Validation(format!("zone[{i}].id must be a non-empty string"))
+            })?;
+        if seen.contains(&id) {
+            return Err(ApiError::Validation(format!("duplicate zone id `{id}`")));
+        }
+        seen.push(id);
+
+        let taxonomy = z
+            .get("taxonomy")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::Validation(format!("zone[{i}].taxonomy must be a string")))?;
+        if !ZONE_TAXONOMY.contains(&taxonomy) {
+            return Err(ApiError::Validation(format!(
+                "zone[{i}].taxonomy `{taxonomy}` is not one of {ZONE_TAXONOMY:?}"
+            )));
+        }
+
+        let polygon = z
+            .get("polygon")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ApiError::Validation(format!("zone[{i}].polygon must be an array")))?;
+        if polygon.len() < MIN_POLYGON_VERTICES {
+            return Err(ApiError::Validation(format!(
+                "zone[{i}].polygon needs at least {MIN_POLYGON_VERTICES} vertices, got {}",
+                polygon.len()
+            )));
+        }
+        for (v, point) in polygon.iter().enumerate() {
+            let ok = point
+                .as_array()
+                .is_some_and(|p| p.len() == 2 && p.iter().all(Value::is_number));
+            if !ok {
+                return Err(ApiError::Validation(format!(
+                    "zone[{i}].polygon[{v}] must be a [x, y] number pair"
+                )));
+            }
+        }
+    }
+    Ok(())
+}

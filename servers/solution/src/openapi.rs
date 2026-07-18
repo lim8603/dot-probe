@@ -14,9 +14,9 @@
 use utoipa::OpenApi;
 
 use crate::entities::{
-    audit, equipment_types, equipments, job_templates, maps, organizations, payload_instances,
-    payloads, promotion_gates, robot_instances, robot_models, solutions, sw_packages, users,
-    work_instruction_packs, world_packs,
+    audit, equipment_types, equipments, job_templates, maps, organizations, overlays,
+    payload_instances, payloads, promotion_gates, robot_instances, robot_models, solutions,
+    sw_packages, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -46,6 +46,8 @@ use crate::entities::{
         payload_instances::UpsertPayloadInstance,
         maps::Map,
         maps::UpsertMap,
+        overlays::Overlay,
+        overlays::UpsertOverlay,
         job_templates::JobTemplate,
         job_templates::UpsertJobTemplate,
         solutions::Solution,
@@ -93,6 +95,7 @@ mod tests {
             "Payload",
             "PayloadInstance",
             "Map",
+            "Overlay",
             "JobTemplate",
             "Solution",
             "PromotionGate",

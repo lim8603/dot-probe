@@ -401,6 +401,27 @@
           }
         }
       },
+      "Overlay": {
+        "type": "object",
+        "required": [
+          "solution_id",
+          "data",
+          "version"
+        ],
+        "properties": {
+          "data": {
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ] }`"
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PackDetail": {
         "type": "object",
         "description": "상세 응답 — 팩 + 순차 스텝(sequence 오름차순).",
@@ -1006,6 +1027,15 @@
               "null"
             ]
           }
+        }
+      },
+      "UpsertOverlay": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {}
         }
       },
       "UpsertPack": {

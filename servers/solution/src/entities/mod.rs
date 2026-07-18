@@ -7,6 +7,7 @@ pub mod equipments;
 pub mod job_templates;
 pub mod maps;
 pub mod organizations;
+pub mod overlays;
 pub mod payload_instances;
 pub mod payloads;
 pub mod promotion_gates;
