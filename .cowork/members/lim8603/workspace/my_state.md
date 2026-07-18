@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #099 **TASK-059A 레이아웃 편집기 tracer Done** + **ADR-024**(배경/`Map`/레이아웃 3층 명명, `layouts`→`maps` 리네임) + 서버 `overlays`(migration 0020) + **OpenLayers 최초 실채택**. 기준정보 9/9 유지. 다음(#100) = 미정(059B 편집기 확장 / 솔루션 그룹 / 관제(Forge 선행)) |
-| 마지막 갱신일 | 2026-07-18 (#099) |
-| 참조 세션 로그 | session_2026-07-18_005.md (#099) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #100 **TASK-059B 스트림 A Done**(오버레이 5종: 존·노드·링크·앵커·장비, 도구 8/9 활성, 미니맵, `probe_world::entity` 캐노니컬 준수). 직전 #099 = 059A tracer + ADR-024 + `layouts`→`maps`. 기준정보 9/9 유지. 다음(#101) = 미정(059B 스트림 B 배경 파이프라인 / 솔루션 그룹 / 관제(Forge 선행)) |
+| 마지막 갱신일 | 2026-07-18 (#100) |
+| 참조 세션 로그 | session_2026-07-18_006.md (#100) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
-| **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A tracer Done (#099)** — 서버 `overlays`(0020, 단일문서+ETag+draft가드+422 검증) · 클라 `features/layout/*`(OL m CRS·Draw/Modify/Snap·Command Pattern Undo/Redo 100단계·5패널 셸·RBAC·i18n 3언어·lazy 라우트) · E2E 3종. **059B 이월** = 임포트·타일 파이프라인·CRS UI·DXF 매핑·미니맵·도구 6종·extent 서버유래 | 없음 |
+| **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A tracer Done (#099) · 059B 스트림 A Done (#100)** — 오버레이 5종(존·노드·링크·앵커·장비, `probe_world::entity` 형태 준수) · 도구 8/9 활성(N/L/A/E/M 신규, `C`만 잠금) · 서버 검증 교차참조(끊어진 링크 422) · 명령 batch(노드 삭제=링크 동반, undo 1회 복원) · 미니맵(OverviewMap)·레이어 토글·속성 패널 4종. 검증 = 서버 실DB 74·클라 vitest 79·E2E 21/21. **059B 스트림 B 이월** = 임포트·타일 파이프라인·CRS UI(도구 `C`)·DXF 매핑·extent 서버유래·Layout Integrity 실검사 — 임포트 UI = JIT 시안 선행 | 없음 |
 | TASK-138 | 맵 엔진 비교 스파이크 (OpenLayers vs MapLibre) | MS-007 | **Done (#098, ADR-023)** — OpenLayers 단일 엔진 확정, maplibre-gl 제거, 스파이크 폐기. TASK-059 게이트 해제 | 없음 |
 | TASK-058 | 솔루션 관리 뷰 | MS-007 | **Decomposed (#078)** → 058A~E | 없음 |
 | TASK-141 | design_decisions §1~13 캐노니컬 반영 (ia_map/ui_spec/domain_model) | MS-007 | **Done (#087)** — ia_map v1.0 + ui_spec v2.0 + domain_model v1.2 + adr_registry 표기 | 없음 |
@@ -49,6 +49,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #100 | 2026-07-18 | **TASK-059B 스트림 A — 편집기 오버레이 도구 확장** — 브리핑 3택 중 ① 059B 선택 → AI 가 스코프를 스트림 A(오버레이 도구)/B(배경 파이프라인)로 분할 제안, Master 결정 2건(스트림 A 선행 / JIT 시안 생략 — 기존 셸 범위). 캐노니컬 선확인(#099 교훈) → `probe_world::entity` 형태 그대로 overlay 5종 확장 → 명령 제네릭+batch → 캔버스·뷰 리워크 → 미니맵·측정·레이어 토글 | MS-007 / 코드+E2E | 완료 (서버 실DB 74·클라 vitest 79·E2E 21/21 그린, 3커밋. 표면화 결함 2건 수정 + E2E 시드 잔여 107건 발견·정리) |
 | #099 | 2026-07-18 | **TASK-059A 레이아웃 편집기 tracer** — 브리핑 3택 중 TASK-059 착수. Master 결정 3건(tracer=Zone 폴리곤 / D1 명명=결정+리네임 즉시 / JIT 시안=신규 프롬프트→제작). ADR-024 3층 명명 + `layouts`→`maps` 전면 리네임 → 시안 리뷰(ZoneTaxonomy 축 불일치 발견→캐노니컬 개정) → 서버 overlays → 클라 편집기(OL 최초 실채택) | MS-007 / ADR+코드+E2E | 완료 (서버 실DB 72·클라 vitest 67·E2E 19/19 그린, 5커밋. 브라우저 구동이 실결함 3건 표면화·수정) |
 | #098 | 2026-07-18 | **TASK-138 맵 엔진 스파이크 → 결정** — 브리핑 3택 중 TASK-138 착수. Master 질문이 맵엔진 반전(개념설계 OL→tech_stack MapLibre, ADR 부재, 2026-03-31 품질저하 구간) 발견 → 비교형 스파이크 다축 실측(정합·성능·통합·유지보수) | MS-007 / 스파이크+ADR | 완료 (ADR-023: OpenLayers 단일 엔진. maplibre-gl 제거·스파이크 폐기·tech_stack 정정·RSK-014 ① 해소. tsc·lint·build 0, 2커밋) |
 | #097 | 2026-07-18 | **기준정보 전체 흐름 코드리뷰(클라→DTO→서버→DB·역방향·이벤트)** — 한 축 아닌 흐름 관통 중복·적절성·네이밍 점검 → 3스트림 병렬 + 상위 직접검증 → 실기능 버그 2건 수정(A1 잘못된 엔드포인트·A2 zone_binding NULL 소실, #096 동형) + 회귀 2건, 나머지 백로그 등재(Master 결정) | MS-007 / 리뷰+코드 | 완료 (클라 vitest 67·E2E 16/16·서버 실DB 전체 그린, 백로그 11건 이월) |
@@ -82,6 +83,8 @@
 
 ## 다음 시작점
 
+>
+> **✅ #100 완료 — TASK-059B 스트림 A: 오버레이 도구 확장.** 도구 8/9 활성(N/L/A/E/M 신규, `C`=스트림 B). overlay 스키마 = `probe_world::entity` 캐노니컬 그대로(합성 무변환) + 서버 교차참조 검증(끊어진 링크 422). 명령 컬렉션 제네릭 + batch(노드 삭제=링크 동반·undo 1회 복원, **index 는 순차 시뮬레이션으로 기록**). 링크 선 = 노드 위치 **파생 채널**(renderKey 밖 — 드래그 즉시 추종). 미니맵=OL `OverviewMap`(소스 공유). 측정은 읽기 전용 허용. **환경 메모 추가**: ⑥ `npx tsc --noEmit` 는 솔루션 스타일 tsconfig 라 **아무것도 검사 안 함** — 타입 게이트는 `npm run build`(tsc -b) ⑦ 와일드카드 i18n 템플릿 키(`t(\`ns.${string}\`)`)는 그 ns 에 보간 필수 키가 추가되면 타입 불통 — 키 배열은 `as const` 리터럴 유니언으로 ⑧ E2E 전체 런 첫 시도의 무더기 실패는 vite dev 콜드 트랜스폼 타임아웃 — 웜업 후 재실행 ⑨ 미니맵 도입 후 `.ol-viewport canvas` 는 2개 — E2E 로케이터 `.first()`. 3커밋(`17f873a`·`f5e851e`·`cd3f0de`).
 >
 > **환경 메모(#099 갱신)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin)→playwright(vite 자동). openapi 재생성=`cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json`+`npm run gen:api` — **DTO/스키마 추가 시 재생성 필수**(드리프트 가드 테스트가 잡는다, #099에서도 실제로 잡힘). 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump. **신규**: ① `cargo test` 전에 백그라운드 `serve.exe` 를 반드시 종료(파일 잠금으로 링크 실패) ② E2E 에서 OL 폴리곤 그리기는 **클릭 사이 간격 필수**(연속 클릭을 브라우저가 더블클릭으로 병합) ③ **도구 전환 후 힌트 문구를 기다린 뒤 클릭**(첫 클릭이 Draw 부착 전에 떨어져 정점 유실) ④ 캔버스 클릭 좌표는 boundingBox **비율**로(고정 px 는 폭 좁은 실행에서 바깥) ⑤ MUI `Tooltip` 은 접근성 이름을 주지 않는다 — 아이콘 버튼엔 `aria-label` 필수. **React 교훈**: setState 업데이터 안에서 다른 setState 를 호출하지 말 것(업데이터 재실행 시 이중 적용) — 맞물린 상태는 `useReducer` 로.
 >
