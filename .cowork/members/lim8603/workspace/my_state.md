@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #095 **TASK-137 작업지시서 Done(서버+클라 통합 Sage Pass)**. 기준정보 9종 중 8종 완료(잔여=배경·작업양식). 다음(#096) = 미정(4택 브리핑) |
-| 마지막 갱신일 | 2026-07-18 (#095) |
-| 참조 세션 로그 | session_2026-07-18_001.md (#095) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #096 **기준정보 잔여 2종(배경·작업양식) Done → 기준정보 9/9 완결**. 다음(#097) = 미정(3택: 솔루션 그룹/관제(Forge 선행)/TASK-138) |
+| 마지막 갱신일 | 2026-07-18 (#096) |
+| 참조 세션 로그 | session_2026-07-18_002.md (#096) |
 
 ---
 
@@ -47,6 +47,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #096 | 2026-07-18 | **기준정보 잔여 2종(배경·작업양식) → 9/9 완결** — 스코프 4택(Master=옵션1: 작업양식 풀스택+배경 얇은 카탈로그) → 배경 `BackgroundsView`(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer) + 통합 Sage(created_by 소실 수정) | MS-007 / 코드+E2E | 완료 (클라 vitest 67·서버 실DB 전체·E2E 15/15 그린) |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 포션** — W1 시안 리치 에디터 재작업 리뷰 → WorkInstructionsView(마스터-디테일)+승인 워크플로우+리치 스텝 5종+i18n+E2E → 서버+클라 통합 Sage | MS-007 / 코드+E2E | 완료 (통합 Sage HIGH 1(서버 delete FK)·MEDIUM 1 수정, 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린) |
 | #094 | 2026-07-17 | **기준정보 잔여 스위프(조직) + 작업지시서 서버 + 콘텐츠 모델 확정** — TASK-155 조직 뷰(풀스택 Pattern A) + TASK-137 서버(스코프 B: 승인 워크플로우·SHA-256·BR-SOL-08 계보·family_id) + 시안 리뷰 후 콘텐츠 모델 논의(§F: 리치=작업지시서/구조=작업양식, 이행가능=활용조건 합성) | MS-007 / 코드+설계 | 완료 (클라 67·서버 실DB 9/9·E2E 12/12·clippy -D클린, 커밋 4개 로컬→푸시) |
 | #093 | 2026-07-17 | **이월 백로그 정리** — 클라 5건(useWorldPacks·사전 lazy+재시도·act sync 모드·E2E storageState·FormDialogFrame) + Sage /code-review high(28후보→확정 10건 승인·전건 반영) + TASK-154 신설(서버 이월 격상, Master 지시) | MS-007 / 코드+E2E+문서 | 완료 (lint·build·vitest 67·E2E 11/11 그린, 커밋 `922b950`/`263b2b2` 푸시) |
@@ -76,7 +77,9 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#096) = 미정, 브리핑 4택.** ① 기준정보 잔여(배경(Map)·작업양식(JobTemplate) — 기준정보 9종 중 8종 완료, 잔여 2종) ② TASK-138 MapLibre 스파이크 판단(RSK-014 트리거, TASK-059 선행) ③ 솔루션 그룹(비교/배포) ④ 관제 상세 착수(TASK-153+154 Forge 선행). **환경 메모(변동 없음)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture)→playwright. openapi 재생성=`cargo run -p probe-solution-server --bin openapi > openapi.json`+`npm run gen:api`. 마스터-디테일 관용구=수직 스택(CrudTable+하단 Paper)·`useMasterDetailSelection`·`key={selected.id}` 리마운트.
+> **⭐ 다음 시작점(#097) = 미정, 브리핑 3택.** MS-007 기준정보 **9/9 완결**(#096). ① 솔루션 그룹(비교/배포 — 신규 패턴, JIT 시안 판단) ② 관제 상세 착수(TASK-153+154 Forge 선행) ③ TASK-138 MapLibre 스파이크(RSK-014 트리거, 배경 임포트·미리보기·편집기=TASK-059 게이트 해제). **환경 메모(변동 없음)**: E2E=Docker postgres→serve(env DATABASE_URL·JWT_SECRET·OTA fixture)→playwright. openapi 재생성=`cargo run -p probe-solution-server --bin openapi > openapi.json`+`npm run gen:api`. **마이그레이션 추가 시 lib `MIGRATION_COUNT` 수동 bump 필수**(#094·#096 반복 교훈). 마스터-디테일 관용구=수직 스택(CrudTable+하단 Paper)·`useMasterDetailSelection`·`key={selected.id}` 리마운트.
+>
+> **✅ #096 완료 — 기준정보 잔여 2종 Done → 9/9 완결.** 배경=순수 클라 얇은 카탈로그(`BackgroundsView`, layouts+world_pack 계보, 임포트·미리보기·편집기 이연). 작업양식=풀스택(migration 0018·`job_templates.rs` 구조검증·`MissionSkeletonEditor` tracer 스텝 Primitive/PackRef). 통합 Sage HIGH 1(배경 created_by 소실→`originalCreatedBy` 보존). 검증 클라 vitest 67·서버 실DB 전체·E2E 15/15. **이월**: 서버 layouts→maps 리네임·PackRef Approved 서버 검증·layouts delete FK 가드·작업양식 시각 DAG(TASK-146).
 >
 > **✅ #095 완료 — TASK-137 작업지시서 클라 Done (서버+클라 통합 Sage Pass).** 클라 신규 5종(`workInstructionMeta`·`ApprovalWorkflowHeader`·`InstructionStepEditor`·`WorkInstructionDetailPanel`·`WorkInstructionsView`)+라우트+i18n 3언어+E2E 라이프사이클. 리스트=useCrudResource / 생성·상세·액션·삭제=apiClient(PackDetail 중첩). **통합 Sage: 서버 delete FK 순서 버그(#094 스코프 B) 수정**(스텝 먼저 삭제+crud.rs 204 가드)+생성/clone 최신순 스냅. 검증 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린. 이월(§F)=required_capabilities·승인이력 UI·계보 패널·첨부(스코프 A)·zone_binding.
 >
@@ -119,6 +122,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#096 (2026-07-18)**: **기준정보 잔여 2종 Done → 9/9 완결 세션.** 브리핑→"기준정보 잔여 시작"→병렬 Explore 2(서버/설계)로 배경=서버 완비·작업양식=서버 부재 판별→**우려 1회(RSK-014: 배경 핵심이 MapLibre 스파이크 게이트)**→스코프 4택(Master=옵션1)→Plan 승인→구현. **배경 얇은 카탈로그 관용구**: 서버 완비(layouts+world_packs) 위 순수 클라, world_pack 계보=`useWorldPacks` 재사용 읽기전용, 이연 배너로 스코프 명시. **작업양식 풀스택**: 조직(TASK-155)과 동형 + JSONB mission_skeleton, tracer 스텝 에디터(#095 `InstructionStepEditor` 위·아래 이동 재사용), PackRef=Approved 팩 셀렉트(존재성 서버 검증은 이월). **교훈 반복**: 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump(clippy `doc_markdown`=`job_templates`/`PackRef` 백틱). 통합 Sage 자체 8앵글이 배경 created_by 소실(058D 보존 규칙 위반) 발견·수정. 다음(#097)=미정 3택.
 - **#095 (2026-07-18)**: **TASK-137 작업지시서 클라 Done 세션.** 브리핑→승인→W1 시안 프롬프트→재제작·리뷰 클린→구현. 마스터-디테일(수직 스택 관용구)+승인 워크플로우(BR-SOL-08 확인)+리치 스텝(위·아래 이동 재정렬)+생성 다이얼로그. **임피던스 정합 관용구**: 리스트만 useCrudResource, 생성/상세/액션/삭제는 apiClient 직접(서버 create/get이 PackDetail 중첩이라 CRUD 프레임의 평면 T와 어긋남). **통합 Sage(자체 8앵글)가 #094 서버 결함 발견**: `delete`가 팩→스텝 순서라 FK 위반(스텝 있으면 삭제 불가) — 스텝 먼저 삭제로 수정, crud.rs cleanup에 204 단언 추가(원 테스트가 상태 미단언으로 놓쳤음). MEDIUM: 생성/clone 자동선택이 재정렬 시 페이지 밖→편집기 미개방 → setSort 최신순 스냅. **교훈**: 실서버 E2E가 단위/통합 테스트가 못 본 FK 순서 결함을 잡았다(스텝 없는 팩만 삭제 커버됐던 갭). 다음(#096)=미정 4택.
 - **#091 (2026-07-16)**: **Fable 5 아키텍트 리뷰 세션.** 브리핑(TASK-151→058E 제시) 후 Master가 리뷰 모드로 전환. **Master 결정 = 평가 기준 "계획 등재분은 OK"** → 잔존 갭 2건만 조치: TASK-152(ports API 표면 경화 — KB #13 "YAGNI 예외=API 형태 속성" 근거, OQ-DM-002 해소 경로) · TASK-153(Fleet 실시간 계약화 — `FleetUpdate` openapi 밖·`/fleet?robot=` 죽은 딥링크). 문서 정정 4건(domain_model v1.3 — #087 때 §1 누락 발견 / ADR-019 B·D stale / tech_stack MQTT / MS-002 주기). **트리거 알림: TASK-138·139 도래 중 — 058E 전후 착수 판단.** 다음(#092) = TASK-151 → 058E 그대로.
 - **#090 (2026-07-15)**: **TASK-058D 로봇·페이로드 Pattern B 세션.** 브리핑→"진행하자"→Plan(서버 4종 완비 발견=순수 클라)→JIT 시안 결정 2건(기존 임포트→캔버스 DesignSync 밖→스펙+토큰)→구현. 신규: RobotsView·RobotInstancePanel·PayloadsView·PayloadInstancePanel·InstanceRuntimeLink + CrudTable 행선택 확장 + 라우트 2 + i18n 3언어 + E2E 2. **마스터-디테일 구현 관용구**: 인스턴스 패널을 `key={parent.id}`로 렌더 → useCrudResource 초기 필터(model_id/payload_id)가 부모 전환마다 재고정(effect 불필요). **AI 스코프 판단(우려 표명 없이 tracer)**: robot_instances에 seed_pose 없음 → 초기 위치 영속 이월, 운영 딥링크로 대체. 검증 클라 59·E2E 8/8. Sage 리뷰는 미실행(다음 후보). 코드 커밋 대기.
@@ -154,6 +158,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #096 | 2026-07-18 | **기준정보 잔여 2종 Done → 9/9 완결** — 배경 얇은 카탈로그(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer). 통합 Sage created_by 소실 수정. 클라 vitest 67·서버 실DB 전체·E2E 15/15. 다음=미정 3택 |
 | #095 | 2026-07-18 | **TASK-137 작업지시서 클라 Done** — 마스터-디테일+승인 워크플로우+리치 스텝 5종+i18n+E2E 라이프사이클. 통합 Sage: 서버 delete FK 순서 버그(#094 스코프 B) 수정+생성/clone 최신순 스냅. 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린. 다음=미정 4택 |
 | #091 | 2026-07-16 | **Fable 5 아키텍트 리뷰** — 계획 필터 판정 "계획-코드 정합" · TASK-152/153 등재(트리거 게이트) · 문서 정정 4건(domain_model v1.3 등) · KB #13 · TASK-138/139 트리거 알림. 다음 = TASK-151 → 058E |
 | #090 | 2026-07-15 | **TASK-058D Done** — 로봇·페이로드 Pattern B 마스터-디테일 신설(순수 클라·서버 변경 0)·CrudTable 행선택 확장·InstanceRuntimeLink(§10.5)·E2E 2종 신설. JIT=스펙+토큰(캔버스 DesignSync 밖). Sage 9건 전건 반영. 클라 67·E2E 8/8. 다음 = TASK-058E |
