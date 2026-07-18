@@ -342,6 +342,116 @@ async fn live_solution_refuses_overlay_edits() {
     teardown(&fx.pool, &seed).await;
 }
 
+/// TASK-059B 스트림 A — 노드·링크·앵커·장비를 담은 문서가 그대로 저장/조회되고,
+/// 서버가 모르는 키(`annotations`)도 보존된다. 형태는 `probe_world::entity`
+/// 캐노니컬을 따른다.
+#[tokio::test]
+async fn full_document_roundtrip_preserves_unknown_keys() {
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
+
+    let data = json!({
+        "zones": [zone("z1", "work")],
+        "nodes": [
+            { "id": "n1", "label": "픽업", "position": { "x": 10.0, "y": 20.0, "theta": 0.0 },
+              "constraints": ["charging-only"] },
+            { "id": "n2", "position": { "x": 50.0, "y": 20.0, "theta": 1.57 } }
+        ],
+        "links": [
+            { "id": "l1", "from": "n1", "to": "n2", "direction": "Forward",
+              "speed_limit": 1.5, "cost": 40.0 }
+        ],
+        "anchors": [
+            { "id": "a1", "label": "도킹", "pose": { "x": 5.0, "y": 5.0, "theta": 3.14 } }
+        ],
+        "equipments": [
+            { "id": "e1", "equipment_type": "Charger", "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
+        ],
+        "annotations": { "future": "kind" }
+    });
+    let (status, body, _) = send(&fx.app, "PUT", &uri, Some(json!({ "data": data })), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+
+    let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
+    assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(body["data"]["links"][0]["direction"], "Forward");
+    assert_eq!(body["data"]["anchors"][0]["pose"]["theta"], 3.14);
+    assert_eq!(body["data"]["equipments"][0]["equipment_type"], "Charger");
+    assert_eq!(
+        body["data"]["annotations"]["future"], "kind",
+        "unknown keys must survive the roundtrip"
+    );
+
+    teardown(&fx.pool, &seed).await;
+}
+
+/// 새 컬렉션 4종의 구조 검증 — 특히 **끊어진 링크**(없는 노드 참조)는 렌더도
+/// 라우팅도 못 하므로 저장 자체가 422 다.
+#[tokio::test]
+async fn malformed_collections_are_rejected() {
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
+
+    let node = json!({ "id": "n1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } });
+    let cases = [
+        (
+            "dangling link endpoint",
+            json!({ "nodes": [node], "links": [
+                { "id": "l1", "from": "n1", "to": "ghost", "direction": "Forward" }] }),
+        ),
+        (
+            "link without nodes key",
+            json!({ "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Forward" }] }),
+        ),
+        (
+            "unknown direction",
+            json!({ "nodes": [node, { "id": "n2", "position": { "x": 1.0, "y": 1.0, "theta": 0.0 } }],
+                    "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Sideways" }] }),
+        ),
+        (
+            "negative speed_limit",
+            json!({ "nodes": [node, { "id": "n2", "position": { "x": 1.0, "y": 1.0, "theta": 0.0 } }],
+                    "links": [{ "id": "l1", "from": "n1", "to": "n2",
+                                "direction": "Forward", "speed_limit": -1.0 }] }),
+        ),
+        (
+            "node without numeric pose",
+            json!({ "nodes": [{ "id": "n1", "position": { "x": "left", "y": 0.0, "theta": 0.0 } }] }),
+        ),
+        ("duplicate node ids", json!({ "nodes": [node, node] })),
+        (
+            "non-string constraints",
+            json!({ "nodes": [{ "id": "n1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 },
+                                "constraints": [1, 2] }] }),
+        ),
+        (
+            "anchor missing pose",
+            json!({ "anchors": [{ "id": "a1" }] }),
+        ),
+        (
+            "equipment missing type",
+            json!({ "equipments": [{ "id": "e1", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }] }),
+        ),
+    ];
+    for (label, data) in cases {
+        let (status, body, _) =
+            send(&fx.app, "PUT", &uri, Some(json!({ "data": data })), None).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{label} should be refused, body = {body}"
+        );
+    }
+
+    // Nothing was persisted by the rejected writes.
+    let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
+    assert_eq!(body["version"], 0);
+
+    teardown(&fx.pool, &seed).await;
+}
+
 /// An overlay on a solution that does not exist is a 404, not a silent insert.
 #[tokio::test]
 async fn unknown_solution_is_404() {

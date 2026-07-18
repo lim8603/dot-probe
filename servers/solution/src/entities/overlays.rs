@@ -26,9 +26,14 @@ use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{expected_version, json_with_version_etag};
 
-/// TASK-059A tracer 범위 = 존만. 나머지 오버레이 종류(노드·링크·앵커·장비)는
-/// 같은 봉투에 키를 추가하며 자란다.
+/// 존 분류 — 운영 용도축 6종 (`domain_model` §`ZoneTaxonomy`, #099 개정판).
 const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
+
+/// 링크 방향 — `probe_world::Direction` 의 `serde` 표기(`PascalCase`) 그대로.
+/// 오버레이의 노드·링크·앵커·장비 형태는 `core/probe-world/src/entity.rs` 를
+/// 따른다(TASK-059B 스트림 A) — 후속 합성(overlay → World IR)이 필드 변환 없이
+/// 매핑되게 하려는 의도.
+const LINK_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "Bidirectional"];
 
 /// 폴리곤 최소 정점 수 — 2점 이하는 면적이 없어 존이 될 수 없다.
 const MIN_POLYGON_VERTICES: usize = 3;
@@ -36,7 +41,12 @@ const MIN_POLYGON_VERTICES: usize = 3;
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Overlay {
     pub solution_id: Uuid,
-    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ] }`
+    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
+    ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
+    ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
+    ///    "anchors": [ { id, label?, pose: { x, y, theta } } ],
+    ///    "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
+    /// — 노드·링크·앵커·장비 형태는 `probe_world::entity` 캐노니컬을 따른다.
     pub data: Value,
     pub version: i32,
 }
@@ -149,17 +159,75 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
 
 /// 오버레이 구조 검증 (422). 편집기가 보내는 기하라 서버가 형태를 안 보면
 /// 렌더 시점에야 깨진다 — `job_templates` 의 골격 검증과 같은 자리다.
+///
+/// 아는 컬렉션 5종(zones·nodes·links·anchors·equipments)만 검증하고, 그 밖의
+/// 키는 통과시킨다 — 봉투는 열려 있고 클라이언트도 모르는 키를 보존한다.
 fn validate(data: &Value) -> Result<(), ApiError> {
     let obj = data
         .as_object()
         .ok_or_else(|| ApiError::Validation("overlay data must be an object".to_owned()))?;
 
-    let zones = match obj.get("zones") {
-        None => return Ok(()),
-        Some(Value::Array(zones)) => zones,
-        Some(_) => return Err(ApiError::Validation("`zones` must be an array".to_owned())),
-    };
+    validate_zones(obj)?;
+    let node_ids = validate_nodes(obj)?;
+    validate_links(obj, &node_ids)?;
+    validate_anchors(obj)?;
+    validate_equipments(obj)?;
+    Ok(())
+}
 
+/// `key` 를 배열로 꺼낸다. 없으면 빈 배열 취급, 배열 아닌 값이면 422.
+fn collection<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<&'a [Value], ApiError> {
+    match obj.get(key) {
+        None => Ok(&[]),
+        Some(Value::Array(items)) => Ok(items),
+        Some(_) => Err(ApiError::Validation(format!("`{key}` must be an array"))),
+    }
+}
+
+/// 항목 공통 골격: 객체 + 비어있지 않은 유일 `id`.
+fn item_object<'a>(
+    item: &'a Value,
+    ctx: &str,
+    seen: &mut Vec<&'a str>,
+) -> Result<(&'a serde_json::Map<String, Value>, &'a str), ApiError> {
+    let o = item
+        .as_object()
+        .ok_or_else(|| ApiError::Validation(format!("{ctx} must be an object")))?;
+    let id = o
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ApiError::Validation(format!("{ctx}.id must be a non-empty string")))?;
+    if seen.contains(&id) {
+        return Err(ApiError::Validation(format!(
+            "duplicate id `{id}` in {ctx}"
+        )));
+    }
+    seen.push(id);
+    Ok((o, id))
+}
+
+/// probe-world `Pose` — `{ x, y, theta }` 숫자 3필드.
+fn validate_pose(o: &serde_json::Map<String, Value>, key: &str, ctx: &str) -> Result<(), ApiError> {
+    let pose = o
+        .get(key)
+        .and_then(Value::as_object)
+        .ok_or_else(|| ApiError::Validation(format!("{ctx}.{key} must be an object")))?;
+    for field in ["x", "y", "theta"] {
+        if !pose.get(field).is_some_and(Value::is_number) {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.{key}.{field} must be a number"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let zones = collection(obj, "zones")?;
     let mut seen: Vec<&str> = Vec::with_capacity(zones.len());
     for (i, zone) in zones.iter().enumerate() {
         let z = zone
@@ -208,6 +276,110 @@ fn validate(data: &Value) -> Result<(), ApiError> {
                 )));
             }
         }
+    }
+    Ok(())
+}
+
+/// 노드 검증 + 링크 교차참조용 id 집합 반환.
+fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, ApiError> {
+    let nodes = collection(obj, "nodes")?;
+    let mut seen: Vec<&str> = Vec::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        let ctx = format!("node[{i}]");
+        let (n, _) = item_object(node, &ctx, &mut seen)?;
+        validate_pose(n, "position", &ctx)?;
+        if let Some(constraints) = n.get("constraints") {
+            let ok = constraints
+                .as_array()
+                .is_some_and(|c| c.iter().all(Value::is_string));
+            if !ok {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.constraints must be an array of strings"
+                )));
+            }
+        }
+    }
+    Ok(seen.into_iter().map(str::to_owned).collect())
+}
+
+/// 링크 검증 — from/to 는 **같은 문서의 노드**를 가리켜야 한다. 끊어진 링크는
+/// 렌더도 라우팅도 못 하므로 저장 자체를 거부한다.
+fn validate_links(
+    obj: &serde_json::Map<String, Value>,
+    node_ids: &[String],
+) -> Result<(), ApiError> {
+    let links = collection(obj, "links")?;
+    let mut seen: Vec<&str> = Vec::with_capacity(links.len());
+    for (i, link) in links.iter().enumerate() {
+        let ctx = format!("link[{i}]");
+        let (l, _) = item_object(link, &ctx, &mut seen)?;
+
+        for endpoint in ["from", "to"] {
+            let node = l
+                .get(endpoint)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    ApiError::Validation(format!("{ctx}.{endpoint} must be a non-empty string"))
+                })?;
+            if !node_ids.iter().any(|id| id == node) {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.{endpoint} references unknown node `{node}`"
+                )));
+            }
+        }
+
+        let direction = l
+            .get("direction")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::Validation(format!("{ctx}.direction must be a string")))?;
+        if !LINK_DIRECTIONS.contains(&direction) {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.direction `{direction}` is not one of {LINK_DIRECTIONS:?}"
+            )));
+        }
+
+        // probe-world RouteLink: speed_limit(m/s)·cost 는 선택이되 음수 금지.
+        for field in ["speed_limit", "cost"] {
+            if let Some(value) = l.get(field) {
+                let ok = value.as_f64().is_some_and(|v| v >= 0.0);
+                if !ok {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.{field} must be a non-negative number"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_anchors(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let anchors = collection(obj, "anchors")?;
+    let mut seen: Vec<&str> = Vec::with_capacity(anchors.len());
+    for (i, anchor) in anchors.iter().enumerate() {
+        let ctx = format!("anchor[{i}]");
+        let (a, _) = item_object(anchor, &ctx, &mut seen)?;
+        validate_pose(a, "pose", &ctx)?;
+    }
+    Ok(())
+}
+
+fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let equipments = collection(obj, "equipments")?;
+    let mut seen: Vec<&str> = Vec::with_capacity(equipments.len());
+    for (i, equipment) in equipments.iter().enumerate() {
+        let ctx = format!("equipment[{i}]");
+        let (e, _) = item_object(equipment, &ctx, &mut seen)?;
+        if e.get("equipment_type")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.equipment_type must be a non-empty string"
+            )));
+        }
+        validate_pose(e, "pose", &ctx)?;
     }
     Ok(())
 }
