@@ -1,0 +1,80 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Probe Fleet Server Realtime API",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "FleetUpdate": {
+        "type": "object",
+        "description": "A per-tick fanout update broadcast to WebSocket clients.",
+        "required": [
+          "sim_time_ms",
+          "robots",
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event type names emitted this tick (`fleet.events`)."
+          },
+          "robots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RobotPosition"
+            },
+            "description": "Latest robot positions (`fleet.robots.positions`)."
+          },
+          "sim_time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Simulated time after the tick (ms).",
+            "minimum": 0
+          }
+        }
+      },
+      "RobotPosition": {
+        "type": "object",
+        "description": "One robot's position in a fanout update.",
+        "required": [
+          "robot_id",
+          "x",
+          "y",
+          "theta"
+        ],
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Robot id."
+          },
+          "theta": {
+            "type": "number",
+            "format": "double",
+            "description": "Orientation (radians)."
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "X (metres)."
+          },
+          "y": {
+            "type": "number",
+            "format": "double",
+            "description": "Y (metres)."
+          }
+        }
+      }
+    }
+  }
+}

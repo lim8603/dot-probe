@@ -1,0 +1,55 @@
+//! `OpenAPI` component-schema export for the realtime channel (ADR-025,
+//! TASK-153).
+//!
+//! Schemas-only, like the Solution server's `openapi` module: the WebSocket
+//! channel has no REST paths to annotate, but its payload shapes belong in a
+//! contract the client codegen consumes (`servers/fleet/openapi.json` →
+//! `npm run gen:api:fleet` → `client/src/api/generatedFleet.ts`). The drift
+//! guard below makes a payload change that skipped regeneration fail CI —
+//! the hand-maintained `fleetTypes.ts` mirror this replaces cannot recur.
+
+use utoipa::OpenApi;
+
+use crate::wire;
+
+/// Aggregated component schemas for the realtime WebSocket payloads.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Probe Fleet Server Realtime API",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract.",
+        version = "0.1.0"
+    ),
+    components(schemas(wire::FleetUpdate, wire::RobotPosition))
+)]
+pub struct ApiDoc;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every wire schema must be present in the exported document.
+    #[test]
+    fn all_wire_schemas_are_registered() {
+        let doc = ApiDoc::openapi();
+        let schemas = doc.components.expect("components").schemas;
+        for name in ["FleetUpdate", "RobotPosition"] {
+            assert!(schemas.contains_key(name), "schema {name} missing");
+        }
+    }
+
+    /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a
+    /// payload change that skipped regeneration silently reintroduces the
+    /// hand-sync drift ADR-025 closed.
+    #[test]
+    fn committed_openapi_json_is_current() {
+        let committed: serde_json::Value = serde_json::from_str(include_str!("../openapi.json"))
+            .expect("parse committed openapi.json");
+        let current =
+            serde_json::to_value(ApiDoc::openapi()).expect("serialize live OpenAPI document");
+        assert_eq!(
+            committed, current,
+            "openapi.json is stale — regenerate: cargo run -p probe-fleet-server --bin fleet-openapi > servers/fleet/openapi.json && cd client && npm run gen:api:fleet"
+        );
+    }
+}

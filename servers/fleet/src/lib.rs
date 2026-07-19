@@ -25,6 +25,7 @@ pub mod fleet_core;
 pub mod health;
 pub mod ids;
 pub mod mission;
+pub mod openapi;
 pub mod order;
 pub mod runtime;
 #[cfg(feature = "serve")]
@@ -34,6 +35,7 @@ pub mod session;
 pub mod snapshot;
 pub mod supervisor;
 pub mod task;
+pub mod wire;
 
 pub use error::FleetDomainError;
 pub use fleet_core::{

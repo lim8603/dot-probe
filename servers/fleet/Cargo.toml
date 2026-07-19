@@ -16,6 +16,9 @@ probe-clock = { path = "../../core/probe-clock" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# Realtime-channel wire contract export (ADR-025) — ungated so the OpenAPI
+# drift guard compiles in the default CI build.
+utoipa = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -63,6 +66,10 @@ tracing-subscriber = { workspace = true }
 name = "fleet-serve"
 path = "src/bin/serve.rs"
 required-features = ["serve"]
+
+[[bin]]
+name = "fleet-openapi"
+path = "src/bin/openapi.rs"
 
 [lints]
 workspace = true

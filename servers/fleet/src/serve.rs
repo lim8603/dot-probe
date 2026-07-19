@@ -76,29 +76,11 @@ pub enum ServerCommand {
     },
 }
 
-/// One robot's position in a fanout update.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct RobotPosition {
-    /// Robot id.
-    pub robot_id: Uuid,
-    /// X (metres).
-    pub x: f64,
-    /// Y (metres).
-    pub y: f64,
-    /// Orientation (radians).
-    pub theta: f64,
-}
-
-/// A per-tick fanout update broadcast to WebSocket clients.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct FleetUpdate {
-    /// Simulated time after the tick (ms).
-    pub sim_time_ms: u64,
-    /// Latest robot positions (`fleet.robots.positions`).
-    pub robots: Vec<RobotPosition>,
-    /// Event type names emitted this tick (`fleet.events`).
-    pub events: Vec<String>,
-}
+// The fanout payload shapes moved to `crate::wire` (ADR-025): they are the
+// client-facing contract, exported to OpenAPI outside this feature gate so the
+// drift guard runs in the default CI build. Re-exported here so existing
+// `serve::FleetUpdate` paths keep working.
+pub use crate::wire::{FleetUpdate, RobotPosition};
 
 /// A status snapshot answered for `GetFleetStatus`.
 #[derive(Clone, Debug)]
