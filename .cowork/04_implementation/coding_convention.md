@@ -180,16 +180,17 @@ strategy:
 | 타입 | `interface` 우선 (`type`은 유니온/인터섹션에만) |
 | import 순서 | React → 외부 라이브러리 → 내부 모듈 → 타입 |
 
-### API 계약 — 스키마 우선 (TASK-058A, #087)
+### API 계약 — 스키마 우선 (TASK-058A, #087 · Fleet 실시간 채널 ADR-025, #101)
 
 서버 엔티티 DTO 가 계약의 SSOT 다. Rust/TS 이중 정의 드리프트(갭 G1) 재발 방지.
+**같은 규칙이 Fleet 실시간 채널(WS 페이로드)에도 적용된다(ADR-025)** — 두 파이프라인 모두 서버 측 드리프트 가드 테스트(`openapi::tests::committed_openapi_json_is_current`)와 CI `gen:api*` diff 가드가 지킨다.
 
-| 항목 | 규칙 |
-|------|------|
-| 원천 | 서버 Rust DTO — `utoipa::ToSchema` derive + `servers/solution/src/openapi.rs` `ApiDoc` 등록 |
-| 산출 | `cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json` (커밋 대상) |
-| 클라 반영 | `cd client && npm run gen:api` → `src/api/generated.ts` (수정 금지, 커밋 대상) |
-| 갱신 시점 | 서버 DTO 를 추가/변경한 커밋에서 **openapi.json + generated.ts 를 함께 재생성** |
+| 항목 | 규칙 (Solution) | 규칙 (Fleet 실시간, ADR-025) |
+|------|------|------|
+| 원천 | 서버 Rust DTO — `utoipa::ToSchema` derive + `servers/solution/src/openapi.rs` `ApiDoc` 등록 | WS 페이로드 타입(`servers/fleet/src/wire.rs`) — `ToSchema` derive + `servers/fleet/src/openapi.rs` 등록 |
+| 산출 | `cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json` (커밋 대상) | `cargo run -p probe-fleet-server --bin fleet-openapi > servers/fleet/openapi.json` (커밋 대상) |
+| 클라 반영 | `cd client && npm run gen:api` → `src/api/generated.ts` (수정 금지, 커밋 대상) | `cd client && npm run gen:api:fleet` → `src/api/generatedFleet.ts` (수정 금지, 커밋 대상) |
+| 갱신 시점 | 서버 DTO 를 추가/변경한 커밋에서 **openapi.json + generated.ts(Fleet 이면 generatedFleet.ts)를 함께 재생성** | 좌동 |
 | 예외 | `Paged<T>` 봉투는 클라 수기 제네릭(`api/types.ts`) — 필드명은 서버 테스트 `page::tests::envelope_field_names` 가 고정 |
 | list 계약 | `?page&page_size&sort=field:asc&filter[field]=v` → `{ items, page, page_size, total }`. 정렬/필터 필드는 엔티티별 `ListSpec` 화이트리스트(미허용 400) |
 | 낙관 잠금 | GET 단건/UPDATE 응답에 `ETag`(updated_at 유래) · `If-Match` 불일치 = 412 → 클라 `useCrudResource`/`CrudFormDialog` conflict 처리 |
