@@ -1,6 +1,6 @@
 import type { AppDispatch } from '../../app/store';
 import { connectionStatusChanged, fleetUpdateReceived } from './fleetSlice';
-import type { FleetUpdate } from './fleetTypes';
+import { parseFleetUpdate } from './fleetTypes';
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -27,8 +27,9 @@ export function connectFleetSocket(dispatch: AppDispatch, url: string): () => vo
 
     socket.onmessage = (event) => {
       try {
-        const update = JSON.parse(event.data as string) as FleetUpdate;
-        dispatch(fleetUpdateReceived(update));
+        // 런타임 가드 파싱(ADR-025) — 형태가 어긋난 프레임은 조용히 버린다.
+        const update = parseFleetUpdate(JSON.parse(event.data as string));
+        if (update) dispatch(fleetUpdateReceived(update));
       } catch {
         // malformed frame — 무시 (best-effort)
       }

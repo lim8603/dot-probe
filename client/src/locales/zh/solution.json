@@ -304,14 +304,15 @@
     },
     "instances": {
       "title": "实例（实物单元）",
-      "caption": "登记实物机器人单元。初始位置（种子 pose）、定位状态和实时位置在运行（管控）中指定与查看。",
+      "caption": "登记实体机器人个体。初始位置（种子 pose）在此持久登记；定位状态与实时位置在运营（监控）中查看。",
       "inherited": "继承型号",
       "overridden": "覆盖 {{count}}",
       "columns": {
         "serial": "序列号",
         "override": "能力",
         "registeredAt": "登记日期",
-        "runtime": "运行"
+        "runtime": "运行",
+        "seedPose": "初始位置"
       },
       "form": {
         "createTitle": "添加实例 — {{model}}",
@@ -319,11 +320,18 @@
         "serial": "序列号",
         "serialHelp": "标识实物单元的唯一序列号",
         "override": "能力覆盖",
-        "overrideHelp": "留空则继承型号能力"
+        "overrideHelp": "留空则继承型号能力",
+        "seedX": "种子 x (m)",
+        "seedY": "种子 y (m)",
+        "seedTheta": "种子 θ (rad)",
+        "seedHelp": "留空表示未指定 — 需在运营中放置"
       },
       "validation": {
-        "serialRequired": "此项为必填项"
-      }
+        "serialRequired": "此项为必填项",
+        "seedNumber": "请输入数字",
+        "seedAllOrNone": "初始位置须同时填写 x、y、θ，或全部留空"
+      },
+      "seedUnset": "未指定"
     }
   },
   "payloads": {

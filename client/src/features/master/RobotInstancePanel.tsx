@@ -23,9 +23,45 @@ interface InstanceFormValues {
   serial_number: string;
   /** 능력 오버라이드 — 비우면 모델 능력을 상속(서버에 null 저장). */
   capabilities_override: string[];
+  /** 초기 위치(시드) — 셋 다 비우면 미지정(null). 문자열로 받아 제출 시 숫자화. */
+  seed_x: string;
+  seed_y: string;
+  seed_theta: string;
 }
 
-const EMPTY_FORM: InstanceFormValues = { serial_number: '', capabilities_override: [] };
+const EMPTY_FORM: InstanceFormValues = {
+  serial_number: '',
+  capabilities_override: [],
+  seed_x: '',
+  seed_y: '',
+  seed_theta: '',
+};
+
+/** 서버 `seed_pose` JSON 이 `{x,y,theta}` 숫자 형태면 그 값, 아니면 null(미지정). */
+function asSeedPose(pose: unknown): { x: number; y: number; theta: number } | null {
+  if (typeof pose === 'object' && pose !== null) {
+    const p = pose as Record<string, unknown>;
+    if (typeof p.x === 'number' && typeof p.y === 'number' && typeof p.theta === 'number') {
+      return { x: p.x, y: p.y, theta: p.theta };
+    }
+  }
+  return null;
+}
+
+/** 폼 리셋용 문자열 3종 — 미지정이면 전부 빈 문자열. */
+function seedPoseToForm(pose: unknown): Pick<InstanceFormValues, 'seed_x' | 'seed_y' | 'seed_theta'> {
+  const parsed = asSeedPose(pose);
+  return parsed
+    ? { seed_x: String(parsed.x), seed_y: String(parsed.y), seed_theta: String(parsed.theta) }
+    : { seed_x: '', seed_y: '', seed_theta: '' };
+}
+
+/** 시드 pose 필드 3종 — 라벨 키만 다른 동형 필드라 선언으로 묶는다(드리프트 방지). */
+const SEED_FIELDS = [
+  { name: 'seed_x', labelKey: 'robots.instances.form.seedX' },
+  { name: 'seed_y', labelKey: 'robots.instances.form.seedY' },
+  { name: 'seed_theta', labelKey: 'robots.instances.form.seedTheta' },
+] as const;
 
 /**
  * 로봇 인스턴스(실물 유닛) 하위 목록 — 선택된 모델에 속한 인스턴스만 보인다
@@ -34,8 +70,10 @@ const EMPTY_FORM: InstanceFormValues = { serial_number: '', capabilities_overrid
  * 부모(RobotsView)가 `key={model.id}` 로 렌더하므로 모델을 바꾸면 이 패널이
  * 재마운트되고 `useCrudResource` 의 초기 필터가 새 model_id 로 고정된다.
  *
- * **초기 위치(시드 pose)·측위 상태는 이 화면이 아니라 운영(관제)에서** 다룬다
- * (§11.3 — 실측/실제 위치는 런타임 값). 각 행의 "운영" 링크가 그리로 연결된다.
+ * 초기 위치(시드 pose)의 **영속 등록**은 여기(기준정보)서 한다 — #101 부터
+ * 서버 `robot_instances.seed_pose` 로 저장(#090 이월 해소). **실측·측위 상태는
+ * 여전히 운영(관제) 소관**(§11.3 — 런타임 값 복제 금지), 각 행의 "운영" 링크가
+ * 그리로 연결된다.
  */
 export default function RobotInstancePanel({
   model,
@@ -55,14 +93,27 @@ export default function RobotInstancePanel({
   const [originalParamsOverride, setOriginalParamsOverride] = useState<unknown>(null);
   const [originalOverride, setOriginalOverride] = useState<unknown>(null);
 
-  const formSchema = useMemo(
-    () =>
-      z.object({
+  const formSchema = useMemo(() => {
+    const seedField = z
+      .string()
+      .trim()
+      .refine((v) => v === '' || Number.isFinite(Number(v)), t('robots.instances.validation.seedNumber'));
+    return z
+      .object({
         serial_number: z.string().trim().min(1, t('robots.instances.validation.serialRequired')),
         capabilities_override: z.array(z.string()),
-      }),
-    [t],
-  );
+        seed_x: seedField,
+        seed_y: seedField,
+        seed_theta: seedField,
+      })
+      .refine(
+        (v) => {
+          const filled = [v.seed_x, v.seed_y, v.seed_theta].filter((s) => s.trim() !== '').length;
+          return filled === 0 || filled === 3;
+        },
+        { message: t('robots.instances.validation.seedAllOrNone'), path: ['seed_theta'] },
+      );
+  }, [t]);
   const form = useForm<InstanceFormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: EMPTY_FORM,
@@ -75,6 +126,7 @@ export default function RobotInstancePanel({
       form.reset({
         serial_number: data?.serial_number ?? '',
         capabilities_override: asStringArray(data?.capabilities_override),
+        ...seedPoseToForm(data?.seed_pose),
       });
     },
     [form],
@@ -96,6 +148,25 @@ export default function RobotInstancePanel({
           ) : (
             <Typography variant="caption" color="text.disabled">
               {t('robots.instances.inherited')}
+            </Typography>
+          );
+        },
+      },
+      {
+        // 영속 시드 pose(§11.3) — 등록 정보이지 런타임 위치가 아니다.
+        field: 'seed_pose',
+        headerName: t('robots.instances.columns.seedPose'),
+        width: 150,
+        sortable: false,
+        renderCell: (params) => {
+          const pose = asSeedPose(params.value);
+          return pose ? (
+            <Typography variant="caption">
+              {`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
+            </Typography>
+          ) : (
+            <Typography variant="caption" color="text.disabled">
+              {t('robots.instances.seedUnset')}
             </Typography>
           );
         },
@@ -126,11 +197,15 @@ export default function RobotInstancePanel({
   const onSubmit = form.handleSubmit(async (values) => {
     // 비문자열 항목까지 합친 결과가 비어 있을 때만 "모델 상속"(null)으로 저장한다.
     const merged = mergeCapabilities(originalOverride, values.capabilities_override);
+    const seedFilled = values.seed_x.trim() !== '';
     const body: UpsertRobotInstance = {
       model_id: model.id,
       serial_number: values.serial_number,
       capabilities_override: merged.length > 0 ? merged : null,
       capability_params_override: originalParamsOverride,
+      seed_pose: seedFilled
+        ? { x: Number(values.seed_x), y: Number(values.seed_y), theta: Number(values.seed_theta) }
+        : null,
     };
     await edit.submit(body);
   });
@@ -213,6 +288,27 @@ export default function RobotInstancePanel({
             />
           )}
         />
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          {SEED_FIELDS.map(({ name, labelKey }) => (
+            <Controller
+              key={name}
+              name={name}
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  label={t(labelKey)}
+                  error={!!fieldState.error}
+                  helperText={
+                    fieldState.error?.message ??
+                    (name === 'seed_theta' ? t('robots.instances.form.seedHelp') : undefined)
+                  }
+                  size="small"
+                />
+              )}
+            />
+          ))}
+        </Box>
       </CrudFormDialog>
 
       <ConfirmDeleteDialog

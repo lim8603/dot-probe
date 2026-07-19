@@ -119,4 +119,7 @@ export const apiClient = {
   /** 갱신 엔티티 + 새 ETag 를 함께 반환 — 성공 응답을 재조회 없이 반영할 때. */
   putWithMeta: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>('PUT', path, body, options),
+  /** POST 전이 액션용 putWithMeta 동형 — 서버가 전이 응답에도 ETag 를 싣는다(#101 ⑥). */
+  postWithMeta: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('POST', path, body, options),
 };

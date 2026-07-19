@@ -304,14 +304,15 @@
     },
     "instances": {
       "title": "Instances (physical units)",
-      "caption": "Register physical robot units. Initial pose (seed), localization state, and live position are set and viewed in Operations.",
+      "caption": "Register physical robot units. The initial pose (seed) is persisted here; localization state and live position live in Operations (fleet).",
       "inherited": "Inherits model",
       "overridden": "{{count}} overridden",
       "columns": {
         "serial": "Serial",
         "override": "Capabilities",
         "registeredAt": "Registered",
-        "runtime": "Operations"
+        "runtime": "Operations",
+        "seedPose": "Initial pose"
       },
       "form": {
         "createTitle": "Add instance — {{model}}",
@@ -319,11 +320,18 @@
         "serial": "Serial number",
         "serialHelp": "Unique serial identifying the physical unit",
         "override": "Capability override",
-        "overrideHelp": "Leave empty to inherit the model's capabilities"
+        "overrideHelp": "Leave empty to inherit the model's capabilities",
+        "seedX": "Seed x (m)",
+        "seedY": "Seed y (m)",
+        "seedTheta": "Seed θ (rad)",
+        "seedHelp": "Leave empty for unset — place the robot in Operations"
       },
       "validation": {
-        "serialRequired": "This field is required"
-      }
+        "serialRequired": "This field is required",
+        "seedNumber": "Enter a number",
+        "seedAllOrNone": "Initial pose needs all of x, y and θ — or none"
+      },
+      "seedUnset": "Unset"
     }
   },
   "payloads": {

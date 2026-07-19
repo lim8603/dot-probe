@@ -98,6 +98,9 @@ export default function SolutionDetailView() {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
+  // start/stop 은 운영 액션 — Manager 도 허용(솔루션 편집 불가여도). 서버
+  // require_solution_operate 와 1:1 (#101 Sage: canWrite 게이팅이 미러 깨짐).
+  const canOperate = usePermission('solution:operate');
   const canPromote = usePermission('solution:promote');
 
   const [solution, setSolution] = useState<Solution | null>(null);
@@ -197,8 +200,9 @@ export default function SolutionDetailView() {
    * sync 모드가 성공 후 동기화를 명시한다(#093 Sage — null 컨벤션은 타입으로
    * 강제되지 않아 오용 함정):
    * - 'apply'  = 액션이 돌려준 갱신 엔티티+ETag 를 그대로 반영(재조회 왕복
-   *              제거) — 서버가 ETag 를 반환하는 putWithMeta 호출에만 쓴다.
-   * - 'reload' = 재조회 동기화(기본) — 전이(시작/정지) 응답은 ETag 미반환.
+   *              제거) — 서버가 ETag 를 반환하는 put/postWithMeta 호출에 쓴다
+   *              (#101 ⑥부터 전이 응답도 ETag 반환).
+   * - 'reload' = 재조회 동기화(기본).
    * - 'none'   = 화면을 떠나는 액션(복사 → 새 상세 이동), 구 화면 재조회 생략.
    * 실패 시에는 모드와 무관하게 재조회한다 — 상태와 ETag 를 재동기화해
    * 재시도가 연쇄 412 로 빠지지 않는다(#092 Sage 리뷰).
@@ -298,11 +302,31 @@ export default function SolutionDetailView() {
   const running = isRunning(solution.state);
   const chip = lifecycleChip(lifecycle);
 
+  // 전이 응답도 ETag 를 싣게 되어(#101 ⑥ — 서버 json_with_version_etag) 재조회
+  // 없이 'apply' 로 직반영한다. If-Match 는 서버 전이 술어에 원자 탑재(#097 B4).
   const startStop = running
     ? () =>
-        void act(() => apiClient.post(`/solutions/${solution.id}/stop`), t('detail.stopped'))
+        void act(
+          () =>
+            apiClient.postWithMeta<Solution>(
+              `/solutions/${solution.id}/stop`,
+              undefined,
+              etag ? { ifMatch: etag } : undefined,
+            ),
+          t('detail.stopped'),
+          'apply',
+        )
     : () =>
-        void act(() => apiClient.post(`/solutions/${solution.id}/start`), t('detail.started'));
+        void act(
+          () =>
+            apiClient.postWithMeta<Solution>(
+              `/solutions/${solution.id}/start`,
+              undefined,
+              etag ? { ifMatch: etag } : undefined,
+            ),
+          t('detail.started'),
+          'apply',
+        );
 
   const cloneSolution = () =>
     void act(
@@ -381,7 +405,7 @@ export default function SolutionDetailView() {
                   {t('detail.clone')}
                 </Button>
               )}
-              {!isRetired && canWrite && (
+              {!isRetired && canOperate && (
                 <Button
                   size="small"
                   variant="outlined"

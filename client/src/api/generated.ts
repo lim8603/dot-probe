@@ -242,6 +242,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             model_id: string;
+            /**
+             * @description Persisted initial pose `{x, y, theta}` in map meters/radians;
+             *     `None` = 미지정 (an operator places the robot in the fleet view).
+             */
+            seed_pose?: unknown;
             serial_number: string;
             /** Format: date-time */
             updated_at: string;
@@ -337,11 +342,14 @@ export interface components {
             mission_skeleton?: unknown;
             name: string;
         };
+        /**
+         * @description `created_by` is deliberately absent: it derives from the caller's token on
+         *     create and is never writable afterwards (#097 B2 — a body-supplied value
+         *     allowed actor forgery and forced the client to echo it back on every save).
+         */
         UpsertMap: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
-            /** Format: uuid */
-            created_by?: string | null;
             description?: string | null;
             name: string;
         };
@@ -398,6 +406,7 @@ export interface components {
             capability_params_override?: unknown;
             /** Format: uuid */
             model_id: string;
+            seed_pose?: unknown;
             serial_number: string;
         };
         UpsertRobotModel: {

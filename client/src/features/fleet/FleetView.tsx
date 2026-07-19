@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { Chip, Paper, Stack, Typography } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import type { RenderRobot } from '../../render/MapRenderer';
@@ -30,6 +31,10 @@ export default function FleetView() {
   const robots = useAppSelector(robotsSelectors.selectAll);
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const simTimeMs = useAppSelector((s) => s.fleet.simTimeMs);
+  // `/fleet?robot=<id>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
+  // (TASK-153 ②; #091 등재 당시 죽은 파라미터였다).
+  const [searchParams] = useSearchParams();
+  const focusRobotId = searchParams.get('robot');
 
   // WS 구독 — 마운트 시 연결, 언마운트 시 정리.
   useEffect(() => connectFleetSocket(dispatch, FLEET_WS_URL), [dispatch]);
@@ -82,7 +87,12 @@ export default function FleetView() {
           <FleetMap robots={renderRobots} />
         </Paper>
         <Paper variant="outlined" sx={{ width: 320, p: 2, overflow: 'hidden' }}>
-          <InitialPosePanel rows={rows} onSeed={handleSeed} onClearSeed={handleClearSeed} />
+          <InitialPosePanel
+            rows={rows}
+            onSeed={handleSeed}
+            onClearSeed={handleClearSeed}
+            focusRobotId={focusRobotId}
+          />
         </Paper>
       </Stack>
     </Stack>

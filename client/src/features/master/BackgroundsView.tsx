@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -145,13 +145,10 @@ export default function BackgroundsView() {
     defaultValues: EMPTY_FORM,
   });
 
-  // 폼이 편집하지 않는 필드(created_by)는 편집 시 원본을 보존한다 — 매 저장마다
-  // null 로 덮어써 외부에서 만든 배경의 소유자를 지우지 않도록(058D 보존 규칙).
-  const [originalCreatedBy, setOriginalCreatedBy] = useState<string | null>(null);
-
+  // created_by 는 #101(B2)부터 서버가 토큰에서 유래·불변 관리한다 — 클라가
+  // 원본을 되돌려 보내던 보존 우회(#096 originalCreatedBy)는 불필요해져 제거.
   const resetForm = useCallback(
     (data: BackgroundMap | null) => {
-      setOriginalCreatedBy(data?.created_by ?? null);
       form.reset({
         name: data?.name ?? '',
         description: data?.description ?? '',
@@ -217,7 +214,6 @@ export default function BackgroundsView() {
       description: values.description.trim() || null,
       cad_source_type: values.cad_source_type.trim() || null,
       cad_source_filename: values.cad_source_filename.trim() || null,
-      created_by: originalCreatedBy,
     };
     await edit.submit(body);
   });
