@@ -24,11 +24,13 @@ pub struct AppState {
 /// World Pack generation (TASK-018) and users + auth (TASK-136) are all mounted
 /// under `/api/v1`.
 pub fn build_router(state: AppState) -> Router {
-    // Everything except login/refresh sits behind the auth gate: users + all
-    // master-data CRUD require a valid access token (TASK-136).
-    let protected = Router::new()
-        .merge(auth::protected_routes())
-        .merge(entities::users::routes())
+    // Master-data mutations require the solution-write tier (#101: server
+    // mirrors the client `solution:write` matrix). Reads stay open to every
+    // authenticated role, which the method-aware middleware preserves.
+    // `users` (own admin tier), `solutions` (mixed write/operate/admin tiers,
+    // gated per handler) and `promotion_gates` (Administrator, per handler)
+    // are deliberately outside this group.
+    let master = Router::new()
         .merge(entities::organizations::routes())
         .merge(entities::robot_models::routes())
         .merge(entities::robot_instances::routes())
@@ -39,11 +41,19 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::maps::routes())
         .merge(entities::overlays::routes())
         .merge(entities::job_templates::routes())
-        .merge(entities::solutions::routes())
-        .merge(entities::promotion_gates::routes())
         .merge(entities::sw_packages::routes())
         .merge(entities::work_instruction_packs::routes())
         .merge(entities::world_packs::routes())
+        .route_layer(middleware::from_fn(auth::require_master_write));
+
+    // Everything except login/refresh sits behind the auth gate: users + all
+    // master-data CRUD require a valid access token (TASK-136).
+    let protected = Router::new()
+        .merge(auth::protected_routes())
+        .merge(entities::users::routes())
+        .merge(entities::solutions::routes())
+        .merge(entities::promotion_gates::routes())
+        .merge(master)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

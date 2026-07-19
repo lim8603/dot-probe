@@ -689,6 +689,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "seed_pose": {
+            "description": "Persisted initial pose `{x, y, theta}` in map meters/radians;\n`None` = 미지정 (an operator places the robot in the fleet view)."
+          },
           "serial_number": {
             "type": "string"
           },
@@ -966,6 +969,7 @@
       },
       "UpsertMap": {
         "type": "object",
+        "description": "`created_by` is deliberately absent: it derives from the caller's token on\ncreate and is never writable afterwards (#097 B2 — a body-supplied value\nallowed actor forgery and forced the client to echo it back on every save).",
         "required": [
           "name"
         ],
@@ -981,13 +985,6 @@
               "string",
               "null"
             ]
-          },
-          "created_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
           },
           "description": {
             "type": [
@@ -1169,6 +1166,7 @@
             "type": "string",
             "format": "uuid"
           },
+          "seed_pose": {},
           "serial_number": {
             "type": "string"
           }

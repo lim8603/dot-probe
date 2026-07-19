@@ -36,7 +36,9 @@ use super::audit::{self, AuditEntry};
 use super::promotion_gates::{CreateGate, PromotionGate, insert_gate};
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
-use crate::auth::{AuthUser, require_administrator};
+use crate::auth::{
+    AuthUser, ClientIp, require_administrator, require_solution_operate, require_solution_write,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
@@ -180,8 +182,10 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
 async fn create(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(body): Json<CreateSolution>,
 ) -> ApiResult<(StatusCode, Json<Solution>)> {
+    require_solution_write(&user)?;
     if !valid_profile(&body.environment_profile) {
         return Err(ApiError::Validation(format!(
             "invalid environment_profile: {}",
@@ -212,10 +216,12 @@ async fn create(
 /// the guard is as atomic as the version check.
 async fn update(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(body): Json<UpdateSolution>,
 ) -> ApiResult<Response> {
+    require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     // Re-pin ("배경 업데이트") must stay within the solution's own map —
     // a cross-map hash would otherwise persist silently and only surface
@@ -280,10 +286,12 @@ async fn refusal(state: &AppState, id: Uuid, editable: &[&str], hint: &str) -> A
 /// mapping); retired solutions are fully read-only.
 async fn set_assignments(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(body): Json<SetAssignments>,
 ) -> ApiResult<Response> {
+    require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
@@ -313,9 +321,11 @@ async fn set_assignments(
 /// solution, so they are removed in the same transaction.
 async fn delete(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
+    require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     let current = fetch(&state, id).await?;
     if expected.is_some_and(|version| version != current.version) {
@@ -362,7 +372,11 @@ async fn start(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: AuthUser,
-) -> ApiResult<Json<Solution>> {
+    ip: ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    require_solution_operate(&user)?;
+    let expected = expected_version(&headers)?;
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
         return Err(ApiError::Conflict("solution is already running".to_owned()));
@@ -388,7 +402,10 @@ async fn start(
     // State change + its audit row commit together — a bookkeeping failure
     // must not report 500 for a transition that already happened.
     let mut tx = state.pool.begin().await?;
-    let row = set_state(&mut tx, id, target).await?;
+    let Some(row) = set_state(&mut tx, id, target, expected).await? else {
+        tx.rollback().await?;
+        return Err(transition_refusal(&state, id, expected).await);
+    };
     audit::record(
         &mut *tx,
         user.user_id,
@@ -396,10 +413,14 @@ async fn start(
         "solution",
         id,
         serde_json::json!({ "from": current.state, "to": target }),
+        ip.0.as_deref(),
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(row))
+    // Transitions bump `version`, so the response carries the fresh ETag —
+    // without it the client's optimistic-lock cache went stale after every
+    // start/stop/profile change (#093 Sage, TASK-154 ⑥).
+    Ok(json_with_version_etag(row.version, row))
 }
 
 /// Stop — any state -> `Stopped` (idempotent).
@@ -407,24 +428,39 @@ async fn stop(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: AuthUser,
-) -> ApiResult<Json<Solution>> {
+    ip: ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    require_solution_operate(&user)?;
+    let expected = expected_version(&headers)?;
     // Surface 404 for an unknown id rather than silently updating zero rows.
     let current = fetch(&state, id).await?;
-    let mut tx = state.pool.begin().await?;
-    let row = set_state(&mut tx, id, "Stopped").await?;
-    if current.state != "Stopped" {
-        audit::record(
-            &mut *tx,
-            user.user_id,
-            "solution.stop",
-            "solution",
-            id,
-            serde_json::json!({ "from": current.state, "to": "Stopped" }),
-        )
-        .await?;
+    // Idempotent no-op: already stopped — do not bump `version` (#101 Sage:
+    // a semantic no-op was invalidating every other client's cached ETag).
+    // The If-Match still gets an honest answer against the current version.
+    if current.state == "Stopped" {
+        if expected.is_some_and(|version| version != current.version) {
+            return Err(ApiError::PreconditionFailed);
+        }
+        return Ok(json_with_version_etag(current.version, current));
     }
+    let mut tx = state.pool.begin().await?;
+    let Some(row) = set_state(&mut tx, id, "Stopped", expected).await? else {
+        tx.rollback().await?;
+        return Err(transition_refusal(&state, id, expected).await);
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "solution.stop",
+        "solution",
+        id,
+        serde_json::json!({ "from": current.state, "to": "Stopped" }),
+        ip.0.as_deref(),
+    )
+    .await?;
     tx.commit().await?;
-    Ok(Json(row))
+    Ok(json_with_version_etag(row.version, row))
 }
 
 /// Change the environment profile — only while not running (BR-SOL-02) and
@@ -432,9 +468,13 @@ async fn stop(
 /// axis (promote sets LIVE), and retired solutions are read-only (#092).
 async fn set_profile(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(body): Json<SetProfile>,
-) -> ApiResult<Json<Solution>> {
+) -> ApiResult<Response> {
+    require_solution_write(&user)?;
+    let expected = expected_version(&headers)?;
     if !valid_profile(&body.profile) {
         return Err(ApiError::Validation(format!(
             "invalid environment_profile: {}",
@@ -450,14 +490,16 @@ async fn set_profile(
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET environment_profile = $2, version = version + 1, updated_at = now()
          WHERE id = $1 AND lifecycle = 'draft'
+           AND ($3::integer IS NULL OR version = $3)
          RETURNING *",
     )
     .bind(id)
     .bind(&body.profile)
+    .bind(expected)
     .fetch_optional(&state.pool)
     .await?;
     match row {
-        Some(row) => Ok(Json(row)),
+        Some(row) => Ok(json_with_version_etag(row.version, row)),
         None => Err(refusal(
             &state,
             id,
@@ -475,8 +517,10 @@ async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: AuthUser,
+    ip: ClientIp,
     Json(body): Json<CloneSolution>,
 ) -> ApiResult<(StatusCode, Json<Solution>)> {
+    require_solution_write(&user)?;
     let source = fetch(&state, id).await?;
     let name = body
         .name
@@ -504,6 +548,7 @@ async fn clone_solution(
         "solution",
         row.id,
         serde_json::json!({ "source_id": source.id, "source_name": source.name }),
+        ip.0.as_deref(),
     )
     .await?;
     tx.commit().await?;
@@ -525,6 +570,7 @@ async fn promote(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: AuthUser,
+    ip: ClientIp,
     Json(body): Json<PromoteRequest>,
 ) -> ApiResult<Json<PromoteOutcome>> {
     require_administrator(&user)?;
@@ -550,15 +596,24 @@ async fn promote(
         ));
     }
 
-    let layout_integrity_passed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM world_packs
-          WHERE world_pack_hash = $1 AND map_id = $2)",
-    )
-    .bind(&current.world_pack_hash)
-    .bind(current.map_id)
-    .fetch_one(&state.pool)
-    .await?;
-    let compatibility_passed = sw_pins_exist(&state, current.sw_package_ids.as_ref()).await?;
+    // The two real checks are independent reads — evaluate them concurrently
+    // (TASK-154 ⑤); the MS-006 engines will slot in as further join arms.
+    let layout_integrity = async {
+        ApiResult::Ok(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM world_packs
+                  WHERE world_pack_hash = $1 AND map_id = $2)",
+            )
+            .bind(&current.world_pack_hash)
+            .bind(current.map_id)
+            .fetch_one(&state.pool)
+            .await?,
+        )
+    };
+    let (layout_integrity_passed, compatibility_passed) = tokio::try_join!(
+        layout_integrity,
+        sw_pins_exist(&state, current.sw_package_ids.as_ref())
+    )?;
 
     let checks = CreateGate {
         replay_passed: true,
@@ -587,7 +642,7 @@ async fn promote(
         }));
     }
 
-    let promoted = switch_live(&mut tx, &user, &current, &gate).await?;
+    let promoted = switch_live(&mut tx, &user, &ip, &current, &gate).await?;
     tx.commit().await?;
     Ok(Json(PromoteOutcome {
         promoted: true,
@@ -602,6 +657,7 @@ async fn promote(
 async fn switch_live(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: &AuthUser,
+    ip: &ClientIp,
     current: &Solution,
     gate: &PromotionGate,
 ) -> ApiResult<Solution> {
@@ -653,6 +709,7 @@ async fn switch_live(
             "forced": gate.force_approved,
             "displaced": displaced,
         }),
+        ip.0.as_deref(),
     )
     .await?;
     if let Some(displaced) = displaced {
@@ -663,6 +720,7 @@ async fn switch_live(
             "solution",
             displaced,
             serde_json::json!({ "displaced_by": current.id }),
+            ip.0.as_deref(),
         )
         .await?;
     }
@@ -720,20 +778,38 @@ async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Solution> {
 }
 
 /// Apply a state transition inside the caller's transaction so it commits
-/// together with its audit row.
+/// together with its audit row. `expected` rides in the predicate so an
+/// If-Match on start/stop is as atomic as the CRUD writes (#097 B4).
+/// `None` = the predicate matched no row; the caller disambiguates (a stale
+/// If-Match vs the row vanishing since its fetch — #101 Sage: an
+/// unconditional 412 mislabeled a no-precondition request whose row was
+/// concurrently deleted, sending clients into a 412-recovery loop against a
+/// 404).
 async fn set_state(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
     new_state: &str,
-) -> ApiResult<Solution> {
-    let row = sqlx::query_as::<_, Solution>(
+    expected: Option<i32>,
+) -> ApiResult<Option<Solution>> {
+    Ok(sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET state = $2, version = version + 1, updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND ($3::integer IS NULL OR version = $3)
          RETURNING *",
     )
     .bind(id)
     .bind(new_state)
-    .fetch_one(&mut **tx)
-    .await?;
-    Ok(row)
+    .bind(expected)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// Map a zero-row transition to the right refusal: with an If-Match present
+/// it is a stale precondition (412); without one the row must have vanished
+/// since the fetch, which `stale_or_missing` resolves to 404/412 correctly.
+async fn transition_refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError {
+    if expected.is_some() {
+        ApiError::PreconditionFailed
+    } else {
+        stale_or_missing(&state.pool, SPEC.table, id).await
+    }
 }

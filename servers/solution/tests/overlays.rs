@@ -363,7 +363,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
               "speed_limit": 1.5, "cost": 40.0 }
         ],
         "anchors": [
-            { "id": "a1", "label": "도킹", "pose": { "x": 5.0, "y": 5.0, "theta": 3.14 } }
+            { "id": "a1", "label": "도킹", "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 } }
         ],
         "equipments": [
             { "id": "e1", "equipment_type": "Charger", "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
@@ -376,7 +376,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(body["data"]["links"][0]["direction"], "Forward");
-    assert_eq!(body["data"]["anchors"][0]["pose"]["theta"], 3.14);
+    assert_eq!(body["data"]["anchors"][0]["pose"]["theta"], 2.5);
     assert_eq!(body["data"]["equipments"][0]["equipment_type"], "Charger");
     assert_eq!(
         body["data"]["annotations"]["future"], "kind",

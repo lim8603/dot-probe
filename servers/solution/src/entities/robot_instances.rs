@@ -35,6 +35,9 @@ pub struct RobotInstance {
     pub serial_number: String,
     pub capabilities_override: Option<Value>,
     pub capability_params_override: Option<Value>,
+    /// Persisted initial pose `{x, y, theta}` in map meters/radians;
+    /// `None` = 미지정 (an operator places the robot in the fleet view).
+    pub seed_pose: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -45,6 +48,26 @@ pub struct UpsertRobotInstance {
     pub serial_number: String,
     pub capabilities_override: Option<Value>,
     pub capability_params_override: Option<Value>,
+    #[serde(default)]
+    pub seed_pose: Option<Value>,
+}
+
+/// `seed_pose` must be `{x, y, theta}` with numeric members when present —
+/// same shape the overlay anchors/equipment use (`probe_world::entity` Pose).
+fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
+    let Some(pose) = pose else { return Ok(()) };
+    let valid = pose.as_object().is_some_and(|obj| {
+        ["x", "y", "theta"]
+            .iter()
+            .all(|key| obj.get(*key).is_some_and(Value::is_number))
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "seed_pose must be an object with numeric x, y, theta".to_owned(),
+        ))
+    }
 }
 
 /// `/robot-instances` CRUD routes.
@@ -78,16 +101,18 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertRobotInstance>,
 ) -> ApiResult<(StatusCode, Json<RobotInstance>)> {
+    validate_seed_pose(body.seed_pose.as_ref())?;
     let row = sqlx::query_as::<_, RobotInstance>(
         "INSERT INTO robot_instances
-            (model_id, serial_number, capabilities_override, capability_params_override)
-         VALUES ($1, $2, $3, $4)
+            (model_id, serial_number, capabilities_override, capability_params_override, seed_pose)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
     )
     .bind(body.model_id)
     .bind(&body.serial_number)
     .bind(&body.capabilities_override)
     .bind(&body.capability_params_override)
+    .bind(&body.seed_pose)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -100,11 +125,12 @@ async fn update(
     Json(body): Json<UpsertRobotInstance>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    validate_seed_pose(body.seed_pose.as_ref())?;
     let row = sqlx::query_as::<_, RobotInstance>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,
-            capability_params_override = $5, updated_at = now()
-         WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
+            capability_params_override = $5, seed_pose = $6, updated_at = now()
+         WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING *",
     )
     .bind(id)
@@ -112,6 +138,7 @@ async fn update(
     .bind(&body.serial_number)
     .bind(&body.capabilities_override)
     .bind(&body.capability_params_override)
+    .bind(&body.seed_pose)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;

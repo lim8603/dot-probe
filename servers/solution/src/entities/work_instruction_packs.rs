@@ -25,8 +25,9 @@ use std::collections::HashMap;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::audit;
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag, stale_or_missing,
@@ -294,43 +295,106 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 상태 전이 헬퍼 — `from` 상태에서만 `to` 로 전이(그 외 409).
+/// 전이 한 건의 정의 — 상태쌍과 audit 액션명 (인자 수 제한 대응 묶음).
+struct Transition {
+    from: &'static str,
+    to: &'static str,
+    action: &'static str,
+}
+
+/// 원자 전이 UPDATE 가 0행일 때의 단일 분류 — fetch 시점엔 상태가 맞았으므로
+/// 남는 원인은 동시성뿐: If-Match 가 있었으면 412, 없었으면 상태 경합 409.
+/// `transition`/`approve` 가 공유해 412/409 계약이 두 곳에서 드리프트하지
+/// 않게 한다(#101 Sage).
+fn concurrency_refusal(expected: Option<DateTime<Utc>>) -> ApiError {
+    if expected.is_some() {
+        ApiError::PreconditionFailed
+    } else {
+        ApiError::Conflict("state changed concurrently".to_owned())
+    }
+}
+
+/// 상태 전이 헬퍼 — `from` 상태에서만 `to` 로 전이(그 외 409). If-Match 가 오면
+/// 같은 술어에 태워 원자 검사하고(#097 B4 — 같은 리소스의 CRUD 와 계약 정렬),
+/// 전이와 audit 기록(#097 B1)은 한 트랜잭션으로 커밋한다.
 async fn transition(
     state: &AppState,
     id: Uuid,
-    from: &str,
-    to: &str,
+    step: Transition,
+    headers: &HeaderMap,
+    user: &AuthUser,
+    ip: &ClientIp,
 ) -> ApiResult<WorkInstructionPack> {
+    let expected = expected_updated_at(headers)?;
     let current = fetch_pack(&state.pool, id).await?;
-    if current.approval_state != from {
+    if current.approval_state != step.from {
         return Err(ApiError::Conflict(format!(
-            "expected {from} state, found {}",
-            current.approval_state
+            "expected {} state, found {}",
+            step.from, current.approval_state
         )));
     }
+    let mut tx = state.pool.begin().await?;
     let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
         "UPDATE work_instruction_packs SET approval_state = $2, updated_at = now()
          WHERE id = $1 AND approval_state = $3
+           AND ($4::timestamptz IS NULL OR updated_at = $4)
          RETURNING {COLS}"
     ))
     .bind(id)
-    .bind(to)
-    .bind(from)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| ApiError::Conflict("state changed concurrently".to_owned()))?;
+    .bind(step.to)
+    .bind(step.from)
+    .bind(expected)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(pack) = pack else {
+        tx.rollback().await?;
+        return Err(concurrency_refusal(expected));
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        step.action,
+        "work_instruction_pack",
+        id,
+        serde_json::json!({ "from": step.from, "to": step.to }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(pack)
 }
 
 /// Draft → Review (검토 요청).
-async fn submit(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let pack = transition(&state, id, DRAFT, REVIEW).await?;
+async fn submit(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+    ip: ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let step = Transition {
+        from: DRAFT,
+        to: REVIEW,
+        action: "work_instruction.submit",
+    };
+    let pack = transition(&state, id, step, &headers, &user, &ip).await?;
     Ok(json_with_etag(pack.updated_at, pack))
 }
 
 /// Review → Draft (반려).
-async fn reject(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let pack = transition(&state, id, REVIEW, DRAFT).await?;
+async fn reject(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+    ip: ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let step = Transition {
+        from: REVIEW,
+        to: DRAFT,
+        action: "work_instruction.reject",
+    };
+    let pack = transition(&state, id, step, &headers, &user, &ip).await?;
     Ok(json_with_etag(pack.updated_at, pack))
 }
 
@@ -340,7 +404,10 @@ async fn approve(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: AuthUser,
+    ip: ClientIp,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
     let current = fetch_pack(&state.pool, id).await?;
     if current.approval_state != REVIEW {
         return Err(ApiError::Conflict(format!(
@@ -349,26 +416,47 @@ async fn approve(
         )));
     }
     let mut tx = state.pool.begin().await?;
-    // 먼저 이 팩을 Approved 로(원자 술어로 동시 승인 차단).
+    // 먼저 이 팩을 Approved 로(원자 술어로 동시 승인 차단 + If-Match, #097 B4).
     let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
         "UPDATE work_instruction_packs SET
             approval_state = 'Approved', approved_by = $2, approved_at = now(), updated_at = now()
          WHERE id = $1 AND approval_state = 'Review'
+           AND ($3::timestamptz IS NULL OR updated_at = $3)
          RETURNING {COLS}"
     ))
     .bind(id)
     .bind(user.user_id)
+    .bind(expected)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::Conflict("state changed concurrently".to_owned()))?;
+    .await?;
+    let Some(pack) = pack else {
+        tx.rollback().await?;
+        return Err(concurrency_refusal(expected));
+    };
     // BR-SOL-08: 같은 계보의 다른 Approved 버전을 비활성.
-    sqlx::query(
+    let superseded = sqlx::query(
         "UPDATE work_instruction_packs SET approval_state = 'Superseded', updated_at = now()
          WHERE family_id = $1 AND id <> $2 AND approval_state = 'Approved'",
     )
     .bind(pack.family_id)
     .bind(id)
     .execute(&mut *tx)
+    .await?;
+    // 승인은 로봇이 실행할 수 있는 콘텐츠를 확정하는 거버넌스 행위 — 계보
+    // 비활성까지 같은 audit 행에 싣는다(#097 B1).
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "work_instruction.approve",
+        "work_instruction_pack",
+        id,
+        serde_json::json!({
+            "from": REVIEW,
+            "to": APPROVED,
+            "superseded_count": superseded.rows_affected(),
+        }),
+        ip.0.as_deref(),
+    )
     .await?;
     tx.commit().await?;
     Ok(json_with_etag(pack.updated_at, pack))

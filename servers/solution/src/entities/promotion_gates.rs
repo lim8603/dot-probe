@@ -129,6 +129,13 @@ async fn create(
         ));
     }
 
+    // Actor identity derives from the token, never the body (#097 B2 클래스,
+    // #101 Sage): a body-supplied approver would let the record blame someone
+    // who never acted. `promote` already stamps this way (solutions.rs).
+    let body = CreateGate {
+        approved_by: Some(user.user_id),
+        ..body
+    };
     let passes = body.passes();
     let row = insert_gate(&state.pool, solution_id, &body, passes).await?;
     Ok((StatusCode::CREATED, Json(row)))

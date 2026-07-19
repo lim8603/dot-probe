@@ -12,10 +12,10 @@
 
 use std::sync::LazyLock;
 
-use axum::extract::{FromRequestParts, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -35,6 +35,16 @@ pub(crate) const ROLES: [&str; 4] = ["Developer", "Administrator", "Manager", "O
 /// Roles permitted to manage users (create/update/delete) — the privilege-
 /// granting surface, so it is restricted beyond mere authentication.
 pub(crate) const USER_ADMIN_ROLES: [&str; 2] = ["Developer", "Administrator"];
+
+/// Roles permitted to write master data and solution definitions — the server
+/// mirror of the client `solution:write` permission (`ui_spec` §7.1; #101 Master
+/// decision: server tiers mirror the client matrix 1:1, per the #088
+/// `users:manage` precedent).
+pub(crate) const SOLUTION_WRITE_ROLES: [&str; 2] = ["Developer", "Administrator"];
+
+/// Roles permitted to operate a solution (start/stop) — mirror of the client
+/// `solution:operate` permission: Manager may operate but not edit definitions.
+pub(crate) const SOLUTION_OPERATE_ROLES: [&str; 3] = ["Developer", "Administrator", "Manager"];
 
 /// Minimum accepted password length.
 pub(crate) const MIN_PASSWORD_LEN: usize = 8;
@@ -339,6 +349,100 @@ pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
         Err(ApiError::Forbidden(
             "promotion requires the Administrator role".to_owned(),
         ))
+    }
+}
+
+/// Authorize a master-data / solution-definition write: the server mirror of
+/// the client `solution:write` permission (#101).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller's role is not in
+/// [`SOLUTION_WRITE_ROLES`].
+pub(crate) fn require_solution_write(user: &AuthUser) -> ApiResult<()> {
+    if SOLUTION_WRITE_ROLES.contains(&user.role.as_str()) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "writing master data requires the Developer or Administrator role".to_owned(),
+        ))
+    }
+}
+
+/// Authorize a solution operation (start/stop): the server mirror of the
+/// client `solution:operate` permission (#101).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller's role is not in
+/// [`SOLUTION_OPERATE_ROLES`].
+pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
+    if SOLUTION_OPERATE_ROLES.contains(&user.role.as_str()) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "operating a solution requires the Developer, Administrator or Manager role".to_owned(),
+        ))
+    }
+}
+
+/// Middleware gating every mutating method on the master-data routers behind
+/// the solution-write tier, so the ~30 write handlers don't each repeat the
+/// check (#101). Reads the [`AuthUser`] stashed by [`require_auth`], which must
+/// therefore be layered outside this middleware. GET/HEAD/OPTIONS pass through
+/// — reads are open to every authenticated role (`ui_spec` §7.1).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] on a mutation from a role outside
+/// [`SOLUTION_WRITE_ROLES`].
+pub(crate) async fn require_master_write(
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let method = request.method();
+    if !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        let user = request
+            .extensions()
+            .get::<AuthUser>()
+            .ok_or_else(|| ApiError::Unauthorized("missing authenticated user".to_owned()))?;
+        require_solution_write(user)?;
+    }
+    Ok(next.run(request).await)
+}
+
+/// Best-effort client IP for audit records (#097 B3): the first
+/// `X-Forwarded-For` hop when present (reverse proxy / vite dev proxy), else
+/// the socket peer address stamped by `into_make_service_with_connect_info`.
+/// `None` in test harnesses that drive the router without a connection.
+/// Forensic context only — the header is client-controlled, so this is not a
+/// security control. The hop must parse as a real `IpAddr` (#101 Sage):
+/// arbitrary header text otherwise flows into `audit_log.ip_address
+/// VARCHAR(45)`, and an oversized value would abort the audited transaction —
+/// turning every audited mutation into a header-triggerable 500. A
+/// trusted-proxy CIDR config (take the rightmost untrusted hop) is a
+/// registered follow-up.
+#[derive(Debug, Clone)]
+pub(crate) struct ClientIp(pub Option<String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .and_then(|hop| hop.trim().parse::<std::net::IpAddr>().ok())
+            .map(|addr| addr.to_string());
+        let ip = forwarded.or_else(|| {
+            parts
+                .extensions
+                .get::<ConnectInfo<std::net::SocketAddr>>()
+                .map(|info| info.0.ip().to_string())
+        });
+        Ok(Self(ip))
     }
 }
 

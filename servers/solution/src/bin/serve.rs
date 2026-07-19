@@ -48,10 +48,15 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind {bind_addr}"))?;
     tracing::info!(addr = %bind_addr, "Solution server listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")?;
+    // connect_info makes the peer address available to the audit-trail
+    // `ClientIp` extractor (#101 B3).
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
 
     Ok(())
 }

@@ -109,11 +109,12 @@ mod tests {
     /// Current embedded set = the 14 baseline-data tables of `data_model.md` §2,
     /// the 0015 promotion-axis alteration (ADR-020, TASK-058E), 0016
     /// organizations (TASK-155), 0017 WI-pack family/supersede (TASK-137), 0018
-    /// `job_templates` (ADR-021), 0019 `layouts` -> `maps` rename (ADR-024) and
-    /// 0020 `overlays` (ADR-020 축1, TASK-059A).
+    /// `job_templates` (ADR-021), 0019 `layouts` -> `maps` rename (ADR-024),
+    /// 0020 `overlays` (ADR-020 축1, TASK-059A) and 0021
+    /// `robot_instances.seed_pose` (TASK-154 ②).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 20;
+    const MIGRATION_COUNT: usize = 21;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

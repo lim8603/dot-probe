@@ -22,6 +22,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
@@ -48,13 +49,15 @@ pub struct Map {
     pub version: i32,
 }
 
+/// `created_by` is deliberately absent: it derives from the caller's token on
+/// create and is never writable afterwards (#097 B2 — a body-supplied value
+/// allowed actor forgery and forced the client to echo it back on every save).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertMap {
     pub name: String,
     pub description: Option<String>,
     pub cad_source_type: Option<String>,
     pub cad_source_filename: Option<String>,
-    pub created_by: Option<Uuid>,
 }
 
 /// `/maps` CRUD routes.
@@ -85,6 +88,7 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
 async fn create(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(body): Json<UpsertMap>,
 ) -> ApiResult<(StatusCode, Json<Map>)> {
     let row = sqlx::query_as::<_, Map>(
@@ -97,7 +101,7 @@ async fn create(
     .bind(&body.description)
     .bind(&body.cad_source_type)
     .bind(&body.cad_source_filename)
-    .bind(body.created_by)
+    .bind(user.user_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -110,12 +114,14 @@ async fn update(
     Json(body): Json<UpsertMap>,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
+    // `created_by` is untouched on update — creation provenance, not a
+    // mutable attribute (#097 B2, same idiom as the WI zone_binding fix).
     let row = sqlx::query_as::<_, Map>(
         "UPDATE maps SET
             name = $2, description = $3, cad_source_type = $4,
-            cad_source_filename = $5, created_by = $6,
+            cad_source_filename = $5,
             version = version + 1, updated_at = now()
-         WHERE id = $1 AND ($7::integer IS NULL OR version = $7)
+         WHERE id = $1 AND ($6::integer IS NULL OR version = $6)
          RETURNING *",
     )
     .bind(id)
@@ -123,7 +129,6 @@ async fn update(
     .bind(&body.description)
     .bind(&body.cad_source_type)
     .bind(&body.cad_source_filename)
-    .bind(body.created_by)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;

@@ -25,7 +25,9 @@ pub struct AuditEntry {
 }
 
 /// Append one audit row. Generic over the executor so callers can write inside
-/// the same transaction as the state change they are recording.
+/// the same transaction as the state change they are recording. `ip` is the
+/// best-effort client address ([`crate::auth::ClientIp`]) — the column existed
+/// since 0014 but was never written until #101 (B3).
 pub(crate) async fn record<'e, E>(
     executor: E,
     user_id: Uuid,
@@ -33,19 +35,21 @@ pub(crate) async fn record<'e, E>(
     target_type: &str,
     target_id: Uuid,
     detail: Value,
+    ip: Option<&str>,
 ) -> Result<(), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
     sqlx::query(
-        "INSERT INTO audit_log (user_id, action, target_type, target_id, detail)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO audit_log (user_id, action, target_type, target_id, detail, ip_address)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(user_id)
     .bind(action)
     .bind(target_type)
     .bind(target_id)
     .bind(detail)
+    .bind(ip)
     .execute(executor)
     .await?;
     Ok(())

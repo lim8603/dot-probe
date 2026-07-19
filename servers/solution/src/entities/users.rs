@@ -19,10 +19,11 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::audit;
 use crate::app::AppState;
 use crate::auth::{
-    AuthUser, hash_password, require_user_admin, reserved_username, valid_role, validate_password,
-    validate_username,
+    AuthUser, ClientIp, USER_ADMIN_ROLES, hash_password, require_user_admin, reserved_username,
+    valid_role, validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -111,6 +112,7 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
+    ip: ClientIp,
     Json(body): Json<CreateUser>,
 ) -> ApiResult<(StatusCode, Json<User>)> {
     require_user_admin(&user)?;
@@ -120,6 +122,10 @@ async fn create(
     validate_username(&body.username)?;
     validate_password(&body.password)?;
     let password_hash = hash_password(&body.password)?;
+    // Account change + its audit row commit together (#097 B1) — user
+    // management is a privilege-granting surface, so it gets the same
+    // governance trail as solution lifecycle transitions.
+    let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
         "INSERT INTO users (username, password_hash, role)
          VALUES ($1, $2, $3)
@@ -128,14 +134,49 @@ async fn create(
     .bind(&body.username)
     .bind(&password_hash)
     .bind(&body.role)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "user.create",
+        "user",
+        row.id,
+        serde_json::json!({ "username": row.username, "role": row.role }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// Whether `id` is currently the last active admin-capable account — the
+/// non-retryable reason a guarded users UPDATE can match zero rows (#088
+/// carry-over). Run only on that rare zero-row path (#101 Sage — a happy-path
+/// pre-check was both racy and an extra round-trip); one combined query so
+/// the two facts cannot disagree with each other under concurrency.
+async fn is_last_active_admin(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT (SELECT role = ANY($2) FROM users WHERE id = $1 AND state <> 'Deleted')
+                IS NOT DISTINCT FROM TRUE
+            AND NOT EXISTS (SELECT 1 FROM users
+                            WHERE id <> $1 AND state <> 'Deleted' AND role = ANY($2))",
+    )
+    .bind(id)
+    .bind(admin_roles())
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+/// [`USER_ADMIN_ROLES`] as an owned vec, bindable as a `TEXT[]` parameter.
+fn admin_roles() -> Vec<String> {
+    USER_ADMIN_ROLES.iter().map(|r| (*r).to_owned()).collect()
 }
 
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
+    ip: ClientIp,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(body): Json<UpdateUser>,
@@ -172,8 +213,14 @@ async fn update(
     // Rotate the password only when one was supplied; otherwise leave it. A
     // single statement with COALESCE keeps this to one round-trip. The
     // `state <> 'Deleted'` guard prevents reviving a logically-deleted user
-    // (BR-SOL-05).
+    // (BR-SOL-05). The last predicate is the atomic demotion guard (#088
+    // carry-over): the new role keeps admin capability, or the target never
+    // had it, or another active admin remains — demoting the last
+    // admin-capable account would strand user management behind the
+    // bootstrap re-seeder.
     let new_hash = body.password.as_deref().map(hash_password).transpose()?;
+    let password_rotated = new_hash.is_some();
+    let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET
             username = $2,
@@ -182,6 +229,10 @@ async fn update(
             updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
            AND ($5::timestamptz IS NULL OR updated_at = $5)
+           AND ($3 = ANY($6) OR role <> ALL($6)
+                OR EXISTS (SELECT 1 FROM users other
+                           WHERE other.id <> users.id AND other.state <> 'Deleted'
+                             AND other.role = ANY($6)))
          RETURNING *",
     )
     .bind(id)
@@ -189,12 +240,40 @@ async fn update(
     .bind(&body.role)
     .bind(new_hash)
     .bind(expected)
-    .fetch_optional(&state.pool)
+    .bind(admin_roles())
+    .fetch_optional(&mut *tx)
     .await?;
-    match row {
-        Some(row) => Ok(json_with_etag(row.updated_at, row)),
-        None => Err(stale_or_missing_user(&state, id).await),
-    }
+    let Some(row) = row else {
+        tx.rollback().await?;
+        // Zero rows: the demotion guard, a stale If-Match, or a gone row.
+        // Report the guard first — it is the non-retryable condition (#101
+        // Sage: falling straight to 412 sent clients into a futile
+        // refetch-and-retry loop against a guard that never lifts).
+        if !USER_ADMIN_ROLES.contains(&body.role.as_str())
+            && is_last_active_admin(&state, id).await?
+        {
+            return Err(ApiError::Conflict(
+                "cannot demote the last administrator-capable account".to_owned(),
+            ));
+        }
+        return Err(stale_or_missing_user(&state, id).await);
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "user.update",
+        "user",
+        row.id,
+        serde_json::json!({
+            "username": row.username,
+            "role": row.role,
+            "password_rotated": password_rotated,
+        }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 /// Logical delete (BR-SOL-05): move to state `Deleted`; the username stays taken
@@ -203,22 +282,58 @@ async fn update(
 async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
+    ip: ClientIp,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     require_user_admin(&user)?;
     let expected = expected_updated_at(&headers)?;
-    let result = sqlx::query(
+    // Server-side guards the client only mirrored as disabled icons until now
+    // (#088 carry-over): no self-delete, and no deleting the last
+    // admin-capable account (the bootstrap re-seeder would resurrect
+    // admin/admin — a downgrade disguised as recovery).
+    if id == user.user_id {
+        return Err(ApiError::Conflict(
+            "cannot delete your own account".to_owned(),
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let deleted: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE users SET state = 'Deleted', updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
-           AND ($2::timestamptz IS NULL OR updated_at = $2)",
+           AND ($2::timestamptz IS NULL OR updated_at = $2)
+           AND (role <> ALL($3)
+                OR EXISTS (SELECT 1 FROM users other
+                           WHERE other.id <> users.id AND other.state <> 'Deleted'
+                             AND other.role = ANY($3)))
+         RETURNING id, username",
     )
     .bind(id)
     .bind(expected)
-    .execute(&state.pool)
+    .bind(admin_roles())
+    .fetch_optional(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
+    let Some((_, username)) = deleted else {
+        tx.rollback().await?;
+        // Zero rows: the guard predicate, a stale If-Match, or a gone row.
+        // Report the guard first — it is the non-retryable condition.
+        if is_last_active_admin(&state, id).await? {
+            return Err(ApiError::Conflict(
+                "cannot delete the last administrator-capable account".to_owned(),
+            ));
+        }
         return Err(stale_or_missing_user(&state, id).await);
-    }
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "user.delete",
+        "user",
+        id,
+        serde_json::json!({ "username": username }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
