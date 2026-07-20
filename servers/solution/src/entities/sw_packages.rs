@@ -62,7 +62,41 @@ pub struct SwPackage {
 pub struct DeployRequest {
     /// Device type the package is deployed to; must match the package's
     /// `target_device_type` (S-SOL-05 compatibility check).
-    pub target_device_type: String,
+    pub target_device_type: TargetDeviceType,
+}
+
+/// Deployable device-type target. The S-SOL-05 deploy compatibility check is a
+/// plain string match, so a free-text typo at upload would mint a package no
+/// deploy can ever match — upload and deploy both validate against this closed
+/// enum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the
+/// client derives its options from `generated.ts` instead of keeping a
+/// hand-written mirror (#102 Sage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetDeviceType {
+    Server,
+    RobotController,
+    ChargerFw,
+}
+
+impl TargetDeviceType {
+    /// The wire/DB string for this target (serde `snake_case`).
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::RobotController => "robot_controller",
+            Self::ChargerFw => "charger_fw",
+        }
+    }
+
+    /// Parse a raw multipart field, listing the allowed values on failure.
+    fn parse(raw: &str) -> Result<Self, ApiError> {
+        serde_json::from_value(Value::String(raw.to_owned())).map_err(|_| {
+            ApiError::Validation(format!(
+                "unknown target_device_type '{raw}' (allowed: server, robot_controller, charger_fw)"
+            ))
+        })
+    }
 }
 
 /// `/sw-packages` routes. The upload route carries a raised body limit.
@@ -118,7 +152,8 @@ async fn create(
 
     let name = required(name, "name")?;
     let version = required(version, "version")?;
-    let target_device_type = required(target_device_type, "target_device_type")?;
+    let target_device_type =
+        TargetDeviceType::parse(&required(target_device_type, "target_device_type")?)?;
     let signature_hex = required(signature_hex, "signature")?;
     let file = file.ok_or_else(|| ApiError::BadRequest("missing file field".to_owned()))?;
 
@@ -138,7 +173,7 @@ async fn create(
     )
     .bind(&name)
     .bind(&version)
-    .bind(&target_device_type)
+    .bind(target_device_type.as_str())
     .bind(&package_hash)
     .bind(&signature_hex)
     .bind(i64::try_from(file.len()).ok())
@@ -187,10 +222,11 @@ async fn deploy(
     verify_signature(&state, &bytes, &pkg.signature)?;
 
     // S-SOL-05: the package's target device type must match the deploy target.
-    if pkg.target_device_type != body.target_device_type {
+    if pkg.target_device_type != body.target_device_type.as_str() {
         return Err(ApiError::Validation(format!(
             "incompatible target device type: package is for '{}', requested '{}'",
-            pkg.target_device_type, body.target_device_type
+            pkg.target_device_type,
+            body.target_device_type.as_str()
         )));
     }
 

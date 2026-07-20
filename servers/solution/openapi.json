@@ -153,7 +153,7 @@
         ],
         "properties": {
           "target_device_type": {
-            "type": "string",
+            "$ref": "#/components/schemas/TargetDeviceType",
             "description": "Device type the package is deployed to; must match the package's\n`target_device_type` (S-SOL-05 compatibility check)."
           }
         }
@@ -890,6 +890,15 @@
           }
         }
       },
+      "TargetDeviceType": {
+        "type": "string",
+        "description": "Deployable device-type target. The S-SOL-05 deploy compatibility check is a\nplain string match, so a free-text typo at upload would mint a package no\ndeploy can ever match — upload and deploy both validate against this closed\nenum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the\nclient derives its options from `generated.ts` instead of keeping a\nhand-written mirror (#102 Sage).",
+        "enum": [
+          "server",
+          "robot_controller",
+          "charger_fw"
+        ]
+      },
       "UpdateSolution": {
         "type": "object",
         "required": [
@@ -1166,7 +1175,9 @@
             "type": "string",
             "format": "uuid"
           },
-          "seed_pose": {},
+          "seed_pose": {
+            "description": "PUT is full-replace: absent = `null` (clears a stored pose). No PATCH\ntri-state (absent=keep / null=clear) — with a single form as the only\nconsumer it is overdesign, and the client already re-sends unseen\nfields it fetched (058D preservation rule). Convention:\n`coding_convention.md` §API 계약 \"PUT 의미론\" (#102 D1, Master 승인)."
+          },
           "serial_number": {
             "type": "string"
           }

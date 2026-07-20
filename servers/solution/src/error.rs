@@ -56,14 +56,27 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
+        // Constraint-class errors surface the constraint NAME, never the raw
+        // Postgres sentence (#102 Sage) — the driver message embeds column
+        // values and table internals that do not belong in an API body.
         match &err {
             sqlx::Error::RowNotFound => Self::NotFound,
-            sqlx::Error::Database(db) => match db.code().as_deref() {
-                // 23505 unique_violation, 23503 foreign_key_violation, 23514 check_violation
-                Some("23505") => Self::Conflict(db.message().to_owned()),
-                Some("23503" | "23514") => Self::Validation(db.message().to_owned()),
-                _ => Self::Database(err),
-            },
+            sqlx::Error::Database(db) => {
+                let constraint = || db.constraint().unwrap_or("unknown").to_owned();
+                match db.code().as_deref() {
+                    // 23505 unique, 23503 foreign key, 23514 check
+                    Some("23505") => {
+                        Self::Conflict(format!("duplicate value (constraint {})", constraint()))
+                    }
+                    Some("23503") => {
+                        Self::Validation(format!("invalid reference (constraint {})", constraint()))
+                    }
+                    Some("23514") => {
+                        Self::Validation(format!("constraint {} violated", constraint()))
+                    }
+                    _ => Self::Database(err),
+                }
+            }
             _ => Self::Database(err),
         }
     }

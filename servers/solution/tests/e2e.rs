@@ -18,65 +18,22 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use ed25519_dalek::{Signer as _, SigningKey};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
 use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
+use common::{Fixture, send};
 
 /// Seed shared with [`OtaConfig::for_tests`] so OTA signatures verify.
 const SEED: [u8; 32] = [7u8; 32];
 
-struct Fixture {
-    app: Router,
-    pool: PgPool,
-}
-
 async fn fixture() -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let ota = OtaConfig::for_tests(std::env::temp_dir().join("probe-e2e-ota"));
-    let app = build_router(AppState {
-        pool: pool.clone(),
-        ota,
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    });
-    Some(Fixture { app, pool })
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let token = common::auth_token().await;
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    response(app, request).await
-}
-
-async fn response(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value)
+    common::fixture_with_ota(OtaConfig::for_tests(
+        std::env::temp_dir().join("probe-e2e-ota"),
+    ))
+    .await
 }
 
 /// A minimal but valid world IR (`probe_world::WorldModel` shape).
@@ -132,7 +89,8 @@ async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode,
         .header("authorization", format!("Bearer {token}"))
         .body(Body::from(body))
         .unwrap();
-    response(app, request).await
+    let reply = common::raw(app, request).await;
+    (reply.status, reply.body)
 }
 
 // RATIONALE: a single end-to-end flow that walks every MS-003 entity in order
@@ -250,7 +208,7 @@ async fn full_solution_lifecycle_flow() {
 
     // 8. OTA: upload a signed package and validate a deploy to the same type.
     let file = format!("e2e-fw-{}", Uuid::new_v4()).into_bytes();
-    let (status, sw) = upload_package(&fx.app, &file, "agv-x").await;
+    let (status, sw) = upload_package(&fx.app, &file, "robot_controller").await;
     assert_eq!(status, StatusCode::CREATED, "sw package: {sw}");
     let sw_id = sw["id"].as_str().unwrap().to_owned();
     let sw_hash = sw["package_hash"].as_str().unwrap().to_owned();
@@ -259,7 +217,7 @@ async fn full_solution_lifecycle_flow() {
         &fx.app,
         "POST",
         &format!("{api}/sw-packages/{sw_id}/deploy"),
-        Some(json!({ "target_device_type": "agv-x" })),
+        Some(json!({ "target_device_type": "robot_controller" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "deploy: {descriptor}");

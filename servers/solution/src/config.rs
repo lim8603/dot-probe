@@ -29,6 +29,14 @@ pub struct AuthConfig {
     pub max_failed_logins: i32,
     /// How long an account stays locked once tripped, in seconds.
     pub lock_duration_secs: i64,
+    /// Reverse proxies whose `X-Forwarded-For` is honored when resolving the
+    /// audit client IP (#102). Empty (the default) = never trust the header
+    /// from a connected peer; a deployment behind a proxy lists that proxy's
+    /// address here (e.g. `127.0.0.1/32` for a local vite/nginx front).
+    /// List **proxy host addresses only** — a range that also covers clients
+    /// (e.g. a whole `10.0.0.0/8` VPC) lets any client inside it spoof the
+    /// audit IP, because its own hop gets skipped as "trusted" (#102 Sage).
+    pub trusted_proxies: Vec<ipnet::IpNet>,
 }
 
 impl AuthConfig {
@@ -37,12 +45,14 @@ impl AuthConfig {
     /// `JWT_SECRET` (required, ≥ 32 bytes) signs tokens. Optional overrides:
     /// `AUTH_ACCESS_TTL_SECS` (default 900 = 15 min), `AUTH_REFRESH_TTL_SECS`
     /// (default 604800 = 7 days), `AUTH_MAX_FAILED_LOGINS` (default 5),
-    /// `AUTH_LOCK_DURATION_SECS` (default 900).
+    /// `AUTH_LOCK_DURATION_SECS` (default 900),
+    /// `AUTH_TRUSTED_PROXY_CIDRS` (comma-separated CIDRs or bare IPs whose
+    /// `X-Forwarded-For` is honored; default empty = header ignored).
     ///
     /// # Errors
     ///
     /// Returns an error if `JWT_SECRET` is unset, shorter than 32 bytes, or if
-    /// an override is present but not a valid integer.
+    /// an override is present but not a valid integer / CIDR list.
     pub fn from_env() -> anyhow::Result<Self> {
         let secret = std::env::var("JWT_SECRET")
             .context("JWT_SECRET must be set (≥ 32 bytes, HMAC signing key)")?;
@@ -59,6 +69,9 @@ impl AuthConfig {
                 .try_into()
                 .context("AUTH_MAX_FAILED_LOGINS out of range")?,
             lock_duration_secs: env_i64("AUTH_LOCK_DURATION_SECS", 900)?,
+            trusted_proxies: parse_trusted_proxies(
+                &std::env::var("AUTH_TRUSTED_PROXY_CIDRS").unwrap_or_default(),
+            )?,
         })
     }
 
@@ -72,8 +85,30 @@ impl AuthConfig {
             refresh_ttl_secs: 604_800,
             max_failed_logins: 5,
             lock_duration_secs: 900,
+            trusted_proxies: Vec::new(),
         }
     }
+}
+
+/// Parse a comma-separated trusted-proxy list. Each entry may be a CIDR
+/// (`10.0.0.5/32`) or a bare address (`127.0.0.1`, treated as a host route).
+/// Keep entries narrow — proxy hosts, never client ranges (see
+/// [`AuthConfig::trusted_proxies`]).
+///
+/// # Errors
+///
+/// Returns an error naming the first entry that is neither.
+pub fn parse_trusted_proxies(raw: &str) -> anyhow::Result<Vec<ipnet::IpNet>> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            entry
+                .parse::<ipnet::IpNet>()
+                .or_else(|_| entry.parse::<std::net::IpAddr>().map(ipnet::IpNet::from))
+                .with_context(|| format!("AUTH_TRUSTED_PROXY_CIDRS: invalid entry '{entry}'"))
+        })
+        .collect()
 }
 
 /// Read an optional integer env var, falling back to `default` when unset.
@@ -148,7 +183,23 @@ pub fn verifying_key_from_hex(hex_str: &str) -> anyhow::Result<VerifyingKey> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OtaConfig, verifying_key_from_hex};
+    use super::{OtaConfig, parse_trusted_proxies, verifying_key_from_hex};
+
+    #[test]
+    fn trusted_proxies_accept_cidrs_and_bare_ips() {
+        let nets = parse_trusted_proxies("10.0.0.0/8, 127.0.0.1, ::1").expect("valid list");
+        assert_eq!(nets.len(), 3);
+        assert!(nets[0].contains(&"10.1.2.3".parse::<std::net::IpAddr>().unwrap()));
+        assert!(nets[1].contains(&"127.0.0.1".parse::<std::net::IpAddr>().unwrap()));
+        assert!(!nets[1].contains(&"127.0.0.2".parse::<std::net::IpAddr>().unwrap()));
+    }
+
+    #[test]
+    fn trusted_proxies_empty_and_invalid() {
+        assert!(parse_trusted_proxies("").expect("empty ok").is_empty());
+        assert!(parse_trusted_proxies(" , ").expect("blank ok").is_empty());
+        assert!(parse_trusted_proxies("not-a-cidr").is_err());
+    }
 
     /// A well-known public key hex round-trips back to the same verifying key
     /// `from_env` would build.

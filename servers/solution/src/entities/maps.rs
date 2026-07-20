@@ -144,6 +144,10 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_version(&headers)?;
+    // A refused delete is a state conflict, not a payload problem: 0022 lets
+    // the map's world packs cascade, but a solution pinning the map (or one of
+    // its packs) blocks the whole delete via NO ACTION FKs — contract it as
+    // 409 instead of the generic FK 422 (#102 Sage).
     let result = sqlx::query(
         "DELETE FROM maps
          WHERE id = $1 AND ($2::integer IS NULL OR version = $2)",
@@ -151,7 +155,15 @@ async fn delete(
     .bind(id)
     .bind(expected)
     .execute(&state.pool)
-    .await?;
+    .await
+    .map_err(|err| match &err {
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => ApiError::Conflict(
+            "map is still referenced — a solution pins it or one of its world packs; \
+                 delete those solutions first"
+                .to_owned(),
+        ),
+        _ => ApiError::from(err),
+    })?;
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }

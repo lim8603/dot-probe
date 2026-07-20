@@ -18,6 +18,14 @@ pub struct AppState {
     pub auth: AuthConfig,
 }
 
+// Lets extractors that only need the auth policy (`ClientIp`) take it via
+// `FromRef` instead of the whole state.
+impl axum::extract::FromRef<AppState> for AuthConfig {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.clone()
+    }
+}
+
 /// Build the full Solution-server router over the given state.
 ///
 /// Baseline-data CRUD (TASK-015), solution lifecycle (TASK-016), OTA (TASK-017),

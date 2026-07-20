@@ -7,62 +7,13 @@
 //! cargo test -p probe-solution-server --test lifecycle
 //! ```
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
-use serde_json::{Value, json};
+use axum::http::StatusCode;
+use serde_json::json;
 use sqlx::PgPool;
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
-
-struct Fixture {
-    app: Router,
-    pool: PgPool,
-}
-
-async fn fixture() -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let ota = OtaConfig::for_tests(std::env::temp_dir());
-    let app = build_router(AppState {
-        pool: pool.clone(),
-        ota,
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    });
-    Some(Fixture { app, pool })
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let token = common::auth_token().await;
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value)
-}
+use common::{Fixture, fixture, send};
 
 /// Insert a map + immutable `world_pack` directly (those CRUD paths belong to
 /// other tasks) and return the `world_pack_hash` a solution can reference.
@@ -695,52 +646,35 @@ async fn promote_requires_administrator_role() {
     let id = &sol.id;
 
     // Seed an Operator and log in as them.
-    let hash = bcrypt::hash("operator-pw", 4).unwrap();
-    sqlx::query(
-        "INSERT INTO users (username, password_hash, role)
-         VALUES ('test-operator', $1, 'Operator')
-         ON CONFLICT (username) DO UPDATE
-           SET password_hash = EXCLUDED.password_hash, state = 'Active',
-               failed_login_count = 0, locked_until = NULL",
-    )
-    .bind(&hash)
-    .execute(&fx.pool)
-    .await
-    .unwrap();
-    let request = Request::builder()
-        .method("POST")
-        .uri("/api/v1/auth/login")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "username": "test-operator", "password": "operator-pw" }).to_string(),
-        ))
-        .unwrap();
-    let response = fx.app.clone().oneshot(request).await.unwrap();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let token: Value = serde_json::from_slice(&bytes).unwrap();
-    let operator_token = token["access_token"].as_str().unwrap();
+    let operator_token = common::role_token(&fx, "test-operator", "Operator").await;
 
-    let request = Request::builder()
-        .method("POST")
-        .uri(format!("/api/v1/solutions/{id}/promote"))
-        .header("authorization", format!("Bearer {operator_token}"))
-        .header("content-type", "application/json")
-        .body(Body::from(json!({}).to_string()))
-        .unwrap();
-    let response = fx.app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+        common::Opts {
+            token: Some(&operator_token),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
 
     // The manual gate record is equally Administrator-only — otherwise any
     // authenticated user could self-assert an all-green gate.
-    let request = Request::builder()
-        .method("POST")
-        .uri(format!("/api/v1/solutions/{id}/promotion-gates"))
-        .header("authorization", format!("Bearer {operator_token}"))
-        .header("content-type", "application/json")
-        .body(Body::from(json!({ "replay_passed": true }).to_string()))
-        .unwrap();
-    let response = fx.app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promotion-gates"),
+        Some(json!({ "replay_passed": true })),
+        common::Opts {
+            token: Some(&operator_token),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
 
     sql_cleanup(&fx.pool, &[id]).await;
     teardown_seed(&fx.pool, &sol.hash).await;

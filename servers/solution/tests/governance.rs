@@ -14,99 +14,38 @@
 //! implicitly (deletes of non-last admins still match rows).
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
-
-struct Fixture {
-    app: Router,
-    pool: PgPool,
-}
-
-async fn fixture() -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let ota = OtaConfig::for_tests(std::env::temp_dir());
-    let app = build_router(AppState {
-        pool: pool.clone(),
-        ota,
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    });
-    Some(Fixture { app, pool })
-}
+use common::{Fixture, Reply, fixture};
 
 // --- role tokens -----------------------------------------------------------
 
 static OPERATOR_TOKEN: OnceCell<String> = OnceCell::const_new();
 static MANAGER_TOKEN: OnceCell<String> = OnceCell::const_new();
 
-/// Seed a user with `role` directly (the gated create endpoint is what we are
-/// testing) and log in, mirroring `common::auth_token` for non-admin roles.
-async fn role_token(fx: &Fixture, username: &str, role: &str) -> String {
-    let hash = bcrypt::hash("test-role-pw", 4).expect("hash pw");
-    sqlx::query(
-        "INSERT INTO users (username, password_hash, role)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (username) DO UPDATE
-           SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role,
-               state = 'Active', failed_login_count = 0, locked_until = NULL",
-    )
-    .bind(username)
-    .bind(&hash)
-    .bind(role)
-    .execute(&fx.pool)
-    .await
-    .expect("seed role user");
-    let request = Request::builder()
-        .method("POST")
-        .uri("/api/v1/auth/login")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "username": username, "password": "test-role-pw" }).to_string(),
-        ))
-        .unwrap();
-    let response = fx.app.clone().oneshot(request).await.unwrap();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value: Value = serde_json::from_slice(&bytes).expect("login json");
-    value["access_token"].as_str().expect("token").to_owned()
-}
-
 async fn operator_token(fx: &Fixture) -> String {
     OPERATOR_TOKEN
-        .get_or_init(|| role_token(fx, "test-gov-operator", "Operator"))
+        .get_or_init(|| common::role_token(fx, "test-gov-operator", "Operator"))
         .await
         .clone()
 }
 
 async fn manager_token(fx: &Fixture) -> String {
     MANAGER_TOKEN
-        .get_or_init(|| role_token(fx, "test-gov-manager", "Manager"))
+        .get_or_init(|| common::role_token(fx, "test-gov-manager", "Manager"))
         .await
         .clone()
 }
 
 // --- request helper --------------------------------------------------------
 
-struct Reply {
-    status: StatusCode,
-    etag: Option<String>,
-    body: Value,
-}
-
-/// Like the other suites' `send`, plus: explicit token, optional `If-Match`,
-/// optional `X-Forwarded-For` (audit ip), and the response `ETag` header.
+/// Like `common::send`, plus: explicit token, optional `If-Match`, optional
+/// `X-Forwarded-For` (audit ip), and the response `ETag` header.
 async fn send_as(
     app: &Router,
     token: &str,
@@ -116,42 +55,22 @@ async fn send_as(
     if_match: Option<&str>,
     forwarded_for: Option<&str>,
 ) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    if let Some(tag) = if_match {
-        request = request.header("if-match", tag);
-    }
-    if let Some(ip) = forwarded_for {
-        request = request.header("x-forwarded-for", ip);
-    }
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let etag = response
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    Reply { status, etag, body }
+    common::request(
+        app,
+        method,
+        uri,
+        body,
+        common::Opts {
+            token: Some(token),
+            if_match,
+            forwarded_for,
+        },
+    )
+    .await
 }
 
 async fn admin(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
-    let token = common::auth_token().await;
-    send_as(app, &token, method, uri, body, None, None).await
+    common::admin_request(app, method, uri, body, None).await
 }
 
 /// The seeded admin's user id (for `created_by` / self-delete assertions).
@@ -326,7 +245,7 @@ async fn solution_operate_tier_and_transition_etag() {
     )
     .await;
     assert_eq!(started.status, StatusCode::OK, "body = {}", started.body);
-    let start_etag = started.etag.expect("transition response carries an ETag");
+    let start_etag = started.etag().expect("transition response carries an ETag");
 
     // Stale If-Match on the next transition = 412 (atomic predicate).
     let stale = send_as(
@@ -358,8 +277,8 @@ async fn solution_operate_tier_and_transition_etag() {
     )
     .await;
     assert_eq!(stopped.status, StatusCode::OK, "body = {}", stopped.body);
-    assert!(stopped.etag.is_some());
-    assert_ne!(stopped.etag, Some(start_etag));
+    assert!(stopped.etag().is_some());
+    assert_ne!(stopped.etag(), Some(start_etag));
 
     // Idempotent no-op: stopping again must not bump the version (a semantic
     // no-op would invalidate every other client's cached ETag — #101 Sage).
@@ -374,7 +293,11 @@ async fn solution_operate_tier_and_transition_etag() {
     )
     .await;
     assert_eq!(noop.status, StatusCode::OK, "body = {}", noop.body);
-    assert_eq!(noop.etag, stopped.etag, "no-op stop must keep the version");
+    assert_eq!(
+        noop.etag(),
+        stopped.etag(),
+        "no-op stop must keep the version"
+    );
 
     let gone = admin(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "body = {}", gone.body);
@@ -539,7 +462,7 @@ async fn wi_transitions_if_match_and_audit() {
         None,
     )
     .await;
-    let etag = fetched.etag.expect("pack ETag");
+    let etag = fetched.etag().expect("pack ETag");
     let token = common::auth_token().await;
     let submitted = send_as(
         &fx.app,
@@ -577,7 +500,7 @@ async fn wi_transitions_if_match_and_audit() {
     );
 
     // Fresh ETag approves.
-    let fresh = submitted.etag.expect("submit response carries an ETag");
+    let fresh = submitted.etag().expect("submit response carries an ETag");
     let approved = send_as(
         &fx.app,
         &token,
@@ -697,4 +620,94 @@ async fn robot_instance_seed_pose_roundtrip() {
     )
     .await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
+}
+
+/// `ClientIp` 통합 (#102 Sage): `resolve_client_ip` 단위 테스트만으로는 추출기의
+/// `ConnectInfo` 조회와 신뢰 경계 배선이 무테스트다. peer 를 실은 실요청으로
+/// (신뢰 peer → XFF 의 우측 비신뢰 홉 기록 / 비신뢰 peer → XFF 무시하고 peer
+/// 기록)을 `audit_log` 에서 단언한다. `serve.rs` 의
+/// `into_make_service_with_connect_info` 배선 자체는 실소켓이 필요해 남은
+/// 리스크로 기록(#102 세션 로그).
+#[tokio::test]
+async fn audit_ip_honors_trusted_proxy_boundary() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    // 신뢰 프록시 = 127.0.0.1 로 좁힌 전용 앱 (for_tests 는 빈 목록).
+    let mut auth = probe_solution_server::config::AuthConfig::for_tests();
+    auth.trusted_proxies =
+        probe_solution_server::config::parse_trusted_proxies("127.0.0.1").expect("cidr");
+    let app = probe_solution_server::app::build_router(probe_solution_server::app::AppState {
+        pool: fx.pool.clone(),
+        ota: probe_solution_server::config::OtaConfig::for_tests(std::env::temp_dir()),
+        auth,
+    });
+    let token = common::auth_token().await;
+
+    let create_as = |peer: std::net::SocketAddr, username: String| {
+        let app = app.clone();
+        let token = token.clone();
+        async move {
+            let body = json!({
+                "username": username,
+                "password": "ipwire-pw-123",
+                "role": "Operator",
+            });
+            let mut request = axum::http::Request::builder()
+                .method("POST")
+                .uri("/api/v1/users")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", "203.0.113.77")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+            common::raw(&app, request).await
+        }
+    };
+
+    // 신뢰 peer(127.0.0.1) → XFF 의 비신뢰 홉이 기록된다.
+    let trusted_peer = std::net::SocketAddr::from(([127, 0, 0, 1], 5000));
+    let name = format!(
+        "test-ipwire-t-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    );
+    let created = create_as(trusted_peer, name).await;
+    assert_eq!(
+        created.status,
+        StatusCode::CREATED,
+        "body = {}",
+        created.body
+    );
+    let id = Uuid::parse_str(created.body["id"].as_str().unwrap()).unwrap();
+    let rows = audit_rows(&fx.pool, id).await;
+    assert_eq!(
+        rows.first().map(|(_, ip)| ip.as_deref()),
+        Some(Some("203.0.113.77")),
+        "trusted peer must surface the forwarded client hop: {rows:?}"
+    );
+
+    // 비신뢰 peer → 같은 XFF 는 무시되고 peer 가 기록된다 (스푸핑 차단).
+    let untrusted_peer = std::net::SocketAddr::from(([198, 51, 100, 7], 6000));
+    let name = format!(
+        "test-ipwire-u-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    );
+    let created = create_as(untrusted_peer, name).await;
+    assert_eq!(
+        created.status,
+        StatusCode::CREATED,
+        "body = {}",
+        created.body
+    );
+    let id = Uuid::parse_str(created.body["id"].as_str().unwrap()).unwrap();
+    let rows = audit_rows(&fx.pool, id).await;
+    assert_eq!(
+        rows.first().map(|(_, ip)| ip.as_deref()),
+        Some(Some("198.51.100.7")),
+        "untrusted peer must ignore X-Forwarded-For: {rows:?}"
+    );
 }

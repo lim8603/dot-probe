@@ -300,6 +300,9 @@ struct Transition {
     from: &'static str,
     to: &'static str,
     action: &'static str,
+    /// Approved 전이 전용 부가 작업: `approved_by`/`approved_at` 스탬프 +
+    /// 같은 계보의 이전 Approved 를 Superseded 로 비활성(BR-SOL-08).
+    finalize_approval: bool,
 }
 
 /// 원자 전이 UPDATE 가 0행일 때의 단일 분류 — fetch 시점엔 상태가 맞았으므로
@@ -316,7 +319,9 @@ fn concurrency_refusal(expected: Option<DateTime<Utc>>) -> ApiError {
 
 /// 상태 전이 헬퍼 — `from` 상태에서만 `to` 로 전이(그 외 409). If-Match 가 오면
 /// 같은 술어에 태워 원자 검사하고(#097 B4 — 같은 리소스의 CRUD 와 계약 정렬),
-/// 전이와 audit 기록(#097 B1)은 한 트랜잭션으로 커밋한다.
+/// 전이와 audit 기록(#097 B1)은 한 트랜잭션으로 커밋한다. 승인 전이는
+/// `finalize_approval` 로 같은 골격에 태운다(#101 Sage — 412/409 계약이 두
+/// 곳에서 드리프트하지 않게 단일 구현).
 async fn transition(
     state: &AppState,
     id: Uuid,
@@ -333,30 +338,53 @@ async fn transition(
             step.from, current.approval_state
         )));
     }
+    let stamp = if step.finalize_approval {
+        ", approved_by = $5, approved_at = now()"
+    } else {
+        ""
+    };
     let mut tx = state.pool.begin().await?;
-    let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
-        "UPDATE work_instruction_packs SET approval_state = $2, updated_at = now()
+    let sql = format!(
+        "UPDATE work_instruction_packs SET approval_state = $2, updated_at = now(){stamp}
          WHERE id = $1 AND approval_state = $3
            AND ($4::timestamptz IS NULL OR updated_at = $4)
          RETURNING {COLS}"
-    ))
-    .bind(id)
-    .bind(step.to)
-    .bind(step.from)
-    .bind(expected)
-    .fetch_optional(&mut *tx)
-    .await?;
+    );
+    let mut query = sqlx::query_as::<_, WorkInstructionPack>(&sql)
+        .bind(id)
+        .bind(step.to)
+        .bind(step.from)
+        .bind(expected);
+    if step.finalize_approval {
+        query = query.bind(user.user_id);
+    }
+    let pack = query.fetch_optional(&mut *tx).await?;
     let Some(pack) = pack else {
         tx.rollback().await?;
         return Err(concurrency_refusal(expected));
     };
+    let mut detail = serde_json::json!({ "from": step.from, "to": step.to });
+    if step.finalize_approval {
+        // BR-SOL-08: 같은 계보의 다른 Approved 버전을 비활성. 승인은 로봇이
+        // 실행할 수 있는 콘텐츠를 확정하는 거버넌스 행위 — 계보 비활성까지
+        // 같은 audit 행에 싣는다(#097 B1).
+        let superseded = sqlx::query(
+            "UPDATE work_instruction_packs SET approval_state = 'Superseded', updated_at = now()
+             WHERE family_id = $1 AND id <> $2 AND approval_state = 'Approved'",
+        )
+        .bind(pack.family_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        detail["superseded_count"] = superseded.rows_affected().into();
+    }
     audit::record(
         &mut *tx,
         user.user_id,
         step.action,
         "work_instruction_pack",
         id,
-        serde_json::json!({ "from": step.from, "to": step.to }),
+        detail,
         ip.0.as_deref(),
     )
     .await?;
@@ -376,6 +404,7 @@ async fn submit(
         from: DRAFT,
         to: REVIEW,
         action: "work_instruction.submit",
+        finalize_approval: false,
     };
     let pack = transition(&state, id, step, &headers, &user, &ip).await?;
     Ok(json_with_etag(pack.updated_at, pack))
@@ -393,13 +422,14 @@ async fn reject(
         from: REVIEW,
         to: DRAFT,
         action: "work_instruction.reject",
+        finalize_approval: false,
     };
     let pack = transition(&state, id, step, &headers, &user, &ip).await?;
     Ok(json_with_etag(pack.updated_at, pack))
 }
 
 /// Review → Approved (승인). `approved_by`=현재 사용자, 같은 계보의 이전 Approved
-/// 를 Superseded 로 비활성(BR-SOL-08) — 한 트랜잭션에서 원자적으로.
+/// 를 Superseded 로 비활성(BR-SOL-08) — `transition` 골격 위에서 한 트랜잭션.
 async fn approve(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -407,58 +437,13 @@ async fn approve(
     ip: ClientIp,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let expected = expected_updated_at(&headers)?;
-    let current = fetch_pack(&state.pool, id).await?;
-    if current.approval_state != REVIEW {
-        return Err(ApiError::Conflict(format!(
-            "expected Review state, found {}",
-            current.approval_state
-        )));
-    }
-    let mut tx = state.pool.begin().await?;
-    // 먼저 이 팩을 Approved 로(원자 술어로 동시 승인 차단 + If-Match, #097 B4).
-    let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
-        "UPDATE work_instruction_packs SET
-            approval_state = 'Approved', approved_by = $2, approved_at = now(), updated_at = now()
-         WHERE id = $1 AND approval_state = 'Review'
-           AND ($3::timestamptz IS NULL OR updated_at = $3)
-         RETURNING {COLS}"
-    ))
-    .bind(id)
-    .bind(user.user_id)
-    .bind(expected)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(pack) = pack else {
-        tx.rollback().await?;
-        return Err(concurrency_refusal(expected));
+    let step = Transition {
+        from: REVIEW,
+        to: APPROVED,
+        action: "work_instruction.approve",
+        finalize_approval: true,
     };
-    // BR-SOL-08: 같은 계보의 다른 Approved 버전을 비활성.
-    let superseded = sqlx::query(
-        "UPDATE work_instruction_packs SET approval_state = 'Superseded', updated_at = now()
-         WHERE family_id = $1 AND id <> $2 AND approval_state = 'Approved'",
-    )
-    .bind(pack.family_id)
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
-    // 승인은 로봇이 실행할 수 있는 콘텐츠를 확정하는 거버넌스 행위 — 계보
-    // 비활성까지 같은 audit 행에 싣는다(#097 B1).
-    audit::record(
-        &mut *tx,
-        user.user_id,
-        "work_instruction.approve",
-        "work_instruction_pack",
-        id,
-        serde_json::json!({
-            "from": REVIEW,
-            "to": APPROVED,
-            "superseded_count": superseded.rows_affected(),
-        }),
-        ip.0.as_deref(),
-    )
-    .await?;
-    tx.commit().await?;
+    let pack = transition(&state, id, step, &headers, &user, &ip).await?;
     Ok(json_with_etag(pack.updated_at, pack))
 }
 

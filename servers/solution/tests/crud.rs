@@ -9,54 +9,11 @@
 //! cargo test -p probe-solution-server --test crud
 //! ```
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
-use tower::ServiceExt as _; // for `oneshot`
 
 mod common;
-
-async fn router() -> Option<Router> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let ota = OtaConfig::for_tests(std::env::temp_dir());
-    Some(build_router(AppState {
-        pool,
-        ota,
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    }))
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let token = common::auth_token().await;
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value)
-}
+use common::{router, send};
 
 #[tokio::test]
 async fn health_ok() {

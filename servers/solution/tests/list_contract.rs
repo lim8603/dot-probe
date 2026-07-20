@@ -5,27 +5,12 @@
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::{AuthConfig, OtaConfig};
-use probe_solution_server::connect_and_migrate;
+use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
-
-async fn router() -> Option<Router> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url).await.expect("connect + migrate");
-    Some(build_router(AppState {
-        pool,
-        ota: OtaConfig::for_tests(std::env::temp_dir()),
-        auth: AuthConfig::for_tests(),
-    }))
-}
+use common::router;
 
 /// Send a request and return status + response headers + parsed JSON body.
 async fn send(
@@ -35,31 +20,8 @@ async fn send(
     body: Option<Value>,
     if_match: Option<&str>,
 ) -> (StatusCode, HeaderMap, Value) {
-    let token = common::auth_token().await;
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    if let Some(etag) = if_match {
-        request = request.header("if-match", etag);
-    }
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let headers = response.headers().clone();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, headers, value)
+    let reply = common::admin_request(app, method, uri, body, if_match).await;
+    (reply.status, reply.headers, reply.body)
 }
 
 async fn create_equipment(app: &Router, name: &str) -> String {

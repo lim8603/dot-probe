@@ -19,6 +19,28 @@ pub mod users;
 pub mod work_instruction_packs;
 pub mod world_packs;
 
+/// probe-world `Pose` shape check — `{ x, y, theta }` with numeric members.
+/// Shared by the overlay structure validation (node position, anchor/equipment
+/// pose) and `robot_instances.seed_pose` so the accepted shape cannot drift
+/// between the two write paths (#101 Sage 이월 ④). `path` prefixes the error
+/// (e.g. `zones[3].pose.x must be a number`).
+pub(crate) fn validate_pose_value(
+    value: &serde_json::Value,
+    path: &str,
+) -> Result<(), crate::error::ApiError> {
+    let pose = value
+        .as_object()
+        .ok_or_else(|| crate::error::ApiError::Validation(format!("{path} must be an object")))?;
+    for field in ["x", "y", "theta"] {
+        if !pose.get(field).is_some_and(serde_json::Value::is_number) {
+            return Err(crate::error::ApiError::Validation(format!(
+                "{path}.{field} must be a number"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Default JSON value `[]` for optional JSONB array columns.
 pub(crate) fn empty_array() -> serde_json::Value {
     serde_json::json!([])

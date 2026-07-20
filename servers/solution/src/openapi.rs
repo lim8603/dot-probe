@@ -63,6 +63,7 @@ use crate::entities::{
         audit::AuditEntry,
         sw_packages::SwPackage,
         sw_packages::DeployRequest,
+        sw_packages::TargetDeviceType,
         work_instruction_packs::WorkInstructionPack,
         work_instruction_packs::InstructionStep,
         work_instruction_packs::PackDetail,

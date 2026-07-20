@@ -8,38 +8,15 @@
 //! ```
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
+use common::{Fixture, fixture};
 
-struct Fixture {
-    app: Router,
-    pool: PgPool,
-}
-
-async fn fixture() -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let app = build_router(AppState {
-        pool: pool.clone(),
-        ota: OtaConfig::for_tests(std::env::temp_dir()),
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    });
-    Some(Fixture { app, pool })
-}
-
-/// Like `lifecycle::send` but surfaces the `ETag` so the optimistic-lock path
+/// Like `common::send` but surfaces the `ETag` so the optimistic-lock path
 /// can be exercised end to end.
 async fn send(
     app: &Router,
@@ -48,35 +25,9 @@ async fn send(
     body: Option<Value>,
     if_match: Option<&str>,
 ) -> (StatusCode, Value, Option<String>) {
-    let token = common::auth_token().await;
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    if let Some(etag) = if_match {
-        request = request.header("if-match", etag);
-    }
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let etag = response
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value, etag)
+    let reply = common::admin_request(app, method, uri, body, if_match).await;
+    let etag = reply.etag();
+    (reply.status, reply.body, etag)
 }
 
 struct Seed {

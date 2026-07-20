@@ -210,20 +210,10 @@ fn item_object<'a>(
     Ok((o, id))
 }
 
-/// probe-world `Pose` — `{ x, y, theta }` 숫자 3필드.
+/// probe-world `Pose` — `{ x, y, theta }` 숫자 3필드 (`super::validate_pose_value` 공유).
 fn validate_pose(o: &serde_json::Map<String, Value>, key: &str, ctx: &str) -> Result<(), ApiError> {
-    let pose = o
-        .get(key)
-        .and_then(Value::as_object)
-        .ok_or_else(|| ApiError::Validation(format!("{ctx}.{key} must be an object")))?;
-    for field in ["x", "y", "theta"] {
-        if !pose.get(field).is_some_and(Value::is_number) {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.{key}.{field} must be a number"
-            )));
-        }
-    }
-    Ok(())
+    let value = o.get(key).unwrap_or(&Value::Null);
+    super::validate_pose_value(value, &format!("{ctx}.{key}"))
 }
 
 fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
@@ -382,4 +372,44 @@ fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<(), ApiEr
         validate_pose(e, "pose", &ctx)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ZONE_TAXONOMY;
+
+    /// The taxonomy is defined in three places (probe-world enum, this server
+    /// array, client `overlayTypes.ZONE_TAXONOMY`); this pins the two Rust
+    /// definitions to each other so they cannot drift silently (#102 Sage —
+    /// the client side is pinned by its own vitest against the same strings).
+    #[test]
+    fn zone_taxonomy_mirrors_probe_world_enum() {
+        use probe_world::ZoneTaxonomy as T;
+        // Compile-time exhaustiveness: a new enum variant fails this match,
+        // forcing the array (and both contract mirrors) to be revisited.
+        let all = [
+            T::Work,
+            T::Route,
+            T::Restricted,
+            T::Charge,
+            T::Wait,
+            T::Safety,
+        ];
+        for t in all {
+            match t {
+                T::Work | T::Route | T::Restricted | T::Charge | T::Wait | T::Safety => {}
+            }
+        }
+        let serialized: Vec<String> = all
+            .iter()
+            .map(|t| {
+                serde_json::to_value(t)
+                    .expect("serialize taxonomy")
+                    .as_str()
+                    .expect("taxonomy serializes as a string")
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(serialized, ZONE_TAXONOMY);
+    }
 }

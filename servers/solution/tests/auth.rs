@@ -14,31 +14,17 @@
 //! ```
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::{AuthConfig, OtaConfig};
+use axum::http::StatusCode;
 use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
-use tower::ServiceExt as _; // for `oneshot`
 use uuid::Uuid;
 
 mod common;
-
-async fn router() -> Option<Router> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    Some(build_router(AppState {
-        pool,
-        ota: OtaConfig::for_tests(std::env::temp_dir()),
-        auth: AuthConfig::for_tests(),
-    }))
-}
+use common::router;
 
 /// Send a request, optionally with a Bearer token; returns (status, json body).
+/// (Auth tests exercise both authenticated and anonymous sides, so the token
+/// stays an explicit parameter rather than defaulting to the admin.)
 async fn send(
     app: &Router,
     method: &str,
@@ -46,26 +32,18 @@ async fn send(
     body: Option<Value>,
     token: Option<&str>,
 ) -> (StatusCode, Value) {
-    let mut request = Request::builder().method(method).uri(uri);
-    if let Some(tok) = token {
-        request = request.header("authorization", format!("Bearer {tok}"));
-    }
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value)
+    let reply = common::request(
+        app,
+        method,
+        uri,
+        body,
+        common::Opts {
+            token,
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    (reply.status, reply.body)
 }
 
 /// Create a user (as an administrator — the endpoint is admin-gated), returning

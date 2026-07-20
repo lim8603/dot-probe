@@ -48,25 +48,21 @@ pub struct UpsertRobotInstance {
     pub serial_number: String,
     pub capabilities_override: Option<Value>,
     pub capability_params_override: Option<Value>,
+    /// PUT is full-replace: absent = `null` (clears a stored pose). No PATCH
+    /// tri-state (absent=keep / null=clear) — with a single form as the only
+    /// consumer it is overdesign, and the client already re-sends unseen
+    /// fields it fetched (058D preservation rule). Convention:
+    /// `coding_convention.md` §API 계약 "PUT 의미론" (#102 D1, Master 승인).
     #[serde(default)]
     pub seed_pose: Option<Value>,
 }
 
 /// `seed_pose` must be `{x, y, theta}` with numeric members when present —
-/// same shape the overlay anchors/equipment use (`probe_world::entity` Pose).
+/// same shape the overlay anchors/equipment use (`super::validate_pose_value`).
 fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
-    let Some(pose) = pose else { return Ok(()) };
-    let valid = pose.as_object().is_some_and(|obj| {
-        ["x", "y", "theta"]
-            .iter()
-            .all(|key| obj.get(*key).is_some_and(Value::is_number))
-    });
-    if valid {
-        Ok(())
-    } else {
-        Err(ApiError::Validation(
-            "seed_pose must be an object with numeric x, y, theta".to_owned(),
-        ))
+    match pose {
+        None => Ok(()),
+        Some(value) => super::validate_pose_value(value, "seed_pose"),
     }
 }
 

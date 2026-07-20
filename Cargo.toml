@@ -94,6 +94,8 @@ hex = "0.4"
 # Auth (Solution server — MS-003 users + auth, TASK-136): JWT + password hashing
 jsonwebtoken = "9"
 bcrypt = "0.15"
+# Trusted-proxy CIDR matching for audit client-ip resolution (#102)
+ipnet = "2"
 
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }

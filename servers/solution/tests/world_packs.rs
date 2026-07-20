@@ -7,62 +7,13 @@
 //! cargo test -p probe-solution-server --test world_packs
 //! ```
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt as _;
-use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::OtaConfig;
-use probe_solution_server::connect_and_migrate;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 mod common;
-
-struct Fixture {
-    app: Router,
-    pool: PgPool,
-}
-
-async fn fixture() -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
-    let pool = connect_and_migrate(&url)
-        .await
-        .expect("connect + migrate test database");
-    let ota = OtaConfig::for_tests(std::env::temp_dir());
-    let app = build_router(AppState {
-        pool: pool.clone(),
-        ota,
-        auth: probe_solution_server::config::AuthConfig::for_tests(),
-    });
-    Some(Fixture { app, pool })
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let token = common::auth_token().await;
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("authorization", format!("Bearer {token}"));
-    let request = match body {
-        Some(v) => request
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string()))
-            .unwrap(),
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, value)
-}
+use common::{fixture, send};
 
 /// A minimal but valid world IR (`probe_world::WorldModel` shape).
 fn sample_ir() -> Value {
@@ -205,4 +156,91 @@ async fn unknown_map_is_404() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Migration 0022 (#102 A7): deleting a map cascades its world packs — unless
+/// a solution still pins one of them, in which case the `solutions` NO ACTION
+/// FK refuses the whole delete as a 409 state conflict (#102 Sage 이월 반영).
+#[tokio::test]
+async fn map_delete_cascades_packs_unless_pinned() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, map) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/maps",
+        Some(json!({ "name": format!("wp-cascade-{}", Uuid::new_v4().simple()) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "map: {map}");
+    let map_id = map["id"].as_str().unwrap().to_owned();
+
+    let (status, pack) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/world-packs"),
+        Some(json!({ "world_ir": sample_ir() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "pack: {pack}");
+    let hash = pack["world_pack_hash"].as_str().unwrap().to_owned();
+
+    // Pin the pack with a solution — the map delete must now be refused.
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": format!("wp-cascade-sol-{}", Uuid::new_v4().simple()),
+            "map_id": map_id,
+            "world_pack_hash": hash,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "solution: {sol}");
+    let sol_id = sol["id"].as_str().unwrap().to_owned();
+
+    let (status, body) = send(&fx.app, "DELETE", &format!("/api/v1/maps/{map_id}"), None).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "pinned map delete must be a 409 state conflict, got {status}: {body}"
+    );
+    // The refusal must not leak driver internals (#102 Sage).
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("still referenced"),
+        "refusal must carry the domain message, got: {body}"
+    );
+    let still_there: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        still_there, 1,
+        "a pinned pack must survive the refused delete"
+    );
+
+    // Unpin, then the map delete cascades the pack away.
+    let (status, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/solutions/{sol_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = send(&fx.app, "DELETE", &format!("/api/v1/maps/{map_id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0, "map delete must cascade its packs (0022)");
 }

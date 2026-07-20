@@ -411,39 +411,78 @@ pub(crate) async fn require_master_write(
     Ok(next.run(request).await)
 }
 
-/// Best-effort client IP for audit records (#097 B3): the first
-/// `X-Forwarded-For` hop when present (reverse proxy / vite dev proxy), else
-/// the socket peer address stamped by `into_make_service_with_connect_info`.
-/// `None` in test harnesses that drive the router without a connection.
-/// Forensic context only — the header is client-controlled, so this is not a
-/// security control. The hop must parse as a real `IpAddr` (#101 Sage):
-/// arbitrary header text otherwise flows into `audit_log.ip_address
-/// VARCHAR(45)`, and an oversized value would abort the audited transaction —
-/// turning every audited mutation into a header-triggerable 500. A
-/// trusted-proxy CIDR config (take the rightmost untrusted hop) is a
-/// registered follow-up.
+/// Best-effort client IP for audit records (#097 B3): the rightmost
+/// `X-Forwarded-For` hop that is not itself a trusted proxy, honored only when
+/// the connecting peer is inside [`AuthConfig::trusted_proxies`] (#102 — an
+/// untrusted peer can no longer spoof the audit trail by sending the header).
+/// Falls back to the socket peer address stamped by
+/// `into_make_service_with_connect_info`; `None` in test harnesses that drive
+/// the router without a connection (there the header is honored — no peer
+/// exists to distrust). Forensic context only, not a security control. Each
+/// hop must parse as a real `IpAddr` (#101 Sage): arbitrary header text
+/// otherwise flows into `audit_log.ip_address VARCHAR(45)`, and an oversized
+/// value would abort the audited transaction — turning every audited mutation
+/// into a header-triggerable 500.
 #[derive(Debug, Clone)]
 pub(crate) struct ClientIp(pub Option<String>);
 
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp
+where
+    AuthConfig: axum::extract::FromRef<S>,
+{
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let config = <AuthConfig as axum::extract::FromRef<S>>::from_ref(state);
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<std::net::SocketAddr>>()
+            .map(|info| info.0.ip());
         let forwarded = parts
             .headers
             .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .and_then(|hop| hop.trim().parse::<std::net::IpAddr>().ok())
-            .map(|addr| addr.to_string());
-        let ip = forwarded.or_else(|| {
-            parts
-                .extensions
-                .get::<ConnectInfo<std::net::SocketAddr>>()
-                .map(|info| info.0.ip().to_string())
-        });
-        Ok(Self(ip))
+            .and_then(|v| v.to_str().ok());
+        Ok(Self(resolve_client_ip(
+            peer,
+            forwarded,
+            &config.trusted_proxies,
+        )))
     }
+}
+
+/// Resolve the audit client IP from the peer address + `X-Forwarded-For`.
+///
+/// The header is only honored when the peer is a trusted proxy (or absent —
+/// harness case); the client is then the rightmost hop that is not itself a
+/// trusted proxy. An unparseable hop stops the walk (nothing beyond it can be
+/// trusted), falling back to the peer. Every address is canonicalized before
+/// matching and recording (#102 Sage): a dual-stack listener (`[::]`) hands
+/// IPv4 peers over as IPv4-mapped IPv6 (`::ffff:10.0.0.5`), which would never
+/// match an IPv4 CIDR entry and silently disable the whole feature.
+fn resolve_client_ip(
+    peer: Option<std::net::IpAddr>,
+    forwarded: Option<&str>,
+    trusted: &[ipnet::IpNet],
+) -> Option<String> {
+    let peer = peer.map(|ip| ip.to_canonical());
+    let in_trusted = |ip: &std::net::IpAddr| trusted.iter().any(|net| net.contains(ip));
+    let peer_trusted = peer.as_ref().is_none_or(in_trusted);
+    if peer_trusted {
+        for hop in forwarded.unwrap_or_default().split(',').rev() {
+            let hop = hop.trim();
+            if hop.is_empty() {
+                continue;
+            }
+            let Ok(ip) = hop.parse::<std::net::IpAddr>() else {
+                break;
+            };
+            let ip = ip.to_canonical();
+            if !in_trusted(&ip) {
+                return Some(ip.to_string());
+            }
+        }
+    }
+    peer.map(|ip| ip.to_string())
 }
 
 /// `GET /api/v1/auth/me` — the authenticated caller's identity, resolved from
@@ -584,9 +623,77 @@ async fn logout() -> StatusCode {
 mod tests {
     use super::{
         AuthConfig, TokenType, decode_token, encode_token, hash_password, reserved_username,
-        valid_role, verify_password,
+        resolve_client_ip, valid_role, verify_password,
     };
     use uuid::Uuid;
+
+    fn ip(s: &str) -> std::net::IpAddr {
+        s.parse().unwrap()
+    }
+
+    fn nets(entries: &[&str]) -> Vec<ipnet::IpNet> {
+        crate::config::parse_trusted_proxies(&entries.join(",")).unwrap()
+    }
+
+    /// An untrusted peer cannot spoof the audit trail via `X-Forwarded-For`.
+    #[test]
+    fn untrusted_peer_forwarded_for_is_ignored() {
+        let got = resolve_client_ip(Some(ip("198.51.100.7")), Some("203.0.113.9"), &[]);
+        assert_eq!(got, Some("198.51.100.7".to_owned()));
+    }
+
+    /// A trusted proxy's header is honored: rightmost hop that is not itself a
+    /// trusted proxy wins (trusted hops appended by chained proxies are
+    /// skipped).
+    #[test]
+    fn trusted_peer_takes_rightmost_untrusted_hop() {
+        let trusted = nets(&["10.0.0.0/8"]);
+        let got = resolve_client_ip(
+            Some(ip("10.0.0.1")),
+            Some("203.0.113.9, 10.0.0.2"),
+            &trusted,
+        );
+        assert_eq!(got, Some("203.0.113.9".to_owned()));
+    }
+
+    /// No peer (test harness / router-driven request) keeps honoring the
+    /// header — there is no connection to distrust.
+    #[test]
+    fn absent_peer_honors_forwarded_for() {
+        let got = resolve_client_ip(None, Some("203.0.113.9"), &[]);
+        assert_eq!(got, Some("203.0.113.9".to_owned()));
+        assert_eq!(resolve_client_ip(None, None, &[]), None);
+    }
+
+    /// An unparseable hop stops the walk (#101 Sage: header text must never
+    /// reach `audit_log.ip_address`), falling back to the peer.
+    #[test]
+    fn garbage_forwarded_for_falls_back_to_peer() {
+        let trusted = nets(&["10.0.0.0/8"]);
+        let got = resolve_client_ip(Some(ip("10.0.0.1")), Some("evil<script>"), &trusted);
+        assert_eq!(got, Some("10.0.0.1".to_owned()));
+    }
+
+    /// A dual-stack listener hands IPv4 peers over as IPv4-mapped IPv6 —
+    /// matching and recording must canonicalize, or an IPv4 CIDR entry never
+    /// matches and the feature silently no-ops (#102 Sage).
+    #[test]
+    fn ipv4_mapped_peer_and_hops_are_canonicalized() {
+        let trusted = nets(&["127.0.0.1"]);
+        let got = resolve_client_ip(
+            Some(ip("::ffff:127.0.0.1")),
+            Some("::ffff:203.0.113.9"),
+            &trusted,
+        );
+        assert_eq!(got, Some("203.0.113.9".to_owned()));
+        // Untrusted mapped peer records canonically, header ignored.
+        let got = resolve_client_ip(
+            Some(ip("::ffff:198.51.100.7")),
+            Some("203.0.113.9"),
+            &trusted,
+        );
+        assert_eq!(got, Some("198.51.100.7".to_owned()));
+    }
 
     #[test]
     fn password_hash_round_trips() {
