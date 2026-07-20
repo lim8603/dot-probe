@@ -30,8 +30,8 @@ fn sample_ir_json() -> &'static str {
         },
         "semantic": {
             "zones": [
-                {"id":"zone-loading","polygon":{"vertices":[[0,0],[30,0],[30,30],[0,30]]},"tags":["Semantic"]},
-                {"id":"zone-charging","polygon":{"vertices":[[70,0],[100,0],[100,30],[70,30]]},"tags":["Semantic","Safety"]}
+                {"id":"zone-loading","polygon":{"vertices":[[0,0],[30,0],[30,30],[0,30]]},"tags":["work"]},
+                {"id":"zone-charging","polygon":{"vertices":[[70,0],[100,0],[100,30],[70,30]]},"tags":["charge","safety"]}
             ],
             "equipments": [
                 {"id":"charger-1","equipment_type":"charger","pose":{"x":85,"y":15,"theta":0},"properties":{"power_kw":7.5}},

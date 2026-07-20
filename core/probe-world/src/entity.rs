@@ -111,7 +111,7 @@ mod tests {
             id: "zone-1".into(),
             label: None,
             polygon: Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
-            tags: vec![ZoneTaxonomy::Semantic, ZoneTaxonomy::Safety],
+            tags: vec![ZoneTaxonomy::Work, ZoneTaxonomy::Safety],
             rules_ref: Some("speed-limit-5".into()),
             work_instruction_ref: None,
         };

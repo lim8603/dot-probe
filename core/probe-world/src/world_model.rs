@@ -269,7 +269,7 @@ mod tests {
                 "zones": [{
                     "id": "zone-loading",
                     "polygon": { "vertices": [[0,0],[50,0],[50,50],[0,50]] },
-                    "tags": ["Semantic"],
+                    "tags": ["work"],
                     "rules_ref": null,
                     "work_instruction_ref": null
                 }],

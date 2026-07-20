@@ -21,7 +21,7 @@ fn sample_world_pack() -> WorldPack {
                 "walkable_areas": [{"id":"wa","polygon":{"vertices":[[0,0],[100,0],[100,100],[0,100]]}}]
             },
             "semantic": {
-                "zones": [{"id":"zone-a","polygon":{"vertices":[[0,0],[50,0],[50,50],[0,50]]},"tags":["Semantic"]}],
+                "zones": [{"id":"zone-a","polygon":{"vertices":[[0,0],[50,0],[50,50],[0,50]]},"tags":["work"]}],
                 "equipments": [],
                 "anchors": []
             },

@@ -151,16 +151,28 @@ fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
 
-/// Zone classification taxonomy (6 types).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Zone taxonomy — the *operational purpose* axis (6 values), aligned with
+/// the canonical model revised in #099 (`domain_model.md` §ZoneTaxonomy): the
+/// axis an operator actually picks when drawing a zone. The former
+/// constraint-kind axis (`Physical`/`Semantic`/`Traffic`/`Thermal`/`Custom`) is retired;
+/// constraint semantics live in `Zone::rules_ref` instead. Serialized
+/// `snake_case` to match the overlay contract
+/// (`overlays::ZONE_TAXONOMY` / client `overlayTypes.ZONE_TAXONOMY`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ZoneTaxonomy {
-    Physical,
-    Semantic,
-    Traffic,
+    /// 작업존.
+    Work,
+    /// 통행존.
+    Route,
+    /// 금지존.
+    Restricted,
+    /// 충전존.
+    Charge,
+    /// 대기존.
+    Wait,
+    /// 안전존 (traversal keepout).
     Safety,
-    Thermal,
-    /// Custom taxonomy with a user-defined name.
-    Custom(String),
 }
 
 #[cfg(test)]
