@@ -45,7 +45,7 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 - **세션 시작 시** `.cowork/members/<이름>/workspace/session_logs/session_YYYY-MM-DD_NNN.md`를 생성한다.
 - **세션 시작 시 (1회)** `.gitignore`에 세션 로그 제외 규칙이 없으면 자동 추가한다.
 - **주요 상태 변경 시** `.cowork/06_evolution/project_state.md`를 함께 갱신한다.
-- **세션 종료 시** 개인 `my_state.md`의 담당 작업, 다음 시작점, 이월 항목, 참조 세션 로그를 동기화한다.
+- **세션 종료 시** 개인 `my_state.md`의 담당 작업, 다음 시작점, 이월 항목, 참조 세션 로그를 동기화한다. 이때 `project_state.md`·`my_state.md`의 완료 서사는 **최근 3세션만 본문 유지**, 초과분은 `state_archive.md`로 원문 이관한다(재발방지 R1 — `project_state.md` §작성/유지 규칙).
 - **주요 결정, 파일 변경, 승인/거부** 발생 시 세션 로그에 즉시 기록한다.
 - Human이 **"마무리"** 선언 시 세션 로그를 자동 마감한다.
 
@@ -58,14 +58,14 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 | 파일 생성/수정/삭제 | 세션 로그 변경 파일 섹션에 즉시 기록 |
 | `~로 가자` / `~로 결정` | ADR 파일 자동 생성 |
 | `제안` 키워드 | Change Proposal 파일 생성 |
-| Execute 사이클 완료 | Phase Document Map 기준, 해당 소스 문서 자동 업데이트 (§12 Passive Extraction) |
+| Execute 사이클 완료 | Phase Document Map 기준, 해당 소스 문서 자동 업데이트 (§12 Passive Extraction). registry 비고 셀은 **재개 핵심만** 갱신하고 상세 서사는 세션 로그에 둔다. **현재 작업에 맥락이 영향을 주는 Task는 셀이 커도 그대로 둔다**(churn 금지) — 비대 정리는 `tasks/TASK-*.md` 분리(진행 중) 또는 세션 로그 포인터(Done + 기간 경과·맥락 영향 소멸) (재발방지 R2 — `task_registry.md` §셀 비대 방지 규칙) |
 | `~단계로 넘어가자` | Pre-Gate Harvest → `quality_gate.md` 기준 자동 점검 |
 | `릴리즈` / `문서 생성` / `export` | Pre-Release Harvest → Gate 5 점검 → `deliverable_plan.md`의 활성 항목을 `export_spec.md` 규칙으로 `docs/`에 생성 |
 | 외부 대화/메모 반입 | `imported_context/`에 원문 보관 후 필요한 사실만 registry/canonical 문서에 추출 반영 |
 | 설계 결정 발생 | ADR 파일 자동 생성 및 채번 |
 | 기술적 인사이트 발견 | `knowledge_base.md`에 재사용 가능한 요약만 승격 기록 |
 | Phase 전환 | `quality_gate.md` 충족 여부 자동 점검 |
-| `마무리` 선언 | Session End Enrichment Check → 세션 로그 자동 마감 + `my_state.md` 동기화 |
+| `마무리` 선언 | Session End Enrichment Check → 세션 로그 자동 마감 + `my_state.md` 동기화 + **완료 서사 하베스트**(`project_state.md`·`my_state.md` 최근 3세션 초과분 → `state_archive.md` 원문 이관, 재발방지 R1) |
 | `업그레이드` 키워드 | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 | 컨텍스트 윈도우 포화 감지 | 맥락 유지 품질 저하 시 세션 전환 권고 → Enrichment Check → 새 세션 안내 |
 | 컨텍스트 변경 | 이 파일(`CLAUDE.md`) 자동 업데이트 |
