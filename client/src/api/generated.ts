@@ -56,7 +56,7 @@ export interface components {
              * @description Device type the package is deployed to; must match the package's
              *     `target_device_type` (S-SOL-05 compatibility check).
              */
-            target_device_type: string;
+            target_device_type: components["schemas"]["TargetDeviceType"];
         };
         Equipment: {
             /** Format: date-time */
@@ -315,6 +315,16 @@ export interface components {
             target_device_type: string;
             version: string;
         };
+        /**
+         * @description Deployable device-type target. The S-SOL-05 deploy compatibility check is a
+         *     plain string match, so a free-text typo at upload would mint a package no
+         *     deploy can ever match — upload and deploy both validate against this closed
+         *     enum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the
+         *     client derives its options from `generated.ts` instead of keeping a
+         *     hand-written mirror (#102 Sage).
+         * @enum {string}
+         */
+        TargetDeviceType: "server" | "robot_controller" | "charger_fw";
         UpdateSolution: {
             name: string;
             policy_json?: unknown;
@@ -406,6 +416,13 @@ export interface components {
             capability_params_override?: unknown;
             /** Format: uuid */
             model_id: string;
+            /**
+             * @description PUT is full-replace: absent = `null` (clears a stored pose). No PATCH
+             *     tri-state (absent=keep / null=clear) — with a single form as the only
+             *     consumer it is overdesign, and the client already re-sends unseen
+             *     fields it fetched (058D preservation rule). Convention:
+             *     `coding_convention.md` §API 계약 "PUT 의미론" (#102 D1, Master 승인).
+             */
             seed_pose?: unknown;
             serial_number: string;
         };

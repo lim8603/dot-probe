@@ -21,6 +21,7 @@ interface SeedZone {
 
 interface Seed {
   solutionId: string;
+  mapId: string;
   mapName: string;
   solutionName: string;
 }
@@ -87,7 +88,43 @@ async function seedSolution(
     expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
   }
 
-  return { solutionId: solution.id, mapName, solutionName };
+  const seed: Seed = { solutionId: solution.id, mapId: map.id, mapName, solutionName };
+  pendingSeeds.push(seed);
+  return seed;
+}
+
+/**
+ * 테스트 본문이 아니라 afterEach 에서 정리한다(#102 Sage) — 본문 중간의
+ * expect 실패로 빨간 런이 되어도 시드가 누적되지 않는다. 같은 파일의
+ * 테스트는 같은 워커에서 순차 실행되므로 모듈 상태로 충분하다.
+ */
+const pendingSeeds: Seed[] = [];
+
+test.afterEach(async ({ request }) => {
+  if (pendingSeeds.length === 0) return;
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  while (pendingSeeds.length > 0) {
+    await teardownSeed(request, auth, pendingSeeds.pop()!);
+  }
+});
+
+/**
+ * 시드 역순 정리 — 솔루션을 먼저 지워 월드팩 핀을 풀고, 맵을 지우면 월드팩은
+ * ON DELETE CASCADE(0022)로 함께 사라진다. 잔여 시드가 실행마다 쌓이던 이월
+ * 건 해소(#102 A7).
+ */
+async function teardownSeed(
+  request: APIRequestContext,
+  auth: { headers: Record<string, string> },
+  seed: Seed,
+): Promise<void> {
+  // 삭제 실패는 단언으로 드러낸다 — 침묵하면 A7 이 고친 잔여 누적이
+  // 관측 불가능하게 재발한다(#102 Sage). 시드와 대칭(expect.ok).
+  const sol = await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+  expect(sol.ok(), `teardown solution (${sol.status()})`).toBeTruthy();
+  const map = await request.delete(`/api/v1/maps/${seed.mapId}`, auth);
+  expect(map.ok(), `teardown map (${map.status()})`).toBeTruthy();
 }
 
 test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', async ({ page, request }) => {
@@ -139,8 +176,6 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText(/x: [\d.]+, y: [\d.]+ \(m\)/)).toBeVisible();
 
-  // 정리 — 솔루션 삭제가 오버레이를 cascade 로 데려간다.
-  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });
 
 test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {
@@ -188,7 +223,6 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
   expect(doc.data.zones[0].taxonomy).toBe('charge');
   expect(doc.data.zones[0].polygon.length).toBeGreaterThanOrEqual(3);
 
-  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });
 
 test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async ({ page, request }) => {
@@ -230,7 +264,6 @@ test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async
   await page.getByRole('button', { name: '다시 실행' }).click();
   await expect(zoneCount).toHaveText('2');
 
-  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });
 
 /**
@@ -309,7 +342,6 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
   await expect(nodeCount).toHaveText('2');
   await expect(linkCount).toHaveText('1');
 
-  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });
 
 test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
@@ -346,5 +378,4 @@ test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반
   expect(doc.data.equipments).toHaveLength(1);
   expect(doc.data.equipments[0].equipment_type.length).toBeGreaterThan(0);
 
-  await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
 });
