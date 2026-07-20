@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#101 TASK-153 + TASK-154 Done(관제 선행 Forge 스위프 + #097 B1~B4).** ① **ADR-025**: Fleet 실시간 채널 = utoipa/OpenAPI 편입 — `wire.rs` 분리·`fleet-openapi` bin·드리프트 가드(CI 기본 빌드 작동)·클라 codegen+런타임 가드(수동 미러 소멸)·`/fleet?robot=` 배선. ② **서버 쓰기 역할 티어 = 캐노니컬 미러링**(Master 재결정): 기준정보 변이=미들웨어 Dev/Admin·start/stop=+Manager·promote=Admin. ③ **거버넌스 보강**: audit 확장(users·WI 전이 + ip)·자기삭제/마지막 관리자 가드·전이 ETag+If-Match·maps.created_by 토큰 유래·seed_pose(0021). **Sage high 10건(C8·P2) 전건 처리**(반영 8·이월 2 — XFF 500·Manager 버튼·412 오분류 등). 임포트 위저드 시안 리뷰 클린. **다음(#102) = 059B 스트림 B 착수 가능**(시안 게이트 해제) / 솔루션 그룹 / 관제 상세(선행 해소됨). |
+| 활성 Task | **#102 이월 백로그 스위프 Done(A 서버 7건 + D 2건 + Sage 4앵글 리뷰 반영 9건 + 이월 3건 동세션 처리).** 직전 #101 TASK-153 + TASK-154 Done(관제 선행 Forge 스위프 + #097 B1~B4). ① **ADR-025**: Fleet 실시간 채널 = utoipa/OpenAPI 편입 — `wire.rs` 분리·`fleet-openapi` bin·드리프트 가드(CI 기본 빌드 작동)·클라 codegen+런타임 가드(수동 미러 소멸)·`/fleet?robot=` 배선. ② **서버 쓰기 역할 티어 = 캐노니컬 미러링**(Master 재결정): 기준정보 변이=미들웨어 Dev/Admin·start/stop=+Manager·promote=Admin. ③ **거버넌스 보강**: audit 확장(users·WI 전이 + ip)·자기삭제/마지막 관리자 가드·전이 ETag+If-Match·maps.created_by 토큰 유래·seed_pose(0021). **Sage high 10건(C8·P2) 전건 처리**(반영 8·이월 2 — XFF 500·Manager 버튼·412 오분류 등). 임포트 위저드 시안 리뷰 클린. **다음(#102) = 059B 스트림 B 착수 가능**(시안 게이트 해제) / 솔루션 그룹 / 관제 상세(선행 해소됨). |
 | 상태 | **Green** — #101 검증 전부 그린: 서버 fmt·clippy -D·**실DB 80**(governance 6 신설 — 티어·가드·audit ip·If-Match/ETag·seed_pose) · fleet 64(드리프트 가드 2) / 클라 build·lint·vitest **89**(fleet 가드 10 신설)·**E2E 21/21**. **관제 상세 선행 조건(TASK-153·154) 해소.** **RSK-014 ① 해소 유지**(② TASK-139 트리거 여전히 도래 중 — 별도 슬롯 권장). 직전 #100 오버레이 5종, #099 편집기 tracer, #098 ADR-023. **과거 세션 누적 서사(#033~#073)는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-19 |
+| 마지막 갱신일 | 2026-07-20 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-19_001.md (#101) |
+| 참조 세션 로그 | session_2026-07-20_001.md (#102) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,14 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #101 = **TASK-153+154 Done** — 관제 상세의 두 선행 조건 해소: Fleet 실시간 채널이 계약(ADR-025, utoipa+드리프트 가드+런타임 가드) 위에 올랐고, 서버 쓰기 역할 티어(캐노니컬 미러링)·audit 확장·전이 ETag/If-Match·seed_pose 가 완비. Sage high 10건 전건 처리. 059B 스트림 B 임포트 위저드 시안 리뷰 클린 → **#102 는 스트림 B / 솔루션 그룹 / 관제 상세 중 선택 — 셋 다 게이트 없음**. 아래 구 서사(#091)는 이력 참고용.
+**Build Phase — MS-007 Solution Client (Green).** #102 = **이월 백로그 스위프 Done** — 서버 거버넌스 이월 완전 청산: trusted-proxy audit IP(IPv4-mapped 정규화 포함)·403 전수 스윕(라우트 인벤토리 fail-closed 강제)·WI 전이 골격 통합·pose 검증 공유·sw target enum 계약화(클라 수기 미러 소멸)·E2E 시드 teardown(0022 캐스케이드)·PUT 의미론 명문화·ZoneTaxonomy 코드-캐노니컬 정합(운영용도축). #101 Sage 이월 7건 중 6건 해소(잔여 = robot_id↔serial — 관제 세션 내 처리). **#103 은 스트림 B / 솔루션 그룹 / 관제 상세 중 선택 — 셋 다 게이트 없음**. 아래 구 서사(#091)는 이력 참고용.
 
 **(이력) #091 = Fable 5 아키텍트 종합 리뷰 세션**(Master 지시, 코드 변경 0). 평가 축 = SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성, **기준 = "계획 등재분은 OK"**(Master). 판정: 미완성분 대부분이 등재된 마일스톤의 미도래분 — 계획과 코드가 정합. **계획 밖 갭 2건만 잔존 → 등재**: ① TASK-152 ports API 표면 경화(#[non_exhaustive] 부재·에러 6갈래·알고리즘 포트 무오류 설계·subscribe 계약 — ADR-019 "ports=semver 안정" 이행 장치, 트리거=첫 실어댑터 전) ② TASK-153 Fleet 실시간 계약화(`FleetUpdate` openapi 밖+WS 무검증 캐스트+proto 미소비+`/fleet?robot=` 죽은 딥링크, 트리거=관제 상세 전). **문서 정정 4건**: domain_model v1.3(§1 구 트리 잔재→ADR-016 실측) · ADR-019/가이드 Profile B·D stale · tech_stack MQTT 미도입 표기 · MS-002 범위 주기. KB #13(YAGNI 예외=API 형태 속성). **트리거 알림**: TASK-138·139 착수 시점 도래 중(신규 결정 불요). 직전 #090 = TASK-058D Done(Pattern B 2종, Sage 9건 반영, 클라 67·E2E 8/8). **다음 = TASK-151 → 058E**(변동 없음). 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** MS-007 Solution Client — **TASK-153+154 Done(#101, 관제 선행 해소)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격+오버레이 5종 Done(#099·#100) · Fleet 채널 계약화+서버 거버넌스 스위프 Done(#101). **다음 = 미정 3택**(059B 스트림 B — 시안 클린 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 리뷰 이월 백로그(CrudFormDialog 슬롯화·서버 target 허용목록=Forge·마스터-디테일 스캐폴드 공통화 + **#101 Sage 이월 7건** — robot_id↔serial 매핑·trusted-proxy CIDR·티어 403 전수 스윕 등) = 세션 로그 #088~#090·#101.
+- **현재:** MS-007 Solution Client — **이월 백로그 스위프 Done(#102)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격+오버레이 5종 Done(#099·#100) · Fleet 채널 계약화+서버 거버넌스 스위프 Done(#101) · 거버넌스 이월 청산+ZoneTaxonomy 정합 Done(#102). **다음 = 미정 3택**(059B 스트림 B — 시안 클린 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 잔여 이월 = **클라 공통화**(CrudFormDialog 슬롯화·마스터-디테일 레이아웃·usePagedList — 세션 로그 #088~#090) · robot_id↔serial 매핑(관제 세션 내) · #102 Sage 이월 3건(세션 로그 #102).
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -82,7 +82,9 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#102) — 미정, 브리핑.** 관제 선행(TASK-153·154) 해소로 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(#097 B1·B2 포함 서버 정지작업 완료 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리 가능) ④ Layout Integrity 실검사. **이월 지속**: TASK-152(ports 경화)·**TASK-139(결정론 CI — RSK-014 ②, 트리거 도래 중 — 별도 슬롯 권장)**·TASK-154 ④(sw target 허용목록)·**#101 Sage 이월 7건**(세션 로그 #101 — robot_id↔serial 매핑 / ClientIp trusted-proxy CIDR / WI 전이 전면 통합 / 서버 pose 검증 공유 / 티어 구조적 강제+403 전수 스윕 / seed_pose 3상 / 테스트 헬퍼 common 승격)·usePagedList 일반화·마스터-디테일 레이아웃 공통화·PackRef Approved 서버 검증(TASK-146)·편집기 RBAC 읽기전용 E2E 미커버·E2E 시드 잔여 정리(teardown)·ZoneTaxonomy 축 드리프트.
+**⭐ 다음 시작점(#103) — 미정, 브리핑.** 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(서버 정지작업 완료 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리 가능) ④ Layout Integrity 실검사. **이월 지속**: TASK-152(ports 경화)·**TASK-139(결정론 CI — RSK-014 ②, 트리거 도래 중 — 별도 슬롯 권장)**·클라 공통화 묶음(CrudFormDialog 슬롯화·마스터-디테일 레이아웃·usePagedList)·PackRef Approved 서버 검증(TASK-146)·편집기 RBAC 읽기전용 E2E 미커버·**#102 Sage 이월 3건**(ZoneTaxonomy 구 저장 태그 결정 — `load_world_model` 배선 시점 / serve.rs connect_info 실소켓 스모크 / deploy 소급 차단 기록).
+
+**✅ 완료(#102) — 이월 백로그 스위프(A 서버 7건 + D 2건) + Sage 4앵글 리뷰 + 이월 3건 동세션 처리.** Master 선택 = A+D(브리핑 4그룹 중), 이후 "남은 이월도 처리" 지시로 확장. **① 서버 스위프**: 테스트 헬퍼 common 승격(9스위트) · trusted-proxy CIDR(`AUTH_TRUSTED_PROXY_CIDRS`, 우측 비신뢰 홉, IPv4-mapped `to_canonical` 정규화) · sw target 허용목록→**enum 계약화**(`TargetDeviceType` openapi 노출, 클라 generated 유도 = 수기 미러 소멸) · WI 전이 골격 전면 통합(`finalize_approval`) · pose 검증 공유 · **403 전수 스윕**(`authz_sweep.rs` — 소스 스캔 인벤토리 fail-closed + 49변이×4역할 양방향) · E2E teardown(0022 world_packs 캐스케이드 + afterEach 정리, 잔여 0 실측). **② D**: PUT 의미론 명문화(coding_convention §API 계약 — PATCH 미도입 사유 코드 주석, Master 지시) · **ZoneTaxonomy 코드-캐노니컬 정합**(probe-world 구 제약종류축 → 운영용도축 6종 snake_case, 3중 정의 미러 테스트, 글로서리·INT-002 갱신). **③ Sage 4앵글(정확성·보안·계약·테스트) 반영 9건**: 스캐너 fail-closed(HIGH) · IPv4-mapped 정규화 · CIDR 운영 함정 문서화 · ClientIp ConnectInfo 통합 테스트 · teardown 단언 · 택소노미 미러 테스트 · 0022 경로 테스트 · FK 핀 거부 409 계약화(+제약류 에러 PG 원문 차단). **검증**: fmt·clippy -D 워크스페이스 · **실DB 워크스페이스 1805/0** · 클라 build·lint 0err·vitest 89 · **E2E 21/21**.
 
 **✅ 완료(#101) — TASK-153 + TASK-154 + #097 B1~B4: 관제 선행 Forge 스위프.** Master 결정 3건(세션=③ 선행분+시안 프롬프트 병행 / ADR-025=utoipa 편입 / 역할 티어=캐노니컬 미러링 — Plan 표 충돌 3곳 AI 질의로 기각). **① Fleet 계약화(ADR-025)**: `wire.rs` 분리(serve feature 밖 → CI 기본 빌드 드리프트 가드)+`fleet-openapi` bin+`gen:api:fleet`+CI diff 가드+`parseFleetUpdate` 런타임 가드+`/fleet?robot=` 배선(강조+시드 프리필). **② 역할 티어**: 기준정보 13라우터 메서드 인지 미들웨어(변이=Dev/Admin)+solutions 핸들러별(operate=+Manager·promote=Admin). **③ 거버넌스**: users·WI 전이 audit(+ip — XFF 는 IpAddr 파싱 검증)·자기삭제/마지막 관리자 가드(0행 재진단 409)·전이 ETag+If-Match(클라 apply 전환)·maps.created_by/promotion_gates.approved_by 토큰 유래·seed_pose(0021, 폼+컬럼)·promote 게이트 병렬 평가·stop 멱등 no-op. **Sage high 34후보→10검증(C8·P2) 전건 처리**(반영 8·이월 2). 시안 `BackgroundImportWizard` 임포트·리뷰 클린. **검증**: 서버 실DB 80·fleet 64·clippy -D / 클라 build·lint·vitest 89 / E2E 21/21.
 

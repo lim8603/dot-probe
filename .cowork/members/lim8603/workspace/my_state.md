@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #101 **TASK-153+154 Done**(관제 선행 해소: ADR-025 Fleet 계약화 + 서버 역할 티어·audit·If-Match/ETag·seed_pose, Sage 10건 전건 처리). 직전 #100 = 059B 스트림 A(오버레이 5종). 기준정보 9/9 유지. 다음(#102) = 미정 3택 — 059B 스트림 B(시안 클린) / 솔루션 그룹 / 관제 상세(게이트 없음) |
-| 마지막 갱신일 | 2026-07-19 (#101) |
-| 참조 세션 로그 | session_2026-07-19_001.md (#101) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #102 **이월 백로그 스위프 Done**(서버 거버넌스 이월 청산: trusted-proxy·403 전수 스윕·WI 전이 통합·sw target enum·E2E teardown + ZoneTaxonomy 코드-캐노니컬 정합 + Sage 4앵글 9건 반영). 직전 #101 = TASK-153+154(관제 선행 해소). 기준정보 9/9 유지. 다음(#103) = 미정 3택 — 059B 스트림 B(시안 클린) / 솔루션 그룹 / 관제 상세(게이트 없음) |
+| 마지막 갱신일 | 2026-07-20 (#102) |
+| 참조 세션 로그 | session_2026-07-20_001.md (#102) |
 
 ---
 
@@ -49,6 +49,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #102 | 2026-07-20 | **이월 백로그 스위프** — Master "이월 백로그 먼저" 지시 → 전수 분류 4그룹 제시 → **A 서버 7건 + D 2건 선택** → 구현 → Sage 4앵글(정확성·보안·계약·테스트) 병렬 리뷰 → 확정 12건 중 9건 반영 → Master "남은 이월도" 지시 → **동세션 3건 추가**(sw target enum 계약화·FK 핀 거부 409·teardown afterEach). D2 진단이 실체 발견: 드리프트=probe-world `ZoneTaxonomy` 구 축 → 운영용도축 재작성 | MS-007+core / 코드+E2E+문서 | 완료 (실DB 워크스페이스 1805/0 · 클라 89 · E2E 21/21 · 시드 잔여 0. Sage 핵심: 스윕 스캐너 fail-open(HIGH)→fail-closed·IPv4-mapped 정규화·ConnectInfo 통합 테스트) |
 | #101 | 2026-07-19 | **TASK-153+154 관제 선행 Forge 스위프 + #097 B1~B4** — 브리핑 4택 중 AI 추천(③ 선행분) 승인 → Plan(결정 2건: ADR-025=utoipa / 역할 티어) → 티어 정책이 캐노니컬과 충돌 3곳 발견·질의 → **캐노니컬 미러링 재결정** → 구현 → Sage high(34후보→10검증 C8·P2) 전건 처리. 병행: 059B 임포트 위저드 브리프 작성→Master 시안 제작→리뷰 클린 | MS-007 / ADR+코드+E2E | 완료 (서버 실DB 80·fleet 64·클라 89·E2E 21/21 그린. Sage 핵심: XFF varchar 초과 500·Manager 버튼 미러 깨짐·412 오분류 3종 수정) |
 | #100 | 2026-07-18 | **TASK-059B 스트림 A — 편집기 오버레이 도구 확장** — 브리핑 3택 중 ① 059B 선택 → AI 가 스코프를 스트림 A(오버레이 도구)/B(배경 파이프라인)로 분할 제안, Master 결정 2건(스트림 A 선행 / JIT 시안 생략 — 기존 셸 범위). 캐노니컬 선확인(#099 교훈) → `probe_world::entity` 형태 그대로 overlay 5종 확장 → 명령 제네릭+batch → 캔버스·뷰 리워크 → 미니맵·측정·레이어 토글 | MS-007 / 코드+E2E | 완료 (서버 실DB 74·클라 vitest 79·E2E 21/21 그린, 3커밋. 표면화 결함 2건 수정 + E2E 시드 잔여 107건 발견·정리) |
 | #099 | 2026-07-18 | **TASK-059A 레이아웃 편집기 tracer** — 브리핑 3택 중 TASK-059 착수. Master 결정 3건(tracer=Zone 폴리곤 / D1 명명=결정+리네임 즉시 / JIT 시안=신규 프롬프트→제작). ADR-024 3층 명명 + `layouts`→`maps` 전면 리네임 → 시안 리뷰(ZoneTaxonomy 축 불일치 발견→캐노니컬 개정) → 서버 overlays → 클라 편집기(OL 최초 실채택) | MS-007 / ADR+코드+E2E | 완료 (서버 실DB 72·클라 vitest 67·E2E 19/19 그린, 5커밋. 브라우저 구동이 실결함 3건 표면화·수정) |
@@ -84,6 +85,8 @@
 
 ## 다음 시작점
 
+>
+> **✅ #102 완료 — 이월 백로그 스위프 + Sage 4앵글 + 이월 추가 처리.** 서버: trusted-proxy CIDR(`AUTH_TRUSTED_PROXY_CIDRS`, IPv4-mapped `to_canonical`) · `authz_sweep.rs`(소스 스캔 인벤토리 **fail-closed** + 49변이×4역할 양방향 — 새 변이 라우트는 EXPECTED 분류 강제) · WI 전이 `finalize_approval` 단일 골격 · `validate_pose_value` 공유 · `TargetDeviceType` enum 계약화(클라 `swPackageMeta`=generated 유도, Record 전수성) · 0022 world_packs 캐스케이드+E2E afterEach teardown(잔여 0) · FK 핀 거부 409+제약류 에러 제약명 기반(PG 원문 차단) · 테스트 헬퍼 common 승격. D: PUT 의미론(coding_convention §API 계약) · **ZoneTaxonomy 운영용도축 재작성**(probe-world — 3중 정의 미러 테스트로 고정). **#101 Sage 이월 7건 중 6건 해소**(잔여=robot_id↔serial). **환경 메모 추가**: ⑪ sed 일괄 치환이 헬퍼 자기 자신을 재귀로 만들 수 있음 — 치환 후 정의부 확인 ⑫ 리뷰 반영으로 DTO doc comment만 바꿔도 openapi 재생성 필요(드리프트 가드가 잡음, 2회 재현).
 >
 > **✅ #101 완료 — TASK-153+154 + #097 B1~B4 (관제 선행 Forge 스위프).** ADR-025(utoipa 편입 — `wire.rs` 분리로 CI 기본 빌드 드리프트 가드, `gen:api:fleet`, `parseFleetUpdate` 런타임 가드, `/fleet?robot=` 배선) + 역할 티어 캐노니컬 미러링(기준정보 변이=미들웨어 Dev/Admin·operate=+Manager) + audit 확장(users·WI, ip=IpAddr 검증 홉만) + 마지막 관리자/자기삭제 가드 + 전이 ETag/If-Match(클라 apply) + created_by/approved_by 토큰 유래 + seed_pose(0021) + stop 멱등 no-op. **Sage 교훈**: ⓐ 외부 입력을 DB 컬럼에 넣을 땐 파싱 검증(XFF→varchar 500) ⓑ 서버-클라 권한 미러는 **양방향** 점검(서버만 열면 UI 가 막는다 — Manager 버튼) ⓒ 0행 조건부 쓰기의 오류 분류는 "비재시도 조건 먼저"(가드→409, 그다음 412/404) — 사전검사 대신 0행 재진단이 정답. **환경 메모 추가**: ⑩ `cargo test` 전 백그라운드 serve 종료(파일 잠금 — #101 에서도 재현).
 >

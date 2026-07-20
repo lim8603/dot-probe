@@ -194,6 +194,7 @@ strategy:
 | 예외 | `Paged<T>` 봉투는 클라 수기 제네릭(`api/types.ts`) — 필드명은 서버 테스트 `page::tests::envelope_field_names` 가 고정 |
 | list 계약 | `?page&page_size&sort=field:asc&filter[field]=v` → `{ items, page, page_size, total }`. 정렬/필터 필드는 엔티티별 `ListSpec` 화이트리스트(미허용 400) |
 | 낙관 잠금 | GET 단건/UPDATE 응답에 `ETag`(updated_at 유래) · `If-Match` 불일치 = 412 → 클라 `useCrudResource`/`CrudFormDialog` conflict 처리 |
+| PUT 의미론 | **전체 교체** — 요청에 없는(absent) 옵션 필드는 `null`/초기값으로 덮어쓴다(`seed_pose`·`capabilities_override` 동형). 부분 갱신이 필요하면 **클라가 원본을 병합해 완전한 문서를 보낸다**(058D "폼 미표시 필드 보존" 규칙). PATCH(3상: absent=유지/null=소거)는 도입하지 않는다 — 소비처가 단일 폼 수준인 현재 규모에서 과설계이고, absent/null 구분은 codegen·폼 라이브러리 양쪽에 3상 처리를 강제한다(#102 D1, Master 승인). 재평가 트리거 = 부분 갱신 소비처가 복수가 되어 병합 실수가 실제 결함으로 나타날 때 |
 
 ---
 

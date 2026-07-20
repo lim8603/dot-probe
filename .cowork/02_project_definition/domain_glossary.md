@@ -35,7 +35,7 @@
 | Solution | 솔루션 | 레이아웃(World Pack) + 로봇 구성 + 관제 정책(Plugin 조합) + 소프트웨어를 묶은 실행 단위. 시뮬레이션 모드와 Live 모드로 시작 가능. 사용자가 Probe를 통해 만들고 실행하는 최상위 운영 단위. | INT-001 |
 | World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
 | World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
-| Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. Physical / Semantic / Traffic / Safety / Thermal / Custom 6가지 유형. 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
+| Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. **운영 용도축 6종** — work(작업존) / route(통행존) / restricted(금지존) / charge(충전존) / wait(대기존) / safety(안전존) (#099 Master 결정으로 구 제약종류축 대체, `domain_model.md` §ZoneTaxonomy). 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
 | Scenario | 시나리오 | World 위에서 "실험 한 번"을 만들기 위한 초기 조건 세트. 로봇 수/타입/초기 위치, 장치 초기 상태. Mission과 분리하여 동일 Scenario에서 다른 Mission을 실험할 수 있다. | INT-002 |
 | Simulation Clock | 시뮬레이션 클럭 | sim_time을 생성·제어하는 결정론적 시간 엔진. Step/tick 기반, pause/resume/step/rate 제공. 모든 이벤트·상태는 wall-time이 아닌 sim_time 기준으로 기록된다. | INT-002 |
 | Determinism Level | 결정론 수준 | 실행의 재현성 수준. Level 0 (Fully Deterministic, Replay 완벽 재현), Level 1 (Semi-Deterministic, External Events 허용·기록), Level 2 (Non-Deterministic, Real-time Only, Live 운영용). | INT-002 |
