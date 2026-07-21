@@ -6,10 +6,7 @@ import {
   Alert,
   Box,
   Chip,
-  Divider,
   FormControlLabel,
-  Paper,
-  Stack,
   Switch,
   TextField,
   Typography,
@@ -17,8 +14,9 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
+import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import PayloadInstancePanel from './PayloadInstancePanel';
 import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -201,34 +199,35 @@ export default function PayloadsView() {
       />
 
       {selectedPayload && (
-        <Paper variant="outlined" sx={{ mt: 2, p: 2 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            {selectedPayload.name}
-          </Typography>
-          <Stack direction="row" spacing={3} sx={{ mt: 0.5, color: 'text.secondary' }}>
-            {selectedPayload.weight_kg != null && (
-              <Typography variant="body2">
-                {t('payloads.detail.weight')}: {selectedPayload.weight_kg} kg
+        <MasterDetailShell
+          title={selectedPayload.name}
+          summary={
+            <>
+              {selectedPayload.weight_kg != null && (
+                <Typography variant="body2">
+                  {t('payloads.detail.weight')}: {selectedPayload.weight_kg} kg
+                </Typography>
+              )}
+              {selectedPayload.volume_m3 != null && (
+                <Typography variant="body2">
+                  {t('payloads.detail.volume')}: {selectedPayload.volume_m3} m³
+                </Typography>
+              )}
+              {selectedPayload.material && (
+                <Typography variant="body2">
+                  {t('payloads.detail.material')}: {selectedPayload.material}
+                </Typography>
+              )}
+            </>
+          }
+          extra={
+            selectedPayload.handling_notes && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                {selectedPayload.handling_notes}
               </Typography>
-            )}
-            {selectedPayload.volume_m3 != null && (
-              <Typography variant="body2">
-                {t('payloads.detail.volume')}: {selectedPayload.volume_m3} m³
-              </Typography>
-            )}
-            {selectedPayload.material && (
-              <Typography variant="body2">
-                {t('payloads.detail.material')}: {selectedPayload.material}
-              </Typography>
-            )}
-          </Stack>
-          {selectedPayload.handling_notes && (
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              {selectedPayload.handling_notes}
-            </Typography>
-          )}
-
-          <Divider sx={{ my: 2 }} />
+            )
+          }
+        >
           {selectedPayload.instance_tracking ? (
             <PayloadInstancePanel
               key={selectedPayload.id}
@@ -240,26 +239,14 @@ export default function PayloadsView() {
               <Typography variant="caption">{t('payloads.instances.notTracked')}</Typography>
             </Alert>
           )}
-        </Paper>
+        </MasterDetailShell>
       )}
 
-      <CrudFormDialog
-        open={edit.dialog !== 'closed'}
-        title={
-          edit.dialog === 'edit' ? t('payloads.form.editTitle') : t('payloads.form.createTitle')
-        }
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('payloads.form.createTitle')}
+        editTitle={t('payloads.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
-        onClose={edit.closeDialog}
-        saving={edit.saving}
-        conflict={edit.conflict}
-        onReload={() => void edit.reloadConflicted()}
-        footerCaption={
-          edit.dialog === 'edit' && edit.editing
-            ? t('payloads.form.lastEdited', {
-                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
-              })
-            : undefined
-        }
       >
         <Controller
           name="name"
@@ -334,15 +321,9 @@ export default function PayloadsView() {
             <Typography variant="caption">{t('payloads.form.trackingOffWarning')}</Typography>
           </Alert>
         )}
-      </CrudFormDialog>
+      </CrudEditFormDialog>
 
-      <ConfirmDeleteDialog
-        open={edit.deleting !== null}
-        targetName={edit.deleting?.row.name ?? ''}
-        onConfirm={() => void edit.confirmDelete()}
-        onClose={edit.closeDelete}
-        deleting={edit.removing}
-      />
+      <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );
 }

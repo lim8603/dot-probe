@@ -6,8 +6,8 @@ import { Box, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
+import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -135,25 +135,11 @@ export default function OrganizationsView() {
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
       />
 
-      <CrudFormDialog
-        open={edit.dialog !== 'closed'}
-        title={
-          edit.dialog === 'edit'
-            ? t('organizations.form.editTitle')
-            : t('organizations.form.createTitle')
-        }
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('organizations.form.createTitle')}
+        editTitle={t('organizations.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
-        onClose={edit.closeDialog}
-        saving={edit.saving}
-        conflict={edit.conflict}
-        onReload={() => void edit.reloadConflicted()}
-        footerCaption={
-          edit.dialog === 'edit' && edit.editing
-            ? t('organizations.form.lastEdited', {
-                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
-              })
-            : undefined
-        }
       >
         <Controller
           name="name"
@@ -195,15 +181,9 @@ export default function OrganizationsView() {
             <TextField {...field} label={t('organizations.form.notes')} multiline minRows={2} />
           )}
         />
-      </CrudFormDialog>
+      </CrudEditFormDialog>
 
-      <ConfirmDeleteDialog
-        open={edit.deleting !== null}
-        targetName={edit.deleting?.row.name ?? ''}
-        onConfirm={() => void edit.confirmDelete()}
-        onClose={edit.closeDelete}
-        deleting={edit.removing}
-      />
+      <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );
 }

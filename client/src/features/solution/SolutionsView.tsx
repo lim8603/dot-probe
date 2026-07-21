@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -267,13 +267,7 @@ export default function SolutionsView() {
         />
       </CrudFormDialog>
 
-      <ConfirmDeleteDialog
-        open={edit.deleting !== null}
-        targetName={edit.deleting?.row.name ?? ''}
-        onConfirm={() => void edit.confirmDelete()}
-        onClose={edit.closeDelete}
-        deleting={edit.removing}
-      />
+      <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );
 }

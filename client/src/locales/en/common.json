@@ -69,6 +69,7 @@
     "conflictReload": "Reload latest",
     "deleteTitle": "Confirm deletion",
     "deleteMessage": "Delete “{{name}}”?",
-    "deleteCaption": "Deletion is refused while other data references it."
+    "deleteCaption": "Deletion is refused while other data references it.",
+    "lastEdited": "Last edited: {{when}}"
   }
 }

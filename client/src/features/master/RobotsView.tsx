@@ -2,21 +2,13 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import {
-  Autocomplete,
-  Box,
-  Chip,
-  Divider,
-  Paper,
-  Stack,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
+import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import RobotInstancePanel from './RobotInstancePanel';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -218,59 +210,50 @@ export default function RobotsView() {
       />
 
       {selectedModel && (
-        <Paper variant="outlined" sx={{ mt: 2, p: 2 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            {selectedModel.name}
-          </Typography>
-          <Stack direction="row" spacing={3} sx={{ mt: 0.5, color: 'text.secondary' }}>
-            <Typography variant="body2">
-              {t('robots.detail.manufacturer')}: {selectedModel.manufacturer}
-            </Typography>
-            <Typography variant="body2">
-              {t('robots.detail.type')}: {selectedModel.robot_type}
-            </Typography>
-            {selectedModel.kinematics_model && (
+        <MasterDetailShell
+          title={selectedModel.name}
+          summary={
+            <>
               <Typography variant="body2">
-                {t('robots.detail.kinematics')}: {selectedModel.kinematics_model}
+                {t('robots.detail.manufacturer')}: {selectedModel.manufacturer}
               </Typography>
-            )}
-            {selectedModel.localization_strategy && (
               <Typography variant="body2">
-                {t('robots.detail.localization')}: {selectedModel.localization_strategy}
+                {t('robots.detail.type')}: {selectedModel.robot_type}
               </Typography>
-            )}
-          </Stack>
-          <Stack direction="row" spacing={0.5} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
-            {asStringArray(selectedModel.capabilities).map((c) => (
-              <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
-            ))}
-            {asStringArray(selectedModel.capabilities).length === 0 && (
-              <Typography variant="caption" color="text.disabled">
-                {t('robots.detail.noCapabilities')}
-              </Typography>
-            )}
-          </Stack>
-
-          <Divider sx={{ my: 2 }} />
+              {selectedModel.kinematics_model && (
+                <Typography variant="body2">
+                  {t('robots.detail.kinematics')}: {selectedModel.kinematics_model}
+                </Typography>
+              )}
+              {selectedModel.localization_strategy && (
+                <Typography variant="body2">
+                  {t('robots.detail.localization')}: {selectedModel.localization_strategy}
+                </Typography>
+              )}
+            </>
+          }
+          extra={
+            <Stack direction="row" spacing={0.5} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
+              {asStringArray(selectedModel.capabilities).map((c) => (
+                <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
+              ))}
+              {asStringArray(selectedModel.capabilities).length === 0 && (
+                <Typography variant="caption" color="text.disabled">
+                  {t('robots.detail.noCapabilities')}
+                </Typography>
+              )}
+            </Stack>
+          }
+        >
           <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
-        </Paper>
+        </MasterDetailShell>
       )}
 
-      <CrudFormDialog
-        open={edit.dialog !== 'closed'}
-        title={edit.dialog === 'edit' ? t('robots.form.editTitle') : t('robots.form.createTitle')}
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('robots.form.createTitle')}
+        editTitle={t('robots.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
-        onClose={edit.closeDialog}
-        saving={edit.saving}
-        conflict={edit.conflict}
-        onReload={() => void edit.reloadConflicted()}
-        footerCaption={
-          edit.dialog === 'edit' && edit.editing
-            ? t('robots.form.lastEdited', {
-                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
-              })
-            : undefined
-        }
       >
         <Controller
           name="name"
@@ -374,15 +357,9 @@ export default function RobotsView() {
             />
           )}
         />
-      </CrudFormDialog>
+      </CrudEditFormDialog>
 
-      <ConfirmDeleteDialog
-        open={edit.deleting !== null}
-        targetName={edit.deleting?.row.name ?? ''}
-        onConfirm={() => void edit.confirmDelete()}
-        onClose={edit.closeDelete}
-        deleting={edit.removing}
-      />
+      <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );
 }

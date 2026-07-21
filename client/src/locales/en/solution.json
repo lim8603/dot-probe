@@ -97,8 +97,7 @@
       "code": "Code",
       "codeHelper": "Optional — identifier code (e.g. ACME-KR)",
       "contact": "Contact",
-      "notes": "Notes",
-      "lastEdited": "Last edited: {{when}}"
+      "notes": "Notes"
     },
     "validation": {
       "required": "This field is required"
@@ -122,8 +121,7 @@
       "specSectionCaption": "Varies by equipment type",
       "noSchema": "This type has no spec schema — edit the JSON directly.",
       "propertiesJson": "Specs JSON",
-      "propertiesJsonHelp": "Validated as JSON on save",
-      "lastEdited": "Last edited: {{when}}"
+      "propertiesJsonHelp": "Validated as JSON on save"
     },
     "types": {
       "Charger": "Charger",
@@ -249,8 +247,7 @@
       "role": "Role",
       "password": "Password",
       "passwordHelp": "At least {{min}} characters",
-      "passwordEditHelp": "Leave blank to keep the current password",
-      "lastEdited": "Last edited: {{when}}"
+      "passwordEditHelp": "Leave blank to keep the current password"
     },
     "validation": {
       "usernameRequired": "This field is required",
@@ -295,8 +292,7 @@
       "kinematics": "Kinematics model",
       "localization": "Localization strategy",
       "capabilityParams": "Capability parameters (JSON)",
-      "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save",
-      "lastEdited": "Last edited: {{when}}"
+      "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save"
     },
     "validation": {
       "required": "This field is required",
@@ -362,7 +358,6 @@
       "material": "Material",
       "handlingNotes": "Handling notes",
       "instanceTracking": "Track individual units by serial",
-      "lastEdited": "Last edited: {{when}}",
       "trackingOffWarning": "Turning tracking off hides units already registered for this type. They are not deleted — turning it back on restores them."
     },
     "validation": {
@@ -605,8 +600,7 @@
       "description": "Description",
       "sourceType": "Source type",
       "sourceTypeHelper": "Optional — e.g. DXF, DWG, BIM",
-      "sourceFile": "Source filename",
-      "lastEdited": "Last edited: {{when}}"
+      "sourceFile": "Source filename"
     },
     "validation": {
       "required": "This field is required"
@@ -625,8 +619,7 @@
       "createTitle": "Add job template",
       "editTitle": "Edit job template",
       "name": "Name",
-      "description": "Description",
-      "lastEdited": "Last edited: {{when}}"
+      "description": "Description"
     },
     "validation": {
       "required": "This field is required"

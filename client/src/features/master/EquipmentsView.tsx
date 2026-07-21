@@ -6,8 +6,8 @@ import { Alert, Box, Divider, MenuItem, TextField, Typography } from '@mui/mater
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
+import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
 import {
   SPEC_NUMBER_RE,
@@ -281,23 +281,11 @@ export default function EquipmentsView() {
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
       />
 
-      <CrudFormDialog
-        open={edit.dialog !== 'closed'}
-        title={
-          edit.dialog === 'edit' ? t('equipments.form.editTitle') : t('equipments.form.createTitle')
-        }
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('equipments.form.createTitle')}
+        editTitle={t('equipments.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
-        onClose={edit.closeDialog}
-        saving={edit.saving}
-        conflict={edit.conflict}
-        onReload={() => void edit.reloadConflicted()}
-        footerCaption={
-          edit.dialog === 'edit' && edit.editing
-            ? t('equipments.form.lastEdited', {
-                when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
-              })
-            : undefined
-        }
       >
         <Controller
           name="name"
@@ -390,15 +378,9 @@ export default function EquipmentsView() {
             />
           </>
         )}
-      </CrudFormDialog>
+      </CrudEditFormDialog>
 
-      <ConfirmDeleteDialog
-        open={edit.deleting !== null}
-        targetName={edit.deleting?.row.name ?? ''}
-        onConfirm={() => void edit.confirmDelete()}
-        onClose={edit.closeDelete}
-        deleting={edit.removing}
-      />
+      <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );
 }

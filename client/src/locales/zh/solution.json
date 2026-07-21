@@ -97,8 +97,7 @@
       "code": "代码",
       "codeHelper": "可选 — 标识代码（例如 ACME-KR）",
       "contact": "联系方式",
-      "notes": "备注",
-      "lastEdited": "最后修改：{{when}}"
+      "notes": "备注"
     },
     "validation": {
       "required": "此项为必填项"
@@ -122,8 +121,7 @@
       "specSectionCaption": "随设备类型而不同",
       "noSchema": "该类型没有规格架构 — 请直接编辑 JSON。",
       "propertiesJson": "规格 JSON",
-      "propertiesJsonHelp": "保存时校验是否为有效 JSON",
-      "lastEdited": "最后修改：{{when}}"
+      "propertiesJsonHelp": "保存时校验是否为有效 JSON"
     },
     "types": {
       "Charger": "充电器",
@@ -249,8 +247,7 @@
       "role": "角色",
       "password": "密码",
       "passwordHelp": "至少 {{min}} 个字符",
-      "passwordEditHelp": "留空则保留当前密码",
-      "lastEdited": "最后修改：{{when}}"
+      "passwordEditHelp": "留空则保留当前密码"
     },
     "validation": {
       "usernameRequired": "此项为必填项",
@@ -295,8 +292,7 @@
       "kinematics": "运动学模型",
       "localization": "定位策略",
       "capabilityParams": "能力参数 (JSON)",
-      "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象",
-      "lastEdited": "最后修改：{{when}}"
+      "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象"
     },
     "validation": {
       "required": "此项为必填项",
@@ -362,7 +358,6 @@
       "material": "材质",
       "handlingNotes": "搬运注意事项",
       "instanceTracking": "按序列号追踪个体",
-      "lastEdited": "最后修改：{{when}}",
       "trackingOffWarning": "关闭追踪后，已登记的个体将不再显示在此画面。个体不会被删除，重新开启即可恢复。"
     },
     "validation": {
@@ -605,8 +600,7 @@
       "description": "说明",
       "sourceType": "来源类型",
       "sourceTypeHelper": "可选 — 例如 DXF、DWG、BIM",
-      "sourceFile": "来源文件名",
-      "lastEdited": "最后修改：{{when}}"
+      "sourceFile": "来源文件名"
     },
     "validation": {
       "required": "此项为必填项"
@@ -625,8 +619,7 @@
       "createTitle": "添加作业模板",
       "editTitle": "编辑作业模板",
       "name": "名称",
-      "description": "说明",
-      "lastEdited": "最后修改：{{when}}"
+      "description": "说明"
     },
     "validation": {
       "required": "此项为必填项"

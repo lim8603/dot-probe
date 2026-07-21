@@ -69,6 +69,7 @@
     "conflictReload": "최신 내용 다시 불러오기",
     "deleteTitle": "삭제 확인",
     "deleteMessage": "‘{{name}}’을(를) 삭제할까요?",
-    "deleteCaption": "다른 데이터가 참조 중이면 삭제가 거부됩니다."
+    "deleteCaption": "다른 데이터가 참조 중이면 삭제가 거부됩니다.",
+    "lastEdited": "마지막 수정: {{when}}"
   }
 }

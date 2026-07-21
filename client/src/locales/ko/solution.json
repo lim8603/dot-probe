@@ -97,8 +97,7 @@
       "code": "코드",
       "codeHelper": "선택 — 식별 코드 (예: ACME-KR)",
       "contact": "연락처",
-      "notes": "메모",
-      "lastEdited": "마지막 수정: {{when}}"
+      "notes": "메모"
     },
     "validation": {
       "required": "필수 항목입니다"
@@ -122,8 +121,7 @@
       "specSectionCaption": "장비 타입에 따라 달라집니다",
       "noSchema": "이 타입은 제원 스키마가 없어 JSON으로 직접 편집합니다.",
       "propertiesJson": "제원 JSON",
-      "propertiesJsonHelp": "저장 시 유효한 JSON인지 검사합니다",
-      "lastEdited": "마지막 수정: {{when}}"
+      "propertiesJsonHelp": "저장 시 유효한 JSON인지 검사합니다"
     },
     "types": {
       "Charger": "충전기",
@@ -249,8 +247,7 @@
       "role": "역할",
       "password": "비밀번호",
       "passwordHelp": "{{min}}자 이상",
-      "passwordEditHelp": "비워 두면 기존 비밀번호 유지",
-      "lastEdited": "마지막 수정: {{when}}"
+      "passwordEditHelp": "비워 두면 기존 비밀번호 유지"
     },
     "validation": {
       "usernameRequired": "필수 항목입니다",
@@ -295,8 +292,7 @@
       "kinematics": "기구학 모델",
       "localization": "측위 전략",
       "capabilityParams": "능력 파라미터 (JSON)",
-      "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다",
-      "lastEdited": "마지막 수정: {{when}}"
+      "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다"
     },
     "validation": {
       "required": "필수 항목입니다",
@@ -362,7 +358,6 @@
       "material": "재질",
       "handlingNotes": "취급 주의사항",
       "instanceTracking": "개체를 시리얼로 추적",
-      "lastEdited": "마지막 수정: {{when}}",
       "trackingOffWarning": "추적을 끄면 이미 등록된 개체가 이 화면에서 보이지 않습니다. 개체가 삭제되지는 않으며, 다시 켜면 그대로 나타납니다."
     },
     "validation": {
@@ -605,8 +600,7 @@
       "description": "설명",
       "sourceType": "소스 종류",
       "sourceTypeHelper": "선택 — 예: DXF, DWG, BIM",
-      "sourceFile": "소스 파일명",
-      "lastEdited": "마지막 수정: {{when}}"
+      "sourceFile": "소스 파일명"
     },
     "validation": {
       "required": "필수 항목입니다"
@@ -625,8 +619,7 @@
       "createTitle": "작업양식 추가",
       "editTitle": "작업양식 편집",
       "name": "명칭",
-      "description": "설명",
-      "lastEdited": "마지막 수정: {{when}}"
+      "description": "설명"
     },
     "validation": {
       "required": "필수 항목입니다"
