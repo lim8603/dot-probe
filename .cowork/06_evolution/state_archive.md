@@ -23,6 +23,10 @@
   - project_state 다음 시작점 #099~#073 · AI 핸드오프 #096~#071
   - my_state 세션 Intent #092~#071 · 결정 메모 #086~#071 · 참조 로그 #086~#067 · 다음시작점 완료 블록 #102~#081
   - task_registry 비대 Done 셀 원문 (TASK-137·058A~E·141·155·059)
+- [이관분 (#104 마무리 하베스트, 2026-07-21)](#이관분-104-마무리-하베스트-2026-07-21)
+  - project_state ✅완료(#101) · AI 핸드오프 #097 · my_state 세션 Intent #094·#093 · 결정 메모 #087 · 참조 로그 #087
+- [이관분 (#105 마무리 하베스트, 2026-07-21)](#이관분-105-마무리-하베스트-2026-07-21)
+  - project_state ✅완료(#102) · AI 핸드오프 #098 · my_state 세션 Intent #095 · 결정 메모 #090 · 참조 로그 #088
 
 > 세션 번호(#0NN)로 본문을 검색해 필요한 블록만 읽는다. 각 블록은 원본 문서 라인 범위를 원문 그대로 보존한다.
 
@@ -683,3 +687,29 @@
 ### my_state.md — 참조 세션 로그 #087 (최근9 유지로 이관, 원문 보존)
 
 | #087 | 2026-07-14 | **TASK-141 Done**(캐노니컬 3종) + JIT 시안 2장 + **TASK-058A Done**(공통 CRUD 프레임+셸, Sage /code-review high 반영 — 원자 If-Match·version ETag·타입형 필터·스윕 테스트·openapi 드리프트 가드). 다음 = TASK-058B |
+
+---
+
+## 이관분 (#105 마무리 하베스트, 2026-07-21)
+
+> R1 규칙: project_state·my_state 완료 서사 최근 3세션 초과분 원문 이관.
+
+### project_state.md — ✅ 완료(#102) (원문 보존)
+
+**✅ 완료(#102) — 이월 백로그 스위프(A 서버 7건 + D 2건) + Sage 4앵글 리뷰 + 이월 3건 동세션 처리.** Master 선택 = A+D(브리핑 4그룹 중), 이후 "남은 이월도 처리" 지시로 확장. **① 서버 스위프**: 테스트 헬퍼 common 승격(9스위트) · trusted-proxy CIDR(`AUTH_TRUSTED_PROXY_CIDRS`, 우측 비신뢰 홉, IPv4-mapped `to_canonical` 정규화) · sw target 허용목록→**enum 계약화**(`TargetDeviceType` openapi 노출, 클라 generated 유도 = 수기 미러 소멸) · WI 전이 골격 전면 통합(`finalize_approval`) · pose 검증 공유 · **403 전수 스윕**(`authz_sweep.rs` — 소스 스캔 인벤토리 fail-closed + 49변이×4역할 양방향) · E2E teardown(0022 world_packs 캐스케이드 + afterEach 정리, 잔여 0 실측). **② D**: PUT 의미론 명문화(coding_convention §API 계약 — PATCH 미도입 사유 코드 주석, Master 지시) · **ZoneTaxonomy 코드-캐노니컬 정합**(probe-world 구 제약종류축 → 운영용도축 6종 snake_case, 3중 정의 미러 테스트, 글로서리·INT-002 갱신). **③ Sage 4앵글(정확성·보안·계약·테스트) 반영 9건**: 스캐너 fail-closed(HIGH) · IPv4-mapped 정규화 · CIDR 운영 함정 문서화 · ClientIp ConnectInfo 통합 테스트 · teardown 단언 · 택소노미 미러 테스트 · 0022 경로 테스트 · FK 핀 거부 409 계약화(+제약류 에러 PG 원문 차단). **검증**: fmt·clippy -D 워크스페이스 · **실DB 워크스페이스 1805/0** · 클라 build·lint 0err·vitest 89 · **E2E 21/21**.
+
+### project_state.md — AI 핸드오프 메모 #098 (최근3 유지로 이관, 원문 보존)
+
+- **세션 #098 (2026-07-18, TASK-138 맵 엔진 스파이크 → ADR-023 OpenLayers)**: MapLibre 채택이 개념설계(OL 선정, SDD §7.6.2)를 **ADR 없이 뒤집은 반전**(2026-03-31, Claude 품질저하 구간·git 2026-05 중단과 정합)임을 발견. 비교형 스파이크(격리 dev 하네스, 정합+성능 2모드, Playwright 실측): OL 비지리 m CRS·z0~z9 피라미드·편집(Modify/Draw/Snap) 내장 우세 / 성능은 실규모(40k노드·30k링크·300로봇) AOI에서 OL 컬링 47·Canvas2D 40·MapLibre 61(둘다 usable), render-all(비현실)만 OL 저조 → 실 아키텍처=래스터타일(동등, ui_spec §5.2). **결정=OL 단일 엔진**(편집기+모니터링; 분리는 유지보수 이중화로 기각). **정정**: 대형(수만 노드) 사례는 OL 이 아닌 다른 엔진(느렸음), prior-art=패턴 실증만. **컴플라이언스**: 커밋/기록 문서 고객사명·국가·산업 특정 금지→익명화. **결정범위**: 실외 GPS면 MapLibre 유리(재평가 트리거, MapRenderer 추상화 보존). 산출=ADR-023·tech_stack 정정·registry·maplibre-gl 제거·스파이크 폐기(tsc·lint·build 0). 상세=세션 로그 #098.
+
+### my_state.md — 오늘의 세션 Intent #095 (최근10 유지로 이관, 원문 보존)
+
+| #095 | 2026-07-18 | **TASK-137 작업지시서 클라 포션** — W1 시안 리치 에디터 재작업 리뷰 → WorkInstructionsView(마스터-디테일)+승인 워크플로우+리치 스텝 5종+i18n+E2E → 서버+클라 통합 Sage | MS-007 / 코드+E2E | 완료 (통합 Sage HIGH 1(서버 delete FK)·MEDIUM 1 수정, 클라 vitest 67·E2E 13/13·서버 실DB 전체 그린) |
+
+### my_state.md — 최근 결정/작업 메모 #090 (최근6 유지로 이관, 원문 보존)
+
+- **#090 (2026-07-15)**: **TASK-058D 로봇·페이로드 Pattern B 세션.** 브리핑→"진행하자"→Plan(서버 4종 완비 발견=순수 클라)→JIT 시안 결정 2건(기존 임포트→캔버스 DesignSync 밖→스펙+토큰)→구현. 신규: RobotsView·RobotInstancePanel·PayloadsView·PayloadInstancePanel·InstanceRuntimeLink + CrudTable 행선택 확장 + 라우트 2 + i18n 3언어 + E2E 2. **마스터-디테일 구현 관용구**: 인스턴스 패널을 `key={parent.id}`로 렌더 → useCrudResource 초기 필터(model_id/payload_id)가 부모 전환마다 재고정(effect 불필요). **AI 스코프 판단(우려 표명 없이 tracer)**: robot_instances에 seed_pose 없음 → 초기 위치 영속 이월, 운영 딥링크로 대체. 검증 클라 59·E2E 8/8. Sage 리뷰는 미실행(다음 후보). 코드 커밋 대기.
+
+### my_state.md — 참조 세션 로그 #088 (최근9 유지로 이관, 원문 보존)
+
+| #088 | 2026-07-15 | **TASK-058B Done** — 사용자 뷰·users:manage·useCrudEditDialog·Playwright E2E 신설(aria-hidden 버그 발견) · 부트스트랩 admin/admin+예약 사용자명 · Sage 10건 반영. 다음 = TASK-058C |
