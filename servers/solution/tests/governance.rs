@@ -761,12 +761,19 @@ async fn connect_info_wiring_records_real_socket_peer() {
         body.len()
     );
 
-    let mut stream = tokio::net::TcpStream::connect(addr)
-        .await
-        .expect("connect to test server");
-    stream.write_all(request.as_bytes()).await.expect("write");
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.expect("read");
+    // 타임아웃 필수: 서버가 `Connection: close` 를 지키지 않게 되는 회귀는
+    // `read_to_end` 를 영원히 기다리게 해 실패 대신 CI 행이 된다(#105 리뷰).
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut stream = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("connect to test server");
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.expect("read");
+        response
+    })
+    .await
+    .expect("real-socket round-trip timed out (server no longer honors Connection: close?)");
     let response = String::from_utf8(response).expect("utf8 response");
 
     let (head, json_body) = response.split_once("\r\n\r\n").expect("header/body split");

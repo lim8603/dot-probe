@@ -1,8 +1,8 @@
 //! Determinism regression gate (TASK-139, RSK-014 ② / RSK-007).
 //!
-//! Runs the same scripted scenario twice through the **sync** decision driver
-//! ([`FleetServer`]) — the deterministic runtime path (ADR-015): no wall clock,
-//! no tokio, robots driven by a scripted port. The two runs must produce an
+//! Runs the same scripted scenario repeatedly through the **sync** decision
+//! driver ([`FleetServer`]) — the deterministic runtime path (ADR-015): no wall
+//! clock, no tokio, robots driven by a scripted port. Every run must produce an
 //! **identical event log** (diff = 0) once the only intentionally random field
 //! — freshly minted `Uuid`s (`event_id`, mission/task ids) — is normalized
 //! away by first-appearance aliasing. The aliasing preserves *referential*
@@ -369,8 +369,14 @@ fn run_scenario() -> ScenarioRun {
 
 #[test]
 fn same_scripted_inputs_produce_identical_event_log() {
+    // Detection power is probabilistic per re-run: a 2-entry map (exactly the
+    // "two concurrent charge assignments" this scenario stages) iterates in
+    // the same order across two fresh `RandomState` seeds ~50% of the time, so
+    // a single re-run would pass such a regression half the time and then
+    // flake on unrelated PRs. Repeating the (IO-free, sub-second) scenario
+    // drives the miss rate down to ~(1/2)^(RUNS-1) (#105 review).
+    const RUNS: usize = 6;
     let a = run_scenario();
-    let b = run_scenario();
 
     // The scenario must be non-trivial before the diff means anything.
     assert!(
@@ -383,20 +389,31 @@ fn same_scripted_inputs_produce_identical_event_log() {
         "scenario must run both charge cycles, got {:?}",
         a.names
     );
+    // Zone contention must actually occur — if a routing change quietly stops
+    // robots from racing over ZM, the gate would go blind to traffic-order
+    // regressions while staying green (#105 review).
+    assert!(
+        a.names.contains(&"ZoneEntryGranted"),
+        "scenario must exercise zone contention, got {:?}",
+        a.names
+    );
 
-    assert_eq!(
-        a.reports, b.reports,
-        "per-tick decision counts must be identical across runs"
-    );
-    // Name sequence first: on regression this diff reads much better than the
-    // full canonical JSON below.
-    assert_eq!(
-        a.names, b.names,
-        "event name sequence must be identical across runs"
-    );
-    // The core gate: full event log, byte-identical after UUID aliasing.
-    assert_eq!(
-        a.canonical_log, b.canonical_log,
-        "same scripted inputs must produce an identical event log (determinism regression)"
-    );
+    for run in 1..RUNS {
+        let b = run_scenario();
+        assert_eq!(
+            a.reports, b.reports,
+            "run {run}: per-tick decision counts must be identical across runs"
+        );
+        // Name sequence first: on regression this diff reads much better than
+        // the full canonical JSON below.
+        assert_eq!(
+            a.names, b.names,
+            "run {run}: event name sequence must be identical across runs"
+        );
+        // The core gate: full event log, byte-identical after UUID aliasing.
+        assert_eq!(
+            a.canonical_log, b.canonical_log,
+            "run {run}: same scripted inputs must produce an identical event log (determinism regression)"
+        );
+    }
 }

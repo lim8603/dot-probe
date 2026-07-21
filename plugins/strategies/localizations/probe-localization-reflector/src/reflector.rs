@@ -97,8 +97,10 @@ impl LocalizationPort for ReflectorLocalization {
     fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
         // 1. Extract LaserScan2D from input — without a 2D scan this
         // algorithm cannot run at all (distinct from "ran but Lost").
+        // Port contract (TASK-152 ③): on error the previous output stays
+        // valid — leave the estimate untouched, timestamp included, so a
+        // frozen pose stays detectably stale to downstream consumers.
         let Some(ScanData::Scan2D(scan)) = &input.scan else {
-            self.estimate.timestamp_ms = input.timestamp_ms;
             return Err(LocalizationError::MissingInput { what: "2D scan" });
         };
 
@@ -331,14 +333,16 @@ mod tests {
             imu_health: None,
             timestamp_ms: 100,
         };
-        // No scan is now a reported failure (TASK-152 ③) — and the output
-        // still degrades to Lost as before.
+        // No scan is now a reported failure (TASK-152 ③) — and per the port
+        // contract the previous output stays valid **untouched**, timestamp
+        // included, so a frozen pose stays detectably stale (#105 리뷰).
+        let before = loc.output();
         assert_eq!(
             loc.update(&input),
             Err(LocalizationError::MissingInput { what: "2D scan" })
         );
+        assert_eq!(loc.output(), before);
         assert_eq!(loc.output().quality, PoseQuality::Lost);
-        assert_eq!(loc.output().timestamp_ms, 100);
     }
 
     #[test]

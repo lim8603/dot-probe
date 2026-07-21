@@ -861,14 +861,17 @@ impl FleetCore {
         }
 
         // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
+        let requesters: Vec<Uuid> = requests.iter().map(|r| r.robot_id).collect();
         let decisions = self.traffic.evaluate(&TrafficContext {
             occupancy,
             requests,
         });
         let mut interrupts = Vec::new();
+        let mut granted = HashSet::new();
         for decision in decisions {
             match decision {
                 TrafficDecision::Grant { robot_id, zone_id } => {
+                    granted.insert(robot_id);
                     // Record the grant once per new zone-entry (it re-requests
                     // the same next zone every tick until it physically crosses).
                     if self.last_grant.get(&robot_id) != Some(&zone_id) {
@@ -915,10 +918,24 @@ impl FleetCore {
                     }
                 }
                 // `TrafficDecision` is `#[non_exhaustive]` (ADR-019 semver):
-                // an unknown verdict must not silently admit a robot into a
-                // contested zone — ignore it and let the robot keep waiting
-                // (it re-requests every tick).
+                // an unknown verdict carries no readable robot_id here, so it
+                // cannot be handled per-robot — the fail-closed floor below
+                // pauses every requester that was not explicitly granted.
                 _ => {}
+            }
+        }
+        // Fail-closed floor: motion needs no grant — only a Pause stops a
+        // robot — so a request answered by an unknown verdict (or not answered
+        // at all) would otherwise drive on into a contested zone. Pause every
+        // requester without a grant this tick; for the known verdicts this is
+        // a no-op (Wait/Deny already paused above, and the robot re-requests
+        // every tick so a later Grant still resumes it).
+        for robot_id in requesters {
+            if !granted.contains(&robot_id) && self.paused.insert(robot_id) {
+                interrupts.push(InterruptIntent {
+                    robot_id,
+                    interrupt: Interrupt::Pause,
+                });
             }
         }
         interrupts

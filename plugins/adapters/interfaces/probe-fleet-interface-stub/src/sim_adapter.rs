@@ -321,6 +321,25 @@ mod tests {
         assert_ne!(adapter.adapter_id(), adapter.robot_id());
     }
 
+    // exactly-once 계약(TASK-152 ④)의 위반 검출을 실제로 실행한다 — 이 두
+    // 테스트가 없으면 receiver 를 복제해 돌려주는 위반 구현이 조용히
+    // 통과한다(#105 리뷰).
+    #[test]
+    #[should_panic(expected = "subscribe_state called twice")]
+    fn subscribe_state_twice_panics() {
+        let adapter = make_adapter();
+        let _first = adapter.subscribe_state();
+        let _second = adapter.subscribe_state();
+    }
+
+    #[test]
+    #[should_panic(expected = "subscribe_events called twice")]
+    fn subscribe_events_twice_panics() {
+        let adapter = make_adapter();
+        let _first = adapter.subscribe_events();
+        let _second = adapter.subscribe_events();
+    }
+
     #[test]
     fn capabilities_accessible() {
         let adapter = make_adapter();
