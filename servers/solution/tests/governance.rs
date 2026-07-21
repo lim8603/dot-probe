@@ -711,3 +711,76 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
         "untrusted peer must ignore X-Forwarded-For: {rows:?}"
     );
 }
+
+/// `serve.rs` 배선 스모크 (#102 잔여 리스크 해소, #104): in-process 하네스는
+/// peer 가 없어 `into_make_service_with_connect_info` 배선 자체를 통과하지
+/// 못한다. 실소켓으로 서빙해 `ConnectInfo` 가 실제 peer 주소를 싣고 audit
+/// `ip_address` 까지 도달함을 고정한다. `for_tests` 는 신뢰 프록시가 빈
+/// 목록이므로 XFF 는 무시되고 peer(127.0.0.1)가 기록되어야 한다.
+#[tokio::test]
+async fn connect_info_wiring_records_real_socket_peer() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let token = common::auth_token().await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let addr = listener.local_addr().expect("local addr");
+    let app = fx.app.clone();
+    // serve.rs 와 동일한 make-service 배선. 테스트 종료 시 태스크는 런타임과
+    // 함께 내려간다.
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .expect("serve");
+    });
+
+    let username = format!("test-ipsock-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let body = json!({
+        "username": username,
+        "password": "ipsock-pw-123",
+        "role": "Operator",
+    })
+    .to_string();
+    let request = format!(
+        "POST /api/v1/users HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Authorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\n\
+         X-Forwarded-For: 203.0.113.99\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connect to test server");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let response = String::from_utf8(response).expect("utf8 response");
+
+    let (head, json_body) = response.split_once("\r\n\r\n").expect("header/body split");
+    assert!(
+        head.starts_with("HTTP/1.1 201"),
+        "expected 201 Created over the real socket: {head}"
+    );
+    let created: Value = serde_json::from_str(json_body.trim()).expect("json body");
+    let id = Uuid::parse_str(created["id"].as_str().expect("id")).expect("uuid");
+
+    let rows = audit_rows(&fx.pool, id).await;
+    assert_eq!(
+        rows.first().map(|(_, ip)| ip.as_deref()),
+        Some(Some("127.0.0.1")),
+        "real-socket peer must reach the audit trail: {rows:?}"
+    );
+}

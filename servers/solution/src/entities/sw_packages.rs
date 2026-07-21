@@ -71,6 +71,14 @@ pub struct DeployRequest {
 /// enum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the
 /// client derives its options from `generated.ts` instead of keeping a
 /// hand-written mirror (#102 Sage).
+//
+// Retroactivity (#102 Sage 이월, recorded #104) — plain comment on purpose:
+// doc comments leak into the OpenAPI description (#097 lesson). Tightening
+// the allowlist stranded no stored package — at adoption time `sw_packages`
+// held zero rows with an out-of-enum `target_device_type` (the pre-enum
+// free-text era left no legacy rows), so no migration/backfill was needed.
+// If a variant is ever *removed*, re-run that count first — removal with
+// matching rows would orphan deployables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetDeviceType {
