@@ -65,7 +65,11 @@ impl From<String> for FieldValue {
 /// At least one field is required for a meaningful point — an empty
 /// `fields` vector is rejected by drivers (see
 /// [`RecordingError::EmptyFields`]).
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// [`new`](Self::new) + [`tag`](Self::tag)/[`field`](Self::field).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct RecordPoint {
     /// Measurement name (e.g., `"pose"`, `"battery"`).
     pub measurement: String,

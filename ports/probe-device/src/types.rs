@@ -159,7 +159,10 @@ pub struct CameraIntrinsics {
 /// Use [`to_matrix`](Self::to_matrix) for the forward transform and
 /// [`transform_point`](Self::transform_point) to map a sensor-frame
 /// point into `base_link` without building the full matrix.
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// [`new`](Self::new) / [`ORIGIN`](Self::ORIGIN).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MountingPosition {
     /// X offset from `base_link` origin in meters (forward positive).
     pub x: f64,

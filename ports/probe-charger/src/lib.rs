@@ -91,7 +91,11 @@ pub enum ChargeCommand {
 }
 
 /// Live readout from a charge station.
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — drivers
+/// construct via [`new`](Self::new) / [`idle`](Self::idle).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ChargerReadout {
     /// Observed lifecycle state.
     pub status: ChargerStatus,
@@ -105,6 +109,22 @@ pub struct ChargerReadout {
 }
 
 impl ChargerReadout {
+    /// A full readout — the construction path for charger drivers.
+    #[must_use]
+    pub fn new(
+        status: ChargerStatus,
+        delivered_power_w: f64,
+        session_energy_wh: f64,
+        connector_engaged: bool,
+    ) -> Self {
+        Self {
+            status,
+            delivered_power_w,
+            session_energy_wh,
+            connector_engaged,
+        }
+    }
+
     /// A readout for an idle, disengaged station.
     #[must_use]
     pub fn idle(status: ChargerStatus) -> Self {

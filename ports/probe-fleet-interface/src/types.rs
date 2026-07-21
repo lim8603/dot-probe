@@ -67,7 +67,11 @@ pub mod capability {
 ///
 /// `entries` declares which capabilities the robot has.
 /// `parameters` attaches supplementary info per capability (e.g. max payload).
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// [`new`](Self::new) + [`add`](Self::add).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Capabilities {
     pub entries: HashSet<CapabilityId>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]

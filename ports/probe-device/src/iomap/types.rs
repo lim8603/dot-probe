@@ -116,7 +116,11 @@ impl IoSignalValue {
 /// naming convention beyond uniqueness.
 ///
 /// [`IoMapPort`]: crate::iomap::IoMapPort
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// [`new`](Self::new) + [`insert`](Self::insert).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct IoMap {
     /// Signal tag → latest value.
     pub signals: HashMap<String, IoSignalValue>,

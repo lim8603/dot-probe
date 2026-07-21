@@ -22,7 +22,10 @@ use thiserror::Error;
 /// follow-up and does not yet exist in the runtime**; today only tests
 /// construct records, so a deployed `MaintenanceTask` persists nothing until
 /// the sampler lands.
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// [`new`](Self::new).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct MaintenanceRecord {
     /// Device this record describes — the upsert key.
     pub device_id: String,

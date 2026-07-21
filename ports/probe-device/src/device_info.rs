@@ -33,7 +33,10 @@ use crate::types::SensorHealth;
 ///
 /// A device that does not track maintenance data reports
 /// [`MaintenanceCounters::ZERO`] (the [`DeviceInfo::maintenance`] default).
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — drivers
+/// construct via [`new`](Self::new) / [`ZERO`](Self::ZERO).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MaintenanceCounters {
     /// Total powered-on / operating hours over the device's lifetime.
     pub total_hours: f64,
@@ -52,6 +55,17 @@ impl MaintenanceCounters {
         cycle_count: 0,
         error_count: 0,
     };
+
+    /// Full counters — the construction path for drivers that track
+    /// maintenance data.
+    #[must_use]
+    pub const fn new(total_hours: f64, cycle_count: u64, error_count: u64) -> Self {
+        Self {
+            total_hours,
+            cycle_count,
+            error_count,
+        }
+    }
 }
 
 impl Default for MaintenanceCounters {
