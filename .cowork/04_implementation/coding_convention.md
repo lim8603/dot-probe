@@ -164,6 +164,7 @@ strategy:
 | 공개 범위 | `pub(crate)` 기본, `pub` 은 크레이트 경계 API만 |
 | unsafe | 금지 (FFI/WASM 바인딩 예외, 반드시 `// SAFETY:` 주석) |
 | 테스트 | 단위: `#[cfg(test)] mod tests`, 통합: `tests/` 디렉토리 |
+| 도메인 전이 (신규) | **sans-IO 규율 (ADR-026, #104)** — 신규 도메인 전이(플러그인 전략·상태기계)는 순수 `step(state,input)→(state',events)` 기본값: 본문에서 I/O·벽시계·`Uuid::new_v4()` 등 난수 직접 호출 금지(호출자 주입), `HashMap` 순회로 관측 가능한 순서(이벤트/디스패치) 생성 금지(정렬 컬렉션 또는 순회 전 정렬). 소급 없음 — 기존 코드는 결정론 게이트(`servers/fleet/tests/determinism.rs`, TASK-139)가 커버 |
 
 ### TypeScript (React)
 

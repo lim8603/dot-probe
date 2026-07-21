@@ -656,3 +656,30 @@
 ### project_state.md — 다음 시작점 #100 (R1 최근3 유지로 이관, 원문 보존)
 
 **✅ 완료(#100) — TASK-059B 스트림 A: 편집기 오버레이 도구 확장.** Master 결정 2건(슬라이스=스트림 A 선행 / JIT 시안 생략 — 기존 셸 범위 내). **① overlay 스키마 5종**: 클라 타입·파서(끊어진 링크 drop, 미지 키 보존) + 서버 구조검증(`probe_world::entity` 형태 — 노드 position·앵커/장비 pose·링크 from/to **교차참조 422**·방향 3종·음수 speed_limit/cost 거부). **② 명령 일반화**: 컬렉션 제네릭 add/delete/edit/move + reshape-zone + **batch**(`deleteNodeCommand` — 링크 index 를 순차 시뮬레이션으로 기록해 revert 정확 복원). **③ 캔버스**: 레이어 8종(배경/존/링크/노드/앵커/장비/핸들/측정), 링크 선 = 노드 위치 **파생**(노드 드래그 시 즉시 추종, renderKey 무관), 방향 화살표(중점), Draw Point 배치·링크 2클릭 연결(`singleclick`+pending ref)·측정(LineString 2점, 읽기 전용 허용), 미니맵 = OL `OverviewMap`(소스 공유). **④ 뷰**: 선택 일반화({kind,id})·속성 패널 4종 신설·레이어 가시성 토글·단축키 N/L/A/E/M·장비 타입 서버 유래(`GET /equipment-types` 세션 캐시, 목록 밖 값 원문 유지=058C 규칙). **표면화 결함 2건**: 미니맵 캔버스 2개→E2E strict `.first()` · i18n 보간 필수 키(`layers.toggle`) 추가가 `${string}` 템플릿 키를 불통시킴→리터럴 유니언 좁힘(`as const`). **검증**: 서버 fmt·clippy -D·실DB 74 / 클라 build·lint·vitest 79·**E2E 21/21**.
+
+---
+
+## 이관분 (#104 마무리 하베스트, 2026-07-21)
+
+### project_state.md — 다음 시작점 완료 블록 #101 (R1 최근3 유지로 이관, 원문 보존)
+
+**✅ 완료(#101) — TASK-153 + TASK-154 + #097 B1~B4: 관제 선행 Forge 스위프.** Master 결정 3건(세션=③ 선행분+시안 프롬프트 병행 / ADR-025=utoipa 편입 / 역할 티어=캐노니컬 미러링 — Plan 표 충돌 3곳 AI 질의로 기각). **① Fleet 계약화(ADR-025)**: `wire.rs` 분리(serve feature 밖 → CI 기본 빌드 드리프트 가드)+`fleet-openapi` bin+`gen:api:fleet`+CI diff 가드+`parseFleetUpdate` 런타임 가드+`/fleet?robot=` 배선(강조+시드 프리필). **② 역할 티어**: 기준정보 13라우터 메서드 인지 미들웨어(변이=Dev/Admin)+solutions 핸들러별(operate=+Manager·promote=Admin). **③ 거버넌스**: users·WI 전이 audit(+ip — XFF 는 IpAddr 파싱 검증)·자기삭제/마지막 관리자 가드(0행 재진단 409)·전이 ETag+If-Match(클라 apply 전환)·maps.created_by/promotion_gates.approved_by 토큰 유래·seed_pose(0021, 폼+컬럼)·promote 게이트 병렬 평가·stop 멱등 no-op. **Sage high 34후보→10검증(C8·P2) 전건 처리**(반영 8·이월 2). 시안 `BackgroundImportWizard` 임포트·리뷰 클린. **검증**: 서버 실DB 80·fleet 64·clippy -D / 클라 build·lint·vitest 89 / E2E 21/21.
+
+### project_state.md — AI 핸드오프 메모 #097 (R1 최근3 유지로 이관, 원문 보존)
+
+- **세션 #097 (2026-07-18, 기준정보 전체 흐름 코드리뷰 + 버그 2건 수정)**: 3스트림 병렬 리뷰(클라/서버-DB/계층관통). **수정** = A1(`JobTemplatesView`가 없는 `/work-instruction-packs` 호출 → `/work-instructions`, PackRef 팩 영구 미노출) · A2(WI `update()`가 `zone_binding = $4` 무조건 바인딩 + 클라 body 누락 → NULL 소실; **#096 layouts.created_by 동형**; update 미터치·create만 설정으로 수정). **회귀** = 서버 `crud.rs::work_instruction_pack_update_preserves_zone_binding`(실DB) + 클라 E2E job-templates PackRef 노출. **환경 메모**: A2 doc 주석이 utoipa description으로 openapi 드리프트 유발 → `cargo run --bin openapi`+`npm run gen:api` 재생성 필수. E2E는 serve(:8080, env DATABASE_URL·JWT_SECRET·OTA fixture·BOOTSTRAP admin/admin) 선기동 후 playwright(vite 자동). **백로그 이월(11건)**: B1 audit 비대칭·B2 created_by 토큰유래·C1~C4 중복(서버 CRUD 스캐폴드·MasterFormDialog·CrudTable 제네릭·경로 타입)·D1~D4 네이밍 — 세션 로그 #097. **다음(#098)=미정 3택(변동 없음)**.
+
+### my_state.md — 오늘의 세션 Intent #094·#093 (최근10 유지로 이관, 원문 보존)
+
+| 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
+|------|------|------------|------|------|
+| #094 | 2026-07-17 | **기준정보 잔여 스위프(조직) + 작업지시서 서버 + 콘텐츠 모델 확정** — TASK-155 조직 뷰(풀스택 Pattern A) + TASK-137 서버(스코프 B: 승인 워크플로우·SHA-256·BR-SOL-08 계보·family_id) + 시안 리뷰 후 콘텐츠 모델 논의(§F: 리치=작업지시서/구조=작업양식, 이행가능=활용조건 합성) | MS-007 / 코드+설계 | 완료 (클라 67·서버 실DB 9/9·E2E 12/12·clippy -D클린, 커밋 4개 로컬→푸시) |
+| #093 | 2026-07-17 | **이월 백로그 정리** — 클라 5건(useWorldPacks·사전 lazy+재시도·act sync 모드·E2E storageState·FormDialogFrame) + Sage /code-review high(28후보→확정 10건 승인·전건 반영) + TASK-154 신설(서버 이월 격상, Master 지시) | MS-007 / 코드+E2E+문서 | 완료 (lint·build·vitest 67·E2E 11/11 그린, 커밋 `922b950`/`263b2b2` 푸시) |
+
+### my_state.md — 최근 결정/작업 메모 #087 (최근6 유지로 이관, 원문 보존)
+
+- **#087 (2026-07-14)**: **TASK-141 완료 세션 (캐노니컬 반영, 문서만).** design_decisions §1~13 + ADR-020/021/022 → ia_map v1.0(3섹션 IA — 신규 열린 항목 IA-Q4 라우트 확정/IA-Q5 규칙 라벨/IA-Q6 플릿 전역 큐/IA-Q7 SW 라벨) · ui_spec v2.0 · domain_model v1.2. 도메인 모델 주요 변화: **Map(배경) 애그리거트가 구 Layout 대체**(버전 불변+해시), **Solution = [배경 핀+Overlay+TrafficPolicy+규칙+배정+SW 핀] 합성 소유자**(PromotionState 승격 축 신설), **Organization**(용도 중립 라벨)·**JobTemplate**·**MissionGroup/CompositeRobot** 신설, **OrderPattern 소유 HostSim→Solution 이관**(HostSim=Generator), Task **StepKind{Primitive|PackRef}**, RunBundle=**핀 매니페스트**(Draft·Live 균일). 데이터모델 상세 이월 = OQ-DM-008/009. 잠정 값(058A 확정): `/master/*` 라우트·i18n 키·규칙 노드 권한. 코드 변경 0.
+
+### my_state.md — 참조 세션 로그 #087 (최근9 유지로 이관, 원문 보존)
+
+| #087 | 2026-07-14 | **TASK-141 Done**(캐노니컬 3종) + JIT 시안 2장 + **TASK-058A Done**(공통 CRUD 프레임+셸, Sage /code-review high 반영 — 원자 If-Match·version ETag·타입형 필터·스윕 테스트·openapi 드리프트 가드). 다음 = TASK-058B |
