@@ -56,9 +56,16 @@ async function seedSolution(
   zones?: SeedZone[],
 ): Promise<Seed> {
   const mapName = `e2e-editor-bg-${label}`;
+  const solutionName = `e2e-editor-sol-${label}`;
   const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: mapName } });
   expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
   const map = (await mapRes.json()) as { id: string };
+
+  // 맵이 생기는 즉시 등록하고 이후 단계는 같은 객체를 채운다 — 중간 단계의
+  // expect 실패도 afterEach 정리를 빠져나가지 못한다(#105 리뷰: 부분 시드
+  // 잔여물 창 폐쇄).
+  const seed: Seed = { solutionId: '', mapId: map.id, mapName, solutionName };
+  pendingSeeds.push(seed);
 
   const packRes = await request.post(`/api/v1/maps/${map.id}/world-packs`, {
     ...auth,
@@ -67,7 +74,6 @@ async function seedSolution(
   expect(packRes.ok(), `pack seed (${packRes.status()})`).toBeTruthy();
   const pack = (await packRes.json()) as { world_pack_hash: string };
 
-  const solutionName = `e2e-editor-sol-${label}`;
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
     data: {
@@ -78,18 +84,16 @@ async function seedSolution(
     },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
-  const solution = (await solRes.json()) as { id: string };
+  seed.solutionId = ((await solRes.json()) as { id: string }).id;
 
   if (zones) {
-    const overlayRes = await request.put(`/api/v1/solutions/${solution.id}/overlay`, {
+    const overlayRes = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
       ...auth,
       data: { data: { zones } },
     });
     expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
   }
 
-  const seed: Seed = { solutionId: solution.id, mapId: map.id, mapName, solutionName };
-  pendingSeeds.push(seed);
   return seed;
 }
 
@@ -121,8 +125,11 @@ async function teardownSeed(
 ): Promise<void> {
   // 삭제 실패는 단언으로 드러낸다 — 침묵하면 A7 이 고친 잔여 누적이
   // 관측 불가능하게 재발한다(#102 Sage). 시드와 대칭(expect.ok).
-  const sol = await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
-  expect(sol.ok(), `teardown solution (${sol.status()})`).toBeTruthy();
+  // solutionId 가 비어 있으면 시드가 솔루션 생성 전에 실패한 것 — 맵만 지운다.
+  if (seed.solutionId) {
+    const sol = await request.delete(`/api/v1/solutions/${seed.solutionId}`, auth);
+    expect(sol.ok(), `teardown solution (${sol.status()})`).toBeTruthy();
+  }
   const map = await request.delete(`/api/v1/maps/${seed.mapId}`, auth);
   expect(map.ok(), `teardown map (${map.status()})`).toBeTruthy();
 }
@@ -378,4 +385,95 @@ test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반
   expect(doc.data.equipments).toHaveLength(1);
   expect(doc.data.equipments[0].equipment_type.length).toBeGreaterThan(0);
 
+});
+
+/**
+ * RBAC 읽기 전용 (#105 이월 청산) — `solution:write` 가 없는 Operator 로
+ * 편집기에 들어가면 조회는 되고 편집 표면 전체가 잠기는지. draft 솔루션을
+ * 쓰므로 lifecycle 잠금 경로와 분리된 순수 권한 경로다.
+ *
+ * admin storageState 를 상속하면 권한 경로가 실행되지 않으므로 이 블록만
+ * 빈 세션으로 시작해 Operator 로 UI 로그인한다.
+ */
+test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const pendingUsers: string[] = [];
+
+  test.afterEach(async ({ request }) => {
+    if (pendingUsers.length === 0) return;
+    const token = await apiToken(request);
+    const auth = { headers: { authorization: `Bearer ${token}` } };
+    while (pendingUsers.length > 0) {
+      const res = await request.delete(`/api/v1/users/${pendingUsers.pop()!}`, auth);
+      expect(res.ok(), `teardown user (${res.status()})`).toBeTruthy();
+    }
+  });
+
+  test('Operator 는 조회만 — 도구 잠금 + 저장 부재 + 서버 403', async ({ page, request }) => {
+    const adminToken = await apiToken(request);
+    const adminAuth = { headers: { authorization: `Bearer ${adminToken}` } };
+    const seed = await seedSolution(request, adminAuth, `rbac-${Date.now()}`, [
+      {
+        id: 'z1',
+        name: '픽존 A',
+        taxonomy: 'work',
+        polygon: [
+          [100, 100],
+          [260, 100],
+          [260, 220],
+          [100, 220],
+        ],
+      },
+    ]);
+
+    // 예약 사용자명(operator 등)과의 충돌을 피하는 스위트별 prefix 관용구.
+    const username = `e2e-rbac-op-${Date.now()}`;
+    const password = 'e2e-rbac-op-pw-1';
+    const userRes = await request.post('/api/v1/users', {
+      ...adminAuth,
+      data: { username, password, role: 'Operator' },
+    });
+    expect(userRes.ok(), `operator seed (${userRes.status()})`).toBeTruthy();
+    pendingUsers.push(((await userRes.json()) as { id: string }).id);
+
+    await page.goto('/login');
+    await page.getByLabel('이메일 또는 사번').fill(username);
+    await page.getByLabel('비밀번호', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '로그인', exact: true }).click();
+    await page.waitForURL('**/fleet');
+
+    await page.goto(`/solutions/${seed.solutionId}/layout`);
+    const canvas = page.getByTestId('layout-canvas');
+    await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+
+    // 조회는 산다 — 시드한 존이 레이어 패널에 읽힌다.
+    await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
+
+    // 헤더: 권한 잠금 캡션이 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
+    // (캡션은 헤더 + 속성 패널 두 곳에 정상 렌더 — first 로 strict 중복 회피)
+    await expect(
+      page.getByText('편집 권한이 없습니다 (solution:write 필요)').first(),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '저장', exact: true })).toHaveCount(0);
+
+    // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
+    await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
+    for (const tool of ['존 그리기', '노드', '링크', '앵커', '장비', '삭제']) {
+      await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
+    }
+
+    // 서버도 같은 경계를 강제한다 — Operator 토큰의 overlay 쓰기는 403.
+    const opLogin = await request.post('/api/v1/auth/login', {
+      data: { username, password },
+    });
+    expect(opLogin.ok(), `operator API login (${opLogin.status()})`).toBeTruthy();
+    const opToken = ((await opLogin.json()) as { access_token: string }).access_token;
+    const denied = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+      headers: { authorization: `Bearer ${opToken}` },
+      data: { data: { zones: [] } },
+    });
+    expect(denied.status()).toBe(403);
+  });
 });
