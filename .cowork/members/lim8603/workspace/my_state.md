@@ -73,9 +73,7 @@
 
 ## 이월 항목
 
-- **저심각 후속:** TASK-134 고급 traffic(priority/예약/head-on 데드락), TASK-104 실드라이버(FINETECH/In2Power)·Releasing 타임아웃·opportunity charging, e2e 헬퍼 `tests/support.rs` 추출.
-- **TASK-049 리뷰 노트 3건:** task_robot 누수·interrupt send 타임아웃·rate hot-loop (저심각 → TASK-134/135).
-- **TASK-130:** probe-adapter-sim struct-level de-sim 잔여 (MS-006).
+- **단일 SSOT = project_state §이월 백로그 표(상시 휴대, #105 신설).** 본 문서의 구 저심각 목록(TASK-134·TASK-104 실드라이버 후속·e2e 헬퍼 추출·TASK-049 리뷰 노트 3건·TASK-130 de-sim)은 표의 C2 행으로 이관.
 
 ---
 

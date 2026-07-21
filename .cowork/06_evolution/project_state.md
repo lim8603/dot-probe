@@ -41,14 +41,14 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #105 = **소규모 이월 2건 청산 + #103·#104 4앵글 리뷰 Done** — 편집기 RBAC 읽기전용 E2E(22/22) · ports pub struct non_exhaustive 감사(무료 9 적용, 생성자 동반 ~15 분리 이월) · 리뷰 반영 7(핵심: traffic 미지 verdict fail-closed floor — 종전 폴백은 침묵 진입이었음 · determinism 6-run 검출력 강화). **잔여 이월 = 트리거 미도래분만**: ZoneTaxonomy 구 저장 태그(load_world_model 배선 시) · robot_id↔serial(관제 세션 내) · TASK-146(모델 상세화 후) · TASK-152 ⑤(TASK-142 전 ADR) · **실드라이버 전 묶음**(TASK-140 · ports 생성자 동반 non_exhaustive ~15 · 센서 struct 생성자). **Master 대기: fusion 소스 랭킹 설계 1건**. **#106 = 스트림 B / 솔루션 그룹 / 관제 상세 3택 — 셋 다 게이트 없음**. 아래 구 서사(#091)는 이력 참고용.
+**Build Phase — MS-007 Solution Client (Green).** #105 = **소규모 이월 2건 청산 + #103·#104 4앵글 리뷰 Done** — 편집기 RBAC 읽기전용 E2E(22/22) · ports pub struct non_exhaustive 감사(무료 9 적용, 생성자 동반 ~15 분리 이월) · 리뷰 반영 7(핵심: traffic 미지 verdict fail-closed floor — 종전 폴백은 침묵 진입이었음 · determinism 6-run 검출력 강화). **잔여 이월 = §이월 백로그 표(상시 휴대) 참조** — 즉시 가능 A1~A4(fusion 랭킹 결정 포함) · 트리거 대기 B1~B6 · 저심각 C1~C3. **#106 = 스트림 B / 솔루션 그룹 / 관제 상세 3택 — 셋 다 게이트 없음**. 아래 구 서사(#091)는 이력 참고용.
 
 **(이력) #091 = Fable 5 아키텍트 종합 리뷰 세션**(Master 지시, 코드 변경 0). 평가 축 = SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성, **기준 = "계획 등재분은 OK"**(Master). 판정: 미완성분 대부분이 등재된 마일스톤의 미도래분 — 계획과 코드가 정합. **계획 밖 갭 2건만 잔존 → 등재**: ① TASK-152 ports API 표면 경화(#[non_exhaustive] 부재·에러 6갈래·알고리즘 포트 무오류 설계·subscribe 계약 — ADR-019 "ports=semver 안정" 이행 장치, 트리거=첫 실어댑터 전) ② TASK-153 Fleet 실시간 계약화(`FleetUpdate` openapi 밖+WS 무검증 캐스트+proto 미소비+`/fleet?robot=` 죽은 딥링크, 트리거=관제 상세 전). **문서 정정 4건**: domain_model v1.3(§1 구 트리 잔재→ADR-016 실측) · ADR-019/가이드 Profile B·D stale · tech_stack MQTT 미도입 표기 · MS-002 범위 주기. KB #13(YAGNI 예외=API 형태 속성). **트리거 알림**: TASK-138·139 착수 시점 도래 중(신규 결정 불요). 직전 #090 = TASK-058D Done(Pattern B 2종, Sage 9건 반영, 클라 67·E2E 8/8). **다음 = TASK-151 → 058E**(변동 없음). 과거 서사는 [state_archive.md](state_archive.md).
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** MS-007 Solution Client — **소규모 이월 청산 + 4앵글 리뷰 Done(#105)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격+오버레이 5종 Done(#099·#100) · Fleet 채널 계약화+거버넌스 스위프 Done(#101·#102) · **결정론 CI+ports 경화+클라 공통화 Done(#104)** · **RBAC E2E+non_exhaustive 감사+리뷰 반영 7 Done(#105)**. **다음 = 미정 3택**(059B 스트림 B — 시안 클린 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 2차 백로그 트리(34건·★14) = 세션 로그 #086. 잔여 이월 = **전부 트리거 미도래분**: robot_id↔serial(관제 세션 내) · ZoneTaxonomy 구 저장 태그(load_world_model 배선 시) · TASK-152 ⑤·TASK-146 · 실드라이버 전 묶음(TASK-140·ports 생성자 동반 ~15·센서 struct 생성자 — 세션 로그 #105).
+- **현재:** MS-007 Solution Client — **소규모 이월 청산 + 4앵글 리뷰 Done(#105)**. 기준정보 **9/9 완결**(#096) · 솔루션 라이프사이클 Done(#092) · 편집기 골격+오버레이 5종 Done(#099·#100) · Fleet 채널 계약화+거버넌스 스위프 Done(#101·#102) · **결정론 CI+ports 경화+클라 공통화 Done(#104)** · **RBAC E2E+non_exhaustive 감사+리뷰 반영 7 Done(#105)**. **다음 = 미정 3택**(059B 스트림 B — 시안 클린 / 솔루션 그룹 / 관제 상세 — 순차 구현 + JIT 시안, design_decisions §13). 잔여 이월 전체 = **§이월 백로그 표(상시 휴대)** 단일 SSOT.
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -82,7 +82,38 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#106) — 미정, 브리핑.** 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(선행 전부 해소 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리) ④ Layout Integrity 실검사. **Master 결정 대기**: fusion 소스 랭킹(에러 중 소스의 동결 quality 가 살아있는 백업보다 우선, `lost_timeout_cycles=0`이면 영구 — 즉시 강등 vs ride-through, 세션 로그 #105). **(선택) 제안 계류**: "실드라이버 전 묶음" 트리거를 plugins 크레이트 인벤토리 fail-closed 테스트로 구조화(#105 논의, 미지시). **이월(전부 트리거 미도래)**: TASK-152 ⑤(advance 거취+async-native — TASK-142 전 ADR)·**실드라이버 전 묶음**(TASK-140 clippy unwrap, RSK-014 ③ · ports 생성자 동반 non_exhaustive ~15곳 · 센서 출력 struct 생성자 선제 제공 — 감사 상세=세션 로그 #105)·PackRef Approved 서버 검증(TASK-146 전후)·ZoneTaxonomy 구 저장 태그(`load_world_model` 배선 시)·TASK-139 async 결정론 하네스(MS-006 본격 착수 시)·IoSignalValue 등 enum non_exhaustive 비대칭(struct 배치와 동행).
+**⭐ 다음 시작점(#106) — 미정, 브리핑.** 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(선행 전부 해소 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리). 이월·결정 대기 전체는 아래 **§이월 백로그 표**(상시 휴대 — Master 가 보고 그때그때 지시).
+
+### 이월 백로그 표 (상시 휴대 — #105 신설, Master 지시)
+
+> **이월의 단일 SSOT.** 매 세션 브리핑에 포함하고, 항목 추가/해소 시(및 `마무리` 시) 이 표를 갱신한다. Master 가 보고 그때그때 착수를 지시한다. 상세 배경은 출처 세션 로그.
+
+**지금 지시만 하면 착수 가능 (트리거 없음)**
+
+| # | 항목 | 내용 | 출처 |
+|---|------|------|------|
+| A1 | **fusion 소스 랭킹 결정** | 에러 중 소스의 동결 quality 가 살아있는 백업보다 우선(기본 ~1초, `lost_timeout_cycles=0`이면 영구) — 즉시 강등 vs ride-through **설계 결정 + 반영** | #105 리뷰 |
+| A2 | 트리거 구조화 제안 | plugins 크레이트 인벤토리 fail-closed 테스트 — 새 드라이버 크레이트 추가 시 깨지며 B2 묶음 처리를 강제("새 크레이트 추가"류 트리거는 문서가 자동으로 안 열리는 클래스) | #105 논의 |
+| A3 | Layout Integrity 실검사 | promote 게이트의 실검사 항목 확장 | #092 |
+
+**트리거 대기 (도래 시 해당 세션이 흡수)**
+
+| # | 항목 | 트리거 | 출처 |
+|---|------|--------|------|
+| B1 | TASK-152 ⑤ — `advance` 거취 + async-native 전환 ADR | TASK-142(첫 실어댑터) 전 | #104 |
+| B2 | **실드라이버 전 묶음** — TASK-140 clippy unwrap 게이트(RSK-014 ③) · ports 생성자 동반 non_exhaustive ~15곳 · 센서 출력 struct 생성자 선제 제공 · IoSignalValue 등 enum 비대칭 | 첫 실드라이버/실어댑터 착수 전 | #104·#105 감사 |
+| B3 | robot_id↔serial 런타임 매핑 | 관제 상세 세션 내 | #101 |
+| B4 | ZoneTaxonomy 구 저장 태그(alias/변환/드롭 결정) | `load_world_model` 배선 시 | #102 |
+| B5 | TASK-146 모델 상세화(시각 DAG 등) + PackRef Approved 서버 검증 | 모델 상세화 착수 시 | #096 |
+| B6 | TASK-139 async 결정론 하네스 | MS-006 본격 착수 시 | #104 |
+
+**저심각·기록 (지시 시에만)**
+
+| # | 항목 | 출처 |
+|---|------|------|
+| C1 | VDA5050 미지 인터럽트 고정 action_id 중복(미확증) · governance 테스트 사용자 누적 · 삭제 다이얼로그 닫힘 잔상 · RBAC E2E 캔버스 Modify/Manager 미검증 · determinism in-process 한계 기록 | #105 리뷰 |
+| C2 | TASK-134 고급 traffic(priority/예약/head-on) · TASK-104 실드라이버 후속(FINETECH/In2Power·Releasing 타임아웃·opportunity charging) · fleet e2e 헬퍼 추출 · TASK-049 리뷰 노트 3건 · TASK-130 struct de-sim | my_state 장기 이월 |
+| C3 | #097 리뷰 백로그 잔존(C1 서버 CRUD 스캐폴드·C2 MasterFormDialog·C3 CrudTable 제네릭·C4 경로 타입·D2/D3) · 2차 백로그 트리(34건·★14) | state_archive·#086 |
 
 **✅ 완료(#105) — 소규모 이월 2건 + 4앵글 리뷰.** Master 지시(#103·#104 확인 → 소규모 2건 → 변경분 리뷰). **① 편집기 RBAC 읽기전용 E2E**: 클라 읽기전용 UI 는 완비 상태 실측(`usePermission('solution:write')` 도구 잠금·저장 부재·캡션) — Operator 시드(admin API)→빈 storageState UI 로그인→도구 레일 잠금·403 단언 E2E 신설. **② ports pub struct non_exhaustive 감사**: 전수 ~92 — 무의미 51(private 필드) · 생성자 동반+호출부 대량 수정 ~15 분리 이월(실드라이버 전) · **무료 9 즉시 적용**(ChargerReadout+new·Capabilities·MaintenanceRecord·RecordPoint·MaintenanceCounters+new·MountingPosition·IoMap·JoyStick·JoyTriggers). **③ 4앵글 리뷰**(`e57b432..HEAD`+작업 트리, 병렬 파인더→상위 교차 검증): HIGH 0 · **반영 7** — traffic 미지 verdict **fail-closed floor**(종전 `_=>{}` 는 Pause 미발행=침묵 진입, 주석과 정반대였음 — Grant 미수신 요청자 전원 pause) · reflector 에러 시 estimate 완전 불변(동결 pose 신선 위장 차단) · determinism **6-run**(2-run 검출력 ~50% 보완)+ZM 경합 단언 · 실소켓 스모크 10s 타임아웃(CI 행 방지) · RobotTaskEvent in-crate 전수 match **트립와이어**(종결성 variant 침묵 흡수 방지) · E2E 시드 부분 실패 잔여물 창 폐쇄 · subscribe exactly-once should_panic 2종 · **기각 1**(set_goal has_goal 주장 — 556행 미확인 오탐). **검증**: fmt·clippy -D · **실DB 1810/0** · 클라 lint·tsc · **E2E 22/22**(1차에서 셀렉터 strict 중복 1건 → `.first()`). Docker 는 Master 직접 기동(#104 교훈 준수).
 
