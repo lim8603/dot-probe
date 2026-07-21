@@ -579,8 +579,11 @@ impl FleetCore {
             return (dispatches, interrupts);
         }
 
-        // 1) Advance existing assignments.
-        let assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
+        // 1) Advance existing assignments. Sorted: `HashMap` iteration order is
+        // per-instance random, and the emitted charge events must not depend on
+        // it (determinism gate, TASK-139).
+        let mut assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
+        assigned.sort_unstable();
         for robot_id in assigned {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 continue; // robot not reporting this tick — hold the cycle.
@@ -810,8 +813,11 @@ impl FleetCore {
                 self.charge_assignments.remove(&robot_id);
                 self.clear_route(robot_id);
             }
-            // Started / progress events for synthetic charge tasks are absorbed.
-            RobotTaskEvent::TaskStarted { .. } | RobotTaskEvent::TaskProgress { .. } => {}
+            // Started / progress events for synthetic charge tasks are
+            // absorbed — as is any future event kind (`RobotTaskEvent` is
+            // `#[non_exhaustive]`, ADR-019 semver): only completion/failure
+            // moves the charge state machine.
+            _ => {}
         }
     }
 
@@ -908,6 +914,11 @@ impl FleetCore {
                         });
                     }
                 }
+                // `TrafficDecision` is `#[non_exhaustive]` (ADR-019 semver):
+                // an unknown verdict must not silently admit a robot into a
+                // contested zone — ignore it and let the robot keep waiting
+                // (it re-requests every tick).
+                _ => {}
             }
         }
         interrupts
@@ -1100,7 +1111,9 @@ impl FleetCore {
                     error: error.clone(),
                 });
             }
-            RobotTaskEvent::TaskProgress { .. } => {}
+            // Progress and any future event kind (`RobotTaskEvent` is
+            // `#[non_exhaustive]`, ADR-019 semver) do not move mission state.
+            _ => {}
         }
     }
 
