@@ -45,6 +45,7 @@ impl StreamEvent {
 
 /// Failure publishing to or reading from an [`EventStream`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum EventStreamError {
     /// The underlying transport failed (connection, command error).
     #[error("event stream transport error: {0}")]

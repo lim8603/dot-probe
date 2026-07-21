@@ -157,6 +157,7 @@ impl TaskSpec {
 ///
 /// Execution results are delivered via the event stream (BR-002).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AdapterAck {
     Accepted,
     Rejected { reason: String },
@@ -175,6 +176,7 @@ impl AdapterAck {
 ///
 /// New intervention types are added as enum variants — no Trait change needed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Interrupt {
     CancelTask { task_id: Uuid },
     EmergencyStop,

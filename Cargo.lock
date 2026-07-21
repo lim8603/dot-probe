@@ -1632,6 +1632,7 @@ name = "probe-attachment"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "thiserror",
 ]
 
 [[package]]
@@ -1794,6 +1795,7 @@ version = "0.1.0"
 dependencies = [
  "probe-device",
  "probe-robot",
+ "thiserror",
 ]
 
 [[package]]
@@ -1830,6 +1832,7 @@ name = "probe-navigation"
 version = "0.1.0"
 dependencies = [
  "probe-robot",
+ "thiserror",
 ]
 
 [[package]]
@@ -1864,6 +1867,7 @@ version = "0.1.0"
 dependencies = [
  "probe-device",
  "probe-robot",
+ "thiserror",
 ]
 
 [[package]]

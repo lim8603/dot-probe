@@ -7,6 +7,7 @@ use crate::types::CapabilityId;
 
 /// Operating mode of a robot (`domain_model` §3.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RobotOperatingMode {
     #[default]
     Initializing,
@@ -83,6 +84,7 @@ impl RobotStateUpdated {
 /// Delivered via the event channel; this is how the Core learns about
 /// actual execution results (BR-002: `AdapterAck` is receipt only).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RobotTaskEvent {
     TaskStarted {
         robot_id: Uuid,

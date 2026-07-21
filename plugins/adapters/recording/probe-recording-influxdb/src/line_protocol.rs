@@ -144,6 +144,14 @@ fn encode_field_value(
             }
             out.push('"');
         }
+        // `FieldValue` is `#[non_exhaustive]` (ADR-019 semver): silently
+        // dropping or mis-typing an unknown value would corrupt the series,
+        // so refuse to encode it.
+        other => {
+            return Err(RecordingError::Encode(format!(
+                "unsupported field value {other:?} in measurement `{measurement}`"
+            )));
+        }
     }
     Ok(())
 }

@@ -418,10 +418,18 @@ impl FleetInterfacePort for ScriptedPort {
         Ok(AdapterAck::Accepted)
     }
     fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
-        self.state_rx.lock().unwrap().take().unwrap()
+        self.state_rx
+            .lock()
+            .unwrap()
+            .take()
+            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
     }
     fn subscribe_events(&self) -> Receiver<RobotTaskEvent> {
-        self.event_rx.lock().unwrap().take().unwrap()
+        self.event_rx
+            .lock()
+            .unwrap()
+            .take()
+            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
     }
 }
 

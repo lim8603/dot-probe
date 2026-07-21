@@ -314,7 +314,10 @@ impl AttachmentRuntime {
             AttachmentState::Idle => RuntimeMode::Idle,
             AttachmentState::Working => RuntimeMode::Active,
             AttachmentState::Holding => RuntimeMode::Holding,
-            AttachmentState::Error => RuntimeMode::Error,
+            // Error — and, since `AttachmentState` is `#[non_exhaustive]`
+            // (ADR-019 semver), any unknown state — maps to Error, held
+            // until an operator `Clear`.
+            _ => RuntimeMode::Error,
         };
         // Ignore rejection: target is always reachable from an operational mode.
         let _ = self.runtime.transition(target);

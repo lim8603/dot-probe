@@ -20,15 +20,39 @@
 
 use probe_device::{ImuData, ScanData, SensorHealth};
 use probe_robot::Pose;
+use thiserror::Error;
 
 // ── Shared types ──────────────────────────────────────────────────────
+
+/// Failure surfaced by a localization cycle (TASK-152 ③ — the algorithm
+/// ports were error-free by design, so a diverged or mis-fed algorithm had
+/// no channel to say so; `PoseQuality` covers estimate *confidence*, not
+/// algorithm *failure*).
+///
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// failure modes must not be breaking. Downstream must keep a wildcard arm.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum LocalizationError {
+    /// A required input for this algorithm is absent (e.g. a scan-matching
+    /// algorithm fed no scan).
+    #[error("required input missing: {what}")]
+    MissingInput { what: &'static str },
+    /// The algorithm itself failed this cycle (diverged, numerical error,
+    /// inconsistent internal state).
+    #[error("localization algorithm failed: {reason}")]
+    Algorithm { reason: String },
+}
 
 /// Localization confidence level (ADR-011).
 ///
 /// Every `LocalizationPort` must report quality. Consumers (safety speed
 /// limit, fleet traffic manager) use this to decide trust level without
 /// requiring a full 6×6 covariance matrix.
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PoseQuality {
     /// Normal tracking — position is reliable.
     Tracking,
@@ -81,7 +105,13 @@ pub trait LocalizationPort: Send + Sync {
     fn interval_ms(&self) -> u64;
 
     /// Run one cycle of the localization algorithm.
-    fn update(&mut self, input: &LocalizationInput);
+    ///
+    /// # Errors
+    /// [`LocalizationError`] when the cycle could not run (missing input,
+    /// algorithm failure). On error the previous [`output`](Self::output)
+    /// stays valid — callers keep publishing the last estimate and decide
+    /// their own degradation policy.
+    fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError>;
 
     /// Return the latest estimate. Must be cheap (no computation).
     fn output(&self) -> LocalizationEstimate;
@@ -127,13 +157,14 @@ impl LocalizationPort for StubLocalization {
         50
     }
 
-    fn update(&mut self, input: &LocalizationInput) {
+    fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
         self.estimate = LocalizationEstimate {
             pose: input.odometry_pose,
             quality: PoseQuality::Tracking,
             accuracy: None,
             timestamp_ms: input.timestamp_ms,
         };
+        Ok(())
     }
 
     fn output(&self) -> LocalizationEstimate {
@@ -160,7 +191,7 @@ mod tests {
             imu_health: None,
             timestamp_ms: 100,
         };
-        loc.update(&input);
+        loc.update(&input).expect("stub update is infallible");
         let est = loc.output();
         assert_eq!(est.pose, Pose::new(1.0, 2.0, 0.5));
         assert_eq!(est.timestamp_ms, 100);

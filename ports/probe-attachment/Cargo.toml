@@ -8,6 +8,7 @@ description = "Attachment Port trait contracts (Conveyor/Lift/Gripper/Manipulato
 
 [dependencies]
 probe-device = { path = "../probe-device" }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

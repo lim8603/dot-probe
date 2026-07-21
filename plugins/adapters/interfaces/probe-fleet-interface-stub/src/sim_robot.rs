@@ -164,6 +164,17 @@ impl SimRobot {
                     });
                 }
             }
+            // `Interrupt` is `#[non_exhaustive]` (ADR-019 semver): a sim
+            // robot that ignores an unknown interrupt keeps moving — stop
+            // instead (fail-safe, same posture as Pause).
+            _ => {
+                self.velocity = 0.0;
+                if self.mode == RobotOperatingMode::Navigating
+                    || self.mode == RobotOperatingMode::Working
+                {
+                    self.mode = RobotOperatingMode::Idle;
+                }
+            }
         }
     }
 

@@ -19,6 +19,7 @@ use thiserror::Error;
 /// Returned from `validate()` on sensor data structs. Consumers treat these
 /// as unrecoverable — data must be discarded and the driver notified.
 #[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum ValidationError {
     /// `angle_min >= angle_max` — the scan has zero or negative angular span.
     #[error("angle_min ({min}) must be < angle_max ({max})")]

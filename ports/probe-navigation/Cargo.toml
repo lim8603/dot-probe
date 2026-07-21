@@ -8,6 +8,7 @@ description = "NavigationPort trait — pluggable robot navigation/path planning
 
 [dependencies]
 probe-robot = { path = "../../core/probe-robot" }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

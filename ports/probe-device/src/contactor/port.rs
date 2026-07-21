@@ -49,6 +49,7 @@ use super::types::{
 /// [`ContactorTelemetry::snapshots`] and
 /// [`super::types::ContactorSnapshot::last_transition_result`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum ContactorCommandError {
     /// The addressed [`ContactorId`] is not in
     /// [`ContactorPort::supported_ids`].

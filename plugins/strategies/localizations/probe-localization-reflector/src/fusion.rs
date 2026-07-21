@@ -16,7 +16,9 @@
 //! - Dynamic TF between SLAM and reflector frames
 //! - Drift correction with absolute anchors
 
-use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality};
+use probe_localization::{
+    LocalizationError, LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
+};
 use probe_robot::Pose;
 
 // ── Configuration ────────────────────────────────────────────────────
@@ -225,13 +227,16 @@ impl LocalizationPort for LocalizationFusion {
             .unwrap_or(50)
     }
 
-    fn update(&mut self, input: &LocalizationInput) {
-        // 1. Update all sources
+    fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
+        // 1. Update all sources. A source that errors this cycle counts as a
+        // lost cycle for selection purposes — fusion itself only fails when
+        // it cannot run at all, so per-source failures degrade instead of
+        // propagating.
         for entry in &mut self.sources {
-            entry.port.update(input);
+            let errored = entry.port.update(input).is_err();
 
             // Track consecutive lost cycles
-            if entry.port.output().quality == PoseQuality::Lost {
+            if errored || entry.port.output().quality == PoseQuality::Lost {
                 entry.consecutive_lost = entry.consecutive_lost.saturating_add(1);
             } else {
                 entry.consecutive_lost = 0;
@@ -243,6 +248,7 @@ impl LocalizationPort for LocalizationFusion {
 
         // 3. Output from selected source
         self.estimate = self.sources[self.active_idx].port.output();
+        Ok(())
     }
 
     fn output(&self) -> LocalizationEstimate {
@@ -269,7 +275,9 @@ fn quality_rank(q: PoseQuality) -> u8 {
     match q {
         PoseQuality::Tracking => 2,
         PoseQuality::Degraded => 1,
-        PoseQuality::Lost => 0,
+        // Lost — and, since `PoseQuality` is `#[non_exhaustive]` (ADR-019
+        // semver), any unknown future level — ranks lowest (trust it least).
+        _ => 0,
     }
 }
 
@@ -304,7 +312,9 @@ mod tests {
         fn interval_ms(&self) -> u64 {
             50
         }
-        fn update(&mut self, _input: &LocalizationInput) {}
+        fn update(&mut self, _input: &LocalizationInput) -> Result<(), LocalizationError> {
+            Ok(())
+        }
         fn output(&self) -> LocalizationEstimate {
             LocalizationEstimate {
                 pose: self.pose,
@@ -347,7 +357,7 @@ mod tests {
             Box::new(FixedQualitySource::new("lost", PoseQuality::Lost, 3.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         assert_eq!(fusion.active_name(), "tracking");
         assert_eq!(fusion.output().quality, PoseQuality::Tracking);
@@ -371,7 +381,7 @@ mod tests {
             )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         // Same quality → first (higher priority) wins
         assert_eq!(fusion.active_name(), "first");
@@ -394,7 +404,7 @@ mod tests {
             )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         assert_eq!(fusion.active_name(), "backup");
         assert_eq!(fusion.output().quality, PoseQuality::Degraded);
@@ -421,11 +431,11 @@ mod tests {
             ..Default::default()
         };
         let mut fusion = LocalizationFusion::new(config, sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         assert_eq!(fusion.active_name(), "A");
         // Even though B is also Tracking, sticky keeps A
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "A");
     }
 
@@ -441,8 +451,9 @@ mod tests {
             fn interval_ms(&self) -> u64 {
                 50
             }
-            fn update(&mut self, _input: &LocalizationInput) {
+            fn update(&mut self, _input: &LocalizationInput) -> Result<(), LocalizationError> {
                 self.cycle += 1;
+                Ok(())
             }
             fn output(&self) -> LocalizationEstimate {
                 let q = if self.cycle < 3 {
@@ -478,13 +489,13 @@ mod tests {
         let mut fusion = LocalizationFusion::new(config, sources);
 
         // First 2 cycles: degrading source is Tracking → stays active
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "degrading");
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "degrading");
 
         // Cycle 3+: degrading → Lost, should switch to backup
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "backup");
     }
 
@@ -512,7 +523,7 @@ mod tests {
 
         // After 3 cycles, always_lost should be timed out → backup selected
         for _ in 0..3 {
-            fusion.update(&make_input());
+            fusion.update(&make_input()).expect("fusion update");
         }
         assert_eq!(fusion.active_name(), "backup");
     }
@@ -529,7 +540,7 @@ mod tests {
             )),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_index(), 1); // B is Tracking
 
         fusion.reset(Pose::new(10.0, 10.0, 0.0));
@@ -549,7 +560,7 @@ mod tests {
             Box::new(FixedQualitySource::new("slam", PoseQuality::Lost, 0.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         let diag = fusion.diagnostics();
         assert_eq!(diag.len(), 2);
@@ -564,7 +575,7 @@ mod tests {
         let sources: Vec<Box<dyn LocalizationPort>> =
             vec![Box::new(StubLocalization::new(Pose::ORIGIN))];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "StubLocalization");
         assert_eq!(fusion.source_count(), 1);
     }
@@ -579,7 +590,9 @@ mod tests {
             fn interval_ms(&self) -> u64 {
                 20
             }
-            fn update(&mut self, _: &LocalizationInput) {}
+            fn update(&mut self, _: &LocalizationInput) -> Result<(), LocalizationError> {
+                Ok(())
+            }
             fn output(&self) -> LocalizationEstimate {
                 LocalizationEstimate {
                     pose: Pose::ORIGIN,
@@ -620,7 +633,7 @@ mod tests {
             ..Default::default()
         };
         let mut fusion = LocalizationFusion::new(config, sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         // Forces index 1 even though index 0 has better quality
         assert_eq!(fusion.active_name(), "forced");
@@ -641,7 +654,7 @@ mod tests {
             ..Default::default()
         };
         let mut fusion = LocalizationFusion::new(config, sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
 
         // Clamped to last valid index (0)
         assert_eq!(fusion.active_name(), "only");
@@ -659,17 +672,17 @@ mod tests {
             Box::new(FixedQualitySource::new("B", PoseQuality::Lost, 2.0, 0.0)),
         ];
         let mut fusion = LocalizationFusion::new(FusionConfig::default(), sources);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "A"); // BestQuality picks A
 
         // Operator override: force B
         fusion.set_policy(FusionPolicy::Selected(1));
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "B");
 
         // Operator releases: back to auto
         fusion.set_policy(FusionPolicy::BestQuality);
-        fusion.update(&make_input());
+        fusion.update(&make_input()).expect("fusion update");
         assert_eq!(fusion.active_name(), "A");
     }
 

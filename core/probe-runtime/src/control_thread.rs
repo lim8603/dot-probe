@@ -428,6 +428,9 @@ fn localization_loop(
         port.interval_ms(),
     );
 
+    // Dedup cycle errors: a misconfigured algorithm errors every tick, and a
+    // 50 ms loop must not turn that into log spam (TASK-152 ③).
+    let mut last_err: Option<String> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
@@ -442,7 +445,22 @@ fn localization_loop(
             imu_health: None,
             timestamp_ms,
         };
-        port.update(&input);
+        match port.update(&input) {
+            Ok(()) => {
+                if last_err.take().is_some() {
+                    tracing::info!("LocalizationThread: {} recovered", port.name());
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if last_err.as_deref() != Some(&msg) {
+                    tracing::warn!("LocalizationThread: {} cycle failed: {msg}", port.name());
+                    last_err = Some(msg);
+                }
+            }
+        }
+        // Publish regardless — output() stays the last valid estimate and its
+        // quality field is the consumer-facing degradation signal.
         tx.send_latest(port.output());
         timer.wait(started);
     }
@@ -469,6 +487,7 @@ fn navigation_loop(
         port.interval_ms(),
     );
 
+    let mut last_err: Option<String> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
@@ -476,7 +495,11 @@ fn navigation_loop(
         while let Ok(cmd) = goal_rx.try_recv() {
             match cmd {
                 NavGoalCommand::SetGoal(goal) => {
-                    port.set_goal(goal);
+                    // The rejection reason used to be silently dropped
+                    // (`set_goal → bool` discarded) — surface it (TASK-152 ③).
+                    if let Err(e) = port.set_goal(goal) {
+                        tracing::warn!("NavigationThread: {} rejected goal: {e}", port.name());
+                    }
                 }
                 NavGoalCommand::Cancel => {
                     port.cancel();
@@ -492,7 +515,20 @@ fn navigation_loop(
             nearest_obstacle: f64::INFINITY,
             timestamp_ms,
         };
-        port.update(&input);
+        match port.update(&input) {
+            Ok(()) => {
+                if last_err.take().is_some() {
+                    tracing::info!("NavigationThread: {} recovered", port.name());
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if last_err.as_deref() != Some(&msg) {
+                    tracing::warn!("NavigationThread: {} cycle failed: {msg}", port.name());
+                    last_err = Some(msg);
+                }
+            }
+        }
         tx.send_latest(port.output());
         timer.wait(started);
     }
@@ -518,6 +554,7 @@ fn perception_loop(
         port.interval_ms(),
     );
 
+    let mut last_err: Option<String> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
@@ -528,7 +565,20 @@ fn perception_loop(
             scan_health: None,
             timestamp_ms,
         };
-        port.update(&input);
+        match port.update(&input) {
+            Ok(()) => {
+                if last_err.take().is_some() {
+                    tracing::info!("PerceptionThread: {} recovered", port.name());
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if last_err.as_deref() != Some(&msg) {
+                    tracing::warn!("PerceptionThread: {} cycle failed: {msg}", port.name());
+                    last_err = Some(msg);
+                }
+            }
+        }
         tx.send_latest(port.output());
         timer.wait(started);
     }

@@ -24,42 +24,38 @@
 //! [`DeviceTask`]: probe-runtime (TASK-082 Phase B)
 
 use crate::device_info::DeviceInfo;
-use std::fmt;
+use thiserror::Error;
 
 // ── DeviceError ────────────────────────────────────────────
 
 /// Error type for device driver operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// failure modes must not be breaking (TASK-152 ② unified on `thiserror`;
+/// the display strings are unchanged).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum DeviceError {
     /// Transport connection is not established.
+    #[error("device not connected")]
     NotConnected,
 
     /// Transport-level communication failure.
+    #[error("transport error: {0}")]
     Transport(String),
 
     /// Device responded with a protocol-level error.
+    #[error("protocol error: {0}")]
     Protocol(String),
 
     /// Operation timed out.
+    #[error("operation timed out")]
     Timeout,
 
     /// Device is in a state that does not permit the operation.
+    #[error("invalid state: {0}")]
     InvalidState(String),
 }
-
-impl fmt::Display for DeviceError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotConnected => write!(f, "device not connected"),
-            Self::Transport(msg) => write!(f, "transport error: {msg}"),
-            Self::Protocol(msg) => write!(f, "protocol error: {msg}"),
-            Self::Timeout => write!(f, "operation timed out"),
-            Self::InvalidState(msg) => write!(f, "invalid state: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for DeviceError {}
 
 // ── DeviceDriver ───────────────────────────────────────────
 

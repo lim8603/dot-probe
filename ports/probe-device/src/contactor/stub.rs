@@ -43,6 +43,7 @@ use super::types::{
 /// incorrect *test harness* usage (e.g., injecting a fault before any
 /// telemetry is cached), not a production driver condition.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum StubInjectionError {
     /// No telemetry frame has been cached yet — call
     /// [`StubContactorBank::try_set_telemetry`] before injecting.

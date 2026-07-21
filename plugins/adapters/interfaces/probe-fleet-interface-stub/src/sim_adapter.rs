@@ -251,7 +251,7 @@ impl FleetInterfacePort for SimAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("state receiver already taken")
+            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
@@ -259,7 +259,7 @@ impl FleetInterfacePort for SimAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("event receiver already taken")
+            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
     }
 
     /// Step the in-process virtual robot so the Fleet runtime can drive a

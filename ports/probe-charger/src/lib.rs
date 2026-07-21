@@ -50,6 +50,7 @@ impl From<String> for ChargerId {
 
 /// Observed lifecycle state of a charge station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ChargerStatus {
     /// Idle and free to accept a robot.
     Available,
@@ -79,6 +80,7 @@ impl ChargerStatus {
 
 /// Desired end state declared by the fleet (state-based command).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ChargeCommand {
     /// Release / keep idle — no robot assigned.
     Idle,
@@ -117,6 +119,7 @@ impl ChargerReadout {
 
 /// Failure from a [`ChargerPort`] command.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum ChargerError {
     /// Station is offline / driver not ready — retry after it reports health.
     #[error("charger unavailable: {0}")]

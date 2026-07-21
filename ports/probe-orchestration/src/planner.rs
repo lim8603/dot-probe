@@ -1,6 +1,7 @@
 //! `PlannerPort` — Task → execution plan (route) conversion.
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use uuid::Uuid;
 
 /// A request to plan a route for an allocated task.
@@ -31,7 +32,10 @@ pub struct ExecutionPlan {
 }
 
 /// Reasons a route could not be produced.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+///
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum PlanError {
     /// No path exists between the endpoints.
     #[error("no route from {origin} to {destination}")]

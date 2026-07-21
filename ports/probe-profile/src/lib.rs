@@ -20,6 +20,7 @@
 ///
 /// See ADR-006 §3 for the original `ControlRuntime<T>` design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ProfileFamily {
     /// Mobile robot — kinematics + localization + navigation + perception.
     /// Uses `MobileProfile` bindings (ADR-006 §3).

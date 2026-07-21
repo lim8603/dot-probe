@@ -16,8 +16,25 @@
 
 use probe_device::{ScanData, SensorHealth};
 use probe_robot::Pose;
+use thiserror::Error;
 
 // ── Shared types ──────────────────────────────────────────────────────
+
+/// Failure surfaced by a perception cycle (TASK-152 ③ — error-free design
+/// left algorithm failures unreportable).
+///
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// failure modes must not be breaking. Downstream must keep a wildcard arm.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum PerceptionError {
+    /// A required input for this algorithm is absent.
+    #[error("required input missing: {what}")]
+    MissingInput { what: &'static str },
+    /// The algorithm itself failed this cycle.
+    #[error("perception algorithm failed: {reason}")]
+    Algorithm { reason: String },
+}
 
 /// Obstacle map update — output of perception algorithms.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,7 +75,11 @@ pub trait PerceptionPort: Send + Sync {
     fn interval_ms(&self) -> u64;
 
     /// Run one cycle of the perception algorithm.
-    fn update(&mut self, input: &PerceptionInput);
+    ///
+    /// # Errors
+    /// [`PerceptionError`] when the cycle could not run. On error the
+    /// previous [`output`](Self::output) stays valid.
+    fn update(&mut self, input: &PerceptionInput) -> Result<(), PerceptionError>;
 
     /// Return the latest perception output. Must be cheap.
     fn output(&self) -> PerceptionOutput;
@@ -107,8 +128,9 @@ impl PerceptionPort for StubPerception {
         100
     }
 
-    fn update(&mut self, input: &PerceptionInput) {
+    fn update(&mut self, input: &PerceptionInput) -> Result<(), PerceptionError> {
         self.out.timestamp_ms = input.timestamp_ms;
+        Ok(())
     }
 
     fn output(&self) -> PerceptionOutput {
@@ -137,7 +159,7 @@ mod tests {
             scan_health: None,
             timestamp_ms: 250,
         };
-        per.update(&input);
+        per.update(&input).expect("stub update is infallible");
         assert_eq!(per.output().timestamp_ms, 250);
     }
 

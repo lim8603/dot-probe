@@ -167,7 +167,6 @@ impl DynamicsModel for MecanumModel {
 #[must_use]
 pub fn create_dynamics_model(model: KinematicsModel, wheelbase: f64) -> Box<dyn DynamicsModel> {
     match model {
-        KinematicsModel::Differential => Box::new(DifferentialModel),
         KinematicsModel::SingleSteer => Box::new(SingleSteerModel {
             min_turning_radius: wheelbase,
         }),
@@ -176,6 +175,11 @@ pub fn create_dynamics_model(model: KinematicsModel, wheelbase: f64) -> Box<dyn 
             max_steer_rate: 2.0,
         }),
         KinematicsModel::Mecanum => Box::new(MecanumModel),
+        // Differential — and, since `KinematicsModel` is `#[non_exhaustive]`
+        // (ADR-019 semver), any unknown drive: rolling out with the wrong
+        // dynamics would plan infeasible trajectories, so the differential
+        // model is the conservative floor (fewest degrees of freedom).
+        _ => Box::new(DifferentialModel),
     }
 }
 
@@ -800,13 +804,16 @@ pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
         KinematicsModel::Mecanum | KinematicsModel::DoubleSteer => {
             costs.push(Box::new(TwirlingCost::default()));
         }
+        // `KinematicsModel` is `#[non_exhaustive]` (ADR-019 semver): an
+        // unknown model gets the base cost stack with no drive-style shaping.
+        _ => {}
     }
     costs
 }
 
 // ── NavigationPort adapter ─────────────────────────────────────────────
 
-use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
+use probe_navigation::{NavigationError, NavigationInput, NavigationOutput, NavigationPort};
 
 /// MPPI-based [`NavigationPort`] implementation.
 ///
@@ -864,11 +871,11 @@ impl NavigationPort for MppiNavigator {
         50
     }
 
-    fn update(&mut self, input: &NavigationInput) {
+    fn update(&mut self, input: &NavigationInput) -> Result<(), NavigationError> {
         let Some(goal) = self.goal else {
             self.last_output.velocity = VelocityCommand::ZERO;
             self.last_output.timestamp_ms = input.timestamp_ms;
-            return;
+            return Ok(());
         };
 
         // Check arrival.
@@ -879,7 +886,7 @@ impl NavigationPort for MppiNavigator {
             self.last_output.goal_reached = true;
             self.last_output.remaining_waypoints = 0;
             self.last_output.timestamp_ms = input.timestamp_ms;
-            return;
+            return Ok(());
         }
 
         let state = [input.pose.x, input.pose.y, input.pose.theta];
@@ -891,17 +898,18 @@ impl NavigationPort for MppiNavigator {
             goal_reached: false,
             timestamp_ms: input.timestamp_ms,
         };
+        Ok(())
     }
 
     fn output(&self) -> NavigationOutput {
         self.last_output.clone()
     }
 
-    fn set_goal(&mut self, goal: Pose) -> bool {
+    fn set_goal(&mut self, goal: Pose) -> Result<(), NavigationError> {
         self.goal = Some(goal);
         self.planner.reset();
         self.last_output.goal_reached = false;
-        true
+        Ok(())
     }
 
     fn cancel(&mut self) {
@@ -1314,7 +1322,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         let out = nav.output();
         assert!(out.velocity.is_stopped(), "no goal → zero velocity");
         assert!(!out.goal_reached);
@@ -1324,7 +1332,7 @@ mod tests {
     fn navigator_with_goal_produces_motion() {
         use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
-        nav.set_goal(Pose::new(2.0, 0.0, 0.0));
+        nav.set_goal(Pose::new(2.0, 0.0, 0.0)).expect("set goal");
         nav.set_path(simple_path());
 
         let input = NavigationInput {
@@ -1333,7 +1341,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         let out = nav.output();
         assert!(out.velocity.linear > 0.0, "should move toward goal");
         assert!(!out.goal_reached);
@@ -1344,7 +1352,7 @@ mod tests {
     fn navigator_detects_arrival() {
         use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
-        nav.set_goal(Pose::new(1.0, 0.0, 0.0));
+        nav.set_goal(Pose::new(1.0, 0.0, 0.0)).expect("set goal");
 
         let input = NavigationInput {
             pose: Pose::new(1.0, 0.0, 0.0), // already at goal
@@ -1352,7 +1360,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         let out = nav.output();
         assert!(out.goal_reached, "should detect arrival");
         assert!(out.velocity.is_stopped());
@@ -1362,7 +1370,7 @@ mod tests {
     fn navigator_cancel_stops() {
         use probe_navigation::NavigationPort;
         let mut nav = make_navigator();
-        nav.set_goal(Pose::new(2.0, 0.0, 0.0));
+        nav.set_goal(Pose::new(2.0, 0.0, 0.0)).expect("set goal");
         assert!(nav.has_goal());
 
         nav.cancel();

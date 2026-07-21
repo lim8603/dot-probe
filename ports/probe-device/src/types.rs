@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 /// Read by algorithm ports each cycle. Written by sensor drivers or
 /// the control thread staleness detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SensorStatus {
     /// Data is fresh and within expected update interval.
     Ok,

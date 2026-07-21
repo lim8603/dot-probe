@@ -24,7 +24,7 @@
 //! - `docs/algorithms/mppi-local-planner.md` §1 (3-Tier 다이어그램)
 
 use probe_math::normalize_angle;
-use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
+use probe_navigation::{NavigationError, NavigationInput, NavigationOutput, NavigationPort};
 use probe_robot::{Pose, VelocityCommand, Waypoint};
 
 // ── Configuration ─────────────────────────────────────────────────────
@@ -474,7 +474,7 @@ impl NavigationPort for NodeLinkNavigator {
         50
     }
 
-    fn update(&mut self, input: &NavigationInput) {
+    fn update(&mut self, input: &NavigationInput) -> Result<(), NavigationError> {
         self.follower.update(&input.pose);
 
         if self.follower.is_finished() {
@@ -484,7 +484,7 @@ impl NavigationPort for NodeLinkNavigator {
                 goal_reached: true,
                 timestamp_ms: input.timestamp_ms,
             };
-            return;
+            return Ok(());
         }
 
         // Generate velocity toward current target.
@@ -525,16 +525,24 @@ impl NavigationPort for NodeLinkNavigator {
             goal_reached: false,
             timestamp_ms: input.timestamp_ms,
         };
+        Ok(())
     }
 
     fn output(&self) -> NavigationOutput {
         self.last_output.clone()
     }
 
-    fn set_goal(&mut self, goal: Pose) -> bool {
+    fn set_goal(&mut self, goal: Pose) -> Result<(), NavigationError> {
         self.goal = Some(goal);
-        // Route must be set separately via set_route() — goal alone is insufficient.
-        !self.follower.is_finished()
+        // Route must be set separately via set_route() — goal alone is
+        // insufficient (same acceptance rule as the old `bool` return, now
+        // with the reason attached).
+        if self.follower.is_finished() {
+            return Err(NavigationError::GoalUnreachable {
+                reason: "no route loaded — call set_route() before set_goal()".to_owned(),
+            });
+        }
+        Ok(())
     }
 
     fn cancel(&mut self) {
@@ -751,7 +759,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         let out = nav.output();
         assert!(out.velocity.linear > 0.0, "should move forward");
         assert!(!out.goal_reached);
@@ -773,7 +781,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         assert!(nav.output().goal_reached);
     }
 
@@ -797,7 +805,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
         assert!(nav.output().velocity.is_stopped());
     }
 
@@ -812,7 +820,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
 
         let p = nav.link_progress();
         assert!(p.progress > 0.0, "should report non-zero progress");
@@ -838,7 +846,7 @@ mod tests {
             nearest_obstacle: f64::INFINITY,
             timestamp_ms: 100,
         };
-        nav.update(&input);
+        nav.update(&input).expect("nav update");
 
         let out = nav.output();
         // Should be moving but at reduced speed (StopAndTurn + Approaching = 0.3 factor).

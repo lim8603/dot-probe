@@ -10,7 +10,9 @@
 //! ```
 
 use probe_device::ScanData;
-use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality};
+use probe_localization::{
+    LocalizationError, LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality,
+};
 use probe_math::coord::local_to_global;
 use probe_robot::Pose;
 
@@ -92,11 +94,12 @@ impl LocalizationPort for ReflectorLocalization {
         self.config.interval_ms
     }
 
-    fn update(&mut self, input: &LocalizationInput) {
-        // 1. Extract LaserScan2D from input
+    fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
+        // 1. Extract LaserScan2D from input — without a 2D scan this
+        // algorithm cannot run at all (distinct from "ran but Lost").
         let Some(ScanData::Scan2D(scan)) = &input.scan else {
             self.estimate.timestamp_ms = input.timestamp_ms;
-            return;
+            return Err(LocalizationError::MissingInput { what: "2D scan" });
         };
 
         // 2. Detect reflectors
@@ -114,7 +117,7 @@ impl LocalizationPort for ReflectorLocalization {
             if self.state == LocState::Tracking {
                 self.state = LocState::Lost;
             }
-            return;
+            return Ok(());
         }
 
         // 3. Match detected reflectors to map landmarks
@@ -179,7 +182,7 @@ impl LocalizationPort for ReflectorLocalization {
             } else {
                 LocState::Tracking
             };
-            return;
+            return Ok(());
         }
 
         // Fallback: use odometry
@@ -194,6 +197,7 @@ impl LocalizationPort for ReflectorLocalization {
         if self.state == LocState::Tracking {
             self.state = LocState::Lost;
         }
+        Ok(())
     }
 
     fn output(&self) -> LocalizationEstimate {
@@ -327,7 +331,12 @@ mod tests {
             imu_health: None,
             timestamp_ms: 100,
         };
-        loc.update(&input);
+        // No scan is now a reported failure (TASK-152 ③) — and the output
+        // still degrades to Lost as before.
+        assert_eq!(
+            loc.update(&input),
+            Err(LocalizationError::MissingInput { what: "2D scan" })
+        );
         assert_eq!(loc.output().quality, PoseQuality::Lost);
         assert_eq!(loc.output().timestamp_ms, 100);
     }
@@ -355,7 +364,7 @@ mod tests {
             imu_health: None,
             timestamp_ms: 200,
         };
-        loc.update(&input);
+        loc.update(&input).expect("empty scan still runs the cycle");
         assert_eq!(loc.output().quality, PoseQuality::Lost);
     }
 

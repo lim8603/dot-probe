@@ -38,6 +38,7 @@ pub struct TrafficContext {
 
 /// The arbiter's verdict for one zone request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TrafficDecision {
     /// Entry permitted (→ `ZoneEntryGranted`).
     Grant {

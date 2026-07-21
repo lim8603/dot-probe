@@ -54,16 +54,29 @@ pub trait FleetInterfacePort: Send + Sync {
 
     /// Take the robot state receiver (position, battery, mode).
     ///
-    /// **One-shot**: the underlying `mpsc::Receiver` is created once at
-    /// construction and handed out here. A second call will return the
-    /// channel for a *new* internal sender, or may panic depending on the
-    /// adapter implementation. Treat this as a `take` semantic — call once
-    /// after construction and hold the receiver for the adapter's lifetime.
+    /// # Contract (normative — TASK-152 ④, ADR-019 semver-stable ports)
+    ///
+    /// **Exactly-once**: the underlying `mpsc::Receiver` is created at
+    /// construction and taken here. The host calls this once per adapter
+    /// instance, during session registration, and holds the receiver for the
+    /// adapter's lifetime.
+    ///
+    /// # Panics
+    ///
+    /// A second call is a host-side contract violation, not a recoverable
+    /// condition: implementations **must panic** (with a message naming the
+    /// method) rather than silently mint a fresh channel — a second receiver
+    /// would split the event stream and lose updates undetectably. Formerly
+    /// the re-call behaviour was implementation-defined ("may panic"); it is
+    /// now pinned so downstream adapters and hosts agree.
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated>;
 
     /// Take the task-event receiver (started, progress, completed, failed).
     ///
-    /// **One-shot**: same `take` semantic as [`subscribe_state`](Self::subscribe_state).
+    /// # Panics
+    ///
+    /// Same exactly-once contract as
+    /// [`subscribe_state`](Self::subscribe_state): a second call must panic.
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent>;
 
     /// Advance any adapter-internal state by `dt_ms` milliseconds.

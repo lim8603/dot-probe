@@ -58,6 +58,7 @@ impl MaintenanceRecord {
 
 /// Failure upserting to a [`MaintenanceStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum MaintenanceError {
     /// The record carried an empty `device_id` — not a valid upsert key.
     #[error("maintenance record has an empty device_id")]

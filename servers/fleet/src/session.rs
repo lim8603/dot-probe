@@ -95,7 +95,10 @@ impl RobotSession {
                     self.snapshot.current_task = None;
                     self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 }
-                RobotTaskEvent::TaskProgress { .. } => {}
+                // Progress and any future event kind (`RobotTaskEvent` is
+                // `#[non_exhaustive]`, ADR-019 semver) leave the snapshot
+                // untouched but are still forwarded to the server.
+                _ => {}
             }
             events.push(event);
         }

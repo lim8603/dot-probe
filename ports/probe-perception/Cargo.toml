@@ -8,6 +8,7 @@ description = "PerceptionPort trait — pluggable robot perception/obstacle dete
 
 [dependencies]
 probe-robot = { path = "../../core/probe-robot" }
+thiserror = { workspace = true }
 probe-device = { path = "../probe-device" }
 
 [lints]

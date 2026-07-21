@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Motor kinematics model variant (`domain_model` §3.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KinematicsModel {
     /// Tractor-style: front steering + rear drive.
     SingleSteer,

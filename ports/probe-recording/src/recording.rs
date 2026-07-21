@@ -15,6 +15,7 @@ use thiserror::Error;
 /// map to native line-protocol field types; `Str` is emitted as a quoted
 /// string field.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum FieldValue {
     /// 64-bit float field.
     Float(f64),
@@ -113,6 +114,7 @@ impl RecordPoint {
 
 /// Failure writing a batch to a [`RecordingSink`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum RecordingError {
     /// A point carried no fields — line protocol requires at least one.
     #[error("record point `{measurement}` has no fields")]

@@ -113,6 +113,15 @@ pub fn interrupt_to_instant_actions(
             blocking_type: BlockingType::Hard,
             action_parameters: vec![],
         },
+        // `Interrupt` is `#[non_exhaustive]` (ADR-019 semver): an interrupt
+        // this mapper does not know cannot be expressed as a specific VDA5050
+        // action — pause the vehicle (fail-safe) rather than drop it.
+        _ => Vda5050Action {
+            action_type: "startPause".into(),
+            action_id: "IA-unknown-interrupt".into(),
+            blocking_type: BlockingType::Hard,
+            action_parameters: vec![],
+        },
     };
 
     Vda5050InstantActions {
@@ -135,6 +144,9 @@ pub fn operating_mode_to_vda5050(mode: RobotOperatingMode) -> (OperatingMode, bo
         RobotOperatingMode::Fault | RobotOperatingMode::Initializing => {
             (OperatingMode::Service, false)
         }
+        // `RobotOperatingMode` is `#[non_exhaustive]` (ADR-019 semver): an
+        // unknown mode maps conservatively — not driving, Service.
+        _ => (OperatingMode::Service, false),
     }
 }
 

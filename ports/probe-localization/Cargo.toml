@@ -9,6 +9,7 @@ description = "LocalizationPort trait — pluggable robot localization algorithm
 [dependencies]
 probe-robot = { path = "../../core/probe-robot" }
 probe-device = { path = "../probe-device" }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

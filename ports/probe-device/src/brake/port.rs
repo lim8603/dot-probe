@@ -59,6 +59,7 @@ use super::types::{BrakeCapability, BrakeId, BrakeState, BrakeTelemetry, Request
 /// [`BrakeTelemetry::snapshots`] and
 /// [`super::types::BrakeSnapshot::last_transition_result`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum BrakeCommandError {
     /// The addressed [`BrakeId`] is not in
     /// [`BrakePort::supported_ids`].
