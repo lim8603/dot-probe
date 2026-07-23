@@ -713,3 +713,29 @@
 ### my_state.md — 참조 세션 로그 #088 (최근9 유지로 이관, 원문 보존)
 
 | #088 | 2026-07-15 | **TASK-058B Done** — 사용자 뷰·users:manage·useCrudEditDialog·Playwright E2E 신설(aria-hidden 버그 발견) · 부트스트랩 admin/admin+예약 사용자명 · Sage 10건 반영. 다음 = TASK-058C |
+
+---
+
+## 이관분 (#106 마무리 하베스트, 2026-07-23)
+
+> R1 규칙: project_state·my_state 완료 서사 최근 3세션 초과분 원문 이관.
+
+### project_state.md — ✅ 완료(#103) (원문 보존)
+
+**✅ 완료(#103) — `.cowork` 상태 문서 다이어트 + 재발방지 규칙(#074 후 2차).** 진단: 매 세션 로딩 ~214 KB 단조증가 · 다세션 Task가 TASK 파일 없이 registry 셀 누적(TASK-137 셀 2,905자, 파일 69 vs 참조 188). 조치: **① 청소(무손실 하베스트 → state_archive `#103 이관분`)** — project_state 67→33 KB · my_state 57→20 KB · task_registry 89→79 KB, 매 세션 로딩 **214→131 KB(−39%)**. **② 비대 Task** — 진행 중 TASK-059 파일 신설(`tasks/TASK-059.md`) · Done 비대 셀 9종(137·058A~E·141·155) 세션 로그 포인터 축약. **③ 재발방지 규칙 교체(변경형, Master 지시)**: `task_registry` §셀 비대 방지 규칙 R2(정리 시점 게이트 = **현재 작업에 맥락이 영향을 주는 Task는 유지**, 종료+기간경과 시만 압축) · `project_state` §작성/유지 R1(완료 서사 최근 3세션 + `마무리` 하베스트) · `CLAUDE.md` 자동화 규칙 2행 변경. 사실 손실 0(특징 문자열 대조) · 테이블 정합 검증. 코드 변경 0. 상세 = 세션 로그 #103.
+
+### project_state.md — AI 핸드오프 메모 #099 (최근3 유지로 이관, 원문 보존)
+
+- **세션 #099 (2026-07-18, TASK-059A 편집기 tracer + ADR-024 명명 + layouts→maps)**: 브리핑 3택 중 **TASK-059**(게이트 해제 직후) 착수. Master 결정 3건 = tracer 요소 **Zone 폴리곤** · D1 명명 **결정+리네임 즉시 실행** · JIT 시안 **신규 프롬프트→Master 제작**. **ADR-024** 3층 명명(배경/`Map`/레이아웃) — 캐노니컬은 이미 `Map` 이었고 **코드만 `layouts` 로 남은 드리프트**였음. 리네임이 명명 규칙의 판별력을 실증(합성 의미의 `layout_integrity`·공유 크레이트 `WorldPackManifest.layout_id` 는 유지). **시안 리뷰가 콘텐츠 결함 발견**: 브리프가 캐노니컬 `ZoneTaxonomy` 미확인 → 시안이 용도축 6종을 그림 → Master 결정으로 **캐노니컬을 용도축으로 개정**(운영자가 실제로 고르는 축). **서버 overlays** 단일 문서 계약 + draft 가드. **클라 편집기 = OL 최초 실채택**. **환경 메모**: E2E 폴리곤 그리기 클릭 간격·도구 전환 힌트 대기·`cargo test` 전 serve.exe 종료. 상세 = 세션 로그 #099.
+
+### my_state.md — 오늘의 세션 Intent #096 (최근10 유지로 이관, 원문 보존)
+
+| #096 | 2026-07-18 | **기준정보 잔여 2종(배경·작업양식) → 9/9 완결** — 스코프 4택(Master=옵션1: 작업양식 풀스택+배경 얇은 카탈로그) → 배경 `BackgroundsView`(순수 클라, world_pack 계보) + 작업양식 풀스택(migration 0018·`job_templates.rs`·`MissionSkeletonEditor` tracer) + 통합 Sage(created_by 소실 수정) | MS-007 / 코드+E2E | 완료 (클라 vitest 67·서버 실DB 전체·E2E 15/15 그린) |
+
+### my_state.md — 최근 결정/작업 메모 #091 (최근3 유지로 이관, 원문 보존)
+
+- **#091 (2026-07-16)**: **Fable 5 아키텍트 리뷰 세션.** 브리핑(TASK-151→058E 제시) 후 Master가 리뷰 모드로 전환. **Master 결정 = 평가 기준 "계획 등재분은 OK"** → 잔존 갭 2건만 조치: TASK-152(ports API 표면 경화 — KB #13 "YAGNI 예외=API 형태 속성" 근거, OQ-DM-002 해소 경로) · TASK-153(Fleet 실시간 계약화 — `FleetUpdate` openapi 밖·`/fleet?robot=` 죽은 딥링크). 문서 정정 4건(domain_model v1.3 등). **트리거 알림: TASK-138·139 도래 중.** 다음(#092) = TASK-151 → 058E 그대로.
+
+### my_state.md — 참조 세션 로그 #089 (최근9 유지로 이관, 원문 보존)
+
+| #089 | 2026-07-15 | **TASK-058C Done** — 시안 J3/J4 리뷰 클린 · 장비 동적 폼(서버 스키마 SSOT)·SW 업로드(서명 검증)·공통 훅 3종·E2E 3종 신설(픽스처 키 실서명) · Sage 10건 확정·8건 반영. 다음 = TASK-058D |

@@ -18,14 +18,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#105 소규모 이월 2건 + 4앵글 리뷰 Done.** ① **편집기 RBAC 읽기전용 E2E** — 읽기전용 UI 는 완비 상태 실측, Operator 시드→UI 로그인→도구 잠금+403 단언 E2E 신설. ② **ports pub struct non_exhaustive 감사** — 전수 인벤토리(~92: 무의미 51·생성자 동반 ~15 분리 이월·무료 9 즉시 적용). ③ **4앵글 리뷰(#103·#104+현세션)** — HIGH 0·**반영 7**(traffic fail-closed floor·reflector 에러 불변·determinism 6-run·스모크 타임아웃·RobotTaskEvent 트립와이어·E2E 시드 창·should_panic 2종)·기각 1. **다음(#106) = 미정 3택 유지**(059B 스트림 B / 솔루션 그룹 / 관제 상세). |
-| 상태 | **Green** — #105 검증 전부 그린: fmt·clippy -D 워크스페이스 · **실DB 워크스페이스 1810/0** · 클라 lint·tsc · **E2E 22/22**(신규 RBAC 포함). **Master 결정 대기 1건: fusion 소스 랭킹**(에러 소스의 동결 quality 우선 — 즉시 강등 vs ride-through). **RSK-014 ①·② 해소**(③ clippy unwrap 게이트만 잔여 — 실드라이버 전). **과거 세션 누적 서사는 [state_archive.md](state_archive.md) 참조.** |
+| 활성 Task | **#106 이월 백로그 A1~A4 청산 + Docker 방침 교정 + 프레임 정합 ADR 신설 Done.** ① **A1 fusion 랭킹 하이브리드**(에러 스트릭 소스 랭킹 강등+timeout 전 폴백 유지 — 동결 Tracking이 live Degraded 영구 격파 해소, `lost_timeout_cycles=0`에서도 안전) ② **A2 plugins 인벤토리 fail-closed 트립와이어**(디스크 14크레이트 vs EXPECTED, 새 크레이트=B2 강제) ③ **A3 Layout Integrity 오버레이 재검증**(promote 게이트=핀 pack AND 오버레이 존재+구조 재검증) ④ **A4 기록 문구 정리**(추적 기록 33건→0, imported_context 보존) ⑤ **ADR-027+TASK-156 프레임 정합 신설**(로봇→CAD SE(2) 강체변환). **다음(#107) = 미정 3택 유지**(059B 스트림 B / 솔루션 그룹 / 관제 상세). |
+| 상태 | **Green** — #106 검증 전부 그린: fmt·clippy -D(영향 3크레이트) · reflector 64/0 · probe-tests 57/0 · **solution DB 전체 스위트 그린**(lib40·auth8·authz2·crud8·e2e1·governance8·lifecycle10·list4·ota4·overlays7·world4 = 0 failed) · 클라 tsc·eslint. **fusion 랭킹 Master 대기 해소**(하이브리드 확정). **RSK-014 ①·② 해소**(③ clippy unwrap 게이트만 잔여). **커밋 대기.** **과거 세션 누적 서사는 [state_archive.md](state_archive.md) 참조.** |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-07-21 |
+| 마지막 갱신일 | 2026-07-23 |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-07-21_002.md (#105) |
+| 참조 세션 로그 | session_2026-07-23_001.md (#106) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -41,7 +41,7 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — MS-007 Solution Client (Green).** #105 = **소규모 이월 2건 청산 + #103·#104 4앵글 리뷰 Done** — 편집기 RBAC 읽기전용 E2E(22/22) · ports pub struct non_exhaustive 감사(무료 9 적용, 생성자 동반 ~15 분리 이월) · 리뷰 반영 7(핵심: traffic 미지 verdict fail-closed floor — 종전 폴백은 침묵 진입이었음 · determinism 6-run 검출력 강화). **잔여 이월 = §이월 백로그 표(상시 휴대) 참조** — 즉시 가능 A1~A4(fusion 랭킹 결정 포함) · 트리거 대기 B1~B6 · 저심각 C1~C3. **#106 = 스트림 B / 솔루션 그룹 / 관제 상세 3택 — 셋 다 게이트 없음**. 아래 구 서사(#091)는 이력 참고용.
+**Build Phase — MS-007 Solution Client (Green).** #106 = **이월 백로그 A1~A4 전건 청산 + Docker 방침 교정 + 프레임 정합 설계 확정** — A1 fusion 랭킹 하이브리드(동결 소스 격파 해소) · A2 plugins 인벤토리 fail-closed 트립와이어 · A3 Layout Integrity 오버레이 재검증 · A4 기록 문구 정리(추적 33건→0) · **ADR-027+TASK-156** 로봇↔CAD 프레임 정합(SE(2) 강체변환, MS-012) 신설. Docker/DB는 이제 AI 직접 실행(VSCode 확장·#104 교정). **잔여 이월 = §이월 백로그 표(상시 휴대) 참조** — 트리거 대기 B1~B6 · 저심각 C1~C3 · 신규 TASK-156. **#107 = 스트림 B / 솔루션 그룹 / 관제 상세 3택 — 셋 다 게이트 없음**.
 
 **(이력) #091 = Fable 5 아키텍트 종합 리뷰 세션**(Master 지시, 코드 변경 0). 평가 축 = SDK 확장성·알고리즘/로봇 모델 제작·진행 적절성, **기준 = "계획 등재분은 OK"**(Master). 판정: 미완성분 대부분이 등재된 마일스톤의 미도래분 — 계획과 코드가 정합. **계획 밖 갭 2건만 잔존 → 등재**: ① TASK-152 ports API 표면 경화(#[non_exhaustive] 부재·에러 6갈래·알고리즘 포트 무오류 설계·subscribe 계약 — ADR-019 "ports=semver 안정" 이행 장치, 트리거=첫 실어댑터 전) ② TASK-153 Fleet 실시간 계약화(`FleetUpdate` openapi 밖+WS 무검증 캐스트+proto 미소비+`/fleet?robot=` 죽은 딥링크, 트리거=관제 상세 전). **문서 정정 4건**: domain_model v1.3(§1 구 트리 잔재→ADR-016 실측) · ADR-019/가이드 Profile B·D stale · tech_stack MQTT 미도입 표기 · MS-002 범위 주기. KB #13(YAGNI 예외=API 형태 속성). **트리거 알림**: TASK-138·139 착수 시점 도래 중(신규 결정 불요). 직전 #090 = TASK-058D Done(Pattern B 2종, Sage 9건 반영, 클라 67·E2E 8/8). **다음 = TASK-151 → 058E**(변동 없음). 과거 서사는 [state_archive.md](state_archive.md).
 
@@ -82,7 +82,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#106) — 미정, 브리핑.** 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(선행 전부 해소 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리). 이월·결정 대기 전체는 아래 **§이월 백로그 표**(상시 휴대 — Master 가 보고 그때그때 지시).
+**⭐ 다음 시작점(#107) — 미정, 브리핑.** 3방향 전부 게이트 없음: ① **TASK-059B 스트림 B — 배경 파이프라인**(임포트 위저드 시안 `BackgroundImportWizard` 리뷰 클린 — 구현 시 확정 1건: 일괄 지정 '나머지'=미매핑 레이어만) ② **솔루션 그룹**(비교/배포 — 신규 패턴, JIT 시안 판단) ③ **관제 상세 착수**(선행 전부 해소 — 남은 선행성 이월은 robot_id↔serial 매핑뿐, 관제 세션 안에서 처리). 이월·결정 대기 전체는 아래 **§이월 백로그 표**(상시 휴대 — Master 가 보고 그때그때 지시). **미커밋: #106 변경분(성격별 분리 커밋 대기).**
 
 ### 이월 백로그 표 (상시 휴대 — #105 신설, Master 지시)
 
@@ -92,20 +92,19 @@
 
 | # | 항목 | 내용 | 출처 |
 |---|------|------|------|
-| A1 | **fusion 소스 랭킹 결정** | 에러 중 소스의 동결 quality 가 살아있는 백업보다 우선(기본 ~1초, `lost_timeout_cycles=0`이면 영구) — 즉시 강등 vs ride-through **설계 결정 + 반영** | #105 리뷰 |
-| A2 | 트리거 구조화 제안 | plugins 크레이트 인벤토리 fail-closed 테스트 — 새 드라이버 크레이트 추가 시 깨지며 B2 묶음 처리를 강제("새 크레이트 추가"류 트리거는 문서가 자동으로 안 열리는 클래스) | #105 논의 |
-| A3 | Layout Integrity 실검사 | promote 게이트의 실검사 항목 확장 | #092 |
+| — | **A1~A4 전건 해소(#106)** — A1 fusion 랭킹(하이브리드 확정·구현) · A2 인벤토리 트립와이어(신설) · A3 Layout Integrity 오버레이 재검증(구현) · A4 기록 문구 정리(완료). 현재 즉시 착수 항목 없음. | 해소 완료 | #106 |
 
 **트리거 대기 (도래 시 해당 세션이 흡수)**
 
 | # | 항목 | 트리거 | 출처 |
 |---|------|--------|------|
 | B1 | TASK-152 ⑤ — `advance` 거취 + async-native 전환 ADR | TASK-142(첫 실어댑터) 전 | #104 |
-| B2 | **실드라이버 전 묶음** — TASK-140 clippy unwrap 게이트(RSK-014 ③) · ports 생성자 동반 non_exhaustive ~15곳 · 센서 출력 struct 생성자 선제 제공 · IoSignalValue 등 enum 비대칭 | 첫 실드라이버/실어댑터 착수 전 | #104·#105 감사 |
+| B2 | **실드라이버 전 묶음** — TASK-140 clippy unwrap 게이트(RSK-014 ③) · ports 생성자 동반 non_exhaustive ~15곳 · 센서 출력 struct 생성자 선제 제공 · IoSignalValue 등 enum 비대칭 | 첫 실드라이버/실어댑터 착수 전 — **A2 인벤토리 트립와이어(#106)가 새 plugin 크레이트 추가 시 자동 발화해 이 묶음으로 안내**(`core/probe-tests/src/plugin_inventory.rs`) | #104·#105 감사 |
 | B3 | robot_id↔serial 런타임 매핑 | 관제 상세 세션 내 | #101 |
 | B4 | ZoneTaxonomy 구 저장 태그(alias/변환/드롭 결정) | `load_world_model` 배선 시 | #102 |
 | B5 | TASK-146 모델 상세화(시각 DAG 등) + PackRef Approved 서버 검증 | 모델 상세화 착수 시 | #096 |
 | B6 | TASK-139 async 결정론 하네스 | MS-006 본격 착수 시 | #104 |
+| B7 | **TASK-156 로봇↔CAD 프레임 정합**(ADR-027) + 후속(무효 정합 pose 품질 강등 A1 연결 · 동적 드리프트 보정 · 3D) | MS-012 착수 시 | #106 |
 
 **저심각·기록 (지시 시에만)**
 
@@ -115,11 +114,11 @@
 | C2 | TASK-134 고급 traffic(priority/예약/head-on) · TASK-104 실드라이버 후속(FINETECH/In2Power·Releasing 타임아웃·opportunity charging) · fleet e2e 헬퍼 추출 · TASK-049 리뷰 노트 3건 · TASK-130 struct de-sim | my_state 장기 이월 |
 | C3 | #097 리뷰 백로그 잔존(C1 서버 CRUD 스캐폴드·C2 MasterFormDialog·C3 CrudTable 제네릭·C4 경로 타입·D2/D3) · 2차 백로그 트리(34건·★14) | state_archive·#086 |
 
+**✅ 완료(#106) — 이월 백로그 A1~A4 청산 + Docker 방침 교정 + 프레임 정합 ADR 신설.** Master 지시("트리거 대기 말고 A1~A4"). 결정 3건(AskUserQuestion): A1=하이브리드 / A3=얇은 슬라이스 / A4=전체 문구 정리. **① A1 fusion 랭킹 하이브리드**(`fusion.rs`): 에러 스트릭(`consecutive_lost>0`) 소스를 랭킹에서 rank 0 강등(살아있는 소스 못 이김)하되 timeout 전까진 후보 유지(전소스 다운 시 최고우선 동결 pose 폴백). `effective_rank` 자유함수+`select_best_quality`·`select_sticky` 반영. **종전 버그**: 동결 Tracking(rank 2)이 live Degraded(rank 1)를 이기고, `lost_timeout_cycles=0`이면 영구 — 이제 안전. 신규 테스트 3종. **② A2 plugins 인벤토리 fail-closed**(`core/probe-tests/src/plugin_inventory.rs`): 디스크 14크레이트 vs EXPECTED 집합+members 교차, 새 크레이트=실패로 B2 안내(무방비 트리거 구조화). **③ A3 Layout Integrity**(`solutions::promote`): layout_integrity=핀 pack AND 오버레이 존재+구조 재검증(`overlays::validate` pub(crate) 재사용). 신규 테스트 2종(존재 요구·SQL주입 방어심층). **④ A4 기록 문구 정리**: 추적 파일 33건→0(코드+설계/요구/ADR+로그+state 문서). imported_context는 gitignored 봉인 원문이라 보존(Master 지시). **⑤ ADR-027+TASK-156 프레임 정합**: A1 문의 중 Master가 좌표계 정합 상기→별개 주제 확인(A1=소스 선택, 이건 프레임 변환)→"지금 설계로 확정"→로봇 프레임→CAD 기준 프레임 정적 SE(2) 강체변환(스케일 1 고정·N점 대응·점별 평균·폐형 Umeyama·순수 적용, fusion 전·A1과 직교). MS-012 Planned. **Docker 방침 교정**: VSCode 확장(대화형)=AI 직접 실행, 샌드박스만 부탁(#104 과잉 일반화 정정, 메모리+my_state 갱신). **검증**: fmt·clippy -D(영향 3크레이트) · reflector 64/0 · probe-tests 57/0 · **solution DB 전체 그린**(lifecycle 10 신규 2 포함, 0 failed) · 클라 tsc·eslint. **DB 실행이 컴파일 못 잡는 형식 결함 적발**: seed_overlay가 overlay PUT `{"data":{...}}` 봉투 누락→422, 수정 후 그린. **커밋 대기.**
+
 **✅ 완료(#105) — 소규모 이월 2건 + 4앵글 리뷰.** Master 지시(#103·#104 확인 → 소규모 2건 → 변경분 리뷰). **① 편집기 RBAC 읽기전용 E2E**: 클라 읽기전용 UI 는 완비 상태 실측(`usePermission('solution:write')` 도구 잠금·저장 부재·캡션) — Operator 시드(admin API)→빈 storageState UI 로그인→도구 레일 잠금·403 단언 E2E 신설. **② ports pub struct non_exhaustive 감사**: 전수 ~92 — 무의미 51(private 필드) · 생성자 동반+호출부 대량 수정 ~15 분리 이월(실드라이버 전) · **무료 9 즉시 적용**(ChargerReadout+new·Capabilities·MaintenanceRecord·RecordPoint·MaintenanceCounters+new·MountingPosition·IoMap·JoyStick·JoyTriggers). **③ 4앵글 리뷰**(`e57b432..HEAD`+작업 트리, 병렬 파인더→상위 교차 검증): HIGH 0 · **반영 7** — traffic 미지 verdict **fail-closed floor**(종전 `_=>{}` 는 Pause 미발행=침묵 진입, 주석과 정반대였음 — Grant 미수신 요청자 전원 pause) · reflector 에러 시 estimate 완전 불변(동결 pose 신선 위장 차단) · determinism **6-run**(2-run 검출력 ~50% 보완)+ZM 경합 단언 · 실소켓 스모크 10s 타임아웃(CI 행 방지) · RobotTaskEvent in-crate 전수 match **트립와이어**(종결성 variant 침묵 흡수 방지) · E2E 시드 부분 실패 잔여물 창 폐쇄 · subscribe exactly-once should_panic 2종 · **기각 1**(set_goal has_goal 주장 — 556행 미확인 오탐). **검증**: fmt·clippy -D · **실DB 1810/0** · 클라 lint·tsc · **E2E 22/22**(1차에서 셀렉터 strict 중복 1건 → `.first()`). Docker 는 Master 직접 기동(#104 교훈 준수).
 
 **✅ 완료(#104) — 지속 이월 일괄 청산 스위프 (5묶음).** Master "지속 이월 한번에" 질의 → AI 판정(게이트 미도래 3건 제외 5묶음 가능) 승인, 결정 2건(152-⑤ 분리 이월 / **sans-IO 규율 채택 → ADR-026**). **① TASK-139**: `servers/fleet/tests/determinism.rs` — sync FleetServer+ScriptedPort(핀 UUID) 동일 스크립트 2회 → UUID 첫등장 정규화 후 이벤트 로그 diff=0(미션+동시 충전 2·ZM 경합 시나리오). CI 자동 편입(실DB 불요). **실비결정 발견·수정**: energy_tick `charge_assignments.keys()` HashMap 순회 → 정렬. **② TASK-152 ①~④**: non_exhaustive=에러 13종+도메인 enum 24곳+KinematicsModel(낙진 wildcard 9곳 보수적 폴백 — 미지 Interrupt=정지·미지 TrafficDecision=비허가 등; **의도 제외**=device 상태기계 enum·pub struct) · DeviceError/AttachmentError thiserror 전환 · 3포트 update→Result+set_goal 사유 채널 · subscribe exactly-once panic 규범화. **③ 클라 공통화**: CrudEditFormDialog(8-prop 배선 흡수, common `crud.lastEdited` 신설)·CrudConfirmDeleteDialog·MasterDetailShell → 10곳 전환, locale 중복 키 21개 제거. 정당 스킵=WorkInstructionsView(edit 비기반)·SolutionsView 폼(생성 전용). **④** governance 실소켓 스모크(audit ip=실peer 고정) **⑤** TargetDeviceType 소급 무영향 기록(레거시 0건 실측, doc 주석 → openapi 누수로 일반 주석 전환 — 드리프트 가드가 적발). **검증**: fmt·clippy -D · 실DB 워크스페이스 **1807/0** · 클라 build·lint·vitest 71 · **E2E 21/21**. **환경**: Docker afunix 좀비 소켓(오류 1920) — 원인=AI 샌드박스 셸에서 Docker Desktop 실행, 재부팅 해소. **교훈: Docker Desktop 은 Human 이 직접 실행.**
-
-**✅ 완료(#103) — `.cowork` 상태 문서 다이어트 + 재발방지 규칙(#074 후 2차).** 진단: 매 세션 로딩 ~214 KB 단조증가 · 다세션 Task가 TASK 파일 없이 registry 셀 누적(TASK-137 셀 2,905자, 파일 69 vs 참조 188). 조치: **① 청소(무손실 하베스트 → state_archive `#103 이관분`)** — project_state 67→33 KB · my_state 57→20 KB · task_registry 89→79 KB, 매 세션 로딩 **214→131 KB(−39%)**. **② 비대 Task** — 진행 중 TASK-059 파일 신설(`tasks/TASK-059.md`) · Done 비대 셀 9종(137·058A~E·141·155) 세션 로그 포인터 축약. **③ 재발방지 규칙 교체(변경형, Master 지시)**: `task_registry` §셀 비대 방지 규칙 R2(정리 시점 게이트 = **현재 작업에 맥락이 영향을 주는 Task는 유지**, 종료+기간경과 시만 압축) · `project_state` §작성/유지 R1(완료 서사 최근 3세션 + `마무리` 하베스트) · `CLAUDE.md` 자동화 규칙 2행 변경. 사실 손실 0(특징 문자열 대조) · 테이블 정합 검증. 코드 변경 0. 상세 = 세션 로그 #103.
 
 **🆕 이전 완료 서사 / 열린 백로그:** #102 완료 서사 = [state_archive.md](state_archive.md) `#105 이관분`. #101 = `#104 이관분`. #099~#073 완료 서사·#097 리뷰 백로그(11건)·부트스트랩/후속 이월 메모 = `#103 이관분` + 각 세션 로그. 현재 활성분은 위 §다음 시작점(#106)·§활성 Task 요약.
 
@@ -128,10 +127,10 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **세션 #106 (2026-07-23, 이월 백로그 A1~A4 청산 + 프레임 정합 ADR)**: A1 fusion 하이브리드·A2 인벤토리 트립와이어·A3 오버레이 재검증·A4 기록 문구 정리·ADR-027/TASK-156 신설 — 상세는 위 ✅완료(#106). **핵심 교훈**: ① **Docker/DB는 VSCode 확장에선 AI 직접 실행**(#104 "금지"는 샌드박스 한정 과잉 일반화 — Master 교정, 메모리 [[docker-desktop-no-ai-shell]] 갱신). ② **실DB 실행이 컴파일 못 잡는 형식 결함 적발**(overlay PUT `{"data":{...}}` 봉투 누락→422) — 계약 있는 엔드포인트 테스트는 봉투 형식까지 실행 검증. ③ A1(소스 랭킹)과 프레임 정합(ADR-027 좌표 변환)은 **직교 층** — 정합이 랭킹보다 선행(정합 틀리면 랭킹 옳아도 pose 틀림). ④ fusion 동결 소스 격파는 랭킹 강등+폴백 유지 하이브리드로, `lost_timeout_cycles=0`에서도 안전. **다음(#107) = 미정 3택**(059B 스트림 B/솔루션 그룹/관제 상세).
 - **세션 #105 (2026-07-21, 소규모 이월 2건 + 4앵글 리뷰)**: RBAC E2E·non_exhaustive 무료 9 적용·리뷰 반영 7 — 상세는 위 ✅완료(#105). **핵심 교훈**: ① 리뷰 파인더의 "보수적 폴백" 판정은 **정지 메커니즘까지 추적해야** 한다 — 로봇은 Pause 를 받아야 멈추므로 "무시" 폴백은 침묵 진입이었다(두 앵글이 "일치" 오판, 한 앵글만 메커니즘 추적으로 발견). ② in-process 2-run 결정론 비교는 검출력이 확률적(소형 맵 ~50%) — N-run 전일치가 관용구. ③ 이월 트리거 중 "새 크레이트 추가"류(실드라이버 전 묶음)는 어떤 문서도 자동으로 열리지 않는 클래스 — 인벤토리 fail-closed 테스트로 구조화하는 제안 계류 중. **다음(#106) = 미정 3택 + fusion 랭킹 Master 결정.**
 - **세션 #104 (2026-07-21, 지속 이월 일괄 청산 스위프)**: 5묶음 청산(139 결정론 CI·152 ①~④·클라 공통화·실소켓 스모크·소급 기록) — 상세는 위 ✅완료(#104). **환경 메모**: ① **Docker Desktop 을 AI 셸에서 실행 금지** — 샌드박스 권한으로 생성된 afunix 소켓이 오류 1920 좀비가 되어 이후 기동을 연쇄 차단(재부팅만이 해소, 실패 기동마다 좀비 증식). Human 이 직접 실행할 것. ② doc 주석은 utoipa description 으로 누수(#097 재확인) — 내부 유지보수 기록은 `//` 일반 주석에. ③ E2E serve 기동 env = DATABASE_URL·JWT_SECRET·OTA_PUBLIC_KEY(픽스처 032fcd…)·BOOTSTRAP admin/admin, `cargo test` 전 serve.exe 종료(파일 잠금). **설계 메모**: non_exhaustive 낙진 wildcard 는 항상 보수적 폴백(정지·비허가·Error 모드) — determinism gate 와 클라 공통화 래퍼는 후속 뷰/플러그인의 기본 관용구.
-- **세션 #099 (2026-07-18, TASK-059A 편집기 tracer + ADR-024 명명 + layouts→maps)**: 브리핑 3택 중 **TASK-059**(게이트 해제 직후) 착수. Master 결정 3건 = tracer 요소 **Zone 폴리곤** · D1 명명 **결정+리네임 즉시 실행** · JIT 시안 **신규 프롬프트→Master 제작**. **ADR-024** 3층 명명(배경/`Map`/레이아웃) — 캐노니컬은 이미 `Map` 이었고 **코드만 `layouts` 로 남은 드리프트**였음. 리네임이 명명 규칙의 판별력을 실증(합성 의미의 `layout_integrity`·공유 크레이트 `WorldPackManifest.layout_id` 는 유지). **시안 리뷰가 콘텐츠 결함 발견**: 브리프가 캐노니컬 `ZoneTaxonomy` 미확인 → 시안이 용도축 6종을 그림 → Master 결정으로 **캐노니컬을 용도축으로 개정**(운영자가 실제로 고르는 축). **서버 overlays** 단일 문서 계약 + draft 가드. **클라 편집기 = OL 최초 실채택**. **환경 메모**: E2E 에서 폴리곤 그리기는 클릭 간격 필요(연속 클릭=더블클릭 병합) + 도구 전환은 힌트 문구로 대기(첫 클릭이 Draw 부착 전에 떨어짐) + `cargo test` 전 백그라운드 `serve.exe` 종료 필요(파일 잠금). 상세 = 세션 로그 #099.
-- **그 이전(#098, #097, #033~#068) 핸드오프·재개지점 상세는 [state_archive.md](state_archive.md) (`#105 이관분`·`#104 이관분` 포함).**
+- **그 이전(#099, #098, #097, #033~#068) 핸드오프·재개지점 상세는 [state_archive.md](state_archive.md) (`#106 이관분`·`#105 이관분`·`#104 이관분` 포함).**
 
 ---
 
@@ -164,7 +163,7 @@
 
 ## 최근 승인된 결정
 
-> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~026** (ADR-013 = Superseded by ADR-016). **최근: ADR-026(#104) sans-IO 도메인 전이 규율 — 신규 전이 코드=순수 `step(state,input)→(state',events)` 기본값, 소급 없음, TASK-139 게이트가 최후 방어선.** 직전: **ADR-025(#101) Fleet 실시간 채널 utoipa 편입 · ADR-024(#099) 배경/`Map`/레이아웃 3층 명명 — `layouts` 식별자 폐기, #097 백로그 D1 해소, 서버·클라 리네임 동반(별칭 없음).** 직전: **ADR-023(#098) 맵 렌더링 엔진 = OpenLayers 단일(MapLibre 대체) — 개념설계 OL 선정을 ADR 없이 뒤집은 2026-03-31 반전 정정, TASK-138 스파이크 실측 근거, 결정범위=실내 비지리 CAD.** 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-021·ADR-022 + ADR-002 Amendment(#083, 작업 명령 도메인) — ADR-021(Order/Mission/Task 3-tier + L0~L4 + VDA5050 3.0 경계 + StepKind 고정/지시 + 신규 JobTemplate·MissionGroup) · ADR-022(크로스맵 미션, "CAD당 단일 라이브"→"관제 연결" 정정) · ADR-002 Amendment(능력 원천=factsheet + Capacity 정량 층). 캐노니컬 domain_model/ui_spec/ia_map 편입은 TASK-141. 직전 ADR-020(#080) Layout/Solution/Bundle.**
+> ADR 전체 목록·상태·번복(hard-reset/supersede) 이력은 **[adr_registry.md](../03_design_artifacts/adr_registry.md)** 단일 소스에서 관리한다. 현재 등록: **ADR-001~027** (ADR-013 = Superseded by ADR-016). **최근: ADR-027(#106) 로봇→CAD 프레임 정적 정합 — N-점 대응 SE(2) 강체변환(스케일 1 고정)·점별 평균·폐형 최소제곱·순수 변환 적용(fusion 전 단계, A1과 직교). 구현=TASK-156(MS-012). 동적 드리프트·3D는 후속.** 직전: **ADR-026(#104) sans-IO 도메인 전이 규율 — 신규 전이 코드=순수 `step(state,input)→(state',events)` 기본값, 소급 없음, TASK-139 게이트가 최후 방어선.** 직전: **ADR-025(#101) Fleet 실시간 채널 utoipa 편입 · ADR-024(#099) 배경/`Map`/레이아웃 3층 명명 — `layouts` 식별자 폐기, #097 백로그 D1 해소, 서버·클라 리네임 동반(별칭 없음).** 직전: **ADR-023(#098) 맵 렌더링 엔진 = OpenLayers 단일(MapLibre 대체) — 개념설계 OL 선정을 ADR 없이 뒤집은 2026-03-31 반전 정정, TASK-138 스파이크 실측 근거, 결정범위=실내 비지리 CAD.** 이 표는 stale 중복이라 제거(#074) — 상세는 registry → `adrs/ADR-*.md`. **최근: ADR-021·ADR-022 + ADR-002 Amendment(#083, 작업 명령 도메인) — ADR-021(Order/Mission/Task 3-tier + L0~L4 + VDA5050 3.0 경계 + StepKind 고정/지시 + 신규 JobTemplate·MissionGroup) · ADR-022(크로스맵 미션, "CAD당 단일 라이브"→"관제 연결" 정정) · ADR-002 Amendment(능력 원천=factsheet + Capacity 정량 층). 캐노니컬 domain_model/ui_spec/ia_map 편입은 TASK-141. 직전 ADR-020(#080) Layout/Solution/Bundle.**
 
 ---
 
