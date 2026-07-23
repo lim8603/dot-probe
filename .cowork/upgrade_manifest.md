@@ -8,11 +8,21 @@
 
 | 항목 | 내용 |
 |------|------|
-| Version | 1.1.0 |
-| From | 1.0.0 |
+| Version | 1.2.0 |
+| From | 1.1.0 |
 | 날짜 | 2026-07-23 |
-> 이 프로젝트(Probe)는 dot-cowork `v1.1.0`을 적용 완료한 상태다.
+> 이 프로젝트(Probe)는 dot-cowork `v1.2.0`을 적용 완료한 상태다.
 > 아래 `## 파일 분류`(ADD 표)는 최초 1.0.0 신규 설치 기준선 기록이며, 신규 도입 시 참조용이다.
+
+### 1.2.0 적용 기록 (from 1.1.0, 2026-07-23)
+
+> P2 온보딩·결정 무결성·강제 계층. Probe는 F-09(결정 반전 감지)의 실사례(ADR-023 맵 엔진 반전) 발원지다.
+
+| 파일 | 처리 | 결과 |
+|------|------|------|
+| `01_cowork_protocol/onboarding_runbook.md` | ADD | 신규 런북(F-08) |
+| `01_cowork_protocol/decision_authority_matrix.md` | MERGE | §결정 반전·드리프트 감지(F-09) 삽입(기존 §협업 실행 모드·§운영 룰 보존) |
+| `cowork.md` · `session_protocol.md` · `tooling_environment_guide.md` · `document_role_inventory.md` | REPLACE | 1.1.0과 동일했으므로 1.2.0으로 교체(F-08 등재·F-09 트리거·F-10 강제 훅 반영) |
 
 ### 1.1.0 적용 기록 (from 1.0.0, 2026-07-23)
 
