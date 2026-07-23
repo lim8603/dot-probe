@@ -8,12 +8,24 @@
 
 | 항목 | 내용 |
 |------|------|
-| Version | 1.0.0 |
-| From | 0.0.0 |
-| 날짜 | 2026-03-21 |
-> `From = 0.0.0`은 "이 프레임워크가 아직 설치되지 않은 상태"를 뜻한다.
-> 즉, `v1.0.0` 매니페스트는 **신규 프레임워크 기준선 설치용**으로 해석한다.
-> 이미 임의의 `.cowork/` 구조가 존재하는 프로젝트에 도입할 때는 자동 업그레이드가 아니라 **마이그레이션**으로 취급하고 Human 확인을 거친다.
+| Version | 1.1.0 |
+| From | 1.0.0 |
+| 날짜 | 2026-07-23 |
+> 이 프로젝트(Probe)는 dot-cowork `v1.1.0`을 적용 완료한 상태다.
+> 아래 `## 파일 분류`(ADD 표)는 최초 1.0.0 신규 설치 기준선 기록이며, 신규 도입 시 참조용이다.
+
+### 1.1.0 적용 기록 (from 1.0.0, 2026-07-23)
+
+> Probe는 1.1.0 P0(F-00~F-03)의 **발원지**다(#103 R1/R2 다이어트 · #105 이월 백로그 SSOT · state_archive). 따라서 이번 적용의 실질 신규분은 F-00 + P1(F-04~F-07)이다.
+
+| 파일 | 처리 | 결과 |
+|------|------|------|
+| `06_evolution/state_archive.md` | SKIP | 이미 자체 도입분 존재(보존) |
+| `01_cowork_protocol/role_realization.md` | ADD | 신규(F-07) |
+| `06_evolution/retrospective.md` | MERGE | §4 Framework Back-Port Queue 신설(F-00) |
+| `06_evolution/project_state.md` | MERGE | `협업 실행 모드 = solo` 필드 추가(F-06). 이월 백로그·R1/R2는 이미 있음 |
+| `01_cowork_protocol/decision_authority_matrix.md` | MERGE | 협업 실행 모드 섹션 삽입(기존 §운영 룰 보존) |
+| `cowork.md` · `session_protocol.md` · `tooling_environment_guide.md` · `document_role_inventory.md` | REPLACE | 1.0.0 baseline과 동일했으므로 1.1.0으로 교체(F-01/04/05 등 반영) |
 
 ---
 
