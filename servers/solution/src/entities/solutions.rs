@@ -562,7 +562,9 @@ async fn clone_solution(
 ///
 /// Check evaluation today:
 /// - `layout_integrity`: the pinned world pack exists and belongs to the
-///   pinned map (overlay-collision checks arrive with the layout editor).
+///   pinned map, AND the solution has a saved overlay whose geometry still
+///   passes structural validation (A3 — #106; the layout editor has landed, so
+///   the gate re-checks the overlay the promote path previously deferred).
 /// - `compatibility`: every pinned SW package id exists.
 /// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
@@ -599,16 +601,30 @@ async fn promote(
     // The two real checks are independent reads — evaluate them concurrently
     // (TASK-154 ⑤); the MS-006 engines will slot in as further join arms.
     let layout_integrity = async {
-        ApiResult::Ok(
-            sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM world_packs
-                  WHERE world_pack_hash = $1 AND map_id = $2)",
-            )
-            .bind(&current.world_pack_hash)
-            .bind(current.map_id)
-            .fetch_one(&state.pool)
-            .await?,
+        // (a) the pinned pack exists and belongs to the pinned map.
+        let pack_ok = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM world_packs
+              WHERE world_pack_hash = $1 AND map_id = $2)",
         )
+        .bind(&current.world_pack_hash)
+        .bind(current.map_id)
+        .fetch_one(&state.pool)
+        .await?;
+
+        // (b) the solution has a saved overlay whose geometry still passes
+        // structural validation. A solution with no layout, or one whose stored
+        // geometry no longer meets the current structural invariants (e.g.
+        // rules tightened after it was written), must not go live (A3 — #106).
+        let overlay_data =
+            sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let overlay_ok = overlay_data
+            .as_ref()
+            .is_some_and(|data| super::overlays::validate(data).is_ok());
+
+        ApiResult::Ok(pack_ok && overlay_ok)
     };
     let (layout_integrity_passed, compatibility_passed) = tokio::try_join!(
         layout_integrity,

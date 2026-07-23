@@ -162,7 +162,11 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
 ///
 /// 아는 컬렉션 5종(zones·nodes·links·anchors·equipments)만 검증하고, 그 밖의
 /// 키는 통과시킨다 — 봉투는 열려 있고 클라이언트도 모르는 키를 보존한다.
-fn validate(data: &Value) -> Result<(), ApiError> {
+///
+/// `pub(crate)`: promote 게이트(`solutions::promote`)가 라이브 전환 직전 저장된
+/// 오버레이 기하를 같은 규칙으로 재검증한다(A3 — #106). 쓰기 시점과 게이트가
+/// 단일 정의를 공유해, 검증 규칙이 조여질 때 둘이 조용히 어긋나지 않게 한다.
+pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     let obj = data
         .as_object()
         .ok_or_else(|| ApiError::Validation("overlay data must be an object".to_owned()))?;

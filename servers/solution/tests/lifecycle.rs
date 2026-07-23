@@ -42,6 +42,27 @@ struct Sol {
     hash: String,
 }
 
+/// Save a minimal valid overlay so the solution can clear the layout-integrity
+/// gate (A3 — #106: promote now requires a saved, structurally valid overlay).
+/// The overlay row cascades away with the solution, so no extra teardown.
+async fn seed_overlay(fx: &Fixture, id: &str) {
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({
+            "data": {
+                "zones": [
+                    { "id": "z1", "name": "work-area", "taxonomy": "work",
+                      "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] }
+                ]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed overlay");
+}
+
 async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     let hash = seed_world_pack(&fx.pool).await;
     let map_id: Uuid =
@@ -64,10 +85,9 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     assert_eq!(sol["state"], "Created");
-    Sol {
-        id: sol["id"].as_str().unwrap().to_owned(),
-        hash,
-    }
+    let id = sol["id"].as_str().unwrap().to_owned();
+    seed_overlay(fx, &id).await;
+    Sol { id, hash }
 }
 
 /// Remove the seeded `world_pack` + map (the solution must already be deleted).
@@ -274,7 +294,9 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
-    sol["id"].as_str().unwrap().to_owned()
+    let id = sol["id"].as_str().unwrap().to_owned();
+    seed_overlay(fx, &id).await;
+    id
 }
 
 /// Raw-SQL teardown for promotion tests — live solutions refuse API deletion
@@ -492,6 +514,113 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash_a).await;
     teardown_seed(&fx.pool, &hash_b).await;
+}
+
+#[tokio::test]
+async fn promote_requires_a_saved_overlay() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    // Valid pack/map pin (pack check passes) but no overlay saved — the layout
+    // integrity gate must fail purely on the missing overlay (A3 — #106).
+    let hash = seed_world_pack(&fx.pool).await;
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "no-overlay", "map_id": map_id, "world_pack_hash": hash })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false);
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    assert_eq!(outcome["solution"]["lifecycle"], "draft");
+
+    // Saving a valid overlay clears the gate.
+    seed_overlay(&fx, &id).await;
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}
+
+#[tokio::test]
+async fn promote_fails_on_structurally_invalid_overlay() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    // Inject a structurally invalid overlay directly (a link referencing an
+    // unknown node), bypassing the write-time validator, to prove the gate
+    // re-validates stored geometry rather than trusting write-time checks
+    // (A3 — #106 defense-in-depth).
+    let hash = seed_world_pack(&fx.pool).await;
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "bad-overlay", "map_id": map_id, "world_pack_hash": hash })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+
+    let bad = json!({
+        "nodes": [],
+        "links": [{ "id": "l1", "from": "ghost", "to": "ghost", "direction": "Forward" }]
+    });
+    sqlx::query("INSERT INTO overlays (solution_id, data) VALUES ($1, $2::jsonb)")
+        .bind(Uuid::parse_str(&id).unwrap())
+        .bind(serde_json::to_string(&bad).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false);
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
 }
 
 #[tokio::test]
