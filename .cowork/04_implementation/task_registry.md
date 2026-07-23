@@ -237,6 +237,7 @@
 | TASK-114 | Voxel-SLAM Plugin 평가 (완전 SLAM — 루프클로저 + relocalization 내장) | MS-012 | INT-008 | Forge | Planned | TASK-113 | nav_ref v3.0a §1.3 |
 | TASK-115 | Relocalization 서비스 (맵 전환 + 퇴화 환경 복구) | MS-012 | INT-008 | Forge | Planned | TASK-113 | Probe 운영 레이어, nav_ref v3.0a §1.5 |
 | TASK-116 | MS-012 통합 테스트 | MS-012 | INT-008 | Sage | Planned | TASK-113~115 | 전체 알고리즘 + LocalizationPort 검증 |
+| TASK-156 | 로봇↔CAD 프레임 정합 (N-점 대응 SE(2) 강체변환) | MS-012 | INT-008 | Forge | Planned (#106) | ADR-027, TASK-036 | ADR-027 이행. 알고리즘 자기 프레임 → CAD 기준 프레임(ADR-024 Map) 정적 정합: N점(≥8, 최소 비공선 3) 대응·점별 평균(Tracking만)·폐형 SE(2) 강체변환(스케일 1 고정, Umeyama)·잔차 RMS 저장·순수 변환 적용(ADR-026). fusion 전 단계, A1과 직교. 동적 드리프트 보정·3D·품질 강등 결선은 후속. 상세=`tasks/TASK-156.md` |
 | | **MS-013 — Sensor Simulation & Tier 3** 📌 INT-008 | | | | | | |
 | TASK-117 | SensorSimPlugin trait 정의 + IdealLiDARSimPlugin | MS-013 | INT-008 | Forge | Planned | TASK-034 | sim_scope §4.4 |
 | TASK-118 | 레이캐스팅 엔진 (World Model IR → 이상적 포인트 클라우드) | MS-013 | INT-008 | Forge | Planned | TASK-003, TASK-117 | 물리 레이어 |
