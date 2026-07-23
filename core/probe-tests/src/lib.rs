@@ -32,3 +32,6 @@ mod safety_bms_integration;
 
 #[cfg(test)]
 mod ms010_device_attachment;
+
+#[cfg(test)]
+mod plugin_inventory;
