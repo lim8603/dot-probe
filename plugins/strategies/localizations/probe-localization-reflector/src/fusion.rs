@@ -43,7 +43,14 @@ pub struct FusionConfig {
     /// Source selection policy.
     pub policy: FusionPolicy,
     /// Number of consecutive Lost cycles before a source is skipped entirely.
-    /// `0` means never skip (always try all sources).
+    /// `0` means never hard-skip (always keep the source as a fallback candidate).
+    ///
+    /// Independent of this timeout, a source in an active error/lost streak is
+    /// demoted in ranking (see [`LocalizationFusion::effective_rank`]) so it can
+    /// never outrank a source that is healthy this cycle. That makes `0` safe:
+    /// the port contract freezes a failed source's last-good pose (and thus its
+    /// stale `PoseQuality`), but a frozen-`Tracking` dead source can no longer
+    /// permanently beat a live backup (A1).
     pub lost_timeout_cycles: u32,
 }
 
@@ -178,14 +185,14 @@ impl LocalizationFusion {
         let mut best_quality = if self.is_timed_out(&self.sources[0]) {
             0 // timed-out source treated as lowest rank
         } else {
-            quality_rank(self.sources[0].port.output().quality)
+            effective_rank(&self.sources[0])
         };
 
         for (i, entry) in self.sources.iter().enumerate().skip(1) {
             if self.is_timed_out(entry) {
                 continue;
             }
-            let q = quality_rank(entry.port.output().quality);
+            let q = effective_rank(entry);
             if q > best_quality {
                 best_quality = q;
                 best_idx = i;
@@ -199,11 +206,17 @@ impl LocalizationFusion {
     fn select_sticky(&self) -> usize {
         let current = &self.sources[self.active_idx];
         let q = current.port.output().quality;
-        if (q == PoseQuality::Tracking || q == PoseQuality::Degraded) && !self.is_timed_out(current)
+        // Hold the current source only while it is genuinely healthy this cycle.
+        // `consecutive_lost == 0` means it neither errored nor reported Lost this
+        // cycle, so its quality label is fresh (not a frozen-stale value from the
+        // port's on-error freeze) — otherwise release and re-select (A1).
+        if current.consecutive_lost == 0
+            && matches!(q, PoseQuality::Tracking | PoseQuality::Degraded)
+            && !self.is_timed_out(current)
         {
             return self.active_idx;
         }
-        // Current source lost — fall back to best quality
+        // Current source unhealthy — fall back to best quality
         self.select_best_quality()
     }
 
@@ -270,6 +283,23 @@ impl LocalizationPort for LocalizationFusion {
     }
 }
 
+/// Effective ranking quality for source selection.
+///
+/// A source in an active error/lost streak (`consecutive_lost > 0`) is floored
+/// to the lowest rank so it can never outrank a source that is healthy *this*
+/// cycle — even though the port contract (TASK-152 ③) freezes its last-good
+/// pose, and thus its stale `PoseQuality`, on error. The source stays a
+/// selectable fallback (only `is_timed_out` removes it), so when every source
+/// is down we still surface the highest-priority frozen pose rather than
+/// nothing (A1 hybrid).
+fn effective_rank(entry: &SourceEntry) -> u8 {
+    if entry.consecutive_lost > 0 {
+        0
+    } else {
+        quality_rank(entry.port.output().quality)
+    }
+}
+
 /// Rank `PoseQuality` for comparison (higher = better).
 fn quality_rank(q: PoseQuality) -> u8 {
     match q {
@@ -319,6 +349,51 @@ mod tests {
             LocalizationEstimate {
                 pose: self.pose,
                 quality: self.quality,
+                accuracy: None,
+                timestamp_ms: 0,
+            }
+        }
+        fn reset(&mut self, pose: Pose) {
+            self.pose = pose;
+        }
+    }
+
+    /// Source that errors every `update` but freezes a high-quality output —
+    /// reproduces the port-contract freeze (TASK-152 ③) where a failed source
+    /// keeps reporting a stale `Tracking`/`Degraded` label (A1).
+    struct FrozenErroringSource {
+        label: String,
+        frozen_quality: PoseQuality,
+        pose: Pose,
+    }
+
+    impl FrozenErroringSource {
+        fn new(label: &str, frozen_quality: PoseQuality, x: f64, y: f64) -> Self {
+            Self {
+                label: label.to_string(),
+                frozen_quality,
+                pose: Pose::new(x, y, 0.0),
+            }
+        }
+    }
+
+    impl LocalizationPort for FrozenErroringSource {
+        fn name(&self) -> &str {
+            &self.label
+        }
+        fn interval_ms(&self) -> u64 {
+            50
+        }
+        fn update(&mut self, _input: &LocalizationInput) -> Result<(), LocalizationError> {
+            Err(LocalizationError::MissingInput {
+                what: "test-induced failure",
+            })
+        }
+        fn output(&self) -> LocalizationEstimate {
+            // On error the port leaves the previous (frozen) estimate untouched.
+            LocalizationEstimate {
+                pose: self.pose,
+                quality: self.frozen_quality,
                 accuracy: None,
                 timestamp_ms: 0,
             }
@@ -526,6 +601,101 @@ mod tests {
             fusion.update(&make_input()).expect("fusion update");
         }
         assert_eq!(fusion.active_name(), "backup");
+    }
+
+    #[test]
+    fn errored_source_does_not_outrank_live_backup() {
+        // A1: the primary errors every cycle but freezes a stale `Tracking`
+        // label; the backup is genuinely `Degraded`. Even with
+        // `lost_timeout_cycles = 0` (hard-skip disabled — the permanence case),
+        // the frozen-Tracking primary must NOT win.
+        let sources: Vec<Box<dyn LocalizationPort>> = vec![
+            Box::new(FrozenErroringSource::new(
+                "frozen_primary",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "live_backup",
+                PoseQuality::Degraded,
+                2.0,
+                0.0,
+            )),
+        ];
+        let config = FusionConfig {
+            lost_timeout_cycles: 0,
+            ..Default::default()
+        };
+        let mut fusion = LocalizationFusion::new(config, sources);
+
+        // The frozen source never recovers and timeout never fires; the live
+        // backup must be selected on every cycle.
+        for _ in 0..50 {
+            fusion.update(&make_input()).expect("fusion update");
+            assert_eq!(fusion.active_name(), "live_backup");
+        }
+        assert_eq!(fusion.output().quality, PoseQuality::Degraded);
+        assert!((fusion.output().pose.x - 2.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn all_sources_down_keeps_highest_priority_fallback() {
+        // A1 hybrid: when every source is in an error streak (all demoted to
+        // rank 0), the highest-priority source is kept as the last-resort
+        // fallback rather than dropping the estimate entirely.
+        let sources: Vec<Box<dyn LocalizationPort>> = vec![
+            Box::new(FrozenErroringSource::new(
+                "primary",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FrozenErroringSource::new(
+                "secondary",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
+        ];
+        let config = FusionConfig {
+            lost_timeout_cycles: 0,
+            ..Default::default()
+        };
+        let mut fusion = LocalizationFusion::new(config, sources);
+        for _ in 0..10 {
+            fusion.update(&make_input()).expect("fusion update");
+        }
+        assert_eq!(fusion.active_name(), "primary");
+    }
+
+    #[test]
+    fn sticky_releases_errored_frozen_source() {
+        // A1: sticky must not hold a source whose quality label is frozen by an
+        // error streak — it should release to a genuinely-live backup.
+        let sources: Vec<Box<dyn LocalizationPort>> = vec![
+            Box::new(FrozenErroringSource::new(
+                "frozen_primary",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FixedQualitySource::new(
+                "live_backup",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
+        ];
+        let config = FusionConfig {
+            policy: FusionPolicy::Sticky,
+            lost_timeout_cycles: 0,
+        };
+        let mut fusion = LocalizationFusion::new(config, sources);
+        for _ in 0..5 {
+            fusion.update(&make_input()).expect("fusion update");
+        }
+        assert_eq!(fusion.active_name(), "live_backup");
     }
 
     #[test]
