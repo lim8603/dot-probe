@@ -41,6 +41,74 @@ pub struct LayerInfo {
     /// Every entity on the layer, drawable or not — a layer of pure text still
     /// has to be visible in the mapping table so it can be excluded.
     pub entity_count: u32,
+    /// `#RRGGBB` swatch for the mapping table, from the layer's ACI colour.
+    pub color: String,
+}
+
+/// Approximate an `AutoCAD` Color Index as `#RRGGBB` for the wizard swatch.
+///
+/// 1–9 are the well-known fixed entries. 10–249 follow ACI's own structure —
+/// 24 hues of 10 shades — so deriving them from the index reproduces the
+/// drawing's colour *families* without shipping the full 256-entry table. The
+/// swatch is a visual aid for telling layers apart, not a colour-managed
+/// rendition, and the published tiles never use it.
+fn aci_to_hex(index: Option<u8>) -> String {
+    let Some(index) = index else {
+        return "#9e9e9e".to_owned();
+    };
+    let fixed = match index {
+        0 | 7 => Some("#d0d0d0"), // by-block / white-or-black
+        1 => Some("#ff0000"),
+        2 => Some("#ffff00"),
+        3 => Some("#00ff00"),
+        4 => Some("#00ffff"),
+        5 => Some("#0000ff"),
+        6 => Some("#ff00ff"),
+        8 => Some("#808080"),
+        9 => Some("#c0c0c0"),
+        250..=255 => Some("#787878"),
+        _ => None,
+    };
+    if let Some(hex) = fixed {
+        return hex.to_owned();
+    }
+    let offset = u32::from(index) - 10;
+    let hue = (offset / 10) * 15; // 24 hue families, 15° apart
+    let shade = offset % 10;
+    // Even shades are the saturated pair, odd ones the lighter tint; value
+    // steps down across the family the way the ACI ramp does.
+    let value = 1.0 - f64::from(shade / 2) * 0.16;
+    let saturation = if shade % 2 == 0 { 1.0 } else { 0.45 };
+    hsv_to_hex(f64::from(hue), saturation, value)
+}
+
+fn hsv_to_hex(hue: f64, saturation: f64, value: f64) -> String {
+    let position = hue / 60.0;
+    let frac = position - position.floor();
+    let dim = value * (1.0 - saturation);
+    let falling = value * saturation.mul_add(-frac, 1.0);
+    let rising = value * saturation.mul_add(frac - 1.0, 1.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "components are clamped to 0.0..=1.0 before scaling to a byte"
+    )]
+    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "hue is a small non-negative multiple of 15 derived from a u8"
+    )]
+    let sector = position.floor() as u32 % 6;
+    let (red, green, blue) = match sector {
+        0 => (value, rising, dim),
+        1 => (falling, value, dim),
+        2 => (dim, value, rising),
+        3 => (dim, falling, value),
+        4 => (rising, dim, value),
+        _ => (value, dim, falling),
+    };
+    format!("#{:02x}{:02x}{:02x}", byte(red), byte(green), byte(blue))
 }
 
 /// A drawable straight segment in **source drawing units**.
@@ -123,14 +191,22 @@ pub fn parse_dxf(bytes: &[u8]) -> Result<DxfDocument, CadError> {
     let mut ids: HashMap<String, u32> = HashMap::new();
     let mut names: Vec<String> = Vec::new();
     let mut counts: Vec<u32> = Vec::new();
+    let mut colors: Vec<String> = Vec::new();
     let mut segments: Vec<Segment> = Vec::new();
 
     for layer in drawing.layers() {
-        intern(&mut ids, &mut names, &mut counts, &layer.name);
+        let id = intern(&mut ids, &mut names, &mut counts, &mut colors, &layer.name);
+        colors[id as usize] = aci_to_hex(layer.color.index());
     }
 
     for entity in drawing.entities() {
-        let layer = intern(&mut ids, &mut names, &mut counts, &entity.common.layer);
+        let layer = intern(
+            &mut ids,
+            &mut names,
+            &mut counts,
+            &mut colors,
+            &entity.common.layer,
+        );
         counts[layer as usize] = counts[layer as usize].saturating_add(1);
         push_geometry(&entity.specific, layer, &mut segments);
     }
@@ -156,6 +232,7 @@ pub fn parse_dxf(bytes: &[u8]) -> Result<DxfDocument, CadError> {
         .map(|original| LayerInfo {
             name: names[*original as usize].clone(),
             entity_count: counts[*original as usize],
+            color: colors[*original as usize].clone(),
         })
         .collect();
 
@@ -184,6 +261,7 @@ fn intern(
     ids: &mut HashMap<String, u32>,
     names: &mut Vec<String>,
     counts: &mut Vec<u32>,
+    colors: &mut Vec<String>,
     name: &str,
 ) -> u32 {
     if let Some(existing) = ids.get(name) {
@@ -193,6 +271,9 @@ fn intern(
     ids.insert(name.to_owned(), id);
     names.push(name.to_owned());
     counts.push(0);
+    // Layers that only appear on entities (never declared in the table) have no
+    // colour of their own — neutral grey rather than a fabricated hue.
+    colors.push("#9e9e9e".to_owned());
     id
 }
 

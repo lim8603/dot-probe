@@ -17,9 +17,14 @@
         "required": [
           "name",
           "entity_count",
+          "color",
           "suggested_semantic"
         ],
         "properties": {
+          "color": {
+            "type": "string",
+            "description": "`#RRGGBB` swatch so the operator can tell layers apart at a glance."
+          },
           "entity_count": {
             "type": "integer",
             "format": "int32",

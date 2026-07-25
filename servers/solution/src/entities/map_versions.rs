@@ -134,6 +134,8 @@ pub struct ImportAnalysis {
 pub struct AnalyzedLayer {
     pub name: String,
     pub entity_count: u32,
+    /// `#RRGGBB` swatch so the operator can tell layers apart at a glance.
+    pub color: String,
     /// What this layer becomes unless the operator says otherwise.
     pub suggested_semantic: LayerSemantic,
 }
@@ -162,6 +164,7 @@ pub struct LayerAssignment {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/map-imports", post(stage_import))
+        .route("/map-imports/{import_id}/preview", get(get_import_preview))
         .route(
             "/maps/{map_id}/versions",
             get(list_for_map).post(publish_version),
@@ -213,12 +216,69 @@ async fn stage_import(
             .map(|layer| AnalyzedLayer {
                 name: layer.name.clone(),
                 entity_count: layer.entity_count,
+                color: layer.color.clone(),
                 suggested_semantic: LayerSemantic::default_for_unmapped(),
             })
             .collect(),
         source_bounds,
     };
     Ok((StatusCode::CREATED, Json(analysis)))
+}
+
+/// Render the staged drawing as a single overview image for the wizard's
+/// mapping step.
+///
+/// It is the z0 tile of the same rasterizer the publish uses, so what the
+/// operator classifies layers against is the real drawing rather than a
+/// placeholder. Layer semantics are not applied — the mapping is still being
+/// decided, so every layer is drawn as reference linework.
+async fn get_import_preview(
+    State(state): State<AppState>,
+    Path(import_id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let staged = staging_path(&state, import_id);
+    let source = tokio::fs::read(&staged)
+        .await
+        .map_err(|_| ApiError::NotFound)?;
+    let document = parse_dxf(&source).map_err(|err| cad_error(&err))?;
+    let identity = CrsParams {
+        unit_scale: 1.0,
+        origin_x: 0.0,
+        origin_y: 0.0,
+        y_axis_down: false,
+    };
+    let all: Vec<LayerSemantic> = document
+        .layers
+        .iter()
+        .map(|_| LayerSemantic::Drawing)
+        .collect();
+    let extent = document
+        .extent_for(&all, &identity)
+        .ok_or(ApiError::NotFound)?
+        .padded_to_min_span(1.0);
+    let placed: Vec<PlacedSegment> = document
+        .segments
+        .iter()
+        .map(|segment| PlacedSegment {
+            semantic: LayerSemantic::Drawing,
+            x1: segment.x1,
+            y1: segment.y1,
+            x2: segment.x2,
+            y2: segment.y2,
+        })
+        .collect();
+    let pyramid = tokio::task::spawn_blocking(move || render_pyramid(&placed, &extent, 0))
+        .await
+        .map_err(|e| ApiError::Internal(format!("preview rendering failed: {e}")))?;
+    let png = pyramid
+        .tiles
+        .into_iter()
+        .next()
+        .map_or_else(|| EMPTY_TILE_PNG.clone(), |tile| tile.png);
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/png")
+        .body(Body::from(png))
+        .map_err(|e| ApiError::Internal(format!("preview response: {e}")))
 }
 
 /// Publish a new immutable version of a background from a staged upload.
@@ -599,14 +659,17 @@ mod tests {
                 LayerInfo {
                     name: "A-DOOR".to_owned(),
                     entity_count: 3,
+                    color: "#ff0000".to_owned(),
                 },
                 LayerInfo {
                     name: "TEXT".to_owned(),
                     entity_count: 9,
+                    color: "#9e9e9e".to_owned(),
                 },
                 LayerInfo {
                     name: "WALLS".to_owned(),
                     entity_count: 12,
+                    color: "#00ff00".to_owned(),
                 },
             ],
             segments: Vec::new(),
