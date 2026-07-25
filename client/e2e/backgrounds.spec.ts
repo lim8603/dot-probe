@@ -116,7 +116,10 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
   await dialog.getByRole('button', { name: '임포트 시작' }).click();
 
   // ── ④ 생성 ───────────────────────────────────────────────────────────────
+  // 발행은 202 + 작업 리소스이고 위저드가 그것을 폴링한다(ADR-028 §7) — 체크리스트
+  // 마지막 항목까지 서버 단계로 채워져야 완료다.
   await expect(dialog.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText('자산 기록·버전 등록')).toBeVisible();
   await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
   // 결과 카드 3칸 — extent 는 발행된 값(서버 산출)이다.
   await expect(dialog.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();

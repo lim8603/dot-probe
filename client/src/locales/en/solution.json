@@ -672,9 +672,9 @@
       },
       "generate": {
         "tasks": {
-          "convert": "Convert drawing",
+          "convert": "Convert drawing and hash",
           "tiles": "Render tile pyramid",
-          "hash": "Hash and register version"
+          "store": "Store assets and register version"
         },
         "runningCaption": "This dialog cannot be closed while tiles are being generated",
         "doneTitle": "Background version created",

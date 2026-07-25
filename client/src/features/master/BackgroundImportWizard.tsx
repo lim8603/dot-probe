@@ -47,8 +47,28 @@ import { formatFileSize } from './swPackageMeta';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersion = components['schemas']['MapVersion'];
+type MapVersionJob = components['schemas']['MapVersionJob'];
 type BackgroundMap = components['schemas']['Map'];
 type LayerSemantic = components['schemas']['LayerSemantic'];
+
+/**
+ * 생성 단계 체크리스트 — **서버가 보고하는 단계**에 대응한다(ADR-028 §7).
+ *
+ * `convert` 는 요청 안에서 이미 끝난 몫(파싱·매핑 해석·해시)이라 작업이 생긴
+ * 시점에 완료다. 나머지 둘은 작업의 `rendering` / `storing` 을 그대로 비춘다 —
+ * 경과 시간으로 추정하지 않는다.
+ */
+const GENERATE_TASKS = ['convert', 'tiles', 'store'] as const;
+
+/** 작업 상태 → 지금 진행 중인 체크리스트 항목의 인덱스. */
+const STAGE_INDEX: Record<string, number> = {
+  rendering: 1,
+  storing: 2,
+  completed: GENERATE_TASKS.length,
+};
+
+/** 발행 작업 폴링 간격 — 렌더는 초 단위라 이보다 촘촘할 이유가 없다. */
+const JOB_POLL_MS = 500;
 
 /** 서버 `MAX_UPLOAD_BYTES` (64 MiB) — multipart 오버헤드 몫을 빼 경계 413 을 피한다. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
@@ -174,9 +194,11 @@ interface BackgroundImportWizardProps {
  * 해시를 수행한다. 그래서 이 위저드의 ①~③은 순수 입력 수집이고 실제 부수효과는
  * ④에서 한 번만 일어난다.
  *
- * **진행 표시의 한계(트레이서 #107)**: 발행은 동기 요청 하나다. 체크리스트 3항목은
- * 서버가 보고하는 단계별 진척이 아니라 그 요청의 상태를 함께 반영한다 — 비동기
- * 발행 + 진행 조회 리소스는 후속(ADR-028 Consequences).
+ * **진행 표시(#108, ADR-028 §7)**: 발행 요청은 `202` + 작업 리소스를 즉시
+ * 돌려주고, 위저드가 그 작업을 폴링한다. 체크리스트는 서버가 보고한 단계
+ * (`rendering` → `storing` → `completed`)를 그대로 비추며 경과 시간으로 추정하지
+ * 않는다. 입력 오류(422·409·404)는 여전히 요청 자체가 답하므로, 폴링으로 알아내야
+ * 하는 실패는 렌더·기록 중에 실제로 터진 것뿐이다.
  */
 export default function BackgroundImportWizard({
   open,
@@ -213,6 +235,16 @@ export default function BackgroundImportWizard({
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'failed'>('idle');
   const [published, setPublished] = useState<MapVersion | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** 서버가 마지막으로 보고한 작업 단계 — 체크리스트의 유일한 근거. */
+  const [jobStatus, setJobStatus] = useState<string | null>(null);
+  /** 언마운트 후에도 폴링이 계속 도는 것을 막는다. */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const stepIndex = STEPS.indexOf(step);
 
@@ -291,11 +323,35 @@ export default function BackgroundImportWizard({
     });
   };
 
+  /**
+   * 작업이 끝날 때까지 폴링하고, 완료되면 발행된 버전을 읽어 온다.
+   *
+   * 실패는 서버가 작업에 적어 둔 사유를 그대로 올린다 — 렌더 중 터진 일에는
+   * 응답할 요청이 남아 있지 않으므로, 그 문장이 유일한 단서다.
+   */
+  const awaitJob = async (mapId: string, job: MapVersionJob): Promise<MapVersion> => {
+    let current = job;
+    while (current.status !== 'completed') {
+      if (current.status === 'failed') {
+        throw new Error(current.error ?? t('backgrounds.import.generate.failedTitle'));
+      }
+      await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+      if (!alive.current) throw new Error('cancelled');
+      current = await apiClient.get<MapVersionJob>(`/maps/${mapId}/version-jobs/${job.id}`);
+      setJobStatus(current.status);
+    }
+    if (!current.map_version_id) {
+      throw new Error(t('backgrounds.import.generate.failedTitle'));
+    }
+    return apiClient.get<MapVersion>(`/maps/${mapId}/versions/${current.map_version_id}`);
+  };
+
   const publish = async () => {
     if (!analysis) return;
     setStep('generate');
     setPhase('running');
     setFailure(null);
+    setJobStatus(null);
     try {
       let mapId = targetMapId;
       if (mode === 'new') {
@@ -308,7 +364,7 @@ export default function BackgroundImportWizard({
         mapId = created.id;
         setTargetMapId(created.id);
       }
-      const version = await apiClient.post<MapVersion>(`/maps/${mapId}/versions`, {
+      const job = await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions`, {
         import_id: analysis.import_id,
         source_filename: analysis.source_filename,
         layer_mapping: Object.entries(semantics).map(([layer, semantic]) => ({ layer, semantic })),
@@ -319,13 +375,34 @@ export default function BackgroundImportWizard({
           y_axis_down: crs.yAxisDown,
         },
       });
+      setJobStatus(job.status);
+      const version = await awaitJob(mapId, job);
+      if (!alive.current) return;
       setPublished(version);
+      setJobStatus('completed');
       setPhase('done');
       onPublished(version);
     } catch (error) {
+      if (!alive.current) return;
       setFailure(error instanceof Error ? error.message : String(error));
       setPhase('failed');
     }
+  };
+
+  /**
+   * 체크리스트 한 항목의 상태 — 서버 단계보다 앞선 항목은 완료, 그 항목은 진행
+   * (실패면 실패), 뒤는 대기.
+   *
+   * 작업이 생기기 전에 실패하면(`jobStatus === null`) 첫 항목에 실패를 세운다 —
+   * 그 국면에서 깨질 수 있는 것은 파싱·매핑·중복 판정뿐이다.
+   */
+  const taskState = (index: number): 'done' | 'active' | 'failed' | 'waiting' => {
+    if (phase === 'done') return 'done';
+    const stage = jobStatus ? (STAGE_INDEX[jobStatus] ?? 0) : 0;
+    if (index < stage) return 'done';
+    if (index > stage) return 'waiting';
+    if (phase === 'failed') return 'failed';
+    return phase === 'running' ? 'active' : 'waiting';
   };
 
   const targetLabel =
@@ -876,22 +953,28 @@ export default function BackgroundImportWizard({
             )}
 
             <Stack spacing={1} sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>
-              {['convert', 'tiles', 'hash'].map((task) => (
-                <Stack key={task} direction="row" spacing={1.5} alignItems="center">
-                  {phase === 'done' ? (
-                    <DoneIcon color="success" fontSize="small" />
-                  ) : phase === 'failed' ? (
-                    <FailedIcon color="error" fontSize="small" />
-                  ) : phase === 'running' ? (
-                    <CircularProgress size={16} />
-                  ) : (
-                    <WaitingIcon color="disabled" fontSize="small" />
-                  )}
-                  <Typography variant="body2">
-                    {t(`backgrounds.import.generate.tasks.${task}`)}
-                  </Typography>
-                </Stack>
-              ))}
+              {GENERATE_TASKS.map((task, index) => {
+                const state = taskState(index);
+                return (
+                  <Stack key={task} direction="row" spacing={1.5} alignItems="center">
+                    {state === 'done' ? (
+                      <DoneIcon color="success" fontSize="small" />
+                    ) : state === 'failed' ? (
+                      <FailedIcon color="error" fontSize="small" />
+                    ) : state === 'active' ? (
+                      <CircularProgress size={16} />
+                    ) : (
+                      <WaitingIcon color="disabled" fontSize="small" />
+                    )}
+                    <Typography
+                      variant="body2"
+                      color={state === 'waiting' ? 'text.disabled' : 'text.primary'}
+                    >
+                      {t(`backgrounds.import.generate.tasks.${task}`)}
+                    </Typography>
+                  </Stack>
+                );
+              })}
             </Stack>
             {phase === 'running' && (
               <>

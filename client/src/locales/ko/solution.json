@@ -672,9 +672,9 @@
       },
       "generate": {
         "tasks": {
-          "convert": "도면 변환",
+          "convert": "도면 변환·해시 계산",
           "tiles": "타일 피라미드 생성",
-          "hash": "해시 계산·버전 등록"
+          "store": "자산 기록·버전 등록"
         },
         "runningCaption": "타일 생성이 진행되는 동안 이 창을 닫을 수 없습니다",
         "doneTitle": "배경 버전이 생성되었습니다",

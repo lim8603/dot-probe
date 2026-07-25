@@ -672,9 +672,9 @@
       },
       "generate": {
         "tasks": {
-          "convert": "转换图纸",
+          "convert": "转换图纸并计算哈希",
           "tiles": "生成瓦片金字塔",
-          "hash": "计算哈希并注册版本"
+          "store": "写入资产并注册版本"
         },
         "runningCaption": "瓦片生成期间无法关闭此窗口",
         "doneTitle": "背景版本已生成",

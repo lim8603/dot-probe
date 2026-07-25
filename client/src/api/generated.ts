@@ -260,6 +260,39 @@ export interface components {
              */
             version_no: number;
         };
+        /**
+         * @description A background publish in flight (ADR-028 §7).
+         *
+         *     The wizard polls this instead of holding a request open for the length of a
+         *     pyramid render. `status` is the server's own stage — the client displays it
+         *     rather than estimating progress from elapsed time.
+         */
+        MapVersionJob: {
+            /** @description Decided synchronously, before the job was queued. */
+            content_hash: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            /** @description Failure reason, shown verbatim by the wizard. */
+            error?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            import_id: string;
+            /** Format: uuid */
+            map_id: string;
+            /**
+             * Format: uuid
+             * @description Set once the job completes.
+             */
+            map_version_id?: string | null;
+            source_filename: string;
+            /** @description `rendering` → `storing` → `completed`, or `failed`. */
+            status: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         Organization: {
             code?: string | null;
             contact?: string | null;
