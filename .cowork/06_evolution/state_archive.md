@@ -739,3 +739,34 @@
 ### my_state.md — 참조 세션 로그 #089 (최근9 유지로 이관, 원문 보존)
 
 | #089 | 2026-07-15 | **TASK-058C Done** — 시안 J3/J4 리뷰 클린 · 장비 동적 폼(서버 스키마 SSOT)·SW 업로드(서명 검증)·공통 훅 3종·E2E 3종 신설(픽스처 키 실서명) · Sage 10건 확정·8건 반영. 다음 = TASK-058D |
+
+---
+
+## 이관분 (#107 마무리 하베스트, 2026-07-25)
+
+### project_state.md — ✅ 완료(#104) (원문 보존)
+
+**✅ 완료(#104) — 지속 이월 일괄 청산 스위프 (5묶음).** Master "지속 이월 한번에" 질의 → AI 판정(게이트 미도래 3건 제외 5묶음 가능) 승인, 결정 2건(152-⑤ 분리 이월 / **sans-IO 규율 채택 → ADR-026**). **① TASK-139**: `servers/fleet/tests/determinism.rs` — sync FleetServer+ScriptedPort(핀 UUID) 동일 스크립트 2회 → UUID 첫등장 정규화 후 이벤트 로그 diff=0(미션+동시 충전 2·ZM 경합 시나리오). CI 자동 편입(실DB 불요). **실비결정 발견·수정**: energy_tick `charge_assignments.keys()` HashMap 순회 → 정렬. **② TASK-152 ①~④**: non_exhaustive=에러 13종+도메인 enum 24곳+KinematicsModel(낙진 wildcard 9곳 보수적 폴백 — 미지 Interrupt=정지·미지 TrafficDecision=비허가 등; **의도 제외**=device 상태기계 enum·pub struct) · DeviceError/AttachmentError thiserror 전환 · 3포트 update→Result+set_goal 사유 채널 · subscribe exactly-once panic 규범화. **③ 클라 공통화**: CrudEditFormDialog(8-prop 배선 흡수, common `crud.lastEdited` 신설)·CrudConfirmDeleteDialog·MasterDetailShell → 10곳 전환, locale 중복 키 21개 제거. 정당 스킵=WorkInstructionsView(edit 비기반)·SolutionsView 폼(생성 전용). **④** governance 실소켓 스모크(audit ip=실peer 고정) **⑤** TargetDeviceType 소급 무영향 기록(레거시 0건 실측, doc 주석 → openapi 누수로 일반 주석 전환 — 드리프트 가드가 적발). **검증**: fmt·clippy -D · 실DB 워크스페이스 **1807/0** · 클라 build·lint·vitest 71 · **E2E 21/21**. **환경**: Docker afunix 좀비 소켓(오류 1920) — 원인=AI 샌드박스 셸에서 Docker Desktop 실행, 재부팅 해소. **교훈: Docker Desktop 은 Human 이 직접 실행.**
+
+### project_state.md — AI 핸드오프 메모 #104 (최근3 유지로 이관, 원문 보존)
+
+- **세션 #104 (2026-07-21, 지속 이월 일괄 청산 스위프)**: 5묶음 청산(139 결정론 CI·152 ①~④·클라 공통화·실소켓 스모크·소급 기록) — 상세는 위 ✅완료(#104). **환경 메모**: ① **Docker Desktop 을 AI 셸에서 실행 금지** — 샌드박스 권한으로 생성된 afunix 소켓이 오류 1920 좀비가 되어 이후 기동을 연쇄 차단(재부팅만이 해소, 실패 기동마다 좀비 증식). Human 이 직접 실행할 것. ② doc 주석은 utoipa description 으로 누수(#097 재확인) — 내부 유지보수 기록은 `//` 일반 주석에. ③ E2E serve 기동 env = DATABASE_URL·JWT_SECRET·OTA_PUBLIC_KEY(픽스처 032fcd…)·BOOTSTRAP admin/admin, `cargo test` 전 serve.exe 종료(파일 잠금). **설계 메모**: non_exhaustive 낙진 wildcard 는 항상 보수적 폴백(정지·비허가·Error 모드) — determinism gate 와 클라 공통화 래퍼는 후속 뷰/플러그인의 기본 관용구.
+
+### my_state.md — 오늘의 세션 Intent #105~#097 (최근3 유지로 이관, 원문 보존)
+
+| #105 | 2026-07-21 | **소규모 이월 2건 + 4앵글 리뷰** — Master 지시(#103·#104 확인→소규모 2건→변경분 리뷰) → ① RBAC 읽기전용 E2E ② ports pub struct 감사(~92 전수: 무의미 51·생성자 동반 ~15 이월·무료 9 적용) ③ 4앵글 병렬 파인더→상위 교차 검증: HIGH 0·반영 7·기각 1. fusion 랭킹 설계 1건 = Master 대기 | 워크스페이스 전반 / 코드+E2E+리뷰 | 완료 (실DB 1810/0 · E2E 22/22) |
+| #104 | 2026-07-21 | **지속 이월 일괄 청산 스위프** — 결정 2건(152-⑤ 분리 이월 / sans-IO 채택→ADR-026) → TASK-139 결정론 게이트 · TASK-152 ①~④ · 클라 공통화 · 실소켓 스모크 · 소급 기록 | 워크스페이스 전반 / 코드+ADR+E2E | 완료 (실DB 1807/0·E2E 21/21) |
+| #103 | 2026-07-20 | **`.cowork` 상태 문서 다이어트 + 재발방지** — 정량 진단 → 청소(무손실 하베스트)+TASK-059 파일화+규칙 교체(R1/R2) | `.cowork` 위생 / 문서만 | 완료 (214→131 KB −39%, 사실손실 0) |
+| #102 | 2026-07-20 | **이월 백로그 스위프** — A 서버 7건 + D 2건 → Sage 4앵글 리뷰 → 확정 12건 중 9건 반영 → 동세션 3건 추가 | MS-007+core / 코드+E2E+문서 | 완료 (실DB 1805/0 · E2E 21/21) |
+| #101 | 2026-07-19 | **TASK-153+154 관제 선행 Forge 스위프 + #097 B1~B4** — ADR-025 결정 → 티어 정책 캐노니컬 미러링 재결정 → Sage high 전건 처리 | MS-007 / ADR+코드+E2E | 완료 (서버 80·fleet 64·클라 89·E2E 21/21) |
+| #100 | 2026-07-18 | **TASK-059B 스트림 A — 편집기 오버레이 도구 확장** — 스트림 A/B 분할, overlay 5종 확장·명령 제네릭+batch·미니맵·측정 | MS-007 / 코드+E2E | 완료 (서버 74·클라 79·E2E 21/21, 3커밋) |
+| #099 | 2026-07-18 | **TASK-059A 레이아웃 편집기 tracer** — ADR-024 3층 명명 + `layouts`→`maps` 리네임 → 서버 overlays → 클라 편집기(OL 최초 실채택) | MS-007 / ADR+코드+E2E | 완료 (서버 72·클라 67·E2E 19/19, 5커밋) |
+| #098 | 2026-07-18 | **TASK-138 맵 엔진 스파이크 → 결정** — 비교형 스파이크 다축 실측 | MS-007 / 스파이크+ADR | 완료 (ADR-023 OpenLayers 단일) |
+| #097 | 2026-07-18 | **기준정보 전체 흐름 코드리뷰** — 3스트림 병렬 + 상위 직접검증, 실기능 버그 2건 수정 | MS-007 / 리뷰+코드 | 완료 (백로그 11건 이월) |
+
+### my_state.md — 최근 결정/작업 메모 #104~#095 (최근3 유지로 이관, 원문 보존)
+
+- **#104 (2026-07-21)**: **지속 이월 일괄 청산 스위프 세션.** Master 질의("한번에 끝낼 수 있겠어?")에 AI가 **게이트 미도래 3건 제외 + 5묶음 + 컷라인** 판정 제시 → "판단한대로" 승인. 결정 2건 = 152-⑤ 분리 이월 / **sans-IO 규율 채택(ADR-026)**. **TASK-139 게이트가 구축 중 실비결정 발견**(energy_tick HashMap 순회 → 정렬). **UUID 첫등장 정규화 diff** 관용구. **non_exhaustive 낙진 규율** = wildcard 는 항상 보수적 폴백. **클라 공통화 실측 교훈**: 이월 항목(usePagedList)이 이미 해소된 상태일 수 있다. 검증 = 실DB 1807/0·E2E 21/21.
+- **#098 (2026-07-18)**: **맵 엔진 결정 세션.** Master 질문이 결정 이력의 반전을 드러냄(개념설계 OL → tech_stack MapLibre, ADR 부재, 2026-03-31 품질저하 구간). 비교형 스파이크 실측 → **결정=OpenLayers 단일**(ADR-023). 정정 3건(대형 사례=다른 엔진 / 커밋문서 고객사명 금지 → 익명화 / 결정범위=실내 비지리 CAD). **교훈**: 스택 결정을 뒤집을 땐 실측으로. 품질저하 구간 결정 코호트는 재검토 후보.
+- **#096 (2026-07-18)**: **기준정보 잔여 2종 Done → 9/9 완결 세션.** 배경 얇은 카탈로그(순수 클라) + 작업양식 풀스택. **교훈 반복**: 마이그레이션 추가 시 lib `MIGRATION_COUNT` bump. 통합 Sage 자체 8앵글이 배경 created_by 소실 발견·수정.
+- **#095 (2026-07-18)**: **TASK-137 작업지시서 클라 Done 세션.** 마스터-디테일 + 승인 워크플로우 + 리치 스텝. **임피던스 정합 관용구**(리스트만 useCrudResource, 나머지는 apiClient 직접). 통합 Sage 가 #094 서버 delete FK 순서 결함 발견·수정. **교훈**: 실서버 E2E 가 단위/통합이 못 본 FK 순서 결함을 잡았다.
