@@ -101,6 +101,13 @@ export interface RobotMarker {
   status: RobotMarkerStatus | null;
 }
 
+/**
+ * 캔버스 props.
+ *
+ * **놓는 쪽의 의무**: 이 컴포넌트의 루트는 `position: absolute; inset: 0` 이다.
+ * 감싸는 요소에 `position: relative` 가 없으면 뷰포트를 기준으로 펼쳐져 화면
+ * 전체를 덮는다(#109 에서 관제 뷰가 헤더째 가려졌다).
+ */
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
   selection: EditorSelection | null;

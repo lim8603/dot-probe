@@ -1,4 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { apiToken } from './helpers';
 
 /**
  * 관제 뷰 실서버 E2E (TASK-060, #109).
@@ -117,6 +120,138 @@ test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3
   const selected = page.getByRole('option', { selected: true });
   await expect(selected).toHaveCount(1);
   await expect(selected).toContainText(READY_ROBOT.serial_number);
+});
+
+/**
+ * 라이브(승격 + 실행) 솔루션을 API 로 만든다. 관제 맵은 라이브가 있어야
+ * 캔버스 경로를 타므로, 빈 상태만 검사하면 캔버스 렌더는 한 번도 실행되지
+ * 않는다 — #109 에서 실제로 그 경로가 비어 있어 레이아웃 결함이 새어 나갔다.
+ */
+async function seedLiveSolution(request: APIRequestContext) {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const stamp = Date.now();
+
+  const map = (await (
+    await request.post('/api/v1/maps', { ...auth, data: { name: `e2e-live-bg-${stamp}` } })
+  ).json()) as { id: string };
+
+  const dxf = await readFile(fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url)));
+  const staged = (await (
+    await request.post('/api/v1/map-imports', {
+      ...auth,
+      multipart: { file: { name: 'site-plan.dxf', mimeType: 'application/dxf', buffer: dxf } },
+    })
+  ).json()) as { import_id: string; layers: Array<{ name: string }>; detected_unit_scale?: number };
+
+  const job = (await (
+    await request.post(`/api/v1/maps/${map.id}/versions`, {
+      ...auth,
+      data: {
+        import_id: staged.import_id,
+        source_filename: 'site-plan.dxf',
+        layer_mapping: staged.layers.map((l) => ({ layer: l.name, semantic: 'drawing' })),
+        crs: {
+          unit_scale: staged.detected_unit_scale ?? 0.001,
+          origin_x: 0,
+          origin_y: 0,
+          y_axis_down: false,
+        },
+      },
+    })
+  ).json()) as { id: string };
+
+  // 발행은 202 + 작업 폴링이다 (ADR-028 §7).
+  for (let i = 0; i < 60; i += 1) {
+    const state = (await (
+      await request.get(`/api/v1/maps/${map.id}/version-jobs/${job.id}`, auth)
+    ).json()) as { status: string; map_version_id?: string };
+    if (state.status === 'failed') throw new Error('배경 발행 실패');
+    if (state.map_version_id) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  const pack = (await (
+    await request.post(`/api/v1/maps/${map.id}/world-packs`, { ...auth, data: { world_ir: {} } })
+  ).json()) as { world_pack_hash: string };
+
+  const name = `e2e-live-${stamp}`;
+  const solution = (await (
+    await request.post('/api/v1/solutions', {
+      ...auth,
+      data: {
+        name,
+        map_id: map.id,
+        world_pack_hash: pack.world_pack_hash,
+        environment_profile: 'LIVE',
+      },
+    })
+  ).json()) as { id: string };
+
+  // Layout Integrity 는 경로 그래프의 강한 연결성을 본다(#108) — 양방향 사각 순환.
+  await request.put(`/api/v1/solutions/${solution.id}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        zones: [
+          { id: 'z1', name: '작업', taxonomy: 'work', polygon: [[1, 1], [5, 1], [5, 3], [1, 3]] },
+        ],
+        nodes: [
+          { id: 'n1', label: 'P1', position: { x: 1.5, y: 1.5, theta: 0 }, constraints: [] },
+          { id: 'n2', label: 'P2', position: { x: 8.5, y: 1.5, theta: 0 }, constraints: [] },
+        ],
+        links: [{ id: 'l1', from: 'n1', to: 'n2', direction: 'Bidirectional' }],
+        anchors: [],
+        equipments: [],
+      },
+    },
+  });
+
+  await request.post(`/api/v1/solutions/${solution.id}/promote`, {
+    ...auth,
+    data: { force_approved: false },
+  });
+  await request.post(`/api/v1/solutions/${solution.id}/start`, auth);
+
+  return { name, solutionId: solution.id, mapId: map.id, auth };
+}
+
+test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안에만 그려진다', async ({
+  page,
+  request,
+}) => {
+  const live = await seedLiveSolution(request);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  // 셀렉터가 라이브를 잡았다 = 승격축 + 실행축 둘 다 참인 솔루션만 온다.
+  // 기본 선택은 목록 첫 항목이라 이 실행이 만든 것이 아닐 수 있다(공유 DB) —
+  // 이 테스트가 만든 라이브를 직접 고른다.
+  const selector = page.getByRole('combobox');
+  await expect(selector).not.toContainText('가동 중인 라이브가 없습니다');
+  await selector.click();
+  await page.getByRole('option', { name: live.name }).click();
+  await expect(selector).toContainText(live.name);
+
+  // 캔버스가 실제로 그려진다(빈 상태가 아니라 OL 경로).
+  const canvas = page.locator('.ol-viewport').first();
+  await expect(canvas).toBeVisible();
+
+  // **캔버스가 자기 자리를 벗어나지 않는다.** `LayoutCanvas` 는
+  // `position:absolute; inset:0` 이라 positioned 조상이 없으면 뷰포트 기준으로
+  // 펼쳐져 헤더까지 덮는다 — 화면은 그냥 회색이 되고 아무 에러도 나지 않는다.
+  const heading = page.getByRole('heading', { name: '관제 뷰' });
+  await expect(heading).toBeVisible();
+  const headingBox = (await heading.boundingBox())!;
+  const canvasBox = (await canvas.boundingBox())!;
+  expect(canvasBox.y).toBeGreaterThan(headingBox.y + headingBox.height - 1);
+
+  // 운영현황 패널도 캔버스에 먹히지 않는다.
+  const panelBox = (await page.getByRole('region', { name: '운영 현황' }).boundingBox())!;
+  expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(panelBox.x + 1);
+
+  // 정리: 라이브는 설계상 삭제가 거부되므로 중지 후 배경까지 지운다.
+  await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
 });
 
 test('관제 뷰 — 데이터가 없으면 빈 여백 대신 안내 표면이 선다', async ({ page }) => {

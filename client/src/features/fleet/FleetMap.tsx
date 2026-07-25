@@ -67,18 +67,23 @@ export default function FleetMap({
   }
 
   return (
-    <LayoutCanvas
-      doc={doc ?? EMPTY_OVERLAY}
-      selection={null}
-      renderKey={0}
-      tool="select"
-      readOnly
-      visibility={ALL_VISIBLE}
-      extent={background?.extent}
-      backgroundTiles={backgroundTiles}
-      robots={robots}
-      selectedRobotId={selectedRobotId}
-      onSelectRobot={onSelectRobot}
-    />
+    // `LayoutCanvas` 는 `position: absolute; inset: 0` 이다 — **positioned 조상이
+    // 없으면 뷰포트 기준으로 펼쳐져 화면 전체를 덮는다**(헤더까지 가린다).
+    // 캔버스를 놓는 쪽이 반드시 자리를 잡아 줘야 한다.
+    <Box sx={{ position: 'relative', width: '100%', height: '100%' }}>
+      <LayoutCanvas
+        doc={doc ?? EMPTY_OVERLAY}
+        selection={null}
+        renderKey={0}
+        tool="select"
+        readOnly
+        visibility={ALL_VISIBLE}
+        extent={background?.extent}
+        backgroundTiles={backgroundTiles}
+        robots={robots}
+        selectedRobotId={selectedRobotId}
+        onSelectRobot={onSelectRobot}
+      />
+    </Box>
   );
 }
