@@ -541,6 +541,19 @@ async fn clone_solution(
     .bind(&source.sw_package_ids)
     .fetch_one(&mut *tx)
     .await?;
+    // ADR-020 축 2: clone = 배경 핀 유지 + **나머지 deep copy**, and the overlay
+    // is the solution's own geometry. Copying it in the same transaction keeps
+    // a clone from starting life with an empty layout — which, since A3 (#106)
+    // made Layout Integrity re-check the overlay, would also make the clone
+    // unpromotable (surfaced by the browser E2E, #107).
+    sqlx::query(
+        "INSERT INTO overlays (solution_id, data)
+         SELECT $1, data FROM overlays WHERE solution_id = $2",
+    )
+    .bind(row.id)
+    .bind(source.id)
+    .execute(&mut *tx)
+    .await?;
     audit::record(
         &mut *tx,
         user.user_id,

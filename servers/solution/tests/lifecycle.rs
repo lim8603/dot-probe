@@ -685,6 +685,23 @@ async fn live_definition_is_immutable_except_assignments() {
     assert_eq!(copy["world_pack_hash"], sol.hash);
     assert_eq!(copy["name"], "lifecycle-sol (copy)");
     let copy_id = copy["id"].as_str().unwrap().to_owned();
+
+    // ADR-020 축 2: the clone carries the source's overlay, not an empty layout.
+    // Before #107 it started blank, which A3's overlay-aware Layout Integrity
+    // gate (#106) then rejected — the clone could never be promoted.
+    let (status, overlay) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{copy_id}/overlay"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        overlay["data"]["zones"][0]["name"], "work-area",
+        "cloned overlay geometry = {overlay}"
+    );
+
     let (status, _) = send(
         &fx.app,
         "PUT",
