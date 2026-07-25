@@ -623,6 +623,110 @@ async fn promote_fails_on_structurally_invalid_overlay() {
     teardown_seed(&fx.pool, &hash).await;
 }
 
+/// A route graph that every structural rule accepts, but that a robot cannot
+/// actually traverse, must not go live (D3 — #108).
+#[tokio::test]
+async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "stranded-graph", "map_id": map_id, "world_pack_hash": hash })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+
+    let pose = |x: f64| json!({ "x": x, "y": 0.0, "theta": 0.0 });
+    // `dock` is linked, one-way inbound: structurally valid — every endpoint
+    // names a real node — and a robot that drives in never drives out. Saved
+    // through the API on purpose: this geometry is *accepted* at write time,
+    // which is exactly why the gate has to be the one that catches it.
+    let stranded = json!({
+        "nodes": [
+            { "id": "n1", "position": pose(0.0) },
+            { "id": "n2", "position": pose(1.0) },
+            { "id": "dock", "position": pose(2.0) }
+        ],
+        "links": [
+            { "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" },
+            { "id": "l2", "from": "n2", "to": "dock", "direction": "Forward" }
+        ]
+    });
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": stranded })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the editor must still accept this");
+
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false);
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    // "layout integrity failed" over a layout that looks fine is a dead end —
+    // the record has to name what to fix.
+    let detail = outcome["gate"]["layout_integrity_detail"]
+        .as_str()
+        .expect("a failed reachability check records its reason");
+    assert!(detail.contains("dock"), "detail = {detail}");
+
+    // Closing the loop makes the same layout promotable — the check is about
+    // traversability, not about having drawn fewer nodes.
+    let connected = json!({
+        "nodes": [
+            { "id": "n1", "position": pose(0.0) },
+            { "id": "n2", "position": pose(1.0) },
+            { "id": "dock", "position": pose(2.0) }
+        ],
+        "links": [
+            { "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" },
+            { "id": "l2", "from": "n2", "to": "dock", "direction": "Bidirectional" }
+        ]
+    });
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": connected })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+    assert!(outcome["gate"]["layout_integrity_detail"].is_null());
+    assert_eq!(outcome["promoted"], true);
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}
+
 #[tokio::test]
 async fn live_definition_is_immutable_except_assignments() {
     let Some(fx) = fixture().await else {

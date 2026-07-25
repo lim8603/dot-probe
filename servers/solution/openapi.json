@@ -989,6 +989,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "layout_integrity_detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why layout integrity failed, when the server can name it (D3: which\nnodes the route graph cannot reach). `None` when the check passed or\nwhen the record predates the detail column (0025)."
+          },
           "layout_integrity_passed": {
             "type": "boolean"
           },

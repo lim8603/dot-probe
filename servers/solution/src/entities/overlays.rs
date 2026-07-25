@@ -38,6 +38,10 @@ const LINK_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "Bidirectional"];
 /// 폴리곤 최소 정점 수 — 2점 이하는 면적이 없어 존이 될 수 없다.
 const MIN_POLYGON_VERTICES: usize = 3;
 
+/// 도달 불가 노드를 사유 문구에 몇 개까지 이름으로 적을지. 전부 열거하면 사유가
+/// 화면을 넘긴다 — 앞의 몇 개와 총계면 찾아가기에 충분하다.
+const UNREACHABLE_SHOWN: usize = 5;
+
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Overlay {
     pub solution_id: Uuid,
@@ -177,6 +181,108 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     validate_anchors(obj)?;
     validate_equipments(obj)?;
     Ok(())
+}
+
+/// 저장된 오버레이의 **경로 그래프 도달성** 검사 — 결함이 있으면 사람이 읽을
+/// 사유를 돌려준다 (D3, ADR-020 Layout Integrity).
+///
+/// [`validate`] 와 **의도적으로 분리한다**. 구조 검증은 쓰기 시점(PUT)에도
+/// 걸리는데, 편집기는 노드를 하나씩 찍어 나가므로 그리는 도중의 그래프는 거의
+/// 항상 끊겨 있다 — 도달성을 저장에 걸면 편집 자체가 불가능해진다. 그래서
+/// 도달성은 **승격 게이트에서만** 본다: 그 시점이 "이 레이아웃으로 로봇을
+/// 굴리겠다"고 선언하는 자리다.
+///
+/// 판정 = **강한 연결성**(모든 노드가 모든 노드에 도달 가능). 약한 연결성만
+/// 보면 일방통행 함정을 놓친다 — 들어갈 수는 있으나 나오는 간선이 없는 노드에
+/// 로봇이 들어가면 그대로 갇힌다. 반대로 도달 자체가 안 되는 노드는 그려 두고
+/// 못 쓰는 구역이다. 둘 다 "그림은 멀쩡한데 현장에서 멈춘다"는 같은 부류다.
+///
+/// 노드가 0~1개면 통과시킨다 — 검사할 경로가 없다. 특히 **노드 0개는 정상**
+/// 이다: 존만 그린 레이아웃도 이 마일스톤의 유효한 산출물이라, 여기서 막으면
+/// 게이트가 아니라 기능 제한이 된다.
+pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
+    let obj = data.as_object()?;
+    let nodes = obj.get("nodes")?.as_array()?;
+    let ids: Vec<&str> = nodes
+        .iter()
+        .filter_map(|n| n.get("id").and_then(Value::as_str))
+        .collect();
+    if ids.len() < 2 {
+        return None;
+    }
+
+    let index = |id: &str| ids.iter().position(|candidate| *candidate == id);
+    let mut forward = vec![Vec::new(); ids.len()];
+    let mut backward = vec![Vec::new(); ids.len()];
+    let empty = Vec::new();
+    for link in obj.get("links").and_then(Value::as_array).unwrap_or(&empty) {
+        let (Some(from), Some(to), Some(direction)) = (
+            link.get("from").and_then(Value::as_str).and_then(index),
+            link.get("to").and_then(Value::as_str).and_then(index),
+            link.get("direction").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        // `Backward` 는 to→from 한 방향이다(편집기가 링크를 뒤집는 대신 방향을
+        // 바꾼다). `Bidirectional` 만 양쪽에 간선을 놓는다.
+        let arcs: &[(usize, usize)] = match direction {
+            "Forward" => &[(from, to)],
+            "Backward" => &[(to, from)],
+            "Bidirectional" => &[(from, to), (to, from)],
+            _ => &[],
+        };
+        for (tail, head) in arcs {
+            forward[*tail].push(*head);
+            backward[*head].push(*tail);
+        }
+    }
+
+    let reachable = |adjacency: &Vec<Vec<usize>>| {
+        let mut seen = vec![false; ids.len()];
+        let mut stack = vec![0];
+        seen[0] = true;
+        while let Some(at) = stack.pop() {
+            for next in &adjacency[at] {
+                if !seen[*next] {
+                    seen[*next] = true;
+                    stack.push(*next);
+                }
+            }
+        }
+        seen
+    };
+    // 0번 노드에서 나가며 닿는 집합과, 0번 노드로 들어오며 닿는 집합. 둘 다
+    // 전체면 강한 연결(어느 노드든 0번을 거쳐 서로 오갈 수 있다).
+    let out = reachable(&forward);
+    let into = reachable(&backward);
+
+    let unreachable: Vec<&str> = ids
+        .iter()
+        .zip(out.iter().zip(&into))
+        .filter(|(_, (o, i))| !(**o && **i))
+        .map(|(id, _)| *id)
+        .collect();
+    if unreachable.is_empty() {
+        return None;
+    }
+
+    let head = unreachable
+        .iter()
+        .take(UNREACHABLE_SHOWN)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if unreachable.len() > UNREACHABLE_SHOWN {
+        format!(" 외 {}개", unreachable.len() - UNREACHABLE_SHOWN)
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "경로 그래프가 이어져 있지 않습니다 — 노드 {head}{suffix} 가 다른 노드와 오갈 수 없습니다 \
+         (도달 불가 {}/{}). 링크 연결과 방향을 확인하세요.",
+        unreachable.len(),
+        ids.len()
+    ))
 }
 
 /// `key` 를 배열로 꺼낸다. 없으면 빈 배열 취급, 배열 아닌 값이면 422.
@@ -415,5 +521,75 @@ mod tests {
             })
             .collect();
         assert_eq!(serialized, ZONE_TAXONOMY);
+    }
+
+    fn graph(nodes: &[&str], links: &[(&str, &str, &str)]) -> serde_json::Value {
+        serde_json::json!({
+            "nodes": nodes
+                .iter()
+                .map(|id| serde_json::json!({ "id": id, "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } }))
+                .collect::<Vec<_>>(),
+            "links": links
+                .iter()
+                .enumerate()
+                .map(|(i, (from, to, direction))| serde_json::json!({
+                    "id": format!("l{i}"), "from": from, "to": to, "direction": direction
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    #[test]
+    fn a_layout_with_no_route_graph_is_not_a_reachability_failure() {
+        // Zone-only layouts are a legitimate product of this milestone; a gate
+        // that rejected them would be a feature restriction, not a check.
+        assert!(super::route_graph_defect(&serde_json::json!({ "zones": [] })).is_none());
+        assert!(super::route_graph_defect(&graph(&[], &[])).is_none());
+        assert!(super::route_graph_defect(&graph(&["a"], &[])).is_none());
+    }
+
+    #[test]
+    fn a_connected_graph_passes_in_both_link_directions() {
+        assert!(
+            super::route_graph_defect(&graph(&["a", "b"], &[("a", "b", "Bidirectional")]))
+                .is_none()
+        );
+        // A one-way loop is legitimate: every node still reaches every other.
+        assert!(
+            super::route_graph_defect(&graph(
+                &["a", "b", "c"],
+                &[
+                    ("a", "b", "Forward"),
+                    ("b", "c", "Forward"),
+                    ("a", "c", "Backward")
+                ],
+            ))
+            .is_none(),
+            "c -> a via a Backward link closes the loop"
+        );
+    }
+
+    #[test]
+    fn an_isolated_node_is_reported_by_id() {
+        let defect = super::route_graph_defect(&graph(
+            &["a", "b", "orphan"],
+            &[("a", "b", "Bidirectional")],
+        ))
+        .expect("an unlinked node cannot be reached");
+        assert!(defect.contains("orphan"), "{defect}");
+    }
+
+    #[test]
+    fn a_one_way_trap_fails_even_though_every_node_is_linked() {
+        // `sink` has an inbound arc and no outbound one: structurally valid,
+        // every link points at a real node, and a robot that enters is stuck.
+        // Weak connectivity would call this fine — which is the whole reason
+        // the check is directed.
+        let defect = super::route_graph_defect(&graph(
+            &["a", "b", "sink"],
+            &[("a", "b", "Bidirectional"), ("b", "sink", "Forward")],
+        ))
+        .expect("a node with no way out is a defect");
+        assert!(defect.contains("sink"), "{defect}");
     }
 }

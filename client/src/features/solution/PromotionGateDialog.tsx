@@ -134,7 +134,14 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
   const checkSecondary = (key: GateCheckKey) => {
     if (phase === 'checking') return t('gate.checkRunning');
     if (!gate) return t('gate.checkPending');
-    return (gate[key] as boolean) ? t(`gate.results.${key}.pass`) : t(`gate.results.${key}.fail`);
+    if (gate[key] as boolean) return t(`gate.results.${key}.pass`);
+    // 서버가 실패 사유를 적어 보냈으면 일반 문구 대신 그것을 보여준다 — 도달
+    // 불가 노드 이름처럼 고칠 자리를 가리키는 정보는 요약문으로 대체할 수 없다
+    // (D3, `layout_integrity_detail`).
+    if (key === 'layout_integrity_passed' && gate.layout_integrity_detail) {
+      return gate.layout_integrity_detail;
+    }
+    return t(`gate.results.${key}.fail`);
   };
 
   return (

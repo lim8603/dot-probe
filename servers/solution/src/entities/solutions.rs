@@ -575,9 +575,11 @@ async fn clone_solution(
 ///
 /// Check evaluation today:
 /// - `layout_integrity`: the pinned world pack exists and belongs to the
-///   pinned map, AND the solution has a saved overlay whose geometry still
-///   passes structural validation (A3 — #106; the layout editor has landed, so
-///   the gate re-checks the overlay the promote path previously deferred).
+///   pinned map, the solution has a saved overlay whose geometry still passes
+///   structural validation (A3 — #106), AND its route graph is strongly
+///   connected (D3 — #108). A failure records which nodes cannot be reached in
+///   `layout_integrity_detail`; "layout integrity failed" over a layout that
+///   looks correctly drawn is otherwise a dead end for the operator.
 /// - `compatibility`: every pinned SW package id exists.
 /// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
@@ -637,9 +639,22 @@ async fn promote(
             .as_ref()
             .is_some_and(|data| super::overlays::validate(data).is_ok());
 
-        ApiResult::Ok(pack_ok && overlay_ok)
+        // (c) the route graph actually connects (D3). Structural validation
+        // only proves each link points at a node that exists; a layout can pass
+        // it and still strand a robot in a corner nothing routes back out of.
+        // Checked here rather than at save time because a graph under
+        // construction is disconnected by definition.
+        let route_defect = overlay_data
+            .as_ref()
+            .filter(|_| overlay_ok)
+            .and_then(super::overlays::route_graph_defect);
+
+        ApiResult::Ok((
+            pack_ok && overlay_ok && route_defect.is_none(),
+            route_defect,
+        ))
     };
-    let (layout_integrity_passed, compatibility_passed) = tokio::try_join!(
+    let ((layout_integrity_passed, layout_integrity_detail), compatibility_passed) = tokio::try_join!(
         layout_integrity,
         sw_pins_exist(&state, current.sw_package_ids.as_ref())
     )?;
@@ -650,6 +665,7 @@ async fn promote(
         contract_test_passed: true,
         compatibility_passed,
         layout_integrity_passed,
+        layout_integrity_detail,
         force_approved: body.force_approved,
         force_reason: body.force_reason,
         approved_by: Some(user.user_id),

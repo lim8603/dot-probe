@@ -43,6 +43,10 @@ pub struct PromotionGate {
     pub contract_test_passed: bool,
     pub compatibility_passed: bool,
     pub layout_integrity_passed: bool,
+    /// Why layout integrity failed, when the server can name it (D3: which
+    /// nodes the route graph cannot reach). `None` when the check passed or
+    /// when the record predates the detail column (0025).
+    pub layout_integrity_detail: Option<String>,
     pub force_approved: bool,
     pub force_reason: Option<String>,
     pub approved_by: Option<Uuid>,
@@ -65,6 +69,11 @@ pub struct CreateGate {
     pub compatibility_passed: bool,
     #[serde(default)]
     pub layout_integrity_passed: bool,
+    /// Server-authored explanation for a failed layout-integrity check. Manual
+    /// gate records leave it unset — a human recording a check by hand states
+    /// their reasoning in `force_reason`, not here.
+    #[serde(default, skip_deserializing)]
+    pub layout_integrity_detail: Option<String>,
     #[serde(default)]
     pub force_approved: bool,
     pub force_reason: Option<String>,
@@ -154,9 +163,9 @@ where
     sqlx::query_as::<_, PromotionGate>(
         "INSERT INTO promotion_gates
             (solution_id, replay_passed, benchmark_passed, contract_test_passed,
-             compatibility_passed, layout_integrity_passed, force_approved,
-             force_reason, approved_by, approved_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() ELSE NULL END)
+             compatibility_passed, layout_integrity_passed, layout_integrity_detail,
+             force_approved, force_reason, approved_by, approved_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN now() ELSE NULL END)
          RETURNING *",
     )
     .bind(solution_id)
@@ -165,6 +174,7 @@ where
     .bind(body.contract_test_passed)
     .bind(body.compatibility_passed)
     .bind(body.layout_integrity_passed)
+    .bind(&body.layout_integrity_detail)
     .bind(body.force_approved)
     .bind(&body.force_reason)
     .bind(body.approved_by)

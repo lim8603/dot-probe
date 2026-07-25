@@ -386,7 +386,8 @@ BC: Solution (INT-001)
 | benchmark_passed | BOOLEAN | NOT NULL, DEFAULT false | Benchmark KPI 임계치 충족 |
 | contract_test_passed | BOOLEAN | NOT NULL, DEFAULT false | Contract Test 통과 |
 | compatibility_passed | BOOLEAN | NOT NULL, DEFAULT false | Compatibility Manifest 검증 (현행 = SW 핀 전건 존재 실검사) |
-| layout_integrity_passed | BOOLEAN | NOT NULL, DEFAULT false | Layout Integrity (ADR-020 5번째 체크, #092 0015 — 현행 = 핀 월드팩이 핀 배경 소속인지 실검사) |
+| layout_integrity_passed | BOOLEAN | NOT NULL, DEFAULT false | Layout Integrity (ADR-020 5번째 체크, #092 0015). **현행 판정 3겹** = 핀 무결성(핀 월드팩이 핀 배경 소속) + 오버레이 구조 재검증(#106 A3) + **경로 그래프 강한 연결성**(#108 D3 — 노드 2개 이상일 때) |
+| layout_integrity_detail | TEXT | | 실패 사유(0025, #108) — 도달 불가 노드 이름. 통과 시 NULL. 멀쩡해 보이는 레이아웃에 "실패" 한 줄만 남기면 고칠 자리를 찾을 수 없다 |
 | force_approved | BOOLEAN | NOT NULL, DEFAULT false | 강제 승인 여부 |
 | force_reason | TEXT | | 강제 승인 사유 (BR-SOL-03) |
 | approved_by | UUID | FK → users(id) | 승인자 |

@@ -1,0 +1,11 @@
+-- Why the layout-integrity check failed — D3 (route-graph reachability, #108).
+--
+-- The gate record has carried five booleans since 0013. That was enough while
+-- the checks were existence tests ("the pinned pack is there"), where the name
+-- of the check already told the operator what to fix. Reachability is not:
+-- "layout integrity failed" over a layout that looks perfectly drawn is a dead
+-- end unless the record also says *which nodes* cannot be reached.
+--
+-- Nullable and additive on purpose: existing gate records stay valid, and a
+-- passing check leaves it NULL.
+ALTER TABLE promotion_gates ADD COLUMN layout_integrity_detail TEXT;

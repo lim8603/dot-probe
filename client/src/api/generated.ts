@@ -394,6 +394,12 @@ export interface components {
             force_reason?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Why layout integrity failed, when the server can name it (D3: which
+             *     nodes the route graph cannot reach). `None` when the check passed or
+             *     when the record predates the detail column (0025).
+             */
+            layout_integrity_detail?: string | null;
             layout_integrity_passed: boolean;
             replay_passed: boolean;
             /** Format: uuid */
