@@ -85,7 +85,8 @@
 
 | 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
 |------|------|----------|----------|------|
-| DXF (1차) | dxf-rs (Rust → WASM) | 최신 | 서버와 동일 Rust 파싱 로직 공유 (Simulation-First), WASM으로 대형 CAD 성능 유리. Build Phase 초기 검증 필요 | fallback: dxf-parser (JS), ui_spec.md |
+| DXF (1차) | `dxf` (dxf-rs, **서버사이드 Rust**) | 0.6 | 서버와 동일 Rust 파싱 로직 공유 (Simulation-First). **파싱·타일 렌더·해시 산출 전부 Solution 서버**(ADR-028) — 클라 WASM 파싱은 기각(파서 이중 존재·버전 스큐, 해시 산출 주체가 흔들려 ADR-020 콘텐츠 주소화 전제 붕괴) | ADR-028, OQ-UI-001 Closed. 구 표기 "Rust → WASM"은 #107 정정 |
+| 래스터화 (타일) | `tiny-skia` | 0.12 | 배경 타일 피라미드(256px, z0~z9) 서버 사전 렌더. 순수 Rust, 시스템 의존성 없음 | ADR-028 §4, ui_spec §5.2 |
 | DWG (2차) | 미확정 | | Autodesk 독점 포맷, Rust 라이브러리 1개뿐. 선택적 지원, 실현 가능성 검토 필요 | OQ-UI-004 |
 
 ### 배포

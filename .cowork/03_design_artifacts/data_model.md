@@ -104,6 +104,41 @@ BC: Solution (INT-001)
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | version | INT | NOT NULL, DEFAULT 1 | Optimistic Locking |
 
+> 표기 주의(ADR-024): 실제 테이블명은 `maps`다(0019 리네임). UI 라벨 = "배경".
+
+---
+
+### 2.2.1 `map_versions` (0023 — ADR-028, TASK-059B)
+
+배경의 **발행 단위**(`domain_model` §3.7 `MapVersion`). 원본 도면 + 레이어 시맨틱 매핑 + CRS + 파생 extent + 렌더된 타일 피라미드 + 콘텐츠 해시가 한 벌이며, **발행되면 불변**이다(ADR-020 축 5) — 재임포트·CRS 변경은 덮어쓰지 않고 v(n+1)을 발행한다.
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 배경 버전 ID |
+| map_id | UUID | FK → maps(id) ON DELETE CASCADE, NOT NULL | 소속 배경(계보 헤더) |
+| version_no | INT | NOT NULL | 계보 번호(`v4`). `maps.version`(낙관락)과 **다른 축** |
+| content_hash | VARCHAR(64) | NOT NULL | SHA-256(원본 바이트 + 레이어 매핑 + CRS) |
+| source_format | VARCHAR(10) | NOT NULL | 현재 `DXF`만 |
+| source_filename | VARCHAR(500) | NOT NULL | 업로드 원본 파일명(정규화 저장) |
+| source_size_bytes | BIGINT | NOT NULL | 원본 크기 |
+| storage_path | VARCHAR(500) | NOT NULL | 자산 디렉터리(원본 사본 + 타일). 바이너리는 파일시스템, DB는 포인터만(ADR-028 축 B, `sw_packages` 선례) |
+| layer_mapping | JSONB | NOT NULL | `[{layer, semantic, entity_count}]` · semantic ∈ structure/drawing/excluded |
+| crs | JSONB | NOT NULL | `{unit_scale, origin_x, origin_y, y_axis_down}` — 이 버전에 고정 |
+| extent | JSONB | NOT NULL | `{min_x, min_y, max_x, max_y}` (m). **서버 산출값**, 클라 입력 아님 |
+| tile_min_zoom / tile_max_zoom | INT | NOT NULL | 실제 렌더된 레벨 범위(z0~). 깊이는 현장 규모가 정한다 |
+| tile_count | INT | NOT NULL | 렌더된(비어 있지 않은) 타일 수 — 피라미드는 희소 |
+| created_by | UUID | FK → users(id) | 발행자(토큰 유래) |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:**
+
+| 이름 | 컬럼 | 유형 | 비고 |
+|------|------|------|------|
+| idx_map_versions_map_content | (map_id, content_hash) | Unique | 같은 배경에 같은 입력 재발행 = 409. **전역 유일이 아니다** — 서로 다른 배경이 같은 도면에서 출발할 수 있다(#107 E2E 가 적발) |
+| idx_map_versions_content_hash | content_hash | Index | 해시 역조회 |
+| idx_map_versions_map_no | (map_id, version_no) | Unique | 계보 번호 중복 방지 |
+| idx_map_versions_map | map_id | Index | 계보 조회 |
+
 ---
 
 ### 2.3 `world_packs`
