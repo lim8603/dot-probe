@@ -642,6 +642,7 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
         pool: fx.pool.clone(),
         ota: probe_solution_server::config::OtaConfig::for_tests(std::env::temp_dir()),
         auth,
+        maps: probe_solution_server::config::MapConfig::for_tests(common::map_storage_root()),
     });
     let token = common::auth_token().await;
 

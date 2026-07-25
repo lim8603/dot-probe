@@ -4,7 +4,7 @@ use axum::routing::get;
 use axum::{Router, middleware};
 use sqlx::PgPool;
 
-use crate::config::{AuthConfig, OtaConfig};
+use crate::config::{AuthConfig, MapConfig, OtaConfig};
 use crate::{auth, entities};
 
 /// Shared application state handed to every handler.
@@ -16,6 +16,8 @@ pub struct AppState {
     pub ota: OtaConfig,
     /// JWT signing/verification + account-lock policy (TASK-136).
     pub auth: AuthConfig,
+    /// Background source/tile asset storage (TASK-059B, ADR-028).
+    pub maps: MapConfig,
 }
 
 // Lets extractors that only need the auth policy (`ClientIp`) take it via
@@ -47,6 +49,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::payloads::routes())
         .merge(entities::payload_instances::routes())
         .merge(entities::maps::routes())
+        .merge(entities::map_versions::routes())
         .merge(entities::overlays::routes())
         .merge(entities::job_templates::routes())
         .merge(entities::sw_packages::routes())

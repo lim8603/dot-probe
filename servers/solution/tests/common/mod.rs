@@ -19,7 +19,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::{AuthConfig, OtaConfig};
+use probe_solution_server::config::{AuthConfig, MapConfig, OtaConfig};
 use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -27,6 +27,13 @@ use tokio::sync::OnceCell;
 use tower::ServiceExt as _;
 
 // --- fixtures ---------------------------------------------------------------
+
+/// Filesystem root for background assets under test (ADR-028 축 B). Everything
+/// beneath it is keyed by UUID or content hash, so parallel suites sharing the
+/// directory cannot collide.
+pub fn map_storage_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("probe-map-storage-tests")
+}
 
 pub struct Fixture {
     pub app: Router,
@@ -50,6 +57,7 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
         pool: pool.clone(),
         ota,
         auth: AuthConfig::for_tests(),
+        maps: MapConfig::for_tests(map_storage_root()),
     });
     Some(Fixture { app, pool })
 }
@@ -200,6 +208,7 @@ async fn mint_admin_token() -> String {
         pool,
         ota: OtaConfig::for_tests(std::env::temp_dir()),
         auth: AuthConfig::for_tests(),
+        maps: MapConfig::for_tests(map_storage_root()),
     });
     let reply = request(
         &app,

@@ -1,0 +1,523 @@
+//! Background import + publish pipeline (ADR-028, TASK-059B stream B).
+//!
+//! Covers the two-step wizard contract end to end against a real database:
+//! stage an upload, publish a version from it, and read the tiles back. The
+//! properties under test are the ones the design leans on — the published
+//! version is content-addressed, its extent is derived (never client-supplied),
+//! and a missing tile is empty space rather than an error.
+//!
+//! Skips (returns early) when `TEST_DATABASE_URL` is unset, like every other
+//! suite here.
+
+mod common;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use common::{Fixture, Opts};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// An ASCII DXF with two layers of straight walls, 10 m × 6 m in millimetres.
+///
+/// Written through the `dxf` crate rather than committed as an opaque blob, so
+/// the geometry under test is readable in the test itself.
+fn drawing(extra_layer: Option<&str>) -> Vec<u8> {
+    use dxf::entities::{Entity, EntityType, Line};
+    use dxf::{Drawing, Point};
+
+    let mut drawing = Drawing::new();
+    let mut push = |layer: &str, x1: f64, y1: f64, x2: f64, y2: f64| {
+        let mut entity = Entity::new(EntityType::Line(Line::new(
+            Point::new(x1, y1, 0.0),
+            Point::new(x2, y2, 0.0),
+        )));
+        layer.clone_into(&mut entity.common.layer);
+        drawing.add_entity(entity);
+    };
+    // 10 000 mm x 6 000 mm outline.
+    push("WALLS", 0.0, 0.0, 10_000.0, 0.0);
+    push("WALLS", 10_000.0, 0.0, 10_000.0, 6_000.0);
+    push("WALLS", 10_000.0, 6_000.0, 0.0, 6_000.0);
+    push("WALLS", 0.0, 6_000.0, 0.0, 0.0);
+    push("A-DOOR", 2_000.0, 0.0, 3_000.0, 0.0);
+    if let Some(layer) = extra_layer {
+        push(layer, 500.0, 500.0, 1_500.0, 500.0);
+    }
+
+    let mut bytes = Vec::new();
+    drawing.save(&mut bytes).expect("in-memory DXF save");
+    bytes
+}
+
+fn multipart_body(boundary: &str, filename: &str, file: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+    body.extend_from_slice(file);
+    body.extend_from_slice(b"\r\n");
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
+async fn stage(app: &Router, filename: &str, file: &[u8]) -> (StatusCode, Value) {
+    let boundary = "probe-map-import-boundary";
+    let token = common::auth_token().await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/map-imports")
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(multipart_body(boundary, filename, file)))
+        .unwrap();
+    let reply = common::raw(app, request).await;
+    (reply.status, reply.body)
+}
+
+/// Create a background catalog row to publish versions under.
+async fn create_map(app: &Router, name: &str) -> Uuid {
+    let reply = common::admin_request(
+        app,
+        "POST",
+        "/api/v1/maps",
+        Some(json!({ "name": name, "description": null,
+                     "cad_source_type": null, "cad_source_filename": null })),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    reply.body["id"].as_str().unwrap().parse().unwrap()
+}
+
+/// Millimetre drawing, origin unchanged, Y up.
+fn crs_mm() -> Value {
+    json!({ "unit_scale": 0.001, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": false })
+}
+
+async fn publish(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
+    common::admin_request(
+        app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions"),
+        Some(body),
+        None,
+    )
+    .await
+}
+
+async fn cleanup(pool: &PgPool, map_id: Uuid) {
+    sqlx::query("DELETE FROM map_versions WHERE map_id = $1")
+        .bind(map_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn staging_reports_the_layer_inventory_without_persisting_anything() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = stage(&app, "site-plan.dxf", &drawing(None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    assert_eq!(body["source_filename"], "site-plan.dxf");
+    assert_eq!(body["source_format"], "DXF");
+
+    let layers: Vec<&str> = body["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["name"].as_str().unwrap())
+        .collect();
+    assert!(layers.contains(&"WALLS"), "got {layers:?}");
+    assert!(layers.contains(&"A-DOOR"), "got {layers:?}");
+    // An unclassified layer must be proposed as visible-only, never structure.
+    assert_eq!(body["layers"][0]["suggested_semantic"], "drawing");
+
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after, "an abandoned wizard must leave no rows");
+}
+
+#[tokio::test]
+async fn publish_derives_extent_and_renders_a_sparse_pyramid() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-발행").await;
+
+    let (_, staged) = stage(&app, "site-plan.dxf", &drawing(None)).await;
+    let reply = publish(
+        &app,
+        map_id,
+        json!({
+            "import_id": staged["import_id"],
+            "source_filename": "site-plan.dxf",
+            "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
+            "crs": crs_mm(),
+        }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+
+    assert_eq!(reply.body["version_no"], 1);
+    // 10 000 mm x 6 000 mm at 0.001 -> 10 m x 6 m, derived by the server.
+    let extent = &reply.body["extent"];
+    assert!((extent["max_x"].as_f64().unwrap() - 10.0).abs() < 1e-6);
+    assert!((extent["max_y"].as_f64().unwrap() - 6.0).abs() < 1e-6);
+    assert!(reply.body["tile_count"].as_i64().unwrap() > 0);
+    assert_eq!(reply.body["tile_min_zoom"], 0);
+    assert!(reply.body["content_hash"].as_str().unwrap().len() == 64);
+
+    // The layer the operator left alone is stored as `drawing`, not dropped.
+    let mapping = reply.body["layer_mapping"].as_array().unwrap();
+    let door = mapping
+        .iter()
+        .find(|m| m["layer"] == "A-DOOR")
+        .expect("A-DOOR retained");
+    assert_eq!(door["semantic"], "drawing");
+    let walls = mapping.iter().find(|m| m["layer"] == "WALLS").unwrap();
+    assert_eq!(walls["semantic"], "structure");
+    assert_eq!(walls["entity_count"], 4);
+
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_version() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-계보").await;
+    let file = drawing(None);
+
+    let (_, first_staged) = stage(&app, "plan.dxf", &file).await;
+    let first = publish(
+        &app,
+        map_id,
+        json!({ "import_id": first_staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::CREATED);
+
+    // Same bytes, same mapping, same CRS -> same content hash. Re-publishing
+    // must not fork the lineage (ADR-020 축 5).
+    let (_, again) = stage(&app, "plan.dxf", &file).await;
+    let duplicate = publish(
+        &app,
+        map_id,
+        json!({ "import_id": again["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(
+        duplicate.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        duplicate.body
+    );
+
+    // A different CRS is a different background -> v2.
+    let (_, third) = stage(&app, "plan.dxf", &file).await;
+    let next = publish(
+        &app,
+        map_id,
+        json!({ "import_id": third["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [],
+                "crs": { "unit_scale": 0.01, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": false } }),
+    )
+    .await;
+    assert_eq!(next.status, StatusCode::CREATED, "{:?}", next.body);
+    assert_eq!(next.body["version_no"], 2);
+    assert_ne!(next.body["content_hash"], first.body["content_hash"]);
+
+    // ...but the same drawing may legitimately start *another* background's
+    // lineage — an identical hall at a second site, or a re-import under a new
+    // background. A globally unique content hash would reject this with a
+    // baffling 409 (found by the browser E2E, #107).
+    let other_map = create_map(&app, "배경-임포트-동일도면-다른배경").await;
+    let (_, elsewhere) = stage(&app, "plan.dxf", &file).await;
+    let reused = publish(
+        &app,
+        other_map,
+        json!({ "import_id": elsewhere["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(reused.status, StatusCode::CREATED, "{:?}", reused.body);
+    assert_eq!(reused.body["version_no"], 1, "a new lineage starts at v1");
+    assert_eq!(
+        reused.body["content_hash"], first.body["content_hash"],
+        "same input still addresses the same content"
+    );
+    cleanup(&pool, other_map).await;
+
+    // The lineage lists both versions, scoped to this background.
+    let list = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions?sort=version_no:asc"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(list.body["total"], 2);
+
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn tiles_are_served_and_missing_tiles_are_transparent_not_404() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-타일").await;
+
+    let (_, staged) = stage(&app, "plan.dxf", &drawing(Some("EQUIP"))).await;
+    let published = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
+                "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    let version_id = published.body["id"].as_str().unwrap();
+    let token = common::auth_token().await;
+
+    // z0 always exists: the whole site fits one tile.
+    let tile = common::raw(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/maps/{map_id}/versions/{version_id}/tiles/0/0/0"
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(tile.status, StatusCode::OK);
+    assert_eq!(tile.headers["content-type"], "image/png");
+
+    // A tile far outside the rendered set is empty space, not an error — a 404
+    // would surface blank floor as a failure in the map client (ADR-028 §4).
+    let empty = common::raw(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/maps/{map_id}/versions/{version_id}/tiles/3/7/7"
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.headers["content-type"], "image/png");
+
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn publish_rejects_unknown_layers_and_a_fully_excluded_drawing() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-거부").await;
+    let file = drawing(None);
+
+    let (_, staged) = stage(&app, "plan.dxf", &file).await;
+    // A layer name the wizard never showed: rejected, not silently dropped —
+    // otherwise the published background differs from the confirmed table.
+    let unknown = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [{ "layer": "GHOST", "semantic": "structure" }],
+                "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Excluding everything leaves nothing to render.
+    let all_excluded = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [
+                    { "layer": "0", "semantic": "excluded" },
+                    { "layer": "WALLS", "semantic": "excluded" },
+                    { "layer": "A-DOOR", "semantic": "excluded" }
+                ],
+                "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(
+        all_excluded.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        all_excluded.body
+    );
+
+    // A degenerate scale cannot define a plane.
+    let bad_crs = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [],
+                "crs": { "unit_scale": 0.0, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": false } }),
+    )
+    .await;
+    assert_eq!(bad_crs.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn publishing_to_a_missing_background_is_404_and_a_stale_import_is_422() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let (_, staged) = stage(&app, "plan.dxf", &drawing(None)).await;
+
+    let missing_map = publish(
+        &app,
+        Uuid::new_v4(),
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(missing_map.status, StatusCode::NOT_FOUND);
+
+    let map_id = create_map(&app, "배경-임포트-스테이징").await;
+    let stale = publish(
+        &app,
+        map_id,
+        json!({ "import_id": Uuid::new_v4(), "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    cleanup(&pool, map_id).await;
+}
+
+/// The browser E2E drives the wizard with a hand-written ASCII DXF. If that
+/// file ever stops parsing, the failure should name the fixture here rather than
+/// surfacing as an opaque Playwright timeout.
+#[tokio::test]
+async fn the_browser_e2e_fixture_drawing_publishes() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let fixture_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/e2e/fixtures/site-plan.dxf"
+    );
+    let bytes = std::fs::read(fixture_path).expect("e2e DXF fixture is readable");
+
+    let (status, staged) = stage(&app, "site-plan.dxf", &bytes).await;
+    assert_eq!(status, StatusCode::CREATED, "{staged:?}");
+    // The header declares millimetres, so the wizard can prefill the scale.
+    assert!((staged["detected_unit_scale"].as_f64().unwrap() - 0.001).abs() < 1e-12);
+    let layers: Vec<&str> = staged["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        layers.contains(&"WALLS") && layers.contains(&"A-DOOR"),
+        "got {layers:?}"
+    );
+
+    let map_id = create_map(&app, "배경-E2E-픽스처").await;
+    let published = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "site-plan.dxf",
+                "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
+                "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    let extent = &published.body["extent"];
+    assert!((extent["max_x"].as_f64().unwrap() - 10.0).abs() < 1e-6);
+    assert!((extent["max_y"].as_f64().unwrap() - 6.0).abs() < 1e-6);
+
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn import_requires_the_master_write_tier() {
+    let Some(app) = common::router().await else {
+        return;
+    };
+    // No token at all: the auth gate rejects before the pipeline runs.
+    let boundary = "probe-map-import-boundary";
+    let anonymous = common::raw(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/map-imports")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(multipart_body(
+                boundary,
+                "plan.dxf",
+                &drawing(None),
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    let publish_anonymous = common::request(
+        &app,
+        "POST",
+        &format!("/api/v1/maps/{}/versions", Uuid::new_v4()),
+        Some(json!({ "import_id": Uuid::new_v4(), "layer_mapping": [], "crs": crs_mm() })),
+        Opts::default(),
+    )
+    .await;
+    assert_eq!(publish_anonymous.status, StatusCode::UNAUTHORIZED);
+}

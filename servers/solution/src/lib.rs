@@ -11,6 +11,7 @@ use sqlx::postgres::PgPoolOptions;
 
 pub mod app;
 pub mod auth;
+pub mod cad;
 pub mod config;
 pub mod entities;
 pub mod error;
@@ -112,10 +113,10 @@ mod tests {
     /// `job_templates` (ADR-021), 0019 `layouts` -> `maps` rename (ADR-024),
     /// 0020 `overlays` (ADR-020 축1, TASK-059A), 0021
     /// `robot_instances.seed_pose` (TASK-154 ②) and 0022 world-pack map
-    /// cascade (#102 A7).
+    /// cascade (#102 A7) and 0023 `map_versions` (ADR-028, TASK-059B).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 22;
+    const MIGRATION_COUNT: usize = 23;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

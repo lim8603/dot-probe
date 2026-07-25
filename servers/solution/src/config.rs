@@ -166,6 +166,38 @@ impl OtaConfig {
     }
 }
 
+/// Runtime configuration for background (map) assets — ADR-028 축 B.
+///
+/// Source drawings and rendered tiles are filesystem assets; the database only
+/// keeps the pointer (`map_versions.storage_path`), the same split
+/// [`OtaConfig`] uses for packages. Swapping this root for object storage later
+/// stays a local change because nothing else knows where the bytes live.
+#[derive(Clone)]
+pub struct MapConfig {
+    /// Directory under which staged uploads and published version assets live.
+    pub storage_root: PathBuf,
+}
+
+impl MapConfig {
+    /// Build from the environment: `MAP_STORAGE_ROOT` (default `./map-storage`).
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            storage_root: std::env::var("MAP_STORAGE_ROOT")
+                .unwrap_or_else(|_| "./map-storage".to_owned())
+                .into(),
+        }
+    }
+
+    /// A config rooted at the given directory, for tests / local development.
+    #[must_use]
+    pub fn for_tests(storage_root: impl Into<PathBuf>) -> Self {
+        Self {
+            storage_root: storage_root.into(),
+        }
+    }
+}
+
 /// Decode a 32-byte Ed25519 public key from a hex string.
 ///
 /// # Errors

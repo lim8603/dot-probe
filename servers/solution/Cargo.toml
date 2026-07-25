@@ -42,6 +42,8 @@ bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
+dxf = { workspace = true }
+tiny-skia = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
@@ -50,6 +52,9 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
+# Integration tests build their DXF fixtures in memory rather than committing
+# an opaque binary (TASK-059B).
+dxf = { workspace = true }
 
 [lints]
 workspace = true

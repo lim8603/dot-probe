@@ -14,7 +14,7 @@
 
 use anyhow::Context as _;
 use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::{AuthConfig, OtaConfig};
+use probe_solution_server::config::{AuthConfig, MapConfig, OtaConfig};
 use probe_solution_server::{connect_and_migrate, ensure_bootstrap_admin};
 
 #[tokio::main]
@@ -41,7 +41,13 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to seed bootstrap admin")?;
 
-    let app = build_router(AppState { pool, ota, auth });
+    let maps = MapConfig::from_env();
+    let app = build_router(AppState {
+        pool,
+        ota,
+        auth,
+        maps,
+    });
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

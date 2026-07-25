@@ -5,6 +5,7 @@ pub mod audit;
 pub mod equipment_types;
 pub mod equipments;
 pub mod job_templates;
+pub mod map_versions;
 pub mod maps;
 pub mod organizations;
 pub mod overlays;

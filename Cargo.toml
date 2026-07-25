@@ -97,6 +97,12 @@ bcrypt = "0.15"
 # Trusted-proxy CIDR matching for audit client-ip resolution (#102)
 ipnet = "2"
 
+# Background import pipeline (Solution server — TASK-059B, ADR-028): server-side
+# DXF parsing + tile-pyramid rasterization. Client-side WASM parsing was rejected
+# so the background content hash has a single producer (ADR-020 축 5).
+dxf = "0.6"
+tiny-skia = "0.12"
+
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }

@@ -63,6 +63,10 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("PUT", "/maps/{id}", Tier::Write),
     ("DELETE", "/maps/{id}", Tier::Write),
     ("POST", "/maps/{map_id}/world-packs", Tier::Write),
+    // 배경 임포트 (ADR-028, TASK-059B) — 기준정보 쓰기 티어. 스테이징도 파일을
+    // 디스크에 남기므로 조회 티어에 두지 않는다.
+    ("POST", "/map-imports", Tier::Write),
+    ("POST", "/maps/{map_id}/versions", Tier::Write),
     ("POST", "/organizations", Tier::Write),
     ("PUT", "/organizations/{id}", Tier::Write),
     ("DELETE", "/organizations/{id}", Tier::Write),

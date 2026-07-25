@@ -12,6 +12,28 @@
   "paths": {},
   "components": {
     "schemas": {
+      "AnalyzedLayer": {
+        "type": "object",
+        "required": [
+          "name",
+          "entity_count",
+          "suggested_semantic"
+        ],
+        "properties": {
+          "entity_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "suggested_semantic": {
+            "$ref": "#/components/schemas/LayerSemantic",
+            "description": "What this layer becomes unless the operator says otherwise."
+          }
+        }
+      },
       "AuditEntry": {
         "type": "object",
         "description": "One audit trail entry, as served by history endpoints.",
@@ -146,6 +168,37 @@
           }
         }
       },
+      "CrsParams": {
+        "type": "object",
+        "description": "Coordinate-reference parameters chosen in the import wizard, fixed to the\npublished background version (ADR-028 §6).\n\nApplication order is `scale, then flip, then offset`:\n`x_m = raw_x * unit_scale + origin_x`,\n`y_m = (if y_axis_down { -raw_y } else { raw_y }) * unit_scale + origin_y`.\n\nThe offset is expressed in **metres** (post-scale) because that is what the\noperator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.",
+        "required": [
+          "unit_scale",
+          "origin_x",
+          "origin_y",
+          "y_axis_down"
+        ],
+        "properties": {
+          "origin_x": {
+            "type": "number",
+            "format": "double",
+            "description": "Eastward shift applied after scaling, in metres."
+          },
+          "origin_y": {
+            "type": "number",
+            "format": "double",
+            "description": "Northward shift applied after scaling, in metres."
+          },
+          "unit_scale": {
+            "type": "number",
+            "format": "double",
+            "description": "Drawing unit → metre factor (e.g. `0.001` for a millimetre drawing)."
+          },
+          "y_axis_down": {
+            "type": "boolean",
+            "description": "`true` when the source drawing's Y axis points down (screen convention)."
+          }
+        }
+      },
       "DeployRequest": {
         "type": "object",
         "required": [
@@ -205,6 +258,34 @@
           }
         }
       },
+      "Extent": {
+        "type": "object",
+        "description": "Axis-aligned site extent in metres. Always a **derived** value (drawing\nbounds through [`CrsParams`]), never client-supplied (ADR-028 §6).",
+        "required": [
+          "min_x",
+          "min_y",
+          "max_x",
+          "max_y"
+        ],
+        "properties": {
+          "max_x": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_y": {
+            "type": "number",
+            "format": "double"
+          },
+          "min_x": {
+            "type": "number",
+            "format": "double"
+          },
+          "min_y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "GenerateWorldPack": {
         "type": "object",
         "required": [
@@ -229,6 +310,53 @@
           },
           "world_ir": {
             "description": "The world IR (a `probe_world::WorldModel` shape)."
+          }
+        }
+      },
+      "ImportAnalysis": {
+        "type": "object",
+        "description": "Layer inventory answered by the staging step.",
+        "required": [
+          "import_id",
+          "source_filename",
+          "source_format",
+          "source_size_bytes",
+          "layers",
+          "source_bounds"
+        ],
+        "properties": {
+          "detected_unit_scale": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Metre factor implied by the drawing header, when it declares one."
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Handle for the staged upload; hand it back to publish."
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyzedLayer"
+            }
+          },
+          "source_bounds": {
+            "$ref": "#/components/schemas/Extent",
+            "description": "Drawing bounds in source units — lets the wizard preview the resulting\nextent while the operator is still adjusting the scale."
+          },
+          "source_filename": {
+            "type": "string"
+          },
+          "source_format": {
+            "type": "string"
+          },
+          "source_size_bytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -301,6 +429,52 @@
           }
         }
       },
+      "LayerAssignment": {
+        "type": "object",
+        "required": [
+          "layer",
+          "semantic"
+        ],
+        "properties": {
+          "layer": {
+            "type": "string"
+          },
+          "semantic": {
+            "$ref": "#/components/schemas/LayerSemantic"
+          }
+        }
+      },
+      "LayerMapping": {
+        "type": "object",
+        "description": "One layer's classification, as stored on the published version.",
+        "required": [
+          "layer",
+          "semantic",
+          "entity_count"
+        ],
+        "properties": {
+          "entity_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "layer": {
+            "type": "string"
+          },
+          "semantic": {
+            "$ref": "#/components/schemas/LayerSemantic"
+          }
+        }
+      },
+      "LayerSemantic": {
+        "type": "string",
+        "description": "How a DXF layer is brought into the background (ADR-028 §5).\n\n`Drawing` is the deliberate default for unmapped layers: a layer nobody\nclassified should still be *visible* but must never silently become\nnon-drivable geometry.",
+        "enum": [
+          "structure",
+          "drawing",
+          "excluded"
+        ]
+      },
       "Map": {
         "type": "object",
         "required": [
@@ -354,6 +528,94 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "MapVersion": {
+        "type": "object",
+        "description": "A published background version.",
+        "required": [
+          "id",
+          "map_id",
+          "version_no",
+          "content_hash",
+          "source_format",
+          "source_filename",
+          "source_size_bytes",
+          "storage_path",
+          "layer_mapping",
+          "crs",
+          "extent",
+          "tile_min_zoom",
+          "tile_max_zoom",
+          "tile_count",
+          "created_at"
+        ],
+        "properties": {
+          "content_hash": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
+          },
+          "extent": {
+            "$ref": "#/components/schemas/Extent"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layer_mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerMapping"
+            }
+          },
+          "map_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_filename": {
+            "type": "string"
+          },
+          "source_format": {
+            "type": "string"
+          },
+          "source_size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "storage_path": {
+            "type": "string"
+          },
+          "tile_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "tile_max_zoom": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Deepest level actually rendered. The client truncates its tile source at\nthis level and over-zooms it, instead of requesting levels that were\nnever produced."
+          },
+          "tile_min_zoom": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version_no": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lineage number shown to operators (`v4 @a1b2c3d4`). Distinct from\n`maps.version`, which is the catalog row's optimistic-lock counter."
           }
         }
       },
@@ -662,6 +924,37 @@
           "solution_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "PublishMapVersion": {
+        "type": "object",
+        "description": "Publish request: which staged upload, how its layers map, and the CRS.",
+        "required": [
+          "import_id",
+          "crs"
+        ],
+        "properties": {
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layer_mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerAssignment"
+            },
+            "description": "Layers the operator classified. Layers left out default to\n[`LayerSemantic::default_for_unmapped`]."
+          },
+          "source_filename": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Original upload name, echoed back from the staging response. Metadata\nonly — it is sanitized to a bare file name before storage."
           }
         }
       },

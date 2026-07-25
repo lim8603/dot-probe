@@ -13,8 +13,9 @@
 
 use utoipa::OpenApi;
 
+use crate::cad;
 use crate::entities::{
-    audit, equipment_types, equipments, job_templates, maps, organizations, overlays,
+    audit, equipment_types, equipments, job_templates, map_versions, maps, organizations, overlays,
     payload_instances, payloads, promotion_gates, robot_instances, robot_models, solutions,
     sw_packages, users, work_instruction_packs, world_packs,
 };
@@ -46,6 +47,15 @@ use crate::entities::{
         payload_instances::UpsertPayloadInstance,
         maps::Map,
         maps::UpsertMap,
+        cad::LayerSemantic,
+        cad::CrsParams,
+        cad::Extent,
+        map_versions::MapVersion,
+        map_versions::LayerMapping,
+        map_versions::LayerAssignment,
+        map_versions::PublishMapVersion,
+        map_versions::ImportAnalysis,
+        map_versions::AnalyzedLayer,
         overlays::Overlay,
         overlays::UpsertOverlay,
         job_templates::JobTemplate,
