@@ -19,10 +19,13 @@
 //! the hashed input may arrive from the client except the mapping and CRS it
 //! actually chose.
 //!
-//! Tracer scope (#107): publish is synchronous — the request returns when the
-//! pyramid is written. The wizard's progress checklist therefore reflects
-//! request phases, not server-reported progress. Asynchronous publish with a
-//! polled progress resource is the follow-up (ADR-028 Consequences).
+//! Publishing is **half synchronous by design** (ADR-028 §7, #108). Parsing,
+//! layer resolution, extent derivation, the content hash and the duplicate
+//! check all happen inside the request, so bad input still answers `404` /
+//! `422` / `409` instead of leaking those meanings into a job that the client
+//! would have to poll to discover. Only the expensive half — rasterizing the
+//! pyramid and writing the assets — runs in the background against a
+//! `map_version_jobs` row, which the wizard polls for server-reported stages.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
@@ -66,6 +69,12 @@ const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 /// explicitly out of scope (ADR-028 Consequences) — the wizard shows them
 /// disabled rather than pretending.
 const SOURCE_FORMAT_DXF: &str = "DXF";
+
+/// Rejection for re-publishing an identical drawing + mapping + CRS into the
+/// same lineage. Shared by the synchronous pre-check and the unique-index race
+/// path so the operator reads the same sentence either way.
+const DUPLICATE_PUBLISH: &str = "this background already has a version published from that exact \
+                                 drawing, layer mapping and CRS";
 
 /// A 256×256 fully transparent PNG, served for tiles the sparse pyramid never
 /// rendered. ADR-028 §4: a missing tile is *empty space*, not an error — a 404
@@ -160,6 +169,46 @@ pub struct LayerAssignment {
     pub semantic: LayerSemantic,
 }
 
+/// A background publish in flight (ADR-028 §7).
+///
+/// The wizard polls this instead of holding a request open for the length of a
+/// pyramid render. `status` is the server's own stage — the client displays it
+/// rather than estimating progress from elapsed time.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct MapVersionJob {
+    pub id: Uuid,
+    pub map_id: Uuid,
+    pub import_id: Uuid,
+    /// `rendering` → `storing` → `completed`, or `failed`.
+    pub status: String,
+    pub source_filename: String,
+    /// Decided synchronously, before the job was queued.
+    pub content_hash: String,
+    /// Set once the job completes.
+    pub map_version_id: Option<Uuid>,
+    /// Failure reason, shown verbatim by the wizard.
+    pub error: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Job stages. Kept as `&str` constants rather than an enum because the value
+/// crosses the database and the wire, and the set is closed by the schema
+/// comment on `map_version_jobs.status`.
+const JOB_RENDERING: &str = "rendering";
+const JOB_STORING: &str = "storing";
+const JOB_COMPLETED: &str = "completed";
+const JOB_FAILED: &str = "failed";
+
+/// How long a staged upload survives without being published.
+///
+/// Staging is a wizard scratch area: the operator uploads, classifies layers,
+/// and publishes within one sitting. Anything older than this was abandoned
+/// (closed tab, failed publish never retried), and nothing references it — the
+/// publish request carries the only handle.
+const STAGING_TTL: std::time::Duration = std::time::Duration::from_hours(24);
+
 /// `/map-imports` + `/maps/{map_id}/versions` routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -169,7 +218,11 @@ pub fn routes() -> Router<AppState> {
             "/maps/{map_id}/versions",
             get(list_for_map).post(publish_version),
         )
-        .route("/maps/{map_id}/versions/{version_id}", get(get_one))
+        .route("/maps/{map_id}/version-jobs/{job_id}", get(get_job))
+        .route(
+            "/maps/{map_id}/versions/{version_id}",
+            get(get_one).delete(delete_version),
+        )
         .route(
             "/maps/{map_id}/versions/{version_id}/tiles/{z}/{x}/{y}",
             get(get_tile),
@@ -281,13 +334,19 @@ async fn get_import_preview(
         .map_err(|e| ApiError::Internal(format!("preview response: {e}")))
 }
 
-/// Publish a new immutable version of a background from a staged upload.
+/// Accept a publish: validate everything decidable now, then hand the render
+/// off to a background job (ADR-028 §7).
+///
+/// Everything that can answer with a status code — the background exists, the
+/// CRS is sane, the staged file is still there, the drawing parses, the layer
+/// mapping resolves, the result is not a duplicate — happens here. What is left
+/// for the job is rasterizing and writing, the part that actually takes time.
 async fn publish_version(
     State(state): State<AppState>,
     Path(map_id): Path<Uuid>,
     user: AuthUser,
     Json(body): Json<PublishMapVersion>,
-) -> ApiResult<(StatusCode, Json<MapVersion>)> {
+) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
     let map_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM maps WHERE id = $1)")
         .bind(map_id)
         .fetch_one(&state.pool)
@@ -308,29 +367,130 @@ async fn publish_version(
 
     let prepared = prepare(&source, &body)?;
 
-    // CPU-bound rasterization: keep it off the async worker so a large drawing
-    // cannot stall unrelated requests on the same thread.
+    // Answer the duplicate synchronously. The unique index is still the
+    // authority — it catches two publishes racing — but a caller that simply
+    // re-submits the same drawing deserves a 409 now, not a job it has to poll
+    // to find out it never had a chance.
+    let duplicate: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM map_versions WHERE map_id = $1 AND content_hash = $2)",
+    )
+    .bind(map_id)
+    .bind(&prepared.content_hash)
+    .fetch_one(&state.pool)
+    .await?;
+    if duplicate {
+        return Err(ApiError::Conflict(DUPLICATE_PUBLISH.to_owned()));
+    }
+
+    let source_filename =
+        sanitize_filename(body.source_filename.as_deref().unwrap_or("drawing.dxf"));
+    let job = sqlx::query_as::<_, MapVersionJob>(
+        "INSERT INTO map_version_jobs
+            (map_id, import_id, status, source_filename, content_hash, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *",
+    )
+    .bind(map_id)
+    .bind(body.import_id)
+    .bind(JOB_RENDERING)
+    .bind(&source_filename)
+    .bind(&prepared.content_hash)
+    .bind(user.user_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let task = PublishTask {
+        state: state.clone(),
+        job_id: job.id,
+        map_id,
+        staged,
+        source,
+        source_filename,
+        crs: body.crs,
+        prepared,
+        created_by: Some(user.user_id),
+    };
+    tokio::spawn(async move {
+        let job_id = task.job_id;
+        let pool = task.state.pool.clone();
+        if let Err(message) = run_publish(task).await {
+            // A failed publish leaves staging in place on purpose, so the
+            // operator can retry the same upload with a different mapping.
+            tracing::warn!(%job_id, message, "background publish failed");
+            let _ = sqlx::query(
+                "UPDATE map_version_jobs SET status = $2, error = $3, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(job_id)
+            .bind(JOB_FAILED)
+            .bind(&message)
+            .execute(&pool)
+            .await;
+        }
+    });
+
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+/// Everything the background half of a publish needs, moved into the task.
+struct PublishTask {
+    state: AppState,
+    job_id: Uuid,
+    map_id: Uuid,
+    staged: PathBuf,
+    source: Vec<u8>,
+    source_filename: String,
+    crs: CrsParams,
+    prepared: Prepared,
+    created_by: Option<Uuid>,
+}
+
+/// Rasterize the pyramid, write the assets, and record the published version.
+///
+/// Returns the failure message to store on the job — there is no caller left to
+/// answer, so a failure has to land somewhere the wizard can read it.
+async fn run_publish(task: PublishTask) -> Result<(), String> {
+    let PublishTask {
+        state,
+        job_id,
+        map_id,
+        staged,
+        source,
+        source_filename,
+        crs,
+        prepared,
+        created_by,
+    } = task;
     let Prepared {
         extent,
         placed,
         layer_mapping,
         content_hash,
     } = prepared;
+
+    // CPU-bound rasterization: keep it off the async worker so a large drawing
+    // cannot stall unrelated requests on the same thread.
     let pyramid = tokio::task::spawn_blocking(move || {
         render_pyramid(&placed, &extent, target_max_zoom(&extent))
     })
     .await
-    .map_err(|e| ApiError::Internal(format!("tile rendering failed: {e}")))?;
+    .map_err(|e| format!("tile rendering failed: {e}"))?;
+
+    set_job_status(&state, job_id, JOB_STORING).await;
 
     let version_dir = version_dir(&state, map_id, &content_hash);
-    write_file(&version_dir.join("source.dxf"), &source).await?;
+    write_file(&version_dir.join("source.dxf"), &source)
+        .await
+        .map_err(|e| format!("cannot write the source drawing: {e}"))?;
     for tile in &pyramid.tiles {
         let path = version_dir
             .join("tiles")
             .join(tile.z.to_string())
             .join(tile.x.to_string())
             .join(format!("{}.png", tile.y));
-        write_file(&path, &tile.png).await?;
+        write_file(&path, &tile.png)
+            .await
+            .map_err(|e| format!("cannot write tile z{}/{}/{}: {e}", tile.z, tile.x, tile.y))?;
     }
 
     let version_no: i32 = sqlx::query_scalar(
@@ -338,7 +498,8 @@ async fn publish_version(
     )
     .bind(map_id)
     .fetch_one(&state.pool)
-    .await?;
+    .await
+    .map_err(|e| format!("cannot allocate the next version number: {e}"))?;
 
     let row = sqlx::query_as::<_, MapVersion>(
         "INSERT INTO map_versions
@@ -352,27 +513,23 @@ async fn publish_version(
     .bind(version_no)
     .bind(&content_hash)
     .bind(SOURCE_FORMAT_DXF)
-    .bind(sanitize_filename(
-        body.source_filename.as_deref().unwrap_or("drawing.dxf"),
-    ))
+    .bind(&source_filename)
     .bind(i64::try_from(source.len()).unwrap_or(i64::MAX))
     .bind(version_dir.to_string_lossy().as_ref())
     .bind(SqlxJson(&layer_mapping))
-    .bind(SqlxJson(body.crs))
+    .bind(SqlxJson(crs))
     .bind(SqlxJson(extent))
     .bind(0_i32)
     .bind(i32::try_from(pyramid.max_zoom).unwrap_or(0))
     .bind(i32::try_from(pyramid.tiles.len()).unwrap_or(i32::MAX))
-    .bind(user.user_id)
+    .bind(created_by)
     .fetch_one(&state.pool)
     .await
     .map_err(|err| match &err {
-        sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => ApiError::Conflict(
-            "this background already has a version published from that exact drawing, \
-             layer mapping and CRS"
-                .to_owned(),
-        ),
-        _ => ApiError::from(err),
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+            DUPLICATE_PUBLISH.to_owned()
+        }
+        _ => format!("cannot record the published version: {err}"),
     })?;
 
     // The catalog row mirrors the newest publish so the background list shows
@@ -386,13 +543,155 @@ async fn publish_version(
     .bind(SOURCE_FORMAT_DXF)
     .bind(&row.source_filename)
     .execute(&state.pool)
-    .await?;
+    .await
+    .map_err(|e| format!("cannot update the background catalog row: {e}"))?;
 
-    // Staging has served its purpose; a failed publish deliberately leaves it
-    // in place so the operator can retry with a different mapping.
+    sqlx::query(
+        "UPDATE map_version_jobs SET status = $2, map_version_id = $3, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(job_id)
+    .bind(JOB_COMPLETED)
+    .bind(row.id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| format!("cannot close the publish job: {e}"))?;
+
+    // Staging has served its purpose.
     let _ = tokio::fs::remove_file(&staged).await;
+    Ok(())
+}
 
-    Ok((StatusCode::CREATED, Json(row)))
+async fn set_job_status(state: &AppState, job_id: Uuid, status: &str) {
+    let _ =
+        sqlx::query("UPDATE map_version_jobs SET status = $2, updated_at = now() WHERE id = $1")
+            .bind(job_id)
+            .bind(status)
+            .execute(&state.pool)
+            .await;
+}
+
+/// Poll a publish in flight.
+async fn get_job(
+    State(state): State<AppState>,
+    Path((map_id, job_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<MapVersionJob>> {
+    sqlx::query_as::<_, MapVersionJob>(
+        "SELECT * FROM map_version_jobs WHERE id = $1 AND map_id = $2",
+    )
+    .bind(job_id)
+    .bind(map_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .map(Json)
+    .ok_or(ApiError::NotFound)
+}
+
+/// Delete a published version and reclaim its assets (ADR-028 §7).
+///
+/// The newest version of a background that solutions are built on is protected:
+/// the editor floors a map with its latest published version, so deleting that
+/// version silently swaps the CRS and extent underneath overlay coordinates
+/// that were drawn against it.
+async fn delete_version(
+    State(state): State<AppState>,
+    Path((map_id, version_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let version = fetch(&state, map_id, version_id).await?;
+
+    let latest: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM map_versions WHERE map_id = $1 ORDER BY version_no DESC LIMIT 1",
+    )
+    .bind(map_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if latest == Some(version.id) {
+        let referenced: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM solutions WHERE map_id = $1)")
+                .bind(map_id)
+                .fetch_one(&state.pool)
+                .await?;
+        if referenced {
+            return Err(ApiError::Conflict(
+                "this is the newest version of a background that solutions are built on — \
+                 deleting it would move their layouts onto an older coordinate system"
+                    .to_owned(),
+            ));
+        }
+    }
+
+    sqlx::query("DELETE FROM map_versions WHERE id = $1")
+        .bind(version.id)
+        .execute(&state.pool)
+        .await?;
+
+    // Assets go after the row: a leftover directory is reclaimable, but a row
+    // pointing at deleted tiles is a background that renders blank.
+    if let Err(err) = tokio::fs::remove_dir_all(&version.storage_path).await
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %version.storage_path, %err, "could not reclaim version assets");
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Close out jobs that a restart orphaned (ADR-028 §7, single instance).
+///
+/// A job row only advances while the process that owns it is alive. After a
+/// restart nothing will ever move a `rendering` / `storing` row again, and a
+/// wizard polling one would wait forever — so a restart declares them failed.
+///
+/// # Errors
+///
+/// Returns an error if the update cannot be applied.
+pub async fn fail_orphaned_jobs(pool: &sqlx::PgPool) -> anyhow::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE map_version_jobs
+            SET status = $1,
+                error = 'the server restarted while this background was being published — publish it again',
+                updated_at = now()
+          WHERE status IN ($2, $3)",
+    )
+    .bind(JOB_FAILED)
+    .bind(JOB_RENDERING)
+    .bind(JOB_STORING)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Remove staged uploads older than [`STAGING_TTL`] (ADR-028 §7).
+///
+/// Staging is only reachable through the `import_id` a publish request carries,
+/// so once the wizard is gone the file is unreferenced. Publishing used to
+/// delete it at the end of the request; with the render moved into a job that
+/// implicit lifetime no longer holds, which is what makes the sweep a rule
+/// rather than a nicety.
+///
+/// Returns how many files it reclaimed. A storage root that does not exist yet
+/// simply has nothing to sweep.
+pub async fn sweep_staging(config: &crate::config::MapConfig) -> u64 {
+    let dir = config.storage_root.join("staging");
+    let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+        return 0;
+    };
+    let mut removed = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let expired = entry.metadata().await.ok().is_some_and(|meta| {
+            meta.modified()
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > STAGING_TTL)
+        });
+        if expired && tokio::fs::remove_file(entry.path()).await.is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, "reclaimed abandoned background uploads");
+    }
+    removed
 }
 
 async fn list_for_map(
@@ -652,6 +951,7 @@ mod tests {
     };
     use crate::cad::parse::{DxfDocument, LayerInfo};
     use crate::cad::{CrsParams, LayerSemantic};
+    use uuid::Uuid;
 
     fn document() -> DxfDocument {
         DxfDocument {
@@ -764,5 +1064,28 @@ mod tests {
         assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_filename(r"C:\plans\site.dxf"), "site.dxf");
         assert_eq!(sanitize_filename("   "), "drawing.dxf");
+    }
+
+    /// The janitor's dangerous direction is deleting *too much*: a staged file
+    /// belongs to a wizard that may be seconds away from publishing it, and the
+    /// publish request carries the only handle to it. Sweeping a fresh upload
+    /// would surface as "staged import not found" with nothing to explain it.
+    #[tokio::test]
+    async fn the_staging_sweep_leaves_fresh_uploads_alone() {
+        let root = std::env::temp_dir().join(format!("probe-staging-sweep-{}", Uuid::new_v4()));
+        let staging = root.join("staging");
+        tokio::fs::create_dir_all(&staging).await.unwrap();
+        let fresh = staging.join(format!("{}.dxf", Uuid::new_v4()));
+        tokio::fs::write(&fresh, b"just uploaded").await.unwrap();
+
+        let config = crate::config::MapConfig::for_tests(&root);
+        assert_eq!(super::sweep_staging(&config).await, 0);
+        assert!(fresh.exists(), "a fresh upload must survive the sweep");
+
+        // A storage root that does not exist yet simply has nothing to sweep.
+        let missing = crate::config::MapConfig::for_tests(root.join("never-created"));
+        assert_eq!(super::sweep_staging(&missing).await, 0);
+
+        tokio::fs::remove_dir_all(&root).await.unwrap();
     }
 }

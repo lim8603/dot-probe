@@ -141,6 +141,31 @@ BC: Solution (INT-001)
 
 ---
 
+### 2.2.2 `map_version_jobs` (0024 — ADR-028 §7, #108)
+
+배경 발행의 **비동기 절반**을 담는 작업 행. 파싱·매핑 해석·해시·중복 판정은 요청 안에서 끝나므로(입력 오류 = 404/422/409 그대로), 이 행이 다루는 것은 **래스터화와 자산 기록**뿐이다.
+
+인메모리가 아니라 DB에 두는 이유: 프로세스가 재시작하면 인메모리 진행 상태는 사라지고, 그 작업을 폴링하던 위저드는 **끝나지 않는 폴링**에 남는다. 행으로 두면 기동 시 잔여 `rendering`/`storing`을 실패로 마킹해 폴링이 닫힌다(단일 인스턴스 가정 — 수평 확장 시 작업 소유권 도입 필요).
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 작업 ID(위저드가 폴링하는 핸들) |
+| map_id | UUID | FK → maps(id) ON DELETE CASCADE, NOT NULL | 대상 배경 |
+| import_id | UUID | NOT NULL | 유래한 스테이징 업로드(진단용) |
+| status | VARCHAR(20) | NOT NULL | `rendering` → `storing` → `completed` / `failed`. 파싱은 이미 끝났으므로 `parsing` 상태는 없다 |
+| source_filename | VARCHAR(500) | NOT NULL | 표시용 |
+| content_hash | VARCHAR(64) | NOT NULL | 큐잉 전 **동기로 결정**된 값 — 호출자가 완료를 기다리지 않고 자기 발행을 식별한다 |
+| map_version_id | UUID | FK → map_versions(id) ON DELETE SET NULL | 완료 시 발행된 버전. SET NULL 이라 자산 회수가 작업 이력을 끌고 가지 않는다 |
+| error | TEXT | | 실패 사유(위저드에 그대로 표시) |
+| created_by | UUID | FK → users(id) | 발행자 |
+| created_at / updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**인덱스:** `idx_map_version_jobs_map`(map_id) · `idx_map_version_jobs_status`(status — 기동 시 고아 정리 스캔).
+
+**자산 위생(D4):** 스테이징은 TTL 24h janitor 가 회수한다(발행 성공 시 즉시 삭제, 실패 시 재시도 위해 보존). 발행 버전 삭제는 자산을 함께 회수하되, **솔루션이 참조하는 배경의 최신 버전은 거부**한다 — 편집기가 계보 최신을 바닥에 깔므로 저장된 오버레이 좌표 밑에서 CRS·extent 가 바뀐다.
+
+---
+
 ### 2.3 `world_packs`
 
 | 필드 | 타입 | 제약 | 설명 |

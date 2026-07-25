@@ -42,6 +42,18 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to seed bootstrap admin")?;
 
     let maps = MapConfig::from_env();
+
+    // Publish jobs only advance while the process that owns them is alive
+    // (ADR-028 §7). Whatever a previous run left mid-render will never move
+    // again, so close it out now instead of letting a wizard poll it forever.
+    match probe_solution_server::entities::map_versions::fail_orphaned_jobs(&pool).await {
+        Ok(0) => {}
+        Ok(closed) => tracing::warn!(closed, "closed background publishes orphaned by a restart"),
+        Err(err) => tracing::error!(%err, "could not close orphaned background publishes"),
+    }
+    probe_solution_server::entities::map_versions::sweep_staging(&maps).await;
+    tokio::spawn(staging_janitor(maps.clone()));
+
     let app = build_router(AppState {
         pool,
         ota,
@@ -65,6 +77,20 @@ async fn main() -> anyhow::Result<()> {
     .context("server error")?;
 
     Ok(())
+}
+
+/// Periodically reclaim staged uploads nobody published (ADR-028 §7).
+///
+/// Staging is reachable only through the `import_id` a publish request carries,
+/// so an abandoned wizard leaves a file with no owner. The sweep runs hourly;
+/// the TTL, not the interval, decides what is abandoned.
+async fn staging_janitor(maps: MapConfig) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_hours(1));
+    ticker.tick().await; // the first tick fires immediately; startup already swept
+    loop {
+        ticker.tick().await;
+        probe_solution_server::entities::map_versions::sweep_staging(&maps).await;
+    }
 }
 
 async fn shutdown_signal() {

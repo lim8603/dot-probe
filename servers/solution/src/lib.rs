@@ -116,7 +116,7 @@ mod tests {
     /// cascade (#102 A7) and 0023 `map_versions` (ADR-028, TASK-059B).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 23;
+    const MIGRATION_COUNT: usize = 24;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

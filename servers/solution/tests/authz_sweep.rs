@@ -67,6 +67,14 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // 디스크에 남기므로 조회 티어에 두지 않는다.
     ("POST", "/map-imports", Tier::Write),
     ("POST", "/maps/{map_id}/versions", Tier::Write),
+    // Reclaiming a published background's assets edits master data, and the
+    // handler additionally refuses the newest version of a referenced
+    // background (ADR-028 §7) — the tier is the outer gate, not the guard.
+    (
+        "DELETE",
+        "/maps/{map_id}/versions/{version_id}",
+        Tier::Write,
+    ),
     ("POST", "/organizations", Tier::Write),
     ("PUT", "/organizations/{id}", Tier::Write),
     ("DELETE", "/organizations/{id}", Tier::Write),

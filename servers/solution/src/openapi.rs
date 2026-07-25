@@ -51,6 +51,7 @@ use crate::entities::{
         cad::CrsParams,
         cad::Extent,
         map_versions::MapVersion,
+        map_versions::MapVersionJob,
         map_versions::LayerMapping,
         map_versions::LayerAssignment,
         map_versions::PublishMapVersion,

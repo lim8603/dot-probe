@@ -113,6 +113,47 @@ async fn publish(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
     .await
 }
 
+/// Publish and wait for the background job, then answer with the published
+/// version — the shape the synchronous contract used to return directly.
+///
+/// Publishing is `202 + job` since ADR-028 §7: everything decidable is still
+/// answered by the request (so a 4xx here is a real rejection), and only the
+/// render runs in the background. Tests that care about the *result* go
+/// through this; tests that care about the *rejection* call `publish` directly.
+async fn publish_and_wait(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
+    let accepted = publish(app, map_id, body).await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
+    let job_id = accepted.body["id"].as_str().unwrap().to_owned();
+
+    for _ in 0..600 {
+        let job = common::admin_request(
+            app,
+            "GET",
+            &format!("/api/v1/maps/{map_id}/version-jobs/{job_id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(job.status, StatusCode::OK, "{:?}", job.body);
+        match job.body["status"].as_str().unwrap() {
+            "completed" => {
+                let version_id = job.body["map_version_id"].as_str().unwrap().to_owned();
+                return common::admin_request(
+                    app,
+                    "GET",
+                    &format!("/api/v1/maps/{map_id}/versions/{version_id}"),
+                    None,
+                    None,
+                )
+                .await;
+            }
+            "failed" => panic!("publish job failed: {}", job.body["error"]),
+            _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+        }
+    }
+    panic!("publish job never finished");
+}
+
 async fn cleanup(pool: &PgPool, map_id: Uuid) {
     sqlx::query("DELETE FROM map_versions WHERE map_id = $1")
         .bind(map_id)
@@ -167,7 +208,7 @@ async fn publish_derives_extent_and_renders_a_sparse_pyramid() {
     let map_id = create_map(&app, "배경-임포트-발행").await;
 
     let (_, staged) = stage(&app, "site-plan.dxf", &drawing(None)).await;
-    let reply = publish(
+    let reply = publish_and_wait(
         &app,
         map_id,
         json!({
@@ -178,7 +219,7 @@ async fn publish_derives_extent_and_renders_a_sparse_pyramid() {
         }),
     )
     .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
 
     assert_eq!(reply.body["version_no"], 1);
     // 10 000 mm x 6 000 mm at 0.001 -> 10 m x 6 m, derived by the server.
@@ -212,14 +253,14 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
     let file = drawing(None);
 
     let (_, first_staged) = stage(&app, "plan.dxf", &file).await;
-    let first = publish(
+    let first = publish_and_wait(
         &app,
         map_id,
         json!({ "import_id": first_staged["import_id"], "source_filename": "plan.dxf",
                 "layer_mapping": [], "crs": crs_mm() }),
     )
     .await;
-    assert_eq!(first.status, StatusCode::CREATED);
+    assert_eq!(first.status, StatusCode::OK);
 
     // Same bytes, same mapping, same CRS -> same content hash. Re-publishing
     // must not fork the lineage (ADR-020 축 5).
@@ -240,7 +281,7 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
 
     // A different CRS is a different background -> v2.
     let (_, third) = stage(&app, "plan.dxf", &file).await;
-    let next = publish(
+    let next = publish_and_wait(
         &app,
         map_id,
         json!({ "import_id": third["import_id"], "source_filename": "plan.dxf",
@@ -249,7 +290,7 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
                          "y_axis_down": false } }),
     )
     .await;
-    assert_eq!(next.status, StatusCode::CREATED, "{:?}", next.body);
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
     assert_eq!(next.body["version_no"], 2);
     assert_ne!(next.body["content_hash"], first.body["content_hash"]);
 
@@ -259,14 +300,14 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
     // baffling 409 (found by the browser E2E, #107).
     let other_map = create_map(&app, "배경-임포트-동일도면-다른배경").await;
     let (_, elsewhere) = stage(&app, "plan.dxf", &file).await;
-    let reused = publish(
+    let reused = publish_and_wait(
         &app,
         other_map,
         json!({ "import_id": elsewhere["import_id"], "source_filename": "plan.dxf",
                 "layer_mapping": [], "crs": crs_mm() }),
     )
     .await;
-    assert_eq!(reused.status, StatusCode::CREATED, "{:?}", reused.body);
+    assert_eq!(reused.status, StatusCode::OK, "{:?}", reused.body);
     assert_eq!(reused.body["version_no"], 1, "a new lineage starts at v1");
     assert_eq!(
         reused.body["content_hash"], first.body["content_hash"],
@@ -296,7 +337,7 @@ async fn tiles_are_served_and_missing_tiles_are_transparent_not_404() {
     let map_id = create_map(&app, "배경-임포트-타일").await;
 
     let (_, staged) = stage(&app, "plan.dxf", &drawing(Some("EQUIP"))).await;
-    let published = publish(
+    let published = publish_and_wait(
         &app,
         map_id,
         json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
@@ -304,12 +345,7 @@ async fn tiles_are_served_and_missing_tiles_are_transparent_not_404() {
                 "crs": crs_mm() }),
     )
     .await;
-    assert_eq!(
-        published.status,
-        StatusCode::CREATED,
-        "{:?}",
-        published.body
-    );
+    assert_eq!(published.status, StatusCode::OK, "{:?}", published.body);
     let version_id = published.body["id"].as_str().unwrap();
     let token = common::auth_token().await;
 
@@ -464,7 +500,7 @@ async fn the_browser_e2e_fixture_drawing_publishes() {
     );
 
     let map_id = create_map(&app, "배경-E2E-픽스처").await;
-    let published = publish(
+    let published = publish_and_wait(
         &app,
         map_id,
         json!({ "import_id": staged["import_id"], "source_filename": "site-plan.dxf",
@@ -472,16 +508,203 @@ async fn the_browser_e2e_fixture_drawing_publishes() {
                 "crs": crs_mm() }),
     )
     .await;
-    assert_eq!(
-        published.status,
-        StatusCode::CREATED,
-        "{:?}",
-        published.body
-    );
+    assert_eq!(published.status, StatusCode::OK, "{:?}", published.body);
     let extent = &published.body["extent"];
     assert!((extent["max_x"].as_f64().unwrap() - 10.0).abs() < 1e-6);
     assert!((extent["max_y"].as_f64().unwrap() - 6.0).abs() < 1e-6);
 
+    cleanup(&pool, map_id).await;
+}
+
+/// The job is the publish's only progress surface (ADR-028 §7). What matters is
+/// that the request answers immediately with a handle, that the handle names
+/// the content hash it will produce (so a caller recognises its own publish),
+/// and that it eventually points at a real version.
+#[tokio::test]
+async fn publishing_answers_with_a_job_that_completes_into_a_version() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-작업").await;
+
+    let (_, staged) = stage(&app, "plan.dxf", &drawing(None)).await;
+    let accepted = publish(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    assert_eq!(
+        accepted.status,
+        StatusCode::ACCEPTED,
+        "publishing must not hold the request open: {:?}",
+        accepted.body
+    );
+    assert_eq!(accepted.body["status"], "rendering");
+    assert_eq!(accepted.body["source_filename"], "plan.dxf");
+    assert_eq!(
+        accepted.body["content_hash"].as_str().unwrap().len(),
+        64,
+        "the hash is decided synchronously, before the job is queued"
+    );
+    assert!(accepted.body["map_version_id"].is_null());
+
+    let job_id = accepted.body["id"].as_str().unwrap().to_owned();
+    let mut finished = None;
+    for _ in 0..600 {
+        let job = common::admin_request(
+            &app,
+            "GET",
+            &format!("/api/v1/maps/{map_id}/version-jobs/{job_id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(job.status, StatusCode::OK);
+        if job.body["status"] == "completed" {
+            finished = Some(job.body);
+            break;
+        }
+        assert_ne!(job.body["status"], "failed", "{:?}", job.body["error"]);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let finished = finished.expect("the publish job completes");
+    assert!(finished["error"].is_null());
+
+    let version_id = finished["map_version_id"].as_str().unwrap();
+    let version = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions/{version_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
+    assert_eq!(version.body["content_hash"], finished["content_hash"]);
+
+    // A job belongs to its background: asking another one for it is a 404, not
+    // a peek across lineages.
+    let other = create_map(&app, "배경-임포트-작업-남의것").await;
+    let cross = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{other}/version-jobs/{job_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND);
+
+    cleanup(&pool, other).await;
+    cleanup(&pool, map_id).await;
+}
+
+/// Deleting a version reclaims its assets, and the newest version of a
+/// referenced background is protected (ADR-028 §7).
+#[tokio::test]
+async fn deleting_a_version_reclaims_assets_and_spares_the_referenced_newest() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-삭제").await;
+    let file = drawing(None);
+
+    let (_, first_staged) = stage(&app, "plan.dxf", &file).await;
+    let first = publish_and_wait(
+        &app,
+        map_id,
+        json!({ "import_id": first_staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [], "crs": crs_mm() }),
+    )
+    .await;
+    let (_, second_staged) = stage(&app, "plan.dxf", &file).await;
+    let second = publish_and_wait(
+        &app,
+        map_id,
+        json!({ "import_id": second_staged["import_id"], "source_filename": "plan.dxf",
+                "layer_mapping": [],
+                "crs": { "unit_scale": 0.01, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": false } }),
+    )
+    .await;
+
+    let superseded_dir = first.body["storage_path"].as_str().unwrap().to_owned();
+    assert!(
+        std::path::Path::new(&superseded_dir).exists(),
+        "the published version wrote its assets"
+    );
+
+    // A superseded version is free to go.
+    let removed = common::admin_request(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v1/maps/{map_id}/versions/{}",
+            first.body["id"].as_str().unwrap()
+        ),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{:?}", removed.body);
+    assert!(
+        !std::path::Path::new(&superseded_dir).exists(),
+        "its tiles and source must not outlive the row"
+    );
+
+    // Now make a solution stand on this background. Its editor floors the map
+    // with the newest version, so that version can no longer be deleted —
+    // otherwise the CRS underneath saved overlay coordinates changes silently.
+    let hash = "0".repeat(64);
+    sqlx::query(
+        "INSERT INTO world_packs (world_pack_hash, map_id, manifest, world_ir)
+         VALUES ($1, $2, '{}'::jsonb, '{}'::jsonb)",
+    )
+    .bind(&hash)
+    .bind(map_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let solution_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO solutions (name, map_id, world_pack_hash, robot_assignments)
+         VALUES ('map-version-delete-guard', $1, $2, '[]'::jsonb) RETURNING id",
+    )
+    .bind(map_id)
+    .bind(&hash)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let guarded = common::admin_request(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v1/maps/{map_id}/versions/{}",
+            second.body["id"].as_str().unwrap()
+        ),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(guarded.status, StatusCode::CONFLICT, "{:?}", guarded.body);
+    assert!(
+        std::path::Path::new(second.body["storage_path"].as_str().unwrap()).exists(),
+        "a refused delete must not have reclaimed anything"
+    );
+
+    sqlx::query("DELETE FROM solutions WHERE id = $1")
+        .bind(solution_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM world_packs WHERE world_pack_hash = $1")
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _ = tokio::fs::remove_dir_all(second.body["storage_path"].as_str().unwrap()).await;
     cleanup(&pool, map_id).await;
 }
 

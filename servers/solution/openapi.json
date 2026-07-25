@@ -624,6 +624,75 @@
           }
         }
       },
+      "MapVersionJob": {
+        "type": "object",
+        "description": "A background publish in flight (ADR-028 §7).\n\nThe wizard polls this instead of holding a request open for the length of a\npyramid render. `status` is the server's own stage — the client displays it\nrather than estimating progress from elapsed time.",
+        "required": [
+          "id",
+          "map_id",
+          "import_id",
+          "status",
+          "source_filename",
+          "content_hash",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "content_hash": {
+            "type": "string",
+            "description": "Decided synchronously, before the job was queued."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Failure reason, shown verbatim by the wizard."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "map_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "map_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set once the job completes."
+          },
+          "source_filename": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`rendering` → `storing` → `completed`, or `failed`."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Organization": {
         "type": "object",
         "required": [
