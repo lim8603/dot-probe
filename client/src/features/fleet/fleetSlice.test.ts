@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import reducer, {
+  alarmsAcknowledged,
   connectionStatusChanged,
   displayPose,
+  feedFilterChanged,
+  filterTimeline,
   fleetUpdateReceived,
+  matchRobot,
   poseSource,
   robotsSelectors,
   seedPoseCleared,
   seedPoseSet,
+  timelineCleared,
+  TIMELINE_LIMIT,
   type FleetState,
 } from './fleetSlice';
-import type { FleetUpdate } from './fleetTypes';
+import type { FleetEvent, FleetUpdate } from './fleetTypes';
 
 const ROBOT = 'robot-1';
 
@@ -22,7 +28,42 @@ function robot(state: FleetState, id: string) {
 }
 
 function update(x: number, y: number, theta: number, simTimeMs = 1000): FleetUpdate {
-  return { sim_time_ms: simTimeMs, robots: [{ robot_id: ROBOT, x, y, theta }], events: [] };
+  return {
+    sim_time_ms: simTimeMs,
+    robots: [
+      {
+        robot_id: ROBOT,
+        serial_number: 'AMR-001',
+        x,
+        y,
+        theta,
+        velocity: 0,
+        mode: 'Idle',
+        health: 'Nominal',
+        battery: 0.8,
+        status: 'Ready',
+      },
+    ],
+    events: [],
+    missions: [],
+  };
+}
+
+function event(
+  kind: string,
+  category: FleetEvent['category'],
+  simTimeMs = 1000,
+): FleetEvent {
+  return {
+    sim_time_ms: simTimeMs,
+    kind,
+    category,
+    robot_id: null,
+    mission_id: null,
+    order_id: null,
+    severity: null,
+    detail: null,
+  };
 }
 
 describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
@@ -88,5 +129,83 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
   it('connectionStatusChanged 반영', () => {
     const state = reducer(initialState(), connectionStatusChanged('connected'));
     expect(state.connectionStatus).toBe('connected');
+  });
+
+  it('실측 프레임은 로스터 상태·serial 도 함께 싣는다', () => {
+    const state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0)));
+    const r = robot(state, ROBOT)!;
+    expect(r.status).toBe('Ready');
+    expect(r.serialNumber).toBe('AMR-001');
+    expect(r.battery).toBe(0.8);
+  });
+});
+
+describe('fleet slice — 통합 타임라인', () => {
+  function frameWith(events: FleetEvent[], simTimeMs = 1000): FleetUpdate {
+    return { ...update(0, 0, 0, simTimeMs), events };
+  }
+
+  it('이벤트는 최신이 앞에 쌓이고 한 틱 안의 순서는 발생 역순이 된다', () => {
+    const state = reducer(
+      initialState(),
+      fleetUpdateReceived(
+        frameWith([event('MissionStarted', 'Mission'), event('TaskStarted', 'Robot')]),
+      ),
+    );
+    expect(state.timeline.map((e) => e.kind)).toEqual(['TaskStarted', 'MissionStarted']);
+  });
+
+  it('타임라인은 상한을 넘지 않는다 — 5 Hz 채널이라 무한 누적은 곧 누수다', () => {
+    let state = initialState();
+    for (let tick = 0; tick < 40; tick += 1) {
+      const batch = Array.from({ length: 10 }, (_, i) => event(`E${tick}-${i}`, 'Robot', tick));
+      state = reducer(state, fleetUpdateReceived(frameWith(batch, tick)));
+    }
+    expect(state.timeline).toHaveLength(TIMELINE_LIMIT);
+    // 남는 쪽은 최신이다.
+    expect(state.timeline[0].kind).toBe('E39-9');
+  });
+
+  it('알람 배지는 알람 레인만 세고, 알람 칩을 열면 닫힌다', () => {
+    let state = reducer(
+      initialState(),
+      fleetUpdateReceived(
+        frameWith([event('AlarmRaised', 'Alarm'), event('TaskStarted', 'Robot')]),
+      ),
+    );
+    expect(state.unreadAlarms).toBe(1);
+    state = reducer(state, feedFilterChanged('alarm'));
+    expect(state.unreadAlarms).toBe(0);
+  });
+
+  it('모두 읽음은 배지만 닫고 타임라인은 남긴다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('AlarmRaised', 'Alarm')])));
+    state = reducer(state, alarmsAcknowledged());
+    expect(state.unreadAlarms).toBe(0);
+    expect(state.timeline).toHaveLength(1);
+    state = reducer(state, timelineCleared());
+    expect(state.timeline).toHaveLength(0);
+  });
+
+  it('필터는 레인별로 거르고 all 은 System 까지 통과시킨다', () => {
+    const timeline = [
+      event('OrderReceived', 'Order'),
+      event('MissionStarted', 'Mission'),
+      event('SimulationStarted', 'System'),
+    ];
+    expect(filterTimeline(timeline, 'all')).toHaveLength(3);
+    expect(filterTimeline(timeline, 'order').map((e) => e.kind)).toEqual(['OrderReceived']);
+    expect(filterTimeline(timeline, 'alarm')).toHaveLength(0);
+  });
+});
+
+describe('fleet slice — 딥링크 대상 해석 (B3)', () => {
+  it('runtime id 와 serial 둘 다로 찾는다', () => {
+    const state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0)));
+    const robots = robotsSelectors.selectAll({ fleet: state });
+    expect(matchRobot(robots, ROBOT)?.robotId).toBe(ROBOT);
+    expect(matchRobot(robots, 'AMR-001')?.robotId).toBe(ROBOT);
+    expect(matchRobot(robots, 'nope')).toBeNull();
+    expect(matchRobot(robots, null)).toBeNull();
   });
 });

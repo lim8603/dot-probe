@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Box } from '@mui/material';
 import FleetMap from './FleetMap';
-import type { RenderRobot } from '../../render/MapRenderer';
 
 /**
- * FleetMap — Canvas2D 실시간 로봇 렌더 (ui_spec §5.4).
- * live=실측(파랑/실선), seed=수동 시드(주황/점선/반투명) 구분.
+ * FleetMap — 관제 실시간 맵 (ui_spec §3.2.1).
+ *
+ * 배경 타일·오버레이는 선택된 라이브 솔루션에서 서버로 읽어 오므로, 스토리는
+ * **네트워크가 필요 없는 빈 상태**만 다룬다. 로봇 마커 렌더는 편집기와 같은
+ * `LayoutCanvas` 를 쓰고 브라우저 E2E 가 실서버로 검증한다.
  */
 const meta: Meta<typeof FleetMap> = {
   title: 'Fleet/FleetMap',
@@ -22,40 +24,13 @@ const meta: Meta<typeof FleetMap> = {
 export default meta;
 type Story = StoryObj<typeof FleetMap>;
 
-const live = (robotId: string, x: number, y: number, theta: number): RenderRobot => ({
-  robotId,
-  x,
-  y,
-  theta,
-  source: 'live',
-});
-const seed = (robotId: string, x: number, y: number, theta: number): RenderRobot => ({
-  robotId,
-  x,
-  y,
-  theta,
-  source: 'seed',
-});
-
-export const LiveRobots: Story = {
+/** 가동 중인 라이브가 없을 때 — 설치 직후의 기본 화면. */
+export const NoLive: Story = {
   args: {
-    robots: [live('robot-a1', 0, 0, 0), live('robot-b2', 5, 3, Math.PI / 2), live('robot-c3', 2, 6, Math.PI)],
+    solutionId: null,
+    mapId: null,
+    robots: [],
+    selectedRobotId: null,
+    onSelectRobot: () => {},
   },
-};
-
-export const SeededRobots: Story = {
-  args: {
-    robots: [seed('robot-a1', 0, 0, 0), seed('robot-b2', 4, 4, Math.PI / 4)],
-  },
-};
-
-/** 실측과 수동 시드가 섞인 상태 — 시각 구분 확인용. */
-export const MixedLiveAndSeed: Story = {
-  args: {
-    robots: [live('robot-a1', 0, 0, 0), live('robot-b2', 6, 2, Math.PI / 2), seed('robot-c3', 3, 5, Math.PI)],
-  },
-};
-
-export const Empty: Story = {
-  args: { robots: [] },
 };

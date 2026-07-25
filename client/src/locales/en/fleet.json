@@ -18,5 +18,86 @@
     "live": "Live",
     "seed": "Seed",
     "unknown": "Unknown"
+  },
+  "ops": {
+    "title": "Operations",
+    "live": "Live"
+  },
+  "live": {
+    "label": "Live",
+    "none": "No running live",
+    "search": "Search solutions…",
+    "badge": "Live",
+    "pick": "Select live"
+  },
+  "filter": {
+    "all": "All",
+    "order": "Orders",
+    "mission": "Missions",
+    "robot": "Robots",
+    "alarm": "Alarms"
+  },
+  "stats": {
+    "robots": "Robots",
+    "missions": "Missions",
+    "alarms": "Alarms",
+    "events": "Events",
+    "ready": "Ready",
+    "working": "Working",
+    "charging": "Charging",
+    "fault": "Fault",
+    "offline": "Offline",
+    "unread": "Unread",
+    "orders": "Orders"
+  },
+  "status": {
+    "Ready": "Ready",
+    "Working": "Working",
+    "Charging": "Charging",
+    "Fault": "Fault",
+    "Offline": "Offline",
+    "unknown": "Unknown"
+  },
+  "control": {
+    "addOrder": "Add order",
+    "addMission": "Add mission",
+    "registerRobot": "Register robot",
+    "markAllRead": "Mark all read",
+    "clear": "Clear timeline"
+  },
+  "battery": "Battery",
+  "empty": {
+    "liveTitle": "No live connected",
+    "liveDescription": "Promote a solution to live and start it to monitor it here.",
+    "timelineTitle": "No events yet",
+    "timelineDescription": "Orders, missions and alarms will stack up here in time order.",
+    "rosterTitle": "No robots received",
+    "rosterDescription": "Once robots connect to the fleet server their current state shows up here.",
+    "mapTitle": "No background yet",
+    "mapDescription": "Import a drawing under Master data > Backgrounds and it will appear on the live map."
+  },
+  "event": {
+    "SimulationStarted": "Simulation started",
+    "SimulationStopped": "Simulation stopped",
+    "MissionStarted": "Mission started",
+    "MissionCompleted": "Mission completed",
+    "MissionFailed": "Mission failed",
+    "TaskStarted": "Task started",
+    "TaskCompleted": "Task completed",
+    "TaskFailed": "Task failed",
+    "RobotStateUpdated": "Robot state updated",
+    "InstructionDownloaded": "Instruction pack downloaded",
+    "InstructionStepReported": "Step reported",
+    "ZoneEntryGranted": "Zone entry granted",
+    "ZoneEntryDenied": "Zone entry denied",
+    "EmergencyTriggered": "Emergency stop",
+    "AlarmRaised": "Alarm raised",
+    "AlarmCleared": "Alarm cleared",
+    "ChargingStarted": "Charging started",
+    "ChargingCompleted": "Charging completed",
+    "WorldStateChanged": "World state changed",
+    "OrderReceived": "Order received",
+    "OrderCompleted": "Order completed",
+    "OrderFailed": "Order failed"
   }
 }

@@ -78,6 +78,29 @@ export interface BackgroundTileSource {
   maxZoom: number;
 }
 
+/** 로스터 상태 — 서버 `RobotStatus` 와 같은 어휘(판정 주체는 서버). */
+export type RobotMarkerStatus = 'Ready' | 'Working' | 'Charging' | 'Fault' | 'Offline';
+
+/**
+ * 실시간 로봇 마커 (관제, `ui_spec` §3.2.1).
+ *
+ * 편집기와 관제가 **같은 캔버스**를 쓴다: 배경 타일·존·경로는 이미 여기 있고,
+ * 관제가 더 필요한 것은 그 위에 얹는 로봇 레이어 하나뿐이다. 렌더러를 따로
+ * 두면 같은 좌표계·타일 피라미드·미니맵을 두 번 구현하게 된다.
+ */
+export interface RobotMarker {
+  robotId: string;
+  /** 마커에 쓸 이름 — serial 이 있으면 serial, 없으면 짧은 id. */
+  label: string;
+  x: number;
+  y: number;
+  /** 라디안 — 마커 삼각형이 향하는 방향. */
+  theta: number;
+  /** live=실측(불투명), seed=수동 시드(반투명 — 아직 실측이 없다는 표시). */
+  source: 'live' | 'seed';
+  status: RobotMarkerStatus | null;
+}
+
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
   selection: EditorSelection | null;
@@ -91,6 +114,12 @@ export interface LayoutCanvasProps {
    * 폴백한다 — 임포트 전 배경에서도 편집기는 열려야 한다.
    */
   backgroundTiles?: BackgroundTileSource;
+  /** 실시간 로봇 마커 — 관제만 넘긴다(편집기는 undefined). */
+  robots?: RobotMarker[];
+  /** 선택된 로봇 — 마커를 강조한다. */
+  selectedRobotId?: string | null;
+  /** 로봇 마커 클릭. 빈 곳 클릭이면 `null`. */
+  onSelectRobot?: (robotId: string | null) => void;
   onSelect?: (selection: EditorSelection | null) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
@@ -144,6 +173,9 @@ export default function LayoutCanvas({
   visibility,
   extent = DEFAULT_SITE_EXTENT,
   backgroundTiles,
+  robots,
+  selectedRobotId = null,
+  onSelectRobot,
   onSelect,
   onDrawZone,
   onReshapeZone,
@@ -157,7 +189,7 @@ export default function LayoutCanvas({
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
-  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 장비 → 핸들 → 측정.
+  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 장비 → 로봇 → 핸들 → 측정.
   const sourcesRef = useRef<{
     background: VectorSource;
     zones: VectorSource;
@@ -165,12 +197,17 @@ export default function LayoutCanvas({
     nodes: VectorSource;
     anchors: VectorSource;
     equipments: VectorSource;
+    robots: VectorSource;
     handles: VectorSource;
     measure: VectorSource;
   } | null>(null);
   const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
   const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const robotLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  // 로봇 마커는 5 Hz 로 갱신된다 — 매 틱 clear/add 하면 OL 이 피처를 통째로
+  // 다시 만든다. id 로 붙잡아 두고 좌표만 옮긴다.
+  const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
 
   // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
   // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
@@ -186,13 +223,14 @@ export default function LayoutCanvas({
   const docRef = useRef(doc);
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
-  const handlersRef = useRef({ onSelect, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
     toolRef.current = tool;
     handlersRef.current = {
       onSelect,
+      onSelectRobot,
       onDrawZone,
       onReshapeZone,
       onPlace,
@@ -208,6 +246,7 @@ export default function LayoutCanvas({
     tool,
 
     onSelect,
+    onSelectRobot,
     onDrawZone,
     onReshapeZone,
     onPlace,
@@ -230,6 +269,7 @@ export default function LayoutCanvas({
       nodes: new VectorSource(),
       anchors: new VectorSource(),
       equipments: new VectorSource(),
+      robots: new VectorSource(),
       handles: new VectorSource(),
       measure: new VectorSource(),
     };
@@ -246,10 +286,13 @@ export default function LayoutCanvas({
 
     const resolutions = pyramidResolutions(extent);
     // 배경 타일은 항상 최하단에 둔다. 소스는 발행된 버전이 있을 때만 채운다.
-    const tileLayer = new TileLayer({ className: 'probe-background-tiles' });
+    const tileLayer = new TileLayer<TileImage>({ className: 'probe-background-tiles' });
     tileLayerRef.current = tileLayer;
     const placeholderLayer = new VectorLayer({ source: sources.background });
     placeholderLayerRef.current = placeholderLayer;
+    // 로봇은 오버레이 위, 편집 핸들 아래 — 편집 중 핸들을 가리지 않는다.
+    const robotLayer = new VectorLayer({ source: sources.robots });
+    robotLayerRef.current = robotLayer;
 
     const map = new OlMap({
       target: container,
@@ -273,6 +316,7 @@ export default function LayoutCanvas({
         overlayLayers.nodes,
         overlayLayers.anchors,
         overlayLayers.equipments,
+        robotLayer,
         new VectorLayer({ source: sources.handles }),
         new VectorLayer({ source: sources.measure }),
       ],
@@ -313,6 +357,20 @@ export default function LayoutCanvas({
         return;
       }
       if (activeTool !== 'select') return;
+      // 로봇을 먼저 본다 — 존 위에 서 있는 로봇을 클릭하면 존이 아니라 로봇이
+      // 잡혀야 한다(관제에서 클릭 대상은 거의 항상 로봇이다).
+      const robotHit = map.forEachFeatureAtPixel(
+        event.pixel,
+        (feature) =>
+          feature.get('featureKind') === 'robot'
+            ? (feature.get('featureId') as string)
+            : undefined,
+        { hitTolerance: 6 },
+      );
+      if (robotHit) {
+        handlersRef.current.onSelectRobot?.(robotHit);
+        return;
+      }
       const hit = map.forEachFeatureAtPixel(
         event.pixel,
         (feature) => {
@@ -323,6 +381,7 @@ export default function LayoutCanvas({
         { hitTolerance: 5 },
       );
       handlersRef.current.onSelect?.(hit ?? null);
+      if (!hit) handlersRef.current.onSelectRobot?.(null);
     });
 
     const view = map.getView();
@@ -431,6 +490,86 @@ export default function LayoutCanvas({
       }),
     );
   }, [backgroundTiles, extent, theme.palette.mode]);
+
+  // 실시간 로봇 마커 — 5 Hz 갱신이라 피처를 재사용하고 좌표만 옮긴다.
+  useEffect(() => {
+    const source = sourcesRef.current?.robots;
+    const layer = robotLayerRef.current;
+    if (!source || !layer) return;
+    const features = robotFeaturesRef.current;
+
+    if (!robots) {
+      source.clear();
+      features.clear();
+      layer.setVisible(false);
+      return;
+    }
+    layer.setVisible(true);
+
+    const seen = new Set<string>();
+    for (const robot of robots) {
+      seen.add(robot.robotId);
+      const existing = features.get(robot.robotId);
+      if (existing) {
+        (existing.getGeometry() as Point).setCoordinates([robot.x, robot.y]);
+        existing.set('marker', robot, /* silent */ true);
+        existing.changed();
+        continue;
+      }
+      const feature = new Feature(new Point([robot.x, robot.y]));
+      feature.set('featureKind', 'robot');
+      feature.set('featureId', robot.robotId);
+      feature.set('marker', robot);
+      features.set(robot.robotId, feature);
+      source.addFeature(feature);
+    }
+    // 사라진 로봇은 걷어낸다 — 남겨두면 마지막 위치에 유령이 선다.
+    for (const [robotId, feature] of features) {
+      if (seen.has(robotId)) continue;
+      source.removeFeature(feature);
+      features.delete(robotId);
+    }
+  }, [robots]);
+
+  // 로봇 마커 스타일 — 상태별 색 + 방향 삼각형. 선택은 링으로 표시한다.
+  useEffect(() => {
+    const layer = robotLayerRef.current;
+    if (!layer) return;
+    const statusColor: Record<RobotMarkerStatus, string> = {
+      Ready: theme.palette.success.main,
+      Working: theme.palette.primary.main,
+      Charging: theme.palette.warning.main,
+      Fault: theme.palette.error.main,
+      Offline: theme.palette.text.disabled,
+    };
+    layer.setStyle((feature) => {
+      const marker = feature.get('marker') as RobotMarker | undefined;
+      if (!marker) return undefined;
+      const base = marker.status ? statusColor[marker.status] : theme.palette.text.disabled;
+      // 시드 pose 는 "아직 실측이 없다"는 뜻이라 반투명으로 낮춰 그린다.
+      const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
+      const selected = selectedRobotId === marker.robotId;
+      const styles = [
+        new Style({
+          image: new RegularShape({
+            points: 3,
+            radius: selected ? 12 : 9,
+            // RegularShape 의 rotation 은 시계방향, theta 는 반시계 —
+            // 삼각형 꼭짓점이 +90° 를 보므로 링크 화살표와 같게 보정한다.
+            rotation: Math.PI / 2 - marker.theta,
+            fill: new Fill({ color }),
+            stroke: new Stroke({
+              color: selected ? theme.palette.primary.main : theme.palette.background.paper,
+              width: selected ? 3 : 1.5,
+            }),
+          }),
+          text: pointLabel(marker.label, color),
+        }),
+      ];
+      return styles;
+    });
+    layer.changed();
+  }, [selectedRobotId, theme]);
 
   // 레이어 가시성 — 패널 토글을 그대로 반영한다.
   useEffect(() => {

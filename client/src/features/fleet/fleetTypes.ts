@@ -1,5 +1,5 @@
 /**
- * Fleet 도메인 타입 — 관제 실시간 로봇 위치 (ui_spec §2.4, §3.2.1)
+ * Fleet 도메인 타입 — 관제 실시간 상태 (ui_spec §2.4, §3.2)
  */
 import type { components } from '../../api/generatedFleet';
 
@@ -13,6 +13,21 @@ export interface Pose {
 /** 위치 출처 — live(실측, 최우선) / seed(수동 지정) / unknown(둘 다 없음). */
 export type PoseSource = 'live' | 'seed' | 'unknown';
 
+/** 로스터 상태 — 판정 주체는 서버(wire.rs `roster_status`). 클라는 표시만 한다. */
+export type RobotStatus = components['schemas']['RobotStatus'];
+
+/** 타임라인 레인 — 운영현황 필터 칩과 1:1 (ui_spec §3.2.2). */
+export type EventCategory = components['schemas']['EventCategory'];
+
+/** 서버가 평탄화해 보내는 타임라인 프레임. 문구는 클라가 i18n 으로 만든다. */
+export type FleetEvent = components['schemas']['FleetEvent'];
+
+/** 진행 중 미션 요약. */
+export type MissionLive = components['schemas']['MissionLive'];
+
+/** 로봇 1건의 실시간 상태(서버 계약). */
+export type RobotLive = components['schemas']['RobotLive'];
+
 /**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
@@ -20,12 +35,22 @@ export type PoseSource = 'live' | 'seed' | 'unknown';
  */
 export interface Robot {
   robotId: string;
+  /** 기준정보 조인 키(`robot_instances.serial_number`). 서버가 알 때만 채워진다. */
+  serialNumber: string | null;
   /** WS 실측 위치. 최우선. */
   livePose: Pose | null;
   /** 운영자 수동 지정(초기 위치 시드). livePose 부재 시에만 표시에 사용. */
   seedPose: Pose | null;
   /** 마지막 실측 갱신 시각 (FleetUpdate.sim_time_ms). */
   lastLiveMs: number | null;
+  /** 로스터 상태 — 실측 프레임을 한 번도 못 받았으면 null. */
+  status: RobotStatus | null;
+  /** 배터리 SoC 0.0–1.0. */
+  battery: number | null;
+  /** 보고된 운전 모드. */
+  mode: string | null;
+  /** 실행 중 task id. */
+  currentTask: string | null;
 }
 
 /**
@@ -39,26 +64,45 @@ export type FleetUpdate = components['schemas']['FleetUpdate'];
  * WS 프레임 런타임 가드 — `JSON.parse` 무검증 캐스트 대체(ADR-025).
  * 형태가 어긋난 유효 JSON 프레임을 store 앞에서 걸러낸다(best-effort 채널이라
  * drop, throw 아님).
+ *
+ * 필수 필드만 본다. 낙관적으로 넓히면 가드가 아니고, 선택 필드까지 요구하면
+ * 서버가 필드를 하나 늘릴 때마다 프레임이 통째로 버려진다.
  */
-function isWireRobot(value: unknown): value is components['schemas']['RobotPosition'] {
+function isWireRobot(value: unknown): value is RobotLive {
   if (typeof value !== 'object' || value === null) return false;
   const robot = value as Record<string, unknown>;
   return (
     typeof robot.robot_id === 'string' &&
     typeof robot.x === 'number' &&
     typeof robot.y === 'number' &&
-    typeof robot.theta === 'number'
+    typeof robot.theta === 'number' &&
+    typeof robot.status === 'string'
   );
+}
+
+function isWireEvent(value: unknown): value is FleetEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const event = value as Record<string, unknown>;
+  return (
+    typeof event.sim_time_ms === 'number' &&
+    typeof event.kind === 'string' &&
+    typeof event.category === 'string'
+  );
+}
+
+function isWireMission(value: unknown): value is MissionLive {
+  if (typeof value !== 'object' || value === null) return false;
+  const mission = value as Record<string, unknown>;
+  return typeof mission.mission_id === 'string' && typeof mission.state === 'string';
 }
 
 export function parseFleetUpdate(data: unknown): FleetUpdate | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const frame = data as Record<string, unknown>;
   if (typeof frame.sim_time_ms !== 'number') return null;
-  if (!Array.isArray(frame.events) || !frame.events.every((e) => typeof e === 'string')) {
-    return null;
-  }
+  if (!Array.isArray(frame.events) || !frame.events.every(isWireEvent)) return null;
   if (!Array.isArray(frame.robots) || !frame.robots.every(isWireRobot)) return null;
+  if (!Array.isArray(frame.missions) || !frame.missions.every(isWireMission)) return null;
   return data as FleetUpdate;
 }
 

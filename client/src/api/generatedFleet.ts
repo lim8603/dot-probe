@@ -7,30 +7,116 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Which timeline lane an event belongs to — the console's filter chips
+         *     (전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).
+         * @enum {string}
+         */
+        EventCategory: "Order" | "Mission" | "Robot" | "Alarm" | "System";
+        /**
+         * @description One domain event, flattened for the console timeline (`fleet.events`).
+         *
+         *     The payload deliberately carries **ids and a detail string, not a rendered
+         *     sentence**: the label is i18n'd client-side from [`kind`](FleetEvent::kind),
+         *     so adding a language never requires a server release.
+         */
+        FleetEvent: {
+            /** @description Lane the console files it under. */
+            category: components["schemas"]["EventCategory"];
+            /**
+             * @description Free-form detail (error text, zone, charger, reason) — already the most
+             *     specific thing the event knows.
+             */
+            detail?: string | null;
+            /** @description `ProbeEvent` discriminant name (the i18n key). */
+            kind: string;
+            /** @description Subject mission, when the variant names one. */
+            mission_id?: string | null;
+            /** @description Subject order, when the variant names one. */
+            order_id?: string | null;
+            /** @description Subject robot, when the variant names one. */
+            robot_id?: string | null;
+            /** @description Alarm severity, for `Alarm` events that carry one. */
+            severity?: string | null;
+            /**
+             * Format: int64
+             * @description Sim-time of the event (ms) — the timeline ordering key.
+             */
+            sim_time_ms: number;
+        };
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
-            /** @description Event type names emitted this tick (`fleet.events`). */
-            events: string[];
-            /** @description Latest robot positions (`fleet.robots.positions`). */
-            robots: components["schemas"]["RobotPosition"][];
+            /** @description Events recorded during this tick (`fleet.events`). */
+            events: components["schemas"]["FleetEvent"][];
+            /** @description Missions that are still running (`fleet.missions`). */
+            missions: components["schemas"]["MissionLive"][];
+            /** @description Live state of every registered robot (`fleet.robots.positions`). */
+            robots: components["schemas"]["RobotLive"][];
             /**
              * Format: int64
              * @description Simulated time after the tick (ms).
              */
             sim_time_ms: number;
         };
-        /** @description One robot's position in a fanout update. */
-        RobotPosition: {
+        /** @description One active mission, as the console's 미션 lane lists it. */
+        MissionLive: {
+            /**
+             * Format: int32
+             * @description Tasks completed so far.
+             */
+            completed_tasks: number;
             /**
              * Format: uuid
-             * @description Robot id.
+             * @description Mission id.
+             */
+            mission_id: string;
+            /** @description Lifecycle state name. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Total tasks in the DAG.
+             */
+            total_tasks: number;
+        };
+        /** @description One robot's live state in a fanout update (`fleet.robots.positions`). */
+        RobotLive: {
+            /**
+             * Format: double
+             * @description Battery state of charge, 0.0–1.0.
+             */
+            battery: number;
+            /**
+             * Format: uuid
+             * @description The task this robot is executing, if any.
+             */
+            current_task?: string | null;
+            /** @description Fleet health grade (`HealthGrade` discriminant name). */
+            health: string;
+            /** @description Reported operating mode (`RobotOperatingMode` discriminant name). */
+            mode: string;
+            /**
+             * Format: uuid
+             * @description Runtime robot id.
              */
             robot_id: string;
+            /**
+             * @description Master-data join key (`robot_instances.serial_number`), when the fleet
+             *     knows it. `None` for robots registered without one — the console then
+             *     falls back to the runtime id (B3, #101 → #109).
+             */
+            serial_number?: string | null;
+            /** @description Roster status the console groups by. */
+            status: components["schemas"]["RobotStatus"];
             /**
              * Format: double
              * @description Orientation (radians).
              */
             theta: number;
+            /**
+             * Format: double
+             * @description Linear velocity (m/s).
+             */
+            velocity: number;
             /**
              * Format: double
              * @description X (metres).
@@ -42,6 +128,16 @@ export interface components {
              */
             y: number;
         };
+        /**
+         * @description What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).
+         *
+         *     The spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);
+         *     [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
+         *     distinguishes — a robot that is not communicating has not "failed", and
+         *     folding it into either 준비 or 오류 would misreport a dead session.
+         * @enum {string}
+         */
+        RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
     };
     responses: never;
     parameters: never;

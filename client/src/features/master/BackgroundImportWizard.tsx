@@ -923,7 +923,7 @@ export default function BackgroundImportWizard({
                   </Typography>
                 </Alert>
                 <Grid container spacing={1.5}>
-                  {[
+                  {([
                     {
                       key: 'extent',
                       value: t('backgrounds.import.crs.extentValue', {
@@ -941,7 +941,10 @@ export default function BackgroundImportWizard({
                         count: published.tile_count,
                       }),
                     },
-                  ].map((item) => (
+                    // `as const` — 없으면 key 가 string 으로 넓어져 아래 i18n
+                    // 템플릿 키가 타입 검사를 통과하지 못한다.
+                  ] as const
+                  ).map((item) => (
                     <Grid size={{ xs: 12, sm: 4 }} key={item.key}>
                       <Box
                         sx={{

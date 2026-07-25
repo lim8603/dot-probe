@@ -1,19 +1,39 @@
-import { useCallback, useEffect, useMemo } from 'react';
-import { Chip, Paper, Stack, Typography } from '@mui/material';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  Chip,
+  MenuItem,
+  Paper,
+  Select,
+  Stack,
+  Typography,
+} from '@mui/material';
+import { ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import type { RenderRobot } from '../../render/MapRenderer';
+import type { RobotMarker } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
+import OperationsPanel from './OperationsPanel';
 import {
+  alarmsAcknowledged,
   displayPose,
+  feedFilterChanged,
+  filterTimeline,
+  matchRobot,
   poseSource,
+  robotSelected,
   robotsSelectors,
   seedPoseCleared,
   seedPoseSet,
+  timelineCleared,
+  type FeedFilter,
 } from './fleetSlice';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
+import { useLiveSolutions } from './useLiveSolutions';
 import type { ConnectionStatus, Pose } from './fleetTypes';
 
 const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
@@ -23,7 +43,11 @@ const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = 
 };
 
 /**
- * 관제 뷰 (ui_spec §3.2) — Slice 0: Fleet WS 실시간 로봇 위치 + 초기 위치 지정.
+ * 관제 뷰 (ui_spec §3.2) — 라이브 셀렉터 + 실시간 맵 + 운영 현황 패널.
+ *
+ * 맵과 패널은 **같은 WS 프레임**을 읽는다: 로봇은 두 곳 모두에서 현재 상태로,
+ * 이벤트는 패널에서만 시간축으로. 프레임을 두 번 파싱하거나 상태를 두 벌 두면
+ * 맵의 로봇 색과 로스터의 상태 칩이 어긋나는 순간이 생긴다.
  */
 export default function FleetView() {
   const { t } = useTranslation('fleet');
@@ -31,13 +55,34 @@ export default function FleetView() {
   const robots = useAppSelector(robotsSelectors.selectAll);
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const simTimeMs = useAppSelector((s) => s.fleet.simTimeMs);
-  // `/fleet?robot=<id>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
-  // (TASK-153 ②; #091 등재 당시 죽은 파라미터였다).
+  const timeline = useAppSelector((s) => s.fleet.timeline);
+  const missions = useAppSelector((s) => s.fleet.missions);
+  const unreadAlarms = useAppSelector((s) => s.fleet.unreadAlarms);
+  const feedFilter = useAppSelector((s) => s.fleet.feedFilter);
+  const selectedRobotId = useAppSelector((s) => s.fleet.selectedRobotId);
+
+  // `/fleet?robot=<id|serial>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
+  // (TASK-153 ②). 기준정보는 serial 로 부르고 관제 내부 링크는 runtime id 라
+  // 둘 다 받는다(B3).
   const [searchParams] = useSearchParams();
-  const focusRobotId = searchParams.get('robot');
+  const focusKey = searchParams.get('robot');
+
+  const { lives } = useLiveSolutions();
+  // 운영자가 고른 라이브. 아무것도 고르지 않았거나 고른 라이브가 목록에서
+  // 사라지면 첫 항목으로 떨어진다 — 관제는 로그인 후 기본 뷰라(BR-CLI-01)
+  // 매번 고르게 만들 자리가 아니다. 파생값이라 effect 로 동기화하지 않는다.
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const live = lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
+  const liveId = live?.id ?? '';
 
   // WS 구독 — 마운트 시 연결, 언마운트 시 정리.
   useEffect(() => connectFleetSocket(dispatch, FLEET_WS_URL), [dispatch]);
+
+  // 딥링크 대상은 도착한 프레임에서 해석한다 — 로봇이 아직 안 왔으면 null.
+  const focusRobot = useMemo(() => matchRobot(robots, focusKey), [robots, focusKey]);
+  useEffect(() => {
+    if (focusRobot) dispatch(robotSelected(focusRobot.robotId));
+  }, [focusRobot, dispatch]);
 
   // 공유 파생 리스트 — 로봇당 displayPose/poseSource 를 1회만 계산(이중 매핑·drift 방지).
   const rows = useMemo<RobotRow[]>(
@@ -45,26 +90,66 @@ export default function FleetView() {
     [robots],
   );
 
-  // 렌더 대상 — 표시 위치가 있는 로봇만 (source !== 'unknown' 이 'live'|'seed' 로 좁혀짐).
-  const renderRobots = useMemo<RenderRobot[]>(
+  // 맵 마커 — 표시 위치가 있는 로봇만 (source !== 'unknown' 이 'live'|'seed' 로 좁혀짐).
+  const markers = useMemo<RobotMarker[]>(
     () =>
-      rows.flatMap((row) =>
-        row.pose && row.source !== 'unknown'
-          ? [{ robotId: row.robotId, x: row.pose.x, y: row.pose.y, theta: row.pose.theta, source: row.source }]
-          : [],
-      ),
-    [rows],
+      robots.flatMap((robot) => {
+        const pose = displayPose(robot);
+        const source = poseSource(robot);
+        if (!pose || source === 'unknown') return [];
+        return [
+          {
+            robotId: robot.robotId,
+            label: robot.serialNumber ?? robot.robotId.slice(0, 8),
+            x: pose.x,
+            y: pose.y,
+            theta: pose.theta,
+            source,
+            status: robot.status,
+          },
+        ];
+      }),
+    [robots],
   );
+
+  const visibleEvents = useMemo(() => filterTimeline(timeline, feedFilter), [timeline, feedFilter]);
 
   // useCallback — InitialPosePanel 의 memo 된 SeedPoseForm 이 5Hz 리렌더에 딸려 리렌더되지 않도록 핸들러 참조 고정.
   const handleSeed = useCallback((robotId: string, pose: Pose) => dispatch(seedPoseSet({ robotId, pose })), [dispatch]);
   const handleClearSeed = useCallback((robotId: string) => dispatch(seedPoseCleared({ robotId })), [dispatch]);
+  const handleSelectRobot = useCallback(
+    (robotId: string | null) => dispatch(robotSelected(robotId)),
+    [dispatch],
+  );
+  const handleFilter = useCallback(
+    (filter: FeedFilter) => dispatch(feedFilterChanged(filter)),
+    [dispatch],
+  );
 
   return (
     <Stack sx={{ height: '100%', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
-      {/* 상태 바 (ui_spec §2.2 StatusBar 축약) */}
+      {/* 라이브 셀렉터 바 (ui_spec §3.2.0) + 연결 상태 */}
       <Stack direction="row" spacing={2} alignItems="center">
         <Typography variant="h6">{t('title')}</Typography>
+        <Select
+          size="small"
+          displayEmpty
+          value={liveId}
+          onChange={(e) => setPickedId(e.target.value === '' ? null : e.target.value)}
+          inputProps={{ 'aria-label': t('live.pick') }}
+          sx={{ minWidth: 200 }}
+        >
+          {lives.length === 0 && (
+            <MenuItem value="" disabled>
+              {t('live.none')}
+            </MenuItem>
+          )}
+          {lives.map((item) => (
+            <MenuItem key={item.id} value={item.id}>
+              {item.name}
+            </MenuItem>
+          ))}
+        </Select>
         <Chip
           label={t(`connection.${connectionStatus}`, { ns: 'common' })}
           color={CONN_COLOR[connectionStatus]}
@@ -81,20 +166,50 @@ export default function FleetView() {
         </Typography>
       </Stack>
 
-      {/* 맵 + 사이드 패널 */}
+      {/* 맵 + 운영 현황 패널 */}
       <Stack direction="row" spacing={1.5} sx={{ flex: 1, minHeight: 0 }}>
         <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-          <FleetMap robots={renderRobots} />
+          <FleetMap
+            solutionId={live?.id ?? null}
+            mapId={live?.mapId ?? null}
+            robots={markers}
+            selectedRobotId={selectedRobotId}
+            onSelectRobot={handleSelectRobot}
+          />
         </Paper>
-        <Paper variant="outlined" sx={{ width: 320, p: 2, overflow: 'hidden' }}>
+        <Paper variant="outlined" sx={{ width: 340, p: 1.5, overflow: 'hidden' }}>
+          <OperationsPanel
+            filter={feedFilter}
+            onFilterChange={handleFilter}
+            events={visibleEvents}
+            allEvents={timeline}
+            robots={robots}
+            missions={missions}
+            unreadAlarms={unreadAlarms}
+            selectedRobotId={selectedRobotId}
+            onSelectRobot={handleSelectRobot}
+            onAcknowledge={() => dispatch(alarmsAcknowledged())}
+            onClear={() => dispatch(timelineCleared())}
+          />
+        </Paper>
+      </Stack>
+
+      {/* 초기 위치 지정 — 측위 미수렴 로봇에만 쓰는 보조 작업이라 접어 둔다.
+          로스터가 상시 목록을 맡은 뒤로는 이 패널이 기본 화면을 차지할 이유가
+          없다(같은 로봇 목록이 두 벌로 보인다). */}
+      <Accordion disableGutters variant="outlined" sx={{ flexShrink: 0 }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle2">{t('seed.title')}</Typography>
+        </AccordionSummary>
+        <AccordionDetails>
           <InitialPosePanel
             rows={rows}
             onSeed={handleSeed}
             onClearSeed={handleClearSeed}
-            focusRobotId={focusRobotId}
+            focusRobotId={focusRobot?.robotId ?? null}
           />
-        </Paper>
-      </Stack>
+        </AccordionDetails>
+      </Accordion>
     </Stack>
   );
 }

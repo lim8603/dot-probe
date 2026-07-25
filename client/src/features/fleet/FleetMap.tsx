@@ -1,62 +1,84 @@
-import { useEffect, useRef } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { useMemo } from 'react';
+import { Box } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { CanvasRenderer } from '../../render/CanvasRenderer';
-import type { RenderRobot } from '../../render/MapRenderer';
 
-interface FleetMapProps {
-  robots: RenderRobot[];
-}
+import EmptyState from '../../components/EmptyState';
+import LayoutCanvas, { type RobotMarker } from '../layout/LayoutCanvas';
+import { useMapBackground } from '../layout/useMapBackground';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
+import { EMPTY_OVERLAY } from '../layout/overlayTypes';
+import type { OverlayLayerKey } from '../layout/editorTools';
 
 /**
- * 관제 실시간 맵 — CanvasRenderer(ui_spec §5.4)를 감싸는 React 뷰.
- * 렌더러 생성/파괴는 마운트 수명주기에, 위치 갱신은 robots prop 변화에 바인딩한다.
- * 마커 색은 테마에서 주입해 Chip 등 다른 UI 와 단일 출처를 공유한다.
+ * 관제 실시간 맵 (ui_spec §3.2.1).
+ *
+ * 편집기와 **같은 캔버스**를 읽기 전용으로 쓴다 — 배경 타일(ADR-028)·존·경로는
+ * 이미 `LayoutCanvas` 가 그리고, 관제가 더 얹는 것은 로봇 레이어 하나다. 전용
+ * 2D 렌더러를 따로 두면 좌표계·타일 피라미드·미니맵이 두 벌이 되고, ADR-023 이
+ * 단일 엔진(OpenLayers)으로 정리한 결정과도 어긋난다.
+ *
+ * 배경·오버레이는 **선택된 라이브 솔루션**에서 온다: 솔루션이 핀한 배경의 최신
+ * 발행 버전이 타일과 extent 를, 그 솔루션의 오버레이 문서가 존·경로를 준다.
  */
-export default function FleetMap({ robots }: FleetMapProps) {
+export interface FleetMapProps {
+  /** 관제 중인 라이브 솔루션 — 없으면 빈 상태. */
+  solutionId: string | null;
+  /** 그 솔루션이 핀한 배경. */
+  mapId: string | null;
+  robots: RobotMarker[];
+  selectedRobotId: string | null;
+  onSelectRobot: (robotId: string | null) => void;
+}
+
+/** 관제는 편집 레이어 토글이 없다 — 전부 보인다. */
+const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
+  zones: true,
+  links: true,
+  nodes: true,
+  anchors: true,
+  equipments: true,
+};
+
+export default function FleetMap({
+  solutionId,
+  mapId,
+  robots,
+  selectedRobotId,
+  onSelectRobot,
+}: FleetMapProps) {
   const { t } = useTranslation('fleet');
-  const containerRef = useRef<HTMLDivElement>(null);
-  const rendererRef = useRef<CanvasRenderer | null>(null);
-  const theme = useTheme();
-  const liveColor = theme.palette.primary.main;
-  const seedColor = theme.palette.warning.main;
-  const bgColor = theme.palette.background.default;
+  const { background } = useMapBackground(mapId);
+  const { doc } = useOverlayDocument(solutionId ?? undefined);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const renderer = new CanvasRenderer({ liveColor, seedColor, bgColor });
-    renderer.initialize(container);
-    rendererRef.current = renderer;
-    return () => {
-      renderer.destroy();
-      rendererRef.current = null;
-    };
-  }, [liveColor, seedColor, bgColor]);
+  const backgroundTiles = useMemo(
+    () =>
+      background && mapId
+        ? { mapId, versionId: background.version.id, maxZoom: background.version.tile_max_zoom }
+        : undefined,
+    [background, mapId],
+  );
 
-  useEffect(() => {
-    rendererRef.current?.setRobotPositions(robots);
-  }, [robots]);
+  if (!solutionId) {
+    return (
+      <Box sx={{ height: '100%', p: 2 }}>
+        <EmptyState title={t('empty.liveTitle')} description={t('empty.liveDescription')} />
+      </Box>
+    );
+  }
 
   return (
-    <Box sx={{ position: 'relative', width: '100%', height: '100%', minHeight: 0 }}>
-      <Box ref={containerRef} sx={{ width: '100%', height: '100%' }} />
-      {robots.length === 0 && (
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-          }}
-        >
-          {t('robots.waiting')}
-        </Typography>
-      )}
-    </Box>
+    <LayoutCanvas
+      doc={doc ?? EMPTY_OVERLAY}
+      selection={null}
+      renderKey={0}
+      tool="select"
+      readOnly
+      visibility={ALL_VISIBLE}
+      extent={background?.extent}
+      backgroundTiles={backgroundTiles}
+      robots={robots}
+      selectedRobotId={selectedRobotId}
+      onSelectRobot={onSelectRobot}
+    />
   );
 }

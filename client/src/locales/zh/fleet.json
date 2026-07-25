@@ -18,5 +18,86 @@
     "live": "实测",
     "seed": "种子",
     "unknown": "未知"
+  },
+  "ops": {
+    "title": "运营状况",
+    "live": "实时"
+  },
+  "live": {
+    "label": "实时",
+    "none": "没有正在运行的实时方案",
+    "search": "搜索方案…",
+    "badge": "Live",
+    "pick": "选择实时方案"
+  },
+  "filter": {
+    "all": "全部",
+    "order": "订单",
+    "mission": "任务",
+    "robot": "机器人",
+    "alarm": "报警"
+  },
+  "stats": {
+    "robots": "机器人",
+    "missions": "任务",
+    "alarms": "报警",
+    "events": "事件",
+    "ready": "就绪",
+    "working": "作业中",
+    "charging": "充电中",
+    "fault": "故障",
+    "offline": "离线",
+    "unread": "未读",
+    "orders": "订单"
+  },
+  "status": {
+    "Ready": "就绪",
+    "Working": "作业中",
+    "Charging": "充电中",
+    "Fault": "故障",
+    "Offline": "离线",
+    "unknown": "未知"
+  },
+  "control": {
+    "addOrder": "添加订单",
+    "addMission": "添加任务",
+    "registerRobot": "注册机器人",
+    "markAllRead": "全部已读",
+    "clear": "清空时间线"
+  },
+  "battery": "电量",
+  "empty": {
+    "liveTitle": "未连接实时方案",
+    "liveDescription": "将方案升级为实时并启动后，即可在此监控。",
+    "timelineTitle": "暂无事件",
+    "timelineDescription": "订单、任务和报警将按时间顺序显示在此处。",
+    "rosterTitle": "未收到机器人",
+    "rosterDescription": "机器人连接到车队服务器后，其当前状态将显示在此处。",
+    "mapTitle": "尚无底图",
+    "mapDescription": "在主数据 > 底图中导入图纸后，将显示在实时地图上。"
+  },
+  "event": {
+    "SimulationStarted": "仿真开始",
+    "SimulationStopped": "仿真结束",
+    "MissionStarted": "任务开始",
+    "MissionCompleted": "任务完成",
+    "MissionFailed": "任务失败",
+    "TaskStarted": "作业开始",
+    "TaskCompleted": "作业完成",
+    "TaskFailed": "作业失败",
+    "RobotStateUpdated": "机器人状态更新",
+    "InstructionDownloaded": "作业指导书已下载",
+    "InstructionStepReported": "步骤上报",
+    "ZoneEntryGranted": "区域进入许可",
+    "ZoneEntryDenied": "区域进入拒绝",
+    "EmergencyTriggered": "紧急停止",
+    "AlarmRaised": "报警发生",
+    "AlarmCleared": "报警解除",
+    "ChargingStarted": "充电开始",
+    "ChargingCompleted": "充电完成",
+    "WorldStateChanged": "世界状态变更",
+    "OrderReceived": "订单接收",
+    "OrderCompleted": "订单完成",
+    "OrderFailed": "订单失败"
   }
 }

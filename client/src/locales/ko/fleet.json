@@ -18,5 +18,86 @@
     "live": "실측",
     "seed": "시드",
     "unknown": "미상"
+  },
+  "ops": {
+    "title": "운영 현황",
+    "live": "실시간"
+  },
+  "live": {
+    "label": "라이브",
+    "none": "가동 중인 라이브가 없습니다",
+    "search": "솔루션 검색…",
+    "badge": "Live",
+    "pick": "라이브 선택"
+  },
+  "filter": {
+    "all": "전체",
+    "order": "오더",
+    "mission": "미션",
+    "robot": "로봇",
+    "alarm": "알람"
+  },
+  "stats": {
+    "robots": "로봇",
+    "missions": "미션",
+    "alarms": "알람",
+    "events": "이벤트",
+    "ready": "준비",
+    "working": "작업중",
+    "charging": "충전중",
+    "fault": "오류",
+    "offline": "오프라인",
+    "unread": "미확인",
+    "orders": "오더"
+  },
+  "status": {
+    "Ready": "준비",
+    "Working": "작업중",
+    "Charging": "충전중",
+    "Fault": "오류",
+    "Offline": "오프라인",
+    "unknown": "미상"
+  },
+  "control": {
+    "addOrder": "오더 추가",
+    "addMission": "미션 추가",
+    "registerRobot": "로봇 등록",
+    "markAllRead": "모두 읽음",
+    "clear": "타임라인 비우기"
+  },
+  "battery": "배터리",
+  "empty": {
+    "liveTitle": "연결된 라이브가 없습니다",
+    "liveDescription": "솔루션을 승격해 라이브로 만들고 실행하면 여기에서 관제할 수 있습니다.",
+    "timelineTitle": "아직 표시할 이벤트가 없습니다",
+    "timelineDescription": "오더·미션·알람이 발생하면 시간순으로 쌓입니다.",
+    "rosterTitle": "수신된 로봇이 없습니다",
+    "rosterDescription": "로봇이 관제 서버에 연결되면 현재 상태가 여기에 표시됩니다.",
+    "mapTitle": "배경이 아직 없습니다",
+    "mapDescription": "기준정보 > 배경에서 도면을 임포트하면 실시간 맵에 깔립니다."
+  },
+  "event": {
+    "SimulationStarted": "시뮬레이션 시작",
+    "SimulationStopped": "시뮬레이션 종료",
+    "MissionStarted": "미션 시작",
+    "MissionCompleted": "미션 완료",
+    "MissionFailed": "미션 실패",
+    "TaskStarted": "작업 시작",
+    "TaskCompleted": "작업 완료",
+    "TaskFailed": "작업 실패",
+    "RobotStateUpdated": "로봇 상태 갱신",
+    "InstructionDownloaded": "작업지시서 수신",
+    "InstructionStepReported": "스텝 보고",
+    "ZoneEntryGranted": "구역 진입 허가",
+    "ZoneEntryDenied": "구역 진입 거부",
+    "EmergencyTriggered": "비상정지",
+    "AlarmRaised": "알람 발생",
+    "AlarmCleared": "알람 해제",
+    "ChargingStarted": "충전 시작",
+    "ChargingCompleted": "충전 완료",
+    "WorldStateChanged": "월드 상태 변경",
+    "OrderReceived": "오더 접수",
+    "OrderCompleted": "오더 완료",
+    "OrderFailed": "오더 실패"
   }
 }
