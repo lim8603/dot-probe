@@ -10,10 +10,10 @@
 |------|------|
 | 관련 Intent | INT-005 (Solution Client) |
 | 기술 스택 | React 19+ / TypeScript 5+ / Vite / MUI / ECharts / Redux Toolkit / react-i18next |
-| 버전 | 2.0 |
+| 버전 | 2.1 |
 | 상태 | Review |
 | 작성일 | 2026-04-03 |
-| 개정일 | 2026-07-14 (#087, TASK-141) — IA 3섹션(운영/솔루션/기준정보)·관제 개편·기준정보 패턴 카탈로그·핀 통일 반영. 원천: [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 + ADR-020/021/022 |
+| 개정일 | **2026-07-25 (#109, TASK-060)** — 관제 상세 구현 반영: §3.2.0 라이브 판정 2축 · §3.2.1 맵 = 편집기 `LayoutCanvas` 공용 · §3.2.2 로스터 상태 5종(오프라인 추가, 판정 주체=서버) · **§5.4 `MapRenderer` 추상화 폐지**(ADR-023 단일 엔진). 이전: 2026-07-14 (#087, TASK-141) — IA 3섹션(운영/솔루션/기준정보)·관제 개편·기준정보 패턴 카탈로그·핀 통일 반영. 원천: [design_decisions_solution_client.md](design_decisions_solution_client.md) §1~13 + ADR-020/021/022 |
 
 ---
 
@@ -257,12 +257,25 @@ interface FleetState {
 - 라이브는 복수 동시 가동 가능 — **배경(CAD) 1개당 단일 라이브 "관제 연결"**(ADR-022). 한 건물 1·2·3층 = 배경 3개 → 라이브 3개 동시.
 - 라이브 셀렉터 = **뷰(관제 연결) 축**. 미션 소유는 플릿 전역이며 맵 경계를 넘을 수 있다(크로스맵, ADR-022) — 플릿 전역 작업 큐의 노출 위치(셀렉터 '전체' 뷰 등)는 관제 상세 슬라이스에서 확정(열린 항목 IA-Q6).
 
+> **구현 현황(#109)**: 셀렉터는 **드롭다운 최소형**으로 구현했다. "라이브"의
+> 판정은 두 축이 동시에 참일 때다 — 승격 축 `lifecycle = live` **그리고** 실행
+> 축 `Running(...)`. 한 축만 보면 승격만 되고 안 도는 솔루션이 관제 대상으로
+> 딸려 들어온다. 아무것도 고르지 않으면 첫 항목이 열린다(관제 = 로그인 후 기본
+> 뷰, BR-CLI-01). 미구현(후속): 검색 입력 · 복수 라이브 동시 표시 · '전체' 뷰
+> (IA-Q6 는 여전히 열려 있다).
+
 #### 3.2.1 실시간 맵
+
+> **구현 현황(#109, TASK-060)**: 맵 캔버스는 편집기와 **같은 `LayoutCanvas`**
+> 를 읽기 전용으로 쓴다(§5.4) — 배경 타일·존·경로가 그대로 따라온다. 배경과
+> 오버레이의 출처는 **선택된 라이브 솔루션**이다(그 솔루션이 핀한 배경의 최신
+> 발행 버전 + 그 솔루션의 오버레이 문서). 미구현(후속): 장비 상태 색상 · 선택
+> 로봇의 계획 경로/궤적 · Zone 점유 색상 · Live Rewind.
 
 | 구성 요소 | 설명 | 데이터 소스 |
 |----------|------|-----------|
-| 맵 캔버스 | OpenLayers 2D 맵(ADR-023), CAD 기반 타일 피라미드 배경 | World Pack (정적) |
-| 로봇 오버레이 | 로봇 아이콘 (위치, 방향, 상태 색상), 선택 시 정보 팝업 | WS `fleet.robots.positions` |
+| 맵 캔버스 | OpenLayers 2D 맵(ADR-023), CAD 기반 타일 피라미드 배경 | 배경 버전 타일(ADR-028) + 솔루션 오버레이 |
+| 로봇 오버레이 | 로봇 아이콘 (위치, 방향, **로스터 상태 색상**), 선택 시 강조 | WS `FleetUpdate.robots[]` |
 | Zone 오버레이 | Zone 폴리곤 (점유 상태 색상 코딩), Zone 라벨 | World Pack + WS `fleet.events` |
 | Route 오버레이 | Route Graph 노드/링크 (선택적 표시) | World Pack |
 | 장비 오버레이 | 충전기/도어/엘리베이터 아이콘 (상태 색상) | WS `fleet.events` |
@@ -281,9 +294,21 @@ interface FleetState {
 |------|------|-----------|
 | 필터 칩 | **전체 · 오더 · 미션 · 로봇 · 알람** (알람 미읽음 배지) | — |
 | 통합 타임라인 | **오더·미션·알람 = 시간축 이벤트 스트림** | WS `fleet.events` / `fleet.alerts` + REST `/api/v1/fleet/missions` |
-| 로봇 로스터 | **로봇 = 현재상태 로스터** ("로봇은 이벤트가 아니라 상태") — 로봇 필터 선택 시 타임라인 대신 실시간 목록으로 전환. 세부 상태: 준비/작업중/**충전중**/오류 (충전 = 로봇 필터 흡수, §3 결정) | WS `fleet.robots.positions` |
+| 로봇 로스터 | **로봇 = 현재상태 로스터** ("로봇은 이벤트가 아니라 상태") — 로봇 필터 선택 시 타임라인 대신 실시간 목록으로 전환. 세부 상태: 준비/작업중/**충전중**/오류/**오프라인** (충전 = 로봇 필터 흡수, §3 결정) | WS `FleetUpdate.robots[].status` |
 | 컨텍스트 통계 행 | 통계 행 = 필터 (선택 칩마다 세부 상태로 재구성) | — |
 | 컨트롤 바 | 컨텍스트 액션: **오더 추가 / 미션 추가**(수동 작업 명령의 홈, #084 §7.1 — Dialog: 목적지·로봇·페이로드 선택, CLI-FLT-007) / 로봇 등록 / 모두 읽음 + 삭제 | REST |
+
+**로스터 상태 어휘(#109 확정)** — 판정 주체는 **서버**(`wire.rs::roster_status`).
+클라는 표시만 한다: 같은 로봇이 맵에서는 초록, 로스터에서는 회색으로 보이는
+어긋남이 생기지 않게 판정을 한 곳에 둔다.
+
+| 상태 | 판정 | 비고 |
+|------|------|------|
+| 오프라인 | health = Offline | **§3.2.2 4종에 더해진 5번째** — 보고가 없는 로봇을 "준비"로 두면 배차 가능처럼 보이고, "오류"로 두면 없는 고장을 만든다 |
+| 오류 | health = Critical (Fault/E-Stop) | 충전 중이어도 오류가 먼저 |
+| 충전중 | 플릿 관리 충전 사이클(예약·도킹·급전 전부) | 사이클이 띄운 합성 nav task 는 작업으로 세지 않는다 |
+| 작업중 | `current_task` 있음 | |
+| 준비 | 그 외 | Degraded(저배터리)는 별도 상태가 아니다 — 여전히 배차 가능 |
 
 **배치/이월 결정(#081 §3):**
 
@@ -503,25 +528,27 @@ WebSocket fleet.robots.positions (초당 3~10)
 
 300대 로봇 위치를 매 프레임 갱신하되, GeoJSON FeatureCollection 단일 업데이트로 처리하여 DOM 조작을 최소화한다.
 
-### 5.4 MapRenderer 인터페이스
+### 5.4 맵 컴포넌트 — 편집기·관제 공용 (#109 개정)
 
-향후 3D(Three.js) 확장을 위해 맵 렌더링을 추상화한다.
+**구 설계(엔진 교체용 `MapRenderer` 추상화)는 폐지한다.** ADR-023 이 렌더링
+엔진을 OpenLayers 단일로 확정하면서 "구현체를 갈아끼운다"는 전제가 사라졌고,
+Slice 0 의 임시 2D 캔버스(`CanvasRenderer`)는 배경 타일·오버레이를 그리지
+못해 관제 상세를 받칠 수 없었다.
 
-```typescript
-interface MapRenderer {
-  initialize(container: HTMLElement, worldPack: WorldPack): void;
-  setRobotPositions(robots: RobotPosition[]): void;
-  setZoneStates(zones: ZoneState[]): void;
-  setEquipmentStates(equipments: EquipmentState[]): void;
-  setRouteHighlight(robotId: string, path: Coordinate[]): void;
-  fitBounds(bounds: Bounds): void;
-  destroy(): void;
-}
+대신 **편집기와 관제가 같은 컴포넌트를 쓴다**: `features/layout/LayoutCanvas`
+(OpenLayers)가 배경 타일 피라미드(ADR-028)·존·경로·앵커·장비를 그리고, 관제는
+거기에 **로봇 마커 레이어**를 얹은 읽기 전용 모드로 연다.
 
-// 구현체
-class OpenLayersRenderer implements MapRenderer { ... }  // 2D (기본, ADR-023)
-class ThreeJsRenderer implements MapRenderer { ... }   // 3D (확장)
-```
+| 관심사 | 소유 |
+|--------|------|
+| 좌표계·타일 그리드·미니맵·줌 계단 | `LayoutCanvas` (양쪽 공용) |
+| 배경 타일 소스 | `backgroundTiles` prop — 발행된 배경 버전(ADR-028) |
+| 오버레이(존·노드·링크·앵커·장비) | `doc` prop — 솔루션 오버레이 문서 |
+| 실시간 로봇 마커 | `robots` prop — 관제만 전달(편집기는 `undefined`) |
+| 편집 상호작용(Draw/Modify/Snap) | `readOnly` 로 차단 |
+
+3D(Three.js) 확장은 **필요해질 때 별도 컴포넌트로** 다룬다 — 쓰이지 않는
+추상화를 미리 유지하는 비용이 교체 비용보다 컸다(KB YAGNI 예외 판정과 동일 축).
 
 ---
 

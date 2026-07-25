@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — #108 **갭 청산 + 프레임워크 v1.3.0 발행 + 스트림 B 심화 D1~D4 전건 Done**(비동기 발행 202+작업 · 자산 위생 · Layout Integrity 강한 연결성 실검사 · PNG 래스터 소스). ADR-028 §7·§8 + ADR-020 §6 Amendment. 즉시 착수 D행 소진, 다음(#109) = 2택(솔루션 그룹 / 관제 상세) |
-| 마지막 갱신일 | 2026-07-25 (#108) |
-| 참조 세션 로그 | session_2026-07-25_002.md (#108) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — #109 **TASK-060 관제 상세 tracer Done**(WS 계약 확장·B3 해소·맵 편집기 공용화·운영현황 패널·공통 빈 상태). ui_spec v2.1 개정(§3.2·§5.4). 다음(#110) = **`/ws` 인증**(Master 확정). 〔이전〕 #108 **갭 청산 + 프레임워크 v1.3.0 발행 + 스트림 B 심화 D1~D4 전건 Done**(비동기 발행 202+작업 · 자산 위생 · Layout Integrity 강한 연결성 실검사 · PNG 래스터 소스). ADR-028 §7·§8 + ADR-020 §6 Amendment. 즉시 착수 D행 소진, 다음(#109) = 2택(솔루션 그룹 / 관제 상세) |
+| 마지막 갱신일 | 2026-07-25 (#109) |
+| 참조 세션 로그 | session_2026-07-25_003.md (#109) |
 
 ---
 
@@ -23,6 +23,7 @@
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
+| **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109)** · 잔여 = Live Rewind·오더/미션 다이얼로그·장비 오버레이·복수 라이브(IA-Q6)·KPI 스트립 = project_state §이월 B11 | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
 | TASK-156 | 로봇↔CAD 프레임 정합 (N-점 SE(2) 강체변환) | MS-012 | Planned (#106 신설, ADR-027) | MS-012 착수 |
@@ -37,6 +38,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #109 | 2026-07-25 | **TASK-060 관제 상세 tracer + 공통 빈 상태** — Master "② 관제 상세" → 브리핑에서 **우려 표명 1회**(`/ws` 무인증) → Master "이월 아님, #110 바로 착수" → 결정 3건 권장안(WS 계약 확장 단일 경로 / 맵 결선 포함 / 시안 기존 프레임 임포트 → **갭 없어 제작 불요**) → 세션 중 Master 추가 지시(**빈 상태 공통 표면**) → 서버 계약 확장(`RobotLive`·`FleetEvent`·`MissionLive`, 로스터 판정 서버 단일 권위 + Offline 신설) · B3 해소 · 맵을 편집기 `LayoutCanvas` 공용으로(구 2D 렌더러 폐지) · 운영현황 패널 · `EmptyState`/`BrandMark` + `CrudTable` 일괄 · **타입체크 게이트 증분 캐시 문제 적발·수정** | MS-007 / 계약+뷰+공통 컴포넌트+문서 | 완료 (fleet 69 · vitest 97 · **E2E 27/27** · ui_spec v2.1) |
 | #108 | 2026-07-25 | **갭 청산 + 프레임워크 v1.3.0 + 스트림 B 심화 D1~D4** — Master "갭 2건 먼저, 그다음 ③" → 결정 2건 권장안(B 슬라이스 = D1+D4 / 백포트 = v1.3.0 정식 릴리즈+흡수) → **Master 예외 승인**("미검증을 미리 공지하면 진행 가능") 에 대해 AI 방향 = 예외를 **미검증 명시**에 쓴다(소비자 목록 선언·컷라인 D4·즉시 공지) → A1 stale 표기 9곳 정리 · A2 **F-11/F-12 프레임워크 승격**(ko/en, PR #8, 태그 v1.3.0) + Probe MERGE 흡수 → D1 비동기 발행(202+`map_version_jobs`, 경계=판정가능/비싼것) · D4 자산 위생(janitor·회수·삭제가드) · D3 Layout Integrity 강한 연결성+사유 기록(0025) · D2 PNG 래스터 소스 | MS-007 + 프레임워크 / ADR Amendment 3 + 마이그레이션 2 + 코드 + E2E | 완료 (실DB 전 스위트 0 failed · **E2E 24/24** · 5커밋 푸시 · **예외 미사용** — 전 소비자 검증) |
 | #107 | 2026-07-25 | **TASK-059B 스트림 B 배경 파이프라인 tracer + ADR-028** — Master "TASK-059B 시작" → 브리핑에서 문서 상충 우려 1회(OQ-UI-001 Open 인데 tech_stack=클라 WASM vs ui_spec·시안=서버) → 결정 3건 권장안 승인(서버 전량 / 파일시스템+DB 메타 / tracer 종단 관통) → ADR-028 신설 + OQ-UI-001 Close + tech_stack·ui_spec 정정 → 서버(0023 `map_versions`·dxf 파싱·tiny-skia 희소 피라미드·스테이징→재파싱 발행→타일 서빙) → 클라(위저드 4단계·계보·extent 서버 유래·캔버스 타일) → **E2E 가 결함 2건 적발**(해시 유일성 전역→계보 스코프 · clone 오버레이 미복사=ADR-020 축2 위반) 수정 | MS-007 / ADR+마이그레이션+코드+E2E | 완료 (fmt·clippy -D · solution 실DB 전 스위트 0 failed · 클라 tsc/lint/vitest 89 · **E2E 23/23**. 커밋 완료 `aadd347`~`438eaab`) |
 | #106 | 2026-07-23 | **이월 백로그 A1~A4 청산 + Docker 방침 교정 + 프레임 정합 ADR** — Master "트리거 대기 말고 A1~A4" → 결정 3건(하이브리드/얇은 슬라이스/전체 문구 정리) → A1 fusion 랭킹 하이브리드(동결 소스 격파 해소, 신규 3테스트) · A2 plugins 인벤토리 fail-closed 트립와이어 · A3 Layout Integrity 오버레이 재검증(신규 2테스트) · A4 기록 문구 정리(추적 33건→0, imported_context 보존). 이어 Docker 방침 교정(AI 직접)·DB 직접 실행(seed 형식 버그 적발·수정)·로그/state 문구 정리·ADR-027+TASK-156 프레임 정합 신설(MS-012) | 워크스페이스 / 코드+ADR+TASK+문서 | 완료 (reflector 64·probe-tests 57·**solution DB 전체 그린 0 failed**·클라 tsc/eslint. 커밋 완료 `d86d045`~`17abba1`) |
@@ -47,7 +49,11 @@
 
 ## 다음 시작점
 
-> **⭐ 다음 시작점(#109) = 미정 2택, 브리핑.** ① **솔루션 그룹**(비교/배포 — JIT 시안 판단) ② **관제 상세**(선행 전부 해소 — 남은 선행성 이월 = 런타임 robot_id↔serial 매핑, 관제 세션 안에서 처리 가능). **즉시 착수 D행은 #108 에서 전부 소진** — 이월 전체 = project_state §이월 백로그 표(단일 SSOT): 트리거 대기 B1~**B10**(신규 B8 PDF 임포트 · B9 벽 통과 링크 검출 · B10 오브젝트 스토리지) · 저심각 C1~C3. **미커밋 없음**(#108 = `fda126d`~`3cb8fcc` 5커밋 푸시 완료 · dot-cowork `v1.3.0` 태그 발행). 브리핑에 표를 포함하고 Master 가 그때그때 지시.
+> **⭐ 다음 시작점(#110) = `/ws` 인증 (Master 확정 지시 — 브리핑 없이 바로 착수).** Fleet WS `/ws` 무인증 직결 vs Solution JWT. 착수 시 함께 볼 것: **WS 는 헤더를 못 싣는다**(서브프로토콜 / 쿼리 토큰 / 단명 티켓 중 결정) · Fleet 은 JWT 발급 주체가 아니다(검증 키 공유 형상) · 재연결 시 만료 토큰 처리 · E2E 는 `routeWebSocket` 으로 가로채므로 인증 경로를 별도로 지켜야 한다.
+>
+> **환경 메모(#109 추가)**: 클라 타입체크는 **`npx tsc -b --force`** 로 돌린다 — 증분 `tsc -b` 는 `.tsbuildinfo`(`node_modules/.tmp/`)를 믿고 건너뛰어 **사전 결함 2건이 여러 세션 통과**했다. 관제 E2E 는 Fleet 서버 없이 `page.routeWebSocket('ws://127.0.0.1:8081/ws')` 로 계약 프레임을 주입한다(프레임 모양이 서버와 어긋나면 런타임 가드가 버리므로 계약 정합까지 검사됨). MUI `Chip` 은 clickable 이면 `role=button`, 로스터는 `role=listbox/option`+`aria-selected` 로 선택을 노출한다. DataGrid 빈 상태는 `slots.noRowsOverlay` + `--DataGrid-overlayHeight`(autoHeight 는 0건일 때 오버레이를 접는다) + `NoRowsOverlayPropsOverrides` 모듈 보강.
+>
+> **(구) 다음 시작점(#109) = 미정 2택, 브리핑.** ① **솔루션 그룹**(비교/배포 — JIT 시안 판단) ② **관제 상세**(선행 전부 해소 — 남은 선행성 이월 = 런타임 robot_id↔serial 매핑, 관제 세션 안에서 처리 가능). **즉시 착수 D행은 #108 에서 전부 소진** — 이월 전체 = project_state §이월 백로그 표(단일 SSOT): 트리거 대기 B1~**B10**(신규 B8 PDF 임포트 · B9 벽 통과 링크 검출 · B10 오브젝트 스토리지) · 저심각 C1~C3. **미커밋 없음**(#108 = `fda126d`~`3cb8fcc` 5커밋 푸시 완료 · dot-cowork `v1.3.0` 태그 발행). 브리핑에 표를 포함하고 Master 가 그때그때 지시.
 > 
 > **환경 메모(#108 추가)**: 프레임워크 릴리즈 = `powershell.exe -File ./scripts/release.ps1 prepare|verify|publish -Version X.Y.Z`(pwsh 미설치 — Windows PowerShell 로 실행). `publish` 는 **main 브랜치 + clean tree** 를 요구하므로 `prepare`(release/vX.Y.Z 브랜치 자동 생성) → PR → squash 머지 → main pull → `publish`(태그 push) 순. 인스턴스 흡수는 파일 교체가 아니라 **동일 편집 MERGE**(인스턴스가 커스터마이즈했거나 개행이 다르면 교체가 그걸 지운다). E2E 픽스처 신규 = `client/e2e/fixtures/site-plan.png`(400×200, 서버 테스트가 같은 파일을 상시 디코드 검증). 배경 발행은 이제 **202 + 작업 폴링**이라 테스트는 `publish_and_wait` 헬퍼를 쓴다.
 > 
@@ -63,6 +69,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#109 (2026-07-25)**: **TASK-060 관제 상세 tracer + 공통 빈 상태 세션.** **교훈 7건**: ① **캐시된 게이트는 그린이 아니다** — `tsc -b` 가 `.tsbuildinfo` 로 건너뛴 사이 사전 결함 2건이 통과해 있었다(`--force` 로 적발·수정). 검증 명령은 *무엇을 다시 보는지*까지 확인. ② **판정은 한 곳에** — 로봇 상태를 클라가 조합하면 맵 색과 로스터 칩이 어긋나는 순간이 생긴다(서버 `roster_status` 단일 권위). ③ **"없는 값"에도 이름을** — 보고 없는 로봇을 준비/오류 어디에 접어도 오보(→ Offline 5번째 상태). ④ **문구는 서버가 만들지 않는다** — ids+detail 만 보내고 라벨은 클라 i18n(언어 추가 ≠ 서버 릴리즈). ⑤ **추상화는 교체가 실제로 일어날 때만 값을 한다** — ADR-023 단일 엔진 이후 `MapRenderer` 는 유지비뿐, 편집기 캔버스 공용화로 대체하니 배경·오버레이가 따라왔다. ⑥ **빈 화면은 공통 슬롯 한 곳에서** — `CrudTable.noRowsOverlay` 하나로 11뷰 동시 해결. ⑦ **5 Hz 스트림은 상한·재사용이 기본** — 타임라인 링버퍼 200, 마커 피처 재사용. 검증 = fleet 69 · vitest 97 · E2E 27/27.
 - **#108 (2026-07-25)**: **갭 청산 + 프레임워크 v1.3.0 + 스트림 B 심화 D1~D4 세션.** **교훈 6건**: ① **자기가 방금 만든 규칙을 그 세션에 먼저 적용해 본다** — F-11(게이트 변경 시 소비자 목록+종단 재검증)을 프레임워크에 올린 직후 D1·D3 계약 변경에 적용했다. 소비자를 착수 전에 적어 두니 "검증했나"가 판정 가능해졌고, Master 가 준 예외(미검증 공지 조건부 진행)를 **쓸 일이 없어졌다**. ② **비동기화의 경계 = 판정 가능한 것 / 비싼 것** — 요청 전체를 작업으로 넘기면 4xx 의미가 HTTP 밖으로 샌다([[knowledge_base]] #15). ③ **작업 상태 인메모리 금지** — 재시작이 클라를 무한 폴링에 가둔다. DB 행 + 기동 시 고아 마킹. ④ **깊은 게이트 판정에는 사유를 동봉**(KB #16) — 불린만으로는 멀쩡해 보이는 레이아웃을 고칠 수 없다. ⑤ **도달성은 유향으로** — 무향 연결성은 일방통행 함정을 놓치고, 그게 캔버스에서 가장 멀쩡해 보이는 결함이다. ⑥ **검사 시점 선택이 곧 기능 제약** — 도달성을 저장에 걸면 편집 자체가 불가능(그리는 중 그래프는 정의상 끊김) → 승격 시점 전용. **운영**: `release.ps1 publish` 는 main+clean 요구(PR 머지 후 실행), 인스턴스 흡수는 MERGE(교체 아님). 검증 = 실DB 0 failed · E2E 24/24.
 - **#107 (2026-07-25)**: **TASK-059B 스트림 B 배경 파이프라인 tracer 세션.** ADR-028(서버 전량 파싱·렌더·해시 / 파일시스템 자산 / `MapVersion` 실체화) → 0023 마이그레이션 · `cad/{parse,tiles}.rs` · 임포트 위저드 · extent 서버 유래 · 편집기 실배경 타일. **교훈 4건**: ① **열린 OQ 위에 캐노니컬 두 문서가 다른 답을 쓰고 있으면 착수 전에 못 박는다** — OQ-UI-001 이 Open 인 채 tech_stack(클라 WASM)과 ui_spec §5.2(서버)가 갈려 있었고, 그대로 갔으면 배경 해시 산출 주체가 흔들려 ADR-020 콘텐츠 주소화가 무너졌다. ② **게이트·불변식을 바꾼 세션은 E2E 를 반드시 돌린다** — #106 A3 가 Layout Integrity 를 오버레이 인지로 바꾸면서 `clone` 이 오버레이를 복사하지 않는 기존 결함(ADR-020 축2 위반)이 "복사본 영구 승격불가"로 승격됐는데, #106 이 E2E 를 안 돌려 두 세션 묻혀 있었다. 함께 잡힌 ⓑ 콘텐츠 해시 전역 유일 인덱스도 단위·통합은 전부 통과했다. ③ **비용이 규모를 따라가게** — 타일 깊이 고정 z9 는 소형 픽스처 테스트 1건을 108초로 만들었다(→ "1 cm/px 까지" 물리 목표로 1.6초). 희소 피라미드는 bbox 근사가 아니라 **격자 순회**가 전제(z9 대각선 하나가 전 격자를 채운다). ④ 인증 뒤 타일은 `<img src>` 로 못 받는다 → OL `tileLoadFunction` + objectURL(로드 후 회수). 검증 = solution 실DB 전 스위트 0 failed · E2E 23/23.
 - **#106 (2026-07-23)**: **이월 백로그 A1~A4 청산 + Docker 방침 교정 + 프레임 정합 ADR 세션.** A1 fusion 하이브리드·A2 인벤토리 트립와이어·A3 오버레이 재검증·A4 기록 문구 정리·ADR-027/TASK-156. **교훈 4건**: ① **Docker/DB는 VSCode 확장에선 AI 직접 실행** — #104 "금지"는 샌드박스 한정이었음(Master 교정, [[docker-desktop-no-ai-shell]] 갱신). ② **실DB 실행이 컴파일 못 잡는 형식 결함 적발**(overlay PUT `{"data":{...}}` 봉투 누락→422) — 계약 있는 엔드포인트는 봉투 형식까지 실행 검증. ③ **A1(소스 랭킹)과 프레임 정합(ADR-027)은 직교 층** — 정합이 선행(정합 틀리면 랭킹 옳아도 pose 틀림). ④ fusion 동결 소스 격파 = 랭킹 강등+폴백 유지 하이브리드(`lost_timeout_cycles=0`에서도 안전). ⑤ A4 imported_context는 gitignored 라 대상 아님(미배포). 검증 = reflector 64·probe-tests 57·**solution DB 전체 그린 0 failed**.
@@ -83,6 +90,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #109 | 2026-07-25 | **TASK-060 관제 상세 tracer + 공통 빈 상태** — Fleet WS 계약 확장(`RobotLive`·`FleetEvent` 5레인·`MissionLive`, 로스터 판정 서버 단일 권위 + Offline 신설) · B3 해소(serial 조인 + 딥링크) · 관제 맵 = 편집기 `LayoutCanvas` 공용(구 `CanvasRenderer`/`MapRenderer` 폐지, ui_spec §5.4 개정) · 운영현황 통합 패널 · `EmptyState`/`BrandMark` + `CrudTable` 일괄 · **타입체크 증분 캐시 문제 적발**. fleet 69 · vitest 97 · **E2E 27/27** |
 | #108 | 2026-07-25 | **갭 청산 + 프레임워크 v1.3.0(F-11·F-12) + 스트림 B 심화 D1~D4 전건** — stale 표기 정리 · F-11/F-12 승격+태그 발행+Probe 흡수 · 비동기 발행(202+`map_version_jobs` 0024) · 자산 위생(janitor·회수·삭제 가드) · Layout Integrity 강한 연결성 실검사(+`layout_integrity_detail` 0025) · PNG 래스터 소스. 실DB 0 failed · **E2E 24/24** · 5커밋 푸시 |
 | #107 | 2026-07-25 | **TASK-059B 스트림 B 배경 파이프라인 tracer + ADR-028** — 서버 전량 DXF 파싱·희소 타일 피라미드(0023 `map_versions`) · 임포트 위저드 4단계 · extent 서버 유래 전환 · 편집기 실배경 타일 · OQ-UI-001 Closed. E2E 가 결함 2건 적발(해시 유일성 범위·clone 오버레이 미복사). 실DB 전 스위트 0 failed · E2E 23/23. 커밋 `aadd347`~`438eaab` |
 | #106 | 2026-07-23 | **이월 백로그 A1~A4 청산 + Docker 방침 교정 + 프레임 정합 ADR** — A1 fusion 랭킹 하이브리드(동결 소스 격파 해소·신규 3테스트) · A2 plugins 인벤토리 fail-closed 트립와이어 · A3 Layout Integrity 오버레이 재검증(신규 2테스트·seed 형식 버그 적발) · A4 기록 문구 정리(33건→0) · **ADR-027+TASK-156** 프레임 정합(로봇↔CAD SE(2), MS-012). Docker/DB AI 직접 실행 교정. reflector 64·probe-tests 57·**solution DB 전체 그린**. 커밋 `d86d045`~`17abba1` |
