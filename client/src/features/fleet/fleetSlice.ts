@@ -47,6 +47,11 @@ export interface FleetState {
   unreadAlarms: number;
   /** 선택된 필터 칩. */
   feedFilter: FeedFilter;
+  /**
+   * 통계 칸으로 좁힌 2차 필터(로봇=로스터 상태, 알람=심각도, 미션=진행 상태).
+   * 칩을 바꾸면 의미가 달라지므로 함께 풀린다.
+   */
+  statusFilter: string | null;
   /** 맵에서 선택한 로봇. */
   selectedRobotId: string | null;
 }
@@ -69,6 +74,7 @@ const initialState: FleetState = {
   missions: [],
   unreadAlarms: 0,
   feedFilter: 'all',
+  statusFilter: null,
   selectedRobotId: null,
 };
 
@@ -83,6 +89,23 @@ const fleetSlice = createSlice({
 
       // 형태가 어긋난 프레임(robots 누락 등) 방어 — best-effort fanout 이므로 조용히 무시.
       if (Array.isArray(robots)) {
+        // 프레임은 등록된 로봇 **전량**이다. 빠진 로봇은 더 이상 존재하지 않으니
+        // 걷어낸다 — 남겨두면 관제 서버가 재시작해 id 가 새로 발급될 때마다
+        // 유령이 쌓여 "로봇 4대"처럼 실제와 어긋난 수를 보여준다.
+        // 수동 시드만 있는 항목은 클라 소유라 남긴다(실측이 온 적 없다).
+        const present = new Set(robots.map((r) => r.robot_id));
+        const stale = state.robots.ids.filter((id) => {
+          const robot = state.robots.entities[id];
+          return robot?.livePose !== null && !present.has(String(id));
+        });
+        if (stale.length > 0) robotsAdapter.removeMany(state.robots, stale);
+        // 선택은 **실제로 사라진 로봇**일 때만 푼다. "프레임에 없다"를 기준으로
+        // 삼으면 시드 전용 로봇(프레임에 없는 게 정상)을 고른 순간 다음 틱에
+        // 선택이 풀려 버린다.
+        if (state.selectedRobotId !== null && stale.includes(state.selectedRobotId)) {
+          state.selectedRobotId = null;
+        }
+
         robotsAdapter.upsertMany(
           state.robots,
           robots.map((r) => {
@@ -149,8 +172,16 @@ const fleetSlice = createSlice({
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {
       state.feedFilter = action.payload;
+      // 2차 필터는 칩마다 어휘가 다르다(로봇=상태, 알람=심각도) — 칩이 바뀌면
+      // 이전 값은 의미를 잃으므로 함께 푼다.
+      state.statusFilter = null;
       // 알람 레인을 열었다는 것은 곧 읽었다는 뜻 — 배지는 여기서 닫힌다.
       if (action.payload === 'alarm') state.unreadAlarms = 0;
+    },
+
+    /** 통계 칸 클릭 — 같은 값을 다시 누르면 해제(토글). */
+    statusFilterToggled(state, action: PayloadAction<string>) {
+      state.statusFilter = state.statusFilter === action.payload ? null : action.payload;
     },
 
     /** 컨트롤 바 "모두 읽음" — 배지만 닫고 타임라인은 남긴다. */
@@ -176,6 +207,7 @@ export const {
   seedPoseCleared,
   connectionStatusChanged,
   feedFilterChanged,
+  statusFilterToggled,
   alarmsAcknowledged,
   timelineCleared,
   robotSelected,
@@ -204,11 +236,43 @@ export function poseSource(robot: Robot): PoseSource {
   return 'unknown';
 }
 
-/** 선택된 칩이 통과시키는 이벤트만. `all` 은 System 까지 포함한다. */
-export function filterTimeline(timeline: FleetEvent[], filter: FeedFilter): FleetEvent[] {
-  if (filter === 'all') return timeline;
-  const category = FILTER_CATEGORY[filter];
-  return timeline.filter((event) => event.category === category);
+/**
+ * 알람 심각도 묶음 — 서버는 발원지 어휘 그대로(`Emergency`/`Critical`/
+ * `Warning`/…)를 보내고, 운영자가 고르는 것은 세 단계다.
+ */
+export type Severity = 'critical' | 'warning' | 'info';
+
+export function severityOf(event: FleetEvent): Severity {
+  const raw = (event.severity ?? '').toLowerCase();
+  if (raw === 'emergency' || raw === 'critical') return 'critical';
+  if (raw === 'warning') return 'warning';
+  return 'info';
+}
+
+/** 미션 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */
+export function missionIsActive(mission: MissionLive): boolean {
+  return mission.state.toLowerCase().startsWith('running');
+}
+
+/**
+ * 선택된 칩(+ 통계 칸으로 좁힌 2차 필터)이 통과시키는 이벤트만.
+ * `all` 은 System 까지 포함한다.
+ */
+export function filterTimeline(
+  timeline: FleetEvent[],
+  filter: FeedFilter,
+  statusFilter: string | null = null,
+): FleetEvent[] {
+  const lane = filter === 'all' ? timeline : timeline.filter((e) => e.category === FILTER_CATEGORY[filter]);
+  if (!statusFilter) return lane;
+  if (filter === 'alarm') return lane.filter((e) => severityOf(e) === statusFilter);
+  return lane;
+}
+
+/** 로스터에 남길 로봇 — 통계 칸으로 상태를 좁혔으면 그 상태만. */
+export function filterRoster(robots: Robot[], statusFilter: string | null): Robot[] {
+  if (!statusFilter) return robots;
+  return robots.filter((robot) => robot.status === statusFilter);
 }
 
 /**

@@ -38,8 +38,9 @@
     "alarm": "报警"
   },
   "stats": {
-    "robots": "机器人",
+    "orders": "订单",
     "missions": "任务",
+    "robots": "机器人",
     "alarms": "报警",
     "events": "事件",
     "ready": "就绪",
@@ -48,7 +49,11 @@
     "fault": "故障",
     "offline": "离线",
     "unread": "未读",
-    "orders": "订单"
+    "inProgress": "进行中",
+    "waiting": "等待",
+    "critical": "严重",
+    "warning": "警告",
+    "info": "信息"
   },
   "status": {
     "Ready": "就绪",
@@ -59,10 +64,13 @@
     "unknown": "未知"
   },
   "control": {
+    "addItem": "添加项目",
     "addOrder": "添加订单",
     "addMission": "添加任务",
     "registerRobot": "注册机器人",
     "markAllRead": "全部已读",
+    "deleteSelected": "删除所选",
+    "deleteAll": "批量删除",
     "clear": "清空时间线"
   },
   "battery": "电量",

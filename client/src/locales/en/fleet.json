@@ -38,8 +38,9 @@
     "alarm": "Alarms"
   },
   "stats": {
-    "robots": "Robots",
+    "orders": "Orders",
     "missions": "Missions",
+    "robots": "Robots",
     "alarms": "Alarms",
     "events": "Events",
     "ready": "Ready",
@@ -48,7 +49,11 @@
     "fault": "Fault",
     "offline": "Offline",
     "unread": "Unread",
-    "orders": "Orders"
+    "inProgress": "Running",
+    "waiting": "Queued",
+    "critical": "Critical",
+    "warning": "Warning",
+    "info": "Info"
   },
   "status": {
     "Ready": "Ready",
@@ -59,10 +64,13 @@
     "unknown": "Unknown"
   },
   "control": {
+    "addItem": "Add item",
     "addOrder": "Add order",
     "addMission": "Add mission",
     "registerRobot": "Register robot",
     "markAllRead": "Mark all read",
+    "deleteSelected": "Delete selected",
+    "deleteAll": "Delete all",
     "clear": "Clear timeline"
   },
   "battery": "Battery",

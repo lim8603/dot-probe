@@ -215,6 +215,8 @@ export default function LayoutCanvas({
   // 로봇 마커는 5 Hz 로 갱신된다 — 매 틱 clear/add 하면 OL 이 피처를 통째로
   // 다시 만든다. id 로 붙잡아 두고 좌표만 옮긴다.
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
+  // 캐시가 어느 소스에 딸린 것인지 — 지도가 재생성되면 소스가 바뀐다.
+  const robotSourceRef = useRef<VectorSource | null>(null);
 
   // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
   // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
@@ -391,12 +393,24 @@ export default function LayoutCanvas({
       if (!hit) handlersRef.current.onSelectRobot?.(null);
     });
 
+    // 컨테이너 크기가 바뀌면 OL 에 알려야 한다. 안 알리면 캔버스가 옛 크기를
+    // 유지한 채 늘어나고, **화면 좌표와 현장 좌표의 대응이 어긋난다** — 보이는
+    // 자리를 클릭해도 다른 곳이 잡힌다(관제에서 접이식 패널을 펼치면 맵 높이가
+    // 바뀌는데, 그 뒤로 로봇 클릭이 먹지 않았다).
+    // 컨테이너 크기가 바뀌면 OL 에 알려야 한다. 안 알리면 캔버스가 옛 크기를
+    // 유지한 채 늘어나고, **화면 좌표와 현장 좌표의 대응이 어긋난다** — 보이는
+    // 자리를 클릭해도 다른 곳이 잡힌다(관제에서 접이식 패널을 펼치면 맵 높이가
+    // 바뀌는데, 그 뒤로 로봇 클릭이 먹지 않았다).
+    const resizeObserver = new ResizeObserver(() => map.updateSize());
+    resizeObserver.observe(container);
+
     const view = map.getView();
     const emitResolution = () => handlersRef.current.onResolutionChange?.(view.getResolution());
     view.on('change:resolution', emitResolution);
     emitResolution();
 
     return () => {
+      resizeObserver.disconnect();
       container.removeEventListener('mouseleave', leave);
       map.setTarget(undefined);
       map.dispose();
@@ -505,6 +519,14 @@ export default function LayoutCanvas({
     if (!source || !layer) return;
     const features = robotFeaturesRef.current;
 
+    // 배경이 도착하면 extent 가 바뀌고 지도가 통째로 재생성된다 — 그때 소스도
+    // 새 것이 된다. 캐시를 그대로 두면 재사용 분기가 **옛 소스에 딸린 피처**를
+    // 고쳐 새 지도에는 아무것도 추가되지 않는다(마커가 전부 사라진다).
+    if (robotSourceRef.current !== source) {
+      robotSourceRef.current = source;
+      features.clear();
+    }
+
     if (!robots) {
       source.clear();
       features.clear();
@@ -536,7 +558,9 @@ export default function LayoutCanvas({
       source.removeFeature(feature);
       features.delete(robotId);
     }
-  }, [robots]);
+  // extent 는 지도 재생성 트리거다 — WS 프레임이 없어도(시드만 있는 로봇) 재생성
+  // 직후 한 번은 다시 얹어야 한다.
+  }, [robots, extent]);
 
   // 로봇 마커 스타일 — 상태별 색 + 방향 삼각형. 선택은 링으로 표시한다.
   useEffect(() => {

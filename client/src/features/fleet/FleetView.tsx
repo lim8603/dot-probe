@@ -22,11 +22,13 @@ import {
   alarmsAcknowledged,
   displayPose,
   feedFilterChanged,
+  filterRoster,
   filterTimeline,
   matchRobot,
   poseSource,
   robotSelected,
   robotsSelectors,
+  statusFilterToggled,
   seedPoseCleared,
   seedPoseSet,
   timelineCleared,
@@ -59,6 +61,7 @@ export default function FleetView() {
   const missions = useAppSelector((s) => s.fleet.missions);
   const unreadAlarms = useAppSelector((s) => s.fleet.unreadAlarms);
   const feedFilter = useAppSelector((s) => s.fleet.feedFilter);
+  const statusFilter = useAppSelector((s) => s.fleet.statusFilter);
   const selectedRobotId = useAppSelector((s) => s.fleet.selectedRobotId);
 
   // `/fleet?robot=<id|serial>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
@@ -112,13 +115,21 @@ export default function FleetView() {
     [robots],
   );
 
-  const visibleEvents = useMemo(() => filterTimeline(timeline, feedFilter), [timeline, feedFilter]);
+  const visibleEvents = useMemo(
+    () => filterTimeline(timeline, feedFilter, statusFilter),
+    [timeline, feedFilter, statusFilter],
+  );
+  const visibleRobots = useMemo(() => filterRoster(robots, statusFilter), [robots, statusFilter]);
 
   // useCallback — InitialPosePanel 의 memo 된 SeedPoseForm 이 5Hz 리렌더에 딸려 리렌더되지 않도록 핸들러 참조 고정.
   const handleSeed = useCallback((robotId: string, pose: Pose) => dispatch(seedPoseSet({ robotId, pose })), [dispatch]);
   const handleClearSeed = useCallback((robotId: string) => dispatch(seedPoseCleared({ robotId })), [dispatch]);
   const handleSelectRobot = useCallback(
     (robotId: string | null) => dispatch(robotSelected(robotId)),
+    [dispatch],
+  );
+  const handleStatusFilter = useCallback(
+    (value: string) => dispatch(statusFilterToggled(value)),
     [dispatch],
   );
   const handleFilter = useCallback(
@@ -177,13 +188,16 @@ export default function FleetView() {
             onSelectRobot={handleSelectRobot}
           />
         </Paper>
-        <Paper variant="outlined" sx={{ width: 340, p: 1.5, overflow: 'hidden' }}>
+        <Paper variant="outlined" sx={{ width: 340, flex: 'none', overflow: 'hidden' }}>
           <OperationsPanel
             filter={feedFilter}
             onFilterChange={handleFilter}
+            statusFilter={statusFilter}
+            onStatusFilterToggle={handleStatusFilter}
             events={visibleEvents}
             allEvents={timeline}
-            robots={robots}
+            robots={visibleRobots}
+            allRobots={robots}
             missions={missions}
             unreadAlarms={unreadAlarms}
             selectedRobotId={selectedRobotId}

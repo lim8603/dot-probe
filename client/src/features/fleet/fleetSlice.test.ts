@@ -6,11 +6,14 @@ import reducer, {
   feedFilterChanged,
   filterTimeline,
   fleetUpdateReceived,
+  filterRoster,
   matchRobot,
   poseSource,
+  robotSelected,
   robotsSelectors,
   seedPoseCleared,
   seedPoseSet,
+  statusFilterToggled,
   timelineCleared,
   TIMELINE_LIMIT,
   type FleetState,
@@ -196,6 +199,81 @@ describe('fleet slice — 통합 타임라인', () => {
     expect(filterTimeline(timeline, 'all')).toHaveLength(3);
     expect(filterTimeline(timeline, 'order').map((e) => e.kind)).toEqual(['OrderReceived']);
     expect(filterTimeline(timeline, 'alarm')).toHaveLength(0);
+  });
+});
+
+describe('fleet slice — 프레임에 없는 로봇 정리', () => {
+  function frameWithRobot(id: string, serial: string): FleetUpdate {
+    const base = update(1, 1, 0);
+    return { ...base, robots: [{ ...base.robots[0], robot_id: id, serial_number: serial }] };
+  }
+
+  it('사라진 로봇은 걷어낸다 — 관제 서버가 재시작하면 id 가 새로 발급된다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(frameWithRobot('old-1', 'A')));
+    expect(robotsSelectors.selectAll({ fleet: state })).toHaveLength(1);
+    // 재시작: 같은 로봇이 새 id 로 온다. 옛 항목이 남으면 "2대"가 된다.
+    state = reducer(state, fleetUpdateReceived(frameWithRobot('new-1', 'A')));
+    const ids = robotsSelectors.selectAll({ fleet: state }).map((r) => r.robotId);
+    expect(ids).toEqual(['new-1']);
+  });
+
+  /** 시드 전용 로봇은 클라 소유다 — 프레임에 없는 게 정상이라 지우면 안 된다. */
+  it('수동 시드만 있는 로봇은 프레임에 없어도 남는다', () => {
+    let state = reducer(initialState(), seedPoseSet({ robotId: 'seed-only', pose: { x: 5, y: 3, theta: 0 } }));
+    state = reducer(state, fleetUpdateReceived(frameWithRobot('live-1', 'A')));
+    const ids = robotsSelectors.selectAll({ fleet: state }).map((r) => r.robotId).sort();
+    expect(ids).toEqual(['live-1', 'seed-only']);
+  });
+
+  /** 선택 해제 기준은 "프레임에 없다"가 아니라 "실제로 사라졌다"다. */
+  it('시드 전용 로봇을 선택해 두면 다음 틱에도 선택이 유지된다', () => {
+    let state = reducer(initialState(), seedPoseSet({ robotId: 'seed-only', pose: { x: 5, y: 3, theta: 0 } }));
+    state = reducer(state, robotSelected('seed-only'));
+    state = reducer(state, fleetUpdateReceived(frameWithRobot('live-1', 'A')));
+    expect(state.selectedRobotId).toBe('seed-only');
+  });
+
+  it('선택한 로봇이 실제로 사라지면 선택도 풀린다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(frameWithRobot('old-1', 'A')));
+    state = reducer(state, robotSelected('old-1'));
+    state = reducer(state, fleetUpdateReceived(frameWithRobot('new-1', 'A')));
+    expect(state.selectedRobotId).toBeNull();
+  });
+});
+
+describe('fleet slice — 2차 필터(통계 칸)', () => {
+  it('같은 값을 다시 누르면 해제된다', () => {
+    let state = reducer(initialState(), statusFilterToggled('Fault'));
+    expect(state.statusFilter).toBe('Fault');
+    state = reducer(state, statusFilterToggled('Fault'));
+    expect(state.statusFilter).toBeNull();
+  });
+
+  /** 칩마다 어휘가 다르다(로봇=상태, 알람=심각도) — 칩을 바꾸면 함께 풀려야 한다. */
+  it('칩을 바꾸면 2차 필터가 풀린다', () => {
+    let state = reducer(initialState(), statusFilterToggled('Fault'));
+    state = reducer(state, feedFilterChanged('alarm'));
+    expect(state.statusFilter).toBeNull();
+  });
+
+  it('filterRoster 는 선택한 상태만 남긴다', () => {
+    const state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0)));
+    const robots = robotsSelectors.selectAll({ fleet: state });
+    expect(filterRoster(robots, null)).toHaveLength(1);
+    expect(filterRoster(robots, 'Ready')).toHaveLength(1);
+    expect(filterRoster(robots, 'Fault')).toHaveLength(0);
+  });
+
+  it('알람 레인은 심각도로 좁혀진다', () => {
+    const alarms: FleetEvent[] = [
+      { ...event('AlarmRaised', 'Alarm'), severity: 'Critical' },
+      { ...event('AlarmRaised', 'Alarm'), severity: 'Warning' },
+      { ...event('AlarmRaised', 'Alarm'), severity: null },
+    ];
+    expect(filterTimeline(alarms, 'alarm', 'critical')).toHaveLength(1);
+    expect(filterTimeline(alarms, 'alarm', 'warning')).toHaveLength(1);
+    // 심각도가 없는 알람은 정보로 접힌다 — 어디에도 안 잡히면 사라진 것처럼 보인다.
+    expect(filterTimeline(alarms, 'alarm', 'info')).toHaveLength(1);
   });
 });
 

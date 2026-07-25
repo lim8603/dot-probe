@@ -2,6 +2,28 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { apiToken } from './helpers';
+// UI 문구는 번들에서 읽는다 — 하드코딩하면 번역을 고칠 때마다 테스트가 깨지고,
+// 그건 회귀가 아니다. 대신 **키와 구조**(data-chip/data-stat/role)를 고정한다.
+// 다국어 자체는 로케일 정합성 단위 테스트가 지킨다(src/locales/locales.test.ts).
+// Playwright 의 ESM 로더는 JSON 임포트에 속성을 요구하므로 런타임에 읽는다.
+import { readFileSync } from 'node:fs';
+
+const ko = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../src/locales/ko/fleet.json', import.meta.url)), 'utf8'),
+) as {
+  title: string;
+  robotCount: string;
+  battery: string;
+  seed: { title: string };
+  live: { none: string };
+  ops: { title: string };
+  filter: Record<string, string>;
+  status: Record<string, string>;
+  stats: Record<string, string>;
+  control: Record<string, string>;
+  empty: Record<string, string>;
+  event: Record<string, string>;
+};
 
 /**
  * 관제 뷰 실서버 E2E (TASK-060, #109).
@@ -87,28 +109,28 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
 
-  await expect(page.getByRole('heading', { name: '관제 뷰' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: ko.title })).toBeVisible();
   // 프레임이 가드를 통과했다면 로봇 수가 반영된다(버려졌으면 0대).
-  await expect(page.getByText('로봇 2대')).toBeVisible();
+  await expect(page.getByText(ko.robotCount.replace('{{n}}', '2'))).toBeVisible();
 
   // 기본 필터(전체) = 통합 타임라인. 문구는 클라 i18n 이 kind 로 만든다.
-  await expect(page.getByText('미션 시작')).toBeVisible();
-  await expect(page.getByText('알람 발생')).toBeVisible();
+  await expect(page.getByText(ko.event.MissionStarted)).toBeVisible();
+  await expect(page.getByText(ko.event.AlarmRaised)).toBeVisible();
   await expect(page.getByText('E-STOP: operator button')).toBeVisible();
 
   // 알람 미읽음 배지 1건 (알람 레인만 센다 — 미션 이벤트는 배지에 안 잡힌다).
   await expect(page.locator('.MuiBadge-badge')).toHaveText('1');
 
   // 로봇 칩 → 로스터로 전환("로봇은 이벤트가 아니라 상태").
-  await page.getByRole('button', { name: '로봇', exact: true }).click();
-  const roster = page.getByRole('listbox', { name: '로봇' });
+  await page.locator('[data-chip="robot"]').click();
+  const roster = page.getByRole('listbox', { name: ko.filter.robot });
   await expect(roster.getByRole('option')).toHaveCount(2);
   await expect(roster.getByText('E2E-AMR-001')).toBeVisible();
-  await expect(roster.getByText('오류')).toBeVisible();
+  await expect(roster.getByText(ko.status.Fault)).toBeVisible();
 
   // 통계 행이 필터에 따라 재구성된다 — 로봇 필터에서만 나오는 항목으로 확인
   // (준비/오류는 로스터 칩과 문구가 겹쳐 판정이 흐려진다).
-  await expect(page.getByText('충전중', { exact: true })).toBeVisible();
+  await expect(page.getByText(ko.stats.charging, { exact: true })).toBeVisible();
 });
 
 test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3)', async ({ page }) => {
@@ -116,7 +138,7 @@ test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3
   // 기준정보 인스턴스 패널은 serial 로 부르고, 런타임 프레임의 키는 UUID 다.
   await page.goto(`/fleet?robot=${READY_ROBOT.serial_number}`);
 
-  await page.getByRole('button', { name: '로봇', exact: true }).click();
+  await page.locator('[data-chip="robot"]').click();
   const selected = page.getByRole('option', { selected: true });
   await expect(selected).toHaveCount(1);
   await expect(selected).toContainText(READY_ROBOT.serial_number);
@@ -228,7 +250,7 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
   // 기본 선택은 목록 첫 항목이라 이 실행이 만든 것이 아닐 수 있다(공유 DB) —
   // 이 테스트가 만든 라이브를 직접 고른다.
   const selector = page.getByRole('combobox');
-  await expect(selector).not.toContainText('가동 중인 라이브가 없습니다');
+  await expect(selector).not.toContainText(ko.live.none);
   await selector.click();
   await page.getByRole('option', { name: live.name }).click();
   await expect(selector).toContainText(live.name);
@@ -240,18 +262,61 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
   // **캔버스가 자기 자리를 벗어나지 않는다.** `LayoutCanvas` 는
   // `position:absolute; inset:0` 이라 positioned 조상이 없으면 뷰포트 기준으로
   // 펼쳐져 헤더까지 덮는다 — 화면은 그냥 회색이 되고 아무 에러도 나지 않는다.
-  const heading = page.getByRole('heading', { name: '관제 뷰' });
+  const heading = page.getByRole('heading', { name: ko.title });
   await expect(heading).toBeVisible();
   const headingBox = (await heading.boundingBox())!;
   const canvasBox = (await canvas.boundingBox())!;
   expect(canvasBox.y).toBeGreaterThan(headingBox.y + headingBox.height - 1);
 
   // 운영현황 패널도 캔버스에 먹히지 않는다.
-  const panelBox = (await page.getByRole('region', { name: '운영 현황' }).boundingBox())!;
+  const panelBox = (await page.getByRole('region', { name: ko.ops.title }).boundingBox())!;
   expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(panelBox.x + 1);
 
   // 정리: 라이브는 설계상 삭제가 거부되므로 중지 후 배경까지 지운다.
   await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
+});
+
+test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐다', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  // MUI Chip 은 div[role=button] 이므로, 실제 <button> 만 고르면 컨트롤 바가 잡힌다.
+  const primary = ops.locator('button').first();
+
+  // 전체를 보는 중에 "미션 추가"가 떠 있으면 목록과 액션이 어긋난다.
+  const expected: Array<[string, string, string[]]> = [
+    ['all', ko.control.addItem, [ko.stats.orders, ko.stats.missions, ko.stats.robots, ko.stats.alarms]],
+    ['order', ko.control.addOrder, [ko.stats.orders]],
+    ['mission', ko.control.addMission, [ko.stats.inProgress, ko.stats.waiting]],
+    ['robot', ko.control.registerRobot, [ko.stats.ready, ko.stats.working, ko.stats.charging, ko.stats.fault, ko.stats.offline]],
+    ['alarm', ko.control.markAllRead, [ko.stats.critical, ko.stats.warning, ko.stats.info]],
+  ];
+  for (const [chip, action, stats] of expected) {
+    await page.locator(`[data-chip="${chip}"]`).click();
+    await expect(primary).toHaveText(action);
+    await expect(ops.locator('[data-stat]')).toHaveCount(stats.length);
+    for (const label of stats) {
+      await expect(ops.locator('[data-stat]').filter({ hasText: label })).toHaveCount(1);
+    }
+  }
+
+  // 통계 칸은 숫자이자 필터다 — 오류를 고르면 오류 로봇만 남고, 다시 누르면
+  // 전체로 돌아온다(프레임에는 Ready 1 + Fault 1).
+  await page.locator('[data-chip="robot"]').click();
+  const roster = page.getByRole('listbox', { name: ko.filter.robot });
+  await expect(roster.getByRole('option')).toHaveCount(2);
+  await ops.locator('[data-stat="Fault"]').click();
+  await expect(ops.locator('[data-stat="Fault"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(roster.getByRole('option')).toHaveCount(1);
+  await expect(roster.getByText(FAULT_ROBOT.serial_number)).toBeVisible();
+  await ops.locator('[data-stat="Fault"]').click();
+  await expect(roster.getByRole('option')).toHaveCount(2);
+
+  // 칩을 바꾸면 2차 필터도 풀린다 — 어휘가 달라지므로 남아 있으면 안 된다.
+  await ops.locator('[data-stat="Ready"]').click();
+  await page.locator('[data-chip="alarm"]').click();
+  await page.locator('[data-chip="robot"]').click();
+  await expect(roster.getByRole('option')).toHaveCount(2);
 });
 
 test('관제 뷰 — 데이터가 없으면 빈 여백 대신 안내 표면이 선다', async ({ page }) => {
@@ -260,8 +325,8 @@ test('관제 뷰 — 데이터가 없으면 빈 여백 대신 안내 표면이 �
   await page.goto('/fleet');
 
   // 초기 위치 패널에도 로봇 목록이 있어 관제 패널 region 안으로 좁힌다.
-  const ops = page.getByRole('region', { name: '운영 현황' });
-  await expect(ops.getByText('아직 표시할 이벤트가 없습니다')).toBeVisible();
-  await page.getByRole('button', { name: '로봇', exact: true }).click();
-  await expect(ops.getByText('수신된 로봇이 없습니다', { exact: true })).toBeVisible();
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await expect(ops.getByText(ko.empty.timelineTitle)).toBeVisible();
+  await page.locator('[data-chip="robot"]').click();
+  await expect(ops.getByText(ko.empty.rosterTitle, { exact: true })).toBeVisible();
 });

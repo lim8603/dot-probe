@@ -38,8 +38,9 @@
     "alarm": "알람"
   },
   "stats": {
-    "robots": "로봇",
+    "orders": "오더",
     "missions": "미션",
+    "robots": "로봇",
     "alarms": "알람",
     "events": "이벤트",
     "ready": "준비",
@@ -48,7 +49,11 @@
     "fault": "오류",
     "offline": "오프라인",
     "unread": "미확인",
-    "orders": "오더"
+    "inProgress": "진행중",
+    "waiting": "대기",
+    "critical": "심각",
+    "warning": "경고",
+    "info": "정보"
   },
   "status": {
     "Ready": "준비",
@@ -59,10 +64,13 @@
     "unknown": "미상"
   },
   "control": {
+    "addItem": "새 항목 추가",
     "addOrder": "오더 추가",
     "addMission": "미션 추가",
     "registerRobot": "로봇 등록",
     "markAllRead": "모두 읽음",
+    "deleteSelected": "선택 삭제",
+    "deleteAll": "일괄 삭제",
     "clear": "타임라인 비우기"
   },
   "battery": "배터리",

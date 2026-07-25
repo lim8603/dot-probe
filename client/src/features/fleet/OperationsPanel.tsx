@@ -1,58 +1,69 @@
-import { useMemo } from 'react';
-import {
-  Badge,
-  Box,
-  Button,
-  Chip,
-  IconButton,
-  LinearProgress,
-  Stack,
-  Tooltip,
-  Typography,
-} from '@mui/material';
+import { useMemo, type ReactNode } from 'react';
+import { Badge, Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import {
   Add as AddIcon,
-  DeleteSweep as ClearIcon,
+  AltRoute as MissionIcon,
+  Cancel as CriticalIcon,
+  DeleteSweep as DeleteIcon,
   DoneAll as MarkReadIcon,
+  Info as InfoIcon,
+  ListAlt as OrderIcon,
+  SmartToy as RobotIcon,
+  Warning as WarningIcon,
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
-import type { FeedFilter } from './fleetSlice';
+import { missionIsActive, severityOf, type FeedFilter } from './fleetSlice';
 import type { FleetEvent, MissionLive, Robot, RobotStatus } from './fleetTypes';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 오더 · 미션 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
 
-const STATUS_COLOR: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'default'> = {
-  Ready: 'success',
-  Working: 'primary',
-  Charging: 'warning',
-  Fault: 'error',
-  Offline: 'default',
-};
+/**
+ * 컨트롤 바 주 액션은 **칩마다 다르다**(시안 `CONTROL_LABEL`).
+ * 전체를 보는 중에 "미션 추가"가 떠 있으면 지금 목록과 액션이 어긋난다.
+ */
+// `as const` — i18n 키 타입이 리터럴로 좁혀져야 `t()` 가 받는다.
+const PRIMARY_ACTION = {
+  all: { key: 'control.addItem', icon: 'add' },
+  order: { key: 'control.addOrder', icon: 'add' },
+  mission: { key: 'control.addMission', icon: 'add' },
+  robot: { key: 'control.registerRobot', icon: 'add' },
+  alarm: { key: 'control.markAllRead', icon: 'check' },
+} as const satisfies Record<FeedFilter, { key: string; icon: 'add' | 'check' }>;
+
+/** 통계 행 한 칸 — 숫자이자 필터다(시안: "통계 행 = 필터"). */
+interface Stat {
+  key: string;
+  label: string;
+  value: number;
+  /** `chip` = 그 레인으로 이동 / `status` = 2차 필터 토글 / null = 표시만. */
+  action: { kind: 'chip'; to: FeedFilter } | { kind: 'status'; value: string } | null;
+  tone?: 'default' | 'primary' | 'warning' | 'error' | 'muted';
+}
 
 export interface OperationsPanelProps {
   filter: FeedFilter;
   onFilterChange: (filter: FeedFilter) => void;
-  /** 선택된 칩이 통과시킨 이벤트(최신순). */
+  /** 통계 칸으로 좁힌 2차 필터(로봇=상태, 알람=심각도, 미션=진행). */
+  statusFilter: string | null;
+  onStatusFilterToggle: (value: string) => void;
+  /** 선택된 칩 + 2차 필터가 통과시킨 이벤트(최신순). */
   events: FleetEvent[];
   /** 전체 타임라인 — 통계 행이 레인별 건수를 셀 때 쓴다. */
   allEvents: FleetEvent[];
+  /** 2차 필터가 통과시킨 로봇. */
   robots: Robot[];
+  /** 전체 로봇 — 통계 행의 상태 분포용. */
+  allRobots: Robot[];
   missions: MissionLive[];
   unreadAlarms: number;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
   onAcknowledge: () => void;
   onClear: () => void;
-}
-
-/** 통계 행 한 칸. */
-interface Stat {
-  key: string;
-  label: string;
-  value: number;
 }
 
 /**
@@ -62,15 +73,18 @@ interface Stat {
  * "로봇은 이벤트가 아니라 상태"라서, 로봇을 시간축에 늘어놓으면 같은 로봇이
  * 수십 줄로 번지고 정작 지금 어떤지는 읽을 수 없다.
  *
- * 통계 행은 선택한 칩에 따라 재구성된다(같은 자리, 다른 의미). 전체에서는
- * 규모(로봇·미션·알람·이벤트), 로봇에서는 상태 분포를 센다.
+ * 칩 하나를 고르면 **세 곳이 함께 바뀐다**: 피드의 내용, 통계 행의 구성, 그리고
+ * 컨트롤 바의 주 액션. 셋 중 하나라도 고정이면 화면이 서로 다른 말을 한다.
  */
 export default function OperationsPanel({
   filter,
   onFilterChange,
+  statusFilter,
+  onStatusFilterToggle,
   events,
   allEvents,
   robots,
+  allRobots,
   missions,
   unreadAlarms,
   selectedRobotId,
@@ -82,74 +96,80 @@ export default function OperationsPanel({
   const isRoster = filter === 'robot';
 
   const stats = useMemo<Stat[]>(() => {
-    const countLane = (category: FleetEvent['category']) =>
+    const lane = (category: FleetEvent['category']) =>
       allEvents.filter((e) => e.category === category).length;
-    const countStatus = (status: RobotStatus) => robots.filter((r) => r.status === status).length;
+    const byStatus = (status: RobotStatus) => allRobots.filter((r) => r.status === status).length;
 
     switch (filter) {
       case 'robot':
         return [
-          { key: 'ready', label: t('stats.ready'), value: countStatus('Ready') },
-          { key: 'working', label: t('stats.working'), value: countStatus('Working') },
-          { key: 'charging', label: t('stats.charging'), value: countStatus('Charging') },
-          { key: 'fault', label: t('stats.fault'), value: countStatus('Fault') },
-          { key: 'offline', label: t('stats.offline'), value: countStatus('Offline') },
+          { key: 'Ready', label: t('stats.ready'), value: byStatus('Ready'), action: { kind: 'status', value: 'Ready' } },
+          { key: 'Working', label: t('stats.working'), value: byStatus('Working'), action: { kind: 'status', value: 'Working' }, tone: 'primary' },
+          { key: 'Charging', label: t('stats.charging'), value: byStatus('Charging'), action: { kind: 'status', value: 'Charging' }, tone: 'warning' },
+          { key: 'Fault', label: t('stats.fault'), value: byStatus('Fault'), action: { kind: 'status', value: 'Fault' }, tone: 'error' },
+          { key: 'Offline', label: t('stats.offline'), value: byStatus('Offline'), action: { kind: 'status', value: 'Offline' }, tone: 'muted' },
         ];
       case 'alarm':
         return [
-          { key: 'unread', label: t('stats.unread'), value: unreadAlarms },
-          { key: 'alarms', label: t('stats.alarms'), value: countLane('Alarm') },
+          { key: 'critical', label: t('stats.critical'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'critical').length, action: { kind: 'status', value: 'critical' }, tone: 'error' },
+          { key: 'warning', label: t('stats.warning'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'warning').length, action: { kind: 'status', value: 'warning' }, tone: 'warning' },
+          { key: 'info', label: t('stats.info'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'info').length, action: { kind: 'status', value: 'info' }, tone: 'primary' },
         ];
       case 'mission':
-        return [{ key: 'missions', label: t('stats.missions'), value: missions.length }];
+        return [
+          { key: 'running', label: t('stats.inProgress'), value: missions.filter(missionIsActive).length, action: null, tone: 'primary' },
+          { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
+        ];
       case 'order':
-        return [{ key: 'orders', label: t('stats.orders'), value: countLane('Order') }];
+        return [{ key: 'orders', label: t('stats.orders'), value: lane('Order'), action: null }];
       default:
         return [
-          { key: 'robots', label: t('stats.robots'), value: robots.length },
-          { key: 'missions', label: t('stats.missions'), value: missions.length },
-          { key: 'alarms', label: t('stats.alarms'), value: countLane('Alarm') },
-          { key: 'events', label: t('stats.events'), value: allEvents.length },
+          { key: 'order', label: t('stats.orders'), value: lane('Order'), action: { kind: 'chip', to: 'order' } },
+          { key: 'mission', label: t('stats.missions'), value: missions.length, action: { kind: 'chip', to: 'mission' } },
+          { key: 'robot', label: t('stats.robots'), value: allRobots.length, action: { kind: 'chip', to: 'robot' } },
+          { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
         ];
     }
-  }, [filter, allEvents, robots, missions, unreadAlarms, t]);
+  }, [filter, allEvents, allRobots, missions, t]);
+
+  const primary = PRIMARY_ACTION[filter];
+  // 알람 레인의 주 액션만 실제로 동작한다 — 나머지(오더/미션/로봇 추가)는 이
+  // 슬라이스에서 컷했다. 숨기지 않고 비활성으로 두어 "여기가 작업 명령의 홈"
+  // 이라는 배치 결정(#084 §7.1)을 화면에 남긴다.
+  const primaryEnabled = filter === 'alarm' && unreadAlarms > 0;
 
   return (
-    // 이름 붙은 region — 관제 화면에는 로봇 목록이 여기 말고 초기 위치 패널에도
-    // 있어, 이름 없이는 "어느 목록의 빈 상태인가"를 가릴 수 없다.
+    // 이름 붙은 region — 관제 화면에는 로봇 목록이 초기 위치 패널에도 있어,
+    // 이름이 없으면 "어느 목록의 빈 상태인가"를 가릴 수 없다.
     <Stack
       component="section"
       aria-label={t('ops.title')}
       sx={{ height: '100%', minHeight: 0 }}
-      spacing={1.25}
     >
       {/* 헤드 */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-          {t('ops.title')}
-        </Typography>
-        <Stack direction="row" alignItems="center" spacing={0.75}>
-          <Box
-            sx={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              bgcolor: 'success.main',
-            }}
-          />
-          <Typography variant="caption" color="text.secondary">
-            {t('ops.live')}
-          </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}
+      >
+        <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{t('ops.title')}</Typography>
+        <Stack direction="row" alignItems="center" spacing={0.6}>
+          <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'success.main' }} />
+          <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>{t('ops.live')}</Typography>
         </Stack>
       </Stack>
 
       {/* 필터 칩 */}
-      <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
+      <Stack
+        direction="row"
+        sx={{ px: 2, pb: 1.5, gap: 0.75, flexWrap: 'wrap', flex: 'none' }}
+      >
         {FILTERS.map((key) => {
           const chip = (
             <Chip
-              key={key}
               size="small"
+              data-chip={key}
               label={t(`filter.${key}`)}
               color={filter === key ? 'primary' : 'default'}
               variant={filter === key ? 'filled' : 'outlined'}
@@ -162,38 +182,44 @@ export default function OperationsPanel({
               {chip}
             </Badge>
           ) : (
-            chip
+            <Box key={key}>{chip}</Box>
           );
         })}
       </Stack>
 
-      {/* 통계 행 */}
-      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+      {/* 통계 행 — 칸마다 필터다(시안: 클릭 가능 + 선택 강조) */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${stats.length}, 1fr)`,
+          gap: 1,
+          px: 2,
+          pb: 1.75,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          flex: 'none',
+        }}
+      >
         {stats.map((stat) => (
-          <Box
+          <StatBox
             key={stat.key}
-            sx={{
-              flex: '1 1 60px',
-              minWidth: 60,
-              px: 1,
-              py: 0.75,
-              borderRadius: 1.5,
-              bgcolor: 'action.hover',
-              textAlign: 'center',
-            }}
-          >
-            <Typography variant="subtitle2" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
-              {stat.value}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {stat.label}
-            </Typography>
-          </Box>
+            stat={stat}
+            dense={stats.length >= 4}
+            active={stat.action?.kind === 'status' && statusFilter === stat.action.value}
+            onClick={
+              stat.action === null
+                ? undefined
+                : () =>
+                    stat.action?.kind === 'chip'
+                      ? onFilterChange(stat.action.to)
+                      : onStatusFilterToggle(stat.action!.value)
+            }
+          />
         ))}
-      </Stack>
+      </Box>
 
       {/* 피드 — 로봇이면 로스터, 아니면 타임라인 */}
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>
         {isRoster ? (
           <RobotRoster
             robots={robots}
@@ -205,31 +231,34 @@ export default function OperationsPanel({
         )}
       </Box>
 
-      {/* 컨트롤 바 — 컨텍스트 주 액션 + 정리 */}
-      <Stack direction="row" spacing={1}>
+      {/* 컨트롤 바 — 주 액션은 칩을 따라간다 */}
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
+      >
         <Button
           fullWidth
           size="small"
           variant="contained"
-          startIcon={<AddIcon />}
-          disabled
-          // 오더/미션 생성 다이얼로그는 이 슬라이스에서 컷했다(#109). 버튼을
-          // 숨기지 않고 비활성으로 두는 편이 "여기가 작업 명령의 홈"이라는
-          // 배치 결정(#084 §7.1)을 화면에 유지한다.
+          disabled={!primaryEnabled}
+          onClick={primaryEnabled ? onAcknowledge : undefined}
+          startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
+          sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
         >
-          {filter === 'order' ? t('control.addOrder') : t('control.addMission')}
+          {t(primary.key)}
         </Button>
-        <Tooltip title={t('control.markAllRead')}>
+        <Tooltip title={filter === 'alarm' ? t('control.deleteAll') : t('control.deleteSelected')}>
           <span>
-            <IconButton size="small" onClick={onAcknowledge} disabled={unreadAlarms === 0}>
-              <MarkReadIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
-        <Tooltip title={t('control.clear')}>
-          <span>
-            <IconButton size="small" onClick={onClear} disabled={allEvents.length === 0}>
-              <ClearIcon fontSize="small" />
+            <IconButton
+              size="small"
+              onClick={onClear}
+              disabled={allEvents.length === 0}
+              sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
+              aria-label={filter === 'alarm' ? t('control.deleteAll') : t('control.deleteSelected')}
+            >
+              <DeleteIcon fontSize="small" />
             </IconButton>
           </span>
         </Tooltip>
@@ -238,8 +267,79 @@ export default function OperationsPanel({
   );
 }
 
+function StatBox({
+  stat,
+  dense,
+  active,
+  onClick,
+}: {
+  stat: Stat;
+  dense: boolean;
+  active: boolean;
+  onClick?: () => void;
+}) {
+  const theme = useTheme();
+  const color =
+    stat.tone === 'error'
+      ? theme.palette.error.main
+      : stat.tone === 'warning'
+        ? theme.palette.warning.dark
+        : stat.tone === 'primary'
+          ? theme.palette.primary.main
+          : stat.tone === 'muted'
+            ? theme.palette.text.disabled
+            : theme.palette.text.primary;
+
+  return (
+    <Box
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      aria-pressed={onClick ? active : undefined}
+      data-stat={stat.key}
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 0.25,
+        px: 0.25,
+        py: 1,
+        borderRadius: 2,
+        overflow: 'hidden',
+        cursor: onClick ? 'pointer' : 'default',
+        bgcolor: active ? alpha(theme.palette.primary.main, 0.1) : 'action.hover',
+        border: '1px solid',
+        borderColor: active ? 'primary.main' : 'transparent',
+        '&:hover': onClick ? { bgcolor: alpha(theme.palette.primary.main, 0.08) } : undefined,
+      }}
+    >
+      <Typography
+        sx={{ fontSize: dense ? 16 : 20, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}
+      >
+        {stat.value}
+      </Typography>
+      <Typography noWrap sx={{ fontSize: 10.5, color: 'text.disabled', maxWidth: '100%' }}>
+        {stat.label}
+      </Typography>
+    </Box>
+  );
+}
+
+/** 타임라인 아이콘 — 레인(과 알람이면 심각도)에 따라. */
+function laneIcon(event: FleetEvent): { icon: ReactNode; tone: 'error' | 'warning' | 'primary' } {
+  if (event.category === 'Alarm') {
+    const severity = severityOf(event);
+    if (severity === 'critical') return { icon: <CriticalIcon sx={{ fontSize: 13 }} />, tone: 'error' };
+    if (severity === 'warning') return { icon: <WarningIcon sx={{ fontSize: 13 }} />, tone: 'warning' };
+    return { icon: <InfoIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
+  }
+  if (event.category === 'Mission') return { icon: <MissionIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
+  if (event.category === 'Order') return { icon: <OrderIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
+  return { icon: <RobotIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
+}
+
 function Timeline({ events }: { events: FleetEvent[] }) {
   const { t } = useTranslation('fleet');
+  const theme = useTheme();
   if (events.length === 0) {
     return (
       <EmptyState
@@ -250,46 +350,66 @@ function Timeline({ events }: { events: FleetEvent[] }) {
     );
   }
   return (
-    <Stack divider={<Box sx={{ borderBottom: '1px solid', borderColor: 'divider' }} />}>
-      {events.map((event, index) => (
-        <Stack
-          // 같은 틱·같은 종류의 이벤트가 둘일 수 있어 인덱스를 섞는다(서버는
-          // 이벤트 id 를 프레임에 싣지 않는다 — 타임라인은 표시 전용이다).
-          key={`${event.sim_time_ms}-${event.kind}-${index}`}
-          direction="row"
-          spacing={1}
-          sx={{ py: 0.85, px: 0.5, alignItems: 'flex-start' }}
-        >
-          <Box
-            sx={{
-              mt: 0.6,
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              flexShrink: 0,
-              bgcolor: event.category === 'Alarm' ? 'error.main' : 'primary.main',
-            }}
-          />
-          <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Stack direction="row" justifyContent="space-between" spacing={1}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-                {t(`event.${event.kind}`, { defaultValue: event.kind })}
-              </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
-                {(event.sim_time_ms / 1000).toFixed(1)}s
-              </Typography>
+    <Box>
+      {events.map((event, index) => {
+        const { icon, tone } = laneIcon(event);
+        const color = theme.palette[tone].main;
+        const last = index === events.length - 1;
+        return (
+          <Stack
+            key={`${event.sim_time_ms}-${event.kind}-${index}`}
+            direction="row"
+            spacing={1.25}
+          >
+            {/* 레일 — 아이콘 배지 + 이어지는 선 */}
+            <Stack alignItems="center" sx={{ flex: 'none' }}>
+              <Box
+                sx={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  bgcolor: alpha(color, 0.13),
+                  color,
+                }}
+              >
+                {icon}
+              </Box>
+              {!last && <Box sx={{ width: '1px', flex: 1, bgcolor: 'divider', my: 0.5 }} />}
             </Stack>
-            {(event.detail || event.robot_id) && (
-              <Typography variant="caption" color="text.secondary" noWrap display="block">
-                {[event.robot_id, event.detail].filter(Boolean).join(' · ')}
-              </Typography>
-            )}
-          </Box>
-        </Stack>
-      ))}
-    </Stack>
+            <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
+              <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
+                <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {t(`event.${event.kind}`, { defaultValue: event.kind })}
+                </Typography>
+                <Typography
+                  sx={{ fontSize: 10.5, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {(event.sim_time_ms / 1000).toFixed(1)}s
+                </Typography>
+              </Stack>
+              {(event.detail || event.robot_id) && (
+                <Typography noWrap sx={{ fontSize: 11.5, color: 'text.secondary', mt: 0.25 }}>
+                  {[event.robot_id, event.detail].filter(Boolean).join(' · ')}
+                </Typography>
+              )}
+            </Box>
+          </Stack>
+        );
+      })}
+    </Box>
   );
 }
+
+const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
+  Ready: 'success',
+  Working: 'primary',
+  Charging: 'warning',
+  Fault: 'error',
+  Offline: 'disabled',
+};
 
 function RobotRoster({
   robots,
@@ -301,6 +421,7 @@ function RobotRoster({
   onSelectRobot: (robotId: string | null) => void;
 }) {
   const { t } = useTranslation('fleet');
+  const theme = useTheme();
   if (robots.length === 0) {
     return (
       <EmptyState
@@ -311,63 +432,77 @@ function RobotRoster({
     );
   }
   return (
-    <Stack
-      role="listbox"
-      aria-label={t('filter.robot')}
-      divider={<Box sx={{ borderBottom: '1px solid', borderColor: 'divider' }} />}
-    >
+    <Box role="listbox" aria-label={t('filter.robot')}>
       {robots.map((robot) => {
         const selected = robot.robotId === selectedRobotId;
+        const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+        const dotColor =
+          tone === 'disabled' ? theme.palette.text.disabled : theme.palette[tone].main;
         const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
+        const batteryColor =
+          battery === null || battery >= 40
+            ? theme.palette.success.main
+            : battery >= 20
+              ? theme.palette.warning.main
+              : theme.palette.error.main;
         return (
           <Stack
             key={robot.robotId}
             // 로스터는 "지금 어떤 로봇을 보고 있는가"를 고르는 목록이다 —
-            // role/aria-selected 를 달아 두면 선택 상태가 스타일이 아니라
-            // 접근성 트리에 남고, 딥링크 해석(B3)을 E2E 가 확인할 수 있다.
+            // role/aria-selected 로 선택이 스타일이 아니라 접근성 트리에 남는다.
             role="option"
             aria-selected={selected}
             direction="row"
-            spacing={1}
+            spacing={1.25}
             alignItems="center"
             onClick={() => onSelectRobot(selected ? null : robot.robotId)}
             sx={{
-              py: 0.85,
-              px: 0.5,
+              px: 1,
+              py: 1.25,
+              mb: 0.25,
+              borderRadius: 2,
               cursor: 'pointer',
-              borderRadius: 1,
-              bgcolor: selected ? 'action.selected' : undefined,
-              '&:hover': { bgcolor: 'action.hover' },
+              bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
+              border: '1px solid',
+              borderColor: selected ? 'primary.main' : 'transparent',
+              '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
             }}
           >
-            <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor, flex: 'none' }} />
+            <Stack sx={{ flex: 1, minWidth: 0 }}>
+              <Typography noWrap sx={{ fontSize: 13, fontWeight: 600 }}>
                 {robot.serialNumber ?? robot.robotId.slice(0, 8)}
               </Typography>
-              {battery !== null && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.4 }}>
-                  <LinearProgress
-                    variant="determinate"
-                    value={battery}
-                    color={battery < 20 ? 'warning' : 'primary'}
-                    sx={{ flex: 1, height: 4, borderRadius: 2 }}
-                    aria-label={t('battery')}
-                  />
-                  <Typography variant="caption" color="text.secondary">
-                    {battery}%
-                  </Typography>
-                </Box>
-              )}
-            </Box>
+              <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+                {robot.mode ?? '—'}
+              </Typography>
+            </Stack>
             <Chip
               size="small"
               label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
-              color={robot.status ? STATUS_COLOR[robot.status] : 'default'}
-              variant={robot.status === 'Offline' || !robot.status ? 'outlined' : 'filled'}
+              color={tone === 'disabled' ? 'default' : tone}
+              variant={tone === 'disabled' ? 'outlined' : 'filled'}
+              sx={{ flex: 'none', height: 22, fontSize: 11 }}
             />
+            {battery !== null && (
+              <Tooltip title={`${t('battery')} ${battery}%`}>
+                <Box
+                  sx={{
+                    flex: 'none',
+                    width: 44,
+                    height: 6,
+                    borderRadius: 3,
+                    bgcolor: 'action.disabledBackground',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <Box sx={{ width: `${battery}%`, height: '100%', bgcolor: batteryColor }} />
+                </Box>
+              </Tooltip>
+            )}
           </Stack>
         );
       })}
-    </Stack>
+    </Box>
   );
 }
