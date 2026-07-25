@@ -8,6 +8,16 @@ import {
   type GridSortModel,
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import EmptyState from '../EmptyState';
+
+// DataGrid 의 slotProps 는 기본적으로 오버레이에 추가 prop 을 허용하지 않는다 —
+// 모듈 보강으로 우리 오버레이가 받는 prop 을 계약에 등록한다(캐스트보다 안전).
+declare module '@mui/x-data-grid' {
+  interface NoRowsOverlayPropsOverrides {
+    title?: string;
+    description?: ReactNode;
+  }
+}
 
 /** 액션 셀이 읽는 최신 핸들러/행 판정자 — 컬럼 배열 아이덴티티와 분리한다. */
 interface RowActions {
@@ -95,6 +105,29 @@ export interface CrudTableProps {
   onRowClick?: (id: string | number) => void;
   /** 현재 선택된 행 id — 지정 시 해당 행을 강조한다(`onRowClick` 과 함께 사용). */
   selectedRowId?: string | number | null;
+  /** 빈 상태 제목 — 미지정 시 공통 문구. 목록마다 "무엇이" 없는지 말해 준다. */
+  emptyTitle?: string;
+  /** 빈 상태 설명 — 미지정 시 추가 버튼 유무에 따른 공통 문구. */
+  emptyDescription?: ReactNode;
+}
+
+/**
+ * 목록이 0건일 때 DataGrid 여백 대신 세우는 표면.
+ *
+ * 여기 한 곳에 두면 설치 직후의 **모든 기준정보 화면**이 같은 빈 상태를 얻는다 —
+ * 뷰마다 따로 붙이면 반드시 몇 개는 빈 여백으로 남는다.
+ */
+function CrudNoRows({ title, description }: { title?: string; description?: ReactNode }) {
+  const { t } = useTranslation('common');
+  return (
+    <Box sx={{ height: '100%', p: 2 }}>
+      <EmptyState
+        variant="dense"
+        title={title ?? t('empty.title')}
+        description={description ?? t('empty.description')}
+      />
+    </Box>
+  );
 }
 
 /**
@@ -122,6 +155,8 @@ export default function CrudTable({
   toolbarSlot,
   onRowClick,
   selectedRowId,
+  emptyTitle,
+  emptyDescription,
 }: CrudTableProps) {
   const { t } = useTranslation('common');
   const [internalPagination, setInternalPagination] = useState<GridPaginationModel>({
@@ -184,12 +219,17 @@ export default function CrudTable({
           loading={loading}
           disableRowSelectionOnClick
           autoHeight
+          slots={{ noRowsOverlay: CrudNoRows }}
+          slotProps={{ noRowsOverlay: { title: emptyTitle, description: emptyDescription } }}
           onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
           getRowClassName={(params) =>
             selectedRowId != null && params.id === selectedRowId ? 'crud-row--selected' : ''
           }
           sx={{
             border: 0,
+            // autoHeight 는 행이 0건이면 오버레이 영역을 거의 0으로 접는다 —
+            // 빈 상태를 세우려면 높이를 명시해야 한다(MUI X v8 CSS 변수).
+            '--DataGrid-overlayHeight': '260px',
             ...(onRowClick && {
               '& .MuiDataGrid-row': { cursor: 'pointer' },
             }),
