@@ -14,6 +14,13 @@
 //! 2. `POST /maps/{id}/versions` re-parses the staged file, applies the chosen
 //!    mapping/CRS, rasterizes the pyramid and publishes.
 //!
+//! Two source formats (D2, #108): a **DXF** drawing, or a **PNG** raster for
+//! sites whose plan only exists as an image. The raster path differs in exactly
+//! two places — it has no layers to classify, and its scale comes from the
+//! operator rather than a file header — and shares everything else, including
+//! the derived extent, the content hash and the tile pyramid. PDF stays out:
+//! rasterizing it would mean shipping a native library with the server.
+//!
 //! Step 2 deliberately **re-parses rather than trusting step 1's output**: the
 //! server is the sole producer of the content hash (ADR-028 축 A), so no part of
 //! the hashed input may arrive from the client except the mapping and CRS it
@@ -49,7 +56,11 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::cad::parse::{CadError, DxfDocument, parse_dxf};
-use crate::cad::tiles::{PlacedSegment, TILE_SIZE, render_pyramid, target_max_zoom};
+use crate::cad::raster::{RasterImage, decode_png, is_png};
+use crate::cad::tiles::{
+    PlacedSegment, TILE_SIZE, raster_max_zoom, render_pyramid, render_raster_pyramid,
+    target_max_zoom,
+};
 use crate::cad::{CrsParams, Extent, LayerSemantic};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
@@ -65,10 +76,13 @@ const SPEC: ListSpec = ListSpec {
 /// DXF, small enough that a stray upload cannot exhaust the staging disk.
 const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 
-/// The only source format this pipeline accepts today. PDF/PNG raster import is
-/// explicitly out of scope (ADR-028 Consequences) — the wizard shows them
-/// disabled rather than pretending.
+/// Vector source format — a CAD drawing with classifiable layers.
 const SOURCE_FORMAT_DXF: &str = "DXF";
+
+/// Raster background source (D2, #108). PDF stays out — Rust has no native
+/// rasterizer for it, so it would mean shipping a native library with the
+/// server, which is a deployment decision rather than an import feature.
+const SOURCE_FORMAT_PNG: &str = "PNG";
 
 /// Rejection for re-publishing an identical drawing + mapping + CRS into the
 /// same lineage. Shared by the synchronous pre-check and the unique-index race
@@ -250,20 +264,17 @@ async fn stage_import(
 
     let bytes = bytes.ok_or_else(|| ApiError::BadRequest("missing file field".to_owned()))?;
     let filename = sanitize_filename(filename.as_deref().unwrap_or("drawing.dxf"));
-    let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
 
-    let import_id = Uuid::new_v4();
-    let staged = staging_path(&state, import_id);
-    write_file(&staged, &bytes).await?;
-
-    let source_bounds = source_bounds(&document);
-    let analysis = ImportAnalysis {
-        import_id,
-        source_filename: filename,
-        source_format: SOURCE_FORMAT_DXF.to_owned(),
-        source_size_bytes: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-        detected_unit_scale: document.detected_unit_scale,
-        layers: document
+    // Format follows the bytes, not the extension (D2). A raster has no layers
+    // and no declared unit, so the wizard gets an empty inventory and no
+    // suggested scale — which is exactly what tells it to skip its mapping step
+    // and ask the operator for metres per pixel.
+    let analysis_source = if is_png(&bytes) {
+        let image = decode_png(&bytes).map_err(|err| ApiError::Validation(err.to_string()))?;
+        (SOURCE_FORMAT_PNG, None, Vec::new(), image.source_bounds())
+    } else {
+        let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
+        let layers = document
             .layers
             .iter()
             .map(|layer| AnalyzedLayer {
@@ -272,19 +283,39 @@ async fn stage_import(
                 color: layer.color.clone(),
                 suggested_semantic: LayerSemantic::default_for_unmapped(),
             })
-            .collect(),
+            .collect();
+        let bounds = source_bounds(&document);
+        (
+            SOURCE_FORMAT_DXF,
+            document.detected_unit_scale,
+            layers,
+            bounds,
+        )
+    };
+    let (source_format, detected_unit_scale, layers, source_bounds) = analysis_source;
+
+    let import_id = Uuid::new_v4();
+    let staged = staging_path(&state, import_id);
+    write_file(&staged, &bytes).await?;
+
+    let analysis = ImportAnalysis {
+        import_id,
+        source_filename: filename,
+        source_format: source_format.to_owned(),
+        source_size_bytes: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        detected_unit_scale,
+        layers,
         source_bounds,
     };
     Ok((StatusCode::CREATED, Json(analysis)))
 }
 
-/// Render the staged drawing as a single overview image for the wizard's
-/// mapping step.
+/// Render the staged source as a single overview image for the wizard.
 ///
 /// It is the z0 tile of the same rasterizer the publish uses, so what the
-/// operator classifies layers against is the real drawing rather than a
-/// placeholder. Layer semantics are not applied — the mapping is still being
-/// decided, so every layer is drawn as reference linework.
+/// operator sees while deciding is the real drawing rather than a placeholder.
+/// Layer semantics are not applied — the mapping is still being decided, so
+/// every layer is drawn as reference linework.
 async fn get_import_preview(
     State(state): State<AppState>,
     Path(import_id): Path<Uuid>,
@@ -293,6 +324,27 @@ async fn get_import_preview(
     let source = tokio::fs::read(&staged)
         .await
         .map_err(|_| ApiError::NotFound)?;
+
+    // A raster previews as itself: the image scaled into one tile, through the
+    // same renderer the publish uses.
+    if is_png(&source) {
+        let image = decode_png(&source).map_err(|err| ApiError::Validation(err.to_string()))?;
+        let extent = image.source_bounds();
+        let png = tokio::task::spawn_blocking(move || {
+            render_raster_pyramid(&image.pixmap, &extent, 0)
+                .tiles
+                .into_iter()
+                .next()
+                .map_or_else(|| EMPTY_TILE_PNG.clone(), |tile| tile.png)
+        })
+        .await
+        .map_err(|e| ApiError::Internal(format!("preview rendering failed: {e}")))?;
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(png))
+            .map_err(|e| ApiError::Internal(format!("preview response: {e}")));
+    }
+
     let document = parse_dxf(&source).map_err(|err| cad_error(&err))?;
     let identity = CrsParams {
         unit_scale: 1.0,
@@ -463,15 +515,20 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     } = task;
     let Prepared {
         extent,
-        placed,
+        geometry,
         layer_mapping,
         content_hash,
     } = prepared;
+    let source_format = geometry.source_format();
 
     // CPU-bound rasterization: keep it off the async worker so a large drawing
     // cannot stall unrelated requests on the same thread.
-    let pyramid = tokio::task::spawn_blocking(move || {
-        render_pyramid(&placed, &extent, target_max_zoom(&extent))
+    let pyramid = tokio::task::spawn_blocking(move || match geometry {
+        Geometry::Vector(placed) => render_pyramid(&placed, &extent, target_max_zoom(&extent)),
+        Geometry::Raster(image) => {
+            let depth = raster_max_zoom(&extent, image.width(), image.height());
+            render_raster_pyramid(&image.pixmap, &extent, depth)
+        }
     })
     .await
     .map_err(|e| format!("tile rendering failed: {e}"))?;
@@ -479,19 +536,7 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     set_job_status(&state, job_id, JOB_STORING).await;
 
     let version_dir = version_dir(&state, map_id, &content_hash);
-    write_file(&version_dir.join("source.dxf"), &source)
-        .await
-        .map_err(|e| format!("cannot write the source drawing: {e}"))?;
-    for tile in &pyramid.tiles {
-        let path = version_dir
-            .join("tiles")
-            .join(tile.z.to_string())
-            .join(tile.x.to_string())
-            .join(format!("{}.png", tile.y));
-        write_file(&path, &tile.png)
-            .await
-            .map_err(|e| format!("cannot write tile z{}/{}/{}: {e}", tile.z, tile.x, tile.y))?;
-    }
+    write_assets(&version_dir, source_format, &source, &pyramid).await?;
 
     let version_no: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
@@ -512,7 +557,7 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .bind(map_id)
     .bind(version_no)
     .bind(&content_hash)
-    .bind(SOURCE_FORMAT_DXF)
+    .bind(source_format)
     .bind(&source_filename)
     .bind(i64::try_from(source.len()).unwrap_or(i64::MAX))
     .bind(version_dir.to_string_lossy().as_ref())
@@ -540,7 +585,7 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
          WHERE id = $1",
     )
     .bind(map_id)
-    .bind(SOURCE_FORMAT_DXF)
+    .bind(source_format)
     .bind(&row.source_filename)
     .execute(&state.pool)
     .await
@@ -559,6 +604,29 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
 
     // Staging has served its purpose.
     let _ = tokio::fs::remove_file(&staged).await;
+    Ok(())
+}
+
+/// Write a published version's assets: the source copy and every rendered tile.
+async fn write_assets(
+    version_dir: &FsPath,
+    source_format: &str,
+    source: &[u8],
+    pyramid: &crate::cad::tiles::Pyramid,
+) -> Result<(), String> {
+    write_file(&version_dir.join(source_file_name(source_format)), source)
+        .await
+        .map_err(|e| format!("cannot write the source drawing: {e}"))?;
+    for tile in &pyramid.tiles {
+        let path = version_dir
+            .join("tiles")
+            .join(tile.z.to_string())
+            .join(tile.x.to_string())
+            .join(format!("{}.png", tile.y));
+        write_file(&path, &tile.png)
+            .await
+            .map_err(|e| format!("cannot write tile z{}/{}/{}: {e}", tile.z, tile.x, tile.y))?;
+    }
     Ok(())
 }
 
@@ -746,17 +814,48 @@ async fn fetch(state: &AppState, map_id: Uuid, version_id: Uuid) -> ApiResult<Ma
 /// Everything the publish derives from the staged bytes before any I/O.
 struct Prepared {
     extent: Extent,
-    placed: Vec<PlacedSegment>,
+    geometry: Geometry,
     layer_mapping: Vec<LayerMapping>,
     content_hash: String,
 }
 
-/// Derive the publishable form of a staged drawing: classify layers, apply the
+/// What the pyramid gets rasterized from — the one place the two source formats
+/// actually differ (D2). Everything downstream (extent, hash, tiles, storage,
+/// serving) is shared.
+enum Geometry {
+    /// Placed linework from a DXF.
+    Vector(Vec<PlacedSegment>),
+    /// A decoded raster stretched across the extent.
+    Raster(RasterImage),
+}
+
+impl Geometry {
+    const fn source_format(&self) -> &'static str {
+        match self {
+            Self::Vector(_) => SOURCE_FORMAT_DXF,
+            Self::Raster(_) => SOURCE_FORMAT_PNG,
+        }
+    }
+}
+
+/// File name the published source copy is stored under.
+const fn source_file_name(format: &str) -> &'static str {
+    if matches!(format.as_bytes(), b"PNG") {
+        "source.png"
+    } else {
+        "source.dxf"
+    }
+}
+
+/// Derive the publishable form of a staged source: classify layers, apply the
 /// CRS, place the geometry, and address the result by content hash.
 ///
 /// Re-parses the source rather than trusting the staging response — everything
 /// that feeds the content hash must be server-derived (ADR-028 축 A).
 fn prepare(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
+    if is_png(source) {
+        return prepare_raster(source, body);
+    }
     let document = parse_dxf(source).map_err(|err| cad_error(&err))?;
     let semantics = resolve_semantics(&document, &body.layer_mapping)?;
 
@@ -806,7 +905,33 @@ fn prepare(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
     let content_hash = content_hash(source, &layer_mapping, &body.crs);
     Ok(Prepared {
         extent,
-        placed,
+        geometry: Geometry::Vector(placed),
+        layer_mapping,
+        content_hash,
+    })
+}
+
+/// The raster half of [`prepare`] (D2).
+///
+/// Shorter than the vector path for one reason: an image has nothing to
+/// classify. The extent is the image corners through the CRS, and the CRS is
+/// the only place the physical size of the picture is stated at all — so a
+/// wrong `unit_scale` here is not a rendering detail, it is a site that is the
+/// wrong size. That is why the wizard makes the operator type it.
+fn prepare_raster(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
+    if !body.layer_mapping.is_empty() {
+        return Err(ApiError::Validation(
+            "a raster background has no layers to classify — send an empty layer_mapping"
+                .to_owned(),
+        ));
+    }
+    let image = decode_png(source).map_err(|err| ApiError::Validation(err.to_string()))?;
+    let extent = image.extent_for(&body.crs).padded_to_min_span(1.0);
+    let layer_mapping = Vec::new();
+    let content_hash = content_hash(source, &layer_mapping, &body.crs);
+    Ok(Prepared {
+        extent,
+        geometry: Geometry::Raster(image),
         layer_mapping,
         content_hash,
     })

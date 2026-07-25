@@ -164,6 +164,146 @@ pub fn render_pyramid(segments: &[PlacedSegment], extent: &Extent, max_zoom: u32
     }
 }
 
+/// Deepest level worth rendering for a raster source: the level whose ground
+/// resolution reaches the image's own, capped by [`target_max_zoom`].
+///
+/// Past that point every level is pure upsampling — four times the tiles for
+/// the same blur. The client over-zooms the deepest published level instead,
+/// which is the same thing visually and free.
+#[must_use]
+pub fn raster_max_zoom(extent: &Extent, image_width: u32, image_height: u32) -> u32 {
+    let native = (extent.width() / f64::from(image_width.max(1)))
+        .min(extent.height() / f64::from(image_height.max(1)));
+    let base = base_resolution(extent);
+    if !native.is_finite() || native <= 0.0 || !base.is_finite() || base <= native {
+        return 0;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the ratio is finite and > 1 here, and the result is clamped to MAX_ZOOM"
+    )]
+    let levels = (base / native).log2().ceil() as u32;
+    levels.min(target_max_zoom(extent))
+}
+
+/// Rasterize the pyramid for an image background (ADR-028 §7 D2).
+///
+/// The image is stretched across the whole extent — that is what the extent
+/// *is* for a raster: the image corners through the CRS. Tiles the image does
+/// not cover stay unrendered, so a non-square site still produces a sparse
+/// pyramid at its edges rather than bands of blank tiles.
+#[must_use]
+pub fn render_raster_pyramid(image: &Pixmap, extent: &Extent, max_zoom: u32) -> Pyramid {
+    let mut tiles = Vec::new();
+    let mut max_zoom_rendered = 0;
+
+    for zoom in 0..=max_zoom.min(MAX_ZOOM) {
+        let resolution = resolution_at(extent, zoom);
+        if !resolution.is_finite() || resolution <= 0.0 {
+            break;
+        }
+        let span = resolution * f64::from(TILE_SIZE);
+        let (cols, rows) = grid_dimensions(extent, span);
+
+        let level_tiles = (cols as usize).saturating_mul(rows as usize);
+        if tiles.len() + level_tiles > TILE_BUDGET {
+            // Stop before the level, as the vector path does, so the published
+            // max_zoom always describes a complete ladder.
+            break;
+        }
+
+        for tile_y in 0..rows {
+            for tile_x in 0..cols {
+                if let Some(png) = render_raster_tile(image, extent, zoom, tile_x, tile_y) {
+                    tiles.push(RenderedTile {
+                        z: zoom,
+                        x: tile_x,
+                        y: tile_y,
+                        png,
+                    });
+                }
+            }
+        }
+        max_zoom_rendered = zoom;
+    }
+
+    Pyramid {
+        tiles,
+        max_zoom: max_zoom_rendered,
+    }
+}
+
+/// Render one raster tile, or `None` when the image does not reach it.
+fn render_raster_tile(
+    image: &Pixmap,
+    extent: &Extent,
+    zoom: u32,
+    tile_x: u32,
+    tile_y: u32,
+) -> Option<Vec<u8>> {
+    let resolution = resolution_at(extent, zoom);
+    let tile_pixels = f64::from(TILE_SIZE);
+
+    // The image spans the extent, so its scale in tile pixels follows from the
+    // level resolution; the tile's own offset is a whole number of tiles.
+    let scale_x = extent.width() / resolution / f64::from(image.width());
+    let scale_y = extent.height() / resolution / f64::from(image.height());
+    let offset_x = -f64::from(tile_x) * tile_pixels;
+    let offset_y = -f64::from(tile_y) * tile_pixels;
+    if !(scale_x.is_finite() && scale_y.is_finite()) || scale_x <= 0.0 || scale_y <= 0.0 {
+        return None;
+    }
+
+    // Where the image lands inside this tile, clipped to it. An empty
+    // intersection means the tile is off the image entirely.
+    let left = offset_x.max(0.0);
+    let top = offset_y.max(0.0);
+    let right = (offset_x + f64::from(image.width()) * scale_x).min(tile_pixels);
+    let bottom = (offset_y + f64::from(image.height()) * scale_y).min(tile_pixels);
+    if right <= left || bottom <= top {
+        return None;
+    }
+
+    let mut pixmap = Pixmap::new(TILE_SIZE, TILE_SIZE)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "tile-local pixel coordinates; f32 is the rasterizer's own precision"
+    )]
+    let transform = Transform::from_row(
+        scale_x as f32,
+        0.0,
+        0.0,
+        scale_y as f32,
+        offset_x as f32,
+        offset_y as f32,
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "clipped to the tile, so the rect is within 0..=TILE_SIZE"
+    )]
+    let rect = tiny_skia::Rect::from_ltrb(left as f32, top as f32, right as f32, bottom as f32)?;
+    let mut paint = Paint {
+        shader: tiny_skia::Pattern::new(
+            image.as_ref(),
+            tiny_skia::SpreadMode::Pad,
+            // Bilinear: a plan scaled down to a tile is otherwise a mess of
+            // dropped pixels — thin printed lines vanish entirely at z0.
+            tiny_skia::FilterQuality::Bilinear,
+            1.0,
+            transform,
+        ),
+        ..Paint::default()
+    };
+    paint.anti_alias = true;
+    pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+
+    if pixmap.pixels().iter().all(|pixel| pixel.alpha() == 0) {
+        return None;
+    }
+    pixmap.encode_png().ok()
+}
+
 /// Tile columns/rows covering the extent at the given tile span.
 fn grid_dimensions(extent: &Extent, span: f64) -> (u32, u32) {
     let cols = (extent.width() / span).ceil().max(1.0);

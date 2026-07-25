@@ -12,6 +12,7 @@
 //! content-addressed pinning loses its meaning.
 
 pub mod parse;
+pub mod raster;
 pub mod tiles;
 
 use serde::{Deserialize, Serialize};

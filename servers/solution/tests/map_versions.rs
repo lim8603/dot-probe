@@ -708,6 +708,101 @@ async fn deleting_a_version_reclaims_assets_and_spares_the_referenced_newest() {
     cleanup(&pool, map_id).await;
 }
 
+/// A raster background (D2, #108): no layers to classify, scale supplied by the
+/// operator, and otherwise the same published version as a drawing.
+#[tokio::test]
+async fn a_png_publishes_with_no_layers_and_an_operator_supplied_scale() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-임포트-래스터").await;
+
+    // The same file the browser E2E drives the wizard with, so a fixture that
+    // stops decoding fails here — with a message that names it — rather than as
+    // an opaque Playwright timeout (the DXF fixture follows the same rule).
+    let fixture_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/e2e/fixtures/site-plan.png"
+    );
+    let image = std::fs::read(fixture_path).expect("e2e PNG fixture is readable");
+
+    // Staging recognises the format from the bytes and reports no layers — that
+    // absence is what tells the wizard to skip its mapping step.
+    let (status, staged) = stage(&app, "floor-plan.png", &image).await;
+    assert_eq!(status, StatusCode::CREATED, "{staged:?}");
+    assert_eq!(staged["source_format"], "PNG");
+    assert_eq!(staged["layers"].as_array().unwrap().len(), 0);
+    assert!(
+        staged["detected_unit_scale"].is_null(),
+        "an image declares no unit — the operator must supply the scale"
+    );
+    // Source bounds are pixels for a raster.
+    assert!((staged["source_bounds"]["max_x"].as_f64().unwrap() - 400.0).abs() < 1e-9);
+
+    // 5 cm per pixel -> 20 m x 10 m.
+    let published = publish_and_wait(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "floor-plan.png",
+                "layer_mapping": [],
+                "crs": { "unit_scale": 0.05, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": true } }),
+    )
+    .await;
+    assert_eq!(published.status, StatusCode::OK, "{:?}", published.body);
+    assert_eq!(published.body["source_format"], "PNG");
+    assert_eq!(published.body["layer_mapping"].as_array().unwrap().len(), 0);
+    let extent = &published.body["extent"];
+    assert!(
+        (extent["max_x"].as_f64().unwrap() - extent["min_x"].as_f64().unwrap() - 20.0).abs() < 1e-6
+    );
+    assert!(
+        (extent["max_y"].as_f64().unwrap() - extent["min_y"].as_f64().unwrap() - 10.0).abs() < 1e-6
+    );
+    assert!(published.body["tile_count"].as_i64().unwrap() > 0);
+    // The image is 400 px wide over 20 m — 5 cm/px. Publishing deeper than the
+    // picture's own resolution would only multiply tiles for the same blur.
+    assert!(
+        published.body["tile_max_zoom"].as_i64().unwrap() <= 2,
+        "depth follows the image resolution: {:?}",
+        published.body["tile_max_zoom"]
+    );
+
+    // Tiles serve like any other background's.
+    let version_id = published.body["id"].as_str().unwrap();
+    let token = common::auth_token().await;
+    let tile = common::raw(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/maps/{map_id}/versions/{version_id}/tiles/0/0/0"
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(tile.status, StatusCode::OK);
+
+    // Layers on a raster are a contradiction, not a no-op: accepting them would
+    // publish a version whose stored mapping describes nothing.
+    let (_, again) = stage(&app, "floor-plan.png", &image).await;
+    let rejected = publish(
+        &app,
+        map_id,
+        json!({ "import_id": again["import_id"], "source_filename": "floor-plan.png",
+                "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
+                "crs": { "unit_scale": 0.05, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": true } }),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let _ = tokio::fs::remove_dir_all(published.body["storage_path"].as_str().unwrap()).await;
+    cleanup(&pool, map_id).await;
+}
+
 #[tokio::test]
 async fn import_requires_the_master_write_tier() {
     let Some(app) = common::router().await else {

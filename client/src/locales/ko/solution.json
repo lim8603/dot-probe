@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "배경",
     "filterPlaceholder": "이름으로 검색…",
-    "deferredNotice": "DXF 임포트로 배경 버전을 발행합니다. PDF·PNG 래스터 임포트는 준비 중입니다.",
+    "deferredNotice": "DXF 도면 또는 PNG 이미지를 임포트해 배경 버전을 발행합니다. PDF 임포트는 준비 중입니다.",
     "columns": {
       "name": "명칭",
       "sourceType": "소스 종류",
@@ -624,7 +624,7 @@
         "newNamePlaceholder": "예: C동-지하1층",
         "targetMap": "기존 배경",
         "format": "소스 포맷",
-        "formatHelp": "래스터 포맷(PDF/PNG) 임포트는 후속 스트림에서 제공됩니다",
+        "formatHelp": "올린 파일이 포맷을 정합니다. PDF 는 후속 스트림에서 제공됩니다",
         "laterFormat": "후속 제공",
         "dropTitle": "파일을 드래그하거나 클릭하여 선택",
         "dropSub": ".dxf",
@@ -660,6 +660,7 @@
         "custom": "직접 입력값",
         "unitScale": "직접 입력",
         "unitScaleHelp": "DXF 헤더에서 감지된 값 — 필요 시 직접 변경",
+        "rasterNotice": "이미지 배경은 레이어가 없어 매핑 단계를 건너뜁니다. 축척은 이미지가 알려주지 않으므로 여기서 직접 지정해야 합니다 — 픽셀당 미터(예: 0.05 = 1px 5cm).",
         "yAxis": "Y축 방향",
         "yAxisUp": "위로 증가",
         "yAxisDown": "아래로 증가",

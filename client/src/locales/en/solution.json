@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "Backgrounds",
     "filterPlaceholder": "Search by name…",
-    "deferredNotice": "Import a DXF drawing to publish a background version. PDF/PNG raster import is coming soon.",
+    "deferredNotice": "Import a DXF drawing or a PNG image to publish a background version. PDF import is coming soon.",
     "columns": {
       "name": "Name",
       "sourceType": "Source type",
@@ -624,7 +624,7 @@
         "newNamePlaceholder": "e.g. Hall C, level B1",
         "targetMap": "Existing background",
         "format": "Source format",
-        "formatHelp": "Raster formats (PDF/PNG) arrive in a later stream",
+        "formatHelp": "The uploaded file decides the format. PDF arrives in a later stream",
         "laterFormat": "coming soon",
         "dropTitle": "Drag a file here, or click to choose",
         "dropSub": ".dxf",
@@ -660,6 +660,7 @@
         "custom": "Custom value",
         "unitScale": "Custom scale",
         "unitScaleHelp": "Detected from the DXF header — change it if needed",
+        "rasterNotice": "An image background has no layers, so the mapping step is skipped. The image cannot state its own scale, so set it here — metres per pixel (e.g. 0.05 = 5 cm per pixel).",
         "yAxis": "Y axis direction",
         "yAxisUp": "Increases upward",
         "yAxisDown": "Increases downward",

@@ -21,8 +21,8 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   await page.goto('/master/backgrounds');
   await expect(page.getByRole('heading', { name: '배경' })).toBeVisible();
 
-  // ── 안내 배너 (DXF 는 지원, 래스터는 이연) ────────────────────────────────
-  await expect(page.getByText('PDF·PNG 래스터 임포트', { exact: false })).toBeVisible();
+  // ── 안내 배너 (DXF·PNG 는 지원, PDF 만 이연 — #108 D2) ────────────────────
+  await expect(page.getByText('PDF 임포트는 준비 중입니다', { exact: false })).toBeVisible();
 
   const dialog = page.getByRole('dialog');
 
@@ -160,4 +160,53 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
 
   // ── 정리 ─────────────────────────────────────────────────────────────────
   await request.delete(`/api/v1/maps/${mapId}`, auth);
+});
+
+test('배경 임포트 위저드 — PNG 는 매핑 단계를 건너뛰고 축척으로 발행한다', async ({
+  page,
+  request,
+}) => {
+  const name = `e2e-raster-${Date.now()}`;
+  const fixture = fileURLToPath(new URL('fixtures/site-plan.png', import.meta.url));
+
+  await page.goto('/master/backgrounds');
+  const dialog = page.getByRole('dialog');
+
+  await page.getByRole('button', { name: '임포트' }).click();
+  await dialog.getByLabel('배경 이름').fill(name);
+  await dialog.locator('input[type="file"]').setInputFiles(fixture);
+  await expect(dialog.getByText('site-plan.png')).toBeVisible();
+  // 래스터에는 분류할 레이어가 없다 — 그 사실이 매핑 단계를 지운다.
+  await expect(dialog.getByText('레이어 0개', { exact: false })).toBeVisible();
+
+  // ① 업로드 → 곧바로 ③ 좌표계. 매핑 단계 자체가 스테퍼에 없다.
+  await expect(dialog.getByText('레이어 매핑')).toBeHidden();
+  await dialog.getByRole('button', { name: '다음' }).click();
+  await expect(dialog.getByText('이미지 배경은 레이어가 없어', { exact: false })).toBeVisible();
+
+  // 400 x 200 px 이미지에 5 cm/px → 20 m × 10 m.
+  await dialog.getByLabel('직접 입력').fill('0.05');
+  await expect(dialog.getByText('폭 20.0 m × 높이 10.0 m')).toBeVisible();
+  await dialog.getByRole('button', { name: '임포트 시작' }).click();
+
+  await expect(dialog.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: '닫기' }).last().click();
+  await expect(dialog).toBeHidden();
+
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const maps = (await (
+    await request.get(`/api/v1/maps?filter[name]=${encodeURIComponent(name)}`, auth)
+  ).json()) as { items: Array<{ id: string; cad_source_type: string }> };
+  expect(maps.items.length).toBe(1);
+  expect(maps.items[0].cad_source_type).toBe('PNG');
+
+  const versions = (await (
+    await request.get(`/api/v1/maps/${maps.items[0].id}/versions`, auth)
+  ).json()) as { items: Array<{ id: string; layer_mapping: unknown[]; tile_count: number }> };
+  expect(versions.items[0].layer_mapping).toEqual([]);
+  expect(versions.items[0].tile_count).toBeGreaterThan(0);
+
+  await request.delete(`/api/v1/maps/${maps.items[0].id}`, auth);
 });

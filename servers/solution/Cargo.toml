@@ -52,9 +52,10 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
-# Integration tests build their DXF fixtures in memory rather than committing
-# an opaque binary (TASK-059B).
+# Integration tests build their DXF and PNG fixtures in memory rather than
+# committing opaque binaries (TASK-059B).
 dxf = { workspace = true }
+tiny-skia = { workspace = true }
 
 [lints]
 workspace = true

@@ -76,6 +76,14 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 const STEPS = ['upload', 'mapping', 'crs', 'generate'] as const;
 type Step = (typeof STEPS)[number];
 
+/**
+ * 래스터(PNG)는 **레이어 매핑 단계가 없다** — 이미지 한 장에는 분류할 레이어가
+ * 없으므로(서버도 빈 `layer_mapping` 만 받는다) 아무것도 못 하는 단계를 남기지
+ * 않고 건너뛴다. 대신 도면 미리보기를 좌표계 단계로 옮겨, 축척을 입력하는 동안
+ * 무엇을 재는 중인지 보이게 한다.
+ */
+const RASTER_STEPS = ['upload', 'crs', 'generate'] as const satisfies readonly Step[];
+
 const SEMANTICS: LayerSemantic[] = ['structure', 'drawing', 'excluded'];
 
 /** 시안의 3색 문법 — 벽=primary, 도면=secondary, 제외=중립. */
@@ -246,7 +254,9 @@ export default function BackgroundImportWizard({
     };
   }, []);
 
-  const stepIndex = STEPS.indexOf(step);
+  const isRaster = analysis?.source_format === 'PNG';
+  const steps: readonly Step[] = isRaster ? RASTER_STEPS : STEPS;
+  const stepIndex = Math.max(0, steps.indexOf(step));
 
   const pickFile = useCallback(
     async (picked: File | null) => {
@@ -308,7 +318,9 @@ export default function BackgroundImportWizard({
 
   const canLeaveUpload =
     !!analysis && !staging && (mode === 'new' ? newName.trim().length > 0 : !!targetMapId);
-  const canPublish = counts.structure + counts.drawing > 0 && crs.unitScale > 0;
+  // 벡터는 반입할 기하가 남아 있어야 하고, 래스터는 이미지 자체가 기하다 —
+  // 남는 조건은 축척뿐(이미지는 자기 크기를 말해주지 않는다).
+  const canPublish = crs.unitScale > 0 && (isRaster || counts.structure + counts.drawing > 0);
 
   const applyBulk = (semantic: LayerSemantic) => {
     setBulkAnchor(null);
@@ -434,7 +446,7 @@ export default function BackgroundImportWizard({
 
       <DialogContent dividers>
         <Stepper activeStep={stepIndex} sx={{ mb: 3 }}>
-          {STEPS.map((name) => (
+          {steps.map((name) => (
             <Step key={name}>
               <StepLabel>{t(`backgrounds.import.steps.${name}`)}</StepLabel>
             </Step>
@@ -525,27 +537,27 @@ export default function BackgroundImportWizard({
               </Grid>
             </Box>
 
+            {/* 포맷은 고르는 것이 아니라 올린 파일이 정한다 — 서버가 바이트로
+                판별하므로(확장자 아님) 여기 값은 그 결과를 비출 뿐이다. */}
             <TextField
               select
               size="small"
               label={t('backgrounds.import.upload.format')}
-              value="DXF"
+              value={analysis?.source_format ?? 'DXF'}
               sx={{ maxWidth: 260 }}
               helperText={t('backgrounds.import.upload.formatHelp')}
             >
               <MenuItem value="DXF">DXF</MenuItem>
+              <MenuItem value="PNG">PNG</MenuItem>
               <MenuItem value="PDF" disabled>
                 PDF ({t('backgrounds.import.upload.laterFormat')})
-              </MenuItem>
-              <MenuItem value="PNG" disabled>
-                PNG ({t('backgrounds.import.upload.laterFormat')})
               </MenuItem>
             </TextField>
 
             <input
               ref={fileInput}
               type="file"
-              accept=".dxf"
+              accept=".dxf,.png"
               hidden
               onChange={(e) => {
                 void pickFile(e.target.files?.[0] ?? null);
@@ -774,6 +786,17 @@ export default function BackgroundImportWizard({
 
         {step === 'crs' && (
           <Stack spacing={2}>
+            {isRaster && analysis && (
+              <>
+                {/* 래스터는 매핑 단계를 건너뛰므로 미리보기가 여기 온다 — 축척을
+                    입력하는 동안 무엇을 재는 중인지 보여야 한다. */}
+                <Alert severity="info">{t('backgrounds.import.crs.rasterNotice')}</Alert>
+                <DrawingPreview
+                  importId={analysis.import_id}
+                  caption={t('backgrounds.import.mapping.preview')}
+                />
+              </>
+            )}
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField
@@ -1018,7 +1041,7 @@ export default function BackgroundImportWizard({
               <Button onClick={onClose}>{tc('action.cancel')}</Button>
               <Box sx={{ flex: 1 }} />
               <Button
-                onClick={() => setStep(STEPS[Math.max(0, stepIndex - 1)])}
+                onClick={() => setStep(steps[Math.max(0, stepIndex - 1)])}
                 disabled={stepIndex === 0}
               >
                 {t('backgrounds.import.back')}
@@ -1031,7 +1054,7 @@ export default function BackgroundImportWizard({
                 <Button
                   variant="contained"
                   disabled={step === 'upload' && !canLeaveUpload}
-                  onClick={() => setStep(STEPS[stepIndex + 1])}
+                  onClick={() => setStep(steps[stepIndex + 1])}
                 >
                   {t('backgrounds.import.next')}
                 </Button>

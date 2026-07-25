@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "背景",
     "filterPlaceholder": "按名称搜索…",
-    "deferredNotice": "通过导入 DXF 图纸发布背景版本。PDF/PNG 栅格导入即将推出。",
+    "deferredNotice": "导入 DXF 图纸或 PNG 图像以发布背景版本。PDF 导入即将推出。",
     "columns": {
       "name": "名称",
       "sourceType": "来源类型",
@@ -624,7 +624,7 @@
         "newNamePlaceholder": "例如：C 栋地下一层",
         "targetMap": "现有背景",
         "format": "来源格式",
-        "formatHelp": "栅格格式（PDF/PNG）导入将在后续提供",
+        "formatHelp": "格式由上传的文件决定。PDF 将在后续提供",
         "laterFormat": "即将推出",
         "dropTitle": "拖入文件，或点击选择",
         "dropSub": ".dxf",
@@ -660,6 +660,7 @@
         "custom": "自定义值",
         "unitScale": "手动输入",
         "unitScaleHelp": "取自 DXF 头信息 — 可按需修改",
+        "rasterNotice": "图像背景没有图层，因此跳过映射步骤。图像本身不携带比例尺，请在此设置 — 每像素米数（例如 0.05 = 每像素 5 厘米）。",
         "yAxis": "Y 轴方向",
         "yAxisUp": "向上递增",
         "yAxisDown": "向下递增",
