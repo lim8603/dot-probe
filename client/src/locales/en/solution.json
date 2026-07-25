@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "Backgrounds",
     "filterPlaceholder": "Search by name…",
-    "deferredNotice": "Shows registration details and published version lineage only. CAD/drawing/BIM import, tile preview, and the overlay editor are coming soon.",
+    "deferredNotice": "Import a DXF drawing to publish a background version. PDF/PNG raster import is coming soon.",
     "columns": {
       "name": "Name",
       "sourceType": "Source type",
@@ -584,11 +584,103 @@
       "sourceType": "Source type",
       "version": "Current version"
     },
+    "versions": {
+      "title": "Published background versions",
+      "loading": "Loading background versions…",
+      "error": "Failed to load background versions",
+      "empty": "No published background versions yet — import a drawing to create the first",
+      "version": "Version",
+      "hash": "Content hash",
+      "extent": "Site extent",
+      "tiles": "Tiles",
+      "tileSummary": "{{count}} (z0–z{{maxZoom}})",
+      "publishedAt": "Published"
+    },
+    "import": {
+      "action": "Import",
+      "title": "Import background",
+      "back": "Back",
+      "next": "Next",
+      "start": "Start import",
+      "target": {
+        "newPlaceholder": "New background",
+        "nextVersion": "{{name}} → new version"
+      },
+      "steps": {
+        "upload": "Upload file",
+        "mapping": "Layer mapping",
+        "crs": "Coordinate system",
+        "generate": "Generate"
+      },
+      "errors": {
+        "tooLarge": "File is too large (64 MB maximum)"
+      },
+      "upload": {
+        "mode": "Target",
+        "modeNew": "Create a new background",
+        "modeVersion": "New version of an existing background",
+        "newName": "Background name",
+        "targetMap": "Existing background",
+        "format": "Source format",
+        "formatHelp": "DXF only for now",
+        "laterFormat": "coming soon",
+        "dropTitle": "Drop a DXF file here, or click to choose",
+        "dropSub": "The upload is analyzed for its layer structure",
+        "replace": "Replace",
+        "layerCount": "{{count}} layers",
+        "detectedUnit": "Unit detected (×{{scale}})",
+        "unitlessDrawing": "Unitless drawing — set the scale in the next step"
+      },
+      "semantics": {
+        "structure": "Walls / structure",
+        "drawing": "Drawing",
+        "excluded": "Excluded"
+      },
+      "mapping": {
+        "layer": "DXF layer",
+        "entities": "Entities",
+        "semantic": "Import as",
+        "bulk": "Bulk assign",
+        "bulkTo": "Set the rest to {{semantic}}",
+        "bulkScope": "Bulk assignment only touches layers you have not classified yet — existing choices are kept."
+      },
+      "crs": {
+        "unitPreset": "Drawing unit",
+        "units": {
+          "mm": "Millimetres (mm → m)",
+          "cm": "Centimetres (cm → m)",
+          "m": "Metres (m)",
+          "inch": "Inches (in → m)",
+          "ft": "Feet (ft → m)"
+        },
+        "custom": "Custom value",
+        "unitScale": "Unit scale",
+        "unitScaleHelp": "How many metres one drawing unit is",
+        "yAxisDown": "Y axis increases downward",
+        "originX": "Origin offset X (m)",
+        "originY": "Origin offset Y (m)",
+        "extentPreview": "Estimated site extent",
+        "extentPreviewNote": "Preview only — the server derives the published extent from the non-excluded geometry.",
+        "fixedNotice": "This coordinate system is fixed to this background version. Every overlay coordinate in the editor follows it."
+      },
+      "generate": {
+        "tasks": {
+          "convert": "Convert drawing",
+          "tiles": "Render tile pyramid",
+          "hash": "Hash and register version"
+        },
+        "syncNote": "The server handles all three in a single request — per-step progress is a follow-up.",
+        "doneTitle": "Background version published",
+        "failedTitle": "Import failed",
+        "extent": "Site extent {{width}} m × {{height}} m",
+        "tiles": "{{count}} tiles (z0–z{{maxZoom}})"
+      }
+    },
     "lineage": {
-      "title": "Published version lineage",
+      "title": "World pack lineage",
       "loading": "Loading versions…",
       "error": "Failed to load versions",
-      "empty": "No published versions (world packs) yet",
+      "empty": "No published world packs yet",
       "hash": "Content hash",
       "publishedAt": "Published",
       "truncated": "Showing the latest 100 versions only"
@@ -691,6 +783,7 @@
       "link": "Link",
       "anchor": "Anchor",
       "equipment": "Equipment",
+      "coordinateElsewhere": "Coordinate system — set during background import (fixed to the published version)",
       "coordinate": "Coordinate system",
       "measure": "Measure",
       "comingSoon": "{{name}} — coming later"

@@ -63,6 +63,7 @@ import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
 import { useOverlayDocument } from './useOverlayDocument';
 import { useSolutionPin } from './useSolutionPin';
+import { useMapBackground } from './useMapBackground';
 
 /** probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용. */
 const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'bidirectional', 'no-stop'];
@@ -97,6 +98,7 @@ export default function LayoutEditorView() {
 
   const overlay = useOverlayDocument(id);
   const pin = useSolutionPin(id);
+  const background = useMapBackground(pin.mapId);
   const history = useEditorHistory();
   const { reset } = history;
   const equipmentTypes = useEquipmentTypeNames();
@@ -454,9 +456,14 @@ export default function LayoutEditorView() {
                   title={
                     entry.available
                       ? t(`layoutEditor.tools.${entry.id}`)
-                      : t('layoutEditor.tools.comingSoon', {
-                          name: t(`layoutEditor.tools.${entry.id}`),
-                        })
+                      : // 좌표계는 "후속 제공"이 아니라 **다른 화면 소관**이다:
+                        // CRS 는 배경 버전에 고정되고(ADR-028 §6) 배경은 편집기에서
+                        // 읽기 전용이라, 바꾸려면 기준정보에서 새 버전을 발행한다.
+                        entry.id === 'coordinate'
+                        ? t('layoutEditor.tools.coordinateElsewhere')
+                        : t('layoutEditor.tools.comingSoon', {
+                            name: t(`layoutEditor.tools.${entry.id}`),
+                          })
                   }
                 >
                   <span>
@@ -584,6 +591,19 @@ export default function LayoutEditorView() {
               tool={tool}
               readOnly={readOnly}
               visibility={visibility}
+              // 현장 범위와 바닥 타일은 발행된 배경 버전에서 온다(ADR-028).
+              // 아직 임포트 전이면 둘 다 없고, 캔버스가 기본 범위 +
+              // 플레이스홀더로 폴백한다.
+              extent={background.background?.extent}
+              backgroundTiles={
+                background.background && pin.mapId
+                  ? {
+                      mapId: pin.mapId,
+                      versionId: background.background.version.id,
+                      maxZoom: background.background.version.tile_max_zoom,
+                    }
+                  : undefined
+              }
               onSelect={setSelection}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}

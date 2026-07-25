@@ -122,4 +122,19 @@ export const apiClient = {
   /** POST 전이 액션용 putWithMeta 동형 — 서버가 전이 응답에도 ETag 를 싣는다(#101 ⑥). */
   postWithMeta: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>('POST', path, body, options),
+  /**
+   * 바이너리 GET — 배경 타일처럼 JSON 이 아닌 응답용(TASK-059B).
+   *
+   * 타일은 인증 뒤에 있어 `<img src>` 로 직접 못 받는다(헤더를 못 싣는다).
+   * OpenLayers 의 `tileLoadFunction` 이 이걸로 받아 objectURL 로 넘긴다.
+   */
+  getBlob: async (path: string, options: RequestOptions = {}): Promise<Blob> => {
+    const headers: Record<string, string> = { ...options.headers };
+    const token = tokenProvider();
+    if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
+    const url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
+    const response = await fetch(url, { method: 'GET', headers, signal: options.signal });
+    if (!response.ok) throw await toApiError(response);
+    return response.blob();
+  },
 };

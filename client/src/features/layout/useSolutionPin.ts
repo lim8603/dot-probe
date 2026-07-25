@@ -16,6 +16,8 @@ type BackgroundMap = components['schemas']['Map'];
 export interface SolutionPin {
   solutionName: string;
   lifecycle: string | null;
+  /** 핀한 배경의 id — 발행된 배경 버전(타일·extent)을 여는 키(ADR-028). */
+  mapId: string | null;
   mapName: string;
   shortHash: string;
   loading: boolean;
@@ -24,6 +26,7 @@ export interface SolutionPin {
 const EMPTY: SolutionPin = {
   solutionName: '',
   lifecycle: null,
+  mapId: null,
   mapName: '',
   shortHash: '',
   loading: true,
@@ -53,6 +56,7 @@ export function useSolutionPin(solutionId: string | undefined): SolutionPin {
         setPin({
           solutionName: solution.name,
           lifecycle: solution.lifecycle ?? null,
+          mapId: solution.map_id,
           mapName,
           shortHash: (solution.world_pack_hash ?? '').slice(0, 8),
           loading: false,

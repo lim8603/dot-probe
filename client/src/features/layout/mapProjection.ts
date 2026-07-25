@@ -47,14 +47,19 @@ export function pyramidResolutions(extent: Extent): number[] {
 }
 
 /**
- * 배경 래스터 타일용 그리드. 타일이 생기기 전까지 소비자는 없지만, 뷰 해상도와
- * 같은 배열에서 파생되므로 둘이 어긋날 수 없다.
+ * 배경 래스터 타일용 그리드. 뷰 해상도와 같은 배열에서 파생되므로 둘이 어긋날
+ * 수 없다.
+ *
+ * `maxZoom` 을 주면 그 레벨까지만 갖는 그리드가 된다 — 서버가 실제로 렌더한
+ * 깊이(`map_versions.tile_max_zoom`, ADR-028 §4)를 넘겨주면 OL 이 그보다 깊은
+ * 줌에서 마지막 레벨을 확대해 쓰고, 존재하지 않는 레벨을 요청하지 않는다.
  */
-export function createMapTileGrid(extent: Extent): TileGrid {
+export function createMapTileGrid(extent: Extent, maxZoom?: number): TileGrid {
+  const resolutions = pyramidResolutions(extent);
   return new TileGrid({
     extent,
     origin: [extent[0], extent[3]],
-    resolutions: pyramidResolutions(extent),
+    resolutions: maxZoom === undefined ? resolutions : resolutions.slice(0, maxZoom + 1),
     tileSize: TILE_SIZE,
   });
 }

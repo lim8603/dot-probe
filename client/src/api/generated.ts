@@ -7,6 +7,13 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AnalyzedLayer: {
+            /** Format: int32 */
+            entity_count: number;
+            name: string;
+            /** @description What this layer becomes unless the operator says otherwise. */
+            suggested_semantic: components["schemas"]["LayerSemantic"];
+        };
         /** @description One audit trail entry, as served by history endpoints. */
         AuditEntry: {
             action: string;
@@ -51,6 +58,36 @@ export interface components {
             role: string;
             username: string;
         };
+        /**
+         * @description Coordinate-reference parameters chosen in the import wizard, fixed to the
+         *     published background version (ADR-028 §6).
+         *
+         *     Application order is `scale, then flip, then offset`:
+         *     `x_m = raw_x * unit_scale + origin_x`,
+         *     `y_m = (if y_axis_down { -raw_y } else { raw_y }) * unit_scale + origin_y`.
+         *
+         *     The offset is expressed in **metres** (post-scale) because that is what the
+         *     operator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.
+         */
+        CrsParams: {
+            /**
+             * Format: double
+             * @description Eastward shift applied after scaling, in metres.
+             */
+            origin_x: number;
+            /**
+             * Format: double
+             * @description Northward shift applied after scaling, in metres.
+             */
+            origin_y: number;
+            /**
+             * Format: double
+             * @description Drawing unit → metre factor (e.g. `0.001` for a millimetre drawing).
+             */
+            unit_scale: number;
+            /** @description `true` when the source drawing's Y axis points down (screen convention). */
+            y_axis_down: boolean;
+        };
         DeployRequest: {
             /**
              * @description Device type the package is deployed to; must match the package's
@@ -78,6 +115,20 @@ export interface components {
              */
             schema?: unknown;
         };
+        /**
+         * @description Axis-aligned site extent in metres. Always a **derived** value (drawing
+         *     bounds through [`CrsParams`]), never client-supplied (ADR-028 §6).
+         */
+        Extent: {
+            /** Format: double */
+            max_x: number;
+            /** Format: double */
+            max_y: number;
+            /** Format: double */
+            min_x: number;
+            /** Format: double */
+            min_y: number;
+        };
         GenerateWorldPack: {
             description?: string | null;
             /** @description Optional `meta_mapping.json` content. */
@@ -86,6 +137,29 @@ export interface components {
             version?: string | null;
             /** @description The world IR (a `probe_world::WorldModel` shape). */
             world_ir: unknown;
+        };
+        /** @description Layer inventory answered by the staging step. */
+        ImportAnalysis: {
+            /**
+             * Format: double
+             * @description Metre factor implied by the drawing header, when it declares one.
+             */
+            detected_unit_scale?: number | null;
+            /**
+             * Format: uuid
+             * @description Handle for the staged upload; hand it back to publish.
+             */
+            import_id: string;
+            layers: components["schemas"]["AnalyzedLayer"][];
+            /**
+             * @description Drawing bounds in source units — lets the wizard preview the resulting
+             *     extent while the operator is still adjusting the scale.
+             */
+            source_bounds: components["schemas"]["Extent"];
+            source_filename: string;
+            source_format: string;
+            /** Format: int64 */
+            source_size_bytes: number;
         };
         InstructionStep: {
             /** Format: uuid */
@@ -111,6 +185,26 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        LayerAssignment: {
+            layer: string;
+            semantic: components["schemas"]["LayerSemantic"];
+        };
+        /** @description One layer's classification, as stored on the published version. */
+        LayerMapping: {
+            /** Format: int32 */
+            entity_count: number;
+            layer: string;
+            semantic: components["schemas"]["LayerSemantic"];
+        };
+        /**
+         * @description How a DXF layer is brought into the background (ADR-028 §5).
+         *
+         *     `Drawing` is the deliberate default for unmapped layers: a layer nobody
+         *     classified should still be *visible* but must never silently become
+         *     non-drivable geometry.
+         * @enum {string}
+         */
+        LayerSemantic: "structure" | "drawing" | "excluded";
         Map: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
@@ -126,6 +220,43 @@ export interface components {
             updated_at: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A published background version. */
+        MapVersion: {
+            content_hash: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            crs: components["schemas"]["CrsParams"];
+            extent: components["schemas"]["Extent"];
+            /** Format: uuid */
+            id: string;
+            layer_mapping: components["schemas"]["LayerMapping"][];
+            /** Format: uuid */
+            map_id: string;
+            source_filename: string;
+            source_format: string;
+            /** Format: int64 */
+            source_size_bytes: number;
+            storage_path: string;
+            /** Format: int32 */
+            tile_count: number;
+            /**
+             * Format: int32
+             * @description Deepest level actually rendered. The client truncates its tile source at
+             *     this level and over-zooms it, instead of requesting levels that were
+             *     never produced.
+             */
+            tile_max_zoom: number;
+            /** Format: int32 */
+            tile_min_zoom: number;
+            /**
+             * Format: int32
+             * @description Lineage number shown to operators (`v4 @a1b2c3d4`). Distinct from
+             *     `maps.version`, which is the catalog row's optimistic-lock counter.
+             */
+            version_no: number;
         };
         Organization: {
             code?: string | null;
@@ -232,6 +363,22 @@ export interface components {
             replay_passed: boolean;
             /** Format: uuid */
             solution_id: string;
+        };
+        /** @description Publish request: which staged upload, how its layers map, and the CRS. */
+        PublishMapVersion: {
+            crs: components["schemas"]["CrsParams"];
+            /** Format: uuid */
+            import_id: string;
+            /**
+             * @description Layers the operator classified. Layers left out default to
+             *     [`LayerSemantic::default_for_unmapped`].
+             */
+            layer_mapping?: components["schemas"]["LayerAssignment"][];
+            /**
+             * @description Original upload name, echoed back from the staging response. Metadata
+             *     only — it is sanitized to a bare file name before storage.
+             */
+            source_filename?: string | null;
         };
         RobotInstance: {
             capabilities_override?: unknown;

@@ -5,9 +5,9 @@
  * 해상도 배열이다 — `mapProjection.ts` 참조. 편집은 OL 내장 `Draw`/`Modify`/
  * `Snap` 을 쓴다(외부 플러그인 없음 — ADR-023 결정 요인).
  *
- * 배경은 지금 **플레이스홀더 벡터**(현장 경계 + 벽 몇 개)다. 서버 타일 생성
- * 파이프라인이 생기면 이 레이어만 `TileLayer` + `createMapTileGrid()` 로
- * 바뀌고 나머지는 그대로다.
+ * 배경은 **발행된 배경 버전의 서버 타일**(ADR-028)이다. 아직 임포트되지 않은
+ * 배경에서는 종전 플레이스홀더 벡터(현장 경계 + 벽 몇 개)로 폴백한다 — 임포트
+ * 전에도 편집기가 열려야 하기 때문이다.
  *
  * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: 존·노드·앵커·장비 피처는
  * `renderKey` 가 바뀐 렌더에서만 다시 만든다 — 드래그 직후에는 OL 이 이미
@@ -23,7 +23,11 @@ import View from 'ol/View';
 import Feature from 'ol/Feature';
 import { LineString, Point, Polygon } from 'ol/geom';
 import VectorLayer from 'ol/layer/Vector';
+import TileLayer from 'ol/layer/Tile';
 import VectorSource from 'ol/source/Vector';
+import TileImage from 'ol/source/TileImage';
+import TileState from 'ol/TileState';
+import type ImageTile from 'ol/ImageTile';
 import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
@@ -32,9 +36,11 @@ import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from '
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
 
+import { apiClient } from '../../api/client';
 import {
   DEFAULT_SITE_EXTENT,
   createMapProjection,
+  createMapTileGrid,
   extentCenter,
   pyramidResolutions,
 } from './mapProjection';
@@ -64,6 +70,14 @@ export interface EditorSelection {
 
 export type PlaceKind = 'node' | 'anchor' | 'equipment';
 
+/** 어느 배경 버전의 타일을 어느 깊이까지 깔지. */
+export interface BackgroundTileSource {
+  mapId: string;
+  versionId: string;
+  /** 서버가 실제로 렌더한 최심 레벨 — 그 아래는 OL 이 확대해 쓴다. */
+  maxZoom: number;
+}
+
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
   selection: EditorSelection | null;
@@ -72,6 +86,11 @@ export interface LayoutCanvasProps {
   readOnly: boolean;
   visibility: Record<OverlayLayerKey, boolean>;
   extent?: Extent;
+  /**
+   * 발행된 배경 버전의 타일 소스 (ADR-028). 없으면 플레이스홀더 벡터로
+   * 폴백한다 — 임포트 전 배경에서도 편집기는 열려야 한다.
+   */
+  backgroundTiles?: BackgroundTileSource;
   onSelect?: (selection: EditorSelection | null) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
@@ -124,6 +143,7 @@ export default function LayoutCanvas({
   readOnly,
   visibility,
   extent = DEFAULT_SITE_EXTENT,
+  backgroundTiles,
   onSelect,
   onDrawZone,
   onReshapeZone,
@@ -149,6 +169,8 @@ export default function LayoutCanvas({
     measure: VectorSource;
   } | null>(null);
   const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
+  const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
+  const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
 
   // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
   // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
@@ -223,6 +245,12 @@ export default function LayoutCanvas({
     layersRef.current = overlayLayers;
 
     const resolutions = pyramidResolutions(extent);
+    // 배경 타일은 항상 최하단에 둔다. 소스는 발행된 버전이 있을 때만 채운다.
+    const tileLayer = new TileLayer({ className: 'probe-background-tiles' });
+    tileLayerRef.current = tileLayer;
+    const placeholderLayer = new VectorLayer({ source: sources.background });
+    placeholderLayerRef.current = placeholderLayer;
+
     const map = new OlMap({
       target: container,
       controls: [
@@ -238,7 +266,8 @@ export default function LayoutCanvas({
         }),
       ],
       layers: [
-        new VectorLayer({ source: sources.background }),
+        tileLayer,
+        placeholderLayer,
         overlayLayers.zones,
         overlayLayers.links,
         overlayLayers.nodes,
@@ -311,12 +340,57 @@ export default function LayoutCanvas({
     };
   }, [extent, setPendingLink]);
 
-  // 배경 플레이스홀더.
+  // 발행된 배경 버전의 타일 (ADR-028).
+  useEffect(() => {
+    const layer = tileLayerRef.current;
+    if (!layer) return undefined;
+    if (!backgroundTiles) {
+      layer.setSource(null);
+      return undefined;
+    }
+
+    const { mapId, versionId, maxZoom } = backgroundTiles;
+    // 그리드 깊이는 **서버가 실제로 렌더한 레벨**까지다 — 그보다 깊은 줌에서는
+    // OL 이 마지막 레벨을 확대해 쓰고, 존재하지 않는 레벨을 요청하지 않는다
+    // (서버는 그런 요청에도 투명 타일을 주지만 왕복이 낭비다).
+    const source = new TileImage({
+      projection: createMapProjection(extent),
+      tileGrid: createMapTileGrid(extent, maxZoom),
+      tileUrlFunction: ([z, x, y]) =>
+        `/maps/${mapId}/versions/${versionId}/tiles/${z}/${x}/${y}`,
+      // 타일은 인증 뒤에 있다 — `<img src>` 로는 Bearer 를 못 싣는다. 직접
+      // fetch 해서 objectURL 로 넘기고, 로드가 끝나면 즉시 회수한다.
+      tileLoadFunction: (tile, src) => {
+        const image = (tile as ImageTile).getImage() as HTMLImageElement;
+        void apiClient
+          .getBlob(src)
+          .then((blob) => {
+            const objectUrl = URL.createObjectURL(blob);
+            image.onload = () => URL.revokeObjectURL(objectUrl);
+            image.onerror = () => URL.revokeObjectURL(objectUrl);
+            image.src = objectUrl;
+          })
+          .catch(() => tile.setState(TileState.ERROR));
+      },
+    });
+    layer.setSource(source);
+    return () => {
+      layer.setSource(null);
+      source.dispose();
+    };
+  }, [backgroundTiles, extent]);
+
+  // 배경 플레이스홀더 — 아직 임포트되지 않은 배경에서만 보인다.
   useEffect(() => {
     const map = mapRef.current;
     const source = sourcesRef.current?.background;
-    if (!map || !source) return;
-    const layer = map.getLayers().item(0) as VectorLayer<VectorSource>;
+    const layer = placeholderLayerRef.current;
+    if (!map || !source || !layer) return;
+    layer.setVisible(!backgroundTiles);
+    if (backgroundTiles) {
+      source.clear();
+      return;
+    }
 
     const [minX, minY, maxX, maxY] = extent;
     const inset = 40;
@@ -356,7 +430,7 @@ export default function LayoutCanvas({
         }),
       }),
     );
-  }, [extent, theme.palette.mode]);
+  }, [backgroundTiles, extent, theme.palette.mode]);
 
   // 레이어 가시성 — 패널 토글을 그대로 반영한다.
   useEffect(() => {
@@ -713,6 +787,11 @@ export default function LayoutCanvas({
         '& .ol-overviewmap-box': {
           border: `1.5px solid ${theme.palette.primary.main}`,
         },
+        // 배경 타일은 한 벌만 렌더된다(콘텐츠 해시가 테마별로 갈리면 안 된다).
+        // 어두운 테마에서는 그 한 벌을 반전해 어두운 바닥 위에서도 읽히게 한다.
+        ...(theme.palette.mode === 'dark' && {
+          '& .probe-background-tiles': { filter: 'invert(1) hue-rotate(180deg)' },
+        }),
       }}
     />
   );

@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "배경",
     "filterPlaceholder": "이름으로 검색…",
-    "deferredNotice": "등록정보와 발행 버전 계보만 표시합니다. CAD/도면/BIM 임포트·타일 미리보기·오버레이 편집기는 준비 중입니다.",
+    "deferredNotice": "DXF 임포트로 배경 버전을 발행합니다. PDF·PNG 래스터 임포트는 준비 중입니다.",
     "columns": {
       "name": "명칭",
       "sourceType": "소스 종류",
@@ -584,11 +584,103 @@
       "sourceType": "소스 종류",
       "version": "현재 버전"
     },
+    "versions": {
+      "title": "발행 배경 버전",
+      "loading": "배경 버전을 불러오는 중…",
+      "error": "배경 버전을 불러오지 못했습니다",
+      "empty": "발행된 배경 버전이 없습니다 — 임포트로 첫 버전을 만드세요",
+      "version": "버전",
+      "hash": "콘텐츠 해시",
+      "extent": "현장 범위",
+      "tiles": "타일",
+      "tileSummary": "{{count}}장 (z0~z{{maxZoom}})",
+      "publishedAt": "발행일"
+    },
+    "import": {
+      "action": "임포트",
+      "title": "배경 임포트",
+      "back": "이전",
+      "next": "다음",
+      "start": "임포트 시작",
+      "target": {
+        "newPlaceholder": "새 배경",
+        "nextVersion": "{{name}} → 새 버전 생성"
+      },
+      "steps": {
+        "upload": "파일 업로드",
+        "mapping": "레이어 매핑",
+        "crs": "좌표계",
+        "generate": "생성"
+      },
+      "errors": {
+        "tooLarge": "파일이 너무 큽니다 (최대 64 MB)"
+      },
+      "upload": {
+        "mode": "대상",
+        "modeNew": "새 배경 만들기",
+        "modeVersion": "기존 배경의 새 버전",
+        "newName": "배경 이름",
+        "targetMap": "기존 배경",
+        "format": "소스 포맷",
+        "formatHelp": "현재 DXF 만 지원합니다",
+        "laterFormat": "후속 제공",
+        "dropTitle": "DXF 파일을 끌어다 놓거나 클릭해 선택",
+        "dropSub": "업로드하면 레이어 구조를 분석합니다",
+        "replace": "교체",
+        "layerCount": "레이어 {{count}}개",
+        "detectedUnit": "단위 자동 감지 (×{{scale}})",
+        "unitlessDrawing": "단위 미지정 도면 — 다음 단계에서 지정"
+      },
+      "semantics": {
+        "structure": "벽·구조물",
+        "drawing": "도면",
+        "excluded": "제외"
+      },
+      "mapping": {
+        "layer": "DXF 레이어",
+        "entities": "엔티티 수",
+        "semantic": "반입 구분",
+        "bulk": "일괄 지정",
+        "bulkTo": "나머지 모두 {{semantic}}(으)로",
+        "bulkScope": "일괄 지정은 아직 손대지 않은 레이어에만 적용됩니다 — 이미 지정한 매핑은 유지됩니다."
+      },
+      "crs": {
+        "unitPreset": "도면 단위",
+        "units": {
+          "mm": "밀리미터 (mm → m)",
+          "cm": "센티미터 (cm → m)",
+          "m": "미터 (m)",
+          "inch": "인치 (in → m)",
+          "ft": "피트 (ft → m)"
+        },
+        "custom": "직접 입력값",
+        "unitScale": "단위 스케일",
+        "unitScaleHelp": "도면 1단위 = 몇 m 인가",
+        "yAxisDown": "Y축이 아래로 증가",
+        "originX": "원점 오프셋 X (m)",
+        "originY": "원점 오프셋 Y (m)",
+        "extentPreview": "예상 현장 범위",
+        "extentPreviewNote": "미리보기입니다 — 실제 범위는 제외 레이어를 뺀 기하로 서버가 산출합니다.",
+        "fixedNotice": "이 좌표계는 이 배경 버전에 고정됩니다. 편집기의 모든 오버레이 좌표가 이 기준을 따릅니다."
+      },
+      "generate": {
+        "tasks": {
+          "convert": "도면 변환",
+          "tiles": "타일 피라미드 생성",
+          "hash": "해시 계산·버전 등록"
+        },
+        "syncNote": "서버가 세 단계를 한 번의 요청으로 처리합니다 — 단계별 진행 표시는 후속 제공입니다.",
+        "doneTitle": "배경 버전을 발행했습니다",
+        "failedTitle": "임포트에 실패했습니다",
+        "extent": "현장 범위 {{width}} m × {{height}} m",
+        "tiles": "타일 {{count}}장 (z0~z{{maxZoom}})"
+      }
+    },
     "lineage": {
-      "title": "발행 버전 계보",
+      "title": "월드팩 계보",
       "loading": "버전을 불러오는 중…",
       "error": "버전 목록을 불러오지 못했습니다",
-      "empty": "발행된 버전(월드팩)이 없습니다",
+      "empty": "발행된 월드팩이 없습니다",
       "hash": "콘텐츠 해시",
       "publishedAt": "발행일",
       "truncated": "최근 100개 버전만 표시합니다"
@@ -691,6 +783,7 @@
       "link": "링크",
       "anchor": "앵커",
       "equipment": "장비",
+      "coordinateElsewhere": "좌표계 — 기준정보 > 배경 임포트에서 설정합니다 (배경 버전에 고정)",
       "coordinate": "좌표계",
       "measure": "측정",
       "comingSoon": "{{name}} — 후속 제공"

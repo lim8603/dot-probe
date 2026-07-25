@@ -572,7 +572,7 @@
   "backgrounds": {
     "title": "背景",
     "filterPlaceholder": "按名称搜索…",
-    "deferredNotice": "仅显示注册信息和已发布版本谱系。CAD/图纸/BIM 导入、瓦片预览和叠加层编辑器即将推出。",
+    "deferredNotice": "通过导入 DXF 图纸发布背景版本。PDF/PNG 栅格导入即将推出。",
     "columns": {
       "name": "名称",
       "sourceType": "来源类型",
@@ -584,11 +584,103 @@
       "sourceType": "来源类型",
       "version": "当前版本"
     },
+    "versions": {
+      "title": "已发布背景版本",
+      "loading": "正在加载背景版本…",
+      "error": "加载背景版本失败",
+      "empty": "尚无已发布背景版本 — 请导入图纸创建第一个版本",
+      "version": "版本",
+      "hash": "内容哈希",
+      "extent": "现场范围",
+      "tiles": "瓦片",
+      "tileSummary": "{{count}} 个（z0–z{{maxZoom}}）",
+      "publishedAt": "发布时间"
+    },
+    "import": {
+      "action": "导入",
+      "title": "导入背景",
+      "back": "上一步",
+      "next": "下一步",
+      "start": "开始导入",
+      "target": {
+        "newPlaceholder": "新背景",
+        "nextVersion": "{{name}} → 生成新版本"
+      },
+      "steps": {
+        "upload": "上传文件",
+        "mapping": "图层映射",
+        "crs": "坐标系",
+        "generate": "生成"
+      },
+      "errors": {
+        "tooLarge": "文件过大（最大 64 MB）"
+      },
+      "upload": {
+        "mode": "目标",
+        "modeNew": "创建新背景",
+        "modeVersion": "现有背景的新版本",
+        "newName": "背景名称",
+        "targetMap": "现有背景",
+        "format": "来源格式",
+        "formatHelp": "目前仅支持 DXF",
+        "laterFormat": "即将推出",
+        "dropTitle": "拖入 DXF 文件，或点击选择",
+        "dropSub": "上传后将分析图层结构",
+        "replace": "替换",
+        "layerCount": "{{count}} 个图层",
+        "detectedUnit": "已识别单位（×{{scale}}）",
+        "unitlessDrawing": "图纸未指定单位 — 请在下一步设置"
+      },
+      "semantics": {
+        "structure": "墙体·结构",
+        "drawing": "图纸",
+        "excluded": "排除"
+      },
+      "mapping": {
+        "layer": "DXF 图层",
+        "entities": "实体数",
+        "semantic": "导入方式",
+        "bulk": "批量指定",
+        "bulkTo": "其余全部设为{{semantic}}",
+        "bulkScope": "批量指定只作用于尚未分类的图层 — 已有选择保持不变。"
+      },
+      "crs": {
+        "unitPreset": "图纸单位",
+        "units": {
+          "mm": "毫米（mm → m）",
+          "cm": "厘米（cm → m）",
+          "m": "米（m）",
+          "inch": "英寸（in → m）",
+          "ft": "英尺（ft → m）"
+        },
+        "custom": "自定义值",
+        "unitScale": "单位比例",
+        "unitScaleHelp": "图纸 1 单位等于多少米",
+        "yAxisDown": "Y 轴向下递增",
+        "originX": "原点偏移 X（m）",
+        "originY": "原点偏移 Y（m）",
+        "extentPreview": "预计现场范围",
+        "extentPreviewNote": "仅为预览 — 实际范围由服务器基于未排除的几何图形计算。",
+        "fixedNotice": "该坐标系固定于此背景版本。编辑器中所有叠加层坐标均以此为准。"
+      },
+      "generate": {
+        "tasks": {
+          "convert": "转换图纸",
+          "tiles": "生成瓦片金字塔",
+          "hash": "计算哈希并注册版本"
+        },
+        "syncNote": "服务器在单个请求中完成这三步 — 分步进度为后续功能。",
+        "doneTitle": "背景版本已发布",
+        "failedTitle": "导入失败",
+        "extent": "现场范围 {{width}} m × {{height}} m",
+        "tiles": "瓦片 {{count}} 个（z0–z{{maxZoom}}）"
+      }
+    },
     "lineage": {
-      "title": "已发布版本谱系",
+      "title": "World pack 谱系",
       "loading": "正在加载版本…",
       "error": "加载版本列表失败",
-      "empty": "尚无已发布版本（world pack）",
+      "empty": "尚无已发布的 world pack",
       "hash": "内容哈希",
       "publishedAt": "发布时间",
       "truncated": "仅显示最近 100 个版本"
@@ -691,6 +783,7 @@
       "link": "链路",
       "anchor": "锚点",
       "equipment": "设备",
+      "coordinateElsewhere": "坐标系 — 在基准信息 > 背景导入中设置（固定于该背景版本）",
       "coordinate": "坐标系",
       "measure": "测量",
       "comingSoon": "{{name}} — 后续提供"

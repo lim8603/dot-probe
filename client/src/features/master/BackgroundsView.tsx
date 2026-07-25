@@ -1,10 +1,11 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
   Alert,
   Box,
+  Button,
   Divider,
   Paper,
   Stack,
@@ -17,6 +18,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { UploadFile as UploadIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -27,6 +29,8 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { useWorldPacks } from '../solution/useWorldPacks';
+import { useMapVersions } from './useMapVersions';
+import BackgroundImportWizard from './BackgroundImportWizard';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 
@@ -46,6 +50,87 @@ const EMPTY_FORM: BackgroundFormValues = {
   cad_source_type: '',
   cad_source_filename: '',
 };
+
+/**
+ * 선택된 배경의 **발행 버전(MapVersion)** 계보 — 임포트가 만들어내는 축
+ * (ADR-028). 아래 월드팩 계보와는 다른 층이다: 이건 배경 자체의 발행 단위
+ * (원본 + 레이어 매핑 + CRS + 타일)이고, 월드팩은 합성 IR 산출물이다.
+ */
+function BackgroundMapVersions({ mapId, reloadKey }: { mapId: string; reloadKey: number }) {
+  const { t, i18n } = useTranslation('solution');
+  const { versions, loading, error, truncated, refresh } = useMapVersions(mapId);
+  const [seenKey, setSeenKey] = useState(reloadKey);
+
+  // 발행 직후 부모가 키를 올리면 계보를 다시 읽는다.
+  if (reloadKey !== seenKey) {
+    setSeenKey(reloadKey);
+    refresh();
+  }
+
+  if (loading) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {t('backgrounds.versions.loading')}
+      </Typography>
+    );
+  }
+  if (error) {
+    return (
+      <Typography variant="body2" color="error">
+        {t('backgrounds.versions.error')}
+      </Typography>
+    );
+  }
+  if (versions.length === 0) {
+    return (
+      <Typography variant="body2" color="text.disabled">
+        {t('backgrounds.versions.empty')}
+      </Typography>
+    );
+  }
+
+  return (
+    <>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell width={80}>{t('backgrounds.versions.version')}</TableCell>
+            <TableCell>{t('backgrounds.versions.hash')}</TableCell>
+            <TableCell width={160}>{t('backgrounds.versions.extent')}</TableCell>
+            <TableCell width={120}>{t('backgrounds.versions.tiles')}</TableCell>
+            <TableCell width={200}>{t('backgrounds.versions.publishedAt')}</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {versions.map((version) => (
+            <TableRow key={version.id}>
+              <TableCell sx={{ fontFamily: 'monospace' }}>v{version.version_no}</TableCell>
+              <TableCell sx={{ fontFamily: 'monospace', fontSize: 13 }}>
+                {version.content_hash.slice(0, 16)}…
+              </TableCell>
+              <TableCell>
+                {(version.extent.max_x - version.extent.min_x).toFixed(1)} ×{' '}
+                {(version.extent.max_y - version.extent.min_y).toFixed(1)} m
+              </TableCell>
+              <TableCell>
+                {t('backgrounds.versions.tileSummary', {
+                  count: version.tile_count,
+                  maxZoom: version.tile_max_zoom,
+                })}
+              </TableCell>
+              <TableCell>{new Date(version.created_at).toLocaleString(i18n.language)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {truncated && (
+        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+          {t('backgrounds.lineage.truncated')}
+        </Typography>
+      )}
+    </>
+  );
+}
 
 /** 선택된 배경의 발행 버전(월드팩) 계보 — 읽기 전용 서브컴포넌트. */
 function BackgroundVersionLineage({ mapId }: { mapId: string }) {
@@ -128,6 +213,11 @@ export default function BackgroundsView() {
     selectedId,
     toggle: toggleSelected,
   } = useMasterDetailSelection(crud.items);
+
+  const [wizardOpen, setWizardOpen] = useState(false);
+  // 위저드를 열 때마다 리마운트해 이전 진행 상태가 새 임포트에 남지 않게 한다.
+  const [wizardSeq, setWizardSeq] = useState(0);
+  const [versionsReloadKey, setVersionsReloadKey] = useState(0);
 
   const formSchema = useMemo(
     () =>
@@ -224,6 +314,22 @@ export default function BackgroundsView() {
         {t('backgrounds.deferredNotice')}
       </Alert>
 
+      {wizardOpen && (
+        <BackgroundImportWizard
+          // 열 때마다 새로 시작한다 — 리셋 effect 대신 리마운트(J4 선례).
+          key={`import-${wizardSeq}`}
+          open
+          maps={crud.items}
+          initialMapId={selectedId ? String(selectedId) : null}
+          onClose={() => setWizardOpen(false)}
+          onPublished={() => {
+            // 카탈로그 행(소스 종류·파일명·version)이 발행으로 갱신된다.
+            crud.refresh();
+            setVersionsReloadKey((key) => key + 1);
+          }}
+        />
+      )}
+
       <CrudTable
         title={t('backgrounds.title')}
         columns={columns}
@@ -234,11 +340,26 @@ export default function BackgroundsView() {
         onRowClick={toggleSelected}
         selectedRowId={selectedId}
         toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('backgrounds.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
-          />
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField
+              size="small"
+              placeholder={t('backgrounds.filterPlaceholder')}
+              onChange={(e) => onNameFilterChange(e.target.value.trim())}
+            />
+            {canWrite && (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<UploadIcon />}
+                onClick={() => {
+                  setWizardSeq((seq) => seq + 1);
+                  setWizardOpen(true);
+                }}
+              >
+                {t('backgrounds.import.action')}
+              </Button>
+            )}
+          </Stack>
         }
         onAdd={canWrite ? edit.openCreate : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
@@ -263,6 +384,16 @@ export default function BackgroundsView() {
               {t('backgrounds.detail.version')}: {selectedBackground.version}
             </Typography>
           </Stack>
+
+          <Divider sx={{ my: 2 }} />
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>
+            {t('backgrounds.versions.title')}
+          </Typography>
+          <BackgroundMapVersions
+            key={`versions-${selectedBackground.id}`}
+            mapId={selectedBackground.id}
+            reloadKey={versionsReloadKey}
+          />
 
           <Divider sx={{ my: 2 }} />
           <Typography variant="subtitle2" sx={{ mb: 1 }}>
