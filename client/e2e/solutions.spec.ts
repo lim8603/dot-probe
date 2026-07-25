@@ -58,6 +58,36 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
   await expect(page.getByText(`배경 ${mapName}`)).toBeVisible();
 
+  // ── 승격 전 오버레이 시드 ────────────────────────────────────────────────
+  // A3(#106) 이후 Layout Integrity 는 핀 팩뿐 아니라 **저장된 오버레이의 구조
+  // 재검증**까지 요구한다 — 레이아웃이 비어 있는 솔루션은 라이브로 못 간다.
+  // (이 규칙이 들어온 #106 은 E2E 를 돌리지 않아 여기서 #107 에 표면화됐다.)
+  const solList = (await (
+    await request.get(`/api/v1/solutions?filter[name]=${encodeURIComponent(solName)}`, auth)
+  ).json()) as { items: Array<{ id: string }> };
+  expect(solList.items.length).toBe(1);
+  const overlayRes = await request.put(`/api/v1/solutions/${solList.items[0].id}/overlay`, {
+    ...auth,
+    // 봉투는 `{ data: {...} }` 다 (#106 에서 시드가 틀렸던 지점).
+    data: {
+      data: {
+        zones: [
+          {
+            id: 'z1',
+            name: 'work-area',
+            taxonomy: 'work',
+            polygon: [
+              [0, 0],
+              [1, 0],
+              [1, 1],
+            ],
+          },
+        ],
+      },
+    },
+  });
+  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+
   // ── Promotion Gate(J6): 체크리스트 → 승격 실행 → Live ────────────────────
   await page.getByRole('button', { name: '승격', exact: true }).click();
   await expect(dialog.getByText('검증 체크리스트')).toBeVisible();

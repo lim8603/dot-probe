@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
 
@@ -8,8 +9,10 @@ import { apiToken, rowByName } from './helpers';
  * 커버 흐름: 이연 안내 배너 확인 → 명칭 필수 검증 → 생성(명칭·소스 종류) → 행
  * 등장 → 편집(명칭 변경) → API 로 값 결속 확인 → 삭제 → 행 소멸.
  *
- * 스코프 = 등록정보 + 발행 버전 계보만(임포트·미리보기·편집기 이연) — 배너로
- * 명시. 데이터소스 = `/maps` (ADR-024 명명).
+ * 두 번째 스펙 = **배경 임포트 위저드**(ADR-028, TASK-059B 스트림 B): 4단계를
+ * 실제로 통과해 배경 버전을 발행하고, 계보와 타일이 실제로 생겼는지 확인한다.
+ *
+ * 데이터소스 = `/maps` · `/map-imports` · `/maps/{id}/versions` (ADR-024 명명).
  */
 
 test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속', async ({ page, request }) => {
@@ -18,8 +21,8 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   await page.goto('/master/backgrounds');
   await expect(page.getByRole('heading', { name: '배경' })).toBeVisible();
 
-  // ── 이연 안내 배너 ────────────────────────────────────────────────────────
-  await expect(page.getByText('CAD/도면/BIM 임포트', { exact: false })).toBeVisible();
+  // ── 안내 배너 (DXF 는 지원, 래스터는 이연) ────────────────────────────────
+  await expect(page.getByText('PDF·PNG 래스터 임포트', { exact: false })).toBeVisible();
 
   const dialog = page.getByRole('dialog');
 
@@ -60,12 +63,94 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   expect(body.items.length).toBe(1);
   expect(body.items[0]).toMatchObject({ name: renamed, cad_source_type: 'DXF' });
 
-  // ── 선택 시 버전 계보 패널 노출 (발행 버전은 없음) ────────────────────────
+  // ── 선택 시 계보 패널 2종 노출 (아직 발행분 없음) ─────────────────────────
   await rowByName(page, renamed).getByRole('gridcell', { name: renamed, exact: true }).click();
-  await expect(page.getByRole('heading', { name: '발행 버전 계보' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '발행 배경 버전' })).toBeVisible();
+  await expect(page.getByText('발행된 배경 버전이 없습니다', { exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '월드팩 계보' })).toBeVisible();
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────
   await rowByName(page, renamed).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, renamed)).toHaveCount(0);
+});
+
+test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌표계 → 발행', async ({
+  page,
+  request,
+}) => {
+  const name = `e2e-import-${Date.now()}`;
+  const fixture = fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url));
+
+  await page.goto('/master/backgrounds');
+  const dialog = page.getByRole('dialog');
+
+  // ── ① 업로드 ──────────────────────────────────────────────────────────────
+  await page.getByRole('button', { name: '임포트' }).click();
+  // DialogTitle(h2)이 제목 Typography(h6)를 감싸 같은 이름이 2개 잡힌다 — exact 로 고른다.
+  await expect(dialog.getByRole('heading', { name: '배경 임포트', exact: true })).toBeVisible();
+  await dialog.getByLabel('배경 이름').fill(name);
+  // 파일 선택 input 은 숨겨져 있다 — 드롭존 대신 input 에 직접 넣는다.
+  await dialog.locator('input[type="file"]').setInputFiles(fixture);
+
+  // 스테이징 응답이 도착하면 파일 카드로 바뀌고, 헤더의 단위(mm)가 읽힌다.
+  await expect(dialog.getByText('site-plan.dxf')).toBeVisible();
+  await expect(dialog.getByText('레이어 2개', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: '다음' }).click();
+
+  // ── ② 레이어 매핑 ────────────────────────────────────────────────────────
+  const wallsRow = dialog.getByRole('row').filter({ hasText: 'WALLS' });
+  await expect(wallsRow).toBeVisible();
+  // 미매핑 기본값은 '도면' — 벽으로 조용히 승격되지 않는다(ADR-028 §5).
+  await expect(dialog.getByText('벽·구조물 0', { exact: false })).toBeVisible();
+  await wallsRow.getByRole('combobox').click();
+  await page.getByRole('option', { name: '벽·구조물' }).click();
+  await expect(dialog.getByText('벽·구조물 1', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: '다음' }).click();
+
+  // ── ③ 좌표계 ─────────────────────────────────────────────────────────────
+  // $INSUNITS=4(mm) 를 읽어 스케일이 프리필된다 → 10 m × 6 m 예상 범위.
+  await expect(dialog.getByText('10.0 m × 6.0 m')).toBeVisible();
+  await dialog.getByRole('button', { name: '임포트 시작' }).click();
+
+  // ── ④ 생성 ───────────────────────────────────────────────────────────────
+  await expect(dialog.getByText('배경 버전을 발행했습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('현장 범위 10.0 m × 6.0 m')).toBeVisible();
+  // 헤더의 X(aria-label 닫기)와 하단 버튼이 같은 접근성 이름을 갖는다 — 하단 것.
+  await dialog.getByRole('button', { name: '닫기' }).last().click();
+  await expect(dialog).toBeHidden();
+
+  // ── 계보에 발행 버전이 올라온다 ───────────────────────────────────────────
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
+  await expect(page.getByRole('heading', { name: '발행 배경 버전' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'v1' })).toBeVisible();
+
+  // ── 타일이 실제로 서빙된다 (z0 = 현장 전체 1장) ───────────────────────────
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const maps = (await (
+    await request.get(`/api/v1/maps?filter[name]=${encodeURIComponent(name)}`, auth)
+  ).json()) as { items: Array<{ id: string; cad_source_type: string }> };
+  expect(maps.items.length).toBe(1);
+  // 카탈로그 행이 발행을 반영한다.
+  expect(maps.items[0].cad_source_type).toBe('DXF');
+  const mapId = maps.items[0].id;
+
+  const versions = (await (
+    await request.get(`/api/v1/maps/${mapId}/versions`, auth)
+  ).json()) as { items: Array<{ id: string; tile_count: number }> };
+  expect(versions.items.length).toBe(1);
+  expect(versions.items[0].tile_count).toBeGreaterThan(0);
+
+  const tile = await request.get(
+    `/api/v1/maps/${mapId}/versions/${versions.items[0].id}/tiles/0/0/0`,
+    auth,
+  );
+  expect(tile.ok()).toBeTruthy();
+  expect(tile.headers()['content-type']).toBe('image/png');
+
+  // ── 정리 ─────────────────────────────────────────────────────────────────
+  await request.delete(`/api/v1/maps/${mapId}`, auth);
 });
