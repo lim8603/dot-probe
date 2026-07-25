@@ -22,6 +22,7 @@ pub struct RobotSession {
     event_rx: Receiver<RobotTaskEvent>,
     snapshot: RobotSnapshot,
     consecutive_failures: u32,
+    serial_number: Option<String>,
 }
 
 impl std::fmt::Debug for RobotSession {
@@ -46,13 +47,34 @@ impl RobotSession {
             event_rx,
             snapshot: RobotSnapshot::initial(robot_id),
             consecutive_failures: 0,
+            serial_number: None,
         }
+    }
+
+    /// Attach the master-data serial this robot was registered as.
+    ///
+    /// The runtime id is minted by the adapter, so it cannot be joined to
+    /// `robot_instances` on its own; the console needs the serial to link a
+    /// live robot back to its master record (B3). Registration is the only
+    /// place that knows the pairing — a real fleet learns it from `InitFleet`
+    /// (Solution↔Fleet lifecycle, MS-003/MS-008), which is still unimplemented,
+    /// so today only the runner supplies it.
+    #[must_use]
+    pub fn with_serial_number(mut self, serial_number: impl Into<String>) -> Self {
+        self.serial_number = Some(serial_number.into());
+        self
     }
 
     /// Robot identifier.
     #[must_use]
     pub fn robot_id(&self) -> Uuid {
         self.snapshot.robot_id
+    }
+
+    /// The master-data serial, when registration supplied one.
+    #[must_use]
+    pub fn serial_number(&self) -> Option<&str> {
+        self.serial_number.as_deref()
     }
 
     /// The robot's declared capabilities.

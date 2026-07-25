@@ -80,7 +80,7 @@ pub enum ServerCommand {
 // client-facing contract, exported to OpenAPI outside this feature gate so the
 // drift guard runs in the default CI build. Re-exported here so existing
 // `serve::FleetUpdate` paths keep working.
-pub use crate::wire::{FleetUpdate, RobotPosition};
+pub use crate::wire::{FleetEvent, FleetUpdate, MissionLive, RobotLive};
 
 /// A status snapshot answered for `GetFleetStatus`.
 #[derive(Clone, Debug)]
@@ -189,10 +189,7 @@ pub fn spawn_fleet_loop(
 
             let events = runtime.event_log().events();
             let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
-            let fresh = fresh_events
-                .iter()
-                .map(|e| ProbeEvent::type_name(e).to_string())
-                .collect();
+            let fresh: Vec<FleetEvent> = fresh_events.iter().map(FleetEvent::from_event).collect();
 
             // Layer 2 (ADR-003): publish the same fresh events to the stream.
             // Best-effort, non-blocking — drop on backpressure.
@@ -205,10 +202,24 @@ pub fn spawn_fleet_loop(
             }
             emitted = events.len();
 
+            // The charge cycle lives in the core, not in a robot's reported
+            // state, so the roster status has to be joined here.
+            let charging: std::collections::HashSet<Uuid> =
+                runtime.charging_robots().into_iter().collect();
             let robots = runtime
-                .robot_snapshots()
+                .robot_snapshots_with_serial()
                 .into_iter()
-                .map(RobotPosition::from)
+                .map(|(snapshot, serial)| {
+                    let is_charging = charging.contains(&snapshot.robot_id);
+                    RobotLive::from_snapshot(&snapshot, serial, is_charging)
+                })
+                .collect();
+
+            let missions = runtime
+                .missions()
+                .iter()
+                .filter(|m| !m.state().is_terminal())
+                .map(mission_live)
                 .collect();
 
             // Err only means no subscribers — fine.
@@ -216,6 +227,7 @@ pub fn spawn_fleet_loop(
                 sim_time_ms: report.sim_time_ms,
                 robots,
                 events: fresh,
+                missions,
             });
         }
 
@@ -229,14 +241,14 @@ pub fn spawn_fleet_loop(
     }
 }
 
-impl From<RobotSnapshot> for RobotPosition {
-    fn from(s: RobotSnapshot) -> Self {
-        Self {
-            robot_id: s.robot_id,
-            x: s.x,
-            y: s.y,
-            theta: s.theta,
-        }
+/// Flatten an active mission for the fanout's 미션 lane.
+fn mission_live(mission: &Mission) -> MissionLive {
+    let summary = mission_summary(mission);
+    MissionLive {
+        mission_id: summary.id,
+        state: format!("{:?}", summary.state),
+        total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
+        completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
     }
 }
 
@@ -736,6 +748,78 @@ mod tests {
             .expect("an update within 2s")
             .expect("broadcast ok");
         assert!(update.sim_time_ms > 0);
+    }
+
+    /// The console reads the fanout, so the fanout — not the client — must be
+    /// where a robot's roster status and its master-data join key come from
+    /// (#109). A registered-but-silent robot is Offline, and its serial rides
+    /// along so `/fleet?robot=<serial>` can actually match.
+    #[tokio::test]
+    async fn fanout_carries_roster_status_and_serial() {
+        use probe_fleet_interface::{Capabilities, capability};
+        use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+
+        let mut runtime = runtime();
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let config = SimAdapterConfig::new(Uuid::new_v4(), caps, 7);
+        runtime.register_robot(
+            crate::session::RobotSession::new(Box::new(SimAdapter::new(config)))
+                .with_serial_number("AMR-042"),
+        );
+
+        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None);
+        let mut rx = handle.updates.subscribe();
+        let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("an update within 2s")
+            .expect("broadcast ok");
+
+        let robot = update.robots.first().expect("one registered robot");
+        assert_eq!(robot.serial_number.as_deref(), Some("AMR-042"));
+        assert!(
+            matches!(
+                robot.status,
+                crate::wire::RobotStatus::Offline | crate::wire::RobotStatus::Ready
+            ),
+            "an idle sim robot is Offline until its first report, then Ready; got {:?}",
+            robot.status
+        );
+    }
+
+    /// Active missions ride the same frame as robots and events — the console's
+    /// 미션 lane has no other channel to read (WS-only path, #109).
+    #[tokio::test]
+    async fn fanout_carries_active_missions() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::SubmitMission {
+                mission: Box::new(a_mission()),
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap().expect("submit ok");
+
+        let mut updates = handle.updates.subscribe();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no update carried the submitted mission"
+            );
+            let update = tokio::time::timeout(Duration::from_secs(2), updates.recv())
+                .await
+                .expect("an update within 2s")
+                .expect("broadcast ok");
+            if let Some(mission) = update.missions.first() {
+                assert_eq!(mission.total_tasks, 1);
+                break;
+            }
+        }
     }
 
     #[tokio::test]

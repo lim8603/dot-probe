@@ -60,7 +60,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
     for i in 0..2u64 {
         let config = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
-        runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(config))));
+        // Serials the console can join to `robot_instances` (B3). A real fleet
+        // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
+        // until then the runner names its simulated robots explicitly rather
+        // than leaving the console with an unjoinable random UUID.
+        let session = RobotSession::new(Box::new(SimAdapter::new(config)))
+            .with_serial_number(format!("SIM-{:02}", i + 1));
+        runtime.register_robot(session);
     }
 
     // ADR-003 layer 2: publish events to a Redis Stream when REDIS_URL is set;

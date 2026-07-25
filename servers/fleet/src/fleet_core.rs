@@ -337,6 +337,17 @@ impl FleetCore {
             .collect()
     }
 
+    /// Robots with an active fleet-managed charge cycle, at any stage
+    /// (reserved / navigating to the dock / drawing power).
+    ///
+    /// The console groups all three as 충전중: from an operator's view the robot
+    /// is committed to charging the moment the policy claims it, and the
+    /// synthetic nav task it runs meanwhile is not operator work.
+    #[must_use]
+    pub fn charging_robots(&self) -> Vec<Uuid> {
+        self.charge_assignments.keys().copied().collect()
+    }
+
     /// Set the energy-policy `SoC` thresholds: charge an idle robot at or below
     /// `low_soc`, stop at `target_soc`. Both are clamped to `[0.0, 1.0]` and
     /// `low_soc` is held strictly below `target_soc`.

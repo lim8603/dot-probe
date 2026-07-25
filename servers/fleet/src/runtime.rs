@@ -112,6 +112,7 @@ enum Command {
 /// The tick-side handle to one Robot Session Actor.
 pub struct RobotActorHandle {
     robot_id: Uuid,
+    serial_number: Option<String>,
     capabilities: Capabilities,
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
@@ -123,6 +124,12 @@ impl RobotActorHandle {
     #[must_use]
     pub fn robot_id(&self) -> Uuid {
         self.robot_id
+    }
+
+    /// The master-data serial this robot was registered as, if any.
+    #[must_use]
+    pub fn serial_number(&self) -> Option<&str> {
+        self.serial_number.as_deref()
     }
 
     /// The robot's declared capabilities.
@@ -339,6 +346,7 @@ impl FleetRuntime {
     /// Register a robot, spawning its Actor task. Returns the robot id.
     pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
+        let serial_number = session.serial_number().map(str::to_string);
         let capabilities = session.capabilities().clone();
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
@@ -361,6 +369,7 @@ impl FleetRuntime {
 
         self.handles.push(RobotActorHandle {
             robot_id,
+            serial_number,
             capabilities,
             report_rx,
             command_tx,
@@ -382,6 +391,32 @@ impl FleetRuntime {
             .iter()
             .map(|h| h.latest_report().snapshot)
             .collect()
+    }
+
+    /// Snapshots paired with the master-data serial each robot was registered
+    /// as — the console's join key back to `robot_instances` (B3).
+    ///
+    /// Kept separate from [`robot_snapshots`](Self::robot_snapshots) because the
+    /// serial is registration metadata, not reported state: folding it into the
+    /// digital twin would let a stale adapter report overwrite it.
+    #[must_use]
+    pub fn robot_snapshots_with_serial(&self) -> Vec<(RobotSnapshot, Option<String>)> {
+        self.handles
+            .iter()
+            .map(|h| {
+                (
+                    h.latest_report().snapshot,
+                    h.serial_number().map(str::to_string),
+                )
+            })
+            .collect()
+    }
+
+    /// Robots inside a fleet-managed charge cycle (any stage), for the console
+    /// roster's 충전중 grouping.
+    #[must_use]
+    pub fn charging_robots(&self) -> Vec<Uuid> {
+        self.core.charging_robots()
     }
 
     /// Active missions.

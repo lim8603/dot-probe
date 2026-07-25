@@ -5,21 +5,351 @@
 //! guard ([`crate::openapi`]) compile in the default CI build — the schema is
 //! the client-facing contract SSOT (`servers/fleet/openapi.json` →
 //! `npm run gen:api:fleet`), regardless of which features built the binary.
+//!
+//! # Why the fanout carries state, not just positions (#109)
+//!
+//! The console's operations panel (`ui_spec` §3.2.2) is two views over the same
+//! frame: a **roster** ("robots are state, not events") and a **timeline**
+//! (orders / missions / alarms as a time axis). Broadcasting only coordinates
+//! forced the client to invent both, so the contract now carries the robot's
+//! operating state and one structured frame per domain event. Deriving
+//! [`RobotStatus`] here — rather than in the client — keeps a single authority
+//! for "what is this robot doing", the same reason ADR-025 moved the payload
+//! shapes into a generated contract.
 
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// One robot's position in a fanout update.
+use probe_event::ProbeEvent;
+
+use crate::health::HealthGrade;
+use crate::snapshot::RobotSnapshot;
+
+/// What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).
+///
+/// The spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);
+/// [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
+/// distinguishes — a robot that is not communicating has not "failed", and
+/// folding it into either 준비 or 오류 would misreport a dead session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub enum RobotStatus {
+    /// Healthy and idle — allocatable.
+    Ready,
+    /// Executing a task.
+    Working,
+    /// In a fleet-managed charge cycle (reserved, docking, or drawing power).
+    Charging,
+    /// Faulted or emergency-stopped — not dispatchable.
+    Fault,
+    /// Not communicating (no report yet, or circuit-breaker tripped).
+    Offline,
+}
+
+/// One robot's live state in a fanout update (`fleet.robots.positions`).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct RobotPosition {
-    /// Robot id.
+pub struct RobotLive {
+    /// Runtime robot id.
     pub robot_id: Uuid,
+    /// Master-data join key (`robot_instances.serial_number`), when the fleet
+    /// knows it. `None` for robots registered without one — the console then
+    /// falls back to the runtime id (B3, #101 → #109).
+    pub serial_number: Option<String>,
     /// X (metres).
     pub x: f64,
     /// Y (metres).
     pub y: f64,
     /// Orientation (radians).
     pub theta: f64,
+    /// Linear velocity (m/s).
+    pub velocity: f64,
+    /// Reported operating mode (`RobotOperatingMode` discriminant name).
+    pub mode: String,
+    /// Fleet health grade (`HealthGrade` discriminant name).
+    pub health: String,
+    /// Battery state of charge, 0.0–1.0.
+    pub battery: f64,
+    /// The task this robot is executing, if any.
+    pub current_task: Option<Uuid>,
+    /// Roster status the console groups by.
+    pub status: RobotStatus,
+}
+
+impl RobotLive {
+    /// Build a live entry from a tick snapshot.
+    ///
+    /// `charging` is the fleet's own view of whether this robot is inside a
+    /// managed charge cycle — the snapshot cannot know it (the cycle lives in
+    /// [`crate::fleet_core`], not in the robot's reported state).
+    #[must_use]
+    pub fn from_snapshot(
+        snapshot: &RobotSnapshot,
+        serial_number: Option<String>,
+        charging: bool,
+    ) -> Self {
+        Self {
+            robot_id: snapshot.robot_id,
+            serial_number,
+            x: snapshot.x,
+            y: snapshot.y,
+            theta: snapshot.theta,
+            velocity: snapshot.velocity,
+            mode: format!("{:?}", snapshot.mode),
+            health: format!("{:?}", snapshot.health.grade),
+            battery: snapshot.health.battery,
+            current_task: snapshot.current_task,
+            status: roster_status(snapshot, charging),
+        }
+    }
+}
+
+/// Map a snapshot (+ charge-cycle membership) onto the roster vocabulary.
+///
+/// Precedence matters: an offline robot's last-known mode is stale, and a
+/// faulted robot that also happens to be docked is a fault first. `Degraded`
+/// (low battery) is deliberately *not* its own status — it stays Ready or
+/// Working, matching [`RobotSnapshot::is_available`].
+fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
+    match snapshot.health.grade {
+        HealthGrade::Offline => RobotStatus::Offline,
+        HealthGrade::Critical => RobotStatus::Fault,
+        HealthGrade::Nominal | HealthGrade::Degraded => {
+            if charging {
+                RobotStatus::Charging
+            } else if snapshot.current_task.is_some() {
+                RobotStatus::Working
+            } else {
+                RobotStatus::Ready
+            }
+        }
+    }
+}
+
+/// Which timeline lane an event belongs to — the console's filter chips
+/// (전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub enum EventCategory {
+    /// Order lifecycle.
+    Order,
+    /// Mission lifecycle.
+    Mission,
+    /// Robot-scoped progress (tasks, zones, charging, instructions).
+    Robot,
+    /// Alarms, emergencies and denials the operator must notice.
+    Alarm,
+    /// Run-level bookkeeping — visible only under 전체.
+    System,
+}
+
+/// One domain event, flattened for the console timeline (`fleet.events`).
+///
+/// The payload deliberately carries **ids and a detail string, not a rendered
+/// sentence**: the label is i18n'd client-side from [`kind`](FleetEvent::kind),
+/// so adding a language never requires a server release.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct FleetEvent {
+    /// Sim-time of the event (ms) — the timeline ordering key.
+    pub sim_time_ms: u64,
+    /// `ProbeEvent` discriminant name (the i18n key).
+    pub kind: String,
+    /// Lane the console files it under.
+    pub category: EventCategory,
+    /// Subject robot, when the variant names one.
+    pub robot_id: Option<String>,
+    /// Subject mission, when the variant names one.
+    pub mission_id: Option<String>,
+    /// Subject order, when the variant names one.
+    pub order_id: Option<String>,
+    /// Alarm severity, for `Alarm` events that carry one.
+    pub severity: Option<String>,
+    /// Free-form detail (error text, zone, charger, reason) — already the most
+    /// specific thing the event knows.
+    pub detail: Option<String>,
+}
+
+impl FleetEvent {
+    /// Flatten a recorded [`ProbeEvent`] into a timeline frame.
+    #[must_use]
+    #[allow(clippy::too_many_lines)] // RATIONALE: one arm per event variant; a
+    // flat exhaustive match is the readable form and the compiler enforces that
+    // a new variant is classified rather than silently defaulting to `System`.
+    pub fn from_event(event: &ProbeEvent) -> Self {
+        let sim_time_ms = event.envelope().sim_time.as_ms();
+        let kind = ProbeEvent::type_name(event).to_string();
+        let mut frame = Self {
+            sim_time_ms,
+            kind,
+            category: EventCategory::System,
+            robot_id: None,
+            mission_id: None,
+            order_id: None,
+            severity: None,
+            detail: None,
+        };
+
+        match event {
+            ProbeEvent::SimulationStarted { solution_id, .. } => {
+                frame.detail = Some(solution_id.clone());
+            }
+            ProbeEvent::SimulationStopped { reason, .. } => {
+                frame.detail = Some(reason.clone());
+            }
+            ProbeEvent::WorldStateChanged { .. } => {}
+
+            ProbeEvent::MissionStarted { mission_id, .. }
+            | ProbeEvent::MissionCompleted { mission_id, .. } => {
+                frame.category = EventCategory::Mission;
+                frame.mission_id = Some(mission_id.clone());
+            }
+            ProbeEvent::MissionFailed {
+                mission_id, error, ..
+            } => {
+                frame.category = EventCategory::Mission;
+                frame.mission_id = Some(mission_id.clone());
+                frame.detail = Some(error.clone());
+            }
+
+            ProbeEvent::TaskStarted {
+                task_id, robot_id, ..
+            }
+            | ProbeEvent::TaskCompleted {
+                task_id, robot_id, ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(task_id.clone());
+            }
+            ProbeEvent::TaskFailed {
+                task_id,
+                robot_id,
+                error,
+                ..
+            } => {
+                // A failed task is what an operator is watching for, so it is an
+                // alarm lane entry even though its subject is a robot.
+                frame.category = EventCategory::Alarm;
+                frame.robot_id = Some(robot_id.clone());
+                frame.severity = Some("Critical".to_string());
+                frame.detail = Some(format!("{task_id}: {error}"));
+            }
+
+            ProbeEvent::RobotStateUpdated { robot_id, .. } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+            }
+            ProbeEvent::InstructionDownloaded {
+                robot_id, pack_id, ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(pack_id.clone());
+            }
+            ProbeEvent::InstructionStepReported {
+                robot_id,
+                step_id,
+                status,
+                ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(format!("{step_id}: {status}"));
+            }
+
+            ProbeEvent::ZoneEntryGranted {
+                robot_id, zone_id, ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(zone_id.clone());
+            }
+            ProbeEvent::ZoneEntryDenied {
+                robot_id,
+                zone_id,
+                reason,
+                ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(format!("{zone_id}: {reason}"));
+            }
+
+            ProbeEvent::EmergencyTriggered {
+                robot_id, trigger, ..
+            } => {
+                frame.category = EventCategory::Alarm;
+                frame.robot_id = Some(robot_id.clone());
+                frame.severity = Some("Emergency".to_string());
+                frame.detail = Some(trigger.clone());
+            }
+            ProbeEvent::AlarmRaised {
+                source,
+                alarm_code,
+                grade,
+                message,
+                ..
+            } => {
+                frame.category = EventCategory::Alarm;
+                frame.robot_id = Some(source.clone());
+                frame.severity = Some(grade.clone());
+                frame.detail = Some(format!("{alarm_code}: {message}"));
+            }
+            ProbeEvent::AlarmCleared {
+                source, alarm_code, ..
+            } => {
+                frame.category = EventCategory::Alarm;
+                frame.robot_id = Some(source.clone());
+                frame.detail = Some(alarm_code.clone());
+            }
+
+            ProbeEvent::ChargingStarted {
+                robot_id,
+                charger_id,
+                ..
+            }
+            | ProbeEvent::ChargingCompleted {
+                robot_id,
+                charger_id,
+                ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail = Some(charger_id.clone());
+            }
+
+            ProbeEvent::OrderReceived {
+                order_id, source, ..
+            } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+                frame.detail = Some(source.clone());
+            }
+            ProbeEvent::OrderCompleted { order_id, .. } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+            }
+            ProbeEvent::OrderFailed {
+                order_id, error, ..
+            } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+                frame.detail = Some(error.clone());
+            }
+        }
+
+        frame
+    }
+}
+
+/// One active mission, as the console's 미션 lane lists it.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct MissionLive {
+    /// Mission id.
+    pub mission_id: Uuid,
+    /// Lifecycle state name.
+    pub state: String,
+    /// Total tasks in the DAG.
+    pub total_tasks: u32,
+    /// Tasks completed so far.
+    pub completed_tasks: u32,
 }
 
 /// A per-tick fanout update broadcast to WebSocket clients.
@@ -27,8 +357,143 @@ pub struct RobotPosition {
 pub struct FleetUpdate {
     /// Simulated time after the tick (ms).
     pub sim_time_ms: u64,
-    /// Latest robot positions (`fleet.robots.positions`).
-    pub robots: Vec<RobotPosition>,
-    /// Event type names emitted this tick (`fleet.events`).
-    pub events: Vec<String>,
+    /// Live state of every registered robot (`fleet.robots.positions`).
+    pub robots: Vec<RobotLive>,
+    /// Events recorded during this tick (`fleet.events`).
+    pub events: Vec<FleetEvent>,
+    /// Missions that are still running (`fleet.missions`).
+    pub missions: Vec<MissionLive>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_event::types::{EventEnvelope, SimTime};
+    use probe_fleet_interface::{RobotOperatingMode, RobotStateUpdated};
+
+    fn snapshot(mode: RobotOperatingMode, battery: f64) -> RobotSnapshot {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, mode);
+        state.set_battery(battery);
+        snap.apply_state(&state);
+        snap
+    }
+
+    fn envelope(ms: u64) -> EventEnvelope {
+        EventEnvelope::new(SimTime::from_ms(ms), "test")
+    }
+
+    #[test]
+    fn idle_healthy_robot_is_ready() {
+        let snap = snapshot(RobotOperatingMode::Idle, 0.9);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).status,
+            RobotStatus::Ready
+        );
+    }
+
+    #[test]
+    fn robot_with_a_task_is_working() {
+        let mut snap = snapshot(RobotOperatingMode::Navigating, 0.9);
+        snap.current_task = Some(Uuid::new_v4());
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).status,
+            RobotStatus::Working
+        );
+    }
+
+    /// The charge cycle wins over the synthetic nav task it dispatches —
+    /// otherwise a docking robot reads as ordinary work in the roster.
+    #[test]
+    fn charging_wins_over_its_own_nav_task() {
+        let mut snap = snapshot(RobotOperatingMode::Navigating, 0.2);
+        snap.current_task = Some(Uuid::new_v4());
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, true).status,
+            RobotStatus::Charging
+        );
+    }
+
+    /// A faulted robot that is also docked is a fault first.
+    #[test]
+    fn fault_wins_over_charging() {
+        let snap = snapshot(RobotOperatingMode::Fault, 0.5);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, true).status,
+            RobotStatus::Fault
+        );
+    }
+
+    /// Low battery is Degraded, not a roster state of its own — it stays
+    /// allocatable, so the operator sees 준비.
+    #[test]
+    fn degraded_battery_still_reads_ready() {
+        let snap = snapshot(RobotOperatingMode::Idle, 0.05);
+        let live = RobotLive::from_snapshot(&snap, None, false);
+        assert_eq!(live.health, "Degraded");
+        assert_eq!(live.status, RobotStatus::Ready);
+    }
+
+    #[test]
+    fn never_reported_robot_is_offline() {
+        let snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).status,
+            RobotStatus::Offline
+        );
+    }
+
+    #[test]
+    fn serial_number_rides_along_for_the_master_data_join() {
+        let snap = snapshot(RobotOperatingMode::Idle, 0.9);
+        let live = RobotLive::from_snapshot(&snap, Some("AMR-001".to_string()), false);
+        assert_eq!(live.serial_number.as_deref(), Some("AMR-001"));
+    }
+
+    #[test]
+    fn task_failure_lands_in_the_alarm_lane() {
+        let frame = FleetEvent::from_event(&ProbeEvent::TaskFailed {
+            envelope: envelope(1_500),
+            task_id: "t1".to_string(),
+            robot_id: "r1".to_string(),
+            error: "blocked".to_string(),
+        });
+        assert_eq!(frame.category, EventCategory::Alarm);
+        assert_eq!(frame.sim_time_ms, 1_500);
+        assert_eq!(frame.robot_id.as_deref(), Some("r1"));
+        assert_eq!(frame.detail.as_deref(), Some("t1: blocked"));
+    }
+
+    #[test]
+    fn mission_and_order_events_land_in_their_own_lanes() {
+        let mission = FleetEvent::from_event(&ProbeEvent::MissionStarted {
+            envelope: envelope(10),
+            mission_id: "m1".to_string(),
+        });
+        assert_eq!(mission.category, EventCategory::Mission);
+        assert_eq!(mission.mission_id.as_deref(), Some("m1"));
+
+        let order = FleetEvent::from_event(&ProbeEvent::OrderReceived {
+            envelope: envelope(20),
+            order_id: "o1".to_string(),
+            source: "wms".to_string(),
+        });
+        assert_eq!(order.category, EventCategory::Order);
+        assert_eq!(order.order_id.as_deref(), Some("o1"));
+    }
+
+    /// The frame carries ids and a detail, never a rendered sentence — the
+    /// console owns the wording (i18n stays client-side).
+    #[test]
+    fn zone_denial_carries_the_reason_not_a_sentence() {
+        let frame = FleetEvent::from_event(&ProbeEvent::ZoneEntryDenied {
+            envelope: envelope(30),
+            robot_id: "r1".to_string(),
+            zone_id: "z9".to_string(),
+            reason: "occupied".to_string(),
+        });
+        assert_eq!(frame.category, EventCategory::Robot);
+        assert_eq!(frame.kind, "ZoneEntryDenied");
+        assert_eq!(frame.detail.as_deref(), Some("z9: occupied"));
+    }
 }

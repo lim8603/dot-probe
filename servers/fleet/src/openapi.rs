@@ -20,7 +20,14 @@ use crate::wire;
         description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract.",
         version = "0.1.0"
     ),
-    components(schemas(wire::FleetUpdate, wire::RobotPosition))
+    components(schemas(
+        wire::FleetUpdate,
+        wire::RobotLive,
+        wire::RobotStatus,
+        wire::FleetEvent,
+        wire::EventCategory,
+        wire::MissionLive
+    ))
 )]
 pub struct ApiDoc;
 
@@ -33,7 +40,14 @@ mod tests {
     fn all_wire_schemas_are_registered() {
         let doc = ApiDoc::openapi();
         let schemas = doc.components.expect("components").schemas;
-        for name in ["FleetUpdate", "RobotPosition"] {
+        for name in [
+            "FleetUpdate",
+            "RobotLive",
+            "RobotStatus",
+            "FleetEvent",
+            "EventCategory",
+            "MissionLive",
+        ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }

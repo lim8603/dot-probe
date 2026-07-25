@@ -12,28 +12,107 @@
   "paths": {},
   "components": {
     "schemas": {
+      "EventCategory": {
+        "type": "string",
+        "description": "Which timeline lane an event belongs to — the console's filter chips\n(전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).",
+        "enum": [
+          "Order",
+          "Mission",
+          "Robot",
+          "Alarm",
+          "System"
+        ]
+      },
+      "FleetEvent": {
+        "type": "object",
+        "description": "One domain event, flattened for the console timeline (`fleet.events`).\n\nThe payload deliberately carries **ids and a detail string, not a rendered\nsentence**: the label is i18n'd client-side from [`kind`](FleetEvent::kind),\nso adding a language never requires a server release.",
+        "required": [
+          "sim_time_ms",
+          "kind",
+          "category"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/EventCategory",
+            "description": "Lane the console files it under."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-form detail (error text, zone, charger, reason) — already the most\nspecific thing the event knows."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ProbeEvent` discriminant name (the i18n key)."
+          },
+          "mission_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subject mission, when the variant names one."
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subject order, when the variant names one."
+          },
+          "robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subject robot, when the variant names one."
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alarm severity, for `Alarm` events that carry one."
+          },
+          "sim_time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim-time of the event (ms) — the timeline ordering key.",
+            "minimum": 0
+          }
+        }
+      },
       "FleetUpdate": {
         "type": "object",
         "description": "A per-tick fanout update broadcast to WebSocket clients.",
         "required": [
           "sim_time_ms",
           "robots",
-          "events"
+          "events",
+          "missions"
         ],
         "properties": {
           "events": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FleetEvent"
             },
-            "description": "Event type names emitted this tick (`fleet.events`)."
+            "description": "Events recorded during this tick (`fleet.events`)."
+          },
+          "missions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissionLive"
+            },
+            "description": "Missions that are still running (`fleet.missions`)."
           },
           "robots": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/RobotPosition"
+              "$ref": "#/components/schemas/RobotLive"
             },
-            "description": "Latest robot positions (`fleet.robots.positions`)."
+            "description": "Live state of every registered robot (`fleet.robots.positions`)."
           },
           "sim_time_ms": {
             "type": "integer",
@@ -43,25 +122,100 @@
           }
         }
       },
-      "RobotPosition": {
+      "MissionLive": {
         "type": "object",
-        "description": "One robot's position in a fanout update.",
+        "description": "One active mission, as the console's 미션 lane lists it.",
+        "required": [
+          "mission_id",
+          "state",
+          "total_tasks",
+          "completed_tasks"
+        ],
+        "properties": {
+          "completed_tasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tasks completed so far.",
+            "minimum": 0
+          },
+          "mission_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Mission id."
+          },
+          "state": {
+            "type": "string",
+            "description": "Lifecycle state name."
+          },
+          "total_tasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total tasks in the DAG.",
+            "minimum": 0
+          }
+        }
+      },
+      "RobotLive": {
+        "type": "object",
+        "description": "One robot's live state in a fanout update (`fleet.robots.positions`).",
         "required": [
           "robot_id",
           "x",
           "y",
-          "theta"
+          "theta",
+          "velocity",
+          "mode",
+          "health",
+          "battery",
+          "status"
         ],
         "properties": {
+          "battery": {
+            "type": "number",
+            "format": "double",
+            "description": "Battery state of charge, 0.0–1.0."
+          },
+          "current_task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The task this robot is executing, if any."
+          },
+          "health": {
+            "type": "string",
+            "description": "Fleet health grade (`HealthGrade` discriminant name)."
+          },
+          "mode": {
+            "type": "string",
+            "description": "Reported operating mode (`RobotOperatingMode` discriminant name)."
+          },
           "robot_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Robot id."
+            "description": "Runtime robot id."
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Master-data join key (`robot_instances.serial_number`), when the fleet\nknows it. `None` for robots registered without one — the console then\nfalls back to the runtime id (B3, #101 → #109)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RobotStatus",
+            "description": "Roster status the console groups by."
           },
           "theta": {
             "type": "number",
             "format": "double",
             "description": "Orientation (radians)."
+          },
+          "velocity": {
+            "type": "number",
+            "format": "double",
+            "description": "Linear velocity (m/s)."
           },
           "x": {
             "type": "number",
@@ -74,6 +228,17 @@
             "description": "Y (metres)."
           }
         }
+      },
+      "RobotStatus": {
+        "type": "string",
+        "description": "What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).\n\nThe spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);\n[`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into either 준비 or 오류 would misreport a dead session.",
+        "enum": [
+          "Ready",
+          "Working",
+          "Charging",
+          "Fault",
+          "Offline"
+        ]
       }
     }
   }
