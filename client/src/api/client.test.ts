@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiClient, buildPageQuery, setAuthTokenProvider } from './client';
+import { apiClient, buildPageQuery, setAuthTokenProvider, setSessionHandlers } from './client';
+import { ApiError } from './types';
 
 function stubFetch(response: Response) {
   const fn = vi.fn().mockResolvedValue(response);
@@ -84,5 +85,72 @@ describe('apiClient', () => {
     const res = await apiClient.getWithMeta<{ id: string }>('/users/1');
     expect(res.data).toEqual({ id: '1' });
     expect(res.etag).toBe('W/"7"');
+  });
+});
+
+describe('세션 만료(401) 처리', () => {
+  afterEach(() => setSessionHandlers(null));
+
+  function stubSequence(responses: Response[]) {
+    const fn = vi.fn();
+    responses.forEach((r) => fn.mockResolvedValueOnce(r));
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+
+  it('401 이면 한 번 재발급하고 같은 요청을 재시도한다', async () => {
+    setAuthTokenProvider(() => 'stale');
+    const refresh = vi.fn().mockResolvedValue('fresh');
+    const expire = vi.fn();
+    setSessionHandlers({ refresh, expire });
+    const fetchMock = stubSequence([
+      new Response('', { status: 401 }),
+      jsonOk({ items: [1] }),
+    ]);
+
+    await expect(apiClient.get('/solutions')).resolves.toEqual({ items: [1] });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(expire).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  /** 재발급이 실패하면 세션을 접는다 — 이걸 안 하면 화면이 "데이터 없음"으로 보인다. */
+  it('재발급이 실패하면 세션을 만료시킨다', async () => {
+    setAuthTokenProvider(() => 'stale');
+    const expire = vi.fn();
+    setSessionHandlers({ refresh: vi.fn().mockResolvedValue(null), expire });
+    stubSequence([new Response('', { status: 401 })]);
+
+    await expect(apiClient.get('/solutions')).rejects.toBeInstanceOf(ApiError);
+    expect(expire).toHaveBeenCalledTimes(1);
+  });
+
+  /** 재시도분이 또 401 이면 그건 토큰이 아니라 권한 문제다 — 무한 재시도 금지. */
+  it('재시도 후의 401 은 다시 재발급하지 않는다', async () => {
+    setAuthTokenProvider(() => 'stale');
+    const refresh = vi.fn().mockResolvedValue('fresh');
+    setSessionHandlers({ refresh, expire: vi.fn() });
+    const fetchMock = stubSequence([
+      new Response('', { status: 401 }),
+      new Response('', { status: 401 }),
+    ]);
+
+    await expect(apiClient.get('/solutions')).rejects.toBeInstanceOf(ApiError);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  /** `/auth/refresh` 자신은 복구 절차를 타면 안 된다(자기 대기 → 교착). */
+  it('skipSessionRecovery 요청은 재발급을 부르지 않는다', async () => {
+    const refresh = vi.fn();
+    const expire = vi.fn();
+    setSessionHandlers({ refresh, expire });
+    stubSequence([new Response('', { status: 401 })]);
+
+    await expect(
+      apiClient.post('/auth/refresh', {}, { skipSessionRecovery: true }),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(expire).not.toHaveBeenCalled();
   });
 });

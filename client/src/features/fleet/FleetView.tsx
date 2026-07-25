@@ -78,8 +78,17 @@ export default function FleetView() {
   const live = lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
   const liveId = live?.id ?? '';
 
-  // WS 구독 — 마운트 시 연결, 언마운트 시 정리.
-  useEffect(() => connectFleetSocket(dispatch, FLEET_WS_URL), [dispatch]);
+  // WS 구독 — **관제할 라이브가 있을 때만** 연결한다.
+  //
+  // 라이브 셀렉터가 "해당 관제 서버 연결"을 정한다(ui_spec §3.2.0). 그런데 WS
+  // 주소는 아직 고정 상수라, 라이브가 없어도 연결이 살아 있으면 화면이 서로
+  // 다른 말을 한다 — "가동 중인 라이브가 없습니다" 옆에 "연결됨 · 로봇 2대".
+  // 라이브별 관제 서버 주소는 계약에 아직 없으므로(단일 관제 서버 가정),
+  // 지금은 최소한 **관제 대상이 없으면 연결하지 않는다**로 모순을 없앤다.
+  useEffect(() => {
+    if (!live) return undefined;
+    return connectFleetSocket(dispatch, FLEET_WS_URL);
+  }, [dispatch, live]);
 
   // 딥링크 대상은 도착한 프레임에서 해석한다 — 로봇이 아직 안 왔으면 null.
   const focusRobot = useMemo(() => matchRobot(robots, focusKey), [robots, focusKey]);
@@ -161,20 +170,27 @@ export default function FleetView() {
             </MenuItem>
           ))}
         </Select>
-        <Chip
-          label={t(`connection.${connectionStatus}`, { ns: 'common' })}
-          color={CONN_COLOR[connectionStatus]}
-          size="small"
-        />
-        <Typography variant="body2" color="text.secondary">
-          {t('robotCount', { n: robots.length })}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          sim_time: {simTimeMs !== null ? `${(simTimeMs / 1000).toFixed(1)}s` : '—'}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-          {FLEET_WS_URL}
-        </Typography>
+        {/* 연결 상태·로봇 수·sim_time 은 **관제 중일 때만** 뜻이 있다.
+            대상이 없는데 "연결됨 · 로봇 2대"가 남아 있으면 화면이 스스로를
+            반박한다. */}
+        {live && (
+          <>
+            <Chip
+              label={t(`connection.${connectionStatus}`, { ns: 'common' })}
+              color={CONN_COLOR[connectionStatus]}
+              size="small"
+            />
+            <Typography variant="body2" color="text.secondary">
+              {t('robotCount', { n: robots.length })}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              sim_time: {simTimeMs !== null ? `${(simTimeMs / 1000).toFixed(1)}s` : '—'}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
+              {FLEET_WS_URL}
+            </Typography>
+          </>
+        )}
       </Stack>
 
       {/* 맵 + 운영 현황 패널 */}

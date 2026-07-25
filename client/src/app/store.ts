@@ -1,12 +1,17 @@
 import { configureStore, createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
-import { setAuthTokenProvider } from '../api/client';
+import { setAuthTokenProvider, setSessionHandlers } from '../api/client';
 import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
   THEME_MODE_STORAGE_KEY,
   themeModeSet,
   themeModeToggled,
 } from '../features/ui/uiSlice';
-import authReducer, { AUTH_STORAGE_KEY, loggedOut, login } from '../features/auth/authSlice';
+import authReducer, {
+  AUTH_STORAGE_KEY,
+  loggedOut,
+  login,
+  refreshSession,
+} from '../features/auth/authSlice';
 
 /**
  * Redux store (ui_spec §2.4).
@@ -32,6 +37,21 @@ export type AppDispatch = typeof store.dispatch;
 // API 클라이언트에 현재 인증 토큰을 공급(P2 ↔ P3 연결).
 setAuthTokenProvider(() => store.getState().auth.token);
 
+// 세션 만료 처리(#109) — 401 이 오면 한 번 재발급하고, 안 되면 세션을 접는다.
+// 이걸 달기 전에는 만료된 세션이 **빈 목록**으로 보였다: 라이브가 DB 에 있는데도
+// 관제 화면이 "가동 중인 라이브가 없습니다"를 띄웠다.
+setSessionHandlers({
+  refresh: async () => {
+    const result = await store.dispatch(refreshSession());
+    return refreshSession.fulfilled.match(result) && result.payload
+      ? result.payload.token
+      : null;
+  },
+  expire: () => {
+    if (store.getState().auth.token !== null) store.dispatch(loggedOut());
+  },
+});
+
 // 테마 모드 지속.
 listenerMiddleware.startListening({
   matcher: isAnyOf(themeModeToggled, themeModeSet),
@@ -43,7 +63,7 @@ listenerMiddleware.startListening({
 
 // 인증 세션 지속(로그인 성공 시 저장, 로그아웃 시 제거).
 listenerMiddleware.startListening({
-  matcher: isAnyOf(login.fulfilled, loggedOut),
+  matcher: isAnyOf(login.fulfilled, loggedOut, refreshSession.fulfilled),
   effect: (_action, api) => {
     if (typeof localStorage === 'undefined') return;
     const { token, refreshToken, user } = (api.getState() as RootState).auth;

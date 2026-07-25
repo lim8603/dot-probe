@@ -70,6 +70,37 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials>(
   },
 );
 
+/**
+ * 만료된 액세스 토큰 재발급 (#109).
+ *
+ * 서버는 refresh 토큰을 **회전**시킨다 — 응답의 새 refresh 토큰을 반드시
+ * 저장해야 다음 재발급이 성립한다. 실패는 던지지 않고 `null` 로 접는다:
+ * 호출자(api 클라이언트)는 "살렸다/못 살렸다"만 알면 되고, 못 살렸을 때의
+ * 처리는 로그아웃 하나뿐이다.
+ */
+export const refreshSession = createAsyncThunk<AuthResult | null, void, { state: { auth: AuthState } }>(
+  'auth/refresh',
+  async (_arg, { getState }) => {
+    const { refreshToken, user } = getState().auth;
+    if (!refreshToken || !user) return null;
+    try {
+      const tokens = await apiClient.post<TokenResponse>(
+        '/auth/refresh',
+        { refresh_token: refreshToken },
+        // 재발급 요청의 401 은 곧 '세션 끝'이다 — 복구 절차를 다시 타면 교착.
+        { skipSessionRecovery: true },
+      );
+      return {
+        token: tokens.access_token,
+        refreshToken: tokens.refresh_token,
+        user: { ...user, role: normalizeRole(tokens.role) },
+      };
+    } catch {
+      return null;
+    }
+  },
+);
+
 const authSlice = createSlice({
   name: 'auth',
   initialState,
@@ -97,6 +128,15 @@ const authSlice = createSlice({
       .addCase(login.rejected, (state, action) => {
         state.status = 'error';
         state.error = action.error.message ?? 'login failed';
+      })
+      .addCase(refreshSession.fulfilled, (state, action) => {
+        // 재발급 실패는 여기서 세션을 건드리지 않는다 — 로그아웃은 api
+        // 클라이언트가 `expire()` 로 한 번만 부른다(두 곳에서 지우면 경합).
+        if (!action.payload) return;
+        state.token = action.payload.token;
+        state.refreshToken = action.payload.refreshToken;
+        state.user = action.payload.user;
+        state.status = 'authenticated';
       });
   },
 });

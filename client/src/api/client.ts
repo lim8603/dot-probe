@@ -19,11 +19,60 @@ export function setAuthTokenProvider(provider: TokenProvider): void {
   tokenProvider = provider;
 }
 
+/**
+ * 세션 만료 처리 훅 (#109).
+ *
+ * 액세스 토큰은 15분짜리다. 그동안 401 을 아무도 처리하지 않아서, 만료된 뒤의
+ * 화면은 **에러가 아니라 "데이터가 없는 화면"** 으로 보였다 — 라이브 목록이
+ * 비어 "가동 중인 라이브가 없습니다"가 떴는데 정작 DB 에는 라이브가 있었다.
+ *
+ * 그래서 401 은 여기서 한 번만 처리한다: refresh 토큰으로 재발급을 **한 번**
+ * 시도하고, 실패하면 세션을 접는다. 호출부마다 401 을 알아서 다루게 하면
+ * 반드시 몇 군데는 조용히 빈 목록을 그린다.
+ */
+type SessionHandlers = {
+  /** 새 토큰쌍을 받아온다. 실패하면 `null`. */
+  refresh: () => Promise<string | null>;
+  /** 더는 살릴 수 없는 세션 — 로그아웃. */
+  expire: () => void;
+};
+
+let sessionHandlers: SessionHandlers | null = null;
+
+export function setSessionHandlers(handlers: SessionHandlers | null): void {
+  sessionHandlers = handlers;
+}
+
+/**
+ * 동시에 여러 요청이 401 을 받으면 재발급도 여러 번 일어난다. refresh 는
+ * 토큰 회전(rotation)이라 두 번째부터는 이미 폐기된 토큰을 들고 가 실패하고,
+ * 멀쩡한 세션이 로그아웃된다. 진행 중인 재발급 하나를 공유한다.
+ */
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshOnce(): Promise<string | null> {
+  if (!sessionHandlers) return null;
+  refreshInFlight ??= sessionHandlers.refresh().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
 export interface RequestOptions {
   signal?: AbortSignal;
   /** Optimistic locking — PUT/PATCH/DELETE 시 If-Match 로 전송. */
   ifMatch?: string;
   headers?: Record<string, string>;
+  /** 내부용 — 토큰 재발급 후 재시도임을 표시해 무한 재시도를 막는다. */
+  retriedAfterRefresh?: boolean;
+  /**
+   * 이 요청의 401 은 세션 복구 절차를 타지 않는다.
+   *
+   * `/auth/refresh` 자체가 반드시 여기 해당한다: 재발급 요청이 401 을 받고
+   * 다시 재발급을 기다리면 **자기가 만든 약속을 자기가 기다려** 영영 끝나지
+   * 않는다(세션이 끝났는데 로그아웃도 안 되는 상태로 멈춘다).
+   */
+  skipSessionRecovery?: boolean;
 }
 
 export interface ApiResponse<T> {
@@ -84,6 +133,22 @@ async function request<T>(
 
   const url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
   const response = await fetch(url, { method, headers, body: payload, signal: options.signal });
+
+  // 만료된 액세스 토큰은 한 번 되살려 본다. 재시도는 딱 한 번 — 두 번째 401 은
+  // 토큰 문제가 아니라 권한 문제이거나 세션이 정말 끝난 것이다.
+  // 호출부가 Authorization 을 직접 준 요청(로그인·리프레시 자체)은 건드리지 않는다.
+  if (
+    response.status === 401 &&
+    !options.retriedAfterRefresh &&
+    !options.skipSessionRecovery &&
+    !options.headers?.Authorization
+  ) {
+    const fresh = await refreshOnce();
+    if (fresh) {
+      return request<T>(method, path, body, { ...options, retriedAfterRefresh: true });
+    }
+    sessionHandlers?.expire();
+  }
 
   if (!response.ok) throw await toApiError(response);
 
