@@ -600,6 +600,7 @@
       "action": "Import",
       "title": "Import background",
       "back": "Back",
+      "backToStep": "Back a step",
       "next": "Next",
       "start": "Start import",
       "target": {
@@ -616,20 +617,21 @@
         "tooLarge": "File is too large (64 MB maximum)"
       },
       "upload": {
-        "mode": "Target",
+        "mode": "Import mode",
         "modeNew": "Create a new background",
         "modeVersion": "New version of an existing background",
         "newName": "Background name",
+        "newNamePlaceholder": "e.g. Hall C, level B1",
         "targetMap": "Existing background",
         "format": "Source format",
-        "formatHelp": "DXF only for now",
+        "formatHelp": "Raster formats (PDF/PNG) arrive in a later stream",
         "laterFormat": "coming soon",
-        "dropTitle": "Drop a DXF file here, or click to choose",
-        "dropSub": "The upload is analyzed for its layer structure",
+        "dropTitle": "Drag a file here, or click to choose",
+        "dropSub": ".dxf",
         "replace": "Replace",
         "layerCount": "{{count}} layers",
         "detectedUnit": "Unit detected (×{{scale}})",
-        "unitlessDrawing": "Unitless drawing — set the scale in the next step"
+        "unitlessDrawing": "Unitless drawing"
       },
       "semantics": {
         "structure": "Walls / structure",
@@ -640,26 +642,31 @@
         "layer": "DXF layer",
         "entities": "Entities",
         "semantic": "Import as",
-        "bulk": "Bulk assign",
         "bulkTo": "Set the rest to {{semantic}}",
-        "bulkScope": "Bulk assignment only touches layers you have not classified yet — existing choices are kept."
+        "bulkScope": "Bulk assignment only touches layers you have not classified yet — existing choices are kept.",
+        "preview": "Drawing preview",
+        "previewScope": "The real drawing, rendered by the same rasterizer the publish uses — import categories are not applied yet.",
+        "unmappedDefault": "Unmapped layers default to Drawing."
       },
       "crs": {
-        "unitPreset": "Drawing unit",
+        "unitPreset": "Unit scale",
         "units": {
-          "mm": "Millimetres (mm → m)",
-          "cm": "Centimetres (cm → m)",
-          "m": "Metres (m)",
-          "inch": "Inches (in → m)",
-          "ft": "Feet (ft → m)"
+          "mm": "mm → m (×0.001)",
+          "cm": "cm → m (×0.01)",
+          "m": "m → m (×1)",
+          "inch": "in → m (×0.0254)",
+          "ft": "ft → m (×0.3048)"
         },
         "custom": "Custom value",
-        "unitScale": "Unit scale",
-        "unitScaleHelp": "How many metres one drawing unit is",
-        "yAxisDown": "Y axis increases downward",
-        "originX": "Origin offset X (m)",
-        "originY": "Origin offset Y (m)",
-        "extentPreview": "Estimated site extent",
+        "unitScale": "Custom scale",
+        "unitScaleHelp": "Detected from the DXF header — change it if needed",
+        "yAxis": "Y axis direction",
+        "yAxisUp": "Increases upward",
+        "yAxisDown": "Increases downward",
+        "originX": "Origin offset x (m)",
+        "originY": "Origin offset y (m)",
+        "extentPreview": "Estimated extent",
+        "extentValue": "{{width}} m wide × {{height}} m high",
         "extentPreviewNote": "Preview only — the server derives the published extent from the non-excluded geometry.",
         "fixedNotice": "This coordinate system is fixed to this background version. Every overlay coordinate in the editor follows it."
       },
@@ -669,11 +676,16 @@
           "tiles": "Render tile pyramid",
           "hash": "Hash and register version"
         },
-        "syncNote": "The server handles all three in a single request — per-step progress is a follow-up.",
-        "doneTitle": "Background version published",
+        "runningCaption": "This dialog cannot be closed while tiles are being generated",
+        "doneTitle": "Background version created",
         "failedTitle": "Import failed",
-        "extent": "Site extent {{width}} m × {{height}} m",
-        "tiles": "{{count}} tiles (z0–z{{maxZoom}})"
+        "browseList": "View in the background list",
+        "tileCountValue": "{{count}} tiles",
+        "result": {
+          "extent": "extent",
+          "tileLevels": "Tile levels",
+          "tileCount": "Tiles"
+        }
       }
     },
     "lineage": {

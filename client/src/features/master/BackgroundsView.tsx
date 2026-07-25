@@ -322,6 +322,10 @@ export default function BackgroundsView() {
           maps={crud.items}
           initialMapId={selectedId ? String(selectedId) : null}
           onClose={() => setWizardOpen(false)}
+          onBrowseList={() => {
+            setWizardOpen(false);
+            crud.refresh();
+          }}
           onPublished={() => {
             // 카탈로그 행(소스 종류·파일명·version)이 발행으로 갱신된다.
             crud.refresh();

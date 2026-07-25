@@ -600,6 +600,7 @@
       "action": "导入",
       "title": "导入背景",
       "back": "上一步",
+      "backToStep": "返回上一步",
       "next": "下一步",
       "start": "开始导入",
       "target": {
@@ -616,20 +617,21 @@
         "tooLarge": "文件过大（最大 64 MB）"
       },
       "upload": {
-        "mode": "目标",
+        "mode": "导入方式",
         "modeNew": "创建新背景",
         "modeVersion": "现有背景的新版本",
         "newName": "背景名称",
+        "newNamePlaceholder": "例如：C 栋地下一层",
         "targetMap": "现有背景",
         "format": "来源格式",
-        "formatHelp": "目前仅支持 DXF",
+        "formatHelp": "栅格格式（PDF/PNG）导入将在后续提供",
         "laterFormat": "即将推出",
-        "dropTitle": "拖入 DXF 文件，或点击选择",
-        "dropSub": "上传后将分析图层结构",
+        "dropTitle": "拖入文件，或点击选择",
+        "dropSub": ".dxf",
         "replace": "替换",
         "layerCount": "{{count}} 个图层",
         "detectedUnit": "已识别单位（×{{scale}}）",
-        "unitlessDrawing": "图纸未指定单位 — 请在下一步设置"
+        "unitlessDrawing": "图纸未指定单位"
       },
       "semantics": {
         "structure": "墙体·结构",
@@ -637,29 +639,34 @@
         "excluded": "排除"
       },
       "mapping": {
-        "layer": "DXF 图层",
+        "layer": "DXF 图层名",
         "entities": "实体数",
         "semantic": "导入方式",
-        "bulk": "批量指定",
         "bulkTo": "其余全部设为{{semantic}}",
-        "bulkScope": "批量指定只作用于尚未分类的图层 — 已有选择保持不变。"
+        "bulkScope": "批量指定只作用于尚未分类的图层 — 已有选择保持不变。",
+        "preview": "图纸预览",
+        "previewScope": "使用与发布相同的渲染器绘制的真实图纸 — 尚未应用导入分类。",
+        "unmappedDefault": "未映射的图层默认归类为图纸。"
       },
       "crs": {
-        "unitPreset": "图纸单位",
+        "unitPreset": "单位比例",
         "units": {
-          "mm": "毫米（mm → m）",
-          "cm": "厘米（cm → m）",
-          "m": "米（m）",
-          "inch": "英寸（in → m）",
-          "ft": "英尺（ft → m）"
+          "mm": "mm → m（×0.001）",
+          "cm": "cm → m（×0.01）",
+          "m": "m → m（×1）",
+          "inch": "in → m（×0.0254）",
+          "ft": "ft → m（×0.3048）"
         },
         "custom": "自定义值",
-        "unitScale": "单位比例",
-        "unitScaleHelp": "图纸 1 单位等于多少米",
-        "yAxisDown": "Y 轴向下递增",
-        "originX": "原点偏移 X（m）",
-        "originY": "原点偏移 Y（m）",
-        "extentPreview": "预计现场范围",
+        "unitScale": "手动输入",
+        "unitScaleHelp": "取自 DXF 头信息 — 可按需修改",
+        "yAxis": "Y 轴方向",
+        "yAxisUp": "向上递增",
+        "yAxisDown": "向下递增",
+        "originX": "原点偏移 x（m）",
+        "originY": "原点偏移 y（m）",
+        "extentPreview": "预计 extent",
+        "extentValue": "宽 {{width}} m × 高 {{height}} m",
         "extentPreviewNote": "仅为预览 — 实际范围由服务器基于未排除的几何图形计算。",
         "fixedNotice": "该坐标系固定于此背景版本。编辑器中所有叠加层坐标均以此为准。"
       },
@@ -669,11 +676,16 @@
           "tiles": "生成瓦片金字塔",
           "hash": "计算哈希并注册版本"
         },
-        "syncNote": "服务器在单个请求中完成这三步 — 分步进度为后续功能。",
-        "doneTitle": "背景版本已发布",
+        "runningCaption": "瓦片生成期间无法关闭此窗口",
+        "doneTitle": "背景版本已生成",
         "failedTitle": "导入失败",
-        "extent": "现场范围 {{width}} m × {{height}} m",
-        "tiles": "瓦片 {{count}} 个（z0–z{{maxZoom}}）"
+        "browseList": "在背景列表中查看",
+        "tileCountValue": "{{count}} 个",
+        "result": {
+          "extent": "extent",
+          "tileLevels": "瓦片层级",
+          "tileCount": "瓦片数"
+        }
       }
     },
     "lineage": {

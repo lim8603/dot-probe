@@ -600,6 +600,7 @@
       "action": "임포트",
       "title": "배경 임포트",
       "back": "이전",
+      "backToStep": "이전 단계로",
       "next": "다음",
       "start": "임포트 시작",
       "target": {
@@ -616,20 +617,21 @@
         "tooLarge": "파일이 너무 큽니다 (최대 64 MB)"
       },
       "upload": {
-        "mode": "대상",
+        "mode": "임포트 방식",
         "modeNew": "새 배경 만들기",
         "modeVersion": "기존 배경의 새 버전",
         "newName": "배경 이름",
+        "newNamePlaceholder": "예: C동-지하1층",
         "targetMap": "기존 배경",
         "format": "소스 포맷",
-        "formatHelp": "현재 DXF 만 지원합니다",
+        "formatHelp": "래스터 포맷(PDF/PNG) 임포트는 후속 스트림에서 제공됩니다",
         "laterFormat": "후속 제공",
-        "dropTitle": "DXF 파일을 끌어다 놓거나 클릭해 선택",
-        "dropSub": "업로드하면 레이어 구조를 분석합니다",
+        "dropTitle": "파일을 드래그하거나 클릭하여 선택",
+        "dropSub": ".dxf",
         "replace": "교체",
         "layerCount": "레이어 {{count}}개",
         "detectedUnit": "단위 자동 감지 (×{{scale}})",
-        "unitlessDrawing": "단위 미지정 도면 — 다음 단계에서 지정"
+        "unitlessDrawing": "단위 미지정 도면"
       },
       "semantics": {
         "structure": "벽·구조물",
@@ -637,29 +639,34 @@
         "excluded": "제외"
       },
       "mapping": {
-        "layer": "DXF 레이어",
+        "layer": "DXF 레이어명",
         "entities": "엔티티 수",
         "semantic": "반입 구분",
-        "bulk": "일괄 지정",
         "bulkTo": "나머지 모두 {{semantic}}(으)로",
-        "bulkScope": "일괄 지정은 아직 손대지 않은 레이어에만 적용됩니다 — 이미 지정한 매핑은 유지됩니다."
+        "bulkScope": "일괄 지정은 아직 손대지 않은 레이어에만 적용됩니다 — 이미 지정한 매핑은 유지됩니다.",
+        "preview": "도면 미리보기",
+        "previewScope": "발행에 쓰는 것과 같은 렌더러로 그린 실제 도면입니다 — 반입 구분은 아직 반영되지 않습니다.",
+        "unmappedDefault": "미매핑 레이어는 기본적으로 도면으로 분류됩니다."
       },
       "crs": {
-        "unitPreset": "도면 단위",
+        "unitPreset": "단위 스케일",
         "units": {
-          "mm": "밀리미터 (mm → m)",
-          "cm": "센티미터 (cm → m)",
-          "m": "미터 (m)",
-          "inch": "인치 (in → m)",
-          "ft": "피트 (ft → m)"
+          "mm": "mm → m (×0.001)",
+          "cm": "cm → m (×0.01)",
+          "m": "m → m (×1)",
+          "inch": "in → m (×0.0254)",
+          "ft": "ft → m (×0.3048)"
         },
         "custom": "직접 입력값",
-        "unitScale": "단위 스케일",
-        "unitScaleHelp": "도면 1단위 = 몇 m 인가",
-        "yAxisDown": "Y축이 아래로 증가",
-        "originX": "원점 오프셋 X (m)",
-        "originY": "원점 오프셋 Y (m)",
-        "extentPreview": "예상 현장 범위",
+        "unitScale": "직접 입력",
+        "unitScaleHelp": "DXF 헤더에서 감지된 값 — 필요 시 직접 변경",
+        "yAxis": "Y축 방향",
+        "yAxisUp": "위로 증가",
+        "yAxisDown": "아래로 증가",
+        "originX": "원점 오프셋 x (m)",
+        "originY": "원점 오프셋 y (m)",
+        "extentPreview": "예상 extent",
+        "extentValue": "폭 {{width}} m × 높이 {{height}} m",
         "extentPreviewNote": "미리보기입니다 — 실제 범위는 제외 레이어를 뺀 기하로 서버가 산출합니다.",
         "fixedNotice": "이 좌표계는 이 배경 버전에 고정됩니다. 편집기의 모든 오버레이 좌표가 이 기준을 따릅니다."
       },
@@ -669,11 +676,16 @@
           "tiles": "타일 피라미드 생성",
           "hash": "해시 계산·버전 등록"
         },
-        "syncNote": "서버가 세 단계를 한 번의 요청으로 처리합니다 — 단계별 진행 표시는 후속 제공입니다.",
-        "doneTitle": "배경 버전을 발행했습니다",
+        "runningCaption": "타일 생성이 진행되는 동안 이 창을 닫을 수 없습니다",
+        "doneTitle": "배경 버전이 생성되었습니다",
         "failedTitle": "임포트에 실패했습니다",
-        "extent": "현장 범위 {{width}} m × {{height}} m",
-        "tiles": "타일 {{count}}장 (z0~z{{maxZoom}})"
+        "browseList": "배경 목록에서 보기",
+        "tileCountValue": "{{count}}장",
+        "result": {
+          "extent": "extent",
+          "tileLevels": "타일 레벨",
+          "tileCount": "타일 수"
+        }
       }
     },
     "lineage": {

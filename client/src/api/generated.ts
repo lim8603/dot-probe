@@ -8,6 +8,8 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AnalyzedLayer: {
+            /** @description `#RRGGBB` swatch so the operator can tell layers apart at a glance. */
+            color: string;
             /** Format: int32 */
             entity_count: number;
             name: string;

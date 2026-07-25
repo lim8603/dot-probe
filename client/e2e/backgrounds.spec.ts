@@ -101,6 +101,8 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
   // ── ② 레이어 매핑 ────────────────────────────────────────────────────────
   const wallsRow = dialog.getByRole('row').filter({ hasText: 'WALLS' });
   await expect(wallsRow).toBeVisible();
+  // 미리보기는 발행과 같은 래스터라이저가 그린 실제 도면이다.
+  await expect(dialog.getByRole('img', { name: '도면 미리보기' })).toBeVisible();
   // 미매핑 기본값은 '도면' — 벽으로 조용히 승격되지 않는다(ADR-028 §5).
   await expect(dialog.getByText('벽·구조물 0', { exact: false })).toBeVisible();
   await wallsRow.getByRole('combobox').click();
@@ -110,13 +112,15 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
 
   // ── ③ 좌표계 ─────────────────────────────────────────────────────────────
   // $INSUNITS=4(mm) 를 읽어 스케일이 프리필된다 → 10 m × 6 m 예상 범위.
-  await expect(dialog.getByText('10.0 m × 6.0 m')).toBeVisible();
+  await expect(dialog.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();
   await dialog.getByRole('button', { name: '임포트 시작' }).click();
 
   // ── ④ 생성 ───────────────────────────────────────────────────────────────
-  await expect(dialog.getByText('배경 버전을 발행했습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
-  await expect(dialog.getByText('현장 범위 10.0 m × 6.0 m')).toBeVisible();
+  // 결과 카드 3칸 — extent 는 발행된 값(서버 산출)이다.
+  await expect(dialog.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();
+  await expect(dialog.getByText('z0 – z', { exact: false })).toBeVisible();
   // 헤더의 X(aria-label 닫기)와 하단 버튼이 같은 접근성 이름을 갖는다 — 하단 것.
   await dialog.getByRole('button', { name: '닫기' }).last().click();
   await expect(dialog).toBeHidden();

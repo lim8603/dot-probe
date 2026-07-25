@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -9,9 +9,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  FormControl,
-  FormControlLabel,
   FormLabel,
   Grid,
   IconButton,
@@ -19,24 +16,25 @@ import {
   Menu,
   MenuItem,
   Radio,
-  RadioGroup,
   Stack,
   Step,
   StepLabel,
   Stepper,
-  Switch,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material';
 import {
   CheckCircle as DoneIcon,
   Close as CloseIcon,
   ErrorOutline as FailedIcon,
+  ExpandMore as ExpandMoreIcon,
   InsertDriveFileOutlined as FileIcon,
   RadioButtonUnchecked as WaitingIcon,
   UploadFile as UploadIcon,
@@ -60,6 +58,81 @@ type Step = (typeof STEPS)[number];
 
 const SEMANTICS: LayerSemantic[] = ['structure', 'drawing', 'excluded'];
 
+/** 시안의 3색 문법 — 벽=primary, 도면=secondary, 제외=중립. */
+const SEMANTIC_COLOR: Record<LayerSemantic, 'primary' | 'secondary' | 'default'> = {
+  structure: 'primary',
+  drawing: 'secondary',
+  excluded: 'default',
+};
+
+/**
+ * 스테이징된 도면의 개요 이미지. 발행에 쓰는 것과 **같은 래스터라이저의 z0
+ * 타일**이라, 매핑을 정하는 동안 보는 것이 플레이스홀더가 아니라 실제 도면이다.
+ *
+ * 타일과 같은 이유로 인증 뒤에 있어 `<img src>` 로 직접 못 받는다 — blob 으로
+ * 받아 objectURL 로 넘기고, 언마운트 시 회수한다.
+ */
+function DrawingPreview({ importId, caption }: { importId: string; caption: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    void apiClient
+      .getBlob(`/map-imports/${importId}/preview`)
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        /* 미리보기는 부가 정보다 — 실패해도 매핑을 막지 않는다. */
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [importId]);
+
+  return (
+    <Stack spacing={1}>
+      <Box
+        sx={{
+          height: 160,
+          borderRadius: 1.5,
+          border: 1,
+          borderColor: 'divider',
+          bgcolor: 'action.hover',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+        }}
+      >
+        {url ? (
+          <Box
+            component="img"
+            src={url}
+            alt={caption}
+            sx={{
+              maxWidth: '100%',
+              maxHeight: '100%',
+              // 타일과 같은 이유로 어두운 테마에서는 한 벌을 반전해 읽는다.
+              filter: (theme) =>
+                theme.palette.mode === 'dark' ? 'invert(1) hue-rotate(180deg)' : 'none',
+            }}
+          />
+        ) : (
+          <CircularProgress size={20} />
+        )}
+      </Box>
+      <Typography variant="caption" color="text.disabled" align="center">
+        {caption}
+      </Typography>
+    </Stack>
+  );
+}
+
 /** DXF `$INSUNITS` 가 없을 때 고를 수 있는 환산 프리셋. */
 const UNIT_PRESETS = [
   { key: 'mm', scale: 0.001 },
@@ -81,6 +154,8 @@ interface BackgroundImportWizardProps {
   onClose: () => void;
   /** 발행 성공 직후 — 목록/계보 새로고침용. */
   onPublished: (version: MapVersion) => void;
+  /** 완료 화면의 "배경 목록에서 보기" — 닫고 방금 발행한 배경을 선택한다. */
+  onBrowseList: () => void;
   /** "기존 배경의 새 버전" 셀렉트용 — 뷰가 이미 들고 있는 목록을 넘겨받는다. */
   maps: BackgroundMap[];
   /** 목록에서 선택 중이던 배경이 있으면 v(n+1) 모드로 시작한다. */
@@ -107,6 +182,7 @@ export default function BackgroundImportWizard({
   open,
   onClose,
   onPublished,
+  onBrowseList,
   maps,
   initialMapId,
 }: BackgroundImportWizardProps) {
@@ -289,58 +365,95 @@ export default function BackgroundImportWizard({
         </Stepper>
 
         {step === 'upload' && (
-          <Stack spacing={2}>
-            <FormControl>
-              <FormLabel>{t('backgrounds.import.upload.mode')}</FormLabel>
-              <RadioGroup
-                row
-                value={mode}
-                onChange={(e) => setMode(e.target.value as 'new' | 'newVersion')}
-              >
-                <FormControlLabel
-                  value="new"
-                  control={<Radio />}
-                  label={t('backgrounds.import.upload.modeNew')}
-                />
-                <FormControlLabel
-                  value="newVersion"
-                  control={<Radio />}
-                  disabled={maps.length === 0}
-                  label={t('backgrounds.import.upload.modeVersion')}
-                />
-              </RadioGroup>
-            </FormControl>
-
-            {mode === 'new' ? (
-              <TextField
-                label={t('backgrounds.import.upload.newName')}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                required
-                fullWidth
-              />
-            ) : (
-              <TextField
-                select
-                label={t('backgrounds.import.upload.targetMap')}
-                value={targetMapId}
-                onChange={(e) => setTargetMapId(e.target.value)}
-                required
-                fullWidth
-              >
-                {maps.map((map) => (
-                  <MenuItem key={map.id} value={map.id}>
-                    {map.name}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
+          <Stack spacing={2.5}>
+            <Box>
+              <FormLabel sx={{ fontSize: 13, fontWeight: 600 }}>
+                {t('backgrounds.import.upload.mode')}
+              </FormLabel>
+              {/* 시안 문법: 라디오 "카드" 2장, 선택된 카드 안에서 입력이 이어진다. */}
+              <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
+                {(['new', 'newVersion'] as const).map((option) => {
+                  const active = mode === option;
+                  const disabled = option === 'newVersion' && maps.length === 0;
+                  return (
+                    <Grid size={{ xs: 12, sm: 6 }} key={option}>
+                      <Box
+                        onClick={() => !disabled && setMode(option)}
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 1.25,
+                          p: 1.75,
+                          height: '100%',
+                          borderRadius: 1.5,
+                          border: 1.5,
+                          borderColor: active ? 'primary.main' : 'divider',
+                          bgcolor: active ? 'action.selected' : 'background.paper',
+                          cursor: disabled ? 'not-allowed' : 'pointer',
+                          opacity: disabled ? 0.5 : 1,
+                        }}
+                      >
+                        <Radio
+                          size="small"
+                          checked={active}
+                          disabled={disabled}
+                          sx={{ p: 0, mt: 0.25 }}
+                          inputProps={{
+                            'aria-label': t(
+                              option === 'new'
+                                ? 'backgrounds.import.upload.modeNew'
+                                : 'backgrounds.import.upload.modeVersion',
+                            ),
+                          }}
+                        />
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography variant="body2" fontWeight={600} sx={{ mb: 0.75 }}>
+                            {t(
+                              option === 'new'
+                                ? 'backgrounds.import.upload.modeNew'
+                                : 'backgrounds.import.upload.modeVersion',
+                            )}
+                          </Typography>
+                          {active &&
+                            (option === 'new' ? (
+                              <TextField
+                                size="small"
+                                fullWidth
+                                label={t('backgrounds.import.upload.newName')}
+                                placeholder={t('backgrounds.import.upload.newNamePlaceholder')}
+                                value={newName}
+                                onChange={(e) => setNewName(e.target.value)}
+                              />
+                            ) : (
+                              <TextField
+                                select
+                                size="small"
+                                fullWidth
+                                label={t('backgrounds.import.upload.targetMap')}
+                                value={targetMapId}
+                                onChange={(e) => setTargetMapId(e.target.value)}
+                              >
+                                {maps.map((map) => (
+                                  <MenuItem key={map.id} value={map.id}>
+                                    {map.name}
+                                  </MenuItem>
+                                ))}
+                              </TextField>
+                            ))}
+                        </Box>
+                      </Box>
+                    </Grid>
+                  );
+                })}
+              </Grid>
+            </Box>
 
             <TextField
               select
+              size="small"
               label={t('backgrounds.import.upload.format')}
               value="DXF"
-              fullWidth
+              sx={{ maxWidth: 260 }}
               helperText={t('backgrounds.import.upload.formatHelp')}
             >
               <MenuItem value="DXF">DXF</MenuItem>
@@ -374,15 +487,25 @@ export default function BackgroundImportWizard({
                   <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
                     {analysis.source_filename}
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {formatFileSize(analysis.source_size_bytes)} ·{' '}
-                    {t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })} ·{' '}
-                    {analysis.detected_unit_scale
-                      ? t('backgrounds.import.upload.detectedUnit', {
-                          scale: analysis.detected_unit_scale,
-                        })
-                      : t('backgrounds.import.upload.unitlessDrawing')}
-                  </Typography>
+                  <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap">
+                    <Chip size="small" label={formatFileSize(analysis.source_size_bytes)} />
+                    <Chip
+                      size="small"
+                      label={
+                        analysis.detected_unit_scale
+                          ? t('backgrounds.import.upload.detectedUnit', {
+                              scale: analysis.detected_unit_scale,
+                            })
+                          : t('backgrounds.import.upload.unitlessDrawing')
+                      }
+                    />
+                    <Chip
+                      size="small"
+                      label={t('backgrounds.import.upload.layerCount', {
+                        count: analysis.layers.length,
+                      })}
+                    />
+                  </Stack>
                 </Box>
                 <Button size="small" onClick={() => fileInput.current?.click()}>
                   {t('backgrounds.import.upload.replace')}
@@ -431,20 +554,26 @@ export default function BackgroundImportWizard({
                 <Chip
                   key={semantic}
                   size="small"
-                  color={semantic === 'structure' ? 'primary' : 'default'}
+                  variant={semantic === 'excluded' ? 'filled' : 'outlined'}
+                  color={SEMANTIC_COLOR[semantic]}
                   label={`${t(`backgrounds.import.semantics.${semantic}`)} ${counts[semantic]}`}
                 />
               ))}
               <Box sx={{ flex: 1 }} />
-              <Button size="small" onClick={(e) => setBulkAnchor(e.currentTarget)}>
-                {t('backgrounds.import.mapping.bulk')}
-              </Button>
-              <Menu
-                anchorEl={bulkAnchor}
-                open={!!bulkAnchor}
-                onClose={() => setBulkAnchor(null)}
+              {/* 시안은 단일 버튼("나머지 모두 도면으로")이지만, 나머지 두 구분도
+                  같은 규칙으로 필요해 메뉴로 열어 둔다. 기본 항목이 도면이다. */}
+              <Button
+                size="small"
+                variant="outlined"
+                endIcon={<ExpandMoreIcon />}
+                onClick={(e) => setBulkAnchor(e.currentTarget)}
               >
-                {SEMANTICS.map((semantic) => (
+                {t('backgrounds.import.mapping.bulkTo', {
+                  semantic: t('backgrounds.import.semantics.drawing'),
+                })}
+              </Button>
+              <Menu anchorEl={bulkAnchor} open={!!bulkAnchor} onClose={() => setBulkAnchor(null)}>
+                {(['drawing', 'structure', 'excluded'] as LayerSemantic[]).map((semantic) => (
                   <MenuItem key={semantic} onClick={() => applyBulk(semantic)}>
                     {t('backgrounds.import.mapping.bulkTo', {
                       semantic: t(`backgrounds.import.semantics.${semantic}`),
@@ -453,52 +582,116 @@ export default function BackgroundImportWizard({
                 ))}
               </Menu>
             </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {t('backgrounds.import.mapping.bulkScope')}
-            </Typography>
 
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>{t('backgrounds.import.mapping.layer')}</TableCell>
-                  <TableCell width={120} align="right">
-                    {t('backgrounds.import.mapping.entities')}
-                  </TableCell>
-                  <TableCell width={220}>{t('backgrounds.import.mapping.semantic')}</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {analysis.layers.map((layer) => (
-                  <TableRow key={layer.name}>
-                    <TableCell sx={{ fontFamily: 'monospace' }}>{layer.name}</TableCell>
-                    <TableCell align="right">{layer.entity_count}</TableCell>
-                    <TableCell>
-                      <TextField
-                        select
-                        size="small"
-                        fullWidth
-                        value={semantics[layer.name] ?? 'drawing'}
-                        onChange={(e) =>
-                          setSemantics((prev) => ({
-                            ...prev,
-                            [layer.name]: e.target.value as LayerSemantic,
-                          }))
-                        }
-                        slotProps={{
-                          htmlInput: { 'aria-label': `${layer.name} ${t('backgrounds.import.mapping.semantic')}` },
-                        }}
-                      >
-                        {SEMANTICS.map((semantic) => (
-                          <MenuItem key={semantic} value={semantic}>
-                            {t(`backgrounds.import.semantics.${semantic}`)}
-                          </MenuItem>
-                        ))}
-                      </TextField>
+            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ '& th': { bgcolor: 'action.hover' } }}>
+                    <TableCell>{t('backgrounds.import.mapping.layer')}</TableCell>
+                    <TableCell width={110} align="right">
+                      {t('backgrounds.import.mapping.entities')}
                     </TableCell>
+                    <TableCell width={48} />
+                    <TableCell width={190}>{t('backgrounds.import.mapping.semantic')}</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {analysis.layers.map((layer) => {
+                    const semantic = semantics[layer.name] ?? 'drawing';
+                    return (
+                      <TableRow key={layer.name}>
+                        <TableCell sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>
+                          {layer.name}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {layer.entity_count}
+                        </TableCell>
+                        <TableCell>
+                          {/* DXF 레이어 색 — 같은 이름 계열 레이어를 눈으로 가른다. */}
+                          <Box
+                            aria-hidden
+                            sx={{
+                              width: 14,
+                              height: 14,
+                              borderRadius: 0.75,
+                              border: 1,
+                              borderColor: 'divider',
+                              bgcolor: layer.color,
+                              mx: 'auto',
+                            }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <TextField
+                            select
+                            size="small"
+                            fullWidth
+                            value={semantic}
+                            onChange={(e) =>
+                              setSemantics((prev) => ({
+                                ...prev,
+                                [layer.name]: e.target.value as LayerSemantic,
+                              }))
+                            }
+                            slotProps={{
+                              htmlInput: {
+                                'aria-label': `${layer.name} ${t('backgrounds.import.mapping.semantic')}`,
+                              },
+                            }}
+                            sx={{
+                              '& .MuiSelect-select': {
+                                fontWeight: 600,
+                                color:
+                                  semantic === 'excluded'
+                                    ? 'text.disabled'
+                                    : `${SEMANTIC_COLOR[semantic]}.main`,
+                              },
+                            }}
+                          >
+                            {SEMANTICS.map((option) => (
+                              <MenuItem key={option} value={option}>
+                                {t(`backgrounds.import.semantics.${option}`)}
+                              </MenuItem>
+                            ))}
+                          </TextField>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Box>
+
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, md: 8 }}>
+                <DrawingPreview importId={analysis.import_id} caption={t('backgrounds.import.mapping.preview')} />
+              </Grid>
+              <Grid size={{ xs: 12, md: 4 }}>
+                <Box
+                  sx={{
+                    height: '100%',
+                    p: 1.5,
+                    borderRadius: 1.5,
+                    border: 1,
+                    borderColor: 'divider',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    gap: 1,
+                  }}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    {t('backgrounds.import.mapping.previewScope')}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('backgrounds.import.mapping.unmappedDefault')}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('backgrounds.import.mapping.bulkScope')}
+                  </Typography>
+                </Box>
+              </Grid>
+            </Grid>
           </Stack>
         )}
 
@@ -542,15 +735,25 @@ export default function BackgroundImportWizard({
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 4 }}>
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={crs.yAxisDown}
-                      onChange={(e) => setCrs((prev) => ({ ...prev, yAxisDown: e.target.checked }))}
-                    />
-                  }
-                  label={t('backgrounds.import.crs.yAxisDown')}
-                />
+                <Typography variant="caption" fontWeight={600} color="text.secondary">
+                  {t('backgrounds.import.crs.yAxis')}
+                </Typography>
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  value={crs.yAxisDown ? 'down' : 'up'}
+                  onChange={(_, value: 'up' | 'down' | null) => {
+                    if (value) setCrs((prev) => ({ ...prev, yAxisDown: value === 'down' }));
+                  }}
+                  sx={{ display: 'flex', mt: 0.5 }}
+                >
+                  <ToggleButton value="up" sx={{ flex: 1 }}>
+                    {t('backgrounds.import.crs.yAxisUp')}
+                  </ToggleButton>
+                  <ToggleButton value="down" sx={{ flex: 1 }}>
+                    {t('backgrounds.import.crs.yAxisDown')}
+                  </ToggleButton>
+                </ToggleButtonGroup>
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
                 <TextField
@@ -573,26 +776,106 @@ export default function BackgroundImportWizard({
             </Grid>
 
             {previewExtent && (
-              <Box sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-                <Typography variant="caption" color="text.secondary">
-                  {t('backgrounds.import.crs.extentPreview')}
-                </Typography>
-                <Typography variant="h6">
-                  {previewExtent.width.toFixed(1)} m × {previewExtent.height.toFixed(1)} m
-                </Typography>
+              <Stack spacing={0.75}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  sx={{
+                    p: 1.5,
+                    border: 1,
+                    borderColor: 'divider',
+                    borderRadius: 1.5,
+                    bgcolor: 'action.hover',
+                  }}
+                >
+                  <Typography variant="caption" fontWeight={600} color="text.disabled">
+                    {t('backgrounds.import.crs.extentPreview')}
+                  </Typography>
+                  <Typography variant="subtitle1" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {t('backgrounds.import.crs.extentValue', {
+                      width: previewExtent.width.toFixed(1),
+                      height: previewExtent.height.toFixed(1),
+                    })}
+                  </Typography>
+                </Stack>
                 <Typography variant="caption" color="text.disabled">
                   {t('backgrounds.import.crs.extentPreviewNote')}
                 </Typography>
-              </Box>
+              </Stack>
             )}
-            <Alert severity="info">{t('backgrounds.import.crs.fixedNotice')}</Alert>
+            <Typography variant="caption" color="text.disabled">
+              {t('backgrounds.import.crs.fixedNotice')}
+            </Typography>
           </Stack>
         )}
 
         {step === 'generate' && (
           <Stack spacing={2}>
-            {phase === 'running' && <LinearProgress />}
-            <Stack spacing={1}>
+            {phase === 'done' && published && (
+              <>
+                <Alert severity="success" icon={<DoneIcon fontSize="inherit" />}>
+                  <Typography variant="body2" fontWeight={700}>
+                    {t('backgrounds.import.generate.doneTitle')}
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontFamily: 'monospace', mt: 0.25 }}>
+                    v{published.version_no} @{published.content_hash.slice(0, 8)}
+                  </Typography>
+                </Alert>
+                <Grid container spacing={1.5}>
+                  {[
+                    {
+                      key: 'extent',
+                      value: t('backgrounds.import.crs.extentValue', {
+                        width: (published.extent.max_x - published.extent.min_x).toFixed(1),
+                        height: (published.extent.max_y - published.extent.min_y).toFixed(1),
+                      }),
+                    },
+                    {
+                      key: 'tileLevels',
+                      value: `z0 – z${published.tile_max_zoom}`,
+                    },
+                    {
+                      key: 'tileCount',
+                      value: t('backgrounds.import.generate.tileCountValue', {
+                        count: published.tile_count,
+                      }),
+                    },
+                  ].map((item) => (
+                    <Grid size={{ xs: 12, sm: 4 }} key={item.key}>
+                      <Box
+                        sx={{
+                          p: 1.5,
+                          borderRadius: 1.5,
+                          border: 1,
+                          borderColor: 'divider',
+                          bgcolor: 'action.hover',
+                        }}
+                      >
+                        <Typography variant="caption" fontWeight={600} color="text.disabled">
+                          {t(`backgrounds.import.generate.result.${item.key}`)}
+                        </Typography>
+                        <Typography variant="subtitle1" fontWeight={700}>
+                          {item.value}
+                        </Typography>
+                      </Box>
+                    </Grid>
+                  ))}
+                </Grid>
+              </>
+            )}
+            {phase === 'failed' && (
+              <Alert severity="error">
+                <Typography variant="body2" fontWeight={700}>
+                  {t('backgrounds.import.generate.failedTitle')}
+                </Typography>
+                <Typography variant="caption" component="div" sx={{ fontFamily: 'monospace', mt: 0.5 }}>
+                  {failure}
+                </Typography>
+              </Alert>
+            )}
+
+            <Stack spacing={1} sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>
               {['convert', 'tiles', 'hash'].map((task) => (
                 <Stack key={task} direction="row" spacing={1.5} alignItems="center">
                   {phase === 'done' ? (
@@ -610,76 +893,70 @@ export default function BackgroundImportWizard({
                 </Stack>
               ))}
             </Stack>
-            <Typography variant="caption" color="text.disabled">
-              {t('backgrounds.import.generate.syncNote')}
-            </Typography>
-
-            {phase === 'done' && published && (
+            {phase === 'running' && (
               <>
-                <Divider />
-                <Alert severity="success">{t('backgrounds.import.generate.doneTitle')}</Alert>
-                <Box sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-                  <Typography variant="subtitle2" sx={{ fontFamily: 'monospace' }}>
-                    v{published.version_no} @{published.content_hash.slice(0, 8)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {t('backgrounds.import.generate.extent', {
-                      width: (published.extent.max_x - published.extent.min_x).toFixed(1),
-                      height: (published.extent.max_y - published.extent.min_y).toFixed(1),
-                    })}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {t('backgrounds.import.generate.tiles', {
-                      count: published.tile_count,
-                      maxZoom: published.tile_max_zoom,
-                    })}
-                  </Typography>
-                </Box>
+                <LinearProgress />
+                <Typography variant="caption" color="text.disabled" align="center">
+                  {t('backgrounds.import.generate.runningCaption')}
+                </Typography>
               </>
-            )}
-            {phase === 'failed' && (
-              <Alert severity="error">
-                <Typography variant="body2" fontWeight={600}>
-                  {t('backgrounds.import.generate.failedTitle')}
-                </Typography>
-                <Typography variant="caption" component="div">
-                  {failure}
-                </Typography>
-              </Alert>
             )}
           </Stack>
         )}
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={onClose} disabled={phase === 'running'}>
-          {phase === 'done' ? tc('action.close') : tc('action.cancel')}
-        </Button>
-        <Box sx={{ flex: 1 }} />
-        {step !== 'upload' && phase !== 'done' && (
-          <Button
-            onClick={() => setStep(STEPS[Math.max(0, stepIndex - 1)])}
-            disabled={phase === 'running'}
-          >
-            {t('backgrounds.import.back')}
-          </Button>
-        )}
-        {step === 'upload' && (
-          <Button variant="contained" disabled={!canLeaveUpload} onClick={() => setStep('mapping')}>
-            {t('backgrounds.import.next')}
-          </Button>
-        )}
-        {step === 'mapping' && (
-          <Button variant="contained" onClick={() => setStep('crs')}>
-            {t('backgrounds.import.next')}
-          </Button>
-        )}
-        {step === 'crs' && (
-          <Button variant="contained" disabled={!canPublish} onClick={() => void publish()}>
-            {t('backgrounds.import.start')}
-          </Button>
-        )}
-      </DialogActions>
+      {/* 시안 문법: 진행 중에는 푸터가 통째로 비어 취소할 수 없음을 드러낸다. */}
+      {phase !== 'running' && (
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          {phase === 'done' ? (
+            <>
+              <Button onClick={onBrowseList}>{t('backgrounds.import.generate.browseList')}</Button>
+              <Box sx={{ flex: 1 }} />
+              <Button variant="contained" onClick={onClose}>
+                {tc('action.close')}
+              </Button>
+            </>
+          ) : phase === 'failed' ? (
+            <>
+              <Button onClick={onClose}>{tc('action.close')}</Button>
+              <Box sx={{ flex: 1 }} />
+              <Button
+                variant="contained"
+                onClick={() => {
+                  setPhase('idle');
+                  setStep('crs');
+                }}
+              >
+                {t('backgrounds.import.backToStep')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button onClick={onClose}>{tc('action.cancel')}</Button>
+              <Box sx={{ flex: 1 }} />
+              <Button
+                onClick={() => setStep(STEPS[Math.max(0, stepIndex - 1)])}
+                disabled={stepIndex === 0}
+              >
+                {t('backgrounds.import.back')}
+              </Button>
+              {step === 'crs' ? (
+                <Button variant="contained" disabled={!canPublish} onClick={() => void publish()}>
+                  {t('backgrounds.import.start')}
+                </Button>
+              ) : (
+                <Button
+                  variant="contained"
+                  disabled={step === 'upload' && !canLeaveUpload}
+                  onClick={() => setStep(STEPS[stepIndex + 1])}
+                >
+                  {t('backgrounds.import.next')}
+                </Button>
+              )}
+            </>
+          )}
+        </DialogActions>
+      )}
     </Dialog>
   );
 }
