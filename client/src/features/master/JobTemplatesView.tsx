@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Alert, Box, TextField } from '@mui/material';
+import { Alert, Box, Chip, Stack, TextField, Typography } from '@mui/material';
+import { ArrowDownward as ArrowDownIcon } from '@mui/icons-material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
@@ -19,6 +22,7 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
@@ -68,10 +72,79 @@ function useApprovedPacks(): PackOption[] {
 }
 
 /**
- * 작업양식(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 미션 골격 편집
+ * 미션 골격 읽기 뷰 — 시안 `JobTemplateMasterDetail` 중단의 스텝 체인.
+ *
+ * 서버가 주는 `mission_skeleton` 그대로다(파생, 계약 변경 0). 시안이 그린
+ * **분기·동기 있는 DAG** 와 파라미터 슬롯/미션 프리뷰는 여기 없다 — 지금 계약의
+ * 골격은 정의상 순차 배열이고, 분기 표현은 TASK-146(이월 B5)이 모델을 넓힌
+ * 뒤에야 그릴 것이 생긴다. 없는 분기를 그려 두면 화면이 계약보다 앞서 보인다.
+ */
+function MissionSkeletonChain({
+  steps,
+  packNameById,
+}: {
+  steps: EditStep[];
+  packNameById: Map<string, string>;
+}) {
+  const { t } = useTranslation('solution');
+  if (steps.length === 0) {
+    return (
+      <Typography variant="body2" color="text.disabled">
+        {t('jobTemplates.detail.noSteps')}
+      </Typography>
+    );
+  }
+  return (
+    <Stack alignItems="flex-start">
+      {steps.map((step, index) => (
+        <Box key={step.key} sx={{ width: '100%', maxWidth: 420 }}>
+          <Stack
+            spacing={0.75}
+            sx={{ px: 1.75, py: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1.25 }}
+          >
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Chip
+                size="small"
+                label={index + 1}
+                sx={{ height: 20, minWidth: 20, fontWeight: 700 }}
+              />
+              <Typography
+                sx={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  letterSpacing: '.03em',
+                  textTransform: 'uppercase',
+                  color: step.kind === 'PackRef' ? 'secondary.main' : 'text.secondary',
+                }}
+              >
+                {step.kind === 'PackRef'
+                  ? t('jobTemplates.detail.kindPackRef')
+                  : t('jobTemplates.detail.kindPrimitive')}
+              </Typography>
+            </Stack>
+            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+              {step.kind === 'PackRef'
+                ? // 참조가 끊긴(삭제·미승인) 팩은 id 를 그대로 보여준다 —
+                  // 빈칸이면 "스텝이 비었다"로 읽히지만 실제로는 참조 문제다.
+                  (packNameById.get(step.pack_id) ??
+                    t('jobTemplates.detail.unknownPack', { id: step.pack_id.slice(0, 8) }))
+                : step.action || '—'}
+            </Typography>
+          </Stack>
+          {index < steps.length - 1 && (
+            <ArrowDownIcon sx={{ fontSize: 18, color: 'text.disabled', ml: 2, my: 0.25 }} />
+          )}
+        </Box>
+      ))}
+    </Stack>
+  );
+}
+
+/**
+ * 작업 템플릿(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 미션 골격 편집
  * (ui_spec §3.1.1, domain_model §JobTemplate, ADR-021 / TASK-137 후속 잔여).
  *
- * 작업양식 = 저장된 재사용 미션 골격(L3). 인스턴스 tier 없음 — 관제에서
+ * 작업 템플릿 = 저장된 재사용 미션 골격(L3). 인스턴스 tier 없음 — 관제에서
  * 파라미터를 채워 미션을 생성하는 핸드오프다. 골격은 순차 스텝(Primitive 표준
  * action / PackRef=Approved 작업지시서 참조)으로, 폼 다이얼로그 안에서
  * `MissionSkeletonEditor` 로 편집한다.
@@ -85,6 +158,18 @@ export default function JobTemplatesView() {
   const crud = useCrudResource<JobTemplate, UpsertJobTemplate>('job-templates');
   const grid = useCrudGridModels(crud);
   const approvedPacks = useApprovedPacks();
+  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+
+  const packNameById = useMemo(
+    () => new Map(approvedPacks.map((p) => [p.id, p.name])),
+    [approvedPacks],
+  );
+  // 상세는 목록 행이 이미 들고 있는 `mission_skeleton` 을 읽는다 — 별도 조회가
+  // 필요 없다(폼 편집 상태 `steps` 와는 다른 값이다: 저것은 다이얼로그 소유).
+  const selectedSteps = useMemo(
+    () => parseSkeleton(selected?.mission_skeleton),
+    [selected],
+  );
 
   // 미션 골격은 rhf 밖 로컬 상태로 관리한다(#095 WorkInstruction 스텝과 동형) —
   // 배열/재정렬은 rhf 필드보다 로컬 상태가 단순하다.
@@ -120,25 +205,45 @@ export default function JobTemplatesView() {
     patchFilter('name', value);
   });
 
+  // 좌 452 px — 이름(+설명)·스텝 수·버전. 등록일은 상세 속성으로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('jobTemplates.columns.name'), flex: 1, minWidth: 180 },
+      {
+        field: 'name',
+        headerName: t('jobTemplates.columns.name'),
+        flex: 1,
+        minWidth: 170,
+        renderCell: (params) => (
+          <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+              {String(params.row.name)}
+            </Typography>
+            <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              {typeof params.row.description === 'string' && params.row.description
+                ? params.row.description
+                : '—'}
+            </Typography>
+          </Stack>
+        ),
+      },
       {
         field: 'mission_skeleton',
         headerName: t('jobTemplates.columns.steps'),
-        width: 100,
+        width: 80,
         sortable: false,
+        align: 'center',
+        headerAlign: 'center',
         valueGetter: (value: unknown) => (Array.isArray(value) ? value.length : 0),
       },
-      { field: 'version', headerName: t('jobTemplates.columns.version'), width: 90 },
       {
-        field: 'created_at',
-        headerName: t('jobTemplates.columns.createdAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        field: 'version',
+        headerName: t('jobTemplates.columns.version'),
+        width: 80,
+        align: 'center',
+        headerAlign: 'center',
       },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const stepsValid = isSkeletonValid(steps);
@@ -155,24 +260,72 @@ export default function JobTemplatesView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('jobTemplates.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('jobTemplates.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('jobTemplates.detail.placeholderTitle'),
+          description: t('jobTemplates.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('jobTemplates.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggle}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('jobTemplates.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        detail={
+          selected ? (
+            <MasterDetailShell
+              title={selected.name}
+              titleAdornment={
+                <Chip size="small" color="primary" label={`v${selected.version}`} />
+              }
+              subtitle={selected.description ?? undefined}
+              onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
+              attributes={[
+                { label: t('jobTemplates.columns.version'), value: String(selected.version) },
+                { label: t('jobTemplates.columns.steps'), value: String(selectedSteps.length) },
+                {
+                  label: t('jobTemplates.columns.createdAt'),
+                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                },
+                {
+                  label: t('jobTemplates.detail.updatedAt'),
+                  value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
+                },
+              ]}
+            >
+              <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
+                {t('jobTemplates.detail.skeletonTitle')}
+              </Typography>
+              <MissionSkeletonChain
+                key={selected.id}
+                steps={selectedSteps}
+                packNameById={packNameById}
+              />
+              <Alert severity="info" icon={false} sx={{ mt: 2.5, py: 0.5 }}>
+                <Typography variant="caption">{t('jobTemplates.detail.deferred')}</Typography>
+              </Alert>
+            </MasterDetailShell>
+          ) : null
+        }
       />
 
       <CrudEditFormDialog

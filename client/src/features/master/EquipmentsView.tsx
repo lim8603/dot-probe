@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Alert, Box, Divider, MenuItem, TextField, Typography } from '@mui/material';
+import { Alert, Box, Chip, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
@@ -21,6 +23,7 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
@@ -87,6 +90,7 @@ export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Equipment, UpsertEquipment>('equipments');
+  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
 
   // null = 로딩 중(추가/편집 게이트) · [] = 로드 실패(폴백 목록 + 전 타입 JSON 모드).
   const [typeDefs, setTypeDefs] = useState<EquipmentTypeDef[] | null>(null);
@@ -227,24 +231,54 @@ export default function EquipmentsView() {
     [typeOptions, original.type],
   );
 
+  // 좌 452 px — 이름과 타입만. 등록일은 상세 속성으로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 160 },
+      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 150 },
       {
         field: 'equipment_type',
         headerName: t('equipments.columns.type'),
-        width: 160,
-        valueFormatter: (value: string) => t(`equipments.types.${value}`, { defaultValue: value }),
-      },
-      {
-        field: 'created_at',
-        headerName: t('equipments.columns.createdAt'),
-        width: 180,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        width: 130,
+        renderCell: (params) => (
+          <Chip
+            size="small"
+            variant="outlined"
+            label={t(`equipments.types.${String(params.value)}`, {
+              defaultValue: String(params.value),
+            })}
+          />
+        ),
       },
     ],
-    [t, i18n.language],
+    [t],
   );
+
+  /**
+   * 선택 장비의 제원 속성 — 타입 스키마(`GET /equipment-types`)가 라벨과 순서를
+   * 정한다. 스키마 없는 타입은 저장된 키를 그대로 보여준다: 폼이 JSON 폴백으로
+   * 편집하는 값이라 화면에서만 사라지면 "저장이 안 됐다"로 읽힌다.
+   */
+  const selectedSpecs = useMemo(() => {
+    if (!selected) return [];
+    const props =
+      selected.properties && typeof selected.properties === 'object' && !Array.isArray(selected.properties)
+        ? (selected.properties as Record<string, unknown>)
+        : {};
+    const fields = typeFields[selected.equipment_type];
+    const render = (value: unknown) =>
+      typeof value === 'boolean'
+        ? t(value ? 'equipments.detail.on' : 'equipments.detail.off')
+        : value === null || value === undefined || value === ''
+          ? '—'
+          : String(value);
+    if (fields) {
+      return fields.map((f) => ({
+        label: t(`equipments.props.${f.key}`, { defaultValue: f.title ?? f.key }),
+        value: render(props[f.key]),
+      }));
+    }
+    return Object.entries(props).map(([key, value]) => ({ label: key, value: render(value) }));
+  }, [selected, typeFields, t]);
 
   const onSubmit = form.handleSubmit(async (values) => {
     const fields = typeFields[values.equipment_type];
@@ -261,24 +295,118 @@ export default function EquipmentsView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('equipments.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('equipments.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('equipments.detail.placeholderTitle'),
+          description: t('equipments.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('equipments.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggle}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('equipments.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite && ready ? edit.openCreate : undefined}
+            onEdit={canWrite && ready ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
-        onAdd={canWrite && ready ? edit.openCreate : undefined}
-        onEdit={canWrite && ready ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        detail={
+          selected ? (
+            <MasterDetailShell
+              title={selected.name}
+              titleAdornment={
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={t(`equipments.types.${selected.equipment_type}`, {
+                    defaultValue: selected.equipment_type,
+                  })}
+                />
+              }
+              onEdit={
+                canWrite && ready ? () => void edit.openEdit(selected.id) : undefined
+              }
+              attributes={[
+                {
+                  label: t('equipments.columns.type'),
+                  value: t(`equipments.types.${selected.equipment_type}`, {
+                    defaultValue: selected.equipment_type,
+                  }),
+                },
+                {
+                  label: t('equipments.columns.createdAt'),
+                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                },
+                {
+                  label: t('equipments.detail.updatedAt'),
+                  value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
+                },
+              ]}
+            >
+              <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
+                {t('equipments.form.specSection')}
+              </Typography>
+              {selectedSpecs.length > 0 ? (
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' },
+                    gap: 1.25,
+                  }}
+                >
+                  {selectedSpecs.map((spec) => (
+                    <Stack
+                      key={spec.label}
+                      direction="row"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      spacing={1}
+                      sx={{
+                        px: 1.75,
+                        py: 1.25,
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        borderRadius: 1,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+                        {spec.label}
+                      </Typography>
+                      <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{spec.value}</Typography>
+                    </Stack>
+                  ))}
+                </Box>
+              ) : (
+                <Typography variant="body2" color="text.disabled">
+                  {t('equipments.detail.noSpecs')}
+                </Typography>
+              )}
+
+              {/* 시안 우측 본문은 "장비 인스턴스" 목록이지만, 설치 유닛 2-tier 는
+                  ui_spec §3.1.1 이 서버 확장 시점으로 명시 이월한 항목이다
+                  (자산번호·설치 위치·최근 점검 모두 계약에 없다). 자리를 비워
+                  두는 대신 왜 없는지를 적는다. */}
+              <Alert severity="info" icon={false} sx={{ mt: 2.5, py: 0.5 }}>
+                <Typography variant="caption">{t('equipments.detail.instancesDeferred')}</Typography>
+              </Alert>
+            </MasterDetailShell>
+          ) : null
+        }
       />
 
       <CrudEditFormDialog

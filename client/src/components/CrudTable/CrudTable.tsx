@@ -250,7 +250,19 @@ export default function CrudTable({
             <Box
               sx={
                 fillHeight
-                  ? { order: 1, flexBasis: '100%', '& .MuiTextField-root': { width: '100%' } }
+                  ? {
+                      // 필터는 헤더 아래 한 줄을 통째로 쓴다. 필드마다 width:100%
+                      // 를 강제하면 검색 하나짜리 목록에서는 맞지만 필터가 둘
+                      // 이상이면 세로로 쌓여 좁은 칸이 세 줄을 먹는다 — 대신
+                      // **첫 필드만 남는 폭을 먹고** 셀렉트는 제 크기를 지킨다.
+                      order: 1,
+                      flexBasis: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1,
+                      flexWrap: 'wrap',
+                      '& > .MuiTextField-root:first-of-type': { flex: 1, minWidth: 120 },
+                    }
                   : { display: 'flex', alignItems: 'center', gap: 1.5, order: -1 }
               }
             >

@@ -103,6 +103,11 @@
     },
     "validation": {
       "required": "This field is required"
+    },
+    "detail": {
+      "placeholderTitle": "Select an organization",
+      "placeholderDescription": "Pick an organization on the left to review its code, contact and notes.",
+      "noNotes": "No notes recorded"
     }
   },
   "equipments": {
@@ -170,7 +175,16 @@
       "specRequired": "This field is required",
       "specNumber": "Numbers only"
     },
-    "filterPlaceholder": "Search by name…"
+    "filterPlaceholder": "Search by name…",
+    "detail": {
+      "placeholderTitle": "Select equipment",
+      "placeholderDescription": "Pick a piece of equipment on the left to review the specs its type defines.",
+      "updatedAt": "Updated",
+      "noSpecs": "No specs registered",
+      "on": "On",
+      "off": "Off",
+      "instancesDeferred": "Installed units (asset number, location, inspection history) arrive when the server contract is extended — those fields do not exist yet."
+    }
   },
   "swPackages": {
     "title": "SW packages",
@@ -221,6 +235,14 @@
       "signatureHex": "Must be a 128-character hex signature",
       "fileRequired": "Select a package file",
       "fileTooLarge": "Exceeds 256 MB"
+    },
+    "detail": {
+      "placeholderTitle": "Select an SW package",
+      "placeholderDescription": "Pick a package on the left to review its signature details and the version family sharing its name.",
+      "familyTitle": "Version family",
+      "familyLoading": "Loading…",
+      "immutable": "Immutable history",
+      "deploymentsDeferred": "Deployment instances (per server / robot install state) arrive with the MS-008 agent integration — the contract has no deployment records yet."
     }
   },
   "users": {
@@ -261,7 +283,33 @@
     "filter": {
       "all": "All"
     },
-    "filterPlaceholder": "Search by username…"
+    "filterPlaceholder": "Search by username…",
+    "detail": {
+      "placeholderTitle": "Select a user",
+      "placeholderDescription": "Pick a user on the left to review their account details and the permissions their role grants.",
+      "updatedAt": "Updated",
+      "failedLogins": "Failed logins",
+      "lockedUntil": "Locked until",
+      "notLocked": "Not locked"
+    },
+    "rbac": {
+      "title": "Permissions (RBAC)",
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "caption": "Permissions come from the role — per-user grants are not supported."
+    },
+    "permissions": {
+      "solution_read": "View solutions",
+      "solution_write": "Edit solutions",
+      "solution_operate": "Operate solutions (start/stop)",
+      "solution_promote": "Promote solutions (go live)",
+      "users_manage": "Manage users",
+      "fleet_read": "View fleet",
+      "fleet_manualTask": "Issue manual fleet tasks",
+      "robot_read": "View robots",
+      "robot_manualControl": "Manually control robots",
+      "analysis_read": "View analytics"
+    }
   },
   "common": {
     "runtimeLink": "Operations"
@@ -771,6 +819,17 @@
       "delete": "Delete",
       "countCaption": "{{count}} step(s) total",
       "invalid": "Primitive needs an action; work-instruction step needs a selection"
+    },
+    "detail": {
+      "placeholderTitle": "Select a job template",
+      "placeholderDescription": "Pick a job template on the left to review the step order of its mission skeleton.",
+      "updatedAt": "Updated",
+      "skeletonTitle": "Mission skeleton",
+      "noSteps": "No steps registered",
+      "kindPrimitive": "Primitive",
+      "kindPackRef": "Work instruction ref",
+      "unknownPack": "Reference not found ({{id}}…)",
+      "deferred": "A visual DAG with branches and the parameter slots / mission preview arrive with the model refinement (TASK-146) — today's skeleton only expresses a sequential step list."
     }
   },
   "layoutEditor": {

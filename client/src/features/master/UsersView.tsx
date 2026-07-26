@@ -2,17 +2,22 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, TextField } from '@mui/material';
+import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
+import { hasPermission, type Permission } from '../auth/rbac';
+import { normalizeRole } from '../auth/authTypes';
 import { useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
 
@@ -29,6 +34,77 @@ const RESERVED_USERNAMES = ['admin', 'administrator', 'developer', 'manager', 'o
 /** 서버 비밀번호 정책 (auth::validate_password — 둘 다 바이트 단위). */
 const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_BYTES = 72;
+
+/**
+ * 상세에 펼칠 권한 목록 — `rbac.ts` `Permission` 유니언의 전건, 화면 묶음 순서.
+ *
+ * 라벨 키를 `permission.replace(':', '_')` 로 만들지 않고 **리터럴로 병기**한다.
+ * 두 가지 이유가 겹친다: ① i18next 는 `:` 를 네임스페이스 구분자로 읽어
+ * `solution:read` 를 "solution 네임스페이스의 read" 로 해석한다 ② 문자열을
+ * 계산해 넘기면 키 타입이 `string` 으로 넓어져 **타입체크가 오타를 못 잡는다**
+ * (#109 가 같은 클래스를 적발). 리터럴이면 없는 키는 컴파일에서 걸린다.
+ */
+const PERMISSION_ROWS = [
+  { permission: 'solution:read', labelKey: 'users.permissions.solution_read' },
+  { permission: 'solution:write', labelKey: 'users.permissions.solution_write' },
+  { permission: 'solution:operate', labelKey: 'users.permissions.solution_operate' },
+  { permission: 'solution:promote', labelKey: 'users.permissions.solution_promote' },
+  { permission: 'users:manage', labelKey: 'users.permissions.users_manage' },
+  { permission: 'fleet:read', labelKey: 'users.permissions.fleet_read' },
+  { permission: 'fleet:manualTask', labelKey: 'users.permissions.fleet_manualTask' },
+  { permission: 'robot:read', labelKey: 'users.permissions.robot_read' },
+  { permission: 'robot:manualControl', labelKey: 'users.permissions.robot_manualControl' },
+  { permission: 'analysis:read', labelKey: 'users.permissions.analysis_read' },
+] as const satisfies readonly { permission: Permission; labelKey: string }[];
+
+/**
+ * 선택한 사용자의 유효 권한 격자 (시안 `UserMasterDetail` 우측 본문).
+ *
+ * 서버는 역할 문자열만 준다 — 권한 자체는 클라 `ROLE_PERMISSIONS`(ui_spec
+ * §7.1)가 SSOT 라 **파생으로 충분하다**. 이 화면이 그 매트릭스를 그대로 읽으
+ * 므로, 역할이 실제로 무엇을 할 수 있는지 확인하려고 코드를 열 필요가 없다.
+ */
+function UserPermissionGrid({ role }: { role: string }) {
+  const { t } = useTranslation('solution');
+  const normalized = normalizeRole(role);
+  return (
+    <Box
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' },
+        gap: 1.25,
+      }}
+    >
+      {PERMISSION_ROWS.map(({ permission, labelKey }) => {
+        const allowed = hasPermission(normalized, permission);
+        return (
+          <Stack
+            key={permission}
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1}
+            sx={{
+              px: 1.75,
+              py: 1.25,
+              border: '1px solid',
+              borderColor: 'divider',
+              borderRadius: 1,
+            }}
+          >
+            <Typography sx={{ fontSize: 13 }}>{t(labelKey)}</Typography>
+            <Chip
+              size="small"
+              color={allowed ? 'success' : 'default'}
+              variant={allowed ? 'filled' : 'outlined'}
+              label={t(allowed ? 'users.rbac.allowed' : 'users.rbac.denied')}
+            />
+          </Stack>
+        );
+      })}
+    </Box>
+  );
+}
 
 /**
  * 사용자 기준정보 뷰 (TASK-058B, ui_spec §3.1.1 Pattern A).
@@ -50,6 +126,7 @@ export default function UsersView() {
   const crud = useCrudResource<User, CreateUser | UpdateUser>('users', {
     filters: { state: 'Active' },
   });
+  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
 
   // 폼 모드/원래 사용자명 — 스키마의 모드별 규칙(비밀번호 필수 여부, 예약명
   // 예외)이 참조한다. resetForm(다이얼로그 진입)에서만 갱신되는 단일 상태.
@@ -147,19 +224,26 @@ export default function UsersView() {
     patchFilter('username', value),
   );
 
+  // 좌 452 px — 사용자를 고르는 데 필요한 것만. 등록일은 상세 속성으로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'username', headerName: t('users.columns.username'), flex: 1, minWidth: 160 },
+      { field: 'username', headerName: t('users.columns.username'), flex: 1, minWidth: 140 },
       {
         field: 'role',
         headerName: t('users.columns.role'),
-        width: 150,
-        valueFormatter: (value: string) => t(`users.roles.${value}`, { defaultValue: value }),
+        width: 110,
+        renderCell: (params) => (
+          <Chip
+            size="small"
+            variant="outlined"
+            label={t(`users.roles.${String(params.value)}`, { defaultValue: String(params.value) })}
+          />
+        ),
       },
       {
         field: 'state',
         headerName: t('users.columns.state'),
-        width: 120,
+        width: 100,
         renderCell: (params) => (
           <Chip
             size="small"
@@ -169,14 +253,8 @@ export default function UsersView() {
           />
         ),
       },
-      {
-        field: 'created_at',
-        headerName: t('users.columns.createdAt'),
-        width: 180,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
-      },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -192,55 +270,131 @@ export default function UsersView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('users.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        toolbarSlot={
-          <>
-            <TextField
-              size="small"
-              placeholder={t('users.filterPlaceholder')}
-              onChange={(e) => onUsernameFilterChange(e.target.value.trim())}
-            />
-            <TextField
-              size="small"
-              select
-              value={crud.query.filters.role ?? ''}
-              label={t('users.columns.role')}
-              sx={{ minWidth: 140 }}
-              onChange={(e) => patchFilter('role', e.target.value)}
-            >
-              <MenuItem value="">{t('users.filter.all')}</MenuItem>
-              {ROLES.map((role) => (
-                <MenuItem key={role} value={role}>
-                  {t(`users.roles.${role}`)}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              size="small"
-              select
-              value={crud.query.filters.state ?? ''}
-              label={t('users.columns.state')}
-              sx={{ minWidth: 120 }}
-              onChange={(e) => patchFilter('state', e.target.value)}
-            >
-              <MenuItem value="Active">{t('users.states.Active')}</MenuItem>
-              <MenuItem value="Deleted">{t('users.states.Deleted')}</MenuItem>
-              <MenuItem value="">{t('users.filter.all')}</MenuItem>
-            </TextField>
-          </>
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('users.detail.placeholderTitle'),
+          description: t('users.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('users.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggle}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <>
+                <TextField
+                  size="small"
+                  placeholder={t('users.filterPlaceholder')}
+                  onChange={(e) => onUsernameFilterChange(e.target.value.trim())}
+                />
+                <TextField
+                  size="small"
+                  select
+                  value={crud.query.filters.role ?? ''}
+                  label={t('users.columns.role')}
+                  sx={{ minWidth: 120 }}
+                  onChange={(e) => patchFilter('role', e.target.value)}
+                >
+                  <MenuItem value="">{t('users.filter.all')}</MenuItem>
+                  {ROLES.map((role) => (
+                    <MenuItem key={role} value={role}>
+                      {t(`users.roles.${role}`)}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  size="small"
+                  select
+                  value={crud.query.filters.state ?? ''}
+                  label={t('users.columns.state')}
+                  sx={{ minWidth: 110 }}
+                  onChange={(e) => patchFilter('state', e.target.value)}
+                >
+                  <MenuItem value="Active">{t('users.states.Active')}</MenuItem>
+                  <MenuItem value="Deleted">{t('users.states.Deleted')}</MenuItem>
+                  <MenuItem value="">{t('users.filter.all')}</MenuItem>
+                </TextField>
+              </>
+            }
+            onAdd={canManage ? edit.openCreate : undefined}
+            onEdit={canManage ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
+            editableRow={(row) => row.state !== 'Deleted'}
+            deletableRow={(row) => row.id !== selfId && row.state !== 'Deleted'}
+          />
         }
-        onAdd={canManage ? edit.openCreate : undefined}
-        onEdit={canManage ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
-        editableRow={(row) => row.state !== 'Deleted'}
-        deletableRow={(row) => row.id !== selfId && row.state !== 'Deleted'}
+        detail={
+          selected ? (
+            <MasterDetailShell
+              title={selected.username}
+              titleAdornment={
+                <Chip
+                  size="small"
+                  color={selected.state === 'Active' ? 'success' : 'default'}
+                  variant={selected.state === 'Active' ? 'filled' : 'outlined'}
+                  label={t(`users.states.${selected.state}`, { defaultValue: selected.state })}
+                />
+              }
+              subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
+              onEdit={
+                canManage && selected.state !== 'Deleted'
+                  ? () => void edit.openEdit(selected.id)
+                  : undefined
+              }
+              attributes={[
+                {
+                  label: t('users.columns.role'),
+                  value: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
+                },
+                {
+                  label: t('users.columns.state'),
+                  value: t(`users.states.${selected.state}`, { defaultValue: selected.state }),
+                },
+                {
+                  label: t('users.columns.createdAt'),
+                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                },
+                {
+                  label: t('users.detail.updatedAt'),
+                  value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
+                },
+                {
+                  label: t('users.detail.failedLogins'),
+                  value: String(selected.failed_login_count),
+                },
+                {
+                  label: t('users.detail.lockedUntil'),
+                  // 잠금은 실패 누적으로 서버가 거는 것이라 대개 비어 있다 —
+                  // 빈칸이 아니라 "잠금 없음"이라고 말해야 값이 없는 것인지
+                  // 못 읽은 것인지 헷갈리지 않는다.
+                  value: selected.locked_until
+                    ? new Date(selected.locked_until).toLocaleString(i18n.language)
+                    : t('users.detail.notLocked'),
+                },
+              ]}
+            >
+              <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
+                {t('users.rbac.title')}
+              </Typography>
+              <UserPermissionGrid key={selected.id} role={selected.role} />
+              <Typography
+                variant="caption"
+                color="text.disabled"
+                sx={{ display: 'block', mt: 1.5 }}
+              >
+                {t('users.rbac.caption')}
+              </Typography>
+            </MasterDetailShell>
+          ) : null
+        }
       />
 
       <CrudEditFormDialog

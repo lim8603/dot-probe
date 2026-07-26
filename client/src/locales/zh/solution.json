@@ -103,6 +103,11 @@
     },
     "validation": {
       "required": "此项为必填项"
+    },
+    "detail": {
+      "placeholderTitle": "请选择组织",
+      "placeholderDescription": "在左侧列表中选择组织，即可查看其编码、联系方式与备注。",
+      "noNotes": "未记录备注"
     }
   },
   "equipments": {
@@ -170,7 +175,16 @@
       "specRequired": "此项为必填项",
       "specNumber": "只能输入数字"
     },
-    "filterPlaceholder": "按名称搜索…"
+    "filterPlaceholder": "按名称搜索…",
+    "detail": {
+      "placeholderTitle": "请选择设备",
+      "placeholderDescription": "在左侧列表中选择设备，即可查看其类型定义的规格。",
+      "updatedAt": "更新日期",
+      "noSpecs": "未登记规格",
+      "on": "启用",
+      "off": "停用",
+      "instancesDeferred": "安装单元（资产编号、安装位置、点检记录）将在服务端契约扩展后提供 — 目前契约中尚无这些字段。"
+    }
   },
   "swPackages": {
     "title": "SW 软件包",
@@ -221,6 +235,14 @@
       "signatureHex": "必须是 128 位十六进制签名",
       "fileRequired": "请选择软件包文件",
       "fileTooLarge": "超过 256 MB"
+    },
+    "detail": {
+      "placeholderTitle": "请选择软件包",
+      "placeholderDescription": "在左侧列表中选择软件包，即可查看其签名信息与同名版本谱系。",
+      "familyTitle": "版本谱系",
+      "familyLoading": "加载中…",
+      "immutable": "不可变历史",
+      "deploymentsDeferred": "部署实例（各服务器/机器人的安装状态）将随 MS-008 Agent 集成提供 — 目前契约中尚无部署记录。"
     }
   },
   "users": {
@@ -261,7 +283,33 @@
     "filter": {
       "all": "全部"
     },
-    "filterPlaceholder": "按用户名搜索…"
+    "filterPlaceholder": "按用户名搜索…",
+    "detail": {
+      "placeholderTitle": "请选择用户",
+      "placeholderDescription": "在左侧列表中选择用户，即可查看账户信息及其角色所具备的权限。",
+      "updatedAt": "更新日期",
+      "failedLogins": "登录失败次数",
+      "lockedUntil": "锁定至",
+      "notLocked": "未锁定"
+    },
+    "rbac": {
+      "title": "权限 (RBAC)",
+      "allowed": "允许",
+      "denied": "拒绝",
+      "caption": "权限由角色决定 — 不支持按用户单独授权。"
+    },
+    "permissions": {
+      "solution_read": "查看解决方案",
+      "solution_write": "编辑解决方案",
+      "solution_operate": "运行解决方案（启动/停止）",
+      "solution_promote": "晋级解决方案（上线）",
+      "users_manage": "管理用户",
+      "fleet_read": "查看调度",
+      "fleet_manualTask": "下达手动调度任务",
+      "robot_read": "查看机器人",
+      "robot_manualControl": "手动控制机器人",
+      "analysis_read": "查看分析"
+    }
   },
   "common": {
     "runtimeLink": "运行"
@@ -771,6 +819,17 @@
       "delete": "删除",
       "countCaption": "共 {{count}} 个步骤",
       "invalid": "固定作业需要动作；作业指示书步骤需要选择"
+    },
+    "detail": {
+      "placeholderTitle": "请选择作业模板",
+      "placeholderDescription": "在左侧列表中选择作业模板，即可查看其任务骨架的步骤顺序。",
+      "updatedAt": "更新日期",
+      "skeletonTitle": "任务骨架",
+      "noSteps": "未登记步骤",
+      "kindPrimitive": "标准动作",
+      "kindPackRef": "引用作业指导书",
+      "unknownPack": "未找到引用 ({{id}}…)",
+      "deferred": "带分支的可视化 DAG 以及参数槽与任务预览将在模型细化（TASK-146）阶段提供 — 当前骨架仅表示顺序步骤。"
     }
   },
   "layoutEditor": {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 작업양식(JobTemplate) Pattern A + 미션 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
+ * 작업 템플릿(JobTemplate) Pattern A + 미션 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 명칭 필수 검증 → Primitive 스텝 추가 후 action 비움 → 클라 골격
@@ -12,15 +12,15 @@ import { apiToken, rowByName } from './helpers';
  * 성공 판정은 다이얼로그 닫힘 + 행 등장/소멸로 한다(토스트 겹침 회피).
  */
 
-test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({ page, request }) => {
+test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({ page, request }) => {
   const name = `e2e-jt-${Date.now()}`;
   await page.goto('/master/job-templates');
-  await expect(page.getByRole('heading', { name: '작업양식' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '작업 템플릿' })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 명칭 필수 검증 ────────────────────────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
-  await expect(dialog.getByText('작업양식 추가')).toBeVisible();
+  await expect(dialog.getByText('작업 템플릿 추가')).toBeVisible();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
 
@@ -69,7 +69,7 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
  * 삼켜 옵션이 영영 비고 "noPacks" 만 뜨는 결함을 가드한다. Approved 팩을 API 로 시딩한
  * 뒤 셀렉트에 그 이름이 옵션으로 나타나는지 확인한다.
  */
-test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
+test('작업 템플릿 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
   page,
   request,
 }) => {
@@ -89,7 +89,7 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
     (await request.post(`/api/v1/work-instructions/${packId}/approve`, auth)).ok(),
   ).toBeTruthy();
 
-  // 작업양식 추가 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
+  // 작업 템플릿 추가 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
   await page.goto('/master/job-templates');
   const dialog = page.getByRole('dialog');
   await page.getByRole('button', { name: '추가' }).click();

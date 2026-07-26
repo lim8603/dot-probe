@@ -2,16 +2,19 @@ import { useCallback, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, TextField, Typography } from '@mui/material';
+import { Box, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 
@@ -40,6 +43,7 @@ export default function OrganizationsView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
   const grid = useCrudGridModels(crud);
+  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
 
   const formSchema = useMemo(
     () =>
@@ -75,17 +79,23 @@ export default function OrganizationsView() {
     patchFilter('name', value);
   });
 
+  // 좌 452 px — 이름과 코드. 연락처·메모·날짜는 상세로 옮겼다.
+  //
+  // 시안(`OrgMasterDetail`)의 "데이터셋 수"·"상태" 컬럼은 넣지 않는다: 둘 다
+  // 다른 엔티티가 조직을 참조해야 나오는 값인데, #094 Master 결정이 조직을
+  // **용도 중립 라벨**로 못 박고 org 참조 스레딩을 도입하지 않기로 했다
+  // (ui_spec §3.1.1). 조직 도메인 재정의는 이월 A7 에서 시안과 함께 다룬다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 180 },
+      { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 200 },
       {
         field: 'code',
         headerName: t('organizations.columns.code'),
-        width: 150,
+        width: 130,
         renderCell: (params) =>
           params.value ? (
             <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-              {params.value}
+              {String(params.value)}
             </Typography>
           ) : (
             <Typography variant="caption" color="text.disabled">
@@ -93,15 +103,8 @@ export default function OrganizationsView() {
             </Typography>
           ),
       },
-      { field: 'contact', headerName: t('organizations.columns.contact'), flex: 1, minWidth: 160 },
-      {
-        field: 'created_at',
-        headerName: t('organizations.columns.createdAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
-      },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -115,24 +118,67 @@ export default function OrganizationsView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('organizations.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('organizations.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('organizations.detail.placeholderTitle'),
+          description: t('organizations.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('organizations.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggle}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('organizations.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        detail={
+          selected ? (
+            <MasterDetailShell
+              title={selected.name}
+              subtitle={selected.code ?? undefined}
+              onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
+              attributes={[
+                { label: t('organizations.columns.code'), value: selected.code },
+                { label: t('organizations.columns.contact'), value: selected.contact },
+                {
+                  label: t('organizations.columns.createdAt'),
+                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                },
+              ]}
+            >
+              {/* 메모는 문장이라 3열 격자에 넣으면 잘린다 — 본문에 편다. */}
+              <Stack spacing={0.75}>
+                <Typography variant="subtitle2">{t('organizations.form.notes')}</Typography>
+                {selected.notes ? (
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
+                    {selected.notes}
+                  </Typography>
+                ) : (
+                  <Typography variant="body2" color="text.disabled">
+                    {t('organizations.detail.noNotes')}
+                  </Typography>
+                )}
+              </Stack>
+            </MasterDetailShell>
+          ) : null
+        }
       />
 
       <CrudEditFormDialog

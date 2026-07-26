@@ -103,6 +103,11 @@
     },
     "validation": {
       "required": "필수 항목입니다"
+    },
+    "detail": {
+      "placeholderTitle": "조직을 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 조직을 선택하면 코드와 연락처, 메모를 확인할 수 있습니다.",
+      "noNotes": "등록된 메모가 없습니다"
     }
   },
   "equipments": {
@@ -170,7 +175,16 @@
       "specRequired": "필수 항목입니다",
       "specNumber": "숫자만 입력할 수 있습니다"
     },
-    "filterPlaceholder": "이름으로 검색…"
+    "filterPlaceholder": "이름으로 검색…",
+    "detail": {
+      "placeholderTitle": "장비를 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 장비를 선택하면 타입별 제원을 확인할 수 있습니다.",
+      "updatedAt": "수정일",
+      "noSpecs": "등록된 제원이 없습니다",
+      "on": "사용",
+      "off": "미사용",
+      "instancesDeferred": "설치 유닛(자산번호·설치 위치·점검 이력)은 서버 확장 시점에 추가됩니다 — 현재 계약에는 해당 필드가 없습니다."
+    }
   },
   "swPackages": {
     "title": "SW 패키지",
@@ -221,6 +235,14 @@
       "signatureHex": "128자리 16진수 서명이어야 합니다",
       "fileRequired": "패키지 파일을 선택해 주세요",
       "fileTooLarge": "256 MB를 초과합니다"
+    },
+    "detail": {
+      "placeholderTitle": "SW 패키지를 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 패키지를 선택하면 서명 정보와 같은 이름의 버전 계열을 확인할 수 있습니다.",
+      "familyTitle": "버전 계열",
+      "familyLoading": "불러오는 중…",
+      "immutable": "불변 이력",
+      "deploymentsDeferred": "배포 인스턴스(서버·로봇별 설치 현황)는 MS-008 Agent 연계 시점에 추가됩니다 — 현재 계약에는 배포 레코드가 없습니다."
     }
   },
   "users": {
@@ -261,7 +283,33 @@
     "filter": {
       "all": "전체"
     },
-    "filterPlaceholder": "사용자명으로 검색…"
+    "filterPlaceholder": "사용자명으로 검색…",
+    "detail": {
+      "placeholderTitle": "사용자를 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 사용자를 선택하면 계정 정보와 역할이 가진 권한을 확인할 수 있습니다.",
+      "updatedAt": "수정일",
+      "failedLogins": "로그인 실패 횟수",
+      "lockedUntil": "잠금 해제 시각",
+      "notLocked": "잠금 없음"
+    },
+    "rbac": {
+      "title": "권한 (RBAC)",
+      "allowed": "허용",
+      "denied": "거부",
+      "caption": "권한은 역할에서 결정됩니다 — 사용자별 개별 권한 부여는 지원하지 않습니다."
+    },
+    "permissions": {
+      "solution_read": "솔루션 조회",
+      "solution_write": "솔루션 편집",
+      "solution_operate": "솔루션 운영 (시작·정지)",
+      "solution_promote": "솔루션 승격 (라이브 전환)",
+      "users_manage": "사용자 관리",
+      "fleet_read": "관제 조회",
+      "fleet_manualTask": "관제 수동 작업 지시",
+      "robot_read": "주행 조회",
+      "robot_manualControl": "주행 수동 제어",
+      "analysis_read": "분석 조회"
+    }
   },
   "common": {
     "runtimeLink": "운영"
@@ -736,7 +784,7 @@
     }
   },
   "jobTemplates": {
-    "title": "작업양식",
+    "title": "작업 템플릿",
     "filterPlaceholder": "이름으로 검색…",
     "columns": {
       "name": "명칭",
@@ -745,8 +793,8 @@
       "createdAt": "등록일"
     },
     "form": {
-      "createTitle": "작업양식 추가",
-      "editTitle": "작업양식 편집",
+      "createTitle": "작업 템플릿 추가",
+      "editTitle": "작업 템플릿 편집",
       "name": "명칭",
       "description": "설명"
     },
@@ -771,6 +819,17 @@
       "delete": "삭제",
       "countCaption": "총 {{count}}개 스텝",
       "invalid": "고정작업은 동작이, 작업지시서는 선택이 필요합니다"
+    },
+    "detail": {
+      "placeholderTitle": "작업 템플릿을 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 작업 템플릿을 선택하면 미션 골격의 스텝 순서를 확인할 수 있습니다.",
+      "updatedAt": "수정일",
+      "skeletonTitle": "미션 골격",
+      "noSteps": "등록된 스텝이 없습니다",
+      "kindPrimitive": "표준 액션",
+      "kindPackRef": "작업지시서 참조",
+      "unknownPack": "참조를 찾을 수 없음 ({{id}}…)",
+      "deferred": "분기·동기 있는 시각적 DAG와 파라미터 슬롯·미션 프리뷰는 모델 상세화(TASK-146) 시점에 추가됩니다 — 현재 골격은 순차 스텝만 표현합니다."
     }
   },
   "layoutEditor": {
