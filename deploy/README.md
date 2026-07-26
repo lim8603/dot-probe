@@ -59,17 +59,32 @@ test that created it:
 
 No amount of teardown code in a spec can get past those through the public API,
 so the Solution server carries a **test-only forced-delete path** behind the
-`test-support` cargo feature (`servers/solution/src/test_support.rs`). Run the
-server with it whenever you run E2E:
+`test-support` cargo feature (`servers/solution/src/test_support.rs`).
+
+There are two server binaries. Use the second one for E2E:
+
+| binary | build | use |
+|--------|-------|-----|
+| `serve` | default features | the real server; what ships |
+| `serve-test` | `--features test-support` | local E2E, carries the forced-delete routes |
 
 ```bash
-cargo run -p probe-solution-server --bin serve --features test-support
+cargo run -p probe-solution-server --bin serve-test --features test-support
 ```
 
-- The build prints a loud `THIS BUILD MUST NOT BE DEPLOYED` warning at startup.
+They are separate targets rather than one binary with a flag, and `serve-test`
+declares `required-features`, so a default `cargo build` / `cargo test` skips it
+entirely. That is deliberate: while the two shared a name, `cargo test` rebuilt
+it without the feature and the next start came up looking perfectly healthy with
+the routes missing. Separate filenames make that collision impossible instead of
+documenting it.
+
+- `serve-test` prints a `THIS BUILD MUST NOT BE DEPLOYED` warning at startup.
+  Seeing that line from `serve` means someone built the shipping binary with the
+  feature on.
 - **Shipped builds must not use `--all-features`** — that would compile the
-  bypass in. Use the default feature set.
-- Without the feature the E2E setup project fails on purpose and no spec runs,
+  bypass into `serve` too. Use the default feature set.
+- Without the routes the E2E setup project fails on purpose and no spec runs,
   rather than letting the suite pass while quietly filling the database.
 
 Server integration suites take `TEST_DATABASE_URL`; set `PROBE_REQUIRE_DB=1`

@@ -50,7 +50,7 @@ const ENTITIES = [
     path: 'work-instructions',
     order: 20,
     nameField: 'name',
-    prefixes: ['e2e-', 'wi-', 'smoke-', 'test-support-'],
+    prefixes: ['e2e-', 'wi-', 'smoke-', 'test-support-', 'gov-wi'],
   },
   { path: 'job-templates', order: 20, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
   { path: 'equipments', order: 20, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
@@ -71,15 +71,30 @@ const ENTITIES = [
     path: 'maps',
     order: 30,
     nameField: 'name',
-    prefixes: ['e2e-', 'smoke-', 'test-support-', 'lifecycle-test', 'overlay-'],
+    prefixes: ['e2e-', 'smoke-', 'test-support-', 'lifecycle-test', 'overlay-', 'gov-tier-map'],
   },
   { path: 'robot-models', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
   { path: 'payloads', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
   {
+    // Rust 통합 스위트가 만드는 접두사가 대부분이다 — 그쪽 suite 들은 뒷정리
+    // 배선이 없어 실행마다 사용자를 남긴다(#113 실측: 3회 실행에 +30). E2E 와
+    // 달리 아직 구조적으로 닫히지 않았고, 그때까지 이 스크립트가 받아 낸다.
     path: 'users',
     order: 80,
     nameField: 'username',
-    prefixes: ['e2e-', 'login-', 'lock', 'del-', 'dup-', 'gov-', 'test-'],
+    prefixes: [
+      'e2e-',
+      'login-',
+      'lock', // lock- / lockref-
+      'del-',
+      'dup-',
+      'gov-',
+      'test-',
+      'op-',
+      'rsv-',
+      'api-org-', // #112 실서버 검증 스크립트
+      'probe-form-',
+    ],
   },
   { path: 'organizations', order: 90, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
 ];
@@ -123,8 +138,13 @@ async function main() {
   );
   if (probe.status !== 204) {
     console.error(
-      `서버에 test-support 강제 삭제 경로가 없다 (${probe.status}).\n` +
-        '`cargo run -p probe-solution-server --bin serve --features test-support` 로 다시 띄워라.',
+      [
+        `서버에 test-support 강제 삭제 경로가 없다 (${probe.status}).`,
+        '',
+        '  cargo run -p probe-solution-server --bin serve-test --features test-support',
+        '',
+        '`serve` 가 아니라 `serve-test` 다 — 전자는 출하 바이너리라 이 경로가 없다.',
+      ].join('\n'),
     );
     process.exit(1);
   }

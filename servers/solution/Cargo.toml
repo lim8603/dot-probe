@@ -18,6 +18,16 @@ path = "src/bin/migrate.rs"
 name = "serve"
 path = "src/bin/serve.rs"
 
+# Same server plus the test-only forced-delete routes (#113). `required-features`
+# is what makes this safe: a default `cargo build`/`cargo test` skips the target
+# entirely, so it can never be rebuilt without the feature and can never
+# overwrite `serve`. Sharing one binary between the two roles meant `cargo test`
+# silently produced a feature-less `serve` that came up looking healthy.
+[[bin]]
+name = "serve-test"
+path = "src/bin/serve_test.rs"
+required-features = ["test-support"]
+
 [[bin]]
 name = "openapi"
 path = "src/bin/openapi.rs"

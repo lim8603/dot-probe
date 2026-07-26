@@ -17,6 +17,7 @@ pub mod entities;
 pub mod error;
 pub mod openapi;
 pub mod page;
+pub mod serve;
 /// Test-only forced deletion (#113). Absent from any build without the
 /// `test-support` feature — see the module docs before enabling it.
 #[cfg(feature = "test-support")]

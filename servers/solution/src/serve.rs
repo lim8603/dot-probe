@@ -1,0 +1,119 @@
+//! The HTTP server entry point, shared by both binaries.
+//!
+//! Two `[[bin]]` targets call [`run`]:
+//!
+//! | binary | features | use |
+//! |--------|----------|-----|
+//! | `serve` | default | the real server; what ships |
+//! | `serve-test` | **requires** `test-support` | local E2E, carries the forced-delete routes |
+//!
+//! They exist as separate binaries on purpose (#113). When both roles shared one
+//! `serve` executable, `cargo test` — which builds with the default feature set —
+//! silently overwrote the feature-enabled build, and the next `serve` came up
+//! looking healthy with the forced-delete routes missing. `required-features` on
+//! `serve-test` means a default build skips that target entirely, so the two can
+//! never clobber each other. The fix is structural rather than a warning in a
+//! README, because a warning only works on someone who is already suspicious.
+
+use anyhow::Context as _;
+
+use crate::app::{AppState, build_router};
+use crate::config::{AuthConfig, MapConfig, OtaConfig};
+use crate::{connect_and_migrate, ensure_bootstrap_admin};
+
+/// Apply pending migrations, then serve the REST API until shutdown.
+///
+/// # Errors
+///
+/// Returns an error when required configuration is missing or invalid, the
+/// database is unreachable, the bind address is taken, or the server itself
+/// fails.
+pub async fn run() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    // A build carrying the test-only forced-delete routes must announce itself
+    // (#113, 이월 A3). Normally this is the `serve-test` binary and the line is
+    // expected; seeing it from `serve` means that deployment has no single-live
+    // protection, no deletion audit trail and no organization reference guard.
+    #[cfg(feature = "test-support")]
+    tracing::warn!(
+        "built with `test-support`: forced-delete routes are mounted at \
+         /api/v1/test-support/* — THIS BUILD MUST NOT BE DEPLOYED"
+    );
+
+    let database_url = std::env::var("DATABASE_URL").context(
+        "DATABASE_URL must be set (e.g. postgresql://probe:probe@localhost:5432/probe_solution)",
+    )?;
+    let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_owned());
+
+    let ota = OtaConfig::from_env().context("invalid OTA configuration")?;
+    let auth = AuthConfig::from_env().context("invalid auth configuration")?;
+
+    let pool = connect_and_migrate(&database_url)
+        .await
+        .context("failed to connect / migrate")?;
+    ensure_bootstrap_admin(&pool)
+        .await
+        .context("failed to seed bootstrap admin")?;
+
+    let maps = MapConfig::from_env();
+
+    // Publish jobs only advance while the process that owns them is alive
+    // (ADR-028 §7). Whatever a previous run left mid-render will never move
+    // again, so close it out now instead of letting a wizard poll it forever.
+    match crate::entities::map_versions::fail_orphaned_jobs(&pool).await {
+        Ok(0) => {}
+        Ok(closed) => tracing::warn!(closed, "closed background publishes orphaned by a restart"),
+        Err(err) => tracing::error!(%err, "could not close orphaned background publishes"),
+    }
+    crate::entities::map_versions::sweep_staging(&maps).await;
+    tokio::spawn(staging_janitor(maps.clone()));
+
+    let app = build_router(AppState {
+        pool,
+        ota,
+        auth,
+        maps,
+    });
+
+    let listener = tokio::net::TcpListener::bind(&bind_addr)
+        .await
+        .with_context(|| format!("failed to bind {bind_addr}"))?;
+    tracing::info!(addr = %bind_addr, "Solution server listening");
+
+    // connect_info makes the peer address available to the audit-trail
+    // `ClientIp` extractor (#101 B3).
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
+
+    Ok(())
+}
+
+/// Periodically reclaim staged uploads nobody published (ADR-028 §7).
+///
+/// Staging is reachable only through the `import_id` a publish request carries,
+/// so an abandoned wizard leaves a file with no owner. The sweep runs hourly;
+/// the TTL, not the interval, decides what is abandoned.
+async fn staging_janitor(maps: MapConfig) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_hours(1));
+    ticker.tick().await; // the first tick fires immediately; startup already swept
+    loop {
+        ticker.tick().await;
+        crate::entities::map_versions::sweep_staging(&maps).await;
+    }
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutdown signal received");
+}
