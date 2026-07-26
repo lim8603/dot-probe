@@ -44,6 +44,49 @@ This applies migrations `0001`–`0014` (data_model.md §2). Verify:
 docker compose exec postgres psql -U probe -d probe_solution -c '\dt'
 ```
 
+## Test data hygiene (#113, 이월 A3)
+
+The dev database used to rot on every test run, and not because the suites were
+careless. Four product rules — all correct in operation — make a row outlive the
+test that created it:
+
+| Rule | Entity | Residue |
+|------|--------|---------|
+| logical delete (BR-SOL-05) | users | row stays as `state = 'Deleted'` |
+| single-live protection (ADR-020/022) | promoted solutions | API refuses outright |
+| `RESTRICT` label references (ADR-030) | organizations, backgrounds | refused while referenced |
+| immutable approved record | work-instruction packs | approved packs cannot be deleted |
+
+No amount of teardown code in a spec can get past those through the public API,
+so the Solution server carries a **test-only forced-delete path** behind the
+`test-support` cargo feature (`servers/solution/src/test_support.rs`). Run the
+server with it whenever you run E2E:
+
+```bash
+cargo run -p probe-solution-server --bin serve --features test-support
+```
+
+- The build prints a loud `THIS BUILD MUST NOT BE DEPLOYED` warning at startup.
+- **Shipped builds must not use `--all-features`** — that would compile the
+  bypass in. Use the default feature set.
+- Without the feature the E2E setup project fails on purpose and no spec runs,
+  rather than letting the suite pass while quietly filling the database.
+
+Server integration suites take `TEST_DATABASE_URL`; set `PROBE_REQUIRE_DB=1`
+alongside it so a run that forgot the variable fails instead of skipping every
+integration test and reporting green (that happened in #109 and #112).
+
+### Cleaning up what already accumulated
+
+```bash
+node deploy/purge-test-data.mjs            # dry run — prints what it would remove
+node deploy/purge-test-data.mjs --apply    # actually remove
+```
+
+Name-pattern based, so it errs toward leaving rows alone. It is for the backlog
+that built up before the forced-delete path existed; new residue means a spec is
+missing its `cleanup.track(...)` wiring (`client/e2e/fixtures.ts`).
+
 ## Teardown
 
 ```bash
