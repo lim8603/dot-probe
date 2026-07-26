@@ -223,6 +223,8 @@ cargo run -p probe-solution-server --bin serve-test --features test-support
 
 **〔환경 함정 — 실측〕** `npm run dev` 가 말없이 5175 로 올라갔다. 원인은 **이전 세션의 죽지 않은 vite 두 개**(4:23·6:06 자)가 5173·5174 를 물고 있던 것. Playwright 는 5173 만 보므로 그대로 뒀으면 **E2E 가 옛 코드를 테스트**한다 — 전부 초록인 채로. 죽이고 5173 에서 다시 띄운 뒤 스위트를 돌렸다.
 
+**커밋 4건 전량 푸시 완료**(`0e83bd9` A6 · `568acd8` A11 · `d2ab1de` A4-a · `eadb2c8` 마감 — `origin/develop` HEAD = `eadb2c8`).
+
 **검증**: fmt · clippy `-D warnings`(workspace, all-targets) · **cargo test --workspace 전 스위트 그린** · fleet openapi 재생성 + `gen:api:fleet` · tsc `-b --force` · eslint **0 error** · **vitest 131**(+4) · **E2E 47**(45 → 47, `fleet-monitor` A4-a 2건 신설 + `layout-editor` 렌더 테스트에 A6 기하·지속 단언 추가) · **실서버 브라우저 실측**(A6 = 170×128 → 26×26 → 새로고침 후에도 접힘, `localStorage` `true` / A4-a = 위 ⑦).
 
 **✅ 완료(#113) — 이월 A3 · A8 · A4-b 해소 + ADR-031 신설.** Master 지시("A3에 대해 논의후 A3 시작" → "A8 진행" → "A4 진행" → "측위 프로파일 ADR 저장까지 가자"). 커밋 9건 전량 푸시.
