@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, Paper, TextField, Typography } from '@mui/material';
+import { Box, Chip, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import WorkInstructionDetailPanel from './WorkInstructionDetailPanel';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -32,9 +33,14 @@ interface CreateFormValues {
  * (TASK-137, ui_spec §3.1.1 / 시안 `WorkInstructionMasterDetail`).
  *
  * 작업지시서 = 로봇이 읽고 해석하는 해석형 리치 가이드(§F). 목록에서 팩을
- * 고르면 하단에 상세가 열리고, Draft 는 그 자리에서 스텝을 편집·저장한다.
+ * 고르면 **오른쪽**에 상세가 열리고, Draft 는 그 자리에서 스텝을 편집·저장한다.
  * 생성/상세/승인 액션은 `PackDetail`(중첩) 형태라 `apiClient` 로 직접 다루고,
  * 목록만 공통 CRUD 프레임(`useCrudResource`)에 얹는다.
+ *
+ * #111 시안 정합: 상세를 목록 아래가 아니라 옆에 둔다(`MasterDetailLayout`).
+ * 이 뷰는 상세 패널이 **자체 헤더**(`ApprovalWorkflowHeader` = 이름·상태·해시·
+ * 승인 액션)를 이미 갖고 있어 `MasterDetailShell` 로 감싸지 않는다 — 감싸면
+ * 제목이 두 번 나온다. 시안도 이 화면만 속성 격자 없이 헤더 → 스크롤 본문이다.
  *
  * 필수 역량·승인 이력 UI, 첨부 블롭, 버전 계보 패널은 이월(§F B/C, 스코프 A).
  */
@@ -100,13 +106,34 @@ export default function WorkInstructionsView() {
     patchFilter('name', value);
   });
 
+  // 좌측 452 px 에 맞춰 **고르기 위한 정보**만 남긴다(시안 좌측). 해시는 독립
+  // 컬럼이 아니라 이름 아래 서브라인으로 — 팩을 고를 때 읽는 것은 이름이고,
+  // 해시는 "같은 이름의 어느 버전인가"를 가르는 보조값이다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('workInstructions.columns.name'), flex: 1, minWidth: 200 },
+      {
+        field: 'name',
+        headerName: t('workInstructions.columns.name'),
+        flex: 1,
+        minWidth: 180,
+        renderCell: (params) => (
+          <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+              {String(params.row.name)}
+            </Typography>
+            <Typography
+              noWrap
+              sx={{ fontSize: 11.5, fontFamily: 'monospace', color: 'text.disabled' }}
+            >
+              {String(params.row.pack_hash).slice(0, 8)}
+            </Typography>
+          </Stack>
+        ),
+      },
       {
         field: 'approval_state',
         headerName: t('workInstructions.columns.status'),
-        width: 130,
+        width: 110,
         renderCell: (params) => (
           <Chip
             size="small"
@@ -117,62 +144,62 @@ export default function WorkInstructionsView() {
         ),
       },
       {
-        field: 'pack_hash',
-        headerName: t('workInstructions.columns.hash'),
-        width: 130,
-        sortable: false,
-        renderCell: (params) => (
-          <Typography variant="caption" sx={{ fontFamily: 'monospace' }}>
-            {String(params.value).slice(0, 8)}
-          </Typography>
-        ),
-      },
-      {
         field: 'updated_at',
         headerName: t('workInstructions.columns.updatedAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        width: 120,
+        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
       },
     ],
     [t, i18n.language],
   );
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('workInstructions.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        onRowClick={(id) => toggle(id)}
-        selectedRowId={selectedId}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('workInstructions.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('workInstructions.detail.placeholderTitle'),
+          description: t('workInstructions.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('workInstructions.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={(id) => toggle(id)}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('workInstructions.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite ? openCreate : undefined}
           />
         }
-        onAdd={canWrite ? openCreate : undefined}
+        detail={
+          selected ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2.5 }}>
+              <WorkInstructionDetailPanel
+                key={selected.id}
+                pack={selected}
+                canWrite={canWrite}
+                onChanged={() => crud.refresh()}
+                onCloned={(newId) => revealNewest(newId)}
+                onDeleted={() => {
+                  if (selectedId) toggle(selectedId);
+                  crud.refresh();
+                }}
+              />
+            </Box>
+          ) : null
+        }
       />
-
-      {selected && (
-        <Paper variant="outlined" sx={{ mt: 2, p: 2 }}>
-          <WorkInstructionDetailPanel
-            key={selected.id}
-            pack={selected}
-            canWrite={canWrite}
-            onChanged={() => crud.refresh()}
-            onCloned={(newId) => revealNewest(newId)}
-            onDeleted={() => {
-              if (selectedId) toggle(selectedId);
-              crud.refresh();
-            }}
-          />
-        </Paper>
-      )}
 
       <CrudFormDialog
         open={createOpen}

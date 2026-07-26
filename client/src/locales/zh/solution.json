@@ -31,7 +31,9 @@
       "conflict": "已被他处先行修改 — 已重新加载最新内容",
       "lastEdited": "最后修改：{{when}}",
       "readonlyViewer": "只读 — 您没有编辑权限",
-      "approvedLock": "已批准的指导书无法编辑 — 请创建新版本"
+      "approvedLock": "已批准的指导书无法编辑 — 请创建新版本",
+      "placeholderTitle": "请选择作业指导书",
+      "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
     },
     "steps": {
       "title": "作业步骤",
@@ -586,7 +588,16 @@
     },
     "detail": {
       "sourceType": "来源类型",
-      "version": "当前版本"
+      "version": "当前版本",
+      "placeholderTitle": "请选择背景",
+      "placeholderDescription": "在左侧列表中选择背景，即可查看坐标系与已发布版本谱系。",
+      "sourceFile": "原始文件",
+      "crs": "坐标系",
+      "origin": "原点",
+      "scale": "比例尺",
+      "createdAt": "登记日期",
+      "notPublished": "未发布",
+      "scaleValue": "图纸 1 单位 = {{metres}} m"
     },
     "versions": {
       "title": "已发布背景版本",
@@ -713,6 +724,15 @@
     },
     "validation": {
       "required": "此项为必填项"
+    },
+    "pinned": {
+      "title": "已固定此背景的解决方案",
+      "loading": "加载中…",
+      "empty": "没有解决方案固定此背景",
+      "solution": "解决方案",
+      "pin": "已固定的世界包",
+      "lifecycle": "状态",
+      "outdated": "可更新"
     }
   },
   "jobTemplates": {

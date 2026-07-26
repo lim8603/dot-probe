@@ -31,7 +31,9 @@
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
       "lastEdited": "Last edited: {{when}}",
       "readonlyViewer": "Read-only — you do not have edit permission",
-      "approvedLock": "Approved instructions cannot be edited — create a new version"
+      "approvedLock": "Approved instructions cannot be edited — create a new version",
+      "placeholderTitle": "Select a work instruction",
+      "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
     },
     "steps": {
       "title": "Steps",
@@ -586,7 +588,16 @@
     },
     "detail": {
       "sourceType": "Source type",
-      "version": "Current version"
+      "version": "Current version",
+      "placeholderTitle": "Select a background",
+      "placeholderDescription": "Pick a background on the left to review its coordinate system and published version lineage.",
+      "sourceFile": "Source file",
+      "crs": "Coordinate system",
+      "origin": "Origin",
+      "scale": "Scale",
+      "createdAt": "Registered",
+      "notPublished": "Not published",
+      "scaleValue": "1 drawing unit = {{metres}} m"
     },
     "versions": {
       "title": "Published background versions",
@@ -713,6 +724,15 @@
     },
     "validation": {
       "required": "This field is required"
+    },
+    "pinned": {
+      "title": "Solutions pinned to this background",
+      "loading": "Loading…",
+      "empty": "No solution pins this background",
+      "solution": "Solution",
+      "pin": "Pinned world pack",
+      "lifecycle": "Lifecycle",
+      "outdated": "Update available"
     }
   },
   "jobTemplates": {
