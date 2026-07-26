@@ -510,7 +510,12 @@
       "noSwPins": "핀된 SW 패키지가 없습니다",
       "swPlaceholder": "SW 패키지 선택",
       "swUpdated": "SW 핀을 갱신했습니다",
-      "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다"
+      "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
+      "overlay": "오버레이",
+      "overlayLoading": "불러오는 중…",
+      "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}}",
+      "overlayEmpty": "아직 그린 레이아웃이 없습니다",
+      "openEditor": "편집기 열기"
     },
     "robots": {
       "simNote": "시뮬레이션 배정 모드 — 로봇 모델별 수량을 지정합니다",

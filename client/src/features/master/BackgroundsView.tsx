@@ -397,7 +397,11 @@ export default function BackgroundsView() {
               <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
                 {String(params.row.name)}
               </Typography>
-              <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              {/* 서브라인은 셀의 **접근성 이름에서 제외**한다. 넣으면 이 셀의
+                  이름이 "1층 피킹장 DXF · site-plan.dxf" 한 덩어리가 되어,
+                  스크린리더가 그렇게 읽고 이름으로 행을 찾는 코드(E2E 포함)가
+                  전부 어긋난다. 보조 정보는 눈으로만 읽는다. */}
+              <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
                 {sub || '—'}
               </Typography>
             </Stack>
@@ -430,7 +434,23 @@ export default function BackgroundsView() {
   });
 
   return (
-    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+    <Box
+      sx={{
+        p: 2,
+        height: '100%',
+        boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5,
+      }}
+    >
+      {/* 임포트가 무엇을 받는지에 대한 안내라 **선택 전에** 보여야 한다 —
+          상세 패널로 옮겼더니 배경을 하나 고르기 전에는 보이지 않았고, 정작
+          임포트하려는 사람은 아직 아무것도 고르지 않은 상태다. */}
+      <Alert severity="info" icon={false} sx={{ py: 0.25, flex: 'none' }}>
+        <Typography variant="caption">{t('backgrounds.deferredNotice')}</Typography>
+      </Alert>
+
       {wizardOpen && (
         <BackgroundImportWizard
           // 열 때마다 새로 시작한다 — 리셋 effect 대신 리마운트(J4 선례).
@@ -578,10 +598,6 @@ export default function BackgroundsView() {
                     mapId={selectedBackground.id}
                   />
                 </Box>
-
-                <Alert severity="info" icon={false} sx={{ py: 0.5 }}>
-                  <Typography variant="caption">{t('backgrounds.deferredNotice')}</Typography>
-                </Alert>
               </Stack>
             </MasterDetailShell>
           ) : null

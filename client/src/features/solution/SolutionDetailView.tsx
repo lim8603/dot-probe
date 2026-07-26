@@ -46,6 +46,7 @@ import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -546,6 +547,26 @@ function CompositionTab({
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
+  const navigate = useNavigate();
+
+  // 오버레이는 ADR-020 합성 5요소 중 **솔루션이 유일하게 소유하고 편집하는**
+  // 부분인데 매니페스트에서 빠져 있었다(#111 시안 대조). 배경·정책·SW 핀만
+  // 보이면 "이 번들이 고정한 구성"을 읽고도 레이아웃을 그렸는지조차 알 수 없다.
+  const overlay = useOverlayDocument(solution.id);
+  const overlayCounts = overlay.loading
+    ? null
+    : {
+        nodes: overlay.doc.nodes.length,
+        links: overlay.doc.links.length,
+        zones: overlay.doc.zones.length,
+      };
+  const overlayEmpty =
+    overlayCounts !== null &&
+    overlayCounts.nodes === 0 &&
+    overlayCounts.links === 0 &&
+    overlayCounts.zones === 0 &&
+    overlay.doc.anchors.length === 0 &&
+    overlay.doc.equipments.length === 0;
 
   const pinnedIds = asStringArray(solution.sw_package_ids);
   const pinned = pinnedIds.map(
@@ -571,6 +592,30 @@ function CompositionTab({
           </Typography>
           <Link component="button" type="button" variant="body2" onClick={onOpenLineage}>
             {t('detail.manifest.viewLineage')}
+          </Link>
+        </Stack>
+      ),
+    },
+    {
+      label: t('detail.manifest.overlay'),
+      content: overlayCounts === null ? (
+        <Typography variant="body2" color="text.secondary">
+          {t('detail.manifest.overlayLoading')}
+        </Typography>
+      ) : (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography variant="body2" color={overlayEmpty ? 'text.disabled' : undefined}>
+            {overlayEmpty
+              ? t('detail.manifest.overlayEmpty')
+              : t('detail.manifest.overlayCounts', overlayCounts)}
+          </Typography>
+          <Link
+            component="button"
+            type="button"
+            variant="body2"
+            onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
+          >
+            {t('detail.manifest.openEditor')}
           </Link>
         </Stack>
       ),

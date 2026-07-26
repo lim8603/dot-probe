@@ -17,7 +17,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   const model = `e2e-amr-${Date.now()}`;
   const serial = `SN-${Date.now()}`;
   await page.goto('/master/robots');
-  await expect(page.getByRole('heading', { name: '로봇' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '로봇', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 모델(레퍼런스) 생성: 능력 Chip 을 Autocomplete 로 추가 ────────────────

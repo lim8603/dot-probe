@@ -16,7 +16,7 @@ async function searchUsername(page: Page, username: string) {
 test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request }) => {
   const username = `e2e-${Date.now()}`;
   await page.goto('/master/users');
-  await expect(page.getByRole('heading', { name: '사용자' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '사용자', exact: true })).toBeVisible();
 
   // ── 생성 ──────────────────────────────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();

@@ -15,7 +15,7 @@ import { apiToken, rowByName } from './helpers';
 test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({ page, request }) => {
   const name = `e2e-jt-${Date.now()}`;
   await page.goto('/master/job-templates');
-  await expect(page.getByRole('heading', { name: '작업 템플릿' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '작업 템플릿', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 명칭 필수 검증 ────────────────────────────────────────────────────────

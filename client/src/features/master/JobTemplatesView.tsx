@@ -218,7 +218,8 @@ export default function JobTemplatesView() {
             <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
-            <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+            {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
+            <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
               {typeof params.row.description === 'string' && params.row.description
                 ? params.row.description
                 : '—'}

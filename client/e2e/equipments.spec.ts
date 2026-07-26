@@ -13,7 +13,7 @@ import { apiToken, rowByName } from './helpers';
 test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request }) => {
   const name = `e2e-charger-${Date.now()}`;
   await page.goto('/master/equipments');
-  await expect(page.getByRole('heading', { name: '장비' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '장비', exact: true })).toBeVisible();
 
   // ── 생성: 충전기(기본 타입)의 스키마 필드가 렌더된다 ────────────────────
   await page.getByRole('button', { name: '추가' }).click();

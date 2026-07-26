@@ -510,7 +510,12 @@
       "noSwPins": "未固定 SW 包",
       "swPlaceholder": "选择 SW 包",
       "swUpdated": "SW 固定已更新",
-      "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留"
+      "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
+      "overlay": "覆盖层",
+      "overlayLoading": "加载中…",
+      "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}}",
+      "overlayEmpty": "尚未绘制布局",
+      "openEditor": "打开编辑器"
     },
     "robots": {
       "simNote": "仿真分配模式 — 按机器人型号指定数量",

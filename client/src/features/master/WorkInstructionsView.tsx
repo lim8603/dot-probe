@@ -121,7 +121,10 @@ export default function WorkInstructionsView() {
             <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
+            {/* 서브라인은 셀 접근성 이름에서 제외 — 이름으로 행을 찾는 코드가
+                "명칭 + 해시" 덩어리에 걸리지 않게 한다. */}
             <Typography
+              aria-hidden
               noWrap
               sx={{ fontSize: 11.5, fontFamily: 'monospace', color: 'text.disabled' }}
             >

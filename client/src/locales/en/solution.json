@@ -510,7 +510,12 @@
       "noSwPins": "No SW packages pinned",
       "swPlaceholder": "Select SW packages",
       "swUpdated": "SW pins updated",
-      "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save"
+      "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
+      "overlay": "Overlay",
+      "overlayLoading": "Loading…",
+      "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones",
+      "overlayEmpty": "No layout drawn yet",
+      "openEditor": "Open editor"
     },
     "robots": {
       "simNote": "Simulation assignment mode — set a quantity per robot model",

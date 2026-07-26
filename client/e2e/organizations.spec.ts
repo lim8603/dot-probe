@@ -17,7 +17,7 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
   const renamed = `${name}-renamed`;
   const code = `E2E-${Date.now()}`;
   await page.goto('/master/organizations');
-  await expect(page.getByRole('heading', { name: '조직' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '조직', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 명칭 필수 검증 ────────────────────────────────────────────────────────

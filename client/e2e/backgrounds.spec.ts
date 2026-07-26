@@ -19,7 +19,7 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   const name = `e2e-bg-${Date.now()}`;
   const renamed = `${name}-renamed`;
   await page.goto('/master/backgrounds');
-  await expect(page.getByRole('heading', { name: '배경' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '배경', exact: true })).toBeVisible();
 
   // ── 안내 배너 (DXF·PNG 는 지원, PDF 만 이연 — #108 D2) ────────────────────
   await expect(page.getByText('PDF 임포트는 준비 중입니다', { exact: false })).toBeVisible();
@@ -65,9 +65,9 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
 
   // ── 선택 시 계보 패널 2종 노출 (아직 발행분 없음) ─────────────────────────
   await rowByName(page, renamed).getByRole('gridcell', { name: renamed, exact: true }).click();
-  await expect(page.getByRole('heading', { name: '발행 배경 버전' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '발행 배경 버전', exact: true })).toBeVisible();
   await expect(page.getByText('발행된 배경 버전이 없습니다', { exact: false })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '월드팩 계보' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '월드팩 계보', exact: true })).toBeVisible();
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────
   await rowByName(page, renamed).getByRole('button', { name: '삭제' }).click();
@@ -131,7 +131,7 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
   // ── 계보에 발행 버전이 올라온다 ───────────────────────────────────────────
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
-  await expect(page.getByRole('heading', { name: '발행 배경 버전' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '발행 배경 버전', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'v1' })).toBeVisible();
 
   // ── 타일이 실제로 서빙된다 (z0 = 현장 전체 1장) ───────────────────────────

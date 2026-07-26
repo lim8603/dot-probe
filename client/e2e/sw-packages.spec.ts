@@ -56,7 +56,7 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
   const fileBytes = Buffer.from(`e2e package payload ${name}`);
 
   await page.goto('/master/sw-packages');
-  await expect(page.getByRole('heading', { name: 'SW 패키지' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'SW 패키지', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
@@ -76,10 +76,16 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
   await expect(dialog.getByText('SHA-256')).toBeVisible();
   await dialog.getByRole('button', { name: '닫기', exact: true }).first().click();
 
-  // 목록에 검증됨 칩과 함께 나타난다.
+  // 목록에 나타나고, 행을 고르면 상세 헤더에 검증됨 칩이 선다.
+  // (#111 2단 전환: 저장된 패키지는 전부 검증을 통과한 것이라 목록의 상수 칩은
+  //  452 px 목록에서 자리만 먹었다 — 칩은 상세로 옮겼고, 여기서 선택 흐름까지
+  //  함께 확인한다.)
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
-  await expect(rowByName(page, name).getByText('검증됨')).toBeVisible();
+  await rowByName(page, name).click();
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(page.getByText('검증됨')).toBeVisible();
+  await expect(page.getByText('버전 계열', { exact: true })).toBeVisible();
 
   // 정리: 삭제.
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
