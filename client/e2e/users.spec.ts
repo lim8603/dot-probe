@@ -13,8 +13,25 @@ async function searchUsername(page: Page, username: string) {
   await search.fill(username);
 }
 
+/**
+ * 사용자 폼의 조직은 필수다(ADR-030). 이름으로 고르기 위해 활성 조직 하나를
+ * 미리 확보한다 — 위치(nth)로 고르면 선택지 순서가 바뀌는 순간 조용히
+ * "미지정"을 눌러 저장이 막힌다.
+ */
+async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[0]) {
+  const token = await apiToken(request);
+  const res = await request.get('/api/v1/organizations?page=0&page_size=50&sort=name:asc', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = (await res.json()) as { items: Array<{ name: string; state: string }> };
+  const active = body.items.find((o) => o.state === 'Active');
+  expect(active, '활성 조직이 최소 하나 있어야 사용자 폼을 채울 수 있다').toBeTruthy();
+  return active!.name;
+}
+
 test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request }) => {
   const username = `e2e-${Date.now()}`;
+  const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
   await expect(page.getByRole('heading', { name: '사용자', exact: true })).toBeVisible();
 
@@ -24,6 +41,13 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   await expect(dialog.getByText('사용자 추가')).toBeVisible();
   await dialog.getByLabel('사용자명').fill(username);
   await dialog.getByLabel('비밀번호').fill('e2e-password');
+  // 조직은 사용자 폼에서 필수다(ADR-030) — 스키마는 nullable 이지만 이 화면의
+  // 운영 정책이라, 고르지 않으면 저장이 막힌다.
+  await dialog.getByLabel('조직').click();
+  await page.getByRole('option', { name: orgName }).click();
+  // 고른 값이 실제로 폼에 들어갔는지 확인한다 — 메뉴가 닫히기만 하고 값이
+  // 비어 있으면 저장은 조용히 "미지정"으로 나간다.
+  await expect(dialog.getByRole('combobox', { name: '조직' })).toHaveText(orgName);
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(page.getByText('생성되었습니다.')).toBeVisible();
 
@@ -48,9 +72,13 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   const getRes = await request.get(`/api/v1/users/${userId}`, { headers: auth });
   const etag = getRes.headers()['etag'];
   expect(etag, 'user GET returns an ETag').toBeTruthy();
+  // PUT 은 전체 교체다(`coding_convention` §PUT 의미론) — 조직을 빼고 보내면
+  // 라벨이 지워진다. 여기서 지워지면 다이얼로그가 재조회한 뒤 필수 검증에
+  // 걸려, **충돌 흐름이 아니라 빈 조직** 때문에 저장이 막힌다.
+  const current = (await getRes.json()) as { organization_id: string | null };
   const putRes = await request.put(`/api/v1/users/${userId}`, {
     headers: { ...auth, 'If-Match': etag },
-    data: { username, role: 'Manager' },
+    data: { username, role: 'Manager', organization_id: current.organization_id },
   });
   expect(putRes.status(), 'concurrent PUT succeeds').toBe(200);
 

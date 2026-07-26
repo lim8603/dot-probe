@@ -68,6 +68,7 @@ export default function OrganizationDeleteBlockedDialog({
               {referencing.map((entity) => (
                 <Stack
                   key={entity}
+                  data-org-ref={entity}
                   direction="row"
                   justifyContent="space-between"
                   alignItems="center"

@@ -177,11 +177,13 @@ export default function OrganizationsView() {
   // 통계 카드에서 조직 하나에 대해서만 센다(ADR-030, 시안 반영 완료).
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 200 },
+      // 좌 452 px 안에 이름·코드·상태·행 액션이 함께 들어가야 한다. 상태 컬럼을
+      // 더하면서 액션이 패널 밖으로 밀려 잘렸으므로 앞 두 컬럼을 좁혔다.
+      { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 150 },
       {
         field: 'code',
         headerName: t('organizations.columns.code'),
-        width: 130,
+        width: 100,
         renderCell: (params) =>
           params.value ? (
             <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
@@ -196,7 +198,7 @@ export default function OrganizationsView() {
       {
         field: 'state',
         headerName: t('organizations.columns.state'),
-        width: 90,
+        width: 76,
         sortable: true,
         renderCell: (params) => (
           <Chip
@@ -326,6 +328,9 @@ export default function OrganizationsView() {
                         variant="outlined"
                         component="button"
                         type="button"
+                        // 문구가 아니라 엔티티 키로 잡는다 — 라벨은 번역마다
+                        // 달라지고 SideNav 와도 겹친다(#109 `data-chip` 관용구).
+                        data-org-stat={entity}
                         onClick={() =>
                           navigate(
                             `${ORGANIZATION_ENTITY_ROUTE[entity]}?organization=${selected.id}`,
