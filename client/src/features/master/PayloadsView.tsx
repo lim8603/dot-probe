@@ -14,6 +14,7 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
@@ -130,20 +131,15 @@ export default function PayloadsView() {
     patchFilter('name', value);
   });
 
+  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 + 개체 추적 여부.
+  // 무게·재질·등록일은 고른 뒤 보는 값이라 상세 속성 격자로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 160 },
-      {
-        field: 'weight_kg',
-        headerName: t('payloads.columns.weight'),
-        width: 110,
-        valueFormatter: (value: number | null) => (value != null ? `${value} kg` : '—'),
-      },
-      { field: 'material', headerName: t('payloads.columns.material'), width: 130 },
+      { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 150 },
       {
         field: 'instance_tracking',
         headerName: t('payloads.columns.tracking'),
-        width: 130,
+        width: 120,
         renderCell: (params) =>
           params.value ? (
             <Chip label={t('payloads.tracking.on')} size="small" color="primary" variant="outlined" />
@@ -153,14 +149,8 @@ export default function PayloadsView() {
             </Typography>
           ),
       },
-      {
-        field: 'created_at',
-        headerName: t('payloads.columns.createdAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
-      },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -176,56 +166,66 @@ export default function PayloadsView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('payloads.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        onRowClick={toggleSelected}
-        selectedRowId={selectedId}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('payloads.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('payloads.detail.placeholderTitle'),
+          description: t('payloads.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('payloads.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggleSelected}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('payloads.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-      />
-
-      {selectedPayload && (
+        detail={
+          selectedPayload ? (
         <MasterDetailShell
           title={selectedPayload.name}
-          summary={
-            <>
-              {selectedPayload.weight_kg != null && (
-                <Typography variant="body2">
-                  {t('payloads.detail.weight')}: {selectedPayload.weight_kg} kg
-                </Typography>
-              )}
-              {selectedPayload.volume_m3 != null && (
-                <Typography variant="body2">
-                  {t('payloads.detail.volume')}: {selectedPayload.volume_m3} m³
-                </Typography>
-              )}
-              {selectedPayload.material && (
-                <Typography variant="body2">
-                  {t('payloads.detail.material')}: {selectedPayload.material}
-                </Typography>
-              )}
-            </>
-          }
+          onEdit={canWrite ? () => void edit.openEdit(selectedPayload.id) : undefined}
+          attributes={[
+            {
+              label: t('payloads.detail.weight'),
+              value: selectedPayload.weight_kg != null ? `${selectedPayload.weight_kg} kg` : null,
+            },
+            {
+              label: t('payloads.detail.volume'),
+              value: selectedPayload.volume_m3 != null ? `${selectedPayload.volume_m3} m³` : null,
+            },
+            { label: t('payloads.detail.material'), value: selectedPayload.material },
+            {
+              label: t('payloads.columns.tracking'),
+              value: t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off'),
+            },
+            {
+              label: t('payloads.columns.createdAt'),
+              value: new Date(selectedPayload.created_at).toLocaleDateString(i18n.language),
+            },
+          ]}
           extra={
-            selectedPayload.handling_notes && (
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            selectedPayload.handling_notes ? (
+              <Typography variant="body2" color="text.secondary">
                 {selectedPayload.handling_notes}
               </Typography>
-            )
+            ) : null
           }
         >
           {selectedPayload.instance_tracking ? (
@@ -240,7 +240,9 @@ export default function PayloadsView() {
             </Alert>
           )}
         </MasterDetailShell>
-      )}
+          ) : null
+        }
+      />
 
       <CrudEditFormDialog
         edit={edit}

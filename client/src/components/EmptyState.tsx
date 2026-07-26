@@ -11,8 +11,12 @@ export interface EmptyStateProps {
   icon?: ReactNode;
   /** 주 액션 버튼 등. */
   action?: ReactNode;
-  /** 패널 안에 얇게 넣을 때(`dense`) vs 화면 전체를 채울 때. */
-  variant?: 'page' | 'dense';
+  /**
+   * `page` = 화면 전체 / `dense` = 패널 안에 얇게 / `panel` = **이미 테두리가 있는
+   * 카드 안**. panel 만 점선을 두르지 않는다 — 카드 테두리 안에 점선을 또 그리면
+   * 이중 테두리가 되어 빈 상태가 아니라 오류 상자처럼 보인다.
+   */
+  variant?: 'page' | 'dense' | 'panel';
 }
 
 /**
@@ -31,6 +35,7 @@ export default function EmptyState({
   variant = 'page',
 }: EmptyStateProps) {
   const dense = variant === 'dense';
+  const bordered = variant !== 'panel';
   return (
     <Stack
       alignItems="center"
@@ -42,9 +47,7 @@ export default function EmptyState({
         py: dense ? 3 : 8,
         minHeight: dense ? 140 : 320,
         height: '100%',
-        border: '1px dashed',
-        borderColor: 'divider',
-        borderRadius: 2.5,
+        ...(bordered && { border: '1px dashed', borderColor: 'divider', borderRadius: 2.5 }),
         color: 'text.secondary',
       }}
     >

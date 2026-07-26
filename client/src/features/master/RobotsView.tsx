@@ -6,6 +6,7 @@ import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/mate
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
@@ -135,40 +136,35 @@ export default function RobotsView() {
     patchFilter('name', value);
   });
 
+  // 목록은 **고르기 위한 정보**만 싣는다(시안 좌측 452 px): 이름 + 능력.
+  // 제조사·타입·기구학은 고르고 난 뒤에 보는 값이라 상세 속성 격자로 옮겼다 —
+  // 좁은 칸에 전부 밀어 넣으면 어느 것도 읽히지 않는다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('robots.columns.name'), flex: 1, minWidth: 150 },
-      { field: 'manufacturer', headerName: t('robots.columns.manufacturer'), width: 150 },
-      { field: 'robot_type', headerName: t('robots.columns.type'), width: 130 },
+      { field: 'name', headerName: t('robots.columns.name'), flex: 1, minWidth: 130 },
       {
         field: 'capabilities',
         headerName: t('robots.columns.capabilities'),
         flex: 1,
-        minWidth: 160,
+        minWidth: 140,
         sortable: false,
         renderCell: (params) => {
           const caps = asStringArray(params.value);
           if (caps.length === 0) return <Typography variant="caption" color="text.disabled">—</Typography>;
           return (
             <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
-              {caps.slice(0, 3).map((c) => (
+              {caps.slice(0, 2).map((c) => (
                 <Chip key={c} label={c} size="small" />
               ))}
-              {caps.length > 3 && (
-                <Chip label={`+${caps.length - 3}`} size="small" variant="outlined" />
+              {caps.length > 2 && (
+                <Chip label={`+${caps.length - 2}`} size="small" variant="outlined" />
               )}
             </Stack>
           );
         },
       },
-      {
-        field: 'created_at',
-        headerName: t('robots.columns.createdAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
-      },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -187,67 +183,73 @@ export default function RobotsView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('robots.title')}
-        columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        onRowClick={toggleSelected}
-        selectedRowId={selectedId}
-        toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('robots.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('robots.detail.placeholderTitle'),
+          description: t('robots.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('robots.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggleSelected}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <TextField
+                size="small"
+                placeholder={t('robots.filterPlaceholder')}
+                onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              />
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        detail={
+          selectedModel ? (
+            <MasterDetailShell
+              title={selectedModel.name}
+              subtitle={`${selectedModel.manufacturer} · ${selectedModel.robot_type}`}
+              onEdit={canWrite ? () => void edit.openEdit(selectedModel.id) : undefined}
+              attributes={[
+                { label: t('robots.detail.manufacturer'), value: selectedModel.manufacturer },
+                { label: t('robots.detail.type'), value: selectedModel.robot_type },
+                { label: t('robots.detail.kinematics'), value: selectedModel.kinematics_model },
+                {
+                  label: t('robots.detail.localization'),
+                  value: selectedModel.localization_strategy,
+                },
+                {
+                  label: t('robots.columns.createdAt'),
+                  value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
+                },
+              ]}
+              extra={
+                <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                  {asStringArray(selectedModel.capabilities).map((c) => (
+                    <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
+                  ))}
+                  {asStringArray(selectedModel.capabilities).length === 0 && (
+                    <Typography variant="caption" color="text.disabled">
+                      {t('robots.detail.noCapabilities')}
+                    </Typography>
+                  )}
+                </Stack>
+              }
+            >
+              <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
+            </MasterDetailShell>
+          ) : null
+        }
       />
-
-      {selectedModel && (
-        <MasterDetailShell
-          title={selectedModel.name}
-          summary={
-            <>
-              <Typography variant="body2">
-                {t('robots.detail.manufacturer')}: {selectedModel.manufacturer}
-              </Typography>
-              <Typography variant="body2">
-                {t('robots.detail.type')}: {selectedModel.robot_type}
-              </Typography>
-              {selectedModel.kinematics_model && (
-                <Typography variant="body2">
-                  {t('robots.detail.kinematics')}: {selectedModel.kinematics_model}
-                </Typography>
-              )}
-              {selectedModel.localization_strategy && (
-                <Typography variant="body2">
-                  {t('robots.detail.localization')}: {selectedModel.localization_strategy}
-                </Typography>
-              )}
-            </>
-          }
-          extra={
-            <Stack direction="row" spacing={0.5} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
-              {asStringArray(selectedModel.capabilities).map((c) => (
-                <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
-              ))}
-              {asStringArray(selectedModel.capabilities).length === 0 && (
-                <Typography variant="caption" color="text.disabled">
-                  {t('robots.detail.noCapabilities')}
-                </Typography>
-              )}
-            </Stack>
-          }
-        >
-          <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
-        </MasterDetailShell>
-      )}
 
       <CrudEditFormDialog
         edit={edit}

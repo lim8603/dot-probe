@@ -1,43 +1,119 @@
 import type { ReactNode } from 'react';
-import { Divider, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, Divider, Stack, Typography } from '@mui/material';
+import { Edit as EditIcon } from '@mui/icons-material';
+import { useTranslation } from 'react-i18next';
+
+/** 상세 속성 한 칸 — 시안 `attrBox` 의 키/값 쌍. */
+export interface DetailAttribute {
+  label: string;
+  /** 값이 없으면 `—` 로 자리를 지킨다 — 칸이 사라지면 다른 모델과 줄이 어긋난다. */
+  value: ReactNode;
+}
 
 export interface MasterDetailShellProps {
   /** 선택 행의 표시 이름 — 셸 헤더. */
   title: string;
-  /** 헤더 아래 요약 행(가로 Stack) — 뷰별 필드 조합. */
-  summary?: ReactNode;
-  /** 요약과 하위 목록 사이의 자유 슬롯 (예: 능력 Chip 행, 비고). */
+  /** 제목 옆 칩·배지 등(상태, 코드 등). */
+  titleAdornment?: ReactNode;
+  /** 제목 아래 한 줄 요약. */
+  subtitle?: ReactNode;
+  /** 헤더 우측 편집 액션 — 미지정 시 버튼을 숨긴다(RBAC 는 호출자가 판정). */
+  onEdit?: () => void;
+  /** 3열 속성 그리드 (시안 `attrBox`). */
+  attributes?: DetailAttribute[];
+  /** 속성 아래 자유 슬롯 (예: 능력 Chip 행). */
   extra?: ReactNode;
-  /** Divider 아래 본문 — 인스턴스 하위 목록 패널 또는 대체 안내. */
+  /** 본문 — 인스턴스 하위 목록 패널 또는 대체 안내. */
   children: ReactNode;
 }
 
 /**
- * Pattern B 마스터-디테일 셸 (#104 클라 공통화 — 세션 로그 #088~#090 이월분).
+ * Pattern B 마스터-디테일 **상세 카드** (#104 공통화 → #110 시안 정합).
  *
- * Robots/Payloads 가 복제하던 선택-행 상세 골격(Paper + 제목 + 요약 Stack +
- * Divider + 하위 패널)을 흡수한다. 선택 여부(`selected && …`)는 종전대로
- * 호출자가 감싼다 — 선택 해제 시 셸 자체가 사라지는 것이 패턴의 의미다.
+ * 시안(`*MasterDetail`)의 우측 골격 그대로다: 헤더(이름 + 상태 + 편집) → 속성
+ * 그리드 → 하위 목록. 속성을 문장으로 늘어놓지 않고 격자에 넣는 이유는, 같은
+ * 자리에 같은 항목이 오면 모델을 바꿔 가며 볼 때 **값만 갈아 끼워** 읽히기
+ * 때문이다. 문장형은 매번 처음부터 다시 읽어야 한다.
  */
 export default function MasterDetailShell({
   title,
-  summary,
+  titleAdornment,
+  subtitle,
+  onEdit,
+  attributes,
   extra,
   children,
 }: MasterDetailShellProps) {
+  const { t } = useTranslation('common');
   return (
-    <Paper variant="outlined" sx={{ mt: 2, p: 2 }}>
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-        {title}
-      </Typography>
-      {summary && (
-        <Stack direction="row" spacing={3} sx={{ mt: 0.5, color: 'text.secondary' }}>
-          {summary}
-        </Stack>
+    <Stack sx={{ height: '100%', minHeight: 0 }}>
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        justifyContent="space-between"
+        spacing={2}
+        sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Stack direction="row" alignItems="center" spacing={1.25}>
+            <Typography noWrap sx={{ fontSize: 19, fontWeight: 600 }}>
+              {title}
+            </Typography>
+            {titleAdornment}
+          </Stack>
+          {subtitle && (
+            <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.6 }}>
+              {subtitle}
+            </Typography>
+          )}
+        </Box>
+        {onEdit && (
+          <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit}>
+            {t('action.edit')}
+          </Button>
+        )}
+      </Stack>
+      <Divider />
+      {attributes && attributes.length > 0 && (
+        <>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
+              gap: '16px 20px',
+              px: 2.5,
+              py: 2.25,
+              bgcolor: 'action.hover',
+              flex: 'none',
+            }}
+          >
+            {attributes.map((attr) => (
+              <Box key={attr.label} sx={{ minWidth: 0 }}>
+                <Typography
+                  sx={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    color: 'text.disabled',
+                    textTransform: 'uppercase',
+                    letterSpacing: '.03em',
+                    mb: 0.5,
+                  }}
+                >
+                  {attr.label}
+                </Typography>
+                <Typography noWrap sx={{ fontSize: 14, fontWeight: 500 }}>
+                  {attr.value || '—'}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+          <Divider />
+        </>
       )}
-      {extra}
-      <Divider sx={{ my: 2 }} />
-      {children}
-    </Paper>
+      {extra && <Box sx={{ px: 2.5, pt: 1.75, flex: 'none' }}>{extra}</Box>}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2.5, pt: 1.75, pb: 2.5 }}>
+        {children}
+      </Box>
+    </Stack>
   );
 }

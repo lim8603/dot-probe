@@ -279,7 +279,9 @@
       "type": "Type",
       "kinematics": "Kinematics",
       "localization": "Localization",
-      "noCapabilities": "No capabilities registered"
+      "noCapabilities": "No capabilities registered",
+      "placeholderTitle": "Select a model",
+      "placeholderDescription": "Pick a robot model on the left to see its attributes and instances."
     },
     "form": {
       "createTitle": "Add robot model",
@@ -347,7 +349,9 @@
     "detail": {
       "weight": "Weight",
       "volume": "Volume",
-      "material": "Material"
+      "material": "Material",
+      "placeholderTitle": "Select a payload",
+      "placeholderDescription": "Pick a payload type on the left to see its specification and tracked items."
     },
     "form": {
       "createTitle": "Add payload type",

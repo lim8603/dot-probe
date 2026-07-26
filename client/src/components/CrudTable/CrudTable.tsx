@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Box, Button, IconButton, Toolbar, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import {
   DataGrid,
@@ -109,6 +109,13 @@ export interface CrudTableProps {
   emptyTitle?: string;
   /** 빈 상태 설명 — 미지정 시 추가 버튼 유무에 따른 공통 문구. */
   emptyDescription?: ReactNode;
+  /** 제목 옆 건수 배지 (시안 `countBadge`) — 목록이 얼마나 큰지가 제목 옆에 있어야 읽힌다. */
+  titleBadge?: number;
+  /**
+   * 부모가 준 높이를 채운다(2단 마스터-디테일의 좌측 목록). 기본은 `autoHeight` —
+   * 행 수만큼만 차지하므로 페이지 흐름 안에서 자연스럽다.
+   */
+  fillHeight?: boolean;
 }
 
 /**
@@ -157,6 +164,8 @@ export default function CrudTable({
   selectedRowId,
   emptyTitle,
   emptyDescription,
+  titleBadge,
+  fillHeight = false,
 }: CrudTableProps) {
   const { t } = useTranslation('common');
   const [internalPagination, setInternalPagination] = useState<GridPaginationModel>({
@@ -190,18 +199,64 @@ export default function CrudTable({
 
   return (
     <RowActionsContext.Provider value={{ onEdit, onDelete, editableRow, deletableRow }}>
-      <Box sx={{ width: '100%' }}>
-        <Toolbar disableGutters sx={{ px: 1, justifyContent: 'space-between', gap: 2 }}>
+      <Box
+        sx={
+          fillHeight
+            ? { width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }
+            : { width: '100%' }
+        }
+      >
+        {/* 좁은 목록(2단 좌측 452 px)에서는 제목·필터·추가가 한 줄에 못 들어간다 —
+            제목이 글자 단위로 접히고 버튼이 세로로 찌그러졌다. 그럴 땐 헤더(제목 +
+            건수 + 추가)와 필터를 두 줄로 나눈다(시안도 헤더와 필터가 분리다). */}
+        <Toolbar
+          disableGutters
+          sx={{
+            px: 1,
+            justifyContent: 'space-between',
+            gap: 2,
+            ...(fillHeight && {
+              flexWrap: 'wrap',
+              rowGap: 1,
+              minHeight: 'unset',
+              py: 1,
+            }),
+          }}
+        >
           {/* 제목 없는 하위 목록도 우측 정렬(space-between)을 유지하도록 빈 칸을 둔다. */}
-          {title ? <Typography variant="h6">{title}</Typography> : <Box />}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            {toolbarSlot}
-            {onAdd && (
-              <Button variant="contained" startIcon={<AddIcon />} onClick={onAdd}>
-                {t('action.add')}
-              </Button>
-            )}
-          </Box>
+          {title ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              <Typography variant="h6" noWrap>
+                {title}
+              </Typography>
+              {titleBadge !== undefined && (
+                <Chip size="small" label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+              )}
+            </Box>
+          ) : (
+            <Box />
+          )}
+          {onAdd && (
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={onAdd}
+              sx={{ flex: 'none', whiteSpace: 'nowrap' }}
+            >
+              {t('action.add')}
+            </Button>
+          )}
+          {toolbarSlot && (
+            <Box
+              sx={
+                fillHeight
+                  ? { order: 1, flexBasis: '100%', '& .MuiTextField-root': { width: '100%' } }
+                  : { display: 'flex', alignItems: 'center', gap: 1.5, order: -1 }
+              }
+            >
+              {toolbarSlot}
+            </Box>
+          )}
         </Toolbar>
         <DataGrid
           rows={rows}
@@ -218,7 +273,7 @@ export default function CrudTable({
           onSortModelChange={serverSorting ? onSortModelChange : undefined}
           loading={loading}
           disableRowSelectionOnClick
-          autoHeight
+          autoHeight={!fillHeight}
           slots={{ noRowsOverlay: CrudNoRows }}
           slotProps={{ noRowsOverlay: { title: emptyTitle, description: emptyDescription } }}
           onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
@@ -227,6 +282,7 @@ export default function CrudTable({
           }
           sx={{
             border: 0,
+            ...(fillHeight && { flex: 1, minHeight: 0 }),
             // autoHeight 는 행이 0건이면 오버레이 영역을 거의 0으로 접는다 —
             // 빈 상태를 세우려면 높이를 명시해야 한다(MUI X v8 CSS 변수).
             '--DataGrid-overlayHeight': '260px',

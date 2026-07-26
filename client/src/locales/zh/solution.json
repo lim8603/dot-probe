@@ -279,7 +279,9 @@
       "type": "类型",
       "kinematics": "运动学",
       "localization": "定位策略",
-      "noCapabilities": "未登记能力"
+      "noCapabilities": "未登记能力",
+      "placeholderTitle": "请选择型号",
+      "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与实例。"
     },
     "form": {
       "createTitle": "添加机器人型号",
@@ -347,7 +349,9 @@
     "detail": {
       "weight": "重量",
       "volume": "体积",
-      "material": "材质"
+      "material": "材质",
+      "placeholderTitle": "请选择载荷",
+      "placeholderDescription": "在左侧列表中选择载荷类型，即可查看规格与个体列表。"
     },
     "form": {
       "createTitle": "添加载荷类型",

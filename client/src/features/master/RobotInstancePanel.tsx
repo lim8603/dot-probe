@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -159,15 +159,22 @@ export default function RobotInstancePanel({
         width: 150,
         sortable: false,
         renderCell: (params) => {
+          // 지정/미지정을 칩으로 가른다(시안) — 회색 글자로 두면 값이 있는 행과
+          // 없는 행이 목록을 훑을 때 구분되지 않는다.
           const pose = asSeedPose(params.value);
           return pose ? (
-            <Typography variant="caption">
-              {`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
-            </Typography>
+            <Chip
+              size="small"
+              label={`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
+              sx={{ height: 22, fontSize: 11.5 }}
+            />
           ) : (
-            <Typography variant="caption" color="text.disabled">
-              {t('robots.instances.seedUnset')}
-            </Typography>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={t('robots.instances.seedUnset')}
+              sx={{ height: 22, fontSize: 11.5, color: 'text.disabled', borderStyle: 'dashed' }}
+            />
           );
         },
       },
@@ -212,9 +219,18 @@ export default function RobotInstancePanel({
 
   return (
     <Box>
-      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-        {t('robots.instances.title')}
-      </Typography>
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+          {t('robots.instances.title')}
+        </Typography>
+        <Chip
+          size="small"
+          label={crud.total}
+          color="primary"
+          variant="outlined"
+          sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+        />
+      </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
         {t('robots.instances.caption')}
       </Typography>

@@ -18,7 +18,9 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
   const untracked = `e2e-box-${Date.now()}`;
   const serial = `PL-${Date.now()}`;
   await page.goto('/master/payloads');
-  await expect(page.getByRole('heading', { name: '페이로드' })).toBeVisible();
+  // `exact` — 미선택 안내("페이로드를 선택하세요")도 heading 이라 부분일치로는
+  // 목록 제목과 구분되지 않는다(#110 2단 마스터-디테일 이후).
+  await expect(page.getByRole('heading', { name: '페이로드', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 추적 타입 생성 (개체 추적 on) ─────────────────────────────────────────
