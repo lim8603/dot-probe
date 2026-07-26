@@ -155,10 +155,14 @@ pub fn operating_mode_to_vda5050(mode: RobotOperatingMode) -> (OperatingMode, bo
 /// Convert a [`Vda5050State`] into a [`RobotStateUpdated`].
 #[must_use]
 pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> RobotStateUpdated {
-    let (x, y, theta) = state
+    // A missing `agvPosition` and a present-but-`localized: false` one mean the
+    // same thing downstream: the coordinates carry no map meaning yet (이월
+    // A4-a). Both must stay distinguishable from a genuine pose at the origin —
+    // an un-localized robot reports (0, 0), and the origin is a real place.
+    let (x, y, theta, localized) = state
         .agv_position
         .as_ref()
-        .map_or((0.0, 0.0, 0.0), |p| (p.x, p.y, p.theta));
+        .map_or((0.0, 0.0, 0.0, false), |p| (p.x, p.y, p.theta, p.localized));
 
     let velocity = state
         .velocity
@@ -174,6 +178,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         theta,
         velocity,
         battery: state.battery_state.state_of_charge / 100.0,
+        localized,
         mode,
         active_capabilities: vec![],
         extra: None,
@@ -394,6 +399,41 @@ mod tests {
         assert!((updated.velocity - 1.0).abs() < 1e-10);
         assert!((updated.battery - 0.75).abs() < 1e-10);
         assert_eq!(updated.mode, RobotOperatingMode::Navigating);
+        assert!(updated.localized);
+    }
+
+    /// 이월 A4-a — an AGV that reports a position it has not localized must not
+    /// arrive downstream looking like a robot parked at those coordinates.
+    /// VDA5050 keeps sending x/y/theta in that state; only the flag separates
+    /// "here" from "I don't know yet".
+    #[test]
+    fn unlocalized_position_is_not_a_pose() {
+        let state = Vda5050State {
+            header: sample_header(),
+            order_id: String::new(),
+            order_update_id: 0,
+            last_node_id: None,
+            last_node_sequence_id: None,
+            driving: false,
+            paused: false,
+            operating_mode: OperatingMode::Automatic,
+            agv_position: Some(AgvPosition {
+                x: 0.0,
+                y: 0.0,
+                theta: 0.0,
+                map_id: None,
+                localized: false,
+            }),
+            velocity: None,
+            battery_state: BatteryState {
+                state_of_charge: 100.0,
+                charging: false,
+            },
+            action_states: vec![],
+            errors: vec![],
+        };
+        let updated = state_to_robot_state_updated(&state, Uuid::new_v4());
+        assert!(!updated.localized);
     }
 
     // RATIONALE: bit-exact sentinel — `agv_position = None` / `velocity = None`
@@ -423,6 +463,9 @@ mod tests {
         let updated = state_to_robot_state_updated(&state, Uuid::new_v4());
         assert_eq!(updated.x, 0.0);
         assert_eq!(updated.velocity, 0.0);
+        // No `agvPosition` at all is the same downstream verdict as one that
+        // says `localized: false` — the zeros are filler, not a pose.
+        assert!(!updated.localized);
     }
 
     // ── Action State → Task Event ───────────────────────────────────

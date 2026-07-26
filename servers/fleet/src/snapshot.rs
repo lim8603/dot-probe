@@ -17,6 +17,12 @@ pub struct RobotSnapshot {
     pub y: f64,
     /// Orientation (radians).
     pub theta: f64,
+    /// Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+    ///
+    /// `false` until the robot's first localized report. The fields above are
+    /// zeroed placeholders while that holds, and the origin is a real place on
+    /// the map — so consumers must read this before drawing the pose.
+    pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
     /// Reported operating mode.
@@ -37,6 +43,8 @@ impl RobotSnapshot {
             x: 0.0,
             y: 0.0,
             theta: 0.0,
+            // Never reported — not "standing at the origin".
+            localized: false,
             velocity: 0.0,
             mode: RobotOperatingMode::Initializing,
             health: RobotHealthSnapshot::offline(),
@@ -49,6 +57,7 @@ impl RobotSnapshot {
         self.x = state.x;
         self.y = state.y;
         self.theta = state.theta;
+        self.localized = state.localized;
         self.velocity = state.velocity;
         self.mode = state.mode;
         self.health = RobotHealthSnapshot {
@@ -89,6 +98,28 @@ mod tests {
         let snap = RobotSnapshot::initial(Uuid::new_v4());
         assert_eq!(snap.health.grade, HealthGrade::Offline);
         assert!(!snap.is_available());
+    }
+
+    /// 이월 A4-a — a freshly registered robot sits at (0, 0, 0) in the struct,
+    /// and the origin is a real place on the map. Without this flag the console
+    /// cannot tell that pose apart from a robot genuinely parked there, and the
+    /// operator's seed pose loses to a number nobody measured.
+    #[test]
+    fn initial_is_not_localized() {
+        assert!(!RobotSnapshot::initial(Uuid::new_v4()).localized);
+    }
+
+    #[test]
+    fn reported_state_carries_localization_through() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state(RobotOperatingMode::Idle, 0.9);
+        report.localized = false;
+        snap.apply_state(&report);
+        assert!(!snap.localized);
+
+        report.localized = true;
+        snap.apply_state(&report);
+        assert!(snap.localized);
     }
 
     #[test]

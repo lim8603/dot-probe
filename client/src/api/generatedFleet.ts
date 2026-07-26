@@ -92,6 +92,20 @@ export interface components {
             current_task?: string | null;
             /** @description Fleet health grade (`HealthGrade` discriminant name). */
             health: string;
+            /**
+             * @description Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+             *
+             *     `false` means the robot has not localized: the coordinates above are
+             *     placeholders, not a pose at the origin. The console must not draw them —
+             *     it falls back to the operator's seed pose instead
+             *     (`robot_instances.seed_pose`), which is the whole point of seeding one.
+             *
+             *     The flag travels alongside the coordinates rather than making them
+             *     optional because that is how VDA5050 itself models it
+             *     (`agvPosition.localized`), and because the runtime frame guard on the
+             *     console requires `x`/`y`/`theta` to be present numbers.
+             */
+            localized: boolean;
             /** @description Reported operating mode (`RobotOperatingMode` discriminant name). */
             mode: string;
             /**

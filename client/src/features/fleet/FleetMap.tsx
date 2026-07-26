@@ -26,6 +26,7 @@ import LayoutCanvas, { type MapViewApi, type RobotMarker } from '../layout/Layou
 import { useMapBackground } from '../layout/useMapBackground';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
+import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
 import type { Robot } from './fleetTypes';
@@ -130,6 +131,25 @@ export default function FleetMap({
     [robots, selectedRobotId],
   );
 
+  /**
+   * 위치를 모르는 로봇의 팝업 앵커 (이월 A4-a).
+   *
+   * 측위 전 로봇은 마커가 없다 — 그릴 좌표가 없기 때문이다. 그런데 팝업이
+   * 마커에만 붙어 있으면 **초기 위치 지정이 그 로봇에게만 닿지 않는다**:
+   * 시드가 가장 필요한 로봇이 정확히 그 로봇이다. 앵커를 현장 중앙으로 두어
+   * 팝업이 서게 하고, 팝업이 "위치 미상"이라고 직접 말한다.
+   *
+   * 뷰 중심이 아니라 **현장 extent 중심**을 쓴다 — 초기 뷰가 현장을 담게
+   * 맞춰지므로(#110) 화면 가운데와 사실상 같은 자리이고, 팬·줌에 따라 팝업이
+   * 미끄러지지 않는다.
+   */
+  const popupAnchor = useMemo<[number, number] | null>(() => {
+    if (selectedMarker) return [selectedMarker.x, selectedMarker.y];
+    if (!selectedRobot) return null;
+    const [minX, minY, maxX, maxY] = background?.extent ?? DEFAULT_SITE_EXTENT;
+    return [(minX + maxX) / 2, (minY + maxY) / 2];
+  }, [selectedMarker, selectedRobot, background]);
+
   const zoneLabel = useMemo(() => {
     if (!selectedMarker || !doc) return null;
     const zone = doc.zones.find((z) => pointInPolygon(selectedMarker.x, selectedMarker.y, z.polygon));
@@ -178,12 +198,13 @@ export default function FleetMap({
         pickPoint={Boolean(seeding)}
         onPickPoint={onSeedPoint}
         onViewReady={setView}
-        popupAt={selectedMarker ? [selectedMarker.x, selectedMarker.y] : null}
+        popupAt={popupAnchor}
         popup={
-          selectedRobot && selectedMarker ? (
+          selectedRobot ? (
             <RobotPopup
               robot={selectedRobot}
               zoneLabel={zoneLabel}
+              poseKnown={selectedMarker !== null}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}
               onClearSeed={onClearSeed}

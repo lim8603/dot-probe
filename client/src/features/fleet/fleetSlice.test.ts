@@ -30,7 +30,13 @@ function robot(state: FleetState, id: string) {
   return robotsSelectors.selectById({ fleet: state }, id);
 }
 
-function update(x: number, y: number, theta: number, simTimeMs = 1000): FleetUpdate {
+function update(
+  x: number,
+  y: number,
+  theta: number,
+  simTimeMs = 1000,
+  localized = true,
+): FleetUpdate {
   return {
     sim_time_ms: simTimeMs,
     robots: [
@@ -44,6 +50,7 @@ function update(x: number, y: number, theta: number, simTimeMs = 1000): FleetUpd
         mode: 'Idle',
         health: 'Nominal',
         battery: 0.8,
+        localized,
         status: 'Ready',
       },
     ],
@@ -88,7 +95,7 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     expect(displayPose(r)).toEqual({ x: 10, y: 20, theta: 1.2 });
     // 시드는 사라지지 않는다.
     expect(r.seedPose).toEqual({ x: 3, y: 4, theta: 0.5 });
-    expect(r.lastLiveMs).toBe(1000);
+    expect(r.lastFrameMs).toBe(1000);
   });
 
   it('연속 실측은 livePose 를 갱신하고 seedPose 를 훼손하지 않는다', () => {
@@ -109,6 +116,47 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     expect(r.seedPose).toBeNull();
     expect(poseSource(r)).toBe('live');
     expect(displayPose(r)).toEqual({ x: 5, y: 5, theta: 0 });
+  });
+
+  it('측위 전(localized:false) 프레임은 livePose 로 승격되지 않고 시드가 계속 보인다 (A4-a)', () => {
+    let state = reducer(initialState(), seedPoseSet({ robotId: ROBOT, pose: { x: 3, y: 4, theta: 0.5 } }));
+    // 측위 전 로봇은 원점을 보고한다. 그대로 받으면 시드가 (0,0) 에 진다.
+    state = reducer(state, fleetUpdateReceived(update(0, 0, 0, 1000, false)));
+    const r = robot(state, ROBOT)!;
+    expect(r.livePose).toBeNull();
+    expect(poseSource(r)).toBe('seed');
+    expect(displayPose(r)).toEqual({ x: 3, y: 4, theta: 0.5 });
+    // 서버가 아는 로봇이라는 사실 자체는 기록된다(로스터·상태는 살아 있다).
+    expect(r.lastFrameMs).toBe(1000);
+    expect(r.status).toBe('Ready');
+  });
+
+  it('측위가 잡히면 그 순간부터 실측이 시드를 이긴다 (A4-a)', () => {
+    let state = reducer(initialState(), seedPoseSet({ robotId: ROBOT, pose: { x: 3, y: 4, theta: 0 } }));
+    state = reducer(state, fleetUpdateReceived(update(0, 0, 0, 1000, false)));
+    state = reducer(state, fleetUpdateReceived(update(7, 8, 0.2, 1200, true)));
+    const r = robot(state, ROBOT)!;
+    expect(poseSource(r)).toBe('live');
+    expect(displayPose(r)).toEqual({ x: 7, y: 8, theta: 0.2 });
+    expect(r.seedPose).toEqual({ x: 3, y: 4, theta: 0 });
+  });
+
+  it('측위 전 로봇이 프레임에서 사라지면 유령으로 남지 않는다 (lastFrameMs 판별)', () => {
+    // livePose 로 판별하면 이 로봇은 seed-only 와 구분되지 않아 영원히 남는다.
+    let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
+    expect(robot(state, ROBOT)).toBeDefined();
+    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, robots: [], events: [], missions: [] }));
+    expect(robot(state, ROBOT)).toBeUndefined();
+  });
+
+  it('측위 전 로봇의 시드를 지워도 엔티티는 남는다 (서버가 아는 로봇)', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
+    state = reducer(state, seedPoseSet({ robotId: ROBOT, pose: { x: 2, y: 2, theta: 0 } }));
+    state = reducer(state, seedPoseCleared({ robotId: ROBOT }));
+    const r = robot(state, ROBOT)!;
+    expect(r).toBeDefined();
+    expect(r.seedPose).toBeNull();
+    expect(poseSource(r)).toBe('unknown');
   });
 
   it('poseSource 는 아무 위치도 없으면 unknown', () => {

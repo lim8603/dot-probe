@@ -136,6 +136,8 @@
     "zone": "Zone",
     "link": "Link",
     "linkUp": "Connected",
-    "linkLost": "Lost"
+    "linkLost": "Lost",
+    "pose": "Pose",
+    "poseUnknown": "Unknown"
   }
 }

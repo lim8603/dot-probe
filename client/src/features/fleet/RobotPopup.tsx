@@ -24,6 +24,14 @@ export interface RobotPopupProps {
   robot: Robot;
   /** 로봇이 서 있는 존 이름 — 오버레이에서 찾은 값. 없으면 `—`. */
   zoneLabel: string | null;
+  /**
+   * 표시할 위치가 있는가 (이월 A4-a). `false` = 측위 전이고 시드도 없다.
+   *
+   * 이때 팝업은 마커가 아니라 현장 중앙에 선다. 그 사실을 글로 말하지 않으면
+   * 운영자는 로봇이 정말 거기 있다고 읽는다 — 존 칸이 비어 있는 것만으로는
+   * "존 밖"과 "위치 자체를 모름"이 구분되지 않는다.
+   */
+  poseKnown?: boolean;
   onClose: () => void;
   /**
    * 초기 위치 지정 시작 (#113 A4-b). 미지정이면 버튼을 숨긴다(RBAC 는 호출자 판정).
@@ -50,6 +58,7 @@ export interface RobotPopupProps {
 export default function RobotPopup({
   robot,
   zoneLabel,
+  poseKnown = true,
   onClose,
   onStartSeeding,
   onClearSeed,
@@ -141,10 +150,19 @@ export default function RobotPopup({
         <Stack direction="row" alignItems="center" spacing={1}>
           <ZoneIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
           <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
-            {t('popup.zone')}
+            {poseKnown ? t('popup.zone') : t('popup.pose')}
           </Typography>
-          <Typography noWrap sx={{ fontSize: 12, fontWeight: 600, ml: 'auto' }}>
-            {zoneLabel ?? '—'}
+          <Typography
+            noWrap
+            data-pose-unknown={poseKnown ? undefined : ''}
+            sx={{
+              fontSize: 12,
+              fontWeight: 600,
+              ml: 'auto',
+              color: poseKnown ? undefined : 'warning.main',
+            }}
+          >
+            {poseKnown ? (zoneLabel ?? '—') : t('popup.poseUnknown')}
           </Typography>
         </Stack>
         <Stack direction="row" alignItems="center" spacing={1}>

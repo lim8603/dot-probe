@@ -136,6 +136,8 @@
     "zone": "区域",
     "link": "连接",
     "linkUp": "已连接",
-    "linkLost": "已断开"
+    "linkLost": "已断开",
+    "pose": "位置",
+    "poseUnknown": "未知"
   }
 }

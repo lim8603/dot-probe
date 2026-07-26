@@ -16,6 +16,7 @@ const ko = JSON.parse(
   robotCount: string;
   battery: string;
   seed: { title: string };
+  popup: Record<string, string>;
   live: { none: string };
   ops: { title: string };
   filter: Record<string, string>;
@@ -50,6 +51,7 @@ const READY_ROBOT = {
   mode: 'Navigating',
   health: 'Nominal',
   battery: 0.82,
+  localized: true,
   current_task: null,
   status: 'Ready',
 };
@@ -64,6 +66,7 @@ const FAULT_ROBOT = {
   mode: 'Fault',
   health: 'Critical',
   battery: 0.31,
+  localized: true,
   current_task: null,
   status: 'Fault',
 };
@@ -387,4 +390,41 @@ test('관제 뷰 — 초기 위치 지정은 폼이 아니라 로봇 팝업 → 
 
   await banner.getByRole('button', { name: '취소' }).click();
   await expect(banner).toHaveCount(0);
+});
+
+test('관제 뷰 — 측위 전 로봇은 원점에 서지 않고 "위치 미상"으로 시드를 받는다 (A4-a)', async ({
+  page,
+}) => {
+  // 측위 전 AGV 는 프레임에 좌표를 담아 온다 — 담지 않을 방법이 프로토콜에
+  // 없다. 그래서 원점을 보고한다. `localized: false` 를 흘리면 그 좌표가 곧
+  // 위치가 되어, 운영자가 찍어 준 시드가 아무도 재지 않은 (0,0) 에 진다.
+  const unlocalized = { ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false };
+  await mockFleetSocket(page, frame({ robots: [unlocalized] }));
+  await page.goto('/fleet');
+
+  // 로스터에는 그대로 있다 — 위치를 모른다고 로봇이 사라지는 것은 아니다.
+  await page.locator('[data-chip="robot"]').click();
+  const rosterEntry = page.getByText(READY_ROBOT.serial_number, { exact: true }).first();
+  await expect(rosterEntry).toBeVisible();
+  await rosterEntry.click();
+
+  // 팝업은 뜬다. **떠야 한다** — 시드가 가장 필요한 로봇이 바로 이 로봇인데,
+  // 팝업이 마커에만 붙어 있으면 초기 위치 지정이 이 로봇에게만 닿지 않는다.
+  const unknown = page.locator('[data-pose-unknown]');
+  await expect(unknown).toBeVisible();
+  await expect(unknown).toHaveText(ko.popup.poseUnknown);
+  // 그리고 그 자리에서 바로 지정으로 넘어갈 수 있다.
+  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
+});
+
+test('관제 뷰 — 측위된 로봇은 "위치 미상" 대신 구역을 읽는다 (A4-a 대조)', async ({ page }) => {
+  const localized = { ...READY_ROBOT, x: 2, y: 2, localized: true };
+  await mockFleetSocket(page, frame({ robots: [localized] }));
+  await page.goto('/fleet');
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+
+  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
+  await expect(page.locator('[data-pose-unknown]')).toHaveCount(0);
 });

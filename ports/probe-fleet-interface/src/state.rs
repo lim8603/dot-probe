@@ -38,6 +38,20 @@ pub struct RobotStateUpdated {
     pub velocity: f64,
     /// Battery level (0.0 – 1.0).
     pub battery: f64,
+    /// Whether `x`/`y`/`theta` are resolved against the site map (VDA5050
+    /// `agvPosition.localized`, 이월 A4-a).
+    ///
+    /// `false` means the robot has not localized yet: it still reports numbers
+    /// — the protocol has no way not to — but they carry no map meaning. The
+    /// distinction has to survive this hop, because a robot that has not
+    /// localized reports the **origin**, and the origin is a real place on the
+    /// map. Dropping the flag makes "I don't know where I am" indistinguishable
+    /// from "I am at (0, 0)".
+    ///
+    /// Adapters that always know the ground truth (the simulator) report
+    /// `true`, which is what [`RobotStateUpdated::new`] sets.
+    #[serde(default = "localized_default")]
+    pub localized: bool,
     pub mode: RobotOperatingMode,
     /// Active capabilities at this moment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -47,7 +61,18 @@ pub struct RobotStateUpdated {
     pub extra: Option<serde_json::Value>,
 }
 
+/// Serde default for [`RobotStateUpdated::localized`].
+///
+/// `true`, so a payload written before the field existed still deserializes as
+/// "this pose means something" — the reading that every producer at the time
+/// intended.
+const fn localized_default() -> bool {
+    true
+}
+
 impl RobotStateUpdated {
+    /// A report whose pose is localized. Adapters that cannot resolve their
+    /// pose yet should clear [`localized`](Self::localized) afterwards.
     #[must_use]
     pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, mode: RobotOperatingMode) -> Self {
         debug_assert!(
@@ -61,6 +86,7 @@ impl RobotStateUpdated {
             theta,
             velocity: 0.0,
             battery: 1.0,
+            localized: true,
             mode,
             active_capabilities: Vec::new(),
             extra: None,
@@ -211,6 +237,24 @@ mod tests {
         assert_eq!(state.velocity, 0.0);
         assert_eq!(state.battery, 1.0);
         assert_eq!(state.mode, RobotOperatingMode::Idle);
+    }
+
+    /// 이월 A4-a — the constructor asserts a pose, so it is localized. Adapters
+    /// that cannot resolve one clear the flag explicitly.
+    #[test]
+    fn robot_state_updated_new_is_localized() {
+        let state = RobotStateUpdated::new(Uuid::nil(), 0.0, 0.0, 0.0, RobotOperatingMode::Idle);
+        assert!(state.localized);
+    }
+
+    /// A payload written before the field existed must not read back as "not
+    /// localized" — every producer at the time meant the pose to count.
+    #[test]
+    fn missing_localized_deserializes_as_localized() {
+        let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",
+            "x":1.0,"y":2.0,"theta":0.0,"velocity":0.0,"battery":1.0,"mode":"Idle"}"#;
+        let parsed: RobotStateUpdated = serde_json::from_str(json).unwrap();
+        assert!(parsed.localized);
     }
 
     #[test]

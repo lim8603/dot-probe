@@ -163,6 +163,7 @@
           "x",
           "y",
           "theta",
+          "localized",
           "velocity",
           "mode",
           "health",
@@ -186,6 +187,10 @@
           "health": {
             "type": "string",
             "description": "Fleet health grade (`HealthGrade` discriminant name)."
+          },
+          "localized": {
+            "type": "boolean",
+            "description": "Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).\n\n`false` means the robot has not localized: the coordinates above are\nplaceholders, not a pose at the origin. The console must not draw them —\nit falls back to the operator's seed pose instead\n(`robot_instances.seed_pose`), which is the whole point of seeding one.\n\nThe flag travels alongside the coordinates rather than making them\noptional because that is how VDA5050 itself models it\n(`agvPosition.localized`), and because the runtime frame guard on the\nconsole requires `x`/`y`/`theta` to be present numbers."
           },
           "mode": {
             "type": "string",

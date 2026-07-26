@@ -136,6 +136,8 @@
     "zone": "구역",
     "link": "연결",
     "linkUp": "연결됨",
-    "linkLost": "연결 끊김"
+    "linkLost": "연결 끊김",
+    "pose": "위치",
+    "poseUnknown": "미상"
   }
 }

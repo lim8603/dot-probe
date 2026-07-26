@@ -21,6 +21,10 @@ import type {
  * 1. WS 실측(`livePose`)과 수동 시드(`seedPose`)를 분리 보관한다. WS 갱신은 오직
  *    `livePose` 만 건드리고 표시 위치는 `displayPose = livePose ?? seedPose` 로
  *    파생하므로, 실측이 한 번이라도 오면 수동 시드는 자동으로 후순위가 된다.
+ *    **여기서 "실측"은 서버가 `localized: true` 로 보낸 것만이다(이월 A4-a).**
+ *    측위 전 로봇도 프레임에 x/y/theta 를 담아 오지만 그건 자리표시자이므로
+ *    `livePose` 로 승격하지 않는다 — 승격하면 시드가 항상 원점에 지고, 지정
+ *    자체가 화면에서 아무 일도 하지 않는 것처럼 보인다.
  * 2. **로봇은 상태, 이벤트는 시간축**(ui_spec §3.2.2). 로봇은 엔티티로 upsert 해
  *    현재값만 남기고, 이벤트는 링 버퍼에 누적한다 — 5 Hz 로 무한히 들어오는
  *    채널이라 상한이 없으면 세션이 길어질수록 메모리가 새고 타임라인 렌더가
@@ -96,7 +100,7 @@ const fleetSlice = createSlice({
         const present = new Set(robots.map((r) => r.robot_id));
         const stale = state.robots.ids.filter((id) => {
           const robot = state.robots.entities[id];
-          return robot?.livePose !== null && !present.has(String(id));
+          return robot?.lastFrameMs != null && !present.has(String(id));
         });
         if (stale.length > 0) robotsAdapter.removeMany(state.robots, stale);
         // 선택은 **실제로 사라진 로봇**일 때만 푼다. "프레임에 없다"를 기준으로
@@ -113,9 +117,11 @@ const fleetSlice = createSlice({
             return {
               robotId: r.robot_id,
               serialNumber: r.serial_number ?? null,
-              livePose: { x: r.x, y: r.y, theta: r.theta },
+              // 측위 전 로봇의 x/y/theta 는 자리표시자다 (이월 A4-a) — 위치로
+              // 받으면 원점에 마커가 서고 시드가 그것에 진다.
+              livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
               seedPose: existing?.seedPose ?? null,
-              lastLiveMs: sim_time_ms,
+              lastFrameMs: sim_time_ms,
               status: r.status,
               battery: r.battery,
               mode: r.mode,
@@ -146,7 +152,7 @@ const fleetSlice = createSlice({
         serialNumber: existing?.serialNumber ?? null,
         seedPose: pose,
         livePose: existing?.livePose ?? null,
-        lastLiveMs: existing?.lastLiveMs ?? null,
+        lastFrameMs: existing?.lastFrameMs ?? null,
         status: existing?.status ?? null,
         battery: existing?.battery ?? null,
         mode: existing?.mode ?? null,
@@ -154,12 +160,19 @@ const fleetSlice = createSlice({
       });
     },
 
-    /** 수동 시드 제거. 실측이 없는 seed-only 로봇은 표시할 것이 없으므로 엔티티째 제거(좀비 방지). */
+    /**
+     * 수동 시드 제거. 서버가 모르는 seed-only 로봇은 남길 근거가 없으므로
+     * 엔티티째 제거한다(좀비 방지).
+     *
+     * 판별은 `livePose` 가 아니라 `lastFrameMs` 다 — 측위 전 로봇도 `livePose`
+     * 가 null 이라, 그걸로 가르면 서버가 아는 로봇을 지웠다가 다음 틱에 되살려
+     * 선택이 풀린다.
+     */
     seedPoseCleared(state, action: PayloadAction<{ robotId: string }>) {
       const { robotId } = action.payload;
       const existing = state.robots.entities[robotId];
       if (!existing) return;
-      if (existing.livePose) {
+      if (existing.lastFrameMs != null) {
         robotsAdapter.updateOne(state.robots, { id: robotId, changes: { seedPose: null } });
       } else {
         robotsAdapter.removeOne(state.robots, robotId);

@@ -1165,14 +1165,33 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
         "x": 12.34,
         "y": 56.78,
         "theta": 1.57,
-        "map_id": "floor-1",
-        "driving": true,
-        "battery_soc": 85.2
+        "localized": true,
+        "velocity": 0.42,
+        "mode": "Navigating",
+        "health": "Nominal",
+        "battery": 0.852,
+        "current_task": null,
+        "status": "Working"
       }
     ]
   }
 }
 ```
+
+> **계약 SSOT 는 `servers/fleet/openapi.json`(`RobotLive`)** 이다 — 위 예시는 그
+> 스키마를 사람이 읽기 쉽게 옮긴 것이고, 드리프트는 서버 측 가드
+> (`openapi::tests::committed_openapi_json_is_current`)와 클라 `gen:api:fleet`
+> diff 가 잡는다. **표기 정정(#114)**: 종전 예시의 `map_id`·`driving`·
+> `battery_soc` 는 구현에 없는 필드였다(실제는 `mode`·`health`·`battery`(0–1)·
+> `status`·`current_task`).
+>
+> **`localized`(#114, 이월 A4-a)** — `x`/`y`/`theta` 가 현장 맵 위에서 해석
+> 가능한지. `false` 면 로봇이 아직 측위하지 못한 상태이고 좌표는 자리표시자다
+> (VDA5050 `agvPosition.localized` 를 그대로 나른다). 프로토콜상 좌표를 안 보낼
+> 방법이 없어 대개 **원점**이 실려 오는데, 원점은 맵 위의 실재하는 자리다 —
+> 그래서 이 플래그 없이는 "위치를 모른다"와 "(0,0) 에 있다"가 구분되지 않는다.
+> 콘솔은 `false` 인 좌표를 그리지 않고 운영자가 지정한 시드 위치
+> (`robot_instances.seed_pose`)로 대체한다.
 
 #### 6.3.2 솔루션 관리 서버 WebSocket 채널
 

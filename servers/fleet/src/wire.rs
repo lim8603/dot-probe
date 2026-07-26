@@ -60,6 +60,18 @@ pub struct RobotLive {
     pub y: f64,
     /// Orientation (radians).
     pub theta: f64,
+    /// Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+    ///
+    /// `false` means the robot has not localized: the coordinates above are
+    /// placeholders, not a pose at the origin. The console must not draw them —
+    /// it falls back to the operator's seed pose instead
+    /// (`robot_instances.seed_pose`), which is the whole point of seeding one.
+    ///
+    /// The flag travels alongside the coordinates rather than making them
+    /// optional because that is how VDA5050 itself models it
+    /// (`agvPosition.localized`), and because the runtime frame guard on the
+    /// console requires `x`/`y`/`theta` to be present numbers.
+    pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
     /// Reported operating mode (`RobotOperatingMode` discriminant name).
@@ -92,6 +104,7 @@ impl RobotLive {
             x: snapshot.x,
             y: snapshot.y,
             theta: snapshot.theta,
+            localized: snapshot.localized,
             velocity: snapshot.velocity,
             mode: format!("{:?}", snapshot.mode),
             health: format!("{:?}", snapshot.health.grade),
@@ -381,6 +394,18 @@ mod tests {
 
     fn envelope(ms: u64) -> EventEnvelope {
         EventEnvelope::new(SimTime::from_ms(ms), "test")
+    }
+
+    /// 이월 A4-a — the console decides whether to draw a robot from this flag,
+    /// so it has to reach the wire. A robot that has never reported is not
+    /// standing at the origin, and the frame must say so.
+    #[test]
+    fn localization_reaches_the_wire() {
+        let never_reported = RobotSnapshot::initial(Uuid::new_v4());
+        assert!(!RobotLive::from_snapshot(&never_reported, None, false).localized);
+
+        let reported = snapshot(RobotOperatingMode::Idle, 0.9);
+        assert!(RobotLive::from_snapshot(&reported, None, false).localized);
     }
 
     #[test]

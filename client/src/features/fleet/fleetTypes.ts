@@ -37,12 +37,25 @@ export interface Robot {
   robotId: string;
   /** 기준정보 조인 키(`robot_instances.serial_number`). 서버가 알 때만 채워진다. */
   serialNumber: string | null;
-  /** WS 실측 위치. 최우선. */
+  /**
+   * WS 실측 위치. 최우선.
+   *
+   * 서버가 `localized: false` 로 보낸 로봇은 **여기가 null 이다** (이월 A4-a) —
+   * 프레임에 x/y/theta 가 들어 있어도 그건 측위 전의 자리표시자이지 위치가
+   * 아니다. 그대로 받으면 아직 자기 위치를 모르는 로봇이 원점에 서 있는 것으로
+   * 그려지고, 운영자가 찍어 준 시드가 아무도 재지 않은 (0,0) 에 진다.
+   */
   livePose: Pose | null;
   /** 운영자 수동 지정(초기 위치 시드). livePose 부재 시에만 표시에 사용. */
   seedPose: Pose | null;
-  /** 마지막 실측 갱신 시각 (FleetUpdate.sim_time_ms). */
-  lastLiveMs: number | null;
+  /**
+   * 마지막으로 이 로봇이 **서버 프레임에 담겨 온** 시각 (FleetUpdate.sim_time_ms).
+   *
+   * 곧 "서버가 아는 로봇인가"의 판별자다 — 시드만 찍어 둔 항목(클라 소유)은
+   * null 로 남는다. `livePose` 로 대신 판별하면 안 된다: 측위 전 로봇도
+   * `livePose` 가 null 이라 시드 전용 항목과 구분되지 않는다.
+   */
+  lastFrameMs: number | null;
   /** 로스터 상태 — 실측 프레임을 한 번도 못 받았으면 null. */
   status: RobotStatus | null;
   /** 배터리 SoC 0.0–1.0. */
