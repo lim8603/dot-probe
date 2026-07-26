@@ -184,6 +184,26 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText(/x: [\d.]+, y: [\d.]+ \(m\)/)).toBeVisible();
 
+  // 미니맵 접기 토글 (이월 A6). 미니맵은 좌하단 고정이라 그 자리의 대상과
+  // 겹치므로 사용자가 치울 수 있어야 하고, **그 선택이 새로고침을 넘겨야** 한다
+  // — 안 그러면 볼 때마다 다시 접어야 한다.
+  const minimap = canvasHost.locator('.ol-overviewmap');
+  await expect(minimap).toBeVisible();
+  const collapse = page.getByRole('button', { name: '미니맵 접기' });
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  // 펼침 상태의 미니맵은 실제로 자리를 차지한다(버튼만 남은 상태와 구분).
+  expect((await minimap.boundingBox())!.width).toBeGreaterThan(100);
+
+  await collapse.click();
+  const expand = page.getByRole('button', { name: '미니맵 펼치기' });
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  expect((await minimap.boundingBox())!.width).toBeLessThan(60);
+
+  await page.reload();
+  await expect(canvasHost.locator('.ol-viewport canvas').first()).toBeVisible();
+  // 접힘은 localStorage 에 남지만 테스트마다 컨텍스트가 `storageState` 로 새로
+  // 만들어지므로 뒤 테스트로 새지 않는다 — 되돌려 놓지 않는다.
+  await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toBeVisible();
 });
 
 test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {

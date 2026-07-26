@@ -48,6 +48,7 @@ import {
   pyramidResolutions,
 } from './mapProjection';
 import type { OverlayLayerKey } from './editorTools';
+import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
   OverlayDocument,
   OverlayPose,
@@ -63,6 +64,24 @@ export type CanvasTool =
   | 'anchor'
   | 'equipment'
   | 'measure';
+
+/**
+ * 미니맵 토글 버튼의 문구 (이월 A6).
+ *
+ * 화살표(`«`/`»`)는 **접근성 이름이 될 수 없다** — 낭독기가 "왼쪽 이중 꺾쇠"를
+ * 읽어 봐야 무엇이 접히는지 알 수 없다. 그래서 화살표는 `aria-hidden` 장식으로
+ * 두고 이름은 글로 준다.
+ */
+const MINIMAP_TIP_LABEL = '미니맵';
+const MINIMAP_COLLAPSE_LABEL = '미니맵 접기';
+const MINIMAP_EXPAND_LABEL = '미니맵 펼치기';
+
+function minimapChevron(glyph: string): HTMLElement {
+  const span = document.createElement('span');
+  span.textContent = glyph;
+  span.setAttribute('aria-hidden', 'true');
+  return span;
+}
 
 export type SelectionKind = 'zone' | 'node' | 'link' | 'anchor' | 'equipment';
 
@@ -356,23 +375,32 @@ export default function LayoutCanvas({
     const robotLayer = new VectorLayer({ source: sources.robots });
     robotLayerRef.current = robotLayer;
 
+    // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
+    //
+    // 접기/펼치기 토글을 둔다 (이월 A6): 좌하단 고정이라 원점 부근의 로봇·팝업과
+    // 겹치는데, 겹침을 위치로 피하려 하면 어느 자리로 옮겨도 다른 대상과 겹친다.
+    // 지도 도구의 표준 관용구대로 **사용자가 치울 수 있게** 하고 그 선택을
+    // 기억한다.
+    const minimap = new OverviewMap({
+      collapsed: readMinimapCollapsed(),
+      collapsible: true,
+      // 화살표는 장식이다 — 버튼의 접근성 이름은 아래에서 `aria-label` 로 준다.
+      label: minimapChevron('»'),
+      collapseLabel: minimapChevron('«'),
+      tipLabel: MINIMAP_TIP_LABEL,
+      // 미니맵도 배경을 깔아야 "현장의 어디를 보고 있는지"가 읽힌다 —
+      // 존만 있으면 도면이 없는 현장에서는 빈 흰 상자가 된다.
+      layers: [
+        overviewTileLayer,
+        new VectorLayer({ source: sources.background }),
+        new VectorLayer({ source: sources.zones }),
+      ],
+      view: new View({ projection, resolutions }),
+    });
+
     const map = new OlMap({
       target: container,
-      controls: [
-        // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
-        new OverviewMap({
-          collapsed: false,
-          collapsible: false,
-          // 미니맵도 배경을 깔아야 "현장의 어디를 보고 있는지"가 읽힌다 —
-          // 존만 있으면 도면이 없는 현장에서는 빈 흰 상자가 된다.
-          layers: [
-            overviewTileLayer,
-            new VectorLayer({ source: sources.background }),
-            new VectorLayer({ source: sources.zones }),
-          ],
-          view: new View({ projection, resolutions }),
-        }),
-      ],
+      controls: [minimap],
       layers: [
         tileLayer,
         placeholderLayer,
@@ -399,6 +427,31 @@ export default function LayoutCanvas({
       }),
     });
     mapRef.current = map;
+
+    // 미니맵 토글의 지속 + 접근성. OL 은 접힘 상태를 **이벤트로 알리지 않으므로**
+    // (`handleToggle_` 은 사설 필드만 뒤집는다) 버튼 클릭을 직접 듣는다. OL 자신의
+    // 클릭 리스너는 생성자에서 먼저 등록됐고 같은 대상·같은 단계라 우리 것보다
+    // 앞서 돈다 — 여기 도달했을 때 `getCollapsed()` 는 이미 새 상태다.
+    // 버튼은 컨트롤 요소의 **직계 자식**이다(OverviewMap 생성자). `control.element`
+    // 는 OL 타입에서 protected 라 DOM 으로 찾는다.
+    const minimapButton = container.querySelector<HTMLButtonElement>(
+      '.ol-overviewmap > button',
+    );
+    const syncMinimapButton = () => {
+      if (!minimapButton) return;
+      const collapsed = minimap.getCollapsed();
+      minimapButton.setAttribute('aria-expanded', String(!collapsed));
+      minimapButton.setAttribute(
+        'aria-label',
+        collapsed ? MINIMAP_EXPAND_LABEL : MINIMAP_COLLAPSE_LABEL,
+      );
+    };
+    const onMinimapToggle = () => {
+      writeMinimapCollapsed(minimap.getCollapsed());
+      syncMinimapButton();
+    };
+    minimapButton?.addEventListener('click', onMinimapToggle);
+    syncMinimapButton();
 
     // 팝업은 OL Overlay 가 위치를 잡는다 — 팬/줌/로봇 이동에 React 를 끌어들이지
     // 않고 대상에 붙어 있다. `stopEvent` 로 팝업 안 클릭이 지도 클릭(=선택 해제)
@@ -531,6 +584,7 @@ export default function LayoutCanvas({
         popupOverlayRef.current = null;
       }
       resizeObserver.disconnect();
+      minimapButton?.removeEventListener('click', onMinimapToggle);
       container.removeEventListener('mouseleave', leave);
       map.setTarget(undefined);
       map.dispose();
@@ -1119,6 +1173,39 @@ export default function LayoutCanvas({
           boxShadow: 2,
         },
         '& .ol-overviewmap .ol-overviewmap-map': { width: 168, height: 126 },
+        // 접기 토글 (이월 A6) — 펼침일 때는 미니맵 좌하단 모서리에 겹쳐 앉고
+        // (ol.css 가 `position: absolute` 를 준다), 접히면 이 버튼만 남는다.
+        '& .ol-overviewmap button': {
+          display: 'block',
+          width: 22,
+          height: 22,
+          m: '2px',
+          p: 0,
+          border: 0,
+          borderRadius: 1,
+          cursor: 'pointer',
+          font: 'inherit',
+          fontSize: 13,
+          lineHeight: '22px',
+          color: 'text.secondary',
+          bgcolor: alpha(theme.palette.background.paper, 0.88),
+          '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
+          '&:focus-visible': {
+            outline: `2px solid ${theme.palette.primary.main}`,
+            outlineOffset: 1,
+          },
+        },
+        // 접히면 미니맵 상자는 사라지고 버튼만 남는다 — 테두리·그림자는 남은
+        // 쪽이 진다. 상자 장식을 그대로 두면 22 px 버튼 둘레에 빈 액자가 뜬다.
+        '& .ol-overviewmap.ol-collapsed': {
+          border: 0,
+          boxShadow: 'none',
+          bgcolor: 'transparent',
+        },
+        '& .ol-overviewmap.ol-collapsed button': {
+          bgcolor: 'background.paper',
+          boxShadow: 2,
+        },
         // 팝업은 미니맵·툴바 위다 — 좌하단 대상(원점의 로봇)을 고르면 팝업 아래
         // 절반이 미니맵에 덮여 "연결" 행이 사라졌다.
         '& .ol-overlay-container': { zIndex: 3 },
