@@ -15,7 +15,7 @@
  * **링크**다: 링크 선은 노드 위치에서 **파생**되므로 문서가 바뀔 때마다 다시
  * 그린다 — 노드를 끌면 딸린 선이 즉시 따라와야 한다.
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { Box, useTheme } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import OlMap from 'ol/Map';
@@ -32,6 +32,7 @@ import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
 import OverviewMap from 'ol/control/OverviewMap';
+import Overlay from 'ol/Overlay';
 import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
@@ -42,6 +43,8 @@ import {
   createMapProjection,
   createMapTileGrid,
   extentCenter,
+  fitResolution,
+  paddedExtent,
   pyramidResolutions,
 } from './mapProjection';
 import type { OverlayLayerKey } from './editorTools';
@@ -136,6 +139,27 @@ export interface LayoutCanvasProps {
   onMeasure?: (meters: number | null) => void;
   onPointerMove?: (coordinate: number[] | undefined) => void;
   onResolutionChange?: (resolution: number | undefined) => void;
+  /**
+   * 지도 조작 손잡이 — 툴바를 캔버스 밖에서 그리기 위한 최소 표면.
+   * 지도가 재생성되면 새 손잡이로 다시 불리고, 언마운트 시 `null` 이 온다.
+   */
+  onViewReady?: (api: MapViewApi | null) => void;
+  /**
+   * 맵 위에 띄울 팝업(선택된 로봇 정보 등). 위치는 OL `Overlay` 가 잡으므로
+   * 팬/줌 중에도 React 리렌더 없이 대상에 붙어 따라간다 — 5 Hz 스트림 위에서
+   * 좌표를 React 상태로 끌어오면 그 자체가 부하가 된다.
+   */
+  popup?: ReactNode;
+  /** 팝업이 붙을 현장 좌표. `null` 이면 숨긴다. */
+  popupAt?: number[] | null;
+}
+
+/** 지도 조작 손잡이 (ui_spec §3.2.1 맵 툴바). */
+export interface MapViewApi {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  /** 현장 전체가 담기게 되돌린다. */
+  fit: () => void;
 }
 
 /** 분류별 색. 시안과 같은 매핑 — 5종은 테마 토큰, 대기존만 별도 상수. */
@@ -192,6 +216,9 @@ export default function LayoutCanvas({
   onMeasure,
   onPointerMove,
   onResolutionChange,
+  onViewReady,
+  popup,
+  popupAt,
 }: LayoutCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -212,6 +239,9 @@ export default function LayoutCanvas({
   const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const robotLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const overviewTileLayerRef = useRef<TileLayer<TileImage> | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const popupOverlayRef = useRef<Overlay | null>(null);
   // 로봇 마커는 5 Hz 로 갱신된다 — 매 틱 clear/add 하면 OL 이 피처를 통째로
   // 다시 만든다. id 로 붙잡아 두고 좌표만 옮긴다.
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
@@ -232,7 +262,7 @@ export default function LayoutCanvas({
   const docRef = useRef(doc);
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange, onViewReady });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
@@ -248,6 +278,7 @@ export default function LayoutCanvas({
       onMeasure,
       onPointerMove,
       onResolutionChange,
+      onViewReady,
     };
   }, [
     doc,
@@ -264,6 +295,7 @@ export default function LayoutCanvas({
     onMeasure,
     onPointerMove,
     onResolutionChange,
+    onViewReady,
   ]);
 
   useEffect(() => {
@@ -294,9 +326,14 @@ export default function LayoutCanvas({
     layersRef.current = overlayLayers;
 
     const resolutions = pyramidResolutions(extent);
+    // 해상도 계단·타일 그리드는 **진짜 현장 범위**에 붙어 있어야 배경과 어긋나지
+    // 않는다. 여백은 뷰 제약에만 준다.
+    const viewExtent = paddedExtent(extent);
     // 배경 타일은 항상 최하단에 둔다. 소스는 발행된 버전이 있을 때만 채운다.
     const tileLayer = new TileLayer<TileImage>({ className: 'probe-background-tiles' });
     tileLayerRef.current = tileLayer;
+    const overviewTileLayer = new TileLayer<TileImage>();
+    overviewTileLayerRef.current = overviewTileLayer;
     const placeholderLayer = new VectorLayer({ source: sources.background });
     placeholderLayerRef.current = placeholderLayer;
     // 로봇은 오버레이 위, 편집 핸들 아래 — 편집 중 핸들을 가리지 않는다.
@@ -310,7 +347,10 @@ export default function LayoutCanvas({
         new OverviewMap({
           collapsed: false,
           collapsible: false,
+          // 미니맵도 배경을 깔아야 "현장의 어디를 보고 있는지"가 읽힌다 —
+          // 존만 있으면 도면이 없는 현장에서는 빈 흰 상자가 된다.
           layers: [
+            overviewTileLayer,
             new VectorLayer({ source: sources.background }),
             new VectorLayer({ source: sources.zones }),
           ],
@@ -331,13 +371,32 @@ export default function LayoutCanvas({
       ],
       view: new View({
         projection,
-        extent,
+        extent: viewExtent,
+        // `extent` 만 주면 OL 은 **뷰포트가 항상 현장으로 꽉 차야 한다**고 보고
+        // 해상도 상한을 짧은 변에 맞춰 잘라 버린다(10×6 m 현장에서 상한이
+        // 6/높이가 됐다). 그러면 긴 변의 양 끝은 어떤 줌에서도 볼 수 없고,
+        // 원점에 선 로봇이 영영 화면 밖에 남는다. 전체 조망을 허용한다.
+        showFullExtent: true,
         resolutions,
         center: extentCenter(extent),
         zoom: 2,
       }),
     });
     mapRef.current = map;
+
+    // 팝업은 OL Overlay 가 위치를 잡는다 — 팬/줌/로봇 이동에 React 를 끌어들이지
+    // 않고 대상에 붙어 있다. `stopEvent` 로 팝업 안 클릭이 지도 클릭(=선택 해제)
+    // 으로 새지 않게 한다.
+    if (popupRef.current) {
+      const overlay = new Overlay({
+        element: popupRef.current,
+        positioning: 'bottom-left',
+        offset: [14, -14],
+        stopEvent: true,
+      });
+      popupOverlayRef.current = overlay;
+      map.addOverlay(overlay);
+    }
 
     map.on('pointermove', (event) => handlersRef.current.onPointerMove?.(event.coordinate));
     const leave = () => handlersRef.current.onPointerMove?.(undefined);
@@ -397,12 +456,41 @@ export default function LayoutCanvas({
     // 유지한 채 늘어나고, **화면 좌표와 현장 좌표의 대응이 어긋난다** — 보이는
     // 자리를 클릭해도 다른 곳이 잡힌다(관제에서 접이식 패널을 펼치면 맵 높이가
     // 바뀌는데, 그 뒤로 로봇 클릭이 먹지 않았다).
-    // 컨테이너 크기가 바뀌면 OL 에 알려야 한다. 안 알리면 캔버스가 옛 크기를
-    // 유지한 채 늘어나고, **화면 좌표와 현장 좌표의 대응이 어긋난다** — 보이는
-    // 자리를 클릭해도 다른 곳이 잡힌다(관제에서 접이식 패널을 펼치면 맵 높이가
-    // 바뀌는데, 그 뒤로 로봇 클릭이 먹지 않았다).
-    const resizeObserver = new ResizeObserver(() => map.updateSize());
+    //
+    // 첫 크기를 아는 순간 현장 전체가 담기게 맞춘다. 초기 줌을 상수로 두면
+    // 현장 규모와 창 크기에 따라 아무 데나 걸리고, 실제로 10 m 현장이 7.4 m 만
+    // 보여 원점의 로봇이 화면 밖이었다(#110).
+    let fitted = false;
+    const fitToExtent = () => {
+      const size = map.getSize();
+      if (!size || size[0] === 0 || size[1] === 0) return false;
+      const view = map.getView();
+      view.setResolution(fitResolution(viewExtent, size));
+      view.setCenter(extentCenter(extent));
+      return true;
+    };
+    const resizeObserver = new ResizeObserver(() => {
+      map.updateSize();
+      if (!fitted) fitted = fitToExtent();
+    });
     resizeObserver.observe(container);
+    fitted = fitToExtent();
+
+    // 줌 단계는 피라미드 계단이라 배율이 아니라 **레벨**로 움직인다. 현재 줌이
+    // 계단 사이(제약으로 끼인 값)일 수 있어 반올림 후 한 칸 옮긴다.
+    const stepZoom = (delta: number) => {
+      const view = map.getView();
+      const zoom = view.getZoom();
+      if (zoom === undefined) return;
+      view.setZoom(Math.round(zoom) + delta);
+    };
+    handlersRef.current.onViewReady?.({
+      zoomIn: () => stepZoom(1),
+      zoomOut: () => stepZoom(-1),
+      fit: () => {
+        fitToExtent();
+      },
+    });
 
     const view = map.getView();
     const emitResolution = () => handlersRef.current.onResolutionChange?.(view.getResolution());
@@ -410,6 +498,13 @@ export default function LayoutCanvas({
     emitResolution();
 
     return () => {
+      handlersRef.current.onViewReady?.(null);
+      // Overlay 를 떼어 두지 않으면 map.dispose() 가 팝업 DOM 을 들고 가고,
+      // React 가 나중에 같은 노드를 언마운트하려다 터진다.
+      if (popupOverlayRef.current) {
+        map.removeOverlay(popupOverlayRef.current);
+        popupOverlayRef.current = null;
+      }
       resizeObserver.disconnect();
       container.removeEventListener('mouseleave', leave);
       map.setTarget(undefined);
@@ -423,9 +518,11 @@ export default function LayoutCanvas({
   // 발행된 배경 버전의 타일 (ADR-028).
   useEffect(() => {
     const layer = tileLayerRef.current;
+    const overview = overviewTileLayerRef.current;
     if (!layer) return undefined;
     if (!backgroundTiles) {
       layer.setSource(null);
+      overview?.setSource(null);
       return undefined;
     }
 
@@ -454,8 +551,11 @@ export default function LayoutCanvas({
       },
     });
     layer.setSource(source);
+    // 같은 소스를 공유한다 — 타일 캐시와 요청이 한 벌로 유지된다.
+    overview?.setSource(source);
     return () => {
       layer.setSource(null);
+      overview?.setSource(null);
       source.dispose();
     };
   }, [backgroundTiles, extent]);
@@ -563,6 +663,12 @@ export default function LayoutCanvas({
   }, [robots, extent]);
 
   // 로봇 마커 스타일 — 상태별 색 + 방향 삼각형. 선택은 링으로 표시한다.
+  //
+  // `extent` 가 deps 에 있는 이유: 배경이 도착해 extent 가 바뀌면 지도가 통째로
+  // 재생성되고 **레이어도 새 객체가 된다**. 스타일은 옛 레이어에 붙어 있으므로
+  // 다시 걸어 주지 않으면 새 레이어는 스타일이 없는 채로 남고, OL 기본 스타일
+  // (파란 점)이 대신 그려진다 — 상태색·방향·라벨·선택 링이 전부 사라진다.
+  // 아래 가시성/오버레이 스타일 효과도 같은 이유로 extent 를 문다.
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
@@ -600,7 +706,39 @@ export default function LayoutCanvas({
       return styles;
     });
     layer.changed();
-  }, [selectedRobotId, theme]);
+  }, [selectedRobotId, theme, extent]);
+
+  // 팝업 위치 — 좌표가 없으면 Overlay 자체가 숨는다(내용은 그대로 둔다).
+  //
+  // 붙는 방향은 대상이 화면 어디에 있느냐로 뒤집는다(시안 `popupLeft/popupTop`).
+  // 한 방향으로 고정하면 가장자리의 대상에서 팝업이 캔버스 밖으로 잘려 나가고,
+  // 하필 가장자리(원점·벽면 도킹)가 자주 들여다보는 자리다.
+  useEffect(() => {
+    const overlay = popupOverlayRef.current;
+    const map = mapRef.current;
+    if (!overlay) return;
+    if (!popupAt) {
+      overlay.setPosition(undefined);
+      return;
+    }
+    const pixel = map?.getPixelFromCoordinate(popupAt);
+    const size = map?.getSize();
+    if (pixel && size) {
+      const right = pixel[0] > size[0] * 0.6;
+      const bottom = pixel[1] > size[1] * 0.5;
+      overlay.setPositioning(
+        bottom
+          ? right
+            ? 'bottom-right'
+            : 'bottom-left'
+          : right
+            ? 'top-right'
+            : 'top-left',
+      );
+      overlay.setOffset([right ? -14 : 14, bottom ? -14 : 14]);
+    }
+    overlay.setPosition(popupAt);
+  }, [popupAt, extent]);
 
   // 레이어 가시성 — 패널 토글을 그대로 반영한다.
   useEffect(() => {
@@ -609,7 +747,7 @@ export default function LayoutCanvas({
     (Object.keys(layers) as OverlayLayerKey[]).forEach((key) =>
       layers[key].setVisible(visibility[key]),
     );
-  }, [visibility]);
+  }, [visibility, extent]);
 
   // 스타일 — 문서/선택을 ref 로 읽으므로 바뀌면 다시 칠하라고만 알린다.
   useEffect(() => {
@@ -722,7 +860,8 @@ export default function LayoutCanvas({
     });
 
     (Object.values(layers) as VectorLayer<VectorSource>[]).forEach((layer) => layer.changed());
-  }, [theme, doc, selection]);
+    // extent — 위 로봇 스타일 효과와 같은 이유(지도 재생성 = 새 레이어).
+  }, [theme, doc, selection, extent]);
 
   // 존·노드·앵커·장비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
   useEffect(() => {
@@ -761,7 +900,8 @@ export default function LayoutCanvas({
         tag(new Feature(new Point([equipment.pose.x, equipment.pose.y])), 'equipment', equipment.id),
       ),
     );
-  }, [renderKey]);
+  // extent — 지도 재생성 시 소스가 새 것이 되므로 피처를 다시 얹어야 한다.
+  }, [renderKey, extent]);
 
   // 링크 선은 노드 위치의 **파생물** — 문서가 바뀔 때마다 다시 긋는다. 노드를
   // 끌었을 때(renderKey 미변) 딸린 선이 따라오는 것이 이 effect 다.
@@ -782,7 +922,7 @@ export default function LayoutCanvas({
         return [feature];
       }),
     );
-  }, [doc.nodes, doc.links]);
+  }, [doc.nodes, doc.links, extent]);
 
   // 선택된 존의 정점 핸들 (시안 문법 — Modify 의 hover 핸들과 별개로 상시 표시).
   useEffect(() => {
@@ -806,7 +946,7 @@ export default function LayoutCanvas({
         }),
       }),
     );
-  }, [doc.zones, selection, renderKey, theme.palette.background.paper, theme.palette.primary.main]);
+  }, [doc.zones, selection, renderKey, extent, theme.palette.background.paper, theme.palette.primary.main]);
 
   // 도구를 떠나면 링크 진행 상태·측정 결과를 정리한다.
   useEffect(() => {
@@ -954,6 +1094,9 @@ export default function LayoutCanvas({
           boxShadow: 2,
         },
         '& .ol-overviewmap .ol-overviewmap-map': { width: 168, height: 126 },
+        // 팝업은 미니맵·툴바 위다 — 좌하단 대상(원점의 로봇)을 고르면 팝업 아래
+        // 절반이 미니맵에 덮여 "연결" 행이 사라졌다.
+        '& .ol-overlay-container': { zIndex: 3 },
         '& .ol-overviewmap-box': {
           border: `1.5px solid ${theme.palette.primary.main}`,
         },
@@ -963,6 +1106,13 @@ export default function LayoutCanvas({
           '& .probe-background-tiles': { filter: 'invert(1) hue-rotate(180deg)' },
         }),
       }}
-    />
+    >
+      {/* OL Overlay 가 위치를 잡는 팝업 컨테이너. 내용은 React 가 채운다. */}
+      {/* 위치는 OL 이 감싸는 컨테이너에 준다 — 여기서 position 을 잡으면 그
+          컨테이너 기준으로 다시 떠서 `positioning` 이 통째로 무시된다. */}
+      <Box ref={popupRef}>
+        {popup}
+      </Box>
+    </Box>
   );
 }

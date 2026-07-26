@@ -54,6 +54,38 @@ export function pyramidResolutions(extent: Extent): number[] {
  * 깊이(`map_versions.tile_max_zoom`, ADR-028 §4)를 넘겨주면 OL 이 그보다 깊은
  * 줌에서 마지막 레벨을 확대해 쓰고, 존재하지 않는 레벨을 요청하지 않는다.
  */
+/**
+ * 뷰 이동/줌 제약에 쓸 **여백을 둔 현장 범위**.
+ *
+ * 제약을 현장 경계에 딱 붙이면 경계 위의 대상(벽에 붙은 충전 스테이션, 원점의
+ * 로봇)이 어떤 줌에서도 절반만 보인다 — 제약의 목적은 "아무것도 없는 곳으로
+ * 벗어나지 않게"이지 "가장자리를 자르는 것"이 아니다.
+ */
+export function paddedExtent(extent: Extent, ratio = 0.05): Extent {
+  const pad = Math.max(extent[2] - extent[0], extent[3] - extent[1]) * ratio;
+  return [extent[0] - pad, extent[1] - pad, extent[2] + pad, extent[3] + pad];
+}
+
+/**
+ * 현장 전체가 화면에 들어오는 **피라미드 계단** 해상도.
+ *
+ * `view.fit()` 을 쓰지 않는 이유: 뷰가 계단(`pyramidResolutions`) 위에서만
+ * 움직이므로 fit 이 계산한 임의 해상도가 **더 확대된 계단으로 스냅**되고, 그러면
+ * 가장자리가 잘린다. 원점에 선 로봇이 화면 밖으로 사라지던 것이 이 경로였다
+ * (#110 에서 `getPixelFromCoordinate([0,0])` = 화면 밖으로 확인).
+ *
+ * 그래서 방향을 뒤집는다 — 전체가 담기려면 해상도가 `need` **이상**이어야 하고,
+ * 그 조건을 만족하는 계단 중 가장 확대된(가장 작은) 것을 고른다.
+ */
+export function fitResolution(extent: Extent, size: number[]): number {
+  const width = extent[2] - extent[0];
+  const height = extent[3] - extent[1];
+  const need = Math.max(width / size[0], height / size[1]);
+  const usable = pyramidResolutions(extent).filter((r) => r >= need);
+  // 뷰포트가 타일 한 변보다도 좁으면 담을 계단이 없다 — 그땐 need 를 그대로 준다.
+  return usable.length > 0 ? usable[usable.length - 1] : need;
+}
+
 export function createMapTileGrid(extent: Extent, maxZoom?: number): TileGrid {
   const resolutions = pyramidResolutions(extent);
   return new TileGrid({
