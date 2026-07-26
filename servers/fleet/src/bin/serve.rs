@@ -31,6 +31,7 @@ use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
 use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
+use probe_fleet_server::ws_auth::WsAuth;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -42,6 +43,28 @@ const WS_ADDR: &str = "127.0.0.1:8081";
 /// Redis Stream key + approximate trim bound for the event fanout buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
 const EVENT_STREAM_MAXLEN: usize = 10_000;
+/// Same floor the Solution Server enforces on the signing key, so a secret that
+/// is accepted there cannot be silently weakened here.
+const MIN_JWT_SECRET_BYTES: usize = 32;
+
+/// Read the shared HMAC secret the console's access tokens are signed with
+/// (ADR-029). Startup **fails** when it is missing or too short: a Fleet Server
+/// that cannot verify tokens has no safe fallback — running anyway would serve
+/// the fanout to anyone, which is exactly the hole this closes.
+fn ws_auth() -> Result<WsAuth, Box<dyn std::error::Error + Send + Sync>> {
+    let secret = std::env::var("JWT_SECRET").map_err(|_| {
+        "JWT_SECRET must be set — the same signing key the Solution Server uses \
+         (the Fleet fanout verifies its access tokens)"
+    })?;
+    if secret.len() < MIN_JWT_SECRET_BYTES {
+        return Err(format!(
+            "JWT_SECRET must be at least {MIN_JWT_SECRET_BYTES} bytes, got {}",
+            secret.len()
+        )
+        .into());
+    }
+    Ok(WsAuth::from_secret(secret.as_bytes()))
+}
 
 fn nav_caps() -> Capabilities {
     let mut caps = Capabilities::new();
@@ -52,6 +75,10 @@ fn nav_caps() -> Capabilities {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
+
+    // Resolved before anything is spawned: an unauthenticated fanout must not be
+    // reachable even for the moment it takes to notice the misconfiguration.
+    let auth = Arc::new(ws_auth()?);
 
     let mut runtime = FleetRuntime::new(
         Box::new(GreedyScheduler::new()),
@@ -93,6 +120,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         event_stream,
     );
 
-    println!("fleet gRPC on {GRPC_ADDR} | WebSocket on ws://{WS_ADDR}/ws");
-    serve(&handle, GRPC_ADDR.parse()?, WS_ADDR.parse()?).await
+    println!("fleet gRPC on {GRPC_ADDR} | WebSocket on ws://{WS_ADDR}/ws (JWT required)");
+    serve(&handle, GRPC_ADDR.parse()?, WS_ADDR.parse()?, auth).await
 }

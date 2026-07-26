@@ -86,6 +86,12 @@ axum = "0.8"
 # (axum WS fanout — 클라 Close 프레임 감지, #110). 이미 axum/tonic 의 전이 의존이다.
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
+# Real WebSocket client for the Fleet `/ws` handshake tests (ADR-029, #112).
+# Dev-only: a real client is what proves the subprotocol echo is accepted — a
+# router-level assertion cannot, because a browser fails the connection itself
+# when the server selects no subprotocol. No TLS features: the tests dial ws://.
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake", "connect"] }
+
 # OpenAPI schema export — schema-first list contract (TASK-058A, gap G1)
 utoipa = { version = "5", features = ["chrono", "uuid"] }
 

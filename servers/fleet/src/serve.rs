@@ -611,52 +611,99 @@ impl FleetService for FleetGrpc {
 
 use axum::Router;
 use axum::extract::State;
-use axum::extract::ws::{Message, WebSocketUpgrade};
-use axum::response::Response as AxumResponse;
+use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header::SEC_WEBSOCKET_PROTOCOL};
+use axum::response::{IntoResponse, Response as AxumResponse};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 
+use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until};
+
+/// Router state for `/ws`: the fanout source plus the handshake verifier.
+#[derive(Clone)]
+struct WsState {
+    updates: broadcast::Sender<FleetUpdate>,
+    auth: Arc<WsAuth>,
+}
+
 /// Build the axum router exposing `GET /ws` (the fanout endpoint).
-pub fn ws_router(updates: broadcast::Sender<FleetUpdate>) -> Router {
+///
+/// `auth` verifies every handshake (ADR-029). It is a required argument rather
+/// than an `Option`, so there is no code path — production or test — that serves
+/// the fanout unauthenticated.
+pub fn ws_router(updates: broadcast::Sender<FleetUpdate>, auth: Arc<WsAuth>) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
-        .with_state(updates)
+        .with_state(WsState { updates, auth })
 }
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
-    State(updates): State<broadcast::Sender<FleetUpdate>>,
+    State(state): State<WsState>,
+    headers: HeaderMap,
 ) -> AxumResponse {
-    let mut rx = updates.subscribe();
-    ws.on_upgrade(move |socket| async move {
-        // Read and write halves are driven together. A write-only loop never sees
-        // the client's Close frame, so the browser stays in CLOSING while this
-        // task keeps pushing frames at 5 Hz: the client's `onclose` never fires,
-        // its connection status stays "connected" on every other screen, and each
-        // revisit leaks another socket. Observed in the browser, #110.
-        let (mut sender, mut receiver) = socket.split();
-        loop {
-            tokio::select! {
-                update = rx.recv() => {
-                    let Ok(update) = update else { break };
-                    let Ok(json) = serde_json::to_string(&update) else { continue };
-                    if sender.send(Message::Text(json.into())).await.is_err() {
+    let offered = headers
+        .get(SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate(offered) {
+        Ok(claims) => claims,
+        Err(e) => {
+            // Refused before the upgrade, so the browser sees a plain 401 rather
+            // than an opened-then-closed socket.
+            tracing::warn!("/ws handshake refused: {e}");
+            return (StatusCode::UNAUTHORIZED, e.as_str()).into_response();
+        }
+    };
+
+    // The socket outlives the token's remaining lifetime otherwise: a console
+    // left open past `exp` would keep streaming on an expired credential.
+    let lifetime = Duration::from_secs(seconds_until(claims.exp));
+    let mut rx = state.updates.subscribe();
+    // A browser that offered subprotocols fails the connection unless the server
+    // selects one, so the echo is part of the contract, not decoration.
+    ws.protocols([WS_SUBPROTOCOL])
+        .on_upgrade(move |socket| async move {
+            let expiry = tokio::time::sleep(lifetime);
+            tokio::pin!(expiry);
+            // Read and write halves are driven together. A write-only loop never sees
+            // the client's Close frame, so the browser stays in CLOSING while this
+            // task keeps pushing frames at 5 Hz: the client's `onclose` never fires,
+            // its connection status stays "connected" on every other screen, and each
+            // revisit leaks another socket. Observed in the browser, #110.
+            let (mut sender, mut receiver) = socket.split();
+            loop {
+                tokio::select! {
+                    update = rx.recv() => {
+                        let Ok(update) = update else { break };
+                        let Ok(json) = serde_json::to_string(&update) else { continue };
+                        if sender.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    incoming = receiver.next() => {
+                        // Close, transport error, or end of stream all mean the same
+                        // thing here: nobody is listening. The fanout carries no
+                        // client-to-server protocol, so anything else is ignored
+                        // (axum answers Ping itself).
+                        match incoming {
+                            None | Some(Err(_) | Ok(Message::Close(_))) => break,
+                            Some(Ok(_)) => {}
+                        }
+                    }
+                    () = &mut expiry => {
+                        // A distinct private close code so the client can tell "your
+                        // credential aged out — refresh and come back" apart from a
+                        // dropped server, which it must answer by reconnecting with
+                        // the *same* token.
+                        let _ = sender.send(Message::Close(Some(CloseFrame {
+                            code: CLOSE_TOKEN_EXPIRED,
+                            reason: "token expired".into(),
+                        }))).await;
                         break;
                     }
                 }
-                incoming = receiver.next() => {
-                    // Close, transport error, or end of stream all mean the same
-                    // thing here: nobody is listening. The fanout carries no
-                    // client-to-server protocol, so anything else is ignored
-                    // (axum answers Ping itself).
-                    match incoming {
-                        None | Some(Err(_) | Ok(Message::Close(_))) => break,
-                        Some(Ok(_)) => {}
-                    }
-                }
             }
-        }
-    })
+        })
 }
 
 /// Run the gRPC server and the WebSocket server until one of them stops.
@@ -667,12 +714,13 @@ pub async fn serve(
     handle: &FleetServerHandle,
     grpc_addr: SocketAddr,
     ws_addr: SocketAddr,
+    auth: Arc<WsAuth>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let grpc = tonic::transport::Server::builder()
         .add_service(FleetGrpc::server(handle.commands.clone()))
         .serve(grpc_addr);
 
-    let app = ws_router(handle.updates.clone());
+    let app = ws_router(handle.updates.clone(), auth);
 
     tokio::select! {
         r = grpc => r.map_err(Into::into),

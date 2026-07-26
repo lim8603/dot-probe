@@ -36,6 +36,8 @@ pub mod snapshot;
 pub mod supervisor;
 pub mod task;
 pub mod wire;
+#[cfg(feature = "serve")]
+pub mod ws_auth;
 
 pub use error::FleetDomainError;
 pub use fleet_core::{
