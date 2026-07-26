@@ -278,7 +278,11 @@
       "familyTitle": "Version family",
       "familyLoading": "Loading…",
       "immutable": "Immutable history",
-      "deploymentsDeferred": "Deployment instances (per server / robot install state) arrive with the MS-008 agent integration — the contract has no deployment records yet."
+      "deploymentsDeferred": "Deployment instances (per server / robot install state) arrive with the MS-008 agent integration — the contract has no deployment records yet.",
+      "description": "Description",
+      "compatibility": "Compatibility",
+      "endpoint": "MES/WMS endpoint",
+      "certification": "Certification"
     }
   },
   "users": {
@@ -327,7 +331,10 @@
       "updatedAt": "Updated",
       "failedLogins": "Failed logins",
       "lockedUntil": "Locked until",
-      "notLocked": "Not locked"
+      "notLocked": "Not locked",
+      "displayName": "Display name",
+      "email": "Email",
+      "lastLogin": "Last sign-in"
     },
     "rbac": {
       "title": "Permissions (RBAC)",
@@ -687,7 +694,8 @@
       "scale": "Scale",
       "createdAt": "Registered",
       "notPublished": "Not published",
-      "scaleValue": "1 drawing unit = {{metres}} m"
+      "scaleValue": "1 drawing unit = {{metres}} m",
+      "floor": "Floor"
     },
     "versions": {
       "title": "Published background versions",

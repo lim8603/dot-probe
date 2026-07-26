@@ -405,6 +405,13 @@ export default function UsersView() {
                     ? new Date(selected.locked_until).toLocaleString(i18n.language)
                     : t('users.detail.notLocked'),
                 },
+                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8). 빼지 않고
+                // `*` 로 표시해 둔다 — 왜 없는지를 화면이 말해야 다음 사람이
+                // 다시 조사하지 않는다. 비밀번호 리셋은 필드가 아니라 액션이라
+                // 이 격자의 대상이 아니다.
+                { label: t('users.detail.displayName'), value: null, pending: true },
+                { label: t('users.detail.email'), value: null, pending: true },
+                { label: t('users.detail.lastLogin'), value: null, pending: true },
               ]}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>

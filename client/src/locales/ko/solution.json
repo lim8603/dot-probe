@@ -278,7 +278,11 @@
       "familyTitle": "버전 계열",
       "familyLoading": "불러오는 중…",
       "immutable": "불변 이력",
-      "deploymentsDeferred": "배포 인스턴스(서버·로봇별 설치 현황)는 MS-008 Agent 연계 시점에 추가됩니다 — 현재 계약에는 배포 레코드가 없습니다."
+      "deploymentsDeferred": "배포 인스턴스(서버·로봇별 설치 현황)는 MS-008 Agent 연계 시점에 추가됩니다 — 현재 계약에는 배포 레코드가 없습니다.",
+      "description": "설명",
+      "compatibility": "호환성",
+      "endpoint": "MES/WMS 엔드포인트",
+      "certification": "인증"
     }
   },
   "users": {
@@ -327,7 +331,10 @@
       "updatedAt": "수정일",
       "failedLogins": "로그인 실패 횟수",
       "lockedUntil": "잠금 해제 시각",
-      "notLocked": "잠금 없음"
+      "notLocked": "잠금 없음",
+      "displayName": "표시명",
+      "email": "이메일",
+      "lastLogin": "최근 로그인"
     },
     "rbac": {
       "title": "권한 (RBAC)",
@@ -687,7 +694,8 @@
       "scale": "축척",
       "createdAt": "등록일",
       "notPublished": "미발행",
-      "scaleValue": "도면 1단위 = {{metres}} m"
+      "scaleValue": "도면 1단위 = {{metres}} m",
+      "floor": "층"
     },
     "versions": {
       "title": "발행 배경 버전",

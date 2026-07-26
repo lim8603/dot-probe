@@ -278,7 +278,11 @@
       "familyTitle": "版本谱系",
       "familyLoading": "加载中…",
       "immutable": "不可变历史",
-      "deploymentsDeferred": "部署实例（各服务器/机器人的安装状态）将随 MS-008 Agent 集成提供 — 目前契约中尚无部署记录。"
+      "deploymentsDeferred": "部署实例（各服务器/机器人的安装状态）将随 MS-008 Agent 集成提供 — 目前契约中尚无部署记录。",
+      "description": "说明",
+      "compatibility": "兼容性",
+      "endpoint": "MES/WMS 端点",
+      "certification": "认证"
     }
   },
   "users": {
@@ -327,7 +331,10 @@
       "updatedAt": "更新日期",
       "failedLogins": "登录失败次数",
       "lockedUntil": "锁定至",
-      "notLocked": "未锁定"
+      "notLocked": "未锁定",
+      "displayName": "显示名称",
+      "email": "电子邮件",
+      "lastLogin": "最近登录"
     },
     "rbac": {
       "title": "权限 (RBAC)",
@@ -687,7 +694,8 @@
       "scale": "比例尺",
       "createdAt": "登记日期",
       "notPublished": "未发布",
-      "scaleValue": "图纸 1 单位 = {{metres}} m"
+      "scaleValue": "图纸 1 单位 = {{metres}} m",
+      "floor": "楼层"
     },
     "versions": {
       "title": "已发布背景版本",

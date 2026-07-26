@@ -8,6 +8,18 @@ export interface DetailAttribute {
   label: string;
   /** 값이 없으면 `—` 로 자리를 지킨다 — 칸이 사라지면 다른 모델과 줄이 어긋난다. */
   value: ReactNode;
+  /**
+   * 시안에는 있으나 **아직 서버 계약에 없는 자리** (#113, 이월 A8 — 릴리즈
+   * 1.0.0 전까지의 방침). 라벨에 `*` 를 달고 값 자리에 사유를 적는다.
+   *
+   * 항목을 아예 빼면 다음 사람이 "이건 왜 없지"를 처음부터 다시 조사하고,
+   * 빈칸만 두면 "값이 없음"인지 "못 읽음"인지 구분되지 않는다. `*` 는 격자를
+   * 훑을 때의 시각적 축약일 뿐이라 **값에도 같은 뜻을 글로 적는다** — 낭독기는
+   * 별표만으로 어느 항목이 미구현인지 알 수 없다.
+   *
+   * `value` 는 무시된다(계약에 없으니 넣을 값도 없다).
+   */
+  pending?: boolean;
 }
 
 export interface MasterDetailShellProps {
@@ -91,7 +103,7 @@ export default function MasterDetailShell({
             }}
           >
             {attributes.map((attr) => (
-              <Box key={attr.label} sx={{ minWidth: 0 }}>
+              <Box key={attr.label} sx={{ minWidth: 0 }} data-attr-pending={attr.pending || undefined}>
                 <Typography
                   sx={{
                     fontSize: 11.5,
@@ -103,13 +115,44 @@ export default function MasterDetailShell({
                   }}
                 >
                   {attr.label}
+                  {attr.pending && (
+                    // 장식이다 — 뜻은 아래 값과 범례가 진다. 접근성 이름에
+                    // 섞이면 라벨로 항목을 찾는 코드가 전부 어긋난다(#111).
+                    <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
+                      *
+                    </Box>
+                  )}
                 </Typography>
-                <Typography noWrap sx={{ fontSize: 14, fontWeight: 500 }}>
-                  {attr.value || '—'}
+                <Typography
+                  noWrap
+                  sx={{
+                    fontSize: 14,
+                    fontWeight: attr.pending ? 400 : 500,
+                    color: attr.pending ? 'text.disabled' : undefined,
+                    fontStyle: attr.pending ? 'italic' : undefined,
+                  }}
+                >
+                  {attr.pending ? t('pendingContract.value') : attr.value || '—'}
                 </Typography>
               </Box>
             ))}
           </Box>
+          {attributes.some((attr) => attr.pending) && (
+            // 범례는 한 번만. 별표를 처음 본 사람이 격자를 벗어나지 않고
+            // 뜻을 알 수 있어야 한다.
+            <Typography
+              sx={{
+                fontSize: 12,
+                color: 'text.disabled',
+                px: 2.5,
+                pb: 1.75,
+                mt: -1,
+                bgcolor: 'action.hover',
+              }}
+            >
+              {t('pendingContract.legend')}
+            </Typography>
+          )}
           <Divider />
         </>
       )}

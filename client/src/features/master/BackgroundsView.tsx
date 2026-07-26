@@ -589,6 +589,10 @@ export default function BackgroundsView() {
                   label: t('backgrounds.detail.createdAt'),
                   value: new Date(selectedBackground.created_at).toLocaleDateString(i18n.language),
                 },
+                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8). 미리보기
+                // 캔버스·버전 비교는 필드가 아니라 화면 기능이라 이 격자가
+                // 아니라 기존 사유 문구 관용구가 맡는다.
+                { label: t('backgrounds.detail.floor'), value: null, pending: true },
               ]}
             >
               <Stack spacing={3}>

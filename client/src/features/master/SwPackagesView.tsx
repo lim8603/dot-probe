@@ -235,6 +235,11 @@ export default function SwPackagesView() {
                     </Box>
                   ),
                 },
+                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8).
+                { label: t('swPackages.detail.description'), value: null, pending: true },
+                { label: t('swPackages.detail.compatibility'), value: null, pending: true },
+                { label: t('swPackages.detail.endpoint'), value: null, pending: true },
+                { label: t('swPackages.detail.certification'), value: null, pending: true },
               ]}
             >
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
