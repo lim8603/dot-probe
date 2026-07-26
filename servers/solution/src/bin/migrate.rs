@@ -2,7 +2,7 @@
 //!
 //! ```bash
 //! export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
-//! cargo run -p probe-solution-server --bin migrate
+//! cargo run -p probe-solution-server --bin solution-migrate
 //! ```
 
 use anyhow::Context as _;

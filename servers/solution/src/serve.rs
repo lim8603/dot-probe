@@ -4,16 +4,17 @@
 //!
 //! | binary | features | use |
 //! |--------|----------|-----|
-//! | `serve` | default | the real server; what ships |
-//! | `serve-test` | **requires** `test-support` | local E2E, carries the forced-delete routes |
+//! | `solution-serve` | default | the real server; what ships |
+//! | `solution-serve-test` | **requires** `test-support` | local E2E, carries the forced-delete routes |
 //!
 //! They exist as separate binaries on purpose (#113). When both roles shared one
-//! `serve` executable, `cargo test` — which builds with the default feature set —
-//! silently overwrote the feature-enabled build, and the next `serve` came up
+//! executable, `cargo test` — which builds with the default feature set —
+//! silently overwrote the feature-enabled build, and the next start came up
 //! looking healthy with the forced-delete routes missing. `required-features` on
-//! `serve-test` means a default build skips that target entirely, so the two can
-//! never clobber each other. The fix is structural rather than a warning in a
-//! README, because a warning only works on someone who is already suspicious.
+//! `solution-serve-test` means a default build skips that target entirely, so the
+//! two can never clobber each other. The fix is structural rather than a warning
+//! in a README, because a warning only works on someone who is already
+//! suspicious.
 
 use anyhow::Context as _;
 
@@ -37,9 +38,10 @@ pub async fn run() -> anyhow::Result<()> {
         .init();
 
     // A build carrying the test-only forced-delete routes must announce itself
-    // (#113, 이월 A3). Normally this is the `serve-test` binary and the line is
-    // expected; seeing it from `serve` means that deployment has no single-live
-    // protection, no deletion audit trail and no organization reference guard.
+    // (#113, 이월 A3). Normally this is `solution-serve-test` and the line is
+    // expected; seeing it from `solution-serve` means that deployment has no
+    // single-live protection, no deletion audit trail and no organization
+    // reference guard.
     #[cfg(feature = "test-support")]
     tracing::warn!(
         "built with `test-support`: forced-delete routes are mounted at \

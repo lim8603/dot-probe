@@ -6,6 +6,12 @@ license.workspace = true
 repository.workspace = true
 description = "Robot Control Server (hexagon) — assembles a robot from a ModelConfig.toml via Algo/Device factories and runs it (ADR-006 §4/§5, TASK-088)."
 
+# `<server>-<verb>` (이월 A11) — without this the binary takes the package name
+# and the workspace carries three naming schemes at once.
+[[bin]]
+name = "robot-serve"
+path = "src/main.rs"
+
 [dependencies]
 probe-robot = { path = "../../core/probe-robot" }
 probe-runtime = { path = "../../core/probe-runtime" }

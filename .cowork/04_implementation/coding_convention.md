@@ -161,6 +161,7 @@ strategy:
 | 로그 | `tracing` + `tracing-subscriber` |
 | 네이밍 | `snake_case` (함수/변수), `PascalCase` (타입/트레이트), `SCREAMING_SNAKE_CASE` (상수) |
 | 모듈 구조 | `mod.rs` 대신 파일명 모듈 (`foo.rs` + `foo/bar.rs`) |
+| 바이너리 이름 (신규) | **`<서버>-<동사>`** (이월 A11, #114) — `solution-serve` · `solution-serve-test` · `solution-migrate` · `solution-openapi` · `fleet-serve` · `fleet-openapi` · `robot-serve`. 워크스페이스의 모든 `[[bin]]` 이 **같은 `target/debug/` 에 떨어지므로** 맨 동사(`serve`)는 ① 프로세스 목록·빌드 산출물에서 주인을 알 수 없고 ② 다른 크레이트가 같은 이름을 선언하는 순간 조용히 덮어쓴다(#113 `serve`↔`serve-test` 사고와 같은 클래스). 패키지 이름 그대로 두는 것(`[[bin]]` 미선언)도 금지 — 세 번째 방식이 된다 |
 | 공개 범위 | `pub(crate)` 기본, `pub` 은 크레이트 경계 API만 |
 | unsafe | 금지 (FFI/WASM 바인딩 예외, 반드시 `// SAFETY:` 주석) |
 | 테스트 | 단위: `#[cfg(test)] mod tests`, 통합: `tests/` 디렉토리 |
@@ -189,7 +190,7 @@ strategy:
 | 항목 | 규칙 (Solution) | 규칙 (Fleet 실시간, ADR-025) |
 |------|------|------|
 | 원천 | 서버 Rust DTO — `utoipa::ToSchema` derive + `servers/solution/src/openapi.rs` `ApiDoc` 등록 | WS 페이로드 타입(`servers/fleet/src/wire.rs`) — `ToSchema` derive + `servers/fleet/src/openapi.rs` 등록 |
-| 산출 | `cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json` (커밋 대상) | `cargo run -p probe-fleet-server --bin fleet-openapi > servers/fleet/openapi.json` (커밋 대상) |
+| 산출 | `cargo run -p probe-solution-server --bin solution-openapi > servers/solution/openapi.json` (커밋 대상) | `cargo run -p probe-fleet-server --bin fleet-openapi > servers/fleet/openapi.json` (커밋 대상) |
 | 클라 반영 | `cd client && npm run gen:api` → `src/api/generated.ts` (수정 금지, 커밋 대상) | `cd client && npm run gen:api:fleet` → `src/api/generatedFleet.ts` (수정 금지, 커밋 대상) |
 | 갱신 시점 | 서버 DTO 를 추가/변경한 커밋에서 **openapi.json + generated.ts(Fleet 이면 generatedFleet.ts)를 함께 재생성** | 좌동 |
 | 예외 | `Paged<T>` 봉투는 클라 수기 제네릭(`api/types.ts`) — 필드명은 서버 테스트 `page::tests::envelope_field_names` 가 고정 |

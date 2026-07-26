@@ -35,7 +35,7 @@ The Solution server owns the PostgreSQL schema as `sqlx` migrations
 ```bash
 # From the repo root, with DATABASE_URL pointing at the postgres container.
 export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
-cargo run -p probe-solution-server --bin migrate
+cargo run -p probe-solution-server --bin solution-migrate
 ```
 
 This applies migrations `0001`–`0014` (data_model.md §2). Verify:
@@ -65,25 +65,25 @@ There are two server binaries. Use the second one for E2E:
 
 | binary | build | use |
 |--------|-------|-----|
-| `serve` | default features | the real server; what ships |
-| `serve-test` | `--features test-support` | local E2E, carries the forced-delete routes |
+| `solution-serve` | default features | the real server; what ships |
+| `solution-serve-test` | `--features test-support` | local E2E, carries the forced-delete routes |
 
 ```bash
-cargo run -p probe-solution-server --bin serve-test --features test-support
+cargo run -p probe-solution-server --bin solution-serve-test --features test-support
 ```
 
-They are separate targets rather than one binary with a flag, and `serve-test`
-declares `required-features`, so a default `cargo build` / `cargo test` skips it
-entirely. That is deliberate: while the two shared a name, `cargo test` rebuilt
-it without the feature and the next start came up looking perfectly healthy with
-the routes missing. Separate filenames make that collision impossible instead of
-documenting it.
+They are separate targets rather than one binary with a flag, and
+`solution-serve-test` declares `required-features`, so a default `cargo build` /
+`cargo test` skips it entirely. That is deliberate: while the two shared a name,
+`cargo test` rebuilt it without the feature and the next start came up looking
+perfectly healthy with the routes missing. Separate filenames make that
+collision impossible instead of documenting it.
 
-- `serve-test` prints a `THIS BUILD MUST NOT BE DEPLOYED` warning at startup.
-  Seeing that line from `serve` means someone built the shipping binary with the
-  feature on.
+- `solution-serve-test` prints a `THIS BUILD MUST NOT BE DEPLOYED` warning at
+  startup. Seeing that line from `solution-serve` means someone built the
+  shipping binary with the feature on.
 - **Shipped builds must not use `--all-features`** — that would compile the
-  bypass into `serve` too. Use the default feature set.
+  bypass into `solution-serve` too. Use the default feature set.
 - Without the routes the E2E setup project fails on purpose and no spec runs,
   rather than letting the suite pass while quietly filling the database.
 

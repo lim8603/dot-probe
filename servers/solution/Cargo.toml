@@ -10,26 +10,32 @@ description = "Solution (site) management server (hexagon) — master baseline-d
 name = "probe_solution_server"
 path = "src/lib.rs"
 
+# Binaries are named `<server>-<verb>` (이월 A11). Cargo drops every crate's
+# binaries into the same `target/debug/`, so a bare verb like `serve` is both
+# unattributable in a process list and one `[[bin]]` declaration away from being
+# overwritten by another crate — the exact class of accident that `serve` and
+# `serve-test` hit in #113.
 [[bin]]
-name = "migrate"
+name = "solution-migrate"
 path = "src/bin/migrate.rs"
 
 [[bin]]
-name = "serve"
+name = "solution-serve"
 path = "src/bin/serve.rs"
 
 # Same server plus the test-only forced-delete routes (#113). `required-features`
 # is what makes this safe: a default `cargo build`/`cargo test` skips the target
 # entirely, so it can never be rebuilt without the feature and can never
-# overwrite `serve`. Sharing one binary between the two roles meant `cargo test`
-# silently produced a feature-less `serve` that came up looking healthy.
+# overwrite `solution-serve`. Sharing one binary between the two roles meant
+# `cargo test` silently produced a feature-less server that came up looking
+# healthy.
 [[bin]]
-name = "serve-test"
+name = "solution-serve-test"
 path = "src/bin/serve_test.rs"
 required-features = ["test-support"]
 
 [[bin]]
-name = "openapi"
+name = "solution-openapi"
 path = "src/bin/openapi.rs"
 
 [features]

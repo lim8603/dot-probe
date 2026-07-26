@@ -2,7 +2,7 @@
 //! contract (gap G1, TASK-058A).
 //!
 //! Entity DTOs derive `utoipa::ToSchema` and are registered here; the
-//! `openapi` bin prints the document, and the client turns it into TypeScript
+//! `solution-openapi` bin prints the document, and the client turns it into TypeScript
 //! types (`npm run gen:api` → `client/src/api/generated.ts`). That makes the
 //! Rust structs the single source of truth for entity shapes — the drift that
 //! produced G1 cannot silently recur.
@@ -143,7 +143,7 @@ mod tests {
             serde_json::to_value(ApiDoc::openapi()).expect("serialize live OpenAPI document");
         assert_eq!(
             committed, current,
-            "openapi.json is stale — regenerate: cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json && cd client && npm run gen:api"
+            "openapi.json is stale — regenerate: cargo run -p probe-solution-server --bin solution-openapi > servers/solution/openapi.json && cd client && npm run gen:api"
         );
     }
 }

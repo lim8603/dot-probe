@@ -17,16 +17,17 @@ import { STORAGE_STATE } from './e2e/helpers';
  * # 공개키를 써야 한다(쌍인 개인키는 해당 spec 에 포함 — 테스트 전용).
  * # 다른 키면 성공 경로만 자동 skip 된다.
  * $env:OTA_PUBLIC_KEY = "032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4"
- * cargo run -p probe-solution-server --bin serve-test --features test-support
+ * cargo run -p probe-solution-server --bin solution-serve-test --features test-support
  * # 3) E2E
  * npm run e2e
  * ```
  *
- * **`serve` 가 아니라 `serve-test` 다 (#113, 이월 A3).** 제품의 삭제 규칙 네
- * 가지 — 논리삭제(사용자) · 단일 라이브 보호(승격 솔루션) · 라벨
+ * **`solution-serve` 가 아니라 `solution-serve-test` 다 (#113, 이월 A3).** 제품의
+ * 삭제 규칙 네 가지 — 논리삭제(사용자) · 단일 라이브 보호(승격 솔루션) · 라벨
  * `RESTRICT`(조직·배경) · 승인 팩 불변 — 때문에 spec 이 공개 API 로는 자기가
- * 만든 것을 치울 수 없다. `serve-test` 에만 있는 강제 삭제 경로로 `e2e/fixtures.ts`
- * 의 `cleanup` 픽스처가 뒷정리를 한다. 출하 바이너리(`serve`)로 띄우면
+ * 만든 것을 치울 수 없다. `solution-serve-test` 에만 있는 강제 삭제 경로로
+ * `e2e/fixtures.ts` 의 `cleanup` 픽스처가 뒷정리를 한다. 출하 바이너리
+ * (`solution-serve`)로 띄우면
  * `auth.setup.ts` 가 **스위트 전체를 세운다** — 조용히 개발 DB 를 오염시키는
  * 것보다 낫다.
  *

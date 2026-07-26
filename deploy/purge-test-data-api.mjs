@@ -141,9 +141,9 @@ async function main() {
       [
         `서버에 test-support 강제 삭제 경로가 없다 (${probe.status}).`,
         '',
-        '  cargo run -p probe-solution-server --bin serve-test --features test-support',
+        '  cargo run -p probe-solution-server --bin solution-serve-test --features test-support',
         '',
-        '`serve` 가 아니라 `serve-test` 다 — 전자는 출하 바이너리라 이 경로가 없다.',
+        '`solution-serve` 가 아니라 `solution-serve-test` 다 — 전자는 출하 바이너리라 이 경로가 없다.',
       ].join('\n'),
     );
     process.exit(1);

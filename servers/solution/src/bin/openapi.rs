@@ -1,7 +1,7 @@
 //! Print the `OpenAPI` document to stdout (TASK-058A schema-first contract).
 //!
 //! ```bash
-//! cargo run -p probe-solution-server --bin openapi > servers/solution/openapi.json
+//! cargo run -p probe-solution-server --bin solution-openapi > servers/solution/openapi.json
 //! cd client && npm run gen:api
 //! ```
 

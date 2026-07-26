@@ -9,10 +9,10 @@
 //! export OTA_STORAGE_ROOT=./ota-storage                      # optional
 //! export JWT_SECRET=<≥ 32-byte HMAC secret>                  # required for auth
 //! export BOOTSTRAP_ADMIN_USERNAME=admin BOOTSTRAP_ADMIN_PASSWORD=<pw>  # optional first admin
-//! cargo run -p probe-solution-server --bin serve   # listens on 0.0.0.0:8080
+//! cargo run -p probe-solution-server --bin solution-serve   # listens on 0.0.0.0:8080
 //! ```
 //!
-//! For local E2E use the sibling `serve-test` binary instead — it carries the
+//! For local E2E use the sibling `solution-serve-test` binary instead — it carries the
 //! forced-delete routes the suite needs (see [`probe_solution_server::serve`]).
 
 #[tokio::main]
