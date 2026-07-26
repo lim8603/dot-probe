@@ -150,10 +150,10 @@ message ErrorDetail {
 |------|-----|
 | 방식 | JWT Bearer Token |
 | 전달 | REST: `Authorization: Bearer <token>` 헤더 |
-| | WebSocket: 핸드셰이크 시 `Sec-WebSocket-Protocol` 또는 첫 메시지로 토큰 전달 |
+| | WebSocket: 핸드셰이크의 `Sec-WebSocket-Protocol` 에 `bearer.<jwt>` 항목 (ADR-029, 구현 완료) — 브라우저는 커스텀 헤더를 못 싣고, 쿼리스트링은 액세스 로그에 남는다 |
 | | gRPC: `authorization` metadata |
 | 토큰 발급 | 솔루션 관리 서버 `/api/v1/auth/login` |
-| 만료 | Access Token 30분, Refresh Token 7일 (설정 가능) |
+| 만료 | Access Token **15분**(`AUTH_ACCESS_TTL_SECS` 기본 900), Refresh Token 7일 (설정 가능) |
 | 역할 | Developer / Administrator / Manager / Operator |
 
 ---
@@ -1098,10 +1098,12 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 | 항목 | 값 |
 |------|-----|
-| 엔드포인트 | `wss://{host}:{port}/ws/v1` |
-| 인증 | 핸드셰이크 시 `Authorization` 헤더 또는 연결 직후 첫 메시지로 JWT 전달 |
+| 엔드포인트 | 목표 `wss://{host}:{port}/ws/v1` — **현 구현은 `ws://{host}:8081/ws`**(관제 서버, ADR-025) |
+| 인증 | 핸드셰이크 서브프로토콜 (ADR-029): 클라가 `['probe.fleet.v1', 'bearer.<access_jwt>']` 제시 → 서버가 `probe.fleet.v1` 을 **에코**. `Authorization` 헤더는 브라우저 `WebSocket` 이 실을 수 없으므로 쓰지 않는다 |
+| 인증 실패 | 업그레이드 **전** `401` (사유 구분 없음 — 서버 로그에만 남긴다). `token_type=access` 만 통과 |
+| 토큰 만료 | 서버가 `exp` 도달 시 close code **4401** 로 종료 → 클라는 재발급 후 재연결(그 외 종료는 같은 토큰으로 재접속) |
 | 하트비트 | WebSocket ping/pong (30초 간격) |
-| 재연결 | 클라이언트 책임 (Exponential Backoff 권장) |
+| 재연결 | 클라이언트 책임 (현 구현 2초 고정, Exponential Backoff 권장) |
 
 ### 6.2 메시지 프레임 구조
 
