@@ -50,12 +50,22 @@ export interface components {
             /** Format: uuid */
             map_id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             policy_json?: unknown;
             robot_assignments?: unknown;
             sw_package_ids?: unknown;
             world_pack_hash: string;
         };
         CreateUser: {
+            /**
+             * Format: uuid
+             * @description Organization label; optional on the wire (see [`User::organization_id`]).
+             */
+            organization_id?: string | null;
             password: string;
             role: string;
             username: string;
@@ -104,6 +114,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             */
+            organization_id?: string | null;
             properties: unknown;
             /** Format: date-time */
             updated_at: string;
@@ -182,6 +197,11 @@ export interface components {
             /** @description 순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`. */
             mission_skeleton: unknown;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             */
+            organization_id?: string | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
@@ -218,6 +238,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             */
+            organization_id?: string | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
@@ -302,8 +327,28 @@ export interface components {
             id: string;
             name: string;
             notes?: string | null;
+            /** @description `Active` | `Inactive` — see [`ORG_STATES`]. */
+            state: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description How many rows of each threaded entity carry this label.
+         *
+         *     Answered only for one organization at a time, never as a column on the list:
+         *     per-row counts would run eight aggregates for every row on the page.
+         */
+        OrganizationReferences: {
+            /**
+             * @description `(entity, count)` for all eight threaded tables, zeros included — a
+             *     missing entry would read as "failed to count" rather than "none yet".
+             */
+            counts: components["schemas"]["ReferenceCount"][];
+            /**
+             * Format: int64
+             * @description Total across every entity; `0` means the label is safe to delete.
+             */
+            total: number;
         };
         Overlay: {
             /**
@@ -353,6 +398,11 @@ export interface components {
             last_tracked_at?: string | null;
             /** Format: int32 */
             max_usage?: number | null;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030). Instances carry it, payload models do not.
+             */
+            organization_id?: string | null;
             /** Format: uuid */
             payload_id: string;
             serial_number: string;
@@ -421,6 +471,16 @@ export interface components {
              */
             source_filename?: string | null;
         };
+        /** @description One entity's reference count. */
+        ReferenceCount: {
+            /**
+             * Format: int64
+             * @description Rows carrying this organization.
+             */
+            count: number;
+            /** @description Entity key the console maps to a localized label. */
+            entity: string;
+        };
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -430,6 +490,12 @@ export interface components {
             id: string;
             /** Format: uuid */
             model_id: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030). Instances carry it, models do not — a
+             *     model is a vendor catalog entry, an instance is a machine on a site.
+             */
+            organization_id?: string | null;
             /**
              * @description Persisted initial pose `{x, y, theta}` in map meters/radians;
              *     `None` = 미지정 (an operator places the robot in the fleet view).
@@ -474,6 +540,13 @@ export interface components {
             /** Format: uuid */
             map_id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030). Independent of the pinned map's label —
+             *     each is its own tag on its own object, and nothing requires them to
+             *     agree, so a mismatch is not an error the UI should flag.
+             */
+            organization_id?: string | null;
             policy_json?: unknown;
             robot_assignments: unknown;
             state: string;
@@ -515,6 +588,11 @@ export interface components {
         TargetDeviceType: "server" | "robot_controller" | "charger_fw";
         UpdateSolution: {
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             policy_json?: unknown;
             robot_assignments?: unknown;
             sw_package_ids?: unknown;
@@ -525,6 +603,11 @@ export interface components {
             world_pack_hash?: string | null;
         };
         UpdateUser: {
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             /** @description Optional — when present, the password is rotated; when absent, kept. */
             password?: string | null;
             role: string;
@@ -533,12 +616,22 @@ export interface components {
         UpsertEquipment: {
             equipment_type: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             properties?: unknown;
         };
         UpsertJobTemplate: {
             description?: string | null;
             mission_skeleton?: unknown;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
         };
         /**
          * @description `created_by` is deliberately absent: it derives from the caller's token on
@@ -550,12 +643,19 @@ export interface components {
             cad_source_type?: string | null;
             description?: string | null;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
         };
         UpsertOrganization: {
             code?: string | null;
             contact?: string | null;
             name: string;
             notes?: string | null;
+            /** @description Omitted on create means `Active`; a label nobody asked to retire is live. */
+            state?: string | null;
         };
         UpsertOverlay: {
             data: unknown;
@@ -567,6 +667,12 @@ export interface components {
              */
             family_id?: string | null;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it. Unlike `zone_binding` this *is*
+             *     applied on edit — the form carries it, so a save cannot silently drop it.
+             */
+            organization_id?: string | null;
             steps?: components["schemas"]["StepInput"][];
             /**
              * @description 생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면
@@ -592,6 +698,11 @@ export interface components {
             last_tracked_at?: string | null;
             /** Format: int32 */
             max_usage?: number | null;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             /** Format: uuid */
             payload_id: string;
             serial_number: string;
@@ -604,6 +715,11 @@ export interface components {
             capability_params_override?: unknown;
             /** Format: uuid */
             model_id: string;
+            /**
+             * Format: uuid
+             * @description Organization label; `null` clears it.
+             */
+            organization_id?: string | null;
             /**
              * @description PUT is full-replace: absent = `null` (clears a stored pose). No PATCH
              *     tri-state (absent=keep / null=clear) — with a single form as the only
@@ -632,6 +748,14 @@ export interface components {
             id: string;
             /** Format: date-time */
             locked_until?: string | null;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030). Nullable in the database — the console
+             *     requires it on the user form, but that is an operating policy, not a
+             *     schema invariant, and a NOT NULL here would force a sentinel
+             *     organization onto every future import path.
+             */
+            organization_id?: string | null;
             role: string;
             state: string;
             /** Format: date-time */
@@ -651,6 +775,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             */
+            organization_id?: string | null;
             pack_hash: string;
             /** Format: date-time */
             updated_at: string;

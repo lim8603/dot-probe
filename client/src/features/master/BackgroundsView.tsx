@@ -36,6 +36,9 @@ import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { useOrganizationFilter } from './useOrganizationFilter';
 
 type BackgroundMap = components['schemas']['Map'];
 type UpsertMap = components['schemas']['UpsertMap'];
@@ -46,6 +49,7 @@ interface BackgroundFormValues {
   description: string;
   cad_source_type: string;
   cad_source_filename: string;
+  organization_id: string;
 }
 
 const EMPTY_FORM: BackgroundFormValues = {
@@ -53,6 +57,7 @@ const EMPTY_FORM: BackgroundFormValues = {
   description: '',
   cad_source_type: '',
   cad_source_filename: '',
+  organization_id: '',
 };
 
 /**
@@ -350,6 +355,7 @@ export default function BackgroundsView() {
         description: z.string(),
         cad_source_type: z.string(),
         cad_source_filename: z.string(),
+        organization_id: z.string(),
       }),
     [t],
   );
@@ -368,11 +374,15 @@ export default function BackgroundsView() {
         description: data?.description ?? '',
         cad_source_type: data?.cad_source_type ?? '',
         cad_source_filename: data?.cad_source_filename ?? '',
+        organization_id: data?.organization_id ?? '',
       });
     },
     [form],
   );
   const edit = useCrudEditDialog<BackgroundMap, UpsertMap>(crud, resetForm);
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
+  const orgLabel = useOrganizationLabel(orgs.byId);
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -429,6 +439,7 @@ export default function BackgroundsView() {
       description: values.description.trim() || null,
       cad_source_type: values.cad_source_type.trim() || null,
       cad_source_filename: values.cad_source_filename.trim() || null,
+      organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
@@ -495,6 +506,11 @@ export default function BackgroundsView() {
                   placeholder={t('backgrounds.filterPlaceholder')}
                   onChange={(e) => onNameFilterChange(e.target.value.trim())}
                 />
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
                 {canWrite && (
                   <Button
                     size="small"
@@ -536,6 +552,10 @@ export default function BackgroundsView() {
               subtitle={selectedBackground.description ?? undefined}
               onEdit={canWrite ? () => void edit.openEdit(selectedBackground.id) : undefined}
               attributes={[
+                {
+                  label: t('organizations.field.label'),
+                  value: orgLabel(selectedBackground.organization_id),
+                },
                 {
                   label: t('backgrounds.detail.sourceFile'),
                   value: latestVersion?.source_filename ?? selectedBackground.cad_source_filename,
@@ -629,6 +649,17 @@ export default function BackgroundsView() {
           control={form.control}
           render={({ field }) => (
             <TextField {...field} label={t('backgrounds.form.description')} multiline minRows={2} />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
+            />
           )}
         />
         <Box sx={{ display: 'flex', gap: 1.5 }}>

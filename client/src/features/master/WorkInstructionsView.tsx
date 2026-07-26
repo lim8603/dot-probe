@@ -19,6 +19,9 @@ import { apiClient } from '../../api/client';
 import { statusChipColor } from './workInstructionMeta';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { useOrganizations } from './useOrganizations';
+import { useOrganizationFilter } from './useOrganizationFilter';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type UpsertPack = components['schemas']['UpsertPack'];
@@ -26,6 +29,7 @@ type PackDetail = components['schemas']['PackDetail'];
 
 interface CreateFormValues {
   name: string;
+  organization_id: string;
 }
 
 /**
@@ -72,16 +76,22 @@ export default function WorkInstructionsView() {
   };
 
   const formSchema = useMemo(
-    () => z.object({ name: z.string().trim().min(1, t('workInstructions.validation.required')) }),
+    () =>
+      z.object({
+        name: z.string().trim().min(1, t('workInstructions.validation.required')),
+        organization_id: z.string(),
+      }),
     [t],
   );
   const form = useForm<CreateFormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: '' },
+    defaultValues: { name: '', organization_id: '' },
   });
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
 
   const openCreate = () => {
-    form.reset({ name: '' });
+    form.reset({ name: '', organization_id: '' });
     setCreateOpen(true);
   };
 
@@ -91,6 +101,7 @@ export default function WorkInstructionsView() {
       const created = await apiClient.post<PackDetail>('/work-instructions', {
         name: values.name.trim(),
         steps: [],
+        organization_id: values.organization_id || null,
       });
       setCreateOpen(false);
       revealNewest(created.pack.id);
@@ -176,11 +187,18 @@ export default function WorkInstructionsView() {
             onRowClick={(id) => toggle(id)}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('workInstructions.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <>
+                <TextField
+                  size="small"
+                  placeholder={t('workInstructions.filterPlaceholder')}
+                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+                />
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
+              </>
             }
             onAdd={canWrite ? openCreate : undefined}
           />
@@ -222,6 +240,17 @@ export default function WorkInstructionsView() {
               error={!!fieldState.error}
               required
               autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
             />
           )}
         />

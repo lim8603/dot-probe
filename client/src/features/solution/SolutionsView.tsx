@@ -18,6 +18,9 @@ import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
+import { useOrganizations } from '../master/useOrganizations';
+import { useOrganizationFilter } from '../master/useOrganizationFilter';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
 
@@ -29,9 +32,10 @@ interface FormValues {
   name: string;
   map_id: string;
   world_pack_hash: string;
+  organization_id: string;
 }
 
-const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '' };
+const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '', organization_id: '' };
 
 /**
  * 솔루션 목록 (TASK-058E, ui_spec §3.1.2 목록 행).
@@ -74,6 +78,7 @@ export default function SolutionsView() {
         name: z.string().trim().min(1, t('solutions.validation.required')),
         map_id: z.string().min(1, t('solutions.validation.required')),
         world_pack_hash: z.string().min(1, t('solutions.validation.required')),
+        organization_id: z.string(),
       }),
     [t],
   );
@@ -87,7 +92,12 @@ export default function SolutionsView() {
     (data: Solution | null) => {
       form.reset(
         data
-          ? { name: data.name, map_id: data.map_id, world_pack_hash: data.world_pack_hash }
+          ? {
+              name: data.name,
+              map_id: data.map_id,
+              world_pack_hash: data.world_pack_hash,
+              organization_id: data.organization_id ?? '',
+            }
           : EMPTY_FORM,
       );
     },
@@ -96,6 +106,8 @@ export default function SolutionsView() {
   // 편집(openEdit)은 의도적으로 미배선 — 정의 수정은 상세(J5)의 lifecycle 게이트가
   // 담당하고, 이 폼의 CreateSolution 바디는 서버 UpdateSolution 계약과 다르다.
   const edit = useCrudEditDialog<Solution, CreateSolution>(crud, resetForm);
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -160,6 +172,7 @@ export default function SolutionsView() {
       name: values.name,
       map_id: values.map_id,
       world_pack_hash: values.world_pack_hash,
+      organization_id: values.organization_id || null,
     });
   });
 
@@ -174,11 +187,18 @@ export default function SolutionsView() {
         {...grid}
         onRowClick={(id) => void navigate(`/solutions/${String(id)}`)}
         toolbarSlot={
-          <TextField
-            size="small"
-            placeholder={t('solutions.filterPlaceholder')}
-            onChange={(e) => onNameFilterChange(e.target.value.trim())}
-          />
+          <>
+            <TextField
+              size="small"
+              placeholder={t('solutions.filterPlaceholder')}
+              onChange={(e) => onNameFilterChange(e.target.value.trim())}
+            />
+            <OrganizationFilter
+              organizations={orgs.organizations}
+              value={orgFilter.value}
+              onChange={orgFilter.onChange}
+            />
+          </>
         }
         onAdd={canWrite ? edit.openCreate : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
@@ -205,6 +225,17 @@ export default function SolutionsView() {
               error={!!fieldState.error}
               helperText={fieldState.error?.message}
               autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
             />
           )}
         />

@@ -90,7 +90,8 @@
       "name": "名称",
       "code": "代码",
       "contact": "联系方式",
-      "createdAt": "创建时间"
+      "createdAt": "创建时间",
+      "state": "状态"
     },
     "form": {
       "createTitle": "添加组织",
@@ -99,15 +100,50 @@
       "code": "代码",
       "codeHelper": "可选 — 标识代码（例如 ACME-KR）",
       "contact": "联系方式",
-      "notes": "备注"
+      "notes": "备注",
+      "state": "状态"
     },
     "validation": {
       "required": "此项为必填项"
     },
     "detail": {
       "placeholderTitle": "请选择组织",
-      "placeholderDescription": "在左侧列表中选择组织，即可查看其编码、联系方式与备注。",
-      "noNotes": "未记录备注"
+      "placeholderDescription": "在左侧列表中选择组织，即可查看联系方式及归属该组织的数据。",
+      "noNotes": "未记录备注",
+      "inactiveNotice": "已停用 — 新数据无法指定该组织。已指定的数据保持不变。",
+      "dataTitle": "该组织的数据",
+      "dataHint": "点击卡片可按该组织筛选对应列表",
+      "dataError": "无法加载引用数量"
+    },
+    "field": {
+      "label": "组织",
+      "unassigned": "未指定",
+      "unknown": "未知组织"
+    },
+    "filter": {
+      "all": "全部组织"
+    },
+    "states": {
+      "Active": "启用",
+      "Inactive": "停用"
+    },
+    "entities": {
+      "users": "用户",
+      "maps": "底图",
+      "robot_instances": "机器人个体",
+      "payload_instances": "载具个体",
+      "equipments": "设备",
+      "work_instruction_packs": "作业指导书",
+      "job_templates": "作业模板",
+      "solutions": "解决方案"
+    },
+    "delete": {
+      "blockedTitle": "仍有数据引用该组织，无法删除",
+      "blockedRefsLabel": "引用中的数据",
+      "blockedCount": "{{count}} 条",
+      "blockedNote": "清除全部引用后方可删除。也可将其停用：新数据将无法指定该组织，已有引用作为历史保留。",
+      "deactivate": "停用",
+      "close": "关闭"
     }
   },
   "equipments": {
@@ -278,7 +314,8 @@
       "usernameReserved": "该名称为保留名称（不允许使用 admin 或角色名）",
       "passwordRequired": "此项为必填项",
       "passwordMin": "至少需要 {{min}} 个字符",
-      "passwordMax": "不能超过 {{max}} 字节"
+      "passwordMax": "不能超过 {{max}} 字节",
+      "organizationRequired": "请选择组织"
     },
     "filter": {
       "all": "全部"

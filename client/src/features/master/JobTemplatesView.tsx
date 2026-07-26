@@ -27,6 +27,9 @@ import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { useOrganizationFilter } from './useOrganizationFilter';
 
 type JobTemplate = components['schemas']['JobTemplate'];
 type UpsertJobTemplate = components['schemas']['UpsertJobTemplate'];
@@ -35,9 +38,10 @@ type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 interface TemplateFormValues {
   name: string;
   description: string;
+  organization_id: string;
 }
 
-const EMPTY_FORM: TemplateFormValues = { name: '', description: '' };
+const EMPTY_FORM: TemplateFormValues = { name: '', description: '', organization_id: '' };
 
 /** Approved 작업지시서 목록 — PackRef 스텝 셀렉트 옵션. */
 function useApprovedPacks(): PackOption[] {
@@ -181,6 +185,7 @@ export default function JobTemplatesView() {
       z.object({
         name: z.string().trim().min(1, t('jobTemplates.validation.required')),
         description: z.string(),
+        organization_id: z.string(),
       }),
     [t],
   );
@@ -192,13 +197,20 @@ export default function JobTemplatesView() {
 
   const resetForm = useCallback(
     (data: JobTemplate | null) => {
-      form.reset({ name: data?.name ?? '', description: data?.description ?? '' });
+      form.reset({
+        name: data?.name ?? '',
+        description: data?.description ?? '',
+        organization_id: data?.organization_id ?? '',
+      });
       setSteps(parseSkeleton(data?.mission_skeleton));
       setStepsTouched(false);
     },
     [form],
   );
   const edit = useCrudEditDialog<JobTemplate, UpsertJobTemplate>(crud, resetForm);
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
+  const orgLabel = useOrganizationLabel(orgs.byId);
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -256,6 +268,7 @@ export default function JobTemplatesView() {
       name: values.name,
       description: values.description.trim() || null,
       mission_skeleton: serializeSkeleton(steps),
+      organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
@@ -280,11 +293,18 @@ export default function JobTemplatesView() {
             onRowClick={toggle}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('jobTemplates.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <>
+                <TextField
+                  size="small"
+                  placeholder={t('jobTemplates.filterPlaceholder')}
+                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+                />
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
+              </>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
@@ -301,6 +321,10 @@ export default function JobTemplatesView() {
               subtitle={selected.description ?? undefined}
               onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
               attributes={[
+                {
+                  label: t('organizations.field.label'),
+                  value: orgLabel(selected.organization_id),
+                },
                 { label: t('jobTemplates.columns.version'), value: String(selected.version) },
                 { label: t('jobTemplates.columns.steps'), value: String(selectedSteps.length) },
                 {
@@ -354,6 +378,17 @@ export default function JobTemplatesView() {
           control={form.control}
           render={({ field }) => (
             <TextField {...field} label={t('jobTemplates.form.description')} multiline minRows={2} />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
+            />
           )}
         />
 

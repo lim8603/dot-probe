@@ -13,6 +13,8 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { type components } from '../../api/types';
+import { OrganizationSelect } from './OrganizationField';
+import { useOrganizations } from './useOrganizations';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -29,9 +31,16 @@ interface InstanceFormValues {
   serial_number: string;
   state: string;
   max_usage: string;
+  /** 조직 라벨 — **개체에만** 붙는다(모델은 벤더 카탈로그, ADR-030). */
+  organization_id: string;
 }
 
-const EMPTY_FORM: InstanceFormValues = { serial_number: '', state: 'Active', max_usage: '' };
+const EMPTY_FORM: InstanceFormValues = {
+  serial_number: '',
+  state: 'Active',
+  max_usage: '',
+  organization_id: '',
+};
 
 /**
  * 페이로드 개체(인스턴스) 하위 목록 — 선택된 타입에 속한 개체만 보인다
@@ -67,6 +76,7 @@ export default function PayloadInstancePanel({
           serial_number: z.string().trim().min(1, t('payloads.instances.validation.serialRequired')),
           state: z.string(),
           max_usage: z.string(),
+          organization_id: z.string(),
         })
         .superRefine((values, ctx) => {
           const s = values.max_usage.trim();
@@ -106,11 +116,13 @@ export default function PayloadInstancePanel({
         serial_number: data?.serial_number ?? '',
         state: data?.state ?? 'Active',
         max_usage: data?.max_usage != null ? String(data.max_usage) : '',
+        organization_id: data?.organization_id ?? '',
       });
     },
     [form],
   );
   const edit = useCrudEditDialog<PayloadInstance, UpsertPayloadInstance>(crud, resetForm);
+  const orgs = useOrganizations();
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -162,6 +174,7 @@ export default function PayloadInstancePanel({
       last_known_zone_id: runtime?.last_known_zone_id ?? null,
       last_robot_id: runtime?.last_robot_id ?? null,
       last_tracked_at: runtime?.last_tracked_at ?? null,
+      organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
@@ -202,6 +215,17 @@ export default function PayloadInstancePanel({
               error={!!fieldState.error}
               helperText={fieldState.error?.message}
               autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
             />
           )}
         />

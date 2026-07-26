@@ -27,6 +27,9 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { useOrganizationFilter } from './useOrganizationFilter';
 
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
@@ -64,6 +67,7 @@ interface FormValues {
   specs: SpecValues;
   /** 폴백(no-schema) 모드의 JSON 텍스트. */
   propertiesJson: string;
+  organization_id: string;
 }
 
 const EMPTY_FORM: FormValues = {
@@ -71,6 +75,7 @@ const EMPTY_FORM: FormValues = {
   equipment_type: 'Charger',
   specs: {},
   propertiesJson: '{}',
+  organization_id: '',
 };
 
 /**
@@ -132,6 +137,7 @@ export default function EquipmentsView() {
           equipment_type: z.string().min(1),
           specs: z.record(z.string(), z.union([z.string(), z.boolean()])),
           propertiesJson: z.string(),
+          organization_id: z.string(),
         })
         .superRefine((values, ctx) => {
           const fields = typeFields[values.equipment_type];
@@ -208,11 +214,15 @@ export default function EquipmentsView() {
         equipment_type: type,
         specs: fields ? seedSpecValues(fields, props) : {},
         propertiesJson: JSON.stringify(props, null, 2),
+        organization_id: data?.organization_id ?? '',
       });
     },
     [form, typeFields, typeOptions],
   );
   const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, resetForm);
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
+  const orgLabel = useOrganizationLabel(orgs.byId);
   const grid = useCrudGridModels(crud);
 
   const { patchFilter } = crud;
@@ -290,6 +300,7 @@ export default function EquipmentsView() {
         : values.propertiesJson.trim()
           ? (JSON.parse(values.propertiesJson) as Record<string, unknown>)
           : {},
+      organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
@@ -314,11 +325,18 @@ export default function EquipmentsView() {
             onRowClick={toggle}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('equipments.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <>
+                <TextField
+                  size="small"
+                  placeholder={t('equipments.filterPlaceholder')}
+                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+                />
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
+              </>
             }
             onAdd={canWrite && ready ? edit.openCreate : undefined}
             onEdit={canWrite && ready ? (id) => void edit.openEdit(id) : undefined}
@@ -342,6 +360,10 @@ export default function EquipmentsView() {
                 canWrite && ready ? () => void edit.openEdit(selected.id) : undefined
               }
               attributes={[
+                {
+                  label: t('organizations.field.label'),
+                  value: orgLabel(selected.organization_id),
+                },
                 {
                   label: t('equipments.columns.type'),
                   value: t(`equipments.types.${selected.equipment_type}`, {
@@ -426,6 +448,17 @@ export default function EquipmentsView() {
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('equipments.form.nameHelp')}
               autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
             />
           )}
         />

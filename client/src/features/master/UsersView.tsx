@@ -20,6 +20,9 @@ import { hasPermission, type Permission } from '../auth/rbac';
 import { normalizeRole } from '../auth/authTypes';
 import { useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { useOrganizationFilter } from './useOrganizationFilter';
 
 type User = components['schemas']['User'];
 type CreateUser = components['schemas']['CreateUser'];
@@ -142,6 +145,10 @@ export default function UsersView() {
           username: z.string().trim().min(1, t('users.validation.usernameRequired')),
           role: z.enum(ROLES),
           password: z.string(),
+          // 조직은 스키마상 nullable 이지만 사용자에게는 **폼에서** 필수다
+          // (ADR-030): 운영 정책이라 여기 있어야 하고, DB 제약으로 올리면
+          // 조직 없는 모든 유입 경로가 sentinel 조직을 만들어 내게 된다.
+          organization_id: z.string().min(1, t('users.validation.organizationRequired')),
         })
         .superRefine((values, ctx) => {
           const { mode, originalUsername } = formCtx;
@@ -183,7 +190,7 @@ export default function UsersView() {
   );
   type FormValues = z.infer<typeof formSchema>;
   const emptyForm = useMemo<FormValues>(
-    () => ({ username: '', role: 'Operator', password: '' }),
+    () => ({ username: '', role: 'Operator', password: '', organization_id: '' }),
     [],
   );
 
@@ -206,6 +213,7 @@ export default function UsersView() {
                 ? (data.role as FormValues['role'])
                 : 'Operator',
               password: '',
+              organization_id: data.organization_id ?? '',
             }
           : emptyForm,
       );
@@ -215,6 +223,9 @@ export default function UsersView() {
   const edit = useCrudEditDialog<User, CreateUser | UpdateUser>(crud, resetForm);
   const grid = useCrudGridModels(crud);
   const isEdit = edit.dialog === 'edit';
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
+  const orgLabel = useOrganizationLabel(orgs.byId);
 
   // 필터 단일 소스 = crud.query.filters. 셀렉트 값은 여기서 읽고, 변경은
   // 병합 패치(crud.patchFilter)로 반영한다 — 디바운스 콜백의 stale 클로저가
@@ -263,9 +274,15 @@ export default function UsersView() {
         {
           username: values.username.trim(),
           role: values.role,
+          organization_id: values.organization_id,
           ...(values.password ? { password: values.password } : {}),
         }
-      : { username: values.username.trim(), password: values.password, role: values.role };
+      : {
+          username: values.username.trim(),
+          password: values.password,
+          role: values.role,
+          organization_id: values.organization_id,
+        };
     await edit.submit(body);
   });
 
@@ -322,6 +339,11 @@ export default function UsersView() {
                   <MenuItem value="Deleted">{t('users.states.Deleted')}</MenuItem>
                   <MenuItem value="">{t('users.filter.all')}</MenuItem>
                 </TextField>
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
               </>
             }
             onAdd={canManage ? edit.openCreate : undefined}
@@ -357,6 +379,10 @@ export default function UsersView() {
                 {
                   label: t('users.columns.state'),
                   value: t(`users.states.${selected.state}`, { defaultValue: selected.state }),
+                },
+                {
+                  label: t('organizations.field.label'),
+                  value: orgLabel(selected.organization_id),
                 },
                 {
                   label: t('users.columns.createdAt'),
@@ -429,6 +455,20 @@ export default function UsersView() {
                 </MenuItem>
               ))}
             </TextField>
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
+              required
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+            />
           )}
         />
         <Controller

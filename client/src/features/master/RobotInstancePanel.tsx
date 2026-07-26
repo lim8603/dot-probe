@@ -14,6 +14,8 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
 import { type components } from '../../api/types';
+import { OrganizationSelect } from './OrganizationField';
+import { useOrganizations } from './useOrganizations';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -27,6 +29,8 @@ interface InstanceFormValues {
   seed_x: string;
   seed_y: string;
   seed_theta: string;
+  /** 조직 라벨 — **개체에만** 붙는다(모델은 벤더 카탈로그, ADR-030). */
+  organization_id: string;
 }
 
 const EMPTY_FORM: InstanceFormValues = {
@@ -35,6 +39,7 @@ const EMPTY_FORM: InstanceFormValues = {
   seed_x: '',
   seed_y: '',
   seed_theta: '',
+  organization_id: '',
 };
 
 /** 서버 `seed_pose` JSON 이 `{x,y,theta}` 숫자 형태면 그 값, 아니면 null(미지정). */
@@ -105,6 +110,7 @@ export default function RobotInstancePanel({
         seed_x: seedField,
         seed_y: seedField,
         seed_theta: seedField,
+        organization_id: z.string(),
       })
       .refine(
         (v) => {
@@ -127,11 +133,13 @@ export default function RobotInstancePanel({
         serial_number: data?.serial_number ?? '',
         capabilities_override: asStringArray(data?.capabilities_override),
         ...seedPoseToForm(data?.seed_pose),
+        organization_id: data?.organization_id ?? '',
       });
     },
     [form],
   );
   const edit = useCrudEditDialog<RobotInstance, UpsertRobotInstance>(crud, resetForm);
+  const orgs = useOrganizations();
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -213,6 +221,7 @@ export default function RobotInstancePanel({
       seed_pose: seedFilled
         ? { x: Number(values.seed_x), y: Number(values.seed_y), theta: Number(values.seed_theta) }
         : null,
+      organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
@@ -262,6 +271,17 @@ export default function RobotInstancePanel({
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('robots.instances.form.serialHelp')}
               autoFocus
+            />
+          )}
+        />
+        <Controller
+          name="organization_id"
+          control={form.control}
+          render={({ field }) => (
+            <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
             />
           )}
         />

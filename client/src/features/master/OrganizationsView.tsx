@@ -1,9 +1,20 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Chip,
+  MenuItem,
+  Paper,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { ChevronRight } from '@mui/icons-material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
@@ -17,6 +28,14 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
+import OrganizationDeleteBlockedDialog from './OrganizationDeleteBlockedDialog';
+import {
+  ORGANIZATION_ENTITIES,
+  ORGANIZATION_ENTITY_ROUTE,
+  fetchOrganizationReferences,
+  useOrganizationReferences,
+  type OrganizationReferences,
+} from './useOrganizationReferences';
 
 type Organization = components['schemas']['Organization'];
 type UpsertOrganization = components['schemas']['UpsertOrganization'];
@@ -26,20 +45,36 @@ interface OrgFormValues {
   code: string;
   contact: string;
   notes: string;
+  state: string;
 }
 
-const EMPTY_FORM: OrgFormValues = { name: '', code: '', contact: '', notes: '' };
+/** 상태 문구는 계약의 두 값에만 대응한다 — 낯선 값이 와도 키를 지어내지 않는다. */
+function stateKey(state: string): 'Active' | 'Inactive' {
+  return state === 'Inactive' ? 'Inactive' : 'Active';
+}
+
+const EMPTY_FORM: OrgFormValues = {
+  name: '',
+  code: '',
+  contact: '',
+  notes: '',
+  state: 'Active',
+};
 
 /**
- * 조직 기준정보 뷰 — Pattern A 단일 마스터 (ui_spec §3.1.1, TASK-155).
+ * 조직 기준정보 뷰 — Pattern A 마스터-디테일 (ui_spec §3.1.1, TASK-155 → ADR-030).
  *
- * 조직은 용도 중립 그룹/식별 라벨(domain_model §Organization)로, 격리·권한·과금
- * 경계가 아니다. 다른 엔티티의 org 참조 스레딩은 도입하지 않는다 — 순수 라벨
- * CRUD(#094 Master 결정). 인스턴스 tier·런타임 값이 없어 Payload/Robot 의
- * 마스터-디테일보다 단순하다.
+ * 조직은 용도 중립 그룹/식별 라벨(domain_model §Organization)로 **격리·권한·과금
+ * 경계가 아니다**. 다른 엔티티가 조직을 참조하지만 그것은 필터링 편의를 위한
+ * 것이고, 접근 통제는 전적으로 사용자 역할이 한다.
+ *
+ * 상세 본문의 통계는 인스턴스 목록 자리를 대신한다 — 조직에는 인스턴스 tier 가
+ * 없고, "이 라벨을 무엇이 달고 있나"가 조직에 대해 물을 수 있는 유일한 실질적
+ * 질문이다.
  */
 export default function OrganizationsView() {
   const { t, i18n } = useTranslation('solution');
+  const navigate = useNavigate();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
   const grid = useCrudGridModels(crud);
@@ -52,6 +87,7 @@ export default function OrganizationsView() {
         code: z.string(),
         contact: z.string(),
         notes: z.string(),
+        state: z.string(),
       }),
     [t],
   );
@@ -68,6 +104,7 @@ export default function OrganizationsView() {
         code: data?.code ?? '',
         contact: data?.contact ?? '',
         notes: data?.notes ?? '',
+        state: data?.state ?? 'Active',
       });
     },
     [form],
@@ -79,12 +116,65 @@ export default function OrganizationsView() {
     patchFilter('name', value);
   });
 
-  // 좌 452 px — 이름과 코드. 연락처·메모·날짜는 상세로 옮겼다.
+  const references = useOrganizationReferences(selected?.id);
+
+  // 삭제 거부는 시도 결과가 아니라 **시도 전 판정**이다: 서버도 409 로 막지만,
+  // 실패를 보여 주기 전에 무엇이 참조 중인지 이미 알 수 있으므로 확인 다이얼로그
+  // 대신 사유와 대안을 띄운다.
+  const [blocked, setBlocked] = useState<{
+    row: Organization;
+    references: OrganizationReferences | null;
+  } | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
+
+  const onDeleteRequested = useCallback(
+    async (id: string) => {
+      const row = crud.items.find((o) => o.id === id);
+      if (!row) return;
+      try {
+        const refs = await fetchOrganizationReferences(id);
+        if (refs.total > 0) {
+          setBlocked({ row, references: refs });
+          return;
+        }
+      } catch {
+        // 참조를 세지 못했으면 판정을 지어내지 않는다 — 평소 확인 경로로
+        // 넘기고, 실제로 참조가 있으면 서버의 409 가 막는다.
+      }
+      await edit.openDelete(id);
+    },
+    [crud.items, edit],
+  );
+
+  const onDeactivate = useCallback(async () => {
+    if (!blocked) return;
+    setDeactivating(true);
+    try {
+      // 목록 행이 아니라 방금 읽은 값으로 쓴다 — 목록은 오래됐을 수 있고,
+      // 낙관 잠금을 걸려면 그 읽기의 ETag 가 필요하다.
+      const { data, etag } = await crud.getForEdit(blocked.row.id);
+      await crud.update(
+        blocked.row.id,
+        {
+          name: data.name,
+          code: data.code,
+          contact: data.contact,
+          notes: data.notes,
+          state: 'Inactive',
+        },
+        etag,
+      );
+      setBlocked(null);
+    } finally {
+      setDeactivating(false);
+    }
+  }, [blocked, crud]);
+
+  // 좌 452 px — 이름·코드·상태. 연락처·메모·날짜는 상세로 옮겼다.
   //
-  // 시안(`OrgMasterDetail`)의 "데이터셋 수"·"상태" 컬럼은 넣지 않는다: 둘 다
-  // 다른 엔티티가 조직을 참조해야 나오는 값인데, #094 Master 결정이 조직을
-  // **용도 중립 라벨**로 못 박고 org 참조 스레딩을 도입하지 않기로 했다
-  // (ui_spec §3.1.1). 조직 도메인 재정의는 이월 A7 에서 시안과 함께 다룬다.
+  // 시안이 처음 그렸던 "데이터셋 수" 컬럼은 넣지 않는다: 행마다 여덟 개 집계를
+  // 돌려야 하는 값이라 페이지 하나가 수십 개의 질의가 된다. 그 숫자는 상세의
+  // 통계 카드에서 조직 하나에 대해서만 센다(ADR-030, 시안 반영 완료).
   const columns: GridColDef[] = useMemo(
     () => [
       { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 200 },
@@ -103,6 +193,20 @@ export default function OrganizationsView() {
             </Typography>
           ),
       },
+      {
+        field: 'state',
+        headerName: t('organizations.columns.state'),
+        width: 90,
+        sortable: true,
+        renderCell: (params) => (
+          <Chip
+            size="small"
+            label={t(`organizations.states.${stateKey(String(params.value))}`)}
+            color={params.value === 'Active' ? 'success' : 'default'}
+            variant={params.value === 'Active' ? 'filled' : 'outlined'}
+          />
+        ),
+      },
     ],
     [t],
   );
@@ -113,6 +217,7 @@ export default function OrganizationsView() {
       code: values.code.trim() || null,
       contact: values.contact.trim() || null,
       notes: values.notes.trim() || null,
+      state: values.state,
     };
     await edit.submit(body);
   });
@@ -145,13 +250,21 @@ export default function OrganizationsView() {
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+            onDelete={canWrite ? (id) => void onDeleteRequested(String(id)) : undefined}
           />
         }
         detail={
           selected ? (
             <MasterDetailShell
               title={selected.name}
+              titleAdornment={
+                <Chip
+                  size="small"
+                  label={t(`organizations.states.${stateKey(selected.state)}`)}
+                  color={selected.state === 'Active' ? 'success' : 'default'}
+                  variant={selected.state === 'Active' ? 'filled' : 'outlined'}
+                />
+              }
               subtitle={selected.code ?? undefined}
               onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
               attributes={[
@@ -163,8 +276,14 @@ export default function OrganizationsView() {
                 },
               ]}
             >
+              {selected.state === 'Inactive' && (
+                <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
+                  {t('organizations.detail.inactiveNotice')}
+                </Alert>
+              )}
+
               {/* 메모는 문장이라 3열 격자에 넣으면 잘린다 — 본문에 편다. */}
-              <Stack spacing={0.75}>
+              <Stack spacing={0.75} sx={{ mb: 3 }}>
                 <Typography variant="subtitle2">{t('organizations.form.notes')}</Typography>
                 {selected.notes ? (
                   <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
@@ -174,6 +293,66 @@ export default function OrganizationsView() {
                   <Typography variant="body2" color="text.disabled">
                     {t('organizations.detail.noNotes')}
                   </Typography>
+                )}
+              </Stack>
+
+              {/* 인스턴스 tier 가 없는 조직에서 "이 라벨을 무엇이 달고 있나"가
+                  상세 본문의 자리를 대신한다. 0 도 그대로 보여 준다 — 숨기면
+                  "아직 없음"과 "못 셌다"가 같은 모양이 된다. */}
+              <Stack spacing={1}>
+                <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                  <Typography variant="subtitle2">
+                    {t('organizations.detail.dataTitle')}
+                  </Typography>
+                  <Typography variant="caption" color="text.disabled">
+                    {t('organizations.detail.dataHint')}
+                  </Typography>
+                </Stack>
+                {references.error ? (
+                  <Alert severity="error" variant="outlined">
+                    {t('organizations.detail.dataError')}
+                  </Alert>
+                ) : (
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                      gap: 1.5,
+                    }}
+                  >
+                    {ORGANIZATION_ENTITIES.map((entity) => (
+                      <Paper
+                        key={entity}
+                        variant="outlined"
+                        component="button"
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `${ORGANIZATION_ENTITY_ROUTE[entity]}?organization=${selected.id}`,
+                          )
+                        }
+                        sx={{
+                          p: 1.5,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          font: 'inherit',
+                          color: 'inherit',
+                          bgcolor: 'background.default',
+                          '&:hover': { borderColor: 'primary.main' },
+                        }}
+                      >
+                        <Typography variant="h5" color="primary" fontWeight={700}>
+                          {references.loading ? '—' : (references.counts.get(entity) ?? 0)}
+                        </Typography>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center">
+                          <Typography variant="caption" color="text.secondary">
+                            {t(`organizations.entities.${entity}`)}
+                          </Typography>
+                          <ChevronRight fontSize="small" sx={{ color: 'text.disabled' }} />
+                        </Stack>
+                      </Paper>
+                    ))}
+                  </Box>
                 )}
               </Stack>
             </MasterDetailShell>
@@ -227,9 +406,27 @@ export default function OrganizationsView() {
             <TextField {...field} label={t('organizations.form.notes')} multiline minRows={2} />
           )}
         />
+        <Controller
+          name="state"
+          control={form.control}
+          render={({ field }) => (
+            <TextField {...field} select label={t('organizations.form.state')}>
+              <MenuItem value="Active">{t('organizations.states.Active')}</MenuItem>
+              <MenuItem value="Inactive">{t('organizations.states.Inactive')}</MenuItem>
+            </TextField>
+          )}
+        />
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
+
+      <OrganizationDeleteBlockedDialog
+        organization={blocked?.row ?? null}
+        references={blocked?.references ?? null}
+        onClose={() => setBlocked(null)}
+        onDeactivate={canWrite ? () => void onDeactivate() : undefined}
+        deactivating={deactivating}
+      />
     </Box>
   );
 }

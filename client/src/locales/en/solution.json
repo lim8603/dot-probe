@@ -90,7 +90,8 @@
       "name": "Name",
       "code": "Code",
       "contact": "Contact",
-      "createdAt": "Created"
+      "createdAt": "Created",
+      "state": "State"
     },
     "form": {
       "createTitle": "Add organization",
@@ -99,15 +100,50 @@
       "code": "Code",
       "codeHelper": "Optional — identifier code (e.g. ACME-KR)",
       "contact": "Contact",
-      "notes": "Notes"
+      "notes": "Notes",
+      "state": "State"
     },
     "validation": {
       "required": "This field is required"
     },
     "detail": {
       "placeholderTitle": "Select an organization",
-      "placeholderDescription": "Pick an organization on the left to review its code, contact and notes.",
-      "noNotes": "No notes recorded"
+      "placeholderDescription": "Select an organization on the left to see its contact details and the data that carries it.",
+      "noNotes": "No notes recorded",
+      "inactiveNotice": "Inactive — this organization cannot be assigned to new data. Existing assignments are kept.",
+      "dataTitle": "Data in this organization",
+      "dataHint": "Select a card to open that list filtered by this organization",
+      "dataError": "Could not load reference counts"
+    },
+    "field": {
+      "label": "Organization",
+      "unassigned": "Unassigned",
+      "unknown": "Unknown organization"
+    },
+    "filter": {
+      "all": "All organizations"
+    },
+    "states": {
+      "Active": "Active",
+      "Inactive": "Inactive"
+    },
+    "entities": {
+      "users": "Users",
+      "maps": "Backgrounds",
+      "robot_instances": "Robot units",
+      "payload_instances": "Payload units",
+      "equipments": "Equipment",
+      "work_instruction_packs": "Work instructions",
+      "job_templates": "Job templates",
+      "solutions": "Solutions"
+    },
+    "delete": {
+      "blockedTitle": "This organization cannot be deleted while data still references it",
+      "blockedRefsLabel": "Referencing data",
+      "blockedCount": "{{count}}",
+      "blockedNote": "Clear every reference to delete it. Alternatively, deactivate it: new data can no longer be assigned to it while existing references are kept as history.",
+      "deactivate": "Deactivate",
+      "close": "Close"
     }
   },
   "equipments": {
@@ -278,7 +314,8 @@
       "usernameReserved": "This name is reserved (admin and role names are not allowed)",
       "passwordRequired": "This field is required",
       "passwordMin": "Must be at least {{min}} characters",
-      "passwordMax": "Must not exceed {{max}} bytes"
+      "passwordMax": "Must not exceed {{max}} bytes",
+      "organizationRequired": "Select an organization"
     },
     "filter": {
       "all": "All"
