@@ -22,6 +22,19 @@ path = "src/bin/serve.rs"
 name = "openapi"
 path = "src/bin/openapi.rs"
 
+[features]
+# Test-only forced deletion (#113, 이월 A3) — see `src/test_support.rs`.
+#
+# NEVER enable this for a shipped build. It compiles in routes that bypass the
+# logical delete, the single-live protection and the organization RESTRICT
+# guard. Being a cargo feature rather than a runtime flag is the point: with it
+# off, the code is not in the binary at all, so no misconfiguration can turn it
+# on.
+#
+# Release builds must therefore NOT use `--all-features` — that would pull this
+# in. Build shipped artifacts with the default feature set.
+test-support = []
+
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "fs"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }

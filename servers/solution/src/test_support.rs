@@ -1,0 +1,288 @@
+//! Test-only forced deletion (#113, 이월 A3).
+//!
+//! **This module is compiled only under the `test-support` cargo feature and
+//! must never ship.** It removes rows the public API deliberately refuses to
+//! remove, so a build that includes it has no single-live protection, no
+//! deletion audit trail, and no reference guard on the paths below.
+//!
+//! # Why it exists
+//!
+//! The dev database rots because three delete rules — all correct in
+//! operation — leave rows behind no matter how carefully a test cleans up:
+//!
+//! | Rule | Entity | Residue |
+//! |------|--------|---------|
+//! | logical delete (BR-SOL-05) | users | row stays as `state = 'Deleted'` |
+//! | single-live protection (ADR-020) | promoted solutions | API refuses outright |
+//! | `RESTRICT` label references (ADR-030) | organizations, maps | refused while referenced |
+//!
+//! A test cannot opt out of these through the public API, so accumulation is
+//! structural rather than sloppiness. This module gives the suite a back door
+//! that bypasses exactly those three rules and nothing else.
+//!
+//! # Blast radius
+//!
+//! Force-delete removes the target row plus **only what the target owns**
+//! (a solution's overlays and gates, a background's versions/jobs/world packs,
+//! a pack's steps, an organization's label references — detached, not deleted).
+//! It never deletes a sibling row that merely points at the target: on a shared
+//! dev database that would let one spec's cleanup destroy data it did not
+//! create. When something outside that ownership boundary still blocks the
+//! delete, the handler answers 409 naming it, and the caller fixes its teardown
+//! order instead.
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::delete;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+
+/// Tables carrying an `organization_id` label (ADR-030 — 8종). Detached rather
+/// than deleted: the label is not an owner, so dropping it must not take the
+/// labelled data with it.
+const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
+    "users",
+    "maps",
+    "robot_instances",
+    "payload_instances",
+    "equipments",
+    "work_instruction_packs",
+    "job_templates",
+    "solutions",
+];
+
+/// Forced-deletion routes, mounted behind the normal auth gate.
+///
+/// Path segments mirror the public API (`/solutions`, `/work-instructions`, …)
+/// so callers do not have to learn a second vocabulary for the same entities.
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/test-support/{entity}/{id}", delete(force_delete))
+}
+
+async fn force_delete(
+    State(state): State<AppState>,
+    Path((entity, id)): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let removed = match entity.as_str() {
+        "organizations" => force_delete_organization(&state, id).await?,
+        "users" => force_delete_user(&state, id).await?,
+        "solutions" => force_delete_solution(&state, id).await?,
+        "maps" => force_delete_map(&state, id).await?,
+        "work-instructions" => force_delete_wi_pack(&state, id).await?,
+        "robot-models" => force_delete_plain(&state, "robot_models", id).await?,
+        "robot-instances" => force_delete_plain(&state, "robot_instances", id).await?,
+        "payloads" => force_delete_plain(&state, "payloads", id).await?,
+        "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
+        "equipments" => force_delete_plain(&state, "equipments", id).await?,
+        "job-templates" => force_delete_plain(&state, "job_templates", id).await?,
+        "sw-packages" => force_delete_sw_package(&state, id).await?,
+        other => {
+            return Err(ApiError::BadRequest(format!(
+                "unknown test-support entity `{other}`"
+            )));
+        }
+    };
+    // A cleanup helper runs against rows it may have already removed, so a
+    // missing row is success, not 404 — otherwise every re-run of a teardown
+    // fails on its own previous success.
+    let _ = removed;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Detach the label from all 8 threaded tables, then drop the organization.
+///
+/// The `RESTRICT` FKs exist so an operator cannot silently orphan labels
+/// (ADR-030 ④); here the caller *is* the operator and has already decided.
+async fn force_delete_organization(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let mut tx = state.pool.begin().await?;
+    for table in ORGANIZATION_LABEL_TABLES {
+        // Table names come from the const array above, never from the request.
+        let sql = format!("UPDATE {table} SET organization_id = NULL WHERE organization_id = $1");
+        sqlx::query(&sql).bind(id).execute(&mut *tx).await?;
+    }
+    let result = sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Rows stamped with *who did this* — all nullable, all on rows that outlive the
+/// actor. Detached rather than deleted, for the same reason organization labels
+/// are: an authorship stamp is not ownership, so dropping the user must not take
+/// the background or the approved pack with it.
+const USER_AUTHORSHIP_STAMPS: [(&str, &str); 5] = [
+    ("maps", "created_by"),
+    ("map_versions", "created_by"),
+    ("map_version_jobs", "created_by"),
+    ("work_instruction_packs", "approved_by"),
+    ("promotion_gates", "approved_by"),
+];
+
+/// Hard-delete a user, bypassing the logical delete (BR-SOL-05).
+///
+/// Two different treatments, and the difference matters:
+/// - **Audit rows are about the user**, so they go with them — the account never
+///   existed outside a test run and its trail is noise.
+/// - **Authorship stamps are about other rows** ([`USER_AUTHORSHIP_STAMPS`]) and
+///   those rows survive, so the stamp is nulled. Without this a user who once
+///   approved a pack could not be removed at all, which is exactly the kind of
+///   quiet dead end this module exists to remove (found by running the cleanup
+///   over the accumulated backlog, #113).
+async fn force_delete_user(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM audit_log WHERE user_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for (table, column) in USER_AUTHORSHIP_STAMPS {
+        // Table/column names come from the const array above, never the request.
+        let sql = format!("UPDATE {table} SET {column} = NULL WHERE {column} = $1");
+        sqlx::query(&sql).bind(id).execute(&mut *tx).await?;
+    }
+    let result = sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Drop a solution regardless of promotion state, with the rows it owns.
+///
+/// This is the single-live protection bypass (ADR-020): a promoted `Live`
+/// bundle is frozen and the public API has no path that removes it.
+async fn force_delete_solution(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM overlays WHERE solution_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query("DELETE FROM solutions WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Drop a background with its versions, render jobs and world packs, and
+/// reclaim the on-disk assets.
+///
+/// Solutions pinning the map are **not** removed — they are outside the map's
+/// ownership boundary, and on a shared dev database they may not be ours. The
+/// caller tears down its solutions first.
+async fn force_delete_map(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let pinned: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM solutions WHERE map_id = $1 ORDER BY name")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
+    if !pinned.is_empty() {
+        return Err(ApiError::Conflict(format!(
+            "background is still pinned by {} solution(s): {} — force-delete those first",
+            pinned.len(),
+            pinned.join(", ")
+        )));
+    }
+
+    // Collect asset paths before the rows go: once deleted there is nothing
+    // left pointing at the directories.
+    let storage_paths: Vec<String> =
+        sqlx::query_scalar("SELECT storage_path FROM map_versions WHERE map_id = $1")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM map_version_jobs WHERE map_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM map_versions WHERE map_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM world_packs WHERE map_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    // Assets go after the rows, same ordering rationale as the published
+    // version delete (`map_versions::delete_version`): a leftover directory is
+    // reclaimable, a row pointing at deleted tiles renders blank.
+    for path in storage_paths {
+        if let Err(err) = tokio::fs::remove_dir_all(&path).await
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%path, %err, "could not reclaim version assets");
+        }
+    }
+    Ok(result.rows_affected() > 0)
+}
+
+/// Drop a work-instruction pack with its steps.
+async fn force_delete_wi_pack(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM instruction_steps WHERE pack_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query("DELETE FROM work_instruction_packs WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Drop a package row and reclaim its uploaded artifact.
+async fn force_delete_sw_package(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let storage_path: Option<String> =
+        sqlx::query_scalar("SELECT storage_path FROM sw_packages WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let result = sqlx::query("DELETE FROM sw_packages WHERE id = $1")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    if let Some(path) = storage_path {
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    Ok(result.rows_affected() > 0)
+}
+
+/// Single-table delete for entities nothing else owns.
+///
+/// `table` is always a literal from the dispatch above, never request input.
+async fn force_delete_plain(state: &AppState, table: &str, id: Uuid) -> ApiResult<bool> {
+    let sql = format!("DELETE FROM {table} WHERE id = $1");
+    let result = sqlx::query(&sql)
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        .map_err(|err| match &err {
+            sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => {
+                ApiError::Conflict(format!(
+                    "{table} row is still referenced by data outside its ownership boundary — \
+                     force-delete the referencing rows first"
+                ))
+            }
+            _ => ApiError::from(err),
+        })?;
+    Ok(result.rows_affected() > 0)
+}

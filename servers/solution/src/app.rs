@@ -64,11 +64,18 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::users::routes())
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
-        .merge(master)
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_auth,
-        ));
+        .merge(master);
+
+    // Test-only forced deletion (#113, 이월 A3). Compiled in only under the
+    // `test-support` feature and still behind the auth gate below — the feature
+    // is the barrier that matters, the token is defence in depth.
+    #[cfg(feature = "test-support")]
+    let protected = protected.merge(crate::test_support::routes());
+
+    let protected = protected.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        auth::require_auth,
+    ));
 
     let api = Router::new().merge(auth::public_routes()).merge(protected);
 

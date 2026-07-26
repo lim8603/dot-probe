@@ -49,7 +49,7 @@ pub async fn fixture() -> Option<Fixture> {
 /// Same gate, custom OTA config (the OTA/E2E suites pin their own storage
 /// roots and signing keys).
 pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let url = require_database_url()?;
     let pool = connect_and_migrate(&url)
         .await
         .expect("connect + migrate test database");
@@ -65,6 +65,27 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
 /// App-only fixture for suites that never touch the pool directly.
 pub async fn router() -> Option<Router> {
     Some(fixture().await?.app)
+}
+
+/// `TEST_DATABASE_URL`, or `None` to let the caller skip — unless
+/// `PROBE_REQUIRE_DB` says the run was supposed to have a database (#113).
+///
+/// Skipping on an unset variable is what keeps `cargo test --workspace` green
+/// without Postgres, but it also means a verification run that simply forgot to
+/// export the variable reports every integration suite as passing. That has
+/// already happened twice (#109, #112), so any run that means to exercise the
+/// database sets `PROBE_REQUIRE_DB=1` and gets a panic instead of a silent
+/// green.
+fn require_database_url() -> Option<String> {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        assert!(
+            std::env::var("PROBE_REQUIRE_DB").is_err(),
+            "PROBE_REQUIRE_DB is set but TEST_DATABASE_URL is not — this run would have \
+             skipped every integration test and reported green"
+        );
+        return None;
+    };
+    Some(url)
 }
 
 // --- request helpers --------------------------------------------------------

@@ -17,6 +17,10 @@ pub mod entities;
 pub mod error;
 pub mod openapi;
 pub mod page;
+/// Test-only forced deletion (#113). Absent from any build without the
+/// `test-support` feature — see the module docs before enabling it.
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 /// Embedded schema migrations (`migrations/0001`–`0014`, `data_model.md` §2).
 ///

@@ -26,6 +26,17 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // A build carrying the test-only forced-delete routes must announce itself
+    // (#113, 이월 A3). The cargo feature already keeps them out of a normal
+    // build; this line is what makes an accidental one visible — seeing it in
+    // an operational log means that deployment has no single-live protection,
+    // no deletion audit trail and no organization reference guard.
+    #[cfg(feature = "test-support")]
+    tracing::warn!(
+        "built with `test-support`: forced-delete routes are mounted at \
+         /api/v1/test-support/* — THIS BUILD MUST NOT BE DEPLOYED"
+    );
+
     let database_url = std::env::var("DATABASE_URL").context(
         "DATABASE_URL must be set (e.g. postgresql://probe:probe@localhost:5432/probe_solution)",
     )?;
