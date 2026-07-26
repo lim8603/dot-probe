@@ -1,6 +1,8 @@
 {
   "app": {
-    "title": "Probe Control"
+    "brand": "Probe",
+    "brandSub": "Fleet Console",
+    "notifications": "Notifications"
   },
   "nav": {
     "section": {
@@ -25,7 +27,12 @@
     "jobTemplates": "Job Templates",
     "swPackages": "SW Packages",
     "settings": "Settings",
-    "driving": "Driving"
+    "driving": "Driving",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu",
+    "back": "Back",
+    "forward": "Forward",
+    "breadcrumb": "Breadcrumb"
   },
   "connection": {
     "connected": "Connected",
@@ -75,5 +82,9 @@
   "empty": {
     "title": "Nothing here yet",
     "description": "Add an item and it will show up in this list."
+  },
+  "status": {
+    "robots": "{{online}} robots online · {{charging}} charging",
+    "alerts": "{{count}} alerts"
   }
 }

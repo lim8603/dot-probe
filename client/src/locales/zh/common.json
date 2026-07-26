@@ -1,6 +1,8 @@
 {
   "app": {
-    "title": "Probe 管控"
+    "brand": "Probe",
+    "brandSub": "Fleet Console",
+    "notifications": "通知"
   },
   "nav": {
     "section": {
@@ -25,7 +27,12 @@
     "jobTemplates": "作业模板",
     "swPackages": "软件包",
     "settings": "设置",
-    "driving": "驾驶"
+    "driving": "驾驶",
+    "collapse": "收起菜单",
+    "expand": "展开菜单",
+    "back": "后退",
+    "forward": "前进",
+    "breadcrumb": "当前位置"
   },
   "connection": {
     "connected": "已连接",
@@ -75,5 +82,9 @@
   "empty": {
     "title": "尚无任何项目",
     "description": "添加项目后，将在此列表中显示。"
+  },
+  "status": {
+    "robots": "{{online}} 台机器人在线 · {{charging}} 台充电中",
+    "alerts": "{{count}} 条通知"
   }
 }

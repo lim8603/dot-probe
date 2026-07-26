@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+// 문구는 번들에서 읽는다 — 하드코딩하면 번역을 고칠 때마다 테스트가 깨지고,
+// 그건 회귀가 아니다. 고정하는 것은 **구조**(role/aria/경로)다.
+const ko = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
+) as {
+  app: { brand: string; brandSub: string };
+  nav: Record<string, string> & { section: Record<string, string> };
+};
+
+/**
+ * 앱 셸 E2E (#110 — 시안 ↔ 실화면 동기화).
+ *
+ * 여기 있는 것들은 전부 **시안에는 있는데 구현이 없던** 항목이다. 화면 전체에
+ * 걸리는 프레임이라 뷰별 테스트 어디에도 자연스럽게 끼지 않았고, 그래서 여러
+ * 세션 동안 아무도 그 부재를 알아차리지 못했다.
+ */
+
+test('앱바는 제품 이름을 말한다 — 화면 이름이 아니라', async ({ page }) => {
+  await page.goto('/fleet');
+  const banner = page.getByRole('banner');
+  await expect(banner.getByText(ko.app.brand, { exact: true })).toBeVisible();
+  await expect(banner.getByText(ko.app.brandSub, { exact: true })).toBeVisible();
+
+  // 기준정보로 옮겨도 앱바 문구는 그대로다. 예전엔 여기서도 "관제"라고 적혀
+  // SideNav 의 관제 항목과 충돌했다.
+  await page.getByRole('link', { name: ko.nav.robots, exact: true }).click();
+  await page.waitForURL('**/master/robots');
+  await expect(banner.getByText(ko.app.brand, { exact: true })).toBeVisible();
+});
+
+test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
+  await page.goto('/fleet');
+  const crumb = page.getByLabel(ko.nav.breadcrumb);
+  await expect(crumb).toContainText(ko.nav.section.operations);
+  await expect(crumb).toContainText(ko.nav.fleet);
+
+  await page.getByRole('link', { name: ko.nav.users, exact: true }).click();
+  await page.waitForURL('**/master/users');
+  await expect(crumb).toContainText(ko.nav.section.master);
+  await expect(crumb).toContainText(ko.nav.users);
+});
+
+test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {
+  await page.goto('/fleet');
+  await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: ko.nav.collapse }).click();
+  // 접히면 섹션 라벨이 사라진다 — 링크 자체는 접근성 이름(툴팁)으로 남는다.
+  // 데스크톱 Drawer 로 좁힌다: 모바일 임시 Drawer 는 `keepMounted` 라 화면에
+  // 없어도 DOM 에 남아 있고, 문서 전역으로 세면 그쪽 라벨이 잡힌다.
+  const desktopNav = page.locator('.MuiDrawer-permanent');
+  await expect(page.getByRole('button', { name: ko.nav.expand })).toBeVisible();
+  await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: ko.nav.expand }).click();
+  await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
+});
+
+test('뒤로/앞으로 — 갈 곳이 없으면 비활성이다', async ({ page }) => {
+  await page.goto('/fleet');
+  const back = page.getByRole('button', { name: ko.nav.back });
+  const forward = page.getByRole('button', { name: ko.nav.forward });
+  // 첫 화면에서는 양쪽 다 갈 곳이 없다. 여기서 화살표가 켜져 있으면 눌러도
+  // 아무 일이 일어나지 않는 버튼이 되고, 그건 고장으로 읽힌다.
+  await expect(back).toBeDisabled();
+  await expect(forward).toBeDisabled();
+
+  await page.getByRole('link', { name: ko.nav.robots, exact: true }).click();
+  await page.waitForURL('**/master/robots');
+  await expect(back).toBeEnabled();
+  await expect(forward).toBeDisabled();
+
+  await back.click();
+  await page.waitForURL('**/fleet');
+  await expect(forward).toBeEnabled();
+
+  await forward.click();
+  await page.waitForURL('**/master/robots');
+});

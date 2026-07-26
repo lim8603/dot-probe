@@ -2,7 +2,9 @@ import { configureStore, createListenerMiddleware, isAnyOf } from '@reduxjs/tool
 import { setAuthTokenProvider, setSessionHandlers } from '../api/client';
 import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
+  NAV_COLLAPSED_KEY,
   THEME_MODE_STORAGE_KEY,
+  navCollapseToggled,
   themeModeSet,
   themeModeToggled,
 } from '../features/ui/uiSlice';
@@ -58,6 +60,17 @@ listenerMiddleware.startListening({
   effect: (_action, api) => {
     const { themeMode } = (api.getState() as RootState).ui;
     if (typeof localStorage !== 'undefined') localStorage.setItem(THEME_MODE_STORAGE_KEY, themeMode);
+  },
+});
+
+// SideNav 접힘 지속.
+listenerMiddleware.startListening({
+  actionCreator: navCollapseToggled,
+  effect: (_action, api) => {
+    const { navCollapsed } = (api.getState() as RootState).ui;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(NAV_COLLAPSED_KEY, String(navCollapsed));
+    }
   },
 });
 
