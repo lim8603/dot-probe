@@ -500,7 +500,11 @@ export default function BackgroundsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              <Stack direction="row" spacing={1} alignItems="center">
+              // 다른 여덟 뷰와 같이 **감싸지 않고** 그대로 넘긴다. `<Stack>` 으로
+              // 한 겹 싸면 `fillHeight` 의 `> .MuiTextField-root:first-of-type`
+              // 규칙이 Stack 에 막혀 검색 필드가 남는 폭을 못 먹고, 452 px 패널
+              // 안에서 임포트 버튼이 글자 단위로 세로로 쪼개졌다(#113 육안).
+              <>
                 <TextField
                   size="small"
                   placeholder={t('backgrounds.filterPlaceholder')}
@@ -524,7 +528,7 @@ export default function BackgroundsView() {
                     {t('backgrounds.import.action')}
                   </Button>
                 )}
-              </Stack>
+              </>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}

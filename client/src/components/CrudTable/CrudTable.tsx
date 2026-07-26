@@ -262,6 +262,10 @@ export default function CrudTable({
                       gap: 1,
                       flexWrap: 'wrap',
                       '& > .MuiTextField-root:first-of-type': { flex: 1, minWidth: 120 },
+                      // 버튼은 절대 줄어들지 않는다. 좁은 패널에서 flex 가
+                      // 버튼을 짜내면 라벨이 글자 단위로 세로로 쪼개지는데,
+                      // 화면은 여전히 "그려져" 있어 테스트로는 안 잡힌다(#113).
+                      '& .MuiButton-root': { flex: 'none', whiteSpace: 'nowrap' },
                     }
                   : { display: 'flex', alignItems: 'center', gap: 1.5, order: -1 }
               }

@@ -67,3 +67,26 @@ test('선택 전에는 오른쪽이 빈 여백이 아니라 안내 표면이다'
   await expect(page.locator('.MuiDataGrid-root').first()).toBeVisible();
   await expect(page.getByRole('heading', { name: /선택하세요$/ })).toBeVisible();
 });
+
+/**
+ * 툴바 버튼은 좁은 패널에서도 한 줄로 남는다 (#113 육안 적발).
+ *
+ * 452 px 목록 패널 안에서 flex 가 버튼을 짜내면 라벨이 **글자 단위로 세로로**
+ * 쪼개진다("임/포/트"). 그래도 버튼은 보이고 눌리므로 역할·이름 기반 단언은
+ * 전부 통과한다 — 배치 회귀와 같은 클래스라 문구가 아니라 **기하**로 잡는다.
+ *
+ * 원인은 `BackgroundsView` 만 toolbarSlot 을 `<Stack>` 으로 한 겹 감싸 공용
+ * `fillHeight` 규칙(`> .MuiTextField-root:first-of-type`)이 검색 필드에 닿지
+ * 못한 것이었다. 다른 여덟 뷰처럼 감싸지 않는 형태로 되돌렸다.
+ */
+test('좁은 목록 패널에서도 툴바 버튼이 세로로 쪼개지지 않는다', async ({ page }) => {
+  await page.goto('/master/backgrounds');
+  const button = page.getByRole('button', { name: '임포트' });
+  await expect(button).toBeVisible();
+  const box = await button.boundingBox();
+  expect(box).not.toBeNull();
+  expect(
+    box!.height,
+    `임포트 버튼이 ${Math.round(box!.width)}x${Math.round(box!.height)} px — 높이가 폭을 넘으면 라벨이 세로로 쪼개진 것이다`,
+  ).toBeLessThan(box!.width);
+});
