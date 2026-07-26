@@ -3,10 +3,19 @@
   "robotCount": "로봇 {{n}}대",
   "seed": {
     "title": "초기 위치 지정",
-    "description": "위치 미상 로봇에 임시 pose 를 지정합니다. 실측이 도착하면 자동으로 실측이 우선됩니다.",
-    "robotId": "로봇 ID",
-    "submit": "초기 위치 지정",
-    "clear": "시드 지우기"
+    "assign": "초기 위치 지정",
+    "reassign": "초기 위치 다시 지정",
+    "clear": "해제",
+    "cancel": "취소",
+    "hint": {
+      "position": "{{robot}} — 지도에서 로봇이 서 있는 위치를 클릭하세요",
+      "heading": "{{robot}} — 로봇이 바라보는 방향을 클릭하세요"
+    },
+    "error": {
+      "noSerial": "이 로봇은 시리얼 번호가 없어 초기 위치를 저장할 수 없습니다.",
+      "unregistered": "기준정보에 등록되지 않은 로봇입니다({{serial}}). 로봇 개체를 먼저 등록해야 초기 위치가 저장됩니다.",
+      "saveFailed": "초기 위치를 저장하지 못했습니다."
+    }
   },
   "robots": {
     "header": "로봇 ({{n}})",

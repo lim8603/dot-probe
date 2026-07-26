@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   Box,
+  Button,
   Checkbox,
   Divider,
   IconButton,
@@ -10,6 +11,7 @@ import {
   Paper,
   Stack,
   Tooltip,
+  Typography,
 } from '@mui/material';
 import {
   Add as ZoomInIcon,
@@ -49,6 +51,27 @@ export interface FleetMapProps {
   /** 선택된 로봇의 전체 상태 — 팝업이 배터리·연결까지 보여 준다. */
   selectedRobot: Robot | null;
   onSelectRobot: (robotId: string | null) => void;
+  /**
+   * 초기 위치 지정 진행 중 (#113 A4-b) — 켜지면 클릭이 선택이 아니라 좌표
+   * 찍기가 되고, 커서와 안내 배너로 그 사실을 알린다. 모드에 들어갔는지
+   * 화면이 말해 주지 않으면 사용자는 로봇이 안 골라지는 것을 고장으로 읽는다.
+   */
+  seeding?: SeedingState | null;
+  onSeedPoint?: (x: number, y: number) => void;
+  onSeedCancel?: () => void;
+  /** 팝업의 '초기 위치 지정' 액션 — 미지정이면 버튼을 숨긴다. */
+  onStartSeeding?: () => void;
+  onClearSeed?: () => void;
+  seedBusy?: boolean;
+  hasSeed?: boolean;
+}
+
+/** 초기 위치 지정 제스처의 두 단계 — 위치를 찍고, 이어서 방향을 찍는다. */
+export interface SeedingState {
+  /** 대상 로봇의 표시 이름(serial 우선). */
+  label: string;
+  /** `position` = 위치 클릭 대기, `heading` = 방향 클릭 대기. */
+  stage: 'position' | 'heading';
 }
 
 const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
@@ -78,6 +101,13 @@ export default function FleetMap({
   selectedRobotId,
   selectedRobot,
   onSelectRobot,
+  seeding = null,
+  onSeedPoint,
+  onSeedCancel,
+  onStartSeeding,
+  onClearSeed,
+  seedBusy = false,
+  hasSeed = false,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const { background } = useMapBackground(mapId);
@@ -123,7 +153,16 @@ export default function FleetMap({
     // `LayoutCanvas` 는 `position: absolute; inset: 0` 이다 — **positioned 조상이
     // 없으면 뷰포트 기준으로 펼쳐져 화면 전체를 덮는다**(헤더까지 가린다).
     // 캔버스를 놓는 쪽이 반드시 자리를 잡아 줘야 한다.
-    <Box sx={{ position: 'relative', width: '100%', height: '100%' }}>
+    <Box
+      sx={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        // 모드에 들어갔다는 신호는 배너만으로 부족하다 — 사용자의 시선은 배너가
+        // 아니라 지도에 있다. 커서가 바뀌어야 클릭 직전에 알아챈다.
+        ...(seeding ? { cursor: 'crosshair' } : null),
+      }}
+    >
       <LayoutCanvas
         doc={doc ?? EMPTY_OVERLAY}
         selection={null}
@@ -136,6 +175,8 @@ export default function FleetMap({
         robots={robots}
         selectedRobotId={selectedRobotId}
         onSelectRobot={onSelectRobot}
+        pickPoint={Boolean(seeding)}
+        onPickPoint={onSeedPoint}
         onViewReady={setView}
         popupAt={selectedMarker ? [selectedMarker.x, selectedMarker.y] : null}
         popup={
@@ -144,10 +185,44 @@ export default function FleetMap({
               robot={selectedRobot}
               zoneLabel={zoneLabel}
               onClose={() => onSelectRobot(null)}
+              onStartSeeding={onStartSeeding}
+              onClearSeed={onClearSeed}
+              hasSeed={hasSeed}
+              seedBusy={seedBusy}
             />
           ) : null
         }
       />
+      {/* 초기 위치 지정 안내 — 모드 중에만. 지도 위 최상단 가운데라 시선이
+          지도에 있는 채로 읽힌다(좌상단 툴바·좌하단 미니맵과 겹치지 않는다). */}
+      {seeding && (
+        <Paper
+          elevation={3}
+          data-seed-banner
+          sx={{
+            position: 'absolute',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            px: 2,
+            py: 1,
+            zIndex: 3,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5,
+            borderRadius: 2,
+            border: 1,
+            borderColor: 'primary.main',
+          }}
+        >
+          <Typography variant="body2">
+            {t(`seed.hint.${seeding.stage}`, { robot: seeding.label })}
+          </Typography>
+          <Button size="small" onClick={onSeedCancel}>
+            {t('seed.cancel')}
+          </Button>
+        </Paper>
+      )}
       {/* 맵 툴바 (시안 `mapToolbarVert`) — 좌상단 세로. 휠/드래그로도 되지만
           터치·트랙패드에서 확대 배율을 정확히 한 계단씩 옮길 방법이 필요하고,
           "화면 맞춤"은 길을 잃었을 때 되돌아올 유일한 버튼이다. */}

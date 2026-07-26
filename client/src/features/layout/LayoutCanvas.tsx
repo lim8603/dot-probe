@@ -130,6 +130,15 @@ export interface LayoutCanvasProps {
   selectedRobotId?: string | null;
   /** 로봇 마커 클릭. 빈 곳 클릭이면 `null`. */
   onSelectRobot?: (robotId: string | null) => void;
+  /**
+   * **좌표 찍기 모드** (관제 초기 위치 지정, #113 A4-b).
+   *
+   * 켜지면 선택·로봇 히트테스트를 건너뛰고 클릭한 현장 좌표를 그대로 넘긴다.
+   * 편집기의 `place` 도구와 달리 오버레이 문서를 건드리지 않으므로 도구
+   * 목록(`CanvasTool`)에 넣지 않았다 — 관제 전용 일회성 제스처다.
+   */
+  pickPoint?: boolean;
+  onPickPoint?: (x: number, y: number) => void;
   onSelect?: (selection: EditorSelection | null) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
@@ -207,6 +216,8 @@ export default function LayoutCanvas({
   robots,
   selectedRobotId = null,
   onSelectRobot,
+  pickPoint = false,
+  onPickPoint,
   onSelect,
   onDrawZone,
   onReshapeZone,
@@ -262,14 +273,17 @@ export default function LayoutCanvas({
   const docRef = useRef(doc);
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange, onViewReady });
+  const pickPointRef = useRef(pickPoint);
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange, onViewReady });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
     toolRef.current = tool;
+    pickPointRef.current = pickPoint;
     handlersRef.current = {
       onSelect,
       onSelectRobot,
+      onPickPoint,
       onDrawZone,
       onReshapeZone,
       onPlace,
@@ -284,9 +298,11 @@ export default function LayoutCanvas({
     doc,
     selection,
     tool,
+    pickPoint,
 
     onSelect,
     onSelectRobot,
+    onPickPoint,
     onDrawZone,
     onReshapeZone,
     onPlace,
@@ -407,6 +423,15 @@ export default function LayoutCanvas({
     // 읽히고 방금 선택한 것을 도로 해제해 버린다. `singleclick` 은 더블클릭이
     // 뒤따르면 발화하지 않으므로 타이머 없이 이 경합이 사라진다.
     map.on('singleclick', (event) => {
+      // 좌표 찍기가 켜져 있으면 그것이 최우선이다 (#113 A4-b). 아래의 로봇
+      // 히트테스트보다 먼저 가로채야 한다 — 초기 위치를 찍으려는 지점에
+      // 마침 (0,0) 에 몰려 있는 로봇이 겹쳐 있으면, 위치를 찍는 대신 그
+      // 로봇이 선택되어 제스처가 조용히 취소된다.
+      if (pickPointRef.current) {
+        const [x, y] = event.coordinate;
+        handlersRef.current.onPickPoint?.(x, y);
+        return;
+      }
       const activeTool = toolRef.current;
       if (activeTool === 'link') {
         // 노드 → 노드 클릭으로 연결. 노드 밖 클릭은 진행 상태 취소.

@@ -2,11 +2,20 @@
   "title": "Fleet Monitor",
   "robotCount": "{{n}} robots",
   "seed": {
-    "title": "Set Initial Pose",
-    "description": "Assign a temporary pose to a robot with unknown position. Live measurements take priority as soon as they arrive.",
-    "robotId": "Robot ID",
-    "submit": "Set Pose",
-    "clear": "Clear seed"
+    "title": "Initial pose",
+    "assign": "Set initial pose",
+    "reassign": "Move initial pose",
+    "clear": "Clear",
+    "cancel": "Cancel",
+    "hint": {
+      "position": "{{robot}} — click where the robot stands",
+      "heading": "{{robot}} — click the direction it faces"
+    },
+    "error": {
+      "noSerial": "This robot has no serial number, so its initial pose cannot be stored.",
+      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot instance before setting an initial pose.",
+      "saveFailed": "Could not save the initial pose."
+    }
   },
   "robots": {
     "header": "Robots ({{n}})",

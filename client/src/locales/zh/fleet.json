@@ -2,11 +2,20 @@
   "title": "车队监控",
   "robotCount": "{{n}} 台机器人",
   "seed": {
-    "title": "设置初始位置",
-    "description": "为位置未知的机器人指定临时位姿。一旦收到实测位置，将自动优先采用实测值。",
-    "robotId": "机器人 ID",
-    "submit": "设置位置",
-    "clear": "清除种子"
+    "title": "初始位置",
+    "assign": "设置初始位置",
+    "reassign": "重新设置初始位置",
+    "clear": "清除",
+    "cancel": "取消",
+    "hint": {
+      "position": "{{robot}} — 请在地图上点击机器人所在位置",
+      "heading": "{{robot}} — 请点击机器人朝向"
+    },
+    "error": {
+      "noSerial": "该机器人没有序列号，无法保存初始位置。",
+      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人个体。",
+      "saveFailed": "初始位置保存失败。"
+    }
   },
   "robots": {
     "header": "机器人 ({{n}})",

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
+  Alert,
   Chip,
   MenuItem,
   Paper,
@@ -10,14 +8,12 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import { ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentAuthToken } from '../../api/client';
 import type { RobotMarker } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
-import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
 import OperationsPanel from './OperationsPanel';
 import {
   alarmsAcknowledged,
@@ -37,6 +33,7 @@ import {
 } from './fleetSlice';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import { useLiveSolutions } from './useLiveSolutions';
+import { useSeedPoses } from './useSeedPoses';
 import type { ConnectionStatus, Pose } from './fleetTypes';
 
 const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
@@ -101,11 +98,28 @@ export default function FleetView() {
     if (focusRobot) dispatch(robotSelected(focusRobot.robotId));
   }, [focusRobot, dispatch]);
 
-  // 공유 파생 리스트 — 로봇당 displayPose/poseSource 를 1회만 계산(이중 매핑·drift 방지).
-  const rows = useMemo<RobotRow[]>(
-    () => robots.map((robot) => ({ robotId: robot.robotId, source: poseSource(robot), pose: displayPose(robot) })),
-    [robots],
-  );
+  // 저장된 초기 위치를 불러온다 (#113 A4-b). 기준정보에서 지정해 둔 시드가
+  // 관제에서 처음으로 소비되는 지점이다 — 0021 마이그레이션이 "소비처 = 관제
+  // 맵"이라 적어 둔 자리가 그동안 비어 있었다.
+  const seedStore = useSeedPoses(Boolean(live));
+
+  // serial 로 이어 붙인다. 프레임이 먼저 오고 시드가 나중에 올 수도, 그 반대일
+  // 수도 있어 양쪽이 갖춰졌을 때 한 번 반영한다. 이미 같은 값이면 건너뛴다 —
+  // 5 Hz 프레임마다 dispatch 하면 스토어가 쉬지 않고 흔들린다.
+  useEffect(() => {
+    if (seedStore.entries.size === 0) return;
+    for (const robot of robots) {
+      const serial = robot.serialNumber;
+      if (!serial) continue;
+      const stored = seedStore.entries.get(serial)?.pose ?? null;
+      if (stored === null) continue;
+      const current = robot.seedPose;
+      if (current && current.x === stored.x && current.y === stored.y && current.theta === stored.theta) {
+        continue;
+      }
+      dispatch(seedPoseSet({ robotId: robot.robotId, pose: stored }));
+    }
+  }, [robots, seedStore.entries, dispatch]);
 
   // 맵 마커 — 표시 위치가 있는 로봇만 (source !== 'unknown' 이 'live'|'seed' 로 좁혀짐).
   const markers = useMemo<RobotMarker[]>(
@@ -141,9 +155,79 @@ export default function FleetView() {
   );
   const visibleRobots = useMemo(() => filterRoster(robots, statusFilter), [robots, statusFilter]);
 
-  // useCallback — InitialPosePanel 의 memo 된 SeedPoseForm 이 5Hz 리렌더에 딸려 리렌더되지 않도록 핸들러 참조 고정.
-  const handleSeed = useCallback((robotId: string, pose: Pose) => dispatch(seedPoseSet({ robotId, pose })), [dispatch]);
-  const handleClearSeed = useCallback((robotId: string) => dispatch(seedPoseCleared({ robotId })), [dispatch]);
+  // ── 초기 위치 지정 (#113 A4-b) ────────────────────────────────────────────
+  //
+  // 제스처는 두 클릭이다: 첫 클릭이 위치, 둘째 클릭이 **바라보는 방향**. 각도를
+  // 숫자로 입력받지 않는 이유는 라디안이든 도이든 지도를 보며 머릿속으로
+  // 변환해야 하기 때문이고, 드래그가 아니라 두 번째 클릭인 이유는 OL 의 팬
+  // 제스처와 겹치지 않아 배선이 단순해서다.
+  const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
+  const [seedError, setSeedError] = useState<string | null>(null);
+
+  const startSeeding = useCallback(() => {
+    if (!selectedRobot) return;
+    setSeedError(null);
+    setSeeding({
+      robotId: selectedRobot.robotId,
+      label: selectedRobot.serialNumber ?? selectedRobot.robotId.slice(0, 8),
+      anchor: null,
+    });
+  }, [selectedRobot]);
+
+  const cancelSeeding = useCallback(() => setSeeding(null), []);
+
+  // 저장은 serial 로 한다 — 기준정보의 로봇 개체와 관제의 런타임 로봇을 잇는
+  // 유일한 열쇠다(#109 B3). serial 이 없는 로봇은 저장할 자리가 없다.
+  const persistSeed = useCallback(
+    async (robotId: string, pose: Pose | null) => {
+      const robot = robots.find((r) => r.robotId === robotId);
+      const serial = robot?.serialNumber ?? null;
+      if (!serial) {
+        setSeedError(t('seed.error.noSerial'));
+        return;
+      }
+      const ok = await seedStore.save(serial, pose);
+      if (!ok) {
+        setSeedError(
+          seedStore.error?.startsWith('unregistered:')
+            ? t('seed.error.unregistered', { serial })
+            : t('seed.error.saveFailed'),
+        );
+      }
+    },
+    [robots, seedStore, t],
+  );
+
+  const handleSeedPoint = useCallback(
+    (x: number, y: number) => {
+      if (!seeding) return;
+      if (!seeding.anchor) {
+        setSeeding({ ...seeding, anchor: { x, y, theta: 0 } });
+        return;
+      }
+      // 둘째 클릭 = 방향. 같은 지점을 다시 누르면 각도가 정의되지 않으므로
+      // 0(동쪽)으로 두고 끝낸다 — 제스처가 멈춰 서 있는 것보다 낫다.
+      const dx = x - seeding.anchor.x;
+      const dy = y - seeding.anchor.y;
+      const theta = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx);
+      const pose: Pose = { x: seeding.anchor.x, y: seeding.anchor.y, theta };
+      // 상태 갱신과 부수효과를 **업데이터 밖**에서 한다. setState 의 업데이터는
+      // 순수해야 하고 React 는 개발 모드에서 그것을 두 번 호출한다 — 안에서
+      // 저장을 부르면 PUT 이 두 번 나가고, 늦은 쪽이 방금 낡은 ETag 로
+      // 412 를 받아 "지정했는데 실패했다"가 된다(#113 브라우저 실측).
+      setSeeding(null);
+      dispatch(seedPoseSet({ robotId: seeding.robotId, pose }));
+      void persistSeed(seeding.robotId, pose);
+    },
+    [seeding, dispatch, persistSeed],
+  );
+
+  const handleClearSeed = useCallback(() => {
+    if (!selectedRobot) return;
+    dispatch(seedPoseCleared({ robotId: selectedRobot.robotId }));
+    void persistSeed(selectedRobot.robotId, null);
+  }, [dispatch, persistSeed, selectedRobot]);
+
   const handleSelectRobot = useCallback(
     (robotId: string | null) => dispatch(robotSelected(robotId)),
     [dispatch],
@@ -214,6 +298,15 @@ export default function FleetView() {
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
             onSelectRobot={handleSelectRobot}
+            seeding={
+              seeding ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' } : null
+            }
+            onSeedPoint={handleSeedPoint}
+            onSeedCancel={cancelSeeding}
+            onStartSeeding={startSeeding}
+            onClearSeed={handleClearSeed}
+            seedBusy={seedStore.saving !== null}
+            hasSeed={selectedRobot?.seedPose != null}
           />
         </Paper>
         <Paper variant="outlined" sx={{ width: 340, flex: 'none', overflow: 'hidden' }}>
@@ -236,22 +329,15 @@ export default function FleetView() {
         </Paper>
       </Stack>
 
-      {/* 초기 위치 지정 — 측위 미수렴 로봇에만 쓰는 보조 작업이라 접어 둔다.
-          로스터가 상시 목록을 맡은 뒤로는 이 패널이 기본 화면을 차지할 이유가
-          없다(같은 로봇 목록이 두 벌로 보인다). */}
-      <Accordion disableGutters variant="outlined" sx={{ flexShrink: 0 }}>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="subtitle2">{t('seed.title')}</Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <InitialPosePanel
-            rows={rows}
-            onSeed={handleSeed}
-            onClearSeed={handleClearSeed}
-            focusRobotId={focusRobot?.robotId ?? null}
-          />
-        </AccordionDetails>
-      </Accordion>
+      {/* 초기 위치 지정 좌표 입력 폼은 #113(A4-b)에서 제거했다 — 지도가 있는
+          화면에서 좌표를 손으로 치게 할 이유가 없고, 로봇도 ID 를 타이핑하는
+          대신 지도에서 고른다. 지정은 로봇 팝업 → 지도 클릭 제스처로 옮겼고,
+          결과는 `robot_instances.seed_pose` 로 영속된다. */}
+      {seedError && (
+        <Alert severity="error" onClose={() => setSeedError(null)} sx={{ flexShrink: 0 }}>
+          {seedError}
+        </Alert>
+      )}
     </Stack>
   );
 }

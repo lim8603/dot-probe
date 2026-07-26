@@ -1,9 +1,10 @@
-import { Box, IconButton, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, IconButton, Paper, Stack, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
   Close as CloseIcon,
   Map as ZoneIcon,
+  MyLocation as SeedIcon,
   Wifi as WifiIcon,
   WifiOff as WifiOffIcon,
 } from '@mui/icons-material';
@@ -24,6 +25,19 @@ export interface RobotPopupProps {
   /** 로봇이 서 있는 존 이름 — 오버레이에서 찾은 값. 없으면 `—`. */
   zoneLabel: string | null;
   onClose: () => void;
+  /**
+   * 초기 위치 지정 시작 (#113 A4-b). 미지정이면 버튼을 숨긴다(RBAC 는 호출자 판정).
+   *
+   * 이 액션이 팝업에 있는 이유: 초기 위치를 정하려면 **어느 로봇인지 먼저
+   * 정해야** 하고, 지도에서 로봇을 고른 상태가 정확히 그 상태다. 예전처럼
+   * 화면 아래 폼에서 로봇 ID 를 손으로 치게 하면 지도를 두고도 좌표를
+   * 타이핑하게 된다.
+   */
+  onStartSeeding?: () => void;
+  /** 저장된 시드가 있으면 해제도 같은 자리에서. */
+  onClearSeed?: () => void;
+  hasSeed?: boolean;
+  seedBusy?: boolean;
 }
 
 /**
@@ -33,7 +47,15 @@ export interface RobotPopupProps {
  * 때문이다 — "저 구석에서 멈춰 선 저 로봇"이 몇 %인지 보려고 오른쪽 목록에서
  * 같은 이름을 다시 찾게 만들지 않는다.
  */
-export default function RobotPopup({ robot, zoneLabel, onClose }: RobotPopupProps) {
+export default function RobotPopup({
+  robot,
+  zoneLabel,
+  onClose,
+  onStartSeeding,
+  onClearSeed,
+  hasSeed = false,
+  seedBusy = false,
+}: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
@@ -138,6 +160,32 @@ export default function RobotPopup({ robot, zoneLabel, onClose }: RobotPopupProp
             {offline ? t('popup.linkLost') : t('popup.linkUp')}
           </Typography>
         </Stack>
+        {onStartSeeding && (
+          <Stack direction="row" spacing={0.5} sx={{ pt: 0.25 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              fullWidth
+              disabled={seedBusy}
+              startIcon={<SeedIcon sx={{ fontSize: 15 }} />}
+              onClick={onStartSeeding}
+              sx={{ fontSize: 12 }}
+            >
+              {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
+            </Button>
+            {hasSeed && onClearSeed && (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={seedBusy}
+                onClick={onClearSeed}
+                sx={{ fontSize: 12, flex: 'none' }}
+              >
+                {t('seed.clear')}
+              </Button>
+            )}
+          </Stack>
+        )}
       </Stack>
     </Paper>
   );

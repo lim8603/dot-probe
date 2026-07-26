@@ -346,3 +346,45 @@ test('관제 뷰 — 데이터가 없으면 빈 여백 대신 안내 표면이 �
   await page.locator('[data-chip="robot"]').click();
   await expect(ops.getByText(ko.empty.rosterTitle, { exact: true })).toBeVisible();
 });
+
+/**
+ * 초기 위치 지정 제스처 (#113 A4-b).
+ *
+ * 좌표 입력 폼이 사라지고 지도 위 제스처로 옮겨졌다. 폼이 없어졌다는 것과
+ * 액션이 **로봇을 고른 상태에서만** 나온다는 것을 함께 지킨다 — 액션이 팝업에
+ * 있는 이유가 "어느 로봇인지 이미 정해진 자리"이기 때문이고, 그 전제가 깨지면
+ * 다시 로봇 ID 를 어딘가에서 받아야 한다.
+ *
+ * 저장까지는 보지 않는다: 이 spec 은 WS 를 가로채므로 프레임의 serial 에
+ * 대응하는 기준정보 로봇 개체가 없고, 그건 실서버 확인의 몫이다(#113 실측).
+ */
+test('관제 뷰 — 초기 위치 지정은 폼이 아니라 로봇 팝업 → 지도 제스처다', async ({ page }) => {
+  // 이 테스트만 로봇을 현장 안쪽으로 옮긴다. 공용 픽스처의 (10, 20) 은 시드
+  // 배경(10 × 6 m) 밖이라 팝업이 뷰포트 밖에 붙어 클릭할 수 없다 — 팝업은
+  // 마커에 앵커되므로 마커가 화면 밖이면 팝업도 화면 밖이다.
+  const inView = { ...READY_ROBOT, x: 2, y: 2 };
+  await mockFleetSocket(page, frame({ robots: [inView] }));
+  await page.goto('/fleet');
+
+  // 구 좌표 입력 폼(로봇 ID·x·y·theta)은 남아 있으면 안 된다.
+  await expect(page.getByLabel('로봇 ID')).toHaveCount(0);
+  // 고르기 전에는 액션도 없다 — 대상 없는 "초기 위치 지정"은 의미가 없다.
+  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toHaveCount(0);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+
+  const assign = page.getByRole('button', { name: '초기 위치 지정' });
+  await expect(assign).toBeVisible();
+  await assign.click();
+
+  // 모드에 들어갔다는 것을 화면이 말해야 한다. 말하지 않으면 로봇이 안 골라지는
+  // 것을 사용자가 고장으로 읽는다.
+  const banner = page.locator('[data-seed-banner]');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText(READY_ROBOT.serial_number);
+  await expect(banner).toContainText('위치를 클릭');
+
+  await banner.getByRole('button', { name: '취소' }).click();
+  await expect(banner).toHaveCount(0);
+});
