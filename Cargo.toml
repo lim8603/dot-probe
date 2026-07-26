@@ -82,6 +82,9 @@ sqlx = { version = "0.8", default-features = false, features = ["macros"] }
 
 # Web (Solution server REST — MS-003)
 axum = "0.8"
+# WebSocket 소켓을 읽기/쓰기로 분리해 동시에 다루기 위한 Sink/Stream 확장
+# (axum WS fanout — 클라 Close 프레임 감지, #110). 이미 axum/tonic 의 전이 의존이다.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
 # OpenAPI schema export — schema-first list contract (TASK-058A, gap G1)
 utoipa = { version = "5", features = ["chrono", "uuid"] }

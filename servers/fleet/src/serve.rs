@@ -614,6 +614,7 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::response::Response as AxumResponse;
 use axum::routing::get;
+use futures_util::{SinkExt, StreamExt};
 
 /// Build the axum router exposing `GET /ws` (the fanout endpoint).
 pub fn ws_router(updates: broadcast::Sender<FleetUpdate>) -> Router {
@@ -627,13 +628,32 @@ async fn ws_handler(
     State(updates): State<broadcast::Sender<FleetUpdate>>,
 ) -> AxumResponse {
     let mut rx = updates.subscribe();
-    ws.on_upgrade(move |mut socket| async move {
-        while let Ok(update) = rx.recv().await {
-            let Ok(json) = serde_json::to_string(&update) else {
-                continue;
-            };
-            if socket.send(Message::Text(json.into())).await.is_err() {
-                break;
+    ws.on_upgrade(move |socket| async move {
+        // Read and write halves are driven together. A write-only loop never sees
+        // the client's Close frame, so the browser stays in CLOSING while this
+        // task keeps pushing frames at 5 Hz: the client's `onclose` never fires,
+        // its connection status stays "connected" on every other screen, and each
+        // revisit leaks another socket. Observed in the browser, #110.
+        let (mut sender, mut receiver) = socket.split();
+        loop {
+            tokio::select! {
+                update = rx.recv() => {
+                    let Ok(update) = update else { break };
+                    let Ok(json) = serde_json::to_string(&update) else { continue };
+                    if sender.send(Message::Text(json.into())).await.is_err() {
+                        break;
+                    }
+                }
+                incoming = receiver.next() => {
+                    // Close, transport error, or end of stream all mean the same
+                    // thing here: nobody is listening. The fanout carries no
+                    // client-to-server protocol, so anything else is ignored
+                    // (axum answers Ping itself).
+                    match incoming {
+                        None | Some(Err(_) | Ok(Message::Close(_))) => break,
+                        Some(Ok(_)) => {}
+                    }
+                }
             }
         }
     })

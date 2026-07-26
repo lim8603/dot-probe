@@ -27,6 +27,7 @@ tracing = { workspace = true }
 probe-proto = { path = "../../proto/probe-proto", optional = true }
 tonic = { workspace = true, optional = true }
 axum = { workspace = true, features = ["ws"], optional = true }
+futures-util = { workspace = true, optional = true }
 # Concrete plugins + logging the `serve` binary wires (the lib itself stays
 # plugin-agnostic; these are also dev-deps for tests/examples).
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy", optional = true }
@@ -46,6 +47,7 @@ serve = [
     "dep:probe-proto",
     "dep:tonic",
     "dep:axum",
+    "dep:futures-util",
     "dep:probe-scheduler-greedy",
     "dep:probe-router-astar",
     "dep:probe-traffic-basic",

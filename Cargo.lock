@@ -1939,6 +1939,7 @@ name = "probe-fleet-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "probe-charger",
  "probe-clock",
  "probe-event",
