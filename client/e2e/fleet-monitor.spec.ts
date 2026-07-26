@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
 import { apiToken } from './helpers';
+import { expect, test, type Cleanup } from './fixtures';
 // UI 문구는 번들에서 읽는다 — 하드코딩하면 번역을 고칠 때마다 테스트가 깨지고,
 // 그건 회귀가 아니다. 대신 **키와 구조**(data-chip/data-stat/role)를 고정한다.
 // 다국어 자체는 로케일 정합성 단위 테스트가 지킨다(src/locales/locales.test.ts).
@@ -156,13 +157,21 @@ test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3
  * 캔버스 경로를 타므로, 빈 상태만 검사하면 캔버스 렌더는 한 번도 실행되지
  * 않는다 — #109 에서 실제로 그 경로가 비어 있어 레이아웃 결함이 새어 나갔다.
  */
-async function seedLiveSolution(request: APIRequestContext) {
+async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const stamp = Date.now();
 
+  // 이 시드의 종착지는 **승격 + 실행 중인 라이브**다 — 공개 API 로는 지울 수
+  // 없어 실행마다 솔루션 1건 + 배경 1건(+배경 버전·타일)이 개발 DB 에 쌓여
+  // 왔다. 이름을 만드는 즉시 등재해, 중간 단계에서 실패해도 치워지게 한다.
+  const mapName = `e2e-live-bg-${stamp}`;
+  const name = `e2e-live-${stamp}`;
+  cleanup.track('solutions', name);
+  cleanup.track('maps', mapName);
+
   const map = (await (
-    await request.post('/api/v1/maps', { ...auth, data: { name: `e2e-live-bg-${stamp}` } })
+    await request.post('/api/v1/maps', { ...auth, data: { name: mapName } })
   ).json()) as { id: string };
 
   const dxf = await readFile(fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url)));
@@ -204,7 +213,6 @@ async function seedLiveSolution(request: APIRequestContext) {
     await request.post(`/api/v1/maps/${map.id}/world-packs`, { ...auth, data: { world_ir: {} } })
   ).json()) as { world_pack_hash: string };
 
-  const name = `e2e-live-${stamp}`;
   const solution = (await (
     await request.post('/api/v1/solutions', {
       ...auth,
@@ -248,8 +256,9 @@ async function seedLiveSolution(request: APIRequestContext) {
 test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안에만 그려진다', async ({
   page,
   request,
+  cleanup,
 }) => {
-  const live = await seedLiveSolution(request);
+  const live = await seedLiveSolution(request, cleanup);
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
 

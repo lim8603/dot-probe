@@ -1,10 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
  * 배경(Map) Pattern A 얇은 카탈로그 실서버 E2E (TASK-137 후속 잔여).
- * 전제/헬퍼 = ./helpers.ts.
+ * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
  *
  * 커버 흐름: 이연 안내 배너 확인 → 명칭 필수 검증 → 생성(명칭·소스 종류) → 행
  * 등장 → 편집(명칭 변경) → API 로 값 결속 확인 → 삭제 → 행 소멸.
@@ -15,9 +15,15 @@ import { apiToken, rowByName } from './helpers';
  * 데이터소스 = `/maps` · `/map-imports` · `/maps/{id}/versions` (ADR-024 명명).
  */
 
-test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속', async ({ page, request }) => {
+test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속', async ({
+  page,
+  request,
+  cleanup,
+}) => {
   const name = `e2e-bg-${Date.now()}`;
   const renamed = `${name}-renamed`;
+  cleanup.track('maps', name);
+  cleanup.track('maps', renamed);
   await page.goto('/master/backgrounds');
   await expect(page.getByRole('heading', { name: '배경', exact: true })).toBeVisible();
 
@@ -78,8 +84,11 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
 test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌표계 → 발행', async ({
   page,
   request,
+  cleanup,
 }) => {
   const name = `e2e-import-${Date.now()}`;
+  // 임포트는 배경 버전 + 타일 자산까지 만든다 — 강제 삭제가 디스크 자산도 회수한다.
+  cleanup.track('maps', name);
   const fixture = fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url));
 
   await page.goto('/master/backgrounds');
@@ -165,8 +174,10 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
 test('배경 임포트 위저드 — PNG 는 매핑 단계를 건너뛰고 축척으로 발행한다', async ({
   page,
   request,
+  cleanup,
 }) => {
   const name = `e2e-raster-${Date.now()}`;
+  cleanup.track('maps', name);
   const fixture = fileURLToPath(new URL('fixtures/site-plan.png', import.meta.url));
 
   await page.goto('/master/backgrounds');

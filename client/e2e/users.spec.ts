@@ -1,11 +1,18 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
 import { ADMIN_USER, apiToken, rowByName } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
- * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분). 전제/헬퍼 = ./helpers.ts.
+ * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분).
+ * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
  *
  * 커버 흐름: 로그인 → 사용자 CRUD → 동시 수정 412 충돌(배너→재조회→재저장) →
  * 삭제 → 상태 필터(논리삭제 조회) → 예약 사용자명 거부 → 자기 계정 삭제 가드.
+ *
+ * 정리 노트: 사용자 삭제는 **논리삭제**다(BR-SOL-05 — 사용자명이 계속 점유되어야
+ * 재등록을 막는다). 이 spec 의 마지막 단계가 그 성질을 검증하므로, 정리는 제품
+ * 경로가 아니라 `cleanup` 픽스처의 강제 삭제로만 가능하다. 그동안 논리삭제 행이
+ * 계속 쌓여 #109 시점 사용자 439건이었다.
  */
 
 async function searchUsername(page: Page, username: string) {
@@ -29,8 +36,10 @@ async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[
   return active!.name;
 }
 
-test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request }) => {
+test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request, cleanup }) => {
   const username = `e2e-${Date.now()}`;
+  // 논리삭제로 끝나는 시나리오라 제품 경로로는 절대 사라지지 않는다.
+  cleanup.track('users', username);
   const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
   await expect(page.getByRole('heading', { name: '사용자', exact: true })).toBeVisible();

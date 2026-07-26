@@ -1,17 +1,21 @@
-import { expect, test } from '@playwright/test';
 import { apiToken } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
  * 작업지시서 마스터-디테일 + 승인 워크플로우 실서버 E2E (TASK-137).
- * 전제/헬퍼 = ./helpers.ts.
+ * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
  *
  * 커버 흐름: 생성(Draft) → 리치 스텝 추가·저장(서버 해시 재계산) → 검토 요청
  * (Draft→Review) → 승인(Review→Approved, BR-SOL-08 확인 다이얼로그) → 새 버전
  * (clone, 같은 family Draft) → API 로 상태·스텝·계보 결속 확인 → clone Draft 삭제.
  *
  * 성공 판정은 토스트 대신 상태별 액션 버튼 가시성(검토 요청/승인/새 버전)과
- * API 결속으로 한다(토스트 겹침 strict 위반 회피 — 058D 관용구). 승인된 팩은
- * 삭제 불가라 정리는 clone Draft 만 한다(원본 Approved 는 불변 기록으로 잔존).
+ * API 결속으로 한다(토스트 겹침 strict 위반 회피 — 058D 관용구).
+ *
+ * 정리 노트: **승인된 팩은 공개 API 로 삭제할 수 없다**(불변 기록). 본문은
+ * clone Draft 만 지우고 Approved 원본은 남기는데, 그게 매 실행 1건씩 쌓여
+ * 왔다(#113 실측). `cleanup` 픽스처의 강제 삭제가 그 원본을 치운다 — 불변성
+ * 규칙 자체는 그대로다.
  */
 
 interface PackRow {
@@ -29,8 +33,11 @@ interface PackDetail {
 test('작업지시서 — 생성 → 스텝 저장 → 검토 → 승인 → 새 버전 + 계보 결속', async ({
   page,
   request,
+  cleanup,
 }) => {
   const name = `e2e-wi-${Date.now()}`;
+  // 같은 이름의 family 두 건(Approved 원본 + clone Draft)이 모두 잡힌다.
+  cleanup.track('work-instructions', name);
   const body = '지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다.';
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };

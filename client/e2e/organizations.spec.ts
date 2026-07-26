@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
  * 조직 Pattern A 단일 마스터 실서버 E2E (TASK-155).
- * 전제/헬퍼 = ./helpers.ts.
+ * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
  *
  * 커버 흐름: 명칭 필수 검증 → 생성(명칭·코드·연락처) → 행 등장 → 편집(명칭 변경)
  * → API 로 라벨 값 결속 확인 → 삭제 → 행 소멸.
@@ -12,10 +12,18 @@ import { apiToken, rowByName } from './helpers';
  * 시 토스트 겹침 strict 위반 회피 — 058D 관용구).
  */
 
-test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', async ({ page, request }) => {
+test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', async ({
+  page,
+  request,
+  cleanup,
+}) => {
   const name = `e2e-org-${Date.now()}`;
   const renamed = `${name}-renamed`;
   const code = `E2E-${Date.now()}`;
+  // 마지막 단계가 UI 로 지우는 것이 이 테스트의 검증이지만, 그 앞에서 실패하면
+  // 조직이 남는다 — 두 이름 모두 등재해 어느 지점에서 멈춰도 치워지게 한다.
+  cleanup.track('organizations', name);
+  cleanup.track('organizations', renamed);
   await page.goto('/master/organizations');
   await expect(page.getByRole('heading', { name: '조직', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -75,9 +83,13 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
  * 여기서는 **사람이 겪는 순서**를 본다: 라벨을 달고 → 통계로 보이고 → 지우려
  * 하면 사유와 대안이 뜨고 → 비활성으로 접는다.
  */
-test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 전환', async ({ page, request }) => {
+test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 전환', async ({ page, cleanup }) => {
   const orgName = `e2e-thread-${Date.now()}`;
   const mapName = `e2e-thread-map-${Date.now()}`;
+  // 이 테스트는 끝까지 가도 조직을 지우지 못한다(참조가 남아 비활성으로 접는
+  // 것이 시나리오다). #112 에서 정확히 이 둘이 개발 DB 에 남았다.
+  cleanup.track('organizations', orgName);
+  cleanup.track('maps', mapName);
 
   // ── 조직 생성 ─────────────────────────────────────────────────────────────
   await page.goto('/master/organizations');
@@ -127,19 +139,6 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
     page.getByText('비활성 — 새로운 데이터에 이 조직을 지정할 수 없습니다', { exact: false }),
   ).toBeVisible();
 
-  // ── 정리 ──────────────────────────────────────────────────────────────────
-  const token = await apiToken(request);
-  const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const maps = await (
-    await request.get(`/api/v1/maps?filter[name]=${encodeURIComponent(mapName)}`, auth)
-  ).json();
-  for (const row of maps.items as Array<{ id: string }>) {
-    await request.delete(`/api/v1/maps/${row.id}`, auth);
-  }
-  const orgs = await (
-    await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(orgName)}`, auth)
-  ).json();
-  for (const row of orgs.items as Array<{ id: string }>) {
-    await request.delete(`/api/v1/organizations/${row.id}`, auth);
-  }
+  // 정리는 `cleanup` 픽스처가 한다 — 여기 인라인으로 두면 위 단언 중 하나만
+  // 실패해도 정리가 실행되지 않고, 그게 #112 의 잔재 2건이 남은 경로였다.
 });

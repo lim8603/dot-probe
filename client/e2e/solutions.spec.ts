@@ -1,23 +1,31 @@
-import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
  * 솔루션 라이프사이클 실서버 E2E (TASK-058E).
- * 전제/헬퍼 = ./helpers.ts. 배경(레이아웃)·월드팩은 UI 가 아직 없어 API 로 시드한다.
+ * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
+ * 배경(레이아웃)·월드팩은 UI 가 아직 없어 API 로 시드한다.
  *
  * 커버 흐름: 생성(배경 핀) → 상세(J5 탭) → Promotion Gate(J6) 승격 → Live →
  * 복사(clone) → 복사본 승격 = 라이브 스위칭(원본 Retired, ADR-022 단일 라이브)
  * → 이력 탭 승격 기록 → 정합 깨진 솔루션의 게이트 실패 + 강제 승인 경로.
  *
- * 정리 노트: 라이브 솔루션은 설계상 삭제가 거부된다(단일 라이브 보호) —
- * 시드가 실행마다 고유 배경이라 잔존 라이브가 다른 실행과 충돌하지 않는다.
+ * 정리 노트: 승격된 라이브 솔루션은 **공개 API 로 삭제할 수 없다**(단일 라이브
+ * 보호). 이 spec 이 실행마다 라이브 1건 + 그것이 핀한 배경 1건을 개발 DB 에
+ * 남겨 왔고(#109 시점 솔루션 43건), 그래서 `cleanup` 픽스처의 강제 삭제 경로가
+ * 필요하다 — 제품 규칙은 그대로 두고 테스트만 뒷문으로 치운다.
  */
 
-test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async ({ page, request }) => {
+test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async ({ page, request, cleanup }) => {
   const stamp = Date.now();
   const mapName = `e2e-bg-${stamp}`;
   const solName = `e2e-sol-${stamp}`;
   const cloneName = `${solName} (복사)`;
+  // 라이브가 될 복사본이 이 spec 의 잔재 본체다. 배경은 솔루션이 사라진 뒤에야
+  // 지워지므로 순서는 픽스처가 정한다(solutions → maps).
+  cleanup.track('solutions', solName);
+  cleanup.track('solutions', cloneName);
+  cleanup.track('maps', mapName);
 
   // ── API 시드: 배경 + 월드팩 ───────────────────────────────────────────────
   const token = await apiToken(request);
@@ -130,9 +138,13 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   expect(delRes.status()).toBe(204);
 });
 
-test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ page, request }) => {
+test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ page, request, cleanup }) => {
   const stamp = Date.now();
   const solName = `e2e-force-${stamp}`;
+  // 이 테스트는 끝이 Live 다 — 공개 삭제 경로가 없어 매 실행 잔재가 확정이었다.
+  cleanup.track('solutions', solName);
+  cleanup.track('maps', `e2e-force-a-${stamp}`);
+  cleanup.track('maps', `e2e-force-b-${stamp}`);
 
   // 정합이 깨진 솔루션을 API 로 시드: 배경 A 의 월드팩을 배경 B 에 핀한다.
   const token = await apiToken(request);

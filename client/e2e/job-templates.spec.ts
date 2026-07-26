@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
+import { expect, test } from './fixtures';
 
 /**
  * 작업 템플릿(JobTemplate) Pattern A + 미션 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
@@ -12,8 +12,13 @@ import { apiToken, rowByName } from './helpers';
  * 성공 판정은 다이얼로그 닫힘 + 행 등장/소멸로 한다(토스트 겹침 회피).
  */
 
-test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({ page, request }) => {
+test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({
+  page,
+  request,
+  cleanup,
+}) => {
   const name = `e2e-jt-${Date.now()}`;
+  cleanup.track('job-templates', name);
   await page.goto('/master/job-templates');
   await expect(page.getByRole('heading', { name: '작업 템플릿', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -72,8 +77,11 @@ test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생�
 test('작업 템플릿 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
   page,
   request,
+  cleanup,
 }) => {
   const packName = `e2e-jt-pack-${Date.now()}`;
+  // 승인된 팩은 불변 기록이라 공개 경로로 지울 수 없다(#113 실측 잔재).
+  cleanup.track('work-instructions', packName);
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 

@@ -11,6 +11,7 @@ import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { apiToken } from './helpers';
+import { forceDeletePath } from './fixtures';
 
 interface SeedZone {
   id: string;
@@ -400,12 +401,16 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => 
 
   const pendingUsers: string[] = [];
 
+  // 사용자 삭제는 논리삭제라(BR-SOL-05) 공개 경로로는 행이 사라지지 않는다 —
+  // 이 정리는 204 를 받고도 매 실행 `e2e-rbac-op-*` 를 한 건씩 남겨 왔다(#113
+  // 실측). id 를 이미 들고 있으므로 이름 조회 없이 강제 삭제로 바로 지운다.
   test.afterEach(async ({ request }) => {
     if (pendingUsers.length === 0) return;
     const token = await apiToken(request);
     const auth = { headers: { authorization: `Bearer ${token}` } };
     while (pendingUsers.length > 0) {
-      const res = await request.delete(`/api/v1/users/${pendingUsers.pop()!}`, auth);
+      const id = pendingUsers.pop()!;
+      const res = await request.delete(forceDeletePath('users', id), auth);
       expect(res.ok(), `teardown user (${res.status()})`).toBeTruthy();
     }
   });
