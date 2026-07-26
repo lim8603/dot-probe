@@ -20,6 +20,17 @@ export function setAuthTokenProvider(provider: TokenProvider): void {
 }
 
 /**
+ * 현재 액세스 토큰 — REST 가 Bearer 로 주입하는 것과 **같은 출처**다 (#112).
+ *
+ * fetch 밖의 경로(Fleet WS 핸드셰이크)가 토큰을 따로 들고 다니지 않게 하려고
+ * 노출한다. 값이 아니라 호출 시점에 읽는 함수라, 재발급 뒤 재연결이 낡은
+ * 토큰을 다시 쓰는 일이 없다.
+ */
+export function currentAuthToken(): string | null {
+  return tokenProvider();
+}
+
+/**
  * 세션 만료 처리 훅 (#109).
  *
  * 액세스 토큰은 15분짜리다. 그동안 401 을 아무도 처리하지 않아서, 만료된 뒤의
@@ -56,6 +67,21 @@ async function refreshOnce(): Promise<string | null> {
     refreshInFlight = null;
   });
   return refreshInFlight;
+}
+
+/**
+ * fetch 밖의 경로(Fleet WS 등)를 위한 세션 복구 (#112).
+ *
+ * REST 401 과 **같은** 단일 비행 재발급을 공유하는 것이 요점이다. 소켓이
+ * 따로 재발급하면 회전된 refresh 토큰을 두 곳이 나눠 갖게 되고, 늦게 도착한
+ * 쪽이 이미 폐기된 토큰으로 실패해 **멀쩡한 세션이 로그아웃된다**.
+ *
+ * @returns 새 액세스 토큰, 살릴 수 없으면 `null`(이때 세션도 함께 접는다).
+ */
+export async function recoverSession(): Promise<string | null> {
+  const fresh = await refreshOnce();
+  if (!fresh) sessionHandlers?.expire();
+  return fresh;
 }
 
 export interface RequestOptions {

@@ -14,6 +14,7 @@ import { ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { currentAuthToken } from '../../api/client';
 import type { RobotMarker } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import InitialPosePanel, { type RobotRow } from './InitialPosePanel';
@@ -85,9 +86,13 @@ export default function FleetView() {
   // 다른 말을 한다 — "가동 중인 라이브가 없습니다" 옆에 "연결됨 · 로봇 2대".
   // 라이브별 관제 서버 주소는 계약에 아직 없으므로(단일 관제 서버 가정),
   // 지금은 최소한 **관제 대상이 없으면 연결하지 않는다**로 모순을 없앤다.
+  //
+  // 토큰은 값이 아니라 **공급자**로 넘긴다(#112): 소켓은 만료 시 스스로
+  // 재발급·재연결하는데, 연결 시점의 토큰을 붙잡아 두면 그 재연결이 이미
+  // 폐기된 토큰으로 다시 거절당한다.
   useEffect(() => {
     if (!live) return undefined;
-    return connectFleetSocket(dispatch, FLEET_WS_URL);
+    return connectFleetSocket(dispatch, FLEET_WS_URL, currentAuthToken);
   }, [dispatch, live]);
 
   // 딥링크 대상은 도착한 프레임에서 해석한다 — 로봇이 아직 안 왔으면 null.
