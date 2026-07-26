@@ -58,7 +58,7 @@ localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose�
 2. **대응 수집** = 맵 전역에 **골고루 분포**한 `N`개(권장 ≥8, **최소 비공선 3점**) 제어점. 각 점에서 `M`개 샘플을 평균해 점당 1 대응(CAD_i ↔ robot_i) 생성. 샘플은 `PoseQuality::Tracking`만 채택하고 `k·σ` 이상치를 게이팅.
 3. **추정** = 폐형 최소제곱(2D Umeyama/Kabsch — 중심화 → 상관행렬 SVD → `R`, 이어 `t`). 반복·난수 없는 결정론적 해. **잔차 RMS·점수·타임스탬프**를 정합 아티팩트에 함께 저장.
 4. **아키텍처 위치** = LocalizationPort 출력 **후**, fusion/소비 **전**에 적용하는 **순수 변환 단계**(sans-IO, ADR-026 — `apply(transform, pose) → pose` 는 I/O·시계·난수 없는 순수 함수). 정합 아티팩트(변환 + 메타)는 로봇-localization 조립부가 소유. **A1 fusion과 직교**(정합=프레임 정렬, fusion=소스 선택).
-5. **저장 스코프** = `(robot, algorithm-frame, map)` 키. 준정적이라 센서 교체·드리프트 감지 시에만 재정합.
+5. **저장 스코프** = `(측위 프로파일, map)` 키 — **ADR-031 로 정정**(원안은 `(robot, algorithm-frame, map)`). 정합을 로봇마다 두면 8점 방문이 로봇 수에 비례해 현장 절차가 실행 불가능해진다. 같은 센서·알고리즘을 쓰는 로봇들은 같은 프레임 위에 있으므로 한 번 재서 집단이 공유한다. 준정적이라 센서 교체·측위 맵 재배포·드리프트 감지 시에만 재정합.
 6. **유효성/재정합 트리거** = 잔차 RMS 임계 초과 · 제어점 분포 조건수 불량(**공선 근접 = 퇴화 → 거부**) · staleness(센서 변경·경과). 무효/stale 정합에서 나온 pose는 **품질 강등** 대상(A1의 "프레임 신선도" 축과 연결 — 강등 결선은 후속).
 7. **좌표계 범위** = 2D SE(2) 실내 비지리 CAD(ADR-023 결정 범위와 정합). 3D 정합은 범위 밖.
 
@@ -70,5 +70,6 @@ localization pose를 항법·교통 관제·화면 표시에 쓰려면 그 pose�
 
 ## 관련
 
+- **정정**: **ADR-031**(#113) 이 §5 저장 스코프의 키를 `robot` 에서 **측위 프로파일**로 옮겼다. 본 ADR 의 변환 클래스·추정 방식·적용 위치는 전부 유효하다(Superseded 아님).
 - **구현**: TASK-156(MS-012 Advanced Localization). 구현 파라미터(`N`·`M`·잔차 임계·아티팩트 저장 바인딩)는 TASK 수준에서 확정.
 - **선행/직교**: ADR-011(LocalizationPort quality 계약) · ADR-024(`Map` = CAD 기준 프레임) · ADR-026(sans-IO 순수 변환) · ADR-023(실내 2D 비지리 CAD 범위) · A1 fusion(#106, 직교 선행 층) · [fusion.rs](../../plugins/strategies/localizations/probe-localization-reflector/src/fusion.rs) future-extension(구체화) · #076 초기 위치 지정(상보).
