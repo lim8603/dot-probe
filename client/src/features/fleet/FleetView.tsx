@@ -124,6 +124,12 @@ export default function FleetView() {
     [robots],
   );
 
+  // 팝업이 쓰는 전체 상태 — 마커는 표시에 필요한 것만 담으므로 배터리·모드가 없다.
+  const selectedRobot = useMemo(
+    () => robots.find((r) => r.robotId === selectedRobotId) ?? null,
+    [robots, selectedRobotId],
+  );
+
   const visibleEvents = useMemo(
     () => filterTimeline(timeline, feedFilter, statusFilter),
     [timeline, feedFilter, statusFilter],
@@ -201,6 +207,7 @@ export default function FleetView() {
             mapId={live?.mapId ?? null}
             robots={markers}
             selectedRobotId={selectedRobotId}
+            selectedRobot={selectedRobot}
             onSelectRobot={handleSelectRobot}
           />
         </Paper>

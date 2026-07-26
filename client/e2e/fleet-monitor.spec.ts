@@ -111,7 +111,11 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
 
   await expect(page.getByRole('heading', { name: ko.title })).toBeVisible();
   // 프레임이 가드를 통과했다면 로봇 수가 반영된다(버려졌으면 0대).
-  await expect(page.getByText(ko.robotCount.replace('{{n}}', '2'))).toBeVisible();
+  // `exact` — 하단 상태바도 같은 수를 다른 문장("로봇 2대 온라인 · …")으로
+  // 말하므로, 부분일치로 두면 뷰가 아니라 상태바를 보고 통과할 수 있다.
+  await expect(
+    page.getByText(ko.robotCount.replace('{{n}}', '2'), { exact: true }),
+  ).toBeVisible();
 
   // 기본 필터(전체) = 통합 타임라인. 문구는 클라 i18n 이 kind 로 만든다.
   await expect(page.getByText(ko.event.MissionStarted)).toBeVisible();
@@ -119,7 +123,10 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   await expect(page.getByText('E-STOP: operator button')).toBeVisible();
 
   // 알람 미읽음 배지 1건 (알람 레인만 센다 — 미션 이벤트는 배지에 안 잡힌다).
-  await expect(page.locator('.MuiBadge-badge')).toHaveText('1');
+  // 운영현황 패널 안으로 좁힌다 — 앱바의 알림 벨도 배지를 쓰므로 전역 선택자는
+  // 어느 배지를 보고 통과했는지 알 수 없다.
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.locator('.MuiBadge-badge')).toHaveText('1');
 
   // 로봇 칩 → 로스터로 전환("로봇은 이벤트가 아니라 상태").
   await page.locator('[data-chip="robot"]').click();

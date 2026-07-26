@@ -1,0 +1,144 @@
+import { Box, IconButton, Paper, Stack, Typography } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
+import {
+  BatteryStd as BatteryIcon,
+  Close as CloseIcon,
+  Map as ZoneIcon,
+  Wifi as WifiIcon,
+  WifiOff as WifiOffIcon,
+} from '@mui/icons-material';
+import { useTranslation } from 'react-i18next';
+
+import type { Robot, RobotStatus } from './fleetTypes';
+
+const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
+  Ready: 'success',
+  Working: 'primary',
+  Charging: 'warning',
+  Fault: 'error',
+  Offline: 'disabled',
+};
+
+export interface RobotPopupProps {
+  robot: Robot;
+  /** 로봇이 서 있는 존 이름 — 오버레이에서 찾은 값. 없으면 `—`. */
+  zoneLabel: string | null;
+  onClose: () => void;
+}
+
+/**
+ * 맵 위 로봇 정보 팝업 (ui_spec §3.2.1 "로봇 클릭 → 정보 팝업", 시안 `robotPopup`).
+ *
+ * 로스터에도 같은 값이 있지만 여기 있어야 하는 이유는 **위치와 함께** 읽히기
+ * 때문이다 — "저 구석에서 멈춰 선 저 로봇"이 몇 %인지 보려고 오른쪽 목록에서
+ * 같은 이름을 다시 찾게 만들지 않는다.
+ */
+export default function RobotPopup({ robot, zoneLabel, onClose }: RobotPopupProps) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+  const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
+  const batteryColor =
+    battery === null || battery >= 40
+      ? theme.palette.success.main
+      : battery >= 20
+        ? theme.palette.warning.main
+        : theme.palette.error.main;
+  // "연결"은 별도 신호가 아니라 로스터 판정의 파생이다 — 보고가 끊긴 로봇이
+  // Offline 이므로(§3.2.2), 그 하나만 끊김으로 읽는다.
+  const offline = robot.status === 'Offline';
+
+  return (
+    <Paper
+      elevation={8}
+      sx={{ width: 214, borderRadius: 2, overflow: 'hidden', border: 1, borderColor: 'divider' }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ px: 1.5, py: 1.25, bgcolor: 'grey.900', color: 'common.white' }}
+      >
+        <Typography noWrap sx={{ fontSize: 13, fontWeight: 700 }}>
+          {robot.serialNumber ?? robot.robotId.slice(0, 8)}
+        </Typography>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Box
+            sx={{
+              px: 0.9,
+              height: 20,
+              display: 'flex',
+              alignItems: 'center',
+              borderRadius: 5,
+              fontSize: 11,
+              fontWeight: 600,
+              bgcolor: alpha(
+                tone === 'disabled' ? theme.palette.grey[500] : theme.palette[tone].main,
+                0.85,
+              ),
+            }}
+          >
+            {robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
+          </Box>
+          <IconButton
+            size="small"
+            onClick={onClose}
+            aria-label={t('popup.close')}
+            sx={{ color: 'inherit', p: 0.25 }}
+          >
+            <CloseIcon sx={{ fontSize: 15 }} />
+          </IconButton>
+        </Stack>
+      </Stack>
+      <Stack spacing={1.1} sx={{ p: 1.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <BatteryIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+            {t('popup.battery')}
+          </Typography>
+          <Box
+            sx={{
+              flex: 1,
+              height: 6,
+              borderRadius: 3,
+              bgcolor: 'action.disabledBackground',
+              overflow: 'hidden',
+            }}
+          >
+            {battery !== null && (
+              <Box sx={{ width: `${battery}%`, height: '100%', bgcolor: batteryColor }} />
+            )}
+          </Box>
+          <Typography
+            sx={{ fontSize: 12, fontWeight: 600, flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {battery === null ? '—' : `${battery}%`}
+          </Typography>
+        </Stack>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <ZoneIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+            {t('popup.zone')}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: 12, fontWeight: 600, ml: 'auto' }}>
+            {zoneLabel ?? '—'}
+          </Typography>
+        </Stack>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          {offline ? (
+            <WifiOffIcon sx={{ fontSize: 15, color: 'error.main' }} />
+          ) : (
+            <WifiIcon sx={{ fontSize: 15, color: 'success.main' }} />
+          )}
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+            {t('popup.link')}
+          </Typography>
+          <Typography sx={{ fontSize: 12, fontWeight: 600, ml: 'auto' }}>
+            {offline ? t('popup.linkLost') : t('popup.linkUp')}
+          </Typography>
+        </Stack>
+      </Stack>
+    </Paper>
+  );
+}

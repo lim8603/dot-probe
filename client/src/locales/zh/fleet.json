@@ -107,5 +107,26 @@
     "OrderReceived": "订单接收",
     "OrderCompleted": "订单完成",
     "OrderFailed": "订单失败"
+  },
+  "map": {
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "fit": "适应现场",
+    "layers": "显示选项",
+    "layer": {
+      "zones": "区域",
+      "links": "路径",
+      "nodes": "节点",
+      "anchors": "锚点",
+      "equipments": "设备"
+    }
+  },
+  "popup": {
+    "close": "关闭",
+    "battery": "电量",
+    "zone": "区域",
+    "link": "连接",
+    "linkUp": "已连接",
+    "linkLost": "已断开"
   }
 }

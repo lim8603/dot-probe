@@ -107,5 +107,26 @@
     "OrderReceived": "Order received",
     "OrderCompleted": "Order completed",
     "OrderFailed": "Order failed"
+  },
+  "map": {
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Fit to site",
+    "layers": "Display options",
+    "layer": {
+      "zones": "Zones",
+      "links": "Routes",
+      "nodes": "Nodes",
+      "anchors": "Anchors",
+      "equipments": "Equipment"
+    }
+  },
+  "popup": {
+    "close": "Close",
+    "battery": "Battery",
+    "zone": "Zone",
+    "link": "Link",
+    "linkUp": "Connected",
+    "linkLost": "Lost"
   }
 }

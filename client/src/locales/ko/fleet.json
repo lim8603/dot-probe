@@ -107,5 +107,26 @@
     "OrderReceived": "오더 접수",
     "OrderCompleted": "오더 완료",
     "OrderFailed": "오더 실패"
+  },
+  "map": {
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "fit": "화면 맞춤",
+    "layers": "표시 옵션",
+    "layer": {
+      "zones": "존",
+      "links": "경로",
+      "nodes": "노드",
+      "anchors": "앵커",
+      "equipments": "장비"
+    }
+  },
+  "popup": {
+    "close": "닫기",
+    "battery": "배터리",
+    "zone": "구역",
+    "link": "연결",
+    "linkUp": "연결됨",
+    "linkLost": "연결 끊김"
   }
 }
