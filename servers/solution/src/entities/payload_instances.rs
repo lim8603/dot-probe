@@ -33,7 +33,11 @@ const SPEC: ListSpec = ListSpec {
         "created_at",
         "updated_at",
     ],
-    filter_exact: &[("payload_id", ExactKind::Uuid), ("state", ExactKind::Text)],
+    filter_exact: &[
+        ("payload_id", ExactKind::Uuid),
+        ("state", ExactKind::Text),
+        ("organization_id", ExactKind::Uuid),
+    ],
     filter_like: &["serial_number"],
 };
 
@@ -48,6 +52,8 @@ pub struct PayloadInstance {
     pub last_known_zone_id: Option<String>,
     pub last_robot_id: Option<Uuid>,
     pub last_tracked_at: Option<DateTime<Utc>>,
+    /// Organization label (ADR-030). Instances carry it, payload models do not.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -64,6 +70,8 @@ pub struct UpsertPayloadInstance {
     pub last_known_zone_id: Option<String>,
     pub last_robot_id: Option<Uuid>,
     pub last_tracked_at: Option<DateTime<Utc>>,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 fn default_active() -> String {
@@ -104,8 +112,8 @@ async fn create(
     let row = sqlx::query_as::<_, PayloadInstance>(
         "INSERT INTO payload_instances
             (payload_id, serial_number, state, usage_count, max_usage,
-             last_known_zone_id, last_robot_id, last_tracked_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             last_known_zone_id, last_robot_id, last_tracked_at, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *",
     )
     .bind(body.payload_id)
@@ -116,6 +124,7 @@ async fn create(
     .bind(&body.last_known_zone_id)
     .bind(body.last_robot_id)
     .bind(body.last_tracked_at)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -132,7 +141,7 @@ async fn update(
         "UPDATE payload_instances SET
             payload_id = $2, serial_number = $3, state = $4, usage_count = $5,
             max_usage = $6, last_known_zone_id = $7, last_robot_id = $8,
-            last_tracked_at = $9, updated_at = now()
+            last_tracked_at = $9, organization_id = $11, updated_at = now()
          WHERE id = $1 AND ($10::timestamptz IS NULL OR updated_at = $10)
          RETURNING *",
     )
@@ -146,6 +155,7 @@ async fn update(
     .bind(body.last_robot_id)
     .bind(body.last_tracked_at)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

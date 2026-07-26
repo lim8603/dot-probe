@@ -33,7 +33,11 @@ use crate::page::{
 const SPEC: ListSpec = ListSpec {
     table: "users",
     sortable: &["username", "role", "state", "created_at", "updated_at"],
-    filter_exact: &[("role", ExactKind::Text), ("state", ExactKind::Text)],
+    filter_exact: &[
+        ("role", ExactKind::Text),
+        ("state", ExactKind::Text),
+        ("organization_id", ExactKind::Uuid),
+    ],
     filter_like: &["username"],
 };
 
@@ -64,6 +68,11 @@ pub struct User {
     pub password_hash: String,
     pub role: String,
     pub state: String,
+    /// Organization label (ADR-030). Nullable in the database — the console
+    /// requires it on the user form, but that is an operating policy, not a
+    /// schema invariant, and a NOT NULL here would force a sentinel
+    /// organization onto every future import path.
+    pub organization_id: Option<Uuid>,
     pub failed_login_count: i32,
     pub locked_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -75,6 +84,8 @@ pub struct CreateUser {
     pub username: String,
     pub password: String,
     pub role: String,
+    /// Organization label; optional on the wire (see [`User::organization_id`]).
+    pub organization_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -83,6 +94,8 @@ pub struct UpdateUser {
     pub role: String,
     /// Optional — when present, the password is rotated; when absent, kept.
     pub password: Option<String>,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `/users` CRUD routes.
@@ -127,13 +140,14 @@ async fn create(
     // governance trail as solution lifecycle transitions.
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
-        "INSERT INTO users (username, password_hash, role)
-         VALUES ($1, $2, $3)
+        "INSERT INTO users (username, password_hash, role, organization_id)
+         VALUES ($1, $2, $3, $4)
          RETURNING *",
     )
     .bind(&body.username)
     .bind(&password_hash)
     .bind(&body.role)
+    .bind(body.organization_id)
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -226,6 +240,7 @@ async fn update(
             username = $2,
             role = $3,
             password_hash = COALESCE($4, password_hash),
+            organization_id = $7,
             updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
            AND ($5::timestamptz IS NULL OR updated_at = $5)
@@ -241,6 +256,7 @@ async fn update(
     .bind(new_hash)
     .bind(expected)
     .bind(admin_roles())
+    .bind(body.organization_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {

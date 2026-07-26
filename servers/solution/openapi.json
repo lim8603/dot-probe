@@ -146,6 +146,14 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
+          },
           "policy_json": {},
           "robot_assignments": {},
           "sw_package_ids": {},
@@ -162,6 +170,14 @@
           "role"
         ],
         "properties": {
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; optional on the wire (see [`User::organization_id`])."
+          },
           "password": {
             "type": "string"
           },
@@ -240,6 +256,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
           },
           "properties": {},
           "updated_at": {
@@ -424,6 +448,14 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -525,6 +557,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
           },
           "updated_at": {
             "type": "string",
@@ -698,6 +738,7 @@
         "required": [
           "id",
           "name",
+          "state",
           "created_at",
           "updated_at"
         ],
@@ -731,9 +772,35 @@
               "null"
             ]
           },
+          "state": {
+            "type": "string",
+            "description": "`Active` | `Inactive` — see [`ORG_STATES`]."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "OrganizationReferences": {
+        "type": "object",
+        "description": "How many rows of each threaded entity carry this label.\n\nAnswered only for one organization at a time, never as a column on the list:\nper-row counts would run eight aggregates for every row on the page.",
+        "required": [
+          "counts",
+          "total"
+        ],
+        "properties": {
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceCount"
+            },
+            "description": "`(entity, count)` for all eight threaded tables, zeros included — a\nmissing entry would read as \"failed to count\" rather than \"none yet\"."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total across every entity; `0` means the label is safe to delete."
           }
         }
       },
@@ -879,6 +946,14 @@
               "null"
             ],
             "format": "int32"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030). Instances carry it, payload models do not."
           },
           "payload_id": {
             "type": "string",
@@ -1039,6 +1114,25 @@
           }
         }
       },
+      "ReferenceCount": {
+        "type": "object",
+        "description": "One entity's reference count.",
+        "required": [
+          "entity",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows carrying this organization."
+          },
+          "entity": {
+            "type": "string",
+            "description": "Entity key the console maps to a localized label."
+          }
+        }
+      },
       "RobotInstance": {
         "type": "object",
         "required": [
@@ -1062,6 +1156,14 @@
           "model_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030). Instances carry it, models do not — a\nmodel is a vendor catalog entry, an instance is a machine on a site."
           },
           "seed_pose": {
             "description": "Persisted initial pose `{x, y, theta}` in map meters/radians;\n`None` = 미지정 (an operator places the robot in the fleet view)."
@@ -1183,6 +1285,14 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030). Independent of the pinned map's label —\neach is its own tag on its own object, and nothing requires them to\nagree, so a mismatch is not an error the UI should flag."
+          },
           "policy_json": {},
           "robot_assignments": {},
           "state": {
@@ -1282,6 +1392,14 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
+          },
           "policy_json": {},
           "robot_assignments": {},
           "sw_package_ids": {},
@@ -1301,6 +1419,14 @@
           "role"
         ],
         "properties": {
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
+          },
           "password": {
             "type": [
               "string",
@@ -1329,6 +1455,14 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
+          },
           "properties": {}
         }
       },
@@ -1347,6 +1481,14 @@
           "mission_skeleton": {},
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
           }
         }
       },
@@ -1377,6 +1519,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
           }
         }
       },
@@ -1406,6 +1556,13 @@
               "string",
               "null"
             ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omitted on create means `Active`; a label nobody asked to retire is live."
           }
         }
       },
@@ -1434,6 +1591,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it. Unlike `zone_binding` this *is*\napplied on edit — the form carries it, so a save cannot silently drop it."
           },
           "steps": {
             "type": "array",
@@ -1520,6 +1685,14 @@
             ],
             "format": "int32"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
+          },
           "payload_id": {
             "type": "string",
             "format": "uuid"
@@ -1548,6 +1721,14 @@
           "model_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label; `null` clears it."
           },
           "seed_pose": {
             "description": "PUT is full-replace: absent = `null` (clears a stored pose). No PATCH\ntri-state (absent=keep / null=clear) — with a single form as the only\nconsumer it is overdesign, and the client already re-sends unseen\nfields it fetched (058D preservation rule). Convention:\n`coding_convention.md` §API 계약 \"PUT 의미론\" (#102 D1, Master 승인)."
@@ -1621,6 +1802,14 @@
             ],
             "format": "date-time"
           },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030). Nullable in the database — the console\nrequires it on the user form, but that is an operating policy, not a\nschema invariant, and a NOT NULL here would force a sentinel\norganization onto every future import path."
+          },
           "role": {
             "type": "string"
           },
@@ -1679,6 +1868,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
           },
           "pack_hash": {
             "type": "string"

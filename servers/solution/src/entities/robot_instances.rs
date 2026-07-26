@@ -24,7 +24,10 @@ use crate::page::{
 const SPEC: ListSpec = ListSpec {
     table: "robot_instances",
     sortable: &["serial_number", "created_at", "updated_at"],
-    filter_exact: &[("model_id", ExactKind::Uuid)],
+    filter_exact: &[
+        ("model_id", ExactKind::Uuid),
+        ("organization_id", ExactKind::Uuid),
+    ],
     filter_like: &["serial_number"],
 };
 
@@ -38,6 +41,9 @@ pub struct RobotInstance {
     /// Persisted initial pose `{x, y, theta}` in map meters/radians;
     /// `None` = 미지정 (an operator places the robot in the fleet view).
     pub seed_pose: Option<Value>,
+    /// Organization label (ADR-030). Instances carry it, models do not — a
+    /// model is a vendor catalog entry, an instance is a machine on a site.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -55,6 +61,8 @@ pub struct UpsertRobotInstance {
     /// `coding_convention.md` §API 계약 "PUT 의미론" (#102 D1, Master 승인).
     #[serde(default)]
     pub seed_pose: Option<Value>,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `seed_pose` must be `{x, y, theta}` with numeric members when present —
@@ -100,8 +108,9 @@ async fn create(
     validate_seed_pose(body.seed_pose.as_ref())?;
     let row = sqlx::query_as::<_, RobotInstance>(
         "INSERT INTO robot_instances
-            (model_id, serial_number, capabilities_override, capability_params_override, seed_pose)
-         VALUES ($1, $2, $3, $4, $5)
+            (model_id, serial_number, capabilities_override, capability_params_override,
+             seed_pose, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *",
     )
     .bind(body.model_id)
@@ -109,6 +118,7 @@ async fn create(
     .bind(&body.capabilities_override)
     .bind(&body.capability_params_override)
     .bind(&body.seed_pose)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -125,7 +135,8 @@ async fn update(
     let row = sqlx::query_as::<_, RobotInstance>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,
-            capability_params_override = $5, seed_pose = $6, updated_at = now()
+            capability_params_override = $5, seed_pose = $6,
+            organization_id = $8, updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING *",
     )
@@ -136,6 +147,7 @@ async fn update(
     .bind(&body.capability_params_override)
     .bind(&body.seed_pose)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

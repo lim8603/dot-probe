@@ -25,7 +25,10 @@ use crate::page::{
 const SPEC: ListSpec = ListSpec {
     table: "equipments",
     sortable: &["name", "equipment_type", "created_at", "updated_at"],
-    filter_exact: &[("equipment_type", ExactKind::Text)],
+    filter_exact: &[
+        ("equipment_type", ExactKind::Text),
+        ("organization_id", ExactKind::Uuid),
+    ],
     filter_like: &["name"],
 };
 
@@ -35,6 +38,8 @@ pub struct Equipment {
     pub name: String,
     pub equipment_type: String,
     pub properties: Value,
+    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -45,6 +50,8 @@ pub struct UpsertEquipment {
     pub equipment_type: String,
     #[serde(default = "empty_object")]
     pub properties: Value,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `/equipments` CRUD routes.
@@ -76,13 +83,14 @@ async fn create(
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<(StatusCode, Json<Equipment>)> {
     let row = sqlx::query_as::<_, Equipment>(
-        "INSERT INTO equipments (name, equipment_type, properties)
-         VALUES ($1, $2, $3)
+        "INSERT INTO equipments (name, equipment_type, properties, organization_id)
+         VALUES ($1, $2, $3, $4)
          RETURNING *",
     )
     .bind(&body.name)
     .bind(&body.equipment_type)
     .bind(&body.properties)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -97,7 +105,8 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, Equipment>(
         "UPDATE equipments SET
-            name = $2, equipment_type = $3, properties = $4, updated_at = now()
+            name = $2, equipment_type = $3, properties = $4,
+            organization_id = $6, updated_at = now()
          WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
          RETURNING *",
     )
@@ -106,6 +115,7 @@ async fn update(
     .bind(&body.equipment_type)
     .bind(&body.properties)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

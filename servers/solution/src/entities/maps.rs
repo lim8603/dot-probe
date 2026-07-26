@@ -32,7 +32,10 @@ use crate::page::{
 const SPEC: ListSpec = ListSpec {
     table: "maps",
     sortable: &["name", "version", "created_at", "updated_at"],
-    filter_exact: &[("cad_source_type", ExactKind::Text)],
+    filter_exact: &[
+        ("cad_source_type", ExactKind::Text),
+        ("organization_id", ExactKind::Uuid),
+    ],
     filter_like: &["name"],
 };
 
@@ -44,6 +47,8 @@ pub struct Map {
     pub cad_source_type: Option<String>,
     pub cad_source_filename: Option<String>,
     pub created_by: Option<Uuid>,
+    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -58,6 +63,8 @@ pub struct UpsertMap {
     pub description: Option<String>,
     pub cad_source_type: Option<String>,
     pub cad_source_filename: Option<String>,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `/maps` CRUD routes.
@@ -93,8 +100,9 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Map>)> {
     let row = sqlx::query_as::<_, Map>(
         "INSERT INTO maps
-            (name, description, cad_source_type, cad_source_filename, created_by)
-         VALUES ($1, $2, $3, $4, $5)
+            (name, description, cad_source_type, cad_source_filename, created_by,
+             organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *",
     )
     .bind(&body.name)
@@ -102,6 +110,7 @@ async fn create(
     .bind(&body.cad_source_type)
     .bind(&body.cad_source_filename)
     .bind(user.user_id)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -119,7 +128,7 @@ async fn update(
     let row = sqlx::query_as::<_, Map>(
         "UPDATE maps SET
             name = $2, description = $3, cad_source_type = $4,
-            cad_source_filename = $5,
+            cad_source_filename = $5, organization_id = $7,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6)
          RETURNING *",
@@ -130,6 +139,7 @@ async fn update(
     .bind(&body.cad_source_type)
     .bind(&body.cad_source_filename)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

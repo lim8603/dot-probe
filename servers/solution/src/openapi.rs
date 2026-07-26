@@ -34,6 +34,8 @@ use crate::entities::{
         users::UpdateUser,
         organizations::Organization,
         organizations::UpsertOrganization,
+        organizations::OrganizationReferences,
+        organizations::ReferenceCount,
         robot_models::RobotModel,
         robot_models::UpsertRobotModel,
         robot_instances::RobotInstance,

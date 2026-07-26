@@ -60,6 +60,7 @@ const SPEC: ListSpec = ListSpec {
         ("lifecycle", ExactKind::Text),
         ("environment_profile", ExactKind::Text),
         ("map_id", ExactKind::Uuid),
+        ("organization_id", ExactKind::Uuid),
     ],
     filter_like: &["name"],
 };
@@ -79,6 +80,10 @@ pub struct Solution {
     pub state: String,
     pub lifecycle: String,
     pub environment_profile: String,
+    /// Organization label (ADR-030). Independent of the pinned map's label —
+    /// each is its own tag on its own object, and nothing requires them to
+    /// agree, so a mismatch is not an error the UI should flag.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -95,6 +100,8 @@ pub struct CreateSolution {
     pub sw_package_ids: Option<Value>,
     #[serde(default = "default_profile")]
     pub environment_profile: String,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -107,6 +114,8 @@ pub struct UpdateSolution {
     /// ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
     /// same map (draft only, like every definition edit). Absent = keep.
     pub world_pack_hash: Option<String>,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -195,8 +204,8 @@ async fn create(
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, world_pack_hash, robot_assignments, policy_json,
-             sw_package_ids, environment_profile)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             sw_package_ids, environment_profile, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING *",
     )
     .bind(&body.name)
@@ -206,6 +215,7 @@ async fn create(
     .bind(&body.policy_json)
     .bind(&body.sw_package_ids)
     .bind(&body.environment_profile)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -247,6 +257,7 @@ async fn update(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
             world_pack_hash = COALESCE($7, world_pack_hash),
+            organization_id = $8,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -258,6 +269,7 @@ async fn update(
     .bind(&body.sw_package_ids)
     .bind(expected)
     .bind(&body.world_pack_hash)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

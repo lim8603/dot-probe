@@ -30,7 +30,8 @@ use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
-    ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag, stale_or_missing,
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+    stale_or_missing,
 };
 
 /// 승인 상태값 (`domain_model.md` §`WorkInstructionPack` `ApprovalState` + BR-SOL-08).
@@ -40,12 +41,12 @@ const APPROVED: &str = "Approved";
 // 비활성 상태값 "Superseded" 는 승인 트랜잭션의 SQL 리터럴로만 쓰인다(BR-SOL-08).
 
 /// `pack_data`(BYTEA)를 제외한 조회 칼럼 — 블롭은 스코프 B 밖이라 응답에 싣지 않는다.
-const COLS: &str = "id, name, family_id, pack_hash, approval_state, zone_binding, approved_by, approved_at, created_at, updated_at";
+const COLS: &str = "id, name, family_id, pack_hash, approval_state, zone_binding, approved_by, approved_at, organization_id, created_at, updated_at";
 
 const SPEC: ListSpec = ListSpec {
     table: "work_instruction_packs",
     sortable: &["name", "approval_state", "created_at", "updated_at"],
-    filter_exact: &[],
+    filter_exact: &[("organization_id", ExactKind::Uuid)],
     filter_like: &["name"],
 };
 
@@ -59,6 +60,8 @@ pub struct WorkInstructionPack {
     pub zone_binding: Option<serde_json::Value>,
     pub approved_by: Option<Uuid>,
     pub approved_at: Option<DateTime<Utc>>,
+    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -98,6 +101,9 @@ pub struct UpsertPack {
     /// 소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것.
     #[serde(default)]
     pub zone_binding: Option<serde_json::Value>,
+    /// Organization label; `null` clears it. Unlike `zone_binding` this *is*
+    /// applied on edit — the form carries it, so a save cannot silently drop it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `pack_hash` = 콘텐츠(명칭 + 순차 스텝)의 SHA-256. 서버만 계산한다(위조 불가,
@@ -195,14 +201,16 @@ async fn create(
     let mut tx = state.pool.begin().await?;
     // family_id 미지정이면 DB 가 새 계보를 만든다(COALESCE + gen_random_uuid).
     let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
-        "INSERT INTO work_instruction_packs (name, family_id, pack_hash, approval_state, zone_binding)
-         VALUES ($1, COALESCE($2, gen_random_uuid()), $3, 'Draft', $4)
+        "INSERT INTO work_instruction_packs
+            (name, family_id, pack_hash, approval_state, zone_binding, organization_id)
+         VALUES ($1, COALESCE($2, gen_random_uuid()), $3, 'Draft', $4, $5)
          RETURNING {COLS}"
     ))
     .bind(&body.name)
     .bind(body.family_id)
     .bind(&hash)
     .bind(&body.zone_binding)
+    .bind(body.organization_id)
     .fetch_one(&mut *tx)
     .await?;
     insert_steps(&mut tx, pack.id, &body.steps).await?;
@@ -232,7 +240,7 @@ async fn update(
     // NULL 로 소실된다(#097 리뷰). If-Match 원자 술어.
     let pack = sqlx::query_as::<_, WorkInstructionPack>(&format!(
         "UPDATE work_instruction_packs SET
-            name = $2, pack_hash = $3, updated_at = now()
+            name = $2, pack_hash = $3, organization_id = $5, updated_at = now()
          WHERE id = $1 AND ($4::timestamptz IS NULL OR updated_at = $4)
          RETURNING {COLS}"
     ))
@@ -240,6 +248,7 @@ async fn update(
     .bind(&body.name)
     .bind(&hash)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(pack) = pack else {

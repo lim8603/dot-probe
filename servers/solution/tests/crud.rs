@@ -164,6 +164,131 @@ async fn organization_full_lifecycle_and_unique_code() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The label half of ADR-030: state is a real field, references are countable,
+/// and a label wearing data cannot be deleted out from under it.
+#[tokio::test]
+async fn organization_state_reference_counts_and_delete_guard() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let code = format!("ORG-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let (status, org) = send(
+        &app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": "라벨 시험 조직", "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {org}");
+    let org_id = org["id"].as_str().expect("id").to_owned();
+    // Omitted on create means live — a label nobody asked to retire is Active.
+    assert_eq!(org["state"], "Active");
+
+    // Unknown state is refused with the vocabulary, not a constraint name.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": "잘못된 상태", "state": "Archived" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // Nothing wears the label yet: every entity is present with a zero, so the
+    // console can tell "none yet" from "the count failed".
+    let (status, refs) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/organizations/{org_id}/references"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(refs["total"], 0);
+    assert_eq!(
+        refs["counts"].as_array().expect("counts").len(),
+        8,
+        "all threaded entities report, including the empty ones"
+    );
+
+    // Hang one map on the label.
+    let (status, map) = send(
+        &app,
+        "POST",
+        "/api/v1/maps",
+        Some(json!({ "name": "라벨 시험 배경", "organization_id": org_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {map}");
+    let map_id = map["id"].as_str().expect("id").to_owned();
+    assert_eq!(map["organization_id"], org_id);
+
+    let (_, refs) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/organizations/{org_id}/references"),
+        None,
+    )
+    .await;
+    assert_eq!(refs["total"], 1);
+
+    // The label is a filter: asking for it returns the tagged map.
+    let (status, page) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/maps?filter[organization_id]={org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "only the tagged map: {page}");
+    assert_eq!(items[0]["id"], map_id);
+
+    // Deleting a worn label is refused, and the refusal names what wears it —
+    // "cannot delete" alone would send the operator hunting through nine views.
+    let (status, err) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {err}");
+    assert!(
+        err.to_string().contains("maps=1"),
+        "the refusal must say what still references it: {err}"
+    );
+
+    // Retiring it instead is always available, and existing references survive
+    // — a retired label must not rewrite the history of what wore it.
+    let (status, updated) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/organizations/{org_id}"),
+        Some(json!({ "name": "라벨 시험 조직", "state": "Inactive" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {updated}");
+    assert_eq!(updated["state"], "Inactive");
+    let (_, map_after) = send(&app, "GET", &format!("/api/v1/maps/{map_id}"), None).await;
+    assert_eq!(map_after["organization_id"], org_id);
+
+    // Clear the reference and the delete goes through.
+    let (status, _) = send(&app, "DELETE", &format!("/api/v1/maps/{map_id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn work_instruction_pack_approval_lifecycle_and_supersede() {

@@ -28,14 +28,14 @@ use super::empty_array;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
-    ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
+    ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
 };
 
 const SPEC: ListSpec = ListSpec {
     table: "job_templates",
     sortable: &["name", "version", "created_at", "updated_at"],
-    filter_exact: &[],
+    filter_exact: &[("organization_id", ExactKind::Uuid)],
     filter_like: &["name"],
 };
 
@@ -46,6 +46,8 @@ pub struct JobTemplate {
     pub description: Option<String>,
     /// 순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`.
     pub mission_skeleton: Value,
+    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -57,6 +59,8 @@ pub struct UpsertJobTemplate {
     pub description: Option<String>,
     #[serde(default = "empty_array")]
     pub mission_skeleton: Value,
+    /// Organization label; `null` clears it.
+    pub organization_id: Option<Uuid>,
 }
 
 /// `mission_skeleton` 구조 검증 — JSONB 배열이며 각 스텝이 유효한 `kind` 를
@@ -130,13 +134,14 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<JobTemplate>)> {
     validate_skeleton(&body.mission_skeleton)?;
     let row = sqlx::query_as::<_, JobTemplate>(
-        "INSERT INTO job_templates (name, description, mission_skeleton)
-         VALUES ($1, $2, $3)
+        "INSERT INTO job_templates (name, description, mission_skeleton, organization_id)
+         VALUES ($1, $2, $3, $4)
          RETURNING *",
     )
     .bind(&body.name)
     .bind(&body.description)
     .bind(&body.mission_skeleton)
+    .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -153,6 +158,7 @@ async fn update(
     let row = sqlx::query_as::<_, JobTemplate>(
         "UPDATE job_templates SET
             name = $2, description = $3, mission_skeleton = $4,
+            organization_id = $6,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($5::integer IS NULL OR version = $5)
          RETURNING *",
@@ -162,6 +168,7 @@ async fn update(
     .bind(&body.description)
     .bind(&body.mission_skeleton)
     .bind(expected)
+    .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {
