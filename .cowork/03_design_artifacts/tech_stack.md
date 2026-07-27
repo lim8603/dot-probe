@@ -53,7 +53,7 @@
 | 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
 | 차트 | Apache ECharts | 5.x | Canvas 렌더링으로 대량 데이터 성능, 실시간 증분 업데이트(appendData), KPI Gauge/트렌드/비교 커버 | echarts-for-react 래퍼, ui_spec.md |
 | UI 컴포넌트 | MUI (Material UI) | 7.x | Material Design 기반, 풍부한 컴포넌트, 테마 커스터마이징 | DataGrid + Tanstack Table (용도별 분리), ui_spec.md §1.3 |
-| 디자인 협업 | Storybook | 10.x | 코드 기반 UI 카탈로그, AI 협업 가능, MUI ThemeProvider 통합 | 컴포넌트 개발·리뷰 표면 |
+| UI 검증 표면 | Playwright | 1.x | 실앱을 상대로 한 브라우저 E2E — 이 프로젝트의 UI 결함은 대부분 격리 렌더에서 보이지 않는 것(실 데이터 결선·배치 기하·맵 피처 유실·소켓 수명)이라 검증 무게를 여기에 둔다 | **ADR-032(#116): Storybook 은퇴** — 컴포넌트 카탈로그를 두지 않고 E2E 로 단일화. 재도입 트리거 = 디자인 시스템 외부 배포 · 접근성 자동 게이트 |
 | 상태 관리 | Redux Toolkit | 2.x | DevTools 타임트래블 디버깅, 명확한 상태 추적, createListenerMiddleware로 WebSocket 이벤트 처리 | ui_spec.md |
 | i18n | react-i18next | 최신 | Vite SPA 호환, 동적 언어 전환, namespace 분리 | 한국어/영어/중국어, MUI locale 동시 전환, ui_spec.md |
 

@@ -7,9 +7,11 @@
  * 되돌아오면 같은 것을 매번 다시 접게 된다.
  *
  * 다른 지속 UI 상태(테마·SideNav 접힘)와 달리 redux `uiSlice` 에 두지 않는다:
- * `LayoutCanvas` 는 스토어를 모르는 leaf 캔버스이고 Storybook 스토리에 Provider
- * 가 없다. 읽는 곳이 캔버스 하나뿐인 값을 위해 그 결합을 만들 이유가 없다.
- * 소비처가 캔버스 밖으로 늘어나면 그때 `uiSlice` 로 올린다.
+ * `LayoutCanvas` 는 스토어를 모르는 leaf 캔버스다. 읽는 곳이 캔버스 하나뿐인
+ * 값을 위해 그 결합을 만들 이유가 없다. 소비처가 캔버스 밖으로 늘어나면 그때
+ * `uiSlice` 로 올린다.
+ * (#114 의 원 근거에는 "Storybook 스토리에 Provider 가 없다"도 있었으나,
+ *  ADR-032 로 Storybook 이 은퇴해 그 근거는 소멸했다 — 결정은 위 이유로 유지.)
  */
 export const MINIMAP_COLLAPSED_STORAGE_KEY = 'probe.minimapCollapsed';
 

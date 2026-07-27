@@ -42,7 +42,7 @@
 | 영역 | 최근 상태 | 주요 근거 문서 | 마지막 갱신일 | 비고 |
 |------|----------|----------------|--------------|------|
 | Review Evidence | In Progress | `04_implementation/review_checklist.md`, 세션 로그 #073/#077/#079 | 2026-07-08 | MS-005/TASK-136 리뷰 근거는 세션 로그에 존재, 본 문서에는 핵심 인덱스만 승격 |
-| Test Execution Evidence | Ready (Build 범위) | 본 문서 `EV-*`, `test_case.md`, 관련 실행 로그/리포트 | 2026-07-08 | Rust workspace + client lint/build/unit + Storybook build 로컬 통과 |
+| Test Execution Evidence | Ready (Build 범위) | 본 문서 `EV-*`, `test_case.md`, 관련 실행 로그/리포트 | 2026-07-27 | Rust workspace + client lint/build/unit + **실앱 브라우저 E2E**(EV-007) 로컬 통과. Storybook 빌드 증거(EV-004)는 ADR-032 은퇴로 Superseded |
 | NFR Evidence | Partial | `test_strategy.md`, `risk_register.md` | 2026-07-08 | 성능/대규모 동시성/현장 네트워크 NFR은 아직 별도 실측 필요 |
 | Release Readiness Evidence | Partial | `quality_gate.md`, `project_state.md`, `deliverable_plan.md` | 2026-07-08 | Build 검증은 양호하나 Gate 5용 공식 산출물/검증 추적은 미완 |
 
@@ -55,7 +55,8 @@
 | EV-001 | Unit / Integration / E2E | Rust workspace 전체 `cargo test --workspace` | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `cargo test --workspace` | 2026-07-08 | 전체 workspace 테스트 및 doctest 통과 |
 | EV-002 | Lint / Convention | Rust fmt + clippy 기준선 | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | 2026-07-08 | fmt clean, clippy 0 warning |
 | EV-003 | Client Build / Lint / Unit | React client build/lint/unit | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `npm run build`, `npm run lint`, `npx vitest run` | 2026-07-08 | Vitest 9 files / 44 tests 통과. Build chunk size warning은 있음 |
-| EV-004 | Client Component Build | Storybook 정적 빌드 | Pass | Gate 4 | 로컬 실행 결과(세션 #082): `npm run build-storybook` | 2026-07-08 | Storybook build 통과. 일부 대형 chunk warning은 있음 |
+| EV-004 | Client Component Build | ~~Storybook 정적 빌드~~ | **Superseded (#116)** | Gate 4 | ~~로컬 실행 결과(세션 #082): `npm run build-storybook`~~ | 2026-07-27 | **ADR-032 로 Storybook 은퇴** — 이 증거 경로는 더 이상 존재하지 않는다(`build-storybook` 스크립트 제거). 2026-07-08 판정 자체는 당시 사실이므로 삭제하지 않고 상태만 갱신한다. **대체 증거 = EV-007**(실앱 브라우저 E2E) — 컴포넌트 단독 렌더가 아니라 실제 조작으로 같은 표면을 덮는다 |
+| EV-007 | Client E2E (Browser) | 실앱 브라우저 E2E — Playwright `npm run e2e` (`solution-serve-test` + vite 기동 전제) | Pass | Gate 4 | 로컬 실행 결과(세션 #116): **48 passed** (setup 1 + seed 1 + spec 46) | 2026-07-27 | **EV-004 대체.** 로그인·기준정보 9뷰·솔루션·레이아웃 편집기·관제·RBAC 읽기전용을 실서버 상대로 조작 검증. 고정 데모 시드(#115 A9)로 실행 간 화면이 결정적 |
 | EV-005 | CI Gate | GitHub Actions client job에 Vitest 추가 | Pass | Gate 4 | `.github/workflows/ci.yml` | 2026-07-08 | client lint/build 외 `npx vitest run`을 CI에 추가 |
 | EV-006 | WASM Build | `probe-world`, `probe-event` wasm-pack build | Deferred | Gate 4 / Gate 5 | `.github/workflows/ci.yml` wasm job | 2026-07-08 | 로컬에는 `wasm-pack` 미설치. CI에서 설치 후 빌드하도록 구성되어 있음 |
 

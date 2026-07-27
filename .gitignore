@@ -42,9 +42,8 @@ NOTICE.md
 # Node.js
 node_modules/
 
-# Vite / Storybook build output
+# Vite build output
 client/dist/
-client/storybook-static/
 
 # Editor (machine-specific rust-analyzer PROTOC path)
 .vscode/

@@ -133,12 +133,9 @@ jobs:
           npm run gen:api:fleet
           git diff --exit-code src/api/generated.ts src/api/generatedFleet.ts
 
-      # The `storybook` vitest project runs component stories in a real
-      # Chromium via @vitest/browser-playwright, so the browser binary must
-      # be provisioned before `vitest run` (the `unit` project alone is node).
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
+      # Unit tests only — node environment, no browser binary needed.
+      # Browser-level UI verification is the Playwright E2E suite against a
+      # running app, not a component catalogue (ADR-032: Storybook retired).
       - name: Test
         run: npx vitest run
 

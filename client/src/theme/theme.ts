@@ -41,7 +41,3 @@ export function createAppTheme(mode: PaletteMode, locale?: Localization): Theme 
   const options = themeOptions(mode);
   return locale ? createTheme(options, locale) : createTheme(options);
 }
-
-/** 기본 라이트 테마 — Storybook 등 하위호환용. */
-const probeTheme = createAppTheme('light');
-export default probeTheme;
