@@ -37,9 +37,11 @@ async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[
 }
 
 test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request, cleanup }) => {
-  const username = `e2e-${Date.now()}`;
+  const username = 'e2e-user';
   // 논리삭제로 끝나는 시나리오라 제품 경로로는 절대 사라지지 않는다.
   cleanup.track('users', username);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
   await expect(page.getByRole('heading', { name: '사용자', exact: true })).toBeVisible();

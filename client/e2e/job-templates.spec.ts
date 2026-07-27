@@ -17,8 +17,10 @@ test('작업 템플릿 CRUD — 골격 검증 게이트 + Primitive 스텝 생�
   request,
   cleanup,
 }) => {
-  const name = `e2e-jt-${Date.now()}`;
+  const name = 'e2e-jt';
   cleanup.track('job-templates', name);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   await page.goto('/master/job-templates');
   await expect(page.getByRole('heading', { name: '작업 템플릿', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -79,9 +81,11 @@ test('작업 템플릿 PackRef 스텝 — 승인된 작업지시서가 셀렉트
   request,
   cleanup,
 }) => {
-  const packName = `e2e-jt-pack-${Date.now()}`;
+  const packName = 'e2e-jt-pack';
   // 승인된 팩은 불변 기록이라 공개 경로로 지울 수 없다(#113 실측 잔재).
   cleanup.track('work-instructions', packName);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 

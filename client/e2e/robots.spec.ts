@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
@@ -13,9 +13,13 @@ import { apiToken, rowByName } from './helpers';
  * 성공 토스트가 겹쳐 쌓이면 텍스트 매칭이 모호해지기 때문(strict 위반 회피).
  */
 
-test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링크', async ({ page, request }) => {
-  const model = `e2e-amr-${Date.now()}`;
-  const serial = `SN-${Date.now()}`;
+test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링크', async ({ page, request, cleanup }) => {
+  const model = 'e2e-amr';
+  const serial = 'e2e-SN-0001';
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  cleanup.track('robot-instances', serial);
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
   await page.goto('/master/robots');
   await expect(page.getByRole('heading', { name: '로봇', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');

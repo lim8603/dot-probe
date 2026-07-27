@@ -20,10 +20,12 @@ test('배경 CRUD — 배너 + 필수 검증 + 생성/편집/삭제 + 값 결속
   request,
   cleanup,
 }) => {
-  const name = `e2e-bg-${Date.now()}`;
+  const name = 'e2e-bg';
   const renamed = `${name}-renamed`;
   cleanup.track('maps', name);
   cleanup.track('maps', renamed);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   await page.goto('/master/backgrounds');
   await expect(page.getByRole('heading', { name: '배경', exact: true })).toBeVisible();
 
@@ -86,9 +88,11 @@ test('배경 임포트 위저드 — DXF 업로드 → 레이어 매핑 → 좌�
   request,
   cleanup,
 }) => {
-  const name = `e2e-import-${Date.now()}`;
+  const name = 'e2e-import';
   // 임포트는 배경 버전 + 타일 자산까지 만든다 — 강제 삭제가 디스크 자산도 회수한다.
   cleanup.track('maps', name);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   const fixture = fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url));
 
   await page.goto('/master/backgrounds');
@@ -176,8 +180,10 @@ test('배경 임포트 위저드 — PNG 는 매핑 단계를 건너뛰고 축�
   request,
   cleanup,
 }) => {
-  const name = `e2e-raster-${Date.now()}`;
+  const name = 'e2e-raster';
   cleanup.track('maps', name);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   const fixture = fileURLToPath(new URL('fixtures/site-plan.png', import.meta.url));
 
   await page.goto('/master/backgrounds');

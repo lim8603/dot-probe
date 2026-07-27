@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { rowByName } from './helpers';
+import { SEED } from './seed-data';
 
 /**
  * 기준정보 2단 마스터-디테일 구조 가드 (#111 — 시안 ↔ 실화면 동기화).
@@ -30,22 +32,29 @@ async function panelBoxes(page: Page) {
 }
 
 const VIEWS = [
-  { path: '/master/robots', label: '로봇' },
-  { path: '/master/users', label: '사용자' },
-  { path: '/master/organizations', label: '조직' },
-  { path: '/master/equipments', label: '장비' },
-  { path: '/master/backgrounds', label: '배경' },
-  { path: '/master/job-templates', label: '작업 템플릿' },
+  // 로봇은 Pattern B — 목록은 **모델**이고 개체(serial)는 우측 상세에 산다.
+  { path: '/master/robots', label: '로봇', seeded: SEED.robotModel },
+  { path: '/master/users', label: '사용자', seeded: SEED.user },
+  { path: '/master/organizations', label: '조직', seeded: SEED.organization },
+  { path: '/master/equipments', label: '장비', seeded: SEED.equipment },
+  { path: '/master/backgrounds', label: '배경', seeded: SEED.map },
+  { path: '/master/job-templates', label: '작업 템플릿', seeded: SEED.jobTemplate },
 ];
 
 for (const view of VIEWS) {
   test(`${view.label} — 상세가 목록 아래가 아니라 옆에 선다`, async ({ page }) => {
     await page.goto(view.path);
 
-    const firstRow = page.locator('.MuiDataGrid-row').first();
-    // 데이터가 없는 뷰는 이 가드의 대상이 아니다 — 빈 상태는 별도 관심사다.
-    if ((await firstRow.count()) === 0) test.skip(true, `${view.label}: 행 없음`);
-    await firstRow.click();
+    // 첫 행이 아니라 **시드된 행**을 고른다 (#115, 이월 A9). 첫 행은 그 머신의
+    // 개발 DB 에 무엇이 들어 있느냐에 달려 있어서, 이 가드가 통과하는지가
+    // 배치가 아니라 데이터에 좌우됐다 — 뷰가 비면 조용히 skip 되어 회귀를
+    // 놓치고, 다른 머신에서는 아예 다른 행을 잰다.
+    const row = rowByName(page, view.seeded);
+    await expect(
+      row,
+      `${view.label}: 시드 행 "${view.seeded}" 이 없다 — seed 프로젝트가 돌았는지 확인`,
+    ).toBeVisible();
+    await row.click();
 
     const { listBox, detailBox } = await panelBoxes(page);
 

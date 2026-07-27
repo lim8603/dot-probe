@@ -12,6 +12,7 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "e2e": "playwright test",
+    "e2e:seed": "playwright test --project=seed",
     "gen:api:fleet": "openapi-typescript ../servers/fleet/openapi.json -o src/api/generatedFleet.ts"
   },
   "dependencies": {

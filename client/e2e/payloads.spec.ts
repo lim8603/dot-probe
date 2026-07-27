@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
@@ -13,10 +13,15 @@ import { apiToken, rowByName } from './helpers';
  * 시 토스트가 겹쳐 쌓이는 strict 위반 회피).
  */
 
-test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 링크', async ({ page, request }) => {
-  const tracked = `e2e-tote-${Date.now()}`;
-  const untracked = `e2e-box-${Date.now()}`;
-  const serial = `PL-${Date.now()}`;
+test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 링크', async ({ page, request, cleanup }) => {
+  const tracked = 'e2e-tote';
+  const untracked = 'e2e-box';
+  const serial = 'e2e-PL-0001';
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  cleanup.track('payload-instances', serial);
+  cleanup.track('payloads', tracked);
+  cleanup.track('payloads', untracked);
+  await cleanup.reclaim();
   await page.goto('/master/payloads');
   // `exact` — 미선택 안내("페이로드를 선택하세요")도 heading 이라 부분일치로는
   // 목록 제목과 구분되지 않는다(#110 2단 마스터-디테일 이후).

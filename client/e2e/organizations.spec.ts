@@ -17,13 +17,15 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
   request,
   cleanup,
 }) => {
-  const name = `e2e-org-${Date.now()}`;
+  const name = 'e2e-org';
   const renamed = `${name}-renamed`;
-  const code = `E2E-${Date.now()}`;
+  const code = 'E2E-ORG';
   // 마지막 단계가 UI 로 지우는 것이 이 테스트의 검증이지만, 그 앞에서 실패하면
   // 조직이 남는다 — 두 이름 모두 등재해 어느 지점에서 멈춰도 치워지게 한다.
   cleanup.track('organizations', name);
   cleanup.track('organizations', renamed);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   await page.goto('/master/organizations');
   await expect(page.getByRole('heading', { name: '조직', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -84,12 +86,14 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
  * 하면 사유와 대안이 뜨고 → 비활성으로 접는다.
  */
 test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 전환', async ({ page, cleanup }) => {
-  const orgName = `e2e-thread-${Date.now()}`;
-  const mapName = `e2e-thread-map-${Date.now()}`;
+  const orgName = 'e2e-thread-org';
+  const mapName = 'e2e-thread-map';
   // 이 테스트는 끝까지 가도 조직을 지우지 못한다(참조가 남아 비활성으로 접는
   // 것이 시나리오다). #112 에서 정확히 이 둘이 개발 DB 에 남았다.
   cleanup.track('organizations', orgName);
   cleanup.track('maps', mapName);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
 
   // ── 조직 생성 ─────────────────────────────────────────────────────────────
   await page.goto('/master/organizations');

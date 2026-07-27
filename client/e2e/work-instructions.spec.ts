@@ -35,9 +35,11 @@ test('작업지시서 — 생성 → 스텝 저장 → 검토 → 승인 → 새
   request,
   cleanup,
 }) => {
-  const name = `e2e-wi-${Date.now()}`;
+  const name = 'e2e-wi';
   // 같은 이름의 family 두 건(Approved 원본 + clone Draft)이 모두 잡힌다.
   cleanup.track('work-instructions', name);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
   const body = '지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다.';
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };

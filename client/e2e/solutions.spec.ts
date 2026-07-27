@@ -17,15 +17,16 @@ import { expect, test } from './fixtures';
  */
 
 test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async ({ page, request, cleanup }) => {
-  const stamp = Date.now();
-  const mapName = `e2e-bg-${stamp}`;
-  const solName = `e2e-sol-${stamp}`;
+  const mapName = 'e2e-sol-bg';
+  const solName = 'e2e-sol';
   const cloneName = `${solName} (복사)`;
   // 라이브가 될 복사본이 이 spec 의 잔재 본체다. 배경은 솔루션이 사라진 뒤에야
   // 지워지므로 순서는 픽스처가 정한다(solutions → maps).
   cleanup.track('solutions', solName);
   cleanup.track('solutions', cloneName);
   cleanup.track('maps', mapName);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
 
   // ── API 시드: 배경 + 월드팩 ───────────────────────────────────────────────
   const token = await apiToken(request);
@@ -139,12 +140,13 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
 });
 
 test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ page, request, cleanup }) => {
-  const stamp = Date.now();
-  const solName = `e2e-force-${stamp}`;
+  const solName = 'e2e-force';
   // 이 테스트는 끝이 Live 다 — 공개 삭제 경로가 없어 매 실행 잔재가 확정이었다.
   cleanup.track('solutions', solName);
-  cleanup.track('maps', `e2e-force-a-${stamp}`);
-  cleanup.track('maps', `e2e-force-b-${stamp}`);
+  cleanup.track('maps', 'e2e-force-a');
+  cleanup.track('maps', 'e2e-force-b');
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
 
   // 정합이 깨진 솔루션을 API 로 시드: 배경 A 의 월드팩을 배경 B 에 핀한다.
   const token = await apiToken(request);
@@ -154,8 +156,8 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
     expect(res.ok()).toBeTruthy();
     return (await res.json()) as { id: string };
   };
-  const mapA = await mkMap(`e2e-force-a-${stamp}`);
-  const mapB = await mkMap(`e2e-force-b-${stamp}`);
+  const mapA = await mkMap('e2e-force-a');
+  const mapB = await mkMap('e2e-force-b');
   const packRes = await request.post(`/api/v1/maps/${mapA.id}/world-packs`, {
     ...auth,
     data: { world_ir: {} },

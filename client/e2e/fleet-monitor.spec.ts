@@ -163,15 +163,16 @@ test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3
 async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const stamp = Date.now();
 
   // 이 시드의 종착지는 **승격 + 실행 중인 라이브**다 — 공개 API 로는 지울 수
   // 없어 실행마다 솔루션 1건 + 배경 1건(+배경 버전·타일)이 개발 DB 에 쌓여
   // 왔다. 이름을 만드는 즉시 등재해, 중간 단계에서 실패해도 치워지게 한다.
-  const mapName = `e2e-live-bg-${stamp}`;
-  const name = `e2e-live-${stamp}`;
+  const mapName = 'e2e-live-bg';
+  const name = 'e2e-live';
   cleanup.track('solutions', name);
   cleanup.track('maps', mapName);
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  await cleanup.reclaim();
 
   const map = (await (
     await request.post('/api/v1/maps', { ...auth, data: { name: mapName } })

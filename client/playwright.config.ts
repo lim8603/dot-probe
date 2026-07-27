@@ -47,12 +47,15 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   // 로그인은 setup 프로젝트에서 1회만 — spec 은 저장된 세션으로 시작한다 (#093).
+  // 이어서 seed 가 고정 데모 데이터를 보장한다 (#115, 이월 A9) — 읽기 spec 과
+  // 브라우저 육안 대조가 "우연히 거기 있는" 개발 데이터에 서지 않게 한다.
   projects: [
     { name: 'setup', testMatch: /auth\.setup\.ts/ },
+    { name: 'seed', testMatch: /seed\.setup\.ts/, dependencies: ['setup'] },
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
-      dependencies: ['setup'],
+      dependencies: ['seed'],
       testMatch: /.*\.spec\.ts/,
     },
   ],

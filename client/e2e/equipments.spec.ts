@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
@@ -10,8 +10,11 @@ import { apiToken, rowByName } from './helpers';
  * 확인 → 편집 시드 → no-schema 타입 폴백(JSON 에디터) ↔ 원본 타입 복원 → 삭제.
  */
 
-test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request }) => {
-  const name = `e2e-charger-${Date.now()}`;
+test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request, cleanup }) => {
+  const name = 'e2e-charger';
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  cleanup.track('equipments', name);
+  await cleanup.reclaim();
   await page.goto('/master/equipments');
   await expect(page.getByRole('heading', { name: '장비', exact: true })).toBeVisible();
 

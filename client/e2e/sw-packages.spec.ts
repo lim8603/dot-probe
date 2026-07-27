@@ -1,5 +1,6 @@
 import { createPrivateKey, sign as edSign } from 'node:crypto';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
@@ -47,12 +48,15 @@ async function serverUsesFixtureKey(request: APIRequestContext): Promise<boolean
   return true;
 }
 
-test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request }) => {
+test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request, cleanup }) => {
   test.skip(
     !(await serverUsesFixtureKey(request)),
     '서버가 E2E 픽스처 OTA_PUBLIC_KEY 로 기동되지 않음 — 파일 헤더 참조',
   );
-  const name = `e2e-pkg-${Date.now()}`;
+  const name = 'e2e-pkg';
+  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  cleanup.track('sw-packages', name);
+  await cleanup.reclaim();
   const fileBytes = Buffer.from(`e2e package payload ${name}`);
 
   await page.goto('/master/sw-packages');
@@ -95,7 +99,7 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
 });
 
 test('SW 패키지 업로드 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({ page }) => {
-  const name = `e2e-badsig-${Date.now()}`;
+  const name = 'e2e-badsig';
   await page.goto('/master/sw-packages');
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');

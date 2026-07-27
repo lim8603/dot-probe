@@ -58,6 +58,10 @@ async function seedSolution(
 ): Promise<Seed> {
   const mapName = `e2e-editor-bg-${label}`;
   const solutionName = `e2e-editor-sol-${label}`;
+  // 이름이 고정되었으므로(#115, 이월 A9) 이전 실행이 죽으며 남긴 동명 행을 먼저
+  // 치운다. afterEach 는 테스트가 실패해도 돌지만 프로세스가 죽으면 못 돈다 —
+  // 이름에 타임스탬프를 붙이던 이유가 그것이었고, 여기서 그 이유를 없앤다.
+  await reclaimByName(request, auth, solutionName, mapName);
   const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: mapName } });
   expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
   const map = (await mapRes.json()) as { id: string };
@@ -96,6 +100,39 @@ async function seedSolution(
   }
 
   return seed;
+}
+
+/**
+ * 이전 실행이 남긴 동명 행을 강제 삭제한다 (#115, 이월 A9).
+ *
+ * 소유 순서가 강제한다 — 솔루션이 배경을 핀하고 있으므로 솔루션을 먼저 지워야
+ * 배경 삭제가 409 로 막히지 않는다. 목록 필터는 `ILIKE '%v%'` 라 **정확 일치
+ * 재필터가 필수**다(#111 SW 버전 계열에서 만난 함정).
+ */
+async function reclaimByName(
+  request: APIRequestContext,
+  auth: { headers: Record<string, string> },
+  solutionName: string,
+  mapName: string,
+): Promise<void> {
+  for (const [entity, field, value] of [
+    ['solutions', 'name', solutionName],
+    ['maps', 'name', mapName],
+  ] as const) {
+    const params = new URLSearchParams({
+      page: '0',
+      page_size: '100',
+      [`filter[${field}]`]: value,
+    });
+    const res = await request.get(`/api/v1/${entity}?${params.toString()}`, auth);
+    if (!res.ok()) continue;
+    const body = (await res.json()) as { items?: Array<Record<string, unknown>> };
+    for (const item of body.items ?? []) {
+      if (item[field] !== value || typeof item.id !== 'string') continue;
+      const del = await request.delete(forceDeletePath(entity, item.id), auth);
+      expect(del.ok(), `reclaim ${entity} "${value}" (${del.status()})`).toBeTruthy();
+    }
+  }
 }
 
 /**
@@ -138,7 +175,7 @@ async function teardownSeed(
 test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
-  const seed = await seedSolution(request, auth, `render-${Date.now()}`, [
+  const seed = await seedSolution(request, auth, 'render', [
     {
       id: 'z1',
       name: '픽존 A',
@@ -209,7 +246,7 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
 test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
-  const seed = await seedSolution(request, auth, `draw-${Date.now()}`);
+  const seed = await seedSolution(request, auth, 'draw');
 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
@@ -256,7 +293,7 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
 test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
-  const seed = await seedSolution(request, auth, `undo-${Date.now()}`, [
+  const seed = await seedSolution(request, auth, 'undo', [
     {
       id: 'z1',
       name: '기존 존',
@@ -309,7 +346,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
 }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
-  const seed = await seedSolution(request, auth, `route-${Date.now()}`);
+  const seed = await seedSolution(request, auth, 'route');
 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
@@ -375,7 +412,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
 test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
-  const seed = await seedSolution(request, auth, `place-${Date.now()}`);
+  const seed = await seedSolution(request, auth, 'place');
 
   await page.goto(`/solutions/${seed.solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
@@ -438,7 +475,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => 
   test('Operator 는 조회만 — 도구 잠금 + 저장 부재 + 서버 403', async ({ page, request }) => {
     const adminToken = await apiToken(request);
     const adminAuth = { headers: { authorization: `Bearer ${adminToken}` } };
-    const seed = await seedSolution(request, adminAuth, `rbac-${Date.now()}`, [
+    const seed = await seedSolution(request, adminAuth, 'rbac', [
       {
         id: 'z1',
         name: '픽존 A',
@@ -453,7 +490,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => 
     ]);
 
     // 예약 사용자명(operator 등)과의 충돌을 피하는 스위트별 prefix 관용구.
-    const username = `e2e-rbac-op-${Date.now()}`;
+    const username = 'e2e-rbac-op';
     const password = 'e2e-rbac-op-pw-1';
     const userRes = await request.post('/api/v1/users', {
       ...adminAuth,

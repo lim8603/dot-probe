@@ -18,11 +18,17 @@ import { apiToken } from './helpers';
  * import { test, expect } from './fixtures';
  *
  * test('...', async ({ page, cleanup }) => {
- *   const name = `e2e-${Date.now()}`;
- *   cleanup.track('users', name);   // 만든 직후 등재 — 실패해도 치워진다
+ *   const name = 'e2e-user';          // 고정 이름 — spec 마다 유일하게 (#115)
+ *   cleanup.track('users', name);     // 만들기 전에 등재 — 실패해도 치워진다
+ *   await cleanup.reclaim();          // 이전 실행이 죽으며 남긴 동명 행을 치운다
  *   ...
  * });
  * ```
+ *
+ * 이름에 `Date.now()` 를 붙이지 않는다 (#115, 이월 A9). 실행마다 이름이 달라지면
+ * 같은 화면을 두 번 봐도 두 번째가 다른 화면이라, 시안 대조와 스크린샷 비교가
+ * 사람 판별에 의존하게 된다. 타임스탬프가 있던 이유(죽은 실행의 잔재가 다음
+ * 실행을 409 로 막는다)는 [`Cleanup.reclaim`] 이 없앤다.
  *
  * 서버가 feature 없이 떠 있으면 강제 삭제가 404 로 조용히 실패하고 우리는
  * 정확히 고치려던 상태로 되돌아간다. 그래서 `auth.setup.ts` 가 착수 전에
@@ -85,6 +91,18 @@ export interface Cleanup {
    * 중간 실패가 그대로 잔재가 된다.
    */
   track(entity: TrackableEntity, name: string): void;
+  /**
+   * 등재된 이름 중 **이전 실행이 남긴 것**을 지금 치운다 (#115, 이월 A9).
+   *
+   * 고정 이름을 쓰는 spec 이 만들기 **전에** 한 번 부른다. teardown 은 테스트가
+   * 실패해도 돌지만 프로세스가 죽거나 서버가 내려가면 못 돈다 — 그때 남은 행이
+   * 다음 실행의 생성을 409 로 막는다. 이름에 타임스탬프를 붙이던 이유가 정확히
+   * 그것이었고, 여기서 그 이유를 없앤다.
+   *
+   * 등재 순서가 아니라 **소유 순서**로 지운다(`run` 과 같은 경로) — 배경보다
+   * 솔루션이 먼저다.
+   */
+  reclaim(): Promise<void>;
   /** 등재분을 지금 치운다(테스트 종료 시 자동 호출되므로 보통 불필요). */
   run(): Promise<void>;
 }
@@ -124,13 +142,9 @@ function createCleanup(request: APIRequestContext): Cleanup {
   const tracked: TrackedItem[] = [];
   let done = false;
 
-  return {
-    track(entity, name) {
-      tracked.push({ entity, name });
-    },
-    async run() {
-      if (done || tracked.length === 0) return;
-      done = true;
+  /** 등재된 이름을 소유 순서로 강제 삭제한다. 없으면 아무 일도 하지 않는다. */
+  async function purge() {
+      if (tracked.length === 0) return;
 
       const token = await apiToken(request);
       const byEntity = new Map<TrackableEntity, Set<string>>();
@@ -158,6 +172,19 @@ function createCleanup(request: APIRequestContext): Cleanup {
       }
       // 정리 실패를 삼키면 우리가 고치려는 그 상태(모르게 쌓임)로 돌아간다.
       expect(failures, `강제 삭제 실패 — 개발 DB 에 잔재가 남았다`).toEqual([]);
+  }
+
+  return {
+    track(entity, name) {
+      tracked.push({ entity, name });
+    },
+    async reclaim() {
+      await purge();
+    },
+    async run() {
+      if (done) return;
+      done = true;
+      await purge();
     },
   };
 }
