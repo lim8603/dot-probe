@@ -122,5 +122,5 @@ const after = psql(`
 console.log(
   `정리 후: 솔루션 ${after[0]} · 배경 ${after[1]} · 사용자 ${after[2]} · 조직 ${after[3]}`,
 );
-console.log('\n주의: 배경 타일 자산(map-storage/maps/<map_id>)은 DB 를 직접 지우면 남는다.');
+console.log('\n주의: 배경 타일 자산(storages/map/maps/<map_id>)은 DB 를 직접 지우면 남는다.');
 console.log('DB 에 없는 디렉터리는 수동으로 지우거나, 배경을 API 로 삭제해 janitor 가 회수하게 하라.');

@@ -51,5 +51,4 @@ client/storybook-static/
 
 # Runtime asset roots — the DB keeps the pointer, the bytes stay local
 # (ADR-028 축 B: MAP_STORAGE_ROOT / OTA_STORAGE_ROOT defaults)
-map-storage/
-ota-storage/
+storages/

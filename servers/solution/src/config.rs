@@ -131,7 +131,7 @@ pub struct OtaConfig {
 }
 
 impl OtaConfig {
-    /// Build from the environment: `OTA_STORAGE_ROOT` (default `./ota-storage`)
+    /// Build from the environment: `OTA_STORAGE_ROOT` (default `./storages/ota`)
     /// and `OTA_PUBLIC_KEY` (64 hex chars = 32-byte Ed25519 public key, required).
     ///
     /// # Errors
@@ -140,7 +140,7 @@ impl OtaConfig {
     /// hex-encoded Ed25519 public key.
     pub fn from_env() -> anyhow::Result<Self> {
         let storage_root = std::env::var("OTA_STORAGE_ROOT")
-            .unwrap_or_else(|_| "./ota-storage".to_owned())
+            .unwrap_or_else(|_| "./storages/ota".to_owned())
             .into();
         let key_hex = std::env::var("OTA_PUBLIC_KEY")
             .context("OTA_PUBLIC_KEY must be set (64 hex chars, Ed25519 public key)")?;
@@ -179,12 +179,12 @@ pub struct MapConfig {
 }
 
 impl MapConfig {
-    /// Build from the environment: `MAP_STORAGE_ROOT` (default `./map-storage`).
+    /// Build from the environment: `MAP_STORAGE_ROOT` (default `./storages/map`).
     #[must_use]
     pub fn from_env() -> Self {
         Self {
             storage_root: std::env::var("MAP_STORAGE_ROOT")
-                .unwrap_or_else(|_| "./map-storage".to_owned())
+                .unwrap_or_else(|_| "./storages/map".to_owned())
                 .into(),
         }
     }
