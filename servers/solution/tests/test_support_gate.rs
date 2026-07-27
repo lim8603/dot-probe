@@ -11,7 +11,7 @@
 //! the accumulation this work exists to stop.
 //!
 //! ```bash
-//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test test_support_gate                      # absence
 //! cargo test -p probe-solution-server --test test_support_gate --features test-support
 //! ```

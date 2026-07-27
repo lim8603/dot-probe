@@ -25,6 +25,218 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
 use tower::ServiceExt as _;
+use uuid::Uuid;
+
+// --- suite namespace (A10) --------------------------------------------------
+
+/// This test binary's namespace.
+///
+/// Cargo names an integration-test crate after its file (`tests/auth.rs` →
+/// `auth`), and `common/mod.rs` compiles *into* that crate, so every binary
+/// gets a distinct value without a single call site passing one in.
+pub const SUITE: &str = env!("CARGO_CRATE_NAME");
+
+/// Mint a name inside this suite's namespace — `t-<suite>-<tag>-<random>`.
+///
+/// Every row a test creates is named through here, and that is the whole point:
+/// [`reclaim`] deletes exactly `t-<suite>-%` and nothing else, so a suite can
+/// never touch a sibling's live fixtures. Test binaries run concurrently
+/// against one database, so a purge matched on anything broader (or a rule like
+/// "delete what the seed does not list") would delete rows another suite is
+/// still using.
+///
+/// Adding a test therefore cannot reintroduce the leak by accident: the only
+/// convenient way to get a name is one this suite already owns.
+#[must_use]
+pub fn name(tag: &str) -> String {
+    format!(
+        "t-{SUITE}-{tag}-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    )
+}
+
+/// A *stable* name inside this suite's namespace — `t-<suite>-<tag>`, no random
+/// part.
+///
+/// For rows that are seeded idempotently (`ON CONFLICT DO UPDATE`) and reused
+/// by every test in the binary, such as the suite's administrator. They must
+/// keep the same name within a run, but they still belong to the namespace so
+/// [`reclaim`] takes them — and, crucially, takes their `audit_log` trail with
+/// them. Leaving the seeds outside the namespace was what kept audit rows
+/// growing even after the randomized users stopped leaking (A10).
+#[must_use]
+pub fn stable_name(tag: &str) -> String {
+    format!("t-{SUITE}-{tag}")
+}
+
+/// The `LIKE` pattern covering this suite's namespace.
+fn suite_pattern() -> String {
+    format!("t-{SUITE}-%")
+}
+
+/// Rows stamped with *who did this*. Mirrors `USER_AUTHORSHIP_STAMPS` in
+/// `src/test_support.rs` — an authorship stamp is not ownership, so the stamp
+/// is nulled and the stamped row survives.
+const USER_AUTHORSHIP_STAMPS: [(&str, &str); 5] = [
+    ("maps", "created_by"),
+    ("map_versions", "created_by"),
+    ("map_version_jobs", "created_by"),
+    ("work_instruction_packs", "approved_by"),
+    ("promotion_gates", "approved_by"),
+];
+
+/// Tables carrying an organization label, detached before the label is dropped
+/// (ADR-030 ④). Mirrors `ORGANIZATION_LABEL_TABLES` in `src/test_support.rs`.
+const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
+    "users",
+    "maps",
+    "robot_instances",
+    "payload_instances",
+    "equipments",
+    "work_instruction_packs",
+    "job_templates",
+    "solutions",
+];
+
+/// Plain tables whose rows this suite owns outright, with the column carrying
+/// the minted name. Instances are identified by serial number, not name —
+/// assuming `name` everywhere is what made the first reclaim blow up on
+/// `robot_instances` (column does not exist), which is the right way for that
+/// mistake to surface.
+const PLAIN_OWNED_TABLES: [(&str, &str); 7] = [
+    ("robot_models", "name"),
+    ("robot_instances", "serial_number"),
+    ("payloads", "name"),
+    ("payload_instances", "serial_number"),
+    ("equipments", "name"),
+    ("job_templates", "name"),
+    ("sw_packages", "name"),
+];
+
+static RECLAIMED: OnceCell<()> = OnceCell::const_new();
+
+/// Reclaim this suite's namespace once per test binary, **before** the first
+/// test runs (A10).
+///
+/// Cleanup runs on the way *in*, not at teardown, deliberately. Rust has no
+/// async `Drop`, so a teardown is an explicit trailing call — and a
+/// `#[tokio::test]` that panics never reaches it. Teardown-based purging
+/// therefore leaks precisely when a run fails, which is when stray rows are
+/// most confusing. Reclaiming on entry is idempotent, survives panics, and
+/// needs nothing from the individual test.
+///
+/// The consequence to expect: the database is **flat, not empty**. After a run
+/// it holds exactly one run's worth of rows, and the next run replaces them —
+/// so the pass criterion is `delta 0` between runs, not `0 rows`.
+///
+/// Deletion order follows ownership, children first, mirroring the cascades in
+/// `src/test_support.rs`. That module is the sibling implementation: it exists
+/// for the browser E2E suite, which is out-of-process and must go over HTTP.
+/// These tests hold the pool directly, so they delete directly and stay
+/// available without the `test-support` feature.
+async fn reclaim(pool: &PgPool) {
+    let p = suite_pattern();
+    let mut tx = pool.begin().await.expect("begin reclaim");
+
+    // Work instruction packs → their steps.
+    sqlx::query(
+        "DELETE FROM instruction_steps WHERE pack_id IN
+           (SELECT id FROM work_instruction_packs WHERE name LIKE $1)",
+    )
+    .bind(&p)
+    .execute(&mut *tx)
+    .await
+    .expect("reclaim instruction_steps");
+
+    // Solutions → overlays + promotion gates. Done before maps, because a
+    // solution pinning a map blocks that map's removal by design.
+    for sql in [
+        "DELETE FROM overlays WHERE solution_id IN (SELECT id FROM solutions WHERE name LIKE $1)",
+        "DELETE FROM promotion_gates WHERE solution_id IN \
+           (SELECT id FROM solutions WHERE name LIKE $1)",
+        "DELETE FROM solutions WHERE name LIKE $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("reclaim solutions");
+    }
+
+    // Maps → render jobs, versions, world packs. On-disk assets under
+    // `map_storage_root()` live in the OS temp directory and are keyed by UUID
+    // or content hash, so they are disposable and not chased here.
+    for sql in [
+        "DELETE FROM map_version_jobs WHERE map_id IN (SELECT id FROM maps WHERE name LIKE $1)",
+        "DELETE FROM map_versions WHERE map_id IN (SELECT id FROM maps WHERE name LIKE $1)",
+        "DELETE FROM world_packs WHERE map_id IN (SELECT id FROM maps WHERE name LIKE $1)",
+    ] {
+        sqlx::query(sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("reclaim map children");
+    }
+
+    // Users: audit rows are *about* the user and go with them; authorship
+    // stamps are about rows that outlive the user and are detached instead.
+    sqlx::query(
+        "DELETE FROM audit_log WHERE user_id IN (SELECT id FROM users WHERE username LIKE $1)",
+    )
+    .bind(&p)
+    .execute(&mut *tx)
+    .await
+    .expect("reclaim audit_log");
+    for (table, column) in USER_AUTHORSHIP_STAMPS {
+        // Table/column names come from the const array above, never from data.
+        let sql = format!(
+            "UPDATE {table} SET {column} = NULL WHERE {column} IN
+               (SELECT id FROM users WHERE username LIKE $1)"
+        );
+        sqlx::query(&sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("detach authorship stamp");
+    }
+
+    // Organization labels are RESTRICT, so detach before dropping the label.
+    for table in ORGANIZATION_LABEL_TABLES {
+        let sql = format!(
+            "UPDATE {table} SET organization_id = NULL WHERE organization_id IN
+               (SELECT id FROM organizations WHERE name LIKE $1)"
+        );
+        sqlx::query(&sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("detach organization label");
+    }
+
+    for sql in [
+        "DELETE FROM work_instruction_packs WHERE name LIKE $1",
+        "DELETE FROM maps WHERE name LIKE $1",
+        "DELETE FROM users WHERE username LIKE $1",
+        "DELETE FROM organizations WHERE name LIKE $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("reclaim owned root rows");
+    }
+    for (table, column) in PLAIN_OWNED_TABLES {
+        // Table/column names come from the const array above, never from data.
+        let sql = format!("DELETE FROM {table} WHERE {column} LIKE $1");
+        sqlx::query(&sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("reclaim plain owned rows");
+    }
+
+    tx.commit().await.expect("commit reclaim");
+}
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -53,6 +265,7 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
     let pool = connect_and_migrate(&url)
         .await
         .expect("connect + migrate test database");
+    RECLAIMED.get_or_init(|| reclaim(&pool)).await;
     let app = build_router(AppState {
         pool: pool.clone(),
         ota,
@@ -207,6 +420,16 @@ pub async fn auth_token() -> String {
     TOKEN.get_or_init(mint_admin_token).await.clone()
 }
 
+/// The administrator this test binary seeds and logs in as.
+///
+/// Namespaced per suite so [`reclaim`] can remove it: a shared fixed name would
+/// be owned by no suite, and the audit trail every test writes under it would
+/// accumulate forever.
+#[must_use]
+pub fn admin_username() -> String {
+    stable_name("admin")
+}
+
 async fn mint_admin_token() -> String {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL set");
     let pool = connect_and_migrate(&url).await.expect("connect + migrate");
@@ -215,11 +438,12 @@ async fn mint_admin_token() -> String {
     let hash = bcrypt::hash("test-admin-pw", 4).expect("hash admin pw");
     sqlx::query(
         "INSERT INTO users (username, password_hash, role)
-         VALUES ('test-admin', $1, 'Administrator')
+         VALUES ($1, $2, 'Administrator')
          ON CONFLICT (username) DO UPDATE
            SET password_hash = EXCLUDED.password_hash, state = 'Active',
                failed_login_count = 0, locked_until = NULL",
     )
+    .bind(admin_username())
     .bind(&hash)
     .execute(&pool)
     .await
@@ -235,7 +459,7 @@ async fn mint_admin_token() -> String {
         &app,
         "POST",
         "/api/v1/auth/login",
-        Some(json!({ "username": "test-admin", "password": "test-admin-pw" })),
+        Some(json!({ "username": admin_username(), "password": "test-admin-pw" })),
         Opts::default(),
     )
     .await;
@@ -248,10 +472,14 @@ async fn mint_admin_token() -> String {
 /// Seed a user with `role` directly (the gated create endpoint is itself under
 /// test in the governance suite) and log in.
 ///
-/// The upsert overwrites `role` on conflict, and test binaries share one
-/// database — use a suite-unique username prefix (`test-gov-*`,
-/// `test-sweep-*`) so one suite can never repoint another's seeded user.
-pub async fn role_token(fx: &Fixture, username: &str, role: &str) -> String {
+/// `tag` is a bare label (`"manager"`, `"operator"`): the username is minted
+/// with [`stable_name`], so it is unique per suite — the upsert overwrites
+/// `role` on conflict and test binaries share one database, so a name two
+/// suites could both pick would let one repoint the other's seeded user
+/// mid-run. Being inside the namespace also means [`reclaim`] takes it and its
+/// audit trail.
+pub async fn role_token(fx: &Fixture, tag: &str, role: &str) -> String {
+    let username = &stable_name(tag);
     let hash = bcrypt::hash("test-role-pw", 4).expect("hash pw");
     sqlx::query(
         "INSERT INTO users (username, password_hash, role)

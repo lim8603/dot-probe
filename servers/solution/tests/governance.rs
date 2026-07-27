@@ -30,14 +30,14 @@ static MANAGER_TOKEN: OnceCell<String> = OnceCell::const_new();
 
 async fn operator_token(fx: &Fixture) -> String {
     OPERATOR_TOKEN
-        .get_or_init(|| common::role_token(fx, "test-gov-operator", "Operator"))
+        .get_or_init(|| common::role_token(fx, "operator", "Operator"))
         .await
         .clone()
 }
 
 async fn manager_token(fx: &Fixture) -> String {
     MANAGER_TOKEN
-        .get_or_init(|| common::role_token(fx, "test-gov-manager", "Manager"))
+        .get_or_init(|| common::role_token(fx, "manager", "Manager"))
         .await
         .clone()
 }
@@ -74,11 +74,21 @@ async fn admin(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Re
 }
 
 /// The seeded admin's user id (for `created_by` / self-delete assertions).
+///
+/// Takes the token first so the seed is guaranteed to have run: tests in a
+/// binary execute concurrently, and this one may reach the lookup before any
+/// admin request has minted it. That was previously hidden by a `test-admin`
+/// row left behind by an earlier run — the accumulation A10 removes was also
+/// masking this ordering dependency.
 async fn admin_user_id(pool: &PgPool) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE username = 'test-admin'")
-        .fetch_one(pool)
-        .await
-        .expect("test-admin exists")
+    let _seeded = common::auth_token().await;
+    sqlx::query_scalar(&format!(
+        "SELECT id FROM users WHERE username = '{}'",
+        common::admin_username()
+    ))
+    .fetch_one(pool)
+    .await
+    .expect("suite admin is seeded")
 }
 
 /// Newest audit actions recorded for one target id.
@@ -172,11 +182,13 @@ async fn solution_operate_tier_and_transition_etag() {
     let manager = manager_token(&fx).await;
 
     // Seed a map + world pack directly (same idiom as lifecycle.rs).
-    let map_id: Uuid =
-        sqlx::query_scalar("INSERT INTO maps (name) VALUES ('gov-tier-map') RETURNING id")
-            .fetch_one(&fx.pool)
-            .await
-            .unwrap();
+    let map_id: Uuid = sqlx::query_scalar(&format!(
+        "INSERT INTO maps (name) VALUES ('{}') RETURNING id",
+        common::name("tier-map")
+    ))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
     let hash = format!("gov-{}", Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
@@ -381,7 +393,7 @@ async fn user_guards_and_audit_trail() {
         "POST",
         "/api/v1/users",
         Some(json!({
-            "username": format!("gov-audit-{}", &Uuid::new_v4().simple().to_string()[..8]),
+            "username": common::name("audit"),
             "password": "gov-audit-pw",
             "role": "Operator"
         })),
@@ -442,7 +454,7 @@ async fn wi_transitions_if_match_and_audit() {
         &fx.app,
         "POST",
         "/api/v1/work-instructions",
-        Some(json!({ "name": "gov-wi", "steps": [] })),
+        Some(json!({ "name": common::name("wi"), "steps": [] })),
     )
     .await;
     assert_eq!(
@@ -672,10 +684,7 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
 
     // 신뢰 peer(127.0.0.1) → XFF 의 비신뢰 홉이 기록된다.
     let trusted_peer = std::net::SocketAddr::from(([127, 0, 0, 1], 5000));
-    let name = format!(
-        "test-ipwire-t-{}",
-        &Uuid::new_v4().simple().to_string()[..8]
-    );
+    let name = common::name("ipwire-t");
     let created = create_as(trusted_peer, name).await;
     assert_eq!(
         created.status,
@@ -693,10 +702,7 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
 
     // 비신뢰 peer → 같은 XFF 는 무시되고 peer 가 기록된다 (스푸핑 차단).
     let untrusted_peer = std::net::SocketAddr::from(([198, 51, 100, 7], 6000));
-    let name = format!(
-        "test-ipwire-u-{}",
-        &Uuid::new_v4().simple().to_string()[..8]
-    );
+    let name = common::name("ipwire-u");
     let created = create_as(untrusted_peer, name).await;
     assert_eq!(
         created.status,
@@ -744,7 +750,7 @@ async fn connect_info_wiring_records_real_socket_peer() {
         .expect("serve");
     });
 
-    let username = format!("test-ipsock-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let username = common::name("ipsock");
     let body = json!({
         "username": username,
         "password": "ipsock-pw-123",

@@ -5,7 +5,7 @@
 //! (so `cargo test --workspace` stays green in environments without a database).
 //!
 //! ```bash
-//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test crud
 //! ```
 
@@ -296,7 +296,7 @@ async fn work_instruction_pack_approval_lifecycle_and_supersede() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let name = format!("wi-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let name = common::name("wi");
 
     // Create Draft with two steps; server computes the hash.
     let (status, v1) = send(
@@ -450,7 +450,7 @@ async fn work_instruction_pack_update_preserves_zone_binding() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let name = format!("wi-zb-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let name = common::name("wi-zb");
 
     // Create a Draft pack WITH a zone_binding.
     let (status, created) = send(

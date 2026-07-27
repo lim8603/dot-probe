@@ -6,10 +6,13 @@
 //! stays green without a database).
 //!
 //! Usernames are randomized because delete is logical (BR-SOL-05) — a fixed
-//! name would stay taken across re-runs.
+//! name would stay taken across re-runs. They are minted by [`common::name`]
+//! so they land in this suite's namespace and the fixture reclaims them on the
+//! next run (A10); building one by hand would leak.
 //!
 //! ```bash
-//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
+//! export PROBE_REQUIRE_DB=1
 //! cargo test -p probe-solution-server --test auth
 //! ```
 
@@ -71,7 +74,7 @@ async fn login_refresh_and_me() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let username = format!("login-{}", Uuid::new_v4());
+    let username = common::name("login");
     let id = create_user(&app, &username, "s3cret-pw", "Operator").await;
 
     // /me without a token -> 401.
@@ -147,7 +150,7 @@ async fn account_locks_after_repeated_failures() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let username = format!("lock-{}", Uuid::new_v4());
+    let username = common::name("lock");
     let id = create_user(&app, &username, "right-pw", "Manager").await;
 
     // for_tests policy locks at 5 consecutive failures. The first four are 401,
@@ -190,7 +193,7 @@ async fn duplicate_username_and_bad_role() {
         return;
     };
     let admin = common::auth_token().await;
-    let username = format!("dup-{}", Uuid::new_v4());
+    let username = common::name("dup");
     let id = create_user(&app, &username, "pw123456", "Developer").await;
 
     // Same username -> unique violation -> 409.
@@ -209,7 +212,7 @@ async fn duplicate_username_and_bad_role() {
         &app,
         "POST",
         "/api/v1/users",
-        Some(json!({ "username": format!("role-{}", Uuid::new_v4()), "password": "pw123456", "role": "Wizard" })),
+        Some(json!({ "username": common::name("role"), "password": "pw123456", "role": "Wizard" })),
         Some(&admin),
     )
     .await;
@@ -220,7 +223,7 @@ async fn duplicate_username_and_bad_role() {
         &app,
         "POST",
         "/api/v1/users",
-        Some(json!({ "username": format!("short-{}", Uuid::new_v4()), "password": "short", "role": "Operator" })),
+        Some(json!({ "username": common::name("short"), "password": "short", "role": "Operator" })),
         Some(&admin),
     )
     .await;
@@ -255,7 +258,7 @@ async fn user_management_requires_auth_and_admin() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // An authenticated non-admin (Operator) cannot create users -> 403.
-    let opname = format!("op-{}", Uuid::new_v4());
+    let opname = common::name("op");
     let op_id = create_user(&app, &opname, "operator-pw", "Operator").await;
     let (status, tokens) = send(
         &app,
@@ -295,7 +298,7 @@ async fn refresh_is_blocked_while_locked() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let username = format!("lockref-{}", Uuid::new_v4());
+    let username = common::name("lockref");
     let id = create_user(&app, &username, "right-pw", "Operator").await;
 
     // Log in first to obtain a valid refresh token.
@@ -350,7 +353,7 @@ async fn update_cannot_revive_deleted_user() {
         return;
     };
     let admin = common::auth_token().await;
-    let username = format!("del-{}", Uuid::new_v4());
+    let username = common::name("del");
     let id = create_user(&app, &username, "pw123456", "Operator").await;
 
     // Logical delete.
@@ -437,7 +440,7 @@ async fn reserved_usernames_are_rejected() {
     }
 
     // Renaming an existing user TO a reserved name is rejected too.
-    let username = format!("rsv-{}", Uuid::new_v4());
+    let username = common::name("rsv");
     let id = create_user(&app, &username, "pw123456", "Operator").await;
     let (status, body) = send(
         &app,

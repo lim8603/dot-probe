@@ -3,7 +3,7 @@
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
 //! ```bash
-//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test lifecycle
 //! ```
 
@@ -896,7 +896,7 @@ async fn promote_requires_administrator_role() {
     let id = &sol.id;
 
     // Seed an Operator and log in as them.
-    let operator_token = common::role_token(&fx, "test-operator", "Operator").await;
+    let operator_token = common::role_token(&fx, "operator", "Operator").await;
 
     let reply = common::request(
         &fx.app,

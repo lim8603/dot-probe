@@ -279,7 +279,7 @@ async fn every_mutation_route_enforces_its_role_tier() {
     let roles = ["Operator", "Manager", "Developer", "Administrator"];
     let mut tokens = Vec::with_capacity(roles.len());
     for role in roles {
-        let username = format!("test-sweep-{}", role.to_lowercase());
+        let username = role.to_lowercase();
         tokens.push(common::role_token(&fx, &username, role).await);
     }
 

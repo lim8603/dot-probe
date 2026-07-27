@@ -87,9 +87,38 @@ collision impossible instead of documenting it.
 - Without the routes the E2E setup project fails on purpose and no spec runs,
   rather than letting the suite pass while quietly filling the database.
 
-Server integration suites take `TEST_DATABASE_URL`; set `PROBE_REQUIRE_DB=1`
-alongside it so a run that forgot the variable fails instead of skipping every
-integration test and reporting green (that happened in #109 and #112).
+### Server integration suites (A10)
+
+They run against **their own database**, never the one you develop against:
+
+```bash
+export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
+export PROBE_REQUIRE_DB=1
+cargo test -p probe-solution-server --tests
+```
+
+`PROBE_REQUIRE_DB=1` makes a run that forgot `TEST_DATABASE_URL` fail instead of
+skipping every integration test and reporting green (that happened in #109 and
+#112). Create the database once with
+`CREATE DATABASE probe_solution_test OWNER probe;` — migrations apply
+themselves on connect.
+
+Two properties hold together, and both are load-bearing:
+
+- **The dev database is never touched.** Pointing `TEST_DATABASE_URL` back at
+  `probe_solution` still works, but then every run leaves rows in the database
+  you browse.
+- **The test database does not grow.** Every row a test creates is named
+  through `common::name` / `common::stable_name`, which puts it in that test
+  binary's namespace (`t-<suite>-…`), and the fixture reclaims exactly that
+  namespace *before* the first test — not at teardown, because a panicking
+  `#[tokio::test]` never reaches a trailing cleanup call. So the database holds
+  one run's worth of rows forever: the criterion is **delta 0 between runs**,
+  not an empty database.
+
+Reclaiming per suite (rather than truncating) is what keeps binaries safe to
+run concurrently — they share one database, so a broader purge would delete a
+sibling suite's live fixtures mid-run.
 
 ### Cleaning up what already accumulated
 

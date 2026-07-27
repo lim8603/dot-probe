@@ -3,7 +3,7 @@
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
 //! ```bash
-//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test ota
 //! ```
 
