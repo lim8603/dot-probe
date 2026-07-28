@@ -4,7 +4,7 @@
 //! gating + energy policy — through **both** runtime paths (ADR-015 Dual-Loop):
 //!
 //! - **Async [`FleetRuntime`]** (production path, one tokio Actor per robot):
-//!   wired to in-process simulated robots ([`SimAdapter`]). The Actor calls the
+//!   wired to in-process simulated robots ([`StubAdapter`]). The Actor calls the
 //!   port's `advance` hook each poll, so these tests exercise the *real*
 //!   physics end-to-end — robots actually move, charge, and finish missions.
 //! - **Sync [`FleetServer`]** (single-threaded decision driver): its tick does
@@ -28,7 +28,7 @@ use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotOperatingMode,
     RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
 };
-use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::{
     FleetRuntime, FleetServer, Mission, MissionSpec, MissionState, RobotSession, Task, TaskDag,
@@ -139,7 +139,7 @@ fn count_event(log: &EventLog, name: &str) -> usize {
         .count()
 }
 
-// ───────────────────────── async E2E (FleetRuntime + SimAdapter) ────────────
+// ───────────────────────── async E2E (FleetRuntime + StubAdapter) ────────────
 
 fn async_runtime(graph: RouteGraph, zones: Vec<Zone>) -> FleetRuntime {
     FleetRuntime::new(
@@ -175,15 +175,26 @@ fn battery_of(rt: &FleetRuntime, id: Uuid) -> f64 {
         .map_or(f64::NAN, |s| s.health.battery)
 }
 
+/// Sim robot config at `(x, y)` with the standard nav caps and `vel` m/s.
+fn sim_cfg(seed: u64, x: f64, y: f64, vel: f64) -> StubAdapterConfig {
+    StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), seed)
+        .with_position(x, y, 0.0)
+        .with_max_velocity(vel)
+}
+
+/// Register a simulated robot on the runtime, returning its id.
+fn register_sim(rt: &mut FleetRuntime, cfg: StubAdapterConfig) -> Uuid {
+    let robot_id = cfg.robot_id;
+    rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(cfg))));
+    robot_id
+}
+
 #[tokio::test]
 async fn async_nav_mission_completes_with_zone_grants() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
 
-    let cfg = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
-        .with_position(0.0, 0.0, 0.0)
-        .with_max_velocity(8.0);
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(cfg))));
+    register_sim(&mut rt, sim_cfg(7, 0.0, 0.0, 8.0));
     rt.submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("submit mission");
 
@@ -214,13 +225,12 @@ async fn async_charge_cycle_completes() {
 
     // Idle robot starting at 20% SoC and NO mission → the fleet sends it to the
     // dock, charges it to target, then releases the charger.
-    let cfg = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
-        .with_position(0.0, 0.0, 0.0)
-        .with_max_velocity(8.0)
-        .with_initial_battery(0.2)
-        .with_charge_rate(0.005);
-    let robot_id = cfg.robot_id;
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(cfg))));
+    let robot_id = register_sim(
+        &mut rt,
+        sim_cfg(8, 0.0, 0.0, 8.0)
+            .with_initial_battery(0.2)
+            .with_charge_rate(0.005),
+    );
 
     let charged = drive_until(&mut rt, 400, |rt| {
         count_event(rt.event_log(), "ChargingCompleted") > 0
@@ -256,21 +266,17 @@ async fn async_mission_and_charge_run_together() {
         .with_energy_policy(0.25, 0.9);
 
     // Robot 1: healthy, runs a nav mission A→B.
-    let m_cfg = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
-        .with_position(0.0, 0.0, 0.0)
-        .with_max_velocity(8.0);
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(m_cfg))));
+    register_sim(&mut rt, sim_cfg(7, 0.0, 0.0, 8.0));
     rt.submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("submit mission");
 
     // Robot 2: 20% SoC, no mission → fleet-managed charge at the dock.
-    let c_cfg = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
-        .with_position(0.0, 1.0, 0.0)
-        .with_max_velocity(8.0)
-        .with_initial_battery(0.2)
-        .with_charge_rate(0.005);
-    let charge_id = c_cfg.robot_id;
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(c_cfg))));
+    let charge_id = register_sim(
+        &mut rt,
+        sim_cfg(8, 0.0, 1.0, 8.0)
+            .with_initial_battery(0.2)
+            .with_charge_rate(0.005),
+    );
 
     let both_done = drive_until(&mut rt, 400, |rt| {
         count_event(rt.event_log(), "MissionCompleted") > 0
@@ -294,14 +300,8 @@ async fn async_two_robots_contend_a_zone_and_both_complete() {
     // Both start at A and diverge after the shared middle zone ZM: robot 1 → B,
     // robot 2 → the dock node D. They contend ZM (one waits) but never share a
     // destination zone, so both complete with no deadlock.
-    let r1 = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 11)
-        .with_position(0.0, 0.0, 0.0)
-        .with_max_velocity(8.0);
-    let r2 = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 12)
-        .with_position(0.0, 1.0, 0.0)
-        .with_max_velocity(8.0);
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(r1))));
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(r2))));
+    register_sim(&mut rt, sim_cfg(11, 0.0, 0.0, 8.0));
+    register_sim(&mut rt, sim_cfg(12, 0.0, 1.0, 8.0));
     rt.submit_mission(nav_mission("B", 20.0, 0.0)).expect("m1");
     rt.submit_mission(nav_mission("D", 10.0, 8.0)).expect("m2");
 
@@ -323,10 +323,8 @@ async fn async_cancel_mission_marks_cancelled() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
 
-    let cfg = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
-        .with_position(0.0, 0.0, 0.0)
-        .with_max_velocity(2.0); // slow so it is still in-flight when cancelled
-    rt.register_robot(RobotSession::new(Box::new(SimAdapter::new(cfg))));
+    // Slow so it is still in-flight when cancelled.
+    register_sim(&mut rt, sim_cfg(7, 0.0, 0.0, 2.0));
 
     let mission = nav_mission("B", 20.0, 0.0);
     let mission_id = mission.id();
@@ -448,18 +446,48 @@ fn idle_at(robot_id: Uuid, x: f64, y: f64, battery: f64) -> RobotStateUpdated {
     state
 }
 
+/// Register a scripted robot and report it idle at `(x, y)` with `battery`.
+fn scripted_robot(server: &mut FleetServer, x: f64, y: f64, battery: f64) -> (Uuid, PortHandles) {
+    let robot_id = Uuid::new_v4();
+    let (port, handles) = scripted_port(robot_id, nav_caps());
+    server.register_robot(RobotSession::new(Box::new(port)));
+    handles
+        .state_tx
+        .send(idle_at(robot_id, x, y, battery))
+        .unwrap();
+    (robot_id, handles)
+}
+
+impl PortHandles {
+    fn started(&self, robot_id: Uuid, task_id: Uuid) {
+        self.event_tx
+            .send(RobotTaskEvent::TaskStarted { robot_id, task_id })
+            .unwrap();
+    }
+    fn completed(&self, robot_id: Uuid, task_id: Uuid) {
+        self.event_tx
+            .send(RobotTaskEvent::TaskCompleted { robot_id, task_id })
+            .unwrap();
+    }
+    /// The first task the server dispatched to this robot.
+    fn first_dispatched(&self) -> TaskSpec {
+        self.dispatched.lock().unwrap()[0].clone()
+    }
+    fn pause_count(&self) -> usize {
+        self.interrupts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|i| matches!(i, Interrupt::Pause))
+            .count()
+    }
+}
+
 #[test]
 fn sync_mission_completes_through_ticks() {
     let (graph, zones) = line_world();
-    let robot_id = Uuid::new_v4();
-    let (port, handles) = scripted_port(robot_id, nav_caps());
     let mut server = sync_server(graph, zones);
-    server.register_robot(RobotSession::new(Box::new(port)));
-
-    handles
-        .state_tx
-        .send(idle_at(robot_id, 0.0, 0.0, 1.0))
-        .unwrap();
+    let (robot_id, handles) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
 
     let mission = nav_mission("B", 20.0, 0.0);
     let mission_id = mission.id();
@@ -469,24 +497,12 @@ fn sync_mission_completes_through_ticks() {
     let report = server.tick();
     assert_eq!(report.allocations, 1);
     assert_eq!(report.dispatched, 1);
-    let task_uuid = handles.dispatched.lock().unwrap()[0].task_id;
+    let task_uuid = handles.first_dispatched().task_id;
 
     // Robot reports it started then completed the task.
-    handles
-        .event_tx
-        .send(RobotTaskEvent::TaskStarted {
-            robot_id,
-            task_id: task_uuid,
-        })
-        .unwrap();
+    handles.started(robot_id, task_uuid);
     server.tick();
-    handles
-        .event_tx
-        .send(RobotTaskEvent::TaskCompleted {
-            robot_id,
-            task_id: task_uuid,
-        })
-        .unwrap();
+    handles.completed(robot_id, task_uuid);
     let report = server.tick();
     assert_eq!(report.missions_completed, 1);
 
@@ -502,29 +518,16 @@ fn sync_mission_completes_through_ticks() {
 #[test]
 fn sync_cancel_mission_interrupts_robot_and_marks_cancelled() {
     let (graph, zones) = line_world();
-    let robot_id = Uuid::new_v4();
-    let (port, handles) = scripted_port(robot_id, nav_caps());
     let mut server = sync_server(graph, zones);
-    server.register_robot(RobotSession::new(Box::new(port)));
+    let (robot_id, handles) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
 
-    handles
-        .state_tx
-        .send(idle_at(robot_id, 0.0, 0.0, 1.0))
-        .unwrap();
     let mission = nav_mission("B", 20.0, 0.0);
     let mission_id = mission.id();
     server.submit_mission(mission).expect("submit");
 
     // Dispatch the task and mark it in-flight.
     server.tick();
-    let task_uuid = handles.dispatched.lock().unwrap()[0].task_id;
-    handles
-        .event_tx
-        .send(RobotTaskEvent::TaskStarted {
-            robot_id,
-            task_id: task_uuid,
-        })
-        .unwrap();
+    handles.started(robot_id, handles.first_dispatched().task_id);
     server.tick();
 
     server.cancel_mission(mission_id.as_uuid()).expect("cancel");
@@ -550,18 +553,12 @@ fn sync_cancel_mission_interrupts_robot_and_marks_cancelled() {
 #[test]
 fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
     let (graph, zones) = line_world();
-    let robot_id = Uuid::new_v4();
-    let (port, handles) = scripted_port(robot_id, nav_caps());
     let mut server = sync_server(graph, zones)
         .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
         .with_energy_policy(0.25, 0.9);
-    server.register_robot(RobotSession::new(Box::new(port)));
 
     // Idle robot at A with 20% battery (< 0.25 low threshold) and no mission.
-    handles
-        .state_tx
-        .send(idle_at(robot_id, 0.0, 0.0, 0.2))
-        .unwrap();
+    let (_, handles) = scripted_robot(&mut server, 0.0, 0.0, 0.2);
 
     let report = server.tick();
 
@@ -570,7 +567,7 @@ fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
         report.dispatched, 1,
         "low-SoC robot should be sent to charge"
     );
-    let spec = handles.dispatched.lock().unwrap()[0].clone();
+    let spec = handles.first_dispatched();
     assert_eq!(spec.task_type, "navigate");
     assert_eq!(
         spec.target.as_deref(),
@@ -587,18 +584,12 @@ fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
 #[test]
 fn sync_healthy_robot_is_not_sent_to_charge() {
     let (graph, zones) = line_world();
-    let robot_id = Uuid::new_v4();
-    let (port, handles) = scripted_port(robot_id, nav_caps());
     let mut server = sync_server(graph, zones)
         .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
         .with_energy_policy(0.25, 0.9);
-    server.register_robot(RobotSession::new(Box::new(port)));
 
     // 80% battery — well above the low threshold, no mission.
-    handles
-        .state_tx
-        .send(idle_at(robot_id, 0.0, 0.0, 0.8))
-        .unwrap();
+    let (_, handles) = scripted_robot(&mut server, 0.0, 0.0, 0.8);
 
     let report = server.tick();
     assert_eq!(report.dispatched, 0);
@@ -612,17 +603,11 @@ fn sync_healthy_robot_is_not_sent_to_charge() {
 #[test]
 fn sync_two_robots_contend_a_zone_one_waits() {
     let (graph, zones) = line_world();
-    let r1 = Uuid::new_v4();
-    let r2 = Uuid::new_v4();
-    let (p1, h1) = scripted_port(r1, nav_caps());
-    let (p2, h2) = scripted_port(r2, nav_caps());
     let mut server = sync_server(graph, zones);
-    server.register_robot(RobotSession::new(Box::new(p1)));
-    server.register_robot(RobotSession::new(Box::new(p2)));
 
     // Robot 1 at A heads A→M→B; robot 2 at B heads B→M→A. They contend ZM.
-    h1.state_tx.send(idle_at(r1, 0.0, 0.0, 1.0)).unwrap();
-    h2.state_tx.send(idle_at(r2, 20.0, 0.0, 1.0)).unwrap();
+    let (_, h1) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
+    let (_, h2) = scripted_robot(&mut server, 20.0, 0.0, 1.0);
     server
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("m1");
@@ -638,21 +623,13 @@ fn sync_two_robots_contend_a_zone_one_waits() {
     // Tick 2: both routed and want the middle zone ZM → the basic manager grants
     // the first robot (r1) and pauses the second (r2).
     server.tick();
-    let pause_count = |h: &PortHandles| {
-        h.interrupts
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|i| matches!(i, Interrupt::Pause))
-            .count()
-    };
     assert_eq!(
-        pause_count(&h1),
+        h1.pause_count(),
         0,
         "granted robot (r1) should not be paused"
     );
     assert_eq!(
-        pause_count(&h2),
+        h2.pause_count(),
         1,
         "waiting robot (r2) should be paused once"
     );
