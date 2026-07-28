@@ -426,6 +426,24 @@ impl FleetRuntime {
         self.core.charging_robots()
     }
 
+    /// The planned node chain for a robot's in-flight routed task (B11 fanout).
+    #[must_use]
+    pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {
+        self.core.route_of(robot_id)
+    }
+
+    /// The robot each charge station is working for, keyed by charger id.
+    #[must_use]
+    pub fn charger_occupants(&self) -> std::collections::HashMap<String, Uuid> {
+        self.core.charger_occupants()
+    }
+
+    /// Zone occupancy/reservation states for the fanout (B11).
+    #[must_use]
+    pub fn zone_states(&self, positions: &[(Uuid, f64, f64)]) -> Vec<crate::fleet_core::ZoneState> {
+        self.core.zone_states(positions)
+    }
+
     /// Active missions.
     #[must_use]
     pub fn missions(&self) -> &[Mission] {

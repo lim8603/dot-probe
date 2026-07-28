@@ -106,6 +106,19 @@ impl WorldContext {
     }
 }
 
+/// One zone's live occupancy/reservation, as [`FleetCore::zone_states`]
+/// reports it for the fanout (B11). Domain-side shape — `wire::ZoneLive` is the
+/// client-facing mirror assembled in `serve`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneState {
+    /// World/overlay zone id.
+    pub zone_id: String,
+    /// Robots physically inside the polygon (재실).
+    pub occupants: Vec<Uuid>,
+    /// Robots granted entry that have not crossed in yet (예약).
+    pub reserved: Vec<Uuid>,
+}
+
 /// Producer label for emitted events.
 const PRODUCER: &str = "fleet";
 
@@ -346,6 +359,67 @@ impl FleetCore {
     #[must_use]
     pub fn charging_robots(&self) -> Vec<Uuid> {
         self.charge_assignments.keys().copied().collect()
+    }
+
+    /// The planned node chain for a robot's in-flight routed task (B11 fanout).
+    #[must_use]
+    pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {
+        self.routes.get(&robot_id).map(Vec::as_slice)
+    }
+
+    /// The robot each charge station is currently working for (reserved,
+    /// docking, charging or releasing), keyed by charger id (B11 fanout).
+    #[must_use]
+    pub fn charger_occupants(&self) -> HashMap<String, Uuid> {
+        self.charge_assignments
+            .iter()
+            .map(|(robot_id, a)| (a.charger.to_string(), *robot_id))
+            .collect()
+    }
+
+    /// Zone occupancy/reservation per configured zone (B11 fanout).
+    ///
+    /// 재실 = the robot's pose is inside the polygon. 예약 = traffic granted the
+    /// robot entry (`last_grant`) but its pose has not crossed in yet. Zones
+    /// with neither are omitted — "empty" is the reader's default, so the frame
+    /// scales with activity rather than layout size. No world → empty.
+    #[must_use]
+    pub fn zone_states(&self, positions: &[(Uuid, f64, f64)]) -> Vec<ZoneState> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let mut states: Vec<ZoneState> = Vec::new();
+        let mut push = |zone_id: &str, robot_id: Uuid, reserved: bool| {
+            let index = states
+                .iter()
+                .position(|s| s.zone_id == zone_id)
+                .unwrap_or_else(|| {
+                    states.push(ZoneState {
+                        zone_id: zone_id.to_string(),
+                        occupants: Vec::new(),
+                        reserved: Vec::new(),
+                    });
+                    states.len() - 1
+                });
+            let state = &mut states[index];
+            if reserved {
+                state.reserved.push(robot_id);
+            } else {
+                state.occupants.push(robot_id);
+            }
+        };
+        for &(robot_id, x, y) in positions {
+            let current = world.zone_of(x, y);
+            if let Some(zone_id) = current {
+                push(zone_id, robot_id, false);
+            }
+            if let Some(granted) = self.last_grant.get(&robot_id)
+                && current != Some(granted.as_str())
+            {
+                push(granted, robot_id, true);
+            }
+        }
+        states
     }
 
     /// Set the energy-policy `SoC` thresholds: charge an idle robot at or below
@@ -1024,8 +1098,22 @@ impl FleetCore {
         };
         if let Ok(plan) = self.planner.plan(&req) {
             self.routes.insert(robot_id, plan.waypoints.clone());
+            // The node-id chain is the fleet-side truth (per-hop gating, B11
+            // fanout); the coordinate chain rides along for adapters that can
+            // follow waypoints (the stub sim, B11) — ids alone are useless to a
+            // robot that has no world to resolve them against.
+            let points: Vec<[f64; 2]> = {
+                let world = self.world.as_ref().expect("routed with a world");
+                plan.waypoints
+                    .iter()
+                    .filter_map(|id| world.graph.get_node(id))
+                    .map(|n| [n.position.x, n.position.y])
+                    .collect()
+            };
             spec.parameters
                 .insert("route".to_string(), serde_json::json!(plan.waypoints));
+            spec.parameters
+                .insert("route_points".to_string(), serde_json::json!(points));
         }
         spec
     }

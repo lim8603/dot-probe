@@ -84,6 +84,12 @@ pub struct RobotLive {
     pub current_task: Option<Uuid>,
     /// Roster status the console groups by.
     pub status: RobotStatus,
+    /// Planned route as the node-id chain the fleet routed for the in-flight
+    /// task (B11). Empty when the robot has no routed task. The console joins
+    /// the ids against the live solution's overlay nodes to draw the dashed
+    /// planned path — coordinates deliberately do not ride here, so the wire
+    /// and the screen share one geometry source (the overlay).
+    pub route: Vec<String>,
 }
 
 impl RobotLive {
@@ -111,7 +117,16 @@ impl RobotLive {
             battery: snapshot.health.battery,
             current_task: snapshot.current_task,
             status: roster_status(snapshot, charging),
+            route: Vec::new(),
         }
+    }
+
+    /// Attach the planned node chain (builder form so the snapshot path and its
+    /// tests stay unchanged — a robot without a routed task simply keeps `[]`).
+    #[must_use]
+    pub fn with_route(mut self, route: Vec<String>) -> Self {
+        self.route = route;
+        self
     }
 }
 
@@ -365,6 +380,35 @@ pub struct MissionLive {
     pub completed_tasks: u32,
 }
 
+/// One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
+/// §3.2.1). Only zones with an occupant or a reservation ride the frame — an
+/// absent zone id means "empty", so the per-tick payload stays proportional to
+/// activity, not to layout size.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct ZoneLive {
+    /// Overlay/world zone id (the console joins it against the live solution's
+    /// overlay zones).
+    pub zone_id: String,
+    /// Robots physically inside the zone polygon (재실).
+    pub occupants: Vec<Uuid>,
+    /// Robots granted entry by traffic that have not physically crossed yet
+    /// (예약).
+    pub reserved: Vec<Uuid>,
+}
+
+/// One charge station's live state for the console's 장비 상태 색상 (B11).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct ChargerLive {
+    /// Charger id — matches the overlay equipment id when the runner built its
+    /// stations from the same world IR (`WORLD_IR_PATH`).
+    pub charger_id: String,
+    /// `ChargerStatus` discriminant name (`Available` / `Reserved` / `Charging`
+    /// / `Fault` / `Offline`).
+    pub status: String,
+    /// The robot this station is reserved for or charging, if any.
+    pub robot_id: Option<Uuid>,
+}
+
 /// A per-tick fanout update broadcast to WebSocket clients.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct FleetUpdate {
@@ -376,6 +420,11 @@ pub struct FleetUpdate {
     pub events: Vec<FleetEvent>,
     /// Missions that are still running (`fleet.missions`).
     pub missions: Vec<MissionLive>,
+    /// Occupied/reserved zones this tick (B11). Empty when no world is
+    /// configured.
+    pub zones: Vec<ZoneLive>,
+    /// Registered charge stations (B11). Empty when the runner has none.
+    pub chargers: Vec<ChargerLive>,
 }
 
 #[cfg(test)]

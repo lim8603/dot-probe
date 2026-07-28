@@ -144,6 +144,8 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
             robots: vec![],
             events: vec![],
             missions: vec![],
+            zones: vec![],
+            chargers: vec![],
         })
         .expect("a subscriber exists");
     let frame = tokio::time::timeout(Duration::from_secs(2), stream.next())

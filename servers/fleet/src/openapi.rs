@@ -26,7 +26,9 @@ use crate::wire;
         wire::RobotStatus,
         wire::FleetEvent,
         wire::EventCategory,
-        wire::MissionLive
+        wire::MissionLive,
+        wire::ZoneLive,
+        wire::ChargerLive
     ))
 )]
 pub struct ApiDoc;
@@ -47,6 +49,8 @@ mod tests {
             "FleetEvent",
             "EventCategory",
             "MissionLive",
+            "ZoneLive",
+            "ChargerLive",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }

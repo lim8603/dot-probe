@@ -12,6 +12,32 @@
   "paths": {},
   "components": {
     "schemas": {
+      "ChargerLive": {
+        "type": "object",
+        "description": "One charge station's live state for the console's 장비 상태 색상 (B11).",
+        "required": [
+          "charger_id",
+          "status"
+        ],
+        "properties": {
+          "charger_id": {
+            "type": "string",
+            "description": "Charger id — matches the overlay equipment id when the runner built its\nstations from the same world IR (`WORLD_IR_PATH`)."
+          },
+          "robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The robot this station is reserved for or charging, if any."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ChargerStatus` discriminant name (`Available` / `Reserved` / `Charging`\n/ `Fault` / `Offline`)."
+          }
+        }
+      },
       "EventCategory": {
         "type": "string",
         "description": "Which timeline lane an event belongs to — the console's filter chips\n(전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).",
@@ -90,9 +116,18 @@
           "sim_time_ms",
           "robots",
           "events",
-          "missions"
+          "missions",
+          "zones",
+          "chargers"
         ],
         "properties": {
+          "chargers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChargerLive"
+            },
+            "description": "Registered charge stations (B11). Empty when the runner has none."
+          },
           "events": {
             "type": "array",
             "items": {
@@ -119,6 +154,13 @@
             "format": "int64",
             "description": "Simulated time after the tick (ms).",
             "minimum": 0
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZoneLive"
+            },
+            "description": "Occupied/reserved zones this tick (B11). Empty when no world is\nconfigured."
           }
         }
       },
@@ -168,7 +210,8 @@
           "mode",
           "health",
           "battery",
-          "status"
+          "status",
+          "route"
         ],
         "properties": {
           "battery": {
@@ -200,6 +243,13 @@
             "type": "string",
             "format": "uuid",
             "description": "Runtime robot id."
+          },
+          "route": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Planned route as the node-id chain the fleet routed for the in-flight\ntask (B11). Empty when the robot has no routed task. The console joins\nthe ids against the live solution's overlay nodes to draw the dashed\nplanned path — coordinates deliberately do not ride here, so the wire\nand the screen share one geometry source (the overlay)."
           },
           "serial_number": {
             "type": [
@@ -244,6 +294,37 @@
           "Fault",
           "Offline"
         ]
+      },
+      "ZoneLive": {
+        "type": "object",
+        "description": "One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`\n§3.2.1). Only zones with an occupant or a reservation ride the frame — an\nabsent zone id means \"empty\", so the per-tick payload stays proportional to\nactivity, not to layout size.",
+        "required": [
+          "zone_id",
+          "occupants",
+          "reserved"
+        ],
+        "properties": {
+          "occupants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Robots physically inside the zone polygon (재실)."
+          },
+          "reserved": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Robots granted entry by traffic that have not physically crossed yet\n(예약)."
+          },
+          "zone_id": {
+            "type": "string",
+            "description": "Overlay/world zone id (the console joins it against the live solution's\noverlay zones)."
+          }
+        }
       }
     }
   }

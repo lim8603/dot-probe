@@ -216,33 +216,8 @@ pub fn spawn_fleet_loop(
             }
             emitted = events.len();
 
-            // The charge cycle lives in the core, not in a robot's reported
-            // state, so the roster status has to be joined here.
-            let charging: std::collections::HashSet<Uuid> =
-                runtime.charging_robots().into_iter().collect();
-            let robots = runtime
-                .robot_snapshots_with_serial()
-                .into_iter()
-                .map(|(snapshot, serial)| {
-                    let is_charging = charging.contains(&snapshot.robot_id);
-                    RobotLive::from_snapshot(&snapshot, serial, is_charging)
-                })
-                .collect();
-
-            let missions = runtime
-                .missions()
-                .iter()
-                .filter(|m| !m.state().is_terminal())
-                .map(mission_live)
-                .collect();
-
             // Err only means no subscribers — fine.
-            let _ = updates.send(FleetUpdate {
-                sim_time_ms: report.sim_time_ms,
-                robots,
-                events: fresh,
-                missions,
-            });
+            let _ = updates.send(build_update(&runtime, report.sim_time_ms, fresh));
         }
 
         // Graceful: stop every Actor before the task ends.
@@ -252,6 +227,70 @@ pub fn spawn_fleet_loop(
     FleetServerHandle {
         commands: cmd_tx,
         updates: upd_tx,
+    }
+}
+
+/// Assemble one tick's fanout frame from the runtime's current state.
+///
+/// One function so every lane reads the **same instant**: robot poses, the
+/// zone occupancy computed from those same poses (a second read could show a
+/// robot outside the zone its marker stands in), the charge-cycle join, and
+/// each robot's planned route (B11).
+fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent>) -> FleetUpdate {
+    // The charge cycle lives in the core, not in a robot's reported state, so
+    // the roster status has to be joined here.
+    let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
+    let snapshots = runtime.robot_snapshots_with_serial();
+    let positions: Vec<(Uuid, f64, f64)> = snapshots
+        .iter()
+        .map(|(s, _)| (s.robot_id, s.x, s.y))
+        .collect();
+    let robots = snapshots
+        .into_iter()
+        .map(|(snapshot, serial)| {
+            let is_charging = charging.contains(&snapshot.robot_id);
+            let route = runtime
+                .route_of(snapshot.robot_id)
+                .map(<[String]>::to_vec)
+                .unwrap_or_default();
+            RobotLive::from_snapshot(&snapshot, serial, is_charging).with_route(route)
+        })
+        .collect();
+
+    let missions = runtime
+        .missions()
+        .iter()
+        .filter(|m| !m.state().is_terminal())
+        .map(mission_live)
+        .collect();
+
+    let zones = runtime
+        .zone_states(&positions)
+        .into_iter()
+        .map(|z| crate::wire::ZoneLive {
+            zone_id: z.zone_id,
+            occupants: z.occupants,
+            reserved: z.reserved,
+        })
+        .collect();
+    let occupants = runtime.charger_occupants();
+    let chargers = runtime
+        .charger_readouts()
+        .into_iter()
+        .map(|(id, readout)| crate::wire::ChargerLive {
+            robot_id: occupants.get(id.as_str()).copied(),
+            charger_id: id.0,
+            status: format!("{:?}", readout.status),
+        })
+        .collect();
+
+    FleetUpdate {
+        sim_time_ms,
+        robots,
+        events,
+        missions,
+        zones,
+        chargers,
     }
 }
 
