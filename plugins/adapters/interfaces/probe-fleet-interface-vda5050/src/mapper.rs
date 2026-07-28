@@ -88,45 +88,33 @@ pub fn interrupt_to_instant_actions(
     interrupt: &Interrupt,
     header: Vda5050Header,
 ) -> Vda5050InstantActions {
-    let action = match interrupt {
-        Interrupt::CancelTask { task_id } => Vda5050Action {
-            action_type: "cancelOrder".into(),
-            action_id: format!("IA-cancel-{}", &task_id.to_string()[..8]),
-            blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
-        },
-        Interrupt::Pause => Vda5050Action {
-            action_type: "startPause".into(),
-            action_id: "IA-pause".into(),
-            blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
-        },
-        Interrupt::Resume => Vda5050Action {
-            action_type: "stopPause".into(),
-            action_id: "IA-resume".into(),
-            blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
-        },
-        Interrupt::EmergencyStop => Vda5050Action {
-            action_type: "emergencyStop".into(),
-            action_id: "IA-estop".into(),
-            blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
-        },
+    // VDA5050 keys `actionStates` by `actionId`, so a repeated interrupt with
+    // a reused id (two Pauses in one connection) can be silently deduplicated
+    // by the vehicle — every emission mints a fresh id.
+    let nonce = Uuid::new_v4().simple().to_string();
+    let nonce = &nonce[..8];
+    let (action_type, action_id) = match interrupt {
+        Interrupt::CancelTask { task_id } => (
+            "cancelOrder",
+            format!("IA-cancel-{}-{nonce}", &task_id.to_string()[..8]),
+        ),
+        Interrupt::Pause => ("startPause", format!("IA-pause-{nonce}")),
+        Interrupt::Resume => ("stopPause", format!("IA-resume-{nonce}")),
+        Interrupt::EmergencyStop => ("emergencyStop", format!("IA-estop-{nonce}")),
         // `Interrupt` is `#[non_exhaustive]` (ADR-019 semver): an interrupt
         // this mapper does not know cannot be expressed as a specific VDA5050
         // action — pause the vehicle (fail-safe) rather than drop it.
-        _ => Vda5050Action {
-            action_type: "startPause".into(),
-            action_id: "IA-unknown-interrupt".into(),
-            blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
-        },
+        _ => ("startPause", format!("IA-unknown-interrupt-{nonce}")),
     };
 
     Vda5050InstantActions {
         header,
-        instant_actions: vec![action],
+        instant_actions: vec![Vda5050Action {
+            action_type: action_type.into(),
+            action_id,
+            blocking_type: BlockingType::Hard,
+            action_parameters: vec![],
+        }],
     }
 }
 
@@ -297,6 +285,18 @@ mod tests {
             let ia = interrupt_to_instant_actions(&interrupt, sample_header());
             assert_eq!(ia.instant_actions[0].action_type, expected_type);
         }
+    }
+
+    #[test]
+    fn instant_action_ids_unique_per_emission() {
+        // A vehicle keys actionStates by actionId — a second Pause reusing the
+        // first one's id can be swallowed as a duplicate.
+        let a = interrupt_to_instant_actions(&Interrupt::Pause, sample_header());
+        let b = interrupt_to_instant_actions(&Interrupt::Pause, sample_header());
+        assert_ne!(
+            a.instant_actions[0].action_id,
+            b.instant_actions[0].action_id
+        );
     }
 
     // ── Operating Mode Conversion ───────────────────────────────────
