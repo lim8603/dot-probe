@@ -15,7 +15,7 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
-import { type EditStep, type StepKind, isStepValid } from './jobTemplateMeta';
+import { type SkeletonStep, type StepKind, isStepValid } from './jobTemplateMeta';
 
 export interface PackOption {
   id: string;
@@ -23,8 +23,8 @@ export interface PackOption {
 }
 
 interface Props {
-  steps: EditStep[];
-  onChange: (steps: EditStep[]) => void;
+  steps: SkeletonStep[];
+  onChange: (steps: SkeletonStep[]) => void;
   /** 선택 가능한 Approved 작업지시서 — PackRef 스텝의 셀렉트 옵션. */
   approvedPacks: PackOption[];
 }
@@ -48,7 +48,7 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
     ]);
   };
 
-  const patchStep = (index: number, patch: Partial<EditStep>) => {
+  const patchStep = (index: number, patch: Partial<SkeletonStep>) => {
     onChange(steps.map((s, i) => (i === index ? { ...s, ...patch } : s)));
   };
 

@@ -493,7 +493,7 @@ export default function BackgroundsView() {
             titleBadge={crud.total}
             fillHeight
             columns={columns}
-            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rows={crud.items}
             rowCount={crud.total}
             loading={crud.loading}
             {...grid}

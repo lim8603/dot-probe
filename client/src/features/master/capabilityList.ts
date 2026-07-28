@@ -9,23 +9,11 @@
  * 제거"와 동일 원칙).
  */
 
+import { normalizeChips } from '../../components/chips';
+
 /** 폼이 편집할 수 있는 문자열 항목만 추출한다(표시·편집용). */
 export function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-}
-
-/** Chip 입력 정규화 — 공백 제거 + 빈 값 제거 + 중복 제거(입력 순서 유지). */
-export function normalizeChips(value: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of value) {
-    const s = raw.trim();
-    if (s && !seen.has(s)) {
-      seen.add(s);
-      out.push(s);
-    }
-  }
-  return out;
 }
 
 /**

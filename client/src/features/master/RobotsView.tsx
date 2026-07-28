@@ -16,7 +16,8 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
-import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
+import { asStringArray, mergeCapabilities } from './capabilityList';
+import { normalizeChips } from '../../components/chips';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 
@@ -195,7 +196,7 @@ export default function RobotsView() {
             titleBadge={crud.total}
             fillHeight
             columns={columns}
-            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rows={crud.items}
             rowCount={crud.total}
             loading={crud.loading}
             {...grid}

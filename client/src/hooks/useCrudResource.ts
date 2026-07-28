@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../app/hooks';
 import { notificationEnqueued } from '../features/ui/uiSlice';
 import { apiClient, buildPageQuery } from '../api/client';
+import type { CrudResource } from '../api/resources';
 import { ApiError, type Paged } from '../api/types';
 
 /**
@@ -67,8 +68,8 @@ function patchedFilters(
 }
 
 export function useCrudResource<T, TUpsert = Partial<T>>(
-  /** 리소스 경로 세그먼트 (예: `equipments` → `/api/v1/equipments`). */
-  resource: string,
+  /** 리소스 경로 세그먼트 (예: `equipments` → `/api/v1/equipments`) — 유니온이 오타를 컴파일에서 잡는다. */
+  resource: CrudResource,
   /** 초기 목록 상태 오버라이드 (예: 기본 필터) — 마운트 시 1회만 반영. */
   initialQuery?: Partial<CrudQuery>,
 ): UseCrudResourceResult<T, TUpsert> {

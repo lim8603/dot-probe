@@ -12,7 +12,8 @@ import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
-import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
+import { asStringArray, mergeCapabilities } from './capabilityList';
+import { normalizeChips } from '../../components/chips';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
@@ -245,7 +246,7 @@ export default function RobotInstancePanel({
       </Typography>
       <CrudTable
         columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
+        rows={crud.items}
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}

@@ -13,7 +13,7 @@ import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
-  type EditStep,
+  type SkeletonStep,
   isSkeletonValid,
   parseSkeleton,
   serializeSkeleton,
@@ -87,7 +87,7 @@ function MissionSkeletonChain({
   steps,
   packNameById,
 }: {
-  steps: EditStep[];
+  steps: SkeletonStep[];
   packNameById: Map<string, string>;
 }) {
   const { t } = useTranslation('solution');
@@ -177,7 +177,7 @@ export default function JobTemplatesView() {
 
   // 미션 골격은 rhf 밖 로컬 상태로 관리한다(#095 WorkInstruction 스텝과 동형) —
   // 배열/재정렬은 rhf 필드보다 로컬 상태가 단순하다.
-  const [steps, setSteps] = useState<EditStep[]>([]);
+  const [steps, setSteps] = useState<SkeletonStep[]>([]);
   const [stepsTouched, setStepsTouched] = useState(false);
 
   const formSchema = useMemo(
@@ -286,7 +286,7 @@ export default function JobTemplatesView() {
             titleBadge={crud.total}
             fillHeight
             columns={columns}
-            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rows={crud.items}
             rowCount={crud.total}
             loading={crud.loading}
             {...grid}

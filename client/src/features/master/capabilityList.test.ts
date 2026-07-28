@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asStringArray, mergeCapabilities, normalizeChips } from './capabilityList';
+import { asStringArray, mergeCapabilities } from './capabilityList';
 
 describe('asStringArray', () => {
   it('문자열 항목만 추린다', () => {
@@ -11,12 +11,6 @@ describe('asStringArray', () => {
     expect(asStringArray(null)).toEqual([]);
     expect(asStringArray(undefined)).toEqual([]);
     expect(asStringArray({ lift: true })).toEqual([]);
-  });
-});
-
-describe('normalizeChips', () => {
-  it('공백 제거 + 빈 값 제거 + 중복 제거(순서 유지)', () => {
-    expect(normalizeChips([' lift ', 'tow', 'lift', '', '  '])).toEqual(['lift', 'tow']);
   });
 });
 

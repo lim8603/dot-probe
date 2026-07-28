@@ -189,7 +189,7 @@ export default function PayloadInstancePanel({
       </Typography>
       <CrudTable
         columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
+        rows={crud.items}
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}

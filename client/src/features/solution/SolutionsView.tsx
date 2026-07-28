@@ -8,7 +8,7 @@ import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
+import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -181,7 +181,7 @@ export default function SolutionsView() {
       <CrudTable
         title={t('solutions.title')}
         columns={columns}
-        rows={crud.items as unknown as Array<Record<string, unknown>>}
+        rows={crud.items}
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
@@ -205,14 +205,12 @@ export default function SolutionsView() {
         deletableRow={(row) => row.lifecycle !== 'live' && !isRunning(String(row.state))}
       />
 
-      <CrudFormDialog
-        open={edit.dialog !== 'closed'}
-        title={t('solutions.form.createTitle')}
+      {/* 생성 전용(편집은 상세 소관) — edit 상태에 도달하지 않아 두 제목이 같다. */}
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('solutions.form.createTitle')}
+        editTitle={t('solutions.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
-        onClose={edit.closeDialog}
-        saving={edit.saving}
-        conflict={edit.conflict}
-        onReload={() => void edit.reloadConflicted()}
       >
         <Controller
           name="name"
@@ -296,7 +294,7 @@ export default function SolutionsView() {
             </TextField>
           )}
         />
-      </CrudFormDialog>
+      </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
     </Box>

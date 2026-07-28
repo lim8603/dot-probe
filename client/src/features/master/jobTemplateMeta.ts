@@ -11,7 +11,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export type StepKind = 'Primitive' | 'PackRef';
 
-export interface EditStep {
+export interface SkeletonStep {
   /** 안정적 React 키 — 재정렬/삭제에도 입력 포커스가 튀지 않게 한다. */
   key: string;
   kind: StepKind;
@@ -30,7 +30,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 /** 서버 skeleton(JSONB 배열) → 편집 스텝. 알 수 없는 모양은 Primitive 로 관대하게 흡수. */
-export function parseSkeleton(value: unknown): EditStep[] {
+export function parseSkeleton(value: unknown): SkeletonStep[] {
   if (!Array.isArray(value)) return [];
   return value.map((step, i) => {
     const raw = asRecord(step);
@@ -46,7 +46,7 @@ export function parseSkeleton(value: unknown): EditStep[] {
 }
 
 /** 편집 스텝 → 서버 skeleton. 활성 kind 의 필드만 쓰고 원본의 여분 필드는 보존. */
-export function serializeSkeleton(steps: EditStep[]): unknown[] {
+export function serializeSkeleton(steps: SkeletonStep[]): unknown[] {
   return steps.map((step) => {
     const base: Record<string, unknown> = { ...step.raw };
     if (step.kind === 'Primitive') {
@@ -64,13 +64,13 @@ export function serializeSkeleton(steps: EditStep[]): unknown[] {
 }
 
 /** 개별 스텝 유효성 — Primitive 는 action 필수, PackRef 는 UUID pack_id 필수. */
-export function isStepValid(step: EditStep): boolean {
+export function isStepValid(step: SkeletonStep): boolean {
   return step.kind === 'Primitive'
     ? step.action.trim().length > 0
     : UUID_RE.test(step.pack_id);
 }
 
 /** 모든 스텝이 유효한지 — 빈 골격(스텝 0)도 유효(서버가 허용). */
-export function isSkeletonValid(steps: EditStep[]): boolean {
+export function isSkeletonValid(steps: SkeletonStep[]): boolean {
   return steps.every(isStepValid);
 }

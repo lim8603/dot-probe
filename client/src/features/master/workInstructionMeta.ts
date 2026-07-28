@@ -22,7 +22,7 @@ export const STEP_CATEGORIES = ['move', 'perceive', 'manipulate', 'verify'] as c
 export type StepCategory = (typeof STEP_CATEGORIES)[number];
 
 /** 편집기 작업 사본 — 새 스텝은 서버 id 가 없어 로컬 `key` 로 React 정체성을 준다. */
-export interface EditStep {
+export interface InstructionEditStep {
   key: string;
   /** 카테고리(선택) — '' 이면 미분류. */
   step_type: string;
@@ -40,7 +40,7 @@ export function stepBody(parameters: unknown): string {
 }
 
 /** 서버 스텝 → 편집기 작업 사본. */
-export function toEditSteps(steps: InstructionStep[]): EditStep[] {
+export function toEditSteps(steps: InstructionStep[]): InstructionEditStep[] {
   return steps.map((s, i) => ({
     key: s.id ?? `seed-${i}`,
     step_type: s.step_type ?? '',
@@ -49,7 +49,7 @@ export function toEditSteps(steps: InstructionStep[]): EditStep[] {
 }
 
 /** 편집기 작업 사본 → 서버 입력. 배열 순서가 곧 sequence(서버가 재배정). */
-export function toStepInputs(steps: EditStep[]): StepInput[] {
+export function toStepInputs(steps: InstructionEditStep[]): StepInput[] {
   return steps.map((s) => ({ step_type: s.step_type, parameters: { body: s.body } }));
 }
 

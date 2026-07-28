@@ -16,11 +16,11 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { useTranslation } from 'react-i18next';
-import { STEP_CATEGORIES, type EditStep } from './workInstructionMeta';
+import { STEP_CATEGORIES, type InstructionEditStep } from './workInstructionMeta';
 
 interface Props {
-  steps: EditStep[];
-  onChange: (steps: EditStep[]) => void;
+  steps: InstructionEditStep[];
+  onChange: (steps: InstructionEditStep[]) => void;
 }
 
 /**
@@ -43,7 +43,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
     onChange([...steps, { key: `new-${nextKey.current}`, step_type: '', body: '' }]);
   };
 
-  const patchStep = (index: number, patch: Partial<EditStep>) => {
+  const patchStep = (index: number, patch: Partial<InstructionEditStep>) => {
     onChange(steps.map((s, i) => (i === index ? { ...s, ...patch } : s)));
   };
 

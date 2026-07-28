@@ -17,6 +17,7 @@ import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -204,8 +205,7 @@ export default function OrganizationsView() {
           <Chip
             size="small"
             label={t(`organizations.states.${stateKey(String(params.value))}`)}
-            color={params.value === 'Active' ? 'success' : 'default'}
-            variant={params.value === 'Active' ? 'filled' : 'outlined'}
+            {...booleanStateChip(params.value === 'Active')}
           />
         ),
       },
@@ -237,7 +237,7 @@ export default function OrganizationsView() {
             titleBadge={crud.total}
             fillHeight
             columns={columns}
-            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rows={crud.items}
             rowCount={crud.total}
             loading={crud.loading}
             {...grid}

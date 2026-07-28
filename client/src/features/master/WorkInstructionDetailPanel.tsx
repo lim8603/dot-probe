@@ -23,7 +23,7 @@ import {
   stepBody,
   toEditSteps,
   toStepInputs,
-  type EditStep,
+  type InstructionEditStep,
 } from './workInstructionMeta';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
@@ -99,7 +99,7 @@ export default function WorkInstructionDetailPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [steps, setSteps] = useState<EditStep[]>([]);
+  const [steps, setSteps] = useState<InstructionEditStep[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);

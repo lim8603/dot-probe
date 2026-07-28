@@ -6,6 +6,7 @@ import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -98,8 +99,7 @@ function UserPermissionGrid({ role }: { role: string }) {
             <Typography sx={{ fontSize: 13 }}>{t(labelKey)}</Typography>
             <Chip
               size="small"
-              color={allowed ? 'success' : 'default'}
-              variant={allowed ? 'filled' : 'outlined'}
+              {...booleanStateChip(allowed)}
               label={t(allowed ? 'users.rbac.allowed' : 'users.rbac.denied')}
             />
           </Stack>
@@ -299,7 +299,7 @@ export default function UsersView() {
             titleBadge={crud.total}
             fillHeight
             columns={columns}
-            rows={crud.items as unknown as Array<Record<string, unknown>>}
+            rows={crud.items}
             rowCount={crud.total}
             loading={crud.loading}
             {...grid}

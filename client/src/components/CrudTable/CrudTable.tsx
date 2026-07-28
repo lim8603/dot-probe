@@ -72,13 +72,13 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
   );
 }
 
-export interface CrudTableProps {
+export interface CrudTableProps<T extends { id: string | number }> {
   /** 테이블 제목 — 생략하면 제목 요소를 렌더하지 않는다(상위가 이미 제목을 가진 하위 목록). */
   title?: string;
   /** DataGrid 컬럼 정의 */
   columns: GridColDef[];
-  /** 데이터 행 */
-  rows: Array<Record<string, unknown>>;
+  /** 데이터 행 — 뷰의 도메인 타입 그대로 받는다(#097 C3: 호출부 이중캐스트 제거). */
+  rows: readonly T[];
   /** 생성 버튼 클릭 — 미지정 시 버튼 숨김(RBAC 는 호출자가 판정) */
   onAdd?: () => void;
   /** 편집 버튼 클릭 — 미지정 시 액션 컬럼에서 숨김 */
@@ -86,9 +86,9 @@ export interface CrudTableProps {
   /** 삭제 버튼 클릭 — 미지정 시 액션 컬럼에서 숨김 */
   onDelete?: (id: string | number) => void;
   /** 행별 편집 가능 여부 — false 면 편집 아이콘 비활성 (예: 논리삭제된 행) */
-  editableRow?: (row: Record<string, unknown>) => boolean;
+  editableRow?: (row: T) => boolean;
   /** 행별 삭제 가능 여부 — false 면 삭제 아이콘 비활성 (예: 자기 계정) */
-  deletableRow?: (row: Record<string, unknown>) => boolean;
+  deletableRow?: (row: T) => boolean;
   /** 서버사이드 페이지네이션 총 행 수 */
   rowCount?: number;
   /** 로딩 상태 */
@@ -144,7 +144,7 @@ function CrudNoRows({ title, description }: { title?: string; description?: Reac
  * 행 끝에 편집/삭제 아이콘 버튼. 서버 페이징/정렬은 controlled props 로 배선한다
  * (TASK-058A ④ — `useCrudResource` 와 연결).
  */
-export default function CrudTable({
+export default function CrudTable<T extends { id: string | number }>({
   title,
   columns,
   rows,
@@ -166,7 +166,7 @@ export default function CrudTable({
   emptyDescription,
   titleBadge,
   fillHeight = false,
-}: CrudTableProps) {
+}: CrudTableProps<T>) {
   const { t } = useTranslation('common');
   const [internalPagination, setInternalPagination] = useState<GridPaginationModel>({
     page: 0,
@@ -197,8 +197,17 @@ export default function CrudTable({
     return [...columns, actionColumn];
   }, [columns, hasEdit, hasDelete]);
 
+  // 제네릭은 여기서 끝난다 — DataGrid/컨텍스트로는 비제네릭 Record 로 한 번만
+  // 좁혀 넘긴다(구 계약이 12개 호출부에 강요하던 이중캐스트의 자리).
+  const rowActions: RowActions = {
+    onEdit,
+    onDelete,
+    editableRow: editableRow as RowActions['editableRow'],
+    deletableRow: deletableRow as RowActions['deletableRow'],
+  };
+
   return (
-    <RowActionsContext.Provider value={{ onEdit, onDelete, editableRow, deletableRow }}>
+    <RowActionsContext.Provider value={rowActions}>
       <Box
         sx={
           fillHeight
@@ -275,7 +284,7 @@ export default function CrudTable({
           )}
         </Toolbar>
         <DataGrid
-          rows={rows}
+          rows={rows as unknown as ReadonlyArray<Record<string, unknown> & { id: string | number }>}
           columns={gridColumns}
           paginationModel={controlledPagination ? paginationModel : internalPagination}
           onPaginationModelChange={
