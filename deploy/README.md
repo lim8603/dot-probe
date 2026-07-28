@@ -131,6 +131,37 @@ Name-pattern based, so it errs toward leaving rows alone. It is for the backlog
 that built up before the forced-delete path existed; new residue means a spec is
 missing its `cleanup.track(...)` wiring (`client/e2e/fixtures.ts`).
 
+## Demo world (`examples/`, B11)
+
+Two checked-in assets stage the canonical demo site (an anonymized automotive
+parts/assembly floor, 60 × 40 m):
+
+- `examples/auto-assembly-60x40.dxf` — the background drawing. Generated, not
+  sourced (`cargo run -p probe-solution-server --example gen_example_dxf`); a
+  parser pin test guards it (`servers/solution` cad tests).
+- `examples/demo-world.ir.json` — the demo world IR (milk-run route graph,
+  zones, charge docks). **One file, two consumers**: the E2E seed
+  (`client/e2e/seed.setup.ts`) builds the live solution's overlay/world pack
+  from it, and the Fleet runner routes on it — so the graph the console draws
+  and the graph the fleet plans on cannot drift apart. Pin test:
+  `servers/fleet/tests/demo_world.rs`.
+
+The E2E seed publishes the background and promotes/starts the `demo-1층-운영`
+solution idempotently. To see robots actually drive the graph, run the Fleet
+server with the same IR (+ the patrol driver):
+
+```bash
+JWT_SECRET=<same as Solution> \
+WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
+DEMO_PATROL="N-C3,N-WH-N,N-SHIP,N-WH-S" \
+cargo run -p probe-fleet-server --features serve --bin fleet-serve
+```
+
+`DEMO_PATROL` keeps one navigate mission cycling through the listed nodes
+whenever the fleet is idle; the second sim robot starts low on battery, so the
+fleet-managed charge cycle (dock approach → `Charging` station) also shows up
+on its own.
+
 ## Teardown
 
 ```bash

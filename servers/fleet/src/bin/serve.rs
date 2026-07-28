@@ -8,6 +8,24 @@
 //! - WebSocket fanout (`fleet.robots.positions` / `fleet.events`) on
 //!   `ws://127.0.0.1:8081/ws`
 //!
+//! ## World topology (B11)
+//!
+//! `WORLD_IR_PATH` may point at a `probe_world` IR JSON (the repo ships the
+//! demo site at `deploy/examples/demo-world.ir.json` — the same file the E2E
+//! seed builds the live solution's overlay from, so what the fleet routes on
+//! and what the console draws are one geometry). When set, the runner:
+//!
+//! - routes with the IR's graph and gates traffic with its zones,
+//! - registers a [`StubCharger`] per `charger` equipment (same ids, so the
+//!   fanout's charger states join the overlay's equipment markers),
+//! - parks the simulated robots on the first route nodes (instead of piling
+//!   them at the origin, which is not on any corridor).
+//!
+//! `DEMO_PATROL` (comma-separated route-node ids) additionally drives the
+//! demo: whenever no mission is active, the runner submits a navigate mission
+//! to the next id in the cycle — so the console always has a robot bending
+//! through the graph without an operator submitting missions by hand.
+//!
 //! Submit a mission with grpcurl, e.g.:
 //!
 //! ```text
@@ -24,18 +42,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use probe_charger::StubCharger;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::runtime::FleetRuntime;
-use probe_fleet_server::serve::{serve, spawn_fleet_loop};
+use probe_fleet_server::serve::{ServerCommand, serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
+use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::RouteGraph;
+use probe_world::{RouteGraph, WorldModel, equipment_type};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 const GRPC_ADDR: &str = "127.0.0.1:51061";
@@ -46,6 +68,10 @@ const EVENT_STREAM_MAXLEN: usize = 10_000;
 /// Same floor the Solution Server enforces on the signing key, so a secret that
 /// is accepted there cannot be silently weakened here.
 const MIN_JWT_SECRET_BYTES: usize = 32;
+/// Simulated charger feed-in power (W) — display-only in the stub.
+const STUB_CHARGER_POWER_W: f64 = 7_400.0;
+/// How often the patrol driver checks whether the fleet went idle.
+const PATROL_POLL: Duration = Duration::from_secs(3);
 
 /// Read the shared HMAC secret the console's access tokens are signed with
 /// (ADR-029). Startup **fails** when it is missing or too short: a Fleet Server
@@ -72,6 +98,64 @@ fn nav_caps() -> Capabilities {
     caps
 }
 
+/// Load the world IR when `WORLD_IR_PATH` is set. A set-but-broken path is a
+/// startup error, not a silent fallback — a runner that quietly dropped its
+/// world would route nothing while looking configured.
+fn load_world() -> Result<Option<WorldModel>, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(path) = std::env::var("WORLD_IR_PATH") else {
+        return Ok(None);
+    };
+    let json =
+        std::fs::read_to_string(&path).map_err(|e| format!("WORLD_IR_PATH `{path}`: {e}"))?;
+    let model = WorldModel::from_json(&json)
+        .map_err(|e| format!("WORLD_IR_PATH `{path}` is not a valid world IR: {e}"))?;
+    Ok(Some(model))
+}
+
+/// One navigate-to-`node` mission for the patrol driver.
+fn patrol_mission(node: &str) -> Mission {
+    let dag = TaskDag::new(vec![Task::new("navigate").with_target(node)])
+        .expect("a single task cannot form a cycle");
+    Mission::new(MissionSpec::new(format!("demo-patrol-{node}")), dag)
+}
+
+/// Keep exactly one patrol mission in flight (B11 demo drive). Whenever the
+/// fleet has no active mission, submit a navigate mission to the next node in
+/// the cycle. Runs forever; exits when the command channel closes (shutdown).
+async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: Vec<String>) {
+    let mut next = 0usize;
+    loop {
+        tokio::time::sleep(PATROL_POLL).await;
+        let (tx, rx) = oneshot::channel();
+        if commands
+            .send(ServerCommand::Status { reply: tx })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let Ok(status) = rx.await else { return };
+        if !status.missions.is_empty() {
+            continue;
+        }
+        let node = &nodes[next % nodes.len()];
+        next += 1;
+        let (tx, rx) = oneshot::channel();
+        let submit = ServerCommand::SubmitMission {
+            mission: Box::new(patrol_mission(node)),
+            reply: tx,
+        };
+        if commands.send(submit).await.is_err() {
+            return;
+        }
+        match rx.await {
+            Ok(Ok(id)) => println!("patrol: mission {id} -> {node}"),
+            Ok(Err(e)) => eprintln!("patrol: submit to {node} refused: {e}"),
+            Err(_) => return,
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
@@ -80,13 +164,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // reachable even for the moment it takes to notice the misconfiguration.
     let auth = Arc::new(ws_auth()?);
 
+    let world = load_world()?;
+    let graph = world
+        .as_ref()
+        .and_then(WorldModel::route_graph)
+        .cloned()
+        .unwrap_or_else(RouteGraph::default);
+
     let mut runtime = FleetRuntime::new(
         Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(RouteGraph::default())),
+        Box::new(AstarRouter::new(graph.clone())),
         Box::new(BasicTrafficManager::new()),
     );
+    if let Some(model) = &world {
+        runtime = runtime.with_world(graph, model.semantic.zones.clone());
+        // Charge stations mirror the IR's charger equipments **by id**, so the
+        // fanout's `ChargerLive.charger_id` joins the console's equipment
+        // markers without a mapping table. (`기준정보` writes `Charger`, the
+        // world constant is `charger` — compare case-insensitively.)
+        for eq in &model.semantic.equipments {
+            if eq
+                .equipment_type
+                .eq_ignore_ascii_case(equipment_type::CHARGER)
+            {
+                runtime.register_charger(Box::new(StubCharger::new(
+                    eq.id.as_str(),
+                    (eq.pose.x, eq.pose.y),
+                    STUB_CHARGER_POWER_W,
+                )));
+            }
+        }
+        println!(
+            "world: {} nodes, {} zones, {} chargers (WORLD_IR_PATH)",
+            model.navigation.route_nodes.len(),
+            model.semantic.zones.len(),
+            model
+                .semantic
+                .equipments
+                .iter()
+                .filter(|e| e
+                    .equipment_type
+                    .eq_ignore_ascii_case(equipment_type::CHARGER))
+                .count(),
+        );
+    }
+
+    // Start poses: on the graph when there is one — a robot piled at the origin
+    // is off every corridor, so its first routed leg would cut across the site.
+    let start_pose = |i: usize| {
+        world
+            .as_ref()
+            .and_then(|m| m.navigation.route_nodes.get(i))
+            .map(|n| (n.position.x, n.position.y, n.position.theta))
+    };
     for i in 0..2u64 {
-        let config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
+        #[allow(clippy::cast_possible_truncation)] // i ∈ {0, 1}
+        let idx = i as usize;
+        let mut config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
+        if let Some((x, y, theta)) = start_pose(idx) {
+            config = config.with_position(x, y, theta);
+        }
+        // The second robot starts below the energy policy's low-SoC threshold,
+        // so the demo always shows a fleet-managed charge cycle (dock approach
+        // along the graph + a `Charging` station) without operator action.
+        if world.is_some() && idx == 1 {
+            config = config.with_initial_battery(0.25);
+        }
         // Serials the console can join to `robot_instances` (B3). A real fleet
         // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
         // until then the runner names its simulated robots explicitly rather
@@ -119,6 +262,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Duration::from_millis(probe_fleet_server::DEFAULT_TICK_DT_MS),
         event_stream,
     );
+
+    // Demo patrol (B11): only meaningful on top of a world — without a graph
+    // there is nothing to bend a route through.
+    if let Ok(spec) = std::env::var("DEMO_PATROL") {
+        let nodes: Vec<String> = spec
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if world.is_none() || nodes.is_empty() {
+            eprintln!("DEMO_PATROL ignored: needs WORLD_IR_PATH and at least one node id");
+        } else {
+            println!("patrol: cycling {nodes:?}");
+            tokio::spawn(patrol_loop(handle.commands.clone(), nodes));
+        }
+    }
 
     println!("fleet gRPC on {GRPC_ADDR} | WebSocket on ws://{WS_ADDR}/ws (JWT required)");
     serve(&handle, GRPC_ADDR.parse()?, WS_ADDR.parse()?, auth).await

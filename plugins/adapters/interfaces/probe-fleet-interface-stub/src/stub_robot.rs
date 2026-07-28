@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use probe_clock::SeededRng;
 use probe_fleet_interface::state::RobotOperatingMode;
 use probe_fleet_interface::types::{Capabilities, Interrupt, TaskSpec};
@@ -56,6 +58,15 @@ pub(crate) struct ActiveTask {
     pub task_type: String,
     pub target_x: f64,
     pub target_y: f64,
+    /// Remaining route waypoints (world coords, final point included) when the
+    /// dispatcher attached a `route_points` parameter (B11). Empty = legacy
+    /// straight-line drive to `target_x`/`target_y`. Following the chain makes
+    /// the sim's *travelled* trail bend through the corridors the fleet
+    /// planned — a straight-line sim under a bent plan would paint the console
+    /// trail through walls the route was computed to avoid.
+    pub waypoints: VecDeque<(f64, f64)>,
+    /// How many waypoints the route started with (progress denominator).
+    pub waypoints_total: usize,
     pub elapsed_ms: u64,
 }
 
@@ -96,13 +107,21 @@ impl StubRobot {
             return false;
         }
 
-        let (target_x, target_y) = self.parse_target(task);
+        let waypoints = Self::parse_route_points(task);
+        // A routed task's destination is the route's last point — the
+        // `target_x`/`target_y` parameters stay the legacy straight-line path.
+        let (target_x, target_y) = waypoints
+            .back()
+            .copied()
+            .unwrap_or_else(|| self.parse_target(task));
 
         self.current_task = Some(ActiveTask {
             task_id: task.task_id,
             task_type: task.task_type.clone(),
             target_x,
             target_y,
+            waypoints_total: waypoints.len(),
+            waypoints,
             elapsed_ms: 0,
         });
         self.mode = if task.task_type == "navigate" {
@@ -229,27 +248,49 @@ impl StubRobot {
             return;
         };
 
-        let dx = task.target_x - self.x;
-        let dy = task.target_y - self.y;
+        // Next leg: the front waypoint while a route remains, else the target.
+        let (leg_x, leg_y) = task
+            .waypoints
+            .front()
+            .copied()
+            .unwrap_or((task.target_x, task.target_y));
+        let dx = leg_x - self.x;
+        let dy = leg_y - self.y;
         let distance = (dx * dx + dy * dy).sqrt();
 
         let delta_secs = delta_ms as f64 / 1000.0;
         let step = self.max_velocity * delta_secs;
 
         if distance <= step {
-            // Arrived
-            self.x = task.target_x;
-            self.y = task.target_y;
-            self.theta = dy.atan2(dx);
-            self.velocity = 0.0;
+            self.x = leg_x;
+            self.y = leg_y;
+            if distance > f64::EPSILON {
+                self.theta = dy.atan2(dx);
+            }
 
+            // An intermediate waypoint: turn onto the next leg, keep driving.
+            if task.waypoints.pop_front().is_some() && !task.waypoints.is_empty() {
+                self.velocity = self.max_velocity;
+                task.elapsed_ms += delta_ms;
+                let done = task.waypoints_total - task.waypoints.len();
+                #[allow(clippy::cast_precision_loss)] // waypoint counts are tiny
+                let progress = done as f64 / task.waypoints_total as f64;
+                self.pending_events.push(SimEvent::TaskProgress {
+                    task_id: task.task_id,
+                    progress: progress.clamp(0.0, 1.0),
+                });
+                return;
+            }
+
+            // Arrived at the final destination.
+            self.velocity = 0.0;
             let task_id = task.task_id;
             self.current_task = None;
             self.mode = RobotOperatingMode::Idle;
             self.pending_events
                 .push(SimEvent::TaskCompleted { task_id });
         } else {
-            // Move towards target
+            // Move towards the current leg's end.
             let ratio = step / distance;
             self.x += dx * ratio;
             self.y += dy * ratio;
@@ -312,6 +353,21 @@ impl StubRobot {
             task_id: task.task_id,
             progress: battery.clamp(0.0, 1.0),
         });
+    }
+
+    /// The dispatcher-attached route as world coordinates (`route_points`,
+    /// B11). Malformed or absent → empty (legacy straight-line behaviour).
+    fn parse_route_points(task: &TaskSpec) -> VecDeque<(f64, f64)> {
+        let Some(serde_json::Value::Array(points)) = task.parameters.get("route_points") else {
+            return VecDeque::new();
+        };
+        points
+            .iter()
+            .filter_map(|p| {
+                let xy = p.as_array()?;
+                Some((xy.first()?.as_f64()?, xy.get(1)?.as_f64()?))
+            })
+            .collect()
     }
 
     fn parse_target(&self, task: &TaskSpec) -> (f64, f64) {
