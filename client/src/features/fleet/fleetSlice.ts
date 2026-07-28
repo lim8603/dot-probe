@@ -4,6 +4,7 @@ import {
   type PayloadAction,
 } from '@reduxjs/toolkit';
 import type {
+  ChargerLive,
   ConnectionStatus,
   EventCategory,
   FleetEvent,
@@ -12,6 +13,7 @@ import type {
   Pose,
   PoseSource,
   Robot,
+  ZoneLive,
 } from './fleetTypes';
 
 /**
@@ -34,6 +36,28 @@ import type {
 /** 타임라인 보존 상한. 초과분은 오래된 쪽부터 버린다(Live Rewind 는 서버 스트림 소관). */
 export const TIMELINE_LIMIT = 200;
 
+/** 이동 궤적 보존 상한(점). 5 Hz 스트림이라 상한이 없으면 세션만큼 자란다. */
+export const TRAIL_LIMIT = 240;
+
+/** 궤적에 점을 더하는 최소 이동 거리(m) — 정지 중 지터가 궤적을 살찌우지 않게. */
+const TRAIL_MIN_STEP_M = 0.15;
+
+/** 실측 pose 를 궤적에 누적한다 — 움직였을 때만, 상한까지. */
+function extendTrail(
+  trail: Array<[number, number]>,
+  pose: Pose | null,
+): Array<[number, number]> {
+  if (!pose) return trail;
+  const last = trail[trail.length - 1];
+  if (last) {
+    const dx = pose.x - last[0];
+    const dy = pose.y - last[1];
+    if (dx * dx + dy * dy < TRAIL_MIN_STEP_M * TRAIL_MIN_STEP_M) return trail;
+  }
+  const next: Array<[number, number]> = [...trail, [pose.x, pose.y]];
+  return next.length > TRAIL_LIMIT ? next.slice(next.length - TRAIL_LIMIT) : next;
+}
+
 const robotsAdapter = createEntityAdapter<Robot, string>({
   selectId: (robot) => robot.robotId,
 });
@@ -47,6 +71,10 @@ export interface FleetState {
   timeline: FleetEvent[];
   /** 진행 중 미션 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
   missions: MissionLive[];
+  /** 존 점유/예약 (B11) — 매 프레임 전량 교체. 없는 존 = 빈 존. */
+  zones: ZoneLive[];
+  /** 충전 스테이션 상태 (B11) — 매 프레임 전량 교체. */
+  chargers: ChargerLive[];
   /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
   unreadAlarms: number;
   /** 선택된 필터 칩. */
@@ -76,6 +104,8 @@ const initialState: FleetState = {
   simTimeMs: null,
   timeline: [],
   missions: [],
+  zones: [],
+  chargers: [],
   unreadAlarms: 0,
   feedFilter: 'all',
   statusFilter: null,
@@ -114,24 +144,31 @@ const fleetSlice = createSlice({
           state.robots,
           robots.map((r) => {
             const existing = state.robots.entities[r.robot_id];
+            // 측위 전 로봇의 x/y/theta 는 자리표시자다 (이월 A4-a) — 위치로
+            // 받으면 원점에 마커가 서고 시드가 그것에 진다.
+            const livePose = r.localized ? { x: r.x, y: r.y, theta: r.theta } : null;
             return {
               robotId: r.robot_id,
               serialNumber: r.serial_number ?? null,
-              // 측위 전 로봇의 x/y/theta 는 자리표시자다 (이월 A4-a) — 위치로
-              // 받으면 원점에 마커가 서고 시드가 그것에 진다.
-              livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
+              livePose,
               seedPose: existing?.seedPose ?? null,
               lastFrameMs: sim_time_ms,
               status: r.status,
               battery: r.battery,
               mode: r.mode,
               currentTask: r.current_task ?? null,
+              route: Array.isArray(r.route) ? r.route : [],
+              // 궤적도 실측만 잇는다 — 자리표시자 좌표를 이으면 원점발 가짜
+              // 꼬리가 생긴다.
+              trail: extendTrail(existing?.trail ?? [], livePose),
             } satisfies Robot;
           }),
         );
       }
 
       if (Array.isArray(missions)) state.missions = missions;
+      if (Array.isArray(action.payload.zones)) state.zones = action.payload.zones;
+      if (Array.isArray(action.payload.chargers)) state.chargers = action.payload.chargers;
 
       if (Array.isArray(events) && events.length > 0) {
         // 최신이 앞. 한 틱 안의 이벤트는 서버가 발생 순으로 주므로 뒤집어 얹는다.
@@ -157,6 +194,8 @@ const fleetSlice = createSlice({
         battery: existing?.battery ?? null,
         mode: existing?.mode ?? null,
         currentTask: existing?.currentTask ?? null,
+        route: existing?.route ?? [],
+        trail: existing?.trail ?? [],
       });
     },
 

@@ -16,6 +16,7 @@ import reducer, {
   statusFilterToggled,
   timelineCleared,
   TIMELINE_LIMIT,
+  TRAIL_LIMIT,
   type FleetState,
 } from './fleetSlice';
 import type { FleetEvent, FleetUpdate } from './fleetTypes';
@@ -52,10 +53,13 @@ function update(
         battery: 0.8,
         localized,
         status: 'Ready',
+        route: [],
       },
     ],
     events: [],
     missions: [],
+    zones: [],
+    chargers: [],
   };
 }
 
@@ -145,7 +149,7 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     // livePose 로 판별하면 이 로봇은 seed-only 와 구분되지 않아 영원히 남는다.
     let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
     expect(robot(state, ROBOT)).toBeDefined();
-    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, robots: [], events: [], missions: [] }));
+    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, robots: [], events: [], missions: [], zones: [], chargers: [] }));
     expect(robot(state, ROBOT)).toBeUndefined();
   });
 
@@ -333,5 +337,62 @@ describe('fleet slice — 딥링크 대상 해석 (B3)', () => {
     expect(matchRobot(robots, 'AMR-001')?.robotId).toBe(ROBOT);
     expect(matchRobot(robots, 'nope')).toBeNull();
     expect(matchRobot(robots, null)).toBeNull();
+  });
+});
+
+describe('fleet slice — 계획 경로·이동 궤적·존·충전기 (B11)', () => {
+  function updateWith(
+    x: number,
+    y: number,
+    extra: Partial<FleetUpdate> = {},
+    route: string[] = [],
+    localized = true,
+  ): FleetUpdate {
+    const base = update(x, y, 0, 1000, localized);
+    base.robots[0].route = route;
+    return { ...base, ...extra };
+  }
+
+  it('route 는 매 프레임 서버 값으로 교체된다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(updateWith(1, 1, {}, ['N-A', 'N-B'])));
+    expect(robot(state, ROBOT)!.route).toEqual(['N-A', 'N-B']);
+    state = reducer(state, fleetUpdateReceived(updateWith(2, 1, {}, [])));
+    expect(robot(state, ROBOT)!.route).toEqual([]);
+  });
+
+  it('궤적은 실측 위치를 누적하고, 정지 중 지터는 잇지 않는다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(updateWith(0, 0, {})));
+    state = reducer(state, fleetUpdateReceived(updateWith(1, 0, {})));
+    // 0.05 m 이동 — 최소 이동 거리(0.15 m) 미만이라 점이 늘지 않는다.
+    state = reducer(state, fleetUpdateReceived(updateWith(1.05, 0, {})));
+    state = reducer(state, fleetUpdateReceived(updateWith(2, 0, {})));
+    expect(robot(state, ROBOT)!.trail).toEqual([[0, 0], [1, 0], [2, 0]]);
+  });
+
+  it('측위 전 프레임은 궤적을 늘리지 않는다 (자리표시자 좌표, A4-a)', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(updateWith(3, 3, {})));
+    state = reducer(state, fleetUpdateReceived(updateWith(0, 0, {}, [], false)));
+    expect(robot(state, ROBOT)!.trail).toEqual([[3, 3]]);
+  });
+
+  it('궤적은 상한을 넘으면 오래된 점부터 버린다', () => {
+    let state = initialState();
+    for (let i = 0; i <= TRAIL_LIMIT + 10; i += 1) {
+      state = reducer(state, fleetUpdateReceived(updateWith(i, 0, {})));
+    }
+    const trail = robot(state, ROBOT)!.trail;
+    expect(trail.length).toBe(TRAIL_LIMIT);
+    expect(trail[trail.length - 1]).toEqual([TRAIL_LIMIT + 10, 0]);
+  });
+
+  it('zones·chargers 는 상태라 매 프레임 전량 교체된다', () => {
+    const zones = [{ zone_id: 'Z-1', occupants: [ROBOT], reserved: [] }];
+    const chargers = [{ charger_id: 'EQ-CH1', status: 'Charging', robot_id: ROBOT }];
+    let state = reducer(initialState(), fleetUpdateReceived(updateWith(1, 1, { zones, chargers })));
+    expect(state.zones).toEqual(zones);
+    expect(state.chargers).toEqual(chargers);
+    state = reducer(state, fleetUpdateReceived(updateWith(2, 2, { zones: [], chargers: [] })));
+    expect(state.zones).toEqual([]);
+    expect(state.chargers).toEqual([]);
   });
 });

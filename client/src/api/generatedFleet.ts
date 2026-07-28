@@ -7,6 +7,24 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One charge station's live state for the console's 장비 상태 색상 (B11). */
+        ChargerLive: {
+            /**
+             * @description Charger id — matches the overlay equipment id when the runner built its
+             *     stations from the same world IR (`WORLD_IR_PATH`).
+             */
+            charger_id: string;
+            /**
+             * Format: uuid
+             * @description The robot this station is reserved for or charging, if any.
+             */
+            robot_id?: string | null;
+            /**
+             * @description `ChargerStatus` discriminant name (`Available` / `Reserved` / `Charging`
+             *     / `Fault` / `Offline`).
+             */
+            status: string;
+        };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
          *     (전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).
@@ -46,6 +64,8 @@ export interface components {
         };
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
+            /** @description Registered charge stations (B11). Empty when the runner has none. */
+            chargers: components["schemas"]["ChargerLive"][];
             /** @description Events recorded during this tick (`fleet.events`). */
             events: components["schemas"]["FleetEvent"][];
             /** @description Missions that are still running (`fleet.missions`). */
@@ -57,6 +77,11 @@ export interface components {
              * @description Simulated time after the tick (ms).
              */
             sim_time_ms: number;
+            /**
+             * @description Occupied/reserved zones this tick (B11). Empty when no world is
+             *     configured.
+             */
+            zones: components["schemas"]["ZoneLive"][];
         };
         /** @description One active mission, as the console's 미션 lane lists it. */
         MissionLive: {
@@ -114,6 +139,14 @@ export interface components {
              */
             robot_id: string;
             /**
+             * @description Planned route as the node-id chain the fleet routed for the in-flight
+             *     task (B11). Empty when the robot has no routed task. The console joins
+             *     the ids against the live solution's overlay nodes to draw the dashed
+             *     planned path — coordinates deliberately do not ride here, so the wire
+             *     and the screen share one geometry source (the overlay).
+             */
+            route: string[];
+            /**
              * @description Master-data join key (`robot_instances.serial_number`), when the fleet
              *     knows it. `None` for robots registered without one — the console then
              *     falls back to the runtime id (B3, #101 → #109).
@@ -152,6 +185,26 @@ export interface components {
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        /**
+         * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
+         *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an
+         *     absent zone id means "empty", so the per-tick payload stays proportional to
+         *     activity, not to layout size.
+         */
+        ZoneLive: {
+            /** @description Robots physically inside the zone polygon (재실). */
+            occupants: string[];
+            /**
+             * @description Robots granted entry by traffic that have not physically crossed yet
+             *     (예약).
+             */
+            reserved: string[];
+            /**
+             * @description Overlay/world zone id (the console joins it against the live solution's
+             *     overlay zones).
+             */
+            zone_id: string;
+        };
     };
     responses: never;
     parameters: never;

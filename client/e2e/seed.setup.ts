@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { expect, request as playwrightRequest, test as setup } from '@playwright/test';
 import { apiToken } from './helpers';
-import { DEMO, SEED } from './seed-data';
+import { DEMO, DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
  * 고정 데모 시드 (#115, 이월 A9).
@@ -95,6 +97,15 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     serial_number: SEED.robotSerial,
     organization_id: organizationId,
   });
+  // 시뮬 플릿 결선 (B11) — serial 이 fleet 런너의 시뮬 로봇 이름과 같아야 하는
+  // 이유는 `seed-data.ts` 의 SIM_SERIALS 주석에 있다.
+  for (const serial of SIM_SERIALS) {
+    await ensure(api, token, 'robot-instances', 'serial_number', serial, {
+      model_id: modelId,
+      serial_number: serial,
+      organization_id: organizationId,
+    });
+  }
 
   await ensure(api, token, 'equipments', 'name', SEED.equipment, {
     name: SEED.equipment,
@@ -108,10 +119,11 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     },
   });
 
-  await ensure(api, token, 'maps', 'name', SEED.map, {
+  const mapId = await ensure(api, token, 'maps', 'name', SEED.map, {
     name: SEED.map,
     organization_id: organizationId,
   });
+  await ensureDemoWorld(api, token, mapId, modelId);
 
   await ensure(api, token, 'job-templates', 'name', SEED.jobTemplate, {
     name: SEED.jobTemplate,
@@ -138,3 +150,141 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
 
   await api.dispose();
 });
+
+// ── 데모 월드 (B11 슬라이스 1) ────────────────────────────────────────────
+// 배경 v1(예제 DXF) + 밀크런 라우트 그래프 + 존 + 충전 도크 + SIM 결선을 가진
+// **가동 중 라이브 솔루션**까지가 시드다 — 관제 맵의 네 표현(그래프·경로·점유·
+// 장비)은 이 무대가 있어야 볼 것이 생긴다.
+
+type Api = Awaited<ReturnType<typeof playwrightRequest.newContext>>;
+
+/** `demo-world.ir.json` 의 WorldModel IR 형태 — 시드가 소비하는 필드만. */
+interface DemoWorldIr {
+  semantic: {
+    zones: Array<{ id: string; label: string; polygon: { vertices: number[][] }; tags: string[] }>;
+    equipments: Array<{ id: string; label: string; equipment_type: string; pose: object }>;
+  };
+  navigation: { route_nodes: object[]; route_links: object[] };
+}
+
+/** IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 존뿐이다. */
+function overlayFromIr(ir: DemoWorldIr) {
+  return {
+    zones: ir.semantic.zones.map((z) => ({
+      id: z.id,
+      name: z.label,
+      taxonomy: z.tags[0],
+      polygon: z.polygon.vertices,
+    })),
+    nodes: ir.navigation.route_nodes,
+    links: ir.navigation.route_links,
+    anchors: [],
+    equipments: ir.semantic.equipments,
+  };
+}
+
+async function ensureDemoWorld(api: Api, token: string, mapId: string, modelId: string) {
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+
+  // 솔루션이 이미 있으면 전부 끝난 상태다 — 멱등 규칙대로 손대지 않는다.
+  // (라이브는 정의 불변이라 "고쳐 주는" 시드는 애초에 성립하지 않는다.)
+  const existing = await findId(api, token, 'solutions', 'name', SEED.solution);
+  if (existing) return;
+
+  // 1) 배경 v1 — 버전이 하나도 없을 때만 예제 DXF 를 실파이프라인으로 발행한다.
+  //    매핑·스케일은 #117 승인값(WALLS=벽 / EQUIP-FIX=도면 / TEXT=제외, ×1.0).
+  const versions = (await (
+    await api.get(`/api/v1/maps/${mapId}/versions?page=0&page_size=1`, auth)
+  ).json()) as { total?: number; items?: unknown[] };
+  if ((versions.items ?? []).length === 0) {
+    const dxf = readFileSync(fileURLToPath(new URL(DEMO_BACKGROUND_DXF, import.meta.url)));
+    const staged = (await (
+      await api.post('/api/v1/map-imports', {
+        ...auth,
+        multipart: {
+          file: { name: 'auto-assembly-60x40.dxf', mimeType: 'application/dxf', buffer: dxf },
+        },
+      })
+    ).json()) as { import_id: string; detected_unit_scale?: number };
+    // 예제 도면은 m 단위를 선언한다 — 프리필이 ×1.0 이 아니면 파서가 단위를
+    // 떨어뜨린 것이므로(#117 R12 함정) 시드가 아니라 자산·파서 쪽 회귀다.
+    expect(staged.detected_unit_scale, 'detected_unit_scale must prefill ×1.0').toBe(1.0);
+
+    const job = (await (
+      await api.post(`/api/v1/maps/${mapId}/versions`, {
+        ...auth,
+        data: {
+          import_id: staged.import_id,
+          source_filename: 'auto-assembly-60x40.dxf',
+          layer_mapping: [
+            { layer: 'WALLS', semantic: 'structure' },
+            { layer: 'EQUIP-FIX', semantic: 'drawing' },
+            { layer: 'TEXT', semantic: 'excluded' },
+          ],
+          crs: { unit_scale: 1.0, origin_x: 0, origin_y: 0, y_axis_down: false },
+        },
+      })
+    ).json()) as { id: string };
+    for (let i = 0; ; i += 1) {
+      const state = (await (
+        await api.get(`/api/v1/maps/${mapId}/version-jobs/${job.id}`, auth)
+      ).json()) as { status: string; error?: string };
+      if (state.status === 'completed') break;
+      expect(state.status, `배경 발행 실패: ${state.error ?? ''}`).not.toBe('failed');
+      expect(i, '배경 발행이 30초 안에 끝나지 않았다').toBeLessThan(60);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+
+  // 2) 월드팩 — 체크인된 IR 그대로. 동일 내용은 동일 해시라 409 = 이미 있음.
+  const ir = JSON.parse(
+    readFileSync(fileURLToPath(new URL(DEMO_WORLD_IR, import.meta.url)), 'utf8'),
+  ) as DemoWorldIr;
+  const packRes = await api.post(`/api/v1/maps/${mapId}/world-packs`, {
+    ...auth,
+    data: { world_ir: ir, description: 'demo 1층 밀크런 레이아웃' },
+  });
+  let packHash: string;
+  if (packRes.status() === 201) {
+    packHash = ((await packRes.json()) as { world_pack_hash: string }).world_pack_hash;
+  } else {
+    expect(packRes.status(), await packRes.text()).toBe(409);
+    const packs = (await (
+      await api.get(`/api/v1/maps/${mapId}/world-packs?page=0&page_size=100`, auth)
+    ).json()) as { items: Array<{ world_pack_hash: string; created_at: string }> };
+    // 데모 배경의 팩은 이 시드만 만든다 — 최신 것이 곧 이 IR 의 팩이다.
+    const latest = [...packs.items].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    packHash = latest.world_pack_hash;
+  }
+
+  // 3) 솔루션 → 오버레이(같은 IR 유래) → SIM 배정 → 승격 → 실행.
+  //    관제 셀렉터는 lifecycle=live **그리고** Running 일 때만 잡는다.
+  const solution = (await (
+    await api.post('/api/v1/solutions', {
+      ...auth,
+      data: { name: SEED.solution, map_id: mapId, world_pack_hash: packHash },
+    })
+  ).json()) as { id: string };
+
+  const overlayPut = await api.put(`/api/v1/solutions/${solution.id}/overlay`, {
+    ...auth,
+    data: { data: overlayFromIr(ir) },
+  });
+  expect(overlayPut.ok(), `overlay: ${await overlayPut.text()}`).toBeTruthy();
+
+  const assign = await api.put(`/api/v1/solutions/${solution.id}/robot-assignments`, {
+    ...auth,
+    data: { robot_assignments: [{ model_id: modelId, instances: [...SIM_SERIALS] }] },
+  });
+  expect(assign.ok(), `assignments: ${await assign.text()}`).toBeTruthy();
+
+  const promoted = (await (
+    await api.post(`/api/v1/solutions/${solution.id}/promote`, { ...auth, data: {} })
+  ).json()) as { promoted: boolean; gate?: { layout_integrity_detail?: string | null } };
+  expect(promoted.promoted, `승격 게이트 실패: ${promoted.gate?.layout_integrity_detail ?? ''}`).toBe(
+    true,
+  );
+
+  const started = await api.post(`/api/v1/solutions/${solution.id}/start`, auth);
+  expect(started.ok(), `start: ${await started.text()}`).toBeTruthy();
+}

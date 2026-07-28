@@ -127,7 +127,18 @@
       "links": "Routes",
       "nodes": "Nodes",
       "anchors": "Anchors",
-      "equipments": "Equipment"
+      "equipments": "Equipment",
+      "paths": "Path & trail"
+    },
+    "legendTitle": "Legend",
+    "legend": {
+      "robot": "Robot (heading arrow)",
+      "graph": "Route graph (nodes/links)",
+      "trail": "Travelled trail (solid)",
+      "planned": "Planned route (dashed)",
+      "zoneOccupied": "Zone occupied (hatched)",
+      "zoneReserved": "Zone reserved (dashed border)",
+      "equipment": "Equipment in-use/free/reserved"
     }
   },
   "popup": {
@@ -139,5 +150,9 @@
     "linkLost": "Lost",
     "pose": "Pose",
     "poseUnknown": "Unknown"
+  },
+  "zoneState": {
+    "occupied": "Occupied {{names}}",
+    "reserved": "Reserved {{names}}"
   }
 }

@@ -28,6 +28,12 @@ export type MissionLive = components['schemas']['MissionLive'];
 /** 로봇 1건의 실시간 상태(서버 계약). */
 export type RobotLive = components['schemas']['RobotLive'];
 
+/** 존 점유/예약 상태 — 프레임에 없는 존은 "빈 존"이다 (B11). */
+export type ZoneLive = components['schemas']['ZoneLive'];
+
+/** 충전 스테이션 상태 (B11). id 는 오버레이 장비 id 와 조인된다. */
+export type ChargerLive = components['schemas']['ChargerLive'];
+
 /**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
@@ -64,6 +70,18 @@ export interface Robot {
   mode: string | null;
   /** 실행 중 task id. */
   currentTask: string | null;
+  /**
+   * 계획 경로 — 서버가 라우팅한 노드 id 체인 (B11). 좌표는 싣지 않는다:
+   * 화면은 라이브 솔루션 오버레이의 노드 좌표로 해석해, 경로와 라우트 그래프가
+   * 한 기하를 공유한다. 라우팅된 태스크가 없으면 빈 배열.
+   */
+  route: string[];
+  /**
+   * 이동 궤적 — 실측(`localized`) 위치의 최근 폴리라인 (B11, 클라 보유).
+   * 서버 계약이 아니라 화면 상태다: 서버는 현재를 말하고, "지나온 자리"는
+   * 프레임을 받아 온 쪽만 알 수 있다. 상한은 slice 가 관리한다.
+   */
+  trail: Array<[number, number]>;
 }
 
 /**

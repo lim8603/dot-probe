@@ -104,6 +104,19 @@ export interface BackgroundTileSource {
 export type RobotMarkerStatus = 'Ready' | 'Working' | 'Charging' | 'Fault' | 'Offline';
 
 /**
+ * 존의 실시간 점유 표시 (B11, 시안 문법). `occupied` = 실선 테두리 + 사선 채움,
+ * `reserved` = 점선 테두리 + 옅은 채움. 색만으로 가르지 않는 비색상 단서가
+ * 시안의 접근성 요건이다. `label` 은 라벨 옆 점유 칩(예: "재실 SIM-01").
+ */
+export interface ZoneOccupancy {
+  kind: 'occupied' | 'reserved';
+  label: string;
+}
+
+/** 장비(충전기)의 실시간 상태 — 채움(사용 중)/외곽선(가용)/점선(예약) + 오류·오프라인. */
+export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline';
+
+/**
  * 실시간 로봇 마커 (관제, `ui_spec` §3.2.1).
  *
  * 편집기와 관제가 **같은 캔버스**를 쓴다: 배경 타일·존·경로는 이미 여기 있고,
@@ -147,6 +160,22 @@ export interface LayoutCanvasProps {
   robots?: RobotMarker[];
   /** 선택된 로봇 — 마커를 강조한다. */
   selectedRobotId?: string | null;
+  /**
+   * 라우트 그래프 연한 톤 (B11, 관제 전용). 관제에서 노드·링크는 편집 대상이
+   * 아니라 **경로의 바닥**이다 — 편집기 톤 그대로면 로봇·경로보다 크게 읽힌다.
+   */
+  subdued?: boolean;
+  /** 존 id → 점유 상태 (B11, 관제 전용). 없는 존은 기존 중립 표현 유지. */
+  zoneStates?: Record<string, ZoneOccupancy>;
+  /** 장비 id → 실시간 상태 (B11, 관제 전용). 없는 장비는 기존 표현 유지. */
+  equipmentStates?: Record<string, EquipmentLiveState>;
+  /**
+   * 선택 로봇의 계획 경로 폴리라인(현장 m 좌표) — 점선 + 진행 방향 표식 +
+   * 목적지 링으로 그린다. `null`/빈 배열 = 미표시 (선택 해제·토글 off).
+   */
+  routeLine?: Array<[number, number]> | null;
+  /** 선택 로봇의 이동 궤적 폴리라인 — 실선, 꼬리로 갈수록 페이드. */
+  trailLine?: Array<[number, number]> | null;
   /** 로봇 마커 클릭. 빈 곳 클릭이면 `null`. */
   onSelectRobot?: (robotId: string | null) => void;
   /**
@@ -216,6 +245,49 @@ function ringToPolygon(ring: number[][]): Vertex[] {
 const LABEL_FONT = '700 13px Pretendard, Roboto, sans-serif';
 const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 
+/** 예약(존·장비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전존이 이미 쓴다. */
+const ZONE_RESERVED_COLOR = '#F57C00';
+
+/** 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다. */
+function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
+  const map: Record<RobotMarkerStatus, string> = {
+    Ready: theme.palette.success.main,
+    Working: theme.palette.primary.main,
+    Charging: theme.palette.warning.main,
+    Fault: theme.palette.error.main,
+    Offline: theme.palette.text.disabled,
+  };
+  return status ? map[status] : theme.palette.text.disabled;
+}
+
+/**
+ * 45° 사선 채움 패턴 (존 점유, 시안 문법). 색만으로 점유를 가르지 않는 비색상
+ * 단서다. `CanvasPattern` 은 색 문자열당 1회 만들어 캐시한다 — 스타일 함수는
+ * 프레임마다 불린다.
+ */
+const hatchCache = new Map<string, CanvasPattern>();
+function hatchFill(color: string): CanvasPattern | string {
+  const cached = hatchCache.get(color);
+  if (cached) return cached;
+  const tile = document.createElement('canvas');
+  tile.width = 9;
+  tile.height = 9;
+  const ctx = tile.getContext('2d');
+  if (!ctx) return color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  for (const offset of [-9, 0, 9]) {
+    ctx.beginPath();
+    ctx.moveTo(offset - 4.5, 13.5);
+    ctx.lineTo(offset + 13.5, -4.5);
+    ctx.stroke();
+  }
+  const pattern = ctx.createPattern(tile, 'repeat');
+  if (!pattern) return color;
+  hatchCache.set(color, pattern);
+  return pattern;
+}
+
 /** 점 라벨 — 마커 아래에 붙는다. */
 function pointLabel(text: string | undefined, color: string): Text | undefined {
   return text
@@ -234,6 +306,11 @@ export default function LayoutCanvas({
   backgroundTiles,
   robots,
   selectedRobotId = null,
+  subdued = false,
+  zoneStates,
+  equipmentStates,
+  routeLine = null,
+  trailLine = null,
   onSelectRobot,
   pickPoint = false,
   onPickPoint,
@@ -262,6 +339,7 @@ export default function LayoutCanvas({
     anchors: VectorSource;
     equipments: VectorSource;
     robots: VectorSource;
+    route: VectorSource;
     handles: VectorSource;
     measure: VectorSource;
   } | null>(null);
@@ -269,6 +347,7 @@ export default function LayoutCanvas({
   const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const robotLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const handlesLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const overviewTileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const popupOverlayRef = useRef<Overlay | null>(null);
@@ -277,6 +356,12 @@ export default function LayoutCanvas({
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
   // 캐시가 어느 소스에 딸린 것인지 — 지도가 재생성되면 소스가 바뀐다.
   const robotSourceRef = useRef<VectorSource | null>(null);
+  // 존 점유·장비 상태도 5 Hz 다 — 스타일 함수가 ref 로 읽고, 바뀌면 다시
+  // 칠하라고만 알린다(로봇 마커와 같은 이유).
+  const zoneStatesRef = useRef<Record<string, ZoneOccupancy> | undefined>(zoneStates);
+  const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
+    equipmentStates,
+  );
 
   // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
   // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
@@ -346,6 +431,7 @@ export default function LayoutCanvas({
       anchors: new VectorSource(),
       equipments: new VectorSource(),
       robots: new VectorSource(),
+      route: new VectorSource(),
       handles: new VectorSource(),
       measure: new VectorSource(),
     };
@@ -374,6 +460,8 @@ export default function LayoutCanvas({
     // 로봇은 오버레이 위, 편집 핸들 아래 — 편집 중 핸들을 가리지 않는다.
     const robotLayer = new VectorLayer({ source: sources.robots });
     robotLayerRef.current = robotLayer;
+    // 계획 경로·궤적 (B11) — 장비 위, 로봇 아래: 경로는 마커의 배경 문맥이다.
+    const routeLayer = new VectorLayer({ source: sources.route });
 
     // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
     //
@@ -398,6 +486,8 @@ export default function LayoutCanvas({
       view: new View({ projection, resolutions }),
     });
 
+    const handlesLayer = new VectorLayer({ source: sources.handles });
+    handlesLayerRef.current = handlesLayer;
     const map = new OlMap({
       target: container,
       controls: [minimap],
@@ -409,8 +499,9 @@ export default function LayoutCanvas({
         overlayLayers.nodes,
         overlayLayers.anchors,
         overlayLayers.equipments,
+        routeLayer,
         robotLayer,
-        new VectorLayer({ source: sources.handles }),
+        handlesLayer,
         new VectorLayer({ source: sources.measure }),
       ],
       view: new View({
@@ -435,6 +526,9 @@ export default function LayoutCanvas({
       (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest = {
         map,
         zones: sources.zones,
+        // B11 — 관제 E2E 가 캔버스에 실제로 얹힌 경로/로봇 피처를 셀 수 있게.
+        route: sources.route,
+        robots: sources.robots,
       };
     }
 
@@ -764,41 +858,131 @@ export default function LayoutCanvas({
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
-    const statusColor: Record<RobotMarkerStatus, string> = {
-      Ready: theme.palette.success.main,
-      Working: theme.palette.primary.main,
-      Charging: theme.palette.warning.main,
-      Fault: theme.palette.error.main,
-      Offline: theme.palette.text.disabled,
-    };
     layer.setStyle((feature) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
-      const base = marker.status ? statusColor[marker.status] : theme.palette.text.disabled;
+      const base = statusColor(theme, marker.status);
       // 시드 pose 는 "아직 실측이 없다"는 뜻이라 반투명으로 낮춰 그린다.
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
-      const styles = [
+      // 네비형 마커 (B11, Master 지시): 상태색 원판 + 헤딩 화살촉. 방향이
+      // 마커의 1급 정보다 — 관제에서 "어디를 보고 있는가"가 곧 다음 움직임이다.
+      return [
         new Style({
-          image: new RegularShape({
-            points: 3,
-            radius: selected ? 12 : 9,
-            // RegularShape 의 rotation 은 시계방향, theta 는 반시계 —
-            // 삼각형 꼭짓점이 +90° 를 보므로 링크 화살표와 같게 보정한다.
-            rotation: Math.PI / 2 - marker.theta,
+          image: new CircleStyle({
+            radius: selected ? 13 : 10,
             fill: new Fill({ color }),
             stroke: new Stroke({
               color: selected ? theme.palette.primary.main : theme.palette.background.paper,
-              width: selected ? 3 : 1.5,
+              width: selected ? 3 : 2,
             }),
           }),
           text: pointLabel(marker.label, color),
         }),
+        new Style({
+          image: new RegularShape({
+            points: 3,
+            radius: selected ? 6.5 : 5,
+            // RegularShape 의 rotation 은 시계방향, theta 는 반시계 —
+            // 삼각형 꼭짓점이 +90° 를 보므로 링크 화살표와 같게 보정한다.
+            rotation: Math.PI / 2 - marker.theta,
+            fill: new Fill({ color: theme.palette.common.white }),
+          }),
+        }),
       ];
-      return styles;
     });
     layer.changed();
   }, [selectedRobotId, theme, extent]);
+
+  // 계획 경로(점선 + 방향 표식 + 목적지 링) · 이동 궤적(실선, 꼬리 페이드) —
+  // 선택 로봇에만 (B11). 색은 마커와 같은 상태색 — 한 몸으로 읽혀야 한다.
+  useEffect(() => {
+    const source = sourcesRef.current?.route;
+    if (!source) return;
+    source.clear();
+    const marker = robots?.find((r) => r.robotId === selectedRobotId);
+    const color = statusColor(theme, marker?.status ?? null);
+
+    if (trailLine && trailLine.length > 1) {
+      // OL 스트로크는 그라데이션이 없다 — 세그먼트별 투명도로 페이드를 근사한다.
+      // 배열은 과거→현재 순서라 뒤로 갈수록 진해진다.
+      const feature = new Feature(new LineString(trailLine));
+      const segments = trailLine.length - 1;
+      feature.setStyle(
+        trailLine.slice(0, -1).map(
+          (p, i) =>
+            new Style({
+              geometry: new LineString([p, trailLine[i + 1]]),
+              stroke: new Stroke({
+                color: alpha(color, 0.08 + 0.82 * ((i + 1) / segments)),
+                width: 4,
+                lineCap: 'round',
+              }),
+            }),
+        ),
+      );
+      source.addFeature(feature);
+    }
+
+    if (routeLine && routeLine.length > 1) {
+      const feature = new Feature(new LineString(routeLine));
+      const styles: Style[] = [
+        new Style({
+          stroke: new Stroke({
+            color,
+            width: 2.5,
+            lineDash: [6, 5],
+            lineCap: 'round',
+            lineJoin: 'round',
+          }),
+        }),
+      ];
+      // 진행 방향 표식 — 각 구간 55% 지점, 밝은 원판 위 화살촉(시안 문법).
+      routeLine.slice(0, -1).forEach((p, i) => {
+        const q = routeLine[i + 1];
+        const at: [number, number] = [p[0] + (q[0] - p[0]) * 0.55, p[1] + (q[1] - p[1]) * 0.55];
+        const angle = Math.atan2(q[1] - p[1], q[0] - p[0]);
+        styles.push(
+          new Style({
+            geometry: new Point(at),
+            image: new CircleStyle({
+              radius: 7,
+              fill: new Fill({ color: alpha(theme.palette.background.paper, 0.9) }),
+            }),
+          }),
+          new Style({
+            geometry: new Point(at),
+            image: new RegularShape({
+              points: 3,
+              radius: 4.5,
+              rotation: Math.PI / 2 - angle,
+              fill: new Fill({ color }),
+            }),
+          }),
+        );
+      });
+      // 목적지 링 — 점선 원. 경로의 끝이 어디인지가 이 레이어의 결론이다.
+      styles.push(
+        new Style({
+          geometry: new Point(routeLine[routeLine.length - 1]),
+          image: new CircleStyle({
+            radius: 11,
+            stroke: new Stroke({ color, width: 2, lineDash: [4, 3] }),
+          }),
+        }),
+      );
+      feature.setStyle(styles);
+      source.addFeature(feature);
+    }
+  }, [routeLine, trailLine, robots, selectedRobotId, theme, extent]);
+
+  // 존 점유·장비 상태는 5 Hz — ref 에 담고 다시 칠하라고만 알린다.
+  useEffect(() => {
+    zoneStatesRef.current = zoneStates;
+    equipmentStatesRef.current = equipmentStates;
+    layersRef.current?.zones.changed();
+    layersRef.current?.equipments.changed();
+  }, [zoneStates, equipmentStates, extent]);
 
   // 팝업 위치 — 좌표가 없으면 Overlay 자체가 숨는다(내용은 그대로 둔다).
   //
@@ -857,6 +1041,53 @@ export default function LayoutCanvas({
       if (!zone) return undefined;
       const color = colors[zone.taxonomy];
       const selected = isSelected('zone', zone.id);
+
+      // 실시간 점유 (B11, 관제) — 색 + 비색상 단서(사선 / 점선 테두리 / 칩).
+      const live = zoneStatesRef.current?.[zone.id];
+      if (live && !selected) {
+        const occupied = live.kind === 'occupied';
+        const liveColor = occupied ? theme.palette.primary.main : ZONE_RESERVED_COLOR;
+        const styles = [
+          new Style({
+            fill: new Fill({
+              color: occupied
+                ? hatchFill(alpha(liveColor, theme.palette.mode === 'dark' ? 0.26 : 0.16))
+                : alpha(liveColor, 0.07),
+            }),
+            stroke: new Stroke({
+              color: liveColor,
+              width: 2.5,
+              ...(occupied ? {} : { lineDash: [6, 4] }),
+            }),
+            text: zone.name
+              ? new Text({
+                  text: zone.name,
+                  font: LABEL_FONT,
+                  fill: new Fill({ color: liveColor }),
+                  overflow: true,
+                  offsetY: -9,
+                })
+              : undefined,
+          }),
+        ];
+        if (live.label) {
+          styles.push(
+            new Style({
+              text: new Text({
+                text: live.label,
+                font: SMALL_LABEL_FONT,
+                fill: new Fill({ color: theme.palette.common.white }),
+                backgroundFill: new Fill({ color: liveColor }),
+                padding: [2, 5, 1, 5],
+                offsetY: 10,
+                overflow: true,
+              }),
+            }),
+          );
+        }
+        return styles;
+      }
+
       return new Style({
         fill: new Fill({ color: alpha(color, theme.palette.mode === 'dark' ? 0.16 : 0.12) }),
         stroke: new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
@@ -871,7 +1102,9 @@ export default function LayoutCanvas({
       const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
       if (!link) return undefined;
       const selected = isSelected('link', link.id);
-      const color = selected ? selectedColor : theme.palette.info.main;
+      // 관제(subdued)에서 그래프는 경로의 바닥 — 로봇·경로보다 옅어야 한다.
+      const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
+      const color = selected ? selectedColor : base;
       const styles = [
         new Style({ stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) }),
       ];
@@ -904,11 +1137,15 @@ export default function LayoutCanvas({
       if (!node) return undefined;
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
-      const color = selected || pending ? selectedColor : theme.palette.info.main;
+      const base = subdued ? alpha(theme.palette.info.main, 0.5) : theme.palette.info.main;
+      const color = selected || pending ? selectedColor : base;
       return new Style({
         image: new CircleStyle({
-          radius: selected || pending ? 8 : 6,
-          fill: new Fill({ color: alpha(color, 0.25) }),
+          radius: selected || pending ? 8 : subdued ? 5 : 6,
+          // 관제 톤: 캔버스색 채움 + 옅은 테두리(시안 문법 — 링 위의 작은 원).
+          fill: new Fill({
+            color: subdued ? theme.palette.background.paper : alpha(color, 0.25),
+          }),
           stroke: new Stroke({ color, width: pending ? 3 : 2 }),
         }),
         text: pointLabel(node.label, color),
@@ -937,6 +1174,37 @@ export default function LayoutCanvas({
       const equipment = docRef.current.equipments.find((e) => e.id === feature.get('featureId'));
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
+
+      // 실시간 장비 상태 (B11, 관제): 채움(사용 중) / 외곽선(가용) / 점선(예약).
+      const live = equipmentStatesRef.current?.[equipment.id];
+      if (live && !selected) {
+        const liveColor = {
+          inUse: theme.palette.secondary.main,
+          available: theme.palette.success.main,
+          reserved: ZONE_RESERVED_COLOR,
+          fault: theme.palette.error.main,
+          offline: theme.palette.text.disabled,
+        }[live];
+        const filled = live === 'inUse';
+        return new Style({
+          image: new RegularShape({
+            points: 4,
+            radius: 9,
+            angle: Math.PI / 4,
+            rotation: -equipment.pose.theta,
+            fill: new Fill({
+              color: filled ? liveColor : alpha(theme.palette.background.paper, 0.94),
+            }),
+            stroke: new Stroke({
+              color: liveColor,
+              width: 2,
+              ...(live === 'reserved' ? { lineDash: [3, 3] } : {}),
+            }),
+          }),
+          text: pointLabel(equipment.label ?? equipment.equipment_type, liveColor),
+        });
+      }
+
       const color = selected ? selectedColor : theme.palette.secondary.main;
       return new Style({
         image: new RegularShape({
@@ -953,7 +1221,7 @@ export default function LayoutCanvas({
 
     (Object.values(layers) as VectorLayer<VectorSource>[]).forEach((layer) => layer.changed());
     // extent — 위 로봇 스타일 효과와 같은 이유(지도 재생성 = 새 레이어).
-  }, [theme, doc, selection, extent]);
+  }, [theme, doc, selection, extent, subdued]);
 
   // 존·노드·앵커·장비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
   useEffect(() => {
@@ -1026,7 +1294,11 @@ export default function LayoutCanvas({
     sources.handles.clear();
     if (!zone) return;
     sources.handles.addFeatures(zone.polygon.map((v) => new Feature(new Point(v))));
-    const layer = map.getLayers().item(6) as VectorLayer<VectorSource>;
+    // ref 로 잡는다 — 이전의 위치 인덱스(`getLayers().item(n)`)는 레이어를
+    // 하나 끼워 넣는 순간 **엉뚱한 레이어를 스타일**한다(실제로 장비 레이어를
+    // 가리키고 있었다 — B11 경로 레이어 삽입 시 실사로 드러난 잠복 결함).
+    const layer = handlesLayerRef.current;
+    if (!layer) return;
     layer.setStyle(
       new Style({
         image: new RegularShape({

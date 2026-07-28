@@ -12,7 +12,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentAuthToken } from '../../api/client';
-import type { RobotMarker } from '../layout/LayoutCanvas';
+import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
 import {
@@ -61,6 +61,8 @@ export default function FleetView() {
   const feedFilter = useAppSelector((s) => s.fleet.feedFilter);
   const statusFilter = useAppSelector((s) => s.fleet.statusFilter);
   const selectedRobotId = useAppSelector((s) => s.fleet.selectedRobotId);
+  const liveZones = useAppSelector((s) => s.fleet.zones);
+  const liveChargers = useAppSelector((s) => s.fleet.chargers);
 
   // `/fleet?robot=<id|serial>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
   // (TASK-153 ②). 기준정보는 serial 로 부르고 관제 내부 링크는 runtime id 라
@@ -148,6 +150,45 @@ export default function FleetView() {
     () => robots.find((r) => r.robotId === selectedRobotId) ?? null,
     [robots, selectedRobotId],
   );
+
+  // 존 점유 (B11) — WS 프레임의 로봇 id 를 화면 이름(serial 우선)으로 풀어
+  // 점유 칩 문구까지 여기서 만든다. 재실이 예약보다 우선한다(한 존에 둘 다
+  // 있으면 재실이 운영자에게 더 급한 사실이다).
+  const zoneStates = useMemo<Record<string, ZoneOccupancy>>(() => {
+    const nameOf = (id: string) => {
+      const robot = robots.find((r) => r.robotId === id);
+      return robot?.serialNumber ?? id.slice(0, 8);
+    };
+    const out: Record<string, ZoneOccupancy> = {};
+    for (const zone of liveZones) {
+      const occupied = zone.occupants.length > 0;
+      const ids = occupied ? zone.occupants : zone.reserved;
+      if (ids.length === 0) continue;
+      out[zone.zone_id] = {
+        kind: occupied ? 'occupied' : 'reserved',
+        label: t(`zoneState.${occupied ? 'occupied' : 'reserved'}`, {
+          names: ids.map(nameOf).join(' · '),
+        }),
+      };
+    }
+    return out;
+  }, [liveZones, robots, t]);
+
+  // 장비(충전기) 상태 (B11) — 서버 `ChargerStatus` 어휘를 캔버스의 시각 상태로.
+  const equipmentStates = useMemo<Record<string, EquipmentLiveState>>(() => {
+    const kind: Record<string, EquipmentLiveState> = {
+      Charging: 'inUse',
+      Reserved: 'reserved',
+      Available: 'available',
+      Fault: 'fault',
+      Offline: 'offline',
+    };
+    const out: Record<string, EquipmentLiveState> = {};
+    for (const charger of liveChargers) {
+      out[charger.charger_id] = kind[charger.status] ?? 'offline';
+    }
+    return out;
+  }, [liveChargers]);
 
   const visibleEvents = useMemo(
     () => filterTimeline(timeline, feedFilter, statusFilter),
@@ -297,6 +338,8 @@ export default function FleetView() {
             robots={markers}
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
+            zoneStates={zoneStates}
+            equipmentStates={equipmentStates}
             onSelectRobot={handleSelectRobot}
             seeding={
               seeding ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' } : null

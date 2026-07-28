@@ -54,6 +54,7 @@ const READY_ROBOT = {
   localized: true,
   current_task: null,
   status: 'Ready',
+  route: [] as string[],
 };
 
 const FAULT_ROBOT = {
@@ -69,6 +70,7 @@ const FAULT_ROBOT = {
   localized: true,
   current_task: null,
   status: 'Fault',
+  route: [] as string[],
 };
 
 function frame(overrides: Record<string, unknown> = {}) {
@@ -98,6 +100,9 @@ function frame(overrides: Record<string, unknown> = {}) {
       },
     ],
     missions: [{ mission_id: 'm-1', state: 'Running', total_tasks: 4, completed_tasks: 1 }],
+    // B11 — 서버 계약과 같은 모양을 유지한다(존 점유·충전기 상태 레인).
+    zones: [],
+    chargers: [],
     ...overrides,
   });
 }
@@ -293,6 +298,75 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
   expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(panelBox.x + 1);
 
   // 정리: 라이브는 설계상 삭제가 거부되므로 중지 후 배경까지 지운다.
+  await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
+});
+
+/**
+ * B11 슬라이스 1 — 맵 표현 심화.
+ *
+ * 계획 경로는 노드 id 체인으로 오고(좌표 없음 — 오버레이 노드에서 푼다),
+ * 화면은 선택 로봇에만 점선 경로를 얹는다. 캔버스는 DOM 이 아니라 OL 캔버스라
+ * DEV 훅(`__probeLayoutTest.route`)으로 **실제로 얹힌 피처 수**를 센다 —
+ * #117 캔버스 Modify 프로브와 같은 이유(그려졌다는 사실은 DOM 에 없다).
+ */
+test('관제 뷰 — 선택 로봇의 계획 경로·존 점유가 캔버스에 실린다 (B11)', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // 시드 오버레이의 노드 체인(n1→n2)을 남겨 둔 로봇 — 위치는 현장 안.
+  const routed = {
+    ...READY_ROBOT,
+    x: 2,
+    y: 1.5,
+    route: ['n1', 'n2'],
+  };
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [routed],
+      zones: [{ zone_id: 'z1', occupants: [READY_ROBOT.robot_id], reserved: [] }],
+      chargers: [{ charger_id: 'EQ-CH1', status: 'Charging', robot_id: READY_ROBOT.robot_id }],
+    }),
+  );
+  await page.goto('/fleet');
+
+  const selector = page.getByRole('combobox');
+  await selector.click();
+  await page.getByRole('option', { name: live.name }).click();
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const routeFeatures = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __probeLayoutTest?: { route?: { getFeatures(): unknown[] } };
+          }
+        ).__probeLayoutTest?.route?.getFeatures().length ?? -1,
+    );
+
+  // 선택 전에는 경로 레이어가 비어 있다 — 계획 경로는 선택 로봇에만 (§2.2).
+  await expect.poll(routeFeatures).toBe(0);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+  // 선택 후: 계획 경로 피처가 실제로 얹힌다 (궤적은 이동 누적이라 1프레임에선 없다).
+  await expect.poll(routeFeatures).toBeGreaterThan(0);
+
+  // 새 레이어는 기존 토글 체계에 편입된다 — 표시 옵션에 경로·궤적 + 범례.
+  await page.getByRole('button', { name: '표시 옵션' }).click();
+  const pathToggle = page.getByRole('menuitem').filter({ hasText: '경로·궤적' });
+  await expect(pathToggle).toBeVisible();
+  await expect(page.getByText('범례')).toBeVisible();
+  await expect(page.getByText('존 점유 (사선 채움)')).toBeVisible();
+
+  // 토글을 끄면 경로가 내려간다.
+  await pathToggle.click();
+  await expect.poll(routeFeatures).toBe(0);
+  await page.keyboard.press('Escape');
+
   await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
 });
 

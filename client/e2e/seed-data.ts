@@ -30,4 +30,27 @@ export const SEED = {
   payload: `${DEMO}표준-파렛트`,
   payloadSerial: `${DEMO}PL-0001`,
   workInstruction: `${DEMO}피킹-작업`,
+  /** 라이브 데모 솔루션 (B11) — 배경 v1 + 밀크런 라우트 그래프를 핀한다. */
+  solution: `${DEMO}1층-운영`,
 } as const;
+
+/**
+ * 시뮬 플릿 결선용 로봇 개체 serial (B11, #113 실측 규칙).
+ *
+ * **`demo-` 접두사를 붙이지 않는 유일한 시드다** — 이 serial 은 fleet 런너가
+ * 시뮬 로봇에 붙이는 이름(`fleet-serve` 의 `SIM-01`/`SIM-02`)과 문자 단위로
+ * 같아야 관제의 기준정보 조인(B3)과 초기 위치 저장이 성립한다. 접두사를 붙여
+ * "소유 표시"를 하면 그 순간 조인이 끊긴다.
+ */
+export const SIM_SERIALS = ['SIM-01', 'SIM-02'] as const;
+
+/**
+ * 데모 월드(라우트 그래프·존·충전 도크)의 캐노니컬 자산 경로 — 리포 체크인
+ * (`deploy/examples/demo-world.ir.json`). 시드(오버레이·월드팩)와 fleet 런너
+ * (`WORLD_IR_PATH`)가 **같은 파일**을 읽는다: 데이터가 두 벌이면 관제의 계획
+ * 경로(플릿이 아는 그래프)와 화면의 라우트 그래프(오버레이)가 조용히 어긋난다.
+ */
+export const DEMO_WORLD_IR = '../../deploy/examples/demo-world.ir.json';
+
+/** 배경 v1 의 원본 도면 — ②에서 파이프라인 실소비를 검증한 예제 DXF. */
+export const DEMO_BACKGROUND_DXF = '../../deploy/examples/auto-assembly-60x40.dxf';

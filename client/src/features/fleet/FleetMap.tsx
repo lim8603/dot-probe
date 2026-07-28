@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -12,6 +12,8 @@ import {
   Stack,
   Tooltip,
   Typography,
+  alpha,
+  useTheme,
 } from '@mui/material';
 import {
   Add as ZoomInIcon,
@@ -22,7 +24,12 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
-import LayoutCanvas, { type MapViewApi, type RobotMarker } from '../layout/LayoutCanvas';
+import LayoutCanvas, {
+  type EquipmentLiveState,
+  type MapViewApi,
+  type RobotMarker,
+  type ZoneOccupancy,
+} from '../layout/LayoutCanvas';
 import { useMapBackground } from '../layout/useMapBackground';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
@@ -51,6 +58,10 @@ export interface FleetMapProps {
   selectedRobotId: string | null;
   /** 선택된 로봇의 전체 상태 — 팝업이 배터리·연결까지 보여 준다. */
   selectedRobot: Robot | null;
+  /** 존 id → 점유 상태 (B11). 프레임에 없는 존은 빈 존으로 그대로 둔다. */
+  zoneStates?: Record<string, ZoneOccupancy>;
+  /** 장비 id → 실시간 상태 (B11, 충전기 중심). */
+  equipmentStates?: Record<string, EquipmentLiveState>;
   onSelectRobot: (robotId: string | null) => void;
   /**
    * 초기 위치 지정 진행 중 (#113 A4-b) — 켜지면 클릭이 선택이 아니라 좌표
@@ -75,13 +86,59 @@ export interface SeedingState {
   stage: 'position' | 'heading';
 }
 
-const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
+/** 관제의 표시 옵션 = 오버레이 5종 + 경로·궤적 (B11 — 기존 토글 체계에 편입). */
+type FleetLayerKey = OverlayLayerKey | 'paths';
+
+const FLEET_LAYER_KEYS: readonly FleetLayerKey[] = [...OVERLAY_LAYER_KEYS, 'paths'];
+
+const ALL_VISIBLE: Record<FleetLayerKey, boolean> = {
   zones: true,
   links: true,
   nodes: true,
   anchors: true,
   equipments: true,
+  paths: true,
 };
+
+/**
+ * 선택 로봇의 "남은" 계획 경로 (B11 시안 문법 — 로봇 현재 위치 → 남은 노드
+ * 체인). 서버는 전체 체인(node id)을 주고, 좌표는 오버레이 노드에서 푼다 —
+ * 경로와 라우트 그래프가 한 기하를 공유해야 "그래프 위를 지나간다"가 성립한다.
+ * 지나온 노드는 로봇에서 가장 가까운 구간을 찾아 잘라낸다.
+ */
+function remainingRoute(
+  route: string[],
+  nodes: Array<{ id: string; position: { x: number; y: number } }>,
+  from: { x: number; y: number },
+): Array<[number, number]> | null {
+  const nodeAt = new Map(nodes.map((n) => [n.id, n.position]));
+  const chain = route.flatMap((id): Array<[number, number]> => {
+    const p = nodeAt.get(id);
+    return p ? [[p.x, p.y]] : [];
+  });
+  if (chain.length === 0) return null;
+  if (chain.length === 1) return [[from.x, from.y], chain[0]];
+
+  // 로봇과 가장 가까운 구간(점-선분 거리)을 찾고, 그 구간의 끝부터가 남은 길이다.
+  let bestSegment = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < chain.length - 1; i += 1) {
+    const [ax, ay] = chain[i];
+    const [bx, by] = chain[i + 1];
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lengthSq = abx * abx + aby * aby;
+    const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((from.x - ax) * abx + (from.y - ay) * aby) / lengthSq));
+    const dx = from.x - (ax + abx * t);
+    const dy = from.y - (ay + aby * t);
+    const distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestSegment = i;
+    }
+  }
+  return [[from.x, from.y], ...chain.slice(bestSegment + 1)];
+}
 
 /** 점이 폴리곤 안인지 — ray casting. 존 라벨을 붙이는 용도라 경계는 대충 봐도 된다. */
 function pointInPolygon(x: number, y: number, ring: number[][]): boolean {
@@ -101,6 +158,8 @@ export default function FleetMap({
   robots,
   selectedRobotId,
   selectedRobot,
+  zoneStates,
+  equipmentStates,
   onSelectRobot,
   seeding = null,
   onSeedPoint,
@@ -111,10 +170,11 @@ export default function FleetMap({
   hasSeed = false,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
+  const theme = useTheme();
   const { background } = useMapBackground(mapId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
   const [view, setView] = useState<MapViewApi | null>(null);
-  const [visibility, setVisibility] = useState<Record<OverlayLayerKey, boolean>>(ALL_VISIBLE);
+  const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
 
   const backgroundTiles = useMemo(
@@ -156,10 +216,96 @@ export default function FleetMap({
     return zone ? zone.name : null;
   }, [selectedMarker, doc]);
 
+  // 계획 경로·궤적 (B11) — 선택 로봇에만, 경로·궤적 토글이 켜져 있을 때만.
+  const routeLine = useMemo(() => {
+    if (!visibility.paths || !selectedMarker || !selectedRobot || !doc) return null;
+    if (selectedRobot.route.length === 0) return null;
+    return remainingRoute(selectedRobot.route, doc.nodes, selectedMarker);
+  }, [visibility.paths, selectedMarker, selectedRobot, doc]);
+
+  const trailLine = useMemo(() => {
+    if (!visibility.paths || !selectedMarker || !selectedRobot) return null;
+    return selectedRobot.trail.length > 1 ? selectedRobot.trail : null;
+  }, [visibility.paths, selectedMarker, selectedRobot]);
+
   const toggleLayer = useCallback(
-    (key: OverlayLayerKey) => setVisibility((prev) => ({ ...prev, [key]: !prev[key] })),
+    (key: FleetLayerKey) => setVisibility((prev) => ({ ...prev, [key]: !prev[key] })),
     [],
   );
+
+  // 범례 글리프 (시안 문법). 테마색을 써야 캔버스의 실제 표시와 같은 색으로
+  // 읽힌다 — 정적 상수로 두면 다크 전환에서 어긋난다.
+  const MAP_LEGEND = useMemo(() => {
+    const primary = theme.palette.primary.main;
+    const secondary = theme.palette.secondary.main;
+    const success = theme.palette.success.main;
+    const warn = '#F57C00';
+    const graph = alpha(theme.palette.info.main, 0.5);
+    const svg = (children: ReactNode) => (
+      <svg width={24} height={12} viewBox="0 0 24 12" fill="none" aria-hidden>
+        {children}
+      </svg>
+    );
+    return [
+      {
+        key: 'robot' as const,
+        glyph: svg(
+          <>
+            <circle cx={12} cy={6} r={5.4} fill={primary} stroke="#fff" strokeWidth={1.2} />
+            <path d="M12 2.9 15.1 9.6 12 8.1 8.9 9.6z" fill="#fff" transform="rotate(45 12 6)" />
+          </>,
+        ),
+      },
+      {
+        key: 'graph' as const,
+        glyph: svg(
+          <>
+            <line x1={1} y1={6} x2={23} y2={6} stroke={graph} strokeWidth={2} />
+            <circle cx={7} cy={6} r={2.4} fill={theme.palette.background.paper} stroke={graph} strokeWidth={1.6} />
+            <circle cx={17} cy={6} r={2.4} fill={theme.palette.background.paper} stroke={graph} strokeWidth={1.6} />
+          </>,
+        ),
+      },
+      {
+        key: 'trail' as const,
+        glyph: svg(<line x1={1} y1={6} x2={23} y2={6} stroke={primary} strokeWidth={3.2} strokeLinecap="round" opacity={0.95} />),
+      },
+      {
+        key: 'planned' as const,
+        glyph: svg(
+          <>
+            <line x1={1} y1={6} x2={19} y2={6} stroke={primary} strokeWidth={2.2} strokeDasharray="5 4" strokeLinecap="round" />
+            <path d="M18 3.5 21.5 6 18 8.5" stroke={primary} strokeWidth={1.8} strokeLinecap="round" fill="none" />
+          </>,
+        ),
+      },
+      {
+        key: 'zoneOccupied' as const,
+        glyph: svg(
+          <>
+            <rect x={1.2} y={1.7} width={21.6} height={8.6} rx={1.5} fill={alpha(primary, 0.18)} stroke={primary} strokeWidth={1.6} />
+            <path d="M5 10 9 2M10 10 14 2M15 10 19 2" stroke={primary} strokeWidth={1} opacity={0.8} />
+          </>,
+        ),
+      },
+      {
+        key: 'zoneReserved' as const,
+        glyph: svg(
+          <rect x={1.2} y={1.7} width={21.6} height={8.6} rx={1.5} fill="none" stroke={warn} strokeWidth={1.6} strokeDasharray="3 2.5" />,
+        ),
+      },
+      {
+        key: 'equipment' as const,
+        glyph: svg(
+          <>
+            <rect x={0.8} y={2.2} width={6.4} height={7} rx={1.6} fill={secondary} stroke={secondary} strokeWidth={1.4} />
+            <rect x={8.8} y={2.2} width={6.4} height={7} rx={1.6} fill="none" stroke={success} strokeWidth={1.4} />
+            <rect x={16.8} y={2.2} width={6.4} height={7} rx={1.6} fill="none" stroke={warn} strokeWidth={1.4} strokeDasharray="2.4 2" />
+          </>,
+        ),
+      },
+    ];
+  }, [theme]);
 
   if (!solutionId) {
     return (
@@ -194,6 +340,11 @@ export default function FleetMap({
         backgroundTiles={backgroundTiles}
         robots={robots}
         selectedRobotId={selectedRobotId}
+        subdued
+        zoneStates={zoneStates}
+        equipmentStates={equipmentStates}
+        routeLine={routeLine}
+        trailLine={trailLine}
         onSelectRobot={onSelectRobot}
         pickPoint={Boolean(seeding)}
         onPickPoint={onSeedPoint}
@@ -295,11 +446,31 @@ export default function FleetMap({
         </Tooltip>
       </Paper>
       <Menu anchorEl={layerMenuAt} open={layerMenuAt !== null} onClose={() => setLayerMenuAt(null)}>
-        {OVERLAY_LAYER_KEYS.map((key) => (
+        {FLEET_LAYER_KEYS.map((key) => (
           <MenuItem key={key} dense onClick={() => toggleLayer(key)}>
             <Checkbox size="small" checked={visibility[key]} sx={{ mr: 0.5, p: 0.5 }} />
             <ListItemText primary={t(`map.layer.${key}`)} />
           </MenuItem>
+        ))}
+        {/* 범례 (B11 시안) — 표시 옵션과 한 자리: 켜고 끄는 것과 "이게 무슨
+            표시인가"는 같은 질문의 두 면이다. */}
+        <Divider sx={{ my: 0.5 }} />
+        <Typography variant="caption" color="text.secondary" sx={{ px: 2, fontWeight: 700 }}>
+          {t('map.legendTitle')}
+        </Typography>
+        {MAP_LEGEND.map((item) => (
+          <Stack
+            key={item.key}
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            sx={{ px: 2, py: 0.4 }}
+          >
+            {item.glyph}
+            <Typography variant="caption" color="text.secondary">
+              {t(`map.legend.${item.key}`)}
+            </Typography>
+          </Stack>
         ))}
       </Menu>
       {/* 툴바가 미니맵/팝업과 겹치지 않게 캔버스 안쪽 여백은 캔버스가 잡는다. */}
