@@ -17,6 +17,14 @@
 //! The async `FleetRuntime` path polls on wall-clock sleeps and is exercised
 //! by `e2e.rs`; a deterministic async harness is the recorded follow-up of
 //! TASK-139 (sync first — the decision driver is the determinism boundary).
+//!
+//! Structural limit (#105 review): all runs share one process, so
+//! nondeterminism keyed on process-global state — a per-process hash seed, a
+//! `static`/`OnceLock` initialized on the first run, address-dependent
+//! ordering stable within one address space — produces identical logs here
+//! and only diverges across processes. Catching that class needs a
+//! spawn-per-run harness; until one exists, treat a cross-machine/CI-only
+//! diff as this gate's blind spot rather than as flakiness.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
