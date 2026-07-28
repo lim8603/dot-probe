@@ -1,17 +1,17 @@
-//! Integration: `SimAdapter` + `RobotRuntime` cross-crate scenarios.
+//! Integration: `StubAdapter` + `RobotRuntime` cross-crate scenarios.
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::state::{RobotOperatingMode, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent, Waypoint};
 use uuid::Uuid;
 
-fn make_adapter() -> SimAdapter {
+fn make_adapter() -> StubAdapter {
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION).add(capability::DOCKING);
-    let config = SimAdapterConfig::new(Uuid::new_v4(), caps, 42);
-    SimAdapter::new(config)
+    let config = StubAdapterConfig::new(Uuid::new_v4(), caps, 42);
+    StubAdapter::new(config)
 }
 
 fn make_runtime() -> RobotRuntime {
@@ -23,9 +23,9 @@ fn make_runtime() -> RobotRuntime {
     rt
 }
 
-/// `SimAdapter` dispatch → tick → `TaskCompleted` event received.
+/// `StubAdapter` dispatch → tick → `TaskCompleted` event received.
 #[test]
-fn sim_adapter_full_dispatch_cycle() {
+fn stub_adapter_full_dispatch_cycle() {
     let mut adapter = make_adapter();
     let event_rx = adapter.take_event_rx();
     let _state_rx = adapter.take_state_rx();
@@ -50,18 +50,18 @@ fn sim_adapter_full_dispatch_cycle() {
             break;
         }
     }
-    assert!(completed, "task should complete via SimAdapter");
+    assert!(completed, "task should complete via StubAdapter");
     assert_eq!(adapter.mode(), RobotOperatingMode::Idle);
 }
 
-/// `SimAdapter` dispatch → pause → resume → complete cycle.
+/// `StubAdapter` dispatch → pause → resume → complete cycle.
 // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
 // (`adapter.x() == x_moving` where x_moving was captured before pause).
 // The pause contract guarantees byte-for-byte position freeze, so strict
 // equality is the precise invariant under test.
 #[allow(clippy::float_cmp)]
 #[test]
-fn sim_adapter_pause_resume_cycle() {
+fn stub_adapter_pause_resume_cycle() {
     let mut adapter = make_adapter();
     let _event_rx = adapter.take_event_rx();
     let _state_rx = adapter.take_state_rx();
@@ -85,10 +85,10 @@ fn sim_adapter_pause_resume_cycle() {
     assert!(adapter.x() > x_moving, "should move after resume");
 }
 
-/// `EmergencyStop` consistency between `SimAdapter` and `RobotRuntime`.
+/// `EmergencyStop` consistency between `StubAdapter` and `RobotRuntime`.
 #[test]
 fn emergency_stop_adapter_and_runtime_consistency() {
-    // SimAdapter side
+    // StubAdapter side
     let mut adapter = make_adapter();
     let event_rx = adapter.take_event_rx();
     let _state_rx = adapter.take_state_rx();

@@ -6,11 +6,11 @@ use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotT
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
-use crate::sim_robot::{SimEvent, SimRobot, SimRobotConfig};
+use crate::stub_robot::{SimEvent, StubRobot, StubRobotConfig};
 
-/// Configuration for creating a [`SimAdapter`].
+/// Configuration for creating a [`StubAdapter`].
 #[derive(Debug, Clone)]
-pub struct SimAdapterConfig {
+pub struct StubAdapterConfig {
     pub robot_id: Uuid,
     pub capabilities: Capabilities,
     pub initial_x: f64,
@@ -29,7 +29,7 @@ pub struct SimAdapterConfig {
     pub seed: u64,
 }
 
-impl SimAdapterConfig {
+impl StubAdapterConfig {
     #[must_use]
     pub fn new(robot_id: Uuid, capabilities: Capabilities, seed: u64) -> Self {
         Self {
@@ -82,18 +82,18 @@ impl SimAdapterConfig {
 /// State updates and task events are pushed through mpsc channels
 /// returned by [`subscribe_state`](FleetInterfacePort::subscribe_state) and
 /// [`subscribe_events`](FleetInterfacePort::subscribe_events).
-pub struct SimAdapter {
+pub struct StubAdapter {
     adapter_id: Uuid,
-    robot: SimRobot,
+    robot: StubRobot,
     state_tx: mpsc::Sender<RobotStateUpdated>,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_tx: mpsc::Sender<RobotTaskEvent>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
 }
 
-impl std::fmt::Debug for SimAdapter {
+impl std::fmt::Debug for StubAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SimAdapter")
+        f.debug_struct("StubAdapter")
             .field("adapter_id", &self.adapter_id)
             .field("robot_id", &self.robot.robot_id)
             .field("mode", &self.robot.mode)
@@ -101,14 +101,14 @@ impl std::fmt::Debug for SimAdapter {
     }
 }
 
-impl SimAdapter {
+impl StubAdapter {
     /// Create a new simulation adapter from config.
     #[must_use]
-    pub fn new(config: SimAdapterConfig) -> Self {
+    pub fn new(config: StubAdapterConfig) -> Self {
         let (state_tx, state_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
 
-        let robot = SimRobot::new(SimRobotConfig {
+        let robot = StubRobot::new(StubRobotConfig {
             robot_id: config.robot_id,
             capabilities: config.capabilities,
             x: config.initial_x,
@@ -216,7 +216,7 @@ impl SimAdapter {
     }
 }
 
-impl FleetInterfacePort for SimAdapter {
+impl FleetInterfacePort for StubAdapter {
     fn adapter_id(&self) -> Uuid {
         self.adapter_id
     }
@@ -269,7 +269,7 @@ impl FleetInterfacePort for SimAdapter {
     }
 }
 
-impl SimAdapter {
+impl StubAdapter {
     /// Take the state receiver. Can only be called once.
     ///
     /// # Panics
@@ -302,11 +302,11 @@ mod tests {
     use super::*;
     use probe_fleet_interface::types::capability;
 
-    fn make_adapter() -> SimAdapter {
+    fn make_adapter() -> StubAdapter {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION).add(capability::DOCKING);
-        let config = SimAdapterConfig::new(Uuid::new_v4(), caps, 42);
-        SimAdapter::new(config)
+        let config = StubAdapterConfig::new(Uuid::new_v4(), caps, 42);
+        StubAdapter::new(config)
     }
 
     fn navigate_task(x: f64, y: f64) -> TaskSpec {
@@ -458,10 +458,10 @@ mod tests {
     fn config_builder() {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let config = SimAdapterConfig::new(Uuid::new_v4(), caps, 99)
+        let config = StubAdapterConfig::new(Uuid::new_v4(), caps, 99)
             .with_position(5.0, 10.0, 1.57)
             .with_max_velocity(2.0);
-        let adapter = SimAdapter::new(config);
+        let adapter = StubAdapter::new(config);
         assert_eq!(adapter.x(), 5.0);
         assert_eq!(adapter.y(), 10.0);
     }
@@ -471,8 +471,8 @@ mod tests {
         let run = |seed: u64| -> Vec<(f64, f64)> {
             let mut caps = Capabilities::new();
             caps.add(capability::NAVIGATION);
-            let config = SimAdapterConfig::new(Uuid::nil(), caps, seed);
-            let mut adapter = SimAdapter::new(config);
+            let config = StubAdapterConfig::new(Uuid::nil(), caps, seed);
+            let mut adapter = StubAdapter::new(config);
             let _state_rx = adapter.take_state_rx();
             let _event_rx = adapter.take_event_rx();
 

@@ -27,7 +27,7 @@ use std::time::Duration;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
-use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
@@ -86,12 +86,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(BasicTrafficManager::new()),
     );
     for i in 0..2u64 {
-        let config = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
+        let config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
         // Serials the console can join to `robot_instances` (B3). A real fleet
         // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
         // until then the runner names its simulated robots explicitly rather
         // than leaving the console with an unjoinable random UUID.
-        let session = RobotSession::new(Box::new(SimAdapter::new(config)))
+        let session = RobotSession::new(Box::new(StubAdapter::new(config)))
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);
     }

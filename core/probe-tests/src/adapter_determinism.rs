@@ -5,18 +5,18 @@
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::state::RobotTaskEvent;
 use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
-use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, Waypoint};
 use uuid::Uuid;
 
-/// Same seed produces identical `SimAdapter` event stream.
+/// Same seed produces identical `StubAdapter` event stream.
 #[test]
-fn sim_adapter_same_seed_identical_events() {
+fn stub_adapter_same_seed_identical_events() {
     let run = |seed: u64| -> Vec<String> {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let config = SimAdapterConfig::new(Uuid::nil(), caps, seed);
-        let mut adapter = SimAdapter::new(config);
+        let config = StubAdapterConfig::new(Uuid::nil(), caps, seed);
+        let mut adapter = StubAdapter::new(config);
         let event_rx = adapter.take_event_rx();
         let _state_rx = adapter.take_state_rx();
 
@@ -43,12 +43,12 @@ fn sim_adapter_same_seed_identical_events() {
 /// Same seed reproduces identical work-task completion timing;
 /// at least one of several different seeds produces a different result.
 #[test]
-fn sim_adapter_work_timing_seed_sensitivity() {
+fn stub_adapter_work_timing_seed_sensitivity() {
     let run = |seed: u64| -> u64 {
         let mut caps = Capabilities::new();
         caps.add(capability::DOCKING);
-        let config = SimAdapterConfig::new(Uuid::nil(), caps, seed);
-        let mut adapter = SimAdapter::new(config);
+        let config = StubAdapterConfig::new(Uuid::nil(), caps, seed);
+        let mut adapter = StubAdapter::new(config);
         let event_rx = adapter.take_event_rx();
         let _state_rx = adapter.take_state_rx();
 
@@ -113,19 +113,19 @@ fn runtime_deterministic_navigation() {
     );
 }
 
-/// Verify `SimAdapter` position matches after identical tick sequences.
+/// Verify `StubAdapter` position matches after identical tick sequences.
 // RATIONALE: bit-exact sentinel — determinism test. Two runs with seed=42
 // must produce byte-identical (x, y, battery) triples. Using tolerance
 // comparison here would hide determinism regressions. The whole point is
 // strict equality: any drift, no matter how small, is a bug.
 #[allow(clippy::float_cmp)]
 #[test]
-fn sim_adapter_position_determinism() {
+fn stub_adapter_position_determinism() {
     let run = |seed: u64| -> (f64, f64, f64) {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let config = SimAdapterConfig::new(Uuid::nil(), caps, seed);
-        let mut adapter = SimAdapter::new(config);
+        let config = StubAdapterConfig::new(Uuid::nil(), caps, seed);
+        let mut adapter = StubAdapter::new(config);
         let _event_rx = adapter.take_event_rx();
         let _state_rx = adapter.take_state_rx();
 

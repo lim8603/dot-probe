@@ -3,9 +3,9 @@ use probe_fleet_interface::state::RobotOperatingMode;
 use probe_fleet_interface::types::{Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
-/// Configuration for creating a [`SimRobot`].
+/// Configuration for creating a [`StubRobot`].
 #[derive(Debug, Clone)]
-pub(crate) struct SimRobotConfig {
+pub(crate) struct StubRobotConfig {
     pub robot_id: Uuid,
     pub capabilities: Capabilities,
     pub x: f64,
@@ -23,10 +23,10 @@ pub(crate) struct SimRobotConfig {
 /// Internal virtual robot state machine and movement simulation.
 ///
 /// Advances deterministically via [`tick`](Self::tick). The caller
-/// (typically [`SimAdapter`](crate::SimAdapter)) reads produced events
+/// (typically [`StubAdapter`](crate::StubAdapter)) reads produced events
 /// after each tick and pushes them through the mpsc channels.
 #[derive(Debug)]
-pub struct SimRobot {
+pub struct StubRobot {
     pub(crate) robot_id: Uuid,
     pub(crate) capabilities: Capabilities,
     pub(crate) rng: SeededRng,
@@ -59,7 +59,7 @@ pub(crate) struct ActiveTask {
     pub elapsed_ms: u64,
 }
 
-/// Events produced during a tick, consumed by `SimAdapter`.
+/// Events produced during a tick, consumed by `StubAdapter`.
 #[derive(Debug, Clone)]
 pub(crate) enum SimEvent {
     StateUpdated,
@@ -69,9 +69,9 @@ pub(crate) enum SimEvent {
     TaskFailed { task_id: Uuid, error: String },
 }
 
-impl SimRobot {
+impl StubRobot {
     #[must_use]
-    pub(crate) fn new(config: SimRobotConfig) -> Self {
+    pub(crate) fn new(config: StubRobotConfig) -> Self {
         Self {
             robot_id: config.robot_id,
             capabilities: config.capabilities,
@@ -334,10 +334,10 @@ mod tests {
     use super::*;
     use probe_fleet_interface::types::capability;
 
-    fn make_robot() -> SimRobot {
+    fn make_robot() -> StubRobot {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION).add(capability::DOCKING);
-        SimRobot::new(SimRobotConfig {
+        StubRobot::new(StubRobotConfig {
             robot_id: Uuid::new_v4(),
             capabilities: caps,
             x: 0.0,
@@ -358,7 +358,7 @@ mod tests {
     }
 
     // RATIONALE: bit-exact sentinel — default-init constant (`battery = 1.0`)
-    // set by `SimRobot::new` with no arithmetic. Strict equality verifies
+    // set by `StubRobot::new` with no arithmetic. Strict equality verifies
     // the default-constant contract.
     #[allow(clippy::float_cmp)]
     #[test]
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn charge_task_raises_battery_and_does_not_self_complete() {
-        let mut robot = SimRobot::new(SimRobotConfig {
+        let mut robot = StubRobot::new(StubRobotConfig {
             robot_id: Uuid::new_v4(),
             capabilities: Capabilities::new(),
             x: 0.0,
@@ -549,7 +549,7 @@ mod tests {
         let run = |seed: u64| -> Vec<(f64, f64)> {
             let mut caps = Capabilities::new();
             caps.add(capability::NAVIGATION);
-            let mut robot = SimRobot::new(SimRobotConfig {
+            let mut robot = StubRobot::new(StubRobotConfig {
                 robot_id: Uuid::nil(),
                 capabilities: caps,
                 x: 0.0,

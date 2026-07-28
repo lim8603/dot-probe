@@ -1,7 +1,7 @@
 //! Fleet Server async runtime demo (TASK-049 + TASK-104 Part D).
 //!
 //! Wires the async [`FleetRuntime`] (one tokio Actor per robot, ADR-015 §2–§5)
-//! to in-process simulated robots ([`SimAdapter`] from `probe-fleet-interface-stub`)
+//! to in-process simulated robots ([`StubAdapter`] from `probe-fleet-interface-stub`)
 //! over a small line world `A—M—B—C` with one zone per node. It shows two things
 //! at once:
 //!
@@ -25,7 +25,7 @@
 use probe_charger::StubCharger;
 use probe_event::ProbeEvent;
 use probe_fleet_interface::{Capabilities, capability};
-use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -137,24 +137,24 @@ async fn main() {
     .with_energy_policy(0.25, 0.9);
 
     // Robot 1: healthy, runs a nav mission A→B.
-    let healthy = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
+    let healthy = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7)
         .with_position(0.0, 0.0, 0.0)
         .with_max_velocity(8.0);
     let healthy_id = healthy.robot_id;
-    runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(healthy))));
+    runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(healthy))));
     runtime
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("submit mission");
 
     // Robot 2: starts at 20% `SoC` with NO mission → the fleet sends it to charge
     // at C (a fast charge rate keeps the demo short).
-    let low = SimAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
+    let low = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
         .with_position(0.0, 1.0, 0.0)
         .with_max_velocity(8.0)
         .with_initial_battery(0.2)
         .with_charge_rate(0.002);
     let low_id = low.robot_id;
-    runtime.register_robot(RobotSession::new(Box::new(SimAdapter::new(low))));
+    runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(low))));
 
     println!("robot 1 → nav mission A→B; robot 2 (20% `SoC`) → fleet-managed charge at dock D");
 
