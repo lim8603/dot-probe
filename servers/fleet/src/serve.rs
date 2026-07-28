@@ -40,6 +40,11 @@ const UPDATE_BUFFER: usize = 256;
 /// file is authoritative, BR-FLT-05), so the control cadence never blocks on
 /// Redis latency (ADR-003: bounded mpsc → XADD).
 const EVENT_BUFFER: usize = 256;
+/// Floor on the tick loop's wall sleep per wake-up. At high rates the
+/// per-tick sleep collapses to 1 ms and the loop would wake 1000×/s (#071
+/// review note) — instead acceleration past this floor comes from running
+/// *more sim ticks per wake-up*, not from sleeping less.
+const MIN_WALL_SLEEP_MS: u64 = 10;
 
 /// A control command into the runtime-owning tick task.
 pub enum ServerCommand {
@@ -170,7 +175,13 @@ pub fn spawn_fleet_loop(
                 clippy::cast_precision_loss
             )]
             let wall_ms = ((base_ms as f64) / runtime.rate().max(0.01)) as u64;
-            tokio::time::sleep(Duration::from_millis(wall_ms.max(1))).await;
+            let per_tick_ms = wall_ms.max(1);
+            let ticks = if wall_ms >= MIN_WALL_SLEEP_MS {
+                1
+            } else {
+                MIN_WALL_SLEEP_MS.div_ceil(per_tick_ms)
+            };
+            tokio::time::sleep(Duration::from_millis(per_tick_ms * ticks)).await;
 
             while let Ok(command) = cmd_rx.try_recv() {
                 if let ServerCommand::Shutdown { reply } = command {
@@ -185,7 +196,10 @@ pub fn spawn_fleet_loop(
                 continue;
             }
 
-            let report = runtime.tick().await;
+            let mut report = runtime.tick().await;
+            for _ in 1..ticks {
+                report = runtime.tick().await;
+            }
 
             let events = runtime.event_log().events();
             let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
@@ -825,14 +839,14 @@ mod tests {
     #[tokio::test]
     async fn fanout_carries_roster_status_and_serial() {
         use probe_fleet_interface::{Capabilities, capability};
-        use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+        use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 
         let mut runtime = runtime();
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let config = SimAdapterConfig::new(Uuid::new_v4(), caps, 7);
+        let config = StubAdapterConfig::new(Uuid::new_v4(), caps, 7);
         runtime.register_robot(
-            crate::session::RobotSession::new(Box::new(SimAdapter::new(config)))
+            crate::session::RobotSession::new(Box::new(StubAdapter::new(config)))
                 .with_serial_number("AMR-042"),
         );
 

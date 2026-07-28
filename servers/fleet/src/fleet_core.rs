@@ -534,6 +534,41 @@ impl FleetCore {
             }
         }
 
+        // A tripped robot is excluded from dispatch and cannot be relied on to
+        // report a terminal event for what it already holds — without this
+        // sweep its in-flight task (and the `task_robot` entry pinning it)
+        // leaks forever and the owning mission can never resolve (#071 review
+        // note). Parity with the energy path, which abandons a tripped robot's
+        // charge cycle in `energy_tick`.
+        for input in inputs {
+            if !input.tripped {
+                continue;
+            }
+            // Sorted: `HashMap` iteration order is per-instance random and the
+            // emitted event order must not depend on it (determinism gate).
+            let mut held: Vec<Uuid> = self
+                .task_robot
+                .iter()
+                .filter(|(_, robot)| **robot == input.robot_id)
+                .map(|(task, _)| *task)
+                .collect();
+            held.sort_unstable();
+            for task_uuid in held {
+                if let Some(task) = self.find_task_mut(task_uuid) {
+                    let _ = task.fail();
+                }
+                self.task_robot.remove(&task_uuid);
+                self.clear_route(input.robot_id);
+                let envelope = self.envelope();
+                self.append(ProbeEvent::TaskFailed {
+                    envelope,
+                    task_id: task_uuid.to_string(),
+                    robot_id: input.robot_id.to_string(),
+                    error: "robot circuit breaker tripped".into(),
+                });
+            }
+        }
+
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
 
@@ -1322,6 +1357,29 @@ mod tests {
         assert_eq!(d2.interrupts[0].robot_id, r2);
         assert!(matches!(d2.interrupts[0].interrupt, Interrupt::Pause));
         assert!(event_names(&core).contains(&"ZoneEntryGranted"));
+    }
+
+    #[test]
+    fn tripped_robot_in_flight_task_is_failed_and_unpinned() {
+        let mut core = core_with_world();
+        let (mission, task_uuid) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        let d1 = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(d1.dispatches.len(), 1);
+        core.confirm_dispatch(task_uuid, robot);
+
+        // Breaker trips with the task still in flight and no terminal event —
+        // the sweep must fail the task instead of pinning it forever.
+        let mut tripped = input(robot, 0.0, 0.0, false);
+        tripped.tripped = true;
+        core.begin_tick(&[tripped]);
+        assert!(event_names(&core).contains(&"TaskFailed"));
+
+        // The pin is gone — the task resolved (as failed) instead of staying
+        // in flight forever behind a robot that will never report it.
+        assert!(core.task_robot.is_empty());
     }
 
     // ── Energy policy (TASK-104 Part D) ─────────────────────────────────

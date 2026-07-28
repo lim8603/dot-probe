@@ -67,6 +67,13 @@ const COMMAND_BUFFER: usize = 32;
 const EVENTS_BUFFER: usize = 1024;
 const SAFETY_BUFFER: usize = 256;
 
+/// Bound on how long an interrupt send may wait on a saturated Actor command
+/// channel. An Actor drains its channel every poll (≤ [`DEFAULT_POLL_DT_MS`]),
+/// so a buffer that stays full this long means the Actor is wedged — and an
+/// unbounded `send().await` there would wedge the caller's loop with it
+/// (#071 review note).
+const INTERRUPT_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// What kind of safety-critical condition the Fast Path observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SafetyKind {
@@ -486,7 +493,10 @@ impl FleetRuntime {
             .find(|h| h.robot_id == robot_id)
             .map(|h| h.command_tx.clone());
         match command_tx {
-            Some(tx) => tx.send(Command::Interrupt(interrupt)).await.is_ok(),
+            Some(tx) => tx
+                .send_timeout(Command::Interrupt(interrupt), INTERRUPT_SEND_TIMEOUT)
+                .await
+                .is_ok(),
             None => false,
         }
     }
@@ -516,7 +526,10 @@ impl FleetRuntime {
                 .map(|h| h.command_tx.clone());
             if let Some(command_tx) = command_tx {
                 let _ = command_tx
-                    .send(Command::Interrupt(Interrupt::CancelTask { task_id: task }))
+                    .send_timeout(
+                        Command::Interrupt(Interrupt::CancelTask { task_id: task }),
+                        INTERRUPT_SEND_TIMEOUT,
+                    )
                     .await;
             }
         }
@@ -663,7 +676,7 @@ mod tests {
     use probe_traffic_basic::BasicTrafficManager;
     use probe_world::RouteGraph;
 
-    use probe_fleet_interface_stub::{SimAdapter, SimAdapterConfig};
+    use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
@@ -689,9 +702,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sim_robot_completes_a_mission_through_the_runtime() {
+    async fn stub_robot_completes_a_mission_through_the_runtime() {
         let robot_id = Uuid::new_v4();
-        let adapter = SimAdapter::new(SimAdapterConfig::new(robot_id, nav_caps(), 42));
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot_id, nav_caps(), 42));
 
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(adapter)));
@@ -731,7 +744,7 @@ mod tests {
     #[tokio::test]
     async fn emergency_stop_reaches_the_fast_path() {
         let robot_id = Uuid::new_v4();
-        let mut adapter = SimAdapter::new(SimAdapterConfig::new(robot_id, nav_caps(), 7));
+        let mut adapter = StubAdapter::new(StubAdapterConfig::new(robot_id, nav_caps(), 7));
         // Drive the sim into emergency stop before registering.
         adapter
             .interrupt(&Interrupt::EmergencyStop)
@@ -765,9 +778,9 @@ mod tests {
         // Robot A starts in emergency stop; robot B is healthy.
         let id_a = Uuid::new_v4();
         let id_b = Uuid::new_v4();
-        let mut a = SimAdapter::new(SimAdapterConfig::new(id_a, nav_caps(), 1));
+        let mut a = StubAdapter::new(StubAdapterConfig::new(id_a, nav_caps(), 1));
         a.interrupt(&Interrupt::EmergencyStop).expect("interrupt");
-        let b = SimAdapter::new(SimAdapterConfig::new(id_b, nav_caps(), 2));
+        let b = StubAdapter::new(StubAdapterConfig::new(id_b, nav_caps(), 2));
 
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(a)));
