@@ -50,6 +50,55 @@ async function drawPolygon(page: Page, points: [number, number][]): Promise<void
   await page.mouse.dblclick(lastX, lastY);
 }
 
+/**
+ * DEV 전용 캔버스 테스트 훅(`__probeLayoutTest`, LayoutCanvas) 접근자.
+ *
+ * 캔버스 Modify 검증(#105 이월)은 월드→화면 변환 없이는 꼭짓점을 겨냥할 수
+ * 없다 — OL Modify 의 그립 허용 오차가 10px 이라 "대충 그 근처" 클릭으로는
+ * 프로브가 공허해진다(빗나가면 아무 일도 안 일어나는 것이 정상이므로).
+ */
+interface LayoutTestHook {
+  map: { getPixelFromCoordinate(coordinate: number[]): number[] | null };
+  zones: {
+    getFeatures(): { getGeometry(): { getCoordinates(): number[][][] } }[];
+  };
+}
+
+/** 월드 좌표의 화면(page) 좌표 — OL 픽셀은 뷰포트 기준이라 offset 을 더한다. */
+async function worldToScreen(page: Page, world: [number, number]): Promise<[number, number]> {
+  const viewport = page.getByTestId('layout-canvas').locator('.ol-viewport').first();
+  const box = (await viewport.boundingBox())!;
+  const pixel = await page.evaluate(
+    ([x, y]) =>
+      (
+        window as unknown as { __probeLayoutTest?: LayoutTestHook }
+      ).__probeLayoutTest?.map.getPixelFromCoordinate([x, y]) ?? null,
+    world,
+  );
+  expect(pixel, 'layout DEV test hook exposes the map').not.toBeNull();
+  return [box.x + pixel![0], box.y + pixel![1]];
+}
+
+/** 첫 존의 외곽 링 좌표(월드 m) — Modify 프로브의 전후 비교 대상. */
+async function zoneRing(page: Page): Promise<number[][]> {
+  return page.evaluate(
+    () =>
+      (window as unknown as { __probeLayoutTest?: LayoutTestHook }).__probeLayoutTest!.zones
+        .getFeatures()[0]!
+        .getGeometry()
+        .getCoordinates()[0],
+  );
+}
+
+/** 존 꼭짓점을 겨냥해 드래그한다 — Modify 가 붙어 있으면 기하가 바뀐다. */
+async function dragZoneVertex(page: Page, vertex: [number, number]): Promise<void> {
+  const [vx, vy] = await worldToScreen(page, vertex);
+  await page.mouse.move(vx, vy);
+  await page.mouse.down();
+  await page.mouse.move(vx + 60, vy + 40, { steps: 5 });
+  await page.mouse.up();
+}
+
 async function seedSolution(
   request: APIRequestContext,
   auth: { headers: Record<string, string> },
@@ -446,14 +495,52 @@ test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반
 });
 
 /**
- * RBAC 읽기 전용 (#105 이월 청산) — `solution:write` 가 없는 Operator 로
- * 편집기에 들어가면 조회는 되고 편집 표면 전체가 잠기는지. draft 솔루션을
- * 쓰므로 lifecycle 잠금 경로와 분리된 순수 권한 경로다.
+ * Modify 프로브 양성 대조 (#117) — 쓰기 모드에서 같은 드래그가 꼭짓점을 실제로
+ * 옮긴다는 것을 먼저 증명해 둔다. 이것이 없으면 아래 읽기 전용 검증은 프로브가
+ * 빗나가도(훅 고장·허용 오차) 통과하는 공허한 테스트가 된다.
+ */
+test('선택 도구 Modify — 쓰기 모드에서 꼭짓점 드래그가 존을 실제로 바꾼다', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'modify-probe', [
+    {
+      id: 'z1',
+      name: '프로브 존',
+      taxonomy: 'work',
+      polygon: [
+        [100, 100],
+        [260, 100],
+        [260, 220],
+        [100, 220],
+      ],
+    },
+  ]);
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
+  await page.getByRole('button', { name: '선택', exact: true }).click();
+
+  const before = await zoneRing(page);
+  await dragZoneVertex(page, [100, 100]);
+  expect(await zoneRing(page)).not.toEqual(before);
+});
+
+/**
+ * RBAC 읽기 전용 (#105 이월 청산) — `solution:write` 가 없는 두 역할(Operator ·
+ * Manager)로 편집기에 들어가면 조회는 되고 편집 표면 전체가 잠기는지. Manager
+ * 는 operate tier(시작/정지)는 갖지만 정의 쓰기는 없다 — 편집기에서는
+ * Operator 와 같은 자물쇠가 걸려야 한다. draft 솔루션을 쓰므로 lifecycle 잠금
+ * 경로와 분리된 순수 권한 경로다.
  *
  * admin storageState 를 상속하면 권한 경로가 실행되지 않으므로 이 블록만
- * 빈 세션으로 시작해 Operator 로 UI 로그인한다.
+ * 빈 세션으로 시작해 해당 역할로 UI 로그인한다.
  */
-test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => {
+test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
   const pendingUsers: string[] = [];
@@ -472,70 +559,85 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용 (Operator)', () => 
     }
   });
 
-  test('Operator 는 조회만 — 도구 잠금 + 저장 부재 + 서버 403', async ({ page, request }) => {
-    const adminToken = await apiToken(request);
-    const adminAuth = { headers: { authorization: `Bearer ${adminToken}` } };
-    const seed = await seedSolution(request, adminAuth, 'rbac', [
-      {
-        id: 'z1',
-        name: '픽존 A',
-        taxonomy: 'work',
-        polygon: [
-          [100, 100],
-          [260, 100],
-          [260, 220],
-          [100, 220],
-        ],
-      },
-    ]);
-
+  for (const seat of [
     // 예약 사용자명(operator 등)과의 충돌을 피하는 스위트별 prefix 관용구.
-    const username = 'e2e-rbac-op';
-    const password = 'e2e-rbac-op-pw-1';
-    const userRes = await request.post('/api/v1/users', {
-      ...adminAuth,
-      data: { username, password, role: 'Operator' },
+    { role: 'Operator', label: 'rbac', username: 'e2e-rbac-op', password: 'e2e-rbac-op-pw-1' },
+    // Manager 는 #105 이월(미검증 역할) — operate tier 라도 편집기는 잠긴다.
+    { role: 'Manager', label: 'rbac-mgr', username: 'e2e-rbac-mgr', password: 'e2e-rbac-mgr-pw-1' },
+  ] as const) {
+    test(`${seat.role} 는 조회만 — 도구 잠금 + 캔버스 Modify 불활성 + 서버 403`, async ({
+      page,
+      request,
+    }) => {
+      const adminToken = await apiToken(request);
+      const adminAuth = { headers: { authorization: `Bearer ${adminToken}` } };
+      const seed = await seedSolution(request, adminAuth, seat.label, [
+        {
+          id: 'z1',
+          name: '픽존 A',
+          taxonomy: 'work',
+          polygon: [
+            [100, 100],
+            [260, 100],
+            [260, 220],
+            [100, 220],
+          ],
+        },
+      ]);
+
+      const userRes = await request.post('/api/v1/users', {
+        ...adminAuth,
+        data: { username: seat.username, password: seat.password, role: seat.role },
+      });
+      expect(userRes.ok(), `${seat.role} seed (${userRes.status()})`).toBeTruthy();
+      pendingUsers.push(((await userRes.json()) as { id: string }).id);
+
+      await page.goto('/login');
+      await page.getByLabel('이메일 또는 사번').fill(seat.username);
+      await page.getByLabel('비밀번호', { exact: true }).fill(seat.password);
+      await page.getByRole('button', { name: '로그인', exact: true }).click();
+      await page.waitForURL('**/fleet');
+
+      await page.goto(`/solutions/${seed.solutionId}/layout`);
+      const canvas = page.getByTestId('layout-canvas');
+      await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+
+      // 조회는 산다 — 시드한 존이 레이어 패널에 읽힌다.
+      await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
+
+      // 헤더: 권한 잠금 캡션이 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
+      // (캡션은 헤더 + 속성 패널 두 곳에 정상 렌더 — first 로 strict 중복 회피)
+      await expect(
+        page.getByText('편집 권한이 없습니다 (solution:write 필요)').first(),
+      ).toBeVisible();
+      await expect(page.getByRole('button', { name: '저장', exact: true })).toHaveCount(0);
+
+      // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
+      await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
+      for (const tool of ['존 그리기', '노드', '링크', '앵커', '장비', '삭제']) {
+        await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
+      }
+
+      // 캔버스도 잠긴다 (#105 이월) — 도구 버튼과 별개로, 살아 있는 '선택'
+      // 도구에 Modify 가 붙어 있으면 꼭짓점 드래그가 문서를 바꾼다. 같은
+      // 드래그가 쓰기 모드에서는 실제로 존을 바꾼다(위 양성 대조 테스트).
+      const before = await zoneRing(page);
+      expect(before).toHaveLength(5); // 닫힌 링 = 꼭짓점 4 + 닫는 점
+      await dragZoneVertex(page, [100, 100]);
+      expect(await zoneRing(page)).toEqual(before);
+
+      // 서버도 같은 경계를 강제한다 — 해당 역할 토큰의 overlay 쓰기는 403.
+      const roleLogin = await request.post('/api/v1/auth/login', {
+        data: { username: seat.username, password: seat.password },
+      });
+      expect(roleLogin.ok(), `${seat.role} API login (${roleLogin.status()})`).toBeTruthy();
+      const roleToken = ((await roleLogin.json()) as { access_token: string }).access_token;
+      const denied = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+        headers: { authorization: `Bearer ${roleToken}` },
+        data: { data: { zones: [] } },
+      });
+      expect(denied.status()).toBe(403);
     });
-    expect(userRes.ok(), `operator seed (${userRes.status()})`).toBeTruthy();
-    pendingUsers.push(((await userRes.json()) as { id: string }).id);
-
-    await page.goto('/login');
-    await page.getByLabel('이메일 또는 사번').fill(username);
-    await page.getByLabel('비밀번호', { exact: true }).fill(password);
-    await page.getByRole('button', { name: '로그인', exact: true }).click();
-    await page.waitForURL('**/fleet');
-
-    await page.goto(`/solutions/${seed.solutionId}/layout`);
-    const canvas = page.getByTestId('layout-canvas');
-    await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
-
-    // 조회는 산다 — 시드한 존이 레이어 패널에 읽힌다.
-    await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
-
-    // 헤더: 권한 잠금 캡션이 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
-    // (캡션은 헤더 + 속성 패널 두 곳에 정상 렌더 — first 로 strict 중복 회피)
-    await expect(
-      page.getByText('편집 권한이 없습니다 (solution:write 필요)').first(),
-    ).toBeVisible();
-    await expect(page.getByRole('button', { name: '저장', exact: true })).toHaveCount(0);
-
-    // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
-    await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
-    await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
-    for (const tool of ['존 그리기', '노드', '링크', '앵커', '장비', '삭제']) {
-      await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
-    }
-
-    // 서버도 같은 경계를 강제한다 — Operator 토큰의 overlay 쓰기는 403.
-    const opLogin = await request.post('/api/v1/auth/login', {
-      data: { username, password },
-    });
-    expect(opLogin.ok(), `operator API login (${opLogin.status()})`).toBeTruthy();
-    const opToken = ((await opLogin.json()) as { access_token: string }).access_token;
-    const denied = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
-      headers: { authorization: `Bearer ${opToken}` },
-      data: { data: { zones: [] } },
-    });
-    expect(denied.status()).toBe(403);
-  });
+  }
 });

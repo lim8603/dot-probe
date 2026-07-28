@@ -428,6 +428,16 @@ export default function LayoutCanvas({
     });
     mapRef.current = map;
 
+    // E2E 전용 훅(vite dev 에서만 존재, 프로덕션 빌드에는 없다) — 브라우저
+    // 테스트가 월드→화면 변환과 오버레이 기하를 읽을 길이 없으면 "읽기 전용에서
+    // 캔버스 Modify 가 붙지 않는다"를 검증할 수 없다(#105 이월).
+    if (import.meta.env.DEV) {
+      (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest = {
+        map,
+        zones: sources.zones,
+      };
+    }
+
     // 미니맵 토글의 지속 + 접근성. OL 은 접힘 상태를 **이벤트로 알리지 않으므로**
     // (`handleToggle_` 은 사설 필드만 뒤집는다) 버튼 클릭을 직접 듣는다. OL 자신의
     // 클릭 리스너는 생성자에서 먼저 등록됐고 같은 대상·같은 단계라 우리 것보다
@@ -591,6 +601,9 @@ export default function LayoutCanvas({
       mapRef.current = null;
       sourcesRef.current = null;
       layersRef.current = null;
+      if (import.meta.env.DEV) {
+        delete (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest;
+      }
     };
   }, [extent, setPendingLink]);
 
