@@ -8,7 +8,7 @@
 //! JSON). No TLS — plaintext to an on-prem Redis (mirrors the `InfluxDB` driver).
 
 use probe_event_stream::{EventStream, EventStreamError, StreamEvent};
-use redis::aio::MultiplexedConnection;
+use redis::aio::ConnectionManager;
 use redis::streams::StreamRangeReply;
 use tokio::sync::OnceCell;
 
@@ -21,12 +21,15 @@ const FIELD_PAYLOAD: &str = "payload";
 ///
 /// The client is lazy — [`connect`](Self::connect) validates the URL but does
 /// not dial, so construction never blocks. The first operation opens **one**
-/// multiplexed connection and caches it (a [`MultiplexedConnection`] pipelines
-/// every later command over that single socket); a transient Redis outage
-/// surfaces as a per-operation [`EventStreamError::Transport`].
+/// managed connection and caches it; a [`ConnectionManager`] multiplexes every
+/// later command over that socket **and re-dials when it drops** — a Redis
+/// restart must cost only the operations issued while it was down, not the
+/// rest of the server's lifetime (#119: a recreated container left a plain
+/// multiplexed connection permanently broken, and `/rewind` answered 502
+/// until the Fleet server itself was restarted).
 pub struct RedisEventStream {
     client: redis::Client,
-    conn: OnceCell<MultiplexedConnection>,
+    conn: OnceCell<ConnectionManager>,
     stream_key: String,
     maxlen: usize,
 }
@@ -75,15 +78,15 @@ impl RedisEventStream {
             .map_err(|e| EventStreamError::Transport(e.to_string()))
     }
 
-    /// The shared multiplexed connection, opened once on first use. Cloning a
-    /// [`MultiplexedConnection`] is cheap (an `Arc` handle to the same socket),
-    /// so callers get an owned, command-ready connection without a new dial.
-    async fn conn(&self) -> Result<MultiplexedConnection, EventStreamError> {
+    /// The shared managed connection, opened once on first use. Cloning a
+    /// [`ConnectionManager`] is cheap (an `Arc` handle to the same socket),
+    /// so callers get an owned, command-ready connection without a new dial —
+    /// and the manager re-establishes the socket behind it if Redis restarts.
+    async fn conn(&self) -> Result<ConnectionManager, EventStreamError> {
         let conn = self
             .conn
             .get_or_try_init(|| async {
-                self.client
-                    .get_multiplexed_async_connection()
+                ConnectionManager::new(self.client.clone())
                     .await
                     .map_err(|e| EventStreamError::Transport(e.to_string()))
             })

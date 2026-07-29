@@ -9,7 +9,7 @@ description = "Redis Stream EventStream driver — XADD fanout + XRANGE Live Rew
 [dependencies]
 probe-event-stream = { path = "../../../../ports/probe-event-stream" }
 async-trait = { workspace = true }
-redis = { version = "0.27", default-features = false, features = ["tokio-comp", "streams"] }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "streams", "connection-manager"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
