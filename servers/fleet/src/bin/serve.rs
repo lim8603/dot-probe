@@ -62,9 +62,37 @@ use uuid::Uuid;
 
 const GRPC_ADDR: &str = "127.0.0.1:51061";
 const WS_ADDR: &str = "127.0.0.1:8081";
-/// Redis Stream key + approximate trim bound for the event fanout buffer.
+/// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
-const EVENT_STREAM_MAXLEN: usize = 10_000;
+/// Rewind window length (minutes) when `REWIND_WINDOW_MIN` is unset.
+const DEFAULT_REWIND_WINDOW_MIN: u64 = 10;
+
+/// Stream MAXLEN for the requested rewind window (`REWIND_WINDOW_MIN`, minutes).
+///
+/// One frame lands per tick (5/s at the default 200 ms tick) plus the domain
+/// events of the same span; the 20% slack keeps a busy site from shortening
+/// the promised window. The ceiling is Redis memory, not this math — a frame
+/// scales with robot count, so long windows on large fleets belong to the
+/// `TimescaleDB` layer (ADR-003 layer 3), not a bigger buffer.
+fn stream_maxlen(window_min: u64) -> usize {
+    let ticks_per_sec = 1_000 / probe_fleet_server::DEFAULT_TICK_DT_MS;
+    usize::try_from(window_min * 60 * ticks_per_sec * 12 / 10).unwrap_or(usize::MAX)
+}
+
+/// `REWIND_WINDOW_MIN` (minutes), defaulted — a set-but-broken value is a
+/// startup error, not a silent fallback (same rule as `WORLD_IR_PATH`).
+fn rewind_window_min() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(raw) = std::env::var("REWIND_WINDOW_MIN") else {
+        return Ok(DEFAULT_REWIND_WINDOW_MIN);
+    };
+    let minutes: u64 = raw.parse().map_err(|_| {
+        format!("REWIND_WINDOW_MIN must be a positive integer (minutes), got `{raw}`")
+    })?;
+    if minutes == 0 {
+        return Err("REWIND_WINDOW_MIN must be at least 1 (minutes)".into());
+    }
+    Ok(minutes)
+}
 /// Same floor the Solution Server enforces on the signing key, so a secret that
 /// is accepted there cannot be silently weakened here.
 const MIN_JWT_SECRET_BYTES: usize = 32;
@@ -160,12 +188,13 @@ async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: 
 /// the in-process WebSocket fanout is the only consumer (and `/rewind`
 /// answers 503). The tick loop publishes events + rewind frames to it and the
 /// router reads the rewind window back out of it.
-async fn event_stream() -> Option<Arc<dyn EventStream>> {
+async fn event_stream(window_min: u64) -> Option<Arc<dyn EventStream>> {
     let Ok(url) = std::env::var("REDIS_URL") else {
         println!("REDIS_URL unset; in-process WebSocket fanout only");
         return None;
     };
-    match RedisEventStream::connect(&url, EVENT_STREAM_KEY, EVENT_STREAM_MAXLEN) {
+    let maxlen = stream_maxlen(window_min);
+    match RedisEventStream::connect(&url, EVENT_STREAM_KEY, maxlen) {
         Ok(stream) => {
             // Fresh key per run: a restart resets the sim clock, and Redis
             // refuses ids below the stream's last — a persisted key would
@@ -175,7 +204,9 @@ async fn event_stream() -> Option<Arc<dyn EventStream>> {
                     "event stream: clearing `{EVENT_STREAM_KEY}` failed ({e}); stale ids may refuse writes"
                 );
             }
-            println!("event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`)");
+            println!(
+                "event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`, rewind window ≈ {window_min} min, maxlen {maxlen})"
+            );
             Some(Arc::new(stream))
         }
         Err(e) => {
@@ -268,7 +299,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime.register_robot(session);
     }
 
-    let event_stream = event_stream().await;
+    let event_stream = event_stream(rewind_window_min()?).await;
 
     let handle = spawn_fleet_loop(
         runtime,

@@ -172,6 +172,15 @@ runner start — sim time restarts from zero, and Redis refuses stream ids that
 go backwards, so the rewind window always covers exactly the current run.
 Without `REDIS_URL` the fanout still works and `/rewind` answers 503.
 
+`REWIND_WINDOW_MIN` (optional, default 10) sets the rewind window in minutes —
+it sizes the stream's MAXLEN (5 frames/s + events, 20% slack). Frames scale
+with robot count, so mind Redis memory on long windows: roughly
+`minutes × 300 × frame_size` (a 2-robot demo frame is ~2 KB → 10 min ≈ 7 MB;
+a 100-robot site would be ~50 KB/frame → 10 min ≈ 150 MB). The compose Redis
+is capped at 512 MB with `allkeys-lru` — past that it evicts whole keys, so
+hour-scale history belongs to the TimescaleDB layer (ADR-003 layer 3), not a
+bigger buffer.
+
 ## Teardown
 
 ```bash
