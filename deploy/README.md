@@ -174,12 +174,19 @@ Without `REDIS_URL` the fanout still works and `/rewind` answers 503.
 
 `REWIND_WINDOW_MIN` (optional, default 10) sets the rewind window in minutes —
 it sizes the stream's MAXLEN (5 frames/s + events, 20% slack). Frames scale
-with robot count, so mind Redis memory on long windows: roughly
-`minutes × 300 × frame_size` (a 2-robot demo frame is ~2 KB → 10 min ≈ 7 MB;
-a 100-robot site would be ~50 KB/frame → 10 min ≈ 150 MB). The compose Redis
-is capped at 512 MB with `allkeys-lru` — past that it evicts whole keys, so
-hour-scale history belongs to the TimescaleDB layer (ADR-003 layer 3), not a
-bigger buffer.
+with robot count; measured on the demo, a frame is ~740 B fixed +
+~300 B/robot (route chain included). Size `REDIS_MAXMEMORY` (compose env,
+default 512mb) from that:
+
+> memory ≈ minutes × 300 frames × (740 B + 300 B × robots) × 1.4 slack
+>
+> 2 robots · 30 min ≈ 17 MB · **100 robots · 60 min ≈ 1.6 GB → set 2gb**
+
+The compose Redis runs `noeviction` — when the cap is hit, writes fail loudly
+(the Fleet publisher logs the drop) instead of LRU silently evicting the whole
+rewind buffer. Redis itself goes as far as host RAM allows, but this layer is
+the *recent* window; day-scale history belongs to the TimescaleDB layer
+(ADR-003 layer 3), not a bigger buffer.
 
 ## Teardown
 

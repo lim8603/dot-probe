@@ -96,7 +96,13 @@ services:
     image: redis:7-alpine
     container_name: probe-redis
     restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    # noeviction, not allkeys-lru: this Redis holds one bounded stream (the
+    # rewind buffer). LRU under pressure evicts whole keys - i.e. silently
+    # nukes the entire rewind window - while noeviction makes writes fail
+    # loudly (the Fleet publisher is best-effort and logs the drop; the SSOT
+    # file is unaffected). Size REDIS_MAXMEMORY to the window instead:
+    # roughly frames(5/s x window) x (740B + 300B x robots) x 1.4 slack.
+    command: ["redis-server", "--maxmemory", "${REDIS_MAXMEMORY:-512mb}", "--maxmemory-policy", "noeviction"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
