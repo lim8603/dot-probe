@@ -721,12 +721,39 @@ pub fn ws_router(
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
-        .route("/rewind", get(rewind_handler))
+        .route("/rewind", get(rewind_handler).options(rewind_preflight))
         .with_state(WsState {
             updates,
             auth,
             stream,
         })
+}
+
+/// CORS for `/rewind` — the console is served from another origin (vite dev /
+/// the Solution host) and, unlike the WebSocket handshake, a cross-origin
+/// `fetch` is blocked without these headers. `*` is safe here: auth rides an
+/// explicit bearer header (no cookies), so there is no ambient credential for
+/// a foreign page to ride on.
+fn with_cors(mut response: AxumResponse) -> AxumResponse {
+    response.headers_mut().insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        axum::http::HeaderValue::from_static("*"),
+    );
+    response
+}
+
+/// The `Authorization` header makes the browser preflight the request.
+async fn rewind_preflight() -> AxumResponse {
+    with_cors(
+        (
+            StatusCode::NO_CONTENT,
+            [
+                ("access-control-allow-methods", "GET, OPTIONS"),
+                ("access-control-allow-headers", "authorization"),
+            ],
+        )
+            .into_response(),
+    )
 }
 
 /// Query bounds for `GET /rewind` — an inclusive sim-time window.
@@ -752,16 +779,18 @@ async fn rewind_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/rewind refused: {e}");
-        return (StatusCode::UNAUTHORIZED, e.as_str()).into_response();
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
     }
     let Some(stream) = &state.stream else {
         // Rewind is an optional layer: without REDIS_URL the fanout still runs,
         // and this surface says so instead of pretending an empty history.
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "rewind unavailable: no event stream configured",
-        )
-            .into_response();
+        return with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "rewind unavailable: no event stream configured",
+            )
+                .into_response(),
+        );
     };
     let limit = match query.limit {
         None | Some(0) => REWIND_MAX_ENTRIES,
@@ -777,11 +806,11 @@ async fn rewind_handler(
                     payload: e.payload,
                 })
                 .collect();
-            axum::Json(crate::wire::RewindResponse { entries }).into_response()
+            with_cors(axum::Json(crate::wire::RewindResponse { entries }).into_response())
         }
         Err(e) => {
             tracing::warn!("/rewind read failed: {e}");
-            (StatusCode::BAD_GATEWAY, "event stream read failed").into_response()
+            with_cors((StatusCode::BAD_GATEWAY, "event stream read failed").into_response())
         }
     }
 }

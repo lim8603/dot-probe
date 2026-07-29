@@ -66,18 +66,24 @@ async fn serve_router(stream: Option<Arc<dyn EventStream>>) -> u16 {
     port
 }
 
-/// One HTTP/1.1 GET over a raw socket; returns (status, body).
-async fn http_get(port: u16, path_query: &str, bearer: Option<&str>) -> (u16, String) {
+/// One HTTP/1.1 request over a raw socket; returns the full response text.
+async fn http_raw(port: u16, method: &str, path_query: &str, bearer: Option<&str>) -> String {
     let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .expect("connect");
     let auth = bearer.map_or_else(String::new, |t| format!("Authorization: Bearer {t}\r\n"));
-    let request =
-        format!("GET {path_query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{auth}\r\n");
+    let request = format!(
+        "{method} {path_query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{auth}\r\n"
+    );
     socket.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();
     socket.read_to_end(&mut raw).await.expect("read");
-    let text = String::from_utf8_lossy(&raw).into_owned();
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+/// One HTTP/1.1 GET over a raw socket; returns (status, body).
+async fn http_get(port: u16, path_query: &str, bearer: Option<&str>) -> (u16, String) {
+    let text = http_raw(port, "GET", path_query, bearer).await;
     let status = text
         .split_whitespace()
         .nth(1)
@@ -170,4 +176,31 @@ async fn no_stream_answers_service_unavailable() {
     let port = serve_router(None).await;
     let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&access_token())).await;
     assert_eq!(status, 503);
+}
+
+/// The console fetches `/rewind` cross-origin (vite / Solution host ≠ fleet
+/// host), so the response must carry CORS headers and the `Authorization`
+/// preflight must be answered — the WS handshake dodges CORS, this does not.
+#[tokio::test]
+async fn cross_origin_fetch_is_allowed() {
+    let port = serve_router(Some(preloaded_stream().await)).await;
+
+    let get = http_raw(
+        port,
+        "GET",
+        "/rewind?from_ms=0&to_ms=1000",
+        Some(&access_token()),
+    )
+    .await;
+    assert!(
+        get.to_ascii_lowercase()
+            .contains("access-control-allow-origin: *"),
+        "GET must carry allow-origin: {get}"
+    );
+
+    let preflight = http_raw(port, "OPTIONS", "/rewind", None).await;
+    let lower = preflight.to_ascii_lowercase();
+    assert!(lower.contains("204"), "preflight status: {preflight}");
+    assert!(lower.contains("access-control-allow-origin: *"));
+    assert!(lower.contains("access-control-allow-headers: authorization"));
 }
