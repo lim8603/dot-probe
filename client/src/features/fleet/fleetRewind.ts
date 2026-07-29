@@ -19,13 +19,30 @@ import {
 /** 되감기 액센트 — 시안 `rwAccent`. 라이트/다크 동일(#F57C00). */
 export const REWIND_ACCENT = '#F57C00';
 
-/** sim ms → `h:mm:ss` (시 패딩 없음, 시안 clock 포맷). */
+/** sim ms → `h:mm:ss` (시 패딩 없음, 시안 clock 포맷). 벽시계 부재 시 폴백. */
 export function rewindClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * epoch ms → 운영자 로컬 `HH:MM:SS` (#119 Master 지시 — "그 장면이 실제로
+ * 언제였나"는 sim 시계가 아니라 벽시계의 질문이다).
+ */
+export function localClock(epochMs: number): string {
+  const date = new Date(epochMs);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
+
+/** epoch ms → 로컬 `HH:MM` — 트랙 양끝 라벨 전용(초 생략). */
+export function localShort(epochMs: number): string {
+  const date = new Date(epochMs);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 /** 되감기 창의 프레임 1건 — 정렬 키(t)와 그 순간의 화면 상태. */

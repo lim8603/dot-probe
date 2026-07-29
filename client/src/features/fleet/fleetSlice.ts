@@ -128,6 +128,8 @@ export interface FleetState {
   connectionStatus: ConnectionStatus;
   /** 마지막 FleetUpdate 의 sim_time_ms. */
   simTimeMs: number | null;
+  /** 마지막 FleetUpdate 의 벽시계 시각(epoch ms) — 되감기 로컬시간 앵커. */
+  wallTimeMs: number | null;
   /** 통합 타임라인 — 최신이 앞(내림차순). */
   timeline: FleetEvent[];
   /** 진행 중 미션 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
@@ -165,6 +167,7 @@ const initialState: FleetState = {
   robots: robotsAdapter.getInitialState(),
   connectionStatus: 'disconnected',
   simTimeMs: null,
+  wallTimeMs: null,
   timeline: [],
   missions: [],
   zones: [],
@@ -184,6 +187,10 @@ const fleetSlice = createSlice({
     fleetUpdateReceived(state, action: PayloadAction<FleetUpdate>) {
       const { sim_time_ms, robots, events, missions } = action.payload;
       if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
+      // 구 서버 프레임엔 없을 수 있다(#119 신설 필드) — 그럼 sim 시계 폴백.
+      if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
+        state.wallTimeMs = action.payload.wall_time_ms;
+      }
 
       // 형태가 어긋난 프레임(robots 누락 등) 방어 — best-effort fanout 이므로 조용히 무시.
       if (Array.isArray(robots)) {

@@ -9,6 +9,7 @@ function frameEntry(t: number, update: Partial<FleetUpdate>): RewindEntry {
     kind: 'Frame',
     payload: JSON.stringify({
       sim_time_ms: t,
+      wall_time_ms: 0,
       robots: [],
       events: [],
       missions: [],
@@ -53,7 +54,15 @@ describe('windowFromEntries', () => {
 describe('frameAt', () => {
   const frames: RewindFrame[] = [100, 200, 300, 400].map((t) => ({
     t,
-    update: { sim_time_ms: t, robots: [], events: [], missions: [], zones: [], chargers: [] },
+    update: {
+      sim_time_ms: t,
+      wall_time_ms: 0,
+      robots: [],
+      events: [],
+      missions: [],
+      zones: [],
+      chargers: [],
+    },
   }));
 
   it('returns the last frame at or before the playhead', () => {

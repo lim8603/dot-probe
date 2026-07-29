@@ -39,10 +39,11 @@ import {
   seedPoseCleared,
   seedPoseSet,
   timelineCleared,
+  TIMELINE_LIMIT,
   type FeedFilter,
   type RewindSpeed,
 } from './fleetSlice';
-import { fetchRewindWindow, rewindClock, rewindUrlFrom } from './fleetRewind';
+import { fetchRewindWindow, frameAt, localClock, rewindClock, rewindUrlFrom } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import { useLiveSolutions } from './useLiveSolutions';
@@ -68,6 +69,7 @@ export default function FleetView() {
   const robots = useAppSelector(robotsSelectors.selectAll);
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const simTimeMs = useAppSelector((s) => s.fleet.simTimeMs);
+  const wallTimeMs = useAppSelector((s) => s.fleet.wallTimeMs);
   const timeline = useAppSelector((s) => s.fleet.timeline);
   const missions = useAppSelector((s) => s.fleet.missions);
   const unreadAlarms = useAppSelector((s) => s.fleet.unreadAlarms);
@@ -190,10 +192,37 @@ export default function FleetView() {
     [frame, rewind.events, rewind.playheadMs],
   );
   const displayTimeline = useMemo(
-    () => (rewindPast ? [...rewindPast].reverse() : timeline),
+    // 라이브와 같은 상한 — 되감기 창은 이벤트가 수백 건이라 전부 DOM 에 세우면
+    // 피드가 통째로 무거워진다(표시는 최근분, 시간축 앵커는 타임라인 바가 담당).
+    () => (rewindPast ? [...rewindPast.slice(-TIMELINE_LIMIT)].reverse() : timeline),
     [rewindPast, timeline],
   );
   const hiddenAhead = rewindPast ? rewind.events.length - rewindPast.length : 0;
+
+  /**
+   * sim 시각 → 벽시계(epoch ms). 되감기 중엔 재생 프레임의 기록 시각을,
+   * 라이브 중엔 최신 프레임을 앵커로 쓴다(오프셋은 1× 가정의 표시 근사).
+   * 벽시계가 없는 구 프레임이면 null — 표기는 sim 시계로 폴백.
+   */
+  const toWall = useCallback(
+    (simMs: number): number | null => {
+      if (rewind.frames.length > 0) {
+        const anchor = frameAt(rewind.frames, simMs);
+        const wall = anchor?.update.wall_time_ms;
+        if (anchor && typeof wall === 'number' && wall > 0) return wall + (simMs - anchor.t);
+      }
+      if (wallTimeMs !== null && simTimeMs !== null) return wallTimeMs + (simMs - simTimeMs);
+      return null;
+    },
+    [rewind.frames, wallTimeMs, simTimeMs],
+  );
+
+  /** 재생 시각 표기 — 로컬시간 우선(#119 Master 지시), 없으면 sim 시계. */
+  const playClock = useMemo(() => {
+    if (!frame) return null;
+    const wall = toWall(rewind.playheadMs);
+    return wall !== null ? localClock(wall) : rewindClock(rewind.playheadMs);
+  }, [frame, toWall, rewind.playheadMs]);
 
   const rewindUrl = useMemo(() => rewindUrlFrom(FLEET_WS_URL), []);
   const enterRewind = useCallback(
@@ -462,7 +491,7 @@ export default function FleetView() {
             onToggleEventMarks={() => dispatch(rewindEventMarksToggled())}
           />
           {/* Live Rewind (B11 슬라이스 2) — 바는 상시, 과거 오버레이는 되감기 중만. */}
-          {frame && <RewindModeOverlay playheadMs={rewind.playheadMs} />}
+          {frame && playClock && <RewindModeOverlay clockText={playClock} />}
           {live && (
             <RewindBar
               mode={rewind.mode}
@@ -471,6 +500,7 @@ export default function FleetView() {
               windowStartMs={rewind.windowStartMs}
               windowEndMs={rewind.windowEndMs}
               liveNowMs={simTimeMs}
+              toWall={toWall}
               events={frame ? rewind.events : timeline}
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}
@@ -500,7 +530,7 @@ export default function FleetView() {
             onSelectRobot={handleSelectRobot}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
-            rewindAt={frame ? rewindClock(rewind.playheadMs) : null}
+            rewindAt={playClock}
             hiddenAhead={hiddenAhead}
           />
         </Paper>

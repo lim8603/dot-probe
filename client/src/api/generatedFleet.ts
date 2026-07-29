@@ -102,6 +102,13 @@ export interface components {
              */
             sim_time_ms: number;
             /**
+             * Format: int64
+             * @description Wall-clock capture time (Unix epoch ms). The rewind bar shows operator
+             *     local time from this (#119) — sim time alone cannot answer "when did
+             *     this actually happen" once the sim clock is scaled or restarted.
+             */
+            wall_time_ms: number;
+            /**
              * @description Occupied/reserved zones this tick (B11). Empty when no world is
              *     configured.
              */

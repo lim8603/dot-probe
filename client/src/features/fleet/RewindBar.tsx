@@ -8,7 +8,7 @@ import {
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 
-import { REWIND_ACCENT, rewindClock } from './fleetRewind';
+import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
 import type { RewindMode, RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
 
@@ -38,6 +38,11 @@ export interface RewindBarProps {
   windowEndMs: number;
   /** 라이브 최신 sim time — "지금" 라벨·보류 카운터. null 이면 프레임 미수신. */
   liveNowMs: number | null;
+  /**
+   * sim 시각 → 벽시계(epoch ms) 변환 (#119 Master 지시 — 표기는 로컬시간).
+   * null 반환 = 벽시계 미상(구 프레임) → sim 시계로 폴백.
+   */
+  toWall?: (simMs: number) => number | null;
   /** 트랙에 찍을 이벤트 — 되감기 중엔 창 이벤트, 라이브 중엔 최근 타임라인. */
   events: FleetEvent[];
   showEventMarks: boolean;
@@ -59,6 +64,7 @@ export default function RewindBar({
   windowStartMs,
   windowEndMs,
   liveNowMs,
+  toWall,
   events,
   showEventMarks,
   loading,
@@ -132,11 +138,27 @@ export default function RewindBar({
   const accent = isLive ? theme.palette.success.main : REWIND_ACCENT;
   const railBg = dark ? '#303030' : '#e4e7eb';
 
+  // 시각 표기 — 로컬시간 우선(#119), 벽시계를 모르면 sim 시계 폴백.
+  const clockOf = useCallback(
+    (simMs: number) => {
+      const wall = toWall?.(simMs) ?? null;
+      return wall !== null ? localClock(wall) : rewindClock(simMs);
+    },
+    [toWall],
+  );
+  const shortOf = useCallback(
+    (simMs: number) => {
+      const wall = toWall?.(simMs) ?? null;
+      return wall !== null ? localShort(wall) : shortClock(simMs);
+    },
+    [toWall],
+  );
+
   const badgeText = isLive
     ? t('rewind.badge.live')
     : mode === 'playing'
-      ? t('rewind.badge.playing', { time: rewindClock(playheadMs), speed })
-      : t('rewind.badge.paused', { time: rewindClock(playheadMs) });
+      ? t('rewind.badge.playing', { time: clockOf(playheadMs), speed })
+      : t('rewind.badge.paused', { time: clockOf(playheadMs) });
 
   return (
     <Box
@@ -160,7 +182,7 @@ export default function RewindBar({
       {/* ── 트랙 행 ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
         <Typography sx={{ fontSize: '10.5px', color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}>
-          {t('rewind.windowStart', { time: shortClock(trackStart) })}
+          {t('rewind.windowStart', { time: shortOf(trackStart) })}
         </Typography>
         <Box
           ref={trackRef}
@@ -170,7 +192,7 @@ export default function RewindBar({
           aria-valuemin={Math.floor(trackStart / 1000)}
           aria-valuemax={Math.floor(trackEnd / 1000)}
           aria-valuenow={Math.floor((isLive ? trackEnd : playheadMs) / 1000)}
-          aria-valuetext={rewindClock(isLive ? trackEnd : playheadMs)}
+          aria-valuetext={clockOf(isLive ? trackEnd : playheadMs)}
           onPointerDown={handleTrackPointerDown}
           onPointerMove={handleTrackPointerMove}
           onKeyDown={handleTrackKeyDown}
@@ -266,7 +288,7 @@ export default function RewindBar({
                           .join(' · ')}
                       </Typography>
                       <Typography sx={{ fontSize: '10.5px', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
-                        {[rewindClock(at), event.detail].filter(Boolean).join(' · ')}
+                        {[clockOf(at), event.detail].filter(Boolean).join(' · ')}
                       </Typography>
                     </Box>
                   }
@@ -345,7 +367,7 @@ export default function RewindBar({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          {t('rewind.now', { time: shortClock(liveNowMs ?? trackEnd) })}
+          {t('rewind.now', { time: shortOf(liveNowMs ?? trackEnd) })}
         </Typography>
       </Stack>
 
@@ -463,7 +485,7 @@ export default function RewindBar({
 }
 
 /** 과거 모드 오버레이 — 주황 프레임(inset 테두리) + 상단 중앙 필 (시안 §모드 신호). */
-export function RewindModeOverlay({ playheadMs }: { playheadMs: number }) {
+export function RewindModeOverlay({ clockText }: { clockText: string }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const dark = theme.palette.mode === 'dark';
@@ -501,7 +523,7 @@ export function RewindModeOverlay({ playheadMs }: { playheadMs: number }) {
       >
         <HistoryIcon sx={{ fontSize: 15 }} />
         <Typography sx={{ fontSize: '12.5px', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-          {t('rewind.pill', { time: rewindClock(playheadMs) })}
+          {t('rewind.pill', { time: clockText })}
         </Typography>
         <Typography
           sx={{

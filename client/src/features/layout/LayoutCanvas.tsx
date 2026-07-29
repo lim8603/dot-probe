@@ -654,8 +654,14 @@ export default function LayoutCanvas({
       const size = map.getSize();
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
-      view.setResolution(fitResolution(viewExtent, size));
-      view.setCenter(extentCenter(extent));
+      // 하단 오버레이(되감기 바)가 덮는 픽셀을 빼고 맞춘다 — 빼지 않으면
+      // "화면 맞춤"이 현장 아래쪽을 바 뒤로 밀어 넣는다(#119 Master 실측).
+      // 중심도 가려지지 않은 영역의 가운데로 올린다.
+      const usable: [number, number] = [size[0], Math.max(1, size[1] - bottomClearance)];
+      const resolution = fitResolution(viewExtent, usable);
+      view.setResolution(resolution);
+      const [centerX, centerY] = extentCenter(extent);
+      view.setCenter([centerX, centerY - (bottomClearance / 2) * resolution]);
       return true;
     };
     const resizeObserver = new ResizeObserver(() => {
@@ -706,6 +712,9 @@ export default function LayoutCanvas({
         delete (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest;
       }
     };
+    // bottomClearance 는 뷰별 상수(관제 88, 편집기 0)라 변경으로 지도를
+    // 재생성할 일이 없다 — 의존성에 넣으면 값 하나에 지도가 통째로 리셋된다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extent, setPendingLink]);
 
   // 발행된 배경 버전의 타일 (ADR-028).
