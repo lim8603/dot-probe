@@ -43,6 +43,8 @@ export interface RewindBarProps {
    * null 반환 = 벽시계 미상(구 프레임) → sim 시계로 폴백.
    */
   toWall?: (simMs: number) => number | null;
+  /** 런타임 robot_id → 화면 이름(serial). 툴팁의 "누가" — UUID 는 안 쓴다 (#119). */
+  robotName?: (robotId: string) => string | null;
   /** 트랙에 찍을 이벤트 — 되감기 중엔 창 이벤트, 라이브 중엔 최근 타임라인. */
   events: FleetEvent[];
   showEventMarks: boolean;
@@ -65,6 +67,7 @@ export default function RewindBar({
   windowEndMs,
   liveNowMs,
   toWall,
+  robotName,
   events,
   showEventMarks,
   loading,
@@ -283,7 +286,10 @@ export default function RewindBar({
                   title={
                     <Box sx={{ textAlign: 'center' }}>
                       <Typography sx={{ fontSize: '11.5px', fontWeight: 700 }}>
-                        {[t(`event.${event.kind}`, { defaultValue: event.kind }), event.robot_id?.slice(0, 8)]
+                        {[
+                          event.robot_id ? robotName?.(event.robot_id) : null,
+                          t(`event.${event.kind}`, { defaultValue: event.kind }),
+                        ]
                           .filter(Boolean)
                           .join(' · ')}
                       </Typography>

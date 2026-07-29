@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, type ReactNode } from 'react';
 import { Badge, Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
@@ -16,6 +16,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
+import { localClock } from './fleetRewind';
 import { missionIsActive, severityOf, type FeedFilter } from './fleetSlice';
 import type { FleetEvent, MissionLive, Robot, RobotStatus } from './fleetTypes';
 
@@ -72,6 +73,8 @@ export interface OperationsPanelProps {
   rewindAt?: string | null;
   /** 재생 시점 이후에 이미 기록된 이벤트 수 — hidden-ahead 배너의 숫자. */
   hiddenAhead?: number;
+  /** sim 시각 → 벽시계(epoch ms). 타임라인의 "언제"를 로컬시간으로 (#119). */
+  toWall?: (simMs: number) => number | null;
 }
 
 /**
@@ -101,9 +104,23 @@ export default function OperationsPanel({
   onClear,
   rewindAt = null,
   hiddenAhead = 0,
+  toWall,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
   const isRoster = filter === 'robot';
+
+  // 타임라인 한 줄 메시지의 재료 (#119) — "누가"는 로스터의 serial 로 푼다.
+  const robotName = useMemo(() => {
+    const names = new Map(allRobots.map((r) => [r.robotId, r.serialNumber]));
+    return (robotId: string) => names.get(robotId) ?? null;
+  }, [allRobots]);
+  const timeOf = useCallback(
+    (simMs: number) => {
+      const wall = toWall?.(simMs) ?? null;
+      return wall !== null ? localClock(wall) : `${(simMs / 1000).toFixed(1)}s`;
+    },
+    [toWall],
+  );
 
   const stats = useMemo<Stat[]>(() => {
     const lane = (category: FleetEvent['category']) =>
@@ -280,7 +297,7 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
           />
         ) : (
-          <Timeline events={events} />
+          <Timeline events={events} robotName={robotName} timeOf={timeOf} />
         )}
       </Box>
 
@@ -390,7 +407,20 @@ function laneIcon(event: FleetEvent): { icon: ReactNode; tone: 'error' | 'warnin
   return { icon: <RobotIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
 }
 
-function Timeline({ events }: { events: FleetEvent[] }) {
+/** UUID 판별 — 화면에 그대로 내보내면 아무 정보가 없는 토큰. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function Timeline({
+  events,
+  robotName,
+  timeOf,
+}: {
+  events: FleetEvent[];
+  /** 런타임 robot_id → 화면 이름(serial). 못 풀면 null — UUID 는 내보내지 않는다. */
+  robotName: (robotId: string) => string | null;
+  /** sim 시각 → 표시 문자열(로컬시간 우선). */
+  timeOf: (simMs: number) => string;
+}) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   if (events.length === 0) {
@@ -408,6 +438,14 @@ function Timeline({ events }: { events: FleetEvent[] }) {
         const { icon, tone } = laneIcon(event);
         const color = theme.palette[tone].main;
         const last = index === events.length - 1;
+        // 한 줄 메시지 = 누가 · 무엇 · 어디서 (#119 Master 지시). UUID 는
+        // SIM-01 인지 02 인지 아무것도 말해 주지 않으므로 이름으로 풀리는
+        // 것만 싣고, detail 도 UUID 면(작업/미션 id) 버린다 — 구역 id 나
+        // 알람 문구처럼 사람이 읽는 값만 남는다.
+        const who = event.robot_id ? robotName(event.robot_id) : null;
+        const what = t(`event.${event.kind}`, { defaultValue: event.kind });
+        const where = event.detail && !UUID_RE.test(event.detail) ? event.detail : null;
+        const line = [who, what, where].filter(Boolean).join(' · ');
         return (
           <Stack
             key={`${event.sim_time_ms}-${event.kind}-${index}`}
@@ -434,20 +472,15 @@ function Timeline({ events }: { events: FleetEvent[] }) {
             </Stack>
             <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
               <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
-                <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600 }}>
-                  {t(`event.${event.kind}`, { defaultValue: event.kind })}
+                <Typography noWrap title={line} sx={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {line}
                 </Typography>
                 <Typography
                   sx={{ fontSize: 10.5, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
                 >
-                  {(event.sim_time_ms / 1000).toFixed(1)}s
+                  {timeOf(event.sim_time_ms)}
                 </Typography>
               </Stack>
-              {(event.detail || event.robot_id) && (
-                <Typography noWrap sx={{ fontSize: 11.5, color: 'text.secondary', mt: 0.25 }}>
-                  {[event.robot_id, event.detail].filter(Boolean).join(' · ')}
-                </Typography>
-              )}
             </Box>
           </Stack>
         );

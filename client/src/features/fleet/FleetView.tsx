@@ -501,6 +501,7 @@ export default function FleetView() {
               windowEndMs={rewind.windowEndMs}
               liveNowMs={simTimeMs}
               toWall={toWall}
+              robotName={(id) => displayRobots.find((r) => r.robotId === id)?.serialNumber ?? null}
               events={frame ? rewind.events : timeline}
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}
@@ -532,6 +533,7 @@ export default function FleetView() {
             onClear={() => dispatch(timelineCleared())}
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
+            toWall={toWall}
           />
         </Paper>
       </Stack>
