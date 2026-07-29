@@ -165,6 +165,12 @@ export interface LayoutCanvasProps {
    * 아니라 **경로의 바닥**이다 — 편집기 톤 그대로면 로봇·경로보다 크게 읽힌다.
    */
   subdued?: boolean;
+  /**
+   * 미니맵을 캔버스 바닥에서 띄우는 여백(px). 관제가 하단에 되감기 바를
+   * 얹으므로(B11 슬라이스 2) 미니맵이 그 위로 올라앉아야 한다 — 겹침은
+   * 위치로 못 풀지만(이월 A6), 상시 존재하는 바는 예외다: 자리 자체가 없다.
+   */
+  bottomClearance?: number;
   /** 존 id → 점유 상태 (B11, 관제 전용). 없는 존은 기존 중립 표현 유지. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** 장비 id → 실시간 상태 (B11, 관제 전용). 없는 장비는 기존 표현 유지. */
@@ -307,6 +313,7 @@ export default function LayoutCanvas({
   robots,
   selectedRobotId = null,
   subdued = false,
+  bottomClearance = 0,
   zoneStates,
   equipmentStates,
   routeLine = null,
@@ -1449,7 +1456,7 @@ export default function LayoutCanvas({
         // 미니맵(OverviewMap) — 좌하단 고정, 시안 문법.
         '& .ol-overviewmap': {
           left: 12,
-          bottom: 12,
+          bottom: `${12 + bottomClearance}px`,
           border: 1,
           borderColor: 'divider',
           borderRadius: 1,

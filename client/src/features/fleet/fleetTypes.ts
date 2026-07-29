@@ -139,3 +139,12 @@ export function parseFleetUpdate(data: unknown): FleetUpdate | null {
 
 /** WS 연결 상태 (ui_spec §2.4 StatusBar). */
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
+
+/** Live Rewind 스트림 항목 (`GET /rewind`, ADR-003). */
+export type RewindEntry = components['schemas']['RewindEntry'];
+
+/**
+ * 프레임 항목의 `kind` 판별자 — payload 가 그 순간의 `FleetUpdate` JSON 이다
+ * (서버 `wire::REWIND_FRAME_KIND` 와 같은 철자, 계약은 openapi 문서).
+ */
+export const REWIND_FRAME_KIND = 'Frame';

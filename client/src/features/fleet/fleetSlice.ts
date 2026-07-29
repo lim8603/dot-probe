@@ -15,6 +15,7 @@ import type {
   Robot,
   ZoneLive,
 } from './fleetTypes';
+import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
 
 /**
  * fleet slice — 관제 실시간 상태 (ui_spec §2.4, §3.2.2)
@@ -62,6 +63,66 @@ const robotsAdapter = createEntityAdapter<Robot, string>({
   selectId: (robot) => robot.robotId,
 });
 
+/** 되감기 재생 모드 — `live` 는 되감기 아님(팬아웃 그대로). */
+export type RewindMode = 'live' | 'paused' | 'playing';
+
+/** 재생 배속. */
+export type RewindSpeed = 1 | 2 | 4;
+
+/**
+ * Live Rewind 상태 (ADR-003, B11 슬라이스 2).
+ *
+ * **모드는 배타다**: `live` 가 아닌 동안 화면은 `frames` 의 재생 프레임을
+ * 읽고, 계속 도착하는 라이브 프레임은 뒤에서 엔티티만 갱신한다(적용 차단이
+ * 아니라 **표시 원천 전환** — 라이브 복귀가 즉시 최신으로 재동기되는 이유).
+ * 창은 진입 시점에 서버 스트림에서 읽어 온 스냅샷이고, 우단(`windowEndMs`)이
+ * 그때의 "지금"이다.
+ */
+export interface RewindState {
+  mode: RewindMode;
+  speed: RewindSpeed;
+  /** 재생 위치 (sim ms). `live` 모드에서는 의미 없음. */
+  playheadMs: number;
+  windowStartMs: number;
+  windowEndMs: number;
+  /** 오래된 순 프레임 — 표시 원천. */
+  frames: RewindFrame[];
+  /** 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커. */
+  events: FleetEvent[];
+  /**
+   * 타임라인 이벤트 마커 표시 여부 (#119 Master 지시 — 로봇 수가 많으면
+   * 마커가 타임라인을 뒤덮으므로 끌 수 있어야 한다).
+   */
+  showEventMarks: boolean;
+  loading: boolean;
+  /** `unavailable` = 서버에 스트림 미구성(503) / `error` = 그 외 실패. */
+  error: 'unavailable' | 'error' | null;
+}
+
+const initialRewind: RewindState = {
+  mode: 'live',
+  speed: 2, // 시안 기본값 — 10분 창을 1× 로 훑기엔 길다.
+  playheadMs: 0,
+  windowStartMs: 0,
+  windowEndMs: 0,
+  frames: [],
+  events: [],
+  showEventMarks: true,
+  loading: false,
+  error: null,
+};
+
+/** 되감기 진입 시 우단에서 물러서는 폭 — "방금 그 장면"이 진입 동기다(시안). */
+const REWIND_ENTRY_BACK_MS = 6_000;
+
+/** 우단에서 이 안쪽으로 스크럽하면 라이브로 스냅한다(시안 — 1초 미만 과거는 과거가 아니다). */
+const REWIND_LIVE_SNAP_MS = 1_000;
+
+/** 되감기 상태를 라이브로 되돌린다 — 사용자 선택(마커 표시)만 남긴다. */
+function resetRewind(state: { rewind: RewindState }) {
+  state.rewind = { ...initialRewind, showEventMarks: state.rewind.showEventMarks };
+}
+
 export interface FleetState {
   robots: ReturnType<typeof robotsAdapter.getInitialState>;
   connectionStatus: ConnectionStatus;
@@ -77,6 +138,8 @@ export interface FleetState {
   chargers: ChargerLive[];
   /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
   unreadAlarms: number;
+  /** Live Rewind (ADR-003, B11 슬라이스 2). */
+  rewind: RewindState;
   /** 선택된 필터 칩. */
   feedFilter: FeedFilter;
   /**
@@ -106,6 +169,7 @@ const initialState: FleetState = {
   missions: [],
   zones: [],
   chargers: [],
+  rewind: initialRewind,
   unreadAlarms: 0,
   feedFilter: 'all',
   statusFilter: null,
@@ -250,6 +314,92 @@ const fleetSlice = createSlice({
     robotSelected(state, action: PayloadAction<string | null>) {
       state.selectedRobotId = action.payload;
     },
+
+    // ── Live Rewind (ADR-003, B11 슬라이스 2) ────────────────────────────
+
+    rewindLoadStarted(state) {
+      state.rewind.loading = true;
+      state.rewind.error = null;
+    },
+
+    /**
+     * 창 적재 완료 — 프레임이 있으면 **일시정지 상태로 우단에서 6초 물러선
+     * 자리에 선다**(시안 — 진입 동기는 "방금 그 장면"이다). 빈 창은 되감을
+     * 것이 없다는 뜻이라 라이브에 머문다.
+     */
+    rewindWindowLoaded(state, action: PayloadAction<RewindWindow>) {
+      const { frames, events } = action.payload;
+      state.rewind.loading = false;
+      state.rewind.frames = frames;
+      state.rewind.events = events;
+      if (frames.length === 0) {
+        state.rewind.error = 'error';
+        return;
+      }
+      state.rewind.windowStartMs = frames[0].t;
+      state.rewind.windowEndMs = frames[frames.length - 1].t;
+      state.rewind.playheadMs = Math.max(
+        state.rewind.windowStartMs,
+        state.rewind.windowEndMs - REWIND_ENTRY_BACK_MS,
+      );
+      state.rewind.mode = 'paused';
+    },
+
+    rewindLoadFailed(state, action: PayloadAction<'unavailable' | 'error'>) {
+      state.rewind.loading = false;
+      state.rewind.error = action.payload;
+    },
+
+    /**
+     * 스크러빙/이벤트 마커 클릭 — 창 안으로 클램프. 재생 중이었으면 계속
+     * 재생. **우단 1초 이내는 라이브로 스냅**한다(시안) — 1초 미만 과거를
+     * "되감기 중" 상태로 두면 모드 신호만 요란하고 화면은 라이브와 같다.
+     */
+    rewindScrubbed(state, action: PayloadAction<number>) {
+      if (state.rewind.frames.length === 0) return;
+      const { windowStartMs, windowEndMs } = state.rewind;
+      if (action.payload >= windowEndMs - REWIND_LIVE_SNAP_MS) {
+        resetRewind(state);
+        return;
+      }
+      state.rewind.playheadMs = Math.min(windowEndMs, Math.max(windowStartMs, action.payload));
+      if (state.rewind.mode === 'live') state.rewind.mode = 'paused';
+    },
+
+    /** 재생/일시정지. 우단에서 재생을 누르면 처음부터가 아니라 그 자리다(짧은 창이라 자연스럽다). */
+    rewindModeSet(state, action: PayloadAction<'paused' | 'playing'>) {
+      if (state.rewind.frames.length === 0) return;
+      state.rewind.mode = action.payload;
+    },
+
+    rewindSpeedSet(state, action: PayloadAction<RewindSpeed>) {
+      state.rewind.speed = action.payload;
+    },
+
+    /**
+     * 재생 틱 — 경과한 실시간(ms)에 배속을 곱해 전진. **우단 도달 = 자동
+     * 라이브 복귀**(시안): 재생이 "지금"을 따라잡았다는 뜻이고, 그 순간의
+     * 최신 프레임은 라이브가 이미 들고 있다.
+     */
+    rewindAdvanced(state, action: PayloadAction<number>) {
+      if (state.rewind.mode !== 'playing') return;
+      const next = state.rewind.playheadMs + action.payload * state.rewind.speed;
+      if (next >= state.rewind.windowEndMs) {
+        resetRewind(state);
+      } else {
+        state.rewind.playheadMs = next;
+      }
+    },
+
+    /** 라이브 복귀 — 창을 버리고 표시 원천을 팬아웃으로 되돌린다. */
+    rewindExited(state) {
+      resetRewind(state);
+    },
+
+    /** 타임라인 이벤트 마커 표시/숨김 (#119 Master 지시). */
+    rewindEventMarksToggled(state) {
+      state.rewind.showEventMarks = !state.rewind.showEventMarks;
+    },
   },
 });
 
@@ -263,6 +413,15 @@ export const {
   alarmsAcknowledged,
   timelineCleared,
   robotSelected,
+  rewindLoadStarted,
+  rewindWindowLoaded,
+  rewindLoadFailed,
+  rewindScrubbed,
+  rewindModeSet,
+  rewindSpeedSet,
+  rewindAdvanced,
+  rewindExited,
+  rewindEventMarksToggled,
 } = fleetSlice.actions;
 
 export default fleetSlice.reducer;
@@ -275,6 +434,16 @@ type FleetSliceRoot = { fleet: FleetState };
 export const robotsSelectors = robotsAdapter.getSelectors(
   (state: FleetSliceRoot) => state.fleet.robots,
 );
+
+/**
+ * 되감기 중 화면이 읽을 프레임 — `live` 모드면 null (표시 원천 = 팬아웃).
+ * 셀렉터로 파생하므로 재생 틱마다 프레임을 store 에 복사하지 않는다.
+ */
+export function rewindFrame(state: FleetSliceRoot): RewindFrame | null {
+  const { rewind } = state.fleet;
+  if (rewind.mode === 'live') return null;
+  return frameAt(rewind.frames, rewind.playheadMs);
+}
 
 /** 표시 위치 — 실측 우선, 없으면 수동 시드. (핵심 우선순위 규칙) */
 export function displayPose(robot: Robot): Pose | null {

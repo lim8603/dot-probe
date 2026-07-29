@@ -25,6 +25,8 @@ const ko = JSON.parse(
   control: Record<string, string>;
   empty: Record<string, string>;
   event: Record<string, string>;
+  map: { layers: string };
+  rewind: Record<string, string> & { badge: Record<string, string> };
 };
 
 /**
@@ -502,4 +504,80 @@ test('관제 뷰 — 측위된 로봇은 "위치 미상" 대신 구역을 읽는
 
   await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
   await expect(page.locator('[data-pose-unknown]')).toHaveCount(0);
+});
+
+test('관제 뷰 — Live Rewind: 진입·과거 신호·이벤트 마커 토글·라이브 복귀 (B11 슬라이스 2)', async ({
+  page,
+}) => {
+  await mockFleetSocket(page, frame());
+  // 되감기 창 — 프레임 3장(10s·15s·20s), 마지막 프레임에 이벤트 1건.
+  // 진입 위치는 우단 −6초(=14s)라 그 이벤트는 "아직 일어나지 않은" 미래다.
+  const entries = [10_000, 15_000, 20_000].map((t) => ({
+    sim_time_ms: t,
+    kind: 'Frame',
+    payload: frame({
+      sim_time_ms: t,
+      events:
+        t === 20_000
+          ? [
+              {
+                sim_time_ms: t,
+                kind: 'MissionCompleted',
+                category: 'Mission',
+                robot_id: null,
+                mission_id: 'm-1',
+                order_id: null,
+                severity: null,
+                detail: null,
+              },
+            ]
+          : [],
+    }),
+  }));
+  await page.route('**/rewind*', (route) => {
+    // Authorization 헤더가 preflight 를 유발한다 — 실서버의 OPTIONS 응답과
+    // 같은 모양으로 응답해야 GET 이 브라우저를 통과한다.
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({ entries }),
+    });
+  });
+  await page.goto('/fleet');
+
+  // 바는 라이브에서도 상시 보인다(시안) — 라이브 배지 상태.
+  const bar = page.locator('[data-rewind-bar]');
+  await expect(bar).toBeVisible();
+  await expect(bar.getByText(ko.rewind.badge.live)).toBeVisible();
+
+  // 일시정지 → 되감기 진입. 과거 신호 3종이 함께 선다: 맵 상단 필,
+  // 운영현황 헤더 인디케이터, hidden-ahead 배너(미래 이벤트 1건).
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.locator('[data-rewind-pill]')).toBeVisible();
+  await expect(page.locator('[data-ops-rewind]')).toBeVisible();
+  await expect(page.locator('[data-hidden-ahead]')).toContainText('1');
+
+  // 이벤트 마커는 표시 옵션에서 끌 수 있다 (#119 Master 지시 — 로봇 100대면
+  // 타임라인이 마커로 꽉 찬다).
+  await expect(page.locator('[data-rewind-tick]')).toHaveCount(1);
+  await page.getByRole('button', { name: ko.map.layers }).click();
+  await page.getByRole('menuitem', { name: ko.rewind.eventMarks }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-rewind-tick]')).toHaveCount(0);
+
+  // 라이브 복귀 — 과거 신호가 전부 내려가고 배지가 라이브로 돌아온다.
+  await page.getByRole('button', { name: ko.rewind.returnLive }).click();
+  await expect(page.locator('[data-rewind-pill]')).toHaveCount(0);
+  await expect(bar.getByText(ko.rewind.badge.live)).toBeVisible();
 });

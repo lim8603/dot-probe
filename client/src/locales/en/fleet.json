@@ -30,7 +30,9 @@
   },
   "ops": {
     "title": "Operations",
-    "live": "Live"
+    "live": "Live",
+    "rewindAt": "Rewind {{time}}",
+    "hiddenAhead": "{{n}} more after this moment — not yet happened"
   },
   "live": {
     "label": "Live",
@@ -154,5 +156,28 @@
   "zoneState": {
     "occupied": "Occupied {{names}}",
     "reserved": "Reserved {{names}}"
+  },
+  "rewind": {
+    "windowStart": "{{time}} (window start)",
+    "now": "Now {{time}}",
+    "heldSeconds": "Holding live frames · {{n}}s",
+    "badge": {
+      "live": "Live · latest frame",
+      "playing": "Rewind — {{time}} · {{speed}}× playback",
+      "paused": "Rewind — {{time}} · paused"
+    },
+    "pill": "Rewind {{time}} — not live",
+    "pillSub": "Live frames on hold",
+    "returnLive": "Back to live",
+    "liveHint": "Receiving live frames — recent window rewindable",
+    "play": "Play",
+    "pause": "Pause",
+    "enterPause": "Pause (enter rewind)",
+    "speedAria": "Playback speed",
+    "scrubAria": "Rewind timeline",
+    "eventMarks": "Timeline events",
+    "connSuffix": "Rewinding (live frames held)",
+    "unavailable": "Rewind unavailable — no event stream configured on the server (REDIS_URL)",
+    "loadFailed": "Failed to load the rewind window"
   }
 }

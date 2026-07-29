@@ -7,6 +7,7 @@ import {
   Cancel as CriticalIcon,
   DeleteSweep as DeleteIcon,
   DoneAll as MarkReadIcon,
+  History as HistoryIcon,
   Info as InfoIcon,
   ListAlt as OrderIcon,
   SmartToy as RobotIcon,
@@ -64,6 +65,13 @@ export interface OperationsPanelProps {
   onSelectRobot: (robotId: string | null) => void;
   onAcknowledge: () => void;
   onClear: () => void;
+  /**
+   * 되감기 재생 시각(`h:mm:ss`) — null 이면 라이브. 패널의 모든 값이 이 시점
+   * 것임을 헤더에서 말한다 (B11 슬라이스 2, 시안 §과거 표시).
+   */
+  rewindAt?: string | null;
+  /** 재생 시점 이후에 이미 기록된 이벤트 수 — hidden-ahead 배너의 숫자. */
+  hiddenAhead?: number;
 }
 
 /**
@@ -91,6 +99,8 @@ export default function OperationsPanel({
   onSelectRobot,
   onAcknowledge,
   onClear,
+  rewindAt = null,
+  hiddenAhead = 0,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
   const isRoster = filter === 'robot';
@@ -155,8 +165,24 @@ export default function OperationsPanel({
       >
         <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{t('ops.title')}</Typography>
         <Stack direction="row" alignItems="center" spacing={0.6}>
-          <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'success.main' }} />
-          <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>{t('ops.live')}</Typography>
+          <Box
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              bgcolor: rewindAt ? '#F57C00' : 'success.main',
+            }}
+          />
+          {rewindAt ? (
+            <Typography
+              data-ops-rewind
+              sx={{ fontSize: 11, fontWeight: 700, color: '#F57C00', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {t('ops.rewindAt', { time: rewindAt })}
+            </Typography>
+          ) : (
+            <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>{t('ops.live')}</Typography>
+          )}
         </Stack>
       </Stack>
 
@@ -217,6 +243,33 @@ export default function OperationsPanel({
           />
         ))}
       </Box>
+
+      {/* hidden-ahead 배너 (시안) — 되감기 중, 재생 시점 이후 이벤트가 있을 때만.
+          피드가 짧아진 이유를 화면이 말하지 않으면 "이벤트가 사라졌다"로 읽힌다. */}
+      {rewindAt && hiddenAhead > 0 && (
+        <Stack
+          data-hidden-ahead
+          direction="row"
+          alignItems="center"
+          spacing={0.75}
+          sx={{
+            mx: 2,
+            mt: 1,
+            px: '9px',
+            py: '6px',
+            borderRadius: '7px',
+            border: '1px dashed rgba(245,124,0,.5)',
+            bgcolor: 'rgba(245,124,0,.08)',
+            color: '#F57C00',
+            fontSize: 11,
+            fontWeight: 600,
+            flex: 'none',
+          }}
+        >
+          <HistoryIcon sx={{ fontSize: 13 }} />
+          <span>{t('ops.hiddenAhead', { n: hiddenAhead })}</span>
+        </Stack>
+      )}
 
       {/* 피드 — 로봇이면 로스터, 아니면 타임라인 */}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>

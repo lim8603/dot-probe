@@ -30,7 +30,9 @@
   },
   "ops": {
     "title": "운영 현황",
-    "live": "실시간"
+    "live": "실시간",
+    "rewindAt": "되감기 {{time}}",
+    "hiddenAhead": "이 시점 이후 {{n}}건은 아직 일어나지 않음"
   },
   "live": {
     "label": "라이브",
@@ -154,5 +156,28 @@
   "zoneState": {
     "occupied": "재실 {{names}}",
     "reserved": "예약 {{names}}"
+  },
+  "rewind": {
+    "windowStart": "{{time}} (창 시작)",
+    "now": "지금 {{time}}",
+    "heldSeconds": "라이브 프레임 보류 {{n}}초",
+    "badge": {
+      "live": "라이브 · 최신 프레임",
+      "playing": "되감기 — {{time}} · {{speed}}× 재생",
+      "paused": "되감기 — {{time}} · 일시정지"
+    },
+    "pill": "되감기 {{time}} — 라이브 아님",
+    "pillSub": "라이브 프레임 보류 중",
+    "returnLive": "라이브 복귀",
+    "liveHint": "실시간 프레임 수신 중 — 최근 구간 되감기 가능",
+    "play": "재생",
+    "pause": "일시정지",
+    "enterPause": "일시정지 (되감기 진입)",
+    "speedAria": "재생 배속",
+    "scrubAria": "되감기 타임라인",
+    "eventMarks": "타임라인 이벤트",
+    "connSuffix": "되감기 중 (라이브 프레임 보류)",
+    "unavailable": "되감기를 사용할 수 없습니다 — 서버에 이벤트 스트림이 구성되지 않았습니다 (REDIS_URL)",
+    "loadFailed": "되감기 창을 불러오지 못했습니다"
   }
 }

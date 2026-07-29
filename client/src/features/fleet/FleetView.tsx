@@ -23,6 +23,16 @@ import {
   filterTimeline,
   matchRobot,
   poseSource,
+  rewindAdvanced,
+  rewindEventMarksToggled,
+  rewindExited,
+  rewindFrame,
+  rewindLoadFailed,
+  rewindLoadStarted,
+  rewindModeSet,
+  rewindScrubbed,
+  rewindSpeedSet,
+  rewindWindowLoaded,
   robotSelected,
   robotsSelectors,
   statusFilterToggled,
@@ -30,11 +40,14 @@ import {
   seedPoseSet,
   timelineCleared,
   type FeedFilter,
+  type RewindSpeed,
 } from './fleetSlice';
+import { fetchRewindWindow, rewindClock, rewindUrlFrom } from './fleetRewind';
+import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
-import type { ConnectionStatus, Pose } from './fleetTypes';
+import type { ConnectionStatus, Pose, Robot } from './fleetTypes';
 
 const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
   connected: 'success',
@@ -63,6 +76,9 @@ export default function FleetView() {
   const selectedRobotId = useAppSelector((s) => s.fleet.selectedRobotId);
   const liveZones = useAppSelector((s) => s.fleet.zones);
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
+  const rewind = useAppSelector((s) => s.fleet.rewind);
+  // 되감기 중 표시 원천 — null 이면 라이브(팬아웃 그대로).
+  const frame = useAppSelector(rewindFrame);
 
   // `/fleet?robot=<id|serial>` — 기준정보 인스턴스 패널 "운영" 딥링크의 착지
   // (TASK-153 ②). 기준정보는 serial 로 부르고 관제 내부 링크는 runtime id 라
@@ -123,10 +139,92 @@ export default function FleetView() {
     }
   }, [robots, seedStore.entries, dispatch]);
 
+  // ── Live Rewind (B11 슬라이스 2) ──────────────────────────────────────
+  //
+  // 되감기 중 화면의 모든 실시간 표면(마커·로스터·존·충전기·미션·피드)은
+  // 라이브 엔티티가 아니라 **재생 프레임**을 읽는다. 라이브 프레임은 계속
+  // 도착해 엔티티를 갱신하지만 표시 원천이 아니므로 화면은 흔들리지 않고,
+  // 라이브 복귀는 원천을 되돌리는 것뿐이라 즉시 최신으로 재동기된다.
+  const rewindTrail = useMemo<Array<[number, number]>>(() => {
+    if (!frame || !selectedRobotId) return [];
+    // 창 프레임에서 재생 시점까지의 실측 위치를 되짚는다(선택 로봇만) —
+    // 라이브 궤적과 같은 최소 이동 필터.
+    const points: Array<[number, number]> = [];
+    for (const past of rewind.frames) {
+      if (past.t > rewind.playheadMs) break;
+      const robot = past.update.robots.find((r) => r.robot_id === selectedRobotId);
+      if (!robot?.localized) continue;
+      const last = points[points.length - 1];
+      if (last && (robot.x - last[0]) ** 2 + (robot.y - last[1]) ** 2 < 0.15 ** 2) continue;
+      points.push([robot.x, robot.y]);
+    }
+    return points.length > 1 ? points : [];
+  }, [frame, selectedRobotId, rewind.frames, rewind.playheadMs]);
+
+  const rewindRobots = useMemo<Robot[]>(() => {
+    if (!frame) return [];
+    return frame.update.robots.map((r) => ({
+      robotId: r.robot_id,
+      serialNumber: r.serial_number ?? null,
+      livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
+      seedPose: null,
+      lastFrameMs: frame.t,
+      status: r.status,
+      battery: r.battery,
+      mode: r.mode,
+      currentTask: r.current_task ?? null,
+      route: Array.isArray(r.route) ? r.route : [],
+      trail: r.robot_id === selectedRobotId ? rewindTrail : [],
+    }));
+  }, [frame, selectedRobotId, rewindTrail]);
+
+  const displayRobots = frame ? rewindRobots : robots;
+  const displayZones = frame ? frame.update.zones : liveZones;
+  const displayChargers = frame ? frame.update.chargers : liveChargers;
+  const displayMissions = frame ? frame.update.missions : missions;
+
+  // 되감기 피드 — 재생 시점까지의 이벤트(최신순). 초과분은 "아직 일어나지
+  // 않음" 배너의 숫자가 된다(시안 hidden-ahead).
+  const rewindPast = useMemo(
+    () => (frame ? rewind.events.filter((e) => e.sim_time_ms <= rewind.playheadMs) : null),
+    [frame, rewind.events, rewind.playheadMs],
+  );
+  const displayTimeline = useMemo(
+    () => (rewindPast ? [...rewindPast].reverse() : timeline),
+    [rewindPast, timeline],
+  );
+  const hiddenAhead = rewindPast ? rewind.events.length - rewindPast.length : 0;
+
+  const rewindUrl = useMemo(() => rewindUrlFrom(FLEET_WS_URL), []);
+  const enterRewind = useCallback(
+    (atMs?: number) => {
+      const token = currentAuthToken();
+      if (!token) return;
+      dispatch(rewindLoadStarted());
+      fetchRewindWindow(rewindUrl, token, 0, Number.MAX_SAFE_INTEGER)
+        .then((window) => {
+          dispatch(rewindWindowLoaded(window));
+          if (atMs !== undefined) dispatch(rewindScrubbed(atMs));
+        })
+        .catch((error: unknown) => {
+          const unavailable = error instanceof Error && error.message === 'rewind:503';
+          dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
+        });
+    },
+    [dispatch, rewindUrl],
+  );
+
+  // 재생 드라이버 — 250ms 틱(시안). 배속 곱은 리듀서가 한다.
+  useEffect(() => {
+    if (rewind.mode !== 'playing') return undefined;
+    const timer = setInterval(() => dispatch(rewindAdvanced(250)), 250);
+    return () => clearInterval(timer);
+  }, [rewind.mode, dispatch]);
+
   // 맵 마커 — 표시 위치가 있는 로봇만 (source !== 'unknown' 이 'live'|'seed' 로 좁혀짐).
   const markers = useMemo<RobotMarker[]>(
     () =>
-      robots.flatMap((robot) => {
+      displayRobots.flatMap((robot) => {
         const pose = displayPose(robot);
         const source = poseSource(robot);
         if (!pose || source === 'unknown') return [];
@@ -142,13 +240,13 @@ export default function FleetView() {
           },
         ];
       }),
-    [robots],
+    [displayRobots],
   );
 
   // 팝업이 쓰는 전체 상태 — 마커는 표시에 필요한 것만 담으므로 배터리·모드가 없다.
   const selectedRobot = useMemo(
-    () => robots.find((r) => r.robotId === selectedRobotId) ?? null,
-    [robots, selectedRobotId],
+    () => displayRobots.find((r) => r.robotId === selectedRobotId) ?? null,
+    [displayRobots, selectedRobotId],
   );
 
   // 존 점유 (B11) — WS 프레임의 로봇 id 를 화면 이름(serial 우선)으로 풀어
@@ -156,11 +254,11 @@ export default function FleetView() {
   // 있으면 재실이 운영자에게 더 급한 사실이다).
   const zoneStates = useMemo<Record<string, ZoneOccupancy>>(() => {
     const nameOf = (id: string) => {
-      const robot = robots.find((r) => r.robotId === id);
+      const robot = displayRobots.find((r) => r.robotId === id);
       return robot?.serialNumber ?? id.slice(0, 8);
     };
     const out: Record<string, ZoneOccupancy> = {};
-    for (const zone of liveZones) {
+    for (const zone of displayZones) {
       const occupied = zone.occupants.length > 0;
       const ids = occupied ? zone.occupants : zone.reserved;
       if (ids.length === 0) continue;
@@ -172,7 +270,7 @@ export default function FleetView() {
       };
     }
     return out;
-  }, [liveZones, robots, t]);
+  }, [displayZones, displayRobots, t]);
 
   // 장비(충전기) 상태 (B11) — 서버 `ChargerStatus` 어휘를 캔버스의 시각 상태로.
   const equipmentStates = useMemo<Record<string, EquipmentLiveState>>(() => {
@@ -184,17 +282,20 @@ export default function FleetView() {
       Offline: 'offline',
     };
     const out: Record<string, EquipmentLiveState> = {};
-    for (const charger of liveChargers) {
+    for (const charger of displayChargers) {
       out[charger.charger_id] = kind[charger.status] ?? 'offline';
     }
     return out;
-  }, [liveChargers]);
+  }, [displayChargers]);
 
   const visibleEvents = useMemo(
-    () => filterTimeline(timeline, feedFilter, statusFilter),
-    [timeline, feedFilter, statusFilter],
+    () => filterTimeline(displayTimeline, feedFilter, statusFilter),
+    [displayTimeline, feedFilter, statusFilter],
   );
-  const visibleRobots = useMemo(() => filterRoster(robots, statusFilter), [robots, statusFilter]);
+  const visibleRobots = useMemo(
+    () => filterRoster(displayRobots, statusFilter),
+    [displayRobots, statusFilter],
+  );
 
   // ── 초기 위치 지정 (#113 A4-b) ────────────────────────────────────────────
   //
@@ -322,6 +423,13 @@ export default function FleetView() {
             <Typography variant="body2" color="text.secondary">
               sim_time: {simTimeMs !== null ? `${(simTimeMs / 1000).toFixed(1)}s` : '—'}
             </Typography>
+            {/* 되감기 중임을 연결 상태 줄에서도 말한다(시안 §모드 신호) — 라이브
+                프레임은 계속 받되 화면에 적용하지 않는 상태다. */}
+            {frame && (
+              <Typography variant="body2" sx={{ color: '#F57C00', fontWeight: 700 }}>
+                {t('rewind.connSuffix')}
+              </Typography>
+            )}
             <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
               {FLEET_WS_URL}
             </Typography>
@@ -331,7 +439,7 @@ export default function FleetView() {
 
       {/* 맵 + 운영 현황 패널 */}
       <Stack direction="row" spacing={1.5} sx={{ flex: 1, minHeight: 0 }}>
-        <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
           <FleetMap
             solutionId={live?.id ?? null}
             mapId={live?.mapId ?? null}
@@ -350,7 +458,31 @@ export default function FleetView() {
             onClearSeed={handleClearSeed}
             seedBusy={seedStore.saving !== null}
             hasSeed={selectedRobot?.seedPose != null}
+            showEventMarks={rewind.showEventMarks}
+            onToggleEventMarks={() => dispatch(rewindEventMarksToggled())}
           />
+          {/* Live Rewind (B11 슬라이스 2) — 바는 상시, 과거 오버레이는 되감기 중만. */}
+          {frame && <RewindModeOverlay playheadMs={rewind.playheadMs} />}
+          {live && (
+            <RewindBar
+              mode={rewind.mode}
+              speed={rewind.speed}
+              playheadMs={rewind.playheadMs}
+              windowStartMs={rewind.windowStartMs}
+              windowEndMs={rewind.windowEndMs}
+              liveNowMs={simTimeMs}
+              events={frame ? rewind.events : timeline}
+              showEventMarks={rewind.showEventMarks}
+              loading={rewind.loading}
+              onEnter={enterRewind}
+              onScrub={(ms) => dispatch(rewindScrubbed(ms))}
+              onPlayPause={() =>
+                dispatch(rewindModeSet(rewind.mode === 'playing' ? 'paused' : 'playing'))
+              }
+              onSpeed={(value: RewindSpeed) => dispatch(rewindSpeedSet(value))}
+              onExit={() => dispatch(rewindExited())}
+            />
+          )}
         </Paper>
         <Paper variant="outlined" sx={{ width: 340, flex: 'none', overflow: 'hidden' }}>
           <OperationsPanel
@@ -359,15 +491,17 @@ export default function FleetView() {
             statusFilter={statusFilter}
             onStatusFilterToggle={handleStatusFilter}
             events={visibleEvents}
-            allEvents={timeline}
+            allEvents={displayTimeline}
             robots={visibleRobots}
-            allRobots={robots}
-            missions={missions}
+            allRobots={displayRobots}
+            missions={displayMissions}
             unreadAlarms={unreadAlarms}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
+            rewindAt={frame ? rewindClock(rewind.playheadMs) : null}
+            hiddenAhead={hiddenAhead}
           />
         </Paper>
       </Stack>
@@ -379,6 +513,15 @@ export default function FleetView() {
       {seedError && (
         <Alert severity="error" onClose={() => setSeedError(null)} sx={{ flexShrink: 0 }}>
           {seedError}
+        </Alert>
+      )}
+      {rewind.error && (
+        <Alert
+          severity={rewind.error === 'unavailable' ? 'info' : 'error'}
+          onClose={() => dispatch(rewindExited())}
+          sx={{ flexShrink: 0 }}
+        >
+          {t(rewind.error === 'unavailable' ? 'rewind.unavailable' : 'rewind.loadFailed')}
         </Alert>
       )}
     </Stack>

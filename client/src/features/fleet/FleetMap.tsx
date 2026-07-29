@@ -76,6 +76,12 @@ export interface FleetMapProps {
   onClearSeed?: () => void;
   seedBusy?: boolean;
   hasSeed?: boolean;
+  /**
+   * 되감기 타임라인의 이벤트 마커 표시 여부 (#119 Master 지시 — 로봇 수가
+   * 많으면 마커가 타임라인을 뒤덮는다). 토글은 표시 옵션 메뉴에 함께 산다.
+   */
+  showEventMarks?: boolean;
+  onToggleEventMarks?: () => void;
 }
 
 /** 초기 위치 지정 제스처의 두 단계 — 위치를 찍고, 이어서 방향을 찍는다. */
@@ -168,6 +174,8 @@ export default function FleetMap({
   onClearSeed,
   seedBusy = false,
   hasSeed = false,
+  showEventMarks = true,
+  onToggleEventMarks,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -341,6 +349,7 @@ export default function FleetMap({
         robots={robots}
         selectedRobotId={selectedRobotId}
         subdued
+        bottomClearance={88}
         zoneStates={zoneStates}
         equipmentStates={equipmentStates}
         routeLine={routeLine}
@@ -452,6 +461,14 @@ export default function FleetMap({
             <ListItemText primary={t(`map.layer.${key}`)} />
           </MenuItem>
         ))}
+        {/* 되감기 타임라인 이벤트 마커 (#119) — 맵 레이어는 아니지만 "무엇을
+            표시할 것인가"라는 같은 질문이라 같은 메뉴에 산다. */}
+        {onToggleEventMarks && (
+          <MenuItem dense onClick={onToggleEventMarks}>
+            <Checkbox size="small" checked={showEventMarks} sx={{ mr: 0.5, p: 0.5 }} />
+            <ListItemText primary={t('rewind.eventMarks')} />
+          </MenuItem>
+        )}
         {/* 범례 (B11 시안) — 표시 옵션과 한 자리: 켜고 끄는 것과 "이게 무슨
             표시인가"는 같은 질문의 두 면이다. */}
         <Divider sx={{ my: 0.5 }} />

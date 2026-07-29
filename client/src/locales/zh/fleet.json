@@ -30,7 +30,9 @@
   },
   "ops": {
     "title": "运营状况",
-    "live": "实时"
+    "live": "实时",
+    "rewindAt": "回放 {{time}}",
+    "hiddenAhead": "此时刻之后还有 {{n}} 条尚未发生"
   },
   "live": {
     "label": "实时",
@@ -154,5 +156,28 @@
   "zoneState": {
     "occupied": "在场 {{names}}",
     "reserved": "预约 {{names}}"
+  },
+  "rewind": {
+    "windowStart": "{{time}}（窗口起点）",
+    "now": "现在 {{time}}",
+    "heldSeconds": "实时帧暂存 {{n}} 秒",
+    "badge": {
+      "live": "实时 · 最新帧",
+      "playing": "回放 — {{time}} · {{speed}}× 播放",
+      "paused": "回放 — {{time}} · 已暂停"
+    },
+    "pill": "回放 {{time}} — 非实时",
+    "pillSub": "实时帧暂存中",
+    "returnLive": "返回实时",
+    "liveHint": "正在接收实时帧 — 可回放最近区间",
+    "play": "播放",
+    "pause": "暂停",
+    "enterPause": "暂停（进入回放）",
+    "speedAria": "播放速度",
+    "scrubAria": "回放时间轴",
+    "eventMarks": "时间轴事件",
+    "connSuffix": "回放中（实时帧暂存）",
+    "unavailable": "回放不可用 — 服务器未配置事件流 (REDIS_URL)",
+    "loadFailed": "加载回放窗口失败"
   }
 }

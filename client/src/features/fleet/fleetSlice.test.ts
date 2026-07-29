@@ -11,6 +11,15 @@ import reducer, {
   poseSource,
   robotSelected,
   robotsSelectors,
+  rewindAdvanced,
+  rewindEventMarksToggled,
+  rewindExited,
+  rewindFrame,
+  rewindLoadStarted,
+  rewindModeSet,
+  rewindScrubbed,
+  rewindSpeedSet,
+  rewindWindowLoaded,
   seedPoseCleared,
   seedPoseSet,
   statusFilterToggled,
@@ -394,5 +403,71 @@ describe('fleet slice — 계획 경로·이동 궤적·존·충전기 (B11)', (
     state = reducer(state, fleetUpdateReceived(updateWith(2, 2, { zones: [], chargers: [] })));
     expect(state.zones).toEqual([]);
     expect(state.chargers).toEqual([]);
+  });
+});
+
+describe('fleet slice — Live Rewind (B11 슬라이스 2)', () => {
+  // 창 = 0s..20s. 시안 규칙의 수치(진입 −6s, 스냅 1s)가 드러나는 크기.
+  function loadedState(times: number[] = [0, 5_000, 10_000, 20_000]): FleetState {
+    const frames = times.map((t) => ({ t, update: update(0, 0, 0, t) }));
+    const state = reducer(initialState(), rewindLoadStarted());
+    return reducer(state, rewindWindowLoaded({ frames, events: [] }));
+  }
+
+  it('창 적재는 일시정지로 우단−6초에 세우고, 빈 창은 라이브에 머문다 (시안)', () => {
+    const state = loadedState();
+    expect(state.rewind.mode).toBe('paused');
+    expect(state.rewind.windowStartMs).toBe(0);
+    expect(state.rewind.windowEndMs).toBe(20_000);
+    expect(state.rewind.playheadMs).toBe(14_000);
+
+    const empty = reducer(initialState(), rewindWindowLoaded({ frames: [], events: [] }));
+    expect(empty.rewind.mode).toBe('live');
+    expect(empty.rewind.error).toBe('error');
+  });
+
+  it('스크러빙은 창 안으로 클램프되고, 우단 1초 이내는 라이브로 스냅된다 (시안)', () => {
+    let state = loadedState();
+    state = reducer(state, rewindScrubbed(7_000));
+    expect(state.rewind.playheadMs).toBe(7_000);
+    state = reducer(state, rewindScrubbed(-50));
+    expect(state.rewind.playheadMs).toBe(0);
+    state = reducer(state, rewindScrubbed(19_500)); // 우단 1초 이내
+    expect(state.rewind.mode).toBe('live');
+    expect(state.rewind.frames).toHaveLength(0);
+  });
+
+  it('재생 틱은 배속을 곱해 전진하고 우단 도달 시 자동 라이브 복귀한다 (시안)', () => {
+    let state = loadedState();
+    state = reducer(state, rewindScrubbed(5_000));
+    state = reducer(state, rewindModeSet('playing'));
+    state = reducer(state, rewindSpeedSet(2));
+    state = reducer(state, rewindAdvanced(500)); // +1000ms
+    expect(state.rewind.playheadMs).toBe(6_000);
+    expect(state.rewind.mode).toBe('playing');
+    state = reducer(state, rewindAdvanced(60_000)); // 우단 초과
+    expect(state.rewind.mode).toBe('live');
+  });
+
+  it('되감기 중 표시 원천은 재생 프레임이고, 라이브 복귀가 되돌린다', () => {
+    let state = loadedState();
+    state = reducer(state, rewindScrubbed(7_000));
+    expect(rewindFrame({ fleet: state })?.t).toBe(5_000);
+    // 라이브 프레임은 계속 도착해도 재생 프레임이 흔들리지 않는다.
+    state = reducer(state, fleetUpdateReceived(update(9, 9, 0, 999_000)));
+    expect(rewindFrame({ fleet: state })?.t).toBe(5_000);
+    state = reducer(state, rewindExited());
+    expect(state.rewind.mode).toBe('live');
+    expect(rewindFrame({ fleet: state })).toBeNull();
+    expect(state.rewind.frames).toHaveLength(0);
+  });
+
+  it('이벤트 마커 토글은 복귀 후에도 유지된다 (#119 Master 지시)', () => {
+    let state = loadedState();
+    expect(state.rewind.showEventMarks).toBe(true);
+    state = reducer(state, rewindEventMarksToggled());
+    expect(state.rewind.showEventMarks).toBe(false);
+    state = reducer(state, rewindExited());
+    expect(state.rewind.showEventMarks).toBe(false);
   });
 });
