@@ -287,8 +287,8 @@ export default function RewindBar({
                     <Box sx={{ textAlign: 'center' }}>
                       <Typography sx={{ fontSize: '11.5px', fontWeight: 700 }}>
                         {[
-                          event.robot_id ? robotName?.(event.robot_id) : null,
                           t(`event.${event.kind}`, { defaultValue: event.kind }),
+                          event.robot_id ? robotName?.(event.robot_id) : null,
                         ]
                           .filter(Boolean)
                           .join(' · ')}

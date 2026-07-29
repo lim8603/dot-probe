@@ -438,14 +438,14 @@ function Timeline({
         const { icon, tone } = laneIcon(event);
         const color = theme.palette[tone].main;
         const last = index === events.length - 1;
-        // 한 줄 메시지 = 누가 · 무엇 · 어디서 (#119 Master 지시). UUID 는
-        // SIM-01 인지 02 인지 아무것도 말해 주지 않으므로 이름으로 풀리는
-        // 것만 싣고, detail 도 UUID 면(작업/미션 id) 버린다 — 구역 id 나
-        // 알람 문구처럼 사람이 읽는 값만 남는다.
+        // 행 문법 (#119 Master 지시): 1줄 = "무엇 · 누가", 2줄 = 추가정보.
+        // UUID 는 SIM-01 인지 02 인지 아무것도 말해 주지 않으므로 이름으로
+        // 풀리는 것만 싣고, detail 도 UUID 면(작업/미션 id) 버린다 — 미션
+        // 이름·작업 내용·구역·알람 문구처럼 사람이 읽는 값만 남는다.
         const who = event.robot_id ? robotName(event.robot_id) : null;
         const what = t(`event.${event.kind}`, { defaultValue: event.kind });
-        const where = event.detail && !UUID_RE.test(event.detail) ? event.detail : null;
-        const line = [who, what, where].filter(Boolean).join(' · ');
+        const headline = [what, who].filter(Boolean).join(' · ');
+        const extra = event.detail && !UUID_RE.test(event.detail) ? event.detail : null;
         return (
           <Stack
             key={`${event.sim_time_ms}-${event.kind}-${index}`}
@@ -472,8 +472,8 @@ function Timeline({
             </Stack>
             <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
               <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
-                <Typography noWrap title={line} sx={{ fontSize: 12.5, fontWeight: 600 }}>
-                  {line}
+                <Typography noWrap title={headline} sx={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {headline}
                 </Typography>
                 <Typography
                   sx={{ fontSize: 10.5, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
@@ -481,6 +481,17 @@ function Timeline({
                   {timeOf(event.sim_time_ms)}
                 </Typography>
               </Stack>
+              {extra && (
+                // 추가정보는 제목보다 **작고 가늘게** — 다닥 붙으면 두 줄이 한
+                // 덩어리로 읽힌다(#119 Master). 위계는 크기·톤이 만든다.
+                <Typography
+                  noWrap
+                  title={extra}
+                  sx={{ fontSize: 11, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
+                >
+                  {extra}
+                </Typography>
+              )}
             </Box>
           </Stack>
         );
