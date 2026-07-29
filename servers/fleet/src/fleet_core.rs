@@ -447,6 +447,16 @@ impl FleetCore {
         &self.missions
     }
 
+    /// The robot a task is pinned to **while it is in flight**.
+    ///
+    /// `None` once the task completes — the pin is removed with it, so
+    /// after-the-fact attribution has to come from the task events of the
+    /// same tick (event enrichment, #119).
+    #[must_use]
+    pub fn robot_of_task(&self, task: Uuid) -> Option<Uuid> {
+        self.task_robot.get(&task).copied()
+    }
+
     /// The recorded event log.
     #[must_use]
     pub fn event_log(&self) -> &EventLog {

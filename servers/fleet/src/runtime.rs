@@ -432,6 +432,12 @@ impl FleetRuntime {
         self.core.route_of(robot_id)
     }
 
+    /// The robot a task is pinned to while in flight — event attribution (#119).
+    #[must_use]
+    pub fn robot_of_task(&self, task: Uuid) -> Option<Uuid> {
+        self.core.robot_of_task(task)
+    }
+
     /// The robot each charge station is working for, keyed by charger id.
     #[must_use]
     pub fn charger_occupants(&self) -> std::collections::HashMap<String, Uuid> {

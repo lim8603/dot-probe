@@ -203,7 +203,9 @@ pub fn spawn_fleet_loop(
 
             let events = runtime.event_log().events();
             let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
-            let fresh: Vec<FleetEvent> = fresh_events.iter().map(FleetEvent::from_event).collect();
+            let mut fresh: Vec<FleetEvent> =
+                fresh_events.iter().map(FleetEvent::from_event).collect();
+            enrich_events(&runtime, &mut fresh);
 
             emitted = events.len();
 
@@ -244,6 +246,74 @@ pub fn spawn_fleet_loop(
     FleetServerHandle {
         commands: cmd_tx,
         updates: upd_tx,
+    }
+}
+
+/// Put operator-facing substance where bare ids stood (#119, Master 지시).
+///
+/// The wire flattening (`FleetEvent::from_event`) is a pure per-event map with
+/// no registry in reach, so mission rows carried only a UUID — and the console,
+/// which rightly refuses to print bare UUIDs, showed "미션 시작" with no
+/// subject. This pass runs where the registry *is* in reach: mission events
+/// get the mission's human name and the robot working it, task events swap
+/// the task id for "what work, where to".
+fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
+    // 같은 틱의 task 이벤트가 말하는 task→robot. 완료 시점에는 코어의 핀
+    // (`task_robot`)이 이미 걷혀 있어, MissionCompleted 의 담당 로봇은 이
+    // 배치 안의 증언이 유일한 출처다. detail 재작성 전(아직 task UUID)에 모은다.
+    let batch_task_robot: std::collections::HashMap<String, String> = events
+        .iter()
+        .filter(|e| e.kind.starts_with("Task"))
+        .filter_map(|e| Some((e.detail.clone()?, e.robot_id.clone()?)))
+        .collect();
+
+    for event in events.iter_mut() {
+        match event.kind.as_str() {
+            "MissionStarted" | "MissionCompleted" | "MissionFailed" => {
+                let Some(mission) = event
+                    .mission_id
+                    .as_ref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .and_then(|id| runtime.missions().iter().find(|m| m.id().as_uuid() == id))
+                else {
+                    continue;
+                };
+                // 이름이 문장의 주어다. Failed 는 원인을 잃지 않게 이어 붙인다.
+                event.detail = Some(match event.detail.take() {
+                    Some(error) => format!("{} — {error}", mission.spec().name),
+                    None => mission.spec().name.clone(),
+                });
+                if event.robot_id.is_none() {
+                    event.robot_id = mission.dag().tasks().iter().find_map(|task| {
+                        let task_id = task.id().as_uuid();
+                        runtime
+                            .robot_of_task(task_id)
+                            .map(|robot| robot.to_string())
+                            .or_else(|| batch_task_robot.get(&task_id.to_string()).cloned())
+                    });
+                }
+            }
+            "TaskStarted" | "TaskCompleted" => {
+                let Some(task) = event
+                    .detail
+                    .as_ref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .and_then(|id| {
+                        runtime
+                            .missions()
+                            .iter()
+                            .find_map(|m| m.dag().task(crate::ids::TaskId::from_uuid(id)))
+                    })
+                else {
+                    continue;
+                };
+                event.detail = Some(match task.target() {
+                    Some(target) => format!("{} → {target}", task.task_type()),
+                    None => task.task_type().to_string(),
+                });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1158,5 +1228,72 @@ mod tests {
             assert!(frame.sim_time_ms >= last, "sim time must not decrease");
             last = frame.sim_time_ms;
         }
+    }
+
+    /// #119 — 미션·작업 이벤트는 UUID 대신 운영자 문장 재료를 싣는다:
+    /// 미션 이름, 담당 로봇, "무슨 작업 → 어디로".
+    #[tokio::test]
+    async fn events_carry_substance_not_uuids() {
+        use probe_fleet_interface::{Capabilities, capability};
+        use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+
+        use crate::session::RobotSession;
+
+        let mut rt = runtime();
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let config = StubAdapterConfig::new(Uuid::new_v4(), caps, 7)
+            .with_position(0.0, 0.0, 0.0)
+            .with_max_velocity(10.0);
+        rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(config))));
+
+        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None);
+        let mut updates = handle.updates.subscribe();
+
+        let task = crate::task::Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("goal")
+            .with_param("target_x", serde_json::json!(0.5))
+            .with_param("target_y", serde_json::json!(0.0));
+        let mission = Mission::new(
+            MissionSpec::new("아침 픽업"),
+            TaskDag::new(vec![task]).unwrap(),
+        );
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::SubmitMission {
+                mission: Box::new(mission),
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap().expect("submit ok");
+
+        let mut seen: Vec<FleetEvent> = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let update = updates.recv().await.expect("broadcast ok");
+                seen.extend(update.events);
+                if seen.iter().any(|e| e.kind == "MissionCompleted") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("mission should complete within 2s");
+
+        let started = seen.iter().find(|e| e.kind == "MissionStarted").unwrap();
+        assert_eq!(started.detail.as_deref(), Some("아침 픽업"));
+
+        let task_started = seen.iter().find(|e| e.kind == "TaskStarted").unwrap();
+        assert_eq!(task_started.detail.as_deref(), Some("navigate → goal"));
+
+        let completed = seen.iter().find(|e| e.kind == "MissionCompleted").unwrap();
+        assert_eq!(completed.detail.as_deref(), Some("아침 픽업"));
+        assert!(
+            completed.robot_id.is_some(),
+            "a completed mission names the robot that ran it"
+        );
     }
 }
