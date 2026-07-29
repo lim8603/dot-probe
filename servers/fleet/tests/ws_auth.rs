@@ -141,6 +141,7 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
     updates
         .send(FleetUpdate {
             sim_time_ms: 42,
+            wall_time_ms: 0,
             robots: vec![],
             events: vec![],
             missions: vec![],

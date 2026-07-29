@@ -414,6 +414,10 @@ pub struct ChargerLive {
 pub struct FleetUpdate {
     /// Simulated time after the tick (ms).
     pub sim_time_ms: u64,
+    /// Wall-clock capture time (Unix epoch ms). The rewind bar shows operator
+    /// local time from this (#119) — sim time alone cannot answer "when did
+    /// this actually happen" once the sim clock is scaled or restarted.
+    pub wall_time_ms: u64,
     /// Live state of every registered robot (`fleet.robots.positions`).
     pub robots: Vec<RobotLive>,
     /// Events recorded during this tick (`fleet.events`).
