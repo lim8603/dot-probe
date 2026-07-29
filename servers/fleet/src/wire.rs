@@ -427,6 +427,35 @@ pub struct FleetUpdate {
     pub chargers: Vec<ChargerLive>,
 }
 
+/// Stream discriminant of a full-frame rewind entry: the payload is one
+/// [`FleetUpdate`] JSON, identical to what the WebSocket fanout broadcast at
+/// that instant — replay reuses the client's live frame path unchanged.
+pub const REWIND_FRAME_KIND: &str = "Frame";
+
+/// One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).
+///
+/// `kind` [`REWIND_FRAME_KIND`] carries a [`FleetUpdate`] in `payload`; every
+/// other kind is a domain-event discriminant (`ProbeEvent`) with that event's
+/// JSON body — the console's timeline markers.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindEntry {
+    /// Simulated time the entry was recorded (ms) — the stream ordering key.
+    pub sim_time_ms: u64,
+    /// Entry discriminant: [`REWIND_FRAME_KIND`] or a `ProbeEvent` name.
+    pub kind: String,
+    /// Opaque JSON body (a [`FleetUpdate`] for frames).
+    pub payload: String,
+}
+
+/// Response of `GET /rewind?from_ms&to_ms` — the recent window the event
+/// stream still holds, oldest first.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindResponse {
+    /// Entries whose `sim_time_ms` falls in the requested window, oldest
+    /// first, capped at the request's `limit`.
+    pub entries: Vec<RewindEntry>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

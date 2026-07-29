@@ -205,19 +205,36 @@ pub fn spawn_fleet_loop(
             let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
             let fresh: Vec<FleetEvent> = fresh_events.iter().map(FleetEvent::from_event).collect();
 
-            // Layer 2 (ADR-003): publish the same fresh events to the stream.
-            // Best-effort, non-blocking — drop on backpressure.
-            if let Some(tx) = &event_tx {
-                let batch: Vec<StreamEvent> =
-                    fresh_events.iter().filter_map(to_stream_event).collect();
-                if !batch.is_empty() && tx.try_send(batch).is_err() {
-                    tracing::warn!("event stream backpressure — dropping a tick's events");
-                }
-            }
             emitted = events.len();
 
+            let update = build_update(&runtime, report.sim_time_ms, fresh);
+
+            // Layer 2 (ADR-003): publish this tick's fresh events plus one
+            // full-frame snapshot of the same instant — Live Rewind replays the
+            // exact frames the fanout broadcast, so the replayed map cannot
+            // disagree with what the operator saw live. Best-effort,
+            // non-blocking — drop on backpressure.
+            if let Some(tx) = &event_tx {
+                let mut batch: Vec<StreamEvent> =
+                    fresh_events.iter().filter_map(to_stream_event).collect();
+                // Appended last: the frame carries the end-of-tick time, which
+                // is ≥ every event recorded during the tick, so the batch stays
+                // non-decreasing (the stream id invariant).
+                match serde_json::to_string(&update) {
+                    Ok(payload) => batch.push(StreamEvent::new(
+                        update.sim_time_ms,
+                        crate::wire::REWIND_FRAME_KIND,
+                        payload,
+                    )),
+                    Err(e) => tracing::warn!("rewind frame encode failed: {e}"),
+                }
+                if !batch.is_empty() && tx.try_send(batch).is_err() {
+                    tracing::warn!("event stream backpressure — dropping a tick's entries");
+                }
+            }
+
             // Err only means no subscribers — fine.
-            let _ = updates.send(build_update(&runtime, report.sim_time_ms, fresh));
+            let _ = updates.send(update);
         }
 
         // Graceful: stop every Actor before the task ends.
@@ -663,31 +680,110 @@ impl FleetService for FleetGrpc {
 // ── WebSocket fanout ────────────────────────────────────────────────────
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, header::SEC_WEBSOCKET_PROTOCOL};
+use axum::extract::{Query, State};
+use axum::http::{
+    HeaderMap, StatusCode,
+    header::{AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL},
+};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 
 use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until};
 
-/// Router state for `/ws`: the fanout source plus the handshake verifier.
+/// Hard cap (and default) on `/rewind` entries per response. The stream itself
+/// is MAXLEN-bounded, so this is a transfer-size guard, not a window policy —
+/// a client wanting more pages by narrowing the time range.
+const REWIND_MAX_ENTRIES: usize = 20_000;
+
+/// Router state for `/ws` + `/rewind`: the fanout source, the token verifier,
+/// and the read side of the event stream (`None` = rewind not configured).
 #[derive(Clone)]
 struct WsState {
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
+    stream: Option<Arc<dyn EventStream>>,
 }
 
-/// Build the axum router exposing `GET /ws` (the fanout endpoint).
+/// Build the axum router exposing `GET /ws` (the fanout endpoint) and
+/// `GET /rewind` (the Live-Rewind window read, ADR-003).
 ///
-/// `auth` verifies every handshake (ADR-029). It is a required argument rather
-/// than an `Option`, so there is no code path — production or test — that serves
-/// the fanout unauthenticated.
-pub fn ws_router(updates: broadcast::Sender<FleetUpdate>, auth: Arc<WsAuth>) -> Router {
+/// `auth` verifies every handshake and every rewind request (ADR-029). It is a
+/// required argument rather than an `Option`, so there is no code path —
+/// production or test — that serves either surface unauthenticated. `stream`
+/// is the same event stream the tick loop publishes to; without one, `/rewind`
+/// answers 503.
+pub fn ws_router(
+    updates: broadcast::Sender<FleetUpdate>,
+    auth: Arc<WsAuth>,
+    stream: Option<Arc<dyn EventStream>>,
+) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
-        .with_state(WsState { updates, auth })
+        .route("/rewind", get(rewind_handler))
+        .with_state(WsState {
+            updates,
+            auth,
+            stream,
+        })
+}
+
+/// Query bounds for `GET /rewind` — an inclusive sim-time window.
+#[derive(serde::Deserialize)]
+struct RewindQuery {
+    /// Window start (sim ms, inclusive).
+    from_ms: u64,
+    /// Window end (sim ms, inclusive).
+    to_ms: u64,
+    /// Optional entry cap; clamped to [`REWIND_MAX_ENTRIES`] (`0` = default).
+    limit: Option<usize>,
+}
+
+/// Serve one Live-Rewind window read (ADR-003 layer 2): the recent entries the
+/// bounded stream still holds, oldest first. Same credential as `/ws`, carried
+/// as a plain `Authorization: Bearer` header — REST can set it, so the
+/// subprotocol detour stays a WebSocket-only concession.
+async fn rewind_handler(
+    State(state): State<WsState>,
+    Query(query): Query<RewindQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/rewind refused: {e}");
+        return (StatusCode::UNAUTHORIZED, e.as_str()).into_response();
+    }
+    let Some(stream) = &state.stream else {
+        // Rewind is an optional layer: without REDIS_URL the fanout still runs,
+        // and this surface says so instead of pretending an empty history.
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "rewind unavailable: no event stream configured",
+        )
+            .into_response();
+    };
+    let limit = match query.limit {
+        None | Some(0) => REWIND_MAX_ENTRIES,
+        Some(n) => n.min(REWIND_MAX_ENTRIES),
+    };
+    match stream.read_range(query.from_ms, query.to_ms, limit).await {
+        Ok(entries) => {
+            let entries = entries
+                .into_iter()
+                .map(|e| crate::wire::RewindEntry {
+                    sim_time_ms: e.sim_time_ms,
+                    kind: e.kind,
+                    payload: e.payload,
+                })
+                .collect();
+            axum::Json(crate::wire::RewindResponse { entries }).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("/rewind read failed: {e}");
+            (StatusCode::BAD_GATEWAY, "event stream read failed").into_response()
+        }
+    }
 }
 
 async fn ws_handler(
@@ -768,12 +864,13 @@ pub async fn serve(
     grpc_addr: SocketAddr,
     ws_addr: SocketAddr,
     auth: Arc<WsAuth>,
+    stream: Option<Arc<dyn EventStream>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let grpc = tonic::transport::Server::builder()
         .add_service(FleetGrpc::server(handle.commands.clone()))
         .serve(grpc_addr);
 
-    let app = ws_router(handle.updates.clone(), auth);
+    let app = ws_router(handle.updates.clone(), auth, stream);
 
     tokio::select! {
         r = grpc => r.map_err(Into::into),
@@ -980,7 +1077,54 @@ mod tests {
         assert!(started.is_ok(), "MissionStarted should reach the stream");
 
         // The published payload is the event's JSON (Live Rewind read-back).
+        // Frame entries ride the same stream with a FleetUpdate payload (#119).
         let rewind = stream.read_range(0, u64::MAX, 0).await.unwrap();
-        assert!(rewind.iter().all(|e| e.payload.contains("\"type\"")));
+        assert!(
+            rewind
+                .iter()
+                .filter(|e| e.kind != crate::wire::REWIND_FRAME_KIND)
+                .all(|e| e.payload.contains("\"type\""))
+        );
+    }
+
+    /// Every tick also lands one full `FleetUpdate` frame on the stream — the
+    /// Live-Rewind read replays exactly what the fanout broadcast (#119).
+    #[tokio::test]
+    async fn every_tick_publishes_a_rewind_frame() {
+        use probe_event_stream::MemoryStream;
+
+        let stream = Arc::new(MemoryStream::new());
+        let _handle = spawn_fleet_loop(
+            runtime(),
+            Duration::from_millis(20),
+            Some(stream.clone() as Arc<dyn EventStream>),
+        );
+
+        let frames = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let frames: Vec<_> = stream
+                    .snapshot()
+                    .into_iter()
+                    .filter(|e| e.kind == crate::wire::REWIND_FRAME_KIND)
+                    .collect();
+                if frames.len() >= 3 {
+                    return frames;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("rewind frames should reach the stream");
+
+        // Each frame parses as a FleetUpdate of that instant, and the sequence
+        // is non-decreasing in sim time (the stream id invariant).
+        let mut last = 0;
+        for frame in &frames {
+            let update: serde_json::Value =
+                serde_json::from_str(&frame.payload).expect("frame payload is FleetUpdate JSON");
+            assert!(update.get("robots").is_some(), "frame carries the roster");
+            assert!(frame.sim_time_ms >= last, "sim time must not decrease");
+            last = frame.sim_time_ms;
+        }
     }
 }

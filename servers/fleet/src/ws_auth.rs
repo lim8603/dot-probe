@@ -125,6 +125,33 @@ impl WsAuth {
     /// signature/expiry validation, or it is not an access token.
     pub fn authenticate(&self, protocols: Option<&str>) -> Result<WsClaims, WsAuthError> {
         let token = bearer_token(protocols.unwrap_or_default()).ok_or(WsAuthError::MissingToken)?;
+        self.verify(token)
+    }
+
+    /// Authenticate a REST request from its `Authorization` header value
+    /// (`Bearer <jwt>`). Same token, same rules as the fanout handshake — the
+    /// subprotocol detour exists only because a browser `WebSocket` cannot set
+    /// this header; plain HTTP (`GET /rewind`) can.
+    ///
+    /// # Errors
+    ///
+    /// [`WsAuthError`] when the header is absent or not a bearer credential,
+    /// the token fails signature/expiry validation, or it is not an access
+    /// token.
+    pub fn authenticate_bearer(
+        &self,
+        authorization: Option<&str>,
+    ) -> Result<WsClaims, WsAuthError> {
+        let token = authorization
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or(WsAuthError::MissingToken)?;
+        self.verify(token)
+    }
+
+    /// Decode + validate one JWT and require the access type.
+    fn verify(&self, token: &str) -> Result<WsClaims, WsAuthError> {
         let data = decode::<WsClaims>(token, &self.key, &self.validation)
             .map_err(|_| WsAuthError::InvalidToken)?;
         if data.claims.token_type != TokenType::Access {
@@ -274,6 +301,35 @@ mod tests {
             Some("abc")
         );
         assert_eq!(bearer_token("probe.fleet.v1"), None);
+    }
+
+    /// `/rewind` takes the same token over the header a browser *can* set.
+    #[test]
+    fn a_bearer_header_authenticates_and_shares_the_rules() {
+        let auth = WsAuth::from_secret(SECRET);
+        let claims = auth
+            .authenticate_bearer(Some(&format!("Bearer {}", token("access", 900))))
+            .expect("authenticated");
+        assert_eq!(claims.token_type, TokenType::Access);
+
+        // Same refusals as the handshake: refresh type, absence, wrong scheme.
+        assert_eq!(
+            auth.authenticate_bearer(Some(&format!("Bearer {}", token("refresh", 900))))
+                .unwrap_err(),
+            WsAuthError::WrongTokenType
+        );
+        assert_eq!(
+            auth.authenticate_bearer(None).unwrap_err(),
+            WsAuthError::MissingToken
+        );
+        assert_eq!(
+            auth.authenticate_bearer(Some("Basic abc")).unwrap_err(),
+            WsAuthError::MissingToken
+        );
+        assert_eq!(
+            auth.authenticate_bearer(Some("Bearer ")).unwrap_err(),
+            WsAuthError::MissingToken
+        );
     }
 
     #[test]

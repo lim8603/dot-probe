@@ -3,7 +3,31 @@
  * Do not make direct changes to the file.
  */
 
-export type paths = Record<string, never>;
+export interface paths {
+    "/rewind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /rewind` — the Live-Rewind window read (ADR-003 layer 2).
+         * @description A documentation stub: the real handler lives behind the `serve` feature
+         *     (`crate::serve`), while the contract must export from the default build.
+         *     Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
+         *     header (REST can set one; the subprotocol detour is WebSocket-only).
+         */
+        get: operations["rewind_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
@@ -102,6 +126,35 @@ export interface components {
              * @description Total tasks in the DAG.
              */
             total_tasks: number;
+        };
+        /**
+         * @description One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).
+         *
+         *     `kind` [`REWIND_FRAME_KIND`] carries a [`FleetUpdate`] in `payload`; every
+         *     other kind is a domain-event discriminant (`ProbeEvent`) with that event's
+         *     JSON body — the console's timeline markers.
+         */
+        RewindEntry: {
+            /** @description Entry discriminant: [`REWIND_FRAME_KIND`] or a `ProbeEvent` name. */
+            kind: string;
+            /** @description Opaque JSON body (a [`FleetUpdate`] for frames). */
+            payload: string;
+            /**
+             * Format: int64
+             * @description Simulated time the entry was recorded (ms) — the stream ordering key.
+             */
+            sim_time_ms: number;
+        };
+        /**
+         * @description Response of `GET /rewind?from_ms&to_ms` — the recent window the event
+         *     stream still holds, oldest first.
+         */
+        RewindResponse: {
+            /**
+             * @description Entries whose `sim_time_ms` falls in the requested window, oldest
+             *     first, capped at the request's `limit`.
+             */
+            entries: components["schemas"]["RewindEntry"][];
         };
         /** @description One robot's live state in a fanout update (`fleet.robots.positions`). */
         RobotLive: {
@@ -213,4 +266,46 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    rewind_doc: {
+        parameters: {
+            query: {
+                /** @description Window start (sim ms, inclusive) */
+                from_ms: number;
+                /** @description Window end (sim ms, inclusive) */
+                to_ms: number;
+                /** @description Entry cap; clamped server-side, `0`/absent = server default */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entries whose sim time falls in the window, oldest first. `kind` `Frame` carries a `FleetUpdate` JSON in `payload`; other kinds are domain-event discriminants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewindResponse"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No event stream configured (`REDIS_URL` unset) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+}

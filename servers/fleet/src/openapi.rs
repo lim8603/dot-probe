@@ -12,14 +12,49 @@ use utoipa::OpenApi;
 
 use crate::wire;
 
-/// Aggregated component schemas for the realtime WebSocket payloads.
+/// `GET /rewind` — the Live-Rewind window read (ADR-003 layer 2).
+///
+/// A documentation stub: the real handler lives behind the `serve` feature
+/// (`crate::serve`), while the contract must export from the default build.
+/// Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
+/// header (REST can set one; the subprotocol detour is WebSocket-only).
+#[utoipa::path(
+    get,
+    path = "/rewind",
+    params(
+        ("from_ms" = u64, Query, description = "Window start (sim ms, inclusive)"),
+        ("to_ms" = u64, Query, description = "Window end (sim ms, inclusive)"),
+        (
+            "limit" = Option<u64>,
+            Query,
+            description = "Entry cap; clamped server-side, `0`/absent = server default"
+        )
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Entries whose sim time falls in the window, oldest first. \
+                           `kind` `Frame` carries a `FleetUpdate` JSON in `payload`; \
+                           other kinds are domain-event discriminants.",
+            body = wire::RewindResponse
+        ),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "No event stream configured (`REDIS_URL` unset)")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn rewind_doc() {}
+
+/// Aggregated contract for the realtime channel: the WebSocket fanout payloads
+/// plus the Live-Rewind REST read.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003).",
         version = "0.1.0"
     ),
+    paths(rewind_doc),
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
@@ -28,7 +63,9 @@ use crate::wire;
         wire::EventCategory,
         wire::MissionLive,
         wire::ZoneLive,
-        wire::ChargerLive
+        wire::ChargerLive,
+        wire::RewindEntry,
+        wire::RewindResponse
     ))
 )]
 pub struct ApiDoc;
@@ -51,9 +88,18 @@ mod tests {
             "MissionLive",
             "ZoneLive",
             "ChargerLive",
+            "RewindEntry",
+            "RewindResponse",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
+    }
+
+    /// The rewind read is part of the exported contract.
+    #[test]
+    fn the_rewind_path_is_documented() {
+        let doc = ApiDoc::openapi();
+        assert!(doc.paths.paths.contains_key("/rewind"), "/rewind missing");
     }
 
     /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a

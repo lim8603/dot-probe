@@ -154,6 +154,7 @@ server with the same IR (+ the patrol driver):
 JWT_SECRET=<same as Solution> \
 WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
 DEMO_PATROL="N-C3,N-WH-N,N-SHIP,N-WH-S" \
+REDIS_URL=redis://localhost:6379 \
 cargo run -p probe-fleet-server --features serve --bin fleet-serve
 ```
 
@@ -161,6 +162,15 @@ cargo run -p probe-fleet-server --features serve --bin fleet-serve
 whenever the fleet is idle; the second sim robot starts low on battery, so the
 fleet-managed charge cycle (dock approach → `Charging` station) also shows up
 on its own.
+
+`REDIS_URL` (optional) turns on Live Rewind (ADR-003 layer 2): the tick loop
+publishes every domain event **and one full `FleetUpdate` frame per tick** to a
+bounded Redis Stream, and `GET /rewind?from_ms&to_ms` (same bearer token as
+`/ws`, `Authorization` header) reads the recent window back out. Start the
+backend with `docker compose up -d redis`. The stream key is cleared on every
+runner start — sim time restarts from zero, and Redis refuses stream ids that
+go backwards, so the rewind window always covers exactly the current run.
+Without `REDIS_URL` the fanout still works and `/rewind` answers 503.
 
 ## Teardown
 

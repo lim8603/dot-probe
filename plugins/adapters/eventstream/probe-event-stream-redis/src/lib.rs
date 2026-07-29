@@ -55,6 +55,26 @@ impl RedisEventStream {
         })
     }
 
+    /// Delete the stream key, starting the buffer from empty.
+    ///
+    /// A producer restart resets its sim clock, and Redis rejects an XADD whose
+    /// id is not greater than the stream's last — so a persisted key from a
+    /// previous run would refuse every write of the new one (the
+    /// [`EventStream::publish`] invariant). Call this once at startup; the
+    /// rewind window then covers exactly the current run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventStreamError::Transport`] if the DEL cannot be executed.
+    pub async fn clear(&self) -> Result<(), EventStreamError> {
+        let mut conn = self.conn().await?;
+        redis::cmd("DEL")
+            .arg(&self.stream_key)
+            .query_async::<()>(&mut conn)
+            .await
+            .map_err(|e| EventStreamError::Transport(e.to_string()))
+    }
+
     /// The shared multiplexed connection, opened once on first use. Cloning a
     /// [`MultiplexedConnection`] is cheap (an `Arc` handle to the same socket),
     /// so callers get an owned, command-ready connection without a new dial.

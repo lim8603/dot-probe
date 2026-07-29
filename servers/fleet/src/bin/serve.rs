@@ -156,6 +156,35 @@ async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: 
     }
 }
 
+/// ADR-003 layer 2: the Redis event stream when `REDIS_URL` is set; otherwise
+/// the in-process WebSocket fanout is the only consumer (and `/rewind`
+/// answers 503). The tick loop publishes events + rewind frames to it and the
+/// router reads the rewind window back out of it.
+async fn event_stream() -> Option<Arc<dyn EventStream>> {
+    let Ok(url) = std::env::var("REDIS_URL") else {
+        println!("REDIS_URL unset; in-process WebSocket fanout only");
+        return None;
+    };
+    match RedisEventStream::connect(&url, EVENT_STREAM_KEY, EVENT_STREAM_MAXLEN) {
+        Ok(stream) => {
+            // Fresh key per run: a restart resets the sim clock, and Redis
+            // refuses ids below the stream's last — a persisted key would
+            // reject every write of the new run (port invariant).
+            if let Err(e) = stream.clear().await {
+                eprintln!(
+                    "event stream: clearing `{EVENT_STREAM_KEY}` failed ({e}); stale ids may refuse writes"
+                );
+            }
+            println!("event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`)");
+            Some(Arc::new(stream))
+        }
+        Err(e) => {
+            eprintln!("REDIS_URL set but connect failed ({e}); in-process fanout only");
+            None
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
@@ -239,28 +268,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime.register_robot(session);
     }
 
-    // ADR-003 layer 2: publish events to a Redis Stream when REDIS_URL is set;
-    // otherwise the in-process WebSocket fanout is the only consumer.
-    let event_stream: Option<Arc<dyn EventStream>> = if let Ok(url) = std::env::var("REDIS_URL") {
-        match RedisEventStream::connect(&url, EVENT_STREAM_KEY, EVENT_STREAM_MAXLEN) {
-            Ok(stream) => {
-                println!("event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`)");
-                Some(Arc::new(stream))
-            }
-            Err(e) => {
-                eprintln!("REDIS_URL set but connect failed ({e}); in-process fanout only");
-                None
-            }
-        }
-    } else {
-        println!("REDIS_URL unset; in-process WebSocket fanout only");
-        None
-    };
+    let event_stream = event_stream().await;
 
     let handle = spawn_fleet_loop(
         runtime,
         Duration::from_millis(probe_fleet_server::DEFAULT_TICK_DT_MS),
-        event_stream,
+        event_stream.clone(),
     );
 
     // Demo patrol (B11): only meaningful on top of a world — without a graph
@@ -281,5 +294,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     println!("fleet gRPC on {GRPC_ADDR} | WebSocket on ws://{WS_ADDR}/ws (JWT required)");
-    serve(&handle, GRPC_ADDR.parse()?, WS_ADDR.parse()?, auth).await
+    serve(
+        &handle,
+        GRPC_ADDR.parse()?,
+        WS_ADDR.parse()?,
+        auth,
+        event_stream,
+    )
+    .await
 }
