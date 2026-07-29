@@ -43,7 +43,6 @@ import {
   createMapProjection,
   createMapTileGrid,
   extentCenter,
-  fitResolution,
   paddedExtent,
   pyramidResolutions,
 } from './mapProjection';
@@ -72,6 +71,14 @@ export type CanvasTool =
  * 읽어 봐야 무엇이 접히는지 알 수 없다. 그래서 화살표는 `aria-hidden` 장식으로
  * 두고 이름은 글로 준다.
  */
+/**
+ * 화면 맞춤·최대 축소가 남기는 숨 쉴 여백(px). 정확히 딱 맞추면 현장
+ * 외곽선이 화면(또는 가림 영역) 경계에 닿고, extent 밖으로 몇 px 삐져나오는
+ * 라벨·마커 글리프가 잘린다 (#119 Master 실측). 뷰 padding 으로 들어가므로
+ * 맵 크기와 무관하게 같은 여백이 남는다.
+ */
+const FIT_MARGIN_PX = 28;
+
 const MINIMAP_TIP_LABEL = '미니맵';
 const MINIMAP_COLLAPSE_LABEL = '미니맵 접기';
 const MINIMAP_EXPAND_LABEL = '미니맵 펼치기';
@@ -519,6 +526,20 @@ export default function LayoutCanvas({
         // 6/높이가 됐다). 그러면 긴 변의 양 끝은 어떤 줌에서도 볼 수 없고,
         // 원점에 선 로봇이 영영 화면 밖에 남는다. 전체 조망을 허용한다.
         showFullExtent: true,
+        // extent 제약을 **중심에만** 건다 (#119). 기본 제약의 최대 축소는
+        // "extent 가 뷰포트에 정확히 참"인데 그 계산이 padding(아래 참조)을
+        // 모른다 — fit 이 무엇을 설정하든 그 클램프가 덮어써서, 하단
+        // 오버레이(되감기 바)가 덮는 88px 뒤까지 '화면'으로 치고 현장 남쪽을
+        // 바 밑에 깔았다. 중심만 묶으면 해상도는 fit(계단 선택)이 정한다.
+        constrainOnlyCenter: true,
+        // 가림·여백의 중심 보정 — setCenter/제약이 좌표를 **가려지지 않은
+        // 영역의 가운데**에 세운다.
+        padding: [
+          FIT_MARGIN_PX,
+          FIT_MARGIN_PX,
+          FIT_MARGIN_PX + bottomClearance,
+          FIT_MARGIN_PX,
+        ],
         resolutions,
         center: extentCenter(extent),
         zoom: 2,
@@ -654,14 +675,21 @@ export default function LayoutCanvas({
       const size = map.getSize();
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
-      // 하단 오버레이(되감기 바)가 덮는 픽셀을 빼고 맞춘다 — 빼지 않으면
-      // "화면 맞춤"이 현장 아래쪽을 바 뒤로 밀어 넣는다(#119 Master 실측).
-      // 중심도 가려지지 않은 영역의 가운데로 올린다.
-      const usable: [number, number] = [size[0], Math.max(1, size[1] - bottomClearance)];
-      const resolution = fitResolution(viewExtent, usable);
-      view.setResolution(resolution);
-      const [centerX, centerY] = extentCenter(extent);
-      view.setCenter([centerX, centerY - (bottomClearance / 2) * resolution]);
+      // 가림(되감기 바)·여백을 뺀 영역에 **정확히** 맞춘다. 계단(fitResolution)
+      // 을 쓰지 않는 이유: 피라미드는 반씩 건너뛰어서, 다음 계단이 걸리면 현장이
+      // 화면의 절반만 쓴다 — 종전에도 표시 해상도는 extent 클램프가 정한 임의
+      // 값이었으므로 타일 선명도 손실은 새로 생기는 것이 아니다. 중심 보정은
+      // padding 이 한다(setCenter 는 가려지지 않은 영역의 가운데에 세운다).
+      const usable: [number, number] = [
+        Math.max(1, size[0] - FIT_MARGIN_PX * 2),
+        Math.max(1, size[1] - bottomClearance - FIT_MARGIN_PX * 2),
+      ];
+      const fitExact = Math.max(
+        (viewExtent[2] - viewExtent[0]) / usable[0],
+        (viewExtent[3] - viewExtent[1]) / usable[1],
+      );
+      view.setResolution(fitExact);
+      view.setCenter(extentCenter(extent));
       return true;
     };
     const resizeObserver = new ResizeObserver(() => {
