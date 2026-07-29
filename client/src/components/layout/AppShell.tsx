@@ -22,7 +22,12 @@ export default function AppShell() {
   const navWidth = navCollapsed ? DRAWER_WIDTH_COLLAPSED : DRAWER_WIDTH;
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh' }}>
+    // 셸은 **뷰포트에 고정**하고 긴 내용은 아울렛 안에서 스크롤한다(`min-height`
+    // 아님). min 으로 두면 셸 전체가 내용을 따라 자라는데, 그러면 "height:
+    // 100%" 로 뷰포트에 맞추려는 화면(관제)이 기준을 잃는다 — 되감기 피드가
+    // 길어지자 맵이 피드 높이(수천 px)만큼 늘어나며 화면이 통째로 커졌다(#119
+    // Master 실측). 부수 효과로 상태바·브레드크럼이 스크롤에도 항상 보인다.
+    <Box sx={{ display: 'flex', height: '100vh' }}>
       <AppTopBar />
       <SideNav />
       <Box
@@ -32,12 +37,12 @@ export default function AppShell() {
           width: { md: `calc(100% - ${navWidth}px)` },
           display: 'flex',
           flexDirection: 'column',
-          minHeight: '100vh',
+          height: '100vh',
         }}
       >
         <Toolbar variant="dense" />
         <Breadcrumb />
-        <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+        <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
           <Outlet />
         </Box>
         <StatusBar />
