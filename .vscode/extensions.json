@@ -1,0 +1,14 @@
+{
+  // Recommended extensions for this workspace (#120). VSCode offers these on
+  // first open. settings.json stays machine-specific (gitignored) — see
+  // .cowork/04_implementation/dev_environment_guide.md §1-4 for the PROTOC
+  // snippet every machine needs.
+  // ESLint extension is deliberately absent: lint runs through `npm run lint`
+  // only, so the gate and the editor share one verdict source.
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "ms-playwright.playwright",
+    "docker.docker",
+    "anthropic.claude-code"
+  ]
+}

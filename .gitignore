@@ -45,8 +45,10 @@ node_modules/
 # Vite build output
 client/dist/
 
-# Editor (machine-specific rust-analyzer PROTOC path)
-.vscode/
+# Editor — settings.json is machine-specific (rust-analyzer PROTOC path),
+# but the extension recommendations are shared (#120)
+.vscode/*
+!.vscode/extensions.json
 
 # Runtime asset roots — the DB keeps the pointer, the bytes stay local
 # (ADR-028 축 B: MAP_STORAGE_ROOT / OTA_STORAGE_ROOT defaults)

@@ -138,6 +138,7 @@
 | 경로 | 분류 | 누적 규모 | 비고 |
 |------|------|----------|------|
 | `04_implementation/coding_convention.md` | 기준 본문 | 중간 | 기술스택 변경 시 갱신 |
+| `04_implementation/dev_environment_guide.md` | 기준 본문 | 낮음~중간 | 새 머신 재현 절차 (#120 신설) · 도구 버전 승격 시 §0 스냅샷 갱신 |
 | `04_implementation/milestone_registry.md` | 목록 문서 | 중간 | 중간 완료 지점 인덱스 |
 | `04_implementation/review_checklist.md` | 기준 본문 | 낮음~중간 | 품질 검토 기준 |
 | `04_implementation/task_registry.md` | 목록 문서 | 높음 | 활성 실행 단위 인덱스 |
