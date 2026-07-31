@@ -6,11 +6,24 @@ follow-up. Defined in [`docker-compose.yml`](./docker-compose.yml).
 | Service | Image | Port | Role | Ref |
 |---------|-------|------|------|-----|
 | `postgres` | `timescale/timescaledb:2.17.2-pg16` | 5432 | Solution-server RDBMS (+ TimescaleDB ext) | data_model.md §2 |
-| `influxdb` | `influxdb:2.7` | 8086 | Robot/sim sensor time-series | data_model.md §5.2 |
+| `influxdb` | `influxdb:2.7.12` | 8086 | Robot/sim sensor time-series | data_model.md §5.2 |
 | `grafana` | `grafana/grafana:11.3.1` | 3000 | Dashboards | — |
+| `redis` | `redis:7.4.10-alpine` | 6379 | Fleet event fanout + Live Rewind buffer (ADR-003 layer 2) | data_model.md §4 |
 
-Redis (data_model.md §4) is intentionally omitted — it belongs to the Fleet
-server (MS-005). A commented stub is kept in the compose file.
+## Dev-infra policy (#120)
+
+**This compose file is the only supported way to run third-party infra for
+development.** Native installs of PostgreSQL/Redis/InfluxDB are neither
+documented nor verified — the integration suites (`PROBE_REQUIRE_DB=1`), the
+E2E database, and the rewind buffer are all exercised against these images
+only.
+
+- **Image tags are fully pinned** (patch level). Bump a tag in a commit of its
+  own, and only after the gates ran against it — a floating tag (`redis:7`)
+  hands different machines different minors.
+- The pin covers infra supply, not the code loop: `cargo build`, unit tests,
+  and the client checks (`tsc`/`eslint`/`vitest` unit) still run without
+  Docker.
 
 ## Quick start
 

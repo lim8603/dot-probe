@@ -41,7 +41,7 @@ services:
       retries: 10
 
   influxdb:
-    image: influxdb:2.7
+    image: influxdb:2.7.12
     container_name: probe-influxdb
     restart: unless-stopped
     environment:
@@ -93,7 +93,10 @@ services:
   # MS-005 TASK-050). XADD fanout + XRANGE Live Rewind buffer. The Fleet server
   # reaches it via REDIS_URL (e.g. redis://localhost:6379).
   redis:
-    image: redis:7-alpine
+    # Pinned to the exact version this repo is verified against (#120 policy:
+    # compose is the only supported dev-infra path, versions fully pinned).
+    # A floating `7-alpine` gave different machines different minors.
+    image: redis:7.4.10-alpine
     container_name: probe-redis
     restart: unless-stopped
     # noeviction, not allkeys-lru: this Redis holds one bounded stream (the
