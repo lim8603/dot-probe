@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | **MS-007 Solution Client — In Progress** — **B11 슬라이스 2(Live Rewind, TASK-060) 구현 완료(#119)**: 서버(Frame 적재·/rewind+CORS·`REWIND_WINDOW_MIN`·`wall_time_ms`·이벤트 보강·Redis ConnectionManager 자가 복구) + 클라(RewindBar·과거 모드 3중 신호·표시 원천 전환·마커 토글·타임라인 2줄 "무엇·누가"+추가정보·로컬시간). **구조 결함 2건 해소**(앱 셸 100vh 고정 — 피드가 맵을 밀던 잠복 / OL extent 제약이 fit 을 덮어쓰던 것 — constrainOnlyCenter+padding). compose Redis noeviction+`REDIS_MAXMEMORY`. KB #26(시각은 증거). 검증 = fleet 84 · vitest **133** · **E2E 52/52** · 실Redis 재시작 관통. 남은 이월 = **트리거 대기 B1~B17** + B15 도래 신호 |
-| 마지막 갱신일 | 2026-07-29 (#119) |
-| 참조 세션 로그 | session_2026-07-29_001.md (#119) |
+| 마지막 갱신일 | 2026-07-31 (#120) |
+| 참조 세션 로그 | session_2026-07-31_001.md (#120) |
 
 ---
 
@@ -39,9 +39,10 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #120 | 2026-07-31 | **논의·정비 세션** — 브리핑 → AppShell 210건 확인(Master: "지금은 문제 없음, 혹시 모르니 확인") = 잔재 시안 사본 2곳 추가 발견·삭제 + tsc/eslint 결백 실측 → 루트 가짜 `node_modules` 정체 규명(vitest 루트 오실행 캐시)·삭제 → 도커 논의("편해서 쓰는 게 맞지? 현장은?") → Master "개발은 도커 필수로 지정" + AI 동의·범위 경계 2건 → **"클로드 말대로 하자"** = 태그 고정 + 정책 명문화 → 구축 가이드 싱크 실사 = **가이드 부재 판정** → Master "새 환경에서 재현 가능하게 만들자, 스크립트도?" → 가이드+extensions.json+툴체인 핀+doctor 신설(풀 스크립트는 근거 기각) | deploy(compose·README·doctor) + 루트(rust-toolchain·.gitignore·.vscode) + client(engines) + .cowork(가이드·인벤토리) | **Done** — doctor 14/14 · compose 4/4 healthy · cargo 핀 관통 · 커밋 3건 푸시 |
 | #119 | 2026-07-29 | **B11 슬라이스 2(Live Rewind) + 실사 연동 다듬기** — #118 소급 마감 → 데모 스택 기동(사후 확인) → Master "ⓐ B11 후속" = Live Rewind(결정 3건 권장안) → 서버 선행(Frame 적재·/rewind·CORS) → Master 시안 제작 → 스펙 추출·대조 클린 → 클라 구현 → **실사 피드백 연쇄 반영**(핏 가림→OL 제약 진범 · 레이아웃 폭파→셸 100vh · 로컬시간→wall_time_ms · UUID→이벤트 보강 · 2줄 문법 · 창 길이 env · Redis 사이징) → Redis 재생성이 만든 되감기 사망 → ConnectionManager | 서버(fleet wire/serve/core/runtime·eventstream 플러그인) + 클라(fleet/layout/AppShell) + deploy + E2E | **Done** — fleet 84 · vitest 133 · **E2E 52/52** · 실브라우저·실Redis 재시작 관통 · 커밋 14건 푸시 |
 | #118 | 2026-07-28 | **B11 슬라이스 1(맵 표현 심화) 실행** — #117 승인 순서대로: ② 예제 DXF 실서버 임포트→발행(×1.0 프리필, #107 파이프라인 첫 실소비) → ③ 밀크런 링 레이아웃(실사가 계획 문구 정정 — 동측 x≈55 는 U-리턴 아크와 교차, 창고 양문 링으로 확정) → ④ `demo-world.ir.json` 단일 SSOT 시드 + 핀 테스트 → ⑤ WS 계약 확장(route 노드 체인·zones·chargers) + 스텁 웨이포인트 주행 + 런너 월드·`DEMO_PATROL` + 클라 레이어 4종·네비형 마커·범례 | 서버(fleet wire/core/runtime/stub) + 클라(fleet/layout/i18n) + E2E 시드 + 데모 자산 2종 | **Done** — fleet 80 · vitest **124** · **E2E 51/51** · 브라우저 실확인 · 커밋 4건 푸시. **마감은 #119 소급**(세션 전환 시 `마무리` 누락) |
-| #117 | 2026-07-28 | **저심각 C1~C3 청산 + B11 슬라이스 1 준비** — Master "저심각 끝내고 B11" → 실사(큰 작업 3건 발견) → Master 승인 "트리거 이동"(B15·B17 신설, B2 병합) → C1 5건·C2 3건·C3 처리(해소 12 + no-action 1 + D2→B16) → 검증 전 게이트 → Master "B11 슬라이스?" 답 = 맵 표현 심화 + 갱신 시안 브리프 요청 → 브리프 작성 → **Master 시안 제작·대조 클린** → Master "CAD 예제가 먼저" + 타겟 = 자동차 조립/부품 라인 → **예제 DXF 생성기 + 자산 + 파서 고정 테스트** | 서버(fleet·vda5050·stub·solution cad) + 클라(CrudTable 제네릭 등) + E2E + 시안 브리프 + DXF | **Done(준비 단계)** — 워크스페이스 1878/0 · feature 146 · vitest 119 · **E2E 50/50** · 커밋 11건 |
+| — | — | 이전 세션(#117) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#120 마무리 하베스트 이관분` (R1) | — | — |
 | — | — | 이전 세션(#116) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#119 마무리 하베스트 이관분` (R1) | — | — |
 | — | — | 이전 세션(#112-B~#106) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#117 이관분` (R1 하베스트) | — | — |
 | — | — | 이전 세션(#105~#095) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#108 이관분`·`#107 이관분` (R1 하베스트) | — | — |
@@ -53,7 +54,7 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점(#120). 아래는 요약.
 
-**#120 = ① AppShell 문제 210건 진단(Master 지정 첫 작업 — 유력: 삭제된 스크래치패드 시안 사본, 탭 닫기 후 소멸 확인부터) ② Master "고칠 것" 목록 접수.** 상세 = project_state §다음 시작점(#120). 데모 기동 = `deploy/README.md` §Demo world(`REDIS_URL`·`REWIND_WINDOW_MIN` 포함).
+**#121 = Master "고쳐야 할 것" 목록 접수 후 실사(#120 논의로 미접수 이월).** AppShell 210건은 #120 에서 종결(시안 사본 린터 진단 — 잔재 2곳 추가 삭제). 상세 = project_state §다음 시작점(#121). 데모 기동 = `deploy/README.md` §Demo world. **환경 점검 = `deploy/doctor.ps1`** · 새 머신 구축 = `dev_environment_guide.md`(#120 신설).
 
 **환경(#114 갱신 — 바이너리 이름이 전부 바뀌었다)**: `<서버>-<동사>`. E2E 는 `--bin solution-serve-test --features test-support` · 출하는 `--bin solution-serve` · `--bin solution-migrate` / `--bin solution-openapi` · `fleet-serve` 는 `--features serve` · robot 은 `robot-serve`. 구 이름은 없고 `target/debug/` 잔여 산출물도 지웠다. 서버 통합 테스트는 `TEST_DATABASE_URL` + `PROBE_REQUIRE_DB=1` · 관제 시드 실측에는 `SIM-01`/`SIM-02` 로봇 개체 필요(등록 완료). **함정**: `npm run dev` 는 5173 이 물려 있으면 말없이 5174·5175 로 올라가고 Playwright 는 5173 만 본다 — 기동 전 `netstat -ano | grep :517` 로 이전 세션 vite 를 확인해 죽인다(#114 실측).
 
@@ -61,10 +62,11 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#120 (2026-07-31)**: **논의·정비 세션(커밋 3건 푸시).** **교훈 5건**: ① **"삭제했다"는 그 세션의 사본만 뜻할 수 있다** — #119 가 지운 시안 사본은 1개였고 같은 파일이 다른 세션 스크래치패드 2곳에 더 있었다. 잔재 청소는 파일명이 아니라 **패턴으로 전 범위를 훑는다**(find 로 `*AppShell*` 전수) ② **집계 경로도 실측 대상** — 루트 `node_modules` 의 정체는 폴더명이 아니라 안의 파일(캐시 results.json 의 `:client/` 접두사·생성 시각)이 말해 줬다. vitest 는 실행 위치 기준으로 캐시를 만든다 — **반드시 `client/` 에서 실행** ③ **"필수 지정"은 현실의 승격일 때 가장 싸다** — 도커 필수 정책은 새 제약이 아니라 이미 검증되는 유일 경로의 명문화였고, 그래서 실행 항목이 태그 고정 3줄로 끝났다. 단 **범위 경계를 같이 긋는다**(인프라 공급 경로만 / 배포 형상 별개) ④ **부동 태그는 정책 문서보다 세다** — `redis:7-alpine` 은 문서가 뭐라 하든 머신마다 다른 마이너를 준다. 고정은 **실검증본 버전으로**(임의 최신 아님) ⑤ **지식의 유일 사본이 gitignore 안에 있으면 이미 유실 중이다** — protoc 4551 함정이 머신별 settings.json 주석에만 살았다. 실사 산출물: 배치 정정(정책 자리 = tooling_environment_guide 아닌 deploy/README — **문서는 열어 보고 등재한다**), pwsh 미설치(release 절차 기록과 불일치, 릴리즈 시 재확인), 풀 설치 스크립트 기각 근거(1회성 + 대화형 = 썩는다 → 가이드+doctor 조합).
 - **#119 (2026-07-29)**: **B11 슬라이스 2(Live Rewind) + 실사 연동 세션(커밋 14건 푸시).** **교훈 6건**: ① **크로스오리진 REST 는 CORS 를 계약처럼 테스트로 고정** — WS 옆에 fetch 표면을 새로 낼 때 브라우저에서만 조용히 죽는 클래스(`cross_origin_fetch_is_allowed`) ② **뷰 상태를 쓰는 코드가 실행돼도 최종 상태의 주인은 제약이다** — OL `showFullExtent` 클램프가 fit 을 덮어써 종전의 "꽉 참" 핏도 사실 클램프 소행이었다. 설정 후엔 실측(getPixelFromCoordinate)으로 판정 ③ **min-height 셸은 뷰포트 맞춤 화면의 기준을 뺏는다** — 내용이 자라면 셸째 자라고, 그 폭파는 긴 피드가 처음 만들 때까지 잠복한다(100vh+아울렛 스크롤) ④ **연결을 캐시하는 어댑터는 재접속까지가 계약** — Redis 컨테이너 재생성이 fleet 수명 전체의 되감기를 죽였다(ConnectionManager, 실재시작 관통 증명). **실드라이버(B2)의 MQTT 어댑터에 그대로 적용될 항목** ⑤ **단일 스트림 워크로드에 allkeys-lru 는 "버퍼 통째 증발"이다** — noeviction 으로 요란하게 실패시키는 쪽이 옳다 ⑥ **UUID 는 화면 정보가 아니다** — 평탄화가 순수 함수라 못 채우면, 레지스트리가 닿는 자리(틱 루프)에서 보강한다(완료 미션의 로봇 = 같은 틱 task 이벤트의 증언). KB #26(시각은 표시가 아니라 증거 — 분쟁 대응 3요구).
 - **#118 (2026-07-28)**: **B11 슬라이스 1(맵 표현 심화) 구현 세션(커밋 4건 푸시 · 마감은 #119 소급).** **교훈 4건**: ① **기하가 산문을 이긴다** — 계획 문구(동측 x≈55 연결)를 도면 실측(U-리턴 아크 r7 이 x=55 에서 y≈14.2/26.8 통과)이 뒤집었다. 자산 위에서 하는 작업은 문구가 아니라 기하를 실측하고 시작한다(창고 양문 밀크런 링으로 확정, Master 사후 확인 대상) ② **위치 인덱스는 레이어 삽입에 무너진다** — `getLayers().item(6)` 이 존 핸들 스타일을 **장비 레이어**에 칠하고 있었다(새 레이어를 끼워 넣는 실사가 적발 → ref 참조로 교정). 컬렉션 위치 참조는 잠복 결함 클래스 ③ **계획을 꺾었으면 주행도 꺾어야 한다** — 계획 경로만 노드 체인을 경유하고 궤적이 직선이면 "경로는 그래프에서 나온다" 원칙이 화면에서 거짓이 된다(스텁 웨이포인트 주행을 같은 슬라이스에 동반) ④ **한 파일 두 소비자 = SSOT** — `demo-world.ir.json` 을 e2e 시드와 fleet 런너가 같이 읽어 화면의 그래프와 플릿의 그래프가 어긋날 수 없다(+파서·자산 상호 핀 테스트 2건). 검증 = fleet 80 · vitest **124** · **E2E 51/51** · 브라우저 실확인(실서버+패트롤).
-- **#117 (2026-07-28)**: **저심각 C1~C3 전량 청산 + B11 슬라이스 1 준비 세션(커밋 11건 푸시).** **교훈 6건**: ① **표의 심각도 라벨은 실사 대상** — "저심각" 줄에 MS-006급 기능·하드웨어 선행·JIT 금지 목록이 얹혀 있었다. "쉬우니까 끝내자"는 지시도 착수 전에 줄의 실제 크기를 재고 범위를 Master 와 확정한 뒤에야 이행 가능했다(B15·B16·B17 신설 + B2 병합) ② **오래된 백로그는 실사부터** — #097 기록과 현재 지형이 양방향으로 어긋나 있었다(MasterFormDialog 9/11 이미 흡수 vs CrudTable 캐스트 9→12 악화). 기록 시점 목록을 그대로 착수하면 이미 한 일을 다시 하거나 커진 일을 작게 본다 ③ **no-action 종결도 청산이다** — 서버 CRUD 스캐폴드는 "공용 기계는 이미 page.rs, 잔여는 엔티티 고유 분화"라는 근거를 적고 닫았다. 근거 없는 방치와 근거 있는 기각은 다르다 ④ **프로브 테스트는 양성 대조가 먼저** — 읽기전용에서 캔버스 Modify 가 죽어 있음을 드래그로 검증하려면, 같은 드래그가 쓰기 모드에서 실제로 기하를 바꾸는 테스트를 먼저 세워야 한다. 음성 단언만 있는 프로브는 빗나가도 통과한다(E2E DEV 훅 `__probeLayoutTest` 신설) ⑤ **가속은 "덜 자기"가 아니라 "몰아서 하기"** — 고배율 rate 의 1ms hot-loop 는 슬립을 줄여서가 아니라 깨어날 때마다 여러 틱을 돌려서 푼다(유효 가속 유지 + wake 1/10) ⑥ **리포 자산은 생성기로 만들고 테스트로 고정한다** — 예제 DXF 를 스크립트 자작(익명화·라이선스·단위 통제·재현)하고 파서 고정 테스트를 박자, dxf 크레이트 기본 버전(R12)이 `$INSUNITS` 를 조용히 떨어뜨리는 결함을 그 테스트가 즉시 적발했다. **B11 준비 확정 사항**: 슬라이스 = 맵 표현 심화 · 시안 갱신 완료(경로 = 노드 체인 경유, Master 방침) · 네비형 로봇 아이콘·순환 경로는 구현·레이아웃 데이터에서 흡수 · 예제 = 자동차 조립/부품 라인 60×40 m(순환 밀크런과 궁합). 검증 = 워크스페이스 1878/0 · feature 146 · vitest 119 · **E2E 50/50**.
-- **(#116 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#119 마무리 하베스트 이관분` — R1 최근 3세션 = #119·#118·#117)**
+- **(#117 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#120 마무리 하베스트 이관분` — R1 최근 3세션 = #120·#119·#118)**
+- **(#116 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#119 마무리 하베스트 이관분`)**
 - **(#114 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#118 마무리 하베스트 이관분` — R1 최근 3세션 = #118·#117·#116)**
 - **(#113 · #112-B · #112-A · #111 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#117 이관분` — R1 최근 3세션 유지)**
 - **(#106 이전 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#109 이관분` — R1 최근 3세션 유지)**
@@ -85,6 +87,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #120 | 2026-07-31 | **논의·정비** — AppShell 210건 종결(시안 사본 잔재 2곳 추가 삭제 + 소스 결백) · 루트 가짜 node_modules 청소 · **도커 필수 정책**(compose 유일 경로 + redis 7.4.10/influxdb 2.7.12 고정, deploy/README §Dev-infra policy) · **재현 체계**(dev_environment_guide.md · extensions.json · rust-toolchain 1.96.0 · engines · doctor.ps1 14/14). 커밋 3건 |
 | #119 | 2026-07-29 | **B11 슬라이스 2(Live Rewind) 구현 + 실사 연동** — Frame 적재·/rewind(CORS)·창 길이 env·벽시계·이벤트 보강(미션 이름+담당 로봇)·Redis ConnectionManager · RewindBar+과거 모드+표시 원천 전환+마커 토글+2줄 타임라인+로컬시간 · 셸 100vh·OL 제약 해소 · compose noeviction · #118 소급 마감. fleet 84 · vitest 133 · **E2E 52/52** · 실Redis 재시작 관통 · 커밋 14건 |
 | #118 | 2026-07-28 | **B11 슬라이스 1(맵 표현 심화) 구현 완료** — 예제 DXF 발행(`demo-1층-레이아웃` v1 @4709d97c) · 밀크런 링 16노드·16링크 승격 live+start · `demo-world.ir.json` 단일 SSOT+핀 테스트 2건 · WS `route`/`zones`/`chargers` + 스텁 웨이포인트 주행 + `DEMO_PATROL` · 클라 레이어 4종+네비형 마커+범례 7종 · 잠복 결함 1건(존 핸들 위치 인덱스) 수정. fleet 80 · vitest **124** · **E2E 51/51** · 브라우저 실확인 · 커밋 4건 |
 | #117 | 2026-07-28 | **저심각 C1~C3 전량 청산 + B11 슬라이스 1 준비** — 큰 작업 3건 트리거 이동(B15·B16·B17+B2 병합) · 해소 12건(트립 스윕·send_timeout·틱 배치·action_id 유일화·다이얼로그 잔상·RBAC Manager+Modify 프로브·CrudTable 제네릭(캐스트 12→0)·EditStep 분리·chip 공용화·CrudResource 유니온·`Sim*`→`Stub*`·fleet e2e 헬퍼) + 서버 CRUD 스캐폴드 no-action 종결 · 시안 갱신 대조 클린(경로=노드 체인) · **예제 DXF**(자동차 조립/부품 60×40 m + 생성기 + 파서 고정 테스트). 워크스페이스 1878/0 · vitest 119 · **E2E 50/50** · 커밋 11건 |
