@@ -176,7 +176,7 @@ whenever the fleet is idle; the second sim robot starts low on battery, so the
 fleet-managed charge cycle (dock approach → `Charging` station) also shows up
 on its own.
 
-### Order Simulation server (TASK-066 ①)
+### Order Simulation server (TASK-066 ①·②-a)
 
 The Fleet always listens for orders on the gRPC `OrderService`
 (`proto/order.proto`, same port as `FleetService`). The shipped upstream
@@ -186,6 +186,7 @@ reconnection testable at all (ADR-033).
 
 ```bash
 ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
+JWT_SECRET=<same as Solution/Fleet> \
 FLEET_GRPC_URL=http://127.0.0.1:51061 \
 ORDER_SIM_RATE=1 \
 cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
@@ -203,6 +204,43 @@ With it running, the console's 오더 lane fills for the first time: 배정됨 /
 미배정 count real orders, and `OrderReceived` / `OrderCompleted` appear on the
 timeline. `DEMO_PATROL` and the order simulator can run together — patrol only
 submits when the fleet is otherwise idle.
+
+#### `GET /state` — what the 오더 시뮬레이션 view reads (②-a)
+
+Slice ① built the publish path; nothing could *look* at the simulator. Its
+reservations, its publications and the 대조 counters lived in this process's
+memory and its stdout. `ORDER_SIM_HTTP_ADDR` (default `0.0.0.0:51071`) now
+serves them:
+
+```bash
+curl -H "Authorization: Bearer <access token>" http://127.0.0.1:51071/state
+```
+
+The console reaches this **directly** (`ORDER_SIM_URL`), the same way it reaches
+the Fleet's `/ws` and `/rewind` — proxying it through the Solution Server would
+put us in the middle of a system that is meant to be outside us. Auth is the
+Solution Server's HS256 access token, verified exactly as the Fleet verifies it
+(ADR-029), so **`JWT_SECRET` is now required and the process will not start
+without it**. Loopback binding would not substitute: the CORS header that lets
+the console read this also lets any page the operator visits reach 127.0.0.1.
+
+One endpoint rather than three on purpose — 대조 compares numbers that must be
+sampled from the same instant, and separately-fetched halves would report their
+own skew as a mismatch. The response carries the reservations (with a
+**sim-ms** countdown to each next firing — divide by `rate` for wall seconds),
+the last 200 publications newest-first, and the cumulative counters. Those
+counters are **not** derived from the ring: a bounded window that has evicted
+its oldest rows would report a shrinking history as fact.
+
+A reconcile pass asks the Fleet's `GetOrderStatus` about orders it has not seen
+finish (every ~5 s, 50 per pass, the rest logged rather than silently dropped).
+`StreamOrderStatus` would push this instead, but it is `unimplemented` until
+slice ②-b.
+
+⚠ **The queue-divergence trap is now visible rather than inferred**: at
+`ORDER_SIM_RATE=10` the demo's 150/180/300 s rules fire every 15/18/30 s of wall
+time, far past what two robots can absorb — `published` climbs while `completed`
+crawls. That is the run diverging, not the surface lying.
 
 `REDIS_URL` (optional) turns on Live Rewind (ADR-003 layer 2): the tick loop
 publishes every domain event **and one full `FleetUpdate` frame per tick** to a
