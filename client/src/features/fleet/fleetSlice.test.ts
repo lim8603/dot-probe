@@ -505,6 +505,16 @@ describe('오더 (TASK-066 ①)', () => {
     expect([...open, ...closed].filter(orderIsOpen)).toHaveLength(2);
   });
 
+  /**
+   * ②-b1(ADR-034)이 상태 두 종을 더했다. 판정은 **허용 목록**이라 새 상태가
+   * 자동으로 "종결"에 들어간다 — 거부 목록이었다면 새 상태가 조용히 열린 것으로
+   * 세어져 운영현황이 영원히 안 끝나는 오더를 보여 줬을 것이다.
+   */
+  it('거부·취소도 종결이다', () => {
+    expect([order('Rejected'), order('Cancelled')].filter(orderIsOpen)).toHaveLength(0);
+    expect(orderIsAssigned(order('Cancelled'))).toBe(false);
+  });
+
   it('배정됨 = 미션이 붙은 것(Processing), 미배정 = 접수만 된 것(Received)', () => {
     expect(orderIsAssigned(order('Processing'))).toBe(true);
     expect(orderIsAssigned(order('Received'))).toBe(false);

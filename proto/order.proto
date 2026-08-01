@@ -16,6 +16,11 @@ service OrderService {
 
   // Stream order status updates (server → client)
   rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+
+  // Withdraw an order (ADR-034). The Fleet decides how far it had got and
+  // reports that back as CancelKind — the caller cannot know whether a mission
+  // went out between its send and our tick.
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
 }
 
 // ── Enums ───────────────────────────────────────────────────────────
@@ -33,6 +38,31 @@ enum OrderState {
   ORDER_COMPLETED = 2;
   ORDER_PARTIALLY_COMPLETED = 3;
   ORDER_FAILED = 4;
+  // Refused at intake — nothing started (ADR-034). Distinct from FAILED: the
+  // payload never left, so re-issuing is a valid next move.
+  ORDER_REJECTED = 5;
+  // Withdrawn by the upstream.
+  ORDER_CANCELLED = 6;
+}
+
+// Why the Fleet refused an order. A closed vocabulary — the upstream counts
+// these per reason, and free text would split those counts silently.
+enum RejectionReason {
+  REJECTION_UNSPECIFIED = 0;
+  REJECTION_FLEET_NOT_READY = 1;
+  REJECTION_DUPLICATE_ORDER = 2;
+  REJECTION_QUEUE_OVERFLOW = 3;
+  REJECTION_DESTINATION_UNAVAILABLE = 4;
+  REJECTION_NO_ROUTE = 5;
+  REJECTION_NO_CAPABLE_ROBOT = 6;
+  REJECTION_POSITION_UNKNOWN = 7;
+}
+
+// How far an order had got when it was withdrawn.
+enum CancelKind {
+  CANCEL_KIND_UNSPECIFIED = 0;
+  CANCEL_BEFORE_START = 1;
+  CANCEL_IN_FLIGHT = 2;
 }
 
 // ── Messages ────────────────────────────────────────────────────────
@@ -70,4 +100,23 @@ message OrderStatus {
   OrderState state = 3;
   repeated string linked_mission_ids = 4;
   string error_message = 5;
+  // Set iff state == ORDER_REJECTED.
+  RejectionReason rejection_reason = 6;
+  // Set iff state == ORDER_CANCELLED.
+  CancelKind cancel_kind = 7;
+}
+
+message CancelOrderRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier — the same one it submitted under. It cannot
+  // use the Probe id: an order may be cancelled before the tick that mints one.
+  string external_id = 2;
+}
+
+message CancelOrderResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The request was queued for the next tick. Whether an order with that id was
+  // still cancellable is answered by the status report, not here — the verdict
+  // belongs to the tick that acts on it.
+  bool accepted = 2;
 }

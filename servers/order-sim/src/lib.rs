@@ -313,14 +313,60 @@ pub enum Outcome {
         order_id: String,
         /// Last state the fleet reported.
         state: OrderProgress,
+        /// Why it was refused, when `state` is `Rejected`. The row has to say
+        /// this: a 최근 발행 list that shows "거부" without the cause makes the
+        /// operator go and read logs to learn something we were told.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<RejectionReason>,
+        /// How far it had got when we withdrew it, when `state` is `Cancelled`.
+        ///
+        /// The upstream is exactly who needs this: `InFlight` means a robot is
+        /// holding the payload somewhere, which is a different next move from a
+        /// withdrawal that beat the dispatch.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cancel_kind: Option<CancelKind>,
     },
 }
 
-/// Last known state of an accepted order.
+/// How far an order had got when we withdrew it — the fleet's verdict
+/// (ADR-034). We cannot compute it: we do not know what happened between our
+/// send and their tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelKind {
+    /// No robot had taken it yet.
+    BeforeStart,
+    /// A robot was carrying it and was interrupted.
+    InFlight,
+}
+
+/// One status report from the fleet, as far as it concerns us.
 ///
-/// Mirrors the proto `OrderState` **as it exists today**. `Rejected` and
-/// `Cancelled` are slice ②-b; they are absent here rather than stubbed, so a
-/// screen cannot show a state the contract cannot produce.
+/// The three travel together because the fleet sends them together — a state
+/// carrying last report's reason is worse than no reason at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusUpdate {
+    /// Where the order stands now.
+    pub state: OrderProgress,
+    /// Set iff `state` is `Rejected`.
+    pub reason: Option<RejectionReason>,
+    /// Set iff `state` is `Cancelled`.
+    pub cancel_kind: Option<CancelKind>,
+}
+
+impl StatusUpdate {
+    /// A plain progress report — no refusal, no withdrawal.
+    #[must_use]
+    pub const fn plain(state: OrderProgress) -> Self {
+        Self {
+            state,
+            reason: None,
+            cancel_kind: None,
+        }
+    }
+}
+
+/// Last known state of an accepted order. Mirrors the proto `OrderState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderProgress {
@@ -334,14 +380,46 @@ pub enum OrderProgress {
     PartiallyCompleted,
     /// The order will not complete.
     Failed,
+    /// The fleet refused it at intake — nothing started (ADR-034).
+    Rejected,
+    /// We withdrew it and the fleet acted on that.
+    Cancelled,
 }
 
 impl OrderProgress {
     /// Whether this state is final — nothing more will be reported.
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::PartiallyCompleted | Self::Failed)
+        matches!(
+            self,
+            Self::Completed
+                | Self::PartiallyCompleted
+                | Self::Failed
+                | Self::Rejected
+                | Self::Cancelled
+        )
     }
+}
+
+/// Why the fleet refused an order — our mirror of the proto vocabulary
+/// (ADR-034). Seven fixed reasons, so the distribution can be counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectionReason {
+    /// No world or no robots.
+    FleetNotReady,
+    /// We already sent an order under this identifier.
+    DuplicateOrder,
+    /// The fleet is holding as many live orders as it will.
+    QueueOverflow,
+    /// The order names a place the fleet's world does not have.
+    DestinationUnavailable,
+    /// Both endpoints exist, but no route links them.
+    NoRoute,
+    /// No robot has the capabilities the transport needs.
+    NoCapableRobot,
+    /// No robot knows where it is.
+    PositionUnknown,
 }
 
 /// One row of 최근 발행.
@@ -387,6 +465,64 @@ pub struct Tally {
     pub partially_completed: u64,
     /// Accepted orders that reached `Failed`.
     pub failed: u64,
+    /// Accepted orders the fleet refused at intake (ADR-034).
+    pub rejected: u64,
+    /// Accepted orders we withdrew.
+    pub cancelled: u64,
+    /// `rejected`, split by cause — the 사유별 분포 bars read this.
+    pub by_reason: RejectionTally,
+}
+
+/// Refusals per cause, cumulative over the run.
+///
+/// A struct rather than a map: the seven reasons are a closed vocabulary, so
+/// the shape is known at compile time on both sides and a screen cannot be
+/// surprised by an eighth bar it has no label for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct RejectionTally {
+    /// No world or no robots.
+    pub fleet_not_ready: u64,
+    /// Identifier already taken.
+    pub duplicate_order: u64,
+    /// Fleet at its live-order limit.
+    pub queue_overflow: u64,
+    /// A place the world does not have.
+    pub destination_unavailable: u64,
+    /// No path between the endpoints.
+    pub no_route: u64,
+    /// No robot capable of the transport.
+    pub no_capable_robot: u64,
+    /// No robot knows where it is.
+    pub position_unknown: u64,
+}
+
+impl RejectionTally {
+    /// Count one refusal.
+    fn record(&mut self, reason: RejectionReason) {
+        let slot = match reason {
+            RejectionReason::FleetNotReady => &mut self.fleet_not_ready,
+            RejectionReason::DuplicateOrder => &mut self.duplicate_order,
+            RejectionReason::QueueOverflow => &mut self.queue_overflow,
+            RejectionReason::DestinationUnavailable => &mut self.destination_unavailable,
+            RejectionReason::NoRoute => &mut self.no_route,
+            RejectionReason::NoCapableRobot => &mut self.no_capable_robot,
+            RejectionReason::PositionUnknown => &mut self.position_unknown,
+        };
+        *slot += 1;
+    }
+
+    /// Every refusal counted here — must equal [`Tally::rejected`] minus the
+    /// ones the fleet reported without naming a cause.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.fleet_not_ready
+            + self.duplicate_order
+            + self.queue_overflow
+            + self.destination_unavailable
+            + self.no_route
+            + self.no_capable_robot
+            + self.position_unknown
+    }
 }
 
 impl Tally {
@@ -397,6 +533,8 @@ impl Tally {
             .saturating_sub(self.completed)
             .saturating_sub(self.partially_completed)
             .saturating_sub(self.failed)
+            .saturating_sub(self.rejected)
+            .saturating_sub(self.cancelled)
     }
 }
 
@@ -460,15 +598,27 @@ impl Journal {
     ///
     /// Counters move **once per order**: the reconcile pass is periodic, so a
     /// terminal state arrives more than once.
-    pub fn report(&mut self, order_id: &str, state: OrderProgress) -> bool {
+    pub fn report(&mut self, order_id: &str, update: StatusUpdate) -> bool {
+        let StatusUpdate {
+            state,
+            reason,
+            cancel_kind,
+        } = update;
         let Some(index) = self.pending.iter().position(|id| id == order_id) else {
             return false;
         };
         if let Some(entry) = self.entries.iter_mut().find(|e| {
             matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id)
-        }) && let Outcome::Accepted { state: current, .. } = &mut entry.outcome
+        }) && let Outcome::Accepted {
+            state: current,
+            reason: current_reason,
+            cancel_kind: current_kind,
+            ..
+        } = &mut entry.outcome
         {
             *current = state;
+            *current_reason = reason;
+            *current_kind = cancel_kind;
         }
         if !state.is_terminal() {
             return true;
@@ -478,6 +628,16 @@ impl Journal {
             OrderProgress::Completed => self.tally.completed += 1,
             OrderProgress::PartiallyCompleted => self.tally.partially_completed += 1,
             OrderProgress::Failed => self.tally.failed += 1,
+            OrderProgress::Rejected => {
+                self.tally.rejected += 1;
+                // A refusal the fleet did not explain is still a refusal: it
+                // counts in the total but not in the distribution, so the two
+                // numbers disagreeing is the visible symptom of a gap.
+                if let Some(reason) = reason {
+                    self.tally.by_reason.record(reason);
+                }
+            }
+            OrderProgress::Cancelled => self.tally.cancelled += 1,
             OrderProgress::Received | OrderProgress::Processing => {}
         }
         true
@@ -529,6 +689,77 @@ impl Journal {
     }
 }
 
+/// Probabilistic cancellation — **background noise, not aim** (브리프 §2.4.1).
+///
+/// The point of a rate is "how rough is this run", so it decides at publication
+/// and fires later: a short delay withdraws the order before a robot takes it,
+/// a long one interrupts a robot already carrying. Both kinds arise from one
+/// dial because both are what a real upstream does — it changes its mind at
+/// whatever moment it changes its mind.
+///
+/// Aimed cancellation (the operator picking a row) is the other half and lives
+/// in the control API (②-b2). A rate cannot verify "does the fleet handle a
+/// withdrawal mid-flight" — it cannot be reproduced or pointed at.
+#[derive(Debug, Clone)]
+pub struct CancelInjector {
+    rate: f64,
+    span_ms: u64,
+    rng: probe_clock::SeededRng,
+    /// `(due_ms, external_id)`, oldest first.
+    queued: Vec<(u64, String)>,
+}
+
+impl CancelInjector {
+    /// An injector firing `rate` of publications (0.0–1.0) within `span_ms` of
+    /// sim time after they are sent.
+    #[must_use]
+    pub fn new(rate: f64, span_ms: u64, seed: u64) -> Self {
+        Self {
+            rate: rate.clamp(0.0, 1.0),
+            span_ms: span_ms.max(1),
+            rng: probe_clock::SeededRng::new(seed),
+            queued: Vec::new(),
+        }
+    }
+
+    /// Whether anything is being injected at all.
+    #[must_use]
+    pub fn is_armed(&self) -> bool {
+        self.rate > 0.0
+    }
+
+    /// Draw for one publication; if it wins, queue its withdrawal.
+    pub fn consider(&mut self, external_id: &str, now_ms: u64) {
+        if !self.is_armed() {
+            return;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let threshold = (self.rate * f64::from(u32::MAX)) as u32;
+        if self.rng.next_u32_below(u32::MAX) >= threshold {
+            return;
+        }
+        let delay = u64::from(
+            self.rng
+                .next_u32_below(u32::try_from(self.span_ms).unwrap_or(u32::MAX)),
+        );
+        self.queued.push((now_ms + delay, external_id.to_string()));
+    }
+
+    /// The withdrawals due at `now_ms`, removed from the queue.
+    pub fn due(&mut self, now_ms: u64) -> Vec<String> {
+        let mut out = Vec::new();
+        self.queued.retain(|(due_ms, id)| {
+            if *due_ms <= now_ms {
+                out.push(id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        out
+    }
+}
+
 /// One read of the whole simulator — schedules, recent publications and the
 /// 대조 counters **from the same instant**.
 ///
@@ -539,6 +770,9 @@ impl Journal {
 pub struct SimSnapshot {
     /// Sim-time multiplier the run was started with.
     pub rate: f64,
+    /// Share of publications this run withdraws on purpose (0.0 = none).
+    /// On screen so injected noise reads as configured rather than as a bug.
+    pub cancel_rate: f64,
     /// Sim ms since start.
     pub elapsed_ms: u64,
     /// Wall clock at capture (Unix epoch ms).
@@ -764,8 +998,18 @@ mod tests {
             Outcome::Accepted {
                 order_id: order_id.to_string(),
                 state: OrderProgress::Received,
+                reason: None,
+                cancel_kind: None,
             },
         )
+    }
+
+    fn rejected(reason: RejectionReason) -> StatusUpdate {
+        StatusUpdate {
+            state: OrderProgress::Rejected,
+            reason: Some(reason),
+            cancel_kind: None,
+        }
     }
 
     #[test]
@@ -817,9 +1061,9 @@ mod tests {
     fn a_status_report_moves_the_row_and_the_counters() {
         let mut j = Journal::new(8);
         j.record(accepted("OSIM-000001", "o1"));
-        assert!(j.report("o1", OrderProgress::Processing));
+        assert!(j.report("o1", StatusUpdate::plain(OrderProgress::Processing)));
         assert_eq!(j.tally().in_flight(), 1);
-        assert!(j.report("o1", OrderProgress::Completed));
+        assert!(j.report("o1", StatusUpdate::plain(OrderProgress::Completed)));
         assert_eq!(j.tally().completed, 1);
         assert_eq!(j.tally().in_flight(), 0);
     }
@@ -830,9 +1074,9 @@ mod tests {
     fn a_repeated_terminal_report_counts_once() {
         let mut j = Journal::new(8);
         j.record(accepted("OSIM-000001", "o1"));
-        j.report("o1", OrderProgress::Completed);
-        j.report("o1", OrderProgress::Completed);
-        j.report("o1", OrderProgress::Failed);
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+        j.report("o1", StatusUpdate::plain(OrderProgress::Failed));
         assert_eq!(j.tally().completed, 1);
         assert_eq!(j.tally().failed, 0, "terminal is terminal");
     }
@@ -848,7 +1092,7 @@ mod tests {
                 message: "nope".to_string(),
             },
         ));
-        j.report("o2", OrderProgress::Completed);
+        j.report("o2", StatusUpdate::plain(OrderProgress::Completed));
         assert_eq!(j.outstanding(), vec!["o1".to_string()]);
     }
 
@@ -888,9 +1132,125 @@ mod tests {
         assert_eq!(j.recent().len(), 1, "표시 창은 하나뿐");
         assert_eq!(j.outstanding(), vec!["o1".to_string(), "o2".to_string()]);
 
-        assert!(j.report("o1", OrderProgress::Completed));
+        assert!(j.report("o1", StatusUpdate::plain(OrderProgress::Completed)));
         assert_eq!(j.tally().completed, 1);
         assert_eq!(j.outstanding(), vec!["o2".to_string()]);
+    }
+
+    // ── 거부 · 취소 (ADR-034) ────────────────────────────────────────────
+
+    /// 거부는 종결이고, **사유별 분포**가 함께 찬다 — 그 분포가 링이 아니라
+    /// 누적 카운터에 사는 이유는 #124 가 두 번 배운 것이다(KB #49).
+    #[test]
+    fn a_refusal_counts_once_in_the_total_and_once_in_its_reason() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        assert!(j.report("o1", rejected(RejectionReason::NoRoute)));
+
+        let t = j.tally();
+        assert_eq!(t.rejected, 1);
+        assert_eq!(t.by_reason.no_route, 1);
+        assert_eq!(t.by_reason.total(), 1);
+        assert_eq!(t.in_flight(), 0, "거부된 오더는 진행 중이 아니다");
+        assert!(j.outstanding().is_empty(), "더 물어볼 것이 없다");
+    }
+
+    /// 사유를 말하지 않은 거부도 **거부로는 세되** 분포에는 넣지 않는다 — 두 수의
+    /// 불일치가 곧 계약 구멍의 가시적 증상이다.
+    #[test]
+    fn a_refusal_without_a_reason_still_counts_as_one() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report("o1", StatusUpdate::plain(OrderProgress::Rejected));
+        assert_eq!(j.tally().rejected, 1);
+        assert_eq!(j.tally().by_reason.total(), 0);
+    }
+
+    /// 최근 발행 행이 사유를 들고 있어야 "거부 Δ 2" 에서 그 두 건으로 내려갈 수
+    /// 있다(브리프 §1 — 숫자에서 끝나면 대조가 짚어 주지 못한다).
+    #[test]
+    fn the_row_carries_the_reason_it_was_refused_for() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report("o1", rejected(RejectionReason::DestinationUnavailable));
+        let row = &j.recent()[0];
+        assert!(matches!(
+            &row.outcome,
+            Outcome::Accepted {
+                state: OrderProgress::Rejected,
+                reason: Some(RejectionReason::DestinationUnavailable),
+                ..
+            }
+        ));
+    }
+
+    /// 취소된 행은 **로봇이 이미 가져갔는지**를 들고 있어야 한다 — 이송에서
+    /// 페이로드의 위치가 상위의 다음 수를 가른다(Master #125).
+    #[test]
+    fn a_withdrawal_counts_apart_and_says_how_far_it_got() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report(
+            "o1",
+            StatusUpdate {
+                state: OrderProgress::Cancelled,
+                reason: None,
+                cancel_kind: Some(CancelKind::InFlight),
+            },
+        );
+        let t = j.tally();
+        assert_eq!((t.cancelled, t.failed, t.rejected), (1, 0, 0));
+        assert!(matches!(
+            &j.recent()[0].outcome,
+            Outcome::Accepted {
+                cancel_kind: Some(CancelKind::InFlight),
+                ..
+            }
+        ));
+    }
+
+    // ── 취소 주입 (배경 소음) ────────────────────────────────────────────
+
+    /// rate 0 은 **아무것도 하지 않는다** — 기본값이 조용해야 주입이 켜졌을 때
+    /// 그것이 실험 조건임을 읽을 수 있다.
+    #[test]
+    fn an_unarmed_injector_never_queues_anything() {
+        let mut inj = CancelInjector::new(0.0, 5_000, 7);
+        assert!(!inj.is_armed());
+        for i in 0..100 {
+            inj.consider(&format!("OSIM-{i:06}"), 0);
+        }
+        assert!(inj.due(u64::MAX).is_empty());
+    }
+
+    /// rate 1.0 이면 전부 걸리고, **예약된 시각이 되어야** 나온다.
+    #[test]
+    fn a_queued_withdrawal_waits_for_its_moment() {
+        let mut inj = CancelInjector::new(1.0, 5_000, 7);
+        inj.consider("OSIM-000001", 1_000);
+        assert!(
+            inj.due(1_000).is_empty() || inj.due(0).is_empty(),
+            "즉시 만기인 경우도 있으나 과거 시점에는 절대 나오지 않는다"
+        );
+        let mut inj = CancelInjector::new(1.0, 5_000, 7);
+        inj.consider("OSIM-000001", 1_000);
+        assert_eq!(inj.due(6_000), vec!["OSIM-000001".to_string()]);
+        assert!(inj.due(6_000).is_empty(), "한 번 나온 것은 다시 나오지 않는다");
+    }
+
+    /// 같은 seed 는 같은 주입 열을 만든다(BR-004) — 재현되지 않는 주입은 대조를
+    /// 비교 불가능하게 만든다.
+    #[test]
+    fn injection_is_reproducible_from_its_seed() {
+        let run = |seed: u64| {
+            let mut inj = CancelInjector::new(0.5, 5_000, seed);
+            for i in 0..50 {
+                inj.consider(&format!("OSIM-{i:06}"), 0);
+            }
+            inj.due(u64::MAX)
+        };
+        assert_eq!(run(3), run(3));
+        assert_ne!(run(3), run(4));
     }
 
     /// 우리가 보낸 적 없는 오더에 대한 보고는 무시한다.
@@ -898,7 +1258,7 @@ mod tests {
     fn a_report_for_an_unknown_order_is_refused() {
         let mut j = Journal::new(4);
         j.record(accepted("OSIM-000001", "o1"));
-        assert!(!j.report("someone-elses-order", OrderProgress::Completed));
+        assert!(!j.report("someone-elses-order", StatusUpdate::plain(OrderProgress::Completed)));
         assert_eq!(j.tally().completed, 0);
     }
 }

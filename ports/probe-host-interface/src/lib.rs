@@ -86,8 +86,8 @@ impl HostOrder {
 /// Mirrors the Fleet's own `OrderState` at the boundary, the same way `TaskSpec`
 /// mirrors `Task` — the port must not depend on the server crate.
 ///
-/// `#[non_exhaustive]`: `Rejected` and `Cancelled` land in TASK-066 슬라이스 ②
-/// (refusal is not failure — the upstream's next move differs, #122 Master ⑥).
+/// `#[non_exhaustive]`: further states may still be added (a deadline axis is
+/// on the way, 슬라이스 ③).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum HostOrderState {
@@ -101,6 +101,50 @@ pub enum HostOrderState {
     PartiallyCompleted,
     /// The order failed after it started.
     Failed,
+    /// The Fleet refused it at intake — **nothing started** (ADR-034). The
+    /// upstream's next move differs from a failure's: the payload never left,
+    /// so re-issuing is valid where a failure needs someone to go and look.
+    Rejected,
+    /// The upstream withdrew it and the Fleet acted on that.
+    Cancelled,
+}
+
+/// Why the Fleet refused an order (ADR-034).
+///
+/// Mirrors the Fleet's own `RejectionReason` at the boundary. A **closed
+/// vocabulary of seven** rather than a message: the upstream counts these per
+/// reason, and a count keyed on free text is a count that silently splits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostRejectionReason {
+    /// No world or no robots — nothing could be judged.
+    FleetNotReady,
+    /// An order with this `external_id` is already held.
+    DuplicateOrder,
+    /// Too many live orders already.
+    QueueOverflow,
+    /// The order names a place the world does not have.
+    DestinationUnavailable,
+    /// Both endpoints exist, but no route links them.
+    NoRoute,
+    /// No robot declares the capabilities the transport needs.
+    NoCapableRobot,
+    /// Robots exist, but not one of them knows where it is.
+    PositionUnknown,
+}
+
+/// How far an order had got when the upstream withdrew it (ADR-034).
+///
+/// Reported, never requested: the upstream cannot know whether a mission went
+/// out in the tick between its cancel and our poll, so the Fleet decides this
+/// and tells it which happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostCancelKind {
+    /// Withdrawn before any mission was created.
+    BeforeStart,
+    /// Withdrawn with missions already out; they were cancelled too.
+    InFlight,
 }
 
 /// One status update the Fleet reports back upstream.
@@ -118,6 +162,12 @@ pub struct OrderStatusReport {
     pub sim_time_ms: u64,
     /// Free-form detail (a failure's cause); `None` on the happy path.
     pub detail: Option<String>,
+    /// Why the order was refused — set exactly when `state` is
+    /// [`HostOrderState::Rejected`] (ADR-034).
+    pub reason: Option<HostRejectionReason>,
+    /// How far it had got when withdrawn — set exactly when `state` is
+    /// [`HostOrderState::Cancelled`].
+    pub cancel_kind: Option<HostCancelKind>,
 }
 
 impl OrderStatusReport {
@@ -135,6 +185,37 @@ impl OrderStatusReport {
             state,
             sim_time_ms,
             detail: None,
+            reason: None,
+            cancel_kind: None,
+        }
+    }
+
+    /// A refusal report — the state and its reason are set together, so no
+    /// caller can send a `Rejected` that does not say why (ADR-034).
+    #[must_use]
+    pub fn rejected(
+        external_id: impl Into<String>,
+        order_id: Uuid,
+        reason: HostRejectionReason,
+        sim_time_ms: u64,
+    ) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::new(external_id, order_id, HostOrderState::Rejected, sim_time_ms)
+        }
+    }
+
+    /// A withdrawal report, naming how far the order had got.
+    #[must_use]
+    pub fn cancelled(
+        external_id: impl Into<String>,
+        order_id: Uuid,
+        kind: HostCancelKind,
+        sim_time_ms: u64,
+    ) -> Self {
+        Self {
+            cancel_kind: Some(kind),
+            ..Self::new(external_id, order_id, HostOrderState::Cancelled, sim_time_ms)
         }
     }
 
@@ -186,6 +267,26 @@ pub trait HostInterfacePort: Send + Sync {
     /// Fleet logs and retries next tick: a dead upstream must not stop the tick.
     fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError>;
 
+    /// Take every cancellation the upstream has issued since the last poll.
+    ///
+    /// Same drain discipline as [`poll_orders`](Self::poll_orders), and for the
+    /// same reason: the instant a withdrawal enters our world is a reading of
+    /// **our** clock, so the order of "cancel arrived" against "mission
+    /// dispatched" is defined rather than racing the caller's thread.
+    ///
+    /// Returns the upstream identifiers to withdraw. A cancellation naming an
+    /// order that is unknown or already finished is **not an error** — the
+    /// upstream's view lags ours by design.
+    ///
+    /// The default returns nothing, so an adapter for an upstream protocol
+    /// without cancellation stays a two-method implementation.
+    ///
+    /// # Errors
+    /// Returns [`HostInterfaceError`] if the upstream link cannot be read.
+    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+        Ok(Vec::new())
+    }
+
     /// Report an order's progress upstream.
     ///
     /// # Errors
@@ -227,6 +328,43 @@ mod tests {
             report.with_detail("boom").detail.as_deref(),
             Some("boom")
         );
+    }
+
+    /// A refusal that does not say why is a refusal the upstream cannot act on,
+    /// so the constructor sets both or neither (ADR-034).
+    #[test]
+    fn a_refusal_report_carries_its_reason() {
+        let report = OrderStatusReport::rejected(
+            "MES-1",
+            Uuid::new_v4(),
+            HostRejectionReason::NoRoute,
+            5_000,
+        );
+        assert_eq!(report.state, HostOrderState::Rejected);
+        assert_eq!(report.reason, Some(HostRejectionReason::NoRoute));
+        assert_eq!(report.cancel_kind, None);
+    }
+
+    #[test]
+    fn a_withdrawal_report_names_how_far_it_got() {
+        let report = OrderStatusReport::cancelled(
+            "MES-1",
+            Uuid::new_v4(),
+            HostCancelKind::InFlight,
+            5_000,
+        );
+        assert_eq!(report.state, HostOrderState::Cancelled);
+        assert_eq!(report.cancel_kind, Some(HostCancelKind::InFlight));
+        assert_eq!(report.reason, None);
+    }
+
+    /// The happy path carries neither — an adapter that keys on `reason`
+    /// being present must not see one on a `Completed` report.
+    #[test]
+    fn an_ordinary_report_carries_neither() {
+        let report =
+            OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 1);
+        assert!(report.reason.is_none() && report.cancel_kind.is_none());
     }
 
     #[test]
@@ -290,5 +428,7 @@ mod tests {
         assert_eq!(port.poll_orders().expect("poll").len(), 1);
         // Drained: a second poll must not re-deliver the same order.
         assert!(port.poll_orders().expect("poll").is_empty());
+        // An upstream protocol without cancellation implements two methods.
+        assert!(port.poll_cancellations().expect("poll").is_empty());
     }
 }

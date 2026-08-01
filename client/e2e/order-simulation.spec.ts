@@ -13,6 +13,8 @@ const sim = JSON.parse(
   schedules: { title: string; summary: string; col: Record<string, string> };
   recent: { title: string };
   result: Record<string, string>;
+  reasons: Record<string, string>;
+  cancelKind: Record<string, string>;
 };
 
 const common = JSON.parse(
@@ -110,6 +112,38 @@ function snapshot() {
         wall_time_ms: now - 40_000,
         outcome: { kind: 'unreachable', message: 'connection refused' },
       },
+      // 거부 — 사유가 행에 붙어야 대조에서 이 줄로 내려올 수 있다 (ADR-034).
+      {
+        external_id: 'OSIM-000022',
+        schedule: '남측 창고',
+        origin: 'N-WH-S',
+        destination: 'PLATFORM-9',
+        payload_type: 'pallet',
+        sim_time_ms: 840_000,
+        wall_time_ms: now - 60_000,
+        outcome: {
+          kind: 'accepted',
+          order_id: 'o22',
+          state: 'rejected',
+          reason: 'destination_unavailable',
+        },
+      },
+      // 취소 — **로봇이 이미 가져갔는지**가 상위의 다음 수를 가른다.
+      {
+        external_id: 'OSIM-000021',
+        schedule: '북측 창고',
+        origin: 'N-WH-N',
+        destination: 'N-SHIP',
+        payload_type: 'pallet',
+        sim_time_ms: 820_000,
+        wall_time_ms: now - 80_000,
+        outcome: {
+          kind: 'accepted',
+          order_id: 'o21',
+          state: 'cancelled',
+          cancel_kind: 'in_flight',
+        },
+      },
     ],
     tally: {
       published: 25,
@@ -119,6 +153,17 @@ function snapshot() {
       completed: 7,
       partially_completed: 0,
       failed: 0,
+      rejected: 3,
+      cancelled: 2,
+      by_reason: {
+        fleet_not_ready: 0,
+        duplicate_order: 0,
+        queue_overflow: 0,
+        destination_unavailable: 2,
+        no_route: 1,
+        no_capable_robot: 0,
+        position_unknown: 0,
+      },
     },
   };
 }
@@ -172,7 +217,7 @@ test('오더 시뮬 — 예약 목록이 합계·카운트다운·휴면 줄을 
   await expect(paused).toContainText('—');
 });
 
-test('오더 시뮬 — 대조는 계약이 없는 칸만 계약 부재로 말한다', async ({ page }) => {
+test('오더 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 사유별로 갈린다', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
@@ -180,17 +225,23 @@ test('오더 시뮬 — 대조는 계약이 없는 칸만 계약 부재로 말�
   await expect(reconcile).toContainText('25');
   await expect(reconcile).toContainText('24');
 
-  // 거부·취소는 `OrderState` 에 없다 → 숫자가 아니라 계약 부재.
-  // 0 으로 그리면 "한 건도 없었다"로 읽히는데 사실은 셀 수 없다는 뜻이다.
-  await expect(reconcile.getByText(common.pendingContract.value)).toHaveCount(2);
+  // ②-b1(ADR-034)이 거부·취소를 계약에 넣었다 — `*`(계약 준비 중) 자리가 하나도
+  // 남지 않아야 한다. 남아 있으면 화면이 없는 계약을 광고하는 것이다.
+  await expect(reconcile.getByText(common.pendingContract.value)).toHaveCount(0);
 
-  // 실패는 반대다 — `OrderFailed` 는 슬라이스 ①부터 실발행이므로 **진짜 0**.
-  // 이 대조가 깨지면 계약 표시가 장식이 된다.
+  // 실패는 **진짜 0** 이다(`OrderFailed` 는 슬라이스 ①부터 실발행).
   const failedCell = reconcile
     .locator('div')
     .filter({ hasText: new RegExp(`^${sim.reconcile.failed}0$`) })
     .first();
   await expect(failedCell).toBeVisible();
+
+  // 사유별 분포 — 일어난 것만, 많은 순으로. 0 인 다섯 줄이 함께 서면 실제
+  // 일어난 두 줄이 그 벽에 덮인다.
+  await expect(reconcile.getByText(sim.reasons.title, { exact: true })).toBeVisible();
+  await expect(reconcile.getByText(sim.reasons.destination_unavailable)).toBeVisible();
+  await expect(reconcile.getByText(sim.reasons.no_route)).toBeVisible();
+  await expect(reconcile.getByText(sim.reasons.position_unknown)).toHaveCount(0);
 
   // 도달 실패는 거부와 다르다 — 아무도 판정하지 않았다.
   await expect(reconcile.getByText(/도달 실패 1건/)).toBeVisible();
@@ -211,6 +262,17 @@ test('오더 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으�
   // 판정받지 못한 것과 거부당한 것이 같은 글자로 뜨면 대조가 거짓말을 한다.
   await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000023' })).toContainText(
     sim.result.unreachable,
+  );
+
+  // 거부는 **사유까지** 글로 — 대조표의 "거부 3" 에서 이 줄로 내려왔을 때 왜인지가
+  // 보이지 않으면 대조가 가리키기만 하고 짚어 주지 못한다.
+  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000022' })).toContainText(
+    sim.reasons.destination_unavailable,
+  );
+  // 취소는 **짐이 어디 있는지**를 말한다 — 이송에서 페이로드의 위치가 다음 수를
+  // 가른다.
+  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000021' })).toContainText(
+    sim.cancelKind.in_flight,
   );
 });
 

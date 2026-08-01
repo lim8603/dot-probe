@@ -616,6 +616,7 @@ impl FleetRuntime {
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.health.battery,
                     position: (report.snapshot.x, report.snapshot.y),
+                    localized: report.snapshot.localized,
                     task_events: events_by_robot.remove(&handle.robot_id).unwrap_or_default(),
                 }
             })

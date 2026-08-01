@@ -397,7 +397,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         order_id: order.id().as_uuid(),
         external_id: record.external_id().to_string(),
         source: format!("{:?}", order.source()),
-        state: format!("{:?}", order.state()),
+        state: order.state().name().to_string(),
         origin: spec.origin.clone(),
         destination: spec.destination.clone(),
         payload_type: spec.payload_type.clone(),
@@ -407,6 +407,12 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
             .iter()
             .map(crate::ids::MissionId::as_uuid)
             .collect(),
+        rejection_reason: order
+            .rejection()
+            .map(|r| crate::order::RejectionReason::name(r).to_string()),
+        cancel_kind: order
+            .cancellation()
+            .map(|k| crate::order::CancelKind::name(k).to_string()),
     }
 }
 
@@ -529,8 +535,10 @@ fn mission_summary(m: &Mission) -> MissionSummaryData {
 use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer};
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
-    GetOrderStatusRequest, OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
-    StreamOrderStatusRequest, SubmitOrderRequest, SubmitOrderResponse,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse, GetOrderStatusRequest,
+    OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
+    RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
+    SubmitOrderResponse,
 };
 use probe_proto::fleet::{
     CancelMissionRequest, CancelMissionResponse, FetchPackRequest, FetchPackResponse, FleetState,
@@ -666,10 +674,12 @@ impl OrderService for OrderGrpc {
             state: proto_order_state(report.state),
             linked_mission_ids: Vec::new(),
             error_message: report.detail.unwrap_or_default(),
+            rejection_reason: proto_rejection_reason(report.reason),
+            cancel_kind: proto_cancel_kind(report.cancel_kind),
         }))
     }
 
-    // Slice ② replaces this with a live stream; the empty stream keeps the
+    // Slice ②-b2 replaces this with a live stream; the empty stream keeps the
     // associated type honest until then (the RPC itself refuses).
     type StreamOrderStatusStream = futures_util::stream::Empty<Result<ProtoOrderStatus, Status>>;
 
@@ -678,8 +688,26 @@ impl OrderService for OrderGrpc {
         _request: Request<StreamOrderStatusRequest>,
     ) -> Result<Response<Self::StreamOrderStatusStream>, Status> {
         Err(Status::unimplemented(
-            "StreamOrderStatus is TASK-066 슬라이스 ② (대조 모니터링)",
+            "StreamOrderStatus is TASK-066 슬라이스 ②-b2 (대조 모니터링)",
         ))
+    }
+
+    async fn cancel_order(
+        &self,
+        request: Request<CancelOrderRequest>,
+    ) -> Result<Response<CancelOrderResponse>, Status> {
+        let req = request.into_inner();
+        if req.external_id.is_empty() {
+            return Err(Status::invalid_argument("external_id is required"));
+        }
+        // Queued, not judged: whether that order is still cancellable is
+        // decided by the tick that acts on it, and answered through the status
+        // report. Judging here would read a world one tick stale (ADR-034).
+        self.host.cancel(req.external_id);
+        Ok(Response::new(CancelOrderResponse {
+            envelope: None,
+            accepted: true,
+        }))
     }
 }
 
@@ -691,11 +719,41 @@ fn proto_order_state(state: probe_host_interface::HostOrderState) -> i32 {
         S::Processing => ProtoOrderState::OrderProcessing,
         S::Completed => ProtoOrderState::OrderCompleted,
         S::PartiallyCompleted => ProtoOrderState::OrderPartiallyCompleted,
+        S::Rejected => ProtoOrderState::OrderRejected,
+        S::Cancelled => ProtoOrderState::OrderCancelled,
         // `HostOrderState` is `#[non_exhaustive]`: a state this build does not
         // know must not silently read as success.
         _ => ProtoOrderState::OrderFailed,
     };
     s as i32
+}
+
+/// Map a refusal reason onto the proto enum. `None` becomes `UNSPECIFIED`,
+/// which is what a non-refusal carries.
+fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReason>) -> i32 {
+    use probe_host_interface::HostRejectionReason as R;
+    let r = match reason {
+        Some(R::FleetNotReady) => ProtoRejectionReason::RejectionFleetNotReady,
+        Some(R::DuplicateOrder) => ProtoRejectionReason::RejectionDuplicateOrder,
+        Some(R::QueueOverflow) => ProtoRejectionReason::RejectionQueueOverflow,
+        Some(R::DestinationUnavailable) => ProtoRejectionReason::RejectionDestinationUnavailable,
+        Some(R::NoRoute) => ProtoRejectionReason::RejectionNoRoute,
+        Some(R::NoCapableRobot) => ProtoRejectionReason::RejectionNoCapableRobot,
+        Some(R::PositionUnknown) => ProtoRejectionReason::RejectionPositionUnknown,
+        _ => ProtoRejectionReason::RejectionUnspecified,
+    };
+    r as i32
+}
+
+/// Map a cancellation kind onto the proto enum.
+fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 {
+    use probe_host_interface::HostCancelKind as K;
+    let k = match kind {
+        Some(K::BeforeStart) => ProtoCancelKind::CancelBeforeStart,
+        Some(K::InFlight) => ProtoCancelKind::CancelInFlight,
+        _ => ProtoCancelKind::Unspecified,
+    };
+    k as i32
 }
 
 /// gRPC `FleetService` backed by the command channel.

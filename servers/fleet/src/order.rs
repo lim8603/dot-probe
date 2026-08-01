@@ -25,7 +25,14 @@ pub enum OrderSource {
 /// Received -> Processing -> Completed
 ///                        -> PartiallyCompleted
 ///                        -> Failed
+///                        -> Cancelled     (진행 중 취소)
+///          -> Cancelled                   (접수 후 취소)
+///          -> Rejected                    (수용 시점 판정)
 /// ```
+///
+/// `Rejected` comes **only** from `Received` (ADR-034): once work has started,
+/// what goes wrong is a failure, not a refusal — the payload has moved and the
+/// upstream's next move differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OrderState {
     /// Accepted from the upstream system, not yet converted to missions.
@@ -38,6 +45,100 @@ pub enum OrderState {
     PartiallyCompleted,
     /// The order failed.
     Failed,
+    /// The fleet refused the order at intake; nothing was started.
+    Rejected,
+    /// The upstream withdrew the order.
+    Cancelled,
+}
+
+/// Why the fleet refused an order at intake (ADR-034).
+///
+/// A **fixed vocabulary**, not free text: the reason is issued here, carried
+/// over gRPC, and counted upstream, and a string would let those three drift
+/// apart one typo at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RejectionReason {
+    /// No world or no robots — nothing can be judged, let alone carried.
+    FleetNotReady,
+    /// An order with this upstream identifier is already held.
+    DuplicateOrder,
+    /// Too many live orders already.
+    QueueOverflow,
+    /// The order names a place the world does not have (either endpoint).
+    DestinationUnavailable,
+    /// Both endpoints exist, but no route links them.
+    NoRoute,
+    /// No robot declares the capabilities the transport needs.
+    NoCapableRobot,
+    /// Robots exist, but not one of them knows where it is.
+    PositionUnknown,
+}
+
+impl RejectionReason {
+    /// Discriminant name — what rides the wire and the event lane.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FleetNotReady => "FleetNotReady",
+            Self::DuplicateOrder => "DuplicateOrder",
+            Self::QueueOverflow => "QueueOverflow",
+            Self::DestinationUnavailable => "DestinationUnavailable",
+            Self::NoRoute => "NoRoute",
+            Self::NoCapableRobot => "NoCapableRobot",
+            Self::PositionUnknown => "PositionUnknown",
+        }
+    }
+}
+
+/// How far an order had got when the upstream withdrew it (ADR-034).
+///
+/// The line is **"did a robot start carrying it"**, not which lifecycle state
+/// the order was in. `Received` lasts microseconds — intake plans and links in
+/// one call — so a state-derived kind would report `InFlight` for everything and
+/// tell the operator nothing. What actually changes their next move is whether
+/// a robot is out there holding the payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CancelKind {
+    /// No robot had taken any of the order's work yet.
+    BeforeStart,
+    /// A robot was already on it; its task was interrupted.
+    InFlight,
+}
+
+impl CancelKind {
+    /// Discriminant name — what rides the wire and the event lane.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BeforeStart => "BeforeStart",
+            Self::InFlight => "InFlight",
+        }
+    }
+}
+
+/// The port mirrors this vocabulary; the mapping is exhaustive so a new reason
+/// cannot reach the boundary unnamed.
+impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
+    fn from(reason: RejectionReason) -> Self {
+        match reason {
+            RejectionReason::FleetNotReady => Self::FleetNotReady,
+            RejectionReason::DuplicateOrder => Self::DuplicateOrder,
+            RejectionReason::QueueOverflow => Self::QueueOverflow,
+            RejectionReason::DestinationUnavailable => Self::DestinationUnavailable,
+            RejectionReason::NoRoute => Self::NoRoute,
+            RejectionReason::NoCapableRobot => Self::NoCapableRobot,
+            RejectionReason::PositionUnknown => Self::PositionUnknown,
+        }
+    }
+}
+
+impl From<CancelKind> for probe_host_interface::HostCancelKind {
+    fn from(kind: CancelKind) -> Self {
+        match kind {
+            CancelKind::BeforeStart => Self::BeforeStart,
+            CancelKind::InFlight => Self::InFlight,
+        }
+    }
 }
 
 impl OrderState {
@@ -46,8 +147,26 @@ impl OrderState {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Completed | Self::PartiallyCompleted | Self::Failed
+            Self::Completed
+                | Self::PartiallyCompleted
+                | Self::Failed
+                | Self::Rejected
+                | Self::Cancelled
         )
+    }
+
+    /// Discriminant name — what the fanout row and the upstream report carry.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Received => "Received",
+            Self::Processing => "Processing",
+            Self::Completed => "Completed",
+            Self::PartiallyCompleted => "PartiallyCompleted",
+            Self::Failed => "Failed",
+            Self::Rejected => "Rejected",
+            Self::Cancelled => "Cancelled",
+        }
     }
 
     /// Whether `to` is a legal next state from `self`.
@@ -55,11 +174,12 @@ impl OrderState {
     pub fn can_transition_to(self, to: Self) -> bool {
         matches!(
             (self, to),
-            (Self::Received, Self::Processing)
+            (Self::Received, Self::Processing | Self::Rejected)
                 | (
                     Self::Processing,
                     Self::Completed | Self::PartiallyCompleted | Self::Failed
                 )
+                | (Self::Received | Self::Processing, Self::Cancelled)
         )
     }
 }
@@ -110,6 +230,11 @@ pub struct Order {
     source: OrderSource,
     spec: OrderSpec,
     state: OrderState,
+    /// Why it was refused. Set **only** by [`Order::reject`], together with the
+    /// state — no path sets one without the other (ADR-034).
+    rejection: Option<RejectionReason>,
+    /// How far it had got when withdrawn. Set only by [`Order::cancel`].
+    cancellation: Option<CancelKind>,
 }
 
 impl Order {
@@ -121,6 +246,8 @@ impl Order {
             source,
             spec,
             state: OrderState::Received,
+            rejection: None,
+            cancellation: None,
         }
     }
 
@@ -191,6 +318,47 @@ impl Order {
         self.transition(OrderState::Failed)
     }
 
+    /// Refuse a `Received` order, recording why.
+    ///
+    /// State and reason move together — there is no way to reach `Rejected`
+    /// without naming a reason (ADR-034).
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidOrderTransition`] unless the order is
+    /// `Received`: work that has started can fail, not be refused.
+    pub fn reject(&mut self, reason: RejectionReason) -> Result<(), FleetDomainError> {
+        self.transition(OrderState::Rejected)?;
+        self.rejection = Some(reason);
+        Ok(())
+    }
+
+    /// Withdraw an order at the upstream's request.
+    ///
+    /// `kind` comes from the fleet, which is the only party that knows whether a
+    /// robot had taken the work — the aggregate's own state cannot tell
+    /// (see [`CancelKind`]).
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidOrderTransition`] if the order is
+    /// already terminal.
+    pub fn cancel(&mut self, kind: CancelKind) -> Result<(), FleetDomainError> {
+        self.transition(OrderState::Cancelled)?;
+        self.cancellation = Some(kind);
+        Ok(())
+    }
+
+    /// Why the order was refused, if it was.
+    #[must_use]
+    pub fn rejection(&self) -> Option<RejectionReason> {
+        self.rejection
+    }
+
+    /// How far the order had got when withdrawn, if it was.
+    #[must_use]
+    pub fn cancellation(&self) -> Option<CancelKind> {
+        self.cancellation
+    }
+
     fn transition(&mut self, to: OrderState) -> Result<(), FleetDomainError> {
         if self.state.can_transition_to(to) {
             self.state = to;
@@ -250,5 +418,65 @@ mod tests {
         let json = serde_json::to_string(&order).unwrap();
         let parsed: Order = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, order);
+    }
+
+    // ── 거부 · 취소 (ADR-034) ────────────────────────────────────────────
+
+    /// 사유 없는 `Rejected` 로 가는 길이 없어야 한다 — 상태와 사유는 한 호출로만
+    /// 움직인다.
+    #[test]
+    fn rejecting_records_the_reason_with_the_state() {
+        let mut order = Order::new(OrderSource::OrderSimulator, sample_spec());
+        order.reject(RejectionReason::NoRoute).unwrap();
+        assert_eq!(order.state(), OrderState::Rejected);
+        assert_eq!(order.rejection(), Some(RejectionReason::NoRoute));
+        assert!(order.state().is_terminal());
+    }
+
+    /// 시작한 뒤에 안 되는 것은 **실패**다. 거부는 수용 시점의 판정이고, 그
+    /// 구분이 상위의 다음 수를 가른다(재발행 vs 사람 개입).
+    #[test]
+    fn a_started_order_cannot_be_rejected() {
+        let mut order = Order::new(OrderSource::Mes, sample_spec());
+        order.process().unwrap();
+        assert_eq!(
+            order.reject(RejectionReason::NoRoute).unwrap_err(),
+            FleetDomainError::InvalidOrderTransition {
+                from: OrderState::Processing,
+                to: OrderState::Rejected,
+            }
+        );
+        assert_eq!(order.rejection(), None, "실패한 전이는 사유도 남기지 않는다");
+    }
+
+    /// 취소 종류는 상위가 정하지 않는다 — 보내는 순간과 우리가 꺼내는 틱 사이에
+    /// 로봇이 출발할 수 있다. 판정은 플릿의 것이고, 애그리거트는 받아 적는다.
+    #[test]
+    fn cancelling_records_the_kind_the_fleet_judged() {
+        let mut order = Order::new(OrderSource::Mes, sample_spec());
+        order.process().unwrap();
+        order.cancel(CancelKind::BeforeStart).unwrap();
+        assert_eq!(order.state(), OrderState::Cancelled);
+        assert_eq!(order.cancellation(), Some(CancelKind::BeforeStart));
+    }
+
+    /// 늦게 도착한 취소는 오류가 아니라 정상 사실이다. 다만 종결된 오더를
+    /// 되돌리지는 않는다.
+    #[test]
+    fn a_terminal_order_cannot_be_cancelled() {
+        let mut order = Order::new(OrderSource::Mes, sample_spec());
+        order.process().unwrap();
+        order.complete().unwrap();
+        assert!(order.cancel(CancelKind::InFlight).is_err());
+        assert_eq!(order.state(), OrderState::Completed);
+    }
+
+    /// 이름이 곧 계약이다 — wire·proto·상위 카운터가 이 문자열로 조인한다.
+    #[test]
+    fn discriminant_names_are_stable() {
+        assert_eq!(OrderState::PartiallyCompleted.name(), "PartiallyCompleted");
+        assert_eq!(OrderState::Rejected.name(), "Rejected");
+        assert_eq!(RejectionReason::PositionUnknown.name(), "PositionUnknown");
+        assert_eq!(CancelKind::InFlight.name(), "InFlight");
     }
 }

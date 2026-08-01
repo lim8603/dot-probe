@@ -762,6 +762,103 @@ async fn async_both_legs_of_a_transport_run_on_one_robot() {
     rt.shutdown().await;
 }
 
+/// The upstream path end to end (ADR-034): an order the fleet cannot carry is
+/// **refused with a reason**, through the real runtime, not just the core.
+///
+/// Before this slice `intake_orders` logged a warning and the upstream heard
+/// nothing — a published order simply vanished.
+#[tokio::test]
+async fn async_an_unroutable_order_is_refused_through_the_runtime() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    register_sim(&mut rt, sim_cfg(21, 0.0, 0.0, 8.0));
+    let host = probe_fleet_server::host_queue::QueuedHost::new("order-sim");
+    rt.set_host(Box::new(host.clone()));
+
+    // `PLATFORM-9` is not in this world — the order names a place we do not have.
+    host.submit(probe_host_interface::HostOrder::new(
+        "MES-E2E-1",
+        "M",
+        "PLATFORM-9",
+        "pallet",
+    ));
+
+    let judged = drive_until(&mut rt, 40, |_| host.status_of("MES-E2E-1").is_some()).await;
+    assert!(judged, "the tick must answer the upstream");
+
+    let report = host.status_of("MES-E2E-1").expect("verdict");
+    assert_eq!(report.state, probe_host_interface::HostOrderState::Rejected);
+    assert_eq!(
+        report.reason,
+        Some(probe_host_interface::HostRejectionReason::DestinationUnavailable)
+    );
+    assert_eq!(count_event(rt.event_log(), "OrderRejected"), 1);
+    assert_eq!(
+        count_event(rt.event_log(), "OrderReceived"),
+        0,
+        "a refused order was never received"
+    );
+    assert!(rt.missions().is_empty(), "nothing may be planned for it");
+
+    rt.shutdown().await;
+}
+
+/// A withdrawal reaches the robot: the order goes terminal, its mission is
+/// cancelled, and the carrier is named — in a transport the payload's location
+/// is what the operator's next move turns on.
+#[tokio::test]
+async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    let robot = register_sim(&mut rt, sim_cfg(22, 0.0, 0.0, 8.0));
+    let host = probe_fleet_server::host_queue::QueuedHost::new("order-sim");
+    rt.set_host(Box::new(host.clone()));
+    host.submit(probe_host_interface::HostOrder::new(
+        "MES-E2E-2",
+        "M",
+        "B",
+        "pallet",
+    ));
+
+    // Wait until a robot is actually carrying it, so this is `InFlight` and not
+    // a withdrawal that beat the dispatch.
+    let carrying = drive_until(&mut rt, 80, |rt| {
+        rt.robot_snapshots()
+            .iter()
+            .any(|s| s.robot_id == robot && s.current_task.is_some())
+    })
+    .await;
+    assert!(carrying, "the order should have reached a robot");
+
+    host.cancel("MES-E2E-2");
+    let withdrawn = drive_until(&mut rt, 80, |rt| {
+        count_event(rt.event_log(), "OrderCancelled") > 0
+    })
+    .await;
+    assert!(withdrawn, "the cancellation must be acted on");
+
+    assert_eq!(rt.orders()[0].order().state(), OrderState::Cancelled);
+    let report = host.status_of("MES-E2E-2").expect("verdict");
+    assert_eq!(report.state, probe_host_interface::HostOrderState::Cancelled);
+    assert_eq!(
+        report.cancel_kind,
+        Some(probe_host_interface::HostCancelKind::InFlight)
+    );
+    // The robot must actually be released — a withdrawn order whose robot keeps
+    // driving is not withdrawn.
+    // (`carrying` above proves the robot did hold a task, so this is a real
+    // transition rather than a condition that was true all along.)
+    let released = drive_until(&mut rt, 40, |rt| {
+        rt.robot_snapshots()
+            .iter()
+            .all(|s| s.robot_id != robot || s.current_task.is_none())
+    })
+    .await;
+    assert!(released, "the carrier must be freed");
+
+    rt.shutdown().await;
+}
+
 /// An order whose work cannot finish must still resolve. Before this slice a
 /// failed task left its mission `Running` forever, so the order behind it never
 /// reached a terminal state and the console's count grew without bound.

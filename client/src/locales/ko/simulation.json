@@ -58,8 +58,24 @@
     "completed": "완료",
     "partially_completed": "부분 완료",
     "failed": "실패",
+    "rejected": "거부됨",
+    "cancelled": "취소됨",
     "refused": "거부됨",
     "unreachable": "도달 실패"
+  },
+  "cancelKind": {
+    "before_start": "배차 전 취소",
+    "in_flight": "운반 중 취소"
+  },
+  "reasons": {
+    "title": "거부 사유별",
+    "destination_unavailable": "목적지 사용 불가",
+    "no_route": "경로 없음",
+    "no_capable_robot": "능력 맞는 로봇 없음",
+    "position_unknown": "위치 미상",
+    "queue_overflow": "대기열 초과",
+    "fleet_not_ready": "플릿 미준비",
+    "duplicate_order": "중복 오더"
   },
   "empty": {
     "noSimulator": {

@@ -29,6 +29,7 @@ import {
   inflowByDestination,
   nextDueWallMs,
   ordersPerHour,
+  rejectionBars,
   resultKey,
   resultTone,
   tallyCells,
@@ -36,6 +37,7 @@ import {
   type ResultKey,
   type ScheduleView,
   type SimSnapshot,
+  type Tally,
   type TallyCellKey,
 } from './orderSimTypes';
 
@@ -55,6 +57,8 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
   completed: 'result.completed',
   partially_completed: 'result.partially_completed',
   failed: 'result.failed',
+  rejected: 'result.rejected',
+  cancelled: 'result.cancelled',
   refused: 'result.refused',
   unreachable: 'result.unreachable',
 };
@@ -200,6 +204,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
           </Paper>
         ))}
       </Stack>
+      <RejectionBars tally={snapshot.tally} />
       <Stack sx={{ mt: 1.5, gap: 0.5 }}>
         <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
           {t('simulation:reconcile.inFlight', { count: inFlight(snapshot.tally) })}
@@ -216,6 +221,48 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
         </Typography>
       </Stack>
     </Paper>
+  );
+}
+
+/**
+ * 사유별 분포 — 거부가 **왜** 났는지(ADR-034).
+ *
+ * 0 인 사유는 그리지 않는다: 일곱 줄을 늘 세워 두면 여섯 줄이 영원히 비어 있고,
+ * 그 벽이 실제로 일어난 한 건을 덮는다. 사유가 하나도 없으면 블록 자체가 없다.
+ */
+function RejectionBars({ tally }: { tally: Tally }) {
+  const { t } = useTranslation('simulation');
+  const bars = rejectionBars(tally);
+  if (bars.length === 0) return null;
+  const max = Math.max(...bars.map(([, count]) => count));
+
+  return (
+    <Stack sx={{ mt: 1.5, gap: 0.75 }}>
+      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'text.secondary' }}>
+        {t('reasons.title')}
+      </Typography>
+      {bars.map(([reason, count]) => (
+        <Stack key={reason} direction="row" alignItems="center" sx={{ gap: 1 }}>
+          <Typography sx={{ fontSize: 12, minWidth: 116, color: 'text.secondary' }}>
+            {t(`reasons.${reason}`)}
+          </Typography>
+          {/* 막대는 장식이다 — 숫자가 옆에 있고, 낭독기는 글만 읽는다. */}
+          <Box
+            aria-hidden
+            sx={{
+              height: 8,
+              borderRadius: 1,
+              bgcolor: 'error.light',
+              width: `${Math.max(4, (count / max) * 100)}%`,
+              maxWidth: 240,
+            }}
+          />
+          <Typography sx={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            {count}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
   );
 }
 
@@ -376,12 +423,26 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
           : tone === 'error'
             ? FailedIcon
             : InFlightIcon;
-  const reason = outcome.kind === 'accepted' ? undefined : outcome.message;
+  // 사유는 **글로** 행에 붙인다 — 대조표의 "거부 N" 에서 이 줄로 내려왔을 때
+  // 왜인지가 보여야 대조가 짚어 준다(툴팁은 마우스 없이는 안 열린다). 취소도
+  // 마찬가지다: `진행 중 취소` 는 짐이 로봇 위에 있다는 뜻이라 다음 수가 다르다.
+  const rejection =
+    outcome.kind !== 'accepted'
+      ? undefined
+      : outcome.reason
+        ? t(`reasons.${outcome.reason}`)
+        : outcome.cancel_kind
+          ? t(`cancelKind.${outcome.cancel_kind}`)
+          : undefined;
+  const hint = outcome.kind === 'accepted' ? undefined : outcome.message;
   const label = (
     <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
       <Icon sx={{ fontSize: 15, color: `${tone}.main` }} />
-      <Typography sx={{ fontSize: 12 }}>{t(RESULT_LABEL[key])}</Typography>
+      <Typography sx={{ fontSize: 12 }}>
+        {t(RESULT_LABEL[key])}
+        {rejection && ` · ${rejection}`}
+      </Typography>
     </Stack>
   );
-  return reason ? <Tooltip title={reason}>{label}</Tooltip> : label;
+  return hint ? <Tooltip title={hint}>{label}</Tooltip> : label;
 }

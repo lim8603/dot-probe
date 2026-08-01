@@ -361,6 +361,28 @@ impl FleetEvent {
                 frame.order_id = Some(order_id.clone());
                 frame.detail = Some(error.clone());
             }
+            // The reason rides `detail` as its discriminant name — the console
+            // translates it, so the lane carries vocabulary, not prose.
+            ProbeEvent::OrderRejected {
+                order_id, reason, ..
+            } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+                frame.detail = Some(reason.clone());
+            }
+            ProbeEvent::OrderCancelled {
+                order_id,
+                kind,
+                robot_id,
+                ..
+            } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+                frame.detail = Some(kind.clone());
+                // The carrier is the payload's location — the timeline row lets
+                // the operator go straight to the robot holding the goods.
+                frame.robot_id.clone_from(robot_id);
+            }
         }
 
         frame
@@ -408,6 +430,14 @@ pub struct OrderLive {
     /// Missions this order was converted into (the console joins them against
     /// `missions` to show progress without the server pre-aggregating it).
     pub mission_ids: Vec<Uuid>,
+    /// `RejectionReason` discriminant name — present exactly when `state` is
+    /// `Rejected` (ADR-034). A refused row that cannot say why sends the
+    /// operator to the logs.
+    pub rejection_reason: Option<String>,
+    /// `CancelKind` discriminant name — present exactly when `state` is
+    /// `Cancelled`. Whether missions were already out changes what the operator
+    /// should go and check.
+    pub cancel_kind: Option<String>,
 }
 
 /// One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`

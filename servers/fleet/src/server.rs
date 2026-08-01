@@ -173,6 +173,7 @@ impl FleetServer {
                     tripped: session.consecutive_failures() >= threshold,
                     battery: snapshot.health.battery,
                     position: (snapshot.x, snapshot.y),
+                    localized: snapshot.localized,
                     task_events,
                 }
             })

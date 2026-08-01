@@ -58,8 +58,24 @@
     "completed": "Completed",
     "partially_completed": "Partially completed",
     "failed": "Failed",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
     "refused": "Refused",
     "unreachable": "Unreachable"
+  },
+  "cancelKind": {
+    "before_start": "Cancelled before dispatch",
+    "in_flight": "Cancelled while carrying"
+  },
+  "reasons": {
+    "title": "By rejection reason",
+    "destination_unavailable": "Destination unavailable",
+    "no_route": "No route",
+    "no_capable_robot": "No capable robot",
+    "position_unknown": "Position unknown",
+    "queue_overflow": "Queue overflow",
+    "fleet_not_ready": "Fleet not ready",
+    "duplicate_order": "Duplicate order"
   },
   "empty": {
     "noSimulator": {

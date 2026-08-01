@@ -149,6 +149,12 @@ export interface components {
          *     question is a row they cannot use.
          */
         OrderLive: {
+            /**
+             * @description `CancelKind` discriminant name — present exactly when `state` is
+             *     `Cancelled`. Whether missions were already out changes what the operator
+             *     should go and check.
+             */
+            cancel_kind?: string | null;
             /** @description Drop-off location id. */
             destination: string;
             /** @description The upstream system's own identifier. */
@@ -172,6 +178,12 @@ export interface components {
              * @description Priority — higher is more urgent.
              */
             priority: number;
+            /**
+             * @description `RejectionReason` discriminant name — present exactly when `state` is
+             *     `Rejected` (ADR-034). A refused row that cannot say why sends the
+             *     operator to the logs.
+             */
+            rejection_reason?: string | null;
             /** @description `OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`). */
             source: string;
             /** @description `OrderState` discriminant name. */

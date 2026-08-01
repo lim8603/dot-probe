@@ -28,6 +28,8 @@ pub struct QueuedHost {
 #[derive(Default)]
 struct State {
     pending: Vec<HostOrder>,
+    /// Withdrawals handed in, waiting for the tick to act on them (ADR-034).
+    cancelling: Vec<String>,
     /// Latest reported status per upstream identifier.
     status: HashMap<String, OrderStatusReport>,
     /// How many orders were handed in — the upstream-side count the 대조 view
@@ -50,6 +52,14 @@ impl QueuedHost {
         let mut state = self.lock();
         state.submitted += 1;
         state.pending.push(order);
+    }
+
+    /// Hand a withdrawal in (called by the inbound adapter).
+    ///
+    /// Not counted: a cancellation is not a publication, and folding it into
+    /// `submitted` would make the 대조 view's two sides disagree by design.
+    pub fn cancel(&self, external_id: impl Into<String>) {
+        self.lock().cancelling.push(external_id.into());
     }
 
     /// The latest status the Fleet reported for `external_id`, if any.
@@ -91,6 +101,10 @@ impl HostInterfacePort for QueuedHost {
 
     fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError> {
         Ok(std::mem::take(&mut self.lock().pending))
+    }
+
+    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+        Ok(std::mem::take(&mut self.lock().cancelling))
     }
 
     fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
@@ -159,6 +173,26 @@ mod tests {
             host.status_of("O-1").expect("status").state,
             HostOrderState::Completed
         );
+    }
+
+    /// Withdrawals drain like orders do — the tick takes each one once.
+    #[test]
+    fn a_cancellation_is_handed_over_once() {
+        let host = QueuedHost::new("order-sim");
+        host.cancel("O-1");
+        let mut port = host.clone();
+        assert_eq!(port.poll_cancellations().expect("poll"), vec!["O-1"]);
+        assert!(port.poll_cancellations().expect("poll").is_empty());
+    }
+
+    /// A cancellation is not a publication: counting it would make the two
+    /// sides of the 대조 view disagree by construction.
+    #[test]
+    fn cancelling_does_not_move_the_submitted_count() {
+        let host = QueuedHost::new("order-sim");
+        host.submit(order("O-1"));
+        host.cancel("O-1");
+        assert_eq!(host.counts(), (1, 1));
     }
 
     #[test]

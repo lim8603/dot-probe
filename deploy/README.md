@@ -235,7 +235,33 @@ its oldest rows would report a shrinking history as fact.
 A reconcile pass asks the Fleet's `GetOrderStatus` about orders it has not seen
 finish (every ~5 s, 50 per pass, the rest logged rather than silently dropped).
 `StreamOrderStatus` would push this instead, but it is `unimplemented` until
-slice ②-b.
+slice ②-b2.
+
+#### 거부와 취소 (②-b1, ADR-034)
+
+The Fleet now **judges** every order the upstream hands it and answers with one
+of seven reasons instead of dropping it into a log line: `FleetNotReady` ·
+`DuplicateOrder` · `QueueOverflow` · `DestinationUnavailable` · `NoRoute` ·
+`NoCapableRobot` · `PositionUnknown`. They arrive on the status report, so a
+refused order shows up in the 대조 view's 거부 row and in the 사유별 분포 bars.
+
+Refusals are **caused, not dialled**: point a reservation at a node the world
+does not have and every publication from it is refused with
+`DestinationUnavailable`; start the fleet with no robots and orders come back
+`FleetNotReady`. Making a live port unusable (so several reservations are refused
+*together*) is the world-state toggle in 시뮬레이션 › 환경 — 이월 **B21**.
+
+Withdrawal is the opposite direction and belongs to the upstream:
+
+```bash
+ORDER_SIM_CANCEL_RATE=0.2 …      # 배경 소음: 20 % of publications are withdrawn
+```
+
+An injected cancel fires at a random moment within 30 s (sim) of publication, so
+some land before a robot takes the order (`BeforeStart`) and some interrupt one
+already carrying (`InFlight`) — the Fleet decides which it was, because the
+upstream cannot know what happened between its send and our tick. Aimed
+cancellation (picking a row in 최근 발행) needs the control API — slice ②-b2.
 
 ⚠ **The queue-divergence trap is now visible rather than inferred**: at
 `ORDER_SIM_RATE=10` the demo's 150/180/300 s rules fire every 15/18/30 s of wall

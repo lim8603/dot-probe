@@ -5,9 +5,13 @@ import {
   inflowByDestination,
   nextDueWallMs,
   ordersPerHour,
+  rejectionBars,
   resultKey,
   resultTone,
   tallyCells,
+  REJECTION_REASONS,
+  type OrderOutcome,
+  type OrderProgress,
   type ScheduleView,
   type Tally,
 } from './orderSimTypes';
@@ -38,6 +42,17 @@ function tally(over: Partial<Tally> = {}): Tally {
     completed: 0,
     partially_completed: 0,
     failed: 0,
+    rejected: 0,
+    cancelled: 0,
+    by_reason: {
+      fleet_not_ready: 0,
+      duplicate_order: 0,
+      queue_overflow: 0,
+      destination_unavailable: 0,
+      no_route: 0,
+      no_capable_robot: 0,
+      position_unknown: 0,
+    },
     ...over,
   };
 }
@@ -48,17 +63,73 @@ describe('대조', () => {
   });
 
   /**
-   * 거부·취소는 `OrderState` 에 아직 없다(슬라이스 ②-b). 0 으로 그리면 "한 건도
-   * 없었다"로 읽히는데 사실은 **셀 수 없다**는 뜻이다. 반대로 실패는 슬라이스
-   * ①에서 이미 실발행되므로 진짜 0 이다 — 이 둘을 같이 그리면 계약이 거짓말을
-   * 한다.
+   * ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를 계약에 넣었다 — 여섯 칸 전부 실수치이고
+   * `*`(계약 준비 중) 자리는 남지 않는다. 0 이면 그것은 이제 **진짜 0** 이다.
    */
-  it('계약이 없는 칸만 계약 부재로 표시한다 — 실패는 진짜 0 이다', () => {
-    const cells = tallyCells(tally({ published: 12, accepted: 12, completed: 1 }));
-    const pending = cells.filter((c) => c.pending).map((c) => c.key);
-    expect(pending).toEqual(['rejected', 'cancelled']);
-    expect(cells.find((c) => c.key === 'failed')?.pending).toBeUndefined();
+  it('여섯 칸 모두 실데이터다 — 계약 부재 표기가 남아 있지 않다', () => {
+    const cells = tallyCells(
+      tally({ published: 12, accepted: 12, completed: 1, rejected: 2, cancelled: 1 }),
+    );
+    expect(cells.filter((c) => c.pending)).toEqual([]);
+    expect(cells.find((c) => c.key === 'rejected')?.value).toBe(2);
+    expect(cells.find((c) => c.key === 'cancelled')?.value).toBe(1);
     expect(cells.find((c) => c.key === 'published')?.value).toBe(12);
+  });
+
+  /** 거부·취소도 종결이다 — 진행 중에서 빠지지 않으면 영원히 안 끝나는 것으로 보인다. */
+  it('거부·취소는 진행 중에서 빠진다', () => {
+    expect(
+      inFlight(tally({ accepted: 12, completed: 3, rejected: 2, cancelled: 1 })),
+    ).toBe(6);
+  });
+});
+
+describe('거부 사유별 분포', () => {
+  /** 0 인 사유는 그리지 않는다 — 여섯 줄의 빈 막대가 실제 한 건을 덮는다. */
+  it('일어난 사유만, 많은 순으로', () => {
+    const bars = rejectionBars(
+      tally({
+        rejected: 6,
+        by_reason: {
+          fleet_not_ready: 0,
+          duplicate_order: 1,
+          queue_overflow: 0,
+          destination_unavailable: 2,
+          no_route: 3,
+          no_capable_robot: 0,
+          position_unknown: 0,
+        },
+      }),
+    );
+    expect(bars).toEqual([
+      ['no_route', 3],
+      ['destination_unavailable', 2],
+      ['duplicate_order', 1],
+    ]);
+  });
+
+  it('거부가 없으면 막대도 없다', () => {
+    expect(rejectionBars(tally())).toEqual([]);
+  });
+
+  /** 사유 어휘는 계약이다 — 서버 `RejectionTally` 필드와 1:1 이어야 한다. */
+  it('사유 7종이 전부 등재돼 있다', () => {
+    expect(REJECTION_REASONS).toHaveLength(7);
+    expect(new Set(REJECTION_REASONS).size).toBe(7);
+  });
+});
+
+describe('결과 표기', () => {
+  /** 취소는 고장이 아니라 우리가 시킨 것이다 — 빨강이면 조사할 일처럼 읽힌다. */
+  it('거부는 error, 취소는 warning', () => {
+    const accepted = (state: OrderProgress): OrderOutcome => ({
+      kind: 'accepted',
+      order_id: 'o1',
+      state,
+    });
+    expect(resultTone(accepted('rejected'))).toBe('error');
+    expect(resultTone(accepted('cancelled'))).toBe('warning');
+    expect(resultKey(accepted('rejected'))).toBe('rejected');
   });
 });
 

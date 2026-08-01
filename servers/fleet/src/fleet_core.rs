@@ -20,7 +20,7 @@ use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec};
+use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec, capability};
 use probe_host_interface::{
     HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
 };
@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionState};
-use crate::order::{Order, OrderSource, OrderSpec, OrderState};
+use crate::order::{CancelKind, Order, OrderSource, OrderSpec, OrderState, RejectionReason};
 use crate::order_manager::{OrderManager, OrderRecord, plan_missions};
 use crate::task::{Task, TaskState};
 
@@ -134,6 +134,15 @@ const PRODUCER: &str = "fleet";
 /// operator reads why it ended.
 const TERMINAL_ORDER_RETENTION: usize = 20;
 
+/// How many live (non-terminal) orders the fleet holds before refusing more
+/// (ADR-034 `QueueOverflow`).
+///
+/// A guard, not a capacity plan: too low and it refuses ordinary load, too high
+/// and it is not a guard at all. #123 watched a demo queue diverge to twelve
+/// missions on two robots — the point of the limit is that the upstream *hears*
+/// about that instead of the backlog growing silently.
+const MAX_LIVE_ORDERS: usize = 200;
+
 /// Summary of one tick's effects (observability / tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TickReport {
@@ -166,6 +175,11 @@ pub struct RobotInput {
     /// The robot's latest 2D position (metres) — used to snap to a route node
     /// and to compute zone occupancy for per-hop traffic.
     pub position: (f64, f64),
+    /// Whether `position` means anything yet (`agvPosition.localized`, A4-a).
+    /// A robot that has never localized is not standing at the origin; it is
+    /// nowhere the fleet can route from, which is why order admission checks it
+    /// (ADR-034 `PositionUnknown`).
+    pub localized: bool,
     /// Task events drained from the robot since the last tick.
     pub task_events: Vec<RobotTaskEvent>,
 }
@@ -606,11 +620,12 @@ impl FleetCore {
         self.orders.records()
     }
 
-    /// Drain the upstream system's pending orders and take them in.
+    /// Drain the upstream system's pending orders and take them in — or refuse
+    /// them, saying why (ADR-034).
     ///
     /// A failing upstream is logged and retried next tick: the tick must not
     /// stop because the system above us did.
-    fn intake_orders(&mut self) {
+    fn intake_orders(&mut self, inputs: &[RobotInput]) {
         let dt_ms = self.clock.tick_interval_ms();
         let polled = {
             let Some(host) = self.host.as_mut() else {
@@ -626,6 +641,7 @@ impl FleetCore {
             }
         };
         for host_order in polled {
+            let verdict = self.admit(&host_order, inputs);
             let HostOrder {
                 external_id,
                 origin,
@@ -638,6 +654,11 @@ impl FleetCore {
                 OrderSpec::new(origin, destination, payload_type).with_priority(priority);
             let order = Order::new(OrderSource::OrderSimulator, spec);
             let order_id = order.id();
+
+            if let Err(reason) = verdict {
+                self.refuse_order(order, &external_id, reason);
+                continue;
+            }
             match self.submit_order(order, external_id.clone()) {
                 Ok(_) => self.report_upstream(
                     &external_id,
@@ -650,6 +671,167 @@ impl FleetCore {
         }
     }
 
+    /// Judge an incoming order against the fleet's own world (ADR-034).
+    ///
+    /// The order of the checks is the meaning: what cannot be answered comes
+    /// first (no world → nothing else is knowable), then the request's own
+    /// properties, then the load guard, and only then the world queries that
+    /// cost something.
+    ///
+    /// Only the **upstream** path is judged. [`submit_order`](Self::submit_order)
+    /// stays unguarded: that is an operator or a test saying "take this", and
+    /// admission is the answer to "should we", not "can we".
+    fn admit(&self, order: &HostOrder, inputs: &[RobotInput]) -> Result<(), RejectionReason> {
+        let Some(world) = self.world.as_ref() else {
+            return Err(RejectionReason::FleetNotReady);
+        };
+        if inputs.is_empty() {
+            return Err(RejectionReason::FleetNotReady);
+        }
+        // A refused order was never taken, so re-issuing its id is the
+        // upstream's valid next move — only orders we took count as duplicates.
+        if self.orders.holds(&order.external_id) {
+            return Err(RejectionReason::DuplicateOrder);
+        }
+        if self.orders.live_count() >= MAX_LIVE_ORDERS {
+            return Err(RejectionReason::QueueOverflow);
+        }
+        // Either endpoint missing is the same fault: the order names a place
+        // this world does not have.
+        if world.graph.get_node(&order.origin).is_none()
+            || world.graph.get_node(&order.destination).is_none()
+        {
+            return Err(RejectionReason::DestinationUnavailable);
+        }
+        if world
+            .graph
+            .shortest_path(&order.origin, &order.destination)
+            .is_err()
+        {
+            return Err(RejectionReason::NoRoute);
+        }
+        if !inputs
+            .iter()
+            .any(|robot| robot.capabilities.has(capability::NAVIGATION))
+        {
+            return Err(RejectionReason::NoCapableRobot);
+        }
+        // Not "the robot for this order" — allocation has not happened yet.
+        // If nobody knows where they are, nobody can be routed from anywhere.
+        if !inputs.iter().any(|robot| robot.localized) {
+            return Err(RejectionReason::PositionUnknown);
+        }
+        Ok(())
+    }
+
+    /// Record a refused order, emit `OrderRejected`, and tell the upstream why.
+    ///
+    /// The row is kept rather than dropped: a refusal the operator cannot see
+    /// is indistinguishable from an order that never arrived. No `OrderReceived`
+    /// is emitted — the fleet never took ownership.
+    fn refuse_order(&mut self, order: Order, external_id: &str, reason: RejectionReason) {
+        let order_id = order.id();
+        self.orders.accept(order, external_id);
+        if let Err(e) = self.orders.reject(order_id, reason) {
+            tracing::warn!("order {external_id} could not be refused: {e}");
+            return;
+        }
+        let event = ProbeEvent::OrderRejected {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            reason: reason.name().to_string(),
+        };
+        self.append(event);
+
+        let sim_time_ms = self.clock.sim_time_ms();
+        self.send_report(&OrderStatusReport::rejected(
+            external_id,
+            order_id.as_uuid(),
+            reason.into(),
+            sim_time_ms,
+        ));
+    }
+
+    /// Drain the upstream's cancellations and act on them (ADR-034).
+    ///
+    /// Returns the `CancelTask` interrupts the I/O layer must deliver — a
+    /// withdrawn order whose robots keep driving is not withdrawn.
+    fn intake_cancellations(&mut self) -> Vec<InterruptIntent> {
+        let polled = {
+            let Some(host) = self.host.as_mut() else {
+                return Vec::new();
+            };
+            match host.poll_cancellations() {
+                Ok(ids) => ids,
+                Err(e) => {
+                    tracing::warn!("cancellation poll failed: {e}");
+                    return Vec::new();
+                }
+            }
+        };
+        let mut interrupts = Vec::new();
+        for external_id in polled {
+            // A cancellation for an order that is unknown or already finished is
+            // not an error: the upstream's view lags ours by design.
+            let Some((order_id, missions)) = self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.external_id() == external_id && !r.order().state().is_terminal())
+                .map(|r| (r.order().id(), r.missions().to_vec()))
+            else {
+                continue;
+            };
+            // Only the fleet knows whether a robot took the work: `mission_robot`
+            // holds the binding from the first dispatch onward. The order's own
+            // state cannot tell — intake plans and links in one call, so
+            // `Received` never lasts a tick.
+            let carrier = missions.iter().find_map(|m| self.mission_robot.get(m)).copied();
+            let kind = if carrier.is_some() {
+                CancelKind::InFlight
+            } else {
+                CancelKind::BeforeStart
+            };
+            if self.orders.cancel(order_id, kind).is_err() {
+                continue;
+            }
+            let event = ProbeEvent::OrderCancelled {
+                envelope: self.envelope(),
+                order_id: order_id.to_string(),
+                kind: kind.name().to_string(),
+                robot_id: carrier.map(|id| id.to_string()),
+            };
+            self.append(event);
+
+            // Planned-but-undispatched missions must go too, or the order is
+            // withdrawn while its work is still queued. The order is already
+            // terminal, so those missions resolving cannot re-resolve it into
+            // `Failed`.
+            for mission_id in missions {
+                match self.cancel_mission(mission_id.as_uuid()) {
+                    Ok(pairs) => {
+                        interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
+                            InterruptIntent {
+                                robot_id,
+                                interrupt: Interrupt::CancelTask { task_id },
+                            }
+                        }));
+                    }
+                    Err(e) => tracing::warn!("mission cancel for {external_id}: {e}"),
+                }
+            }
+
+            let sim_time_ms = self.clock.sim_time_ms();
+            self.send_report(&OrderStatusReport::cancelled(
+                &external_id,
+                order_id.as_uuid(),
+                kind.into(),
+                sim_time_ms,
+            ));
+        }
+        interrupts
+    }
+
     /// Report an order's state to the upstream system (best effort).
     fn report_upstream(
         &mut self,
@@ -659,14 +841,19 @@ impl FleetCore {
         detail: Option<String>,
     ) {
         let sim_time_ms = self.clock.sim_time_ms();
-        let Some(host) = self.host.as_mut() else {
-            return;
-        };
         let mut report =
             OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms);
         report.detail = detail;
-        if let Err(e) = host.report_status(&report) {
-            tracing::warn!("status report for {external_id} failed: {e}");
+        self.send_report(&report);
+    }
+
+    /// Hand one status report to the upstream; a dead link is logged, not fatal.
+    fn send_report(&mut self, report: &OrderStatusReport) {
+        let Some(host) = self.host.as_mut() else {
+            return;
+        };
+        if let Err(e) = host.report_status(report) {
+            tracing::warn!("status report for {} failed: {e}", report.external_id);
         }
     }
 
@@ -762,7 +949,10 @@ impl FleetCore {
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
-        self.intake_orders();
+        self.intake_orders(inputs);
+        // Withdrawals follow immediately: an order can arrive and be cancelled
+        // in the same tick, and the interrupts ride out with this tick's.
+        let cancel_interrupts = self.intake_cancellations();
 
         for input in inputs {
             for event in &input.task_events {
@@ -807,6 +997,7 @@ impl FleetCore {
 
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
+        interrupts.extend(cancel_interrupts);
 
         // Energy policy (TASK-104 Part D): advance in-flight charge cycles and
         // start new ones for idle low-`SoC` robots. Runs before allocation so a
@@ -1594,6 +1785,7 @@ impl FleetCore {
 mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
+    use probe_host_interface::{HostCancelKind, HostRejectionReason};
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
@@ -1684,6 +1876,7 @@ mod tests {
             tripped: false,
             battery: 1.0,
             position: (x, y),
+            localized: true,
             task_events: Vec::new(),
         }
     }
@@ -1795,6 +1988,7 @@ mod tests {
             tripped: false,
             battery,
             position: (x, y),
+            localized: true,
             task_events: events,
         }
     }
@@ -2161,6 +2355,207 @@ mod tests {
             host.status_of("MES-9").expect("status").state,
             probe_host_interface::HostOrderState::Processing
         );
+    }
+
+    // ── 수용 판정 · 취소 (ADR-034) ──────────────────────────────────────
+
+    /// Wire an intake buffer to a core and hand it one order.
+    fn with_upstream(core: &mut FleetCore, external_id: &str) -> crate::host_queue::QueuedHost {
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        host.submit(probe_host_interface::HostOrder::new(
+            external_id,
+            "M",
+            "B",
+            "pallet",
+        ));
+        host
+    }
+
+    /// The reason the upstream is told, after one tick.
+    fn refusal(host: &crate::host_queue::QueuedHost, external_id: &str) -> HostRejectionReason {
+        let report = host.status_of(external_id).expect("a verdict was reported");
+        assert_eq!(report.state, HostOrderState::Rejected);
+        report.reason.expect("a refusal names its reason")
+    }
+
+    /// The whole point of the slice: an order the fleet cannot carry is
+    /// **refused with a reason**, not dropped into a log line where the upstream
+    /// never learns of it.
+    #[test]
+    fn an_unroutable_order_is_refused_with_its_reason() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-NR");
+        // A world where M and B exist but nothing links them.
+        let nodes = vec![node("M", 10.0, 0.0), node("B", 20.0, 0.0)];
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &[]), Vec::new());
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(refusal(&host, "MES-NR"), HostRejectionReason::NoRoute);
+        assert_eq!(core.orders()[0].order().state(), OrderState::Rejected);
+        assert_eq!(
+            core.orders()[0].order().rejection(),
+            Some(RejectionReason::NoRoute)
+        );
+        let names = event_names(&core);
+        assert!(names.contains(&"OrderRejected"), "got {names:?}");
+        // Never received: the fleet did not take ownership, so saying it did
+        // would put a phantom arrival on the operator's timeline.
+        assert!(!names.contains(&"OrderReceived"));
+        assert!(core.missions().is_empty());
+    }
+
+    /// An order naming a place this world does not have.
+    #[test]
+    fn an_order_to_nowhere_is_refused() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-DU", "M", "PLATFORM-9", "pallet",
+        ));
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        assert_eq!(
+            refusal(&host, "MES-DU"),
+            HostRejectionReason::DestinationUnavailable
+        );
+    }
+
+    /// No robots at all is a different fault from an unroutable order, and the
+    /// operator's next move differs: bring the fleet up, not fix the layout.
+    #[test]
+    fn an_order_arriving_at_an_empty_fleet_is_refused() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-FNR");
+
+        core.begin_tick(&[]);
+        assert_eq!(refusal(&host, "MES-FNR"), HostRejectionReason::FleetNotReady);
+    }
+
+    /// `localized` finally has a consumer (A4-a): a robot that has never
+    /// reported is not standing at the origin, it is nowhere we can route from.
+    #[test]
+    fn an_order_is_refused_while_no_robot_knows_where_it_is() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-PU");
+        let mut unlocated = input(Uuid::new_v4(), 0.0, 0.0, true);
+        unlocated.localized = false;
+
+        core.begin_tick(&[unlocated]);
+        assert_eq!(refusal(&host, "MES-PU"), HostRejectionReason::PositionUnknown);
+    }
+
+    /// Re-issuing an id we already took is a duplicate; re-issuing one we
+    /// **refused** is not, because we never took it — that is exactly the
+    /// upstream's valid next move after a refusal (ADR-034).
+    #[test]
+    fn duplicates_count_taken_orders_but_not_refused_ones() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-D");
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(core.orders()[0].order().state(), OrderState::Processing);
+
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-D", "M", "B", "pallet",
+        ));
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(refusal(&host, "MES-D"), HostRejectionReason::DuplicateOrder);
+
+        // Now the same id after a refusal: the second row is refused, and a
+        // third submission of it must be judged on its merits, not as a copy.
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-D", "M", "B", "pallet",
+        ));
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(
+            refusal(&host, "MES-D"),
+            HostRejectionReason::DuplicateOrder,
+            "the first one is still live, so this is still a duplicate"
+        );
+    }
+
+    /// Withdrawing an order before any robot took it: the planned mission is
+    /// cancelled too, and nobody needs interrupting.
+    #[test]
+    fn cancelling_before_a_robot_takes_it_needs_no_interrupts() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-C1");
+        // Cancel arrives in the very same tick the order does — the upstream
+        // changed its mind faster than our tick period, which is normal.
+        host.cancel("MES-C1");
+
+        let decision = core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(core.orders()[0].order().state(), OrderState::Cancelled);
+        assert_eq!(
+            core.orders()[0].order().cancellation(),
+            Some(CancelKind::BeforeStart)
+        );
+        assert!(decision.interrupts.is_empty());
+        assert!(
+            core.missions().iter().all(|m| m.state().is_terminal()),
+            "a withdrawn order must not leave its work queued"
+        );
+        let report = host.status_of("MES-C1").expect("status");
+        assert_eq!(report.state, HostOrderState::Cancelled);
+        assert_eq!(report.cancel_kind, Some(HostCancelKind::BeforeStart));
+        assert!(event_names(&core).contains(&"OrderCancelled"));
+    }
+
+    /// A withdrawn order whose robot keeps driving is not withdrawn — the
+    /// cancel must reach the robot as an interrupt.
+    #[test]
+    fn cancelling_a_running_order_interrupts_its_robot() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-C2");
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let task = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        host.cancel("MES-C2");
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+
+        assert_eq!(
+            core.orders()[0].order().cancellation(),
+            Some(CancelKind::InFlight)
+        );
+        assert_eq!(decision.interrupts.len(), 1);
+        assert_eq!(decision.interrupts[0].robot_id, robot);
+        assert!(matches!(
+            decision.interrupts[0].interrupt,
+            Interrupt::CancelTask { task_id } if task_id == task
+        ));
+        // 이송에서 페이로드의 위치가 판단 기준이다 — 취소된 오더의 짐이 누구에게
+        // 실려 있는지를 이벤트가 직접 말해야 운영자가 찾아다니지 않는다.
+        assert!(
+            core.event_log().events().iter().any(|e| matches!(
+                e,
+                ProbeEvent::OrderCancelled { robot_id: Some(id), .. } if *id == robot.to_string()
+            )),
+            "취소 이벤트가 운반 로봇을 지목해야 한다"
+        );
+        // The mission's own resolution must not overwrite the cancelled order
+        // with a failure — the operator asked for this, it did not go wrong.
+        assert_eq!(core.orders()[0].order().state(), OrderState::Cancelled);
+    }
+
+    /// The upstream's view lags ours by design, so a late cancel is a normal
+    /// fact, not an error to report.
+    #[test]
+    fn a_cancellation_for_an_unknown_order_is_ignored() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        host.cancel("never-existed");
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        assert!(core.orders().is_empty());
+        assert!(host.status_of("never-existed").is_none());
     }
 
     /// 발행 모드 A produces the two legs the transport needs, in order.

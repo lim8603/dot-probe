@@ -289,6 +289,13 @@
           "mission_ids"
         ],
         "properties": {
+          "cancel_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`CancelKind` discriminant name — present exactly when `state` is\n`Cancelled`. Whether missions were already out changes what the operator\nshould go and check."
+          },
           "destination": {
             "type": "string",
             "description": "Drop-off location id."
@@ -323,6 +330,13 @@
             "format": "int32",
             "description": "Priority — higher is more urgent.",
             "minimum": 0
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`RejectionReason` discriminant name — present exactly when `state` is\n`Rejected` (ADR-034). A refused row that cannot say why sends the\noperator to the logs."
           },
           "source": {
             "type": "string",

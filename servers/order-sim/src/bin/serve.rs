@@ -25,17 +25,22 @@
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:51071` | Where the console reads `/state` |
 //! | `ORDER_SIM_SEED` | `1` | RNG seed for jitter (BR-004 determinism) |
 //! | `ORDER_SIM_RATE` | `1.0` | Speed multiplier — `10` runs a 10-min cycle in 1 min |
+//! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Share of publications withdrawn on purpose (배경 소음, ADR-034) |
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use probe_order_sim_server::http::{SharedRuntime, SnapshotSource, TokenVerifier};
 use probe_order_sim_server::{
-    DueOrder, Journal, OrderProgress, Outcome, Publication, ScheduleSet, SimSnapshot,
+    CancelInjector, CancelKind, DueOrder, Journal, OrderProgress, Outcome, Publication,
+    RejectionReason, ScheduleSet, SimSnapshot, StatusUpdate,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
-use probe_proto::order::{GetOrderStatusRequest, OrderState, SubmitOrderRequest};
+use probe_proto::order::{
+    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
+    RejectionReason as ProtoRejectionReason, SubmitOrderRequest,
+};
 
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
 const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:51061";
@@ -50,6 +55,10 @@ const RECONCILE_EVERY: u32 = 10;
 const RECONCILE_BATCH: usize = 50;
 /// Publications the console can scroll back through.
 const JOURNAL_CAP: usize = 200;
+/// Sim-ms window an injected withdrawal fires within, counted from publication.
+/// Wide enough to straddle dispatch: some land before a robot takes the order,
+/// some after, which is the only way one dial produces both kinds (ADR-034).
+const CANCEL_SPAN_MS: u64 = 30_000;
 /// Producer name stamped on every envelope.
 const PRODUCER: &str = "order-sim";
 
@@ -58,6 +67,7 @@ struct Runtime {
     schedules: ScheduleSet,
     journal: Journal,
     rate: f64,
+    cancel_rate: f64,
     elapsed_ms: u64,
 }
 
@@ -65,6 +75,7 @@ impl SnapshotSource for Runtime {
     fn snapshot(&self) -> SimSnapshot {
         SimSnapshot {
             rate: self.rate,
+            cancel_rate: self.cancel_rate,
             elapsed_ms: self.elapsed_ms,
             wall_time_ms: wall_time_ms(),
             schedules: self.schedules.views(self.elapsed_ms),
@@ -138,6 +149,15 @@ fn status_request(order_id: &str) -> GetOrderStatusRequest {
     }
 }
 
+/// A withdrawal — keyed by **our** identifier, since an order may be cancelled
+/// before the tick that mints a Probe id (ADR-034).
+fn cancel_request(external_id: &str) -> CancelOrderRequest {
+    CancelOrderRequest {
+        envelope: Some(envelope(external_id)),
+        external_id: external_id.to_string(),
+    }
+}
+
 fn envelope(correlation_id: &str) -> MessageEnvelope {
     MessageEnvelope {
         message_id: uuid::Uuid::new_v4().to_string(),
@@ -158,7 +178,51 @@ fn progress(state: i32) -> Option<OrderProgress> {
         OrderState::OrderCompleted => Some(OrderProgress::Completed),
         OrderState::OrderPartiallyCompleted => Some(OrderProgress::PartiallyCompleted),
         OrderState::OrderFailed => Some(OrderProgress::Failed),
+        OrderState::OrderRejected => Some(OrderProgress::Rejected),
+        OrderState::OrderCancelled => Some(OrderProgress::Cancelled),
     }
+}
+
+/// Map the refusal vocabulary onto ours (ADR-034). `UNSPECIFIED` — and anything
+/// this build does not know — becomes `None`: it counts as a refusal but not in
+/// the distribution, so a gap shows up as two numbers disagreeing.
+fn rejection_reason(raw: i32) -> Option<RejectionReason> {
+    match ProtoRejectionReason::try_from(raw).ok()? {
+        ProtoRejectionReason::RejectionFleetNotReady => Some(RejectionReason::FleetNotReady),
+        ProtoRejectionReason::RejectionDuplicateOrder => Some(RejectionReason::DuplicateOrder),
+        ProtoRejectionReason::RejectionQueueOverflow => Some(RejectionReason::QueueOverflow),
+        ProtoRejectionReason::RejectionDestinationUnavailable => {
+            Some(RejectionReason::DestinationUnavailable)
+        }
+        ProtoRejectionReason::RejectionNoRoute => Some(RejectionReason::NoRoute),
+        ProtoRejectionReason::RejectionNoCapableRobot => Some(RejectionReason::NoCapableRobot),
+        ProtoRejectionReason::RejectionPositionUnknown => Some(RejectionReason::PositionUnknown),
+        ProtoRejectionReason::RejectionUnspecified => None,
+    }
+}
+
+/// Map the withdrawal verdict onto ours. `UNSPECIFIED` becomes `None` — which
+/// is what every non-cancellation carries.
+fn cancel_kind(raw: i32) -> Option<CancelKind> {
+    match ProtoCancelKind::try_from(raw).ok()? {
+        ProtoCancelKind::CancelBeforeStart => Some(CancelKind::BeforeStart),
+        ProtoCancelKind::CancelInFlight => Some(CancelKind::InFlight),
+        ProtoCancelKind::Unspecified => None,
+    }
+}
+
+/// `ORDER_SIM_CANCEL_RATE`, defaulted to none.
+fn cancel_rate() -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(raw) = std::env::var("ORDER_SIM_CANCEL_RATE") else {
+        return Ok(0.0);
+    };
+    let rate: f64 = raw
+        .parse()
+        .map_err(|_| format!("ORDER_SIM_CANCEL_RATE must be 0.0–1.0, got `{raw}`"))?;
+    if !(0.0..=1.0).contains(&rate) || !rate.is_finite() {
+        return Err("ORDER_SIM_CANCEL_RATE must be between 0.0 and 1.0".into());
+    }
+    Ok(rate)
 }
 
 /// Everything the process needs before it can talk to anything.
@@ -232,14 +296,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
 
     let (schedules, rate, verifier) = configure()?;
+    let cancel_rate = cancel_rate()?;
     let url = std::env::var("FLEET_GRPC_URL").unwrap_or_else(|_| DEFAULT_FLEET_URL.to_string());
     let mut client = OrderServiceClient::connect(url.clone()).await?;
     banner(&schedules, &url, rate);
+    if cancel_rate > 0.0 {
+        println!("order-sim: cancel injection {}% of publications", cancel_rate * 100.0);
+    }
 
+    let mut injector = CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed()?);
     let runtime = Arc::new(Mutex::new(Runtime {
         schedules,
         journal: Journal::new(JOURNAL_CAP),
         rate,
+        cancel_rate,
         elapsed_ms: 0,
     }));
 
@@ -279,9 +349,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             "publish {external_id}: {} — {} → {}",
                             name, due.origin, due.destination
                         );
+                        injector.consider(&external_id, elapsed_ms);
                         Outcome::Accepted {
                             order_id: body.order_id,
                             state: OrderProgress::Received,
+                            reason: None,
+                            cancel_kind: None,
                         }
                     } else {
                         tracing::warn!("fleet refused {external_id}: {}", body.error_message);
@@ -309,6 +382,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 wall_time_ms: wall_time_ms(),
                 outcome,
             });
+        }
+
+        // Withdrawals ride every poll, not the reconcile cadence: a cancel that
+        // waits ten polls is a cancel the fleet acts on ten polls late, and the
+        // whole point of the injection is to hit a specific moment.
+        for external_id in injector.due(elapsed_ms) {
+            match client.cancel_order(cancel_request(&external_id)).await {
+                Ok(_) => println!("cancel {external_id}"),
+                Err(e) => tracing::warn!("cancel {external_id} failed: {e}"),
+            }
         }
 
         if ticks.is_multiple_of(RECONCILE_EVERY) {
@@ -342,8 +425,16 @@ async fn reconcile(
     for order_id in batch {
         match client.get_order_status(status_request(&order_id)).await {
             Ok(response) => {
-                if let Some(state) = progress(response.into_inner().state) {
-                    lock(runtime).journal.report(&order_id, state);
+                let body = response.into_inner();
+                if let Some(state) = progress(body.state) {
+                    lock(runtime).journal.report(
+                        &order_id,
+                        StatusUpdate {
+                            state,
+                            reason: rejection_reason(body.rejection_reason),
+                            cancel_kind: cancel_kind(body.cancel_kind),
+                        },
+                    );
                 }
             }
             Err(e) => tracing::debug!("status {order_id} unavailable: {e}"),

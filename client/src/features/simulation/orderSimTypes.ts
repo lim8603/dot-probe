@@ -10,17 +10,62 @@
 export type OrderOutcome =
   /** 아무도 판정하지 않았다(전송 실패). 거부와 **다른 것**이다. */
   | { kind: 'unreachable'; message: string }
-  /** 플릿이 답한 "아니오". */
+  /** 전송 시점에 플릿이 답한 "아니오"(요청 자체가 잘못됨). */
   | { kind: 'refused'; message: string }
-  | { kind: 'accepted'; order_id: string; state: OrderProgress };
+  | {
+      kind: 'accepted';
+      order_id: string;
+      state: OrderProgress;
+      /** `state === 'rejected'` 일 때의 사유(ADR-034). */
+      reason?: RejectionReason;
+      /**
+       * `state === 'cancelled'` 일 때 **로봇이 이미 가져갔는지**.
+       *
+       * 이송에서 페이로드의 위치가 다음 수를 가른다 — `in_flight` 는 짐이 어느
+       * 로봇 위에 있다는 뜻이고, `before_start` 는 출발지에 그대로라는 뜻이다.
+       */
+      cancel_kind?: CancelKind;
+    };
 
-/** 수용된 오더의 마지막 상태. `Rejected`/`Cancelled` 는 계약에 아직 없다. */
+/** 취소 시점 구분 — 판정은 플릿이 한다(우리는 우리 발신 시각만 안다). */
+export type CancelKind = 'before_start' | 'in_flight';
+
+/** 수용된 오더의 마지막 상태. */
 export type OrderProgress =
   | 'received'
   | 'processing'
   | 'completed'
   | 'partially_completed'
-  | 'failed';
+  | 'failed'
+  | 'rejected'
+  | 'cancelled';
+
+/**
+ * 플릿이 오더를 거부한 사유 7종(ADR-034).
+ *
+ * 판정자는 **플릿**이다 — 상위 시스템은 자기가 거부당할 확률을 정하지 않고
+ * 받는다. 거부를 *만드는* 것은 세계·로봇 조작이고(이월 B21), 여기 있는 것은
+ * 그 결과를 세는 어휘뿐이다.
+ */
+export type RejectionReason =
+  | 'fleet_not_ready'
+  | 'duplicate_order'
+  | 'queue_overflow'
+  | 'destination_unavailable'
+  | 'no_route'
+  | 'no_capable_robot'
+  | 'position_unknown';
+
+/** 분포 막대 순서 — 서버 `RejectionTally` 필드와 1:1. */
+export const REJECTION_REASONS: readonly RejectionReason[] = [
+  'destination_unavailable',
+  'no_route',
+  'no_capable_robot',
+  'position_unknown',
+  'queue_overflow',
+  'fleet_not_ready',
+  'duplicate_order',
+] as const;
 
 export interface ScheduleView {
   name: string;
@@ -56,10 +101,18 @@ export interface Tally {
   completed: number;
   partially_completed: number;
   failed: number;
+  rejected: number;
+  cancelled: number;
+  by_reason: RejectionTally;
 }
+
+/** 사유별 누적 거부 수 — 키는 `RejectionReason` 과 같다. */
+export type RejectionTally = Record<RejectionReason, number>;
 
 export interface SimSnapshot {
   rate: number;
+  /** 이번 실행이 일부러 취소하는 비율(0 = 없음). */
+  cancel_rate: number;
   elapsed_ms: number;
   wall_time_ms: number;
   schedules: ScheduleView[];
@@ -71,8 +124,29 @@ export interface SimSnapshot {
 export function inFlight(tally: Tally): number {
   return Math.max(
     0,
-    tally.accepted - tally.completed - tally.partially_completed - tally.failed,
+    tally.accepted -
+      tally.completed -
+      tally.partially_completed -
+      tally.failed -
+      tally.rejected -
+      tally.cancelled,
   );
+}
+
+/**
+ * 사유별 분포 — 0 인 사유는 빼고, 많은 순으로.
+ *
+ * `by_reason` 부재를 견딘다: 구버전 order-sim 이 붙었을 때 분포가 비는 것은
+ * 옳지만, 그 때문에 **화면 전체가 사라지는 것**은 옳지 않다(파생 하나가 배포
+ * 스큐로 콘솔을 백지로 만들면 안 된다).
+ */
+export function rejectionBars(tally: Tally): [RejectionReason, number][] {
+  const byReason = tally.by_reason ?? ({} as Partial<RejectionTally>);
+  return REJECTION_REASONS.map(
+    (reason) => [reason, byReason[reason] ?? 0] as [RejectionReason, number],
+  )
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
 }
 
 /**
@@ -140,8 +214,12 @@ export function resultTone(
     case 'completed':
       return 'success';
     case 'failed':
+    case 'rejected':
       return 'error';
     case 'partially_completed':
+    case 'cancelled':
+      // 취소는 고장이 아니라 **우리가 시킨 것**이다 — 빨강으로 칠하면 조사할
+      // 일처럼 읽힌다.
       return 'warning';
     default:
       return 'info';
@@ -166,17 +244,16 @@ export interface TallyCell {
 /**
  * 대조 6칸.
  *
- * 거부·취소는 **`OrderState` 에 아직 없다**(슬라이스 ②-b). 값을 0 으로 그리면
- * "거부가 한 건도 없었다"로 읽히는데, 사실은 **셀 수 없다**는 뜻이다 — 그래서
- * 숫자가 아니라 계약 부재를 표시한다. 실패는 반대다: `OrderFailed` 는 슬라이스
- * ①에서 이미 실발행되므로 진짜 0 이다.
+ * 여섯 칸 전부 실데이터다 — ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를 계약에
+ * 넣으면서 `*`(계약 준비 중) 두 자리가 사라졌다. `pending` 관용구는 남겨 둔다:
+ * 다음 칸(기한 초과 등)이 같은 자리를 쓴다.
  */
 export function tallyCells(tally: Tally): TallyCell[] {
   return [
     { key: 'published', value: tally.published },
     { key: 'accepted', value: tally.accepted },
-    { key: 'rejected', value: 0, pending: true },
-    { key: 'cancelled', value: 0, pending: true },
+    { key: 'rejected', value: tally.rejected },
+    { key: 'cancelled', value: tally.cancelled },
     { key: 'completed', value: tally.completed },
     { key: 'failed', value: tally.failed },
   ];

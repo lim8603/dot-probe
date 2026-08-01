@@ -148,6 +148,30 @@ pub enum ProbeEvent {
         order_id: String,
         error: String,
     },
+    /// The fleet refused an order at intake — it never started (ADR-034).
+    ///
+    /// Distinct from [`OrderFailed`](Self::OrderFailed): nothing moved, so the
+    /// payload is still where the upstream left it and re-issuing is a valid
+    /// next move.
+    OrderRejected {
+        envelope: EventEnvelope,
+        order_id: String,
+        /// `RejectionReason` discriminant name — one of a fixed vocabulary of
+        /// seven, never free text.
+        reason: String,
+    },
+    /// The upstream withdrew an order the fleet had taken (ADR-034).
+    OrderCancelled {
+        envelope: EventEnvelope,
+        order_id: String,
+        /// `CancelKind` discriminant name — whether a robot had taken the work.
+        kind: String,
+        /// The robot that was carrying it, when one was. **This is the payload's
+        /// location**: in a transport, where the goods physically are is what
+        /// the operator's next move turns on, and a withdrawn order that does
+        /// not name the carrier makes them go and look for it.
+        robot_id: Option<String>,
+    },
 }
 
 impl ProbeEvent {
@@ -176,7 +200,9 @@ impl ProbeEvent {
             | Self::WorldStateChanged { envelope, .. }
             | Self::OrderReceived { envelope, .. }
             | Self::OrderCompleted { envelope, .. }
-            | Self::OrderFailed { envelope, .. } => envelope,
+            | Self::OrderFailed { envelope, .. }
+            | Self::OrderRejected { envelope, .. }
+            | Self::OrderCancelled { envelope, .. } => envelope,
         }
     }
 
@@ -226,6 +252,8 @@ impl ProbeEvent {
             Self::OrderReceived { .. } => "OrderReceived",
             Self::OrderCompleted { .. } => "OrderCompleted",
             Self::OrderFailed { .. } => "OrderFailed",
+            Self::OrderRejected { .. } => "OrderRejected",
+            Self::OrderCancelled { .. } => "OrderCancelled",
         }
     }
 }
@@ -371,8 +399,19 @@ mod tests {
                 order_id: "O1".into(),
                 error: "cancelled".into(),
             },
+            ProbeEvent::OrderRejected {
+                envelope: env(),
+                order_id: "O1".into(),
+                reason: "NoRoute".into(),
+            },
+            ProbeEvent::OrderCancelled {
+                envelope: env(),
+                order_id: "O1".into(),
+                kind: "InFlight".into(),
+                robot_id: Some("R1".into()),
+            },
         ];
-        assert_eq!(events.len(), 22, "should cover all 22 variants");
+        assert_eq!(events.len(), 24, "should cover all 24 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
@@ -508,6 +547,17 @@ mod tests {
                 envelope: env(),
                 order_id: "o".into(),
                 error: "e".into(),
+            },
+            ProbeEvent::OrderRejected {
+                envelope: env(),
+                order_id: "o".into(),
+                reason: "FleetNotReady".into(),
+            },
+            ProbeEvent::OrderCancelled {
+                envelope: env(),
+                order_id: "o".into(),
+                kind: "BeforeStart".into(),
+                robot_id: None,
             },
         ];
         for event in &events {

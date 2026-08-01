@@ -21,7 +21,7 @@ use probe_fleet_interface::capability;
 use crate::error::FleetDomainError;
 use crate::ids::{MissionId, OrderId};
 use crate::mission::{Mission, MissionSpec};
-use crate::order::{Order, OrderState};
+use crate::order::{CancelKind, Order, OrderState, RejectionReason};
 use crate::task::{Task, TaskDag};
 
 /// Task type for a transport leg.
@@ -144,14 +144,63 @@ impl OrderManager {
         order_id: OrderId,
         missions: Vec<MissionId>,
     ) -> Result<(), FleetDomainError> {
-        let record = self
-            .records
-            .iter_mut()
-            .find(|r| r.order.id() == order_id)
-            .ok_or(FleetDomainError::OrderNotFound(order_id))?;
+        let record = self.record_mut(order_id)?;
         record.order.process()?;
         record.missions = missions;
         Ok(())
+    }
+
+    /// Refuse an order the fleet decided not to take (ADR-034).
+    ///
+    /// # Errors
+    /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
+    /// [`FleetDomainError::InvalidOrderTransition`] if it is not `Received`.
+    pub fn reject(
+        &mut self,
+        order_id: OrderId,
+        reason: RejectionReason,
+    ) -> Result<(), FleetDomainError> {
+        self.record_mut(order_id)?.order.reject(reason)
+    }
+
+    /// Withdraw an order at the upstream's request.
+    ///
+    /// # Errors
+    /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
+    /// [`FleetDomainError::InvalidOrderTransition`] if it is already terminal.
+    pub fn cancel(
+        &mut self,
+        order_id: OrderId,
+        kind: CancelKind,
+    ) -> Result<(), FleetDomainError> {
+        self.record_mut(order_id)?.order.cancel(kind)
+    }
+
+    /// Whether an order with this upstream identifier was **taken**.
+    ///
+    /// Refused orders do not count: the fleet never took ownership, so the
+    /// upstream re-issuing that identifier is a fresh request, not a duplicate.
+    #[must_use]
+    pub fn holds(&self, external_id: &str) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.external_id == external_id && r.order.state() != OrderState::Rejected)
+    }
+
+    /// How many held orders have not reached a terminal state.
+    #[must_use]
+    pub fn live_count(&self) -> usize {
+        self.records
+            .iter()
+            .filter(|r| !r.order.state().is_terminal())
+            .count()
+    }
+
+    fn record_mut(&mut self, order_id: OrderId) -> Result<&mut OrderRecord, FleetDomainError> {
+        self.records
+            .iter_mut()
+            .find(|r| r.order.id() == order_id)
+            .ok_or(FleetDomainError::OrderNotFound(order_id))
     }
 
     /// Record that a linked mission reached a terminal state.
