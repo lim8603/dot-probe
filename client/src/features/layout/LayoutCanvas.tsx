@@ -33,7 +33,7 @@ import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
 import OverviewMap from 'ol/control/OverviewMap';
 import Overlay from 'ol/Overlay';
-import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
+import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
 
@@ -78,6 +78,10 @@ export type CanvasTool =
  * 맵 크기와 무관하게 같은 여백이 남는다.
  */
 const FIT_MARGIN_PX = 28;
+
+/** 미니맵 상자 크기 — CSS 와 조망 해상도 계산이 같은 상수를 본다. */
+const MINIMAP_SIZE = { width: 168, height: 126 };
+const MINIMAP_INSET = 8;
 
 const MINIMAP_TIP_LABEL = '미니맵';
 const MINIMAP_COLLAPSE_LABEL = '미니맵 접기';
@@ -302,10 +306,54 @@ function hatchFill(color: string): CanvasPattern | string {
 }
 
 /** 점 라벨 — 마커 아래에 붙는다. */
-function pointLabel(text: string | undefined, color: string): Text | undefined {
+function pointLabel(text: string | undefined, color: string, offsetY = 16): Text | undefined {
   return text
-    ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY: 16 })
+    ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY })
     : undefined;
+}
+
+/**
+ * 로봇 마커 = 상태색 원판 + 헤딩 화살촉 (시안 `AppShell.dc.html` `navArrow` 원문).
+ *
+ * SVG `Icon` 인 이유: `RegularShape` 로는 오목 다각형을 못 만든다. 캔버스가 아니라
+ * data URI 인 이유: OL `IconImage` 캐시가 `src` 문자열로 키를 잡아서, 캔버스를
+ * 넘기면 로봇마다 프레임마다 이미지가 새로 생긴다. width/height 를 명시하는
+ * 이유: 고유 크기가 없으면 브라우저가 300×150 으로 래스터화한다.
+ */
+const ROBOT_ARROW_PATH =
+  'M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z';
+const ROBOT_ARROW_INTRINSIC = 48;
+const ROBOT_ARROW_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_ARROW_INTRINSIC}" height="${ROBOT_ARROW_INTRINSIC}" ` +
+    `viewBox="0 0 24 24"><path d="${ROBOT_ARROW_PATH}" fill="#fff"/></svg>`,
+)}`;
+
+/**
+ * 원판 아이콘 — 상태색 채움 + 흰 테두리 + 그림자, 선택 시 바깥 후광 링.
+ * 그림자·링은 `CircleStyle` 로 못 그려(CSS box-shadow 문법) SVG 로 그린다.
+ * 격자는 44 로 고정하고 반지름만 바꾼다 — 배율이 하나여야 앵커가 안 어긋난다.
+ */
+const ROBOT_DISC_GRID = 44;
+const discSrcCache = new Map<string, string>();
+function robotDiscSrc(fill: string, edge: string, ring: string | null, radius: number): string {
+  const key = `${fill}|${edge}|${ring ?? ''}|${radius}`;
+  const cached = discSrcCache.get(key);
+  if (cached) return cached;
+  const c = ROBOT_DISC_GRID / 2;
+  const halo = ring
+    ? `<circle cx="${c}" cy="${c}" r="${radius + 2.5}" fill="none" stroke="${ring}" stroke-width="3"/>`
+    : '';
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_DISC_GRID * 2}" height="${ROBOT_DISC_GRID * 2}" ` +
+    `viewBox="0 0 ${ROBOT_DISC_GRID} ${ROBOT_DISC_GRID}">` +
+    `<defs><filter id="d" x="-50%" y="-50%" width="200%" height="200%">` +
+    `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#000" flood-opacity="0.28"/>` +
+    `</filter></defs>${halo}` +
+    `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2" filter="url(#d)"/>` +
+    `</svg>`;
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  discSrcCache.set(key, src);
+  return src;
 }
 
 export default function LayoutCanvas({
@@ -483,6 +531,13 @@ export default function LayoutCanvas({
     // 겹치는데, 겹침을 위치로 피하려 하면 어느 자리로 옮겨도 다른 대상과 겹친다.
     // 지도 도구의 표준 관용구대로 **사용자가 치울 수 있게** 하고 그 선택을
     // 기억한다.
+    // 미니맵은 항상 현장 전체를 본다. OL 기본은 조망 뷰를 본 지도 줌의 약 2.6배로
+    // 계속 다시 맞춰(`validateExtent_`/`resetExtent_`) 확대할수록 같이 확대된다.
+    // 사설 메서드를 덮는 대신 허용 해상도를 값 하나로 제약해 고정한다.
+    const minimapFitResolution = Math.max(
+      (viewExtent[2] - viewExtent[0]) / (MINIMAP_SIZE.width - MINIMAP_INSET * 2),
+      (viewExtent[3] - viewExtent[1]) / (MINIMAP_SIZE.height - MINIMAP_INSET * 2),
+    );
     const minimap = new OverviewMap({
       collapsed: readMinimapCollapsed(),
       collapsible: true,
@@ -497,7 +552,12 @@ export default function LayoutCanvas({
         new VectorLayer({ source: sources.background }),
         new VectorLayer({ source: sources.zones }),
       ],
-      view: new View({ projection, resolutions }),
+      view: new View({
+        projection,
+        resolutions: [minimapFitResolution],
+        extent: viewExtent,
+        showFullExtent: true,
+      }),
     });
 
     const handlesLayer = new VectorLayer({ source: sources.handles });
@@ -584,6 +644,26 @@ export default function LayoutCanvas({
     };
     minimapButton?.addEventListener('click', onMinimapToggle);
     syncMinimapButton();
+
+    // 빈 곳 클릭 → 그 지점으로 이동. OL 기본은 뷰포트 상자 드래그뿐이다.
+    const minimapCanvasArea = container.querySelector<HTMLElement>(
+      '.ol-overviewmap .ol-overviewmap-map',
+    );
+    const onMinimapJump = (event: PointerEvent) => {
+      // 상자 위 클릭은 OL 드래그 경로에 맡긴다 — 가로채면 드래그가 점프가 된다.
+      if (!(event.target instanceof Element) || event.target.closest('.ol-overviewmap-box')) {
+        return;
+      }
+      const ovmap = minimap.getOverviewMap();
+      const rect = ovmap.getTargetElement()?.getBoundingClientRect();
+      if (!rect) return;
+      const coordinate = ovmap.getCoordinateFromPixel([
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      ]);
+      if (coordinate) map.getView().animate({ center: coordinate, duration: 250 });
+    };
+    minimapCanvasArea?.addEventListener('pointerdown', onMinimapJump);
 
     // 팝업은 OL Overlay 가 위치를 잡는다 — 팬/줌/로봇 이동에 React 를 끌어들이지
     // 않고 대상에 붙어 있다. `stopEvent` 로 팝업 안 클릭이 지도 클릭(=선택 해제)
@@ -730,6 +810,7 @@ export default function LayoutCanvas({
       }
       resizeObserver.disconnect();
       minimapButton?.removeEventListener('click', onMinimapToggle);
+      minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
       container.removeEventListener('mouseleave', leave);
       map.setTarget(undefined);
       map.dispose();
@@ -909,28 +990,29 @@ export default function LayoutCanvas({
       // 시드 pose 는 "아직 실측이 없다"는 뜻이라 반투명으로 낮춰 그린다.
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
-      // 네비형 마커 (B11, Master 지시): 상태색 원판 + 헤딩 화살촉. 방향이
-      // 마커의 1급 정보다 — 관제에서 "어디를 보고 있는가"가 곧 다음 움직임이다.
+      const dark = theme.palette.mode === 'dark';
+      // 치수·색 전부 시안 원문.
+      const discSize = selected ? 26 : 21;
+      const arrowSize = selected ? 15 : 12;
+      const discSrc = robotDiscSrc(
+        color,
+        dark ? 'rgba(255,255,255,.92)' : '#fff',
+        selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
+        discSize / 2,
+      );
       return [
         new Style({
-          image: new CircleStyle({
-            radius: selected ? 13 : 10,
-            fill: new Fill({ color }),
-            stroke: new Stroke({
-              color: selected ? theme.palette.primary.main : theme.palette.background.paper,
-              width: selected ? 3 : 2,
-            }),
-          }),
-          text: pointLabel(marker.label, color),
+          // 격자를 2배로 래스터화했으므로 1 격자단위 = 1 CSS px.
+          image: new Icon({ src: discSrc, scale: 0.5 }),
+          text: pointLabel(marker.label, color, selected ? 20 : 18),
         }),
         new Style({
-          image: new RegularShape({
-            points: 3,
-            radius: selected ? 6.5 : 5,
-            // RegularShape 의 rotation 은 시계방향, theta 는 반시계 —
-            // 삼각형 꼭짓점이 +90° 를 보므로 링크 화살표와 같게 보정한다.
+          image: new Icon({
+            src: ROBOT_ARROW_SRC,
+            scale: arrowSize / ROBOT_ARROW_INTRINSIC,
+            // theta 는 수학 CCW, Icon rotation 은 시계방향 + 도형이 북향.
             rotation: Math.PI / 2 - marker.theta,
-            fill: new Fill({ color: theme.palette.common.white }),
+            rotateWithView: true,
           }),
         }),
       ];
@@ -1490,25 +1572,32 @@ export default function LayoutCanvas({
         inset: 0,
         cursor: crosshair ? 'crosshair' : 'default',
         bgcolor: theme.palette.mode === 'dark' ? '#181c1f' : '#eef1f4',
-        // 미니맵(OverviewMap) — 좌하단 고정, 시안 문법.
+        // 미니맵(OverviewMap) — 좌하단 고정, 시안 문법. 경계는 라운드+그림자만.
         '& .ol-overviewmap': {
           left: 12,
           bottom: `${12 + bottomClearance}px`,
-          border: 1,
-          borderColor: 'divider',
-          borderRadius: 1,
+          borderRadius: 1.5,
           overflow: 'hidden',
           bgcolor: 'background.paper',
-          boxShadow: 2,
+          boxShadow: 3,
         },
-        '& .ol-overviewmap .ol-overviewmap-map': { width: 168, height: 126 },
+        '& .ol-overviewmap .ol-overviewmap-map': {
+          width: MINIMAP_SIZE.width,
+          height: MINIMAP_SIZE.height,
+          // ol.css 가 여기에 1px 테두리를 준다 — 지우지 않으면 라운드 컨테이너
+          // 안에서 모서리만 잘린 사각 테두리가 남는다.
+          border: 0,
+          cursor: 'pointer',
+        },
         // 접기 토글 (이월 A6) — 펼침일 때는 미니맵 좌하단 모서리에 겹쳐 앉고
         // (ol.css 가 `position: absolute` 를 준다), 접히면 이 버튼만 남는다.
+        // 모서리에 붙이면 둥근 모서리를 잘라먹어 프레임이 끊겨 보인다 — 안쪽으로
+        // 물리고 자기 그림자를 준다.
         '& .ol-overviewmap button': {
           display: 'block',
           width: 22,
           height: 22,
-          m: '2px',
+          m: '6px',
           p: 0,
           border: 0,
           borderRadius: 1,
@@ -1517,7 +1606,8 @@ export default function LayoutCanvas({
           fontSize: 13,
           lineHeight: '22px',
           color: 'text.secondary',
-          bgcolor: alpha(theme.palette.background.paper, 0.88),
+          bgcolor: alpha(theme.palette.background.paper, 0.92),
+          boxShadow: 1,
           '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
           '&:focus-visible': {
             outline: `2px solid ${theme.palette.primary.main}`,
@@ -1532,14 +1622,23 @@ export default function LayoutCanvas({
           bgcolor: 'transparent',
         },
         '& .ol-overviewmap.ol-collapsed button': {
+          m: 0,
           bgcolor: 'background.paper',
           boxShadow: 2,
         },
         // 팝업은 미니맵·툴바 위다 — 좌하단 대상(원점의 로봇)을 고르면 팝업 아래
         // 절반이 미니맵에 덮여 "연결" 행이 사라졌다.
         '& .ol-overlay-container': { zIndex: 3 },
+        // 뷰포트 상자 — 바깥 흰 링이 있어야 어두운 도면선 위에서 경계가 산다.
         '& .ol-overviewmap-box': {
-          border: `1.5px solid ${theme.palette.primary.main}`,
+          borderRadius: '4px',
+          border: `1px solid ${alpha(theme.palette.primary.main, 0.9)}`,
+          backgroundColor: alpha(theme.palette.primary.main, 0.12),
+          boxShadow: `0 0 0 1px ${alpha(theme.palette.background.paper, 0.75)}, 0 2px 6px ${alpha('#000', 0.3)}`,
+          cursor: 'move',
+          // 깊게 확대하면 몇 px 로 줄어 사라진다 (min-* 가 OL 인라인 크기를 이긴다)
+          minWidth: 14,
+          minHeight: 14,
         },
         // 배경 타일은 한 벌만 렌더된다(콘텐츠 해시가 테마별로 갈리면 안 된다).
         // 어두운 테마에서는 그 한 벌을 반전해 어두운 바닥 위에서도 읽히게 한다.

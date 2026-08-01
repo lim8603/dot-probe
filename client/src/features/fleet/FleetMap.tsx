@@ -257,10 +257,17 @@ export default function FleetMap({
     return [
       {
         key: 'robot' as const,
+        // 캔버스 마커와 **같은 도형**이라야 범례가 범례 노릇을 한다 — 원판 +
+        // 시안 `navArrow` 화살촉(#121: 종전 글리프는 정삼각형이었다).
         glyph: svg(
           <>
             <circle cx={12} cy={6} r={5.4} fill={primary} stroke="#fff" strokeWidth={1.2} />
-            <path d="M12 2.9 15.1 9.6 12 8.1 8.9 9.6z" fill="#fff" transform="rotate(45 12 6)" />
+            <g transform="rotate(45 12 6) translate(12 6) scale(0.27) translate(-12 -12)">
+              <path
+                d="M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z"
+                fill="#fff"
+              />
+            </g>
           </>,
         ),
       },
