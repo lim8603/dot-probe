@@ -145,6 +145,7 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
             robots: vec![],
             events: vec![],
             missions: vec![],
+            orders: vec![],
             zones: vec![],
             chargers: vec![],
         })

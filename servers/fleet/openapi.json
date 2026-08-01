@@ -180,6 +180,7 @@
           "robots",
           "events",
           "missions",
+          "orders",
           "zones",
           "chargers"
         ],
@@ -204,6 +205,13 @@
               "$ref": "#/components/schemas/MissionLive"
             },
             "description": "Missions that are still running (`fleet.missions`)."
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderLive"
+            },
+            "description": "Orders the fleet is carrying, plus the most recently resolved ones\n(TASK-066 ①). Empty when no upstream system is wired."
           },
           "robots": {
             "type": "array",
@@ -263,6 +271,66 @@
             "format": "int32",
             "description": "Total tasks in the DAG.",
             "minimum": 0
+          }
+        }
+      },
+      "OrderLive": {
+        "type": "object",
+        "description": "One order the fleet is carrying, as the console's 오더 lane lists it\n(TASK-066 ①).\n\nCarries the upstream's own identifier alongside the Probe id: an operator\nreading this row is usually about to answer a question that arrived in the\nupstream system's vocabulary, and a row that cannot be matched to that\nquestion is a row they cannot use.",
+        "required": [
+          "order_id",
+          "external_id",
+          "source",
+          "state",
+          "origin",
+          "destination",
+          "payload_type",
+          "priority",
+          "mission_ids"
+        ],
+        "properties": {
+          "destination": {
+            "type": "string",
+            "description": "Drop-off location id."
+          },
+          "external_id": {
+            "type": "string",
+            "description": "The upstream system's own identifier."
+          },
+          "mission_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Missions this order was converted into (the console joins them against\n`missions` to show progress without the server pre-aggregating it)."
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Probe-issued order id."
+          },
+          "origin": {
+            "type": "string",
+            "description": "Pickup location id."
+          },
+          "payload_type": {
+            "type": "string",
+            "description": "Payload type identifier."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Priority — higher is more urgent.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "`OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`)."
+          },
+          "state": {
+            "type": "string",
+            "description": "`OrderState` discriminant name."
           }
         }
       },

@@ -31,8 +31,15 @@ import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import { localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
-import { missionIsActive, robotLabel, severityOf, type FeedFilter } from './fleetSlice';
-import type { FleetEvent, MissionLive, Robot, RobotStatus } from './fleetTypes';
+import {
+  missionIsActive,
+  orderIsAssigned,
+  orderIsOpen,
+  robotLabel,
+  severityOf,
+  type FeedFilter,
+} from './fleetSlice';
+import type { FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 오더 · 미션 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -74,8 +81,6 @@ interface Stat {
   value: number;
   /** `chip` = 그 레인으로 이동 / `status` = 2차 필터 토글 / null = 표시만. */
   action: { kind: 'chip'; to: FeedFilter } | { kind: 'status'; value: string } | null;
-  /** 시안엔 있으나 서버 계약이 아직 못 채우는 칸 — 라벨에 `*` (이월 A8 관용구). */
-  pending?: boolean;
   tone?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'muted';
 }
 
@@ -94,6 +99,8 @@ export interface OperationsPanelProps {
   /** 전체 로봇 — 통계 행의 상태 분포용. */
   allRobots: Robot[];
   missions: MissionLive[];
+  /** 오더 (TASK-066 ①) — 오더 탭 stats 의 원천. */
+  orders: OrderLive[];
   unreadAlarms: number;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
@@ -133,6 +140,7 @@ export default function OperationsPanel({
   robots,
   allRobots,
   missions,
+  orders,
   unreadAlarms,
   selectedRobotId,
   onSelectRobot,
@@ -145,7 +153,7 @@ export default function OperationsPanel({
   toWall,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
-  const { t: tCommon } = useTranslation('common');
+
   const isRoster = filter === 'robot';
 
   // 타임라인 한 줄 메시지의 재료 (#119) — "누가"는 로스터의 serial 로 푼다.
@@ -186,23 +194,24 @@ export default function OperationsPanel({
           { key: 'running', label: t('stats.inProgress'), value: missions.filter(missionIsActive).length, action: null, tone: 'primary' },
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
-      case 'order':
-        // 시안대로 배정됨/미배정 두 칸. 값은 0 고정 — Fleet 이 `Order` 를 런타임에서
-        // 만들지 않고 `FleetUpdate` 에 `orders` 가 없다. 시뮬레이터가 축을 열면
-        // `Processing`/`Received` 집계로 바뀌고 `pending` 이 걷힌다.
+      case 'order': {
+        // 배정됨 = 미션이 붙은 오더(`Processing`) · 미배정 = 접수만 된 것(`Received`).
+        // #121·#122 의 `*` 는 여기서 걷혔다 — 오더 축이 실데이터를 갖는다(TASK-066 ①).
+        const open = orders.filter(orderIsOpen);
         return [
-          { key: 'assigned', label: t('stats.assigned'), value: 0, action: null, tone: 'success', pending: true },
-          { key: 'unassigned', label: t('stats.unassigned'), value: 0, action: null, tone: 'error', pending: true },
+          { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
+          { key: 'unassigned', label: t('stats.unassigned'), value: open.filter((o) => !orderIsAssigned(o)).length, action: null, tone: 'error' },
         ];
+      }
       default:
         return [
-          { key: 'order', label: t('stats.orders'), value: lane('Order'), action: { kind: 'chip', to: 'order' } },
+          { key: 'order', label: t('stats.orders'), value: orders.filter(orderIsOpen).length, action: { kind: 'chip', to: 'order' } },
           { key: 'mission', label: t('stats.missions'), value: missions.length, action: { kind: 'chip', to: 'mission' } },
           { key: 'robot', label: t('stats.robots'), value: allRobots.length, action: { kind: 'chip', to: 'robot' } },
           { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, t]);
+  }, [filter, allEvents, allRobots, missions, orders, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // 알람 레인의 주 액션만 실제로 동작한다 — 나머지(오더/미션/로봇 추가)는 이
@@ -426,13 +435,6 @@ export default function OperationsPanel({
         ))}
       </Box>
 
-      {/* `*` 는 장식이라 뜻은 글이 진다 (이월 A8 관용구) */}
-      {stats.some((s) => s.pending) && (
-        <Typography sx={{ px: 2, pb: 1.25, fontSize: 10.5, color: 'text.disabled', lineHeight: 1.4 }}>
-          {tCommon('pendingContract.legend')}
-        </Typography>
-      )}
-
       {/* hidden-ahead 배너 (시안) — 되감기 중, 재생 시점 이후 이벤트가 있을 때만.
           피드가 짧아진 이유를 화면이 말하지 않으면 "이벤트가 사라졌다"로 읽힌다. */}
       {rewindAt && hiddenAhead > 0 && (
@@ -581,7 +583,6 @@ function StatBox({
       </Typography>
       <Typography noWrap sx={{ fontSize: 10.5, color: 'text.disabled', maxWidth: '100%' }}>
         {stat.label}
-        {stat.pending && <Box component="span" aria-hidden sx={{ ml: 0.25 }}>*</Box>}
       </Typography>
     </Box>
   );

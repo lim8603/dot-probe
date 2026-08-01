@@ -380,6 +380,36 @@ pub struct MissionLive {
     pub completed_tasks: u32,
 }
 
+/// One order the fleet is carrying, as the console's 오더 lane lists it
+/// (TASK-066 ①).
+///
+/// Carries the upstream's own identifier alongside the Probe id: an operator
+/// reading this row is usually about to answer a question that arrived in the
+/// upstream system's vocabulary, and a row that cannot be matched to that
+/// question is a row they cannot use.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct OrderLive {
+    /// Probe-issued order id.
+    pub order_id: Uuid,
+    /// The upstream system's own identifier.
+    pub external_id: String,
+    /// `OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`).
+    pub source: String,
+    /// `OrderState` discriminant name.
+    pub state: String,
+    /// Pickup location id.
+    pub origin: String,
+    /// Drop-off location id.
+    pub destination: String,
+    /// Payload type identifier.
+    pub payload_type: String,
+    /// Priority — higher is more urgent.
+    pub priority: u32,
+    /// Missions this order was converted into (the console joins them against
+    /// `missions` to show progress without the server pre-aggregating it).
+    pub mission_ids: Vec<Uuid>,
+}
+
 /// One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
 /// §3.2.1). Only zones with an occupant or a reservation ride the frame — an
 /// absent zone id means "empty", so the per-tick payload stays proportional to
@@ -424,6 +454,9 @@ pub struct FleetUpdate {
     pub events: Vec<FleetEvent>,
     /// Missions that are still running (`fleet.missions`).
     pub missions: Vec<MissionLive>,
+    /// Orders the fleet is carrying, plus the most recently resolved ones
+    /// (TASK-066 ①). Empty when no upstream system is wired.
+    pub orders: Vec<OrderLive>,
     /// Occupied/reserved zones this tick (B11). Empty when no world is
     /// configured.
     pub zones: Vec<ZoneLive>,

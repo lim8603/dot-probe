@@ -334,6 +334,21 @@ impl FleetRuntime {
         self.core.register_charger(charger);
     }
 
+    /// Wire the upstream system this fleet takes orders from (ADR-006 §1.7).
+    #[must_use]
+    pub fn with_host(
+        mut self,
+        host: Box<dyn probe_host_interface::HostInterfacePort>,
+    ) -> Self {
+        self.core.set_host(host);
+        self
+    }
+
+    /// Wire (or replace) the upstream system in place.
+    pub fn set_host(&mut self, host: Box<dyn probe_host_interface::HostInterfacePort>) {
+        self.core.set_host(host);
+    }
+
     /// Set the energy-policy `SoC` thresholds (charge at/below `low_soc`, stop at
     /// `target_soc`).
     #[must_use]
@@ -456,6 +471,12 @@ impl FleetRuntime {
         self.core.missions()
     }
 
+    /// Orders the fleet is carrying (plus recently resolved ones).
+    #[must_use]
+    pub fn orders(&self) -> &[crate::order_manager::OrderRecord] {
+        self.core.orders()
+    }
+
     /// The recorded event log.
     #[must_use]
     pub fn event_log(&self) -> &EventLog {
@@ -531,6 +552,18 @@ impl FleetRuntime {
     /// Returns the domain error if the mission cannot transition to `Running`.
     pub fn submit_mission(&mut self, mission: Mission) -> Result<(), crate::FleetDomainError> {
         self.core.submit_mission(mission)
+    }
+
+    /// Accept an upstream order, converting it to missions (TASK-066 ①).
+    ///
+    /// # Errors
+    /// Propagates the domain error if conversion or mission start fails.
+    pub fn submit_order(
+        &mut self,
+        order: crate::order::Order,
+        external_id: impl Into<String>,
+    ) -> Result<Vec<crate::ids::MissionId>, crate::FleetDomainError> {
+        self.core.submit_order(order, external_id)
     }
 
     /// Cancel an active mission (ADR-015 §10), interrupting (`CancelTask`) any

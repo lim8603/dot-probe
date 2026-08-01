@@ -76,6 +76,7 @@ export default function FleetView() {
   const wallTimeMs = useAppSelector((s) => s.fleet.wallTimeMs);
   const timeline = useAppSelector((s) => s.fleet.timeline);
   const missions = useAppSelector((s) => s.fleet.missions);
+  const orders = useAppSelector((s) => s.fleet.orders);
   const unreadAlarms = useAppSelector((s) => s.fleet.unreadAlarms);
   const feedFilter = useAppSelector((s) => s.fleet.feedFilter);
   const statusFilter = useAppSelector((s) => s.fleet.statusFilter);
@@ -189,6 +190,9 @@ export default function FleetView() {
   const displayZones = frame ? frame.update.zones : liveZones;
   const displayChargers = frame ? frame.update.chargers : liveChargers;
   const displayMissions = frame ? frame.update.missions : missions;
+  // 되감기 중에는 오더도 그 시점 프레임을 읽는다. 프레임이 오더를 싣기 전에
+  // 기록된 창은 `orders` 가 없으므로 빈 배열로 접는다 (과거 프레임 호환).
+  const displayOrders = frame ? (frame.update.orders ?? []) : orders;
 
   // 되감기 피드 — 재생 시점까지의 이벤트(최신순). 초과분은 "아직 일어나지
   // 않음" 배너의 숫자가 된다(시안 hidden-ahead).
@@ -563,6 +567,7 @@ export default function FleetView() {
             robots={visibleRobots}
             allRobots={displayRobots}
             missions={displayMissions}
+            orders={displayOrders}
             unreadAlarms={unreadAlarms}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}

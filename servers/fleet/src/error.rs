@@ -59,4 +59,8 @@ pub enum FleetDomainError {
     /// A mission referenced by id (e.g. `CancelMission`) is not active.
     #[error("mission not found: {0}")]
     MissionNotFound(crate::ids::MissionId),
+
+    /// An order referenced by id is not held by the order manager.
+    #[error("order not found: {0}")]
+    OrderNotFound(crate::ids::OrderId),
 }

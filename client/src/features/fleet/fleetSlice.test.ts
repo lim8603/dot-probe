@@ -22,13 +22,15 @@ import reducer, {
   rewindWindowLoaded,
   seedPoseCleared,
   seedPoseSet,
+  orderIsAssigned,
+  orderIsOpen,
   statusFilterToggled,
   timelineCleared,
   TIMELINE_LIMIT,
   TRAIL_LIMIT,
   type FleetState,
 } from './fleetSlice';
-import type { FleetEvent, FleetUpdate } from './fleetTypes';
+import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
 
 const ROBOT = 'robot-1';
 
@@ -68,6 +70,7 @@ function update(
     ],
     events: [],
     missions: [],
+    orders: [],
     zones: [],
     chargers: [],
   };
@@ -159,7 +162,7 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     // livePose 로 판별하면 이 로봇은 seed-only 와 구분되지 않아 영원히 남는다.
     let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
     expect(robot(state, ROBOT)).toBeDefined();
-    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], zones: [], chargers: [] }));
+    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], orders: [], zones: [], chargers: [] }));
     expect(robot(state, ROBOT)).toBeUndefined();
   });
 
@@ -470,5 +473,42 @@ describe('fleet slice — Live Rewind (B11 슬라이스 2)', () => {
     expect(state.rewind.showEventMarks).toBe(false);
     state = reducer(state, rewindExited());
     expect(state.rewind.showEventMarks).toBe(false);
+  });
+});
+
+describe('오더 (TASK-066 ①)', () => {
+  function order(state: string): OrderLive {
+    return {
+      order_id: '11111111-1111-4111-8111-111111111111',
+      external_id: 'OSIM-000001',
+      source: 'OrderSimulator',
+      state,
+      origin: 'N-WH-N',
+      destination: 'N-SHIP',
+      payload_type: 'pallet',
+      priority: 0,
+      mission_ids: [],
+    };
+  }
+
+  it('프레임의 오더는 매 틱 전량 교체된다 (상태이지 이벤트가 아니다)', () => {
+    let state = reducer(undefined, connectionStatusChanged('connected'));
+    state = reducer(state, fleetUpdateReceived({ ...update(1, 0, 0), orders: [order('Received')] }));
+    expect(state.orders).toHaveLength(1);
+    state = reducer(state, fleetUpdateReceived({ ...update(2, 0, 0), orders: [] }));
+    expect(state.orders).toHaveLength(0);
+  });
+
+  it('열린 오더만 센다 — 종결분은 화면에 잠시 남아도 집계에서 빠진다', () => {
+    const open = [order('Received'), order('Processing')];
+    const closed = [order('Completed'), order('PartiallyCompleted'), order('Failed')];
+    expect([...open, ...closed].filter(orderIsOpen)).toHaveLength(2);
+  });
+
+  it('배정됨 = 미션이 붙은 것(Processing), 미배정 = 접수만 된 것(Received)', () => {
+    expect(orderIsAssigned(order('Processing'))).toBe(true);
+    expect(orderIsAssigned(order('Received'))).toBe(false);
+    // 종결분은 배정 여부를 묻는 대상이 아니다 — orderIsOpen 이 먼저 걸러 낸다.
+    expect(orderIsAssigned(order('Completed'))).toBe(false);
   });
 });

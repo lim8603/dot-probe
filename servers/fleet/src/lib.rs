@@ -10,7 +10,9 @@
 //! - **Task** ([`Task`], [`TaskState`], [`TaskDag`]) — the minimal unit of
 //!   execution and its acyclic dependency graph.
 //! - **Order** ([`Order`], [`OrderState`], [`OrderSource`], [`OrderSpec`]) —
-//!   an external command from a host system (MES/WMS) or host simulator.
+//!   an external command from an upstream system (MES/WMS) or the Order
+//!   Simulation server. [`order_manager`] converts it into missions and
+//!   resolves it when they finish.
 //!
 //! Per BR-008 a Mission carries no robot id, route, or algorithm — "who" and
 //! "how" are decided by plugins. Domain *events* (`MissionStarted`,
@@ -23,10 +25,12 @@
 pub mod error;
 pub mod fleet_core;
 pub mod health;
+pub mod host_queue;
 pub mod ids;
 pub mod mission;
 pub mod openapi;
 pub mod order;
+pub mod order_manager;
 pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;
@@ -44,9 +48,11 @@ pub use fleet_core::{
     DEFAULT_TICK_DT_MS, DispatchIntent, FleetCore, RobotInput, TickDecision, TickReport,
 };
 pub use health::{HealthGrade, RobotHealthSnapshot};
+pub use host_queue::QueuedHost;
 pub use ids::{MissionId, OrderId, TaskId};
 pub use mission::{Mission, MissionSpec, MissionState};
 pub use order::{Order, OrderSource, OrderSpec, OrderState};
+pub use order_manager::{OrderManager, OrderOutcome, OrderRecord, plan_missions};
 pub use runtime::{FleetRuntime, RobotActorHandle, SafetyEvent, SafetyKind};
 pub use server::FleetServer;
 pub use session::RobotSession;

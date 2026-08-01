@@ -1,0 +1,175 @@
+//! In-process intake buffer between an inbound adapter and the Fleet tick
+//! (TASK-066 ①).
+//!
+//! The upstream system *calls us* (gRPC `OrderService`, or REST for a customer
+//! MES), but [`HostInterfacePort`] is a **pull** contract — the Fleet drains it
+//! on its own tick so the arrival instant is the Fleet's clock reading, not the
+//! caller's (#122: 내 시스템이 측정한 시간이 권위). [`QueuedHost`] is the seam
+//! between those two directions: the handler pushes, the tick pulls.
+//!
+//! It also holds the last status the Fleet reported per order, which is what
+//! answers `GetOrderStatus` — without it the upstream could submit but never
+//! learn what happened, and the 대조 view would have nothing to compare.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use probe_host_interface::{
+    HostInterfaceError, HostInterfacePort, HostOrder, OrderStatusReport,
+};
+
+/// Shared intake buffer. Cheap to clone — every clone shares one queue.
+#[derive(Clone)]
+pub struct QueuedHost {
+    host_id: String,
+    inner: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    pending: Vec<HostOrder>,
+    /// Latest reported status per upstream identifier.
+    status: HashMap<String, OrderStatusReport>,
+    /// How many orders were handed in — the upstream-side count the 대조 view
+    /// checks the Fleet's own against.
+    submitted: u64,
+}
+
+impl QueuedHost {
+    /// An empty buffer labelled `host_id`.
+    #[must_use]
+    pub fn new(host_id: impl Into<String>) -> Self {
+        Self {
+            host_id: host_id.into(),
+            inner: Arc::new(Mutex::new(State::default())),
+        }
+    }
+
+    /// Hand an order in (called by the inbound adapter).
+    pub fn submit(&self, order: HostOrder) {
+        let mut state = self.lock();
+        state.submitted += 1;
+        state.pending.push(order);
+    }
+
+    /// The latest status the Fleet reported for `external_id`, if any.
+    #[must_use]
+    pub fn status_of(&self, external_id: &str) -> Option<OrderStatusReport> {
+        self.lock().status.get(external_id).cloned()
+    }
+
+    /// How many orders have been handed in, and how many are still waiting for
+    /// the next tick to take them.
+    #[must_use]
+    pub fn counts(&self) -> (u64, usize) {
+        let state = self.lock();
+        (state.submitted, state.pending.len())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl std::fmt::Debug for QueuedHost {
+    /// Counts rather than the queue contents — a shared buffer printed in full
+    /// would dump every pending order into a log line.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (submitted, pending) = self.counts();
+        f.debug_struct("QueuedHost")
+            .field("host_id", &self.host_id)
+            .field("submitted", &submitted)
+            .field("pending", &pending)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostInterfacePort for QueuedHost {
+    fn host_id(&self) -> &str {
+        &self.host_id
+    }
+
+    fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError> {
+        Ok(std::mem::take(&mut self.lock().pending))
+    }
+
+    fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
+        self.lock()
+            .status
+            .insert(report.external_id.clone(), report.clone());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_host_interface::HostOrderState;
+    use uuid::Uuid;
+
+    fn order(id: &str) -> HostOrder {
+        HostOrder::new(id, "P-1", "P-4", "tote")
+    }
+
+    #[test]
+    fn a_submitted_order_is_handed_over_once() {
+        let host = QueuedHost::new("order-sim");
+        host.submit(order("O-1"));
+        let mut port = host.clone();
+        assert_eq!(port.poll_orders().expect("poll").len(), 1);
+        assert!(port.poll_orders().expect("poll").is_empty());
+    }
+
+    /// Every clone shares one queue — the handler and the tick hold different
+    /// clones and must see the same orders.
+    #[test]
+    fn clones_share_the_queue() {
+        let host = QueuedHost::new("order-sim");
+        let mut port = host.clone();
+        host.submit(order("O-1"));
+        assert_eq!(port.poll_orders().expect("poll").len(), 1);
+    }
+
+    #[test]
+    fn status_is_readable_by_the_upstream_identifier() {
+        let host = QueuedHost::new("order-sim");
+        let mut port = host.clone();
+        assert!(host.status_of("O-1").is_none());
+
+        port.report_status(&OrderStatusReport::new(
+            "O-1",
+            Uuid::new_v4(),
+            HostOrderState::Processing,
+            200,
+        ))
+        .expect("report");
+        let seen = host.status_of("O-1").expect("status");
+        assert_eq!(seen.state, HostOrderState::Processing);
+
+        // A later report replaces the earlier one — the upstream asks "where is
+        // it now", not "where has it been".
+        port.report_status(&OrderStatusReport::new(
+            "O-1",
+            seen.order_id,
+            HostOrderState::Completed,
+            900,
+        ))
+        .expect("report");
+        assert_eq!(
+            host.status_of("O-1").expect("status").state,
+            HostOrderState::Completed
+        );
+    }
+
+    #[test]
+    fn counts_track_handed_in_and_still_waiting() {
+        let host = QueuedHost::new("order-sim");
+        host.submit(order("O-1"));
+        host.submit(order("O-2"));
+        assert_eq!(host.counts(), (2, 2));
+        let mut port = host.clone();
+        port.poll_orders().expect("poll");
+        // Submitted is cumulative; pending is what the next tick would take.
+        assert_eq!(host.counts(), (2, 0));
+    }
+}

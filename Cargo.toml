@@ -25,6 +25,7 @@ members = [
     "ports/probe-orchestration",
     "ports/probe-event-stream",
     "ports/probe-charger",
+    "ports/probe-host-interface",
     # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (Port type in package prefix)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
@@ -49,6 +50,8 @@ members = [
     "servers/solution",
     # ADR-016 R1: servers/ = hexagon (Fleet orchestration server, MS-005)
     "servers/fleet",
+    # ADR-016 R1: servers/ = hexagon (Order Simulation server, MS-008 TASK-066)
+    "servers/order-sim",
 ]
 
 [workspace.package]

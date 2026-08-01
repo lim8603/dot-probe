@@ -1,0 +1,29 @@
+{
+  "_comment": "Demo reservations for the Order Simulation server (TASK-066). Node ids come from demo-world.ir.json, so the fleet can route them and the console can draw them. Periods are sized for the demo's TWO robots — measured (#123): a leg of this milk-run takes ~30-60 s, so a combined cadence faster than ~1/90 s makes the queue diverge and the console shows a backlog that only grows. Raise ORDER_SIM_RATE to compress time; that scales the periods and the backlog together.",
+  "orders": [
+    {
+      "name": "북측 창고",
+      "origin": "N-WH-N",
+      "destination": "N-SHIP",
+      "payload_type": "pallet",
+      "period_secs": 150,
+      "jitter_secs": 20
+    },
+    {
+      "name": "남측 창고",
+      "origin": "N-WH-S",
+      "destination": "N-SHIP",
+      "payload_type": "pallet",
+      "period_secs": 180,
+      "jitter_secs": 25
+    },
+    {
+      "name": "회수 라인",
+      "origin": "N-SHIP",
+      "destination": "N-WH-N",
+      "payload_type": "tote",
+      "period_secs": 300,
+      "priority": 1
+    }
+  ]
+}

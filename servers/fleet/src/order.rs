@@ -1,4 +1,6 @@
-//! Order aggregate — an external command from a host system or simulator.
+//! Order aggregate — an external command from an upstream system or the Order
+//! Simulation server. Conversion to missions lives in
+//! [`order_manager`](crate::order_manager).
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +14,9 @@ pub enum OrderSource {
     Mes,
     /// Warehouse Management System.
     Wms,
-    /// A host simulator standing in for a real upstream system.
-    HostSimulator,
+    /// The Order Simulation server standing in for a real upstream system
+    /// (`servers/order-sim`, TASK-066).
+    OrderSimulator,
 }
 
 /// Lifecycle state of an [`Order`] (`domain_model` Aggregate: Order).
@@ -98,8 +101,9 @@ impl OrderSpec {
     }
 }
 
-/// Aggregate root for an upstream command. Conversion to missions is the Order
-/// Adapter's responsibility (not modelled here).
+/// Aggregate root for an upstream command. Conversion to missions belongs to
+/// [`order_manager`](crate::order_manager), not here — the order says *what*
+/// the upstream wants, never *how* (ADR-021: `Order` is a thin trigger).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     id: OrderId,
@@ -230,7 +234,7 @@ mod tests {
 
     #[test]
     fn order_rejects_completion_before_processing() {
-        let mut order = Order::new(OrderSource::HostSimulator, sample_spec());
+        let mut order = Order::new(OrderSource::OrderSimulator, sample_spec());
         assert_eq!(
             order.complete().unwrap_err(),
             FleetDomainError::InvalidOrderTransition {

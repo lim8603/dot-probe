@@ -47,6 +47,7 @@ use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{ServerCommand, serve, spawn_fleet_loop};
@@ -299,6 +300,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime.register_robot(session);
     }
 
+    // Order intake (TASK-066 ①): the gRPC `OrderService` pushes here and the
+    // tick takes them in. Always wired — an upstream that cannot reach us is
+    // different from a fleet that cannot receive.
+    let order_host = QueuedHost::new("order-sim");
+    runtime.set_host(Box::new(order_host.clone()));
+
     let event_stream = event_stream(rewind_window_min()?).await;
 
     let handle = spawn_fleet_loop(
@@ -331,6 +338,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         WS_ADDR.parse()?,
         auth,
         event_stream,
+        order_host,
     )
     .await
 }

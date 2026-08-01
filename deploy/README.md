@@ -176,6 +176,34 @@ whenever the fleet is idle; the second sim robot starts low on battery, so the
 fleet-managed charge cycle (dock approach → `Charging` station) also shows up
 on its own.
 
+### Order Simulation server (TASK-066 ①)
+
+The Fleet always listens for orders on the gRPC `OrderService`
+(`proto/order.proto`, same port as `FleetService`). The shipped upstream
+stand-in is a **separate process** — that is the point: an MES that lives
+outside our address space is what makes clock skew, ordering, duplicates, and
+reconnection testable at all (ADR-033).
+
+```bash
+ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
+FLEET_GRPC_URL=http://127.0.0.1:51061 \
+ORDER_SIM_RATE=1 \
+cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
+```
+
+Its unit is a **reservation**, not a global period: a real site has one
+publishing rule per source station, each with that station's own work cycle
+(`1번 포트 → 4번 포트 every 10 min`, `2번 포트 → 4번 포트 every 12 min`, …).
+`demo-order-schedule.json` holds three such rules over `demo-world.ir.json`
+node ids, with short periods so a demo shows something; `ORDER_SIM_RATE` scales
+them (`10` runs a 10-minute cycle in one minute). `ORDER_SIM_SEED` pins the
+jitter (BR-004 — same seed, same sequence).
+
+With it running, the console's 오더 lane fills for the first time: 배정됨 /
+미배정 count real orders, and `OrderReceived` / `OrderCompleted` appear on the
+timeline. `DEMO_PATROL` and the order simulator can run together — patrol only
+submits when the fleet is otherwise idle.
+
 `REDIS_URL` (optional) turns on Live Rewind (ADR-003 layer 2): the tick loop
 publishes every domain event **and one full `FleetUpdate` frame per tick** to a
 bounded Redis Stream, and `GET /rewind?from_ms&to_ms` (same bearer token as

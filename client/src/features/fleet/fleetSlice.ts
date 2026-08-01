@@ -10,6 +10,7 @@ import type {
   FleetEvent,
   FleetUpdate,
   MissionLive,
+  OrderLive,
   Pose,
   PoseSource,
   Robot,
@@ -134,6 +135,8 @@ export interface FleetState {
   timeline: FleetEvent[];
   /** 진행 중 미션 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
   missions: MissionLive[];
+  /** 오더 (TASK-066 ①) — 매 프레임 전량 교체. 종료분도 잠시 함께 온다. */
+  orders: OrderLive[];
   /** 존 점유/예약 (B11) — 매 프레임 전량 교체. 없는 존 = 빈 존. */
   zones: ZoneLive[];
   /** 충전 스테이션 상태 (B11) — 매 프레임 전량 교체. */
@@ -170,6 +173,7 @@ const initialState: FleetState = {
   wallTimeMs: null,
   timeline: [],
   missions: [],
+  orders: [],
   zones: [],
   chargers: [],
   rewind: initialRewind,
@@ -239,6 +243,7 @@ const fleetSlice = createSlice({
       }
 
       if (Array.isArray(missions)) state.missions = missions;
+      if (Array.isArray(action.payload.orders)) state.orders = action.payload.orders;
       if (Array.isArray(action.payload.zones)) state.zones = action.payload.zones;
       if (Array.isArray(action.payload.chargers)) state.chargers = action.payload.chargers;
 
@@ -493,6 +498,20 @@ export function severityOf(event: FleetEvent): Severity {
 /** 미션 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */
 export function missionIsActive(mission: MissionLive): boolean {
   return mission.state.toLowerCase().startsWith('running');
+}
+
+/** 아직 끝나지 않은 오더 — 운영현황이 세는 대상. */
+export function orderIsOpen(order: OrderLive): boolean {
+  const state = order.state.toLowerCase();
+  return state === 'received' || state === 'processing';
+}
+
+/**
+ * 미션이 붙었는가 = "배정됨". `Received` 는 접수됐지만 아직 미션이 없는 상태라
+ * "미배정"이다 — 두 칸의 뜻이 서버 상태와 1:1 이므로 클라가 따로 추론하지 않는다.
+ */
+export function orderIsAssigned(order: OrderLive): boolean {
+  return order.state.toLowerCase() === 'processing';
 }
 
 /**

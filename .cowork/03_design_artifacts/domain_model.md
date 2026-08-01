@@ -546,7 +546,7 @@ InProgress → Cancelled (interrupt 경유)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `OrderId` | UUID |
-| Value Object | `OrderSource` | MES / WMS / HostSimulator |
+| Value Object | `OrderSource` | MES / WMS / OrderSimulator (오더 시뮬레이션 서버, ADR-033) |
 | Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
 | Value Object | `OrderSpec` | 출발지, 목적지, 페이로드 타입, 우선순위 |
 

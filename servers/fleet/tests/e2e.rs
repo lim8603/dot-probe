@@ -31,7 +31,8 @@ use probe_fleet_interface::{
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::{
-    FleetRuntime, FleetServer, Mission, MissionSpec, MissionState, RobotSession, Task, TaskDag,
+    FleetRuntime, FleetServer, Mission, MissionSpec, MissionState, Order, OrderSource, OrderSpec,
+    OrderState, RobotSession, Task, TaskDag,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -634,4 +635,164 @@ fn sync_two_robots_contend_a_zone_one_waits() {
         "waiting robot (r2) should be paused once"
     );
     assert!(event_names(server.event_log()).contains(&"ZoneEntryGranted"));
+}
+
+// ───────────────────────── order axis (TASK-066 ①) ──────────────────────────
+
+/// An upstream order for `origin → destination`.
+fn transport_order(origin: &str, destination: &str) -> Order {
+    Order::new(
+        OrderSource::OrderSimulator,
+        OrderSpec::new(origin, destination, "pallet"),
+    )
+}
+
+/// The whole point of the slice: an order handed in by an upstream system turns
+/// into work, the work runs, and the order reports back as completed. Before
+/// this the `Order` type existed with nobody calling it (#121·#122).
+#[tokio::test]
+async fn async_order_flows_from_intake_to_completion() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    register_sim(&mut rt, sim_cfg(11, 0.0, 0.0, 8.0));
+
+    rt.submit_order(transport_order("M", "B"), "MES-1")
+        .expect("submit order");
+
+    let done = drive_until(&mut rt, 400, |rt| {
+        count_event(rt.event_log(), "OrderCompleted") > 0
+    })
+    .await;
+    assert!(done, "the order should complete through the runtime");
+
+    let names = event_names(rt.event_log());
+    assert!(names.contains(&"OrderReceived"), "got {names:?}");
+    assert!(names.contains(&"MissionCompleted"));
+    // Received is recorded before the missions it produced — the order enters
+    // the fleet's world first, and every later duration is measured from there.
+    let received = names.iter().position(|n| *n == "OrderReceived");
+    let started = names.iter().position(|n| *n == "MissionStarted");
+    assert!(received < started, "OrderReceived must precede its missions");
+
+    let record = &rt.orders()[0];
+    assert_eq!(record.external_id(), "MES-1");
+    assert_eq!(record.order().state(), OrderState::Completed);
+    assert_eq!(record.missions().len(), 1);
+
+    rt.shutdown().await;
+}
+
+/// 발행 모드 A is a transport, so the robot must actually visit the pickup
+/// before the drop-off — a mission that teleports past the origin is not the
+/// order the upstream placed.
+#[tokio::test]
+async fn async_order_visits_the_pickup_before_the_dropoff() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    let robot = register_sim(&mut rt, sim_cfg(12, 0.0, 0.0, 8.0));
+
+    // Pick up at M(10, 0), drop off back at A(0, 0): if the second leg ran
+    // first the robot would never leave the origin and this would pass
+    // vacuously — so assert it reached M in between.
+    rt.submit_order(transport_order("M", "A"), "MES-2")
+        .expect("submit order");
+
+    // `drive_until` takes an `Fn`, so the observation is recorded through a Cell.
+    let reached_pickup = std::cell::Cell::new(false);
+    let done = drive_until(&mut rt, 400, |rt| {
+        if rt
+            .robot_snapshots()
+            .iter()
+            .any(|s| s.robot_id == robot && (s.x - 10.0).abs() < 0.6)
+        {
+            reached_pickup.set(true);
+        }
+        count_event(rt.event_log(), "OrderCompleted") > 0
+    })
+    .await;
+
+    assert!(done, "the order should complete");
+    assert!(reached_pickup.get(), "the robot never visited the pickup node M");
+    let back = rt
+        .robot_snapshots()
+        .into_iter()
+        .find(|s| s.robot_id == robot)
+        .expect("robot");
+    assert!(back.x.abs() < 0.6, "expected the drop-off at A, got {}", back.x);
+
+    rt.shutdown().await;
+}
+
+/// The binding this slice added: both legs of a transport run on **one** robot.
+/// Without it the greedy scheduler hands the second leg to whichever robot is
+/// listed first, and the payload stays behind on the other one.
+#[tokio::test]
+async fn async_both_legs_of_a_transport_run_on_one_robot() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    // Two idle robots — the condition under which first-fit would switch.
+    let r1 = register_sim(&mut rt, sim_cfg(13, 0.0, 0.0, 8.0));
+    let r2 = register_sim(&mut rt, sim_cfg(14, 0.0, 0.0, 8.0));
+
+    rt.submit_order(transport_order("M", "B"), "MES-3")
+        .expect("submit order");
+
+    // Record which robot held a task on every tick where exactly one did.
+    let carriers: std::cell::RefCell<std::collections::HashSet<Uuid>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+    let done = drive_until(&mut rt, 400, |rt| {
+        for snapshot in rt.robot_snapshots() {
+            if snapshot.current_task.is_some() {
+                carriers.borrow_mut().insert(snapshot.robot_id);
+            }
+        }
+        count_event(rt.event_log(), "OrderCompleted") > 0
+    })
+    .await;
+
+    let carriers = carriers.into_inner();
+    assert!(done, "the order should complete");
+    assert_eq!(
+        carriers.len(),
+        1,
+        "both legs must run on one robot, saw {carriers:?} (r1={r1}, r2={r2})"
+    );
+    assert_eq!(count_event(rt.event_log(), "TaskCompleted"), 2);
+
+    rt.shutdown().await;
+}
+
+/// An order whose work cannot finish must still resolve. Before this slice a
+/// failed task left its mission `Running` forever, so the order behind it never
+/// reached a terminal state and the console's count grew without bound.
+#[tokio::test]
+async fn async_a_failed_task_fails_its_mission_and_its_order() {
+    let (graph, zones) = line_world();
+    let mut rt = async_runtime(graph, zones);
+    let robot = register_sim(&mut rt, sim_cfg(15, 0.0, 0.0, 8.0));
+
+    rt.submit_order(transport_order("B", "A"), "MES-4")
+        .expect("submit order");
+
+    // Let the first leg get under way, then E-stop the robot: the stub reports
+    // its in-flight task as failed.
+    drive_until(&mut rt, 60, |rt| {
+        rt.robot_snapshots()
+            .iter()
+            .any(|s| s.robot_id == robot && s.current_task.is_some())
+    })
+    .await;
+    rt.interrupt_robot(robot, Interrupt::EmergencyStop).await;
+
+    let resolved = drive_until(&mut rt, 200, |rt| {
+        count_event(rt.event_log(), "OrderFailed") > 0
+    })
+    .await;
+    assert!(resolved, "a failed task must resolve its order");
+
+    let names = event_names(rt.event_log());
+    assert!(names.contains(&"MissionFailed"), "got {names:?}");
+    assert_eq!(rt.orders()[0].order().state(), OrderState::Failed);
+
+    rt.shutdown().await;
 }

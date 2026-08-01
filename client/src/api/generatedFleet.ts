@@ -94,6 +94,11 @@ export interface components {
             events: components["schemas"]["FleetEvent"][];
             /** @description Missions that are still running (`fleet.missions`). */
             missions: components["schemas"]["MissionLive"][];
+            /**
+             * @description Orders the fleet is carrying, plus the most recently resolved ones
+             *     (TASK-066 ①). Empty when no upstream system is wired.
+             */
+            orders: components["schemas"]["OrderLive"][];
             /** @description Live state of every registered robot (`fleet.robots.positions`). */
             robots: components["schemas"]["RobotLive"][];
             /**
@@ -133,6 +138,44 @@ export interface components {
              * @description Total tasks in the DAG.
              */
             total_tasks: number;
+        };
+        /**
+         * @description One order the fleet is carrying, as the console's 오더 lane lists it
+         *     (TASK-066 ①).
+         *
+         *     Carries the upstream's own identifier alongside the Probe id: an operator
+         *     reading this row is usually about to answer a question that arrived in the
+         *     upstream system's vocabulary, and a row that cannot be matched to that
+         *     question is a row they cannot use.
+         */
+        OrderLive: {
+            /** @description Drop-off location id. */
+            destination: string;
+            /** @description The upstream system's own identifier. */
+            external_id: string;
+            /**
+             * @description Missions this order was converted into (the console joins them against
+             *     `missions` to show progress without the server pre-aggregating it).
+             */
+            mission_ids: string[];
+            /**
+             * Format: uuid
+             * @description Probe-issued order id.
+             */
+            order_id: string;
+            /** @description Pickup location id. */
+            origin: string;
+            /** @description Payload type identifier. */
+            payload_type: string;
+            /**
+             * Format: int32
+             * @description Priority — higher is more urgent.
+             */
+            priority: number;
+            /** @description `OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`). */
+            source: string;
+            /** @description `OrderState` discriminant name. */
+            state: string;
         };
         /**
          * @description One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).

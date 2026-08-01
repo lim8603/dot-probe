@@ -351,6 +351,10 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         .map(mission_live)
         .collect();
 
+    // Terminal orders ride along (the core caps how many): the 오더 lane must
+    // show an order resolving, not have the row disappear at the moment it does.
+    let orders = runtime.orders().iter().map(order_live).collect();
+
     let zones = runtime
         .zone_states(&positions)
         .into_iter()
@@ -379,8 +383,30 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         robots,
         events,
         missions,
+        orders,
         zones,
         chargers,
+    }
+}
+
+/// Flatten an order for the fanout's 오더 lane.
+fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderLive {
+    let order = record.order();
+    let spec = order.spec();
+    crate::wire::OrderLive {
+        order_id: order.id().as_uuid(),
+        external_id: record.external_id().to_string(),
+        source: format!("{:?}", order.source()),
+        state: format!("{:?}", order.state()),
+        origin: spec.origin.clone(),
+        destination: spec.destination.clone(),
+        payload_type: spec.payload_type.clone(),
+        priority: spec.priority,
+        mission_ids: record
+            .missions()
+            .iter()
+            .map(crate::ids::MissionId::as_uuid)
+            .collect(),
     }
 }
 
@@ -501,6 +527,11 @@ fn mission_summary(m: &Mission) -> MissionSummaryData {
 // ── gRPC FleetService ───────────────────────────────────────────────────
 
 use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer};
+use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
+use probe_proto::order::{
+    GetOrderStatusRequest, OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
+    StreamOrderStatusRequest, SubmitOrderRequest, SubmitOrderResponse,
+};
 use probe_proto::fleet::{
     CancelMissionRequest, CancelMissionResponse, FetchPackRequest, FetchPackResponse, FleetState,
     FleetStatus, GetFleetStatusRequest, GetMissionStatusRequest, GetRunBundleRequest,
@@ -545,6 +576,126 @@ fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
             RobotOperatingMode::Navigating | RobotOperatingMode::Working
         ),
     }
+}
+
+/// gRPC `OrderService` (`proto/order.proto`) — the door the Order Simulation
+/// server and any real MES/WMS knock on (TASK-066 ①).
+///
+/// It only pushes into the [`QueuedHost`]; the Fleet takes the orders in on its
+/// own tick. That keeps the arrival instant on the Fleet's clock and keeps the
+/// decision core free of the transport.
+pub struct OrderGrpc {
+    host: crate::host_queue::QueuedHost,
+}
+
+impl OrderGrpc {
+    /// Wrap an intake buffer as a tonic service.
+    #[allow(
+        clippy::must_use_candidate,
+        reason = "OrderServiceServer is already #[must_use]; adding it here triggers double_must_use"
+    )]
+    pub fn server(host: crate::host_queue::QueuedHost) -> OrderServiceServer<Self> {
+        OrderServiceServer::new(Self { host })
+    }
+}
+
+/// Map the proto priority enum onto the domain's plain ordinal.
+fn order_priority(raw: i32) -> u32 {
+    u32::try_from(raw.max(0)).unwrap_or(0)
+}
+
+#[tonic::async_trait]
+impl OrderService for OrderGrpc {
+    async fn submit_order(
+        &self,
+        request: Request<SubmitOrderRequest>,
+    ) -> Result<Response<SubmitOrderResponse>, Status> {
+        let req = request.into_inner();
+        // The upstream's own id rides in the envelope's correlation id when it
+        // sets one; otherwise we mint one so status can still be looked up.
+        let external_id = req
+            .envelope
+            .as_ref()
+            .map(|e| e.correlation_id.clone())
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+        for (field, value) in [
+            ("source_zone_id", &req.source_zone_id),
+            ("dest_zone_id", &req.dest_zone_id),
+            ("payload_type", &req.payload_type),
+        ] {
+            if value.is_empty() {
+                return Err(Status::invalid_argument(format!("{field} is required")));
+            }
+        }
+
+        self.host.submit(
+            probe_host_interface::HostOrder::new(
+                external_id.clone(),
+                req.source_zone_id,
+                req.dest_zone_id,
+                req.payload_type,
+            )
+            .with_priority(order_priority(req.priority)),
+        );
+
+        Ok(Response::new(SubmitOrderResponse {
+            envelope: None,
+            success: true,
+            // The Probe-issued id is minted when the tick takes the order in, so
+            // the receipt names what the caller can look up *now*: its own id.
+            // `GetOrderStatus` answers with the Probe id once it exists.
+            order_id: external_id,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn get_order_status(
+        &self,
+        request: Request<GetOrderStatusRequest>,
+    ) -> Result<Response<ProtoOrderStatus>, Status> {
+        let req = request.into_inner();
+        let report = self
+            .host
+            .status_of(&req.order_id)
+            .ok_or_else(|| Status::not_found(format!("no status for order {}", req.order_id)))?;
+        Ok(Response::new(ProtoOrderStatus {
+            envelope: None,
+            order_id: report.order_id.to_string(),
+            state: proto_order_state(report.state),
+            linked_mission_ids: Vec::new(),
+            error_message: report.detail.unwrap_or_default(),
+        }))
+    }
+
+    // Slice ② replaces this with a live stream; the empty stream keeps the
+    // associated type honest until then (the RPC itself refuses).
+    type StreamOrderStatusStream = futures_util::stream::Empty<Result<ProtoOrderStatus, Status>>;
+
+    async fn stream_order_status(
+        &self,
+        _request: Request<StreamOrderStatusRequest>,
+    ) -> Result<Response<Self::StreamOrderStatusStream>, Status> {
+        Err(Status::unimplemented(
+            "StreamOrderStatus is TASK-066 슬라이스 ② (대조 모니터링)",
+        ))
+    }
+}
+
+/// Map a reported order state onto the proto enum.
+fn proto_order_state(state: probe_host_interface::HostOrderState) -> i32 {
+    use probe_host_interface::HostOrderState as S;
+    let s = match state {
+        S::Received => ProtoOrderState::OrderReceived,
+        S::Processing => ProtoOrderState::OrderProcessing,
+        S::Completed => ProtoOrderState::OrderCompleted,
+        S::PartiallyCompleted => ProtoOrderState::OrderPartiallyCompleted,
+        // `HostOrderState` is `#[non_exhaustive]`: a state this build does not
+        // know must not silently read as success.
+        _ => ProtoOrderState::OrderFailed,
+    };
+    s as i32
 }
 
 /// gRPC `FleetService` backed by the command channel.
@@ -967,9 +1118,11 @@ pub async fn serve(
     ws_addr: SocketAddr,
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
+    order_host: crate::host_queue::QueuedHost,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let grpc = tonic::transport::Server::builder()
         .add_service(FleetGrpc::server(handle.commands.clone()))
+        .add_service(OrderGrpc::server(order_host))
         .serve(grpc_addr);
 
     let app = ws_router(handle.updates.clone(), auth, stream);

@@ -21,16 +21,21 @@ use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec};
+use probe_host_interface::{
+    HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
+};
 use probe_orchestration::{
-    AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
+    Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
     ZoneRequest,
 };
 use probe_world::{Pose, RouteGraph, Zone};
 use uuid::Uuid;
 
-use crate::ids::{MissionId, TaskId};
+use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionState};
+use crate::order::{Order, OrderSource, OrderSpec, OrderState};
+use crate::order_manager::{OrderManager, OrderRecord, plan_missions};
 use crate::task::{Task, TaskState};
 
 /// Default Fleet tick period — 5 Hz (ADR-015 §1).
@@ -121,6 +126,13 @@ pub struct ZoneState {
 
 /// Producer label for emitted events.
 const PRODUCER: &str = "fleet";
+
+/// How many resolved orders stay in the fanout after they finish.
+///
+/// By count, not by age: a paused clock would strand time-based retention, and
+/// dropping an order the tick it completes makes the row vanish before the
+/// operator reads why it ended.
+const TERMINAL_ORDER_RETENTION: usize = 20;
 
 /// Summary of one tick's effects (observability / tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -267,6 +279,18 @@ pub struct FleetCore {
     /// Which robot each in-flight task was dispatched to (task uuid → robot
     /// uuid), so a hard cancel can interrupt the executing robot.
     task_robot: HashMap<Uuid, Uuid>,
+    /// The robot a mission is bound to once its first task is dispatched.
+    ///
+    /// A transport's second leg carries what its first leg picked up, so the
+    /// legs cannot be split across robots. Nothing in [`AllocationContext`] can
+    /// say "this task, that robot", so the binding is honoured here — the same
+    /// place and for the same reason the charge cycle pins its robot.
+    /// Cleared when the mission reaches a terminal state.
+    mission_robot: HashMap<MissionId, Uuid>,
+    /// Orders accepted from the upstream system and their link to missions.
+    orders: OrderManager,
+    /// The upstream system (MES/WMS or the Order Simulation server), if wired.
+    host: Option<Box<dyn HostInterfacePort>>,
 }
 
 impl std::fmt::Debug for FleetCore {
@@ -302,7 +326,22 @@ impl FleetCore {
             paused: HashSet::new(),
             last_grant: HashMap::new(),
             task_robot: HashMap::new(),
+            mission_robot: HashMap::new(),
+            orders: OrderManager::new(),
+            host: None,
         }
+    }
+
+    /// Wire the upstream system this fleet takes orders from (ADR-006 §1.7).
+    #[must_use]
+    pub fn with_host(mut self, host: Box<dyn HostInterfacePort>) -> Self {
+        self.set_host(host);
+        self
+    }
+
+    /// Wire (or replace) the upstream system in place.
+    pub fn set_host(&mut self, host: Box<dyn HostInterfacePort>) {
+        self.host = Some(host);
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -526,6 +565,111 @@ impl FleetCore {
         Ok(())
     }
 
+    // ── Order axis (TASK-066 ①) ─────────────────────────────────────────
+
+    /// Accept an upstream order: record it, convert it to missions, start them.
+    ///
+    /// Emits `OrderReceived` at the instant the fleet takes ownership — that
+    /// timestamp is the fleet's own clock reading and every later duration is
+    /// measured from it, so it is recorded before any conversion work.
+    ///
+    /// # Errors
+    /// Propagates the domain error if conversion or mission start fails.
+    pub fn submit_order(
+        &mut self,
+        order: Order,
+        external_id: impl Into<String>,
+    ) -> Result<Vec<MissionId>, crate::FleetDomainError> {
+        let order_id = order.id();
+        let event = ProbeEvent::OrderReceived {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            source: format!("{:?}", order.source()),
+        };
+        self.append(event);
+
+        let missions = plan_missions(&order)?;
+        self.orders.accept(order, external_id);
+
+        let mut mission_ids = Vec::with_capacity(missions.len());
+        for mission in missions {
+            mission_ids.push(mission.id());
+            self.submit_mission(mission)?;
+        }
+        self.orders.link(order_id, mission_ids.clone())?;
+        Ok(mission_ids)
+    }
+
+    /// Orders the fleet is carrying (plus recently resolved ones).
+    #[must_use]
+    pub fn orders(&self) -> &[OrderRecord] {
+        self.orders.records()
+    }
+
+    /// Drain the upstream system's pending orders and take them in.
+    ///
+    /// A failing upstream is logged and retried next tick: the tick must not
+    /// stop because the system above us did.
+    fn intake_orders(&mut self) {
+        let dt_ms = self.clock.tick_interval_ms();
+        let polled = {
+            let Some(host) = self.host.as_mut() else {
+                return;
+            };
+            host.advance(dt_ms);
+            match host.poll_orders() {
+                Ok(orders) => orders,
+                Err(e) => {
+                    tracing::warn!("order poll failed: {e}");
+                    return;
+                }
+            }
+        };
+        for host_order in polled {
+            let HostOrder {
+                external_id,
+                origin,
+                destination,
+                payload_type,
+                priority,
+                ..
+            } = host_order;
+            let spec =
+                OrderSpec::new(origin, destination, payload_type).with_priority(priority);
+            let order = Order::new(OrderSource::OrderSimulator, spec);
+            let order_id = order.id();
+            match self.submit_order(order, external_id.clone()) {
+                Ok(_) => self.report_upstream(
+                    &external_id,
+                    order_id,
+                    HostOrderState::Processing,
+                    None,
+                ),
+                Err(e) => tracing::warn!("order {external_id} could not be taken in: {e}"),
+            }
+        }
+    }
+
+    /// Report an order's state to the upstream system (best effort).
+    fn report_upstream(
+        &mut self,
+        external_id: &str,
+        order_id: OrderId,
+        state: HostOrderState,
+        detail: Option<String>,
+    ) {
+        let sim_time_ms = self.clock.sim_time_ms();
+        let Some(host) = self.host.as_mut() else {
+            return;
+        };
+        let mut report =
+            OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms);
+        report.detail = detail;
+        if let Err(e) = host.report_status(&report) {
+            tracing::warn!("status report for {external_id} failed: {e}");
+        }
+    }
+
     /// Cancel an active mission (operator request, ADR-015 §10): mark it
     /// `Cancelled` so it is no longer allocated, cancel its in-flight tasks, and
     /// return the `(robot_uuid, task_uuid)` pairs the I/O layer should interrupt
@@ -574,6 +718,10 @@ impl FleetCore {
         for (robot, _) in &interrupts {
             self.clear_route(*robot);
         }
+        // A cancelled mission is terminal: release its robot binding and let the
+        // order behind it resolve (cancelling the work does not cancel the
+        // upstream's need to hear about it).
+        self.release_mission(mission_id, false);
         Ok(interrupts)
     }
 
@@ -611,6 +759,10 @@ impl FleetCore {
                 interrupts: Vec::new(),
             };
         }
+
+        // Orders enter before anything else this tick, so an order that arrives
+        // now can be allocated in the same tick rather than idling one period.
+        self.intake_orders();
 
         for input in inputs {
             for event in &input.task_events {
@@ -662,11 +814,26 @@ impl FleetCore {
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         interrupts.extend(energy_interrupts);
 
+        // A mission already under way keeps its robot: the second leg of a
+        // transport carries what the first leg picked up. Those tasks never
+        // reach the scheduler — first-fit would hand them to whichever robot is
+        // listed first, and the payload would be left behind.
+        let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = self
+            .gather_task_views()
+            .into_iter()
+            .partition(|view| self.pinned_robot(view.task_id).is_some());
+        let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
+        let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
+
         let context = AllocationContext {
-            tasks: self.gather_task_views(),
-            robots: self.gather_robot_views(inputs),
+            tasks: free_tasks,
+            robots: self
+                .gather_robot_views(inputs)
+                .into_iter()
+                .filter(|robot| !claimed.contains(&robot.robot_id))
+                .collect(),
         };
-        let allocations = self.scheduler.allocate(&context);
+        allocations.extend(self.scheduler.allocate(&context));
 
         for allocation in &allocations {
             if let Some(spec) = self.pending_task_spec(allocation.task_id) {
@@ -1148,6 +1315,11 @@ impl FleetCore {
         {
             let _ = task.dispatch();
             self.task_robot.insert(task_uuid, robot_id);
+            // First accepted dispatch binds the mission to this robot; later
+            // legs follow it (`or_insert` — the binding never moves mid-mission).
+            if let Some(mission_id) = self.mission_of_task(task_uuid) {
+                self.mission_robot.entry(mission_id).or_insert(robot_id);
+            }
         }
     }
 
@@ -1155,20 +1327,89 @@ impl FleetCore {
     /// emitting `MissionCompleted`. Returns how many completed.
     pub fn finish_tick(&mut self) -> usize {
         let mut completed = 0;
+        let mut resolved: Vec<(MissionId, bool)> = Vec::new();
+
         for i in 0..self.missions.len() {
-            if self.missions[i].state() == MissionState::Running
-                && self.missions[i].is_completable()
-                && self.missions[i].complete().is_ok()
-            {
-                completed += 1;
-                let event = ProbeEvent::MissionCompleted {
+            if self.missions[i].state() != MissionState::Running {
+                continue;
+            }
+            if self.missions[i].is_completable() {
+                if self.missions[i].complete().is_ok() {
+                    completed += 1;
+                    let mission_id = self.missions[i].id();
+                    let event = ProbeEvent::MissionCompleted {
+                        envelope: self.envelope(),
+                        mission_id: mission_id.to_string(),
+                    };
+                    self.append(event);
+                    resolved.push((mission_id, true));
+                }
+                continue;
+            }
+            // A failed task is never re-offered (`gather_task_views` yields only
+            // `Pending` tasks), so `is_completable` can never become true again:
+            // the mission would sit `Running` forever and the order behind it
+            // could never resolve. Fail it here instead.
+            let failed: Vec<String> = self.missions[i]
+                .dag()
+                .tasks()
+                .iter()
+                .filter(|t| t.state() == TaskState::Failed)
+                .map(|t| t.id().to_string())
+                .collect();
+            if !failed.is_empty() && self.missions[i].fail().is_ok() {
+                let mission_id = self.missions[i].id();
+                let event = ProbeEvent::MissionFailed {
                     envelope: self.envelope(),
-                    mission_id: self.missions[i].id().to_string(),
+                    mission_id: mission_id.to_string(),
+                    error: format!("task failed: {}", failed.join(", ")),
                 };
                 self.append(event);
+                resolved.push((mission_id, false));
             }
         }
+
+        for (mission_id, ok) in resolved {
+            self.release_mission(mission_id, ok);
+        }
+        self.orders.retain_recent_terminal(TERMINAL_ORDER_RETENTION);
         completed
+    }
+
+    /// A mission reached a terminal state: drop its robot binding and, if it
+    /// belonged to an order, resolve that order when it was the last one.
+    fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
+        self.mission_robot.remove(&mission_id);
+        let Some(outcome) = self.orders.note_mission_finished(mission_id, ok) else {
+            return;
+        };
+        let order_id = outcome.order_id.to_string();
+        let envelope = self.envelope();
+        // `ProbeEvent` has no partial-completion variant. A half-done order is
+        // filed under `OrderFailed` rather than `OrderCompleted` because the
+        // operator must notice that some payload did not move — the exact state
+        // still rides the fanout row (`OrderLive.state`).
+        let event = match outcome.state {
+            OrderState::Completed => ProbeEvent::OrderCompleted { envelope, order_id },
+            OrderState::PartiallyCompleted => ProbeEvent::OrderFailed {
+                envelope,
+                order_id,
+                error: "partially completed".to_string(),
+            },
+            _ => ProbeEvent::OrderFailed {
+                envelope,
+                order_id,
+                error: "all missions failed".to_string(),
+            },
+        };
+        self.append(event);
+
+        let host_state = match outcome.state {
+            OrderState::Completed => HostOrderState::Completed,
+            OrderState::PartiallyCompleted => HostOrderState::PartiallyCompleted,
+            _ => HostOrderState::Failed,
+        };
+        self.report_upstream(&outcome.external_id, outcome.order_id, host_state, None);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────
@@ -1198,6 +1439,46 @@ impl FleetCore {
             }
         }
         views
+    }
+
+    /// The mission a task belongs to, if any.
+    fn mission_of_task(&self, task_uuid: Uuid) -> Option<MissionId> {
+        let task_id = TaskId::from_uuid(task_uuid);
+        self.missions
+            .iter()
+            .find(|m| m.dag().task(task_id).is_some())
+            .map(Mission::id)
+    }
+
+    /// The robot a task's mission is bound to, if that binding exists.
+    fn pinned_robot(&self, task_uuid: Uuid) -> Option<Uuid> {
+        let mission_id = self.mission_of_task(task_uuid)?;
+        self.mission_robot.get(&mission_id).copied()
+    }
+
+    /// Allocate tasks whose mission is already bound to a robot, honouring the
+    /// binding. A bound robot that is busy, tripped, or charging simply waits —
+    /// the task stays pending and is offered again next tick, which is what a
+    /// transport wants (the payload is on that robot and nowhere else).
+    fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
+        let mut claimed: HashSet<Uuid> = HashSet::new();
+        let mut allocations = Vec::new();
+        for view in tasks {
+            let Some(robot_id) = self.pinned_robot(view.task_id) else {
+                continue;
+            };
+            let free = inputs.iter().any(|input| {
+                input.robot_id == robot_id && input.available && !input.tripped
+            }) && !self.charge_assignments.contains_key(&robot_id)
+                && claimed.insert(robot_id);
+            if free {
+                allocations.push(Allocation {
+                    task_id: view.task_id,
+                    robot_id,
+                });
+            }
+        }
+        allocations
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
@@ -1770,5 +2051,128 @@ mod tests {
         assert!(!decision.dispatches[0].spec.parameters.contains_key("route"));
         assert!(decision.interrupts.is_empty());
         assert!(!event_names(&core).contains(&"ZoneEntryGranted"));
+    }
+
+    // ── Order axis (TASK-066 ①) ─────────────────────────────────────────
+
+    fn transport_order() -> Order {
+        Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("M", "B", "pallet"),
+        )
+    }
+
+    /// The binding, isolated. Two available robots, and the bound one is
+    /// **second** in the input list — exactly the case where greedy first-fit
+    /// would pick the other. Without the binding this test fails; with it, the
+    /// leg follows the payload.
+    #[test]
+    fn a_bound_mission_ignores_first_fit_and_keeps_its_robot() {
+        let mut core = core_with_world();
+        core.submit_order(transport_order(), "MES-1").unwrap();
+
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let inputs = vec![input(first, 0.0, 0.0, true), input(second, 0.0, 0.0, true)];
+
+        // Tick 1 — nothing is bound yet, so leg 1 dispatches.
+        let d1 = core.begin_tick(&inputs);
+        assert_eq!(d1.dispatches.len(), 1);
+        let leg1 = d1.dispatches[0].task_uuid;
+        // Bind it to `second`: that is the robot carrying the payload, and the
+        // one first-fit would *not* choose again (it does not head the list).
+        core.confirm_dispatch(leg1, second);
+        core.finish_tick();
+
+        // Started then completed — the task machine has no Dispatched→Completed
+        // edge, and a robot that reports only the end never happened.
+        let mut done = input(second, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: second,
+            task_id: leg1,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: second,
+            task_id: leg1,
+        });
+        let inputs = vec![input(first, 0.0, 0.0, true), done];
+
+        // Tick 2 — leg 2 is ready and both robots are free. First-fit would take
+        // `first`; the binding must win.
+        let d2 = core.begin_tick(&inputs);
+        assert_eq!(d2.dispatches.len(), 1, "leg 2 should dispatch");
+        assert_eq!(
+            d2.dispatches[0].robot_id, second,
+            "the second leg must follow the robot carrying the payload"
+        );
+    }
+
+    /// A bound robot that is busy simply waits — the leg is not handed to
+    /// someone else, it is offered again next tick.
+    #[test]
+    fn a_bound_mission_waits_rather_than_switching_robots() {
+        let mut core = core_with_world();
+        core.submit_order(transport_order(), "MES-1").unwrap();
+
+        let carrier = Uuid::new_v4();
+        let idle = Uuid::new_v4();
+        let inputs = vec![input(carrier, 0.0, 0.0, true), input(idle, 0.0, 0.0, true)];
+        let d1 = core.begin_tick(&inputs);
+        let leg1 = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg1, carrier);
+        core.finish_tick();
+
+        // Leg 1 done, but the carrier cannot take work this tick.
+        let mut done = input(carrier, 10.0, 0.0, false);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: carrier,
+            task_id: leg1,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: carrier,
+            task_id: leg1,
+        });
+        let inputs = vec![done, input(idle, 0.0, 0.0, true)];
+        let d2 = core.begin_tick(&inputs);
+        assert!(
+            d2.dispatches.is_empty(),
+            "an idle bystander must not take over the second leg"
+        );
+    }
+
+    /// The intake seam: an order handed to the port is taken in on the tick, in
+    /// the fleet's own time, and the upstream is told where it stands.
+    #[test]
+    fn an_order_from_the_upstream_port_is_taken_in_on_the_tick() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-9", "M", "B", "pallet",
+        ));
+
+        assert!(core.orders().is_empty(), "nothing before the tick");
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(core.orders().len(), 1);
+        assert_eq!(core.orders()[0].external_id(), "MES-9");
+        assert!(event_names(&core).contains(&"OrderReceived"));
+        assert_eq!(
+            host.status_of("MES-9").expect("status").state,
+            probe_host_interface::HostOrderState::Processing
+        );
+    }
+
+    /// 발행 모드 A produces the two legs the transport needs, in order.
+    #[test]
+    fn an_order_becomes_a_two_leg_transport_mission() {
+        let mut core = core_with_world();
+        core.submit_order(transport_order(), "MES-1").unwrap();
+
+        assert_eq!(core.missions().len(), 1);
+        let tasks = core.missions()[0].dag().tasks();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].target(), Some("M"));
+        assert_eq!(tasks[1].target(), Some("B"));
     }
 }
