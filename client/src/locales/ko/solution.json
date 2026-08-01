@@ -134,7 +134,7 @@
       "payload_instances": "페이로드 개체",
       "equipments": "장비",
       "work_instruction_packs": "작업지시서",
-      "job_templates": "작업 템플릿",
+      "job_templates": "작업양식",
       "solutions": "솔루션"
     },
     "delete": {
@@ -834,7 +834,7 @@
     }
   },
   "jobTemplates": {
-    "title": "작업 템플릿",
+    "title": "작업양식",
     "filterPlaceholder": "이름으로 검색…",
     "columns": {
       "name": "명칭",
@@ -843,8 +843,8 @@
       "createdAt": "등록일"
     },
     "form": {
-      "createTitle": "작업 템플릿 추가",
-      "editTitle": "작업 템플릿 편집",
+      "createTitle": "작업양식 추가",
+      "editTitle": "작업양식 편집",
       "name": "명칭",
       "description": "설명"
     },
@@ -871,8 +871,8 @@
       "invalid": "고정작업은 동작이, 작업지시서는 선택이 필요합니다"
     },
     "detail": {
-      "placeholderTitle": "작업 템플릿을 선택하세요",
-      "placeholderDescription": "왼쪽 목록에서 작업 템플릿을 선택하면 미션 골격의 스텝 순서를 확인할 수 있습니다.",
+      "placeholderTitle": "작업양식을 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 작업양식을 선택하면 미션 골격의 스텝 순서를 확인할 수 있습니다.",
       "updatedAt": "수정일",
       "skeletonTitle": "미션 골격",
       "noSteps": "등록된 스텝이 없습니다",
