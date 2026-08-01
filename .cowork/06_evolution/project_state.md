@@ -100,7 +100,7 @@
 ## 다음 시작점
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⭐ 다음 시작점(#124). TASK-066 슬라이스 ② — 시뮬레이션 IA 4섹션 + 오더 시뮬레이션 뷰.** **시안 v2 도착이 선행**(브리프 `design_brief_066_order_simulation.md` + 붙여넣기 프롬프트 전달 완료, Master 재제작 중). 범위 = IA 4섹션(운영 / 솔루션 / **시뮬레이션** / 기준정보) · 발행 모드 B(`JobTemplate`)·C(지시서) · `OrderState{Rejected, Cancelled}` + 거부 7종·취소 2종 옵션 · 대조 모니터링(`StreamOrderStatus`) · **예약 목록·최근 발행 목록**(v1 에 없던 두 표면).
+**⭐ 다음 시작점(#124). TASK-066 슬라이스 ② — 시뮬레이션 IA 4섹션 + 오더 시뮬레이션 뷰.** **시안 확정 완료(#123, Master)** — `OrderSimulation.dc.html` 최종본이 브리프 요구를 전건 반영했고, 구현은 시안 원문 기준(브리프는 *왜*의 기록). 범위 = IA 4섹션(운영 / 솔루션 / **시뮬레이션** / 기준정보) · 발행 모드 B(`JobTemplate`)·C(지시서) · `OrderState{Rejected, Cancelled}` + 거부 7종·취소 2종 옵션 · 대조 모니터링(`StreamOrderStatus`) · **예약 목록·최근 발행 목록**(v1 에 없던 두 표면).
 
 **착수 시 확인 2건**: ⓐ `RejectionReason` 을 enum 으로 두면 `OrderState` 의 `Copy` 가 깨진다 → 사유를 `Order` 필드나 이벤트로 나를지 결정 ⓑ `JobTemplate` 은 기준정보엔 있고 실행계가 소비하지 않는다 — 모드 B 가 그 배선을 신설한다.
 
