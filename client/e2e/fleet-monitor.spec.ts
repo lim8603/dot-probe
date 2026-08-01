@@ -29,6 +29,10 @@ const ko = JSON.parse(
   rewind: Record<string, string> & { badge: Record<string, string> };
 };
 
+const common = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
+) as { status: { robots: string } };
+
 /**
  * 관제 뷰 실서버 E2E (TASK-060, #109).
  *
@@ -121,11 +125,12 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   await page.goto('/fleet');
 
   await expect(page.getByRole('heading', { name: ko.title })).toBeVisible();
-  // 프레임이 가드를 통과했다면 로봇 수가 반영된다(버려졌으면 0대).
-  // `exact` — 하단 상태바도 같은 수를 다른 문장("로봇 2대 온라인 · …")으로
-  // 말하므로, 부분일치로 두면 뷰가 아니라 상태바를 보고 통과할 수 있다.
+  // 프레임이 가드를 통과했다면 로봇 수가 반영된다(버려졌으면 0대). #121 에서
+  // 헤더의 로봇 수를 중복이라 걷어냈으므로 이제 상태바가 유일한 표시처다.
   await expect(
-    page.getByText(ko.robotCount.replace('{{n}}', '2'), { exact: true }),
+    page.getByText(
+      common.status.robots.replace('{{online}}', '2').replace('{{charging}}', '0'),
+    ),
   ).toBeVisible();
 
   // 기본 필터(전체) = 통합 타임라인. 문구는 클라 i18n 이 kind 로 만든다.
@@ -382,7 +387,7 @@ test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐�
   // 전체를 보는 중에 "미션 추가"가 떠 있으면 목록과 액션이 어긋난다.
   const expected: Array<[string, string, string[]]> = [
     ['all', ko.control.addItem, [ko.stats.orders, ko.stats.missions, ko.stats.robots, ko.stats.alarms]],
-    ['order', ko.control.addOrder, [ko.stats.orders]],
+    ['order', ko.control.addOrder, [ko.stats.assigned, ko.stats.unassigned]],
     ['mission', ko.control.addMission, [ko.stats.inProgress, ko.stats.waiting]],
     ['robot', ko.control.registerRobot, [ko.stats.ready, ko.stats.working, ko.stats.charging, ko.stats.fault, ko.stats.offline]],
     ['alarm', ko.control.markAllRead, [ko.stats.critical, ko.stats.warning, ko.stats.info]],

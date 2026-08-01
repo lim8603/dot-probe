@@ -64,7 +64,9 @@
     "waiting": "대기",
     "critical": "심각",
     "warning": "경고",
-    "info": "정보"
+    "info": "정보",
+    "assigned": "배정됨",
+    "unassigned": "미배정"
   },
   "status": {
     "Ready": "준비",

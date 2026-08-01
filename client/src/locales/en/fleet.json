@@ -64,7 +64,9 @@
     "waiting": "Queued",
     "critical": "Critical",
     "warning": "Warning",
-    "info": "Info"
+    "info": "Info",
+    "assigned": "Assigned",
+    "unassigned": "Unassigned"
   },
   "status": {
     "Ready": "Ready",

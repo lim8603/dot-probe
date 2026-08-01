@@ -436,9 +436,8 @@ export default function FleetView() {
             </MenuItem>
           ))}
         </Select>
-        {/* 연결 상태·로봇 수·sim_time 은 **관제 중일 때만** 뜻이 있다.
-            대상이 없는데 "연결됨 · 로봇 2대"가 남아 있으면 화면이 스스로를
-            반박한다. */}
+        {/* 로봇 수·sim_time·WS 주소는 하단 상태표시줄이 이미 말한다 — 여기서는
+            연결 상태와 되감기 신호만 (#121). 빈 자리는 KPI·알람 전광판 몫(B19). */}
         {live && (
           <>
             <Chip
@@ -446,22 +445,11 @@ export default function FleetView() {
               color={CONN_COLOR[connectionStatus]}
               size="small"
             />
-            <Typography variant="body2" color="text.secondary">
-              {t('robotCount', { n: robots.length })}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              sim_time: {simTimeMs !== null ? `${(simTimeMs / 1000).toFixed(1)}s` : '—'}
-            </Typography>
-            {/* 되감기 중임을 연결 상태 줄에서도 말한다(시안 §모드 신호) — 라이브
-                프레임은 계속 받되 화면에 적용하지 않는 상태다. */}
             {frame && (
               <Typography variant="body2" sx={{ color: '#F57C00', fontWeight: 700 }}>
                 {t('rewind.connSuffix')}
               </Typography>
             )}
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-              {FLEET_WS_URL}
-            </Typography>
           </>
         )}
       </Stack>

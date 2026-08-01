@@ -43,7 +43,9 @@ interface Stat {
   value: number;
   /** `chip` = 그 레인으로 이동 / `status` = 2차 필터 토글 / null = 표시만. */
   action: { kind: 'chip'; to: FeedFilter } | { kind: 'status'; value: string } | null;
-  tone?: 'default' | 'primary' | 'warning' | 'error' | 'muted';
+  /** 시안엔 있으나 서버 계약이 아직 못 채우는 칸 — 라벨에 `*` (이월 A8 관용구). */
+  pending?: boolean;
+  tone?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'muted';
 }
 
 export interface OperationsPanelProps {
@@ -107,6 +109,7 @@ export default function OperationsPanel({
   toWall,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
+  const { t: tCommon } = useTranslation('common');
   const isRoster = filter === 'robot';
 
   // 타임라인 한 줄 메시지의 재료 (#119) — "누가"는 로스터의 serial 로 푼다.
@@ -148,7 +151,13 @@ export default function OperationsPanel({
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
       case 'order':
-        return [{ key: 'orders', label: t('stats.orders'), value: lane('Order'), action: null }];
+        // 시안대로 배정됨/미배정 두 칸. 값은 0 고정 — Fleet 이 `Order` 를 런타임에서
+        // 만들지 않고 `FleetUpdate` 에 `orders` 가 없다. 시뮬레이터가 축을 열면
+        // `Processing`/`Received` 집계로 바뀌고 `pending` 이 걷힌다.
+        return [
+          { key: 'assigned', label: t('stats.assigned'), value: 0, action: null, tone: 'success', pending: true },
+          { key: 'unassigned', label: t('stats.unassigned'), value: 0, action: null, tone: 'error', pending: true },
+        ];
       default:
         return [
           { key: 'order', label: t('stats.orders'), value: lane('Order'), action: { kind: 'chip', to: 'order' } },
@@ -261,6 +270,13 @@ export default function OperationsPanel({
         ))}
       </Box>
 
+      {/* `*` 는 장식이라 뜻은 글이 진다 (이월 A8 관용구) */}
+      {stats.some((s) => s.pending) && (
+        <Typography sx={{ px: 2, pb: 1.25, fontSize: 10.5, color: 'text.disabled', lineHeight: 1.4 }}>
+          {tCommon('pendingContract.legend')}
+        </Typography>
+      )}
+
       {/* hidden-ahead 배너 (시안) — 되감기 중, 재생 시점 이후 이벤트가 있을 때만.
           피드가 짧아진 이유를 화면이 말하지 않으면 "이벤트가 사라졌다"로 읽힌다. */}
       {rewindAt && hiddenAhead > 0 && (
@@ -354,11 +370,13 @@ function StatBox({
       ? theme.palette.error.main
       : stat.tone === 'warning'
         ? theme.palette.warning.dark
-        : stat.tone === 'primary'
-          ? theme.palette.primary.main
-          : stat.tone === 'muted'
-            ? theme.palette.text.disabled
-            : theme.palette.text.primary;
+        : stat.tone === 'success'
+          ? theme.palette.success.main
+          : stat.tone === 'primary'
+            ? theme.palette.primary.main
+            : stat.tone === 'muted'
+              ? theme.palette.text.disabled
+              : theme.palette.text.primary;
 
   return (
     <Box
@@ -389,6 +407,7 @@ function StatBox({
       </Typography>
       <Typography noWrap sx={{ fontSize: 10.5, color: 'text.disabled', maxWidth: '100%' }}>
         {stat.label}
+        {stat.pending && <Box component="span" aria-hidden sx={{ ml: 0.25 }}>*</Box>}
       </Typography>
     </Box>
   );
