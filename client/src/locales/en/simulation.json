@@ -1,0 +1,70 @@
+{
+  "loading": "Loading…",
+  "conn": {
+    "live": "Connected",
+    "stale": "Disconnected · last known",
+    "unauthorized": "Session expired · reload"
+  },
+  "runBar": {
+    "simulator": "Simulator",
+    "singleInstance": "Order Simulation",
+    "elapsed": "Elapsed",
+    "speed": "Sim speed",
+    "nextDue": "Next publish"
+  },
+  "reconcile": {
+    "title": "Reconciliation",
+    "hint": "Order sim ↔ console",
+    "published": "Published",
+    "accepted": "Accepted",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+    "completed": "Completed",
+    "failed": "Failed",
+    "inFlight": "{{count}} in flight",
+    "unreachable": "{{count}} unreachable — the request never arrived; the fleet did not judge them"
+  },
+  "schedules": {
+    "title": "Reservations",
+    "paused": "Paused",
+    "summary": "{{total}} reservations · {{active}} active · ~{{perHour}}/h",
+    "col": {
+      "name": "Name · station",
+      "route": "From → to",
+      "period": "Period",
+      "next": "Next",
+      "published": "Published"
+    },
+    "empty": {
+      "title": "No reservations",
+      "body": "With no reservations nothing is published. Check the schedule file (ORDER_SIM_SCHEDULE)."
+    }
+  },
+  "recent": {
+    "title": "Recent publications",
+    "count": "{{count}}",
+    "empty": "No orders published yet",
+    "col": {
+      "time": "Time",
+      "order": "Order",
+      "schedule": "Reservation",
+      "route": "From → to",
+      "result": "Result"
+    }
+  },
+  "result": {
+    "received": "Received",
+    "processing": "Processing",
+    "completed": "Completed",
+    "partially_completed": "Partially completed",
+    "failed": "Failed",
+    "refused": "Refused",
+    "unreachable": "Unreachable"
+  },
+  "empty": {
+    "noSimulator": {
+      "title": "Cannot reach the order simulator",
+      "body": "Check that the order-sim process is running and VITE_ORDER_SIM_URL is correct."
+    }
+  }
+}

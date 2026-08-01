@@ -27,6 +27,7 @@ import BackgroundsView from './features/master/BackgroundsView';
 import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
+import OrderSimulationView from './features/simulation/OrderSimulationView';
 // 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
 // 않도록 이 라우트만 분리 로드한다.
 const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
@@ -125,6 +126,32 @@ function AppRoutes() {
                   }
                 />
               ))}
+              {/* 시뮬레이션 (ia_map §1 — 네 번째 접근모드, TASK-066 ②-a).
+                  이 섹션만 조회가 전 역할이 아니다 — 결함 주입이 여기 산다. */}
+              <Route
+                path="simulation/orders"
+                element={
+                  <ProtectedRoute permission="simulation:read">
+                    <OrderSimulationView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="simulation/robots"
+                element={
+                  <ProtectedRoute permission="simulation:read">
+                    <PlaceholderView titleKey="nav.robotSim" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="simulation/environment"
+                element={
+                  <ProtectedRoute permission="simulation:read">
+                    <PlaceholderView titleKey="nav.environment" />
+                  </ProtectedRoute>
+                }
+              />
               {/* 기준정보 — /master/* (IA-Q4 확정). 장비 = 공통 프레임 레퍼런스(058A). */}
               <Route
                 path="master/equipments"

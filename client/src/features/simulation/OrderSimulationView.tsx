@@ -1,0 +1,387 @@
+import {
+  Box,
+  Chip,
+  Divider,
+  Paper,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import {
+  CheckCircle as CompletedIcon,
+  Cancel as RefusedIcon,
+  ErrorOutline as FailedIcon,
+  HourglassEmpty as InFlightIcon,
+  WarningAmber as UnreachableIcon,
+} from '@mui/icons-material';
+import { useTranslation } from 'react-i18next';
+import EmptyState from '../../components/EmptyState';
+import { localClock } from '../fleet/fleetRewind';
+import { useOrderSim, type OrderSimState } from './useOrderSim';
+import {
+  countdown,
+  inFlight,
+  inflowByDestination,
+  nextDueWallMs,
+  ordersPerHour,
+  resultKey,
+  resultTone,
+  tallyCells,
+  type OrderOutcome,
+  type ResultKey,
+  type ScheduleView,
+  type SimSnapshot,
+  type TallyCellKey,
+} from './orderSimTypes';
+
+/** i18n 키는 타입으로 고정돼 있어 템플릿 리터럴을 못 쓴다 — 명시 사상. */
+const RECONCILE_LABEL: Record<TallyCellKey, `simulation:reconcile.${TallyCellKey}`> = {
+  published: 'simulation:reconcile.published',
+  accepted: 'simulation:reconcile.accepted',
+  rejected: 'simulation:reconcile.rejected',
+  cancelled: 'simulation:reconcile.cancelled',
+  completed: 'simulation:reconcile.completed',
+  failed: 'simulation:reconcile.failed',
+};
+
+const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
+  received: 'result.received',
+  processing: 'result.processing',
+  completed: 'result.completed',
+  partially_completed: 'result.partially_completed',
+  failed: 'result.failed',
+  refused: 'result.refused',
+  unreachable: 'result.unreachable',
+};
+
+/**
+ * 오더 시뮬레이션 뷰 (TASK-066 ②-a — 시안 `OrderSimulation.dc.html`).
+ *
+ * **읽기 전용 표면**이다. 슬라이스 ①이 만든 것은 발행 경로이고 ②-a 가 조회
+ * 경로를 붙였다 — 제어(시작/정지·예약 편집·주입)는 아직 계약이 없으므로 그리지
+ * 않는다. 값이 없는 자리는 0 이 아니라 **계약 부재**로 말한다(#113 A8).
+ */
+export default function OrderSimulationView() {
+  const { t } = useTranslation(['simulation', 'common']);
+  const { snapshot, error, loading } = useOrderSim();
+
+  if (loading && !snapshot) {
+    return (
+      <Box sx={{ p: 4 }}>
+        <Typography color="text.secondary">{t('simulation:loading')}</Typography>
+      </Box>
+    );
+  }
+  if (!snapshot) {
+    return (
+      <Box sx={{ p: 4 }}>
+        <EmptyState
+          title={t('simulation:empty.noSimulator.title')}
+          description={t('simulation:empty.noSimulator.body')}
+        />
+      </Box>
+    );
+  }
+
+  return (
+    <Stack sx={{ p: 3, gap: 2, minWidth: 0 }}>
+      <RunBar snapshot={snapshot} error={error} />
+      <Reconciliation snapshot={snapshot} />
+      <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 2, minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Schedules snapshot={snapshot} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <RecentPublications snapshot={snapshot} />
+        </Box>
+      </Stack>
+    </Stack>
+  );
+}
+
+/**
+ * 실행 바 — 시뮬레이터 · 경과 · 시뮬 배속 · 연결.
+ *
+ * **시뮬 배속은 관제의 배속과 다른 것이다**(#123): 관제 `1× 2× 4×` 는 되감기
+ * *재생* 배속(순수 클라)이고, 여기 배속은 시뮬 *시계*가 벽시계보다 몇 배 빠른가
+ * (서버)다. 그래서 라벨이 "시뮬 배속"이고 값 집합이 같을 이유가 없다.
+ */
+function RunBar({
+  snapshot,
+  error,
+}: {
+  snapshot: SimSnapshot;
+  error: OrderSimState['error'];
+}) {
+  const { t } = useTranslation('simulation');
+  const nextMs = nextDueWallMs(snapshot.schedules, snapshot.rate);
+  // 만료된 토큰과 죽은 시뮬레이터는 **다른 문제**다 — 하나는 새로고침으로
+  // 풀리고 하나는 프로세스를 봐야 한다. 한 문구로 합치면 엉뚱한 데를 뒤진다.
+  const connLabel =
+    error === 'unauthorized' ? 'conn.unauthorized' : error ? 'conn.stale' : 'conn.live';
+  return (
+    <Paper variant="outlined" sx={{ px: 2, py: 1.25 }}>
+      <Stack direction="row" alignItems="center" sx={{ gap: 2, flexWrap: 'wrap' }}>
+        <Chip
+          size="small"
+          color={error ? 'warning' : 'success'}
+          variant={error ? 'outlined' : 'filled'}
+          icon={error ? <UnreachableIcon /> : undefined}
+          label={t(connLabel)}
+        />
+        {/* 시뮬레이터 선택 — 오늘 뜨는 것은 하나뿐이다. `ORDER_SIM_URL` 은 상수
+            하나이고, 여러 줄이 뜨려면 Solution↔Fleet 라이프사이클이 먼저 선다. */}
+        <Field label={t('runBar.simulator')} value={t('runBar.singleInstance')} />
+        <Field label={t('runBar.elapsed')} value={countdown(snapshot.elapsed_ms)} />
+        <Field label={t('runBar.speed')} value={`${snapshot.rate}×`} />
+        <Field
+          label={t('runBar.nextDue')}
+          value={nextMs === null ? '—' : countdown(nextMs)}
+        />
+      </Stack>
+    </Paper>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <Stack sx={{ minWidth: 0 }}>
+      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{label}</Typography>
+      <Typography sx={{ fontSize: 14, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
+/** 대조 — 시뮬이 보낸 것과 플릿이 아는 것. */
+function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
+  const { t } = useTranslation(['simulation', 'common']);
+  const cells = tallyCells(snapshot.tally);
+  const unreachable = snapshot.tally.unreachable;
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }}>
+      <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1.5 }}>
+        <Typography sx={{ fontWeight: 700 }}>{t('simulation:reconcile.title')}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+          {t('simulation:reconcile.hint')}
+        </Typography>
+      </Stack>
+      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+        {cells.map((cell) => (
+          <Paper
+            key={cell.key}
+            variant="outlined"
+            sx={{ px: 2, py: 1.25, flex: '1 1 120px', minWidth: 120 }}
+          >
+            <Stack direction="row" alignItems="baseline" sx={{ gap: 0.5 }}>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                {t(RECONCILE_LABEL[cell.key])}
+              </Typography>
+              {cell.pending && (
+                <Typography aria-hidden sx={{ fontSize: 12, color: 'text.disabled' }}>
+                  *
+                </Typography>
+              )}
+            </Stack>
+            <Typography sx={{ fontSize: 22, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+              {cell.pending ? '—' : cell.value}
+            </Typography>
+            {cell.pending && (
+              <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                {t('common:pendingContract.value')}
+              </Typography>
+            )}
+          </Paper>
+        ))}
+      </Stack>
+      <Stack sx={{ mt: 1.5, gap: 0.5 }}>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+          {t('simulation:reconcile.inFlight', { count: inFlight(snapshot.tally) })}
+        </Typography>
+        {/* 도달 실패는 거부와 다른 것이다 — 아무도 판정하지 않았다. 0 이 아닐
+            때만 말한다(평시에 늘 떠 있으면 경보가 배경이 된다). */}
+        {unreachable > 0 && (
+          <Typography sx={{ fontSize: 12, color: 'warning.main' }}>
+            {t('simulation:reconcile.unreachable', { count: unreachable })}
+          </Typography>
+        )}
+        <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+          {t('common:pendingContract.legend')}
+        </Typography>
+      </Stack>
+    </Paper>
+  );
+}
+
+/** 예약 목록 — 이 화면의 주인공(시안 §2.2). */
+function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
+  const { t } = useTranslation('simulation');
+  const perHour = ordersPerHour(snapshot.schedules);
+  const inflow = inflowByDestination(snapshot.schedules);
+  const active = snapshot.schedules.filter((s) => s.next_due_in_ms !== null).length;
+
+  return (
+    <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
+      <Typography sx={{ fontWeight: 700, mb: 1 }}>{t('schedules.title')}</Typography>
+      {snapshot.schedules.length === 0 ? (
+        <EmptyState
+          variant="panel"
+          title={t('schedules.empty.title')}
+          description={t('schedules.empty.body')}
+        />
+      ) : (
+        <>
+          <Stack sx={{ gap: 0.25, mb: 1 }}>
+            <Typography sx={{ fontSize: 13 }}>
+              {t('schedules.summary', {
+                total: snapshot.schedules.length,
+                active,
+                perHour: Math.round(perHour),
+              })}
+            </Typography>
+            {/* 목적지가 겹치는 것이 정상이다 — 합류 지점의 부하는 예약 줄마다
+                흩어져 있어 여기서 합치지 않으면 보이지 않는다(시안 §2.2). */}
+            <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+              {inflow
+                .map(([dest, rate]) => `${dest} ${Math.round(rate)}/h`)
+                .join(' · ')}
+            </Typography>
+          </Stack>
+          <Divider />
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>{t('schedules.col.name')}</TableCell>
+                <TableCell>{t('schedules.col.route')}</TableCell>
+                <TableCell align="right">{t('schedules.col.period')}</TableCell>
+                <TableCell align="right">{t('schedules.col.next')}</TableCell>
+                <TableCell align="right">{t('schedules.col.published')}</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {snapshot.schedules.map((s) => (
+                <ScheduleRow key={s.name} schedule={s} rate={snapshot.rate} />
+              ))}
+            </TableBody>
+          </Table>
+        </>
+      )}
+    </Paper>
+  );
+}
+
+function ScheduleRow({ schedule, rate }: { schedule: ScheduleView; rate: number }) {
+  const { t } = useTranslation('simulation');
+  // 다시 발행되지 않는 줄은 흐리게 — 셈에서 빠진 것이 읽혀야 한다.
+  const nextDueMs = schedule.next_due_in_ms;
+  const dormant = nextDueMs === null;
+  return (
+    <TableRow sx={dormant ? { opacity: 0.55 } : undefined}>
+      <TableCell>
+        <Stack direction="row" alignItems="center" sx={{ gap: 1 }}>
+          <Typography sx={{ fontSize: 13 }}>{schedule.name}</Typography>
+          {schedule.paused && <Chip size="small" label={t('schedules.paused')} />}
+        </Stack>
+        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+          {schedule.payload_type}
+        </Typography>
+      </TableCell>
+      <TableCell sx={{ fontSize: 13 }}>
+        {schedule.origin} → {schedule.destination}
+      </TableCell>
+      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+        {schedule.jitter_secs > 0
+          ? `${schedule.period_secs}s ±${schedule.jitter_secs}`
+          : `${schedule.period_secs}s`}
+      </TableCell>
+      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+        {nextDueMs === null ? '—' : countdown(nextDueMs / rate)}
+      </TableCell>
+      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+        {schedule.limit === null
+          ? schedule.published
+          : `${schedule.published}/${schedule.limit}`}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** 최근 발행 — 대조의 착지점(시안 §2.3). */
+function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
+  const { t } = useTranslation('simulation');
+  return (
+    <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
+      <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1 }}>
+        <Typography sx={{ fontWeight: 700 }}>{t('recent.title')}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+          {t('recent.count', { count: snapshot.recent.length })}
+        </Typography>
+      </Stack>
+      {snapshot.recent.length === 0 ? (
+        <EmptyState variant="panel" title={t('recent.empty')} />
+      ) : (
+        <Box sx={{ maxHeight: 420, overflowY: 'auto' }}>
+          <Table size="small" stickyHeader>
+            <TableHead>
+              <TableRow>
+                <TableCell>{t('recent.col.time')}</TableCell>
+                <TableCell>{t('recent.col.order')}</TableCell>
+                <TableCell>{t('recent.col.schedule')}</TableCell>
+                <TableCell>{t('recent.col.route')}</TableCell>
+                <TableCell>{t('recent.col.result')}</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {snapshot.recent.map((p) => (
+                <TableRow key={p.external_id}>
+                  <TableCell sx={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                    {localClock(p.wall_time_ms)}
+                  </TableCell>
+                  <TableCell sx={{ fontSize: 12 }}>{p.external_id}</TableCell>
+                  <TableCell sx={{ fontSize: 12 }}>{p.schedule}</TableCell>
+                  <TableCell sx={{ fontSize: 12 }}>
+                    {p.origin} → {p.destination}
+                  </TableCell>
+                  <TableCell>
+                    <Result outcome={p.outcome} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+    </Paper>
+  );
+}
+
+/** 결과 — **색만으로 말하지 않는다**(관제 전역 규칙). 아이콘 + 글을 함께 준다. */
+function Result({ outcome }: { outcome: OrderOutcome }) {
+  const { t } = useTranslation('simulation');
+  const tone = resultTone(outcome);
+  const key = resultKey(outcome);
+  const Icon =
+    tone === 'success'
+      ? CompletedIcon
+      : outcome.kind === 'refused'
+        ? RefusedIcon
+        : outcome.kind === 'unreachable'
+          ? UnreachableIcon
+          : tone === 'error'
+            ? FailedIcon
+            : InFlightIcon;
+  const reason = outcome.kind === 'accepted' ? undefined : outcome.message;
+  const label = (
+    <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
+      <Icon sx={{ fontSize: 15, color: `${tone}.main` }} />
+      <Typography sx={{ fontSize: 12 }}>{t(RESULT_LABEL[key])}</Typography>
+    </Stack>
+  );
+  return reason ? <Tooltip title={reason}>{label}</Tooltip> : label;
+}

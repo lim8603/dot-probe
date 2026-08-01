@@ -1,0 +1,70 @@
+{
+  "loading": "불러오는 중…",
+  "conn": {
+    "live": "연결됨",
+    "stale": "연결 끊김 · 마지막 값",
+    "unauthorized": "인증 만료 · 새로고침 필요"
+  },
+  "runBar": {
+    "simulator": "시뮬레이터",
+    "singleInstance": "오더 시뮬레이션",
+    "elapsed": "경과",
+    "speed": "시뮬 배속",
+    "nextDue": "다음 발행"
+  },
+  "reconcile": {
+    "title": "대조",
+    "hint": "오더 시뮬 ↔ 관제",
+    "published": "발행",
+    "accepted": "수용",
+    "rejected": "거부",
+    "cancelled": "취소",
+    "completed": "완료",
+    "failed": "실패",
+    "inFlight": "진행 중 {{count}}건",
+    "unreachable": "도달 실패 {{count}}건 — 플릿이 판정한 것이 아니라 요청이 닿지 않았습니다"
+  },
+  "schedules": {
+    "title": "예약 목록",
+    "paused": "일시정지",
+    "summary": "예약 {{total}}건 · 활성 {{active}} · 시간당 예상 {{perHour}}건",
+    "col": {
+      "name": "이름 · 설비",
+      "route": "출발 → 목적지",
+      "period": "주기",
+      "next": "다음",
+      "published": "누적 발행"
+    },
+    "empty": {
+      "title": "예약이 없습니다",
+      "body": "예약이 없으면 오더가 나가지 않습니다. 예약 파일(ORDER_SIM_SCHEDULE)을 확인해 주세요."
+    }
+  },
+  "recent": {
+    "title": "최근 발행",
+    "count": "{{count}}건",
+    "empty": "아직 발행된 오더가 없습니다",
+    "col": {
+      "time": "시각",
+      "order": "오더",
+      "schedule": "예약",
+      "route": "출발 → 목적지",
+      "result": "결과"
+    }
+  },
+  "result": {
+    "received": "접수됨",
+    "processing": "진행 중",
+    "completed": "완료",
+    "partially_completed": "부분 완료",
+    "failed": "실패",
+    "refused": "거부됨",
+    "unreachable": "도달 실패"
+  },
+  "empty": {
+    "noSimulator": {
+      "title": "오더 시뮬레이터에 연결할 수 없습니다",
+      "body": "order-sim 프로세스가 떠 있는지, VITE_ORDER_SIM_URL 이 맞는지 확인해 주세요."
+    }
+  }
+}
