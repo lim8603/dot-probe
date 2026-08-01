@@ -18,7 +18,9 @@ const ko = JSON.parse(
   seed: { title: string };
   popup: Record<string, string>;
   live: { none: string };
-  ops: { title: string };
+  ops: { title: string; collapse: string; expand: string };
+  strip: Record<string, string>;
+  severity: Record<string, string>;
   filter: Record<string, string>;
   status: Record<string, string>;
   stats: Record<string, string>;
@@ -134,14 +136,15 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   ).toBeVisible();
 
   // 기본 필터(전체) = 통합 타임라인. 문구는 클라 i18n 이 kind 로 만든다.
-  await expect(page.getByText(ko.event.MissionStarted)).toBeVisible();
-  await expect(page.getByText(ko.event.AlarmRaised)).toBeVisible();
-  await expect(page.getByText('E-STOP: operator button')).toBeVisible();
+  // 패널로 좁히는 이유: 같은 알람을 헤더 스트립도 말한다(#122). 둘 다 옳은
+  // 표시라, 전역 선택자로는 어느 쪽을 보고 통과했는지 알 수 없다.
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.getByText(ko.event.MissionStarted)).toBeVisible();
+  await expect(opsPanel.getByText(ko.event.AlarmRaised)).toBeVisible();
+  await expect(opsPanel.getByText('E-STOP: operator button')).toBeVisible();
 
   // 알람 미읽음 배지 1건 (알람 레인만 센다 — 미션 이벤트는 배지에 안 잡힌다).
-  // 운영현황 패널 안으로 좁힌다 — 앱바의 알림 벨도 배지를 쓰므로 전역 선택자는
-  // 어느 배지를 보고 통과했는지 알 수 없다.
-  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  // 앱바의 알림 벨도 배지를 쓰므로 패널 안으로 좁힌 선택자를 그대로 쓴다.
   await expect(opsPanel.locator('.MuiBadge-badge')).toHaveText('1');
 
   // 로봇 칩 → 로스터로 전환("로봇은 이벤트가 아니라 상태").
@@ -381,8 +384,9 @@ test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐�
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
   const ops = page.getByRole('region', { name: ko.ops.title });
-  // MUI Chip 은 div[role=button] 이므로, 실제 <button> 만 고르면 컨트롤 바가 잡힌다.
-  const primary = ops.locator('button').first();
+  // 전용 훅으로 잡는다 — 위치로 고르면(`button` 첫째) 헤더에 버튼이 하나만
+  // 늘어도 조용히 다른 것을 잰다(#122 접기 버튼 추가에서 실제로 그랬다).
+  const primary = ops.locator('[data-primary-action]');
 
   // 전체를 보는 중에 "미션 추가"가 떠 있으면 목록과 액션이 어긋난다.
   const expected: Array<[string, string, string[]]> = [
@@ -585,4 +589,119 @@ test('관제 뷰 — Live Rewind: 진입·과거 신호·이벤트 마커 토글
   await page.getByRole('button', { name: ko.rewind.returnLive }).click();
   await expect(page.locator('[data-rewind-pill]')).toHaveCount(0);
   await expect(bar.getByText(ko.rewind.badge.live)).toBeVisible();
+});
+
+/** 작업 중인데 서 있는 로봇 — 스톨 후보 KPI 의 재료. */
+const WORKING_ROBOT = {
+  ...READY_ROBOT,
+  robot_id: '33333333-3333-3333-3333-333333333333',
+  serial_number: 'E2E-AMR-003',
+  status: 'Working',
+  velocity: 0,
+  battery: 0.55,
+};
+
+/** 알람이 없는 프레임 — 스트립이 KPI 를 띄우는 조건. */
+function calmFrame() {
+  return frame({
+    robots: [READY_ROBOT, FAULT_ROBOT, WORKING_ROBOT],
+    events: [
+      {
+        sim_time_ms: 4100,
+        kind: 'MissionStarted',
+        category: 'Mission',
+        robot_id: null,
+        mission_id: 'm-1',
+        order_id: null,
+        severity: null,
+        detail: null,
+      },
+    ],
+  });
+}
+
+test('관제 헤더 — 스트립이 다른 표면이 말하지 않는 지표만 낸다 (B19)', async ({ page }) => {
+  await mockFleetSocket(page, calmFrame());
+  await page.goto('/fleet');
+
+  const strip = page.locator('[data-kpi-strip]');
+  await expect(strip).toHaveAttribute('data-strip-mode', 'kpi');
+
+  // 가동률은 **비율**이다 — 운영현황 패널은 절대수만 준다. 분모는 서버가 아는
+  // 로봇 3대이고 Working 은 1대.
+  await expect(strip.locator('[data-kpi="utilization"]')).toContainText('33');
+  // 최저 배터리 = 플릿 최저값 + 그 로봇. 로봇 팝업은 개별로만 보여 준다.
+  const battery = strip.locator('[data-kpi="battery"]');
+  await expect(battery).toContainText('31');
+  await expect(battery).toContainText(FAULT_ROBOT.serial_number);
+  // 스톨 후보 — 작업 중인데 속도 0 (velocity 의 첫 소비처).
+  await expect(strip.locator('[data-kpi="stalled"]')).toContainText(ko.strip.stalledSub);
+  // 미션 진척은 **태스크 단위**다 — 패널은 미션 개수만 센다.
+  await expect(strip.locator('[data-kpi="mission"]')).toContainText('25');
+});
+
+test('관제 헤더 — 알람이 나면 스트립을 차지하고 계약 부재를 말한다 (B19·B20)', async ({
+  page,
+}) => {
+  // 기본 프레임의 알람은 `AlarmRaised` — 타입은 있지만 **런타임 발행자가 없다**(B20).
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const strip = page.locator('[data-kpi-strip]');
+  await expect(strip).toHaveAttribute('data-strip-mode', 'alarm');
+  await expect(strip).toContainText(ko.strip.recentAlarm);
+  await expect(strip).toContainText(ko.severity.critical);
+  await expect(strip).toContainText(FAULT_ROBOT.serial_number);
+  // 발행자가 있는 종류는 `TaskFailed` 뿐이라, 나머지는 계약 부재를 함께 적는다.
+  await expect(strip).toContainText(ko.strip.pendingEmitter);
+
+  // 알람이 자리를 차지하는 동안 KPI 는 물러난다 — 한 자리를 둘이 나눠 쓴다.
+  await expect(strip.locator('[data-kpi="utilization"]')).toHaveCount(0);
+});
+
+test('관제 — 운영 현황 패널을 접으면 맵이 자리를 가져가고 신호는 레일에 남는다', async ({
+  page,
+}) => {
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const panel = page.getByRole('region', { name: ko.ops.title });
+  await expect(panel.locator('[data-chip="all"]')).toBeVisible();
+
+  const openWidth = (await panel.boundingBox())!.width;
+  await panel.getByRole('button', { name: ko.ops.collapse }).click();
+
+  // 접히면 피드·칩은 사라지고 세로 레일만 남는다.
+  await expect(panel.locator('[data-chip="all"]')).toHaveCount(0);
+  await expect(panel.getByText(ko.ops.title)).toBeVisible();
+  // 접어 두었다는 이유로 놓치는 신호가 없어야 한다 — 미읽음 배지는 레일에 남는다.
+  await expect(panel.locator('[data-ops-unread]')).toHaveText('1');
+
+  // 내준 자리는 맵이 가져간다(형제가 flex:1) — 패널이 실제로 줄어야 성립한다.
+  await expect(async () => {
+    expect((await panel.boundingBox())!.width).toBeLessThan(openWidth / 2);
+  }).toPass();
+
+  await panel.getByRole('button', { name: ko.ops.expand }).click();
+  await expect(panel.locator('[data-chip="all"]')).toBeVisible();
+});
+
+test('관제 — 더 보기 메뉴에는 실행 경로가 있는 항목만 선다 (#122)', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const panel = page.getByRole('region', { name: ko.ops.title });
+  await panel.getByRole('button', { name: ko.control.more }).click();
+
+  const menu = page.getByRole('menu', { name: ko.control.more });
+  await expect(menu.locator('[data-menu-item="exportVisible"]')).toBeVisible();
+  await expect(menu.locator('[data-menu-item="clearFeed"]')).toBeVisible();
+
+  // 관제에서 fleet 으로 가는 길은 읽기 둘뿐이라(#122 실사), 명령이 필요한 항목은
+  // 애초에 담지 않는다 — 눌러도 아무 일 없는 메뉴를 만들지 않기 위해서다.
+  await expect(menu.getByRole('menuitem')).toHaveCount(3);
+
+  // 피드 비우기는 실제로 동작한다(클라 타임라인).
+  await menu.locator('[data-menu-item="clearFeed"]').click();
+  await expect(page.getByText(ko.event.MissionStarted)).toHaveCount(0);
 });

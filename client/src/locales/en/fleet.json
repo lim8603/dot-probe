@@ -30,9 +30,10 @@
   },
   "ops": {
     "title": "Operations",
-    "live": "Live",
     "rewindAt": "Rewind {{time}}",
-    "hiddenAhead": "{{n}} more after this moment — not yet happened"
+    "hiddenAhead": "{{n}} more after this moment — not yet happened",
+    "collapse": "Collapse operations panel",
+    "expand": "Expand operations panel"
   },
   "live": {
     "label": "Live",
@@ -82,9 +83,9 @@
     "addMission": "Add mission",
     "registerRobot": "Register robot",
     "markAllRead": "Mark all read",
-    "deleteSelected": "Delete selected",
-    "deleteAll": "Delete all",
-    "clear": "Clear timeline"
+    "more": "More",
+    "exportVisible": "Export visible rows",
+    "clearFeed": "Clear feed"
   },
   "battery": "Battery",
   "empty": {
@@ -181,5 +182,38 @@
     "connSuffix": "Rewinding (live frames held)",
     "unavailable": "Rewind unavailable — no event stream configured on the server (REDIS_URL)",
     "loadFailed": "Failed to load the rewind window"
+  },
+  "strip": {
+    "asOf": "as of {{time}}",
+    "utilization": "Utilization",
+    "utilizationSub": "{{count}}/{{total}} working",
+    "lowestBattery": "Lowest battery",
+    "stalled": "Stalled",
+    "stalledSub": "working, zero speed",
+    "noStall": "no stall",
+    "missionProgress": "Mission progress",
+    "missionProgressSub": "{{count}}/{{total}} tasks",
+    "noFleet": "no robots",
+    "noReport": "no report",
+    "noMission": "no active mission",
+    "unitRobots": "robots",
+    "recentAlarm": "Recent alarm",
+    "pendingEmitter": "no emitter · contract pending",
+    "rotating": "{{n}} recent · rotating"
+  },
+  "severity": {
+    "critical": "Critical",
+    "warning": "Warning",
+    "info": "Info"
+  },
+  "export": {
+    "serial": "Robot",
+    "status": "Status",
+    "battery": "Battery (%)",
+    "mode": "Mode",
+    "time": "Time",
+    "kind": "Kind",
+    "robot": "Robot",
+    "detail": "Detail"
   }
 }

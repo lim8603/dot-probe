@@ -66,6 +66,11 @@ export interface Robot {
   status: RobotStatus | null;
   /** 배터리 SoC 0.0–1.0. */
   battery: number | null;
+  /**
+   * 보고 속도 (m/s). 작업 중인데 0 이면 스톨 후보다 — 그 판정이 이 필드의
+   * 유일한 소비처이므로(KPI 스트립), 마커·팝업은 이 값을 읽지 않는다.
+   */
+  velocity: number | null;
   /** 보고된 운전 모드. */
   mode: string | null;
   /** 실행 중 task id. */

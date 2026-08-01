@@ -226,6 +226,7 @@ const fleetSlice = createSlice({
               lastFrameMs: sim_time_ms,
               status: r.status,
               battery: r.battery,
+              velocity: typeof r.velocity === 'number' ? r.velocity : null,
               mode: r.mode,
               currentTask: r.current_task ?? null,
               route: Array.isArray(r.route) ? r.route : [],
@@ -263,6 +264,7 @@ const fleetSlice = createSlice({
         lastFrameMs: existing?.lastFrameMs ?? null,
         status: existing?.status ?? null,
         battery: existing?.battery ?? null,
+        velocity: existing?.velocity ?? null,
         mode: existing?.mode ?? null,
         currentTask: existing?.currentTask ?? null,
         route: existing?.route ?? [],
@@ -462,6 +464,17 @@ export function poseSource(robot: Robot): PoseSource {
   if (robot.livePose) return 'live';
   if (robot.seedPose) return 'seed';
   return 'unknown';
+}
+
+/** 화면에 쓰는 로봇 이름 — serial 우선, 없으면 runtime id 앞 8자. */
+export function robotLabel(robot: Pick<Robot, 'robotId' | 'serialNumber'>): string {
+  return robot.serialNumber ?? robot.robotId.slice(0, 8);
+}
+
+/** 배터리 잔량(%) → 색 등급. 모르면 정상으로 둔다(없는 위험을 만들지 않는다). */
+export function batteryTone(percent: number | null): 'success' | 'warning' | 'error' {
+  if (percent === null || percent >= 40) return 'success';
+  return percent >= 20 ? 'warning' : 'error';
 }
 
 /**

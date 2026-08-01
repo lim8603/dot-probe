@@ -30,9 +30,10 @@
   },
   "ops": {
     "title": "운영 현황",
-    "live": "실시간",
     "rewindAt": "되감기 {{time}}",
-    "hiddenAhead": "이 시점 이후 {{n}}건은 아직 일어나지 않음"
+    "hiddenAhead": "이 시점 이후 {{n}}건은 아직 일어나지 않음",
+    "collapse": "운영 현황 접기",
+    "expand": "운영 현황 펼치기"
   },
   "live": {
     "label": "라이브",
@@ -82,9 +83,9 @@
     "addMission": "미션 추가",
     "registerRobot": "로봇 등록",
     "markAllRead": "모두 읽음",
-    "deleteSelected": "선택 삭제",
-    "deleteAll": "일괄 삭제",
-    "clear": "타임라인 비우기"
+    "more": "더 보기",
+    "exportVisible": "보이는 범위 내보내기",
+    "clearFeed": "피드 비우기"
   },
   "battery": "배터리",
   "empty": {
@@ -181,5 +182,38 @@
     "connSuffix": "되감기 중 (라이브 프레임 보류)",
     "unavailable": "되감기를 사용할 수 없습니다 — 서버에 이벤트 스트림이 구성되지 않았습니다 (REDIS_URL)",
     "loadFailed": "되감기 창을 불러오지 못했습니다"
+  },
+  "strip": {
+    "asOf": "{{time}} 기준",
+    "utilization": "가동률",
+    "utilizationSub": "{{count}}/{{total}}대 작업중",
+    "lowestBattery": "최저 배터리",
+    "stalled": "정지 중",
+    "stalledSub": "작업 중 속도 0",
+    "noStall": "스톨 없음",
+    "missionProgress": "미션 진척",
+    "missionProgressSub": "{{count}}/{{total}} 태스크",
+    "noFleet": "로봇 없음",
+    "noReport": "보고 없음",
+    "noMission": "진행 중 미션 없음",
+    "unitRobots": "대",
+    "recentAlarm": "최근 알람",
+    "pendingEmitter": "발행자 부재 · 계약 준비 중",
+    "rotating": "최근 {{n}}건 · 순차 표시"
+  },
+  "severity": {
+    "critical": "심각",
+    "warning": "경고",
+    "info": "정보"
+  },
+  "export": {
+    "serial": "로봇",
+    "status": "상태",
+    "battery": "배터리(%)",
+    "mode": "모드",
+    "time": "시각",
+    "kind": "종류",
+    "robot": "로봇",
+    "detail": "상세"
   }
 }

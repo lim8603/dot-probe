@@ -3,8 +3,10 @@ import { setAuthTokenProvider, setSessionHandlers } from '../api/client';
 import fleetReducer from '../features/fleet/fleetSlice';
 import uiReducer, {
   NAV_COLLAPSED_KEY,
+  OPS_PANEL_COLLAPSED_KEY,
   THEME_MODE_STORAGE_KEY,
   navCollapseToggled,
+  opsPanelCollapseToggled,
   themeModeSet,
   themeModeToggled,
 } from '../features/ui/uiSlice';
@@ -70,6 +72,17 @@ listenerMiddleware.startListening({
     const { navCollapsed } = (api.getState() as RootState).ui;
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(NAV_COLLAPSED_KEY, String(navCollapsed));
+    }
+  },
+});
+
+// 관제 운영 현황 패널 접힘 지속 (#122).
+listenerMiddleware.startListening({
+  actionCreator: opsPanelCollapseToggled,
+  effect: (_action, api) => {
+    const { opsPanelCollapsed } = (api.getState() as RootState).ui;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(OPS_PANEL_COLLAPSED_KEY, String(opsPanelCollapsed));
     }
   },
 });

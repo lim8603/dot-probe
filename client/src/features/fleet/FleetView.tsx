@@ -33,6 +33,7 @@ import {
   rewindScrubbed,
   rewindSpeedSet,
   rewindWindowLoaded,
+  robotLabel,
   robotSelected,
   robotsSelectors,
   statusFilterToggled,
@@ -43,6 +44,9 @@ import {
   type FeedFilter,
   type RewindSpeed,
 } from './fleetSlice';
+import { computeFleetKpi, recentAlarms } from './fleetKpi';
+import KpiStrip from './KpiStrip';
+import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import { fetchRewindWindow, frameAt, localClock, rewindClock, rewindUrlFrom } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
@@ -173,6 +177,7 @@ export default function FleetView() {
       lastFrameMs: frame.t,
       status: r.status,
       battery: r.battery,
+      velocity: typeof r.velocity === 'number' ? r.velocity : null,
       mode: r.mode,
       currentTask: r.current_task ?? null,
       route: Array.isArray(r.route) ? r.route : [],
@@ -260,7 +265,7 @@ export default function FleetView() {
         return [
           {
             robotId: robot.robotId,
-            label: robot.serialNumber ?? robot.robotId.slice(0, 8),
+            label: robotLabel(robot),
             x: pose.x,
             y: pose.y,
             theta: pose.theta,
@@ -326,6 +331,33 @@ export default function FleetView() {
     [displayRobots, statusFilter],
   );
 
+  // ── 헤더 KPI/알람 스트립 (이월 B19 + B11 KPI) ─────────────────────────────
+  //
+  // 되감기 중에도 `display*` 를 읽으므로 스트립이 그 시점 값을 말한다 — 표시
+  // 원천을 하나로 둔 #119 의 규율이 여기서 공짜로 따라온다.
+  const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
+  const kpi = useMemo(
+    () => computeFleetKpi(displayRobots, displayMissions, displayZones, displayChargers),
+    [displayRobots, displayMissions, displayZones, displayChargers],
+  );
+  // 알람의 "지금"은 라이브면 최신 프레임, 되감기면 재생 시각이다.
+  const stripNowMs = frame ? rewind.playheadMs : simTimeMs;
+  const stripAlarms = useMemo(
+    () => recentAlarms(displayTimeline, stripNowMs),
+    [displayTimeline, stripNowMs],
+  );
+  const stripTimeOf = useCallback(
+    (simMs: number) => {
+      const wall = toWall(simMs);
+      return wall !== null ? localClock(wall) : `${(simMs / 1000).toFixed(1)}s`;
+    },
+    [toWall],
+  );
+  const stripRobotName = useCallback(
+    (robotId: string) => displayRobots.find((r) => r.robotId === robotId)?.serialNumber ?? null,
+    [displayRobots],
+  );
+
   // ── 초기 위치 지정 (#113 A4-b) ────────────────────────────────────────────
   //
   // 제스처는 두 클릭이다: 첫 클릭이 위치, 둘째 클릭이 **바라보는 방향**. 각도를
@@ -340,7 +372,7 @@ export default function FleetView() {
     setSeedError(null);
     setSeeding({
       robotId: selectedRobot.robotId,
-      label: selectedRobot.serialNumber ?? selectedRobot.robotId.slice(0, 8),
+      label: robotLabel(selectedRobot),
       anchor: null,
     });
   }, [selectedRobot]);
@@ -437,7 +469,7 @@ export default function FleetView() {
           ))}
         </Select>
         {/* 로봇 수·sim_time·WS 주소는 하단 상태표시줄이 이미 말한다 — 여기서는
-            연결 상태와 되감기 신호만 (#121). 빈 자리는 KPI·알람 전광판 몫(B19). */}
+            연결 상태와 되감기 신호만 (#121). 빈 자리는 KPI/알람 스트립(#122). */}
         {live && (
           <>
             <Chip
@@ -450,6 +482,13 @@ export default function FleetView() {
                 {t('rewind.connSuffix')}
               </Typography>
             )}
+            <KpiStrip
+              kpi={kpi}
+              alarms={stripAlarms}
+              rewindAt={playClock}
+              timeOf={stripTimeOf}
+              robotName={stripRobotName}
+            />
           </>
         )}
       </Stack>
@@ -503,8 +542,18 @@ export default function FleetView() {
             />
           )}
         </Paper>
-        <Paper variant="outlined" sx={{ width: 340, flex: 'none', overflow: 'hidden' }}>
+        <Paper
+          variant="outlined"
+          sx={{
+            width: opsPanelCollapsed ? 44 : 340,
+            flex: 'none',
+            overflow: 'hidden',
+            transition: 'width .18s ease',
+          }}
+        >
           <OperationsPanel
+            collapsed={opsPanelCollapsed}
+            onToggleCollapse={() => dispatch(opsPanelCollapseToggled())}
             filter={feedFilter}
             onFilterChange={handleFilter}
             statusFilter={statusFilter}

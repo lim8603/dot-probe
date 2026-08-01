@@ -1,15 +1,28 @@
-import { useCallback, useMemo, type ReactNode } from 'react';
-import { Badge, Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import {
+  Badge,
+  Box,
+  Button,
+  Chip,
+  IconButton,
+  Menu,
+  MenuItem,
+  Stack,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   Add as AddIcon,
   AltRoute as MissionIcon,
   Cancel as CriticalIcon,
-  DeleteSweep as DeleteIcon,
+  ChevronLeft as ExpandIcon,
+  ChevronRight as CollapseIcon,
   DoneAll as MarkReadIcon,
   History as HistoryIcon,
   Info as InfoIcon,
   ListAlt as OrderIcon,
+  MoreHoriz as MoreIcon,
   SmartToy as RobotIcon,
   Warning as WarningIcon,
 } from '@mui/icons-material';
@@ -17,7 +30,8 @@ import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
 import { localClock } from './fleetRewind';
-import { missionIsActive, severityOf, type FeedFilter } from './fleetSlice';
+import { downloadCsv, toCsv } from './fleetExport';
+import { missionIsActive, robotLabel, severityOf, type FeedFilter } from './fleetSlice';
 import type { FleetEvent, MissionLive, Robot, RobotStatus } from './fleetTypes';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 오더 · 미션 · 로봇 · 알람). */
@@ -35,6 +49,23 @@ const PRIMARY_ACTION = {
   robot: { key: 'control.registerRobot', icon: 'add' },
   alarm: { key: 'control.markAllRead', icon: 'check' },
 } as const satisfies Record<FeedFilter, { key: string; icon: 'add' | 'check' }>;
+
+/**
+ * 더 보기(⋯) 메뉴에 담을 수 있는 것 — **실행 경로가 있는 것만**이다.
+ *
+ * 시안은 탭마다 3개를 채웠지만 관제에서 fleet 으로 가는 길은 `/ws`·`/rewind`
+ * **읽기 둘뿐**이고 명령은 전부 gRPC 라 브라우저가 닿지 못한다(#122 실사).
+ * 오더 일괄 배정·우선순위 재정렬·로봇 일괄 정지·충전 도크 복귀는 계약 자체가
+ * 없고, 미션 일괄 취소는 gRPC 에만 있다. 누르면 아무 일도 안 나는 항목은
+ * 메뉴를 장식으로 만들기 때문에 담지 않는다.
+ */
+const MENU_LABEL = {
+  markAllRead: 'control.markAllRead',
+  exportVisible: 'control.exportVisible',
+  clearFeed: 'control.clearFeed',
+} as const;
+
+type MenuKey = keyof typeof MENU_LABEL;
 
 /** 통계 행 한 칸 — 숫자이자 필터다(시안: "통계 행 = 필터"). */
 interface Stat {
@@ -68,6 +99,9 @@ export interface OperationsPanelProps {
   onSelectRobot: (robotId: string | null) => void;
   onAcknowledge: () => void;
   onClear: () => void;
+  /** 접힘 상태 — 맵에 자리를 내주는 표준 관용구(#122 Master 지시, 미니맵 A6 와 같은 방식). */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   /**
    * 되감기 재생 시각(`h:mm:ss`) — null 이면 라이브. 패널의 모든 값이 이 시점
    * 것임을 헤더에서 말한다 (B11 슬라이스 2, 시안 §과거 표시).
@@ -104,6 +138,8 @@ export default function OperationsPanel({
   onSelectRobot,
   onAcknowledge,
   onClear,
+  collapsed,
+  onToggleCollapse,
   rewindAt = null,
   hiddenAhead = 0,
   toWall,
@@ -174,6 +210,122 @@ export default function OperationsPanel({
   // 이라는 배치 결정(#084 §7.1)을 화면에 남긴다.
   const primaryEnabled = filter === 'alarm' && unreadAlarms > 0;
 
+  // 더 보기(⋯) 메뉴 — 담는 기준은 `MENU_LABEL` 주석.
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const closeMenu = useCallback(() => setMenuAnchor(null), []);
+
+  const exportVisible = useCallback(() => {
+    const csv = isRoster
+      ? toCsv(
+          [t('export.serial'), t('export.status'), t('export.battery'), t('export.mode')],
+          robots.map((r) => [
+            robotLabel(r),
+            r.status ?? '',
+            r.battery === null ? '' : String(Math.round(r.battery * 100)),
+            r.mode ?? '',
+          ]),
+        )
+      : toCsv(
+          [t('export.time'), t('export.kind'), t('export.robot'), t('export.detail')],
+          events.map((e) => [
+            timeOf(e.sim_time_ms),
+            t(`event.${e.kind}`, { defaultValue: e.kind }),
+            e.robot_id ? (robotName(e.robot_id) ?? e.robot_id.slice(0, 8)) : '',
+            e.detail ?? '',
+          ]),
+        );
+    downloadCsv(`probe-${isRoster ? 'roster' : filter}.csv`, csv);
+    closeMenu();
+  }, [isRoster, robots, events, filter, t, timeOf, robotName, closeMenu]);
+
+  const menuItems = useMemo(() => {
+    const items: Array<{ key: MenuKey; onClick: () => void; disabled?: boolean }> = [];
+    // 알람 탭에서는 주 버튼이 이미 이 일을 한다 — 같은 화면에 두 개 두지 않는다.
+    if (filter !== 'alarm' && unreadAlarms > 0) {
+      items.push({ key: 'markAllRead', onClick: () => { onAcknowledge(); closeMenu(); } });
+    }
+    items.push({
+      key: 'exportVisible',
+      onClick: exportVisible,
+      disabled: (isRoster ? robots.length : events.length) === 0,
+    });
+    // 로스터는 서버가 매 틱 다시 보내는 현재 상태라 "비울" 대상이 아니다.
+    if (!isRoster) {
+      items.push({
+        key: 'clearFeed',
+        onClick: () => { onClear(); closeMenu(); },
+        disabled: allEvents.length === 0,
+      });
+    }
+    return items;
+  }, [filter, unreadAlarms, isRoster, robots.length, events.length, allEvents.length, onAcknowledge, onClear, exportVisible, closeMenu]);
+
+  // 접힌 패널 — 맵이 자리를 가져간다. 세로 레일이 알람 배지와 되감기 여부를
+  // 계속 말하므로, 접어 두었다는 이유로 놓치는 신호가 없다(시안).
+  if (collapsed) {
+    return (
+      <Stack
+        component="section"
+        aria-label={t('ops.title')}
+        alignItems="center"
+        sx={{ height: '100%', minHeight: 0, pt: 1.5, pb: 1.75 }}
+      >
+        <IconButton
+          size="small"
+          onClick={onToggleCollapse}
+          aria-label={t('ops.expand')}
+          aria-expanded={false}
+          sx={{ width: 26, height: 26, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
+        >
+          <ExpandIcon sx={{ fontSize: 15 }} />
+        </IconButton>
+        <Stack
+          alignItems="center"
+          spacing={1.25}
+          onClick={onToggleCollapse}
+          sx={{ flex: 1, pt: 1.25, cursor: 'pointer' }}
+        >
+          <Box
+            title={rewindAt ? t('ops.rewindAt', { time: rewindAt }) : t('ops.title')}
+            sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: rewindAt ? '#F57C00' : 'success.main' }}
+          />
+          {unreadAlarms > 0 && (
+            <Box
+              data-ops-unread
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: 18,
+                height: 18,
+                px: 0.5,
+                borderRadius: '9px',
+                bgcolor: 'error.main',
+                color: '#fff',
+                fontSize: 10,
+                fontWeight: 700,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {unreadAlarms}
+            </Box>
+          )}
+          <Typography
+            sx={{
+              writingMode: 'vertical-rl',
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: '.06em',
+              color: 'text.secondary',
+            }}
+          >
+            {t('ops.title')}
+          </Typography>
+        </Stack>
+      </Stack>
+    );
+  }
+
   return (
     // 이름 붙은 region — 관제 화면에는 로봇 목록이 초기 위치 패널에도 있어,
     // 이름이 없으면 "어느 목록의 빈 상태인가"를 가릴 수 없다.
@@ -190,26 +342,30 @@ export default function OperationsPanel({
         sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}
       >
         <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{t('ops.title')}</Typography>
-        <Stack direction="row" alignItems="center" spacing={0.6}>
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              bgcolor: rewindAt ? '#F57C00' : 'success.main',
-            }}
-          />
-          {rewindAt ? (
+        {/* 라이브일 때는 아무 표기도 하지 않는다 — 하단 상태바가 이미 연결을
+            말하고, 관제의 기본 상태를 굳이 이름 붙이면 소음이다(#122 Master
+            지시). 되감기일 때만, 지금 보는 값이 언제 것인지 말한다. */}
+        {rewindAt && (
+          <Stack direction="row" alignItems="center" spacing={0.6}>
+            <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#F57C00' }} />
             <Typography
               data-ops-rewind
               sx={{ fontSize: 11, fontWeight: 700, color: '#F57C00', fontVariantNumeric: 'tabular-nums' }}
             >
               {t('ops.rewindAt', { time: rewindAt })}
             </Typography>
-          ) : (
-            <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>{t('ops.live')}</Typography>
-          )}
-        </Stack>
+          </Stack>
+        )}
+        <Box sx={{ flexGrow: 1 }} />
+        <IconButton
+          size="small"
+          onClick={onToggleCollapse}
+          aria-label={t('ops.collapse')}
+          aria-expanded
+          sx={{ width: 26, height: 26, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
+        >
+          <CollapseIcon sx={{ fontSize: 15 }} />
+        </IconButton>
       </Stack>
 
       {/* 필터 칩 */}
@@ -325,6 +481,7 @@ export default function OperationsPanel({
         sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
       >
         <Button
+          data-primary-action
           fullWidth
           size="small"
           variant="contained"
@@ -335,19 +492,36 @@ export default function OperationsPanel({
         >
           {t(primary.key)}
         </Button>
-        <Tooltip title={filter === 'alarm' ? t('control.deleteAll') : t('control.deleteSelected')}>
-          <span>
-            <IconButton
-              size="small"
-              onClick={onClear}
-              disabled={allEvents.length === 0}
-              sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
-              aria-label={filter === 'alarm' ? t('control.deleteAll') : t('control.deleteSelected')}
+        <IconButton
+          size="small"
+          onClick={(e) => setMenuAnchor(e.currentTarget)}
+          sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
+          aria-label={t('control.more')}
+          aria-haspopup="menu"
+          aria-expanded={menuAnchor !== null}
+        >
+          <MoreIcon fontSize="small" />
+        </IconButton>
+        <Menu
+          anchorEl={menuAnchor}
+          open={menuAnchor !== null}
+          onClose={closeMenu}
+          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          slotProps={{ list: { dense: true, 'aria-label': t('control.more') } }}
+        >
+          {menuItems.map((item) => (
+            <MenuItem
+              key={item.key}
+              data-menu-item={item.key}
+              disabled={item.disabled}
+              onClick={item.onClick}
+              sx={{ fontSize: 12.5 }}
             >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
+              {t(MENU_LABEL[item.key])}
+            </MenuItem>
+          ))}
+        </Menu>
       </Stack>
     </Stack>
   );

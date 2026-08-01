@@ -30,9 +30,10 @@
   },
   "ops": {
     "title": "运营状况",
-    "live": "实时",
     "rewindAt": "回放 {{time}}",
-    "hiddenAhead": "此时刻之后还有 {{n}} 条尚未发生"
+    "hiddenAhead": "此时刻之后还有 {{n}} 条尚未发生",
+    "collapse": "收起运营状况",
+    "expand": "展开运营状况"
   },
   "live": {
     "label": "实时",
@@ -82,9 +83,9 @@
     "addMission": "添加任务",
     "registerRobot": "注册机器人",
     "markAllRead": "全部已读",
-    "deleteSelected": "删除所选",
-    "deleteAll": "批量删除",
-    "clear": "清空时间线"
+    "more": "更多",
+    "exportVisible": "导出可见范围",
+    "clearFeed": "清空动态"
   },
   "battery": "电量",
   "empty": {
@@ -181,5 +182,38 @@
     "connSuffix": "回放中（实时帧暂存）",
     "unavailable": "回放不可用 — 服务器未配置事件流 (REDIS_URL)",
     "loadFailed": "加载回放窗口失败"
+  },
+  "strip": {
+    "asOf": "截至 {{time}}",
+    "utilization": "运行率",
+    "utilizationSub": "{{count}}/{{total}} 台作业中",
+    "lowestBattery": "最低电量",
+    "stalled": "停滞中",
+    "stalledSub": "作业中速度为零",
+    "noStall": "无停滞",
+    "missionProgress": "任务进度",
+    "missionProgressSub": "{{count}}/{{total}} 个步骤",
+    "noFleet": "无机器人",
+    "noReport": "无上报",
+    "noMission": "无进行中任务",
+    "unitRobots": "台",
+    "recentAlarm": "最近告警",
+    "pendingEmitter": "无发布方 · 契约待定",
+    "rotating": "最近 {{n}} 条 · 轮播"
+  },
+  "severity": {
+    "critical": "严重",
+    "warning": "警告",
+    "info": "信息"
+  },
+  "export": {
+    "serial": "机器人",
+    "status": "状态",
+    "battery": "电量(%)",
+    "mode": "模式",
+    "time": "时间",
+    "kind": "类型",
+    "robot": "机器人",
+    "detail": "详情"
   }
 }
