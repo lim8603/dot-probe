@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-01 (#122 진행) |
+| 마지막 갱신일 | 2026-08-01 (#122 마감) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-01_002.md (#122) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -275,12 +275,7 @@ DB 가 없으면 `CREATE DATABASE probe_solution_test OWNER probe;` 한 번(마�
 - **정책 ②(새 머신 재현)**: **구축 가이드가 없다는 실사 결론**(후보 3문서 전부 소관 다름) → `dev_environment_guide.md` 신설(설치 순서 + 함정 8종 — **gitignore 유일 사본이던 protoc 4551 함정 구출**) · `.vscode/extensions.json` 체크인(gitignore 정밀화) · **`rust-toolchain.toml` 1.96.0 고정**(CI 도 rustup shim 경유 적용) · client `engines >=24` · **`deploy/doctor.ps1`**(PS 5.1 호환, 이 머신 14/14 PASS). 풀 설치 스크립트는 기각(1회성 실행에 대화형 단계 — 썩는다) — **가이드(순서) + doctor(검증)** 조합 확정.
 - 검증 = doctor 14/14 · tsc 0 · eslint 0 error · compose 4/4 healthy(고정 태그 재기동) · cargo 1.96.0 핀 관통. 커밋 3건 푸시. 상세 = session_2026-07-31_001.md.
 
-**✅ 완료(#119) — B11 슬라이스 2(Live Rewind) 구현 + 실사 연동 다듬기 + #118 소급 마감.** Master 상주 실사형 세션 — 지시가 실시간으로 방향을 줬고, 그때마다 실측→수정→재실측으로 돌았다.
-- **서버**: 프레임 적재(`kind="Frame"`, 팬아웃과 동일 wire — 재생이 라이브 프레임 경로 재사용) · `GET /rewind`(Bearer, **CORS 수공** — 5173→8081 fetch 는 WS 와 달리 CORS 대상, preflight 포함 테스트 고정) · 기동 시 키 clear · `REWIND_WINDOW_MIN` · `wall_time_ms` · **이벤트 보강**(wire 평탄화는 레지스트리가 안 닿는 순수 함수라 UUID 뿐이었다 → 틱 루프에서 미션 이름·담당 로봇·"작업→목적지" 주입, 완료 미션의 로봇은 **같은 틱 task 이벤트의 증언**으로 귀속 — 핀은 이미 걷혀 있다) · Redis **ConnectionManager**(끊긴 연결 캐시가 fleet 수명 전체의 되감기를 죽였다 — 실재시작 관통 증명).
-- **클라**: RewindBar(트랙·틱+툴팁·배속·배지·라이브 복귀·role=slider) + 과거 오버레이(주황 프레임·필·앱바 접미사·패널 인디케이터·hidden-ahead) · **표시 원천 전환** · 마커 토글 · 타임라인 **"무엇 · 누가" + 작은 추가정보 2줄** · 로컬시간(sim→벽시계 앵커 근사).
-- **구조 결함 2건**(Master 실사가 적발): 앱 셸 `min-height:100vh` → **100vh 고정+아울렛 스크롤**(뷰포트 맞춤 화면이 긴 피드에 기준을 잃고 수천 px 로 폭파 — 되감기 피드가 처음 드러낸 잠복 클래스) · OL `showFullExtent` 클램프가 padding 을 모른 채 fit 을 덮어씀 → `constrainOnlyCenter`+뷰 `padding`+정확 맞춤(**뷰 상태를 쓰는 코드가 실행돼도 최종 상태의 주인은 제약이다 — 설정 후 실측으로 판정**).
-- **운영/인프라**: compose Redis `noeviction`(+`REDIS_MAXMEMORY`) — LRU 는 스트림 **키째** 조용히 축출한다. 실측 계산식(740B+300B/로봇): 100대·1시간≈1.6GB→2gb. KB **#26**(시각은 증거 — 분쟁 대응 3요구).
-- 검증 = fleet 84 · vitest 133 · **E2E 52/52** · 브라우저 실확인 다수 · 실Redis 재시작 관통. 커밋 14건 푸시. 상세 = session_2026-07-29_001.md.
+**✅ 완료(#119)** — B11 슬라이스 2(Live Rewind) — 서버 프레임 적재·`/rewind`·이벤트 보강 + 클라 되감기 바·과거 모드 3중 신호 + 구조 결함 2건(앱 셸 100vh · OL 제약이 fit 을 덮어씀) + Redis ConnectionManager + KB #26(시각은 증거다). 원문 = [state_archive.md](state_archive.md) `#122 마무리 하베스트 이관분`.
 
 **✅ 완료(#118)** — B11 슬라이스 1(맵 표현 심화) — 예제 DXF 실서버 발행 · 밀크런 링 승격 · demo-world.ir.json 단일 SSOT · WS route/존/충전기 + 스텁 웨이포인트 주행 · 클라 4표현+네비 마커. 원문 = [state_archive.md](state_archive.md) `#121 마무리 하베스트 이관분`.
 
