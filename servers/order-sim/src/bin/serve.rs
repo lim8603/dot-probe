@@ -1,4 +1,4 @@
-//! Order Simulation server runner (TASK-066 ①).
+//! Order Simulation server runner (TASK-066 ①·②-a).
 //!
 //! Reads a schedule file, then publishes orders to the Fleet's gRPC
 //! `OrderService` (`proto/order.proto`) as each rule comes due. It is a
@@ -7,32 +7,85 @@
 //! duplicates, reconnection) testable at all — folding it in would make the
 //! stand-in less like the MES it stands for (#122).
 //!
+//! ②-a adds the console's read surface (`GET /state`, `src/http.rs`) and the
+//! reconcile pass that fills it: what we sent, and what the fleet says became of
+//! it. Without that pass the 대조 view could only ever show one side.
+//!
 //! ```text
 //! ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
-//! FLEET_GRPC_URL=http://127.0.0.1:51061 \
+//! JWT_SECRET=<Solution 과 동일> FLEET_GRPC_URL=http://127.0.0.1:51061 \
 //! cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
 //! ```
 //!
 //! | Env | Default | Meaning |
 //! |-----|---------|---------|
 //! | `ORDER_SIM_SCHEDULE` | *(required)* | Path to the schedule file |
+//! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
 //! | `FLEET_GRPC_URL` | `http://127.0.0.1:51061` | Fleet `OrderService` endpoint |
+//! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:51071` | Where the console reads `/state` |
 //! | `ORDER_SIM_SEED` | `1` | RNG seed for jitter (BR-004 determinism) |
 //! | `ORDER_SIM_RATE` | `1.0` | Speed multiplier — `10` runs a 10-min cycle in 1 min |
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use probe_order_sim_server::{DueOrder, ScheduleSet};
+use probe_order_sim_server::http::{SharedRuntime, SnapshotSource, TokenVerifier};
+use probe_order_sim_server::{
+    DueOrder, Journal, OrderProgress, Outcome, Publication, ScheduleSet, SimSnapshot,
+};
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
-use probe_proto::order::SubmitOrderRequest;
+use probe_proto::order::{GetOrderStatusRequest, OrderState, SubmitOrderRequest};
 
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
 const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:51061";
+/// Default bind address for the console's read surface.
+const DEFAULT_HTTP_ADDR: &str = "0.0.0.0:51071";
 /// How often the loop checks its schedules against the clock.
 const POLL: Duration = Duration::from_millis(500);
+/// How many polls between passes that ask the fleet about unfinished orders.
+const RECONCILE_EVERY: u32 = 10;
+/// Orders re-checked per reconcile pass. The rest are not dropped — the cursor
+/// rotates, so a backlog is covered over several passes instead of starving.
+const RECONCILE_BATCH: usize = 50;
+/// Publications the console can scroll back through.
+const JOURNAL_CAP: usize = 200;
 /// Producer name stamped on every envelope.
 const PRODUCER: &str = "order-sim";
+
+/// Everything the publish loop writes and the HTTP task reads.
+struct Runtime {
+    schedules: ScheduleSet,
+    journal: Journal,
+    rate: f64,
+    elapsed_ms: u64,
+}
+
+impl SnapshotSource for Runtime {
+    fn snapshot(&self) -> SimSnapshot {
+        SimSnapshot {
+            rate: self.rate,
+            elapsed_ms: self.elapsed_ms,
+            wall_time_ms: wall_time_ms(),
+            schedules: self.schedules.views(self.elapsed_ms),
+            recent: self.journal.recent(),
+            tally: self.journal.tally(),
+        }
+    }
+}
+
+/// Unix epoch ms.
+fn wall_time_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Lock the runtime, surviving a poisoned mutex: a panicked tick must not also
+/// take down the surface you would use to see what happened.
+fn lock(runtime: &Mutex<Runtime>) -> std::sync::MutexGuard<'_, Runtime> {
+    runtime.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// `ORDER_SIM_RATE`, defaulted. A set-but-broken value is a startup error, not a
 /// silent fallback — the same rule the Fleet runner applies to `WORLD_IR_PATH`.
@@ -66,14 +119,7 @@ fn seed() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
 /// point of the 대조 view.
 fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
     SubmitOrderRequest {
-        envelope: Some(MessageEnvelope {
-            message_id: uuid::Uuid::new_v4().to_string(),
-            correlation_id: external_id.to_string(),
-            sim_time_ms: 0,
-            world_pack_hash: String::new(),
-            producer: PRODUCER.to_string(),
-            timestamp: String::new(),
-        }),
+        envelope: Some(envelope(external_id)),
         order_source: "ORDER_SIM".to_string(),
         source_zone_id: due.origin.clone(),
         dest_zone_id: due.destination.clone(),
@@ -83,23 +129,66 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tracing_subscriber::fmt::init();
+/// A status query — the order id is the subject, so there is nothing to
+/// correlate.
+fn status_request(order_id: &str) -> GetOrderStatusRequest {
+    GetOrderStatusRequest {
+        envelope: Some(envelope("")),
+        order_id: order_id.to_string(),
+    }
+}
 
+fn envelope(correlation_id: &str) -> MessageEnvelope {
+    MessageEnvelope {
+        message_id: uuid::Uuid::new_v4().to_string(),
+        correlation_id: correlation_id.to_string(),
+        sim_time_ms: 0,
+        world_pack_hash: String::new(),
+        producer: PRODUCER.to_string(),
+        timestamp: String::new(),
+    }
+}
+
+/// Map the wire state onto ours. An unknown discriminant is left unreported
+/// rather than guessed — a made-up state in the 대조 view is worse than a gap.
+fn progress(state: i32) -> Option<OrderProgress> {
+    match OrderState::try_from(state).ok()? {
+        OrderState::OrderReceived => Some(OrderProgress::Received),
+        OrderState::OrderProcessing => Some(OrderProgress::Processing),
+        OrderState::OrderCompleted => Some(OrderProgress::Completed),
+        OrderState::OrderPartiallyCompleted => Some(OrderProgress::PartiallyCompleted),
+        OrderState::OrderFailed => Some(OrderProgress::Failed),
+    }
+}
+
+/// Everything the process needs before it can talk to anything.
+fn configure() -> Result<(ScheduleSet, f64, Arc<TokenVerifier>), Box<dyn std::error::Error + Send + Sync>>
+{
     let path = std::env::var("ORDER_SIM_SCHEDULE").map_err(|_| {
         "ORDER_SIM_SCHEDULE must point at a schedule file — an order simulator \
          with no reservations would start up and publish nothing, which looks \
          exactly like a broken one"
     })?;
-    let json = std::fs::read_to_string(&path)
-        .map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
-    let mut schedules = ScheduleSet::from_json(&json, seed()?)?;
-    let rate = rate()?;
+    let json =
+        std::fs::read_to_string(&path).map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
+    let schedules = ScheduleSet::from_json(&json, seed()?)?;
 
-    let url = std::env::var("FLEET_GRPC_URL").unwrap_or_else(|_| DEFAULT_FLEET_URL.to_string());
-    let mut client = OrderServiceClient::connect(url.clone()).await?;
+    // Same rule as the Fleet (ADR-029): a server that cannot verify the token
+    // does not start. Defaulting to "no auth" would ship an open surface the
+    // day someone forgets the variable.
+    let secret = std::env::var("JWT_SECRET").map_err(|_| {
+        "JWT_SECRET must be set to the same value as the Solution Server — the \
+         console reads /state with the access token it already holds"
+    })?;
+    Ok((
+        schedules,
+        rate()?,
+        Arc::new(TokenVerifier::from_secret(secret.as_bytes())),
+    ))
+}
 
+/// What the operator sees at startup — the reservations, spelled out.
+fn banner(schedules: &ScheduleSet, url: &str, rate: f64) {
     println!(
         "order-sim: {} reservations ({} active) → {url}, rate {rate}×",
         schedules.schedules().len(),
@@ -115,36 +204,149 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if s.paused { " [일시정지]" } else { "" }
         );
     }
+}
+
+/// Start the console's read surface on `ORDER_SIM_HTTP_ADDR`.
+async fn serve_state(
+    runtime: &Arc<Mutex<Runtime>>,
+    verifier: Arc<TokenVerifier>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let addr =
+        std::env::var("ORDER_SIM_HTTP_ADDR").unwrap_or_else(|_| DEFAULT_HTTP_ADDR.to_string());
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .map_err(|e| format!("ORDER_SIM_HTTP_ADDR `{addr}`: {e}"))?;
+    println!("order-sim: GET http://{addr}/state");
+    let router =
+        probe_order_sim_server::http::router(Arc::new(SharedRuntime(Arc::clone(runtime))), verifier);
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, router).await {
+            tracing::error!("order-sim http surface stopped: {e}");
+        }
+    });
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tracing_subscriber::fmt::init();
+
+    let (schedules, rate, verifier) = configure()?;
+    let url = std::env::var("FLEET_GRPC_URL").unwrap_or_else(|_| DEFAULT_FLEET_URL.to_string());
+    let mut client = OrderServiceClient::connect(url.clone()).await?;
+    banner(&schedules, &url, rate);
+
+    let runtime = Arc::new(Mutex::new(Runtime {
+        schedules,
+        journal: Journal::new(JOURNAL_CAP),
+        rate,
+        elapsed_ms: 0,
+    }));
+
+    serve_state(&runtime, verifier).await?;
 
     let started = std::time::Instant::now();
     let mut published: u64 = 0;
+    let mut ticks: u32 = 0;
+    // 재조정 커서 — 패스마다 앞으로 돈다(굶주림 방지, Journal::outstanding_batch).
+    let mut cursor: usize = 0;
     loop {
         tokio::time::sleep(POLL).await;
+        ticks = ticks.wrapping_add(1);
         // Elapsed is scaled, not the sleep: at rate 10 a 600 s rule fires every
         // 60 s of wall time without turning the loop into a spin.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let elapsed_ms = (started.elapsed().as_secs_f64() * rate * 1_000.0) as u64;
 
-        for due in schedules.due(elapsed_ms) {
-            let name = schedules.schedules()[due.schedule].name.clone();
-            let external_id = format!("OSIM-{:06}", published + 1);
-            match client.submit_order(submit_request(&external_id, &due)).await {
+        let due: Vec<(String, DueOrder)> = {
+            let mut rt = lock(&runtime);
+            rt.elapsed_ms = elapsed_ms;
+            rt.schedules
+                .due(elapsed_ms)
+                .into_iter()
+                .map(|d| (rt.schedules.schedules()[d.schedule].name.clone(), d))
+                .collect()
+        };
+
+        for (name, due) in due {
+            published += 1;
+            let external_id = format!("OSIM-{published:06}");
+            let outcome = match client.submit_order(submit_request(&external_id, &due)).await {
                 Ok(response) => {
                     let body = response.into_inner();
                     if body.success {
-                        published += 1;
                         println!(
                             "publish {external_id}: {} — {} → {}",
                             name, due.origin, due.destination
                         );
+                        Outcome::Accepted {
+                            order_id: body.order_id,
+                            state: OrderProgress::Received,
+                        }
                     } else {
                         tracing::warn!("fleet refused {external_id}: {}", body.error_message);
+                        Outcome::Refused {
+                            message: body.error_message,
+                        }
                     }
                 }
                 // A dead fleet must not kill the simulator: the rule re-arms and
                 // the next period tries again, which is what a real MES does.
-                Err(e) => tracing::warn!("submit {external_id} failed: {e}"),
+                Err(e) => {
+                    tracing::warn!("submit {external_id} failed: {e}");
+                    Outcome::Unreachable {
+                        message: e.to_string(),
+                    }
+                }
+            };
+            lock(&runtime).journal.record(Publication {
+                external_id,
+                schedule: name,
+                origin: due.origin,
+                destination: due.destination,
+                payload_type: due.payload_type,
+                sim_time_ms: elapsed_ms,
+                wall_time_ms: wall_time_ms(),
+                outcome,
+            });
+        }
+
+        if ticks.is_multiple_of(RECONCILE_EVERY) {
+            reconcile(&runtime, &mut client, &mut cursor).await;
+        }
+    }
+}
+
+/// Ask the fleet what became of the orders we have not seen finish.
+///
+/// `StreamOrderStatus` would push this instead, but it is `unimplemented` until
+/// slice ②-b; polling the ids we are already holding gets the same answer today
+/// without widening the contract.
+async fn reconcile(
+    runtime: &Mutex<Runtime>,
+    client: &mut OrderServiceClient<tonic::transport::Channel>,
+    cursor: &mut usize,
+) {
+    let (batch, next) = {
+        let rt = lock(runtime);
+        // 회전이라 남는 것은 버려지는 게 아니라 다음 패스 차례다 — info 로 매
+        // 패스 찍으면 정상 동작이 경보처럼 읽힌다. 밀린 양 자체는 화면의
+        // "진행 중" 이 말한다.
+        tracing::debug!(
+            outstanding = rt.journal.outstanding().len(),
+            "reconcile pass"
+        );
+        rt.journal.outstanding_batch(*cursor, RECONCILE_BATCH)
+    };
+    *cursor = next;
+    for order_id in batch {
+        match client.get_order_status(status_request(&order_id)).await {
+            Ok(response) => {
+                if let Some(state) = progress(response.into_inner().state) {
+                    lock(runtime).journal.report(&order_id, state);
+                }
             }
+            Err(e) => tracing::debug!("status {order_id} unavailable: {e}"),
         }
     }
 }

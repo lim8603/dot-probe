@@ -26,6 +26,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "serve")]
+pub mod http;
+
 /// One standing rule: "publish this transport every N seconds".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
@@ -202,6 +205,32 @@ impl ScheduleSet {
         self.slots.iter().map(|s| s.published).collect()
     }
 
+    /// The rules as the console shows them, at `elapsed_ms`.
+    #[must_use]
+    pub fn views(&self, elapsed_ms: u64) -> Vec<ScheduleView> {
+        self.schedules
+            .iter()
+            .zip(&self.slots)
+            .map(|(s, slot)| {
+                let exhausted = s.limit.is_some_and(|l| slot.published >= l);
+                ScheduleView {
+                    name: s.name.clone(),
+                    origin: s.origin.clone(),
+                    destination: s.destination.clone(),
+                    payload_type: s.payload_type.clone(),
+                    period_secs: s.period_secs,
+                    jitter_secs: s.jitter_secs,
+                    priority: s.priority,
+                    limit: s.limit,
+                    paused: s.paused,
+                    published: slot.published,
+                    next_due_in_ms: (!s.paused && !exhausted)
+                        .then(|| slot.next_due_ms.saturating_sub(elapsed_ms)),
+                }
+            })
+            .collect()
+    }
+
     /// Advance to `elapsed_ms` and return everything that came due.
     ///
     /// A rule that fell several periods behind (a paused or slow run) fires
@@ -229,6 +258,297 @@ impl ScheduleSet {
         }
         out
     }
+}
+
+// ── What the console reads ──────────────────────────────────────────────
+
+/// One standing rule as the 예약 목록 shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScheduleView {
+    /// Operator-facing name.
+    pub name: String,
+    /// Pickup location id.
+    pub origin: String,
+    /// Drop-off location id.
+    pub destination: String,
+    /// Payload type identifier.
+    pub payload_type: String,
+    /// The source station's work cycle, in seconds.
+    pub period_secs: u64,
+    /// Random spread around the period, in seconds.
+    pub jitter_secs: u64,
+    /// Priority — higher is more urgent.
+    pub priority: u32,
+    /// Publication cap, if any.
+    pub limit: Option<u64>,
+    /// Whether the rule is paused.
+    pub paused: bool,
+    /// How many orders this rule has published.
+    pub published: u64,
+    /// Sim-ms until the next firing. `None` when the rule will never fire
+    /// again — paused or exhausted. The console counts down from this; the
+    /// value is in **sim** time, so the caller divides by the rate to get wall
+    /// seconds (which is what makes the rate visible rather than implied).
+    pub next_due_in_ms: Option<u64>,
+}
+
+/// What the fleet said about one publication, as far as we know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Outcome {
+    /// The call never reached a verdict — the fleet was unreachable. Distinct
+    /// from a refusal: nobody judged the order.
+    Unreachable {
+        /// Transport error text.
+        message: String,
+    },
+    /// The fleet answered, and the answer was no.
+    Refused {
+        /// The fleet's reason.
+        message: String,
+    },
+    /// The fleet took it, under `order_id`.
+    Accepted {
+        /// The fleet's id for this order — what status reports key on.
+        order_id: String,
+        /// Last state the fleet reported.
+        state: OrderProgress,
+    },
+}
+
+/// Last known state of an accepted order.
+///
+/// Mirrors the proto `OrderState` **as it exists today**. `Rejected` and
+/// `Cancelled` are slice ②-b; they are absent here rather than stubbed, so a
+/// screen cannot show a state the contract cannot produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderProgress {
+    /// Taken, not yet planned.
+    Received,
+    /// Missions are running.
+    Processing,
+    /// Every mission finished.
+    Completed,
+    /// Some missions finished, some did not.
+    PartiallyCompleted,
+    /// The order will not complete.
+    Failed,
+}
+
+impl OrderProgress {
+    /// Whether this state is final — nothing more will be reported.
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::PartiallyCompleted | Self::Failed)
+    }
+}
+
+/// One row of 최근 발행.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Publication {
+    /// The id we stamped on the envelope's `correlation_id`.
+    pub external_id: String,
+    /// Name of the rule that produced it.
+    pub schedule: String,
+    /// Pickup location id.
+    pub origin: String,
+    /// Drop-off location id.
+    pub destination: String,
+    /// Payload type identifier.
+    pub payload_type: String,
+    /// Sim time at publication.
+    pub sim_time_ms: u64,
+    /// Wall clock at publication (Unix epoch ms) — the console shows operator
+    /// local time from this (KB #26: 시각은 표시가 아니라 증거다).
+    pub wall_time_ms: u64,
+    /// What became of it.
+    pub outcome: Outcome,
+}
+
+/// The 대조 counters — cumulative over the whole run.
+///
+/// Deliberately **not** derived from the journal's ring: once the ring evicts
+/// its oldest rows, counting it would report a shrinking history as fact. A
+/// bounded window answers "아직 아니다", never "없다" (KB #48).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Tally {
+    /// Orders this process sent.
+    pub published: u64,
+    /// Of those, the ones the fleet took.
+    pub accepted: u64,
+    /// The ones the fleet answered no to.
+    pub refused: u64,
+    /// The ones nobody judged (transport failure).
+    pub unreachable: u64,
+    /// Accepted orders that reached `Completed`.
+    pub completed: u64,
+    /// Accepted orders that reached `PartiallyCompleted`.
+    pub partially_completed: u64,
+    /// Accepted orders that reached `Failed`.
+    pub failed: u64,
+}
+
+impl Tally {
+    /// Accepted orders with no terminal state yet.
+    #[must_use]
+    pub const fn in_flight(&self) -> u64 {
+        self.accepted
+            .saturating_sub(self.completed)
+            .saturating_sub(self.partially_completed)
+            .saturating_sub(self.failed)
+    }
+}
+
+/// Recent publications plus the cumulative counters.
+///
+/// Three things live here and **only one of them is bounded**:
+///
+/// - `entries` — the display ring. Capped, because a screen shows a window.
+/// - `pending` — accepted orders with no terminal state yet. **Not capped**:
+///   it is the set the reconcile pass must ask about, and an order does not
+///   stop existing because it scrolled off a list.
+/// - `tally` — cumulative counters.
+///
+/// Binding either of the last two to the ring makes a long run quietly lie: the
+/// counters would shrink as rows aged out, and orders evicted while still in
+/// flight would never be asked about again (KB #48 — 잘린 창을 세면 "없다"가
+/// 아니라 "아직 아니다"를 센다).
+#[derive(Debug, Clone)]
+pub struct Journal {
+    entries: std::collections::VecDeque<Publication>,
+    /// Accepted, not yet terminal. Insertion order = the order to reconcile in.
+    pending: Vec<String>,
+    cap: usize,
+    tally: Tally,
+}
+
+impl Journal {
+    /// A journal keeping the last `cap` publications for display.
+    #[must_use]
+    pub fn new(cap: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::with_capacity(cap.min(1024)),
+            pending: Vec::new(),
+            cap: cap.max(1),
+            tally: Tally::default(),
+        }
+    }
+
+    /// Record one publication, evicting the oldest **display** row if full.
+    pub fn record(&mut self, publication: Publication) {
+        self.tally.published += 1;
+        match &publication.outcome {
+            Outcome::Accepted { order_id, .. } => {
+                self.tally.accepted += 1;
+                self.pending.push(order_id.clone());
+            }
+            Outcome::Refused { .. } => self.tally.refused += 1,
+            Outcome::Unreachable { .. } => self.tally.unreachable += 1,
+        }
+        if self.entries.len() == self.cap {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(publication);
+    }
+
+    /// Apply a status report from the fleet.
+    ///
+    /// The counters follow `pending`, not the ring — an order that aged off the
+    /// display still counts when it finishes. The ring row is updated too when
+    /// it is still there, which is what the operator sees.
+    ///
+    /// Counters move **once per order**: the reconcile pass is periodic, so a
+    /// terminal state arrives more than once.
+    pub fn report(&mut self, order_id: &str, state: OrderProgress) -> bool {
+        let Some(index) = self.pending.iter().position(|id| id == order_id) else {
+            return false;
+        };
+        if let Some(entry) = self.entries.iter_mut().find(|e| {
+            matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id)
+        }) && let Outcome::Accepted { state: current, .. } = &mut entry.outcome
+        {
+            *current = state;
+        }
+        if !state.is_terminal() {
+            return true;
+        }
+        self.pending.remove(index);
+        match state {
+            OrderProgress::Completed => self.tally.completed += 1,
+            OrderProgress::PartiallyCompleted => self.tally.partially_completed += 1,
+            OrderProgress::Failed => self.tally.failed += 1,
+            OrderProgress::Received | OrderProgress::Processing => {}
+        }
+        true
+    }
+
+    /// Accepted orders still awaiting a terminal state — what the reconcile
+    /// pass asks the fleet about.
+    #[must_use]
+    pub fn outstanding(&self) -> Vec<String> {
+        self.pending.clone()
+    }
+
+    /// One reconcile pass's worth of outstanding ids, starting at `cursor` and
+    /// wrapping. Returns the ids plus the cursor the next pass should use.
+    ///
+    /// The rotation is the point. Taking the oldest N every time starves the
+    /// rest whenever the oldest do not finish — and that is exactly the state a
+    /// diverging queue is in, which is when the operator most needs the view to
+    /// be current (#124 실측: 200 건이 밀린 동안 뒤쪽은 한 번도 조회되지 않아
+    /// 화면이 전부 "접수됨" 으로 굳었다).
+    #[must_use]
+    pub fn outstanding_batch(&self, cursor: usize, limit: usize) -> (Vec<String>, usize) {
+        if self.pending.is_empty() || limit == 0 {
+            return (Vec::new(), 0);
+        }
+        let start = cursor % self.pending.len();
+        let take = limit.min(self.pending.len());
+        let batch = self
+            .pending
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(take)
+            .cloned()
+            .collect::<Vec<_>>();
+        (batch, (start + take) % self.pending.len())
+    }
+
+    /// The kept publications, newest first.
+    #[must_use]
+    pub fn recent(&self) -> Vec<Publication> {
+        self.entries.iter().rev().cloned().collect()
+    }
+
+    /// The cumulative counters.
+    #[must_use]
+    pub const fn tally(&self) -> Tally {
+        self.tally
+    }
+}
+
+/// One read of the whole simulator — schedules, recent publications and the
+/// 대조 counters **from the same instant**.
+///
+/// One snapshot rather than three endpoints on purpose: 대조 compares numbers
+/// that must be sampled together, and separately-fetched halves would report
+/// their own skew as a mismatch.
+#[derive(Debug, Clone, Serialize)]
+pub struct SimSnapshot {
+    /// Sim-time multiplier the run was started with.
+    pub rate: f64,
+    /// Sim ms since start.
+    pub elapsed_ms: u64,
+    /// Wall clock at capture (Unix epoch ms).
+    pub wall_time_ms: u64,
+    /// The standing rules.
+    pub schedules: Vec<ScheduleView>,
+    /// Recent publications, newest first.
+    pub recent: Vec<Publication>,
+    /// Cumulative 대조 counters.
+    pub tally: Tally,
 }
 
 /// One interval for `schedule`, jittered within ±`jitter_secs`.
@@ -397,5 +717,188 @@ mod tests {
             ScheduleSet::from_json("{ not json", 1).expect_err("malformed"),
             ScheduleError::Invalid(_)
         ));
+    }
+
+    // ── What the console reads ──────────────────────────────────────────
+
+    #[test]
+    fn views_count_down_to_the_next_firing() {
+        let s = set(three_ports());
+        let views = s.views(300_000);
+        assert_eq!(views[0].next_due_in_ms, Some(300_000));
+        assert_eq!(views[1].next_due_in_ms, Some(420_000));
+        assert_eq!(views[0].name, "1번 포트");
+    }
+
+    /// A rule that will never fire again must not show a countdown — a paused
+    /// row ticking toward zero says it is about to publish, and it is not.
+    #[test]
+    fn a_paused_or_exhausted_rule_has_no_countdown() {
+        let mut schedules = three_ports();
+        schedules[0].paused = true;
+        schedules[1].limit = Some(1);
+        let mut s = set(schedules);
+        s.due(720_000);
+        let views = s.views(720_000);
+        assert_eq!(views[0].next_due_in_ms, None, "paused");
+        assert_eq!(views[1].next_due_in_ms, None, "exhausted");
+        assert!(views[2].next_due_in_ms.is_some());
+    }
+
+    fn publication(external_id: &str, outcome: Outcome) -> Publication {
+        Publication {
+            external_id: external_id.to_string(),
+            schedule: "1번 포트".to_string(),
+            origin: "P-1".to_string(),
+            destination: "P-4".to_string(),
+            payload_type: "tote".to_string(),
+            sim_time_ms: 0,
+            wall_time_ms: 0,
+            outcome,
+        }
+    }
+
+    fn accepted(external_id: &str, order_id: &str) -> Publication {
+        publication(
+            external_id,
+            Outcome::Accepted {
+                order_id: order_id.to_string(),
+                state: OrderProgress::Received,
+            },
+        )
+    }
+
+    #[test]
+    fn the_journal_keeps_the_newest_rows_first() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.record(accepted("OSIM-000002", "o2"));
+        let recent = j.recent();
+        assert_eq!(recent[0].external_id, "OSIM-000002");
+        assert_eq!(recent[1].external_id, "OSIM-000001");
+    }
+
+    /// The whole reason the counters do not live in the ring: a long run evicts
+    /// its early rows, and a 대조 computed from what is left would report a
+    /// shrinking history as the truth (KB #48).
+    #[test]
+    fn the_tally_survives_ring_eviction() {
+        let mut j = Journal::new(2);
+        for i in 0..10 {
+            j.record(accepted(&format!("OSIM-{i:06}"), &format!("o{i}")));
+        }
+        assert_eq!(j.recent().len(), 2);
+        assert_eq!(j.tally().published, 10);
+        assert_eq!(j.tally().accepted, 10);
+    }
+
+    #[test]
+    fn refusals_and_transport_failures_are_counted_apart() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.record(publication(
+            "OSIM-000002",
+            Outcome::Refused {
+                message: "no route".to_string(),
+            },
+        ));
+        j.record(publication(
+            "OSIM-000003",
+            Outcome::Unreachable {
+                message: "connection refused".to_string(),
+            },
+        ));
+        let t = j.tally();
+        assert_eq!((t.published, t.accepted, t.refused, t.unreachable), (3, 1, 1, 1));
+        assert_eq!(t.in_flight(), 1);
+    }
+
+    #[test]
+    fn a_status_report_moves_the_row_and_the_counters() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        assert!(j.report("o1", OrderProgress::Processing));
+        assert_eq!(j.tally().in_flight(), 1);
+        assert!(j.report("o1", OrderProgress::Completed));
+        assert_eq!(j.tally().completed, 1);
+        assert_eq!(j.tally().in_flight(), 0);
+    }
+
+    /// Re-polling an order the fleet already reported complete must not count
+    /// it twice — the reconcile pass is periodic, not once-only.
+    #[test]
+    fn a_repeated_terminal_report_counts_once() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report("o1", OrderProgress::Completed);
+        j.report("o1", OrderProgress::Completed);
+        j.report("o1", OrderProgress::Failed);
+        assert_eq!(j.tally().completed, 1);
+        assert_eq!(j.tally().failed, 0, "terminal is terminal");
+    }
+
+    #[test]
+    fn only_unfinished_accepted_orders_are_asked_about() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.record(accepted("OSIM-000002", "o2"));
+        j.record(publication(
+            "OSIM-000003",
+            Outcome::Refused {
+                message: "nope".to_string(),
+            },
+        ));
+        j.report("o2", OrderProgress::Completed);
+        assert_eq!(j.outstanding(), vec!["o1".to_string()]);
+    }
+
+    /// 굶주림 방지 — 앞쪽이 끝나지 않아도 뒤쪽에 순서가 돌아와야 한다.
+    /// 큐가 발산한 상태가 정확히 그 상황이고, 그때가 화면이 가장 최신이어야 할
+    /// 때다(#124 실측).
+    #[test]
+    fn the_reconcile_batch_rotates_so_nothing_starves() {
+        let mut j = Journal::new(16);
+        for i in 0..10 {
+            j.record(accepted(&format!("OSIM-{i:06}"), &format!("o{i}")));
+        }
+        let mut cursor = 0;
+        let mut seen = std::collections::HashSet::new();
+        // 한 번에 3건씩 — 앞의 3건은 영영 끝나지 않는다고 가정한다.
+        for _ in 0..4 {
+            let (batch, next) = j.outstanding_batch(cursor, 3);
+            cursor = next;
+            seen.extend(batch);
+        }
+        assert_eq!(seen.len(), 10, "every outstanding order got a turn");
+    }
+
+    #[test]
+    fn an_empty_outstanding_list_yields_an_empty_batch() {
+        let j = Journal::new(4);
+        assert_eq!(j.outstanding_batch(7, 3), (Vec::new(), 0));
+    }
+
+    /// 화면에서 밀려난 오더도 **끝나면 세어야 한다.** 링은 표시 창일 뿐이고,
+    /// 오더는 목록에서 스크롤돼 나갔다고 존재를 그만두지 않는다.
+    #[test]
+    fn an_order_that_aged_off_the_display_still_counts_when_it_finishes() {
+        let mut j = Journal::new(1);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.record(accepted("OSIM-000002", "o2"));
+        assert_eq!(j.recent().len(), 1, "표시 창은 하나뿐");
+        assert_eq!(j.outstanding(), vec!["o1".to_string(), "o2".to_string()]);
+
+        assert!(j.report("o1", OrderProgress::Completed));
+        assert_eq!(j.tally().completed, 1);
+        assert_eq!(j.outstanding(), vec!["o2".to_string()]);
+    }
+
+    /// 우리가 보낸 적 없는 오더에 대한 보고는 무시한다.
+    #[test]
+    fn a_report_for_an_unknown_order_is_refused() {
+        let mut j = Journal::new(4);
+        j.record(accepted("OSIM-000001", "o1"));
+        assert!(!j.report("someone-elses-order", OrderProgress::Completed));
+        assert_eq!(j.tally().completed, 0);
     }
 }
