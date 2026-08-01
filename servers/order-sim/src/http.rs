@@ -42,9 +42,18 @@ enum TokenType {
 }
 
 /// The claims this server needs. Unknown ones are ignored.
+///
+/// `sub` is required but unused: it makes this verifier accept exactly the same
+/// token set as the Fleet's (`ws_auth.rs`), so a token that works on one works
+/// on the other. Three copies of this check now exist (Solution issues, Fleet
+/// verifies, this verifies) — keeping them literally identical is what makes
+/// the eventual extraction a no-op rather than a merge (이월 B23).
 #[derive(Debug, Deserialize)]
 struct Claims {
+    #[allow(dead_code)]
+    sub: uuid::Uuid,
     token_type: TokenType,
+    /// Checked by `Validation` (`validate_exp` is on by default), not by us.
     #[allow(dead_code)]
     exp: i64,
 }
@@ -231,5 +240,27 @@ mod tests {
     fn a_foreign_signature_is_refused() {
         let verifier = TokenVerifier::from_secret(b"a-different-secret");
         assert!(!verifier.accepts(&headers(&format!("Bearer {}", token("access", 300)))));
+    }
+
+    /// Same token set as the Fleet's verifier — a payload the Fleet would
+    /// reject must not slip in here (이월 B23: 세 벌이 조용히 갈라지지 않게).
+    #[test]
+    fn a_token_without_the_issuers_shape_is_refused() {
+        #[derive(Serialize)]
+        struct Thin {
+            token_type: &'static str,
+            exp: i64,
+        }
+        let thin = encode(
+            &Header::default(),
+            &Thin {
+                token_type: "access",
+                exp: 4_102_444_800,
+            },
+            &EncodingKey::from_secret(SECRET),
+        )
+        .expect("encode");
+        let verifier = TokenVerifier::from_secret(SECRET);
+        assert!(!verifier.accepts(&headers(&format!("Bearer {thin}"))));
     }
 }
