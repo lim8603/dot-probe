@@ -9,7 +9,7 @@ import type { NavKey } from './layout/navConfig';
  */
 type NavTitleKey =
   | `nav.${NavKey | 'settings' | 'driving'}`
-  | `nav.section.${'operations' | 'solutions' | 'master'}`;
+  | `nav.section.${'operations' | 'solutions' | 'simulation' | 'master'}`;
 
 interface PlaceholderViewProps {
   titleKey: NavTitleKey;

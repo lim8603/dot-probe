@@ -8,6 +8,7 @@
     "section": {
       "operations": "Operations",
       "solutions": "Solutions",
+      "simulation": "Simulation",
       "master": "Master Data"
     },
     "fleet": "Fleet",
@@ -17,6 +18,9 @@
     "compare": "Compare",
     "promote": "Promote",
     "deploy": "Deploy",
+    "orderSim": "Order Simulation",
+    "robotSim": "Robot Simulation",
+    "environment": "Environment",
     "organizations": "Organizations",
     "users": "Users",
     "backgrounds": "Backgrounds",

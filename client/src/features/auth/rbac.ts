@@ -26,7 +26,14 @@ export type Permission =
   | 'fleet:manualTask'
   | 'robot:read'
   | 'robot:manualControl'
-  | 'analysis:read';
+  | 'analysis:read'
+  /**
+   * 시뮬레이션 섹션 (ia_map §1, TASK-066 ②-a). 이 섹션만 **조회가 전 역할이
+   * 아니다** — 여기 있는 조작은 세계를 흔들고, 현장 운영자가 볼 이유가 없다.
+   * 시안은 축을 `Engineer · Developer` 로 적었으나 우리 역할 4종에 Engineer 는
+   * 아직 없다(ui_spec §7.1) → Developer/Administrator 로 연다.
+   */
+  | 'simulation:read';
 
 export type ViewKey = 'solution' | 'fleet' | 'robot' | 'analysis';
 
@@ -40,6 +47,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'robot:read',
   'robot:manualControl',
   'analysis:read',
+  'simulation:read',
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {

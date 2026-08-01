@@ -48,16 +48,49 @@ test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다
   await page.goto('/fleet');
   await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: ko.nav.collapse }).click();
-  // 접히면 섹션 라벨이 사라진다 — 링크 자체는 접근성 이름(툴팁)으로 남는다.
   // 데스크톱 Drawer 로 좁힌다: 모바일 임시 Drawer 는 `keepMounted` 라 화면에
   // 없어도 DOM 에 남아 있고, 문서 전역으로 세면 그쪽 라벨이 잡힌다.
-  const desktopNav = page.locator('.MuiDrawer-permanent');
+  const desktopNav = page.locator('[data-nav="desktop"]');
+  // 양성 대조 — 접기 전에 라벨이 **있다**는 것을 먼저 단언한다. 이게 없으면
+  // 아래 `toHaveCount(0)` 은 스코프가 빈 경우에도 통과한다(#124 실측: 선택자가
+  // 실재하지 않는 클래스를 가리키는 동안 이 단언이 계속 초록이었다).
+  await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: ko.nav.collapse }).click();
+  // 접히면 섹션 라벨이 사라진다 — 링크 자체는 접근성 이름(툴팁)으로 남는다.
   await expect(page.getByRole('button', { name: ko.nav.expand })).toBeVisible();
   await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: ko.nav.expand }).click();
   await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
+});
+
+test('시뮬레이션은 네 번째 섹션이다 — 항목 3종과 라우트', async ({ page }) => {
+  await page.goto('/fleet');
+  const desktopNav = page.locator('[data-nav="desktop"]');
+  await expect(desktopNav.getByText(ko.nav.section.simulation, { exact: true })).toBeVisible();
+
+  // 섹션 순서 = 운영 / 솔루션 / 시뮬레이션 / 기준정보. 순서는 배치가 아니라
+  // 사용 빈도 내림차순이라는 IA 원칙의 결과라, 뒤바뀌면 원칙이 깨진 것이다.
+  const labels = await desktopNav
+    .locator('.MuiListSubheader-root')
+    .allInnerTexts();
+  expect(labels).toEqual([
+    ko.nav.section.operations,
+    ko.nav.section.solutions,
+    ko.nav.section.simulation,
+    ko.nav.section.master,
+  ]);
+
+  for (const [label, path] of [
+    [ko.nav.orderSim, '/simulation/orders'],
+    [ko.nav.robotSim, '/simulation/robots'],
+    [ko.nav.environment, '/simulation/environment'],
+  ] as const) {
+    await page.getByRole('link', { name: label, exact: true }).click();
+    await page.waitForURL(`**${path}`);
+    await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.simulation);
+  }
 });
 
 test('뒤로/앞으로 — 갈 곳이 없으면 비활성이다', async ({ page }) => {

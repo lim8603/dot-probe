@@ -8,6 +8,7 @@
     "section": {
       "operations": "运营",
       "solutions": "解决方案",
+      "simulation": "仿真",
       "master": "基础数据"
     },
     "fleet": "管控",
@@ -17,6 +18,9 @@
     "compare": "比较",
     "promote": "晋级",
     "deploy": "部署",
+    "orderSim": "订单仿真",
+    "robotSim": "机器人仿真",
+    "environment": "环境",
     "organizations": "组织",
     "users": "用户",
     "backgrounds": "背景",

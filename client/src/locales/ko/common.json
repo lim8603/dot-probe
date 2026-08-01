@@ -8,6 +8,7 @@
     "section": {
       "operations": "운영",
       "solutions": "솔루션",
+      "simulation": "시뮬레이션",
       "master": "기준정보"
     },
     "fleet": "관제",
@@ -17,6 +18,9 @@
     "compare": "비교",
     "promote": "승격",
     "deploy": "배포",
+    "orderSim": "오더 시뮬레이션",
+    "robotSim": "로봇 시뮬레이션",
+    "environment": "환경",
     "organizations": "조직",
     "users": "사용자",
     "backgrounds": "배경",

@@ -33,7 +33,7 @@ export const DRAWER_WIDTH = 220;
 export const DRAWER_WIDTH_COLLAPSED = 64;
 
 /**
- * 사이드 네비게이션 — 3섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3).
+ * 사이드 네비게이션 — 4섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3).
  * 섹션 헤더 = 비클릭 라벨, 항목은 역할별로 접근 가능한 것만 표시.
  * 데스크톱(md+): 상시 Drawer(접기 가능). 모바일(<md): sidebarOpen 임시 Drawer.
  */
@@ -128,7 +128,10 @@ export default function SideNav() {
               subheader={
                 // 접힘 상태에선 섹션 라벨이 잘려 의미 없는 글자 조각이 된다.
                 collapsed ? undefined : (
-                  <ListSubheader component="div" disableSticky sx={{ lineHeight: '32px' }}>
+                  // 4섹션 19항목은 낮은 해상도에서 넘친다. 헤더는 sticky 로 남고
+                  // 항목만 흐르게 한다 — 통째로 스크롤되면 마지막 섹션이 시야
+                  // 밖으로 밀리고 지금 어디를 보는지도 사라진다(시안 §3).
+                  <ListSubheader component="div" sx={{ lineHeight: '32px' }}>
                     {t(`nav.section.${section.key}`)}
                   </ListSubheader>
                 )
@@ -189,10 +192,12 @@ export default function SideNav() {
       >
         {renderContent(false)}
       </Drawer>
-      {/* 데스크톱 — 상시 Drawer */}
+      {/* 데스크톱 — 상시 Drawer. `data-nav` 는 테스트 훅이다: 모바일 Drawer 가
+          `keepMounted` 로 DOM 에 남아 있어 문서 전역으로 세면 그쪽이 잡힌다. */}
       <Drawer
         variant="permanent"
         open
+        data-nav="desktop"
         sx={{
           display: { xs: 'none', md: 'block' },
           '& .MuiDrawer-paper': {
