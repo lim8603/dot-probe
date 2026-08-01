@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 Solution Client — In Progress** — **관제 화면 시안 정합 라운드 종료(#121)**: 마커(원판 + navArrow 화살촉, 시안 원문 치수) · 미니맵(현장 전체 고정 + 빈 곳 클릭 이동 + ol.css 기본 테두리 제거) · 운영현황 stats(오더 배정됨/미배정 2칸 + A8 별표) · 헤더 중복 제거. 이월 **B18**(관제 설정 다이얼로그) · **B19**(헤더 자리 KPI/알람 전광판) 등재. 검증 = vitest **133** · **E2E 52/52**. 〔#119〕 B11 슬라이스 2(Live Rewind) 구현 완료. 남은 이월 = **트리거 대기 B1~B19** + B15 도래 신호 |
-| 마지막 갱신일 | 2026-08-01 (#121) |
-| 참조 세션 로그 | session_2026-08-01_001.md (#121) |
+| 활성 Milestone | **MS-007 Solution Client — In Progress** — **관제 헤더 KPI/알람 스트립 완료(#122)**: KPI 4칸(가동률·최저 배터리·정지 중·미션 진척) + 알람 점유·순환 · 운영현황 접기 · "실시간" 제거 · 휴지통→⋯ 메뉴(되는 것만). 이월 **B20**(알람 발행자 부재) 등재. 검증 = vitest **163** · **E2E 56/56** · 실환경. **다음(#123) = 시뮬레이터 축 재논의**(Master 예고). 〔#121〕 관제 화면 시안 정합 라운드 종료: 마커(원판 + navArrow 화살촉, 시안 원문 치수) · 미니맵(현장 전체 고정 + 빈 곳 클릭 이동 + ol.css 기본 테두리 제거) · 운영현황 stats(오더 배정됨/미배정 2칸 + A8 별표) · 헤더 중복 제거. 이월 **B18**(관제 설정 다이얼로그) · **B19**(헤더 자리 KPI/알람 전광판) 등재. 검증 = vitest **133** · **E2E 52/52**. 〔#119〕 B11 슬라이스 2(Live Rewind) 구현 완료. 남은 이월 = **트리거 대기 B1~B19** + B15 도래 신호 |
+| 마지막 갱신일 | 2026-08-01 (#122) |
+| 참조 세션 로그 | session_2026-08-01_002.md (#122) |
 
 ---
 
@@ -23,7 +23,7 @@
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
-| **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · 잔여 = Live Rewind·오더/미션 다이얼로그·장비 오버레이·복수 라이브(IA-Q6)·KPI 스트립 = project_state §이월 B11 | 없음 |
+| **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · Live Rewind Done (#119) · **KPI/알람 스트립 Done (#122)** · 잔여 = 오더/미션 다이얼로그(계약 부재) · 복수 라이브(= Solution↔Fleet 라이프사이클, #122 실사) · WebRTC = project_state §이월 B11 | 없음 |
 | **TASK-058** | **기준정보 9종 (공통 CRUD 프레임 + 2단 마스터-디테일)** | MS-007 | **Done (#111)** — 058A~058E 이후 **9뷰 전건 2단 정합** 완료. 우측 본문은 전부 기존 계약 파생(서버 변경 0). 잔여는 계약 부재분 = project_state §이월 **A7**(org 도메인) · **A8**(계약 갭 묶음) · **B5**(작업 템플릿 DAG) · **B13**(장비 유닛 · SW 배포 2-tier) | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
 | TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
@@ -39,6 +39,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| #122 | 2026-08-01 | **B11 잔여(ⓒ) 착수 → 관제 헤더 KPI/알람 스트립** — 브리핑 → Master "a·b·c 중 뭐가 먼저 끝나나" → 코드 실측 답변 → **"시뮬레이터는 재논의 한번 하고, C부터"** → ⓒ 세 항목 실측(**복수 라이브 = 계약 블로커**, 화면 작업 아님) → KPI 스트립 선정 + B19 = KPI/알람 겸용 → 알람 축 실사(**발행자 부재 → B20**) → `health` 는 mode+battery 파생 판명, 후보 자체 기각 → 1단계 순수 함수 선행 → 시안 도착·임포트·대조(Master 지시 3건 반영 확인) → **메뉴 15항목 계약 대조 → 되는 것만**(Master 결정) → 구현·게이트·E2E·실환경 → Master "접기 버튼 괜히 넣었나" 문답 후 유지 | 클라(fleet 신규 3 + 수정 3 · ui/store · locales 3) + e2e + .cowork(브리프·B20) | **Done** — tsc 0 · eslint 0 error · vitest **163** · **E2E 56/56**(회귀 2건 적발·수정) · 실환경 확인 |
 | #121 | 2026-08-01 | **Master "고쳐야 할 것" 목록 접수·처리(관제 실사형)** — 브리핑 → ① 마커 방향 식별 불가 → 화살촉 단독으로 과교정 → **시안 임포트로 원판+`navArrow` 원문 복원** → ② 미니맵 "어정쩡한 돋보기" → 해상도 단일 제약 + 클릭 이동 → 테두리 지적 **3왕복** 끝에 `ol.css` 기본 border 적발 → ③ stats 시안 대조 → **오더 축 서버 부재** 확인, Master "시뮬레이터 뒤로" + "화면은 만들어 놓자" → 2칸 + A8 별표 → ④ 헤더 중복 제거 → ⑤ 주석 정책 지시 → 세션 주석 축약 + 메모리 등재 → Master "세세한 건 전체 기능 후에" 로 마감 | 클라(fleet 4파일·layout·locales 3) + e2e + .cowork(이월 B18·B19) | **Done** — tsc 0 · eslint 0 error · vitest **133** · **E2E 52/52**(마감 전 일괄이 화면 변경분 2건 적발) · 커밋 2건 |
 | #120 | 2026-07-31 | **논의·정비 세션** — 브리핑 → AppShell 210건 확인(Master: "지금은 문제 없음, 혹시 모르니 확인") = 잔재 시안 사본 2곳 추가 발견·삭제 + tsc/eslint 결백 실측 → 루트 가짜 `node_modules` 정체 규명(vitest 루트 오실행 캐시)·삭제 → 도커 논의("편해서 쓰는 게 맞지? 현장은?") → Master "개발은 도커 필수로 지정" + AI 동의·범위 경계 2건 → **"클로드 말대로 하자"** = 태그 고정 + 정책 명문화 → 구축 가이드 싱크 실사 = **가이드 부재 판정** → Master "새 환경에서 재현 가능하게 만들자, 스크립트도?" → 가이드+extensions.json+툴체인 핀+doctor 신설(풀 스크립트는 근거 기각) | deploy(compose·README·doctor) + 루트(rust-toolchain·.gitignore·.vscode) + client(engines) + .cowork(가이드·인벤토리) | **Done** — doctor 14/14 · compose 4/4 healthy · cargo 핀 관통 · 커밋 3건 푸시 |
 | #119 | 2026-07-29 | **B11 슬라이스 2(Live Rewind) + 실사 연동 다듬기** — #118 소급 마감 → 데모 스택 기동(사후 확인) → Master "ⓐ B11 후속" = Live Rewind(결정 3건 권장안) → 서버 선행(Frame 적재·/rewind·CORS) → Master 시안 제작 → 스펙 추출·대조 클린 → 클라 구현 → **실사 피드백 연쇄 반영**(핏 가림→OL 제약 진범 · 레이아웃 폭파→셸 100vh · 로컬시간→wall_time_ms · UUID→이벤트 보강 · 2줄 문법 · 창 길이 env · Redis 사이징) → Redis 재생성이 만든 되감기 사망 → ConnectionManager | 서버(fleet wire/serve/core/runtime·eventstream 플러그인) + 클라(fleet/layout/AppShell) + deploy + E2E | **Done** — fleet 84 · vitest 133 · **E2E 52/52** · 실브라우저·실Redis 재시작 관통 · 커밋 14건 푸시 |
@@ -53,9 +54,9 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#122). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점(#123). 아래는 요약.
 
-**#122 = 큰 기능 구현 복귀** (Master 판단: 세세한 화면 손질은 전체 기능 구현 후로). 후보 = **시뮬레이터 심화**(오더 축이 여기서 자동으로 열린다 · B14 트리거 ⓐ 동반) · **B15** 고급 traffic+재계획(도래 신호 기록됨) · B11 잔여(복수 라이브 IA-Q6 · KPI · WebRTC). #121 이 드러낸 세부 3건(로봇 상태색 정합 · 미션 탭 클릭 필터 · 로봇 탭 5칸)은 전체 기능 구현 후로 대기. 상세 = project_state §다음 시작점(#121). 데모 기동 = `deploy/README.md` §Demo world. **환경 점검 = `deploy/doctor.ps1`** · 새 머신 구축 = `dev_environment_guide.md`(#120 신설).
+**#123 = 시뮬레이터 축 재논의**(Master 예고, #122 착수 시: *"시뮬레이터는 전체적인 구현 내용과 앞으로 어떻게 구현될지 다시 논의 한번 하고 싶다"*). **논의 세션**이므로 착수 전 범위를 함께 정한다. 이 축이 열리면 **오더 축**(#121 `*`) · **B14 트리거 ⓐ**(측위 오차) · **B20 알람 발행자**(#122 `*`)가 한꺼번에 열린다 — 최근 두 세션이 남긴 계약 부재의 공통 원인이 여기다. 다른 후보 = **B15**(고급 traffic + 재계획, ADR 후보 동반) · 복수 라이브(= Solution↔Fleet 라이프사이클 MS-003/008, #122 실사로 화면 작업 아님 확정) · WebRTC. #121 이 드러낸 세부 3건(로봇 상태색 정합 · 미션 탭 클릭 필터 · 로봇 탭 5칸)은 전체 기능 구현 후로 대기. 상세 = project_state §다음 시작점(#123). 데모 기동 = `deploy/README.md` §Demo world. **환경 점검 = `deploy/doctor.ps1`** · 새 머신 구축 = `dev_environment_guide.md`(#120 신설).
 
 **환경(#114 갱신 — 바이너리 이름이 전부 바뀌었다)**: `<서버>-<동사>`. E2E 는 `--bin solution-serve-test --features test-support` · 출하는 `--bin solution-serve` · `--bin solution-migrate` / `--bin solution-openapi` · `fleet-serve` 는 `--features serve` · robot 은 `robot-serve`. 구 이름은 없고 `target/debug/` 잔여 산출물도 지웠다. 서버 통합 테스트는 `TEST_DATABASE_URL` + `PROBE_REQUIRE_DB=1` · 관제 시드 실측에는 `SIM-01`/`SIM-02` 로봇 개체 필요(등록 완료). **함정**: `npm run dev` 는 5173 이 물려 있으면 말없이 5174·5175 로 올라가고 Playwright 는 5173 만 본다 — 기동 전 `netstat -ano | grep :517` 로 이전 세션 vite 를 확인해 죽인다(#114 실측).
 
@@ -89,6 +90,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| #122 | 2026-08-01 | **관제 헤더 KPI/알람 스트립(B19 + B11 KPI)** — KPI 4칸 + 알람 점유·순환 · 운영현황 접기 · "실시간" 제거 · 휴지통→⋯ 메뉴(되는 것만) · 이월 B20(알람 발행자 부재). vitest **163** · **E2E 56/56** |
 | #121 | 2026-08-01 | **Master "고쳐야 할 것" 목록 접수·처리(관제 실사형)** — 마커 시안 원문 복원(원판+navArrow) · 미니맵 조망 복귀 + 클릭 이동 + ol.css 기본 테두리 제거 · 오더 stats 2칸 선행(+A8 별표, 축은 시뮬레이터 뒤) · 헤더 중복 제거 · B18·B19 등재 · 주석 정책 메모리. vitest 133 · **E2E 52/52** · 커밋 2건 |
 | #120 | 2026-07-31 | **논의·정비** — AppShell 210건 종결(시안 사본 잔재 2곳 추가 삭제 + 소스 결백) · 루트 가짜 node_modules 청소 · **도커 필수 정책**(compose 유일 경로 + redis 7.4.10/influxdb 2.7.12 고정, deploy/README §Dev-infra policy) · **재현 체계**(dev_environment_guide.md · extensions.json · rust-toolchain 1.96.0 · engines · doctor.ps1 14/14). 커밋 3건 |
 | #119 | 2026-07-29 | **B11 슬라이스 2(Live Rewind) 구현 + 실사 연동** — Frame 적재·/rewind(CORS)·창 길이 env·벽시계·이벤트 보강(미션 이름+담당 로봇)·Redis ConnectionManager · RewindBar+과거 모드+표시 원천 전환+마커 토글+2줄 타임라인+로컬시간 · 셸 100vh·OL 제약 해소 · compose noeviction · #118 소급 마감. fleet 84 · vitest 133 · **E2E 52/52** · 실Redis 재시작 관통 · 커밋 14건 |
