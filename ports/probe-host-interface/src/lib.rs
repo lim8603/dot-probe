@@ -138,12 +138,15 @@ pub enum HostRejectionReason {
 /// Reported, never requested: the upstream cannot know whether a mission went
 /// out in the tick between its cancel and our poll, so the Fleet decides this
 /// and tells it which happened.
+///
+/// ⚠ Today the line is **dispatch**, not possession of the payload — a robot
+/// on its way to the pickup already reads as `InFlight` (ADR-035).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum HostCancelKind {
-    /// Withdrawn before any mission was created.
+    /// Withdrawn before any robot was dispatched.
     BeforeStart,
-    /// Withdrawn with missions already out; they were cancelled too.
+    /// Withdrawn with work already dispatched; it was cancelled too.
     InFlight,
 }
 

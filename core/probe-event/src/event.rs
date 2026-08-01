@@ -166,10 +166,12 @@ pub enum ProbeEvent {
         order_id: String,
         /// `CancelKind` discriminant name — whether a robot had taken the work.
         kind: String,
-        /// The robot that was carrying it, when one was. **This is the payload's
-        /// location**: in a transport, where the goods physically are is what
-        /// the operator's next move turns on, and a withdrawn order that does
-        /// not name the carrier makes them go and look for it.
+        /// The robot the work was dispatched to, when one was.
+        ///
+        /// In a transport, where the goods physically are is what the
+        /// operator's next move turns on — but this field only says a robot
+        /// took the *work*, which is not the same as holding the *payload*
+        /// (ADR-035: that needs the evidence ladder).
         robot_id: Option<String>,
     },
 }

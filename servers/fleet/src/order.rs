@@ -92,16 +92,21 @@ impl RejectionReason {
 
 /// How far an order had got when the upstream withdrew it (ADR-034).
 ///
-/// The line is **"did a robot start carrying it"**, not which lifecycle state
-/// the order was in. `Received` lasts microseconds — intake plans and links in
-/// one call — so a state-derived kind would report `InFlight` for everything and
-/// tell the operator nothing. What actually changes their next move is whether
-/// a robot is out there holding the payload.
+/// The line is **whether a robot had taken the work**, not which lifecycle
+/// state the order was in. `Received` lasts microseconds — intake plans and
+/// links in one call — so a state-derived kind would report `InFlight` for
+/// everything and tell the operator nothing.
+///
+/// ⚠ **Today this means "dispatched", not "carrying"** (ADR-035): the binding
+/// is made when the robot sets off *towards* the pickup, so a cancellation that
+/// arrives before the transfer still reports `InFlight` while the payload is
+/// still at the origin. Judging where the payload actually is needs the
+/// evidence ladder ADR-035 describes; until then this is the optimistic answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CancelKind {
-    /// No robot had taken any of the order's work yet.
+    /// No robot had been dispatched for the order's work yet.
     BeforeStart,
-    /// A robot was already on it; its task was interrupted.
+    /// A robot was already dispatched; its task was interrupted.
     InFlight,
 }
 
