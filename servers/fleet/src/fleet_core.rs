@@ -622,17 +622,42 @@ impl FleetCore {
         self.orders.records()
     }
 
-    /// Boundary step to domain step — the port must not depend on this crate.
-    fn host_step(step: probe_host_interface::HostOrderStep) -> OrderStep {
+    /// Boundary kind to domain kind — the port must not depend on this crate.
+    fn host_step_kind(kind: probe_host_interface::HostStepKind) -> StepKind {
         use probe_host_interface::HostStepKind;
-        let kind = match step.kind {
+        match kind {
             HostStepKind::Pick => StepKind::Pick,
             HostStepKind::Drop => StepKind::Drop,
             // `HostStepKind` is `#[non_exhaustive]`: a kind this build does not
             // know is a move to that node, never a payload action we invented.
             _ => StepKind::Move,
-        };
-        OrderStep::new(kind, step.target)
+        }
+    }
+
+    /// Boundary step to domain step.
+    fn host_step(step: probe_host_interface::HostOrderStep) -> OrderStep {
+        OrderStep::new(Self::host_step_kind(step.kind), step.target)
+    }
+
+    /// Capabilities **one** robot must have for this sequence to be runnable.
+    ///
+    /// Read from the same place the planner reads it
+    /// ([`StepKind::action_capability`]), so admission cannot come to a
+    /// different conclusion than allocation.
+    ///
+    /// Navigation is always in: the first step always plans a drive (nothing is
+    /// standing at its target yet). 발행 모드 A adds nothing further, so its
+    /// judgement is exactly what it was.
+    fn required_capabilities(steps: &[probe_host_interface::HostOrderStep]) -> Vec<&'static str> {
+        let mut needed = vec![capability::NAVIGATION];
+        for step in steps {
+            if let Some(cap) = Self::host_step_kind(step.kind).action_capability()
+                && !needed.contains(&cap)
+            {
+                needed.push(cap);
+            }
+        }
+        needed
     }
 
     /// Drain the upstream system's pending orders and take them in — or refuse
@@ -729,9 +754,13 @@ impl FleetCore {
         {
             return Err(RejectionReason::NoRoute);
         }
+        // One robot must field all of it, not one each: a mission's legs cannot
+        // be split across robots (`mission_robot`), so "someone can drive,
+        // someone else can lift" is not an answer to whether this can run.
+        let needed = Self::required_capabilities(&order.steps);
         if !inputs
             .iter()
-            .any(|robot| robot.capabilities.has(capability::NAVIGATION))
+            .any(|robot| needed.iter().all(|cap| robot.capabilities.has(cap)))
         {
             return Err(RejectionReason::NoCapableRobot);
         }
@@ -2476,6 +2505,95 @@ mod tests {
 
         core.begin_tick(&[]);
         assert_eq!(refusal(&host, "MES-FNR"), HostRejectionReason::FleetNotReady);
+    }
+
+    /// A dictated sequence is judged by what it will demand, not by navigation
+    /// alone (#127).
+    ///
+    /// Found in the real environment: a fleet with no `load_handling` **took**
+    /// every `pick` order and then never dispatched one — no refusal, no
+    /// failure, nothing for the upstream to act on. That is the silence
+    /// ADR-034 set out to end, arriving by a different door.
+    #[test]
+    fn a_pick_order_is_refused_when_no_robot_can_handle_loads() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-NCR", "M", "B", "pallet");
+        order.steps = vec![
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Pick, "M"),
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Drop, "B"),
+        ];
+        host.submit(order);
+
+        // `input` carries navigation only.
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(refusal(&host, "MES-NCR"), HostRejectionReason::NoCapableRobot);
+        assert!(core.missions().is_empty());
+    }
+
+    /// The legs of one mission cannot be split across robots, so a fleet that
+    /// holds the two capabilities in two different robots holds neither.
+    #[test]
+    fn one_robot_must_field_the_whole_sequence() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-SPLIT", "M", "B", "pallet");
+        order.steps = vec![probe_host_interface::HostOrderStep::new(
+            probe_host_interface::HostStepKind::Pick,
+            "M",
+        )];
+        host.submit(order);
+
+        let driver = input(Uuid::new_v4(), 0.0, 0.0, true);
+        let mut lifter = input(Uuid::new_v4(), 0.0, 0.0, true);
+        lifter.capabilities = Capabilities::new();
+        lifter.capabilities.add(capability::LOAD_HANDLING);
+
+        core.begin_tick(&[driver, lifter]);
+
+        assert_eq!(
+            refusal(&host, "MES-SPLIT"),
+            HostRejectionReason::NoCapableRobot
+        );
+    }
+
+    /// The same order is taken once a robot declares the capability — the
+    /// negative test above is about the fleet, not about pick orders.
+    #[test]
+    fn a_pick_order_is_taken_when_a_robot_declares_load_handling() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-OK", "M", "B", "pallet");
+        order.steps = vec![
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Pick, "M"),
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Drop, "B"),
+        ];
+        host.submit(order);
+
+        let mut able = input(Uuid::new_v4(), 0.0, 0.0, true);
+        able.capabilities.add(capability::LOAD_HANDLING);
+
+        core.begin_tick(&[able]);
+
+        assert_eq!(
+            host.status_of("MES-OK").expect("a verdict").state,
+            HostOrderState::Processing
+        );
+        assert_eq!(core.missions().len(), 1);
+    }
+
+    /// 발행 모드 A asks for navigation and nothing else — the fix must not
+    /// narrow what already worked.
+    #[test]
+    fn a_mode_a_order_still_needs_only_navigation() {
+        assert_eq!(
+            FleetCore::required_capabilities(&[]),
+            vec![capability::NAVIGATION]
+        );
     }
 
     /// `localized` finally has a consumer (A4-a): a robot that has never

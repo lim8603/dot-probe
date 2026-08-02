@@ -2,6 +2,7 @@
 //! Simulation server. Conversion to missions lives in
 //! [`order_manager`](crate::order_manager).
 
+use probe_fleet_interface::capability;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -209,6 +210,20 @@ impl StepKind {
             Self::Move => None,
             Self::Pick => Some("pick"),
             Self::Drop => Some("drop"),
+        }
+    }
+
+    /// Capability the action part demands, or `None` when arriving is the step.
+    ///
+    /// Single source for both sides of the same fact: `plan_missions` attaches
+    /// it to the task, and admission asks whether the fleet can field it. Kept
+    /// apart, admission accepts sequences allocation can never run — and the
+    /// order is then neither refused nor executed (#127).
+    #[must_use]
+    pub fn action_capability(self) -> Option<&'static str> {
+        match self {
+            Self::Move => None,
+            Self::Pick | Self::Drop => Some(capability::LOAD_HANDLING),
         }
     }
 }

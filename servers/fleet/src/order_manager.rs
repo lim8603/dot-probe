@@ -61,9 +61,10 @@ pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
         }
 
         if let Some(task_type) = step.kind.action_task_type() {
-            let mut action = Task::new(task_type)
-                .with_target(&step.target)
-                .with_capability(capability::LOAD_HANDLING);
+            let mut action = Task::new(task_type).with_target(&step.target);
+            if let Some(cap) = step.kind.action_capability() {
+                action = action.with_capability(cap);
+            }
             if let Some(dep) = previous {
                 action = action.with_dependency(dep);
             }
