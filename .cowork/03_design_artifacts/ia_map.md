@@ -131,7 +131,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 비교 | 전 역할 | — (읽기 전용) | |
 | 승격 | 전 역할 | 게이트 실행·승인 = Manager 이상 · **강제 승인 = 사유 필수 + 감사 로그**(BR-SOL-03) | |
 | 배포 | 전 역할 | 배포 실행 = Developer/Administrator(잠정) · 서명 검증 실패 = 무조건 거부(BR-SOL-04) | |
-| **시뮬레이션 (3종)** | **Developer/Administrator 만** | 제어는 후속 슬라이스 | **⚠ 클라 게이팅만**(`simulation:read`) — order-sim 은 공유 HS256 토큰을 검증할 뿐 역할을 보지 않는다 |
+| **시뮬레이션 (3종)** | **Developer/Administrator 만** | 지목형 취소 = 같은 등급(#131) · 시작/정지는 후속 슬라이스 | **서버 강제됨(#131, IA-Q9 해소)** — order-sim 이 `SIMULATION_ROLES` 로 **읽기·제어 모두** 판정(401/403 분리). 클라 `simulation:read` 는 이제 서버 등급의 거울이다 |
 | 기준정보 공통 | 전 역할 | `solution:write` = Developer/Administrator (Manager/Operator 조회만) | `require_auth` + 클라 `usePermission` |
 | 기준정보 > 사용자 | 전 역할 | **Developer/Administrator만** | `require_user_admin`(TASK-136) → 403 |
 
@@ -198,6 +198,6 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | IA-Q6 | 플릿 전역 작업 큐 노출 위치(라이브 셀렉터 '전체' 뷰 등 — ADR-022 크로스맵) | 관제 상세 슬라이스 전 논의(§7.3) |
 | IA-Q7 | SW 패키지 라벨 재검토(실제 스코프 = 배포·에이전트·서버 구성 축) | 파킹(#084 §9.3) |
 | **IA-Q8** | **`Engineer` 역할 신설 여부** — 시안이 시뮬레이션 접근 축을 `Engineer · Developer` 로 적었으나 역할 4종(Developer/Administrator/Manager/Operator)에 Engineer 가 없다. #124 는 `simulation:read` 를 Developer/Administrator 에 부여해 열었다. 신설은 **서버·DB·JWT 클레임**이 함께 움직이는 일이라 별도 판단 | 실사용자에게 시운전 전용 역할이 필요해질 때 |
-| **IA-Q9** | **오더 시뮬 뷰의 접근 통제는 클라에만 있다** — order-sim `GET /state` 는 공유 HS256 토큰을 검증할 뿐 **역할을 보지 않는다**. 즉 Operator 토큰으로도 직접 호출하면 읽힌다. 오늘은 시뮬레이터 상태(예약·발행 기록)뿐이라 감수하지만, **제어 엔드포인트(시작/정지·주입)가 생기는 순간 역할 검사가 서버로 내려가야 한다** | 슬라이스 ②-b(제어 API) 착수 시 |
+| ~~**IA-Q9**~~ | ~~오더 시뮬 뷰의 접근 통제는 클라에만 있다~~ — **해소(#131, Master 승인)**: order-sim 이 역할을 본다(`SIMULATION_ROLES = Developer/Administrator`, `http.rs::authorize`). **읽기도 같은 등급으로 올렸다** — 콘솔이 시뮬레이션 섹션 전체를 그 등급으로 가리므로(`rbac.ts`), 제어 라우트만 지키면 IA-Q9 가 지목한 구멍(Operator 토큰의 직접 조회)이 그대로 남는다. **401 과 403 을 가른다**(멀쩡한 토큰의 Operator 에게 재로그인을 시키면 성공할 수 없는 고리를 돈다). 게이트는 **라우트마다가 아니라 한 곳** — 다음에 붙는 라우트가 잊히는 자리다. 역할 어휘는 발급자 철자 그대로 **정확 비교**(느슨하면 세 벌이 조용히 갈린다, B23). 음성 대조 = Operator·Manager 실토큰이 두 표면에서 403 | **Resolved (#131)** |
 
 - (해소) 구 IA-Q2 기준정보 허브 랜딩 → 3섹션 IA로 허브 개념 소멸. 구 IA-Q3 배포 그룹 표기 → 솔루션 섹션 통합으로 소멸.
