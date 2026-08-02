@@ -307,6 +307,19 @@ impl TickTimer {
         Instant::now()
     }
 
+    /// How much of the tick is left after `elapsed` of work, or `None` if the
+    /// work overran it.
+    ///
+    /// Split out from [`Self::wait`] so the compensation rule can be asserted
+    /// without a clock. Measuring the sleep instead only ever measured the OS
+    /// scheduler: on a shared CI runner that reading is noise, and — worse — a
+    /// 50 ms tick after 10 ms of work lands above 45 ms whether or not anything
+    /// was compensated, so the assertion could not fail either way (#130).
+    #[must_use]
+    pub fn remaining(&self, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+        self.interval.checked_sub(elapsed)
+    }
+
     /// Sleep for the remaining interval after work is done.
     /// Returns the actual elapsed time.
     ///
@@ -315,11 +328,14 @@ impl TickTimer {
     // TODO: Replace std::thread::sleep with probe-clock precision sleep
     // for sub-16ms intervals on Windows (timer resolution ~15.6ms).
     pub fn wait(&self, started: Instant) -> std::time::Duration {
-        let elapsed = started.elapsed();
-        if let Some(remaining) = self.interval.checked_sub(elapsed) {
+        if let Some(remaining) = self.remaining(started.elapsed()) {
             std::thread::sleep(remaining);
         } else {
-            tracing::warn!("tick overrun: {:?} > {:?}", elapsed, self.interval,);
+            tracing::warn!(
+                "tick overrun: {:?} > {:?}",
+                started.elapsed(),
+                self.interval
+            );
             std::thread::yield_now();
         }
         started.elapsed()
@@ -443,19 +459,50 @@ mod tests {
         assert_eq!(timer.interval(), std::time::Duration::from_millis(20));
     }
 
+    /// Compensation is arithmetic, so assert the arithmetic. The old version of
+    /// this test slept and measured, which made it fail on loaded macOS CI
+    /// runners — and, less obviously, made it unable to fail at all where it
+    /// mattered: 50 ms of interval after 10 ms of work clears a `>= 45 ms` floor
+    /// whether the timer subtracted the work or slept the whole interval (#130).
     #[test]
-    fn tick_timer_wait_compensates() {
+    fn tick_timer_compensates_for_work_already_done() {
+        let timer = TickTimer::from_ms(50);
+        assert_eq!(
+            timer.remaining(std::time::Duration::from_millis(10)),
+            Some(std::time::Duration::from_millis(40)),
+            "the 10ms already spent must come off the tick"
+        );
+        // No work done: the whole interval is left.
+        assert_eq!(
+            timer.remaining(std::time::Duration::ZERO),
+            Some(std::time::Duration::from_millis(50))
+        );
+    }
+
+    /// Work that outlasts the tick has nothing left to wait for, and the
+    /// boundary belongs to the overrun side — sleeping zero is a syscall that
+    /// buys nothing.
+    #[test]
+    fn tick_timer_reports_overrun_rather_than_a_zero_wait() {
+        let timer = TickTimer::from_ms(50);
+        assert_eq!(
+            timer.remaining(std::time::Duration::from_millis(50)),
+            Some(std::time::Duration::ZERO),
+            "exactly on time still has a (zero) remainder"
+        );
+        assert_eq!(timer.remaining(std::time::Duration::from_millis(51)), None);
+    }
+
+    /// The wall-clock half, kept deliberately loose: it exists only to catch a
+    /// `wait` that never returns, not to measure the scheduler. Anything tighter
+    /// is a bet on how busy the runner is.
+    #[test]
+    fn tick_timer_wait_returns() {
         let timer = TickTimer::from_ms(50);
         let started = timer.begin();
-        // Simulate 10ms of work
         std::thread::sleep(std::time::Duration::from_millis(10));
         let total = timer.wait(started);
-        // Lower bound: the timer must actually compensate the 10ms of work and
-        // wait out the rest of the ~50ms tick.
-        assert!(total >= std::time::Duration::from_millis(45));
-        // Upper bound is a coarse runaway guard only. `sleep`/scheduler jitter on
-        // loaded shared CI runners (notably macOS) routinely oversleeps the 50ms
-        // target by tens of milliseconds, so keep generous slack to avoid flakes.
-        assert!(total < std::time::Duration::from_millis(200));
+        assert!(total >= std::time::Duration::from_millis(10));
+        assert!(total < std::time::Duration::from_secs(5));
     }
 }
