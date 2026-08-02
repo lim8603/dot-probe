@@ -675,9 +675,13 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
                 .header("x-forwarded-for", "203.0.113.77")
                 .body(axum::body::Body::from(body.to_string()))
                 .unwrap();
+            // `PeerAddr`, not `SocketAddr` — ADR-041 이 추출기를 그쪽으로 옮겼고
+            // (`auth.rs` `ClientIp`), 여기가 따라가지 않으면 peer 가 `None` 이라
+            // **하네스 예외 경로**를 타서 XFF 가 언제나 채택된다. 즉 이 테스트가
+            // 잡으려는 스푸핑을 정확히 못 잡게 된다.
             request
                 .extensions_mut()
-                .insert(axum::extract::ConnectInfo(peer));
+                .insert(axum::extract::ConnectInfo(probe_tls::PeerAddr(peer)));
             common::raw(&app, request).await
         }
     };
@@ -739,12 +743,13 @@ async fn connect_info_wiring_records_real_socket_peer() {
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("local addr");
     let app = fx.app.clone();
-    // serve.rs 와 동일한 make-service 배선. 테스트 종료 시 태스크는 런타임과
-    // 함께 내려간다.
+    // serve.rs 와 **같은 타입**으로 배선해야 한다 — 이 테스트의 값어치가 거기
+    // 있다(ADR-041 이 `SocketAddr` → `PeerAddr` 로 옮긴 뒤 여기가 안 따라와,
+    // 추출기가 peer 를 못 찾고 두 단언이 조용히 반대를 증명하고 있었다).
     tokio::spawn(async move {
         axum::serve(
             listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            app.into_make_service_with_connect_info::<probe_tls::PeerAddr>(),
         )
         .await
         .expect("serve");
