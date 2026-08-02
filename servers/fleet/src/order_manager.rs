@@ -221,6 +221,20 @@ impl OrderManager {
             .any(|r| r.external_id == external_id && r.order.state() != OrderState::Rejected)
     }
 
+    /// The missions an order was converted into, empty for one not held or not
+    /// yet linked.
+    ///
+    /// The status report reads this so the upstream can ask which legs its
+    /// order became (이월 B25) — the mapping already existed here, it just had
+    /// no way out.
+    #[must_use]
+    pub fn missions_of(&self, order_id: OrderId) -> &[MissionId] {
+        self.records
+            .iter()
+            .find(|r| r.order.id() == order_id)
+            .map_or(&[], |r| r.missions.as_slice())
+    }
+
     /// How many held orders have not reached a terminal state.
     #[must_use]
     pub fn live_count(&self) -> usize {

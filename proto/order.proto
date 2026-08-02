@@ -129,7 +129,15 @@ message StreamOrderStatusRequest {
 
 message OrderStatus {
   probe.common.MessageEnvelope envelope = 1;
+  // The Probe-issued id, once the tick has minted one.
   string order_id = 2;
+  // The upstream's own identifier — the one it submitted under.
+  //
+  // `GetOrderStatus` carries it in the request, so the caller could pair the
+  // answer up itself. A stream cannot: nothing pairs a pushed message with a
+  // request, so a report that names only the Probe id is unaddressable by the
+  // system that has to act on it. Same reason `CancelOrderRequest` keys on it.
+  string external_id = 8;
   OrderState state = 3;
   repeated string linked_mission_ids = 4;
   string error_message = 5;

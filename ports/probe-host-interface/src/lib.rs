@@ -229,6 +229,14 @@ pub struct OrderStatusReport {
     /// How far it had got when withdrawn — set exactly when `state` is
     /// [`HostOrderState::Cancelled`].
     pub cancel_kind: Option<HostCancelKind>,
+    /// The missions this order became, once it has been split into any.
+    ///
+    /// Empty until the Fleet converts the order, and empty forever for one it
+    /// refused — a rejected order never became work. This is how an upstream
+    /// asks *"which legs are left"* after a `PartiallyCompleted`: without it,
+    /// the partial state names a problem the caller has no way to look into
+    /// (이월 B25).
+    pub mission_ids: Vec<Uuid>,
 }
 
 impl OrderStatusReport {
@@ -248,6 +256,7 @@ impl OrderStatusReport {
             detail: None,
             reason: None,
             cancel_kind: None,
+            mission_ids: Vec::new(),
         }
     }
 
@@ -289,6 +298,13 @@ impl OrderStatusReport {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Name the missions the order became.
+    #[must_use]
+    pub fn with_missions(mut self, mission_ids: Vec<Uuid>) -> Self {
+        self.mission_ids = mission_ids;
         self
     }
 }

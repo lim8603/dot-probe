@@ -849,6 +849,11 @@ impl FleetCore {
             };
             self.append(event);
 
+            // Taken before the loop consumes `missions`: the report names the
+            // legs that existed when the withdrawal landed, which is what the
+            // upstream needs to reconcile what it had already been told.
+            let mission_uuids = missions.iter().map(MissionId::as_uuid).collect();
+
             // Planned-but-undispatched missions must go too, or the order is
             // withdrawn while its work is still queued. The order is already
             // terminal, so those missions resolving cannot re-resolve it into
@@ -868,12 +873,15 @@ impl FleetCore {
             }
 
             let sim_time_ms = self.clock.sim_time_ms();
-            self.send_report(&OrderStatusReport::cancelled(
-                &external_id,
-                order_id.as_uuid(),
-                kind.into(),
-                sim_time_ms,
-            ));
+            self.send_report(
+                &OrderStatusReport::cancelled(
+                    &external_id,
+                    order_id.as_uuid(),
+                    kind.into(),
+                    sim_time_ms,
+                )
+                .with_missions(mission_uuids),
+            );
         }
         interrupts
     }
@@ -887,8 +895,18 @@ impl FleetCore {
         detail: Option<String>,
     ) {
         let sim_time_ms = self.clock.sim_time_ms();
+        // Read at report time rather than passed in: every caller of this would
+        // otherwise have to remember to look the missions up, and the one that
+        // forgot would report an order with no legs (이월 B25).
+        let mission_ids = self
+            .orders
+            .missions_of(order_id)
+            .iter()
+            .map(MissionId::as_uuid)
+            .collect();
         let mut report =
-            OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms);
+            OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms)
+                .with_missions(mission_ids);
         report.detail = detail;
         self.send_report(&report);
     }
