@@ -30,10 +30,12 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   await dialog.getByLabel('모델명').fill(model);
   await dialog.getByLabel('제조사').fill('ProbeCo');
   await dialog.getByLabel('타입').fill('AMR'); // 필수 필드는 접근명이 "타입 *" — exact 금지
+  // 어휘는 카탈로그가 정한다(ADR-038 — 카탈로그 밖 문자열은 422). 하나는
+  // 카탈로그에서, 하나는 `x-` 벤더 확장에서 골라 두 경로를 함께 덮는다.
   const caps = dialog.getByLabel('능력', { exact: true });
-  await caps.fill('lift');
+  await caps.fill('navigation');
   await caps.press('Enter');
-  await caps.fill('tow');
+  await caps.fill('x-probe-tow');
   await caps.press('Enter');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
@@ -76,7 +78,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   };
   expect(models.items.length).toBe(1);
   const modelId = models.items[0].id;
-  expect(models.items[0].capabilities).toEqual(['lift', 'tow']);
+  expect(models.items[0].capabilities).toEqual(['navigation', 'x-probe-tow']);
 
   const instRes = await request.get(`/api/v1/robot-instances?filter[model_id]=${modelId}`, auth);
   const instances = (await instRes.json()) as {
