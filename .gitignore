@@ -53,3 +53,9 @@ client/dist/
 # Runtime asset roots — the DB keeps the pointer, the bytes stay local
 # (ADR-028 축 B: MAP_STORAGE_ROOT / OTA_STORAGE_ROOT defaults)
 storages/
+
+# SBOM output (B29) — 의존성이 바뀔 때마다 전량 재작성되므로 diff 가 의미를 잃는다.
+# 정본은 CI 가 릴리즈마다 만드는 아티팩트다 (deploy/generate-sbom.mjs).
+sbom/
+# cargo-cyclonedx 는 각 매니페스트 옆에 떨어뜨린다 — 스크립트가 거두기 전에 죽으면 잔재가 남는다
+*.cdx.json

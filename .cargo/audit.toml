@@ -1,0 +1,29 @@
+# cargo-audit 설정 — 분류 결과의 기계가 읽는 사본 (B29, #129).
+#
+# 여기 있는 항목은 **무시가 아니라 판정**이다. 사람이 읽는 근거는
+# `.cowork/04_implementation/vulnerability_management.md` §현재 판정 목록에 있고,
+# 이 파일은 그 판정을 CI 가 집행하게 만드는 자리다.
+#
+# 규칙: 항목을 추가하려면 판정 문서에 근거를 먼저 적는다. 근거 없이 여기에만
+# 넣으면 다음 사람에게는 "왜 무시하는지 모르는 취약점"이 된다.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2023-0071 — rsa 0.9.10, Marvin Attack (timing sidechannel).
+    #
+    # 판정: **영향 없음 — 컴파일되지 않는다.**
+    # `rsa` 는 `sqlx-mysql` 만 끌어오는데, 워크스페이스는 sqlx 를
+    # `default-features = false, features = ["macros"]` 로 쓰고 postgres·sqlite
+    # 드라이버만 켠다(Cargo.toml). `cargo tree -i rsa --workspace --target all`
+    # 이 어떤 경로도 찾지 못한다 — 락파일에만 있고 빌드 그래프에는 없다.
+    #
+    # 상류 수정본이 아직 없다(2026-08-02 기준). MySQL 을 지원 대상에 넣게 되면
+    # 이 판정은 **즉시 무효**이므로 그때 다시 본다.
+    "RUSTSEC-2023-0071",
+]
+
+# unsound·yanked 경고는 실패로 올리지 않는다 — 지금 걸린 다섯 건
+# (anyhow · event-listener · rand ×2 · spin)은 전부 상류 크레이트의 내부 사정이고
+# 우리가 고칠 수 있는 것이 없다. 대신 **보이게 둔다**: 로그에 남아야 상류가
+# 고쳤을 때 알아챈다.
+informational_warnings = ["unmaintained", "unsound", "yanked"]
