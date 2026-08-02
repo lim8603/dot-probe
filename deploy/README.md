@@ -82,7 +82,7 @@ There are two server binaries. Use the second one for E2E:
 | `solution-serve-test` | `--features test-support` | local E2E, carries the forced-delete routes |
 
 ```bash
-cargo run -p probe-solution-server --bin solution-serve-test --features test-support
+cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext
 ```
 
 They are separate targets rather than one binary with a flag, and
@@ -168,7 +168,7 @@ JWT_SECRET=<same as Solution> \
 WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
 DEMO_PATROL="N-C3,N-WH-N,N-SHIP,N-WH-S" \
 REDIS_URL=redis://localhost:6379 \
-cargo run -p probe-fleet-server --features serve --bin fleet-serve
+cargo run -p probe-fleet-server --features serve,insecure-plaintext --bin fleet-serve
 ```
 
 `DEMO_PATROL` keeps one navigate mission cycling through the listed nodes
@@ -189,7 +189,7 @@ ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
 JWT_SECRET=<same as Solution/Fleet> \
 FLEET_GRPC_URL=http://127.0.0.1:51061 \
 ORDER_SIM_RATE=1 \
-cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
+cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin order-sim-serve
 ```
 
 Its unit is a **reservation**, not a global period: a real site has one
@@ -323,6 +323,53 @@ The compose Redis runs `noeviction` — when the cap is hit, writes fail loudly
 rewind buffer. Redis itself goes as far as host RAM allows, but this layer is
 the *recent* window; day-scale history belongs to the TimescaleDB layer
 (ADR-003 layer 3), not a bigger buffer.
+
+## Transport security (B29 슬라이스 2, ADR-041)
+
+**출하 빌드는 TLS 없이 뜨지 않는다.** `PROBE_TLS_CERT`/`PROBE_TLS_KEY` 가 없으면
+기동을 거부한다 — ADR-029 가 `JWT_SECRET` 에 대해 정한 것과 같은 규율이다.
+로컬 개발은 `insecure-plaintext` feature 로 그 판정을 뺀다(위 기동 명령들이 이미
+그렇게 되어 있다). **런타임 스위치가 아니라 feature 인 것이 요점**이다 — 스위치는
+현장에서 "일단 꺼 보라"는 말로 반드시 돌아온다.
+
+### 인증서 발급
+
+```bash
+cargo run -p probe-tls --bin probe-cert-issue -- \
+  --out deploy/certs --site <사이트명> \
+  --host probe.site.local --host 10.0.0.5
+
+cargo run -p probe-tls --bin probe-cert-issue -- \
+  --out deploy/certs --host probe.site.local --reissue   # 회전
+```
+
+사이트 하나짜리 **사설 CA** 를 만들고 그 아래 서버·클라이언트 인증서를 낸다.
+현장망에는 공인 CA 도 인터넷도 없을 수 있고, 자체 서명 + 핀은 브라우저가 매번
+경고를 낸다. CA 를 한 번 신뢰해 두면 **회전은 잎사귀만 다시 발급**하면 되므로
+운영자 PC 의 신뢰 설정을 다시 만지지 않아도 된다.
+
+- 기존 CA 를 **말없이 덮어쓰지 않는다** — `--reissue` 없이 같은 폴더를 가리키면
+  거부한다. 덮어쓰면 이미 그 CA 를 신뢰하도록 설정된 기계가 전부 조용히 끊긴다.
+- **`ca.key` 는 배포물이 아니다.** 발급 후 다른 곳으로 옮겨 보관한다 — 그 키를
+  가진 사람은 이 사이트에서 아무 신원이나 만들 수 있다.
+- 개인키 파일 권한은 unix 에서 `0600` 으로 잠근다. Windows 는 ACL 축이라
+  설치 절차의 몫이다.
+
+### 환경변수
+
+| 변수 | 쓰는 쪽 | 뜻 |
+|------|---------|-----|
+| `PROBE_TLS_CERT` / `PROBE_TLS_KEY` | 수신하는 모든 프로세스 | 이 서버의 신원 |
+| `PROBE_TLS_CLIENT_CA` | **Fleet** | 있으면 gRPC 가 **클라이언트 인증서를 요구**한다(mTLS, B30) |
+| `PROBE_TLS_CA` | Solution · order-sim | 상대 서버를 검증할 CA |
+| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim | 우리가 제시할 서비스 신원 |
+
+Fleet 의 **WebSocket** 은 클라이언트 인증서를 요구하지 않는다 — 브라우저가 닿는
+표면이고, 운영자 신원은 서브프로토콜의 액세스 토큰(ADR-029)이 진다. TLS 는 바로
+그 토큰이 전선에 평문으로 흐르지 않게 하려고 여기 있다.
+
+`PROBE_TLS_CA` 를 설정한 채 `FLEET_GRPC_URL` 이 `http://` 이면 **기동이 거부된다** —
+인증서를 갖춰 놓고 평문으로 나가면서 아무도 모르는 상태를 만들지 않는다.
 
 ## Security scanning & SBOM (B29, ADR-040)
 

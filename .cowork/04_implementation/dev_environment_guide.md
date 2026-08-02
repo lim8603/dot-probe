@@ -187,7 +187,9 @@ npm run e2e
 | vite 잔류 프로세스 | 5173 점유 시 **말없이 5174+ 로 이동** → Playwright 가 옛 코드를 테스트 | 기동 전 `netstat -ano \| grep :517` 후 잔존 프로세스 종료 |
 | vite 는 IPv6 바인딩 | `curl 127.0.0.1:5173` 거부 → "안 떴다" 오판 | `localhost:5173` 으로 확인 |
 | `PROBE_REQUIRE_DB` 누락 | 통합 테스트가 전부 skip 되고 **그린으로 보고** | 항상 `=1` 로 실행 |
-| E2E 를 `solution-serve` 로 기동 | 셋업 실패로 전 spec 미실행 (의도된 fail-closed) | `solution-serve-test --features test-support` |
+| E2E 를 `solution-serve` 로 기동 | 셋업 실패로 전 spec 미실행 (의도된 fail-closed) | `solution-serve-test --features test-support,insecure-plaintext` |
+| **`insecure-plaintext` 누락** (#129) | 서버가 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 **기동 거부** | 로컬은 `--features …,insecure-plaintext`, 또는 `probe-cert-issue` 로 인증서를 만들어 `PROBE_TLS_CERT`/`_KEY` 설정 (ADR-041) |
+| `PROBE_TLS_CA` + `http://` gRPC | 기동 거부 (의도) — 인증서를 갖춰 놓고 평문으로 나가지 않게 | `FLEET_GRPC_URL` 을 `https://` 로, 또는 TLS 변수를 비운다 |
 | `JWT_SECRET` 불일치 | 관제가 401 재연결 루프 | Solution·Fleet 에 **같은 값** |
 | Redis 미기동 | `/rewind` 503 (나머지 정상) | `docker compose up -d redis` |
 | 릴리즈 빌드 `--all-features` | 테스트 뒷문이 출하 바이너리에 포함 | 기본 feature set 으로 빌드 |
