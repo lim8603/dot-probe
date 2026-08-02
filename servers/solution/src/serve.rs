@@ -86,15 +86,18 @@ pub async fn run() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .with_context(|| format!("failed to bind {bind_addr}"))?;
-    tracing::info!(addr = %bind_addr, "Solution server listening");
-
     // connect_info makes the peer address available to the audit-trail
     // `ClientIp` extractor (#101 B3).
     let service = app.into_make_service_with_connect_info::<probe_tls::PeerAddr>();
 
     // TLS wraps the listener rather than replacing the serve call, so graceful
     // shutdown and connect_info keep working unchanged (ADR-041).
-    match probe_tls::server_transport()? {
+    let transport = probe_tls::server_transport()?;
+    // Say the scheme, not just the port — "listening on 8080" leaves the reader
+    // to guess which half of ADR-041 they got.
+    tracing::info!(url = %format_args!("{}://{bind_addr}", transport.http_scheme()), "Solution server listening");
+
+    match transport {
         probe_tls::ServerTransport::Tls(material) => {
             let config = probe_tls::rustls_server_config(&material)?;
             let listener = probe_tls::TlsListener::from_listener(listener, config)?;

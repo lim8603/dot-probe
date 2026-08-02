@@ -307,11 +307,7 @@ async fn serve_state(
 
     // TLS wraps the listener; the serve call is otherwise unchanged (ADR-041).
     let transport = probe_tls::server_transport()?;
-    let scheme = match &transport {
-        probe_tls::ServerTransport::Tls(_) => "https",
-        probe_tls::ServerTransport::Plaintext => "http",
-    };
-    println!("order-sim: GET {scheme}://{addr}/state");
+    println!("order-sim: GET {}://{addr}/state", transport.http_scheme());
 
     tokio::spawn(async move {
         let outcome = match transport {
@@ -335,9 +331,20 @@ async fn serve_state(
     Ok(())
 }
 
+/// Default to info, not ERROR: the plaintext and certificate-expiry warnings are
+/// the whole point of emitting them (#130). Same policy as the other two servers.
+fn init_tracing() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tracing_subscriber::fmt::init();
+    init_tracing();
 
     let (schedules, rate, verifier) = configure()?;
     let cancel_rate = cancel_rate()?;

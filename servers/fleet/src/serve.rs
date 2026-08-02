@@ -1431,10 +1431,13 @@ pub async fn serve(
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     order_host: crate::host_queue::QueuedHost,
+    transport: probe_tls::ServerTransport,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // One decision serves both surfaces — a fleet whose gRPC is encrypted and
-    // whose WebSocket is not would be encrypted in name only (ADR-041).
-    let tls = match probe_tls::server_transport()? {
+    // whose WebSocket is not would be encrypted in name only (ADR-041). The
+    // caller resolves it so the startup banner can name the scheme it actually
+    // got instead of a hard-coded one.
+    let tls = match transport {
         probe_tls::ServerTransport::Tls(material) => Some(*material),
         probe_tls::ServerTransport::Plaintext => None,
     };

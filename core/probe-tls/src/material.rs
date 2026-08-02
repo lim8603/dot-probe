@@ -69,6 +69,30 @@ pub enum ServerTransport {
     Plaintext,
 }
 
+impl ServerTransport {
+    /// 이 전송으로 열린 표면의 URL 스킴.
+    ///
+    /// 기동 배너는 스킴을 따로 적지 말고 여기서 받아야 한다 — 배너에 박아 두면
+    /// **TLS 로 뜬 서버가 평문 주소를 안내한다**(#130 실측: fleet 이
+    /// `ws://…/ws` 를 찍고 있었다). 판정이 한 곳이면 안내도 한 곳이다.
+    #[must_use]
+    pub fn http_scheme(&self) -> &'static str {
+        match self {
+            Self::Tls(_) => "https",
+            Self::Plaintext => "http",
+        }
+    }
+
+    /// [`Self::http_scheme`] 의 WebSocket 판.
+    #[must_use]
+    pub fn ws_scheme(&self) -> &'static str {
+        match self {
+            Self::Tls(_) => "wss",
+            Self::Plaintext => "ws",
+        }
+    }
+}
+
 fn read_pem(var: &str, path: &Path) -> anyhow::Result<Vec<u8>> {
     std::fs::read(path).with_context(|| format!("{var}: cannot read {}", path.display()))
 }
@@ -103,6 +127,12 @@ pub fn server_transport() -> anyhow::Result<ServerTransport> {
                 cert = %cert.display(),
                 "TLS enabled"
             );
+            // 인증서를 적재하는 자리가 만료를 볼 수 있는 유일한 자리다 (B31 ⓐ).
+            crate::expiry::log_expiry("server certificate", &material.cert_pem);
+            if let Some(ca) = &material.client_ca_pem {
+                // CA 가 죽으면 잎사귀를 아무리 다시 발급해도 살아나지 않는다.
+                crate::expiry::log_expiry("client CA", ca);
+            }
             Ok(ServerTransport::Tls(Box::new(material)))
         }
         (Some(_), None) => bail!("{ENV_CERT} is set but {ENV_KEY} is not — refusing to start"),
@@ -148,6 +178,11 @@ pub fn client_material() -> anyhow::Result<Option<ClientTlsMaterial>> {
         (None, None) => None,
         _ => bail!("{ENV_CLIENT_CERT} and {ENV_CLIENT_KEY} must be set together"),
     };
+    // 우리가 mTLS 로 제시하는 신원도 만료된다. 이쪽이 죽으면 화면이 아니라
+    // **Solution → Fleet 이 끊긴다** — 증상이 더 조용하므로 더 말해 두어야 한다.
+    if let Some((cert, _)) = &identity {
+        crate::expiry::log_expiry("client certificate", cert);
+    }
     Ok(Some(ClientTlsMaterial {
         ca_pem: read_pem(ENV_CA, &ca)?,
         identity,

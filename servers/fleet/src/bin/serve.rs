@@ -220,9 +220,22 @@ async fn event_stream(window_min: u64) -> Option<Arc<dyn EventStream>> {
     }
 }
 
+/// `fmt::init()` alone falls back to ERROR when `RUST_LOG` is unset, which is how
+/// the "listening WITHOUT TLS — must not be shipped" warning and the certificate
+/// expiry warnings stayed invisible on a default start (#130). A warning nobody
+/// sees is not a warning. Solution already defaults to info; match it.
+fn init_tracing() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tracing_subscriber::fmt::init();
+    init_tracing();
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
     // reachable even for the moment it takes to notice the misconfiguration.
@@ -334,7 +347,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
-    println!("fleet gRPC on {GRPC_ADDR} | WebSocket on ws://{WS_ADDR}/ws (JWT required)");
+    // Resolve the transport before announcing the addresses: the banner is what
+    // an operator copies, and a hard-coded `ws://` on a TLS build sends them to
+    // a port that will not talk to them.
+    let transport = probe_tls::server_transport()?;
+    println!(
+        "fleet gRPC on {}://{GRPC_ADDR} | WebSocket on {}://{WS_ADDR}/ws (JWT required)",
+        transport.http_scheme(),
+        transport.ws_scheme()
+    );
     serve(
         &handle,
         GRPC_ADDR.parse()?,
@@ -342,6 +363,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         auth,
         event_stream,
         order_host,
+        transport,
     )
     .await
 }
