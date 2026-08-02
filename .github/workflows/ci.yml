@@ -1,8 +1,28 @@
 name: CI
 
+# This repository is private, so every run spends the account's included Actions
+# minutes (GitHub Free: 2,000/month, reset at the billing cycle; usage is blocked
+# outright once they are gone, since there is no payment method on file).
+#
+# The matrix is not cheap. Included minutes are consumed at 1x on Linux, 2x on
+# Windows and 10x on macOS, and each job rounds up to a whole minute — so the
+# macOS leg, the *shortest* one by wall clock, was 51% of the spend over
+# 2026-08-01..02 (~700 of ~1,383 minutes). Even a run that dies at the first gate
+# costs ~30 minutes, because checkout, toolchain and protoc happen first.
+#
+# So a push that only moves prose does not buy anything worth that. Skipping it
+# is safe today because nothing under test reads a Markdown file; if a `.md` ever
+# becomes a fixture, this list has to lose that pattern.
+#
+# `paths-ignore` applies to `push` only. Pull requests keep the full matrix —
+# that is the moment cross-OS defects have to be caught, and #128 is why we care:
+# a filename bug survived two weeks because only the Windows leg ever ran.
 on:
   push:
     branches: [main, develop]
+    paths-ignore:
+      - '**/*.md'
+      - '.cowork/**'
   pull_request:
     branches: [main, develop]
 
