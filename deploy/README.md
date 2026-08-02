@@ -371,6 +371,53 @@ Fleet 의 **WebSocket** 은 클라이언트 인증서를 요구하지 않는다 
 `PROBE_TLS_CA` 를 설정한 채 `FLEET_GRPC_URL` 이 `http://` 이면 **기동이 거부된다** —
 인증서를 갖춰 놓고 평문으로 나가면서 아무도 모르는 상태를 만들지 않는다.
 
+### 서버를 TLS 로 띄웠을 때의 기동 명령
+
+위 §기동 명령들은 로컬 평문판(`insecure-plaintext`)이다. 인증서를 발급했다면
+그 feature 없이 빌드하고 TLS 변수를 준다:
+
+```bash
+# Fleet — gRPC 는 mTLS, WebSocket 은 서버 TLS 만
+JWT_SECRET=<32자 이상> WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
+PROBE_TLS_CERT=deploy/certs/server.crt PROBE_TLS_KEY=deploy/certs/server.key \
+PROBE_TLS_CLIENT_CA=deploy/certs/ca.crt \
+cargo run -p probe-fleet-server --features serve --bin fleet-serve
+
+# Solution / order-sim — 자기 표면은 TLS, Fleet 에는 클라이언트 인증서를 제시
+PROBE_TLS_CERT=deploy/certs/server.crt PROBE_TLS_KEY=deploy/certs/server.key \
+PROBE_TLS_CA=deploy/certs/ca.crt \
+PROBE_TLS_CLIENT_CERT=deploy/certs/client.crt PROBE_TLS_CLIENT_KEY=deploy/certs/client.key \
+FLEET_GRPC_URL=https://127.0.0.1:51061 \
+cargo run -p probe-solution-server --bin solution-serve
+```
+
+`JWT_SECRET` 은 **32바이트 이상**이어야 한다(짧으면 기동 거부). 기동 배너가
+실제 스킴을 말한다 — `fleet gRPC on https://… | WebSocket on wss://…`.
+
+### 웹 클라이언트도 함께 옮겨야 한다 (#130)
+
+서버만 TLS 로 올리면 콘솔은 **평문 주소를 계속 두드린다**. 개발 서버(vite)는
+세 가지가 같이 바뀌어야 한다:
+
+```bash
+cd client
+VITE_API_PROXY_TARGET=https://localhost:8080 \
+VITE_FLEET_WS_URL=wss://127.0.0.1:8081/ws \
+VITE_ORDER_SIM_URL=https://127.0.0.1:51071 \
+NODE_EXTRA_CA_CERTS=<리포 절대경로>/deploy/certs/ca.crt \
+npm run dev
+```
+
+- `VITE_API_PROXY_TARGET` 만 바꾸면 부족하다 — **`/api` 는 vite 의 dev proxy 가
+  중계**하고, 그 중계는 node 프로세스가 하므로 **node 가 사설 CA 를 믿어야**
+  한다. 그것이 `NODE_EXTRA_CA_CERTS` 이고, 상대 경로는 `client/` 기준으로
+  풀리므로 **절대경로**로 준다.
+- `VITE_FLEET_WS_URL` · `VITE_ORDER_SIM_URL` 은 브라우저가 **직접** 잡는
+  주소라 프록시를 타지 않는다. 여기는 운영자 PC 가 `ca.crt` 를 신뢰해야 한다
+  (설치 절차의 몫). 검증만 할 때는 인증서 오류를 무시하는 임시 프로필로 띄운다.
+- 운영 배포에서는 콘솔이 정적 산출물(`client/dist`)로 나가므로 이 절차는
+  개발용이다. 배포 형상이 정해지면(B10) 그 형상의 절차로 대체된다.
+
 ## Security scanning & SBOM (B29, ADR-040)
 
 의존성 취약점 감시와 부품표 생성. **CI 와 로컬이 같은 스크립트를 실행한다** — 둘이 다른

@@ -191,6 +191,8 @@ npm run e2e
 | **`insecure-plaintext` 누락** (#129) | 서버가 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 **기동 거부** | 로컬은 `--features …,insecure-plaintext`, 또는 `probe-cert-issue` 로 인증서를 만들어 `PROBE_TLS_CERT`/`_KEY` 설정 (ADR-041) |
 | `PROBE_TLS_CA` + `http://` gRPC | 기동 거부 (의도) — 인증서를 갖춰 놓고 평문으로 나가지 않게 | `FLEET_GRPC_URL` 을 `https://` 로, 또는 TLS 변수를 비운다 |
 | `JWT_SECRET` 불일치 | 관제가 401 재연결 루프 | Solution·Fleet 에 **같은 값** |
+| `JWT_SECRET` 이 32바이트 미만 (#130) | *"JWT_SECRET must be at least 32 bytes, got N"* 로 기동 거부 | 32자 이상으로 (짧은 개발용 값이 그대로 안 먹는다) |
+| **서버만 TLS 로 올림** (#130) | 콘솔이 계속 평문 주소를 두드린다 — 화면은 뜨는데 데이터가 안 온다 | `VITE_API_PROXY_TARGET` + `VITE_FLEET_WS_URL` + `VITE_ORDER_SIM_URL` **셋 다** + vite 프로세스에 `NODE_EXTRA_CA_CERTS`(절대경로) — `deploy/README.md` §웹 클라이언트도 함께 옮겨야 한다 |
 | Redis 미기동 | `/rewind` 503 (나머지 정상) | `docker compose up -d redis` |
 | 릴리즈 빌드 `--all-features` | 테스트 뒷문이 출하 바이너리에 포함 | 기본 feature set 으로 빌드 |
 
