@@ -1032,16 +1032,16 @@ fn version_dir(state: &AppState, map_id: Uuid, content_hash: &str) -> PathBuf {
 
 /// Keep only the file name component, so a crafted upload name cannot steer a
 /// path. The value is metadata only, but it is displayed and stored.
+///
+/// Splits on both separators whatever the server runs on. `Path::file_name`
+/// follows the *host's* rules, and the name came over HTTP from a client whose
+/// platform we do not know — on Linux it would keep `C:\plans\site.dxf` whole.
 fn sanitize_filename(raw: &str) -> String {
-    let trimmed = FsPath::new(raw)
-        .file_name()
-        .map_or("drawing.dxf", |name| name.to_str().unwrap_or("drawing.dxf"));
-    let cleaned: String = trimmed
-        .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
-        .take(200)
-        .collect();
-    if cleaned.trim().is_empty() {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let cleaned: String = base.chars().filter(|c| *c != '\0').take(200).collect();
+    // `.` and `..` name a directory, not a file, and are the two that matter if
+    // this value is ever joined to a path.
+    if cleaned.trim().is_empty() || matches!(cleaned.trim(), "." | "..") {
         "drawing.dxf".to_owned()
     } else {
         cleaned
@@ -1184,11 +1184,20 @@ mod tests {
         );
     }
 
+    /// The name arrives over HTTP, so the separators in it are the *client's*,
+    /// not the server's — every case here must hold on every platform we build
+    /// for (the Windows one passed for weeks while Linux read it as one long
+    /// file name).
     #[test]
     fn upload_names_cannot_carry_a_path() {
         assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_filename(r"C:\plans\site.dxf"), "site.dxf");
+        assert_eq!(sanitize_filename(r"..\..\windows\win.ini"), "win.ini");
+        assert_eq!(sanitize_filename("/plans/site.dxf"), "site.dxf");
         assert_eq!(sanitize_filename("   "), "drawing.dxf");
+        // A bare directory name would be a path if it were ever joined.
+        assert_eq!(sanitize_filename(".."), "drawing.dxf");
+        assert_eq!(sanitize_filename("plans/.."), "drawing.dxf");
     }
 
     /// The janitor's dangerous direction is deleting *too much*: a staged file
