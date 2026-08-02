@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../../app/hooks';
-import { ORDER_SIM_URL, fetchSimState } from './orderSimApi';
+import { ORDER_SIM_URL, cancelSimOrder, fetchSimState } from './orderSimApi';
 import type { SimSnapshot } from './orderSimTypes';
 
 /** 폴링 주기. 예약 카운트다운이 초 단위라 그보다 촘촘할 이유가 없다. */
@@ -61,4 +61,71 @@ export function useOrderSim(): OrderSimState {
   }, [poll]);
 
   return { snapshot, error, loading };
+}
+
+/**
+ * 취소 실패 사유 — 상태 코드별로 다른 말을 해야 하는 것만 갈라 둔다.
+ *
+ * `refused`(409)는 **오늘의 플릿에서는 나오지 않는다** — `CancelOrder` 는 판정
+ * 없이 큐에 넣고 언제나 수용으로 답한다(ADR-034). 계약에는 있는 값이라 사상은
+ * 남기지만, 이 상태를 실제로 보는 화면 설계를 여기 얹지 않는다.
+ */
+export type WithdrawError = 'forbidden' | 'refused' | 'unreachable';
+
+export interface WithdrawState {
+  /** 응답을 기다리는 중인 `external_id` 들. */
+  pending: Record<string, true>;
+  /** 마지막 실패 — 성공하거나 다시 누르면 지워진다. */
+  failed: Record<string, WithdrawError>;
+  withdraw: (externalId: string) => void;
+}
+
+/**
+ * 지목형 취소 호출부.
+ *
+ * **성공해도 화면을 직접 고치지 않는다** — 취소의 결과는 플릿이 상태 스트림으로
+ * 보내고 그것이 다음 폴링에 그 행으로 들어온다. 여기서 낙관적으로 `cancelled` 를
+ * 칠하면, 플릿이 실제로는 취소하지 못한 경우(이미 완료) 화면만 취소라고 말하는
+ * **두 번째 진실**이 생긴다.
+ *
+ * 실패는 반대로 **반드시 화면에 남긴다**. 눌렀는데 아무 일도 일어나지 않는 것이
+ * 이 버튼에서 가장 나쁜 결과다(#125·#130 이 연달아 닫은 침묵).
+ */
+/** 키 하나를 뺀 사본. 없으면 원본을 그대로 돌려 불필요한 리렌더를 만들지 않는다. */
+function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in map)) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
+}
+
+export function useWithdraw(): WithdrawState {
+  const token = useAppSelector((s) => s.auth.token);
+  const [pending, setPending] = useState<Record<string, true>>({});
+  const [failed, setFailed] = useState<Record<string, WithdrawError>>({});
+
+  const withdraw = useCallback(
+    (externalId: string) => {
+      if (!token) return;
+      setPending((p) => ({ ...p, [externalId]: true }));
+      setFailed((f) => forget(f, externalId));
+      void cancelSimOrder(ORDER_SIM_URL, token, externalId)
+        .catch((e: unknown) => {
+          const status = e instanceof Error ? e.message : '';
+          const reason: WithdrawError =
+            status === 'orderSim:403'
+              ? 'forbidden'
+              : status === 'orderSim:409'
+                ? 'refused'
+                : 'unreachable';
+          setFailed((f) => ({ ...f, [externalId]: reason }));
+        })
+        .finally(() => {
+          setPending((p) => forget(p, externalId));
+        });
+    },
+    [token],
+  );
+
+  return { pending, failed, withdraw };
 }

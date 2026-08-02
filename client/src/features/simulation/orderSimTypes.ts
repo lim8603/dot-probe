@@ -211,6 +211,21 @@ export function resultKey(outcome: OrderOutcome): ResultKey {
   return outcome.kind === 'accepted' ? outcome.state : outcome.kind;
 }
 
+/**
+ * 이 발행에 「취소」를 걸 수 있는가 — **수용됐고 아직 안 끝난** 것만(②-b2).
+ *
+ * 판정자는 여전히 플릿이다(ADR-034 — 우리가 보낸 시각과 플릿의 틱 사이에 무슨
+ * 일이 있었는지 우리는 모른다). 여기서 하는 일은 판정이 아니라 **끝난 줄에
+ * 누를 수 있는 버튼을 남기지 않는 것**이다. 남겨 두면 눌리고, 눌리면 409 가
+ * 돌아오며, 그 409 는 사용자가 뭘 잘못해서가 아니다.
+ */
+export function isWithdrawable(outcome: OrderOutcome): boolean {
+  return (
+    outcome.kind === 'accepted' &&
+    (outcome.state === 'received' || outcome.state === 'processing')
+  );
+}
+
 /** 결과의 색 계열. 색만으로 말하지 않으므로 글·아이콘이 항상 동반된다. */
 export function resultTone(
   outcome: OrderOutcome,

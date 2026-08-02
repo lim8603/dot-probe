@@ -49,7 +49,15 @@
       "order": "오더",
       "schedule": "예약",
       "route": "출발 → 목적지",
-      "result": "결과"
+      "result": "결과",
+      "action": "액션"
+    },
+    "withdraw": "취소",
+    "withdrawing": "취소 중…",
+    "withdrawError": {
+      "forbidden": "권한 없음",
+      "refused": "플릿이 받지 않음",
+      "unreachable": "플릿에 닿지 못함"
     }
   },
   "result": {

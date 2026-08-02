@@ -3,6 +3,7 @@ import {
   countdown,
   inFlight,
   inflowByDestination,
+  isWithdrawable,
   nextDueWallMs,
   ordersPerHour,
   rejectionBars,
@@ -200,5 +201,33 @@ describe('결과', () => {
     expect(resultTone({ kind: 'accepted', order_id: 'o1', state: 'partially_completed' })).toBe(
       'warning',
     );
+  });
+});
+
+describe('지목형 취소 가능 여부', () => {
+  /** 양성 대조 — 참이 되는 경우가 실제로 있어야 아래 음성들이 의미를 갖는다. */
+  it('수용됐고 아직 안 끝난 오더에만 걸린다', () => {
+    for (const state of ['received', 'processing'] as const) {
+      expect(isWithdrawable({ kind: 'accepted', order_id: 'o1', state })).toBe(true);
+    }
+  });
+
+  it('끝난 오더에는 걸지 않는다', () => {
+    const terminal: OrderProgress[] = [
+      'completed',
+      'partially_completed',
+      'failed',
+      'rejected',
+      'cancelled',
+    ];
+    for (const state of terminal) {
+      expect(isWithdrawable({ kind: 'accepted', order_id: 'o1', state })).toBe(false);
+    }
+  });
+
+  /** 수용되지 않은 발행에는 물릴 오더 자체가 플릿에 없다. */
+  it('거부·도달 실패에는 걸지 않는다', () => {
+    expect(isWithdrawable({ kind: 'refused', message: 'no route' })).toBe(false);
+    expect(isWithdrawable({ kind: 'unreachable', message: 'connection refused' })).toBe(false);
   });
 });

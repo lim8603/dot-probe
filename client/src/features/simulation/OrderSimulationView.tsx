@@ -2,6 +2,7 @@ import {
   Box,
   Chip,
   Divider,
+  IconButton,
   Paper,
   Stack,
   Table,
@@ -18,15 +19,17 @@ import {
   ErrorOutline as FailedIcon,
   HourglassEmpty as InFlightIcon,
   WarningAmber as UnreachableIcon,
+  DoDisturbOn as WithdrawIcon,
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import { localClock } from '../fleet/fleetRewind';
-import { useOrderSim, type OrderSimState } from './useOrderSim';
+import { useOrderSim, useWithdraw, type OrderSimState, type WithdrawError } from './useOrderSim';
 import {
   countdown,
   inFlight,
   inflowByDestination,
+  isWithdrawable,
   nextDueWallMs,
   ordersPerHour,
   rejectionBars,
@@ -359,9 +362,10 @@ function ScheduleRow({ schedule, rate }: { schedule: ScheduleView; rate: number 
   );
 }
 
-/** 최근 발행 — 대조의 착지점(시안 §2.3). */
+/** 최근 발행 — 대조의 착지점(시안 §2.3) + 지목형 취소(시안 §2.4.1). */
 function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
   const { t } = useTranslation('simulation');
+  const { pending, failed, withdraw } = useWithdraw();
   return (
     <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1 }}>
@@ -373,15 +377,21 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
       {snapshot.recent.length === 0 ? (
         <EmptyState variant="panel" title={t('recent.empty')} />
       ) : (
-        <Box sx={{ maxHeight: 420, overflowY: 'auto' }}>
-          <Table size="small" stickyHeader>
-            <TableHead>
+        /* 액션 열이 붙어 여섯 칸이 됐고 반폭 패널에는 안 들어간다. 사유를
+           툴팁으로 숨기면 대조에서 내려온 사람이 왜인지 못 보므로, 표에 제 폭을
+           주고 패널이 가로로 밀리게 둔다. */
+        <Box sx={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto' }}>
+          <Table size="small" stickyHeader sx={{ minWidth: 560 }}>
+            <TableHead sx={{ '& th': { whiteSpace: 'nowrap' } }}>
               <TableRow>
                 <TableCell>{t('recent.col.time')}</TableCell>
                 <TableCell>{t('recent.col.order')}</TableCell>
                 <TableCell>{t('recent.col.schedule')}</TableCell>
                 <TableCell>{t('recent.col.route')}</TableCell>
                 <TableCell>{t('recent.col.result')}</TableCell>
+                <TableCell align="right" sx={{ width: 48 }}>
+                  {t('recent.col.action')}
+                </TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -398,6 +408,15 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
                   <TableCell>
                     <Result outcome={p.outcome} />
                   </TableCell>
+                  <TableCell align="right" sx={{ p: 0.25 }}>
+                    <WithdrawAction
+                      externalId={p.external_id}
+                      outcome={p.outcome}
+                      pending={pending[p.external_id] === true}
+                      failed={failed[p.external_id]}
+                      onWithdraw={withdraw}
+                    />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -405,6 +424,53 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
         </Box>
       )}
     </Paper>
+  );
+}
+
+/**
+ * 지목형 취소 버튼 — 확률 다이얼이 못 하는 절반(브리프 §2.4.1).
+ *
+ * 확률 취소는 **배경 소음**이라 언제 터질지 모르고 재현되지 않는다. *"플릿이
+ * 진행 중 취소를 제대로 처리하는가"* 는 그 순간 그 오더를 눌러야 볼 수 있다.
+ *
+ * 끝난 줄에는 **아무것도 그리지 않는다** — 흐린 버튼을 남기면 누를 수 있는
+ * 것처럼 보이고, 실패는 사용자 잘못이 아닌데 사용자에게 돌아간다.
+ */
+function WithdrawAction({
+  externalId,
+  outcome,
+  pending,
+  failed,
+  onWithdraw,
+}: {
+  externalId: string;
+  outcome: OrderOutcome;
+  pending: boolean;
+  failed?: WithdrawError;
+  onWithdraw: (externalId: string) => void;
+}) {
+  const { t } = useTranslation('simulation');
+  if (!isWithdrawable(outcome)) return null;
+  // 사유는 **접근성 이름 안에** 넣는다 — 툴팁은 초점으로도 열리지만 낭독기는
+  // 이름을 읽는다. 표가 좁아 글로 적을 자리가 없다고 사유를 잃으면 안 된다.
+  const label = failed
+    ? `${t('recent.withdraw')} — ${t(`recent.withdrawError.${failed}`)}`
+    : t(pending ? 'recent.withdrawing' : 'recent.withdraw');
+  return (
+    <Tooltip title={label}>
+      {/* disabled 버튼은 이벤트를 안 내보내 툴팁이 안 열린다 — span 이 받는다. */}
+      <span>
+        <IconButton
+          size="small"
+          color={failed ? 'error' : 'default'}
+          disabled={pending}
+          onClick={() => onWithdraw(externalId)}
+          aria-label={label}
+        >
+          <WithdrawIcon sx={{ fontSize: 16 }} />
+        </IconButton>
+      </span>
+    </Tooltip>
   );
 }
 

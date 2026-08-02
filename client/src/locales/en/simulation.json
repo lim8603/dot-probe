@@ -49,7 +49,15 @@
       "order": "Order",
       "schedule": "Reservation",
       "route": "From → to",
-      "result": "Result"
+      "result": "Result",
+      "action": "Action"
+    },
+    "withdraw": "Cancel",
+    "withdrawing": "Cancelling…",
+    "withdrawError": {
+      "forbidden": "Not permitted",
+      "refused": "Fleet declined",
+      "unreachable": "Fleet unreachable"
     }
   },
   "result": {

@@ -27,3 +27,28 @@ export async function fetchSimState(url: string, token: string): Promise<SimSnap
   }
   return (await response.json()) as SimSnapshot;
 }
+
+/**
+ * 지목형 취소 — 최근 발행의 한 줄을 골라 물린다(브리프 §2.4.1).
+ *
+ * **성공이 "취소됐다"는 뜻이 아니다.** 202 는 플릿이 요청을 받았다는 뜻이고,
+ * 얼마나 진행됐었는지(`cancel_kind`)는 플릿이 자기 틱에서 판정해 상태 스트림으로
+ * 보낸다(ADR-034). 그래서 이 함수는 값을 돌려주지 않는다 — 결과를 말하는 자리는
+ * 그 행이다.
+ *
+ * @throws `orderSim:<status>` — 403(권한)·409(플릿이 안 받음)·502(플릿에 못 닿음)를
+ * 호출부가 갈라 말할 수 있게 상태 코드를 싣는다.
+ */
+export async function cancelSimOrder(
+  url: string,
+  token: string,
+  externalId: string,
+): Promise<void> {
+  const response = await fetch(`${url}/orders/${encodeURIComponent(externalId)}/cancel`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`orderSim:${response.status}`);
+  }
+}

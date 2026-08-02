@@ -49,7 +49,15 @@
       "order": "订单",
       "schedule": "预约",
       "route": "起点 → 终点",
-      "result": "结果"
+      "result": "结果",
+      "action": "操作"
+    },
+    "withdraw": "取消",
+    "withdrawing": "取消中…",
+    "withdrawError": {
+      "forbidden": "无权限",
+      "refused": "车队未受理",
+      "unreachable": "无法连接车队"
     }
   },
   "result": {
