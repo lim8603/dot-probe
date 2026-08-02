@@ -34,7 +34,9 @@ use uuid::Uuid;
 
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionState};
-use crate::order::{CancelKind, Order, OrderSource, OrderSpec, OrderState, RejectionReason};
+use crate::order::{
+    CancelKind, Order, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason, StepKind,
+};
 use crate::order_manager::{OrderManager, OrderRecord, plan_missions};
 use crate::task::{Task, TaskState};
 
@@ -620,6 +622,19 @@ impl FleetCore {
         self.orders.records()
     }
 
+    /// Boundary step to domain step — the port must not depend on this crate.
+    fn host_step(step: probe_host_interface::HostOrderStep) -> OrderStep {
+        use probe_host_interface::HostStepKind;
+        let kind = match step.kind {
+            HostStepKind::Pick => StepKind::Pick,
+            HostStepKind::Drop => StepKind::Drop,
+            // `HostStepKind` is `#[non_exhaustive]`: a kind this build does not
+            // know is a move to that node, never a payload action we invented.
+            _ => StepKind::Move,
+        };
+        OrderStep::new(kind, step.target)
+    }
+
     /// Drain the upstream system's pending orders and take them in — or refuse
     /// them, saying why (ADR-034).
     ///
@@ -649,11 +664,13 @@ impl FleetCore {
                 payload_type,
                 priority,
                 extra_json,
+                steps,
                 ..
             } = host_order;
             let spec = OrderSpec::new(origin, destination, payload_type)
                 .with_priority(priority)
-                .with_extra_json(extra_json);
+                .with_extra_json(extra_json)
+                .with_steps(steps.into_iter().map(Self::host_step).collect());
             let order = Order::new(OrderSource::OrderSimulator, spec);
             let order_id = order.id();
 

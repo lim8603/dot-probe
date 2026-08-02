@@ -28,7 +28,13 @@
       "extra_json": {
         "lift": { "height_mm": 350, "slow": true },
         "lot_id": "LOT-2026-0802-A"
-      }
+      },
+      "_steps_comment": "steps = the upstream dictating the job sequence (ADR-037). Omit for 발행 모드 A. Two picks at one node is a station handing over twice — the planner emits no second drive. Requires robots declaring load_handling, or the order is refused NoCapableRobot.",
+      "steps": [
+        { "kind": "pick", "target": "N-SHIP" },
+        { "kind": "pick", "target": "N-SHIP" },
+        { "kind": "drop", "target": "N-WH-N" }
+      ]
     }
   ]
 }

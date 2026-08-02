@@ -38,8 +38,9 @@ use probe_order_sim_server::{
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
-    RejectionReason as ProtoRejectionReason, SubmitOrderRequest,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest,
+    OrderState, OrderStep as ProtoOrderStep, RejectionReason as ProtoRejectionReason,
+    StepKind as ProtoStepKind, SubmitOrderRequest,
 };
 
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
@@ -138,6 +139,18 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         priority: i32::try_from(due.priority).unwrap_or(i32::MAX),
         // Empty = this station sends nothing. A silent failure here would look
         // identical, so it says so.
+        steps: due
+            .steps
+            .iter()
+            .map(|s| ProtoOrderStep {
+                kind: match s.kind.as_str() {
+                    "pick" => ProtoStepKind::StepPick as i32,
+                    "drop" => ProtoStepKind::StepDrop as i32,
+                    _ => ProtoStepKind::StepMove as i32,
+                },
+                target: s.target.clone(),
+            })
+            .collect(),
         extra_json: due.extra_json.as_ref().map_or_else(String::new, |v| {
             serde_json::to_string(v).unwrap_or_else(|e| {
                 tracing::error!("extra_json could not be serialized, sending none: {e}");

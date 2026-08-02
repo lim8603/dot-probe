@@ -124,6 +124,9 @@ fn ws_auth() -> Result<WsAuth, Box<dyn std::error::Error + Send + Sync>> {
 fn nav_caps() -> Capabilities {
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
+    // The demo fleet carries loads, so pick/drop steps are allocatable
+    // (ADR-037). `InitFleet` replaces this the moment Solution commissions.
+    caps.add(capability::LOAD_HANDLING);
     caps
 }
 

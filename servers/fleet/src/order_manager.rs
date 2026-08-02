@@ -317,7 +317,7 @@ impl OrderManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::order::{OrderSource, OrderSpec};
+    use crate::order::{OrderSource, OrderSpec, OrderStep, StepKind};
 
     fn order() -> Order {
         Order::new(
@@ -392,6 +392,55 @@ mod tests {
             assert!(!task.parameters().contains_key(HOST_EXTRA_KEY));
         }
         assert!(missions[0].spec().source.get(HOST_EXTRA_KEY).is_none());
+    }
+
+    /// 다중 집하 + 연속 적재 (Master #125). Two picks at one station is a
+    /// machine handing over twice — no second drive.
+    #[test]
+    fn a_dictated_sequence_plans_drive_then_act_and_skips_a_repeat_node() {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("P-1", "P-4", "foup").with_steps(vec![
+                OrderStep::new(StepKind::Pick, "EQ-A"),
+                OrderStep::new(StepKind::Pick, "EQ-A"),
+                OrderStep::new(StepKind::Pick, "EQ-B"),
+                OrderStep::new(StepKind::Drop, "P-4"),
+            ]),
+        );
+        let missions = plan_missions(&order).expect("plan");
+        let tasks = missions[0].dag().tasks();
+
+        let shape: Vec<(&str, Option<&str>)> = tasks
+            .iter()
+            .map(|t| (t.task_type(), t.target()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("navigate", Some("EQ-A")),
+                ("pick", Some("EQ-A")),
+                ("pick", Some("EQ-A")),
+                ("navigate", Some("EQ-B")),
+                ("pick", Some("EQ-B")),
+                ("navigate", Some("P-4")),
+                ("drop", Some("P-4")),
+            ],
+        );
+        assert!(
+            tasks[1]
+                .required_capabilities()
+                .iter()
+                .any(|c| c.as_str() == capability::LOAD_HANDLING)
+        );
+    }
+
+    /// Mode A must stay byte-identical: its default sequence is two `Move`s.
+    #[test]
+    fn an_order_without_steps_still_plans_two_navigate_legs() {
+        let missions = plan_missions(&order()).expect("plan");
+        let tasks = missions[0].dag().tasks();
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.task_type() == "navigate"));
     }
 
     #[test]

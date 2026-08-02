@@ -60,6 +60,18 @@ pub struct Schedule {
     /// reservation, not the run — the property is the departing station's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_json: Option<serde_json::Value>,
+    /// Job sequence this station dictates (ADR-037). Empty = 발행 모드 A.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ScheduleStep>,
+}
+
+/// One step of a reservation's dictated sequence (ADR-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleStep {
+    /// `move` / `pick` / `drop` — VDA5050 action names.
+    pub kind: String,
+    /// Route-node or zone id.
+    pub target: String,
 }
 
 impl Schedule {
@@ -83,6 +95,7 @@ impl Schedule {
             limit: None,
             paused: false,
             extra_json: None,
+            steps: Vec::new(),
         }
     }
 }
@@ -104,6 +117,8 @@ pub struct DueOrder {
     pub priority: u32,
     /// The reservation's extra data, copied per publication.
     pub extra_json: Option<serde_json::Value>,
+    /// The reservation's dictated sequence, copied per publication.
+    pub steps: Vec<ScheduleStep>,
 }
 
 /// Runtime state of one schedule.
@@ -266,6 +281,7 @@ impl ScheduleSet {
                 payload_type: schedule.payload_type.clone(),
                 priority: schedule.priority,
                 extra_json: schedule.extra_json.clone(),
+                steps: schedule.steps.clone(),
             });
         }
         out

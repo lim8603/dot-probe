@@ -88,6 +88,26 @@ message SubmitOrderRequest {
   // 7 held `map<string,string> extra_params` until #126; reused rather than
   // reserved because there are no deployed readers (ADR-036 §Amendment).
   string extra_json = 7;
+
+  // The job sequence, when the upstream dictates one (ADR-037). Empty means
+  // 발행 모드 A, which the Fleet plans as Move(source) -> Move(dest).
+  //
+  // Typed where extra_json is opaque: we execute this, we never read that.
+  repeated OrderStep steps = 8;
+}
+
+// What happens at one node. VDA5050 action names — task_type reaches the
+// vehicle unchanged.
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_MOVE = 1;
+  STEP_PICK = 2;
+  STEP_DROP = 3;
+}
+
+message OrderStep {
+  StepKind kind = 1;
+  string target = 2;    // route-node or zone id
 }
 
 message SubmitOrderResponse {

@@ -626,6 +626,37 @@ fn order_priority(raw: i32) -> u32 {
     u32::try_from(raw.max(0)).unwrap_or(0)
 }
 
+/// Map the proto job sequence onto the port's (ADR-037).
+///
+/// An unspecified kind is refused rather than defaulted: a step whose verb we
+/// guessed would move a payload the upstream did not ask us to move.
+fn order_steps(
+    raw: Vec<probe_proto::order::OrderStep>,
+) -> Result<Vec<probe_host_interface::HostOrderStep>, Status> {
+    use probe_host_interface::{HostOrderStep, HostStepKind};
+    use probe_proto::order::StepKind;
+
+    raw.into_iter()
+        .map(|step| {
+            if step.target.is_empty() {
+                return Err(Status::invalid_argument("steps[].target is required"));
+            }
+            let kind = match StepKind::try_from(step.kind) {
+                Ok(StepKind::StepMove) => HostStepKind::Move,
+                Ok(StepKind::StepPick) => HostStepKind::Pick,
+                Ok(StepKind::StepDrop) => HostStepKind::Drop,
+                _ => {
+                    return Err(Status::invalid_argument(format!(
+                        "steps[].kind is unspecified for target {}",
+                        step.target
+                    )));
+                }
+            };
+            Ok(HostOrderStep::new(kind, step.target))
+        })
+        .collect()
+}
+
 /// Parse the upstream's opaque extra data (ADR-036) — the only place the Fleet
 /// touches it, and only far enough to know it is a well-formed object.
 ///
@@ -679,6 +710,7 @@ impl OrderService for OrderGrpc {
         )
         .with_priority(order_priority(req.priority));
         order.extra_json = order_extra_json(&req.extra_json)?;
+        order.steps = order_steps(req.steps)?;
 
         self.host.submit(order);
 
