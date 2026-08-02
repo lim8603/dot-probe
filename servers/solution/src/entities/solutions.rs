@@ -169,6 +169,7 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}/stop", post(stop))
         .route("/solutions/{id}/environment-profile", put(set_profile))
         .route("/solutions/{id}/robot-assignments", put(set_assignments))
+        .route("/solutions/{id}/sync-fleet", post(sync_fleet))
         .route("/solutions/{id}/clone", post(clone_solution))
         .route("/solutions/{id}/promote", post(promote))
         .route("/solutions/{id}/history", get(history))
@@ -318,7 +319,10 @@ async fn set_assignments(
     .fetch_optional(&state.pool)
     .await?;
     match row {
-        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        Some(row) => {
+            crate::fleet_client::resync_running_solutions(&state.pool).await;
+            Ok(json_with_version_etag(row.version, row))
+        }
         None => Err(refusal(
             &state,
             id,
@@ -326,6 +330,54 @@ async fn set_assignments(
             "a retired solution is read-only",
         )
         .await),
+    }
+}
+
+/// What one reconciliation did, for the operator who asked for it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncFleetOutcome {
+    /// `false` = the fleet already had exactly this roster; nothing was done.
+    pub applied: bool,
+    pub added: u32,
+    pub updated: u32,
+    pub removed: u32,
+    /// Missions still running under the roster this one replaced.
+    pub deferred: u32,
+}
+
+/// Push this solution's robot roster to its fleet again (ADR-039).
+///
+/// Master-data saves do this on their own; this is the retry when one could
+/// not reach the fleet. Before it existed the only way to re-commission a
+/// running fleet was to stop and start the solution — which #127 hit for real,
+/// with the solution already `Running(Live)` and the restart therefore a line
+/// stoppage.
+///
+/// Safe to press twice: an unchanged roster is a no-op by hash.
+async fn sync_fleet(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+) -> ApiResult<Json<SyncFleetOutcome>> {
+    require_solution_operate(&user)?;
+    let current = fetch(&state, id).await?;
+    if !is_running(&current.state) {
+        return Err(ApiError::Conflict(
+            "a solution that is not running has no fleet to sync — start it first".to_owned(),
+        ));
+    }
+    match crate::fleet_client::sync_robots(&state.pool, id).await {
+        Ok(Some(o)) => Ok(Json(SyncFleetOutcome {
+            applied: o.applied,
+            added: o.added,
+            updated: o.updated,
+            removed: o.removed,
+            deferred: o.deferred,
+        })),
+        Ok(None) => Err(ApiError::Conflict(
+            "no fleet is configured for this server (FLEET_GRPC_URL)".to_owned(),
+        )),
+        Err(e) => Err(ApiError::Conflict(e)),
     }
 }
 

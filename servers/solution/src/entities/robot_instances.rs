@@ -154,7 +154,12 @@ async fn update(
     .fetch_optional(&state.pool)
     .await?;
     match row {
-        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+        Some(row) => {
+            // A unit's declared capabilities just changed; a running fleet
+            // learns it now, not at the next restart (ADR-039 ⑦).
+            crate::fleet_client::resync_running_solutions(&state.pool).await;
+            Ok(json_with_etag(row.updated_at, row))
+        }
         None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
     }
 }
@@ -176,5 +181,8 @@ async fn delete(
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    // The unit is gone from master data, so its declaration goes with it —
+    // this is the recall ADR-039 ④ added.
+    crate::fleet_client::resync_running_solutions(&state.pool).await;
     Ok(StatusCode::NO_CONTENT)
 }

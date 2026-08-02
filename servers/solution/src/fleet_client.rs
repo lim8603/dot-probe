@@ -1,27 +1,41 @@
-//! Solution → Fleet gRPC — commissioning robots when a solution starts
-//! (ADR-038).
+//! Solution → Fleet gRPC — keeping a running fleet's robots in step with
+//! master data (ADR-038 for what a declaration means, ADR-039 for when it
+//! travels).
 //!
-//! `InitFleet` carries what the operator declared in master data. Without this
-//! call the Fleet allocates on whatever its runner hardcoded, and the
-//! capability column is a field nobody reads.
+//! `InitFleet` starts the fleet with the first snapshot aboard; `SyncFleet`
+//! carries every snapshot after it. Before ADR-039 there was only the first,
+//! so changing a capability meant stopping and starting the solution — which
+//! is a line stoppage for what the field treats as routine (swapping a broken
+//! robot, adding a line).
 //!
 //! What is declared is **ownership**, not the roster that will work
-//! (ADR-039 Amendment): `solutions.robot_assignments` says which units are
-//! this solution's, and which of them can be commanded right now is the
-//! fleet's to know, moment by moment. The two are not the same set — a unit
-//! lent from another floor works here without ever appearing here.
+//! (ADR-039 ③): `solutions.robot_assignments` says which units are this
+//! solution's, and which of them can be commanded right now is the fleet's to
+//! know, moment by moment. The two are not the same set — a unit lent from
+//! another floor works here without ever appearing here, and a unit powered
+//! off for repair stays here without working.
 //!
 //! So only the solution's own units go. Pushing the whole site let one
 //! stranger's bad capability refuse a start it had no part in (#127).
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
-use probe_proto::fleet::{InitFleetRequest, RobotConfig};
+use probe_proto::fleet::{
+    ApplyMode, InitFleetRequest, RobotConfig, RobotRoster, SyncFleetRequest,
+    sync_fleet_request::Snapshot,
+};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use std::time::Duration;
 use uuid::Uuid;
 
 /// Where the fleet's gRPC lives; unset means no fleet to commission.
 const FLEET_GRPC_URL: &str = "FLEET_GRPC_URL";
+
+/// Master data is saved through an HTTP request that then pushes to the fleet.
+/// An unreachable fleet must not hold that request open — the save already
+/// committed, and the retry path is explicit (`POST /solutions/{id}/sync-fleet`).
+const FLEET_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One robot as master data declares it.
 #[derive(Debug, sqlx::FromRow)]
@@ -78,27 +92,37 @@ fn assigned_serials(assignments: &Value) -> Vec<String> {
     serials
 }
 
-/// Commission this solution's own robots with the fleet.
+/// Content hash of a roster — what lets the fleet answer "same as before" and
+/// makes re-sending free (ADR-039 ②).
 ///
-/// `Ok(None)` when no fleet is configured — the solution still starts, and the
-/// log says the declarations went nowhere. `Ok(Some(0))` when the solution
-/// assigns no units: that is said out loud rather than quietly standing in for
-/// it with the whole site, which is what declaring robots we do not own was.
-///
-/// An empty roster does not refuse the start. The fleet then runs on whatever
-/// its adapters report, which is exactly where it stood before ADR-038 — a
-/// gap to fill, not a reason to keep a running solution down.
-///
-/// # Errors
-/// The fleet's message if it is unreachable or refuses a declaration. A start
-/// that reported success while the fleet never learned its robots would be a
-/// lie, so the caller propagates this.
-pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
-        tracing::warn!("{FLEET_GRPC_URL} unset — solution started without commissioning robots");
-        return Ok(None);
-    };
+/// Over the fields the fleet acts on, in a fixed order. Position must not
+/// matter: two rosters that declare the same thing have to hash the same, or
+/// the no-op never fires and every save re-applies.
+fn roster_hash(configs: &[RobotConfig]) -> String {
+    let mut lines: Vec<String> = configs
+        .iter()
+        .map(|c| {
+            let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
+            caps.sort_unstable();
+            format!("{}\u{1f}{}", c.serial_number, caps.join("\u{1e}"))
+        })
+        .collect();
+    lines.sort_unstable();
 
+    let mut hasher = Sha256::new();
+    for line in lines {
+        hasher.update(line.as_bytes());
+        hasher.update([b'\n']);
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The robots master data says this solution owns, as the fleet wants them.
+///
+/// `None` when the solution assigns no units. That is said out loud rather
+/// than quietly standing in for it with the whole site, which is what
+/// declaring robots we do not own was (#127 F2).
+async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<RobotConfig>>, String> {
     let assignments: Value =
         sqlx::query_scalar("SELECT robot_assignments FROM solutions WHERE id = $1")
             .bind(solution_id)
@@ -107,11 +131,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
             .map_err(|e| format!("could not read the solution's robot assignments: {e}"))?;
     let serials = assigned_serials(&assignments);
     if serials.is_empty() {
-        tracing::warn!(
-            solution = %solution_id,
-            "solution assigns no robot instances — nothing to commission"
-        );
-        return Ok(Some(0));
+        return Ok(None);
     }
 
     let rows = sqlx::query_as::<_, RobotRow>(
@@ -135,27 +155,66 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
             tracing::warn!(
                 solution = %solution_id,
                 serial = %serial,
-                "assigned robot is not in master data — not commissioned"
+                "assigned robot is not in master data — not declared"
             );
         }
     }
 
-    let robot_configs: Vec<RobotConfig> = rows
-        .iter()
-        .map(|row| RobotConfig {
-            robot_id: row.id.to_string(),
-            serial_number: row.serial_number.clone(),
-            manufacturer: row.manufacturer.clone().unwrap_or_default(),
-            capabilities: row.declared_capabilities(),
-            capability_params: std::collections::HashMap::new(),
-        })
-        .collect();
+    Ok(Some(
+        rows.iter()
+            .map(|row| RobotConfig {
+                robot_id: row.id.to_string(),
+                serial_number: row.serial_number.clone(),
+                manufacturer: row.manufacturer.clone().unwrap_or_default(),
+                capabilities: row.declared_capabilities(),
+                capability_params: std::collections::HashMap::new(),
+            })
+            .collect(),
+    ))
+}
 
-    let mut client = FleetServiceClient::connect(endpoint.clone())
+/// Dial the fleet, with a bounded wait.
+async fn connect(endpoint: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
+    let channel = tonic::transport::Endpoint::from_shared(endpoint.to_owned())
+        .map_err(|e| format!("{FLEET_GRPC_URL} `{endpoint}` is not a valid endpoint: {e}"))?
+        .connect_timeout(FLEET_CONNECT_TIMEOUT)
+        .connect()
         .await
         .map_err(|e| format!("fleet at {endpoint} is unreachable: {e}"))?;
+    Ok(FleetServiceClient::new(channel))
+}
 
-    client
+/// Commission this solution's own robots as the fleet starts (ADR-039 ①).
+///
+/// `Ok(None)` when no fleet is configured — the solution still starts, and the
+/// log says the declarations went nowhere. `Ok(Some(0))` when the solution
+/// assigns no units.
+///
+/// An empty roster does not refuse the start. The fleet then runs on whatever
+/// its adapters report, which is exactly where it stood before ADR-038 — a
+/// gap to fill, not a reason to keep a running solution down.
+///
+/// # Errors
+/// The fleet's message if it is unreachable or refuses a declaration. A start
+/// that reported success while the fleet never learned its robots would be a
+/// lie, so the caller propagates this.
+pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        tracing::warn!("{FLEET_GRPC_URL} unset — solution started without commissioning robots");
+        return Ok(None);
+    };
+
+    let Some(robot_configs) = own_roster(pool, solution_id).await? else {
+        tracing::warn!(
+            solution = %solution_id,
+            "solution assigns no robot instances — nothing to commission"
+        );
+        return Ok(Some(0));
+    };
+    let declared = robot_configs.len();
+
+    connect(&endpoint)
+        .await?
         .init_fleet(InitFleetRequest {
             envelope: None,
             solution_id: solution_id.to_string(),
@@ -168,7 +227,111 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
 
-    Ok(Some(rows.len()))
+    Ok(Some(declared))
+}
+
+/// What one `SyncFleet` did, for the operator who asked for it.
+#[derive(Debug, Clone, Copy)]
+pub struct SyncOutcome {
+    /// `false` = the fleet already had this exact roster.
+    pub applied: bool,
+    pub added: u32,
+    pub updated: u32,
+    pub removed: u32,
+    /// Work still running under the roster this one replaced.
+    pub deferred: u32,
+}
+
+/// Push this solution's current roster to its running fleet (ADR-039).
+///
+/// Whole snapshot, every time: a delta that goes missing is wrong forever and
+/// nobody finds out. The hash is what keeps that affordable — an unchanged
+/// roster costs one round trip and no work.
+///
+/// A solution assigning no units still syncs, with an empty roster. Saying
+/// nothing would leave withdrawn declarations alive in the fleet, which is the
+/// bug ADR-039 ④ closes.
+///
+/// # Errors
+/// The fleet's message if it is unreachable or refuses the roster.
+pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<SyncOutcome>, String> {
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        return Ok(None);
+    };
+
+    let robots = own_roster(pool, solution_id).await?.unwrap_or_default();
+    let snapshot_hash = roster_hash(&robots);
+
+    let response = connect(&endpoint)
+        .await?
+        .sync_fleet(SyncFleetRequest {
+            envelope: None,
+            fleet_id: solution_id.to_string(),
+            snapshot_hash,
+            apply_mode: ApplyMode::ApplyDrain as i32,
+            snapshot: Some(Snapshot::Robots(RobotRoster { robots })),
+        })
+        .await
+        .map_err(|e| format!("fleet refused SyncFleet: {}", e.message()))?
+        .into_inner();
+
+    Ok(Some(SyncOutcome {
+        applied: response.applied,
+        added: response.added,
+        updated: response.updated,
+        removed: response.removed,
+        deferred: response.deferred,
+    }))
+}
+
+/// Re-sync every running solution after a master-data write (ADR-039 ⑦ — the
+/// robots scope reconciles at save time, because swapping a broken robot is
+/// not something the field stops a line for).
+///
+/// Deliberately coarse: it does not work out which solutions a given row
+/// touched, because the hash no-op makes an unnecessary sync nearly free, and
+/// getting the impact analysis subtly wrong would strand exactly the row it
+/// missed.
+///
+/// Failures are logged, never propagated — the write already committed, and a
+/// 500 on a successful save would be a lie. Recovery is the explicit
+/// `POST /solutions/{id}/sync-fleet`, which exists because #127 found a fleet
+/// that could only be re-commissioned by stopping the solution.
+pub async fn resync_running_solutions(pool: &PgPool) {
+    if std::env::var(FLEET_GRPC_URL).is_err() {
+        return;
+    }
+
+    let ids: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT id FROM solutions WHERE state LIKE 'Running%' ORDER BY updated_at",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not list running solutions to re-sync");
+            return;
+        }
+    };
+
+    for id in ids {
+        match sync_robots(pool, id).await {
+            Ok(Some(outcome)) if outcome.applied => tracing::info!(
+                solution = %id,
+                added = outcome.added,
+                updated = outcome.updated,
+                removed = outcome.removed,
+                "re-synced the fleet roster"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(
+                solution = %id,
+                error = %e,
+                "fleet roster is now behind master data — retry with POST /solutions/{{id}}/sync-fleet"
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -243,5 +406,54 @@ mod tests {
         assert!(assigned_serials(&serde_json::json!([])).is_empty());
         assert!(assigned_serials(&serde_json::Value::Null).is_empty());
         assert!(assigned_serials(&serde_json::json!([{ "model_id": "m-1" }])).is_empty());
+    }
+
+    fn config(serial: &str, caps: &[&str]) -> RobotConfig {
+        RobotConfig {
+            robot_id: String::new(),
+            serial_number: serial.to_owned(),
+            manufacturer: String::new(),
+            capabilities: caps.iter().map(|c| (*c).to_owned()).collect(),
+            capability_params: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Row order comes from a query and capability order from a JSON column;
+    /// neither is a declaration. If either moved the hash, the no-op would
+    /// never fire and every save would re-apply the same roster.
+    #[test]
+    fn the_hash_ignores_the_order_of_robots_and_of_capabilities() {
+        let a = [
+            config("SIM-01", &["navigation", "load_handling"]),
+            config("SIM-02", &["navigation"]),
+        ];
+        let b = [
+            config("SIM-02", &["navigation"]),
+            config("SIM-01", &["load_handling", "navigation"]),
+        ];
+        assert_eq!(roster_hash(&a), roster_hash(&b));
+    }
+
+    #[test]
+    fn changing_one_capability_changes_the_hash() {
+        let before = [config("SIM-01", &["navigation", "load_handling"])];
+        let after = [config("SIM-01", &["navigation"])];
+        assert_ne!(roster_hash(&before), roster_hash(&after));
+    }
+
+    /// Withdrawing the last robot must not hash like "nothing changed" — an
+    /// empty roster is a statement, and it is the one that recalls (ADR-039 ④).
+    #[test]
+    fn an_empty_roster_hashes_unlike_a_populated_one() {
+        assert_ne!(roster_hash(&[]), roster_hash(&[config("SIM-01", &[])]));
+    }
+
+    /// Capability ids are separated, so `["ab","c"]` and `["a","bc"]` cannot
+    /// collide into the same digest.
+    #[test]
+    fn capability_ids_do_not_run_together() {
+        let a = [config("SIM-01", &["ab", "c"])];
+        let b = [config("SIM-01", &["a", "bc"])];
+        assert_ne!(roster_hash(&a), roster_hash(&b));
     }
 }

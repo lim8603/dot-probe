@@ -73,6 +73,7 @@ use crate::entities::{
         solutions::CloneSolution,
         solutions::PromoteRequest,
         solutions::PromoteOutcome,
+        solutions::SyncFleetOutcome,
         promotion_gates::PromotionGate,
         promotion_gates::CreateGate,
         audit::AuditEntry,

@@ -99,6 +99,10 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/clone", Tier::Write),
     ("POST", "/solutions/{id}/start", Tier::Operate),
     ("POST", "/solutions/{id}/stop", Tier::Operate),
+    // Running the fleet, not editing master data: it pushes what is already
+    // saved, and the manager who restarts a solution is the one who retries a
+    // sync that could not reach it (ADR-039).
+    ("POST", "/solutions/{id}/sync-fleet", Tier::Operate),
     ("POST", "/solutions/{id}/promote", Tier::Admin),
     ("POST", "/solutions/{id}/promotion-gates", Tier::Admin),
     ("POST", "/sw-packages", Tier::Write),

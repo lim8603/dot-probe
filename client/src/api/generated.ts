@@ -590,6 +590,22 @@ export interface components {
             target_device_type: string;
             version: string;
         };
+        /** @description What one reconciliation did, for the operator who asked for it. */
+        SyncFleetOutcome: {
+            /** Format: int32 */
+            added: number;
+            /** @description `false` = the fleet already had exactly this roster; nothing was done. */
+            applied: boolean;
+            /**
+             * Format: int32
+             * @description Missions still running under the roster this one replaced.
+             */
+            deferred: number;
+            /** Format: int32 */
+            removed: number;
+            /** Format: int32 */
+            updated: number;
+        };
         /**
          * @description Deployable device-type target. The S-SOL-05 deploy compatibility check is a
          *     plain string match, so a free-text typo at upload would mint a package no

@@ -142,7 +142,12 @@ async fn update(
     .fetch_optional(&state.pool)
     .await?;
     match row {
-        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+        Some(row) => {
+            // Every unit of this model that does not override inherits the
+            // change, so a running fleet gets it now (ADR-039 ⑦).
+            crate::fleet_client::resync_running_solutions(&state.pool).await;
+            Ok(json_with_etag(row.updated_at, row))
+        }
         None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
     }
 }
