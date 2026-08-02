@@ -80,6 +80,29 @@
           }
         }
       },
+      "CapabilityEntry": {
+        "type": "object",
+        "description": "One catalogued capability, as the forms offer it (ADR-038).",
+        "required": [
+          "id",
+          "robot",
+          "equipment"
+        ],
+        "properties": {
+          "equipment": {
+            "type": "boolean",
+            "description": "Whether equipment may declare it."
+          },
+          "id": {
+            "type": "string",
+            "description": "The contract string stored in master data."
+          },
+          "robot": {
+            "type": "boolean",
+            "description": "Whether a robot may declare it."
+          }
+        }
+      },
       "CloneSolution": {
         "type": "object",
         "properties": {

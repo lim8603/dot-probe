@@ -9,7 +9,38 @@
  * 제거"와 동일 원칙).
  */
 
+import { useEffect, useState } from 'react';
+
+import { apiClient } from '../../api/client';
 import { normalizeChips } from '../../components/chips';
+
+type CapabilityEntry = { id: string; robot: boolean; equipment: boolean };
+
+/**
+ * 카탈로그를 서버에서 받아 폼의 제안 목록으로 쓴다(ADR-038).
+ *
+ * 클라에 목록을 복제하면 어휘가 두 곳에 살게 되고, 그게 이 카탈로그가 없애려던
+ * 드리프트다. 실패하면 빈 목록 — freeSolo 라 입력은 계속 가능하고, 서버가
+ * 어차피 거절한다.
+ */
+export function useCapabilityOptions(subject: 'robot' | 'equipment'): string[] {
+  const [options, setOptions] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void apiClient
+      .get<CapabilityEntry[]>('/capabilities')
+      .then((entries) => {
+        if (alive) setOptions(entries.filter((e) => e[subject]).map((e) => e.id));
+      })
+      .catch(() => {
+        if (alive) setOptions([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [subject]);
+  return options;
+}
 
 /** 폼이 편집할 수 있는 문자열 항목만 추출한다(표시·편집용). */
 export function asStringArray(value: unknown): string[] {

@@ -16,7 +16,7 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
-import { asStringArray, mergeCapabilities } from './capabilityList';
+import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
@@ -132,6 +132,7 @@ export default function RobotsView() {
   );
   const edit = useCrudEditDialog<RobotModel, UpsertRobotModel>(crud, resetForm);
 
+  const capabilityOptions = useCapabilityOptions('robot');
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
     patchFilter('name', value);
@@ -308,8 +309,9 @@ export default function RobotsView() {
           render={({ field }) => (
             <Autocomplete
               multiple
+              // freeSolo 는 유지 — 카탈로그 밖 벤더 능력(`x-`)을 막지 않는다.
               freeSolo
-              options={[]}
+              options={capabilityOptions}
               value={field.value}
               // freeSolo 는 중복/공백을 걸러주지 않는다 — 정규화해서 중복 Chip
               // (키 충돌)과 중복 저장을 막는다(058D 리뷰).

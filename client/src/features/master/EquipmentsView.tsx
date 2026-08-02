@@ -2,7 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Alert, Box, Chip, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Chip,
+  Divider,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -30,6 +40,8 @@ import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
+import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
+import { normalizeChips } from '../../components/chips';
 
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
@@ -67,6 +79,8 @@ interface FormValues {
   specs: SpecValues;
   /** 폴백(no-schema) 모드의 JSON 텍스트. */
   propertiesJson: string;
+  /** 선언 능력 — 카탈로그 제안 + `x-` 벤더 확장 (ADR-038). */
+  capabilities: string[];
   organization_id: string;
 }
 
@@ -75,6 +89,7 @@ const EMPTY_FORM: FormValues = {
   equipment_type: 'Charger',
   specs: {},
   propertiesJson: '{}',
+  capabilities: [],
   organization_id: '',
 };
 
@@ -137,6 +152,7 @@ export default function EquipmentsView() {
           equipment_type: z.string().min(1),
           specs: z.record(z.string(), z.union([z.string(), z.boolean()])),
           propertiesJson: z.string(),
+          capabilities: z.array(z.string()),
           organization_id: z.string(),
         })
         .superRefine((values, ctx) => {
@@ -193,6 +209,9 @@ export default function EquipmentsView() {
     type: string | null;
     props: Record<string, unknown>;
   }>({ type: null, props: {} });
+  // 편집 진입 시점 원본 — 폼이 못 읽는 비문자열 항목 보존(TASK-058D 규칙).
+  const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
+  const capabilityOptions = useCapabilityOptions('equipment');
   const baseFor = useCallback(
     (type: string) => (type === original.type ? original.props : {}),
     [original],
@@ -208,12 +227,14 @@ export default function EquipmentsView() {
           ? (data.properties as Record<string, unknown>)
           : {};
       setOriginal({ type: data ? type : null, props });
+      setOriginalCapabilities(data?.capabilities ?? null);
       const fields = typeFields[type];
       form.reset({
         name: data?.name ?? '',
         equipment_type: type,
         specs: fields ? seedSpecValues(fields, props) : {},
         propertiesJson: JSON.stringify(props, null, 2),
+        capabilities: asStringArray(data?.capabilities),
         organization_id: data?.organization_id ?? '',
       });
     },
@@ -300,6 +321,7 @@ export default function EquipmentsView() {
         : values.propertiesJson.trim()
           ? (JSON.parse(values.propertiesJson) as Record<string, unknown>)
           : {},
+      capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       organization_id: values.organization_id || null,
     };
     await edit.submit(body);
@@ -459,6 +481,32 @@ export default function EquipmentsView() {
               organizations={orgs.organizations}
               value={field.value}
               onChange={(value) => field.onChange(value ?? '')}
+            />
+          )}
+        />
+        <Controller
+          name="capabilities"
+          control={form.control}
+          render={({ field }) => (
+            <Autocomplete
+              multiple
+              // freeSolo 는 유지 — 카탈로그 밖 벤더 능력(`x-`)을 막지 않는다.
+              freeSolo
+              options={capabilityOptions}
+              value={field.value}
+              onChange={(_, value) => field.onChange(normalizeChips(value))}
+              renderTags={(value, getTagProps) =>
+                value.map((option, index) => (
+                  <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+                ))
+              }
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('equipments.form.capabilities')}
+                  helperText={t('equipments.form.capabilitiesHelp')}
+                />
+              )}
             />
           )}
         />

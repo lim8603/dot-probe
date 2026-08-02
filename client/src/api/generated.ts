@@ -30,6 +30,15 @@ export interface components {
             /** Format: uuid */
             user_id?: string | null;
         };
+        /** @description One catalogued capability, as the forms offer it (ADR-038). */
+        CapabilityEntry: {
+            /** @description Whether equipment may declare it. */
+            equipment: boolean;
+            /** @description The contract string stored in master data. */
+            id: string;
+            /** @description Whether a robot may declare it. */
+            robot: boolean;
+        };
         CloneSolution: {
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
             name?: string | null;

@@ -6,10 +6,51 @@
 //! unvalidated typo becomes a robot that matches nothing and orders refused
 //! with `NoCapableRobot` for a reason nobody can see.
 
+use axum::routing::get;
+use axum::{Json, Router};
 use probe_fleet_interface::capability::{self, Subject};
+use serde::Serialize;
 use serde_json::Value;
+use utoipa::ToSchema;
 
+use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+
+/// One catalogued capability, as the forms offer it (ADR-038).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CapabilityEntry {
+    /// The contract string stored in master data.
+    pub id: String,
+    /// Whether a robot may declare it.
+    pub robot: bool,
+    /// Whether equipment may declare it.
+    pub equipment: bool,
+}
+
+/// `GET /capabilities` — the catalogue the forms suggest from.
+///
+/// Served rather than hardcoded in the client: a second copy of the vocabulary
+/// is the drift this catalogue exists to end.
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/capabilities", get(list))
+}
+
+#[utoipa::path(
+    get, path = "/capabilities", tag = "capabilities",
+    responses((status = 200, body = [CapabilityEntry])),
+)]
+async fn list() -> Json<Vec<CapabilityEntry>> {
+    Json(
+        capability::CATALOGUE
+            .iter()
+            .map(|d| CapabilityEntry {
+                id: d.id.to_owned(),
+                robot: d.robot,
+                equipment: d.equipment,
+            })
+            .collect(),
+    )
+}
 
 /// Check a `capabilities` array against the catalogue for `subject`.
 ///
