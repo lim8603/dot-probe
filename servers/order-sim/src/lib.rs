@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 pub mod http;
 
 /// One standing rule: "publish this transport every N seconds".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// No `Eq`: [`extra_json`](Self::extra_json) is arbitrary JSON (ADR-036).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     /// Operator-facing name (usually the source station).
     pub name: String,
@@ -54,6 +56,14 @@ pub struct Schedule {
     /// Paused rules stay in the list and stay out of the count.
     #[serde(default)]
     pub paused: bool,
+    /// Extra data this station's upstream sends with every order — a lift
+    /// height, a recipe id (ADR-036).
+    ///
+    /// It belongs to the **reservation**, not to the run: the property is the
+    /// departing station's, the same way the period is (#123). A JSON object;
+    /// the fleet carries it to the robot without reading a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_json: Option<serde_json::Value>,
 }
 
 impl Schedule {
@@ -76,12 +86,15 @@ impl Schedule {
             priority: 0,
             limit: None,
             paused: false,
+            extra_json: None,
         }
     }
 }
 
 /// One order the set decided to publish now.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// No `Eq`: [`extra_json`](Self::extra_json) is arbitrary JSON (ADR-036).
+#[derive(Debug, Clone, PartialEq)]
 pub struct DueOrder {
     /// Index of the schedule that produced it.
     pub schedule: usize,
@@ -93,6 +106,8 @@ pub struct DueOrder {
     pub payload_type: String,
     /// Priority.
     pub priority: u32,
+    /// The reservation's extra data, copied per publication.
+    pub extra_json: Option<serde_json::Value>,
 }
 
 /// Runtime state of one schedule.
@@ -254,6 +269,7 @@ impl ScheduleSet {
                 destination: schedule.destination.clone(),
                 payload_type: schedule.payload_type.clone(),
                 priority: schedule.priority,
+                extra_json: schedule.extra_json.clone(),
             });
         }
         out
@@ -943,6 +959,44 @@ mod tests {
         assert_eq!(s.schedules().len(), 1);
         assert_eq!(s.schedules()[0].period_secs, 600);
         assert_eq!(s.active_count(), 1);
+    }
+
+    /// A station's extra data is the reservation's property, so every order it
+    /// publishes carries it — not just the first (ADR-036).
+    #[test]
+    fn every_publication_carries_the_reservation_extra() {
+        let json = r#"{
+            "orders": [
+                {
+                    "name": "1번 포트",
+                    "origin": "P-1",
+                    "destination": "P-4",
+                    "payload_type": "tote",
+                    "period_secs": 60,
+                    "extra_json": {"lift": {"height_mm": 350}}
+                }
+            ]
+        }"#;
+        let mut s = ScheduleSet::from_json(json, 1).expect("parse");
+        let expected = serde_json::json!({"lift": {"height_mm": 350}});
+        assert_eq!(s.schedules()[0].extra_json, Some(expected.clone()));
+
+        for tick in 1..=3 {
+            let due = s.due(60_000 * tick);
+            assert_eq!(due.len(), 1, "firing {tick} did not happen");
+            assert_eq!(due[0].extra_json, Some(expected.clone()));
+        }
+    }
+
+    /// Absence stays absence — a station that sends nothing must not publish an
+    /// empty object, which downstream would read as "sent something empty".
+    #[test]
+    fn a_reservation_without_extras_publishes_none() {
+        let mut s = ScheduleSet::new(vec![Schedule::new("plain", "A", "B", "tote", 60)], 1)
+            .expect("build");
+        let due = s.due(600_000);
+        assert_eq!(due.len(), 1);
+        assert!(due[0].extra_json.is_none());
     }
 
     #[test]

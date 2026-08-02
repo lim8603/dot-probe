@@ -136,7 +136,16 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         dest_zone_id: due.destination.clone(),
         payload_type: due.payload_type.clone(),
         priority: i32::try_from(due.priority).unwrap_or(i32::MAX),
-        extra_params: std::collections::HashMap::new(),
+        // Empty means "this station sends nothing", which is the ordinary case.
+        // Serialization cannot fail — the value came from parsed JSON — but a
+        // silent `unwrap_or_default` here would look exactly like "sent
+        // nothing", so it says so instead (ADR-036).
+        extra_json: due.extra_json.as_ref().map_or_else(String::new, |v| {
+            serde_json::to_string(v).unwrap_or_else(|e| {
+                tracing::error!("extra_json could not be serialized, sending none: {e}");
+                String::new()
+            })
+        }),
     }
 }
 

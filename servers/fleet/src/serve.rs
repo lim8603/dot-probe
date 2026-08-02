@@ -612,6 +612,32 @@ fn order_priority(raw: i32) -> u32 {
     u32::try_from(raw.max(0)).unwrap_or(0)
 }
 
+/// Parse the upstream's opaque extra data (ADR-036).
+///
+/// Empty means "sent nothing" — the ordinary case. Anything else must be a JSON
+/// **object**: it ends up under `TaskSpec.parameters["host_extra"]` where it is
+/// looked up by name, and a scalar there has nothing to look up.
+///
+/// This is the only place the Fleet touches the document, and it touches it
+/// only far enough to know it is well-formed. A malformed one is
+/// `INVALID_ARGUMENT` rather than one of the seven rejection reasons: those
+/// judge the *world* (ADR-034), and a request we cannot parse never became an
+/// order to judge. Folding syntax errors into the reason vocabulary would make
+/// 사유별 분포 add up two different kinds of thing.
+fn order_extra_json(raw: &str) -> Result<Option<serde_json::Value>, Status> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|e| Status::invalid_argument(format!("extra_json is not valid JSON: {e}")))?;
+    if !value.is_object() {
+        return Err(Status::invalid_argument(
+            "extra_json must be a JSON object",
+        ));
+    }
+    Ok(Some(value))
+}
+
 #[tonic::async_trait]
 impl OrderService for OrderGrpc {
     async fn submit_order(
@@ -638,15 +664,16 @@ impl OrderService for OrderGrpc {
             }
         }
 
-        self.host.submit(
-            probe_host_interface::HostOrder::new(
-                external_id.clone(),
-                req.source_zone_id,
-                req.dest_zone_id,
-                req.payload_type,
-            )
-            .with_priority(order_priority(req.priority)),
-        );
+        let mut order = probe_host_interface::HostOrder::new(
+            external_id.clone(),
+            req.source_zone_id,
+            req.dest_zone_id,
+            req.payload_type,
+        )
+        .with_priority(order_priority(req.priority));
+        order.extra_json = order_extra_json(&req.extra_json)?;
+
+        self.host.submit(order);
 
         Ok(Response::new(SubmitOrderResponse {
             envelope: None,
@@ -1216,6 +1243,42 @@ mod tests {
     fn a_mission() -> Mission {
         let dag = TaskDag::new(vec![Task::new("navigate")]).unwrap();
         Mission::new(MissionSpec::new("m"), dag)
+    }
+
+    /// Nothing sent is the ordinary case and must stay distinguishable from an
+    /// empty document — an adapter keying on presence would otherwise see one
+    /// where the upstream sent none.
+    #[test]
+    fn no_extra_data_parses_to_absence() {
+        assert_eq!(order_extra_json("").expect("empty is fine"), None);
+    }
+
+    #[test]
+    fn well_formed_extra_data_survives_the_boundary() {
+        let parsed = order_extra_json(r#"{"lift":{"height_mm":350},"lot":"L-1"}"#)
+            .expect("valid object");
+        assert_eq!(
+            parsed,
+            Some(serde_json::json!({"lift": {"height_mm": 350}, "lot": "L-1"})),
+        );
+    }
+
+    /// A document we cannot parse is not an order we can refuse — it never
+    /// became one. `INVALID_ARGUMENT`, not a `RejectionReason` (ADR-036).
+    #[test]
+    fn malformed_extra_data_is_refused_at_the_boundary() {
+        let err = order_extra_json("{ not json").expect_err("malformed");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    /// It ends up under a name-keyed parameter map, so a scalar or array has
+    /// nothing for the robot to look up.
+    #[test]
+    fn extra_data_that_is_not_an_object_is_refused() {
+        for raw in ["350", r#""height""#, "[1,2,3]", "null"] {
+            let err = order_extra_json(raw).expect_err("non-object");
+            assert_eq!(err.code(), tonic::Code::InvalidArgument, "accepted {raw}");
+        }
     }
 
     #[tokio::test]

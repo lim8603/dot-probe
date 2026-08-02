@@ -18,12 +18,17 @@
       "jitter_secs": 25
     },
     {
+      "_comment": "extra_json = whatever this station's upstream needs the robot to know and Probe does not model (ADR-036). Carried verbatim to every leg of the order and on to the robot; the fleet reads none of these keys. Use it to watch the passthrough end to end.",
       "name": "회수 라인",
       "origin": "N-SHIP",
       "destination": "N-WH-N",
       "payload_type": "tote",
       "period_secs": 300,
-      "priority": 1
+      "priority": 1,
+      "extra_json": {
+        "lift": { "height_mm": 350, "slow": true },
+        "lot_id": "LOT-2026-0802-A"
+      }
     }
   ]
 }

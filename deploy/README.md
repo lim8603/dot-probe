@@ -205,6 +205,37 @@ With it running, the console's 오더 lane fills for the first time: 배정됨 /
 timeline. `DEMO_PATROL` and the order simulator can run together — patrol only
 submits when the fleet is otherwise idle.
 
+#### `extra_json` — the upstream's own data, carried not read (②-b2, ADR-036)
+
+A reservation may carry an `extra_json` object: whatever that station's upstream
+needs the robot to know and Probe does not model — a lift height, a recipe id, a
+lot number. `demo-order-schedule.json`'s 회수 라인 rule has one, so the
+passthrough is visible on any demo run.
+
+It travels **오더 → 미션 → 모든 태스크 → 로봇** without being interpreted: the
+fleet reads none of its keys, neither to admit the order nor to route it. On the
+robot side it arrives under `TaskSpec.parameters["host_extra"]` — one reserved
+key, because `parameters` also holds keys we authored (`target_x`, `target_y`,
+`route_points`) and an upstream that happened to send one of those would
+otherwise overwrite the navigation target.
+
+To watch it arrive, publish by hand and read the dispatch:
+
+```bash
+grpcurl -plaintext -d '{"source_zone_id":"N-WH-N","dest_zone_id":"N-SHIP",
+  "payload_type":"pallet","extra_json":"{\"lift\":{\"height_mm\":350}}"}' \
+  127.0.0.1:51061 probe.order.OrderService/SubmitOrder
+```
+
+Malformed JSON, or a top-level value that is not an object, comes back as
+`INVALID_ARGUMENT` — the request never became an order, so it is not one of the
+seven rejection reasons (ADR-034).
+
+⚠ **A pure transport does not deliver it over VDA5050.** 발행 모드 A emits only
+`navigate` tasks, VDA5050 hangs parameters on *actions*, and a navigate order has
+none. The stub adapter reads `TaskSpec.parameters` directly and does receive it;
+a real AGV will once 발행 모드 B/C bring pickup/drop-off actions.
+
 #### `GET /state` — what the 오더 시뮬레이션 view reads (②-a)
 
 Slice ① built the publish path; nothing could *look* at the simulator. Its

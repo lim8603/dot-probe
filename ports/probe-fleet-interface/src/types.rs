@@ -113,6 +113,21 @@ impl Capabilities {
 
 // ── TaskSpec ────────────────────────────────────────────────────────────
 
+/// Reserved [`TaskSpec::parameters`] key holding the upstream system's opaque
+/// extra data — a lift height, a recipe id, a lot number (ADR-036).
+///
+/// The value is whatever the upstream sent, verbatim; the Fleet reads none of
+/// it. It rides under one reserved key rather than merged flat because
+/// `parameters` also holds keys **we** authored (`target_x`, `target_y`,
+/// `route_points`), and an upstream that happened to send one of those would
+/// silently overwrite it. The upstream has no obligation to know our key list,
+/// so the collision has to be impossible rather than unlikely.
+///
+/// This lives beside [`TaskSpec`] rather than in the fleet server because both
+/// the planner that writes it and the adapters that read it must agree, and
+/// adapters cannot depend on the server crate (ADR-016).
+pub const HOST_EXTRA_KEY: &str = "host_extra";
+
 /// Task execution specification dispatched to a robot adapter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskSpec {

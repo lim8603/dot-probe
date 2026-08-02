@@ -74,7 +74,23 @@ message SubmitOrderRequest {
   string dest_zone_id = 4;
   string payload_type = 5;
   OrderPriority priority = 6;
-  map<string, string> extra_params = 7;
+
+  // 7 was `map<string, string> extra_params` — never read by any consumer, and
+  // it could carry neither nesting nor types (ADR-036).
+  reserved 7;
+
+  // Whatever the upstream needs the robot to know and we do not model: a lift
+  // height, a recipe id, a lot number. A JSON **object**, verbatim — the Fleet
+  // parses it only far enough to validate, never reads a key, and hands it to
+  // the robot under `TaskSpec.parameters["host_extra"]` (ADR-036).
+  //
+  // A string rather than `google.protobuf.Struct` because Struct makes every
+  // number a `double`, which silently mangles large integers — carrying data
+  // opaquely and distorting it are not compatible promises.
+  //
+  // Malformed JSON or a non-object is `INVALID_ARGUMENT`: the request never
+  // became an order, so it is not one of the seven rejection reasons (ADR-034).
+  string extra_json = 8;
 }
 
 message SubmitOrderResponse {

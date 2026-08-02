@@ -1,7 +1,7 @@
 //! Integration: VDA5050 mapping E2E — Probe types ↔ VDA5050 JSON roundtrip.
 
 use probe_fleet_interface::state::RobotOperatingMode;
-use probe_fleet_interface::types::{Interrupt, TaskSpec};
+use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use probe_fleet_interface_vda5050::{
     ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
     Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
@@ -38,6 +38,50 @@ fn task_spec_to_order_json_roundtrip() {
     let pos = parsed.nodes[1].node_position.as_ref().unwrap();
     assert_eq!(pos.x, 10.0);
     assert_eq!(pos.y, 20.0);
+}
+
+/// The upstream's extra data reaches the vehicle as action parameters, with
+/// its own key names — that vocabulary belongs to the upstream and the AGV
+/// vendor, not to us (ADR-036).
+#[test]
+fn host_extra_becomes_action_parameters() {
+    let task = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_target("NODE-A")
+        .with_param(
+            HOST_EXTRA_KEY,
+            serde_json::json!({"height_mm": 350, "recipe": "R-77"}),
+        );
+
+    let order = task_spec_to_order(&task, header());
+    let json = serde_json::to_string(&order).unwrap();
+    let parsed: Vda5050Order = serde_json::from_str(&json).unwrap();
+
+    let params = &parsed.nodes[1].actions[0].action_parameters;
+    // Sorted, so the same order serializes identically between runs — an
+    // unordered `HashMap` walk would read as a behaviour change to the
+    // determinism gate.
+    let keys: Vec<&str> = params.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["height_mm", "recipe"]);
+    assert_eq!(params[0].value, serde_json::json!(350));
+    assert_eq!(params[1].value, serde_json::json!("R-77"));
+    // Flattened, not nested under our key name.
+    assert!(!keys.contains(&HOST_EXTRA_KEY));
+}
+
+/// A pure transport has no action, and VDA5050 hangs parameters on actions —
+/// so 발행 모드 A extras do not reach a real AGV. Pinning it here keeps the
+/// limit visible instead of surfacing as "the height never arrived" on a site.
+#[test]
+fn a_navigate_task_has_nowhere_to_carry_extras() {
+    let task = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_target("NODE-A")
+        .with_param(HOST_EXTRA_KEY, serde_json::json!({"height_mm": 350}));
+
+    let order = task_spec_to_order(&task, header());
+    assert!(
+        order.nodes.iter().all(|n| n.actions.is_empty()),
+        "a navigate order gained an action — the carrier arrived, update ADR-036",
+    );
 }
 
 /// All 4 Interrupt types → `InstantActions` → JSON roundtrip.

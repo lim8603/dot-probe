@@ -1,10 +1,11 @@
 use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
-use probe_fleet_interface::types::{Interrupt, TaskSpec};
+use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use uuid::Uuid;
 
 use crate::types::{
-    ActionState, ActionStatus, BlockingType, NodePosition, OperatingMode, Vda5050Action,
-    Vda5050Edge, Vda5050Header, Vda5050InstantActions, Vda5050Node, Vda5050Order, Vda5050State,
+    ActionParameter, ActionState, ActionStatus, BlockingType, NodePosition, OperatingMode,
+    Vda5050Action, Vda5050Edge, Vda5050Header, Vda5050InstantActions, Vda5050Node, Vda5050Order,
+    Vda5050State,
 };
 
 // ── Probe → VDA5050 ─────────────────────────────────────────────────────
@@ -38,7 +39,7 @@ pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Orde
             action_type: task.task_type.clone(),
             action_id: format!("ACT-{}", &task.task_id.to_string()[..8]),
             blocking_type: BlockingType::Hard,
-            action_parameters: vec![],
+            action_parameters: host_extra_parameters(task),
         });
     }
 
@@ -80,6 +81,48 @@ pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Orde
         nodes: vec![origin, destination],
         edges: vec![edge],
     }
+}
+
+/// Turn the upstream's opaque extra data into VDA5050 action parameters
+/// (ADR-036).
+///
+/// The keys are flattened rather than nested under `host_extra`, because a
+/// vehicle's `actionParameters` are named by the action type's own contract —
+/// that vocabulary belongs to the upstream and the AGV vendor, not to us. We
+/// author none of our own here, so nothing of ours can be shadowed.
+///
+/// Sorted, because `TaskSpec.parameters` is a `HashMap`: unordered emission
+/// would make the same order serialize differently between runs, which the
+/// determinism gate reads as a behaviour change (ADR-026).
+///
+/// ⚠ **A pure transport carries none of this.** `navigate` tasks get no action
+/// at all, and a VDA5050 order with no action has nowhere to hang parameters —
+/// so a real AGV does not receive 발행 모드 A extras. That is a property of the
+/// mode, not a defect here; the carrier appears with the pickup/drop-off
+/// actions of 발행 모드 B/C. The stub adapter reads `TaskSpec.parameters`
+/// directly and is unaffected.
+fn host_extra_parameters(task: &TaskSpec) -> Vec<ActionParameter> {
+    let Some(extra) = task.parameters.get(HOST_EXTRA_KEY) else {
+        return Vec::new();
+    };
+    let Some(map) = extra.as_object() else {
+        // Not an object (the Fleet boundary rejects those, but this mapper is
+        // reachable from any `TaskSpec` source). Carry it whole rather than
+        // drop it — dropping is the failure this slot exists to prevent.
+        return vec![ActionParameter {
+            key: HOST_EXTRA_KEY.into(),
+            value: extra.clone(),
+        }];
+    };
+    let mut params: Vec<ActionParameter> = map
+        .iter()
+        .map(|(key, value)| ActionParameter {
+            key: key.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    params.sort_by(|a, b| a.key.cmp(&b.key));
+    params
 }
 
 /// Convert a Probe [`Interrupt`] into [`Vda5050InstantActions`].

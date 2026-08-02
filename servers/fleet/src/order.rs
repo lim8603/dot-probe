@@ -3,6 +3,7 @@
 //! [`order_manager`](crate::order_manager).
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::error::FleetDomainError;
 use crate::ids::OrderId;
@@ -189,8 +190,12 @@ impl OrderState {
     }
 }
 
-/// What the upstream system asked for: origin, destination, payload, priority.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What the upstream system asked for: origin, destination, payload, priority,
+/// and whatever else it needs the robot to know (ADR-036).
+///
+/// No `Eq`: [`extra_json`](Self::extra_json) is arbitrary JSON and
+/// `serde_json::Value` is only `PartialEq`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderSpec {
     /// Source location identifier.
     pub origin: String,
@@ -200,10 +205,21 @@ pub struct OrderSpec {
     pub payload_type: String,
     /// Priority — higher values are more urgent.
     pub priority: u32,
+    /// The upstream's opaque extra data — a lift height, a recipe id, a lot
+    /// number (ADR-036).
+    ///
+    /// It lives on the **spec** rather than on [`Order`] because the spec is
+    /// what the upstream asked for; `rejection` and `cancellation` live on the
+    /// aggregate because those are what *we* decided.
+    ///
+    /// The fleet reads none of its keys — not for admission, not for routing.
+    /// It is carried to every task of the order and thence to the robot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_json: Option<Value>,
 }
 
 impl OrderSpec {
-    /// A spec with priority `0` (lowest).
+    /// A spec with priority `0` (lowest) and no extra data.
     #[must_use]
     pub fn new(
         origin: impl Into<String>,
@@ -215,6 +231,7 @@ impl OrderSpec {
             destination: destination.into(),
             payload_type: payload_type.into(),
             priority: 0,
+            extra_json: None,
         }
     }
 
@@ -224,12 +241,21 @@ impl OrderSpec {
         self.priority = priority;
         self
     }
+
+    /// Attach the upstream's opaque extra data.
+    #[must_use]
+    pub fn with_extra_json(mut self, extra: Option<Value>) -> Self {
+        self.extra_json = extra;
+        self
+    }
 }
 
 /// Aggregate root for an upstream command. Conversion to missions belongs to
 /// [`order_manager`](crate::order_manager), not here — the order says *what*
 /// the upstream wants, never *how* (ADR-021: `Order` is a thin trigger).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// No `Eq`: its [`OrderSpec`] may carry arbitrary JSON (ADR-036).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Order {
     id: OrderId,
     source: OrderSource,

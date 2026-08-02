@@ -36,7 +36,11 @@ use uuid::Uuid;
 /// `#[non_exhaustive]`: publishing modes B (job template) and C (work
 /// instruction pack) add fields here without breaking implementors
 /// (TASK-066 슬라이스 ②).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// No `Eq`: [`extra_json`](Self::extra_json) holds arbitrary JSON, and
+/// `serde_json::Value` is only `PartialEq` (floats). `Task` and `MissionSpec`
+/// have carried the same constraint since they gained JSON fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HostOrder {
     /// The upstream system's own identifier for this order.
@@ -53,10 +57,20 @@ pub struct HostOrder {
     pub payload_type: String,
     /// Priority — higher values are more urgent.
     pub priority: u32,
+    /// Whatever the upstream needs the robot to know and we do not model — a
+    /// lift height, a recipe id, a lot number (ADR-036).
+    ///
+    /// A JSON **object**, carried verbatim: the Fleet reads none of its keys,
+    /// neither for admission nor for routing. Modelling these as typed fields
+    /// would grow the contract once per site and leave every field `None`
+    /// everywhere else, which is the coupling this slot exists to avoid.
+    ///
+    /// `None` is the ordinary case — most upstreams send nothing.
+    pub extra_json: Option<serde_json::Value>,
 }
 
 impl HostOrder {
-    /// A priority-`0` order.
+    /// A priority-`0` order with no extra data.
     #[must_use]
     pub fn new(
         external_id: impl Into<String>,
@@ -70,6 +84,7 @@ impl HostOrder {
             destination: destination.into(),
             payload_type: payload_type.into(),
             priority: 0,
+            extra_json: None,
         }
     }
 
@@ -77,6 +92,13 @@ impl HostOrder {
     #[must_use]
     pub fn with_priority(mut self, priority: u32) -> Self {
         self.priority = priority;
+        self
+    }
+
+    /// Attach the upstream's opaque extra data.
+    #[must_use]
+    pub fn with_extra_json(mut self, extra: serde_json::Value) -> Self {
+        self.extra_json = Some(extra);
         self
     }
 }
@@ -313,6 +335,36 @@ mod tests {
         let order = HostOrder::new("MES-1", "DOCK-1", "RACK-9", "pallet");
         assert_eq!(order.priority, 0);
         assert_eq!(order.with_priority(7).priority, 7);
+    }
+
+    /// Most upstreams send nothing, so the absence has to be the default —
+    /// an empty object would make "sent nothing" and "sent `{}`" the same.
+    #[test]
+    fn extra_data_is_absent_unless_the_upstream_sent_some() {
+        let order = HostOrder::new("MES-1", "DOCK-1", "RACK-9", "pallet");
+        assert!(order.extra_json.is_none());
+        assert_eq!(
+            order
+                .with_extra_json(serde_json::json!({"lift": {"height_mm": 350}}))
+                .extra_json,
+            Some(serde_json::json!({"lift": {"height_mm": 350}})),
+        );
+    }
+
+    /// The whole point is that we hand back what we were given. A large lot id
+    /// is the case that catches a lossy carrier: `google.protobuf.Struct` would
+    /// have turned this into a `double` and lost the last digits (ADR-036).
+    #[test]
+    fn extra_data_survives_a_round_trip_undistorted() {
+        let extra = serde_json::json!({
+            "lot_id": 9_007_199_254_740_993_i64,
+            "recipe": "R-77",
+            "lift": {"height_mm": 350, "slow": true},
+        });
+        let order = HostOrder::new("MES-1", "A", "B", "wafer").with_extra_json(extra.clone());
+        let json = serde_json::to_string(&order).expect("serialize");
+        let parsed: HostOrder = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed.extra_json, Some(extra));
     }
 
     /// The upstream joins status to its own record by `external_id`, so it has

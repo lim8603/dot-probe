@@ -96,7 +96,8 @@
 | **실사로 확인된 갭** | proto `SubmitOrderRequest` 에 **`map<string,string> extra_params` 가 이미 있는데**, `HostOrder`·`OrderSpec` 에 대응 자리가 없어 **경계에서 통째로 버려진다**(fleet `submit_order` 핸들러가 읽지 않는다). 오더 시뮬도 빈 맵을 보낸다 |
 | 결정 방향 | `map<string,string>` 보다 **JSON**(중첩·타입 보존) — Master 지시대로 느슨하게. `Order`/`HostOrder` 는 `#[non_exhaustive]` 라 필드 추가로 열린다 |
 | 주의 | 엑스트라는 **버리는 곳 없이 끝까지 흘러야** 한다(오더 → 미션 → 태스크 스펙 → 로봇). 중간 한 곳에서만 떨어뜨려도 "높이값이 안 왔다"가 된다 |
-| 등재 | **②-b2 첫 항목** |
+| 등재 | ~~②-b2 첫 항목~~ → **구현 완료 (#126, ADR-036)**. `string extra_json` 한 덩어리로 받아 `OrderSpec` 에 살고, **모든 태스크**의 `parameters["host_extra"]` 로 로봇까지 간다. 실환경 관통 확인(order-sim → gRPC → fleet → 두 구간 디스패치, 중첩 JSON 무손실). **남은 한 홉** = VDA5050 순수 이송(액션이 없어 걸 자리가 없다 — 발행 모드 B/C 가 만든다) |
+| 실행이 정정한 것 | `google.protobuf.Struct` 는 **수를 전부 `double` 로** 만든다 → lot id 급 정수가 조용히 손상. *불투명하게 나르겠다면서 값을 왜곡하는 표현*은 약속이 성립하지 않아 기각. 또 `Value` 는 `Eq` 가 아니라 `HostOrder`·`OrderSpec`·`Order` 가 **`Eq` 를 잃었다**(#125 의 "`Copy` 가 깨진다"와 달리 이번엔 사실) |
 
 ---
 

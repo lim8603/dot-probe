@@ -16,7 +16,7 @@
 //! from the start while the first implementation returns one element
 //! (ADR-021 §5(c): 포괄 모델 ≠ 포괄 구현).
 
-use probe_fleet_interface::capability;
+use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 
 use crate::error::FleetDomainError;
 use crate::ids::{MissionId, OrderId};
@@ -40,13 +40,19 @@ const NAVIGATE: &str = "navigate";
 /// single authority on that and we do not bypass it).
 pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
     let spec = order.spec();
-    let pickup = Task::new(NAVIGATE)
-        .with_target(&spec.origin)
-        .with_capability(capability::NAVIGATION);
-    let dropoff = Task::new(NAVIGATE)
-        .with_target(&spec.destination)
-        .with_capability(capability::NAVIGATION)
-        .with_dependency(pickup.id());
+    let pickup = with_host_extra(
+        Task::new(NAVIGATE)
+            .with_target(&spec.origin)
+            .with_capability(capability::NAVIGATION),
+        spec.extra_json.as_ref(),
+    );
+    let dropoff = with_host_extra(
+        Task::new(NAVIGATE)
+            .with_target(&spec.destination)
+            .with_capability(capability::NAVIGATION)
+            .with_dependency(pickup.id()),
+        spec.extra_json.as_ref(),
+    );
 
     let dag = TaskDag::new(vec![pickup, dropoff])?;
     let name = format!(
@@ -55,17 +61,35 @@ pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
     );
     // The source order rides in the mission spec so anything reading a mission
     // in isolation can still name the order it serves.
-    let source = serde_json::json!({
+    let mut source = serde_json::json!({
         "order_id": order.id().to_string(),
         "origin": spec.origin,
         "destination": spec.destination,
         "payload_type": spec.payload_type,
         "priority": spec.priority,
     });
+    if let (Some(extra), Some(map)) = (spec.extra_json.as_ref(), source.as_object_mut()) {
+        map.insert(HOST_EXTRA_KEY.to_string(), extra.clone());
+    }
     Ok(vec![Mission::new(
         MissionSpec::new(name).with_source(source),
         dag,
     )])
+}
+
+/// Put the upstream's extra data on a task, if there is any (ADR-036).
+///
+/// **Every** task of the order gets the same document. The extra is an
+/// order-level fact, so it does not pick a leg: a lift height the upstream sent
+/// is as true at the pickup as at the drop-off, and a robot that only saw it on
+/// one leg would have to remember it across a dispatch it may not have made.
+/// Per-leg extras are a different slot and arrive with variable-length job
+/// sequences (발행 모드 B/C).
+fn with_host_extra(task: Task, extra: Option<&serde_json::Value>) -> Task {
+    match extra {
+        Some(value) => task.with_param(HOST_EXTRA_KEY, value.clone()),
+        None => task,
+    }
 }
 
 /// One order the fleet is carrying, plus the missions doing it.
@@ -303,6 +327,66 @@ mod tests {
         assert_eq!(tasks[1].target(), Some("P-4"));
         assert!(tasks[0].dependencies().is_empty());
         assert_eq!(tasks[1].dependencies(), &[tasks[0].id()]);
+    }
+
+    /// The extra has to reach **every** leg: a document dropped on one of them
+    /// is a robot that never learns the height it was told to lift to.
+    #[test]
+    fn every_leg_carries_the_upstream_extra_data() {
+        let extra = serde_json::json!({"lift": {"height_mm": 350}});
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("P-1", "P-4", "tote").with_extra_json(Some(extra.clone())),
+        );
+        let missions = plan_missions(&order).expect("plan");
+
+        let tasks = missions[0].dag().tasks();
+        assert_eq!(tasks.len(), 2);
+        for task in tasks {
+            assert_eq!(
+                task.parameters().get(HOST_EXTRA_KEY),
+                Some(&extra),
+                "leg {:?} lost the upstream extra",
+                task.target(),
+            );
+            // And it survives the dispatch DTO — that hop is where the robot
+            // actually reads it.
+            assert_eq!(
+                task.to_task_spec().parameters.get(HOST_EXTRA_KEY),
+                Some(&extra),
+            );
+        }
+        assert_eq!(missions[0].spec().source[HOST_EXTRA_KEY], extra);
+    }
+
+    /// The upstream does not know our key list, so its keys must not be able to
+    /// reach the ones we authored — `target_x` here would move the robot.
+    #[test]
+    fn upstream_keys_cannot_collide_with_ours() {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("P-1", "P-4", "tote")
+                .with_extra_json(Some(serde_json::json!({"target_x": 999.0}))),
+        );
+        let missions = plan_missions(&order).expect("plan");
+        let params = missions[0].dag().tasks()[0].parameters();
+
+        assert!(
+            !params.contains_key("target_x"),
+            "an upstream key leaked into our parameter namespace",
+        );
+        assert_eq!(params[HOST_EXTRA_KEY]["target_x"], serde_json::json!(999.0));
+    }
+
+    /// Absence stays absence — an order without extras must not grow an empty
+    /// key that adapters then have to special-case.
+    #[test]
+    fn an_order_without_extras_adds_no_key() {
+        let missions = plan_missions(&order()).expect("plan");
+        for task in missions[0].dag().tasks() {
+            assert!(!task.parameters().contains_key(HOST_EXTRA_KEY));
+        }
+        assert!(missions[0].spec().source.get(HOST_EXTRA_KEY).is_none());
     }
 
     #[test]

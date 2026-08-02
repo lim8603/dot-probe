@@ -651,6 +651,19 @@ impl FleetRuntime {
                 continue;
             };
 
+            if let Some(extra) = intent
+                .spec
+                .parameters
+                .get(probe_fleet_interface::HOST_EXTRA_KEY)
+            {
+                // We never read this data, so this line is the only place an
+                // integrator can confirm it survived the way down (ADR-036).
+                tracing::debug!(
+                    task = %intent.task_uuid, robot = %intent.robot_id, %extra,
+                    "dispatching with upstream extra data",
+                );
+            }
+
             let (ack_tx, ack_rx) = oneshot::channel();
             let sent = command_tx
                 .send(Command::Dispatch {
