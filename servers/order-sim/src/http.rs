@@ -49,6 +49,40 @@ pub trait SnapshotSource: Send + Sync {
     fn snapshot(&self) -> SimSnapshot;
 }
 
+/// What the run bar can do to a run (제어 API ②-b2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// Resume issuing orders.
+    Start,
+    /// Hold — the sim clock stops with it.
+    Stop,
+    /// Back to the start of the run: counters, journal and rules.
+    Reset,
+}
+
+impl Control {
+    /// Parse the path segment, or `None` if it names nothing we do.
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "start" => Some(Self::Start),
+            "stop" => Some(Self::Stop),
+            "reset" => Some(Self::Reset),
+            _ => None,
+        }
+    }
+}
+
+/// Anything that can be started, stopped and reset — the runner's shared state.
+///
+/// Separate from [`SnapshotSource`] because reading and driving are different
+/// rights, and a future surface that may only read should not be handed this by
+/// having asked for the other.
+pub trait RunControl: Send + Sync {
+    /// Apply `control`. Idempotent: starting a running simulator is not an error,
+    /// it is what an operator who lost the last response would press.
+    fn apply(&self, control: Control);
+}
+
 /// Anything that can ask the fleet to withdraw one of our orders.
 ///
 /// A trait rather than the gRPC client itself, so this module stays free of
@@ -179,16 +213,19 @@ impl TokenVerifier {
 struct AppState {
     source: Arc<dyn SnapshotSource>,
     withdrawer: Arc<dyn OrderWithdrawer>,
+    control: Arc<dyn RunControl>,
     verifier: Arc<TokenVerifier>,
 }
 
-/// Build the router: `GET /state` and `POST /orders/{external_id}/cancel`.
+/// Build the router: `GET /state`, `POST /orders/{external_id}/cancel` and
+/// `POST /control/{action}`.
 ///
 /// `verifier` is a required argument rather than an `Option` so there is no
 /// code path — production or test — that serves this unauthenticated.
 pub fn router(
     source: Arc<dyn SnapshotSource>,
     withdrawer: Arc<dyn OrderWithdrawer>,
+    control: Arc<dyn RunControl>,
     verifier: Arc<TokenVerifier>,
 ) -> Router {
     Router::new()
@@ -197,9 +234,14 @@ pub fn router(
             "/orders/{external_id}/cancel",
             post(cancel_handler).options(preflight),
         )
+        .route(
+            "/control/{action}",
+            post(control_handler).options(preflight),
+        )
         .with_state(AppState {
             source,
             withdrawer,
+            control,
             verifier,
         })
 }
@@ -284,6 +326,29 @@ async fn cancel_handler(
         }
     };
     with_cors(response)
+}
+
+/// Start, stop or reset the run (제어 API ②-b2, 시안 실행 바).
+///
+/// The response says only that the instruction was applied; **what the run is
+/// now** comes from `/state`, which the console is already polling. Returning a
+/// snapshot here would be a second, immediately-stale copy of the same fact.
+///
+/// An unknown action is 404 rather than a no-op: a console built against a newer
+/// vocabulary must find out, not silently press a button that does nothing.
+async fn control_handler(
+    State(state): State<AppState>,
+    Path(action): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let Some(control) = Control::parse(&action) else {
+        return with_cors((StatusCode::NOT_FOUND, "unknown control action").into_response());
+    };
+    state.control.apply(control);
+    with_cors(StatusCode::NO_CONTENT.into_response())
 }
 
 /// The runner's shared state behind the lock the HTTP task and the publish loop
@@ -446,6 +511,19 @@ mod tests {
             ),
             Err(Denial::Unauthenticated)
         );
+    }
+
+    /// An action we do not implement must not read as one we do — a console
+    /// built against a newer vocabulary has to find out (404), not press a
+    /// button that quietly does nothing.
+    #[test]
+    fn only_the_three_control_actions_parse() {
+        assert_eq!(Control::parse("start"), Some(Control::Start));
+        assert_eq!(Control::parse("stop"), Some(Control::Stop));
+        assert_eq!(Control::parse("reset"), Some(Control::Reset));
+        for unknown in ["", "pause", "Start", "restart", "reset/"] {
+            assert_eq!(Control::parse(unknown), None, "`{unknown}` must not parse");
+        }
     }
 
     /// Same token set as the Fleet's verifier — a payload the Fleet would

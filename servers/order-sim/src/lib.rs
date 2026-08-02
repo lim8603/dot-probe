@@ -191,6 +191,30 @@ impl ScheduleSet {
         })
     }
 
+    /// Put every rule back to its first firing, as if the run had just started
+    /// (제어 API ②-b2 — `reset`).
+    ///
+    /// Reseeded, not merely rewound: BR-004 says the same seed and the same
+    /// elapsed sequence produce the same publications, so a reset that kept the
+    /// drawn-down RNG would make the second run of a scenario differ from the
+    /// first — and comparing two runs is what the simulator is for.
+    ///
+    /// The **external id counter is deliberately not part of this** — it lives
+    /// in the runner, and continuing it is what keeps a reset from replaying ids
+    /// the fleet has already seen (it answers `DuplicateOrder`, #125 실측).
+    pub fn reset(&mut self, seed: u64) {
+        let mut rng = probe_clock::SeededRng::new(seed);
+        self.slots = self
+            .schedules
+            .iter()
+            .map(|s| Slot {
+                next_due_ms: next_interval_ms(s, &mut rng),
+                published: 0,
+            })
+            .collect();
+        self.rng = rng;
+    }
+
     /// Parse a schedule file (`{"orders": [...]}`).
     ///
     /// # Errors
@@ -803,6 +827,12 @@ impl CancelInjector {
 /// their own skew as a mismatch.
 #[derive(Debug, Clone, Serialize)]
 pub struct SimSnapshot {
+    /// Whether the publish loop is currently issuing orders (제어 API ②-b2).
+    ///
+    /// On the snapshot rather than inferred from the counters: a stopped run and
+    /// a run whose rules are simply not due yet look identical from outside, and
+    /// the whole point of the run bar is to tell the operator which one it is.
+    pub running: bool,
     /// Sim-time multiplier the run was started with.
     pub rate: f64,
     /// Share of publications this run withdraws on purpose (0.0 = none).
@@ -943,6 +973,40 @@ mod tests {
         };
         assert_eq!(run(7), run(7));
         assert_ne!(run(7), run(8));
+    }
+
+    /// `reset` must reproduce the run, not merely rewind the clock — comparing
+    /// two runs of one scenario is what the simulator is for (BR-004).
+    #[test]
+    fn a_reset_replays_the_same_run() {
+        let mut schedule = Schedule::new("jittered", "A", "B", "tote", 60);
+        schedule.jitter_secs = 12;
+        let mut set = ScheduleSet::new(vec![schedule], 7).expect("valid");
+        let sample =
+            |s: &mut ScheduleSet| (0..200).map(|i| s.due(i * 5_000).len()).collect::<Vec<_>>();
+
+        let first = sample(&mut set);
+        set.reset(7);
+        let second = sample(&mut set);
+        assert_eq!(first, second, "same seed must replay the same firings");
+        // Negative control: without the reseed the RNG is drawn down, so this
+        // assertion would be satisfied by any two identical-length runs.
+        assert!(
+            first.iter().sum::<usize>() > 0,
+            "the run must publish something"
+        );
+    }
+
+    /// A reset run counts from zero — otherwise the 대조 would compare this run
+    /// against the sum of every run before it.
+    #[test]
+    fn a_reset_clears_the_published_counts() {
+        let mut set = set(vec![Schedule::new("north", "A", "B", "tote", 60)]);
+        assert_eq!(set.due(60_000).len(), 1);
+        assert_eq!(set.published(), vec![1]);
+        set.reset(42);
+        assert_eq!(set.published(), vec![0]);
+        assert_eq!(set.views(0)[0].next_due_in_ms, Some(60_000));
     }
 
     #[test]

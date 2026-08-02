@@ -35,7 +35,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use probe_order_sim_server::http::{OrderWithdrawer, SharedRuntime, SnapshotSource, TokenVerifier};
+use probe_order_sim_server::http::{
+    Control, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource, TokenVerifier,
+};
 use probe_order_sim_server::{
     CancelInjector, CancelKind, DueOrder, Journal, OrderProgress, Outcome, Publication,
     RejectionReason, ScheduleSet, SimSnapshot, StatusUpdate,
@@ -74,12 +76,22 @@ struct Runtime {
     journal: Journal,
     rate: f64,
     cancel_rate: f64,
+    /// Sim ms, **accumulated** rather than read off a start instant — that is
+    /// what makes stopping possible. Against a fixed origin a stopped run keeps
+    /// aging, and resuming would fire every rule that came due while it was
+    /// held: an operator who paused for lunch would come back to a burst the
+    /// site never produced (제어 API ②-b2).
     elapsed_ms: u64,
+    /// Whether the loop is issuing orders.
+    running: bool,
+    /// Seed the rules were built from — `reset` reproduces the same run (BR-004).
+    seed: u64,
 }
 
 impl SnapshotSource for Runtime {
     fn snapshot(&self) -> SimSnapshot {
         SimSnapshot {
+            running: self.running,
             rate: self.rate,
             cancel_rate: self.cancel_rate,
             elapsed_ms: self.elapsed_ms,
@@ -88,6 +100,36 @@ impl SnapshotSource for Runtime {
             recent: self.journal.recent(),
             tally: self.journal.tally(),
         }
+    }
+}
+
+impl Runtime {
+    /// Apply one control instruction.
+    ///
+    /// `reset` does **not** touch the external id counter — that lives in the
+    /// publish loop and keeps counting, because ids the fleet has already seen
+    /// come back as `DuplicateOrder` (#125 실측: restarting the simulator is
+    /// exactly how that trap is sprung).
+    fn control(&mut self, control: Control) {
+        match control {
+            Control::Start => self.running = true,
+            Control::Stop => self.running = false,
+            Control::Reset => {
+                self.elapsed_ms = 0;
+                self.schedules.reset(self.seed);
+                self.journal = Journal::new(JOURNAL_CAP);
+            }
+        }
+    }
+}
+
+/// [`RunControl`] over the shared runtime — the HTTP task's half.
+struct SharedControl(Arc<Mutex<Runtime>>);
+
+impl RunControl for SharedControl {
+    fn apply(&self, control: Control) {
+        lock(&self.0).control(control);
+        println!("control: {control:?}");
     }
 }
 
@@ -362,6 +404,7 @@ fn banner(schedules: &ScheduleSet, url: &str, rate: f64) {
 async fn serve_state(
     runtime: &Arc<Mutex<Runtime>>,
     withdrawer: Arc<dyn OrderWithdrawer>,
+    control: Arc<dyn RunControl>,
     verifier: Arc<TokenVerifier>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let addr =
@@ -372,6 +415,7 @@ async fn serve_state(
     let router = probe_order_sim_server::http::router(
         Arc::new(SharedRuntime(Arc::clone(runtime))),
         withdrawer,
+        control,
         verifier,
     );
 
@@ -435,18 +479,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
-    let mut injector = CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed()?);
+    let seed = seed()?;
+    let mut injector = CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed);
     let runtime = Arc::new(Mutex::new(Runtime {
         schedules,
         journal: Journal::new(JOURNAL_CAP),
         rate,
         cancel_rate,
         elapsed_ms: 0,
+        // Starts running: this process exists to publish, and a simulator that
+        // comes up idle would look identical to one that failed to start.
+        running: true,
+        seed,
     }));
 
     serve_state(
         &runtime,
         Arc::<FleetWithdrawer>::clone(&withdrawer),
+        Arc::new(SharedControl(Arc::clone(&runtime))),
         verifier,
     )
     .await?;
@@ -456,23 +506,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // a reconnect must not hold up the next publication.
     tokio::spawn(follow_status(Arc::clone(&runtime), url.clone()));
 
-    let started = std::time::Instant::now();
+    let mut last = std::time::Instant::now();
     let mut published: u64 = 0;
     loop {
         tokio::time::sleep(POLL).await;
-        // Elapsed is scaled, not the sleep: at rate 10 a 600 s rule fires every
-        // 60 s of wall time without turning the loop into a spin.
+        // The delta is scaled, not the sleep: at rate 10 a 600 s rule fires every
+        // 60 s of wall time without turning the loop into a spin. Accumulating a
+        // delta rather than reading an origin is what lets `stop` hold the clock
+        // — see `Runtime::elapsed_ms`.
+        let now = std::time::Instant::now();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let elapsed_ms = (started.elapsed().as_secs_f64() * rate * 1_000.0) as u64;
+        let delta_ms = ((now - last).as_secs_f64() * rate * 1_000.0) as u64;
+        last = now;
 
-        let due: Vec<(String, DueOrder)> = {
+        let (elapsed_ms, due): (u64, Vec<(String, DueOrder)>) = {
             let mut rt = lock(&runtime);
-            rt.elapsed_ms = elapsed_ms;
-            rt.schedules
+            if !rt.running {
+                // Held: no time passes, so nothing comes due and no injected
+                // withdrawal fires either. Both are the same clock, and that is
+                // the point — a stop that kept cancelling would be a stop that
+                // still touches the fleet.
+                continue;
+            }
+            rt.elapsed_ms = rt.elapsed_ms.saturating_add(delta_ms);
+            let elapsed_ms = rt.elapsed_ms;
+            let due = rt
+                .schedules
                 .due(elapsed_ms)
                 .into_iter()
                 .map(|d| (rt.schedules.schedules()[d.schedule].name.clone(), d))
-                .collect()
+                .collect();
+            (elapsed_ms, due)
         };
 
         for (name, due) in due {
