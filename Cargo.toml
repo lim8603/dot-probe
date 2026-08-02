@@ -132,6 +132,10 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
 # rcgen 의 유효기간이 `time::OffsetDateTime` 이라 같은 타입을 쓴다(이미 전이 의존이다).
 time = { version = "0.3", default-features = false, features = ["std"] }
+# 만료 감시(B31 ⓐ) — 우리가 제시하는 인증서가 언제 죽는지 기동 때 읽는다.
+# rcgen 이 이미 끌고 있던 것을 직접 의존으로 올린 것이라 트리에 새로 드는 크레이트는 없다.
+# 다만 발급기와 달리 **출하 바이너리에도 들어가므로** 부품표(ADR-040)에 새로 잡힌다.
+x509-parser = { version = "0.18", default-features = false }
 
 # Logging / Tracing
 tracing = "0.1"

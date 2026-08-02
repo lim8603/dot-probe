@@ -30,6 +30,7 @@
 //! 존재하기 때문이다. 호출부의 분기 자체는 늘 컴파일되므로 서버 코드에 `cfg` 가
 //! 번지지 않고, 대신 **설정 실수로 평문이 되는 경로가 없다**는 성질을 얻는다.
 
+pub mod expiry;
 #[cfg(feature = "grpc")]
 pub mod grpc;
 #[cfg(feature = "issue")]
@@ -37,6 +38,7 @@ pub mod issue;
 mod listener;
 mod material;
 
+pub use expiry::{WARN_WITHIN_DAYS, days_until_expiry};
 pub use listener::{PeerAddr, TlsListener};
 pub use material::{
     ClientTlsMaterial, ENV_CA, ENV_CERT, ENV_CLIENT_CA, ENV_CLIENT_CERT, ENV_CLIENT_KEY, ENV_KEY,

@@ -35,6 +35,9 @@ rustls-pemfile.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tracing.workspace = true
+# 만료 감시(B31 ⓐ). `issue` 뒤에 두지 않는다 — 인증서를 **쓰는** 모든 서버가
+# 자기 신원이 언제 죽는지 알아야 하고, 발급기는 그중 하나가 아니다.
+x509-parser.workspace = true
 
 # `TlsListener` 가 `axum::serve::Listener` 를 구현한다. core 가 웹 프레임워크를
 # 의존하는 것은 어색하지만, 대안은 **같은 리스너를 서버 세 곳에 복제**하는 것이고

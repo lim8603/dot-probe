@@ -2408,6 +2408,7 @@ dependencies = [
  "tokio-rustls",
  "tonic",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]
