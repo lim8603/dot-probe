@@ -353,6 +353,13 @@ pub enum Outcome {
         /// withdrawal that beat the dispatch.
         #[serde(skip_serializing_if = "Option::is_none")]
         cancel_kind: Option<CancelKind>,
+        /// The missions the fleet split this order into (이월 B25).
+        ///
+        /// Empty while the fleet has not converted it, and empty forever for
+        /// one it refused. An upstream that gets `PartiallyCompleted` asks
+        /// *which leg is left* — these ids are the only thing that can answer.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        mission_ids: Vec<String>,
     },
 }
 
@@ -370,9 +377,14 @@ pub enum CancelKind {
 
 /// One status report from the fleet, as far as it concerns us.
 ///
-/// The three travel together because the fleet sends them together — a state
+/// These travel together because the fleet sends them together — a state
 /// carrying last report's reason is worse than no reason at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Not `Copy`: `mission_ids` owns its strings. Holding the ids rather than a
+/// count is the point of 이월 B25 — a count cannot answer *which* leg is left
+/// after a `PartiallyCompleted`, which is the question the partial state exists
+/// to raise.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusUpdate {
     /// Where the order stands now.
     pub state: OrderProgress,
@@ -380,17 +392,27 @@ pub struct StatusUpdate {
     pub reason: Option<RejectionReason>,
     /// Set iff `state` is `Cancelled`.
     pub cancel_kind: Option<CancelKind>,
+    /// The missions the fleet split this order into; empty until it has.
+    pub mission_ids: Vec<String>,
 }
 
 impl StatusUpdate {
-    /// A plain progress report — no refusal, no withdrawal.
+    /// A plain progress report — no refusal, no withdrawal, no legs known yet.
     #[must_use]
     pub const fn plain(state: OrderProgress) -> Self {
         Self {
             state,
             reason: None,
             cancel_kind: None,
+            mission_ids: Vec::new(),
         }
+    }
+
+    /// Name the missions the fleet reported for this order.
+    #[must_use]
+    pub fn with_missions(mut self, mission_ids: Vec<String>) -> Self {
+        self.mission_ids = mission_ids;
+        self
     }
 }
 
@@ -631,6 +653,7 @@ impl Journal {
             state,
             reason,
             cancel_kind,
+            mission_ids,
         } = update;
         let Some(index) = self.pending.iter().position(|id| id == order_id) else {
             return false;
@@ -641,12 +664,19 @@ impl Journal {
             state: current,
             reason: current_reason,
             cancel_kind: current_kind,
+            mission_ids: current_missions,
             ..
         } = &mut entry.outcome
         {
             *current = state;
             *current_reason = reason;
             *current_kind = cancel_kind;
+            // An empty list does not overwrite what we were told before: a
+            // refusal report carries none, and a terminal report arriving after
+            // the legs were named must not erase them.
+            if !mission_ids.is_empty() {
+                *current_missions = mission_ids;
+            }
         }
         if !state.is_terminal() {
             return true;
@@ -671,37 +701,14 @@ impl Journal {
         true
     }
 
-    /// Accepted orders still awaiting a terminal state — what the reconcile
-    /// pass asks the fleet about.
+    /// Accepted orders still awaiting a terminal state.
+    ///
+    /// No longer a work list — the fleet pushes status now (슬라이스 ②-b2), so
+    /// nothing asks per order. It stays because *how many are still open* is a
+    /// fact about the run, and the 진행 중 count on screen is that fact.
     #[must_use]
     pub fn outstanding(&self) -> Vec<String> {
         self.pending.clone()
-    }
-
-    /// One reconcile pass's worth of outstanding ids, starting at `cursor` and
-    /// wrapping. Returns the ids plus the cursor the next pass should use.
-    ///
-    /// The rotation is the point. Taking the oldest N every time starves the
-    /// rest whenever the oldest do not finish — and that is exactly the state a
-    /// diverging queue is in, which is when the operator most needs the view to
-    /// be current (#124 실측: 200 건이 밀린 동안 뒤쪽은 한 번도 조회되지 않아
-    /// 화면이 전부 "접수됨" 으로 굳었다).
-    #[must_use]
-    pub fn outstanding_batch(&self, cursor: usize, limit: usize) -> (Vec<String>, usize) {
-        if self.pending.is_empty() || limit == 0 {
-            return (Vec::new(), 0);
-        }
-        let start = cursor % self.pending.len();
-        let take = limit.min(self.pending.len());
-        let batch = self
-            .pending
-            .iter()
-            .cycle()
-            .skip(start)
-            .take(take)
-            .cloned()
-            .collect::<Vec<_>>();
-        (batch, (start + take) % self.pending.len())
     }
 
     /// The kept publications, newest first.
@@ -1064,6 +1071,7 @@ mod tests {
                 state: OrderProgress::Received,
                 reason: None,
                 cancel_kind: None,
+                mission_ids: Vec::new(),
             },
         )
     }
@@ -1073,6 +1081,7 @@ mod tests {
             state: OrderProgress::Rejected,
             reason: Some(reason),
             cancel_kind: None,
+            mission_ids: Vec::new(),
         }
     }
 
@@ -1163,30 +1172,42 @@ mod tests {
         assert_eq!(j.outstanding(), vec!["o1".to_string()]);
     }
 
-    /// 굶주림 방지 — 앞쪽이 끝나지 않아도 뒤쪽에 순서가 돌아와야 한다.
-    /// 큐가 발산한 상태가 정확히 그 상황이고, 그때가 화면이 가장 최신이어야 할
-    /// 때다(#124 실측).
+    // 굶주림 방지 회전(#124)은 폴링이 사라지면서 함께 은퇴했다 — 이제 플릿이
+    // 밀어 주므로 물어볼 순서라는 것이 없다. 그 두 테스트가 지키던 성질은
+    // 스트림 쪽 `an_open_stream_names_every_order_it_knows` 로 옮겨 갔다.
+
+    /// 상위는 자기 오더가 **몇 개의 작업으로 갈라졌는지** 알아야 한다(이월 B25).
     #[test]
-    fn the_reconcile_batch_rotates_so_nothing_starves() {
-        let mut j = Journal::new(16);
-        for i in 0..10 {
-            j.record(accepted(&format!("OSIM-{i:06}"), &format!("o{i}")));
-        }
-        let mut cursor = 0;
-        let mut seen = std::collections::HashSet::new();
-        // 한 번에 3건씩 — 앞의 3건은 영영 끝나지 않는다고 가정한다.
-        for _ in 0..4 {
-            let (batch, next) = j.outstanding_batch(cursor, 3);
-            cursor = next;
-            seen.extend(batch);
-        }
-        assert_eq!(seen.len(), 10, "every outstanding order got a turn");
+    fn a_report_names_the_missions_the_order_became() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report(
+            "o1",
+            StatusUpdate::plain(OrderProgress::Processing)
+                .with_missions(vec!["m1".to_string(), "m2".to_string()]),
+        );
+        assert!(matches!(
+            &j.recent()[0].outcome,
+            Outcome::Accepted { mission_ids, .. } if mission_ids.len() == 2
+        ));
     }
 
+    /// 미션을 모르는 나중 보고가 **이미 안 것을 지우면 안 된다.** 종료 보고는
+    /// 상태만 들고 오는 경우가 있고, 그때 화면이 "미션 없음"으로 되돌아가면
+    /// 부분 완료에서 어느 구간이 남았는지 되물을 근거가 사라진다.
     #[test]
-    fn an_empty_outstanding_list_yields_an_empty_batch() {
-        let j = Journal::new(4);
-        assert_eq!(j.outstanding_batch(7, 3), (Vec::new(), 0));
+    fn a_later_report_without_missions_does_not_erase_them() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report(
+            "o1",
+            StatusUpdate::plain(OrderProgress::Processing).with_missions(vec!["m1".to_string()]),
+        );
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+        assert!(matches!(
+            &j.recent()[0].outcome,
+            Outcome::Accepted { mission_ids, .. } if mission_ids == &["m1".to_string()]
+        ));
     }
 
     /// 화면에서 밀려난 오더도 **끝나면 세어야 한다.** 링은 표시 창일 뿐이고,
@@ -1263,6 +1284,7 @@ mod tests {
                 state: OrderProgress::Cancelled,
                 reason: None,
                 cancel_kind: Some(CancelKind::InFlight),
+                mission_ids: vec!["m1".to_string()],
             },
         );
         let t = j.tally();

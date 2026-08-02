@@ -7,9 +7,14 @@
 //! duplicates, reconnection) testable at all — folding it in would make the
 //! stand-in less like the MES it stands for (#122).
 //!
-//! ②-a adds the console's read surface (`GET /state`, `src/http.rs`) and the
-//! reconcile pass that fills it: what we sent, and what the fleet says became of
-//! it. Without that pass the 대조 view could only ever show one side.
+//! ②-a added the console's read surface (`GET /state`, `src/http.rs`): what we
+//! sent, and what the fleet says became of it — without the second half the
+//! 대조 view could only ever show one side.
+//!
+//! ②-b2 changed how that half arrives. The fleet **pushes** it now
+//! (`StreamOrderStatus`), so there is no reconcile pass, no batch size, and no
+//! rotating cursor to keep the tail of a long queue from starving. A state that
+//! came and went between two polls used to be invisible; now it is a frame.
 //!
 //! ```text
 //! ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
@@ -38,9 +43,9 @@ use probe_order_sim_server::{
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
-    OrderStep as ProtoOrderStep, RejectionReason as ProtoRejectionReason,
-    StepKind as ProtoStepKind, SubmitOrderRequest,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, OrderState, OrderStep as ProtoOrderStep,
+    RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
+    SubmitOrderRequest,
 };
 
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
@@ -49,11 +54,11 @@ const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:51061";
 const DEFAULT_HTTP_ADDR: &str = "0.0.0.0:51071";
 /// How often the loop checks its schedules against the clock.
 const POLL: Duration = Duration::from_millis(500);
-/// How many polls between passes that ask the fleet about unfinished orders.
-const RECONCILE_EVERY: u32 = 10;
-/// Orders re-checked per reconcile pass. The rest are not dropped — the cursor
-/// rotates, so a backlog is covered over several passes instead of starving.
-const RECONCILE_BATCH: usize = 50;
+/// How long to wait before re-opening a dropped status stream.
+///
+/// The fleet restarting is normal in development, and a subscriber that gives
+/// up on the first drop turns that into a console that silently stops updating.
+const RESUBSCRIBE_DELAY: Duration = Duration::from_secs(2);
 /// Publications the console can scroll back through.
 const JOURNAL_CAP: usize = 200;
 /// Sim-ms window an injected withdrawal fires within, counted from publication.
@@ -157,15 +162,6 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
                 String::new()
             })
         }),
-    }
-}
-
-/// A status query — the order id is the subject, so there is nothing to
-/// correlate.
-fn status_request(order_id: &str) -> GetOrderStatusRequest {
-    GetOrderStatusRequest {
-        envelope: Some(envelope("")),
-        order_id: order_id.to_string(),
     }
 }
 
@@ -373,14 +369,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     serve_state(&runtime, verifier).await?;
 
+    // The fleet pushes status from here on (슬라이스 ②-b2). Spawned rather than
+    // folded into the loop below: publishing and following are independent, and
+    // a reconnect must not hold up the next publication.
+    tokio::spawn(follow_status(Arc::clone(&runtime), url.clone()));
+
     let started = std::time::Instant::now();
     let mut published: u64 = 0;
-    let mut ticks: u32 = 0;
-    // 재조정 커서 — 패스마다 앞으로 돈다(굶주림 방지, Journal::outstanding_batch).
-    let mut cursor: usize = 0;
     loop {
         tokio::time::sleep(POLL).await;
-        ticks = ticks.wrapping_add(1);
         // Elapsed is scaled, not the sleep: at rate 10 a 600 s rule fires every
         // 60 s of wall time without turning the loop into a spin.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -416,6 +413,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             state: OrderProgress::Received,
                             reason: None,
                             cancel_kind: None,
+                            // Not split yet — the fleet mints missions on its
+                            // own tick, and the stream tells us when it has.
+                            mission_ids: Vec::new(),
                         }
                     } else {
                         tracing::warn!("fleet refused {external_id}: {}", body.error_message);
@@ -454,51 +454,83 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 Err(e) => tracing::warn!("cancel {external_id} failed: {e}"),
             }
         }
-
-        if ticks.is_multiple_of(RECONCILE_EVERY) {
-            reconcile(&runtime, &mut client, &mut cursor).await;
-        }
     }
 }
 
-/// Ask the fleet what became of the orders we have not seen finish.
+/// Follow the fleet's status stream for as long as this process lives.
 ///
-/// `StreamOrderStatus` would push this instead, but it is `unimplemented` until
-/// slice ②-b; polling the ids we are already holding gets the same answer today
-/// without widening the contract.
-async fn reconcile(
-    runtime: &Mutex<Runtime>,
-    client: &mut OrderServiceClient<tonic::transport::Channel>,
-    cursor: &mut usize,
-) {
-    let (batch, next) = {
-        let rt = lock(runtime);
-        // 회전이라 남는 것은 버려지는 게 아니라 다음 패스 차례다 — info 로 매
-        // 패스 찍으면 정상 동작이 경보처럼 읽힌다. 밀린 양 자체는 화면의
-        // "진행 중" 이 말한다.
-        tracing::debug!(
-            outstanding = rt.journal.outstanding().len(),
-            "reconcile pass"
-        );
-        rt.journal.outstanding_batch(*cursor, RECONCILE_BATCH)
-    };
-    *cursor = next;
-    for order_id in batch {
-        match client.get_order_status(status_request(&order_id)).await {
-            Ok(response) => {
-                let body = response.into_inner();
-                if let Some(state) = progress(body.state) {
-                    lock(runtime).journal.report(
-                        &order_id,
-                        StatusUpdate {
-                            state,
-                            reason: rejection_reason(body.rejection_reason),
-                            cancel_kind: cancel_kind(body.cancel_kind),
-                        },
-                    );
+/// Replaces the rotating poll of slice ②-b1: the fleet pushes, so there is no
+/// cursor to starve and no pass length to tune. What a poll could never do is
+/// the reason for the change — a state that comes and goes between two passes
+/// was simply never seen.
+///
+/// Reconnects forever. The fleet restarting is ordinary, and each new
+/// subscription opens with a snapshot of every order it knows, so a reconnect
+/// resynchronises rather than resuming blind.
+async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
+    // Transitions are what deserve a line, not attempts. A retry loop that logs
+    // every failure buries the console in noise while the fleet is down; one
+    // that logs none leaves an operator staring at a view that quietly stopped
+    // updating, with nothing to read (#130 실측: 플릿을 재기동해도 로그가 조용했다).
+    let mut connected = false;
+    loop {
+        match subscribe_status(&runtime, &endpoint, &mut connected).await {
+            // The stream ended without an error — the fleet closed it.
+            Ok(()) => tracing::info!("order status stream closed by the fleet; re-subscribing"),
+            Err(e) => {
+                if connected {
+                    tracing::warn!("order status stream lost: {e}; retrying");
+                } else {
+                    tracing::debug!("order status stream unavailable: {e}");
                 }
             }
-            Err(e) => tracing::debug!("status {order_id} unavailable: {e}"),
         }
+        connected = false;
+        tokio::time::sleep(RESUBSCRIBE_DELAY).await;
     }
+}
+
+/// One subscription, from connect to close.
+async fn subscribe_status(
+    runtime: &Mutex<Runtime>,
+    endpoint: &str,
+    connected: &mut bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Dialled per attempt rather than shared with the publisher: a reconnect has
+    // to build a new connection anyway, and the same helper keeps the transport
+    // decision (TLS or not) in one place (ADR-041).
+    let channel = probe_tls::grpc::endpoint(endpoint)?.connect().await?;
+    let mut client = OrderServiceClient::new(channel);
+    // Empty id = every order. We are the upstream for all of them, and asking
+    // per order would rebuild the cursor we just removed.
+    let mut stream = client
+        .stream_order_status(StreamOrderStatusRequest {
+            envelope: Some(envelope("")),
+            order_id: String::new(),
+        })
+        .await?
+        .into_inner();
+    // Only now: everything above can fail, and a failure before this point is
+    // "still not up", not "lost what we had".
+    *connected = true;
+    tracing::info!("following the fleet's order status stream");
+
+    while let Some(body) = stream.message().await? {
+        let Some(state) = progress(body.state) else {
+            continue;
+        };
+        // Keyed by **our** id, not the fleet's: the journal was written when we
+        // published, before any Probe id existed. This is why `OrderStatus`
+        // carries both.
+        lock(runtime).journal.report(
+            &body.external_id,
+            StatusUpdate {
+                state,
+                reason: rejection_reason(body.rejection_reason),
+                cancel_kind: cancel_kind(body.cancel_kind),
+                mission_ids: body.linked_mission_ids,
+            },
+        );
+    }
+    Ok(())
 }
