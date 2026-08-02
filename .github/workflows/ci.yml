@@ -17,6 +17,26 @@ name: CI
 # `paths-ignore` applies to `push` only. Pull requests keep the full matrix —
 # that is the moment cross-OS defects have to be caught, and #128 is why we care:
 # a filename bug survived two weeks because only the Windows leg ever ran.
+#
+# ── When this runs at all (#130, Master) ────────────────────────────────────
+#
+# Beyond `paths-ignore`, the default for an ordinary push is to skip: the head
+# commit carries `[skip ci]` unless the push meets one of the conditions in
+# CLAUDE.md §CI 실행 정책 (a finished task, the last push of a feature, a
+# cross-OS-shaped change, a dependency/toolchain/workflow change, the session's
+# closing push, or an explicit judgement that this one needs verifying).
+#
+# Two things about that mechanism are worth knowing before relying on it:
+#
+#   - `[skip ci]` is read from the **head commit of the push**, and it silences
+#     *every* workflow that push would have triggered, not just this one. That
+#     includes Security — acceptable only because ADR-040 already put the alarm
+#     on the nightly schedule and treats the per-push run as a report.
+#   - Forgetting the marker makes CI run. That is the direction to fail in: a
+#     wasted 50 minutes is recoverable, and #128, #129 and #130 were each bitten
+#     by a check that quietly did not happen.
+#
+# `workflow_dispatch` is the way to verify something without pushing to do it.
 on:
   push:
     branches: [main, develop]
@@ -25,6 +45,15 @@ on:
       - '.cowork/**'
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run's answer obsolete before it
+# arrives. Cancelling it costs nothing and stops the matrix from spending ~50
+# minutes describing a commit that is no longer the tip. Keyed per branch so
+# develop and main never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
