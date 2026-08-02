@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | **MS-008 — In Progress** (MS-007 병행) — **#127**: 플릿 정합 축이 라이프사이클에서 갈라졌다(**ADR-039** `SyncFleet` + Amendment = **소속 ≠ 제어 가능**, 층간 위임) · **#126 이월 실환경 검증 종결**(선언이 배정에 도달 `applied=2` · 연속 적재 `total_tasks=5`) · **결함 2건**(F1 수용 판정이 스텝 미참조 → 해소 · F2 커미셔닝 폭발 반경 → 절반 해소, 나머지는 `SyncFleet`). 〔직전〕 ②-b1 거부·취소(ADR-034) · ②-b2 항목 0 엑스트라 관통(ADR-036) · 능력 관통(ADR-038) + 가변 시퀀스(ADR-037). **설계 완료·구현 대기** = ADR-035 운반물 소재 판정(B26) · **ADR-039 `SyncFleet`(B12)**. **다음(#128) = Master 지시 대기** — 후보 = B12 구현 / ②-b2 잔여 / B28 동적 편입 |
-| 마지막 갱신일 | 2026-08-02 (#127 마감) |
-| 참조 세션 로그 | session_2026-08-02_002.md (#127) |
+| 마지막 갱신일 | 2026-08-02 (#128 마감) |
+| 참조 세션 로그 | session_2026-08-02_003.md (#128) |
 
 ---
 
@@ -39,7 +39,8 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
-| **#127** | 2026-08-02 | **ADR-039 플릿 정합 축 + #126 이월 실환경 검증 + 결함 2건** — 브리핑 → **Master 발의**(*"SyncFleet 이 되어야 하는 거 아닌가? 처음에만 밀어 넣으면 변경 적용은?"*) → 코드 실사로 **`InitFleet` 이 두 일을 얹고 있음** 특정(라이프사이클 1회 + 복제 N회 → 반영 경로가 stop→start 뿐) → **현장 질문 3건 → Master 답변**(실시간 교체 필요 · exe 는 외부 솔루션 몫 · **고장 로봇은 전원 꺼 둠 = 연결 안 됨이지 제거 아님** · **엘리베이터 층간 위임**) → 답변 3이 초안의 *"목록에 없으면 삭제"* 를 고침 → **ADR-039**(6결정) → Q1·Q2 승인 + **Master 정정**(*"Q2 는 옵션이야"* → `DRAIN`|`QUIESCE` 둘 다) → **실환경 3프로세스**(ⓐ `applied=2` · ⓒ `total_tasks=5` · **ⓑ 결함 발견**) → **F1 수정**(단일 출처 파생 + 한 로봇 전량 판정, **양성 대조** + 실환경 양방향) → **F2 판단·수정**(배정 개체만 커미셔닝, 부분 수용 기각) → **Master 현장 지식 5라운드**(제어 가능 ≠ 소유 · UI 구분 · SSDP/probe-agent 발견 · 엘리베이터 = 로봇 자치 구간 · **오더/미션 처리 미계획**) → **ADR-039 Amendment** + **B28 신설** → KB #33~#35 | fleet 3파일 + solution 1 + .cowork(ADR-039 신규+Amendment · registry · project_state · KB 3 · 이월 B28) | **Done** — clippy **0**(workspace) · **workspace 1995** · fleet **133**(이전 129) · 실환경 양방향 · 커밋 5건 푸시 |
+| **#128** | 2026-08-02 | **B12 `SyncFleet` robots scope 구현 + CI 복구 + 보안 규제 조사** — 브리핑 → Master 지시 *"1"*(B12) → 착수 실사(나머지 3 scope 는 **소비자가 0**, QUIESCE seam 은 `begin_tick`) → **Master 승인 3건**(oneof=robots만 · QUIESCE=명시 거절 · 트리거=3축 자동+명시 재시도) → 구현 중 **전체 스냅샷 회수가 다중 소유자에서 남의 선언을 지우는 것** 발견(실환경에 `robot_assignments: []` 인 `Running(Live)` 가 **이미 있었다**) → **주인 키 + 주인별 로스터/해시**(ADR-039 **Amendment 2 ⑨⑩**) → 실환경 3프로세스 **재시작 0회** 관통 → **Master 질문(fmt 되돌린 사유)** → **정정: 기준은 저자성이 아니라 내용** → 확인해 보니 **CI 가 2026-07-18 이후 계속 빨간불**(fmt 관문이 막혀 clippy·test 가 CI 에서 한 번도 안 돎) → 전량 포맷(**가려져 있던 clippy 1건 노출**) → 관문 열리자 **플랫폼 의존 결함 적발**(`sanitize_filename` 이 *서버* OS 구분자를 따름 — Windows 에서만 2주간 통과) → **CI 5잡 전량 그린** → **Master 신규 요구(TLS)** → 유럽·미주·아시아 전수 조사 → `docs/research/security/` + **B29 재정의 · B30 신설** | proto + ports 1 + fleet 3 + solution 6 + 클라 1 + fmt 12파일 + `docs/research/security/` 2 + .cowork(ADR-039 Am.2 · registry · KB #53 · 이월 B29/B30) | **Done** — clippy **0** · **workspace 2001**(이전 1995) · fleet **143**(이전 133) · fmt 0 · vitest 182 · **CI 5잡 success(7/18 이후 처음)** · 커밋 7건 푸시 |
+| #127 | 2026-08-02 | **ADR-039 플릿 정합 축 + #126 이월 실환경 검증 + 결함 2건** — 브리핑 → **Master 발의**(*"SyncFleet 이 되어야 하는 거 아닌가? 처음에만 밀어 넣으면 변경 적용은?"*) → 코드 실사로 **`InitFleet` 이 두 일을 얹고 있음** 특정(라이프사이클 1회 + 복제 N회 → 반영 경로가 stop→start 뿐) → **현장 질문 3건 → Master 답변**(실시간 교체 필요 · exe 는 외부 솔루션 몫 · **고장 로봇은 전원 꺼 둠 = 연결 안 됨이지 제거 아님** · **엘리베이터 층간 위임**) → 답변 3이 초안의 *"목록에 없으면 삭제"* 를 고침 → **ADR-039**(6결정) → Q1·Q2 승인 + **Master 정정**(*"Q2 는 옵션이야"* → `DRAIN`|`QUIESCE` 둘 다) → **실환경 3프로세스**(ⓐ `applied=2` · ⓒ `total_tasks=5` · **ⓑ 결함 발견**) → **F1 수정**(단일 출처 파생 + 한 로봇 전량 판정, **양성 대조** + 실환경 양방향) → **F2 판단·수정**(배정 개체만 커미셔닝, 부분 수용 기각) → **Master 현장 지식 5라운드**(제어 가능 ≠ 소유 · UI 구분 · SSDP/probe-agent 발견 · 엘리베이터 = 로봇 자치 구간 · **오더/미션 처리 미계획**) → **ADR-039 Amendment** + **B28 신설** → KB #33~#35 | fleet 3파일 + solution 1 + .cowork(ADR-039 신규+Amendment · registry · project_state · KB 3 · 이월 B28) | **Done** — clippy **0**(workspace) · **workspace 1995** · fleet **133**(이전 129) · 실환경 양방향 · 커밋 5건 푸시 |
 | #126 | 2026-08-02 | **(후반) 능력이 관통하는 속성이 됐다(ADR-038) + 가변 길이 작업 시퀀스(ADR-037)** — Master 지시(*"capability 가 완전히 정의돼 있지 않다고 가정하고 없으면 추가하면서 (…) 전체를 관통하게 만들고 mission planner 를 짜야지"*) → 실사로 **끊긴 곳 2개 특정**(Fleet 이 기준정보 능력을 안 읽음 · 설비는 능력 개념 부재) → **검증 붙이자 드리프트 발각**(픽스처 대문자 ↔ Fleet 소문자) → 카탈로그(`x-` 벤더 확장) · 설비 컬럼 0027 · 신규 2종 · **InitFleet 양쪽 이행**(계약에 이미 있던 필드를 이어감, **선언이 어댑터 보고를 이김**) · Solution `start` 커미셔닝 · `GET /capabilities` 폼 제안 · 가변 시퀀스(연속 적재 이동 생략) · **proto 7번 회수** · **주석 스타일 교정**(Master 지적, 서사형 전량 축소) | ports 2 + fleet 6 + solution 8(신규 2) + 클라 5 + proto + .cowork(ADR 2 신규 + Amendment · registry · QA F-01/F-02 · KB 3) | **Done(실환경 제외)** — clippy 0 · workspace 전량 · fleet **129** · solution **80** · vitest 182 · tsc 0 · **⚠ 실환경 미검증** |
 | #126 | 2026-08-02 | **(전반) TASK-066 ②-b2 항목 0 — 상위가 보낸 것이 버려지지 않는다(ADR-036)** — 브리핑 → Master 승인(권장대로) + **지시 1건**(필드명 `extra_json`/`extra_data` 재판단) → 착수 실사로 **경계 10개 중 떨어뜨리는 2곳** 특정(gRPC 핸들러 · VDA5050 매퍼) + **태스크 층 슬롯은 이미 있었음** 확인 → 리포 선례(`policy_json`)로 **`extra_json` 판단 + Plan 의 `extras` 자체 정정**(층 건너 이름 유지) → ADR-036(형태 = JSON 문서, `Struct` 는 수를 double 로 만들어 기각 · 거처 = `OrderSpec` · 문법 오류는 `invalid_argument`) → proto·port·도메인·플래너·매퍼·order-sim 배선 → **`HOST_EXTRA_KEY` 를 ports 로 이동**(어댑터는 서버 크레이트에 의존 불가) → 게이트 → **실환경 관통**(관측 함정 = 큐 발산이 대상 오더 배차를 가림 → 예약 1건으로 좁힘) | proto + ports 2 + fleet 5파일 + vda5050 매퍼 + probe-tests + order-sim 2 + deploy 2 + .cowork(ADR 신규 · registry · interface_contract · QA) | **Done** — clippy 0 · workspace 전량 그린 · fleet **125**+16 · order-sim 35 · host-interface 10 · probe-tests 59 · 실환경 관통 · 클라 변경 0 |
 | #125 | 2026-08-01 | **TASK-066 슬라이스 ②-b1 — 발행한 오더가 조용히 사라지지 않는다** — 브리핑 → Master 지시 2건(미결 확인 **영구 종결** · ②-b 착수) → 착수 실사가 계획서 전제를 뒤집음(*"enum 이면 Copy 가 깨진다"* 는 부정확, 진짜 축은 **평탄화 경로 수**) → **범위 ②-b1 분할 + 사유는 Order 필드 + 전용 이벤트**(Master 승인) → ADR-034 → 도메인·포트·proto·wire·gRPC → **테스트가 CancelKind 판정 기준을 반증**(Received 무지속) → **Master 정정: 이송에서 운반물의 위치가 판단 기준** → mission_robot 기준 + 운반 로봇 지목 → order-sim 사유별 카운터·취소 주입 → 클라 대조표 계약부재 표기 제거·사유별 분포 → 게이트·실환경 2형태 → **후반: Master 현장 지식 6라운드 → ADR-035 신설·승인** → **문답 체계 신설**(field_knowledge_qa) + 첫 4문답 → B24 종결 | 계약(proto·event·port) + fleet 8파일 + order-sim 2 + 클라 7 + .cowork(ADR 2 · QA · KB · 이월 3) | **Done** — clippy 0 · fleet 117+16 · order-sim 37 · vitest **182** · **E2E 64/64** · 실환경 2형태 · 커밋 7건 푸시 |
@@ -59,9 +60,15 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#127). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점(#129). 아래는 요약.
 
-**#127 첫 항목 = ⚠ 실환경 관통 검증(#126 미실시).** 능력 축·시퀀스가 코드·테스트로만 그린이다. 3프로세스(Solution + fleet + order-sim)로 굴려 ⓐ 기준정보 선언 → `start` → 배정 반영 ⓑ `load_handling` 없는 로봇에 `pick` 오더 → **`NoCapableRobot`** ⓒ 연속 적재가 **이동-적재-적재-이동-이재**로 전개되는지 확인.
+**#129 = Master 지시 대기.** 후보 넷 — ① **②-b2 잔여**(`StreamOrderStatus` 는 **설계 결정 1건 동반**: 푸시로 바꾸면 order-sim 의 회전 커서·재조정 패스가 남는지 없어지는지 · **B25 단독**은 그 결정과 무관하게 떼어낼 수 있는 작은 조각 · 제어 API 는 **IA-Q9 → 시안 선행**) ② **B28 동적 편입**(규모 최대, **Master 판단 1건 미계획**) ③ **B29/B30 보안**(조사 완료 — 가장 싸고 기한 가까운 것 = **취약점 처리 절차 + SBOM**, CRA 2026-09-11) ④ **B12 잔여 scope**(**트리거 미도래** — 지금 하면 ADR-039 Am.2 ⑪ 을 스스로 어긴다).
+
+**Master 확인 대기 2건** — ⓐ `RobotConfig.capability_params` 를 이어갈지(양쪽 미소비, 패턴 #9) ⓑ 보안 조사 §6 미확인 5건.
+
+**환경 메모(#128 신설)**: **`cargo fmt --all` 은 정상 운영 절차다**(로컬 rustfmt = 핀된 1.96.0 = CI 가 요구하는 정본). 그리고 **푸시 후 `gh run list --branch develop` 로 결론까지 확인한다** — 로컬 게이트 그린은 CI 그린과 다른 문장이고, #128 이전 2주간 그 차이가 보이지 않았다.
+
+**〔완료됨 — #127〕 ~~실환경 관통 검증(#126 미실시)~~** · **〔완료됨 — #128〕 ~~B12 `SyncFleet` robots scope~~**
 
 **그다음 = TASK-066 ②-b2 잔여.** ~~⓪ 엑스트라~~ 완료 · ~~① 가변 길이 시퀀스~~ **완료(ADR-037)** — 남은 것은 **작업양식 id 참조**(`job_templates` 는 Solution DB, Fleet 의존 0 → **B12 라이프사이클 뒤**)와 `PackRef` 스텝 ② **StreamOrderStatus**(+ B25 `linked_mission_ids`) ③ **제어 API**(IA-Q9 도래, 취소 권한은 발원지별 하드코딩 금지). **대기** = B26(소재 판정) · B27(현장 발원 오더).
 
@@ -108,6 +115,8 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| **#128** | 2026-08-02 | **`SyncFleet` robots scope(ADR-039 Am.2 — 주인 키·선언 회수) + CI 2주 red 복구 + 글로벌 보안 규제 조사(`docs/research/security/`)** — 저장이 재시작 없이 플릿에 닿는다 · `POST /sync-fleet` 재시도(F2 종결) · 플랫폼 의존 sanitizer 결함 · B29 재정의 + **B30 신설**(Fleet gRPC 무인증). workspace **2001** · fleet **143** · **CI 5잡 그린** |
+| #127 | 2026-08-02 | **ADR-039 플릿 정합 축 신설(+Amendment) + #126 실환경 검증 종결 + F1 해소·F2 절반** — `SyncFleet` 계약 · 소속 ≠ 가용성 · 제어가능 ⊄ 소속 · `StepKind::action_capability()` 단일 출처. workspace **1995** · fleet **133** |
 | #125 | 2026-08-01 | **거부 7종·취소 2종 계약 관통(ADR-034) + 운반물 소재 판정 설계(ADR-035 Accepted)** — Fleet 수용 판정 · 취소 폴링 · 대조표 계약부재 표기 제거 · 사유별 분포 · 증거 사다리(L1→L2h→L2→L3) · 현장 문답 체계 신설 · B24 종결. vitest **182** · **E2E 64/64** |
 | #124 | 2026-08-01 | **슬라이스 ②-a — IA 4섹션 셸 + order-sim GET /state + 오더 시뮬 뷰 골격** — 링 밖 카운터 · 재조정 회전 커서 · 함정 #30(양성 대조 없는 부재 단언). vitest 176 · E2E 64/64 |
 | #123 | 2026-08-01 | **TASK-066 슬라이스 ① — 오더가 흐른다(서버 관통, ADR-033)** — ports/probe-host-interface(폴링 계약) · order_manager(모드 A = 2구간 이송) · **미션-로봇 결속**(양성 대조 검증) · 실패 태스크→미션 실패(잠복 결함) · FleetUpdate.orders · **관제 별표 제거** · servers/order-sim(별도 프로세스, 단위=예약) · gRPC OrderService. **오더 시뮬 시안 4라운드 → 확정**(실패 주입 소속 근본 정정 포함). clippy 0 · fleet 87+14 · order-sim 12 · vitest **166** · **E2E 57** · 실환경 관통 · 커밋 9건 |
