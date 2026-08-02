@@ -121,6 +121,9 @@ pub struct RobotActorHandle {
     robot_id: Uuid,
     serial_number: Option<String>,
     capabilities: Capabilities,
+    /// What the adapter reported at registration, kept so a withdrawn
+    /// declaration has something to fall back to (ADR-039 ④).
+    reported_capabilities: Capabilities,
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
     join: JoinHandle<()>,
@@ -268,8 +271,27 @@ pub struct FleetRuntime {
     /// commissioned truth, and a vehicle that under-reports its factsheet must
     /// not silently narrow what the fleet will give it. Empty until `InitFleet`
     /// delivers one, so a runner without Solution keeps its own registration.
+    ///
+    /// Derived — the union of [`rosters`](Self::rosters), rebuilt on every
+    /// apply. Kept flat because registration looks a robot up by serial and
+    /// does not care who declared it.
     declared_capabilities: HashMap<String, Capabilities>,
+    /// One roster per owner. A site is divided among solutions (ADR-039 ③), so
+    /// a fleet can hold several, and a whole-snapshot replacement must replace
+    /// **its own** — otherwise one solution's empty roster recalls another's
+    /// robots, which is precisely what the recall must not do.
+    rosters: HashMap<String, OwnedRoster>,
     _fast_path: JoinHandle<()>,
+}
+
+/// One owner's declared roster and the hash it arrived under.
+#[derive(Debug, Default)]
+struct OwnedRoster {
+    /// Content hash of `declarations`, so re-sending an unchanged roster costs
+    /// nothing (ADR-039 ②). Forgotten on restart, which is exactly right — the
+    /// next sync then carries everything.
+    hash: Option<String>,
+    declarations: HashMap<String, Capabilities>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -279,6 +301,24 @@ pub struct RobotDeclaration {
     pub serial_number: String,
     /// What the operator declared this robot can do.
     pub capabilities: Capabilities,
+}
+
+/// What a roster snapshot did to the fleet's commissioned truth (ADR-039 ②).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RosterOutcome {
+    /// `false` = the hash matched and nothing was touched.
+    pub applied: bool,
+    /// Serials the fleet had never been told about.
+    pub added: usize,
+    /// Serials whose declared capabilities changed.
+    pub updated: usize,
+    /// Serials that left the roster — their declaration was withdrawn.
+    pub removed: usize,
+    /// Registered robots the roster reached (the rest are declared but not
+    /// yet connected).
+    pub reached: usize,
+    /// Missions still running under the roster this one replaced.
+    pub deferred: usize,
 }
 
 impl std::fmt::Debug for FleetRuntime {
@@ -323,31 +363,101 @@ impl FleetRuntime {
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             declared_capabilities: HashMap::new(),
+            rosters: HashMap::new(),
             _fast_path: fast_path,
         }
     }
 
-    /// Take the robot declarations `InitFleet` delivered (ADR-038).
+    /// Take one owner's robot roster — the whole set that solution owns, not a
+    /// delta (ADR-038 for what a declaration means, ADR-039 for when it
+    /// arrives).
     ///
     /// Applies to robots already registered and is remembered for those
     /// registered later — commissioning and connection have no fixed order.
-    /// Returns how many registered robots the declarations reached.
-    pub fn apply_robot_declarations(&mut self, declarations: Vec<RobotDeclaration>) -> usize {
-        for declaration in declarations {
-            self.declared_capabilities
-                .insert(declaration.serial_number, declaration.capabilities);
+    ///
+    /// `owner` is the solution the roster belongs to. The snapshot replaces
+    /// that owner's roster and nothing else: one fleet can serve several
+    /// solutions, and a site is divided among them, so "this list is now
+    /// empty" from one must not recall another's robots.
+    ///
+    /// `hash` is the caller's content hash of this roster. Passing the same one
+    /// twice is a no-op, which is what makes re-syncing cheap enough to trigger
+    /// broadly; `None` (what `InitFleet` sends) always applies.
+    pub fn apply_robot_roster(
+        &mut self,
+        owner: &str,
+        roster: Vec<RobotDeclaration>,
+        hash: Option<&str>,
+    ) -> RosterOutcome {
+        let previous = self.rosters.entry(owner.to_owned()).or_default();
+        if let Some(hash) = hash
+            && previous.hash.as_deref() == Some(hash)
+        {
+            return RosterOutcome {
+                applied: false,
+                deferred: self.active_mission_count(),
+                ..RosterOutcome::default()
+            };
         }
-        let mut applied = 0;
+
+        let mut next: HashMap<String, Capabilities> = HashMap::with_capacity(roster.len());
+        let mut outcome = RosterOutcome {
+            applied: true,
+            ..RosterOutcome::default()
+        };
+        for declaration in roster {
+            match previous.declarations.get(&declaration.serial_number) {
+                Some(before) if *before == declaration.capabilities => {}
+                Some(_) => outcome.updated += 1,
+                None => outcome.added += 1,
+            }
+            next.insert(declaration.serial_number, declaration.capabilities);
+        }
+        outcome.removed = previous
+            .declarations
+            .keys()
+            .filter(|serial| !next.contains_key(*serial))
+            .count();
+        previous.declarations = next;
+        previous.hash = hash.map(str::to_owned);
+
+        // A serial that left the roster is no longer that solution's to
+        // declare, so its commissioned truth goes with it — unless another
+        // owner still declares it. It is *not* deregistered: a robot can be
+        // absent from every roster and still work here (a unit lent from
+        // another floor), so absence cannot mean "stop commanding"
+        // (ADR-039 ③, fourth row).
+        self.declared_capabilities = self
+            .rosters
+            .values()
+            .flat_map(|r| r.declarations.iter())
+            .map(|(serial, caps)| (serial.clone(), caps.clone()))
+            .collect();
         for handle in &mut self.handles {
             let Some(serial) = handle.serial_number.as_deref() else {
                 continue;
             };
-            if let Some(declared) = self.declared_capabilities.get(serial) {
-                handle.capabilities = declared.clone();
-                applied += 1;
+            match self.declared_capabilities.get(serial) {
+                Some(declared) => {
+                    handle.capabilities = declared.clone();
+                    outcome.reached += 1;
+                }
+                None => handle.capabilities = handle.reported_capabilities.clone(),
             }
         }
-        applied
+
+        outcome.deferred = self.active_mission_count();
+        outcome
+    }
+
+    /// Missions still running — under `DRAIN` these finish on the roster the
+    /// snapshot just replaced.
+    fn active_mission_count(&self) -> usize {
+        self.core
+            .missions()
+            .iter()
+            .filter(|m| !m.state().is_terminal())
+            .count()
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -409,11 +519,12 @@ impl FleetRuntime {
     pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
         let serial_number = session.serial_number().map(str::to_string);
+        let reported_capabilities = session.capabilities().clone();
         let capabilities = serial_number
             .as_deref()
             .and_then(|s| self.declared_capabilities.get(s))
             .cloned()
-            .unwrap_or_else(|| session.capabilities().clone());
+            .unwrap_or_else(|| reported_capabilities.clone());
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
@@ -437,6 +548,7 @@ impl FleetRuntime {
             robot_id,
             serial_number,
             capabilities,
+            reported_capabilities,
             report_rx,
             command_tx,
             join,
@@ -837,7 +949,12 @@ mod tests {
 
         // Declared first, then connected.
         let mut declared_first = runtime();
-        assert_eq!(declared_first.apply_robot_declarations(declaration()), 0);
+        assert_eq!(
+            declared_first
+                .apply_robot_roster("sol-1", declaration(), None)
+                .reached,
+            0
+        );
         declared_first.register_robot(session());
         assert!(
             declared_first.handles[0]
@@ -853,7 +970,12 @@ mod tests {
                 .capabilities
                 .has(capability::LOAD_HANDLING)
         );
-        assert_eq!(connected_first.apply_robot_declarations(declaration()), 1);
+        assert_eq!(
+            connected_first
+                .apply_robot_roster("sol-1", declaration(), None)
+                .reached,
+            1
+        );
         assert!(
             connected_first.handles[0]
                 .capabilities
@@ -870,12 +992,193 @@ mod tests {
 
         let mut caps = Capabilities::new();
         caps.add(capability::LOAD_HANDLING);
-        let applied = runtime.apply_robot_declarations(vec![RobotDeclaration {
-            serial_number: "SIM-01".to_string(),
-            capabilities: caps,
-        }]);
-        assert_eq!(applied, 0);
-        assert!(!runtime.handles[0].capabilities.has(capability::LOAD_HANDLING));
+        let outcome = runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: caps,
+            }],
+            None,
+        );
+        assert_eq!(outcome.reached, 0);
+        assert!(
+            !runtime.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+    }
+
+    /// A roster is the whole set, so a serial that stops appearing has had its
+    /// declaration withdrawn — and the robot falls back to what its adapter
+    /// reports, which is where it stood before anyone commissioned it.
+    ///
+    /// It is *not* deregistered. Absence from this solution's roster and
+    /// inability to work here are different facts (ADR-039 ③): a unit lent from
+    /// another floor is absent and working.
+    #[tokio::test]
+    async fn a_serial_that_leaves_the_roster_loses_its_declaration_not_its_registration() {
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
+
+        // The adapter reports navigation; the operator declares more.
+        let mut declared_caps = nav_caps();
+        declared_caps.add(capability::LOAD_HANDLING);
+        let declared = runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: declared_caps,
+            }],
+            None,
+        );
+        assert_eq!((declared.added, declared.reached), (1, 1));
+        assert!(
+            runtime.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+
+        let withdrawn = runtime.apply_robot_roster("sol-1", Vec::new(), None);
+        assert_eq!(withdrawn.removed, 1);
+        assert_eq!(runtime.robot_count(), 1);
+        assert!(
+            !runtime.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+        assert!(runtime.handles[0].capabilities.has(capability::NAVIGATION));
+    }
+
+    /// The same hash twice does nothing — that is what lets master-data saves
+    /// push broadly instead of working out which fleet each row touched.
+    #[tokio::test]
+    async fn the_same_snapshot_hash_is_a_no_op() {
+        let mut runtime = runtime();
+        let roster = || {
+            let mut caps = Capabilities::new();
+            caps.add(capability::NAVIGATION);
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: caps,
+            }]
+        };
+
+        let first = runtime.apply_robot_roster("sol-1", roster(), Some("h1"));
+        assert!(first.applied);
+        assert_eq!(first.added, 1);
+
+        let again = runtime.apply_robot_roster("sol-1", roster(), Some("h1"));
+        assert!(!again.applied);
+        assert_eq!((again.added, again.updated, again.removed), (0, 0, 0));
+
+        // A new hash carrying the same content still applies — the hash is the
+        // caller's claim about change, and counting is ours.
+        let relabelled = runtime.apply_robot_roster("sol-1", roster(), Some("h2"));
+        assert!(relabelled.applied);
+        assert_eq!((relabelled.added, relabelled.updated), (0, 0));
+    }
+
+    /// `InitFleet` sends no hash, so it always applies — the fleet on the other
+    /// end may be a fresh process that remembers nothing.
+    #[tokio::test]
+    async fn a_roster_without_a_hash_always_applies() {
+        let mut runtime = runtime();
+        let roster = || {
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: Capabilities::new(),
+            }]
+        };
+        assert!(
+            runtime
+                .apply_robot_roster("sol-1", roster(), Some("h1"))
+                .applied
+        );
+        assert!(runtime.apply_robot_roster("sol-1", roster(), None).applied);
+        // …and having applied without one, the remembered hash is gone, so the
+        // hash that was current before does not read as "already applied".
+        assert!(
+            runtime
+                .apply_robot_roster("sol-1", roster(), Some("h1"))
+                .applied
+        );
+    }
+
+    /// Changing a declaration is not the same event as learning one; the
+    /// operator's report separates them.
+    #[tokio::test]
+    async fn changed_declarations_count_as_updates_not_additions() {
+        let mut runtime = runtime();
+        let with = |ids: &[&str]| {
+            let mut caps = Capabilities::new();
+            for id in ids {
+                caps.add(*id);
+            }
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: caps,
+            }]
+        };
+
+        assert_eq!(
+            runtime
+                .apply_robot_roster("sol-1", with(&["navigation"]), None)
+                .added,
+            1
+        );
+
+        let changed =
+            runtime.apply_robot_roster("sol-1", with(&["navigation", "load_handling"]), None);
+        assert_eq!((changed.added, changed.updated, changed.removed), (0, 1, 0));
+
+        let same =
+            runtime.apply_robot_roster("sol-1", with(&["navigation", "load_handling"]), None);
+        assert_eq!((same.added, same.updated, same.removed), (0, 0, 0));
+    }
+
+    /// A site is divided among solutions (ADR-039 ③), and one fleet process
+    /// serves several of them today. So "my list is now empty" must recall only
+    /// the sender's robots — otherwise the first solution to save master data
+    /// would strip every other one, which whole-snapshot replacement makes very
+    /// easy to do by accident.
+    #[tokio::test]
+    async fn one_owners_empty_roster_leaves_another_owners_robots_declared() {
+        let mut runtime = runtime();
+        for serial in ["SIM-01", "SIM-02"] {
+            let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+            runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number(serial));
+        }
+        let declaring = |serial: &str| {
+            let mut caps = nav_caps();
+            caps.add(capability::LOAD_HANDLING);
+            vec![RobotDeclaration {
+                serial_number: serial.to_string(),
+                capabilities: caps,
+            }]
+        };
+
+        runtime.apply_robot_roster("sol-1", declaring("SIM-01"), None);
+        runtime.apply_robot_roster("sol-2", declaring("SIM-02"), None);
+
+        // sol-2 gives up its last robot.
+        let emptied = runtime.apply_robot_roster("sol-2", Vec::new(), None);
+        assert_eq!(emptied.removed, 1);
+
+        let of = |serial: &str| {
+            runtime
+                .handles
+                .iter()
+                .find(|h| h.serial_number() == Some(serial))
+                .expect("registered")
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        };
+        assert!(
+            of("SIM-01"),
+            "sol-1's declaration must survive sol-2's recall"
+        );
+        assert!(!of("SIM-02"));
     }
 
     #[tokio::test]

@@ -62,13 +62,20 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// Commission robots with master data's declared capabilities (ADR-038);
-    /// replies how many registered robots the declarations reached.
-    DeclareRobots {
-        /// One per robot in the solution.
-        declarations: Vec<crate::runtime::RobotDeclaration>,
+    /// Reconcile the fleet with the robots master data says this solution owns
+    /// (ADR-038 for what a declaration means, ADR-039 for the whole-roster
+    /// semantics). `InitFleet` and `SyncFleet` both land here — one wire event
+    /// each, one apply path between them.
+    SyncRobots {
+        /// The solution this roster belongs to — a snapshot replaces its
+        /// owner's roster and no one else's.
+        owner: String,
+        /// The whole roster, not a delta.
+        roster: Vec<crate::runtime::RobotDeclaration>,
+        /// Caller's content hash; `None` (from `InitFleet`) always applies.
+        hash: Option<String>,
         /// Reply channel.
-        reply: oneshot::Sender<usize>,
+        reply: oneshot::Sender<crate::runtime::RosterOutcome>,
     },
     /// Query a snapshot of fleet status.
     Status {
@@ -452,11 +459,13 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
                 .map_err(|e| e.to_string());
             let _ = reply.send(result);
         }
-        ServerCommand::DeclareRobots {
-            declarations,
+        ServerCommand::SyncRobots {
+            owner,
+            roster,
+            hash,
             reply,
         } => {
-            let _ = reply.send(runtime.apply_robot_declarations(declarations));
+            let _ = reply.send(runtime.apply_robot_roster(&owner, roster, hash.as_deref()));
         }
         ServerCommand::Status { reply } => {
             let missions = runtime
@@ -547,20 +556,22 @@ fn mission_summary(m: &Mission) -> MissionSummaryData {
 // ── gRPC FleetService ───────────────────────────────────────────────────
 
 use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer};
+use probe_proto::fleet::sync_fleet_request::Snapshot as ProtoSnapshot;
+use probe_proto::fleet::{
+    ApplyMode as ProtoApplyMode, CancelMissionRequest, CancelMissionResponse, FetchPackRequest,
+    FetchPackResponse, FleetState, FleetStatus, GetFleetStatusRequest, GetMissionStatusRequest,
+    GetRunBundleRequest, InitFleetRequest, InitFleetResponse, ListRunBundlesRequest,
+    ListRunBundlesResponse, MissionState as ProtoMissionState, MissionStatus, MissionSummary,
+    RobotConfig, RobotRoster, RobotSummary, RunBundleResponse, ShutdownFleetRequest,
+    ShutdownFleetResponse, SubmitMissionRequest, SubmitMissionResponse, SyncFleetRequest,
+    SyncFleetResponse, TaskSummary,
+};
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
     CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse, GetOrderStatusRequest,
     OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
     RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
     SubmitOrderResponse,
-};
-use probe_proto::fleet::{
-    CancelMissionRequest, CancelMissionResponse, FetchPackRequest, FetchPackResponse, FleetState,
-    FleetStatus, GetFleetStatusRequest, GetMissionStatusRequest, GetRunBundleRequest,
-    InitFleetRequest, InitFleetResponse, ListRunBundlesRequest, ListRunBundlesResponse,
-    MissionState as ProtoMissionState, MissionStatus, MissionSummary, RobotSummary,
-    RunBundleResponse, ShutdownFleetRequest, ShutdownFleetResponse, SubmitMissionRequest,
-    SubmitMissionResponse, TaskSummary,
 };
 use tonic::{Request, Response, Status};
 
@@ -836,6 +847,61 @@ impl FleetGrpc {
     pub fn server(commands: mpsc::Sender<ServerCommand>) -> FleetServiceServer<Self> {
         FleetServiceServer::new(Self { commands })
     }
+
+    /// The one path a roster takes into the fleet, whichever RPC carried it
+    /// (ADR-039 ①) — split them and the first snapshot quietly stops matching
+    /// every later one.
+    async fn sync_robots(
+        &self,
+        owner: String,
+        roster: Vec<crate::runtime::RobotDeclaration>,
+        hash: Option<String>,
+    ) -> Result<crate::runtime::RosterOutcome, Status> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SyncRobots {
+                owner,
+                roster,
+                hash,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
+}
+
+/// Read a wire roster into declarations, refusing anything the catalogue does
+/// not know (ADR-038: a typo and an extension must not look the same).
+fn roster_from_configs(
+    configs: Vec<RobotConfig>,
+) -> Result<Vec<crate::runtime::RobotDeclaration>, Status> {
+    use probe_fleet_interface::capability;
+
+    let mut roster = Vec::with_capacity(configs.len());
+    for config in configs {
+        if config.serial_number.is_empty() {
+            return Err(Status::invalid_argument(
+                "robot serial_number is required — it is the join key",
+            ));
+        }
+        let mut capabilities = probe_fleet_interface::Capabilities::new();
+        for id in &config.capabilities {
+            if !capability::is_declarable(id, capability::Subject::Robot) {
+                return Err(Status::invalid_argument(format!(
+                    "robot {} declares unknown capability `{id}`",
+                    config.serial_number,
+                )));
+            }
+            capabilities.add(id.as_str());
+        }
+        roster.push(crate::runtime::RobotDeclaration {
+            serial_number: config.serial_number,
+            capabilities,
+        });
+    }
+    Ok(roster)
 }
 
 #[tonic::async_trait]
@@ -935,55 +1001,105 @@ impl FleetService for FleetGrpc {
     /// Commission robots: master data's declared capabilities become what
     /// allocation matches on (ADR-038).
     ///
-    /// Partial: world pack, policy and profile are still MS-003/MS-008. The
-    /// robot half is here because without it the operator's declaration reaches
-    /// nothing — every `Capabilities` the fleet allocated on was hardcoded.
+    /// Start *and* first snapshot (ADR-039 ①). Starting with the data already
+    /// aboard is what keeps a fleet from having a window where it is running
+    /// and knows nothing, in which every order would be rejected. Keeping it
+    /// up to date afterwards is `SyncFleet`'s job.
+    ///
+    /// Partial: world pack, policy and profile are still MS-003/MS-008.
     async fn init_fleet(
         &self,
         request: Request<InitFleetRequest>,
     ) -> Result<Response<InitFleetResponse>, Status> {
         let req = request.into_inner();
-        let mut declarations = Vec::with_capacity(req.robot_configs.len());
-        for config in req.robot_configs {
-            if config.serial_number.is_empty() {
-                return Err(Status::invalid_argument(
-                    "robot_configs[].serial_number is required — it is the join key",
-                ));
-            }
-            let mut capabilities = probe_fleet_interface::Capabilities::new();
-            for id in &config.capabilities {
-                use probe_fleet_interface::capability;
-                if !capability::is_declarable(id, capability::Subject::Robot) {
-                    return Err(Status::invalid_argument(format!(
-                        "robot {} declares unknown capability `{id}`",
-                        config.serial_number,
-                    )));
-                }
-                capabilities.add(id.as_str());
-            }
-            declarations.push(crate::runtime::RobotDeclaration {
-                serial_number: config.serial_number,
-                capabilities,
-            });
-        }
+        let roster = roster_from_configs(req.robot_configs)?;
 
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::DeclareRobots {
-                declarations,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let applied = rx
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        // No hash: a lifecycle event always applies. The fleet may be a fresh
+        // process that remembers nothing, and Init is exactly when it must.
+        let outcome = self
+            .sync_robots(req.solution_id.clone(), roster, None)
+            .await?;
 
-        tracing::info!(solution = %req.solution_id, applied, "InitFleet declared robots");
+        tracing::info!(
+            solution = %req.solution_id,
+            applied = outcome.reached,
+            "InitFleet declared robots"
+        );
         Ok(Response::new(InitFleetResponse {
             envelope: None,
             success: true,
             fleet_id: req.solution_id,
+            error_message: String::new(),
+        }))
+    }
+
+    /// Reconcile one scope of master data with a running fleet (ADR-039).
+    ///
+    /// The snapshot is whole: what it omits is withdrawn, what it repeats is
+    /// free (same hash, no-op). Absence means "not this solution's any more",
+    /// never "unavailable" — a robot that is switched off or lent to another
+    /// floor is still owned, and stays.
+    async fn sync_fleet(
+        &self,
+        request: Request<SyncFleetRequest>,
+    ) -> Result<Response<SyncFleetResponse>, Status> {
+        let req = request.into_inner();
+
+        match ProtoApplyMode::try_from(req.apply_mode) {
+            Ok(ProtoApplyMode::ApplyDrain) => {}
+            // Declared in the contract, refused out loud rather than silently
+            // treated as DRAIN. Robots have no in-flight effect (a mission is
+            // already bound to its robot), so the machinery QUIESCE needs —
+            // dispatch gate, deferred apply, timeout — belongs with the scope
+            // that actually needs it (`world`), and gets decided there.
+            Ok(ProtoApplyMode::ApplyQuiesce) => {
+                return Err(Status::unimplemented(
+                    "APPLY_QUIESCE is not implemented for the robots scope — \
+                     a roster change does not interrupt work in flight, so DRAIN \
+                     is the whole of it",
+                ));
+            }
+            Err(_) => return Err(Status::invalid_argument("unknown apply_mode")),
+        }
+
+        let Some(snapshot) = req.snapshot else {
+            return Err(Status::invalid_argument(
+                "SyncFleetRequest.snapshot is required — a sync with no scope says nothing",
+            ));
+        };
+        if req.fleet_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "fleet_id is required — a snapshot replaces its owner's roster, \
+                 so it has to say whose it is",
+            ));
+        }
+        let ProtoSnapshot::Robots(roster) = snapshot;
+        let hash = (!req.snapshot_hash.is_empty()).then_some(req.snapshot_hash);
+        let outcome = self
+            .sync_robots(
+                req.fleet_id.clone(),
+                roster_from_configs(roster.robots)?,
+                hash,
+            )
+            .await?;
+
+        tracing::info!(
+            fleet = %req.fleet_id,
+            applied = outcome.applied,
+            added = outcome.added,
+            updated = outcome.updated,
+            removed = outcome.removed,
+            reached = outcome.reached,
+            deferred = outcome.deferred,
+            "SyncFleet robots"
+        );
+        Ok(Response::new(SyncFleetResponse {
+            envelope: None,
+            applied: outcome.applied,
+            added: u32::try_from(outcome.added).unwrap_or(u32::MAX),
+            updated: u32::try_from(outcome.updated).unwrap_or(u32::MAX),
+            removed: u32::try_from(outcome.removed).unwrap_or(u32::MAX),
+            deferred: u32::try_from(outcome.deferred).unwrap_or(u32::MAX),
             error_message: String::new(),
         }))
     }
@@ -1409,6 +1525,129 @@ mod tests {
             .await
             .unwrap();
         assert!(rx.await.unwrap().is_err());
+    }
+
+    fn sync_request(apply_mode: ProtoApplyMode, snapshot: Option<ProtoSnapshot>) -> SyncFleetRequest {
+        SyncFleetRequest {
+            envelope: None,
+            fleet_id: "sol-1".to_string(),
+            snapshot_hash: "h1".to_string(),
+            apply_mode: apply_mode as i32,
+            snapshot,
+        }
+    }
+
+    /// Declared in the contract, refused out loud. Silently treating it as
+    /// DRAIN would tell an operator the fleet had stopped dispatching when it
+    /// had not.
+    #[tokio::test]
+    async fn quiesce_is_refused_rather_than_treated_as_drain() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let err = grpc
+            .sync_fleet(Request::new(sync_request(
+                ProtoApplyMode::ApplyQuiesce,
+                Some(ProtoSnapshot::Robots(RobotRoster { robots: Vec::new() })),
+            )))
+            .await
+            .expect_err("quiesce");
+        assert_eq!(err.code(), tonic::Code::Unimplemented);
+    }
+
+    /// A sync with no scope replaces nothing but looks like it replaced
+    /// everything with nothing — the ambiguity is the danger, so it is refused.
+    #[tokio::test]
+    async fn a_sync_without_a_scope_is_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let err = grpc
+            .sync_fleet(Request::new(sync_request(ProtoApplyMode::ApplyDrain, None)))
+            .await
+            .expect_err("no scope");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    /// Without an owner the recall has no boundary — an anonymous empty roster
+    /// would be indistinguishable from "every solution owns nothing".
+    #[tokio::test]
+    async fn a_sync_without_an_owner_is_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let mut req = sync_request(
+            ProtoApplyMode::ApplyDrain,
+            Some(ProtoSnapshot::Robots(RobotRoster { robots: Vec::new() })),
+        );
+        req.fleet_id = String::new();
+        let err = grpc
+            .sync_fleet(Request::new(req))
+            .await
+            .expect_err("no owner");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    /// The catalogue guard is ADR-038's, and `SyncFleet` must not be a way
+    /// around it — a typo and an extension have to stay distinguishable on
+    /// every path that carries a declaration.
+    #[tokio::test]
+    async fn a_sync_declaring_an_unknown_capability_is_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let err = grpc
+            .sync_fleet(Request::new(sync_request(
+                ProtoApplyMode::ApplyDrain,
+                Some(ProtoSnapshot::Robots(RobotRoster {
+                    robots: vec![RobotConfig {
+                        robot_id: String::new(),
+                        serial_number: "SIM-01".to_string(),
+                        manufacturer: String::new(),
+                        capabilities: vec!["navigatoin".to_string()],
+                        capability_params: std::collections::HashMap::new(),
+                    }],
+                })),
+            )))
+            .await
+            .expect_err("unknown capability");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    /// Re-sending an unchanged roster costs a round trip and nothing else —
+    /// that is what lets a master-data save push without working out which
+    /// fleets it touched.
+    #[tokio::test]
+    async fn the_same_hash_twice_reports_no_op() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let request = || {
+            Request::new(sync_request(
+                ProtoApplyMode::ApplyDrain,
+                Some(ProtoSnapshot::Robots(RobotRoster {
+                    robots: vec![RobotConfig {
+                        robot_id: String::new(),
+                        serial_number: "SIM-01".to_string(),
+                        manufacturer: String::new(),
+                        capabilities: vec!["navigation".to_string()],
+                        capability_params: std::collections::HashMap::new(),
+                    }],
+                })),
+            ))
+        };
+        let first = grpc.sync_fleet(request()).await.expect("first").into_inner();
+        assert!(first.applied);
+        assert_eq!(first.added, 1);
+
+        let again = grpc.sync_fleet(request()).await.expect("again").into_inner();
+        assert!(!again.applied);
+        assert_eq!(again.added, 0);
     }
 
     #[tokio::test]

@@ -13,6 +13,9 @@ service FleetService {
   rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
   rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
 
+  // Master-data reconciliation while the fleet runs (ADR-039)
+  rpc SyncFleet(SyncFleetRequest) returns (SyncFleetResponse);
+
   // Mission submission
   rpc SubmitMission(SubmitMissionRequest) returns (SubmitMissionResponse);
   rpc CancelMission(CancelMissionRequest) returns (CancelMissionResponse);
@@ -84,6 +87,55 @@ message ShutdownFleetResponse {
   probe.common.MessageEnvelope envelope = 1;
   bool success = 2;
   string error_message = 3;
+}
+
+// ── Data reconciliation (ADR-039) ───────────────────────────────────
+// `InitFleet` is the lifecycle event; this is the master data catching up
+// with it, as often as the master data changes.
+
+// How a snapshot lands on a fleet that is already working.
+enum ApplyMode {
+  // Work already dispatched finishes on the old snapshot; new work uses the
+  // new one. No stop.
+  APPLY_DRAIN = 0;
+  // Stop dispatching, wait for the fleet to empty, then swap.
+  APPLY_QUIESCE = 1;
+}
+
+// Every robot this solution owns — not the site's, and not the set that can
+// be commanded right now (ADR-039 ③).
+message RobotRoster {
+  repeated RobotConfig robots = 1;
+}
+
+message SyncFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string fleet_id = 2;
+  // Content hash of this scope's snapshot; equal to the last applied one
+  // means no-op, which is what makes re-syncing free.
+  string snapshot_hash = 3;
+  ApplyMode apply_mode = 4;
+  // One request replaces exactly one scope, whole. A scope enum beside a free
+  // payload would let "robots scope carrying a world" be expressible.
+  //
+  // The other three scopes of ADR-039 ② arrive with their consumers: `world`
+  // once the fleet stops reading `WORLD_IR_PATH` from disk, `equipments` once
+  // the fleet has an equipment concept at all, `policy` once anything reads
+  // `policy_json`. Declaring them here first would put three messages nobody
+  // fills into the contract.
+  oneof snapshot {
+    RobotRoster robots = 5;
+  }
+}
+
+message SyncFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool applied = 2;              // false = same hash, nothing done
+  uint32 added = 3;
+  uint32 updated = 4;
+  uint32 removed = 5;
+  uint32 deferred = 6;           // work still running under the old snapshot
+  string error_message = 7;
 }
 
 // ── Mission ─────────────────────────────────────────────────────────

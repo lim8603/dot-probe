@@ -163,7 +163,11 @@ pub mod capability {
 ///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
 /// [`new`](Self::new) + [`add`](Self::add).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+///
+/// `PartialEq` but not `Eq`: `parameters` holds `serde_json::Value`, which has
+/// no total equality. Reconciliation needs to tell "this declaration changed"
+/// from "the fleet had never heard of it" (ADR-039 ②).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Capabilities {
     pub entries: HashSet<CapabilityId>,
