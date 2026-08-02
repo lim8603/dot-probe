@@ -35,7 +35,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use probe_order_sim_server::http::{SharedRuntime, SnapshotSource, TokenVerifier};
+use probe_order_sim_server::http::{OrderWithdrawer, SharedRuntime, SnapshotSource, TokenVerifier};
 use probe_order_sim_server::{
     CancelInjector, CancelKind, DueOrder, Journal, OrderProgress, Outcome, Publication,
     RejectionReason, ScheduleSet, SimSnapshot, StatusUpdate,
@@ -174,6 +174,78 @@ fn cancel_request(external_id: &str) -> CancelOrderRequest {
     }
 }
 
+/// Publish one due order and say what became of it.
+///
+/// The three outcomes are kept apart on purpose: *refused* is the fleet's
+/// judgement and *unreachable* is nobody's — folding them together would let a
+/// dead network read as a rejected order in the 대조 counters.
+async fn submit_one(
+    client: &mut OrderServiceClient<tonic::transport::Channel>,
+    external_id: &str,
+    name: &str,
+    due: &DueOrder,
+    elapsed_ms: u64,
+    injector: &mut CancelInjector,
+) -> Outcome {
+    match client.submit_order(submit_request(external_id, due)).await {
+        Ok(response) => {
+            let body = response.into_inner();
+            if body.success {
+                println!(
+                    "publish {external_id}: {name} — {} → {}",
+                    due.origin, due.destination
+                );
+                injector.consider(external_id, elapsed_ms);
+                Outcome::Accepted {
+                    order_id: body.order_id,
+                    state: OrderProgress::Received,
+                    reason: None,
+                    cancel_kind: None,
+                    // Not split yet — the fleet mints missions on its own tick,
+                    // and the stream tells us when it has.
+                    mission_ids: Vec::new(),
+                }
+            } else {
+                tracing::warn!("fleet refused {external_id}: {}", body.error_message);
+                Outcome::Refused {
+                    message: body.error_message,
+                }
+            }
+        }
+        // A dead fleet must not kill the simulator: the rule re-arms and the
+        // next period tries again, which is what a real MES does.
+        Err(e) => {
+            tracing::warn!("submit {external_id} failed: {e}");
+            Outcome::Unreachable {
+                message: e.to_string(),
+            }
+        }
+    }
+}
+
+/// The fleet client, as the HTTP surface sees it.
+///
+/// Cancellation has two origins — the rate dial's background noise and the
+/// operator aiming at a row — and **one path out**. Two call sites building
+/// their own request is how the same fact starts being told two ways (KB #33);
+/// the console pressing 취소 must reach the fleet exactly as the injector does.
+struct FleetWithdrawer {
+    client: OrderServiceClient<tonic::transport::Channel>,
+}
+
+#[async_trait::async_trait]
+impl probe_order_sim_server::http::OrderWithdrawer for FleetWithdrawer {
+    async fn withdraw(&self, external_id: &str) -> Result<bool, String> {
+        // Cloning is the tonic idiom: the channel is shared and cheap to clone,
+        // and `cancel_order` needs `&mut`.
+        let mut client = self.client.clone();
+        match client.cancel_order(cancel_request(external_id)).await {
+            Ok(response) => Ok(response.into_inner().accepted),
+            Err(status) => Err(status.to_string()),
+        }
+    }
+}
+
 fn envelope(correlation_id: &str) -> MessageEnvelope {
     MessageEnvelope {
         message_id: uuid::Uuid::new_v4().to_string(),
@@ -289,6 +361,7 @@ fn banner(schedules: &ScheduleSet, url: &str, rate: f64) {
 /// Start the console's read surface on `ORDER_SIM_HTTP_ADDR`.
 async fn serve_state(
     runtime: &Arc<Mutex<Runtime>>,
+    withdrawer: Arc<dyn OrderWithdrawer>,
     verifier: Arc<TokenVerifier>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let addr =
@@ -298,6 +371,7 @@ async fn serve_state(
         .map_err(|e| format!("ORDER_SIM_HTTP_ADDR `{addr}`: {e}"))?;
     let router = probe_order_sim_server::http::router(
         Arc::new(SharedRuntime(Arc::clone(runtime))),
+        withdrawer,
         verifier,
     );
 
@@ -350,6 +424,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // presents a certificate is a failure that only shows up in production.
     let channel = probe_tls::grpc::endpoint(&url)?.connect().await?;
     let mut client = OrderServiceClient::new(channel);
+    let withdrawer = Arc::new(FleetWithdrawer {
+        client: client.clone(),
+    });
     banner(&schedules, &url, rate);
     if cancel_rate > 0.0 {
         println!(
@@ -367,7 +444,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         elapsed_ms: 0,
     }));
 
-    serve_state(&runtime, verifier).await?;
+    serve_state(
+        &runtime,
+        Arc::<FleetWithdrawer>::clone(&withdrawer),
+        verifier,
+    )
+    .await?;
 
     // The fleet pushes status from here on (슬라이스 ②-b2). Spawned rather than
     // folded into the loop below: publishing and following are independent, and
@@ -396,43 +478,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         for (name, due) in due {
             published += 1;
             let external_id = format!("OSIM-{published:06}");
-            let outcome = match client
-                .submit_order(submit_request(&external_id, &due))
-                .await
-            {
-                Ok(response) => {
-                    let body = response.into_inner();
-                    if body.success {
-                        println!(
-                            "publish {external_id}: {} — {} → {}",
-                            name, due.origin, due.destination
-                        );
-                        injector.consider(&external_id, elapsed_ms);
-                        Outcome::Accepted {
-                            order_id: body.order_id,
-                            state: OrderProgress::Received,
-                            reason: None,
-                            cancel_kind: None,
-                            // Not split yet — the fleet mints missions on its
-                            // own tick, and the stream tells us when it has.
-                            mission_ids: Vec::new(),
-                        }
-                    } else {
-                        tracing::warn!("fleet refused {external_id}: {}", body.error_message);
-                        Outcome::Refused {
-                            message: body.error_message,
-                        }
-                    }
-                }
-                // A dead fleet must not kill the simulator: the rule re-arms and
-                // the next period tries again, which is what a real MES does.
-                Err(e) => {
-                    tracing::warn!("submit {external_id} failed: {e}");
-                    Outcome::Unreachable {
-                        message: e.to_string(),
-                    }
-                }
-            };
+            let outcome = submit_one(
+                &mut client,
+                &external_id,
+                &name,
+                &due,
+                elapsed_ms,
+                &mut injector,
+            )
+            .await;
             lock(&runtime).journal.record(Publication {
                 external_id,
                 schedule: name,
@@ -449,8 +503,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // waits ten polls is a cancel the fleet acts on ten polls late, and the
         // whole point of the injection is to hit a specific moment.
         for external_id in injector.due(elapsed_ms) {
-            match client.cancel_order(cancel_request(&external_id)).await {
-                Ok(_) => println!("cancel {external_id}"),
+            match withdrawer.withdraw(&external_id).await {
+                Ok(true) => println!("cancel {external_id}"),
+                // Previously this printed `cancel <id>` either way, so a
+                // withdrawal the fleet declined was reported as one it took.
+                Ok(false) => tracing::warn!("cancel {external_id}: fleet did not take it"),
                 Err(e) => tracing::warn!("cancel {external_id} failed: {e}"),
             }
         }

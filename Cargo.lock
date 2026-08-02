@@ -2179,6 +2179,7 @@ dependencies = [
 name = "probe-order-sim-server"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "jsonwebtoken",
  "probe-clock",

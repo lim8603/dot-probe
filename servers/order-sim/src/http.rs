@@ -14,23 +14,59 @@
 //! exactly as the Fleet verifies it (ADR-029). The CORS header is what lets a
 //! browser on another origin read this at all, and it is why loopback binding
 //! would not be protection: any page the operator visits can reach 127.0.0.1.
+//!
+//! ②-b2 added the control half (`POST /orders/{external_id}/cancel`) and, with
+//! it, **authorization** — until now this server verified who you were and
+//! never asked what you were allowed to do (IA-Q9).
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
 
 use crate::SimSnapshot;
 
+/// Roles allowed to read or drive the simulator (IA-Q9, Master 승인 #131).
+///
+/// Reading sits at the **same** tier as controlling, deliberately. The console
+/// hides the whole 시뮬레이션 section below this tier (`client/src/features/
+/// auth/rbac.ts`), so guarding only the control routes would leave exactly the
+/// hole IA-Q9 named: an Operator token reading the simulator directly.
+///
+/// Spelled the way the issuer spells them (`servers/solution/src/auth.rs`
+/// `ROLES`) and compared exactly. A case-insensitive compare here would be a
+/// fourth set of semantics for one fact (이월 B23).
+const SIMULATION_ROLES: [&str; 2] = ["Developer", "Administrator"];
+
 /// Anything that can produce a current snapshot — the runner's shared runtime.
 pub trait SnapshotSource: Send + Sync {
     /// Read schedules, recent publications and counters from one instant.
     fn snapshot(&self) -> SimSnapshot;
+}
+
+/// Anything that can ask the fleet to withdraw one of our orders.
+///
+/// A trait rather than the gRPC client itself, so this module stays free of
+/// tonic and proto — the same boundary [`SnapshotSource`] draws for the read
+/// side. The runner supplies the implementation.
+#[async_trait::async_trait]
+pub trait OrderWithdrawer: Send + Sync {
+    /// Ask the fleet to withdraw `external_id`.
+    ///
+    /// `Ok(true)` means the fleet queued the withdrawal for its next tick.
+    /// **The verdict is not here** — `CancelOrderResponse` carries only whether
+    /// the request was taken, because how far the order had got is decided by
+    /// the tick that acts on it and reaches us on the status stream (ADR-034).
+    /// So this answers "did the request land", and the row answers the rest.
+    ///
+    /// # Errors
+    /// The transport failure, as text, when the fleet could not be reached.
+    async fn withdraw(&self, external_id: &str) -> Result<bool, String>;
 }
 
 /// Access vs refresh. Same wire spelling as the Solution Server's `TokenType`.
@@ -52,10 +88,41 @@ enum TokenType {
 struct Claims {
     #[allow(dead_code)]
     sub: uuid::Uuid,
+    /// Carried by the issuer so authorization needs no round-trip to its DB —
+    /// which is the only reason this server can authorize at all (it has no
+    /// database, and no way to ask who this user is).
+    role: String,
     token_type: TokenType,
     /// Checked by `Validation` (`validate_exp` is on by default), not by us.
     #[allow(dead_code)]
     exp: i64,
+}
+
+/// Why a request was turned away. The two are different answers to different
+/// questions — *who are you* and *may you* — and collapsing them would tell an
+/// Operator with a perfectly good token to go and log in again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Denial {
+    /// No token, not ours, expired, or not an access token.
+    Unauthenticated,
+    /// A valid token whose role is not allowed here.
+    Forbidden,
+}
+
+impl Denial {
+    /// The response this denial becomes.
+    fn response(self) -> Response {
+        match self {
+            Self::Unauthenticated => {
+                (StatusCode::UNAUTHORIZED, "invalid or missing token").into_response()
+            }
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "the simulator requires the Developer or Administrator role",
+            )
+                .into_response(),
+        }
+    }
 }
 
 /// Verifier built once from the shared secret.
@@ -82,34 +149,59 @@ impl TokenVerifier {
     }
 
     /// Whether an `Authorization: Bearer <jwt>` header carries a valid access
-    /// token. A refresh token is a credential for minting, not for reading.
-    fn accepts(&self, headers: &HeaderMap) -> bool {
+    /// token **from a role allowed here**. A refresh token is a credential for
+    /// minting, not for reading.
+    ///
+    /// One gate for every route: a per-route tier would be a second place to
+    /// remember, and the route added next is the one that gets forgotten.
+    fn authorize(&self, headers: &HeaderMap) -> Result<(), Denial> {
         let Some(token) = headers
             .get(AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
         else {
-            return false;
+            return Err(Denial::Unauthenticated);
         };
-        decode::<Claims>(token.trim(), &self.key, &self.validation)
-            .is_ok_and(|data| data.claims.token_type == TokenType::Access)
+        let claims = decode::<Claims>(token.trim(), &self.key, &self.validation)
+            .map(|data| data.claims)
+            .map_err(|_| Denial::Unauthenticated)?;
+        if claims.token_type != TokenType::Access {
+            return Err(Denial::Unauthenticated);
+        }
+        if !SIMULATION_ROLES.contains(&claims.role.as_str()) {
+            return Err(Denial::Forbidden);
+        }
+        Ok(())
     }
 }
 
 #[derive(Clone)]
 struct AppState {
     source: Arc<dyn SnapshotSource>,
+    withdrawer: Arc<dyn OrderWithdrawer>,
     verifier: Arc<TokenVerifier>,
 }
 
-/// Build the router exposing `GET /state`.
+/// Build the router: `GET /state` and `POST /orders/{external_id}/cancel`.
 ///
 /// `verifier` is a required argument rather than an `Option` so there is no
 /// code path — production or test — that serves this unauthenticated.
-pub fn router(source: Arc<dyn SnapshotSource>, verifier: Arc<TokenVerifier>) -> Router {
+pub fn router(
+    source: Arc<dyn SnapshotSource>,
+    withdrawer: Arc<dyn OrderWithdrawer>,
+    verifier: Arc<TokenVerifier>,
+) -> Router {
     Router::new()
         .route("/state", get(state_handler).options(preflight))
-        .with_state(AppState { source, verifier })
+        .route(
+            "/orders/{external_id}/cancel",
+            post(cancel_handler).options(preflight),
+        )
+        .with_state(AppState {
+            source,
+            withdrawer,
+            verifier,
+        })
 }
 
 /// `*` is safe here: the credential is an explicit bearer header, never a
@@ -129,7 +221,7 @@ async fn preflight() -> Response {
     let headers = response.headers_mut();
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
-        axum::http::HeaderValue::from_static("GET, OPTIONS"),
+        axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
     );
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -139,10 +231,59 @@ async fn preflight() -> Response {
 }
 
 async fn state_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !state.verifier.accepts(&headers) {
-        return with_cors((StatusCode::UNAUTHORIZED, "invalid or missing token").into_response());
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
     }
     with_cors(axum::Json(state.source.snapshot()).into_response())
+}
+
+/// Withdraw one published order — the **aimed** half of cancellation (브리프
+/// §2.4.1). The rate dial is background noise; this is the half that can verify
+/// "does the fleet handle a withdrawal mid-flight", because it can be pointed
+/// at a specific row and reproduced.
+///
+/// The id is **not** checked against our journal first: our display ring is
+/// capped, so an order older than the window would be refused for being *old*
+/// rather than for being *unknown* — counting a truncated window says
+/// "아직 아니다", never "없다" (KB #48).
+///
+/// What that leaves is worth saying plainly, because the status code alone
+/// invites the wrong reading: **the fleet does not judge this request either.**
+/// `CancelOrder` queues it for the next tick and answers `accepted: true`
+/// unconditionally (`servers/fleet/src/serve.rs`, by ADR-034 — judging at RPC
+/// time would read a world one tick stale). So nobody, at any layer, tells the
+/// caller whether an order with that id was cancellable. 202 means *the request
+/// landed*, and the row is where the answer shows up.
+async fn cancel_handler(
+    State(state): State<AppState>,
+    Path(external_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let response = match state.withdrawer.withdraw(&external_id).await {
+        // Accepted, not done: the fleet acts on its next tick and the outcome
+        // arrives on the status stream. Saying "cancelled" here would be a
+        // second, earlier, and sometimes wrong answer to the row's question.
+        Ok(true) => (StatusCode::ACCEPTED, "withdrawal queued").into_response(),
+        // Unreachable against today's fleet — kept because `accepted` is a
+        // contract field and a build that starts sending `false` must not be
+        // read as success. It is **not** a path this slice verified, and no
+        // screen state should be designed around it firing.
+        Ok(false) => (
+            StatusCode::CONFLICT,
+            "the fleet did not take the withdrawal",
+        )
+            .into_response(),
+        // Never swallow this: an operator who pressed 취소 and got a quiet 202
+        // would go on believing the order was withdrawn (#125·#130).
+        Err(message) => {
+            tracing::warn!("cancel {external_id} failed: {message}");
+            (StatusCode::BAD_GATEWAY, message).into_response()
+        }
+    };
+    with_cors(response)
 }
 
 /// The runner's shared state behind the lock the HTTP task and the publish loop
@@ -182,7 +323,10 @@ mod tests {
         exp: i64,
     }
 
-    fn token(token_type: &'static str, expires_in_secs: i64) -> String {
+    /// A token for `role`. The spelling matters — it is the issuer's
+    /// (`servers/solution/src/auth.rs` `ROLES`), and this fixture carried
+    /// `"developer"` while nothing read the field.
+    fn token_as(role: &str, token_type: &'static str, expires_in_secs: i64) -> String {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("after epoch")
@@ -192,7 +336,7 @@ mod tests {
             &Header::default(),
             &TestClaims {
                 sub: "00000000-0000-0000-0000-000000000001".to_string(),
-                role: "developer".to_string(),
+                role: role.to_string(),
                 token_type,
                 exp: now + expires_in_secs,
             },
@@ -201,45 +345,107 @@ mod tests {
         .expect("encode")
     }
 
+    fn token(token_type: &'static str, expires_in_secs: i64) -> String {
+        token_as("Developer", token_type, expires_in_secs)
+    }
+
     fn headers(value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, value.parse().expect("header value"));
         headers
     }
 
+    fn verdict(secret: &[u8], header: &str) -> Result<(), Denial> {
+        TokenVerifier::from_secret(secret).authorize(&headers(header))
+    }
+
     #[test]
     fn a_valid_access_token_is_accepted() {
-        let verifier = TokenVerifier::from_secret(SECRET);
-        assert!(verifier.accepts(&headers(&format!("Bearer {}", token("access", 300)))));
+        assert_eq!(
+            verdict(SECRET, &format!("Bearer {}", token("access", 300))),
+            Ok(())
+        );
+    }
+
+    /// Both allowed roles really are allowed — without this the suite would
+    /// still pass if the list held only the one the other tests use.
+    #[test]
+    fn every_permitted_role_is_accepted() {
+        for role in SIMULATION_ROLES {
+            assert_eq!(
+                verdict(SECRET, &format!("Bearer {}", token_as(role, "access", 300))),
+                Ok(()),
+                "{role} should be allowed"
+            );
+        }
+    }
+
+    /// The IA-Q9 case: a perfectly valid token from a role that may not drive
+    /// the simulator. **403, not 401** — telling an Operator to log in again
+    /// sends them round a loop that cannot succeed.
+    #[test]
+    fn a_role_outside_the_tier_is_forbidden() {
+        for role in ["Operator", "Manager"] {
+            assert_eq!(
+                verdict(SECRET, &format!("Bearer {}", token_as(role, "access", 300))),
+                Err(Denial::Forbidden),
+                "{role} should be refused"
+            );
+        }
+    }
+
+    /// Roles are compared exactly, as the issuer writes them. Spelled loosely
+    /// here, the three copies of this check drift apart in silence (이월 B23).
+    #[test]
+    fn a_role_in_the_wrong_case_is_forbidden() {
+        assert_eq!(
+            verdict(
+                SECRET,
+                &format!("Bearer {}", token_as("developer", "access", 300))
+            ),
+            Err(Denial::Forbidden)
+        );
     }
 
     /// The guard that matters: no header must never fall through to the data.
     #[test]
     fn a_request_without_a_token_is_refused() {
         let verifier = TokenVerifier::from_secret(SECRET);
-        assert!(!verifier.accepts(&HeaderMap::new()));
-        assert!(!verifier.accepts(&headers("Bearer")));
-        assert!(!verifier.accepts(&headers("Basic abc")));
+        assert_eq!(
+            verifier.authorize(&HeaderMap::new()),
+            Err(Denial::Unauthenticated)
+        );
+        assert_eq!(verdict(SECRET, "Bearer"), Err(Denial::Unauthenticated));
+        assert_eq!(verdict(SECRET, "Basic abc"), Err(Denial::Unauthenticated));
     }
 
     /// A refresh token is a credential for minting, not for reading.
     #[test]
     fn a_refresh_token_is_refused() {
-        let verifier = TokenVerifier::from_secret(SECRET);
-        assert!(!verifier.accepts(&headers(&format!("Bearer {}", token("refresh", 300)))));
+        assert_eq!(
+            verdict(SECRET, &format!("Bearer {}", token("refresh", 300))),
+            Err(Denial::Unauthenticated)
+        );
     }
 
     #[test]
     fn an_expired_token_is_refused() {
-        let verifier = TokenVerifier::from_secret(SECRET);
-        assert!(!verifier.accepts(&headers(&format!("Bearer {}", token("access", -300)))));
+        assert_eq!(
+            verdict(SECRET, &format!("Bearer {}", token("access", -300))),
+            Err(Denial::Unauthenticated)
+        );
     }
 
     /// A token minted with someone else's secret is not ours.
     #[test]
     fn a_foreign_signature_is_refused() {
-        let verifier = TokenVerifier::from_secret(b"a-different-secret");
-        assert!(!verifier.accepts(&headers(&format!("Bearer {}", token("access", 300)))));
+        assert_eq!(
+            verdict(
+                b"a-different-secret",
+                &format!("Bearer {}", token("access", 300))
+            ),
+            Err(Denial::Unauthenticated)
+        );
     }
 
     /// Same token set as the Fleet's verifier — a payload the Fleet would
@@ -260,7 +466,9 @@ mod tests {
             &EncodingKey::from_secret(SECRET),
         )
         .expect("encode");
-        let verifier = TokenVerifier::from_secret(SECRET);
-        assert!(!verifier.accepts(&headers(&format!("Bearer {thin}"))));
+        assert_eq!(
+            verdict(SECRET, &format!("Bearer {thin}")),
+            Err(Denial::Unauthenticated)
+        );
     }
 }
