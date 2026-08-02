@@ -17,7 +17,7 @@ import { STORAGE_STATE } from './e2e/helpers';
  * # 공개키를 써야 한다(쌍인 개인키는 해당 spec 에 포함 — 테스트 전용).
  * # 다른 키면 성공 경로만 자동 skip 된다.
  * $env:OTA_PUBLIC_KEY = "032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4"
- * cargo run -p probe-solution-server --bin solution-serve-test --features test-support
+ * cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext
  * # 3) E2E
  * npm run e2e
  * ```

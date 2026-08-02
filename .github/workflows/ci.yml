@@ -60,11 +60,28 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The `serve` features carry the gRPC and WebSocket edges — the code that
+      # actually ships — and they are off by default because they need protoc.
+      # `--workspace` therefore never compiles them, so nothing here had ever
+      # looked at servers/fleet/src/serve.rs: it was sitting on an unused import
+      # and four clippy errors when #129 first ran the lint by hand. Same shape
+      # as the two weeks of red CI in #128 — a gate that does not reach the code
+      # reports green about code it never saw.
+      - name: Clippy (server edges)
+        run: |
+          cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings
+          cargo clippy -p probe-order-sim-server --features serve --all-targets -- -D warnings
+
       - name: Build
         run: cargo build --workspace
 
       - name: Test
         run: cargo test --workspace
+
+      - name: Test (server edges)
+        run: |
+          cargo test -p probe-fleet-server --features serve
+          cargo test -p probe-order-sim-server --features serve
 
   # ── WASM ──────��────────────────────────────────────────────────────
   wasm:

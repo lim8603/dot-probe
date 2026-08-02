@@ -40,7 +40,7 @@ setup('테스트 지원 강제 삭제 경로 확인', async ({ request }) => {
       'Solution 서버에 test-support 강제 삭제 경로가 없다.',
       '이 경로 없이 E2E 를 돌리면 만들어진 데이터가 개발 DB 에 그대로 남는다.',
       '',
-      '  cargo run -p probe-solution-server --bin solution-serve-test --features test-support',
+      '  cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext',
       '',
       '`solution-serve` 가 아니라 `solution-serve-test` 다 — 전자는 출하 바이너리라 이 경로가 없다.',
     ].join('\n'),
