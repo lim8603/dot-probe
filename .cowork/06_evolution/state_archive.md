@@ -1349,3 +1349,10 @@
 
 〔직전 #127〕 플릿 정합 축 신설 + 실환경 검증 종결. `SyncFleet` 계약이 서고(ADR-039 +Amendment), 조용히 죽던 오더가 사유와 함께 거부되며(F1), 남의 로봇이 남의 솔루션을 막지 않는다(F2 절반). 게이트 = clippy 0 · workspace **1995** · fleet **133**.
 
+
+
+## #131 마무리 하베스트 이관분
+
+> `project_state.md` 활성 Task 셀에서 최근 3세션(#131·#130·#129) 초과분을 원문 이관 (R1).
+
+〔직전 #128〕 **B12 robots scope 구현 완료(ADR-039 이행 + Amendment 2).** `SyncFleet` RPC 신설 · `InitFleet`/`SyncFleet` 이 **적용 코드 한 벌** 공유 · **주인별 전체 스냅샷 + 해시 no-op + 회수** · 저장 트리거 3축 + **`POST /solutions/{id}/sync-fleet`**(F2 나머지 절반 종결). **구현이 ADR 에 ⑨⑩ 을 더했다** — 전체 교체에는 **주인**이 붙어야 하고(실환경에 `robot_assignments: []` 인 `Running(Live)` 가 이미 있었다), 회수는 **선언 회수**이지 등록 해제가 아니다(③ 네 번째 행). Master 승인 3건이 경계를 그었다(oneof=robots만 · QUIESCE=명시 거절 · 트리거=3축 자동+명시 재시도). 검증 = clippy 0 · workspace **2001** · fleet **143** · 실환경 재시작 0회. 상세 = session_2026-08-02_003.md. 
