@@ -25,6 +25,13 @@ export type OrderOutcome =
        * 로봇 위에 있다는 뜻이고, `before_start` 는 출발지에 그대로라는 뜻이다.
        */
       cancel_kind?: CancelKind;
+      /**
+       * 이 오더가 갈라진 미션들(이월 B25). 플릿이 아직 변환하지 않았으면 없다.
+       *
+       * 개수만이 아니라 **id** 인 이유 — `partially_completed` 를 받았을 때
+       * 상위가 묻는 것은 "몇 개였나"가 아니라 "**어느 구간**이 남았나"다.
+       */
+      mission_ids?: string[];
     };
 
 /** 취소 시점 구분 — 판정은 플릿이 한다(우리는 우리 발신 시각만 안다). */

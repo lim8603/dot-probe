@@ -67,6 +67,7 @@
     "before_start": "Cancelled before dispatch",
     "in_flight": "Cancelled while carrying"
   },
+  "missionCount": "{{count}} missions",
   "reasons": {
     "title": "By rejection reason",
     "destination_unavailable": "Destination unavailable",

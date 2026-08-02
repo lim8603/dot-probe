@@ -67,6 +67,7 @@
     "before_start": "배차 전 취소",
     "in_flight": "운반 중 취소"
   },
+  "missionCount": "미션 {{count}}건",
   "reasons": {
     "title": "거부 사유별",
     "destination_unavailable": "목적지 사용 불가",

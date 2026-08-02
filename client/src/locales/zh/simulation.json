@@ -67,6 +67,7 @@
     "before_start": "派车前取消",
     "in_flight": "运输中取消"
   },
+  "missionCount": "{{count}} 个任务",
   "reasons": {
     "title": "拒绝原因分布",
     "destination_unavailable": "目的地不可用",

@@ -435,12 +435,17 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
           ? t(`cancelKind.${outcome.cancel_kind}`)
           : undefined;
   const hint = outcome.kind === 'accepted' ? undefined : outcome.message;
+  // 몇 개의 작업으로 갈라졌는지는 상위가 물어볼 수 있게 된 첫 사실이다(B25).
+  // 하나짜리는 적지 않는다 — 대부분이 그렇고, 그러면 숫자가 정보가 아니라
+  // 배경이 된다. 눈에 띄어야 하는 것은 **한 오더가 여러 구간으로 갈라진 경우**다.
+  const legs = outcome.kind === 'accepted' ? (outcome.mission_ids?.length ?? 0) : 0;
   const label = (
     <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
       <Icon sx={{ fontSize: 15, color: `${tone}.main` }} />
       <Typography sx={{ fontSize: 12 }}>
         {t(RESULT_LABEL[key])}
         {rejection && ` · ${rejection}`}
+        {legs > 1 && ` · ${t('missionCount', { count: legs })}`}
       </Typography>
     </Stack>
   );
