@@ -75,6 +75,9 @@ probe-world = { path = "../../core/probe-world" }
 # `Capabilities` type that adapters report, so master data validates against the
 # same list the Fleet allocates on — three copies would meet only by spelling.
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+# Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
+probe-proto = { path = "../../proto/probe-proto" }
+tonic = { workspace = true }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
 

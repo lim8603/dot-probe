@@ -15,6 +15,7 @@ pub mod cad;
 pub mod config;
 pub mod entities;
 pub mod error;
+pub mod fleet_client;
 pub mod openapi;
 pub mod page;
 pub mod serve;

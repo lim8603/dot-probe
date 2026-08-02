@@ -429,6 +429,17 @@ async fn start(
     )
     .await?;
     tx.commit().await?;
+
+    // Starting the solution is what starts the fleet, so the robots the
+    // operator declared go with it (ADR-038). After the commit: a fleet that
+    // learned robots for a start that then failed is worse than one told twice
+    // — `InitFleet` is idempotent, a phantom commissioning is not.
+    match crate::fleet_client::commission_robots(&state.pool, id).await {
+        Ok(Some(count)) => tracing::info!(solution = %id, count, "commissioned robots"),
+        Ok(None) => {}
+        Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
+    }
+
     // Transitions bump `version`, so the response carries the fresh ETag —
     // without it the client's optimistic-lock cache went stale after every
     // start/stop/profile change (#093 Sage, TASK-154 ⑥).
