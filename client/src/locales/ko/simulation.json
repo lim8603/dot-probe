@@ -10,7 +10,13 @@
     "singleInstance": "오더 시뮬레이션",
     "elapsed": "경과",
     "speed": "시뮬 배속",
-    "nextDue": "다음 발행"
+    "nextDue": "다음 발행",
+    "running": "실행 중",
+    "stopped": "정지됨",
+    "start": "시작",
+    "stop": "정지",
+    "reset": "리셋",
+    "controlFailed": "제어 요청이 실패했습니다"
   },
   "reconcile": {
     "title": "대조",

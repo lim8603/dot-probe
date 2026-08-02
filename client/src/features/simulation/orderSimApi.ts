@@ -28,6 +28,32 @@ export async function fetchSimState(url: string, token: string): Promise<SimSnap
   return (await response.json()) as SimSnapshot;
 }
 
+/** 실행 바가 할 수 있는 것 — 서버 `Control` 과 같은 어휘. */
+export type SimControl = 'start' | 'stop' | 'reset';
+
+/**
+ * 시작/정지/리셋(제어 API ②-b2, 시안 실행 바).
+ *
+ * 응답은 **적용됐다는 것만** 말한다(204). 지금 상태가 무엇인지는 이미 폴링 중인
+ * `/state` 가 답하므로, 여기서 스냅샷을 돌려주면 같은 사실의 **곧 낡을 사본**이
+ * 하나 더 생긴다.
+ *
+ * @throws `orderSim:<status>` — 403(권한) · 404(모르는 동작) · 그 외.
+ */
+export async function controlSim(
+  url: string,
+  token: string,
+  action: SimControl,
+): Promise<void> {
+  const response = await fetch(`${url}/control/${action}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`orderSim:${response.status}`);
+  }
+}
+
 /**
  * 지목형 취소 — 최근 발행의 한 줄을 골라 물린다(브리프 §2.4.1).
  *

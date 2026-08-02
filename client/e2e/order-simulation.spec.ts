@@ -15,6 +15,7 @@ const sim = JSON.parse(
   result: Record<string, string>;
   reasons: Record<string, string>;
   cancelKind: Record<string, string>;
+  runBar: Record<string, string>;
 };
 
 const common = JSON.parse(
@@ -35,6 +36,7 @@ const common = JSON.parse(
 function snapshot() {
   const now = Date.UTC(2026, 7, 1, 9, 0, 0);
   return {
+    running: true,
     rate: 10,
     elapsed_ms: 905_250,
     wall_time_ms: now,
@@ -169,7 +171,7 @@ function snapshot() {
 }
 
 /** `GET /state` 를 가로챈다. `fail` 이면 시뮬레이터가 죽은 상황을 흉내낸다. */
-async function stubOrderSim(page: Page, options: { fail?: boolean } = {}) {
+async function stubOrderSim(page: Page, options: { fail?: boolean; running?: boolean } = {}) {
   await page.route('**/state', (route) => {
     // Authorization 헤더가 preflight 를 유발한다 — 실서버의 OPTIONS 응답과
     // 같은 모양이라야 GET 이 브라우저를 통과한다.
@@ -188,7 +190,7 @@ async function stubOrderSim(page: Page, options: { fail?: boolean } = {}) {
       status: 200,
       headers: { 'access-control-allow-origin': '*' },
       contentType: 'application/json',
-      body: JSON.stringify(snapshot()),
+      body: JSON.stringify({ ...snapshot(), running: options.running ?? true }),
     });
   });
 }
@@ -369,4 +371,39 @@ test.describe('시뮬레이션 섹션 — RBAC', () => {
     await page.goto('/simulation/orders');
     await expect(page.getByText(sim.schedules.title, { exact: true })).toHaveCount(0);
   });
+});
+
+/**
+ * 실행 바 제어 (②-b2 슬라이스 2).
+ *
+ * **실 시뮬레이터를 건드리지 않는다** — 여기서 정지를 눌러 두면 뒤따르는 spec 이
+ * 멈춘 시뮬레이터를 보게 되고, 실패한 실행은 그 상태를 그대로 남긴다. 상태는
+ * 스텁이 정하고, 이 spec 이 고정하는 것은 **그 상태가 화면에서 무엇이 되는가**다.
+ */
+test('오더 시뮬 실행 바 — 연결과 실행은 다른 칩이고, 지금 가능한 것만 버튼으로 선다', async ({
+  page,
+}) => {
+  await stubOrderSim(page, { running: true });
+  await page.goto('/simulation/orders');
+
+  // 연결과 실행은 **다른 사실**이다 — 둘 다 보여야 "죽은 건가 멈춘 건가"를 가른다.
+  await expect(page.getByText(sim.conn.live, { exact: true })).toBeVisible();
+  await expect(page.getByText(sim.runBar.running, { exact: true })).toBeVisible();
+  // 실행 중이면 정지만 있고 시작은 없다 — 가능한 것이 곧 지금 상태다.
+  await expect(page.getByRole('button', { name: sim.runBar.stop, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: sim.runBar.start, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeVisible();
+});
+
+test('오더 시뮬 실행 바 — 정지된 시뮬레이터는 정지됐다고 말하고 시작을 내민다', async ({
+  page,
+}) => {
+  await stubOrderSim(page, { running: false });
+  await page.goto('/simulation/orders');
+
+  // 정지는 **연결 끊김이 아니다** — 연결 칩은 그대로 살아 있어야 한다.
+  await expect(page.getByText(sim.conn.live, { exact: true })).toBeVisible();
+  await expect(page.getByText(sim.runBar.stopped, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: sim.runBar.start, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: sim.runBar.stop, exact: true })).toHaveCount(0);
 });

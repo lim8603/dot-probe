@@ -10,7 +10,13 @@
     "singleInstance": "Order Simulation",
     "elapsed": "Elapsed",
     "speed": "Sim speed",
-    "nextDue": "Next publish"
+    "nextDue": "Next publish",
+    "running": "Running",
+    "stopped": "Stopped",
+    "start": "Start",
+    "stop": "Stop",
+    "reset": "Reset",
+    "controlFailed": "Control request failed"
   },
   "reconcile": {
     "title": "Reconciliation",

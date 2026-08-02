@@ -10,7 +10,13 @@
     "singleInstance": "订单仿真",
     "elapsed": "已运行",
     "speed": "仿真倍速",
-    "nextDue": "下次发布"
+    "nextDue": "下次发布",
+    "running": "运行中",
+    "stopped": "已停止",
+    "start": "开始",
+    "stop": "停止",
+    "reset": "重置",
+    "controlFailed": "控制请求失败"
   },
   "reconcile": {
     "title": "对照",

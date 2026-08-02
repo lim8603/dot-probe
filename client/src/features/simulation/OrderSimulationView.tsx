@@ -1,5 +1,6 @@
 import {
   Box,
+  Button,
   Chip,
   Divider,
   IconButton,
@@ -24,7 +25,13 @@ import {
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import { localClock } from '../fleet/fleetRewind';
-import { useOrderSim, useWithdraw, type OrderSimState, type WithdrawError } from './useOrderSim';
+import {
+  useOrderSim,
+  useRunControl,
+  useWithdraw,
+  type OrderSimState,
+  type WithdrawError,
+} from './useOrderSim';
 import {
   countdown,
   inFlight,
@@ -69,9 +76,10 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
 /**
  * 오더 시뮬레이션 뷰 (TASK-066 ②-a — 시안 `OrderSimulation.dc.html`).
  *
- * **읽기 전용 표면**이다. 슬라이스 ①이 만든 것은 발행 경로이고 ②-a 가 조회
- * 경로를 붙였다 — 제어(시작/정지·예약 편집·주입)는 아직 계약이 없으므로 그리지
- * 않는다. 값이 없는 자리는 0 이 아니라 **계약 부재**로 말한다(#113 A8).
+ * 슬라이스 ①이 발행 경로를, ②-a 가 조회 경로를 만들었고 **②-b2 가 제어를
+ * 붙였다** — 실행 바의 시작/정지/리셋과 최근 발행의 지목형 취소. 아직 없는 것은
+ * **예약 편집**(런타임 편집분을 어디에 둘지가 선결)이다. 값이 없는 자리는 0 이
+ * 아니라 **계약 부재**로 말한다(#113 A8).
  */
 export default function OrderSimulationView() {
   const { t } = useTranslation(['simulation', 'common']);
@@ -126,6 +134,7 @@ function RunBar({
   error: OrderSimState['error'];
 }) {
   const { t } = useTranslation('simulation');
+  const { busy, failed, send } = useRunControl();
   const nextMs = nextDueWallMs(snapshot.schedules, snapshot.rate);
   // 만료된 토큰과 죽은 시뮬레이터는 **다른 문제**다 — 하나는 새로고침으로
   // 풀리고 하나는 프로세스를 봐야 한다. 한 문구로 합치면 엉뚱한 데를 뒤진다.
@@ -141,6 +150,14 @@ function RunBar({
           icon={error ? <UnreachableIcon /> : undefined}
           label={t(connLabel)}
         />
+        {/* 연결과 **다른 칩**이다 — 숫자가 안 늘 때 시뮬레이터가 죽은 것과 내가
+            멈춘 것은 다음 수가 다르다. 한 칩에 합치면 그 둘이 섞인다. */}
+        <Chip
+          size="small"
+          color={snapshot.running ? 'success' : 'warning'}
+          variant="outlined"
+          label={t(snapshot.running ? 'runBar.running' : 'runBar.stopped')}
+        />
         {/* 시뮬레이터 선택 — 오늘 뜨는 것은 하나뿐이다. `ORDER_SIM_URL` 은 상수
             하나이고, 여러 줄이 뜨려면 Solution↔Fleet 라이프사이클이 먼저 선다. */}
         <Field label={t('runBar.simulator')} value={t('runBar.singleInstance')} />
@@ -150,6 +167,27 @@ function RunBar({
           label={t('runBar.nextDue')}
           value={nextMs === null ? '—' : countdown(nextMs)}
         />
+        {/* 시작과 정지를 **동시에 두지 않는다** — 지금 무엇이 가능한지가 곧 지금
+            무슨 상태인지다. 배속은 여기 없다: 로봇 시뮬과 **시계를 공유**하므로
+            이 화면 전용 다이얼처럼 그리면 거짓말이 된다(브리프 §2.2). */}
+        <Stack direction="row" sx={{ gap: 0.5, ml: 'auto' }}>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={busy}
+            onClick={() => send(snapshot.running ? 'stop' : 'start')}
+          >
+            {t(snapshot.running ? 'runBar.stop' : 'runBar.start')}
+          </Button>
+          <Button size="small" disabled={busy} onClick={() => send('reset')}>
+            {t('runBar.reset')}
+          </Button>
+        </Stack>
+        {failed && (
+          <Typography sx={{ fontSize: 12, color: 'error.main' }}>
+            {t('runBar.controlFailed')}
+          </Typography>
+        )}
       </Stack>
     </Paper>
   );

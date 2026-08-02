@@ -117,6 +117,13 @@ export interface Tally {
 export type RejectionTally = Record<RejectionReason, number>;
 
 export interface SimSnapshot {
+  /**
+   * 발행 루프가 지금 돌고 있는가(제어 API ②-b2).
+   *
+   * 연결 여부와 **다른 사실**이다 — 숫자가 안 늘 때 *시뮬레이터가 죽은 것*과
+   * *내가 멈춘 것*은 다음 수가 다르므로 화면이 갈라 말해야 한다.
+   */
+  running: boolean;
   rate: number;
   /** 이번 실행이 일부러 취소하는 비율(0 = 없음). */
   cancel_rate: number;

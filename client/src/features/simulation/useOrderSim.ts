@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../../app/hooks';
-import { ORDER_SIM_URL, cancelSimOrder, fetchSimState } from './orderSimApi';
+import { ORDER_SIM_URL, cancelSimOrder, controlSim, fetchSimState } from './orderSimApi';
+import type { SimControl } from './orderSimApi';
 import type { SimSnapshot } from './orderSimTypes';
 
 /** 폴링 주기. 예약 카운트다운이 초 단위라 그보다 촘촘할 이유가 없다. */
@@ -61,6 +62,44 @@ export function useOrderSim(): OrderSimState {
   }, [poll]);
 
   return { snapshot, error, loading };
+}
+
+export interface RunControlState {
+  /** 응답을 기다리는 중 — 버튼을 잠근다. */
+  busy: boolean;
+  /** 마지막 시도가 실패했다(권한 등). */
+  failed: boolean;
+  send: (action: SimControl) => void;
+}
+
+/**
+ * 실행 바 제어(시작/정지/리셋).
+ *
+ * 취소와 같은 규율 — **낙관적으로 상태를 바꾸지 않는다.** 지금 도는지는 `/state`
+ * 가 답하고 다음 폴링(1초)에 들어온다. 여기서 미리 `running` 을 뒤집으면, 서버가
+ * 실제로 못 받은 경우 화면만 정지했다고 말한다.
+ *
+ * 대신 **응답을 기다리는 동안 버튼을 잠근다** — 눌렀는지 아닌지 모르는 1초가
+ * 이 버튼에서 가장 나쁜 구간이다.
+ */
+export function useRunControl(): RunControlState {
+  const token = useAppSelector((s) => s.auth.token);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const send = useCallback(
+    (action: SimControl) => {
+      if (!token) return;
+      setBusy(true);
+      setFailed(false);
+      void controlSim(ORDER_SIM_URL, token, action)
+        .catch(() => setFailed(true))
+        .finally(() => setBusy(false));
+    },
+    [token],
+  );
+
+  return { busy, failed, send };
 }
 
 /**
