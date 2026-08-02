@@ -324,6 +324,34 @@ rewind buffer. Redis itself goes as far as host RAM allows, but this layer is
 the *recent* window; day-scale history belongs to the TimescaleDB layer
 (ADR-003 layer 3), not a bigger buffer.
 
+## Security scanning & SBOM (B29, ADR-040)
+
+의존성 취약점 감시와 부품표 생성. **CI 와 로컬이 같은 스크립트를 실행한다** — 둘이 다른
+일을 하면 한쪽이 몇 주 동안 거짓말을 해도 아무도 모른다(#128).
+
+선행 조건 (1회):
+
+```bash
+cargo install --locked cargo-audit cargo-cyclonedx
+cd client && npm ci        # @cyclonedx/cyclonedx-npm 이 devDependency 로 고정돼 있다
+```
+
+실행 (리포 루트):
+
+```bash
+cargo audit                       # .cargo/audit.toml 의 판정을 자동 적용
+node deploy/audit-npm.mjs         # npm 판정 목록 적용
+node deploy/audit-npm.mjs --raw   # 면제 없이 전량 — 새 권고를 분류할 때
+node deploy/generate-sbom.mjs     # 부품표 → sbom/ (gitignore)
+```
+
+- **부품표는 커밋하지 않는다.** 정본은 CI(Linux)가 릴리즈마다 만드는 아티팩트다 —
+  대상 플랫폼이 목록을 바꾸므로 개발자의 Windows 실행본은 확인용이다.
+- **면제를 늘리려면 근거를 먼저 적는다** — `.cowork/04_implementation/vulnerability_management.md` §4
+  에 무효화 조건·재검토 기한과 함께 올린 뒤 `.cargo/audit.toml` / `audit-npm.mjs` 를 고친다.
+- 게이트는 비대칭이다: **스케줄 실행(매일 03:00 UTC)이 막고, PR·push 는 요약에만 적는다**
+  (`.github/workflows/security.yml`).
+
 ## Teardown
 
 ```bash
