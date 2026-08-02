@@ -2,6 +2,7 @@
 //! exposing a `routes()` Router with list/get/create/update/delete handlers.
 
 pub mod audit;
+pub mod capabilities;
 pub mod equipment_types;
 pub mod equipments;
 pub mod job_templates;

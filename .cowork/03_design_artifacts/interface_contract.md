@@ -587,8 +587,7 @@ message SubmitOrderRequest {
   string dest_zone_id = 4;
   string payload_type = 5;
   OrderPriority priority = 6;
-  reserved 7;                    // 구 extra_params — ADR-036 으로 결번
-  string extra_json = 8;         // 상위의 불투명 JSON 오브젝트 (ADR-036)
+  string extra_json = 7;         // 상위의 불투명 JSON 오브젝트 (ADR-036, 구 extra_params 자리)
 }
 
 enum OrderPriority {

@@ -26,6 +26,38 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// One unit of work in an order's sequence (ADR-037).
+///
+/// VDA5050 action names: `task_type` goes to the adapter unchanged, so our own
+/// words would mean translating and shipping actions no vendor knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostStepKind {
+    Move,
+    Pick,
+    Drop,
+}
+
+/// One step of an order's job sequence: what, and where (ADR-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HostOrderStep {
+    pub kind: HostStepKind,
+    /// Route-node or zone id.
+    pub target: String,
+}
+
+impl HostOrderStep {
+    /// A step of `kind` at `target`.
+    #[must_use]
+    pub fn new(kind: HostStepKind, target: impl Into<String>) -> Self {
+        Self {
+            kind,
+            target: target.into(),
+        }
+    }
+}
+
 /// One order handed down by an upstream system.
 ///
 /// Deliberately **thin** (ADR-021: `Order` is a trigger, not a plan). It says
@@ -37,9 +69,7 @@ use uuid::Uuid;
 /// instruction pack) add fields here without breaking implementors
 /// (TASK-066 슬라이스 ②).
 ///
-/// No `Eq`: [`extra_json`](Self::extra_json) holds arbitrary JSON, and
-/// `serde_json::Value` is only `PartialEq` (floats). `Task` and `MissionSpec`
-/// have carried the same constraint since they gained JSON fields.
+/// No `Eq`: `serde_json::Value` is only `PartialEq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HostOrder {
@@ -57,16 +87,14 @@ pub struct HostOrder {
     pub payload_type: String,
     /// Priority — higher values are more urgent.
     pub priority: u32,
-    /// Whatever the upstream needs the robot to know and we do not model — a
-    /// lift height, a recipe id, a lot number (ADR-036).
-    ///
-    /// A JSON **object**, carried verbatim: the Fleet reads none of its keys,
-    /// neither for admission nor for routing. Modelling these as typed fields
-    /// would grow the contract once per site and leave every field `None`
-    /// everywhere else, which is the coupling this slot exists to avoid.
-    ///
-    /// `None` is the ordinary case — most upstreams send nothing.
+    /// The upstream's own data, a JSON object carried verbatim (ADR-036).
+    /// The Fleet reads none of its keys — not to admit, not to route.
     pub extra_json: Option<serde_json::Value>,
+    /// Job sequence, if the upstream dictates one (ADR-037). Empty = 발행 모드
+    /// A, planned as `[Move(origin), Move(destination)]`.
+    ///
+    /// Typed where `extra_json` is opaque: we execute this, we never read that.
+    pub steps: Vec<HostOrderStep>,
 }
 
 impl HostOrder {
@@ -85,6 +113,7 @@ impl HostOrder {
             payload_type: payload_type.into(),
             priority: 0,
             extra_json: None,
+            steps: Vec::new(),
         }
     }
 
@@ -99,6 +128,13 @@ impl HostOrder {
     #[must_use]
     pub fn with_extra_json(mut self, extra: serde_json::Value) -> Self {
         self.extra_json = Some(extra);
+        self
+    }
+
+    /// Dictate the job sequence rather than leaving it to 발행 모드 A.
+    #[must_use]
+    pub fn with_steps(mut self, steps: Vec<HostOrderStep>) -> Self {
+        self.steps = steps;
         self
     }
 }
@@ -337,8 +373,6 @@ mod tests {
         assert_eq!(order.with_priority(7).priority, 7);
     }
 
-    /// Most upstreams send nothing, so the absence has to be the default —
-    /// an empty object would make "sent nothing" and "sent `{}`" the same.
     #[test]
     fn extra_data_is_absent_unless_the_upstream_sent_some() {
         let order = HostOrder::new("MES-1", "DOCK-1", "RACK-9", "pallet");
@@ -351,9 +385,7 @@ mod tests {
         );
     }
 
-    /// The whole point is that we hand back what we were given. A large lot id
-    /// is the case that catches a lossy carrier: `google.protobuf.Struct` would
-    /// have turned this into a `double` and lost the last digits (ADR-036).
+    /// 2^53+1 is the value a `double` carrier would silently round (ADR-036).
     #[test]
     fn extra_data_survives_a_round_trip_undistorted() {
         let extra = serde_json::json!({

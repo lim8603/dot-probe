@@ -239,10 +239,14 @@
           "name",
           "equipment_type",
           "properties",
+          "capabilities",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "capabilities": {
+            "description": "Declared capabilities, shared catalogue (ADR-038). Same shape as\n`robot_models.capabilities` — judgement is per (robot × equipment) pair."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -1449,6 +1453,9 @@
           "equipment_type"
         ],
         "properties": {
+          "capabilities": {
+            "description": "Omitted = declares nothing (a complete answer, not a missing one)."
+          },
           "equipment_type": {
             "type": "string"
           },

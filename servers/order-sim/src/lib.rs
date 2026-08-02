@@ -56,12 +56,8 @@ pub struct Schedule {
     /// Paused rules stay in the list and stay out of the count.
     #[serde(default)]
     pub paused: bool,
-    /// Extra data this station's upstream sends with every order — a lift
-    /// height, a recipe id (ADR-036).
-    ///
-    /// It belongs to the **reservation**, not to the run: the property is the
-    /// departing station's, the same way the period is (#123). A JSON object;
-    /// the fleet carries it to the robot without reading a key.
+    /// Extra data this station sends with every order (ADR-036). Belongs to the
+    /// reservation, not the run — the property is the departing station's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_json: Option<serde_json::Value>,
 }

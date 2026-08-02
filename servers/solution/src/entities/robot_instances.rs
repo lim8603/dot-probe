@@ -8,6 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use probe_fleet_interface::capability::Subject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -106,6 +107,7 @@ async fn create(
     Json(body): Json<UpsertRobotInstance>,
 ) -> ApiResult<(StatusCode, Json<RobotInstance>)> {
     validate_seed_pose(body.seed_pose.as_ref())?;
+    super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotInstance>(
         "INSERT INTO robot_instances
             (model_id, serial_number, capabilities_override, capability_params_override,
@@ -132,6 +134,7 @@ async fn update(
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
+    super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotInstance>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,

@@ -612,18 +612,11 @@ fn order_priority(raw: i32) -> u32 {
     u32::try_from(raw.max(0)).unwrap_or(0)
 }
 
-/// Parse the upstream's opaque extra data (ADR-036).
+/// Parse the upstream's opaque extra data (ADR-036) — the only place the Fleet
+/// touches it, and only far enough to know it is a well-formed object.
 ///
-/// Empty means "sent nothing" — the ordinary case. Anything else must be a JSON
-/// **object**: it ends up under `TaskSpec.parameters["host_extra"]` where it is
-/// looked up by name, and a scalar there has nothing to look up.
-///
-/// This is the only place the Fleet touches the document, and it touches it
-/// only far enough to know it is well-formed. A malformed one is
-/// `INVALID_ARGUMENT` rather than one of the seven rejection reasons: those
-/// judge the *world* (ADR-034), and a request we cannot parse never became an
-/// order to judge. Folding syntax errors into the reason vocabulary would make
-/// 사유별 분포 add up two different kinds of thing.
+/// Malformed is `INVALID_ARGUMENT`, not a `RejectionReason`: those judge the
+/// world (ADR-034), and this request never became an order.
 fn order_extra_json(raw: &str) -> Result<Option<serde_json::Value>, Status> {
     if raw.is_empty() {
         return Ok(None);
@@ -1245,9 +1238,6 @@ mod tests {
         Mission::new(MissionSpec::new("m"), dag)
     }
 
-    /// Nothing sent is the ordinary case and must stay distinguishable from an
-    /// empty document — an adapter keying on presence would otherwise see one
-    /// where the upstream sent none.
     #[test]
     fn no_extra_data_parses_to_absence() {
         assert_eq!(order_extra_json("").expect("empty is fine"), None);
@@ -1263,16 +1253,12 @@ mod tests {
         );
     }
 
-    /// A document we cannot parse is not an order we can refuse — it never
-    /// became one. `INVALID_ARGUMENT`, not a `RejectionReason` (ADR-036).
     #[test]
     fn malformed_extra_data_is_refused_at_the_boundary() {
         let err = order_extra_json("{ not json").expect_err("malformed");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
     }
 
-    /// It ends up under a name-keyed parameter map, so a scalar or array has
-    /// nothing for the robot to look up.
     #[test]
     fn extra_data_that_is_not_an_object_is_refused() {
         for raw in ["350", r#""height""#, "[1,2,3]", "null"] {

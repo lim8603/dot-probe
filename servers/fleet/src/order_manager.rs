@@ -19,7 +19,7 @@
 use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 
 use crate::error::FleetDomainError;
-use crate::ids::{MissionId, OrderId};
+use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
 use crate::order::{CancelKind, Order, OrderState, RejectionReason};
 use crate::task::{Task, TaskDag};
@@ -29,32 +29,51 @@ const NAVIGATE: &str = "navigate";
 
 /// Turn an upstream order into the missions that carry it out.
 ///
-/// **발행 모드 A (순수 이송)** — two chained legs: drive to the pickup, then
-/// drive to the drop-off. Two tasks rather than one because the origin is not
-/// decoration: a transport that teleports to the destination is not a transport,
-/// and the console would draw a route that never visits the pickup.
+/// The sequence is variable length and free order (ADR-037) — *load alternates
+/// with unload* is not an invariant we may encode. Each step becomes drive-then-
+/// act, chained linearly; the drive is skipped when the previous step left the
+/// robot there, the act is skipped for `Move`.
 ///
 /// # Errors
-/// [`FleetDomainError`] if the task graph is rejected (it cannot be — two
-/// linearly dependent tasks form no cycle — but the DAG constructor is the
-/// single authority on that and we do not bypass it).
+/// [`FleetDomainError`] if the DAG constructor rejects the graph.
 pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
     let spec = order.spec();
-    let pickup = with_host_extra(
-        Task::new(NAVIGATE)
-            .with_target(&spec.origin)
-            .with_capability(capability::NAVIGATION),
-        spec.extra_json.as_ref(),
-    );
-    let dropoff = with_host_extra(
-        Task::new(NAVIGATE)
-            .with_target(&spec.destination)
-            .with_capability(capability::NAVIGATION)
-            .with_dependency(pickup.id()),
-        spec.extra_json.as_ref(),
-    );
+    let extra = spec.extra_json.as_ref();
 
-    let dag = TaskDag::new(vec![pickup, dropoff])?;
+    let mut tasks: Vec<Task> = Vec::new();
+    let mut previous: Option<TaskId> = None;
+    let mut standing_at: Option<String> = None;
+
+    for step in spec.effective_steps() {
+        // Two `Pick`s at one node is a station handing over twice, not a robot
+        // leaving and coming back.
+        if standing_at.as_deref() != Some(step.target.as_str()) {
+            let mut nav = Task::new(NAVIGATE)
+                .with_target(&step.target)
+                .with_capability(capability::NAVIGATION);
+            if let Some(dep) = previous {
+                nav = nav.with_dependency(dep);
+            }
+            let nav = with_host_extra(nav, extra);
+            previous = Some(nav.id());
+            standing_at = Some(step.target.clone());
+            tasks.push(nav);
+        }
+
+        if let Some(task_type) = step.kind.action_task_type() {
+            let mut action = Task::new(task_type)
+                .with_target(&step.target)
+                .with_capability(capability::LOAD_HANDLING);
+            if let Some(dep) = previous {
+                action = action.with_dependency(dep);
+            }
+            let action = with_host_extra(action, extra);
+            previous = Some(action.id());
+            tasks.push(action);
+        }
+    }
+
+    let dag = TaskDag::new(tasks)?;
     let name = format!(
         "{} {} → {}",
         spec.payload_type, spec.origin, spec.destination
@@ -77,14 +96,8 @@ pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
     )])
 }
 
-/// Put the upstream's extra data on a task, if there is any (ADR-036).
-///
-/// **Every** task of the order gets the same document. The extra is an
-/// order-level fact, so it does not pick a leg: a lift height the upstream sent
-/// is as true at the pickup as at the drop-off, and a robot that only saw it on
-/// one leg would have to remember it across a dispatch it may not have made.
-/// Per-leg extras are a different slot and arrive with variable-length job
-/// sequences (발행 모드 B/C).
+/// Every task of the order carries the same extras (ADR-036) — an order-level
+/// fact does not pick a leg. Per-step extras would be a separate slot.
 fn with_host_extra(task: Task, extra: Option<&serde_json::Value>) -> Task {
     match extra {
         Some(value) => task.with_param(HOST_EXTRA_KEY, value.clone()),
@@ -329,8 +342,6 @@ mod tests {
         assert_eq!(tasks[1].dependencies(), &[tasks[0].id()]);
     }
 
-    /// The extra has to reach **every** leg: a document dropped on one of them
-    /// is a robot that never learns the height it was told to lift to.
     #[test]
     fn every_leg_carries_the_upstream_extra_data() {
         let extra = serde_json::json!({"lift": {"height_mm": 350}});
@@ -349,8 +360,6 @@ mod tests {
                 "leg {:?} lost the upstream extra",
                 task.target(),
             );
-            // And it survives the dispatch DTO — that hop is where the robot
-            // actually reads it.
             assert_eq!(
                 task.to_task_spec().parameters.get(HOST_EXTRA_KEY),
                 Some(&extra),
@@ -359,8 +368,6 @@ mod tests {
         assert_eq!(missions[0].spec().source[HOST_EXTRA_KEY], extra);
     }
 
-    /// The upstream does not know our key list, so its keys must not be able to
-    /// reach the ones we authored — `target_x` here would move the robot.
     #[test]
     fn upstream_keys_cannot_collide_with_ours() {
         let order = Order::new(
@@ -378,8 +385,6 @@ mod tests {
         assert_eq!(params[HOST_EXTRA_KEY]["target_x"], serde_json::json!(999.0));
     }
 
-    /// Absence stays absence — an order without extras must not grow an empty
-    /// key that adapters then have to special-case.
     #[test]
     fn an_order_without_extras_adds_no_key() {
         let missions = plan_missions(&order()).expect("plan");

@@ -122,7 +122,7 @@ mod tests {
     /// organization state + label threading (ADR-030).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 26;
+    const MIGRATION_COUNT: usize = 27;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

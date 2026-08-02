@@ -59,6 +59,99 @@ pub mod capability {
     pub const IO_CONTROL: &str = "io_control";
     /// Safety scanner.
     pub const SAFETY: &str = "safety";
+    /// Taking a payload on and putting it down — lift, deck, fork (ADR-037).
+    /// Not [`MANIPULATION`]: that is an arm, this is a vehicle receiving a load.
+    pub const LOAD_HANDLING: &str = "load_handling";
+    /// Reporting that a payload is present — robot load sensor, station light
+    /// curtain or PIO. Declared on both sides; the pair is what ADR-035 grades.
+    pub const PAYLOAD_PRESENCE_DETECTION: &str = "payload_presence_detection";
+
+    // ── Catalogue (ADR-038) ─────────────────────────────────────────
+
+    /// What a capability can be declared on.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum Subject {
+        /// A robot model or robot instance.
+        Robot,
+        /// A piece of site equipment — a charger, a conveyor, a station.
+        Equipment,
+    }
+
+    /// One entry of the known-capability catalogue.
+    #[derive(Debug, Clone, Copy)]
+    pub struct CapabilityDef {
+        /// The contract string stored in master data and reported by adapters.
+        pub id: &'static str,
+        /// Whether a robot may declare it.
+        pub robot: bool,
+        /// Whether equipment may declare it.
+        pub equipment: bool,
+    }
+
+    impl CapabilityDef {
+        /// Whether this capability may be declared on `subject`.
+        #[must_use]
+        pub fn allows(&self, subject: Subject) -> bool {
+            match subject {
+                Subject::Robot => self.robot,
+                Subject::Equipment => self.equipment,
+            }
+        }
+    }
+
+    /// Prefix marking a vendor's own capability. Without it, a typo and a
+    /// deliberate extension are the same unknown string and validation must
+    /// accept or reject both.
+    pub const VENDOR_PREFIX: &str = "x-";
+
+    /// The vocabulary shared by master data, allocation and adapters (ADR-038).
+    /// One list, because three would meet only by spelling.
+    pub const CATALOGUE: &[CapabilityDef] = &[
+        def(NAVIGATION, true, false),
+        def(DOCKING, true, false),
+        def(MANIPULATION, true, false),
+        def(WORK_INSTRUCTION_EXECUTION, true, false),
+        def(BIPEDAL_LOCOMOTION, true, false),
+        def(QUADRUPEDAL_LOCOMOTION, true, false),
+        def(TERRAIN_ADAPTATION, true, false),
+        def(PERCEPTION, true, false),
+        def(IO_CONTROL, true, false),
+        def(SAFETY, true, false),
+        def(LOAD_HANDLING, true, false),
+        def(PAYLOAD_PRESENCE_DETECTION, true, true),
+    ];
+
+    const fn def(id: &'static str, robot: bool, equipment: bool) -> CapabilityDef {
+        CapabilityDef {
+            id,
+            robot,
+            equipment,
+        }
+    }
+
+    /// The catalogue entry for `id`, if we define one.
+    #[must_use]
+    pub fn definition(id: &str) -> Option<&'static CapabilityDef> {
+        CATALOGUE.iter().find(|d| d.id == id)
+    }
+
+    /// Whether `id` is declared as a vendor's own rather than one of ours.
+    #[must_use]
+    pub fn is_vendor_extension(id: &str) -> bool {
+        id.starts_with(VENDOR_PREFIX) && id.len() > VENDOR_PREFIX.len()
+    }
+
+    /// Whether `subject` may declare `id` — catalogued for that subject, or an
+    /// explicit vendor extension.
+    #[must_use]
+    pub fn is_declarable(id: &str, subject: Subject) -> bool {
+        is_vendor_extension(id) || definition(id).is_some_and(|d| d.allows(subject))
+    }
+
+    /// Every catalogued capability `subject` may declare.
+    pub fn for_subject(subject: Subject) -> impl Iterator<Item = &'static CapabilityDef> {
+        CATALOGUE.iter().filter(move |d| d.allows(subject))
+    }
 }
 
 // ── Capabilities ────────────────────────────────────────────────────────
@@ -113,19 +206,11 @@ impl Capabilities {
 
 // ── TaskSpec ────────────────────────────────────────────────────────────
 
-/// Reserved [`TaskSpec::parameters`] key holding the upstream system's opaque
-/// extra data — a lift height, a recipe id, a lot number (ADR-036).
+/// Reserved [`TaskSpec::parameters`] key for the upstream's opaque extra data
+/// (ADR-036). Verbatim; the Fleet reads none of it.
 ///
-/// The value is whatever the upstream sent, verbatim; the Fleet reads none of
-/// it. It rides under one reserved key rather than merged flat because
-/// `parameters` also holds keys **we** authored (`target_x`, `target_y`,
-/// `route_points`), and an upstream that happened to send one of those would
-/// silently overwrite it. The upstream has no obligation to know our key list,
-/// so the collision has to be impossible rather than unlikely.
-///
-/// This lives beside [`TaskSpec`] rather than in the fleet server because both
-/// the planner that writes it and the adapters that read it must agree, and
-/// adapters cannot depend on the server crate (ADR-016).
+/// One reserved key, not a flat merge: `parameters` also holds keys we authored
+/// (`target_x`, `route_points`) and the upstream does not know our key list.
 pub const HOST_EXTRA_KEY: &str = "host_extra";
 
 /// Task execution specification dispatched to a robot adapter.
@@ -208,6 +293,51 @@ mod tests {
     use super::*;
 
     // ── CapabilityId ────────────────────────────────────────────────
+
+    #[test]
+    fn a_typo_is_refused_where_a_vendor_extension_passes() {
+        use capability::Subject;
+        assert!(capability::is_declarable(
+            capability::NAVIGATION,
+            Subject::Robot
+        ));
+        assert!(!capability::is_declarable("navigatoin", Subject::Robot));
+        assert!(capability::is_declarable("x-acme-tilt-tray", Subject::Robot));
+        // The prefix alone is not a name.
+        assert!(!capability::is_declarable("x-", Subject::Robot));
+    }
+
+    #[test]
+    fn the_catalogue_separates_robot_and_equipment_vocabulary() {
+        use capability::Subject;
+        assert!(!capability::is_declarable(
+            capability::NAVIGATION,
+            Subject::Equipment
+        ));
+        for subject in [Subject::Robot, Subject::Equipment] {
+            assert!(capability::is_declarable(
+                capability::PAYLOAD_PRESENCE_DETECTION,
+                subject
+            ));
+        }
+        assert!(capability::for_subject(Subject::Equipment).count() >= 1);
+    }
+
+    #[test]
+    fn no_catalogue_entry_is_unreachable() {
+        for def in capability::CATALOGUE {
+            assert!(
+                def.robot || def.equipment,
+                "{} is declarable on nothing",
+                def.id
+            );
+            assert!(
+                !capability::is_vendor_extension(def.id),
+                "{} collides with the vendor-extension prefix",
+                def.id
+            );
+        }
+    }
 
     #[test]
     fn capability_id_equality() {

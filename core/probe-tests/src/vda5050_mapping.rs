@@ -40,9 +40,6 @@ fn task_spec_to_order_json_roundtrip() {
     assert_eq!(pos.y, 20.0);
 }
 
-/// The upstream's extra data reaches the vehicle as action parameters, with
-/// its own key names — that vocabulary belongs to the upstream and the AGV
-/// vendor, not to us (ADR-036).
 #[test]
 fn host_extra_becomes_action_parameters() {
     let task = TaskSpec::new(Uuid::new_v4(), "pick")
@@ -57,20 +54,16 @@ fn host_extra_becomes_action_parameters() {
     let parsed: Vda5050Order = serde_json::from_str(&json).unwrap();
 
     let params = &parsed.nodes[1].actions[0].action_parameters;
-    // Sorted, so the same order serializes identically between runs — an
-    // unordered `HashMap` walk would read as a behaviour change to the
+    // Sorted: unordered emission reads as a behaviour change to the
     // determinism gate.
     let keys: Vec<&str> = params.iter().map(|p| p.key.as_str()).collect();
     assert_eq!(keys, ["height_mm", "recipe"]);
     assert_eq!(params[0].value, serde_json::json!(350));
     assert_eq!(params[1].value, serde_json::json!("R-77"));
-    // Flattened, not nested under our key name.
     assert!(!keys.contains(&HOST_EXTRA_KEY));
 }
 
-/// A pure transport has no action, and VDA5050 hangs parameters on actions —
-/// so 발행 모드 A extras do not reach a real AGV. Pinning it here keeps the
-/// limit visible instead of surfacing as "the height never arrived" on a site.
+/// Pins a known limit: 발행 모드 A extras reach no real AGV (ADR-036).
 #[test]
 fn a_navigate_task_has_nowhere_to_carry_extras() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")

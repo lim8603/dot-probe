@@ -190,6 +190,48 @@ impl OrderState {
     }
 }
 
+/// What happens at one node of an order's job sequence (ADR-037).
+///
+/// VDA5050 action names: `task_type` goes to the adapter unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StepKind {
+    Move,
+    Pick,
+    Drop,
+}
+
+impl StepKind {
+    /// Task type for the action part, or `None` when arriving is the step.
+    #[must_use]
+    pub fn action_task_type(self) -> Option<&'static str> {
+        match self {
+            Self::Move => None,
+            Self::Pick => Some("pick"),
+            Self::Drop => Some("drop"),
+        }
+    }
+}
+
+/// One step of an order's job sequence: what, and where (ADR-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderStep {
+    pub kind: StepKind,
+    /// Route-node or zone id.
+    pub target: String,
+}
+
+impl OrderStep {
+    /// A step of `kind` at `target`.
+    #[must_use]
+    pub fn new(kind: StepKind, target: impl Into<String>) -> Self {
+        Self {
+            kind,
+            target: target.into(),
+        }
+    }
+}
+
 /// What the upstream system asked for: origin, destination, payload, priority,
 /// and whatever else it needs the robot to know (ADR-036).
 ///
@@ -205,17 +247,14 @@ pub struct OrderSpec {
     pub payload_type: String,
     /// Priority — higher values are more urgent.
     pub priority: u32,
-    /// The upstream's opaque extra data — a lift height, a recipe id, a lot
-    /// number (ADR-036).
-    ///
-    /// It lives on the **spec** rather than on [`Order`] because the spec is
-    /// what the upstream asked for; `rejection` and `cancellation` live on the
-    /// aggregate because those are what *we* decided.
-    ///
-    /// The fleet reads none of its keys — not for admission, not for routing.
-    /// It is carried to every task of the order and thence to the robot.
+    /// The upstream's opaque extra data (ADR-036). On the spec, not the
+    /// aggregate: `rejection`/`cancellation` are what *we* decided, this is
+    /// what we were given. Carried to every task; no key is ever read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_json: Option<Value>,
+    /// Job sequence the upstream dictated (ADR-037). Empty = 발행 모드 A.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<OrderStep>,
 }
 
 impl OrderSpec {
@@ -232,6 +271,7 @@ impl OrderSpec {
             payload_type: payload_type.into(),
             priority: 0,
             extra_json: None,
+            steps: Vec::new(),
         }
     }
 
@@ -247,6 +287,28 @@ impl OrderSpec {
     pub fn with_extra_json(mut self, extra: Option<Value>) -> Self {
         self.extra_json = extra;
         self
+    }
+
+    /// Dictate the job sequence instead of leaving it to 발행 모드 A.
+    #[must_use]
+    pub fn with_steps(mut self, steps: Vec<OrderStep>) -> Self {
+        self.steps = steps;
+        self
+    }
+
+    /// The sequence to plan: the upstream's, or 발행 모드 A's two legs.
+    /// A default rather than a branch, so mode A cannot drift from the
+    /// general path — it *is* the general path (ADR-037).
+    #[must_use]
+    pub fn effective_steps(&self) -> Vec<OrderStep> {
+        if self.steps.is_empty() {
+            vec![
+                OrderStep::new(StepKind::Move, &self.origin),
+                OrderStep::new(StepKind::Move, &self.destination),
+            ]
+        } else {
+            self.steps.clone()
+        }
     }
 }
 

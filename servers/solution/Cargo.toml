@@ -71,6 +71,10 @@ bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
+# For the capability catalogue only (ADR-038). The vocabulary lives beside the
+# `Capabilities` type that adapters report, so master data validates against the
+# same list the Fleet allocates on — three copies would meet only by spelling.
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
 

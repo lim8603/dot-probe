@@ -653,8 +653,6 @@ impl FleetCore {
             } = host_order;
             let spec = OrderSpec::new(origin, destination, payload_type)
                 .with_priority(priority)
-                // Carried, never read: the fleet judges and routes without it
-                // (ADR-036). It rides through to every task of this order.
                 .with_extra_json(extra_json);
             let order = Order::new(OrderSource::OrderSimulator, spec);
             let order_id = order.id();
@@ -2361,12 +2359,7 @@ mod tests {
         );
     }
 
-    /// The whole chain in one test: what the upstream handed the port comes out
-    /// the far end, in the payload a robot actually receives (ADR-036).
-    ///
-    /// Each hop is checked separately elsewhere; this is the one that fails if
-    /// any single hop starts dropping it, which is the failure mode that
-    /// otherwise only shows up on a site as "the height never arrived".
+    /// The whole chain: port intake to robot dispatch (ADR-036).
     #[test]
     fn upstream_extra_data_reaches_the_robot_dispatch() {
         let mut core = core_with_world();

@@ -108,6 +108,11 @@ export interface components {
             target_device_type: components["schemas"]["TargetDeviceType"];
         };
         Equipment: {
+            /**
+             * @description Declared capabilities, shared catalogue (ADR-038). Same shape as
+             *     `robot_models.capabilities` — judgement is per (robot × equipment) pair.
+             */
+            capabilities: unknown;
             /** Format: date-time */
             created_at: string;
             equipment_type: string;
@@ -614,6 +619,8 @@ export interface components {
             username: string;
         };
         UpsertEquipment: {
+            /** @description Omitted = declares nothing (a complete answer, not a missing one). */
+            capabilities?: unknown;
             equipment_type: string;
             name: string;
             /**

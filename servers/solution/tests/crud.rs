@@ -42,7 +42,7 @@ async fn robot_models_full_lifecycle() {
             "name": "test-amr",
             "manufacturer": "probe",
             "robot_type": "AMR",
-            "capabilities": ["NAVIGATION", "DOCKING"],
+            "capabilities": ["navigation", "docking"],
             "kinematics_model": "Differential"
         })),
     )
@@ -50,7 +50,7 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let id = created["id"].as_str().expect("id").to_owned();
     assert_eq!(created["name"], "test-amr");
-    assert_eq!(created["capabilities"], json!(["NAVIGATION", "DOCKING"]));
+    assert_eq!(created["capabilities"], json!(["navigation", "docking"]));
     // capability_params defaulted to {}.
     assert_eq!(created["capability_params"], json!({}));
 
@@ -68,13 +68,13 @@ async fn robot_models_full_lifecycle() {
             "name": "test-amr-v2",
             "manufacturer": "probe",
             "robot_type": "AMR",
-            "capabilities": ["NAVIGATION"]
+            "capabilities": ["navigation"]
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], "test-amr-v2");
-    assert_eq!(updated["capabilities"], json!(["NAVIGATION"]));
+    assert_eq!(updated["capabilities"], json!(["navigation"]));
 
     // List contains it (paged envelope, TASK-058A). Sort newest-first so the
     // just-created row is on page 0 even when a shared test DB has leftovers.

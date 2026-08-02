@@ -8,6 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use probe_fleet_interface::capability::Subject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -93,6 +94,7 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertRobotModel>,
 ) -> ApiResult<(StatusCode, Json<RobotModel>)> {
+    super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotModel>(
         "INSERT INTO robot_models
             (name, manufacturer, robot_type, capabilities, capability_params,
@@ -119,6 +121,7 @@ async fn update(
     Json(body): Json<UpsertRobotModel>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotModel>(
         "UPDATE robot_models SET
             name = $2, manufacturer = $3, robot_type = $4, capabilities = $5,

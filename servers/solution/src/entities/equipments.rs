@@ -8,6 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use probe_fleet_interface::capability::Subject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -38,6 +39,9 @@ pub struct Equipment {
     pub name: String,
     pub equipment_type: String,
     pub properties: Value,
+    /// Declared capabilities, shared catalogue (ADR-038). Same shape as
+    /// `robot_models.capabilities` — judgement is per (robot × equipment) pair.
+    pub capabilities: Value,
     /// Organization label (ADR-030) — a filter aid, not an access boundary.
     pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -50,6 +54,9 @@ pub struct UpsertEquipment {
     pub equipment_type: String,
     #[serde(default = "empty_object")]
     pub properties: Value,
+    /// Omitted = declares nothing (a complete answer, not a missing one).
+    #[serde(default = "super::empty_array")]
+    pub capabilities: Value,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
 }
@@ -82,14 +89,16 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<(StatusCode, Json<Equipment>)> {
+    super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
     let row = sqlx::query_as::<_, Equipment>(
-        "INSERT INTO equipments (name, equipment_type, properties, organization_id)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO equipments (name, equipment_type, properties, capabilities, organization_id)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
     )
     .bind(&body.name)
     .bind(&body.equipment_type)
     .bind(&body.properties)
+    .bind(&body.capabilities)
     .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
@@ -103,10 +112,11 @@ async fn update(
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
     let row = sqlx::query_as::<_, Equipment>(
         "UPDATE equipments SET
             name = $2, equipment_type = $3, properties = $4,
-            organization_id = $6, updated_at = now()
+            organization_id = $6, capabilities = $7, updated_at = now()
          WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
          RETURNING *",
     )
@@ -116,6 +126,7 @@ async fn update(
     .bind(&body.properties)
     .bind(expected)
     .bind(body.organization_id)
+    .bind(&body.capabilities)
     .fetch_optional(&state.pool)
     .await?;
     match row {

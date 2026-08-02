@@ -136,7 +136,7 @@ async fn full_solution_lifecycle_flow() {
             "name": "e2e-amr",
             "manufacturer": "probe",
             "robot_type": "AMR",
-            "capabilities": ["NAVIGATION"]
+            "capabilities": ["navigation"]
         })),
     )
     .await;

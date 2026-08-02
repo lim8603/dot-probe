@@ -1,0 +1,117 @@
+//! Capability declaration validation, shared by robots and equipment
+//! (ADR-038).
+//!
+//! Catalogue lives in `probe-fleet-interface` beside the `Capabilities` type
+//! adapters report, so master data and allocation read one list — an
+//! unvalidated typo becomes a robot that matches nothing and orders refused
+//! with `NoCapableRobot` for a reason nobody can see.
+
+use probe_fleet_interface::capability::{self, Subject};
+use serde_json::Value;
+
+use crate::error::{ApiError, ApiResult};
+
+/// Check a `capabilities` array against the catalogue for `subject`.
+///
+/// # Errors
+/// [`ApiError::Validation`] if the value is not an array, or if a string entry
+/// is neither catalogued for this subject nor marked as a vendor's own
+/// (`x-` prefix).
+pub fn validate(value: &Value, subject: Subject) -> ApiResult<()> {
+    let entries = value
+        .as_array()
+        .ok_or_else(|| ApiError::Validation("capabilities must be an array".to_owned()))?;
+
+    for entry in entries {
+        // Structured entries predate the catalogue (TASK-058D) — not ours to judge.
+        let Some(id) = entry.as_str() else { continue };
+        if capability::is_declarable(id, subject) {
+            continue;
+        }
+        return Err(ApiError::Validation(known_or_vendor_message(id, subject)));
+    }
+    Ok(())
+}
+
+/// The same check for an optional override column; `None` passes.
+///
+/// # Errors
+/// As [`validate`].
+pub fn validate_optional(value: Option<&Value>, subject: Subject) -> ApiResult<()> {
+    match value {
+        Some(v) => validate(v, subject),
+        None => Ok(()),
+    }
+}
+
+fn known_or_vendor_message(id: &str, subject: Subject) -> String {
+    let subject_name = match subject {
+        Subject::Robot => "robot",
+        Subject::Equipment => "equipment",
+    };
+    if capability::definition(id).is_some() {
+        return format!(
+            "capability `{id}` is not declarable on {subject_name} \
+             (it belongs to the other side)"
+        );
+    }
+    let known: Vec<&str> = capability::for_subject(subject).map(|d| d.id).collect();
+    format!(
+        "unknown capability `{id}` for {subject_name} — use one of [{}], \
+         or prefix a vendor's own with `{}`",
+        known.join(", "),
+        capability::VENDOR_PREFIX,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_catalogued_capability_passes() {
+        let v = serde_json::json!([capability::NAVIGATION, capability::LOAD_HANDLING]);
+        assert!(validate(&v, Subject::Robot).is_ok());
+    }
+
+    #[test]
+    fn a_typo_is_refused_and_the_message_lists_the_alternatives() {
+        let v = serde_json::json!(["navigatoin"]);
+        let err = validate(&v, Subject::Robot).expect_err("typo");
+        let text = format!("{err:?}");
+        assert!(text.contains("navigatoin"), "{text}");
+        assert!(text.contains(capability::NAVIGATION), "{text}");
+    }
+
+    #[test]
+    fn a_vendor_extension_passes() {
+        let v = serde_json::json!(["x-acme-tilt-tray"]);
+        assert!(validate(&v, Subject::Robot).is_ok());
+    }
+
+    #[test]
+    fn a_robot_only_capability_is_refused_on_equipment() {
+        let v = serde_json::json!([capability::NAVIGATION]);
+        let err = validate(&v, Subject::Equipment).expect_err("wrong subject");
+        assert!(format!("{err:?}").contains("other side"));
+    }
+
+    #[test]
+    fn payload_detection_is_declarable_on_both_sides() {
+        let v = serde_json::json!([capability::PAYLOAD_PRESENCE_DETECTION]);
+        assert!(validate(&v, Subject::Robot).is_ok());
+        assert!(validate(&v, Subject::Equipment).is_ok());
+    }
+
+    #[test]
+    fn structured_entries_are_left_alone() {
+        let v = serde_json::json!([capability::NAVIGATION, {"id": "legacy", "param": 3}]);
+        assert!(validate(&v, Subject::Robot).is_ok());
+    }
+
+    #[test]
+    fn a_non_array_is_refused() {
+        assert!(validate(&serde_json::json!({}), Subject::Robot).is_err());
+        assert!(validate_optional(None, Subject::Robot).is_ok());
+    }
+}

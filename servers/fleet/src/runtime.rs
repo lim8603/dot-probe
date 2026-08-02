@@ -656,8 +656,8 @@ impl FleetRuntime {
                 .parameters
                 .get(probe_fleet_interface::HOST_EXTRA_KEY)
             {
-                // We never read this data, so this line is the only place an
-                // integrator can confirm it survived the way down (ADR-036).
+                // We never read this data — this is the only place an
+                // integrator can confirm it arrived (ADR-036).
                 tracing::debug!(
                     task = %intent.task_uuid, robot = %intent.robot_id, %extra,
                     "dispatching with upstream extra data",
