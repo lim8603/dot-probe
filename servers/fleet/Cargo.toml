@@ -26,8 +26,15 @@ tracing = { workspace = true }
 # gRPC + WebSocket edges (ADR-015 §10). Feature-gated so the orchestration
 # domain still builds/tests without protoc.
 probe-proto = { path = "../../proto/probe-proto", optional = true }
-tonic = { workspace = true, optional = true }
+# `tls-ring` — mTLS between Solution/order-sim and Fleet (ADR-041). ring keeps a
+# single crypto backend in the binary; sqlx already pulls it.
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
 axum = { workspace = true, features = ["ws"], optional = true }
+# Transport security for the gRPC and WebSocket surfaces (ADR-041).
+probe-tls = { path = "../../core/probe-tls", default-features = false, optional = true }
+# The two surfaces fail differently (tonic vs hyper), so the select! arms need a
+# common error type to meet in.
+anyhow = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 # `/ws` handshake authentication (ADR-029) — verifies the Solution Server's
 # HS256 access tokens; Fleet issues none itself.
@@ -60,7 +67,13 @@ serve = [
     "dep:tracing-subscriber",
     "dep:probe-event-stream",
     "dep:probe-event-stream-redis",
+    "dep:probe-tls",
+    "dep:anyhow",
 ]
+
+# Local development without certificates (B29 슬라이스 2, ADR-041) — see the
+# note on the same feature in servers/solution/Cargo.toml.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
 [dev-dependencies]
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }

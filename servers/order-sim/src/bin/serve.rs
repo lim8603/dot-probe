@@ -300,13 +300,35 @@ async fn serve_state(
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("ORDER_SIM_HTTP_ADDR `{addr}`: {e}"))?;
-    println!("order-sim: GET http://{addr}/state");
     let router = probe_order_sim_server::http::router(
         Arc::new(SharedRuntime(Arc::clone(runtime))),
         verifier,
     );
+
+    // TLS wraps the listener; the serve call is otherwise unchanged (ADR-041).
+    let transport = probe_tls::server_transport()?;
+    let scheme = match &transport {
+        probe_tls::ServerTransport::Tls(_) => "https",
+        probe_tls::ServerTransport::Plaintext => "http",
+    };
+    println!("order-sim: GET {scheme}://{addr}/state");
+
     tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, router).await {
+        let outcome = match transport {
+            probe_tls::ServerTransport::Tls(material) => {
+                match probe_tls::rustls_server_config(&material)
+                    .and_then(|c| Ok(probe_tls::TlsListener::from_listener(listener, c)?))
+                {
+                    Ok(tls) => axum::serve(tls, router).await,
+                    Err(e) => {
+                        tracing::error!("order-sim TLS setup failed: {e:#}");
+                        return;
+                    }
+                }
+            }
+            probe_tls::ServerTransport::Plaintext => axum::serve(listener, router).await,
+        };
+        if let Err(e) = outcome {
             tracing::error!("order-sim http surface stopped: {e}");
         }
     });
@@ -320,7 +342,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (schedules, rate, verifier) = configure()?;
     let cancel_rate = cancel_rate()?;
     let url = std::env::var("FLEET_GRPC_URL").unwrap_or_else(|_| DEFAULT_FLEET_URL.to_string());
-    let mut client = OrderServiceClient::connect(url.clone()).await?;
+    // Same helper the Solution server dials with, so both reach the fleet over
+    // the same transport — one of them speaking plaintext while the other
+    // presents a certificate is a failure that only shows up in production.
+    let channel = probe_tls::grpc::endpoint(&url)?.connect().await?;
+    let mut client = OrderServiceClient::new(channel);
     banner(&schedules, &url, rate);
     if cancel_rate > 0.0 {
         println!(

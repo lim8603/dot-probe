@@ -436,8 +436,11 @@ where
         let config = <AuthConfig as axum::extract::FromRef<S>>::from_ref(state);
         let peer = parts
             .extensions
-            .get::<ConnectInfo<std::net::SocketAddr>>()
-            .map(|info| info.0.ip());
+            // `PeerAddr` 은 평문 리스너와 TLS 리스너 양쪽에 대해 구현돼 있다 —
+            // `SocketAddr` 을 쓰면 TLS 를 켠 순간 이 값이 비고, 감사 기록이
+            // 조용히 클라이언트 IP 를 잃는다 (ADR-041).
+            .get::<ConnectInfo<probe_tls::PeerAddr>>()
+            .map(|info| info.0.0.ip());
         let forwarded = parts
             .headers
             .get("x-forwarded-for")

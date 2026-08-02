@@ -51,6 +51,11 @@ path = "src/bin/openapi.rs"
 # in. Build shipped artifacts with the default feature set.
 test-support = []
 
+# Local development without certificates (B29 슬라이스 2, ADR-041). Same rule as
+# `test-support`: with it off, no configuration can make this binary listen in
+# the clear, because the code that decides to do so is not compiled in.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "fs"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }
@@ -71,13 +76,18 @@ bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
+# Transport security — one place decides whether a surface listens over TLS
+# (ADR-041). `issue` is off: the certificate generator is a separate binary and
+# rcgen has no business in a shipped server.
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"] }
 # For the capability catalogue only (ADR-038). The vocabulary lives beside the
 # `Capabilities` type that adapters report, so master data validates against the
 # same list the Fleet allocates on — three copies would meet only by spelling.
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 # Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
 probe-proto = { path = "../../proto/probe-proto" }
-tonic = { workspace = true }
+# `tls-ring` — mTLS client identity for the Fleet gRPC calls (ADR-041).
+tonic = { workspace = true, features = ["tls-ring"] }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
 

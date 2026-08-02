@@ -15,7 +15,9 @@ thiserror = { workspace = true }
 # gRPC client for the Fleet's `OrderService`. Feature-gated like the Fleet's own
 # edge so the scheduling domain builds and tests without protoc.
 probe-proto = { path = "../../proto/probe-proto", optional = true }
-tonic = { workspace = true, optional = true }
+# `tls-ring` — mTLS between Solution/order-sim and Fleet (ADR-041). ring keeps a
+# single crypto backend in the binary; sqlx already pulls it.
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
@@ -24,6 +26,8 @@ uuid = { workspace = true, optional = true }
 # Server's HS256 access tokens, same contract as the Fleet's (ADR-029).
 axum = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
+# Transport security for the `/state` surface (ADR-041).
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
 
 [features]
 serve = [
@@ -35,7 +39,12 @@ serve = [
     "dep:uuid",
     "dep:axum",
     "dep:jsonwebtoken",
+    "dep:probe-tls",
 ]
+
+# Local development without certificates (B29 슬라이스 2, ADR-041) — see the
+# note on the same feature in servers/solution/Cargo.toml.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
 [[bin]]
 name = "order-sim-serve"

@@ -90,12 +90,24 @@ pub async fn run() -> anyhow::Result<()> {
 
     // connect_info makes the peer address available to the audit-trail
     // `ClientIp` extractor (#101 B3).
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
+    let service = app.into_make_service_with_connect_info::<probe_tls::PeerAddr>();
+
+    // TLS wraps the listener rather than replacing the serve call, so graceful
+    // shutdown and connect_info keep working unchanged (ADR-041).
+    match probe_tls::server_transport()? {
+        probe_tls::ServerTransport::Tls(material) => {
+            let config = probe_tls::rustls_server_config(&material)?;
+            let listener = probe_tls::TlsListener::from_listener(listener, config)?;
+            axum::serve(listener, service)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+        }
+        probe_tls::ServerTransport::Plaintext => {
+            axum::serve(listener, service)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+        }
+    }
     .context("server error")?;
 
     Ok(())

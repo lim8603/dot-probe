@@ -19,6 +19,12 @@
 //! `GetRunBundle` / `ListRunBundles` (Replay, MS-006), `FetchWorkInstructionPack`
 //! (Solution pack distribution).
 
+// Every gRPC handler returns `Result<_, tonic::Status>` by tonic's contract, and
+// `Status` is 176 bytes. Clippy flags our helper functions that share that error
+// type, but boxing it would make them disagree with the trait methods they feed.
+// The lint is answering a question this file does not get to decide.
+#![allow(clippy::result_large_err)]
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -558,13 +564,34 @@ fn mission_summary(m: &Mission) -> MissionSummaryData {
 use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer};
 use probe_proto::fleet::sync_fleet_request::Snapshot as ProtoSnapshot;
 use probe_proto::fleet::{
-    ApplyMode as ProtoApplyMode, CancelMissionRequest, CancelMissionResponse, FetchPackRequest,
-    FetchPackResponse, FleetState, FleetStatus, GetFleetStatusRequest, GetMissionStatusRequest,
-    GetRunBundleRequest, InitFleetRequest, InitFleetResponse, ListRunBundlesRequest,
-    ListRunBundlesResponse, MissionState as ProtoMissionState, MissionStatus, MissionSummary,
-    RobotConfig, RobotRoster, RobotSummary, RunBundleResponse, ShutdownFleetRequest,
-    ShutdownFleetResponse, SubmitMissionRequest, SubmitMissionResponse, SyncFleetRequest,
-    SyncFleetResponse, TaskSummary,
+    ApplyMode as ProtoApplyMode,
+    CancelMissionRequest,
+    CancelMissionResponse,
+    FetchPackRequest,
+    FetchPackResponse,
+    FleetState,
+    FleetStatus,
+    GetFleetStatusRequest,
+    GetMissionStatusRequest,
+    GetRunBundleRequest,
+    InitFleetRequest,
+    InitFleetResponse,
+    ListRunBundlesRequest,
+    ListRunBundlesResponse,
+    MissionState as ProtoMissionState,
+    MissionStatus,
+    MissionSummary,
+    RobotConfig,
+    RobotSummary,
+    RunBundleResponse,
+    ShutdownFleetRequest,
+    // `RobotRoster` 는 테스트만 쓴다 — 여기 두면 lib 빌드에서 unused 경고가 난다.
+    ShutdownFleetResponse,
+    SubmitMissionRequest,
+    SubmitMissionResponse,
+    SyncFleetRequest,
+    SyncFleetResponse,
+    TaskSummary,
 };
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
@@ -1405,7 +1432,33 @@ pub async fn serve(
     stream: Option<Arc<dyn EventStream>>,
     order_host: crate::host_queue::QueuedHost,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let grpc = tonic::transport::Server::builder()
+    // One decision serves both surfaces — a fleet whose gRPC is encrypted and
+    // whose WebSocket is not would be encrypted in name only (ADR-041).
+    let tls = match probe_tls::server_transport()? {
+        probe_tls::ServerTransport::Tls(material) => Some(*material),
+        probe_tls::ServerTransport::Plaintext => None,
+    };
+
+    let mut builder = tonic::transport::Server::builder();
+    if let Some(material) = &tls {
+        let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
+        let mut grpc_tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+        // The gRPC surface is server-to-server: Solution and order-sim submit
+        // missions and orders over it. Its callers are services, so the identity
+        // that matters is a certificate, not a human's token (B30).
+        if let Some(ca) = &material.client_ca_pem {
+            grpc_tls = grpc_tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        } else {
+            tracing::warn!(
+                "gRPC is served over TLS without {} — any client that trusts our CA can \
+                 submit missions. Set it to require client certificates.",
+                probe_tls::ENV_CLIENT_CA
+            );
+        }
+        builder = builder.tls_config(grpc_tls)?;
+    }
+
+    let grpc = builder
         .add_service(FleetGrpc::server(handle.commands.clone()))
         .add_service(OrderGrpc::server(order_host))
         .serve(grpc_addr);
@@ -1416,7 +1469,21 @@ pub async fn serve(
         r = grpc => r.map_err(Into::into),
         r = async {
             let listener = tokio::net::TcpListener::bind(ws_addr).await?;
-            axum::serve(listener, app).await
+            match tls {
+                // The browser reaches this surface, so it never asks for a client
+                // certificate — operators are authenticated by the access token in
+                // the WebSocket subprotocol (ADR-029), which is exactly what TLS is
+                // here to stop leaking on the wire.
+                Some(material) => {
+                    let config = probe_tls::rustls_server_config(&probe_tls::ServerTlsMaterial {
+                        client_ca_pem: None,
+                        ..material
+                    })?;
+                    let listener = probe_tls::TlsListener::from_listener(listener, config)?;
+                    axum::serve(listener, app).await.map_err(anyhow::Error::from)
+                }
+                None => axum::serve(listener, app).await.map_err(anyhow::Error::from),
+            }
         } => r.map_err(Into::into),
     }
 }
@@ -1424,6 +1491,7 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use probe_proto::fleet::RobotRoster;
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;

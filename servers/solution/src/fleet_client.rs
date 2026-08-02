@@ -175,8 +175,12 @@ async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<Robot
 
 /// Dial the fleet, with a bounded wait.
 async fn connect(endpoint: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
-    let channel = tonic::transport::Endpoint::from_shared(endpoint.to_owned())
-        .map_err(|e| format!("{FLEET_GRPC_URL} `{endpoint}` is not a valid endpoint: {e}"))?
+    // `probe_tls::grpc::endpoint` decides TLS from the environment, so the
+    // Solution and order-sim clients cannot drift into speaking differently to
+    // the same fleet (ADR-041). With mTLS configured, this is where the
+    // solution presents the service identity the fleet checks (B30).
+    let channel = probe_tls::grpc::endpoint(endpoint)
+        .map_err(|e| format!("{FLEET_GRPC_URL} `{endpoint}`: {e:#}"))?
         .connect_timeout(FLEET_CONNECT_TIMEOUT)
         .connect()
         .await
