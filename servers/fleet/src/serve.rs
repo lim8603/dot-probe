@@ -712,6 +712,28 @@ fn order_extra_json(raw: &str) -> Result<Option<serde_json::Value>, Status> {
     Ok(Some(value))
 }
 
+/// How many reports may sit between the fan-out task and one gRPC client.
+///
+/// Small on purpose: filling it stalls that client's sender, which lets the
+/// broadcast lag, which the stream already knows how to recover from. Buffering
+/// more would only postpone the same recovery while holding older answers.
+const STATUS_STREAM_BUFFER: usize = 64;
+
+/// One report on the wire. Shared by `GetOrderStatus` and `StreamOrderStatus`
+/// so the two cannot answer the same question differently.
+fn proto_status(report: &probe_host_interface::OrderStatusReport) -> ProtoOrderStatus {
+    ProtoOrderStatus {
+        envelope: None,
+        order_id: report.order_id.to_string(),
+        external_id: report.external_id.clone(),
+        state: proto_order_state(report.state),
+        linked_mission_ids: report.mission_ids.iter().map(ToString::to_string).collect(),
+        error_message: report.detail.clone().unwrap_or_default(),
+        rejection_reason: proto_rejection_reason(report.reason),
+        cancel_kind: proto_cancel_kind(report.cancel_kind),
+    }
+}
+
 #[tonic::async_trait]
 impl OrderService for OrderGrpc {
     async fn submit_order(
@@ -770,28 +792,79 @@ impl OrderService for OrderGrpc {
             .host
             .status_of(&req.order_id)
             .ok_or_else(|| Status::not_found(format!("no status for order {}", req.order_id)))?;
-        Ok(Response::new(ProtoOrderStatus {
-            envelope: None,
-            order_id: report.order_id.to_string(),
-            state: proto_order_state(report.state),
-            linked_mission_ids: Vec::new(),
-            error_message: report.detail.unwrap_or_default(),
-            rejection_reason: proto_rejection_reason(report.reason),
-            cancel_kind: proto_cancel_kind(report.cancel_kind),
-        }))
+        Ok(Response::new(proto_status(&report)))
     }
 
-    // Slice ②-b2 replaces this with a live stream; the empty stream keeps the
-    // associated type honest until then (the RPC itself refuses).
-    type StreamOrderStatusStream = futures_util::stream::Empty<Result<ProtoOrderStatus, Status>>;
+    type StreamOrderStatusStream = std::pin::Pin<
+        Box<dyn futures_util::Stream<Item = Result<ProtoOrderStatus, Status>> + Send>,
+    >;
 
+    /// Push status instead of making the upstream ask (이월 B25 의 짝).
+    ///
+    /// An empty `order_id` means every order. The stream opens with the current
+    /// status of each matching order and then stays live — without that opening
+    /// snapshot, a client subscribing to an order that already finished would
+    /// wait forever for a change that will never come.
     async fn stream_order_status(
         &self,
-        _request: Request<StreamOrderStatusRequest>,
+        request: Request<StreamOrderStatusRequest>,
     ) -> Result<Response<Self::StreamOrderStatusStream>, Status> {
-        Err(Status::unimplemented(
-            "StreamOrderStatus is TASK-066 슬라이스 ②-b2 (대조 모니터링)",
-        ))
+        let wanted = request.into_inner().order_id;
+        let host = self.host.clone();
+        // Subscribe *before* reading the snapshot. A report landing between the
+        // two is then delivered twice, which costs nothing — the latest state is
+        // the whole answer for an order, so a repeat is idempotent. The other
+        // order would drop it outright.
+        let mut updates = host.subscribe_status();
+        let (tx, rx) = tokio::sync::mpsc::channel(STATUS_STREAM_BUFFER);
+
+        tokio::spawn(async move {
+            let matches = |report: &probe_host_interface::OrderStatusReport| {
+                wanted.is_empty() || report.external_id == wanted
+            };
+            // A closed receiver means the client hung up; every send site treats
+            // that as "stop", which is what ends this task.
+            let send_snapshot =
+                |tx: tokio::sync::mpsc::Sender<_>, host: crate::host_queue::QueuedHost| async move {
+                    for report in host.status_snapshot() {
+                        if matches(&report) && tx.send(Ok(proto_status(&report))).await.is_err() {
+                            return false;
+                        }
+                    }
+                    true
+                };
+
+            if !send_snapshot(tx.clone(), host.clone()).await {
+                return;
+            }
+            loop {
+                match updates.recv().await {
+                    Ok(report) => {
+                        if matches(&report) && tx.send(Ok(proto_status(&report))).await.is_err() {
+                            return;
+                        }
+                    }
+                    // Recoverable, so recover rather than admit a gap: the
+                    // latest report per order is the whole truth about it, and
+                    // re-reading gets it. Skipping quietly would make the 대조
+                    // view undercount — the same silence #125 closed.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!(
+                            "order status subscriber lagged by {missed}; resending the snapshot"
+                        );
+                        if !send_snapshot(tx.clone(), host.clone()).await {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+
+        Ok(Response::new(Box::pin(futures_util::stream::unfold(
+            rx,
+            |mut rx| async move { rx.recv().await.map(|item| (item, rx)) },
+        ))))
     }
 
     async fn cancel_order(
@@ -1488,6 +1561,152 @@ pub async fn serve(
                 None => axum::serve(listener, app).await.map_err(anyhow::Error::from),
             }
         } => r.map_err(Into::into),
+    }
+}
+
+/// `StreamOrderStatus` behaviour, driven through the service impl directly —
+/// no socket, so the ordering these assert is the ordering the code produces
+/// rather than the one the network happened to deliver.
+#[cfg(test)]
+mod order_stream_tests {
+    use super::*;
+    use futures_util::StreamExt;
+    use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport};
+    use uuid::Uuid;
+
+    fn service() -> (crate::host_queue::QueuedHost, OrderGrpc) {
+        let host = crate::host_queue::QueuedHost::new("test-host");
+        let service = OrderGrpc { host: host.clone() };
+        (host, service)
+    }
+
+    fn report(external_id: &str, state: HostOrderState) -> OrderStatusReport {
+        OrderStatusReport::new(external_id, Uuid::new_v4(), state, 0)
+    }
+
+    async fn open(
+        service: &OrderGrpc,
+        order_id: &str,
+    ) -> impl futures_util::Stream<Item = Result<ProtoOrderStatus, Status>> + use<> {
+        service
+            .stream_order_status(Request::new(StreamOrderStatusRequest {
+                envelope: None,
+                order_id: order_id.to_owned(),
+            }))
+            .await
+            .expect("stream opens")
+            .into_inner()
+    }
+
+    /// The next frame, or a failure. A missing frame is the exact regression
+    /// these tests guard — waiting forever for it is what the code under test
+    /// would do wrong, so the *test* must not do it too.
+    async fn next_frame(
+        stream: &mut (impl futures_util::Stream<Item = Result<ProtoOrderStatus, Status>> + Unpin),
+    ) -> ProtoOrderStatus {
+        tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+            .await
+            .expect("a frame within 2s")
+            .expect("stream not ended")
+            .expect("ok")
+    }
+
+    /// A subscriber that arrives late still learns where things stand. Without
+    /// the opening snapshot, an order that reached its terminal state before the
+    /// subscription would never be mentioned — there is no further change to
+    /// report, so the client would wait for one forever.
+    #[tokio::test]
+    async fn an_open_stream_names_every_order_it_knows() {
+        let (host, service) = service();
+        let mut port = host.clone();
+        port.report_status(&report("OSIM-1", HostOrderState::Completed))
+            .expect("report");
+        port.report_status(&report("OSIM-2", HostOrderState::Processing))
+            .expect("report");
+
+        let mut stream = Box::pin(open(&service, "").await);
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            seen.push(next_frame(&mut stream).await.external_id);
+        }
+        seen.sort();
+        assert_eq!(seen, vec!["OSIM-1".to_string(), "OSIM-2".to_string()]);
+    }
+
+    /// Live updates arrive after the snapshot.
+    #[tokio::test]
+    async fn a_report_made_after_subscribing_is_pushed() {
+        let (host, service) = service();
+        let mut stream = Box::pin(open(&service, "").await);
+
+        let mut port = host.clone();
+        port.report_status(&report("OSIM-9", HostOrderState::Processing))
+            .expect("report");
+
+        assert_eq!(next_frame(&mut stream).await.external_id, "OSIM-9");
+    }
+
+    /// Asking about one order gets one order. The negative half is the point:
+    /// without it a stream that ignores the filter passes the positive case.
+    #[tokio::test]
+    async fn a_filtered_stream_carries_only_that_order() {
+        let (host, service) = service();
+        let mut port = host.clone();
+        port.report_status(&report("OSIM-1", HostOrderState::Processing))
+            .expect("report");
+        port.report_status(&report("OSIM-2", HostOrderState::Processing))
+            .expect("report");
+
+        let mut stream = Box::pin(open(&service, "OSIM-2").await);
+        assert_eq!(next_frame(&mut stream).await.external_id, "OSIM-2");
+
+        // Nothing else is waiting — a stream that leaked OSIM-1 would have a
+        // second frame ready immediately.
+        let more = tokio::time::timeout(std::time::Duration::from_millis(50), stream.next()).await;
+        assert!(more.is_err(), "the other order must not be on this stream");
+    }
+
+    /// The missions an order became travel with its status (이월 B25).
+    #[tokio::test]
+    async fn the_missions_an_order_became_ride_along() {
+        let (host, service) = service();
+        let legs = vec![Uuid::new_v4(), Uuid::new_v4()];
+        let mut port = host.clone();
+        port.report_status(
+            &report("OSIM-1", HostOrderState::Processing).with_missions(legs.clone()),
+        )
+        .expect("report");
+
+        let mut stream = Box::pin(open(&service, "").await);
+        let item = next_frame(&mut stream).await;
+        assert_eq!(
+            item.linked_mission_ids,
+            legs.iter().map(ToString::to_string).collect::<Vec<_>>()
+        );
+    }
+
+    /// Both surfaces answer the same question the same way — they share
+    /// `proto_status`, and this is what keeps that true.
+    #[tokio::test]
+    async fn the_query_and_the_stream_agree() {
+        let (host, service) = service();
+        let mut port = host.clone();
+        port.report_status(
+            &report("OSIM-1", HostOrderState::Processing).with_missions(vec![Uuid::new_v4()]),
+        )
+        .expect("report");
+
+        let queried = service
+            .get_order_status(Request::new(GetOrderStatusRequest {
+                envelope: None,
+                order_id: "OSIM-1".to_owned(),
+            }))
+            .await
+            .expect("status")
+            .into_inner();
+        let mut stream = Box::pin(open(&service, "OSIM-1").await);
+        let streamed = next_frame(&mut stream).await;
+        assert_eq!(queried, streamed);
     }
 }
 

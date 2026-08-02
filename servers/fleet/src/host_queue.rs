@@ -15,12 +15,24 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use probe_host_interface::{HostInterfaceError, HostInterfacePort, HostOrder, OrderStatusReport};
+use tokio::sync::broadcast;
+
+/// How many reports a subscriber may fall behind before it is told it lagged.
+///
+/// Lagging is recoverable here and that is why the buffer can be modest: a
+/// subscriber that misses updates re-reads the current status, and the *latest*
+/// status is the whole truth for an order. Growing this only delays the same
+/// recovery.
+const STATUS_BUFFER: usize = 256;
 
 /// Shared intake buffer. Cheap to clone — every clone shares one queue.
 #[derive(Clone)]
 pub struct QueuedHost {
     host_id: String,
     inner: Arc<Mutex<State>>,
+    /// Fan-out of every status the Fleet reports, for `StreamOrderStatus`.
+    /// Independent of `State` so a subscriber never holds the intake lock.
+    status_tx: broadcast::Sender<OrderStatusReport>,
 }
 
 #[derive(Default)]
@@ -42,6 +54,7 @@ impl QueuedHost {
         Self {
             host_id: host_id.into(),
             inner: Arc::new(Mutex::new(State::default())),
+            status_tx: broadcast::channel(STATUS_BUFFER).0,
         }
     }
 
@@ -64,6 +77,25 @@ impl QueuedHost {
     #[must_use]
     pub fn status_of(&self, external_id: &str) -> Option<OrderStatusReport> {
         self.lock().status.get(external_id).cloned()
+    }
+
+    /// Every status the Fleet reports from now on.
+    ///
+    /// Live only — a subscriber that also needs where things stand *now* reads
+    /// [`Self::status_snapshot`] first. Keeping the two apart means the stream
+    /// never has to decide how much history it owes a newcomer.
+    #[must_use]
+    pub fn subscribe_status(&self) -> broadcast::Receiver<OrderStatusReport> {
+        self.status_tx.subscribe()
+    }
+
+    /// The latest status of every order the Fleet has reported on.
+    ///
+    /// This is what makes a lagged subscriber recoverable: the latest report per
+    /// order is the whole truth about it, so re-reading beats replaying.
+    #[must_use]
+    pub fn status_snapshot(&self) -> Vec<OrderStatusReport> {
+        self.lock().status.values().cloned().collect()
     }
 
     /// How many orders have been handed in, and how many are still waiting for
@@ -111,6 +143,11 @@ impl HostInterfacePort for QueuedHost {
         self.lock()
             .status
             .insert(report.external_id.clone(), report.clone());
+        // The map is written before the fan-out, so a subscriber woken by this
+        // send and reading the snapshot cannot see an older answer than the one
+        // that woke it. `send` fails only when nobody is listening, which is the
+        // normal state — the tick must not care whether anyone is watching.
+        let _ = self.status_tx.send(report.clone());
         Ok(())
     }
 }
