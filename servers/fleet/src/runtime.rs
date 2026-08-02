@@ -262,7 +262,23 @@ pub struct FleetRuntime {
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
+    /// Capabilities master data declared, by serial number (ADR-038).
+    ///
+    /// Overrides what the adapter reports: the operator's declaration is the
+    /// commissioned truth, and a vehicle that under-reports its factsheet must
+    /// not silently narrow what the fleet will give it. Empty until `InitFleet`
+    /// delivers one, so a runner without Solution keeps its own registration.
+    declared_capabilities: HashMap<String, Capabilities>,
     _fast_path: JoinHandle<()>,
+}
+
+/// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
+#[derive(Debug, Clone)]
+pub struct RobotDeclaration {
+    /// Master-data serial — the join key to a registered robot (B3).
+    pub serial_number: String,
+    /// What the operator declared this robot can do.
+    pub capabilities: Capabilities,
 }
 
 impl std::fmt::Debug for FleetRuntime {
@@ -306,8 +322,32 @@ impl FleetRuntime {
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
+            declared_capabilities: HashMap::new(),
             _fast_path: fast_path,
         }
+    }
+
+    /// Take the robot declarations `InitFleet` delivered (ADR-038).
+    ///
+    /// Applies to robots already registered and is remembered for those
+    /// registered later — commissioning and connection have no fixed order.
+    /// Returns how many registered robots the declarations reached.
+    pub fn apply_robot_declarations(&mut self, declarations: Vec<RobotDeclaration>) -> usize {
+        for declaration in declarations {
+            self.declared_capabilities
+                .insert(declaration.serial_number, declaration.capabilities);
+        }
+        let mut applied = 0;
+        for handle in &mut self.handles {
+            let Some(serial) = handle.serial_number.as_deref() else {
+                continue;
+            };
+            if let Some(declared) = self.declared_capabilities.get(serial) {
+                handle.capabilities = declared.clone();
+                applied += 1;
+            }
+        }
+        applied
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -369,7 +409,11 @@ impl FleetRuntime {
     pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
         let serial_number = session.serial_number().map(str::to_string);
-        let capabilities = session.capabilities().clone();
+        let capabilities = serial_number
+            .as_deref()
+            .and_then(|s| self.declared_capabilities.get(s))
+            .cloned()
+            .unwrap_or_else(|| session.capabilities().clone());
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
@@ -770,6 +814,68 @@ mod tests {
         let task = Task::new("navigate").with_capability(capability::NAVIGATION);
         let dag = TaskDag::new(vec![task]).unwrap();
         Mission::new(MissionSpec::new("m"), dag)
+    }
+
+    /// The commissioned declaration wins over what the adapter reports, in both
+    /// orders — commissioning and connection have no fixed sequence (ADR-038).
+    #[tokio::test]
+    async fn declared_capabilities_override_what_the_adapter_reports() {
+        let declaration = || {
+            let mut caps = Capabilities::new();
+            caps.add(capability::NAVIGATION);
+            caps.add(capability::LOAD_HANDLING);
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                capabilities: caps,
+            }]
+        };
+        let session = || {
+            let adapter =
+                StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+            RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01")
+        };
+
+        // Declared first, then connected.
+        let mut declared_first = runtime();
+        assert_eq!(declared_first.apply_robot_declarations(declaration()), 0);
+        declared_first.register_robot(session());
+        assert!(
+            declared_first.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+
+        // Connected first, then declared.
+        let mut connected_first = runtime();
+        connected_first.register_robot(session());
+        assert!(
+            !connected_first.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+        assert_eq!(connected_first.apply_robot_declarations(declaration()), 1);
+        assert!(
+            connected_first.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+    }
+
+    /// A robot with no serial has no join key, so no declaration can reach it.
+    #[tokio::test]
+    async fn a_robot_without_a_serial_keeps_what_its_adapter_reports() {
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)));
+
+        let mut caps = Capabilities::new();
+        caps.add(capability::LOAD_HANDLING);
+        let applied = runtime.apply_robot_declarations(vec![RobotDeclaration {
+            serial_number: "SIM-01".to_string(),
+            capabilities: caps,
+        }]);
+        assert_eq!(applied, 0);
+        assert!(!runtime.handles[0].capabilities.has(capability::LOAD_HANDLING));
     }
 
     #[tokio::test]

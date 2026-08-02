@@ -62,6 +62,14 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// Commission robots with master data's declared capabilities (ADR-038);
+    /// replies how many registered robots the declarations reached.
+    DeclareRobots {
+        /// One per robot in the solution.
+        declarations: Vec<crate::runtime::RobotDeclaration>,
+        /// Reply channel.
+        reply: oneshot::Sender<usize>,
+    },
     /// Query a snapshot of fleet status.
     Status {
         /// Reply channel.
@@ -443,6 +451,12 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
                 .await
                 .map_err(|e| e.to_string());
             let _ = reply.send(result);
+        }
+        ServerCommand::DeclareRobots {
+            declarations,
+            reply,
+        } => {
+            let _ = reply.send(runtime.apply_robot_declarations(declarations));
         }
         ServerCommand::Status { reply } => {
             let missions = runtime
@@ -886,13 +900,60 @@ impl FleetService for FleetGrpc {
         }))
     }
 
+    /// Commission robots: master data's declared capabilities become what
+    /// allocation matches on (ADR-038).
+    ///
+    /// Partial: world pack, policy and profile are still MS-003/MS-008. The
+    /// robot half is here because without it the operator's declaration reaches
+    /// nothing — every `Capabilities` the fleet allocated on was hardcoded.
     async fn init_fleet(
         &self,
-        _request: Request<InitFleetRequest>,
+        request: Request<InitFleetRequest>,
     ) -> Result<Response<InitFleetResponse>, Status> {
-        Err(Status::unimplemented(
-            "InitFleet: Solution-driven fleet lifecycle (MS-003/MS-008), not TASK-049",
-        ))
+        let req = request.into_inner();
+        let mut declarations = Vec::with_capacity(req.robot_configs.len());
+        for config in req.robot_configs {
+            if config.serial_number.is_empty() {
+                return Err(Status::invalid_argument(
+                    "robot_configs[].serial_number is required — it is the join key",
+                ));
+            }
+            let mut capabilities = probe_fleet_interface::Capabilities::new();
+            for id in &config.capabilities {
+                use probe_fleet_interface::capability;
+                if !capability::is_declarable(id, capability::Subject::Robot) {
+                    return Err(Status::invalid_argument(format!(
+                        "robot {} declares unknown capability `{id}`",
+                        config.serial_number,
+                    )));
+                }
+                capabilities.add(id.as_str());
+            }
+            declarations.push(crate::runtime::RobotDeclaration {
+                serial_number: config.serial_number,
+                capabilities,
+            });
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::DeclareRobots {
+                declarations,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let applied = rx
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+
+        tracing::info!(solution = %req.solution_id, applied, "InitFleet declared robots");
+        Ok(Response::new(InitFleetResponse {
+            envelope: None,
+            success: true,
+            fleet_id: req.solution_id,
+            error_message: String::new(),
+        }))
     }
 
     async fn shutdown_fleet(
