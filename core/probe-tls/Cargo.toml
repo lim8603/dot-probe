@@ -1,0 +1,49 @@
+[package]
+name = "probe-tls"
+version = "0.1.0"
+description = "Transport security for Probe servers — TLS material loading, mTLS policy, and site CA issuance"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# 현장 설치 시 사이트 전용 CA 와 인증서를 발급한다. 이름은 `<주인>-<동사>`
+# (coding_convention §Rust — 워크스페이스의 모든 bin 이 같은 target/ 에 떨어진다).
+[[bin]]
+name = "probe-cert-issue"
+path = "src/bin/cert_issue.rs"
+required-features = ["issue"]
+
+[features]
+default = ["issue"]
+
+# 평문 수신 경로는 **이 feature 가 켜질 때만 컴파일된다**(#113 `test-support` 선례).
+# 런타임 스위치로 두면 그 스위치가 곧 출하 사고 경로가 된다 — 현장에서 문제가 생기면
+# 꺼 보라는 말이 반드시 나온다. 꺼져 있으면 평문으로 뜨는 코드가 바이너리에 없다.
+insecure-plaintext = []
+
+# 인증서 발급기. 서버 런타임에는 필요 없으므로 서버 크레이트는 이걸 켜지 않는다
+# (rcgen 을 출하 바이너리에 넣지 않는다).
+issue = ["dep:rcgen", "dep:time"]
+
+# gRPC 클라이언트 TLS (Solution·order-sim → Fleet). tonic 을 아는 코드는 이 뒤에만 있다.
+grpc = ["dep:tonic"]
+
+[dependencies]
+anyhow.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+
+# `TlsListener` 가 `axum::serve::Listener` 를 구현한다. core 가 웹 프레임워크를
+# 의존하는 것은 어색하지만, 대안은 **같은 리스너를 서버 세 곳에 복제**하는 것이고
+# 그것이 B23(JWT 검증 3중복)이 이미 보여 준 실패다.
+axum.workspace = true
+
+rcgen = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
+
+[lints]
+workspace = true

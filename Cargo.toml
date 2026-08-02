@@ -12,6 +12,9 @@ members = [
     "core/probe-robot",
     "core/probe-runtime",
     "core/probe-system",
+    # ADR-016 R4: 별도 크레이트 승격 사유 = rustls/rcgen 이라는 무거운 의존성을
+    # 네 서버가 공유하고, TLS·mTLS 정책이 한 벌이어야 한다 (B29 슬라이스 2, ADR-041)
+    "core/probe-tls",
     "core/probe-tests",
     # ports/ — Port trait contracts, separated from core/ (ADR-016 R2)
     "ports/probe-localization",
@@ -118,6 +121,17 @@ tiny-skia = "0.12"
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+
+# Transport security (B29 슬라이스 2, ADR-041). 암호 백엔드는 **ring 하나**로 둔다 —
+# sqlx 가 이미 ring 을 끌고 있어서, aws-lc 를 고르면 한 바이너리에 암호 구현이 둘이 된다.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# 현장 설치 시 사이트 전용 CA 와 서버·클라이언트 인증서를 발급한다 (`probe-cert-issue`).
+# `x509-parser` 는 기존 CA 로 재발급할 때 필요하다 — 회전 없는 TLS 는 감사에서 반쪽이다.
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
+# rcgen 의 유효기간이 `time::OffsetDateTime` 이라 같은 타입을 쓴다(이미 전이 의존이다).
+time = { version = "0.3", default-features = false, features = ["std"] }
 
 # Logging / Tracing
 tracing = "0.1"
