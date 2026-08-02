@@ -635,9 +635,9 @@ impl Journal {
         let Some(index) = self.pending.iter().position(|id| id == order_id) else {
             return false;
         };
-        if let Some(entry) = self.entries.iter_mut().find(|e| {
-            matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id)
-        }) && let Outcome::Accepted {
+        if let Some(entry) = self.entries.iter_mut().find(
+            |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id),
+        ) && let Outcome::Accepted {
             state: current,
             reason: current_reason,
             cancel_kind: current_kind,
@@ -932,9 +932,7 @@ mod tests {
         schedule.jitter_secs = 12;
         let run = |seed: u64| {
             let mut s = ScheduleSet::new(vec![schedule.clone()], seed).expect("valid");
-            (0..200)
-                .map(|i| s.due(i * 5_000).len())
-                .collect::<Vec<_>>()
+            (0..200).map(|i| s.due(i * 5_000).len()).collect::<Vec<_>>()
         };
         assert_eq!(run(7), run(7));
         assert_ne!(run(7), run(8));
@@ -1004,8 +1002,8 @@ mod tests {
     /// empty object, which downstream would read as "sent something empty".
     #[test]
     fn a_reservation_without_extras_publishes_none() {
-        let mut s = ScheduleSet::new(vec![Schedule::new("plain", "A", "B", "tote", 60)], 1)
-            .expect("build");
+        let mut s =
+            ScheduleSet::new(vec![Schedule::new("plain", "A", "B", "tote", 60)], 1).expect("build");
         let due = s.due(600_000);
         assert_eq!(due.len(), 1);
         assert!(due[0].extra_json.is_none());
@@ -1119,7 +1117,10 @@ mod tests {
             },
         ));
         let t = j.tally();
-        assert_eq!((t.published, t.accepted, t.refused, t.unreachable), (3, 1, 1, 1));
+        assert_eq!(
+            (t.published, t.accepted, t.refused, t.unreachable),
+            (3, 1, 1, 1)
+        );
         assert_eq!(t.in_flight(), 1);
     }
 
@@ -1301,7 +1302,10 @@ mod tests {
         let mut inj = CancelInjector::new(1.0, 5_000, 7);
         inj.consider("OSIM-000001", 1_000);
         assert_eq!(inj.due(6_000), vec!["OSIM-000001".to_string()]);
-        assert!(inj.due(6_000).is_empty(), "한 번 나온 것은 다시 나오지 않는다");
+        assert!(
+            inj.due(6_000).is_empty(),
+            "한 번 나온 것은 다시 나오지 않는다"
+        );
     }
 
     /// 같은 seed 는 같은 주입 열을 만든다(BR-004) — 재현되지 않는 주입은 대조를
@@ -1324,7 +1328,10 @@ mod tests {
     fn a_report_for_an_unknown_order_is_refused() {
         let mut j = Journal::new(4);
         j.record(accepted("OSIM-000001", "o1"));
-        assert!(!j.report("someone-elses-order", StatusUpdate::plain(OrderProgress::Completed)));
+        assert!(!j.report(
+            "someone-elses-order",
+            StatusUpdate::plain(OrderProgress::Completed)
+        ));
         assert_eq!(j.tally().completed, 0);
     }
 }

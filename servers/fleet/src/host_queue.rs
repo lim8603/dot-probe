@@ -14,9 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, OrderStatusReport,
-};
+use probe_host_interface::{HostInterfaceError, HostInterfacePort, HostOrder, OrderStatusReport};
 
 /// Shared intake buffer. Cheap to clone — every clone shares one queue.
 #[derive(Clone)]
@@ -77,7 +75,9 @@ impl QueuedHost {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

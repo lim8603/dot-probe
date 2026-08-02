@@ -206,11 +206,7 @@ impl OrderManager {
     /// # Errors
     /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
     /// [`FleetDomainError::InvalidOrderTransition`] if it is already terminal.
-    pub fn cancel(
-        &mut self,
-        order_id: OrderId,
-        kind: CancelKind,
-    ) -> Result<(), FleetDomainError> {
+    pub fn cancel(&mut self, order_id: OrderId, kind: CancelKind) -> Result<(), FleetDomainError> {
         self.record_mut(order_id)?.order.cancel(kind)
     }
 
@@ -411,10 +407,8 @@ mod tests {
         let missions = plan_missions(&order).expect("plan");
         let tasks = missions[0].dag().tasks();
 
-        let shape: Vec<(&str, Option<&str>)> = tasks
-            .iter()
-            .map(|t| (t.task_type(), t.target()))
-            .collect();
+        let shape: Vec<(&str, Option<&str>)> =
+            tasks.iter().map(|t| (t.task_type(), t.target())).collect();
         assert_eq!(
             shape,
             [

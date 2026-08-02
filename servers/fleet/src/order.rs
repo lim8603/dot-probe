@@ -554,7 +554,11 @@ mod tests {
                 to: OrderState::Rejected,
             }
         );
-        assert_eq!(order.rejection(), None, "실패한 전이는 사유도 남기지 않는다");
+        assert_eq!(
+            order.rejection(),
+            None,
+            "실패한 전이는 사유도 남기지 않는다"
+        );
     }
 
     /// 취소 종류는 상위가 정하지 않는다 — 보내는 순간과 우리가 꺼내는 틱 사이에

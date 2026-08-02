@@ -306,7 +306,10 @@ mod tests {
             Subject::Robot
         ));
         assert!(!capability::is_declarable("navigatoin", Subject::Robot));
-        assert!(capability::is_declarable("x-acme-tilt-tray", Subject::Robot));
+        assert!(capability::is_declarable(
+            "x-acme-tilt-tray",
+            Subject::Robot
+        ));
         // The prefix alone is not a name.
         assert!(!capability::is_declarable("x-", Subject::Robot));
     }

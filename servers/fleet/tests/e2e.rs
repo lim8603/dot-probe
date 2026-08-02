@@ -672,7 +672,10 @@ async fn async_order_flows_from_intake_to_completion() {
     // the fleet's world first, and every later duration is measured from there.
     let received = names.iter().position(|n| *n == "OrderReceived");
     let started = names.iter().position(|n| *n == "MissionStarted");
-    assert!(received < started, "OrderReceived must precede its missions");
+    assert!(
+        received < started,
+        "OrderReceived must precede its missions"
+    );
 
     let record = &rt.orders()[0];
     assert_eq!(record.external_id(), "MES-1");
@@ -712,13 +715,20 @@ async fn async_order_visits_the_pickup_before_the_dropoff() {
     .await;
 
     assert!(done, "the order should complete");
-    assert!(reached_pickup.get(), "the robot never visited the pickup node M");
+    assert!(
+        reached_pickup.get(),
+        "the robot never visited the pickup node M"
+    );
     let back = rt
         .robot_snapshots()
         .into_iter()
         .find(|s| s.robot_id == robot)
         .expect("robot");
-    assert!(back.x.abs() < 0.6, "expected the drop-off at A, got {}", back.x);
+    assert!(
+        back.x.abs() < 0.6,
+        "expected the drop-off at A, got {}",
+        back.x
+    );
 
     rt.shutdown().await;
 }
@@ -839,7 +849,10 @@ async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
 
     assert_eq!(rt.orders()[0].order().state(), OrderState::Cancelled);
     let report = host.status_of("MES-E2E-2").expect("verdict");
-    assert_eq!(report.state, probe_host_interface::HostOrderState::Cancelled);
+    assert_eq!(
+        report.state,
+        probe_host_interface::HostOrderState::Cancelled
+    );
     assert_eq!(
         report.cancel_kind,
         Some(probe_host_interface::HostCancelKind::InFlight)

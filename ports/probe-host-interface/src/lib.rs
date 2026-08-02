@@ -276,7 +276,12 @@ impl OrderStatusReport {
     ) -> Self {
         Self {
             cancel_kind: Some(kind),
-            ..Self::new(external_id, order_id, HostOrderState::Cancelled, sim_time_ms)
+            ..Self::new(
+                external_id,
+                order_id,
+                HostOrderState::Cancelled,
+                sim_time_ms,
+            )
         }
     }
 
@@ -403,18 +408,11 @@ mod tests {
     /// to survive the round trip verbatim.
     #[test]
     fn report_echoes_the_upstream_identifier() {
-        let report = OrderStatusReport::new(
-            "MES-1",
-            Uuid::new_v4(),
-            HostOrderState::Completed,
-            12_000,
-        );
+        let report =
+            OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 12_000);
         assert_eq!(report.external_id, "MES-1");
         assert!(report.detail.is_none());
-        assert_eq!(
-            report.with_detail("boom").detail.as_deref(),
-            Some("boom")
-        );
+        assert_eq!(report.with_detail("boom").detail.as_deref(), Some("boom"));
     }
 
     /// A refusal that does not say why is a refusal the upstream cannot act on,
@@ -434,12 +432,8 @@ mod tests {
 
     #[test]
     fn a_withdrawal_report_names_how_far_it_got() {
-        let report = OrderStatusReport::cancelled(
-            "MES-1",
-            Uuid::new_v4(),
-            HostCancelKind::InFlight,
-            5_000,
-        );
+        let report =
+            OrderStatusReport::cancelled("MES-1", Uuid::new_v4(), HostCancelKind::InFlight, 5_000);
         assert_eq!(report.state, HostOrderState::Cancelled);
         assert_eq!(report.cancel_kind, Some(HostCancelKind::InFlight));
         assert_eq!(report.reason, None);
@@ -449,8 +443,7 @@ mod tests {
     /// being present must not see one on a `Completed` report.
     #[test]
     fn an_ordinary_report_carries_neither() {
-        let report =
-            OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 1);
+        let report = OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 1);
         assert!(report.reason.is_none() && report.cancel_kind.is_none());
     }
 

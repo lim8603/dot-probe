@@ -21,9 +21,7 @@ use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec, capability};
-use probe_host_interface::{
-    HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
-};
+use probe_host_interface::{HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport};
 use probe_orchestration::{
     Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
@@ -704,12 +702,9 @@ impl FleetCore {
                 continue;
             }
             match self.submit_order(order, external_id.clone()) {
-                Ok(_) => self.report_upstream(
-                    &external_id,
-                    order_id,
-                    HostOrderState::Processing,
-                    None,
-                ),
+                Ok(_) => {
+                    self.report_upstream(&external_id, order_id, HostOrderState::Processing, None);
+                }
                 Err(e) => tracing::warn!("order {external_id} could not be taken in: {e}"),
             }
         }
@@ -834,7 +829,10 @@ impl FleetCore {
             // holds the binding from the first dispatch onward. The order's own
             // state cannot tell — intake plans and links in one call, so
             // `Received` never lasts a tick.
-            let carrier = missions.iter().find_map(|m| self.mission_robot.get(m)).copied();
+            let carrier = missions
+                .iter()
+                .find_map(|m| self.mission_robot.get(m))
+                .copied();
             let kind = if carrier.is_some() {
                 CancelKind::InFlight
             } else {
@@ -1706,9 +1704,10 @@ impl FleetCore {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
-            let free = inputs.iter().any(|input| {
-                input.robot_id == robot_id && input.available && !input.tripped
-            }) && !self.charge_assignments.contains_key(&robot_id)
+            let free = inputs
+                .iter()
+                .any(|input| input.robot_id == robot_id && input.available && !input.tripped)
+                && !self.charge_assignments.contains_key(&robot_id)
                 && claimed.insert(robot_id);
             if free {
                 allocations.push(Allocation {
@@ -2424,7 +2423,10 @@ mod tests {
             .first()
             .expect("the order produced a dispatch");
         assert_eq!(
-            dispatched.spec.parameters.get(probe_fleet_interface::HOST_EXTRA_KEY),
+            dispatched
+                .spec
+                .parameters
+                .get(probe_fleet_interface::HOST_EXTRA_KEY),
             Some(&extra),
             "the upstream's data did not survive to the robot",
         );
@@ -2486,7 +2488,10 @@ mod tests {
         let host = crate::host_queue::QueuedHost::new("order-sim");
         core.set_host(Box::new(host.clone()));
         host.submit(probe_host_interface::HostOrder::new(
-            "MES-DU", "M", "PLATFORM-9", "pallet",
+            "MES-DU",
+            "M",
+            "PLATFORM-9",
+            "pallet",
         ));
 
         core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
@@ -2504,7 +2509,10 @@ mod tests {
         let host = with_upstream(&mut core, "MES-FNR");
 
         core.begin_tick(&[]);
-        assert_eq!(refusal(&host, "MES-FNR"), HostRejectionReason::FleetNotReady);
+        assert_eq!(
+            refusal(&host, "MES-FNR"),
+            HostRejectionReason::FleetNotReady
+        );
     }
 
     /// A dictated sequence is judged by what it will demand, not by navigation
@@ -2529,7 +2537,10 @@ mod tests {
         // `input` carries navigation only.
         core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
 
-        assert_eq!(refusal(&host, "MES-NCR"), HostRejectionReason::NoCapableRobot);
+        assert_eq!(
+            refusal(&host, "MES-NCR"),
+            HostRejectionReason::NoCapableRobot
+        );
         assert!(core.missions().is_empty());
     }
 
@@ -2606,7 +2617,10 @@ mod tests {
         unlocated.localized = false;
 
         core.begin_tick(&[unlocated]);
-        assert_eq!(refusal(&host, "MES-PU"), HostRejectionReason::PositionUnknown);
+        assert_eq!(
+            refusal(&host, "MES-PU"),
+            HostRejectionReason::PositionUnknown
+        );
     }
 
     /// Re-issuing an id we already took is a duplicate; re-issuing one we

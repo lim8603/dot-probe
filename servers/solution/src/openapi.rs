@@ -16,9 +16,8 @@ use utoipa::OpenApi;
 use crate::cad;
 use crate::entities::{
     audit, capabilities, equipment_types, equipments, job_templates, map_versions, maps,
-    organizations, overlays,
-    payload_instances, payloads, promotion_gates, robot_instances, robot_models, solutions,
-    sw_packages, users, work_instruction_packs, world_packs,
+    organizations, overlays, payload_instances, payloads, promotion_gates, robot_instances,
+    robot_models, solutions, sw_packages, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.

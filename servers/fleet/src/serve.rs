@@ -680,9 +680,7 @@ fn order_extra_json(raw: &str) -> Result<Option<serde_json::Value>, Status> {
     let value: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| Status::invalid_argument(format!("extra_json is not valid JSON: {e}")))?;
     if !value.is_object() {
-        return Err(Status::invalid_argument(
-            "extra_json must be a JSON object",
-        ));
+        return Err(Status::invalid_argument("extra_json must be a JSON object"));
     }
     Ok(Some(value))
 }
@@ -1454,8 +1452,8 @@ mod tests {
 
     #[test]
     fn well_formed_extra_data_survives_the_boundary() {
-        let parsed = order_extra_json(r#"{"lift":{"height_mm":350},"lot":"L-1"}"#)
-            .expect("valid object");
+        let parsed =
+            order_extra_json(r#"{"lift":{"height_mm":350},"lot":"L-1"}"#).expect("valid object");
         assert_eq!(
             parsed,
             Some(serde_json::json!({"lift": {"height_mm": 350}, "lot": "L-1"})),
@@ -1527,7 +1525,10 @@ mod tests {
         assert!(rx.await.unwrap().is_err());
     }
 
-    fn sync_request(apply_mode: ProtoApplyMode, snapshot: Option<ProtoSnapshot>) -> SyncFleetRequest {
+    fn sync_request(
+        apply_mode: ProtoApplyMode,
+        snapshot: Option<ProtoSnapshot>,
+    ) -> SyncFleetRequest {
         SyncFleetRequest {
             envelope: None,
             fleet_id: "sol-1".to_string(),
@@ -1641,11 +1642,19 @@ mod tests {
                 })),
             ))
         };
-        let first = grpc.sync_fleet(request()).await.expect("first").into_inner();
+        let first = grpc
+            .sync_fleet(request())
+            .await
+            .expect("first")
+            .into_inner();
         assert!(first.applied);
         assert_eq!(first.added, 1);
 
-        let again = grpc.sync_fleet(request()).await.expect("again").into_inner();
+        let again = grpc
+            .sync_fleet(request())
+            .await
+            .expect("again")
+            .into_inner();
         assert!(!again.applied);
         assert_eq!(again.added, 0);
     }

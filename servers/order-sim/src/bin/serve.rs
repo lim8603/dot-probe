@@ -38,8 +38,8 @@ use probe_order_sim_server::{
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest,
-    OrderState, OrderStep as ProtoOrderStep, RejectionReason as ProtoRejectionReason,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
+    OrderStep as ProtoOrderStep, RejectionReason as ProtoRejectionReason,
     StepKind as ProtoStepKind, SubmitOrderRequest,
 };
 
@@ -246,8 +246,8 @@ fn cancel_rate() -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
 }
 
 /// Everything the process needs before it can talk to anything.
-fn configure() -> Result<(ScheduleSet, f64, Arc<TokenVerifier>), Box<dyn std::error::Error + Send + Sync>>
-{
+fn configure()
+-> Result<(ScheduleSet, f64, Arc<TokenVerifier>), Box<dyn std::error::Error + Send + Sync>> {
     let path = std::env::var("ORDER_SIM_SCHEDULE").map_err(|_| {
         "ORDER_SIM_SCHEDULE must point at a schedule file — an order simulator \
          with no reservations would start up and publish nothing, which looks \
@@ -301,8 +301,10 @@ async fn serve_state(
         .await
         .map_err(|e| format!("ORDER_SIM_HTTP_ADDR `{addr}`: {e}"))?;
     println!("order-sim: GET http://{addr}/state");
-    let router =
-        probe_order_sim_server::http::router(Arc::new(SharedRuntime(Arc::clone(runtime))), verifier);
+    let router = probe_order_sim_server::http::router(
+        Arc::new(SharedRuntime(Arc::clone(runtime))),
+        verifier,
+    );
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, router).await {
             tracing::error!("order-sim http surface stopped: {e}");
@@ -321,7 +323,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut client = OrderServiceClient::connect(url.clone()).await?;
     banner(&schedules, &url, rate);
     if cancel_rate > 0.0 {
-        println!("order-sim: cancel injection {}% of publications", cancel_rate * 100.0);
+        println!(
+            "order-sim: cancel injection {}% of publications",
+            cancel_rate * 100.0
+        );
     }
 
     let mut injector = CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed()?);
@@ -361,7 +366,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         for (name, due) in due {
             published += 1;
             let external_id = format!("OSIM-{published:06}");
-            let outcome = match client.submit_order(submit_request(&external_id, &due)).await {
+            let outcome = match client
+                .submit_order(submit_request(&external_id, &due))
+                .await
+            {
                 Ok(response) => {
                     let body = response.into_inner();
                     if body.success {

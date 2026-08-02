@@ -486,10 +486,7 @@ impl FleetRuntime {
 
     /// Wire the upstream system this fleet takes orders from (ADR-006 §1.7).
     #[must_use]
-    pub fn with_host(
-        mut self,
-        host: Box<dyn probe_host_interface::HostInterfacePort>,
-    ) -> Self {
+    pub fn with_host(mut self, host: Box<dyn probe_host_interface::HostInterfacePort>) -> Self {
         self.core.set_host(host);
         self
     }
@@ -942,8 +939,7 @@ mod tests {
             }]
         };
         let session = || {
-            let adapter =
-                StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+            let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
             RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01")
         };
 
