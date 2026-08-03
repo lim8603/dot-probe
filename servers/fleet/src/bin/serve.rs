@@ -254,7 +254,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(BasicTrafficManager::new()),
     );
     if let Some(model) = &world {
-        runtime = runtime.with_world(graph, model.semantic.zones.clone());
+        runtime =
+            runtime.with_world_and_ports(graph, model.semantic.zones.clone(), &model.semantic.ports);
         // Charge stations mirror the IR's charger equipments **by id**, so the
         // fanout's `ChargerLive.charger_id` joins the console's equipment
         // markers without a mapping table. (`기준정보` writes `Charger`, the
@@ -271,10 +272,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 )));
             }
         }
+        // Ports are in the banner because nothing else would show them missing:
+        // wiring them is one call, a public method with no caller still
+        // compiles, and every unit test builds `WorldContext` directly. #132
+        // shipped exactly that bug and only a real run caught it — an order
+        // naming a port came back `DestinationUnavailable`.
         println!(
-            "world: {} nodes, {} zones, {} chargers (WORLD_IR_PATH)",
+            "world: {} nodes, {} zones, {} ports, {} chargers (WORLD_IR_PATH)",
             model.navigation.route_nodes.len(),
             model.semantic.zones.len(),
+            model.semantic.ports.len(),
             model
                 .semantic
                 .equipments
