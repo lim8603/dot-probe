@@ -129,5 +129,5 @@ Accepted
 
 - `ADR-029` — WS 핸드셰이크 인증(이 ADR 이 그 전제를 세운다)
 - `ADR-040` — 취약점 관리와 SBOM (B29 슬라이스 1)
-- `docs/research/security/global_cybersecurity_requirements.md` §5.1 C1 · §5.2 ①
+- `docs/security/global_cybersecurity_requirements.md` §5.1 C1 · §5.2 ①
 - 이월 **B29**(보안 축) · **B30**(gRPC 인증 — 이 ADR 로 종결) · **B23**(도래하지 않음)
