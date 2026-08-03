@@ -1570,11 +1570,14 @@ export default function LayoutCanvas({
           interactions.push(modify);
         }
       }
-      // 'link' 는 Draw/Modify 없이 singleclick 만 쓴다.
+      // 'link' 와 'port' 는 Draw/Modify 없이 singleclick 만 쓴다.
 
       // 정점·모서리 스냅 — 배경 벽·기존 오버레이 양쪽에 붙어야 도면에 맞춰
-      // 그릴 수 있다. (측정·링크 모드는 스냅이 필요 없다.)
-      if (tool !== 'link') {
+      // 그릴 수 있다. **스냅은 그리는 도구의 짝이다** — Draw/Modify 없이 홀로
+      // 붙이면 클릭을 먹어 `singleclick` 이 아예 발화하지 않는다(#132 실측:
+      // 포트 도구가 노드를 눌러도 조용했다). 기존 것을 지목하기만 하는 도구
+      // (링크·포트)는 스냅할 기하가 없으므로 빼는 것이 맞다.
+      if (tool !== 'link' && tool !== 'port') {
         interactions.push(new Snap({ source: sources.zones }));
         interactions.push(new Snap({ source: sources.nodes }));
         interactions.push(new Snap({ source: sources.background }));

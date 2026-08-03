@@ -389,6 +389,50 @@ async function selectTool(page: Page, name: string, hint: string): Promise<void>
   await expect(page.getByText(hint)).toBeVisible();
 }
 
+/**
+ * 그 화면 좌표에서 맵이 노드를 **히트테스트로 집을 수 있을 때까지** 기다린다.
+ *
+ * 레이어 카운트(`nodes-layer-count`)는 React 상태라 맵이 그 피처를 아직 한 번도
+ * 그리지 않은 시점에 이미 올라간다. OL 의 `forEachFeatureAtPixel` 은 **렌더된
+ * 프레임**을 읽으므로, 카운트만 보고 곧바로 클릭하면 사람은 절대 못 낼 속도로
+ * 빈 프레임을 찍는다 — 포트 도구가 노드를 못 찾아 조용히 아무 일도 안 한다
+ * (#132 실측). 사람의 손보다 빠른 것은 테스트뿐이므로 제품이 아니라 여기서 맞춘다.
+ */
+async function waitForNodeHitTestable(page: Page, screen: [number, number]): Promise<void> {
+  const viewport = page.getByTestId('layout-canvas').locator('.ol-viewport').first();
+  const box = (await viewport.boundingBox())!;
+  const pixel = [screen[0] - box.x, screen[1] - box.y];
+  await expect
+    .poll(
+      () =>
+        page.evaluate((px) => {
+          const hook = (
+            window as unknown as {
+              __probeLayoutTest?: {
+                map: {
+                  forEachFeatureAtPixel(
+                    pixel: number[],
+                    cb: (f: { get(k: string): unknown }) => unknown,
+                    opts: { hitTolerance: number },
+                  ): unknown;
+                };
+              };
+            }
+          ).__probeLayoutTest;
+          if (!hook) return false;
+          return (
+            hook.map.forEachFeatureAtPixel(
+              px,
+              (f) => (f.get('featureKind') === 'node' ? true : undefined),
+              { hitTolerance: 6 },
+            ) === true
+          );
+        }, pixel),
+      { message: '맵이 그 좌표에서 노드를 집을 수 있어야 한다' },
+    )
+    .toBe(true);
+}
+
 test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 서버 반영 (TASK-059B)', async ({
   page,
   request,
@@ -473,13 +517,19 @@ test('레이아웃 편집기 — 포트·장비 배치 → 저장 → 서버 반
   await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
   await page.mouse.click(...nodeAt);
   await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  await waitForNodeHitTestable(page, nodeAt);
 
   // 같은 노드를 두 번 누르면 다단 랙처럼 두 단이 쌓인다(Master #132).
+  // 한 단씩 확인한다 — 합계만 보면 어느 클릭이 안 먹었는지 알 수 없다.
   await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
+  const portCount = page.getByTestId('ports-layer-count');
   await page.mouse.click(...nodeAt);
-  await page.waitForTimeout(400);
+  await expect(portCount).toHaveText('1');
+  // 같은 좌표를 잇달아 누르므로 브라우저의 더블클릭 판정을 확실히 벗어나야 한다
+  // — OL `singleclick` 은 더블클릭이 뒤따르면 아예 발화하지 않는다.
+  await page.waitForTimeout(700);
   await page.mouse.click(...nodeAt);
-  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
+  await expect(portCount).toHaveText('2');
 
   // 음성 대조 — 노드가 없는 빈 곳을 눌러도 포트는 늘지 않는다. 좌표만 있는
   // 포트를 만들면 라우터가 닿을 수 없는 목적지가 생기기 때문이다.
