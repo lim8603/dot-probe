@@ -52,7 +52,7 @@ pub use host_queue::QueuedHost;
 pub use ids::{MissionId, OrderId, TaskId};
 pub use mission::{Mission, MissionSpec, MissionState};
 pub use order::{Order, OrderSource, OrderSpec, OrderState};
-pub use order_manager::{OrderManager, OrderOutcome, OrderRecord, plan_missions};
+pub use order_manager::{OrderManager, OrderOutcome, OrderRecord, PortMap, plan_missions};
 pub use runtime::{FleetRuntime, RobotActorHandle, SafetyEvent, SafetyKind};
 pub use server::FleetServer;
 pub use session::RobotSession;

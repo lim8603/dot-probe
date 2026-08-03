@@ -27,7 +27,7 @@ use probe_orchestration::{
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
     ZoneRequest,
 };
-use probe_world::{Pose, RouteGraph, Zone};
+use probe_world::{Port, Pose, RouteGraph, Zone};
 use uuid::Uuid;
 
 use crate::ids::{MissionId, OrderId, TaskId};
@@ -35,7 +35,7 @@ use crate::mission::{Mission, MissionState};
 use crate::order::{
     CancelKind, Order, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason, StepKind,
 };
-use crate::order_manager::{OrderManager, OrderRecord, plan_missions};
+use crate::order_manager::{OrderManager, OrderRecord, PortMap, plan_missions};
 use crate::task::{Task, TaskState};
 
 /// Default Fleet tick period — 5 Hz (ADR-015 §1).
@@ -59,13 +59,42 @@ pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 pub struct WorldContext {
     graph: RouteGraph,
     zones: Vec<Zone>,
+    /// Ports, by id, mapped to the 접점 노드 a robot stands on to work them.
+    ports: PortMap,
 }
 
 impl WorldContext {
-    /// Build a world view from a route graph and its zones.
+    /// Build a world view from a route graph and its zones, with no ports.
     #[must_use]
     pub fn new(graph: RouteGraph, zones: Vec<Zone>) -> Self {
-        Self { graph, zones }
+        Self {
+            graph,
+            zones,
+            ports: PortMap::default(),
+        }
+    }
+
+    /// Build a world view that also knows the site's ports.
+    #[must_use]
+    pub fn with_ports(graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) -> Self {
+        Self {
+            graph,
+            zones,
+            ports: PortMap::from_pairs(ports.iter().map(|p| (p.id.clone(), p.node_id.clone()))),
+        }
+    }
+
+    /// The route node an order's endpoint resolves to — itself if it already
+    /// names a node, or the port's 접점 노드.
+    #[must_use]
+    pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
+        self.ports.node_of(place)
+    }
+
+    /// The port index, for handing to [`plan_missions`].
+    #[must_use]
+    pub fn ports(&self) -> &PortMap {
+        &self.ports
     }
 
     /// The id of the zone whose polygon contains `(x, y)`, if any (first match).
@@ -375,6 +404,12 @@ impl FleetCore {
         self.world = Some(WorldContext::new(graph, zones));
     }
 
+    /// Configure the topology including the site's ports, so an order endpoint
+    /// may name a port. See [`set_world`](Self::set_world).
+    pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
+        self.world = Some(WorldContext::with_ports(graph, zones, ports));
+    }
+
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn ChargerPort>) -> Self {
@@ -602,7 +637,11 @@ impl FleetCore {
         };
         self.append(event);
 
-        let missions = plan_missions(&order)?;
+        let ports = self
+            .world
+            .as_ref()
+            .map_or_else(PortMap::default, |w| w.ports().clone());
+        let missions = plan_missions(&order, &ports)?;
         self.orders.accept(order, external_id);
 
         let mut mission_ids = Vec::with_capacity(missions.len());
@@ -736,17 +775,15 @@ impl FleetCore {
             return Err(RejectionReason::QueueOverflow);
         }
         // Either endpoint missing is the same fault: the order names a place
-        // this world does not have.
-        if world.graph.get_node(&order.origin).is_none()
-            || world.graph.get_node(&order.destination).is_none()
-        {
+        // this world does not have. An endpoint may name a **port**, which
+        // resolves to the 접점 노드 the robot stands on — routing stays node to
+        // node either way (Master #132).
+        let origin = world.node_of(&order.origin);
+        let destination = world.node_of(&order.destination);
+        if world.graph.get_node(origin).is_none() || world.graph.get_node(destination).is_none() {
             return Err(RejectionReason::DestinationUnavailable);
         }
-        if world
-            .graph
-            .shortest_path(&order.origin, &order.destination)
-            .is_err()
-        {
+        if world.graph.shortest_path(origin, destination).is_err() {
             return Err(RejectionReason::NoRoute);
         }
         // One robot must field all of it, not one each: a mission's legs cannot

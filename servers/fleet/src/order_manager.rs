@@ -27,6 +27,40 @@ use crate::task::{Task, TaskDag};
 /// Task type for a transport leg.
 const NAVIGATE: &str = "navigate";
 
+/// Port id → its 접점 노드 id, for the places an order may name.
+///
+/// An order names *where the payload changes hands*, which is a port; the robot
+/// drives to a **route node**. Several ports resolve to one node — a multi-level
+/// rack's 1층 and 2층 share `(x, y)` and a route node carries no z (Master #132).
+///
+/// Anything absent maps to itself, so an order naming a node directly keeps
+/// working unchanged (발행 모드 A does exactly that).
+#[derive(Debug, Default, Clone)]
+pub struct PortMap(std::collections::HashMap<String, String>);
+
+impl PortMap {
+    /// Build from `(port id, node id)` pairs.
+    pub fn from_pairs<I, A, B>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (A, B)>,
+        A: Into<String>,
+        B: Into<String>,
+    {
+        Self(
+            pairs
+                .into_iter()
+                .map(|(p, n)| (p.into(), n.into()))
+                .collect(),
+        )
+    }
+
+    /// The route node a robot stands on to work `place`.
+    #[must_use]
+    pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
+        self.0.get(place).map_or(place, String::as_str)
+    }
+}
+
 /// Turn an upstream order into the missions that carry it out.
 ///
 /// The sequence is variable length and free order (ADR-037) — *load alternates
@@ -34,9 +68,14 @@ const NAVIGATE: &str = "navigate";
 /// act, chained linearly; the drive is skipped when the previous step left the
 /// robot there, the act is skipped for `Move`.
 ///
+/// Drive and act target **different things** when the step names a port: the
+/// drive goes to the 접점 노드, the act stays on the port. That is what makes a
+/// two-level rack one drive and two picks rather than a robot leaving and
+/// coming back to the same coordinate.
+///
 /// # Errors
 /// [`FleetDomainError`] if the DAG constructor rejects the graph.
-pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
+pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, FleetDomainError> {
     let spec = order.spec();
     let extra = spec.extra_json.as_ref();
 
@@ -46,17 +85,19 @@ pub fn plan_missions(order: &Order) -> Result<Vec<Mission>, FleetDomainError> {
 
     for step in spec.effective_steps() {
         // Two `Pick`s at one node is a station handing over twice, not a robot
-        // leaving and coming back.
-        if standing_at.as_deref() != Some(step.target.as_str()) {
+        // leaving and coming back. Compared on the **접점 노드**, so two levels
+        // of one rack also produce a single drive.
+        let node = ports.node_of(&step.target);
+        if standing_at.as_deref() != Some(node) {
             let mut nav = Task::new(NAVIGATE)
-                .with_target(&step.target)
+                .with_target(node)
                 .with_capability(capability::NAVIGATION);
             if let Some(dep) = previous {
                 nav = nav.with_dependency(dep);
             }
             let nav = with_host_extra(nav, extra);
             previous = Some(nav.id());
-            standing_at = Some(step.target.clone());
+            standing_at = Some(node.to_owned());
             tasks.push(nav);
         }
 
@@ -342,7 +383,7 @@ mod tests {
     #[test]
     fn mode_a_plans_pickup_then_dropoff() {
         let order = order();
-        let missions = plan_missions(&order).expect("plan");
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
         assert_eq!(missions.len(), 1);
 
         let tasks = missions[0].dag().tasks();
@@ -353,6 +394,65 @@ mod tests {
         assert_eq!(tasks[1].dependencies(), &[tasks[0].id()]);
     }
 
+    /// 다단 적재 랙 (Master #132) — 1층·2층 포트는 같은 접점 노드다. 로봇은
+    /// **한 번 가서 두 번 받는다**: 두 번 몰고 갈 곳이 애초에 하나뿐이다.
+    #[test]
+    fn stacked_rack_ports_share_one_drive() {
+        let ports = PortMap::from_pairs([("P-RACK-1F", "N-100"), ("P-RACK-2F", "N-100")]);
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("P-RACK-1F", "N-OUT", "tote").with_steps(vec![
+                OrderStep::new(StepKind::Pick, "P-RACK-1F"),
+                OrderStep::new(StepKind::Pick, "P-RACK-2F"),
+                OrderStep::new(StepKind::Drop, "N-OUT"),
+            ]),
+        );
+        let missions = plan_missions(&order, &ports).expect("plan");
+        let tasks = missions[0].dag().tasks();
+
+        let plan: Vec<(&str, Option<&str>)> =
+            tasks.iter().map(|t| (t.task_type(), t.target())).collect();
+        assert_eq!(
+            plan,
+            vec![
+                (NAVIGATE, Some("N-100")),
+                ("pick", Some("P-RACK-1F")),
+                ("pick", Some("P-RACK-2F")),
+                (NAVIGATE, Some("N-OUT")),
+                ("drop", Some("N-OUT")),
+            ],
+            "주행은 접점 노드로, 적재는 그 단의 포트로 간다"
+        );
+    }
+
+    /// 음성 대조 — 포트를 모르면(빈 지도) 같은 오더가 **두 번 몰고 간다**.
+    /// 이것이 없으면 위 테스트는 스텝 목록만 베껴도 통과한다.
+    #[test]
+    fn without_the_port_map_the_same_order_drives_twice() {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("P-RACK-1F", "N-OUT", "tote").with_steps(vec![
+                OrderStep::new(StepKind::Pick, "P-RACK-1F"),
+                OrderStep::new(StepKind::Pick, "P-RACK-2F"),
+            ]),
+        );
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
+        let drives = missions[0]
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| t.task_type() == NAVIGATE)
+            .count();
+        assert_eq!(drives, 2);
+    }
+
+    #[test]
+    fn port_map_passes_through_unknown_places() {
+        let ports = PortMap::from_pairs([("P-1", "N-1")]);
+        assert_eq!(ports.node_of("P-1"), "N-1");
+        assert_eq!(ports.node_of("N-9"), "N-9", "노드 id 는 그대로 통과한다");
+    }
+
     #[test]
     fn every_leg_carries_the_upstream_extra_data() {
         let extra = serde_json::json!({"lift": {"height_mm": 350}});
@@ -360,7 +460,7 @@ mod tests {
             OrderSource::OrderSimulator,
             OrderSpec::new("P-1", "P-4", "tote").with_extra_json(Some(extra.clone())),
         );
-        let missions = plan_missions(&order).expect("plan");
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
 
         let tasks = missions[0].dag().tasks();
         assert_eq!(tasks.len(), 2);
@@ -386,7 +486,7 @@ mod tests {
             OrderSpec::new("P-1", "P-4", "tote")
                 .with_extra_json(Some(serde_json::json!({"target_x": 999.0}))),
         );
-        let missions = plan_missions(&order).expect("plan");
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
         let params = missions[0].dag().tasks()[0].parameters();
 
         assert!(
@@ -398,7 +498,7 @@ mod tests {
 
     #[test]
     fn an_order_without_extras_adds_no_key() {
-        let missions = plan_missions(&order()).expect("plan");
+        let missions = plan_missions(&order(), &PortMap::default()).expect("plan");
         for task in missions[0].dag().tasks() {
             assert!(!task.parameters().contains_key(HOST_EXTRA_KEY));
         }
@@ -418,7 +518,7 @@ mod tests {
                 OrderStep::new(StepKind::Drop, "P-4"),
             ]),
         );
-        let missions = plan_missions(&order).expect("plan");
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
         let tasks = missions[0].dag().tasks();
 
         let shape: Vec<(&str, Option<&str>)> =
@@ -446,7 +546,7 @@ mod tests {
     /// Mode A must stay byte-identical: its default sequence is two `Move`s.
     #[test]
     fn an_order_without_steps_still_plans_two_navigate_legs() {
-        let missions = plan_missions(&order()).expect("plan");
+        let missions = plan_missions(&order(), &PortMap::default()).expect("plan");
         let tasks = missions[0].dag().tasks();
         assert_eq!(tasks.len(), 2);
         assert!(tasks.iter().all(|t| t.task_type() == "navigate"));
@@ -455,7 +555,7 @@ mod tests {
     #[test]
     fn planned_mission_names_the_order_it_serves() {
         let order = order();
-        let missions = plan_missions(&order).expect("plan");
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
         assert_eq!(missions[0].spec().name, "tote P-1 → P-4");
         assert_eq!(
             missions[0].spec().source["order_id"],

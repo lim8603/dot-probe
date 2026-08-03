@@ -472,6 +472,20 @@ impl FleetRuntime {
         self
     }
 
+    /// Configure the topology **including the site's ports**, so an order may
+    /// name a port as its endpoint and the fleet resolves it to the 접점 노드
+    /// (Master #132). See [`with_world`](Self::with_world).
+    #[must_use]
+    pub fn with_world_and_ports(
+        mut self,
+        graph: probe_world::RouteGraph,
+        zones: Vec<probe_world::Zone>,
+        ports: &[probe_world::Port],
+    ) -> Self {
+        self.core.set_world_with_ports(graph, zones, ports);
+        self
+    }
+
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {
