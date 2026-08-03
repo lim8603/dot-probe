@@ -163,11 +163,18 @@ interface DemoWorldIr {
   semantic: {
     zones: Array<{ id: string; label: string; polygon: { vertices: number[][] }; tags: string[] }>;
     equipments: Array<{ id: string; label: string; equipment_type: string; pose: object }>;
+    ports: Array<{ id: string; label?: string; node_id: string; level?: number }>;
   };
   navigation: { route_nodes: object[]; route_links: object[] };
 }
 
-/** IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 존뿐이다. */
+/**
+ * IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 존뿐이다.
+ *
+ * 포트는 **IR 에서 그대로 나른다.** 여기서 `[]` 로 비워 두면 플릿은 포트로
+ * 라우팅하는데 콘솔은 그 포트를 그리지도 고르지도 못한다 — 데모 월드를 한 파일
+ * 두 소비자로 둔 이유가 정확히 그 드리프트를 막는 것이다(#132).
+ */
 function overlayFromIr(ir: DemoWorldIr) {
   return {
     zones: ir.semantic.zones.map((z) => ({
@@ -178,7 +185,7 @@ function overlayFromIr(ir: DemoWorldIr) {
     })),
     nodes: ir.navigation.route_nodes,
     links: ir.navigation.route_links,
-    ports: [],
+    ports: ir.semantic.ports ?? [],
     equipments: ir.semantic.equipments,
   };
 }
