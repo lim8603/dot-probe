@@ -160,29 +160,3 @@ fn world_pack_hash_from_bytes_matches_sha256() {
     let h3 = WorldPackHash::from_bytes(b"different data");
     assert_ne!(h1, h3);
 }
-
-/// The demo world we ship is loaded by the fleet runner at startup, so a broken
-/// one fails where nobody is watching — at the operator's next run rather than
-/// in CI. It is also the only place ports are exercised end to end today.
-#[test]
-fn shipped_demo_world_validates_and_carries_ports() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/examples/demo-world.ir.json"
-    );
-    let json = std::fs::read_to_string(path).expect("read the shipped demo world");
-    let model = WorldModel::from_json(&json).expect("the shipped demo world must validate");
-
-    // 다단 적재 랙 — 두 포트가 한 접점 노드를 공유한다 (Master #132).
-    assert_eq!(model.port_node("P-WH-N-1F"), Some("N-WH-N"));
-    assert_eq!(model.port_node("P-WH-N-2F"), Some("N-WH-N"));
-    assert_eq!(
-        model
-            .ports_on_node("N-WH-N")
-            .iter()
-            .map(|p| p.id.as_str())
-            .collect::<Vec<_>>(),
-        ["P-WH-N-1F", "P-WH-N-2F"],
-        "단 순서대로"
-    );
-}

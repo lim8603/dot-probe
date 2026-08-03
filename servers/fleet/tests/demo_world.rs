@@ -69,3 +69,34 @@ fn demo_world_routes_bend_through_the_loop() {
     assert!(model.shortest_path("N-DOOR-S", "N-WH-N").is_ok());
     assert!(model.shortest_path("N-DOOR-N", "N-WH-S").is_ok());
 }
+
+/// 다단 적재 랙 (Master #132) — 두 포트가 한 접점 노드를 공유한다. 포트는 오더가
+/// 지목하는 목적지이고 라우팅은 여전히 노드로 하므로, 이 대응이 끊기면 데모의
+/// 오더가 `DestinationUnavailable` 로 되돌아온다.
+#[test]
+fn demo_world_ports_name_contact_nodes_that_exist() {
+    let model = demo_world();
+
+    assert_eq!(model.semantic.ports.len(), 4);
+    assert_eq!(
+        model
+            .ports_on_node("N-WH-N")
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["P-WH-N-1F", "P-WH-N-2F"],
+        "한 노드에 두 단이 낮은 쪽부터"
+    );
+
+    // 모든 포트의 접점 노드가 그래프에 실재한다. `from_json` 의 검증이 이미
+    // 보지만, 그 검증을 끄면 조용히 통과할 자리라 여기서 한 번 더 못 박는다.
+    let graph = model.route_graph().expect("graph built at load");
+    for port in &model.semantic.ports {
+        assert!(
+            graph.get_node(&port.node_id).is_some(),
+            "port {} names node {} which the graph does not have",
+            port.id,
+            port.node_id
+        );
+    }
+}
