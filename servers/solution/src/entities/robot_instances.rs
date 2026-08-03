@@ -67,7 +67,7 @@ pub struct UpsertRobotInstance {
 }
 
 /// `seed_pose` must be `{x, y, theta}` with numeric members when present —
-/// same shape the overlay anchors/equipment use (`super::validate_pose_value`).
+/// same shape the overlay ports/equipment use (`super::validate_pose_value`).
 fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     match pose {
         None => Ok(()),

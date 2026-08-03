@@ -313,8 +313,10 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
             { "id": "l1", "from": "n1", "to": "n2", "direction": "Forward",
               "speed_limit": 1.5, "cost": 40.0 }
         ],
-        "anchors": [
-            { "id": "a1", "label": "도킹", "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 } }
+        "ports": [
+            { "id": "p1", "label": "도킹", "node_id": "n1",
+              "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 } },
+            { "id": "p1-2f", "label": "도킹 2층", "node_id": "n1", "level": 2 }
         ],
         "equipments": [
             { "id": "e1", "equipment_type": "Charger", "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
@@ -327,7 +329,11 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(body["data"]["links"][0]["direction"], "Forward");
-    assert_eq!(body["data"]["anchors"][0]["pose"]["theta"], 2.5);
+    assert_eq!(body["data"]["ports"][0]["pose"]["theta"], 2.5);
+    assert_eq!(
+        body["data"]["ports"][1]["node_id"], "n1",
+        "두 포트가 한 노드를 공유하는 것이 다단 랙의 정상 형태다"
+    );
     assert_eq!(body["data"]["equipments"][0]["equipment_type"], "Charger");
     assert_eq!(
         body["data"]["annotations"]["future"], "kind",
@@ -377,9 +383,14 @@ async fn malformed_collections_are_rejected() {
             json!({ "nodes": [{ "id": "n1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 },
                                 "constraints": [1, 2] }] }),
         ),
+        ("port missing node_id", json!({ "ports": [{ "id": "p1" }] })),
         (
-            "anchor missing pose",
-            json!({ "anchors": [{ "id": "a1" }] }),
+            "port referencing unknown node",
+            json!({ "ports": [{ "id": "p1", "node_id": "n-gone" }] }),
+        ),
+        (
+            "port with non-integer level",
+            json!({ "nodes": [node], "ports": [{ "id": "p1", "node_id": "n1", "level": "1층" }] }),
         ),
         (
             "equipment missing type",

@@ -24,7 +24,7 @@ fn sample_ir() -> Value {
             "equipments": [
                 { "id": "charger-1", "equipment_type": "charger", "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
             ],
-            "anchors": []
+            "ports": []
         },
         "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
         "navigation": {
@@ -125,7 +125,7 @@ async fn invalid_ir_is_rejected() {
                 { "id": "dup", "equipment_type": "charger", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
                 { "id": "dup", "equipment_type": "door", "pose": { "x": 1.0, "y": 1.0, "theta": 0.0 } }
             ],
-            "anchors": []
+            "ports": []
         },
         "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
         "navigation": { "route_nodes": [], "route_links": [] }

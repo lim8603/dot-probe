@@ -40,7 +40,7 @@ async fn fixture() -> Option<Fixture> {
 fn sample_ir() -> Value {
     json!({
         "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
-        "semantic": { "zones": [], "equipments": [], "anchors": [] },
+        "semantic": { "zones": [], "equipments": [], "ports": [] },
         "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
         "navigation": {
             "route_nodes": [

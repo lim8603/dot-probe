@@ -1,6 +1,6 @@
 //! `overlays` — 솔루션이 소유한 오버레이 기하 (ADR-020 축1, `domain_model.md`
 //! §Solution/Overlay). 배경(`maps`)은 전역 불변 마스터이고, 그 위에 얹히는
-//! 존·노드·링크·앵커·배치는 솔루션 소유다. **레이아웃 = 이 둘의 합성**이며
+//! 존·노드·링크·포트·배치는 솔루션 소유다. **레이아웃 = 이 둘의 합성**이며
 //! 레이아웃 편집기(TASK-059)가 편집하는 대상이 이 행이다.
 //!
 //! 오버레이는 솔루션당 1개(1:1)라 컬렉션 CRUD 가 아니라 **단일 문서 GET/PUT**
@@ -30,7 +30,7 @@ use crate::page::{expected_version, json_with_version_etag};
 const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
 
 /// 링크 방향 — `probe_world::Direction` 의 `serde` 표기(`PascalCase`) 그대로.
-/// 오버레이의 노드·링크·앵커·장비 형태는 `core/probe-world/src/entity.rs` 를
+/// 오버레이의 노드·링크·포트·장비 형태는 `core/probe-world/src/entity.rs` 를
 /// 따른다(TASK-059B 스트림 A) — 후속 합성(overlay → World IR)이 필드 변환 없이
 /// 매핑되게 하려는 의도.
 const LINK_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "Bidirectional"];
@@ -48,9 +48,9 @@ pub struct Overlay {
     /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
-    ///    "anchors": [ { id, label?, pose: { x, y, theta } } ],
+    ///    "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
     ///    "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
-    /// — 노드·링크·앵커·장비 형태는 `probe_world::entity` 캐노니컬을 따른다.
+    /// — 노드·링크·포트·장비 형태는 `probe_world::entity` 캐노니컬을 따른다.
     pub data: Value,
     pub version: i32,
 }
@@ -164,7 +164,7 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
 /// 오버레이 구조 검증 (422). 편집기가 보내는 기하라 서버가 형태를 안 보면
 /// 렌더 시점에야 깨진다 — `job_templates` 의 골격 검증과 같은 자리다.
 ///
-/// 아는 컬렉션 5종(zones·nodes·links·anchors·equipments)만 검증하고, 그 밖의
+/// 아는 컬렉션 5종(zones·nodes·links·ports·equipments)만 검증하고, 그 밖의
 /// 키는 통과시킨다 — 봉투는 열려 있고 클라이언트도 모르는 키를 보존한다.
 ///
 /// `pub(crate)`: promote 게이트(`solutions::promote`)가 라이브 전환 직전 저장된
@@ -178,7 +178,7 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     validate_zones(obj)?;
     let node_ids = validate_nodes(obj)?;
     validate_links(obj, &node_ids)?;
-    validate_anchors(obj)?;
+    validate_ports(obj, &node_ids)?;
     validate_equipments(obj)?;
     Ok(())
 }
@@ -454,13 +454,50 @@ fn validate_links(
     Ok(())
 }
 
-fn validate_anchors(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
-    let anchors = collection(obj, "anchors")?;
-    let mut seen: Vec<&str> = Vec::with_capacity(anchors.len());
-    for (i, anchor) in anchors.iter().enumerate() {
-        let ctx = format!("anchor[{i}]");
-        let (a, _) = item_object(anchor, &ctx, &mut seen)?;
-        validate_pose(a, "pose", &ctx)?;
+/// 포트 검증 — **접점 노드가 필수**이고 그 노드가 실재해야 한다.
+///
+/// 링크의 `from`/`to` 와 같은 규칙을 쓰는 이유가 있다: 포트는 오더가 지목하는
+/// 목적지이고, 없는 노드를 가리키는 포트는 **저장 시점에는 조용하다가 오더
+/// 발행 때 `DestinationUnavailable` 로** 드러난다 — 원인(레이아웃)에서 가장 먼
+/// 자리다.
+///
+/// 같은 노드를 여러 포트가 가리키는 것은 **정상**이다(다단 적재 랙의 1층·2층은
+/// x·y 가 같고 노드는 z 를 갖지 않는다). 그래서 `node_id` 중복은 막지 않고,
+/// `level` 이 그 스택의 순서를 준다.
+fn validate_ports(
+    obj: &serde_json::Map<String, Value>,
+    node_ids: &[String],
+) -> Result<(), ApiError> {
+    let ports = collection(obj, "ports")?;
+    let mut seen: Vec<&str> = Vec::with_capacity(ports.len());
+    for (i, port) in ports.iter().enumerate() {
+        let ctx = format!("port[{i}]");
+        let (p, _) = item_object(port, &ctx, &mut seen)?;
+
+        let node = p
+            .get("node_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                ApiError::Validation(format!("{ctx}.node_id must be a non-empty string"))
+            })?;
+        if !node_ids.iter().any(|id| id == node) {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.node_id references unknown node `{node}`"
+            )));
+        }
+
+        // `level` 은 스택 순서라 정수여야 한다. 없으면 그 노드의 단일 포트다.
+        if let Some(level) = p.get("level")
+            && !level.is_i64()
+        {
+            return Err(ApiError::Validation(format!("{ctx}.level must be integer")));
+        }
+
+        // 포트 고유 좌표는 선택 — 없으면 접점 노드의 위치가 대신한다.
+        if p.contains_key("pose") {
+            validate_pose(p, "pose", &ctx)?;
+        }
     }
     Ok(())
 }

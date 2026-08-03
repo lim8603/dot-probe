@@ -22,7 +22,7 @@ pub mod work_instruction_packs;
 pub mod world_packs;
 
 /// probe-world `Pose` shape check — `{ x, y, theta }` with numeric members.
-/// Shared by the overlay structure validation (node position, anchor/equipment
+/// Shared by the overlay structure validation (node position, port/equipment
 /// pose) and `robot_instances.seed_pose` so the accepted shape cannot drift
 /// between the two write paths (#101 Sage 이월 ④). `path` prefixes the error
 /// (e.g. `zones[3].pose.x must be a number`).
