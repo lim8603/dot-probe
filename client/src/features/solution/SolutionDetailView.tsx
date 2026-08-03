@@ -565,7 +565,7 @@ function CompositionTab({
     overlayCounts.nodes === 0 &&
     overlayCounts.links === 0 &&
     overlayCounts.zones === 0 &&
-    overlay.doc.anchors.length === 0 &&
+    overlay.doc.ports.length === 0 &&
     overlay.doc.equipments.length === 0;
 
   const pinnedIds = asStringArray(solution.sw_package_ids);

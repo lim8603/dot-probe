@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyCommand,
   deleteNodeCommand,
+  nextPortLevel,
   revertCommand,
   type EditorCommand,
 } from './editorCommands';
@@ -40,10 +41,10 @@ describe('apply/revert 대칭성', () => {
     expect(revertCommand(applied, command).nodes.map((n) => n.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('move 는 노드=position, 앵커=pose 키에 쓴다', () => {
+  it('move 는 노드=position, 장비=pose 키에 쓴다', () => {
     const doc = docWith({
       nodes: [node('n1', 1, 1)],
-      anchors: [{ id: 'a1', pose: pose(0, 0) }],
+      equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(0, 0) }],
     });
     const moveNode: EditorCommand = {
       kind: 'move',
@@ -52,17 +53,43 @@ describe('apply/revert 대칭성', () => {
       before: pose(1, 1),
       after: pose(9, 9),
     };
-    const moveAnchor: EditorCommand = {
+    const moveEquipment: EditorCommand = {
       kind: 'move',
-      collection: 'anchors',
-      id: 'a1',
+      collection: 'equipments',
+      id: 'e1',
       before: pose(0, 0),
       after: pose(2, 2, 1.5),
     };
-    const applied = applyCommand(applyCommand(doc, moveNode), moveAnchor);
+    const applied = applyCommand(applyCommand(doc, moveNode), moveEquipment);
     expect(applied.nodes[0].position).toEqual(pose(9, 9));
-    expect(applied.anchors[0].pose).toEqual(pose(2, 2, 1.5));
-    expect(revertCommand(revertCommand(applied, moveAnchor), moveNode)).toEqual(doc);
+    expect(applied.equipments[0].pose).toEqual(pose(2, 2, 1.5));
+    expect(revertCommand(revertCommand(applied, moveEquipment), moveNode)).toEqual(doc);
+  });
+
+  it('노드를 지우면 그 노드의 포트도 함께 간다 — 남으면 저장이 422 로 막힌다', () => {
+    const doc = docWith({
+      nodes: [node('n1', 1, 1)],
+      ports: [
+        { id: 'p1', node_id: 'n1', level: 1 },
+        { id: 'p2', node_id: 'n1', level: 2 },
+        { id: 'p3', node_id: 'n-other' },
+      ],
+    });
+    const command = deleteNodeCommand(doc, doc.nodes[0]);
+    const applied = applyCommand(doc, command);
+    expect(applied.ports.map((p) => p.id)).toEqual(['p3']);
+    expect(revertCommand(applied, command)).toEqual(doc);
+  });
+
+  it('nextPortLevel 은 그 노드 스택의 다음 단을 준다', () => {
+    const doc = docWith({
+      ports: [
+        { id: 'p1', node_id: 'n1', level: 1 },
+        { id: 'p2', node_id: 'n1', level: 3 },
+      ],
+    });
+    expect(nextPortLevel(doc, 'n1')).toBe(4);
+    expect(nextPortLevel(doc, 'n-empty')).toBe(1);
   });
 
   it('edit 는 부분 패치를 전후로 보관한다', () => {

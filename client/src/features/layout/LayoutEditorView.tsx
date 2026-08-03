@@ -43,14 +43,14 @@ import LayoutCanvas, {
   type EditorSelection,
   type PlaceKind,
 } from './LayoutCanvas';
-import { deleteNodeCommand } from './editorCommands';
+import { deleteNodeCommand, nextPortLevel, portsOnNode } from './editorCommands';
 import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   LINK_DIRECTIONS,
   ZONE_TAXONOMY,
   type LinkDirection,
-  type OverlayAnchor,
+  type OverlayPort,
   type OverlayEquipment,
   type OverlayLink,
   type OverlayNode,
@@ -75,7 +75,7 @@ const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
   zones: true,
   links: true,
   nodes: true,
-  anchors: true,
+  ports: true,
   equipments: true,
 };
 
@@ -85,7 +85,7 @@ const TOOL_SHORTCUTS: Record<string, CanvasTool> = {
   z: 'zone',
   n: 'node',
   l: 'link',
-  a: 'anchor',
+  p: 'port',
   e: 'equipment',
   m: 'measure',
 };
@@ -129,8 +129,8 @@ export default function LayoutEditorView() {
         return doc.nodes.find((n) => n.id === selection.id) ?? null;
       case 'link':
         return doc.links.find((l) => l.id === selection.id) ?? null;
-      case 'anchor':
-        return doc.anchors.find((a) => a.id === selection.id) ?? null;
+      case 'port':
+        return doc.ports.find((p) => p.id === selection.id) ?? null;
       case 'equipment':
         return doc.equipments.find((e) => e.id === selection.id) ?? null;
     }
@@ -139,7 +139,7 @@ export default function LayoutEditorView() {
   const selectedZone = selection?.kind === 'zone' ? (selected as OverlayZone | null) : null;
   const selectedNode = selection?.kind === 'node' ? (selected as OverlayNode | null) : null;
   const selectedLink = selection?.kind === 'link' ? (selected as OverlayLink | null) : null;
-  const selectedAnchor = selection?.kind === 'anchor' ? (selected as OverlayAnchor | null) : null;
+  const selectedPort = selection?.kind === 'port' ? (selected as OverlayPort | null) : null;
   const selectedEquipment =
     selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
 
@@ -158,8 +158,11 @@ export default function LayoutEditorView() {
         return (selected as OverlayZone).name;
       case 'node':
         return (selected as OverlayNode).label || selection.id.slice(0, 8);
-      case 'anchor':
-        return (selected as OverlayAnchor).label || selection.id.slice(0, 8);
+      case 'port': {
+        const port = selected as OverlayPort;
+        const stack = port.level === undefined ? '' : ` · ${port.level}단`;
+        return `${port.label || selection.id.slice(0, 8)}${stack}`;
+      }
       case 'equipment': {
         const eq = selected as OverlayEquipment;
         return eq.label || eq.equipment_type;
@@ -206,9 +209,6 @@ export default function LayoutEditorView() {
       if (kind === 'node') {
         const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
         history.run({ kind: 'add', collection: 'nodes', item });
-      } else if (kind === 'anchor') {
-        const item: OverlayAnchor = { id: itemId, pose };
-        history.run({ kind: 'add', collection: 'anchors', item });
       } else {
         const item: OverlayEquipment = {
           id: itemId,
@@ -220,6 +220,25 @@ export default function LayoutEditorView() {
       setSelection({ kind, id: itemId });
     },
     [history, equipmentTypes],
+  );
+
+  /**
+   * 포트 추가 — 좌표가 아니라 **접점 노드**에 한 단을 얹는다.
+   *
+   * 도구를 유지하는 것은 다른 점 배치와 같지만, 여기서는 같은 노드를 연달아
+   * 누르면 다단 랙이 한 단씩 쌓인다는 뜻이 된다(Master #132 의 1층·2층).
+   */
+  const handleAddPort = useCallback(
+    (nodeId: string) => {
+      const item: OverlayPort = {
+        id: crypto.randomUUID(),
+        node_id: nodeId,
+        level: nextPortLevel(history.doc, nodeId),
+      };
+      history.run({ kind: 'add', collection: 'ports', item });
+      setSelection({ kind: 'port', id: item.id });
+    },
+    [history],
   );
 
   const handleLink = useCallback(
@@ -237,9 +256,7 @@ export default function LayoutEditorView() {
       const before =
         kind === 'node'
           ? current.nodes.find((n) => n.id === itemId)?.position
-          : kind === 'anchor'
-            ? current.anchors.find((a) => a.id === itemId)?.pose
-            : current.equipments.find((e) => e.id === itemId)?.pose;
+          : current.equipments.find((e) => e.id === itemId)?.pose;
       if (!before) return;
       // OL 이 점을 이미 옮겨놨다. 딸린 링크 선은 문서 파생이라 즉시 따라온다.
       history.run(
@@ -319,7 +336,7 @@ export default function LayoutEditorView() {
     zones: doc.zones.length,
     links: doc.links.length,
     nodes: doc.nodes.length,
-    anchors: doc.anchors.length,
+    ports: doc.ports.length,
     equipments: doc.equipments.length,
   };
 
@@ -610,6 +627,7 @@ export default function LayoutEditorView() {
               onPlace={handlePlace}
               onMove={handleMove}
               onLink={handleLink}
+              onAddPort={handleAddPort}
               onMeasure={setMeasure}
               onPointerMove={setPointer}
               onResolutionChange={setResolution}
@@ -849,19 +867,19 @@ export default function LayoutEditorView() {
             </>
           )}
 
-          {selectedAnchor && (
+          {selectedPort && (
             <>
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
-                value={selectedAnchor.label ?? ''}
+                value={selectedPort.label ?? ''}
                 disabled={readOnly}
                 onChange={(event) =>
                   history.run({
                     kind: 'edit',
-                    collection: 'anchors',
-                    id: selectedAnchor.id,
-                    before: { label: selectedAnchor.label },
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { label: selectedPort.label },
                     after: { label: event.target.value || undefined },
                   })
                 }
@@ -869,24 +887,58 @@ export default function LayoutEditorView() {
               <TextField
                 size="small"
                 type="number"
-                label={t('layoutEditor.properties.theta')}
-                value={degOf(selectedAnchor.pose.theta)}
+                label={t('layoutEditor.properties.level')}
+                value={selectedPort.level ?? ''}
                 disabled={readOnly}
-                inputProps={{ step: 15 }}
-                onChange={(event) =>
+                inputProps={{ step: 1 }}
+                helperText={t('layoutEditor.properties.levelHint')}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  const parsed = raw === '' ? undefined : Math.trunc(Number(raw));
+                  if (parsed !== undefined && !Number.isFinite(parsed)) return;
                   history.run({
-                    kind: 'move',
-                    collection: 'anchors',
-                    id: selectedAnchor.id,
-                    before: selectedAnchor.pose,
-                    after: { ...selectedAnchor.pose, theta: radOf(Number(event.target.value) || 0) },
-                  })
-                }
+                    kind: 'edit',
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { level: selectedPort.level },
+                    after: { level: parsed },
+                  });
+                }}
               />
+              {/* 접점 노드는 읽기값이다 — 옮기려면 그 노드를 눌러 새 포트를 만든다.
+                  포트 좌표를 직접 편집하게 두면 노드와 어긋난 자리가 생긴다. */}
               <PropertyRow
-                label={t('layoutEditor.properties.position')}
-                value={`${selectedAnchor.pose.x.toFixed(2)}, ${selectedAnchor.pose.y.toFixed(2)} m`}
+                label={t('layoutEditor.properties.contactNode')}
+                value={nodeName(selectedPort.node_id)}
               />
+            </>
+          )}
+
+          {/* 노드를 고르면 그 노드에 쌓인 포트가 단 순서로 보인다 — 지도는 개수만
+              말하고 어느 단인지는 여기가 말한다(Master #132). */}
+          {selectedNode && portsOnNode(doc, selectedNode.id).length > 0 && (
+            <>
+              <Divider />
+              <Typography variant="caption" color="text.secondary">
+                {t('layoutEditor.properties.portsOnNode', {
+                  count: portsOnNode(doc, selectedNode.id).length,
+                })}
+              </Typography>
+              <Stack spacing={0.5}>
+                {portsOnNode(doc, selectedNode.id).map((port) => (
+                  <Button
+                    key={port.id}
+                    size="small"
+                    variant="outlined"
+                    sx={{ justifyContent: 'flex-start' }}
+                    onClick={() => setSelection({ kind: 'port', id: port.id })}
+                  >
+                    {port.level === undefined
+                      ? (port.label ?? port.id.slice(0, 8))
+                      : `${port.level} · ${port.label ?? port.id.slice(0, 8)}`}
+                  </Button>
+                ))}
+              </Stack>
             </>
           )}
 

@@ -1,15 +1,15 @@
 /**
  * 편집기 도구 목록 (`ui_spec` §4.2 — 9종 + 단축키).
  *
- * 059A tracer 는 선택·존·삭제 3종, 059B 스트림 A 가 노드·링크·앵커·장비·측정
+ * 059A tracer 는 선택·존·삭제 3종, 059B 스트림 A 가 노드·링크·포트·장비·측정
  * 5종을 켰다. 좌표계(`C`)만 남아 있다 — CRS 는 배경 파이프라인(스트림 B) 소관.
  * 잠긴 도구도 툴바에 자리를 잡아두는 이유는, 나중에 켜질 때 툴바를 재배치하지
  * 않기 위해서다 — 사용자가 외운 도구 위치가 슬라이스마다 흔들리면 안 된다.
  */
 import type { SvgIconComponent } from '@mui/icons-material';
 import AdjustIcon from '@mui/icons-material/Adjust';
-import AnchorIcon from '@mui/icons-material/Anchor';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import InputIcon from '@mui/icons-material/Input';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import NearMeIcon from '@mui/icons-material/NearMe';
 import PentagonOutlinedIcon from '@mui/icons-material/PentagonOutlined';
@@ -23,7 +23,7 @@ export type EditorToolId =
   | 'delete'
   | 'node'
   | 'link'
-  | 'anchor'
+  | 'port'
   | 'equipment'
   | 'coordinate'
   | 'measure';
@@ -42,13 +42,13 @@ export const EDITOR_TOOLS: EditorToolEntry[] = [
   { id: 'delete', shortcut: 'Del', icon: DeleteOutlineIcon, available: true },
   { id: 'node', shortcut: 'N', icon: RadioButtonUncheckedIcon, available: true },
   { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: true },
-  { id: 'anchor', shortcut: 'A', icon: AnchorIcon, available: true },
+  { id: 'port', shortcut: 'P', icon: InputIcon, available: true },
   { id: 'equipment', shortcut: 'E', icon: PrecisionManufacturingIcon, available: true },
   { id: 'coordinate', shortcut: 'C', icon: AdjustIcon, available: false },
   { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: true },
 ];
 
 /** 레이어 패널에 노출되는 오버레이 컬렉션 순서 (렌더 순서와 동일 — 존이 바닥). */
-export const OVERLAY_LAYER_KEYS = ['zones', 'links', 'nodes', 'anchors', 'equipments'] as const;
+export const OVERLAY_LAYER_KEYS = ['zones', 'links', 'nodes', 'ports', 'equipments'] as const;
 
 export type OverlayLayerKey = (typeof OVERLAY_LAYER_KEYS)[number];

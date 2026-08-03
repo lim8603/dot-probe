@@ -60,7 +60,7 @@ export type CanvasTool =
   | 'zone'
   | 'node'
   | 'link'
-  | 'anchor'
+  | 'port'
   | 'equipment'
   | 'measure';
 
@@ -94,14 +94,14 @@ function minimapChevron(glyph: string): HTMLElement {
   return span;
 }
 
-export type SelectionKind = 'zone' | 'node' | 'link' | 'anchor' | 'equipment';
+export type SelectionKind = 'zone' | 'node' | 'link' | 'port' | 'equipment';
 
 export interface EditorSelection {
   kind: SelectionKind;
   id: string;
 }
 
-export type PlaceKind = 'node' | 'anchor' | 'equipment';
+export type PlaceKind = 'node' | 'equipment';
 
 /** 어느 배경 버전의 타일을 어느 깊이까지 깔지. */
 export interface BackgroundTileSource {
@@ -210,6 +210,8 @@ export interface LayoutCanvasProps {
   onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
   onMove?: (kind: PlaceKind, id: string, pose: OverlayPose) => void;
   onLink?: (from: string, to: string) => void;
+  /** 포트 도구로 노드를 눌렀을 때 — 그 노드 스택에 한 단을 더한다. */
+  onAddPort?: (nodeId: string) => void;
   onMeasure?: (meters: number | null) => void;
   onPointerMove?: (coordinate: number[] | undefined) => void;
   onResolutionChange?: (resolution: number | undefined) => void;
@@ -382,6 +384,7 @@ export default function LayoutCanvas({
   onPlace,
   onMove,
   onLink,
+  onAddPort,
   onMeasure,
   onPointerMove,
   onResolutionChange,
@@ -398,7 +401,7 @@ export default function LayoutCanvas({
     zones: VectorSource;
     links: VectorSource;
     nodes: VectorSource;
-    anchors: VectorSource;
+    ports: VectorSource;
     equipments: VectorSource;
     robots: VectorSource;
     route: VectorSource;
@@ -440,7 +443,7 @@ export default function LayoutCanvas({
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
   const pickPointRef = useRef(pickPoint);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onMeasure, onPointerMove, onResolutionChange, onViewReady });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
@@ -455,6 +458,7 @@ export default function LayoutCanvas({
       onPlace,
       onMove,
       onLink,
+      onAddPort,
       onMeasure,
       onPointerMove,
       onResolutionChange,
@@ -474,6 +478,7 @@ export default function LayoutCanvas({
     onPlace,
     onMove,
     onLink,
+    onAddPort,
     onMeasure,
     onPointerMove,
     onResolutionChange,
@@ -490,7 +495,7 @@ export default function LayoutCanvas({
       zones: new VectorSource(),
       links: new VectorSource(),
       nodes: new VectorSource(),
-      anchors: new VectorSource(),
+      ports: new VectorSource(),
       equipments: new VectorSource(),
       robots: new VectorSource(),
       route: new VectorSource(),
@@ -503,7 +508,7 @@ export default function LayoutCanvas({
       zones: new VectorLayer({ source: sources.zones }),
       links: new VectorLayer({ source: sources.links }),
       nodes: new VectorLayer({ source: sources.nodes }),
-      anchors: new VectorLayer({ source: sources.anchors }),
+      ports: new VectorLayer({ source: sources.ports }),
       equipments: new VectorLayer({ source: sources.equipments }),
     };
     layersRef.current = overlayLayers;
@@ -571,7 +576,7 @@ export default function LayoutCanvas({
         overlayLayers.zones,
         overlayLayers.links,
         overlayLayers.nodes,
-        overlayLayers.anchors,
+        overlayLayers.ports,
         overlayLayers.equipments,
         routeLayer,
         robotLayer,
@@ -698,6 +703,19 @@ export default function LayoutCanvas({
         return;
       }
       const activeTool = toolRef.current;
+      if (activeTool === 'port') {
+        // 포트는 좌표가 아니라 **접점 노드**에 붙는다 — 노드를 눌러 그 스택에
+        // 한 단을 더한다. 빈 곳 클릭은 아무 일도 하지 않는다(좌표만 있는 포트를
+        // 만들면 라우터가 닿을 수 없는 자리가 생긴다).
+        const hit = map.forEachFeatureAtPixel(
+          event.pixel,
+          (feature) =>
+            feature.get('featureKind') === 'node' ? (feature.get('featureId') as string) : undefined,
+          { hitTolerance: 6 },
+        );
+        if (hit) handlersRef.current.onAddPort?.(hit);
+        return;
+      }
       if (activeTool === 'link') {
         // 노드 → 노드 클릭으로 연결. 노드 밖 클릭은 진행 상태 취소.
         const hit = map.forEachFeatureAtPixel(
@@ -1278,21 +1296,32 @@ export default function LayoutCanvas({
       });
     });
 
-    layers.anchors.setStyle((feature) => {
-      const anchor = docRef.current.anchors.find((a) => a.id === feature.get('featureId'));
-      if (!anchor) return undefined;
-      const selected = isSelected('anchor', anchor.id);
+    // 포트는 **자기 좌표로 그리지 않는다.** 다단 적재 랙의 1층·2층은 x·y 가 같아
+    // 따로 찍으면 겹치고, 흩어 놓으면 있지도 않은 자리에 그리게 된다. 그래서
+    // 지도는 접점 노드에 **개수 배지**만 얹고, 어느 단인지는 속성 패널이 말한다
+    // (Master #132).
+    layers.ports.setStyle((feature) => {
+      const count = feature.get('portCount') as number | undefined;
+      if (!count) return undefined;
+      const nodeId = feature.get('featureId') as string;
+      const selected = docRef.current.ports.some(
+        (p) => p.node_id === nodeId && isSelected('port', p.id),
+      );
       const color = selected ? selectedColor : theme.palette.warning.main;
       return new Style({
-        image: new RegularShape({
-          points: 3,
-          radius: selected ? 10 : 8,
-          // theta 는 수학 CCW, RegularShape rotation 은 시계방향 → 부호 반전.
-          rotation: -anchor.pose.theta,
-          fill: new Fill({ color: alpha(color, 0.3) }),
-          stroke: new Stroke({ color, width: 2 }),
+        image: new CircleStyle({
+          radius: 7,
+          fill: new Fill({ color: alpha(color, 0.85) }),
+          stroke: new Stroke({ color: theme.palette.background.paper, width: 1.5 }),
+          displacement: [10, 10],
         }),
-        text: pointLabel(anchor.label, color),
+        text: new Text({
+          text: String(count),
+          offsetX: 10,
+          offsetY: -10,
+          font: '600 10px sans-serif',
+          fill: new Fill({ color: theme.palette.getContrastText(color) }),
+        }),
       });
     });
 
@@ -1374,11 +1403,20 @@ export default function LayoutCanvas({
         tag(new Feature(new Point([node.position.x, node.position.y])), 'node', node.id),
       ),
     );
-    sources.anchors.clear();
-    sources.anchors.addFeatures(
-      current.anchors.map((anchor) =>
-        tag(new Feature(new Point([anchor.pose.x, anchor.pose.y])), 'anchor', anchor.id),
-      ),
+    // 포트 배지 — 포트 하나당 하나가 아니라 **포트를 가진 노드 하나당 하나**다.
+    sources.ports.clear();
+    sources.ports.addFeatures(
+      current.nodes.flatMap((node) => {
+        const count = current.ports.filter((p) => p.node_id === node.id).length;
+        if (count === 0) return [];
+        const feature = tag(
+          new Feature(new Point([node.position.x, node.position.y])),
+          'port',
+          node.id,
+        );
+        feature.set('portCount', count);
+        return [feature];
+      }),
     );
     sources.equipments.clear();
     sources.equipments.addFeatures(
@@ -1490,7 +1528,7 @@ export default function LayoutCanvas({
           if (polygon.length >= 3) handlersRef.current.onDrawZone?.(polygon);
         });
         interactions.push(draw);
-      } else if (tool === 'node' || tool === 'anchor' || tool === 'equipment') {
+      } else if (tool === 'node' || tool === 'equipment') {
         const kind = tool;
         const draw = new Draw({ type: 'Point' });
         draw.on('drawend', (event) => {
@@ -1510,8 +1548,9 @@ export default function LayoutCanvas({
         });
         interactions.push(modifyZones);
 
-        // 점 이동 — 노드·앵커·장비. theta 는 유지한 채 위치만 바꾼다.
-        for (const kind of ['node', 'anchor', 'equipment'] as const) {
+        // 점 이동 — 노드·장비. theta 는 유지한 채 위치만 바꾼다. (포트는 접점
+        // 노드가 자리를 정하므로 여기 없다.)
+        for (const kind of ['node', 'equipment'] as const) {
           const source = sources[`${kind}s`];
           const modify = new Modify({ source });
           modify.on('modifyend', (event) => {
@@ -1524,9 +1563,7 @@ export default function LayoutCanvas({
               const theta =
                 kind === 'node'
                   ? current.nodes.find((n) => n.id === id)?.position.theta
-                  : kind === 'anchor'
-                    ? current.anchors.find((a) => a.id === id)?.pose.theta
-                    : current.equipments.find((e) => e.id === id)?.pose.theta;
+                  : current.equipments.find((e) => e.id === id)?.pose.theta;
               handlersRef.current.onMove?.(kind, id, { x, y, theta: theta ?? 0 });
             });
           });

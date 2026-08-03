@@ -905,7 +905,7 @@
       "idle": "在背景 {{name}} 上编辑叠加层",
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
-      "anchor": "点击放置锚点，Esc 取消",
+      "port": "点击节点添加货口，Esc 取消",
       "equipment": "点击放置设备，Esc 取消",
       "measure": "点击两个点测量距离"
     },
@@ -919,7 +919,7 @@
         "zone": "区域",
         "node": "节点",
         "link": "链路",
-        "anchor": "锚点",
+        "port": "货口",
         "equipment": "设备"
       }
     },
@@ -929,7 +929,7 @@
       "delete": "删除",
       "node": "节点",
       "link": "链路",
-      "anchor": "锚点",
+      "port": "货口",
       "equipment": "设备",
       "coordinateElsewhere": "坐标系 — 在基准信息 > 背景导入中设置（固定于该背景版本）",
       "coordinate": "坐标系",
@@ -944,7 +944,7 @@
       "zones": "区域",
       "nodes": "节点",
       "links": "链路",
-      "anchors": "锚点",
+      "ports": "货口",
       "equipments": "设备",
       "toggle": "切换{{name}}显示"
     },
@@ -955,6 +955,10 @@
       "vertices": "顶点数",
       "constraints": "约束",
       "position": "位置",
+      "level": "层",
+      "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",
+      "contactNode": "接点节点",
+      "portsOnNode": "该节点上有 {{count}} 个货口",
       "from": "起始节点",
       "to": "结束节点",
       "direction": "方向",

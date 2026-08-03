@@ -905,7 +905,7 @@
       "idle": "배경 {{name}} 위 오버레이 편집",
       "node": "클릭으로 노드 배치, Esc 취소",
       "link": "노드 → 노드 순서로 클릭해 연결, Esc 취소",
-      "anchor": "클릭으로 앵커 배치, Esc 취소",
+      "port": "노드를 클릭해 포트 추가, Esc 취소",
       "equipment": "클릭으로 장비 배치, Esc 취소",
       "measure": "두 점을 클릭해 거리 측정"
     },
@@ -919,7 +919,7 @@
         "zone": "존",
         "node": "노드",
         "link": "링크",
-        "anchor": "앵커",
+        "port": "포트",
         "equipment": "장비"
       }
     },
@@ -929,7 +929,7 @@
       "delete": "삭제",
       "node": "노드",
       "link": "링크",
-      "anchor": "앵커",
+      "port": "포트",
       "equipment": "장비",
       "coordinateElsewhere": "좌표계 — 기준정보 > 배경 임포트에서 설정합니다 (배경 버전에 고정)",
       "coordinate": "좌표계",
@@ -944,7 +944,7 @@
       "zones": "존",
       "nodes": "노드",
       "links": "링크",
-      "anchors": "앵커",
+      "ports": "포트",
       "equipments": "장비",
       "toggle": "{{name}} 표시 전환"
     },
@@ -955,6 +955,10 @@
       "vertices": "정점 수",
       "constraints": "제약",
       "position": "위치",
+      "level": "단",
+      "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",
+      "contactNode": "접점 노드",
+      "portsOnNode": "이 노드의 포트 {{count}}개",
       "from": "시작 노드",
       "to": "끝 노드",
       "direction": "방향",

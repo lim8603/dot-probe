@@ -131,7 +131,7 @@
       "zones": "Zones",
       "links": "Routes",
       "nodes": "Nodes",
-      "anchors": "Anchors",
+      "ports": "Ports",
       "equipments": "Equipment",
       "paths": "Path & trail"
     },

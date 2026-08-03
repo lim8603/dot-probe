@@ -11,11 +11,11 @@
  * 묶는다 — 사용자 관점 1동작 = 이력 1건이라는 규칙을 지키기 위해서.
  */
 import type {
-  OverlayAnchor,
   OverlayDocument,
   OverlayEquipment,
   OverlayLink,
   OverlayNode,
+  OverlayPort,
   OverlayPose,
   OverlayZone,
   Vertex,
@@ -25,14 +25,20 @@ export interface OverlayCollections {
   zones: OverlayZone;
   nodes: OverlayNode;
   links: OverlayLink;
-  anchors: OverlayAnchor;
+  ports: OverlayPort;
   equipments: OverlayEquipment;
 }
 
 export type CollectionKey = keyof OverlayCollections;
 
-/** 포즈(위치+방향각)를 갖고 캔버스에서 끌어 옮길 수 있는 컬렉션. */
-export type PosedCollectionKey = 'nodes' | 'anchors' | 'equipments';
+/**
+ * 포즈(위치+방향각)를 갖고 캔버스에서 끌어 옮길 수 있는 컬렉션.
+ *
+ * **포트는 여기 없다** — 포트의 자리는 접점 노드가 정하므로 따로 끌어 옮길 것이
+ * 없고, 다단 랙처럼 한 노드에 여럿이 쌓이면 서로 다른 좌표 자체가 존재하지
+ * 않는다(Master #132). 포트를 옮기는 일은 **접점 노드를 바꾸는 편집**이다.
+ */
+export type PosedCollectionKey = 'nodes' | 'equipments';
 
 type AddCommand = {
   [K in CollectionKey]: { kind: 'add'; collection: K; item: OverlayCollections[K] };
@@ -58,7 +64,7 @@ export type EditorCommand =
   | AddCommand
   | DeleteCommand
   | EditCommand
-  /** 점 이동/회전 — 노드는 `position`, 앵커·장비는 `pose` 키에 쓴다. */
+  /** 점 이동/회전 — 노드는 `position`, 장비는 `pose` 키에 쓴다. */
   | { kind: 'move'; collection: PosedCollectionKey; id: string; before: OverlayPose; after: OverlayPose }
   /** 존 정점 이동/추가/삭제(Modify) — 폴리곤 전체를 전후로 보관. */
   | { kind: 'reshape-zone'; id: string; before: Vertex[]; after: Vertex[] }
@@ -149,9 +155,13 @@ export function affectsGeometry(command: EditorCommand): boolean {
 }
 
 /**
- * 노드 1개를 딸린 링크와 함께 지우는 batch 명령. 링크 delete 의 index 는
+ * 노드 1개를 **딸린 링크와 포트**까지 함께 지우는 batch 명령. delete 의 index 는
  * **앞선 삭제가 반영된 문서 기준**으로 순차 계산해야 revert 가 정확한 자리로
  * 되돌린다.
+ *
+ * 포트가 함께 가는 이유: 포트는 접점 노드 없이 존재할 수 없고, 남겨 두면 서버가
+ * 저장을 422 로 막아 **편집기가 다시는 저장하지 못하는 상태**가 된다. 링크를
+ * 같이 지우는 것과 같은 규칙이다.
  */
 export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): EditorCommand {
   const commands: EditorCommand[] = [];
@@ -168,6 +178,18 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
     commands.push(command);
     working = applyCommand(working, command);
   }
+  for (;;) {
+    const idx = working.ports.findIndex((p) => p.node_id === node.id);
+    if (idx < 0) break;
+    const command: EditorCommand = {
+      kind: 'delete',
+      collection: 'ports',
+      item: working.ports[idx],
+      index: idx,
+    };
+    commands.push(command);
+    working = applyCommand(working, command);
+  }
   commands.push({
     kind: 'delete',
     collection: 'nodes',
@@ -175,4 +197,17 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
     index: working.nodes.findIndex((n) => n.id === node.id),
   });
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
+/** 다음 단 번호 — 그 노드에 이미 있는 포트 중 최대 단의 다음. */
+export function nextPortLevel(doc: OverlayDocument, nodeId: string): number {
+  const levels = doc.ports.filter((p) => p.node_id === nodeId).map((p) => p.level ?? 0);
+  return levels.length === 0 ? 1 : Math.max(...levels) + 1;
+}
+
+/** `nodeId` 위의 포트들, 낮은 단 먼저 (단 없는 것은 뒤로). */
+export function portsOnNode(doc: OverlayDocument, nodeId: string): OverlayPort[] {
+  return doc.ports
+    .filter((p) => p.node_id === nodeId)
+    .sort((a, b) => (a.level ?? Infinity) - (b.level ?? Infinity));
 }

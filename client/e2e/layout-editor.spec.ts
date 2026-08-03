@@ -458,7 +458,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
 
 });
 
-test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
+test('레이아웃 편집기 — 포트·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
   const seed = await seedSolution(request, auth, 'place');
@@ -468,9 +468,23 @@ test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
   const box = (await canvas.boundingBox())!;
 
-  await selectTool(page, '앵커', '클릭으로 앵커 배치, Esc 취소');
-  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.7);
-  await expect(page.getByTestId('anchors-layer-count')).toHaveText('1');
+  // 포트는 좌표가 아니라 **접점 노드**에 붙는다 — 먼저 노드를 하나 놓는다.
+  const nodeAt: [number, number] = [box.x + box.width * 0.2, box.y + box.height * 0.7];
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(...nodeAt);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+
+  // 같은 노드를 두 번 누르면 다단 랙처럼 두 단이 쌓인다(Master #132).
+  await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
+  await page.mouse.click(...nodeAt);
+  await page.waitForTimeout(400);
+  await page.mouse.click(...nodeAt);
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
+
+  // 음성 대조 — 노드가 없는 빈 곳을 눌러도 포트는 늘지 않는다. 좌표만 있는
+  // 포트를 만들면 라우터가 닿을 수 없는 목적지가 생기기 때문이다.
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
 
   await selectTool(page, '장비', '클릭으로 장비 배치, Esc 취소');
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
@@ -484,11 +498,16 @@ test('레이아웃 편집기 — 앵커·장비 배치 → 저장 → 서버 반
   const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
   const doc = (await saved.json()) as {
     data: {
-      anchors: { pose: { x: number; y: number; theta: number } }[];
+      nodes: { id: string }[];
+      ports: { node_id: string; level?: number }[];
       equipments: { equipment_type: string }[];
     };
   };
-  expect(doc.data.anchors).toHaveLength(1);
+  expect(doc.data.ports).toHaveLength(2);
+  // 두 포트가 **같은 노드**를 가리키고 단이 1·2 로 쌓였다.
+  const nodeId = doc.data.nodes[0].id;
+  expect(doc.data.ports.every((p) => p.node_id === nodeId)).toBeTruthy();
+  expect(doc.data.ports.map((p) => p.level).sort()).toEqual([1, 2]);
   expect(doc.data.equipments).toHaveLength(1);
   expect(doc.data.equipments[0].equipment_type.length).toBeGreaterThan(0);
 
@@ -615,7 +634,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
       await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
       await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
-      for (const tool of ['존 그리기', '노드', '링크', '앵커', '장비', '삭제']) {
+      for (const tool of ['존 그리기', '노드', '링크', '포트', '장비', '삭제']) {
         await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
       }
 

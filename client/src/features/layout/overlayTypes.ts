@@ -2,12 +2,12 @@
  * 오버레이 문서 타입 + 존 분류 (ADR-020 축1, domain_model §ZoneTaxonomy).
  *
  * 서버 계약은 `GET/PUT /solutions/{id}/overlay` 단일 문서다. `data` 는 열린
- * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·앵커·장비 배치를 담는다.
+ * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·포트·장비 배치를 담는다.
  * **서버가 모르는 키는 저장 시 보존해야 한다**(058D 이후 이 프레임의 규칙:
  * 폼이 못 보는 값은 원본 유지).
  *
  * 새 오버레이 종류의 형태는 `core/probe-world/src/entity.rs` 의 캐노니컬
- * 엔티티(RouteNode·RouteLink·Anchor·Equipment)를 그대로 따른다 — 후속
+ * 엔티티(RouteNode·RouteLink·Port·Equipment)를 그대로 따른다 — 후속
  * 합성(overlay → World IR)이 필드 변환 없이 매핑되게 하려는 의도. 존만 예외로
  * 059A 에서 확정한 `name`/`taxonomy`(운영 용도축) 형태를 유지한다.
  */
@@ -73,11 +73,22 @@ export interface OverlayLink {
   cost?: number;
 }
 
-/** probe-world `Anchor` (workspace 폴리곤은 후속). */
-export interface OverlayAnchor {
+/**
+ * probe-world `Port` — 현장이 짐을 주고받는 자리 (workspace 폴리곤은 후속).
+ *
+ * `node_id` 는 **접점 노드**, 로봇이 이 포트를 다루려고 서는 route node 다.
+ * 필수인 이유는 그것 없이는 라우터가 닿을 수 없는 자리를 가리키기 때문이고,
+ * 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의 1층·2층은
+ * x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
+ */
+export interface OverlayPort {
   id: string;
   label?: string;
-  pose: OverlayPose;
+  node_id: string;
+  /** 그 노드 스택에서의 순서(낮은 단이 먼저). 단일 포트면 없다. */
+  level?: number;
+  /** 접점 노드와 다를 때의 포트 고유 좌표. 없으면 노드 위치가 대신한다. */
+  pose?: OverlayPose;
 }
 
 /**
@@ -101,7 +112,7 @@ export interface OverlayDocument {
   zones: OverlayZone[];
   nodes: OverlayNode[];
   links: OverlayLink[];
-  anchors: OverlayAnchor[];
+  ports: OverlayPort[];
   equipments: OverlayEquipment[];
   /** 컬렉션 5종을 제외한 원본 키들 (서버가 이미 갖고 있을 수 있는 것). */
   preserved: Record<string, unknown>;
@@ -111,7 +122,7 @@ export const EMPTY_OVERLAY: OverlayDocument = {
   zones: [],
   nodes: [],
   links: [],
-  anchors: [],
+  ports: [],
   equipments: [],
   preserved: {},
 };
@@ -127,7 +138,7 @@ export function parseOverlay(data: unknown): OverlayDocument {
     zones: rawZones,
     nodes: rawNodes,
     links: rawLinks,
-    anchors: rawAnchors,
+    ports: rawPorts,
     equipments: rawEquipments,
     ...preserved
   } = data as Record<string, unknown>;
@@ -140,7 +151,7 @@ export function parseOverlay(data: unknown): OverlayDocument {
     // 끊어진 링크(없는 노드 참조)는 그릴 수 없다 — 서버는 422 로 거부하지만,
     // 외부에서 쓰인 문서가 들어올 수 있으므로 읽기는 관대하게 버린다.
     links: parseArray(rawLinks, parseLink).filter((l) => nodeIds.has(l.from) && nodeIds.has(l.to)),
-    anchors: parseArray(rawAnchors, parseAnchor),
+    ports: parseArray(rawPorts, parsePort),
     equipments: parseArray(rawEquipments, parseEquipment),
     preserved,
   };
@@ -202,13 +213,23 @@ function parseLink(raw: unknown): OverlayLink[] {
   ];
 }
 
-function parseAnchor(raw: unknown): OverlayAnchor[] {
+function parsePort(raw: unknown): OverlayPort[] {
   if (!raw || typeof raw !== 'object') return [];
-  const a = raw as Record<string, unknown>;
-  if (typeof a.id !== 'string' || !a.id) return [];
-  const pose = parsePose(a.pose);
-  if (!pose) return [];
-  return [{ id: a.id, ...parseLabel(a.label), pose }];
+  const p = raw as Record<string, unknown>;
+  if (typeof p.id !== 'string' || !p.id) return [];
+  // 접점 노드가 없으면 포트가 아니다 — 좌표만 있는 항목은 #132 이전의 앵커이고,
+  // 어느 노드였는지는 현장만 안다. 지어내지 않고 버린다(서버는 422 로 막는다).
+  if (typeof p.node_id !== 'string' || !p.node_id) return [];
+  const pose = parsePose(p.pose);
+  return [
+    {
+      id: p.id,
+      ...parseLabel(p.label),
+      node_id: p.node_id,
+      ...(typeof p.level === 'number' && Number.isInteger(p.level) ? { level: p.level } : {}),
+      ...(pose ? { pose } : {}),
+    },
+  ];
 }
 
 function parseEquipment(raw: unknown): OverlayEquipment[] {
@@ -236,7 +257,7 @@ export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> 
     zones: doc.zones,
     nodes: doc.nodes,
     links: doc.links,
-    anchors: doc.anchors,
+    ports: doc.ports,
     equipments: doc.equipments,
   };
 }

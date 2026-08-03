@@ -9,14 +9,16 @@ describe('parseOverlay', () => {
       zones: [{ id: 'z1', name: '픽존', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
       nodes: [{ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] }],
       links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward' }],
-      anchors: [{ id: 'a1', pose: pose(3, 4, 1.5) }],
+      ports: [{ id: 'p1', node_id: 'n1', level: 2, pose: pose(3, 4, 1.5) }],
       equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(5, 6) }],
       annotations: { future: 'kind' },
     });
     expect(doc.zones).toHaveLength(1);
     expect(doc.nodes[0]).toEqual({ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] });
     expect(doc.links).toHaveLength(1);
-    expect(doc.anchors[0].pose.theta).toBe(1.5);
+    expect(doc.ports[0].node_id).toBe('n1');
+    expect(doc.ports[0].level).toBe(2);
+    expect(doc.ports[0].pose?.theta).toBe(1.5);
     expect(doc.equipments[0].equipment_type).toBe('Charger');
     expect(doc.preserved).toEqual({ annotations: { future: 'kind' } });
   });
@@ -39,13 +41,34 @@ describe('parseOverlay', () => {
         { id: 'bad', position: { x: 'left', y: 2 } },
         { position: pose(0, 0) },
       ],
-      anchors: [{ id: 'a1' }],
+      ports: [{ id: 'p1' }],
       equipments: [{ id: 'e1', pose: pose(0, 0) }],
     });
     expect(doc.nodes).toHaveLength(1);
     expect(doc.nodes[0].position.theta).toBe(0);
-    expect(doc.anchors).toHaveLength(0);
+    expect(doc.ports).toHaveLength(0);
     expect(doc.equipments).toHaveLength(0);
+  });
+
+  it('#132 이전 앵커(좌표만 있고 접점 노드 없음)는 포트가 되지 않는다', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      anchors: [{ id: 'a1', pose: pose(3, 4, 1.5) }],
+    });
+    expect(doc.ports).toHaveLength(0);
+    expect(doc.preserved.anchors, '지우지 않고 봉투에 남겨 둔다').toBeDefined();
+  });
+
+  it('포트 여럿이 한 노드를 가리키는 것은 정상이다 — 다단 적재 랙', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n100', position: pose(0, 0) }],
+      ports: [
+        { id: 'p-1f', node_id: 'n100', level: 1 },
+        { id: 'p-2f', node_id: 'n100', level: 2 },
+      ],
+    });
+    expect(doc.ports).toHaveLength(2);
+    expect(doc.ports.every((p) => p.node_id === 'n100')).toBe(true);
   });
 
   it('speed_limit·cost 는 숫자일 때만 싣는다', () => {

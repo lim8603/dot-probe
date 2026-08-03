@@ -905,7 +905,7 @@
       "idle": "Editing the overlay on background {{name}}",
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
-      "anchor": "Click to place an anchor, Esc to cancel",
+      "port": "Click a node to add a port, Esc to cancel",
       "equipment": "Click to place equipment, Esc to cancel",
       "measure": "Click two points to measure distance"
     },
@@ -919,7 +919,7 @@
         "zone": "zone",
         "node": "node",
         "link": "link",
-        "anchor": "anchor",
+        "port": "port",
         "equipment": "equipment"
       }
     },
@@ -929,7 +929,7 @@
       "delete": "Delete",
       "node": "Node",
       "link": "Link",
-      "anchor": "Anchor",
+      "port": "Port",
       "equipment": "Equipment",
       "coordinateElsewhere": "Coordinate system — set during background import (fixed to the published version)",
       "coordinate": "Coordinate system",
@@ -944,7 +944,7 @@
       "zones": "Zones",
       "nodes": "Nodes",
       "links": "Links",
-      "anchors": "Anchors",
+      "ports": "Ports",
       "equipments": "Equipment",
       "toggle": "Toggle {{name}} visibility"
     },
@@ -955,6 +955,10 @@
       "vertices": "Vertices",
       "constraints": "Constraints",
       "position": "Position",
+      "level": "Level",
+      "levelHint": "Order within the ports stacked on this node — leave blank for a single port",
+      "contactNode": "Contact node",
+      "portsOnNode": "{{count}} port(s) on this node",
       "from": "From node",
       "to": "To node",
       "direction": "Direction",

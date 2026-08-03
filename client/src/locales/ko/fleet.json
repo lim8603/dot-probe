@@ -131,7 +131,7 @@
       "zones": "존",
       "links": "경로",
       "nodes": "노드",
-      "anchors": "앵커",
+      "ports": "포트",
       "equipments": "장비",
       "paths": "경로·궤적"
     },

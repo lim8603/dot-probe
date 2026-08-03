@@ -101,7 +101,7 @@ const ALL_VISIBLE: Record<FleetLayerKey, boolean> = {
   zones: true,
   links: true,
   nodes: true,
-  anchors: true,
+  ports: true,
   equipments: true,
   paths: true,
 };

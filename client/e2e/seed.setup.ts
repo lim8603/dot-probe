@@ -178,7 +178,7 @@ function overlayFromIr(ir: DemoWorldIr) {
     })),
     nodes: ir.navigation.route_nodes,
     links: ir.navigation.route_links,
-    anchors: [],
+    ports: [],
     equipments: ir.semantic.equipments,
   };
 }
