@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{Anchor, Equipment, Zone};
+use crate::entity::{Equipment, Port, Zone};
 use crate::error::WorldError;
 use crate::layer::{GeometryLayer, NavigationLayer, OperationalLayer, SemanticLayer};
 use crate::route_graph::{PathResult, RouteGraph};
@@ -48,9 +48,10 @@ impl WorldModel {
     pub fn validate(&self) -> Result<(), WorldError> {
         self.check_unique_zone_ids()?;
         self.check_unique_equipment_ids()?;
-        self.check_unique_anchor_ids()?;
+        self.check_unique_port_ids()?;
         self.check_unique_route_node_ids()?;
         self.check_route_link_references()?;
+        self.check_port_node_references()?;
         self.check_zone_polygons()?;
         self.check_geometry_polygons()?;
         Ok(())
@@ -119,12 +120,38 @@ impl WorldModel {
             .collect()
     }
 
-    // ── Anchor Queries ──────────────────────────────────────────────
+    // ── Port Queries ────────────────────────────────────────────────
 
-    /// Find anchor by ID.
+    /// Find port by ID.
     #[must_use]
-    pub fn anchor_by_id(&self, id: &str) -> Option<&Anchor> {
-        self.semantic.anchors.iter().find(|a| a.id == id)
+    pub fn port_by_id(&self, id: &str) -> Option<&Port> {
+        self.semantic.ports.iter().find(|p| p.id == id)
+    }
+
+    /// The route node a robot stands on to work `id`, if `id` names a port.
+    ///
+    /// This is what lets an order name a port as its destination: routing is
+    /// still node to node, and the port only says which node that is.
+    #[must_use]
+    pub fn port_node(&self, id: &str) -> Option<&str> {
+        self.port_by_id(id).map(|p| p.node_id.as_str())
+    }
+
+    /// Every port on `node_id`, low level first, `None` levels last.
+    ///
+    /// Ports stacked on one node are the reason the map draws a count on the
+    /// node rather than each port at its own coordinate — a rack's levels
+    /// share `(x, y)`, so drawing them apart would put them where they are not.
+    #[must_use]
+    pub fn ports_on_node(&self, node_id: &str) -> Vec<&Port> {
+        let mut found: Vec<&Port> = self
+            .semantic
+            .ports
+            .iter()
+            .filter(|p| p.node_id == node_id)
+            .collect();
+        found.sort_by_key(|p| (p.level.is_none(), p.level.unwrap_or_default()));
+        found
     }
 
     // ── Route Queries ───────────────────────────────────────────────
@@ -198,11 +225,34 @@ impl WorldModel {
         Ok(())
     }
 
-    fn check_unique_anchor_ids(&self) -> Result<(), WorldError> {
+    fn check_unique_port_ids(&self) -> Result<(), WorldError> {
         let mut seen = std::collections::HashSet::new();
-        for anchor in &self.semantic.anchors {
-            if !seen.insert(&anchor.id) {
-                return Err(WorldError::DuplicateAnchorId(anchor.id.clone()));
+        for port in &self.semantic.ports {
+            if !seen.insert(&port.id) {
+                return Err(WorldError::DuplicatePortId(port.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every port's 접점 노드 must exist.
+    ///
+    /// A port pointing at a node this world does not have is a destination
+    /// nothing can reach, and the failure would otherwise surface as a routing
+    /// rejection at order time — far from the layout that caused it.
+    fn check_port_node_references(&self) -> Result<(), WorldError> {
+        let node_ids: std::collections::HashSet<&str> = self
+            .navigation
+            .route_nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        for port in &self.semantic.ports {
+            if !node_ids.contains(port.node_id.as_str()) {
+                return Err(WorldError::PortNodeNotFound {
+                    port: port.id.clone(),
+                    node: port.node_id.clone(),
+                });
             }
         }
         Ok(())
@@ -279,7 +329,7 @@ mod tests {
                     "pose": { "x": 10.0, "y": 10.0, "theta": 0.0 },
                     "properties": {}
                 }],
-                "anchors": []
+                "ports": []
             },
             "operational": {
                 "state_variables": {},
@@ -350,7 +400,7 @@ mod tests {
                     { "id": "eq1", "equipment_type": "charger", "pose": {"x":0,"y":0,"theta":0} },
                     { "id": "eq1", "equipment_type": "door", "pose": {"x":1,"y":1,"theta":0} }
                 ],
-                "anchors": []
+                "ports": []
             },
             "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
             "navigation": { "route_nodes": [], "route_links": [] }
@@ -371,7 +421,7 @@ mod tests {
         // that skips the graph field.
         let json = r#"{
             "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
-            "semantic": { "zones": [], "equipments": [], "anchors": [] },
+            "semantic": { "zones": [], "equipments": [], "ports": [] },
             "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
             "navigation": { "route_nodes": [], "route_links": [] }
         }"#;
@@ -381,9 +431,98 @@ mod tests {
     }
 
     #[test]
-    fn anchor_query() {
+    fn port_query() {
         let model = WorldModel::from_json(sample_ir_json()).unwrap();
-        assert!(model.anchor_by_id("nonexistent").is_none());
+        assert!(model.port_by_id("nonexistent").is_none());
+    }
+
+    /// The stacked rack (Master #132): two ports, one node, level orders them.
+    fn stacked_rack_json() -> &'static str {
+        r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [], "equipments": [],
+                "ports": [
+                    { "id": "P-100-2F", "node_id": "N-100", "level": 2 },
+                    { "id": "P-100-1F", "node_id": "N-100", "level": 1 }
+                ]
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": {
+                "route_nodes": [
+                    { "id": "N-100", "position": {"x":1,"y":1,"theta":0} }
+                ],
+                "route_links": []
+            }
+        }"#
+    }
+
+    #[test]
+    fn ports_share_a_node_and_sort_by_level() {
+        let model = WorldModel::from_json(stacked_rack_json()).unwrap();
+        let stack = model.ports_on_node("N-100");
+        assert_eq!(
+            stack.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["P-100-1F", "P-100-2F"],
+            "levels order the stack low to high, whatever order the file lists"
+        );
+    }
+
+    #[test]
+    fn port_resolves_to_its_node() {
+        let model = WorldModel::from_json(stacked_rack_json()).unwrap();
+        assert_eq!(model.port_node("P-100-2F"), Some("N-100"));
+        assert_eq!(
+            model.port_node("N-100"),
+            None,
+            "a node is not a port — the caller falls back to routing by node id"
+        );
+    }
+
+    #[test]
+    fn port_naming_a_missing_node_is_rejected() {
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [], "equipments": [],
+                "ports": [ { "id": "P-1", "node_id": "N-GONE" } ]
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        let err = WorldModel::from_json(json).unwrap_err();
+        assert!(
+            matches!(err, WorldError::PortNodeNotFound { ref port, ref node }
+                if port == "P-1" && node == "N-GONE"),
+            "got {err}"
+        );
+    }
+
+    /// Negative control for the check above: the same world with the node
+    /// present must load, or the test would pass for the wrong reason.
+    #[test]
+    fn port_naming_a_present_node_is_accepted() {
+        assert!(WorldModel::from_json(stacked_rack_json()).is_ok());
+    }
+
+    /// A world written before #132 is read, not silently emptied — and then
+    /// rejected on the field only the site can fill.
+    #[test]
+    fn pre_port_anchors_fail_loudly_rather_than_vanish() {
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [], "equipments": [],
+                "anchors": [ { "id": "a-1", "pose": {"x":0,"y":0,"theta":0} } ]
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        let err = WorldModel::from_json(json).unwrap_err();
+        assert!(
+            matches!(err, WorldError::Json(_)),
+            "an old anchor has no node to point at; got {err}"
+        );
     }
 
     #[test]
@@ -397,7 +536,7 @@ mod tests {
                     "tags": []
                 }],
                 "equipments": [],
-                "anchors": []
+                "ports": []
             },
             "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
             "navigation": { "route_nodes": [], "route_links": [] }
@@ -416,7 +555,7 @@ mod tests {
                     { "id": "z1", "polygon": { "vertices": [[2,2],[3,2],[3,3]] }, "tags": [] }
                 ],
                 "equipments": [],
-                "anchors": []
+                "ports": []
             },
             "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
             "navigation": { "route_nodes": [], "route_links": [] }

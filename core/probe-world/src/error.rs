@@ -9,8 +9,8 @@ pub enum WorldError {
     #[error("equipment not found: {0}")]
     EquipmentNotFound(String),
 
-    #[error("anchor not found: {0}")]
-    AnchorNotFound(String),
+    #[error("port not found: {0}")]
+    PortNotFound(String),
 
     #[error("route node not found: {0}")]
     RouteNodeNotFound(String),
@@ -21,8 +21,11 @@ pub enum WorldError {
     #[error("duplicate equipment id: {0}")]
     DuplicateEquipmentId(String),
 
-    #[error("duplicate anchor id: {0}")]
-    DuplicateAnchorId(String),
+    #[error("duplicate port id: {0}")]
+    DuplicatePortId(String),
+
+    #[error("port {port} names route node {node}, which this world does not have")]
+    PortNodeNotFound { port: String, node: String },
 
     #[error("duplicate route node id: {0}")]
     DuplicateRouteNodeId(String),
@@ -52,10 +55,7 @@ mod tests {
                 WorldError::EquipmentNotFound("e1".into()),
                 "equipment not found: e1",
             ),
-            (
-                WorldError::AnchorNotFound("a1".into()),
-                "anchor not found: a1",
-            ),
+            (WorldError::PortNotFound("p1".into()), "port not found: p1"),
             (
                 WorldError::RouteNodeNotFound("N1".into()),
                 "route node not found: N1",
@@ -73,8 +73,15 @@ mod tests {
                 "self-intersecting polygon in entity: z1",
             ),
             (
-                WorldError::DuplicateAnchorId("a1".into()),
-                "duplicate anchor id: a1",
+                WorldError::DuplicatePortId("p1".into()),
+                "duplicate port id: p1",
+            ),
+            (
+                WorldError::PortNodeNotFound {
+                    port: "p1".into(),
+                    node: "N9".into(),
+                },
+                "port p1 names route node N9, which this world does not have",
             ),
             (
                 WorldError::DuplicateRouteNodeId("N1".into()),

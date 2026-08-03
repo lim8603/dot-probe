@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{Anchor, Equipment, RouteLink, RouteNode, Zone};
+use crate::entity::{Equipment, Port, RouteLink, RouteNode, Zone};
 use crate::types::Polygon;
 
 // ── Geometry Layer ──────────────────────────────────────────────────
@@ -45,15 +45,19 @@ pub struct WalkableArea {
 
 // ── Semantic Layer ──────────────────────────────────────────────────
 
-/// Semantic meaning: zones, equipment, and anchors.
+/// Semantic meaning: zones, equipment, and ports.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SemanticLayer {
     #[serde(default)]
     pub zones: Vec<Zone>,
     #[serde(default)]
     pub equipments: Vec<Equipment>,
-    #[serde(default)]
-    pub anchors: Vec<Anchor>,
+    /// `alias` so a world written before #132 is still *read* rather than
+    /// silently dropped — it then fails loudly on the missing `node_id`, which
+    /// is the right outcome: an old anchor has no node to point at and only
+    /// the site can say which one it is.
+    #[serde(default, alias = "anchors")]
+    pub ports: Vec<Port>,
 }
 
 // ── Operational Layer ───────────────────────────────────────────────
@@ -150,7 +154,7 @@ mod tests {
                 work_instruction_ref: None,
             }],
             equipments: vec![],
-            anchors: vec![],
+            ports: vec![],
         };
         let json = serde_json::to_string(&layer).unwrap();
         let parsed: SemanticLayer = serde_json::from_str(&json).unwrap();

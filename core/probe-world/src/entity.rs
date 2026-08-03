@@ -34,16 +34,38 @@ pub struct Equipment {
     pub properties: serde_json::Value,
 }
 
-/// A fixed reference point for robots or equipment.
+/// A place the site hands a payload over — a rack level, a conveyor end, a
+/// station's load port.
+///
+/// A port always names its **접점 노드**: the route node a robot stands on to
+/// work it. Without that reference a port names a place the router cannot
+/// reach, which is why [`node_id`](Self::node_id) is not optional.
+///
+/// Several ports share one node. A multi-level rack's 1층 and 2층 sit at the
+/// same `(x, y)` and differ only in height, and a [`RouteNode`] carries no z —
+/// so both name node `100`, and [`level`](Self::level) is what tells them
+/// apart (Master #132).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Anchor {
+pub struct Port {
     pub id: String,
     /// Human-readable display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    pub pose: Pose,
-    /// Workspace polygon around the anchor (optional).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The route node a robot stands on to work this port.
+    pub node_id: String,
+    /// Where this port sits in its node's stack, low to high. `None` when the
+    /// node carries a single port.
+    ///
+    /// An ordering, not a height: the z a robot lifts to belongs to the site's
+    /// rack, and inventing a number here would be a measurement we never took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i32>,
+    /// The port's own pose, when it differs from its node's. Absent means the
+    /// node's position stands for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose: Option<Pose>,
+    /// Workspace polygon around the port (optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
 }
 
@@ -154,11 +176,13 @@ mod tests {
     }
 
     #[test]
-    fn anchor_serde_roundtrip() {
-        let anchor = Anchor {
-            id: "a-1".into(),
+    fn port_serde_roundtrip() {
+        let port = Port {
+            id: "P-RACK-1F".into(),
             label: None,
-            pose: Pose::new(5.0, 5.0, 0.0),
+            node_id: "N-100".into(),
+            level: Some(1),
+            pose: Some(Pose::new(5.0, 5.0, 0.0)),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -166,10 +190,31 @@ mod tests {
                 [4.0, 6.0],
             ])),
         };
-        let json = serde_json::to_string(&anchor).unwrap();
-        let parsed: Anchor = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.id, "a-1");
+        let json = serde_json::to_string(&port).unwrap();
+        let parsed: Port = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, "P-RACK-1F");
+        assert_eq!(parsed.node_id, "N-100");
+        assert_eq!(parsed.level, Some(1));
         assert!(parsed.workspace.is_some());
+    }
+
+    /// The stacked-rack case: only `id` and `node_id` are load-bearing, and two
+    /// ports may name the same node.
+    #[test]
+    fn port_minimal_shape() {
+        let json = r#"{"id":"P-1","node_id":"N-100"}"#;
+        let port: Port = serde_json::from_str(json).unwrap();
+        assert_eq!(port.node_id, "N-100");
+        assert!(port.level.is_none());
+        assert!(port.pose.is_none());
+    }
+
+    /// A port without its 접점 노드 must not parse — that is the one field the
+    /// site alone can supply, so silently defaulting it would invent a place.
+    #[test]
+    fn port_requires_node() {
+        let json = r#"{"id":"P-1","pose":{"x":0,"y":0,"theta":0}}"#;
+        assert!(serde_json::from_str::<Port>(json).is_err());
     }
 
     #[test]

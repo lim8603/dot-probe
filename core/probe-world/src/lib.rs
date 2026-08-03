@@ -15,7 +15,7 @@ pub mod world_pack;
 pub mod wasm;
 
 pub use entity::{
-    Anchor, Direction, Equipment, RouteLink, RouteNode, Zone, equipment_type, node_constraint,
+    Direction, Equipment, Port, RouteLink, RouteNode, Zone, equipment_type, node_constraint,
 };
 pub use error::WorldError;
 pub use layer::{

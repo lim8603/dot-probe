@@ -733,7 +733,7 @@ mod tests {
         SemanticLayer {
             zones: vec![],
             equipments: vec![],
-            anchors: vec![],
+            ports: vec![],
         }
     }
 
@@ -918,7 +918,7 @@ mod tests {
                 work_instruction_ref: None,
             }],
             equipments: vec![],
-            anchors: vec![],
+            ports: vec![],
         };
         let config = TraversalConfig {
             inflation_radius: 0.0,

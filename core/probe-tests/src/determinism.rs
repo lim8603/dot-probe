@@ -17,7 +17,7 @@ fn test_world_pack() -> WorldPack {
         },
         world_ir_json: r#"{
             "geometry": {"structures":[],"obstacles":[],"walkable_areas":[]},
-            "semantic": {"zones":[],"equipments":[],"anchors":[]},
+            "semantic": {"zones":[],"equipments":[],"ports":[]},
             "operational": {"state_variables":{},"initial_state":{},"reservations":[]},
             "navigation": {
                 "route_nodes": [

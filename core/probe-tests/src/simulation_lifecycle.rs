@@ -23,7 +23,7 @@ fn sample_world_pack() -> WorldPack {
             "semantic": {
                 "zones": [{"id":"zone-a","polygon":{"vertices":[[0,0],[50,0],[50,50],[0,50]]},"tags":["work"]}],
                 "equipments": [],
-                "anchors": []
+                "ports": []
             },
             "operational": {"state_variables":{},"initial_state":{},"reservations":[]},
             "navigation": {
