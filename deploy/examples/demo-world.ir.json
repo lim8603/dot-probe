@@ -173,7 +173,32 @@
         "properties": {}
       }
     ],
-    "anchors": []
+    "ports": [
+      {
+        "id": "P-WH-N-1F",
+        "label": "창고 북 랙 1층",
+        "node_id": "N-WH-N",
+        "level": 1
+      },
+      {
+        "id": "P-WH-N-2F",
+        "label": "창고 북 랙 2층",
+        "node_id": "N-WH-N",
+        "level": 2
+      },
+      {
+        "id": "P-WH-S",
+        "label": "창고 남 포트",
+        "node_id": "N-WH-S",
+        "level": 1
+      },
+      {
+        "id": "P-SHIP",
+        "label": "출하 포트",
+        "node_id": "N-SHIP",
+        "level": 1
+      }
+    ]
   },
   "operational": {},
   "navigation": {
