@@ -6,7 +6,7 @@
 | 관련 Milestone | MS-007 (Solution Client — 관제) · Fleet 서버 동반 |
 | 관련 ADR | **ADR-042** (되감기는 다운로드가 아니라 재생기다) · ADR-026 (sans-IO) |
 | 담당 | Forge(서버) + Lux(클라) |
-| 상태 | **In Progress (#134 — ① 완료 · ⓪ 보류 · 다음 = ②)** |
+| 상태 | **In Progress (#134 — ①·② 완료 · ⓪ 보류 · 다음 = ③ 클라 재생기)** |
 | 의존 | ADR-042 · 이월 B35(발원) · B10(파일 자산/배포 형상 — 보존 정책 공유) |
 | 발원 | #132 Master 실화면 — *"몇 대 없는데 되감기 누르면 반응이 5초 뒤에 와, 못쓸 수준"* (실측 351 MB · 8.08초) |
 
@@ -66,11 +66,21 @@
   R1 해소(mcap 0.25 + zstd, Windows 빌드 그린). ⚠ Foxglove Studio 육안 1회는 **Master
   확인 대기**(공식 mcap 크레이트 리더로 왕복 검증은 완료).
 
-**② 재생 API — 시킹은 서버가 한다**
-- `GET /rewind/manifest` — 세그먼트 목록(구간·프레임 수·이벤트 요약) + 열린 구간 안내. **타임라인 바의 재료.**
-- `GET /rewind/window?at=<sim_ms>&span=<secs>` — 그 시각을 덮는 프레임 창. 구현 = manifest 에서 세그먼트 선택 → `Summary` 청크 인덱스 → 해당 청크만 해제 → 창 절단. 열린 구간이면 Redis 꼬리에서.
-- 기존 `rewind_handler` 는 창 상한을 강제하는 형태로 대체(전 이력 요청 경로 소멸 — **계약에서 불가능하게**, #113 구조 원칙).
-- 게이트: 시킹 정확성(경계 시각·세그먼트 이음새·열린 구간) 단위 테스트 + **창 응답 바이트 상한 단언**.
+**② 재생 API — 시킹은 서버가 한다 — ✅ 완료 (#134)**
+- `replay.rs` 신설 + 라우터 2경로: `GET /rewind/manifest`(세그먼트 구간·건수·**run 인덱스** —
+  sim 시계가 재시작마다 반복되므로 sim 역행 = run 경계로 그룹, 스캔은 **footer 만 읽음**) ·
+  `GET /rewind/window?at_ms&span_secs`(최신 run 우선 해석 → `Summary` 청크 인덱스가 지목한
+  청크만 해제 → 봉인 끝 너머는 Redis 꼬리 이음 → **바이트 상한 32 MB 는 `truncated` 로 선언**,
+  침묵 절단 금지). 입양(무 summary) 파일은 선형 폴백으로 재생에 남는다.
+- **전송 압축**(tower-http gzip/zstd 협상) — 저장의 zstd 와 같은 구조를 전송에도. 구 `/rewind`
+  도 즉시 수혜.
+- **계획과 다른 2건(사유 기록)**: 구 `rewind_handler` 대체와 Redis MAXLEN 축소는 **③으로
+  이월** — 유일 소비자(콘솔)가 이주하기 전에 계약을 자르면 인터림 UX 후퇴만 생긴다. 전 이력
+  경로 소멸은 ③에서 핸들러 소거로 완성.
+- 게이트 실적: replay 단위 5종(스캔·run 분리·최신 run 해석·이음새·바이트 상한·입양 선형) +
+  실소켓 통합 3종(manifest · 봉인→꼬리 이음 · 503/401) + fleet(serve) **194**/0 + clippy 0 ·
+  fmt 클린 + openapi 재생성·클라 코드젠(tsc 0 · vitest 189) + **실기동**(① 세그먼트 4개
+  manifest · sim 29 s 창 26건 시킹 · gzip 협상 · 401 게이트).
 
 **③ 클라 재생기 전환**
 - `enterRewind` = manifest 요청만(즉각 진입). 재생/스크럽 = `window` 요청 + 인접 창 프리페치. `fleetRewind.ts` 의 "전체 프레임 배열" 전제를 창 버퍼로 교체.
