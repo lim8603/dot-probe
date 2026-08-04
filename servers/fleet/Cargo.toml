@@ -50,6 +50,11 @@ tracing-subscriber = { workspace = true, optional = true }
 # the `fleet-serve` binary wires. Real-time fanout + Live Rewind buffer.
 probe-event-stream = { path = "../../ports/probe-event-stream", optional = true }
 probe-event-stream-redis = { path = "../../plugins/adapters/eventstream/probe-event-stream-redis", optional = true }
+# Live Rewind segment recorder (ADR-042, TASK-157 ①). Not behind a port: the
+# recorder's contract IS the MCAP file format (Foxglove-openable), so there is
+# no second implementation to abstract over — it is a serve-edge sink like the
+# WebSocket fanout, not a swappable driver like Redis.
+mcap = { workspace = true, optional = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService + WebSocket fanout (needs protoc) and
@@ -67,6 +72,7 @@ serve = [
     "dep:tracing-subscriber",
     "dep:probe-event-stream",
     "dep:probe-event-stream-redis",
+    "dep:mcap",
     "dep:probe-tls",
     "dep:anyhow",
 ]

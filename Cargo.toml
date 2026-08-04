@@ -118,6 +118,13 @@ ipnet = "2"
 dxf = "0.6"
 tiny-skia = "0.12"
 
+# Live Rewind recording medium (ADR-042, TASK-157): MCAP segment files — zstd
+# chunk compression + the summary index the server-side seek reads. Closed
+# segments open directly in Foxglove Studio (rosbag2's own format). lz4 is off:
+# one compression codec in the binary, and the seek path only reads what the
+# recorder writes.
+mcap = { version = "0.25", default-features = false, features = ["zstd"] }
+
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }

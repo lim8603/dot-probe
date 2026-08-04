@@ -83,16 +83,73 @@ fn stream_maxlen(window_min: u64) -> usize {
 /// `REWIND_WINDOW_MIN` (minutes), defaulted — a set-but-broken value is a
 /// startup error, not a silent fallback (same rule as `WORLD_IR_PATH`).
 fn rewind_window_min() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
-    let Ok(raw) = std::env::var("REWIND_WINDOW_MIN") else {
-        return Ok(DEFAULT_REWIND_WINDOW_MIN);
+    env_positive_u64("REWIND_WINDOW_MIN", DEFAULT_REWIND_WINDOW_MIN, "minutes")
+}
+
+/// Defaulted positive-integer env var; set-but-broken is a startup error.
+fn env_positive_u64(
+    name: &str,
+    default: u64,
+    unit: &str,
+) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(raw) = std::env::var(name) else {
+        return Ok(default);
     };
-    let minutes: u64 = raw.parse().map_err(|_| {
-        format!("REWIND_WINDOW_MIN must be a positive integer (minutes), got `{raw}`")
-    })?;
-    if minutes == 0 {
-        return Err("REWIND_WINDOW_MIN must be at least 1 (minutes)".into());
+    let value: u64 = raw
+        .parse()
+        .map_err(|_| format!("{name} must be a positive integer ({unit}), got `{raw}`"))?;
+    if value == 0 {
+        return Err(format!("{name} must be at least 1 ({unit})").into());
     }
-    Ok(minutes)
+    Ok(value)
+}
+
+/// Segment length when `REWIND_SEGMENT_SECS` is unset (ADR-042: 5 minutes).
+const DEFAULT_REWIND_SEGMENT_SECS: u64 = 300;
+/// Recording retention when `REWIND_RETENTION_HOURS` is unset (24 h — a full
+/// shift plus slack; the disk budget is what actually bounds this, B10).
+const DEFAULT_REWIND_RETENTION_HOURS: u64 = 24;
+/// Segment directory when `REWIND_DIR` is unset (#115 asset-root convention).
+const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
+
+/// Start the MCAP segment recorder (ADR-042, TASK-157 ①).
+///
+/// A fleet that cannot record still serves — but it must say so at startup
+/// (#132 port-banner lesson: a silently non-recording rewind looks identical
+/// to a healthy one until an operator needs yesterday). Broken env values are
+/// still startup errors, same rule as every other knob here.
+fn rewind_recorder() -> Result<
+    Option<probe_fleet_server::recorder::RecorderHandle>,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let dir = std::env::var("REWIND_DIR").unwrap_or_else(|_| DEFAULT_REWIND_DIR.to_string());
+    let segment_secs = env_positive_u64(
+        "REWIND_SEGMENT_SECS",
+        DEFAULT_REWIND_SEGMENT_SECS,
+        "seconds",
+    )?;
+    let retention_hours = env_positive_u64(
+        "REWIND_RETENTION_HOURS",
+        DEFAULT_REWIND_RETENTION_HOURS,
+        "hours",
+    )?;
+    let cfg = probe_fleet_server::recorder::RecorderConfig {
+        dir: std::path::PathBuf::from(&dir),
+        segment_ms: segment_secs.saturating_mul(1_000),
+        retention_ms: retention_hours.saturating_mul(3_600_000),
+    };
+    match probe_fleet_server::recorder::spawn(cfg) {
+        Ok(handle) => {
+            println!(
+                "rewind: recording to {dir} (MCAP+zstd, segment {segment_secs}s, retention {retention_hours}h)"
+            );
+            Ok(Some(handle))
+        }
+        Err(e) => {
+            eprintln!("rewind: recording DISABLED ({e})");
+            Ok(None)
+        }
+    }
 }
 /// Same floor the Solution Server enforces on the signing key, so a secret that
 /// is accepted there cannot be silently weakened here.
@@ -337,11 +394,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     runtime.set_host(Box::new(order_host.clone()));
 
     let event_stream = event_stream(rewind_window_min()?).await;
+    let recorder = rewind_recorder()?;
 
     let handle = spawn_fleet_loop(
         runtime,
         Duration::from_millis(probe_fleet_server::DEFAULT_TICK_DT_MS),
         event_stream.clone(),
+        recorder,
     );
 
     // Demo patrol (B11): only meaningful on top of a world — without a graph

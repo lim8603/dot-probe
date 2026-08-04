@@ -158,11 +158,16 @@ pub struct FleetServerHandle {
 /// Publishing is decoupled through a bounded channel and a dedicated publisher
 /// task, so a slow or unreachable backend never stalls the control loop; on
 /// backpressure the batch is dropped (the SSOT file remains authoritative).
+///
+/// When `recorder` is `Some`, the same batch also goes to the MCAP segment
+/// recorder (ADR-042, TASK-157 ①) — one batch built once, two non-blocking
+/// sinks: Redis is the live tail, the segment files are the seekable history.
 #[must_use]
 pub fn spawn_fleet_loop(
     mut runtime: FleetRuntime,
     tick_dt: Duration,
     event_stream: Option<Arc<dyn EventStream>>,
+    recorder: Option<crate::recorder::RecorderHandle>,
 ) -> FleetServerHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
@@ -185,6 +190,9 @@ pub fn spawn_fleet_loop(
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
         let mut emitted = 0usize;
+        // Transition-only logging for the recorder sink (#130: say state
+        // changes, not every occurrence — a dead recorder must not warn 5×/s).
+        let mut recorder_stalled = false;
 
         'run: loop {
             // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
@@ -237,7 +245,7 @@ pub fn spawn_fleet_loop(
             // exact frames the fanout broadcast, so the replayed map cannot
             // disagree with what the operator saw live. Best-effort,
             // non-blocking — drop on backpressure.
-            if let Some(tx) = &event_tx {
+            if event_tx.is_some() || recorder.is_some() {
                 let mut batch: Vec<StreamEvent> =
                     fresh_events.iter().filter_map(to_stream_event).collect();
                 // Appended last: the frame carries the end-of-tick time, which
@@ -251,8 +259,30 @@ pub fn spawn_fleet_loop(
                     )),
                     Err(e) => tracing::warn!("rewind frame encode failed: {e}"),
                 }
-                if !batch.is_empty() && tx.try_send(batch).is_err() {
-                    tracing::warn!("event stream backpressure — dropping a tick's entries");
+                if !batch.is_empty() {
+                    if let Some(rec) = &recorder {
+                        // Clone only when Redis also wants the batch.
+                        let own = if event_tx.is_some() {
+                            batch.clone()
+                        } else {
+                            std::mem::take(&mut batch)
+                        };
+                        let accepted = rec.try_record(own);
+                        if accepted && recorder_stalled {
+                            tracing::info!("rewind recorder caught up");
+                        }
+                        if !accepted && !recorder_stalled {
+                            tracing::warn!(
+                                "rewind recorder not accepting frames (backed up or stopped) — ticks are missing from the recording"
+                            );
+                        }
+                        recorder_stalled = !accepted;
+                    }
+                    if let Some(tx) = &event_tx
+                        && tx.try_send(batch).is_err()
+                    {
+                        tracing::warn!("event stream backpressure — dropping a tick's entries");
+                    }
                 }
             }
 
@@ -1767,7 +1797,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_then_cancel_over_the_command_channel() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
 
         // Submit.
         let (tx, rx) = oneshot::channel();
@@ -1834,7 +1864,7 @@ mod tests {
     /// had not.
     #[tokio::test]
     async fn quiesce_is_refused_rather_than_treated_as_drain() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -1852,7 +1882,7 @@ mod tests {
     /// everything with nothing — the ambiguity is the danger, so it is refused.
     #[tokio::test]
     async fn a_sync_without_a_scope_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -1867,7 +1897,7 @@ mod tests {
     /// would be indistinguishable from "every solution owns nothing".
     #[tokio::test]
     async fn a_sync_without_an_owner_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -1888,7 +1918,7 @@ mod tests {
     /// every path that carries a declaration.
     #[tokio::test]
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -1915,7 +1945,7 @@ mod tests {
     /// fleets it touched.
     #[tokio::test]
     async fn the_same_hash_twice_reports_no_op() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -1952,7 +1982,7 @@ mod tests {
 
     #[tokio::test]
     async fn fanout_broadcasts_updates() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
         let mut rx = handle.updates.subscribe();
         // A tick should broadcast within a few periods.
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -1980,7 +2010,7 @@ mod tests {
                 .with_serial_number("AMR-042"),
         );
 
-        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None);
         let mut rx = handle.updates.subscribe();
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
             .await
@@ -2003,7 +2033,7 @@ mod tests {
     /// 미션 lane has no other channel to read (WS-only path, #109).
     #[tokio::test]
     async fn fanout_carries_active_missions() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
 
         let (tx, rx) = oneshot::channel();
         handle
@@ -2043,6 +2073,7 @@ mod tests {
             runtime(),
             Duration::from_millis(20),
             Some(stream.clone() as Arc<dyn EventStream>),
+            None,
         );
 
         // Submit a mission so the fleet emits a MissionStarted event.
@@ -2092,6 +2123,7 @@ mod tests {
             runtime(),
             Duration::from_millis(20),
             Some(stream.clone() as Arc<dyn EventStream>),
+            None,
         );
 
         let frames = tokio::time::timeout(Duration::from_secs(2), async {
@@ -2139,7 +2171,7 @@ mod tests {
             .with_max_velocity(10.0);
         rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(config))));
 
-        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None);
+        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None, None);
         let mut updates = handle.updates.subscribe();
 
         let task = crate::task::Task::new("navigate")

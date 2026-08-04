@@ -1,0 +1,414 @@
+//! MCAP segment recorder — Live Rewind's write side (ADR-042, TASK-157 ①).
+//!
+//! The tick loop's fanout batch (domain events + one full-frame snapshot) is
+//! appended to an open MCAP segment; segments rotate on a wall-clock period,
+//! and closing one writes the summary section (chunk index) that makes it
+//! seekable — the replay API (slice ②) picks chunks by time from exactly that
+//! index. Closed segments open directly in Foxglove Studio.
+//!
+//! Not behind a port: the contract IS the file format, so there is no second
+//! implementation to abstract over (see the dependency note in `Cargo.toml`).
+//! File IO is synchronous by nature, so the recorder owns a dedicated OS
+//! thread fed by a bounded channel — the tick loop only ever `try_send`s
+//! (recording must never stall control, TASK-157 R4).
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::io::{BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+
+use probe_event_stream::StreamEvent;
+
+/// File-name prefix of every segment this recorder owns. Retention only ever
+/// deletes files matching this shape — anything else in the directory is not
+/// ours to touch.
+const SEGMENT_PREFIX: &str = "rewind-";
+/// Suffix of a closed, summary-bearing (= seekable) segment.
+const CLOSED_SUFFIX: &str = ".mcap";
+/// Suffix while the segment is still being appended to (no summary yet).
+const OPEN_SUFFIX: &str = ".mcap.part";
+/// Buffer between the tick loop and the recorder thread. At the default 5
+/// frames/s this holds nearly a minute; a disk that lags longer than that gets
+/// ticks dropped from the recording (and the loop says so), never a stalled
+/// fleet.
+const RECORD_BUFFER: usize = 256;
+
+/// Recording parameters, resolved by the binary from `REWIND_DIR` /
+/// `REWIND_SEGMENT_SECS` / `REWIND_RETENTION_HOURS`.
+#[derive(Clone, Debug)]
+pub struct RecorderConfig {
+    /// Segment directory (created if absent).
+    pub dir: PathBuf,
+    /// Wall-clock length of one segment before rotation.
+    pub segment_ms: u64,
+    /// Wall-clock age past which a closed segment is deleted.
+    pub retention_ms: u64,
+}
+
+/// Failure opening, writing, or closing a segment.
+#[derive(Debug, thiserror::Error)]
+pub enum RecorderError {
+    /// Filesystem failure (create/rename/flush).
+    #[error("rewind segment io: {0}")]
+    Io(#[from] std::io::Error),
+    /// MCAP encoding failure.
+    #[error("rewind segment encode: {0}")]
+    Mcap(#[from] mcap::McapError),
+}
+
+/// One segment currently being written.
+struct OpenSegment {
+    writer: mcap::Writer<BufWriter<File>>,
+    part_path: PathBuf,
+    final_path: PathBuf,
+    opened_wall_ms: u64,
+    /// kind → channel id, so repeated kinds don't re-negotiate with the writer.
+    channels: HashMap<String, u16>,
+    sequence: u32,
+}
+
+/// Synchronous segment writer — rotation, retention, and crash recovery.
+///
+/// Wall time is always passed in (never read here) so rotation and retention
+/// are unit-testable without waiting.
+pub struct SegmentRecorder {
+    cfg: RecorderConfig,
+    open: Option<OpenSegment>,
+}
+
+impl SegmentRecorder {
+    /// Create the segment directory and adopt any crash leftovers.
+    ///
+    /// # Errors
+    /// When the directory cannot be created — the caller decides whether a
+    /// fleet without recording may start (it may; the banner says so).
+    pub fn new(cfg: RecorderConfig) -> Result<Self, RecorderError> {
+        fs::create_dir_all(&cfg.dir)?;
+        Self::adopt_orphans(&cfg.dir);
+        Ok(Self { cfg, open: None })
+    }
+
+    /// A `.mcap.part` left by a crash still holds every fully-written chunk
+    /// (MCAP is append-only) — readable linearly, just not seekable (no
+    /// summary). Adopt it as closed rather than deleting the minutes before
+    /// the crash; the replay side falls back to a linear scan when the
+    /// summary is absent.
+    fn adopt_orphans(dir: &Path) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !(name.starts_with(SEGMENT_PREFIX) && name.ends_with(OPEN_SUFFIX)) {
+                continue;
+            }
+            let adopted = format!("{}{CLOSED_SUFFIX}", &name[..name.len() - OPEN_SUFFIX.len()]);
+            match fs::rename(entry.path(), dir.join(&adopted)) {
+                Ok(()) => tracing::info!("rewind: adopted crash leftover {name} as {adopted}"),
+                Err(e) => tracing::warn!("rewind: could not adopt {name}: {e}"),
+            }
+        }
+    }
+
+    /// Append one tick's batch, rotating first when the open segment's
+    /// wall-clock age has reached the configured period.
+    ///
+    /// # Errors
+    /// On filesystem or encoding failure; the open segment should be
+    /// considered lost after an error.
+    pub fn append(&mut self, batch: &[StreamEvent], wall_now_ms: u64) -> Result<(), RecorderError> {
+        let due = self
+            .open
+            .as_ref()
+            .is_some_and(|o| wall_now_ms.saturating_sub(o.opened_wall_ms) >= self.cfg.segment_ms);
+        if due {
+            self.close_segment()?;
+            self.sweep_retention(wall_now_ms);
+        }
+        if batch.is_empty() {
+            return Ok(());
+        }
+        if self.open.is_none() {
+            self.open_segment(wall_now_ms)?;
+        }
+        let Some(seg) = self.open.as_mut() else {
+            return Ok(());
+        };
+        for entry in batch {
+            let channel_id = if let Some(&id) = seg.channels.get(entry.kind.as_str()) {
+                id
+            } else {
+                let id = seg
+                    .writer
+                    .add_channel(0, &entry.kind, "json", &BTreeMap::new())?;
+                seg.channels.insert(entry.kind.clone(), id);
+                id
+            };
+            let header = mcap::records::MessageHeader {
+                channel_id,
+                sequence: seg.sequence,
+                // The stream ordering key, in MCAP's nanoseconds — slice ②
+                // seeks by this via the chunk index's message time range.
+                log_time: entry.sim_time_ms.saturating_mul(1_000_000),
+                publish_time: wall_now_ms.saturating_mul(1_000_000),
+            };
+            seg.sequence = seg.sequence.wrapping_add(1);
+            seg.writer
+                .write_to_known_channel(&header, entry.payload.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Seal the open segment: write the summary (the chunk index that makes it
+    /// seekable), flush, and rename `.part` → `.mcap`. The rename is the
+    /// "closed" declaration the replay side keys on.
+    ///
+    /// # Errors
+    /// On encoding or filesystem failure.
+    pub fn close_segment(&mut self) -> Result<(), RecorderError> {
+        let Some(seg) = self.open.take() else {
+            return Ok(());
+        };
+        let mut writer = seg.writer;
+        writer.finish()?;
+        let mut inner = writer.into_inner();
+        inner.flush()?;
+        drop(inner);
+        fs::rename(&seg.part_path, &seg.final_path)?;
+        Ok(())
+    }
+
+    fn open_segment(&mut self, wall_now_ms: u64) -> Result<(), RecorderError> {
+        // Zero-padded epoch ms: lexicographic file order = time order.
+        let stem = format!("{SEGMENT_PREFIX}{wall_now_ms:013}");
+        let part_path = self.cfg.dir.join(format!("{stem}{OPEN_SUFFIX}"));
+        let final_path = self.cfg.dir.join(format!("{stem}{CLOSED_SUFFIX}"));
+        let writer = mcap::WriteOptions::new()
+            .compression(Some(mcap::Compression::Zstd))
+            .create(BufWriter::new(File::create(&part_path)?))?;
+        self.open = Some(OpenSegment {
+            writer,
+            part_path,
+            final_path,
+            opened_wall_ms: wall_now_ms,
+            channels: HashMap::new(),
+            sequence: 0,
+        });
+        Ok(())
+    }
+
+    /// Delete closed segments older than the retention period. Only files this
+    /// recorder plausibly named (`rewind-<ms>.mcap`) are candidates — an
+    /// unparseable name is somebody else's file and is left alone.
+    fn sweep_retention(&self, wall_now_ms: u64) {
+        let Ok(entries) = fs::read_dir(&self.cfg.dir) else {
+            return;
+        };
+        let mut deleted = 0usize;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(stamp) = name
+                .strip_prefix(SEGMENT_PREFIX)
+                .and_then(|s| s.strip_suffix(CLOSED_SUFFIX))
+            else {
+                continue;
+            };
+            let Ok(opened_ms) = stamp.parse::<u64>() else {
+                continue;
+            };
+            if opened_ms.saturating_add(self.cfg.retention_ms) <= wall_now_ms {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => deleted += 1,
+                    Err(e) => tracing::warn!("rewind: retention could not delete {name}: {e}"),
+                }
+            }
+        }
+        if deleted > 0 {
+            tracing::info!("rewind: retention deleted {deleted} expired segment(s)");
+        }
+    }
+}
+
+/// Handle the tick loop records through — a bounded, non-blocking send.
+pub struct RecorderHandle {
+    tx: tokio::sync::mpsc::Sender<Vec<StreamEvent>>,
+}
+
+impl RecorderHandle {
+    /// Offer one tick's batch; `false` means the recorder is backed up or
+    /// gone and this tick will be missing from the recording.
+    #[must_use]
+    pub fn try_record(&self, batch: Vec<StreamEvent>) -> bool {
+        self.tx.try_send(batch).is_ok()
+    }
+}
+
+/// Start the recorder thread. Fails only on setup (directory); a write
+/// failure later stops recording (with an error log), never the fleet.
+///
+/// Dropping every [`RecorderHandle`] closes the channel and the thread seals
+/// the open segment — a graceful shutdown keeps the last minutes seekable. A
+/// killed process leaves a `.part` instead, adopted on the next start.
+///
+/// # Errors
+/// When the segment directory cannot be created or the thread cannot spawn.
+pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
+    let mut recorder = SegmentRecorder::new(cfg)?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<StreamEvent>>(RECORD_BUFFER);
+    std::thread::Builder::new()
+        .name("rewind-recorder".into())
+        .spawn(move || {
+            while let Some(batch) = rx.blocking_recv() {
+                if let Err(e) = recorder.append(&batch, wall_now_ms()) {
+                    tracing::error!("rewind recording stopped: {e}");
+                    return;
+                }
+            }
+            if let Err(e) = recorder.close_segment() {
+                tracing::warn!("rewind: sealing final segment failed: {e}");
+            }
+        })?;
+    Ok(RecorderHandle { tx })
+}
+
+/// Unix epoch ms — the same reading `build_update` stamps frames with.
+fn wall_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fresh, empty scratch dir. Cleaned at the *start* (A10): a panicked run
+    /// must not poison the next one, and teardown never runs on panic.
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("probe-rewind-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn cfg(dir: &Path, segment_ms: u64, retention_ms: u64) -> RecorderConfig {
+        RecorderConfig {
+            dir: dir.to_path_buf(),
+            segment_ms,
+            retention_ms,
+        }
+    }
+
+    fn entry(sim_ms: u64, kind: &str, payload: &str) -> StreamEvent {
+        StreamEvent::new(sim_ms, kind, payload)
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .expect("scratch dir")
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn rotation_seals_the_previous_segment() {
+        let dir = scratch("rotate");
+        let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
+
+        rec.append(&[entry(10, "Frame", "{\"a\":1}")], 1_000)
+            .expect("first");
+        rec.append(&[entry(20, "Frame", "{\"a\":2}")], 1_500)
+            .expect("same segment");
+        rec.append(&[entry(30, "Frame", "{\"a\":3}")], 2_100)
+            .expect("rotates");
+
+        let names = names(&dir);
+        assert_eq!(
+            names,
+            vec![
+                "rewind-0000000001000.mcap".to_string(),
+                "rewind-0000000002100.mcap.part".to_string(),
+            ]
+        );
+
+        // The sealed file has a summary (chunk index) — that is what "closed
+        // = seekable" means, and slice ② depends on it.
+        let bytes = fs::read(dir.join(&names[0])).expect("read sealed");
+        let summary = mcap::Summary::read(&bytes)
+            .expect("parse")
+            .expect("summary present");
+        assert!(!summary.chunk_indexes.is_empty());
+        let stats = summary.stats.expect("statistics");
+        assert_eq!(stats.message_count, 2);
+    }
+
+    #[test]
+    fn sealed_segment_replays_kinds_payloads_and_times() {
+        let dir = scratch("roundtrip");
+        let mut rec = SegmentRecorder::new(cfg(&dir, u64::MAX, u64::MAX)).expect("new");
+
+        rec.append(
+            &[
+                entry(100, "MissionStarted", "{\"mission\":\"m1\"}"),
+                entry(100, "Frame", "{\"robots\":[]}"),
+                entry(150, "Frame", "{\"robots\":[1]}"),
+            ],
+            5_000,
+        )
+        .expect("append");
+        rec.close_segment().expect("seal");
+
+        let bytes = fs::read(dir.join("rewind-0000000005000.mcap")).expect("read");
+        let messages: Vec<_> = mcap::MessageStream::new(&bytes)
+            .expect("stream")
+            .collect::<Result<_, _>>()
+            .expect("messages");
+
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].channel.topic, "MissionStarted");
+        assert_eq!(messages[1].channel.topic, "Frame");
+        assert_eq!(messages[1].data.as_ref(), b"{\"robots\":[]}");
+        // sim ms rides in MCAP nanoseconds — the seek axis of slice ②.
+        assert_eq!(messages[2].log_time, 150 * 1_000_000);
+    }
+
+    #[test]
+    fn retention_deletes_only_expired_own_segments() {
+        let dir = scratch("retention");
+        let rec = SegmentRecorder::new(cfg(&dir, 1_000, 10_000)).expect("new");
+
+        fs::write(dir.join("rewind-0000000001000.mcap"), b"old").expect("old");
+        fs::write(dir.join("rewind-0000000009000.mcap"), b"fresh").expect("fresh");
+        // Not ours to delete: foreign name, unparseable stamp, open segment.
+        fs::write(dir.join("notes.txt"), b"keep").expect("foreign");
+        fs::write(dir.join("rewind-abc.mcap"), b"keep").expect("unparseable");
+        fs::write(dir.join("rewind-0000000001000.mcap.part"), b"keep").expect("open");
+
+        rec.sweep_retention(11_500);
+
+        assert_eq!(
+            names(&dir),
+            vec![
+                "notes.txt".to_string(),
+                "rewind-0000000001000.mcap.part".to_string(),
+                "rewind-0000000009000.mcap".to_string(),
+                "rewind-abc.mcap".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn crash_leftover_part_is_adopted_on_start() {
+        let dir = scratch("adopt");
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(dir.join("rewind-0000000000123.mcap.part"), b"partial").expect("leftover");
+
+        let _rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
+
+        assert_eq!(names(&dir), vec!["rewind-0000000000123.mcap".to_string()]);
+    }
+}
