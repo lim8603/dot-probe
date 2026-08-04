@@ -90,6 +90,18 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/robot-models", Tier::Write),
     ("PUT", "/robot-models/{id}", Tier::Write),
     ("DELETE", "/robot-models/{id}", Tier::Write),
+    // 시뮬레이션 작업 도메인 (ADR-043, IA-Q9). Mutations sit in the Write tier;
+    // the domain's *reads* are additionally gated to the same roles by
+    // `require_simulation_domain` — stricter than this sweep checks, covered by
+    // `simulation_jobs::the_simulation_domain_gates_reads_too`.
+    ("POST", "/simulation-jobs", Tier::Write),
+    ("PUT", "/simulation-jobs/{id}", Tier::Write),
+    ("DELETE", "/simulation-jobs/{id}", Tier::Write),
+    ("POST", "/simulation-jobs/{id}/activate", Tier::Write),
+    ("POST", "/simulation-jobs/{id}/deactivate", Tier::Write),
+    ("POST", "/simulation-jobs/{id}/reservations", Tier::Write),
+    ("PUT", "/simulation-reservations/{id}", Tier::Write),
+    ("DELETE", "/simulation-reservations/{id}", Tier::Write),
     ("POST", "/solutions", Tier::Write),
     ("PUT", "/solutions/{id}", Tier::Write),
     ("DELETE", "/solutions/{id}", Tier::Write),

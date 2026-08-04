@@ -411,6 +411,32 @@ pub(crate) async fn require_master_write(
     Ok(next.run(request).await)
 }
 
+/// Middleware gating **every** method — reads included — on the simulation
+/// domain routers behind the Developer/Administrator tier (IA-Q9, #131:
+/// 시뮬레이션 표면은 읽기·제어 동일 등급). This is why those routers sit outside
+/// the [`require_master_write`] group, whose GET pass-through would open reads
+/// to every authenticated role.
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] when the caller's role is outside
+/// [`SOLUTION_WRITE_ROLES`].
+pub(crate) async fn require_simulation_domain(
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let user = request
+        .extensions()
+        .get::<AuthUser>()
+        .ok_or_else(|| ApiError::Unauthorized("missing authenticated user".to_owned()))?;
+    if !SOLUTION_WRITE_ROLES.contains(&user.role.as_str()) {
+        return Err(ApiError::Forbidden(
+            "the simulation domain requires the Developer or Administrator role".to_owned(),
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
 /// Best-effort client IP for audit records (#097 B3): the rightmost
 /// `X-Forwarded-For` hop that is not itself a trusted proxy, honored only when
 /// the connecting peer is inside [`AuthConfig::trusted_proxies`] (#102 — an

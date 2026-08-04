@@ -151,6 +151,34 @@
           }
         }
       },
+      "CreateSimulationJob": {
+        "type": "object",
+        "required": [
+          "solution_id",
+          "name"
+        ],
+        "properties": {
+          "cancel_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CreateSolution": {
         "type": "object",
         "required": [
@@ -1275,6 +1303,155 @@
           }
         }
       },
+      "SimulationJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "solution_id",
+          "name",
+          "active",
+          "rate",
+          "seed",
+          "cancel_rate",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Exactly one job per solution may be active — the push target (TASK-158 ②)."
+          },
+          "cancel_rate": {
+            "type": "number",
+            "format": "double",
+            "description": "Share of publications withdrawn on purpose (구 `ORDER_SIM_CANCEL_RATE`)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate": {
+            "type": "number",
+            "format": "double",
+            "description": "Speed multiplier (구 `ORDER_SIM_RATE`)."
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "RNG seed (구 `ORDER_SIM_SEED`) — 재현 = seed + snapshot (BR-004)."
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SimulationReservation": {
+        "type": "object",
+        "required": [
+          "id",
+          "job_id",
+          "name",
+          "origin",
+          "destination",
+          "payload_type",
+          "period_secs",
+          "jitter_secs",
+          "priority",
+          "paused",
+          "steps",
+          "position",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "extra_json": {
+            "description": "Extra data the station sends with every order (ADR-036) — object or null."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jitter_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Stop after this many publications; `null` runs forever."
+          },
+          "name": {
+            "type": "string",
+            "description": "Operator-facing name (usually the source station)."
+          },
+          "origin": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "payload_type": {
+            "type": "string"
+          },
+          "period_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The source station's work cycle, in seconds."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Display order **and** publication determinism (see module doc)."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "steps": {
+            "description": "Dictated step sequence (ADR-037); `[]` = 발행 모드 A."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Solution": {
         "type": "object",
         "required": [
@@ -1447,6 +1624,32 @@
           "robot_controller",
           "charger_fw"
         ]
+      },
+      "UpdateSimulationJob": {
+        "type": "object",
+        "required": [
+          "name",
+          "rate",
+          "seed",
+          "cancel_rate"
+        ],
+        "properties": {
+          "cancel_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "UpdateSolution": {
         "type": "object",
@@ -1837,6 +2040,62 @@
           "robot_type": {
             "type": "string"
           }
+        }
+      },
+      "UpsertSimulationReservation": {
+        "type": "object",
+        "required": [
+          "name",
+          "origin",
+          "destination",
+          "payload_type",
+          "period_secs"
+        ],
+        "properties": {
+          "destination": {
+            "type": "string"
+          },
+          "extra_json": {},
+          "jitter_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "payload_type": {
+            "type": "string"
+          },
+          "period_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`null` = append on create, keep current on update."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "steps": {}
         }
       },
       "User": {

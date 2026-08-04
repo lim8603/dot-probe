@@ -54,6 +54,17 @@ export interface components {
             layout_integrity_passed?: boolean;
             replay_passed?: boolean;
         };
+        CreateSimulationJob: {
+            /** Format: double */
+            cancel_rate?: number;
+            name: string;
+            /** Format: double */
+            rate?: number;
+            /** Format: int64 */
+            seed?: number;
+            /** Format: uuid */
+            solution_id: string;
+        };
         CreateSolution: {
             environment_profile?: string;
             /** Format: uuid */
@@ -544,6 +555,77 @@ export interface components {
         SetProfile: {
             profile: string;
         };
+        SimulationJob: {
+            /** @description Exactly one job per solution may be active — the push target (TASK-158 ②). */
+            active: boolean;
+            /**
+             * Format: double
+             * @description Share of publications withdrawn on purpose (구 `ORDER_SIM_CANCEL_RATE`).
+             */
+            cancel_rate: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: double
+             * @description Speed multiplier (구 `ORDER_SIM_RATE`).
+             */
+            rate: number;
+            /**
+             * Format: int64
+             * @description RNG seed (구 `ORDER_SIM_SEED`) — 재현 = seed + snapshot (BR-004).
+             */
+            seed: number;
+            /** Format: uuid */
+            solution_id: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int32 */
+            version: number;
+        };
+        SimulationReservation: {
+            /** Format: date-time */
+            created_at: string;
+            destination: string;
+            /** @description Extra data the station sends with every order (ADR-036) — object or null. */
+            extra_json?: unknown;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            jitter_secs: number;
+            /** Format: uuid */
+            job_id: string;
+            /**
+             * Format: int64
+             * @description Stop after this many publications; `null` runs forever.
+             */
+            limit?: number | null;
+            /** @description Operator-facing name (usually the source station). */
+            name: string;
+            origin: string;
+            paused: boolean;
+            payload_type: string;
+            /**
+             * Format: int64
+             * @description The source station's work cycle, in seconds.
+             */
+            period_secs: number;
+            /**
+             * Format: int32
+             * @description Display order **and** publication determinism (see module doc).
+             */
+            position: number;
+            /** Format: int32 */
+            priority: number;
+            /** @description Dictated step sequence (ADR-037); `[]` = 발행 모드 A. */
+            steps: unknown;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int32 */
+            version: number;
+        };
         Solution: {
             /** Format: date-time */
             created_at: string;
@@ -616,6 +698,15 @@ export interface components {
          * @enum {string}
          */
         TargetDeviceType: "server" | "robot_controller" | "charger_fw";
+        UpdateSimulationJob: {
+            /** Format: double */
+            cancel_rate: number;
+            name: string;
+            /** Format: double */
+            rate: number;
+            /** Format: int64 */
+            seed: number;
+        };
         UpdateSolution: {
             name: string;
             /**
@@ -770,6 +861,28 @@ export interface components {
             manufacturer: string;
             name: string;
             robot_type: string;
+        };
+        UpsertSimulationReservation: {
+            destination: string;
+            extra_json?: unknown;
+            /** Format: int64 */
+            jitter_secs?: number;
+            /** Format: int64 */
+            limit?: number | null;
+            name: string;
+            origin: string;
+            paused?: boolean;
+            payload_type: string;
+            /** Format: int64 */
+            period_secs: number;
+            /**
+             * Format: int32
+             * @description `null` = append on create, keep current on update.
+             */
+            position?: number | null;
+            /** Format: int32 */
+            priority?: number;
+            steps?: unknown;
         };
         User: {
             /** Format: date-time */

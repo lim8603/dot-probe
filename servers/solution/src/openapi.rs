@@ -17,7 +17,8 @@ use crate::cad;
 use crate::entities::{
     audit, capabilities, equipment_types, equipments, job_templates, map_versions, maps,
     organizations, overlays, payload_instances, payloads, promotion_gates, robot_instances,
-    robot_models, solutions, sw_packages, users, work_instruction_packs, world_packs,
+    robot_models, simulation_jobs, solutions, sw_packages, users, work_instruction_packs,
+    world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -64,6 +65,11 @@ use crate::entities::{
         overlays::UpsertOverlay,
         job_templates::JobTemplate,
         job_templates::UpsertJobTemplate,
+        simulation_jobs::SimulationJob,
+        simulation_jobs::CreateSimulationJob,
+        simulation_jobs::UpdateSimulationJob,
+        simulation_jobs::SimulationReservation,
+        simulation_jobs::UpsertSimulationReservation,
         solutions::Solution,
         solutions::CreateSolution,
         solutions::UpdateSolution,
@@ -113,6 +119,8 @@ mod tests {
             "Map",
             "Overlay",
             "JobTemplate",
+            "SimulationJob",
+            "SimulationReservation",
             "Solution",
             "PromotionGate",
             "SwPackage",

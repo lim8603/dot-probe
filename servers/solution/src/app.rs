@@ -58,6 +58,12 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::world_packs::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));
 
+    // Simulation domain (ADR-043): reads are gated too — IA-Q9 (#131) puts the
+    // whole simulation surface behind Developer/Administrator, unlike master
+    // data whose reads are open. Hence its own group, not `master`.
+    let simulation = entities::simulation_jobs::routes()
+        .route_layer(middleware::from_fn(auth::require_simulation_domain));
+
     // Everything except login/refresh sits behind the auth gate: users + all
     // master-data CRUD require a valid access token (TASK-136).
     let protected = Router::new()
@@ -65,6 +71,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::users::routes())
         .merge(entities::solutions::routes())
         .merge(entities::promotion_gates::routes())
+        .merge(simulation)
         .merge(master);
 
     // Test-only forced deletion (#113, 이월 A3). Compiled in only under the
