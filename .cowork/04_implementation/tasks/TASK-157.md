@@ -6,7 +6,7 @@
 | 관련 Milestone | MS-007 (Solution Client — 관제) · Fleet 서버 동반 |
 | 관련 ADR | **ADR-042** (되감기는 다운로드가 아니라 재생기다) · ADR-026 (sans-IO) |
 | 담당 | Forge(서버) + Lux(클라) |
-| 상태 | **Planned (#133 신설 — Master 지시: 이번 세션 = 조사·계획, 다음 세션 = 구현)** |
+| 상태 | **In Progress (#134 — ① 완료 · ⓪ 보류 · 다음 = ②)** |
 | 의존 | ADR-042 · 이월 B35(발원) · B10(파일 자산/배포 형상 — 보존 정책 공유) |
 | 발원 | #132 Master 실화면 — *"몇 대 없는데 되감기 누르면 반응이 5초 뒤에 와, 못쓸 수준"* (실측 351 MB · 8.08초) |
 
@@ -23,7 +23,7 @@
 
 | 지점 | 파일 | 내용 |
 |------|------|------|
-| 프레임 생산 | `servers/fleet/src/wire.rs:472` `FleetUpdate` | 매 틱 **전체 스냅샷**. orders 66 KB(220건, 종결분 영구 재방송) + missions 21.6 KB, robots 768 B |
+| 프레임 생산 | `servers/fleet/src/wire.rs:472` `FleetUpdate` | 매 틱 **전체 스냅샷**. orders 66 KB + missions 21.6 KB, robots 768 B. **⚠ #134 정정**: 220건 = live 대기열 200(`MAX_LIVE_ORDERS` 만석) + 종결 20(`TERMINAL_ORDER_RETENTION` 캡, #123부터) — "종결분 영구 재방송"이 아니라 **적체 재직렬화**가 무게다. 상세 = 조사 문서 §1 정정 |
 | 녹화 | fleet `serve` — Redis Stream (`REDIS_URL`) | RAM 링, `REWIND_MAX_ENTRIES = 20_000` (건수만 검사) |
 | 재생 API | `servers/fleet/src/serve.rs:1383` `rewind_handler` | `from_ms/to_ms` 범위를 한 JSON 응답으로 |
 | 클라 진입 | `client/src/features/fleet/FleetView.tsx:242` `enterRewind` | **`from=0..MAX_SAFE_INTEGER` 전 이력 요청** → 단일 `JSON.parse` |
@@ -40,18 +40,31 @@
 
 ## 슬라이스 (구현 순서)
 
-**⓪ 프레임 다이어트 — 종결분은 프레임을 떠난다 (독립 선행 가능, 소형)**
-- `FleetUpdate` 가 **그 틱에 살아 있는** 오더·미션만 싣고, 종결분은 집계 카운터(상태별 누계)로 대체.
-- 라이브 WS 도 즉시 가벼워진다(매 틱 100 KB → ~2 KB 급). 되감기 매체와 무관하게 가치 있음.
-- ⚠ 소비처 확인: 운영현황 패널 stats·최근 발행 목록·대조 뷰가 종결분 상세를 어디서 읽는지 실사 후, 필요분은 이벤트/집계로 대체. **화면이 잃는 것이 있으면 Master 확인 후 진행.**
-- 게이트: vitest·E2E 전량 + 실환경 프레임 크기 실측(전/후).
+**⓪ 프레임 다이어트 — ⚠ 보류 (#134, 진단 정정으로 재분류)**
+- 원안("종결분은 프레임을 떠난다")은 진단 오판독 위에 서 있었다 — 종결분은 이미 20건
+  캡이라 빼도 ~6 KB. 유효하려면 **대기열 live 행이 떠나야** 하는데 그것은 프레임 계약
+  변경이라 별도 안건이다. #134 실사 = 콘솔은 프레임 오더·미션 행을 **개수 집계에만**
+  쓰고 행은 그리지 않는다(상세 필드 소비처 0곳) — 행 전체 퇴장 + 집계 카운터가 안전함은
+  확인됨. **라이브 WS 경량화 독립 안건으로 이월**(Master 방향 #134: 구조 본체 직행,
+  zstd 청크 압축이 적체 중복을 저장 층에서 지우므로 재생기 수락 기준은 ⓪ 없이 성립).
 
-**① MCAP 세그먼트 녹화기 (fleet 서버)**
-- `probe-fleet-server` 에 recorder 신설: 팬아웃 프레임 → 열린 세그먼트에 append, **5분 회전**(설정: `REWIND_SEGMENT_SECS`), zstd 청크 압축, 채널 `fleet_update`(JSON).
-- 보존: 시간 기준 삭제(기본 24 h, `REWIND_RETENTION_HOURS`), 저장 루트 `storages/rewind/`(#115 자산 루트 관례).
-- Redis 는 **열린 세그먼트 구간의 꼬리**만 담당(기존 스트림 유지, MAX 축소).
-- 기동 배너에 녹화 상태를 말하게 한다(#132 포트 배너 교훈 — 조용한 미녹화 금지): `rewind: recording to storages/rewind (24h retention)` / 비활성 사유.
-- 게이트: 세그먼트 회전·보존 단위 테스트 + 실기동에서 세그먼트 파일 생성·닫힘 확인 + Foxglove Studio 로 닫힌 세그먼트가 열리는지 육안 1회.
+**① MCAP 세그먼트 녹화기 (fleet 서버) — ✅ 완료 (#134)**
+- `recorder.rs` 신설: 틱 팬아웃 배치(이벤트+Frame)를 전용 OS 스레드가 받아 열린
+  세그먼트에 append. 채널 = kind 별(topic `Frame`/`MissionStarted`…, encoding json),
+  `log_time` = sim_ms(ns 환산) — ② 시킹 축. **5분 회전**(`REWIND_SEGMENT_SECS`),
+  zstd 청크 압축, 닫힘 = summary 기록 후 `.part`→`.mcap` rename(닫힘 선언), 보존 =
+  `REWIND_RETENTION_HOURS`(기본 24 h) 파일명 기준 삭제(우리가 명명한 파일만),
+  크래시 잔재 `.part` 는 다음 기동이 입양(선형 판독 가능, summary 만 부재).
+  틱 루프는 `try_record` 논블로킹 + 전이 로깅(#130 관용구) — 녹화가 관제를 못 세운다(R4).
+- 배선: `spawn_fleet_loop` 4번째 인자 + `bin/serve.rs` env(`REWIND_DIR` 기본
+  `./storages/rewind`) + 기동 배너 `rewind: recording to … (MCAP+zstd, segment Ns,
+  retention Nh)` / `recording DISABLED (사유)`.
+- Redis 스트림은 유지(열린 구간 꼬리) — **MAX 축소는 ② 에서** 창 API 가 닫힌 구간을
+  세그먼트로 읽게 될 때 함께.
+- 게이트 실적: 단위 4종(회전·왕복·보존 안전·입양) + fleet(serve) **186**/0 + clippy 0 ·
+  fmt 클린 + **실기동**(배너 · 15 s 회전 4회 · MCAP 매직 · 강제 종료→재기동 입양).
+  R1 해소(mcap 0.25 + zstd, Windows 빌드 그린). ⚠ Foxglove Studio 육안 1회는 **Master
+  확인 대기**(공식 mcap 크레이트 리더로 왕복 검증은 완료).
 
 **② 재생 API — 시킹은 서버가 한다**
 - `GET /rewind/manifest` — 세그먼트 목록(구간·프레임 수·이벤트 요약) + 열린 구간 안내. **타임라인 바의 재료.**
@@ -74,7 +87,7 @@
 2. 전송량이 **재생한 구간에만 비례**한다 (가동 시간 무관 — "단조 증가" 소멸).
 3. 교대 근무 길이(8 h+) 녹화가 성립한다 (디스크 실측 동반 — zstd 후 목표: 1 h ≤ 수십 MB).
 4. 스크럽이 어느 시각으로든 즉각 이동한다 (시킹 = 청크 1개 해제).
-5. 라이브 WS 프레임이 다이어트된다 (⓪ — 전/후 실측 기록).
+5. ~~라이브 WS 프레임이 다이어트된다~~ **⓪ 보류로 기준에서 제외 (#134)** — 라이브 WS 경량화는 독립 이월 안건.
 
 ## 범위 경계 (ADR-042 §범위 밖과 동일)
 
