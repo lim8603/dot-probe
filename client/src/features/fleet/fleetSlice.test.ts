@@ -12,6 +12,7 @@ import reducer, {
   robotSelected,
   robotsSelectors,
   rewindAdvanced,
+  rewindEntered,
   rewindEventMarksToggled,
   rewindExited,
   rewindFrame,
@@ -410,24 +411,38 @@ describe('fleet slice — 계획 경로·이동 궤적·존·충전기 (B11)', (
   });
 });
 
-describe('fleet slice — Live Rewind (B11 슬라이스 2)', () => {
-  // 창 = 0s..20s. 시안 규칙의 수치(진입 −6s, 스냅 1s)가 드러나는 크기.
+describe('fleet slice — Live Rewind (ADR-042 재생기)', () => {
+  // 타임라인 = 0s..20s. 시안 규칙의 수치(진입 −6s, 스냅 1s)가 드러나는 크기.
   function loadedState(times: number[] = [0, 5_000, 10_000, 20_000]): FleetState {
     const frames = times.map((t) => ({ t, update: update(0, 0, 0, t) }));
-    const state = reducer(initialState(), rewindLoadStarted());
-    return reducer(state, rewindWindowLoaded({ frames, events: [] }));
+    let state = reducer(initialState(), rewindLoadStarted());
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000 }));
+    return reducer(state, rewindWindowLoaded({ frames, events: [], truncated: false }));
   }
 
-  it('창 적재는 일시정지로 우단−6초에 세우고, 빈 창은 라이브에 머문다 (시안)', () => {
-    const state = loadedState();
+  it('진입은 manifest 타임라인으로 서고(우단−6초·일시정지), 창은 버퍼만 채운다', () => {
+    // 진입 = 프레임 없이 선다 (ADR-042 — 진입의 재료는 녹화의 모양이다).
+    let state = reducer(initialState(), rewindLoadStarted());
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000 }));
     expect(state.rewind.mode).toBe('paused');
     expect(state.rewind.windowStartMs).toBe(0);
     expect(state.rewind.windowEndMs).toBe(20_000);
     expect(state.rewind.playheadMs).toBe(14_000);
+    expect(state.rewind.loading).toBe(true);
 
-    const empty = reducer(initialState(), rewindWindowLoaded({ frames: [], events: [] }));
-    expect(empty.rewind.mode).toBe('live');
-    expect(empty.rewind.error).toBe('error');
+    // 트랙 클릭 진입은 그 시점에 선다.
+    let clicked = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, atMs: 3_000 }));
+    expect(clicked.rewind.playheadMs).toBe(3_000);
+    clicked = reducer(clicked, rewindWindowLoaded({ frames: [], events: [], truncated: false }));
+    // 빈 창은 오류가 아니다 — 그 구간에 녹화가 없다는 사실이다.
+    expect(clicked.rewind.mode).toBe('paused');
+    expect(clicked.rewind.error).toBeNull();
+    expect(clicked.rewind.loading).toBe(false);
+
+    // 창 적재는 재생 위치를 건드리지 않는다 (스크럽 중 버퍼 교체가 헤드를 끌면 안 된다).
+    const loaded = loadedState();
+    expect(loaded.rewind.playheadMs).toBe(14_000);
+    expect(loaded.rewind.frames).toHaveLength(4);
   });
 
   it('스크러빙은 창 안으로 클램프되고, 우단 1초 이내는 라이브로 스냅된다 (시안)', () => {

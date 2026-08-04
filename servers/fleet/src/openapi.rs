@@ -12,43 +12,13 @@ use utoipa::OpenApi;
 
 use crate::wire;
 
-/// `GET /rewind` — the Live-Rewind window read (ADR-003 layer 2).
+/// `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
 ///
 /// A documentation stub: the real handler lives behind the `serve` feature
 /// (`crate::serve`), while the contract must export from the default build.
 /// Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
 /// header (REST can set one; the subprotocol detour is WebSocket-only).
-#[utoipa::path(
-    get,
-    path = "/rewind",
-    params(
-        ("from_ms" = u64, Query, description = "Window start (sim ms, inclusive)"),
-        ("to_ms" = u64, Query, description = "Window end (sim ms, inclusive)"),
-        (
-            "limit" = Option<u64>,
-            Query,
-            description = "Entry cap; clamped server-side, `0`/absent = server default"
-        )
-    ),
-    responses(
-        (
-            status = 200,
-            description = "Entries whose sim time falls in the window, oldest first. \
-                           `kind` `Frame` carries a `FleetUpdate` JSON in `payload`; \
-                           other kinds are domain-event discriminants.",
-            body = wire::RewindResponse
-        ),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "No event stream configured (`REDIS_URL` unset)")
-    )
-)]
-#[allow(dead_code, clippy::unused_unit)]
-fn rewind_doc() {}
-
-/// `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
-///
 /// The timeline bar's material: closed-segment ranges and counts, no frames.
-/// Same bearer credential as `/rewind`.
 #[utoipa::path(
     get,
     path = "/rewind/manifest",
@@ -71,7 +41,7 @@ fn rewind_manifest_doc() {}
 /// The server seeks: the segment's summary chunk index picks the chunks that
 /// cover `at_ms`, only those are decompressed, and the transfer scales with
 /// the span watched — never with recording length. Same bearer credential as
-/// `/rewind`.
+/// the manifest.
 #[utoipa::path(
     get,
     path = "/rewind/window",
@@ -98,15 +68,15 @@ fn rewind_manifest_doc() {}
 fn rewind_window_doc() {}
 
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
-/// plus the Live-Rewind REST reads.
+/// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003); `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042) — the whole-history read is gone from the contract.",
         version = "0.1.0"
     ),
-    paths(rewind_doc, rewind_manifest_doc, rewind_window_doc),
+    paths(rewind_manifest_doc, rewind_window_doc),
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
@@ -118,7 +88,6 @@ fn rewind_window_doc() {}
         wire::ZoneLive,
         wire::ChargerLive,
         wire::RewindEntry,
-        wire::RewindResponse,
         wire::RewindSegment,
         wire::RewindManifest,
         wire::RewindWindow
@@ -146,7 +115,6 @@ mod tests {
             "ZoneLive",
             "ChargerLive",
             "RewindEntry",
-            "RewindResponse",
             "RewindSegment",
             "RewindManifest",
             "RewindWindow",
@@ -155,13 +123,19 @@ mod tests {
         }
     }
 
-    /// The rewind reads are part of the exported contract.
+    /// The replay reads are part of the exported contract — and the legacy
+    /// whole-history read is not (ADR-042 ③: the 351 MB request must be
+    /// inexpressible, not discouraged).
     #[test]
     fn the_rewind_path_is_documented() {
         let doc = ApiDoc::openapi();
-        for path in ["/rewind", "/rewind/manifest", "/rewind/window"] {
+        for path in ["/rewind/manifest", "/rewind/window"] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
         }
+        assert!(
+            !doc.paths.paths.contains_key("/rewind"),
+            "/rewind is retired"
+        );
     }
 
     /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a

@@ -544,7 +544,7 @@ test('관제 뷰 — Live Rewind: 진입·과거 신호·이벤트 마커 토글
           : [],
     }),
   }));
-  await page.route('**/rewind*', (route) => {
+  await page.route('**/rewind**', (route) => {
     // Authorization 헤더가 preflight 를 유발한다 — 실서버의 OPTIONS 응답과
     // 같은 모양으로 응답해야 GET 이 브라우저를 통과한다.
     if (route.request().method() === 'OPTIONS') {
@@ -557,11 +557,36 @@ test('관제 뷰 — Live Rewind: 진입·과거 신호·이벤트 마커 토글
         },
       });
     }
+    // 재생기 계약 (ADR-042 ③): 진입 = manifest(녹화의 모양), 프레임 = window.
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/rewind/manifest')) {
+      return route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          segments: [
+            {
+              file: 'rewind-0000000000000.mcap',
+              wall_start_ms: 0,
+              sim_from_ms: 10_000,
+              sim_to_ms: 20_000,
+              entries: entries.length,
+              seekable: true,
+              run: 0,
+            },
+          ],
+          has_live_tail: false,
+          default_span_secs: 30,
+          max_span_secs: 120,
+        }),
+      });
+    }
     return route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*' },
       contentType: 'application/json',
-      body: JSON.stringify({ entries }),
+      body: JSON.stringify({ entries, truncated: false }),
     });
   });
   await page.goto('/fleet');

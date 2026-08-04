@@ -4,12 +4,16 @@ import {
   type FleetEvent,
   type FleetUpdate,
   type RewindEntry,
+  type RewindManifest,
 } from './fleetTypes';
 
 /**
- * Live Rewind 조회 (`GET /rewind`, ADR-003) — 최근 창의 프레임을 읽어 온다.
+ * Live Rewind 재생기 조회 (ADR-042, TASK-157 ③) — 되감기는 다운로드가 아니라
+ * 재생기다: 진입은 `GET /rewind/manifest`(녹화의 모양, 수 KB)로 즉각 서고,
+ * 프레임은 재생 헤드 주변 창만 `GET /rewind/window` 로 받는다. 시킹·청크
+ * 해제·라이브 꼬리 이음은 전부 서버 몫이다.
  *
- * 스트림에는 두 종류가 실려 있다: `Frame`(그 순간의 `FleetUpdate` 전체)과
+ * 창에는 두 종류가 실려 있다: `Frame`(그 순간의 `FleetUpdate` 전체)과
  * 도메인 이벤트(서버 내부 `ProbeEvent` JSON). **클라는 프레임만 소비한다** —
  * 프레임 안의 `events` 가 이미 화면 어휘(wire `FleetEvent`)라, 타임라인
  * 마커도 프레임에서 뽑는 쪽이 원시 이벤트를 별도 파싱하는 것보다 계약이
@@ -61,16 +65,18 @@ export function rewindUrlFrom(wsUrl: string): string {
   return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws$/, '/rewind');
 }
 
-/** `GET /rewind` 응답을 프레임/이벤트로 해석한 결과. */
+/** `GET /rewind/window` 응답을 프레임/이벤트로 해석한 결과. */
 export interface RewindWindow {
   /** 오래된 순 프레임. */
   frames: RewindFrame[];
   /** 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커의 원천. */
   events: FleetEvent[];
+  /** 서버 바이트 예산이 창을 잘랐는가 — 다음 창 요청이 이어받는다. */
+  truncated: boolean;
 }
 
 /** 응답 항목에서 파싱 가능한 프레임만 골라 창을 만든다. */
-export function windowFromEntries(entries: RewindEntry[]): RewindWindow {
+export function windowFromEntries(entries: RewindEntry[], truncated = false): RewindWindow {
   const frames: RewindFrame[] = [];
   const events: FleetEvent[] = [];
   for (const entry of entries) {
@@ -86,11 +92,65 @@ export function windowFromEntries(entries: RewindEntry[]): RewindWindow {
     frames.push({ t: entry.sim_time_ms, update });
     if (Array.isArray(update.events)) events.push(...update.events);
   }
-  return { frames, events };
+  return { frames, events, truncated };
 }
 
 /**
- * 되감기 창을 읽어 온다.
+ * 녹화의 시간축 — 타임라인 바가 그리는 범위. manifest 의 **최신 run** 만
+ * 본다(sim 시계는 서버 재시작마다 반복되므로, 지난 run 은 같은 축 위에
+ * 그릴 수 없다 — 교차 run 탐색은 후속).
+ */
+export interface RewindTimeline {
+  /** 스크럽 가능한 가장 이른 sim ms. */
+  fromMs: number;
+  /** 우단 — 라이브 꼬리가 있으면 "지금", 없으면 마지막 봉인 시각. */
+  toMs: number;
+}
+
+/**
+ * manifest → 타임라인. 봉인 세그먼트가 없고 라이브 꼬리만 있으면(기동 후 첫
+ * 회전 전) 꼬리 보존폭을 가정한 표시 창으로 폴백한다.
+ */
+export function timelineFromManifest(
+  manifest: RewindManifest,
+  liveNowMs: number | null,
+  fallbackSpanMs: number,
+): RewindTimeline | null {
+  const latestRun = manifest.segments.reduce((max, s) => Math.max(max, s.run), 0);
+  const segments = manifest.segments.filter((s) => s.run === latestRun);
+  if (segments.length === 0) {
+    if (!manifest.has_live_tail || liveNowMs === null) return null;
+    return { fromMs: Math.max(0, liveNowMs - fallbackSpanMs), toMs: liveNowMs };
+  }
+  const fromMs = segments.reduce((min, s) => Math.min(min, s.sim_from_ms), Number.MAX_SAFE_INTEGER);
+  const sealedTo = segments.reduce((max, s) => Math.max(max, s.sim_to_ms), 0);
+  const toMs = manifest.has_live_tail && liveNowMs !== null ? Math.max(sealedTo, liveNowMs) : sealedTo;
+  return { fromMs, toMs };
+}
+
+/**
+ * 녹화의 모양을 읽어 온다 (`GET /rewind/manifest`) — 즉각 진입의 재료.
+ *
+ * 실패는 throw 로 알린다(503 = 녹화 미구성, 호출부가 구분한다).
+ */
+export async function fetchRewindManifest(url: string, token: string): Promise<RewindManifest> {
+  const response = await fetch(`${url}/manifest`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`rewind:${response.status}`);
+  }
+  const body = (await response.json()) as Partial<RewindManifest>;
+  return {
+    segments: Array.isArray(body.segments) ? body.segments : [],
+    has_live_tail: Boolean(body.has_live_tail),
+    default_span_secs: typeof body.default_span_secs === 'number' ? body.default_span_secs : 30,
+    max_span_secs: typeof body.max_span_secs === 'number' ? body.max_span_secs : 120,
+  };
+}
+
+/**
+ * 재생 헤드 주변 창을 읽어 온다 (`GET /rewind/window`) — 시킹은 서버가 한다.
  *
  * @returns 창(프레임 0건이면 빈 창) — 실패는 throw 로 알린다(호출부가
  *   에러 상태를 화면에 옮긴다).
@@ -98,20 +158,23 @@ export function windowFromEntries(entries: RewindEntry[]): RewindWindow {
 export async function fetchRewindWindow(
   url: string,
   token: string,
-  fromMs: number,
-  toMs: number,
+  atMs: number,
+  spanSecs: number,
 ): Promise<RewindWindow> {
-  const query = `${url}?from_ms=${Math.max(0, Math.floor(fromMs))}&to_ms=${Math.max(0, Math.floor(toMs))}`;
+  const query = `${url}/window?at_ms=${Math.max(0, Math.floor(atMs))}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
   const response = await fetch(query, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
-    // 503 = 서버에 스트림이 구성되지 않음(REDIS_URL 없음) — 기능 부재이지
-    // 오류가 아니므로 호출부가 구분할 수 있게 상태를 싣는다.
+    // 503 = 서버에 녹화가 구성되지 않음 — 기능 부재이지 오류가 아니므로
+    // 호출부가 구분할 수 있게 상태를 싣는다.
     throw new Error(`rewind:${response.status}`);
   }
-  const body = (await response.json()) as { entries?: RewindEntry[] };
-  return windowFromEntries(Array.isArray(body.entries) ? body.entries : []);
+  const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean };
+  return windowFromEntries(
+    Array.isArray(body.entries) ? body.entries : [],
+    Boolean(body.truncated),
+  );
 }
 
 /**

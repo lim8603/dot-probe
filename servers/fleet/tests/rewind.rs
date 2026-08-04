@@ -1,9 +1,11 @@
-//! `GET /rewind` over a real socket (ADR-003 Live Rewind, #119).
+//! The replay surface over a real socket (ADR-042 — `GET /rewind/manifest` +
+//! `GET /rewind/window`).
 //!
-//! Drives the same router the runner serves, backed by a preloaded
-//! `MemoryStream`, and asserts the three surface behaviours the console
-//! depends on: the bearer gate, the 503 when no stream is configured, and a
-//! window read that returns frames + events oldest-first as JSON.
+//! Drives the same router the runner serves, backed by real sealed MCAP
+//! segments plus a preloaded `MemoryStream` live tail, and asserts the
+//! surface behaviours the console player depends on: the bearer gate, the
+//! 503 when recording is not configured, the manifest's shape, and a window
+//! read that seeks sealed history and stitches the live tail.
 #![cfg(feature = "serve")]
 
 use std::sync::Arc;
@@ -119,33 +121,18 @@ async fn preloaded_stream() -> Arc<dyn EventStream> {
     Arc::new(stream)
 }
 
-/// The read path: an authenticated window read returns the entries oldest
-/// first, and the window bounds actually bound.
+/// The legacy whole-history read is gone from the surface itself — the
+/// request that hauled 351 MB (#132) answers 404, not a bounded window.
 #[tokio::test]
-async fn an_authenticated_window_read_returns_entries() {
-    let port = serve_router(Some(preloaded_stream().await), None).await;
-    let token = access_token();
-
-    let (status, body) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&token)).await;
-    assert_eq!(status, 200, "body: {body}");
-    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json body");
-    let entries = parsed["entries"].as_array().expect("entries array");
-    assert_eq!(entries.len(), 3);
-    assert_eq!(entries[0]["sim_time_ms"], 100);
-    assert_eq!(entries[0]["kind"], REWIND_FRAME_KIND);
-    assert_eq!(entries[1]["kind"], "MissionStarted");
-
-    // The frame payload round-trips as parseable FleetUpdate JSON.
-    let payload: serde_json::Value =
-        serde_json::from_str(entries[2]["payload"].as_str().expect("payload string"))
-            .expect("frame payload json");
-    assert_eq!(payload["sim_time_ms"], 200);
-
-    // A narrower window keeps only what falls inside it.
-    let (status, body) = http_get(port, "/rewind?from_ms=150&to_ms=160", Some(&token)).await;
-    assert_eq!(status, 200);
-    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json body");
-    assert_eq!(parsed["entries"].as_array().expect("entries").len(), 1);
+async fn the_legacy_whole_history_read_is_gone() {
+    let port = serve_router(Some(preloaded_stream().await), Some(segment_dir("legacy"))).await;
+    let (status, _) = http_get(
+        port,
+        "/rewind?from_ms=0&to_ms=9007199254740991",
+        Some(&access_token()),
+    )
+    .await;
+    assert_eq!(status, 404);
 }
 
 /// Same gate as `/ws`: no token, garbage, or a refresh token are all 401.
@@ -153,10 +140,10 @@ async fn an_authenticated_window_read_returns_entries() {
 async fn the_bearer_gate_refuses_bad_credentials() {
     let port = serve_router(Some(preloaded_stream().await), None).await;
 
-    let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", None).await;
+    let (status, _) = http_get(port, "/rewind/window?at_ms=0", None).await;
     assert_eq!(status, 401);
 
-    let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some("not-a-jwt")).await;
+    let (status, _) = http_get(port, "/rewind/window?at_ms=0", Some("not-a-jwt")).await;
     assert_eq!(status, 401);
 
     let refresh = {
@@ -174,17 +161,8 @@ async fn the_bearer_gate_refuses_bad_credentials() {
         )
         .expect("encode")
     };
-    let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&refresh)).await;
+    let (status, _) = http_get(port, "/rewind/window?at_ms=0", Some(&refresh)).await;
     assert_eq!(status, 401);
-}
-
-/// Without a configured stream the surface says so — 503, not an empty 200
-/// that would read as "nothing happened".
-#[tokio::test]
-async fn no_stream_answers_service_unavailable() {
-    let port = serve_router(None, None).await;
-    let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&access_token())).await;
-    assert_eq!(status, 503);
 }
 
 /// Fresh scratch dir holding two sealed segments (sim 100.0–100.5 s /
@@ -328,6 +306,16 @@ async fn a_window_reads_sealed_history_and_stitches_the_live_tail() {
         vec![103_000, 103_500],
         "sealed end then the live tail"
     );
+
+    // A frame payload round-trips as parseable FleetUpdate JSON — what the
+    // player actually feeds its display surfaces.
+    let payload: serde_json::Value = serde_json::from_str(
+        parsed["entries"][0]["payload"]
+            .as_str()
+            .expect("payload string"),
+    )
+    .expect("frame payload json");
+    assert_eq!(payload["sim_time_ms"], 103_000);
 }
 
 /// Recording not configured = the replay surface says so on both routes.
@@ -344,27 +332,22 @@ async fn no_recording_answers_service_unavailable_on_replay_routes() {
     assert_eq!(status, 401);
 }
 
-/// The console fetches `/rewind` cross-origin (vite / Solution host ≠ fleet
-/// host), so the response must carry CORS headers and the `Authorization`
-/// preflight must be answered — the WS handshake dodges CORS, this does not.
+/// The console fetches the replay reads cross-origin (vite / Solution host ≠
+/// fleet host), so the responses must carry CORS headers and the
+/// `Authorization` preflight must be answered — the WS handshake dodges CORS,
+/// these do not.
 #[tokio::test]
 async fn cross_origin_fetch_is_allowed() {
-    let port = serve_router(Some(preloaded_stream().await), None).await;
+    let port = serve_router(Some(preloaded_stream().await), Some(segment_dir("cors"))).await;
 
-    let get = http_raw(
-        port,
-        "GET",
-        "/rewind?from_ms=0&to_ms=1000",
-        Some(&access_token()),
-    )
-    .await;
+    let get = http_raw(port, "GET", "/rewind/manifest", Some(&access_token())).await;
     assert!(
         get.to_ascii_lowercase()
             .contains("access-control-allow-origin: *"),
         "GET must carry allow-origin: {get}"
     );
 
-    let preflight = http_raw(port, "OPTIONS", "/rewind", None).await;
+    let preflight = http_raw(port, "OPTIONS", "/rewind/window", None).await;
     let lower = preflight.to_ascii_lowercase();
     assert!(lower.contains("204"), "preflight status: {preflight}");
     assert!(lower.contains("access-control-allow-origin: *"));

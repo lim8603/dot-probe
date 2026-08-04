@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003); `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042) — the whole-history read is gone from the contract.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -10,72 +10,11 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/rewind": {
-      "get": {
-        "tags": [],
-        "summary": "`GET /rewind` — the Live-Rewind window read (ADR-003 layer 2).",
-        "description": "A documentation stub: the real handler lives behind the `serve` feature\n(`crate::serve`), while the contract must export from the default build.\nTakes the same access token as `/ws`, as a plain `Authorization: Bearer`\nheader (REST can set one; the subprotocol detour is WebSocket-only).",
-        "operationId": "rewind_doc",
-        "parameters": [
-          {
-            "name": "from_ms",
-            "in": "query",
-            "description": "Window start (sim ms, inclusive)",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "to_ms",
-            "in": "query",
-            "description": "Window end (sim ms, inclusive)",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Entry cap; clamped server-side, `0`/absent = server default",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Entries whose sim time falls in the window, oldest first. `kind` `Frame` carries a `FleetUpdate` JSON in `payload`; other kinds are domain-event discriminants.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RewindResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, or non-access bearer token"
-          },
-          "503": {
-            "description": "No event stream configured (`REDIS_URL` unset)"
-          }
-        }
-      }
-    },
     "/rewind/manifest": {
       "get": {
         "tags": [],
         "summary": "`GET /rewind/manifest` — the recording's shape (ADR-042 ②).",
-        "description": "The timeline bar's material: closed-segment ranges and counts, no frames.\nSame bearer credential as `/rewind`.",
+        "description": "A documentation stub: the real handler lives behind the `serve` feature\n(`crate::serve`), while the contract must export from the default build.\nTakes the same access token as `/ws`, as a plain `Authorization: Bearer`\nheader (REST can set one; the subprotocol detour is WebSocket-only).\nThe timeline bar's material: closed-segment ranges and counts, no frames.",
         "operationId": "rewind_manifest_doc",
         "responses": {
           "200": {
@@ -101,7 +40,7 @@
       "get": {
         "tags": [],
         "summary": "`GET /rewind/window` — the frames covering one playback head (ADR-042 ②).",
-        "description": "The server seeks: the segment's summary chunk index picks the chunks that\ncover `at_ms`, only those are decompressed, and the transfer scales with\nthe span watched — never with recording length. Same bearer credential as\n`/rewind`.",
+        "description": "The server seeks: the segment's summary chunk index picks the chunks that\ncover `at_ms`, only those are decompressed, and the transfer scales with\nthe span watched — never with recording length. Same bearer credential as\nthe manifest.",
         "operationId": "rewind_window_doc",
         "parameters": [
           {
@@ -481,22 +420,6 @@
               "$ref": "#/components/schemas/RewindSegment"
             },
             "description": "Closed segments, oldest first (wall order)."
-          }
-        }
-      },
-      "RewindResponse": {
-        "type": "object",
-        "description": "Response of `GET /rewind?from_ms&to_ms` — the recent window the event\nstream still holds, oldest first.",
-        "required": [
-          "entries"
-        ],
-        "properties": {
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RewindEntry"
-            },
-            "description": "Entries whose `sim_time_ms` falls in the requested window, oldest\nfirst, capped at the request's `limit`."
           }
         }
       },

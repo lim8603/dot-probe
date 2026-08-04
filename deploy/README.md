@@ -299,30 +299,32 @@ cancellation (picking a row in 최근 발행) needs the control API — slice �
 time, far past what two robots can absorb — `published` climbs while `completed`
 crawls. That is the run diverging, not the surface lying.
 
-`REDIS_URL` (optional) turns on Live Rewind (ADR-003 layer 2): the tick loop
-publishes every domain event **and one full `FleetUpdate` frame per tick** to a
-bounded Redis Stream, and `GET /rewind?from_ms&to_ms` (same bearer token as
-`/ws`, `Authorization` header) reads the recent window back out. Start the
-backend with `docker compose up -d redis`. The stream key is cleared on every
-runner start — sim time restarts from zero, and Redis refuses stream ids that
-go backwards, so the rewind window always covers exactly the current run.
-Without `REDIS_URL` the fanout still works and `/rewind` answers 503.
+### Live Rewind — recording and replay (ADR-042)
 
-`REWIND_WINDOW_MIN` (optional, default 10) sets the rewind window in minutes —
-it sizes the stream's MAXLEN (5 frames/s + events, 20% slack). Frames scale
-with robot count; measured on the demo, a frame is ~740 B fixed +
-~300 B/robot (route chain included). Size `REDIS_MAXMEMORY` (compose env,
-default 512mb) from that:
+The runner records the fanout to **MCAP segment files** by default: every
+domain event and one full `FleetUpdate` frame per tick land in
+`storages/rewind/` (`REWIND_DIR`), in zstd-compressed segments that rotate
+every 5 minutes (`REWIND_SEGMENT_SECS`) and are deleted after 24 hours
+(`REWIND_RETENTION_HOURS`). The startup banner says where recording goes, or
+why it is off — a silently non-recording rewind looks healthy until an
+operator needs yesterday. Sealed segments open directly in Foxglove Studio
+(verified #134).
 
-> memory ≈ minutes × 300 frames × (740 B + 300 B × robots) × 1.4 slack
->
-> 2 robots · 30 min ≈ 17 MB · **100 robots · 60 min ≈ 1.6 GB → set 2gb**
+The console replays through `GET /rewind/manifest` (the recording's shape —
+segment time ranges, counts, runs) and `GET /rewind/window?at_ms&span_secs`
+(the frames around one playback head; the server seeks via the segment's
+chunk index and stitches the live tail). Both take the same bearer token as
+`/ws` in an `Authorization` header. The old whole-history `GET /rewind` is
+gone — transfer scales with the span watched, never with uptime.
 
-The compose Redis runs `noeviction` — when the cap is hit, writes fail loudly
-(the Fleet publisher logs the drop) instead of LRU silently evicting the whole
-rewind buffer. Redis itself goes as far as host RAM allows, but this layer is
-the *recent* window; day-scale history belongs to the TimescaleDB layer
-(ADR-003 layer 3), not a bigger buffer.
+`REDIS_URL` (optional) backs the **live tail**: the open segment has no index
+yet, so the most recent minutes are served from a bounded Redis Stream
+(`docker compose up -d redis`). Its MAXLEN follows `REWIND_SEGMENT_SECS`
+(2× slack); the stream key is cleared on every runner start — sim time
+restarts from zero, and Redis refuses stream ids that go backwards. Without
+`REDIS_URL` the fanout and sealed-history replay still work; windows just
+have no live edge. `REWIND_WINDOW_MIN` is retired and refused at startup —
+day-scale history now lives in the segment files, not in RAM.
 
 ## Transport security (B29 슬라이스 2, ADR-041)
 

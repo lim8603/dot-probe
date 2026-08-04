@@ -4,29 +4,6 @@
  */
 
 export interface paths {
-    "/rewind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /rewind` — the Live-Rewind window read (ADR-003 layer 2).
-         * @description A documentation stub: the real handler lives behind the `serve` feature
-         *     (`crate::serve`), while the contract must export from the default build.
-         *     Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
-         *     header (REST can set one; the subprotocol detour is WebSocket-only).
-         */
-        get: operations["rewind_doc"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/rewind/manifest": {
         parameters: {
             query?: never;
@@ -36,8 +13,11 @@ export interface paths {
         };
         /**
          * `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
-         * @description The timeline bar's material: closed-segment ranges and counts, no frames.
-         *     Same bearer credential as `/rewind`.
+         * @description A documentation stub: the real handler lives behind the `serve` feature
+         *     (`crate::serve`), while the contract must export from the default build.
+         *     Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
+         *     header (REST can set one; the subprotocol detour is WebSocket-only).
+         *     The timeline bar's material: closed-segment ranges and counts, no frames.
          */
         get: operations["rewind_manifest_doc"];
         put?: never;
@@ -60,7 +40,7 @@ export interface paths {
          * @description The server seeks: the segment's summary chunk index picks the chunks that
          *     cover `at_ms`, only those are decompressed, and the transfer scales with
          *     the span watched — never with recording length. Same bearer credential as
-         *     `/rewind`.
+         *     the manifest.
          */
         get: operations["rewind_window_doc"];
         put?: never;
@@ -272,17 +252,6 @@ export interface components {
             segments: components["schemas"]["RewindSegment"][];
         };
         /**
-         * @description Response of `GET /rewind?from_ms&to_ms` — the recent window the event
-         *     stream still holds, oldest first.
-         */
-        RewindResponse: {
-            /**
-             * @description Entries whose `sim_time_ms` falls in the requested window, oldest
-             *     first, capped at the request's `limit`.
-             */
-            entries: components["schemas"]["RewindEntry"][];
-        };
-        /**
          * @description One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
          *     console's timeline bar is drawn from these ranges, no frames needed.
          */
@@ -451,47 +420,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    rewind_doc: {
-        parameters: {
-            query: {
-                /** @description Window start (sim ms, inclusive) */
-                from_ms: number;
-                /** @description Window end (sim ms, inclusive) */
-                to_ms: number;
-                /** @description Entry cap; clamped server-side, `0`/absent = server default */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Entries whose sim time falls in the window, oldest first. `kind` `Frame` carries a `FleetUpdate` JSON in `payload`; other kinds are domain-event discriminants. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RewindResponse"];
-                };
-            };
-            /** @description Missing, invalid, or non-access bearer token */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No event stream configured (`REDIS_URL` unset) */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     rewind_manifest_doc: {
         parameters: {
             query?: never;

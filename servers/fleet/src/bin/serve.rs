@@ -65,25 +65,30 @@ const GRPC_ADDR: &str = "127.0.0.1:51061";
 const WS_ADDR: &str = "127.0.0.1:8081";
 /// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
-/// Rewind window length (minutes) when `REWIND_WINDOW_MIN` is unset.
-const DEFAULT_REWIND_WINDOW_MIN: u64 = 10;
-
-/// Stream MAXLEN for the requested rewind window (`REWIND_WINDOW_MIN`, minutes).
+/// Stream MAXLEN for the open segment's tail (ADR-042 ③ — Redis no longer
+/// holds the whole rewind window, only what the newest unsealed segment
+/// spans; sealed history lives in MCAP files).
 ///
 /// One frame lands per tick (5/s at the default 200 ms tick) plus the domain
-/// events of the same span; the 20% slack keeps a busy site from shortening
-/// the promised window. The ceiling is Redis memory, not this math — a frame
-/// scales with robot count, so long windows on large fleets belong to the
-/// `TimescaleDB` layer (ADR-003 layer 3), not a bigger buffer.
-fn stream_maxlen(window_min: u64) -> usize {
+/// events of the same span; 2× slack covers the moment right after a rotation
+/// when a window may still stitch across the seam.
+fn stream_maxlen(segment_secs: u64) -> usize {
     let ticks_per_sec = 1_000 / probe_fleet_server::DEFAULT_TICK_DT_MS;
-    usize::try_from(window_min * 60 * ticks_per_sec * 12 / 10).unwrap_or(usize::MAX)
+    usize::try_from(segment_secs * ticks_per_sec * 2).unwrap_or(usize::MAX)
 }
 
-/// `REWIND_WINDOW_MIN` (minutes), defaulted — a set-but-broken value is a
-/// startup error, not a silent fallback (same rule as `WORLD_IR_PATH`).
-fn rewind_window_min() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
-    env_positive_u64("REWIND_WINDOW_MIN", DEFAULT_REWIND_WINDOW_MIN, "minutes")
+/// `REWIND_WINDOW_MIN` is retired (ADR-042 ③) — refusing it beats silently
+/// ignoring a knob an operator believes is doing something (#113).
+fn reject_retired_rewind_window() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if std::env::var("REWIND_WINDOW_MIN").is_ok() {
+        return Err(
+            "REWIND_WINDOW_MIN is retired: the Redis stream only holds the open segment's \
+             tail now (sealed history lives in MCAP segments) — size follows \
+             REWIND_SEGMENT_SECS"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Defaulted positive-integer env var; set-but-broken is a startup error.
@@ -118,7 +123,9 @@ const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
 /// (#132 port-banner lesson: a silently non-recording rewind looks identical
 /// to a healthy one until an operator needs yesterday). Broken env values are
 /// still startup errors, same rule as every other knob here.
-fn rewind_recorder() -> Result<
+fn rewind_recorder(
+    segment_secs: u64,
+) -> Result<
     (
         Option<probe_fleet_server::recorder::RecorderHandle>,
         Option<std::path::PathBuf>,
@@ -126,11 +133,6 @@ fn rewind_recorder() -> Result<
     Box<dyn std::error::Error + Send + Sync>,
 > {
     let dir = std::env::var("REWIND_DIR").unwrap_or_else(|_| DEFAULT_REWIND_DIR.to_string());
-    let segment_secs = env_positive_u64(
-        "REWIND_SEGMENT_SECS",
-        DEFAULT_REWIND_SEGMENT_SECS,
-        "seconds",
-    )?;
     let retention_hours = env_positive_u64(
         "REWIND_RETENTION_HOURS",
         DEFAULT_REWIND_RETENTION_HOURS,
@@ -250,15 +252,16 @@ async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: 
 }
 
 /// ADR-003 layer 2: the Redis event stream when `REDIS_URL` is set; otherwise
-/// the in-process WebSocket fanout is the only consumer (and `/rewind`
-/// answers 503). The tick loop publishes events + rewind frames to it and the
-/// router reads the rewind window back out of it.
-async fn event_stream(window_min: u64) -> Option<Arc<dyn EventStream>> {
+/// the in-process WebSocket fanout is the only consumer (and rewind windows
+/// have no live tail). The tick loop publishes events + rewind frames to it;
+/// since ADR-042 ③ it is only the **open segment's tail** — sealed history is
+/// read from MCAP segments.
+async fn event_stream(segment_secs: u64) -> Option<Arc<dyn EventStream>> {
     let Ok(url) = std::env::var("REDIS_URL") else {
         println!("REDIS_URL unset; in-process WebSocket fanout only");
         return None;
     };
-    let maxlen = stream_maxlen(window_min);
+    let maxlen = stream_maxlen(segment_secs);
     match RedisEventStream::connect(&url, EVENT_STREAM_KEY, maxlen) {
         Ok(stream) => {
             // Fresh key per run: a restart resets the sim clock, and Redis
@@ -270,7 +273,7 @@ async fn event_stream(window_min: u64) -> Option<Arc<dyn EventStream>> {
                 );
             }
             println!(
-                "event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`, rewind window ≈ {window_min} min, maxlen {maxlen})"
+                "event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`, open-segment tail ≈ {segment_secs}s, maxlen {maxlen})"
             );
             Some(Arc::new(stream))
         }
@@ -397,8 +400,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let order_host = QueuedHost::new("order-sim");
     runtime.set_host(Box::new(order_host.clone()));
 
-    let event_stream = event_stream(rewind_window_min()?).await;
-    let (recorder, rewind_dir) = rewind_recorder()?;
+    reject_retired_rewind_window()?;
+    let segment_secs = env_positive_u64(
+        "REWIND_SEGMENT_SECS",
+        DEFAULT_REWIND_SEGMENT_SECS,
+        "seconds",
+    )?;
+    let event_stream = event_stream(segment_secs).await;
+    let (recorder, rewind_dir) = rewind_recorder(segment_secs)?;
 
     let handle = spawn_fleet_loop(
         runtime,

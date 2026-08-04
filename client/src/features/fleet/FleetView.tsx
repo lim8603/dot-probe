@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -31,6 +31,7 @@ import {
   rewindFrame,
   rewindLoadFailed,
   rewindLoadStarted,
+  rewindEntered,
   rewindModeSet,
   rewindScrubbed,
   rewindSpeedSet,
@@ -49,7 +50,15 @@ import {
 import { computeFleetKpi, recentAlarms } from './fleetKpi';
 import KpiStrip from './KpiStrip';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
-import { fetchRewindWindow, frameAt, localClock, rewindClock, rewindUrlFrom } from './fleetRewind';
+import {
+  fetchRewindManifest,
+  fetchRewindWindow,
+  frameAt,
+  localClock,
+  rewindClock,
+  rewindUrlFrom,
+  timelineFromManifest,
+} from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import { useLiveSolutions } from './useLiveSolutions';
@@ -235,15 +244,33 @@ export default function FleetView() {
   }, [frame, toWall, rewind.playheadMs]);
 
   const rewindUrl = useMemo(() => rewindUrlFrom(FLEET_WS_URL), []);
+  // manifest 가 준 창 길이(초) — 서버가 계약으로 말한 값을 그대로 쓴다.
+  const rewindSpanSecs = useRef(30);
+  const simTimeRef = useRef(simTimeMs);
+  useEffect(() => {
+    simTimeRef.current = simTimeMs;
+  }, [simTimeMs]);
+
+  /**
+   * 진입 = manifest 한 장 (ADR-042 ③ — "재생 전에 전체를 받는" 경로는 이제
+   * 없다). 타임라인이 서면 프레임 창은 아래 프리페치 효과가 채운다.
+   */
   const enterRewind = useCallback(
     (atMs?: number) => {
       const token = currentAuthToken();
       if (!token) return;
       dispatch(rewindLoadStarted());
-      fetchRewindWindow(rewindUrl, token, 0, Number.MAX_SAFE_INTEGER)
-        .then((window) => {
-          dispatch(rewindWindowLoaded(window));
-          if (atMs !== undefined) dispatch(rewindScrubbed(atMs));
+      fetchRewindManifest(rewindUrl, token)
+        .then((manifest) => {
+          rewindSpanSecs.current = manifest.default_span_secs;
+          // 봉인 세그먼트가 아직 없으면(기동 후 첫 회전 전) 라이브 꼬리
+          // 보존폭을 가정한 표시 창으로 폴백한다.
+          const timeline = timelineFromManifest(manifest, simTimeRef.current, 600_000);
+          if (!timeline) {
+            dispatch(rewindLoadFailed('unavailable'));
+            return;
+          }
+          dispatch(rewindEntered({ fromMs: timeline.fromMs, toMs: timeline.toMs, atMs }));
         })
         .catch((error: unknown) => {
           const unavailable = error instanceof Error && error.message === 'rewind:503';
@@ -252,6 +279,49 @@ export default function FleetView() {
     },
     [dispatch, rewindUrl],
   );
+
+  /**
+   * 재생기 프리페치 — 헤드가 버퍼 밖이거나 앞 여유가 얇아지면 헤드 주변
+   * 창을 서버에서 당겨 버퍼를 통째로 교체한다(시킹은 서버가 한다). 같은
+   * 시작점 재요청은 키로 거른다 — 녹화 공백(일시정지 구간)에서 빈 응답을
+   * 두고 무한 재요청하지 않기 위해서다.
+   */
+  const windowFetchRef = useRef<{ key: number; inFlight: boolean }>({ key: -1, inFlight: false });
+  useEffect(() => {
+    if (rewind.mode === 'live') {
+      windowFetchRef.current = { key: -1, inFlight: false };
+      return;
+    }
+    const { frames, playheadMs, windowStartMs, windowEndMs } = rewind;
+    const spanMs = rewindSpanSecs.current * 1_000;
+    const bufferFrom = frames.length > 0 ? frames[0].t : null;
+    const bufferTo = frames.length > 0 ? frames[frames.length - 1].t : null;
+    // 버퍼가 녹화 우단까지 닿았으면 앞쪽으로 더 받을 것이 없다.
+    const atEdge = bufferTo !== null && bufferTo >= windowEndMs - 1_000;
+    const margin = Math.min(10_000, spanMs / 3);
+    const covered =
+      bufferFrom !== null &&
+      playheadMs >= bufferFrom &&
+      (atEdge || (bufferTo !== null && playheadMs + margin <= bufferTo));
+    if (covered || windowFetchRef.current.inFlight) return;
+    // 헤드 직전 프레임이 앵커다 — 5초 프리롤로 뒤쪽 스크럽 여유를 같이 담는다.
+    const at = Math.max(windowStartMs, playheadMs - 5_000);
+    const key = Math.floor(at / 1_000);
+    if (windowFetchRef.current.key === key) return;
+    const token = currentAuthToken();
+    if (!token) return;
+    windowFetchRef.current = { key, inFlight: true };
+    fetchRewindWindow(rewindUrl, token, at, rewindSpanSecs.current)
+      .then((window) => {
+        windowFetchRef.current.inFlight = false;
+        dispatch(rewindWindowLoaded(window));
+      })
+      .catch((error: unknown) => {
+        windowFetchRef.current.inFlight = false;
+        const unavailable = error instanceof Error && error.message === 'rewind:503';
+        dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
+      });
+  }, [rewind, rewindUrl, dispatch]);
 
   // 재생 드라이버 — 250ms 틱(시안). 배속 곱은 리듀서가 한다.
   useEffect(() => {

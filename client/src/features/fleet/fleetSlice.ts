@@ -71,13 +71,14 @@ export type RewindMode = 'live' | 'paused' | 'playing';
 export type RewindSpeed = 1 | 2 | 4;
 
 /**
- * Live Rewind 상태 (ADR-003, B11 슬라이스 2).
+ * Live Rewind 상태 (ADR-042 재생기, TASK-157 ③).
  *
  * **모드는 배타다**: `live` 가 아닌 동안 화면은 `frames` 의 재생 프레임을
  * 읽고, 계속 도착하는 라이브 프레임은 뒤에서 엔티티만 갱신한다(적용 차단이
  * 아니라 **표시 원천 전환** — 라이브 복귀가 즉시 최신으로 재동기되는 이유).
- * 창은 진입 시점에 서버 스트림에서 읽어 온 스냅샷이고, 우단(`windowEndMs`)이
- * 그때의 "지금"이다.
+ * `windowStartMs..windowEndMs` 는 **타임라인**(manifest 가 말한 녹화의 범위,
+ * 우단 = 진입 시점의 "지금")이고, `frames` 는 그중 재생 헤드 주변의
+ * **창 버퍼**다 — 전체 이력은 이제 클라에 실리지 않는다.
  */
 export interface RewindState {
   mode: RewindMode;
@@ -86,9 +87,9 @@ export interface RewindState {
   playheadMs: number;
   windowStartMs: number;
   windowEndMs: number;
-  /** 오래된 순 프레임 — 표시 원천. */
+  /** 오래된 순 프레임 — 재생 헤드 주변 창 버퍼(표시 원천). */
   frames: RewindFrame[];
-  /** 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커. */
+  /** 버퍼 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커. */
   events: FleetEvent[];
   /**
    * 타임라인 이벤트 마커 표시 여부 (#119 Master 지시 — 로봇 수가 많으면
@@ -353,26 +354,34 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 창 적재 완료 — 프레임이 있으면 **일시정지 상태로 우단에서 6초 물러선
-     * 자리에 선다**(시안 — 진입 동기는 "방금 그 장면"이다). 빈 창은 되감을
-     * 것이 없다는 뜻이라 라이브에 머문다.
+     * manifest 도착 = 진입 (ADR-042 ③ — 진입의 재료는 녹화의 **모양**이지
+     * 프레임이 아니다). 타임라인이 서고, **일시정지 상태로 우단에서 6초
+     * 물러선 자리**(또는 트랙 클릭 지점)에 선다. 프레임 창은 뒤따라 온다 —
+     * `loading` 이 그 사이를 말한다.
+     */
+    rewindEntered(state, action: PayloadAction<{ fromMs: number; toMs: number; atMs?: number }>) {
+      const { fromMs, toMs, atMs } = action.payload;
+      state.rewind.windowStartMs = fromMs;
+      state.rewind.windowEndMs = toMs;
+      state.rewind.playheadMs = Math.min(
+        toMs,
+        Math.max(fromMs, atMs ?? toMs - REWIND_ENTRY_BACK_MS),
+      );
+      state.rewind.frames = [];
+      state.rewind.events = [];
+      state.rewind.mode = 'paused';
+    },
+
+    /**
+     * 창 적재 완료 — 재생 헤드 주변 버퍼를 통째로 교체한다. 빈 창은 오류가
+     * 아니다: 그 구간에 녹화가 없다는 사실이고(일시정지된 sim 은 프레임을
+     * 남기지 않는다), 화면은 가장 가까운 프레임으로 산다.
      */
     rewindWindowLoaded(state, action: PayloadAction<RewindWindow>) {
       const { frames, events } = action.payload;
       state.rewind.loading = false;
       state.rewind.frames = frames;
       state.rewind.events = events;
-      if (frames.length === 0) {
-        state.rewind.error = 'error';
-        return;
-      }
-      state.rewind.windowStartMs = frames[0].t;
-      state.rewind.windowEndMs = frames[frames.length - 1].t;
-      state.rewind.playheadMs = Math.max(
-        state.rewind.windowStartMs,
-        state.rewind.windowEndMs - REWIND_ENTRY_BACK_MS,
-      );
-      state.rewind.mode = 'paused';
     },
 
     rewindLoadFailed(state, action: PayloadAction<'unavailable' | 'error'>) {
@@ -381,12 +390,14 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 스크러빙/이벤트 마커 클릭 — 창 안으로 클램프. 재생 중이었으면 계속
-     * 재생. **우단 1초 이내는 라이브로 스냅**한다(시안) — 1초 미만 과거를
-     * "되감기 중" 상태로 두면 모드 신호만 요란하고 화면은 라이브와 같다.
+     * 스크러빙/이벤트 마커 클릭 — 타임라인 안으로 클램프. 재생 중이었으면
+     * 계속 재생. **우단 1초 이내는 라이브로 스냅**한다(시안) — 1초 미만
+     * 과거를 "되감기 중" 상태로 두면 모드 신호만 요란하고 화면은 라이브와
+     * 같다. 버퍼 밖으로 나가는 스크럽은 여기서 막지 않는다 — 창을 채우는
+     * 것은 재생기(FleetView 프리페치 효과)의 몫이다.
      */
     rewindScrubbed(state, action: PayloadAction<number>) {
-      if (state.rewind.frames.length === 0) return;
+      if (state.rewind.windowEndMs === 0) return;
       const { windowStartMs, windowEndMs } = state.rewind;
       if (action.payload >= windowEndMs - REWIND_LIVE_SNAP_MS) {
         resetRewind(state);
@@ -396,9 +407,9 @@ const fleetSlice = createSlice({
       if (state.rewind.mode === 'live') state.rewind.mode = 'paused';
     },
 
-    /** 재생/일시정지. 우단에서 재생을 누르면 처음부터가 아니라 그 자리다(짧은 창이라 자연스럽다). */
+    /** 재생/일시정지. 우단에서 재생을 누르면 처음부터가 아니라 그 자리다. */
     rewindModeSet(state, action: PayloadAction<'paused' | 'playing'>) {
-      if (state.rewind.frames.length === 0) return;
+      if (state.rewind.windowEndMs === 0) return;
       state.rewind.mode = action.payload;
     },
 
@@ -444,6 +455,7 @@ export const {
   timelineCleared,
   robotSelected,
   rewindLoadStarted,
+  rewindEntered,
   rewindWindowLoaded,
   rewindLoadFailed,
   rewindScrubbed,

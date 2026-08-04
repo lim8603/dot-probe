@@ -1332,9 +1332,8 @@ use futures_util::{SinkExt, StreamExt};
 
 use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until};
 
-/// Hard cap (and default) on `/rewind` entries per response. The stream itself
-/// is MAXLEN-bounded, so this is a transfer-size guard, not a window policy —
-/// a client wanting more pages by narrowing the time range.
+/// Entry cap on one live-tail read (the stream is MAXLEN-bounded too) — a
+/// transfer-size guard on the open-segment stitch, not a window policy.
 const REWIND_MAX_ENTRIES: usize = 20_000;
 /// `/rewind/window` span when the request names none (seconds).
 const REWIND_WINDOW_DEFAULT_SPAN_SECS: u32 = 30;
@@ -1356,18 +1355,19 @@ struct WsState {
     rewind_dir: Option<std::path::PathBuf>,
 }
 
-/// Build the axum router exposing `GET /ws` (the fanout endpoint), the legacy
-/// `GET /rewind` stream read (ADR-003 — retired in TASK-157 ③ with its only
-/// caller), and the segment-replay reads `GET /rewind/manifest` +
-/// `GET /rewind/window` (ADR-042 ②).
+/// Build the axum router exposing `GET /ws` (the fanout endpoint) and the
+/// replay reads `GET /rewind/manifest` + `GET /rewind/window` (ADR-042).
+/// The legacy whole-history `GET /rewind` is gone — the request that hauled
+/// 351 MB (#132) is no longer expressible in the contract (#113: make the
+/// hazard impossible, not warned-about).
 ///
 /// `auth` verifies every handshake and every rewind request (ADR-029). It is a
 /// required argument rather than an `Option`, so there is no code path —
 /// production or test — that serves any surface unauthenticated. `stream`
-/// is the same event stream the tick loop publishes to; without one, `/rewind`
-/// answers 503 and windows have no live tail. Responses are
-/// compression-negotiated (gzip/zstd): repeated full-frame JSON shrinks ~20:1,
-/// the transport-side twin of the recorder's chunk compression.
+/// is the same event stream the tick loop publishes to; without one, windows
+/// have no live tail. Responses are compression-negotiated (gzip/zstd):
+/// repeated full-frame JSON shrinks ~20:1, the transport-side twin of the
+/// recorder's chunk compression.
 pub fn ws_router(
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
@@ -1376,7 +1376,6 @@ pub fn ws_router(
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
-        .route("/rewind", get(rewind_handler).options(rewind_preflight))
         .route(
             "/rewind/manifest",
             get(rewind_manifest_handler).options(rewind_preflight),
@@ -1419,65 +1418,6 @@ async fn rewind_preflight() -> AxumResponse {
         )
             .into_response(),
     )
-}
-
-/// Query bounds for `GET /rewind` — an inclusive sim-time window.
-#[derive(serde::Deserialize)]
-struct RewindQuery {
-    /// Window start (sim ms, inclusive).
-    from_ms: u64,
-    /// Window end (sim ms, inclusive).
-    to_ms: u64,
-    /// Optional entry cap; clamped to [`REWIND_MAX_ENTRIES`] (`0` = default).
-    limit: Option<usize>,
-}
-
-/// Serve one Live-Rewind window read (ADR-003 layer 2): the recent entries the
-/// bounded stream still holds, oldest first. Same credential as `/ws`, carried
-/// as a plain `Authorization: Bearer` header — REST can set it, so the
-/// subprotocol detour stays a WebSocket-only concession.
-async fn rewind_handler(
-    State(state): State<WsState>,
-    Query(query): Query<RewindQuery>,
-    headers: HeaderMap,
-) -> AxumResponse {
-    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
-    if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        tracing::warn!("/rewind refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
-    }
-    let Some(stream) = &state.stream else {
-        // Rewind is an optional layer: without REDIS_URL the fanout still runs,
-        // and this surface says so instead of pretending an empty history.
-        return with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "rewind unavailable: no event stream configured",
-            )
-                .into_response(),
-        );
-    };
-    let limit = match query.limit {
-        None | Some(0) => REWIND_MAX_ENTRIES,
-        Some(n) => n.min(REWIND_MAX_ENTRIES),
-    };
-    match stream.read_range(query.from_ms, query.to_ms, limit).await {
-        Ok(entries) => {
-            let entries = entries
-                .into_iter()
-                .map(|e| crate::wire::RewindEntry {
-                    sim_time_ms: e.sim_time_ms,
-                    kind: e.kind,
-                    payload: e.payload,
-                })
-                .collect();
-            with_cors(axum::Json(crate::wire::RewindResponse { entries }).into_response())
-        }
-        Err(e) => {
-            tracing::warn!("/rewind read failed: {e}");
-            with_cors((StatusCode::BAD_GATEWAY, "event stream read failed").into_response())
-        }
-    }
 }
 
 /// Bearer-check a replay request and hand back the segment directory, or the

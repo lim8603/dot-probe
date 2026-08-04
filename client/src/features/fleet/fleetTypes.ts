@@ -155,6 +155,8 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
 /** Live Rewind 스트림 항목 (`GET /rewind`, ADR-003). */
 export type RewindEntry = components['schemas']['RewindEntry'];
+export type RewindManifest = components['schemas']['RewindManifest'];
+export type RewindSegment = components['schemas']['RewindSegment'];
 
 /**
  * 프레임 항목의 `kind` 판별자 — payload 가 그 순간의 `FleetUpdate` JSON 이다

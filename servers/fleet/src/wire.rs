@@ -514,15 +514,6 @@ pub struct RewindEntry {
     pub payload: String,
 }
 
-/// Response of `GET /rewind?from_ms&to_ms` — the recent window the event
-/// stream still holds, oldest first.
-#[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct RewindResponse {
-    /// Entries whose `sim_time_ms` falls in the requested window, oldest
-    /// first, capped at the request's `limit`.
-    pub entries: Vec<RewindEntry>,
-}
-
 /// One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
 /// console's timeline bar is drawn from these ranges, no frames needed.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]

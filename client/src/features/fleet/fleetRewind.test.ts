@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { frameAt, rewindUrlFrom, windowFromEntries, type RewindFrame } from './fleetRewind';
-import type { FleetUpdate, RewindEntry } from './fleetTypes';
+import {
+  frameAt,
+  rewindUrlFrom,
+  timelineFromManifest,
+  windowFromEntries,
+  type RewindFrame,
+} from './fleetRewind';
+import type { FleetUpdate, RewindEntry, RewindManifest, RewindSegment } from './fleetTypes';
 
 function frameEntry(t: number, update: Partial<FleetUpdate>): RewindEntry {
   return {
@@ -49,6 +55,47 @@ describe('windowFromEntries', () => {
     expect(window.frames.map((f) => f.t)).toEqual([100, 200]);
     expect(window.events).toHaveLength(1);
     expect(window.events[0].kind).toBe('MissionStarted');
+  });
+});
+
+describe('timelineFromManifest', () => {
+  function segment(run: number, fromMs: number, toMs: number): RewindSegment {
+    return {
+      file: `rewind-${fromMs}.mcap`,
+      wall_start_ms: fromMs,
+      sim_from_ms: fromMs,
+      sim_to_ms: toMs,
+      entries: 10,
+      seekable: true,
+      run,
+    };
+  }
+  function manifest(segments: RewindSegment[], hasLiveTail: boolean): RewindManifest {
+    return {
+      segments,
+      has_live_tail: hasLiveTail,
+      default_span_secs: 30,
+      max_span_secs: 120,
+    };
+  }
+
+  it('spans the latest run only — sim repeats across server restarts', () => {
+    // run 0 = 지난 기동의 녹화, run 1 = 현재 기동. 같은 sim 축에 못 섞는다.
+    const m = manifest([segment(0, 0, 3_600_000), segment(1, 0, 60_000)], false);
+    expect(timelineFromManifest(m, null, 600_000)).toEqual({ fromMs: 0, toMs: 60_000 });
+  });
+
+  it('extends the right edge to "now" when a live tail exists', () => {
+    const m = manifest([segment(0, 10_000, 60_000)], true);
+    expect(timelineFromManifest(m, 90_000, 600_000)).toEqual({ fromMs: 10_000, toMs: 90_000 });
+  });
+
+  it('falls back to a display span when only the live tail exists, and null when nothing does', () => {
+    expect(timelineFromManifest(manifest([], true), 700_000, 600_000)).toEqual({
+      fromMs: 100_000,
+      toMs: 700_000,
+    });
+    expect(timelineFromManifest(manifest([], false), 700_000, 600_000)).toBeNull();
   });
 });
 
