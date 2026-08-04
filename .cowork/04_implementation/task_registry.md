@@ -257,6 +257,7 @@
 | TASK-155 | 조직(Organization) 기준정보 뷰 — 풀스택 Pattern A | MS-007 | INT-005 | Forge + Lux | **Done (#094, Sage Review 결함 0)** | 없음 | ✅ **Done (#094, Sage 결함 0).** 조직 기준정보 뷰 — 풀스택 Pattern A(migration 0016+entity+뷰+i18n+E2E), 라벨 CRUD만(참조 스레딩 YAGNI). 클라 67·서버 9/9·E2E 12/12. **상세 = 세션 로그 #094.** |
 | | **#133 등재 — 되감기 재생기 전환 (B35 해소 경로)** 📌 Master 지시: #133 = 조사·계획, 다음 세션 = 구현 | | | | | | |
 | TASK-157 | 되감기 재생기 전환 — MCAP 세그먼트 녹화 + 서버 시킹 + 창 스트리밍 | MS-007 | INT-005 | Forge + Lux | **Planned (#133 신설, ADR-042 Proposed)** | ADR-042 | 발원 = #132 Master 실화면(실측 351 MB · 8.08초). 근본 원인 = **재생 전에 녹화 전체를 전송**(Master #133 재정의 — 다이어트/샘플링 류 증상 수선 기각). 구조 = 동영상·게임 리플레이·MCAP(rosbag2) 수렴형: 세그먼트 파일(zstd 청크 압축 + summary 인덱스, 5분 회전) · 서버 시킹(`Summary` 청크 인덱스 + `ChunkReader` 조립) · 클라는 manifest + 창만. 슬라이스 ⓪ 프레임 다이어트(종결분 이탈 — 라이브 WS 도 경량화) ① 녹화기 ② 재생 API ③ 클라 재생기 ④ 마감. 수락 = 진입 1초 이내 · 전송량 재생 구간 비례 · 8h+ 녹화 성립. **상세 = `tasks/TASK-157.md`** |
+| TASK-158 | 시뮬레이션 작업 도메인 — 예약 편집 + `SyncSimulation` | MS-008 | INT-007 | Forge + Lux | **Planned (#133 신설, ADR-043 Proposed)** | ADR-043 | 발원 = #132 Master 설계 답(참조키=솔루션) + 실화면 지적(예약 편집 부재) + #133 형상 확인. 예약·실행 설정이 Solution DB 1급 도메인이 되고 `SyncSimulation`(ADR-039 관용구)으로 재시작 없이 반영. **B33 ⓐ 동반 종결**(order-sim 이 자기 솔루션을 안다) · push 는 `Running(Simulation)` 만(B33 차단 첫 절반). 슬라이스 ⓪ 계약 실사(파일 거취 = Master 확인 1건 예상) ① Solution 도메인+API ② SyncSimulation ③ 예약 편집 UI ④ 마감. 수락 = 재시작 없는 반영 · 소속 표명 · 라이브 제외 음성 대조 · 발행 재현성 유지. **상세 = `tasks/TASK-158.md`** |
 
 - `담당`: `Human` / `AI` / `Role-*` / `(Role-* 인수자)`
 - `상태`: `Planned` / `In Progress` / `Review` / `Done`
