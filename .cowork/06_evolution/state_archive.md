@@ -1390,3 +1390,48 @@
 - **#126** (2026-08-02, 전반) — ②-b2 항목 0 엑스트라 관통(ADR-036). `extra_json` 층 관통 · `HOST_EXTRA_KEY` ports 이동 · 실환경 관통(큐 발산 관측 함정). 상세 = session_2026-08-02_001.md.
 - **#125** (2026-08-01) — ②-b1 거부·취소(ADR-034) + ADR-035 신설·승인 + 문답 체계 신설(field_knowledge_qa) + B24 종결. 게이트 = fleet 117+16 · vitest 182 · E2E 64 · 커밋 7건. 상세 = session_2026-08-01_00x.md.
 - **#124** (2026-08-01) — ②-a 시뮬레이션 IA 4섹션 + order-sim `GET /state` + 오더 시뮬 뷰 골격. E2E 잠복 공허 적발 · 회전 커서 굶주림 결함 적발. 게이트 = order-sim 30 · vitest 176 · E2E 64. 상세 = session_2026-08-01_00x.md.
+
+---
+
+## #134 마무리 하베스트 이관분 (R1)
+
+> `project_state.md`·`my_state.md` 가 최근 3세션(#132·#133·#134)만 본문 유지하도록, 초과 완료 서사를 여기로 옮긴다. 원문 SSOT = 각 세션 로그.
+
+### project_state 활성 Task 셀에서 이관 (#131 조각)
+
+〔직전 #131〕 **②-b2 제어 API 슬라이스 1+2** — IA-Q9 해소 · 지목형 취소 · 시작/정지/리셋(정지가 시계를 멈춘다) · 선재 결함 2건 동반 해소 · 신규 이월 B32.
+
+### project_state §다음 시작점 완료 블록 이관 (#127~#130)
+
+**✅ #127 결정 — ADR-039 플릿 정합(`SyncFleet`).** `InitFleet` 은 라이프사이클로 남고 정합은 `SyncFleet` 이 맡는다 · scope 4종 전체 스냅샷 + 해시 no-op · 스냅샷은 소속이지 가용성이 아니다 · 회수 · push 유지 · 역방향은 보고 · 적용 모드는 요청이 고른다(`DRAIN` 기본 | `QUIESCE`). 구현 = B12. 신규 이월 B28.
+
+**✅ #126 이 남긴 미검증 1건 — 종결(#127).** ⓐ `InitFleet declared robots applied=2`(선언이 어댑터 보고를 이긴다) · ⓒ 전 미션 `total_tasks=5`(6이 아니다, ADR-037) · ⓑ 는 결함 F1 로 종결.
+
+**#127 결함 2건** — F1(인테이크가 스텝을 안 봄 → `StepKind::action_capability()` 단일 출처로 해소, 양성 대조 실시) · F2(커미셔닝 폭발 반경 — 그 솔루션이 배정한 개체만 밀도록 해소, 재시도 경로는 `SyncFleet` 로 종결). 원문 상세 = session_2026-08-02_002.md.
+
+**✅ #128 완료 — B12 robots scope 구현(ADR-039 이행 + Amendment 2).** `SyncFleet` 이 섰고 기준정보 저장이 재시작 없이 플릿에 닿는다. 주인 키 필수 + 주인별 로스터/해시(⑨) · 회수 = 선언 회수(⑩). F2 나머지 절반 종결. 검증 = workspace 2001 · fleet 143 · 실환경 재시작 0회.
+
+**✅ #129 완료 — B29 슬라이스 1(취약점 처리 절차 + SBOM, ADR-040).** 감시가 0 에서 생겼다. 첫 실행 권고 10건 중 8건 해소 · 2건 판정. 게이트 비대칭(스케줄이 막고 PR 은 보고만).
+
+**✅ #129 후반 완료 — B29 슬라이스 2(전송 보안, ADR-041).** TLS 4표면 + B30 종결(gRPC mTLS) + 사이트 CA 발급기 + 평문 feature 격리. CI 가 `serve` feature 를 안 보고 있던 것 동반 수정.
+
+**✅ #130 완료 — TLS 실환경 관통 검증(ⓐ·ⓑ) + B31 ⓐ.** 검증이 결함 4건을 냈고 전건 해소(deploy/certs gitignore · 배너 스킴 · 클라 절차 문서 · 기본 로그 레벨). 관통 증거 = 스크립트 6/6 · SyncFleet 200 · 오더 발행 2 수용 2 · 브라우저 wss 렌더.
+
+**✅ #130 세 번째 — ②-b2 중 `StreamOrderStatus` + B25 완료.** 오더 상태가 폴링에서 푸시로. 스냅샷 먼저 · Lagged = 스냅샷 재전송 · `GetOrderStatus` 유지 · `OrderStatus.external_id` 신설. 실환경 오더 28건 관통 + 재연결 재동기화.
+
+### my_state 활성 Milestone 셀에서 이관 (#133 원문)
+
+**#133**: 5건 처리(승인 순서 5→3→2→1→4) + CI 정산. 〔구현〕 C 슬라이스 = `work_instruction` 넷째 스텝 + 판정 한 줄(음성 대조, ADR-037 Amendment) · B37 셸 절반 = Pretendard 실로드 + 상태바(지연·버전·시각) + 검색 드롭다운 · 관제 소소 2건 해소, 3-3 은 계약 부재 확정(B11·IA-Q6 자리). 〔계획〕 B35 → ADR-042(Proposed)+TASK-157(Master 재정의: "근본 원인은 재생 전에 프레임 전체를 전송" → 동영상·게임 리플레이·MCAP 수렴, 현장 실증 "rosbag2 몇십 GB". 조사 = docs/research/realtime_replay_architecture.md) · A 슬라이스 → ADR-043(Proposed)+TASK-158. 〔CI〕 실패 = fmt → `caf0c53` 치료 · 쿼터 소진 → 9/1 까지 전 푸시 `[skip ci]`. 게이트 = clippy 0 · fleet(serve) 182 · order-sim 45 · vitest 189 · E2E 66/66 · 커밋 8건 푸시.
+
+### my_state 오늘의 세션 Intent 표에서 이관 (#131·#130 행)
+
+- **#131** (2026-08-02) — ②-b2 제어 API 슬라이스 1+2: IA-Q9 종결 + 지목형 취소 + 시작/정지/리셋(시계 델타 누적) · reset 재시드 · 선재 결함 2건 해소 · B32~B34 신설. workspace 2022 · order-sim 45 · E2E 66/66 · 커밋 7건. 상세 = session_2026-08-02_006.md.
+- **#130** (2026-08-02) — TLS 실환경 관통 + B31 ⓐ + StreamOrderStatus/B25 + CI 예산 정책. 결함 4건 적발·해소. workspace 2020 · fleet(serve) 175. 상세 = session_2026-08-02_005.md.
+
+### my_state §다음 시작점 완료 블록 이관
+
+**〔완료됨 — #129〕 B29 슬라이스 1(취약점 절차·SBOM) · 슬라이스 2(TLS + B30)** · **〔완료됨 — #127〕 실환경 관통 검증(#126 미실시)** · **〔완료됨 — #128〕 B12 `SyncFleet` robots scope** · **〔완료됨 — #124 착수 시점 계획〕 TASK-066 슬라이스 ②** (범위 서술 원문은 git 이력 `my_state.md` 참조 — 슬라이스 ②-a·②-b1·②-b2 로 분할 완료됨).
+
+### project_state §다음 시작점 #131 완료 블록 이관 (요약 — 원문 SSOT = session_2026-08-02_006.md)
+
+**✅ #131 슬라이스 1 — 제어 API(IA-Q9 + 지목형 취소).** 착수 순서가 실사로 뒤집힘(`PackRef` 벽 4개) · IA-Q9 답 = Developer/Administrator · 401/403 분리 게이트 한 곳 · `OrderWithdrawer` 단일 경로 · 낙관 갱신 없음 · `CancelOrder accepted` 상수 참 발견(→ B32) · 선재 결함 2건(`robots.spec.ts` stale · 감사 IP 가드 죽음) 해소. **✅ #131 슬라이스 2 — 시작/정지/리셋.** 정지가 성립하도록 시계를 델타 누적으로 · 취소 인젝터 동일 시계 · reset = 재시드(외부 id 제외) · `RunControl` 분리 · 실행 칩과 연결 칩 분리. 게이트 = workspace 2022 · order-sim 45 · E2E 66/66.
