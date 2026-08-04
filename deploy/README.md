@@ -176,6 +176,11 @@ whenever the fleet is idle; the second sim robot starts low on battery, so the
 fleet-managed charge cycle (dock approach → `Charging` station) also shows up
 on its own.
 
+`FLEET_MAX_LIVE_ORDERS` (기본 200) sizes the live-order intake guard
+(ADR-034 `QueueOverflow` → ADR-043 ⑥ 승격): 로봇 수보다 작은 가드는 정상
+부하를 거부한다 — 300대급이면 로봇 수 × 2 안팎으로. 기동 배너의
+`order intake: up to N live orders` 가 적용값을 말한다.
+
 ### Order Simulation server (TASK-066 ①·②-a)
 
 The Fleet always listens for orders on the gRPC `OrderService`
@@ -191,6 +196,18 @@ FLEET_GRPC_URL=http://127.0.0.1:51061 \
 ORDER_SIM_RATE=1 \
 cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin order-sim-serve
 ```
+
+**시나리오의 집은 이제 Solution DB 다 (ADR-043, TASK-158).** 위의
+`ORDER_SIM_SCHEDULE`/`ORDER_SIM_RATE`/`ORDER_SIM_SEED`/`ORDER_SIM_CANCEL_RATE`
+는 **미소속 폴백**이다 — Solution 없이 단독 데모를 돌릴 때만 쓰인다. 정식
+경로는: 오더 시뮬 뷰(또는 `/simulation-jobs` API)에서 예약을 편집하면 저장이
+`SyncSimulation`(gRPC, `ORDER_SIM_GRPC_ADDR` 기본 `0.0.0.0:51081`)으로 밀려
+**재시작 없이 다음 발행 판정부터** 선다. Solution 쪽은 `ORDER_SIM_GRPC_URL`
+(예: `http://127.0.0.1:51081`)로 시뮬레이터를 가리키고, push 는
+`Running(Simulation)` 솔루션에만 간다(B33). `ORDER_SIM_SCHEDULE` 을 아예 빼면
+빈 채로 떠서 배너가 `waiting for SyncSimulation` 을 말한다. 재시도는
+`POST /solutions/{id}/sync-simulation`, 발행 저널과 `/state` 에는 시나리오
+`snapshot_hash` 가 실린다(재현 = seed + hash).
 
 Its unit is a **reservation**, not a global period: a real site has one
 publishing rule per source station, each with that station's own work cycle
