@@ -6,7 +6,7 @@
 | 관련 Milestone | MS-007 (Solution Client — 관제) · Fleet 서버 동반 |
 | 관련 ADR | **ADR-042** (되감기는 다운로드가 아니라 재생기다) · ADR-026 (sans-IO) |
 | 담당 | Forge(서버) + Lux(클라) |
-| 상태 | **In Progress (#134 — ①·② 완료 · ⓪ 보류 · 다음 = ③ 클라 재생기)** |
+| 상태 | **Done (#134 — ①·②·③·④ 완료, ⓪ 은 진단 정정으로 보류·독립 이월. ADR-042 Accepted)** |
 | 의존 | ADR-042 · 이월 B35(발원) · B10(파일 자산/배포 형상 — 보존 정책 공유) |
 | 발원 | #132 Master 실화면 — *"몇 대 없는데 되감기 누르면 반응이 5초 뒤에 와, 못쓸 수준"* (실측 351 MB · 8.08초) |
 
@@ -63,8 +63,9 @@
   세그먼트로 읽게 될 때 함께.
 - 게이트 실적: 단위 4종(회전·왕복·보존 안전·입양) + fleet(serve) **186**/0 + clippy 0 ·
   fmt 클린 + **실기동**(배너 · 15 s 회전 4회 · MCAP 매직 · 강제 종료→재기동 입양).
-  R1 해소(mcap 0.25 + zstd, Windows 빌드 그린). ⚠ Foxglove Studio 육안 1회는 **Master
-  확인 대기**(공식 mcap 크레이트 리더로 왕복 검증은 완료).
+  R1 해소(mcap 0.25 + zstd, Windows 빌드 그린). **Foxglove 육안 ✅ (#134 Master)** —
+  `rewind-1785843506193.mcap` 이 Topics `Frame` 5.07 Hz · 72건 · start 43.4/end 57.6 으로
+  열림(manifest 값과 자릿수까지 일치, 5.07 Hz = 72÷14.2 s = 틱 200 ms 정합).
 
 **② 재생 API — 시킹은 서버가 한다 — ✅ 완료 (#134)**
 - `replay.rs` 신설 + 라우터 2경로: `GET /rewind/manifest`(세그먼트 구간·건수·**run 인덱스** —
@@ -82,14 +83,26 @@
   fmt 클린 + openapi 재생성·클라 코드젠(tsc 0 · vitest 189) + **실기동**(① 세그먼트 4개
   manifest · sim 29 s 창 26건 시킹 · gzip 협상 · 401 게이트).
 
-**③ 클라 재생기 전환**
-- `enterRewind` = manifest 요청만(즉각 진입). 재생/스크럽 = `window` 요청 + 인접 창 프리페치. `fleetRewind.ts` 의 "전체 프레임 배열" 전제를 창 버퍼로 교체.
-- 표시 표면(`displayRobots/…`) 소비 계약 불변 — 재생기가 창을 채우는 방식만 바뀐다.
-- 타임라인 바는 manifest 요약으로 그린다(프레임 전량 불요).
-- 게이트: vitest + E2E(스크럽·라이브 복귀·창 경계) + **실환경 실측: 진입 1초 이내 · 스크럽 반응 즉각 · 총 전송량이 재생한 구간에만 비례.**
+**③ 클라 재생기 전환 — ✅ 완료 (#134)**
+- `enterRewind` = **manifest 한 장**(`rewindEntered` 가 타임라인·헤드를 프레임 없이 세운다 —
+  진입의 재료는 녹화의 모양이다). 재생/스크럽 = FleetView 프리페치 효과가 헤드 주변 창을
+  당겨 버퍼 통째 교체(`at = head−5s`, span = manifest 계약값, 같은 시작점 재요청 키 차단 —
+  녹화 공백 무한 재요청 방지). 타임라인 = **최신 run 만**(`timelineFromManifest` — sim 반복
+  축은 섞을 수 없다). 빈 창 = 오류가 아니라 사실. 표시 표면 소비 계약 불변.
+- **구 `/rewind` 소거 완료**(핸들러·라우트·openapi·`RewindResponse` — **404 가드 테스트**로
+  351 MB 요청이 계약에서 표현 불가) + **Redis MAXLEN = 세그먼트 2×**(열린 꼬리만) +
+  `REWIND_WINDOW_MIN` 설정 시 기동 거부(조용한 무시 금지, #113).
+- 게이트 실적: vitest **192**(+3) · eslint 0 error · E2E **66/66**(모킹 = manifest/window
+  2분기) · fleet(serve) **193**/0 · **실환경 브라우저 실측**(아래 ④).
 
-**④ 마감 — 문서·이월 정리**
-- ADR-042 Accepted 전환 · `deploy/README.md` 녹화/보존 절차 · B35 종결 · B10 에 디스크 사용 관측 기록.
+**④ 마감 — ✅ 완료 (#134)**
+- **수락 실측(실스택 브라우저 — vite + fleet TLS + Redis + 실세그먼트)**:
+  진입 **114 ms**(기준 1초, 종전 8,080 ms) · 진입+스크럽 총 전송 **278 KB**(종전 351 MB,
+  manifest 1.5 KB + 창 2개) · 스크럽 = 창 1회 페치 · 라이브 복귀 정상 · zstd 협상 실동작.
+- **8h+ 녹화 실측 근거**: 60 s 세그먼트 ≈ 20–22.5 KB(데모 부하 2로봇+패트롤) → **~1.3 MB/h**,
+  24 h ≈ ~30 MB. 적체 만석(#132급 100 KB 프레임) 가정도 zstd ~20:1 → ~18 MB/h.
+- ADR-042 **Accepted** 전환 · `deploy/README.md` §Live Rewind 재작성 · B35 종결 ·
+  B10 에 디스크 관측 기록.
 
 ## 수락 기준 (Master #132 지적의 반증)
 
