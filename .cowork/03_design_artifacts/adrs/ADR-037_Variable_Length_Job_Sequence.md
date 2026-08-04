@@ -133,6 +133,22 @@ Accepted
 
 ---
 
+## Amendment (2026-08-04, #133) — `work_instruction` 스텝: 판정만 먼저
+
+**작업지시서는 Capability 로 판정한다**(Master #132 — *"괜히 기준정보와 Capability 를 만든 게 아니다"*).
+`StepKind::WorkInstruction` 을 넷째 어휘로 추가한다.
+
+- **어휘**: `work_instruction` — 본문 ④의 규칙(표준어가 있으면 그것을 쓴다)의 연장이다.
+  VDA5050 에는 이 액션의 표준어가 **없고**, 표준은 제조사 특화 액션을 허용한다.
+  capability id (`work_instruction_execution`, ADR-038 카탈로그 선재)와 짝을 맞춘다.
+- **판정**: `StepKind::action_capability()` 한 줄이 단일 출처(#127 구조 그대로) —
+  인테이크는 `NoCapableRobot` 으로 거부하고, 배정은 태스크에 실린 같은 능력을 읽는다.
+  이송만 되는 플릿은 작업지시서 오더를 **수용하지 않는다**(방치가 아니라 거부).
+- **범위 밖 유지**: 팩 id 참조(`OrderStep` 셋째 필드 = 파라미터 바인딩 계약)와
+  전달 경로(`FetchWorkInstructionPack`)는 **MS-008** — 판정은 지금, 전달은 그때.
+
+---
+
 ## 관련 문서
 
 - ADR-036 — 오더 엑스트라(같은 오더에 사는 **반대 성질**의 슬롯: 불투명 vs 타입)
