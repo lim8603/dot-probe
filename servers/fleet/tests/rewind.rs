@@ -52,10 +52,19 @@ fn access_token() -> String {
     .expect("encode")
 }
 
-/// Serve the router on an ephemeral port with the given stream.
-async fn serve_router(stream: Option<Arc<dyn EventStream>>) -> u16 {
+/// Serve the router on an ephemeral port with the given stream and segment
+/// directory.
+async fn serve_router(
+    stream: Option<Arc<dyn EventStream>>,
+    rewind_dir: Option<std::path::PathBuf>,
+) -> u16 {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
-    let app = ws_router(updates, Arc::new(WsAuth::from_secret(SECRET)), stream);
+    let app = ws_router(
+        updates,
+        Arc::new(WsAuth::from_secret(SECRET)),
+        stream,
+        rewind_dir,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");
@@ -114,7 +123,7 @@ async fn preloaded_stream() -> Arc<dyn EventStream> {
 /// first, and the window bounds actually bound.
 #[tokio::test]
 async fn an_authenticated_window_read_returns_entries() {
-    let port = serve_router(Some(preloaded_stream().await)).await;
+    let port = serve_router(Some(preloaded_stream().await), None).await;
     let token = access_token();
 
     let (status, body) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&token)).await;
@@ -142,7 +151,7 @@ async fn an_authenticated_window_read_returns_entries() {
 /// Same gate as `/ws`: no token, garbage, or a refresh token are all 401.
 #[tokio::test]
 async fn the_bearer_gate_refuses_bad_credentials() {
-    let port = serve_router(Some(preloaded_stream().await)).await;
+    let port = serve_router(Some(preloaded_stream().await), None).await;
 
     let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", None).await;
     assert_eq!(status, 401);
@@ -173,9 +182,166 @@ async fn the_bearer_gate_refuses_bad_credentials() {
 /// that would read as "nothing happened".
 #[tokio::test]
 async fn no_stream_answers_service_unavailable() {
-    let port = serve_router(None).await;
+    let port = serve_router(None, None).await;
     let (status, _) = http_get(port, "/rewind?from_ms=0&to_ms=1000", Some(&access_token())).await;
     assert_eq!(status, 503);
+}
+
+/// Fresh scratch dir holding two sealed segments (sim 100.0–100.5 s /
+/// 102–103 s) — cleaned at the start, panic-safe (A10). Sim times are spaced
+/// in whole seconds because `span_secs` is the window unit.
+fn segment_dir(tag: &str) -> std::path::PathBuf {
+    use probe_fleet_server::recorder::{RecorderConfig, SegmentRecorder};
+    let dir = std::env::temp_dir().join(format!("probe-rewind-http-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut rec = SegmentRecorder::new(RecorderConfig {
+        dir: dir.clone(),
+        segment_ms: 1_000,
+        retention_ms: u64::MAX,
+    })
+    .expect("recorder");
+    rec.append(
+        &[
+            StreamEvent::new(
+                100_000,
+                REWIND_FRAME_KIND,
+                r#"{"sim_time_ms":100000,"robots":[]}"#,
+            ),
+            StreamEvent::new(100_500, "MissionStarted", r#"{"type":"MissionStarted"}"#),
+        ],
+        1_000,
+    )
+    .expect("segment 1");
+    // Wall crosses the rotation boundary — the first segment seals.
+    rec.append(
+        &[
+            StreamEvent::new(
+                102_000,
+                REWIND_FRAME_KIND,
+                r#"{"sim_time_ms":102000,"robots":[]}"#,
+            ),
+            StreamEvent::new(
+                103_000,
+                REWIND_FRAME_KIND,
+                r#"{"sim_time_ms":103000,"robots":[]}"#,
+            ),
+        ],
+        2_100,
+    )
+    .expect("segment 2");
+    rec.close_segment().expect("seal");
+    dir
+}
+
+/// `GET /rewind/manifest` over the socket: both sealed segments with their
+/// ranges, one run, and the live-tail flag mirroring the stream config.
+#[tokio::test]
+async fn the_manifest_lists_sealed_segments() {
+    let port = serve_router(
+        Some(preloaded_stream().await),
+        Some(segment_dir("manifest")),
+    )
+    .await;
+
+    let (status, body) = http_get(port, "/rewind/manifest", Some(&access_token())).await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json body");
+    let segments = parsed["segments"].as_array().expect("segments");
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0]["sim_from_ms"], 100_000);
+    assert_eq!(segments[0]["sim_to_ms"], 100_500);
+    assert_eq!(segments[1]["sim_from_ms"], 102_000);
+    assert_eq!(segments[1]["sim_to_ms"], 103_000);
+    assert_eq!(segments[0]["run"], 0);
+    assert_eq!(segments[1]["run"], 0);
+    assert_eq!(segments[0]["seekable"], true);
+    assert_eq!(parsed["has_live_tail"], true);
+    assert!(parsed["max_span_secs"].as_u64().expect("max span") > 0);
+}
+
+/// `GET /rewind/window`: a head inside the sealed history returns only that
+/// span; a head past it stitches the live tail (the event stream) on — the
+/// closed/open seam of ADR-042.
+#[tokio::test]
+async fn a_window_reads_sealed_history_and_stitches_the_live_tail() {
+    // Stream = the run's live tail, continuing past the sealed sim 103 s.
+    let stream = MemoryStream::new();
+    stream
+        .publish(&[
+            StreamEvent::new(
+                103_500,
+                REWIND_FRAME_KIND,
+                r#"{"sim_time_ms":103500,"robots":[]}"#,
+            ),
+            StreamEvent::new(
+                110_000,
+                REWIND_FRAME_KIND,
+                r#"{"sim_time_ms":110000,"robots":[]}"#,
+            ),
+        ])
+        .await
+        .expect("preload tail");
+    let port = serve_router(Some(Arc::new(stream)), Some(segment_dir("window"))).await;
+    let token = access_token();
+
+    // Head inside sealed history: [100.4 s, 102.4 s] — the joint is crossed,
+    // the head bound holds, and the tail (from 103.5 s) stays out.
+    let (status, body) = http_get(
+        port,
+        "/rewind/window?at_ms=100400&span_secs=2",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let sims: Vec<u64> = parsed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["sim_time_ms"].as_u64().expect("sim"))
+        .collect();
+    assert_eq!(
+        sims,
+        vec![100_500, 102_000],
+        "before-head and tail stay out"
+    );
+    assert_eq!(parsed["truncated"], false);
+
+    // Head reaching past the sealed end: [102.5 s, 104.5 s] — sealed 103 s,
+    // then the stream tail's 103.5 s; its 110 s is past the window.
+    let (status, body) = http_get(
+        port,
+        "/rewind/window?at_ms=102500&span_secs=2",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let sims: Vec<u64> = parsed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["sim_time_ms"].as_u64().expect("sim"))
+        .collect();
+    assert_eq!(
+        sims,
+        vec![103_000, 103_500],
+        "sealed end then the live tail"
+    );
+}
+
+/// Recording not configured = the replay surface says so on both routes.
+#[tokio::test]
+async fn no_recording_answers_service_unavailable_on_replay_routes() {
+    let port = serve_router(Some(preloaded_stream().await), None).await;
+    let token = access_token();
+    let (status, _) = http_get(port, "/rewind/manifest", Some(&token)).await;
+    assert_eq!(status, 503);
+    let (status, _) = http_get(port, "/rewind/window?at_ms=0", Some(&token)).await;
+    assert_eq!(status, 503);
+    // And the bearer gate holds on the new routes too.
+    let (status, _) = http_get(port, "/rewind/manifest", None).await;
+    assert_eq!(status, 401);
 }
 
 /// The console fetches `/rewind` cross-origin (vite / Solution host ≠ fleet
@@ -183,7 +349,7 @@ async fn no_stream_answers_service_unavailable() {
 /// preflight must be answered — the WS handshake dodges CORS, this does not.
 #[tokio::test]
 async fn cross_origin_fetch_is_allowed() {
-    let port = serve_router(Some(preloaded_stream().await)).await;
+    let port = serve_router(Some(preloaded_stream().await), None).await;
 
     let get = http_raw(
         port,

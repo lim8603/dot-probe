@@ -27,6 +27,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rewind/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
+         * @description The timeline bar's material: closed-segment ranges and counts, no frames.
+         *     Same bearer credential as `/rewind`.
+         */
+        get: operations["rewind_manifest_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rewind/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /rewind/window` — the frames covering one playback head (ADR-042 ②).
+         * @description The server seeks: the segment's summary chunk index picks the chunks that
+         *     cover `at_ms`, only those are decompressed, and the transfer scales with
+         *     the span watched — never with recording length. Same bearer credential as
+         *     `/rewind`.
+         */
+        get: operations["rewind_window_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -207,6 +251,26 @@ export interface components {
              */
             sim_time_ms: number;
         };
+        /** @description Response of `GET /rewind/manifest` — the recording's shape, not its bytes. */
+        RewindManifest: {
+            /**
+             * Format: int32
+             * @description Span (seconds) a `window` request gets when it names none.
+             */
+            default_span_secs: number;
+            /**
+             * @description Whether a live tail exists past the last closed segment (the open
+             *     segment's span, served from the event stream).
+             */
+            has_live_tail: boolean;
+            /**
+             * Format: int32
+             * @description Largest span (seconds) a `window` request may name.
+             */
+            max_span_secs: number;
+            /** @description Closed segments, oldest first (wall order). */
+            segments: components["schemas"]["RewindSegment"][];
+        };
         /**
          * @description Response of `GET /rewind?from_ms&to_ms` — the recent window the event
          *     stream still holds, oldest first.
@@ -217,6 +281,64 @@ export interface components {
              *     first, capped at the request's `limit`.
              */
             entries: components["schemas"]["RewindEntry"][];
+        };
+        /**
+         * @description One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
+         *     console's timeline bar is drawn from these ranges, no frames needed.
+         */
+        RewindSegment: {
+            /**
+             * Format: int64
+             * @description Entries recorded in this segment.
+             */
+            entries: number;
+            /** @description Segment file name (opaque id; also what an operator opens in Foxglove). */
+            file: string;
+            /**
+             * Format: int32
+             * @description Recording run this segment belongs to (0-based, wall order). The sim
+             *     clock restarts with the server, so sim ranges repeat across runs — a
+             *     window request is resolved within the **latest** run that covers it.
+             */
+            run: number;
+            /**
+             * @description Whether the segment carries a summary index (chunk-seekable). A crash
+             *     leftover adopted without one is still replayable, just linearly.
+             */
+            seekable: boolean;
+            /**
+             * Format: int64
+             * @description First entry's sim time (ms) held by this segment.
+             */
+            sim_from_ms: number;
+            /**
+             * Format: int64
+             * @description Last entry's sim time (ms) held by this segment.
+             */
+            sim_to_ms: number;
+            /**
+             * Format: int64
+             * @description Wall-clock ms when the segment was opened (from the file name).
+             */
+            wall_start_ms: number;
+        };
+        /**
+         * @description Response of `GET /rewind/window?at_ms&span_secs` — the frames and events
+         *     covering the playback head, and nothing else (ADR-042: transfer scales
+         *     with what is watched, never with how long the site has been up).
+         */
+        RewindWindow: {
+            /**
+             * @description Entries whose `sim_time_ms` falls in `[at_ms, at_ms + span]`, oldest
+             *     first.
+             */
+            entries: components["schemas"]["RewindEntry"][];
+            /**
+             * @description True when the byte budget cut the window short — the client should ask
+             *     again from the last entry it got instead of assuming full coverage
+             *     (silent truncation reads as "nothing happened after this").
+             */
+            truncated: boolean;
         };
         /** @description One robot's live state in a fanout update (`fleet.robots.positions`). */
         RobotLive: {
@@ -362,6 +484,79 @@ export interface operations {
                 content?: never;
             };
             /** @description No event stream configured (`REDIS_URL` unset) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rewind_manifest_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closed segments (wall order) plus whether a live tail exists past the last one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewindManifest"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rewind recording not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rewind_window_doc: {
+        parameters: {
+            query: {
+                /** @description Playback head (sim ms, inclusive window start) */
+                at_ms: number;
+                /** @description Window length in seconds; clamped to the manifest's `max_span_secs`, absent = `default_span_secs` */
+                span_secs?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewindWindow"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rewind recording not configured */
             503: {
                 headers: {
                     [name: string]: unknown;

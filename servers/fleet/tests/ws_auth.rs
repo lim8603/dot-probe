@@ -71,7 +71,12 @@ fn token(token_type: &'static str, ttl_secs: i64) -> String {
 /// test can push frames through.
 async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
-    let app = ws_router(updates.clone(), Arc::new(WsAuth::from_secret(SECRET)), None);
+    let app = ws_router(
+        updates.clone(),
+        Arc::new(WsAuth::from_secret(SECRET)),
+        None,
+        None,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");

@@ -55,6 +55,11 @@ probe-event-stream-redis = { path = "../../plugins/adapters/eventstream/probe-ev
 # no second implementation to abstract over — it is a serve-edge sink like the
 # WebSocket fanout, not a swappable driver like Redis.
 mcap = { workspace = true, optional = true }
+# Response compression on the replay reads (ADR-042 ②) — the same structural
+# move as zstd in storage: repeated full-frame JSON compresses ~20:1, so the
+# window transfer is priced by its span, not by frame verbosity. Already in
+# the tree transitively; this only turns its compression features on.
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-zstd"], optional = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService + WebSocket fanout (needs protoc) and
@@ -73,6 +78,7 @@ serve = [
     "dep:probe-event-stream",
     "dep:probe-event-stream-redis",
     "dep:mcap",
+    "dep:tower-http",
     "dep:probe-tls",
     "dep:anyhow",
 ]

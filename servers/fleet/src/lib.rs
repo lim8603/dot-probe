@@ -33,6 +33,8 @@ pub mod order;
 pub mod order_manager;
 #[cfg(feature = "serve")]
 pub mod recorder;
+#[cfg(feature = "serve")]
+pub mod replay;
 pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;

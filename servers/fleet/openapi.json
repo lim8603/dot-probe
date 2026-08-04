@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003); `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042).",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -67,6 +67,82 @@
           },
           "503": {
             "description": "No event stream configured (`REDIS_URL` unset)"
+          }
+        }
+      }
+    },
+    "/rewind/manifest": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /rewind/manifest` — the recording's shape (ADR-042 ②).",
+        "description": "The timeline bar's material: closed-segment ranges and counts, no frames.\nSame bearer credential as `/rewind`.",
+        "operationId": "rewind_manifest_doc",
+        "responses": {
+          "200": {
+            "description": "Closed segments (wall order) plus whether a live tail exists past the last one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewindManifest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Rewind recording not configured"
+          }
+        }
+      }
+    },
+    "/rewind/window": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /rewind/window` — the frames covering one playback head (ADR-042 ②).",
+        "description": "The server seeks: the segment's summary chunk index picks the chunks that\ncover `at_ms`, only those are decompressed, and the transfer scales with\nthe span watched — never with recording length. Same bearer credential as\n`/rewind`.",
+        "operationId": "rewind_window_doc",
+        "parameters": [
+          {
+            "name": "at_ms",
+            "in": "query",
+            "description": "Playback head (sim ms, inclusive window start)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "span_secs",
+            "in": "query",
+            "description": "Window length in seconds; clamped to the manifest's `max_span_secs`, absent = `default_span_secs`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewindWindow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Rewind recording not configured"
           }
         }
       }
@@ -373,6 +449,41 @@
           }
         }
       },
+      "RewindManifest": {
+        "type": "object",
+        "description": "Response of `GET /rewind/manifest` — the recording's shape, not its bytes.",
+        "required": [
+          "segments",
+          "has_live_tail",
+          "default_span_secs",
+          "max_span_secs"
+        ],
+        "properties": {
+          "default_span_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Span (seconds) a `window` request gets when it names none.",
+            "minimum": 0
+          },
+          "has_live_tail": {
+            "type": "boolean",
+            "description": "Whether a live tail exists past the last closed segment (the open\nsegment's span, served from the event stream)."
+          },
+          "max_span_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Largest span (seconds) a `window` request may name.",
+            "minimum": 0
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RewindSegment"
+            },
+            "description": "Closed segments, oldest first (wall order)."
+          }
+        }
+      },
       "RewindResponse": {
         "type": "object",
         "description": "Response of `GET /rewind?from_ms&to_ms` — the recent window the event\nstream still holds, oldest first.",
@@ -386,6 +497,80 @@
               "$ref": "#/components/schemas/RewindEntry"
             },
             "description": "Entries whose `sim_time_ms` falls in the requested window, oldest\nfirst, capped at the request's `limit`."
+          }
+        }
+      },
+      "RewindSegment": {
+        "type": "object",
+        "description": "One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the\nconsole's timeline bar is drawn from these ranges, no frames needed.",
+        "required": [
+          "file",
+          "wall_start_ms",
+          "sim_from_ms",
+          "sim_to_ms",
+          "entries",
+          "seekable",
+          "run"
+        ],
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries recorded in this segment.",
+            "minimum": 0
+          },
+          "file": {
+            "type": "string",
+            "description": "Segment file name (opaque id; also what an operator opens in Foxglove)."
+          },
+          "run": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Recording run this segment belongs to (0-based, wall order). The sim\nclock restarts with the server, so sim ranges repeat across runs — a\nwindow request is resolved within the **latest** run that covers it.",
+            "minimum": 0
+          },
+          "seekable": {
+            "type": "boolean",
+            "description": "Whether the segment carries a summary index (chunk-seekable). A crash\nleftover adopted without one is still replayable, just linearly."
+          },
+          "sim_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "First entry's sim time (ms) held by this segment.",
+            "minimum": 0
+          },
+          "sim_to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last entry's sim time (ms) held by this segment.",
+            "minimum": 0
+          },
+          "wall_start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock ms when the segment was opened (from the file name).",
+            "minimum": 0
+          }
+        }
+      },
+      "RewindWindow": {
+        "type": "object",
+        "description": "Response of `GET /rewind/window?at_ms&span_secs` — the frames and events\ncovering the playback head, and nothing else (ADR-042: transfer scales\nwith what is watched, never with how long the site has been up).",
+        "required": [
+          "entries",
+          "truncated"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RewindEntry"
+            },
+            "description": "Entries whose `sim_time_ms` falls in `[at_ms, at_ms + span]`, oldest\nfirst."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the byte budget cut the window short — the client should ask\nagain from the last entry it got instead of assuming full coverage\n(silent truncation reads as \"nothing happened after this\")."
           }
         }
       },

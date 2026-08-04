@@ -45,16 +45,68 @@ use crate::wire;
 #[allow(dead_code, clippy::unused_unit)]
 fn rewind_doc() {}
 
+/// `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
+///
+/// The timeline bar's material: closed-segment ranges and counts, no frames.
+/// Same bearer credential as `/rewind`.
+#[utoipa::path(
+    get,
+    path = "/rewind/manifest",
+    responses(
+        (
+            status = 200,
+            description = "Closed segments (wall order) plus whether a live \
+                           tail exists past the last one.",
+            body = wire::RewindManifest
+        ),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Rewind recording not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn rewind_manifest_doc() {}
+
+/// `GET /rewind/window` — the frames covering one playback head (ADR-042 ②).
+///
+/// The server seeks: the segment's summary chunk index picks the chunks that
+/// cover `at_ms`, only those are decompressed, and the transfer scales with
+/// the span watched — never with recording length. Same bearer credential as
+/// `/rewind`.
+#[utoipa::path(
+    get,
+    path = "/rewind/window",
+    params(
+        ("at_ms" = u64, Query, description = "Playback head (sim ms, inclusive window start)"),
+        (
+            "span_secs" = Option<u32>,
+            Query,
+            description = "Window length in seconds; clamped to the manifest's `max_span_secs`, absent = `default_span_secs`"
+        )
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Entries in `[at_ms, at_ms + span]`, oldest first. \
+                           `truncated` = the byte budget cut the window short.",
+            body = wire::RewindWindow
+        ),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Rewind recording not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn rewind_window_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
-/// plus the Live-Rewind REST read.
+/// plus the Live-Rewind REST reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind` reads the recent Live-Rewind window back out of the bounded event stream (ADR-003); `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042).",
         version = "0.1.0"
     ),
-    paths(rewind_doc),
+    paths(rewind_doc, rewind_manifest_doc, rewind_window_doc),
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
@@ -66,7 +118,10 @@ fn rewind_doc() {}
         wire::ZoneLive,
         wire::ChargerLive,
         wire::RewindEntry,
-        wire::RewindResponse
+        wire::RewindResponse,
+        wire::RewindSegment,
+        wire::RewindManifest,
+        wire::RewindWindow
     ))
 )]
 pub struct ApiDoc;
@@ -92,16 +147,21 @@ mod tests {
             "ChargerLive",
             "RewindEntry",
             "RewindResponse",
+            "RewindSegment",
+            "RewindManifest",
+            "RewindWindow",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }
 
-    /// The rewind read is part of the exported contract.
+    /// The rewind reads are part of the exported contract.
     #[test]
     fn the_rewind_path_is_documented() {
         let doc = ApiDoc::openapi();
-        assert!(doc.paths.paths.contains_key("/rewind"), "/rewind missing");
+        for path in ["/rewind", "/rewind/manifest", "/rewind/window"] {
+            assert!(doc.paths.paths.contains_key(path), "{path} missing");
+        }
     }
 
     /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a

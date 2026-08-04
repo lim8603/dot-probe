@@ -523,6 +523,57 @@ pub struct RewindResponse {
     pub entries: Vec<RewindEntry>,
 }
 
+/// One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
+/// console's timeline bar is drawn from these ranges, no frames needed.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindSegment {
+    /// Segment file name (opaque id; also what an operator opens in Foxglove).
+    pub file: String,
+    /// Wall-clock ms when the segment was opened (from the file name).
+    pub wall_start_ms: u64,
+    /// First entry's sim time (ms) held by this segment.
+    pub sim_from_ms: u64,
+    /// Last entry's sim time (ms) held by this segment.
+    pub sim_to_ms: u64,
+    /// Entries recorded in this segment.
+    pub entries: u64,
+    /// Whether the segment carries a summary index (chunk-seekable). A crash
+    /// leftover adopted without one is still replayable, just linearly.
+    pub seekable: bool,
+    /// Recording run this segment belongs to (0-based, wall order). The sim
+    /// clock restarts with the server, so sim ranges repeat across runs — a
+    /// window request is resolved within the **latest** run that covers it.
+    pub run: u32,
+}
+
+/// Response of `GET /rewind/manifest` — the recording's shape, not its bytes.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindManifest {
+    /// Closed segments, oldest first (wall order).
+    pub segments: Vec<RewindSegment>,
+    /// Whether a live tail exists past the last closed segment (the open
+    /// segment's span, served from the event stream).
+    pub has_live_tail: bool,
+    /// Span (seconds) a `window` request gets when it names none.
+    pub default_span_secs: u32,
+    /// Largest span (seconds) a `window` request may name.
+    pub max_span_secs: u32,
+}
+
+/// Response of `GET /rewind/window?at_ms&span_secs` — the frames and events
+/// covering the playback head, and nothing else (ADR-042: transfer scales
+/// with what is watched, never with how long the site has been up).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindWindow {
+    /// Entries whose `sim_time_ms` falls in `[at_ms, at_ms + span]`, oldest
+    /// first.
+    pub entries: Vec<RewindEntry>,
+    /// True when the byte budget cut the window short — the client should ask
+    /// again from the last entry it got instead of assuming full coverage
+    /// (silent truncation reads as "nothing happened after this").
+    pub truncated: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

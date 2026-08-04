@@ -1336,36 +1336,61 @@ use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until}
 /// is MAXLEN-bounded, so this is a transfer-size guard, not a window policy —
 /// a client wanting more pages by narrowing the time range.
 const REWIND_MAX_ENTRIES: usize = 20_000;
+/// `/rewind/window` span when the request names none (seconds).
+const REWIND_WINDOW_DEFAULT_SPAN_SECS: u32 = 30;
+/// Largest `/rewind/window` span a request may name (seconds).
+const REWIND_WINDOW_MAX_SPAN_SECS: u32 = 120;
+/// Payload-byte budget of one `/rewind/window` response (pre-compression).
+/// The response says when this cut the window short (`truncated`) — the byte
+/// cap the legacy `/rewind` never had (#132: 351 MB in one response).
+const REWIND_WINDOW_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// Router state for `/ws` + `/rewind`: the fanout source, the token verifier,
-/// and the read side of the event stream (`None` = rewind not configured).
+/// Router state for `/ws` + `/rewind*`: the fanout source, the token verifier,
+/// the read side of the event stream (`None` = no live tail), and the segment
+/// directory (`None` = recording disabled — the replay surface answers 503).
 #[derive(Clone)]
 struct WsState {
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
+    rewind_dir: Option<std::path::PathBuf>,
 }
 
-/// Build the axum router exposing `GET /ws` (the fanout endpoint) and
-/// `GET /rewind` (the Live-Rewind window read, ADR-003).
+/// Build the axum router exposing `GET /ws` (the fanout endpoint), the legacy
+/// `GET /rewind` stream read (ADR-003 — retired in TASK-157 ③ with its only
+/// caller), and the segment-replay reads `GET /rewind/manifest` +
+/// `GET /rewind/window` (ADR-042 ②).
 ///
 /// `auth` verifies every handshake and every rewind request (ADR-029). It is a
 /// required argument rather than an `Option`, so there is no code path —
-/// production or test — that serves either surface unauthenticated. `stream`
+/// production or test — that serves any surface unauthenticated. `stream`
 /// is the same event stream the tick loop publishes to; without one, `/rewind`
-/// answers 503.
+/// answers 503 and windows have no live tail. Responses are
+/// compression-negotiated (gzip/zstd): repeated full-frame JSON shrinks ~20:1,
+/// the transport-side twin of the recorder's chunk compression.
 pub fn ws_router(
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
+    rewind_dir: Option<std::path::PathBuf>,
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
         .route("/rewind", get(rewind_handler).options(rewind_preflight))
+        .route(
+            "/rewind/manifest",
+            get(rewind_manifest_handler).options(rewind_preflight),
+        )
+        .route(
+            "/rewind/window",
+            get(rewind_window_handler).options(rewind_preflight),
+        )
+        .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
             updates,
             auth,
             stream,
+            rewind_dir,
         })
 }
 
@@ -1455,6 +1480,171 @@ async fn rewind_handler(
     }
 }
 
+/// Bearer-check a replay request and hand back the segment directory, or the
+/// finished refusal response.
+fn replay_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::PathBuf, AxumResponse> {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/rewind replay refused: {e}");
+        return Err(with_cors(
+            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
+        ));
+    }
+    state.rewind_dir.clone().ok_or_else(|| {
+        with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "rewind unavailable: recording not configured",
+            )
+                .into_response(),
+        )
+    })
+}
+
+/// Serve `GET /rewind/manifest` (ADR-042 ②): the recording's shape — closed
+/// segments and whether a live tail continues past them. Scanning reads each
+/// file's footer only, so this stays cheap at full retention (hundreds of
+/// segments).
+async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let dir = match replay_gate(&state, &headers) {
+        Ok(dir) => dir,
+        Err(refused) => return refused,
+    };
+    let segments = match tokio::task::spawn_blocking(move || crate::replay::scan(&dir)).await {
+        Ok(segments) => segments,
+        Err(e) => {
+            tracing::warn!("/rewind/manifest scan task failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "scan failed").into_response());
+        }
+    };
+    let manifest = crate::wire::RewindManifest {
+        segments: segments
+            .into_iter()
+            .map(|s| crate::wire::RewindSegment {
+                file: s.file,
+                wall_start_ms: s.wall_start_ms,
+                sim_from_ms: s.sim_from_ms,
+                sim_to_ms: s.sim_to_ms,
+                entries: s.entries,
+                seekable: s.seekable,
+                run: s.run,
+            })
+            .collect(),
+        has_live_tail: state.stream.is_some(),
+        default_span_secs: REWIND_WINDOW_DEFAULT_SPAN_SECS,
+        max_span_secs: REWIND_WINDOW_MAX_SPAN_SECS,
+    };
+    with_cors(axum::Json(manifest).into_response())
+}
+
+/// Query of `GET /rewind/window` — a playback head and an optional span.
+#[derive(serde::Deserialize)]
+struct RewindWindowQuery {
+    /// Window start (sim ms, inclusive).
+    at_ms: u64,
+    /// Window length (seconds); clamped to [`REWIND_WINDOW_MAX_SPAN_SECS`].
+    span_secs: Option<u32>,
+}
+
+/// Serve `GET /rewind/window` (ADR-042 ②): the server seeks — the summary
+/// chunk index picks the chunks covering the head, only those decompress, and
+/// the transfer scales with the span watched.
+///
+/// The sim clock repeats across runs, so the window resolves within the
+/// **latest** run covering it; the live tail (event stream) is appended only
+/// for sim times past that run's last closed entry. The `sim > closed_end`
+/// filter keeps a previous run's window from absorbing current-run entries —
+/// except in the narrow seam where the current run has not yet closed its
+/// first segment *and* has already outlived the previous run's sim range; one
+/// rotation heals it, and the player enters from live where the seam is empty.
+async fn rewind_window_handler(
+    State(state): State<WsState>,
+    Query(query): Query<RewindWindowQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let dir = match replay_gate(&state, &headers) {
+        Ok(dir) => dir,
+        Err(refused) => return refused,
+    };
+    let span_secs = query
+        .span_secs
+        .unwrap_or(REWIND_WINDOW_DEFAULT_SPAN_SECS)
+        .clamp(1, REWIND_WINDOW_MAX_SPAN_SECS);
+    let at_ms = query.at_ms;
+    let end_ms = at_ms.saturating_add(u64::from(span_secs).saturating_mul(1_000));
+
+    let closed = tokio::task::spawn_blocking(move || {
+        let segments = crate::replay::scan(&dir);
+        let run = crate::replay::resolve_run(&segments, at_ms, end_ms);
+        let latest = crate::replay::latest_run(&segments);
+        let slice = match run {
+            Some(run) => crate::replay::read_closed_window(
+                &segments,
+                run,
+                at_ms,
+                end_ms,
+                REWIND_WINDOW_MAX_BYTES,
+            ),
+            None => Ok(crate::replay::WindowSlice {
+                entries: Vec::new(),
+                truncated: false,
+            }),
+        };
+        slice.map(|s| (s, run, latest))
+    })
+    .await;
+    let (mut slice, run, latest) = match closed {
+        Ok(Ok(parts)) => parts,
+        Ok(Err(e)) => {
+            tracing::warn!("/rewind/window read failed: {e}");
+            return with_cors(
+                (StatusCode::INTERNAL_SERVER_ERROR, "segment read failed").into_response(),
+            );
+        }
+        Err(e) => {
+            tracing::warn!("/rewind/window task failed: {e}");
+            return with_cors(
+                (StatusCode::INTERNAL_SERVER_ERROR, "segment read failed").into_response(),
+            );
+        }
+    };
+
+    // Live tail: only when the resolved run is the newest recording (or there
+    // are no closed segments at all) and the window reaches past its coverage.
+    if !slice.truncated
+        && (run == latest || latest.is_none())
+        && let Some(stream) = &state.stream
+    {
+        let closed_end = slice
+            .entries
+            .last()
+            .map_or(at_ms.saturating_sub(1), |e| e.sim_time_ms);
+        if closed_end < end_ms {
+            match stream
+                .read_range(closed_end.saturating_add(1), end_ms, REWIND_MAX_ENTRIES)
+                .await
+            {
+                Ok(tail) => slice.entries.extend(tail),
+                Err(e) => tracing::warn!("/rewind/window live tail read failed: {e}"),
+            }
+        }
+    }
+
+    let window = crate::wire::RewindWindow {
+        entries: slice
+            .entries
+            .into_iter()
+            .map(|e| crate::wire::RewindEntry {
+                sim_time_ms: e.sim_time_ms,
+                kind: e.kind,
+                payload: e.payload,
+            })
+            .collect(),
+        truncated: slice.truncated,
+    };
+    with_cors(axum::Json(window).into_response())
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<WsState>,
@@ -1524,6 +1714,16 @@ async fn ws_handler(
         })
 }
 
+/// Where `/rewind*` reads from — the two halves of one recording a window
+/// stitches (ADR-042): the live tail in the event stream and the sealed
+/// segments on disk.
+pub struct ReplaySources {
+    /// Live tail; also backs the legacy `/rewind` read (ADR-003).
+    pub stream: Option<Arc<dyn EventStream>>,
+    /// Sealed-segment directory (`None` = recording disabled → replay 503s).
+    pub segments: Option<std::path::PathBuf>,
+}
+
 /// Run the gRPC server and the WebSocket server until one of them stops.
 ///
 /// # Errors
@@ -1533,7 +1733,7 @@ pub async fn serve(
     grpc_addr: SocketAddr,
     ws_addr: SocketAddr,
     auth: Arc<WsAuth>,
-    stream: Option<Arc<dyn EventStream>>,
+    replay: ReplaySources,
     order_host: crate::host_queue::QueuedHost,
     transport: probe_tls::ServerTransport,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1570,7 +1770,7 @@ pub async fn serve(
         .add_service(OrderGrpc::server(order_host))
         .serve(grpc_addr);
 
-    let app = ws_router(handle.updates.clone(), auth, stream);
+    let app = ws_router(handle.updates.clone(), auth, replay.stream, replay.segments);
 
     tokio::select! {
         r = grpc => r.map_err(Into::into),

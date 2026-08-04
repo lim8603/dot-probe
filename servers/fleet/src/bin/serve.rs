@@ -119,7 +119,10 @@ const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
 /// to a healthy one until an operator needs yesterday). Broken env values are
 /// still startup errors, same rule as every other knob here.
 fn rewind_recorder() -> Result<
-    Option<probe_fleet_server::recorder::RecorderHandle>,
+    (
+        Option<probe_fleet_server::recorder::RecorderHandle>,
+        Option<std::path::PathBuf>,
+    ),
     Box<dyn std::error::Error + Send + Sync>,
 > {
     let dir = std::env::var("REWIND_DIR").unwrap_or_else(|_| DEFAULT_REWIND_DIR.to_string());
@@ -133,8 +136,9 @@ fn rewind_recorder() -> Result<
         DEFAULT_REWIND_RETENTION_HOURS,
         "hours",
     )?;
+    let path = std::path::PathBuf::from(&dir);
     let cfg = probe_fleet_server::recorder::RecorderConfig {
-        dir: std::path::PathBuf::from(&dir),
+        dir: path.clone(),
         segment_ms: segment_secs.saturating_mul(1_000),
         retention_ms: retention_hours.saturating_mul(3_600_000),
     };
@@ -143,11 +147,11 @@ fn rewind_recorder() -> Result<
             println!(
                 "rewind: recording to {dir} (MCAP+zstd, segment {segment_secs}s, retention {retention_hours}h)"
             );
-            Ok(Some(handle))
+            Ok((Some(handle), Some(path)))
         }
         Err(e) => {
             eprintln!("rewind: recording DISABLED ({e})");
-            Ok(None)
+            Ok((None, None))
         }
     }
 }
@@ -394,7 +398,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     runtime.set_host(Box::new(order_host.clone()));
 
     let event_stream = event_stream(rewind_window_min()?).await;
-    let recorder = rewind_recorder()?;
+    let (recorder, rewind_dir) = rewind_recorder()?;
 
     let handle = spawn_fleet_loop(
         runtime,
@@ -434,7 +438,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         GRPC_ADDR.parse()?,
         WS_ADDR.parse()?,
         auth,
-        event_stream,
+        probe_fleet_server::serve::ReplaySources {
+            stream: event_stream,
+            segments: rewind_dir,
+        },
         order_host,
         transport,
     )
