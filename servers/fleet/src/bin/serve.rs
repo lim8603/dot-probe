@@ -233,6 +233,49 @@ fn init_tracing() {
         .init();
 }
 
+/// Wire the loaded world into the runtime — graph, zones, ports, stub
+/// chargers — and say what was wired.
+fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> FleetRuntime {
+    let mut runtime =
+        runtime.with_world_and_ports(graph, model.semantic.zones.clone(), &model.semantic.ports);
+    // Charge stations mirror the IR's charger equipments **by id**, so the
+    // fanout's `ChargerLive.charger_id` joins the console's equipment
+    // markers without a mapping table. (`기준정보` writes `Charger`, the
+    // world constant is `charger` — compare case-insensitively.)
+    for eq in &model.semantic.equipments {
+        if eq
+            .equipment_type
+            .eq_ignore_ascii_case(equipment_type::CHARGER)
+        {
+            runtime.register_charger(Box::new(StubCharger::new(
+                eq.id.as_str(),
+                (eq.pose.x, eq.pose.y),
+                STUB_CHARGER_POWER_W,
+            )));
+        }
+    }
+    // Ports are in the banner because nothing else would show them missing:
+    // wiring them is one call, a public method with no caller still
+    // compiles, and every unit test builds `WorldContext` directly. #132
+    // shipped exactly that bug and only a real run caught it — an order
+    // naming a port came back `DestinationUnavailable`.
+    println!(
+        "world: {} nodes, {} zones, {} ports, {} chargers (WORLD_IR_PATH)",
+        model.navigation.route_nodes.len(),
+        model.semantic.zones.len(),
+        model.semantic.ports.len(),
+        model
+            .semantic
+            .equipments
+            .iter()
+            .filter(|e| e
+                .equipment_type
+                .eq_ignore_ascii_case(equipment_type::CHARGER))
+            .count(),
+    );
+    runtime
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
@@ -254,43 +297,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(BasicTrafficManager::new()),
     );
     if let Some(model) = &world {
-        runtime =
-            runtime.with_world_and_ports(graph, model.semantic.zones.clone(), &model.semantic.ports);
-        // Charge stations mirror the IR's charger equipments **by id**, so the
-        // fanout's `ChargerLive.charger_id` joins the console's equipment
-        // markers without a mapping table. (`기준정보` writes `Charger`, the
-        // world constant is `charger` — compare case-insensitively.)
-        for eq in &model.semantic.equipments {
-            if eq
-                .equipment_type
-                .eq_ignore_ascii_case(equipment_type::CHARGER)
-            {
-                runtime.register_charger(Box::new(StubCharger::new(
-                    eq.id.as_str(),
-                    (eq.pose.x, eq.pose.y),
-                    STUB_CHARGER_POWER_W,
-                )));
-            }
-        }
-        // Ports are in the banner because nothing else would show them missing:
-        // wiring them is one call, a public method with no caller still
-        // compiles, and every unit test builds `WorldContext` directly. #132
-        // shipped exactly that bug and only a real run caught it — an order
-        // naming a port came back `DestinationUnavailable`.
-        println!(
-            "world: {} nodes, {} zones, {} ports, {} chargers (WORLD_IR_PATH)",
-            model.navigation.route_nodes.len(),
-            model.semantic.zones.len(),
-            model.semantic.ports.len(),
-            model
-                .semantic
-                .equipments
-                .iter()
-                .filter(|e| e
-                    .equipment_type
-                    .eq_ignore_ascii_case(equipment_type::CHARGER))
-                .count(),
-        );
+        runtime = wire_world(runtime, model, graph);
     }
 
     // Start poses: on the graph when there is one — a robot piled at the origin
