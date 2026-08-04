@@ -200,6 +200,9 @@ pub enum StepKind {
     Move,
     Pick,
     Drop,
+    /// Execute a work instruction at the target. VDA5050 has no standard
+    /// action for this, so the task type is ours (ADR-037 Amendment).
+    WorkInstruction,
 }
 
 impl StepKind {
@@ -210,6 +213,7 @@ impl StepKind {
             Self::Move => None,
             Self::Pick => Some("pick"),
             Self::Drop => Some("drop"),
+            Self::WorkInstruction => Some("work_instruction"),
         }
     }
 
@@ -224,6 +228,7 @@ impl StepKind {
         match self {
             Self::Move => None,
             Self::Pick | Self::Drop => Some(capability::LOAD_HANDLING),
+            Self::WorkInstruction => Some(capability::WORK_INSTRUCTION_EXECUTION),
         }
     }
 }

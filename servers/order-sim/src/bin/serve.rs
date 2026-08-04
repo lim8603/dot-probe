@@ -193,6 +193,7 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
                 kind: match s.kind.as_str() {
                     "pick" => ProtoStepKind::StepPick as i32,
                     "drop" => ProtoStepKind::StepDrop as i32,
+                    "work_instruction" => ProtoStepKind::StepWorkInstruction as i32,
                     _ => ProtoStepKind::StepMove as i32,
                 },
                 target: s.target.clone(),

@@ -103,6 +103,9 @@ enum StepKind {
   STEP_MOVE = 1;
   STEP_PICK = 2;
   STEP_DROP = 3;
+  // Execute a work instruction at the target. Demands the
+  // `work_instruction_execution` capability (ADR-038); pack delivery is MS-008.
+  STEP_WORK_INSTRUCTION = 4;
 }
 
 message OrderStep {

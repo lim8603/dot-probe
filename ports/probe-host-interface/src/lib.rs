@@ -36,6 +36,10 @@ pub enum HostStepKind {
     Move,
     Pick,
     Drop,
+    /// Execute a work instruction at the target — VDA5050 has no standard
+    /// action for this, so the task type is ours. Judged by capability
+    /// (`work_instruction_execution`); pack delivery is MS-008.
+    WorkInstruction,
 }
 
 /// One step of an order's job sequence: what, and where (ADR-037).

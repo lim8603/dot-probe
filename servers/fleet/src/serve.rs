@@ -683,6 +683,7 @@ fn order_steps(
                 Ok(StepKind::StepMove) => HostStepKind::Move,
                 Ok(StepKind::StepPick) => HostStepKind::Pick,
                 Ok(StepKind::StepDrop) => HostStepKind::Drop,
+                Ok(StepKind::StepWorkInstruction) => HostStepKind::WorkInstruction,
                 _ => {
                     return Err(Status::invalid_argument(format!(
                         "steps[].kind is unspecified for target {}",

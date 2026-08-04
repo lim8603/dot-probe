@@ -665,6 +665,7 @@ impl FleetCore {
         match kind {
             HostStepKind::Pick => StepKind::Pick,
             HostStepKind::Drop => StepKind::Drop,
+            HostStepKind::WorkInstruction => StepKind::WorkInstruction,
             // `HostStepKind` is `#[non_exhaustive]`: a kind this build does not
             // know is a move to that node, never a payload action we invented.
             _ => StepKind::Move,
@@ -2647,6 +2648,58 @@ mod tests {
 
         assert_eq!(
             host.status_of("MES-OK").expect("a verdict").state,
+            HostOrderState::Processing
+        );
+        assert_eq!(core.missions().len(), 1);
+    }
+
+    /// 작업지시서는 능력으로 판정된다 (#132 Master) — 이송이 되는 플릿이라도
+    /// `work_instruction_execution` 이 없으면 건네지 않는다.
+    #[test]
+    fn a_work_instruction_order_is_refused_by_a_transport_only_fleet() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-WI-NCR", "M", "B", "wafer");
+        order.steps = vec![probe_host_interface::HostOrderStep::new(
+            probe_host_interface::HostStepKind::WorkInstruction,
+            "B",
+        )];
+        host.submit(order);
+
+        // A fully working transport robot — navigation and load handling.
+        let mut mover = input(Uuid::new_v4(), 0.0, 0.0, true);
+        mover.capabilities.add(capability::LOAD_HANDLING);
+        core.begin_tick(&[mover]);
+
+        assert_eq!(
+            refusal(&host, "MES-WI-NCR"),
+            HostRejectionReason::NoCapableRobot
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// The same order is taken once a robot declares the capability — the
+    /// humanoid/manipulator the judgment exists to find.
+    #[test]
+    fn a_work_instruction_order_is_taken_when_a_robot_declares_it() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-WI-OK", "M", "B", "wafer");
+        order.steps = vec![probe_host_interface::HostOrderStep::new(
+            probe_host_interface::HostStepKind::WorkInstruction,
+            "B",
+        )];
+        host.submit(order);
+
+        let mut able = input(Uuid::new_v4(), 0.0, 0.0, true);
+        able.capabilities
+            .add(capability::WORK_INSTRUCTION_EXECUTION);
+        core.begin_tick(&[able]);
+
+        assert_eq!(
+            host.status_of("MES-WI-OK").expect("a verdict").state,
             HostOrderState::Processing
         );
         assert_eq!(core.missions().len(), 1);

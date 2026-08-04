@@ -453,6 +453,32 @@ mod tests {
         assert_eq!(ports.node_of("N-9"), "N-9", "노드 id 는 그대로 통과한다");
     }
 
+    /// 작업지시서는 능력으로 판정된다 (#132 Master): 태스크가
+    /// `work_instruction_execution` 을 실어야 배정이 그 로봇만 고른다 —
+    /// 인테이크와 배정이 같은 한 줄을 읽는다 (#127).
+    #[test]
+    fn a_work_instruction_step_demands_the_capability_on_its_task() {
+        let order = Order::new(
+            OrderSource::OrderSimulator,
+            OrderSpec::new("N-1", "N-2", "tote")
+                .with_steps(vec![OrderStep::new(StepKind::WorkInstruction, "N-2")]),
+        );
+        let missions = plan_missions(&order, &PortMap::default()).expect("plan");
+        let tasks = missions[0].dag().tasks();
+        let act = tasks
+            .iter()
+            .find(|t| t.task_type() == "work_instruction")
+            .expect("action task");
+        assert_eq!(act.target(), Some("N-2"));
+        assert_eq!(
+            act.required_capabilities()
+                .iter()
+                .map(probe_fleet_interface::CapabilityId::as_str)
+                .collect::<Vec<_>>(),
+            vec![capability::WORK_INSTRUCTION_EXECUTION]
+        );
+    }
+
     #[test]
     fn every_leg_carries_the_upstream_extra_data() {
         let extra = serde_json::json!({"lift": {"height_mm": 350}});
