@@ -13,6 +13,10 @@
 //! 전 메서드(읽기 포함)가 Developer/Administrator 게이트 뒤에 있다 — IA-Q9
 //! (#131): 시뮬레이션 표면은 읽기·제어 동일 등급. 기준정보의 "읽기 개방" 관례와
 //! 다른 이유가 이것이라 `require_master_write` 그룹 밖에 마운트된다.
+//!
+//! 모든 변이는 커밋 뒤 `resync_simulation_solutions` 를 부른다(ADR-039 ⑦ 관용구)
+//! — 해시 no-op 이 영향 분석을 대신하므로 비활성 시나리오 편집은 싼 왕복 한 번이고,
+//! 라이브 솔루션은 그 함수의 `Running(Simulation)` SQL 필터가 구조로 제외한다(B33).
 
 use std::collections::HashMap;
 
@@ -308,6 +312,7 @@ async fn create(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -352,6 +357,7 @@ async fn update(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -388,6 +394,7 @@ async fn delete(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -441,6 +448,7 @@ async fn activate(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -483,6 +491,7 @@ async fn deactivate(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -549,6 +558,7 @@ async fn create_reservation(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -604,6 +614,7 @@ async fn update_reservation(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -640,5 +651,6 @@ async fn delete_reservation(
     )
     .await?;
     tx.commit().await?;
+    crate::ordersim_client::resync_simulation_solutions(&state.pool).await;
     Ok(StatusCode::NO_CONTENT)
 }

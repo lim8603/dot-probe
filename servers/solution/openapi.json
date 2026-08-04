@@ -1616,6 +1616,26 @@
           }
         }
       },
+      "SyncSimulationOutcome": {
+        "type": "object",
+        "description": "What one scenario push did (ADR-043).",
+        "required": [
+          "applied",
+          "reservations"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "`false` = the simulator already had exactly this scenario."
+          },
+          "reservations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reservations now in force.",
+            "minimum": 0
+          }
+        }
+      },
       "TargetDeviceType": {
         "type": "string",
         "description": "Deployable device-type target. The S-SOL-05 deploy compatibility check is a\nplain string match, so a free-text typo at upload would mint a package no\ndeploy can ever match — upload and deploy both validate against this closed\nenum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the\nclient derives its options from `generated.ts` instead of keeping a\nhand-written mirror (#102 Sage).",

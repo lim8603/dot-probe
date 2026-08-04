@@ -170,6 +170,7 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}/environment-profile", put(set_profile))
         .route("/solutions/{id}/robot-assignments", put(set_assignments))
         .route("/solutions/{id}/sync-fleet", post(sync_fleet))
+        .route("/solutions/{id}/sync-simulation", post(sync_simulation))
         .route("/solutions/{id}/clone", post(clone_solution))
         .route("/solutions/{id}/promote", post(promote))
         .route("/solutions/{id}/history", get(history))
@@ -381,6 +382,50 @@ async fn sync_fleet(
     }
 }
 
+/// What one scenario push did (ADR-043).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncSimulationOutcome {
+    /// `false` = the simulator already had exactly this scenario.
+    pub applied: bool,
+    /// Reservations now in force.
+    pub reservations: u32,
+}
+
+/// Push this solution's active scenario to its order simulator again
+/// (ADR-043). Saves in the simulation domain do this on their own; this is
+/// the retry when one could not reach the simulator.
+///
+/// Gated to Developer/Administrator — the whole simulation surface is
+/// (IA-Q9, #131), which is why this is not `require_solution_operate` like
+/// its sync-fleet sibling: a Manager may run a solution but does not touch
+/// simulation scenarios.
+async fn sync_simulation(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+) -> ApiResult<Json<SyncSimulationOutcome>> {
+    require_solution_write(&user)?;
+    let current = fetch(&state, id).await?;
+    // Exactly `Running(Simulation)` — a live solution has no simulator to
+    // sync, structurally (B33 first half).
+    if current.state != "Running(Simulation)" {
+        return Err(ApiError::Conflict(
+            "only a solution running in simulation has a simulator to sync — start it first"
+                .to_owned(),
+        ));
+    }
+    match crate::ordersim_client::sync_simulation(&state.pool, id).await {
+        Ok(Some(o)) => Ok(Json(SyncSimulationOutcome {
+            applied: o.applied,
+            reservations: o.reservations,
+        })),
+        Ok(None) => Err(ApiError::Conflict(
+            "no order simulator is configured for this server (ORDER_SIM_GRPC_URL)".to_owned(),
+        )),
+        Err(e) => Err(ApiError::Conflict(e)),
+    }
+}
+
 /// Delete — refused while running (BR-SOL-01). Promotion gates belong to the
 /// solution, so they are removed in the same transaction.
 async fn delete(
@@ -490,6 +535,23 @@ async fn start(
         Ok(Some(count)) => tracing::info!(solution = %id, count, "commissioned robots"),
         Ok(None) => {}
         Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
+    }
+
+    // A simulation start carries its scenario (ADR-043, #133 Master 확인 —
+    // "시뮬레이션 솔루션일 경우 오더 시뮬레이터한테 전송하여 시작"). Same
+    // stance as commissioning: a simulator left running last week's scenario
+    // for a start that reported success would be a lie.
+    if target == "Running(Simulation)" {
+        match crate::ordersim_client::sync_simulation(&state.pool, id).await {
+            Ok(Some(o)) => tracing::info!(
+                solution = %id,
+                applied = o.applied,
+                reservations = o.reservations,
+                "pushed the simulation scenario"
+            ),
+            Ok(None) => {}
+            Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
+        }
     }
 
     // Transitions bump `version`, so the response carries the fresh ETag —

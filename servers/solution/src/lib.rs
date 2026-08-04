@@ -17,6 +17,7 @@ pub mod entities;
 pub mod error;
 pub mod fleet_client;
 pub mod openapi;
+pub mod ordersim_client;
 pub mod page;
 pub mod serve;
 /// Test-only forced deletion (#113). Absent from any build without the

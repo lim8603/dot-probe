@@ -115,6 +115,10 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // saved, and the manager who restarts a solution is the one who retries a
     // sync that could not reach it (ADR-039).
     ("POST", "/solutions/{id}/sync-fleet", Tier::Operate),
+    // Not Operate like its sync-fleet sibling: the whole simulation surface is
+    // Developer/Administrator (IA-Q9) — a Manager runs solutions but does not
+    // touch scenarios.
+    ("POST", "/solutions/{id}/sync-simulation", Tier::Write),
     ("POST", "/solutions/{id}/promote", Tier::Admin),
     ("POST", "/solutions/{id}/promotion-gates", Tier::Admin),
     ("POST", "/sw-packages", Tier::Write),

@@ -688,6 +688,16 @@ export interface components {
             /** Format: int32 */
             updated: number;
         };
+        /** @description What one scenario push did (ADR-043). */
+        SyncSimulationOutcome: {
+            /** @description `false` = the simulator already had exactly this scenario. */
+            applied: boolean;
+            /**
+             * Format: int32
+             * @description Reservations now in force.
+             */
+            reservations: number;
+        };
         /**
          * @description Deployable device-type target. The S-SOL-05 deploy compatibility check is a
          *     plain string match, so a free-text typo at upload would mint a package no
