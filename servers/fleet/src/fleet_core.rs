@@ -164,13 +164,15 @@ const PRODUCER: &str = "fleet";
 const TERMINAL_ORDER_RETENTION: usize = 20;
 
 /// How many live (non-terminal) orders the fleet holds before refusing more
-/// (ADR-034 `QueueOverflow`).
+/// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
 /// A guard, not a capacity plan: too low and it refuses ordinary load, too high
 /// and it is not a guard at all. #123 watched a demo queue diverge to twelve
 /// missions on two robots — the point of the limit is that the upstream *hears*
-/// about that instead of the backlog growing silently.
-const MAX_LIVE_ORDERS: usize = 200;
+/// about that instead of the backlog growing silently. Promoted from a fixed
+/// constant to a per-core setting in #135 (ADR-043 ⑥, `FLEET_MAX_LIVE_ORDERS`):
+/// at 300 robots a fixed 200 is a guard smaller than the fleet it guards.
+pub const DEFAULT_MAX_LIVE_ORDERS: usize = 200;
 
 /// Summary of one tick's effects (observability / tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -332,6 +334,9 @@ pub struct FleetCore {
     mission_robot: HashMap<MissionId, Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
+    /// Live-order intake guard (ADR-034 `QueueOverflow`) — see
+    /// [`DEFAULT_MAX_LIVE_ORDERS`].
+    max_live_orders: usize,
     /// The upstream system (MES/WMS or the Order Simulation server), if wired.
     host: Option<Box<dyn HostInterfacePort>>,
 }
@@ -371,8 +376,16 @@ impl FleetCore {
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             orders: OrderManager::new(),
+            max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
         }
+    }
+
+    /// Size the live-order intake guard (ADR-034 `QueueOverflow`) to the site —
+    /// a 300-robot fleet needs more standing orders than the default guard
+    /// admits (#135). Zero is rejected at the serve edge, not here.
+    pub fn set_max_live_orders(&mut self, limit: usize) {
+        self.max_live_orders = limit;
     }
 
     /// Wire the upstream system this fleet takes orders from (ADR-006 §1.7).
@@ -772,7 +785,7 @@ impl FleetCore {
         if self.orders.holds(&order.external_id) {
             return Err(RejectionReason::DuplicateOrder);
         }
-        if self.orders.live_count() >= MAX_LIVE_ORDERS {
+        if self.orders.live_count() >= self.max_live_orders {
             return Err(RejectionReason::QueueOverflow);
         }
         // Either endpoint missing is the same fault: the order names a place
@@ -2758,6 +2771,41 @@ mod tests {
             refusal(&host, "MES-D"),
             HostRejectionReason::DuplicateOrder,
             "the first one is still live, so this is still a duplicate"
+        );
+    }
+
+    /// The intake guard is the runner's to size (ADR-043 ⑥, #135): a core told
+    /// to hold one live order refuses the second as `QueueOverflow`, and an
+    /// identical submission sails in once the guard is raised — at 300 robots a
+    /// fixed 200 would refuse ordinary load exactly this way.
+    #[test]
+    fn the_live_order_guard_is_sized_by_the_runner() {
+        let mut core = core_with_world();
+        core.set_max_live_orders(1);
+        let host = crate::host_queue::QueuedHost::new("order-sim");
+        core.set_host(Box::new(host.clone()));
+        let robot = Uuid::new_v4();
+
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-Q1", "M", "B", "pallet",
+        ));
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-Q2", "M", "B", "pallet",
+        ));
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(refusal(&host, "MES-Q2"), HostRejectionReason::QueueOverflow);
+
+        // 음성 대조: raise the guard and the same next order is taken.
+        core.set_max_live_orders(DEFAULT_MAX_LIVE_ORDERS);
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-Q3", "M", "B", "pallet",
+        ));
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_ne!(
+            host.status_of("MES-Q3").expect("a verdict").state,
+            HostOrderState::Rejected,
+            "with the guard sized up, the same load is ordinary"
         );
     }
 

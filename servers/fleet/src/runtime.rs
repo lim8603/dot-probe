@@ -510,6 +510,11 @@ impl FleetRuntime {
         self.core.set_host(host);
     }
 
+    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`, #135).
+    pub fn set_max_live_orders(&mut self, limit: usize) {
+        self.core.set_max_live_orders(limit);
+    }
+
     /// Set the energy-policy `SoC` thresholds (charge at/below `low_soc`, stop at
     /// `target_soc`).
     #[must_use]

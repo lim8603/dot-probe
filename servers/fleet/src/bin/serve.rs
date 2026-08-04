@@ -400,6 +400,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let order_host = QueuedHost::new("order-sim");
     runtime.set_host(Box::new(order_host.clone()));
 
+    // Intake guard sized to the site (ADR-043 ⑥, #135): the default fits the
+    // demo, but at 300 robots a fixed 200 is a guard smaller than the fleet it
+    // guards — ordinary load would be refused as QueueOverflow. In the banner
+    // for the same reason ports are: a mis-sized guard is invisible until the
+    // upstream starts hearing refusals.
+    let max_live_orders = env_positive_u64(
+        "FLEET_MAX_LIVE_ORDERS",
+        probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS as u64,
+        "orders",
+    )?;
+    runtime.set_max_live_orders(usize::try_from(max_live_orders).unwrap_or(usize::MAX));
+    println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
+
     reject_retired_rewind_window()?;
     let segment_secs = env_positive_u64(
         "REWIND_SEGMENT_SECS",
