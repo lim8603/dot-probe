@@ -43,8 +43,13 @@
     },
     "empty": {
       "title": "No reservations",
-      "body": "With no reservations nothing is published. Check the schedule file (ORDER_SIM_SCHEDULE)."
-    }
+      "body": "With no reservations nothing is published. Start a solution to bind a scenario, or check the fallback schedule file (ORDER_SIM_SCHEDULE).",
+      "boundBody": "Starting publishes nothing yet. Add a reservation row first."
+    },
+    "add": "Add row",
+    "addUnbound": "Editing opens once a solution binds this simulator — start a simulation solution.",
+    "edit": "Edit {{name}}",
+    "delete": "Delete {{name}}"
   },
   "recent": {
     "title": "Recent publications",
@@ -97,5 +102,27 @@
       "title": "Cannot reach the order simulator",
       "body": "Check that the order-sim process is running and VITE_ORDER_SIM_URL is correct."
     }
+  },
+  "dialog": {
+    "addTitle": "Add reservation row",
+    "editTitle": "Edit reservation — {{name}}",
+    "name": "Name · station",
+    "origin": "Origin",
+    "destination": "Destination",
+    "period": "Period (s)",
+    "periodInvalid": "Must be greater than 0",
+    "jitter": "Jitter (s)",
+    "payload": "Payload type",
+    "priority": "Priority",
+    "priorityLevel": {
+      "0": "Low",
+      "1": "Normal",
+      "2": "High",
+      "3": "Urgent"
+    },
+    "paused": "Add as paused",
+    "cancel": "Cancel",
+    "save": "Save",
+    "add": "Add"
   }
 }

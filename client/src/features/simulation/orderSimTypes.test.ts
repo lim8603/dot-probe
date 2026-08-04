@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   countdown,
+  editableRowAt,
   inFlight,
   inflowByDestination,
   isWithdrawable,
@@ -229,5 +230,28 @@ describe('지목형 취소 가능 여부', () => {
   it('거부·도달 실패에는 걸지 않는다', () => {
     expect(isWithdrawable({ kind: 'refused', message: 'no route' })).toBe(false);
     expect(isWithdrawable({ kind: 'unreachable', message: 'connection refused' })).toBe(false);
+  });
+});
+
+describe('편집 행 매칭 (TASK-158 ③)', () => {
+  const db = (name: string) => ({ name, id: `id-${name}` });
+
+  /** 스냅샷 순서 = DB 순서가 계약(ADR-043) — 정상 상태에서는 인덱스가 잇는다. */
+  it('순서가 같으면 인덱스로 잇는다', () => {
+    const rows = [db('1번 포트'), db('2번 포트')];
+    expect(editableRowAt(schedule({ name: '2번 포트' }), rows, 1)).toBe(rows[1]);
+  });
+
+  /**
+   * push 와 폴링 사이 창에서 두 목록이 어긋나면 액션이 빠져야 한다 — 어긋난
+   * 행을 고치게 두면 화면의 A 를 눌렀는데 DB 의 B 가 바뀐다.
+   */
+  it('이름이 어긋난 인덱스에는 붙이지 않는다', () => {
+    const rows = [db('1번 포트'), db('2번 포트')];
+    expect(editableRowAt(schedule({ name: '3번 포트' }), rows, 1)).toBeNull();
+  });
+
+  it('DB 에 아직 없는 행(방금 삭제된 잔상)에는 붙이지 않는다', () => {
+    expect(editableRowAt(schedule({ name: '1번 포트' }), [], 0)).toBeNull();
   });
 });

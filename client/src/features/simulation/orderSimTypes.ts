@@ -132,6 +132,29 @@ export interface SimSnapshot {
   schedules: ScheduleView[];
   recent: Publication[];
   tally: Tally;
+  /** 이 시뮬레이터를 결속한 솔루션(B33 ⓐ) — 첫 `SyncSimulation` 이 정한다. */
+  solution_id?: string;
+  /** 지금 돌고 있는 시나리오의 해시(ADR-043 — 재현 = seed + hash). */
+  snapshot_hash?: string;
+  /** 돌고 있는 설정의 출처 — 파일 폴백 / 동기화 / 없음. */
+  config_source: 'file' | 'sync' | 'none';
+}
+
+/**
+ * `/state` 의 실행 행(i번째)에 편집 스토어(Solution DB)의 행을 붙일 수 있는가.
+ *
+ * 스냅샷 순서 = DB `(position, created_at, id)` 순서가 계약이라(ADR-043 — 순서가
+ * RNG 소모 순서다) **인덱스로** 잇되, push 와 폴링 사이의 창에서 두 목록이
+ * 어긋날 수 있으므로 이름까지 맞을 때만 편집을 허용한다 — 어긋난 행을 고치게
+ * 두면 화면의 A 를 눌렀는데 DB 의 B 가 바뀐다.
+ */
+export function editableRowAt<T extends { name: string }>(
+  stateRow: ScheduleView,
+  dbRows: readonly T[],
+  index: number,
+): T | null {
+  const candidate = dbRows[index];
+  return candidate && candidate.name === stateRow.name ? candidate : null;
 }
 
 /** 수용됐으나 아직 끝나지 않은 오더 수 — 서버 `Tally::in_flight` 와 같은 식. */

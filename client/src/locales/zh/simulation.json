@@ -43,8 +43,13 @@
     },
     "empty": {
       "title": "暂无预约",
-      "body": "没有预约就不会发布订单。请检查预约文件（ORDER_SIM_SCHEDULE）。"
-    }
+      "body": "没有预约就不会发布订单。请启动解决方案以绑定场景，或检查预约文件（ORDER_SIM_SCHEDULE 回退）。",
+      "boundBody": "即使启动也不会发布订单。请先通过添加行创建预约。"
+    },
+    "add": "添加行",
+    "addUnbound": "解决方案绑定此模拟器后即可编辑 — 请先启动仿真解决方案。",
+    "edit": "编辑 {{name}}",
+    "delete": "删除 {{name}}"
   },
   "recent": {
     "title": "最近发布",
@@ -97,5 +102,27 @@
       "title": "无法连接订单仿真器",
       "body": "请确认 order-sim 进程已启动，且 VITE_ORDER_SIM_URL 正确。"
     }
+  },
+  "dialog": {
+    "addTitle": "添加预约行",
+    "editTitle": "编辑预约 — {{name}}",
+    "name": "名称 · 工位",
+    "origin": "出发",
+    "destination": "目的地",
+    "period": "周期（秒）",
+    "periodInvalid": "必须大于 0",
+    "jitter": "偏差（秒）",
+    "payload": "载荷类型",
+    "priority": "优先级",
+    "priorityLevel": {
+      "0": "低",
+      "1": "普通",
+      "2": "高",
+      "3": "紧急"
+    },
+    "paused": "以暂停状态添加",
+    "cancel": "取消",
+    "save": "保存",
+    "add": "添加"
   }
 }

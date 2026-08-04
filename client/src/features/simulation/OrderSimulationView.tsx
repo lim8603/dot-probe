@@ -15,15 +15,20 @@ import {
   Typography,
 } from '@mui/material';
 import {
+  Add as AddIcon,
   CheckCircle as CompletedIcon,
   Cancel as RefusedIcon,
+  DeleteOutline as DeleteIcon,
+  EditOutlined as EditIcon,
   ErrorOutline as FailedIcon,
   HourglassEmpty as InFlightIcon,
   WarningAmber as UnreachableIcon,
   DoDisturbOn as WithdrawIcon,
 } from '@mui/icons-material';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
+import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import { localClock } from '../fleet/fleetRewind';
 import {
   useOrderSim,
@@ -32,8 +37,15 @@ import {
   type OrderSimState,
   type WithdrawError,
 } from './useOrderSim';
+import ReservationDialog from './ReservationDialog';
+import {
+  useScenario,
+  type SimulationReservation,
+  type UpsertReservation,
+} from './useScenario';
 import {
   countdown,
+  editableRowAt,
   inFlight,
   inflowByDestination,
   isWithdrawable,
@@ -307,21 +319,73 @@ function RejectionBars({ tally }: { tally: Tally }) {
   );
 }
 
-/** 예약 목록 — 이 화면의 주인공(시안 §2.2). */
+/**
+ * 예약 목록 — 이 화면의 주인공(시안 §2.2), ③부터 **편집 표면**(TASK-158).
+ *
+ * 표는 `/state`(실행 사실 — 다음 발행·누적)를 그리고, 편집 액션은 Solution DB
+ * 의 행(id·version)을 **인덱스+이름 매칭**으로 붙인다 — 두 순서가 같다는 것이
+ * ADR-043 의 계약이고, push 와 폴링 사이 창에서 어긋난 행은 액션이 빠진다
+ * (다음 폴에 돌아온다). 편집은 **결속된 시뮬레이터에서만** — 결속은 시뮬레이션
+ * 실행 솔루션의 start 만 만들므로 라이브에서는 이 표면 자체가 서지 않는다(B33).
+ */
 function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
   const { t } = useTranslation('simulation');
+  const scenario = useScenario(snapshot.solution_id);
+  const [dialog, setDialog] = useState<{ open: boolean; row: SimulationReservation | null }>({
+    open: false,
+    row: null,
+  });
+  const [doomed, setDoomed] = useState<SimulationReservation | null>(null);
+  const [saving, setSaving] = useState(false);
+  const bound = Boolean(snapshot.solution_id);
+
   const perHour = ordersPerHour(snapshot.schedules);
   const inflow = inflowByDestination(snapshot.schedules);
   const active = snapshot.schedules.filter((s) => s.next_due_in_ms !== null).length;
 
+  const save = async (body: UpsertReservation) => {
+    setSaving(true);
+    const ok = dialog.row
+      ? await scenario.updateRow(dialog.row, body)
+      : await scenario.addRow(body);
+    setSaving(false);
+    if (ok) setDialog({ open: false, row: null });
+  };
+  const remove = async () => {
+    if (!doomed) return;
+    setSaving(true);
+    const ok = await scenario.removeRow(doomed);
+    setSaving(false);
+    if (ok) setDoomed(null);
+  };
+
+  const addButton = (
+    <span>
+      <Button
+        size="small"
+        variant="outlined"
+        startIcon={<AddIcon />}
+        disabled={!bound}
+        onClick={() => setDialog({ open: true, row: null })}
+        data-testid="reservation-add"
+      >
+        {t('schedules.add')}
+      </Button>
+    </span>
+  );
+
   return (
     <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
-      <Typography sx={{ fontWeight: 700, mb: 1 }}>{t('schedules.title')}</Typography>
+      <Stack direction="row" alignItems="center" sx={{ mb: 1, gap: 1 }}>
+        <Typography sx={{ fontWeight: 700, flex: 1 }}>{t('schedules.title')}</Typography>
+        {/* 미결속이면 이유를 이름에 싣는다 — disabled 버튼은 이벤트가 없어 span 이 받는다. */}
+        {bound ? addButton : <Tooltip title={t('schedules.addUnbound')}>{addButton}</Tooltip>}
+      </Stack>
       {snapshot.schedules.length === 0 ? (
         <EmptyState
           variant="panel"
           title={t('schedules.empty.title')}
-          description={t('schedules.empty.body')}
+          description={t(bound ? 'schedules.empty.boundBody' : 'schedules.empty.body')}
         />
       ) : (
         <>
@@ -350,21 +414,65 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
                 <TableCell align="right">{t('schedules.col.period')}</TableCell>
                 <TableCell align="right">{t('schedules.col.next')}</TableCell>
                 <TableCell align="right">{t('schedules.col.published')}</TableCell>
+                {bound && <TableCell align="right" sx={{ width: 76 }} />}
               </TableRow>
             </TableHead>
             <TableBody>
-              {snapshot.schedules.map((s) => (
-                <ScheduleRow key={s.name} schedule={s} rate={snapshot.rate} />
+              {snapshot.schedules.map((s, i) => (
+                <ScheduleRow
+                  key={s.name}
+                  schedule={s}
+                  rate={snapshot.rate}
+                  editable={bound ? editableRowAt(s, scenario.rows, i) : null}
+                  showActions={bound}
+                  onEdit={(row) => setDialog({ open: true, row })}
+                  onDelete={setDoomed}
+                />
               ))}
             </TableBody>
           </Table>
         </>
       )}
+      {scenario.error && !dialog.open && (
+        <Typography sx={{ mt: 1, fontSize: 12, color: 'error.main' }}>
+          {scenario.error}
+        </Typography>
+      )}
+      <ReservationDialog
+        open={dialog.open}
+        row={dialog.row}
+        saving={saving}
+        error={dialog.open ? scenario.error : null}
+        onSave={(body) => void save(body)}
+        onClose={() => setDialog({ open: false, row: null })}
+      />
+      <ConfirmDeleteDialog
+        open={doomed !== null}
+        targetName={doomed?.name ?? ''}
+        deleting={saving}
+        onConfirm={() => void remove()}
+        onClose={() => setDoomed(null)}
+      />
     </Paper>
   );
 }
 
-function ScheduleRow({ schedule, rate }: { schedule: ScheduleView; rate: number }) {
+function ScheduleRow({
+  schedule,
+  rate,
+  editable,
+  showActions,
+  onEdit,
+  onDelete,
+}: {
+  schedule: ScheduleView;
+  rate: number;
+  /** 이 실행 행에 붙는 편집 스토어의 행 — 매칭 실패면 액션이 빠진다. */
+  editable: SimulationReservation | null;
+  showActions: boolean;
+  onEdit: (row: SimulationReservation) => void;
+  onDelete: (row: SimulationReservation) => void;
+}) {
   const { t } = useTranslation('simulation');
   // 다시 발행되지 않는 줄은 흐리게 — 셈에서 빠진 것이 읽혀야 한다.
   const nextDueMs = schedule.next_due_in_ms;
@@ -396,6 +504,28 @@ function ScheduleRow({ schedule, rate }: { schedule: ScheduleView; rate: number 
           ? schedule.published
           : `${schedule.published}/${schedule.limit}`}
       </TableCell>
+      {showActions && (
+        <TableCell align="right" sx={{ p: 0.25, whiteSpace: 'nowrap' }}>
+          {editable && (
+            <>
+              <IconButton
+                size="small"
+                onClick={() => onEdit(editable)}
+                aria-label={t('schedules.edit', { name: schedule.name })}
+              >
+                <EditIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+              <IconButton
+                size="small"
+                onClick={() => onDelete(editable)}
+                aria-label={t('schedules.delete', { name: schedule.name })}
+              >
+                <DeleteIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            </>
+          )}
+        </TableCell>
+      )}
     </TableRow>
   );
 }

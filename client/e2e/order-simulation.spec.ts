@@ -16,6 +16,7 @@ const sim = JSON.parse(
   reasons: Record<string, string>;
   cancelKind: Record<string, string>;
   runBar: Record<string, string>;
+  dialog: Record<string, string>;
 };
 
 const common = JSON.parse(
@@ -38,8 +39,11 @@ function snapshot() {
   return {
     running: true,
     rate: 10,
+    cancel_rate: 0,
     elapsed_ms: 905_250,
     wall_time_ms: now,
+    // 미결속 파일 폴백이 기본 — 편집 표면이 **없어야 하는** 상태다(TASK-158 ③).
+    config_source: 'file',
     schedules: [
       {
         name: '북측 창고',
@@ -171,7 +175,10 @@ function snapshot() {
 }
 
 /** `GET /state` 를 가로챈다. `fail` 이면 시뮬레이터가 죽은 상황을 흉내낸다. */
-async function stubOrderSim(page: Page, options: { fail?: boolean; running?: boolean } = {}) {
+async function stubOrderSim(
+  page: Page,
+  options: { fail?: boolean; running?: boolean; boundTo?: string; empty?: boolean } = {},
+) {
   await page.route('**/state', (route) => {
     // Authorization 헤더가 preflight 를 유발한다 — 실서버의 OPTIONS 응답과
     // 같은 모양이라야 GET 이 브라우저를 통과한다.
@@ -186,11 +193,21 @@ async function stubOrderSim(page: Page, options: { fail?: boolean; running?: boo
       });
     }
     if (options.fail) return route.abort('connectionrefused');
+    const base = { ...snapshot(), running: options.running ?? true };
+    // 결속 상태(ADR-043) — SyncSimulation 이 정했을 모양 그대로.
+    const bound = options.boundTo
+      ? {
+          ...base,
+          solution_id: options.boundTo,
+          snapshot_hash: 'e2e-hash-0001',
+          config_source: 'sync',
+        }
+      : base;
     return route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*' },
       contentType: 'application/json',
-      body: JSON.stringify({ ...snapshot(), running: options.running ?? true }),
+      body: JSON.stringify(options.empty ? { ...bound, schedules: [], recent: [] } : bound),
     });
   });
 }
@@ -324,6 +341,84 @@ test('오더 시뮬 — 한 번도 못 읽으면 빈 상태로 이유를 말한�
     ),
   ) as { empty: { noSimulator: { title: string } } };
   await expect(page.getByText(empty.empty.noSimulator.title)).toBeVisible();
+});
+
+test.describe('예약 편집 표면 (TASK-158 ③)', () => {
+  const pendingJobs: string[] = [];
+
+  test.afterAll(async ({ request }) => {
+    const token = await apiToken(request);
+    const auth = { headers: { authorization: `Bearer ${token}` } };
+    while (pendingJobs.length > 0) {
+      const id = pendingJobs.pop()!;
+      // 잡 삭제가 예약을 CASCADE 로 데려간다 — 제품 API 그대로면 충분하다.
+      const res = await request.delete(`/api/v1/simulation-jobs/${id}`, auth);
+      expect(res.ok(), `teardown simulation job (${res.status()})`).toBeTruthy();
+    }
+  });
+
+  test('미결속이면 편집 표면이 서지 않는다 — 버튼은 이유를 말한다', async ({ page }) => {
+    // 기본 스텁 = 파일 폴백(미결속). 라이브 솔루션은 애초에 결속을 만들 수
+    // 없으므로(서버가 Running(Simulation)에만 push — B33) 이 상태가 곧
+    // "편집이 없어야 하는 모든 경우"의 화면 형상이다.
+    await stubOrderSim(page);
+    await page.goto('/simulation/orders');
+
+    await expect(page.getByRole('table').first().getByText('북측 창고')).toBeVisible();
+    await expect(page.getByTestId('reservation-add')).toBeDisabled();
+    // 행 액션(편집·삭제)도 없다 — 비활성 아이콘을 남기면 눌리는 것처럼 읽힌다.
+    await expect(page.getByRole('button', { name: /편집$/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /삭제$/ })).toHaveCount(0);
+  });
+
+  test('결속되면 행 추가가 실서버 예약을 만든다 — 저장이 Solution API 로 닫힌다', async ({
+    page,
+    request,
+  }) => {
+    const token = await apiToken(request);
+    const auth = { headers: { authorization: `Bearer ${token}` } };
+
+    // 아무 실솔루션이나 결속 대상이 된다 — 편집 스토어는 Solution DB 이고,
+    // push 는 이 스위트 밖(실환경 검증)의 일이다.
+    const solutions = (await (
+      await request.get('/api/v1/solutions?page_size=1', auth)
+    ).json()) as { items: { id: string }[] };
+    expect(solutions.items.length, 'seed 솔루션이 있어야 한다').toBeGreaterThan(0);
+    const solutionId = solutions.items[0].id;
+
+    await stubOrderSim(page, { boundTo: solutionId, empty: true });
+    await page.goto('/simulation/orders');
+
+    // 결속 + 빈 시나리오: 행 추가가 열린다.
+    const add = page.getByTestId('reservation-add');
+    await expect(add).toBeEnabled();
+    await add.click();
+
+    await page.getByLabel(sim.dialog.name).fill('e2e-편집표면');
+    await page.getByLabel(sim.dialog.origin).fill('N-WH-N');
+    await page.getByLabel(sim.dialog.destination).fill('N-SHIP');
+    await page.getByLabel(sim.dialog.payload).fill('pallet');
+    await page.getByLabel(sim.dialog.period).fill('600');
+    await page.getByRole('button', { name: sim.dialog.add, exact: true }).click();
+
+    // 저장 성공 = 다이얼로그가 닫힌다 (실패는 글로 남아 다이얼로그가 붙잡는다).
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // 화면 반영(/state)은 실환경 검증의 몫 — 여기서는 편집 스토어(Solution DB)에
+    // 실제로 섰는지를 계약으로 확인한다: 잡이 생겼고, 활성이며, 행이 있다.
+    const jobs = (await (
+      await request.get(`/api/v1/simulation-jobs?filter[solution_id]=${solutionId}`, auth)
+    ).json()) as { items: { id: string; active: boolean }[] };
+    const active = jobs.items.find((j) => j.active);
+    expect(active, '첫 행 추가가 잡을 만들고 활성화한다').toBeTruthy();
+    pendingJobs.push(...jobs.items.map((j) => j.id));
+
+    const rows = (await (
+      await request.get(`/api/v1/simulation-jobs/${active!.id}/reservations`, auth)
+    ).json()) as { name: string; period_secs: number }[];
+    expect(rows.map((r) => r.name)).toContain('e2e-편집표면');
+    expect(rows.find((r) => r.name === 'e2e-편집표면')?.period_secs).toBe(600);
+  });
 });
 
 test.describe('시뮬레이션 섹션 — RBAC', () => {

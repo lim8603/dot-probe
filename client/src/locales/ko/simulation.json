@@ -43,8 +43,13 @@
     },
     "empty": {
       "title": "예약이 없습니다",
-      "body": "예약이 없으면 오더가 나가지 않습니다. 예약 파일(ORDER_SIM_SCHEDULE)을 확인해 주세요."
-    }
+      "body": "예약이 없으면 오더가 나가지 않습니다. 솔루션을 시작해 시나리오를 결속하거나 예약 파일(ORDER_SIM_SCHEDULE 폴백)을 확인해 주세요.",
+      "boundBody": "시작해도 오더가 나가지 않습니다. 행 추가로 예약을 먼저 걸어 주세요."
+    },
+    "add": "행 추가",
+    "addUnbound": "솔루션이 결속되면 편집할 수 있습니다 — 시뮬레이션 솔루션을 시작해 주세요.",
+    "edit": "{{name}} 편집",
+    "delete": "{{name}} 삭제"
   },
   "recent": {
     "title": "최근 발행",
@@ -97,5 +102,27 @@
       "title": "오더 시뮬레이터에 연결할 수 없습니다",
       "body": "order-sim 프로세스가 떠 있는지, VITE_ORDER_SIM_URL 이 맞는지 확인해 주세요."
     }
+  },
+  "dialog": {
+    "addTitle": "예약 행 추가",
+    "editTitle": "예약 편집 — {{name}}",
+    "name": "이름 · 설비",
+    "origin": "출발",
+    "destination": "목적지",
+    "period": "주기(초)",
+    "periodInvalid": "0보다 커야 합니다",
+    "jitter": "편차(초)",
+    "payload": "페이로드 종류",
+    "priority": "우선순위",
+    "priorityLevel": {
+      "0": "낮음",
+      "1": "보통",
+      "2": "높음",
+      "3": "긴급"
+    },
+    "paused": "일시정지로 추가",
+    "cancel": "취소",
+    "save": "저장",
+    "add": "추가"
   }
 }
