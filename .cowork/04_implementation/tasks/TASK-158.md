@@ -6,7 +6,7 @@
 | 관련 Milestone | MS-008 (오더 축) · MS-007 (오더 시뮬 뷰 편집 표면) |
 | 관련 ADR | **ADR-043** (시뮬레이션 작업 도메인) · ADR-039 (Sync 관용구) · ADR-041 (서버 간 신원) |
 | 담당 | Forge(서버) + Lux(클라) |
-| 상태 | **Planned (#133 신설 — Master 선택: 이번 세션 = 설계·계획, 구현은 다음 세션)** |
+| 상태 | **In Progress (#135 — ⓪ 완료·새 구조 4건 Master 승인, ① 착수)** |
 | 의존 | ADR-043 · B33 ⓐ(동반 종결) · #131 RunControl(선재) |
 | 발원 | #132 Master 실화면(*"예약 편집이 없다"*) + 설계 답(*"시뮬레이션 작업 도메인, 참조키=솔루션"*) + #133 형상 확인(*"시뮬레이션 솔루션일 경우 오더 시뮬레이터한테 전송하여 시작"*) |
 
@@ -33,21 +33,45 @@ B33 차단의 첫 절반이 구조로 성립한다.
 
 ## 슬라이스 (구현 순서)
 
-**⓪ 계약 실사 (착수 첫 작업)**
-- 현 `Schedule`/예약 필드 **전수 목록화** → DB 스키마 확정(ADR-043 초안 = 헤더+행 2테이블).
-- `ORDER_SIM_SCHEDULE` 파일 거취 결정 — E2E·데모 시드가 이 파일을 쓰는 곳 전수 실사 후
-  (후보: dev 폴백 유지 vs 시드 전환 후 폐기). **여기서 Master 확인 1건 예상.**
+**⓪ 계약 실사 — ✅ 완료(#135, Master 4건 승인)**
+- `Schedule` 전수 = name·origin·destination·payload_type·period_secs·jitter_secs·
+  priority·limit·paused·extra_json(ADR-036)·steps[]{kind,target}(ADR-037) →
+  2테이블 확정 + **잡 = 솔루션당 N개 + 활성 1**(시나리오 보관, push 는 활성 잡만).
+- `ORDER_SIM_SCHEDULE` = **미소속 폴백 강등**(소속 수신 시 무시·배너가 출처 명시).
+  실사: E2E 는 order-sim 을 안 띄우고 `/state` 가로챔 — 무영향. 실소비처 = 러너 env ·
+  deploy 런북 · 예제 JSON · 로케일 문구 3언어.
+- **proto = `probe.ordersim` 신설**(`probe.simulation` 은 MS-006 로봇 시뮬 선점) —
+  order-sim 이 처음으로 gRPC 서버(mTLS, ADR-041).
+- **`FLEET_MAX_LIVE_ORDERS` 설정 승격 동반**(ADR-034 명명 선재 — 300대에서 하드코딩
+  200 은 로봇 수보다 작은 가드).
+- **재현성 시간축**: 적용 = 다음 발행 판정부터 + `Publication`·`/state` 에
+  `snapshot_hash` 기록(재현 = seed + hash). 300대 스트레스 판정 = ADR-043 §300대 전제.
 
-**① Solution 도메인 + API**
-- 마이그레이션: `simulation_jobs`(솔루션 FK · 실행 설정) + `simulation_reservations`(행 단위).
-- CRUD API — 변이 = Developer/Administrator(IA-Q9 등급) · ETag/If-Match(기존 관용구) · audit.
-- 게이트: 실DB 통합 테스트(전용 DB, A10 관용구).
+**① Solution 도메인 + API — ✅ 완료(#135)**
+- 마이그레이션 0028: `simulation_jobs`(솔루션 FK CASCADE · `active` · rate/seed/cancel_rate
+  + CHECK 4종) + `simulation_reservations`(행 단위 · `position` = 표시 순서이자
+  **발행 결정론의 일부** — 시드 RNG 가 예약 순서대로 소모). 활성은 솔루션당 최대
+  1(부분 유니크 인덱스 — activate 가 형제 강등을 한 트랜잭션으로, 경합만 409).
+- CRUD + activate/deactivate + 예약 중첩 라우트. **읽기까지** Dev/Admin
+  (`require_simulation_domain` — IA-Q9 읽기·제어 동일 등급이라 `master` 그룹 밖).
+  ETag/If-Match · 전 변이 audit(같은 트랜잭션) · 422 는 order-sim `ScheduleError`
+  사상 + 스텝 kind 닫힌 어휘(무명 kind 가 조용히 move 로 접히는 구멍을 편집
+  표면에서 차단) + ADR-036 extra_json 객체 규칙.
+- `FLEET_MAX_LIVE_ORDERS` 승격 완료 — `FleetCore::set_max_live_orders` + env +
+  기동 배너(`order intake: up to N live orders`) + 가드 크기 결정론 테스트(1이면
+  QueueOverflow, 올리면 같은 부하 수용).
+- 게이트: simulation_jobs 통합 7/7(불변식·순서·422·읽기 게이트 음성 대조
+  Operator/Manager·감사·CASCADE) · authz_sweep 인벤토리 8건 등재 · solution 전
+  스위트 그린 · fleet 그린 · clippy 0 · fmt 0 · openapi.json+generated.ts 재생성
+  (tsc 0 · eslint 0 err · vitest 192).
 
 **② `SyncSimulation` — Solution → order-sim push**
-- 전체 스냅샷 + 해시 no-op + 저장 시 자동 push + `POST /solutions/{id}/sync-simulation` 재시도(ADR-039 동형).
-- 페이로드에 `solution_id` — order-sim 이 보유(**B33 ⓐ 종결**). 파일 로더는 수신 스냅샷으로 대체.
+- `proto/ordersim.proto`(`probe.ordersim`) 신설 — order-sim gRPC 서버(mTLS, ADR-041).
+- 전체 스냅샷 + 해시 no-op + 저장 시 자동 push(**활성 잡만**) + `POST /solutions/{id}/sync-simulation` 재시도(ADR-039 동형).
+- 페이로드에 `solution_id` — order-sim 이 보유(**B33 ⓐ 종결**). 파일 로더는 **미소속 폴백으로 강등**(수신 시 무시, 배너가 출처를 말한다).
+- **적용 = 다음 발행 판정부터**(진행 중 오더 불변) · `Publication`·`/state` 에 유효 `snapshot_hash` 기록(재현 = seed + hash, BR-004).
 - **push 는 `Running(Simulation)` 만** — 라이브 솔루션은 보내지 않는다(구조적 차단, B33 첫 절반).
-- 신원 = ADR-041 관용구. order-sim 기동 배너가 **소속·예약 수를 말한다**(#132 포트 배너 교훈).
+- order-sim 기동 배너가 **소속·예약 수·설정 출처를 말한다**(#132 포트 배너 교훈).
 - 게이트: 해시 no-op · 라이브 제외 · 재시도 단위 테스트 + 실환경 저장→반영(재시작 0회).
 
 **③ 클라 — 예약 편집 표면**
@@ -70,6 +94,6 @@ B33 차단의 첫 절반이 구조로 성립한다.
 
 | # | 항목 | 대응 |
 |---|------|------|
-| R1 | `ORDER_SIM_SCHEDULE` 폐기가 E2E·데모 시드를 부순다 | ⓪에서 소비처 전수 실사 → 거취는 Master 확인 후 |
-| R2 | 실행 중 예약 교체의 의미(진행 중 발행·경과 시계와의 관계) | 스냅샷 적용 시점 규칙을 ②에서 명시(후보: 다음 발행 판정부터 — 진행 중 오더는 건드리지 않는다) |
-| R3 | 시뮬 설정(rate·seed)이 env 와 DB 양쪽에 살면 드리프트 | DB 를 SSOT 로, env 는 미소속 기동의 폴백으로만 — 배너가 출처를 말한다 |
+| ~~R1~~ | ~~`ORDER_SIM_SCHEDULE` 폐기가 E2E·데모 시드를 부순다~~ **해소(#135 ⓪)** — E2E 는 order-sim 을 안 띄운다(`/state` 가로챔). 거취 = 미소속 폴백 강등(Master 승인) | |
+| ~~R2~~ | ~~실행 중 예약 교체의 의미~~ **결정(#135)** — 다음 발행 판정부터, 진행 중 오더 불변 + `snapshot_hash` 저널 기록 | |
+| ~~R3~~ | ~~env·DB 이중 SSOT 드리프트~~ **결정(#135)** — DB 가 SSOT, env·파일은 미소속 폴백으로만, 배너가 출처를 말한다 | |

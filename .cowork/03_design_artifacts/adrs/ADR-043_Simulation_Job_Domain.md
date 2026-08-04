@@ -7,10 +7,10 @@
 오더 시뮬레이터의 예약(스케줄)·실행 설정을 **Solution DB 의 1급 도메인**(참조키 = 솔루션)으로 올리고, **Solution → order-sim push** 로 재시작 없이 반영한다. 시뮬레이터와 설정의 1:1 결합(파일 1회 로드)을 끊는다.
 
 ## 상태
-Proposed (#133 — Master 형상 확인 완료, 구현 착수 시 Accepted 전환)
+Proposed (#133 — Master 형상 확인 완료 · **#135 개정 — 계약 실사·300대 스트레스 반영, 4개 결정 Master 승인.** TASK-158 마감 시 Accepted 전환)
 
 ## 날짜
-2026-08-04
+2026-08-04 (개정 2026-08-05)
 
 ---
 
@@ -52,8 +52,9 @@ Proposed (#133 — Master 형상 확인 완료, 구현 착수 시 Accepted 전�
 
 | 안 | 판정 |
 |----|------|
-| **헤더 + 예약 행 2테이블** — `simulation_jobs`(솔루션 FK · rate · seed · cancel_rate 등 실행 설정) + `simulation_reservations`(job FK · origin · destination · period · payload · steps/extra jsonb) | **채택(초안)** — 편집·감사·거부 원인 조작이 전부 **예약 1건** 단위라 행이 자연 단위다. steps·extra 는 내부 구조를 질의하지 않으므로 jsonb(ADR-036 관용구) |
-| 솔루션당 jsonb 문서 하나 | 기각 후보 — 편집 충돌 단위가 문서 전체가 되고, 행 단위 감사가 사라진다. 다만 스키마 확정은 구현 착수 시 현 `Schedule` 필드 전수 실사 후(TASK-158 ⓪) |
+| **헤더 + 예약 행 2테이블** — `simulation_jobs`(솔루션 FK · rate · seed · cancel_rate 등 실행 설정) + `simulation_reservations`(job FK · origin · destination · period · payload · steps/extra jsonb) | **채택(#135 확정)** — 편집·감사·거부 원인 조작이 전부 **예약 1건** 단위라 행이 자연 단위다. steps·extra 는 내부 구조를 질의하지 않으므로 jsonb(ADR-036 관용구). 필드는 ⓪ 전수 실사로 확정 — `Schedule` = name·origin·destination·payload_type·period_secs·jitter_secs·priority·limit·paused·extra_json(ADR-036)·steps[]{kind,target}(ADR-037) |
+| **잡 카디널리티 = 솔루션당 N개 + 활성 1** | **채택(#135 Master 승인)** — 컬럼 하나 차이로 시나리오 보관이 열린다(첫 소비자 = B21 결함 주입·부하 시나리오). push 는 **활성 잡만** 나간다 — 비활성 시나리오 편집은 push 를 유발하지 않는다 |
+| 솔루션당 jsonb 문서 하나 | 기각 — 편집 충돌 단위가 문서 전체가 되고, 행 단위 감사가 사라진다 |
 | 파일 유지 + 편집기가 파일을 씀 | 기각 — 시뮬레이터 인스턴스와 설정의 1:1 이 그대로다(Master 가 지정한 문제 그 자체) |
 
 ### 전송
@@ -64,17 +65,44 @@ Proposed (#133 — Master 형상 확인 완료, 구현 착수 시 Accepted 전�
 | order-sim 이 Solution 을 폴링(pull) | 기각 — ADR-039 ⑤가 기각한 방향(하위에 상위 의존 신설) |
 | RunControl 에 스케줄을 실어 시작 시점에 전달 | 기각 — 시작과 내용 변경은 주기가 다르다(#127 교훈: 카디널리티가 다른 두 일을 한 RPC 에 얹지 않는다) |
 
+### proto 배치 (#135 실사·승인)
+
+| 안 | 판정 |
+|----|------|
+| **`probe.ordersim` 패키지 신설** (`proto/ordersim.proto`) | **채택** — order-sim 이 처음으로 gRPC **서버**가 된다(현재 = HTTP 서버 + gRPC 클라이언트). 신원 = mTLS(ADR-041 `probe_tls::grpc` 관용구, Solution→Fleet 과 동일) |
+| `proto/simulation.proto` 에 동거 | 기각 — `probe.simulation` 은 **로봇 시뮬(MS-006) 축이 선점**한 계약 조각(`SimulationService` Start/Stop + `VirtualRobotConfig`). 성격이 다른 두 시뮬레이터를 한 네임스페이스에 겹치면 ADR-017 이 경고한 "두 관심사를 한 단어에 접기"의 proto 판이 된다 |
+
+### 재현성 — 편집이 런타임에 닿는 순간 BR-004 가 시간축을 얻는다 (#135 신설)
+
+#133 초안 시점에는 설정이 프로세스 불변(파일 1회 로드)이라 재현 = (시드, 파일)로
+자명했다. 편집이 런타임에 닿으면 "같은 예약"이 **시점의 함수**가 되므로 계약이 둘 는다:
+
+1. **적용 시점 = 다음 발행 판정부터** — 진행 중 오더·이미 나간 발행은 불변
+   (ADR-034 "Queued, not judged" 동형 — 진행 중인 것을 소급하지 않는다).
+2. **발행 저널이 유효 스냅샷을 기록한다** — `Publication` 과 `/state` 에 당시
+   `snapshot_hash` 가 실린다. 재현 = (seed, hash) — #134 manifest 의 run 추론과
+   같은 원리로, 기록이 재현의 좌표를 스스로 든다.
+
 ### 적용 대상 판별
 
 - **push 는 `Running(Simulation)` 솔루션에만.** 라이브 솔루션은 Solution 쪽에서 보내지 않는다 — B33 차단의 첫 절반이 **구조로** 성립(화면 부재·Fleet 거부는 B33 착수 시).
 
 ## Decision (결정)
 
-1. **도메인 신설**: 시뮬레이션 작업(실행 설정) + 예약(행 단위), 참조키 = 솔루션. Solution DB 마이그레이션 + CRUD API(변이 = Developer/Administrator — IA-Q9 등급, 읽기 동일).
-2. **전송**: `SyncSimulation`(전체 스냅샷 + 해시 no-op), 저장 시 자동 + 명시 재시도. 신원은 ADR-041 관용구(mTLS). order-sim 은 수신 스냅샷으로 파일 로더를 대체하고 **자기 `solution_id` 를 보유**한다(B33 ⓐ 종결).
-3. **시작**: #131 RunControl 은 그대로 — 이제 "어느 솔루션의 어떤 예약 세트로"가 정의된 상태에서 시작한다.
+1. **도메인 신설**: 시뮬레이션 작업(실행 설정) + 예약(행 단위), 참조키 = 솔루션. **잡은 솔루션당 N개 + 활성 1** — push 는 활성 잡만. Solution DB 마이그레이션 + CRUD API(변이 = Developer/Administrator — IA-Q9 등급, 읽기 동일).
+2. **전송**: `SyncSimulation`(전체 스냅샷 + 해시 no-op), 저장 시 자동 + 명시 재시도. **`proto/ordersim.proto`(`probe.ordersim`) 신설** — order-sim 이 gRPC 서버가 되고 신원은 ADR-041 관용구(mTLS). order-sim 은 수신 스냅샷으로 파일 로더를 대체하고 **자기 `solution_id` 를 보유**한다(B33 ⓐ 종결).
+3. **시작**: #131 RunControl 은 그대로 — 이제 "어느 솔루션의 어떤 예약 세트로"가 정의된 상태에서 시작한다. **적용 시점 = 다음 발행 판정부터**, `Publication`·`/state` 가 유효 `snapshot_hash` 를 기록한다(재현 = seed + hash, BR-004 유지).
 4. **화면**: 오더 시뮬 뷰의 예약 목록(#124 읽기 전용)이 편집 표면이 된다. 저장 → Solution API → push → 재시작 없이 반영.
-5. **`ORDER_SIM_SCHEDULE` 파일의 거취** = 구현 착수 시 결정(TASK-158 ⓪) — E2E·데모 시드 경로가 걸려 있어 실사 후 정한다(후보: dev 폴백 유지 vs 시드 전환 후 폐기).
+5. **`ORDER_SIM_SCHEDULE` 파일 = 미소속 폴백으로 강등**(#135 Master 승인) — 소속 스냅샷을 수신하면 무시하고, 기동 배너가 설정 출처(파일/스냅샷)를 말한다(R3 해소). 단독 데모·개발 기동은 Solution 없이 계속 성립한다. ⓪ 실사: E2E 는 order-sim 을 띄우지 않고 `GET /state` 를 가로채므로 무영향.
+6. **`FLEET_MAX_LIVE_ORDERS` 설정 승격 동반**(#135 Master 승인) — ADR-034 가 명명해 둔 운영 상수의 이행. 하드코딩 200 은 300대에서 로봇 수보다 작은 가드가 되어 정상 부하를 `QueueOverflow` 로 거부한다(권장 기본 ≈ 로봇 수 × 2).
+
+### 300대 전제 (#135 스트레스 분석)
+
+이 도메인은 스케일 프리다 — 예약은 로봇이 아니라 **발행 스테이션 단위**라 300대
+현장도 수백 행이고, 전체 스냅샷 + 해시 관용구가 그대로 성립한다(수십 KB).
+300대가 부수는 것은 이 계약 밖 두 곳으로, 여기 전제로 기록한다:
+**라이브 WS 프레임 계약**(추정 340–490 KB × 5 Hz — **B38** 행 퇴장 + 카운터와
+route 체인 다이어트가 300대 프레임의 전제) · **동적 로봇 편입**(B28).
 
 ## Consequences (귀결)
 
@@ -82,7 +110,7 @@ Proposed (#133 — Master 형상 확인 완료, 구현 착수 시 Accepted 전�
 - 예약 편집이 선다(#132 Master 지적 해소 경로) · 거부를 **원인으로** 만드는 B21 의 편집 표면이 생긴다 · order-sim 이 소속을 알아 B33 의 전제가 선다 · 설정이 솔루션과 함께 버전·감사 체계에 들어온다.
 
 ### 부정 / 비용
-- Solution 에 시뮬레이션 축 테이블·API 신설(지금까지 시뮬 설정은 Solution 밖이었다) · Solution→order-sim 채널 신설(배포 형상에 order-sim 주소 설정 추가) · 스냅샷/해시 한 벌 추가.
+- Solution 에 시뮬레이션 축 테이블·API 신설(지금까지 시뮬 설정은 Solution 밖이었다) · Solution→order-sim 채널 신설(배포 형상에 order-sim gRPC 주소 설정 추가) · 스냅샷/해시 한 벌 추가 · **order-sim 에 gRPC 서버 표면 신설**(지금까지는 HTTP 서버 + gRPC 클라이언트뿐 — TLS 종단 표면이 하나 는다, ADR-041 인벤토리 갱신).
 
 ### 범위 밖 (후속)
 - B33 나머지(라이브 화면 부재 · Fleet 거부 · 관제 수동 발행 대체 경로 = B27) · 로봇 시뮬(MS-006) · 환경 결함 주입(B21) · 시뮬레이터 다중 인스턴스.
