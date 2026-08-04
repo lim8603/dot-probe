@@ -451,7 +451,10 @@ export default function FleetView() {
   return (
     <Stack sx={{ height: '100%', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
       {/* 라이브 셀렉터 바 (ui_spec §3.2.0) + 연결 상태 */}
-      <Stack direction="row" spacing={2} alignItems="center">
+      {/* useFlexGap: margin 기반 spacing 은 KPI 스트립의 `ml:auto` 를 더 높은
+          특이도로 덮는다 — 시안(stripWrap margin-left:auto)의 우측 정렬이
+          코드에 있고도 화면에 없던 이유(#133 Master 지적). */}
+      <Stack direction="row" spacing={2} alignItems="center" useFlexGap>
         <Typography variant="h6">{t('title')}</Typography>
         <Select
           size="small"
@@ -459,7 +462,9 @@ export default function FleetView() {
           value={liveId}
           onChange={(e) => setPickedId(e.target.value === '' ? null : e.target.value)}
           inputProps={{ 'aria-label': t('live.pick') }}
-          sx={{ minWidth: 200 }}
+          // 고정폭: minWidth 만 두면 고른 라이브의 글자 수가 폭을 정해
+          // 셀렉터가 흔들린다(#133 Master 지적). 넘치는 이름은 말줄임.
+          sx={{ width: 200 }}
         >
           {lives.length === 0 && (
             <MenuItem value="" disabled>
