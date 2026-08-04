@@ -215,6 +215,20 @@ impl ScheduleSet {
         self.rng = rng;
     }
 
+    /// Shift every rule's first firing to count from `elapsed_ms` instead of 0.
+    ///
+    /// A freshly built set seeds each slot one period out **from zero**; applied
+    /// mid-run (`SyncSimulation`, ADR-043) with an hour on the clock, every rule
+    /// would be an hour overdue and fire at once — a burst the site never
+    /// produced, the exact artefact [`ScheduleSet::new`] exists to avoid at
+    /// start-up. Rebasing keeps "one period out" true from the moment the
+    /// snapshot takes effect (다음 발행 판정부터).
+    pub fn rebase(&mut self, elapsed_ms: u64) {
+        for slot in &mut self.slots {
+            slot.next_due_ms = slot.next_due_ms.saturating_add(elapsed_ms);
+        }
+    }
+
     /// Parse a schedule file (`{"orders": [...]}`).
     ///
     /// # Errors
@@ -516,6 +530,12 @@ pub struct Publication {
     pub wall_time_ms: u64,
     /// What became of it.
     pub outcome: Outcome,
+    /// Hash of the scenario snapshot in force when this was published
+    /// (ADR-043). Mutable-at-runtime reservations made "same seed, same
+    /// publications" a half-truth — the journal carries the other half, so
+    /// 재현 = (seed, hash). `None` = running from the file/env fallback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_hash: Option<String>,
 }
 
 /// The 대조 counters — cumulative over the whole run.
@@ -787,6 +807,19 @@ impl CancelInjector {
         self.rate > 0.0
     }
 
+    /// The share currently injected.
+    #[must_use]
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    /// Change the injected share without touching the queue: withdrawals
+    /// already drawn belong to publications already made, and a scenario swap
+    /// must not touch in-flight orders (ADR-043 — 진행 중 오더 불변).
+    pub fn set_rate(&mut self, rate: f64) {
+        self.rate = rate.clamp(0.0, 1.0);
+    }
+
     /// Draw for one publication; if it wins, queue its withdrawal.
     pub fn consider(&mut self, external_id: &str, now_ms: u64) {
         if !self.is_armed() {
@@ -848,6 +881,63 @@ pub struct SimSnapshot {
     pub recent: Vec<Publication>,
     /// Cumulative 대조 counters.
     pub tally: Tally,
+    /// The solution this simulator belongs to (B33 ⓐ — `None` until the first
+    /// `SyncSimulation` binds it; a file/env run never learns one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solution_id: Option<String>,
+    /// Hash of the scenario in force (ADR-043 재현 좌표). `None` = fallback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_hash: Option<String>,
+    /// Where the running scenario came from — the banner's answer to "which
+    /// config am I looking at" (R3: two SSOTs drift silently unless the
+    /// surface says which one is live).
+    pub config_source: ConfigSource,
+}
+
+/// Where the simulator's scenario came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigSource {
+    /// `ORDER_SIM_SCHEDULE` file + env settings — the unadopted fallback.
+    File,
+    /// A `SyncSimulation` snapshot from the owning solution (ADR-043).
+    Sync,
+    /// Neither: started empty, waiting for a sync.
+    None,
+}
+
+/// What one incoming `SyncSimulation` should do (ADR-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncDecision {
+    /// New content — rebuild the schedule set from the snapshot.
+    Apply,
+    /// Same hash as the one in force — answer `applied: false`, touch nothing.
+    NoOp,
+    /// A different solution is pushing — one instance serves one solution, and
+    /// rebinding is a restart, not a request (시뮬레이터와 설정의 1:1 은 끊되
+    /// 시뮬레이터와 솔루션의 1:1 은 계약이다).
+    Refuse,
+}
+
+/// Judge one incoming sync against what is in force.
+///
+/// The binding check comes first: a bound simulator answers a stranger with a
+/// refusal even when the hashes happen to match — "nothing to do" from the
+/// wrong owner would read as ownership.
+#[must_use]
+pub fn sync_decision(
+    bound_solution: Option<&str>,
+    current_hash: Option<&str>,
+    incoming_solution: &str,
+    incoming_hash: &str,
+) -> SyncDecision {
+    if bound_solution.is_some_and(|bound| bound != incoming_solution) {
+        return SyncDecision::Refuse;
+    }
+    if current_hash == Some(incoming_hash) {
+        return SyncDecision::NoOp;
+    }
+    SyncDecision::Apply
 }
 
 /// One interval for `schedule`, jittered within ±`jitter_secs`.
@@ -1124,6 +1214,7 @@ mod tests {
             sim_time_ms: 0,
             wall_time_ms: 0,
             outcome,
+            snapshot_hash: None,
         }
     }
 
@@ -1419,5 +1510,91 @@ mod tests {
             StatusUpdate::plain(OrderProgress::Completed)
         ));
         assert_eq!(j.tally().completed, 0);
+    }
+
+    // ── SyncSimulation (ADR-043) ────────────────────────────────────────
+
+    /// A snapshot applied mid-run must not fire everything at once: rebasing
+    /// keeps "first firing one period out" true from the moment it takes
+    /// effect, not from a zero the run passed an hour ago.
+    #[test]
+    fn a_rebased_set_does_not_burst_at_the_current_clock() {
+        let hour = 3_600_000;
+        let mut s = ScheduleSet::new(
+            vec![
+                Schedule::new("1번 포트", "P-1", "P-4", "tote", 600),
+                Schedule::new("2번 포트", "P-2", "P-4", "tote", 720),
+            ],
+            7,
+        )
+        .expect("valid");
+        s.rebase(hour);
+
+        assert!(
+            s.due(hour).is_empty(),
+            "nothing is due at the instant the snapshot lands"
+        );
+        assert_eq!(
+            s.due(hour + 600_000).len(),
+            1,
+            "the 600 s rule fires one period after the swap"
+        );
+        assert_eq!(s.due(hour + 720_000).len(), 1, "then the 720 s rule");
+    }
+
+    /// The same snapshot at the same clock is the same run from there on —
+    /// the (seed, hash) reproduction contract survives a mid-run apply.
+    #[test]
+    fn a_rebased_set_is_still_deterministic() {
+        let build = || {
+            let mut s = ScheduleSet::new(
+                vec![{
+                    let mut r = Schedule::new("1번 포트", "P-1", "P-4", "tote", 600);
+                    r.jitter_secs = 60;
+                    r
+                }],
+                7,
+            )
+            .expect("valid");
+            s.rebase(1_000_000);
+            (0..5)
+                .map(|i| s.due(1_000_000 + i * 700_000).len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(build(), build());
+    }
+
+    /// Changing the dial mid-run keeps the queue: withdrawals already drawn
+    /// belong to publications already made (진행 중 오더 불변).
+    #[test]
+    fn changing_the_injection_rate_keeps_queued_withdrawals() {
+        let mut inj = CancelInjector::new(1.0, 5_000, 7);
+        inj.consider("OSIM-000001", 0);
+        inj.set_rate(0.0);
+        assert!(!inj.is_armed());
+        assert_eq!(inj.due(u64::MAX), ["OSIM-000001"]);
+    }
+
+    /// The binding check outranks the hash: a stranger whose hash happens to
+    /// match must still be refused, or "nothing to do" reads as ownership.
+    #[test]
+    fn sync_decisions_bind_then_compare() {
+        use SyncDecision::{Apply, NoOp, Refuse};
+        // Unbound: first sync applies, whatever the hash.
+        assert_eq!(sync_decision(None, None, "sol-a", "h1"), Apply);
+        // Bound, same owner: hash decides.
+        assert_eq!(
+            sync_decision(Some("sol-a"), Some("h1"), "sol-a", "h1"),
+            NoOp
+        );
+        assert_eq!(
+            sync_decision(Some("sol-a"), Some("h1"), "sol-a", "h2"),
+            Apply
+        );
+        // Bound, different owner: refused even on a matching hash.
+        assert_eq!(
+            sync_decision(Some("sol-a"), Some("h1"), "sol-b", "h1"),
+            Refuse
+        );
     }
 }

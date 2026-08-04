@@ -31,3 +31,8 @@ pub mod agent {
 pub mod order {
     tonic::include_proto!("probe.order");
 }
+
+/// `OrderSimSyncService` — Solution → order-sim scenario push (ADR-043).
+pub mod ordersim {
+    tonic::include_proto!("probe.ordersim");
+}

@@ -24,13 +24,14 @@
 //!
 //! | Env | Default | Meaning |
 //! |-----|---------|---------|
-//! | `ORDER_SIM_SCHEDULE` | *(required)* | Path to the schedule file |
+//! | `ORDER_SIM_SCHEDULE` | *(unset)* | **Fallback** schedule file (ADR-043 ⑤ — the scenario's home is the Solution DB via `SyncSimulation`; unset starts empty, waiting for a sync) |
 //! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
 //! | `FLEET_GRPC_URL` | `http://127.0.0.1:51061` | Fleet `OrderService` endpoint |
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:51071` | Where the console reads `/state` |
-//! | `ORDER_SIM_SEED` | `1` | RNG seed for jitter (BR-004 determinism) |
-//! | `ORDER_SIM_RATE` | `1.0` | Speed multiplier — `10` runs a 10-min cycle in 1 min |
-//! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Share of publications withdrawn on purpose (배경 소음, ADR-034) |
+//! | `ORDER_SIM_GRPC_ADDR` | `0.0.0.0:51081` | Where the Solution pushes `SyncSimulation` (ADR-043) |
+//! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
+//! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
+//! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,8 +40,9 @@ use probe_order_sim_server::http::{
     Control, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource, TokenVerifier,
 };
 use probe_order_sim_server::{
-    CancelInjector, CancelKind, DueOrder, Journal, OrderProgress, Outcome, Publication,
-    RejectionReason, ScheduleSet, SimSnapshot, StatusUpdate,
+    CancelInjector, CancelKind, ConfigSource, DueOrder, Journal, OrderProgress, Outcome,
+    Publication, RejectionReason, Schedule, ScheduleSet, ScheduleStep, SimSnapshot, StatusUpdate,
+    SyncDecision, sync_decision,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
@@ -49,11 +51,17 @@ use probe_proto::order::{
     RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
     SubmitOrderRequest,
 };
+use probe_proto::ordersim::order_sim_sync_service_server::{
+    OrderSimSyncService, OrderSimSyncServiceServer,
+};
+use probe_proto::ordersim::{SimulationSnapshot, SyncSimulationRequest, SyncSimulationResponse};
 
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
 const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:51061";
 /// Default bind address for the console's read surface.
 const DEFAULT_HTTP_ADDR: &str = "0.0.0.0:51071";
+/// Default bind address for the Solution's `SyncSimulation` push (ADR-043).
+const DEFAULT_GRPC_ADDR: &str = "0.0.0.0:51081";
 /// How often the loop checks its schedules against the clock.
 const POLL: Duration = Duration::from_millis(500);
 /// How long to wait before re-opening a dropped status stream.
@@ -86,6 +94,14 @@ struct Runtime {
     running: bool,
     /// Seed the rules were built from — `reset` reproduces the same run (BR-004).
     seed: u64,
+    /// The solution this instance serves, once a `SyncSimulation` binds it
+    /// (B33 ⓐ). A file/env run never learns one.
+    solution_id: Option<String>,
+    /// Hash of the scenario in force — stamped on every publication so
+    /// 재현 = (seed, hash) survives runtime edits (ADR-043).
+    snapshot_hash: Option<String>,
+    /// Which config is live: file fallback, synced snapshot, or neither.
+    config_source: ConfigSource,
 }
 
 impl SnapshotSource for Runtime {
@@ -99,6 +115,9 @@ impl SnapshotSource for Runtime {
             schedules: self.schedules.views(self.elapsed_ms),
             recent: self.journal.recent(),
             tally: self.journal.tally(),
+            solution_id: self.solution_id.clone(),
+            snapshot_hash: self.snapshot_hash.clone(),
+            config_source: self.config_source,
         }
     }
 }
@@ -121,6 +140,216 @@ impl Runtime {
             }
         }
     }
+
+    /// Adopt a synced scenario (ADR-043) — 다음 발행 판정부터.
+    ///
+    /// The new set is rebased to the clock as it stands, so nothing bursts and
+    /// nothing already published is touched: the journal, its pending set and
+    /// the elapsed clock all carry on. `None` = the solution deactivated its
+    /// scenario — the rules clear and the simulator idles, explicitly.
+    fn apply_sync(
+        &mut self,
+        snapshot: Option<(ScheduleSet, f64, f64, u64)>,
+        solution_id: String,
+        hash: String,
+    ) -> usize {
+        let count = if let Some((mut set, rate, cancel_rate, seed)) = snapshot {
+            set.rebase(self.elapsed_ms);
+            let count = set.schedules().len();
+            self.schedules = set;
+            self.rate = rate;
+            self.cancel_rate = cancel_rate;
+            self.seed = seed;
+            count
+        } else {
+            self.schedules =
+                ScheduleSet::new(Vec::new(), self.seed).expect("an empty set is always valid");
+            0
+        };
+        self.solution_id = Some(solution_id);
+        self.snapshot_hash = Some(hash);
+        self.config_source = ConfigSource::Sync;
+        count
+    }
+}
+
+/// A snapshot's rules as the scheduling domain wants them.
+///
+/// The step mapping is the exact inverse of [`submit_request`]'s — one
+/// vocabulary, two directions. `extra_json` arrives as text (ADR-036) and is
+/// parsed here so a malformed object fails the sync loudly instead of failing
+/// every publication quietly later.
+fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String> {
+    snapshot
+        .reservations
+        .iter()
+        .map(|r| {
+            let extra_json = if r.extra_json.is_empty() {
+                None
+            } else {
+                let value: serde_json::Value =
+                    serde_json::from_str(&r.extra_json).map_err(|e| {
+                        format!("reservation `{}`: extra_json is not JSON: {e}", r.name)
+                    })?;
+                Some(value)
+            };
+            Ok(Schedule {
+                name: r.name.clone(),
+                origin: r.origin.clone(),
+                destination: r.destination.clone(),
+                payload_type: r.payload_type.clone(),
+                period_secs: r.period_secs,
+                jitter_secs: r.jitter_secs,
+                priority: r.priority,
+                limit: r.limit,
+                paused: r.paused,
+                extra_json,
+                steps: r
+                    .steps
+                    .iter()
+                    .map(|s| ScheduleStep {
+                        kind: match ProtoStepKind::try_from(s.kind) {
+                            Ok(ProtoStepKind::StepPick) => "pick",
+                            Ok(ProtoStepKind::StepDrop) => "drop",
+                            Ok(ProtoStepKind::StepWorkInstruction) => "work_instruction",
+                            _ => "move",
+                        }
+                        .to_string(),
+                        target: s.target.clone(),
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The Solution's push surface (ADR-043) — `SyncSimulation` over gRPC.
+struct SyncService {
+    runtime: Arc<Mutex<Runtime>>,
+}
+
+#[tonic::async_trait]
+impl OrderSimSyncService for SyncService {
+    async fn sync_simulation(
+        &self,
+        request: tonic::Request<SyncSimulationRequest>,
+    ) -> Result<tonic::Response<SyncSimulationResponse>, tonic::Status> {
+        let body = request.into_inner();
+        if body.solution_id.is_empty() {
+            return Err(tonic::Status::invalid_argument("solution_id is required"));
+        }
+        if body.snapshot_hash.is_empty() {
+            return Err(tonic::Status::invalid_argument("snapshot_hash is required"));
+        }
+        // Built and validated before the lock — a bad snapshot must not stall
+        // the publish loop, and refusing it must leave the running one intact.
+        let prepared = match &body.snapshot {
+            Some(snap) => {
+                if !(snap.rate.is_finite() && snap.rate > 0.0) {
+                    return Err(tonic::Status::invalid_argument(
+                        "rate must be a positive number",
+                    ));
+                }
+                if !(snap.cancel_rate.is_finite() && (0.0..=1.0).contains(&snap.cancel_rate)) {
+                    return Err(tonic::Status::invalid_argument(
+                        "cancel_rate must be between 0.0 and 1.0",
+                    ));
+                }
+                let set = ScheduleSet::new(
+                    schedules_from(snap).map_err(tonic::Status::invalid_argument)?,
+                    snap.seed,
+                )
+                .map_err(|e| tonic::Status::invalid_argument(e.to_string()))?;
+                Some((set, snap.rate, snap.cancel_rate, snap.seed))
+            }
+            None => None,
+        };
+
+        let mut rt = lock(&self.runtime);
+        let response = match sync_decision(
+            rt.solution_id.as_deref(),
+            rt.snapshot_hash.as_deref(),
+            &body.solution_id,
+            &body.snapshot_hash,
+        ) {
+            SyncDecision::Refuse => {
+                let bound = rt.solution_id.clone().unwrap_or_default();
+                return Err(tonic::Status::failed_precondition(format!(
+                    "this simulator is bound to solution {bound} — one instance serves one \
+                     solution, rebinding is a restart"
+                )));
+            }
+            SyncDecision::NoOp => SyncSimulationResponse {
+                envelope: None,
+                applied: false,
+                reservations: u32::try_from(rt.schedules.schedules().len()).unwrap_or(u32::MAX),
+                error_message: String::new(),
+            },
+            SyncDecision::Apply => {
+                let count = rt.apply_sync(prepared, body.solution_id.clone(), body.snapshot_hash);
+                println!(
+                    "sync: solution {} — {count} reservations (hash {}) in force from the \
+                     next due check",
+                    body.solution_id,
+                    rt.snapshot_hash
+                        .as_deref()
+                        .map_or("", |h| &h[..h.len().min(8)])
+                );
+                SyncSimulationResponse {
+                    envelope: None,
+                    applied: true,
+                    reservations: u32::try_from(count).unwrap_or(u32::MAX),
+                    error_message: String::new(),
+                }
+            }
+        };
+        Ok(tonic::Response::new(response))
+    }
+}
+
+/// Serve `SyncSimulation` on `ORDER_SIM_GRPC_ADDR` — the same TLS/mTLS idiom
+/// as the Fleet's gRPC edge (ADR-041): callers are services, so the identity
+/// that matters is a certificate.
+fn serve_sync(
+    runtime: Arc<Mutex<Runtime>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let addr =
+        std::env::var("ORDER_SIM_GRPC_ADDR").unwrap_or_else(|_| DEFAULT_GRPC_ADDR.to_string());
+    let socket: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|e| format!("ORDER_SIM_GRPC_ADDR `{addr}`: {e}"))?;
+
+    let transport = probe_tls::server_transport()?;
+    let mut builder = tonic::transport::Server::builder();
+    if let probe_tls::ServerTransport::Tls(material) = &transport {
+        let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
+        let mut tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+        if let Some(ca) = &material.client_ca_pem {
+            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        } else {
+            tracing::warn!(
+                "SyncSimulation is served over TLS without {} — any client that trusts our CA \
+                 can replace the scenario. Set it to require client certificates.",
+                probe_tls::ENV_CLIENT_CA
+            );
+        }
+        builder = builder.tls_config(tls)?;
+    }
+    println!(
+        "order-sim: SyncSimulation gRPC on {}://{addr}",
+        transport.http_scheme()
+    );
+
+    tokio::spawn(async move {
+        if let Err(e) = builder
+            .add_service(OrderSimSyncServiceServer::new(SyncService { runtime }))
+            .serve(socket)
+            .await
+        {
+            tracing::error!("order-sim sync surface stopped: {e}");
+        }
+    });
+    Ok(())
 }
 
 /// [`RunControl`] over the shared runtime — the HTTP task's half.
@@ -357,16 +586,26 @@ fn cancel_rate() -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
 }
 
 /// Everything the process needs before it can talk to anything.
-fn configure()
--> Result<(ScheduleSet, f64, Arc<TokenVerifier>), Box<dyn std::error::Error + Send + Sync>> {
-    let path = std::env::var("ORDER_SIM_SCHEDULE").map_err(|_| {
-        "ORDER_SIM_SCHEDULE must point at a schedule file — an order simulator \
-         with no reservations would start up and publish nothing, which looks \
-         exactly like a broken one"
-    })?;
-    let json =
-        std::fs::read_to_string(&path).map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
-    let schedules = ScheduleSet::from_json(&json, seed()?)?;
+///
+/// `ORDER_SIM_SCHEDULE` is a **fallback now, not a requirement** (ADR-043 ⑤):
+/// the scenario's home is the Solution DB, pushed in over `SyncSimulation`.
+/// The file keeps standalone dev/demo runs working; a set-but-broken path is
+/// still a startup error, and starting empty is said out loud — by the banner
+/// and by `config_source` on `/state` — instead of looking broken.
+type Configured = (ScheduleSet, ConfigSource, f64, Arc<TokenVerifier>);
+
+fn configure() -> Result<Configured, Box<dyn std::error::Error + Send + Sync>> {
+    let (schedules, source) = match std::env::var("ORDER_SIM_SCHEDULE") {
+        Ok(path) => {
+            let json = std::fs::read_to_string(&path)
+                .map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
+            (ScheduleSet::from_json(&json, seed()?)?, ConfigSource::File)
+        }
+        Err(_) => (
+            ScheduleSet::new(Vec::new(), seed()?).expect("an empty set is always valid"),
+            ConfigSource::None,
+        ),
+    };
 
     // Same rule as the Fleet (ADR-029): a server that cannot verify the token
     // does not start. Defaulting to "no auth" would ship an open surface the
@@ -377,15 +616,23 @@ fn configure()
     })?;
     Ok((
         schedules,
+        source,
         rate()?,
         Arc::new(TokenVerifier::from_secret(secret.as_bytes())),
     ))
 }
 
-/// What the operator sees at startup — the reservations, spelled out.
-fn banner(schedules: &ScheduleSet, url: &str, rate: f64) {
+/// What the operator sees at startup — the reservations and where they came
+/// from, spelled out (#132 port-banner lesson: an empty simulator and a broken
+/// one look identical unless the banner says which).
+fn banner(schedules: &ScheduleSet, source: ConfigSource, url: &str, rate: f64) {
+    let origin = match source {
+        ConfigSource::File => "ORDER_SIM_SCHEDULE file (fallback until a sync arrives)",
+        ConfigSource::Sync => "synced snapshot",
+        ConfigSource::None => "none — waiting for SyncSimulation",
+    };
     println!(
-        "order-sim: {} reservations ({} active) → {url}, rate {rate}×",
+        "order-sim: {} reservations ({} active) → {url}, rate {rate}× — config: {origin}",
         schedules.schedules().len(),
         schedules.active_count()
     );
@@ -427,6 +674,16 @@ async fn serve_state(
     tokio::spawn(async move {
         let outcome = match transport {
             probe_tls::ServerTransport::Tls(material) => {
+                // client_ca deliberately stripped (fleet WS idiom): with
+                // ADR-043 this process legitimately carries PROBE_TLS_CLIENT_CA
+                // for the SyncSimulation gRPC surface, and passing it through
+                // here would make /state demand a client certificate the
+                // console cannot present — its identity is the bearer token
+                // (실환경 검증이 실제로 잡은 결함, #135).
+                let material = probe_tls::ServerTlsMaterial {
+                    client_ca_pem: None,
+                    ..*material
+                };
                 match probe_tls::rustls_server_config(&material)
                     .and_then(|c| Ok(probe_tls::TlsListener::from_listener(listener, c)?))
                 {
@@ -461,7 +718,7 @@ fn init_tracing() {
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
 
-    let (schedules, rate, verifier) = configure()?;
+    let (schedules, config_source, rate, verifier) = configure()?;
     let cancel_rate = cancel_rate()?;
     let url = std::env::var("FLEET_GRPC_URL").unwrap_or_else(|_| DEFAULT_FLEET_URL.to_string());
     // Same helper the Solution server dials with, so both reach the fleet over
@@ -472,7 +729,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let withdrawer = Arc::new(FleetWithdrawer {
         client: client.clone(),
     });
-    banner(&schedules, &url, rate);
+    banner(&schedules, config_source, &url, rate);
     if cancel_rate > 0.0 {
         println!(
             "order-sim: cancel injection {}% of publications",
@@ -492,6 +749,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // comes up idle would look identical to one that failed to start.
         running: true,
         seed,
+        solution_id: None,
+        snapshot_hash: None,
+        config_source,
     }));
 
     serve_state(
@@ -501,6 +761,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         verifier,
     )
     .await?;
+    serve_sync(Arc::clone(&runtime))?;
 
     // The fleet pushes status from here on (슬라이스 ②-b2). Spawned rather than
     // folded into the loop below: publishing and following are independent, and
@@ -516,11 +777,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // delta rather than reading an origin is what lets `stop` hold the clock
         // — see `Runtime::elapsed_ms`.
         let now = std::time::Instant::now();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let delta_ms = ((now - last).as_secs_f64() * rate * 1_000.0) as u64;
+        let wall = (now - last).as_secs_f64();
         last = now;
 
-        let (elapsed_ms, due): (u64, Vec<(String, DueOrder)>) = {
+        let (elapsed_ms, snapshot_hash, due): (u64, Option<String>, Vec<(String, DueOrder)>) = {
             let mut rt = lock(&runtime);
             if !rt.running {
                 // Held: no time passes, so nothing comes due and no injected
@@ -529,7 +789,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 // still touches the fleet.
                 continue;
             }
+            // The multiplier lives on the runtime, not in a startup variable —
+            // a synced scenario's rate takes effect on the very next poll
+            // (ADR-043: 다음 발행 판정부터). Same for the injection dial below.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let delta_ms = (wall * rt.rate * 1_000.0) as u64;
             rt.elapsed_ms = rt.elapsed_ms.saturating_add(delta_ms);
+            if (injector.rate() - rt.cancel_rate).abs() > f64::EPSILON {
+                injector.set_rate(rt.cancel_rate);
+            }
             let elapsed_ms = rt.elapsed_ms;
             let due = rt
                 .schedules
@@ -537,7 +805,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .into_iter()
                 .map(|d| (rt.schedules.schedules()[d.schedule].name.clone(), d))
                 .collect();
-            (elapsed_ms, due)
+            (elapsed_ms, rt.snapshot_hash.clone(), due)
         };
 
         for (name, due) in due {
@@ -561,6 +829,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 sim_time_ms: elapsed_ms,
                 wall_time_ms: wall_time_ms(),
                 outcome,
+                // The hash in force when this was *decided* — a sync landing
+                // between decision and record belongs to the next row.
+                snapshot_hash: snapshot_hash.clone(),
             });
         }
 
