@@ -131,6 +131,12 @@ export interface FleetState {
   simTimeMs: number | null;
   /** 마지막 FleetUpdate 의 벽시계 시각(epoch ms) — 되감기 로컬시간 앵커. */
   wallTimeMs: number | null;
+  /**
+   * 마지막 프레임의 수신 지연(ms) — 하단 상태바 `지연` (시안 AppShell, #133 B37).
+   * 프레임의 wall_time_ms 대비 수신 시각의 차라 서버·브라우저 시계 스큐를
+   * 포함하는 근사치다(같은 호스트면 정확). 음수는 0 으로 접는다.
+   */
+  latencyMs: number | null;
   /** 통합 타임라인 — 최신이 앞(내림차순). */
   timeline: FleetEvent[];
   /** 진행 중 미션 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
@@ -171,6 +177,7 @@ const initialState: FleetState = {
   connectionStatus: 'disconnected',
   simTimeMs: null,
   wallTimeMs: null,
+  latencyMs: null,
   timeline: [],
   missions: [],
   orders: [],
@@ -188,13 +195,19 @@ const fleetSlice = createSlice({
   initialState,
   reducers: {
     /** WS FleetUpdate 수신 — livePose·상태는 갱신하고 seedPose 는 보존한다. */
-    fleetUpdateReceived(state, action: PayloadAction<FleetUpdate>) {
-      const { sim_time_ms, robots, events, missions } = action.payload;
-      if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
-      // 구 서버 프레임엔 없을 수 있다(#119 신설 필드) — 그럼 sim 시계 폴백.
-      if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
-        state.wallTimeMs = action.payload.wall_time_ms;
-      }
+    fleetUpdateReceived: {
+      // 수신 시각은 리듀서 밖에서 잰다(prepare) — 리듀서는 순수해야 한다.
+      prepare(update: FleetUpdate) {
+        return { payload: update, meta: { receivedAt: Date.now() } };
+      },
+      reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number }>) {
+        const { sim_time_ms, robots, events, missions } = action.payload;
+        if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
+        // 구 서버 프레임엔 없을 수 있다(#119 신설 필드) — 그럼 sim 시계 폴백.
+        if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
+          state.wallTimeMs = action.payload.wall_time_ms;
+          state.latencyMs = Math.max(0, action.meta.receivedAt - action.payload.wall_time_ms);
+        }
 
       // 형태가 어긋난 프레임(robots 누락 등) 방어 — best-effort fanout 이므로 조용히 무시.
       if (Array.isArray(robots)) {
@@ -255,6 +268,7 @@ const fleetSlice = createSlice({
         }
         state.unreadAlarms += events.filter((e) => e.category === 'Alarm').length;
       }
+      },
     },
 
     /** 초기 위치 지정(수동 시드) — seedPose 설정. 엔티티가 없으면 생성하며 livePose 는 건드리지 않는다. */
@@ -298,6 +312,8 @@ const fleetSlice = createSlice({
 
     connectionStatusChanged(state, action: PayloadAction<ConnectionStatus>) {
       state.connectionStatus = action.payload;
+      // 끊긴 연결의 지연은 사실이 아니다 — 상태바가 낡은 수를 계속 말하지 않게.
+      if (action.payload !== 'connected') state.latencyMs = null;
     },
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {

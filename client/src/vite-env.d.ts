@@ -12,3 +12,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** 빌드 시 vite `define` 이 채우는 앱 버전(package.json version). */
+declare const __APP_VERSION__: string;

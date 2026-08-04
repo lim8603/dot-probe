@@ -284,11 +284,12 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
   // 셀렉터가 라이브를 잡았다 = 승격축 + 실행축 둘 다 참인 솔루션만 온다.
   // 기본 선택은 목록 첫 항목이라 이 실행이 만든 것이 아닐 수 있다(공유 DB) —
   // 이 테스트가 만든 라이브를 직접 고른다.
+  // Autocomplete(#133 B37) — 선택값은 textContent 가 아니라 input value 다.
   const selector = page.getByRole('combobox');
-  await expect(selector).not.toContainText(ko.live.none);
+  await expect(selector).not.toHaveValue('');
   await selector.click();
   await page.getByRole('option', { name: live.name }).click();
-  await expect(selector).toContainText(live.name);
+  await expect(selector).toHaveValue(live.name);
 
   // 캔버스가 실제로 그려진다(빈 상태가 아니라 OL 경로).
   const canvas = page.locator('.ol-viewport').first();
@@ -297,11 +298,11 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
   // **캔버스가 자기 자리를 벗어나지 않는다.** `LayoutCanvas` 는
   // `position:absolute; inset:0` 이라 positioned 조상이 없으면 뷰포트 기준으로
   // 펼쳐져 헤더까지 덮는다 — 화면은 그냥 회색이 되고 아무 에러도 나지 않는다.
-  const heading = page.getByRole('heading', { name: ko.title });
-  await expect(heading).toBeVisible();
-  const headingBox = (await heading.boundingBox())!;
+  // 앵커는 라이브 셀렉터다 — 제목은 #133 B37(시안 정합)로 낭독기 전용이 되어
+  // boundingBox 가 없다. 같은 행이므로 기하 의미는 동일하다.
+  const selectorBox = (await selector.boundingBox())!;
   const canvasBox = (await canvas.boundingBox())!;
-  expect(canvasBox.y).toBeGreaterThan(headingBox.y + headingBox.height - 1);
+  expect(canvasBox.y).toBeGreaterThan(selectorBox.y + selectorBox.height - 1);
 
   // 운영현황 패널도 캔버스에 먹히지 않는다.
   const panelBox = (await page.getByRole('region', { name: ko.ops.title }).boundingBox())!;

@@ -40,7 +40,9 @@
     "none": "가동 중인 라이브가 없습니다",
     "search": "솔루션 검색…",
     "badge": "Live",
-    "pick": "라이브 선택"
+    "pick": "라이브 선택",
+    "barLabel": "라이브 솔루션",
+    "noResults": "검색 결과가 없습니다."
   },
   "filter": {
     "all": "전체",

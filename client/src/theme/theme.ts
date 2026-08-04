@@ -22,7 +22,15 @@ function themeOptions(mode: PaletteMode) {
         : { default: '#F5F5F5', paper: '#FFFFFF' },
     },
     typography: {
-      fontFamily: ['"Pretendard"', '"Roboto"', '"Helvetica Neue"', 'Arial', 'sans-serif'].join(','),
+      // 가변 폰트 패키지의 family 명은 "Pretendard Variable" — main.tsx 가 로드한다.
+      fontFamily: [
+        '"Pretendard Variable"',
+        '"Pretendard"',
+        '"Roboto"',
+        '"Helvetica Neue"',
+        'Arial',
+        'sans-serif',
+      ].join(','),
       h6: { fontWeight: 600 },
     },
     components: {

@@ -40,7 +40,9 @@
     "none": "没有正在运行的实时方案",
     "search": "搜索方案…",
     "badge": "Live",
-    "pick": "选择实时方案"
+    "pick": "选择实时方案",
+    "barLabel": "运行中方案",
+    "noResults": "没有搜索结果。"
   },
   "filter": {
     "all": "全部",

@@ -93,6 +93,7 @@
   },
   "status": {
     "robots": "{{online}} robots online · {{charging}} charging",
-    "alerts": "{{count}} alerts"
+    "latency": "latency {{ms}}ms",
+    "build": "v{{version}} · {{clock}}"
   }
 }

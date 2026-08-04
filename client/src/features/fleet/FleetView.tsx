@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Autocomplete,
+  Box,
   Chip,
-  MenuItem,
   Paper,
-  Select,
   Stack,
+  TextField,
   Typography,
 } from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
@@ -99,7 +101,6 @@ export default function FleetView() {
   // 매번 고르게 만들 자리가 아니다. 파생값이라 effect 로 동기화하지 않는다.
   const [pickedId, setPickedId] = useState<string | null>(null);
   const live = lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
-  const liveId = live?.id ?? '';
 
   // WS 구독 — **관제할 라이브가 있을 때만** 연결한다.
   //
@@ -455,28 +456,77 @@ export default function FleetView() {
           특이도로 덮는다 — 시안(stripWrap margin-left:auto)의 우측 정렬이
           코드에 있고도 화면에 없던 이유(#133 Master 지적). */}
       <Stack direction="row" spacing={2} alignItems="center" useFlexGap>
-        <Typography variant="h6">{t('title')}</Typography>
-        <Select
-          size="small"
-          displayEmpty
-          value={liveId}
-          onChange={(e) => setPickedId(e.target.value === '' ? null : e.target.value)}
-          inputProps={{ 'aria-label': t('live.pick') }}
-          // 고정폭: minWidth 만 두면 고른 라이브의 글자 수가 폭을 정해
-          // 셀렉터가 흔들린다(#133 Master 지적). 넘치는 이름은 말줄임.
-          sx={{ width: 200 }}
+        {/* 화면 제목은 시안대로 시각적으로 없다(브레드크럼이 말한다) — 낭독기에만 남긴다. */}
+        <Typography component="h1" sx={visuallyHidden}>
+          {t('title')}
+        </Typography>
+        <Typography
+          sx={{
+            fontSize: 11.5,
+            fontWeight: 700,
+            color: 'text.disabled',
+            textTransform: 'uppercase',
+            letterSpacing: '.05em',
+            whiteSpace: 'nowrap',
+          }}
         >
-          {lives.length === 0 && (
-            <MenuItem value="" disabled>
-              {t('live.none')}
-            </MenuItem>
+          {t('live.barLabel')}
+        </Typography>
+        {/* 시안 liveDropdown — 검색되는 드롭다운 + 행마다 Live 배지. 고정폭:
+            minWidth 만 두면 고른 라이브의 글자 수가 폭을 정해 흔들린다(#133). */}
+        <Autocomplete
+          size="small"
+          options={lives}
+          value={live}
+          onChange={(_, picked) => setPickedId(picked?.id ?? null)}
+          getOptionLabel={(option) => option.name}
+          isOptionEqualToValue={(option, value) => option.id === value.id}
+          noOptionsText={t('live.noResults')}
+          sx={{ width: 200 }}
+          renderOption={({ key, ...optionProps }, option) => (
+            <Box
+              component="li"
+              key={key}
+              {...optionProps}
+              sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
+            >
+              <Typography component="span" noWrap sx={{ fontSize: 13.5, flex: 1 }}>
+                {option.name}
+              </Typography>
+              <Chip
+                label={t('live.badge')}
+                size="small"
+                color="success"
+                variant="outlined"
+                sx={{ height: 18, fontSize: 10.5 }}
+              />
+            </Box>
           )}
-          {lives.map((item) => (
-            <MenuItem key={item.id} value={item.id}>
-              {item.name}
-            </MenuItem>
-          ))}
-        </Select>
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              placeholder={t('live.none')}
+              slotProps={{
+                htmlInput: { ...params.inputProps, 'aria-label': t('live.pick') },
+                input: {
+                  ...params.InputProps,
+                  startAdornment: live ? (
+                    <Box
+                      sx={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        bgcolor: 'success.main',
+                        ml: 0.75,
+                        flex: 'none',
+                      }}
+                    />
+                  ) : undefined,
+                },
+              }}
+            />
+          )}
+        />
         {/* 로봇 수·sim_time·WS 주소는 하단 상태표시줄이 이미 말한다 — 여기서는
             연결 상태와 되감기 신호만 (#121). 빈 자리는 KPI/알람 스트립(#122). */}
         {live && (

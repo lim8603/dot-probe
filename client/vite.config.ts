@@ -1,10 +1,13 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import pkg from './package.json' with { type: 'json' };
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // 하단 상태바의 버전 표기(시안 `v2.4.1 · 15:42 KST`) — 원천은 package.json 하나다.
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // dev: /api → Solution 서버(:8080). 프로덕션은 리버스 프록시가 담당.
   // 오버라이드: VITE_API_PROXY_TARGET (기본 http://localhost:8080).
   server: {

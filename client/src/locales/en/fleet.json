@@ -40,7 +40,9 @@
     "none": "No running live",
     "search": "Search solutions…",
     "badge": "Live",
-    "pick": "Select live"
+    "pick": "Select live",
+    "barLabel": "Live solution",
+    "noResults": "No results."
   },
   "filter": {
     "all": "All",
