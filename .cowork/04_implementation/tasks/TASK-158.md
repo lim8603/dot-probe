@@ -65,14 +65,32 @@ B33 차단의 첫 절반이 구조로 성립한다.
   스위트 그린 · fleet 그린 · clippy 0 · fmt 0 · openapi.json+generated.ts 재생성
   (tsc 0 · eslint 0 err · vitest 192).
 
-**② `SyncSimulation` — Solution → order-sim push**
-- `proto/ordersim.proto`(`probe.ordersim`) 신설 — order-sim gRPC 서버(mTLS, ADR-041).
-- 전체 스냅샷 + 해시 no-op + 저장 시 자동 push(**활성 잡만**) + `POST /solutions/{id}/sync-simulation` 재시도(ADR-039 동형).
-- 페이로드에 `solution_id` — order-sim 이 보유(**B33 ⓐ 종결**). 파일 로더는 **미소속 폴백으로 강등**(수신 시 무시, 배너가 출처를 말한다).
-- **적용 = 다음 발행 판정부터**(진행 중 오더 불변) · `Publication`·`/state` 에 유효 `snapshot_hash` 기록(재현 = seed + hash, BR-004).
-- **push 는 `Running(Simulation)` 만** — 라이브 솔루션은 보내지 않는다(구조적 차단, B33 첫 절반).
-- order-sim 기동 배너가 **소속·예약 수·설정 출처를 말한다**(#132 포트 배너 교훈).
-- 게이트: 해시 no-op · 라이브 제외 · 재시도 단위 테스트 + 실환경 저장→반영(재시작 0회).
+**② `SyncSimulation` — Solution → order-sim push — ✅ 완료(#135)**
+- `proto/ordersim.proto`(`probe.ordersim`) 신설 — `OrderSimSyncService.SyncSimulation`,
+  order-sim 이 처음으로 gRPC **서버**(mTLS, fleet 관용구 복제). 스텝은
+  `probe.order.OrderStep` 재사용(어휘 이중화 금지, KB #33).
+- 전체 스냅샷 + 해시 no-op(`sync_decision` — **결속 검사가 해시보다 먼저**: 남의
+  솔루션은 해시가 우연히 같아도 거절) + 저장 시 자동 push(전 변이 커밋 뒤
+  `resync_simulation_solutions`, `Running(Simulation)` SQL 필터 = 라이브 구조 제외)
+  + `POST /solutions/{id}/sync-simulation` 재시도(Tier=Write — Operate 아님, IA-Q9)
+  + **start 가 시나리오를 실어 보낸다**(#133 Master 확인 형상).
+- **적용 = 다음 발행 판정부터**: `ScheduleSet::rebase` 가 새 세트를 현재 시계로
+  이동(1시간 지난 런에 스왑해도 **버스트 없음** — 결정론 테스트 동반) · 진행 중
+  오더·주입 대기열 불변(`CancelInjector::set_rate` 는 큐 보존) · 루프 배율이
+  기동 변수에서 런타임 값으로 이동(sync 된 rate 가 다음 폴부터).
+- `Publication`·`/state` 에 유효 `snapshot_hash` + `solution_id` + `config_source`
+  (**B33 ⓐ 종결** — 재현 = seed + hash). 파일 로더 = 미소속 폴백 강등(unset 허용,
+  빈 시작은 배너가 "waiting for SyncSimulation" 으로 말한다).
+- 해시 = **순서 보존**(로스터 해시와 반대 — 예약 순서가 RNG 소모 순서라 시나리오의
+  일부) · 무활성 ≠ 빈 잡(구분 해시) · 비활성화는 **명시적 clear** 로 전파.
+- **실환경이 결함 1건을 잡았다**: order-sim 에 `PROBE_TLS_CLIENT_CA` 를 주자
+  기존 `/state` HTTP 표면까지 클라 인증서를 요구(콘솔은 제시 불가) → fleet WS
+  관용구대로 client_ca 스트립. 게이트 전량 그린 상태에서 실기동만이 잡는 종류.
+- 게이트: order-sim 43(+4 sync: rebase 무버스트·rebase 결정론·주입 큐 보존·결속
+  우선) · ordersim_client 해시 5(순서·설정·무활성≠빈·연속성·구분자) · 전 스위트
+  그린 · clippy 0 · **실환경 14단계 PASS**(빈 결속 → start push → 활성 2건 반영 →
+  편집 즉시 반영+해시 이동 → no-op 재시도 → 해제 clear → CASCADE 정리 —
+  **재시작 0회**, mTLS 실스택).
 
 **③ 클라 — 예약 편집 표면**
 - 오더 시뮬 뷰 예약 목록 → 행 편집·추가·삭제(시안 `OrderSimulation.dc.html` 의 예약 영역 대조 선행).
