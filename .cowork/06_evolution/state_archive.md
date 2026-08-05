@@ -1565,3 +1565,9 @@
 | TASK-127B | 긴급 스프린트 — Deferred Decision Resolution | Forge | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 2026-04-25 | B0/B1/B4 산출물 보존 (Rule 1+2, TASK-081D stale 정리, slot_common 메모리). B2/B3/B5 미실행. 룰북 확정 후 재흡수 |
 | TASK-127C | 긴급 스프린트 — Device Crate Architecture Hard Reset | Forge + Sage | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 2026-04-25 | 4단 동치 예외 정책 (probe-device 12 port) 자체가 룰북 결정 항목 |
 | TASK-127D | 긴급 스프린트 마무리 — TASK-086 DeviceFactory | Forge | **Cancelled (2026-04-25 #060)** — TASK-128 산하 흡수 | 2026-04-25 | 룰북 확정 후 MS-010 Phase 3 재계획 시 본 작업 재정의 |
+
+### my_state.md — 오늘의 세션 Intent, #133 (원문 보존)
+
+| 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
+|------|------|------------|------|------|
+| **#133** | 2026-08-04 | **5건 처리(승인 순서 5→3→2→1→4) + CI 정산** — 브리핑 → Master 순서 승인 → C 슬라이스 구현(`work_instruction` 스텝+판정 한 줄, 음성 대조, ADR-037 Amendment) → 관제 소소 2건(죽은 `ml:auto`→useFlexGap · 콤보 고정폭) + 3-3 계약 부재 확정 → **B35 3택 제시 → Master 재정의**(*"근본 원인은 재생 전에 프레임 전체를 전송"*) → 조사(동영상·게임 리플레이·이벤트소싱·MCAP 수렴 + Master 현장 실증 *"rosbag2 몇십 GB"*) → **ADR-042(Proposed)+TASK-157** → B37 셸 구현(**Pretendard 실로드** · 상태바 지연/버전/시각 · 검색 드롭다운 — E2E 앵커 교체 동반) → **A 슬라이스 형상 확인 답변 → Master "설계까지" → ADR-043(Proposed)+TASK-158**(B33 ⓐ 동반 종결 경로) → **CI 정산**(실패 = fmt, `caf0c53` 치료 · 쿼터 소진 → 9/1 까지 전 푸시 `[skip ci]`) → 조사 기록 `docs/research/realtime_replay_architecture.md` | proto+ports+fleet+order-sim(C 슬라이스) · client 17파일(B37·소소) · .cowork(ADR-042·043 신설 + TASK-157·158 + registry 2 + 이월 표) · docs/research 1 | **Done** — clippy 0(workspace `-D warnings`) · fleet(serve) **182** · order-sim 45 · vitest **189** · **E2E 66/66** · 브라우저 실검증 2회 · 커밋 8건 푸시(`d87a288..6a26a6e`) · CI 미발화 확인 |

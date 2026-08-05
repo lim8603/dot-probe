@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-008 — In Progress** (MS-007 병행) — **#135**: **TASK-158 시뮬레이션 작업 도메인 ⓪~④ 한 세션 완주 — ADR-043 Accepted · B33 ⓐ 종결 · 예약 편집(#132 지적) 해소.** 300대 스트레스 + 계약 대조 브리핑 → Master 4건 승인(파일 폴백 강등 · `FLEET_MAX_LIVE_ORDERS` 승격 · `probe.ordersim` 신설 · 잡 N:1+활성 1). 재현 = **(seed, snapshot_hash)**. 〔구현〕 ① 도메인+API(0028 · 부분 유니크 활성 1 · 읽기까지 Dev/Admin · 전 변이 audit) ② `SyncSimulation`(order-sim 첫 gRPC 서버 · 결속>해시 · rebase 무버스트 · 순서 보존 해시) ③ 클라 편집 표면(인덱스+이름 매칭 · 결속 시만 · steps 원본 운반) ④ 마감. 〔실환경〕 mTLS 14단계 + 브라우저 9단계 — **편집→반영 재시작 0회** · 실기동이 결함 1건 적발(`/state` 까지 mTLS 요구 → 스트립). 게이트 = solution 21스위트 · order-sim 43 · clippy 0 · vitest **195** · **E2E 68/68** · 커밋 9건. **다음(#136) = Master 지시 · B36 판단 대기.** 〔직전 #134〕 TASK-157 되감기 재생기 완주(ADR-042 Accepted · 114 ms · 278 KB). 〔직전 #133〕 5건 처리 + CI 정산. 〔#132 이하〕 → [state_archive.md](../../../06_evolution/state_archive.md) `#135 마무리 하베스트 이관분` (R1) |
-| 마지막 갱신일 | 2026-08-05 (#135 마감) |
-| 참조 세션 로그 | session_2026-08-05_001.md (#135) |
+| 활성 Milestone | **MS-008 — In Progress** (MS-007 병행) — **#136**: **B36 종결(ADR-044 Accepted) + 전수 현황판 신설 + 원장 정합 정리 — 코드 변경 0.** 기본 브랜치를 `develop` 으로 옮기고 **main 은 1.0.0 예약석으로 비워 둔다**(Master 방침이 AI 원안을 기각 — *채워서*가 아니라 *비워서* 예약하는 편이 정확하다). 9/1 리셋과 동시에 ADR-040 야간 스캔이 처음 발화. **전수 실측** = TASK 원장 **184** · 완료율 **61%** · **남은 69건 + 이월 대기 33건**, 네 전선 중 ④(25건)는 전량 `Could`·특수 기구라 **1.0.0 을 ①+②로 잡으면 37건**. **원장 stale 10건 정정**(TASK-103S 중복 행 · TASK-081 umbrella · intent MS 매핑 3 · milestone 범위 8건 · 활성 Task 표 11행 · R1 하베스트 …). **MS-006 재계획안** = TASK-053 을 세 갈래로 분해(Redis 종결 · File SSOT → **B29 C6 규제 축으로** · TimescaleDB 는 프레임 아닌 **이벤트** 인덱스로), TASK-054 는 **개명**(Run Reproduction — 「Replay」가 두 가지를 가리켰다). **storages 수명 정책 판정** — 넷 중 둘만 자동(rewind 24h · staging TTL+매시 janitor)이고 **maps·ota 는 DB 연동뿐** → 고아 40개 회수(927→527 파일) + **B39 등재**. **다음(#137) = Master 지시.** 〔직전 #135〕 **TASK-158 시뮬레이션 작업 도메인 ⓪~④ 한 세션 완주 — ADR-043 Accepted · B33 ⓐ 종결 · 예약 편집(#132 지적) 해소.** 300대 스트레스 + 계약 대조 브리핑 → Master 4건 승인(파일 폴백 강등 · `FLEET_MAX_LIVE_ORDERS` 승격 · `probe.ordersim` 신설 · 잡 N:1+활성 1). 재현 = **(seed, snapshot_hash)**. 〔구현〕 ① 도메인+API(0028 · 부분 유니크 활성 1 · 읽기까지 Dev/Admin · 전 변이 audit) ② `SyncSimulation`(order-sim 첫 gRPC 서버 · 결속>해시 · rebase 무버스트 · 순서 보존 해시) ③ 클라 편집 표면(인덱스+이름 매칭 · 결속 시만 · steps 원본 운반) ④ 마감. 〔실환경〕 mTLS 14단계 + 브라우저 9단계 — **편집→반영 재시작 0회** · 실기동이 결함 1건 적발(`/state` 까지 mTLS 요구 → 스트립). 게이트 = solution 21스위트 · order-sim 43 · clippy 0 · vitest **195** · **E2E 68/68** · 커밋 9건. **다음(#136) = Master 지시 · B36 판단 대기.** 〔직전 #134〕 TASK-157 되감기 재생기 완주(ADR-042 Accepted · 114 ms · 278 KB). 〔직전 #133〕 5건 처리 + CI 정산. 〔#132 이하〕 → [state_archive.md](../../../06_evolution/state_archive.md) `#135 마무리 하베스트 이관분` (R1) |
+| 마지막 갱신일 | 2026-08-05 (#136 마감) |
+| 참조 세션 로그 | session_2026-08-05_002.md (#136) |
 
 ---
 
@@ -24,10 +24,13 @@
 |---------|------|----------------|------|--------|
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · Live Rewind Done (#119) · **KPI/알람 스트립 Done (#122)** · 잔여 = 오더/미션 다이얼로그(계약 부재) · 복수 라이브(= Solution↔Fleet 라이프사이클, #122 실사) · WebRTC = project_state §이월 B11 | 없음 |
-| **TASK-058** | **기준정보 9종 (공통 CRUD 프레임 + 2단 마스터-디테일)** | MS-007 | **Done (#111)** — 058A~058E 이후 **9뷰 전건 2단 정합** 완료. 우측 본문은 전부 기존 계약 파생(서버 변경 0). 잔여는 계약 부재분 = project_state §이월 **A7**(org 도메인) · **A8**(계약 갭 묶음) · **B5**(작업 템플릿 DAG) · **B13**(장비 유닛 · SW 배포 2-tier) | 없음 |
-| TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned | TASK-052/087/016 |
-| TASK-130 | probe-adapter-sim → 테스트 stub de-sim | MS-006 | In Progress (rename Done #061, struct명 de-sim 잔여) | TASK-129 |
+| **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | MS-008 | **In Progress** — 슬라이스 ①~②-b2 + 시뮬레이션 작업 도메인(ADR-043, #135) Done · 잔여 = 발행 모드 B 확산(**B24-원안** 어휘 통일 동반) · **B21 환경 결함 주입**(예약 편집 표면이 전제를 채웠다) | 없음 |
+| **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | MS-011 | **In Progress** — ①~④ Done (#104) · **⑤ 분리 이월** | 첫 실어댑터 착수 전 |
+| TASK-058E | 솔루션 라이프사이클 뷰 | MS-007 | Planned — MS-007 잔여 중 가장 앞(목록/상세 탭 · Promotion Gate · clone · J2 시안) | 없음 |
+| TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned — **⚠ 형태 재고(#136)**: ADR-043/TASK-158 이 *"Solution DB = 설정 SSOT + 스냅샷·해시 push"* 관용구를 실증했다. 새 포트 신설 vs **그 관용구의 두 번째 소비자** | TASK-052/087/016 |
 | TASK-156 | 로봇↔CAD 프레임 정합 (N-점 SE(2) 강체변환) | MS-012 | Planned (#106 신설, ADR-027 · 저장 키는 ADR-031 로 정정) | **이월 B14 트리거** — sim 측위 오차 모델 또는 첫 실어댑터 |
+
+> **#136 정정** — `TASK-058`(**Done #111**)과 `TASK-130`(**Done #117**)이 이 표에만 활성으로 남아 있었다(원장 `task_registry.md` 는 둘 다 Done). 완료분 SSOT 는 원장이므로 이 표에서 퇴장. 진행 중 4건(059·060·066·152)과 근시일 3건만 남긴다. 전수 현황 = [work_status_snapshot.md](../../../06_evolution/work_status_snapshot.md).
 
 - **직전 완료(요약):** MS-005(TASK-044~051+104) · MS-003(TASK-014~019) · MS-010(TASK-081~089+107~110) · MS-004 Infra(TASK-123A~H). 각 상세는 task_registry / state_archive.
 
@@ -39,9 +42,10 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#136** | 2026-08-05 | **B36 종결 + 전수 현황 파악 + 원장 정합 정리**(코드 변경 0) — 브리핑 → **B36 지시** → 실사(스케줄 런 0건 · 브랜치 보호 **403** · CI 마지막 red) → 구조 그림 + 선택지 4 + 권고 → **Master 방침이 AI 원안 기각**(*"1.0.0 이 첫 main"* — 채우지 말고 **비워서** 예약) → 기본 브랜치 `develop` 전환 + **ADR-044** → **Master 지시 = 전수 현황판** → 원장 4종 파싱·집계(상태 문자열 50여 변형 정규화) → **stale 10건 적발·정정** → **TASK-053 재계획 질의 → 서브에이전트 코드 실사** → 세 계층 분해안 + **TASK-054 개명** → **Master 질의 = storages 수명 정책** → 정책 4종 판정 + **고아 40개 정리** + **B39 등재** | `.cowork` 전반(ADR-044 · adr_registry · intent_registry · milestone_registry · task_registry · MS-006 · project_state · state_archive · **work_status_snapshot 신설**) · 〔저장소 설정〕 기본 브랜치 · 〔디스크〕 storages/map 고아 회수 | **Done** — 코드 변경 0 · 커밋 6건 · 정정 10건(TASK-103S 중복 · TASK-081 umbrella · intent MS 매핑 3 · 활성 요약 · milestone 범위 8건 · 활성 Task 표 11행 · R1 하베스트 · my_state 2건) · 고아 정리 927→527 파일 |
 | **#135** | 2026-08-05 | **TASK-158 전 슬라이스 완주** — 브리핑 → Master 지시(300대 가정 계약 재평가) → ⓪ 실사(Schedule 전수 · E2E 는 /state 가로챔 · `probe.simulation` 은 로봇 시뮬 선점 · `FLEET_MAX_LIVE_ORDERS` 는 ADR-034 명명 선재) → 구조 브리핑(컴포넌트+시퀀스+선례 대응) → **4건 승인** → ① 구현(authz_sweep 이 미등재 8건 적발 — 설계대로) → ② SyncSimulation(mTLS 14단계 실환경 — 결함 1건 적발·수정) → ③ 편집 표면(시안 DesignSync 페치 → 계약 있는 부분만 · 브라우저 9단계) → ④ 마감(ADR-043 **Accepted**). 중간 질의 2건 = 시안 사본 린터 진단 2원(내장 CSS 224 + webhint 500+) 차단 — **Master 종결**(*"사본이면 고칠 대상이 아니네"*) | proto(ordersim 신설)+order-sim(lib·serve)+fleet(가드 승격)+solution(0028·simulation_jobs·ordersim_client·solutions·auth·app·openapi)+client(useScenario·ReservationDialog·뷰·로케일 3)+e2e+deploy/README+.cowork+IDE 설정 | **Done** — solution 21스위트 · order-sim 43 · clippy 0(workspace `-D warnings`) · vitest **195** · **E2E 68/68** · 실환경 mTLS 14 + 브라우저 9(재시작 0회) · 커밋 9건 |
 | **#134** | 2026-08-04~05 | **TASK-157 되감기 재생기 전 슬라이스** — 브리핑 → Master 선택(TASK-157) → ⓪ 실사에서 **계획서 진단 정정**(220 = live 적체 200 + 종결 캡 20 — 두 상수의 합) → 범위 질문이 **Master 피드백 3연속**을 부름(*"구조적으로 해결하자는데 또 다이어트" · "패키지·시퀀스 다이어그램은 전혀 말 안 하고" · "진작 이렇게 먼저"*) → **구조 브리핑**(컴포넌트+시퀀스 2종+선례 대응, Mermaid) → 승인 → ① 녹화기(R1 컴파일 확인 → recorder.rs → 실기동 회전·입양 실증) → ② 재생 API(mcap `Summary`/`stream_chunk`/sans-IO 풋터 리더 조립 · run 그룹 · 전송 압축) → ③ 클라 재생기(manifest 진입 · 창 버퍼 · 프리페치 · 구 `/rewind` 소거 · MAXLEN 축소 · `REWIND_WINDOW_MIN` 은퇴) → **수락 실측**(실스택 브라우저 Playwright — vite env·포트 함정 2건 처리) → ④ 마감(ADR-042 **Accepted** · B35 종결 · B38 신설 · 기술문서 재작성 — Master 지시로 조사 메모 → 구조·구현·검증 문서 전환) | Cargo(mcap·tower-http) · fleet 서버 7파일(recorder.rs·replay.rs 신설) · openapi+codegen · client 8파일 · e2e 2 · deploy/README · docs/research 1 · .cowork(ADR-042·registry 2·TASK-157·project_state·이월 표) | **Done** — fleet(serve) **193**/0 · clippy 0(workspace `-D warnings`) · vitest **192** · eslint 0 err · **E2E 66/66** · 진입 **114 ms** · 전송 **278 KB** · ~1.3 MB/h · Foxglove 육안 ✅ · 커밋 8건 |
-| **#133** | 2026-08-04 | **5건 처리(승인 순서 5→3→2→1→4) + CI 정산** — 브리핑 → Master 순서 승인 → C 슬라이스 구현(`work_instruction` 스텝+판정 한 줄, 음성 대조, ADR-037 Amendment) → 관제 소소 2건(죽은 `ml:auto`→useFlexGap · 콤보 고정폭) + 3-3 계약 부재 확정 → **B35 3택 제시 → Master 재정의**(*"근본 원인은 재생 전에 프레임 전체를 전송"*) → 조사(동영상·게임 리플레이·이벤트소싱·MCAP 수렴 + Master 현장 실증 *"rosbag2 몇십 GB"*) → **ADR-042(Proposed)+TASK-157** → B37 셸 구현(**Pretendard 실로드** · 상태바 지연/버전/시각 · 검색 드롭다운 — E2E 앵커 교체 동반) → **A 슬라이스 형상 확인 답변 → Master "설계까지" → ADR-043(Proposed)+TASK-158**(B33 ⓐ 동반 종결 경로) → **CI 정산**(실패 = fmt, `caf0c53` 치료 · 쿼터 소진 → 9/1 까지 전 푸시 `[skip ci]`) → 조사 기록 `docs/research/realtime_replay_architecture.md` | proto+ports+fleet+order-sim(C 슬라이스) · client 17파일(B37·소소) · .cowork(ADR-042·043 신설 + TASK-157·158 + registry 2 + 이월 표) · docs/research 1 | **Done** — clippy 0(workspace `-D warnings`) · fleet(serve) **182** · order-sim 45 · vitest **189** · **E2E 66/66** · 브라우저 실검증 2회 · 커밋 8건 푸시(`d87a288..6a26a6e`) · CI 미발화 확인 |
+| — | — | 이전 세션(#133) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#136 마무리 하베스트 이관분` (R1 — 최근 3세션 = #136·#135·#134) | — | — |
 | — | — | 이전 세션(#132) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#135 마무리 하베스트 이관분` (R1 — 최근 3세션 = #135·#134·#133) | — | — |
 | — | — | 이전 세션(#131·#130) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#134 마무리 하베스트 이관분` (R1 — 최근 3세션 = #134·#133·#132) | — | — |
 | — | — | 이전 세션(#129~#124) 요약 = [state_archive.md](../../../06_evolution/state_archive.md) `#133 마무리 하베스트 이관분` (R1 — 표 원문의 SSOT 는 각 세션 로그·git 이력) | — | — |
@@ -60,12 +64,14 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#135). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점(#136). 아래는 요약.
 
-**#136 = Master 지시 대기.** (TASK-158 은 #135 로 Done — ADR-043 Accepted, ⓪~④ 한 세션 완주.)
-후보 = **B36 결정 선행**(9/1 전) · B11 관제 심화(오더/미션 다이얼로그) · B21 결함 주입(편집 표면 선재) · B15 고급 traffic. **착수 시 첫 출력 = 구조 그림**(메모리 `structure-before-details`).
+**#137 = Master 지시 대기.** (#136 = B36 종결 · ADR-044 Accepted · 전수 현황판 신설 — 코드 변경 0.)
+후보 = **B11 관제 심화**(오더/미션 다이얼로그 — 오더 축이 섰다) · **B21 결함 주입**(예약 편집 표면 선재) · **B15 고급 traffic**(경합 부하 전제 충족) · **B39 고아 회수 구조화**(정리는 #136 에 했으나 구조는 그대로). **착수 시 첫 출력 = 구조 그림**(메모리 `structure-before-details`).
 
-**⚠ CI 쿼터 소진(9/1 리셋)** — 전 푸시 head `[skip ci]` · 로컬 게이트 대체 · 리셋 후 첫 푸시는 CI 회수. **B36(브랜치 정책) Master 판단 대기**(9월 리셋 전 권장).
+**전수 현황(#136 실측)** — TASK 원장 **184**(Done 109 · Planned 65 · 진행 4 · Cancelled 4 · Decomposed 2) · 유효 178 중 **완료율 61%** · **남은 작업 69건 + 이월 트리거 대기 33건**. 네 전선 = ① MS-007·008 (14) ② MS-004·005·011 (23) ③ MS-006 (7) ④ MS-009·012·013 (25, 전량 `Could`·특수 기구). **1.0.0 을 ①+②로 잡으면 37건.** 상세 = [work_status_snapshot.md](../../../06_evolution/work_status_snapshot.md).
+
+**⚠ CI 쿼터 소진(9/1 리셋)** — 전 푸시 head `[skip ci]` · 로컬 게이트 대체 · 리셋 후 첫 푸시는 CI 회수. ~~B36 Master 판단 대기~~ **종결(#136, ADR-044)** — 기본 브랜치 = `develop`, main 은 1.0.0 예약석. 9/1 리셋과 동시에 ADR-040 야간 스캔이 처음 발화한다.
 
 **환경 메모(#129 신설)**: 로컬 서버 기동에 **`insecure-plaintext` feature 가 필요하다** — 없으면 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 기동을 거부한다(의도된 fail-closed). 기동 명령 원문 = `deploy/README.md` §Transport security. 인증서는 `cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host …`.
 
