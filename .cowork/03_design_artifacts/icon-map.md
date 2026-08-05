@@ -15,7 +15,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 솔루션 | 비교 | `compare` | `CompareOutlined` |
 | 솔루션 | 승격 | `verified` | `VerifiedUserOutlined` |
 | 솔루션 | 배포 | `rocket` | `RocketLaunchOutlined` |
-| 시뮬레이션 | 가상 오더 | `bolt` | `BoltOutlined` |
+| 시뮬레이션 | 가상 주문 | `bolt` | `BoltOutlined` |
 | 시뮬레이션 | 가상 로봇 | `navigation` | `Navigation` (채움) |
 | 시뮬레이션 | 가상 환경 | `globe` | `PublicOutlined` |
 | 기준정보 | 조직 | `org` | `ApartmentOutlined` |
