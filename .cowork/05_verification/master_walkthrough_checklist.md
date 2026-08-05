@@ -38,11 +38,21 @@
 
 **표시 규칙**
 
-| 표시 | 뜻 |
-|---|---|
-| 🔎 | **AI 추천** — Master 초안에 없던 것. 이유를 함께 적었다 |
-| 💬 | **논의 항목** — 통과/실패가 아니라 정하는 것 |
-| ⚠ | **사전 실사에서 이미 어긋남을 확인** — 그대로 하면 실패한다 |
+| 표시  | 뜻                                       |
+| --- | --------------------------------------- |
+| 🔎  | **AI 추천** — Master 초안에 없던 것. 이유를 함께 적었다 |
+| 💬  | **논의 항목** — 통과/실패가 아니라 정하는 것            |
+| ⚠   | **사전 실사에서 이미 어긋남을 확인** — 그대로 하면 실패한다    |
+| 📌  | **Master 가 걸으며 꺼낸 것** — 논의·추가 요구. 복사해 쓴다  |
+
+**📌 복사용** — 아래 한 글자를 복사해 두고, 짚고 싶은 자리에 **줄을 새로 넣어** 붙인다.
+
+```
+📌
+```
+
+체크박스와 달리 **어디에 넣어도 된다** — 섹션 머리든 항목 아래든. AI 는 📌 줄을 전부
+걷어 읽고, **반영한 것은 지운다**(남아 있으면 아직 안 된 것).
 
 ---
 
@@ -59,6 +69,7 @@ docker compose -f deploy/docker-compose.yml up -d
 DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution \
 JWT_SECRET=<32바이트 이상> \
 OTA_PUBLIC_KEY=032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4 \
+ORDER_SIM_GRPC_URL=http://127.0.0.1:51081 \
 cargo run -p probe-solution-server --bin solution-serve-test \
   --features test-support,insecure-plaintext
 
@@ -66,9 +77,32 @@ cargo run -p probe-solution-server --bin solution-serve-test \
 cd client && npm run dev        # http://localhost:5173
 
 # ④ (관제 실데이터용) Fleet 서버 — deploy/README.md §Demo world
+#    gRPC 51061 · WebSocket 8081. ⑤보다 반드시 먼저 뜬다
+JWT_SECRET=<②와 같은 값> \
+WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
+DEMO_PATROL="N-C3,N-WH-N,N-SHIP,N-WH-S" \
+cargo run -p probe-fleet-server --features serve,insecure-plaintext --bin fleet-serve
 
-# ⑤ (가상 주문용) order-sim 서버
+# ⑤ (가상 주문용) order-sim 서버 — HTTP 51071 · gRPC 51081
+JWT_SECRET=<②와 같은 값> FLEET_GRPC_URL=http://127.0.0.1:51061 \
+cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin order-sim-serve
 ```
+
+> **위 명령은 #140 에서 전부 실제로 굴려 확인했다.** 다음 두 개는 그때 걸린 것이다.
+>
+> ⚠ **④를 먼저 띄우지 않으면 ⑤가 죽는다.** order-sim 은 기동 시 Fleet 의 주문 상태
+> 스트림에 붙는데, 연결에 실패하면 **바로 종료한다**(재시도 없음 · `ConnectionRefused`).
+>
+> ⚠ **④⑤ 둘 다 `insecure-plaintext` 가 필요하다.** 빼면 *"PROBE_TLS_CERT and
+> PROBE_TLS_KEY must be set"* 로 기동을 거부한다(fail-closed, ADR-041).
+>
+> ⚠ **②의 `ORDER_SIM_GRPC_URL` 을 빼면 시뮬 시나리오가 영영 안 나간다.** 예약을
+> 편집해도 order-sim 은 모르고, 화면은 그 이유를 말하지 않는다 — Solution 이 이 env
+> 가 없으면 push 함수가 **조용히 반환**한다(`resync_simulation_solutions`).
+> §5 에서 결속이 안 되면 여기부터 본다.
+>
+> 참고: order-sim `/state` 를 브라우저로 직접 열면 **401** 이다(JWT 필요). 정상이다 —
+> 화면은 토큰을 실어 부른다.
 
 > **`solution-serve-test` 로 띄운다** — 걸으면서 고치고 다시 만들 것이므로, 못 지우면
 > 불편하다(Master 지시). 기동 시 `THIS BUILD MUST NOT BE DEPLOYED` 경고가 뜨는 것이
@@ -135,6 +169,10 @@ docker compose -f deploy/docker-compose.yml exec postgres \
 
 Master 가 걸을 순서다. **위에서 아래로 내려가야 다음이 열린다.**
 
+솔루션 뒤로 **갈래가 둘**이고, 둘은 관제에서 만난다 — **시뮬레이션은 승격보다 앞이다.**
+승격하지 않은 솔루션을 Start 하면 `Running(Simulation)`, 승격한 솔루션을 Start 하면
+`Running(Live)` 다(`lifecycle == live` 가 갈림).
+
 ```mermaid
 flowchart TD
     L[로그인 · 부트스트랩 admin] --> ORG[조직]
@@ -149,16 +187,24 @@ flowchart TD
 
     BG --> LAY[레이아웃 편집<br/>존 · 노드 · 링크 · 포트 · 설비 배치]
     LAY --> WP[월드팩 발행]
-    WP --> SOL[솔루션 생성]
+    WP --> SOL[솔루션 생성<br/>lifecycle=draft · state=Created]
     RB --> SOL
     JT --> SOL
     SW --> SOL
 
-    SOL --> GATE[승격 게이트<br/>Layout Integrity]
-    GATE -->|administrator 전용| LIVE[라이브]
-    LIVE --> FLEET[관제 모니터링]
-    LIVE --> SIM[가상 주문 · 가상 로봇 · 가상 환경]
+    SOL --> SIMRUN[Start → Running Simulation<br/>= 시뮬레이터 결속]
+    SIMRUN --> SIMSET[가상 주문 — 예약 편집<br/>추가 · 수정 · 삭제]
+    SIMSET --> PUB[발행이 돈다<br/>주문 · 임무 생성]
+    SIMRUN -. 미구현 .-> RSIM[가상 로봇]
+    SIMRUN -. 미구현 .-> ESIM[가상 환경]
 
+    SOL --> GATE[승격 게이트<br/>Layout Integrity]
+    GATE -->|administrator 전용| LIVE[lifecycle=live → Start<br/>Running Live]
+
+    PUB --> FLEET[관제 모니터링]
+    LIVE --> FLEET
+
+    style SIMRUN fill:#6a1b9a,color:#fff
     style LIVE fill:#2e7d32,color:#fff
     style FLEET fill:#1565c0,color:#fff
 ```
@@ -171,8 +217,10 @@ flowchart TD
 | 로봇 인스턴스 | 로봇 모델 |
 | 작업양식 | 작업지시서(스텝이 참조) |
 | 솔루션 생성 | 배경 + 월드팩 + 로봇 인스턴스 |
+| **가상 주문 예약 편집** | 솔루션 **Start(시뮬)** — 결속돼야 편집 표면이 선다 |
+| **예약이 order-sim 에 반영** | Solution 에 `ORDER_SIM_GRPC_URL` + order-sim 기동 |
 | 승격 | 솔루션 + Layout Integrity 통과 |
-| 관제 실데이터 | 라이브 솔루션 + **Fleet 서버 기동** |
+| 관제 실데이터 | 라이브 **또는 시뮬** 솔루션 + **Fleet 서버 기동** |
 
 ---
 
@@ -181,34 +229,51 @@ flowchart TD
 ### 1.1 부트스트랩 진입
 
 - [ ] `admin` / `admin` 로그인 → `/fleet` 로 착지
-- [ ] 🔎 **부트스트랩 계정의 역할이 무엇인지 화면에서 확인** — 우상단 아바타/설정.
-      `admin` 은 **administrator** 여야 한다(개념설계서 `SOL-USR-007`).
+- [ ] `developer` / `developer` 로그인 → `/fleet` 로 착지 (**#140 에서 부트스트랩에 추가**)
+- [ ] 🔎 **두 계정의 역할이 화면에서 무엇으로 보이는지 확인** — 우상단 아바타/설정.
+      `admin` = **administrator** · `developer` = **developer** (개념설계서 `SOL-USR-007`).
+      - 결과:
+- [ ] 🔎 **`developer` 라는 아이디를 직접 만들어 본다 — 막혀야 한다.** 다섯 이름
+      (`admin` · `administrator` · `developer` · `manager` · `operator`)은 **예약어**라
+      API 로는 아무도 못 쓴다. 부트스트랩만 SQL 로 직접 넣는다 — 그래서 이 두 아이디는
+      남이 뺏을 수 없다
       - 결과:
 
-### 1.2 operator 계정 신규 등록
+### 1.2 tester 계정 신규 등록 (권한 = operator)
 
-- [ ] 기준정보 > 사용자 > 신규 → operator 권한 계정 생성
-- [ ] ⚠ **신규 계정이 비활성 상태인지** — Master 초안의 기대.
-      **사전 실사 결과 현재 구현은 `Active` 로 생성된다**(`users.state` DB 기본값이
-      `Active` 이고 생성 핸들러가 상태를 지정하지 않는다). 즉 **만들자마자 로그인된다.**
-      - 💬 **정할 것: 신규 계정은 비활성으로 나야 하는가?**
-        - 비활성이 맞다면 → 생성 시 `Inactive`, 그리고 **활성화 액션**이 화면에 있어야 한다
-          (지금 사용자 상세에 상태 변경이 있는지 함께 확인)
-        - 지금 형상이 맞다면 → Master 초안의 이 줄을 접는다
+> **Master 확정(#140)** — 신규 등록은 **Inactive** 로 나고, **developer /
+> administrator 가 활성화**해 준다. 아래는 그 기준으로 판정한다.
+
+- [ ] ⚠ **로그인 화면에서 신규 사용자 등록** (`tester` / `tester`, 권한 operator).
+      **현재는 진입점이 없다** — 「계정이 없으신가요 / 관리자에게 요청」이 `href="#"`
+      죽은 링크다. 즉 그 링크는 **지울 것이 아니라 채울 자리**였다
+      - 💬 **정할 것: 자가 등록인가, 관리자 생성인가.** 자가 등록이면 로그인 **전**
+        화면이 쓰기 API 를 부르므로 인증 경계가 하나 늘어난다
       - 결과:
-- [ ] 생성한 operator 로 **로그아웃 후 로그인** 시도 → 되는가 / 막히는가
+- [ ] (지금 되는 경로) 기준정보 > 사용자 > 신규 → operator 권한 `tester` 계정 생성
+- [ ] ⚠ **신규 계정이 Inactive 로 나는가** — **현재 구현은 `Active` 로 생성된다**
+      (`users.state` DB 기본값이 `Active` 이고 생성 핸들러가 상태를 지정하지 않는다).
+      즉 **만들자마자 로그인된다** — Master 확정과 어긋나므로 고칠 자리다
+      - 결과:
+- [ ] ⚠ **활성화 액션이 화면에 있는가** — developer/administrator 로 들어가 `tester`
+      를 Active 로 바꾼다. 상태 변경 UI 가 사용자 상세에 있는지부터 확인
+      - 결과:
+- [ ] 활성화 **전** `tester` 로 로그인 → **막혀야 한다** · 활성화 **후** → 된다
       - 결과:
 - [ ] 🔎 **operator 로 로그인한 상태에서 사이드바를 본다** — 시뮬레이션 섹션이
       **통째로 사라져야** 한다(비활성 자리표시자도 남기지 않는 것이 이 셸의 관용구).
       기준정보/솔루션은 보이되 쓰기 버튼이 없어야 한다.
       - 결과:
 
-### 1.3 developer 계정 신규 등록
+### 1.3 developer 권한 대조
 
-- [ ] developer 권한 계정 생성 → 로그인
+> **신규 등록이 아니다** — `developer` 는 §1.1 의 부트스트랩 계정이다(#140).
+
+- [ ] `developer` 로 로그인한 채 사이드바·기준정보를 본다 — administrator 와 같아 보이는가
+      - 결과:
 - [ ] 🔎 **developer ↔ administrator 차이를 한 곳에서 확인** — 유일한 차이는
       **승격(`solution:promote`)** 이다(#092 Master 확정). 솔루션이 생긴 뒤
-      §7 에서 대조한다. 지금은 나머지가 동일한지만 본다.
+      §6 에서 대조한다. 지금은 나머지가 동일한지만 본다.
       - 결과:
 
 ### 1.4 🔎 잘못된 입력
@@ -247,7 +312,14 @@ flowchart TD
 
 - [ ] 관리(CRUD) · 감사 로그
 - [ ] dev/admin 이 하위 권한 계정을 **활성화 및 수정**할 수 있는지
-      - ⚠ 위 1.2 와 같은 자리 — 활성화 UI 존재 여부부터 확인
+      - ⚠ 위 1.2 와 같은 자리 — 활성화 UI 존재 여부부터 확인.
+        **신규 등록 = Inactive** 가 확정이다(#140)
+      - 결과:
+- [ ] ⚠ **부트스트랩 계정을 지워 본다 — `admin` · `developer` 둘 다.** 막혀야 한다.
+      **현재 보호는 「마지막 활성 관리자」 하나뿐**(`is_last_active_admin`)이라,
+      관리자가 둘 이상이면 `admin` 이 지워질 수 있다
+      - 💬 **정할 것: 부트스트랩 계정은 아예 삭제 불가여야 하는가**, 아니면 지금처럼
+        「마지막 하나」만 지키면 되는가
       - 결과:
 - [ ] 🔎 **operator/manager 로 로그인해 사용자 화면에 들어가 본다** — 쓰기가
       developer/administrator 전용(`require_user_admin`)이므로 **버튼이 없어야** 한다.
@@ -391,7 +463,47 @@ flowchart TD
 
 ---
 
-## 5. 승격 · 배포
+## 5. 시뮬레이션 실행 (승격 없이 돌린다)
+
+> **여기가 승격보다 앞이다.** 승격하지 않은 솔루션을 Start 하면 `Running(Simulation)`
+> 으로 뜬다 — 그게 시뮬레이션 실행이다(`lifecycle == live` 여야 `Running(Live)`).
+> 시나리오 push 는 `Running(Simulation)` 에만 나간다 — 라이브는 SQL 필터가 **구조로**
+> 제외한다(B33).
+
+- [ ] 솔루션을 **승격하지 않은 채** Start → 상태가 `Running(Simulation)` 인가
+      - 결과:
+- [ ] 가상 주문 화면 진입 → **결속(bound)** 되었는가
+      - ⚠ 결속이 안 되면 **사전 준비 ②의 `ORDER_SIM_GRPC_URL` 부터 본다.** 그 env 가
+        없으면 push 함수가 조용히 반환하고, 화면은 그 이유를 말하지 않는다
+      - ⚠ 어휘: 「주문 시뮬레이터」 로 보여야 한다
+      - 결과:
+- [ ] 예약 편집 — 행 추가 · 수정 · 삭제
+      - 💬 **정할 것: 설정이 Start 보다 먼저여야 하는가?** 지금은 **Start(결속) →
+        예약 편집** 순서다(`OrderSimulationView` — *"편집은 결속된 시뮬레이터에서만"*).
+        Master 모델은 「시뮬 설정 → 라이브(시뮬) 실행」이었다
+        - 지금 형상 = 시뮬레이터에 붙어야 편집 표면이 선다 (설정 < **발행**)
+        - 다른 쪽 = 솔루션만 있으면 예약을 미리 짜 두고 Start 로 태운다 (설정 < **Start**)
+      - 결과:
+- [ ] 발행이 도는가 — 발행 저널에 줄이 쌓이는가 · 시간당 주문 수 요약이 맞는가
+      - 결과:
+- [ ] 시뮬 배속을 바꿔 본다 — **다음 폴부터** 반영되는가 (#135 — 런타임 값이어야 한다)
+      - 결과:
+- [ ] 🔎 **order-sim 을 안 띄우고 들어가 본다** — 「주문 시뮬레이터에 연결할 수
+      없습니다」 + 원인 안내가 떠야 한다 (#139 에서 확인함)
+      - 결과:
+- [ ] ⚠ **가상 로봇 · 가상 환경 — 둘 다 아직 자리표시자다**(`PlaceholderView`).
+      편집·관리 화면이 없다. 눌러서 무엇이 나오는지만 보고,
+      💬 **무엇이 있어야 하는지**를 적는다 — 이게 이 절의 진짜 수확이다
+      - 결과:
+- [ ] 🔎 **operator 로는 이 섹션이 통째로 없어야 한다** (1.2 와 같은 확인)
+      - 결과:
+- [ ] 🔎 **시뮬로 돌린 것이 관제에 뜨는가** — §7 로 내려가 같은 솔루션을 본다.
+      **시뮬과 라이브가 관제에서 만난다**는 것이 지도의 요점이다
+      - 결과:
+
+---
+
+## 6. 승격 · 배포
 
 - [ ] 승격 게이트 실행 → 판정 행(대기/교체/통과/불가/잠금해제)
 - [ ] 🔎 **developer 로 승격 시도** — 막혀야 한다(`solution:promote` 는
@@ -408,7 +520,7 @@ flowchart TD
 
 ---
 
-## 6. 관제 모니터링 (도착지)
+## 7. 관제 모니터링 (도착지)
 
 > Fleet 서버가 떠 있어야 실데이터가 온다 (`deploy/README.md` §Demo world).
 
@@ -428,17 +540,6 @@ flowchart TD
 - [ ] 🔎 **측위 안 된 로봇** — 원점에 서지 않고 「위치 미상」으로 말하는가 (A4-a)
       - 결과:
 - [ ] 패널 접기 → 맵이 자리를 가져가는가
-
----
-
-## 7. 시뮬레이션
-
-- [ ] 가상 주문 — order-sim 연결 · 예약 편집 · 발행 저널
-      - ⚠ 어휘: 「주문 시뮬레이터」 로 보여야 한다
-- [ ] 🔎 **order-sim 을 안 띄우고 들어가 본다** — 「주문 시뮬레이터에 연결할 수
-      없습니다」 + 원인 안내가 떠야 한다 (오늘 확인함)
-- [ ] 가상 로봇 · 가상 환경
-- [ ] 🔎 **operator 로는 이 섹션이 통째로 없어야 한다**(1.2 와 같은 확인)
 
 ---
 
@@ -492,3 +593,5 @@ flowchart TD
 | 실시간 KPI 일부 미구현 | **B19/B11** — 헤더 자리를 알람과 다툰다 |
 | 시안 4종이 아직 「오더/미션」 | 디자인 반영 대기(#139) — **구현은 이미 주문/임무** |
 | 시안 `role` 이 3종(`engineer` 포함) | 디자인 반영 대기 — **구현은 4종이 맞다** |
+| **가상 로봇 · 가상 환경 화면** | **자리표시자**(`PlaceholderView`) — 편집·관리 미구현. §5 에서 「무엇이 있어야 하는가」를 적는 자리 |
+| 로그인 화면 SSO 버튼이 안 눌린다 | **의도된 보류**(#140 Master) — 나중에 솔루션 전역 옵션에서 켜는 기능이 된다 |
