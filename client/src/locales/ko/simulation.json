@@ -7,7 +7,7 @@
   },
   "runBar": {
     "simulator": "시뮬레이터",
-    "singleInstance": "오더 시뮬레이터",
+    "singleInstance": "주문 시뮬레이터",
     "elapsed": "경과",
     "speed": "시뮬 배속",
     "nextDue": "다음 발행",
@@ -20,7 +20,7 @@
   },
   "reconcile": {
     "title": "대조",
-    "hint": "가상 오더 ↔ 관제",
+    "hint": "가상 주문 ↔ 관제",
     "published": "발행",
     "accepted": "수용",
     "rejected": "거부",
@@ -43,8 +43,8 @@
     },
     "empty": {
       "title": "예약이 없습니다",
-      "body": "예약이 없으면 오더가 나가지 않습니다. 솔루션을 시작해 시나리오를 결속하거나 예약 파일(ORDER_SIM_SCHEDULE 폴백)을 확인해 주세요.",
-      "boundBody": "시작해도 오더가 나가지 않습니다. 행 추가로 예약을 먼저 걸어 주세요."
+      "body": "예약이 없으면 주문이 나가지 않습니다. 솔루션을 시작해 시나리오를 결속하거나 예약 파일(ORDER_SIM_SCHEDULE 폴백)을 확인해 주세요.",
+      "boundBody": "시작해도 주문이 나가지 않습니다. 행 추가로 예약을 먼저 걸어 주세요."
     },
     "add": "행 추가",
     "addUnbound": "솔루션이 결속되면 편집할 수 있습니다 — 시뮬레이션 솔루션을 시작해 주세요.",
@@ -54,10 +54,10 @@
   "recent": {
     "title": "최근 발행",
     "count": "{{count}}건",
-    "empty": "아직 발행된 오더가 없습니다",
+    "empty": "아직 발행된 주문이 없습니다",
     "col": {
       "time": "시각",
-      "order": "오더",
+      "order": "주문",
       "schedule": "예약",
       "route": "출발 → 목적지",
       "result": "결과",
@@ -86,7 +86,7 @@
     "before_start": "배차 전 취소",
     "in_flight": "운반 중 취소"
   },
-  "missionCount": "미션 {{count}}건",
+  "missionCount": "임무 {{count}}건",
   "reasons": {
     "title": "거부 사유별",
     "destination_unavailable": "목적지 사용 불가",
@@ -95,11 +95,11 @@
     "position_unknown": "위치 미상",
     "queue_overflow": "대기열 초과",
     "fleet_not_ready": "플릿 미준비",
-    "duplicate_order": "중복 오더"
+    "duplicate_order": "중복 주문"
   },
   "empty": {
     "noSimulator": {
-      "title": "오더 시뮬레이터에 연결할 수 없습니다",
+      "title": "주문 시뮬레이터에 연결할 수 없습니다",
       "body": "order-sim 프로세스가 떠 있는지, VITE_ORDER_SIM_URL 이 맞는지 확인해 주세요."
     }
   },

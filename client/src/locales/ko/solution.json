@@ -854,7 +854,7 @@
       "required": "필수 항목입니다"
     },
     "steps": {
-      "title": "미션 골격",
+      "title": "임무 골격",
       "add": "스텝 추가",
       "empty": "스텝이 없습니다. 순차 골격을 추가하세요.",
       "kind": "종류",
@@ -874,14 +874,14 @@
     },
     "detail": {
       "placeholderTitle": "작업양식을 선택하세요",
-      "placeholderDescription": "왼쪽 목록에서 작업양식을 선택하면 미션 골격의 스텝 순서를 확인할 수 있습니다.",
+      "placeholderDescription": "왼쪽 목록에서 작업양식을 선택하면 임무 골격의 스텝 순서를 확인할 수 있습니다.",
       "updatedAt": "수정일",
-      "skeletonTitle": "미션 골격",
+      "skeletonTitle": "임무 골격",
       "noSteps": "등록된 스텝이 없습니다",
       "kindPrimitive": "표준 액션",
       "kindPackRef": "작업지시서 참조",
       "unknownPack": "참조를 찾을 수 없음 ({{id}}…)",
-      "deferred": "분기·동기 있는 시각적 DAG와 파라미터 슬롯·미션 프리뷰는 모델 상세화(TASK-146) 시점에 추가됩니다 — 현재 골격은 순차 스텝만 표현합니다."
+      "deferred": "분기·동기 있는 시각적 DAG와 파라미터 슬롯·임무 프리뷰는 모델 상세화(TASK-146) 시점에 추가됩니다 — 현재 골격은 순차 스텝만 표현합니다."
     }
   },
   "layoutEditor": {
