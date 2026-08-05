@@ -1015,11 +1015,11 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | PUT | `/api/v1/work-instructions/{id}` | 지시서 수정 |
 | POST | `/api/v1/work-instructions/{id}/approve` | 지시서 승인 (BR-SOL-08) |
 
-#### 5.2.8 SW 패키지 관리
+#### 5.2.8 소프트웨어 관리
 
 | Method | Path | 설명 |
 |--------|------|------|
-| POST | `/api/v1/sw-packages` | SW 패키지 업로드 + 검증 (BR-SOL-04) |
+| POST | `/api/v1/sw-packages` | 소프트웨어 업로드 + 검증 (BR-SOL-04) |
 | GET | `/api/v1/sw-packages` | 패키지 목록 |
 | GET | `/api/v1/sw-packages/{id}` | 패키지 상세 |
 | DELETE | `/api/v1/sw-packages/{id}` | 패키지 삭제 |

@@ -26,7 +26,7 @@
   PostgreSQL 16+                     TimescaleDB (PG 16+ 확장)
   ├─ 기준정보 (CRUD)                 ├─ probe_events (hypertable)
   ├─ 솔루션 라이프사이클              ├─ robot_states (hypertable)
-  ├─ SW 패키지 / OTA                 ├─ missions, tasks, orders
+  ├─ 소프트웨어 / OTA                 ├─ missions, tasks, orders
   └─ audit_log                       ├─ traffic_incidents
                                      ├─ resource_leases
                                      ├─ energy_schedules
@@ -353,7 +353,7 @@ BC: Solution (INT-001)
 | world_pack_hash | VARCHAR(64) | NOT NULL | 사용 중인 World Pack 해시 |
 | robot_assignments | JSONB | NOT NULL | 로봇 구성 (모델 ID, 수량, 인스턴스 ID 배열) |
 | policy_json | JSONB | | 관제 정책 (Plugin 선택, 파라미터) |
-| sw_package_ids | JSONB | | 연결된 SW 패키지 ID 배열 |
+| sw_package_ids | JSONB | | 연결된 소프트웨어 ID 배열 |
 | state | VARCHAR(30) | NOT NULL, DEFAULT 'Created' | 실행 축: Created / Running(Simulation) / Running(Live) / Stopped / Error |
 | lifecycle | VARCHAR(10) | NOT NULL, DEFAULT 'draft' | 승격 축 (ADR-020, #092 0015): draft / live / retired — 실행 축과 직교 |
 | environment_profile | VARCHAR(20) | NOT NULL, DEFAULT 'SIMULATION' | SIMULATION / SHADOW / CANARY / LIVE |

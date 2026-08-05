@@ -297,7 +297,7 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `DeterminismInputSet` | seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + determinism_level + fidelity_level + external_inputs |
-| Value Object | `PinManifest` | 배경(Map) 버전@해시 + 오버레이 + 트래픽 정책 + 로봇 배정 + SW 패키지 버전들 + **상시 규칙(`OrderPattern`) 핀** (ADR-020 축 4) |
+| Value Object | `PinManifest` | 배경(Map) 버전@해시 + 오버레이 + 트래픽 정책 + 로봇 배정 + 소프트웨어 버전들 + **상시 규칙(`OrderPattern`) 핀** (ADR-020 축 4) |
 | Value Object | `KpiReport` | Makespan, Utilization, Autonomy (3축) |
 | Entity | `Snapshot` | 특정 sim_time의 World State 저장 |
 | Value Object | `RunBundleId` | UUID |
@@ -657,7 +657,7 @@ Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사�
 | Value Object | `MapPin` | 배경 버전@해시 핀 — **Draft부터 핀** ("움직이는 최신 참조" 상태 없음) |
 | Entity | `Overlay` | **솔루션 소유 (1:1)** — 노드(정차/작업)·링크/엣지(경로)·포트/앵커(도킹·충전·픽)·존(교통규칙·속도·진입제한)·배치 |
 | Value Object | `TrafficPolicy` | 트래픽 알고리즘/정책 — 오버레이(기하)와 독립 축 (같은 오버레이에 트래픽만 다른 변형 가능) |
-| Value Object | `SolutionConfig` | 로봇 배정 + 관제 정책 + SW 패키지 버전 핀 + 상시 규칙(OrderPattern) 참조 |
+| Value Object | `SolutionConfig` | 로봇 배정 + 관제 정책 + 소프트웨어 버전 핀 + 상시 규칙(OrderPattern) 참조 |
 | Value Object | `PromotionState` | **Draft → (게이트 통과) → Live ⇄ (스위칭) → Retired/보존** (승격 축, ADR-020 축 3·4) |
 | Value Object | `SolutionState` | Created / Running(Simulation) / Running(Live) / Stopped / Error (실행 축 — 승격 축과 별개) |
 | Value Object | `EnvironmentProfile` | simulation / shadow / canary / live |
@@ -751,7 +751,7 @@ Stopped → Running(*)          (재시작 가능)
 **불변식:**
 - **조직 = 라벨이다. 격리·권한·과금 경계가 아니다** — **어떤 쿼리도 조직으로 행을 숨기지 않는다.** 접근 통제는 전적으로 사용자 역할이 한다. 참조의 목적은 **필터링 편의**뿐이다 (실제 멀티테넌시는 별도 ADR 후속, 파킹)
 - 조직에 **사람 필드(담당자)를 두지 않는다** — 조직이 권한을 가진 것처럼 읽혀 위 불변식을 스스로 무너뜨린다
-- 각 엔티티의 org 참조는 **전부 선택적(nullable)**. 대상은 **현장·고객 데이터 8종**(사용자 · 배경 · 로봇 **개체** · 운반물 **개체** · 설비 · 작업지시서 · 작업양식 · 솔루션), **벤더 전역 카탈로그 3종은 제외**(로봇 모델 · 운반물 모델 · SW 패키지). 판별 원칙 = *"특정 현장·고객의 것인가, 벤더 카탈로그인가"*
+- 각 엔티티의 org 참조는 **전부 선택적(nullable)**. 대상은 **현장·고객 데이터 8종**(사용자 · 배경 · 로봇 **개체** · 운반물 **개체** · 설비 · 작업지시서 · 작업양식 · 솔루션), **벤더 전역 카탈로그 3종은 제외**(로봇 모델 · 운반물 모델 · 소프트웨어). 판별 원칙 = *"특정 현장·고객의 것인가, 벤더 카탈로그인가"*
 - 사용자의 조직은 **폼에서만 필수**다(운영 정책). 스키마 제약으로 올리지 않는다 — `NOT NULL` 은 조직 없는 모든 유입 경로에 sentinel 조직을 만들어 낸다
 - 참조 삭제 정책은 **`RESTRICT`** — 라벨이 사라져도 데이터는 남아야 하는데 `SET NULL` 이면 어느 라벨이었는지가 조용히 증발한다. 대신 삭제를 막고 **무엇이 몇 건 참조 중인지 말한다**
 - 솔루션의 조직과 그 솔루션이 핀한 배경의 조직은 **서로 다를 수 있다** — 독립된 객체에 붙은 독립된 라벨이며 일치 규칙은 없다
@@ -1055,7 +1055,7 @@ Installing → Failed → RollingBack
 | 서비스 | 서버 | 책임 |
 |--------|------|------|
 | `SolutionLifecycleService` | solution | 솔루션 생성·시작·정지·모니터링, Environment Profile 전환 |
-| `OtaDeploymentService` | solution | SW 패키지 검증·배포 명령 발행 |
+| `OtaDeploymentService` | solution | 소프트웨어 검증·배포 명령 발행 |
 | `PromotionService` | solution | Promotion Gate 자동 점검 + 승인 처리 |
 
 ---
