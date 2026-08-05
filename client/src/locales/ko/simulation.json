@@ -7,7 +7,7 @@
   },
   "runBar": {
     "simulator": "시뮬레이터",
-    "singleInstance": "오더 시뮬레이션",
+    "singleInstance": "오더 시뮬레이터",
     "elapsed": "경과",
     "speed": "시뮬 배속",
     "nextDue": "다음 발행",
