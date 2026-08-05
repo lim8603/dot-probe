@@ -17,10 +17,10 @@ import {
   Rule,
   Schema,
   SmartToy,
+  ViewInAr,
 } from '@mui/icons-material';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
-import BotAmrIcon from '../icons/BotAmrIcon';
 import type { Permission } from '../../features/auth/rbac';
 
 /**
@@ -108,11 +108,14 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       {
         // 기준정보 `robots` 와 아이콘이 같으면(둘 다 `SmartToy`) 접힌 레일에서
-        // 구별되지 않는다 — 헤더가 사라지고 툴팁만 남기 때문(#137, 시안 `bot-amr`).
+        // 구별되지 않는다 — 헤더가 사라지고 툴팁만 남기 때문(#137).
+        // 로봇 글리프를 다시 찾지 않는다: 글리프는 하나뿐인데 두 곳이 원한 것이
+        // 충돌의 원인이었다. 이 섹션은 이미 문자 그대로가 아니고(오더=`Bolt` 박동 ·
+        // 환경=`Public` 세계) 이 화면이 다루는 것도 한 대가 아니라 **불러내는 N대**다.
         key: 'robotSim',
         path: '/simulation/robots',
         permission: 'simulation:read',
-        Icon: BotAmrIcon,
+        Icon: ViewInAr,
       },
       {
         key: 'environment',
