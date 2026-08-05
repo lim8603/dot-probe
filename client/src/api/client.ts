@@ -197,7 +197,7 @@ export const apiClient = {
   get: <T>(path: string, options?: RequestOptions) => requestData<T>('GET', path, undefined, options),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     requestData<T>('POST', path, body, options),
-  /** multipart/form-data POST (예: SW 패키지 업로드). */
+  /** multipart/form-data POST (예: 소프트웨어 업로드). */
   postForm: <T>(path: string, form: FormData, options?: RequestOptions) =>
     requestData<T>('POST', path, form, options),
   put: <T>(path: string, body?: unknown, options?: RequestOptions) =>

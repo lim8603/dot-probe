@@ -68,7 +68,7 @@ function useVersionFamily(name: string | null) {
 }
 
 /**
- * SW 패키지 기준정보 뷰 (TASK-058C, ui_spec §3.1.1).
+ * 소프트웨어 기준정보 뷰 (TASK-058C, ui_spec §3.1.1).
  *
  * 목록 + 업로드(시안 J4 `SwPackageUploadDialog`) + 삭제. 서버에 update
  * 라우트가 없으므로(재업로드 = 새 등록) 편집은 제공하지 않고, 삭제도

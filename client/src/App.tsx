@@ -170,7 +170,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* SW 패키지 — 업로드+서명 검증 표시 (TASK-058C). */}
+              {/* 소프트웨어 — 업로드+서명 검증 표시 (TASK-058C). */}
               <Route
                 path="master/sw-packages"
                 element={

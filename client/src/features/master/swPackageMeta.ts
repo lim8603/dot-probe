@@ -1,5 +1,5 @@
 /**
- * SW 패키지 공용 상수/포맷 (TASK-058C) — 뷰와 업로드 다이얼로그가 공유한다.
+ * 소프트웨어 공용 상수/포맷 (TASK-058C) — 뷰와 업로드 다이얼로그가 공유한다.
  * (컴포넌트 파일에서 분리 — react-refresh/only-export-components.)
  */
 import type { components } from '../../api/generated';

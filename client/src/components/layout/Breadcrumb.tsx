@@ -7,7 +7,7 @@ import { NAV_SECTIONS } from './navConfig';
  * 브레드크럼 (시안 `crumbParts`) — `<섹션> / <현재 화면>` 두 마디.
  *
  * 경로 세그먼트를 그대로 늘어놓지 않는다: `/master/sw-packages` 는 운영자에게
- * "기준정보 / SW 패키지"이지 "master / sw-packages" 가 아니다. 라벨의 단일
+ * "기준정보 / 소프트웨어"이지 "master / sw-packages" 가 아니다. 라벨의 단일
  * 출처는 SideNav 와 같은 `NAV_SECTIONS` 이므로 메뉴 이름과 어긋날 수 없다.
  *
  * 하위 화면(예: 솔루션 상세)은 아직 자기 이름을 등록하지 않으므로 소속 항목까지만

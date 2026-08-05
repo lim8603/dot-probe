@@ -4,7 +4,7 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * SW 패키지 업로드 실서버 E2E (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ * 소프트웨어 업로드 실서버 E2E (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
  * 전제/헬퍼 = ./helpers.ts. 추가 전제: **서버가 E2E 픽스처 OTA 공개키로 떠
  * 있어야 성공 경로가 돈다** (playwright.config.ts 헤더 참조):
  *
@@ -48,7 +48,7 @@ async function serverUsesFixtureKey(request: APIRequestContext): Promise<boolean
   return true;
 }
 
-test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request, cleanup }) => {
+test('소프트웨어 업로드 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request, cleanup }) => {
   test.skip(
     !(await serverUsesFixtureKey(request)),
     '서버가 E2E 픽스처 OTA_PUBLIC_KEY 로 기동되지 않음 — 파일 헤더 참조',
@@ -60,11 +60,11 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
   const fileBytes = Buffer.from(`e2e package payload ${name}`);
 
   await page.goto('/master/sw-packages');
-  await expect(page.getByRole('heading', { name: 'SW 패키지', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '소프트웨어', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('SW 패키지 등록')).toBeVisible();
+  await expect(dialog.getByText('소프트웨어 등록')).toBeVisible();
   await dialog.getByLabel('이름').fill(name);
   await dialog.getByLabel('버전').fill('1.0.0');
   await dialog
@@ -98,7 +98,7 @@ test('SW 패키지 업로드 — 서명 검증 성공 + 목록 + 삭제', async 
   await expect(rowByName(page, name)).toHaveCount(0);
 });
 
-test('SW 패키지 업로드 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({ page }) => {
+test('소프트웨어 업로드 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({ page }) => {
   const name = 'e2e-badsig';
   await page.goto('/master/sw-packages');
   await page.getByRole('button', { name: '추가' }).click();

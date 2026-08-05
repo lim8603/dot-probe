@@ -46,7 +46,7 @@ interface SwPackageUploadDialogProps {
 type Phase = 'form' | 'uploading' | 'verify-failed' | 'error' | 'success';
 
 /**
- * SW 패키지 등록 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ * 소프트웨어 등록 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
  *
  * 골격은 [`FormDialogFrame`](../../components/CrudForm/FormDialogFrame.tsx)
  * (#093 슬롯화 — J4 가 CrudFrame 프레임에 정합하도록 설계된 시안)을 쓰고,

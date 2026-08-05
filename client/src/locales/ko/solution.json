@@ -225,7 +225,7 @@
     }
   },
   "swPackages": {
-    "title": "SW 패키지",
+    "title": "소프트웨어",
     "verified": "검증됨",
     "columns": {
       "name": "이름",
@@ -245,7 +245,7 @@
     },
     "filterPlaceholder": "이름으로 검색…",
     "upload": {
-      "title": "SW 패키지 등록",
+      "title": "소프트웨어 등록",
       "name": "이름",
       "nameHelp": "패키지 식별명 — 대상 장치 타입 내에서 고유해야 합니다",
       "version": "버전",
@@ -275,7 +275,7 @@
       "fileTooLarge": "256 MB를 초과합니다"
     },
     "detail": {
-      "placeholderTitle": "SW 패키지를 선택하세요",
+      "placeholderTitle": "소프트웨어를 선택하세요",
       "placeholderDescription": "왼쪽 목록에서 패키지를 선택하면 서명 정보와 같은 이름의 버전 계열을 확인할 수 있습니다.",
       "familyTitle": "버전 계열",
       "familyLoading": "불러오는 중…",
@@ -553,8 +553,8 @@
       "policyCount": "{{count}}건",
       "noPolicies": "설정된 정책이 없습니다",
       "swPins": "SW 핀",
-      "noSwPins": "핀된 SW 패키지가 없습니다",
-      "swPlaceholder": "SW 패키지 선택",
+      "noSwPins": "핀된 소프트웨어가 없습니다",
+      "swPlaceholder": "소프트웨어 선택",
       "swUpdated": "SW 핀을 갱신했습니다",
       "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
       "overlay": "오버레이",
@@ -642,7 +642,7 @@
       },
       "compatibility_passed": {
         "pass": "SW 핀 호환성 확인됨",
-        "fail": "핀된 SW 패키지 중 존재하지 않는 항목이 있습니다"
+        "fail": "핀된 소프트웨어 중 존재하지 않는 항목이 있습니다"
       },
       "layout_integrity_passed": {
         "pass": "배경·월드팩 정합 확인됨",
