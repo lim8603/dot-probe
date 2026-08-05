@@ -20,7 +20,7 @@
   },
   "reconcile": {
     "title": "대조",
-    "hint": "오더 시뮬 ↔ 관제",
+    "hint": "가상 오더 ↔ 관제",
     "published": "발행",
     "accepted": "수용",
     "rejected": "거부",
