@@ -17,8 +17,10 @@ import {
   Rule,
   Schema,
   SmartToy,
-  type SvgIconComponent,
 } from '@mui/icons-material';
+import type { SvgIconProps } from '@mui/material';
+import type { ComponentType } from 'react';
+import BotAmrIcon from '../icons/BotAmrIcon';
 import type { Permission } from '../../features/auth/rbac';
 
 /**
@@ -60,7 +62,8 @@ export interface NavItem {
   path: string;
   /** 접근에 필요한 권한(미지정 시 인증만) */
   permission?: Permission;
-  Icon: SvgIconComponent;
+  /** MUI 아이콘 또는 같은 props 를 받는 커스텀 아이콘(`BotAmrIcon`). */
+  Icon: ComponentType<SvgIconProps>;
 }
 
 export interface NavSection {
@@ -104,10 +107,12 @@ export const NAV_SECTIONS: NavSection[] = [
         Icon: Bolt,
       },
       {
+        // 기준정보 `robots` 와 아이콘이 같으면(둘 다 `SmartToy`) 접힌 레일에서
+        // 구별되지 않는다 — 헤더가 사라지고 툴팁만 남기 때문(#137, 시안 `bot-amr`).
         key: 'robotSim',
         path: '/simulation/robots',
         permission: 'simulation:read',
-        Icon: SmartToy,
+        Icon: BotAmrIcon,
       },
       {
         key: 'environment',
