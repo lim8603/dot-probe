@@ -63,9 +63,9 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 │  └─ /solutions/deploy               배포 (하이브리드: 전역 OTA + 솔루션 필터) ⛔후속(Agent 서버)
 │
 ├─ 【시뮬레이션】  ← Developer/Administrator 만. 권한 없으면 섹션 자체가 부재
-│  ├─ /simulation/orders            오더 시뮬레이션 (예약·최근 발행·대조)  🟢 ②-a
-│  ├─ /simulation/robots            로봇 시뮬레이션 (대수·주행·고장)      🟡→MS-006
-│  └─ /simulation/environment       환경 (설비 사용 불가·링크 차단)        🟡→이월 B21
+│  ├─ /simulation/orders            가상 오더 (예약·최근 발행·대조)        🟢 ②-a
+│  ├─ /simulation/robots            가상 로봇 (대수·주행·고장)            🟡→MS-006
+│  └─ /simulation/environment       가상 환경 (설비 사용 불가·링크 차단)    🟡→이월 B21
 │
 ├─ 【기준정보】
 │  ├─ /master/organizations           조직 (용도 중립 그룹 라벨)            ⚪
@@ -100,9 +100,9 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | | 비교 | `/solutions/compare` | `nav.compare` | Run Bundle 벤치마크(2~5개) |
 | | 승격 | `/solutions/promote` | `nav.promote` | 게이트 = 검증 + 전환(빌드 없음, ADR-020) |
 | | 배포 | `/solutions/deploy` | `nav.deploy` | 하이브리드(#086 §12): 전역 OTA 골격 + 소속 솔루션 컬럼·필터 + "솔루션에서 채우기" |
-| **시뮬레이션** | 오더 시뮬레이션 | `/simulation/orders` | `nav.orderSim` | 상위 시스템(MES/WMS) 대역. 어휘는 **"오더"**(#123 확정 — "주문" 쓰지 않는다) |
-| | 로봇 시뮬레이션 | `/simulation/robots` | `nav.robotSim` | 하위 장비 대역 — MS-006 까지 Placeholder |
-| | 환경 | `/simulation/environment` | `nav.environment` | 세계 조작(설비 사용 불가·링크 차단). **거부 5종을 확률이 아니라 원인으로** 만드는 자리(이월 B21) |
+| **시뮬레이션** | 가상 오더 | `/simulation/orders` | `nav.orderSim` | 상위 시스템(MES/WMS) 대역. 어휘는 **"오더"**(#123 확정 — "주문" 쓰지 않는다). 라벨 = **"가상 X"**(#137 Master 확정 — 아래 근거) |
+| | 가상 로봇 | `/simulation/robots` | `nav.robotSim` | 하위 장비 대역 — MS-006 까지 Placeholder |
+| | 가상 환경 | `/simulation/environment` | `nav.environment` | 세계 조작(설비 사용 불가·링크 차단). **거부 5종을 확률이 아니라 원인으로** 만드는 자리(이월 B21) |
 | **기준정보** | 조직 | `/master/organizations` | `nav.organizations` | 용도 중립 그룹 라벨(격리 아님) |
 | | 사용자 | `/master/users` | `nav.users` | |
 | | 배경 | `/master/backgrounds` | `nav.backgrounds` | 버전 계열 + 해시, 임포트(CAD/도면/BIM 소스 중립) |
@@ -115,6 +115,13 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 - 기준정보 내부 순서 = 셋업 프로세스 순(유연) — 축의 존재가 본질(#084 §9.3).
 - 메뉴가 아닌 것(nested): 능력/Factsheet=로봇 상세 탭 · 역할/RBAC=사용자 내부 · 존/트래픽=솔루션 오버레이 · MissionGroup/편대=관제 작업 명령 내부 · PayloadInstance 런타임 추적=defer.
+- **시뮬레이션 항목 라벨 = 「가상 X」 (#137 Master 확정)** — 종전 `오더 시뮬레이션 / 로봇 시뮬레이션 / 환경`. 근거 셋:
+  ① **다른 세 섹션은 항목이 전부 대상 또는 행위**인데(관제·분석 / 비교·승격 / 조직·로봇) 시뮬레이션만 **도구의 이름**을 달고 있었다.
+  ② **접힘 상태가 라벨의 자기완결성을 요구한다** — 접히면 섹션 헤더가 통째로 사라지고 라벨은 툴팁으로만 남는다(`SideNav.tsx`). 게다가 `robotSim` 과 기준정보 `robots` 는 **아이콘이 둘 다 `SmartToy`** 라 툴팁만이 둘을 가른다. 그래서 셸 관용구대로 섹션명을 떼고 `오더·로봇·환경` 으로 가는 안은 **접힌 사이드바에서 구별 불가**가 되어 기각됐고, 반대로 종전 라벨의 「환경」은 **혼자 한정어가 없어 홀로 서지 못했다**.
+  ③ 「가상」이 **무엇이 가짜인지를 라벨 자체가 말한다** — §1 이 적은 안전 경계(*일어나는 일 vs 일어나게 만드는 일*)가 항목 라벨까지 내려온다.
+  **「관리」는 붙이지 않는다** — 이 화면들은 CRUD 목록이 아니라 실행 관측 + 조작이고(오더 시뮬레이션 뷰 = `/state` 폴링 · 실행 바 · 예약 편집), 「관리」는 기준정보의 어휘라 화면 성격을 잘못 예고하며 §1 이 세운 경계를 다시 지운다.
+  **ko 만 바꾼다** — `en`(`Order Simulation`)·`zh`(`订单仿真`)는 유지. 영문은 명사구로 읽혀 ①이 성립하지 않고, ②도 `Robots`↔`Robot Simulation` 으로 이미 갈린다. 코드 식별자(`simulation:read` · `/simulation/*` · `SIMULATION_ROLES` · `nav.orderSim`)는 **전부 그대로** — 바뀐 것은 화면 문자열뿐이다.
+  딸린 정정 1건: 실행 바가 `시뮬레이터: 오더 시뮬레이션` 이라 **라벨과 값이 어긋나 있었다** → 값을 `오더 시뮬레이터` 로(그 자리는 프로세스 정체를 가리키므로 「시뮬레이터」가 맞다).
 
 ---
 
