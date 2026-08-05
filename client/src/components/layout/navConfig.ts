@@ -62,7 +62,7 @@ export interface NavItem {
   path: string;
   /** 접근에 필요한 권한(미지정 시 인증만) */
   permission?: Permission;
-  /** MUI 아이콘 또는 같은 props 를 받는 커스텀 아이콘(`BotAmrIcon`). */
+  /** `@mui/icons-material` 아이콘. 대응표 = `.cowork/03_design_artifacts/icon-map.md` */
   Icon: ComponentType<SvgIconProps>;
 }
 
