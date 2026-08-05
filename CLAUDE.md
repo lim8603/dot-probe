@@ -62,6 +62,7 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 | `~단계로 넘어가자` | Pre-Gate Harvest → `quality_gate.md` 기준 자동 점검 |
 | `릴리즈` / `문서 생성` / `export` | Pre-Release Harvest → Gate 5 점검 → `deliverable_plan.md`의 활성 항목을 `export_spec.md` 규칙으로 `docs/`에 생성 |
 | 외부 대화/메모 반입 | `imported_context/`에 원문 보관 후 필요한 사실만 registry/canonical 문서에 추출 반영 |
+| 디자인 질의/회신 | **`design-context.md` 한 곳으로만** 주고받는다 (§디자인 소통 채널) |
 | 설계 결정 발생 | ADR 파일 자동 생성 및 채번 |
 | 기술적 인사이트 발견 | `knowledge_base.md`에 재사용 가능한 요약만 승격 기록 |
 | Phase 전환 | `quality_gate.md` 충족 여부 자동 점검 |
@@ -150,6 +151,24 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 
 문서·기록만 바꾼 푸시는 `paths-ignore`(`**/*.md` · `.cowork/**`)가 **자동으로** 거른다.
 푸시 없이 검증만 하려면 `gh workflow run ci.yml --ref develop`.
+
+---
+
+## 디자인 소통 채널 (#138)
+
+Claude Design 과의 질의·회신은 **`design-context.md` 한 파일**로만 한다. 별도 브리핑
+문서를 만들면 같은 논의가 두 곳에서 갈린다(#138 에서 `design_brief_*.md` 를 만들었다가
+이 채널로 통합했다).
+
+- **정본은 디자인 캔버스**(projectId `84e1f033-ee53-409c-993d-cc364d666311`),
+  구현 사본은 `.cowork/03_design_artifacts/design-context.md`.
+- **고칠 때는 반드시 `DesignSync.get_file` 로 먼저 받아 온 뒤 그 위에 얹어 되돌려 쓴다.**
+  각자 자기 판을 고쳐 쓰면 나중에 쓴 쪽이 상대 편집을 지운다.
+- 쓰기 = `finalize_plan`(`writes` + **`deletes` 필수**, 빈 배열이라도) → `write_files`.
+- 아이콘 대응은 `icon-map.md` 가 SSOT — **표에 없는 이름을 추론하지 않는다.**
+  없으면 `design-context.md` 에 물어서 표를 넓힌다.
+- 시안 사본(`*.dc.html`)은 **고칠 대상이 아니다**(#135 Master 종결). 시안이 틀렸으면
+  고치는 곳은 캔버스지 사본이 아니다.
 
 ---
 
