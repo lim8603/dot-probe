@@ -24,7 +24,7 @@ const common = JSON.parse(
 ) as { nav: Record<string, string> & { section: Record<string, string> }; pendingContract: { value: string } };
 
 /**
- * 오더 시뮬레이션 뷰 E2E (TASK-066 ②-a).
+ * 주문 시뮬레이션 뷰 E2E (TASK-066 ②-a).
  *
  * order-sim 프로세스(:51071)는 이 스위트가 띄우지 않는다 — 관제가 Fleet `/ws`
  * 를 가로채는 것과 같은 방식으로 **`GET /state` 를 가로채** 실제 계약
@@ -212,7 +212,7 @@ async function stubOrderSim(
   });
 }
 
-test('오더 시뮬 — 예약 목록이 합계·카운트다운·휴면 줄을 함께 말한다', async ({ page }) => {
+test('주문 시뮬 — 예약 목록이 합계·카운트다운·휴면 줄을 함께 말한다', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
@@ -236,7 +236,7 @@ test('오더 시뮬 — 예약 목록이 합계·카운트다운·휴면 줄을 
   await expect(paused).toContainText('—');
 });
 
-test('오더 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 사유별로 갈린다', async ({ page }) => {
+test('주문 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 사유별로 갈린다', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
@@ -266,7 +266,7 @@ test('오더 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 �
   await expect(reconcile.getByText(/도달 실패 1건/)).toBeVisible();
 });
 
-test('오더 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으로 말하지 않는다)', async ({ page }) => {
+test('주문 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으로 말하지 않는다)', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
@@ -295,7 +295,7 @@ test('오더 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으�
   );
 });
 
-test('오더 시뮬 — 시뮬레이터가 죽어도 숫자는 남기되, 남았다는 사실을 말한다', async ({ page }) => {
+test('주문 시뮬 — 시뮬레이터가 죽어도 숫자는 남기되, 남았다는 사실을 말한다', async ({ page }) => {
   // 한 번 받은 뒤 끊는다. 화면을 비우면 "시뮬레이터가 아무것도 안 했다"로
   // 읽히고, 마지막 숫자를 그대로 띄운 채 "연결됨"이라 말하는 것은 이 화면에서
   // 가장 위험한 거짓말이다(시안 §2.5). 둘 다 아니어야 한다.
@@ -330,7 +330,7 @@ test('오더 시뮬 — 시뮬레이터가 죽어도 숫자는 남기되, 남았
   await expect(page.getByText(/예약 3건/)).toBeVisible();
 });
 
-test('오더 시뮬 — 한 번도 못 읽으면 빈 상태로 이유를 말한다', async ({ page }) => {
+test('주문 시뮬 — 한 번도 못 읽으면 빈 상태로 이유를 말한다', async ({ page }) => {
   await stubOrderSim(page, { fail: true });
   await page.goto('/simulation/orders');
 
@@ -475,7 +475,7 @@ test.describe('시뮬레이션 섹션 — RBAC', () => {
  * 멈춘 시뮬레이터를 보게 되고, 실패한 실행은 그 상태를 그대로 남긴다. 상태는
  * 스텁이 정하고, 이 spec 이 고정하는 것은 **그 상태가 화면에서 무엇이 되는가**다.
  */
-test('오더 시뮬 실행 바 — 연결과 실행은 다른 칩이고, 지금 가능한 것만 버튼으로 선다', async ({
+test('주문 시뮬 실행 바 — 연결과 실행은 다른 칩이고, 지금 가능한 것만 버튼으로 선다', async ({
   page,
 }) => {
   await stubOrderSim(page, { running: true });
@@ -490,7 +490,7 @@ test('오더 시뮬 실행 바 — 연결과 실행은 다른 칩이고, 지금 
   await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeVisible();
 });
 
-test('오더 시뮬 실행 바 — 정지된 시뮬레이터는 정지됐다고 말하고 시작을 내민다', async ({
+test('주문 시뮬 실행 바 — 정지된 시뮬레이터는 정지됐다고 말하고 시작을 내민다', async ({
   page,
 }) => {
   await stubOrderSim(page, { running: false });

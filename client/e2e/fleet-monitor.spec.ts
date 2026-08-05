@@ -143,7 +143,7 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   await expect(opsPanel.getByText(ko.event.AlarmRaised)).toBeVisible();
   await expect(opsPanel.getByText('E-STOP: operator button')).toBeVisible();
 
-  // 알람 미읽음 배지 1건 (알람 레인만 센다 — 미션 이벤트는 배지에 안 잡힌다).
+  // 알람 미읽음 배지 1건 (알람 레인만 센다 — 임무 이벤트는 배지에 안 잡힌다).
   // 앱바의 알림 벨도 배지를 쓰므로 패널 안으로 좁힌 선택자를 그대로 쓴다.
   await expect(opsPanel.locator('.MuiBadge-badge')).toHaveText('1');
 
@@ -389,7 +389,7 @@ test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐�
   // 늘어도 조용히 다른 것을 잰다(#122 접기 버튼 추가에서 실제로 그랬다).
   const primary = ops.locator('[data-primary-action]');
 
-  // 전체를 보는 중에 "미션 추가"가 떠 있으면 목록과 액션이 어긋난다.
+  // 전체를 보는 중에 "임무 추가"가 떠 있으면 목록과 액션이 어긋난다.
   const expected: Array<[string, string, string[]]> = [
     ['all', ko.control.addItem, [ko.stats.orders, ko.stats.missions, ko.stats.robots, ko.stats.alarms]],
     ['order', ko.control.addOrder, [ko.stats.assigned, ko.stats.unassigned]],
@@ -662,7 +662,7 @@ test('관제 헤더 — 스트립이 다른 표면이 말하지 않는 지표만
   await expect(battery).toContainText(FAULT_ROBOT.serial_number);
   // 스톨 후보 — 작업 중인데 속도 0 (velocity 의 첫 소비처).
   await expect(strip.locator('[data-kpi="stalled"]')).toContainText(ko.strip.stalledSub);
-  // 미션 진척은 **태스크 단위**다 — 패널은 미션 개수만 센다.
+  // 임무 진척은 **태스크 단위**다 — 패널은 임무 개수만 센다.
   await expect(strip.locator('[data-kpi="mission"]')).toContainText('25');
 });
 
@@ -732,7 +732,7 @@ test('관제 — 더 보기 메뉴에는 실행 경로가 있는 항목만 선�
   await expect(page.getByText(ko.event.MissionStarted)).toHaveCount(0);
 });
 
-/** 오더 1건 — 서버 `OrderLive` 와 같은 모양. */
+/** 주문 1건 — 서버 `OrderLive` 와 같은 모양. */
 function order(externalId: string, state: string) {
   return {
     order_id: `00000000-0000-4000-8000-${externalId.padStart(12, '0')}`,
@@ -747,7 +747,7 @@ function order(externalId: string, state: string) {
   };
 }
 
-test('관제 오더 탭 — 배정됨/미배정이 실계약을 세고 `*` 는 걷혔다 (TASK-066 ①)', async ({ page }) => {
+test('관제 주문 탭 — 배정됨/미배정이 실계약을 세고 `*` 는 걷혔다 (TASK-066 ①)', async ({ page }) => {
   await mockFleetSocket(
     page,
     frame({
@@ -755,7 +755,7 @@ test('관제 오더 탭 — 배정됨/미배정이 실계약을 세고 `*` 는 �
         order('1', 'Processing'),
         order('2', 'Processing'),
         order('3', 'Received'),
-        // 종결분은 화면에 잠시 남지만 열린 오더 집계에는 들어가지 않는다.
+        // 종결분은 화면에 잠시 남지만 열린 주문 집계에는 들어가지 않는다.
         order('4', 'Completed'),
       ],
     }),
@@ -769,11 +769,11 @@ test('관제 오더 탭 — 배정됨/미배정이 실계약을 세고 `*` 는 �
   await expect(ops.locator('[data-stat="unassigned"]')).toContainText('1');
 
   // #121·#122 가 세워 둔 계약 부재 표기가 이 자리에서 사라졌다는 것이 이 슬라이스의
-  // 관측 가능한 결과다 — 별표가 다시 나타나면 오더 축이 뒤로 돌아간 것이다.
+  // 관측 가능한 결과다 — 별표가 다시 나타나면 주문 축이 뒤로 돌아간 것이다.
   await expect(ops.getByText('계약 준비 중')).toHaveCount(0);
   await expect(ops.locator('[data-stat] span[aria-hidden]')).toHaveCount(0);
 
-  // 전체 탭의 오더 칸도 이벤트 수가 아니라 열린 오더 수를 센다.
+  // 전체 탭의 주문 칸도 이벤트 수가 아니라 열린 주문 수를 센다.
   await ops.locator('[data-chip="all"]').click();
   await expect(ops.locator('[data-stat="order"]')).toContainText('3');
 });

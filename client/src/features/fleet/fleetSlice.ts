@@ -140,9 +140,9 @@ export interface FleetState {
   latencyMs: number | null;
   /** 통합 타임라인 — 최신이 앞(내림차순). */
   timeline: FleetEvent[];
-  /** 진행 중 미션 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
+  /** 진행 중 임무 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
   missions: MissionLive[];
-  /** 오더 (TASK-066 ①) — 매 프레임 전량 교체. 종료분도 잠시 함께 온다. */
+  /** 주문 (TASK-066 ①) — 매 프레임 전량 교체. 종료분도 잠시 함께 온다. */
   orders: OrderLive[];
   /** 존 점유/예약 (B11) — 매 프레임 전량 교체. 없는 존 = 빈 존. */
   zones: ZoneLive[];
@@ -155,7 +155,7 @@ export interface FleetState {
   /** 선택된 필터 칩. */
   feedFilter: FeedFilter;
   /**
-   * 통계 칸으로 좁힌 2차 필터(로봇=로스터 상태, 알람=심각도, 미션=진행 상태).
+   * 통계 칸으로 좁힌 2차 필터(로봇=로스터 상태, 알람=심각도, 임무=진행 상태).
    * 칩을 바꾸면 의미가 달라지므로 함께 풀린다.
    */
   statusFilter: string | null;
@@ -523,19 +523,19 @@ export function severityOf(event: FleetEvent): Severity {
   return 'info';
 }
 
-/** 미션 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */
+/** 임무 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */
 export function missionIsActive(mission: MissionLive): boolean {
   return mission.state.toLowerCase().startsWith('running');
 }
 
-/** 아직 끝나지 않은 오더 — 운영현황이 세는 대상. */
+/** 아직 끝나지 않은 주문 — 운영현황이 세는 대상. */
 export function orderIsOpen(order: OrderLive): boolean {
   const state = order.state.toLowerCase();
   return state === 'received' || state === 'processing';
 }
 
 /**
- * 미션이 붙었는가 = "배정됨". `Received` 는 접수됐지만 아직 미션이 없는 상태라
+ * 임무가 붙었는가 = "배정됨". `Received` 는 접수됐지만 아직 임무가 없는 상태라
  * "미배정"이다 — 두 칸의 뜻이 서버 상태와 1:1 이므로 클라가 따로 추론하지 않는다.
  */
 export function orderIsAssigned(order: OrderLive): boolean {

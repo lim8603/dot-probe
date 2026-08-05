@@ -1,6 +1,6 @@
 /**
  * 관제 KPI 파생 (B19 + B11 KPI 스트립) — 프레임이 이미 싣고 오는 값에서만
- * 계산한다. 서버 집계나 창 누적이 필요한 시간축 지표(교대 처리량·평균 미션
+ * 계산한다. 서버 집계나 창 누적이 필요한 시간축 지표(교대 처리량·평균 임무
  * 소요시간)는 이 층에 없다.
  *
  * 입력이 `Robot[]` 인 이유: 되감기 중 화면은 재생 프레임에서 만든 로봇 배열을
@@ -31,7 +31,7 @@ export interface FleetKpi {
   utilization: Ratio | null;
   /** 플릿 최저 배터리 + 그 로봇. 배터리를 보고한 로봇이 없으면 null. */
   lowestBattery: { value: number; robotId: string; label: string } | null;
-  /** 미션 태스크 진척 — 완료 / 전체. 진행 중 미션이 없으면 null. */
+  /** 임무 태스크 진척 — 완료 / 전체. 진행 중 임무가 없으면 null. */
   missionProgress: Ratio | null;
   /** 작업 중인데 서 있는 로봇 수 (스톨 후보). */
   stalled: number;

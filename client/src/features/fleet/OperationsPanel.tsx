@@ -41,12 +41,12 @@ import {
 } from './fleetSlice';
 import type { FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 
-/** 칩 순서 — ui_spec §3.2.2 (전체 · 오더 · 미션 · 로봇 · 알람). */
+/** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
 
 /**
  * 컨트롤 바 주 액션은 **칩마다 다르다**(시안 `CONTROL_LABEL`).
- * 전체를 보는 중에 "미션 추가"가 떠 있으면 지금 목록과 액션이 어긋난다.
+ * 전체를 보는 중에 "임무 추가"가 떠 있으면 지금 목록과 액션이 어긋난다.
  */
 // `as const` — i18n 키 타입이 리터럴로 좁혀져야 `t()` 가 받는다.
 const PRIMARY_ACTION = {
@@ -62,8 +62,8 @@ const PRIMARY_ACTION = {
  *
  * 시안은 탭마다 3개를 채웠지만 관제에서 fleet 으로 가는 길은 `/ws`·`/rewind`
  * **읽기 둘뿐**이고 명령은 전부 gRPC 라 브라우저가 닿지 못한다(#122 실사).
- * 오더 일괄 배정·우선순위 재정렬·로봇 일괄 정지·충전 도크 복귀는 계약 자체가
- * 없고, 미션 일괄 취소는 gRPC 에만 있다. 누르면 아무 일도 안 나는 항목은
+ * 주문 일괄 배정·우선순위 재정렬·로봇 일괄 정지·충전 도크 복귀는 계약 자체가
+ * 없고, 임무 일괄 취소는 gRPC 에만 있다. 누르면 아무 일도 안 나는 항목은
  * 메뉴를 장식으로 만들기 때문에 담지 않는다.
  */
 const MENU_LABEL = {
@@ -87,7 +87,7 @@ interface Stat {
 export interface OperationsPanelProps {
   filter: FeedFilter;
   onFilterChange: (filter: FeedFilter) => void;
-  /** 통계 칸으로 좁힌 2차 필터(로봇=상태, 알람=심각도, 미션=진행). */
+  /** 통계 칸으로 좁힌 2차 필터(로봇=상태, 알람=심각도, 임무=진행). */
   statusFilter: string | null;
   onStatusFilterToggle: (value: string) => void;
   /** 선택된 칩 + 2차 필터가 통과시킨 이벤트(최신순). */
@@ -99,7 +99,7 @@ export interface OperationsPanelProps {
   /** 전체 로봇 — 통계 행의 상태 분포용. */
   allRobots: Robot[];
   missions: MissionLive[];
-  /** 오더 (TASK-066 ①) — 오더 탭 stats 의 원천. */
+  /** 주문 (TASK-066 ①) — 주문 탭 stats 의 원천. */
   orders: OrderLive[];
   unreadAlarms: number;
   selectedRobotId: string | null;
@@ -195,8 +195,8 @@ export default function OperationsPanel({
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
       case 'order': {
-        // 배정됨 = 미션이 붙은 오더(`Processing`) · 미배정 = 접수만 된 것(`Received`).
-        // #121·#122 의 `*` 는 여기서 걷혔다 — 오더 축이 실데이터를 갖는다(TASK-066 ①).
+        // 배정됨 = 임무가 붙은 주문(`Processing`) · 미배정 = 접수만 된 것(`Received`).
+        // #121·#122 의 `*` 는 여기서 걷혔다 — 주문 축이 실데이터를 갖는다(TASK-066 ①).
         const open = orders.filter(orderIsOpen);
         return [
           { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
@@ -214,7 +214,7 @@ export default function OperationsPanel({
   }, [filter, allEvents, allRobots, missions, orders, t]);
 
   const primary = PRIMARY_ACTION[filter];
-  // 알람 레인의 주 액션만 실제로 동작한다 — 나머지(오더/미션/로봇 추가)는 이
+  // 알람 레인의 주 액션만 실제로 동작한다 — 나머지(주문/임무/로봇 추가)는 이
   // 슬라이스에서 컷했다. 숨기지 않고 비활성으로 두어 "여기가 작업 명령의 홈"
   // 이라는 배치 결정(#084 §7.1)을 화면에 남긴다.
   const primaryEnabled = filter === 'alarm' && unreadAlarms > 0;
@@ -634,7 +634,7 @@ function Timeline({
         const last = index === events.length - 1;
         // 행 문법 (#119 Master 지시): 1줄 = "무엇 · 누가", 2줄 = 추가정보.
         // UUID 는 SIM-01 인지 02 인지 아무것도 말해 주지 않으므로 이름으로
-        // 풀리는 것만 싣고, detail 도 UUID 면(작업/미션 id) 버린다 — 미션
+        // 풀리는 것만 싣고, detail 도 UUID 면(작업/임무 id) 버린다 — 임무
         // 이름·작업 내용·구역·알람 문구처럼 사람이 읽는 값만 남는다.
         const who = event.robot_id ? robotName(event.robot_id) : null;
         const what = t(`event.${event.kind}`, { defaultValue: event.kind });

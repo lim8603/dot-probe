@@ -158,7 +158,7 @@ export default function FleetView() {
 
   // ── Live Rewind (B11 슬라이스 2) ──────────────────────────────────────
   //
-  // 되감기 중 화면의 모든 실시간 표면(마커·로스터·존·충전기·미션·피드)은
+  // 되감기 중 화면의 모든 실시간 표면(마커·로스터·존·충전기·임무·피드)은
   // 라이브 엔티티가 아니라 **재생 프레임**을 읽는다. 라이브 프레임은 계속
   // 도착해 엔티티를 갱신하지만 표시 원천이 아니므로 화면은 흔들리지 않고,
   // 라이브 복귀는 원천을 되돌리는 것뿐이라 즉시 최신으로 재동기된다.
@@ -200,7 +200,7 @@ export default function FleetView() {
   const displayZones = frame ? frame.update.zones : liveZones;
   const displayChargers = frame ? frame.update.chargers : liveChargers;
   const displayMissions = frame ? frame.update.missions : missions;
-  // 되감기 중에는 오더도 그 시점 프레임을 읽는다. 프레임이 오더를 싣기 전에
+  // 되감기 중에는 주문도 그 시점 프레임을 읽는다. 프레임이 주문을 싣기 전에
   // 기록된 창은 `orders` 가 없으므로 빈 배열로 접는다 (과거 프레임 호환).
   const displayOrders = frame ? (frame.update.orders ?? []) : orders;
 

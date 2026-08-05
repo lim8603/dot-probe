@@ -223,7 +223,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 작업양식(JobTemplate) — Pattern A + 미션 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
+              {/* 작업양식(JobTemplate) — Pattern A + 임무 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
               <Route
                 path="master/job-templates"
                 element={

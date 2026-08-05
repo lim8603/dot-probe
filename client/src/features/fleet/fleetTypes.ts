@@ -22,13 +22,13 @@ export type EventCategory = components['schemas']['EventCategory'];
 /** 서버가 평탄화해 보내는 타임라인 프레임. 문구는 클라가 i18n 으로 만든다. */
 export type FleetEvent = components['schemas']['FleetEvent'];
 
-/** 진행 중 미션 요약. */
+/** 진행 중 임무 요약. */
 export type MissionLive = components['schemas']['MissionLive'];
 
 /**
- * 오더 1건의 실시간 상태 (TASK-066 ①).
+ * 주문 1건의 실시간 상태 (TASK-066 ①).
  *
- * 종료된 오더도 잠시 남아서 온다 — 완료되는 순간 행이 사라지면 운영자가
+ * 종료된 주문도 잠시 남아서 온다 — 완료되는 순간 행이 사라지면 운영자가
  * 왜 끝났는지 읽기 전에 없어진다(서버가 개수로 보존, `TERMINAL_ORDER_RETENTION`).
  */
 export type OrderLive = components['schemas']['OrderLive'];

@@ -95,7 +95,7 @@ describe('lowestBatteryOf', () => {
 });
 
 describe('missionProgressOf', () => {
-  it('미션 전체의 태스크를 합산한다 (미션 개수가 아니라 태스크 단위)', () => {
+  it('임무 전체의 태스크를 합산한다 (임무 개수가 아니라 태스크 단위)', () => {
     expect(missionProgressOf([mission(4, 1), mission(6, 4)])).toEqual({
       ratio: 0.5,
       count: 5,
@@ -103,7 +103,7 @@ describe('missionProgressOf', () => {
     });
   });
 
-  it('진행 중 미션이 없으면 null', () => {
+  it('진행 중 임무가 없으면 null', () => {
     expect(missionProgressOf([])).toBeNull();
     expect(missionProgressOf([mission(0, 0)])).toBeNull();
   });

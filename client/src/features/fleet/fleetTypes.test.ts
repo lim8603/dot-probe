@@ -38,7 +38,7 @@ describe('parseFleetUpdate (ADR-025 런타임 가드)', () => {
     expect(parseFleetUpdate(VALID)).toEqual(VALID);
   });
 
-  it('로봇·이벤트·미션이 모두 빈 프레임도 유효하다', () => {
+  it('로봇·이벤트·임무가 모두 빈 프레임도 유효하다', () => {
     expect(parseFleetUpdate({ sim_time_ms: 0, robots: [], events: [], missions: [] })).not.toBeNull();
   });
 

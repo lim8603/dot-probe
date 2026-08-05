@@ -27,7 +27,7 @@ interface Props {
 }
 
 /**
- * 미션 골격 스텝 편집기 — tracer 순차 리스트 (TASK-137 후속 잔여, ADR-021).
+ * 임무 골격 스텝 편집기 — tracer 순차 리스트 (TASK-137 후속 잔여, ADR-021).
  *
  * 각 스텝은 kind(Primitive|PackRef) 선택 + 활성 필드(action 텍스트 / 작업지시서
  * 셀렉트). 재정렬은 #095 `InstructionStepEditor` 와 동일하게 위/아래 이동 버튼

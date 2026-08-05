@@ -1,5 +1,5 @@
 /**
- * 오더 시뮬레이션 계약 (`GET /state`, `servers/order-sim/src/http.rs`).
+ * 주문 시뮬레이션 계약 (`GET /state`, `servers/order-sim/src/http.rs`).
  *
  * 관제가 fleet 의 `/ws`·`/rewind` 를 직접 읽는 것과 같은 관용구로, 브라우저가
  * order-sim 프로세스를 직접 읽는다 — 상위 시스템을 Solution 이 중계하면 실
@@ -26,7 +26,7 @@ export type OrderOutcome =
        */
       cancel_kind?: CancelKind;
       /**
-       * 이 오더가 갈라진 미션들(이월 B25). 플릿이 아직 변환하지 않았으면 없다.
+       * 이 주문이 갈라진 임무들(이월 B25). 플릿이 아직 변환하지 않았으면 없다.
        *
        * 개수만이 아니라 **id** 인 이유 — `partially_completed` 를 받았을 때
        * 상위가 묻는 것은 "몇 개였나"가 아니라 "**어느 구간**이 남았나"다.
@@ -37,7 +37,7 @@ export type OrderOutcome =
 /** 취소 시점 구분 — 판정은 플릿이 한다(우리는 우리 발신 시각만 안다). */
 export type CancelKind = 'before_start' | 'in_flight';
 
-/** 수용된 오더의 마지막 상태. */
+/** 수용된 주문의 마지막 상태. */
 export type OrderProgress =
   | 'received'
   | 'processing'
@@ -48,7 +48,7 @@ export type OrderProgress =
   | 'cancelled';
 
 /**
- * 플릿이 오더를 거부한 사유 7종(ADR-034).
+ * 플릿이 주문을 거부한 사유 7종(ADR-034).
  *
  * 판정자는 **플릿**이다 — 상위 시스템은 자기가 거부당할 확률을 정하지 않고
  * 받는다. 거부를 *만드는* 것은 세계·로봇 조작이고(이월 B21), 여기 있는 것은
@@ -157,7 +157,7 @@ export function editableRowAt<T extends { name: string }>(
   return candidate && candidate.name === stateRow.name ? candidate : null;
 }
 
-/** 수용됐으나 아직 끝나지 않은 오더 수 — 서버 `Tally::in_flight` 와 같은 식. */
+/** 수용됐으나 아직 끝나지 않은 주문 수 — 서버 `Tally::in_flight` 와 같은 식. */
 export function inFlight(tally: Tally): number {
   return Math.max(
     0,

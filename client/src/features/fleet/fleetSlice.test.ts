@@ -491,7 +491,7 @@ describe('fleet slice — Live Rewind (ADR-042 재생기)', () => {
   });
 });
 
-describe('오더 (TASK-066 ①)', () => {
+describe('주문 (TASK-066 ①)', () => {
   function order(state: string): OrderLive {
     return {
       order_id: '11111111-1111-4111-8111-111111111111',
@@ -506,7 +506,7 @@ describe('오더 (TASK-066 ①)', () => {
     };
   }
 
-  it('프레임의 오더는 매 틱 전량 교체된다 (상태이지 이벤트가 아니다)', () => {
+  it('프레임의 주문은 매 틱 전량 교체된다 (상태이지 이벤트가 아니다)', () => {
     let state = reducer(undefined, connectionStatusChanged('connected'));
     state = reducer(state, fleetUpdateReceived({ ...update(1, 0, 0), orders: [order('Received')] }));
     expect(state.orders).toHaveLength(1);
@@ -514,7 +514,7 @@ describe('오더 (TASK-066 ①)', () => {
     expect(state.orders).toHaveLength(0);
   });
 
-  it('열린 오더만 센다 — 종결분은 화면에 잠시 남아도 집계에서 빠진다', () => {
+  it('열린 주문만 센다 — 종결분은 화면에 잠시 남아도 집계에서 빠진다', () => {
     const open = [order('Received'), order('Processing')];
     const closed = [order('Completed'), order('PartiallyCompleted'), order('Failed')];
     expect([...open, ...closed].filter(orderIsOpen)).toHaveLength(2);
@@ -523,14 +523,14 @@ describe('오더 (TASK-066 ①)', () => {
   /**
    * ②-b1(ADR-034)이 상태 두 종을 더했다. 판정은 **허용 목록**이라 새 상태가
    * 자동으로 "종결"에 들어간다 — 거부 목록이었다면 새 상태가 조용히 열린 것으로
-   * 세어져 운영현황이 영원히 안 끝나는 오더를 보여 줬을 것이다.
+   * 세어져 운영현황이 영원히 안 끝나는 주문을 보여 줬을 것이다.
    */
   it('거부·취소도 종결이다', () => {
     expect([order('Rejected'), order('Cancelled')].filter(orderIsOpen)).toHaveLength(0);
     expect(orderIsAssigned(order('Cancelled'))).toBe(false);
   });
 
-  it('배정됨 = 미션이 붙은 것(Processing), 미배정 = 접수만 된 것(Received)', () => {
+  it('배정됨 = 임무가 붙은 것(Processing), 미배정 = 접수만 된 것(Received)', () => {
     expect(orderIsAssigned(order('Processing'))).toBe(true);
     expect(orderIsAssigned(order('Received'))).toBe(false);
     // 종결분은 배정 여부를 묻는 대상이 아니다 — orderIsOpen 이 먼저 걸러 낸다.

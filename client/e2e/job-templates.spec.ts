@@ -2,7 +2,7 @@ import { apiToken, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
- * 작업양식(JobTemplate) Pattern A + 미션 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
+ * 작업양식(JobTemplate) Pattern A + 임무 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 명칭 필수 검증 → Primitive 스텝 추가 후 action 비움 → 클라 골격

@@ -76,10 +76,10 @@ function useApprovedPacks(): PackOption[] {
 }
 
 /**
- * 미션 골격 읽기 뷰 — 시안 `JobTemplateMasterDetail` 중단의 스텝 체인.
+ * 임무 골격 읽기 뷰 — 시안 `JobTemplateMasterDetail` 중단의 스텝 체인.
  *
  * 서버가 주는 `mission_skeleton` 그대로다(파생, 계약 변경 0). 시안이 그린
- * **분기·동기 있는 DAG** 와 파라미터 슬롯/미션 프리뷰는 여기 없다 — 지금 계약의
+ * **분기·동기 있는 DAG** 와 파라미터 슬롯/임무 프리뷰는 여기 없다 — 지금 계약의
  * 골격은 정의상 순차 배열이고, 분기 표현은 TASK-146(이월 B5)이 모델을 넓힌
  * 뒤에야 그릴 것이 생긴다. 없는 분기를 그려 두면 화면이 계약보다 앞서 보인다.
  */
@@ -145,11 +145,11 @@ function MissionSkeletonChain({
 }
 
 /**
- * 작업양식(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 미션 골격 편집
+ * 작업양식(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 임무 골격 편집
  * (ui_spec §3.1.1, domain_model §JobTemplate, ADR-021 / TASK-137 후속 잔여).
  *
- * 작업양식 = 저장된 재사용 미션 골격(L3). 인스턴스 tier 없음 — 관제에서
- * 파라미터를 채워 미션을 생성하는 핸드오프다. 골격은 순차 스텝(Primitive 표준
+ * 작업양식 = 저장된 재사용 임무 골격(L3). 인스턴스 tier 없음 — 관제에서
+ * 파라미터를 채워 임무를 생성하는 핸드오프다. 골격은 순차 스텝(Primitive 표준
  * action / PackRef=Approved 작업지시서 참조)으로, 폼 다이얼로그 안에서
  * `MissionSkeletonEditor` 로 편집한다.
  *
@@ -175,7 +175,7 @@ export default function JobTemplatesView() {
     [selected],
   );
 
-  // 미션 골격은 rhf 밖 로컬 상태로 관리한다(#095 WorkInstruction 스텝과 동형) —
+  // 임무 골격은 rhf 밖 로컬 상태로 관리한다(#095 WorkInstruction 스텝과 동형) —
   // 배열/재정렬은 rhf 필드보다 로컬 상태가 단순하다.
   const [steps, setSteps] = useState<SkeletonStep[]>([]);
   const [stepsTouched, setStepsTouched] = useState(false);

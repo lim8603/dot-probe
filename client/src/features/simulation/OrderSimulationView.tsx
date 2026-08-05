@@ -86,7 +86,7 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
 };
 
 /**
- * 오더 시뮬레이션 뷰 (TASK-066 ②-a — 시안 `OrderSimulation.dc.html`).
+ * 주문 시뮬레이션 뷰 (TASK-066 ②-a — 시안 `OrderSimulation.dc.html`).
  *
  * 슬라이스 ①이 발행 경로를, ②-a 가 조회 경로를 만들었고 **②-b2 가 제어를
  * 붙였다** — 실행 바의 시작/정지/리셋과 최근 발행의 지목형 취소. 아직 없는 것은
@@ -599,7 +599,7 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
  * 지목형 취소 버튼 — 확률 다이얼이 못 하는 절반(브리프 §2.4.1).
  *
  * 확률 취소는 **배경 소음**이라 언제 터질지 모르고 재현되지 않는다. *"플릿이
- * 진행 중 취소를 제대로 처리하는가"* 는 그 순간 그 오더를 눌러야 볼 수 있다.
+ * 진행 중 취소를 제대로 처리하는가"* 는 그 순간 그 주문을 눌러야 볼 수 있다.
  *
  * 끝난 줄에는 **아무것도 그리지 않는다** — 흐린 버튼을 남기면 누를 수 있는
  * 것처럼 보이고, 실패는 사용자 잘못이 아닌데 사용자에게 돌아간다.
@@ -671,7 +671,7 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
   const hint = outcome.kind === 'accepted' ? undefined : outcome.message;
   // 몇 개의 작업으로 갈라졌는지는 상위가 물어볼 수 있게 된 첫 사실이다(B25).
   // 하나짜리는 적지 않는다 — 대부분이 그렇고, 그러면 숫자가 정보가 아니라
-  // 배경이 된다. 눈에 띄어야 하는 것은 **한 오더가 여러 구간으로 갈라진 경우**다.
+  // 배경이 된다. 눈에 띄어야 하는 것은 **한 주문이 여러 구간으로 갈라진 경우**다.
   const legs = outcome.kind === 'accepted' ? (outcome.mission_ids?.length ?? 0) : 0;
   const label = (
     <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
