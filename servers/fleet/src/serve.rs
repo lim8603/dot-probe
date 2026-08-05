@@ -304,7 +304,7 @@ pub fn spawn_fleet_loop(
 ///
 /// The wire flattening (`FleetEvent::from_event`) is a pure per-event map with
 /// no registry in reach, so mission rows carried only a UUID — and the console,
-/// which rightly refuses to print bare UUIDs, showed "미션 시작" with no
+/// which rightly refuses to print bare UUIDs, showed "임무 시작" with no
 /// subject. This pass runs where the registry *is* in reach: mission events
 /// get the mission's human name and the robot working it, task events swap
 /// the task id for "what work, where to".
@@ -402,7 +402,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         .map(mission_live)
         .collect();
 
-    // Terminal orders ride along (the core caps how many): the 오더 lane must
+    // Terminal orders ride along (the core caps how many): the 주문 lane must
     // show an order resolving, not have the row disappear at the moment it does.
     let orders = runtime.orders().iter().map(order_live).collect();
 
@@ -440,7 +440,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
     }
 }
 
-/// Flatten an order for the fanout's 오더 lane.
+/// Flatten an order for the fanout's 주문 lane.
 fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderLive {
     let order = record.order();
     let spec = order.spec();
@@ -467,7 +467,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
     }
 }
 
-/// Flatten an active mission for the fanout's 미션 lane.
+/// Flatten an active mission for the fanout's 임무 lane.
 fn mission_live(mission: &Mission) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
@@ -2170,7 +2170,7 @@ mod tests {
     }
 
     /// Active missions ride the same frame as robots and events — the console's
-    /// 미션 lane has no other channel to read (WS-only path, #109).
+    /// 임무 lane has no other channel to read (WS-only path, #109).
     #[tokio::test]
     async fn fanout_carries_active_missions() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
@@ -2294,8 +2294,8 @@ mod tests {
         }
     }
 
-    /// #119 — 미션·작업 이벤트는 UUID 대신 운영자 문장 재료를 싣는다:
-    /// 미션 이름, 담당 로봇, "무슨 작업 → 어디로".
+    /// #119 — 임무·작업 이벤트는 UUID 대신 운영자 문장 재료를 싣는다:
+    /// 임무 이름, 담당 로봇, "무슨 작업 → 어디로".
     #[tokio::test]
     async fn events_carry_substance_not_uuids() {
         use probe_fleet_interface::{Capabilities, capability};

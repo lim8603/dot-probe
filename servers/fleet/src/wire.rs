@@ -153,7 +153,7 @@ fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
 }
 
 /// Which timeline lane an event belongs to — the console's filter chips
-/// (전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).
+/// (전체 · 주문 · 임무 · 로봇 · 알람, `ui_spec` §3.2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub enum EventCategory {
     /// Order lifecycle.
@@ -389,7 +389,7 @@ impl FleetEvent {
     }
 }
 
-/// One active mission, as the console's 미션 lane lists it.
+/// One active mission, as the console's 임무 lane lists it.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct MissionLive {
     /// Mission id.
@@ -402,7 +402,7 @@ pub struct MissionLive {
     pub completed_tasks: u32,
 }
 
-/// One order the fleet is carrying, as the console's 오더 lane lists it
+/// One order the fleet is carrying, as the console's 주문 lane lists it
 /// (TASK-066 ①).
 ///
 /// Carries the upstream's own identifier alongside the Probe id: an operator

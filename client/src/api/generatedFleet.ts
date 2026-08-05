@@ -75,7 +75,7 @@ export interface components {
         };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
-         *     (전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).
+         *     (전체 · 주문 · 임무 · 로봇 · 알람, `ui_spec` §3.2.2).
          * @enum {string}
          */
         EventCategory: "Order" | "Mission" | "Robot" | "Alarm" | "System";
@@ -143,7 +143,7 @@ export interface components {
              */
             zones: components["schemas"]["ZoneLive"][];
         };
-        /** @description One active mission, as the console's 미션 lane lists it. */
+        /** @description One active mission, as the console's 임무 lane lists it. */
         MissionLive: {
             /**
              * Format: int32
@@ -164,7 +164,7 @@ export interface components {
             total_tasks: number;
         };
         /**
-         * @description One order the fleet is carrying, as the console's 오더 lane lists it
+         * @description One order the fleet is carrying, as the console's 주문 lane lists it
          *     (TASK-066 ①).
          *
          *     Carries the upstream's own identifier alongside the Probe id: an operator

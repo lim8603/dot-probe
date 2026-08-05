@@ -815,7 +815,7 @@ impl CancelInjector {
 
     /// Change the injected share without touching the queue: withdrawals
     /// already drawn belong to publications already made, and a scenario swap
-    /// must not touch in-flight orders (ADR-043 — 진행 중 오더 불변).
+    /// must not touch in-flight orders (ADR-043 — 진행 중 주문 불변).
     pub fn set_rate(&mut self, rate: f64) {
         self.rate = rate.clamp(0.0, 1.0);
     }
@@ -1331,7 +1331,7 @@ mod tests {
     // 밀어 주므로 물어볼 순서라는 것이 없다. 그 두 테스트가 지키던 성질은
     // 스트림 쪽 `an_open_stream_names_every_order_it_knows` 로 옮겨 갔다.
 
-    /// 상위는 자기 오더가 **몇 개의 작업으로 갈라졌는지** 알아야 한다(이월 B25).
+    /// 상위는 자기 주문이 **몇 개의 작업으로 갈라졌는지** 알아야 한다(이월 B25).
     #[test]
     fn a_report_names_the_missions_the_order_became() {
         let mut j = Journal::new(8);
@@ -1347,8 +1347,8 @@ mod tests {
         ));
     }
 
-    /// 미션을 모르는 나중 보고가 **이미 안 것을 지우면 안 된다.** 종료 보고는
-    /// 상태만 들고 오는 경우가 있고, 그때 화면이 "미션 없음"으로 되돌아가면
+    /// 임무를 모르는 나중 보고가 **이미 안 것을 지우면 안 된다.** 종료 보고는
+    /// 상태만 들고 오는 경우가 있고, 그때 화면이 "임무 없음"으로 되돌아가면
     /// 부분 완료에서 어느 구간이 남았는지 되물을 근거가 사라진다.
     #[test]
     fn a_later_report_without_missions_does_not_erase_them() {
@@ -1365,8 +1365,8 @@ mod tests {
         ));
     }
 
-    /// 화면에서 밀려난 오더도 **끝나면 세어야 한다.** 링은 표시 창일 뿐이고,
-    /// 오더는 목록에서 스크롤돼 나갔다고 존재를 그만두지 않는다.
+    /// 화면에서 밀려난 주문도 **끝나면 세어야 한다.** 링은 표시 창일 뿐이고,
+    /// 주문은 목록에서 스크롤돼 나갔다고 존재를 그만두지 않는다.
     #[test]
     fn an_order_that_aged_off_the_display_still_counts_when_it_finishes() {
         let mut j = Journal::new(1);
@@ -1394,7 +1394,7 @@ mod tests {
         assert_eq!(t.rejected, 1);
         assert_eq!(t.by_reason.no_route, 1);
         assert_eq!(t.by_reason.total(), 1);
-        assert_eq!(t.in_flight(), 0, "거부된 오더는 진행 중이 아니다");
+        assert_eq!(t.in_flight(), 0, "거부된 주문은 진행 중이 아니다");
         assert!(j.outstanding().is_empty(), "더 물어볼 것이 없다");
     }
 
@@ -1500,7 +1500,7 @@ mod tests {
         assert_ne!(run(3), run(4));
     }
 
-    /// 우리가 보낸 적 없는 오더에 대한 보고는 무시한다.
+    /// 우리가 보낸 적 없는 주문에 대한 보고는 무시한다.
     #[test]
     fn a_report_for_an_unknown_order_is_refused() {
         let mut j = Journal::new(4);
@@ -1565,7 +1565,7 @@ mod tests {
     }
 
     /// Changing the dial mid-run keeps the queue: withdrawals already drawn
-    /// belong to publications already made (진행 중 오더 불변).
+    /// belong to publications already made (진행 중 주문 불변).
     #[test]
     fn changing_the_injection_rate_keeps_queued_withdrawals() {
         let mut inj = CancelInjector::new(1.0, 5_000, 7);

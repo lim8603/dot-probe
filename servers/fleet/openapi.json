@@ -117,7 +117,7 @@
       },
       "EventCategory": {
         "type": "string",
-        "description": "Which timeline lane an event belongs to — the console's filter chips\n(전체 · 오더 · 미션 · 로봇 · 알람, `ui_spec` §3.2.2).",
+        "description": "Which timeline lane an event belongs to — the console's filter chips\n(전체 · 주문 · 임무 · 로봇 · 알람, `ui_spec` §3.2.2).",
         "enum": [
           "Order",
           "Mission",
@@ -258,7 +258,7 @@
       },
       "MissionLive": {
         "type": "object",
-        "description": "One active mission, as the console's 미션 lane lists it.",
+        "description": "One active mission, as the console's 임무 lane lists it.",
         "required": [
           "mission_id",
           "state",
@@ -291,7 +291,7 @@
       },
       "OrderLive": {
         "type": "object",
-        "description": "One order the fleet is carrying, as the console's 오더 lane lists it\n(TASK-066 ①).\n\nCarries the upstream's own identifier alongside the Probe id: an operator\nreading this row is usually about to answer a question that arrived in the\nupstream system's vocabulary, and a row that cannot be matched to that\nquestion is a row they cannot use.",
+        "description": "One order the fleet is carrying, as the console's 주문 lane lists it\n(TASK-066 ①).\n\nCarries the upstream's own identifier alongside the Probe id: an operator\nreading this row is usually about to answer a question that arrived in the\nupstream system's vocabulary, and a row that cannot be matched to that\nquestion is a row they cannot use.",
         "required": [
           "order_id",
           "external_id",

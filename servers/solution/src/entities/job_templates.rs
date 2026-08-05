@@ -1,8 +1,8 @@
 //! `job_templates` — job template (mission skeleton) master data
 //! (`domain_model.md` §`JobTemplate`, ADR-021).
 //!
-//! 저장된 재사용 미션 골격(L3, 기준정보). 인스턴스 tier 가 없다 — 관제에서
-//! 파라미터를 채워 미션을 생성하는 핸드오프 개념(인스턴스화 없음). `version` 은
+//! 저장된 재사용 임무 골격(L3, 기준정보). 인스턴스 tier 가 없다 — 관제에서
+//! 파라미터를 채워 임무를 생성하는 핸드오프 개념(인스턴스화 없음). `version` 은
 //! maps 와 동일한 서버 관리 낙관적 잠금 카운터다.
 //!
 //! `mission_skeleton` = 순차 스텝(JSONB 배열). 각 스텝의 `kind` 는

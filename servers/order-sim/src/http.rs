@@ -1,4 +1,4 @@
-//! Read surface for the console's 오더 시뮬레이션 view (TASK-066 ②-a).
+//! Read surface for the console's 주문 시뮬레이션 view (TASK-066 ②-a).
 //!
 //! The simulator publishes; until now nothing could *look* at it. Its
 //! reservations, its recent publications and the 대조 counters lived in this

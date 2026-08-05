@@ -521,7 +521,7 @@ async fn job_template_lifecycle_and_skeleton_validation() {
         "/api/v1/job-templates",
         Some(json!({
             "name": "pick-and-place",
-            "description": "샘플 미션 골격",
+            "description": "샘플 임무 골격",
             "mission_skeleton": [
                 { "kind": "Primitive", "action": "navigate", "params": { "to": "A1" } },
                 { "kind": "PackRef", "pack_id": pack_ref }

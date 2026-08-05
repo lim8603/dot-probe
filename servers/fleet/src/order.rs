@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(order.cancellation(), Some(CancelKind::BeforeStart));
     }
 
-    /// 늦게 도착한 취소는 오류가 아니라 정상 사실이다. 다만 종결된 오더를
+    /// 늦게 도착한 취소는 오류가 아니라 정상 사실이다. 다만 종결된 주문을
     /// 되돌리지는 않는다.
     #[test]
     fn a_terminal_order_cannot_be_cancelled() {

@@ -181,9 +181,9 @@ mod tests {
     use super::*;
 
     /// Tripwire (#105 리뷰): `RobotTaskEvent` 는 `#[non_exhaustive]` 라 fleet
-    /// 서버가 미지 variant 를 wildcard 로 흡수한다(`fleet_core` 충전 사이클·미션
+    /// 서버가 미지 variant 를 wildcard 로 흡수한다(`fleet_core` 충전 사이클·임무
     /// 진행, `session` 포워딩). 흡수는 진행성 이벤트에만 보수적이다 — 미래의
-    /// **종결성** variant(거부/취소 등)가 조용히 흡수되면 해당 미션이 영구
+    /// **종결성** variant(거부/취소 등)가 조용히 흡수되면 해당 임무가 영구
     /// in-flight 로 남는다. variant 를 추가하면 이 전수 match 가 컴파일을
     /// 깨뜨린다: 위 흡수 지점들의 폴백을 리뷰한 뒤 여기 인벤토리를 갱신하라.
     #[test]

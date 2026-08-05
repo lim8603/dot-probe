@@ -70,9 +70,9 @@ fn demo_world_routes_bend_through_the_loop() {
     assert!(model.shortest_path("N-DOOR-N", "N-WH-S").is_ok());
 }
 
-/// 다단 적재 랙 (Master #132) — 두 포트가 한 접점 노드를 공유한다. 포트는 오더가
+/// 다단 적재 랙 (Master #132) — 두 포트가 한 접점 노드를 공유한다. 포트는 주문이
 /// 지목하는 목적지이고 라우팅은 여전히 노드로 하므로, 이 대응이 끊기면 데모의
-/// 오더가 `DestinationUnavailable` 로 되돌아온다.
+/// 주문이 `DestinationUnavailable` 로 되돌아온다.
 #[test]
 fn demo_world_ports_name_contact_nodes_that_exist() {
     let model = demo_world();

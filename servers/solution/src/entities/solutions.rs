@@ -538,7 +538,7 @@ async fn start(
     }
 
     // A simulation start carries its scenario (ADR-043, #133 Master 확인 —
-    // "시뮬레이션 솔루션일 경우 오더 시뮬레이터한테 전송하여 시작"). Same
+    // "시뮬레이션 솔루션일 경우 주문 시뮬레이터한테 전송하여 시작"). Same
     // stance as commissioning: a simulator left running last week's scenario
     // for a start that reported success would be a lie.
     if target == "Running(Simulation)" {

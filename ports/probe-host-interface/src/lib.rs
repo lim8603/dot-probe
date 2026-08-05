@@ -3,7 +3,7 @@
 //! The Fleet talks to whatever sits above it — a customer MES, an MCS, a WMS,
 //! or the Order Simulation server we ship — through one trait. Whichever it is,
 //! the contract is the same: **orders come down, status goes up** (ADR-006 §1.7
-//! "오더 계약은 동일").
+//! "주문 계약은 동일").
 //!
 //! # Why polling, not a subscription
 //!
