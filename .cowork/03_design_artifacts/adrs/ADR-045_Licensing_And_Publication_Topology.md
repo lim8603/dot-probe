@@ -205,6 +205,14 @@ GitHub Action 으로 돌고 **서명 기록을 리포 안 파일(또는 별도 �
 | ⑤ | CLA 세팅 | ⛔ **공개 리포 전제** — 봇 상태 체크를 **필수**로 거는 브랜치 보호가 Free+Private 에서 403(#136). 문서만 미리 두면 *잠기지 않은 게이트*가 되므로 만들지 않았다 |
 | ⑥ | 유래 표기 | ✅ **완료** — `README.md` *"Development started in March 2026."* |
 
+### 저작권자 표기 교정 — `LIM SEUNG HYUN` (Master 확인)
+
+위 §열린 채로 남는 것 이 *"법적 표기가 다르면 교정"* 으로 열어 둔 자리다. Master 확인:
+**여권 표기가 `LIM SEUNG HYUN`** 이다. 저작권 주장은 법적 표기로 서야 하므로 #138 이
+골랐던 영문 관용 표기(`Seunghyun Lim`)를 버리고 여권 표기로 통일했다 —
+`NOTICE` · `COMMERCIAL-LICENSE.md` · `README.md` · `Cargo.toml` `authors` ·
+`client/package.json` `author` 5곳. **이 항목은 닫혔다.**
+
 ### 전제 하나가 뒤집혀 있었다 — Pretendard
 
 위 §귀속 의무 표는 #133 의 *"테마에 선언만 있고 로드된 적 없다"* 를 근거로

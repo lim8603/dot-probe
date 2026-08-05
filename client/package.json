@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "license": "AGPL-3.0-or-later",
-  "author": "Seunghyun Lim <lim8603@gmail.com>",
+  "author": "LIM SEUNG HYUN <lim8603@gmail.com>",
   "type": "module",
   "engines": {
     "node": ">=24"

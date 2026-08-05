@@ -4,7 +4,7 @@ Probe is released under the **GNU Affero General Public License v3.0 or later**
 (see [LICENSE](LICENSE)). A **commercial license** is available as an alternative
 for parties who cannot or do not wish to meet the AGPL's obligations.
 
-Copyright holder: **Seunghyun Lim**
+Copyright holder: **LIM SEUNG HYUN**
 
 ---
 

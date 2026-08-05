@@ -59,7 +59,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-authors = ["Seunghyun Lim <lim8603@gmail.com>"]
+authors = ["LIM SEUNG HYUN <lim8603@gmail.com>"]
 # AGPL-3.0-or-later + 상용 이중 (ADR-045). 상용 문의 = COMMERCIAL-LICENSE.md
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/lim8603/dot-probe"

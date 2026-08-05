@@ -17,5 +17,5 @@ Probe is dual-licensed.
 The AGPL does not require permission for commercial use; what the commercial
 license sells is the waiver, not the permission.
 
-Copyright (C) 2026 Seunghyun Lim. Third-party attributions are in
+Copyright (C) 2026 LIM SEUNG HYUN. Third-party attributions are in
 [NOTICE](NOTICE).
