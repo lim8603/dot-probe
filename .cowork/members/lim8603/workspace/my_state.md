@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-008 — In Progress** (MS-007 병행) — **#138**: **아이콘 체계 단일화 + ADR-045(라이선스·공개 형상) + CI 정책 개정 + 디자인 채널 전환.** `icons.ts` **배럴**이 변형·글리프의 단일 출처(배럴 밖 직접 임포트 **0건**) → 대응표 19항 전건 적용이 **한 커밋**. 「가상 로봇」=**`Navigation`(채움)** — 디자인이 두 SVG path 대조로 `NearMe` 와 다른 도형임을 확인하고 시안 케이스를 맵 `navArrow` path 로 교체. **ADR-045 Accepted** = **AGPL-3.0-or-later + 상용 이중 · 두 리포**(현행은 Prior IP 증거로 영구 비공개), **실행은 1.0.0**(Master). **CI 소진 확인** — 사용 지표의 759 는 **실측 분**, 청구는 배수 적용분 **~2,031/2,000**(macOS = 벽시계 13% · **청구 절반**). 오늘의 축 = **선언은 효과가 아니다, 세 번**(지워진 글리프를 가리킨 주석 · "여유 있다"로 고쳐 쓴 직후의 소진 · *"§7 교체했다"* 는 답변과 그대로인 파일). 커밋 24건 푸시 · 미푸시 0. **다음(#139) = Master 지시.** 〔직전 #137〕 **한국어 어휘 관통 + 시뮬레이션 라벨 확정** — 페이로드→운반물 · 장비→설비 · SW 패키지→소프트웨어 · SideNav = 가상 오더/로봇/환경(접힘 시 라벨이 혼자 서야 한다는 근거). 식별자 0건 변경. E2E 68/68. 〔직전 #136〕 **B36 종결(ADR-044 Accepted) + 전수 현황판 신설 + 원장 정합 정리 — 코드 변경 0.** 기본 브랜치를 `develop` 으로 옮기고 **main 은 1.0.0 예약석으로 비워 둔다**(Master 방침이 AI 원안을 기각 — *채워서*가 아니라 *비워서* 예약하는 편이 정확하다). 9/1 리셋과 동시에 ADR-040 야간 스캔이 처음 발화. **전수 실측** = TASK 원장 **184** · 완료율 **61%** · **남은 69건 + 이월 대기 33건**, 네 전선 중 ④(25건)는 전량 `Could`·특수 기구라 **1.0.0 을 ①+②로 잡으면 37건**. **원장 stale 10건 정정**(TASK-103S 중복 행 · TASK-081 umbrella · intent MS 매핑 3 · milestone 범위 8건 · 활성 Task 표 11행 · R1 하베스트 …). **MS-006 재계획안** = TASK-053 을 세 갈래로 분해(Redis 종결 · File SSOT → **B29 C6 규제 축으로** · TimescaleDB 는 프레임 아닌 **이벤트** 인덱스로), TASK-054 는 **개명**(Run Reproduction — 「Replay」가 두 가지를 가리켰다). **storages 수명 정책 판정** — 넷 중 둘만 자동(rewind 24h · staging TTL+매시 janitor)이고 **maps·ota 는 DB 연동뿐** → 고아 40개 회수(927→527 파일) + **B39 등재**. **다음(#137) = Master 지시.** 〔직전 #135〕 **TASK-158 시뮬레이션 작업 도메인 ⓪~④ 한 세션 완주 — ADR-043 Accepted · B33 ⓐ 종결 · 예약 편집(#132 지적) 해소.** 300대 스트레스 + 계약 대조 브리핑 → Master 4건 승인(파일 폴백 강등 · `FLEET_MAX_LIVE_ORDERS` 승격 · `probe.ordersim` 신설 · 잡 N:1+활성 1). 재현 = **(seed, snapshot_hash)**. 〔구현〕 ① 도메인+API(0028 · 부분 유니크 활성 1 · 읽기까지 Dev/Admin · 전 변이 audit) ② `SyncSimulation`(order-sim 첫 gRPC 서버 · 결속>해시 · rebase 무버스트 · 순서 보존 해시) ③ 클라 편집 표면(인덱스+이름 매칭 · 결속 시만 · steps 원본 운반) ④ 마감. 〔실환경〕 mTLS 14단계 + 브라우저 9단계 — **편집→반영 재시작 0회** · 실기동이 결함 1건 적발(`/state` 까지 mTLS 요구 → 스트립). 게이트 = solution 21스위트 · order-sim 43 · clippy 0 · vitest **195** · **E2E 68/68** · 커밋 9건. **다음(#136) = Master 지시 · B36 판단 대기.** 〔직전 #134〕 TASK-157 되감기 재생기 완주(ADR-042 Accepted · 114 ms · 278 KB). 〔직전 #133〕 5건 처리 + CI 정산. 〔#132 이하〕 → [state_archive.md](../../../06_evolution/state_archive.md) `#135 마무리 하베스트 이관분` (R1) |
-| 마지막 갱신일 | 2026-08-05 (#138 마감) |
-| 참조 세션 로그 | session_2026-08-05_004.md (#138) |
+| 활성 Milestone | **MS-008 — In Progress** (MS-007 병행) — **#139**: 디자인 회신 반영 + 한국어 어휘 **전 화면 확대** + ADR-045 실행 4/6 + B41 절반 해소 + **Master 워크스루 계획 신설**. 다음은 워크스루 결과를 **배치로** 받아 한 패스. |
+| 마지막 갱신일 | 2026-08-05 (#139 마감) |
+| 참조 세션 로그 | session_2026-08-05_005.md (#139) |
 
 ---
 
@@ -42,11 +42,10 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#139** | 2026-08-05 | **디자인 회신 반영 + 어휘 전 화면 확대 + ADR-045 실행 + B41 절반 + 워크스루 계획** — 브리핑 → Master 지시(design-context 반영) → 캔버스 정본 회수 → 어휘 ⓐ 전 화면 → 역할 4종 확정 → **Master 지적(요청 없이 들어온 것 9건)** → 라이선스 실행 → 워크스루 체크리스트 → 마감 | `design-context`·`icon-map`·`AppShell.dc.html` · 로케일 ko 4 · 캐노니컬 16 · Rust 14 · TS 20 · E2E · LICENSE/NOTICE/COMMERCIAL-LICENSE/README · `dependency_licenses.rs` 신설 · `master_walkthrough_checklist.md` 신설 | **Done.** **E2E 68/68**(어휘가 전 화면을 훑었는데 spec 0건 수정 — 로케일에서 읽는다) · probe-tests **66** · tsc 0 · lint 0 · vitest **195** · clippy 0 · fmt 0 · 브라우저 5화면 금지어 0건 · **양성 대조 1건**. ADR-045 **4/6 완료** · 저작권자 `LIM SEUNG HYUN`(여권) · B41 Pretendard 종결 + 트립와이어. **미조치 9건**(로그인 화면) 방침 대기. 커밋 **17건 푸시 완료** |
 | **#138** | 2026-08-05 | **#137 잔여 종결 + 아이콘 체계 단일화 + 라이선스 결정 + 채널 전환** — 브리핑 → Master 지시 0번(잔여) → 아이콘 변형 통일 위임 → 라이선스 논의 → 디자인 회신 반영 → 마무리 | 시안 11/11 · `icons.ts` 배럴 · 대응표 19항 · ADR-045 · CI 정책 · `design-context.md` | **Done.** 배럴 밖 직접 임포트 **0건** · 글리프 12건 교체가 한 커밋 · 「가상 로봇」=`Navigation`(채움, 맵 마커와 동일 도형) · **ADR-045 Accepted**(AGPL+상용 이중 · 두 리포, 실행 1.0.0) · **CI 소진 실측**(759=실측분, 청구 ~2,031) · tsc 0 · lint 0 · vitest **195** · 육안 확인 · 커밋 24건 · 미푸시 0. ⚠ E2E 68 미실행(아이콘 변형만) |
 | **#137** | 2026-08-05 | **한국어 어휘 관통 + 시뮬레이션 라벨 확정** — 사이드바 라벨 하나에서 시작해 화면 문자열 축 전체로 | 화면 문자열 · 캐노니컬 · 소스 주석 · E2E spec | **Done.** 페이로드→운반물 · 장비→설비 · SW 패키지→소프트웨어 · SideNav = 가상 오더/로봇/환경(**접힘 시 라벨이 혼자 서야 한다**가 근거). 식별자·라우트·권한 키·i18n 키 **0건** 변경. B11 stale 정정 · B24 완결 · ia_map 파킹(#084~) 해소. tsc 0 · vitest 195 · **E2E 68/68** · 커밋 14건 |
-| **#136** | 2026-08-05 | **B36 종결 + 전수 현황 파악 + 원장 정합 정리**(코드 변경 0) — 브리핑 → **B36 지시** → 실사(스케줄 런 0건 · 브랜치 보호 **403** · CI 마지막 red) → 구조 그림 + 선택지 4 + 권고 → **Master 방침이 AI 원안 기각**(*"1.0.0 이 첫 main"* — 채우지 말고 **비워서** 예약) → 기본 브랜치 `develop` 전환 + **ADR-044** → **Master 지시 = 전수 현황판** → 원장 4종 파싱·집계(상태 문자열 50여 변형 정규화) → **stale 10건 적발·정정** → **TASK-053 재계획 질의 → 서브에이전트 코드 실사** → 세 계층 분해안 + **TASK-054 개명** → **Master 질의 = storages 수명 정책** → 정책 4종 판정 + **고아 40개 정리** + **B39 등재** | `.cowork` 전반(ADR-044 · adr_registry · intent_registry · milestone_registry · task_registry · MS-006 · project_state · state_archive · **work_status_snapshot 신설**) · 〔저장소 설정〕 기본 브랜치 · 〔디스크〕 storages/map 고아 회수 | **Done** — 코드 변경 0 · 커밋 6건 · 정정 10건(TASK-103S 중복 · TASK-081 umbrella · intent MS 매핑 3 · 활성 요약 · milestone 범위 8건 · 활성 Task 표 11행 · R1 하베스트 · my_state 2건) · 고아 정리 927→527 파일 |
-| **#135** | 2026-08-05 | **TASK-158 전 슬라이스 완주** — 브리핑 → Master 지시(300대 가정 계약 재평가) → ⓪ 실사(Schedule 전수 · E2E 는 /state 가로챔 · `probe.simulation` 은 로봇 시뮬 선점 · `FLEET_MAX_LIVE_ORDERS` 는 ADR-034 명명 선재) → 구조 브리핑(컴포넌트+시퀀스+선례 대응) → **4건 승인** → ① 구현(authz_sweep 이 미등재 8건 적발 — 설계대로) → ② SyncSimulation(mTLS 14단계 실환경 — 결함 1건 적발·수정) → ③ 편집 표면(시안 DesignSync 페치 → 계약 있는 부분만 · 브라우저 9단계) → ④ 마감(ADR-043 **Accepted**). 중간 질의 2건 = 시안 사본 린터 진단 2원(내장 CSS 224 + webhint 500+) 차단 — **Master 종결**(*"사본이면 고칠 대상이 아니네"*) | proto(ordersim 신설)+order-sim(lib·serve)+fleet(가드 승격)+solution(0028·simulation_jobs·ordersim_client·solutions·auth·app·openapi)+client(useScenario·ReservationDialog·뷰·로케일 3)+e2e+deploy/README+.cowork+IDE 설정 | **Done** — solution 21스위트 · order-sim 43 · clippy 0(workspace `-D warnings`) · vitest **195** · **E2E 68/68** · 실환경 mTLS 14 + 브라우저 9(재시작 0회) · 커밋 9건 |
-| **#134** | 2026-08-04~05 | **TASK-157 되감기 재생기 전 슬라이스** — 브리핑 → Master 선택(TASK-157) → ⓪ 실사에서 **계획서 진단 정정**(220 = live 적체 200 + 종결 캡 20 — 두 상수의 합) → 범위 질문이 **Master 피드백 3연속**을 부름(*"구조적으로 해결하자는데 또 다이어트" · "패키지·시퀀스 다이어그램은 전혀 말 안 하고" · "진작 이렇게 먼저"*) → **구조 브리핑**(컴포넌트+시퀀스 2종+선례 대응, Mermaid) → 승인 → ① 녹화기(R1 컴파일 확인 → recorder.rs → 실기동 회전·입양 실증) → ② 재생 API(mcap `Summary`/`stream_chunk`/sans-IO 풋터 리더 조립 · run 그룹 · 전송 압축) → ③ 클라 재생기(manifest 진입 · 창 버퍼 · 프리페치 · 구 `/rewind` 소거 · MAXLEN 축소 · `REWIND_WINDOW_MIN` 은퇴) → **수락 실측**(실스택 브라우저 Playwright — vite env·포트 함정 2건 처리) → ④ 마감(ADR-042 **Accepted** · B35 종결 · B38 신설 · 기술문서 재작성 — Master 지시로 조사 메모 → 구조·구현·검증 문서 전환) | Cargo(mcap·tower-http) · fleet 서버 7파일(recorder.rs·replay.rs 신설) · openapi+codegen · client 8파일 · e2e 2 · deploy/README · docs/research 1 · .cowork(ADR-042·registry 2·TASK-157·project_state·이월 표) | **Done** — fleet(serve) **193**/0 · clippy 0(workspace `-D warnings`) · vitest **192** · eslint 0 err · **E2E 66/66** · 진입 **114 ms** · 전송 **278 KB** · ~1.3 MB/h · Foxglove 육안 ✅ · 커밋 8건 |
+| — | — | 이전 세션(#136·#135·#134) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#139 마무리 하베스트 이관분` (R1 — 최근 3세션 = #139·#138·#137) | — | — |
 | — | — | 이전 세션(#133) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#136 마무리 하베스트 이관분` (R1 — 최근 3세션 = #136·#135·#134) | — | — |
 | — | — | 이전 세션(#132) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#135 마무리 하베스트 이관분` (R1 — 최근 3세션 = #135·#134·#133) | — | — |
 | — | — | 이전 세션(#131·#130) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#134 마무리 하베스트 이관분` (R1 — 최근 3세션 = #134·#133·#132) | — | — |
@@ -66,31 +65,33 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#139). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점(#140). 아래는 요약.
 
-**#139 = Master 지시 대기.** #138 잔여는 전부 트리거 대기이거나 1.0.0 예약이다.
+**#140 = Master 워크스루 수행 결과 대기 — 이것이 본체다.**
 
-후보 = **B11 관제 심화**(오더/미션 다이얼로그 — 오더 축이 섰다) · **B21 결함 주입**(예약 편집 표면 선재) · **B15 고급 traffic**(경합 부하 전제 충족) · **B39 고아 회수 구조화**(정리는 #136 에 했으나 구조는 그대로). **착수 시 첫 출력 = 구조 그림**(메모리 `structure-before-details`).
+`05_verification/master_walkthrough_checklist.md`(체크박스 **102** · 🔎 42 · 💬 12 · ⚠ 7)를 Master 가 **빈 DB 에서 관제까지** 직접 걸으며 `[v]`/`[!]`/`[?]` + `- 결과:` 를 적는다. **낱개가 아니라 배치로 온다**(Master 방식 — *"하나씩 주면 계속 하나씩 고칠꺼잖아"*). 받으면 **전체를 먼저 읽고** ⓐ 중복·연쇄 ⓑ 같은 파일·같은 층 ⓒ 그냥 고칠 것 vs 결정(💬)으로 갈라 **계획을 먼저 보이고** 한 패스로 실행. ⚠ **진짜 산출물은 💬 12건**이지 🔎 42건이 아니다.
 
-〔#138 이 남긴 것〕 **[1.0.0 예약]** ADR-045 실행 6건 — LICENSE·메타데이터 **AGPL** 전환 · **새 공개 리포**(`.cowork/` 제외) · `COMMERCIAL-LICENSE.md`(**없으면 이중 라이선스가 화면에 존재하지 않는다**) · NOTICE · **CLA**(공개 리포에서만 가능 — Free+Private 은 브랜치 보호 403 · **`Do not allow bypassing` 이 나머지를 지탱**) · 유래 표기. ⚠ **현행 리포 삭제 금지**(첫 커밋이 입사보다 3.7개월 앞선 것이 Prior IP 증거). **[1.0.0 전]** **B41 플러그인 경계 = 라이선스 효력**(Rust 정적 링크는 파생물 · 별도 프로세스 gRPC/MQTT 는 다투기 쉽다 → **아키텍처가 곧 수익 모델**) · **Pretendard 거취**(#133 이 *"선언만 있고 로드된 적 없다"* 로 판정 — 안 실으면 빼는 게 맞다) · **직무발명 경계 문서화가 공개보다 먼저**. **[대기]** **B42** icon-map §9 이름 확정(디자인) · **E2E 68 미실행**(다음 코드 푸시에 동반) · **CI 소진**(리셋 전까지 없음 · 줄일 자리는 **macOS 레그가 첫 후보** — 벽시계 13%, 청구 50%).
+〔환경〕 워크스루는 **`solution-serve-test --features test-support,insecure-plaintext`** 로 띄운다(Master 지시 — 걸으며 고치므로 못 지우면 불편). **삭제 규칙은 그대로 집행된다** — test-support 는 라우트만 추가하므로(`app.rs` `protected.merge`) 「막혀야 한다」 검사 4건은 유효하다. 강제 삭제 12종 엔티티 + curl 은 체크리스트 §사전 준비.
 
-〔#138 환경 메모〕 아이콘은 **`client/src/components/icons.ts` 배럴만 고친다** — 앱의 어떤 파일도 `@mui/icons-material` 을 직접 임포트하지 않는다(실측 0건). 디자인 질의는 **`design-context.md` 단일 채널**(정본 = 캔버스 projectId `84e1f033-ee53-409c-993d-cc364d666311`, **고칠 땐 `get_file` 로 먼저 받아 얹어 쓴다** · `finalize_plan` 은 `deletes` 를 빈 배열이라도 요구).
+**〔미조치 9건 — 로그인 화면〕** 죽은 SSO 버튼 · 「© 2026 Probe Robotics」(3로케일 · **오늘 확정한 `LIM SEUNG HYUN` 과 부딪친다**) · `href="#"` 2 · 안 쓰이는 `remember` · 하드코딩 「로봇 12대 온라인」 · 없는 도메인 · 제품명 2개 · 라벨↔실제 필드 불일치(`username`). **Master 가 방침을 정한다**(지운다/구현한다/문구만). 요청 없이 들어온 것을 요청 없이 지우면 같은 실수의 반대 방향이다.
 
-**전수 현황(#136 실측)** — TASK 원장 **184**(Done 109 · Planned 65 · 진행 4 · Cancelled 4 · Decomposed 2) · 유효 178 중 **완료율 61%** · **남은 작업 69건 + 이월 트리거 대기 33건**. 네 전선 = ① MS-007·008 (14) ② MS-004·005·011 (23) ③ MS-006 (7) ④ MS-009·012·013 (25, 전량 `Could`·특수 기구). **1.0.0 을 ①+②로 잡으면 37건.** 상세 = [work_status_snapshot.md](../../../06_evolution/work_status_snapshot.md).
+**〔디자인 대기 3건〕** 시안 4종 어휘(조사 교정 + 보호어 「작업오더」 안내 포함) · 역할 4종(`role` prop · 시뮬 `roles` · `simAllowed` — **구현 변경 0**) · **B42** icon-map §9.
 
-**⚠ CI 쿼터 소진(9/1 리셋)** — 전 푸시 head `[skip ci]` · 로컬 게이트 대체 · 리셋 후 첫 푸시는 CI 회수. ~~B36 Master 판단 대기~~ **종결(#136, ADR-044)** — 기본 브랜치 = `develop`, main 은 1.0.0 예약석. 9/1 리셋과 동시에 ADR-040 야간 스캔이 처음 발화한다.
+**〔1.0.0 예약 — ADR-045 잔여 2건〕** 새 공개 리포 · CLA 세팅. **둘 다 공개 리포 전제**(Free+Private 브랜치 보호 403). ⚠ **현행 리포 삭제 금지**(Prior IP 증거). 직무발명 경계 문서화가 공개보다 먼저(AI 의견).
 
-**환경 메모(#129 신설)**: 로컬 서버 기동에 **`insecure-plaintext` feature 가 필요하다** — 없으면 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 기동을 거부한다(의도된 fail-closed). 기동 명령 원문 = `deploy/README.md` §Transport security. 인증서는 `cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host …`.
+**〔열린 전선〕** B11 관제 심화(주문/임무 다이얼로그) · B21 결함 주입 · B15 고급 traffic · B39 고아 회수 · TASK-058E. **착수 시 첫 출력 = 구조 그림.**
 
-**Master 확인 대기 3건** — ⓐ `RobotConfig.capability_params` 를 이어갈지(양쪽 미소비, 패턴 #9) ⓑ 보안 조사 §6 미확인 5건 ⓒ **HC-2026-08-02-001 제품 보안 연락처**(#129 — 트리거 = 출시).
+**전수 현황(#136 실측)** — TASK 원장 **184** · 완료율 **61%** · 남은 69 + 이월 대기 33. **1.0.0 을 ①+②로 잡으면 37건.** 상세 = [work_status_snapshot.md](../../../06_evolution/work_status_snapshot.md).
 
-**환경 메모(#128 신설)**: **`cargo fmt --all` 은 정상 운영 절차다**(로컬 rustfmt = 핀된 1.96.0 = CI 가 요구하는 정본). 그리고 **푸시 후 `gh run list --branch develop` 로 결론까지 확인한다** — 로컬 게이트 그린은 CI 그린과 다른 문장이고, #128 이전 2주간 그 차이가 보이지 않았다. (쿼터 소진 중엔 "미발화 확인"이 그 자리다.)
+**⚠ CI 소진(9/1 리셋)** — 리셋 전까지 없다. **리셋 후 첫 푸시는 마커 없이** 태워 밀린 검증 회수(마지막 판정 = 08-03 fmt red). 줄일 자리는 **macOS 레그가 첫 후보**(벽시계 13%, 청구 50%).
 
-**②-b2 잔여(트리거 대기)** = **작업양식 id 참조**(`job_templates` 는 Solution DB → **B12 라이프사이클 뒤**) · `PackRef` 스텝(MS-008 대기). **대기** = B26(소재 판정) · B27(현장 발원 오더). **#126 이 연 설계 안건 2건** — ⓐ 운반물 레퍼런스의 요구 능력 축(Master F-01) ⓑ `extra_json` 영속·조회(그 능력이 저장하라는 것만).
+**환경 메모(#139 신설)** — 어휘 치환은 **받침이 뒤집히면 조사도 바뀐다**(오더=모음 끝 ↔ 주문=ㄴ 받침). 보호어 **「작업오더」**(= `Mission`). `git ls-files 'a/**/*.ts'` 의 `**` 는 **최상위 파일을 건너뛴다** — 목록을 `grep -l` 로 다시 세어 확인할 것. 라이선스는 `dependency_licenses.rs` 가 지킨다(강한 카피레프트 유입 시 테스트가 깨진다).
 
-**〔완료됨 블록 이관〕** #129 B29 · #128 B12 · #127 관통 검증 · #124 슬라이스 ② 계획 원문 → [state_archive.md](../../../06_evolution/state_archive.md) `#134 마무리 하베스트 이관분`.
+**환경 메모(#129)** — 로컬 서버 기동에 **`insecure-plaintext` feature 필요**(없으면 TLS fail-closed). 원문 = `deploy/README.md` §Transport security.
 
-**환경(#114 갱신 — 바이너리 이름이 전부 바뀌었다)**: `<서버>-<동사>`. E2E 는 `--bin solution-serve-test --features test-support` · 출하는 `--bin solution-serve` · `--bin solution-migrate` / `--bin solution-openapi` · `fleet-serve` 는 `--features serve` · robot 은 `robot-serve`. 구 이름은 없고 `target/debug/` 잔여 산출물도 지웠다. 서버 통합 테스트는 `TEST_DATABASE_URL` + `PROBE_REQUIRE_DB=1` · 관제 시드 실측에는 `SIM-01`/`SIM-02` 로봇 개체 필요(등록 완료). **함정**: `npm run dev` 는 5173 이 물려 있으면 말없이 5174·5175 로 올라가고 Playwright 는 5173 만 본다 — 기동 전 `netstat -ano | grep :517` 로 이전 세션 vite 를 확인해 죽인다(#114 실측).
+**Master 확인 대기 3건** — ⓐ `RobotConfig.capability_params` 를 이어갈지 ⓑ 보안 조사 §6 미확인 5건 ⓒ **HC-2026-08-02-001 제품 보안 연락처**(트리거 = 출시).
+
+---
 
 ## 최근 결정/작업 메모
 
