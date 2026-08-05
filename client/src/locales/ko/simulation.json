@@ -112,7 +112,7 @@
     "period": "주기(초)",
     "periodInvalid": "0보다 커야 합니다",
     "jitter": "편차(초)",
-    "payload": "페이로드 종류",
+    "payload": "운반물 종류",
     "priority": "우선순위",
     "priorityLevel": {
       "0": "낮음",

@@ -502,7 +502,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
 
 });
 
-test('레이아웃 편집기 — 포트·장비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
+test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반영', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
   const seed = await seedSolution(request, auth, 'place');
@@ -536,11 +536,11 @@ test('레이아웃 편집기 — 포트·장비 배치 → 저장 → 서버 반
   await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
   await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
 
-  await selectTool(page, '장비', '클릭으로 장비 배치, Esc 취소');
+  await selectTool(page, '설비', '클릭으로 설비 배치, Esc 취소');
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
-  // 새 장비가 선택되고 타입은 서버 목록의 기본값이 잡힌다.
-  await expect(page.getByLabel('장비 타입')).toBeVisible();
+  // 새 설비가 선택되고 타입은 서버 목록의 기본값이 잡힌다.
+  await expect(page.getByLabel('설비 타입')).toBeVisible();
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
@@ -684,7 +684,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
       await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
       await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
-      for (const tool of ['존 그리기', '노드', '링크', '포트', '장비', '삭제']) {
+      for (const tool of ['존 그리기', '노드', '링크', '포트', '설비', '삭제']) {
         await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
       }
 

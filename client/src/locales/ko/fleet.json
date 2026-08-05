@@ -134,7 +134,7 @@
       "links": "경로",
       "nodes": "노드",
       "ports": "포트",
-      "equipments": "장비",
+      "equipments": "설비",
       "paths": "경로·궤적"
     },
     "legendTitle": "범례",
@@ -145,7 +145,7 @@
       "planned": "계획 경로 (점선)",
       "zoneOccupied": "존 점유 (사선 채움)",
       "zoneReserved": "존 예약 (점선 테두리)",
-      "equipment": "장비 사용·가용·예약"
+      "equipment": "설비 사용·가용·예약"
     }
   },
   "popup": {

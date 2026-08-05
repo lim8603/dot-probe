@@ -2,7 +2,7 @@
  * 오버레이 문서 타입 + 존 분류 (ADR-020 축1, domain_model §ZoneTaxonomy).
  *
  * 서버 계약은 `GET/PUT /solutions/{id}/overlay` 단일 문서다. `data` 는 열린
- * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·포트·장비 배치를 담는다.
+ * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·포트·설비 배치를 담는다.
  * **서버가 모르는 키는 저장 시 보존해야 한다**(058D 이후 이 프레임의 규칙:
  * 폼이 못 보는 값은 원본 유지).
  *
@@ -92,7 +92,7 @@ export interface OverlayPort {
 }
 
 /**
- * probe-world `Equipment` 배치. `equipment_type` 은 기준정보 장비 타입
+ * probe-world `Equipment` 배치. `equipment_type` 은 기준정보 설비 타입
  * (`GET /equipment-types`) 유래지만 목록 밖 값도 원문 유지한다(058C 규칙).
  * `properties` 동적 폼은 이월 — 파싱하지 않고 원문을 들고 다닌다.
  */

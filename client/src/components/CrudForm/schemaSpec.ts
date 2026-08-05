@@ -4,7 +4,7 @@
  * 서버가 주는 JSON Schema(+확장 키워드 `x-unit`, `x-field-order`)를 폼 필드
  * 정의로 변환하고, 폼 값 ↔ JSON 오브젝트를 오간다. 렌더링 짝은
  * [`SchemaFields`](./SchemaFields.tsx) — 도메인 무관 공용 모듈이라
- * `components/CrudForm/` 에 함께 둔다 (첫 소비자 = 장비 제원, 058C 리뷰 반영).
+ * `components/CrudForm/` 에 함께 둔다 (첫 소비자 = 설비 제원, 058C 리뷰 반영).
  */
 
 export interface SpecFieldDef {

@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 페이로드 Pattern B 실서버 E2E (TASK-058D).
+ * 운반물 Pattern B 실서버 E2E (TASK-058D).
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 추적 타입 생성(instance_tracking=on) → 선택 시 개체 하위 목록 노출
@@ -13,7 +13,7 @@ import { apiToken, rowByName } from './helpers';
  * 시 토스트가 겹쳐 쌓이는 strict 위반 회피).
  */
 
-test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 링크', async ({ page, request, cleanup }) => {
+test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 링크', async ({ page, request, cleanup }) => {
   const tracked = 'e2e-tote';
   const untracked = 'e2e-box';
   const serial = 'e2e-PL-0001';
@@ -23,14 +23,14 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
   cleanup.track('payloads', untracked);
   await cleanup.reclaim();
   await page.goto('/master/payloads');
-  // `exact` — 미선택 안내("페이로드를 선택하세요")도 heading 이라 부분일치로는
+  // `exact` — 미선택 안내("운반물를 선택하세요")도 heading 이라 부분일치로는
   // 목록 제목과 구분되지 않는다(#110 2단 마스터-디테일 이후).
-  await expect(page.getByRole('heading', { name: '페이로드', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '운반물', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 추적 타입 생성 (개체 추적 on) ─────────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
-  await expect(dialog.getByText('페이로드 타입 추가')).toBeVisible();
+  await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tracked);
   await dialog.getByLabel('중량 (kg)').fill('12.5');
   await dialog.getByLabel('개체를 시리얼로 추적').check();
@@ -97,7 +97,7 @@ test('페이로드 타입→개체 마스터-디테일 + 추적 게이팅 + 운�
 
   // ── 비추적 타입: 개체 목록 대신 안내만 ────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).first().click();
-  await expect(dialog.getByText('페이로드 타입 추가')).toBeVisible();
+  await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(untracked);
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();

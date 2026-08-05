@@ -1,5 +1,5 @@
 /**
- * 작업 템플릿(JobTemplate) 미션 골격 편집 모델 (TASK-137 후속 잔여, ADR-021).
+ * 작업양식(JobTemplate) 미션 골격 편집 모델 (TASK-137 후속 잔여, ADR-021).
  *
  * `mission_skeleton` 은 서버에서 JSONB 배열(`unknown`)로 온다. 편집기는 순차
  * 스텝만 다루는 tracer — 각 스텝의 `kind` 는 Primitive(VDA5050 표준 action) 또는

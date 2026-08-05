@@ -60,7 +60,7 @@ export interface FleetMapProps {
   selectedRobot: Robot | null;
   /** 존 id → 점유 상태 (B11). 프레임에 없는 존은 빈 존으로 그대로 둔다. */
   zoneStates?: Record<string, ZoneOccupancy>;
-  /** 장비 id → 실시간 상태 (B11, 충전기 중심). */
+  /** 설비 id → 실시간 상태 (B11, 충전기 중심). */
   equipmentStates?: Record<string, EquipmentLiveState>;
   onSelectRobot: (robotId: string | null) => void;
   /**

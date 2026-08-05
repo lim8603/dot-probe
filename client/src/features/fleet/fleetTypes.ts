@@ -39,7 +39,7 @@ export type RobotLive = components['schemas']['RobotLive'];
 /** 존 점유/예약 상태 — 프레임에 없는 존은 "빈 존"이다 (B11). */
 export type ZoneLive = components['schemas']['ZoneLive'];
 
-/** 충전 스테이션 상태 (B11). id 는 오버레이 장비 id 와 조인된다. */
+/** 충전 스테이션 상태 (B11). id 는 오버레이 설비 id 와 조인된다. */
 export type ChargerLive = components['schemas']['ChargerLive'];
 
 /**

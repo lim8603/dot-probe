@@ -145,10 +145,10 @@ function MissionSkeletonChain({
 }
 
 /**
- * 작업 템플릿(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 미션 골격 편집
+ * 작업양식(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 미션 골격 편집
  * (ui_spec §3.1.1, domain_model §JobTemplate, ADR-021 / TASK-137 후속 잔여).
  *
- * 작업 템플릿 = 저장된 재사용 미션 골격(L3). 인스턴스 tier 없음 — 관제에서
+ * 작업양식 = 저장된 재사용 미션 골격(L3). 인스턴스 tier 없음 — 관제에서
  * 파라미터를 채워 미션을 생성하는 핸드오프다. 골격은 순차 스텝(Primitive 표준
  * action / PackRef=Approved 작업지시서 참조)으로, 폼 다이얼로그 안에서
  * `MissionSkeletonEditor` 로 편집한다.

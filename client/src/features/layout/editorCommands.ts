@@ -64,7 +64,7 @@ export type EditorCommand =
   | AddCommand
   | DeleteCommand
   | EditCommand
-  /** 점 이동/회전 — 노드는 `position`, 장비는 `pose` 키에 쓴다. */
+  /** 점 이동/회전 — 노드는 `position`, 설비는 `pose` 키에 쓴다. */
   | { kind: 'move'; collection: PosedCollectionKey; id: string; before: OverlayPose; after: OverlayPose }
   /** 존 정점 이동/추가/삭제(Modify) — 폴리곤 전체를 전후로 보관. */
   | { kind: 'reshape-zone'; id: string; before: Vertex[]; after: Vertex[] }

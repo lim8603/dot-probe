@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 장비 동적 폼 실서버 E2E (TASK-058C, 시안 J3 `DynamicPropertiesForm`).
+ * 설비 동적 폼 실서버 E2E (TASK-058C, 시안 J3 `DynamicPropertiesForm`).
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 서버 제공 스키마(`GET /equipment-types`)로 렌더된 충전기 제원
@@ -10,18 +10,18 @@ import { apiToken, rowByName } from './helpers';
  * 확인 → 편집 시드 → no-schema 타입 폴백(JSON 에디터) ↔ 원본 타입 복원 → 삭제.
  */
 
-test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request, cleanup }) => {
+test('설비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request, cleanup }) => {
   const name = 'e2e-charger';
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
   cleanup.track('equipments', name);
   await cleanup.reclaim();
   await page.goto('/master/equipments');
-  await expect(page.getByRole('heading', { name: '장비', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '설비', exact: true })).toBeVisible();
 
   // ── 생성: 충전기(기본 타입)의 스키마 필드가 렌더된다 ────────────────────
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('장비 추가')).toBeVisible();
+  await expect(dialog.getByText('설비 추가')).toBeVisible();
   await expect(dialog.getByText('타입 제원')).toBeVisible();
   await expect(dialog.getByLabel('정격 출력')).toBeVisible();
   await expect(dialog.getByLabel('지원 로봇 전압')).toBeVisible();
@@ -62,18 +62,18 @@ test('장비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', as
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
   await rowByName(page, name).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('장비 편집')).toBeVisible();
+  await expect(dialog.getByText('설비 편집')).toBeVisible();
   await expect(dialog.getByLabel('정격 출력')).toHaveValue('7.5');
   await expect(dialog.getByLabel('자동 도킹')).toBeChecked();
 
   // 스키마 없는 타입(도어) → JSON 폴백 배너 + 에디터.
-  await dialog.getByRole('combobox', { name: '장비 타입' }).click();
+  await dialog.getByRole('combobox', { name: '설비 타입' }).click();
   await page.getByRole('option', { name: '도어' }).click();
   await expect(dialog.getByText(/제원 스키마가 없어/)).toBeVisible();
   await expect(dialog.getByLabel('제원 JSON')).toBeVisible();
 
   // 원래 타입(충전기)으로 되돌리면 원본 제원이 복원된다.
-  await dialog.getByRole('combobox', { name: '장비 타입' }).click();
+  await dialog.getByRole('combobox', { name: '설비 타입' }).click();
   await page.getByRole('option', { name: '충전기' }).click();
   await expect(dialog.getByLabel('정격 출력')).toHaveValue('7.5');
   await dialog.getByRole('button', { name: '취소' }).click();

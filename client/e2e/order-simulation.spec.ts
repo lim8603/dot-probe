@@ -288,7 +288,7 @@ test('오더 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으�
   await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000022' })).toContainText(
     sim.reasons.destination_unavailable,
   );
-  // 취소는 **짐이 어디 있는지**를 말한다 — 이송에서 페이로드의 위치가 다음 수를
+  // 취소는 **짐이 어디 있는지**를 말한다 — 이송에서 운반물의 위치가 다음 수를
   // 가른다.
   await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000021' })).toContainText(
     sim.cancelKind.in_flight,

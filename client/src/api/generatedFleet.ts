@@ -55,7 +55,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description One charge station's live state for the console's 장비 상태 색상 (B11). */
+        /** @description One charge station's live state for the console's 설비 상태 색상 (B11). */
         ChargerLive: {
             /**
              * @description Charger id — matches the overlay equipment id when the runner built its

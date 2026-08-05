@@ -41,7 +41,7 @@ describe('apply/revert 대칭성', () => {
     expect(revertCommand(applied, command).nodes.map((n) => n.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('move 는 노드=position, 장비=pose 키에 쓴다', () => {
+  it('move 는 노드=position, 설비=pose 키에 쓴다', () => {
     const doc = docWith({
       nodes: [node('n1', 1, 1)],
       equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(0, 0) }],

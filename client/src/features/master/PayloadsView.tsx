@@ -56,7 +56,7 @@ function optionalNumber(raw: string): number | null {
 }
 
 /**
- * 페이로드 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1).
+ * 운반물 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1).
  *
  * 상단 = 타입(규격) 목록. 행 선택 시 하단에 규격 요약 + 개체(인스턴스) 하위
  * 목록이 열린다. 개체 추적은 `instance_tracking = true` 타입에서만 의미가 있어

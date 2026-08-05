@@ -94,7 +94,7 @@ const EMPTY_FORM: FormValues = {
 };
 
 /**
- * 장비 기준정보 뷰 — 공통 CRUD 프레임의 레퍼런스 구현 (TASK-058A tracer bullet).
+ * 설비 기준정보 뷰 — 공통 CRUD 프레임의 레퍼런스 구현 (TASK-058A tracer bullet).
  *
  * `useCrudResource`(서버 페이징·정렬·필터 + 낙관적 잠금) + `useCrudEditDialog`
  * (편집/삭제/412 안무) + `CrudTable` + `CrudFormDialog`(rhf+zod) +
@@ -285,7 +285,7 @@ export default function EquipmentsView() {
   );
 
   /**
-   * 선택 장비의 제원 속성 — 타입 스키마(`GET /equipment-types`)가 라벨과 순서를
+   * 선택 설비의 제원 속성 — 타입 스키마(`GET /equipment-types`)가 라벨과 순서를
    * 정한다. 스키마 없는 타입은 저장된 키를 그대로 보여준다: 폼이 JSON 폴백으로
    * 편집하는 값이라 화면에서만 사라지면 "저장이 안 됐다"로 읽힌다.
    */
@@ -441,7 +441,7 @@ export default function EquipmentsView() {
                 </Typography>
               )}
 
-              {/* 시안 우측 본문은 "장비 인스턴스" 목록이지만, 설치 유닛 2-tier 는
+              {/* 시안 우측 본문은 "설비 인스턴스" 목록이지만, 설치 유닛 2-tier 는
                   ui_spec §3.1.1 이 서버 확장 시점으로 명시 이월한 항목이다
                   (자산번호·설치 위치·최근 점검 모두 계약에 없다). 자리를 비워
                   두는 대신 왜 없는지를 적는다. */}

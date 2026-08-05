@@ -21,7 +21,7 @@ export type OrderOutcome =
       /**
        * `state === 'cancelled'` 일 때 **로봇이 이미 가져갔는지**.
        *
-       * 이송에서 페이로드의 위치가 다음 수를 가른다 — `in_flight` 는 짐이 어느
+       * 이송에서 운반물의 위치가 다음 수를 가른다 — `in_flight` 는 짐이 어느
        * 로봇 위에 있다는 뜻이고, `before_start` 는 출발지에 그대로라는 뜻이다.
        */
       cancel_kind?: CancelKind;

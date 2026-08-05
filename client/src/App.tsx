@@ -152,7 +152,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 기준정보 — /master/* (IA-Q4 확정). 장비 = 공통 프레임 레퍼런스(058A). */}
+              {/* 기준정보 — /master/* (IA-Q4 확정). 설비 = 공통 프레임 레퍼런스(058A). */}
               <Route
                 path="master/equipments"
                 element={
@@ -179,7 +179,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 로봇·페이로드 — Pattern B 레퍼런스+인스턴스 2-tier (TASK-058D). */}
+              {/* 로봇·운반물 — Pattern B 레퍼런스+인스턴스 2-tier (TASK-058D). */}
               <Route
                 path="master/robots"
                 element={
@@ -223,7 +223,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 작업 템플릿(JobTemplate) — Pattern A + 미션 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
+              {/* 작업양식(JobTemplate) — Pattern A + 미션 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
               <Route
                 path="master/job-templates"
                 element={

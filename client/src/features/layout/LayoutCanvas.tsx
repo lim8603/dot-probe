@@ -9,7 +9,7 @@
  * 배경에서는 종전 플레이스홀더 벡터(현장 경계 + 벽 몇 개)로 폴백한다 — 임포트
  * 전에도 편집기가 열려야 하기 때문이다.
  *
- * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: 존·노드·앵커·장비 피처는
+ * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: 존·노드·앵커·설비 피처는
  * `renderKey` 가 바뀐 렌더에서만 다시 만든다 — 드래그 직후에는 OL 이 이미
  * 피처를 고쳐놨으므로 재생성하지 않는다(진행 중 상호작용이 끊긴다). 예외가
  * **링크**다: 링크 선은 노드 위치에서 **파생**되므로 문서가 바뀔 때마다 다시
@@ -124,7 +124,7 @@ export interface ZoneOccupancy {
   label: string;
 }
 
-/** 장비(충전기)의 실시간 상태 — 채움(사용 중)/외곽선(가용)/점선(예약) + 오류·오프라인. */
+/** 설비(충전기)의 실시간 상태 — 채움(사용 중)/외곽선(가용)/점선(예약) + 오류·오프라인. */
 export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline';
 
 /**
@@ -184,7 +184,7 @@ export interface LayoutCanvasProps {
   bottomClearance?: number;
   /** 존 id → 점유 상태 (B11, 관제 전용). 없는 존은 기존 중립 표현 유지. */
   zoneStates?: Record<string, ZoneOccupancy>;
-  /** 장비 id → 실시간 상태 (B11, 관제 전용). 없는 장비는 기존 표현 유지. */
+  /** 설비 id → 실시간 상태 (B11, 관제 전용). 없는 설비는 기존 표현 유지. */
   equipmentStates?: Record<string, EquipmentLiveState>;
   /**
    * 선택 로봇의 계획 경로 폴리라인(현장 m 좌표) — 점선 + 진행 방향 표식 +
@@ -264,7 +264,7 @@ function ringToPolygon(ring: number[][]): Vertex[] {
 const LABEL_FONT = '700 13px Pretendard, Roboto, sans-serif';
 const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 
-/** 예약(존·장비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전존이 이미 쓴다. */
+/** 예약(존·설비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전존이 이미 쓴다. */
 const ZONE_RESERVED_COLOR = '#F57C00';
 
 /** 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다. */
@@ -395,7 +395,7 @@ export default function LayoutCanvas({
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
-  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 장비 → 로봇 → 핸들 → 측정.
+  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 설비 → 로봇 → 핸들 → 측정.
   const sourcesRef = useRef<{
     background: VectorSource;
     zones: VectorSource;
@@ -421,7 +421,7 @@ export default function LayoutCanvas({
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
   // 캐시가 어느 소스에 딸린 것인지 — 지도가 재생성되면 소스가 바뀐다.
   const robotSourceRef = useRef<VectorSource | null>(null);
-  // 존 점유·장비 상태도 5 Hz 다 — 스타일 함수가 ref 로 읽고, 바뀌면 다시
+  // 존 점유·설비 상태도 5 Hz 다 — 스타일 함수가 ref 로 읽고, 바뀌면 다시
   // 칠하라고만 알린다(로봇 마커와 같은 이유).
   const zoneStatesRef = useRef<Record<string, ZoneOccupancy> | undefined>(zoneStates);
   const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
@@ -527,7 +527,7 @@ export default function LayoutCanvas({
     // 로봇은 오버레이 위, 편집 핸들 아래 — 편집 중 핸들을 가리지 않는다.
     const robotLayer = new VectorLayer({ source: sources.robots });
     robotLayerRef.current = robotLayer;
-    // 계획 경로·궤적 (B11) — 장비 위, 로봇 아래: 경로는 마커의 배경 문맥이다.
+    // 계획 경로·궤적 (B11) — 설비 위, 로봇 아래: 경로는 마커의 배경 문맥이다.
     const routeLayer = new VectorLayer({ source: sources.route });
 
     // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
@@ -1120,7 +1120,7 @@ export default function LayoutCanvas({
     }
   }, [routeLine, trailLine, robots, selectedRobotId, theme, extent]);
 
-  // 존 점유·장비 상태는 5 Hz — ref 에 담고 다시 칠하라고만 알린다.
+  // 존 점유·설비 상태는 5 Hz — ref 에 담고 다시 칠하라고만 알린다.
   useEffect(() => {
     zoneStatesRef.current = zoneStates;
     equipmentStatesRef.current = equipmentStates;
@@ -1330,7 +1330,7 @@ export default function LayoutCanvas({
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
 
-      // 실시간 장비 상태 (B11, 관제): 채움(사용 중) / 외곽선(가용) / 점선(예약).
+      // 실시간 설비 상태 (B11, 관제): 채움(사용 중) / 외곽선(가용) / 점선(예약).
       const live = equipmentStatesRef.current?.[equipment.id];
       if (live && !selected) {
         const liveColor = {
@@ -1378,7 +1378,7 @@ export default function LayoutCanvas({
     // extent — 위 로봇 스타일 효과와 같은 이유(지도 재생성 = 새 레이어).
   }, [theme, doc, selection, extent, subdued]);
 
-  // 존·노드·앵커·장비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
+  // 존·노드·앵커·설비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -1459,7 +1459,7 @@ export default function LayoutCanvas({
     if (!zone) return;
     sources.handles.addFeatures(zone.polygon.map((v) => new Feature(new Point(v))));
     // ref 로 잡는다 — 이전의 위치 인덱스(`getLayers().item(n)`)는 레이어를
-    // 하나 끼워 넣는 순간 **엉뚱한 레이어를 스타일**한다(실제로 장비 레이어를
+    // 하나 끼워 넣는 순간 **엉뚱한 레이어를 스타일**한다(실제로 설비 레이어를
     // 가리키고 있었다 — B11 경로 레이어 삽입 시 실사로 드러난 잠복 결함).
     const layer = handlesLayerRef.current;
     if (!layer) return;
@@ -1548,7 +1548,7 @@ export default function LayoutCanvas({
         });
         interactions.push(modifyZones);
 
-        // 점 이동 — 노드·장비. theta 는 유지한 채 위치만 바꾼다. (포트는 접점
+        // 점 이동 — 노드·설비. theta 는 유지한 채 위치만 바꾼다. (포트는 접점
         // 노드가 자리를 정하므로 여기 없다.)
         for (const kind of ['node', 'equipment'] as const) {
           const source = sources[`${kind}s`];

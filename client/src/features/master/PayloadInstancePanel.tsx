@@ -23,7 +23,7 @@ type UpsertPayloadInstance = components['schemas']['UpsertPayloadInstance'];
 /** 등록 시점에 설정 가능한 개체 상태 — 런타임 전이(사용/소진)는 운영이 갱신한다. */
 const STATES = ['Active', 'Quarantined', 'Retired'] as const;
 
-/** `max_usage` 는 서버가 int32 — 소수/음수를 허용하는 장비 제원용 규칙과 다르다(058D 리뷰). */
+/** `max_usage` 는 서버가 int32 — 소수/음수를 허용하는 설비 제원용 규칙과 다르다(058D 리뷰). */
 const COUNT_RE = /^\d+$/;
 const INT32_MAX = 2_147_483_647;
 
@@ -43,7 +43,7 @@ const EMPTY_FORM: InstanceFormValues = {
 };
 
 /**
- * 페이로드 개체(인스턴스) 하위 목록 — 선택된 타입에 속한 개체만 보인다
+ * 운반물 개체(인스턴스) 하위 목록 — 선택된 타입에 속한 개체만 보인다
  * (`payload_id` 필터). Pattern B 인스턴스 tier.
  *
  * 등록 시점 정보(시리얼·상태·최대 사용횟수)만 편집한다. 사용 이력(usage_count)·

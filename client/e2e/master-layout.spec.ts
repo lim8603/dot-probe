@@ -36,9 +36,9 @@ const VIEWS = [
   { path: '/master/robots', label: '로봇', seeded: SEED.robotModel },
   { path: '/master/users', label: '사용자', seeded: SEED.user },
   { path: '/master/organizations', label: '조직', seeded: SEED.organization },
-  { path: '/master/equipments', label: '장비', seeded: SEED.equipment },
+  { path: '/master/equipments', label: '설비', seeded: SEED.equipment },
   { path: '/master/backgrounds', label: '배경', seeded: SEED.map },
-  { path: '/master/job-templates', label: '작업 템플릿', seeded: SEED.jobTemplate },
+  { path: '/master/job-templates', label: '작업양식', seeded: SEED.jobTemplate },
 ];
 
 for (const view of VIEWS) {

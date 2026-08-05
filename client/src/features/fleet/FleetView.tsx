@@ -381,7 +381,7 @@ export default function FleetView() {
     return out;
   }, [displayZones, displayRobots, t]);
 
-  // 장비(충전기) 상태 (B11) — 서버 `ChargerStatus` 어휘를 캔버스의 시각 상태로.
+  // 설비(충전기) 상태 (B11) — 서버 `ChargerStatus` 어휘를 캔버스의 시각 상태로.
   const equipmentStates = useMemo<Record<string, EquipmentLiveState>>(() => {
     const kind: Record<string, EquipmentLiveState> = {
       Charging: 'inUse',
