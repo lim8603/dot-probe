@@ -120,11 +120,11 @@
 | 54 | **TASK-051** | Fleet Server E2E 테스트 | MS-005 | INT-004 | Sage | ✅ Done | #073 | TASK-049, TASK-104 |
 | 55 | **TASK-052** | Three-Tier 시뮬레이션 엔진 (SimulationFidelity Low/Medium/High, … | MS-006 | INT-003 | Forge | ⬜ Planned |  | TASK-010, TASK-011 |
 | 56 | **TASK-053** | Event Log 3계층 파이프라인 (File → Redis → TimescaleDB) | MS-006 | INT-002 | Forge | ⬜ Planned |  | TASK-004, TASK-050 |
-| 57 | **TASK-054** | Replay 엔진 (RunBundle 로드, SimClock 재생) | MS-006 | INT-002 | Forge | ⬜ Planned |  | TASK-053 |
+| 57 | **TASK-054** | Run Reproduction — RunBundle 재실행 (구 「Replay 엔진」) | MS-006 | INT-002 | Forge | ⬜ Planned |  | TASK-053 |
 | 58 | **TASK-055** | Benchmark 비교 (Plugin 조합별 KPI) | MS-006 | INT-002 | Forge | ⬜ Planned |  | TASK-054 |
 | 59 | **TASK-056** | Determinism 검증 테스트 (동일 seed → 동일 결과) | MS-006 | INT-002 | Sage | ⬜ Planned |  | TASK-052, TASK-054 |
 | 60 | **TASK-057** | AppShell + 라우팅 + Redux Store 기본 구조 | MS-007 | INT-005 | Lux | ✅ Done | #076 | 없음 |
-| 61 | **TASK-058** | 솔루션 관리 뷰 (CRUD 화면, 솔루션 라이프사이클) | MS-007 | INT-005 | Lux | 🔀 Decomposed | #078 | TASK-057, TASK-136 |
+| 61 | **TASK-058** | 솔루션 관리 뷰 (CRUD 화면, 솔루션 라이프사이클) | MS-007 | INT-005 | Lux | 🔀 Decomposed |  | TASK-057, TASK-136 |
 | 62 | **TASK-058A** | 공통 CRUD 프레임 + 기준정보 셸 | MS-007 | INT-005 | Lux | ✅ Done | #087 | TASK-057, TASK-136, TASK-141 |
 | 63 | **TASK-058B** | 사용자 관리 뷰 | MS-007 | INT-005 | Lux | ✅ Done | #088 | TASK-058A |
 | 64 | **TASK-058C** | 장비 / SW 패키지 뷰 | MS-007 | INT-005 | Lux | ✅ Done | #089 | TASK-058A |
@@ -152,11 +152,11 @@
 | 86 | **TASK-078** | Bipedal 보행 (ZMP / Capture Point 기반) | MS-009 | INT-003 | Forge | ⬜ Planned |  | TASK-077 |
 | 87 | **TASK-079** | Manipulation 기구학 (양팔 작업 공간) | MS-009 | INT-003 | Forge | ⬜ Planned |  | TASK-077 |
 | 88 | **TASK-080** | MS-009 통합 테스트 + FleetInterfacePort 연동 | MS-009 | INT-003 | Sage | ⬜ Planned |  | TASK-068~079 |
-| 89 | **TASK-081** | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort … | MS-010 | INT-003 | Forge | 🔀 Decomposed | #051 | TASK-034 |
+| 89 | **TASK-081** | DeviceInfo 공통 trait + Connectable lifecycle + VisionPort … | MS-010 | INT-003 | Forge | 🔀 Decomposed |  | TASK-034 |
 | 90 | **TASK-081A** | DeviceInfo supertrait 흡수 (BmsPort / ContactorPort / Brake… | MS-010 | INT-003 | Forge | ✅ Done | #051 | TASK-101, TASK-102, TASK-089B |
 | 91 | **TASK-081B** | VisionPort + IoMapPort 신규 정의 | MS-010 | INT-003 | Forge | ✅ Done | #053 | TASK-081A (Done), TASK-081C (Done) |
 | 92 | **TASK-081C** | Scanner + IMU slot 모듈 분리 + 공통 types.rs 정돈 | MS-010 | INT-003 | Forge | ✅ Done | #052 | TASK-081A (Done), TASK-034 (Done) |
-| 93 | **TASK-081D** | probe-device 크레이트 해체 (슬롯별 core 크레이트 분리) | MS-010 | INT-003 | Forge | ⛔ Cancelled | #055 | — |
+| 93 | **TASK-081D** | probe-device 크레이트 해체 (슬롯별 core 크레이트 분리) | MS-010 | INT-003 | Forge | ⛔ Cancelled |  | — |
 | 94 | **TASK-082** | SensorUpdateTask (IoMap 폴링) + DeviceManager (Connectable … | MS-010 | INT-003 | Forge | ✅ Done | #063 | TASK-081A (Done), TASK-028 (Done) |
 | 95 | **TASK-083** | JoystickThread RT 스레드 (10ms 전용) + JoystickPort | MS-010 | INT-003 | Forge | ✅ Done | #063 | TASK-081A (Done), TASK-082 (Done)… |
 | 96 | **TASK-084** | AttachmentPort/ConveyorPort/LiftPort/GripperPort/Manipula… | MS-010 (Phase 2) | INT-003 | Forge | ✅ Done | #063 | TASK-081A (Done) |
@@ -214,9 +214,9 @@
 | 148 | **TASK-125** | Thermal Safety Grade 독립 경로 (RSK-009) — SafetyMonitor 가 `b… | MS-004 | INT-003 | Forge + Sage | ✅ Done | #048 | TASK-103 (Done) |
 | 149 | **TASK-126** | Knowledge Base 보류 인사이트 4건 승격 | — | 전 Intent | Forge | ✅ Done | #055 | — |
 | 150 | **TASK-127A** | Deferred Decision Audit (cowork 전반 deferred/planned 결정 인벤… | MS-004 (Infra/Quality) | 전 Intent | Forge + Sage | ✅ Done | #058 | — |
-| 151 | **TASK-127B** | Deferred Decision Resolution (인벤토리 기반 일괄 처리) | MS-004 (Infra/Quality) | 전 Intent | Forge | ⛔ Cancelled | #060 | TASK-127A (Done) |
-| 152 | **TASK-127C** | Device Crate Architecture Hard Reset (F vs G 최종 + ADR-013… | MS-010 | INT-003 | Forge + Sage | ⛔ Cancelled | #060 | TASK-127A, TASK-127B |
-| 153 | **TASK-127D** | TASK-086 DeviceFactory (긴급 스프린트 마무리) | MS-010 (Phase 3) | INT-003 | Forge | ⛔ Cancelled | #060 | TASK-127C, TASK-082, TASK-081A/B/… |
+| 151 | **TASK-127B** | Deferred Decision Resolution (인벤토리 기반 일괄 처리) | MS-004 (Infra/Quality) | 전 Intent | Forge | ⛔ Cancelled |  | TASK-127A (Done) |
+| 152 | **TASK-127C** | Device Crate Architecture Hard Reset (F vs G 최종 + ADR-013… | MS-010 | INT-003 | Forge + Sage | ⛔ Cancelled |  | TASK-127A, TASK-127B |
+| 153 | **TASK-127D** | TASK-086 DeviceFactory (긴급 스프린트 마무리) | MS-010 (Phase 3) | INT-003 | Forge | ⛔ Cancelled |  | TASK-127C, TASK-082, TASK-081A/B/… |
 | 154 | **TASK-128** | Architecture Refactoring (룰북 결정 + ADR-001/004/006/013 har… | 전 Milestone (특히 MS-005/MS-010/MS-011 직접) | 전 Intent | Master + Forge + Sage | ✅ Done | #062 | — |
 | 155 | **TASK-129** | SimulatorControlPort 정의 (Solution↔Simulator 관리 평면) — 솔루션 … | MS-006 | INT-002, INT-004 | Forge | ⬜ Planned |  | TASK-052, TASK-087, TASK-016 |
 | 156 | **TASK-130** | probe-adapter-sim → 테스트 stub 정체성 정정 (de-sim) | MS-006 | INT-003 | Forge | ✅ Done | #117 | TASK-129 |
@@ -245,7 +245,7 @@
 | 179 | **TASK-153** | Fleet 실시간 채널 계약화 — `FleetUpdate` 계약 편입 + 딥링크 배선 | MS-007 | INT-005, INT-004 | Lux + Forge | ✅ Done | #101 | 없음 |
 | 180 | **TASK-154** | Solution 서버 백로그 스위프 — 쓰기 역할 티어 + seed_pose + 검증/성능 보강 | MS-007 | INT-005, INT-003 | Forge | ✅ Done | #102 | 없음 |
 | 181 | **TASK-155** | 조직(Organization) 기준정보 뷰 — 풀스택 Pattern A | MS-007 | INT-005 | Forge + Lux | ✅ Done | #094 | 없음 |
-| 182 | **TASK-156** | 로봇↔CAD 프레임 정합 (N-점 대응 SE(2) 강체변환) | MS-012 | INT-008 | Forge | ⬜ Planned | #106 | ADR-027, TASK-036 |
+| 182 | **TASK-156** | 로봇↔CAD 프레임 정합 (N-점 대응 SE(2) 강체변환) | MS-012 | INT-008 | Forge | ⬜ Planned |  | ADR-027, TASK-036 |
 | 183 | **TASK-157** | 되감기 재생기 전환 — MCAP 세그먼트 녹화 + 서버 시킹 + 창 스트리밍 | MS-007 | INT-005 | Forge + Lux | ✅ Done | #134 | ADR-042 |
 | 184 | **TASK-158** | 시뮬레이션 작업 도메인 — 예약 편집 + `SyncSimulation` | MS-008 | INT-007 | Forge + Lux | ✅ Done | #135 | ADR-043 (Accepted) |
 
@@ -337,6 +337,45 @@
 | **2027-01-20** | EU 기계류 규정 사이버보안 구속력 | C6(변조 증거 로그) 미확인 — B29 잔여 |
 | **1.0.0** | `main` 첫 입주 또는 새 리포 | ADR-044 — 목적지 유보 |
 
+### 6.5 MS-006 재계획안 (#136 코드 실사 — Master 질의 답)
+
+§7-⑤가 "겹칠 수 있다"로 기록한 것을 **코드로 확증**했다. 결론부터: **TASK-053 은 하나가 아니라 셋이고, 세 계층의 운명이 각각 갈렸다.** 그래서 "재계획"의 형태는 수정이 아니라 **분해**다.
+
+**실사로 확인된 현 형상**
+
+| 계층 | 계획(TASK-053, ADR-003) | 실물 | 판정 |
+|---|---|---|---|
+| **File SSOT** | `fdatasync` append-only 이벤트 파일 | **없음**(워크스페이스 `fdatasync` 0건). MCAP 세그먼트가 이벤트+프레임을 시간순 파일로 남기지만 **24h 회전 삭제**라 SSOT 가 아니다 | **비어 있다** — 단 소비자가 바뀌었다(아래) |
+| **Redis** | 실시간 팬아웃 + Live Rewind 원천 | 존재·배선됨. ADR-042 가 **라이브 꼬리 전용으로 축소 확정**(`REWIND_WINDOW_MIN` 은퇴) | **미완이 아니라 "끝났고 작아졌다"** |
+| **TimescaleDB** | 이벤트 영구 인덱스 | **스키마 0건**(마이그레이션 28개 전량 Solution 도메인, `create_hypertable` 0회). 이미지는 떠 있으나 PostgreSQL 로만 쓰인다 | **비어 있다** — 대상 재정의 필요 |
+
+**제안 — TASK-053 을 셋으로 가른다**
+
+| 갈래 | 무엇 | 왜 이렇게 |
+|---|---|---|
+| **①「Redis 계층」→ 종결 처리** | 별도 작업 없이 **완료·축소**로 닫는다 | ADR-042 가 이미 결정했고 코드도 그 상태다. 미완으로 남겨 두면 매번 다시 조사하게 된다 |
+| **②「File SSOT」→ 규제 축으로 이관** | 시뮬레이션 인프라가 아니라 **B29 의 C6(기계류 변조 증거 로그)** 자리로 옮긴다 | **진짜 소비자가 거기 있다.** EU 기계류 규정 2023/1230 이 *"정당한 개입과 부당한 개입 **모두**를 남기는 변조 증거 로그"* 를 요구하고(2027-01-20 구속력), B29 는 *"Fleet 의 운영자 개입이 그 수준으로 남는지 **미확인**"* 이라 이미 적어 뒀다. 회전 삭제되는 MCAP 으로는 이 요구를 못 채운다 — **감사 로그와 재생 매체는 다른 물건**이다 |
+| **③「TimescaleDB」→ 대상 재정의 후 유지** | **프레임이 아니라 이벤트** 인덱스로 범위를 다시 적는다 | ADR-042 가 기각한 것은 *"프레임 적재"* 이지(*"프레임은 관계 질의 대상이 아니라 순차 재생 대상"*) **이벤트 인덱스는 기각한 적이 없다**. 분석 뷰(TASK-062 Event Log 검색)가 이 계층의 소비자다 |
+
+**함께 손봐야 하는 것 — TASK-054 는 이름이 겹쳤다**
+
+「Replay 엔진」이라는 말이 지금 **서로 다른 두 가지**를 가리킨다:
+
+- **관제 되감기 재생**(과거 화면 다시 보기) — ADR-042 로 **완료**
+- **시뮬레이션 재실행**(RunBundle 로 동일 결과 재현) — **미구현**. `RunBundle` 은 타입·serde 만 있고 저장·로드 경로가 0이며, gRPC `GetRunBundle`/`ListRunBundles` 는 *"Replay artifact (MS-006), not TASK-049"* 주석과 함께 미구현으로 서 있다
+
+계획 문서를 그대로 두면 **"Replay 엔진은 이미 끝났다"로 오독될 위험이 실재**한다. → **개명 제안: TASK-054 = 「Run Reproduction — RunBundle 재실행」**. 범위 = RunBundle 영속화 + 그 두 gRPC 구현 + SimClock 재실행.
+
+**덤으로 확인된 것 3건**
+
+| | 내용 |
+|---|---|
+| **TASK-056(결정론 검증)은 실질 대부분 이미 섰다** | `servers/fleet/tests/determinism.rs`(TASK-139, #104 Done)가 동일 seed 2회 → UUID 정규화 후 **diff=0** 을 `cargo test --workspace` 상시 게이트로 걸고 있고, 그 과정에서 **실제 비결정 1건을 잡아 고쳤다**(`energy_tick` HashMap 순회 → 정렬). 남은 구멍은 **async 하네스(이월 B6, 트리거가 정확히 "MS-006 본격 착수 시")** 와 크로스-프로세스뿐 — **TASK-056 은 B6 로 흡수하고 종결**하는 편이 정직하다 |
+| **TASK-129(SimulatorControlPort)는 형태를 다시 볼 자리가 생겼다** | ADR-017(2026-06-15) 이후 **ADR-043/TASK-158(#135)이 "Solution DB 를 설정 SSOT 로 두고 스냅샷+해시를 push" 하는 관용구를 order-sim 상대로 실증**했다. 새 포트를 신설할지, 이 관용구의 **두 번째 소비자**로 갈지가 계획 작성 시점엔 없던 선택지다 |
+| **TASK-052(Three-Tier)는 껍데기만 선재** | `SimulationFidelity` enum 이 `core/probe-clock/src/types.rs` 에 있으나 **크레이트 밖 참조 0건**이고, 실제로 쓰이는 것은 `fidelity: u8` 정수다. 엔진 본체·로봇별 혼합 설정·`servers/simulation` 전부 없음. **범위 자체는 유효하고, 의존 화살표만 다시 그리면 된다**(053 이 흔들리므로) |
+
+> **판단 유보**: 위는 제안이고 **MS-006 착수 시점 자체가 미정**이다. 지금 계획을 다시 쓰면 착수 때 또 바뀔 수 있으므로, **registry 에는 "재계획 필요"와 근거만 박아 두고** 실제 재작성은 착수 결정과 함께 하는 것을 권한다. 다만 **TASK-054 의 개명만은 지금 하는 편이 낫다** — 오독이 이미 가능한 상태이기 때문이다.
+
 ---
 
 ## 7. registry 실사에서 나온 것 (#136)
@@ -349,11 +388,14 @@
 | ② | **`TASK-081`(umbrella)이 `Planned`** 인데 하위 **081A·081B·081C 는 Done, 081D 는 Cancelled** — 분해가 끝난 우산이 미착수로 남아 있었다 | **✅ 정정** — `Decomposed (#051)`(TASK-058 선례) |
 | ③ | **`intent_registry` 의 「관련 Milestone」이 세 항목 밀려 있었다** — INT-005 → MS-006(실제 **MS-007**) · INT-006 → MS-007(실제 **MS-008**) · INT-007 → MS-007(실제 **MS-008**). INT-001·002·003·004 도 실제 연결 대비 누락 | **✅ 정정** — `milestone_registry` 기준으로 재작성 |
 | ④ | **`intent_registry` §활성 Intent 요약이 오래 멈춰** 있었다 — *"INT-001, INT-002 (Draft) / Approved 전환 대기"* 인데 표는 8건 전부 Approved | **✅ 정정** |
-| ⑤ | **MS-006 의 잔여 7건이 ADR-042 와 겹칠 수 있다** — TASK-053(Event Log 3계층 `File → Redis → TimescaleDB`) · TASK-054(Replay 엔진)는 **#134 이전 설계**다. ADR-042 는 Redis 를 라이브 꼬리로 축소하고 MCAP 세그먼트를 저장 매체로 삼았다. 관제 되감기 ≠ RunBundle 재생이므로 전량 중복은 아니지만, **TASK-053 의 계획은 현재 구조와 다른 세계를 가리키고 있다** | ⏳ **기록** — MS-006 착수 시 재계획 필요(AI 단독 판단 아님) |
-| ⑥ | **MS-005 는 `Done (9/9)` 인데 잔여 6건**(TASK-134·135·143~146) | ⏳ 모순 아님 — Done 은 **MVP 범위**(TASK-044~051+104)이고 나머지는 post-MVP. 다만 registry 표기가 그 사실을 말하지 않아 오독을 부른다 |
-| ⑦ | **MS-011 은 `Planned` 인데 TASK-128 은 Done, TASK-152 는 부분 완료** | ⏳ TASK-128(아키텍처 리팩터링)은 전 Milestone 대상이라 MS-011 태그가 대표값일 뿐. 상태 자체는 정확 |
+| ⑤ | **MS-006 의 잔여가 ADR-042 와 겹친다 — 코드로 확증(#136)**. TASK-053 의 세 계층 운명이 갈렸다: Redis 는 **끝났고 작아졌으며**(라이브 꼬리 전용), File SSOT 는 **없고**(`fdatasync` 0건 — MCAP 은 24h 회전 삭제라 SSOT 가 아니다), TimescaleDB 는 **스키마 0건**(마이그레이션 28개 전량 Solution 도메인). 또 **「Replay」라는 말이 두 가지를 가리키게 됐다** — 관제 되감기(ADR-042 로 완료) vs RunBundle 재실행(타입만 있고 gRPC 는 미구현) | **✅ 부분 정정 + ⏳ 재계획안 제시** — 오독을 막는 **TASK-054 개명은 즉시 반영**, 계층 분해·이관은 **§6.5 제안**으로 두고 착수 결정과 함께(MS-006 착수 시점 자체가 미정) |
+| ⑥ | **MS-005 는 `Done (9/9)` 인데 잔여 6건**(TASK-134·135·143~146) — Done 은 **MVP 범위**이고 나머지는 post-MVP 인데, 표기가 그 사실을 말하지 않아 오독을 부른다 | **✅ 정정** — 「관련 Task」를 **MVP**(044~051+104) / **post-MVP**(134~135+143~146)로 갈라 적었다 |
+| ⑦ | **MS-011 은 `Planned` 인데 TASK-128 은 Done, TASK-152 는 부분 완료** | ⏳ 모순 아님 — TASK-128(아키텍처 리팩터링)은 전 Milestone 대상이라 MS-011 태그가 대표값일 뿐이다. 상태 자체는 정확 |
+| ⑧ | **`milestone_registry` 「관련 Task」 8건이 실제보다 좁았다** — MS-003·004·005·006·007·008·010·011. TASK 가 나중에 붙는 동안 선언이 따라가지 않았다(**유령 0건 · 전부 누락 방향**이라 틀린 게 아니라 뒤처진 것) | **✅ 정정** — 실제 태그로 재작성, **13/13 정합** |
+| ⑨ | **`project_state` 「활성 Task 요약」에 Done/Cancelled 11행이 쌓여** 있었다(규칙 = *"바로 재개할 것 1~3개"*). 그중 **`TASK-058A` 는 원장이 `Done` 인데 이 표만 `Review — Sage 리뷰 대기`** 로 멈춰 있었다 | **✅ 정정** — 진행 중 4 + 다음 후보 1 로 재작성. 원문 11행은 `state_archive.md` 로 이관 |
+| ⑩ | **R1 하베스트가 밀려 있었다** — 한 줄 상태에 #113~#091 아홉 블록이 남아 있었다(규칙 = 최근 3세션 본문 유지) | **✅ 정정** — `state_archive.md` `#136 정리 이관분` 으로 원문 이관(project_state 482 → 451줄) |
 
-> **패턴**: ①~④는 모두 *"선언은 있는데 실물과 어긋난 자리"* 다 — #128·#129·#130·#131·B36(#136)이 코드·CI 에서 반복한 것과 **같은 형태가 문서 층에서 나온 것**이다. 원장이 커질수록 이 대조는 주기적으로 필요하다.
+> **패턴**: ①~④·⑥·⑧~⑩은 모두 *"선언은 있는데 실물과 어긋난 자리"* 다 — #128·#129·#130·#131·B36(#136)이 코드·CI 에서 반복한 것과 **같은 형태가 문서 층에서 나온 것**이다. 공통 원인도 같다: **쓰는 사람과 읽는 사람이 다른 문서를 본다.** 원장이 커질수록 이 대조는 주기적으로 필요하고, 이 스냅샷이 그 대조를 재현 가능하게 만든다(§8).
 
 ---
 
