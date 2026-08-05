@@ -55,11 +55,12 @@
 # ① 데이터 티어 (이미 떠 있으면 생략)
 docker compose -f deploy/docker-compose.yml up -d
 
-# ② Solution 서버
+# ② Solution 서버 — 워크스루는 solution-serve-test 로 띄운다 (Master 지시)
 DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution \
 JWT_SECRET=<32바이트 이상> \
 OTA_PUBLIC_KEY=032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4 \
-cargo run -p probe-solution-server --bin solution-serve --features insecure-plaintext
+cargo run -p probe-solution-server --bin solution-serve-test \
+  --features test-support,insecure-plaintext
 
 # ③ 클라이언트
 cd client && npm run dev        # http://localhost:5173
@@ -69,9 +70,38 @@ cd client && npm run dev        # http://localhost:5173
 # ⑤ (가상 주문용) order-sim 서버
 ```
 
-> **`solution-serve` 다 — `solution-serve-test` 가 아니다.** 후자는 강제 삭제 경로가
-> 열려 있는 E2E 전용 빌드다. 오늘 실제로 보려는 것은 **출하 형상의 규칙**이므로
-> (삭제가 막히는 것 자체가 검증 대상이다) 출하 바이너리로 띄운다.
+> **`solution-serve-test` 로 띄운다** — 걸으면서 고치고 다시 만들 것이므로, 못 지우면
+> 불편하다(Master 지시). 기동 시 `THIS BUILD MUST NOT BE DEPLOYED` 경고가 뜨는 것이
+> 정상이다.
+>
+> ⚠ **이 빌드는 삭제 규칙을 무르게 하지 않는다** — `test-support` 는 라우트를 **하나
+> 더 붙일 뿐**이고(`app.rs` 의 `protected.merge`), 화면이 쓰는 보통 삭제 경로는 규칙을
+> 그대로 집행한다. 그러니 아래의 **「막혀야 한다」 검사들은 이 빌드에서도 유효하다** —
+> 조직 `RESTRICT` · 논리삭제 아이디 재등록 · 라이브 솔루션 보호 · 마지막 관리자 보호.
+> **막히는 것을 먼저 확인한 다음**, 치우고 싶을 때만 아래 탈출구를 쓴다.
+
+### 막힌 것을 치우는 법 (강제 삭제)
+
+화면에는 없는 경로다. 규칙이 옳게 막았지만 **내가 지우기로 결정했을 때**만 쓴다.
+
+```bash
+# 토큰 한 번 받아 두고
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"admin"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).access_token')
+
+# 지운다 — id 는 화면 URL 이나 목록 API 에서 딴다
+curl -X DELETE "http://localhost:8080/api/v1/test-support/<entity>/<id>" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`<entity>` 12종: `organizations` · `users` · `solutions` · `maps` ·
+`work-instructions` · `robot-models` · `robot-instances` · `payloads` ·
+`payload-instances` · `equipments` · `job-templates` · `sw-packages`
+
+- 조직은 **8개 테이블에서 라벨을 떼어 낸 뒤** 지운다(`RESTRICT` 를 의도적으로 우회).
+- 이미 없는 행이어도 **204** 다(재실행이 자기 성공에 걸려 실패하지 않게).
+- 배경·SW 패키지는 **디스크 자산까지** 회수한다(psql 로 지우면 파일이 남는다).
 
 ### 완전히 빈 상태로 시작하기 🔎
 
