@@ -30,8 +30,12 @@ export type Permission =
   /**
    * 시뮬레이션 섹션 (ia_map §1, TASK-066 ②-a). 이 섹션만 **조회가 전 역할이
    * 아니다** — 여기 있는 조작은 세계를 흔들고, 현장 운영자가 볼 이유가 없다.
-   * 시안은 축을 `Engineer · Developer` 로 적었으나 우리 역할 4종에 Engineer 는
-   * 아직 없다(ui_spec §7.1) → Developer/Administrator 로 연다.
+   *
+   * 시안(`AppShell.dc.html`)은 축을 `Engineer · Developer` 로 적었지만 **Engineer 는
+   * 우리 역할이 아니다** — 개념설계서가 처음부터 `SOL-USR-007` 로 넷을 고정했고
+   * (`Developer > Administrator > Manager > Operator`) Engineer 는 어디에도 없다.
+   * 시안이 모르고 그린 것이므로 **고칠 곳은 시안이다**(#139 Master 확정,
+   * `design-context.md`). 여기서는 Developer/Administrator 로 연다.
    */
   | 'simulation:read';
 

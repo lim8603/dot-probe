@@ -22,41 +22,31 @@
 
 ## 열린 질문
 
-### 로그인 사용자 역할 — 시안 3종 ↔ 구현 4종이 어긋난다
+### 로그인 사용자 역할은 4종이다 — 시안의 `engineer` 는 없는 역할
 - **제기:** Master, 2026-08-05 (#139)
-- **내용:** `AppShell.dc.html` 의 `role` prop 은 **3종**인데 구현은 **4종**이고,
-  **양쪽에 서로 없는 것이 하나씩 있다.**
+- **역할은 처음부터 넷이고 순서까지 정해져 있다** — `probe_concept_design.md`:
+  역할표(§2.2) · `enum UserRole { Developer, Administrator, Manager, Operator }` ·
+  `users.role` 컬럼 주석 · **요구사항 `SOL-USR-007`** · *"접근 범위: Developer >
+  Administrator > Manager > Operator"*. **`Engineer` 는 어디에도 없다.**
 
-  | | 역할 | 비고 |
+  | | 시안 | 구현·개념설계서 |
   | --- | --- | --- |
-  | 시안만 있다 | `engineer` | **구현에 없다** |
-  | 양쪽에 있다 | `operator` · `developer` | |
-  | 구현만 있다 | `manager` · **`administrator`** | 시안에 없다 |
+  | 역할 | `operator` · **`engineer`** · `developer` | `developer` · `administrator` · `manager` · `operator` |
 
-  - 시안: `role: 'operator' \| 'engineer' \| 'developer'` (기본 `engineer`) ·
-    시뮬레이션 섹션 `roles: ["engineer","developer"]` · `simAllowed = role !== "operator"`
-  - 구현: `operator` · `manager` · `developer` · `administrator`
-    (`ui_spec` §7.1 = SSOT, `client/src/features/auth/rbac.ts`)
+- **고칠 곳은 시안이다.** `AppShell.dc.html` 에서:
+  1. `role` prop → `'developer' | 'administrator' | 'manager' | 'operator'`
+     (개념설계서 순서 그대로. 기본값은 `engineer` 였으므로 함께 바꿔야 한다)
+  2. 시뮬레이션 섹션 `roles: ["engineer","developer"]` →
+     **`["developer","administrator"]`**
+  3. `simAllowed = role !== "operator"` → 위와 같은 둘로 좁힌다.
+     **지금 식은 `manager` 까지 통과시킨다** — 구현 게이트(`simulation:read`)보다 넓다.
 
-- **지금은 구현이 이렇게 메우고 있다** — 시뮬레이션 섹션 게이트를 `simulation:read`
-  권한으로 두고 **Developer/Administrator** 에게 열었다(`rbac.ts` 주석에 사유 기재).
-  즉 **동작은 하지만 두 문서가 서로 다른 역할 체계를 말하고 있다.**
+- **구현은 바꿀 것이 없다** — `ui_spec` §7.1 · `rbac.ts` 가 이미 넷이다. 시뮬레이션
+  섹션은 `simulation:read` 로 게이트해 Developer/Administrator 에게 열려 있다.
+  참고로 `administrator` 는 **`solution:promote`(라이브 전환)를 혼자 쥔다**(#092) —
+  3단계 시안에는 그 선을 그을 자리가 없었다.
 
-- ⚠ **단순히 시안에 `engineer` 를 지우는 문제가 아니다** — 구현의 `administrator` 는
-  **`solution:promote`(라이브 전환)를 혼자 쥔 역할**이다(#092 Master 확정, 서버
-  `require_administrator` 대응). 시안의 3단계에는 **승격을 가를 자리가 없다.**
-  `manager` 도 마찬가지로 *조회 + 솔루션 운영* 이라는 중간 층을 맡고 있다.
-
-- **필요한 답 (택1):**
-  - ⓐ **시안을 구현에 맞춘다** — `role` prop 을 `operator | manager | developer |
-    administrator` 4종으로 바꾸고, 시뮬레이션 섹션은 `["developer","administrator"]`.
-    `simAllowed` 도 `role !== "operator"` 대신 그 둘로 좁힌다(지금 식은 `manager` 까지
-    통과시킨다). **구현 변경 0 — 이쪽이 기본값이다.**
-  - ⓑ **`engineer` 를 실제 역할로 신설한다** — 그러면 `ui_spec` §7.1 · `rbac.ts` ·
-    서버 역할 열거 · 사용자 기준정보 화면 · 마이그레이션까지 함께 움직인다.
-    **이건 디자인 판단이 아니라 도메인 결정**이므로 ADR 이 필요하다.
-
-- **상태:** 미해결 (AI 권고 = ⓐ)
+- **상태:** 미해결 (디자인 회신 대기 — 판단이 아니라 반영 요청이다)
 
 ---
 
