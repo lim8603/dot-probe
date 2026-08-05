@@ -60,8 +60,8 @@ members = [
 [workspace.package]
 edition = "2024"
 authors = ["Seunghyun Lim <lim8603@gmail.com>"]
-# 1.0.0 에 AGPL-3.0-or-later + 상용 이중으로 전환한다 (ADR-045).
-license = "Apache-2.0"
+# AGPL-3.0-or-later + 상용 이중 (ADR-045). 상용 문의 = COMMERCIAL-LICENSE.md
+license = "AGPL-3.0-or-later"
 repository = "https://github.com/lim8603/dot-probe"
 
 [workspace.dependencies]

@@ -1,0 +1,69 @@
+Probe — AMR fleet control and robot orchestration system
+Copyright (C) 2026 Seunghyun Lim
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or (at your
+option) any later version. See the LICENSE file for the full text.
+
+A separate commercial license is available for parties who do not wish to
+be bound by the AGPL's source-disclosure obligations. See COMMERCIAL-LICENSE.md.
+
+
+================================================================================
+THIRD-PARTY ATTRIBUTIONS
+================================================================================
+
+This product bundles or depends on the following third-party components. Their
+licenses are their own and are not affected by the license of this program.
+
+--------------------------------------------------------------------------------
+Pretendard (font) — SIL Open Font License 1.1
+--------------------------------------------------------------------------------
+Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
+with Reserved Font Name Pretendard.
+
+The web client bundles Pretendard Variable and ships the font files in its
+build output. The full OFL-1.1 text is included at:
+
+    licenses/OFL-1.1-Pretendard.txt
+
+Under OFL-1.1 the Reserved Font Name applies: a modified version of this font
+must not be distributed under the name "Pretendard".
+
+--------------------------------------------------------------------------------
+caniuse-lite — Creative Commons Attribution 4.0 International (CC-BY-4.0)
+--------------------------------------------------------------------------------
+Browser support data from the caniuse.com database.
+https://github.com/browserslist/caniuse-lite
+
+Build-time data only; not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
+spdx-exceptions — Creative Commons Attribution 3.0 (CC-BY-3.0)
+--------------------------------------------------------------------------------
+SPDX license exception identifiers, from the SPDX Workgroup.
+https://github.com/kemitchell/spdx-exceptions.json
+
+Build-time data only; not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
+lightningcss — Mozilla Public License 2.0 (MPL-2.0)
+--------------------------------------------------------------------------------
+https://github.com/parcel-bundler/lightningcss
+
+Build tooling. MPL-2.0 is a file-level copyleft: its obligations attach to
+modified MPL-licensed files. No file of this component has been modified.
+
+
+================================================================================
+NOTES
+================================================================================
+
+Dependency licenses were audited on 2026-08-05 across the Rust workspace
+(`cargo metadata --all-features`) and the npm tree. Strong copyleft
+(GPL / AGPL / LGPL) dependencies: none.
+
+Introducing a strong-copyleft dependency would break the commercial half of the
+dual license. Check before adding one — the `license` field in
+`cargo metadata --format-version 1 --all-features` answers it without installing.
