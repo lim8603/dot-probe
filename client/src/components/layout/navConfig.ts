@@ -1,23 +1,23 @@
 import {
-  Analytics,
-  Apps,
-  Badge,
+  Apartment,
+  Assignment,
+  BarChart,
   Bolt,
-  CompareArrows,
-  CorporateFare,
-  Description,
-  Hub,
+  Bookmarks,
+  Build,
+  Compare,
+  FormatListBulleted,
+  Group,
   Inventory2,
+  Layers,
   Map as MapIcon,
-  Memory,
-  NearMe,
-  PrecisionManufacturing,
+  Monitor,
+  Navigation,
   Public,
-  Publish,
+  Repeat,
   RocketLaunch,
-  Rule,
-  Schema,
   SmartToy,
+  VerifiedUser,
 } from '../icons';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
@@ -76,22 +76,22 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     key: 'operations',
     items: [
-      { key: 'fleet', path: '/fleet', permission: 'fleet:read', Icon: Hub },
-      { key: 'rules', path: '/rules', permission: 'solution:read', Icon: Rule },
-      { key: 'analysis', path: '/analysis', permission: 'analysis:read', Icon: Analytics },
+      { key: 'fleet', path: '/fleet', permission: 'fleet:read', Icon: Monitor },
+      { key: 'rules', path: '/rules', permission: 'solution:read', Icon: Repeat },
+      { key: 'analysis', path: '/analysis', permission: 'analysis:read', Icon: BarChart },
     ],
   },
   {
     key: 'solutions',
     items: [
-      { key: 'solutions', path: '/solutions', permission: 'solution:read', Icon: Apps },
       {
-        key: 'compare',
-        path: '/solutions/compare',
+        key: 'solutions',
+        path: '/solutions',
         permission: 'solution:read',
-        Icon: CompareArrows,
+        Icon: FormatListBulleted,
       },
-      { key: 'promote', path: '/solutions/promote', permission: 'solution:read', Icon: Publish },
+      { key: 'compare', path: '/solutions/compare', permission: 'solution:read', Icon: Compare },
+      { key: 'promote', path: '/solutions/promote', permission: 'solution:read', Icon: VerifiedUser },
       { key: 'deploy', path: '/solutions/deploy', permission: 'solution:read', Icon: RocketLaunch },
     ],
   },
@@ -107,13 +107,14 @@ export const NAV_SECTIONS: NavSection[] = [
         Icon: Bolt,
       },
       {
-        // 기준정보 `robots`(`SmartToy`)와 달라야 한다 — 접히면 헤더가 사라지고
-        // 툴팁만 남아 같은 글리프는 구별되지 않는다(#137). 이 섹션은 문자 그대로가
-        // 아니다(오더=`Bolt` · 환경=`Public`).
+        // 맵이 로봇을 채워진 화살촉으로 그리므로 메뉴도 같은 도형을 든다
+        // (대응표 §1·§7 — 시안 `navigation` 케이스가 맵 `navArrow` 와 같은 path).
+        // 기준정보 `robots`(`SmartToy`)와 실루엣이 갈리는 것은 그 결과다: 접히면
+        // 헤더가 사라지고 툴팁만 남아 같은 글리프는 구별되지 않는다(#137).
         key: 'robotSim',
         path: '/simulation/robots',
         permission: 'simulation:read',
-        Icon: NearMe,
+        Icon: Navigation,
       },
       {
         key: 'environment',
@@ -130,31 +131,26 @@ export const NAV_SECTIONS: NavSection[] = [
         key: 'organizations',
         path: '/master/organizations',
         permission: 'solution:read',
-        Icon: CorporateFare,
+        Icon: Apartment,
       },
-      { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Badge },
+      { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Group },
       { key: 'backgrounds', path: '/master/backgrounds', permission: 'solution:read', Icon: MapIcon },
       { key: 'robots', path: '/master/robots', permission: 'solution:read', Icon: SmartToy },
-      {
-        key: 'equipments',
-        path: '/master/equipments',
-        permission: 'solution:read',
-        Icon: PrecisionManufacturing,
-      },
+      { key: 'equipments', path: '/master/equipments', permission: 'solution:read', Icon: Build },
       { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
       {
         key: 'workInstructions',
         path: '/master/work-instructions',
         permission: 'solution:read',
-        Icon: Description,
+        Icon: Assignment,
       },
       {
         key: 'jobTemplates',
         path: '/master/job-templates',
         permission: 'solution:read',
-        Icon: Schema,
+        Icon: Bookmarks,
       },
-      { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Memory },
+      { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Layers },
     ],
   },
 ];

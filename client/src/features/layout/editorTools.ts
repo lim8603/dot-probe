@@ -7,7 +7,17 @@
  * 않기 위해서다 — 사용자가 외운 도구 위치가 슬라이스마다 흔들리면 안 된다.
  */
 import type { SvgIconComponent } from '../../components/icons';
-import { Adjust as AdjustIcon, DeleteOutline as DeleteOutlineIcon, Input as InputIcon, LinearScale as LinearScaleIcon, NearMe as NearMeIcon, Pentagon as PentagonOutlinedIcon, PrecisionManufacturing as PrecisionManufacturingIcon, RadioButtonUnchecked as RadioButtonUncheckedIcon, Straighten as StraightenIcon } from '../../components/icons';
+import {
+  Adjust as NodeIcon,
+  DeleteOutline as DeleteOutlineIcon,
+  Input as InputIcon,
+  LinearScale as LinearScaleIcon,
+  Memory as EquipmentIcon,
+  MyLocation as CoordinateIcon,
+  NearMe as NearMeIcon,
+  Pentagon as PentagonOutlinedIcon,
+  Straighten as StraightenIcon,
+} from '../../components/icons';
 
 export type EditorToolId =
   | 'select'
@@ -32,11 +42,11 @@ export const EDITOR_TOOLS: EditorToolEntry[] = [
   { id: 'select', shortcut: 'V', icon: NearMeIcon, available: true },
   { id: 'zone', shortcut: 'Z', icon: PentagonOutlinedIcon, available: true },
   { id: 'delete', shortcut: 'Del', icon: DeleteOutlineIcon, available: true },
-  { id: 'node', shortcut: 'N', icon: RadioButtonUncheckedIcon, available: true },
+  { id: 'node', shortcut: 'N', icon: NodeIcon, available: true },
   { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: true },
   { id: 'port', shortcut: 'P', icon: InputIcon, available: true },
-  { id: 'equipment', shortcut: 'E', icon: PrecisionManufacturingIcon, available: true },
-  { id: 'coordinate', shortcut: 'C', icon: AdjustIcon, available: false },
+  { id: 'equipment', shortcut: 'E', icon: EquipmentIcon, available: true },
+  { id: 'coordinate', shortcut: 'C', icon: CoordinateIcon, available: false },
   { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: true },
 ];
 

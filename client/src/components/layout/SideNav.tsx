@@ -246,7 +246,8 @@ function NavRow({
       sx={collapsed ? { justifyContent: 'center', px: 1 } : undefined}
     >
       <ListItemIcon sx={{ minWidth: collapsed ? 0 : 40 }}>
-        <Icon fontSize="small" />
+        {/* 시안 18px — MUI `small` 은 20px 이라 약간 크다 (대응표 §8). */}
+        <Icon sx={{ fontSize: 18 }} />
       </ListItemIcon>
       {!collapsed && <ListItemText primary={label} />}
     </ListItemButton>

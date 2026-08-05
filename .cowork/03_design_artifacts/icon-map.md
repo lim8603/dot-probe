@@ -1,9 +1,8 @@
-# 아이콘 대응표 — 시안(AppShell.dc.html) → @mui/icons-material
+# 아이콘 대응표 — 시안(AppShell.dc.html 등) → @mui/icons-material
 
-시안의 아이콘은 설치된 패키지가 아니라 `AppShell.dc.html`의 `iconEl(name, size)` 안에
-직접 그린 SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24).
-구현은 아래 MUI 컴포넌트로 갈아 끼우면 된다. 기본은 **Outlined 변형**(시안이 선 아이콘) —
-채움으로 명시된 두 개만 예외.
+시안의 아이콘은 설치된 패키지가 아니라 각 dc.html의 `icon(name, size)` 안에 직접 그린
+SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MUI 컴포넌트로 갈아
+끼우면 된다. 기본은 **Outlined 변형**(시안이 선 아이콘) — §7에 정리한 채움 예외만 다르다.
 
 ## 1. 사이드바 (19항목, 순서 = 시안 순서)
 
@@ -17,7 +16,7 @@
 | 솔루션 | 승격 | `verified` | `VerifiedUserOutlined` |
 | 솔루션 | 배포 | `rocket` | `RocketLaunchOutlined` |
 | 시뮬레이션 | 가상 오더 | `bolt` | `BoltOutlined` |
-| 시뮬레이션 | 가상 로봇 | `near-me` | `NearMeOutlined` |
+| 시뮬레이션 | 가상 로봇 | `navigation` | `Navigation` (채움) |
 | 시뮬레이션 | 가상 환경 | `globe` | `PublicOutlined` |
 | 기준정보 | 조직 | `org` | `ApartmentOutlined` |
 | 기준정보 | 사용자 | `users` | `GroupOutlined` |
@@ -29,8 +28,10 @@
 | 기준정보 | 작업양식 | `bookmarks` | `BookmarksOutlined` |
 | 기준정보 | 소프트웨어 | `layers` | `LayersOutlined` |
 
-「가상 로봇」이 `NearMe`인 이유 — 관제 맵에서 로봇 개체를 그리는 화살촉과 같은 형태라
-맵과 메뉴가 같은 기호를 공유한다. 기준정보 「로봇」(`SmartToy`, 원장)과 실루엣도 갈린다.
+「가상 로봇」은 `Navigation`(채움) — 예전엔 `NearMe`라 적었지만 실제 시안 두 곳의 SVG
+경로를 대조하니 다른 도형이었다(§4 `cursor` 행 참고). 맵의 헤딩 화살촉과 진짜로 같은
+도형을 쓰도록 `AppShell.dc.html`의 케이스 이름 자체를 `near-me` → `navigation`으로 바꾸고
+맵 `navArrow`와 동일 path로 교체했다. 기준정보 「로봇」(`SmartToy`, 원장)과는 실루엣이 갈린다.
 
 ## 2. 셸 · 헤더 · 툴바
 
@@ -70,12 +71,112 @@
 | `grid` | 존·레이아웃 | `GridViewOutlined` |
 | (default) | 미지정 | `CircleOutlined` |
 
-## 4. 주의
+## 4. 레이아웃 편집기 (`LayoutEditorFrame.dc.html`, `LayoutEditorPanel.dc.html`)
 
-- 채움/선 혼용 금지 — 위 표에서 채움으로 적힌 것(`PlayArrow`, `Pause`, `FastRewind`)만 채움.
-  나머지는 Outlined로 통일해야 사이드바 결이 유지된다.
+이 두 파일은 각자 로컬 `icon(name, size)`를 갖고 있고, 이름 규칙은 서로 독립적이다
+(같은 개념에 다른 로컬 이름을 쓰는 경우가 있으니 아래 표의 MUI 열을 기준으로 통일할 것).
+
+| 시안 icon | 파일 | 쓰이는 곳 | MUI |
+| --- | --- | --- | --- |
+| `pin` | 공통 | 배경 버전 핀 배지 | `PushPinOutlined` |
+| `lock` | 공통 | RBAC 읽기전용/잠김 표시 | `LockOutlined` |
+| `cursor` | Frame | 도구렉 · 선택(V) | `NearMeOutlined` — 사이드바 `navigation`과 같은 계열(화살촉형 커서)이지만 도형은 다름 |
+| `zone` (Frame: 깃발 모양 / Panel: 사각형) | 공통 | 도구렉·팔레트 · 존 그리기(Z) | `PentagonOutlined` — 두 파일이 서로 다른 도형을 쓴다, MUI 한 종류로 통일 권장 |
+| `trash` | Frame | 도구렉 · 삭제(Del) / 존 삭제 버튼 | `DeleteOutlineOutlined` (§2와 동일, 재사용) |
+| `node` | Frame/Panel | 도구렉·팔레트 · 노드(N, 후속 제공) | `AdjustOutlined` |
+| `link` | Frame/Panel | 도구렉·팔레트 · 링크(L, 후속 제공) | `LinearScaleOutlined` |
+| `anchor` | Frame | 도구렉 · 앵커(A, 후속 제공) | `AnchorOutlined` |
+| `equipment` | Frame | 도구렉 · 설비(E, 후속 제공) | `MemoryOutlined` |
+| `coordinate` | Frame | 도구렉 · 좌표계(C, 후속 제공) | `MyLocationOutlined` |
+| `measure` | Frame | 도구렉 · 측정(M, 후속 제공) | `StraightenOutlined` |
+| `eye` / `eye-off` | Frame | 레이어 패널 표시/숨김 토글 | `VisibilityOutlined` / `VisibilityOffOutlined` (§2와 동일 짝) |
+| `undo` / `redo` | Frame | 헤더 실행취소/다시실행 버튼 | `UndoOutlined` / `RedoOutlined` |
+| `alert` | Frame/Panel | 충돌 배너 · 배경 업데이트 경고 다이얼로그 | `WarningAmberOutlined` (§3 `alert-triangle`와 같은 개념, 이름만 다름) |
+| `layers` | Frame | 빈 속성 패널 플레이스홀더 | `LayersOutlined` (사이드바 소프트웨어 항목과 동일) |
+| `chevron-down` | Panel | 배경 핀 셀렉터 | `ExpandMore` (§2와 동일) |
+| `refresh` | Panel | 배경 업데이트 가능 배지 | `RefreshOutlined` |
+| `map` | Panel | 맵 핀 셀렉터 | `MapOutlined` (§1과 동일) |
+| `x` | Panel | 다이얼로그 닫기 | `CloseOutlined` (§2와 동일) |
+| `port` (팔레트 항목) | Panel | 포트 팔레트 아이콘 | `InputOutlined` |
+| `dock` (포트 종류) | Panel | 도킹 포인트 마커 | `WorkOutlined` — 정확히 맞는 MUI 아이콘이 없어 근사치, 디자인 검토 권장 |
+| `charge` (포트 종류) | Panel | 충전 포인트 마커 | `BoltOutlined` (§3과 동일) |
+| `pick` (포트 종류) | Panel | 픽 포인트 마커 | `ArrowForwardOutlined` (§2 `arrow-right`와 동일) |
+
+## 5. 솔루션 상세 (`SolutionDetailFrame.dc.html`)
+
+| 시안 icon | 쓰이는 곳 | MUI |
+| --- | --- | --- |
+| `pin` | 배경 버전 핀 배지 (헤더/매니페스트) | `PushPinOutlined` (§4와 동일) |
+| `lock` | 정책 탭 읽기전용 안내 | `LockOutlined` (§4와 동일) |
+| `up` | 승격 버튼 | `ArrowUpwardOutlined` |
+| `copy` | 복사(정책 편집 시 복사 후 수정) 버튼 | `ContentCopyOutlined` |
+| `stop` | 실행 중지 버튼 | `Stop` (채움 — §7 예외) |
+| `rollback` | 재활성화 버튼 | `RestoreOutlined` |
+| `chevronR` | 매니페스트 링크 화살표 | `ChevronRight` (§2 `chevron-right`와 같은 개념, 이름만 다름) |
+
+이 파일의 라이프사이클(Draft/Live/Retired) 배지, 규칙 타입/활성화 칩, 트리거 유형, 탭은
+시안에서 **텍스트+색상으로만** 표현되고 아이콘이 없다. `Schedule` / `SwapHoriz` /
+`AttachFile` / `HourglassEmpty` / `DoDisturbOn` / `AltRoute` / `ListAlt` / `DoneAll`은
+이 시안의 어느 요소에도 대응되지 않는다 — 구현측에서 추가로 붙이려는 아이콘이라면 어느
+행/배지인지 집어서 알려달라. 미니멀리즘 원칙상 텍스트/색상 배지로 충분한 곳엔 아이콘
+추가를 권하지 않는다.
+
+> **구현측 회신 (#138)** — 그 8종은 `SolutionDetailFrame` 이 아니라 **다른 네 시안**에
+> 있다. 위치는 아래와 같다(§9 로 확장 요청):
+>
+> | 아이콘 | 구현 위치 | 대응 시안 |
+> | --- | --- | --- |
+> | `Schedule` · `SwapHoriz` | `PromotionGateDialog.tsx` — 승격 게이트 판정 행(대기 / 교체) | `PromotionGateDialog.dc.html` |
+> | `AttachFile` | `InstructionStepEditor.tsx` — 작업지시 스텝의 첨부 | `InstructionStepEditor.dc.html` |
+> | `HourglassEmpty` · `DoDisturbOn` | `OrderSimulationView.tsx` — 발행 저널 행 상태(in-flight / 철회) | `OrderSimulation.dc.html` |
+> | `AltRoute` · `ListAlt` · `DoneAll` | `OperationsPanel.tsx` — 관제 운영 현황 탭(미션 / 오더 / 모두 읽음) | `AppShell.dc.html` 내부 |
+
+## 6. OrderSimulation 파일 정리
+
+`OrderSimulation v1.dc.html`, `OrderSimulation v2.dc.html`는 `OrderSimulation.dc.html`에
+이미 통합된 이전 반복이라 삭제했다. `OrderSimulation.dc.html`(접미사 없는 이름)이 최종본.
+
+## 7. 채움 규칙
+
+원칙은 "지금 도는 것/진행 중인 것을 나타내는 단일 토글 아이콘만 채움", 나머지는
+Outlined. 현재 채움 대상: `PlayArrow` / `Pause`(되감기 재생·정지), `FastRewind`(되감기),
+`PlayArrow` / `Stop`(솔루션 상세 실행·중지, §5), `Navigation`(가상 로봇 — 맵 마커와 시각적
+동일성을 위해). 솔루션 상세의 실행/중지 확장은 같은 근거이므로 **승인** — 앞으로도 이
+정의에 맞으면 예외에 포함된다고 보면 된다. 그 밖의 상태 표시(대기·완료 등 텍스트/칩
+배지)는 아이콘을 채우지 말 것.
+
+> **구현 메모 (#138)** — 채움 예외가 실제로는 **두 갈래**다. ⓐ「지금 도는 것」(위 원칙)과
+> ⓑ「맵 마커와 같은 도형이어야 하는 것」(`Navigation`)은 근거가 다르다. 코드에서는
+> `client/src/components/icons.ts` 가 둘을 나눠 적어 둔다 — ⓐ 의 규칙으로 ⓑ 를 판단하면
+> 「가상 로봇이 도는 것도 아닌데 왜 채움인가」로 잘못 읽힌다.
+
+## 8. 기타
+
 - 크기는 사이드바 18px, 맵 배지 13px, 헤더 16~18px. MUI 기본 `fontSize="small"`(20px)은
   사이드바에서 약간 크므로 `sx={{ fontSize: 18 }}`로 맞춘다.
-- 다른 시안 파일(`LayoutEditorFrame`, `OrderSimulation`, `BackgroundImportWizard` 등)은
-  각자 로컬 `icon()` 헬퍼를 갖고 있고, 이름 규칙은 위와 같다. 표에 없는 이름이 나오면
-  같은 형태를 Lucide에서 찾아 대응 MUI를 고르면 된다.
+- 원본 캔버스(이 레포지토리의 각 dc.html)는 Lucide 형태를 그대로 유지한다 — Material로
+  다시 그릴 가치가 없다고 본다. 구현은 어차피 이 표를 거쳐 MUI로 갈아끼우므로 시안이
+  Lucide로 보이는 건 리뷰 편의상 문제가 아니다. 표에 없는 이름이 나오면 추론하지 말고
+  이 문서를 먼저 확장해 달라 — 그때까지 다뤄지지 않은 다른 시안 파일(`BackgroundImportWizard`
+  등)도 마찬가지.
+
+---
+
+## 구현 반영 현황 (#138)
+
+`client/src/components/icons.ts` 배럴이 이 표의 **유일한 집행 지점**이다. 앱의 어떤
+파일도 `@mui/icons-material` 을 직접 임포트하지 않는다(실측 0건) — 그래서 표가 바뀌면
+그 한 파일만 고치면 된다.
+
+| 구역 | 상태 |
+| --- | --- |
+| §1 사이드바 19항 | **전건 적용** — 글리프 12건 교체 + `Navigation` 채움 + 18px |
+| §2 셸·헤더·툴바 | 적용 (기존과 일치) |
+| §3 관제·되감기 | 적용 |
+| §4 레이아웃 편집기 | **3건 정정** — node `RadioButtonUnchecked`→`Adjust` · equipment `PrecisionManufacturing`→`Memory` · coordinate `Adjust`→`MyLocation`. **미착수 도구 3종**(anchor / refresh / dock)은 화면이 없어 배럴에 넣지 않았다 — 착수 시 §4 를 보고 한 줄 추가 |
+| §5 솔루션 상세 | 적용 · 표에 없던 8종은 위 회신대로 **다른 시안 소관** |
+| §7 채움 규칙 | 적용 (ⓐ/ⓑ 두 갈래로 나눠 기록) |
+
+**남은 질의 1건** — §1 은 「설비」를 `BuildOutlined`(렌치)로, §4 는 편집기의 설비 도구를
+`MemoryOutlined`(칩)로 지목한다. **같은 「설비」에 글리프가 둘**이다. 기준정보 목록과
+편집기 배치 도구가 다른 일이라 의도된 분리일 수 있으나, 확인이 필요하다.

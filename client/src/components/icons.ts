@@ -1,9 +1,11 @@
 /**
  * 아이콘 단일 출처 — 변형(채움/선) 선택은 **여기서만** 한다.
  *
- * 시안은 선 아이콘이라 기본은 `Outlined`. 채움은 **실행을 시작·정지시키는
- * 컨트롤**뿐이다 — 대응표 §4 가 되감기 바에 대해 정한 예외를 솔루션 실행/중지
- * 버튼까지 같은 근거로 넓혔다(채움이 "지금 도는 것"을 진다).
+ * 시안은 선 아이콘이라 기본은 `Outlined`. 채움 예외는 **두 갈래**다 (대응표 §7):
+ *   ⓐ **지금 도는 것** — 되감기 재생/정지, 솔루션 실행/중지.
+ *   ⓑ **맵 마커와 같은 도형이어야 하는 것** — 「가상 로봇」의 `Navigation`.
+ *      맵이 로봇을 채워진 화살촉으로 그리므로(`FleetMap` 범례) 메뉴도 채운다.
+ *      ⓐ 와 근거가 다르니 ⓐ 의 규칙으로 이걸 판단하면 안 된다.
  *
  * 같은 뜻에 이름이 둘이면 언젠가 갈리므로 개념당 이름은 하나다 —
  * 삭제는 `DeleteOutline`, 복사는 `ContentCopy`, 잠금은 `Lock`, 고정은 `PushPin`.
@@ -14,47 +16,51 @@
 export type { SvgIconComponent } from '@mui/icons-material';
 
 export {
-  // ── 채움 — 실행을 시작·정지시키는 컨트롤만 (대응표 §4 예외) ───────
+  // ── 채움 ⓐ 지금 도는 것 ────────────────────────────────────────────
   Pause,
   PlayArrow,
   Stop,
+
+  // ── 채움 ⓑ 맵 마커와 같은 도형 ────────────────────────────────────
+  Navigation,
 
   // ── 선 ───────────────────────────────────────────────────────────
   AccountCircleOutlined as AccountCircle,
   AddOutlined as Add,
   AdjustOutlined as Adjust,
   AltRouteOutlined as AltRoute,
-  AnalyticsOutlined as Analytics,
-  AppsOutlined as Apps,
+  ApartmentOutlined as Apartment,
   ArrowBackOutlined as ArrowBack,
   ArrowDownwardOutlined as ArrowDownward,
   ArrowForwardOutlined as ArrowForward,
   ArrowUpwardOutlined as ArrowUpward,
+  AssignmentOutlined as Assignment,
   AttachFileOutlined as AttachFile,
-  BadgeOutlined as Badge,
+  BarChartOutlined as BarChart,
   BatteryStdOutlined as BatteryStd,
   BoltOutlined as Bolt,
+  BookmarksOutlined as Bookmarks,
+  BuildOutlined as Build,
   CancelOutlined as Cancel,
   CheckCircleOutlined as CheckCircle,
   ChevronLeftOutlined as ChevronLeft,
   ChevronRightOutlined as ChevronRight,
   CloseOutlined as Close,
-  CompareArrowsOutlined as CompareArrows,
+  CompareOutlined as Compare,
   ContentCopyOutlined as ContentCopy,
-  CorporateFareOutlined as CorporateFare,
   CropFreeOutlined as CropFree,
   DarkModeOutlined as DarkMode,
   DeleteOutlineOutlined as DeleteOutline,
-  DescriptionOutlined as Description,
   DoDisturbOnOutlined as DoDisturbOn,
   DoneAllOutlined as DoneAll,
   EditOutlined,
   EditOutlined as Edit,
   ErrorOutlineOutlined as ErrorOutline,
   ExpandMoreOutlined as ExpandMore,
+  FormatListBulletedOutlined as FormatListBulleted,
+  GroupOutlined as Group,
   HistoryOutlined as History,
   HourglassEmptyOutlined as HourglassEmpty,
-  HubOutlined as Hub,
   InfoOutlined as Info,
   InputOutlined as Input,
   InsertDriveFileOutlined,
@@ -68,6 +74,7 @@ export {
   MapOutlined as Map,
   MemoryOutlined as Memory,
   MenuOutlined as Menu,
+  MonitorOutlined as Monitor,
   MoreHorizOutlined as MoreHoriz,
   MyLocationOutlined as MyLocation,
   NearMeOutlined as NearMe,
@@ -75,18 +82,15 @@ export {
   NotificationsNoneOutlined as NotificationsNone,
   OpenInNewOutlined as OpenInNew,
   PentagonOutlined as Pentagon,
-  PrecisionManufacturingOutlined as PrecisionManufacturing,
   PublicOutlined as Public,
-  PublishOutlined as Publish,
   PushPinOutlined as PushPin,
   RadioButtonUncheckedOutlined as RadioButtonUnchecked,
   RedoOutlined as Redo,
   RemoveOutlined as Remove,
+  RepeatOutlined as Repeat,
   RestoreOutlined as Restore,
   RocketLaunchOutlined as RocketLaunch,
-  RuleOutlined as Rule,
   ScheduleOutlined as Schedule,
-  SchemaOutlined as Schema,
   SensorsOutlined as Sensors,
   SettingsOutlined as Settings,
   SmartToyOutlined as SmartToy,
@@ -94,6 +98,7 @@ export {
   SwapHorizOutlined as SwapHoriz,
   UndoOutlined as Undo,
   UploadFileOutlined as UploadFile,
+  VerifiedUserOutlined as VerifiedUser,
   ViewSidebarOutlined as ViewSidebar,
   VisibilityOffOutlined as VisibilityOff,
   VisibilityOutlined as Visibility,
