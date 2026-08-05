@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}"><span style="{{ pageTitle }}">운반물</span></div>
+  <div style="{{ bodyRow }}">
+
+  <!-- ================= LEFT : PAYLOAD TYPES ================= -->
+  <div style="{{ cLeft }}">
+    <div style="{{ hdr }}">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="{{ hdrTitle }}">운반물 타입</span>
+        <span style="{{ countBadge }}">{{ modelTotal }}</span>
+      </div>
+      <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+    </div>
+
+    <div style="{{ gridHead }}">
+      <div style="{{ headCellSort }}" onClick="{{ sortName }}">타입명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
+      <div style="{{ headCell }}">규격</div>
+      <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
+    </div>
+
+    <div style="{{ rowsBox }}">
+      <sc-for list="{{ models }}" as="m" hint-placeholder-count="5">
+        <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
+          <div style="{{ mNameStyle }}">{{ m.name }}</div>
+          <div style="{{ mSpecStyle }}">{{ m.spec }}</div>
+          <div style="{{ mCountStyle }}">{{ m.instCount }}</div>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="{{ pager }}">
+      <span style="{{ pagerLabel }}">페이지당 5</span>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="{{ pagerLabel }}">{{ modelRange }}</span>
+        <button style="{{ pagerBtnPrev }}" onClick="{{ prevModelPage }}">‹</button>
+        <button style="{{ pagerBtnNext }}" onClick="{{ nextModelPage }}">›</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= RIGHT : DETAIL ================= -->
+  <div style="{{ cRight }}">
+    <sc-if value="{{ noSelection }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ phWrap }}">
+        <div style="{{ phIcon }}">{{ phIconEl }}</div>
+        <div style="{{ phTitle }}">운반물 타입을 선택하세요</div>
+        <div style="{{ phSub }}">왼쪽 목록에서 운반물 타입을 선택하면 속성과 인스턴스를 확인할 수 있습니다.</div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ detHead }}">
+        <div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="{{ detTitle }}">{{ selName }}</span>
+            <span style="{{ chipCap }}">{{ selSpec }}</span>
+          </div>
+          <div style="{{ detSub }}">{{ selSub }}</div>
+        </div>
+        <button style="{{ addBtnOutline }}">편집</button>
+      </div>
+
+      <div style="{{ attrBox }}">
+        <sc-for list="{{ attrs }}" as="a" hint-placeholder-count="4">
+          <div>
+            <div style="{{ attrKey }}">{{ a.k }}</div>
+            <div style="{{ attrVal }}">{{ a.v }}</div>
+          </div>
+        </sc-for>
+      </div>
+
+      <div style="{{ subHead }}">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="{{ subHeadTitle }}">운반물 인스턴스</span>
+          <span style="{{ countBadge }}">{{ selInstCount }}</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <div style="{{ filterCtrlWrap }}">
+            <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
+            <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
+              <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
+                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <button style="{{ addBtn }}" onClick="{{ openInstDialog }}"><span style="font-size:15px; line-height:1;">+</span> 인스턴스 추가</button>
+        </div>
+      </div>
+
+      <div style="{{ instHeadRow }}">
+        <div style="{{ headCell }}">시리얼</div>
+        <div style="{{ headCell }}">조직</div>
+        <div style="{{ headCell }}">등록일</div>
+        <div style="{{ headCell }}">운영</div>
+        <div style="{{ headCellRight }}">액션</div>
+      </div>
+
+      <div style="{{ instRowsBox }}">
+        <sc-for list="{{ instances }}" as="r" hint-placeholder-count="5">
+          <div style="{{ instRow }}">
+            <div style="{{ serialStyle }}">{{ r.serial }}</div>
+            <div style="{{ r._orgStyle }}">{{ r.org }}</div>
+            <div style="{{ lastSeenStyle }}">{{ r.registeredAt }}</div>
+            <div><span style="{{ r._linkStyle }}" onClick="{{ r._onLinkClick }}">{{ liveIcon }}실시간 보기</span></div>
+            <div style="display:flex; gap:4px; justify-content:flex-end;">
+              <button style="{{ iconBtn }}" title="편집"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
+              <button style="{{ iconBtnDanger }}" title="삭제"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+
+      <div style="{{ pager }}">
+        <span style="{{ pagerLabel }}">페이지당 5</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="{{ pagerLabel }}">{{ instRange }}</span>
+          <button style="{{ pagerBtnInstPrev }}" onClick="{{ prevInstPage }}">‹</button>
+          <button style="{{ pagerBtnInstNext }}" onClick="{{ nextInstPage }}">›</button>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</div>
+
+<sc-if value="{{ showInstDialog }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeInstDialog }}">
+    <div style="{{ dlgCard }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">인스턴스 추가</div>
+        <div style="{{ dlgSub }}">{{ selName }}</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">시리얼 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ fieldInput }}" value="{{ newSerial }}" onChange="{{ onNewSerial }}">
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">조직</label>
+          <div style="{{ filterCtrlWrapWide }}">
+            <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
+            <select style="{{ fieldSelect }}" onChange="{{ onNewOrg }}">
+              <sc-for list="{{ orgFormOptions }}" as="op" hint-placeholder-count="8">
+                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <div style="{{ fieldHelp }}">활성 조직만 선택할 수 있습니다. 비워 두면 미지정으로 저장됩니다.</div>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeInstDialog }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeInstDialog }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.MODELS = this.buildModels();
+    const firstByName = [...this.MODELS].sort((a, b) => a.name < b.name ? -1 : 1)[0];
+    this.state = {
+      selected: props.preselect === false ? null : firstByName.id,
+      modelPage: 0, sortKey: "name", sortDir: "asc", instPage: 0,
+      orgFilter: "all", instDialog: false, newSerial: "", newOrg: "",
+    };
+  }
+
+  activeOrgs() {
+    return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널"];
+  }
+
+  buildModels() {
+    const raw = [
+      ["표준 박스 (소)", "300x200x150mm · 5kg", 24, "300 x 200 x 150 mm", "5 kg", "표준 슬롯 · 단일 적재", "QR 라벨 · 좌측 상단"],
+      ["표준 박스 (대)", "500x400x300mm · 15kg", 16, "500 x 400 x 300 mm", "15 kg", "표준 슬롯 · 단일 적재", "QR 라벨 · 좌측 상단"],
+      ["팔레트 (유로)", "1200x800mm · 300kg", 9, "1200 x 800 x 144 mm", "300 kg", "포크 슬롯 · 다단 적재", "바코드 · 측면"],
+      ["보냉 박스", "400x300x300mm · 12kg", 6, "400 x 300 x 300 mm", "12 kg", "표준 슬롯 · 단일 적재", "QR 라벨 · 상단"],
+      ["소형 토트", "250x180x150mm · 3kg", 20, "250 x 180 x 150 mm", "3 kg", "표준 슬롯 · 다단 적재", "QR 라벨 · 좌측 상단"],
+    ];
+    return raw.map((r, i) => ({
+      id: "p" + i, name: r[0], spec: r[1], instCount: r[2], dims: r[3], weight: r[4], handling: r[5], labelRule: r[6],
+    }));
+  }
+
+  ago(i) {
+    const opts = ["방금", "4분 전", "22분 전", "1시간 전", "3시간 전", "어제"];
+    return opts[i % opts.length];
+  }
+
+  genInstances(model) {
+    const dates = ["2026-06-02", "2026-05-14", "2026-04-30", "2026-03-11", "2026-02-08", "2026-01-19"];
+    const orgs = this.activeOrgs();
+    const arr = [];
+    for (let i = 0; i < model.instCount; i++) {
+      arr.push({
+        serial: model.name.slice(0, 2) + "-" + String(9001 + i),
+        org: i % 6 === 4 ? "" : orgs[i % orgs.length],
+        registeredAt: dates[i % dates.length],
+      });
+    }
+    return arr;
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 14;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "package") return svg([p("M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z", "a"), p("M3.3 7 12 12l8.7-5", "b"), p("M12 22V12", "c")]);
+    if (name === "monitor") return svg([React.createElement("rect", { key: "r", x: 2, y: 3, width: 20, height: 14, rx: 2 }), p("M8 21h8", "b"), p("M12 17v4", "c")]);
+    if (name === "search") return svg([React.createElement("circle", { key: "a", cx: 11, cy: 11, r: 7 }), p("m20 20-3.5-3.5", "b")]);
+    if (name === "chevronDown") return svg([p("m6 9 6 6 6-6", "a")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+
+    const sorted = [...this.MODELS].sort((a, b) => {
+      let av, bv;
+      if (s.sortKey === "inst") { av = a.instCount; bv = b.instCount; }
+      else { av = a.name; bv = b.name; }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return s.sortDir === "asc" ? cmp : -cmp;
+    });
+    const PAGE = 5;
+    const mStart = s.modelPage * PAGE;
+    const pageModels = sorted.slice(mStart, mStart + PAGE);
+
+    const rowBase = "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+
+    const models = pageModels.map(m => ({
+      id: m.id, name: m.name, spec: m.spec, instCount: m.instCount,
+      _rowStyle: m.id === s.selected ? rowSel : rowBase,
+      _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
+    }));
+
+    const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:500; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
+
+    const sel = this.MODELS.find(m => m.id === s.selected) || null;
+    let attrs = [], instances = [], selInstCount = 0, instRange = "", selName = "", selSub = "", selSpec = "";
+    if (sel) {
+      selName = sel.name; selSpec = sel.spec;
+      selSub = sel.dims + " · " + sel.weight;
+      attrs = [
+        { k: "치수", v: sel.dims },
+        { k: "중량", v: sel.weight },
+        { k: "핸들링", v: sel.handling },
+        { k: "라벨 규칙", v: sel.labelRule },
+      ];
+      const allRaw = this.genInstances(sel);
+      const all = s.orgFilter === "all" ? allRaw : allRaw.filter(r => r.org === s.orgFilter);
+      selInstCount = all.length;
+      const iStart = s.instPage * PAGE;
+      instances = all.slice(iStart, iStart + PAGE).map(r => ({
+        serial: r.serial, registeredAt: r.registeredAt,
+        org: r.org || "미지정",
+        _orgStyle: "font-size:12.5px; color:" + (r.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _linkStyle: "display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; color:" + t.primary + "; cursor:pointer; white-space:nowrap;",
+        _onLinkClick: () => {},
+      }));
+      const iEnd = Math.min(iStart + PAGE, all.length);
+      instRange = (all.length === 0 ? 0 : iStart + 1) + "–" + iEnd + " / " + all.length;
+    }
+
+    const mEnd = Math.min(mStart + PAGE, this.MODELS.length);
+    const modelRange = (mStart + 1) + "–" + mEnd + " / " + this.MODELS.length;
+
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
+
+    const modelHasPrev = s.modelPage > 0;
+    const modelHasNext = mEnd < this.MODELS.length;
+    const instHasPrev = s.instPage > 0;
+    const instHasNext = sel && (s.instPage + 1) * PAGE < selInstCount;
+
+    const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
+      pageHdr: "padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
+      cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
+      hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
+
+      gridHead: "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      headCellNumSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; justify-content:flex-end; gap:4px;",
+      arrowName: arrow(s.sortKey === "name"), arrowInst: arrow(s.sortKey === "inst"),
+      arrowNameChar: s.sortDir === "asc" ? "▲" : "▼", arrowInstChar: s.sortDir === "asc" ? "▲" : "▼",
+
+      rowsBox: "flex:1; overflow:auto;",
+      models: models,
+      mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      mSpecStyle: "font-size:12.5px; color:" + t.textMute + ";",
+      mCountStyle: "font-size:13.5px; font-weight:600; text-align:right; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      chipCap: chipCap,
+
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      modelRange: modelRange,
+      pagerBtnPrev: pagerBtn(modelHasPrev), pagerBtnNext: pagerBtn(modelHasNext),
+      prevModelPage: () => modelHasPrev && this.setState({ modelPage: s.modelPage - 1 }),
+      nextModelPage: () => modelHasNext && this.setState({ modelPage: s.modelPage + 1 }),
+
+      sortName: () => this.setState({ sortKey: "name", sortDir: s.sortKey === "name" && s.sortDir === "asc" ? "desc" : "asc", modelPage: 0 }),
+      sortInst: () => this.setState({ sortKey: "inst", sortDir: s.sortKey === "inst" && s.sortDir === "asc" ? "desc" : "asc", modelPage: 0 }),
+
+      modelTotal: this.MODELS.length,
+      noSelection: !sel, hasSelection: !!sel,
+      selName: selName, selSub: selSub, selSpec: selSpec,
+
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textFaint + "; margin-bottom:16px;",
+      phIconEl: this.icon("package", 28),
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
+      phSub: "font-size:13px; color:" + t.textFaint + "; max-width:280px; line-height:1.6;",
+
+      detHead: "display:flex; align-items:flex-start; justify-content:space-between; padding:18px 20px 16px; border-bottom:1px solid " + t.border + ";",
+      detTitle: "font-size:19px; font-weight:600; color:" + t.text + ";",
+      detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
+
+      attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
+      attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
+      attrs: attrs,
+
+      subHead: "display:flex; align-items:center; justify-content:space-between; padding:14px 20px 12px;",
+      subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      selInstCount: selInstCount,
+
+      instHeadRow: "display:grid; grid-template-columns:1.2fr 1.2fr 0.9fr 1.1fr 0.6fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
+      instRowsBox: "flex:1; overflow:auto;",
+      instRow: "display:grid; grid-template-columns:1.2fr 1.2fr 0.9fr 1.1fr 0.6fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
+
+      filterCtrlWrap: "position:relative; width:180px; flex:none;",
+      filterCtrlWrapWide: "position:relative; width:100%;",
+      filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      filterSearchIcon: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      filterChevron: "position:absolute; right:8px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      searchIconEl: this.icon("search", 13),
+      chevronIconEl: this.icon("chevronDown", 13),
+      orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
+      onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, instPage: 0 }),
+
+      showInstDialog: !!sel && s.instDialog,
+      openInstDialog: () => this.setState({ instDialog: true }),
+      closeInstDialog: () => this.setState({ instDialog: false }),
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:420px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:#D32F2F;",
+      fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
+      newSerial: s.newSerial, onNewSerial: (e) => this.setState({ newSerial: e.target.value }),
+      orgFormOptions: [{ value: "", label: "미지정", sel: s.newOrg === "" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.newOrg === o }))),
+      onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      instances: instances,
+      serialStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums; white-space:nowrap;",
+      lastSeenStyle: "font-size:13px; color:" + t.textMute + ";",
+      liveIcon: this.icon("monitor", 12),
+      iconBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+      iconBtnDanger: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:#D32F2F; border-radius:4px; cursor:pointer;",
+
+      instRange: instRange,
+      pagerBtnInstPrev: pagerBtn(instHasPrev), pagerBtnInstNext: pagerBtn(instHasNext),
+      prevInstPage: () => instHasPrev && this.setState({ instPage: s.instPage - 1 }),
+      nextInstPage: () => instHasNext && this.setState({ instPage: s.instPage + 1 }),
+    };
+  }
+}
+
+</script>
+</body>
+</html>
