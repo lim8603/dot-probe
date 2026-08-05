@@ -96,16 +96,28 @@ Corresponding Source 를 제공해야 한다. 관제는 이 시장에서 SaaS �
 
 ## Consequences
 
-### 1.0.0 실행 항목 (지금은 하지 않는다)
+### 1.0.0 실행 항목
 
-1. `LICENSE` → AGPL-3.0 전문 · `Cargo.toml` `license = "AGPL-3.0-or-later"` ·
-   `client/package.json` 동일 갱신
-2. 새 공개 리포 생성 — 코드 + 정제 `docs/`, `.cowork/` 제외, 1.0.0 초기 커밋
-3. `COMMERCIAL-LICENSE.md`(또는 `LICENSING.md`) — 상용 문의 창구를 명시. 이것이
-   없으면 이중 라이선스는 화면에 존재하지 않는다
-4. `NOTICE` — 귀속 의무 3건(아래)
-5. **CLA 세팅** — 첫 외부 PR 전 (구체 설정은 아래 §CLA 설정)
-6. 새 리포 README/NOTICE 에 유래 표기 — *originally developed from 2026-03*
+1. ✅ `LICENSE` → AGPL-3.0 전문 · `Cargo.toml` `license = "AGPL-3.0-or-later"` ·
+   `client/package.json` 동일 갱신 — **#139 완료**(워크스페이스 상속으로 in-tree 42
+   크레이트 전건 전파)
+2. ⏸ 새 공개 리포 생성 — 코드 + 정제 `docs/`, `.cowork/` 제외, 1.0.0 초기 커밋
+3. ✅ `COMMERCIAL-LICENSE.md` — 상용 문의 창구를 명시. 이것이 없으면 이중 라이선스는
+   화면에 존재하지 않는다 — **#139 완료**
+4. ✅ `NOTICE` — 귀속 의무(실측 4건) — **#139 완료**
+5. ⏸ **CLA 세팅** — 첫 외부 PR 전 (구체 설정은 아래 §CLA 설정)
+6. ✅ 새 리포 README/NOTICE 에 유래 표기 — *originally developed from 2026-03* —
+   **#139 완료**
+
+**⏸ 2건은 대기 목록에서 뺀다 (Master, 2026-08-06 #140** — *"새 공개 리포는 아직 멀었으니
+대기에서 뺄 것"*). 미룬 것이 아니라 **아직 시작할 수 없는 것**이다: 둘 다 공개 리포를
+전제하고(Free + Private 은 브랜치 보호 403), 공개 시점은 1.0.0 이다. 그래서 이 둘은
+`project_state.md` §다음 시작점의 **행동 항목이 아니라** 여기 ADR 의 트리거 항목으로만
+산다. **트리거 = 1.0.0 공개 결정.** 그때 이 절이 체크리스트가 된다.
+
+⚠ **현행 리포는 지우지 않는다** — 첫 커밋이 입사보다 3.7개월 앞선 것이 Prior IP 의
+증거다(위 §비교표). **[열린 채]** 직무발명 경계 문서화가 공개보다 먼저라는 것이 AI
+의견이고, 이는 Master 판단 사항이다.
 
 ### CLA 설정 — 구체 절차 (Master 지시로 명시)
 

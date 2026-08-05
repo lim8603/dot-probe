@@ -67,3 +67,6 @@ deploy/certs/
 sbom/
 # cargo-cyclonedx 는 각 매니페스트 옆에 떨어뜨린다 — 스크립트가 거두기 전에 죽으면 잔재가 남는다
 *.cdx.json
+
+# 로컬 DB 덤프 — 워크스루 전 백업 등 (#140). 리포에 올리지 않는다.
+.local-backups/
