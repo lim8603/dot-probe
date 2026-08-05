@@ -22,31 +22,16 @@
 
 ## 열린 질문
 
-### 로그인 사용자 역할은 4종이다 — 시안의 `engineer` 는 없는 역할
+### 로그인 사용자 역할 = 4종 (`SOL-USR-007`)
 - **제기:** Master, 2026-08-05 (#139)
-- **역할은 처음부터 넷이고 순서까지 정해져 있다** — `probe_concept_design.md`:
-  역할표(§2.2) · `enum UserRole { Developer, Administrator, Manager, Operator }` ·
-  `users.role` 컬럼 주석 · **요구사항 `SOL-USR-007`** · *"접근 범위: Developer >
-  Administrator > Manager > Operator"*. **`Engineer` 는 어디에도 없다.**
-
-  | | 시안 | 구현·개념설계서 |
-  | --- | --- | --- |
-  | 역할 | `operator` · **`engineer`** · `developer` | `developer` · `administrator` · `manager` · `operator` |
-
-- **고칠 곳은 시안이다.** `AppShell.dc.html` 에서:
+- **역할은 `Developer` · `Administrator` · `Manager` · `Operator` 넷이다**
+  (접근 범위도 이 순서). `AppShell.dc.html` 을 여기에 맞춰 주면 된다:
   1. `role` prop → `'developer' | 'administrator' | 'manager' | 'operator'`
-     (개념설계서 순서 그대로. 기본값은 `engineer` 였으므로 함께 바꿔야 한다)
-  2. 시뮬레이션 섹션 `roles: ["engineer","developer"]` →
-     **`["developer","administrator"]`**
-  3. `simAllowed = role !== "operator"` → 위와 같은 둘로 좁힌다.
-     **지금 식은 `manager` 까지 통과시킨다** — 구현 게이트(`simulation:read`)보다 넓다.
-
-- **구현은 바꿀 것이 없다** — `ui_spec` §7.1 · `rbac.ts` 가 이미 넷이다. 시뮬레이션
-  섹션은 `simulation:read` 로 게이트해 Developer/Administrator 에게 열려 있다.
-  참고로 `administrator` 는 **`solution:promote`(라이브 전환)를 혼자 쥔다**(#092) —
-  3단계 시안에는 그 선을 그을 자리가 없었다.
-
-- **상태:** 미해결 (디자인 회신 대기 — 판단이 아니라 반영 요청이다)
+     (기본값도 함께)
+  2. 시뮬레이션 섹션 `roles` → `["developer","administrator"]`
+  3. `simAllowed` → 같은 둘. 지금 식(`role !== "operator"`)은 `manager` 까지 통과시킨다
+- **구현은 바꿀 것이 없다** (`ui_spec` §7.1 · `rbac.ts`).
+- **상태:** 미해결 (디자인 반영 대기)
 
 ---
 
