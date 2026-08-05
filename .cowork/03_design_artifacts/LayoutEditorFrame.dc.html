@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+@keyframes dcspin { to { transform: rotate(360deg); } }
+</style>
+</helmet>
+<div style="{{ wrap }}">
+
+  <div style="{{ headerBand }}">
+    <span style="{{ solutionName }}">{{ solutionLabel }}</span>
+    <span style="{{ draftChip }}">Draft</span>
+    <span style="{{ headerDivider }}"></span>
+    <span style="{{ pinIconWrap }}">{{ pinIcon }}</span>
+    <span style="{{ pinText }}">{{ bgPinLabel }}</span>
+    <span style="{{ pinCaption }}">읽기 전용</span>
+    <div style="{{ headerSpacer }}"></div>
+    <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+      <span style="{{ rbacCaption }}">{{ lockIconSm }}편집·저장은 solution:write 권한이 필요합니다 (Developer·Administrator)</span>
+    </sc-if>
+    <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+    </sc-if>
+    <sc-if value="{{ isNotReadonly }}" hint-placeholder-val="{{ true }}">
+      <span style="{{ saveStateText }}">{{ saveStateLabel }}</span>
+      <button style="{{ undoBtn }}" title="되돌리기">{{ undoIcon }}</button>
+      <button style="{{ redoBtn }}" title="다시 실행">{{ redoIcon }}</button>
+      <button style="{{ saveBtn }}" disabled="{{ saveDisabled }}">저장</button>
+    </sc-if>
+  </div>
+
+  <div style="{{ bodyRow }}">
+
+    <div style="{{ toolRail }}">
+      <sc-for list="{{ tools }}" as="tl" hint-placeholder-count="9">
+        <div style="{{ tl._wrap }}">
+          <button style="{{ tl._btn }}" onClick="{{ tl._onClick }}" title="{{ tl.tooltip }}" disabled="{{ tl.disabled }}">
+            {{ tl._icon }}
+            <sc-if value="{{ tl.locked }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ tl._lockBadge }}">{{ lockIconTiny }}</span>
+            </sc-if>
+          </button>
+          <span style="{{ tl._keyLabel }}">{{ tl.key }}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="{{ layerPanel }}">
+      <div style="{{ layerSectionHead }}">{{ lockIconSm }}배경 레이어</div>
+      <div style="{{ layerRowLocked }}"><span style="{{ layerEye }}">{{ eyeIcon }}</span><span style="{{ layerLabelMute }}">도면</span></div>
+      <div style="{{ layerRowLocked }}"><span style="{{ layerEye }}">{{ eyeIcon }}</span><span style="{{ layerLabelMute }}">벽·구조물</span></div>
+
+      <div style="{{ layerSectionHead2 }}">오버레이 레이어</div>
+      <div style="{{ layerRowActive }}"><span style="{{ layerEyeActive }}">{{ eyeIcon }}</span><span style="{{ layerLabelActive }}">존</span><span style="{{ layerCount }}">3</span></div>
+      <sc-for list="{{ futureLayers }}" as="fl" hint-placeholder-count="4">
+        <div style="{{ layerRowDisabled }}"><span style="{{ layerEyeDisabled }}">{{ eyeOffIcon }}</span><span style="{{ layerLabelDisabled }}">{{ fl.label }}</span><span style="{{ layerCountDisabled }}">{{ fl.count }}</span></div>
+      </sc-for>
+    </div>
+
+    <div style="{{ canvasWrap }}">
+      <div style="{{ canvasGridBg }}"></div>
+
+      <sc-if value="{{ isConflict }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ conflictBanner }}">
+          <span style="{{ conflictIconWrap }}">{{ alertIcon }}</span>
+          <div style="flex:1; min-width:0;">
+            <div style="{{ conflictTitle }}">다른 사용자가 이 레이아웃을 먼저 저장했습니다</div>
+            <div style="{{ conflictCaption }}">다시 불러오면 편집 중인 변경사항은 초기화됩니다.</div>
+          </div>
+          <button style="{{ conflictBtn }}">최신 내용 다시 불러오기</button>
+        </div>
+      </sc-if>
+
+      <div style="{{ modeCaption }}">{{ modeCaptionText }}</div>
+
+      <svg style="{{ canvasSvg }}" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet">
+        <rect x="40" y="40" width="720" height="520" rx="4" fill="none" stroke="{{ wallStroke }}" stroke-width="2"></rect>
+        <line x1="380" y1="40" x2="380" y2="260" stroke="{{ wallStroke }}" stroke-width="2"></line>
+        <line x1="260" y1="260" x2="760" y2="260" stroke="{{ wallStroke }}" stroke-width="2"></line>
+
+        <sc-for list="{{ zones }}" as="z" hint-placeholder-count="3">
+          <polygon points="{{ z.points }}" fill="{{ z._fill }}" stroke="{{ z._stroke }}" stroke-width="{{ z._sw }}" style="cursor:pointer;" onClick="{{ z._onClick }}"></polygon>
+        </sc-for>
+        <sc-for list="{{ zoneLabels }}" as="zl" hint-placeholder-count="3">
+          <text x="{{ zl.x }}" y="{{ zl.y }}" fill="{{ zl.fg }}" font-size="15" font-weight="700">{{ zl.text }}</text>
+        </sc-for>
+
+        <sc-if value="{{ showVertexHandles }}" hint-placeholder-val="{{ false }}">
+          <sc-for list="{{ vertexHandles }}" as="vh" hint-placeholder-count="6">
+            <rect x="{{ vh.x }}" y="{{ vh.y }}" width="10" height="10" fill="{{ vh._fill }}" stroke="{{ vh._stroke }}" stroke-width="1.5"></rect>
+          </sc-for>
+        </sc-if>
+
+        <sc-if value="{{ isVertexDrag }}" hint-placeholder-val="{{ false }}">
+          <line x1="0" y1="{{ snapY }}" x2="800" y2="{{ snapY }}" stroke="{{ snapColor }}" stroke-width="1.5" stroke-dasharray="6,5"></line>
+          <line x1="{{ snapX }}" y1="0" x2="{{ snapX }}" y2="600" stroke="{{ snapColor }}" stroke-width="1.5" stroke-dasharray="6,5"></line>
+          <circle cx="{{ snapX }}" cy="{{ snapY }}" r="9" fill="none" stroke="{{ snapColor }}" stroke-width="2.5"></circle>
+        </sc-if>
+
+        <sc-if value="{{ isDrawing }}" hint-placeholder-val="{{ false }}">
+          <polyline points="{{ drawPoints }}" fill="{{ drawFill }}" stroke="{{ drawColor }}" stroke-width="2.5" stroke-dasharray="6,4"></polyline>
+          <line x1="{{ drawLastX }}" y1="{{ drawLastY }}" x2="{{ cursorX }}" y2="{{ cursorY }}" stroke="{{ drawColor }}" stroke-width="2" stroke-dasharray="3,4"></line>
+          <sc-for list="{{ drawVertices }}" as="dv" hint-placeholder-count="3">
+            <circle cx="{{ dv.x }}" cy="{{ dv.y }}" r="5" fill="{{ drawColor }}"></circle>
+          </sc-for>
+          <circle cx="{{ cursorX }}" cy="{{ cursorY }}" r="4" fill="none" stroke="{{ drawColor }}" stroke-width="2"></circle>
+        </sc-if>
+      </svg>
+
+      <div style="{{ minimap }}">
+        <div style="{{ minimapInner }}">
+          <div style="{{ minimapViewport }}"></div>
+        </div>
+        <span style="{{ minimapLabel }}">전체 도면</span>
+      </div>
+    </div>
+
+    <div style="{{ propPanel }}">
+      <div style="{{ propHead }}">속성</div>
+
+      <sc-if value="{{ showEmptyProp }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ emptyPropBox }}">
+          <span style="{{ emptyPropIconWrap }}">{{ layersIcon }}</span>
+          <div style="{{ emptyPropText }}">객체를 선택하거나 도구를 선택해 그리기를 시작하세요</div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ showZoneProp }}" hint-placeholder-val="{{ true }}">
+        <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ rbacInlineCaption }}">{{ lockIconSm }}편집 권한이 없습니다 (solution:write 필요)</div>
+        </sc-if>
+        <div style="{{ propField }}">
+          <label style="{{ propLabel }}">이름</label>
+          <input style="{{ propInput }}" value="{{ selZoneName }}" disabled="{{ isReadonly }}"></input>
+        </div>
+        <div style="{{ propField }}">
+          <label style="{{ propLabel }}">분류 (taxonomy)</label>
+          <select style="{{ propSelect }}" value="{{ selZoneTaxonomy }}" disabled="{{ isReadonly }}">
+            <option value="work">작업존</option>
+            <option value="route">통행존</option>
+            <option value="restricted">금지존</option>
+            <option value="charge">충전존</option>
+            <option value="wait">대기존</option>
+            <option value="safety">안전존</option>
+          </select>
+        </div>
+        <div style="{{ propRowReadout }}">
+          <label style="{{ propLabel }}">면적</label>
+          <span style="{{ readoutValue }}">{{ selZoneArea }}</span>
+        </div>
+        <div style="{{ propRowReadout }}">
+          <label style="{{ propLabel }}">정점 수</label>
+          <span style="{{ readoutValue }}">{{ selZoneVertexCount }}</span>
+        </div>
+        <button style="{{ deleteZoneBtn }}" disabled="{{ isReadonly }}">{{ trashIcon }}존 삭제</button>
+      </sc-if>
+    </div>
+  </div>
+
+  <div style="{{ statusBar }}">
+    <span style="{{ statusItem }}">{{ coordText }}</span>
+    <span style="{{ statusDivider }}">·</span>
+    <span style="{{ statusItem }}">줌 1:200</span>
+    <span style="{{ statusDivider }}">·</span>
+    <span style="{{ statusItem }}">{{ selectionSummary }}</span>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:820},&quot;tool&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;select&quot;,&quot;options&quot;:[&quot;select&quot;,&quot;zone&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;selected&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;drawing&quot;,&quot;selected&quot;,&quot;vertex-drag&quot;,&quot;readonly&quot;,&quot;conflict&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dirty&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      headBg: "#1a1a1a", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#242424",
+      success: "#66BB6A", warn: "#FFB74D", error: "#EF5350", purple: "#BA68C8", secondary: "#26A69A",
+      mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)", wallStroke: "#555",
+      warnBg: "#2a2114", warnBorder: "#5c4a26", warnText: "#f5f5f5", warnBody: "#d7b98c",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      success: "#2E7D32", warn: "#EF6C00", error: "#D32F2F", purple: "#8E24AA", secondary: "#00897B",
+      mapBg: "#eef1f4", mapLine: "rgba(0,0,0,.05)", wallStroke: "#9aa5af",
+      warnBg: "#FFF4E5", warnBorder: "#f3ddb9", warnText: "#212121", warnBody: "#8a6533",
+    };
+  }
+
+  icon(name, size, sw) {
+    const s = size || 16;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    switch (name) {
+      case "pin": return svg([p("M12 17v5", "a"), p("M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 .29-.7l1.42-1.42A1 1 0 0 0 16 3H8a1 1 0 0 0-.71 1.88l1.42 1.42a1 1 0 0 1 .29.7z", "a")]);
+      case "lock": return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+      case "cursor": return svg([p("M3 3l7.07 16.97 2.51-7.39 7.39-2.51z", "a")]);
+      case "zone": return svg([p("M4 6l7-3 4 2 5-2v14l-5 2-4-2-7 3z", "a"), p("M11 3v14", "b"), p("M15 5v14", "c")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "c")]);
+      case "node": return svg([c(12, 12, 6, "a")]);
+      case "link": return svg([p("M9 12h6", "a"), c(6, 12, 3, "b"), c(18, 12, 3, "c")]);
+      case "anchor": return svg([c(12, 5, 3, "a"), p("M12 8v13", "b"), p("M5 13a7 7 0 0 0 14 0", "c")]);
+      case "equipment": return svg([rc(4, 4, 16, 16, 3, "a"), p("M9 4V2M15 4V2M9 22v-2M15 22v-2M4 9H2M4 15H2M22 9h-2M22 15h-2", "b")]);
+      case "coordinate": return svg([c(12, 12, 8, "a"), p("M12 4v4", "b"), p("M12 16v4", "c"), p("M4 12h4", "d"), p("M16 12h4", "e")]);
+      case "measure": return svg([rc(3, 8, 18, 8, 1, "a"), p("M7 8v3", "b"), p("M11 8v3", "c"), p("M15 8v3", "d"), p("M19 8v3", "e")]);
+      case "eye": return svg([p("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z", "a"), c(12, 12, 3, "b")]);
+      case "eye-off": return svg([p("M3 3l18 18", "a"), p("M10.58 10.58a2 2 0 0 0 2.83 2.83", "b"), p("M9.88 5.09A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-3.17 4.24M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.24-.94", "c")]);
+      case "undo": return svg([p("M9 14 4 9l5-5", "a"), p("M4 9h11a5 5 0 0 1 0 10h-1", "b")]);
+      case "redo": return svg([p("M15 14l5-5-5-5", "a"), p("M20 9H9a5 5 0 0 0 0 10h1", "b")]);
+      case "alert": return svg([p("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+      case "layers": return svg([p("m12 2 9 5-9 5-9-5 9-5Z", "a"), p("m3 12 9 5 9-5", "b")]);
+      default: return svg([]);
+    }
+  }
+
+  taxonomyMeta(t) {
+    return {
+      work: { label: "작업존", fg: t.primary },
+      route: { label: "통행존", fg: t.secondary },
+      restricted: { label: "금지존", fg: t.error },
+      charge: { label: "충전존", fg: t.warn },
+      wait: { label: "대기존", fg: t.purple },
+      safety: { label: "안전존", fg: t.success },
+    };
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const dark = !!this.props.dark;
+    const tool = this.props.tool ?? "select";
+    const state = this.props.state ?? "selected";
+    const dirty = this.props.dirty ?? true;
+
+    const isIdle = state === "idle";
+    const isDrawing = state === "drawing";
+    const isSelected = state === "selected";
+    const isVertexDrag = state === "vertex-drag";
+    const isReadonly = state === "readonly";
+    const isConflict = state === "conflict";
+    const hasSelection = isSelected || isVertexDrag || isConflict || isReadonly;
+
+    const tax = this.taxonomyMeta(t);
+    const ZONES = [
+      { id: "z1", key: "work", name: "픽존 A", points: "100,90 220,80 260,150 230,230 120,240 80,160", labelX: 130, labelY: 165, vcount: 6, area: "124.5 ㎡" },
+      { id: "z2", key: "route", name: "통로 1", points: "320,60 700,60 700,120 320,120", labelX: 460, labelY: 95, vcount: 4, area: "212.0 ㎡" },
+      { id: "z3", key: "restricted", name: "적재 금지구역", points: "500,300 680,300 680,420 500,420", labelX: 508, labelY: 365, vcount: 4, area: "216.0 ㎡" },
+    ];
+
+    const toolRailFmt = (key, iconName, shortcut, label, alwaysActive) => {
+      const lockedByReadonly = isReadonly && key !== "select";
+      const disabled = lockedByReadonly || (!alwaysActive);
+      const active = !lockedByReadonly && alwaysActive && tool === key;
+      return {
+        key: shortcut,
+        tooltip: lockedByReadonly ? label + " — 편집 권한 필요" : (alwaysActive ? label : label + " — 후속 제공"),
+        disabled: disabled,
+        locked: lockedByReadonly || !alwaysActive,
+        _icon: this.icon(iconName, 18),
+        _onClick: alwaysActive && !lockedByReadonly ? (() => {}) : undefined,
+        _wrap: "display:flex; flex-direction:column; align-items:center; gap:2px;",
+        _btn: "position:relative; width:40px; height:40px; display:flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid " + (active ? t.primary : "transparent") + "; background:" + (active ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + "; color:" + (disabled ? t.textFaint : (active ? t.primary : t.textMute)) + "; cursor:" + (disabled ? "not-allowed" : "pointer") + "; opacity:" + (disabled ? ".5" : "1") + ";",
+        _lockBadge: "position:absolute; bottom:-2px; right:-2px; width:13px; height:13px; border-radius:50%; background:" + t.paper + "; color:" + t.textFaint + "; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + ";",
+        _keyLabel: "font-size:9px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+      };
+    };
+
+    const tools = [
+      toolRailFmt("select", "cursor", "V", "선택", true),
+      toolRailFmt("zone", "zone", "Z", "존 그리기", true),
+      toolRailFmt("delete", "trash", "Del", "삭제", true),
+      toolRailFmt("node", "node", "N", "노드", false),
+      toolRailFmt("link", "link", "L", "링크", false),
+      toolRailFmt("anchor", "anchor", "A", "앵커", false),
+      toolRailFmt("equipment", "equipment", "E", "설비", false),
+      toolRailFmt("coordinate", "coordinate", "C", "좌표계", false),
+      toolRailFmt("measure", "measure", "M", "측정", false),
+    ];
+
+    const zones = ZONES.map(z => {
+      const meta = tax[z.key];
+      const selected = hasSelection && z.id === "z1";
+      return {
+        points: z.points,
+        _fill: meta.fg + (dark ? "29" : "1f"),
+        _stroke: selected ? t.primary : meta.fg,
+        _sw: selected ? 3.5 : 2.5,
+        _onClick: () => {},
+      };
+    });
+    const zoneLabels = ZONES.map(z => ({ x: z.labelX, y: z.labelY, fg: tax[z.key].fg, text: z.name }));
+
+    const sel = ZONES[0];
+    const showVertexHandles = isSelected || isVertexDrag || isConflict || isReadonly;
+    const vertexHandles = (() => {
+      const pts = sel.points.split(" ").map(pair => pair.split(",").map(Number));
+      return pts.map((pt, i) => {
+        const dragging = isVertexDrag && i === 1;
+        return { x: pt[0] - 5, y: pt[1] - 5, _fill: dragging ? t.primary : t.paper, _stroke: t.primary };
+      });
+    })();
+
+    const drawVerticesRaw = [[420, 380], [560, 370], [590, 460]];
+    const drawColor = t.primary;
+
+    return {
+      wrap: "display:flex; flex-direction:column; width:100%; height:820px; box-sizing:border-box; background:" + t.pageBg + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; overflow:hidden;",
+
+      headerBand: "flex:none; display:flex; align-items:center; gap:10px; padding:0 20px; height:56px; background:" + t.paper + "; border-bottom:1px solid " + t.border + "; flex-wrap:wrap;",
+      solutionName: "font-size:14.5px; font-weight:700; color:" + t.text + "; white-space:nowrap;",
+      solutionLabel: "1층 피킹 라인",
+      draftChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      headerDivider: "width:1px; height:20px; background:" + t.border + ";",
+      pinIconWrap: "display:flex; color:" + t.textFaint + ";",
+      pinIcon: this.icon("pin", 14),
+      pinText: "font-size:13px; font-weight:500; color:" + t.textMute + "; white-space:nowrap;",
+      bgPinLabel: "배경 B동-1층 v3 @a1b2c3d4",
+      pinCaption: "font-size:11.5px; color:" + t.textFaint + "; padding:1px 7px; border:1px solid " + t.borderSoft + "; border-radius:9px; white-space:nowrap;",
+      headerSpacer: "flex:1;",
+
+      isReadonly: isReadonly, isNotReadonly: !isReadonly,
+      rbacCaption: "display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:" + t.textFaint + "; white-space:nowrap;",
+      lockIconSm: this.icon("lock", 12),
+
+      saveStateText: "font-size:12.5px; color:" + (dirty ? t.warn : t.textFaint) + "; font-weight:600; white-space:nowrap;",
+      saveStateLabel: dirty ? "변경사항 있음" : "저장됨",
+      undoBtn: "width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
+      redoBtn: "width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
+      undoIcon: this.icon("undo", 15),
+      redoIcon: this.icon("redo", 15),
+      saveBtn: "height:32px; padding:0 16px; border-radius:6px; border:none; font:inherit; font-size:13px; font-weight:700; background:" + (dirty ? t.primary : t.chipBg) + "; color:" + (dirty ? "#fff" : t.textFaint) + "; cursor:" + (dirty ? "pointer" : "default") + ";",
+      saveDisabled: !dirty,
+
+      bodyRow: "flex:1; min-height:0; display:flex;",
+
+      toolRail: "flex:none; width:60px; display:flex; flex-direction:column; align-items:center; gap:8px; padding:14px 0; background:" + t.paper + "; border-right:1px solid " + t.border + ";",
+      tools: tools,
+      lockIconTiny: this.icon("lock", 8),
+
+      layerPanel: "flex:none; width:220px; display:flex; flex-direction:column; gap:2px; padding:16px 14px; background:" + t.paper + "; border-right:1px solid " + t.border + "; overflow-y:auto;",
+      layerSectionHead: "display:flex; align-items:center; gap:6px; font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px;",
+      layerSectionHead2: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; margin:16px 0 6px;",
+      layerRowLocked: "display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:6px; opacity:.7;",
+      layerEye: "display:flex; color:" + t.textFaint + ";",
+      layerLabelMute: "flex:1; font-size:13px; color:" + t.textMute + ";",
+      layerRowActive: "display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:6px; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") + ";",
+      layerEyeActive: "display:flex; color:" + t.primary + ";",
+      layerLabelActive: "flex:1; font-size:13px; font-weight:600; color:" + t.text + ";",
+      layerCount: "font-size:11.5px; font-weight:700; color:" + t.primary + "; font-variant-numeric:tabular-nums;",
+      futureLayers: [
+        { label: "노드", count: "0" }, { label: "링크", count: "0" }, { label: "앵커", count: "0" }, { label: "설비", count: "0" },
+      ],
+      layerRowDisabled: "display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:6px; opacity:.45;",
+      layerEyeDisabled: "display:flex; color:" + t.textFaint + ";",
+      layerLabelDisabled: "flex:1; font-size:13px; color:" + t.textFaint + ";",
+      layerCountDisabled: "font-size:11.5px; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+      eyeIcon: this.icon("eye", 15),
+      eyeOffIcon: this.icon("eye-off", 15),
+
+      canvasWrap: "flex:1; min-width:0; position:relative; overflow:hidden; background:" + t.mapBg + ";",
+      canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:28px 28px;",
+      canvasSvg: "position:relative; z-index:1; width:100%; height:100%; display:block;",
+      wallStroke: t.wallStroke,
+      zones: zones, zoneLabels: zoneLabels,
+
+      showVertexHandles: showVertexHandles,
+      vertexHandles: vertexHandles.map(v => ({ x: v.x, y: v.y, _fill: v._fill, _stroke: v._stroke })),
+
+      isVertexDrag: isVertexDrag,
+      snapX: 220, snapY: 80, snapColor: t.primary,
+
+      isDrawing: isDrawing,
+      drawPoints: drawVerticesRaw.map(p => p[0] + "," + p[1]).join(" "),
+      drawFill: dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.06)",
+      drawColor: drawColor,
+      drawLastX: drawVerticesRaw[drawVerticesRaw.length - 1][0],
+      drawLastY: drawVerticesRaw[drawVerticesRaw.length - 1][1],
+      cursorX: 480, cursorY: 500,
+      drawVertices: drawVerticesRaw.map(p => ({ x: p[0], y: p[1] })),
+
+      isConflict: isConflict,
+      conflictBanner: "position:absolute; top:14px; left:14px; right:14px; z-index:3; display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border-radius:8px; background:" + t.warnBg + "; border:1px solid " + t.warnBorder + "; box-shadow:0 6px 20px rgba(0,0,0,.18);",
+      conflictIconWrap: "display:flex; color:" + t.warn + "; margin-top:1px;",
+      alertIcon: this.icon("alert", 17),
+      conflictTitle: "font-size:13.5px; font-weight:600; color:" + t.warnText + "; line-height:1.45;",
+      conflictCaption: "font-size:12px; color:" + t.warnBody + "; margin-top:3px;",
+      conflictBtn: "flex:none; align-self:center; white-space:nowrap; height:30px; padding:0 12px; border-radius:4px; border:1px solid " + t.warnBorder + "; background:transparent; color:" + t.warnText + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+
+      modeCaption: "position:absolute; top:14px; left:14px; z-index:2; font-size:11.5px; font-weight:600; color:" + t.textFaint + "; background:" + (dark ? "rgba(0,0,0,.4)" : "rgba(255,255,255,.85)") + "; padding:5px 10px; border-radius:6px;" + (isConflict ? " display:none;" : ""),
+      modeCaptionText: isDrawing ? "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소" : (tool === "zone" ? "클릭하여 존 그리기 시작" : "배경 B동-1층 v3 위 오버레이 편집"),
+
+      minimap: "position:absolute; left:14px; bottom:14px; z-index:2; width:150px; padding:6px; border-radius:8px; background:" + (dark ? "rgba(20,20,20,.85)" : "rgba(255,255,255,.9)") + "; border:1px solid " + t.border + "; box-shadow:0 4px 14px rgba(0,0,0,.18);",
+      minimapInner: "position:relative; width:100%; height:96px; border-radius:4px; background:" + t.mapBg + "; border:1px solid " + t.border + "; overflow:hidden;",
+      minimapViewport: "position:absolute; left:28%; top:15%; width:46%; height:55%; border:1.5px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.08)") + ";",
+      minimapLabel: "display:block; margin-top:4px; font-size:10px; color:" + t.textFaint + "; text-align:center;",
+
+      propPanel: "flex:none; width:300px; display:flex; flex-direction:column; gap:12px; padding:18px; background:" + t.paper + "; border-left:1px solid " + t.border + "; overflow-y:auto;",
+      propHead: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+
+      showEmptyProp: isIdle || isDrawing,
+      emptyPropBox: "display:flex; flex-direction:column; align-items:center; gap:10px; padding:36px 16px; border:1px dashed " + t.border + "; border-radius:8px; text-align:center;",
+      emptyPropIconWrap: "color:" + t.textFaint + "; display:flex;",
+      layersIcon: this.icon("layers", 24),
+      emptyPropText: "font-size:12.5px; line-height:1.6; color:" + t.textFaint + ";",
+
+      showZoneProp: hasSelection,
+      rbacInlineCaption: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 10px; margin-bottom:2px;",
+      propField: "display:flex; flex-direction:column; gap:5px;",
+      propLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + ";",
+      propInput: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
+      propSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
+      selZoneName: sel.name, selZoneTaxonomy: "work",
+      propRowReadout: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border-radius:6px; background:" + t.headBg + ";" + (isVertexDrag ? " outline:1.5px solid " + t.primary + ";" : ""),
+      readoutValue: "font-size:13px; font-weight:600; color:" + t.text + ";",
+      selZoneArea: sel.area, selZoneVertexCount: sel.vcount,
+      deleteZoneBtn: "display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; border-radius:6px; border:1px solid " + (isReadonly ? t.border : t.error) + "; background:transparent; color:" + (isReadonly ? t.textFaint : t.error) + "; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; margin-top:4px;",
+      trashIcon: this.icon("trash", 14),
+
+      statusBar: "flex:none; display:flex; align-items:center; gap:10px; height:30px; padding:0 16px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; font-size:11.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      statusItem: "white-space:nowrap;",
+      statusDivider: "color:" + t.textFaint + ";",
+      coordText: isDrawing ? "x: 200.00, y: 208.33 (m)" : "x: 142.30, y: 88.75 (m)",
+      selectionSummary: hasSelection ? ("선택: 존 \"" + sel.name + "\" (정점 " + sel.vcount + ")" + (isReadonly ? " · 읽기전용" : "")) : (isDrawing ? "선택: 없음 · 정점 3개 입력 중" : "선택: 없음"),
+    };
+  }
+}
+
+</script>
+</body>
+</html>
