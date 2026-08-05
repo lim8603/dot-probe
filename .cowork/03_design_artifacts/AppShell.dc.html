@@ -41,7 +41,7 @@
     <div style="{{ body }}">
 
       <!-- SIDE NAV -->
-      <div style="{{ sideNav }}">
+      <div style="{{ sideNav }}" data-nav-rail="true">
         <div style="{{ navFooter }}">
           <span style="{{ toggleBtnStyle }}" onClick="{{ toggleNavCollapsed }}" title="{{ navToggleTitle }}">{{ collapseIconEl }}</span>
           <sc-if value="{{ showNavExtras }}" hint-placeholder-val="{{ true }}">
@@ -53,13 +53,20 @@
           <sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
             <div style="{{ groupLabel }}">{{ g.label }}</div>
             <sc-for list="{{ g.items }}" as="it" hint-placeholder-count="3">
-              <div style="{{ it._style }}" onClick="{{ it._onClick }}" title="{{ it.label }}">
+              <div style="{{ it._style }}" onClick="{{ it._onClick }}" title="{{ it._nativeTitle }}" aria-label="{{ it.label }}" onMouseEnter="{{ it._onEnter }}" onMouseLeave="{{ it._onLeave }}" onFocus="{{ it._onEnter }}" onBlur="{{ it._onLeave }}">
                 <span style="{{ it._iconStyle }}">{{ it._iconEl }}</span>
                 <span style="{{ it._labelStyle }}">{{ it.label }}</span>
               </div>
             </sc-for>
           </sc-for>
         </div>
+        <sc-if value="{{ navTipShow }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ navTipStyle }}">
+            <span style="{{ navTipArrow }}"></span>
+            <span style="{{ navTipSectionStyle }}">{{ navTipSection }}</span>
+            <span style="{{ navTipLabelStyle }}">{{ navTipLabel }}</span>
+          </div>
+        </sc-if>
       </div>
 
       <!-- MAIN -->
@@ -580,8 +587,8 @@ class Component extends DCLogic {
       // 시뮬레이터 제어는 운영·솔루션 라이프사이클·기준정보 어디에도 속하지 않는다 → 독립 섹션.
       // Engineer/Developer 축 — Operator 에게는 이 섹션이 보이지 않는다.
       { label: "시뮬레이션", roles: ["engineer", "developer"], items: [
-        { key: "ordersim", label: "가상 오더", icon: "bolt", view: "ordersim" },
-        { key: "robotsim", label: "가상 로봇", icon: "sensors", view: "robotsim" },
+        { key: "ordersim", label: "가상 주문", icon: "bolt", view: "ordersim" },
+        { key: "robotsim", label: "가상 로봇", icon: "navigation", view: "robotsim" },
         { key: "envsim", label: "가상 환경", icon: "globe", view: "envsim" },
       ]},
       { label: "기준정보", items: [
@@ -643,12 +650,12 @@ class Component extends DCLogic {
     this.FEED = [
       { type: "alarm", time: "14:52", title: "R-033 연결 끊김", sub: "회랑 · 통신 두절", level: "error", alarmId: "al1" },
       { type: "alarm", time: "14:47", title: "R-041 배터리 부족", sub: "18% 이하로 감소", level: "warning", alarmId: "al2" },
-      { type: "order", time: "14:41", title: "Transport 오더 접수", sub: "미배정 · P3", orderStatus: "Created" },
-      { type: "order", time: "14:30", title: "Move 오더 접수", sub: "배정 대기중 · P2", orderStatus: "Pending" },
+      { type: "order", time: "14:41", title: "Transport 주문 접수", sub: "미배정 · P3", orderStatus: "Created" },
+      { type: "order", time: "14:30", title: "Move 주문 접수", sub: "배정 대기중 · P2", orderStatus: "Pending" },
       { type: "alarm", time: "14:20", title: "1층 피킹 솔루션 재시작 완료", sub: "시스템 알림", level: "info", alarmId: "al3" },
-      { type: "mission", time: "14:20", title: "Pick 미션 예상완료", sub: "InProgress · P1", missionStatus: "InProgress" },
-      { type: "order", time: "14:12", title: "Work 오더 접수", sub: "InProgress · P1 · 예상완료 14:47", orderStatus: "InProgress" },
-      { type: "mission", time: "14:05", title: "Charge 미션 접수", sub: "대기중 · P4", missionStatus: "Created" },
+      { type: "mission", time: "14:20", title: "Pick 임무 예상완료", sub: "InProgress · P1", missionStatus: "InProgress" },
+      { type: "order", time: "14:12", title: "Work 주문 접수", sub: "InProgress · P1 · 예상완료 14:47", orderStatus: "InProgress" },
+      { type: "mission", time: "14:05", title: "Charge 임무 접수", sub: "대기중 · P4", missionStatus: "Created" },
     ];
     // index-aligned with ROBOTS_LIVE
     // h = 헤딩(도, 0 = 위쪽/북, 시계방향). 경로가 있는 로봇은 계획 경로에서 자동 계산
@@ -662,12 +669,12 @@ class Component extends DCLogic {
     this.REWIND_BASE = 53100;   // 14:45:00 = 창 시작
     this.REWIND_WINDOW = 600;   // 10분 창
     this.REWIND_EVENTS = [
-      { t: 62, kind: "미션 시작", robot: "R-021", detail: "Pick 미션 · ZA → ZB", level: "info" },
+      { t: 62, kind: "임무 시작", robot: "R-021", detail: "Pick 임무 · ZA → ZB", level: "info" },
       { t: 150, kind: "충전 시작", robot: "R-018", detail: "충전기 C1 점유", level: "info" },
-      { t: 255, kind: "미션 완료", robot: "R-014", detail: "Transport 미션", level: "success" },
-      { t: 340, kind: "오더 배정", robot: "R-022", detail: "Move 오더 · P2", level: "info" },
+      { t: 255, kind: "임무 완료", robot: "R-014", detail: "Transport 임무", level: "success" },
+      { t: 340, kind: "주문 배정", robot: "R-022", detail: "Move 주문 · P2", level: "info" },
       { t: 415, kind: "연결 끊김", robot: "R-033", detail: "통신 두절 · 알람", level: "error" },
-      { t: 490, kind: "미션 시작", robot: "R-014", detail: "Transport 미션 · ZB", level: "info" },
+      { t: 490, kind: "임무 시작", robot: "R-014", detail: "Transport 임무 · ZB", level: "info" },
       { t: 560, kind: "충전 시작", robot: "R-041", detail: "충전기 C3 점유", level: "info" },
     ];
     this.LAYER_DEFS = [
@@ -792,15 +799,10 @@ class Component extends DCLogic {
       case "check": return svg([p("M20 6 9 17l-5-5", "a")]);
       case "users": return svg([c(9, 7, 4, "a"), p("M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1", "b"), p("M16 3.13a4 4 0 0 1 0 7.75", "c")]);
       case "bot": return svg([p("M12 8V4H8", "a"), rc(4, 8, 16, 12, 2, "b"), p("M2 14h2", "c"), p("M20 14h2", "d"), p("M15 13v2", "e"), p("M9 13v2", "f")]);
-      // 가상 로봇 — Material Sensors. 중심 개체가 양쪽으로 신호를 흘리는 형태로,
-      // 기준정보 「로봇」의 bot(사각 머리)과 실루엣이 갈린다.
-      case "sensors": return svg([
-        c(12, 12, 2, "a"),
-        p("M15.7 8.3a5.2 5.2 0 0 1 0 7.4", "b"),
-        p("M8.3 15.7a5.2 5.2 0 0 1 0-7.4", "c"),
-        p("M18.7 5.3a9.4 9.4 0 0 1 0 13.4", "d"),
-        p("M5.3 18.7a9.4 9.4 0 0 1 0-13.4", "e"),
-      ]);
+      // 가상 로봇 — Material Navigation(채움). 관제 맵의 로봇 헤딩 화살촉(navArrow)과
+      // 동일 path — 「로봇 개체」라는 뜻이 맵과 메뉴에서 진짜 같은 도형으로 읽힌다.
+      // 기준정보 「로봇」(bot)과는 실루엣이 갈린다.
+      case "navigation": return svg([p("M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z", "a")]);
       case "wrench": return svg([p("M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z", "a")]);
       case "package": return svg([p("M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z", "a"), p("M3.3 7 12 12l8.7-5", "b"), p("M12 22V12", "c")]);
       case "layers": return svg([p("m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "a"), p("m6.08 9.5-3.48 1.59a1 1 0 0 0 0 1.81l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.82L17.92 9.5", "b")]);
@@ -926,9 +928,21 @@ class Component extends DCLogic {
           _iconEl: this.iconEl(it.icon, 18),
           _labelStyle: navLabelStyle,
           _onClick: () => this.navigateTo(it.view),
+          // 접힌 상태에서만 툴팁 — 네이티브 title 은 테마를 못 따라가므로 비우고 직접 그린다.
+          _nativeTitle: navCollapsed ? "" : it.label,
+          _onEnter: (e) => {
+            if (!navCollapsed) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            // 행은 레일 안쪽에 8px 들여쓰기돼 있다 → 툴팁은 레일 바깥 경계에 붙인다.
+            const rail = e.currentTarget.closest("[data-nav-rail]");
+            const railRight = rail ? rail.getBoundingClientRect().right : r.right;
+            this.setState({ navTip: { label: it.label, section: g.label, top: Math.round(r.top + r.height / 2), left: Math.round(railRight + 10) } });
+          },
+          _onLeave: () => { if (this.state.navTip) this.setState({ navTip: null }); },
         };
       }),
     }));
+    const navTip = navCollapsed ? s.navTip : null;
 
     const wired = ["control", "rules", "analytics", "manage", "compare", "promote", "deploy", "ordersim", "robotsim", "org", "users", "maps", "robots", "equip", "payload", "worksheet", "tasktemplate", "sw"];
 
@@ -994,7 +1008,7 @@ class Component extends DCLogic {
     const unreadDotStyle = "width:6px; height:6px; border-radius:50%; background:" + t.error + "; flex:none; display:inline-block;";
 
     const FEED_CHIPS = [
-      { key: "all", label: "전체" }, { key: "order", label: "오더" }, { key: "mission", label: "미션" },
+      { key: "all", label: "전체" }, { key: "order", label: "주문" }, { key: "mission", label: "임무" },
       { key: "robot", label: "로봇" }, { key: "alarm", label: "알람" },
     ];
     const chipBase = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; background:transparent; border:1px solid " + t.border + "; cursor:pointer; white-space:nowrap;";
@@ -1018,8 +1032,8 @@ class Component extends DCLogic {
     let statsItems = [];
     if (s.feedFilter === "all") {
       statsItems = [
-        { label: "오더", value: this.ORDERS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "order", statusFilter: null }), _active: false },
-        { label: "미션", value: this.MISSIONS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "mission", statusFilter: null }), _active: false },
+        { label: "주문", value: this.ORDERS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "order", statusFilter: null }), _active: false },
+        { label: "임무", value: this.MISSIONS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "mission", statusFilter: null }), _active: false },
         { label: "로봇", value: robotsFrame.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "robot", statusFilter: null }), _active: false },
         { label: "알람", value: this.ALARMS.length, _color: t.error, _onClick: () => this.setState({ feedFilter: "alarm", statusFilter: null }), _active: false },
       ];
@@ -1085,15 +1099,15 @@ class Component extends DCLogic {
     }));
 
     // control bar (contextual add / bulk actions)
-    const CONTROL_LABEL = { all: "새 항목 추가", order: "오더 추가", mission: "미션 추가", robot: "로봇 등록", alarm: "모두 읽음" };
+    const CONTROL_LABEL = { all: "새 항목 추가", order: "주문 추가", mission: "임무 추가", robot: "로봇 등록", alarm: "모두 읽음" };
     const controlPrimaryIcon = s.feedFilter === "alarm" ? this.iconEl("check", 15) : this.iconEl("plus", 15);
     const controlPrimaryClick = s.feedFilter === "alarm" ? () => this.markAllAlarmsRead() : () => {};
     const controlPrimaryLabel = CONTROL_LABEL[s.feedFilter] || CONTROL_LABEL.all;
     // 더보기(⋯) — 탭 문맥에 따라 항목이 달라지는 메뉴. 항목 문구는 미확정(자리만 잡음).
     const MORE_MENUS = {
       all: [{ label: "피드 내보내기" }, { label: "표시 항목 설정" }, { label: "모두 읽음 처리" }],
-      order: [{ label: "오더 일괄 배정" }, { label: "우선순위 재정렬" }, { label: "목록 내보내기" }],
-      mission: [{ label: "미션 일괄 취소", danger: true }, { label: "재시도" }, { label: "목록 내보내기" }],
+      order: [{ label: "주문 일괄 배정" }, { label: "우선순위 재정렬" }, { label: "목록 내보내기" }],
+      mission: [{ label: "임무 일괄 취소", danger: true }, { label: "재시도" }, { label: "목록 내보내기" }],
       robot: [{ label: "선택 로봇 일괄 정지", danger: true }, { label: "충전 도크 복귀 지시" }, { label: "로봇 목록 내보내기" }],
       alarm: [{ label: "모두 읽음 처리" }, { label: "알람 일괄 삭제", danger: true }, { label: "알람 내보내기" }],
     };
@@ -1329,7 +1343,7 @@ class Component extends DCLogic {
       { label: "가동률", value: util, unit: "%", sub: rfWorking + "/" + rfTotal + "대 이동중", col: t.primary, bar: util },
       { label: "최저 배터리", value: minBat.battery, unit: "%", sub: minBat.id, col: batteryColor(minBat.battery), bar: minBat.battery, icon: "battery" },
       { label: "정지 중", value: stalledList.length, unit: "대", sub: stalledList.length ? stalledList.map(r => r.id).join(" ") + " · 속도 0" : "스톨 없음", col: stalledList.length ? warn : t.textMute, icon: stalledList.length ? "alert-triangle" : null },
-      { label: "미션 진척", value: mPct, unit: "%", sub: mDone + "/" + mTotal + " 태스크", col: t.secondary, bar: mPct },
+      { label: "임무 진척", value: mPct, unit: "%", sub: mDone + "/" + mTotal + " 태스크", col: t.secondary, bar: mPct },
     ];
     const kpiCells = kpiDefs.map((k, i) => ({
       label: k.label, value: k.value, unit: k.unit, sub: k.sub,
@@ -1410,6 +1424,15 @@ class Component extends DCLogic {
       collapseIconEl: this.iconEl("sidebar-toggle", 17),
       toggleNavCollapsed: () => this.setState(p => ({ navCollapsed: !p.navCollapsed })),
       navToggleTitle: navCollapsed ? "메뉴 펼치기" : "메뉴 접기",
+
+      // 접힌 사이드바 툴팁 — 섹션 헤더가 사라지므로 섹션 이름을 함께 얹는다.
+      navTipShow: !!navTip,
+      navTipLabel: navTip ? navTip.label : "",
+      navTipSection: navTip ? navTip.section : "",
+      navTipStyle: "position:fixed; z-index:60; top:" + (navTip ? navTip.top : 0) + "px; left:" + (navTip ? navTip.left : 0) + "px; transform:translateY(-50%); display:flex; flex-direction:column; gap:1px; padding:7px 11px 8px; border-radius:8px; pointer-events:none; background:" + (dark ? "#f4f6f8" : "#1e2430") + "; box-shadow:0 6px 20px rgba(15,23,42," + (dark ? ".5" : ".22") + ");",
+      navTipArrow: "position:absolute; left:-4px; top:50%; width:8px; height:8px; transform:translateY(-50%) rotate(45deg); border-radius:2px; background:" + (dark ? "#f4f6f8" : "#1e2430") + ";",
+      navTipSectionStyle: "font-size:10px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; white-space:nowrap; color:" + (dark ? "rgba(30,36,48,.68)" : "rgba(255,255,255,.74)") + ";",
+      navTipLabelStyle: "font-size:12.5px; font-weight:600; white-space:nowrap; color:" + (dark ? "#1e2430" : "#ffffff") + ";",
       showNavExtras: !navCollapsed,
       backBtnStyle: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:6px; color:" + (canGoBack ? t.textMute : t.textFaint) + "; opacity:" + (canGoBack ? "1" : ".4") + "; cursor:" + (canGoBack ? "pointer" : "default") + ";",
       forwardBtnStyle: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:6px; color:" + (canGoForward ? t.textMute : t.textFaint) + "; opacity:" + (canGoForward ? "1" : ".4") + "; cursor:" + (canGoForward ? "pointer" : "default") + ";",
