@@ -64,9 +64,15 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#136). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점(#138). 아래는 요약.
 
-**#137 = Master 지시 대기.** (#136 = B36 종결 · ADR-044 Accepted · 전수 현황판 신설 — 코드 변경 0.)
+**#138 = ① 시안 잔여 6개 임포트 · ② 가상 로봇 아이콘 재검토 · ③ 미푸시 12건 · ④ Master 지시.**
+
+〔#137 요약〕 **한국어 어휘 관통 + 시뮬레이션 라벨 확정.** SideNav 시뮬레이션 = **가상 오더 · 가상 로봇 · 가상 환경**(근거 = **접히면 섹션 헤더가 사라지고 라벨은 툴팁으로만 남으므로 항목이 혼자 서야 한다**) · 기준정보 = **설비 · 운반물 · 작업양식 · 소프트웨어**. 규칙과 **예외 목록**을 `domain_glossary.md` §한국어 표기 원칙에 등재(*현장 말이 있으면 그 말 · 없으면 정착 기술어 · **영문 약어는 풀어 쓴다***). 딸려 **B11 stale 정정 · B24 완결 · ia_map 「라벨 재검토 파킹」(#084~) 해소 · B40 신설**. 화면 문자열·캐노니컬·소스 주석·E2E 를 한 번에 옮겼고 **식별자 0건**. tsc 0 · vitest 195 · lint 0 · openapi 가드 3+3 · **E2E 68/68** · 접힌 레일 육안.
+
+〔#138 잔여 상세〕 시안 projectId = **`84e1f033-ee53-409c-993d-cc364d666311`**(일반 프로젝트라 `list_projects` 에 안 잡힌다) · 남은 6 = `SwPackageMasterDetail`·`SwPackageUploadDialog`·`DynamicPropertiesForm`·`LayoutEditorFrame`·`OrgMasterDetail`·`OrderSimulation` · **쓴 뒤 구조 검증 필수**(doctype·`</html>`·`<script>` 개수). 아이콘 = 현재 `Sensors`, **Master 가 Material 세트 탐색 중** — ⚠ MS-013 센서 시뮬 축과 겹칠 여지.
+
+(#136 = B36 종결 · ADR-044 Accepted · 전수 현황판 신설 — 코드 변경 0.)
 후보 = **B11 관제 심화**(오더/미션 다이얼로그 — 오더 축이 섰다) · **B21 결함 주입**(예약 편집 표면 선재) · **B15 고급 traffic**(경합 부하 전제 충족) · **B39 고아 회수 구조화**(정리는 #136 에 했으나 구조는 그대로). **착수 시 첫 출력 = 구조 그림**(메모리 `structure-before-details`).
 
 **전수 현황(#136 실측)** — TASK 원장 **184**(Done 109 · Planned 65 · 진행 4 · Cancelled 4 · Decomposed 2) · 유효 178 중 **완료율 61%** · **남은 작업 69건 + 이월 트리거 대기 33건**. 네 전선 = ① MS-007·008 (14) ② MS-004·005·011 (23) ③ MS-006 (7) ④ MS-009·012·013 (25, 전량 `Could`·특수 기구). **1.0.0 을 ①+②로 잡으면 37건.** 상세 = [work_status_snapshot.md](../../../06_evolution/work_status_snapshot.md).
