@@ -18,7 +18,7 @@ import {
   Rule,
   Schema,
   SmartToy,
-} from '@mui/icons-material';
+} from '../icons';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
 import type { Permission } from '../../features/auth/rbac';
@@ -62,7 +62,7 @@ export interface NavItem {
   path: string;
   /** 접근에 필요한 권한(미지정 시 인증만) */
   permission?: Permission;
-  /** `@mui/icons-material` 아이콘. 대응표 = `.cowork/03_design_artifacts/icon-map.md` */
+  /** 아이콘 — `components/icons` 배럴이 유일한 출처(변형 선택은 거기서 한다). */
   Icon: ComponentType<SvgIconProps>;
 }
 

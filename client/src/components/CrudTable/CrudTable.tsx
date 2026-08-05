@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Box, Button, Chip, IconButton, Toolbar, Typography } from '@mui/material';
-import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
+import { Add as AddIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '../icons';
 import {
   DataGrid,
   type GridColDef,

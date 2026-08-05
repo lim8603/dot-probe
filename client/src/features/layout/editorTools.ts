@@ -6,16 +6,8 @@
  * 잠긴 도구도 툴바에 자리를 잡아두는 이유는, 나중에 켜질 때 툴바를 재배치하지
  * 않기 위해서다 — 사용자가 외운 도구 위치가 슬라이스마다 흔들리면 안 된다.
  */
-import type { SvgIconComponent } from '@mui/icons-material';
-import AdjustIcon from '@mui/icons-material/Adjust';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import InputIcon from '@mui/icons-material/Input';
-import LinearScaleIcon from '@mui/icons-material/LinearScale';
-import NearMeIcon from '@mui/icons-material/NearMe';
-import PentagonOutlinedIcon from '@mui/icons-material/PentagonOutlined';
-import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing';
-import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
-import StraightenIcon from '@mui/icons-material/Straighten';
+import type { SvgIconComponent } from '../../components/icons';
+import { Adjust as AdjustIcon, DeleteOutline as DeleteOutlineIcon, Input as InputIcon, LinearScale as LinearScaleIcon, NearMe as NearMeIcon, Pentagon as PentagonOutlinedIcon, PrecisionManufacturing as PrecisionManufacturingIcon, RadioButtonUnchecked as RadioButtonUncheckedIcon, Straighten as StraightenIcon } from '../../components/icons';
 
 export type EditorToolId =
   | 'select'

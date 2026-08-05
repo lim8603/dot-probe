@@ -25,14 +25,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
-import RestoreIcon from '@mui/icons-material/Restore';
-import StopIcon from '@mui/icons-material/Stop';
+import { ArrowBack as ArrowBackIcon, ArrowUpward as ArrowUpwardIcon, ContentCopy as ContentCopyIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Restore as RestoreIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';

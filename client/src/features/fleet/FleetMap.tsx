@@ -20,7 +20,7 @@ import {
   CropFree as FitIcon,
   Remove as ZoomOutIcon,
   Visibility as LayersIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';

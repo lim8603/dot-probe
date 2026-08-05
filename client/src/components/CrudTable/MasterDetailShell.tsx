@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Box, Button, Divider, Stack, Typography } from '@mui/material';
-import { Edit as EditIcon } from '@mui/icons-material';
+import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 
 /** 상세 속성 한 칸 — 시안 `attrBox` 의 키/값 쌍. */

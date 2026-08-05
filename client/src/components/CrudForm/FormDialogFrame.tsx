@@ -10,7 +10,7 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import { Close as CloseIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 
 export interface FormDialogFrameProps {

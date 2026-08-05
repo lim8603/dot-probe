@@ -1,5 +1,5 @@
 import { AppBar, Badge, Box, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material';
-import { Menu as MenuIcon, NotificationsNone as BellIcon } from '@mui/icons-material';
+import { Menu as MenuIcon, NotificationsNone as BellIcon } from '../icons';
 import { useTheme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';

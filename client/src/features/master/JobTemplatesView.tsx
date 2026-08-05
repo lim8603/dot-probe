@@ -3,7 +3,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Alert, Box, Chip, Stack, TextField, Typography } from '@mui/material';
-import { ArrowDownward as ArrowDownIcon } from '@mui/icons-material';
+import { ArrowDownward as ArrowDownIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';

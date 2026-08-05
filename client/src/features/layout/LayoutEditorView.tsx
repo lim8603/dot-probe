@@ -25,14 +25,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import LayersIcon from '@mui/icons-material/Layers';
-import LockIcon from '@mui/icons-material/Lock';
-import PushPinIcon from '@mui/icons-material/PushPin';
-import RedoIcon from '@mui/icons-material/Redo';
-import UndoIcon from '@mui/icons-material/Undo';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
+import { DeleteOutline as DeleteOutlineIcon, Layers as LayersIcon, Lock as LockIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { usePermission } from '../auth/usePermission';

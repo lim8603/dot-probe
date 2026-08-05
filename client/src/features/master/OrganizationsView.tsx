@@ -12,7 +12,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ChevronRight } from '@mui/icons-material';
+import { ChevronRight } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';

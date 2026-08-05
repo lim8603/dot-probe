@@ -38,7 +38,7 @@ import {
   InsertDriveFileOutlined as FileIcon,
   RadioButtonUnchecked as WaitingIcon,
   UploadFile as UploadIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { apiClient } from '../../api/client';

@@ -19,7 +19,7 @@ import {
   ArrowForward as ForwardIcon,
   Settings as SettingsIcon,
   ViewSidebar as SidebarToggleIcon,
-} from '@mui/icons-material';
+} from '../icons';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';

@@ -1,5 +1,5 @@
 import { IconButton, Tooltip } from '@mui/material';
-import { DarkMode as DarkModeIcon, LightMode as LightModeIcon } from '@mui/icons-material';
+import { DarkMode as DarkModeIcon, LightMode as LightModeIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { themeModeToggled } from './uiSlice';

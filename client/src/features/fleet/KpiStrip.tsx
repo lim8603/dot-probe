@@ -8,7 +8,7 @@ import {
   Info as InfoIcon,
   NotificationsActive as BellIcon,
   Warning as WarningIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { batteryTone, type Severity } from './fleetSlice';

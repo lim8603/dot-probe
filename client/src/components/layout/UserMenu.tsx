@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Divider, Menu, MenuItem, Typography } from '@mui/material';
-import { AccountCircle } from '@mui/icons-material';
+import { AccountCircle } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';

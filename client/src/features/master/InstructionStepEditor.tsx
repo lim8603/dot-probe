@@ -10,11 +10,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import AttachFileIcon from '@mui/icons-material/AttachFile';
+import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, AttachFile as AttachFileIcon, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { STEP_CATEGORIES, type InstructionEditStep } from './workInstructionMeta';
 

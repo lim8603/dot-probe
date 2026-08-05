@@ -3,7 +3,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
+import { PushPin as PushPinOutlinedIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';

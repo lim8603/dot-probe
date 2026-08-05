@@ -25,7 +25,7 @@ import {
   MoreHoriz as MoreIcon,
   SmartToy as RobotIcon,
   Warning as WarningIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';

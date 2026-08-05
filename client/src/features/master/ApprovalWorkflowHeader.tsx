@@ -14,9 +14,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import WarningAmberIcon from '@mui/icons-material/WarningAmber';
-import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
+import { ContentCopy as ContentCopyIcon, ContentCopy as ContentCopyOutlinedIcon, WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { statusChipColor } from './workInstructionMeta';
 

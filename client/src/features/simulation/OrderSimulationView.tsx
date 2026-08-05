@@ -24,7 +24,7 @@ import {
   HourglassEmpty as InFlightIcon,
   WarningAmber as UnreachableIcon,
   DoDisturbOn as WithdrawIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';

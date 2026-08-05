@@ -7,7 +7,7 @@ import {
   MyLocation as SeedIcon,
   Wifi as WifiIcon,
   WifiOff as WifiOffIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import type { Robot, RobotStatus } from './fleetTypes';

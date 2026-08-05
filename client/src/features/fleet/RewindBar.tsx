@@ -5,7 +5,7 @@ import {
   Pause as PauseIcon,
   PlayArrow as PlayIcon,
   Sensors as LiveIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';

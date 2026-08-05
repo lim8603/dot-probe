@@ -14,8 +14,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import { ContentCopy as ContentCopyIcon, Lock as LockOutlinedIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';

@@ -19,11 +19,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
-import ScheduleIcon from '@mui/icons-material/Schedule';
-import LockOpenIcon from '@mui/icons-material/LockOpen';
-import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
+import { Cancel as CancelOutlinedIcon, CheckCircle as CheckCircleOutlineIcon, LockOpen as LockOpenIcon, Schedule as ScheduleIcon, SwapHoriz as SwapHorizIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';

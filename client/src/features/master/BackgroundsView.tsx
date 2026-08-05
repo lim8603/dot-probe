@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
-import { UploadFile as UploadIcon } from '@mui/icons-material';
+import { UploadFile as UploadIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';

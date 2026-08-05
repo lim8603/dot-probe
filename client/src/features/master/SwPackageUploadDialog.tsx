@@ -16,10 +16,10 @@ import {
 } from '@mui/material';
 import {
   ContentCopy as CopyIcon,
-  Delete as DeleteIcon,
+  DeleteOutline as DeleteIcon,
   InsertDriveFileOutlined as FileIcon,
   UploadFile as UploadIcon,
-} from '@mui/icons-material';
+} from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { apiClient } from '../../api/client';
