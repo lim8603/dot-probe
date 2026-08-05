@@ -130,7 +130,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 > | `Schedule` · `SwapHoriz` | `PromotionGateDialog.tsx` — 승격 게이트 판정 행(대기 / 교체) | `PromotionGateDialog.dc.html` |
 > | `AttachFile` | `InstructionStepEditor.tsx` — 작업지시 스텝의 첨부 | `InstructionStepEditor.dc.html` |
 > | `HourglassEmpty` · `DoDisturbOn` | `OrderSimulationView.tsx` — 발행 저널 행 상태(in-flight / 철회) | `OrderSimulation.dc.html` |
-> | `AltRoute` · `ListAlt` · `DoneAll` | `OperationsPanel.tsx` — 관제 운영 현황 탭(미션 / 오더 / 모두 읽음) | `AppShell.dc.html` 내부 |
+> | `AltRoute` · `ListAlt` · `DoneAll` | `OperationsPanel.tsx` — 관제 운영 현황 탭(임무 / 주문 / 모두 읽음) | `AppShell.dc.html` 내부 |
 
 ## 6. OrderSimulation 파일 정리
 
@@ -176,10 +176,10 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `PromotionGateDialog.dc.html` | `PromotionGateDialog.tsx` | `ScheduleOutlined` · `SwapHorizOutlined` · `CheckCircleOutlined` · `CancelOutlined` · `LockOpenOutlined` | 승격 게이트 판정 행(대기 / 교체 / 통과 / 불가 / 잠금해제) |
 | `InstructionStepEditor.dc.html` | `InstructionStepEditor.tsx` | `AttachFileOutlined` · `AddOutlined` · `ArrowUpwardOutlined` · `ArrowDownwardOutlined` · `DeleteOutlineOutlined` | 작업지시 스텝 첨부 · 추가 · 순서 이동 · 삭제 |
 | `OrderSimulation.dc.html` | `OrderSimulationView.tsx` | `HourglassEmptyOutlined` · `DoDisturbOnOutlined` · `EditOutlined` · `DeleteOutlineOutlined` | 발행 저널 행 상태(in-flight / 철회) · 예약 편집 |
-| `AppShell.dc.html` (관제 운영 현황) | `OperationsPanel.tsx` | `AltRouteOutlined` · `ListAltOutlined` · `DoneAllOutlined` · `MoreHorizOutlined` · `ChevronLeftOutlined` / `ChevronRightOutlined` | 운영 현황 탭(미션 / 오더) · 모두 읽음 · 더 보기 · 패널 접기 |
+| `AppShell.dc.html` (관제 운영 현황) | `OperationsPanel.tsx` | `AltRouteOutlined` · `ListAltOutlined` · `DoneAllOutlined` · `MoreHorizOutlined` · `ChevronLeftOutlined` / `ChevronRightOutlined` | 운영 현황 탭(임무 / 주문) · 모두 읽음 · 더 보기 · 패널 접기 |
 
 **왜 이 넷은 아이콘을 쓰는가** — 미니멀리즘 방침(§5)에 동의하되, 위 넷은 **상태 배지
-장식이 아니라 탭·행 식별자**다. 특히 운영 현황 탭(오더/미션/로봇/알람)은 좁은 패널에서
+장식이 아니라 탭·행 식별자**다. 특히 운영 현황 탭(주문/임무/로봇/알람)은 좁은 패널에서
 아이콘이 라벨 폭을 줄여 준다.
 
 ---

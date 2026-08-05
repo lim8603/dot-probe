@@ -47,7 +47,7 @@
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-090 | FleetInterfacePort 확장 (양방향 전체) | Planned | `ports/probe-fleet-interface`, 프로토콜 독립 trait |
-| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, `ports/probe-host-interface` (기본 모듈; order-sim 헥사곤 연동) |
+| TASK-090A | HostInterfacePort (Fleet↔상위 시스템 주문 수신/상태 보고) | Planned | MES/MCS/WMS 공통 계약, `ports/probe-host-interface` (기본 모듈; order-sim 헥사곤 연동) |
 | TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | Planned | WebSocket/REST, 모드 전환, 파라미터 튜닝 |
 | TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | Planned | IoMap relay 또는 로컬 웹서버 |
 
@@ -98,13 +98,13 @@ HmiRemotePort
 
 ```
 HostInterfacePort
-  ├── 오더 수신 (반송 요청, 작업 지시)
-  ├── 상태 보고 (오더 진행률, 완료/실패)
+  ├── 주문 수신 (반송 요청, 작업 지시)
+  ├── 상태 보고 (주문 진행률, 완료/실패)
   ├── 마스터 데이터 동기화 (맵, 포인트, 존)
   └── 프로토콜 독립
 ```
 
-- 상위 시스템 종류(MES/MCS/WMS)에 관계없이 동일한 오더 계약 사용
+- 상위 시스템 종류(MES/MCS/WMS)에 관계없이 동일한 주문 계약 사용
 - 자체 상위 시스템이 없는 고객 → `plugins/adapters/builtins/`의 간이 서버 사용
 - 대기업 고객 → 자사 시스템에 맞는 `HostInterfacePort` 구현체로 연동
 
@@ -114,8 +114,8 @@ HostInterfacePort
 |------|------|------|
 | E-Stop (어디서든) | 최우선 | 안전 |
 | HMI → Manual 전환 | Fleet보다 우선 | 현장 판단 |
-| Fleet 미션 중 UI 모니터링 | 공존 | 읽기는 항상 가능 |
-| Maintenance 모드 | Fleet 명령 거부 | 정비 중 미션 불가 |
+| Fleet 임무 중 UI 모니터링 | 공존 | 읽기는 항상 가능 |
+| Maintenance 모드 | Fleet 명령 거부 | 정비 중 임무 불가 |
 
 ---
 
@@ -166,7 +166,7 @@ FacilityPort
 | probe-facility-charger | 충전 스테이션 | 제조사별 |
 | probe-facility-autogate | 자동문 | relay/HTTP |
 
-미션 실행 예:
+임무 실행 예:
 ```
 A → 차단문 앞 → FacilityRequest(Open) → 대기 → 통과 → FacilityRequest(Close) → B
 ```
@@ -179,7 +179,7 @@ A → 차단문 앞 → FacilityRequest(Open) → 대기 → 통과 → Facility
 | 서버 | 기능 | 활성화 조건 |
 |------|------|------------|
 | probe-mcs-builtin-simple | 반송 명령 큐, 우선순위, 설비 호출 | 고객에 MCS 없을 때 |
-| probe-wms-builtin-simple | 재고 위치, 입출고 오더, 재고 조회 | 고객에 WMS 없을 때 |
+| probe-wms-builtin-simple | 재고 위치, 입출고 주문, 재고 조회 | 고객에 WMS 없을 때 |
 
 ```toml
 # 대기업: plugin 비활성, API 연동

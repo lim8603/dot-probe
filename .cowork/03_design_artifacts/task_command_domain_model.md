@@ -52,7 +52,7 @@
 
 ### E4. `Order`/`Mission` — 원천·크로스맵
 - **`OrderSource`에 `Manual`/`Template` 추가**(선택, 통합 demand 원장 시). 기본은 수동=Mission 직접(A절).
-- **크로스맵**: `Mission`/`Task`가 단일 맵에 고정되지 않는다(D1). 맵 전환은 **`ResourceLease{Elevator}`** 경유. 라이브 경계는 관제 뷰 축(§ui), 미션 소유는 플릿 전역.
+- **크로스맵**: `Mission`/`Task`가 단일 맵에 고정되지 않는다(D1). 맵 전환은 **`ResourceLease{Elevator}`** 경유. 라이브 경계는 관제 뷰 축(§ui), 임무 소유는 플릿 전역.
 
 ---
 
@@ -71,13 +71,13 @@
 ### N2. `MissionGroup` / `CompositeRobot` — 다중로봇 결합 (L2)
 | 타입 | 이름 | 설명 |
 |------|------|------|
-| Root | `MissionGroup` | 결합된 미션들의 조율 단위 |
+| Root | `MissionGroup` | 결합된 임무들의 조율 단위 |
 | VO | `CouplingConstraint` | `Formation`(군집·실시간 동기) / `Handoff`(릴레이 인계) / `Rendezvous`(만남 동기) |
-| VO | `GroupMembership` | 참여 미션·로봇 (동적 — 편대 재구성 UC-D5) |
+| VO | `GroupMembership` | 참여 임무·로봇 (동적 — 편대 재구성 UC-D5) |
 | Entity | `CompositeRobot` | 협동 그룹을 **상위엔 단일 논리 AGV**로 표현(C2). 위로 하나의 factsheet/주행지시, 내부 N대 동기 |
 
-- **불변식:** `Formation` 그룹의 멤버는 실시간 대형 제약 하에 이동(구현 후속 ⓓ); `CompositeRobot`은 `RobotAdapter` 계약을 상위에 그대로 제시(미션 층 단순성 유지). 창발 Capability = 그룹 요구를 멤버 합집합/전용 로직으로 충족.
-- **구현 경계(C4):** 모델엔 그룹/결합 필드 포함(포괄), **코어 구현은 1미션=단일로봇**부터.
+- **불변식:** `Formation` 그룹의 멤버는 실시간 대형 제약 하에 이동(구현 후속 ⓓ); `CompositeRobot`은 `RobotAdapter` 계약을 상위에 그대로 제시(임무 층 단순성 유지). 창발 Capability = 그룹 요구를 멤버 합집합/전용 로직으로 충족.
+- **구현 경계(C4):** 모델엔 그룹/결합 필드 포함(포괄), **코어 구현은 1임무=단일로봇**부터.
 
 ### N3. `PayloadInstance` — 런타임 운반물 개체 (가로지름)
 | 타입 | 이름 | 설명 |
@@ -160,7 +160,7 @@ flowchart TB
 
 - 스텝 그래프의 제어흐름(분기·루프·보상) 표현 형식 — TaskDag(의존만)에 어떻게 얹을지(E그룹).
 - `CouplingConstraint.Formation`의 실시간 동기 계약(구현 후속, ⓓ).
-- 선점/재개/미션 이관(G2/G3) 상태 확장.
+- 선점/재개/임무 이관(G2/G3) 상태 확장.
 - factsheet actionType → CapabilityId **매핑 테이블** 상세(B2 2단 granularity).
-- 크로스맵 미션 ↔ 관제 라이브 경계(#081 정정)의 ui/ia 반영은 TASK-141.
+- 크로스맵 임무 ↔ 관제 라이브 경계(#081 정정)의 ui/ia 반영은 TASK-141.
 - ADR 승격: ADR-002 Amendment(E2/E3) · 신규 작업명령 도메인 ADR(전체) · 크로스맵 ADR(E4).

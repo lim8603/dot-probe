@@ -200,7 +200,7 @@ cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin or
 **시나리오의 집은 이제 Solution DB 다 (ADR-043, TASK-158).** 위의
 `ORDER_SIM_SCHEDULE`/`ORDER_SIM_RATE`/`ORDER_SIM_SEED`/`ORDER_SIM_CANCEL_RATE`
 는 **미소속 폴백**이다 — Solution 없이 단독 데모를 돌릴 때만 쓰인다. 정식
-경로는: 오더 시뮬 뷰(또는 `/simulation-jobs` API)에서 예약을 편집하면 저장이
+경로는: 주문 시뮬 뷰(또는 `/simulation-jobs` API)에서 예약을 편집하면 저장이
 `SyncSimulation`(gRPC, `ORDER_SIM_GRPC_ADDR` 기본 `0.0.0.0:51081`)으로 밀려
 **재시작 없이 다음 발행 판정부터** 선다. Solution 쪽은 `ORDER_SIM_GRPC_URL`
 (예: `http://127.0.0.1:51081`)로 시뮬레이터를 가리키고, push 는
@@ -217,7 +217,7 @@ node ids, with short periods so a demo shows something; `ORDER_SIM_RATE` scales
 them (`10` runs a 10-minute cycle in one minute). `ORDER_SIM_SEED` pins the
 jitter (BR-004 — same seed, same sequence).
 
-With it running, the console's 오더 lane fills for the first time: 배정됨 /
+With it running, the console's 주문 lane fills for the first time: 배정됨 /
 미배정 count real orders, and `OrderReceived` / `OrderCompleted` appear on the
 timeline. `DEMO_PATROL` and the order simulator can run together — patrol only
 submits when the fleet is otherwise idle.
@@ -229,7 +229,7 @@ needs the robot to know and Probe does not model — a lift height, a recipe id,
 lot number. `demo-order-schedule.json`'s 회수 라인 rule has one, so the
 passthrough is visible on any demo run.
 
-It travels **오더 → 미션 → 모든 태스크 → 로봇** without being interpreted: the
+It travels **주문 → 임무 → 모든 태스크 → 로봇** without being interpreted: the
 fleet reads none of its keys, neither to admit the order nor to route it. On the
 robot side it arrives under `TaskSpec.parameters["host_extra"]` — one reserved
 key, because `parameters` also holds keys we authored (`target_x`, `target_y`,
@@ -253,7 +253,7 @@ seven rejection reasons (ADR-034).
 none. The stub adapter reads `TaskSpec.parameters` directly and does receive it;
 a real AGV will once 발행 모드 B/C bring pickup/drop-off actions.
 
-#### `GET /state` — what the 오더 시뮬레이션 view reads (②-a)
+#### `GET /state` — what the 주문 시뮬레이션 view reads (②-a)
 
 Slice ① built the publish path; nothing could *look* at the simulator. Its
 reservations, its publications and the 대조 counters lived in this process's

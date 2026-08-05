@@ -484,7 +484,7 @@ Working → Idle (작업 완료)
 
 ### 3.6 BC: Orchestration — `ports/probe-orchestration` (계약) + `servers/fleet` (구현)
 
-> **작업 명령 레이어링(ADR-021):** L0 = VDA5050 3.0 경계(로봇 통신·factsheet·표준/커스텀 action) / L1 = Mission(다중스텝 잡, TaskDag) / L2 = 조율(자원·교통·에너지·다중로봇 결합) / L3 = 작업정의·워크플로우(작업지시서·템플릿) / L4 = 원천(상위계·상시규칙·수동). 기존 `Order`(트리거) / `Mission`(잡) / `Task`(스텝) 3-tier가 캐노니컬 척추 — 새 최상위 타입 없음. VDA5050 것은 `Vda5050Order`로 분리. **포괄 모델 ≠ 포괄 구현** — 모델엔 그룹/의존 포함, 코어 구현은 1미션=단일로봇부터.
+> **작업 명령 레이어링(ADR-021):** L0 = VDA5050 3.0 경계(로봇 통신·factsheet·표준/커스텀 action) / L1 = Mission(다중스텝 잡, TaskDag) / L2 = 조율(자원·교통·에너지·다중로봇 결합) / L3 = 작업정의·워크플로우(작업지시서·템플릿) / L4 = 원천(상위계·상시규칙·수동). 기존 `Order`(트리거) / `Mission`(잡) / `Task`(스텝) 3-tier가 캐노니컬 척추 — 새 최상위 타입 없음. VDA5050 것은 `Vda5050Order`로 분리. **포괄 모델 ≠ 포괄 구현** — 모델엔 그룹/의존 포함, 코어 구현은 1임무=단일로봇부터.
 
 #### Aggregate: Mission
 
@@ -511,7 +511,7 @@ Working → Idle (작업 완료)
 - Task ID는 Probe가 발급하는 UUID — 벤더 내부 Task ID는 Adapter 내부에서만 사용 (BR-007)
 - TaskAllocation은 Capability 기반 — 선언되지 않은 Capability가 필요한 Task는 할당 불가 (BR-FLT-02)
 - Task 취소는 `dispatch`가 아닌 `interrupt(Interrupt::CancelTask)` 경유 (BR-FLT-03)
-- **Mission은 맵(층/CAD) 경계를 넘을 수 있으며 소유는 플릿 전역** — 맵 전환 = `ResourceLease{Elevator}` 등 공유 자원 예약·해제 경유(L2). "라이브"(관제 연결)는 뷰 축이며 미션 소유·라우팅 축과 분리 (ADR-022)
+- **Mission은 맵(층/CAD) 경계를 넘을 수 있으며 소유는 플릿 전역** — 맵 전환 = `ResourceLease{Elevator}` 등 공유 자원 예약·해제 경유(L2). "라이브"(관제 연결)는 뷰 축이며 임무 소유·라우팅 축과 분리 (ADR-022)
 - 스텝 시퀀스는 Fleet에 항상 열려 있고, 불투명은 Pack 내부에만 허용 (ADR-021)
 
 **Task 상태 전이:**
@@ -546,7 +546,7 @@ InProgress → Cancelled (interrupt 경유)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `OrderId` | UUID |
-| Value Object | `OrderSource` | MES / WMS / OrderSimulator (오더 시뮬레이션 서버, ADR-033) |
+| Value Object | `OrderSource` | MES / WMS / OrderSimulator (주문 시뮬레이션 서버, ADR-033) |
 | Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
 | Value Object | `OrderSpec` | 출발지, 목적지, 운반물 타입, 우선순위 |
 
@@ -667,7 +667,7 @@ Plugin 결정론 원칙: wall-time 기반 랜덤 금지, Core 제공 RNG만 사�
 - Running 상태에서 삭제 불가 — 먼저 정지 (BR-SOL-01)
 - Environment Profile 전환은 Stopped 상태에서만 (BR-SOL-02)
 - Promotion Gate 강제 승인 시 사유 필수 입력 + 감사 로그 (BR-SOL-03)
-- **배경(CAD) 1개당 LIVE 솔루션의 "관제 연결" ≤ 1** (ADR-020 축 3을 ADR-022가 "관제 연결" 축으로 좁힘 — 미션 소유·라우팅과 무관)
+- **배경(CAD) 1개당 LIVE 솔루션의 "관제 연결" ≤ 1** (ADR-020 축 3을 ADR-022가 "관제 연결" 축으로 좁힘 — 임무 소유·라우팅과 무관)
 - **게이트 = 검증 + active 전환** — 빌드/스냅샷 생성 단계 없음. Live = 게이트를 통과해 active 표시된 Draft(같은 핀)
 - **재사용 = 복사(clone)** — 배경 핀 유지 + 오버레이/트래픽/정책/배정 deep copy → 이후 독립 수정. 공유되는 것은 배경뿐
 - 롤백 = 직전 번들 재활성화 (별도 메커니즘 불필요)
@@ -682,7 +682,7 @@ Running(*) → Error            → Stopped
 Stopped → Running(*)          (재시작 가능)
 ```
 
-- 돌고 있는 fleet의 원자적 런타임 전환(진행 미션 드레인·재경로·트래픽 규칙 교체)은 Fleet 서버(MS-005 계열) 영역 — 모델엔 두되 구현은 그쪽 (ADR-020 경계).
+- 돌고 있는 fleet의 원자적 런타임 전환(진행 임무 드레인·재경로·트래픽 규칙 교체)은 Fleet 서버(MS-005 계열) 영역 — 모델엔 두되 구현은 그쪽 (ADR-020 경계).
 
 #### Aggregate: Equipment
 
@@ -761,7 +761,7 @@ Stopped → Running(*)          (재시작 가능)
 
 **Root Entity:** `JobTemplate`
 
-저장된 재사용 **미션 골격**(L3). 사용은 선택 — 관제에서 파라미터를 채워 미션을 생성한다("관제에서 미션 생성 →" 핸드오프, 인스턴스화 개념 없음). 작업지시서(WorkInstructionPack)와는 별개 레퍼런스 — 템플릿 스텝이 Pack을 참조할 수 있다(StepKind::PackRef).
+저장된 재사용 **임무 골격**(L3). 사용은 선택 — 관제에서 파라미터를 채워 임무를 생성한다("관제에서 임무 생성 →" 핸드오프, 인스턴스화 개념 없음). 작업지시서(WorkInstructionPack)와는 별개 레퍼런스 — 템플릿 스텝이 Pack을 참조할 수 있다(StepKind::PackRef).
 
 | 타입 | 이름 | 설명 |
 |------|------|------|
@@ -777,7 +777,7 @@ Stopped → Running(*)          (재시작 가능)
 
 **Root Entity:** `OrderPattern`
 
-"조건/시각 → 오더 자동 생성" 상시 규칙 묶음. **데이터 소유 = Solution BC** — 규칙은 솔루션 구성물이며 Run Bundle에 핀된다(트래픽 정책과 동일 취급 → 라이브 시 활성·복사 시 따라옴·Replay 결정론). 메뉴 배치 = 운영 > 규칙(접근 패턴 축, ui_spec §3.5). 소비자 = HostSim Generator(시뮬 시나리오)와 관제(라이브 자동 오더).
+"조건/시각 → 주문 자동 생성" 상시 규칙 묶음. **데이터 소유 = Solution BC** — 규칙은 솔루션 구성물이며 Run Bundle에 핀된다(트래픽 정책과 동일 취급 → 라이브 시 활성·복사 시 따라옴·Replay 결정론). 메뉴 배치 = 운영 > 규칙(접근 패턴 축, ui_spec §3.5). 소비자 = HostSim Generator(시뮬 시나리오)와 관제(라이브 자동 주문).
 
 **구성 요소:**
 
@@ -1119,5 +1119,5 @@ WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한�
 | SRC-DM-007 | 기술 스택 | `tech_stack.md` | §1 크레이트 구조 |
 | SRC-DM-008 | 핀 통일 레이아웃 모델 (Map/Overlay/Run Bundle, 게이트 일반화) | ADR-020 (개정 #084) | §3.2, §3.7 (v1.2) |
 | SRC-DM-009 | 작업 명령 도메인 (3-tier, StepKind, JobTemplate/MissionGroup, L0~L4) | ADR-021, `task_command_domain_model.md` | §3.6, §3.7 (v1.2) |
-| SRC-DM-010 | 크로스맵 미션 / 라이브 = 관제 연결 축 | ADR-022 | §3.6, §3.7 (v1.2) |
+| SRC-DM-010 | 크로스맵 임무 / 라이브 = 관제 연결 축 | ADR-022 | §3.6, §3.7 (v1.2) |
 | SRC-DM-011 | 조직 = 용도 중립 라벨 · 규칙 소유 = 솔루션 | `design_decisions_solution_client.md` §9.1/§10.6/§12 | §3.7, §3.10 (v1.2) |

@@ -1055,7 +1055,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 | Method | Path | 설명 |
 |--------|------|------|
-| GET | `/api/v1/fleet/status` | Fleet 전체 상태 (로봇 요약, 미션 요약, KPI) |
+| GET | `/api/v1/fleet/status` | Fleet 전체 상태 (로봇 요약, 임무 요약, KPI) |
 | GET | `/api/v1/fleet/robots` | 로봇 목록 (위치, 상태, 배터리) |
 | GET | `/api/v1/fleet/robots/{id}` | 로봇 상세 |
 
@@ -1125,7 +1125,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > **구현 현황(ADR-025 → #109)**: 아래 표는 **목표 채널 분해**다. 실제 구현은
 > 단일 엔드포인트 `GET /ws` 가 틱마다 **`FleetUpdate` 프레임 하나**를 브로드캐스트
 > 하는 형태이며(구독 봉투 없음), 그 안에 `robots[]`(위치 + 로스터 상태 + 배터리
-> + serial) · `events[]`(평탄화된 도메인 이벤트) · `missions[]`(진행 중 미션)이
+> + serial) · `events[]`(평탄화된 도메인 이벤트) · `missions[]`(진행 중 임무)이
 > 함께 실린다. 계약 SSOT = `servers/fleet/openapi.json`(utoipa 내보내기) →
 > `npm run gen:api:fleet`, 드리프트는 CI 가드가 잡는다. 채널별 구독/해지는
 > 소비자가 여럿이 될 때 도입한다(현재 소비자는 관제 뷰 하나).

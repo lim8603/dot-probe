@@ -37,8 +37,18 @@
 | Payload | **운반물** | 현장 말이 있다 — ADR-035 는 제목부터 「운반물 소재 판정」이고 Master 인용문이 전부 운반물이다. 화면만 외래어 음차로 남아 있었다 |
 | Equipment | **설비** | 현장 말이 있다. **「장비」는 쓰지 않는다** — 지게차 같은 이동 장비도 장비라 불려 겹치고, 우리 `equipments` 는 충전소·도킹 스테이션·스테이션이라 **고정물**이다(Master #137). 이동체는 이미 「로봇」으로 서 있다 |
 | Job Template | **작업양식** | B24 확정(#125). 용어집이 들고 있던 「작업 정의」와 ia_map 의 「작업 템플릿」은 **#137 에서 제거** — 한 개념에 이름이 셋이었다 |
-| SW Package | **소프트웨어** | 현장 말은 따로 없다 — 그래서 **「패키지」를 번역하려던 첫 판정은 대상을 잘못 잡았다**(꾸러미·묶음은 뜻이 흐려진다). 문제는 **「SW」라는 영문 약어**였고, 풀어 쓰면 기준정보 9항목이 전부 한 단어 대상 명사로 정렬된다(조직·사용자·배경·로봇·설비·운반물·작업지시서·작업양식·소프트웨어). 상세 화면 안에서는 「패키지」가 그대로 산다 — 메뉴는 대상, 안쪽은 단위로 층이 갈린다(「가상 오더」↔「오더 시뮬레이터」와 같은 구조) |
+| SW Package | **소프트웨어** | 현장 말은 따로 없다 — 그래서 **「패키지」를 번역하려던 첫 판정은 대상을 잘못 잡았다**(꾸러미·묶음은 뜻이 흐려진다). 문제는 **「SW」라는 영문 약어**였고, 풀어 쓰면 기준정보 9항목이 전부 한 단어 대상 명사로 정렬된다(조직·사용자·배경·로봇·설비·운반물·작업지시서·작업양식·소프트웨어). 상세 화면 안에서는 「패키지」가 그대로 산다 — 메뉴는 대상, 안쪽은 단위로 층이 갈린다(「가상 주문」↔「주문 시뮬레이터」와 같은 구조) |
+| Order | **주문** | #139 Master 확정. 외래어 음차(「오더」)를 버린다 — 원칙의 첫 절대로 **현장에 있는 우리말**을 쓴다. 상위 시스템(MES/WMS)이 내려보내는 것은 사람들이 실제로 「주문」이라 부른다 |
+| Mission | **임무** | #139 Master 확정. 같은 이유로 「미션」 음차를 버린다. 복합어도 함께 간다 — **임무 그룹 · 크로스맵 임무 · 임무 골격**(`mission_skeleton`) |
 
+- ⚠ **받침이 뒤집히므로 조사가 함께 바뀐다 (#139 실측).** 오더=모음 끝 → 주문=ㄴ 받침,
+  미션=ㄴ 받침 → 임무=모음 끝. `오더가→주문이` · `오더를→주문을` · `오더는→주문은` ·
+  `오더와→주문과` · `오더로→주문으로` / `미션이→임무가` · `미션을→임무를` ·
+  `미션은→임무는` · `미션과→임무와` · `미션으로→임무로`. **단순 치환을 먼저 돌렸다가
+  「주문가」가 나와서 잡았다** — 다음에 낱말을 옮길 때 받침부터 본다.
+- ⚠ **보호어 「작업오더」 — 바꾸지 않는다.** 과거 대화에서 인용한 현장 용어이고,
+  그것이 가리키는 것은 `Order` 가 아니라 **`Mission`** 이다(ADR-021 §대안 ·
+  `design_decisions_task_command.md` A1). 「작업주문」이 되면 **두 번** 틀린다.
 - **적용 범위 = 화면 문자열 + 살아 있는 캐노니컬 문서 + 소스 주석.** 코드 식별자(`payloads` · `PayloadInstance` · `equipments` · `job_templates`)·라우트·권한 키·i18n 키는 **바꾸지 않는다**.
 - **`en`·`zh` 로케일은 유지** — `Payload`/`Equipment`/`Job Templates`, `载荷`/`设备`. 원 단어가 그것이다(B24 선례).
 - **당시 기록은 옮기지 않는다**(#114 A11 선례) — ADR 본문·`adr_registry` 요약·세션 로그·`state_archive`·`imported_context`·Done Task 셀. 그때 그 말로 결정했다는 사실이 기록의 내용이다.
@@ -61,18 +71,18 @@
 | Determinism Level | 결정론 수준 | 실행의 재현성 수준. Level 0 (Fully Deterministic, Replay 완벽 재현), Level 1 (Semi-Deterministic, External Events 허용·기록), Level 2 (Non-Deterministic, Real-time Only, Live 운영용). | INT-002 |
 | Simulation Fidelity | 시뮬레이션 정밀도 | 시뮬레이션의 물리적 정확도 수준. Low (순수 논리, 빠름), Medium (키네마틱스 고려, 기본), High (동역학 시뮬레이션, 느림·정확). | INT-002 |
 | Determinism Input Set | 결정론 입력 집합 | 재현 가능한 실행을 규정하는 최소 입력 집합. `seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + external_inputs`가 고정되면 Event Log와 KPI가 동일하게 재현된다. | INT-002 |
-| Order | 오더 | 상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령. 출발지+목적지 이송 요청 등. 관제 서버 내 Order Adapter에서 Mission으로 변환된다. | INT-004, INT-007 |
+| Order | 주문 | 상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령. 출발지+목적지 이송 요청 등. 관제 서버 내 Order Adapter에서 Mission으로 변환된다. | INT-004, INT-007 |
 | Payload | 운반물 | 로봇이 이송하는 대상물의 기준정보. 명칭, 무게, 부피, 재질 등 타입 정의와 시리얼 번호 기반 인스턴스 관리를 포함한다. VDA5050의 `load`(로봇에 현재 적재된 물건)와 구분되는 기준정보 레벨 용어. | INT-001 |
 | Payload Instance | 운반물 인스턴스 | 운반물 타입의 런타임 개체(예: 팔레트 #123). 시리얼·상태·계보(last_known_zone / last_robot / last_tracked_at)·로봇 슬롯 바인딩을 추적한다. 타입(기준정보 `Payload`)과 분리되며 task-completion 이벤트로 위치·상태가 전진한다. 혼적 무결성(슬롯당 최대 1 인스턴스)의 기준. | INT-001, INT-004 (#083 신규 애그리거트) |
-| Mission | 미션 | 운영자의 의도를 구조화한 실행 입력(JSON). 계획(plan)이 아닌 의도(intent). 로봇 ID·경로·알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | INT-004 |
+| Mission | 임무 | 운영자의 의도를 구조화한 실행 입력(JSON). 계획(plan)이 아닌 의도(intent). 로봇 ID·경로·알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | INT-004 |
 | Task | 태스크 | "할 일"의 최소 단위인 의도 단위 작업 명세. `type + target + constraints + parameters`로 표현. Probe가 UUID를 발급하며 추적·감사·Replay의 기준이 된다. | INT-004 |
-| Orchestrator | 오케스트레이터 | Mission을 sim_time 위에서 실행 상태로 전개하는 미션 실행 엔진. Task DAG를 분석하고, Algorithm Plugin을 호출하여 Task를 로봇에게 할당하며, 모든 과정을 Event로 기록한다. | INT-004 |
+| Orchestrator | 오케스트레이터 | Mission을 sim_time 위에서 실행 상태로 전개하는 임무 실행 엔진. Task DAG를 분석하고, Algorithm Plugin을 호출하여 Task를 로봇에게 할당하며, 모든 과정을 Event로 기록한다. | INT-004 |
 | Algorithm Plugin | 알고리즘 플러그인 | Orchestrator가 의존하는 교체 가능한 전략 모듈. Required (TaskAllocation, PathPlanning) + Optional (TrafficManagement, EnergyOptimization 등). 동일 Rust Trait을 구현하여 Core 수정 없이 교체 가능. Plugin은 Core 제공 RNG만 사용하며 Event Log를 직접 수정할 수 없다. | INT-004 |
 | Step Kind (Fixed / Instructed) | 스텝 종류 (고정작업 / 지시작업) | Task 스텝의 이원 분류. **고정작업(Primitive)** = 시스템이 의미를 아는 스텝(navigate/dock/load/unload → VDA5050 표준 action). **지시작업(PackRef)** = 시스템이 모르는 스텝으로 Work Instruction Pack을 참조해 로봇이 다운로드·해석. 스텝 시퀀스는 Fleet에 항상 열려 있고, 불투명(opaque)은 Pack 내부에만 허용된다. | INT-003, INT-004 (#083, ADR-021) |
 | Job Template | 작업양식 | 재사용 가능한 명명 Mission 골격. 파라미터화된 TaskDag(payload/equipment/zone 미확정 슬롯)를 저장했다가 바인딩을 채워 Mission으로 인스턴스화한다. 실행 상태를 갖지 않으며 사용은 선택(ad-hoc Mission 직접 생성도 허용). | INT-004 (#083 신규 애그리거트, ADR-021) |
-| Mission Group | 미션 그룹 | 서로 결합된 미션들의 조율 단위. CouplingConstraint(Formation=군집 실시간 동기 / Handoff=릴레이 인계 / Rendezvous=만남 동기)로 결합 성격을 규정. 멤버십은 동적(편대 재구성). 다중로봇 협업의 도메인 자리(L2). | INT-004 (#083 신규 애그리거트, ADR-021) |
-| Composite Robot | 합성 로봇 | 협동 그룹(예: 4로봇이 큰 운반물 1개를 각 축으로 협력 이송)을 상위 계층엔 **단일 논리 AGV**로 표현하는 캡슐화. 위로는 하나의 factsheet/주행지시 계약을 제시하고 내부에서 N대를 동기 조율한다. 미션 층 단순성을 유지하며 결합 복잡도를 내부에 가둔다. | INT-003, INT-004 (#083, ADR-021) |
-| Cross-Map Mission | 크로스맵 미션 | 하나의 미션이 여러 맵(층/CAD) 경계를 넘어 실행되는 형태. 미션 소유는 플릿 전역이며 맵 전환은 공유 자원(ResourceLease{Elevator})을 경유한다. 관제 "라이브"는 뷰 셀렉터(관제 연결) 축으로 미션 소유 축과 분리된다(ADR-020/#081 "CAD당 단일 라이브" 정정). | INT-002, INT-004 (#083, ADR-022) |
+| Mission Group | 임무 그룹 | 서로 결합된 임무들의 조율 단위. CouplingConstraint(Formation=군집 실시간 동기 / Handoff=릴레이 인계 / Rendezvous=만남 동기)로 결합 성격을 규정. 멤버십은 동적(편대 재구성). 다중로봇 협업의 도메인 자리(L2). | INT-004 (#083 신규 애그리거트, ADR-021) |
+| Composite Robot | 합성 로봇 | 협동 그룹(예: 4로봇이 큰 운반물 1개를 각 축으로 협력 이송)을 상위 계층엔 **단일 논리 AGV**로 표현하는 캡슐화. 위로는 하나의 factsheet/주행지시 계약을 제시하고 내부에서 N대를 동기 조율한다. 임무 층 단순성을 유지하며 결합 복잡도를 내부에 가둔다. | INT-003, INT-004 (#083, ADR-021) |
+| Cross-Map Mission | 크로스맵 임무 | 하나의 임무가 여러 맵(층/CAD) 경계를 넘어 실행되는 형태. 임무 소유는 플릿 전역이며 맵 전환은 공유 자원(ResourceLease{Elevator})을 경유한다. 관제 "라이브"는 뷰 셀렉터(관제 연결) 축으로 임무 소유 축과 분리된다(ADR-020/#081 "CAD당 단일 라이브" 정정). | INT-002, INT-004 (#083, ADR-022) |
 | Capability | 캐퍼빌리티 | 로봇이 수행할 수 있는 기능을 선언하는 자기 기술(Self-Describing) 모델. 동적 `HashSet<CapabilityId>` + Well-Known 상수 구조. Device Provider는 커스텀 Capability 추가 가능. Probe는 Capability 기반으로 TaskAllocation을 수행한다. 보유 능력의 원천은 VDA5050 3.0 Factsheet(ADR-002 Amendment 2026-07-08). | INT-003, 개념설계 대비 변경 |
 | Factsheet | 팩트시트 | VDA5050 3.0에서 로봇이 자기 능력·사양을 선언하는 표준 메시지(typeSpecification·physicalParameters·protocolFeatures.agvActions·loadSpecification·battery·supportedZones). Probe는 이를 수집·정규화해 Capability(이산)와 Capacity(정량)의 원천으로 삼는다. "이 로봇 무엇을 할 수 있는가" 쿼리의 응답 메커니즘(factsheetRequest). | INT-003 (#083, ADR-002 Amendment) |
 | Capacity / Attribute | 용량 / 속성 | Capability의 정량 층. 슬롯 수·최대 무게·치수·환경등급·배터리·supportedZones 등 "얼마나/어떤 조건"을 표현한다. 매칭은 이산 Capability 부분집합(`⊆`) + Capacity 제약 만족(`≤/≥`)의 2단으로 수행된다. ADR-002의 `parameters` 채널에 대응. | INT-003, INT-004 (#083, ADR-002 Amendment) |
@@ -98,7 +108,7 @@
 | Resource Reservation | 자원 예약 | 충전기, 엘리베이터, 도킹 포인트, 협소 통로 등 동시에 하나의 주체만 사용할 수 있는 운영 자원을 lease 기반으로 선점/점유/해제하는 메커니즘. | INT-004 |
 | Compatibility Manifest | 호환성 매니페스트 | Core API, World IR, Protocol Adapter, Plugin ABI 범위의 호환 조건을 선언하는 메타데이터. Solution 시작과 승격 전 검증의 기준. | INT-001, INT-004 |
 | Contract Certification Pack | 계약 인증 팩 | Device/Algorithm Provider가 Adapter/Plugin 호환성을 증명하기 위해 통과해야 하는 공식 검증 묶음. Golden Run Bundle, 계약 테스트, 결정론 검증 결과 포함. | INT-003, INT-004 |
-| Work Instruction Pack | 작업지시서 팩 | **AGI 휴머노이드가 읽고 해석해 작업을 수행하는 상세 가이드**(경직된 opcode 스텝 머신이 아님). Humanoid/Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트 — 문서·미디어·구조화 Step(이동→인식→조작→확인)·해시·요구 Capability 포함, 시뮬레이션과 Live에서 동일 사용. 해시(SHA-256)·버전·승인은 신뢰·감사·안전용(승인된 정본만 실행, 해시 불일치 시 안전중단 BR-ROB-06). 주행 미션(Fleet 소관)과 분리된 "도착 후 무엇을 하는가" 조작 층. (#077 도메인 정합) | INT-001, INT-003 |
+| Work Instruction Pack | 작업지시서 팩 | **AGI 휴머노이드가 읽고 해석해 작업을 수행하는 상세 가이드**(경직된 opcode 스텝 머신이 아님). Humanoid/Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트 — 문서·미디어·구조화 Step(이동→인식→조작→확인)·해시·요구 Capability 포함, 시뮬레이션과 Live에서 동일 사용. 해시(SHA-256)·버전·승인은 신뢰·감사·안전용(승인된 정본만 실행, 해시 불일치 시 안전중단 BR-ROB-06). 주행 임무(Fleet 소관)과 분리된 "도착 후 무엇을 하는가" 조작 층. (#077 도메인 정합) | INT-001, INT-003 |
 | Zone Instruction Binding | 존-지시서 바인딩 | 특정 Zone에 승인된 Work Instruction Pack을 연결하는 매핑 규칙. Zone 진입 후 어떤 Pack을 어느 버전으로 내려받을지 결정하는 기준. World Pack과 함께 버전 관리. | INT-001, INT-002 |
 
 ---
