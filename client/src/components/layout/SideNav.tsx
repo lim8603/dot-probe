@@ -143,6 +143,7 @@ export default function SideNav() {
                   key={path}
                   to={path}
                   label={t(`nav.${key}`)}
+                  section={t(`nav.section.${section.key}`)}
                   Icon={Icon}
                   selected={path === selectedPath}
                   collapsed={collapsed}
@@ -221,10 +222,15 @@ export default function SideNav() {
 /**
  * 내비 항목 한 줄. 접히면 라벨을 지우고 **툴팁으로 옮긴다** — 아이콘만 남기고
  * 이름을 아예 없애면 자주 안 쓰는 항목을 아이콘만으로 식별해야 한다.
+ *
+ * 접힘 툴팁은 **섹션 이름을 함께** 얹는다(시안): 접히면 `ListSubheader` 가
+ * 사라져 항목이 어느 섹션 것인지 알 방법이 툴팁뿐이다. 라벨이 혼자 서도록
+ * 지은 것(#137)과 별개 문제 — 그쪽은 "무엇인지", 이쪽은 "어디 것인지"다.
  */
 function NavRow({
   to,
   label,
+  section,
   Icon,
   selected,
   collapsed,
@@ -232,6 +238,8 @@ function NavRow({
 }: {
   to: string;
   label: string;
+  /** 접힘 툴팁 머리에 얹을 섹션 이름. 섹션 밖 항목(설정)은 생략. */
+  section?: string;
   Icon: React.ElementType;
   selected: boolean;
   collapsed: boolean;
@@ -243,6 +251,9 @@ function NavRow({
       to={to}
       selected={selected}
       onClick={onNavigate}
+      // 툴팁 제목이 문자열이 아니면 MUI 가 `aria-label` 을 대신 붙여 주지 않는다
+      // — 접힌 줄은 보이는 글자가 없으므로 이름을 직접 준다.
+      aria-label={collapsed ? label : undefined}
       sx={collapsed ? { justifyContent: 'center', px: 1 } : undefined}
     >
       <ListItemIcon sx={{ minWidth: collapsed ? 0 : 40 }}>
@@ -253,7 +264,28 @@ function NavRow({
     </ListItemButton>
   );
   return collapsed ? (
-    <Tooltip title={label} placement="right">
+    <Tooltip
+      title={
+        <>
+          {section && (
+            <Box
+              sx={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '.05em',
+                lineHeight: 1.4,
+                opacity: 0.74,
+              }}
+            >
+              {section}
+            </Box>
+          )}
+          <Box sx={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4 }}>{label}</Box>
+        </>
+      }
+      placement="right"
+      arrow
+    >
       {row}
     </Tooltip>
   ) : (
