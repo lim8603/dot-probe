@@ -16,8 +16,8 @@ import {
   RocketLaunch,
   Rule,
   Schema,
+  Sensors,
   SmartToy,
-  ViewInAr,
 } from '@mui/icons-material';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
@@ -115,7 +115,7 @@ export const NAV_SECTIONS: NavSection[] = [
         key: 'robotSim',
         path: '/simulation/robots',
         permission: 'simulation:read',
-        Icon: ViewInAr,
+        Icon: Sensors,
       },
       {
         key: 'environment',
