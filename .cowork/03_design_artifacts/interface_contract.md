@@ -729,7 +729,7 @@ probe/v3/fleet-b/HD-AMR-0051/connection
 | 타입 | 설명 | 로봇 활용 |
 |------|------|----------|
 | `ZONE_OCCUPANCY` | Zone 점유/해제 | 경로 계획 시 혼잡 Zone 회피 |
-| `EQUIPMENT_STATUS` | 장비 상태 변경 (사용 중/가용/장애) | 충전소/도어/엘리베이터 가용성 판단 |
+| `EQUIPMENT_STATUS` | 설비 상태 변경 (사용 중/가용/장애) | 충전소/도어/엘리베이터 가용성 판단 |
 | `RESOURCE_LEASE` | 상호배타 자원 예약/해제 | 자원 대기/우회 판단 |
 | `DYNAMIC_OBSTACLE` | 동적 장애물 생성/제거 | 경로 재계획 |
 
@@ -986,24 +986,24 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |
 | PUT | `/api/v1/robot-instances/{id}` | 인스턴스 수정 (Capability 오버라이드) |
 
-#### 5.2.5 장비 관리
+#### 5.2.5 설비 관리
 
 | Method | Path | 설명 |
 |--------|------|------|
-| POST | `/api/v1/equipments` | 장비 생성 |
-| GET | `/api/v1/equipments` | 장비 목록 |
-| GET | `/api/v1/equipments/{id}` | 장비 상세 |
-| PUT | `/api/v1/equipments/{id}` | 장비 수정 |
-| DELETE | `/api/v1/equipments/{id}` | 장비 삭제 (참조 무결성 확인) |
+| POST | `/api/v1/equipments` | 설비 생성 |
+| GET | `/api/v1/equipments` | 설비 목록 |
+| GET | `/api/v1/equipments/{id}` | 설비 상세 |
+| PUT | `/api/v1/equipments/{id}` | 설비 수정 |
+| DELETE | `/api/v1/equipments/{id}` | 설비 삭제 (참조 무결성 확인) |
 
-#### 5.2.6 페이로드 관리
+#### 5.2.6 운반물 관리
 
 | Method | Path | 설명 |
 |--------|------|------|
-| POST | `/api/v1/payloads` | 페이로드 타입 생성 |
-| GET | `/api/v1/payloads` | 페이로드 타입 목록 |
-| PUT | `/api/v1/payloads/{id}` | 페이로드 타입 수정 |
-| POST | `/api/v1/payloads/{id}/instances` | 페이로드 인스턴스 생성 |
+| POST | `/api/v1/payloads` | 운반물 타입 생성 |
+| GET | `/api/v1/payloads` | 운반물 타입 목록 |
+| PUT | `/api/v1/payloads/{id}` | 운반물 타입 수정 |
+| POST | `/api/v1/payloads/{id}/instances` | 운반물 인스턴스 생성 |
 
 #### 5.2.7 작업지시서 관리
 

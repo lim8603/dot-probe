@@ -2862,7 +2862,7 @@ mod tests {
             decision.interrupts[0].interrupt,
             Interrupt::CancelTask { task_id } if task_id == task
         ));
-        // 이송에서 페이로드의 위치가 판단 기준이다 — 취소된 오더의 짐이 누구에게
+        // 이송에서 운반물의 위치가 판단 기준이다 — 취소된 오더의 짐이 누구에게
         // 실려 있는지를 이벤트가 직접 말해야 운영자가 찾아다니지 않는다.
         assert!(
             core.event_log().events().iter().any(|e| matches!(

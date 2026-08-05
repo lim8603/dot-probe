@@ -232,8 +232,8 @@ BC: Solution (INT-001)
 
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
-| id | UUID | PK | 장비 ID |
-| name | VARCHAR(200) | NOT NULL | 장비명 |
+| id | UUID | PK | 설비 ID |
+| name | VARCHAR(200) | NOT NULL | 설비명 |
 | equipment_type | VARCHAR(30) | NOT NULL | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation |
 | properties | JSONB | NOT NULL, DEFAULT '{}' | 타입별 속성 (유연 스키마) |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
@@ -245,8 +245,8 @@ BC: Solution (INT-001)
 
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
-| id | UUID | PK | 페이로드 타입 ID |
-| name | VARCHAR(200) | NOT NULL | 페이로드명 |
+| id | UUID | PK | 운반물 타입 ID |
+| name | VARCHAR(200) | NOT NULL | 운반물명 |
 | weight_kg | DOUBLE PRECISION | | 무게 (kg) |
 | volume_m3 | DOUBLE PRECISION | | 부피 (m³) |
 | material | VARCHAR(100) | | 재질 |
@@ -262,7 +262,7 @@ BC: Solution (INT-001)
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
 | id | UUID | PK | 인스턴스 ID |
-| payload_id | UUID | FK → payloads(id), NOT NULL | 소속 페이로드 타입 |
+| payload_id | UUID | FK → payloads(id), NOT NULL | 소속 운반물 타입 |
 | serial_number | VARCHAR(100) | UNIQUE, NOT NULL | 시리얼 번호 |
 | state | VARCHAR(20) | NOT NULL, DEFAULT 'Active' | Active / Retired / Lost |
 | usage_count | INT | NOT NULL, DEFAULT 0 | 사용 횟수 |
@@ -282,7 +282,7 @@ BC: Solution (INT-001)
 | idx_payload_instances_zone | last_known_zone_id | B-Tree (WHERE last_known_zone_id IS NOT NULL) |
 
 **비즈니스 규칙:**
-- `instance_tracking = true`인 페이로드 타입에만 인스턴스 생성 가능
+- `instance_tracking = true`인 운반물 타입에만 인스턴스 생성 가능
 - `usage_count >= max_usage` 도달 시 state → Retired 전환 권고 (자동 또는 알림)
 - Task 완료 이벤트 시 `last_known_zone_id`, `last_robot_id`, `last_tracked_at`, `usage_count` 자동 갱신
 

@@ -99,7 +99,7 @@ winget install OpenJS.NodeJS
 winget install Docker.DockerDesktop
 ```
 
-WSL2 백엔드 필요(설치가 재부팅을 요구할 수 있다). **라이선스 주의**: 개인 사용은 무료(Personal), 일정 규모 이상 기업 장비에서는 유료 — 회사 환경이면 Podman 등 대안 검토.
+WSL2 백엔드 필요(설치가 재부팅을 요구할 수 있다). **라이선스 주의**: 개인 사용은 무료(Personal), 일정 규모 이상 기업 설비에서는 유료 — 회사 환경이면 Podman 등 대안 검토.
 
 ### 1-7. 브라우저
 

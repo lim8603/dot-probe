@@ -293,7 +293,7 @@ async fn live_solution_refuses_overlay_edits() {
     teardown(&fx.pool, &seed).await;
 }
 
-/// TASK-059B 스트림 A — 노드·링크·앵커·장비를 담은 문서가 그대로 저장/조회되고,
+/// TASK-059B 스트림 A — 노드·링크·앵커·설비를 담은 문서가 그대로 저장/조회되고,
 /// 서버가 모르는 키(`annotations`)도 보존된다. 형태는 `probe_world::entity`
 /// 캐노니컬을 따른다.
 #[tokio::test]

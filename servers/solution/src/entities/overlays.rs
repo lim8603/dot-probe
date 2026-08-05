@@ -30,7 +30,7 @@ use crate::page::{expected_version, json_with_version_etag};
 const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
 
 /// 링크 방향 — `probe_world::Direction` 의 `serde` 표기(`PascalCase`) 그대로.
-/// 오버레이의 노드·링크·포트·장비 형태는 `core/probe-world/src/entity.rs` 를
+/// 오버레이의 노드·링크·포트·설비 형태는 `core/probe-world/src/entity.rs` 를
 /// 따른다(TASK-059B 스트림 A) — 후속 합성(overlay → World IR)이 필드 변환 없이
 /// 매핑되게 하려는 의도.
 const LINK_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "Bidirectional"];
@@ -50,7 +50,7 @@ pub struct Overlay {
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
     ///    "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
     ///    "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
-    /// — 노드·링크·포트·장비 형태는 `probe_world::entity` 캐노니컬을 따른다.
+    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다.
     pub data: Value,
     pub version: i32,
 }

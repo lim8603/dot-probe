@@ -1,7 +1,7 @@
 # Design Brief — TASK-058C JIT 시안 2장 (Claude Design 핸드오프)
 
 > Claude Design(프로젝트 "프로브")이 읽고 시안을 제작하기 위한 작업 계획서. 산출물(`.dc.html`)은 DesignSync `get_file`로 임포트되어 React+MUI로 구현된다.
-> **v1 (#089)** — 058C(장비 확장·SW 패키지 뷰) 착수 직전 JIT 시안. 신규 패턴 2종만 제작한다(design_decisions §13): **J3 스키마 동적 폼** · **J4 파일 업로드+서명 검증**. 목록/편집/삭제/412 안무는 기존 CrudFormFrame(J1) 준용이라 재제작하지 않는다.
+> **v1 (#089)** — 058C(설비 확장·SW 패키지 뷰) 착수 직전 JIT 시안. 신규 패턴 2종만 제작한다(design_decisions §13): **J3 스키마 동적 폼** · **J4 파일 업로드+서명 검증**. 목록/편집/삭제/412 안무는 기존 CrudFormFrame(J1) 준용이라 재제작하지 않는다.
 
 ---
 
@@ -22,13 +22,13 @@
 
 ---
 
-## 2. 시안 J3 — 장비 타입 제원 동적 폼 (`DynamicPropertiesForm.dc.html`)
+## 2. 시안 J3 — 설비 타입 제원 동적 폼 (`DynamicPropertiesForm.dc.html`)
 
-**목적:** 장비(equipments) 생성/편집 다이얼로그에서 `properties` JSON을 "원시 JSON 텍스트 입력"(058A 임시) 대신 **서버가 제공하는 타입별 JSON Schema로 렌더링되는 폼 필드**로 대체하는 패턴 확정. 스키마 원천 = 서버(`GET /api/v1/equipment-types`, #089 Master 결정) — 클라는 스키마를 fetch해 폼을 생성한다.
+**목적:** 설비(equipments) 생성/편집 다이얼로그에서 `properties` JSON을 "원시 JSON 텍스트 입력"(058A 임시) 대신 **서버가 제공하는 타입별 JSON Schema로 렌더링되는 폼 필드**로 대체하는 패턴 확정. 스키마 원천 = 서버(`GET /api/v1/equipment-types`, #089 Master 결정) — 클라는 스키마를 fetch해 폼을 생성한다.
 
 **구성:**
-- CrudFormFrame 골격의 장비 폼: 상단 고정 필드 = 이름(필수) + **장비 타입 셀렉트**(Charger/SwapStation/Shutter/Door/Conveyor/Elevator/Workstation — domain_model §3.7).
-- 그 아래 **"타입 제원" 섹션**(구분선+섹션 타이틀): 선택된 타입의 스키마로 생성된 필드들. 타입을 바꾸면 이 섹션만 갈아끼워진다는 것이 시각적으로 읽혀야 함(섹션 캡션에 "장비 타입에 따라 달라집니다" 헬퍼).
+- CrudFormFrame 골격의 설비 폼: 상단 고정 필드 = 이름(필수) + **설비 타입 셀렉트**(Charger/SwapStation/Shutter/Door/Conveyor/Elevator/Workstation — domain_model §3.7).
+- 그 아래 **"타입 제원" 섹션**(구분선+섹션 타이틀): 선택된 타입의 스키마로 생성된 필드들. 타입을 바꾸면 이 섹션만 갈아끼워진다는 것이 시각적으로 읽혀야 함(섹션 캡션에 "설비 타입에 따라 달라집니다" 헬퍼).
 - 스키마→필드 매핑 카탈로그를 데모로 시연: 문자열=텍스트 · 숫자=숫자 입력+**단위 어도먼트**(kW, mm 등) · enum=셀렉트 · boolean=스위치 · 필수 표시 `*` + 헬퍼 텍스트(스키마 description).
 - **데모 스키마 = Charger**(정격 출력 kW·커넥터 타입 enum(CCS/핀 접점/무선)·지원 로봇 전압 V·자동 도킹 boolean) / **대조 타입 = Conveyor**(벨트 폭 mm·반송 방향 enum·구동 속도 m/s) — 타입 전환 시 섹션 변화를 보여주는 용도.
 
@@ -70,7 +70,7 @@
 ## 5. 참조
 
 - [design_brief_058A.md](design_brief_058A.md) J1 CrudFormFrame(폼 골격 준용) · J2 VersionLineagePanel(SW 계보 — 구현은 후속)
-- [ui_spec.md](ui_spec.md) §3.1.1(장비·SW 행) · §7.3~7.4(폼·낙관적 잠금) / [ia_map.md](ia_map.md) §6
+- [ui_spec.md](ui_spec.md) §3.1.1(설비·SW 행) · §7.3~7.4(폼·낙관적 잠금) / [ia_map.md](ia_map.md) §6
 - [design_decisions_solution_client.md](design_decisions_solution_client.md) §10(패턴 카탈로그) · §11(런타임 배제) · §13(JIT 원칙)
 - domain_model §3.7(EquipmentType 7종·EquipmentProperties=타입별 JSON) · BR-SOL-04(서명 검증)
 - 서버 현행: `servers/solution/src/entities/sw_packages.rs`(multipart 업로드·Ed25519·SHA-256·256 MiB 상한)

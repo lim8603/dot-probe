@@ -91,7 +91,7 @@
     "schemas": {
       "ChargerLive": {
         "type": "object",
-        "description": "One charge station's live state for the console's 장비 상태 색상 (B11).",
+        "description": "One charge station's live state for the console's 설비 상태 색상 (B11).",
         "required": [
           "charger_id",
           "status"

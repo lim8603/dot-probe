@@ -28,6 +28,24 @@
 
 ---
 
+## 한국어 표기 원칙 (#137 Master 확정)
+
+**현장에서 사람이 실제로 쓰는 말이 따로 있으면 그 말을 쓴다. 없으면 정착된 기술어를 그대로 둔다.**
+
+| 영문 | 한국어 | 판정 |
+|------|--------|------|
+| Payload | **운반물** | 현장 말이 있다 — ADR-035 는 제목부터 「운반물 소재 판정」이고 Master 인용문이 전부 운반물이다. 화면만 외래어 음차로 남아 있었다 |
+| Equipment | **설비** | 현장 말이 있다. **「장비」는 쓰지 않는다** — 지게차 같은 이동 장비도 장비라 불려 겹치고, 우리 `equipments` 는 충전소·도킹 스테이션·스테이션이라 **고정물**이다(Master #137). 이동체는 이미 「로봇」으로 서 있다 |
+| Job Template | **작업양식** | B24 확정(#125). 용어집이 들고 있던 「작업 정의」와 ia_map 의 「작업 템플릿」은 **#137 에서 제거** — 한 개념에 이름이 셋이었다 |
+| SW Package | **SW 패키지** (유지) | 현장 말이 따로 없다. 현장도 "패키지"라 부르고 꾸러미·묶음은 뜻이 흐려진다 |
+
+- **적용 범위 = 화면 문자열 + 살아 있는 캐노니컬 문서 + 소스 주석.** 코드 식별자(`payloads` · `PayloadInstance` · `equipments` · `job_templates`)·라우트·권한 키·i18n 키는 **바꾸지 않는다**.
+- **`en`·`zh` 로케일은 유지** — `Payload`/`Equipment`/`Job Templates`, `载荷`/`设备`. 원 단어가 그것이다(B24 선례).
+- **당시 기록은 옮기지 않는다**(#114 A11 선례) — ADR 본문·`adr_registry` 요약·세션 로그·`state_archive`·`imported_context`·Done Task 셀. 그때 그 말로 결정했다는 사실이 기록의 내용이다.
+- **동음이의 예외 2종** — 「MQTT/WS 페이로드」는 **메시지 페이로드**라 운반물이 아니고, ia_map §1 의 「하위 장비(로봇)」는 계층을 가리키는 말이라 설비가 아니다.
+
+---
+
 ## 용어 정의
 
 | 용어(영문) | 용어(한글) | 정의 | 비고 |
@@ -42,16 +60,16 @@
 | Simulation Fidelity | 시뮬레이션 정밀도 | 시뮬레이션의 물리적 정확도 수준. Low (순수 논리, 빠름), Medium (키네마틱스 고려, 기본), High (동역학 시뮬레이션, 느림·정확). | INT-002 |
 | Determinism Input Set | 결정론 입력 집합 | 재현 가능한 실행을 규정하는 최소 입력 집합. `seed + world_pack_hash + mission_spec + plugin_set + instruction_pack_set + external_inputs`가 고정되면 Event Log와 KPI가 동일하게 재현된다. | INT-002 |
 | Order | 오더 | 상위 시스템(MES/WMS) 또는 상위 시뮬레이션 서버가 관제에 보내는 외부 명령. 출발지+목적지 이송 요청 등. 관제 서버 내 Order Adapter에서 Mission으로 변환된다. | INT-004, INT-007 |
-| Payload | 페이로드 | 로봇이 이송하는 대상물의 기준정보. 명칭, 무게, 부피, 재질 등 타입 정의와 시리얼 번호 기반 인스턴스 관리를 포함한다. VDA5050의 `load`(로봇에 현재 적재된 물건)와 구분되는 기준정보 레벨 용어. | INT-001 |
-| Payload Instance | 페이로드 인스턴스 | 페이로드 타입의 런타임 개체(예: 팔레트 #123). 시리얼·상태·계보(last_known_zone / last_robot / last_tracked_at)·로봇 슬롯 바인딩을 추적한다. 타입(기준정보 `Payload`)과 분리되며 task-completion 이벤트로 위치·상태가 전진한다. 혼적 무결성(슬롯당 최대 1 인스턴스)의 기준. | INT-001, INT-004 (#083 신규 애그리거트) |
+| Payload | 운반물 | 로봇이 이송하는 대상물의 기준정보. 명칭, 무게, 부피, 재질 등 타입 정의와 시리얼 번호 기반 인스턴스 관리를 포함한다. VDA5050의 `load`(로봇에 현재 적재된 물건)와 구분되는 기준정보 레벨 용어. | INT-001 |
+| Payload Instance | 운반물 인스턴스 | 운반물 타입의 런타임 개체(예: 팔레트 #123). 시리얼·상태·계보(last_known_zone / last_robot / last_tracked_at)·로봇 슬롯 바인딩을 추적한다. 타입(기준정보 `Payload`)과 분리되며 task-completion 이벤트로 위치·상태가 전진한다. 혼적 무결성(슬롯당 최대 1 인스턴스)의 기준. | INT-001, INT-004 (#083 신규 애그리거트) |
 | Mission | 미션 | 운영자의 의도를 구조화한 실행 입력(JSON). 계획(plan)이 아닌 의도(intent). 로봇 ID·경로·알고리즘을 포함하지 않는다. "누가, 어떻게"는 Plugin이 결정한다. | INT-004 |
 | Task | 태스크 | "할 일"의 최소 단위인 의도 단위 작업 명세. `type + target + constraints + parameters`로 표현. Probe가 UUID를 발급하며 추적·감사·Replay의 기준이 된다. | INT-004 |
 | Orchestrator | 오케스트레이터 | Mission을 sim_time 위에서 실행 상태로 전개하는 미션 실행 엔진. Task DAG를 분석하고, Algorithm Plugin을 호출하여 Task를 로봇에게 할당하며, 모든 과정을 Event로 기록한다. | INT-004 |
 | Algorithm Plugin | 알고리즘 플러그인 | Orchestrator가 의존하는 교체 가능한 전략 모듈. Required (TaskAllocation, PathPlanning) + Optional (TrafficManagement, EnergyOptimization 등). 동일 Rust Trait을 구현하여 Core 수정 없이 교체 가능. Plugin은 Core 제공 RNG만 사용하며 Event Log를 직접 수정할 수 없다. | INT-004 |
 | Step Kind (Fixed / Instructed) | 스텝 종류 (고정작업 / 지시작업) | Task 스텝의 이원 분류. **고정작업(Primitive)** = 시스템이 의미를 아는 스텝(navigate/dock/load/unload → VDA5050 표준 action). **지시작업(PackRef)** = 시스템이 모르는 스텝으로 Work Instruction Pack을 참조해 로봇이 다운로드·해석. 스텝 시퀀스는 Fleet에 항상 열려 있고, 불투명(opaque)은 Pack 내부에만 허용된다. | INT-003, INT-004 (#083, ADR-021) |
-| Job Template | 작업 정의 (작업 템플릿) | 재사용 가능한 명명 Mission 골격. 파라미터화된 TaskDag(payload/equipment/zone 미확정 슬롯)를 저장했다가 바인딩을 채워 Mission으로 인스턴스화한다. 실행 상태를 갖지 않으며 사용은 선택(ad-hoc Mission 직접 생성도 허용). | INT-004 (#083 신규 애그리거트, ADR-021) |
+| Job Template | 작업양식 | 재사용 가능한 명명 Mission 골격. 파라미터화된 TaskDag(payload/equipment/zone 미확정 슬롯)를 저장했다가 바인딩을 채워 Mission으로 인스턴스화한다. 실행 상태를 갖지 않으며 사용은 선택(ad-hoc Mission 직접 생성도 허용). | INT-004 (#083 신규 애그리거트, ADR-021) |
 | Mission Group | 미션 그룹 | 서로 결합된 미션들의 조율 단위. CouplingConstraint(Formation=군집 실시간 동기 / Handoff=릴레이 인계 / Rendezvous=만남 동기)로 결합 성격을 규정. 멤버십은 동적(편대 재구성). 다중로봇 협업의 도메인 자리(L2). | INT-004 (#083 신규 애그리거트, ADR-021) |
-| Composite Robot | 합성 로봇 | 협동 그룹(예: 4로봇이 큰 페이로드 1개를 각 축으로 협력 이송)을 상위 계층엔 **단일 논리 AGV**로 표현하는 캡슐화. 위로는 하나의 factsheet/주행지시 계약을 제시하고 내부에서 N대를 동기 조율한다. 미션 층 단순성을 유지하며 결합 복잡도를 내부에 가둔다. | INT-003, INT-004 (#083, ADR-021) |
+| Composite Robot | 합성 로봇 | 협동 그룹(예: 4로봇이 큰 운반물 1개를 각 축으로 협력 이송)을 상위 계층엔 **단일 논리 AGV**로 표현하는 캡슐화. 위로는 하나의 factsheet/주행지시 계약을 제시하고 내부에서 N대를 동기 조율한다. 미션 층 단순성을 유지하며 결합 복잡도를 내부에 가둔다. | INT-003, INT-004 (#083, ADR-021) |
 | Cross-Map Mission | 크로스맵 미션 | 하나의 미션이 여러 맵(층/CAD) 경계를 넘어 실행되는 형태. 미션 소유는 플릿 전역이며 맵 전환은 공유 자원(ResourceLease{Elevator})을 경유한다. 관제 "라이브"는 뷰 셀렉터(관제 연결) 축으로 미션 소유 축과 분리된다(ADR-020/#081 "CAD당 단일 라이브" 정정). | INT-002, INT-004 (#083, ADR-022) |
 | Capability | 캐퍼빌리티 | 로봇이 수행할 수 있는 기능을 선언하는 자기 기술(Self-Describing) 모델. 동적 `HashSet<CapabilityId>` + Well-Known 상수 구조. Device Provider는 커스텀 Capability 추가 가능. Probe는 Capability 기반으로 TaskAllocation을 수행한다. 보유 능력의 원천은 VDA5050 3.0 Factsheet(ADR-002 Amendment 2026-07-08). | INT-003, 개념설계 대비 변경 |
 | Factsheet | 팩트시트 | VDA5050 3.0에서 로봇이 자기 능력·사양을 선언하는 표준 메시지(typeSpecification·physicalParameters·protocolFeatures.agvActions·loadSpecification·battery·supportedZones). Probe는 이를 수집·정규화해 Capability(이산)와 Capacity(정량)의 원천으로 삼는다. "이 로봇 무엇을 할 수 있는가" 쿼리의 응답 메커니즘(factsheetRequest). | INT-003 (#083, ADR-002 Amendment) |

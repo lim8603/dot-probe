@@ -56,7 +56,7 @@
 
 **특징:**
 - 3컬럼 구조 (List + Tree + Detail)가 핵심 패턴
-- Solution Tree에서 장비 목록이 계층적으로 표시됨
+- Solution Tree에서 설비 목록이 계층적으로 표시됨
 - 맵 미리보기가 Detail 패널 하단에 포함
 
 **Probe 적용:**
@@ -121,7 +121,7 @@
 
 **구성 요소:**
 - **Left Toolbar** (아이콘 세로): 줌 도구, 레이어 토글, 맵 조작 도구
-- **맵 영역**: CAD 도면 배경 위에 로봇 아이콘(방향 화살표, 상태 색상), Zone 하이라이트(파란 반투명 영역 "STK #2-1", "STK #2-2"), Route Graph(녹색 화살표 경로), 장비 아이콘
+- **맵 영역**: CAD 도면 배경 위에 로봇 아이콘(방향 화살표, 상태 색상), Zone 하이라이트(파란 반투명 영역 "STK #2-1", "STK #2-2"), Route Graph(녹색 화살표 경로), 설비 아이콘
 - **로봇 팝업**: 맵 위 로봇 클릭 시 하단 팝업 (Robot 2, Error/ETC/50%/Disconnected 상태)
 - **Right Panel**: 
   - Order 현황 (Accepted 2건, Assigned/Unassigned 건수)
@@ -172,7 +172,7 @@
 **구성 요소:**
 - **메뉴 바**: File(파일) / Data(데이터) / Robot(로봇) 탭, Create/Save/Save As 버튼, 맵 선택 드롭다운, DWG 파일명 표시, 진행률 표시
 - **Left Toolbar** (아이콘 세로): 선택, 포인트, Zone 그리기, 노드, 링크, 앵커, 도구들
-- **편집 캔버스**: 그리드 배경 위 CAD 도면, Route Graph (파란 선 + 노드), Zone 폴리곤 (컬러 반투명 영역), 장비 아이콘
+- **편집 캔버스**: 그리드 배경 위 CAD 도면, Route Graph (파란 선 + 노드), Zone 폴리곤 (컬러 반투명 영역), 설비 아이콘
 - **Property Panel** (오른쪽):
   - Selected Item 요약 (Area 7개, Node 0, Port 0, Link 0)
   - 노드 속성 (노드 번호, X/Y 좌표, 높이, 회전, 그룹)
@@ -277,7 +277,7 @@
 | 데이터 라벨 | 14px / Regular | |
 | 데이터 값 | 14px / Medium | |
 | 숫자 강조 (KPI) | 32~48px / Bold | 관제 뷰 상태 카드 |
-| 맵 라벨 | 12px / Medium | Zone/장비 이름 |
+| 맵 라벨 | 12px / Medium | Zone/설비 이름 |
 
 ### 4.3 반응 원칙
 

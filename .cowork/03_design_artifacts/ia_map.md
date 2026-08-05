@@ -40,7 +40,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 ## 2. 사이트맵 (Sitemap)
 
-> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). **라우트 경로 확정(#087 TASK-058A, IA-Q4 해소)** — 전 노드 라우트 골격 + Placeholder 구현됨, 장비(`/master/equipments`) = 공통 CRUD 프레임 레퍼런스 🟢.
+> 상태 = 🟢구현 · 🟡Placeholder · ⚪미착수 · ⛔후속(범위 외). **라우트 경로 확정(#087 TASK-058A, IA-Q4 해소)** — 전 노드 라우트 골격 + Placeholder 구현됨, 설비(`/master/equipments`) = 공통 CRUD 프레임 레퍼런스 🟢.
 
 ```
 /                                     → redirect → /fleet (인증 시) | /login
@@ -72,17 +72,17 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 │  ├─ /master/users                   사용자                              ⚪058B
 │  ├─ /master/backgrounds             배경 (버전 계열 마스터, CAD/BIM 임포트) ⚪
 │  ├─ /master/robots                  로봇 (모델 → 인스턴스 2-tier)         ⚪058D
-│  ├─ /master/equipments              장비 (타입 → 설치 유닛 2-tier)        🟢058A 레퍼런스(단일 목록) → 058C 확장
-│  ├─ /master/payloads                페이로드 (타입 → 개체 2-tier)         ⚪058D
+│  ├─ /master/equipments              설비 (타입 → 설치 유닛 2-tier)        🟢058A 레퍼런스(단일 목록) → 058C 확장
+│  ├─ /master/payloads                운반물 (타입 → 개체 2-tier)           ⚪058D
 │  ├─ /master/work-instructions       작업지시서 (Pack 정의, 버전·승인)      ⛔TASK-137
-│  ├─ /master/job-templates           작업 템플릿 (미션 골격, 버전)          ⛔후속
+│  ├─ /master/job-templates           작업양식 (미션 골격, 버전)            ⛔후속
 │  └─ /master/sw-packages             SW 패키지 (버전 카탈로그 → 배포 인스턴스) ⚪058C
 │
 └─ /settings                          사용자 설정/프로필                    🟡
 ```
 
-- **MS-007 / TASK-058A~E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 장비·SW(058C) → 로봇·페이로드(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업 템플릿·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
-- 로봇/페이로드/장비/SW 인스턴스는 각 레퍼런스 화면의 **마스터-디테일 하위 목록**(별도 최상위 메뉴 아님). Pattern B, §5.
+- **MS-007 / TASK-058A~E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 설비·SW(058C) → 로봇·운반물(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업양식·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
+- 로봇/운반물/설비/SW 인스턴스는 각 레퍼런스 화면의 **마스터-디테일 하위 목록**(별도 최상위 메뉴 아님). Pattern B, §5.
 - `/solutions/:id` 와 `/solutions/compare` 등의 라우트 충돌은 정적 세그먼트 우선 매칭으로 해소(구현 시 확인).
 
 ---
@@ -107,10 +107,10 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | | 사용자 | `/master/users` | `nav.users` | |
 | | 배경 | `/master/backgrounds` | `nav.backgrounds` | 버전 계열 + 해시, 임포트(CAD/도면/BIM 소스 중립) |
 | | 로봇 | `/master/robots` | `nav.robots` | factsheet/능력 = 상세 탭(메뉴 아님) |
-| | 장비 | `/master/equipments` | `nav.equipments` | 충전소/도킹 스테이션 흡수(#084 §9.2) |
-| | 페이로드 | `/master/payloads` | `nav.payloads` | |
+| | 설비 | `/master/equipments` | `nav.equipments` | 충전소/도킹 스테이션 흡수(#084 §9.2) |
+| | 운반물 | `/master/payloads` | `nav.payloads` | |
 | | 작업지시서 | `/master/work-instructions` | `nav.workInstructions` | ⛔TASK-137까지 비활성 |
-| | 작업 템플릿 | `/master/job-templates` | `nav.jobTemplates` | 미션 생성은 관제 핸드오프("관제에서 미션 생성 →", #086 §11) |
+| | 작업양식 | `/master/job-templates` | `nav.jobTemplates` | 미션 생성은 관제 핸드오프("관제에서 미션 생성 →", #086 §11) |
 | | SW 패키지 | `/master/sw-packages` | `nav.swPackages` | 상위 시스템 연동(MES/WMS) 설정 흡수(#084 §9.2). 라벨 재검토 파킹 |
 
 - 기준정보 내부 순서 = 셋업 프로세스 순(유연) — 축의 존재가 본질(#084 §9.3).
@@ -167,10 +167,10 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 사용자 | 솔루션 | `/users` | 역할 4종 · 논리삭제 · admin-only 쓰기(TASK-136 완비) |
 | 배경 | 솔루션 | `/maps`(⚪ 신규 — 구 Layout 대체) | 버전 계열(불변+해시) · "이 배경을 핀한 솔루션" · "업데이트 가능" 칩 · 임포트. **미리보기 = 배경만**(오버레이 렌더 금지, #086 §11) |
 | 로봇 | 솔루션 | `/robot-models` + `/robot-instances` | Pattern B. 인스턴스: 시리얼·**초기 위치(시드 지정/미지정)**·"운영" 딥링크(#086 §11) |
-| 장비 | 솔루션 | `/equipments` | `properties` JSON → 동적 폼 |
-| 페이로드 | 솔루션 | `/payloads` + `/payloads/:id/instances` | Pattern B. 인스턴스: 시리얼·등록일·"운영" 딥링크(계보/현재 구역 없음) |
+| 설비 | 솔루션 | `/equipments` | `properties` JSON → 동적 폼 |
+| 운반물 | 솔루션 | `/payloads` + `/payloads/:id/instances` | Pattern B. 인스턴스: 시리얼·등록일·"운영" 딥링크(계보/현재 구역 없음) |
 | 작업지시서 | 솔루션 | `/work-instructions`(⛔ 핸들러 미구현) | TASK-137. 버전·승인 계보 |
-| 작업 템플릿 | 솔루션 | `/job-templates`(⚪ 신규) | ADR-021 신규 애그리거트. 버전 계보 |
+| 작업양식 | 솔루션 | `/job-templates`(⚪ 신규) | ADR-021 신규 애그리거트. 버전 계보 |
 | SW 패키지 | 솔루션 | `/sw-packages` | 파일 업로드·서명 검증. 서버 인스턴스 설치·연동 설정 확장은 후속 논의(§13 도메인 미결) |
 
 - **공통 갭 G1:** 현행 list = `SELECT * ORDER BY created_at → Vec<T>` (페이지네이션/total/sort 없음). 058A에서 `?page&page_size&sort` + total 계약 도입(ui_spec §7.4). 클라 [buildPageQuery](../../client/src/api/client.ts)는 이미 해당 쿼리스트링 생성.
@@ -187,11 +187,11 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 사용자 | A | — | — |
 | 배경 | A | ✅ (버전+해시) | — |
 | 로봇 | B 레퍼런스+인스턴스 | — | ✅ ("운영") |
-| 장비 | B | — | — |
-| 페이로드 | B | — | ✅ ("운영") |
+| 설비 | B | — | — |
+| 운반물 | B | — | ✅ ("운영") |
 | SW 패키지 | B | ✅ | — |
 | 작업지시서 | A | ✅ (버전+승인) | — |
-| 작업 템플릿 | A | ✅ | — |
+| 작업양식 | A | ✅ | — |
 
 ---
 

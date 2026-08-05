@@ -25,7 +25,7 @@
 | **L2 조율** | 자원 예약·교통·에너지·**다중로봇 결합** | `ResourceLease`·`TrafficIncident`·`EnergySchedule` / **결합=없음** | 🟢 / 🔴 결합 |
 | **L3 작업정의/워크플로우** | 지시서·**템플릿**·분기 | `WorkInstructionPack`/`InstructionStep` / **템플릿=없음** | 🟢 / 🔴 템플릿 |
 | **L4 원천/클라이언트** | 상위계·상시규칙·수동 | `Order`·`OrderPattern` / 수동=Mission 직접 | 🟢 / 🟡 수동 |
-| **가로지름** | 페이로드 인스턴스·에너지·능력매칭 | 능력=🟢 / **페이로드 인스턴스=solution 스키마만** | 🟡 / 🔴 애그리거트화 |
+| **가로지름** | 운반물 인스턴스·에너지·능력매칭 | 능력=🟢 / **운반물 인스턴스=solution 스키마만** | 🟡 / 🔴 애그리거트화 |
 
 ---
 
@@ -35,7 +35,7 @@
 현재: `task_type: String`, `target: Option<String>`, `required_capabilities`, `parameters`, `depends_on`.
 확장:
 - **`StepKind`** 추가 — `Primitive(action)` (고정작업, 시스템 인지) | `PackRef(pack_id, hash)` (지시작업 → `WorkInstructionPack`). ← 고정/지시 이원화의 도메인 자리.
-- **`target`을 구조화 바인딩으로** — `TaskBinding { node?, zone?, equipment_id?, payload?, slot? }` (문자열 → 타입드). UC-B1 슬롯별 페이로드, UC-I3 혼적.
+- **`target`을 구조화 바인딩으로** — `TaskBinding { node?, zone?, equipment_id?, payload?, slot? }` (문자열 → 타입드). UC-B1 슬롯별 운반물, UC-I3 혼적.
 - 불변식: `PackRef` Task의 `required_capabilities` ⊇ Pack.`required_capabilities`(매칭 계약); Primitive Task는 VDA5050 표준 action에 매핑.
 
 ### E2. `Capabilities` — 이산/정량 2층 명시
@@ -79,7 +79,7 @@
 - **불변식:** `Formation` 그룹의 멤버는 실시간 대형 제약 하에 이동(구현 후속 ⓓ); `CompositeRobot`은 `RobotAdapter` 계약을 상위에 그대로 제시(미션 층 단순성 유지). 창발 Capability = 그룹 요구를 멤버 합집합/전용 로직으로 충족.
 - **구현 경계(C4):** 모델엔 그룹/결합 필드 포함(포괄), **코어 구현은 1미션=단일로봇**부터.
 
-### N3. `PayloadInstance` — 런타임 페이로드 개체 (가로지름)
+### N3. `PayloadInstance` — 런타임 운반물 개체 (가로지름)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Root | `PayloadInstance` | 특정 개체(팔레트 #123). solution 스키마 `payload_instances` 존재 → 도메인 애그리거트화 |

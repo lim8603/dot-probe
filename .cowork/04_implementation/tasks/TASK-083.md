@@ -35,7 +35,7 @@
 | **Q2 출력 채널** | `SharedJoystickState` — Mutex-guarded Copy 스냅샷. 소비자(Control 중재)는 후속 | 발행/구독 분리, RT 스레드가 control 블로킹 안 함 |
 | **Q3 Deadman/staleness fail-safe** | **Staleness(>N tick) 또는 deadman 해제 → 중립(zero) + active=false 발행**. 둘 중 하나라도 충족 시 정지 | 수동조작 입력의 안전 본질 — 끊김이 명령 latch 로 폭주 금지 |
 | **Q4 Connectable lifecycle** | 스레드는 `J: JoystickPort + Connectable` 제네릭. TASK-082 Connectable(connect/disconnect/reset) 재사용, loop 는 전용 `std::thread`(tokio 아님) | ADR-006: RT 전용 스레드. USB HID/serial = self-comm |
-| **Q5 RobotProcess 통합** | `Option<JoystickThreadHandle>`, config 기반 optional spawn. shutdown 신호 공유 | 조이스틱은 선택적 장비 |
+| **Q5 RobotProcess 통합** | `Option<JoystickThreadHandle>`, config 기반 optional spawn. shutdown 신호 공유 | 조이스틱은 선택적 설비 |
 | **Q6 범위 경계 (제외)** | (a) auto/manual 모드 중재·command mux = **후속**(control 통합) (b) 실 USB HID 드라이버 = plugins/devices/ + TASK-086 (c) 본 TASK = trait + RT thread + shared state + StubJoystick + 테스트 | trait 먼저 → Stub 검증 → 실드라이버 (TASK-082 선례) |
 | **Q7 테스트** | StubJoystick 주입형 + spawn/shutdown/heartbeat + staleness→중립 + deadman→중립 시나리오 | 기존 thread 테스트 패턴 |
 

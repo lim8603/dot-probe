@@ -1428,7 +1428,7 @@ mod tests {
     }
 
     /// 취소된 행은 **로봇이 이미 가져갔는지**를 들고 있어야 한다 — 이송에서
-    /// 페이로드의 위치가 상위의 다음 수를 가른다(Master #125).
+    /// 운반물의 위치가 상위의 다음 수를 가른다(Master #125).
     #[test]
     fn a_withdrawal_counts_apart_and_says_how_far_it_got() {
         let mut j = Journal::new(8);

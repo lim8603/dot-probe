@@ -219,7 +219,7 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 | Value Object | `NavigationLayer` | 경로 탐색 기반 (RouteGraph, NavMesh) |
 | Entity | `Zone` | id, polygon, tags (ZoneTaxonomy 6종), rules_ref, work_instruction_ref |
 | Entity | `Equipment` | id, type, pose, properties (JSON) — 충전기/도어/엘리베이터 등 |
-| Entity | `Anchor` | id, pose, workspace — 고정 로봇/장비 기준점 |
+| Entity | `Anchor` | id, pose, workspace — 고정 로봇/설비 기준점 |
 | Entity | `RouteNode` | id, position, constraints |
 | Entity | `RouteLink` | id, from, to, direction, speed_limit, cost |
 | Value Object | `WorldPackManifest` | manifest.json 메타데이터 |
@@ -243,7 +243,7 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 
 | 이벤트 | 트리거 조건 | 설명 |
 |--------|-----------|------|
-| `WorldStateChanged` | OperationalLayer 상태 변경 | 동적 상태(자원 예약, 장비 상태) 변경 기록 |
+| `WorldStateChanged` | OperationalLayer 상태 변경 | 동적 상태(자원 예약, 설비 상태) 변경 기록 |
 
 ---
 
@@ -548,7 +548,7 @@ InProgress → Cancelled (interrupt 경유)
 | Value Object | `OrderId` | UUID |
 | Value Object | `OrderSource` | MES / WMS / OrderSimulator (오더 시뮬레이션 서버, ADR-033) |
 | Value Object | `OrderState` | Received → Processing → Completed / PartiallyCompleted / Failed |
-| Value Object | `OrderSpec` | 출발지, 목적지, 페이로드 타입, 우선순위 |
+| Value Object | `OrderSpec` | 출발지, 목적지, 운반물 타입, 우선순위 |
 
 **불변식 (Invariants):**
 
@@ -751,7 +751,7 @@ Stopped → Running(*)          (재시작 가능)
 **불변식:**
 - **조직 = 라벨이다. 격리·권한·과금 경계가 아니다** — **어떤 쿼리도 조직으로 행을 숨기지 않는다.** 접근 통제는 전적으로 사용자 역할이 한다. 참조의 목적은 **필터링 편의**뿐이다 (실제 멀티테넌시는 별도 ADR 후속, 파킹)
 - 조직에 **사람 필드(담당자)를 두지 않는다** — 조직이 권한을 가진 것처럼 읽혀 위 불변식을 스스로 무너뜨린다
-- 각 엔티티의 org 참조는 **전부 선택적(nullable)**. 대상은 **현장·고객 데이터 8종**(사용자 · 배경 · 로봇 **개체** · 페이로드 **개체** · 장비 · 작업지시서 · 작업 템플릿 · 솔루션), **벤더 전역 카탈로그 3종은 제외**(로봇 모델 · 페이로드 모델 · SW 패키지). 판별 원칙 = *"특정 현장·고객의 것인가, 벤더 카탈로그인가"*
+- 각 엔티티의 org 참조는 **전부 선택적(nullable)**. 대상은 **현장·고객 데이터 8종**(사용자 · 배경 · 로봇 **개체** · 운반물 **개체** · 설비 · 작업지시서 · 작업양식 · 솔루션), **벤더 전역 카탈로그 3종은 제외**(로봇 모델 · 운반물 모델 · SW 패키지). 판별 원칙 = *"특정 현장·고객의 것인가, 벤더 카탈로그인가"*
 - 사용자의 조직은 **폼에서만 필수**다(운영 정책). 스키마 제약으로 올리지 않는다 — `NOT NULL` 은 조직 없는 모든 유입 경로에 sentinel 조직을 만들어 낸다
 - 참조 삭제 정책은 **`RESTRICT`** — 라벨이 사라져도 데이터는 남아야 하는데 `SET NULL` 이면 어느 라벨이었는지가 조용히 증발한다. 대신 삭제를 막고 **무엇이 몇 건 참조 중인지 말한다**
 - 솔루션의 조직과 그 솔루션이 핀한 배경의 조직은 **서로 다를 수 있다** — 독립된 객체에 붙은 독립된 라벨이며 일치 규칙은 없다
@@ -796,7 +796,7 @@ Stopped → Running(*)          (재시작 가능)
 | Value Object | `Destination` | 목적지 (AnchorId 또는 ZoneId) |
 | Value Object | `GenerationPattern` | Uniform (간격) / Random (포아송) / Peak (시간대별) |
 | Value Object | `Interval` | Duration (Uniform일 때 — 예: 20분) |
-| Value Object | `PayloadSpec` | 페이로드 타입, 무게 (optional) |
+| Value Object | `PayloadSpec` | 운반물 타입, 무게 (optional) |
 | Value Object | `Priority` | Low / Normal / High / Urgent |
 
 **불변식:**

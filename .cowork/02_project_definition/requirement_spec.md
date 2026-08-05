@@ -85,21 +85,21 @@
 
 **지원 로봇 타입:** AGV, AMR, Mobile-Manipulator, Humanoid, Quadruped, Fixed Robot
 
-#### 1.2.4 장비 관리
+#### 1.2.4 설비 관리
 
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
-| SOL-EQP-001 | 장비 기준 정보 등록 (충전기, 셔터, 도어, 컨베이어 연동 장치 등) | Must | |
-| SOL-EQP-002 | 장비 조회 / 검색 / 수정 / 삭제 | Must | |
-| SOL-EQP-003 | World Model과 장비 연동 (Semantic Layer의 equipment 매핑) | Must | |
+| SOL-EQP-001 | 설비 기준 정보 등록 (충전기, 셔터, 도어, 컨베이어 연동 장치 등) | Must | |
+| SOL-EQP-002 | 설비 조회 / 검색 / 수정 / 삭제 | Must | |
+| SOL-EQP-003 | World Model과 설비 연동 (Semantic Layer의 equipment 매핑) | Must | |
 
-#### 1.2.5 페이로드 관리
+#### 1.2.5 운반물 관리
 
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
-| SOL-LOAD-001 | 페이로드 기준 정보 등록 (이름, 무게, 부피, 재질) | Should | |
-| SOL-LOAD-002 | 페이로드 인스턴스 관리 (시리얼 번호, 사용 이력) | Should | |
-| SOL-LOAD-003 | 페이로드 검색 및 조회 | Should | |
+| SOL-LOAD-001 | 운반물 기준 정보 등록 (이름, 무게, 부피, 재질) | Should | |
+| SOL-LOAD-002 | 운반물 인스턴스 관리 (시리얼 번호, 사용 이력) | Should | |
+| SOL-LOAD-003 | 운반물 검색 및 조회 | Should | |
 
 #### 1.2.6 소프트웨어 관리 (OTA)
 

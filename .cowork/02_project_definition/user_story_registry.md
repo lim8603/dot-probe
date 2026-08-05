@@ -29,7 +29,7 @@
 
 | User Story ID | 제목 | 관련 Intent | 관련 Milestone | 우선순위 | 상태 | 문서 경로 | 비고 |
 |---------------|------|-------------|----------------|----------|------|----------|------|
-| US-001 | 기준정보 등록 (로봇 모델, 장비, 페이로드, SW 패키지) | INT-001 | 없음 | Must | Draft | `user_stories/US-001.md` | |
+| US-001 | 기준정보 등록 (로봇 모델, 설비, 운반물, SW 패키지) | INT-001 | 없음 | Must | Draft | `user_stories/US-001.md` | |
 | US-002 | 레이아웃 설정 및 World Pack 생성 | INT-001 | 없음 | Must | Draft | `user_stories/US-002.md` | |
 | US-003 | 솔루션 생성 및 시뮬레이션 실행 | INT-001, INT-002, INT-003 | 없음 | Must | Draft | `user_stories/US-003.md` | |
 | US-004 | 주문 시뮬레이터로 주문 발생 및 전달 | INT-007 | 없음 | Must | Draft | `user_stories/US-004.md` | |

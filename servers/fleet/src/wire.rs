@@ -456,7 +456,7 @@ pub struct ZoneLive {
     pub reserved: Vec<Uuid>,
 }
 
-/// One charge station's live state for the console's 장비 상태 색상 (B11).
+/// One charge station's live state for the console's 설비 상태 색상 (B11).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct ChargerLive {
     /// Charger id — matches the overlay equipment id when the runner built its
