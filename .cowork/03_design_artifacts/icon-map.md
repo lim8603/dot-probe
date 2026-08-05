@@ -115,11 +115,12 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `chevronR` | 매니페스트 링크 화살표 | `ChevronRight` (§2 `chevron-right`와 같은 개념, 이름만 다름) |
 
 이 파일의 라이프사이클(Draft/Live/Retired) 배지, 규칙 타입/활성화 칩, 트리거 유형, 탭은
-시안에서 **텍스트+색상으로만** 표현되고 아이콘이 없다. `Schedule` / `SwapHoriz` /
-`AttachFile` / `HourglassEmpty` / `DoDisturbOn` / `AltRoute` / `ListAlt` / `DoneAll`은
-이 시안의 어느 요소에도 대응되지 않는다 — 구현측에서 추가로 붙이려는 아이콘이라면 어느
-행/배지인지 집어서 알려달라. 미니멀리즘 원칙상 텍스트/색상 배지로 충분한 곳엔 아이콘
-추가를 권하지 않는다.
+시안에서 **텍스트+색상으로만** 표현되고 아이콘이 없다. 미니멀리즘 원칙상 텍스트/색상
+배지로 충분한 곳엔 아이콘 추가를 권하지 않는다 — **이 방침은 유효하다.**
+
+~~`Schedule` / `SwapHoriz` / `AttachFile` / `HourglassEmpty` / `DoDisturbOn` / `AltRoute` /
+`ListAlt` / `DoneAll` 은 이 시안의 어느 요소에도 대응되지 않는다~~ **정정(2026-08-05)** —
+그 8종은 이 파일이 아니라 **다른 네 시안**에 있다. §9 참조.
 
 > **구현측 회신 (#138)** — 그 8종은 `SolutionDetailFrame` 이 아니라 **다른 네 시안**에
 > 있다. 위치는 아래와 같다(§9 로 확장 요청):
@@ -138,17 +139,21 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 
 ## 7. 채움 규칙
 
-원칙은 "지금 도는 것/진행 중인 것을 나타내는 단일 토글 아이콘만 채움", 나머지는
-Outlined. 현재 채움 대상: `PlayArrow` / `Pause`(되감기 재생·정지), `FastRewind`(되감기),
-`PlayArrow` / `Stop`(솔루션 상세 실행·중지, §5), `Navigation`(가상 로봇 — 맵 마커와 시각적
-동일성을 위해). 솔루션 상세의 실행/중지 확장은 같은 근거이므로 **승인** — 앞으로도 이
-정의에 맞으면 예외에 포함된다고 보면 된다. 그 밖의 상태 표시(대기·완료 등 텍스트/칩
-배지)는 아이콘을 채우지 말 것.
+채움 대상은 **두 갈래 근거**로 나뉜다. 하나로 묶어 재단하지 말 것.
 
-> **구현 메모 (#138)** — 채움 예외가 실제로는 **두 갈래**다. ⓐ「지금 도는 것」(위 원칙)과
-> ⓑ「맵 마커와 같은 도형이어야 하는 것」(`Navigation`)은 근거가 다르다. 코드에서는
-> `client/src/components/icons.ts` 가 둘을 나눠 적어 둔다 — ⓐ 의 규칙으로 ⓑ 를 판단하면
-> 「가상 로봇이 도는 것도 아닌데 왜 채움인가」로 잘못 읽힌다.
+- ⓐ *지금 진행 중인 단일 토글* — `PlayArrow`/`Pause`(되감기 재생·정지),
+  `FastRewind`(되감기), `PlayArrow`/`Stop`(솔루션 실행·중지, §5)
+- ⓑ *맵 마커와 시각적으로 동일해야 하는 것* — `Navigation`(가상 로봇, 헤딩 화살촉과
+  동일 도형이 목적이지 '도는 중'이라서가 아님)
+
+그 밖의 상태 표시(대기·완료 등 텍스트/칩 배지)는 채우지 말 것.
+
+솔루션 상세의 실행/중지 확장은 ⓐ 와 같은 근거이므로 **승인** — 앞으로도 ⓐ 정의에 맞으면
+예외에 포함된다.
+
+> **반영 경위 (2026-08-05)** — 이 문구는 디자인이 `design-context.md` 답변에 적어 준
+> 교체본이다. 답변에는 *"교체했다"* 고 되어 있었으나 **이 파일에는 반영되지 않아 구현이
+> 옮겨 적었다.** 결정은 대화가 아니라 산출물에 있어야 한다.
 
 ## 8. 기타
 
@@ -159,6 +164,23 @@ Outlined. 현재 채움 대상: `PlayArrow` / `Pause`(되감기 재생·정지),
   Lucide로 보이는 건 리뷰 편의상 문제가 아니다. 표에 없는 이름이 나오면 추론하지 말고
   이 문서를 먼저 확장해 달라 — 그때까지 다뤄지지 않은 다른 시안 파일(`BackgroundImportWizard`
   등)도 마찬가지.
+
+## 9. §1~§5 가 아직 안 덮은 네 화면 (⚠ 디자인 확정 대기)
+
+§5 가 "대응 없음"으로 적었던 8종이 실제로 사는 곳이다. **아래 MUI 이름은 구현이 고른
+것이지 표가 정한 것이 아니다** — 이 구간만은 표가 SSOT 가 아니므로, 디자인이 확정해
+주면 그때 이 문단의 경고를 지운다.
+
+| 화면 (시안) | 구현 파일 | 아이콘 | 쓰이는 곳 |
+| --- | --- | --- | --- |
+| `PromotionGateDialog.dc.html` | `PromotionGateDialog.tsx` | `ScheduleOutlined` · `SwapHorizOutlined` · `CheckCircleOutlined` · `CancelOutlined` · `LockOpenOutlined` | 승격 게이트 판정 행(대기 / 교체 / 통과 / 불가 / 잠금해제) |
+| `InstructionStepEditor.dc.html` | `InstructionStepEditor.tsx` | `AttachFileOutlined` · `AddOutlined` · `ArrowUpwardOutlined` · `ArrowDownwardOutlined` · `DeleteOutlineOutlined` | 작업지시 스텝 첨부 · 추가 · 순서 이동 · 삭제 |
+| `OrderSimulation.dc.html` | `OrderSimulationView.tsx` | `HourglassEmptyOutlined` · `DoDisturbOnOutlined` · `EditOutlined` · `DeleteOutlineOutlined` | 발행 저널 행 상태(in-flight / 철회) · 예약 편집 |
+| `AppShell.dc.html` (관제 운영 현황) | `OperationsPanel.tsx` | `AltRouteOutlined` · `ListAltOutlined` · `DoneAllOutlined` · `MoreHorizOutlined` · `ChevronLeftOutlined` / `ChevronRightOutlined` | 운영 현황 탭(미션 / 오더) · 모두 읽음 · 더 보기 · 패널 접기 |
+
+**왜 이 넷은 아이콘을 쓰는가** — 미니멀리즘 방침(§5)에 동의하되, 위 넷은 **상태 배지
+장식이 아니라 탭·행 식별자**다. 특히 운영 현황 탭(오더/미션/로봇/알람)은 좁은 패널에서
+아이콘이 라벨 폭을 줄여 준다.
 
 ---
 

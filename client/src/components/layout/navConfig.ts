@@ -136,6 +136,9 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Group },
       { key: 'backgrounds', path: '/master/backgrounds', permission: 'solution:read', Icon: MapIcon },
       { key: 'robots', path: '/master/robots', permission: 'solution:read', Icon: SmartToy },
+      // 편집기의 설비 배치 도구(`editorTools.ts`)는 `Memory` 다 — 같은 낱말이지만
+      // 여기는 **원장**(무엇을 등록했는지)이고 저기는 **맵에 놓는 액션 하나**라
+      // 디자인이 의도적으로 갈랐다. 통일하지 말 것 (대응표 §1↔§4).
       { key: 'equipments', path: '/master/equipments', permission: 'solution:read', Icon: Build },
       { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
       {

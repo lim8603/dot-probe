@@ -45,6 +45,8 @@ export const EDITOR_TOOLS: EditorToolEntry[] = [
   { id: 'node', shortcut: 'N', icon: NodeIcon, available: true },
   { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: true },
   { id: 'port', shortcut: 'P', icon: InputIcon, available: true },
+  // 기준정보 「설비」(`navConfig.ts`)는 `Build` 다 — 저기는 원장, 여기는 맵에 놓는
+  // 액션 하나라 디자인이 의도적으로 갈랐다. 통일하지 말 것 (대응표 §1↔§4).
   { id: 'equipment', shortcut: 'E', icon: EquipmentIcon, available: true },
   { id: 'coordinate', shortcut: 'C', icon: CoordinateIcon, available: false },
   { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: true },
