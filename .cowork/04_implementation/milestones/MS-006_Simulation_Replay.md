@@ -12,9 +12,21 @@
 | 관련 Intent | INT-002 (Core Framework), INT-003 (Robot Control) |
 | 관련 ADR | ADR-003 (EventLog Pipeline), ADR-004 (Hexagonal), ADR-006 (Robot Port Architecture) |
 | 의존 | MS-002, MS-004 |
-| 상태 | Planned |
-| Task 범위 | TASK-052 ~ TASK-056 |
+| 상태 | **Planned — ⚠ 착수 전 재계획 필요 (#136)** |
+| Task 범위 | TASK-052~056 + 129~130 + 139 + 142 (130·139 는 Done) |
 | 근거 문서 | `imported_context/probe_simulation_scope_discussion.md` |
+
+---
+
+> ## ⚠ 이 계획서는 ADR-042 이전 세계를 가리킨다 (#136 코드 실사)
+>
+> **TASK-053(Event Log 3계층)의 세 계층 운명이 갈렸다.** **Redis** 는 ADR-042(#134)로 **라이브 꼬리 전용으로 축소 확정**됐고(미완이 아니라 *끝났고 작아졌다*), **File SSOT** 는 존재하지 않으며(워크스페이스 `fdatasync` 0건 — MCAP 세그먼트는 24h 회전 삭제라 SSOT 가 아니다), **TimescaleDB** 는 스키마가 0건이다(마이그레이션 28개 전량 Solution 도메인, `create_hypertable` 0회).
+>
+> **TASK-054 는 개명했다** — 「Replay 엔진」이 *관제 되감기 재생*(ADR-042 로 **완료**)과 *시뮬레이션 재실행*(**미구현** — `RunBundle` 은 타입뿐, gRPC 두 개는 미구현) 둘을 동시에 가리켜 오독을 부르기 때문이다. 현재 이름은 **「Run Reproduction — RunBundle 재실행」**.
+>
+> **TASK-056 은 실질 대부분 선재한다** — TASK-139(#104 Done)가 `diff=0` 을 상시 CI 게이트로 걸었다. 남은 것은 async 하네스(이월 **B6**)뿐이다.
+>
+> **재계획안 전문 = [work_status_snapshot.md](../../06_evolution/work_status_snapshot.md) §6.5.** 실제 재작성은 **착수 결정과 함께** 한다(착수 시점 자체가 미정이므로 지금 다시 쓰면 그때 또 바뀐다).
 
 ---
 
