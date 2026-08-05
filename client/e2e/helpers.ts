@@ -23,7 +23,7 @@ export const STORAGE_STATE = fileURLToPath(new URL('.auth/admin.json', import.me
 /** UI 로그인 — auth.setup.ts 전용. spec 은 저장된 storageState 로 바로 시작한다. */
 export async function loginAsAdmin(page: Page) {
   await page.goto('/login');
-  await page.getByLabel('이메일 또는 사번').fill(ADMIN_USER);
+  await page.getByLabel('아이디').fill(ADMIN_USER);
   await page.getByLabel('비밀번호', { exact: true }).fill(ADMIN_PASS);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
   await page.waitForURL('**/fleet');

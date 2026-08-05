@@ -662,7 +662,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       pendingUsers.push(((await userRes.json()) as { id: string }).id);
 
       await page.goto('/login');
-      await page.getByLabel('이메일 또는 사번').fill(seat.username);
+      await page.getByLabel('아이디').fill(seat.username);
       await page.getByLabel('비밀번호', { exact: true }).fill(seat.password);
       await page.getByRole('button', { name: '로그인', exact: true }).click();
       await page.waitForURL('**/fleet');

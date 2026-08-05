@@ -1,15 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import {
-  Box,
-  Button,
-  Checkbox,
-  Divider,
-  FormControlLabel,
-  InputAdornment,
-  Link,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Box, Button, Divider, InputAdornment, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
@@ -32,7 +22,12 @@ interface LocationState {
  * 레이아웃/비주얼은 Claude Design 시안(Login.dc.html, DesignSync 핸드오프)을 반영한
  * 스플릿 구성 — 좌측 관제 브랜드 패널 + 우측 로그인 카드. 테마 토큰(primary #1565C0,
  * Pretendard) 그대로. 인증은 Solution 서버 `/auth/login` 실제 인증(TASK-136) — 역할은
- * 서버가 결정한다. SSO/비밀번호 찾기 등은 UI 자리표시자.
+ * 서버가 결정한다.
+ *
+ * #140 에서 **요청 없이 시안이 들여온 것들을 걷어냈다** — 하드코딩 온라인 대수(로그인
+ * 전 화면은 그 수를 알 수 없다) · 두 번째 제품명 · 목적지 없는 링크 2건 · 요청에 실리지
+ * 않던 「로그인 상태 유지」(토큰은 항상 `localStorage` 라 그 체크박스는 선택지가
+ * 아니었다) · 없는 회사명 저작권.
  */
 export default function LoginPage() {
   const { t } = useTranslation('auth');
@@ -42,10 +37,9 @@ export default function LoginPage() {
   const status = useAppSelector((s) => s.auth.status);
   const authError = useAppSelector((s) => s.auth.error);
 
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
-  const [remember, setRemember] = useState(true);
 
   const from = (location.state as LocationState | null)?.from?.pathname ?? '/fleet';
 
@@ -53,7 +47,7 @@ export default function LoginPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const result = await dispatch(login({ username: email, password }));
+    const result = await dispatch(login({ username, password }));
     if (login.fulfilled.match(result)) navigate(from, { replace: true });
   };
 
@@ -102,27 +96,10 @@ export default function LoginPage() {
           <Typography sx={{ fontSize: 16, fontWeight: 600, letterSpacing: '.02em' }}>Probe</Typography>
         </Box>
 
-        {/* 하단 브랜드 카피 */}
+        {/* 하단 브랜드 카피 — 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). */}
         <Box sx={{ position: 'relative', mt: 'auto' }}>
-          <Box
-            sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 0.9,
-              px: 1.4,
-              py: 0.6,
-              borderRadius: 999,
-              bgcolor: 'rgba(255,255,255,.12)',
-              fontSize: 12,
-              fontWeight: 500,
-              mb: 2.5,
-            }}
-          >
-            <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#66BB6A' }} />
-            {t('systemStatus', { n: 12 })}
-          </Box>
           <Typography sx={{ fontSize: 38, fontWeight: 600, lineHeight: 1.2, mb: 1.5, letterSpacing: '-.01em' }}>
-            {t('brandName')}
+            {t('common:app.brandSub')}
           </Typography>
           <Typography sx={{ fontSize: 15, lineHeight: 1.6, color: 'rgba(255,255,255,.72)', maxWidth: 380 }}>
             {t('brandTagline')}
@@ -146,10 +123,9 @@ export default function LoginPage() {
           <TextField
             fullWidth
             size="small"
-            label={t('emailOrId')}
-            placeholder={t('emailPlaceholder')}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            label={t('username')}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
             autoFocus
             sx={{ mb: 2.5 }}
           />
@@ -173,30 +149,21 @@ export default function LoginPage() {
               },
             }}
           />
-          <Box sx={{ textAlign: 'right', mt: 0.5 }}>
-            <Link href="#" underline="none" variant="caption">
-              {t('forgotPassword')}
-            </Link>
-          </Box>
-
-          <FormControlLabel
-            sx={{ my: 1.5 }}
-            control={<Checkbox checked={remember} onChange={(e) => setRemember(e.target.checked)} size="small" />}
-            label={<Typography variant="body2">{t('keepSignedIn')}</Typography>}
-          />
 
           {status === 'error' && (
-            <Typography variant="caption" color="error" sx={{ display: 'block', mb: 1 }}>
+            <Typography variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
               {authError ?? t('error')}
             </Typography>
           )}
 
-          <Button type="submit" fullWidth variant="contained" disabled={status === 'authenticating'} sx={{ py: 1.25, fontWeight: 600 }}>
+          <Button type="submit" fullWidth variant="contained" disabled={status === 'authenticating'} sx={{ mt: 3, py: 1.25, fontWeight: 600 }}>
             {t('submit')}
           </Button>
 
           <Divider sx={{ my: 3, color: 'text.disabled', fontSize: 12 }}>{t('or')}</Divider>
 
+          {/* 아직 아무 데도 안 붙는다 — **의도된 보류**(#140 Master): SSO 는 나중에
+              솔루션 전역 옵션에서 켜는 기능이 된다. 죽은 버튼으로 보고 지우지 말 것. */}
           <Button
             fullWidth
             variant="outlined"
@@ -206,11 +173,10 @@ export default function LoginPage() {
             {t('sso')}
           </Button>
 
+          {/* 자가 등록 경로가 정해지기 전까지는 링크가 아니라 안내다 — 목적지 없는
+              링크는 눌러 본 사람에게 아무 말도 하지 않는다. */}
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 3.5 }}>
-            {t('noAccount')}{' '}
-            <Link href="#" underline="none" sx={{ fontWeight: 600 }}>
-              {t('requestAdmin')}
-            </Link>
+            {t('noAccount')} {t('requestAdmin')}
           </Typography>
         </Box>
       </Box>

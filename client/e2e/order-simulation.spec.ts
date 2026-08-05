@@ -450,7 +450,7 @@ test.describe('시뮬레이션 섹션 — RBAC', () => {
     pendingUsers.push(((await userRes.json()) as { id: string }).id);
 
     await page.goto('/login');
-    await page.getByLabel('이메일 또는 사번').fill('e2e-sim-op');
+    await page.getByLabel('아이디').fill('e2e-sim-op');
     await page.getByLabel('비밀번호', { exact: true }).fill('e2e-sim-op-pw-1');
     await page.getByRole('button', { name: '로그인', exact: true }).click();
     await page.waitForURL('**/fleet');
