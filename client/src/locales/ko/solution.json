@@ -228,7 +228,7 @@
     "title": "소프트웨어",
     "verified": "검증됨",
     "columns": {
-      "name": "이름",
+      "name": "패키지명",
       "version": "버전",
       "target": "대상 장치 타입",
       "hash": "SHA-256",
