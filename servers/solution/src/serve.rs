@@ -20,7 +20,7 @@ use anyhow::Context as _;
 
 use crate::app::{AppState, build_router};
 use crate::config::{AuthConfig, MapConfig, OtaConfig};
-use crate::{connect_and_migrate, ensure_bootstrap_admin};
+use crate::{connect_and_migrate, ensure_bootstrap_accounts};
 
 /// Apply pending migrations, then serve the REST API until shutdown.
 ///
@@ -59,9 +59,9 @@ pub async fn run() -> anyhow::Result<()> {
     let pool = connect_and_migrate(&database_url)
         .await
         .context("failed to connect / migrate")?;
-    ensure_bootstrap_admin(&pool)
+    ensure_bootstrap_accounts(&pool)
         .await
-        .context("failed to seed bootstrap admin")?;
+        .context("failed to seed bootstrap accounts")?;
 
     let maps = MapConfig::from_env();
 

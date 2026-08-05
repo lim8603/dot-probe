@@ -383,8 +383,12 @@ async fn update_cannot_revive_deleted_user() {
 /// exists (TASK-058B) — otherwise renaming the bootstrap account would let a
 /// restart silently resurrect a default-credential admin. `common::auth_token`
 /// guarantees the shared DB already has an active administrator (`test-admin`).
+///
+/// This also pins the developer seat's gate (#140): it rides the admin gate, so
+/// a database past first boot gains **no** `developer` account — otherwise every
+/// restart of an established deployment would mint default credentials.
 #[tokio::test]
-async fn bootstrap_admin_noops_while_an_active_admin_exists() {
+async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
     let Some(_app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
@@ -400,13 +404,72 @@ async fn bootstrap_admin_noops_while_an_active_admin_exists() {
             .expect("count users")
     };
     let before = count().await;
-    probe_solution_server::ensure_bootstrap_admin(&pool)
+    probe_solution_server::ensure_bootstrap_accounts(&pool)
         .await
-        .expect("bootstrap admin");
+        .expect("bootstrap accounts");
     assert_eq!(
         before,
         count().await,
         "seeder must not create rows while an active admin exists"
+    );
+}
+
+/// First boot seeds **both** seats — `admin`/Administrator and
+/// `developer`/Developer (#140, Master: *"admin 과 같이 ID 사전 포함"*).
+///
+/// Needs a database of its own: the gate is "no active administrator", and the
+/// shared test database cannot be put into that state without wrecking every
+/// other test in the suite.
+#[tokio::test]
+async fn first_boot_seeds_both_bootstrap_seats() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (base, _) = url.rsplit_once('/').expect("database url carries a path");
+    let scratch = format!("probe_bootstrap_{}", Uuid::new_v4().simple());
+
+    let maintenance = match sqlx::PgPool::connect(&format!("{base}/postgres")).await {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("skipping: no maintenance connection ({e})");
+            return;
+        }
+    };
+    if let Err(e) = sqlx::query(&format!("CREATE DATABASE {scratch}"))
+        .execute(&maintenance)
+        .await
+    {
+        eprintln!("skipping: cannot create a scratch database ({e})");
+        return;
+    }
+
+    let pool = connect_and_migrate(&format!("{base}/{scratch}"))
+        .await
+        .expect("migrate scratch db");
+    probe_solution_server::ensure_bootstrap_accounts(&pool)
+        .await
+        .expect("bootstrap accounts");
+    let seats: Vec<(String, String)> =
+        sqlx::query_as("SELECT username, role FROM users ORDER BY role")
+            .fetch_all(&pool)
+            .await
+            .expect("read the seeded seats");
+
+    // Drop before asserting — a failed assertion must not leak the database.
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {scratch}"))
+        .execute(&maintenance)
+        .await
+        .expect("drop scratch db");
+
+    assert_eq!(
+        seats,
+        vec![
+            ("admin".to_owned(), "Administrator".to_owned()),
+            ("developer".to_owned(), "Developer".to_owned()),
+        ],
+        "first boot must seed the administrator and developer seats together"
     );
 }
 
