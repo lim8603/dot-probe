@@ -4,8 +4,8 @@
     "title": "Probe Solution Server API",
     "description": "Master baseline-data CRUD + solution lifecycle. Lists take `?page&page_size&sort=field:asc&filter[field]=v` and return `{ items, page, page_size, total }`.",
     "license": {
-      "name": "Apache-2.0",
-      "identifier": "Apache-2.0"
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
     },
     "version": "0.1.0"
   },
@@ -1530,6 +1530,162 @@
           }
         }
       },
+      "SwInstance": {
+        "type": "object",
+        "description": "목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1.",
+        "required": [
+          "id",
+          "release_id",
+          "host_name",
+          "source",
+          "state",
+          "created_at",
+          "updated_at",
+          "package_name",
+          "release_version",
+          "target_device_type"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "host_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "installed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "조직 라벨(ADR-030). 발견 직후에는 아직 비어 있을 수 있다."
+          },
+          "organization_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "조직 이름(라벨이 붙어 있을 때만)."
+          },
+          "package_name": {
+            "type": "string",
+            "description": "① 계열 이름 — 실체화 전까지는 릴리즈가 들고 있는 문자열이 곧 계열이다."
+          },
+          "release_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "② 릴리즈(현행 `sw_packages`) 참조."
+          },
+          "release_version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "target_device_type": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SwInstanceRow": {
+        "type": "object",
+        "description": "기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 읽기 전용이므로 `RETURNING *`\n가 파생 컬럼을 못 준다). 목록/상세와 형태가 갈리는 것이 싫지만, 대안은 쓰기마다\n조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.",
+        "required": [
+          "id",
+          "release_id",
+          "host_name",
+          "source",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "host_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "installed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "release_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "SwPackage": {
         "type": "object",
         "required": [
@@ -2116,6 +2272,57 @@
             "format": "int32"
           },
           "steps": {}
+        }
+      },
+      "UpsertSwInstance": {
+        "type": "object",
+        "required": [
+          "release_id",
+          "host_name"
+        ],
+        "properties": {
+          "host_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "installed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "조직 라벨; `null` 이면 지운다."
+          },
+          "release_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "어느 릴리즈(모델 × 버전)가 깔렸는가."
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
         }
       },
       "User": {

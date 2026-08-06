@@ -54,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::overlays::routes())
         .merge(entities::job_templates::routes())
         .merge(entities::sw_packages::routes())
+        .merge(entities::sw_instances::routes())
         .merge(entities::work_instruction_packs::routes())
         .merge(entities::world_packs::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));

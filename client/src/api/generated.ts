@@ -658,6 +658,64 @@ export interface components {
             parameters: unknown;
             step_type: string;
         };
+        /** @description 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1. */
+        SwInstance: {
+            /** Format: date-time */
+            created_at: string;
+            host_address?: string | null;
+            host_name: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            installed_at?: string | null;
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            /**
+             * Format: uuid
+             * @description 조직 라벨(ADR-030). 발견 직후에는 아직 비어 있을 수 있다.
+             */
+            organization_id?: string | null;
+            /** @description 조직 이름(라벨이 붙어 있을 때만). */
+            organization_name?: string | null;
+            /** @description ① 계열 이름 — 실체화 전까지는 릴리즈가 들고 있는 문자열이 곧 계열이다. */
+            package_name: string;
+            /**
+             * Format: uuid
+             * @description ② 릴리즈(현행 `sw_packages`) 참조.
+             */
+            release_id: string;
+            release_version: string;
+            source: string;
+            state: string;
+            target_device_type: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 읽기 전용이므로 `RETURNING *`
+         *     가 파생 컬럼을 못 준다). 목록/상세와 형태가 갈리는 것이 싫지만, 대안은 쓰기마다
+         *     조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.
+         */
+        SwInstanceRow: {
+            /** Format: date-time */
+            created_at: string;
+            host_address?: string | null;
+            host_name: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            installed_at?: string | null;
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            /** Format: uuid */
+            organization_id?: string | null;
+            /** Format: uuid */
+            release_id: string;
+            source: string;
+            state: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         SwPackage: {
             /** Format: date-time */
             created_at: string;
@@ -893,6 +951,26 @@ export interface components {
             /** Format: int32 */
             priority?: number;
             steps?: unknown;
+        };
+        UpsertSwInstance: {
+            host_address?: string | null;
+            host_name: string;
+            /** Format: date-time */
+            installed_at?: string | null;
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            /**
+             * Format: uuid
+             * @description 조직 라벨; `null` 이면 지운다.
+             */
+            organization_id?: string | null;
+            /**
+             * Format: uuid
+             * @description 어느 릴리즈(모델 × 버전)가 깔렸는가.
+             */
+            release_id: string;
+            source?: string;
+            state?: string;
         };
         User: {
             /** Format: date-time */
