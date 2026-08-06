@@ -40,10 +40,10 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 
-/// Tables carrying an `organization_id` label (ADR-030 — 8종). Detached rather
+/// Tables carrying an `organization_id` label (ADR-030 — 9종). Detached rather
 /// than deleted: the label is not an owner, so dropping it must not take the
 /// labelled data with it.
-const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
+const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
     "users",
     "maps",
     "robot_instances",
@@ -52,6 +52,8 @@ const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
     "work_instruction_packs",
     "job_templates",
     "solutions",
+    // ADR-046 — 설치본. 3층 중 조직이 붙는 유일한 표다.
+    "sw_instances",
 ];
 
 /// Forced-deletion routes, mounted behind the normal auth gate.

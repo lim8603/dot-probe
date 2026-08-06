@@ -87,7 +87,7 @@ const USER_AUTHORSHIP_STAMPS: [(&str, &str); 5] = [
 
 /// Tables carrying an organization label, detached before the label is dropped
 /// (ADR-030 ④). Mirrors `ORGANIZATION_LABEL_TABLES` in `src/test_support.rs`.
-const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
+const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
     "users",
     "maps",
     "robot_instances",
@@ -96,6 +96,8 @@ const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
     "work_instruction_packs",
     "job_templates",
     "solutions",
+    // ADR-046 — 설치본. 3층 중 조직이 붙는 유일한 표다.
+    "sw_instances",
 ];
 
 /// Plain tables whose rows this suite owns outright, with the column carrying
@@ -103,13 +105,18 @@ const ORGANIZATION_LABEL_TABLES: [&str; 8] = [
 /// assuming `name` everywhere is what made the first reclaim blow up on
 /// `robot_instances` (column does not exist), which is the right way for that
 /// mistake to surface.
-const PLAIN_OWNED_TABLES: [(&str, &str); 7] = [
+/// ⚠ **순서가 계약이다** — 삭제는 이 배열 순으로 돈다. `sw_instances.release_id` 는
+/// `sw_packages` 를 RESTRICT 로 물고 있으므로 **설치본이 릴리즈보다 먼저** 지워져야
+/// 한다. 뒤집으면 회수가 23503 으로 죽는다(제약이 옳게 막는 것이라 더 헷갈린다).
+const PLAIN_OWNED_TABLES: [(&str, &str); 8] = [
     ("robot_models", "name"),
     ("robot_instances", "serial_number"),
     ("payloads", "name"),
     ("payload_instances", "serial_number"),
     ("equipments", "name"),
     ("job_templates", "name"),
+    // 설치본은 호스트 이름으로 식별한다 — 이 표에 `name` 컬럼은 없다.
+    ("sw_instances", "host_name"),
     ("sw_packages", "name"),
 ];
 

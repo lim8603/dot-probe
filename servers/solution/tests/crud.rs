@@ -209,7 +209,8 @@ async fn organization_state_reference_counts_and_delete_guard() {
     assert_eq!(refs["total"], 0);
     assert_eq!(
         refs["counts"].as_array().expect("counts").len(),
-        8,
+        // 9 = ADR-030 스레딩 8종 + ADR-046 `sw_instances`(설치본).
+        9,
         "all threaded entities report, including the empty ones"
     );
 

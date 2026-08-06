@@ -40,7 +40,7 @@ const SPEC: ListSpec = ListSpec {
 /// delete guard — a new threaded table added in one place and not the other
 /// would make the guard silently incomplete, which is the failure mode that
 /// deletes data behind a "nothing references this" screen.
-const REFERENCING_TABLES: [(&str, &str); 8] = [
+const REFERENCING_TABLES: [(&str, &str); 9] = [
     ("users", "users"),
     ("maps", "maps"),
     ("robot_instances", "robot_instances"),
@@ -49,6 +49,10 @@ const REFERENCING_TABLES: [(&str, &str); 8] = [
     ("work_instruction_packs", "work_instruction_packs"),
     ("job_templates", "job_templates"),
     ("solutions", "solutions"),
+    // ADR-046 — 소프트웨어 3층 중 조직이 붙는 것은 설치본뿐이다(패키지·릴리즈는
+    // 벤더 카탈로그라 조직이 없다). 이 행이 있어야 *"이 조직에서 무엇이 도는가"* 가
+    // 통계 카드에 서고, 도는 것이 남은 조직을 지우려는 시도가 막힌다.
+    ("sw_instances", "sw_instances"),
 ];
 
 /// The two states a label can be in. `Inactive` means "takes no *new*
