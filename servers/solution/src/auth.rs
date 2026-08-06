@@ -352,6 +352,33 @@ pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
     }
 }
 
+/// Authorize installing, updating or reclaiming software on a host
+/// (ADR-046, Master #141): **Administrator only**.
+///
+/// Deliberately stricter than the master-data write tier that the router group
+/// already applies — so this narrows rather than duplicates. The split is
+/// between two different risks: **registering a release into the catalog** is a
+/// Developer action (nothing runs yet), while **putting it on a host** changes
+/// what is running in the field.
+///
+/// Its own function rather than [`require_administrator`] because the message
+/// is part of the contract — an operator told "promotion requires..." while
+/// trying to install would go looking in the wrong place (#130: 안내 문자열도
+/// 계약이다).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller is not an `Administrator`.
+pub(crate) fn require_sw_install(user: &AuthUser) -> ApiResult<()> {
+    if user.role == "Administrator" {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "installing or updating software on a host requires the Administrator role".to_owned(),
+        ))
+    }
+}
+
 /// Authorize a master-data / solution-definition write: the server mirror of
 /// the client `solution:write` permission (#101).
 ///

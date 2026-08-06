@@ -187,8 +187,10 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
 async fn create(
     State(state): State<AppState>,
+    user: crate::auth::AuthUser,
     Json(body): Json<UpsertSwInstance>,
 ) -> ApiResult<(StatusCode, Json<SwInstanceRow>)> {
+    crate::auth::require_sw_install(&user)?;
     validate(&body)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "INSERT INTO sw_instances
@@ -213,9 +215,11 @@ async fn create(
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
     headers: HeaderMap,
     Json(body): Json<UpsertSwInstance>,
 ) -> ApiResult<Response> {
+    crate::auth::require_sw_install(&user)?;
     validate(&body)?;
     let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
@@ -247,8 +251,11 @@ async fn update(
 async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
+    // 회수도 설치와 같은 등급이다 — 도는 것을 원장에서 지우는 일이라 더 위험하다.
+    crate::auth::require_sw_install(&user)?;
     let expected = expected_updated_at(&headers)?;
     let result = sqlx::query(
         "DELETE FROM sw_instances

@@ -121,12 +121,13 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/sync-simulation", Tier::Write),
     ("POST", "/solutions/{id}/promote", Tier::Admin),
     ("POST", "/solutions/{id}/promotion-gates", Tier::Admin),
-    // ADR-046 — 설치본 등록/회수. `Tier::Write` 인 이유 = 기준정보 쓰기와 같은 선을
-    // 가정한다(권한 모델 전면 재정립은 이월 B34 로 미뤄져 있고, 그때까지 개별 판단으로
-    // 흩뿌리지 않는다는 것이 그 이월의 뜻이다).
-    ("POST", "/sw-instances", Tier::Write),
-    ("PUT", "/sw-instances/{id}", Tier::Write),
-    ("DELETE", "/sw-instances/{id}", Tier::Write),
+    // ADR-046 — 호스트에 설치·업데이트·회수는 **Administrator 전용** (Master #141).
+    // 카탈로그에 릴리즈를 올리는 것(`POST /sw-packages`, Developer 까지)과 **위험이
+    // 다르다**: 등록은 아무것도 돌리지 않고, 설치는 현장에서 도는 것을 바꾼다.
+    // 라우터의 master-write 미들웨어가 Developer 를 통과시키므로 핸들러가 더 좁힌다.
+    ("POST", "/sw-instances", Tier::Admin),
+    ("PUT", "/sw-instances/{id}", Tier::Admin),
+    ("DELETE", "/sw-instances/{id}", Tier::Admin),
     ("POST", "/sw-packages", Tier::Write),
     ("DELETE", "/sw-packages/{id}", Tier::Write),
     ("POST", "/sw-packages/{id}/deploy", Tier::Write),
@@ -289,6 +290,13 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("PUT", "/users/{id}") => {
             Some(json!({ "username": "authz-sweep-none", "role": "Operator" }))
         }
+        // 설치본은 필수 필드가 둘이라 `{}` 로는 **게이트 앞에서** `Json` 추출기가
+        // 422 를 낸다 — 그러면 스윕이 인가가 아니라 역직렬화를 재고 있는 셈이다.
+        // 존재하지 않는 릴리즈를 가리켜 게이트 **뒤에서** 죽게 만든다(23503 → 422).
+        ("POST" | "PUT", "/sw-instances" | "/sw-instances/{id}") => Some(json!({
+            "release_id": Uuid::new_v4(),
+            "host_name": "authz-sweep-none",
+        })),
         ("DELETE", _) => None,
         _ => Some(json!({})),
     }
