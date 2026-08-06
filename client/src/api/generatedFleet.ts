@@ -208,7 +208,10 @@ export interface components {
              *     operator to the logs.
              */
             rejection_reason?: string | null;
-            /** @description `OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`). */
+            /**
+             * @description Who issued it, as the adapter declared at intake — `MES` / `WMS` /
+             *     `ORDER_SIM` (#140: uppercase, matching `proto/order.proto`).
+             */
             source: string;
             /** @description `OrderState` discriminant name. */
             state: string;

@@ -646,7 +646,7 @@ impl FleetCore {
         let event = ProbeEvent::OrderReceived {
             envelope: self.envelope(),
             order_id: order_id.to_string(),
-            source: format!("{:?}", order.source()),
+            source: order.source().as_wire().to_owned(),
         };
         self.append(event);
 
@@ -718,13 +718,17 @@ impl FleetCore {
     /// stop because the system above us did.
     fn intake_orders(&mut self, inputs: &[RobotInput]) {
         let dt_ms = self.clock.tick_interval_ms();
-        let polled = {
+        let (polled, source) = {
             let Some(host) = self.host.as_mut() else {
                 return;
             };
             host.advance(dt_ms);
+            // 출처는 어댑터가 선언한 것을 쓴다 — 메시지마다 읽지 않는다(#140).
+            // 매 메시지를 믿으면 시뮬레이터가 자기를 MES 라 말할 수 있고, 그러면
+            // 원장의 출처는 증거가 아니라 자기 신고가 된다.
+            let source = OrderSource::from(host.system());
             match host.poll_orders() {
-                Ok(orders) => orders,
+                Ok(orders) => (orders, source),
                 Err(e) => {
                     tracing::warn!("order poll failed: {e}");
                     return;
@@ -747,7 +751,7 @@ impl FleetCore {
                 .with_priority(priority)
                 .with_extra_json(extra_json)
                 .with_steps(steps.into_iter().map(Self::host_step).collect());
-            let order = Order::new(OrderSource::OrderSimulator, spec);
+            let order = Order::new(source, spec);
             let order_id = order.id();
 
             if let Err(reason) = verdict {
@@ -1901,7 +1905,7 @@ impl FleetCore {
 mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
-    use probe_host_interface::{HostCancelKind, HostRejectionReason};
+    use probe_host_interface::{HostCancelKind, HostRejectionReason, HostSystem};
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
@@ -2455,7 +2459,7 @@ mod tests {
     #[test]
     fn an_order_from_the_upstream_port_is_taken_in_on_the_tick() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         host.submit(probe_host_interface::HostOrder::new(
             "MES-9", "M", "B", "pallet",
@@ -2473,11 +2477,55 @@ mod tests {
         );
     }
 
+    /// Provenance comes from what the adapter declared, not from a constant.
+    ///
+    /// This is the assertion the old code could not pass: intake hard-coded
+    /// `OrderSource::OrderSimulator`, so **every order in the ledger claimed the
+    /// simulator issued it**. With one host attached that happened to be true,
+    /// and it would have flipped to a lie on the first real adapter (#140).
+    ///
+    /// Both directions are checked. Only asserting the MES case would still pass
+    /// if the mapping were "always Mes", which is the same class of bug in the
+    /// opposite direction.
+    #[test]
+    fn the_ledger_records_the_source_the_adapter_declared() {
+        for (system, expected) in [
+            (HostSystem::Mes, OrderSource::Mes),
+            (HostSystem::Wms, OrderSource::Wms),
+            (HostSystem::Simulator, OrderSource::OrderSimulator),
+        ] {
+            let mut core = core_with_world();
+            let host = crate::host_queue::QueuedHost::new("upstream", system);
+            core.set_host(Box::new(host.clone()));
+            host.submit(probe_host_interface::HostOrder::new(
+                "X-1", "M", "B", "pallet",
+            ));
+
+            core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+            assert_eq!(
+                core.orders()[0].order().source(),
+                expected,
+                "{system:?} 를 선언한 어댑터의 주문은 {expected:?} 로 남아야 한다"
+            );
+        }
+    }
+
+    /// The wire spelling is uppercase (#140) and matches `proto/order.proto`,
+    /// which documented `MES` / `WMS` / `ORDER_SIM` while the code emitted the
+    /// Rust identifier through `{:?}`.
+    #[test]
+    fn the_wire_vocabulary_is_uppercase() {
+        assert_eq!(OrderSource::Mes.as_wire(), "MES");
+        assert_eq!(OrderSource::Wms.as_wire(), "WMS");
+        assert_eq!(OrderSource::OrderSimulator.as_wire(), "ORDER_SIM");
+    }
+
     /// The whole chain: port intake to robot dispatch (ADR-036).
     #[test]
     fn upstream_extra_data_reaches_the_robot_dispatch() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let extra = serde_json::json!({"lift": {"height_mm": 350}, "lot": "L-1"});
         host.submit(
@@ -2505,7 +2553,7 @@ mod tests {
 
     /// Wire an intake buffer to a core and hand it one order.
     fn with_upstream(core: &mut FleetCore, external_id: &str) -> crate::host_queue::QueuedHost {
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         host.submit(probe_host_interface::HostOrder::new(
             external_id,
@@ -2554,7 +2602,7 @@ mod tests {
     #[test]
     fn an_order_to_nowhere_is_refused() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         host.submit(probe_host_interface::HostOrder::new(
             "MES-DU",
@@ -2594,7 +2642,7 @@ mod tests {
     #[test]
     fn a_pick_order_is_refused_when_no_robot_can_handle_loads() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let mut order = probe_host_interface::HostOrder::new("MES-NCR", "M", "B", "pallet");
         order.steps = vec![
@@ -2618,7 +2666,7 @@ mod tests {
     #[test]
     fn one_robot_must_field_the_whole_sequence() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let mut order = probe_host_interface::HostOrder::new("MES-SPLIT", "M", "B", "pallet");
         order.steps = vec![probe_host_interface::HostOrderStep::new(
@@ -2645,7 +2693,7 @@ mod tests {
     #[test]
     fn a_pick_order_is_taken_when_a_robot_declares_load_handling() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let mut order = probe_host_interface::HostOrder::new("MES-OK", "M", "B", "pallet");
         order.steps = vec![
@@ -2671,7 +2719,7 @@ mod tests {
     #[test]
     fn a_work_instruction_order_is_refused_by_a_transport_only_fleet() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let mut order = probe_host_interface::HostOrder::new("MES-WI-NCR", "M", "B", "wafer");
         order.steps = vec![probe_host_interface::HostOrderStep::new(
@@ -2697,7 +2745,7 @@ mod tests {
     #[test]
     fn a_work_instruction_order_is_taken_when_a_robot_declares_it() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let mut order = probe_host_interface::HostOrder::new("MES-WI-OK", "M", "B", "wafer");
         order.steps = vec![probe_host_interface::HostOrderStep::new(
@@ -2782,7 +2830,7 @@ mod tests {
     fn the_live_order_guard_is_sized_by_the_runner() {
         let mut core = core_with_world();
         core.set_max_live_orders(1);
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let robot = Uuid::new_v4();
 
@@ -2881,7 +2929,7 @@ mod tests {
     #[test]
     fn a_cancellation_for_an_unknown_order_is_ignored() {
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim");
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         host.cancel("never-existed");
 

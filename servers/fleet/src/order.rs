@@ -10,6 +10,9 @@ use crate::error::FleetDomainError;
 use crate::ids::OrderId;
 
 /// Origin of an [`Order`].
+///
+/// Set from what the inbound adapter **declared** (`HostInterfacePort::system`),
+/// never from a field on the message — see that method for why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OrderSource {
     /// Manufacturing Execution System.
@@ -19,6 +22,38 @@ pub enum OrderSource {
     /// The Order Simulation server standing in for a real upstream system
     /// (`servers/order-sim`, TASK-066).
     OrderSimulator,
+}
+
+impl From<probe_host_interface::HostSystem> for OrderSource {
+    fn from(system: probe_host_interface::HostSystem) -> Self {
+        match system {
+            probe_host_interface::HostSystem::Mes => Self::Mes,
+            probe_host_interface::HostSystem::Wms => Self::Wms,
+            // `HostSystem` is `#[non_exhaustive]`; an upstream kind we do not
+            // know yet must not silently become `Mes`. Treating it as the
+            // simulator is the honest fallback — the conservative claim about
+            // provenance is "not a real upstream system".
+            _ => Self::OrderSimulator,
+        }
+    }
+}
+
+impl OrderSource {
+    /// The wire vocabulary — **uppercase** (#140 Master decision), matching what
+    /// `proto/order.proto` `OrderStatus` already documented.
+    ///
+    /// Explicit rather than `format!("{:?}")`: the Debug spelling is a Rust
+    /// identifier that happens to be readable, and consumers were reading it as
+    /// a contract (`Mes` / `OrderSimulator`) while the proto comment promised
+    /// `MES` / `ORDER_SIM`. One of the two had to become real; this is it.
+    #[must_use]
+    pub fn as_wire(self) -> &'static str {
+        match self {
+            Self::Mes => "MES",
+            Self::Wms => "WMS",
+            Self::OrderSimulator => "ORDER_SIM",
+        }
+    }
 }
 
 /// Lifecycle state of an [`Order`] (`domain_model` Aggregate: Order).

@@ -334,6 +334,27 @@ pub enum HostInterfaceError {
     Other(String),
 }
 
+/// Which kind of upstream an adapter speaks for.
+///
+/// **Declared by the adapter, not read off each message** (#140 Master
+/// decision). A per-message field would let a simulator claim it is an MES,
+/// and the whole point of recording provenance is answering *"you people
+/// entered those orders, didn't you?"* — a claim the claimant controls proves
+/// nothing. The adapter declares once, at the boundary it was installed at.
+///
+/// `#[non_exhaustive]`: more upstream kinds will arrive (WCS, ERP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostSystem {
+    /// Manufacturing Execution System.
+    Mes,
+    /// Warehouse Management System.
+    Wms,
+    /// The Order Simulation server standing in for a real upstream
+    /// (`servers/order-sim`).
+    Simulator,
+}
+
 /// Port trait for the system above the Fleet (ADR-006 §1.7).
 ///
 /// One implementation per upstream protocol: the shipped Order Simulation
@@ -342,6 +363,16 @@ pub enum HostInterfaceError {
 pub trait HostInterfacePort: Send + Sync {
     /// Label for logs and the console's 대조 view (e.g. `"order-sim"`).
     fn host_id(&self) -> &str;
+
+    /// Which upstream this adapter speaks for — stamped on every order it hands in.
+    ///
+    /// **No default on purpose.** A default would be a value some future
+    /// adapter forgets to override, and the ledger would then record orders as
+    /// coming from whatever that default happened to be — which is exactly the
+    /// state this method exists to end (the Fleet used to hard-code
+    /// `OrderSimulator` at intake). Adding an adapter must not compile until it
+    /// has said who it speaks for.
+    fn system(&self) -> HostSystem;
 
     /// Take every order the upstream has issued since the last poll.
     ///
@@ -508,6 +539,11 @@ mod tests {
         impl HostInterfacePort for Queue {
             fn host_id(&self) -> &str {
                 &self.1
+            }
+            // Required, not defaulted — this compile error is the point: an
+            // adapter cannot exist without saying who it speaks for (#140).
+            fn system(&self) -> HostSystem {
+                HostSystem::Mes
             }
             fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError> {
                 Ok(std::mem::take(&mut self.0))

@@ -14,7 +14,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use probe_host_interface::{HostInterfaceError, HostInterfacePort, HostOrder, OrderStatusReport};
+use probe_host_interface::{
+    HostInterfaceError, HostInterfacePort, HostOrder, HostSystem, OrderStatusReport,
+};
 use tokio::sync::broadcast;
 
 /// How many reports a subscriber may fall behind before it is told it lagged.
@@ -29,6 +31,9 @@ const STATUS_BUFFER: usize = 256;
 #[derive(Clone)]
 pub struct QueuedHost {
     host_id: String,
+    /// Who this queue speaks for — declared once at construction, stamped on
+    /// every order drained from it.
+    system: HostSystem,
     inner: Arc<Mutex<State>>,
     /// Fan-out of every status the Fleet reports, for `StreamOrderStatus`.
     /// Independent of `State` so a subscriber never holds the intake lock.
@@ -48,11 +53,17 @@ struct State {
 }
 
 impl QueuedHost {
-    /// An empty buffer labelled `host_id`.
+    /// An empty buffer labelled `host_id`, speaking for `system`.
+    ///
+    /// `system` is a parameter rather than a constant because this queue is not
+    /// order-sim's alone — any inbound adapter that wants the Fleet to drain it
+    /// on the tick pushes here. Whoever stands one up says who it speaks for,
+    /// and that declaration is what the ledger stamps on the orders (#140).
     #[must_use]
-    pub fn new(host_id: impl Into<String>) -> Self {
+    pub fn new(host_id: impl Into<String>, system: HostSystem) -> Self {
         Self {
             host_id: host_id.into(),
+            system,
             inner: Arc::new(Mutex::new(State::default())),
             status_tx: broadcast::channel(STATUS_BUFFER).0,
         }
@@ -131,6 +142,10 @@ impl HostInterfacePort for QueuedHost {
         &self.host_id
     }
 
+    fn system(&self) -> HostSystem {
+        self.system
+    }
+
     fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError> {
         Ok(std::mem::take(&mut self.lock().pending))
     }
@@ -164,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_submitted_order_is_handed_over_once() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         host.submit(order("O-1"));
         let mut port = host.clone();
         assert_eq!(port.poll_orders().expect("poll").len(), 1);
@@ -175,7 +190,7 @@ mod tests {
     /// clones and must see the same orders.
     #[test]
     fn clones_share_the_queue() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         let mut port = host.clone();
         host.submit(order("O-1"));
         assert_eq!(port.poll_orders().expect("poll").len(), 1);
@@ -183,7 +198,7 @@ mod tests {
 
     #[test]
     fn status_is_readable_by_the_upstream_identifier() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         let mut port = host.clone();
         assert!(host.status_of("O-1").is_none());
 
@@ -215,7 +230,7 @@ mod tests {
     /// Withdrawals drain like orders do — the tick takes each one once.
     #[test]
     fn a_cancellation_is_handed_over_once() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         host.cancel("O-1");
         let mut port = host.clone();
         assert_eq!(port.poll_cancellations().expect("poll"), vec!["O-1"]);
@@ -226,7 +241,7 @@ mod tests {
     /// sides of the 대조 view disagree by construction.
     #[test]
     fn cancelling_does_not_move_the_submitted_count() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         host.submit(order("O-1"));
         host.cancel("O-1");
         assert_eq!(host.counts(), (1, 1));
@@ -234,7 +249,7 @@ mod tests {
 
     #[test]
     fn counts_track_handed_in_and_still_waiting() {
-        let host = QueuedHost::new("order-sim");
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         host.submit(order("O-1"));
         host.submit(order("O-2"));
         assert_eq!(host.counts(), (2, 2));

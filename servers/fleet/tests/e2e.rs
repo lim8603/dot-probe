@@ -782,7 +782,10 @@ async fn async_an_unroutable_order_is_refused_through_the_runtime() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
     register_sim(&mut rt, sim_cfg(21, 0.0, 0.0, 8.0));
-    let host = probe_fleet_server::host_queue::QueuedHost::new("order-sim");
+    let host = probe_fleet_server::host_queue::QueuedHost::new(
+        "order-sim",
+        probe_host_interface::HostSystem::Simulator,
+    );
     rt.set_host(Box::new(host.clone()));
 
     // `PLATFORM-9` is not in this world — the order names a place we do not have.
@@ -821,7 +824,10 @@ async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
     let robot = register_sim(&mut rt, sim_cfg(22, 0.0, 0.0, 8.0));
-    let host = probe_fleet_server::host_queue::QueuedHost::new("order-sim");
+    let host = probe_fleet_server::host_queue::QueuedHost::new(
+        "order-sim",
+        probe_host_interface::HostSystem::Simulator,
+    );
     rt.set_host(Box::new(host.clone()));
     host.submit(probe_host_interface::HostOrder::new(
         "MES-E2E-2",

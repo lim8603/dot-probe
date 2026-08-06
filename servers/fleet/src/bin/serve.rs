@@ -397,7 +397,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Order intake (TASK-066 ①): the gRPC `OrderService` pushes here and the
     // tick takes them in. Always wired — an upstream that cannot reach us is
     // different from a fleet that cannot receive.
-    let order_host = QueuedHost::new("order-sim");
+    let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
     runtime.set_host(Box::new(order_host.clone()));
 
     // Intake guard sized to the site (ADR-043 ⑥, #135): the default fits the

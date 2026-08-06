@@ -447,7 +447,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
     crate::wire::OrderLive {
         order_id: order.id().as_uuid(),
         external_id: record.external_id().to_string(),
-        source: format!("{:?}", order.source()),
+        source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
         origin: spec.origin.clone(),
         destination: spec.destination.clone(),

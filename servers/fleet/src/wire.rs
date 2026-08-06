@@ -415,7 +415,8 @@ pub struct OrderLive {
     pub order_id: Uuid,
     /// The upstream system's own identifier.
     pub external_id: String,
-    /// `OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`).
+    /// Who issued it, as the adapter declared at intake — `MES` / `WMS` /
+    /// `ORDER_SIM` (#140: uppercase, matching `proto/order.proto`).
     pub source: String,
     /// `OrderState` discriminant name.
     pub state: String,

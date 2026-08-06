@@ -4,8 +4,8 @@
     "title": "Probe Fleet Server Realtime API",
     "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042) — the whole-history read is gone from the contract.",
     "license": {
-      "name": "Apache-2.0",
-      "identifier": "Apache-2.0"
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
     },
     "version": "0.1.0"
   },
@@ -355,7 +355,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`OrderSource` discriminant name (`Mes` / `Wms` / `OrderSimulator`)."
+            "description": "Who issued it, as the adapter declared at intake — `MES` / `WMS` /\n`ORDER_SIM` (#140: uppercase, matching `proto/order.proto`)."
           },
           "state": {
             "type": "string",
