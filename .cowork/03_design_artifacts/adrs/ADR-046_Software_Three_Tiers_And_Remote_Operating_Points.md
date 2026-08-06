@@ -97,7 +97,7 @@ ADR-030 §95 는 *"어떤 쿼리도 조직으로 행을 숨기지 않는다 — 
 | | 안 | 판정 |
 |---|---|---|
 | D-1 | 3층 전부 즉시 신설 + 현행 `SwPackage` → `SwRelease` 개명 | ⏳ **보류.** 서버·클라·시안까지 번지는 개명이라 3층이 값을 낸 뒤에 한다 |
-| D-2 | **현행 `sw_packages` 유지 + `sw_instances` 신설**, 1층 승격은 트리거 대기 | ✅ **채택 (#140 결정 유지).** 트리거 = 이름 오타로 계열이 갈리거나, 버전마다 안 바뀌는 속성(`target_device_type`·설명)의 중복이 아플 때 |
+| D-2 | **현행 `sw_packages` 유지 + `sw_instances` 신설**, **계열 실체화**는 트리거 대기 | ✅ **채택 (#140 결정 유지).** 트리거 = 이름 오타로 계열이 갈리거나, 버전마다 안 바뀌는 속성(`target_device_type`·설명)의 중복이 아플 때 |
 
 ---
 
@@ -110,6 +110,53 @@ ADR-030 §95 는 *"어떤 쿼리도 조직으로 행을 숨기지 않는다 — 
 | ① | **`SwPackage`** | 계열 = **모델**. `probe-agent` · 주문 시뮬 · 로봇 시뮬 · 관제 · 로봇 주행 | **없음**(벤더 카탈로그) |
 | ② | **`SwRelease`** | **버전** · hash · 서명 · 저장 경로 | **없음** |
 | ③ | **`SwInstance`** | **설치본** — 어느 조직 · 어느 호스트에 어떤 모델/버전이 도는가 | **직접 든다** |
+
+**구조 그림**
+
+```mermaid
+erDiagram
+    ORGANIZATION ||--o{ SW_INSTANCE : "직접 든다 (#141 정정)"
+    SW_PACKAGE ||--o{ SW_RELEASE : "버전"
+    SW_RELEASE ||--o{ SW_INSTANCE : "설치본"
+    HOST ||--o{ SW_INSTANCE : "어디에 깔렸는가"
+    SOLUTION }o--o{ SW_INSTANCE : "결속 (❷)"
+
+    SW_PACKAGE {
+        uuid id PK "⏳ 계열 실체화 시 신설"
+        string name "계열 = 모델"
+        string target_device_type "버전이 올라가도 안 바뀐다"
+    }
+    SW_RELEASE {
+        uuid id PK "현행 sw_packages 그대로"
+        string name "실체화 전까지 계열을 문자열로 든다"
+        string version
+        string package_hash "SHA-256"
+        string signature "Ed25519 · BR-SOL-04"
+        string storage_path
+    }
+    SW_INSTANCE {
+        uuid id PK "★ TASK-159 신설"
+        uuid release_id FK
+        uuid organization_id FK "nullable + RESTRICT (ADR-030)"
+        string host_name
+        string host_address
+        string state "도는가 / 멈췄나 / 응답 없음"
+        timestamptz installed_at
+    }
+    HOST {
+        string discovered_by "probe-agent 브로드캐스트 또는 수동 등록"
+    }
+```
+
+**읽는 법** — 세 층 중 **조직 칸이 있는 것은 `SW_INSTANCE` 하나뿐**이다(위 ①·②는 벤더
+카탈로그). `HOST` 는 별도 테이블이 아니라 **인스턴스가 들고 있는 좌표**로 시작한다 —
+호스트 자체를 1급으로 올리는 것은 여러 인스턴스가 한 호스트를 공유하는 사례가 실제로
+보일 때다(지금은 없다). `SOLUTION ↔ SW_INSTANCE` 결속(❷)은 **agent 가 선 뒤**의 일이라
+TASK-064 범위이며 TASK-159 에서는 그리지 않는다.
+
+**정본 자리** — 이 그림은 **결정의 구조**라 여기 산다. **구현된 스키마**는 TASK-159 완료 시
+`data_model.md` §2.11 + §2 관계도에 반영한다(그 문서는 실제 마이그레이션을 적는다).
+**흐름 그림**(무엇이 무엇을 여는가)은 `master_walkthrough_checklist.md` §종속성 지도.
 
 **2. `SwInstance` 는 기록이 아니라 원격 운영 지점이다** (Master #141).
 인스턴스가 서 있다는 것은 *"그 호스트를 원격에서 쓸 수 있다"* 는 뜻이다. 화면에서 그 호스트에 다른 프로그램을 **설치·기동·정지·업데이트**한다. 대장은 그 능력의 부산물이지 목적이 아니다.
@@ -126,7 +173,15 @@ ADR-030 §95 는 *"어떤 쿼리도 조직으로 행을 숨기지 않는다 — 
 
 **6. 기준정보 · 소프트웨어 화면은 세 영역으로 나뉜다.** 층 구조가 그대로 화면 구조다. **agent 브로드캐스트 검색도 여기 산다.**
 
-**7. 테이블은 2단계로 간다.** 지금은 `sw_packages` 현행 유지(= 실질 `SwRelease`) **+ `sw_instances` 신설**. 1층 승격은 트리거 대기.
+**7. 테이블은 2단계로 간다.** 지금은 `sw_packages` 현행 유지(= 실질 `SwRelease`) **+ `sw_instances` 신설**. **계열 실체화**는 트리거 대기.
+
+> **용어 — 「계열 실체화」 (#141 Master 확정)**
+> 계열(1층)은 지금 테이블이 아니라 **`sw_packages.name` 이 같은 행들을 묶은 파생 개념**이다
+> (화면의 「계열」 패널도 그렇게 만든다). 그것을 **실제 테이블 한 행으로 올리는 일**을
+> **「계열 실체화」** 라 부른다.
+> ⚠ **「승격」이라 부르지 않는다** — 이 리포에서 「승격」은 이미 셋이다: 솔루션 승격
+> (Promotion Gate · draft→live) · knowledge_base 승격 · 이월→TASK 승격. 네 번째를 더하면
+> `SwPack` 이 `work_instruction_packs` 의 「팩」과 겹쳤던 것(#140)과 같은 충돌이 된다.
 
 ---
 
@@ -144,7 +199,7 @@ ADR-030 §95 는 *"어떤 쿼리도 조직으로 행을 숨기지 않는다 — 
 
 - `servers/agent` 가 없으므로 **받는 쪽을 만들어야 한다**(TASK-064). 이 ADR 의 대부분은 그 TASK 가 서야 실물이 된다.
 - 브로드캐스트 발견은 **네트워크 형상에 의존한다**(서브넷·방화벽·L2 경계). 발견이 안 되는 현장을 위한 **수동 등록 경로**가 함께 있어야 한다.
-- 1층 승격 시 **현행 `SwPackage` 타입이 `SwRelease` 로 개명**되고 새 `SwPackage` 가 생긴다 — 서버·클라·시안까지 번지는 개명이다.
+- **계열 실체화** 시 **현행 `SwPackage` 타입이 `SwRelease` 로 개명**되고 새 `SwPackage` 가 생긴다 — 서버·클라·시안까지 번지는 개명이다.
 - 화면이 하나에서 셋으로 갈리므로 **기존 「소프트웨어」 화면의 칸들이 재배치**된다(A8 `*` 표기 4칸 포함).
 
 **범위 밖**
