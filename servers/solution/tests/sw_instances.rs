@@ -1,0 +1,288 @@
+//! 소프트웨어 설치본 통합 테스트 (ADR-046, TASK-159).
+//!
+//! 실DB 라우터 관통: 설치본 CRUD + `ETag`, 3층 조인이 목록에 실려 오는가
+//! (*"어느 조직에서 어떤 모델·버전이 도는가"*), 조직 필터, 호스트×릴리즈 유일성,
+//! 어휘 422, **조직 삭제 가드의 양성 대조**(설치본이 실제로 막고, 치우면 풀린다).
+//!
+//! ```bash
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
+//! cargo test -p probe-solution-server --test sw_instances
+//! ```
+
+use axum::http::StatusCode;
+use serde_json::json;
+
+mod common;
+use common::{Fixture, fixture, name, send};
+
+/// 릴리즈(현행 `sw_packages`) 한 줄을 직접 심는다.
+///
+/// 업로드 경로는 multipart + Ed25519 서명이라 `ota.rs` 소관이고, 이 스위트가 보려는
+/// 것은 그 위에 서는 3층이다 — `lifecycle.rs` 가 맵·월드팩을 직접 심는 것과 같은 관용구.
+async fn seed_release(fx: &Fixture, version: &str) -> uuid::Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO sw_packages
+            (name, version, target_device_type, package_hash, signature, storage_path)
+         VALUES ($1, $2, 'server', $3, 'sig', '/dev/null')
+         RETURNING id",
+    )
+    .bind(name("rel"))
+    .bind(version)
+    // `package_hash` 는 UNIQUE 라 스위트가 여러 릴리즈를 심을 때 충돌하면 안 된다.
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release")
+}
+
+async fn seed_org(fx: &Fixture) -> String {
+    let (status, org) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": name("org"), "code": format!("SWI-{}", &uuid::Uuid::new_v4().to_string()[..8]) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {org}");
+    org["id"].as_str().expect("org id").to_owned()
+}
+
+/// 목록 한 행이 *조직 × 모델 × 버전* 을 스스로 말한다 — 뷰가 하는 일 전부.
+#[tokio::test]
+async fn list_row_carries_org_model_version() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let org_id = seed_org(&fx).await;
+    let host = name("host");
+
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "release_id": release_id,
+            "organization_id": org_id,
+            "host_name": host,
+            "host_address": "10.0.0.9:7000",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().expect("id").to_owned();
+
+    // 등록은 사람이 하고 상태는 agent 가 말해 주는데 아직 agent 가 없다 — 그래서
+    // 기본값이 `Unknown` 이다. 아무도 안 본 것을 `Running` 이라 적지 않는다.
+    assert_eq!(created["source"], "Manual");
+    assert_eq!(created["state"], "Unknown");
+
+    let (status, got) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    // 3층 조인 — 이 셋이 없으면 목록 화면이 릴리즈를 따로 조회해야 한다.
+    assert_eq!(got["release_version"], "1.0.0");
+    assert_eq!(got["target_device_type"], "server");
+    assert!(
+        got["package_name"].as_str().is_some_and(|n| !n.is_empty()),
+        "계열 이름이 실려 와야 한다: {got}"
+    );
+    assert!(
+        got["organization_name"].as_str().is_some(),
+        "조직 이름이 실려 와야 한다: {got}"
+    );
+
+    // 조직 필터 — 조직 라벨의 용도가 이것이다(ADR-030: 필터는 사용자가 거는 것).
+    let (status, page) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances?filter[organization_id]={org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 1, "body = {page}");
+    assert_eq!(page["items"][0]["id"], id);
+}
+
+/// 같은 호스트에 같은 릴리즈가 두 번 설치될 수는 없다. 버전이 다르면 다른 릴리즈이므로
+/// 이 제약은 업그레이드를 막지 않는다 — 업그레이드는 행의 `release_id` 를 옮기는 일이다.
+#[tokio::test]
+async fn same_host_same_release_rejected_but_upgrade_allowed() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let v1 = seed_release(&fx, "1.0.0").await;
+    let v2 = seed_release(&fx, "2.0.0").await;
+    let host = name("host");
+
+    let body = |release: uuid::Uuid| json!({ "release_id": release, "host_name": host });
+
+    let (status, created) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v1))).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().expect("id").to_owned();
+
+    let (status, dup) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v1))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {dup}");
+
+    // 양성 대조 — 제약이 *같은 릴리즈*만 막는지 확인한다. 다른 버전이 같은 호스트에
+    // 서는 것까지 막혔다면 업그레이드 경로가 없는 셈이고, 그건 제약이 과한 것이다.
+    let (status, other) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v2))).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {other}");
+
+    // 그리고 업그레이드 본체 — 기존 행의 릴리즈를 옮긴다.
+    let (status, got) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, moved) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-instances/{id}"),
+        Some(json!({ "release_id": v2, "host_name": got["host_name"], "state": "Running" })),
+    )
+    .await;
+    // v2 는 방금 다른 행이 같은 호스트에 세웠으므로 유일 제약이 옳게 막는다.
+    assert_eq!(status, StatusCode::CONFLICT, "body = {moved}");
+}
+
+/// CHECK 제약에 닿기 전에 고를 값을 돌려준다 — 호출자가 제약 이름 대신 어휘를 본다.
+#[tokio::test]
+async fn vocabulary_is_validated_before_the_constraint() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+
+    for (field, bad) in [("state", "Alive"), ("source", "Magic")] {
+        let mut body = json!({ "release_id": release_id, "host_name": name("host") });
+        body[field] = json!(bad);
+        let (status, err) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
+        let detail = err.to_string();
+        assert!(detail.contains(field), "어휘를 돌려줘야 한다: {detail}");
+    }
+
+    let (status, err) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({ "release_id": release_id, "host_name": "   " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
+}
+
+/// 조직 삭제 가드가 설치본을 실제로 세는가 — **양성 대조 포함**.
+///
+/// 참조 표에 행 하나를 더하는 일은 조용히 빠뜨리기 쉽고, 빠지면 *"아무것도 참조하지
+/// 않습니다"* 라고 말하는 화면 뒤에서 데이터가 지워진다. 그래서 막히는 것과
+/// **치우면 풀리는 것**을 함께 본다 — 앞만 보면 항상 막히는 버그와 구별되지 않는다.
+#[tokio::test]
+async fn organization_delete_guard_counts_instances() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let org_id = seed_org(&fx).await;
+
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "release_id": release_id,
+            "organization_id": org_id,
+            "host_name": name("host"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let instance_id = created["id"].as_str().expect("id").to_owned();
+
+    // 통계 카드가 읽는 자리 — 9번째 항목이 여기 서야 화면에 칸이 생긴다.
+    let (status, refs) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/organizations/{org_id}/references"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let counts = refs["counts"].as_array().expect("counts");
+    let sw = counts
+        .iter()
+        .find(|c| c["entity"] == "sw_instances")
+        .unwrap_or_else(|| panic!("sw_instances 행이 없다: {refs}"));
+    assert_eq!(sw["count"], 1);
+
+    let (status, blocked) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {blocked}");
+    assert!(
+        blocked.to_string().contains("sw_instances"),
+        "무엇이 막는지 말해야 한다: {blocked}"
+    );
+
+    // 양성 대조 — 설치본을 치우면 같은 삭제가 통과한다.
+    let (status, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/sw-instances/{instance_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, freed) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {freed:?}");
+}
+
+/// 살아 있는 설치본이 물고 있는 릴리즈는 지울 수 없다 — 지우면 *"무엇이 도는지"* 가
+/// 증발한다. 회수는 설치본을 먼저 지우는 순서로만 성립한다.
+#[tokio::test]
+async fn release_with_live_instance_cannot_be_deleted() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({ "release_id": release_id, "host_name": name("host") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+
+    let result: Result<_, sqlx::Error> = sqlx::query("DELETE FROM sw_packages WHERE id = $1")
+        .bind(release_id)
+        .execute(&fx.pool)
+        .await;
+    let err = result.expect_err("설치본이 물고 있는 릴리즈 삭제는 막혀야 한다");
+    assert_eq!(
+        err.as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("23503"),
+        "foreign key 위반이어야 한다: {err}"
+    );
+}

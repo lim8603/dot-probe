@@ -121,6 +121,12 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/sync-simulation", Tier::Write),
     ("POST", "/solutions/{id}/promote", Tier::Admin),
     ("POST", "/solutions/{id}/promotion-gates", Tier::Admin),
+    // ADR-046 — 설치본 등록/회수. `Tier::Write` 인 이유 = 기준정보 쓰기와 같은 선을
+    // 가정한다(권한 모델 전면 재정립은 이월 B34 로 미뤄져 있고, 그때까지 개별 판단으로
+    // 흩뿌리지 않는다는 것이 그 이월의 뜻이다).
+    ("POST", "/sw-instances", Tier::Write),
+    ("PUT", "/sw-instances/{id}", Tier::Write),
+    ("DELETE", "/sw-instances/{id}", Tier::Write),
     ("POST", "/sw-packages", Tier::Write),
     ("DELETE", "/sw-packages/{id}", Tier::Write),
     ("POST", "/sw-packages/{id}/deploy", Tier::Write),
