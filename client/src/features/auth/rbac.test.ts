@@ -1,18 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { canAccessView, hasPermission } from './rbac';
+import { ROLE_LADDER } from './authTypes';
+import { canAccessView, hasPermission, permissionsOf } from './rbac';
 
 describe('rbac 매트릭스 (ui_spec §7.1)', () => {
+  it('상위 등급은 하위 등급의 권한을 전부 포함한다 (#142)', () => {
+    // 이 스위트에 없던 단언이고, 없었기 때문에 `solution:promote` 가
+    // administrator 에만 붙어 사다리를 뒤집은 채로 통과하고 있었다.
+    for (let i = 0; i + 1 < ROLE_LADDER.length; i += 1) {
+      const higher = ROLE_LADDER[i];
+      const lower = ROLE_LADDER[i + 1];
+      for (const permission of permissionsOf(lower)) {
+        expect(
+          hasPermission(higher, permission),
+          `${higher} 는 ${lower} 의 ${permission} 를 포함해야 한다`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('developer 는 전 권한 — 승격 포함 (#142 정정)', () => {
+    for (const permission of permissionsOf('administrator')) {
+      expect(hasPermission('developer', permission)).toBe(true);
+    }
+    expect(hasPermission('developer', 'solution:promote')).toBe(true);
+  });
+
   it('developer/administrator 는 전체 권한', () => {
     for (const role of ['developer', 'administrator'] as const) {
       expect(hasPermission(role, 'solution:write')).toBe(true);
       expect(hasPermission(role, 'fleet:manualTask')).toBe(true);
       expect(hasPermission(role, 'robot:manualControl')).toBe(true);
+      expect(hasPermission(role, 'simulation:read')).toBe(true);
     }
   });
 
-  it('manager 는 솔루션 운영 가능하나 설정(write) 불가', () => {
+  it('manager 는 솔루션 운영 가능하나 설정(write)·승격 불가', () => {
     expect(hasPermission('manager', 'solution:operate')).toBe(true);
     expect(hasPermission('manager', 'solution:write')).toBe(false);
+    expect(hasPermission('manager', 'solution:promote')).toBe(false);
+    expect(hasPermission('manager', 'simulation:read')).toBe(false);
     expect(hasPermission('manager', 'fleet:manualTask')).toBe(true);
   });
 
@@ -24,7 +50,7 @@ describe('rbac 매트릭스 (ui_spec §7.1)', () => {
     expect(hasPermission('operator', 'robot:manualControl')).toBe(true);
   });
 
-  it('users:manage 는 developer/administrator 만 (IA-Q1)', () => {
+  it('users:manage 는 administrator 등급 이상 (IA-Q1)', () => {
     expect(hasPermission('developer', 'users:manage')).toBe(true);
     expect(hasPermission('administrator', 'users:manage')).toBe(true);
     expect(hasPermission('manager', 'users:manage')).toBe(false);
