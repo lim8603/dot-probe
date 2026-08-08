@@ -18,9 +18,10 @@ use std::path::Path as FsPath;
 
 use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::handler::Handler;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Json, Router, middleware};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Verifier};
 use serde::{Deserialize, Serialize};
@@ -108,10 +109,23 @@ impl TargetDeviceType {
 }
 
 /// `/sw-packages` routes. The upload route carries a raised body limit.
+///
+/// Catalog mutations (`create`/`delete`) are narrowed to Developer by a layer
+/// rather than a line in the handler — see
+/// [`crate::auth::require_package_register_layer`] for why the check has to
+/// precede the extractors. `deploy` is not narrowed: it is the install axis, and
+/// the router group's Administrator rung is the right one for it.
 pub fn routes() -> Router<AppState> {
+    let register_only = || middleware::from_fn(crate::auth::require_package_register_layer);
     Router::new()
-        .route("/sw-packages", get(list).post(create))
-        .route("/sw-packages/{id}", get(get_one).delete(delete))
+        .route(
+            "/sw-packages",
+            get(list).post(create.layer(register_only())),
+        )
+        .route(
+            "/sw-packages/{id}",
+            get(get_one).delete(delete.layer(register_only())),
+        )
         .route("/sw-packages/{id}/deploy", post(deploy))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
 }
@@ -134,6 +148,10 @@ async fn get_one(
 /// Upload + register a package: verify the Ed25519 signature over the raw bytes
 /// (BR-SOL-04 — reject on failure), compute the SHA-256 hash, write the file
 /// under the OTA storage root, then insert the metadata row.
+///
+/// **Developer only** (Master #141, ADR-046 §3-1): putting an artifact on the
+/// shelf runs nothing, and it is the one rung an Administrator does not reach.
+/// The rung is enforced by a layer in [`routes`], before the upload is read.
 async fn create(
     State(state): State<AppState>,
     mut multipart: Multipart,
@@ -193,6 +211,10 @@ async fn create(
 }
 
 /// Delete a package and best-effort remove its stored file.
+///
+/// **Developer only** — taking an artifact off the shelf is the inverse of
+/// putting it there, so it sits at the same rung as [`create`] and is gated by
+/// the same layer.
 async fn delete(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let pkg = fetch(&state, id).await?;
     sqlx::query("DELETE FROM sw_packages WHERE id = $1")

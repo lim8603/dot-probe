@@ -29,22 +29,37 @@ use crate::app::AppState;
 use crate::config::AuthConfig;
 use crate::error::{ApiError, ApiResult};
 
-/// The four roles of the RBAC model (`requirement_spec` SOL-USR-007).
+/// The four roles of the RBAC model (`requirement_spec` SOL-USR-007), ordered
+/// **from most to least privileged**.
+///
+/// The model is a total order with inclusion (Master #142): Developer ⊃
+/// Administrator ⊃ Manager ⊃ Operator. Master chose four inclusive tiers to keep
+/// authorization simple, and the payoff is that every rule in this file is one
+/// **minimum rank** — no exception vocabulary is needed. "Developer only" is not
+/// a special case either; it is the minimum rank that happens to sit at the top.
+///
+/// ⚠ **The order of this array is the ladder.** Writing `role == "X"` bypasses
+/// it and silently drops every role above X — which is exactly how promotion
+/// (#092) and host install (#141) both came to exclude Developer.
 pub(crate) const ROLES: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
 
-/// Roles permitted to manage users (create/update/delete) — the privilege-
-/// granting surface, so it is restricted beyond mere authentication.
-pub(crate) const USER_ADMIN_ROLES: [&str; 2] = ["Developer", "Administrator"];
+/// Managing users, promoting a solution, and installing software on a host share
+/// one rung: **Administrator and above**.
+///
+/// Promotion is not stricter than master-data write. Under inclusion,
+/// "Administrator only" *means* Administrator and Developer — #142 corrects the
+/// #092/#141 reading that took the phrase literally.
+pub(crate) const MIN_ADMINISTRATOR: &str = "Administrator";
 
-/// Roles permitted to write master data and solution definitions — the server
-/// mirror of the client `solution:write` permission (`ui_spec` §7.1; #101 Master
-/// decision: server tiers mirror the client matrix 1:1, per the #088
-/// `users:manage` precedent).
-pub(crate) const SOLUTION_WRITE_ROLES: [&str; 2] = ["Developer", "Administrator"];
+/// Operating a solution (start/stop) reaches one rung lower: a Manager may run a
+/// solution without being able to edit its definition.
+pub(crate) const MIN_MANAGER: &str = "Manager";
 
-/// Roles permitted to operate a solution (start/stop) — mirror of the client
-/// `solution:operate` permission: Manager may operate but not edit definitions.
-pub(crate) const SOLUTION_OPERATE_ROLES: [&str; 3] = ["Developer", "Administrator", "Manager"];
+/// Registering a package or release into the catalog is the one action an
+/// **Administrator cannot** do (Master #141: *"패키지 등록은 dev 까지만"*).
+/// Nothing runs as a result of it — it is a development artifact reaching the
+/// shelf, which is why the ladder's top rung owns it.
+pub(crate) const MIN_DEVELOPER: &str = "Developer";
 
 /// Minimum accepted password length.
 pub(crate) const MIN_PASSWORD_LEN: usize = 8;
@@ -64,6 +79,46 @@ pub(crate) const RESERVED_USERNAMES: [&str; 5] =
 /// Whether `role` is one of the four well-known roles.
 pub(crate) fn valid_role(role: &str) -> bool {
     ROLES.contains(&role)
+}
+
+/// Ladder position of `role` — **lower is more privileged**. `None` for an
+/// unknown role.
+fn rank(role: &str) -> Option<usize> {
+    ROLES.iter().position(|known| *known == role)
+}
+
+/// Whether `role` sits at or above `minimum` on the [`ROLES`] ladder.
+///
+/// An unknown role is never authorized: a typo'd or retired name must fail
+/// closed rather than slip past a comparison it never matches.
+pub(crate) fn role_at_least(role: &str, minimum: &str) -> bool {
+    match (rank(role), rank(minimum)) {
+        (Some(actual), Some(floor)) => actual <= floor,
+        _ => false,
+    }
+}
+
+/// Every role at or above `minimum`, owned — for binding a SQL `TEXT[]` (the
+/// "last admin-capable account" guard in [`crate::entities::users`]).
+pub(crate) fn roles_at_least(minimum: &str) -> Vec<String> {
+    let Some(floor) = rank(minimum) else {
+        return Vec::new();
+    };
+    ROLES[..=floor].iter().map(|r| (*r).to_owned()).collect()
+}
+
+/// The single place a role meets a tier. Every named guard below delegates here,
+/// so inclusion holds by construction rather than by each author remembering it.
+///
+/// `message` stays per-caller because the wording is part of the contract: an
+/// operator told *"promotion requires…"* while trying to install would go looking
+/// in the wrong place (#130 — 안내 문자열도 계약이다).
+fn require_min_role(user: &AuthUser, minimum: &str, message: &str) -> ApiResult<()> {
+    if role_at_least(&user.role, minimum) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(message.to_owned()))
+    }
 }
 
 /// Whether `username` collides with a reserved name (case-insensitive).
@@ -316,101 +371,99 @@ pub async fn require_auth(
     Ok(next.run(request).await)
 }
 
-/// Authorize a user-management action: only [`USER_ADMIN_ROLES`] may create,
-/// modify, or delete accounts, closing the "any authenticated user grants
-/// itself admin" escalation.
+/// Authorize a user-management action, closing the "any authenticated user
+/// grants itself admin" escalation.
 ///
 /// # Errors
 ///
-/// [`ApiError::Unauthorized`] (403-equivalent) if the caller's role is not
-/// permitted.
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_ADMINISTRATOR`].
 pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
-    if USER_ADMIN_ROLES.contains(&user.role.as_str()) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(
-            "user management requires an administrator role".to_owned(),
-        ))
-    }
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "user management requires the Administrator role or above",
+    )
 }
 
-/// Authorize a promotion or manual gate record: switching which solution is
-/// live is an Administrator-only action (#092 Master decision — stricter than
-/// the client-side Dev/Admin write tier; other solution writes have no
-/// server-side role gate yet, see the #092 review backlog).
+/// Authorize a promotion or manual gate record: switching which solution is live
+/// takes [`MIN_ADMINISTRATOR`] (#092 Master decision).
+///
+/// ⚠ **#142 정정** — this used to compare `role == "Administrator"`, which
+/// excluded Developer and inverted the ladder. Master's "Administrator 전용"
+/// names a *rung*, not a single role.
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] if the caller is not an `Administrator`.
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_ADMINISTRATOR`].
 pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
-    if user.role == "Administrator" {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(
-            "promotion requires the Administrator role".to_owned(),
-        ))
-    }
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "promotion requires the Administrator role or above",
+    )
 }
 
-/// Authorize installing, updating or reclaiming software on a host
-/// (ADR-046, Master #141): **Administrator only**.
+/// Authorize installing, updating or reclaiming software on a host (ADR-046,
+/// Master #141): [`MIN_ADMINISTRATOR`].
 ///
-/// Deliberately stricter than the master-data write tier that the router group
-/// already applies — so this narrows rather than duplicates. The split is
-/// between two different risks: **registering a release into the catalog** is a
-/// Developer action (nothing runs yet), while **putting it on a host** changes
-/// what is running in the field.
+/// The split this guard marks is between two risks — **registering a release
+/// into the catalog** runs nothing (and is Developer's alone, see
+/// [`require_package_register`]), while **putting it on a host** changes what is
+/// running in the field.
 ///
-/// Its own function rather than [`require_administrator`] because the message
-/// is part of the contract — an operator told "promotion requires..." while
-/// trying to install would go looking in the wrong place (#130: 안내 문자열도
-/// 계약이다).
+/// ⚠ **#142 정정** — same literal-reading bug as [`require_administrator`].
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] if the caller is not an `Administrator`.
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_ADMINISTRATOR`].
 pub(crate) fn require_sw_install(user: &AuthUser) -> ApiResult<()> {
-    if user.role == "Administrator" {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(
-            "installing or updating software on a host requires the Administrator role".to_owned(),
-        ))
-    }
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "installing or updating software on a host requires the Administrator role or above",
+    )
 }
 
-/// Authorize a master-data / solution-definition write: the server mirror of
-/// the client `solution:write` permission (#101).
+/// Authorize putting a package or release into the catalog: [`MIN_DEVELOPER`] —
+/// the one tier an Administrator does not reach (Master #141).
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] if the caller's role is not in
-/// [`SOLUTION_WRITE_ROLES`].
+/// [`ApiError::Forbidden`] for every role but Developer.
+pub(crate) fn require_package_register(user: &AuthUser) -> ApiResult<()> {
+    require_min_role(
+        user,
+        MIN_DEVELOPER,
+        "registering a software package requires the Developer role",
+    )
+}
+
+/// Authorize a master-data / solution-definition write: the server mirror of the
+/// client `solution:write` permission (#101).
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_ADMINISTRATOR`].
 pub(crate) fn require_solution_write(user: &AuthUser) -> ApiResult<()> {
-    if SOLUTION_WRITE_ROLES.contains(&user.role.as_str()) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(
-            "writing master data requires the Developer or Administrator role".to_owned(),
-        ))
-    }
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "writing master data requires the Administrator role or above",
+    )
 }
 
-/// Authorize a solution operation (start/stop): the server mirror of the
-/// client `solution:operate` permission (#101).
+/// Authorize a solution operation (start/stop): the server mirror of the client
+/// `solution:operate` permission (#101).
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] if the caller's role is not in
-/// [`SOLUTION_OPERATE_ROLES`].
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_MANAGER`].
 pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
-    if SOLUTION_OPERATE_ROLES.contains(&user.role.as_str()) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(
-            "operating a solution requires the Developer, Administrator or Manager role".to_owned(),
-        ))
-    }
+    require_min_role(
+        user,
+        MIN_MANAGER,
+        "operating a solution requires the Manager role or above",
+    )
 }
 
 /// Middleware gating every mutating method on the master-data routers behind
@@ -421,8 +474,8 @@ pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] on a mutation from a role outside
-/// [`SOLUTION_WRITE_ROLES`].
+/// [`ApiError::Forbidden`] on a mutation from a role below
+/// [`MIN_ADMINISTRATOR`].
 pub(crate) async fn require_master_write(
     request: Request,
     next: Next,
@@ -438,16 +491,38 @@ pub(crate) async fn require_master_write(
     Ok(next.run(request).await)
 }
 
-/// Middleware gating **every** method — reads included — on the simulation
-/// domain routers behind the Developer/Administrator tier (IA-Q9, #131:
-/// 시뮬레이션 표면은 읽기·제어 동일 등급). This is why those routers sit outside
-/// the [`require_master_write`] group, whose GET pass-through would open reads
-/// to every authenticated role.
+/// Layer form of [`require_package_register`], for the catalog mutations.
+///
+/// It has to be a layer rather than a line in the handler: `create` takes a
+/// `Multipart`, and **extractors run before the handler body** — so a
+/// handler-level check would let a rejected caller upload the whole package
+/// first, and would answer 400 on a malformed body where the contract says 403.
+/// `authz_sweep` caught exactly that (#142).
 ///
 /// # Errors
 ///
-/// [`ApiError::Forbidden`] when the caller's role is outside
-/// [`SOLUTION_WRITE_ROLES`].
+/// [`ApiError::Forbidden`] for every role but Developer.
+pub(crate) async fn require_package_register_layer(
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let user = request
+        .extensions()
+        .get::<AuthUser>()
+        .ok_or_else(|| ApiError::Unauthorized("missing authenticated user".to_owned()))?;
+    require_package_register(user)?;
+    Ok(next.run(request).await)
+}
+
+/// Middleware gating **every** method — reads included — on the simulation
+/// domain routers at [`MIN_ADMINISTRATOR`] (IA-Q9, #131: 시뮬레이션 표면은
+/// 읽기·제어 동일 등급). This is why those routers sit outside the
+/// [`require_master_write`] group, whose GET pass-through would open reads to
+/// every authenticated role.
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] when the caller ranks below [`MIN_ADMINISTRATOR`].
 pub(crate) async fn require_simulation_domain(
     request: Request,
     next: Next,
@@ -456,11 +531,11 @@ pub(crate) async fn require_simulation_domain(
         .extensions()
         .get::<AuthUser>()
         .ok_or_else(|| ApiError::Unauthorized("missing authenticated user".to_owned()))?;
-    if !SOLUTION_WRITE_ROLES.contains(&user.role.as_str()) {
-        return Err(ApiError::Forbidden(
-            "the simulation domain requires the Developer or Administrator role".to_owned(),
-        ));
-    }
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "the simulation domain requires the Administrator role or above",
+    )?;
     Ok(next.run(request).await)
 }
 

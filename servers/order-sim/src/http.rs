@@ -41,6 +41,10 @@ use crate::SimSnapshot;
 /// Spelled the way the issuer spells them (`servers/solution/src/auth.rs`
 /// `ROLES`) and compared exactly. A case-insensitive compare here would be a
 /// fourth set of semantics for one fact (이월 B23).
+///
+/// This list is a **rung, not a set**: roles are a total order with inclusion
+/// (Master #142), so it means *Administrator and above*. Narrowing it to one
+/// role would drop Developer — the bug #142 fixed on the Solution side.
 const SIMULATION_ROLES: [&str; 2] = ["Developer", "Administrator"];
 
 /// Anything that can produce a current snapshot — the runner's shared runtime.

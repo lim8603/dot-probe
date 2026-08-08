@@ -22,8 +22,8 @@ use uuid::Uuid;
 use super::audit;
 use crate::app::AppState;
 use crate::auth::{
-    AuthUser, ClientIp, USER_ADMIN_ROLES, hash_password, require_user_admin, reserved_username,
-    valid_role, validate_password, validate_username,
+    AuthUser, ClientIp, MIN_ADMINISTRATOR, hash_password, require_user_admin, reserved_username,
+    role_at_least, roles_at_least, valid_role, validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -182,9 +182,10 @@ async fn is_last_active_admin(state: &AppState, id: Uuid) -> ApiResult<bool> {
     .await?)
 }
 
-/// [`USER_ADMIN_ROLES`] as an owned vec, bindable as a `TEXT[]` parameter.
+/// Every admin-capable role, bindable as a `TEXT[]` parameter. Derived from the
+/// ladder so a new rung cannot leave this guard behind (#142).
 fn admin_roles() -> Vec<String> {
-    USER_ADMIN_ROLES.iter().map(|r| (*r).to_owned()).collect()
+    roles_at_least(MIN_ADMINISTRATOR)
 }
 
 async fn update(
@@ -265,8 +266,7 @@ async fn update(
         // Report the guard first — it is the non-retryable condition (#101
         // Sage: falling straight to 412 sent clients into a futile
         // refetch-and-retry loop against a guard that never lifts).
-        if !USER_ADMIN_ROLES.contains(&body.role.as_str())
-            && is_last_active_admin(&state, id).await?
+        if !role_at_least(&body.role, MIN_ADMINISTRATOR) && is_last_active_admin(&state, id).await?
         {
             return Err(ApiError::Conflict(
                 "cannot demote the last administrator-capable account".to_owned(),
