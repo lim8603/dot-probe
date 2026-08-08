@@ -8,6 +8,7 @@ description = "probe-agent — the delegate on each host: discovery, remote inst
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 # Host name only. `sysinfo` is already in the tree via `probe-system`, which this
@@ -53,9 +54,23 @@ serve = [
 # note on the same feature in servers/solution/Cargo.toml.
 insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
+[dev-dependencies]
+# The lower axis is only proven by a real implementation of it. order-sim is the
+# first managed software (TASK-064 ②-a), and standing its actual surface up is
+# the difference between testing the contract and testing our own stub.
+probe-order-sim-server = { path = "../order-sim", features = ["serve"] }
+probe-proto = { path = "../../proto/probe-proto" }
+tokio = { workspace = true }
+tonic = { workspace = true }
+
 [[bin]]
 name = "agent-serve"
 path = "src/bin/serve.rs"
+required-features = ["serve"]
+
+[[test]]
+name = "lower_axis"
+path = "tests/lower_axis.rs"
 required-features = ["serve"]
 
 [lints]

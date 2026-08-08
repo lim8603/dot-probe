@@ -3,18 +3,21 @@
 //! 사람이 손으로 심는 **유일한 물건**이다 (ADR-046 §Decision 3). 심고 나면 이
 //! 호스트는 원격에서 쓸 수 있게 되고, 그 뒤 올라가는 것들은 전부 원격이다.
 //!
-//! 지금 하는 일 둘 — **UDP 발견 질의에 답하고**, `AgentControlService` 를 연다.
-//! 아래 축(관리 대상 SW 와의 대화)은 슬라이스 ②, 두 국면(`Stage`/`Install`)은 ③.
+//! 지금 하는 일 셋 — **발견 질의에 답하고**(UDP + mDNS), `AgentControlService`
+//! 를 열고, **관리 대상 소프트웨어를 띄우고 내린다**(아래 축 3 RPC 로 먼저
+//! 물어보고 나서). 두 국면(`Stage`/`Install`)은 슬라이스 ③.
 //!
 //! # 환경변수
 //!
 //! | 이름 | 기본값 | 무엇 |
 //! |---|---|---|
-//! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 가 사는 곳 |
+//! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 와 `managed.json` 이 사는 곳 |
 //! | `PROBE_AGENT_DISCOVERY_PORT` | `47411` | UDP 질의를 듣는 포트 |
 //! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:47412` | gRPC 제어 표면 |
 //!
-//! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041).
+//! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041) — **위 축만** 그렇다.
+//! 아래 축은 같은 호스트 안이라 기본이 평문이고, 걸어야 하면 `managed.json` 의
+//! `peer_url` 에 `https://…` 를 적는다 (`supervise::ManagedEntry::peer_endpoint`).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -59,6 +62,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "probe-agent starting"
     );
 
+    // 이 호스트가 무엇을 관리하는지. 없으면 빈 원장이다 — 갓 심은 agent 가
+    // 정상적으로 지나는 상태이고, 여기서 세우면 아직 아무것도 안 깐 호스트에
+    // agent 를 심을 수 없다.
+    let registry = probe_agent_server::supervise::Registry::load(&data_dir)?;
+    for entry in registry.entries() {
+        tracing::info!(
+            package = %entry.package_name,
+            version = %entry.version,
+            lower_axis = entry.peer_endpoint().as_deref().unwrap_or("(none declared)"),
+            "agent: managing"
+        );
+    }
+    if registry.is_empty() {
+        tracing::info!(
+            "agent: managing nothing yet — put {} in {} to declare it",
+            probe_agent_server::supervise::REGISTRY_FILE,
+            data_dir.display()
+        );
+    }
+    let supervisor = probe_agent_server::supervise::Supervisor::new(registry);
+
     let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
 
     // 두 번째 갈래. **실패해도 계속 간다** — 멀티캐스트를 막는 현장이 흔하고,
@@ -96,7 +120,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let control = builder
-        .add_service(AgentControlServiceServer::new(AgentControl::new(identity)))
+        .add_service(AgentControlServiceServer::new(AgentControl::new(
+            identity, supervisor,
+        )))
         .serve(control_addr);
 
     // 둘 중 하나가 끝나면 그것이 이유다 — 발견만 죽은 채 제어만 살아 있으면

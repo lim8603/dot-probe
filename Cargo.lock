@@ -2145,10 +2145,12 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "mdns-sd",
+ "probe-order-sim-server",
  "probe-proto",
  "probe-tls",
  "prost",
  "serde",
+ "serde_json",
  "sysinfo",
  "thiserror",
  "tokio",

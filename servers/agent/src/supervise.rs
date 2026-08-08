@@ -1,0 +1,471 @@
+//! 관리 대상 소프트웨어의 기동·정지·재시작 (AGT-006, TASK-064 슬라이스 ②-a).
+//!
+//! # 원장은 파일이다
+//!
+//! agent 가 *"내가 무엇을 관리하는가"* 를 아는 곳은 데이터 디렉터리의
+//! [`REGISTRY_FILE`] 하나다. 지금은 사람이 손으로 놓지만, **슬라이스 ③ 의
+//! `Install` 이 쓰게 될 자리가 바로 이 파일**이다 — 그래서 형식이 매니페스트와
+//! 같은 것을 담는다(실행파일·인자·작업 디렉터리·아래 축 포트).
+//!
+//! # 무엇을 관측이라 부르는가
+//!
+//! [`Supervisor`] 는 **자기가 띄운 프로세스만** 안다. 그 밖은
+//! [`SoftwareState::Unreachable`] 이다 — *"안 돈다"* 가 아니라 *"내가 못 본다"*
+//! 이고, 그 둘을 같은 칸에 적으면 사람이 손으로 띄워 둔 SW 를 죽은 것으로 보고
+//! 다시 띄운다. 못 보는 것을 돌고 있다고 승격시킬 수 있는 것은 아래 축뿐이다
+//! (`Alive` 가 답하면 돌고 있다 — [`crate::control`] 이 그 합성을 한다).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// 관리 대상 원장 파일 이름 (데이터 디렉터리 기준).
+pub const REGISTRY_FILE: &str = "managed.json";
+
+/// 이 호스트가 관리하는 소프트웨어 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManagedEntry {
+    /// 패키지 이름 — 위 축(`ControlCommand.package_name`)이 부르는 이름.
+    pub package_name: String,
+    /// 지금 깔려 있는 버전.
+    pub version: String,
+    /// 기동할 실행파일.
+    pub executable: PathBuf,
+    /// 인자.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// 자식에게 얹을 환경변수. agent 의 환경을 물려받은 위에 덮는다.
+    ///
+    /// ⚠ 슬라이스 ③ 의 `InstallManifest` 에는 **이 칸이 없다** — 설정을
+    /// 환경변수로 받는 SW 는 흔하므로(우리 서버 전부가 그렇다) 그때 계약을
+    /// 넓혀야 한다. 지금 원장에만 두는 것은 아직 쓰는 쪽이 하나뿐이라서다.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// 작업 디렉터리. 없으면 agent 의 것을 물려받는다.
+    #[serde(default)]
+    pub working_dir: Option<PathBuf>,
+    /// 아래 축을 듣는 포트. **0 = 계약을 구현하지 않겠다는 선언**이고, 그것은
+    /// 침묵이 아니라 답이다 ([`crate::peers::safety`] 모듈 문서).
+    #[serde(default)]
+    pub peer_port: u16,
+    /// 아래 축을 부를 호스트. 기본값은 같은 기계 — agent 는 자기 호스트의
+    /// SW 만 관리한다.
+    #[serde(default = "loopback")]
+    pub peer_host: String,
+    /// 아래 축 주소를 통째로 덮는다. 비어 있으면 `peer_host`/`peer_port` 로
+    /// 만든다.
+    ///
+    /// 이 칸이 있는 이유 — 슬라이스 ③ 의 매니페스트는 **포트만** 든다
+    /// (`InstallManifest.peer_port`). 그래서 어떤 현장이 이 축에 TLS 를 걸고
+    /// 싶어도 매니페스트로는 말할 방법이 없다. 여기에 `https://…` 를 적으면
+    /// 코드 변경 없이 걸린다.
+    #[serde(default)]
+    pub peer_url: Option<String>,
+}
+
+fn loopback() -> String {
+    "127.0.0.1".to_owned()
+}
+
+impl ManagedEntry {
+    /// 아래 축 주소. 포트가 0 이고 `peer_url` 도 없으면 없다.
+    ///
+    /// **기본 스킴이 `http` 인 것은 이 축이 같은 호스트 안에서만 도는 축이기
+    /// 때문이다** — 신뢰 경계는 호스트 자체이고, loopback 을 나가지 않는다.
+    /// 위 축(ADR-041 · mTLS)과 규칙이 다른 것은 부주의가 아니라 청중이 달라서다:
+    /// 이 축을 구현하는 쪽은 타사이고, 우리 CA 를 요구하는 순간 계약 세 줄짜리
+    /// 통합이 인증서 배포 사업이 된다. 걸어야 하는 현장은 [`Self::peer_url`] 로
+    /// 건다.
+    #[must_use]
+    pub fn peer_endpoint(&self) -> Option<String> {
+        if let Some(url) = self.peer_url.as_ref().filter(|u| !u.trim().is_empty()) {
+            return Some(url.trim().to_owned());
+        }
+        (self.peer_port != 0).then(|| format!("http://{}:{}", self.peer_host, self.peer_port))
+    }
+}
+
+/// 원장을 읽다 생긴 문제.
+#[derive(Debug, thiserror::Error)]
+pub enum RegistryError {
+    /// 파일은 있는데 읽히지 않는다.
+    #[error("managed registry at {path}: {source}")]
+    Io {
+        /// 어느 파일인지.
+        path: PathBuf,
+        /// 원인.
+        source: std::io::Error,
+    },
+    /// 파일은 읽히는데 형식이 아니다.
+    #[error("managed registry at {path} is not valid JSON: {source}")]
+    Malformed {
+        /// 어느 파일인지.
+        path: PathBuf,
+        /// 원인.
+        source: serde_json::Error,
+    },
+    /// 같은 이름이 둘 있다 — 어느 쪽을 멈추라는 것인지 알 수 없다.
+    #[error("managed registry at {path} lists `{package_name}` more than once")]
+    Duplicate {
+        /// 어느 파일인지.
+        path: PathBuf,
+        /// 겹친 이름.
+        package_name: String,
+    },
+}
+
+/// 이 호스트가 관리하는 것들.
+#[derive(Debug, Clone, Default)]
+pub struct Registry {
+    entries: BTreeMap<String, ManagedEntry>,
+}
+
+impl Registry {
+    /// 목록에서 만든다. 이름이 겹치면 거부한다.
+    ///
+    /// # Errors
+    ///
+    /// 같은 `package_name` 이 둘 이상이면 [`RegistryError::Duplicate`].
+    pub fn from_entries(entries: Vec<ManagedEntry>, path: &Path) -> Result<Self, RegistryError> {
+        let mut map = BTreeMap::new();
+        for entry in entries {
+            let name = entry.package_name.clone();
+            if map.insert(name.clone(), entry).is_some() {
+                return Err(RegistryError::Duplicate {
+                    path: path.to_path_buf(),
+                    package_name: name,
+                });
+            }
+        }
+        Ok(Self { entries: map })
+    }
+
+    /// 데이터 디렉터리에서 읽는다. **파일이 없으면 빈 원장**이다 — 아직 아무것도
+    /// 안 깐 호스트가 정상 상태이고, 그것을 기동 실패로 만들면 갓 심은 agent 가
+    /// 서지 못한다.
+    ///
+    /// # Errors
+    ///
+    /// 파일이 있는데 읽히지 않거나([`RegistryError::Io`]) JSON 이 아니거나
+    /// ([`RegistryError::Malformed`]) 이름이 겹치면([`RegistryError::Duplicate`]).
+    pub fn load(data_dir: &Path) -> Result<Self, RegistryError> {
+        let path = data_dir.join(REGISTRY_FILE);
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => return Err(RegistryError::Io { path, source }),
+        };
+        let entries: Vec<ManagedEntry> =
+            serde_json::from_str(&raw).map_err(|source| RegistryError::Malformed {
+                path: path.clone(),
+                source,
+            })?;
+        Self::from_entries(entries, &path)
+    }
+
+    /// 이름으로 찾는다.
+    #[must_use]
+    pub fn get(&self, package_name: &str) -> Option<&ManagedEntry> {
+        self.entries.get(package_name)
+    }
+
+    /// 전부, 이름 순.
+    pub fn entries(&self) -> impl Iterator<Item = &ManagedEntry> {
+        self.entries.values()
+    }
+
+    /// 관리 대상 수.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 비었는가.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// agent 가 보는 소프트웨어의 상태. `agent.proto` 의 `SoftwareState` 와 1:1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoftwareState {
+    /// agent 가 띄웠고 아직 살아 있다.
+    Running,
+    /// agent 가 띄웠다가 멈췄거나, 띄운 것이 스스로 끝났다.
+    Stopped,
+    /// **agent 가 보지 못한다.** 안 돈다는 뜻이 아니다.
+    Unreachable,
+}
+
+/// 기동·정지가 실패한 이유.
+#[cfg(feature = "serve")]
+#[derive(Debug, thiserror::Error)]
+pub enum SuperviseError {
+    /// 원장에 없는 이름 — 관리하지 않는 것은 만지지 않는다.
+    #[error("`{0}` is not in this host's managed registry")]
+    Unknown(String),
+    /// 이미 돌고 있다. 두 번 띄우면 포트를 두고 싸운다.
+    #[error("`{0}` is already running")]
+    AlreadyRunning(String),
+    /// **이 agent 가 띄운 것이 아니다.** 손잡이가 없으니 내릴 수 없다.
+    #[error(
+        "this agent did not start `{0}` — it holds no handle to that process. Start it through \
+         the agent, or stop it where it was started."
+    )]
+    NotOurs(String),
+    /// 실행파일을 띄우지 못했다.
+    #[error("starting `{package_name}` ({executable}): {source}")]
+    Spawn {
+        /// 어느 패키지인지.
+        package_name: String,
+        /// 무엇을 띄우려 했는지 — 상대 경로가 어긋나는 것이 가장 흔한 원인이라
+        /// 사유에 경로가 없으면 사람이 두 번 찾는다.
+        executable: String,
+        /// 원인.
+        source: std::io::Error,
+    },
+    /// 죽이지 못했다.
+    #[error("stopping `{package_name}`: {source}")]
+    Kill {
+        /// 어느 패키지인지.
+        package_name: String,
+        /// 원인.
+        source: std::io::Error,
+    },
+}
+
+/// 이 호스트에서 관리 대상을 띄우고 내리는 손 (AGT-006).
+///
+/// **자기가 띄운 것만 붙잡는다.** 사람이 손으로 띄워 둔 프로세스를 가로채지
+/// 않는 이유는 그것을 내릴 권한을 위임받은 적이 없기 때문이다 — 원격에서
+/// 내려온 명령의 사거리는 원격에서 올린 것까지다.
+#[cfg(feature = "serve")]
+pub struct Supervisor {
+    registry: Registry,
+    children: tokio::sync::Mutex<BTreeMap<String, Slot>>,
+}
+
+/// agent 가 한 패키지에 대해 **직접 아는 것**.
+///
+/// [`Slot::Stopped`] 가 따로 있는 이유 — 자리를 통째로 비우면 방금 자기가 죽인
+/// 프로세스를 다음 조회에서 *"내가 못 본다"* 라고 답하게 된다. 그것은 사실이
+/// 아니다: 못 본 것이 아니라 **자기가 내린 것**이고, 둘의 차이는 운영자가
+/// 다음에 무엇을 눌러야 하는지를 바꾼다.
+#[cfg(feature = "serve")]
+enum Slot {
+    /// 이 agent 가 띄웠고 손잡이를 들고 있다.
+    Running(Box<tokio::process::Child>),
+    /// 이 agent 가 내렸다(또는 띄운 것이 스스로 끝났다).
+    Stopped,
+}
+
+#[cfg(feature = "serve")]
+impl Supervisor {
+    /// 원장을 들고 선다.
+    #[must_use]
+    pub fn new(registry: Registry) -> Self {
+        Self {
+            registry,
+            children: tokio::sync::Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// 관리 대상 원장.
+    #[must_use]
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// 띄운다.
+    ///
+    /// # Errors
+    ///
+    /// 원장에 없거나([`SuperviseError::Unknown`]) 이미 돌고 있거나
+    /// ([`SuperviseError::AlreadyRunning`]) 실행파일이 안 뜨면
+    /// ([`SuperviseError::Spawn`]).
+    pub async fn start(&self, package_name: &str) -> Result<(), SuperviseError> {
+        let entry = self
+            .registry
+            .get(package_name)
+            .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
+
+        let mut children = self.children.lock().await;
+        if let Some(Slot::Running(child)) = children.get_mut(package_name) {
+            // `try_wait` 가 None 이면 아직 살아 있다. Some 이면 끝난 시체라
+            // 자리를 비켜 준다.
+            if matches!(child.try_wait(), Ok(None)) {
+                return Err(SuperviseError::AlreadyRunning(package_name.to_owned()));
+            }
+        }
+
+        let mut command = tokio::process::Command::new(&entry.executable);
+        command.args(&entry.args);
+        command.envs(&entry.env);
+        if let Some(dir) = &entry.working_dir {
+            command.current_dir(dir);
+        }
+        // 부모가 죽어도 자식은 남는다 — 그게 맞다. agent 를 업데이트한다고
+        // 관리 대상이 함께 죽으면 대리인이 자기 위임 대상을 인질로 잡는 셈이다.
+        command.kill_on_drop(false);
+
+        let child = command.spawn().map_err(|source| SuperviseError::Spawn {
+            package_name: package_name.to_owned(),
+            executable: entry.executable.display().to_string(),
+            source,
+        })?;
+        children.insert(package_name.to_owned(), Slot::Running(Box::new(child)));
+        Ok(())
+    }
+
+    /// 내린다. **이미 안 돌고 있으면 성공이다** — 멱등이 아니면 재시작이
+    /// 첫 호출에서 걸린다.
+    ///
+    /// ⚠ 지금은 강제 종료다. 안전은 종료 신호가 아니라 **아래 축의 거부권**이
+    /// 지킨다(`QuerySafety` 를 먼저 묻고, 거부하면 여기까지 오지 않는다).
+    /// 우아한 종료 신호는 크로스 OS 형상이 걸려 있어 슬라이스 ③ 에서 본다.
+    ///
+    /// # Errors
+    ///
+    /// 원장에 없거나([`SuperviseError::Unknown`]) 종료가 실패하면
+    /// ([`SuperviseError::Kill`]).
+    pub async fn stop(&self, package_name: &str) -> Result<(), SuperviseError> {
+        if self.registry.get(package_name).is_none() {
+            return Err(SuperviseError::Unknown(package_name.to_owned()));
+        }
+        let mut children = self.children.lock().await;
+        match children.remove(package_name) {
+            Some(Slot::Running(mut child)) => match child.kill().await {
+                Ok(()) => {
+                    // **자리를 비우지 않는다.** 방금 자기가 내린 것을 다음 조회에서
+                    // "내가 못 본다"라고 답하면 안 된다.
+                    children.insert(package_name.to_owned(), Slot::Stopped);
+                    Ok(())
+                }
+                Err(source) => {
+                    // 못 죽였으면 아직 돌고 있다. 손잡이를 되돌려 놓지 않으면
+                    // 실패한 정지가 그 프로세스를 영영 놓아 버린다.
+                    children.insert(package_name.to_owned(), Slot::Running(child));
+                    Err(SuperviseError::Kill {
+                        package_name: package_name.to_owned(),
+                        source,
+                    })
+                }
+            },
+            // 이미 우리가 내려 둔 것. 멱등이 아니면 재시작이 첫 호출에서 걸린다.
+            Some(Slot::Stopped) => {
+                children.insert(package_name.to_owned(), Slot::Stopped);
+                Ok(())
+            }
+            // 우리가 띄운 적이 없다. **성공이라 답하지 않는다** — 실기동에서
+            // 드러난 자리다(#143): 사람이 손으로 띄워 둔 order-sim 을 agent 가
+            // `Alive` 로 보고 `Running` 이라 보고하는데, 그 화면에서 정지를 누르면
+            // 아무 일도 안 하고 "됐다"고 답했다. 운영자는 멈춘 줄 안다.
+            //
+            // `Stopped` 로 적지도 않는다 — 그 프로세스는 이 호출로 죽지 않았다.
+            None => Err(SuperviseError::NotOurs(package_name.to_owned())),
+        }
+    }
+
+    /// 내렸다 띄운다.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::stop`] · [`Self::start`] 와 같다.
+    pub async fn restart(&self, package_name: &str) -> Result<(), SuperviseError> {
+        self.stop(package_name).await?;
+        self.start(package_name).await
+    }
+
+    /// **agent 가 직접 본 것만으로** 판정한 상태.
+    ///
+    /// 아래 축을 묻지 않는다 — 여기서 물으면 상태 조회 하나가 관리 대상 수만큼
+    /// 네트워크 왕복을 낳는다. `Alive` 로 [`SoftwareState::Unreachable`] 을
+    /// 승격시키는 합성은 부르는 쪽([`crate::control`])이 한다.
+    pub async fn tracked_state(&self, package_name: &str) -> SoftwareState {
+        let mut children = self.children.lock().await;
+        match children.get_mut(package_name) {
+            Some(Slot::Running(child)) => match child.try_wait() {
+                // 아직 살아 있다.
+                Ok(None) => SoftwareState::Running,
+                // 끝났거나(Some) 물어볼 수 없다(Err). 둘 다 "안 돈다".
+                _ => SoftwareState::Stopped,
+            },
+            // 우리가 내렸다.
+            Some(Slot::Stopped) => SoftwareState::Stopped,
+            // 우리가 띄운 적이 없다. 안 돈다는 뜻이 아니다.
+            None => SoftwareState::Unreachable,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, port: u16) -> ManagedEntry {
+        ManagedEntry {
+            package_name: name.to_owned(),
+            version: "0.1.0".to_owned(),
+            executable: PathBuf::from("./x"),
+            args: Vec::new(),
+            working_dir: None,
+            peer_port: port,
+            peer_host: loopback(),
+            peer_url: None,
+            env: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn missing_file_is_an_empty_registry_not_a_failure() {
+        let dir = std::env::temp_dir().join("probe-agent-registry-absent");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Registry::load(&dir).unwrap();
+        assert!(registry.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_names_are_refused() {
+        let err = Registry::from_entries(
+            vec![entry("order-sim", 1), entry("order-sim", 2)],
+            Path::new("x"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, RegistryError::Duplicate { .. }));
+    }
+
+    #[test]
+    fn zero_port_declares_no_lower_axis() {
+        assert_eq!(entry("silent", 0).peer_endpoint(), None);
+        assert_eq!(
+            entry("talker", 51091).peer_endpoint().as_deref(),
+            Some("http://127.0.0.1:51091")
+        );
+    }
+
+    #[test]
+    fn an_explicit_url_wins_over_host_and_port() {
+        // 매니페스트가 포트만 나르므로, TLS 를 거는 현장은 이 칸으로 건다.
+        let mut e = entry("secured", 51091);
+        e.peer_url = Some("https://wcs.internal:8443".to_owned());
+        assert_eq!(
+            e.peer_endpoint().as_deref(),
+            Some("https://wcs.internal:8443")
+        );
+    }
+
+    #[test]
+    fn peer_host_defaults_to_this_machine() {
+        // 원장에 host 를 안 적어도 읽혀야 한다 — agent 는 자기 호스트의 SW 만
+        // 관리하므로 그것이 기본값이다.
+        let parsed: Vec<ManagedEntry> = serde_json::from_str(
+            r#"[{"package_name":"a","version":"1","executable":"./a","peer_port":9}]"#,
+        )
+        .unwrap();
+        assert_eq!(parsed[0].peer_host, "127.0.0.1");
+    }
+}

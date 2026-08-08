@@ -24,14 +24,16 @@
 //!
 //! # 슬라이스
 //!
-//! 지금 서 있는 것은 **①(발견 → 후보 → 승인 → 원장)** 이다. 아래 축 3 RPC 는 ②,
-//! 두 국면(`Stage`/`Install`)은 ③, 오더 축 결선은 ④ — 상세는
+//! 서 있는 것은 **①(발견 → 후보 → 승인 → 원장)** 과 **②-a(아래 축 3 RPC +
+//! 기동·정지)** 다. 두 국면(`Stage`/`Install`)은 ③, 오더 축 결선은 ④ — 상세는
 //! `.cowork/04_implementation/tasks/TASK-064.md`.
 
 #![deny(missing_docs)]
 
 pub mod discovery;
 pub mod identity;
+pub mod peers;
+pub mod supervise;
 
 #[cfg(feature = "serve")]
 pub mod control;
