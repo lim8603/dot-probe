@@ -26,25 +26,48 @@ use uuid::Uuid;
 mod common;
 use common::fixture;
 
-/// Server role tiers (#101 — canonical mirror of the client RBAC matrix).
+/// Server role tiers (#101 — canonical mirror of the client RBAC matrix), each
+/// named for the **minimum rung** it demands (#142).
+///
+/// The role model is a total order with inclusion (Master #142): Developer ⊃
+/// Administrator ⊃ Manager ⊃ Operator. A tier is therefore a *floor*, never a
+/// set, and [`Tier::allows`] is the only place a role meets one.
+///
+/// ⚠ **#142 정정** — the old `Admin` variant meant "Administrator and nobody
+/// else", which dropped Developer and inverted the ladder for promotion (#092)
+/// and host install (#141). The old `Write` / `UserAdmin` / `Admin` variants
+/// were three names for one rung; they are merged here so the ladder is legible
+/// and a fourth name cannot drift away from the other three.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tier {
-    /// Master data + solution definitions: Developer, Administrator.
-    Write,
-    /// start/stop: Developer, Administrator, Manager.
-    Operate,
-    /// User management: Developer, Administrator.
-    UserAdmin,
-    /// promote + manual gate records: Administrator only.
-    Admin,
+    /// Putting a release on the shelf — the one rung an Administrator does not
+    /// reach (Master #141: *"패키지 등록은 dev 까지만"*).
+    Developer,
+    /// Master data, solution definitions, user management, promotion, host
+    /// install, simulation domain: **Administrator and above**.
+    Administrator,
+    /// start/stop: **Manager and above** — a Manager runs a solution without
+    /// being able to edit its definition.
+    Manager,
 }
 
 impl Tier {
-    fn allows(self, role: &str) -> bool {
+    /// The ladder, most privileged first — mirrors `auth::ROLES`.
+    const LADDER: [&'static str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
+
+    fn floor(self) -> &'static str {
         match self {
-            Tier::Write | Tier::UserAdmin => matches!(role, "Developer" | "Administrator"),
-            Tier::Operate => matches!(role, "Developer" | "Administrator" | "Manager"),
-            Tier::Admin => role == "Administrator",
+            Tier::Developer => "Developer",
+            Tier::Administrator => "Administrator",
+            Tier::Manager => "Manager",
+        }
+    }
+
+    fn allows(self, role: &str) -> bool {
+        let rank = |r: &str| Self::LADDER.iter().position(|known| *known == r);
+        match (rank(role), rank(self.floor())) {
+            (Some(actual), Some(floor)) => actual <= floor,
+            _ => false,
         }
     }
 }
@@ -53,94 +76,142 @@ impl Tier {
 /// requires adding it here with its tier — the inventory test enforces the
 /// pairing.
 const EXPECTED: &[(&str, &str, Tier)] = &[
-    ("POST", "/equipments", Tier::Write),
-    ("PUT", "/equipments/{id}", Tier::Write),
-    ("DELETE", "/equipments/{id}", Tier::Write),
-    ("POST", "/job-templates", Tier::Write),
-    ("PUT", "/job-templates/{id}", Tier::Write),
-    ("DELETE", "/job-templates/{id}", Tier::Write),
-    ("POST", "/maps", Tier::Write),
-    ("PUT", "/maps/{id}", Tier::Write),
-    ("DELETE", "/maps/{id}", Tier::Write),
-    ("POST", "/maps/{map_id}/world-packs", Tier::Write),
+    ("POST", "/equipments", Tier::Administrator),
+    ("PUT", "/equipments/{id}", Tier::Administrator),
+    ("DELETE", "/equipments/{id}", Tier::Administrator),
+    ("POST", "/job-templates", Tier::Administrator),
+    ("PUT", "/job-templates/{id}", Tier::Administrator),
+    ("DELETE", "/job-templates/{id}", Tier::Administrator),
+    ("POST", "/maps", Tier::Administrator),
+    ("PUT", "/maps/{id}", Tier::Administrator),
+    ("DELETE", "/maps/{id}", Tier::Administrator),
+    ("POST", "/maps/{map_id}/world-packs", Tier::Administrator),
     // 배경 임포트 (ADR-028, TASK-059B) — 기준정보 쓰기 티어. 스테이징도 파일을
     // 디스크에 남기므로 조회 티어에 두지 않는다.
-    ("POST", "/map-imports", Tier::Write),
-    ("POST", "/maps/{map_id}/versions", Tier::Write),
+    ("POST", "/map-imports", Tier::Administrator),
+    ("POST", "/maps/{map_id}/versions", Tier::Administrator),
     // Reclaiming a published background's assets edits master data, and the
     // handler additionally refuses the newest version of a referenced
     // background (ADR-028 §7) — the tier is the outer gate, not the guard.
     (
         "DELETE",
         "/maps/{map_id}/versions/{version_id}",
-        Tier::Write,
+        Tier::Administrator,
     ),
-    ("POST", "/organizations", Tier::Write),
-    ("PUT", "/organizations/{id}", Tier::Write),
-    ("DELETE", "/organizations/{id}", Tier::Write),
-    ("POST", "/payload-instances", Tier::Write),
-    ("PUT", "/payload-instances/{id}", Tier::Write),
-    ("DELETE", "/payload-instances/{id}", Tier::Write),
-    ("POST", "/payloads", Tier::Write),
-    ("PUT", "/payloads/{id}", Tier::Write),
-    ("DELETE", "/payloads/{id}", Tier::Write),
-    ("POST", "/robot-instances", Tier::Write),
-    ("PUT", "/robot-instances/{id}", Tier::Write),
-    ("DELETE", "/robot-instances/{id}", Tier::Write),
-    ("POST", "/robot-models", Tier::Write),
-    ("PUT", "/robot-models/{id}", Tier::Write),
-    ("DELETE", "/robot-models/{id}", Tier::Write),
+    ("POST", "/organizations", Tier::Administrator),
+    ("PUT", "/organizations/{id}", Tier::Administrator),
+    ("DELETE", "/organizations/{id}", Tier::Administrator),
+    ("POST", "/payload-instances", Tier::Administrator),
+    ("PUT", "/payload-instances/{id}", Tier::Administrator),
+    ("DELETE", "/payload-instances/{id}", Tier::Administrator),
+    ("POST", "/payloads", Tier::Administrator),
+    ("PUT", "/payloads/{id}", Tier::Administrator),
+    ("DELETE", "/payloads/{id}", Tier::Administrator),
+    ("POST", "/robot-instances", Tier::Administrator),
+    ("PUT", "/robot-instances/{id}", Tier::Administrator),
+    ("DELETE", "/robot-instances/{id}", Tier::Administrator),
+    ("POST", "/robot-models", Tier::Administrator),
+    ("PUT", "/robot-models/{id}", Tier::Administrator),
+    ("DELETE", "/robot-models/{id}", Tier::Administrator),
     // 시뮬레이션 작업 도메인 (ADR-043, IA-Q9). Mutations sit in the Write tier;
     // the domain's *reads* are additionally gated to the same roles by
     // `require_simulation_domain` — stricter than this sweep checks, covered by
     // `simulation_jobs::the_simulation_domain_gates_reads_too`.
-    ("POST", "/simulation-jobs", Tier::Write),
-    ("PUT", "/simulation-jobs/{id}", Tier::Write),
-    ("DELETE", "/simulation-jobs/{id}", Tier::Write),
-    ("POST", "/simulation-jobs/{id}/activate", Tier::Write),
-    ("POST", "/simulation-jobs/{id}/deactivate", Tier::Write),
-    ("POST", "/simulation-jobs/{id}/reservations", Tier::Write),
-    ("PUT", "/simulation-reservations/{id}", Tier::Write),
-    ("DELETE", "/simulation-reservations/{id}", Tier::Write),
-    ("POST", "/solutions", Tier::Write),
-    ("PUT", "/solutions/{id}", Tier::Write),
-    ("DELETE", "/solutions/{id}", Tier::Write),
-    ("PUT", "/solutions/{id}/overlay", Tier::Write),
-    ("PUT", "/solutions/{id}/environment-profile", Tier::Write),
-    ("PUT", "/solutions/{id}/robot-assignments", Tier::Write),
-    ("POST", "/solutions/{id}/clone", Tier::Write),
-    ("POST", "/solutions/{id}/start", Tier::Operate),
-    ("POST", "/solutions/{id}/stop", Tier::Operate),
+    ("POST", "/simulation-jobs", Tier::Administrator),
+    ("PUT", "/simulation-jobs/{id}", Tier::Administrator),
+    ("DELETE", "/simulation-jobs/{id}", Tier::Administrator),
+    (
+        "POST",
+        "/simulation-jobs/{id}/activate",
+        Tier::Administrator,
+    ),
+    (
+        "POST",
+        "/simulation-jobs/{id}/deactivate",
+        Tier::Administrator,
+    ),
+    (
+        "POST",
+        "/simulation-jobs/{id}/reservations",
+        Tier::Administrator,
+    ),
+    ("PUT", "/simulation-reservations/{id}", Tier::Administrator),
+    (
+        "DELETE",
+        "/simulation-reservations/{id}",
+        Tier::Administrator,
+    ),
+    ("POST", "/solutions", Tier::Administrator),
+    ("PUT", "/solutions/{id}", Tier::Administrator),
+    ("DELETE", "/solutions/{id}", Tier::Administrator),
+    ("PUT", "/solutions/{id}/overlay", Tier::Administrator),
+    (
+        "PUT",
+        "/solutions/{id}/environment-profile",
+        Tier::Administrator,
+    ),
+    (
+        "PUT",
+        "/solutions/{id}/robot-assignments",
+        Tier::Administrator,
+    ),
+    ("POST", "/solutions/{id}/clone", Tier::Administrator),
+    ("POST", "/solutions/{id}/start", Tier::Manager),
+    ("POST", "/solutions/{id}/stop", Tier::Manager),
     // Running the fleet, not editing master data: it pushes what is already
     // saved, and the manager who restarts a solution is the one who retries a
     // sync that could not reach it (ADR-039).
-    ("POST", "/solutions/{id}/sync-fleet", Tier::Operate),
+    ("POST", "/solutions/{id}/sync-fleet", Tier::Manager),
     // Not Operate like its sync-fleet sibling: the whole simulation surface is
     // Developer/Administrator (IA-Q9) — a Manager runs solutions but does not
     // touch scenarios.
-    ("POST", "/solutions/{id}/sync-simulation", Tier::Write),
-    ("POST", "/solutions/{id}/promote", Tier::Admin),
-    ("POST", "/solutions/{id}/promotion-gates", Tier::Admin),
-    // ADR-046 — 호스트에 설치·업데이트·회수는 **Administrator 전용** (Master #141).
-    // 카탈로그에 릴리즈를 올리는 것(`POST /sw-packages`, Developer 까지)과 **위험이
-    // 다르다**: 등록은 아무것도 돌리지 않고, 설치는 현장에서 도는 것을 바꾼다.
-    // 라우터의 master-write 미들웨어가 Developer 를 통과시키므로 핸들러가 더 좁힌다.
-    ("POST", "/sw-instances", Tier::Admin),
-    ("PUT", "/sw-instances/{id}", Tier::Admin),
-    ("DELETE", "/sw-instances/{id}", Tier::Admin),
-    ("POST", "/sw-packages", Tier::Write),
-    ("DELETE", "/sw-packages/{id}", Tier::Write),
-    ("POST", "/sw-packages/{id}/deploy", Tier::Write),
-    ("POST", "/users", Tier::UserAdmin),
-    ("PUT", "/users/{id}", Tier::UserAdmin),
-    ("DELETE", "/users/{id}", Tier::UserAdmin),
-    ("POST", "/work-instructions", Tier::Write),
-    ("PUT", "/work-instructions/{id}", Tier::Write),
-    ("DELETE", "/work-instructions/{id}", Tier::Write),
-    ("POST", "/work-instructions/{id}/submit", Tier::Write),
-    ("POST", "/work-instructions/{id}/approve", Tier::Write),
-    ("POST", "/work-instructions/{id}/reject", Tier::Write),
-    ("POST", "/work-instructions/{id}/clone", Tier::Write),
+    (
+        "POST",
+        "/solutions/{id}/sync-simulation",
+        Tier::Administrator,
+    ),
+    ("POST", "/solutions/{id}/promote", Tier::Administrator),
+    (
+        "POST",
+        "/solutions/{id}/promotion-gates",
+        Tier::Administrator,
+    ),
+    // ADR-046 §3-1 — **두 위험이 두 rung 을 가른다** (Master #141, #142 정정).
+    // 카탈로그에 올리는 것은 아무것도 돌리지 않으므로 **Developer 전용**이고,
+    // 호스트에 얹는 것은 현장에서 도는 것을 바꾸므로 **Administrator 이상**이다.
+    // 라우터의 master-write 미들웨어가 Administrator rung 을 이미 걸어 두므로
+    // `sw-packages` 쪽은 핸들러가 **더 좁히고**(Developer 만), `sw-instances`
+    // 쪽은 그 rung 을 그대로 쓴다.
+    ("POST", "/sw-instances", Tier::Administrator),
+    ("PUT", "/sw-instances/{id}", Tier::Administrator),
+    ("DELETE", "/sw-instances/{id}", Tier::Administrator),
+    ("POST", "/sw-packages", Tier::Developer),
+    ("DELETE", "/sw-packages/{id}", Tier::Developer),
+    // deploy 는 카탈로그 조작이 아니라 설치 축이다 — 지금은 검증만 하지만
+    // ADR-048 이 이 엔드포인트를 실제 배포로 만든다.
+    ("POST", "/sw-packages/{id}/deploy", Tier::Administrator),
+    ("POST", "/users", Tier::Administrator),
+    ("PUT", "/users/{id}", Tier::Administrator),
+    ("DELETE", "/users/{id}", Tier::Administrator),
+    ("POST", "/work-instructions", Tier::Administrator),
+    ("PUT", "/work-instructions/{id}", Tier::Administrator),
+    ("DELETE", "/work-instructions/{id}", Tier::Administrator),
+    (
+        "POST",
+        "/work-instructions/{id}/submit",
+        Tier::Administrator,
+    ),
+    (
+        "POST",
+        "/work-instructions/{id}/approve",
+        Tier::Administrator,
+    ),
+    (
+        "POST",
+        "/work-instructions/{id}/reject",
+        Tier::Administrator,
+    ),
+    ("POST", "/work-instructions/{id}/clone", Tier::Administrator),
 ];
 
 // --- source-scan inventory --------------------------------------------------

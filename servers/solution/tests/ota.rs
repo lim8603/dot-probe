@@ -75,7 +75,8 @@ async fn upload(
         ],
         file,
     );
-    let token = common::auth_token().await;
+    // Catalog registration is Developer-only (#141/#142).
+    let token = common::developer_token().await;
     let request = Request::builder()
         .method("POST")
         .uri("/api/v1/sw-packages")

@@ -78,7 +78,9 @@ async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode,
     body.extend_from_slice(b"\r\n");
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-    let token = common::auth_token().await;
+    // Catalog registration is Developer-only (#141/#142): the suite's
+    // Administrator identity is refused here on purpose.
+    let token = common::developer_token().await;
     let request = Request::builder()
         .method("POST")
         .uri("/api/v1/sw-packages")
@@ -260,14 +262,20 @@ async fn full_solution_lifecycle_flow() {
         .execute(&fx.pool)
         .await
         .unwrap();
-    let (status, _) = send(
+    // Taking it off the shelf is the same rung as putting it there — Developer.
+    let dev = common::developer_token().await;
+    let reply = common::request(
         &fx.app,
         "DELETE",
         &format!("{api}/sw-packages/{sw_id}"),
         None,
+        common::Opts {
+            token: Some(&dev),
+            ..common::Opts::default()
+        },
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
     let (status, _) = send(
         &fx.app,
         "DELETE",

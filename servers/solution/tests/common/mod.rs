@@ -437,24 +437,47 @@ pub fn admin_username() -> String {
     stable_name("admin")
 }
 
+static DEV_TOKEN: OnceCell<String> = OnceCell::const_new();
+
+/// A Bearer access token for a seeded `Developer`, cached for the test binary.
+///
+/// Putting an artifact on the catalog shelf (`POST`/`DELETE /sw-packages`) sits
+/// at the **top rung** of the role ladder — an Administrator cannot do it
+/// (Master #141, ladder corrected in #142). Suites that register software need
+/// this identity rather than [`auth_token`].
+pub async fn developer_token() -> String {
+    DEV_TOKEN
+        .get_or_init(|| mint_token("developer", "Developer"))
+        .await
+        .clone()
+}
+
 async fn mint_admin_token() -> String {
+    mint_token("admin", "Administrator").await
+}
+
+/// Seed `role` under a suite-namespaced name and log in, standing up its own
+/// pool and router because this runs before any [`Fixture`] exists.
+async fn mint_token(tag: &str, role: &str) -> String {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL set");
     let pool = connect_and_migrate(&url).await.expect("connect + migrate");
 
+    let username = stable_name(tag);
     // Low bcrypt cost keeps the seed fast; `verify` reads the cost from the hash.
-    let hash = bcrypt::hash("test-admin-pw", 4).expect("hash admin pw");
+    let hash = bcrypt::hash("test-admin-pw", 4).expect("hash seed pw");
     sqlx::query(
         "INSERT INTO users (username, password_hash, role)
-         VALUES ($1, $2, 'Administrator')
+         VALUES ($1, $2, $3)
          ON CONFLICT (username) DO UPDATE
-           SET password_hash = EXCLUDED.password_hash, state = 'Active',
-               failed_login_count = 0, locked_until = NULL",
+           SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role,
+               state = 'Active', failed_login_count = 0, locked_until = NULL",
     )
-    .bind(admin_username())
+    .bind(&username)
     .bind(&hash)
+    .bind(role)
     .execute(&pool)
     .await
-    .expect("seed admin");
+    .expect("seed user");
 
     let app: Router = build_router(AppState {
         pool,
@@ -466,7 +489,7 @@ async fn mint_admin_token() -> String {
         &app,
         "POST",
         "/api/v1/auth/login",
-        Some(json!({ "username": admin_username(), "password": "test-admin-pw" })),
+        Some(json!({ "username": username, "password": "test-admin-pw" })),
         Opts::default(),
     )
     .await;
