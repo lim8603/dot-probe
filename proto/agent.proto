@@ -111,9 +111,17 @@ enum SoftwareState {
 message StageCommand {
   probe.common.MessageEnvelope envelope = 1;
   string release_id = 2;
+  // ⚠ **비워 두는 것이 기본이다** (#144, TASK-064 ③ D1). agent 는 바이트를
+  // `ReleaseDeliveryService` 로 **당겨** 받는다 — HTTP 로 받으면 두 번째 인증
+  // 체계(능력 URL·단명 토큰)를 발명하게 되고, agent → Solution 방향은 이미
+  // mTLS 로 서 있다. 이 칸은 외부 미러가 생길 때를 위한 자리로 남는다.
   string download_url = 3;
   string package_hash = 4;  // SHA-256
   string signature = 5;     // Ed25519 — agent 가 설치 직전 **스스로 재검증**한다
+  // 받아 두는 것이 무엇인지. 원장의 `package_name` 과 같은 이름이라야 설치 때
+  // 어느 관리 대상의 새 판인지 이어진다. 비어 있으면 `release_id` 로 부른다.
+  string package_name = 6;
+  string version = 7;
 }
 
 message TransferProgress {
@@ -131,6 +139,25 @@ message InstallCommand {
   // 설치 폴더·압축 해제·설치 후 배치·기동할 실행파일·살아 있는지 확인하는 법.
   // **코드가 아니라 데이터**라 타사 SW 도 이것만 쓰면 올라탄다 (TASK-150).
   InstallManifest manifest = 3;
+  // 호스트마다 다른 값(로봇 번호 등). **서명 밖이다** — 매니페스트에 넣으면 호스트
+  // 수만큼 서로 다른 서명이 필요해지고, 릴리즈 하나에 서명 하나라는 전제가 깨진다.
+  // 지켜 주는 것은 서명이 아니라 **인증된 채널**(mTLS + Administrator)이고, agent 는
+  // 자기가 **실제로 적용한 값을 원장에 남긴다** (TASK-065 결정 2).
+  map<string, string> instance_config = 4;
+  // 이 설치의 안전을 **누가 만들었는가** (TASK-064 ③ D2).
+  SafetyBasis safety_basis = 5;
+}
+
+// 안전 조건은 두 주인이 AND 로 낸다 (ADR-048 §3). 그 중 **관제 쪽 넷을 누가
+// 만들었는지**를 명령이 들고 온다 — 아래 축의 침묵을 어떻게 읽을지가 여기서 갈린다.
+enum SafetyBasis {
+  SAFETY_BASIS_UNSPECIFIED = 0;
+  // **사람이 현장에서** 만들었다 — 첫 설치(채널 2). 관리 대상이 아직 없어 물을
+  // 상대가 없고, 판정자는 방금 그 로봇을 눈으로 본 사람이다 (TASK-065).
+  SAFETY_BASIS_HUMAN_AT_SITE = 1;
+  // **관제가** 만들었다 — 로봇을 안전한 곳으로 보내고 배차를 붙잡아 뒀다(채널 1).
+  // 이때 아래 축의 침묵은 **미도달**이라 진행 근거가 되지 못한다.
+  SAFETY_BASIS_FLEET_PREPARED = 2;
 }
 
 message InstallManifest {
@@ -239,4 +266,43 @@ message HostIndicators {
 message HealthAck {
   probe.common.MessageEnvelope envelope = 1;
   uint64 accepted_frames = 2;
+}
+
+// ── ReleaseDeliveryService ──────────────────────────────────────────
+// Provider: **Solution** · Consumer: **probe-agent** (TASK-064 ③-a)
+//
+// **바이트는 당겨 간다.** Solution 이 밀지 않는 이유는 `Stage` 가 이미 agent 를
+// 서버로 두고 있어서가 아니라, **받는 쪽이 언제 받을지를 정해야** 하기 때문이다 —
+// 100대가 동시에 밀려오면 페이싱은 보내는 쪽에만 있고 디스크가 꽉 찬 호스트는
+// 거절할 방법이 없다.
+//
+// 이 축이 이미 있는 축이라는 것이 D1 의 근거다 (#144): agent → Solution 은 ②-b
+// 에서 mTLS 로 섰다. HTTP 다운로드 URL 을 쓰면 **두 번째 인증 체계**(서명된 쿼리
+// 파라미터든 단명 토큰이든)를 만들게 되고, 그것은 새 신뢰 체계를 만들지 않는다는
+// ADR-047 §Decision 4 와 정면으로 어긋난다.
+
+service ReleaseDeliveryService {
+  // 릴리즈 하나를 청크로 흘린다. **무결성 판정은 받는 쪽이 한다** — 보내는 쪽이
+  // "맞다"고 말해 주는 것은 증거가 아니다 (ADR-047: 보낸 쪽을 믿어서 설치하는
+  // 것이 아니라 서명이 맞아서 설치한다).
+  rpc DownloadRelease(DownloadReleaseRequest) returns (stream ReleaseChunk);
+}
+
+message DownloadReleaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  // 누가 받아 가는지. 원장에 자국을 남기는 용도이고 인가의 근거가 아니다 —
+  // 인가는 mTLS 가 든다.
+  string agent_id = 3;
+}
+
+message ReleaseChunk {
+  bytes data = 1;
+  // 첫 청크에만 실린다. 받는 쪽이 **미리 크기를 알아야** 디스크가 모자랄 때
+  // 다 받고 나서가 아니라 시작 전에 거절한다.
+  uint64 total_bytes = 2;
+  string package_hash = 3;  // SHA-256, 첫 청크
+  string signature = 4;     // Ed25519, 첫 청크
+  string package_name = 5;
+  string version = 6;
 }
