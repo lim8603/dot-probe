@@ -85,9 +85,9 @@ pub async fn run() -> anyhow::Result<()> {
         agents: crate::entities::agent_discovery::CandidateStore::new(),
     });
 
-    // agent 들이 헬스를 밀어 넣는 표면 (TASK-064 ②-b). axum 과 **다른 포트**다 —
-    // 근거는 `agent_reporting` 모듈 문서.
-    serve_agent_reporting(app_pool)?;
+    // agent 들이 헬스를 밀어 넣고 릴리즈를 당겨 가는 표면 (TASK-064 ②-b · ③-a).
+    // axum 과 **다른 포트**다 — 근거는 `agent_reporting` 모듈 문서.
+    serve_agent_grpc(app_pool)?;
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
@@ -122,7 +122,13 @@ pub async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Open the inbound gRPC surface agents report health on (TASK-064 ②-b).
+/// Open the inbound gRPC surface agents use (TASK-064 ②-b · ③-a).
+///
+/// Two services share it: `AgentReportingService` (health frames in) and
+/// `ReleaseDeliveryService` (release bytes out). **One port, because one
+/// audience** — both are the agent, both are gated by the same client
+/// certificate, and splitting them would mean two ports to open in a site
+/// firewall for the same peer.
 ///
 /// Spawned rather than awaited: the HTTP surface is what this process exists
 /// for, and a Solution that refuses to start because no agent could have
@@ -131,9 +137,11 @@ pub async fn run() -> anyhow::Result<()> {
 ///
 /// **Its own port, not axum's.** `SOLUTION_AGENT_GRPC_ADDR` overrides it. TLS
 /// follows ADR-041 exactly as the other edges do, and the missing-client-CA
-/// warning is loud here because this surface *writes the ledger*.
-fn serve_agent_reporting(pool: sqlx::PgPool) -> anyhow::Result<()> {
+/// warning is loud here because this surface *writes the ledger* — and now also
+/// *hands out release artifacts*.
+fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::agent::agent_reporting_service_server::AgentReportingServiceServer;
+    use probe_proto::agent::release_delivery_service_server::ReleaseDeliveryServiceServer;
 
     let addr = std::env::var("SOLUTION_AGENT_GRPC_ADDR")
         .unwrap_or_else(|_| crate::agent_reporting::DEFAULT_REPORTING_ADDR.to_owned());
@@ -150,8 +158,9 @@ fn serve_agent_reporting(pool: sqlx::PgPool) -> anyhow::Result<()> {
             tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
         } else {
             tracing::warn!(
-                "agent reporting is served over TLS without {} — anything that trusts our CA \
-                 could write host state into the ledger. Set it to require client certificates.",
+                "the agent surface is served over TLS without {} — anything that trusts our CA \
+                 could write host state into the ledger and download release artifacts. Set it \
+                 to require client certificates.",
                 probe_tls::ENV_CLIENT_CA
             );
         }
@@ -159,17 +168,19 @@ fn serve_agent_reporting(pool: sqlx::PgPool) -> anyhow::Result<()> {
     }
     tracing::info!(
         url = %format_args!("{}://{addr}", transport.http_scheme()),
-        "agent reporting (ReportHealth) listening"
+        "agent surface (ReportHealth · DownloadRelease) listening"
     );
 
-    let service = crate::agent_reporting::AgentReporting::new(pool);
+    let reporting = crate::agent_reporting::AgentReporting::new(pool.clone());
+    let delivery = crate::release_delivery::ReleaseDelivery::new(pool);
     tokio::spawn(async move {
         if let Err(e) = builder
-            .add_service(AgentReportingServiceServer::new(service))
+            .add_service(AgentReportingServiceServer::new(reporting))
+            .add_service(ReleaseDeliveryServiceServer::new(delivery))
             .serve(socket)
             .await
         {
-            tracing::error!(error = %e, "agent reporting surface stopped");
+            tracing::error!(error = %e, "agent surface stopped");
         }
     });
     Ok(())
