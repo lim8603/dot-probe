@@ -286,3 +286,159 @@ async fn release_with_live_instance_cannot_be_deleted() {
         "foreign key 위반이어야 한다: {err}"
     );
 }
+
+/// 로봇 모델·개체를 하나씩 심는다 — 결속 시험의 상대편.
+async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
+    let model_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, manufacturer, robot_type)
+         VALUES ($1, 'probe', 'amr') RETURNING id",
+    )
+    .bind(name("model"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed model");
+
+    let serial = name("sn");
+    let robot_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model_id)
+    .bind(&serial)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed robot");
+    (robot_id, serial)
+}
+
+/// **결속이 붙으면 「어느 기계인가」에 답이 생긴다** (TASK-065 §결정 1).
+///
+/// 목록이 시리얼을 실어 오는 것이 요점 — 사람이 고르는 것은 UUID 가 아니다.
+#[tokio::test]
+async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let (robot_id, serial) = seed_robot(&fx).await;
+    let host = name("host");
+
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "release_id": release_id,
+            "host_name": host,
+            "robot_instance_id": robot_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+
+    let (status, listed) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances?filter[robot_instance_id]={robot_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {listed}");
+    let row = &listed["items"][0];
+    assert_eq!(row["host_name"], host);
+    assert_eq!(
+        row["robot_serial_number"], serial,
+        "the list has to name the machine, not just its id: {listed}"
+    );
+    assert!(row["equipment_name"].is_null());
+}
+
+/// **한 설치본은 최대 한 대를 든다.** 둘 다 주면 DB CHECK 에 닿기 전에 사유를 돌려준다.
+#[tokio::test]
+async fn an_instance_cannot_be_two_machines_at_once() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let (robot_id, _) = seed_robot(&fx).await;
+    let equipment_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO equipments (name, equipment_type) VALUES ($1, 'conveyor') RETURNING id",
+    )
+    .bind(name("equip"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed equipment");
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "release_id": release_id,
+            "host_name": name("host"),
+            "robot_instance_id": robot_id,
+            "equipment_id": equipment_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("one machine"),
+        "the reason has to say what to do: {body}"
+    );
+}
+
+/// 결속된 로봇은 **지워지지 않는다** — 그 소프트웨어가 어디 깔렸는지가 증발한다.
+#[tokio::test]
+async fn a_robot_with_installed_software_cannot_be_deleted() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx, "1.0.0").await;
+    let (robot_id, _) = seed_robot(&fx).await;
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "release_id": release_id,
+            "host_name": name("host"),
+            "robot_instance_id": robot_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+
+    let result: Result<_, sqlx::Error> = sqlx::query("DELETE FROM robot_instances WHERE id = $1")
+        .bind(robot_id)
+        .execute(&fx.pool)
+        .await;
+    let err = result.expect_err("결속된 로봇 삭제는 막혀야 한다");
+    assert_eq!(
+        err.as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("23503"),
+        "foreign key 위반이어야 한다: {err}"
+    );
+
+    // 양성 대조 — 설치본을 치우면 풀린다.
+    sqlx::query("DELETE FROM sw_instances WHERE robot_instance_id = $1")
+        .bind(robot_id)
+        .execute(&fx.pool)
+        .await
+        .expect("clear the binding");
+    sqlx::query("DELETE FROM robot_instances WHERE id = $1")
+        .bind(robot_id)
+        .execute(&fx.pool)
+        .await
+        .expect("the robot is deletable once nothing is installed on it");
+}

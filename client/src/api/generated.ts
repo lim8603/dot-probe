@@ -662,6 +662,13 @@ export interface components {
         SwInstance: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: uuid
+             * @description 설비 쪽 결속. 이월 **B13 의 설비 잔여가 이 칸으로 닫힌다.**
+             */
+            equipment_id?: string | null;
+            /** @description 설비 이름. */
+            equipment_name?: string | null;
             host_address?: string | null;
             host_name: string;
             /** Format: uuid */
@@ -685,6 +692,14 @@ export interface components {
              */
             release_id: string;
             release_version: string;
+            /**
+             * Format: uuid
+             * @description **어느 개체에 깔린 것인가** (TASK-065 §결정 1). 둘 다 비면 이 호스트는 어떤
+             *     기계도 아니다 — 관제 서버·주문 시뮬이 그렇다(ADR-048 §Context ④).
+             */
+            robot_instance_id?: string | null;
+            /** @description 사람이 고르는 것은 UUID 가 아니라 시리얼이다. */
+            robot_serial_number?: string | null;
             source: string;
             state: string;
             target_device_type: string;
@@ -699,6 +714,8 @@ export interface components {
         SwInstanceRow: {
             /** Format: date-time */
             created_at: string;
+            /** Format: uuid */
+            equipment_id?: string | null;
             host_address?: string | null;
             host_name: string;
             /** Format: uuid */
@@ -711,6 +728,8 @@ export interface components {
             organization_id?: string | null;
             /** Format: uuid */
             release_id: string;
+            /** Format: uuid */
+            robot_instance_id?: string | null;
             source: string;
             state: string;
             /** Format: date-time */
@@ -953,6 +972,11 @@ export interface components {
             steps?: unknown;
         };
         UpsertSwInstance: {
+            /**
+             * Format: uuid
+             * @description 설비 쪽 결속. 로봇과 **동시에는 못 든다**.
+             */
+            equipment_id?: string | null;
             host_address?: string | null;
             host_name: string;
             /** Format: date-time */
@@ -969,6 +993,12 @@ export interface components {
              * @description 어느 릴리즈(모델 × 버전)가 깔렸는가.
              */
             release_id: string;
+            /**
+             * Format: uuid
+             * @description **이 설치본이 어느 로봇인가** (TASK-065 §결정 1·3). 입력 시점은 **설치할
+             *     때**다 — 승인 때는 무엇을 깔지 아직 모른다.
+             */
+            robot_instance_id?: string | null;
             source?: string;
             state?: string;
         };

@@ -56,12 +56,16 @@ const SPEC: ListSpec = ListSpec {
         ("state", ExactKind::Text),
         ("source", ExactKind::Text),
         ("target_device_type", ExactKind::Text),
+        // *"이 로봇의 소프트웨어는 무엇인가"* — 로봇 상세가 묻는 방향 (TASK-065).
+        ("robot_instance_id", ExactKind::Uuid),
+        ("equipment_id", ExactKind::Uuid),
     ],
     filter_like: &[
         "host_name",
         "host_address",
         "package_name",
         "release_version",
+        "robot_serial_number",
     ],
 };
 
@@ -94,6 +98,15 @@ pub struct SwInstance {
     pub target_device_type: String,
     /// 조직 이름(라벨이 붙어 있을 때만).
     pub organization_name: Option<String>,
+    /// **어느 개체에 깔린 것인가** (TASK-065 §결정 1). 둘 다 비면 이 호스트는 어떤
+    /// 기계도 아니다 — 관제 서버·주문 시뮬이 그렇다(ADR-048 §Context ④).
+    pub robot_instance_id: Option<Uuid>,
+    /// 설비 쪽 결속. 이월 **B13 의 설비 잔여가 이 칸으로 닫힌다.**
+    pub equipment_id: Option<Uuid>,
+    /// 사람이 고르는 것은 UUID 가 아니라 시리얼이다.
+    pub robot_serial_number: Option<String>,
+    /// 설비 이름.
+    pub equipment_name: Option<String>,
 }
 
 /// 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 읽기 전용이므로 `RETURNING *`
@@ -112,6 +125,8 @@ pub struct SwInstanceRow {
     pub last_seen_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub robot_instance_id: Option<Uuid>,
+    pub equipment_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -128,6 +143,11 @@ pub struct UpsertSwInstance {
     pub state: String,
     pub installed_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// **이 설치본이 어느 로봇인가** (TASK-065 §결정 1·3). 입력 시점은 **설치할
+    /// 때**다 — 승인 때는 무엇을 깔지 아직 모른다.
+    pub robot_instance_id: Option<Uuid>,
+    /// 설비 쪽 결속. 로봇과 **동시에는 못 든다**.
+    pub equipment_id: Option<Uuid>,
 }
 
 fn default_source() -> String {
@@ -153,6 +173,15 @@ fn validate_vocab(value: &str, allowed: &[&str], field: &str) -> ApiResult<()> {
 fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
     if body.host_name.trim().is_empty() {
         return Err(ApiError::Validation("host_name must not be empty".into()));
+    }
+    // 한 설치본은 최대 한 대를 든다. DB CHECK 가 최종 방어선이지만, 여기서 걸러야
+    // 호출자가 제약 이름 대신 **무엇이 문제인지**를 읽는다.
+    if body.robot_instance_id.is_some() && body.equipment_id.is_some() {
+        return Err(ApiError::Validation(
+            "a software instance binds to at most one machine — set robot_instance_id or \
+             equipment_id, not both"
+                .into(),
+        ));
     }
     validate_vocab(&body.source, &SOURCES, "source")?;
     validate_vocab(&body.state, &STATES, "state")
@@ -195,8 +224,9 @@ async fn create(
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "INSERT INTO sw_instances
             (release_id, organization_id, host_name, host_address,
-             source, state, installed_at, last_seen_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             source, state, installed_at, last_seen_at,
+             robot_instance_id, equipment_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *",
     )
     .bind(body.release_id)
@@ -207,6 +237,8 @@ async fn create(
     .bind(&body.state)
     .bind(body.installed_at)
     .bind(body.last_seen_at)
+    .bind(body.robot_instance_id)
+    .bind(body.equipment_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -226,8 +258,9 @@ async fn update(
         "UPDATE sw_instances SET
             release_id = $2, organization_id = $3, host_name = $4, host_address = $5,
             source = $6, state = $7, installed_at = $8, last_seen_at = $9,
+            robot_instance_id = $10, equipment_id = $11,
             updated_at = now()
-         WHERE id = $1 AND ($10::timestamptz IS NULL OR updated_at = $10)
+         WHERE id = $1 AND ($12::timestamptz IS NULL OR updated_at = $12)
          RETURNING *",
     )
     .bind(id)
@@ -239,6 +272,8 @@ async fn update(
     .bind(&body.state)
     .bind(body.installed_at)
     .bind(body.last_seen_at)
+    .bind(body.robot_instance_id)
+    .bind(body.equipment_id)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;

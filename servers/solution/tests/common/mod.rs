@@ -108,15 +108,21 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
 /// ⚠ **순서가 계약이다** — 삭제는 이 배열 순으로 돈다. `sw_instances.release_id` 는
 /// `sw_packages` 를 RESTRICT 로 물고 있으므로 **설치본이 릴리즈보다 먼저** 지워져야
 /// 한다. 뒤집으면 회수가 23503 으로 죽는다(제약이 옳게 막는 것이라 더 헷갈린다).
+///
+/// ⚠ **#144 교정** — `robot_models` 가 `robot_instances` **앞**에 있었다. 개체가 모델을
+/// 물고 있으므로 그 순서로는 회수가 죽는데, **한 스위트가 둘 다 심은 적이 없어서**
+/// 여태 안 터졌다. TASK-065 결속 시험이 처음으로 둘을 함께 심었다. 여기 적힌
+/// *"순서가 계약이다"* 는 옳았고, **배열이 그 계약을 어기고 있었다.**
 const PLAIN_OWNED_TABLES: [(&str, &str); 8] = [
-    ("robot_models", "name"),
+    // 설치본이 가장 먼저 — 릴리즈와 개체 둘 다 물고 있다.
+    ("sw_instances", "host_name"),
+    // 개체가 모델보다 먼저.
     ("robot_instances", "serial_number"),
-    ("payloads", "name"),
+    ("robot_models", "name"),
     ("payload_instances", "serial_number"),
+    ("payloads", "name"),
     ("equipments", "name"),
     ("job_templates", "name"),
-    // 설치본은 호스트 이름으로 식별한다 — 이 표에 `name` 컬럼은 없다.
-    ("sw_instances", "host_name"),
     ("sw_packages", "name"),
 ];
 

@@ -170,10 +170,11 @@ mod tests {
     /// cascade (#102 A7) and 0023 `map_versions` (ADR-028, TASK-059B) and 0026
     /// organization state + label threading (ADR-030) and 0028
     /// `simulation_jobs` + `simulation_reservations` (ADR-043, TASK-158 ①) and
-    /// 0029 `sw_instances` + `sw_instances_list` view (ADR-046, TASK-159).
+    /// 0029 `sw_instances` + `sw_instances_list` view (ADR-046, TASK-159) and
+    /// 0030 machine binding on `sw_instances` (TASK-065 §결정 1).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 29;
+    const MIGRATION_COUNT: usize = 30;
 
     #[test]
     fn migrator_has_all_schema_migrations() {
