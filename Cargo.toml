@@ -86,6 +86,8 @@ rayon = "1"
 
 # Async
 tokio = { version = "1", features = ["full"] }
+# `ReceiverStream` — mpsc 를 gRPC 클라이언트 스트림으로 (TASK-064 ②-b).
+tokio-stream = "0.1"
 async-trait = "0.1"
 
 # Database (Solution server — MS-003). Crates opt into engine/runtime features.

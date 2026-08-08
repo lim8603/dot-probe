@@ -14,6 +14,8 @@
 //! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 와 `managed.json` 이 사는 곳 |
 //! | `PROBE_AGENT_DISCOVERY_PORT` | `47411` | UDP 질의를 듣는 포트 |
 //! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:47412` | gRPC 제어 표면 |
+//! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:47420` | Solution 의 `ReportHealth` 표면 |
+//! | `PROBE_AGENT_REPORT_INTERVAL_SECS` | `15` | 보고 주기 — **주기는 agent 가 정한다** |
 //!
 //! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041) — **위 축만** 그렇다.
 //! 아래 축은 같은 호스트 안이라 기본이 평문이고, 걸어야 하면 `managed.json` 의
@@ -25,7 +27,11 @@ use std::path::PathBuf;
 use probe_agent_server::control::AgentControl;
 use probe_agent_server::identity::AgentIdentity;
 use probe_agent_server::{DEFAULT_CONTROL_PORT, DEFAULT_DISCOVERY_PORT, net};
+
 use probe_proto::agent::agent_control_service_server::AgentControlServiceServer;
+
+/// Solution 의 인바운드 표면 기본 주소 (`SOLUTION_AGENT_GRPC_ADDR` 의 짝).
+const DEFAULT_REPORT_URL: &str = "http://127.0.0.1:47420";
 
 fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
     std::env::var(name)
@@ -119,10 +125,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport.http_scheme()
     );
 
+    // 제어 표면과 보고 루프가 **같은 `AgentControl` 을 본다.** 갈라 두면 화면이
+    // 묻는 상태와 원장에 흐르는 상태가 서로 다른 관측이 된다.
+    let control_surface = std::sync::Arc::new(AgentControl::new(identity, supervisor));
+
+    // 헬스 축(슬라이스 ②-b) — 위로 보고하고 아래로 밀어 넣는 한 틱.
+    //
+    // 샘플러는 전용 스레드에 세운다 — `SysinfoBackend` 는 플랫폼 핸들을 들고 있어
+    // `Send` 가 아니고, 그래서 **스레드 안에서 만든다**. 백엔드가 없어도 루프는 돈다:
+    // 프레임에 사유가 실려 나가고, Solution 은 그 호스트가 죽은 것이 아니라 관측이
+    // 고장 났다는 것을 안다.
+    let endpoint =
+        std::env::var("PROBE_AGENT_REPORT_URL").unwrap_or_else(|_| DEFAULT_REPORT_URL.to_owned());
+    let interval = std::time::Duration::from_secs(env_or(
+        "PROBE_AGENT_REPORT_INTERVAL_SECS",
+        probe_agent_server::reporting::DEFAULT_INTERVAL.as_secs(),
+    ));
+    let host_indicators = probe_agent_server::reporting::spawn_sampler(
+        || match probe_system::SysinfoBackend::new() {
+            Ok(backend) => Some(backend),
+            Err(e) => {
+                tracing::error!(error = %e, "agent: no system monitor on this host");
+                None
+            }
+        },
+        interval,
+    );
+    tracing::info!(%endpoint, interval_secs = interval.as_secs(), "agent: reporting health");
+    tokio::spawn(probe_agent_server::reporting::run(
+        std::sync::Arc::clone(&control_surface),
+        host_indicators,
+        endpoint,
+        interval,
+    ));
+
     let control = builder
-        .add_service(AgentControlServiceServer::new(AgentControl::new(
-            identity, supervisor,
-        )))
+        .add_service(AgentControlServiceServer::from_arc(control_surface))
         .serve(control_addr);
 
     // 둘 중 하나가 끝나면 그것이 이유다 — 발견만 죽은 채 제어만 살아 있으면

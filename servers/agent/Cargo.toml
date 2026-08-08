@@ -14,6 +14,9 @@ uuid = { workspace = true }
 # Host name only. `sysinfo` is already in the tree via `probe-system`, which this
 # crate will also take when the health axis lands (slice ②).
 sysinfo = "0.38"
+# 호스트 지표 — 헬스 축(슬라이스 ②-b). 문서가 이 크레이트의 소비자를 "Agent
+# telemetry" 라 명시해 둔 자리가 여기다.
+probe-system = { path = "../../core/probe-system" }
 
 # gRPC + the discovery payload encoding. Feature-gated like the Fleet's and
 # order-sim's edges so the domain builds and tests without protoc.
@@ -36,6 +39,8 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 # Rust and no async runtime of its own, so it does not drag a second reactor in;
 # `astro-dnssd` was not considered because it wants Bonjour installed on Windows.
 mdns-sd = { version = "0.20", optional = true }
+# 헬스 프레임을 클라이언트 스트림으로 흘린다 (슬라이스 ②-b).
+tokio-stream = { workspace = true, optional = true }
 
 [features]
 serve = [
@@ -45,6 +50,7 @@ serve = [
     "dep:tokio",
     "dep:futures-util",
     "dep:mdns-sd",
+    "dep:tokio-stream",
     "dep:tracing",
     "dep:tracing-subscriber",
     "dep:probe-tls",

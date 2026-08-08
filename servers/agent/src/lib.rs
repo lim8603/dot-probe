@@ -31,8 +31,11 @@
 #![deny(missing_docs)]
 
 pub mod discovery;
+pub mod health;
 pub mod identity;
 pub mod peers;
+#[cfg(feature = "serve")]
+pub mod reporting;
 pub mod supervise;
 
 #[cfg(feature = "serve")]

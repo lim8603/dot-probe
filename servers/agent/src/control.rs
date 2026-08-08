@@ -78,6 +78,56 @@ impl AgentControl {
         &self.supervisor
     }
 
+    /// 이 호스트의 정체.
+    #[must_use]
+    pub fn identity(&self) -> &AgentIdentity {
+        &self.identity
+    }
+
+    /// agent 가 선 뒤로 흐른 시간.
+    #[must_use]
+    pub fn uptime_secs(&self) -> u64 {
+        self.started.elapsed().as_secs()
+    }
+
+    /// 아래 축 손잡이들. 헬스 틱이 호스트 지표를 밀어 넣을 때 쓴다.
+    pub fn peers(&self) -> impl Iterator<Item = &PeerClient> {
+        self.peers.values()
+    }
+
+    /// 관리 대상들의 지금 상태.
+    ///
+    /// `GetStatus` 응답과 헬스 프레임이 **같은 함수**에서 나온다 — 두 경로가 같은
+    /// 것을 말해야 하고, 갈라 두면 언젠가 한쪽만 고쳐진다.
+    pub async fn managed_snapshot(&self) -> Vec<pb::ManagedSoftware> {
+        let mut managed = Vec::new();
+        for entry in self.supervisor.registry().entries() {
+            let mut state = self.supervisor.tracked_state(&entry.package_name).await;
+            // **아래 축이 여기서 값을 한다.** 상대가 `Alive` 에 답하면 그 순간
+            // 도는 것이 확인된다 — 답했다는 사실 자체가 증거이고(`ready` 가
+            // false 라도 프로세스는 있다), 그 사실은 우리 장부보다 세다.
+            //
+            // 두 경우에 다 건다. `Unreachable` = 사람이 손으로 띄워 둔 것,
+            // `Stopped` = **우리가 내린 뒤 누가 다시 띄운 것**(서비스 매니저가
+            // 흔히 그렇게 한다). 후자를 안 물으면 agent 는 자기가 내렸다는
+            // 기억만 믿고 돌고 있는 프로세스를 죽었다고 보고한다.
+            if state != SoftwareState::Running
+                && let Some(peer) = self.peers.get(&entry.package_name)
+                && peer.alive().await.is_some()
+            {
+                state = SoftwareState::Running;
+            }
+            managed.push(pb::ManagedSoftware {
+                package_name: entry.package_name.clone(),
+                version: entry.version.clone(),
+                state: state_to_proto(state) as i32,
+                // 받아만 둔 릴리즈는 `Stage` 가 서는 슬라이스 ③ 의 산출이다.
+                staged_version: String::new(),
+            });
+        }
+        managed
+    }
+
     /// 한 패키지에게 *"지금 해도 되나"* 를 묻고 판정까지 접는다.
     ///
     /// 물을 상대가 없으면 [`SafetyDecision::Proceed`] — 아래 축을 구현하지
@@ -136,31 +186,7 @@ impl AgentControlService for AgentControl {
         &self,
         _request: Request<pb::GetStatusRequest>,
     ) -> Result<Response<pb::AgentStatus>, Status> {
-        let mut managed = Vec::new();
-        for entry in self.supervisor.registry().entries() {
-            let mut state = self.supervisor.tracked_state(&entry.package_name).await;
-            // **아래 축이 여기서 값을 한다.** 상대가 `Alive` 에 답하면 그 순간
-            // 도는 것이 확인된다 — 답했다는 사실 자체가 증거이고(`ready` 가
-            // false 라도 프로세스는 있다), 그 사실은 우리 장부보다 세다.
-            //
-            // 두 경우에 다 건다. `Unreachable` = 사람이 손으로 띄워 둔 것,
-            // `Stopped` = **우리가 내린 뒤 누가 다시 띄운 것**(서비스 매니저가
-            // 흔히 그렇게 한다). 후자를 안 물으면 agent 는 자기가 내렸다는
-            // 기억만 믿고 돌고 있는 프로세스를 죽었다고 보고한다.
-            if state != SoftwareState::Running
-                && let Some(peer) = self.peers.get(&entry.package_name)
-                && peer.alive().await.is_some()
-            {
-                state = SoftwareState::Running;
-            }
-            managed.push(pb::ManagedSoftware {
-                package_name: entry.package_name.clone(),
-                version: entry.version.clone(),
-                state: state_to_proto(state) as i32,
-                // 받아만 둔 릴리즈는 `Stage` 가 서는 슬라이스 ③ 의 산출이다.
-                staged_version: String::new(),
-            });
-        }
+        let managed = self.managed_snapshot().await;
 
         Ok(Response::new(pb::AgentStatus {
             envelope: None,
