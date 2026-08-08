@@ -370,6 +370,28 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
         "the list has to name the machine, not just its id: {listed}"
     );
     assert!(row["equipment_name"].is_null());
+
+    // **시리얼로도 찾을 수 있어야 한다** (Master #145). 로봇 200대 현장에서 인스턴스는
+    // 400+ 이고 호스트 이름은 *"110번 로봇"* 과 이어지지 않는다 — id 로만 걸 수 있으면
+    // 사람이 IP 를 눈으로 대조하게 된다. 부분 문자열로도 걸려야 한다: 사람이 치는 것은
+    // 전체 시리얼이 아니라 번호다.
+    let fragment = &serial[serial.len() - 4..];
+    let (status, searched) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances?filter[robot_serial_number]={fragment}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {searched}");
+    assert!(
+        searched["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|r| r["host_name"] == host.as_str()),
+        "searching by a serial fragment has to find the install: {searched}"
+    );
 }
 
 /// **한 설치본은 최대 한 대를 든다.** 둘 다 주면 DB CHECK 에 닿기 전에 사유를 돌려준다.

@@ -122,9 +122,7 @@
             </div>
             <div style="{{ noteStack }}">
               <p style="{{ noteLine }}">배포 대상은 계열의 성질이라 버전이 올라가도 바뀌지 않습니다 — 릴리즈에서는 지정하지 않습니다</p>
-              <sc-if value="{{ pkgTargetOpen }}" hint-placeholder-val="{{ true }}">
-                <p style="{{ noteLineWarn }}"><span aria-hidden="true">*</span> 로봇 컨트롤러에도 도는지는 미결입니다 — 인스턴스 3건이 그 전제로 서 있습니다</p>
-              </sc-if>
+              <p style="{{ noteLine }}">배포 대상은 설치를 막지 않는 라벨입니다 — 설치 가능 여부를 가르는 것은 호스트 OS 하나입니다</p>
             </div>
           </div>
         </sc-if>
@@ -421,18 +419,18 @@
           <div style="{{ opsWrap }}">
             <div style="{{ opsTitle }}">원격 조작</div>
             <div style="{{ opsRow }}">
-              <sc-if value="{{ orgEditable }}" hint-placeholder-val="{{ true }}">
+              <sc-if value="{{ isAgentInst }}" hint-placeholder-val="{{ true }}">
                 <button style="{{ installToggleStyle }}" onClick="{{ toggleInstall }}"><span style="display:flex;">{{ installIconEl }}</span>패키지 설치</button>
               </sc-if>
               <button style="{{ opStartStyle }}" onClick="{{ opStart }}"><span style="display:flex;">{{ playIconEl }}</span>기동</button>
               <button style="{{ opStopStyle }}" onClick="{{ opStop }}"><span style="display:flex;">{{ stopIconEl }}</span>정지</button>
               <button style="{{ opUpdateStyle }}" onClick="{{ opUpdate }}"><span style="display:flex;">{{ updateIconEl }}</span>업데이트</button>
-              <sc-if value="{{ orgInherited }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ isOtherInst }}" hint-placeholder-val="{{ false }}">
                 <button style="{{ opRemoveStyle }}" onClick="{{ opRemove }}"><span style="display:flex;">{{ trashIconEl }}</span>제거 *</button>
               </sc-if>
             </div>
 
-            <sc-if value="{{ installOpen }}" hint-placeholder-val="{{ false }}">
+            <sc-if value="{{ installFormOpen }}" hint-placeholder-val="{{ false }}">
               <div style="{{ installWrap }}">
                 <div style="{{ installForm }}">
                   <div style="{{ instSelectWrap }}">
@@ -453,7 +451,36 @@
                   </div>
                   <button style="{{ installGoStyle }}" onClick="{{ opInstall }}">설치</button>
                 </div>
-                <p style="{{ noteLine }}">이 호스트의 OS 아티팩트가 있는 버전만 고를 수 있습니다</p>
+                <p style="{{ noteLine }}">이 호스트의 OS 아티팩트가 있는 버전만 고를 수 있습니다 — 배포 대상은 거르지 않습니다</p>
+                <p style="{{ noteLine }}">{{ prefillNote }}</p>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isAgentInst }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ hostSwWrap }}">
+                <div style="{{ hostSwHead }}">
+                  <span style="{{ hostSwTitle }}">이 호스트에 설치된 소프트웨어</span>
+                  <span style="{{ countBadge }}">{{ hostSwCount }}</span>
+                  <span style="{{ chipMuted }}">원장 기준 *</span>
+                </div>
+                <div style="{{ hostSwTableHead }}">
+                  <div style="{{ headCell }}">계열</div>
+                  <div style="{{ headCell }}">버전</div>
+                  <div style="{{ headCell }}">OS</div>
+                  <div style="{{ headCell }}">상태</div>
+                </div>
+                <sc-for list="{{ hostSwRows }}" as="h" hint-placeholder-count="3">
+                  <div style="{{ h._rowStyle }}" onClick="{{ h._onClick }}">
+                    <div style="{{ hostSwNameCell }}">
+                      <span style="{{ monoSmallStyle }}">{{ h.pkgName }}</span>
+                      <span style="{{ h._selfStyle }}">{{ h.selfTag }}</span>
+                    </div>
+                    <div style="{{ cellMuteStyle }}">{{ h.ver }}</div>
+                    <div style="{{ cellMuteStyle }}">{{ h.os }}</div>
+                    <div><span style="{{ h._statusStyle }}">{{ h.statusLabel }}</span></div>
+                  </div>
+                </sc-for>
+                <p style="{{ hostSwLegend }}"><span aria-hidden="true">*</span> 원장(설치본 목록) 기준입니다 — 에이전트가 실제로 관리 중인 목록 조회는 계약 준비 중</p>
               </div>
             </sc-if>
 
@@ -471,34 +498,25 @@
 
           <div style="{{ drillWrap }}">
             <div style="{{ drillTitle }}">조직</div>
-            <sc-if value="{{ orgEditable }}" hint-placeholder-val="{{ true }}">
-              <div style="{{ orgAssignRow }}">
-                <div style="position:relative; flex:1; max-width:280px;">
-                  <select style="{{ assignSelect }}" onChange="{{ onChangeInstOrg }}">
-                    <sc-for list="{{ instOrgOptions }}" as="o" hint-placeholder-count="8">
-                      <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
-                    </sc-for>
-                  </select>
-                  <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
-                </div>
-                <span style="{{ orgHelpWrap }}">
-                  <button style="{{ orgHelpBtn }}" onMouseEnter="{{ showOrgHelp }}" onMouseLeave="{{ hideOrgHelp }}" onClick="{{ toggleOrgHelp }}" aria-label="조직 설명" title="이 호스트의 조직을 정하는 자리입니다">?</button>
-                  <sc-if value="{{ orgHelpOpen }}" hint-placeholder-val="{{ false }}">
-                    <span style="{{ orgTooltip }}">이 호스트의 조직을 정하는 자리입니다. 같은 호스트에 깔린 다른 설치본은 이 값을 그대로 상속합니다.</span>
-                  </sc-if>
-                </span>
+            <div style="{{ orgAssignRow }}">
+              <div style="position:relative; flex:1; max-width:280px;">
+                <select style="{{ assignSelect }}" onChange="{{ onChangeInstOrg }}">
+                  <sc-for list="{{ instOrgOptions }}" as="o" hint-placeholder-count="8">
+                    <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                  </sc-for>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
               </div>
-            </sc-if>
-            <sc-if value="{{ orgInherited }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ orgLockedRow }}">
-                <span style="{{ orgLockIcon }}">{{ lockIconEl }}</span>
-                <span style="{{ orgLockedValue }}">{{ instOrgValue }}</span>
-                <span style="{{ orgLockedTag }}">probe-agent 에서 상속 · 변경 불가</span>
-                <button style="{{ agentLinkBtn }}" onClick="{{ goAgentOfHost }}">에이전트 인스턴스 보기</button>
-              </div>
-            </sc-if>
+              <span style="{{ orgHelpWrap }}">
+                <button style="{{ orgHelpBtn }}" onMouseEnter="{{ showOrgHelp }}" onMouseLeave="{{ hideOrgHelp }}" onClick="{{ toggleOrgHelp }}" aria-label="조직 설명" title="이 설치본의 조직을 정하는 자리입니다">?</button>
+                <sc-if value="{{ orgHelpOpen }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ orgTooltip }}">설치본마다 조직을 각자 지정합니다. 같은 호스트에 다른 회사의 소프트웨어가 함께 살 수 있으므로 호스트가 조직을 강제하지 않습니다.</span>
+                </sc-if>
+              </span>
+            </div>
             <div style="{{ noteStack }}">
-              <p style="{{ noteLine }}">설치는 호스트의 probe-agent 를 거치므로 조직도 그 에이전트 하나에서 정합니다</p>
+              <p style="{{ noteLine }}">조직은 설치본마다 각자 붙습니다 — 같은 호스트라도 설치본이 서로 다른 조직일 수 있습니다</p>
+              <p style="{{ noteLine }}">새로 등록할 때는 그 호스트의 probe-agent 조직이 기본값으로 채워집니다 — 사람이 바꿀 수 있습니다</p>
               <p style="{{ noteLine }}">조직은 설치본에만 붙습니다 — 패키지와 릴리즈에는 조직이 없습니다</p>
               <p style="{{ noteLine }}"><span aria-hidden="true">*</span> 표시한 칸은 서버 계약이 아직 없습니다 — 비워서가 아니라 못 채운 자리입니다</p>
             </div>
@@ -546,8 +564,8 @@ class Component extends DCLogic {
 
   buildPackages() {
     return [
-      { id: "p0", name: "probe-agent", ko: "원격 에이전트", target: "server", first: "2025-11-04",
-        desc: "호스트에 상주하며 다른 패키지의 설치·기동·정지를 대행합니다. 사람이 손으로 심는 것은 이 하나뿐이고, 나머지는 이 에이전트를 통해 화면에서 올립니다.",
+      { id: "p0", name: "probe-agent", ko: "원격 에이전트", targets: ["server", "robot_controller"], first: "2025-11-04",
+        desc: "호스트에 상주하며 다른 패키지의 설치·기동·정지를 대행합니다. 서버도 로봇 위의 컨트롤러도 같은 방식으로 들어옵니다. 사람이 손으로 심는 것은 이 하나뿐이고, 나머지는 이 에이전트를 통해 화면에서 올립니다.",
         releases: [
           { ver: "2.4.1", date: "2026-06-28 14:02", by: "developer",
             notes: ["원격 설치 요청의 재시도 간격을 지수 백오프로 바꿨습니다.", "에이전트가 응답하지 않을 때 마지막 상태를 60초간 유지합니다.", "설치 로그를 호스트별로 분리해 남깁니다."],
@@ -570,7 +588,7 @@ class Component extends DCLogic {
               { os: "windows", hash: "1a4560ff23b7…c3d2", size: "49.8 MB", sig: "verified" },
             ] },
         ] },
-      { id: "p1", name: "fleet-control", ko: "관제", target: "server", first: "2025-09-19",
+      { id: "p1", name: "fleet-control", ko: "관제", targets: ["server"], first: "2025-09-19",
         desc: "현장 로봇의 위치·상태를 수집하고 임무를 배차하는 관제 서비스입니다.",
         releases: [
           { ver: "3.1.0", date: "2026-06-20 09:12", by: "developer",
@@ -586,7 +604,7 @@ class Component extends DCLogic {
               { os: "windows", hash: "c5d83b90a614…9012", size: "137.2 MB", sig: "verified" },
             ] },
         ] },
-      { id: "p2", name: "order-sim", ko: "주문 시뮬레이터", target: "server", first: "2026-01-08",
+      { id: "p2", name: "order-sim", ko: "주문 시뮬레이터", targets: ["server"], first: "2026-01-08",
         desc: "외부 주문을 흉내 내어 관제로 발행합니다. 현장 없이 흐름을 검증할 때 씁니다.",
         releases: [
           { ver: "1.2.0", date: "2026-06-05 11:30", by: "developer",
@@ -601,7 +619,7 @@ class Component extends DCLogic {
               { os: "linux", hash: "3d67aa02b5e1…a015", size: "22.3 MB", sig: "unverified" },
             ] },
         ] },
-      { id: "p3", name: "robot-sim", ko: "로봇 시뮬레이터", target: "server", first: "2026-01-08",
+      { id: "p3", name: "robot-sim", ko: "로봇 시뮬레이터", targets: ["server"], first: "2026-01-08",
         desc: "가상 로봇을 띄워 주행·충전 동작을 재현합니다.",
         releases: [
           { ver: "1.0.3", date: "2026-06-30 08:15", by: "developer",
@@ -612,7 +630,7 @@ class Component extends DCLogic {
               { os: "macos", hash: "7c02d4a91bb7…e991", size: "65.6 MB", sig: "verified" },
             ] },
         ] },
-      { id: "p4", name: "robot-drive", ko: "로봇 주행", target: "robot_controller", first: "2025-08-02",
+      { id: "p4", name: "robot-drive", ko: "로봇 주행", targets: ["robot_controller"], first: "2025-08-02",
         desc: "로봇 컨트롤러에서 도는 주행 스택입니다. 경로계획과 국지회피를 담당합니다.",
         releases: [
           { ver: "4.2.0", date: "2026-06-28 17:40", by: "developer",
@@ -712,15 +730,23 @@ class Component extends DCLogic {
 
   pkgOf(id) { return this.PACKAGES.find(p => p.id === id) || null; }
 
-  // 조직은 호스트에 붙고, 그 호스트를 든 것은 probe-agent 다.
-  // 다른 패키지의 설치본은 같은 호스트의 agent 인스턴스에서 조직을 상속한다 — 스스로 바꾸지 못한다.
+  // 배포 대상은 설치 관문이 아니라 계열의 라벨이다 — 거르는 것은 호스트 OS 하나다.
+  targetLabel(p) {
+    const T = this.TARGETS();
+    return (p && p.targets ? p.targets : []).map(x => T[x]).join(" · ");
+  }
+
+  // 조직은 라벨이고 설치본마다 각자 든다 — 한 호스트에 다른 회사의 SW 가 함께 살 수 있으므로
+  // 호스트가 조직을 강제하지 않는다. 등록할 때 agent 조직을 기본값으로 채울 뿐이다.
   agentOf(inst) {
     return this.INSTANCES.find(x => x.host === inst.host && x.pkgId === "p0") || null;
   }
   instOrg(inst) {
-    const owner = this.agentOf(inst) || inst;
-    const o = this.state.instOrgOverride[owner.id];
-    return o !== undefined ? o : owner.org;
+    const o = this.state.instOrgOverride[inst.id];
+    return o !== undefined ? o : inst.org;
+  }
+  selectInst(id) {
+    this.setState({ selInst: id, notice: "", installOpen: false, installPkg: "", installVer: "" });
   }
 
   renderVals() {
@@ -733,7 +759,7 @@ class Component extends DCLogic {
     const OSL = this.OSLABEL();
     const osTextOf = (r) => r.builds.map(b => OSL[b.os]).join(" · ");
     const allReleases = [];
-    this.PACKAGES.forEach(p => p.releases.forEach(r => allReleases.push({ ...r, pkgId: p.id, pkgName: p.name, pkgKo: p.ko, target: p.target, id: p.id + "-" + r.ver })));
+    this.PACKAGES.forEach(p => p.releases.forEach(r => allReleases.push({ ...r, pkgId: p.id, pkgName: p.name, pkgKo: p.ko, targetLabel: this.targetLabel(p), id: p.id + "-" + r.ver })));
 
     const relFiltered = allReleases.filter(r => !s.fPkg || r.pkgId === s.fPkg);
     const instFiltered = this.INSTANCES
@@ -802,13 +828,13 @@ class Component extends DCLogic {
     const selPkgObj = this.pkgOf(s.selPkg);
     const instCountOf = (pid) => this.INSTANCES.filter(i => i.pkgId === pid).length;
     const pkgRows = pageOf(this.PACKAGES, pkgPage).map(p => ({
-      name: p.name, ko: p.ko, targetLabel: TARGETS[p.target] + (p.id === "p0" ? " *" : ""), relCount: p.releases.length,
+      name: p.name, ko: p.ko, targetLabel: this.targetLabel(p), relCount: p.releases.length,
       latest: p.releases[0].ver, instCount: instCountOf(p.id),
       _rowStyle: rowStyle(gridCols.pkg, p.id === s.selPkg),
       _onClick: () => this.setState({ selPkg: p.id }),
     }));
     const pkgAttrs = selPkgObj ? [
-      { k: "배포 대상", v: TARGETS[selPkgObj.target] + (selPkgObj.id === "p0" ? " *" : "") },
+      { k: "배포 대상 (라벨)", v: this.targetLabel(selPkgObj) },
       { k: "릴리즈 수", v: selPkgObj.releases.length + "건" },
       { k: "최신 버전", v: selPkgObj.releases[0].ver },
       { k: "지원 OS", v: Array.from(new Set(selPkgObj.releases.reduce((acc, r) => acc.concat(r.builds.map(b => b.os)), []))).map(o => this.OSLABEL()[o]).join(" · ") },
@@ -834,7 +860,7 @@ class Component extends DCLogic {
     const selRelObj = allReleases.find(r => r.id === s.selRel) || null;
     const relAttrs = selRelObj ? [
       { k: "계열", v: selRelObj.pkgName, _valStyle: attrValMono },
-      { k: "배포 대상 (계열에서 상속)", v: TARGETS[selRelObj.target], _valStyle: attrVal },
+      { k: "배포 대상 (계열에서 상속)", v: selRelObj.targetLabel, _valStyle: attrVal },
       { k: "지원 OS", v: osTextOf(selRelObj), _valStyle: attrVal },
       { k: "아티팩트", v: selRelObj.builds.length + "건", _valStyle: attrVal },
       { k: "등록 시각", v: selRelObj.date, _valStyle: attrVal },
@@ -855,12 +881,16 @@ class Component extends DCLogic {
         installed: i.installed, statusLabel: STATUS[i.status], verLine: i.ver + " · " + OSL[i.os],
         _statusStyle: this.statusChip(i.status, t),
         _rowStyle: rowStyle(gridCols.inst, i.id === s.selInst),
-        _onClick: () => this.setState({ selInst: i.id, notice: "" }),
+        _onClick: () => this.selectInst(i.id),
       };
     });
     const selInstObj = this.INSTANCES.find(i => i.id === s.selInst) || null;
     const selInstPkg = selInstObj ? this.pkgOf(selInstObj.pkgId) : null;
     const isAgentInst = !!selInstObj && selInstObj.pkgId === "p0";
+    const hostInsts = selInstObj ? this.INSTANCES.filter(i => i.host === selInstObj.host) : [];
+    const installedVerOf = {};
+    hostInsts.forEach(i => { installedVerOf[i.pkgId] = i.ver; });
+    const hostAgent = selInstObj ? this.agentOf(selInstObj) : null;
     const installPkgList = this.PACKAGES.filter(p => p.id !== "p0");
     const installPkgId = s.installPkg || installPkgList[0].id;
     const installPkgObj = this.pkgOf(installPkgId);
@@ -880,6 +910,21 @@ class Component extends DCLogic {
     ] : [];
 
     const orgList = this.ORGS();
+
+    const hostSwCols = "grid-template-columns:1.3fr 0.7fr 0.7fr 0.8fr;";
+    const hostSwRowStyle = (sel) => "display:grid; " + hostSwCols + " gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; cursor:pointer; background:" + (sel ? t.rowSel : t.paper) + ";";
+    const hostSwRows = hostInsts.map(i => {
+      const p = this.pkgOf(i.pkgId);
+      const self = !!selInstObj && i.id === selInstObj.id;
+      return {
+        pkgName: p ? p.name : "", ver: i.ver, os: OSL[i.os], statusLabel: STATUS[i.status],
+        selfTag: self ? "자기 자신" : "",
+        _selfStyle: self ? chipMuted : "display:none;",
+        _statusStyle: this.statusChip(i.status, t),
+        _rowStyle: hostSwRowStyle(self),
+        _onClick: () => this.selectInst(i.id),
+      };
+    });
     // 브로드캐스트가 안 닿는 현장(서브넷·방화벽·L2 경계)을 검수에서 볼 수 있어야 하므로 상태를 prop 으로 뺐다.
     const found = (this.props.discovery ?? "found") === "empty" ? [] : this.FOUND;
     const foundHosts = found.map((f, i) => ({
@@ -1021,9 +1066,7 @@ class Component extends DCLogic {
 
       noPkg: !selPkgObj, hasPkg: !!selPkgObj,
       pkgName: selPkgObj ? selPkgObj.name : "", pkgDesc: selPkgObj ? selPkgObj.desc : "",
-      pkgTargetLabel: selPkgObj ? TARGETS[selPkgObj.target] : "", pkgAttrs: pkgAttrs,
-      pkgTargetOpen: !!selPkgObj && selPkgObj.id === "p0",
-      noteLineWarn: "margin:0; font-size:11.5px; color:" + t.warn + "; line-height:1.6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      pkgTargetLabel: this.targetLabel(selPkgObj), pkgAttrs: pkgAttrs,
       pkgRelCount: selPkgObj ? selPkgObj.releases.length : 0,
       pkgInstCount: selPkgObj ? instCountOf(selPkgObj.id) : 0,
       goReleasesOfPkg: () => this.setState({ tab: "rel", fPkg: s.selPkg, fVer: null, selRel: null, relPage: 0 }),
@@ -1063,8 +1106,25 @@ class Component extends DCLogic {
       installForm: "display:flex; align-items:center; gap:8px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
       installGoStyle: "flex:none; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       installOpen: !!s.installOpen,
+      installFormOpen: !!s.installOpen && isAgentInst,
       toggleInstall: () => this.setState(p => ({ installOpen: !p.installOpen })),
-      installPkgOptions: installPkgList.map(p => ({ value: p.id, label: p.name, sel: installPkgId === p.id })),
+      installPkgOptions: installPkgList.map(p => ({
+        value: p.id,
+        label: p.name + (installedVerOf[p.id] ? "  — 설치됨 " + installedVerOf[p.id] : ""),
+        sel: installPkgId === p.id,
+      })),
+      prefillNote: hostAgent
+        ? "설치본의 조직은 이 호스트 probe-agent 의 조직(" + this.instOrg(hostAgent) + ")으로 미리 채워지고, 등록 뒤 바꿀 수 있습니다"
+        : "설치본의 조직은 등록 뒤 바꿀 수 있습니다",
+
+      hostSwWrap: "margin-top:16px;",
+      hostSwHead: "display:flex; align-items:center; gap:8px; margin-bottom:9px; flex-wrap:wrap;",
+      hostSwTitle: "font-size:14px; font-weight:600; color:" + t.text + ";",
+      hostSwCount: hostInsts.length,
+      hostSwTableHead: "display:grid; " + hostSwCols + " gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      hostSwNameCell: "display:flex; align-items:center; gap:8px; min-width:0;",
+      hostSwRows: hostSwRows,
+      hostSwLegend: "margin:8px 0 0; font-size:11px; color:" + t.textFaint + "; line-height:1.6;",
       onInstallPkg: (e) => this.setState({ installPkg: e.target.value, installVer: "" }),
       installVerOptions: installVerList.map(v => ({ value: v, label: v, sel: installVer === v })),
       onInstallVer: (e) => this.setState({ installVer: e.target.value }),
@@ -1088,18 +1148,8 @@ class Component extends DCLogic {
       showOrgHelp: () => this.setState({ orgHelpOpen: true }),
       hideOrgHelp: () => this.setState({ orgHelpOpen: false }),
       toggleOrgHelp: () => this.setState(p => ({ orgHelpOpen: !p.orgHelpOpen })),
-      orgEditable: isAgentInst, orgInherited: !!selInstObj && !isAgentInst,
+      orgEditable: !!selInstObj, isAgentInst: isAgentInst, isOtherInst: !!selInstObj && !isAgentInst,
       instOrgValue: selInstObj ? this.instOrg(selInstObj) : "",
-      orgLockedRow: "display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
-      orgLockIcon: "display:flex; color:" + t.textFaint + ";",
-      lockIconEl: this.icon("lock", 14),
-      orgLockedValue: "font-size:14px; font-weight:600; color:" + t.text + ";",
-      orgLockedTag: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
-      agentLinkBtn: "margin-left:auto; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; padding:0; white-space:nowrap;",
-      goAgentOfHost: () => {
-        const a = selInstObj && this.agentOf(selInstObj);
-        if (a) this.setState({ selInst: a.id, fPkg: null, fVer: null, instPage: 0, notice: "" });
-      },
       instOrgOptions: orgList.map(o => ({ value: o, label: o, sel: selInstObj ? this.instOrg(selInstObj) === o : false })),
       onChangeInstOrg: (e) => selInstObj && this.setState(p => ({
         instOrgOverride: { ...p.instOrgOverride, [selInstObj.id]: e.target.value },

@@ -74,7 +74,12 @@ const SPEC: ListSpec = ListSpec {
         "host_address",
         "package_name",
         "release_version",
+        // **사람이 아는 이름으로 찾는다.** 로봇 200대 현장에서 인스턴스는 400+ 이고,
+        // 호스트 이름은 그 PC 가 태어날 때 받은 이름이라 *"110번 로봇"* 과 이어지지
+        // 않는다 — 남는 단서가 IP 뿐이면 눈으로 대조하게 된다(Master #145).
+        // 0030 이 결속을 만든 이유가 이것이고, 뷰가 시리얼·설비명을 싣는 이유도 같다.
         "robot_serial_number",
+        "equipment_name",
     ],
 };
 
