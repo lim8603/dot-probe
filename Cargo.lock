@@ -2103,6 +2103,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-agent-server"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "probe-proto",
+ "probe-tls",
+ "prost",
+ "serde",
+ "sysinfo",
+ "thiserror",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "probe-alarm"
 version = "0.1.0"
 dependencies = [
@@ -2527,10 +2545,12 @@ dependencies = [
  "http-body-util",
  "ipnet",
  "jsonwebtoken",
+ "probe-agent-server",
  "probe-fleet-interface",
  "probe-proto",
  "probe-tls",
  "probe-world",
+ "prost",
  "serde",
  "serde_json",
  "sha2",
