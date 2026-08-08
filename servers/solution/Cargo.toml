@@ -89,6 +89,9 @@ probe-proto = { path = "../../proto/probe-proto" }
 # The agent discovery payload rides UDP, not gRPC, so this edge encodes and
 # decodes the protobuf itself (TASK-064 ①).
 prost = { workspace = true }
+# The browsing half of the second discovery path (ADR-047 §1); the agent
+# advertises with the same crate.
+mdns-sd = "0.20"
 # `tls-ring` — mTLS client identity for the Fleet gRPC calls (ADR-041).
 tonic = { workspace = true, features = ["tls-ring"] }
 dxf = { workspace = true }

@@ -77,7 +77,36 @@ pub struct AgentCandidate {
     pub discovered_at: DateTime<Utc>,
     /// 이미 원장에 있는가 — 운영자가 같은 기계를 두 번 승인하지 않게.
     pub already_registered: bool,
+    /// **어느 갈래로 보였는가** — `"udp"` · `"mdns"`, 둘 다면 둘 다.
+    ///
+    /// ⚠ **ADR-047 §1 은 이 값이 `sw_instances.source` 에 남는다고 적었는데, 한
+    /// 호스트가 두 갈래로 동시에 답한다**(#142 실측). 단일 값 컬럼은 그때 하나를
+    /// 임의로 골라야 하므로 원장은 `Discovered` 하나로 두고, 갈래는 후보에만 둔다.
+    /// 진단 가치는 여기 있다 — *"mDNS 로만 보인다"* 는 **브로드캐스트가 막혔다**는
+    /// 뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다.
+    pub via: Vec<String>,
 }
+
+/// mDNS 로 광고되는 서비스 종류. `probe_agent_server::discovery::SERVICE_TYPE` 와
+/// 같아야 한다.
+const SERVICE_TYPE: &str = "_probe-agent._tcp.local.";
+
+/// mDNS TXT 키 — **agent 쪽 `discovery::txt` 의 복제본이다.**
+///
+/// 서버 크레이트끼리 런타임 의존을 만들지 않으려는 선택이고, 대신
+/// `tests/agent_discovery.rs` 가 dev-dependency 로 저쪽을 읽어 **값이 같은지
+/// 단언한다** — 복제는 남기되 어긋남은 못 남게(이월 B23 관용구 + 가드).
+mod txt {
+    pub const AGENT_ID: &str = "id";
+    pub const HOST_NAME: &str = "host";
+    pub const AGENT_VERSION: &str = "ver";
+    pub const OS: &str = "os";
+    pub const PROTOCOL_VERSION: &str = "proto";
+}
+
+/// 발견 갈래의 이름 — 후보의 `via` 에 담긴다.
+const VIA_UDP: &str = "udp";
+const VIA_MDNS: &str = "mdns";
 
 /// 마지막 스캔 결과. 프로세스 메모리에만 산다.
 #[derive(Debug, Default)]
@@ -241,10 +270,107 @@ async fn probe_subnet(
                 protocol_version: reply.protocol_version,
                 discovered_at: Utc::now(),
                 already_registered: false,
+                via: vec![VIA_UDP.to_owned()],
             },
         );
     }
     Ok(found.into_values().collect())
+}
+
+/// 두 번째 갈래 — `_probe-agent._tcp` 를 브라우즈한다.
+///
+/// **실패는 스캔을 실패시키지 않는다.** 멀티캐스트를 막는 현장이 흔하고, 거기서는
+/// UDP 갈래가 답한다. 사각이 둘인 이유가 그것이라 한쪽이 죽었다고 전체를 세우면
+/// 설계가 자기를 배반한다.
+async fn browse_mdns(window: Duration) -> Vec<AgentCandidate> {
+    let daemon = match mdns_sd::ServiceDaemon::new() {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(error = %e, "mDNS unavailable — the UDP path still ran");
+            return Vec::new();
+        }
+    };
+    let Ok(events) = daemon.browse(SERVICE_TYPE) else {
+        let _ = daemon.shutdown();
+        return Vec::new();
+    };
+
+    let mut found: HashMap<String, AgentCandidate> = HashMap::new();
+    let deadline = tokio::time::Instant::now() + window;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Ok(event)) = tokio::time::timeout(remaining, events.recv_async()).await else {
+            break;
+        };
+        let mdns_sd::ServiceEvent::ServiceResolved(info) = event else {
+            continue;
+        };
+        let props = info.get_properties();
+        let get = |key: &str| {
+            props
+                .get_property_val_str(key)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let agent_id = get(txt::AGENT_ID);
+        if agent_id.is_empty() {
+            // 우리 서비스 종류를 쓰면서 우리 TXT 를 안 싣는 것 — 후보로 세울 수 없다.
+            tracing::debug!(
+                name = info.get_fullname(),
+                "mDNS answer without an agent id"
+            );
+            continue;
+        }
+        // 주소는 여기서도 **관측한 것**을 쓴다 — TXT 가 주소를 주장하지 않는다.
+        let address = info
+            .get_addresses()
+            .iter()
+            .next()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        found.insert(
+            agent_id.clone(),
+            AgentCandidate {
+                agent_id,
+                host_name: get(txt::HOST_NAME),
+                host_address: address,
+                control_port: info.get_port(),
+                agent_version: get(txt::AGENT_VERSION),
+                os: get(txt::OS),
+                protocol_version: get(txt::PROTOCOL_VERSION).parse().unwrap_or(0),
+                discovered_at: Utc::now(),
+                already_registered: false,
+                via: vec![VIA_MDNS.to_owned()],
+            },
+        );
+    }
+    let _ = daemon.shutdown();
+    found.into_values().collect()
+}
+
+/// 두 갈래의 결과를 하나로. **한 호스트가 둘 다로 답할 수 있으므로** `via` 는
+/// 합집합이고, 나머지 칸은 먼저 본 쪽(UDP)을 남긴다 — UDP 는 우리가 질의해 받은
+/// 것이라 응답 시점이 확실하다.
+fn merge(udp: Vec<AgentCandidate>, mdns: Vec<AgentCandidate>) -> Vec<AgentCandidate> {
+    let mut by_id: HashMap<String, AgentCandidate> = HashMap::new();
+    for c in udp {
+        by_id.insert(c.agent_id.clone(), c);
+    }
+    for c in mdns {
+        match by_id.get_mut(&c.agent_id) {
+            Some(existing) => {
+                if !existing.via.contains(&VIA_MDNS.to_owned()) {
+                    existing.via.push(VIA_MDNS.to_owned());
+                }
+            }
+            None => {
+                by_id.insert(c.agent_id.clone(), c);
+            }
+        }
+    }
+    by_id.into_values().collect()
 }
 
 /// 원장에 이미 있는 호스트를 표시한다.
@@ -275,9 +401,10 @@ async fn scan(
             .unwrap_or_else(|| env_or(ENV_WINDOW_MS, DEFAULT_WINDOW_MS)),
     );
     let port = req.port.unwrap_or_else(|| env_or(ENV_PORT, DEFAULT_PORT));
-    let mut found = probe_subnet(&targets, window, port)
-        .await
-        .map_err(ApiError::Internal)?;
+    // 두 갈래를 **같은 창 안에서 함께** 돈다. 순차로 돌리면 창이 두 배가 되고,
+    // 운영자는 스캔 한 번에 두 번 기다린다.
+    let (udp, mdns) = tokio::join!(probe_subnet(&targets, window, port), browse_mdns(window));
+    let mut found = merge(udp.map_err(ApiError::Internal)?, mdns);
     mark_registered(&state, &mut found).await?;
     state.agents.replace(found.clone());
     Ok(Json(state.agents.list()))
@@ -374,5 +501,68 @@ async fn observe_state(candidate: &AgentCandidate) -> &'static str {
             tracing::warn!(host = %candidate.host_name, error = %e, "agent did not answer GetStatus");
             "Unreachable"
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SERVICE_TYPE, VIA_MDNS, VIA_UDP, merge, txt};
+    use probe_agent_server::discovery as agent;
+
+    /// TXT 키와 서비스 이름은 이 크레이트에 **복제돼 있다**. 서버 크레이트끼리
+    /// 런타임 의존을 만들지 않으려는 선택이고, 대신 어긋나면 여기서 걸린다 —
+    /// 복제 자체가 아니라 **조용한 어긋남**이 이월 B23 이 경고한 것이다.
+    #[test]
+    fn the_mdns_contract_matches_the_agents() {
+        assert_eq!(SERVICE_TYPE, agent::SERVICE_TYPE);
+        assert_eq!(txt::AGENT_ID, agent::txt::AGENT_ID);
+        assert_eq!(txt::HOST_NAME, agent::txt::HOST_NAME);
+        assert_eq!(txt::AGENT_VERSION, agent::txt::AGENT_VERSION);
+        assert_eq!(txt::OS, agent::txt::OS);
+        assert_eq!(txt::PROTOCOL_VERSION, agent::txt::PROTOCOL_VERSION);
+    }
+
+    fn candidate(id: &str, via: &str) -> super::AgentCandidate {
+        super::AgentCandidate {
+            agent_id: id.to_owned(),
+            host_name: format!("host-{id}"),
+            host_address: "10.0.0.9".to_owned(),
+            control_port: 47412,
+            agent_version: "0.1.0".to_owned(),
+            os: "linux".to_owned(),
+            protocol_version: 1,
+            discovered_at: chrono::Utc::now(),
+            already_registered: false,
+            via: vec![via.to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_host_seen_on_both_paths_is_one_candidate_with_both() {
+        // ADR-047 은 갈래가 `sw_instances.source` 에 남는다고 적었으나, 한 호스트가
+        // 둘 다로 답한다 — 단일 값이면 하나를 임의로 골라야 한다.
+        let merged = merge(
+            vec![candidate("a", VIA_UDP)],
+            vec![candidate("a", VIA_MDNS)],
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].via, vec![VIA_UDP, VIA_MDNS]);
+    }
+
+    #[test]
+    fn a_host_only_multicast_can_see_still_becomes_a_candidate() {
+        // 이 조합이 곧 진단이다 — mDNS 로만 보이면 브로드캐스트가 막힌 것이다.
+        let merged = merge(Vec::new(), vec![candidate("b", VIA_MDNS)]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].via, vec![VIA_MDNS]);
+    }
+
+    #[test]
+    fn merging_keeps_both_hosts_when_they_differ() {
+        let merged = merge(
+            vec![candidate("a", VIA_UDP)],
+            vec![candidate("b", VIA_MDNS)],
+        );
+        assert_eq!(merged.len(), 2);
     }
 }

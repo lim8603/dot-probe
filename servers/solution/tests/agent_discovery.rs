@@ -169,3 +169,52 @@ async fn a_target_that_is_not_an_address_is_reported_not_skipped() {
         "조용히 건너뛰면 운영자가 「아무도 없다」와 「주소를 잘못 적었다」를 구별하지 못한다: {body}"
     );
 }
+
+/// 두 번째 갈래 — mDNS 로만 보이는 호스트도 후보가 된다 (ADR-047 §1).
+///
+/// UDP 대상은 **아무도 없는 주소**로 쏜다. 그래야 이 테스트가 재는 것이 mDNS 갈래
+/// 하나임이 분명해진다 — 둘 다 열어 두면 UDP 가 찾아 놓고 mDNS 를 통과시킬 수 있다.
+///
+/// ⚠ **멀티캐스트는 환경을 탄다.** Windows 에서 확인했고 Linux·macOS 는 CI 쿼터가
+/// 리셋되는 9/1 전까지 미확인이다(TASK-064 §슬라이스 ①-b 참조).
+#[tokio::test]
+async fn a_host_only_multicast_can_reach_still_becomes_a_candidate() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let host = name("mdns-host");
+    let identity = AgentIdentity::new(Uuid::new_v4(), host.clone(), 47412);
+    let advert =
+        probe_agent_server::mdns::advertise_service(&identity).expect("advertise over mDNS");
+
+    // 광고가 망에 자리 잡을 틈. 브라우즈 창과 별개다.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/agent-discovery/scan",
+        // 203.0.113.0/24 는 문서용 대역 — 아무도 답하지 않는다 (RFC 5737).
+        Some(json!({ "targets": ["203.0.113.1"], "window_ms": 2500, "port": 47411 })),
+    )
+    .await;
+    advert.shutdown();
+
+    assert_eq!(status, axum::http::StatusCode::OK, "scan: {body}");
+    let mine = body
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|c| c["agent_id"] == identity.agent_id.to_string().as_str())
+        .unwrap_or_else(|| panic!("mDNS advertisement was not seen: {body}"));
+
+    assert_eq!(
+        mine["via"],
+        json!(["mdns"]),
+        "UDP 는 아무도 없는 곳으로 쐈다"
+    );
+    assert_eq!(mine["host_name"], host.as_str());
+    assert_eq!(mine["os"], std::env::consts::OS);
+    assert_eq!(mine["control_port"], 47412, "포트는 SRV 레코드가 나른다");
+}
