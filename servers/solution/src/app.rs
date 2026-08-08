@@ -58,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::overlays::routes())
         .merge(entities::job_templates::routes())
         .merge(entities::sw_packages::routes())
+        .merge(entities::sw_releases::routes())
         .merge(entities::sw_instances::routes())
         // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**라 같은 그룹에 둔다 —
         // 승인은 핸들러가 `require_sw_install` 로 한 번 더 좁힌다 (ADR-047 §3).

@@ -44,11 +44,13 @@ impl ReleaseDelivery {
     }
 }
 
-/// 원장이 아는 릴리즈 하나.
+/// 원장이 아는 빌드 하나.
 ///
-/// ⚠ 테이블 이름은 `sw_packages` 지만 **행 하나가 곧 릴리즈**다(`(name, version)`).
-/// ADR-046 이 3층을 세우며 확인한 대로 *"이름만 패키지고 내용은 릴리즈"* 이고,
-/// 계열 실체화는 트리거 대기다.
+/// ⚠ **wire 의 `release_id` 는 이제 아티팩트를 가리킨다** (TASK-160 §D2 · 0031).
+/// agent 에게 그 값은 처음부터 *"받아서 깔 한 덩어리"* 의 식별자였고, 0031 에서
+/// 그 덩어리가 **OS 로 갈렸을 뿐**이다 — 같은 버전이라도 OS 가 다르면 다른 id 다.
+/// 필드 이름 정리는 proto + agent 4모듈 + `managed.json` 원장이 함께 움직이는 일이라
+/// 뒤로 뒀다(TASK-160 §후속 후보).
 struct ReleaseRow {
     name: String,
     version: String,
@@ -72,8 +74,11 @@ impl ReleaseDeliveryService for ReleaseDelivery {
             .map_err(|_| Status::invalid_argument(format!("release_id `{}`", req.release_id)))?;
 
         let row = sqlx::query_as::<_, (String, String, String, String, String)>(
-            "SELECT name, version, package_hash, signature, storage_path
-             FROM sw_packages WHERE id = $1",
+            "SELECT p.name, r.version, a.package_hash, a.signature, a.storage_path
+             FROM sw_release_artifacts a
+             JOIN sw_releases r ON r.id = a.release_id
+             JOIN sw_packages  p ON p.id = r.package_id
+             WHERE a.id = $1",
         )
         .bind(release_id)
         .fetch_optional(&self.pool)

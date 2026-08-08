@@ -423,6 +423,9 @@ async fn list(State(state): State<AppState>) -> Json<Vec<AgentCandidate>> {
 pub struct ApproveCandidate {
     /// 이 호스트에 깔린 `probe-agent` 릴리즈. `probe-agent` 도 패키지 하나이므로
     /// 카탈로그에 먼저 서 있어야 한다 (ADR-046 §Decision 4).
+    ///
+    /// **OS 빌드까지 고르지는 않는다** — 후보가 발견 응답에 자기 OS 를 실어 왔으므로
+    /// 원장이 `(릴리즈, 그 OS)` 로 빌드를 집는다(0031).
     pub release_id: Uuid,
     /// 조직 라벨 (ADR-030). 발견 직후에는 비어 있을 수 있다.
     pub organization_id: Option<Uuid>,
@@ -450,13 +453,30 @@ async fn approve(
     // 승인 직후 물어본다 — 아무도 안 본 것을 `Running` 이라 적지 않는다.
     let observed = observe_state(&candidate).await;
 
+    // **OS 빌드는 사람이 고르지 않는다** (0031) — 후보가 발견 응답에 자기 OS 를 이미
+    // 실어 보냈다(`AgentAnnouncement.os`). 사람은 *어느 릴리즈인지*만 고르고, 그 안에서
+    // 이 호스트에 맞는 빌드를 원장이 집는다. 없으면 **거절한다** — 깔 수 없는 것을
+    // 원장에 세우면 설치 시점까지 그 사실이 숨는다.
+    let artifact_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM sw_release_artifacts WHERE release_id = $1 AND os = $2")
+            .bind(body.release_id)
+            .bind(&candidate.os)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| {
+                ApiError::Validation(format!(
+                    "release {} has no build for this host's OS ('{}')",
+                    body.release_id, candidate.os
+                ))
+            })?;
+
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances
-           (release_id, organization_id, host_name, host_address, source, state, installed_at)
+           (artifact_id, organization_id, host_name, host_address, source, state, installed_at)
          VALUES ($1, $2, $3, $4, 'Discovered', $5, now())
          RETURNING id",
     )
-    .bind(body.release_id)
+    .bind(artifact_id)
     .bind(body.organization_id)
     .bind(&candidate.host_name)
     .bind(format!(

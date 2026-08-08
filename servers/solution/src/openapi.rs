@@ -17,7 +17,7 @@ use crate::cad;
 use crate::entities::{
     audit, capabilities, equipment_types, equipments, job_templates, map_versions, maps,
     organizations, overlays, payload_instances, payloads, promotion_gates, robot_instances,
-    robot_models, simulation_jobs, solutions, sw_instances, sw_packages, users,
+    robot_models, simulation_jobs, solutions, sw_instances, sw_packages, sw_releases, users,
     work_instruction_packs, world_packs,
 };
 
@@ -84,8 +84,15 @@ use crate::entities::{
         promotion_gates::CreateGate,
         audit::AuditEntry,
         sw_packages::SwPackage,
-        sw_packages::DeployRequest,
+        sw_packages::SwPackageRow,
+        sw_packages::UpsertSwPackage,
         sw_packages::TargetDeviceType,
+        sw_releases::SwRelease,
+        sw_releases::SwReleaseRow,
+        sw_releases::SwReleaseArtifact,
+        sw_releases::SwReleaseDetail,
+        sw_releases::DeployRequest,
+        sw_releases::ReleaseOs,
         sw_instances::SwInstance,
         sw_instances::SwInstanceRow,
         sw_instances::UpsertSwInstance,

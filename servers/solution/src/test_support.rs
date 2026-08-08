@@ -251,18 +251,35 @@ async fn force_delete_wi_pack(state: &AppState, id: Uuid) -> ApiResult<bool> {
     Ok(result.rows_affected() > 0)
 }
 
-/// Drop a package row and reclaim its uploaded artifact.
+/// Drop a **series** and everything under it, reclaiming the uploaded files.
+///
+/// 0031 이 소프트웨어를 세 층으로 갈랐으므로 소유 경계도 세 단이 됐다 —
+/// 계열 → 릴리즈 → OS 빌드. 아티팩트는 릴리즈에서 CASCADE 로 따라가지만
+/// **파일은 안 따라간다**, 그래서 경로를 먼저 걷어 둔다. 설치본이 그 빌드를
+/// 잡고 있으면 FK 가 옳게 막고, 호출자는 설치본을 먼저 지우면 된다.
 async fn force_delete_sw_package(state: &AppState, id: Uuid) -> ApiResult<bool> {
-    let storage_path: Option<String> =
-        sqlx::query_scalar("SELECT storage_path FROM sw_packages WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let storage_paths: Vec<String> = sqlx::query_scalar(
+        "SELECT a.storage_path
+           FROM sw_release_artifacts a
+           JOIN sw_releases r ON r.id = a.release_id
+          WHERE r.package_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM sw_releases WHERE package_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let result = sqlx::query("DELETE FROM sw_packages WHERE id = $1")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
-    if let Some(path) = storage_path {
+    tx.commit().await?;
+
+    for path in storage_paths {
         let _ = tokio::fs::remove_file(&path).await;
     }
     Ok(result.rows_affected() > 0)

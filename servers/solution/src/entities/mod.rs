@@ -20,6 +20,7 @@ pub mod simulation_jobs;
 pub mod solutions;
 pub mod sw_instances;
 pub mod sw_packages;
+pub mod sw_releases;
 pub mod users;
 pub mod work_instruction_packs;
 pub mod world_packs;

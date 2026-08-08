@@ -5,10 +5,13 @@
 //! 그래서 이 모듈이 답해야 하는 질문은 *"어느 조직에서 어떤 모델·버전이 도는가"* 이고,
 //! 그 답은 원격 운영 능력의 부산물이다.
 //!
-//! **층 관계** — `SwPackage`(계열=모델) → `SwRelease`(버전) → `SwInstance`(설치본).
-//! 가운데 층은 **현행 `sw_packages` 테이블이 실질적으로 그것**이라 `release_id` 가
-//! 그 표를 가리킨다. 1층은 아직 파생 개념이고(「계열 실체화」는 트리거 대기),
-//! 그동안 계열 이름은 릴리즈가 들고 있는 `name` 이 그대로 맡는다.
+//! **층 관계** — `SwPackage`(계열=모델) → `SwRelease`(버전) → `SwReleaseArtifact`(OS별
+//! 빌드) → `SwInstance`(설치본). 0031 이 세 층을 전부 실체화했다.
+//!
+//! **설치본이 가리키는 것은 아티팩트다** (TASK-160 §D2) — 호스트에 실제로 깔린 것은
+//! **OS 빌드 하나**이기 때문이다. 계열·버전·OS·배포 대상은 전부 파생이라 뷰가 실어
+//! 주고, 그래서 *"이 호스트 OS 의 빌드가 없으면 고를 것이 없다"* 는 설치 규칙이
+//! 스키마에서 바로 나온다.
 //!
 //! **조직은 여기 붙는다** — 3층 중 조직 칸이 있는 유일한 표다(위 둘은 벤더 카탈로그).
 //!
@@ -52,7 +55,13 @@ const SPEC: ListSpec = ListSpec {
     ],
     filter_exact: &[
         ("organization_id", ExactKind::Uuid),
+        ("artifact_id", ExactKind::Uuid),
+        // 파생 필터 둘 — 시안의 인스턴스 탭이 **계열**로 좁히고(드릴다운 칩), 릴리즈
+        // 상세는 *"이 버전이 도는 호스트"* 로 좁힌다. 아티팩트 id 로만 걸 수 있으면
+        // 화면이 OS 수만큼 질의를 나눠야 한다.
+        ("package_id", ExactKind::Uuid),
         ("release_id", ExactKind::Uuid),
+        ("os", ExactKind::Text),
         ("state", ExactKind::Text),
         ("source", ExactKind::Text),
         ("target_device_type", ExactKind::Text),
@@ -80,8 +89,8 @@ const STATES: [&str; 4] = ["Unknown", "Running", "Stopped", "Unreachable"];
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwInstance {
     pub id: Uuid,
-    /// ② 릴리즈(현행 `sw_packages`) 참조.
-    pub release_id: Uuid,
+    /// ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
+    pub artifact_id: Uuid,
     /// 조직 라벨(ADR-030). 발견 직후에는 아직 비어 있을 수 있다.
     pub organization_id: Option<Uuid>,
     pub host_name: String,
@@ -92,9 +101,17 @@ pub struct SwInstance {
     pub last_seen_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// ① 계열 이름 — 실체화 전까지는 릴리즈가 들고 있는 문자열이 곧 계열이다.
+    /// ② 그 빌드가 속한 버전.
+    pub release_id: Uuid,
+    /// 호스트 OS — 정확히는 **깔린 빌드의 OS** 다.
+    pub os: String,
+    /// 그 빌드의 SHA-256. *"도는 것이 원장이 말하는 그 바이트인가"* 를 물을 때.
+    pub package_hash: String,
+    /// ① 계열.
+    pub package_id: Uuid,
     pub package_name: String,
     pub release_version: String,
+    /// 계열이 든 배포 대상 **라벨**(TASK-160 §D3) — 설치를 막지 않는다.
     pub target_device_type: String,
     /// 조직 이름(라벨이 붙어 있을 때만).
     pub organization_name: Option<String>,
@@ -115,7 +132,7 @@ pub struct SwInstance {
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwInstanceRow {
     pub id: Uuid,
-    pub release_id: Uuid,
+    pub artifact_id: Uuid,
     pub organization_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
@@ -131,8 +148,9 @@ pub struct SwInstanceRow {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertSwInstance {
-    /// 어느 릴리즈(모델 × 버전)가 깔렸는가.
-    pub release_id: Uuid,
+    /// 어느 **빌드**(계열 × 버전 × OS)가 깔렸는가. 릴리즈가 아니라 아티팩트를 받는
+    /// 이유는 §D2 — 호스트에 깔린 것은 OS 빌드 하나다.
+    pub artifact_id: Uuid,
     pub host_name: String,
     pub host_address: Option<String>,
     /// 조직 라벨; `null` 이면 지운다.
@@ -223,13 +241,13 @@ async fn create(
     validate(&body)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "INSERT INTO sw_instances
-            (release_id, organization_id, host_name, host_address,
+            (artifact_id, organization_id, host_name, host_address,
              source, state, installed_at, last_seen_at,
              robot_instance_id, equipment_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *",
     )
-    .bind(body.release_id)
+    .bind(body.artifact_id)
     .bind(body.organization_id)
     .bind(body.host_name.trim())
     .bind(&body.host_address)
@@ -256,7 +274,7 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "UPDATE sw_instances SET
-            release_id = $2, organization_id = $3, host_name = $4, host_address = $5,
+            artifact_id = $2, organization_id = $3, host_name = $4, host_address = $5,
             source = $6, state = $7, installed_at = $8, last_seen_at = $9,
             robot_instance_id = $10, equipment_id = $11,
             updated_at = now()
@@ -264,7 +282,7 @@ async fn update(
          RETURNING *",
     )
     .bind(id)
-    .bind(body.release_id)
+    .bind(body.artifact_id)
     .bind(body.organization_id)
     .bind(body.host_name.trim())
     .bind(&body.host_address)
