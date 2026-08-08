@@ -4,7 +4,12 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 소프트웨어 업로드 실서버 E2E (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ * 소프트웨어 릴리즈 등록 실서버 E2E (TASK-058C → TASK-160 슬라이스 0).
+ *
+ * 0031 이 소프트웨어를 세 층으로 갈랐으므로 **등록이 두 걸음**이다 — 계열을
+ * 세우고(`/sw-packages`, JSON) 그 아래에 **OS 빌드**를 올린다(`/sw-releases`,
+ * multipart). 화면의 다이얼로그도 이름 입력이 아니라 **계열 선택 + OS 선택**이다.
+ *
  * 전제/헬퍼 = ./helpers.ts. 추가 전제: **서버가 E2E 픽스처 OTA 공개키로 떠
  * 있어야 성공 경로가 돈다** (playwright.config.ts 헤더 참조):
  *
@@ -26,29 +31,49 @@ function signHex(data: Buffer): string {
   return edSign(null, data, FIXTURE_PRIVATE_KEY).toString('hex');
 }
 
+/** 계열 하나를 API 로 세우고 그 id 를 돌려준다 — 릴리즈는 계열 아래에만 산다. */
+async function createSeries(request: APIRequestContext, name: string): Promise<string> {
+  const token = await apiToken(request);
+  const res = await request.post('/api/v1/sw-packages', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name, target_device_type: 'server' },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  const created = (await res.json()) as { id: string };
+  return created.id;
+}
+
+/** 계열을 통째로 회수한다(릴리즈·빌드 동반) — 강제 삭제 API 가 세 단을 함께 든다. */
+async function dropSeries(request: APIRequestContext, id: string): Promise<void> {
+  const token = await apiToken(request);
+  await request.delete(`/api/v1/test-support/sw-packages/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
 /** 서버가 픽스처 키로 떠 있는지 — 서명 프로브 업로드로 판별 후 정리. */
 async function serverUsesFixtureKey(request: APIRequestContext): Promise<boolean> {
   const token = await apiToken(request);
   const bytes = Buffer.from('probe-key-probe');
-  const res = await request.post('/api/v1/sw-packages', {
-    headers: { Authorization: `Bearer ${token}` },
-    multipart: {
-      name: 'e2e-key-probe',
-      version: '0.0.0',
-      target_device_type: 'server',
-      signature: signHex(bytes),
-      file: { name: 'probe.bin', mimeType: 'application/octet-stream', buffer: bytes },
-    },
-  });
-  if (!res.ok()) return false;
-  const created = (await res.json()) as { id: string };
-  await request.delete(`/api/v1/sw-packages/${created.id}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  return true;
+  const seriesId = await createSeries(request, 'e2e-key-probe');
+  try {
+    const res = await request.post('/api/v1/sw-releases', {
+      headers: { Authorization: `Bearer ${token}` },
+      multipart: {
+        package_id: seriesId,
+        version: '0.0.0',
+        os: 'linux',
+        signature: signHex(bytes),
+        file: { name: 'probe.bin', mimeType: 'application/octet-stream', buffer: bytes },
+      },
+    });
+    return res.ok();
+  } finally {
+    await dropSeries(request, seriesId);
+  }
 }
 
-test('소프트웨어 업로드 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request, cleanup }) => {
+test('소프트웨어 릴리즈 등록 — 서명 검증 성공 + 목록 + 삭제', async ({ page, request, cleanup }) => {
   test.skip(
     !(await serverUsesFixtureKey(request)),
     '서버가 E2E 픽스처 OTA_PUBLIC_KEY 로 기동되지 않음 — 파일 헤더 참조',
@@ -57,6 +82,7 @@ test('소프트웨어 업로드 — 서명 검증 성공 + 목록 + 삭제', asy
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
   cleanup.track('sw-packages', name);
   await cleanup.reclaim();
+  await createSeries(request, name);
   const fileBytes = Buffer.from(`e2e package payload ${name}`);
 
   await page.goto('/master/sw-packages');
@@ -65,7 +91,9 @@ test('소프트웨어 업로드 — 서명 검증 성공 + 목록 + 삭제', asy
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('소프트웨어 등록')).toBeVisible();
-  await dialog.getByLabel('이름').fill(name);
+  // 계열은 고르는 것이지 타이핑하는 것이 아니다 (0031).
+  await dialog.getByLabel('계열').click();
+  await page.getByRole('option', { name, exact: true }).click();
   await dialog.getByLabel('버전').fill('1.0.0');
   await dialog
     .locator('input[type="file"]')
@@ -80,30 +108,37 @@ test('소프트웨어 업로드 — 서명 검증 성공 + 목록 + 삭제', asy
   await expect(dialog.getByText('SHA-256')).toBeVisible();
   await dialog.getByRole('button', { name: '닫기', exact: true }).first().click();
 
-  // 목록에 나타나고, 행을 고르면 상세 헤더에 검증됨 칩이 선다.
-  // (#111 2단 전환: 저장된 패키지는 전부 검증을 통과한 것이라 목록의 상수 칩은
-  //  452 px 목록에서 자리만 먹었다 — 칩은 상세로 옮겼고, 여기서 선택 흐름까지
-  //  함께 확인한다.)
+  // 목록에 나타나고, 행을 고르면 상세 헤더에 검증됨 칩 + OS별 빌드가 선다.
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
   await rowByName(page, name).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.getByText('검증됨')).toBeVisible();
+  await expect(page.getByText('OS별 빌드', { exact: true })).toBeVisible();
   await expect(page.getByText('버전 계열', { exact: true })).toBeVisible();
 
-  // 정리: 삭제.
+  // 정리: 릴리즈를 지운다. 계열은 `cleanup` 이 회수한다.
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(page.getByText('삭제되었습니다.')).toBeVisible();
   await expect(rowByName(page, name)).toHaveCount(0);
 });
 
-test('소프트웨어 업로드 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({ page }) => {
+test('소프트웨어 릴리즈 등록 — 서명 검증 실패는 등록되지 않고 배너로 안내', async ({
+  page,
+  request,
+  cleanup,
+}) => {
   const name = 'e2e-badsig';
+  cleanup.track('sw-packages', name);
+  await cleanup.reclaim();
+  await createSeries(request, name);
+
   await page.goto('/master/sw-packages');
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('이름').fill(name);
+  await dialog.getByLabel('계열').click();
+  await page.getByRole('option', { name, exact: true }).click();
   await dialog.getByLabel('버전').fill('1.0.0');
   await dialog.locator('input[type="file"]').setInputFiles({
     name: 'bad.bin',
@@ -115,6 +150,6 @@ test('소프트웨어 업로드 — 서명 검증 실패는 등록되지 않고 
   await dialog.getByRole('button', { name: '등록', exact: true }).click();
   await expect(dialog.getByText(/서명 검증에 실패했습니다/)).toBeVisible();
   // 입력은 유지된다 — 수정 후 재시도 가능.
-  await expect(dialog.getByLabel('이름')).toHaveValue(name);
+  await expect(dialog.getByLabel('버전')).toHaveValue('1.0.0');
   await dialog.getByRole('button', { name: '취소' }).click();
 });

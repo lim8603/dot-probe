@@ -22,12 +22,14 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
-import { apiClient } from '../../api/client';
+import { apiClient, buildPageQuery } from '../../api/client';
 import { ApiError } from '../../api/types';
+import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
-import { SW_TARGET_DEVICE_TYPES, formatFileSize } from './swPackageMeta';
+import { SW_RELEASE_OS, formatFileSize } from './swPackageMeta';
 
 type SwPackage = components['schemas']['SwPackage'];
+type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 
 /** 서버 업로드 상한(sw_packages `MAX_UPLOAD_BYTES`) — multipart **전체 바디** 기준. */
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
@@ -68,9 +70,9 @@ export default function SwPackageUploadDialog({
   const { t: tc } = useTranslation('common');
 
   const formSchema = z.object({
-    name: z.string().trim().min(1, t('swPackages.validation.required')),
+    package_id: z.string().trim().min(1, t('swPackages.validation.required')),
     version: z.string().trim().min(1, t('swPackages.validation.required')),
-    target_device_type: z.enum(SW_TARGET_DEVICE_TYPES),
+    os: z.enum(SW_RELEASE_OS),
     signature: z
       .string()
       .trim()
@@ -81,14 +83,35 @@ export default function SwPackageUploadDialog({
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: '', version: '', target_device_type: 'server', signature: '' },
+    defaultValues: { package_id: '', version: '', os: 'linux', signature: '' },
   });
+
+  // 계열 목록 — 릴리즈는 **계열 아래에** 등록된다(0031). 새 계열이 필요하면
+  // 소프트웨어 화면에서 먼저 만든다(시안 도움말과 같은 문구).
+  const [series, setSeries] = useState<SwPackage[]>([]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<SwPackage>>(
+        `/sw-packages${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
+      )
+      .then((paged) => {
+        if (!cancelled) setSeries(paged.items);
+      })
+      .catch(() => {
+        if (!cancelled) setSeries([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const [phase, setPhase] = useState<Phase>('form');
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [failDetail, setFailDetail] = useState<string | null>(null);
-  const [uploaded, setUploaded] = useState<SwPackage | null>(null);
+  const [uploaded, setUploaded] = useState<SwReleaseDetail | null>(null);
   const [hashCopied, setHashCopied] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -116,13 +139,13 @@ export default function SwPackageUploadDialog({
     setPhase('uploading');
     setFailDetail(null);
     const body = new FormData();
-    body.set('name', values.name.trim());
+    body.set('package_id', values.package_id);
     body.set('version', values.version.trim());
-    body.set('target_device_type', values.target_device_type);
+    body.set('os', values.os);
     body.set('signature', values.signature.trim());
     body.set('file', file);
     try {
-      const created = await apiClient.postForm<SwPackage>('/sw-packages', body);
+      const created = await apiClient.postForm<SwReleaseDetail>('/sw-releases', body);
       setUploaded(created);
       setPhase('success');
       onUploaded();
@@ -137,7 +160,11 @@ export default function SwPackageUploadDialog({
 
   const busy = phase === 'uploading';
   const done = phase === 'success';
-  const hashShort = uploaded?.package_hash.slice(0, 8) ?? '';
+  // 응답은 **릴리즈 전체**라 다른 OS 빌드도 함께 온다. 방금 올린 것은 이번에 고른
+  // OS 의 빌드이므로 그것으로 좁힌다 — 첫 행을 집으면 남의 해시를 보여 줄 수 있다.
+  const uploadedHash =
+    uploaded?.artifacts.find((a) => a.os === form.getValues('os'))?.package_hash ?? '';
+  const hashShort = uploadedHash.slice(0, 8);
 
   return (
     <FormDialogFrame
@@ -196,7 +223,7 @@ export default function SwPackageUploadDialog({
                   size="small"
                   aria-label={tc('action.copy')}
                   onClick={() => {
-                    void navigator.clipboard?.writeText(uploaded.package_hash);
+                    void navigator.clipboard?.writeText(uploadedHash);
                     setHashCopied(true);
                     clearTimeout(copyTimer.current);
                     copyTimer.current = setTimeout(() => setHashCopied(false), 1200);
@@ -211,17 +238,24 @@ export default function SwPackageUploadDialog({
       }
     >
       <Controller
-        name="name"
+        name="package_id"
         control={form.control}
         render={({ field, fieldState }) => (
           <TextField
             {...field}
-            label={t('swPackages.upload.name')}
+            select
+            label={t('swPackages.upload.series')}
             required
             autoFocus
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('swPackages.upload.nameHelp')}
-          />
+            helperText={fieldState.error?.message ?? t('swPackages.upload.seriesHelp')}
+          >
+            {series.map((pkg) => (
+              <MenuItem key={pkg.id} value={pkg.id}>
+                {pkg.name}
+              </MenuItem>
+            ))}
+          </TextField>
         )}
       />
       <Grid container spacing={2}>
@@ -244,13 +278,20 @@ export default function SwPackageUploadDialog({
         </Grid>
         <Grid size={{ xs: 12, sm: 6 }}>
           <Controller
-            name="target_device_type"
+            name="os"
             control={form.control}
             render={({ field }) => (
-              <TextField {...field} select fullWidth label={t('swPackages.upload.target')} required>
-                {SW_TARGET_DEVICE_TYPES.map((target) => (
-                  <MenuItem key={target} value={target}>
-                    {t(`swPackages.targets.${target}`)}
+              <TextField
+                {...field}
+                select
+                fullWidth
+                label={t('swPackages.upload.os')}
+                required
+                helperText={t('swPackages.upload.osHelp')}
+              >
+                {SW_RELEASE_OS.map((os) => (
+                  <MenuItem key={os} value={os}>
+                    {t(`swPackages.os.${os}`)}
                   </MenuItem>
                 ))}
               </TextField>

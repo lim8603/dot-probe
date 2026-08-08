@@ -19,6 +19,7 @@ export const CRUD_RESOURCES = [
   'robot-models',
   'solutions',
   'sw-packages',
+  'sw-releases',
   'users',
   'work-instructions',
 ] as const;

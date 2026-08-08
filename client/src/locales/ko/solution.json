@@ -233,7 +233,8 @@
       "target": "대상 장치 타입",
       "hash": "SHA-256",
       "size": "크기",
-      "createdAt": "등록일"
+      "createdAt": "등록일",
+      "os": "OS"
     },
     "targets": {
       "server": "서버",
@@ -246,11 +247,8 @@
     "filterPlaceholder": "이름으로 검색…",
     "upload": {
       "title": "소프트웨어 등록",
-      "name": "이름",
-      "nameHelp": "패키지 식별명 — 대상 장치 타입 내에서 고유해야 합니다",
       "version": "버전",
       "versionHelp": "시맨틱 버전 형식",
-      "target": "대상 장치 타입",
       "file": "패키지 파일",
       "dropTitle": "파일을 드래그하거나 클릭하여 선택",
       "dropSub": ".bin, .tar.gz, .zip",
@@ -266,7 +264,11 @@
       "failCaption": "서명 값을 확인한 뒤 다시 등록해 주세요. 입력한 내용은 유지됩니다.",
       "successTitle": "패키지가 등록되었습니다",
       "verifiedChip": "서명 검증됨",
-      "errorTitle": "등록에 실패했습니다"
+      "errorTitle": "등록에 실패했습니다",
+      "series": "계열",
+      "seriesHelp": "릴리즈는 계열 아래에 등록됩니다 — 새 계열이 필요하면 소프트웨어 화면에서 먼저 만듭니다",
+      "os": "OS",
+      "osHelp": "같은 버전의 다른 OS 빌드는 따로 올립니다"
     },
     "validation": {
       "required": "필수 항목입니다",
@@ -284,7 +286,13 @@
       "description": "설명",
       "compatibility": "호환성",
       "endpoint": "MES/WMS 엔드포인트",
-      "certification": "인증"
+      "certification": "인증",
+      "artifactsTitle": "OS별 빌드"
+    },
+    "os": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
     }
   },
   "users": {

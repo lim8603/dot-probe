@@ -233,7 +233,8 @@
       "target": "目标设备类型",
       "hash": "SHA-256",
       "size": "大小",
-      "createdAt": "注册日期"
+      "createdAt": "注册日期",
+      "os": "操作系统"
     },
     "targets": {
       "server": "服务器",
@@ -246,11 +247,8 @@
     "filterPlaceholder": "按名称搜索…",
     "upload": {
       "title": "注册 SW 软件包",
-      "name": "名称",
-      "nameHelp": "软件包标识名 — 在目标设备类型内须唯一",
       "version": "版本",
       "versionHelp": "语义化版本格式",
-      "target": "目标设备类型",
       "file": "软件包文件",
       "dropTitle": "拖拽文件到此处或点击选择",
       "dropSub": ".bin, .tar.gz, .zip",
@@ -266,7 +264,11 @@
       "failCaption": "请检查签名值后重新注册。您输入的内容已保留。",
       "successTitle": "软件包已注册",
       "verifiedChip": "签名已验证",
-      "errorTitle": "注册失败"
+      "errorTitle": "注册失败",
+      "series": "系列",
+      "seriesHelp": "版本在系列下注册 — 如需新系列，请先在软件页面创建",
+      "os": "操作系统",
+      "osHelp": "同一版本的不同操作系统构建需分别上传"
     },
     "validation": {
       "required": "此项为必填项",
@@ -284,7 +286,13 @@
       "description": "说明",
       "compatibility": "兼容性",
       "endpoint": "MES/WMS 端点",
-      "certification": "认证"
+      "certification": "认证",
+      "artifactsTitle": "各操作系统构建"
+    },
+    "os": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
     }
   },
   "users": {

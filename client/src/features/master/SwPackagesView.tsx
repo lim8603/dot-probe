@@ -15,98 +15,134 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import SwPackageUploadDialog from './SwPackageUploadDialog';
-import { SW_TARGET_DEVICE_TYPES, formatFileSize } from './swPackageMeta';
+import { SW_TARGET_DEVICE_TYPES, formatFileSize, parseOsList } from './swPackageMeta';
 
-type SwPackage = components['schemas']['SwPackage'];
+type SwRelease = components['schemas']['SwRelease'];
+type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 
 /**
- * 같은 이름의 패키지 버전 계열 (시안 `SwPackageMasterDetail` 우측 "버전 계열").
+ * 같은 계열의 버전들 (시안 `SwPackageMasterDetail` 우측 "버전 계열").
  *
- * 계약에는 "패키지 계열"이라는 엔티티가 없다 — `sw_packages` 의 한 행이
- * (이름, 버전) 하나다. 계열은 **이름으로 묶어 파생**한다. 목록에서 클라가
- * 모으지 않고 따로 조회하는 이유는 서버 페이지네이션 때문이다: 같은 이름의
- * 다른 버전이 다음 페이지에 있으면 화면에는 계열이 하나뿐인 것처럼 보인다.
+ * 0031 전에는 계열이 **파생 개념**이라 이름을 LIKE 로 조회한 뒤 클라가 정확
+ * 일치로 다시 걸러야 했다(`nav` 가 `nav-core` 까지 잡았다). 이제 계열이 실제
+ * 행이므로 **`package_id` 로 정확히** 좁힌다 — 다시 거를 것이 없다.
  *
- * `name` 은 서버에서 LIKE 필터라 `nav` 가 `nav-core` 까지 잡는다 — 받아온 뒤
- * **정확 일치로 다시 거른다**. 안 그러면 남의 버전이 계열에 섞인다.
+ * 목록에서 클라가 모으지 않고 따로 조회하는 이유는 그대로다: 서버 페이지네이션
+ * 때문에 같은 계열의 다른 버전이 다음 페이지에 있을 수 있다.
  */
-function useVersionFamily(name: string | null) {
-  const [fetched, setFetched] = useState<{ name: string; rows: SwPackage[] } | null>(null);
-  const [prevName, setPrevName] = useState(name);
+function useVersionFamily(packageId: string | null) {
+  const [fetched, setFetched] = useState<{ packageId: string; rows: SwRelease[] } | null>(null);
+  const [prevId, setPrevId] = useState(packageId);
 
-  if (name !== prevName) {
-    setPrevName(name);
+  if (packageId !== prevId) {
+    setPrevId(packageId);
     if (fetched) setFetched(null);
   }
 
   useEffect(() => {
-    if (!name) return undefined;
+    if (!packageId) return undefined;
     let cancelled = false;
     void apiClient
-      .get<Paged<SwPackage>>(
-        `/sw-packages${buildPageQuery({
+      .get<Paged<SwRelease>>(
+        `/sw-releases${buildPageQuery({
           page: 0,
           pageSize: 50,
           sort: 'created_at:desc',
-          filters: { name },
+          filters: { package_id: packageId },
         })}`,
       )
       .then((paged) => {
-        if (!cancelled) {
-          setFetched({ name, rows: paged.items.filter((p) => p.name === name) });
-        }
+        if (!cancelled) setFetched({ packageId, rows: paged.items });
       })
       .catch(() => {
-        if (!cancelled) setFetched({ name, rows: [] });
+        if (!cancelled) setFetched({ packageId, rows: [] });
       });
     return () => {
       cancelled = true;
     };
-  }, [name]);
+  }, [packageId]);
 
-  return fetched?.name === name ? fetched.rows : null;
+  return fetched?.packageId === packageId ? fetched.rows : null;
 }
 
 /**
- * 소프트웨어 기준정보 뷰 (TASK-058C, ui_spec §3.1.1).
+ * 한 릴리즈가 들고 있는 **OS별 빌드**. 목록 행은 `os_list` 로 접어 오므로
+ * 해시·서명·크기는 상세를 열 때 따로 받는다(0031 — 파일이 아티팩트로 내려갔다).
+ */
+function useArtifacts(releaseId: string | null) {
+  const [fetched, setFetched] = useState<SwReleaseDetail | null>(null);
+  const [prevId, setPrevId] = useState(releaseId);
+
+  // 선택이 바뀌면 **렌더 중에** 옛 값을 버린다 — effect 안에서 setState 를 부르면
+  // 연쇄 렌더가 된다(`useVersionFamily` 와 같은 관용구).
+  if (releaseId !== prevId) {
+    setPrevId(releaseId);
+    if (fetched) setFetched(null);
+  }
+
+  useEffect(() => {
+    if (!releaseId) return undefined;
+    let cancelled = false;
+    void apiClient
+      .get<SwReleaseDetail>(`/sw-releases/${releaseId}`)
+      .then((detail) => {
+        if (!cancelled) setFetched(detail);
+      })
+      .catch(() => {
+        if (!cancelled) setFetched(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [releaseId]);
+
+  return fetched?.id === releaseId ? fetched.artifacts : null;
+}
+
+/**
+ * 소프트웨어 릴리즈 뷰 (TASK-058C → TASK-160 슬라이스 0, ui_spec §3.1.1).
  *
- * 목록 + 업로드(시안 J4 `SwPackageUploadDialog`) + 삭제. 서버에 update
- * 라우트가 없으므로(재업로드 = 새 등록) 편집은 제공하지 않고, 삭제도
- * ETag 없이 무조건이다. 저장된 패키지는 전부 서명 검증을 통과한 것
- * (BR-SOL-04 — 실패분은 등록 자체가 거부됨)이라 목록의 검증 칩은 상수다.
- * 버전 계보 패널(J2)·배포 인스턴스 2-tier 는 후속(058E·MS-008).
+ * **이 화면은 릴리즈다.** 0031 전까지 `sw_packages` 한 행이 곧 `(이름, 버전)`
+ * 이었고, ADR-046 이 3층을 세우며 *"이름만 패키지고 내용은 릴리즈"* 임을 확인했다.
+ * 계열(1층)과 설치본(3층) 화면, 그리고 셋을 탭으로 가르는 시안 구조는
+ * **슬라이스 2** 소관이다.
+ *
+ * 목록 + 등록(시안 J4) + 삭제. 릴리즈는 **발행 후 불변**이라 update 라우트가 없고
+ * (고치려면 새 버전), 저장된 빌드는 전부 서명 검증을 통과한 것(BR-SOL-04)이라
+ * 검증 칩은 상수다.
  */
 export default function SwPackagesView() {
   const { t, i18n } = useTranslation('solution');
   const canWrite = usePermission('solution:write');
-  const crud = useCrudResource<SwPackage>('sw-packages');
+  const crud = useCrudResource<SwRelease>('sw-releases');
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
-  const family = useVersionFamily(selected?.name ?? null);
+  const family = useVersionFamily(selected?.package_id ?? null);
+  const artifacts = useArtifacts(selected?.id ?? null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   // 열 때마다 key 를 갈아 다이얼로그를 리마운트한다 — 이전 입력/결과 초기화.
   const [uploadKey, setUploadKey] = useState(0);
-  const [deleting, setDeleting] = useState<SwPackage | null>(null);
+  const [deleting, setDeleting] = useState<SwRelease | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
-    patchFilter('name', value);
+    patchFilter('package_name', value);
   });
 
-  // 좌 452 px — 이름(+대상 장치) · 버전. 해시·크기·등록일은 상세 속성으로 옮겼다.
+  // 좌 452 px — 계열(+대상 장치) · 버전 · OS. 해시·크기는 상세로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
       {
-        field: 'name',
+        field: 'package_name',
         headerName: t('swPackages.columns.name'),
         flex: 1,
         minWidth: 180,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
             <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
-              {String(params.row.name)}
+              {String(params.row.package_name)}
             </Typography>
             {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
             <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
@@ -123,6 +159,24 @@ export default function SwPackagesView() {
         width: 110,
         renderCell: (params) => (
           <Chip size="small" color="primary" variant="outlined" label={String(params.value)} />
+        ),
+      },
+      {
+        field: 'os_list',
+        headerName: t('swPackages.columns.os'),
+        width: 150,
+        sortable: false,
+        renderCell: (params) => (
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', height: '100%' }}>
+            {parseOsList(String(params.value ?? '')).map((os) => (
+              <Chip
+                key={os}
+                size="small"
+                variant="outlined"
+                label={t(`swPackages.os.${os}`, { defaultValue: os })}
+              />
+            ))}
+          </Stack>
         ),
       },
     ],
@@ -190,7 +244,7 @@ export default function SwPackagesView() {
         detail={
           selected ? (
             <MasterDetailShell
-              title={selected.name}
+              title={selected.package_name}
               titleAdornment={
                 <>
                   <Chip size="small" color="primary" label={selected.version} />
@@ -207,6 +261,7 @@ export default function SwPackagesView() {
               })}
               attributes={[
                 {
+                  // 계열에서 상속된다 — 릴리즈가 따로 들지 않는다 (TASK-160 §D3).
                   label: t('swPackages.columns.target'),
                   value: t(`swPackages.targets.${selected.target_device_type}`, {
                     defaultValue: selected.target_device_type,
@@ -214,26 +269,21 @@ export default function SwPackagesView() {
                 },
                 { label: t('swPackages.columns.version'), value: selected.version },
                 {
+                  label: t('swPackages.columns.os'),
+                  value: parseOsList(selected.os_list)
+                    .map((os) => t(`swPackages.os.${os}`, { defaultValue: os }))
+                    .join(' · '),
+                },
+                {
                   label: t('swPackages.columns.size'),
                   value:
-                    selected.file_size_bytes == null
+                    selected.total_size_bytes === 0
                       ? '—'
-                      : formatFileSize(selected.file_size_bytes),
+                      : formatFileSize(selected.total_size_bytes),
                 },
                 {
                   label: t('swPackages.columns.createdAt'),
                   value: new Date(selected.created_at).toLocaleDateString(i18n.language),
-                },
-                {
-                  label: t('swPackages.columns.hash'),
-                  // 속성 값은 셸이 이미 <Typography>(=<p>) 안에 넣는다 —
-                  // 여기서 또 Typography 를 주면 <p> 안에 <p> 가 되어 브라우저가
-                  // 태그를 쪼갠다. 스타일만 필요하면 span 으로 얹는다.
-                  value: (
-                    <Box component="span" sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>
-                      {selected.package_hash.slice(0, 16)}…
-                    </Box>
-                  ),
                 },
                 // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8).
                 { label: t('swPackages.detail.description'), value: null, pending: true },
@@ -243,8 +293,50 @@ export default function SwPackagesView() {
               ]}
             >
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
-                <Typography variant="subtitle2">{t('swPackages.detail.familyTitle')}</Typography>
+                <Typography variant="subtitle2">{t('swPackages.detail.artifactsTitle')}</Typography>
                 <Chip size="small" variant="outlined" label={t('swPackages.detail.immutable')} />
+              </Stack>
+              {artifacts === null ? (
+                <Typography variant="body2" color="text.secondary">
+                  {t('swPackages.detail.familyLoading')}
+                </Typography>
+              ) : (
+                <Stack spacing={0.75}>
+                  {artifacts.map((artifact) => (
+                    <Stack
+                      key={artifact.id}
+                      direction="row"
+                      spacing={1.5}
+                      sx={{
+                        alignItems: 'center',
+                        px: 1.5,
+                        py: 1,
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        borderRadius: 1.25,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, width: 72 }}>
+                        {t(`swPackages.os.${artifact.os}`, { defaultValue: artifact.os })}
+                      </Typography>
+                      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', width: 72 }}>
+                        {artifact.file_size_bytes == null
+                          ? '—'
+                          : formatFileSize(artifact.file_size_bytes)}
+                      </Typography>
+                      <Typography
+                        noWrap
+                        sx={{ fontSize: 11, fontFamily: 'monospace', color: 'text.disabled' }}
+                      >
+                        {artifact.package_hash.slice(0, 16)}…
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
+
+              <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 2.5, mb: 1.25 }}>
+                <Typography variant="subtitle2">{t('swPackages.detail.familyTitle')}</Typography>
               </Stack>
               {family === null ? (
                 <Typography variant="body2" color="text.secondary">
@@ -252,35 +344,36 @@ export default function SwPackagesView() {
                 </Typography>
               ) : (
                 <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
-                  {family.map((pkg) => (
+                  {family.map((release) => (
                     <Stack
-                      key={pkg.id}
+                      key={release.id}
                       spacing={0.4}
                       sx={{
                         width: 150,
                         px: 1.5,
                         py: 1.25,
                         border: '1px solid',
-                        borderColor: pkg.id === selected.id ? 'primary.main' : 'divider',
+                        borderColor: release.id === selected.id ? 'primary.main' : 'divider',
                         borderRadius: 1.25,
                       }}
                     >
-                      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{pkg.version}</Typography>
-                      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
-                        {new Date(pkg.created_at).toLocaleDateString(i18n.language)}
+                      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>
+                        {release.version}
                       </Typography>
-                      <Typography
-                        noWrap
-                        sx={{ fontSize: 10.5, fontFamily: 'monospace', color: 'text.disabled' }}
-                      >
-                        {pkg.package_hash.slice(0, 8)}…
+                      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                        {new Date(release.created_at).toLocaleDateString(i18n.language)}
+                      </Typography>
+                      <Typography noWrap sx={{ fontSize: 10.5, color: 'text.disabled' }}>
+                        {parseOsList(release.os_list)
+                          .map((os) => t(`swPackages.os.${os}`, { defaultValue: os }))
+                          .join(' · ')}
                       </Typography>
                     </Stack>
                   ))}
                 </Stack>
               )}
-              {/* 배포 인스턴스(서버·로봇별 설치 현황)는 ui_spec §3.1.1 이 MS-008
-                  Agent 연계 시점으로 명시 이월했다 — 계약에 배포 레코드가 없다. */}
+              {/* 설치본(3층) 화면은 TASK-160 슬라이스 2 소관이다 — 계약은 0029/0031
+                  에 이미 서 있고, 여기서는 아직 읽지 않는다. */}
               <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 2.5 }}>
                 {t('swPackages.detail.deploymentsDeferred')}
               </Typography>
@@ -298,7 +391,7 @@ export default function SwPackagesView() {
 
       <ConfirmDeleteDialog
         open={deleting !== null}
-        targetName={deleting ? `${deleting.name} ${deleting.version}` : ''}
+        targetName={deleting ? `${deleting.package_name} ${deleting.version}` : ''}
         onConfirm={() => {
           if (!deleting) return;
           setRemoving(true);

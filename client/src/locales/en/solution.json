@@ -233,7 +233,8 @@
       "target": "Target device type",
       "hash": "SHA-256",
       "size": "Size",
-      "createdAt": "Registered"
+      "createdAt": "Registered",
+      "os": "OS"
     },
     "targets": {
       "server": "Server",
@@ -246,11 +247,8 @@
     "filterPlaceholder": "Search by name…",
     "upload": {
       "title": "Register SW package",
-      "name": "Name",
-      "nameHelp": "Package identifier — unique within the target device type",
       "version": "Version",
       "versionHelp": "Semantic version format",
-      "target": "Target device type",
       "file": "Package file",
       "dropTitle": "Drag a file here or click to select",
       "dropSub": ".bin, .tar.gz, .zip",
@@ -266,7 +264,11 @@
       "failCaption": "Check the signature value and register again. Your input is kept.",
       "successTitle": "Package registered",
       "verifiedChip": "Signature verified",
-      "errorTitle": "Registration failed"
+      "errorTitle": "Registration failed",
+      "series": "Series",
+      "seriesHelp": "Releases are registered under a series — create the series first if it does not exist yet",
+      "os": "OS",
+      "osHelp": "Upload each OS build of the same version separately"
     },
     "validation": {
       "required": "This field is required",
@@ -284,7 +286,13 @@
       "description": "Description",
       "compatibility": "Compatibility",
       "endpoint": "MES/WMS endpoint",
-      "certification": "Certification"
+      "certification": "Certification",
+      "artifactsTitle": "Builds by OS"
+    },
+    "os": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
     }
   },
   "users": {

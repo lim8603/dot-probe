@@ -122,10 +122,11 @@ export interface components {
         };
         DeployRequest: {
             /**
-             * @description Device type the package is deployed to; must match the package's
-             *     `target_device_type` (S-SOL-05 compatibility check).
+             * @description 어느 OS 빌드를 내보내려는가. **호환성 축이 여기로 옮겨왔다** — 옛 검사는
+             *     `target_device_type` 을 봤는데 그것은 부르는 쪽의 자기신고였고, 실제로 설치를
+             *     가르는 것은 *"그 호스트 OS 의 빌드가 있는가"* 다 (S-SOL-05 재정렬, Master #145).
              */
-            target_device_type: components["schemas"]["TargetDeviceType"];
+            os: components["schemas"]["ReleaseOs"];
         };
         Equipment: {
             /**
@@ -506,6 +507,11 @@ export interface components {
             /** @description Entity key the console maps to a localized label. */
             entity: string;
         };
+        /**
+         * @description 빌드가 나온 OS. 자유 텍스트면 오타가 **아무 설치도 고를 수 없는 빌드**를 만든다.
+         * @enum {string}
+         */
+        ReleaseOs: "linux" | "windows" | "macos";
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -660,6 +666,11 @@ export interface components {
         };
         /** @description 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1. */
         SwInstance: {
+            /**
+             * Format: uuid
+             * @description ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
+             */
+            artifact_id: string;
             /** Format: date-time */
             created_at: string;
             /**
@@ -684,11 +695,19 @@ export interface components {
             organization_id?: string | null;
             /** @description 조직 이름(라벨이 붙어 있을 때만). */
             organization_name?: string | null;
-            /** @description ① 계열 이름 — 실체화 전까지는 릴리즈가 들고 있는 문자열이 곧 계열이다. */
+            /** @description 호스트 OS — 정확히는 **깔린 빌드의 OS** 다. */
+            os: string;
+            /** @description 그 빌드의 SHA-256. *"도는 것이 원장이 말하는 그 바이트인가"* 를 물을 때. */
+            package_hash: string;
+            /**
+             * Format: uuid
+             * @description ① 계열.
+             */
+            package_id: string;
             package_name: string;
             /**
              * Format: uuid
-             * @description ② 릴리즈(현행 `sw_packages`) 참조.
+             * @description ② 그 빌드가 속한 버전.
              */
             release_id: string;
             release_version: string;
@@ -702,6 +721,7 @@ export interface components {
             robot_serial_number?: string | null;
             source: string;
             state: string;
+            /** @description 계열이 든 배포 대상 **라벨**(TASK-160 §D3) — 설치를 막지 않는다. */
             target_device_type: string;
             /** Format: date-time */
             updated_at: string;
@@ -712,6 +732,8 @@ export interface components {
          *     조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.
          */
         SwInstanceRow: {
+            /** Format: uuid */
+            artifact_id: string;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -727,26 +749,97 @@ export interface components {
             /** Format: uuid */
             organization_id?: string | null;
             /** Format: uuid */
-            release_id: string;
-            /** Format: uuid */
             robot_instance_id?: string | null;
             source: string;
             state: string;
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description 목록 행 — 뷰 `sw_packages_list` 의 컬럼과 1:1. */
         SwPackage: {
+            /** Format: date-time */
+            created_at: string;
+            description?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            instance_count: number;
+            /**
+             * @description **등록 시각 기준**의 최신 버전. 시맨틱 정렬이 아니다 — DB 문자열 정렬은
+             *     `1.10.0 < 1.9.0` 이라 거짓말을 한다(0031 주석).
+             */
+            latest_version?: string | null;
+            /** @description 계열 이름 = 모델. 유일하다. */
+            name: string;
+            /** Format: int64 */
+            release_count: number;
+            /** @description 배포 대상 **라벨**(D3) — 설치를 막지 않는다. */
+            target_device_type: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 `RETURNING *` 가 파생 컬럼을
+         *     못 준다). 형태가 갈리는 것이 싫지만 대안은 쓰기마다 조회를 한 번 더 도는 것이라
+         *     **왕복 하나를 줄이는 쪽**을 택했다(`sw_instances` 와 같은 관용구).
+         */
+        SwPackageRow: {
+            /** Format: date-time */
+            created_at: string;
+            description?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            target_device_type: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description 목록 행 — 뷰 `sw_releases_list` 의 컬럼과 1:1. */
+        SwRelease: {
+            /** Format: int64 */
+            artifact_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `"linux,windows"` — OS 이름을 쉼표로 잇는다. 화면이 아이콘으로 편다. */
+            os_list: string;
+            /** Format: uuid */
+            package_id: string;
+            package_name: string;
+            /** @description 계열에서 상속. 릴리즈가 따로 들지 않는다. */
+            target_device_type: string;
+            /** Format: int64 */
+            total_size_bytes: number;
+            version: string;
+        };
+        /** @description OS 하나의 빌드. **설치본이 실제로 가리키는 것이 이것**이다(D2). */
+        SwReleaseArtifact: {
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
             file_size_bytes?: number | null;
             /** Format: uuid */
             id: string;
-            name: string;
+            os: string;
             package_hash: string;
+            /** Format: uuid */
+            release_id: string;
             signature: string;
             storage_path: string;
-            target_device_type: string;
+        };
+        /** @description 상세 — 목록 행 + 그 버전이 들고 있는 빌드 전부. */
+        SwReleaseDetail: components["schemas"]["SwRelease"] & {
+            artifacts: components["schemas"]["SwReleaseArtifact"][];
+        };
+        /** @description 기반 테이블 행 — 쓰기 응답의 뼈대. */
+        SwReleaseRow: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            package_id: string;
             version: string;
         };
         /** @description What one reconciliation did, for the operator who asked for it. */
@@ -776,12 +869,9 @@ export interface components {
             reservations: number;
         };
         /**
-         * @description Deployable device-type target. The S-SOL-05 deploy compatibility check is a
-         *     plain string match, so a free-text typo at upload would mint a package no
-         *     deploy can ever match — upload and deploy both validate against this closed
-         *     enum (#089 Sage / TASK-154 ④). It is exposed in the `OpenAPI` schema so the
-         *     client derives its options from `generated.ts` instead of keeping a
-         *     hand-written mirror (#102 Sage).
+         * @description 배포 대상 라벨. 자유 텍스트로 두면 오타가 계열을 갈라 놓으므로 닫힌 enum 으로
+         *     받는다(#089 Sage / TASK-154 ④). `OpenAPI` 스키마로 나가므로 클라이언트는
+         *     `generated.ts` 에서 선택지를 얻고 손으로 베낀 거울을 두지 않는다(#102 Sage).
          * @enum {string}
          */
         TargetDeviceType: "server" | "robot_controller" | "charger_fw";
@@ -974,6 +1064,12 @@ export interface components {
         UpsertSwInstance: {
             /**
              * Format: uuid
+             * @description 어느 **빌드**(계열 × 버전 × OS)가 깔렸는가. 릴리즈가 아니라 아티팩트를 받는
+             *     이유는 §D2 — 호스트에 깔린 것은 OS 빌드 하나다.
+             */
+            artifact_id: string;
+            /**
+             * Format: uuid
              * @description 설비 쪽 결속. 로봇과 **동시에는 못 든다**.
              */
             equipment_id?: string | null;
@@ -990,17 +1086,17 @@ export interface components {
             organization_id?: string | null;
             /**
              * Format: uuid
-             * @description 어느 릴리즈(모델 × 버전)가 깔렸는가.
-             */
-            release_id: string;
-            /**
-             * Format: uuid
              * @description **이 설치본이 어느 로봇인가** (TASK-065 §결정 1·3). 입력 시점은 **설치할
              *     때**다 — 승인 때는 무엇을 깔지 아직 모른다.
              */
             robot_instance_id?: string | null;
             source?: string;
             state?: string;
+        };
+        UpsertSwPackage: {
+            description?: string | null;
+            name: string;
+            target_device_type: components["schemas"]["TargetDeviceType"];
         };
         User: {
             /** Format: date-time */

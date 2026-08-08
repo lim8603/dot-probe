@@ -19,6 +19,22 @@ export const SW_TARGET_DEVICE_TYPES = Object.keys(ALL_TARGETS) as [
   ...SwTargetDeviceType[],
 ];
 
+/** 릴리즈 빌드의 OS — 서버 OpenAPI enum(`ReleaseOs`)이 SSOT (0031). */
+export type SwReleaseOs = components['schemas']['ReleaseOs'];
+
+// 같은 전수성 규율. 서버가 OS 를 늘리면 여기서 컴파일이 깨진다.
+const ALL_OS: Record<SwReleaseOs, true> = {
+  linux: true,
+  windows: true,
+  macos: true,
+};
+export const SW_RELEASE_OS = Object.keys(ALL_OS) as [SwReleaseOs, ...SwReleaseOs[]];
+
+/** `os_list`(`"linux,windows"`)를 화면이 쓰는 배열로 편다. 빈 문자열이면 빈 배열. */
+export function parseOsList(osList: string): string[] {
+  return osList ? osList.split(',') : [];
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
