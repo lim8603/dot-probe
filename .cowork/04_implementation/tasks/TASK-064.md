@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 (AGT-001~009 · BR-AGT-01~03) |
 | 담당 | Forge |
-| 상태 | **In Progress — ① Done (#142, a+b) · ②-a Done (#143)** · 다음 = ②-b(헬스 집약 + Solution 인바운드) |
+| 상태 | **In Progress — ① Done (#142, a+b) · ② Done (#143, a+b)** · 다음 = **③ 두 국면**(`Stage`/`Install` · TASK-149 서명 · TASK-065 개체 결속과 한 몸) |
 | 의존 | TASK-002, TASK-014, TASK-100, **TASK-159 Done** · 실질 선행 = **TASK-149**(서명 발급) |
 | 근거 문서 | **ADR-048**(두 채널·두 국면·대리인) · **ADR-047**(발견·빌드 서명 키) · **ADR-046**(3층·권한 rung) · ADR-041(TLS·mTLS) · INT-006 |
 
@@ -134,7 +134,7 @@ tonic · mDNS · 프로세스 기동만 feature 뒤로 간다(`servers/order-sim
 | **①-a** | ✅ **Done (#142)** — UDP 발견 → 후보 → 승인 → 원장 | 진짜 agent 를 띄워 스캔하면 후보로 뜨고, **승인 전에는 원장에 행이 없으며**, 승인하면 `source='Discovered'` 행이 선다 (통합 3건) |
 | **①-b** | ✅ **Done (#142)** — mDNS 광고·브라우즈, 두 갈래 병렬 + 합병 | UDP 를 **아무도 없는 대역**(RFC 5737)으로 쏜 채 스캔해도 mDNS 로만 보이는 호스트가 후보로 선다 |
 | **②-a** | ✅ **Done (#143)** — 아래 축 계약 + supervise. `managed_sw.proto` 공개 · order-sim 이 첫 관리 대상 SW | agent 가 기동·정지하고 `QuerySafety` **거부를 존중한다**. 실기동 3프로세스로 확인 |
-| **②-b** | **헬스 축** — `health.rs` 집약 · `agent.proto` 보고 서비스 · **Solution 인바운드 gRPC**(별도 포트 + mTLS) | agent 헬스가 Solution 원장에 흐른다 |
+| **②-b** | ✅ **Done (#143)** — 헬스 축. `health.rs` 집약 · `AgentReportingService` · **Solution 인바운드 gRPC**(47420, 별도 포트) · **한 틱이 두 방향** | agent 헬스가 Solution 원장에 흐른다. **4프로세스 실기동에서 `Unreachable` → `Running` 이 원장에 반영됐다** |
 | **③** | **두 국면 + 매니페스트 + 서명 재검증** (TASK-149 동반) | `Stage` 후 `Install` 로 설치·기동·`Alive` 확인, 실패 시 롤백 |
 | **④** | **오더 축 결선** — Fleet 안전 판정 · 배차 보류 · `Fleet→Solution` | 주문 하나로 여러 대가 순차 업데이트된다 |
 
@@ -267,6 +267,42 @@ gRPC**(별도 포트 + mTLS). `PushHostHealth` 는 계약과 order-sim 쪽 구�
 〔이월 후보 — Master 아이디어 #143〕 **agent 를 도커 이미지로 만들어 시뮬레이터마다
 붙이는 형상**(주문 시뮬 + agent, 로봇 시뮬 + agent). 실호스트 없이 다호스트 발견·설치를
 시험할 수 있다. **별도 논의 예정**(Master: *"이건 나중에 따로 이야기해보자"*).
+
+---
+
+## 슬라이스 ②-b 실행 기록 (#143)
+
+**선 것** — `agent.proto` 에 **`AgentReportingService`**(client-streaming) · agent
+`health.rs`(집약, 순수) + `reporting.rs`(루프) · **Solution `agent_reporting.rs`**
++ 인바운드 gRPC(47420) — **이 리포에서 Solution 이 서버가 되는 첫 자리**.
+
+**설계 판단 4건**
+
+| | 무엇 |
+|---|---|
+| ⓐ | **한 틱이 두 방향을 다 쓴다.** 호스트를 한 번 읽어 위로 보고하고 아래로 민다. 두 번 읽지 않는 이유는 비용이 아니라 **일관성** — 따로 읽으면 올라간 숫자와 내려간 숫자가 다른 순간이 생기고 대조하는 사람이 없는 결함을 본다 |
+| ⓑ | **degraded 는 위로만 간다.** 위로는 *"연락은 되는데 관측이 고장 났다"* 가 정보지만, 아래로는 **침묵보다 나쁘다** — 0 을 받은 관리 대상은 호스트가 한가하다고 읽고 더 받아들인다 |
+| ⓒ | **주기는 agent 가 정한다.** 아래 축 `HostHealthAck` 은 주기를 되돌려 주는데(벤더는 자기 부하를 안다) 위 축 `HealthAck` 은 안 한다 — Solution 은 이 agent 가 얼마나 자주 말해야 하는지를 agent 보다 잘 알지 못한다 |
+| ⓓ | **`last_seen_at` 은 그 호스트의 모든 행, `state` 는 이름을 댄 행만.** 안 댄 것은 `Unknown` 으로 남는다 — *"연락은 되는데 이 설치본은 모른다"* 가 실제 상태다 |
+
+**형상이 하나 강제됐다** — `SysinfoBackend` 가 **`Send` 가 아니다**(플랫폼 핸들).
+그래서 샘플러를 **전용 OS 스레드**에 세우고 `watch` 로 최신 값만 넘긴다. 제약이
+오히려 옳은 형상이었다: 표본 추출은 블로킹이고 보고는 비동기이며, 큐였다면 느린
+샘플러 뒤로 **지난 순간의 CPU** 가 밀려 흐른다.
+
+**중복 하나를 없앴다** — `GetStatus` 와 헬스 프레임이 `managed_snapshot()` **하나**에서
+나온다. 두 경로가 같은 것을 말해야 하는데 갈라 두면 언젠가 한쪽만 고쳐진다.
+
+**검증** — agent **32 + 통합 7** · 워크스페이스 clippy `-D warnings` 0 · fmt 0.
+**실기동 4프로세스**(solution + fleet + order-sim + agent, 3초 주기):
+`sw_instances` 행이 `Unknown` → **`Unreachable`**(order-sim 이 Fleet 부재로 죽어
+`Alive` 무응답) → fleet·order-sim 기동 후 **`Running`** 으로 뒤집혔고 `last_seen_at`
+이 매 틱 갱신됐다. **원장까지 관통 확인.**
+
+⚠ **직접 관측하지 못한 것 1건** — 아래로 가는 `PushHostHealth` 는 order-sim 이
+**압박 상황에서만 로그를 낸다.** 건강한 호스트에서는 남는 자국이 없어 전달을 눈으로
+못 봤다(매핑·`should_push_down` 은 단위 테스트가 덮는다). 슬라이스 ③ 에서 수신 카운터를
+붙일 때 함께 본다.
 
 ---
 
