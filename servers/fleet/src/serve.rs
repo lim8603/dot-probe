@@ -1742,11 +1742,11 @@ pub async fn serve(
 mod order_stream_tests {
     use super::*;
     use futures_util::StreamExt;
-    use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport};
+    use probe_host_interface::{HostInterfacePort, HostOrderState, HostSystem, OrderStatusReport};
     use uuid::Uuid;
 
     fn service() -> (crate::host_queue::QueuedHost, OrderGrpc) {
-        let host = crate::host_queue::QueuedHost::new("test-host");
+        let host = crate::host_queue::QueuedHost::new("test-host", HostSystem::Simulator);
         let service = OrderGrpc { host: host.clone() };
         (host, service)
     }

@@ -54,6 +54,7 @@ use probe_fleet_server::serve::{ServerCommand, serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::ws_auth::WsAuth;
+use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
