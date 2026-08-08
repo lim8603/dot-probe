@@ -38,6 +38,13 @@ required-features = ["test-support"]
 name = "solution-openapi"
 path = "src/bin/openapi.rs"
 
+# 서명을 **만드는** 쪽 (TASK-149). 서버가 아니라 도구지만 같은 크레이트에 두는
+# 이유는 키 형식과 서명 대상을 **검증하는 쪽과 한 파일 거리**에 두기 위해서다 —
+# 갈라 두면 언젠가 한쪽만 바뀐다.
+[[bin]]
+name = "solution-sign-package"
+path = "src/bin/sign_package.rs"
+
 [features]
 # Test-only forced deletion (#113, 이월 A3) — see `src/test_support.rs`.
 #
@@ -69,6 +76,9 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 ed25519-dalek = { workspace = true }
+# `solution-sign-package` 의 키 생성에만 쓴다 (TASK-149) — OS 엔트로피(`OsRng`).
+# 트리에 새로 드는 크레이트는 없다(bcrypt·sqlx 가 이미 끌고 있다).
+rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 jsonwebtoken = { workspace = true }
@@ -89,6 +99,8 @@ probe-proto = { path = "../../proto/probe-proto" }
 # 인바운드 헬스 스트림을 소비한다 (TASK-064 ②-b) — tonic 의 `Streaming` 은
 # `Stream` 이라 어댑터가 필요하다.
 futures-util = { workspace = true }
+# 릴리즈 바이트를 청크로 흘린다 (TASK-064 ③-a) — mpsc 를 서버 스트림으로.
+tokio-stream = { workspace = true }
 # The agent discovery payload rides UDP, not gRPC, so this edge encodes and
 # decodes the protobuf itself (TASK-064 ①).
 prost = { workspace = true }

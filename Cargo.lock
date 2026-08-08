@@ -2143,7 +2143,10 @@ dependencies = [
 name = "probe-agent-server"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "ed25519-dalek",
  "futures-util",
+ "hex",
  "mdns-sd",
  "probe-order-sim-server",
  "probe-proto",
@@ -2152,6 +2155,7 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "thiserror",
  "tokio",
@@ -2595,6 +2599,7 @@ dependencies = [
  "probe-tls",
  "probe-world",
  "prost",
+ "rand 0.8.5",
  "serde",
  "serde_json",
  "sha2",
@@ -2602,6 +2607,7 @@ dependencies = [
  "thiserror",
  "tiny-skia",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tower",
  "tracing",
