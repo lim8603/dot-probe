@@ -146,7 +146,10 @@ fn linger_entry(
 fn agent_with(entries: Vec<ManagedEntry>) -> AgentControl {
     let registry = Registry::from_entries(entries, Path::new("test")).expect("registry");
     let identity = AgentIdentity::new(Uuid::new_v4(), "test-host".to_owned(), 47412);
-    AgentControl::new(identity, Supervisor::new(registry))
+    // 데이터 디렉터리는 **설치가 원장을 되쓸 곳**이다(③-b). 이 스위트는 설치를
+    // 시키지 않으므로 임시 폴더면 충분하고, 그래서 아무것도 쓰이지 않는다.
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-lower-axis-{}", Uuid::new_v4()));
+    AgentControl::new(identity, Supervisor::new(registry, &data_dir))
 }
 
 async fn control(agent: &AgentControl, package: &str, verb: pb::ControlVerb) -> pb::ControlAck {
