@@ -27,6 +27,15 @@ pub mod agent {
     tonic::include_proto!("probe.agent");
 }
 
+/// `ManagedSoftwareService` — the agent's lower axis (ADR-048 §5).
+///
+/// The public contract a managed-software vendor implements. It is a separate
+/// package because it is a separate audience: `probe.agent` is our internal
+/// remote-command surface, this one travels out of the building.
+pub mod managedsw {
+    tonic::include_proto!("probe.managedsw");
+}
+
 /// `OrderService` — order submission and status tracking.
 pub mod order {
     tonic::include_proto!("probe.order");
