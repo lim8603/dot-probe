@@ -24,9 +24,9 @@
 //!
 //! # 슬라이스
 //!
-//! 서 있는 것은 **①(발견 → 후보 → 승인 → 원장)** 과 **②-a(아래 축 3 RPC +
-//! 기동·정지)** 다. 두 국면(`Stage`/`Install`)은 ③, 오더 축 결선은 ④ — 상세는
-//! `.cowork/04_implementation/tasks/TASK-064.md`.
+//! 서 있는 것은 **①(발견 → 후보 → 승인 → 원장)** · **②(아래 축 3 RPC · 기동·정지 ·
+//! 헬스)** · **③-a(전송 국면 — 받아 두고 검증까지)** 다. 설치 국면은 ③-b, 오더 축
+//! 결선은 ④ — 상세는 `.cowork/04_implementation/tasks/TASK-064.md`.
 
 #![deny(missing_docs)]
 
@@ -36,7 +36,9 @@ pub mod identity;
 pub mod peers;
 #[cfg(feature = "serve")]
 pub mod reporting;
+pub mod store;
 pub mod supervise;
+pub mod trust;
 
 #[cfg(feature = "serve")]
 pub mod control;
@@ -44,6 +46,8 @@ pub mod control;
 pub mod mdns;
 #[cfg(feature = "serve")]
 pub mod net;
+#[cfg(feature = "serve")]
+pub mod stage;
 
 /// 발견 페이로드의 계약 버전.
 ///

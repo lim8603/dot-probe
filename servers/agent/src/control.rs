@@ -23,7 +23,24 @@ use crate::identity::AgentIdentity;
 use crate::net::announcement_to_proto;
 use crate::peers::client::PeerClient;
 use crate::peers::safety::{PeerAnswer, SafetyDecision, SafetyIntent, decide};
+use crate::stage;
+use crate::store::ReleaseStore;
 use crate::supervise::{SoftwareState, Supervisor};
+use crate::trust::TrustedKeys;
+
+/// 전송 국면이 바이트를 당겨 올 곳과, 그것을 믿을 근거.
+///
+/// 함께 묶는 이유 — **주소만 있고 키가 없으면 받아만 두고 아무것도 못 하고**,
+/// 키만 있고 주소가 없으면 받을 곳이 없다. 둘 중 하나가 빠진 상태를 표현할 수
+/// 없게 두면 그 조합을 처리하는 코드가 필요 없다.
+pub struct StageContext {
+    /// 받아 둘 자리.
+    pub store: ReleaseStore,
+    /// 믿는 서명 키들 (회전 창).
+    pub keys: TrustedKeys,
+    /// Solution 의 `ReleaseDeliveryService` 주소. 헬스 보고와 **같은 표면**이다.
+    pub delivery_endpoint: String,
+}
 
 /// 이 호스트의 제어 표면.
 pub struct AgentControl {
@@ -33,6 +50,11 @@ pub struct AgentControl {
     /// 관리 대상별 아래 축 손잡이. 원장에 `peer_port` 가 0 인 것은 **여기 없다**
     /// — 없는 것은 못 물어본 것이 아니라 물을 상대가 없는 것이다.
     peers: BTreeMap<String, PeerClient>,
+    /// 전송 국면의 재료. 없으면 `Stage` 는 **사유와 함께 거절한다** — 조용히
+    /// 성공한 척하는 것보다 낫다.
+    stage: Option<std::sync::Arc<StageContext>>,
+    /// 호스트 지표를 보는 창. 디스크 여유를 **받기 전에** 보려고 든다.
+    host: Option<tokio::sync::watch::Receiver<crate::health::HostIndicators>>,
 }
 
 impl AgentControl {
@@ -65,7 +87,36 @@ impl AgentControl {
             started: Instant::now(),
             supervisor,
             peers,
+            stage: None,
+            host: None,
         }
+    }
+
+    /// 전송 국면의 재료를 붙인다 (③-a).
+    ///
+    /// 옵션인 이유 — 통합 시험은 아래 축만 보는 것이 있고, 그때 Solution 주소도
+    /// 서명 키도 없다. 없으면 `Stage` 만 거절하고 나머지 표면은 그대로 선다.
+    #[must_use]
+    pub fn with_stage(mut self, context: StageContext) -> Self {
+        self.stage = Some(std::sync::Arc::new(context));
+        self
+    }
+
+    /// 호스트 지표 창을 붙인다. 디스크 여유 판정에 쓴다.
+    #[must_use]
+    pub fn with_host_indicators(
+        mut self,
+        host: tokio::sync::watch::Receiver<crate::health::HostIndicators>,
+    ) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// 지금 이 호스트의 남은 디스크. 관측이 고장 났으면 **모른다**(`None`) —
+    /// 0 으로 접으면 멀쩡한 호스트가 전부 거절당한다.
+    fn free_disk_bytes(&self) -> Option<u64> {
+        let host = self.host.as_ref()?.borrow().clone();
+        host.is_usable().then_some(host.disk_free_bytes)
     }
 
     /// 이 표면이 들고 있는 감독자.
@@ -121,8 +172,14 @@ impl AgentControl {
                 package_name: entry.package_name.clone(),
                 version: entry.version.clone(),
                 state: state_to_proto(state) as i32,
-                // 받아만 둔 릴리즈는 `Stage` 가 서는 슬라이스 ③ 의 산출이다.
-                staged_version: String::new(),
+                // 받아만 두고 아직 안 깐 것 (③-a). **설치본의 버전과 다른 칸**이라
+                // 원장을 보는 사람이 *"받아는 놨는데 아직 안 깔았다"* 를 구별한다.
+                staged_version: self
+                    .stage
+                    .as_ref()
+                    .and_then(|ctx| ctx.store.latest_for(&entry.package_name))
+                    .map(|meta| meta.version)
+                    .unwrap_or_default(),
             });
         }
         managed
@@ -200,11 +257,49 @@ impl AgentControlService for AgentControl {
 
     type StageStream = ProgressStream<pb::TransferProgress>;
 
+    /// 전송 국면 (③-a) — **로봇을 세우지 않는다.**
+    ///
+    /// 받는 일은 오래 걸리므로 응답을 기다리게 하지 않고 **스트림을 먼저 돌려준
+    /// 뒤** 백그라운드에서 받는다. 부르는 쪽이 끊어도 받기는 계속된다 — 위임받은
+    /// 일이고, 다음에 물으면 `staged_version` 이 답한다 (ADR-048).
     async fn stage(
         &self,
-        _request: Request<pb::StageCommand>,
+        request: Request<pb::StageCommand>,
     ) -> Result<Response<Self::StageStream>, Status> {
-        Err(not_yet("Stage (the transfer phase)", "③"))
+        let command = request.into_inner();
+        let Some(context) = self.stage.clone() else {
+            return Err(Status::failed_precondition(
+                "this agent has no release store or trusted key configured — set OTA_PUBLIC_KEY \
+                 and PROBE_AGENT_REPORT_URL",
+            ));
+        };
+
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let agent_id = self.identity.agent_id.to_string();
+        let free = self.free_disk_bytes();
+        tokio::spawn(async move {
+            let release_id = command.release_id.trim().to_owned();
+            let result = stage::run(
+                &context.store,
+                &context.keys,
+                context.delivery_endpoint.clone(),
+                agent_id,
+                command,
+                free,
+                &tx,
+            )
+            .await;
+            if let Err(e) = result {
+                // 실패는 **스트림의 마지막 프레임**으로 나간다. `Status` 로 끊으면
+                // 그때까지의 진행이 함께 사라진다.
+                tracing::warn!(%release_id, error = %e, "agent: staging failed");
+                stage::report_failure(&tx, 0, 0, &e.to_string()).await;
+            }
+        });
+
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
     }
 
     type InstallStream = ProgressStream<pb::InstallProgress>;
