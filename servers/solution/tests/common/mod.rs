@@ -278,6 +278,7 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
         ota,
         auth: AuthConfig::for_tests(),
         maps: MapConfig::for_tests(map_storage_root()),
+        agents: probe_solution_server::entities::agent_discovery::CandidateStore::new(),
     });
     Some(Fixture { app, pool })
 }
@@ -484,6 +485,7 @@ async fn mint_token(tag: &str, role: &str) -> String {
         ota: OtaConfig::for_tests(std::env::temp_dir()),
         auth: AuthConfig::for_tests(),
         maps: MapConfig::for_tests(map_storage_root()),
+        agents: probe_solution_server::entities::agent_discovery::CandidateStore::new(),
     });
     let reply = request(
         &app,

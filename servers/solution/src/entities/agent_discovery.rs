@@ -1,0 +1,378 @@
+//! agent 발견 — **후보는 원장이 아니다** (ADR-047 §Decision 3, TASK-064 슬라이스 ①).
+//!
+//! 브로드캐스트에 답한 것이 우리 agent 라는 보장은 없다. 그래서 응답은 **후보**로만
+//! 서고, `sw_instances` 행이 되는 것은 **사람이 승인하는 순간**이다. 그 승인이
+//! 연결 신원의 첫 방벽이고, 서명은 *무엇이* 설치되는지는 증명해도 *누가 말하는지*는
+//! 증명하지 않기 때문에 이 관문이 필요하다.
+//!
+//! # 후보를 DB 에 두지 않는 이유
+//!
+//! 후보는 **관측**이지 사실이 아니다. 스캔할 때마다 달라지고, 방금 꺼진 호스트는
+//! 다음 스캔에 없다. 이것을 표로 만들면 *"원장에 있는데 아무도 승인한 적 없는 행"*
+//! 이 생기고, 그러면 원장이 답해야 할 질문(*"어느 조직에 무엇이 도는가"*)에
+//! 관측치가 섞인다. 프로세스 메모리에 두고, 승인된 것만 표로 간다.
+//!
+//! # 이 모듈이 `entities/` 에 있는 이유
+//!
+//! `authz_sweep` 의 인벤토리가 **`src/entities/` 아래의 라우트 선언만** 훑는다.
+//! 밖에 두면 새 변경 라우트가 등급 분류 없이 조용히 출하된다 — #142 가 고친 것이
+//! 정확히 *"검사가 그 자리에 도달하지 않는다"* 는 부류다. `map_imports` 도 같은
+//! 이유로 여기 산다(엔티티가 아니라 동작이다).
+//!
+//! ⚠ 그 인벤토리는 **소스 텍스트를 훑으므로 주석 속 라우트 표기도 잡는다.** 이
+//! 문단이 그 함정에 한 번 걸렸다 — 산문에서는 메서드 호출 형태를 쓰지 않는다.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use probe_proto::agent as pb;
+use prost::Message as _;
+use serde::{Deserialize, Serialize};
+use tokio::net::UdpSocket;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::auth::{AuthUser, require_sw_install};
+use crate::error::{ApiError, ApiResult};
+
+/// agent 가 발견 질의를 듣는 포트 (`probe-agent` 의 기본값과 같아야 한다).
+const ENV_PORT: &str = "PROBE_AGENT_DISCOVERY_PORT";
+/// 질의를 쏠 곳. 쉼표로 나눈 목록이며 기본은 제한 브로드캐스트.
+///
+/// 목록인 이유는 **브로드캐스트가 서브넷을 못 넘기 때문**이다(ADR-047 §1). 라우팅된
+/// 현장에서는 운영자가 대상을 적어 준다 — 그것이 mDNS 와 수동 등록 사이의 세 번째 길이다.
+const ENV_TARGETS: &str = "PROBE_AGENT_DISCOVERY_TARGETS";
+/// 응답을 모으는 창.
+const ENV_WINDOW_MS: &str = "PROBE_AGENT_DISCOVERY_WINDOW_MS";
+
+const DEFAULT_PORT: u16 = 47411;
+const DEFAULT_TARGETS: &str = "255.255.255.255";
+const DEFAULT_WINDOW_MS: u64 = 700;
+/// `probe-agent` 의 `MAX_DATAGRAM_BYTES` 와 같은 값.
+const MAX_DATAGRAM_BYTES: usize = 1200;
+/// 승인 직후 상태를 물을 때 기다리는 시간. 못 닿으면 행은 그대로 서고 상태만
+/// `Unreachable` 이 된다 — 승인은 사람이 한 결정이므로 네트워크가 취소하지 않는다.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 한 번의 스캔에서 답한 호스트 하나.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AgentCandidate {
+    /// 호스트에 영속하는 식별자 — 재시작해도 같다.
+    pub agent_id: String,
+    pub host_name: String,
+    /// **응답이 온 곳.** agent 가 주장한 값이 아니라 우리가 관측한 출처다.
+    pub host_address: String,
+    pub control_port: u16,
+    pub agent_version: String,
+    pub os: String,
+    pub protocol_version: u32,
+    pub discovered_at: DateTime<Utc>,
+    /// 이미 원장에 있는가 — 운영자가 같은 기계를 두 번 승인하지 않게.
+    pub already_registered: bool,
+}
+
+/// 마지막 스캔 결과. 프로세스 메모리에만 산다.
+#[derive(Debug, Default)]
+pub struct CandidateStore {
+    seen: RwLock<HashMap<String, AgentCandidate>>,
+}
+
+impl CandidateStore {
+    /// 빈 저장소.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn replace(&self, found: Vec<AgentCandidate>) {
+        let mut seen = self.seen.write().expect("candidate store poisoned");
+        seen.clear();
+        for c in found {
+            seen.insert(c.agent_id.clone(), c);
+        }
+    }
+
+    fn list(&self) -> Vec<AgentCandidate> {
+        let seen = self.seen.read().expect("candidate store poisoned");
+        let mut out: Vec<_> = seen.values().cloned().collect();
+        out.sort_by(|a, b| a.host_name.cmp(&b.host_name));
+        out
+    }
+
+    fn get(&self, agent_id: &str) -> Option<AgentCandidate> {
+        self.seen
+            .read()
+            .expect("candidate store poisoned")
+            .get(agent_id)
+            .cloned()
+    }
+}
+
+/// `/agent-discovery` 라우트.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/agent-discovery/scan", post(scan))
+        .route("/agent-discovery/candidates", get(list))
+        .route(
+            "/agent-discovery/candidates/{agent_id}/approve",
+            post(approve),
+        )
+}
+
+fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(fallback)
+}
+
+/// 스캔 요청 — 비우면 환경 기본값으로 돈다.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct ScanRequest {
+    /// 질의를 쏠 곳. **브로드캐스트는 서브넷을 못 넘으므로**(ADR-047 §1) 라우팅된
+    /// 현장에서는 운영자가 여기에 대상 서브넷을 적는다.
+    pub targets: Option<Vec<String>>,
+    /// 응답을 모으는 창(ms).
+    pub window_ms: Option<u64>,
+    /// agent 가 질의를 듣는 포트. 비우면 환경 기본값 — 현장이 기본 포트를 못 열어
+    /// agent 를 다른 포트에 세운 경우를 위해 요청으로도 받는다.
+    pub port: Option<u16>,
+}
+
+/// 요청과 환경에서 대상 목록을 정한다. **오타는 그 자리에서 돌려준다** — 조용히
+/// 건너뛰면 운영자는 "아무도 없다"와 "주소를 잘못 적었다"를 구별하지 못한다.
+fn resolve_targets(req: &ScanRequest) -> ApiResult<Vec<IpAddr>> {
+    let raw: Vec<String> = match &req.targets {
+        Some(list) if !list.is_empty() => list.clone(),
+        _ => std::env::var(ENV_TARGETS)
+            .unwrap_or_else(|_| DEFAULT_TARGETS.to_owned())
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect(),
+    };
+    if raw.is_empty() {
+        return Err(ApiError::Validation(format!(
+            "no discovery target: pass `targets` or set {ENV_TARGETS}"
+        )));
+    }
+    raw.iter()
+        .map(|t| {
+            t.parse::<IpAddr>()
+                .map_err(|_| ApiError::Validation(format!("`{t}` is not an IP address")))
+        })
+        .collect()
+}
+
+/// 서브넷에 질의를 쏘고 창이 닫힐 때까지 답을 모은다.
+///
+/// **모르는 프로토콜 버전은 조용히 버리지 않는다** — 안 보이는 호스트와 못 읽은
+/// 호스트는 운영자에게 전혀 다른 사건이라, 후보로 세우고 버전을 함께 보여 준다.
+async fn probe_subnet(
+    targets: &[IpAddr],
+    window: Duration,
+    port: u16,
+) -> Result<Vec<AgentCandidate>, String> {
+    let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
+        .await
+        .map_err(|e| format!("cannot open a discovery socket: {e}"))?;
+    socket
+        .set_broadcast(true)
+        .map_err(|e| format!("cannot enable broadcast: {e}"))?;
+
+    // 이번 라운드의 표식. 앞 라운드의 늦은 응답이 섞이면 이미 사라진 호스트가
+    // 후보로 남는다.
+    let nonce = Uuid::new_v4().to_string();
+    let payload = pb::AgentProbe {
+        protocol_version: 1,
+        nonce: nonce.clone(),
+    }
+    .encode_to_vec();
+
+    let mut sent = 0_usize;
+    for ip in targets {
+        match socket.send_to(&payload, SocketAddr::new(*ip, port)).await {
+            Ok(_) => sent += 1,
+            // 한 대상이 막혀 있다고 스캔 전체를 실패시키지 않는다 — 다른 대상은
+            // 답할 수 있고, 운영자가 보는 것은 "아무도 없다"가 아니라 "이만큼 있다"다.
+            Err(e) => tracing::warn!(target = %ip, error = %e, "discovery probe failed"),
+        }
+    }
+    if sent == 0 {
+        return Err("every discovery target refused the probe".to_owned());
+    }
+
+    let mut found: HashMap<String, AgentCandidate> = HashMap::new();
+    let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
+    let deadline = tokio::time::Instant::now() + window;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Ok((len, from))) = tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await
+        else {
+            break;
+        };
+        let Ok(reply) = pb::AgentAnnouncement::decode(&buf[..len]) else {
+            continue;
+        };
+        if reply.nonce != nonce || reply.agent_id.is_empty() {
+            continue;
+        }
+        let port = u16::try_from(reply.control_port).unwrap_or(0);
+        found.insert(
+            reply.agent_id.clone(),
+            AgentCandidate {
+                agent_id: reply.agent_id,
+                host_name: reply.host_name,
+                host_address: from.ip().to_string(),
+                control_port: port,
+                agent_version: reply.agent_version,
+                os: reply.os,
+                protocol_version: reply.protocol_version,
+                discovered_at: Utc::now(),
+                already_registered: false,
+            },
+        );
+    }
+    Ok(found.into_values().collect())
+}
+
+/// 원장에 이미 있는 호스트를 표시한다.
+async fn mark_registered(state: &AppState, found: &mut [AgentCandidate]) -> ApiResult<()> {
+    for c in found.iter_mut() {
+        let exists: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM sw_instances WHERE host_name = $1 AND source = 'Discovered' LIMIT 1",
+        )
+        .bind(&c.host_name)
+        .fetch_optional(&state.pool)
+        .await?;
+        c.already_registered = exists.is_some();
+    }
+    Ok(())
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/agent-discovery/scan", tag = "agent-discovery",
+    responses((status = 200, description = "Hosts that answered this round", body = [AgentCandidate]))
+)]
+async fn scan(
+    State(state): State<AppState>,
+    Json(req): Json<ScanRequest>,
+) -> ApiResult<Json<Vec<AgentCandidate>>> {
+    let targets = resolve_targets(&req)?;
+    let window = Duration::from_millis(
+        req.window_ms
+            .unwrap_or_else(|| env_or(ENV_WINDOW_MS, DEFAULT_WINDOW_MS)),
+    );
+    let port = req.port.unwrap_or_else(|| env_or(ENV_PORT, DEFAULT_PORT));
+    let mut found = probe_subnet(&targets, window, port)
+        .await
+        .map_err(ApiError::Internal)?;
+    mark_registered(&state, &mut found).await?;
+    state.agents.replace(found.clone());
+    Ok(Json(state.agents.list()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/agent-discovery/candidates", tag = "agent-discovery",
+    responses((status = 200, description = "The last scan's candidates", body = [AgentCandidate]))
+)]
+async fn list(State(state): State<AppState>) -> Json<Vec<AgentCandidate>> {
+    Json(state.agents.list())
+}
+
+/// 승인 요청 — 사람이 **어느 릴리즈인지**와 **어느 조직인지**를 함께 붙인다.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ApproveCandidate {
+    /// 이 호스트에 깔린 `probe-agent` 릴리즈. `probe-agent` 도 패키지 하나이므로
+    /// 카탈로그에 먼저 서 있어야 한다 (ADR-046 §Decision 4).
+    pub release_id: Uuid,
+    /// 조직 라벨 (ADR-030). 발견 직후에는 비어 있을 수 있다.
+    pub organization_id: Option<Uuid>,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/agent-discovery/candidates/{agent_id}/approve",
+    tag = "agent-discovery",
+    responses((status = 201, description = "The host is now on the ledger"))
+)]
+async fn approve(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(agent_id): Path<String>,
+    Json(body): Json<ApproveCandidate>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    // 원장 진입은 Administrator 급이 여는 문이다 (ADR-047 §Decision 3).
+    require_sw_install(&user)?;
+
+    let candidate = state
+        .agents
+        .get(&agent_id)
+        .ok_or_else(|| ApiError::NotFound)?;
+
+    // 승인 직후 물어본다 — 아무도 안 본 것을 `Running` 이라 적지 않는다.
+    let observed = observe_state(&candidate).await;
+
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances
+           (release_id, organization_id, host_name, host_address, source, state, installed_at)
+         VALUES ($1, $2, $3, $4, 'Discovered', $5, now())
+         RETURNING id",
+    )
+    .bind(body.release_id)
+    .bind(body.organization_id)
+    .bind(&candidate.host_name)
+    .bind(format!(
+        "{}:{}",
+        candidate.host_address, candidate.control_port
+    ))
+    .bind(observed)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "id": id,
+            "host_name": candidate.host_name,
+            "state": observed,
+            "source": "Discovered",
+        })),
+    ))
+}
+
+/// 제어 표면에 붙어 살아 있는지 본다. 못 닿으면 `Unreachable` — 승인은 사람의
+/// 결정이므로 네트워크가 그것을 취소하지 않는다.
+async fn observe_state(candidate: &AgentCandidate) -> &'static str {
+    let url = format!(
+        "http://{}:{}",
+        candidate.host_address, candidate.control_port
+    );
+    let Ok(endpoint) = probe_tls::grpc::endpoint(&url) else {
+        return "Unknown";
+    };
+    let Ok(channel) = endpoint.connect_timeout(STATUS_TIMEOUT).connect().await else {
+        return "Unreachable";
+    };
+    let mut client = pb::agent_control_service_client::AgentControlServiceClient::new(channel);
+    match client
+        .get_status(pb::GetStatusRequest { envelope: None })
+        .await
+    {
+        Ok(_) => "Running",
+        Err(e) => {
+            tracing::warn!(host = %candidate.host_name, error = %e, "agent did not answer GetStatus");
+            "Unreachable"
+        }
+    }
+}

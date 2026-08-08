@@ -18,6 +18,10 @@ pub struct AppState {
     pub auth: AuthConfig,
     /// Background source/tile asset storage (TASK-059B, ADR-028).
     pub maps: MapConfig,
+    /// The last agent discovery round (TASK-064). **Process memory, not a
+    /// table** — a candidate is an observation, and putting observations in the
+    /// ledger would answer *"which organization runs what"* with guesses.
+    pub agents: std::sync::Arc<entities::agent_discovery::CandidateStore>,
 }
 
 // Lets extractors that only need the auth policy (`ClientIp`) take it via
@@ -55,6 +59,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::job_templates::routes())
         .merge(entities::sw_packages::routes())
         .merge(entities::sw_instances::routes())
+        // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**라 같은 그룹에 둔다 —
+        // 승인은 핸들러가 `require_sw_install` 로 한 번 더 좁힌다 (ADR-047 §3).
+        .merge(entities::agent_discovery::routes())
         .merge(entities::work_instruction_packs::routes())
         .merge(entities::world_packs::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));

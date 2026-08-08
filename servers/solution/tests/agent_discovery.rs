@@ -1,0 +1,171 @@
+//! agent 발견 → 후보 → 승인 → 원장 (TASK-064 슬라이스 ①).
+//!
+//! **진짜 agent 를 세운다.** 손으로 만든 응답자를 쓰면 우리 디코더가 우리 인코더와
+//! 맞는다는 것만 증명되고, 두 크레이트가 갈라지는 순간을 못 잡는다.
+//!
+//! 스캔은 `127.0.0.1` 로 쏜다 — 브로드캐스트는 컨테이너·CI 에서 형상을 타서
+//! *"기능이 아니라 망을 시험하는"* 테스트가 된다. 유니캐스트는 같은 코드 경로를
+//! 지나면서 결정론적이다.
+
+use serde_json::json;
+use tokio::net::UdpSocket;
+use uuid::Uuid;
+
+use probe_agent_server::identity::AgentIdentity;
+use probe_agent_server::net::serve_discovery_on;
+
+mod common;
+use common::{Fixture, fixture, name, send};
+
+/// 릴리즈 한 줄 — `sw_instances.release_id` 가 물고 있다.
+async fn seed_release(fx: &Fixture) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO sw_packages
+            (name, version, target_device_type, package_hash, signature, storage_path)
+         VALUES ($1, '1.0.0', 'server', $2, 'sig', '/dev/null')
+         RETURNING id",
+    )
+    .bind(name("agent-rel"))
+    .bind(Uuid::new_v4().simple().to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release")
+}
+
+/// 빈 포트에서 진짜 발견 응답자를 띄우고, 그 포트를 돌려준다.
+async fn spawn_agent(host_name: &str) -> u16 {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind agent");
+    let port = socket.local_addr().expect("addr").port();
+    let identity = AgentIdentity::new(Uuid::new_v4(), host_name.to_owned(), 47412);
+    tokio::spawn(async move {
+        let _ = serve_discovery_on(socket, identity).await;
+    });
+    port
+}
+
+async fn scan(fx: &Fixture, port: u16) -> serde_json::Value {
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/agent-discovery/scan",
+        Some(json!({ "targets": ["127.0.0.1"], "window_ms": 400, "port": port })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "scan: {body}");
+    body
+}
+
+#[tokio::test]
+async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let host = name("host");
+    let port = spawn_agent(&host).await;
+
+    // ── 발견 ──
+    let found = scan(&fx, port).await;
+    let mine = found
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|c| c["host_name"] == host.as_str())
+        .unwrap_or_else(|| panic!("agent did not answer the probe: {found}"));
+    assert_eq!(mine["os"], std::env::consts::OS);
+    assert_eq!(
+        mine["host_address"], "127.0.0.1",
+        "주소는 응답자가 주장한 값이 아니라 우리가 관측한 출처여야 한다"
+    );
+    assert_eq!(mine["already_registered"], false);
+    let agent_id = mine["agent_id"].as_str().expect("agent_id").to_owned();
+
+    // ── 후보는 원장이 아니다 (ADR-047 §3) ──
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM sw_instances WHERE host_name = $1")
+        .bind(&host)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("count");
+    assert_eq!(rows, 0, "발견만으로 원장에 행이 서면 승인이 관문이 아니다");
+
+    // ── 승인 ──
+    let release_id = seed_release(&fx).await;
+    let (status, approved) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/agent-discovery/candidates/{agent_id}/approve"),
+        Some(json!({ "release_id": release_id })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::CREATED,
+        "approve: {approved}"
+    );
+
+    let (source, state, address): (String, String, Option<String>) =
+        sqlx::query_as("SELECT source, state, host_address FROM sw_instances WHERE host_name = $1")
+            .bind(&host)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("the approved host is on the ledger");
+    assert_eq!(source, "Discovered");
+    // 제어 표면은 이 스위트가 띄우지 않았으므로 닿지 않는다 — 그래도 행은 선다.
+    // 승인은 사람의 결정이고, 네트워크가 그것을 취소하지 않는다.
+    assert_eq!(state, "Unreachable");
+    assert_eq!(address.as_deref(), Some("127.0.0.1:47412"));
+
+    // ── 두 번 승인하지 않게 표시된다 ──
+    let again = scan(&fx, port).await;
+    let seen = again
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|c| c["host_name"] == host.as_str())
+        .expect("still answering");
+    assert_eq!(seen["already_registered"], true);
+}
+
+#[tokio::test]
+async fn an_unknown_candidate_cannot_be_approved() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let release_id = seed_release(&fx).await;
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!(
+            "/api/v1/agent-discovery/candidates/{}/approve",
+            Uuid::new_v4()
+        ),
+        Some(json!({ "release_id": release_id })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::NOT_FOUND,
+        "스캔에서 본 적 없는 것을 승인하면 원장이 관측 없이 커진다"
+    );
+}
+
+#[tokio::test]
+async fn a_target_that_is_not_an_address_is_reported_not_skipped() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/agent-discovery/scan",
+        Some(json!({ "targets": ["10.0.0.1", "typo-here"] })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        "조용히 건너뛰면 운영자가 「아무도 없다」와 「주소를 잘못 적었다」를 구별하지 못한다: {body}"
+    );
+}

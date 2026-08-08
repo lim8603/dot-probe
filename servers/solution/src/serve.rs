@@ -81,6 +81,7 @@ pub async fn run() -> anyhow::Result<()> {
         ota,
         auth,
         maps,
+        agents: crate::entities::agent_discovery::CandidateStore::new(),
     });
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)

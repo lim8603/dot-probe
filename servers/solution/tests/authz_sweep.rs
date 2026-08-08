@@ -185,6 +185,15 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/sw-instances", Tier::Administrator),
     ("PUT", "/sw-instances/{id}", Tier::Administrator),
     ("DELETE", "/sw-instances/{id}", Tier::Administrator),
+    // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**다 (ADR-047 §3). 스캔은
+    // 그룹의 Administrator rung 을 그대로 쓰고, 승인은 핸들러가 `require_sw_install`
+    // 로 한 번 더 좁힌다 — 같은 rung 이지만 안내 문구가 다르다(#130).
+    ("POST", "/agent-discovery/scan", Tier::Administrator),
+    (
+        "POST",
+        "/agent-discovery/candidates/{agent_id}/approve",
+        Tier::Administrator,
+    ),
     ("POST", "/sw-packages", Tier::Developer),
     ("DELETE", "/sw-packages/{id}", Tier::Developer),
     // deploy 는 카탈로그 조작이 아니라 설치 축이다 — 지금은 검증만 하지만
@@ -368,6 +377,15 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
             "release_id": Uuid::new_v4(),
             "host_name": "authz-sweep-none",
         })),
+        // 스캔은 게이트를 지나면 **성공해 버린다**(원장을 안 건드리므로 옳은
+        // 동작이다). 스윕의 "허용 역할도 성공하지 않는다" 규칙을 지키려면 게이트
+        // **뒤에서** 죽어야 하므로, 주소가 아닌 대상을 준다 → 422.
+        ("POST", "/agent-discovery/scan") => Some(json!({ "targets": ["not-an-address"] })),
+        // `release_id` 가 없으면 `Json` 추출기가 **게이트 앞에서** 422 를 내고,
+        // 그러면 스윕이 인가가 아니라 역직렬화를 재게 된다(`sw-instances` 와 같은 함정).
+        ("POST", "/agent-discovery/candidates/{agent_id}/approve") => {
+            Some(json!({ "release_id": Uuid::new_v4() }))
+        }
         ("DELETE", _) => None,
         _ => Some(json!({})),
     }

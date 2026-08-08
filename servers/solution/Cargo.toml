@@ -86,12 +86,19 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 # Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
 probe-proto = { path = "../../proto/probe-proto" }
+# The agent discovery payload rides UDP, not gRPC, so this edge encodes and
+# decodes the protobuf itself (TASK-064 ①).
+prost = { workspace = true }
 # `tls-ring` — mTLS client identity for the Fleet gRPC calls (ADR-041).
 tonic = { workspace = true, features = ["tls-ring"] }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
 
 [dev-dependencies]
+# The discovery loop is an integration between two crates, and a hand-rolled
+# responder in the test would only prove our decoder agrees with our encoder.
+# Standing the real agent up is what catches the two sides drifting (TASK-064 ①).
+probe-agent-server = { path = "../agent", features = ["serve"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 bcrypt = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
