@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-008 — In Progress**(#141 상태 정정) · MS-007 병행 — **#141**: 종속성 지도 **재개정**(소프트웨어 3층 · agent 축 · 조직 필터) + **ADR-046 Proposed**(인스턴스는 대장이 아니라 **원격 손** · **설치는 사람**) + **전체 재스케줄링**(TASK-159~165 신설 · 이월 B13 흡수 · B21 승격 · B40~B42 등재). **⛔ 워크스루는 보류** — 재개 신호는 Master 가 먼저. |
-| 마지막 갱신일 | 2026-08-06 (#141) |
-| 참조 세션 로그 | session_2026-08-06_001.md (#141) |
+| 활성 Milestone | **MS-008 — In Progress** · MS-007 병행 — **#142**: agent 정의 정렬(**대리인**) + **ADR-048 Proposed**(두 채널·두 국면·안전의 두 주인) + **권한 사다리 전면 정리**(실결함 3건) + **TASK-064 슬라이스 ① 완주**(발견 두 갈래 → 후보 → 승인 → 원장) + **TASK-166 신설**. **⛔ 워크스루는 보류** — 재개 신호는 Master 가 먼저. |
+| 마지막 갱신일 | 2026-08-08 (#142) |
+| 참조 세션 로그 | session_2026-08-08_001.md (#142) |
 
 ---
 
@@ -25,6 +25,8 @@
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · Live Rewind Done (#119) · **KPI/알람 스트립 Done (#122)** · 잔여 = 오더/미션 다이얼로그(계약 부재) · 복수 라이브(= Solution↔Fleet 라이프사이클, #122 실사) · WebRTC = project_state §이월 B11 | 없음 |
 | **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | MS-008 | **In Progress** — 슬라이스 ①~②-b2 + 시뮬레이션 작업 도메인(ADR-043, #135) Done · 잔여 = 발행 모드 B 확산(**B24-원안** 어휘 통일 동반) · **B21 환경 결함 주입**(예약 편집 표면이 전제를 채웠다) | 없음 |
+| **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — 슬라이스 ① Done (#142, a+b)** · `agent.proto` 재작성 · `servers/agent` 신설 · UDP+mDNS 두 갈래 → 후보 → 승인 → 원장. 다음 = **② 아래 축 3 RPC**(타사 계약). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) | 없음 |
+| **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | MS-005 | **Planned — #142 신설.** 결함 수정이지 신규 설계가 아니다 — `ManualControl` 이 `Nominal` 이라 **수동 키 로봇에 Fleet 이 배차한다** | TASK-064 ④의 선행 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | MS-011 | **In Progress** — ①~④ Done (#104) · **⑤ 분리 이월** | 첫 실어댑터 착수 전 |
 | ~~TASK-058E~~ | ~~솔루션 라이프사이클 뷰~~ | MS-007 | **Done (#092)** — ⚠ **#141 정정**: 이 표와 `project_state` 활성 표에만 `Planned` 로 남아 있었다. 원장은 `Done (#092, Sage Review 반영)`. #136 정정(⑨)이 잡은 것과 같은 클래스의 잔존 1건 → 다음 정리에서 퇴장 | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned — **⚠ 형태 재고(#136)**: ADR-043/TASK-158 이 *"Solution DB = 설정 SSOT + 스냅샷·해시 push"* 관용구를 실증했다. 새 포트 신설 vs **그 관용구의 두 번째 소비자** | TASK-052/087/016 |
@@ -42,9 +44,10 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#142** | 2026-08-08 | **agent 정의 정렬 + ADR-048 + 권한 사다리 정리 + TASK-064 슬라이스 ① 완주** — 브리핑 → 승인 → 구조 그림 → **Master 질의(agent 를 어떻게 이해하나)** → 답변 5건으로 설계 이동 → 물리 키 정정 → **권한 정리 지시** → ADR-048 → Mermaid 뷰어 지적 → ①-a → ①-b → 마감 | `proto/agent.proto`(재작성) · `servers/agent`(신설) · `entities/agent_discovery.rs`(신설) · `auth.rs`+`rbac.ts`(사다리) · `adrs/ADR-048_*.md`(신설) · ADR-046/047 정정 · `ui_spec` §7.1 · `tasks/TASK-064.md`(신설) · `communication_convention` · `.vscode/extensions.json` | **Done.** solution **184** · agent **12** · vitest **197** · probe-tests **66**(라이선스 2/2) · clippy 0 · fmt 0 · **실기동**(udp/47411·tcp/47412·udp/5353 바인드) · mDNS 왕복 **5회 연속**. **내 모델이 좁았다**(원격 손 ⊂ 코디네이터) · **권한 사다리가 코드에 없어 두 곳이 뒤집혀 있었다** · ADR-047 한 줄이 실측으로 뒤집힘. 커밋 **11건 푸시**. ⚠ mDNS 크로스 OS 미확인 |
 | **#141** | 2026-08-06 | **종속성 지도 재개정(거버넌스) + ADR-046 + 전체 재스케줄링** — 브리핑 → Master 지시(걷기 전에 거버넌스) → 지도 초안 + 실사 4건 → Master 결정 가·나·다 + 보강 2건 → 체크리스트 개정 → **워크스루 보류 지시** → ADR-046 → 원장 전수 재스케줄링 | `master_walkthrough_checklist.md` · `adrs/ADR-046_*.md`(신설) · `adr_registry` · `task_registry`(159~165 신설 + 064/065 갱신) · `milestone_registry`(MS-005·006·007·008) · `work_status_snapshot`(§1·§5·§6.1) · `project_state` · `my_state` | **진행 중.** 코드 변경 0(설계·문서 세션). 지도 실사가 **두 자리를 뒤집었다**(레이아웃은 이미 솔루션 안 · `sw_packages` 는 실은 릴리즈). Master 두 줄이 목적을 바꿨다 — **원격 운영**이 목적이고 **설치는 사람**. #140 「조직 상속」 폐기. **이월 원장 실종 발견**(B40·B41 이 어디에도 없었다) |
 | **#140** | 2026-08-05~06 | **워크스루 체크리스트 개정 + developer 좌석 + 로그인 9건 + 디자인 3건 종결 + 종속성 논의** — 브리핑 → Master ❌ 7건 접수 → 지도 실사(뒤집힘) → 지시 1~4 → 서버 4종 기동 + 빈 DB → 종속성 6+1건 결정 → 마감 | 체크리스트 · `lib.rs`/`serve.rs`/`tests/auth.rs` · `LoginPage.tsx` + 로케일 3 + E2E 3 · `icon-map.md`/`design-context.md`(캔버스 포함) · ADR-045 · 상태문서 | **Done.** **E2E 68/68** · solution auth **9/9**(첫부팅 테스트 신설 + **양성 대조**) · tsc 0 · lint 0 · vitest **195** · clippy 0 · fmt 0 · **브라우저 실측**(금지어 0 · 죽은 링크 0 · `developer` 로그인 착지). **지도가 틀려 있었다** — 시뮬은 승격 **앞**. **`SwPackage`→`SwRelease`→`SwInstance`** 3층 확정. 커밋 **7건 푸시** |
-| **#139** | 2026-08-05 | **디자인 회신 반영 + 어휘 전 화면 확대 + ADR-045 실행 + B41 절반 + 워크스루 계획** — 브리핑 → Master 지시(design-context 반영) → 캔버스 정본 회수 → 어휘 ⓐ 전 화면 → 역할 4종 확정 → **Master 지적(요청 없이 들어온 것 9건)** → 라이선스 실행 → 워크스루 체크리스트 → 마감 | `design-context`·`icon-map`·`AppShell.dc.html` · 로케일 ko 4 · 캐노니컬 16 · Rust 14 · TS 20 · E2E · LICENSE/NOTICE/COMMERCIAL-LICENSE/README · `dependency_licenses.rs` 신설 · `master_walkthrough_checklist.md` 신설 | **Done.** **E2E 68/68**(어휘가 전 화면을 훑었는데 spec 0건 수정 — 로케일에서 읽는다) · probe-tests **66** · tsc 0 · lint 0 · vitest **195** · clippy 0 · fmt 0 · 브라우저 5화면 금지어 0건 · **양성 대조 1건**. ADR-045 **4/6 완료** · 저작권자 `LIM SEUNG HYUN`(여권) · B41 Pretendard 종결 + 트립와이어. **미조치 9건**(로그인 화면) 방침 대기. 커밋 **17건 푸시 완료** |
+| — | — | 이전 세션(#139) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#142 마무리 하베스트 이관분` (R1 — 최근 3세션 = #142·#141·#140) | — | — |
 | — | — | 이전 세션(#138) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#141 마무리 하베스트 이관분` (R1 — 최근 3세션 = #141·#140·#139) | — | — |
 | ~~#138~~ | ~~2026-08-05~~ | ~~**#137 잔여 종결 + 아이콘 체계 단일화 + 라이선스 결정 + 채널 전환**~~ — 브리핑 → Master 지시 0번(잔여) → 아이콘 변형 통일 위임 → 라이선스 논의 → 디자인 회신 반영 → 마무리 | 시안 11/11 · `icons.ts` 배럴 · 대응표 19항 · ADR-045 · CI 정책 · `design-context.md` | **Done.** 배럴 밖 직접 임포트 **0건** · 글리프 12건 교체가 한 커밋 · 「가상 로봇」=`Navigation`(채움, 맵 마커와 동일 도형) · **ADR-045 Accepted**(AGPL+상용 이중 · 두 리포, 실행 1.0.0) · **CI 소진 실측**(759=실측분, 청구 ~2,031) · tsc 0 · lint 0 · vitest **195** · 육안 확인 · 커밋 24건 · 미푸시 0. ⚠ E2E 68 미실행(아이콘 변형만) |
 | **#137** | 2026-08-05 | **한국어 어휘 관통 + 시뮬레이션 라벨 확정** — 사이드바 라벨 하나에서 시작해 화면 문자열 축 전체로 | 화면 문자열 · 캐노니컬 · 소스 주석 · E2E spec | **Done.** 페이로드→운반물 · 장비→설비 · SW 패키지→소프트웨어 · SideNav = 가상 오더/로봇/환경(**접힘 시 라벨이 혼자 서야 한다**가 근거). 식별자·라우트·권한 키·i18n 키 **0건** 변경. B11 stale 정정 · B24 완결 · ia_map 파킹(#084~) 해소. tsc 0 · vitest 195 · **E2E 68/68** · 커밋 14건 |
