@@ -76,6 +76,7 @@ pub async fn run() -> anyhow::Result<()> {
     crate::entities::map_versions::sweep_staging(&maps).await;
     tokio::spawn(staging_janitor(maps.clone()));
 
+    let app_pool = pool.clone();
     let app = build_router(AppState {
         pool,
         ota,
@@ -83,6 +84,10 @@ pub async fn run() -> anyhow::Result<()> {
         maps,
         agents: crate::entities::agent_discovery::CandidateStore::new(),
     });
+
+    // agent 들이 헬스를 밀어 넣는 표면 (TASK-064 ②-b). axum 과 **다른 포트**다 —
+    // 근거는 `agent_reporting` 모듈 문서.
+    serve_agent_reporting(app_pool)?;
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
@@ -114,6 +119,59 @@ pub async fn run() -> anyhow::Result<()> {
     }
     .context("server error")?;
 
+    Ok(())
+}
+
+/// Open the inbound gRPC surface agents report health on (TASK-064 ②-b).
+///
+/// Spawned rather than awaited: the HTTP surface is what this process exists
+/// for, and a Solution that refuses to start because no agent could have
+/// connected yet would be worse than one that serves the console while the
+/// reporting port is down.
+///
+/// **Its own port, not axum's.** `SOLUTION_AGENT_GRPC_ADDR` overrides it. TLS
+/// follows ADR-041 exactly as the other edges do, and the missing-client-CA
+/// warning is loud here because this surface *writes the ledger*.
+fn serve_agent_reporting(pool: sqlx::PgPool) -> anyhow::Result<()> {
+    use probe_proto::agent::agent_reporting_service_server::AgentReportingServiceServer;
+
+    let addr = std::env::var("SOLUTION_AGENT_GRPC_ADDR")
+        .unwrap_or_else(|_| crate::agent_reporting::DEFAULT_REPORTING_ADDR.to_owned());
+    let socket: std::net::SocketAddr = addr
+        .parse()
+        .with_context(|| format!("SOLUTION_AGENT_GRPC_ADDR `{addr}`"))?;
+
+    let transport = probe_tls::server_transport()?;
+    let mut builder = tonic::transport::Server::builder();
+    if let probe_tls::ServerTransport::Tls(material) = &transport {
+        let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
+        let mut tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+        if let Some(ca) = &material.client_ca_pem {
+            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        } else {
+            tracing::warn!(
+                "agent reporting is served over TLS without {} — anything that trusts our CA \
+                 could write host state into the ledger. Set it to require client certificates.",
+                probe_tls::ENV_CLIENT_CA
+            );
+        }
+        builder = builder.tls_config(tls)?;
+    }
+    tracing::info!(
+        url = %format_args!("{}://{addr}", transport.http_scheme()),
+        "agent reporting (ReportHealth) listening"
+    );
+
+    let service = crate::agent_reporting::AgentReporting::new(pool);
+    tokio::spawn(async move {
+        if let Err(e) = builder
+            .add_service(AgentReportingServiceServer::new(service))
+            .serve(socket)
+            .await
+        {
+            tracing::error!(error = %e, "agent reporting surface stopped");
+        }
+    });
     Ok(())
 }
 

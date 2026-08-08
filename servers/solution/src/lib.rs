@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 
+pub mod agent_reporting;
 pub mod app;
 pub mod auth;
 pub mod cad;

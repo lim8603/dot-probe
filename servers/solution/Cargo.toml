@@ -86,6 +86,9 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 # Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
 probe-proto = { path = "../../proto/probe-proto" }
+# 인바운드 헬스 스트림을 소비한다 (TASK-064 ②-b) — tonic 의 `Streaming` 은
+# `Stream` 이라 어댑터가 필요하다.
+futures-util = { workspace = true }
 # The agent discovery payload rides UDP, not gRPC, so this edge encodes and
 # decodes the protobuf itself (TASK-064 ①).
 prost = { workspace = true }
