@@ -25,7 +25,9 @@
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · Live Rewind Done (#119) · **KPI/알람 스트립 Done (#122)** · 잔여 = 오더/미션 다이얼로그(계약 부재) · 복수 라이브(= Solution↔Fleet 라이프사이클, #122 실사) · WebRTC = project_state §이월 B11 | 없음 |
 | **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | MS-008 | **In Progress** — 슬라이스 ①~②-b2 + 시뮬레이션 작업 도메인(ADR-043, #135) Done · 잔여 = 발행 모드 B 확산(**B24-원안** 어휘 통일 동반) · **B21 환경 결함 주입**(예약 편집 표면이 전제를 채웠다) | 없음 |
-| **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — ① Done (#142) · ② Done (#143, a+b)** · **#143**: 아래 축 3 RPC(`managed_sw.proto` — import 0, 벤더가 받는 유일한 파일) + supervise + 헬스 축(Solution 인바운드 47420). 거부권 · `Alive` 승격 · 한 틱 두 방향. 4프로세스 실기동으로 원장 관통. 다음 = **③ 두 국면**(TASK-149·TASK-065 와 한 몸). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) | 없음 |
+| **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — ①·②·③ Done (#142·#143·#144) · ④ 남음** · **#144**: **두 국면 관통** — `ReleaseDeliveryService`(바이트는 당겨 온다) · `trust`/`store`/`stage` · **매니페스트가 릴리즈 안에**(Master, ADR-048 Amendment 1) · `install`(안전→재검증→해제→bat→기동→`Alive`→포인터) · **스스로 롤백** · TASK-149 서명 도구 · TASK-065 결속(0030). 실기동 4프로세스 관통 + 진짜 롤백 1회. 다음 = **④ 오더 축**(선행 = TASK-166). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) | 없음 |
+| **TASK-149** | **SW 패키지 서명 발급 도구 + 키 관리 절차** | MS-008 | **In Progress — 도구 Done (#144)** · `solution-sign-package`(keygen/sign/public/verify). 개인키는 파일로만 · 덮어쓰기 거절 · 종료 코드로도 말한다 · 회전은 `OTA_PUBLIC_KEY` 쉼표 목록. 잔여 = **키 보관·교체 운영 절차 문서** | 없음 |
+| **TASK-065** | **OTA 배포 파이프라인 (첫 설치 · 개체 결속)** | MS-008 | **In Progress — 결속 Done (#144)** · 마이그레이션 0030(FK 2 + 최대 한 대 CHECK + 뷰가 시리얼) · `instance_config`→`env` 관통 · 첫 설치는 **사람만** 승인(`install::admit`). 잔여 = 안전 검사 순서 심화 · 무인 재설치 근거(TASK-150 과) | 없음 |
 | **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | MS-005 | **Planned — #142 신설.** 결함 수정이지 신규 설계가 아니다 — `ManualControl` 이 `Nominal` 이라 **수동 키 로봇에 Fleet 이 배차한다** | TASK-064 ④의 선행 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | MS-011 | **In Progress** — ①~④ Done (#104) · **⑤ 분리 이월** | 첫 실어댑터 착수 전 |
 | ~~TASK-058E~~ | ~~솔루션 라이프사이클 뷰~~ | MS-007 | **Done (#092)** — ⚠ **#141 정정**: 이 표와 `project_state` 활성 표에만 `Planned` 로 남아 있었다. 원장은 `Done (#092, Sage Review 반영)`. #136 정정(⑨)이 잡은 것과 같은 클래스의 잔존 1건 → 다음 정리에서 퇴장 | 없음 |
@@ -44,6 +46,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#144** | 2026-08-08 | **ADR-048 Accepted + TASK-064 슬라이스 ③ 관통(a+b) + TASK-149 + TASK-065 결속** — 브리핑 → Master 승인(승격 + 착수) → ③ 착수 설계(구조 그림·결정 6건) → ③-a 전송 국면 + 서명 도구 → Master 질의 2건(발견 응답 · 어디에 무슨 용도) → Master 결정(zip · 매니페스트를 릴리즈 안에) → ③-b 설치 국면 + 결속 → 실기동 → B44 정련 → 마감 | `proto/agent.proto`(+`ReleaseDeliveryService`·`SafetyBasis`·`instance_config`) · Solution `release_delivery`·`bin/sign_package`·마이그레이션 **0030** · agent `trust`/`store`/`stage`/`manifest`/`install`/`peers/book` · 시험 2스위트 · ADR-048(Accepted + **Amendment 1**) · KB #51~#55 | ✅ **원격 손이 실제로 손이 됐다.** 서명 → 업로드 → Stage → Install → 뜨고 `Alive` → 업데이트가 **도는 프로세스에 안전 질의**. **실수가 진짜 롤백을 보여 줬다**(잘못 빌드한 order-sim). 검증 = agent **72+13** · solution **193** · clippy 0(워크스페이스 + serve 엣지 4) · fmt 0 · tsc 0. 커밋 **11건 푸시**. ⚠ 이름 3곳 일치가 후속 후보 |
 | **#143** | 2026-08-08 | **TASK-064 슬라이스 ② 완주(a+b) — 아래 축 계약 + 헬스 축** | `managed_sw.proto` 신설 · agent `peers`·`supervise`·`health`·`reporting` · order-sim `managed` · Solution 인바운드 gRPC 47420 | ✅ **거부권이 실물이 됐다** — `Control(Stop)` 이 `QuerySafety` 를 먼저 묻고 거부를 존중한다. 실행이 결함 2건(정지가 자리를 비움 · **자기가 안 띄운 것에 `accepted`**)과 **`fleet-serve` 3일 파손**을 잡았다. TASK-065 신설 + 개체 결속 3건 확정(Master 위임). 실기동 4프로세스로 원장까지 관통 |
 | **#142** | 2026-08-08 | **agent 정의 정렬 + ADR-048 + 권한 사다리 정리 + TASK-064 슬라이스 ① 완주** — 브리핑 → 승인 → 구조 그림 → **Master 질의(agent 를 어떻게 이해하나)** → 답변 5건으로 설계 이동 → 물리 키 정정 → **권한 정리 지시** → ADR-048 → Mermaid 뷰어 지적 → ①-a → ①-b → 마감 | `proto/agent.proto`(재작성) · `servers/agent`(신설) · `entities/agent_discovery.rs`(신설) · `auth.rs`+`rbac.ts`(사다리) · `adrs/ADR-048_*.md`(신설) · ADR-046/047 정정 · `ui_spec` §7.1 · `tasks/TASK-064.md`(신설) · `communication_convention` · `.vscode/extensions.json` | **Done.** solution **184** · agent **12** · vitest **197** · probe-tests **66**(라이선스 2/2) · clippy 0 · fmt 0 · **실기동**(udp/47411·tcp/47412·udp/5353 바인드) · mDNS 왕복 **5회 연속**. **내 모델이 좁았다**(원격 손 ⊂ 코디네이터) · **권한 사다리가 코드에 없어 두 곳이 뒤집혀 있었다** · ADR-047 한 줄이 실측으로 뒤집힘. 커밋 **11건 푸시**. ⚠ mDNS 크로스 OS 미확인 |
 | **#141** | 2026-08-06 | **종속성 지도 재개정(거버넌스) + ADR-046 + 전체 재스케줄링** — 브리핑 → Master 지시(걷기 전에 거버넌스) → 지도 초안 + 실사 4건 → Master 결정 가·나·다 + 보강 2건 → 체크리스트 개정 → **워크스루 보류 지시** → ADR-046 → 원장 전수 재스케줄링 | `master_walkthrough_checklist.md` · `adrs/ADR-046_*.md`(신설) · `adr_registry` · `task_registry`(159~165 신설 + 064/065 갱신) · `milestone_registry`(MS-005·006·007·008) · `work_status_snapshot`(§1·§5·§6.1) · `project_state` · `my_state` | **진행 중.** 코드 변경 0(설계·문서 세션). 지도 실사가 **두 자리를 뒤집었다**(레이아웃은 이미 솔루션 안 · `sw_packages` 는 실은 릴리즈). Master 두 줄이 목적을 바꿨다 — **원격 운영**이 목적이고 **설치는 사람**. #140 「조직 상속」 폐기. **이월 원장 실종 발견**(B40·B41 이 어디에도 없었다) |
@@ -72,16 +75,19 @@
 
 ## 다음 시작점
 
-> 단일 SSOT = `project_state.md` §다음 시작점(#141). 아래는 요약.
+> 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#144 = TASK-064 슬라이스 ③ — 두 국면(`Stage`/`Install`).** ①·② 는 섰다(발견 두 갈래 ·
-아래 축 계약 · 기동·정지 · 안전 거부권 · 헬스 축). 남은 것은 **설치 그 자체**이고,
-**TASK-149**(서명 발급)·**TASK-065**(개체 결속 — #143 이 결정까지 마쳤다)와 **한 몸**이다.
-**재개점 전문 = `project_state.md` §TASK-064 재개점.**
+**#145 = TASK-160 소프트웨어 화면 (Master 지시 — #144 마감 시 확정).**
+ADR-046 실행 **3단계**이고, ③ 이 관통했는데 **누를 데가 없다**는 것이 착수 사유다 —
+ADR-046 이 정한 *"사람이 클릭한다"* 의 그 클릭이 아직 없고, 지금은 example
+(`stage_once`·`install_once`)로만 부른다. 여기서 처음으로 **승인·설치·업데이트가 화면에
+서고**, *"어느 조직에 어떤 모델/버전이 도는가"* 가 뜬다. **이월 B44**(hwinfo/hwState 분리 ·
+osInfo · `host_info_revision`)도 **읽는 쪽이 여기라** 한 몸으로 간다.
+**착수 시 첫 출력 = 구조 그림**(메모리 `structure-before-details`, 파일에).
 
-⚠ **③ 이 반드시 구별할 것** — `peers::safety::decide` 의 *"물을 상대 없으면 진행"* 은
-**선언된 부재**(`peer_port=0`)에만 옳다. **첫 설치의 미도달**에 그대로 쓰면 안전 정보
-0으로 설치가 나간다 — 그 자리의 판정자는 **사람의 클릭**이다(`tasks/TASK-065.md`).
+**#144 완료** — ADR-048 **Accepted** + **Amendment 1**(매니페스트가 릴리즈 안에) ·
+TASK-064 **③ 관통**(전송 + 설치 · 스스로 롤백) · **TASK-149 도구** · **TASK-065 결속**
+(마이그레이션 0030). 실기동 4프로세스 관통 + 진짜 롤백 1회. KB #51~#55.
 
 **#143 완료** — 슬라이스 ②(a+b) · TASK-065 신설 + 개체 결속 3건 확정(Master 위임) ·
 `fleet-serve` 3일 파손 수리 + `ci.yml` 에 agent 크레이트 등재.
@@ -94,19 +100,30 @@
 **AI 가 먼저 꺼내지 않는다.** 〔AI 판단〕 자연스러운 재개 지점 = **4단계(솔루션 폼) 완료 후**.
 
 **✅ 확인 1건 닫힘 (#141)** — *"인스턴스 설치 = 사람"* 의 대상은 **`probe-agent` 인스턴스**다
-(Master: *"agent 인스턴스인 거 알지?"*). 초안이 함께 적었던 *"그 뒤 원격 설치도 사람이 누른다"*
-는 **AI 가 덧붙인 것**이라 결정에서 뺐다 — **원격 설치의 트리거는 TASK-065 가 정한다.**
+(Master: *"agent 인스턴스인 거 알지?"*). ~~원격 설치의 트리거는 TASK-065 가 정한다~~
+**#143 정정: 그것도 닫혔다** — ADR-046 §Decision 3 이 *"원격 설치는 사람이 클릭한다"* 로
+확정했고, **#144 가 그 클릭이 부를 표면을 다 세웠다**(남은 것은 화면 = TASK-160).
+
+**⚠ #144 가 남긴 후속 후보 1건** — **이름이 세 곳에서 같아야 한다**(원장 ·
+매니페스트 · 구현체의 `PACKAGE_NAME` 자기 확인). 어긋나면 아래 축이 **옳게 거절**하지만
+그 설치본은 정지도 같은 질의를 타서 *"멈출 수도 없는 상태"* 가 된다 (KB #54).
 
 **〔ADR-046 실행 5단계 — 단일 SSOT = `project_state.md` §다음 시작점〕**
-**1** TASK-159 SW 3층 도메인(`sw_instances` + 조직 소유) — 바닥 ·
-**2** TASK-064(+065) `servers/agent` 브로드캐스트 발견·등록 — 원격 손 ·
-**3** TASK-160 소프트웨어 **세 영역** 화면 — 얼굴 ·
+~~**1** TASK-159 SW 3층 도메인~~ ✅ **Done (#141)** ·
+~~**2** TASK-064(+065) `servers/agent`~~ ✅ **①~③ Done (#142·#143·#144)** — ④ 오더 축만 남았고 그 선행은 TASK-166 ·
+**3** TASK-160 소프트웨어 **세 영역** 화면 — 얼굴 · **← 다음(#145)** ·
 **4** TASK-162 솔루션 폼(조직 필터 + 작업지시서·작업양식) ·
 **5** TASK-163·164 가상 로봇·가상 환경(= Start 가 「돌아라」만 남는다).
 **언제든** TASK-161 주문 출처(의존 0 · 가장 작고 급하다) · **논의 선행** TASK-165 승격 게이트.
 
-〔환경〕 서버는 세션 종료 시 내려갔다. 재기동은 체크리스트 §사전 준비(order-sim 은 Fleet 뒤에,
-둘 다 `insecure-plaintext`). 직전 개발 DB = `.local-backups/probe_solution_2026-08-06_pre140.sql`.
+〔환경〕 서버는 세션 종료 시 내려갔다(Docker `probe-postgres` 는 계속 돈다). 재기동은
+체크리스트 §사전 준비(order-sim 은 Fleet 뒤에, 둘 다 `insecure-plaintext`).
+직전 개발 DB = `.local-backups/probe_solution_2026-08-06_pre140.sql`.
+⚠ **#144 실기동 교훈** — 한 크레이트의 다른 바이너리를 **기본 feature 로 빌드하면
+`insecure-plaintext` 빌드를 덮어쓴다**(#113 이 `[[bin]]` 분리로 막은 사고의 사촌).
+그래서 기동 전에 그 feature 로 다시 빌드할 것.
+〔서명 도구〕 `solution-sign-package keygen --out <파일>` → 공개키를 `OTA_PUBLIC_KEY` 로
+Solution·agent 양쪽에 (쉼표로 두 개 = 회전 창).
 
 **〔1.0.0 예약 — 대기에서 뺐다 (#140 Master)〕** 새 공개 리포 · CLA 는 **둘 다 공개 리포 전제**라 지금 시작할 수 없다. **트리거 항목으로 ADR-045 §1.0.0 실행 항목에만 산다** — 다음 시작점의 행동 항목이 아니다.
 
