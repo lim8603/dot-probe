@@ -61,6 +61,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
 
+    // 두 번째 갈래. **실패해도 계속 간다** — 멀티캐스트를 막는 현장이 흔하고,
+    // 그 현장에서 UDP 갈래는 멀쩡하다. 여기서 죽으면 사각이 둘인 이유가 사라진다.
+    // 손잡이를 들고 있어야 광고가 유지된다(떨어뜨리면 내려간다).
+    let _mdns = match probe_agent_server::mdns::advertise_service(&identity) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            tracing::warn!(error = %e, "agent: mDNS unavailable — UDP discovery continues");
+            None
+        }
+    };
+
     let transport = probe_tls::server_transport()?;
     let mut builder = tonic::transport::Server::builder();
     if let probe_tls::ServerTransport::Tls(material) = &transport {

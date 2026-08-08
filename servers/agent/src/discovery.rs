@@ -58,6 +58,45 @@ pub fn advertise(identity: &AgentIdentity) -> Announcement {
     }
 }
 
+/// mDNS 로 광고할 서비스 종류.
+pub const SERVICE_TYPE: &str = "_probe-agent._tcp.local.";
+
+/// mDNS TXT 레코드의 키.
+///
+/// **읽을 수 있는 키를 쓴다.** 같은 내용을 protobuf 로 접어 한 칸에 넣는 편이
+/// 드리프트가 원천적으로 없지만, 그러면 `dns-sd -B` 같은 현장 도구로 들여다볼 때
+/// 불투명한 바이트만 보인다 — ADR-047 이 mDNS 의 강점으로 꼽은 *"도구가 많다"* 가
+/// 바로 그 자리에서 사라진다.
+///
+/// ⚠ **이 상수들은 Solution 쪽에도 복제된다**(`entities::agent_discovery`).
+/// 서버 크레이트끼리 런타임 의존을 만들지 않으려는 선택이고, 대신 그쪽 스위트가
+/// dev-dependency 로 이 모듈을 읽어 **값이 같은지 단언한다** — 복제는 남기되
+/// 어긋남은 못 남게 (이월 B23 의 관용구에 가드를 붙인 형태).
+pub mod txt {
+    /// 호스트에 영속하는 식별자.
+    pub const AGENT_ID: &str = "id";
+    /// 운영자가 알아볼 이름.
+    pub const HOST_NAME: &str = "host";
+    /// agent 바이너리 버전.
+    pub const AGENT_VERSION: &str = "ver";
+    /// 플랫폼.
+    pub const OS: &str = "os";
+    /// 발견 계약의 버전.
+    pub const PROTOCOL_VERSION: &str = "proto";
+}
+
+/// 광고를 TXT 속성으로.
+#[must_use]
+pub fn to_txt(a: &Announcement) -> Vec<(&'static str, String)> {
+    vec![
+        (txt::AGENT_ID, a.identity.agent_id.to_string()),
+        (txt::HOST_NAME, a.identity.host_name.clone()),
+        (txt::AGENT_VERSION, a.identity.agent_version.clone()),
+        (txt::OS, a.identity.os.clone()),
+        (txt::PROTOCOL_VERSION, a.protocol_version.to_string()),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Probe, advertise, answer};

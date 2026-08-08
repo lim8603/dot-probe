@@ -30,6 +30,11 @@ tracing-subscriber = { workspace = true, optional = true }
 probe-tls = { path = "../../core/probe-tls", default-features = false, features = [
     "grpc",
 ], optional = true }
+# The second discovery path (ADR-047 §1): the two have different blind spots —
+# broadcast cannot cross a subnet, and plenty of sites block multicast. Pure
+# Rust and no async runtime of its own, so it does not drag a second reactor in;
+# `astro-dnssd` was not considered because it wants Bonjour installed on Windows.
+mdns-sd = { version = "0.20", optional = true }
 
 [features]
 serve = [
@@ -38,6 +43,7 @@ serve = [
     "dep:tonic",
     "dep:tokio",
     "dep:futures-util",
+    "dep:mdns-sd",
     "dep:tracing",
     "dep:tracing-subscriber",
     "dep:probe-tls",

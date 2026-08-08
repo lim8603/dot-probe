@@ -36,6 +36,8 @@ pub mod identity;
 #[cfg(feature = "serve")]
 pub mod control;
 #[cfg(feature = "serve")]
+pub mod mdns;
+#[cfg(feature = "serve")]
 pub mod net;
 
 /// 발견 페이로드의 계약 버전.
