@@ -5,10 +5,15 @@
   // snippet every machine needs.
   // ESLint extension is deliberately absent: lint runs through `npm run lint`
   // only, so the gate and the editor share one verdict source.
+  // markdown-mermaid (#142): the visualization policy makes Mermaid the default
+  // for every diagram, and VSCode's built-in preview does not render it — ADRs
+  // full of `graph TB` show up as code blocks. GitHub's web view renders them
+  // natively, so this is the gap for anyone reading in the editor.
   "recommendations": [
     "rust-lang.rust-analyzer",
     "ms-playwright.playwright",
     "docker.docker",
-    "anthropic.claude-code"
+    "anthropic.claude-code",
+    "bierner.markdown-mermaid"
   ]
 }
