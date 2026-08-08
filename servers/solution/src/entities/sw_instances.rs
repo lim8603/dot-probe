@@ -65,6 +65,8 @@ const SPEC: ListSpec = ListSpec {
         ("state", ExactKind::Text),
         ("source", ExactKind::Text),
         ("target_device_type", ExactKind::Text),
+        // *"이 호스트가 무엇인가"* — 승인 때 사람이 정한다 (0032).
+        ("host_kind", ExactKind::Text),
         // *"이 로봇의 소프트웨어는 무엇인가"* — 로봇 상세가 묻는 방향 (TASK-065).
         ("robot_instance_id", ExactKind::Uuid),
         ("equipment_id", ExactKind::Uuid),
@@ -90,6 +92,11 @@ const SOURCES: [&str; 2] = ["Manual", "Discovered"];
 /// 말해 주는데 아직 agent 가 없다.** 아무도 안 본 것을 `Running` 이라 적지 않는다.
 const STATES: [&str; 4] = ["Unknown", "Running", "Stopped", "Unreachable"];
 
+/// 이 호스트가 무엇인가 (0032). **패키지의 `target_device_type` 과 다른 층**이다 —
+/// 저쪽은 *소프트웨어가 어디 깔리는가*, 이쪽은 *이 기계가 무엇인가*. 그래서 낱말도
+/// 다르다(`charger_fw` = 충전기 **펌웨어** vs `Equipment` = **설비**).
+pub(crate) const HOST_KINDS: [&str; 3] = ["Server", "Robot", "Equipment"];
+
 /// 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwInstance {
@@ -100,6 +107,13 @@ pub struct SwInstance {
     pub organization_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
+    /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
+    /// 승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+    pub host_kind: Option<String>,
+    /// 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
+    /// 하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
+    /// agent 행에만 있다.
+    pub agent_id: Option<String>,
     pub source: String,
     pub state: String,
     pub installed_at: Option<DateTime<Utc>>,
@@ -141,6 +155,13 @@ pub struct SwInstanceRow {
     pub organization_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
+    /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
+    /// 승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+    pub host_kind: Option<String>,
+    /// 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
+    /// 하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
+    /// agent 행에만 있다.
+    pub agent_id: Option<String>,
     pub source: String,
     pub state: String,
     pub installed_at: Option<DateTime<Utc>>,
@@ -158,6 +179,9 @@ pub struct UpsertSwInstance {
     pub artifact_id: Uuid,
     pub host_name: String,
     pub host_address: Option<String>,
+    /// **이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은
+    /// 그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다.
+    pub host_kind: Option<String>,
     /// 조직 라벨; `null` 이면 지운다.
     pub organization_id: Option<Uuid>,
     #[serde(default = "default_source")]
@@ -206,6 +230,23 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
                 .into(),
         ));
     }
+    if let Some(kind) = &body.host_kind {
+        validate_vocab(kind, &HOST_KINDS, "host_kind")?;
+    }
+    // 결속은 분류를 따른다 (0032). 어긋나면 둘 중 하나가 거짓인데 **어느 쪽인지 알
+    // 방법이 없다.** 반대 방향은 강제하지 않는다 — 분류가 `Robot` 인데 어느 로봇인지
+    // 아직 안 정한 상태는 정상이다.
+    let kind = body.host_kind.as_deref();
+    if body.robot_instance_id.is_some() && kind != Some("Robot") {
+        return Err(ApiError::Validation(
+            "robot_instance_id requires host_kind = Robot".into(),
+        ));
+    }
+    if body.equipment_id.is_some() && kind != Some("Equipment") {
+        return Err(ApiError::Validation(
+            "equipment_id requires host_kind = Equipment".into(),
+        ));
+    }
     validate_vocab(&body.source, &SOURCES, "source")?;
     validate_vocab(&body.state, &STATES, "state")
 }
@@ -246,16 +287,17 @@ async fn create(
     validate(&body)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "INSERT INTO sw_instances
-            (artifact_id, organization_id, host_name, host_address,
+            (artifact_id, organization_id, host_name, host_address, host_kind,
              source, state, installed_at, last_seen_at,
              robot_instance_id, equipment_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING *",
     )
     .bind(body.artifact_id)
     .bind(body.organization_id)
     .bind(body.host_name.trim())
     .bind(&body.host_address)
+    .bind(&body.host_kind)
     .bind(&body.source)
     .bind(&body.state)
     .bind(body.installed_at)
@@ -280,10 +322,10 @@ async fn update(
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "UPDATE sw_instances SET
             artifact_id = $2, organization_id = $3, host_name = $4, host_address = $5,
-            source = $6, state = $7, installed_at = $8, last_seen_at = $9,
-            robot_instance_id = $10, equipment_id = $11,
+            host_kind = $6, source = $7, state = $8, installed_at = $9, last_seen_at = $10,
+            robot_instance_id = $11, equipment_id = $12,
             updated_at = now()
-         WHERE id = $1 AND ($12::timestamptz IS NULL OR updated_at = $12)
+         WHERE id = $1 AND ($13::timestamptz IS NULL OR updated_at = $13)
          RETURNING *",
     )
     .bind(id)
@@ -291,6 +333,7 @@ async fn update(
     .bind(body.organization_id)
     .bind(body.host_name.trim())
     .bind(&body.host_address)
+    .bind(&body.host_kind)
     .bind(&body.source)
     .bind(&body.state)
     .bind(body.installed_at)

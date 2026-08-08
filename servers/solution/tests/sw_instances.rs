@@ -349,6 +349,7 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
         Some(json!({
             "artifact_id": artifact_id,
             "host_name": host,
+            "host_kind": "Robot",
             "robot_instance_id": robot_id,
         })),
     )
@@ -392,6 +393,92 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
             .any(|r| r["host_name"] == host.as_str()),
         "searching by a serial fragment has to find the install: {searched}"
     );
+}
+
+/// **결속은 분류를 따른다** (0032). 어긋나면 둘 중 하나가 거짓인데 어느 쪽인지 알 방법이
+/// 없으므로, 두 칸이 서로를 지킨다. 반대 방향은 강제하지 않는다 — 분류만 정하고 어느
+/// 개체인지는 나중에 붙어도 된다(그 로봇이 아직 기준정보에 없을 수 있다).
+#[tokio::test]
+async fn binding_requires_the_matching_host_kind() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let artifact_id = seed_release(&fx, "1.0.0").await;
+    let (robot_id, _serial) = seed_robot(&fx).await;
+
+    // 로봇을 물렸는데 분류가 `Server` — 거절.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": artifact_id,
+            "host_name": name("host"),
+            "host_kind": "Server",
+            "robot_instance_id": robot_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // 분류를 안 적어도 거절 — 결속이 있는데 그것이 무엇인지 원장이 모른다.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": artifact_id,
+            "host_name": name("host"),
+            "robot_instance_id": robot_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // 맞춰 주면 통과.
+    let (status, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": artifact_id,
+            "host_name": name("host"),
+            "host_kind": "Robot",
+            "robot_instance_id": robot_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+
+    // **양성 대조** — 분류만 있고 결속이 없는 것은 정상이다. 그 로봇이 아직 원장에
+    // 없을 수 있고, 분류는 승인 때 정해지지만 결속은 나중에 붙는다.
+    let (status, later) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": artifact_id,
+            "host_name": name("host"),
+            "host_kind": "Robot",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {later}");
+
+    // 어휘 밖의 값은 CHECK 에 닿기 전에 고를 값을 돌려준다.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": artifact_id,
+            "host_name": name("host"),
+            "host_kind": "robot",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 }
 
 /// **한 설치본은 최대 한 대를 든다.** 둘 다 주면 DB CHECK 에 닿기 전에 사유를 돌려준다.
@@ -451,6 +538,7 @@ async fn a_robot_with_installed_software_cannot_be_deleted() {
         Some(json!({
             "artifact_id": artifact_id,
             "host_name": name("host"),
+            "host_kind": "Robot",
             "robot_instance_id": robot_id,
         })),
     )

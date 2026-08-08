@@ -110,11 +110,20 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
 
     // ── 승인 ──
     let release_id = seed_release(&fx).await;
+    // agent 가 알린 것은 OS 호스트명일 뿐이다 — 승인자가 현장에서 부르는 이름으로 고친다.
+    let renamed = name("named-host");
     let (status, approved) = send(
         &fx.app,
         "POST",
         &format!("/api/v1/agent-discovery/candidates/{agent_id}/approve"),
-        Some(json!({ "release_id": release_id })),
+        // **승인이 이름과 분류를 함께 받는다** (0032, Master #145) — agent 는 winget·apt 로
+        // 깔리는 백그라운드 서비스라 설치 시점에 물을 자리가 없고, 여기가 사람이 앉아
+        // 있는 유일한 순간이다. 이름을 고쳐 주면 agent 가 알린 OS 호스트명을 이긴다.
+        Some(json!({
+            "release_id": release_id,
+            "host_name": renamed,
+            "host_kind": "Server",
+        })),
     )
     .await;
     assert_eq!(
@@ -123,12 +132,15 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
         "approve: {approved}"
     );
 
-    let (source, state, address): (String, String, Option<String>) =
-        sqlx::query_as("SELECT source, state, host_address FROM sw_instances WHERE host_name = $1")
-            .bind(&host)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("the approved host is on the ledger");
+    let (source, state, address, kind): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT source, state, host_address, host_kind FROM sw_instances WHERE host_name = $1",
+        )
+        .bind(&renamed)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("the approved host is on the ledger under the name the approver gave it");
+    assert_eq!(kind.as_deref(), Some("Server"));
     assert_eq!(source, "Discovered");
     // 제어 표면은 이 스위트가 띄우지 않았으므로 닿지 않는다 — 그래도 행은 선다.
     // 승인은 사람의 결정이고, 네트워크가 그것을 취소하지 않는다.
@@ -136,6 +148,10 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
     assert_eq!(address.as_deref(), Some("127.0.0.1:47412"));
 
     // ── 두 번 승인하지 않게 표시된다 ──
+    //
+    // ⚠ **이름을 고쳤는데도 알아봐야 한다.** 원장은 `renamed` 를 들고 후보는 여전히 OS
+    // 호스트명(`host`)을 알린다 — 이름으로 대조하면 여기서 같은 기계를 새것으로 보고
+    // 두 번 승인시킨다. 열쇠가 `agent_id` 인 이유가 이 단언이다(0032).
     let again = scan(&fx, port).await;
     let seen = again
         .as_array()
@@ -143,7 +159,10 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
         .iter()
         .find(|c| c["host_name"] == host.as_str())
         .expect("still answering");
-    assert_eq!(seen["already_registered"], true);
+    assert_eq!(
+        seen["already_registered"], true,
+        "이름을 고쳐도 같은 agent 는 이미 등록된 것으로 보여야 한다: {again}"
+    );
 }
 
 #[tokio::test]

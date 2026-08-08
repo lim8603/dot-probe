@@ -374,14 +374,19 @@ fn merge(udp: Vec<AgentCandidate>, mdns: Vec<AgentCandidate>) -> Vec<AgentCandid
 }
 
 /// 원장에 이미 있는 호스트를 표시한다.
+///
+/// **열쇠는 `agent_id` 다** (0032). 이름으로 대조하던 것을 옮긴 이유가 둘이다:
+/// ① 승인이 이름을 고칠 수 있게 됐으므로 원장의 이름과 후보가 알리는 OS 호스트명이
+/// 갈린다 — 이름으로 보면 **같은 기계를 못 알아보고 두 번 승인시킨다.**
+/// ② 이름 기능이 없었더라도 옳았다 — 누가 PC 이름을 바꾸면 옛 검사는 원장을 놓쳤다.
+/// `agent_id` 는 호스트에 영속하고 재시작에도 같다(`AgentAnnouncement`).
 async fn mark_registered(state: &AppState, found: &mut [AgentCandidate]) -> ApiResult<()> {
     for c in found.iter_mut() {
-        let exists: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM sw_instances WHERE host_name = $1 AND source = 'Discovered' LIMIT 1",
-        )
-        .bind(&c.host_name)
-        .fetch_optional(&state.pool)
-        .await?;
+        let exists: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM sw_instances WHERE agent_id = $1 LIMIT 1")
+                .bind(&c.agent_id)
+                .fetch_optional(&state.pool)
+                .await?;
         c.already_registered = exists.is_some();
     }
     Ok(())
@@ -429,6 +434,24 @@ pub struct ApproveCandidate {
     pub release_id: Uuid,
     /// 조직 라벨 (ADR-030). 발견 직후에는 비어 있을 수 있다.
     pub organization_id: Option<Uuid>,
+
+    /// **원장에 남길 이름.** 비우면 agent 가 알린 것을 그대로 쓴다.
+    ///
+    /// agent 는 OS 호스트명을 알린다(`sysinfo::System::host_name()`) — 사람이 정한 것이
+    /// 아니라 그 PC 가 태어날 때 받은 이름이라 `DESKTOP-8H2K` 일 수 있다. 설치 시점에
+    /// 물을 수는 없다: **agent 는 winget·apt 로 깔리는 백그라운드 서비스**라 입력 창이
+    /// 설 자리가 없다(Master #145). 그래서 고치는 자리를 **여기**에 둔다 — 사람이 이미
+    /// 앉아 있는 유일한 순간이다.
+    pub host_name: Option<String>,
+
+    /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
+    pub host_kind: Option<String>,
+
+    /// 분류가 `Robot` 일 때 **어느 로봇인가**. 아직 모르면 비워 둔다 — 분류는 지금
+    /// 정하고 결속은 나중에 붙어도 된다.
+    pub robot_instance_id: Option<Uuid>,
+    /// 분류가 `Equipment` 일 때 **어느 설비인가**.
+    pub equipment_id: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -470,19 +493,56 @@ async fn approve(
                 ))
             })?;
 
+    // 사람이 고쳐 준 이름이 있으면 그것이 이긴다 — agent 가 알린 것은 OS 호스트명일 뿐이다.
+    let host_name = body
+        .host_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&candidate.host_name);
+
+    // 분류와 결속은 서로를 지킨다 (0032). DB CHECK 가 최종 방어선이지만, 여기서 걸러야
+    // 승인자가 제약 이름 대신 무엇이 어긋났는지 읽는다.
+    if let Some(kind) = &body.host_kind
+        && !crate::entities::sw_instances::HOST_KINDS.contains(&kind.as_str())
+    {
+        return Err(ApiError::Validation(format!(
+            "host_kind must be one of {}",
+            crate::entities::sw_instances::HOST_KINDS.join(" / ")
+        )));
+    }
+    let kind = body.host_kind.as_deref();
+    if body.robot_instance_id.is_some() && kind != Some("Robot") {
+        return Err(ApiError::Validation(
+            "robot_instance_id requires host_kind = Robot".to_owned(),
+        ));
+    }
+    if body.equipment_id.is_some() && kind != Some("Equipment") {
+        return Err(ApiError::Validation(
+            "equipment_id requires host_kind = Equipment".to_owned(),
+        ));
+    }
+
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances
-           (artifact_id, organization_id, host_name, host_address, source, state, installed_at)
-         VALUES ($1, $2, $3, $4, 'Discovered', $5, now())
+           (artifact_id, organization_id, host_name, host_address, host_kind, agent_id,
+            robot_instance_id, equipment_id, source, state, installed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Discovered', $9, now())
          RETURNING id",
     )
     .bind(artifact_id)
     .bind(body.organization_id)
-    .bind(&candidate.host_name)
+    .bind(host_name)
     .bind(format!(
         "{}:{}",
         candidate.host_address, candidate.control_port
     ))
+    .bind(&body.host_kind)
+    // 두 번째 승인은 **부분 유니크가 막는다**(409) — 화면 안내가 유일한 방어선이면
+    // 두 사람이 동시에 누르는 순간 무너진다.
+    .bind(&candidate.agent_id)
+    .bind(body.robot_instance_id)
+    .bind(body.equipment_id)
     .bind(observed)
     .fetch_one(&state.pool)
     .await?;

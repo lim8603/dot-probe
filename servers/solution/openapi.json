@@ -1559,6 +1559,13 @@
           "target_device_type"
         ],
         "properties": {
+          "agent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게\n하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.\nagent 행에만 있다."
+          },
           "artifact_id": {
             "type": "string",
             "format": "uuid",
@@ -1588,6 +1595,13 @@
               "string",
               "null"
             ]
+          },
+          "host_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "**이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).\n승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다."
           },
           "host_name": {
             "type": "string"
@@ -1693,6 +1707,13 @@
           "updated_at"
         ],
         "properties": {
+          "agent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게\n하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.\nagent 행에만 있다."
+          },
           "artifact_id": {
             "type": "string",
             "format": "uuid"
@@ -1713,6 +1734,13 @@
               "string",
               "null"
             ]
+          },
+          "host_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "**이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).\n승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다."
           },
           "host_name": {
             "type": "string"
@@ -2565,6 +2593,13 @@
               "string",
               "null"
             ]
+          },
+          "host_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "**이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은\n그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다."
           },
           "host_name": {
             "type": "string"

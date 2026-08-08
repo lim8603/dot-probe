@@ -174,10 +174,12 @@ mod tests {
     /// 0030 machine binding on `sw_instances` (TASK-065 §결정 1) and 0031 the
     /// software three tiers + OS axis — `sw_packages` becomes the series, the old
     /// table becomes `sw_releases`, and per-OS builds move to
-    /// `sw_release_artifacts` (TASK-160 슬라이스 0).
+    /// `sw_release_artifacts` (TASK-160 슬라이스 0) and 0032 `host_kind` on
+    /// `sw_instances` — what the host *is*, decided at approval because a
+    /// background service installed by winget/apt has nowhere to ask.
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 31;
+    const MIGRATION_COUNT: usize = 32;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

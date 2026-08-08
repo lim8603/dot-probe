@@ -667,6 +667,12 @@ export interface components {
         /** @description 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1. */
         SwInstance: {
             /**
+             * @description 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
+             *     하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
+             *     agent 행에만 있다.
+             */
+            agent_id?: string | null;
+            /**
              * Format: uuid
              * @description ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
              */
@@ -681,6 +687,11 @@ export interface components {
             /** @description 설비 이름. */
             equipment_name?: string | null;
             host_address?: string | null;
+            /**
+             * @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
+             *     승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+             */
+            host_kind?: string | null;
             host_name: string;
             /** Format: uuid */
             id: string;
@@ -732,6 +743,12 @@ export interface components {
          *     조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.
          */
         SwInstanceRow: {
+            /**
+             * @description 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
+             *     하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
+             *     agent 행에만 있다.
+             */
+            agent_id?: string | null;
             /** Format: uuid */
             artifact_id: string;
             /** Format: date-time */
@@ -739,6 +756,11 @@ export interface components {
             /** Format: uuid */
             equipment_id?: string | null;
             host_address?: string | null;
+            /**
+             * @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
+             *     승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+             */
+            host_kind?: string | null;
             host_name: string;
             /** Format: uuid */
             id: string;
@@ -1074,6 +1096,11 @@ export interface components {
              */
             equipment_id?: string | null;
             host_address?: string | null;
+            /**
+             * @description **이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은
+             *     그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다.
+             */
+            host_kind?: string | null;
             host_name: string;
             /** Format: date-time */
             installed_at?: string | null;
