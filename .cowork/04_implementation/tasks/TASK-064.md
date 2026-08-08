@@ -135,7 +135,8 @@ tonic · mDNS · 프로세스 기동만 feature 뒤로 간다(`servers/order-sim
 | **①-b** | ✅ **Done (#142)** — mDNS 광고·브라우즈, 두 갈래 병렬 + 합병 | UDP 를 **아무도 없는 대역**(RFC 5737)으로 쏜 채 스캔해도 mDNS 로만 보이는 호스트가 후보로 선다 |
 | **②-a** | ✅ **Done (#143)** — 아래 축 계약 + supervise. `managed_sw.proto` 공개 · order-sim 이 첫 관리 대상 SW | agent 가 기동·정지하고 `QuerySafety` **거부를 존중한다**. 실기동 3프로세스로 확인 |
 | **②-b** | ✅ **Done (#143)** — 헬스 축. `health.rs` 집약 · `AgentReportingService` · **Solution 인바운드 gRPC**(47420, 별도 포트) · **한 틱이 두 방향** | agent 헬스가 Solution 원장에 흐른다. **4프로세스 실기동에서 `Unreachable` → `Running` 이 원장에 반영됐다** |
-| **③** | **두 국면 + 매니페스트 + 서명 재검증** (TASK-149 동반) | `Stage` 후 `Install` 로 설치·기동·`Alive` 확인, 실패 시 롤백 |
+| **③-a** | ✅ **Done (#144)** — 전송 국면. `ReleaseDeliveryService`(Solution) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package`** | **서명된 릴리즈를 CLI 로 만들어** 올리고, agent 가 당겨 받아 해시·서명이 맞을 때만 `Staged` 가 된다. **남의 키로 서명된 것은 거절되고 조각도 안 남는다**(실기동 양성 대조) |
+| **③-b** | **설치 국면** — `manifest.rs` · `install.rs` · 롤백 · `instance_config` · `sw_instances` 결속 FK(TASK-065) | 받아 둔 것이 깔리고 떠서 `Alive` 에 답한다. 실패하면 **스스로 되돌아간다** |
 | **④** | **오더 축 결선** — Fleet 안전 판정 · 배차 보류 · `Fleet→Solution` | 주문 하나로 여러 대가 순차 업데이트된다 |
 
 **순서 근거** — ②가 없으면 ③의 안전 질의가 갈 곳이 없고, ④는 **TASK-166**(모드 축 분리)이
@@ -303,6 +304,155 @@ gRPC**(별도 포트 + mTLS). `PushHostHealth` 는 계약과 order-sim 쪽 구�
 **압박 상황에서만 로그를 낸다.** 건강한 호스트에서는 남는 자국이 없어 전달을 눈으로
 못 봤다(매핑·`should_push_down` 은 단위 테스트가 덮는다). 슬라이스 ③ 에서 수신 카운터를
 붙일 때 함께 본다.
+
+---
+
+## 슬라이스 ③-a 실행 기록 (#144)
+
+**선 것** — `proto/agent.proto` 에 **`ReleaseDeliveryService`** 신설(+ `SafetyBasis` ·
+`InstallCommand.instance_config` 는 ③-b 를 위한 계약 조각) · Solution
+`release_delivery.rs`(**같은 47420 포트**에 두 번째 서비스) · agent
+`trust.rs`(회전 창) · `store.rs`(받는 자리 ≠ 보관 자리) · `stage.rs`(당겨 받기) ·
+**`solution-sign-package`(TASK-149)** · agent example `stage_once`.
+
+**설계 판단 4건**
+
+| | 무엇 |
+|---|---|
+| ⓐ | **바이트는 당겨 온다**(D1). 밀면 페이싱이 보내는 쪽에만 있어 **디스크가 모자란 호스트는 거절할 방법이 없다.** 그리고 HTTP URL 로 받으면 그 URL 을 지킬 **두 번째 인증 체계**를 발명하게 된다 — ADR-047 §4 가 *"새 신뢰 체계를 만들지 않는다"* 고 적은 자리와 정면으로 어긋난다 |
+| ⓑ | **받는 자리와 보관하는 자리를 가른다.** 전송은 끊기고, 같은 자리에 쓰면 **반쯤 받은 파일이 받아 둔 릴리즈처럼 보인다.** `releases/<id>/` 에 있다는 사실 자체가 *"검증됐다"* 를 뜻하게 두고, **이어받기는 하지 않는다**(중단 지점을 믿는 일이고 틀리면 해시가 마지막에야 말한다) |
+| ⓒ | **키는 목록이다.** 하나면 회전이 **재설치 순서에 의존한다** — 새 키로 서명한 릴리즈를 옛 키만 아는 agent 가 거부하고, 그 agent 를 고칠 경로가 바로 그것이다. 오타 하나는 **조용히 건너뛰지 않는다**(회전 창이 반으로 줄어든 채 기동한다) |
+| ⓓ | **실패는 스트림의 마지막 프레임**이지 `Status` 가 아니다. 끊어 버리면 *"몇 바이트에서 무엇 때문에"* 가 함께 사라진다 |
+
+**TASK-149 를 같이 세운 이유가 실측으로 증명됐다** — 서명 검증은 세 곳에 있었는데
+**만드는 쪽이 없어 실물이 하나도 없었다**(KB #52). 도구를 세우고 굴리자 **계획에 없던
+양성 대조**가 하나 나왔다: 앞선 verify 음성 대조에서 1바이트 붙인 아티팩트를 그대로
+업로드했더니 서버가 **BR-SOL-04 로 422** 를 냈다.
+
+**검증** — agent **50 단위 + 7 통합** · solution **190**(신설 `release_delivery` 4건 포함) ·
+워크스페이스 clippy `-D warnings` **0** + serve 엣지 4크레이트 **0** · fmt **0**.
+
+**실기동 (실 프로세스 4)** — `solution-sign-package keygen`/`sign` → REST 업로드(201,
+Developer 좌석) → `agent-serve`(믿는 키) → **`stage_once` 로 실제 `Stage` RPC** →
+`received 37/37` → 디스크에 `artifact.bin` + `meta.json`. **양성 대조**: 다른 키를 믿는
+두 번째 agent(47512)에 같은 릴리즈를 시키자 *"signature does not verify against any
+trusted key"* 로 거절하고 **`releases/` 자체가 생기지 않았다.** 실기동에 쓴 원장 행은
+되돌려 놓았다(delta 0).
+
+⚠ **남은 것 / 알고 있는 한계**
+
+- **서명 검증은 전체 바이트를 메모리에 든다** — Ed25519 에 부분 검증이 없다. 상한은
+  Solution 의 업로드 한도(256 MiB)이고, 더 커지면 **사전해시 서명**(Ed25519ph)으로
+  가야 한다. 그것은 만드는 쪽·검증하는 쪽 셋이 **함께** 움직이는 변경이다.
+- **`download_url` 은 비어 있어야 한다** — 값이 있으면 **거절한다**(조용히 무시하면
+  운영자는 그 URL 에서 받았다고 믿는다). 외부 미러를 위한 계약 조각으로 남는다.
+- **`stage_once` 는 example 이다** — 실제 호출자는 Solution 이고 그 화면은 TASK-160.
+
+---
+
+## 슬라이스 ③ 착수 설계 (#144) — 두 국면
+
+> **ADR-048 Accepted (#144, Master 승인).** ②가 아래 축 3 RPC 를 실물로 세운 뒤의
+> 승격이라, 이 슬라이스는 **결정된 것을 구현**한다.
+
+### ① 무엇이 새로 서는가
+
+```mermaid
+graph TB
+  subgraph SOL["servers/solution — 확장"]
+    REL["agent_reporting.rs 곁<br/><b>ReleaseDeliveryService</b><br/>바이트를 흘리는 서버 스트림"]
+    SWI["entities/sw_instances.rs<br/>+ Staged 상태 · <b>결속 FK 2</b>"]
+  end
+  subgraph AG["servers/agent"]
+    STG["<b>stage.rs</b> — 전송 국면<br/>받기 · 해시 · 서명 · 보관"]
+    TR["<b>trust.rs</b> — OTA 공개키<br/>설치 직전 스스로 재검증"]
+    INS["<b>install.rs</b> — 설치 국면 상태 기계<br/>안전→해제→bat→exec→Alive→(롤백)"]
+    MAN["<b>manifest.rs</b> — 매니페스트 해석<br/>+ instance_config 주입"]
+    STORE["<b>store.rs</b> — 디스크 배치<br/>staging/ · versions/ · current"]
+    SUP["supervise.rs ✅<br/>기동·정지 (재사용)"]
+    PEER["peers/ ✅<br/>QuerySafety · Alive (재사용)"]
+  end
+  subgraph TOOL["도구 — TASK-149"]
+    SIGN["<b>sign-package</b> CLI<br/>서명을 <i>만드는</i> 쪽"]
+  end
+  STG --> TR
+  STG --> STORE
+  INS --> MAN
+  INS --> TR
+  INS --> STORE
+  INS --> SUP
+  INS --> PEER
+  REL -.바이트.-> STG
+  SIGN -.서명된 릴리즈.-> REL
+```
+
+**`lib.rs` 층 원칙 유지** — `manifest.rs`·`store.rs`·`install.rs` 의 **판정**은
+`serve` 없이 선다(상태 전이 · 경로 계산 · 매니페스트 해석). 소켓·프로세스·파일 I/O 만
+feature 뒤로 간다.
+
+### ② 상태 기계 — 두 국면은 서로를 기다리지 않는다
+
+```mermaid
+stateDiagram-v2
+  [*] --> Staging: Stage(release)
+  Staging --> Staged: 해시 일치 + <b>서명 검증</b>
+  Staging --> StageFailed: 불일치 / 끊김
+  note right of Staged
+    로봇은 계속 일한다.
+    여기서 끝나도 아무것도 안 바뀐다.
+  end note
+
+  Staged --> SafetyCheck: Install(release)
+  SafetyCheck --> Verifying: safe
+  SafetyCheck --> Held: 거부 / <b>미도달</b>
+  Verifying --> Extracting: 서명 <b>재</b>검증
+  Extracting --> PostScript
+  PostScript --> Starting
+  Starting --> HealthCheck: Alive?
+  HealthCheck --> Completed: ok
+  HealthCheck --> RollingBack: 무응답 / 실패
+  Extracting --> RollingBack: 실패
+  PostScript --> RollingBack: 실패
+  RollingBack --> Failed
+  Completed --> [*]
+```
+
+**읽는 법** — 서명은 **두 번** 본다. 받을 때 한 번(썩은 것을 보관하지 않는다),
+설치 직전에 또 한 번(디스크에 있던 사이에 바뀌었을 수 있고, **보낸 쪽을 믿어서
+설치하는 것이 아니다** — ADR-047).
+
+### ③ 결정 (AI 판단 — 근거 포함)
+
+| # | 결정 | 왜 |
+|---|---|---|
+| **D1** | **바이트는 gRPC 로 당긴다** — Solution 에 `ReleaseDeliveryService.DownloadRelease`(서버 스트림) 신설. `StageCommand.download_url` 은 **비운 채 남긴다** | HTTP 로 받으면 ⓐ HTTP 클라이언트 의존이 새로 들고 ⓑ **두 번째 인증 체계**(능력 URL·단명 토큰)를 발명하게 된다. agent → Solution 방향은 **이미 서 있고**(②-b 리포팅) mTLS 신원이 거기서 이미 증명된다. `download_url` 은 외부 미러를 위한 **계약 조각**으로 남긴다 |
+| **D2** | **안전의 근거를 명령이 들고 온다** — `InstallCommand.safety_basis` = `HUMAN_AT_SITE` / `FLEET_PREPARED` | **첫 설치의 미도달과 선언된 부재를 코드가 가르는 자리**(TASK-065 ⚠항). 원장에 그 패키지가 **없으면** 아래 축에 물을 상대가 없고, 그 침묵은 `peer_port=0` 의 침묵과 **다른 뜻**이다. `FLEET_PREPARED` 인데 물을 상대가 없으면 **Hold** — 안전 정보 0으로 설치가 나가지 않는다 |
+| **D3** | **버전 디렉터리 + `current` 포인터** — `<install_dir>/versions/<version>/` 에 풀고 `current.json` 이 가리킨다 | 롤백이 **파일 복사가 아니라 포인터 되돌리기**가 된다. 심링크를 안 쓰는 이유는 Windows 에서 권한(개발자 모드)이 필요해서다 — 설치가 OS 정책에 걸리면 그 호스트는 고칠 수단까지 잃는다 |
+| **D4** | **`instance_config` → `ManagedEntry.env`** (TASK-065 결정 2) | 서명 **밖**으로 나른다. #143 이 뚫어 둔 관(`ManagedEntry::env`)이 여기서 값을 한다. agent 는 **실제로 적용한 값을 원장에 남긴다** |
+| **D5** | **TASK-149 `sign-package` CLI 를 ③-a 와 한 몸으로** | 지금은 키를 **쓰는 쪽만** 있다. 서명된 릴리즈가 하나도 없으면 **검증 경로가 테스트 픽스처에서만 참**이 된다 |
+| **D6** | **키 2개 동시 신뢰 창** (착수 결정 3) | 공개키가 agent 바이너리·환경에 박히면 회전이 재설치 순서에 의존한다. `OTA_PUBLIC_KEY` 를 **목록**으로 읽는다 |
+
+### ④ 💬 Master 확인 1건 — 압축 포맷
+
+**타사가 만들 물건의 포맷이라 계약이다**(ADR-048 §5 = *"나머지는 매니페스트 데이터"*).
+
+| 안 | 값 | 치르는 것 |
+|---|---|---|
+| **`zip`** (권장) | 벤더가 Windows 에서 **이미 만들고 있는 것** · 도구가 어디에나 있다 | 새 의존성 1(MIT) |
+| `tar.zst` | zstd 는 **이미 트리에 있다**(mcap) · 유닉스 권한 비트 보존 | 벤더가 Windows 에서 만들기 번거롭다 |
+
+**③-b 에서만 필요**하므로 ③-a 는 이 답을 기다리지 않는다.
+
+### ⑤ 슬라이스 분할
+
+| | 무엇 | 판정 |
+|---|---|---|
+| **③-a** | **전송 국면** — `ReleaseDeliveryService` · `stage.rs` · `trust.rs` · `store.rs` · **TASK-149 `sign-package`** | 서명된 릴리즈를 **CLI 로 만들어** 올리고, agent 가 당겨 받아 해시·서명이 맞을 때만 `Staged` 가 되며, **틀린 서명은 거부된다**(양성 대조) |
+| **③-b** | **설치 국면** — `manifest.rs` · `install.rs` · 롤백 · `instance_config` · `sw_instances` 결속 FK(TASK-065) + `Staged` 상태 | 받아 둔 것이 깔리고 떠서 `Alive` 에 답한다. 실패하면 **스스로 이전 버전으로 되돌아간다** |
+
+**순서 근거** — ③-b 의 첫 동작이 *"받아 둔 것을 푼다"* 라 ③-a 없이 설 자리가 없다.
+그리고 ③-a 는 **로봇을 세우지 않는 국면**이라 실패해도 현장이 안 멈춘다 — 먼저 세워
+두면 ③-b 의 실기동이 안전한 상태에서 시작된다.
 
 ---
 

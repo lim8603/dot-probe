@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-08 (#142) |
+| 마지막 갱신일 | 2026-08-08 (#144) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-08_001.md (#142) |
+| 참조 세션 로그 | session_2026-08-08_003.md (#144) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,7 +43,24 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — agent 는 심부름꾼이 아니라 대리인이었고, 사다리는 두 곳에서 거꾸로 서 있었다 (Green).**
+**Build Phase — 검증하는 쪽만 셋이었고, 만드는 쪽을 세우자 그 경로가 처음으로 실물이 됐다 (Green).**
+**#144 = ADR-048 Accepted 승격 + TASK-064 슬라이스 ③-a(전송 국면) + TASK-149 서명 도구.**
+Master 승인으로 **ADR-048 을 Accepted 로** 올렸다 — ②(#143)가 아래 축 3 RPC 를 **실물로 세운 뒤**의
+승격이라 §Decision 5 는 이미 도는 코드다. 〔오늘의 축 — 만드는 쪽이 없으면 그 검증은 자기 자신에
+대한 그린이다〕 서명 검증은 **세 곳**(업로드·배포·설치 전)에 있었는데 **서명을 만드는 도구가 없어**
+그 셋을 지나간 실물이 리포에 하나도 없었다. `solution-sign-package`(TASK-149)를 ③-a 와 **한 몸으로**
+세우자마자 **계획에 없던 양성 대조**가 나왔다 — 음성 대조로 1바이트 붙인 아티팩트를 그대로 올렸더니
+서버가 **BR-SOL-04 로 422** 를 냈다. 〔전송 국면〕 **바이트는 당겨 온다**(D1) — 밀면 페이싱이 보내는
+쪽에만 있어 디스크가 모자란 호스트는 거절할 방법이 없고, HTTP URL 로 주면 그 URL 을 지킬 **두 번째
+인증 체계**를 발명하게 된다(agent → Solution 은 ②-b 에서 이미 mTLS 로 섰다). `ReleaseDeliveryService`
+가 **같은 47420 포트**에 두 번째 서비스로 서고, agent 는 받으면서 해시하고 **자기가 믿는 키로**
+검증한 뒤에야 보관한다. **받는 자리와 보관하는 자리를 가른** 것이 요점 — 같은 자리에 쓰면 반쯤 받은
+파일이 받아 둔 릴리즈처럼 보인다. **키는 목록**이다(회전 창 — 하나면 회전이 재설치 순서에 의존한다).
+〔실기동이 관통했다〕 서명 → 업로드(201) → `agent-serve` → **실제 `Stage` RPC** → 디스크에
+`artifact.bin`+`meta.json`. **양성 대조** = 다른 키를 믿는 두 번째 agent 는 거절하고 **잔재를 0으로**
+남겼다. 검증 = agent **50+7** · solution **190** · clippy 0(워크스페이스 + serve 엣지 4) · fmt 0.
+
+**(이전) Build Phase — agent 는 심부름꾼이 아니라 대리인이었고, 사다리는 두 곳에서 거꾸로 서 있었다 (Green).**
 **#142 = TASK-064 설계 정렬 + ADR-048 신설 + 권한 사다리 전면 정리.** 착수는 TASK-064 구조 그림이었는데
 Master 가 *"agent 를 어떻게 이해하고 있나"* 를 물으면서 **제 모델이 좁았음이 드러났다** — ADR-046/047 이 강조한
 *"원격 설치의 손"* 으로 읽었으나 INT-006 은 **라이프사이클 코디네이터**라고 적혀 있었고, 빠뜨린 축은
@@ -133,7 +150,21 @@ clippy 0 · fmt 0 · 브라우저 실측. 커밋 **7건** 푸시(`a797db3..866f2
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** **#143 — TASK-064 슬라이스 ②-a 완주(아래 축 = 타사 계약).** agent 가 처음으로
+- **현재:** **#144 — ADR-048 Accepted + TASK-064 ③-a(전송 국면) + TASK-149 서명 도구.**
+  **Master 승인으로 ADR-048 을 Accepted 로 올렸다**(②가 아래 축을 실물로 세운 뒤의 승격).
+  산출 = `ReleaseDeliveryService` 신설(Solution, **같은 47420 에 두 번째 서비스**) · agent
+  `trust.rs`(회전 창) · `store.rs`(받는 자리 ≠ 보관 자리) · `stage.rs`(당겨 받기) ·
+  **`solution-sign-package`**(TASK-149 — 검증기 셋에 만드는 쪽이 없어 **그 경로가 픽스처에서만
+  참**이었다, KB #52) · example `stage_once`(실제 호출자는 Solution, 그 화면은 TASK-160).
+  **바이트는 당겨 온다**(D1) · **판정은 받는 쪽이** · 실패는 **스트림의 마지막 프레임**.
+  **실기동 관통** = 서명 → 업로드 201 → `Stage` RPC → 디스크. **양성 대조** = 남의 키로 서명된
+  릴리즈는 거절되고 **잔재 0**. 계약 조각 2건을 ③-b 용으로 심었다(`SafetyBasis` ·
+  `instance_config`). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK).
+  💬 **Master 확인 1건 = 압축 포맷**(zip 권장 vs tar.zst — **타사가 만들 물건의 포맷이라 계약**).
+  ⚠ mDNS 크로스 OS · `.github/` 변경 미검증은 **9/1 CI 리셋 후 최우선** 그대로.
+  상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) §③-a 실행 기록.
+  ⛔ 워크스루 재개는 Master 가 먼저 말한다.
+  〔직전〕 **#143 — TASK-064 슬라이스 ② 완주(아래 축 = 타사 계약 + 헬스 축).** agent 가 처음으로
   **코디네이터**가 됐다: `Control(Stop)` 이 관리 대상에게 `QuerySafety` 를 먼저 묻고
   **거부를 존중한다**(BR-AGT-01). 산출 = `proto/managed_sw.proto` **신설**(import 0 · 영문 ·
   벤더가 받는 유일한 파일) · agent `peers/{safety,client}.rs` + `supervise.rs` ·
@@ -172,7 +203,7 @@ clippy 0 · fmt 0 · 브라우저 실측. 커밋 **7건** 푸시(`a797db3..866f2
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
 | ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
-| **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **In Progress — ① Done (#142) · ② Done (#143, a+b)** | 2026-08-08 (#143) | ✅ **② 관통(a+b)** — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
+| **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **In Progress — ① Done (#142) · ② Done (#143) · ③-a Done (#144)** | 2026-08-08 (#144) | ✅ **③-a 전송 국면 (#144)** — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
 | **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | Forge + Lux | **Planned — #142 신설** | 2026-08-08 (#142) | **결함 수정이지 신규 설계가 아니다.** 실측 3건 — `paused` 면 모드를 안 보고 `Idle` · `Service`(정비 키)→`Fault` · **`ManualControl` 이 `Nominal` 이라 수동 키 로봇에 Fleet 이 배차한다**. ADR-048 의 안전 조건이 「자동인가」와 「작업 없는가」를 동시에 요구하는데 한 칸으로는 답이 안 나온다. ⚠ 매퍼·관제·되감기까지 번지는 계약 변경 |
 | ~~TASK-161~~ | ~~주문 출처를 어댑터가 선언 (`MES`/`WMS`)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ `HostInterfacePort::system()`(기본값 없음) + `HostSystem` + 어휘 대문자(`as_wire`). **원장이 더 이상 거짓을 말하지 않는다.** 워크스페이스 108 스위트 그린 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) Done. 잔여 = **B11**(오더/미션 추가 다이얼로그 — 오더 축이 섰다 · 복수 라이브+검색 = IA-Q6 · 실시간 KPI · WebRTC = TASK-106) + **B37 맵 내부 시안 요소** |
@@ -234,17 +265,29 @@ clippy 0 · fmt 0 · 브라우저 실측. 커밋 **7건** 푸시(`a797db3..866f2
    심도있게 논의한 적이 없으니 논의 후 결정."* 알려진 형상(5칸 중 셋이 `true` 하드코딩 ·
    E2E 시드 68건이 함께 무너지는 슬라이스)은 TASK 비고가 든다.
 
-   ### TASK-064 재개점 — **③ 두 국면** (#143 갱신)
+   ### TASK-064 재개점 — **③-b 설치 국면** (#144 갱신)
 
-   **①·② 가 섰다.** 발견 두 갈래 → 후보 → 승인 → 원장(#142) · 아래 축 3 RPC +
-   기동·정지 + 안전 거부권 + 헬스 축(#143). 남은 것은 **설치 그 자체**다.
+   **①·②·③-a 가 섰다.** 발견 두 갈래 → 후보 → 승인 → 원장(#142) · 아래 축 3 RPC +
+   기동·정지 + 안전 거부권 + 헬스 축(#143) · **전송 국면**(#144 — 당겨 받고 해시·서명
+   검증까지, `sign-package` 로 만드는 쪽도 섰다). 남은 것은 **설치 그 자체**다.
 
    | 할 것 | 무엇 |
    |---|---|
-   | `stage.rs` | ① 전송 국면 — 받기·해시·보관. **설치하지 않는다**(로봇의 시간을 안 쓴다) |
-   | `install.rs` | ② 설치 국면 상태 기계 — 질의→해제→bat→exec→`Alive`→(실패 시 롤백) |
-   | `trust.rs` + **TASK-149** | `OTA_PUBLIC_KEY` 내장, 설치 직전 **스스로 재검증**. 한 슬라이스로 묶어야 검증 경로가 픽스처에서만 참이 되지 않는다 |
-   | **TASK-065 개체 결속** | `instance_config` 주입 + `sw_instances` FK 2개. #143 이 결정까지 해 뒀다 |
+   | ~~`stage.rs`~~ | ✅ **Done (#144)** — 받기·해시·서명·보관. `trust.rs`(회전 창) · `store.rs`(받는 자리 ≠ 보관 자리) 동반 |
+   | ~~`trust.rs` + TASK-149~~ | ✅ **Done (#144)** — `solution-sign-package` 를 한 몸으로 세웠다. 그러지 않았으면 검증 경로가 **픽스처에서만 참**이었다(KB #52) |
+   | `manifest.rs` | 매니페스트 해석 + **`instance_config` 주입**(계약 조각은 #144 가 proto 에 심었다) |
+   | `install.rs` | 설치 국면 상태 기계 — 질의→**서명 재검증**→해제→bat→exec→`Alive`→(실패 시 롤백) |
+   | 디스크 배치 (D3) | `<install_dir>/versions/<version>/` + **`current` 포인터 파일**. 롤백이 복사가 아니라 포인터 되돌리기가 된다(심링크는 Windows 권한 때문에 안 쓴다) |
+   | **TASK-065 개체 결속** | `instance_config` → `ManagedEntry.env` + `sw_instances` FK 2개(마이그레이션 0030). #143 이 결정까지 해 뒀다 |
+
+   💬 **착수 전 Master 확인 1건 — 압축 포맷.** **타사가 만들 물건의 포맷이라 계약**이다:
+   **`zip`**(권장 — 벤더가 Windows 에서 이미 만드는 것 · 새 의존성 1, MIT) vs
+   **`tar.zst`**(zstd 는 이미 트리에 있다 · 유닉스 권한 비트 보존). 상세 =
+   `tasks/TASK-064.md` §③ 착수 설계 ④.
+
+   ✅ **#144 가 심어 둔 계약 조각 2건** — `InstallCommand.safety_basis`
+   (`HUMAN_AT_SITE`/`FLEET_PREPARED`, **선언된 부재 ≠ 미도달**을 코드가 가르는 자리) ·
+   `InstallCommand.instance_config`(서명 밖, TASK-065 결정 2). ③-b 가 이 둘을 읽는다.
 
    ⚠ **③ 이 반드시 구별해야 하는 것** — `peers::safety::decide` 는 *"물을 상대가
    없으면 진행"* 이다. 그것은 **선언된 부재**(`peer_port=0`)에만 옳고, **첫 설치의
