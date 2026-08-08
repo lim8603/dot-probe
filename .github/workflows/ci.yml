@@ -124,6 +124,7 @@ jobs:
         run: |
           cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings
           cargo clippy -p probe-order-sim-server --features serve --all-targets -- -D warnings
+          cargo clippy -p probe-agent-server --features serve --all-targets -- -D warnings
 
       - name: Build
         run: cargo build --workspace
@@ -135,6 +136,13 @@ jobs:
         run: |
           cargo test -p probe-fleet-server --features serve
           cargo test -p probe-order-sim-server --features serve
+          # The agent's crate landed in #142 and was never added here, so its
+          # serve edge — discovery sockets, mDNS, the control surface — had gone
+          # unlinted and untested in CI from the day it was written. Its
+          # `lower_axis` suite also declares `required-features = ["serve"]`, so
+          # `--workspace` above does not even build it. This is the same shape
+          # the comment above describes; the lesson keeps needing the wiring.
+          cargo test -p probe-agent-server --features serve
 
   # ── WASM ──────��────────────────────────────────────────────────────
   wasm:
