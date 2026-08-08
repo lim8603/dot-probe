@@ -3,83 +3,184 @@ package probe.agent;
 
 import "common.proto";
 
-// ── AgentService ────────────────────────────────────────────────────
-// Provider: SW Agent (on robot/device)
-// Consumer: Solution Management Server
+// ── 위 축: Solution ↔ probe-agent ───────────────────────────────────
+//
+// agent 는 심부름꾼이 아니라 **대리인**이다 (ADR-048): 위로는 위임받고, 아래로는
+// 관리 대상 SW 에게 명령하고 질의한다. 이 파일은 **위 축만** 든다.
+//
+// 아래 축(agent ↔ 관리 대상 SW)은 **타사 벤더가 구현하는 공개 계약**이라
+// `managed_sw.proto` 로 따로 산다 — 한 파일에 두면 "인터페이스만 맞추면 된다"며
+// 건네는 문서에 우리 내부 원격 명령 표면까지 딸려 간다.
+//
+// ⚠ #142 재작성. 이전 판은 **한 서비스에 두 방향이 섞여** 있었다:
+// `ReportHealth(stream …)` 은 클라이언트 스트리밍이라 agent 가 클라이언트여야
+// 성립하는데, `ExecuteUpdate` 는 agent 가 서버여야 성립했다. 헤더는 provider 를
+// 하나로 적어 두어 어느 쪽도 구현할 수 없었다. 방향마다 서비스를 나눈다.
+//
+// ⚠ 어휘도 함께 정정했다. 이전 판은 `device_type`·`device_serial` 로 말했으나
+// 원장(`sw_instances`)은 **호스트**로 말한다 — 이 축이 다루는 것은 로봇 개체가
+// 아니라 **소프트웨어가 도는 호스트**다.
 
-service AgentService {
-  // Agent registration
-  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
+// ── 발견 ────────────────────────────────────────────────────────────
 
-  // Health reporting (agent → server, periodic)
-  rpc ReportHealth(stream HealthReport) returns (HealthAck);
-
-  // Update execution (server → agent)
-  rpc ExecuteUpdate(UpdateCommand) returns (stream UpdateProgress);
+// 발견 응답의 페이로드. **UDP 브로드캐스트 응답과 mDNS TXT 가 같은 것을 나른다** —
+// 갈래가 둘이어도 원장이 보는 모양은 하나여야 한다 (ADR-047 §Decision 1).
+//
+// 이것은 **후보**일 뿐 원장이 아니다. `sw_instances` 행이 되는 것은 Administrator
+// 가 승인하는 순간이다 (ADR-047 §Decision 3 — 발견은 신뢰가 아니다).
+message AgentAnnouncement {
+  // 호스트에 영속. 재시작해도 같아야 같은 후보로 합쳐진다.
+  string agent_id = 1;
+  string host_name = 2;
+  // `AgentControlService` 가 듣는 포트. **주소는 싣지 않는다** — 응답자가 주장하는
+  // 주소보다 수신자가 관측한 출처가 낫다(NAT·다중 NIC·거짓 주장). 수신자가
+  // UDP 출처 주소 또는 mDNS A 레코드에서 읽는다.
+  uint32 control_port = 3;
+  string agent_version = 4;
+  // "windows" / "linux" / "macos" — 매니페스트가 고를 설치 절차의 축.
+  string os = 5;
+  // 발견 페이로드 자체의 버전. 모르는 버전은 후보에서 조용히 떨어뜨리는 대신
+  // 사유와 함께 남긴다.
+  uint32 protocol_version = 6;
+  // 질의의 nonce 를 그대로 되돌린다 — 수신자가 **이번 라운드의 응답**만 받아들이게
+  // 한다(앞 라운드의 늦은 응답이 섞이면 이미 사라진 호스트가 후보로 남는다).
+  // mDNS 경로에는 질의가 없으므로 비어 있다.
+  string nonce = 7;
 }
 
-// ── Enums ───────────────────────────────────────────────────────────
-
-enum UpdateState {
-  UPDATE_SAFETY_CHECK = 0;
-  UPDATE_DOWNLOADING = 1;
-  UPDATE_INSTALLING = 2;
-  UPDATE_HEALTH_CHECK = 3;
-  UPDATE_COMPLETED = 4;
-  UPDATE_ROLLING_BACK = 5;
-  UPDATE_FAILED = 6;
+// UDP 브로드캐스트 질의. Solution 이 서브넷에 쏘고 agent 가 `AgentAnnouncement`
+// 로 답한다. 페이로드가 있는 이유는 **에코 방지**다 — 자기가 쏜 질의를 자기
+// 응답으로 되받는 일을 nonce 로 막는다.
+message AgentProbe {
+  uint32 protocol_version = 1;
+  string nonce = 2;
 }
 
-// ── Messages ────────────────────────────────────────────────────────
+// ── AgentControlService ─────────────────────────────────────────────
+// Provider: **probe-agent** (호스트에서 듣는다) · Consumer: **Solution**
+//
+// 승인 뒤의 통신은 ADR-041 을 그대로 탄다 — 새 신뢰 체계를 만들지 않는다.
+service AgentControlService {
+  // 살아 있는지 + 무엇을 들고 있는지. 승인 직후 Solution 이 이것으로 원장의
+  // `state` 를 처음 채운다(그 전까지는 `Unknown` 이다 — 아무도 안 본 것을
+  // `Running` 이라 적지 않는다).
+  rpc GetStatus(GetStatusRequest) returns (AgentStatus);
 
-message RegisterAgentRequest {
+  // ⚠ 아래 넷은 **계약으로 먼저 선다** — 구현은 슬라이스 ③ (ADR-048 §Decision 1).
+  // 두 국면이 갈린 것이 요점이다: `Stage` 는 파일만 내리고 **설치하지 않는다**
+  // (로봇이 일하는 중에도 돌 수 있다). `Install` 만 안전 조건을 요구한다.
+  rpc Stage(StageCommand) returns (stream TransferProgress);
+  rpc Install(InstallCommand) returns (stream InstallProgress);
+  rpc Control(ControlCommand) returns (ControlAck);
+  rpc Rollback(RollbackCommand) returns (stream InstallProgress);
+}
+
+message GetStatusRequest {
   probe.common.MessageEnvelope envelope = 1;
-  string device_type = 2;
-  string device_serial = 3;
-  repeated ManagedSw managed_sw_list = 4;
-  string rollout_channel = 5;  // "canary" / "live"
 }
 
-message RegisterAgentResponse {
+message AgentStatus {
   probe.common.MessageEnvelope envelope = 1;
-  bool success = 2;
-  string agent_id = 3;
+  AgentAnnouncement identity = 2;
+  // 이 호스트에서 agent 가 관리 중인 소프트웨어. 슬라이스 ② 전까지는 비어 있다
+  // — 아래 축이 서야 채워진다.
+  repeated ManagedSoftware managed = 3;
+  uint64 uptime_secs = 4;
+}
+
+// 한 호스트에 도는(또는 받아만 둔) 소프트웨어 하나.
+message ManagedSoftware {
+  string package_name = 1;
+  string version = 2;
+  SoftwareState state = 3;
+  // 받아는 뒀으나 아직 안 깐 릴리즈 (`Stage` 의 산출). 비어 있으면 없다.
+  string staged_version = 4;
+}
+
+enum SoftwareState {
+  SOFTWARE_STATE_UNSPECIFIED = 0;
+  SOFTWARE_RUNNING = 1;
+  SOFTWARE_STOPPED = 2;
+  // agent 가 프로세스를 보지 못한다 — 죽었는지 응답만 없는지는 구별하지 않는다.
+  SOFTWARE_UNREACHABLE = 3;
+}
+
+// ── 슬라이스 ③ 계약 (구현 전) ───────────────────────────────────────
+
+// 전송 국면. 대역폭만 쓰고 로봇의 시간은 쓰지 않는다.
+message StageCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  string download_url = 3;
+  string package_hash = 4;  // SHA-256
+  string signature = 5;     // Ed25519 — agent 가 설치 직전 **스스로 재검증**한다
+}
+
+message TransferProgress {
+  probe.common.MessageEnvelope envelope = 1;
+  uint64 received_bytes = 2;
+  uint64 total_bytes = 3;
   string error_message = 4;
 }
 
-message ManagedSw {
-  string sw_name = 1;
-  string current_version = 2;  // SemVer
+// 설치 국면. 안전 조건이 선행한다 — 관제가 만든 것 넷(위치·전원·작업·모드)과
+// agent 가 아래 축으로 묻는 것(오류·백업·로그)이 AND 로 걸린다 (ADR-048 §3).
+message InstallCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  // 설치 폴더·압축 해제·설치 후 배치·기동할 실행파일·살아 있는지 확인하는 법.
+  // **코드가 아니라 데이터**라 타사 SW 도 이것만 쓰면 올라탄다 (TASK-150).
+  InstallManifest manifest = 3;
 }
 
-message HealthReport {
-  probe.common.MessageEnvelope envelope = 1;
-  string agent_id = 2;
-  double cpu_usage = 3;
-  double memory_usage = 4;
-  double disk_usage = 5;
-  repeated ManagedSw managed_sw_list = 6;
+message InstallManifest {
+  string install_dir = 1;
+  string post_install_script = 2;
+  string executable = 3;
+  repeated string args = 4;
+  // 아래 축에서 `Alive` 를 물을 주소. 비어 있으면 프로세스 존재만 확인한다.
+  uint32 peer_port = 5;
 }
 
-message HealthAck {
+message InstallProgress {
   probe.common.MessageEnvelope envelope = 1;
-  bool acknowledged = 2;
+  InstallState state = 2;
+  string message = 3;
 }
 
-message UpdateCommand {
-  probe.common.MessageEnvelope envelope = 1;
-  string package_id = 2;
-  string download_url = 3;
-  string package_hash = 4;     // SHA-256
-  string signature = 5;        // Ed25519
-  string target_sw_name = 6;
-  string target_version = 7;
+enum InstallState {
+  INSTALL_STATE_UNSPECIFIED = 0;
+  INSTALL_SAFETY_CHECK = 1;    // 아래 축 QuerySafety
+  INSTALL_VERIFYING = 2;       // 서명 재검증 (ADR-047)
+  INSTALL_EXTRACTING = 3;
+  INSTALL_POST_SCRIPT = 4;
+  INSTALL_STARTING = 5;
+  INSTALL_HEALTH_CHECK = 6;    // 아래 축 Alive
+  INSTALL_COMPLETED = 7;
+  INSTALL_ROLLING_BACK = 8;    // BR-AGT-02 — agent 가 **스스로** 한다
+  INSTALL_FAILED = 9;
 }
 
-message UpdateProgress {
+message ControlCommand {
   probe.common.MessageEnvelope envelope = 1;
-  string agent_id = 2;
-  UpdateState state = 3;
-  string message = 4;
-  double progress_percent = 5;  // 0.0 ~ 100.0
+  string package_name = 2;
+  ControlVerb verb = 3;
+}
+
+enum ControlVerb {
+  CONTROL_VERB_UNSPECIFIED = 0;
+  CONTROL_START = 1;
+  CONTROL_STOP = 2;
+  CONTROL_RESTART = 3;
+}
+
+message ControlAck {
+  probe.common.MessageEnvelope envelope = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+message RollbackCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
 }
