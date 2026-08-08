@@ -160,8 +160,7 @@ clippy 0 · fmt 0 · 브라우저 실측. 커밋 **7건** 푸시(`a797db3..866f2
   **다음(#142) = 2단계 TASK-064 `servers/agent` 착수** — 설계는 **ADR-047 이 끝냈다**
   (발견 두 갈래 · 신뢰 = 빌드 서명 키 · 발견은 신뢰가 아니다). 아래 §TASK-064 재개점 참조.
   **⛔ 워크스루 재개는 Master 가 먼저 말한다.**
-  〔직전〕 **#140** 워크스루 체크리스트 개정 + developer 좌석 + 로그인 9건 + 종속성 논의.
-  〔#139 이하〕 → [state_archive.md](state_archive.md).
+  〔#140 이하〕 → [state_archive.md](state_archive.md).
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
