@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 (AGT-001~009 · BR-AGT-01~03) |
 | 담당 | Forge |
-| 상태 | **In Progress — 슬라이스 ① Done (#142, a+b)** · 다음 = ② 아래 축 |
+| 상태 | **In Progress — ① Done (#142, a+b) · ②-a Done (#143)** · 다음 = ②-b(헬스 집약 + Solution 인바운드) |
 | 의존 | TASK-002, TASK-014, TASK-100, **TASK-159 Done** · 실질 선행 = **TASK-149**(서명 발급) |
 | 근거 문서 | **ADR-048**(두 채널·두 국면·대리인) · **ADR-047**(발견·빌드 서명 키) · **ADR-046**(3층·권한 rung) · ADR-041(TLS·mTLS) · INT-006 |
 
@@ -133,7 +133,8 @@ tonic · mDNS · 프로세스 기동만 feature 뒤로 간다(`servers/order-sim
 |---|---|---|
 | **①-a** | ✅ **Done (#142)** — UDP 발견 → 후보 → 승인 → 원장 | 진짜 agent 를 띄워 스캔하면 후보로 뜨고, **승인 전에는 원장에 행이 없으며**, 승인하면 `source='Discovered'` 행이 선다 (통합 3건) |
 | **①-b** | ✅ **Done (#142)** — mDNS 광고·브라우즈, 두 갈래 병렬 + 합병 | UDP 를 **아무도 없는 대역**(RFC 5737)으로 쏜 채 스캔해도 mDNS 로만 보이는 호스트가 후보로 선다 |
-| **②** | **아래 축 계약 + supervise** — `managed_sw.proto` 공개 · 관리 대상 SW 하나가 실제로 응답 | agent 가 order-sim 을 기동·정지하고 `QuerySafety` 를 받는다 |
+| **②-a** | ✅ **Done (#143)** — 아래 축 계약 + supervise. `managed_sw.proto` 공개 · order-sim 이 첫 관리 대상 SW | agent 가 기동·정지하고 `QuerySafety` **거부를 존중한다**. 실기동 3프로세스로 확인 |
+| **②-b** | **헬스 축** — `health.rs` 집약 · `agent.proto` 보고 서비스 · **Solution 인바운드 gRPC**(별도 포트 + mTLS) | agent 헬스가 Solution 원장에 흐른다 |
 | **③** | **두 국면 + 매니페스트 + 서명 재검증** (TASK-149 동반) | `Stage` 후 `Install` 로 설치·기동·`Alive` 확인, 실패 시 롤백 |
 | **④** | **오더 축 결선** — Fleet 안전 판정 · 배차 보류 · `Fleet→Solution` | 주문 하나로 여러 대가 순차 업데이트된다 |
 
@@ -147,7 +148,7 @@ tonic · mDNS · 프로세스 기동만 feature 뒤로 간다(`servers/order-sim
 | | 결정 | 결론 |
 |---|---|---|
 | 1 | **`agent.proto` 정리 범위** | ✅ **①에서 전부 (#142).** 방향을 두 서비스로 가르고 어휘를 `host_*` 로 정정했다. 아무도 안 쓰고 있었으므로 공짜였다 |
-| 2 | **Solution 인바운드 gRPC 의 포트·TLS** | ⏳ **①에는 필요 없었다** — 발견 두 갈래가 **둘 다 Solution 이 당기는 쪽**이라(UDP 질의→응답 · mDNS 광고→브라우즈) Solution 이 서버를 열 일이 없다. 인바운드는 **헬스 스트림이 서는 ②**로 미룬다. 그때 의견은 **별도 포트 + mTLS**(axum 과 같은 포트에 얹으면 `insecure-plaintext` 경계가 흐려진다) |
+| 2 | **Solution 인바운드 gRPC 의 포트·TLS** | ⏳ **②-a 에도 필요 없었다** — 발견도 제어도 **Solution 이 당기는 쪽**이다. 인바운드가 처음 필요해지는 것은 **헬스 스트림**이므로 **②-b** 로 미룬다. 의견은 그대로 **별도 포트 + mTLS**(axum 과 같은 포트에 얹으면 `insecure-plaintext` 경계가 흐려진다). 〔#143 추가〕 **아래 축은 이 규칙을 안 따른다** — loopback 평문이 기본이고 근거는 §②-a 실행 기록 ⓑ |
 | 3 | **키 회전 완화책** (ADR-047 이 지목) | 키 **2개 동시 신뢰 창** — 회전이 재설치 순서에 의존하지 않게 |
 | 4 | **TASK-149 선행 여부** | tracer 는 ①까지, **서명 검증 관통은 ③에서 TASK-149 와 한 슬라이스** — 안 그러면 검증 경로가 테스트 픽스처에서만 참이 된다 |
 
@@ -203,6 +204,69 @@ Solution `browse_mdns` + `merge` · 두 갈래를 **`tokio::join!` 로 같은 �
 > 확인했다.** CI 정책의 「돌린다」 조건 2번(크로스 OS)·3번(의존성 변경)에 정확히 걸리는
 > 변경인데 태울 분이 없었다. 리셋 후 첫 푸시에서 **Linux·macOS 의 `agent_discovery`
 > 스위트**를 먼저 본다.
+
+---
+
+## 슬라이스 ②-a 실행 기록 (#143)
+
+**선 것** — `proto/managed_sw.proto` **신설**(`probe.managedsw`, 3 RPC) · agent
+`peers/{safety,client}.rs` · agent `supervise.rs`(원장 + 프로세스 감독) ·
+`Control` RPC 관통 · order-sim `managed.rs`(**첫 관리 대상 SW**) + `serve_managed`.
+
+**계약 판단 4건**
+
+| | 무엇 |
+|---|---|
+| ⓐ | **`managed_sw.proto` 는 아무것도 import 하지 않는다.** `common.proto` 한 줄이면 벤더가 우리 envelope 를 받고, 거기서부터 어휘 전체가 딸려 간다. 상관 id 는 불투명한 문자열 한 칸으로 충분하다. 주석도 **영문** — 이 파일만 밖으로 나간다 |
+| ⓑ | **아래 축은 loopback 평문이 기본.** 위 축(ADR-041 mTLS)과 규칙이 다른 것은 청중이 달라서다 — 타사에게 우리 CA 를 요구하면 계약 세 줄짜리 통합이 인증서 배포 사업이 된다. 실질 통제는 **바인드 주소**이고, 비-loopback 바인드는 경고를 낸다. 걸어야 하는 현장은 원장의 `peer_url` 로 건다 |
+| ⓒ | **`peer_port = 0` 은 침묵이 아니라 선언이다.** 아래 축을 구현하지 않겠다는 답이므로 진행한다. 침묵과 같이 다루면 계약 미구현 SW 가 영원히 업데이트되지 않는다 |
+| ⓓ | **`QuerySafety` 는 `Intent` 를 든다** — *"멈춰도 되나"* 와 *"4분간 없어도 되나"* 는 다른 질문이다. 단 order-sim 은 셋을 **같게** 판정한다(재시작도 진행 중 주문을 똑같이 잃는다) |
+
+**닫히는 쪽으로 실패한다 (BR-AGT-01)** — 판정은 `peers/safety.rs` 에 **소켓 없이**
+있다. 어려운 부분은 호출이 아니라 *"답을 못 받았을 때"* 이기 때문이다. `Unreachable`
+(전송 실패·타임아웃)은 `Hold` 로 접힌다 — **죽은 프로세스와 바쁜 프로세스는 agent 에게
+같은 침묵이고, 둘 중 하나는 지금 로봇을 움직이고 있다.**
+
+**실행이 잡은 결함 2건 — 둘 다 「장부와 사실이 달랐다」**
+
+1. **정지가 자리를 비웠다.** `stop` 이 프로세스 표에서 항목을 지워서, 방금 자기가 죽인
+   것을 다음 조회에서 `Unreachable`(*"내가 못 본다"*)이라 답했다. 못 본 것이 아니라
+   **자기가 내린 것**이다 → `Slot::{Running,Stopped}` 로 갈랐다. 첫 통합 시험이
+   `Stopped` 를 기대했다가 `Running` 을 받아 드러났다.
+2. **실기동에서만 나온 것** — 사람이 손으로 띄워 둔 order-sim 을 agent 가 `Alive` 로
+   보고 `Running` 이라 보고하는데, **그 화면에서 정지를 누르면 아무 일도 안 하고
+   `accepted=true`** 를 답했다. 운영자는 멈춘 줄 안다 → `SuperviseError::NotOurs`
+   (*"이 agent 가 띄운 것이 아니다"*). 시험 7건 전부 그린인 상태에서 나왔다.
+
+**시험 형상 1건** — 통합 시험의 자식 프로세스와 아래 축 표면을 **한 프로세스**로 묶었다.
+갈라 두면 정지 시험이 거짓 통과한다(자식은 죽는데 표면은 살아서 `Alive` 에 답한다).
+자식 대역은 **테스트 바이너리 자신**(`--ignored --exact linger`) — `sleep` 은 Windows 에
+없고 `ping` 은 인자가 OS 마다 다르다.
+
+**검증** — 워크스페이스 **2123** · agent **24 + 통합 7**(신규 lower_axis) ·
+order-sim **55** · fleet **196** · clippy `-D warnings` **0**(워크스페이스 + serve 엣지 3종) ·
+fmt 0. **실기동 3프로세스** = fleet + order-sim + agent 를 띄우고 gRPC 로 몰았다:
+`GetStatus` 가 order-sim 을 **`Alive` 승격으로 `Running`** 이라 답하고(agent 가 안 띄웠는데도),
+`Control(Stop)` 이 **진짜 order-sim 에게 51091 로 물어**(order-sim 로그: `safety asked
+intent=Stop outstanding=0 safe=true`) 허가를 받은 뒤 손잡이가 없어 거부했으며,
+`legacy-wcs` 는 실제로 기동·정지됐다.
+
+**딸려 나온 것 — fleet 이 컴파일되지 않고 있었다 (#141 잔재)**
+
+`5c4b99c`(TASK-161)가 `HostSystem::Simulator` 를 두 곳에 쓰면서 **import 를 빼먹었고**,
+`--features serve` 빌드가 그 뒤로 한 번도 안 돌아 **`fleet-serve` 바이너리와 lib test 가
+깨진 채 3일**이었다. CI 는 소진이라 못 봤고, 워크스페이스 기본 빌드는 이 코드에 닿지 않는다.
+두 줄 고쳤고 fleet 196 그린. **원인은 CI 설정에도 있었다** — `ci.yml` 의 「server edges」
+두 스텝에 **`probe-agent-server` 가 아예 없었다**(#142 가 만든 크레이트인데 등재를 안 했다).
+둘 다 추가했다. ⚠ `.github/` 변경이라 **리셋 후 첫 푸시에서 확인 대상**.
+
+**남긴 것 (②-b)** — `health.rs` 집약 · `agent.proto` 보고 서비스 · **Solution 인바운드
+gRPC**(별도 포트 + mTLS). `PushHostHealth` 는 계약과 order-sim 쪽 구현이 서 있으나
+**agent 가 아직 주기적으로 밀지 않는다** — 미는 쪽이 ②-b 다.
+
+〔이월 후보 — Master 아이디어 #143〕 **agent 를 도커 이미지로 만들어 시뮬레이터마다
+붙이는 형상**(주문 시뮬 + agent, 로봇 시뮬 + agent). 실호스트 없이 다호스트 발견·설치를
+시험할 수 있다. **별도 논의 예정**(Master: *"이건 나중에 따로 이야기해보자"*).
 
 ---
 
