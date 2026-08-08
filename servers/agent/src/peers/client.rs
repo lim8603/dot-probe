@@ -27,6 +27,7 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 채널은 **게으르게** 연다 — 관리 대상이 아직 안 떠 있어도 agent 는 서야 하고
 /// (기동 명령을 받는 것이 agent 의 일이다), 죽었다 살아난 상대에게 다시 붙는
 /// 것도 채널이 알아서 한다.
+#[derive(Clone)]
 pub struct PeerClient {
     package_name: String,
     endpoint: String,

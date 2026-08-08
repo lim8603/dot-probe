@@ -1,18 +1,19 @@
 //! `AgentControlService` — Solution 이 부르는 쪽.
 //!
-//! 슬라이스 ②-a 에서 [`Control`](AgentControl::control) 이 섰다. 남은 셋
-//! (`Stage`·`Install`·`Rollback`)은 **계약으로 먼저 서 있고**(`agent.proto`)
-//! 여기서는 `Unimplemented` 를 되돌린다 — 슬라이스 ③ 에서 채운다.
-//!
-//! 빈 구현을 두는 이유는 계약이 먼저 보이게 하기 위해서다. 나중에 proto 를 다시
-//! 열면 그때마다 *"이 자리에 무엇이 오기로 했었지"* 를 되묻게 된다.
+//! 다섯 RPC 가 다 섰다: `GetStatus`(①) · `Control`(②-a) · `Stage`(③-a) ·
+//! `Install`·`Rollback`(③-b).
 //!
 //! # 이 파일이 두 축을 잇는다
 //!
 //! 위에서 *"멈춰라"* 가 내려오면 아래에 *"멈춰도 되나"* 를 먼저 묻는다. 그
 //! 한 번의 왕복이 심부름꾼과 대리인을 가르는 자리다 (ADR-048 · BR-AGT-01).
+//!
+//! # 오래 걸리는 것은 스트림을 먼저 돌려준다
+//!
+//! `Stage`·`Install`·`Rollback` 은 응답을 붙잡고 기다리지 않는다. 부르는 쪽이
+//! 끊어도 **일은 계속된다** — 위임받은 일이고, 특히 설치는 도중에 멈추는 것이
+//! 가장 나쁜 상태다(반쯤 깔린 소프트웨어).
 
-use std::collections::BTreeMap;
 use std::time::Instant;
 
 use probe_proto::agent as pb;
@@ -20,7 +21,9 @@ use probe_proto::agent::agent_control_service_server::AgentControlService;
 use tonic::{Request, Response, Status};
 
 use crate::identity::AgentIdentity;
+use crate::install;
 use crate::net::announcement_to_proto;
+use crate::peers::book::PeerBook;
 use crate::peers::client::PeerClient;
 use crate::peers::safety::{PeerAnswer, SafetyDecision, SafetyIntent, decide};
 use crate::stage;
@@ -40,16 +43,21 @@ pub struct StageContext {
     pub keys: TrustedKeys,
     /// Solution 의 `ReleaseDeliveryService` 주소. 헬스 보고와 **같은 표면**이다.
     pub delivery_endpoint: String,
+    /// 설치가 풀릴 뿌리. **호스트가 정한다** — 벤더 매니페스트는 이 아래의 폴더
+    /// 이름만 고를 수 있고, 절대 경로를 적으면 거절된다 (ADR-048 Amendment 1).
+    pub install_root: std::path::PathBuf,
 }
 
 /// 이 호스트의 제어 표면.
 pub struct AgentControl {
     identity: AgentIdentity,
     started: Instant,
-    supervisor: Supervisor,
+    /// **설치가 이 원장을 바꾼다**(③-b) — 그래서 공유 소유다.
+    supervisor: std::sync::Arc<Supervisor>,
     /// 관리 대상별 아래 축 손잡이. 원장에 `peer_port` 가 0 인 것은 **여기 없다**
-    /// — 없는 것은 못 물어본 것이 아니라 물을 상대가 없는 것이다.
-    peers: BTreeMap<String, PeerClient>,
+    /// — 없는 것은 못 물어본 것이 아니라 물을 상대가 없는 것이다. 설치가 끝나면
+    /// 그 자리에서 갱신된다([`crate::peers::book`]).
+    peers: std::sync::Arc<PeerBook>,
     /// 전송 국면의 재료. 없으면 `Stage` 는 **사유와 함께 거절한다** — 조용히
     /// 성공한 척하는 것보다 낫다.
     stage: Option<std::sync::Arc<StageContext>>,
@@ -65,28 +73,12 @@ impl AgentControl {
     /// 대상 하나의 오타가 agent 전체를 세우면, 그 호스트는 고칠 수단까지 잃는다.
     #[must_use]
     pub fn new(identity: AgentIdentity, supervisor: Supervisor) -> Self {
-        let mut peers = BTreeMap::new();
-        for entry in supervisor.registry().entries() {
-            let Some(endpoint) = entry.peer_endpoint() else {
-                continue;
-            };
-            match PeerClient::connect_lazy(&entry.package_name, &endpoint) {
-                Ok(client) => {
-                    peers.insert(entry.package_name.clone(), client);
-                }
-                Err(e) => tracing::warn!(
-                    package = %entry.package_name,
-                    %endpoint,
-                    error = %e,
-                    "agent: unusable lower-axis address — this package cannot be asked before a stop"
-                ),
-            }
-        }
+        let peers = PeerBook::from_registry(&supervisor.registry());
         Self {
             identity,
             started: Instant::now(),
-            supervisor,
-            peers,
+            supervisor: std::sync::Arc::new(supervisor),
+            peers: std::sync::Arc::new(peers),
             stage: None,
             host: None,
         }
@@ -142,8 +134,12 @@ impl AgentControl {
     }
 
     /// 아래 축 손잡이들. 헬스 틱이 호스트 지표를 밀어 넣을 때 쓴다.
-    pub fn peers(&self) -> impl Iterator<Item = &PeerClient> {
-        self.peers.values()
+    ///
+    /// 사본을 주는 이유 — **설치가 이 목록을 바꾼다**(③-b). 참조를 들고 한 틱을
+    /// 도는 동안 새 설치가 손잡이를 갈아 끼울 수 있다.
+    #[must_use]
+    pub fn peers(&self) -> Vec<PeerClient> {
+        self.peers.snapshot().into_values().collect()
     }
 
     /// 관리 대상들의 지금 상태.
@@ -205,13 +201,6 @@ impl AgentControl {
 /// 같은 모양을 공유한다 (Fleet 의 `StreamOrderStatus` 와 같은 관용구).
 pub type ProgressStream<T> =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<T, Status>> + Send>>;
-
-/// 아직 서지 않은 슬라이스의 자리 — 무엇이 오기로 했는지 함께 말한다.
-fn not_yet(what: &str, slice: &str) -> Status {
-    Status::unimplemented(format!(
-        "{what} lands in TASK-064 slice {slice} (ADR-048); the contract is fixed, the implementation is not"
-    ))
-}
 
 fn refused(reason: String) -> Response<pb::ControlAck> {
     Response::new(pb::ControlAck {
@@ -304,11 +293,59 @@ impl AgentControlService for AgentControl {
 
     type InstallStream = ProgressStream<pb::InstallProgress>;
 
+    /// 설치 국면 (③-b) — **여기서부터 로봇의 시간을 쓴다.**
+    ///
+    /// 전송과 달리 이 호출은 소프트웨어를 멈추고 바꾸므로 안전 조건이 선행하고,
+    /// 실패하면 agent 가 **스스로 되돌린다**(BR-AGT-02). 끊겨도 마무리한다 —
+    /// 반쯤 깔린 채로 멈추는 것이 가장 나쁜 상태다.
     async fn install(
         &self,
-        _request: Request<pb::InstallCommand>,
+        request: Request<pb::InstallCommand>,
     ) -> Result<Response<Self::InstallStream>, Status> {
-        Err(not_yet("Install (the install phase)", "③"))
+        let command = request.into_inner();
+        let Some(context) = self.stage.clone() else {
+            return Err(Status::failed_precondition(
+                "this agent has no release store or trusted key configured — set OTA_PUBLIC_KEY",
+            ));
+        };
+
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let supervisor = std::sync::Arc::clone(&self.supervisor);
+        let peers = std::sync::Arc::clone(&self.peers);
+        tokio::spawn(async move {
+            let release_id = command.release_id.trim().to_owned();
+            let outcome = install::run(
+                &context.store,
+                &context.keys,
+                &supervisor,
+                &context.install_root,
+                &peers.snapshot(),
+                &command,
+                &tx,
+            )
+            .await;
+            match outcome {
+                Ok(installed) => {
+                    // 새 판이 아래 축을 연다면 손잡이도 새로 잡는다 — 안 잡으면
+                    // 다음 정지에서 **물어보지 않고 멈춘다**(BR-AGT-01 이 무력해진다).
+                    peers.refresh(&installed.entry);
+                    tracing::info!(
+                        package = %installed.package_name,
+                        version = %installed.version,
+                        previous = installed.previous_version.as_deref().unwrap_or("(none)"),
+                        "agent: installed"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(%release_id, error = %e, "agent: install failed");
+                    install::report_failure(&tx, &e.to_string()).await;
+                }
+            }
+        });
+
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
     }
 
     async fn control(
@@ -383,10 +420,57 @@ impl AgentControlService for AgentControl {
 
     type RollbackStream = ProgressStream<pb::InstallProgress>;
 
+    /// 사람이 시키는 되돌리기 (③-b).
+    ///
+    /// **설치 실패의 자동 롤백과 다른 일이다** — 그쪽은 agent 가 스스로 하고
+    /// (BR-AGT-02, [`install`]), 이쪽은 *"깔리긴 했는데 현장에서 보니 아니더라"*
+    /// 다. 그래서 안전 질의를 **다시** 한다: 지금 도는 판이 일을 하고 있을 수 있다.
     async fn rollback(
         &self,
-        _request: Request<pb::RollbackCommand>,
+        request: Request<pb::RollbackCommand>,
     ) -> Result<Response<Self::RollbackStream>, Status> {
-        Err(not_yet("Rollback", "③"))
+        let command = request.into_inner();
+        let package = command.package_name.trim().to_owned();
+        if package.is_empty() {
+            return Err(Status::invalid_argument("package_name is required"));
+        }
+        let Some(context) = self.stage.clone() else {
+            return Err(Status::failed_precondition(
+                "this agent has no release store configured",
+            ));
+        };
+        if self.supervisor.registry().get(&package).is_none() {
+            return Err(Status::not_found(format!(
+                "`{package}` is not in this host's managed registry"
+            )));
+        }
+        if let SafetyDecision::Hold { reason, .. } = self.ask(&package, SafetyIntent::Update).await
+        {
+            return Err(Status::failed_precondition(format!(
+                "rollback refused — {reason}"
+            )));
+        }
+
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let supervisor = std::sync::Arc::clone(&self.supervisor);
+        let peers = std::sync::Arc::clone(&self.peers);
+        tokio::spawn(async move {
+            match install::roll_back_to_previous(&supervisor, &context.install_root, &package, &tx)
+                .await
+            {
+                Ok(entry) => {
+                    peers.refresh(&entry);
+                    tracing::warn!(%package, version = %entry.version, "agent: rolled back on request");
+                }
+                Err(e) => {
+                    tracing::error!(%package, error = %e, "agent: rollback failed");
+                    install::report_failure(&tx, &e.to_string()).await;
+                }
+            }
+        });
+
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
     }
 }

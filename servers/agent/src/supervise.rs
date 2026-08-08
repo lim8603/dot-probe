@@ -186,6 +186,45 @@ impl Registry {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// 한 줄을 넣거나 갈아 끼운다 — **설치가 이것을 부른다** (③-b).
+    ///
+    /// 갈아 끼우기가 정상 경로다: 업데이트는 같은 이름의 새 판이고, 이름이 같은
+    /// 두 줄은 애초에 [`RegistryError::Duplicate`] 로 거절된다.
+    pub fn upsert(&mut self, entry: ManagedEntry) {
+        self.entries.insert(entry.package_name.clone(), entry);
+    }
+
+    /// 한 줄을 뺀다 — **첫 설치가 실패했을 때**의 롤백이다.
+    ///
+    /// 남겨 두면 agent 는 뜨지 않는 것을 관리 대상이라 믿고 매 틱 보고한다.
+    pub fn remove(&mut self, package_name: &str) -> Option<ManagedEntry> {
+        self.entries.remove(package_name)
+    }
+
+    /// 원장을 디스크에 남긴다.
+    ///
+    /// **설치의 기록은 재시작을 넘어야 한다** — 이 파일이 없으면 agent 는 다음
+    /// 기동에서 자기가 깐 것을 관리 대상으로 보지 못하고, 그 소프트웨어는
+    /// *"돌고 있는데 아무도 모르는 것"* 이 된다.
+    ///
+    /// # Errors
+    ///
+    /// 쓰지 못하면 [`RegistryError::Io`].
+    pub fn save(&self, data_dir: &Path) -> Result<(), RegistryError> {
+        let path = data_dir.join(REGISTRY_FILE);
+        let entries: Vec<&ManagedEntry> = self.entries.values().collect();
+        let body =
+            serde_json::to_string_pretty(&entries).map_err(|source| RegistryError::Malformed {
+                path: path.clone(),
+                source,
+            })?;
+        std::fs::create_dir_all(data_dir).map_err(|source| RegistryError::Io {
+            path: data_dir.to_path_buf(),
+            source,
+        })?;
+        std::fs::write(&path, body).map_err(|source| RegistryError::Io { path, source })
+    }
 }
 
 /// agent 가 보는 소프트웨어의 상태. `agent.proto` 의 `SoftwareState` 와 1:1.
@@ -243,7 +282,11 @@ pub enum SuperviseError {
 /// 내려온 명령의 사거리는 원격에서 올린 것까지다.
 #[cfg(feature = "serve")]
 pub struct Supervisor {
-    registry: Registry,
+    /// **설치가 이 원장을 바꾼다** (③-b). 기동 시점의 파일이 전부이던 ②에서,
+    /// 지금은 `Install` 이 줄을 더한다 — 그래서 잠금 뒤에 있다.
+    registry: std::sync::RwLock<Registry>,
+    /// 원장을 남길 곳. 설치가 재시작을 넘어야 하므로 파일로 되쓴다.
+    data_dir: PathBuf,
     children: tokio::sync::Mutex<BTreeMap<String, Slot>>,
 }
 
@@ -263,19 +306,68 @@ enum Slot {
 
 #[cfg(feature = "serve")]
 impl Supervisor {
-    /// 원장을 들고 선다.
+    /// 원장을 들고 선다. `data_dir` 은 설치가 원장을 되쓸 곳이다.
     #[must_use]
-    pub fn new(registry: Registry) -> Self {
+    pub fn new(registry: Registry, data_dir: &Path) -> Self {
         Self {
-            registry,
+            registry: std::sync::RwLock::new(registry),
+            data_dir: data_dir.to_path_buf(),
             children: tokio::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
-    /// 관리 대상 원장.
+    /// 관리 대상 원장의 지금 사본.
+    ///
+    /// 참조가 아니라 **사본**을 주는 이유 — 설치가 원장을 바꾸므로 참조를 들고
+    /// 있으면 그 사이에 바뀐다. 원장은 관리 대상 수만큼이라 복사가 싸다.
+    ///
+    /// **잠금이 오염돼도 세우지 않는다** — 담긴 것은 평범한 맵이라 값이 깨질 일이
+    /// 없고, 여기서 agent 를 죽이면 그 호스트는 고칠 수단까지 잃는다.
     #[must_use]
-    pub fn registry(&self) -> &Registry {
-        &self.registry
+    pub fn registry(&self) -> Registry {
+        self.registry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// 설치가 원장에 한 줄을 남긴다 (③-b).
+    ///
+    /// **파일에도 함께 쓴다** — 재시작을 넘지 못하면 방금 깐 소프트웨어가 다음
+    /// 기동에서 *"돌고 있는데 아무도 모르는 것"* 이 된다.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 쓰지 못하면 [`RegistryError`]. **메모리 원장은 이미 바뀐 뒤**다 —
+    /// 되돌리지 않는 이유는 지금 도는 프로세스가 실재하기 때문이고, 사라져야 할
+    /// 것은 기록이 아니라 그 사실을 못 남겼다는 경고다.
+    pub fn register(&self, entry: ManagedEntry) -> Result<(), RegistryError> {
+        let snapshot = {
+            let mut registry = self
+                .registry
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            registry.upsert(entry);
+            registry.clone()
+        };
+        snapshot.save(&self.data_dir)
+    }
+
+    /// 원장에서 한 줄을 뺀다 — **첫 설치가 실패했을 때**.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 쓰지 못하면 [`RegistryError`].
+    pub fn unregister(&self, package_name: &str) -> Result<(), RegistryError> {
+        let snapshot = {
+            let mut registry = self
+                .registry
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            registry.remove(package_name);
+            registry.clone()
+        };
+        snapshot.save(&self.data_dir)
     }
 
     /// 띄운다.
@@ -287,8 +379,9 @@ impl Supervisor {
     /// ([`SuperviseError::Spawn`]).
     pub async fn start(&self, package_name: &str) -> Result<(), SuperviseError> {
         let entry = self
-            .registry
+            .registry()
             .get(package_name)
+            .cloned()
             .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
 
         let mut children = self.children.lock().await;
@@ -331,7 +424,7 @@ impl Supervisor {
     /// 원장에 없거나([`SuperviseError::Unknown`]) 종료가 실패하면
     /// ([`SuperviseError::Kill`]).
     pub async fn stop(&self, package_name: &str) -> Result<(), SuperviseError> {
-        if self.registry.get(package_name).is_none() {
+        if self.registry().get(package_name).is_none() {
             return Err(SuperviseError::Unknown(package_name.to_owned()));
         }
         let mut children = self.children.lock().await;

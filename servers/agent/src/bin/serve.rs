@@ -17,7 +17,8 @@
 //! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:47412` | gRPC 제어 표면 |
 //! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:47420` | Solution 의 `ReportHealth`·`DownloadRelease` 표면 |
 //! | `PROBE_AGENT_REPORT_INTERVAL_SECS` | `15` | 보고 주기 — **주기는 agent 가 정한다** |
-//! | `OTA_PUBLIC_KEY` | (없음) | 믿는 서명 키. 쉼표로 **여러 개**(회전 창). 없으면 `Stage` 만 거절한다 |
+//! | `OTA_PUBLIC_KEY` | (없음) | 믿는 서명 키. 쉼표로 **여러 개**(회전 창). 없으면 `Stage`·`Install` 만 거절한다 |
+//! | `PROBE_AGENT_INSTALL_ROOT` | `<data_dir>/apps` | 설치가 풀릴 뿌리. **호스트가 정한다** — 벤더 매니페스트는 이 아래 폴더 이름만 고른다 |
 //!
 //! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041) — **위 축만** 그렇다.
 //! 아래 축은 같은 호스트 안이라 기본이 평문이고, 걸어야 하면 `managed.json` 의
@@ -89,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             data_dir.display()
         );
     }
-    let supervisor = probe_agent_server::supervise::Supervisor::new(registry);
+    let supervisor = probe_agent_server::supervise::Supervisor::new(registry, &data_dir);
 
     let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
 
@@ -212,6 +213,11 @@ fn stage_context(data_dir: &std::path::Path, endpoint: &str) -> Option<StageCont
                 store: probe_agent_server::store::ReleaseStore::new(data_dir),
                 keys,
                 delivery_endpoint: endpoint.to_owned(),
+                // **호스트가 정하는 자리다.** 벤더 매니페스트는 이 아래의 폴더
+                // 이름만 고르고, 절대 경로를 적으면 거절된다 — 그러지 않으면
+                // 릴리즈 한 줄이 호스트의 아무 데나 쓸 수 있다.
+                install_root: std::env::var("PROBE_AGENT_INSTALL_ROOT")
+                    .map_or_else(|_| data_dir.join("apps"), PathBuf::from),
             })
         }
         Err(e) => {

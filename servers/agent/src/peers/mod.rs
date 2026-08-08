@@ -17,4 +17,6 @@
 pub mod safety;
 
 #[cfg(feature = "serve")]
+pub mod book;
+#[cfg(feature = "serve")]
 pub mod client;

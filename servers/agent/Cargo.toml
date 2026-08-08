@@ -51,6 +51,10 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 mdns-sd = { version = "0.20", optional = true }
 # 헬스 프레임을 클라이언트 스트림으로 흘린다 (슬라이스 ②-b).
 tokio-stream = { workspace = true, optional = true }
+# 릴리즈 압축 해제 (③-b — Master #144 = *"범용적인 zip"*). deflate 하나만 켠다:
+# 한 바이너리에 압축 구현을 여럿 두지 않는다(mcap 의 zstd 와 같은 규율). 벤더가
+# 만들 물건의 포맷이라 이 선택도 계약의 일부다.
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 
 [features]
 serve = [
@@ -63,6 +67,7 @@ serve = [
     "dep:tokio-stream",
     "dep:tracing-subscriber",
     "dep:probe-tls",
+    "dep:zip",
 ]
 
 # Local development without certificates (B29 슬라이스 2, ADR-041) — see the
@@ -77,6 +82,13 @@ probe-order-sim-server = { path = "../order-sim", features = ["serve"] }
 probe-proto = { path = "../../proto/probe-proto" }
 tokio = { workspace = true }
 tonic = { workspace = true }
+# 설치 시험은 **진짜 zip 을 만들고 진짜로 서명한다** (③-b). 흉내 낸 압축물로는
+# 경로 탈출 판정도 서명 재검증도 우리 흉내에만 걸린다.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
 
 [[bin]]
 name = "agent-serve"
@@ -88,11 +100,23 @@ name = "lower_axis"
 path = "tests/lower_axis.rs"
 required-features = ["serve"]
 
+# 설치 국면 관통 — 진짜 zip · 진짜 프로세스 · 진짜 `Alive` (③-b).
+[[test]]
+name = "install_phase"
+path = "tests/install_phase.rs"
+required-features = ["serve"]
+
 # 손으로 `Stage` 를 한 번 시켜 보는 도구 (③-a 실기동). **example 이라 출하 목록에
 # 섞이지 않는다** — #113 이 시험용과 출하용이 같은 이름을 두고 싸운 자리였다.
 [[example]]
 name = "stage_once"
 path = "examples/stage_once.rs"
+required-features = ["serve"]
+
+# 그 짝 — 손으로 `Install` 을 한 번 시킨다 (③-b 실기동).
+[[example]]
+name = "install_once"
+path = "examples/install_once.rs"
 required-features = ["serve"]
 
 [lints]
