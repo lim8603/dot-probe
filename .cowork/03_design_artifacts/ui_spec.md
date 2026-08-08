@@ -654,14 +654,36 @@ core/probe-event/ → wasm-pack build --target web → client/src/wasm/probe-eve
 
 ### 7.1 권한 (RBAC)
 
+> **역할은 4단계 포함관계다** (Master #142 — *"단순하고 쉬운 권한관계를 유지하고 싶어서"*):
+> **Developer ⊃ Administrator ⊃ Manager ⊃ Operator.** 상위는 하위의 권한을 전부 가진다.
+> 그래서 모든 규칙은 **최소 등급 하나**로 적히고 예외 어휘가 없다 —
+> **「dev/admin」 = admin 급 이상** · **「dev」 = Developer 전용**(Administrator 도 불가).
+
 | 역할 | 기준정보/솔루션 섹션 | 관제 뷰 | 주행 뷰 | 규칙 뷰 | 분석 뷰 |
 |------|-------------|---------|---------|---------|---------|
-| Developer | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
+| Developer | 전체 접근 (+ **패키지 등록은 이 등급만**) | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
 | Administrator | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 | 전체 접근 |
-| Manager | 조회 + 솔루션 운영(생성·복사·시작/정지·승격 승인) | 전체 접근 | 전체 접근 | 조회 + 활성/비활성 | 전체 접근 |
+| Manager | 조회 + 솔루션 운영(생성·복사·시작/정지) | 전체 접근 | 전체 접근 | 조회 + 활성/비활성 | 전체 접근 |
 | Operator | 조회만 (설정 변경 불가) | 조회 + 수동 주문/임무 | 조회 + 수동 제어 | 조회만 | 조회만 |
 
-- 사용자 관리 쓰기 = Developer/Administrator만(서버 `require_user_admin`, TASK-136). 노드별 상세 가시성/권한 키 = [ia_map.md](ia_map.md) §4.
+**권한별 최소 등급** — 클라 `rbac.ts` `MINIMUM_ROLE` · 서버 `auth.rs` `MIN_*` 와 1:1.
+
+| 최소 등급 | 권한 |
+|---|---|
+| Operator | 전 뷰 `*:read` · `fleet:manualTask` · `robot:manualControl` |
+| Manager | `solution:operate` (start/stop · sync-fleet) |
+| **Administrator** | `solution:write` · `users:manage` · **`solution:promote`** · `simulation:read` · 호스트 설치/업데이트/회수 |
+| **Developer** | **패키지·릴리즈 등록·삭제** (Administrator 가 못 하는 유일한 행위) |
+
+⚠ **#142 정정 2건.**
+① 위 표의 Manager 행에 있던 **「승격 승인」을 뺐다** — 승격은 #092 Master 결정으로
+Administrator 등급이고, 서버·클라 구현도 그렇다. 이 문서만 Manager 에게 주고 있었다.
+② *"승격은 Administrator 전용"* 을 **「Developer 는 못 한다」로 읽던 오독**을 바로잡았다 —
+포함관계에서 그 말은 **Administrator 등급 이상**이다. 서버 `require_administrator` 와
+클라 `rbac.ts` 가 그 오독대로 서 있었고(클라는 `administrator ⊃ developer` 였다),
+#142 에서 함께 고쳤다.
+
+- 사용자 관리 쓰기 = Administrator 등급 이상(서버 `require_user_admin`, TASK-136). 노드별 상세 가시성/권한 키 = [ia_map.md](ia_map.md) §4.
 
 ```typescript
 // 권한 체크 Hook
