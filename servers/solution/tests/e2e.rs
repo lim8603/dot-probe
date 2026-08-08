@@ -51,15 +51,30 @@ fn sample_ir() -> Value {
     })
 }
 
-/// Upload an OTA package over multipart and return (status, body).
+/// 계열을 세우고 그 아래에 **OS 빌드** 하나를 올린다 (0031 — 등록이 두 걸음이 됐다).
+/// 돌려주는 것은 릴리즈 상세이고, 계열 id 는 그 안의 `package_id` 다.
 async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode, Value) {
+    let dev = common::developer_token().await;
+    let pkg_request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/sw-packages")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {dev}"))
+        .body(Body::from(
+            json!({ "name": common::name("e2e-fw"), "target_device_type": target }).to_string(),
+        ))
+        .unwrap();
+    let pkg = common::raw(app, pkg_request).await;
+    assert_eq!(pkg.status, StatusCode::CREATED, "sw package: {}", pkg.body);
+    let package_id = pkg.body["id"].as_str().unwrap().to_owned();
+
     let signature = hex::encode(SigningKey::from_bytes(&SEED).sign(file).to_bytes());
     let boundary = "probe-e2e-boundary";
     let mut body = Vec::new();
     for (name, value) in [
-        ("name", "agent-fw"),
+        ("package_id", package_id.as_str()),
         ("version", "1.0.0"),
-        ("target_device_type", target),
+        ("os", "linux"),
         ("signature", signature.as_str()),
     ] {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
@@ -83,7 +98,7 @@ async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode,
     let token = common::developer_token().await;
     let request = Request::builder()
         .method("POST")
-        .uri("/api/v1/sw-packages")
+        .uri("/api/v1/sw-releases")
         .header(
             "content-type",
             format!("multipart/form-data; boundary={boundary}"),
@@ -232,13 +247,17 @@ async fn full_solution_lifecycle_flow() {
     let (status, sw) = upload_package(&fx.app, &file, "robot_controller").await;
     assert_eq!(status, StatusCode::CREATED, "sw package: {sw}");
     let sw_id = sw["id"].as_str().unwrap().to_owned();
-    let sw_hash = sw["package_hash"].as_str().unwrap().to_owned();
+    let sw_package_id = sw["package_id"].as_str().unwrap().to_owned();
+    let sw_hash = sw["artifacts"][0]["package_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let (status, descriptor) = send(
         &fx.app,
         "POST",
-        &format!("{api}/sw-packages/{sw_id}/deploy"),
-        Some(json!({ "target_device_type": "robot_controller" })),
+        &format!("{api}/sw-releases/{sw_id}/deploy"),
+        Some(json!({ "os": "linux" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "deploy: {descriptor}");
@@ -263,19 +282,30 @@ async fn full_solution_lifecycle_flow() {
         .await
         .unwrap();
     // Taking it off the shelf is the same rung as putting it there — Developer.
+    // 순서가 계약이다: 릴리즈가 계열을 RESTRICT 로 물고 있으므로 버전이 먼저 나간다.
     let dev = common::developer_token().await;
-    let reply = common::request(
-        &fx.app,
-        "DELETE",
-        &format!("{api}/sw-packages/{sw_id}"),
-        None,
-        common::Opts {
-            token: Some(&dev),
-            ..common::Opts::default()
-        },
-    )
-    .await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    for uri in [
+        format!("{api}/sw-releases/{sw_id}"),
+        format!("{api}/sw-packages/{sw_package_id}"),
+    ] {
+        let reply = common::request(
+            &fx.app,
+            "DELETE",
+            &uri,
+            None,
+            common::Opts {
+                token: Some(&dev),
+                ..common::Opts::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NO_CONTENT,
+            "{uri}: {}",
+            reply.body
+        );
+    }
     let (status, _) = send(
         &fx.app,
         "DELETE",
@@ -293,7 +323,7 @@ async fn full_solution_lifecycle_flow() {
 /// map FK root, and belt-and-suspenders the OTA row in case a step bailed.
 async fn cleanup_sql(pool: &PgPool, world_pack_hash: &str, map_id: &str, sw_hash: &str) {
     let map_uuid = Uuid::parse_str(map_id).unwrap();
-    sqlx::query("DELETE FROM sw_packages WHERE package_hash = $1")
+    sqlx::query("DELETE FROM sw_release_artifacts WHERE package_hash = $1")
         .bind(sw_hash)
         .execute(pool)
         .await

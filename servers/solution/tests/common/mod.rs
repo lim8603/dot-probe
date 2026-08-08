@@ -105,9 +105,11 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
 /// assuming `name` everywhere is what made the first reclaim blow up on
 /// `robot_instances` (column does not exist), which is the right way for that
 /// mistake to surface.
-/// ⚠ **순서가 계약이다** — 삭제는 이 배열 순으로 돈다. `sw_instances.release_id` 는
-/// `sw_packages` 를 RESTRICT 로 물고 있으므로 **설치본이 릴리즈보다 먼저** 지워져야
-/// 한다. 뒤집으면 회수가 23503 으로 죽는다(제약이 옳게 막는 것이라 더 헷갈린다).
+/// ⚠ **순서가 계약이다** — 삭제는 이 배열 순으로 돈다. `sw_instances.artifact_id` 는
+/// 빌드를, 빌드는 릴리즈를, 릴리즈는 계열(`sw_packages`)을 RESTRICT 로 물고 있으므로
+/// **설치본이 가장 먼저** 지워져야 한다. 뒤집으면 회수가 23503 으로 죽는다(제약이
+/// 옳게 막는 것이라 더 헷갈린다). 가운데 두 층은 이름이 없어 이 배열에 못 들어가고,
+/// [`reclaim`] 이 그 앞에서 따로 지운다(0031).
 ///
 /// ⚠ **#144 교정** — `robot_models` 가 `robot_instances` **앞**에 있었다. 개체가 모델을
 /// 물고 있으므로 그 순서로는 회수가 죽는데, **한 스위트가 둘 다 심은 적이 없어서**
@@ -237,6 +239,20 @@ async fn reclaim(pool: &PgPool) {
             .execute(&mut *tx)
             .await
             .expect("reclaim owned root rows");
+    }
+    // 소프트웨어 3층 (0031). 이름을 든 것은 **계열 하나뿐**이라 아래 두 층은
+    // `(table, column)` 관용구로 못 잡는다 — 버전과 빌드는 이름이 없다.
+    // 순서: 설치본 → 릴리즈(→ 아티팩트 CASCADE). 계열은 `PLAIN_OWNED_TABLES` 가 든다.
+    for sql in [
+        "DELETE FROM sw_instances WHERE host_name LIKE $1",
+        "DELETE FROM sw_releases WHERE package_id IN
+           (SELECT id FROM sw_packages WHERE name LIKE $1)",
+    ] {
+        sqlx::query(sql)
+            .bind(&p)
+            .execute(&mut *tx)
+            .await
+            .expect("reclaim software tiers");
     }
     for (table, column) in PLAIN_OWNED_TABLES {
         // Table/column names come from the const array above, never from data.

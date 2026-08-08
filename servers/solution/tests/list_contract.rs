@@ -205,11 +205,29 @@ const SWEEP: &[SweepRow] = &[
     ),
     (
         "/api/v1/sw-packages",
-        &["name", "version", "target_device_type", "created_at"],
+        &[
+            "name",
+            "target_device_type",
+            "release_count",
+            "instance_count",
+            "created_at",
+            "updated_at",
+        ],
         &[
             ("target_device_type", "robot"),
             ("name", "x"),
+            ("description", "x"),
+        ],
+    ),
+    (
+        "/api/v1/sw-releases",
+        &["package_name", "version", "created_at"],
+        &[
+            ("package_id", UUID),
+            ("target_device_type", "robot"),
+            ("package_name", "x"),
             ("version", "x"),
+            ("os_list", "x"),
         ],
     ),
     (

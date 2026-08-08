@@ -17,19 +17,39 @@ use probe_agent_server::net::serve_discovery_on;
 mod common;
 use common::{Fixture, fixture, name, send};
 
-/// 릴리즈 한 줄 — `sw_instances.release_id` 가 물고 있다.
+/// 계열 → 릴리즈 → **이 호스트 OS 의 빌드** (0031). 승인은 `(릴리즈, 후보가 알린 OS)`
+/// 로 빌드를 집으므로, OS 를 상수로 박으면 다른 OS 에서 도는 순간 죽는다 — 진짜 agent 가
+/// `std::env::consts::OS` 를 알리기 때문이다.
 async fn seed_release(fx: &Fixture) -> Uuid {
-    sqlx::query_scalar(
-        "INSERT INTO sw_packages
-            (name, version, target_device_type, package_hash, signature, storage_path)
-         VALUES ($1, '1.0.0', 'server', $2, 'sig', '/dev/null')
-         RETURNING id",
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
     )
     .bind(name("agent-rel"))
-    .bind(Uuid::new_v4().simple().to_string())
     .fetch_one(&fx.pool)
     .await
-    .expect("seed release")
+    .expect("seed package");
+
+    let release_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release");
+
+    sqlx::query(
+        "INSERT INTO sw_release_artifacts
+            (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, $2, $3, 'sig', '/dev/null')",
+    )
+    .bind(release_id)
+    .bind(std::env::consts::OS)
+    .bind(Uuid::new_v4().simple().to_string())
+    .execute(&fx.pool)
+    .await
+    .expect("seed artifact");
+
+    release_id
 }
 
 /// 빈 포트에서 진짜 발견 응답자를 띄우고, 그 포트를 돌려준다.

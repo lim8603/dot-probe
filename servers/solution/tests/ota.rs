@@ -1,4 +1,9 @@
-//! OTA package upload / signature / deploy integration test (TASK-017).
+//! 릴리즈 등록 / 서명 / 배포 판정 통합 시험 (TASK-017 → TASK-160 슬라이스 0).
+//!
+//! 0031 이 소프트웨어를 세 층으로 갈랐다. 그래서 등록은 **두 걸음**이다 —
+//! 계열(`POST /sw-packages`)을 세우고, 그 아래에 **OS 빌드**를 올린다
+//! (`POST /sw-releases`). 배포 판정의 호환성 축도 `target_device_type` 에서
+//! **OS** 로 옮겨왔다(§D3 — 앞의 것은 부르는 쪽의 자기신고였다).
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -17,7 +22,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod common;
-use common::{Fixture, send};
+use common::{Fixture, name, send};
 
 /// Seed shared with [`OtaConfig::for_tests`]; the test signs with the matching
 /// private key so the server's trusted public key verifies it.
@@ -57,10 +62,30 @@ fn multipart_body(boundary: &str, fields: &[(&str, &str)], file: &[u8]) -> Vec<u
     body
 }
 
+/// 계열을 하나 세운다. 이름은 **네임스페이스 안에서 유일**해야 한다 — 0031 이
+/// `sw_packages.name` 에 UNIQUE 를 걸었고, 고정 이름을 쓰면 같은 파일의 두 번째
+/// 테스트가 409 로 죽는다(그리고 회수도 안 된다).
+async fn create_package(app: &Router, target: &str) -> (StatusCode, Value) {
+    let token = common::developer_token().await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/sw-packages")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(
+            json!({ "name": name("ota-pkg"), "target_device_type": target }).to_string(),
+        ))
+        .unwrap();
+    let reply = common::raw(app, request).await;
+    (reply.status, reply.body)
+}
+
+/// 계열 아래에 **OS 빌드 하나**를 올린다.
 async fn upload(
     app: &Router,
-    name: &str,
-    target: &str,
+    package_id: &str,
+    version: &str,
+    os: &str,
     signature_hex: &str,
     file: &[u8],
 ) -> (StatusCode, Value) {
@@ -68,9 +93,9 @@ async fn upload(
     let body = multipart_body(
         boundary,
         &[
-            ("name", name),
-            ("version", "1.0.0"),
-            ("target_device_type", target),
+            ("package_id", package_id),
+            ("version", version),
+            ("os", os),
             ("signature", signature_hex),
         ],
         file,
@@ -79,7 +104,7 @@ async fn upload(
     let token = common::developer_token().await;
     let request = Request::builder()
         .method("POST")
-        .uri("/api/v1/sw-packages")
+        .uri("/api/v1/sw-releases")
         .header(
             "content-type",
             format!("multipart/form-data; boundary={boundary}"),
@@ -91,12 +116,24 @@ async fn upload(
     (reply.status, reply.body)
 }
 
-async fn cleanup(pool: &PgPool, hash: &str) {
-    sqlx::query("DELETE FROM sw_packages WHERE package_hash = $1")
+/// 그 바이트가 원장에 서 있는가. 거절된 업로드는 **행을 남기지 않아야** 한다.
+async fn artifact_rows(pool: &PgPool, hash: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sw_release_artifacts WHERE package_hash = $1")
         .bind(hash)
-        .execute(pool)
+        .fetch_one(pool)
         .await
-        .unwrap();
+        .unwrap()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes))
+}
+
+/// 고유한 내용 → 고유한 해시. 병렬 실행·재실행이 서로 부딪히지 않는다.
+fn unique_firmware() -> (Vec<u8>, String) {
+    let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
+    let signature = hex::encode(signing_key().sign(&file).to_bytes());
+    (file, signature)
 }
 
 #[tokio::test]
@@ -105,75 +142,134 @@ async fn upload_and_deploy_with_valid_signature() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // Unique content -> unique hash, so parallel tests/runs do not collide.
-    let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
-    let signature = hex::encode(signing_key().sign(&file).to_bytes());
+    let (file, signature) = unique_firmware();
 
-    let (status, pkg) = upload(&fx.app, "agent-fw", "robot_controller", &signature, &file).await;
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
     assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
-    let hash = pkg["package_hash"].as_str().unwrap().to_owned();
-    let id = pkg["id"].as_str().unwrap().to_owned();
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
 
-    // Deploy to the matching device type -> validated.
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+    let id = rel["id"].as_str().unwrap().to_owned();
+    assert_eq!(rel["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(rel["artifacts"][0]["os"], "linux");
+    // 배포 대상은 계열에서 상속된다 — 릴리즈가 따로 들지 않는다.
+    assert_eq!(rel["target_device_type"], "robot_controller");
+
+    // 그 OS 빌드가 있으면 판정이 선다.
     let (status, descriptor) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/sw-packages/{id}/deploy"),
-        Some(json!({ "target_device_type": "robot_controller" })),
+        &format!("/api/v1/sw-releases/{id}/deploy"),
+        Some(json!({ "os": "linux" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {descriptor}");
     assert_eq!(descriptor["status"], "validated");
+    assert_eq!(descriptor["os"], "linux");
 
-    // Deploy to an incompatible device type -> 422.
-    let (status, _) = send(
+    // 없는 OS 빌드로는 못 나간다 (S-SOL-05 재정렬) — 옛 검사가 보던
+    // `target_device_type` 은 부르는 쪽의 자기신고라 이 자리를 못 지켰다.
+    let (status, body) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/sw-packages/{id}/deploy"),
-        Some(json!({ "target_device_type": "server" })),
+        &format!("/api/v1/sw-releases/{id}/deploy"),
+        Some(json!({ "os": "windows" })),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-    cleanup(&fx.pool, &hash).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 }
 
-/// TASK-154 ④ (#089 Sage): the S-SOL-05 deploy check is a plain string match,
-/// so upload and deploy both refuse targets outside the server allowlist —
-/// a typo would otherwise mint a package no deploy can ever match.
+/// **D1 의 양성 대조** — 같은 버전의 두 번째 OS 빌드는 *새 릴리즈가 아니라* 같은 판의
+/// 다른 빌드다. 버전 행이 하나로 남지 않으면 *"이 버전"* 이 원장에서 문자열 비교로만
+/// 존재하게 되고, 그것이 0031 이 계열에서 막 고친 결함이다.
 #[tokio::test]
-async fn unknown_target_device_type_is_rejected() {
+async fn a_second_os_build_joins_the_same_release() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
-    let signature = hex::encode(signing_key().sign(&file).to_bytes());
-
-    // Upload with a free-text target -> 422, no row.
-    let (status, body) = upload(&fx.app, "agent-fw", "robot-controler", &signature, &file).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
-    let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&file));
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM sw_packages WHERE package_hash = $1")
-        .bind(&hash)
-        .fetch_one(&fx.pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0, "a rejected upload must not persist a row");
-
-    // Deploy request with an unknown target -> 422 before any file I/O.
-    let (status, pkg) = upload(&fx.app, "agent-fw", "robot_controller", &signature, &file).await;
+    let (status, pkg) = create_package(&fx.app, "server").await;
     assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
-    let id = pkg["id"].as_str().unwrap().to_owned();
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
+    let (linux, linux_sig) = unique_firmware();
+    let (windows, windows_sig) = unique_firmware();
+
+    let (status, first) = upload(&fx.app, &package_id, "2.4.1", "linux", &linux_sig, &linux).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {first}");
+    let (status, second) = upload(
+        &fx.app,
+        &package_id,
+        "2.4.1",
+        "windows",
+        &windows_sig,
+        &windows,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {second}");
+
+    assert_eq!(
+        first["id"], second["id"],
+        "같은 (계열, 버전) 은 릴리즈 한 행이어야 한다"
+    );
+    let artifacts = second["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 2, "두 OS 빌드가 한 버전에 붙는다");
+    assert_eq!(second["os_list"], "linux,windows");
+
+    // 그리고 두 OS 모두 배포 판정이 선다.
+    for os in ["linux", "windows"] {
+        let id = second["id"].as_str().unwrap();
+        let (status, body) = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/sw-releases/{id}/deploy"),
+            Some(json!({ "os": os })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{os}: {body}");
+    }
+}
+
+/// 닫힌 어휘 둘 — 배포 대상(계열)과 OS(빌드). 자유 텍스트를 받아들이면 **아무 설치도
+/// 고를 수 없는 행**이 원장에 선다(TASK-154 ④ / #089 Sage 의 논지가 OS 로도 성립한다).
+#[tokio::test]
+async fn unknown_vocabulary_is_rejected() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    // 계열: 배포 대상 오타 -> 422, 행 없음.
+    let (status, body) = create_package(&fx.app, "robot-controler").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
+    // 빌드: OS 오타 -> 422, 아티팩트 없음.
+    let (file, signature) = unique_firmware();
+    let (status, body) = upload(&fx.app, &package_id, "1.0.0", "linnux", &signature, &file).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    assert_eq!(
+        artifact_rows(&fx.pool, &sha256_hex(&file)).await,
+        0,
+        "a rejected upload must not persist a row"
+    );
+
+    // 배포 판정: 모르는 OS -> 파일 I/O 전에 422.
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+    let id = rel["id"].as_str().unwrap().to_owned();
     let (status, _) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/sw-packages/{id}/deploy"),
-        Some(json!({ "target_device_type": "robot-controler" })),
+        &format!("/api/v1/sw-releases/{id}/deploy"),
+        Some(json!({ "os": "linnux" })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    cleanup(&fx.pool, &hash).await;
 }
 
 #[tokio::test]
@@ -182,40 +278,52 @@ async fn tampered_signature_is_rejected() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
     let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
     // Sign a different payload -> the signature does not match the file.
     let wrong = signing_key().sign(b"some other bytes");
     let signature = hex::encode(wrong.to_bytes());
 
     // BR-SOL-04: verification failure rejects the upload (422), no row created.
-    let (status, _) = upload(&fx.app, "agent-fw", "robot_controller", &signature, &file).await;
+    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-    let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&file));
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM sw_packages WHERE package_hash = $1")
-        .bind(&hash)
-        .fetch_one(&fx.pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0, "a rejected upload must not persist a row");
+    assert_eq!(
+        artifact_rows(&fx.pool, &sha256_hex(&file)).await,
+        0,
+        "a rejected upload must not persist a row"
+    );
 }
 
+/// 발행 후 불변 — 같은 자리를 두 번 채울 수 없다. 두 축이 각각 막는다:
+/// 같은 바이트(해시 UNIQUE)와 같은 `(릴리즈, OS)`.
 #[tokio::test]
-async fn duplicate_hash_conflicts() {
+async fn duplicate_build_conflicts() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
-    let signature = hex::encode(signing_key().sign(&file).to_bytes());
-
-    let (status, pkg) = upload(&fx.app, "agent-fw", "robot_controller", &signature, &file).await;
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
     assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
-    let hash = pkg["package_hash"].as_str().unwrap().to_owned();
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
 
-    // Same content -> same package_hash -> unique-index conflict (409).
-    let (status, _) = upload(&fx.app, "agent-fw", "robot_controller", &signature, &file).await;
+    let (file, signature) = unique_firmware();
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+
+    // 같은 내용 -> 같은 해시 -> 유니크 충돌(409).
+    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    cleanup(&fx.pool, &hash).await;
+    // 다른 내용이어도 같은 `(릴리즈, OS)` 자리는 이미 차 있다(409).
+    let (other, other_sig) = unique_firmware();
+    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &other_sig, &other).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        artifact_rows(&fx.pool, &sha256_hex(&other)).await,
+        0,
+        "a conflicting upload must not persist a row"
+    );
 }

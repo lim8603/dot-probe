@@ -194,11 +194,16 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/agent-discovery/candidates/{agent_id}/approve",
         Tier::Administrator,
     ),
+    // 0031 이 카탈로그를 두 층으로 갈랐다 — 계열과 릴리즈. 둘 다 **선반**이라
+    // 같은 rung 을 쓴다.
     ("POST", "/sw-packages", Tier::Developer),
+    ("PUT", "/sw-packages/{id}", Tier::Developer),
     ("DELETE", "/sw-packages/{id}", Tier::Developer),
+    ("POST", "/sw-releases", Tier::Developer),
+    ("DELETE", "/sw-releases/{id}", Tier::Developer),
     // deploy 는 카탈로그 조작이 아니라 설치 축이다 — 지금은 검증만 하지만
     // ADR-048 이 이 엔드포인트를 실제 배포로 만든다.
-    ("POST", "/sw-packages/{id}/deploy", Tier::Administrator),
+    ("POST", "/sw-releases/{id}/deploy", Tier::Administrator),
     ("POST", "/users", Tier::Administrator),
     ("PUT", "/users/{id}", Tier::Administrator),
     ("DELETE", "/users/{id}", Tier::Administrator),
@@ -372,10 +377,15 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         }
         // 설치본은 필수 필드가 둘이라 `{}` 로는 **게이트 앞에서** `Json` 추출기가
         // 422 를 낸다 — 그러면 스윕이 인가가 아니라 역직렬화를 재고 있는 셈이다.
-        // 존재하지 않는 릴리즈를 가리켜 게이트 **뒤에서** 죽게 만든다(23503 → 422).
+        // 존재하지 않는 빌드를 가리켜 게이트 **뒤에서** 죽게 만든다(23503 → 422).
         ("POST" | "PUT", "/sw-instances" | "/sw-instances/{id}") => Some(json!({
-            "release_id": Uuid::new_v4(),
+            "artifact_id": Uuid::new_v4(),
             "host_name": "authz-sweep-none",
+        })),
+        // 계열도 같은 함정을 판다 — 닫힌 enum 이라 빠지면 추출기가 먼저 죽는다.
+        ("POST" | "PUT", "/sw-packages" | "/sw-packages/{id}") => Some(json!({
+            "name": "",
+            "target_device_type": "server",
         })),
         // 스캔은 게이트를 지나면 **성공해 버린다**(원장을 안 건드리므로 옳은
         // 동작이다). 스윕의 "허용 역할도 성공하지 않는다" 규칙을 지키려면 게이트

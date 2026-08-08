@@ -41,8 +41,11 @@ fn trusted_keys() -> TrustedKeys {
     TrustedKeys::parse(&hex::encode(key(TRUSTED_SEED).verifying_key())).expect("one trusted key")
 }
 
-/// 릴리즈 하나를 원장과 디스크에 올린다. 서명자를 고를 수 있어야 **남의 키로
-/// 서명된 릴리즈**를 만들 수 있다.
+/// 계열 → 릴리즈 → **OS 빌드** 하나를 원장과 디스크에 올린다. 서명자를 고를 수
+/// 있어야 **남의 키로 서명된 릴리즈**를 만들 수 있다.
+///
+/// ⚠ 돌려주는 id 는 **아티팩트**의 것이다 — wire 의 `release_id` 가 가리키는 것이
+/// 그것이다(0031 · TASK-160 §D2, 이름 정리는 후속).
 async fn seed_release(pool: &PgPool, bytes: &[u8], signer: &SigningKey) -> (Uuid, String) {
     let package = name("rel");
     let hash = hex::encode(Sha256::digest(bytes));
@@ -51,21 +54,38 @@ async fn seed_release(pool: &PgPool, bytes: &[u8], signer: &SigningKey) -> (Uuid
     let path = dir.join(format!("{hash}.bin"));
     std::fs::write(&path, bytes).expect("write artifact");
 
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_packages
-            (name, version, target_device_type, package_hash, signature, file_size_bytes, storage_path)
-         VALUES ($1, '2.0.0', 'server', $2, $3, $4, $5)
-         RETURNING id",
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
     )
     .bind(&package)
+    .fetch_one(pool)
+    .await
+    .expect("seed package");
+
+    let release_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '2.0.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(pool)
+    .await
+    .expect("seed release");
+
+    let artifact_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts
+            (release_id, os, package_hash, signature, file_size_bytes, storage_path)
+         VALUES ($1, 'linux', $2, $3, $4, $5)
+         RETURNING id",
+    )
+    .bind(release_id)
     .bind(&hash)
     .bind(hex::encode(signer.sign(bytes).to_bytes()))
     .bind(i64::try_from(bytes.len()).ok())
     .bind(path.to_string_lossy().as_ref())
     .fetch_one(pool)
     .await
-    .expect("seed release");
-    (id, package)
+    .expect("seed artifact");
+
+    (artifact_id, package)
 }
 
 /// 진짜 배달 표면을 빈 포트에 띄운다. 평문인 이유 — 이 스위트가 보는 것은

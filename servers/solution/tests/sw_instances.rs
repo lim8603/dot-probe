@@ -15,24 +15,41 @@ use serde_json::json;
 mod common;
 use common::{Fixture, fixture, name, send};
 
-/// 릴리즈(현행 `sw_packages`) 한 줄을 직접 심는다.
+/// 계열 → 릴리즈 → **OS 빌드** 한 줄을 직접 심고, 설치본이 가리킬 **아티팩트 id** 를
+/// 돌려준다(0031 · TASK-160 §D2).
 ///
 /// 업로드 경로는 multipart + Ed25519 서명이라 `ota.rs` 소관이고, 이 스위트가 보려는
 /// 것은 그 위에 서는 3층이다 — `lifecycle.rs` 가 맵·월드팩을 직접 심는 것과 같은 관용구.
 async fn seed_release(fx: &Fixture, version: &str) -> uuid::Uuid {
-    sqlx::query_scalar(
-        "INSERT INTO sw_packages
-            (name, version, target_device_type, package_hash, signature, storage_path)
-         VALUES ($1, $2, 'server', $3, 'sig', '/dev/null')
-         RETURNING id",
+    let package_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
     )
     .bind(name("rel"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed package");
+
+    let release_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(package_id)
     .bind(version)
-    // `package_hash` 는 UNIQUE 라 스위트가 여러 릴리즈를 심을 때 충돌하면 안 된다.
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release");
+
+    sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts
+            (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'linux', $2, 'sig', '/dev/null')
+         RETURNING id",
+    )
+    .bind(release_id)
+    // `package_hash` 는 UNIQUE 라 스위트가 여러 빌드를 심을 때 충돌하면 안 된다.
     .bind(uuid::Uuid::new_v4().simple().to_string())
     .fetch_one(&fx.pool)
     .await
-    .expect("seed release")
+    .expect("seed artifact")
 }
 
 async fn seed_org(fx: &Fixture) -> String {
@@ -55,7 +72,7 @@ async fn list_row_carries_org_model_version() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let org_id = seed_org(&fx).await;
     let host = name("host");
 
@@ -64,7 +81,7 @@ async fn list_row_carries_org_model_version() {
         "POST",
         "/api/v1/sw-instances",
         Some(json!({
-            "release_id": release_id,
+            "artifact_id": artifact_id,
             "organization_id": org_id,
             "host_name": host,
             "host_address": "10.0.0.9:7000",
@@ -107,7 +124,7 @@ async fn list_row_carries_org_model_version() {
 }
 
 /// 같은 호스트에 같은 릴리즈가 두 번 설치될 수는 없다. 버전이 다르면 다른 릴리즈이므로
-/// 이 제약은 업그레이드를 막지 않는다 — 업그레이드는 행의 `release_id` 를 옮기는 일이다.
+/// 이 제약은 업그레이드를 막지 않는다 — 업그레이드는 행의 `artifact_id` 를 옮기는 일이다.
 #[tokio::test]
 async fn same_host_same_release_rejected_but_upgrade_allowed() {
     let Some(fx) = fixture().await else {
@@ -119,7 +136,7 @@ async fn same_host_same_release_rejected_but_upgrade_allowed() {
     let v2 = seed_release(&fx, "2.0.0").await;
     let host = name("host");
 
-    let body = |release: uuid::Uuid| json!({ "release_id": release, "host_name": host });
+    let body = |release: uuid::Uuid| json!({ "artifact_id": release, "host_name": host });
 
     let (status, created) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v1))).await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
@@ -140,7 +157,7 @@ async fn same_host_same_release_rejected_but_upgrade_allowed() {
         &fx.app,
         "PUT",
         &format!("/api/v1/sw-instances/{id}"),
-        Some(json!({ "release_id": v2, "host_name": got["host_name"], "state": "Running" })),
+        Some(json!({ "artifact_id": v2, "host_name": got["host_name"], "state": "Running" })),
     )
     .await;
     // v2 는 방금 다른 행이 같은 호스트에 세웠으므로 유일 제약이 옳게 막는다.
@@ -155,10 +172,10 @@ async fn vocabulary_is_validated_before_the_constraint() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
 
     for (field, bad) in [("state", "Alive"), ("source", "Magic")] {
-        let mut body = json!({ "release_id": release_id, "host_name": name("host") });
+        let mut body = json!({ "artifact_id": artifact_id, "host_name": name("host") });
         body[field] = json!(bad);
         let (status, err) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
@@ -170,7 +187,7 @@ async fn vocabulary_is_validated_before_the_constraint() {
         &fx.app,
         "POST",
         "/api/v1/sw-instances",
-        Some(json!({ "release_id": release_id, "host_name": "   " })),
+        Some(json!({ "artifact_id": artifact_id, "host_name": "   " })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
@@ -188,7 +205,7 @@ async fn organization_delete_guard_counts_instances() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let org_id = seed_org(&fx).await;
 
     let (status, created) = send(
@@ -196,7 +213,7 @@ async fn organization_delete_guard_counts_instances() {
         "POST",
         "/api/v1/sw-instances",
         Some(json!({
-            "release_id": release_id,
+            "artifact_id": artifact_id,
             "organization_id": org_id,
             "host_name": name("host"),
         })),
@@ -263,21 +280,22 @@ async fn release_with_live_instance_cannot_be_deleted() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let (status, created) = send(
         &fx.app,
         "POST",
         "/api/v1/sw-instances",
-        Some(json!({ "release_id": release_id, "host_name": name("host") })),
+        Some(json!({ "artifact_id": artifact_id, "host_name": name("host") })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
 
-    let result: Result<_, sqlx::Error> = sqlx::query("DELETE FROM sw_packages WHERE id = $1")
-        .bind(release_id)
-        .execute(&fx.pool)
-        .await;
-    let err = result.expect_err("설치본이 물고 있는 릴리즈 삭제는 막혀야 한다");
+    let result: Result<_, sqlx::Error> =
+        sqlx::query("DELETE FROM sw_release_artifacts WHERE id = $1")
+            .bind(artifact_id)
+            .execute(&fx.pool)
+            .await;
+    let err = result.expect_err("설치본이 물고 있는 빌드 삭제는 막혀야 한다");
     assert_eq!(
         err.as_database_error()
             .and_then(sqlx::error::DatabaseError::code)
@@ -320,7 +338,7 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let (robot_id, serial) = seed_robot(&fx).await;
     let host = name("host");
 
@@ -329,7 +347,7 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
         "POST",
         "/api/v1/sw-instances",
         Some(json!({
-            "release_id": release_id,
+            "artifact_id": artifact_id,
             "host_name": host,
             "robot_instance_id": robot_id,
         })),
@@ -362,7 +380,7 @@ async fn an_instance_cannot_be_two_machines_at_once() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let (robot_id, _) = seed_robot(&fx).await;
     let equipment_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO equipments (name, equipment_type) VALUES ($1, 'conveyor') RETURNING id",
@@ -377,7 +395,7 @@ async fn an_instance_cannot_be_two_machines_at_once() {
         "POST",
         "/api/v1/sw-instances",
         Some(json!({
-            "release_id": release_id,
+            "artifact_id": artifact_id,
             "host_name": name("host"),
             "robot_instance_id": robot_id,
             "equipment_id": equipment_id,
@@ -402,14 +420,14 @@ async fn a_robot_with_installed_software_cannot_be_deleted() {
         return;
     };
 
-    let release_id = seed_release(&fx, "1.0.0").await;
+    let artifact_id = seed_release(&fx, "1.0.0").await;
     let (robot_id, _) = seed_robot(&fx).await;
     let (status, created) = send(
         &fx.app,
         "POST",
         "/api/v1/sw-instances",
         Some(json!({
-            "release_id": release_id,
+            "artifact_id": artifact_id,
             "host_name": name("host"),
             "robot_instance_id": robot_id,
         })),
