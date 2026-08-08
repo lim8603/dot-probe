@@ -29,6 +29,7 @@
 //! | `FLEET_GRPC_URL` | `http://127.0.0.1:51061` | Fleet `OrderService` endpoint |
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:51071` | Where the console reads `/state` |
 //! | `ORDER_SIM_GRPC_ADDR` | `0.0.0.0:51081` | Where the Solution pushes `SyncSimulation` (ADR-043) |
+//! | `ORDER_SIM_PEER_ADDR` | `127.0.0.1:51091` | Where the host's agent asks "safe to stop?" (ADR-048 §5) — loopback and plaintext by design |
 //! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
 //! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
 //! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
@@ -347,6 +348,62 @@ fn serve_sync(
             .await
         {
             tracing::error!("order-sim sync surface stopped: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// [`SafetySource`](probe_order_sim_server::managed::SafetySource) over the
+/// shared runtime — the agent's half of the lower axis (TASK-064 ②-a).
+struct SharedSafety(Arc<Mutex<Runtime>>);
+
+impl probe_order_sim_server::managed::SafetySource for SharedSafety {
+    fn outstanding(&self) -> Vec<String> {
+        lock(&self.0).journal.outstanding()
+    }
+}
+
+/// Serve `ManagedSoftwareService` for the agent that shares this host
+/// (ADR-048 §5, `proto/managed_sw.proto`).
+///
+/// **Loopback and plaintext, unlike every other surface here.** This axis is
+/// implemented by vendors, and demanding our CA turns a three-call integration
+/// into a certificate-distribution project. The control is the bind address,
+/// not a certificate: nothing off this host can reach it. Widening the bind
+/// therefore removes the only thing protecting it, so it says so out loud.
+fn serve_managed(
+    runtime: Arc<Mutex<Runtime>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_order_sim_server::managed::{DEFAULT_PEER_PORT, ManagedSurface, PACKAGE_NAME};
+    use probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer;
+
+    let addr = std::env::var("ORDER_SIM_PEER_ADDR")
+        .unwrap_or_else(|_| format!("127.0.0.1:{DEFAULT_PEER_PORT}"));
+    let socket: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|e| format!("ORDER_SIM_PEER_ADDR `{addr}`: {e}"))?;
+
+    if !socket.ip().is_loopback() {
+        tracing::warn!(
+            "ManagedSoftwareService is bound to {addr}, which is not loopback — this surface \
+             answers \"is it safe to stop me\" in plaintext and has no other guard. Bind it to \
+             127.0.0.1 unless the agent genuinely runs on another host."
+        );
+    }
+    println!("order-sim: ManagedSoftwareService on http://{addr} (package `{PACKAGE_NAME}`)");
+
+    let surface = ManagedSurface::new(Arc::new(SharedSafety(runtime)));
+    tokio::spawn(async move {
+        if let Err(e) = tonic::transport::Server::builder()
+            .add_service(ManagedSoftwareServiceServer::new(surface))
+            .serve(socket)
+            .await
+        {
+            // Not fatal on purpose: losing the lower axis costs the agent its
+            // ability to ask, and the agent's answer to "no answer" is to hold
+            // (fail-closed). A simulator that killed itself over it would turn
+            // a degraded update path into a stopped simulation.
+            tracing::error!("order-sim managed surface stopped: {e}");
         }
     });
     Ok(())
@@ -762,6 +819,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )
     .await?;
     serve_sync(Arc::clone(&runtime))?;
+    // The agent's lower axis. Opened last of the three so the two surfaces that
+    // actually run the simulation are up before anything can be asked whether
+    // it is safe to take them down.
+    serve_managed(Arc::clone(&runtime))?;
 
     // The fleet pushes status from here on (슬라이스 ②-b2). Spawned rather than
     // folded into the loop below: publishing and following are independent, and

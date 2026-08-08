@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "serve")]
 pub mod http;
+#[cfg(feature = "serve")]
+pub mod managed;
 
 /// One standing rule: "publish this transport every N seconds".
 ///
