@@ -55,6 +55,9 @@ members = [
     "servers/fleet",
     # ADR-016 R1: servers/ = hexagon (Order Simulation server, MS-008 TASK-066)
     "servers/order-sim",
+    # ADR-016 R1: servers/ = hexagon (probe-agent — the per-host delegate,
+    # MS-008 TASK-064, ADR-046/047/048)
+    "servers/agent",
 ]
 
 [workspace.package]

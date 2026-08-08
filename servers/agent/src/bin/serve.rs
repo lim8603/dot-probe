@@ -1,0 +1,98 @@
+//! `agent-serve` — 호스트에 심는 대리인 (TASK-064 슬라이스 ①).
+//!
+//! 사람이 손으로 심는 **유일한 물건**이다 (ADR-046 §Decision 3). 심고 나면 이
+//! 호스트는 원격에서 쓸 수 있게 되고, 그 뒤 올라가는 것들은 전부 원격이다.
+//!
+//! 지금 하는 일 둘 — **UDP 발견 질의에 답하고**, `AgentControlService` 를 연다.
+//! 아래 축(관리 대상 SW 와의 대화)은 슬라이스 ②, 두 국면(`Stage`/`Install`)은 ③.
+//!
+//! # 환경변수
+//!
+//! | 이름 | 기본값 | 무엇 |
+//! |---|---|---|
+//! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 가 사는 곳 |
+//! | `PROBE_AGENT_DISCOVERY_PORT` | `47411` | UDP 질의를 듣는 포트 |
+//! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:47412` | gRPC 제어 표면 |
+//!
+//! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041).
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use probe_agent_server::control::AgentControl;
+use probe_agent_server::identity::AgentIdentity;
+use probe_agent_server::{DEFAULT_CONTROL_PORT, DEFAULT_DISCOVERY_PORT, net};
+use probe_proto::agent::agent_control_service_server::AgentControlServiceServer;
+
+fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(fallback)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // `fmt::init()` 의 기본값은 ERROR 라, 기동 배너도 경고도 안 보인다 —
+    // #130 이 정확히 그 자리에서 물렸다. info 로 세운다.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let data_dir: PathBuf = std::env::var("PROBE_AGENT_DATA_DIR")
+        .unwrap_or_else(|_| "./storages/agent".to_owned())
+        .into();
+    let control_addr: SocketAddr = std::env::var("PROBE_AGENT_CONTROL_ADDR")
+        .unwrap_or_else(|_| format!("0.0.0.0:{DEFAULT_CONTROL_PORT}"))
+        .parse()?;
+    let discovery_port: u16 = env_or("PROBE_AGENT_DISCOVERY_PORT", DEFAULT_DISCOVERY_PORT);
+
+    let identity = AgentIdentity::load_or_create(&data_dir, control_addr.port())?;
+    tracing::info!(
+        agent_id = %identity.agent_id,
+        host = %identity.host_name,
+        os = %identity.os,
+        version = %identity.agent_version,
+        "probe-agent starting"
+    );
+
+    let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
+
+    let transport = probe_tls::server_transport()?;
+    let mut builder = tonic::transport::Server::builder();
+    if let probe_tls::ServerTransport::Tls(material) = &transport {
+        let id = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
+        let mut tls = tonic::transport::ServerTlsConfig::new().identity(id);
+        if let Some(ca) = &material.client_ca_pem {
+            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        } else {
+            // 이 표면은 곧 설치·기동·정지를 받는다. 누가 부르는지 확인하지 않으면
+            // 우리 CA 를 믿는 아무나 이 호스트에 소프트웨어를 올린다.
+            tracing::warn!(
+                "AgentControlService is served over TLS without {} — any client trusting our CA \
+                 could install software on this host. Set it to require client certificates.",
+                probe_tls::ENV_CLIENT_CA
+            );
+        }
+        builder = builder.tls_config(tls)?;
+    }
+    tracing::info!(
+        "probe-agent: control on {}://{control_addr} · discovery on udp/{discovery_port}",
+        transport.http_scheme()
+    );
+
+    let control = builder
+        .add_service(AgentControlServiceServer::new(AgentControl::new(identity)))
+        .serve(control_addr);
+
+    // 둘 중 하나가 끝나면 그것이 이유다 — 발견만 죽은 채 제어만 살아 있으면
+    // 호스트는 "보이지 않는데 명령은 받는" 상태가 되고, 그게 가장 헷갈린다.
+    tokio::select! {
+        r = control => r?,
+        r = discovery => r??,
+    }
+    Ok(())
+}
