@@ -200,6 +200,12 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/agent-discovery/candidates/{agent_id}/approve",
         Tier::Administrator,
     ),
+    // 재바인딩은 **원장의 정체를 바꾼다** — 승인과 같은 문이다 (TASK-167 ②).
+    (
+        "POST",
+        "/agent-discovery/candidates/{agent_id}/rebind",
+        Tier::Administrator,
+    ),
     // 0031 이 카탈로그를 두 층으로 갈랐다 — 계열과 릴리즈. 둘 다 **선반**이라
     // 같은 rung 을 쓴다.
     ("POST", "/sw-packages", Tier::Developer),
@@ -408,6 +414,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // 그러면 스윕이 인가가 아니라 역직렬화를 재게 된다(`sw-instances` 와 같은 함정).
         ("POST", "/agent-discovery/candidates/{agent_id}/approve") => {
             Some(json!({ "release_id": Uuid::new_v4() }))
+        }
+        ("POST", "/agent-discovery/candidates/{agent_id}/rebind") => {
+            Some(json!({ "instance_id": Uuid::new_v4() }))
         }
         ("DELETE", _) => None,
         _ => Some(json!({})),

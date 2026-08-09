@@ -103,6 +103,7 @@ use crate::entities::{
         // Record 전수성으로 막아 둔 부류의 드리프트다.
         agent_discovery::AgentCandidate,
         agent_discovery::ApproveCandidate,
+        agent_discovery::RebindCandidate,
         agent_discovery::ScanRequest,
         work_instruction_packs::WorkInstructionPack,
         work_instruction_packs::InstructionStep,

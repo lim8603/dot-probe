@@ -14,6 +14,23 @@ export interface components {
             agent_version: string;
             /** @description 이미 원장에 있는가 — 운영자가 같은 기계를 두 번 승인하지 않게. */
             already_registered: boolean;
+            /**
+             * @description **같은 `agent_id` 로 답한 다른 주소들** — 비어 있으면 정상이다 (TASK-167 ①).
+             *
+             *     현장은 세팅을 마친 **SSD 를 통째로 복제해** 여러 대를 만든다(Master #146).
+             *     `agent_id` 는 `<root>/agent-id` **파일**이라 그 복제에 함께 실려 가므로,
+             *     한 배치에서 **주소가 다른데 id 가 같은** 응답이 오면 그것이 증거다
+             *     (Master: *"IP 가 다른데 uuid 가 같다? 이건 얘네 하드디스크 복사 방식으로
+             *     로봇 제조했네"*).
+             *
+             *     **주소는 관측치라 믿을 수 있다** — agent 가 주장한 값이 아니라 datagram 이
+             *     온 곳이다. 그래서 판정을 여기에 걸 수 있다.
+             *
+             *     ⚠ **UDP 배치 안에서만 판정한다.** mDNS 는 같은 호스트의 주소를 다르게
+             *     광고할 수 있어(인터페이스마다 광고한다) 주소를 대조 열쇠에 넣으면
+             *     **정상 단일 호스트가 복제로 보인다.**
+             */
+            clone_addresses: string[];
             /** Format: int32 */
             control_port: number;
             /** Format: date-time */
@@ -595,6 +612,14 @@ export interface components {
              *     only — it is sanitized to a bare file name before storage.
              */
             source_filename?: string | null;
+        };
+        /** @description 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*. */
+        RebindCandidate: {
+            /**
+             * Format: uuid
+             * @description 새 정체를 붙일 감독자 행. `agent_id` 를 든 행이어야 한다.
+             */
+            instance_id: string;
         };
         /** @description One entity's reference count. */
         ReferenceCount: {

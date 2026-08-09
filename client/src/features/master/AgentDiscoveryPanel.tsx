@@ -21,6 +21,8 @@ import { SW_HOST_KINDS, type SwHostKind } from './swPackageMeta';
 
 type AgentCandidate = components['schemas']['AgentCandidate'];
 type ApproveCandidate = components['schemas']['ApproveCandidate'];
+type RebindCandidate = components['schemas']['RebindCandidate'];
+type SwInstance = components['schemas']['SwInstance'];
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
@@ -90,6 +92,15 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
   const [equipments, setEquipments] = useState<Equipment[]>([]);
   /** 수동 등록에서만 — 고른 버전이 든 OS 빌드들. 원장은 아티팩트를 가리킨다(§D2). */
   const [builds, setBuilds] = useState<SwReleaseDetail['artifacts']>([]);
+  /**
+   * 원장의 **감독자 행들** — 재바인딩이 고를 후보다 (TASK-167 ②).
+   *
+   * 서버 목록에 *"감독자만"* 필터가 없어 받아서 거른다. `agent_id` 를 든 행이
+   * 감독자이고, 그것이 재바인딩이 정체를 옮겨 붙일 수 있는 유일한 자리다(0032).
+   */
+  const [agentRows, setAgentRows] = useState<SwInstance[]>([]);
+  /** 재바인딩 모드에서 고른 행. `null` 이면 새로 등록하는 중이다. */
+  const [rebindTo, setRebindTo] = useState<string | null>(null);
 
   const loadCandidates = useCallback(() => {
     void apiClient
@@ -119,6 +130,12 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
       )
       .then((paged) => setEquipments(paged.items))
       .catch(() => setEquipments([]));
+    void apiClient
+      .get<Paged<SwInstance>>(
+        `/sw-instances${buildPageQuery({ page: 0, pageSize: 200, sort: 'host_name:asc', filters: {} })}`,
+      )
+      .then((paged) => setAgentRows(paged.items.filter((row) => row.agent_id)))
+      .catch(() => setAgentRows([]));
   }, [loadCandidates]);
 
   function rescan() {
@@ -180,6 +197,7 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
   function pick(candidate: AgentCandidate) {
     setSelectedId(candidate.agent_id);
     setError(null);
+    setRebindTo(null);
     // 프리필 — 복제 이미지로 만든 기계들은 이 값이 같을 수 있다(Master #146).
     setDraft(emptyDraft(candidate.host_name, false));
   }
@@ -187,7 +205,25 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
   function openManual() {
     setSelectedId(null);
     setError(null);
+    setRebindTo(null);
     setDraft(emptyDraft('', true));
+  }
+
+  /** `POST …/rebind` — *"이 후보는 원장의 저 행이다"* (TASK-167 ②). */
+  function rebind() {
+    if (!selected || !rebindTo) return;
+    setApproving(true);
+    setError(null);
+    void apiClient
+      .post(`/agent-discovery/candidates/${encodeURIComponent(selected.agent_id)}/rebind`, {
+        instance_id: rebindTo,
+      } satisfies RebindCandidate)
+      .then(() => {
+        setRebindTo(null);
+        finish();
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setApproving(false));
   }
 
   function finish() {
@@ -241,11 +277,14 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
     !!draft &&
     !!draft.hostName.trim() &&
     (draft.manual ? !!draft.artifactId : !!draft.releaseId && !!selected) &&
-    (!needsEntity ||
-      (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId));
+    (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId));
 
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ height: '100%', minHeight: 0 }}>
+    <Stack
+      direction={{ xs: 'column', md: 'row' }}
+      spacing={2}
+      sx={{ height: '100%', minHeight: 0 }}
+    >
       {/* ── 왼쪽: 답한 호스트 ─────────────────────────────── */}
       <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
@@ -308,8 +347,24 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                   {candidate.via.map((via) => (
                     <Chip key={via} size="small" variant="outlined" label={via} />
                   ))}
+                  {/* 같은 id 가 여러 주소에서 답했다 — SSD 를 복제해 만든 기계들이다. */}
+                  {candidate.clone_addresses.length > 0 && (
+                    <Chip
+                      size="small"
+                      color="warning"
+                      label={t('software.discovery.clonedChip', {
+                        count: candidate.clone_addresses.length + 1,
+                      })}
+                    />
+                  )}
                 </Stack>
-                <Typography sx={{ fontSize: 11.5, color: 'text.disabled', fontFamily: 'monospace' }}>
+                <Typography
+                  sx={{
+                    fontSize: 11.5,
+                    color: 'text.disabled',
+                    fontFamily: 'monospace',
+                  }}
+                >
                   {candidate.host_address} · {candidate.os} · agent {candidate.agent_version}
                 </Typography>
               </Box>
@@ -348,12 +403,66 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
       {/* ── 오른쪽: 승인 · 수동 등록 폼 ─────────────────────── */}
       <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>
         {!draft ? (
-          <Stack sx={{ height: '100%', alignItems: 'center', justifyContent: 'center', px: 3 }}>
+          <Stack
+            sx={{
+              height: '100%',
+              alignItems: 'center',
+              justifyContent: 'center',
+              px: 3,
+            }}
+          >
             <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
               {t('software.discovery.pickTitle')}
             </Typography>
-            <Typography sx={{ fontSize: 12.5, color: 'text.secondary', textAlign: 'center', mt: 0.5 }}>
+            <Typography
+              sx={{
+                fontSize: 12.5,
+                color: 'text.secondary',
+                textAlign: 'center',
+                mt: 0.5,
+              }}
+            >
               {t('software.discovery.pickDescription')}
+            </Typography>
+          </Stack>
+        ) : selected && selected.clone_addresses.length > 0 ? (
+          // **복제분은 승인 폼을 열지 않는다.** 서버도 409 로 거절하지만, 폼을 채우게
+          // 두었다가 마지막에 막으면 운영자는 자기가 뭘 잘못했는지 모른다. 여기서
+          // 말하는 것은 진단과 **고치는 법**이다 — 새 코드가 필요 없는 일이다.
+          <Stack spacing={1.5}>
+            <Alert severity="warning" variant="outlined" sx={{ fontSize: 13 }}>
+              {t('software.discovery.clonedTitle')}
+            </Alert>
+            <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.7 }}>
+              {t('software.discovery.clonedBody')}
+            </Typography>
+            <Box
+              sx={{
+                px: 1.5,
+                py: 1,
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: 1,
+              }}
+            >
+              <Typography
+                sx={{
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: 'text.disabled',
+                  mb: 0.5,
+                }}
+              >
+                {t('software.discovery.clonedAddresses')}
+              </Typography>
+              {[selected.host_address, ...selected.clone_addresses].map((address) => (
+                <Typography key={address} sx={{ fontSize: 12.5, fontFamily: 'monospace' }}>
+                  {address}
+                </Typography>
+              ))}
+            </Box>
+            <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.7 }}>
+              {t('software.discovery.clonedFix')}
             </Typography>
           </Stack>
         ) : (
@@ -363,149 +472,250 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 {error}
               </Alert>
             )}
-            <TextField
-              size="small"
-              fullWidth
-              required
-              label={t('software.discovery.hostName')}
-              helperText={t('software.discovery.hostNameHelp')}
-              value={draft.hostName}
-              onChange={(e) => setDraft({ ...draft, hostName: e.target.value })}
-            />
-            {draft.manual && (
-              <TextField
-                size="small"
-                fullWidth
-                label={t('software.discovery.hostAddress')}
-                helperText={t('software.discovery.hostAddressHelp')}
-                placeholder="10.20.4.11:47412"
-                value={draft.hostAddress}
-                onChange={(e) => setDraft({ ...draft, hostAddress: e.target.value })}
-              />
-            )}
-            <Box>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', mb: 0.75 }}>
-                {t('software.instances.columns.kind')}
-              </Typography>
-              <ToggleButtonGroup
-                exclusive
-                size="small"
-                value={draft.hostKind}
-                onChange={(_, next: SwHostKind | null) =>
-                  next && setDraft({ ...draft, hostKind: next, robotInstanceId: '', equipmentId: '' })
-                }
-              >
-                {SW_HOST_KINDS.map((kind) => (
-                  <ToggleButton key={kind} value={kind} sx={{ px: 2, textTransform: 'none' }}>
-                    {t(`software.hostKinds.${kind}`)}
+
+            {/* **새로 세울 것인가, 옛 행에 이을 것인가.** 정체 파일을 잃은 호스트는
+                같은 기계인데 새 id 로 답한다 — 새로 승인하면 옛 행은 막다른 길로
+                남고(영영 `Unreachable` · 딸린 설치본이 죽고 · FK 로 못 지운다),
+                딸린 설치본도 안 옮겨진다 (TASK-167 ②). */}
+            {!draft.manual && (
+              <Box>
+                <Typography
+                  sx={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'text.secondary',
+                    mb: 0.75,
+                  }}
+                >
+                  {t('software.discovery.bindMode')}
+                </Typography>
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  value={rebindTo === null ? 'new' : 'rebind'}
+                  onChange={(_, next: 'new' | 'rebind' | null) => {
+                    if (!next) return;
+                    setError(null);
+                    setRebindTo(next === 'new' ? null : '');
+                  }}
+                >
+                  <ToggleButton value="new" sx={{ px: 2, textTransform: 'none' }}>
+                    {t('software.discovery.bindNew')}
                   </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
-            </Box>
-            {draft.hostKind === 'Robot' && (
-              <TextField
-                select
-                size="small"
-                fullWidth
-                required
-                label={t('software.discovery.robot')}
-                value={draft.robotInstanceId}
-                onChange={(e) => setDraft({ ...draft, robotInstanceId: e.target.value })}
-              >
-                {robots.map((robot) => (
-                  <MenuItem key={robot.id} value={robot.id}>
-                    {robot.serial_number}
-                  </MenuItem>
-                ))}
-              </TextField>
+                  <ToggleButton value="rebind" sx={{ px: 2, textTransform: 'none' }}>
+                    {t('software.discovery.bindExisting')}
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              </Box>
             )}
-            {draft.hostKind === 'Equipment' && (
-              <TextField
-                select
-                size="small"
-                fullWidth
-                required
-                label={t('software.discovery.equipment')}
-                value={draft.equipmentId}
-                onChange={(e) => setDraft({ ...draft, equipmentId: e.target.value })}
-              >
-                {equipments.map((equipment) => (
-                  <MenuItem key={equipment.id} value={equipment.id}>
-                    {equipment.name}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-            <TextField
-              select
-              size="small"
-              fullWidth
-              required
-              label={t('software.discovery.release')}
-              helperText={t(
-                draft.manual ? 'software.discovery.releaseManualHelp' : 'software.discovery.releaseHelp',
-              )}
-              value={draft.releaseId}
-              onChange={(e) => setDraft({ ...draft, releaseId: e.target.value, artifactId: '' })}
-            >
-              {agentReleases.map((release) => (
-                <MenuItem key={release.id} value={release.id}>
-                  {release.package_name} {release.version}
-                </MenuItem>
-              ))}
-            </TextField>
-            {/* 발견 경로는 후보가 알린 OS 로 원장이 빌드를 집는다 — 손으로 세우는
-                행에는 그 신고가 없으므로 여기서 OS 를 고른다. */}
-            {draft.manual && (
-              <TextField
-                select
-                size="small"
-                fullWidth
-                required
-                disabled={!draft.releaseId}
-                label={t('software.instances.hostOs')}
-                helperText={t('software.discovery.osHelp')}
-                value={draft.artifactId}
-                onChange={(e) => setDraft({ ...draft, artifactId: e.target.value })}
-              >
-                {builds.map((build) => (
-                  <MenuItem key={build.id} value={build.id}>
-                    {t(`swPackages.os.${build.os}`, { defaultValue: build.os })}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-            <OrganizationSelect
-              organizations={organizations}
-              value={draft.organizationId}
-              onChange={(value) => setDraft({ ...draft, organizationId: value })}
-              helperText={t(
-                draft.manual
-                  ? 'software.discovery.organizationManualHelp'
-                  : 'software.discovery.organizationHelp',
-              )}
-            />
-            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-              <Button variant="contained" disabled={!canSubmit || approving} onClick={submit}>
-                {t(
-                  approving
-                    ? 'software.discovery.approving'
-                    : draft.manual
-                      ? 'software.discovery.registerManual'
-                      : 'software.discovery.approve',
+
+            {rebindTo !== null ? (
+              <>
+                <TextField
+                  select
+                  size="small"
+                  fullWidth
+                  required
+                  label={t('software.discovery.rebindTarget')}
+                  helperText={t('software.discovery.rebindHelp')}
+                  value={rebindTo}
+                  onChange={(e) => setRebindTo(e.target.value)}
+                >
+                  {agentRows
+                    // OS 가 다르면 정체를 잃은 것이 아니라 **다른 기계**다 — 서버도
+                    // 같은 이유로 거절하므로 고를 수 있게 두지 않는다.
+                    .filter((row) => row.os === selected?.os)
+                    .map((row) => (
+                      <MenuItem key={row.id} value={row.id}>
+                        {row.host_name} · {row.package_name} {row.release_version}
+                      </MenuItem>
+                    ))}
+                </TextField>
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <Button variant="contained" disabled={!rebindTo || approving} onClick={rebind}>
+                    {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
+                  </Button>
+                </Stack>
+                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.7 }}>
+                  {t('software.discovery.rebindNote')}
+                </Typography>
+              </>
+            ) : (
+              <>
+                <TextField
+                  size="small"
+                  fullWidth
+                  required
+                  label={t('software.discovery.hostName')}
+                  helperText={t('software.discovery.hostNameHelp')}
+                  value={draft.hostName}
+                  onChange={(e) => setDraft({ ...draft, hostName: e.target.value })}
+                />
+                {draft.manual && (
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label={t('software.discovery.hostAddress')}
+                    helperText={t('software.discovery.hostAddressHelp')}
+                    placeholder="10.20.4.11:47412"
+                    value={draft.hostAddress}
+                    onChange={(e) => setDraft({ ...draft, hostAddress: e.target.value })}
+                  />
                 )}
-              </Button>
-              <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
-                {t('software.discovery.approveHint')}
-              </Typography>
-            </Stack>
-            <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
-              {t('software.discovery.noteKindOnce')}
-            </Typography>
-            {draft.manual && (
-              <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
-                {t('software.discovery.noteManualNoAgent')}
-              </Typography>
+                <Box>
+                  <Typography
+                    sx={{
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: 'text.secondary',
+                      mb: 0.75,
+                    }}
+                  >
+                    {t('software.instances.columns.kind')}
+                  </Typography>
+                  <ToggleButtonGroup
+                    exclusive
+                    size="small"
+                    value={draft.hostKind}
+                    onChange={(_, next: SwHostKind | null) =>
+                      next &&
+                      setDraft({
+                        ...draft,
+                        hostKind: next,
+                        robotInstanceId: '',
+                        equipmentId: '',
+                      })
+                    }
+                  >
+                    {SW_HOST_KINDS.map((kind) => (
+                      <ToggleButton key={kind} value={kind} sx={{ px: 2, textTransform: 'none' }}>
+                        {t(`software.hostKinds.${kind}`)}
+                      </ToggleButton>
+                    ))}
+                  </ToggleButtonGroup>
+                </Box>
+                {draft.hostKind === 'Robot' && (
+                  <TextField
+                    select
+                    size="small"
+                    fullWidth
+                    required
+                    label={t('software.discovery.robot')}
+                    value={draft.robotInstanceId}
+                    onChange={(e) => setDraft({ ...draft, robotInstanceId: e.target.value })}
+                  >
+                    {robots.map((robot) => (
+                      <MenuItem key={robot.id} value={robot.id}>
+                        {robot.serial_number}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                )}
+                {draft.hostKind === 'Equipment' && (
+                  <TextField
+                    select
+                    size="small"
+                    fullWidth
+                    required
+                    label={t('software.discovery.equipment')}
+                    value={draft.equipmentId}
+                    onChange={(e) => setDraft({ ...draft, equipmentId: e.target.value })}
+                  >
+                    {equipments.map((equipment) => (
+                      <MenuItem key={equipment.id} value={equipment.id}>
+                        {equipment.name}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                )}
+                <TextField
+                  select
+                  size="small"
+                  fullWidth
+                  required
+                  label={t('software.discovery.release')}
+                  helperText={t(
+                    draft.manual
+                      ? 'software.discovery.releaseManualHelp'
+                      : 'software.discovery.releaseHelp',
+                  )}
+                  value={draft.releaseId}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      releaseId: e.target.value,
+                      artifactId: '',
+                    })
+                  }
+                >
+                  {agentReleases.map((release) => (
+                    <MenuItem key={release.id} value={release.id}>
+                      {release.package_name} {release.version}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                {/* 발견 경로는 후보가 알린 OS 로 원장이 빌드를 집는다 — 손으로 세우는
+                행에는 그 신고가 없으므로 여기서 OS 를 고른다. */}
+                {draft.manual && (
+                  <TextField
+                    select
+                    size="small"
+                    fullWidth
+                    required
+                    disabled={!draft.releaseId}
+                    label={t('software.instances.hostOs')}
+                    helperText={t('software.discovery.osHelp')}
+                    value={draft.artifactId}
+                    onChange={(e) => setDraft({ ...draft, artifactId: e.target.value })}
+                  >
+                    {builds.map((build) => (
+                      <MenuItem key={build.id} value={build.id}>
+                        {t(`swPackages.os.${build.os}`, {
+                          defaultValue: build.os,
+                        })}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                )}
+                <OrganizationSelect
+                  organizations={organizations}
+                  value={draft.organizationId}
+                  onChange={(value) => setDraft({ ...draft, organizationId: value })}
+                  helperText={t(
+                    draft.manual
+                      ? 'software.discovery.organizationManualHelp'
+                      : 'software.discovery.organizationHelp',
+                  )}
+                />
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <Button variant="contained" disabled={!canSubmit || approving} onClick={submit}>
+                    {t(
+                      approving
+                        ? 'software.discovery.approving'
+                        : draft.manual
+                          ? 'software.discovery.registerManual'
+                          : 'software.discovery.approve',
+                    )}
+                  </Button>
+                  <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+                    {t('software.discovery.approveHint')}
+                  </Typography>
+                </Stack>
+                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                  {t('software.discovery.noteKindOnce')}
+                </Typography>
+                {draft.manual && (
+                  <Typography
+                    sx={{
+                      fontSize: 12,
+                      color: 'text.disabled',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {t('software.discovery.noteManualNoAgent')}
+                  </Typography>
+                )}
+              </>
             )}
           </Stack>
         )}

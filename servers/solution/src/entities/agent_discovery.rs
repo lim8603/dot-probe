@@ -85,6 +85,21 @@ pub struct AgentCandidate {
     /// 진단 가치는 여기 있다 — *"mDNS 로만 보인다"* 는 **브로드캐스트가 막혔다**는
     /// 뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다.
     pub via: Vec<String>,
+    /// **같은 `agent_id` 로 답한 다른 주소들** — 비어 있으면 정상이다 (TASK-167 ①).
+    ///
+    /// 현장은 세팅을 마친 **SSD 를 통째로 복제해** 여러 대를 만든다(Master #146).
+    /// `agent_id` 는 `<root>/agent-id` **파일**이라 그 복제에 함께 실려 가므로,
+    /// 한 배치에서 **주소가 다른데 id 가 같은** 응답이 오면 그것이 증거다
+    /// (Master: *"IP 가 다른데 uuid 가 같다? 이건 얘네 하드디스크 복사 방식으로
+    /// 로봇 제조했네"*).
+    ///
+    /// **주소는 관측치라 믿을 수 있다** — agent 가 주장한 값이 아니라 datagram 이
+    /// 온 곳이다. 그래서 판정을 여기에 걸 수 있다.
+    ///
+    /// ⚠ **UDP 배치 안에서만 판정한다.** mDNS 는 같은 호스트의 주소를 다르게
+    /// 광고할 수 있어(인터페이스마다 광고한다) 주소를 대조 열쇠에 넣으면
+    /// **정상 단일 호스트가 복제로 보인다.**
+    pub clone_addresses: Vec<String>,
 }
 
 /// mDNS 로 광고되는 서비스 종류. `probe_agent_server::discovery::SERVICE_TYPE` 와
@@ -153,6 +168,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/agent-discovery/candidates/{agent_id}/approve",
             post(approve),
+        )
+        .route(
+            "/agent-discovery/candidates/{agent_id}/rebind",
+            post(rebind),
         )
 }
 
@@ -239,7 +258,10 @@ async fn probe_subnet(
         return Err("every discovery target refused the probe".to_owned());
     }
 
-    let mut found: HashMap<String, AgentCandidate> = HashMap::new();
+    // **열쇠가 `(id, 주소)` 인 것이 요점이다.** `agent_id` 만으로 키를 잡으면
+    // 복제된 두 대 중 나중에 답한 쪽이 앞의 것을 **조용히 덮어쓰고**, 운영자는
+    // 두 대가 있다는 사실 자체를 못 본다 (TASK-167 ①).
+    let mut found: HashMap<(String, String), AgentCandidate> = HashMap::new();
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
     let deadline = tokio::time::Instant::now() + window;
     loop {
@@ -258,12 +280,13 @@ async fn probe_subnet(
             continue;
         }
         let port = u16::try_from(reply.control_port).unwrap_or(0);
+        let address = from.ip().to_string();
         found.insert(
-            reply.agent_id.clone(),
+            (reply.agent_id.clone(), address.clone()),
             AgentCandidate {
                 agent_id: reply.agent_id,
                 host_name: reply.host_name,
-                host_address: from.ip().to_string(),
+                host_address: address,
                 control_port: port,
                 agent_version: reply.agent_version,
                 os: reply.os,
@@ -271,10 +294,47 @@ async fn probe_subnet(
                 discovered_at: Utc::now(),
                 already_registered: false,
                 via: vec![VIA_UDP.to_owned()],
+                clone_addresses: Vec::new(),
             },
         );
     }
-    Ok(found.into_values().collect())
+    Ok(fold_clones(found.into_values().collect()))
+}
+
+/// 같은 `agent_id` 로 답한 여러 주소를 **한 후보로 접고, 사실은 남긴다**.
+///
+/// 접는 이유 — 원장 대조·저장소·승인이 전부 `agent_id` 를 열쇠로 쓴다(0032).
+/// 복제분을 행으로 늘리면 *"둘 중 어느 것을 승인하나"* 가 생기는데, **답은
+/// 「둘 다 아니다」**다: 먼저 기계를 갈라야 한다. 그래서 한 줄이 *"이 id 가 세
+/// 주소에서 답했다"* 를 말하는 편이 정직하다.
+///
+/// 남는 후보는 **주소 오름차순 첫 번째**다. 임의로 고르면 스캔마다 대표가 바뀌어
+/// 화면이 흔들린다.
+fn fold_clones(mut all: Vec<AgentCandidate>) -> Vec<AgentCandidate> {
+    all.sort_by(|a, b| {
+        a.agent_id
+            .cmp(&b.agent_id)
+            .then_with(|| a.host_address.cmp(&b.host_address))
+    });
+
+    let mut out: Vec<AgentCandidate> = Vec::new();
+    for candidate in all {
+        match out.last_mut() {
+            Some(kept) if kept.agent_id == candidate.agent_id => {
+                // **주소가 같으면 기계도 같다** — 한 호스트가 창 안에서 두 번 답하는
+                // 일은 있다(재전송). 부르는 쪽이 이미 `(id, 주소)` 로 접어 주지만
+                // 그 규율에 기대지 않는다: 여기서 세는 것이 곧 경고이고, 정상 현장이
+                // 매 스캔마다 「복제됨」을 보는 것이 가장 나쁜 실패다.
+                if kept.host_address != candidate.host_address
+                    && !kept.clone_addresses.contains(&candidate.host_address)
+                {
+                    kept.clone_addresses.push(candidate.host_address);
+                }
+            }
+            _ => out.push(candidate),
+        }
+    }
+    out
 }
 
 /// 두 번째 갈래 — `_probe-agent._tcp` 를 브라우즈한다.
@@ -343,6 +403,7 @@ async fn browse_mdns(window: Duration) -> Vec<AgentCandidate> {
                 discovered_at: Utc::now(),
                 already_registered: false,
                 via: vec![VIA_MDNS.to_owned()],
+                clone_addresses: Vec::new(),
             },
         );
     }
@@ -477,6 +538,29 @@ async fn approve(
         .get(&agent_id)
         .ok_or_else(|| ApiError::NotFound)?;
 
+    // **복제분은 승인하지 않는다** (TASK-167 ①).
+    //
+    // 같은 `agent_id` 가 여러 주소에서 답했다면 SSD 를 복제해 만든 기계들이다.
+    // 그중 하나를 승인하면 원장은 그 id 로 **한 행**을 세우고, 나머지 대수는 다음
+    // 스캔부터 `already_registered` 로 보인다 — 즉 **여러 대가 한 줄 뒤에 숨는다.**
+    // 헬스도 조작도 전부 이 열쇠를 타므로(0032, #146) 그 뒤로는 어느 기계에 말하고
+    // 있는지 아무도 모른다.
+    //
+    // 여기서 세우는 편이 낫다. 고치는 법은 새 코드가 필요 없다 — 한 대만 남기고
+    // 나머지에서 `<root>/agent-id` 를 지우고 재시작하면 agent 가 스스로 새로 만든다
+    // (`load_or_create_id`).
+    if !candidate.clone_addresses.is_empty() {
+        let mut addresses = vec![candidate.host_address.clone()];
+        addresses.extend(candidate.clone_addresses.iter().cloned());
+        return Err(ApiError::Conflict(format!(
+            "agent id {agent_id} answered from {} addresses ({}) — these hosts were cloned from \
+             one disk image and share an identity. Delete `<root>/agent-id` on all but one and \
+             restart the agent there; it issues a fresh id on the next start.",
+            addresses.len(),
+            addresses.join(", "),
+        )));
+    }
+
     // 승인 직후 물어본다 — 아무도 안 본 것을 `Running` 이라 적지 않는다.
     let observed = observe_state(&candidate).await;
 
@@ -595,9 +679,137 @@ async fn observe_state(candidate: &AgentCandidate) -> &'static str {
     }
 }
 
+/// 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RebindCandidate {
+    /// 새 정체를 붙일 감독자 행. `agent_id` 를 든 행이어야 한다.
+    pub instance_id: Uuid,
+}
+
+/// `POST /agent-discovery/candidates/{agent_id}/rebind` — **정체가 바뀐 호스트를
+/// 원장의 옛 행에 다시 잇는다** (TASK-167 ②).
+///
+/// # 왜 필요한가 — 없으면 막다른 길이다
+///
+/// `agent_id` 는 `<root>/agent-id` **파일**이라 디스크를 갈거나 그 파일을 잃으면
+/// 사라지고, agent 는 다음 기동에 **새 id 를 만든다**(`load_or_create_id`). 그러면
+/// 같은 기계인데 원장이 모르는 상태가 되고, 옛 행은 다음 넷을 동시에 겪는다:
+///
+/// - 영영 `Unreachable` — 헬스도 조작도 전부 `agent_id` 로 찾는다(0032, #146)
+/// - 딸린 설치본은 `agent_instance_id` 로 옛 행을 가리켜 **조작이 함께 죽는다**
+/// - 새로 승인해도 그 설치본들은 **안 옮겨진다** — 새 행일 뿐이다
+/// - 옛 행은 **FK RESTRICT** 로 지울 수도 없다
+///
+/// 그래서 답은 「완벽한 식별자」가 아니라 **「어긋났을 때 사람이 이을 수 있게」**다.
+///
+/// # 무엇을 옮기는가
+///
+/// `agent_id` 와 **관측된 주소** 둘이다. 조직·분류·개체·결속은 그대로 둔다 — 그것들은
+/// **호스트의 성질**이고, 바뀐 것은 정체를 담은 파일 하나뿐이다. 딸린 설치본은
+/// `agent_instance_id` 로 이 행을 가리키므로 **손대지 않아도 함께 살아난다.**
+#[utoipa::path(
+    post, path = "/api/v1/agent-discovery/candidates/{agent_id}/rebind",
+    tag = "agent-discovery",
+    request_body = RebindCandidate,
+    responses(
+        (status = 200, description = "The ledger row now answers to this identity"),
+        (status = 404, description = "no such candidate, or no such instance"),
+        (status = 409, description = "the candidate is cloned, already registered, or the row is not an agent"),
+    )
+)]
+async fn rebind(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(agent_id): Path<String>,
+    Json(body): Json<RebindCandidate>,
+) -> ApiResult<Json<serde_json::Value>> {
+    // 원장의 정체를 바꾸는 일이다 — 승인과 같은 문 (ADR-047 §Decision 3).
+    require_sw_install(&user)?;
+
+    let candidate = state.agents.get(&agent_id).ok_or(ApiError::NotFound)?;
+
+    // 복제분으로는 잇지 않는다 — 어느 기계에 이었는지 아무도 모르게 된다.
+    if !candidate.clone_addresses.is_empty() {
+        return Err(ApiError::Conflict(format!(
+            "agent id {agent_id} answered from more than one address — resolve the cloned \
+             identities before binding it to a ledger row"
+        )));
+    }
+
+    // 이미 원장에 있는 정체를 또 잇지 않는다. 이것을 허용하면 한 id 가 두 행에
+    // 붙고, 그 뒤로는 헬스 프레임이 **어느 행을 쓸지 임의로** 고른다.
+    let taken: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sw_instances WHERE agent_id = $1 LIMIT 1")
+            .bind(&candidate.agent_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if let Some(existing) = taken {
+        return Err(ApiError::Conflict(if existing == body.instance_id {
+            "this row already answers to that identity — nothing to rebind".to_owned()
+        } else {
+            format!("agent id {agent_id} is already bound to instance {existing}")
+        }));
+    }
+
+    // 대상은 **감독자 행**이어야 한다. 상속받는 설치본에는 붙일 `agent_id` 자리가
+    // 없고(0032), 붙일 수 있는 척하면 조용히 아무 일도 안 일어난다.
+    let target: Option<(Option<String>, String, String)> = sqlx::query_as(
+        "SELECT si.agent_id, si.host_name, a.os
+           FROM sw_instances si
+           JOIN sw_release_artifacts a ON a.id = si.artifact_id
+          WHERE si.id = $1",
+    )
+    .bind(body.instance_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (row_agent_id, host_name, row_os) = target.ok_or(ApiError::NotFound)?;
+    if row_agent_id.is_none() {
+        return Err(ApiError::Conflict(
+            "that row is not a host agent — only the supervisor row carries an identity to rebind"
+                .to_owned(),
+        ));
+    }
+
+    // **OS 가 다르면 다른 기계다.** 정체 파일만 잃은 호스트는 OS 가 그대로다.
+    // 여기서 세우지 않으면 운영자가 엉뚱한 행을 되살리고, 그 뒤로 원장은 설치된
+    // 빌드와 실제 호스트가 어긋난 채 조용히 산다.
+    if row_os != candidate.os {
+        return Err(ApiError::Conflict(format!(
+            "the row runs a {row_os} build but this host reports {} — that is a different machine, \
+             not a lost identity",
+            candidate.os
+        )));
+    }
+
+    // 이은 다음 물어본다 — 아무도 안 본 것을 `Running` 이라 적지 않는다.
+    let observed = observe_state(&candidate).await;
+
+    sqlx::query(
+        "UPDATE sw_instances
+            SET agent_id = $1, host_address = $2, state = $3, updated_at = now()
+          WHERE id = $4",
+    )
+    .bind(&candidate.agent_id)
+    .bind(format!(
+        "{}:{}",
+        candidate.host_address, candidate.control_port
+    ))
+    .bind(observed)
+    .bind(body.instance_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(serde_json::json!({
+        "id": body.instance_id,
+        "host_name": host_name,
+        "agent_id": candidate.agent_id,
+        "state": observed,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SERVICE_TYPE, VIA_MDNS, VIA_UDP, merge, txt};
+    use super::{SERVICE_TYPE, VIA_MDNS, VIA_UDP, fold_clones, merge, txt};
     use probe_agent_server::discovery as agent;
 
     /// TXT 키와 서비스 이름은 이 크레이트에 **복제돼 있다**. 서버 크레이트끼리
@@ -625,6 +837,7 @@ mod tests {
             discovered_at: chrono::Utc::now(),
             already_registered: false,
             via: vec![via.to_owned()],
+            clone_addresses: Vec::new(),
         }
     }
 
@@ -638,6 +851,45 @@ mod tests {
         );
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].via, vec![VIA_UDP, VIA_MDNS]);
+    }
+
+    fn at(id: &str, address: &str) -> super::AgentCandidate {
+        super::AgentCandidate {
+            host_address: address.to_owned(),
+            ..candidate(id, VIA_UDP)
+        }
+    }
+
+    #[test]
+    fn one_id_answering_from_two_addresses_is_folded_and_flagged() {
+        // 현장이 SSD 를 복제해 기계를 만든다 — `agent_id` 는 파일이라 함께 복제된다.
+        // 접기 전에는 **나중에 답한 쪽이 앞의 것을 조용히 덮어썼다.**
+        let folded = fold_clones(vec![
+            at("dup", "10.0.0.20"),
+            at("dup", "10.0.0.11"),
+            at("solo", "10.0.0.30"),
+        ]);
+
+        assert_eq!(folded.len(), 2, "id 마다 한 줄로 접힌다");
+        let dup = folded.iter().find(|c| c.agent_id == "dup").expect("dup");
+        // 대표는 **주소 오름차순 첫 번째**다 — 임의로 고르면 스캔마다 대표가 바뀐다.
+        assert_eq!(dup.host_address, "10.0.0.11");
+        assert_eq!(dup.clone_addresses, vec!["10.0.0.20"]);
+
+        let solo = folded.iter().find(|c| c.agent_id == "solo").expect("solo");
+        assert!(
+            solo.clone_addresses.is_empty(),
+            "정상 호스트는 빈 목록이어야 한다 — 비어 있음이 곧 「복제 아님」이다"
+        );
+    }
+
+    #[test]
+    fn the_same_address_answering_twice_is_not_a_clone() {
+        // 한 호스트가 같은 창 안에서 두 번 답하는 일은 있다(재전송). 주소가 같으면
+        // 기계는 하나다 — 이것을 복제로 세면 정상 현장이 매번 경고를 본다.
+        let folded = fold_clones(vec![at("same", "10.0.0.5"), at("same", "10.0.0.5")]);
+        assert_eq!(folded.len(), 1);
+        assert!(folded[0].clone_addresses.is_empty());
     }
 
     #[test]

@@ -188,6 +188,227 @@ async fn an_unknown_candidate_cannot_be_approved() {
     );
 }
 
+/// 이 스위트가 심은 릴리즈의 **이 호스트 OS 빌드** id.
+async fn artifact_of(fx: &Fixture, release_id: Uuid) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM sw_release_artifacts WHERE release_id = $1 AND os = $2")
+        .bind(release_id)
+        .bind(std::env::consts::OS)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("the seeded build for this host's OS")
+}
+
+/// **정체를 잃은 호스트를 옛 행에 다시 잇는다** (TASK-167 ②).
+///
+/// `agent_id` 는 `<root>/agent-id` 파일이라 디스크를 갈면 사라지고 agent 는 새 id 를
+/// 만든다. 재바인딩이 없으면 옛 행은 막다른 길이다 — 영영 `Unreachable` 이고, 딸린
+/// 설치본은 그 행을 가리켜 조작이 함께 죽고, FK RESTRICT 라 지울 수도 없다.
+#[tokio::test]
+async fn a_host_that_lost_its_identity_can_be_bound_back_to_its_ledger_row() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let release_id = seed_release(&fx).await;
+    let artifact_id = artifact_of(&fx, release_id).await;
+    let host = name("rebind-host");
+
+    // 옛 행 — 정체를 잃기 전에 서 있던 감독자.
+    let stale_id = format!("lost-{}", Uuid::new_v4().simple());
+    let agent_row: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_address, agent_id, state)
+         VALUES ($1, $2, '10.0.0.9:47412', $3, 'Unreachable') RETURNING id",
+    )
+    .bind(artifact_id)
+    .bind(&host)
+    .bind(&stale_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed the stale supervisor row");
+
+    // 그 아래 딸린 설치본 — **손대지 않아도 함께 살아나야 한다.**
+    //
+    // 빌드는 감독자와 달라야 한다: `(host_name, artifact_id)` 가 유니크다 — 한
+    // 호스트에 같은 빌드를 두 번 깔 수 없다. 실제 형상도 그렇다(agent + 그 위의 SW).
+    let other_release = seed_release(&fx).await;
+    let child_artifact = artifact_of(&fx, other_release).await;
+    let child: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, agent_instance_id, state)
+         VALUES ($1, $2, $3, 'Unreachable') RETURNING id",
+    )
+    .bind(child_artifact)
+    .bind(&host)
+    .bind(agent_row)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed the supervised row");
+
+    // 같은 기계가 **새 정체로** 답한다.
+    let port = spawn_agent(&host).await;
+    let found = scan(&fx, port).await;
+    let fresh_id = found.as_array().expect("array")[0]["agent_id"]
+        .as_str()
+        .expect("agent_id")
+        .to_owned();
+    assert_ne!(fresh_id, stale_id, "새 기동은 새 id 를 만든다");
+
+    // ── 감독자가 아닌 행에는 붙지 않는다 ──
+    //
+    // 상속받는 설치본에는 `agent_id` 자리가 없다(0032). 붙을 수 있는 척하면 요청은
+    // 200 인데 아무 일도 안 일어난다.
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/agent-discovery/candidates/{fresh_id}/rebind"),
+        Some(json!({ "instance_id": child })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        refused.to_string().contains("not a host agent"),
+        "왜 안 되는지를 말해야 한다: {refused}"
+    );
+
+    // ── 잇는다 ──
+    let (status, bound) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/agent-discovery/candidates/{fresh_id}/rebind"),
+        Some(json!({ "instance_id": agent_row })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "rebind: {bound}");
+
+    let (now_id, address): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT agent_id, host_address FROM sw_instances WHERE id = $1")
+            .bind(agent_row)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("read back");
+    assert_eq!(now_id.as_deref(), Some(fresh_id.as_str()));
+    assert_eq!(
+        address.as_deref(),
+        Some("127.0.0.1:47412"),
+        "관측된 주소로 함께 옮겨야 다시 말을 걸 수 있다"
+    );
+
+    // **딸린 설치본은 건드리지 않았는데 이어져 있다** — `agent_instance_id` 가
+    // 행을 가리키지 정체를 가리키지 않기 때문이다. 이것이 재바인딩이 새 승인보다
+    // 나은 이유 전부다.
+    let still: Option<Uuid> =
+        sqlx::query_scalar("SELECT agent_instance_id FROM sw_instances WHERE id = $1")
+            .bind(child)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("read back");
+    assert_eq!(still, Some(agent_row));
+
+    // ── 같은 정체를 두 번 잇지 않는다 ──
+    let (status, again) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/agent-discovery/candidates/{fresh_id}/rebind"),
+        Some(json!({ "instance_id": agent_row })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "body = {again}");
+    assert!(
+        again.to_string().contains("nothing to rebind"),
+        "이미 그 정체를 든 행이라는 것을 말해야 한다: {again}"
+    );
+
+    // 뒷정리 — 자식이 먼저다(FK RESTRICT).
+    for id in [child, agent_row] {
+        sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+            .bind(id)
+            .execute(&fx.pool)
+            .await
+            .expect("cleanup");
+    }
+}
+
+/// **OS 가 다르면 정체를 잃은 것이 아니라 다른 기계다** (TASK-167 ②).
+///
+/// 여기서 세우지 않으면 운영자가 엉뚱한 행을 되살리고, 원장은 설치된 빌드와 실제
+/// 호스트가 어긋난 채 조용히 산다.
+#[tokio::test]
+async fn a_host_running_another_os_is_a_different_machine_not_a_lost_identity() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    // 이 호스트가 아닌 OS 의 빌드를 든 행 — 그 행에 지금 기계를 이으려 하면 거절된다.
+    let other_os = if std::env::consts::OS == "windows" {
+        "linux"
+    } else {
+        "windows"
+    };
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
+    )
+    .bind(name("otheros"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed package");
+    let release_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release");
+    let artifact_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, $2, $3, 'sig', '/dev/null') RETURNING id",
+    )
+    .bind(release_id)
+    .bind(other_os)
+    .bind(Uuid::new_v4().simple().to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed artifact");
+
+    let host = name("otheros-host");
+    let row: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, agent_id, state)
+         VALUES ($1, $2, $3, 'Unreachable') RETURNING id",
+    )
+    .bind(artifact_id)
+    .bind(&host)
+    .bind(format!("lost-{}", Uuid::new_v4().simple()))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed row");
+
+    let port = spawn_agent(&host).await;
+    let found = scan(&fx, port).await;
+    let fresh_id = found.as_array().expect("array")[0]["agent_id"]
+        .as_str()
+        .expect("agent_id")
+        .to_owned();
+
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/agent-discovery/candidates/{fresh_id}/rebind"),
+        Some(json!({ "instance_id": row })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        refused.to_string().contains("different machine"),
+        "정체 분실과 다른 기계를 갈라 말해야 한다: {refused}"
+    );
+
+    sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+        .bind(row)
+        .execute(&fx.pool)
+        .await
+        .expect("cleanup");
+}
+
 #[tokio::test]
 async fn a_target_that_is_not_an_address_is_reported_not_skipped() {
     let Some(fx) = fixture().await else {

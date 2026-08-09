@@ -1138,7 +1138,19 @@
       "osHelp": "The OS build for this host — the ledger points at exactly one build.",
       "organizationManualHelp": "With no agent to point at, this row holds its own organization — the one exception to inheritance.",
       "registerManual": "Register by address",
-      "noteManualNoAgent": "This row is tied to no host agent, so remote operations stay closed — that is the install’s fact, not a defect. Once discovery reaches it, approval joins the two."
+      "noteManualNoAgent": "This row is tied to no host agent, so remote operations stay closed — that is the install’s fact, not a defect. Once discovery reaches it, approval joins the two.",
+      "clonedChip": "{{count}} machines",
+      "clonedTitle": "Several machines share this identity — it cannot be registered",
+      "clonedBody": "One identifier answered from different addresses. These hosts were made by cloning a prepared disk, and the identity file rode along with the copy. Registering one of them now would leave the rest showing as already registered from the next scan on, and after that nobody can tell which machine a command reaches.",
+      "clonedAddresses": "Addresses that answered",
+      "clonedFix": "To fix — keep one, then delete the `agent-id` file in the agent install folder on the other hosts and restart the agent there. It issues a fresh identifier on the next start. Then scan again.",
+      "bindMode": "How should this be recorded",
+      "bindNew": "As a new instance",
+      "bindExisting": "Bind to an existing row",
+      "rebindTarget": "Ledger row to bind",
+      "rebindHelp": "Only supervisor rows running the same OS as this host can be chosen.",
+      "rebind": "Bind to this row",
+      "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old row unreachable forever, and the installs beneath it stop with it. Binding here brings them back untouched."
     }
   }
 }
