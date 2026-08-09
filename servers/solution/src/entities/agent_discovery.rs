@@ -432,17 +432,9 @@ pub struct ApproveCandidate {
     /// **OS 빌드까지 고르지는 않는다** — 후보가 발견 응답에 자기 OS 를 실어 왔으므로
     /// 원장이 `(릴리즈, 그 OS)` 로 빌드를 집는다(0031).
     pub release_id: Uuid,
-    /// 조직 라벨 (ADR-030). 발견 직후에는 비어 있을 수 있다.
+    /// **소유자 조직** (ADR-030 Amendment 1). 발견 직후에는 비어 있을 수 있다.
+    /// 이 값은 **호스트 하나에 한 번** 붙고, 같은 호스트의 다른 설치본이 상속한다.
     pub organization_id: Option<Uuid>,
-
-    /// **원장에 남길 이름.** 비우면 agent 가 알린 것을 그대로 쓴다.
-    ///
-    /// agent 는 OS 호스트명을 알린다(`sysinfo::System::host_name()`) — 사람이 정한 것이
-    /// 아니라 그 PC 가 태어날 때 받은 이름이라 `DESKTOP-8H2K` 일 수 있다. 설치 시점에
-    /// 물을 수는 없다: **agent 는 winget·apt 로 깔리는 백그라운드 서비스**라 입력 창이
-    /// 설 자리가 없다(Master #145). 그래서 고치는 자리를 **여기**에 둔다 — 사람이 이미
-    /// 앉아 있는 유일한 순간이다.
-    pub host_name: Option<String>,
 
     /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
     pub host_kind: Option<String>,
@@ -493,13 +485,13 @@ async fn approve(
                 ))
             })?;
 
-    // 사람이 고쳐 준 이름이 있으면 그것이 이긴다 — agent 가 알린 것은 OS 호스트명일 뿐이다.
-    let host_name = body
-        .host_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .unwrap_or(&candidate.host_name);
+    // **이름은 사람이 짓지 않는다** (Master #146). agent 가 알린 OS 호스트명을 그대로
+    // 쓴다 — `DESKTOP-A1B2C3D` 여도 그것이 그 호스트의 이름이다.
+    //
+    // 서버 분류에는 애초에 사람이 지을 이름이 없고(모델명 같은 것이 없다), 로봇·설비는
+    // **결속된 개체가 이름을 준다**(뷰가 시리얼·설비명을 함께 싣는다). 이름을 열어 두면
+    // 원장은 사람이 준 이름을 들고 헬스 프레임은 OS 이름을 실어 **둘이 갈린다.**
+    let host_name = candidate.host_name.as_str();
 
     // 분류와 결속은 서로를 지킨다 (0032). DB CHECK 가 최종 방어선이지만, 여기서 걸러야
     // 승인자가 제약 이름 대신 무엇이 어긋났는지 읽는다.
