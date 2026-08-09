@@ -185,6 +185,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/sw-instances", Tier::Administrator),
     ("PUT", "/sw-instances/{id}", Tier::Administrator),
     ("DELETE", "/sw-instances/{id}", Tier::Administrator),
+    // 원격 조작 (TASK-160 슬라이스 1) — 같은 rung 이다. 조작은 **현장에서 도는 것을
+    // 바꾸므로** 위 셋과 같은 위험이고, 관측(`observe`)은 아무것도 안 바꾸지만 지금은
+    // 같은 선을 쓴다 — 낮추는 것은 권한 모델 전면 재정립(이월 B34)과 함께 한다.
+    ("POST", "/sw-instances/{id}/observe", Tier::Administrator),
+    ("POST", "/sw-instances/{id}/control", Tier::Administrator),
     // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**다 (ADR-047 §3). 스캔은
     // 그룹의 Administrator rung 을 그대로 쓰고, 승인은 핸들러가 `require_sw_install`
     // 로 한 번 더 좁힌다 — 같은 rung 이지만 안내 문구가 다르다(#130).
@@ -382,6 +387,10 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
             "artifact_id": Uuid::new_v4(),
             "host_name": "authz-sweep-none",
         })),
+        // 조작도 같은 함정을 판다 — 본문이 `{}` 면 `verb` 가 없어 추출기가 게이트
+        // **앞에서** 422 를 낸다. 어휘에 맞는 값을 줘서 게이트에 닿게 한다(없는
+        // 설치본이라 그 뒤에서 404 로 죽는다).
+        ("POST", "/sw-instances/{id}/control") => Some(json!({ "verb": "Stop" })),
         // 계열도 같은 함정을 판다 — 닫힌 enum 이라 빠지면 추출기가 먼저 죽는다.
         ("POST" | "PUT", "/sw-packages" | "/sw-packages/{id}") => Some(json!({
             "name": "",

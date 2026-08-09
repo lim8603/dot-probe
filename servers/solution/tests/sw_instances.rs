@@ -739,3 +739,142 @@ async fn the_host_agent_cannot_be_removed_while_software_still_points_at_it() {
         .await
         .expect("the agent row is removable once nothing points at it");
 }
+
+/// **매이지 않은 설치본은 조작할 수 없다** (TASK-160 슬라이스 1).
+///
+/// 원격은 agent 를 통해서만 존재하므로(ADR-046) 이것은 결함이 아니라 그 설치본의
+/// 사실이다 — 브로드캐스트가 안 닿는 현장의 수동 등록분이 정확히 이 상태다.
+#[tokio::test]
+async fn an_instance_with_no_host_agent_cannot_be_operated() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let artifact_id = seed_release(&fx, "7.0.0").await;
+    let (_, created) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({ "artifact_id": artifact_id, "host_name": name("host") })),
+    )
+    .await;
+    let id = created["id"].as_str().expect("id").to_owned();
+
+    for (path, body) in [
+        (format!("/api/v1/sw-instances/{id}/observe"), None),
+        (
+            format!("/api/v1/sw-instances/{id}/control"),
+            Some(json!({ "verb": "Stop" })),
+        ),
+    ] {
+        let (status, refused) = send(&fx.app, "POST", &path, body).await;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "매이지 않은 설치본은 409 여야 한다 ({path}): {refused}"
+        );
+    }
+
+    // 없는 설치본은 **404** 다 — 409 로 답하면 *"있는데 못 한다"* 로 읽힌다.
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{}/observe", uuid::Uuid::new_v4()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 모르는 verb 는 **어휘를 돌려준다** — 게이트에 닿기 전에 걸린다.
+    let (status, err) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{id}/control"),
+        Some(json!({ "verb": "Obliterate" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
+    assert!(
+        err.to_string().contains("Start"),
+        "고를 값을 말해 줘야 한다: {err}"
+    );
+}
+
+/// **닿지 않는 agent 는 그 호스트 전체를 `Unreachable` 로 적는다.**
+///
+/// 옛 상태를 그대로 두면 화면은 *"실행 중"* 이라 말하는데 확인할 방법은 없는 상태가
+/// 된다. 그리고 그 판정이 **상속받는 행까지** 간다 — 같은 호스트이므로.
+#[tokio::test]
+async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let agent_artifact = seed_release(&fx, "7.1.0").await;
+    let other_artifact = seed_release(&fx, "7.2.0").await;
+    let host = name("host");
+    let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
+
+    // 아무도 안 듣는 포트를 준다 — 이 스위트는 제어 표면을 띄우지 않는다.
+    let agent_row: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_address, agent_id, state)
+         VALUES ($1, $2, '127.0.0.1:1', $3, 'Running') RETURNING id",
+    )
+    .bind(agent_artifact)
+    .bind(&host)
+    .bind(&agent_key)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed agent row");
+
+    let child: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, agent_instance_id, state)
+         VALUES ($1, $2, $3, 'Running') RETURNING id",
+    )
+    .bind(other_artifact)
+    .bind(&host)
+    .bind(agent_row)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed supervised row");
+
+    // 상속받는 행으로 물어도 **그 호스트의 agent** 에게 간다.
+    let (status, observed) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{child}/observe"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "질의는 성공한다: {observed}");
+    assert_eq!(
+        observed["state"], "Unreachable",
+        "닿지 않았다는 사실이 적혀야 한다: {observed}"
+    );
+
+    let agent_state: String = sqlx::query_scalar("SELECT state FROM sw_instances WHERE id = $1")
+        .bind(agent_row)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("read back");
+    assert_eq!(
+        agent_state, "Unreachable",
+        "감독자 행도 함께 내려가야 한다 — 같은 호스트다"
+    );
+
+    // 조작은 **409** 다. 질의와 달리 아무것도 요청되지 않았다.
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{child}/control"),
+        Some(json!({ "verb": "Start" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        refused.to_string().contains("nothing was requested"),
+        "요청조차 못 갔다는 것을 말해야 한다: {refused}"
+    );
+}

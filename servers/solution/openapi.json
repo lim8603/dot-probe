@@ -115,6 +115,19 @@
           }
         }
       },
+      "ControlRequest": {
+        "type": "object",
+        "description": "화면이 보내는 조작.",
+        "required": [
+          "verb"
+        ],
+        "properties": {
+          "verb": {
+            "type": "string",
+            "description": "`Start` / `Stop` / `Restart`."
+          }
+        }
+      },
       "CreateGate": {
         "type": "object",
         "properties": {

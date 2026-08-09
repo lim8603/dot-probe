@@ -1,0 +1,326 @@
+//! 원격 조작 REST 표면 (TASK-160 슬라이스 1).
+//!
+//! **RPC 는 이미 다 있다** — 발견·승인(#142) · 기동/정지(#143) · Stage/Install(#144) ·
+//! 헬스(#143). 없던 것은 **화면이 부를 자리**뿐이었다. ADR-046 이 정한 *"사람이
+//! 클릭한다"* 의 그 클릭이 지금까지 example 바이너리로만 있었다.
+//!
+//! # 어느 agent 에게 말하는가
+//!
+//! 조작은 **설치본**에 걸리는데 말을 듣는 것은 **그 호스트의 agent** 다. 둘을 잇는 줄이
+//! `agent_instance_id` 이고(ADR-030 Amendment 1), 그래서 이 모듈은 조직 상속과 **같은
+//! 줄을 탄다** — 상속이 끊긴 행은 조작도 못 한다는 뜻이고, 그것이 맞다.
+//!
+//! | 행 | 누구에게 말하나 |
+//! |---|---|
+//! | agent 자신 (`agent_id` 있음) | 자기 주소 |
+//! | 그 호스트의 다른 설치본 | `agent_instance_id` 가 가리키는 행의 주소 |
+//! | 어느 agent 에도 안 매인 수동 등록분 | **아무에게도** — 409 로 거절한다 |
+//!
+//! # 상태는 요청이 아니라 관측으로 쓴다
+//!
+//! `Control` 은 **거부될 수 있다**(#143 — 아래 축이 `QuerySafety` 를 먼저 묻는다).
+//! 그래서 조작이 성공해도 원장에 `Running` 을 적지 않는다. **조작 → 재관측 → 그 결과를
+//! 적는다.** 화면이 보는 값은 언제나 *누가 무엇을 요청했나*가 아니라 *지금 무엇이
+//! 도는가*다.
+//!
+//! # 관측을 원장에 쓰는 곳은 한 곳이다
+//!
+//! `GetStatus` 응답을 헬스 프레임 모양으로 옮겨 [`apply_frame`](crate::agent_reporting)
+//! 에 넘긴다. 헬스 스트림과 **같은 문장**이 원장을 쓴다 — 두 벌로 두면 한쪽만 고쳐진 채
+//! 갈라지고, #146 이 고친 결함이 정확히 그 부류였다.
+
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum::routing::post;
+use axum::{Json, Router};
+use probe_proto::agent as pb;
+use serde::Deserialize;
+use tonic::transport::Channel;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+use crate::page::json_with_etag;
+
+/// 제어 표면에 붙는 데 주는 시간. `agent_discovery` 와 같은 값이다 — 사람이 버튼을
+/// 누르고 기다리는 경로라 길게 잡을 자리가 아니다.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 화면이 보낼 수 있는 조작. 어휘를 닫아 둔다 — 자유 문자열이면 오타가 **조용히
+/// 아무 일도 안 하는 요청**이 된다.
+const VERBS: [&str; 3] = ["Start", "Stop", "Restart"];
+
+/// 조작 대상 한 줄 — 설치본과 **그 호스트 agent** 를 함께 푼 것.
+struct Target {
+    instance_id: Uuid,
+    /// 이 설치본의 계열 이름. `Control` 이 이 이름으로 대상을 고른다.
+    package_name: String,
+    /// 말을 들을 agent 행의 `agent_id`. 관측 결과를 원장에 쓸 때의 열쇠다.
+    agent_id: String,
+    /// 그 agent 의 호스트 이름 — 프레임이 함께 싣는다.
+    agent_host_name: String,
+    /// `ip:port`. 승인이 **관측한 출처**를 그대로 쓴다.
+    agent_address: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct TargetRow {
+    instance_id: Uuid,
+    package_name: String,
+    agent_id: Option<String>,
+    agent_host_name: String,
+    agent_address: Option<String>,
+}
+
+/// 설치본 하나를 조작 대상으로 푼다.
+///
+/// **자기참조 조인 하나로 세 경우가 다 풀린다** — agent 행은 `agent_instance_id` 가
+/// 비어 있어 `COALESCE` 가 자기 id 를 집고, 상속받는 행은 감독자와 조인되며, 어디에도
+/// 안 매인 행은 자기 자신과 조인된 뒤 `agent_id` 가 비어 있어 아래에서 걸린다.
+async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
+    let row: Option<TargetRow> = sqlx::query_as(
+        "SELECT si.id            AS instance_id,
+                p.name           AS package_name,
+                ag.agent_id      AS agent_id,
+                ag.host_name     AS agent_host_name,
+                ag.host_address  AS agent_address
+           FROM sw_instances si
+           JOIN sw_release_artifacts a ON a.id = si.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+           JOIN sw_packages p ON p.id = r.package_id
+           JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
+          WHERE si.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or(ApiError::NotFound)?;
+
+    // **매이지 않은 행은 조작할 수 없다.** 원격은 agent 를 통해서만 존재하므로
+    // (ADR-046) 이것은 결함이 아니라 그 설치본의 사실이다 — 브로드캐스트가 안 닿는
+    // 현장의 수동 등록분이 정확히 이 상태이고, 원장에 남아 있는 것 자체는 맞다.
+    let (Some(agent_id), Some(agent_address)) = (row.agent_id, row.agent_address) else {
+        return Err(ApiError::Conflict(
+            "this instance is not tied to a host agent — remote operations exist only through one"
+                .to_owned(),
+        ));
+    };
+
+    Ok(Target {
+        instance_id: row.instance_id,
+        package_name: row.package_name,
+        agent_id,
+        agent_host_name: row.agent_host_name,
+        agent_address,
+    })
+}
+
+type ControlClient = pb::agent_control_service_client::AgentControlServiceClient<Channel>;
+
+/// agent 제어 표면에 붙는다. 못 붙으면 `None` — 부르는 쪽이 그 사실을 원장에 적는다.
+async fn connect(target: &Target) -> Option<ControlClient> {
+    let url = format!("http://{}", target.agent_address);
+    let endpoint = probe_tls::grpc::endpoint(&url).ok()?;
+    let channel = endpoint
+        .connect_timeout(CONTROL_TIMEOUT)
+        .connect()
+        .await
+        .ok()?;
+    Some(ControlClient::new(channel))
+}
+
+/// 닿지 않는다는 사실을 원장에 적는다 — **그 호스트의 모든 행**에.
+///
+/// agent 에 못 닿으면 그 위의 설치본에 대해 아는 것이 없다. 옛 상태를 그대로 두면
+/// 화면은 *"실행 중"* 이라고 말하는데 확인할 방법은 없는 상태가 된다.
+async fn mark_unreachable(pool: &sqlx::PgPool, agent_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sw_instances si
+            SET state = 'Unreachable', updated_at = now()
+           FROM sw_instances ag
+          WHERE ag.agent_id = $1
+            AND (si.id = ag.id OR si.agent_instance_id = ag.id)",
+    )
+    .bind(agent_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// agent 에게 묻고 그 답을 원장에 적는다.
+async fn observe(pool: &sqlx::PgPool, target: &Target) -> Result<(), sqlx::Error> {
+    let Some(mut client) = connect(target).await else {
+        return mark_unreachable(pool, &target.agent_id).await;
+    };
+
+    let Ok(status) = client
+        .get_status(pb::GetStatusRequest { envelope: None })
+        .await
+    else {
+        return mark_unreachable(pool, &target.agent_id).await;
+    };
+    let status = status.into_inner();
+
+    crate::agent_reporting::apply_frame(
+        pool,
+        &pb::HealthReport {
+            envelope: None,
+            agent_id: target.agent_id.clone(),
+            host_name: target.agent_host_name.clone(),
+            host: None,
+            managed: status.managed,
+            agent_uptime_secs: status.uptime_secs,
+        },
+    )
+    .await?;
+
+    // **agent 자신은 자기 원장에 없다** — `managed` 는 agent 가 *감독하는* 것들이라
+    // 자기 자신이 빠져 있다. 그런데 답했다는 사실 자체가 증거다.
+    sqlx::query(
+        "UPDATE sw_instances
+            SET state = 'Running', last_seen_at = now(), updated_at = now()
+          WHERE agent_id = $1",
+    )
+    .bind(&target.agent_id)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// 조작 뒤 그 설치본의 현재 행을 돌려준다 — 화면이 한 왕복으로 갱신된다.
+async fn current(state: &AppState, id: Uuid) -> ApiResult<Response> {
+    let row = sqlx::query_as::<_, super::sw_instances::SwInstance>(
+        "SELECT * FROM sw_instances_list WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+/// 화면이 보내는 조작.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ControlRequest {
+    /// `Start` / `Stop` / `Restart`.
+    pub verb: String,
+}
+
+fn verb_of(raw: &str) -> ApiResult<pb::ControlVerb> {
+    match raw {
+        "Start" => Ok(pb::ControlVerb::ControlStart),
+        "Stop" => Ok(pb::ControlVerb::ControlStop),
+        "Restart" => Ok(pb::ControlVerb::ControlRestart),
+        _ => Err(ApiError::Validation(format!(
+            "verb must be one of {}",
+            VERBS.join(" / ")
+        ))),
+    }
+}
+
+/// 원격 조작 라우트.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/sw-instances/{id}/observe", post(observe_one))
+        .route("/sw-instances/{id}/control", post(control_one))
+}
+
+/// `POST /sw-instances/{id}/observe` — **「상태 확인」**.
+///
+/// 조작이 아니라 질의다. 그래서 「연결 끊김」에서도 열려 있어야 하고(시안 A-6), 그것이
+/// 끊긴 행이 화면으로 돌아오는 유일한 길이다.
+#[utoipa::path(
+    post, path = "/api/v1/sw-instances/{id}/observe",
+    params(("id" = Uuid, Path, description = "설치본 id")),
+    responses(
+        (status = 200, description = "관측 후의 설치본"),
+        (status = 404, description = "없는 설치본"),
+        (status = 409, description = "어느 agent 에도 매이지 않았다"),
+    ),
+    tag = "sw-instances"
+)]
+async fn observe_one(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
+) -> ApiResult<Response> {
+    // 질의는 조작보다 낮은 문이어야 하지만, 지금은 **설치와 같은 선**을 쓴다(권한 모델
+    // 전면 재정립은 이월 B34). 낮추는 것은 그 결정과 함께 한다.
+    crate::auth::require_sw_install(&user)?;
+    let target = resolve(&state.pool, id).await?;
+    observe(&state.pool, &target).await?;
+    current(&state, id).await
+}
+
+/// `POST /sw-instances/{id}/control` — 기동 · 정지 · 재기동.
+///
+/// **거부는 오류가 아니다.** 아래 축이 안전을 이유로 거절하면 그 사유를 그대로 409 로
+/// 올린다 — 화면이 *"요청했고 거절됐다"* 를 말할 수 있어야 한다(#143).
+#[utoipa::path(
+    post, path = "/api/v1/sw-instances/{id}/control",
+    params(("id" = Uuid, Path, description = "설치본 id")),
+    request_body = ControlRequest,
+    responses(
+        (status = 200, description = "조작 후 재관측된 설치본"),
+        (status = 404, description = "없는 설치본"),
+        (status = 409, description = "매이지 않았거나, 아래 축이 거절했다"),
+        (status = 422, description = "모르는 verb"),
+    ),
+    tag = "sw-instances"
+)]
+async fn control_one(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
+    Json(body): Json<ControlRequest>,
+) -> ApiResult<Response> {
+    crate::auth::require_sw_install(&user)?;
+    let verb = verb_of(&body.verb)?;
+    let target = resolve(&state.pool, id).await?;
+
+    let Some(mut client) = connect(&target).await else {
+        mark_unreachable(&state.pool, &target.agent_id).await?;
+        return Err(ApiError::Conflict(format!(
+            "the host agent at {} did not answer — nothing was requested",
+            target.agent_address
+        )));
+    };
+
+    let ack = client
+        .control(pb::ControlCommand {
+            envelope: None,
+            package_name: target.package_name.clone(),
+            verb: verb as i32,
+        })
+        .await
+        // **`Status` 를 그대로 쓰지 않는다.** `Display` 가 `details: []` 와
+        // `MetadataMap { headers: {…} }` 까지 뱉어서, 운영자가 읽어야 할 한 문장이
+        // 전송 계층 덤프에 묻힌다. 사유는 `message()` 한 줄이고 코드는 그 옆이다.
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused the call ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+
+    if !ack.accepted {
+        // 거절 사유는 아래 축이 안다(작업 중 · 안전 조건 미충족). 그대로 올린다 —
+        // 우리가 다시 쓰면 운영자가 무엇을 기다려야 하는지가 사라진다.
+        return Err(ApiError::Conflict(if ack.error_message.is_empty() {
+            "the software refused the request".to_owned()
+        } else {
+            ack.error_message
+        }));
+    }
+
+    // **요청이 받아들여진 것과 상태가 바뀐 것은 다르다.** 다시 물어서 적는다.
+    observe(&state.pool, &target).await?;
+    current(&state, target.instance_id).await
+}

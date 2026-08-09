@@ -43,6 +43,11 @@ export interface components {
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
             name?: string | null;
         };
+        /** @description 화면이 보내는 조작. */
+        ControlRequest: {
+            /** @description `Start` / `Stop` / `Restart`. */
+            verb: string;
+        };
         CreateGate: {
             /** Format: uuid */
             approved_by?: string | null;
