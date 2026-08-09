@@ -631,7 +631,7 @@ function CompositionTab({
             multiple
             size="small"
             options={swPackages}
-            getOptionLabel={(p) => `${p.name} ${p.version}`}
+            getOptionLabel={(p) => p.name}
             isOptionEqualToValue={(a, b) => a.id === b.id}
             value={swPackages.filter((p) => pinnedIds.includes(p.id))}
             disabled={busy}
@@ -667,7 +667,7 @@ function CompositionTab({
             <Chip
               key={pinnedIds[index]}
               size="small"
-              label={p ? `${p.name} ${p.version}` : shortHash(pinnedIds[index])}
+              label={p ? p.name : shortHash(pinnedIds[index])}
             />
           ))}
         </Stack>

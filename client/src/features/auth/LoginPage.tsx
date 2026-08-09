@@ -31,6 +31,9 @@ interface LocationState {
  */
 export default function LoginPage() {
   const { t } = useTranslation('auth');
+  // 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). 네임스페이스 접두사를
+  // 붙인 문자열은 타입 키 합집합에 없어 `tsc -b` 가 막으므로 훅을 하나 더 든다.
+  const { t: tCommon } = useTranslation('common');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -99,7 +102,7 @@ export default function LoginPage() {
         {/* 하단 브랜드 카피 — 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). */}
         <Box sx={{ position: 'relative', mt: 'auto' }}>
           <Typography sx={{ fontSize: 38, fontWeight: 600, lineHeight: 1.2, mb: 1.5, letterSpacing: '-.01em' }}>
-            {t('common:app.brandSub')}
+            {tCommon('app.brandSub')}
           </Typography>
           <Typography sx={{ fontSize: 15, lineHeight: 1.6, color: 'rgba(255,255,255,.72)', maxWidth: 380 }}>
             {t('brandTagline')}
