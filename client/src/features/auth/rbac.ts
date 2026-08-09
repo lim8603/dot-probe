@@ -17,6 +17,17 @@ import { ROLE_LADDER, type Role } from './authTypes';
 export type Permission =
   | 'solution:read'
   | 'solution:write'
+  /**
+   * 카탈로그에 **계열·릴리즈를 올린다** — 사다리 맨 위 한 칸만 닿는다
+   * (서버 `require_package_register` = `MIN_DEVELOPER`, ADR-046 §3-1).
+   *
+   * ⚠ **#147 신설 — 이 표에 developer 칸이 없었다.** #142 가 서버에서 *"패키지
+   * 등록이 Administrator 까지 열려 있다"* 를 고쳤는데, 클라에는 그 등급을 말할
+   * 어휘 자체가 없어 화면이 `solution:write`(administrator)로 판정하고 있었다 —
+   * 즉 **버튼은 보이고 요청은 403** 이었다. 포함관계에서 *"Admin 이 못 하는 것"*
+   * 은 두 번째 축이 아니라 **맨 위에만 있는 능력**이다(Master #142).
+   */
+  | 'solution:package:register'
   | 'solution:operate'
   /** 승격(라이브 전환) — administrator 등급 이상 (#092, 서버 `require_administrator` 대응). */
   | 'solution:promote'
@@ -56,6 +67,8 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'users:manage': 'administrator',
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
+  // 사다리 맨 위 — Administrator 도 닿지 않는 유일한 칸이다 (#142 · #147).
+  'solution:package:register': 'developer',
 };
 
 function rank(role: Role): number {
