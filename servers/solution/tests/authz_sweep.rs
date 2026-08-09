@@ -190,6 +190,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // 같은 선을 쓴다 — 낮추는 것은 권한 모델 전면 재정립(이월 B34)과 함께 한다.
     ("POST", "/sw-instances/{id}/observe", Tier::Administrator),
     ("POST", "/sw-instances/{id}/control", Tier::Administrator),
+    ("POST", "/sw-instances/{id}/install", Tier::Administrator),
     // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**다 (ADR-047 §3). 스캔은
     // 그룹의 Administrator rung 을 그대로 쓰고, 승인은 핸들러가 `require_sw_install`
     // 로 한 번 더 좁힌다 — 같은 rung 이지만 안내 문구가 다르다(#130).
@@ -391,6 +392,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // **앞에서** 422 를 낸다. 어휘에 맞는 값을 줘서 게이트에 닿게 한다(없는
         // 설치본이라 그 뒤에서 404 로 죽는다).
         ("POST", "/sw-instances/{id}/control") => Some(json!({ "verb": "Stop" })),
+        ("POST", "/sw-instances/{id}/install") => {
+            Some(json!({ "package_id": uuid::Uuid::nil(), "version": "0.0.0" }))
+        }
         // 계열도 같은 함정을 판다 — 닫힌 enum 이라 빠지면 추출기가 먼저 죽는다.
         ("POST" | "PUT", "/sw-packages" | "/sw-packages/{id}") => Some(json!({
             "name": "",

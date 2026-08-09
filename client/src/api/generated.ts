@@ -7,6 +7,34 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 한 번의 스캔에서 답한 호스트 하나. */
+        AgentCandidate: {
+            /** @description 호스트에 영속하는 식별자 — 재시작해도 같다. */
+            agent_id: string;
+            agent_version: string;
+            /** @description 이미 원장에 있는가 — 운영자가 같은 기계를 두 번 승인하지 않게. */
+            already_registered: boolean;
+            /** Format: int32 */
+            control_port: number;
+            /** Format: date-time */
+            discovered_at: string;
+            /** @description **응답이 온 곳.** agent 가 주장한 값이 아니라 우리가 관측한 출처다. */
+            host_address: string;
+            host_name: string;
+            os: string;
+            /** Format: int32 */
+            protocol_version: number;
+            /**
+             * @description **어느 갈래로 보였는가** — `"udp"` · `"mdns"`, 둘 다면 둘 다.
+             *
+             *     ⚠ **ADR-047 §1 은 이 값이 `sw_instances.source` 에 남는다고 적었는데, 한
+             *     호스트가 두 갈래로 동시에 답한다**(#142 실측). 단일 값 컬럼은 그때 하나를
+             *     임의로 골라야 하므로 원장은 `Discovered` 하나로 두고, 갈래는 후보에만 둔다.
+             *     진단 가치는 여기 있다 — *"mDNS 로만 보인다"* 는 **브로드캐스트가 막혔다**는
+             *     뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다.
+             */
+            via: string[];
+        };
         AnalyzedLayer: {
             /** @description `#RRGGBB` swatch so the operator can tell layers apart at a glance. */
             color: string;
@@ -15,6 +43,50 @@ export interface components {
             name: string;
             /** @description What this layer becomes unless the operator says otherwise. */
             suggested_semantic: components["schemas"]["LayerSemantic"];
+        };
+        /** @description 승인 요청 — 사람이 **어느 릴리즈인지**와 **어느 조직인지**를 함께 붙인다. */
+        ApproveCandidate: {
+            /**
+             * Format: uuid
+             * @description 분류가 `Equipment` 일 때 **어느 설비인가**.
+             */
+            equipment_id?: string | null;
+            /** @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032). */
+            host_kind?: string | null;
+            /**
+             * @description **원장에 남길 이름.** 비우면 agent 가 알린 OS 호스트명을 쓴다 — 화면은 그것을
+             *     **프리필**로 채우고 사람이 고칠 수 있다(Master #146).
+             *
+             *     ⚠ **OS 호스트명은 유일하지 않다.** 현장에서는 OS 세팅을 마친 **SSD 를 통째로
+             *     복제해** 여러 대를 만드는 일이 흔하고, 그러면 **알려 오는 이름이 전부 같다**
+             *     (Master 현장 지식). 그래서 이름은 *"고칠 필요가 없는 값"* 이 아니라 **사람이
+             *     갈라 줘야 하는 값**이다 — 여기가 그 유일한 자리다(agent 는 winget·apt 로 깔리는
+             *     백그라운드 서비스라 설치 시점에 물을 창이 없다).
+             *
+             *     고쳐도 원장이 안 깨진다 — 대조 열쇠는 이름이 아니라 `agent_id` 다(0032).
+             */
+            host_name?: string | null;
+            /**
+             * Format: uuid
+             * @description **소유자 조직** (ADR-030 Amendment 1). 발견 직후에는 비어 있을 수 있다.
+             *     이 값은 **호스트 하나에 한 번** 붙고, 같은 호스트의 다른 설치본이 상속한다.
+             */
+            organization_id?: string | null;
+            /**
+             * Format: uuid
+             * @description 이 호스트에 깔린 `probe-agent` 릴리즈. `probe-agent` 도 패키지 하나이므로
+             *     카탈로그에 먼저 서 있어야 한다 (ADR-046 §Decision 4).
+             *
+             *     **OS 빌드까지 고르지는 않는다** — 후보가 발견 응답에 자기 OS 를 실어 왔으므로
+             *     원장이 `(릴리즈, 그 OS)` 로 빌드를 집는다(0031).
+             */
+            release_id: string;
+            /**
+             * Format: uuid
+             * @description 분류가 `Robot` 일 때 **어느 로봇인가**. 아직 모르면 비워 둔다 — 분류는 지금
+             *     정하고 결속은 나중에 붙어도 된다.
+             */
+            robot_instance_id?: string | null;
         };
         /** @description One audit trail entry, as served by history endpoints. */
         AuditEntry: {
@@ -214,6 +286,22 @@ export interface components {
             source_format: string;
             /** Format: int64 */
             source_size_bytes: number;
+        };
+        /**
+         * @description 화면이 고르는 것 — **계열과 버전**이다. OS 는 고르지 않는다.
+         *
+         *     아티팩트 id 를 화면이 계산해 보내게 하면 *"설치를 가르는 것은 OS 하나"* 라는
+         *     규칙이 **화면에 살게 된다**(§D3). 그러면 두 번째 호출자가 생길 때 그 규칙도
+         *     복제되고, 한쪽만 고쳐진 채 갈라진다.
+         */
+        InstallRequest: {
+            /**
+             * Format: uuid
+             * @description 어느 계열을 깔 것인가.
+             */
+            package_id: string;
+            /** @description 그 계열의 어느 버전인가. */
+            version: string;
         };
         InstructionStep: {
             /** Format: uuid */
@@ -565,6 +653,25 @@ export interface components {
             robot_type: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description 스캔 요청 — 비우면 환경 기본값으로 돈다. */
+        ScanRequest: {
+            /**
+             * Format: int32
+             * @description agent 가 질의를 듣는 포트. 비우면 환경 기본값 — 현장이 기본 포트를 못 열어
+             *     agent 를 다른 포트에 세운 경우를 위해 요청으로도 받는다.
+             */
+            port?: number | null;
+            /**
+             * @description 질의를 쏠 곳. **브로드캐스트는 서브넷을 못 넘으므로**(ADR-047 §1) 라우팅된
+             *     현장에서는 운영자가 여기에 대상 서브넷을 적는다.
+             */
+            targets?: string[] | null;
+            /**
+             * Format: int64
+             * @description 응답을 모으는 창(ms).
+             */
+            window_ms?: number | null;
         };
         /**
          * @description `PUT /solutions/{id}/robot-assignments` — the one field that stays writable

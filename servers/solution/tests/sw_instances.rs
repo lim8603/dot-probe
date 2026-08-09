@@ -767,6 +767,10 @@ async fn an_instance_with_no_host_agent_cannot_be_operated() {
             format!("/api/v1/sw-instances/{id}/control"),
             Some(json!({ "verb": "Stop" })),
         ),
+        (
+            format!("/api/v1/sw-instances/{id}/install"),
+            Some(json!({ "package_id": uuid::Uuid::new_v4(), "version": "1.0.0" })),
+        ),
     ] {
         let (status, refused) = send(&fx.app, "POST", &path, body).await;
         assert_eq!(
@@ -876,5 +880,98 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
     assert!(
         refused.to_string().contains("nothing was requested"),
         "요청조차 못 갔다는 것을 말해야 한다: {refused}"
+    );
+}
+
+/// **설치를 가르는 것은 호스트 OS 하나다** (TASK-160 §D3, 슬라이스 2).
+///
+/// 화면은 계열과 버전만 고른다 — OS 는 원장이 든다. 그 버전이 이 호스트의 OS 로
+/// 빌드되지 않았으면 **고를 것이 없고**, 사유가 OS 를 말해야 운영자가 *"Linux
+/// 빌드를 올려야겠구나"* 를 안다.
+///
+/// 이 판정은 **agent 에 붙기 전에** 난다 — 그래서 제어 표면 없이 검증된다.
+#[tokio::test]
+async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    // 호스트에 깔린 감독자는 **linux** 빌드다 — `seed_release` 가 linux 를 심는다.
+    let agent_artifact = seed_release(&fx, "8.0.0").await;
+    let host = name("host");
+    let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
+    let agent_row: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_address, agent_id, state)
+         VALUES ($1, $2, '127.0.0.1:1', $3, 'Running') RETURNING id",
+    )
+    .bind(agent_artifact)
+    .bind(&host)
+    .bind(&agent_key)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed agent row");
+
+    // 깔려는 계열은 **windows 빌드만** 들고 있다.
+    let package_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
+    )
+    .bind(name("winonly"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed package");
+    let release_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '3.1.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed release");
+    sqlx::query(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'windows', $2, 'sig', '/dev/null')",
+    )
+    .bind(release_id)
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .execute(&fx.pool)
+    .await
+    .expect("seed windows-only artifact");
+
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{agent_row}/install"),
+        Some(json!({ "package_id": package_id, "version": "3.1.0" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        refused.to_string().contains("linux"),
+        "어느 OS 빌드가 없는지를 말해야 한다: {refused}"
+    );
+
+    // **양성 대조** — 같은 버전에 linux 빌드를 얹으면 OS 관문은 통과하고, 그 다음
+    // 관문(닿지 않는 agent)에서 걸린다. 두 사유가 갈리는 것이 요점이다.
+    sqlx::query(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'linux', $2, 'sig', '/dev/null')",
+    )
+    .bind(release_id)
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .execute(&fx.pool)
+    .await
+    .expect("seed linux artifact");
+
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{agent_row}/install"),
+        Some(json!({ "package_id": package_id, "version": "3.1.0" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        refused.to_string().contains("nothing was installed"),
+        "이제는 OS 가 아니라 **닿지 않는다**가 사유여야 한다: {refused}"
     );
 }

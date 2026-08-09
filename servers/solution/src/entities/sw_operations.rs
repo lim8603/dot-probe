@@ -64,6 +64,9 @@ struct Target {
     agent_host_name: String,
     /// `ip:port`. 승인이 **관측한 출처**를 그대로 쓴다.
     agent_address: String,
+    /// **그 호스트의 OS** — 정확히는 감독자 agent 가 깔린 빌드의 OS 다. 설치가
+    /// 고를 아티팩트를 이 값 하나가 가른다(§D3 — 거르는 것은 OS 하나다).
+    agent_os: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -73,6 +76,7 @@ struct TargetRow {
     agent_id: Option<String>,
     agent_host_name: String,
     agent_address: Option<String>,
+    agent_os: String,
 }
 
 /// 설치본 하나를 조작 대상으로 푼다.
@@ -86,12 +90,14 @@ async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
                 p.name           AS package_name,
                 ag.agent_id      AS agent_id,
                 ag.host_name     AS agent_host_name,
-                ag.host_address  AS agent_address
+                ag.host_address  AS agent_address,
+                aga.os           AS agent_os
            FROM sw_instances si
            JOIN sw_release_artifacts a ON a.id = si.artifact_id
            JOIN sw_releases r ON r.id = a.release_id
            JOIN sw_packages p ON p.id = r.package_id
            JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
+           JOIN sw_release_artifacts aga ON aga.id = ag.artifact_id
           WHERE si.id = $1",
     )
     .bind(id)
@@ -116,6 +122,7 @@ async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
         agent_id,
         agent_host_name: row.agent_host_name,
         agent_address,
+        agent_os: row.agent_os,
     })
 }
 
@@ -223,11 +230,73 @@ fn verb_of(raw: &str) -> ApiResult<pb::ControlVerb> {
     }
 }
 
+/// 화면이 고르는 것 — **계열과 버전**이다. OS 는 고르지 않는다.
+///
+/// 아티팩트 id 를 화면이 계산해 보내게 하면 *"설치를 가르는 것은 OS 하나"* 라는
+/// 규칙이 **화면에 살게 된다**(§D3). 그러면 두 번째 호출자가 생길 때 그 규칙도
+/// 복제되고, 한쪽만 고쳐진 채 갈라진다.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct InstallRequest {
+    /// 어느 계열을 깔 것인가.
+    pub package_id: Uuid,
+    /// 그 계열의 어느 버전인가.
+    pub version: String,
+}
+
+/// `(계열, 버전, 그 호스트 OS)` 로 빌드 하나를 집는다.
+///
+/// 없으면 **결함이 아니라 사실**이다 — 그 버전이 이 OS 로 빌드되지 않았다는 뜻이고,
+/// 사유에 OS 를 적어야 운영자가 *"Linux 빌드를 올려야겠구나"* 를 안다.
+async fn resolve_artifact(pool: &sqlx::PgPool, body: &InstallRequest, os: &str) -> ApiResult<Uuid> {
+    let found: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT a.id
+           FROM sw_release_artifacts a
+           JOIN sw_releases r ON r.id = a.release_id
+          WHERE r.package_id = $1 AND r.version = $2 AND a.os = $3",
+    )
+    .bind(body.package_id)
+    .bind(&body.version)
+    .bind(os)
+    .fetch_optional(pool)
+    .await?;
+
+    found.map(|(id,)| id).ok_or_else(|| {
+        ApiError::Conflict(format!(
+            "version {} has no {os} build — installing is decided by the host OS alone",
+            body.version
+        ))
+    })
+}
+
+/// 스트림 하나를 끝까지 읽는다 — **실패는 마지막 프레임**이다(#144 D1).
+///
+/// 두 국면이 같은 모양으로 실패하므로 프레임에서 사유를 뽑는 일만 호출자가 준다.
+async fn drain<T>(
+    mut stream: tonic::Streaming<T>,
+    phase: &str,
+    fail: impl Fn(&T) -> Option<String>,
+) -> ApiResult<()> {
+    loop {
+        let next = stream.message().await.map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent broke off during {phase} ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?;
+        let Some(frame) = next else { return Ok(()) };
+        if let Some(reason) = fail(&frame) {
+            return Err(ApiError::Conflict(format!("{phase} failed: {reason}")));
+        }
+    }
+}
+
 /// 원격 조작 라우트.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sw-instances/{id}/observe", post(observe_one))
         .route("/sw-instances/{id}/control", post(control_one))
+        .route("/sw-instances/{id}/install", post(install_one))
 }
 
 /// `POST /sw-instances/{id}/observe` — **「상태 확인」**.
@@ -321,6 +390,122 @@ async fn control_one(
     }
 
     // **요청이 받아들여진 것과 상태가 바뀐 것은 다르다.** 다시 물어서 적는다.
+    observe(&state.pool, &target).await?;
+    current(&state, target.instance_id).await
+}
+
+/// `POST /sw-instances/{id}/install` — **「패키지 설치」**.
+///
+/// `{id}` 는 **주소일 뿐**이다. 이 호출이 하는 말은 *"이 설치본이 사는 호스트에
+/// 저것을 깔아라"* 이고, 실제로 말을 듣는 것은 언제나 그 호스트의 agent 다
+/// (`resolve` 가 셋을 한 조인으로 푼다). 화면이 이 버튼을 감독자 행에만 다는 것은
+/// 사람이 읽기 좋은 자리라서이지 서버의 제약이 아니다.
+///
+/// # 두 국면을 여기서 잇는다
+///
+/// `Stage` 는 바이트만 내리고 **설치하지 않는다** — 로봇이 일하는 중에도 돈다.
+/// `Install` 만 안전 조건을 요구한다(ADR-048 §Decision 1). 화면에서는 한 번의
+/// 클릭이므로 **둘을 여기서 이어 준다.** 진행률은 흘리지 않고 마지막 상태만
+/// 돌려준다 — 시안에 진행률 자리가 없고, 그것을 만들면 SSE/WS 축이 함께 열린다.
+///
+/// # 안전 근거는 「사람이 현장에 있었다」이다
+///
+/// 화면에서 사람이 누른 첫 설치는 관제가 만든 안전이 아니다 — 관리 대상이 아직
+/// 없어 물을 상대가 없고, 판정자는 방금 그 기계를 본 사람이다(TASK-065).
+///
+/// ⚠ **오래 걸린다.** 아티팩트가 256 MB 까지 갈 수 있고 그 전송이 이 요청 안에서
+/// 끝난다. 지금은 그것이 맞다 — 사람이 버튼을 누르고 결과를 기다리는 경로다.
+/// 비동기 작업으로 뺄지는 진행률 표시가 필요해지는 시점에 함께 판단한다.
+#[utoipa::path(
+    post, path = "/api/v1/sw-instances/{id}/install",
+    params(("id" = Uuid, Path, description = "설치가 걸릴 호스트의 설치본 id")),
+    request_body = InstallRequest,
+    responses(
+        (status = 200, description = "설치 후 재관측된 설치본"),
+        (status = 404, description = "없는 설치본"),
+        (status = 409, description = "매이지 않았거나, 그 OS 빌드가 없거나, 아래 축이 거절했다"),
+    ),
+    tag = "sw-instances"
+)]
+async fn install_one(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
+    Json(body): Json<InstallRequest>,
+) -> ApiResult<Response> {
+    crate::auth::require_sw_install(&user)?;
+    let target = resolve(&state.pool, id).await?;
+    // **OS 는 호스트가 정한다** — 요청이 아니라 원장이 그 값을 든다.
+    let artifact_id = resolve_artifact(&state.pool, &body, &target.agent_os).await?;
+
+    let Some(mut client) = connect(&target).await else {
+        mark_unreachable(&state.pool, &target.agent_id).await?;
+        return Err(ApiError::Conflict(format!(
+            "the host agent at {} did not answer — nothing was installed",
+            target.agent_address
+        )));
+    };
+
+    // ① 내려받기. 해시·서명·이름은 **비운다** — 스트림이 원장에서 읽어 실어 오고,
+    //    채워 보내면 agent 가 대조해 어긋날 때 받지 않는다(`stage::reconcile`).
+    let staging = client
+        .stage(pb::StageCommand {
+            envelope: None,
+            release_id: artifact_id.to_string(),
+            download_url: String::new(),
+            package_hash: String::new(),
+            signature: String::new(),
+            package_name: String::new(),
+            version: String::new(),
+        })
+        .await
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused to stage ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+    drain(staging, "staging", |p: &pb::TransferProgress| {
+        (!p.error_message.is_empty()).then(|| p.error_message.clone())
+    })
+    .await?;
+
+    // ② 설치. 매니페스트는 **비운다** — 정본은 아티팩트 안의 `probe-manifest.json`
+    //    이고, 명령이 다른 것을 실어 보내면 agent 가 거절한다(ADR-048 Amendment 1).
+    let installing = client
+        .install(pb::InstallCommand {
+            envelope: None,
+            release_id: artifact_id.to_string(),
+            manifest: None,
+            // 개체값은 **아직 화면에 없다** — 로봇 번호 같은 호스트별 값이고, 그것을
+            // 물으려면 계열마다 무엇을 묻는지가 계약에 서야 한다(TASK-065 결정 2).
+            instance_config: std::collections::HashMap::default(),
+            safety_basis: pb::SafetyBasis::HumanAtSite as i32,
+        })
+        .await
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused to install ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+    drain(installing, "installing", |p: &pb::InstallProgress| {
+        (p.state == pb::InstallState::InstallFailed as i32).then(|| {
+            if p.message.is_empty() {
+                "the agent did not say why".to_owned()
+            } else {
+                p.message.clone()
+            }
+        })
+    })
+    .await?;
+
+    // 설치가 원장에 새 줄을 만드는 것은 **헬스 프레임**이다 — 여기서 직접 쓰지
+    // 않는다(그러면 원장을 쓰는 문장이 두 벌이 되고, #146 이 고친 결함이 그 부류다).
     observe(&state.pool, &target).await?;
     current(&state, target.instance_id).await
 }

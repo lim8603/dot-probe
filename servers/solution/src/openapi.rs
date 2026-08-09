@@ -15,8 +15,8 @@ use utoipa::OpenApi;
 
 use crate::cad;
 use crate::entities::{
-    audit, capabilities, equipment_types, equipments, job_templates, map_versions, maps,
-    organizations, overlays, payload_instances, payloads, promotion_gates, robot_instances,
+    agent_discovery, audit, capabilities, equipment_types, equipments, job_templates, map_versions,
+    maps, organizations, overlays, payload_instances, payloads, promotion_gates, robot_instances,
     robot_models, simulation_jobs, solutions, sw_instances, sw_operations, sw_packages,
     sw_releases, users, work_instruction_packs, world_packs,
 };
@@ -97,6 +97,13 @@ use crate::entities::{
         sw_instances::SwInstanceRow,
         sw_instances::UpsertSwInstance,
         sw_operations::ControlRequest,
+        sw_operations::InstallRequest,
+        // 발견·승인 (#147) — 이 셋은 `ToSchema` 를 달고도 등재되지 않아 클라가
+        // 타입을 **손으로 미러링**할 뻔했다. 그것이 정확히 `swPackageMeta` 가
+        // Record 전수성으로 막아 둔 부류의 드리프트다.
+        agent_discovery::AgentCandidate,
+        agent_discovery::ApproveCandidate,
+        agent_discovery::ScanRequest,
         work_instruction_packs::WorkInstructionPack,
         work_instruction_packs::InstructionStep,
         work_instruction_packs::PackDetail,
