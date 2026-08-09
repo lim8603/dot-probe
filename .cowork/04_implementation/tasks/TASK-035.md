@@ -55,6 +55,8 @@ AGV 환경에서 가장 안정적인 로컬라이제이션 방식인 반사판 �
 - `algorithms/probe-localization/` — 반사판 로컬라이제이션 신규 크레이트
 
 ### probe-localization 모듈
+- `reflector_types.rs` — 타입 + ReflectorConfig (임계값 15+ 종을 매직 넘버 없이 구조체화)
+- `pose_solver.rs` — SVD rigid-body registration + HDOP + PoseQuality (기하 케이스 열거 없이 닫힌 해 45줄)
 - `reflector_detector.rs` — LaserScan2D → 반사판 검출 파이프라인
 - `reflector_matcher.rs` — 삼각형 매칭 (vote 기반) + position-based 매칭
 - `reflector.rs` — `ReflectorLocalization` (`LocalizationPort` 구현체)

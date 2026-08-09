@@ -35,8 +35,11 @@
 
 ## Amendment 2026-06-16 (#063) — 2-모드 상호배타 안전 게이팅 + 인터록 (ADR-018 Amendment)
 
+현장 안전모델(ISO 3691-4 hold-to-run + 모드 배타) 대조로 단일 deadman 이 미충족임을 발견 → 2-모드로 재작성:
 
 - `TeleopMode{Idle, Drive, Attachment}` — `drive_enable`(기본 L1) / `attachment_enable`(기본 R1).
+- **모드 해석**: R1 → Attachment(우선), 아니고 L1 → Drive, 아니면 Idle (= `L1 && !R1` 주행).
+- Drive: 스틱→drive, 어태치먼트 액션 없음. yaw 기본 `invert=true`(우향 스틱 = 우회전이 되도록 `-ThumbRX`).
 - Attachment: drive 강제 0, 버튼→액션. 주행/어태치먼트 동시 불가.
 - **`TeleopInterlock` trait + `PermissiveInterlock`** — `apply_with_interlock` 가 (a) 주행 (b) 개별 액션을 veto(사유). 구체 조건(Lift Up 완료/Gripper grip)은 **Phase 2 AttachmentPort 상태 바인딩**.
 - `TeleopCommand` 에 `mode` + `blocked`(veto 사유, 운영자 피드백) 추가. `AttachmentAction` 에 `Grip`/`Release` 추가.

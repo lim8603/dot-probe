@@ -26,6 +26,7 @@
 | Q4 제어 모드 | `ControlMode { Direct, Command }` |
 | Q5 DeviceInfo | `AttachmentPort: DeviceInfo` 통일 |
 | Q6 인터록 | LiftPort/GripperPort/ConveyorPort 상태질의가 안전 인터록 신호 → `AttachmentInterlock`(probe-runtime, ADR-018 인터록 seam 완성) |
+| Q7 GripperPort | **포함(4종)** — Grip/Release 가 독립 조작이고 인터록에 `is_gripped` 가 필요 (Human 승인) |
 
 ## 산출물
 
@@ -37,6 +38,7 @@
 
 **probe-runtime `teleop_interlock.rs`** (신규):
 - `AttachmentSnapshot{ at_port_with_load, lift_up_complete, lift_down_complete, gripped }` + `AttachmentInterlock` (impl `TeleopInterlock`).
+- **현장 인터록 규칙** 구현: 포트에서 적재 시 Lift Up 완료 + Gripper grip 전 이동 금지(drive veto), 그립 중 Lift 제어 금지(action veto). TeleopBinding 통합 E2E 테스트 포함. 4 tests.
 - → **ADR-018 Amendment 의 인터록 seam 을 실제 규칙으로 완성**. 구체 snapshot 은 control 통합 시 AttachmentPort 질의로 빌드.
 
 ## 검증

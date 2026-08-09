@@ -24,6 +24,7 @@
 - `VelocityCommand::ZERO` + `shaper.stop()` — **software velocity command 계층 only**, hardware brake engage 없음
 - E-Stop 시에도 software 레벨에서만 ZERO 명령 → 하드웨어 fail-safe 동작은 구현 밖
 
+현장 관례도 브레이크를 **설치 형태만**(내장 / 외장 / 없음) 구분하고 **power-logic 은 구분하지 않는다**.
 
 **본 TASK 범위**: Layer 1 BrakePort trait + types + Stub + unit tests (선례 TASK-101/TASK-102 동일 패턴). Safety runtime 통합은 **후속 TASK**.
 
@@ -47,6 +48,7 @@ ISO 13849 / IEC 60204-1 기능안전 설계에서 **Off-브레이크가 기본 �
 | **Q1** power-logic 노출 방식 | **(b) 소비자는 `desired=Engaged/Released` 의미 기반 명령만**. `BrakeCapability::POWER_LOGIC_REPORTING` + `BrakePowerLogic::{SpringEngaged, PowerEngaged}` enum 으로 **reporting** 만 가능. driver 가 power-wiring 을 숨김 | Safety/Charge/MotionControl 소비자가 `if power_logic == OffEngaged { cut_power() } else { apply_power() }` 분기하면 추상화 실패 — hardware wiring 일관성은 driver 책임. Off-브레이크 driver 는 connection 끊김 = 소비자의 `desired=Engaged` 가 자연 유지 → fail-safe semantic 보존. On-브레이크 driver 는 `health=Degraded` 로 보고, 소비자는 상위 safety 정책으로 처리 |
 | **Q2** command 모델 | **state-based `set_desired_state(id, RequestableBrakeState)` + idempotent + 주기적 re-assert**. Contactor (TASK-102) 선례 답습 | edge-triggered `engage()/release()` 는 missed-edge 로 wrong-state latch 위험. ISO 13849 기능안전 실무 패턴 — Contactor 와 동일 argument |
 | **Q3** multi-brake 구조 | **Bank 추상화** — 하나의 `BrakePort` 가 복수 브레이크 (`BrakeId::{DriveAxleFront, DriveAxleRear, Parking, MotorIntegrated(axle_idx: u8), Custom(String)}`) 를 `supported_ids()` 로 노출 | 4륜 각자 / 단일 parking / 모터축 내장 모두 수용. Contactor Bank 와 동일 패턴. `MotorIntegrated(axle_idx)` 로 다축 차량 (예: 4륜 독립 구동 AGV) 각 모터축 브레이크 구분 가능 |
+| **Q4** mounting 구분 | **`BrakeMounting::{Embedded, External}` enum**. 「없음」은 아예 Port 인스턴스를 만들지 않거나 `StubBrakeNone` (empty `supported_ids()`) 로 표현 | 현장 관례의 3분류를 따르되 「없음」은 변형이 아니다. 명시 표현 선택지 제공 (설정 파일 → `brake_installed = "none"` 파싱 시 `StubBrakeNone` 선택) |
 | **Q5** telemetry 필드 | `BrakeTelemetry { timestamp_ms, snapshots: Vec<BrakeSnapshot>, protection_flags }` · `BrakeSnapshot { id, state, power_logic?, coil_current_ma?, coil_temp_c?, release_switch_feedback?, last_transition_result }`. Capability: `COIL_CURRENT` / `COIL_TEMPERATURE` / `RELEASE_SWITCH_FEEDBACK` / `POWER_LOGIC_REPORTING` / `REMOTE_RESET` | Contactor 선례의 `TransitionResult` / `ProtectionFlags` / cap-gated optional fields 구조 답습. `release_switch_feedback` 은 on-브레이크에서 "전원 인가했으나 실제 engage 되지 않음" 검출용 |
 | **Q6** 현 TASK 범위 | **Port trait + types + Stub + unit tests 까지**. Safety runtime 통합 (E-Stop → `BrakeState::Engaged` trigger, Emergency alarm → parking latch, Critical 시 모든 브레이크 engage 요구) 은 **후속**. 문서에서 "후속 TASK 트리거" 만 명시 | BMS / Contactor 선례의 인프라 축적 패턴 동일. Port 먼저 확정해야 소비자 (safety.rs, control_thread, E-Stop 회로) wiring 을 안전하게 설계 가능. 현 시점엔 소비자 코드가 존재하지 않음 (MS-010 Phase 1 전체가 Port 선행) |
 | **Q7** 검증 기준 | types 8~10 + stub 6~8 = **14~18 tests**. workspace **1213 → ~1227**. `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings (Appendix C.8 regression-gate). `cargo fmt --all -- --check` clean. 통합 시나리오는 본 TASK 범위 밖 (Q6) | Contactor (83 tests), BMS (58 tests 후 amendment +8 = 66) 선례 대비 축소 — Brake 는 state 공간이 더 작고 (Engaged/Released/Transitioning/Fault 4개) protection flag 종류도 적음 |

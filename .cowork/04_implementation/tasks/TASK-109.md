@@ -15,6 +15,7 @@
 
 Direct-control 유압 어태치먼트(유압 LiftPort 등) 내부에서 쓰는 **Layer 2 액추에이터** 포트. 비례 밸브 = 솔레노이드 전류로 구동되는 SetPoint(개도/flow), 전류·압력 피드백으로 모니터링. CAN 기반(HAWE) 드라이버는 `plugins/devices/attachments/` 후속.
 
+HAWE 비례 밸브 컨트롤러 대조: SetPoint(전류 구동) + MeasuredCurrent + Pressure 피드백 구조 반영.
 
 ## 산출물
 

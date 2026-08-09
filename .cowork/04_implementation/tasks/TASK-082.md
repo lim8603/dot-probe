@@ -34,6 +34,7 @@ driver 인스턴스 생성(Factory)은 TASK-086 범위. 본 TASK는 Stub driver�
 
 | Q | 결정 | 근거 |
 |---|------|------|
+| **갱신 구조** | `DeviceDriver::read()` → SharedState push → 소비자 snapshot | ROS 2 ros2_control + EtherCAT Process Image + 현장 3-signal 관례 |
 | **소유권** | **B(상태 분리)** — DeviceTask가 driver 단독 소유, cross-thread는 SharedState 경유 | driver `&mut self` 자유, 소비자 블로킹 없음 |
 | **trait 배치** | DeviceDriver + Connectable + DeviceError → `probe-device` | driver 크레이트가 probe-device만 의존 |
 | **두 유형** | Relay = SensorUpdateTask / Connectable = DeviceTask | ADR-006 §1.2 |

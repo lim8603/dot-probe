@@ -218,6 +218,7 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 
 **추가 발견 (Human 질문으로 발굴)**:
 
+- **브레이크 전원 유형 (off/on) 미모델링**: fail-safe (spring-engaged, power-released) vs power-engaged 브레이크 power-logic 옵션이 현재 Rust 코드에 없음. 현장 관례도 설치 형태(내장 / 외장 / 없음) 구분만 있고 전원 로직 구분 없음. `DriveProfile.linear_decel` 은 감속도 값일 뿐 하드웨어 브레이크 engage/release 채널 없음. E-Stop 시에도 `VelocityCommand::ZERO` + `shaper.stop()` — software 만. Step 8 범위와 직교 — VelocityShaper 는 software velocity command 계층. **MS-010 신규 TASK `TASK-089B — BrakePort + power-logic 옵션` 로 분리**, TASK-103 완료 후 착수.
 
 **결과**: probe-robot 332 → 354 tests (+22), probe-runtime 34 → 35 tests (+1), workspace 1135 → **1158 tests (+23), 0 failed, clippy 0 errors, fmt 적용**.
 

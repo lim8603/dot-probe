@@ -68,6 +68,7 @@ ADR-012 2-Layer 모델에서 Layer 1(`BmsPort` trait + 데이터 타입 + Stub) 
 
 ### BMS 보호 플래그 카테고리 (23종)
 
+BMS IC 데이터시트 (BQ7693x, ISL94202, LTC6803 류) 공통 보호 카테고리를 6 그룹으로 일반화:
 
 1. **셀 전압** — `CellOvervoltage`, `CellUndervoltage`, `CellOvervoltageWarning`, `CellUndervoltageWarning`
 2. **팩 전압** — `PackOvervoltage`, `PackUndervoltage`

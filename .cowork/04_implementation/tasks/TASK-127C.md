@@ -65,6 +65,10 @@
 - G 채택 시: 12 슬롯 모듈 → 7~8 그룹 크레이트 mv. 호출처 import 경로 갱신.
 - 본 TASK 안에서 mv 까지 완료 vs 별도 TASK 분리
 
+### Q6. device 27 카테고리 → Probe Port 매핑 표
+- 미매핑 12+ 카테고리 (AccessPoints, MotorControlUnits, Motors, PLC, Chargers, CCTV, Fans, ValveControllers, WirelessChargers, etc.) 의 향후 Port 흡수 계획
+- 본 결정의 만숙기 비용 추정 (15~20 슬롯 가정)
+
 ### Q7. 다른 카테고리 (alarm, interface, localization 등) 와의 일관성
 - 127B 의 adapter → interface 결정 결과 반영
 - 단일 Port 카테고리 (localization/perception/navigation) vs 복수 Port 카테고리 (device, interface) 룰 차이 명문화
