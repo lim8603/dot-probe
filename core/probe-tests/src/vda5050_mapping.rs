@@ -1,12 +1,12 @@
 //! Integration: VDA5050 mapping E2E — Probe types ↔ VDA5050 JSON roundtrip.
 
-use probe_fleet_interface::state::{RobotOperatingMode, RobotRunState};
+use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use probe_fleet_interface_vda5050::{
     ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
     Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
     operating_mode_from_vda5050, operating_mode_to_vda5050, run_state_from_vda5050,
-    run_state_to_vda5050_flags, state_to_robot_state_updated, task_spec_to_order,
+    run_state_to_vda5050_driving, state_to_robot_state_updated, task_spec_to_order,
 };
 use uuid::Uuid;
 
@@ -156,7 +156,7 @@ fn state_to_probe_full_conversion() {
     assert!((updated.velocity - 1.0).abs() < 1e-10);
     // battery: 42% → 0.42
     assert!((updated.battery - 0.42).abs() < 1e-10);
-    assert_eq!(updated.mode, RobotOperatingMode::Automatic);
+    assert_eq!(updated.mode, RobotModeState::Automatic);
     assert_eq!(updated.run_state, RobotRunState::Navigating);
 }
 
@@ -170,10 +170,10 @@ fn state_to_probe_full_conversion() {
 #[test]
 fn operating_mode_roundtrip_consistency() {
     for probe_mode in [
-        RobotOperatingMode::Automatic,
-        RobotOperatingMode::SemiAutomatic,
-        RobotOperatingMode::Manual,
-        RobotOperatingMode::Maintenance,
+        RobotModeState::Automatic,
+        RobotModeState::SemiAutomatic,
+        RobotModeState::Manual,
+        RobotModeState::Maintenance,
     ] {
         let vda_mode = operating_mode_to_vda5050(probe_mode);
         let back = operating_mode_from_vda5050(vda_mode);
@@ -183,27 +183,30 @@ fn operating_mode_roundtrip_consistency() {
         );
     }
     // `Unknown` degrades to `Maintenance`, never to `Automatic`.
-    let back = operating_mode_from_vda5050(operating_mode_to_vda5050(RobotOperatingMode::Unknown));
+    let back = operating_mode_from_vda5050(operating_mode_to_vda5050(RobotModeState::Unknown));
     assert!(!back.is_automatic());
 }
 
-/// Run-state bidirectional consistency through the `driving`/`paused` flags.
+/// Run-state bidirectional consistency through the `driving` flag.
 ///
-/// `Initializing` and `Working` both come back as `Idle`: VDA5050's two booleans
-/// cannot express them, and the Fleet reads its own task ledger for that anyway.
+/// Only two values survive a round trip, and that is a property of the protocol
+/// rather than a defect in the axis: `driving` is one bit, so `Initializing` and
+/// `Working` both come back as `Idle`. The Fleet reads its own task ledger for what
+/// the vehicle cannot say — which is the reason this axis is richer than the wire.
 #[test]
 fn run_state_roundtrip_consistency() {
-    for run_state in [
-        RobotRunState::Idle,
-        RobotRunState::Navigating,
-        RobotRunState::Paused,
-    ] {
-        let (driving, paused) = run_state_to_vda5050_flags(run_state);
-        let back = run_state_from_vda5050(driving, paused);
+    for run_state in [RobotRunState::Idle, RobotRunState::Navigating] {
+        let driving = run_state_to_vda5050_driving(run_state);
+        let back = run_state_from_vda5050(driving);
         assert_eq!(
             back, run_state,
-            "roundtrip failed: {run_state:?} → (driving={driving}, paused={paused}) → {back:?}",
+            "roundtrip failed: {run_state:?} → (driving={driving}) → {back:?}",
         );
+    }
+    // What the wire flattens: both read back as Idle, and nothing pretends otherwise.
+    for lossy in [RobotRunState::Initializing, RobotRunState::Working] {
+        let back = run_state_from_vda5050(run_state_to_vda5050_driving(lossy));
+        assert_eq!(back, RobotRunState::Idle);
     }
 }
 

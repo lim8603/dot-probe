@@ -14,7 +14,7 @@ pub use error::Vda5050AdapterError;
 pub use mapper::{
     action_state_to_task_event, fault_from_vda5050, interrupt_to_instant_actions,
     operating_mode_from_vda5050, operating_mode_to_vda5050, run_state_from_vda5050,
-    run_state_to_vda5050_flags, state_to_robot_state_updated, task_spec_to_order,
+    run_state_to_vda5050_driving, state_to_robot_state_updated, task_spec_to_order,
 };
 pub use types::{
     ActionState, ActionStatus, AgvPosition, BatteryState, BlockingType, ConnectionState,

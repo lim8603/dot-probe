@@ -2,7 +2,9 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
-use probe_fleet_interface::state::{RobotFault, RobotRunState, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::state::{
+    RobotFaultState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
@@ -145,7 +147,7 @@ impl StubAdapter {
     ///
     /// There is no `mode()` accessor: a simulated robot has no physical key, so
     /// its operating mode is always
-    /// [`Automatic`](probe_fleet_interface::RobotOperatingMode::Automatic) (TASK-166).
+    /// [`Automatic`](probe_fleet_interface::RobotModeState::Automatic) (TASK-166).
     #[must_use]
     pub fn run_state(&self) -> RobotRunState {
         self.robot.run_state
@@ -153,7 +155,7 @@ impl StubAdapter {
 
     /// Abnormality the virtual robot reports, if any.
     #[must_use]
-    pub fn fault(&self) -> RobotFault {
+    pub fn fault(&self) -> RobotFaultState {
         self.robot.fault
     }
 
@@ -191,6 +193,7 @@ impl StubAdapter {
                     // `new()` asserts an automatic robot with no fault, which is
                     // true of a simulated one until it is emergency-stopped.
                     state.fault = self.robot.fault;
+                    state.paused = self.robot.paused;
                     // Report the live battery + velocity so the Fleet's digital
                     // twin (and the energy policy's low-`SoC` detection) sees the
                     // real values rather than the `new()` defaults.
@@ -451,7 +454,7 @@ mod tests {
         adapter.tick(100);
 
         adapter.interrupt(&Interrupt::EmergencyStop).unwrap();
-        assert_eq!(adapter.fault(), RobotFault::EmergencyStop);
+        assert_eq!(adapter.fault(), RobotFaultState::EmergencyStop);
 
         // Should have TaskFailed event
         let mut events = Vec::new();

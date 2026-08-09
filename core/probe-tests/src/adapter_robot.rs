@@ -1,7 +1,7 @@
 //! Integration: `StubAdapter` + `RobotRuntime` cross-crate scenarios.
 
 use probe_fleet_interface::FleetInterfacePort;
-use probe_fleet_interface::state::{RobotFault, RobotRunState, RobotTaskEvent};
+use probe_fleet_interface::state::{RobotFaultState, RobotRunState, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_robot::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent, Waypoint};
@@ -100,7 +100,7 @@ fn emergency_stop_adapter_and_runtime_consistency() {
     adapter.tick(100);
     adapter.interrupt(&Interrupt::EmergencyStop).unwrap();
 
-    assert_eq!(adapter.fault(), RobotFault::EmergencyStop);
+    assert_eq!(adapter.fault(), RobotFaultState::EmergencyStop);
 
     // Should have TaskFailed event
     let mut has_failed = false;

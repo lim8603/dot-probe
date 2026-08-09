@@ -340,7 +340,7 @@ export interface components {
              *     console requires `x`/`y`/`theta` to be present numbers.
              */
             localized: boolean;
-            /** @description Reported operating mode (`RobotOperatingMode` discriminant name). */
+            /** @description Reported operating mode (`RobotModeState` discriminant name). */
             mode: string;
             /**
              * Format: uuid

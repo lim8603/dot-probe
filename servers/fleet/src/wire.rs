@@ -74,7 +74,7 @@ pub struct RobotLive {
     pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
-    /// Reported operating mode (`RobotOperatingMode` discriminant name).
+    /// Reported operating mode (`RobotModeState` discriminant name).
     pub mode: String,
     /// Fleet health grade (`HealthGrade` discriminant name).
     pub health: String,
@@ -577,7 +577,7 @@ pub struct RewindWindow {
 mod tests {
     use super::*;
     use probe_event::types::{EventEnvelope, SimTime};
-    use probe_fleet_interface::{RobotFault, RobotRunState, RobotStateUpdated};
+    use probe_fleet_interface::{RobotFaultState, RobotRunState, RobotStateUpdated};
 
     fn snapshot(run_state: RobotRunState, battery: f64) -> RobotSnapshot {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
@@ -592,7 +592,7 @@ mod tests {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
         let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, RobotRunState::Idle);
         state.set_battery(battery);
-        state.fault = RobotFault::Fault;
+        state.fault = RobotFaultState::Fault;
         snap.apply_state(&state);
         snap
     }

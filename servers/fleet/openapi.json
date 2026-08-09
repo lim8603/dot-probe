@@ -537,7 +537,7 @@
           },
           "mode": {
             "type": "string",
-            "description": "Reported operating mode (`RobotOperatingMode` discriminant name)."
+            "description": "Reported operating mode (`RobotModeState` discriminant name)."
           },
           "robot_id": {
             "type": "string",

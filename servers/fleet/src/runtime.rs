@@ -44,7 +44,7 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use probe_event::EventLog;
-use probe_fleet_interface::{Capabilities, Interrupt, RobotFault, RobotTaskEvent, TaskSpec};
+use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
 use crate::fleet_core::{FleetCore, RobotInput, TickReport};
@@ -176,7 +176,7 @@ struct RobotActor {
     ///
     /// Watches the fault axis, not the mode (TASK-166): an emergency stop is an
     /// abnormality the robot reports, and the mode axis can no longer express one.
-    last_fault: RobotFault,
+    last_fault: RobotFaultState,
 }
 
 impl RobotActor {
@@ -204,13 +204,13 @@ impl RobotActor {
                         // The robot is now estopped *because of* this broadcast;
                         // latch last_fault so poll_once doesn't re-report it as a
                         // fresh safety event (which would re-broadcast in a loop).
-                        self.last_fault = RobotFault::EmergencyStop;
+                        self.last_fault = RobotFaultState::EmergencyStop;
                     }
                     // Fail-safe: if we lagged past the safety bus, assume the
                     // worst and emergency-stop this robot rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = self.session.interrupt(&Interrupt::EmergencyStop);
-                        self.last_fault = RobotFault::EmergencyStop;
+                        self.last_fault = RobotFaultState::EmergencyStop;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
@@ -228,8 +228,8 @@ impl RobotActor {
         // Fast Path: emit on the rising edge into emergency stop so we don't
         // re-fire every poll while latched.
         let fault = self.session.snapshot().fault;
-        if matches!(fault, RobotFault::EmergencyStop)
-            && !matches!(self.last_fault, RobotFault::EmergencyStop)
+        if matches!(fault, RobotFaultState::EmergencyStop)
+            && !matches!(self.last_fault, RobotFaultState::EmergencyStop)
         {
             let _ = self.safety_tx.try_send(SafetyEvent {
                 robot_id,
@@ -558,7 +558,7 @@ impl FleetRuntime {
             command_rx,
             estop_rx: self.estop_tx.subscribe(),
             poll_dt_ms: self.poll_dt_ms,
-            last_fault: RobotFault::None,
+            last_fault: RobotFaultState::None,
         };
         let join = tokio::spawn(actor.run());
 
@@ -1297,7 +1297,7 @@ mod tests {
             .map(|s| s.fault);
         assert_eq!(
             b_fault,
-            Some(RobotFault::EmergencyStop),
+            Some(RobotFaultState::EmergencyStop),
             "the Fast Path should have emergency-stopped the whole fleet"
         );
 

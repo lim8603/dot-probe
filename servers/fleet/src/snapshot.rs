@@ -1,6 +1,6 @@
 //! The Fleet's digital-twin view of a robot (ADR-015 §2).
 
-use probe_fleet_interface::{RobotFault, RobotOperatingMode, RobotRunState, RobotStateUpdated};
+use probe_fleet_interface::{RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -29,11 +29,33 @@ pub struct RobotSnapshot {
     ///
     /// Software cannot change this; the selector is lockable by IEC 60204-1
     /// §9.2.3.5. It is the first thing [`is_available`](Self::is_available) reads.
-    pub mode: RobotOperatingMode,
+    pub mode: RobotModeState,
     /// What the robot is doing.
     pub run_state: RobotRunState,
+    /// Whether the robot is held (interrupt or its own pause flag).
+    pub paused: bool,
     /// Reported abnormality.
-    pub fault: RobotFault,
+    pub fault: RobotFaultState,
+    /// The previous value of each axis, kept so consumers can read a **transition**
+    /// rather than only a level (Master #148).
+    ///
+    /// Held by the ledger, not by the report: an adapter states current facts and
+    /// **history is the receiver's memory** — an adapter that asserted its own past
+    /// would be a second source of truth for it. [`apply_state`](Self::apply_state)
+    /// moves current into previous on every fold.
+    ///
+    /// Edges are what several decisions actually need: an emergency stop should
+    /// raise an event once (not every poll), and *"the key came back to automatic"*
+    /// is not the same fact as *"the key is automatic"* — IEC 60204-1 §9.2.3.5 says
+    /// selecting a mode must not by itself start the machine, so resuming work on a
+    /// returning key is a decision, not a consequence.
+    pub prev_mode: RobotModeState,
+    /// Previous [`run_state`](Self::run_state).
+    pub prev_run_state: RobotRunState,
+    /// Previous [`paused`](Self::paused).
+    pub prev_paused: bool,
+    /// Previous [`fault`](Self::fault).
+    pub prev_fault: RobotFaultState,
     /// Health, read atomically (RSK-011).
     pub health: RobotHealthSnapshot,
     /// The task this robot is currently executing, if any.
@@ -55,9 +77,16 @@ impl RobotSnapshot {
             velocity: 0.0,
             // Never reported — we have not been told which way the key is turned,
             // and "not told" must not read as "automatic" (TASK-166).
-            mode: RobotOperatingMode::Unknown,
+            mode: RobotModeState::Unknown,
             run_state: RobotRunState::Initializing,
-            fault: RobotFault::None,
+            paused: false,
+            fault: RobotFaultState::None,
+            // Nothing has changed yet, so previous equals current — a consumer
+            // reading an edge sees none, which is the truth before the first report.
+            prev_mode: RobotModeState::Unknown,
+            prev_run_state: RobotRunState::Initializing,
+            prev_paused: false,
+            prev_fault: RobotFaultState::None,
             health: RobotHealthSnapshot::offline(),
             current_task: None,
         }
@@ -70,13 +99,40 @@ impl RobotSnapshot {
         self.theta = state.theta;
         self.localized = state.localized;
         self.velocity = state.velocity;
+
+        // Current becomes previous before the new report lands, so every fold
+        // leaves one step of history behind it.
+        self.prev_mode = self.mode;
+        self.prev_run_state = self.run_state;
+        self.prev_paused = self.paused;
+        self.prev_fault = self.fault;
+
         self.mode = state.mode;
         self.run_state = state.run_state;
+        self.paused = state.paused;
         self.fault = state.fault;
         self.health = RobotHealthSnapshot {
             grade: grade_for(state.fault, state.battery),
             battery: state.battery,
         };
+    }
+
+    /// Whether this fold crossed **into** a fault — the rising edge, not the level.
+    ///
+    /// A latched fault reports every poll; an event should fire once.
+    #[must_use]
+    pub fn entered_fault(&self) -> bool {
+        !self.fault.is_clear() && self.prev_fault.is_clear()
+    }
+
+    /// Whether the key has just come back to automatic.
+    ///
+    /// Deliberately **not** wired to anything yet: IEC 60204-1 §9.2.3.5 says mode
+    /// selection must not by itself start the machine, so what to do on this edge is
+    /// a decision (TASK-064 ④), and this is the fact that decision will read.
+    #[must_use]
+    pub fn returned_to_automatic(&self) -> bool {
+        self.mode.is_automatic() && !self.prev_mode.is_automatic()
     }
 
     /// Whether this robot may be assigned work right now.
@@ -93,7 +149,7 @@ impl RobotSnapshot {
     /// drives it at them.
     ///
     /// A never-reported robot needs no separate check: its mode is
-    /// [`Unknown`](RobotOperatingMode::Unknown), which is not automatic.
+    /// [`Unknown`](RobotModeState::Unknown), which is not automatic.
     #[must_use]
     pub fn is_available(&self) -> bool {
         self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
@@ -107,7 +163,7 @@ impl RobotSnapshot {
 /// under a person's hand read as healthy-and-idle and the Fleet assigned work to
 /// it. Health is now about health; whether we may use the robot is
 /// [`RobotSnapshot::is_available`].
-fn grade_for(fault: RobotFault, battery: f64) -> HealthGrade {
+fn grade_for(fault: RobotFaultState, battery: f64) -> HealthGrade {
     if fault.is_clear() {
         if battery < 0.1 {
             HealthGrade::Degraded
@@ -131,7 +187,7 @@ mod tests {
     }
 
     /// The same report with the key turned somewhere other than automatic.
-    fn state_in_mode(mode: RobotOperatingMode, battery: f64) -> RobotStateUpdated {
+    fn state_in_mode(mode: RobotModeState, battery: f64) -> RobotStateUpdated {
         let mut s = state(RobotRunState::Idle, battery);
         s.mode = mode;
         s
@@ -186,7 +242,7 @@ mod tests {
     fn fault_robot_is_critical() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
         let mut report = state(RobotRunState::Idle, 0.9);
-        report.fault = RobotFault::Fault;
+        report.fault = RobotFaultState::Fault;
         snap.apply_state(&report);
         assert_eq!(snap.health.grade, HealthGrade::Critical);
         assert!(!snap.is_available());
@@ -211,10 +267,10 @@ mod tests {
     #[test]
     fn a_robot_under_human_control_gets_no_work() {
         for mode in [
-            RobotOperatingMode::Manual,
-            RobotOperatingMode::Maintenance,
-            RobotOperatingMode::SemiAutomatic,
-            RobotOperatingMode::Unknown,
+            RobotModeState::Manual,
+            RobotModeState::Maintenance,
+            RobotModeState::SemiAutomatic,
+            RobotModeState::Unknown,
         ] {
             let mut snap = RobotSnapshot::initial(Uuid::new_v4());
             snap.apply_state(&state_in_mode(mode, 0.9));
@@ -230,7 +286,7 @@ mod tests {
     #[test]
     fn an_automatic_idle_robot_still_gets_work() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state_in_mode(RobotOperatingMode::Automatic, 0.9));
+        snap.apply_state(&state_in_mode(RobotModeState::Automatic, 0.9));
         assert!(snap.is_available());
     }
 
@@ -240,7 +296,7 @@ mod tests {
     #[test]
     fn maintenance_is_not_a_fault() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state_in_mode(RobotOperatingMode::Maintenance, 0.9));
+        snap.apply_state(&state_in_mode(RobotModeState::Maintenance, 0.9));
         assert_eq!(snap.health.grade, HealthGrade::Nominal);
         assert!(snap.fault.is_clear());
         assert!(!snap.is_available());
@@ -253,9 +309,9 @@ mod tests {
     fn mode_and_run_state_are_independent() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
         let mut report = state(RobotRunState::Working, 0.9);
-        report.mode = RobotOperatingMode::Manual;
+        report.mode = RobotModeState::Manual;
         snap.apply_state(&report);
-        assert_eq!(snap.mode, RobotOperatingMode::Manual);
+        assert_eq!(snap.mode, RobotModeState::Manual);
         assert_eq!(snap.run_state, RobotRunState::Working);
     }
 }
