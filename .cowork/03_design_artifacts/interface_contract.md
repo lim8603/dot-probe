@@ -814,8 +814,8 @@ probe/v3/fleet-b/HD-AMR-0051/connection
 | `actionStates` | actionState[] | 주문 내 액션 상태 |
 | `instantActionStates` | actionState[] | 즉시 액션 상태 |
 | `powerSupply` | object | 배터리 (stateOfCharge, charging 등) |
-| `operatingMode` | string | AUTOMATIC / MANUAL / SERVICE 등 |
-| `errors` | error[] | 활성 에러 목록 |
+| `operatingMode` | string | **AUTOMATIC / SEMIAUTOMATIC / MANUAL / SERVICE / TEACHIN — 이 다섯이 전부다.** `ERROR` 는 **없다**(개념설계서 §8.4.3 이 그렇게 적었으나 규격에 없는 값이다). 오류는 아래 `errors` 로 간다 |
+| `errors` | error[] | 활성 에러 목록 — **이상 축의 자리**(`errorLevel: WARNING \| FATAL`). Probe `RobotFault` 로 접힌다 (TASK-166) |
 | `information` | info[] | 정보 메시지 (디버깅/시각화 전용) |
 | `safetyState` | object | 안전 상태 |
 | `maps` | map[] | 로봇에 로드된 맵 목록 |

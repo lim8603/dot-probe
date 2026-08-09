@@ -433,7 +433,9 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 | Entity | `InstructionExecutor` | Work Instruction Pack 다운로드·검증·Step 실행 |
 | Trait | `ManualInput` | 수동 조작 입력 추상화 (LocalJoystick / OnboardInput / RemoteInput) |
 | Value Object | `VelocityCommand` | 선속도 + 각속도 (수동 입력 → MotorController) |
-| Value Object | `RobotInternalState` | Initializing / Idle / Navigating / Working / Avoiding / ManualControl / EmergencyStop / Fault |
+| Value Object | **`RobotOperatingMode`** | **Unknown / Automatic / SemiAutomatic / Manual / Maintenance** — 사람이 물리 키로 정하고 **SW 는 읽기만** 한다 (TASK-166) |
+| Value Object | **`RobotRunState`** | **Initializing / Idle / Navigating / Working / Avoiding / Paused** — 관제가 만들고 로봇이 수행한다 |
+| Value Object | **`RobotFault`** | **None / Fault / EmergencyStop** — 로봇이 보고한다 |
 | Value Object | `KinematicsModel` | SingleSteer / Differential / Mecanum |
 | Value Object | `LocalizationStrategy` | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
 | Value Object | `AlarmGrade` | Critical (정지) / Warning (감속) / Info (알림) |
@@ -456,7 +458,29 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 - Work Instruction Pack 해시 불일치 시 절대 실행하지 않음 (BR-ROB-06)
 - E-Stop 수신 시 모든 모터 즉시 정지 → EmergencyStop 상태
 
-**내부 상태 전이:**
+**상태는 한 칸이 아니라 세 축이다 (TASK-166 · #148)**
+
+옛 `RobotInternalState` 8값이 **세 축을 한 칸에** 담고 있었다 — 그 이름은
+`RobotOperatingMode`(포트) · `RobotInternalState`(이 문서) · `RobotMode`(개념설계서
+`RobotData.mode`)로 셋이었고, 값 목록은 같았다. 축을 갈랐다:
+
+| 축 | 누가 정하나 | 값 |
+|---|---|---|
+| **운영 모드** | **사람** (물리 3모드 키) | Unknown / Automatic / SemiAutomatic / Manual / Maintenance |
+| **실행 상태** | **관제**가 만들고 로봇이 수행 | Initializing / Idle / Navigating / Working / Avoiding / Paused |
+| **이상** | **로봇**이 보고 | None / Fault / EmergencyStop |
+
+**어휘는 규격에서 왔다** — ISO 3691-4(무인 산업 트럭 · AMR 명시 대상)가 `automatic` /
+`manual` / `maintenance` 를 정의하고, **IEC 60204-1 §9.2.3.5** 가 모드 선택기를 *"각 위치에서
+잠글 수 있고 각 위치는 정확히 하나의 모드"* 로 요구한다. 그래서 **모드는 SW 가 쓸 수 없고**
+(「자동으로 되돌리기」는 만들 수 없는 기능), 축이 배타적이어야 한다.
+조사 = [`docs/safety/machine_safety_requirements.md`](../../docs/safety/machine_safety_requirements.md).
+
+**불변식 — 작업 할당은 정상만 인식한다** (Master #148): `모드 = Automatic` ∧ `이상 없음` ∧
+`손이 빔`. 예외를 열거하지 않으므로 새 값이 붙어도 안전한 쪽에 선다. 근거는 편의가 아니라
+안전이다 — ISO 3691-4 는 **수동·정비 모드에서 인체 감지 무효화를 허용**한다.
+
+**실행 상태 전이:**
 ```
 Initializing → Idle
 Idle → Navigating (dispatch, 이동 Task)
@@ -465,10 +489,14 @@ Navigating → Idle (목적지 도착)
 Navigating → Avoiding (장애물 감지)
 Avoiding → Navigating (회피 완료)
 Working → Idle (작업 완료)
-* → ManualControl (수동 모드) → Idle (자동 복귀)
-* → EmergencyStop → Idle (해제 + 점검 통과)
-* → Fault → Idle (복구)
+Navigating|Working → Paused (Interrupt::Pause) → 원래 상태 (Resume)
 ```
+
+**모드·이상은 이 전이도와 직교한다** — 열쇠는 작업 중간에도 돌아가므로 *"작업을 가진 상태의
+수동"* 이 실재하고(Master, ADR-048 ⑥), E-Stop 도 실행 상태를 갈아치우지 않고 이상 축에 선다.
+
+**인터럽트 축**(None · Stop/Pause/Resume/Cancel/Reset 각 3단)에 두었다. 그 축을 세우면
+`Paused` 가 거기로 옮겨간다. 지금은 그 축이 없어 실행 상태가 든다.
 
 **도메인 이벤트:**
 
