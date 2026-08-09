@@ -150,6 +150,108 @@ HW 회사와 SW 회사가 다를 수 있다. 그래서 **호스트 단위 상속
 - 클라: `generated.ts`(재생성) · `resources.ts` · `SwPackagesView` · `SwPackageUploadDialog` ·
   `SolutionDetailView` · `navConfig` · `Breadcrumb` · E2E `sw-packages.spec.ts`
 
+---
+
+## 슬라이스 2 — 화면 3탭 (#147)
+
+### 구조
+
+한 화면이 세 층을 탭으로 든다. **탭을 갈아도 필터가 따라간다** — 시안의 칩 줄이
+그 상태를 보여 주는 자리이고, 드릴다운 버튼(*"릴리즈 N건 보기"*)이 그것을 세운다.
+
+```mermaid
+flowchart LR
+  subgraph shell["SoftwareView — 라우트 1개(master/sw-packages)"]
+    direction TB
+    tabs["탭 3 + 필터 칩 줄<br/>state: tab · pkgFilter · relFilter · orgFilter · statusFilter"]
+  end
+  tabs --> P["① SwPackagesPanel<br/>계열"]
+  tabs --> R["② SwReleasesPanel<br/>(계열, 버전)"]
+  tabs --> I["③ SwInstancesPanel<br/>설치본 + 발견"]
+  P -- "릴리즈 N건 보기<br/>pkgFilter := 계열" --> R
+  P -- "인스턴스 N건 보기" --> I
+  R -- "이 릴리즈가 도는 곳<br/>relFilter := 릴리즈" --> I
+  R -- "계열 보기" --> P
+  I -- "계열 보기" --> P
+```
+
+**라우트는 안 바꾼다.** `master/sw-packages` 는 navConfig·Breadcrumb·E2E 가 이미
+가리키고 있고, 이 화면의 이름은 「소프트웨어」라 경로도 여전히 맞다. 바꾸면
+얻는 것 없이 네 파일이 함께 움직인다(A11 이 정한 이름 규칙과 다른 축이다).
+
+**탭은 URL 에 안 싣는다.** 이 앱의 master-detail 선택이 전부 컴포넌트 상태이고
+(`useMasterDetailSelection`), 탭만 URL 에 두면 두 관용구가 한 화면에 선다.
+
+| 파일 | 무엇 |
+|---|---|
+| `SoftwareView.tsx` | 셸 — 탭 · 칩 줄 · 탭 간 상태의 단일 저자 |
+| `SwPackagesPanel.tsx` | ① 계열. 목록 + 상세(제조사·설명 편집) + 등록 |
+| `SwReleasesPanel.tsx` | ② 릴리즈. **현행 `SwPackagesView.tsx` 의 몸통이 이리 온다** |
+| `SwInstancesPanel.tsx` | ③ 설치본 + 발견 세그 + 원격 조작 |
+| `swPackageMeta.ts` | 어휘 한 곳 — 상태·분류·OS·조작 게이트 |
+
+⚠ **현행 `SwPackagesView.tsx` 는 이름과 달리 릴리즈 화면이다**(0031 개명이 파일
+이름까지 오지 않았다). 슬라이스 2 가 그 이름을 제자리로 돌린다.
+
+### 시안이 서버 계약과 어긋난 자리 3건 (#147 실측)
+
+**① 상태 어휘 — 시안 5종 vs 원장 4종.**
+원장은 `Unknown` · `Running` · `Stopped` · `Unreachable` 이다(0029 CHECK).
+시안의 **「무응답」과 「연결 끊김」을 가르는 것은 B46**(agent 가 프로세스 목록을
+본다)이고 그것이 아직 없다 — 지금 둘은 `Unreachable` 한 칸이다.
+→ **`opsMatrix` 를 4종으로 접는다.** 귀결로 **강제 종료는 열릴 상태가 없다**
+(시안 매트릭스에서 `kill` 은 `no_response` 에서만 1이다). 시안이 이미
+`강제 종료 *` 로 적어 둔 것과 어긋나지 않는다 — 계약이 없다는 뜻이 같다.
+
+**② 「패키지 설치」에 부를 표면이 없었다 → 이 슬라이스에서 만든다 (Master 승인).**
+agent `Stage`/`Install` RPC 는 #144 에 있고, 옛 `/sw-releases/{id}/deploy` 는
+§D3 이 *"실제 호스트를 안 본다"* 고 실측해 둔 레거시다. 슬라이스 1 이 세운
+`observe`·`control` 옆에 **`POST /sw-instances/{id}/install`** 을 같은 관용구로
+붙인다 — 두 스트림을 서버가 소화하고 **마지막에 재관측**해서 원장을 쓴다.
+
+**③ `*` 재점검 결과 — 남는 것은 넷이다.**
+슬라이스 1 이 `observe`·`control` 을 세워 「상태 확인」·「기동」·「정지」·
+「업데이트」의 `*` 가 걷힌다. **남는 `*`** = 제거(원장 삭제일 뿐 agent 에 안 묻는다) ·
+릴리즈 노트 · 에이전트 버전 · 강제 종료(B46) · 최근 응답.
+
+### 실행 기록 (#147)
+
+| 층 | 만든 것 |
+|---|---|
+| 서버 | `POST /sw-instances/{id}/install` — `Stage`→`Install` 두 스트림을 소화하고 **마지막에 재관측**. OS 관문은 `(계열, 버전, 그 호스트 OS)` 조회 하나이고 **agent 에 붙기 전에** 난다 |
+| 계약 | `AgentCandidate`·`ApproveCandidate`·`ScanRequest` **openapi 등재** — `ToSchema` 를 달고도 빠져 있어 클라가 타입을 손으로 미러링할 뻔했다 |
+| 화면 | `SoftwareView`(셸) + `SwPackagesPanel`·`SwReleasesPanel`·`SwInstancesPanel` + `AgentDiscoveryPanel` + `softwareScope`(탭·좁힘) |
+| 어휘 | `swPackageMeta` — 상태 4종 · 분류 3종 · `opsGate` · `opsReason` |
+| 로케일 | ko/en/zh `software.*` 전건 + **설비 「계약 준비 중」 문구 종결**(#146 「안 만든다」) |
+
+**딸려 나온 결함 2건 — 둘 다 실행이 잡았다.**
+
+**① 클라 RBAC 표에 developer 칸이 아예 없었다.** 서버는 `require_package_register`
+= `MIN_DEVELOPER` 로 카탈로그 등록을 사다리 맨 위에 두는데(#142), 클라에는 그 등급을
+말할 **어휘 자체가 없어** 화면이 `solution:write`(administrator)로 판정하고 있었다 —
+즉 Administrator 에게 **버튼은 보이고 요청은 403** 이었다. `solution:package:register`
+신설 + 포함관계 단언 추가. 브라우저에서 `admin` 계정에 「추가」가 **안 뜨는 것**을 확인.
+
+**② 조직 상속 표기가 DOM 중첩을 깼다.** `MasterDetailShell` 의 값 자리는 `<p>` 안인데
+`Stack`(div) + `Typography`(p) 를 넣어 *"`<p>` cannot be a descendant of `<p>`"* 가
+콘솔에 났다. `display:block` 을 준 `<span>` 두 겹으로 교체. **정적 게이트가 전부
+초록인 채로 나 있던 오류**라 브라우저를 안 열었으면 그대로 나갔다.
+
+**실행 확인** (도커 + `solution-serve` + vite, 시드 2계열·2설치본):
+
+| 확인한 것 | 결과 |
+|---|---|
+| 탭 3 · 드릴다운 → 좁힘 칩 | 「계열 · probe-agent」로 릴리즈 탭이 1건으로 좁혀짐 |
+| 조작 게이트 (Running) | 기동 **닫힘** · 정지 열림 · 패키지 설치 열림(감독자 행) |
+| 조작 게이트 (Stopped, 상속행) | 기동 열림 · 정지 **닫힘** · 패키지 설치 **없음** |
+| 조직 상속(F-3) | 「이 호스트의 agent 에서 상속」 + **편집 버튼 닫힘** |
+| `*` 4칸 | 강제 종료 · 제거 · 최근 응답 · 에이전트 버전 (범례 1줄) |
+| 업데이트 → 설치 폼 | 계열 고정 + 버전 선택으로 열림 |
+| 수동 등록 | 주소 칸 + OS 선택이 뜬다 |
+
+**검증** = solution **202**(전건 실 DB · `PROBE_REQUIRE_DB=1` · 스킵 0) ·
+vitest **198** · `tsc -b` 0 · eslint 0 error · clippy/fmt 0.
+
 ### 〔후속 후보〕 wire 이름의 이음매
 
 `DownloadReleaseRequest.release_id` 는 이제 **아티팩트**를 가리킨다 — agent 에게는 처음부터
