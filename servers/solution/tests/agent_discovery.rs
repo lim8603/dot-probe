@@ -110,16 +110,17 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
 
     // ── 승인 ──
     let release_id = seed_release(&fx).await;
+    let renamed = name("named-host");
     let (status, approved) = send(
         &fx.app,
         "POST",
         &format!("/api/v1/agent-discovery/candidates/{agent_id}/approve"),
-        // **승인이 정하는 것은 분류다 — 이름이 아니다** (Master #146). agent 가 알린
-        // OS 호스트명을 그대로 쓴다. 서버 분류에는 사람이 지을 이름이 없고(모델명 같은
-        // 것이 없다) 로봇·설비는 결속된 개체가 이름을 준다. 이름을 열어 두면 원장은
-        // 사람이 준 이름을 들고 헬스 프레임은 OS 이름을 실어 **둘이 갈린다.**
+        // **승인이 이름을 프리필로 받고 사람이 고친다** (Master #146). OS 호스트명은
+        // 유일하지 않다 — 세팅 끝난 SSD 를 복제해 만든 기계들은 **같은 이름을 알린다**.
+        // 그래서 갈라 주는 자리가 필요하고, 고쳐도 대조는 `agent_id` 라 안 깨진다.
         Some(json!({
             "release_id": release_id,
+            "host_name": renamed,
             "host_kind": "Server",
         })),
     )
@@ -134,10 +135,10 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
         sqlx::query_as(
             "SELECT source, state, host_address, host_kind FROM sw_instances WHERE host_name = $1",
         )
-        .bind(&host)
+        .bind(&renamed)
         .fetch_one(&fx.pool)
         .await
-        .expect("the approved host is on the ledger under the name its OS reported");
+        .expect("the approved host is on the ledger under the name the approver gave it");
     assert_eq!(kind.as_deref(), Some("Server"));
     assert_eq!(source, "Discovered");
     // 제어 표면은 이 스위트가 띄우지 않았으므로 닿지 않는다 — 그래도 행은 선다.
@@ -147,8 +148,9 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
 
     // ── 두 번 승인하지 않게 표시된다 ──
     //
-    // ⚠ 이름이 같아도 **열쇠로 알아본다** — 열쇠가 `agent_id` 인 이유는 이름이 하나뿐인
-    // 값이 아니기 때문이다(같은 OS 이름 호스트가 둘일 수 있다, 0032).
+    // ⚠ **이름을 고쳤는데도 알아봐야 한다.** 원장은 `renamed` 를 들고 후보는 여전히 OS
+    // 호스트명(`host`)을 알린다 — 이름으로 대조하면 같은 기계를 새것으로 보고 두 번
+    // 승인시킨다. 열쇠가 `agent_id` 인 이유가 이 단언이다(0032).
     let again = scan(&fx, port).await;
     let seen = again
         .as_array()
