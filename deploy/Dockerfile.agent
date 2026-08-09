@@ -1,0 +1,52 @@
+# probe-agent 를 리눅스 컨테이너로 (#147).
+#
+# **지금 목적은 검증이다.** 호스트 하나에서는 복제 시나리오를 만들 수 없다 —
+# 복제 판정의 근거가 *"같은 `agent_id` 가 **서로 다른 주소**에서 답했다"* 인데
+# (TASK-167 ①), 한 머신의 agent 둘은 같은 주소에서 답한다. 컨테이너는 각자
+# 다른 곳에서 답하므로 그 조합이 처음으로 만들어진다.
+#
+# ⚠ **출하 형상이 아니다.** agent 도커화 자체는 이월 **B43**(Master 아이디어,
+# 별도 논의 대기)이고 거기엔 이 파일이 답하지 않는 결정들이 있다 — 베이스 이미지
+# 정책 · 데이터 볼륨 · **NAT 뒤에서 발견이 어떻게 성립하는가**(아래 참고).
+#
+# ## NAT 뒤의 발견
+#
+# 브로드캐스트도 mDNS 도 컨테이너 NAT 를 그대로 넘지 못한다. 검증에서는 UDP
+# 질의 포트를 **호스트의 서로 다른 루프백 주소**에 게시해 서버가 두 출처를 보게
+# 한다. 실제 현장에서 컨테이너로 출하한다면 이 자리가 설계 결정이 된다
+# (host 네트워크 · macvlan · 또는 발견 대신 주소 등록).
+#
+# ```bash
+# docker build -f deploy/Dockerfile.agent -t probe-agent:dev .
+# ```
+
+FROM rust:1.96.0-bookworm AS builder
+WORKDIR /src
+
+# protoc — `probe-proto` 의 build.rs 가 부른다.
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . .
+
+# 검증용이라 debug 로 짓는다 — release 는 이 검증에 없는 시간을 쓴다.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build -p probe-agent-server --features serve,insecure-plaintext \
+        --bin agent-serve \
+    && cp /src/target/debug/agent-serve /usr/local/bin/agent-serve
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/bin/agent-serve /usr/local/bin/agent-serve
+
+# `agent-id` 와 `managed.json` 이 사는 곳. **복제 검증은 이 디렉터리를 공유해서**
+# 만든다 — 현장이 디스크를 통째로 복제하는 것과 같은 상태다.
+ENV PROBE_AGENT_DATA_DIR=/data
+ENV PROBE_AGENT_DISCOVERY_PORT=47411
+ENV PROBE_AGENT_CONTROL_ADDR=0.0.0.0:47412
+VOLUME ["/data"]
+EXPOSE 47411/udp 47412
+
+ENTRYPOINT ["/usr/local/bin/agent-serve"]

@@ -1,0 +1,9 @@
+# 빌드 컨텍스트에서 뺀다 — 없으면 `target/` 수 GB 가 매 빌드마다 데몬으로 넘어간다.
+target/
+**/node_modules/
+.git/
+client/
+docs/
+storages/
+.local-backups/
+.cowork/
