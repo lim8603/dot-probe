@@ -96,6 +96,11 @@ export interface SwOpsGate {
  * 여기 없는 둘 — **강제 종료**는 시안에서 `무응답` 에서만 열리는데 그 상태가 아직
  * 없고(B46), **제거**는 원장 삭제일 뿐 agent 에 아무것도 안 묻는다. 둘 다 `*` 로
  * 표시하고 열지 않는다 — 있는 척하는 버튼이 없는 버튼보다 나쁘다.
+ *
+ * 그리고 강제 종료는 **상태가 아니라 등급으로도** 닫힌다 — `solution:forceStop`
+ * (developer 전용, Master #147). 그 게이트는 여기가 아니라 화면에 있다: 이 표는
+ * *"지금 상태에서 말이 되는가"* 만 답하고, *"이 사람이 해도 되는가"* 는 RBAC 표가
+ * 답한다. 둘을 한 함수에 섞으면 어느 쪽이 닫았는지 사유가 안 나온다.
  */
 export function opsGate(state: SwInstanceState): SwOpsGate {
   switch (state) {

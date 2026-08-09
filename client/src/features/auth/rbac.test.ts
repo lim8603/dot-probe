@@ -34,15 +34,21 @@ describe('rbac 매트릭스 (ui_spec §7.1)', () => {
     }
   });
 
-  it('카탈로그 등록은 사다리 맨 위 한 칸 — administrator 도 못 한다 (#147)', () => {
-    // 서버 `require_package_register` = `MIN_DEVELOPER` 와 마주 보는 단언이다.
+  it('맨 위 칸 둘 — 카탈로그 등록과 강제 종료는 administrator 도 못 한다 (#147)', () => {
+    // 등록은 서버 `require_package_register` = `MIN_DEVELOPER` 와 마주 본다.
     // 이 칸이 없던 동안 화면은 `solution:write` 로 판정해 **버튼은 보이고 요청은
     // 403** 이었다 — 포함관계에서 *"Admin 이 못 하는 것"* 은 두 번째 축이 아니라
     // 맨 위에만 있는 능력이다(Master #142).
-    expect(hasPermission('developer', 'solution:package:register')).toBe(true);
-    expect(hasPermission('administrator', 'solution:package:register')).toBe(false);
-    expect(hasPermission('manager', 'solution:package:register')).toBe(false);
-    expect(hasPermission('operator', 'solution:package:register')).toBe(false);
+    //
+    // 강제 종료는 **안전 질의를 건너뛰는** 유일한 조작이다(Master #147). 서버
+    // 계약은 B46 이 서야 생기므로 지금은 화면 게이트뿐이고, 그래서 더욱 여기서
+    // 단언한다 — 계약이 붙을 때 이 표가 이미 답을 들고 있어야 한다.
+    for (const permission of ['solution:package:register', 'solution:forceStop'] as const) {
+      expect(hasPermission('developer', permission), permission).toBe(true);
+      expect(hasPermission('administrator', permission), permission).toBe(false);
+      expect(hasPermission('manager', permission), permission).toBe(false);
+      expect(hasPermission('operator', permission), permission).toBe(false);
+    }
   });
 
   it('manager 는 솔루션 운영 가능하나 설정(write)·승격 불가', () => {

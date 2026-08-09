@@ -76,6 +76,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const { t, i18n } = useTranslation(['solution', 'common']);
   // 설치·기동·정지는 호스트를 바꾼다 — Administrator 이상 (서버 `require_sw_install`).
   const canOperate = usePermission('solution:write');
+  // 강제 종료만 한 칸 위다 — 안전 질의를 건너뛰는 유일한 조작이다 (Master #147).
+  const canForceStop = usePermission('solution:forceStop');
   const crud = useCrudResource<SwInstance, UpsertSwInstance>('sw-instances');
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
@@ -541,10 +543,16 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         version: '',
                       }),
                     )}
-                    {/* 열릴 상태가 없다(B46 — 「무응답」이 원장에 없다) · 제거는
-                        원장 삭제일 뿐 agent 에 아무것도 안 묻는다. 둘 다 `*` 로
-                        두고 열지 않는다 — 있는 척하는 버튼은 없는 버튼보다 나쁘다. */}
-                    {opButton(null, t('software.ops.kill'), false, () => {}, 'error')}
+                    {/* 강제 종료는 **developer 에게만 보인다**(Master #147) — 정상
+                        정지가 안전을 묻고 거부를 존중하는 데 반해 이것은 그 질의를
+                        건너뛴다. 급할 때 손이 가는 자리에 둘 조작이 아니다.
+                        아래 등급에게는 **아예 그리지 않는다**: 못 쓰는 버튼을
+                        흐리게 보여 주는 것은 *"권한만 있으면 눌러도 되는 것"* 이라고
+                        가르치는 일이고, 이 조작은 그렇지 않다. */}
+                    {canForceStop &&
+                      opButton(null, t('software.ops.kill'), false, () => {}, 'error')}
+                    {/* 제거는 원장 삭제일 뿐 agent 에 아무것도 안 묻는다 — 등급이
+                        아니라 계약이 없어서 닫혀 있다. */}
                     {opButton(null, t('software.ops.remove'), false, () => {}, 'error')}
                   </Stack>
                   <Typography sx={{ fontSize: 12, color: 'text.disabled', mt: 1, lineHeight: 1.6 }}>

@@ -28,6 +28,20 @@ export type Permission =
    * 은 두 번째 축이 아니라 **맨 위에만 있는 능력**이다(Master #142).
    */
   | 'solution:package:register'
+  /**
+   * 호스트의 프로세스를 **강제로 죽인다** — 사다리 맨 위 한 칸 (Master #147).
+   *
+   * 정상 정지는 아래 축에 안전을 먼저 묻고 **거부를 존중한다**(#143). 강제 종료는
+   * 그 질의를 건너뛴다 — 응답이 없어 물을 수가 없기 때문이고, 그래서 *"작업 중인
+   * 로봇이었는가"* 를 아무도 판정하지 않은 채 프로세스가 사라진다. 운영자가
+   * 급할 때 손이 가는 자리에 그 버튼을 두면 안 된다.
+   *
+   * ⚠ **아직 서버 계약이 없다** — 「무응답」과 「연결 끊김」을 가르는 것이 이월
+   * **B46**(agent 가 OS 프로세스 목록을 본다)이고, 그것이 서야 이 조작이 열릴
+   * 상태가 생긴다. 지금 이 칸은 **계약 조각**이다: 능력이 어느 등급의 것인지를
+   * 먼저 못 박아 두면, B46 이 도래할 때 게이트를 새로 논의하지 않아도 된다.
+   */
+  | 'solution:forceStop'
   | 'solution:operate'
   /** 승격(라이브 전환) — administrator 등급 이상 (#092, 서버 `require_administrator` 대응). */
   | 'solution:promote'
@@ -67,8 +81,9 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'users:manage': 'administrator',
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
-  // 사다리 맨 위 — Administrator 도 닿지 않는 유일한 칸이다 (#142 · #147).
+  // 사다리 맨 위 — Administrator 도 닿지 않는 칸이다 (#142 · #147).
   'solution:package:register': 'developer',
+  'solution:forceStop': 'developer',
 };
 
 function rank(role: Role): number {
