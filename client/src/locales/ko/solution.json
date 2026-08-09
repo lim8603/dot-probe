@@ -1160,7 +1160,15 @@
       "coresValue": "{{count}}개",
       "memory": "메모리",
       "disk": "디스크",
-      "macs": "하드웨어 주소"
+      "macs": "하드웨어 주소",
+      "matchFound": "지문이 일치하는 행을 찾았습니다 — 「{{name}}」 · 같은 기계일 수 있습니다 ({{reasons}})",
+      "reasonMac": "하드웨어 주소 {{count}}개",
+      "reason": {
+        "cpu": "CPU",
+        "cores": "코어 수",
+        "memory": "메모리",
+        "disk": "디스크"
+      }
     }
   }
 }

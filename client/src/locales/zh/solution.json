@@ -1160,7 +1160,15 @@
       "coresValue": "{{count}} 个",
       "memory": "内存",
       "disk": "磁盘",
-      "macs": "硬件地址"
+      "macs": "硬件地址",
+      "matchFound": "指纹与「{{name}}」一致 — 可能是同一台机器（{{reasons}}）",
+      "reasonMac": "{{count}} 个硬件地址",
+      "reason": {
+        "cpu": "CPU",
+        "cores": "核心数",
+        "memory": "内存",
+        "disk": "磁盘"
+      }
     }
   }
 }

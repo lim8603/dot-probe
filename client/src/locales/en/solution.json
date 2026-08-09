@@ -1160,7 +1160,15 @@
       "coresValue": "{{count}}",
       "memory": "Memory",
       "disk": "Disk",
-      "macs": "Hardware addresses"
+      "macs": "Hardware addresses",
+      "matchFound": "The fingerprint matches “{{name}}” — this may be the same machine ({{reasons}})",
+      "reasonMac": "{{count}} hardware address(es)",
+      "reason": {
+        "cpu": "CPU",
+        "cores": "core count",
+        "memory": "memory",
+        "disk": "disk"
+      }
     }
   }
 }

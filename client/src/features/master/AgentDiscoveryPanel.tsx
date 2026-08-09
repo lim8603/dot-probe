@@ -24,6 +24,8 @@ type ApproveCandidate = components['schemas']['ApproveCandidate'];
 type RebindCandidate = components['schemas']['RebindCandidate'];
 type SwInstance = components['schemas']['SwInstance'];
 type CandidateHostInfo = components['schemas']['CandidateHostInfo'];
+type CandidateHostReport = components['schemas']['CandidateHostReport'];
+type HostMatch = components['schemas']['HostMatch'];
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
@@ -110,6 +112,13 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
    * 200 왕복이 된다. 사람이 하나를 고른 순간이 물어볼 순간이다.
    */
   const [hostInfo, setHostInfo] = useState<CandidateHostInfo | null>(null);
+  /**
+   * *"이 후보가 저 행일 수 있다"* — 서버가 지문을 대조해 준 제안 (TASK-167 ③-b).
+   *
+   * **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에 아직 지문이 적힌
+   * 호스트가 없거나. 제안은 순위를 정할 뿐 **잇는 것은 사람**이다.
+   */
+  const [matches, setMatches] = useState<HostMatch[]>([]);
   const [hostInfoError, setHostInfoError] = useState<string | null>(null);
 
   const loadCandidates = useCallback(() => {
@@ -199,16 +208,22 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
     setLoadedInfoOf(askedOf);
     if (hostInfo) setHostInfo(null);
     if (hostInfoError) setHostInfoError(null);
+    if (matches.length > 0) setMatches([]);
   }
   useEffect(() => {
     if (!askedOf) return undefined;
     let cancelled = false;
     void apiClient
-      .post<CandidateHostInfo>(
+      .post<CandidateHostReport>(
         `/agent-discovery/candidates/${encodeURIComponent(askedOf)}/host-info`,
       )
-      .then((info) => {
-        if (!cancelled) setHostInfo(info);
+      .then((report) => {
+        if (cancelled) return;
+        setHostInfo(report.info);
+        setMatches(report.matches);
+        // 닮은 행이 있으면 **재바인딩 쪽을 미리 열어 준다.** 새로 세우는 것이
+        // 기본이지만, 서버가 짚어 준 순간에는 그 판단이 먼저 보여야 한다.
+        if (report.matches.length > 0) setRebindTo(report.matches[0].instance_id);
       })
       .catch((e: Error) => {
         // 못 물어본 것은 **결함이 아니다** — 스캔 뒤 꺼졌을 수 있다. 그래도
@@ -621,6 +636,22 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
 
             {rebindTo !== null ? (
               <>
+                {/* **서버가 지문으로 짚어 준 행.** 근거를 함께 보여 준다 — 점수만
+                    보이면 사람은 그것을 믿을지 말지 판단할 재료가 없다. */}
+                {matches.length > 0 && (
+                  <Alert severity="info" variant="outlined" sx={{ fontSize: 13 }}>
+                    {t('software.discovery.matchFound', {
+                      name: matches[0].host_name,
+                      reasons: matches[0].reasons
+                        .map((r) =>
+                          r.startsWith('mac:')
+                            ? t('software.discovery.reasonMac', { count: Number(r.slice(4)) })
+                            : t(`software.discovery.reason.${r}`, { defaultValue: r }),
+                        )
+                        .join(' · '),
+                    })}
+                  </Alert>
+                )}
                 <TextField
                   select
                   size="small"
@@ -635,11 +666,24 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                     // OS 가 다르면 정체를 잃은 것이 아니라 **다른 기계**다 — 서버도
                     // 같은 이유로 거절하므로 고를 수 있게 두지 않는다.
                     .filter((row) => row.os === selected?.os)
-                    .map((row) => (
-                      <MenuItem key={row.id} value={row.id}>
-                        {row.host_name} · {row.package_name} {row.release_version}
-                      </MenuItem>
-                    ))}
+                    // 제안된 행을 **위로**. 200대 현장에서 목록을 눈으로 훑게 하지
+                    // 않는 것이 ③ 전체의 요점이다.
+                    .sort((a, b) => {
+                      const rank = (id: string) => {
+                        const at = matches.findIndex((m) => m.instance_id === id);
+                        return at === -1 ? Number.MAX_SAFE_INTEGER : at;
+                      };
+                      return rank(a.id) - rank(b.id);
+                    })
+                    .map((row) => {
+                      const match = matches.find((m) => m.instance_id === row.id);
+                      return (
+                        <MenuItem key={row.id} value={row.id}>
+                          {match ? '★ ' : ''}
+                          {row.host_name} · {row.package_name} {row.release_version}
+                        </MenuItem>
+                      );
+                    })}
                 </TextField>
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
                   <Button variant="contained" disabled={!rebindTo || approving} onClick={rebind}>

@@ -646,6 +646,20 @@ async fn approve(
     .fetch_one(&state.pool)
     .await?;
 
+    // **승인이 지문을 남기는 첫 자리다** (TASK-167 ③-b). 실패해도 승인을 취소하지
+    // 않는다 — 사람이 내린 결정을 네트워크가 되돌리지 않는다는 원칙(이 파일의
+    // `observe_state` 와 같은 판단)이고, 지문은 다음 조회에서 다시 채워진다.
+    match pull_host_info(&candidate).await {
+        Ok(info) => {
+            if let Err(e) = remember_host_info(&state.pool, &candidate.agent_id, &info).await {
+                tracing::warn!(agent = %candidate.agent_id, error = %e, "could not record the host fingerprint");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(agent = %candidate.agent_id, error = ?e, "the host did not describe itself at approval");
+        }
+    }
+
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({
@@ -685,7 +699,7 @@ async fn observe_state(candidate: &AgentCandidate) -> &'static str {
 
 /// 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
 /// (TASK-167 ③, B44).
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CandidateHostInfo {
     pub os: String,
     /// ⚠ **장식이 아니다** — `aarch64` 호스트에 `x86_64` 빌드를 깔면 설치는 성공하고
@@ -703,6 +717,159 @@ pub struct CandidateHostInfo {
     pub mac_addresses: Vec<String>,
     /// 위 값들의 짧은 해시.
     pub revision: String,
+}
+
+/// 원장이 기억하는 감독자 하나 — 대조의 왼쪽.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct KnownHost {
+    id: Uuid,
+    host_name: String,
+    host_info: serde_json::Value,
+}
+
+/// *"이 후보가 저 행일 수 있다"* — 근거와 함께 (TASK-167 ③-b).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HostMatch {
+    /// 원장 행 id — 화면이 재바인딩 대상으로 바로 쓴다.
+    pub instance_id: Uuid,
+    pub host_name: String,
+    /// 0~100. **점수는 순위를 정할 뿐 결정하지 않는다** — 잇는 것은 사람이다.
+    pub score: u32,
+    /// 무엇이 같아서 이 점수인가. 사람이 읽고 판단할 근거다.
+    pub reasons: Vec<String>,
+}
+
+/// 후보와 원장 행 하나를 대조한다. **순수 함수** — DB 도 시계도 안 본다.
+///
+/// # 무엇을 얼마나 믿는가
+///
+/// **MAC 겹침이 압도적이다.** 하드웨어 주소는 기계가 만들어질 때 받은 것이라,
+/// 하나만 겹쳐도 *"전에 본 기계"* 라는 말이 선다. 사양(CPU·코어·메모리·디스크)은
+/// **같은 모델을 여러 대 산 현장에서 전부 같다** — 혼자서는 아무것도 못 가른다.
+/// 그래서 사양은 MAC 을 **거들 뿐** 단독으로는 제안까지 못 간다.
+///
+/// 이름은 **일부러 안 본다.** 복제 디스크로 만든 기계들은 이름이 전부 같고
+/// (Master #146), 승인자가 고쳐 놓았을 수도 있다 — 이름으로 대조하던 것을
+/// `agent_id` 로 옮긴 것이 0032 이고, 여기서 되돌릴 이유가 없다.
+fn score_match(candidate: &CandidateHostInfo, known: &serde_json::Value) -> (u32, Vec<String>) {
+    let mut score = 0;
+    let mut reasons = Vec::new();
+
+    let known_macs: Vec<&str> = known
+        .get("mac_addresses")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let shared = candidate
+        .mac_addresses
+        .iter()
+        .filter(|mac| known_macs.contains(&mac.as_str()))
+        .count();
+    if shared > 0 {
+        score += 70;
+        reasons.push(format!("mac:{shared}"));
+    }
+
+    let same_str = |key: &str, value: &str| -> bool {
+        !value.is_empty() && known.get(key).and_then(serde_json::Value::as_str) == Some(value)
+    };
+    let same_u64 = |key: &str, value: u64| -> bool {
+        value != 0 && known.get(key).and_then(serde_json::Value::as_u64) == Some(value)
+    };
+
+    if same_str("cpu_model", &candidate.cpu_model) {
+        score += 10;
+        reasons.push("cpu".to_owned());
+    }
+    if same_u64("core_count", u64::from(candidate.core_count)) {
+        score += 5;
+        reasons.push("cores".to_owned());
+    }
+    if same_u64("memory_total_bytes", candidate.memory_total_bytes) {
+        score += 10;
+        reasons.push("memory".to_owned());
+    }
+    if same_u64("disk_total_bytes", candidate.disk_total_bytes) {
+        score += 5;
+        reasons.push("disk".to_owned());
+    }
+
+    // **OS 가 다르면 다른 기계다** — 재바인딩이 거절하는 것과 같은 판단이라,
+    // 제안 단계에서 미리 떨어뜨린다. 사람에게 고를 수 없는 것을 보여 주지 않는다.
+    if !same_str("os", &candidate.os) {
+        return (0, Vec::new());
+    }
+
+    // **사양만으로는 제안하지 않는다.** 같은 모델 열 대를 산 현장에서 그 점수는
+    // 열 행에 똑같이 붙고, 그러면 목록이 답이 아니라 소음이 된다.
+    if shared == 0 {
+        return (0, Vec::new());
+    }
+
+    (score.min(100), reasons)
+}
+
+/// 후보를 원장의 감독자들과 대조해 **제안 목록**을 만든다.
+///
+/// 이미 그 정체로 등록된 행은 뺀다 — 그것은 제안이 아니라 사실이고, 화면이
+/// `already_registered` 로 따로 말한다.
+async fn propose_matches(
+    pool: &sqlx::PgPool,
+    candidate: &CandidateHostInfo,
+    exclude_agent_id: &str,
+) -> ApiResult<Vec<HostMatch>> {
+    let known: Vec<KnownHost> = sqlx::query_as(
+        "SELECT id, host_name, host_info
+           FROM sw_instances
+          WHERE host_info IS NOT NULL AND agent_id IS NOT NULL AND agent_id <> $1",
+    )
+    .bind(exclude_agent_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut matches: Vec<HostMatch> = known
+        .into_iter()
+        .filter_map(|row| {
+            let (score, reasons) = score_match(candidate, &row.host_info);
+            (score > 0).then_some(HostMatch {
+                instance_id: row.id,
+                host_name: row.host_name,
+                score,
+                reasons,
+            })
+        })
+        .collect();
+    // 높은 것부터. 동점이면 이름순 — 순서가 흔들리면 같은 화면이 두 번 달라 보인다.
+    matches.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.host_name.cmp(&b.host_name))
+    });
+    Ok(matches)
+}
+
+/// 지문을 원장에 적는다 — **감독자 행에만**, 그리고 **등록된 것에만**.
+///
+/// 후보는 원장이 아니므로(ADR-047 §3) 아직 승인되지 않은 호스트에는 적을 곳이 없다.
+/// 그것이 맞다: 지문은 *"우리가 아는 그 기계"* 를 위한 기억이고, 모르는 기계를
+/// 미리 기억할 이유가 없다.
+async fn remember_host_info(
+    pool: &sqlx::PgPool,
+    agent_id: &str,
+    info: &CandidateHostInfo,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sw_instances
+            SET host_info = $1, host_info_revision = $2, host_info_seen_at = now(),
+                updated_at = now()
+          WHERE agent_id = $3",
+    )
+    .bind(serde_json::to_value(info).unwrap_or(serde_json::Value::Null))
+    .bind(&info.revision)
+    .bind(agent_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// `POST /agent-discovery/candidates/{agent_id}/host-info` — **후보를 살찌운다.**
@@ -737,11 +904,31 @@ async fn host_info(
     State(state): State<AppState>,
     user: AuthUser,
     Path(agent_id): Path<String>,
-) -> ApiResult<Json<CandidateHostInfo>> {
+) -> ApiResult<Json<CandidateHostReport>> {
     // 승인을 판단하는 사람이 보는 값이므로 승인과 같은 문을 쓴다.
     require_sw_install(&user)?;
     let candidate = state.agents.get(&agent_id).ok_or(ApiError::NotFound)?;
+    let info = pull_host_info(&candidate).await?;
 
+    // **아는 기계면 기억을 갱신한다.** 재승인·재조회가 곧 지문 새로고침이 되고,
+    // `revision` 이 그대로면 값도 그대로라 쓰기가 아깝지도 않다.
+    remember_host_info(&state.pool, &agent_id, &info).await?;
+
+    let matches = propose_matches(&state.pool, &info, &agent_id).await?;
+    Ok(Json(CandidateHostReport { info, matches }))
+}
+
+/// 지문과 **그것이 닮은 원장 행들**. 화면은 둘을 한 왕복으로 받는다.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CandidateHostReport {
+    pub info: CandidateHostInfo,
+    /// 점수 높은 순. **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에
+    /// 아직 지문이 적힌 호스트가 없거나.
+    pub matches: Vec<HostMatch>,
+}
+
+/// agent 에게 *"무슨 기계인가"* 를 묻는다. 승인 경로와 조회 경로가 함께 쓴다.
+async fn pull_host_info(candidate: &AgentCandidate) -> ApiResult<CandidateHostInfo> {
     let url = format!(
         "http://{}:{}",
         candidate.host_address, candidate.control_port
@@ -772,7 +959,7 @@ async fn host_info(
         })?
         .into_inner();
 
-    Ok(Json(CandidateHostInfo {
+    Ok(CandidateHostInfo {
         os: info.os,
         arch: info.arch,
         os_version: info.os_version,
@@ -784,7 +971,7 @@ async fn host_info(
         disk_total_bytes: info.disk_total_bytes,
         mac_addresses: info.mac_addresses,
         revision: info.revision,
-    }))
+    })
 }
 
 /// 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*.
@@ -907,6 +1094,20 @@ async fn rebind(
     .execute(&state.pool)
     .await?;
 
+    // 이은 기계의 지문으로 **갈아 끼운다.** 옛 지문을 그대로 두면 다음에 또
+    // 정체를 잃었을 때 이미 틀린 기억으로 대조하게 된다 — 디스크를 갈았다면
+    // 사양도 달라졌을 수 있다.
+    match pull_host_info(&candidate).await {
+        Ok(info) => {
+            if let Err(e) = remember_host_info(&state.pool, &candidate.agent_id, &info).await {
+                tracing::warn!(agent = %candidate.agent_id, error = %e, "could not refresh the host fingerprint after rebinding");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(agent = %candidate.agent_id, error = ?e, "the host did not describe itself after rebinding");
+        }
+    }
+
     Ok(Json(serde_json::json!({
         "id": body.instance_id,
         "host_name": host_name,
@@ -917,7 +1118,68 @@ async fn rebind(
 
 #[cfg(test)]
 mod tests {
-    use super::{SERVICE_TYPE, VIA_MDNS, VIA_UDP, fold_clones, merge, txt};
+    use super::{
+        CandidateHostInfo, SERVICE_TYPE, VIA_MDNS, VIA_UDP, fold_clones, merge, score_match, txt,
+    };
+
+    fn host(macs: &[&str], cpu: &str, memory: u64) -> CandidateHostInfo {
+        CandidateHostInfo {
+            os: "linux".to_owned(),
+            arch: "x86_64".to_owned(),
+            os_version: "6.8".to_owned(),
+            os_name: "Debian".to_owned(),
+            host_name: "any".to_owned(),
+            cpu_model: cpu.to_owned(),
+            core_count: 32,
+            memory_total_bytes: memory,
+            disk_total_bytes: 1_000,
+            mac_addresses: macs.iter().map(|m| (*m).to_owned()).collect(),
+            revision: "r1".to_owned(),
+        }
+    }
+
+    fn remembered(info: &CandidateHostInfo) -> serde_json::Value {
+        serde_json::to_value(info).expect("serialize")
+    }
+
+    #[test]
+    fn a_shared_hardware_address_is_what_makes_a_match() {
+        let candidate = host(&["aa:bb"], "Ryzen", 32);
+        let same_machine = remembered(&host(&["aa:bb"], "Ryzen", 32));
+        let (score, reasons) = score_match(&candidate, &same_machine);
+        assert!(score >= 70, "MAC 겹침만으로 제안이 서야 한다: {score}");
+        assert!(reasons.iter().any(|r| r.starts_with("mac:")));
+    }
+
+    /// **같은 모델 열 대를 산 현장**에서 사양은 전부 같다. 그것으로 제안하면
+    /// 목록이 답이 아니라 소음이 된다 — 겹치는 MAC 이 없으면 0 이다.
+    #[test]
+    fn identical_specs_alone_never_propose() {
+        let candidate = host(&["aa:bb"], "Ryzen", 32);
+        let twin = remembered(&host(&["cc:dd"], "Ryzen", 32));
+        let (score, reasons) = score_match(&candidate, &twin);
+        assert_eq!(score, 0, "사양만으로는 같은 기계라 말할 수 없다");
+        assert!(reasons.is_empty());
+    }
+
+    /// OS 가 다르면 재바인딩이 어차피 거절한다 — 고를 수 없는 것을 보여 주지 않는다.
+    #[test]
+    fn a_different_os_is_dropped_before_it_is_offered() {
+        let candidate = host(&["aa:bb"], "Ryzen", 32);
+        let mut other = host(&["aa:bb"], "Ryzen", 32);
+        other.os = "windows".to_owned();
+        let (score, _) = score_match(&candidate, &remembered(&other));
+        assert_eq!(score, 0);
+    }
+
+    /// 원장에 지문이 없는 행(이 기능 전에 승인된 것)은 **조용히 0** 이어야 한다 —
+    /// 빈 값이 우연히 빈 값과 같다고 세면 모든 행이 제안으로 뜬다.
+    #[test]
+    fn a_row_with_no_remembered_fingerprint_matches_nothing() {
+        let candidate = host(&["aa:bb"], "Ryzen", 32);
+        let (score, _) = score_match(&candidate, &serde_json::json!({}));
+        assert_eq!(score, 0);
+    }
     use probe_agent_server::discovery as agent;
 
     /// TXT 키와 서비스 이름은 이 크레이트에 **복제돼 있다**. 서버 크레이트끼리

@@ -178,10 +178,12 @@ mod tests {
     /// `sw_instances` — what the host *is*, decided at approval because a
     /// background service installed by winget/apt has nowhere to ask, and 0033
     /// manufacturer as an organization reference on the catalog tier plus
-    /// organization inheritance from the host agent (ADR-030 Amendment 1).
+    /// organization inheritance from the host agent (ADR-030 Amendment 1), and
+    /// 0034 the host fingerprint recorded on the supervisor row so a machine
+    /// that loses its identity file can still be recognised (TASK-167 ③-b).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 33;
+    const MIGRATION_COUNT: usize = 34;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

@@ -265,6 +265,26 @@
           }
         }
       },
+      "CandidateHostReport": {
+        "type": "object",
+        "description": "지문과 **그것이 닮은 원장 행들**. 화면은 둘을 한 왕복으로 받는다.",
+        "required": [
+          "info",
+          "matches"
+        ],
+        "properties": {
+          "info": {
+            "$ref": "#/components/schemas/CandidateHostInfo"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostMatch"
+            },
+            "description": "점수 높은 순. **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에\n아직 지문이 적힌 호스트가 없거나."
+          }
+        }
+      },
       "CapabilityEntry": {
         "type": "object",
         "description": "One catalogued capability, as the forms offer it (ADR-038).",
@@ -600,6 +620,39 @@
           },
           "world_ir": {
             "description": "The world IR (a `probe_world::WorldModel` shape)."
+          }
+        }
+      },
+      "HostMatch": {
+        "type": "object",
+        "description": "*\"이 후보가 저 행일 수 있다\"* — 근거와 함께 (TASK-167 ③-b).",
+        "required": [
+          "instance_id",
+          "host_name",
+          "score",
+          "reasons"
+        ],
+        "properties": {
+          "host_name": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "원장 행 id — 화면이 재바인딩 대상으로 바로 쓴다."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "무엇이 같아서 이 점수인가. 사람이 읽고 판단할 근거다."
+          },
+          "score": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0~100. **점수는 순위를 정할 뿐 결정하지 않는다** — 잇는 것은 사람이다.",
+            "minimum": 0
           }
         }
       },

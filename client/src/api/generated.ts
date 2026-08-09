@@ -146,6 +146,15 @@ export interface components {
             /** @description 위 값들의 짧은 해시. */
             revision: string;
         };
+        /** @description 지문과 **그것이 닮은 원장 행들**. 화면은 둘을 한 왕복으로 받는다. */
+        CandidateHostReport: {
+            info: components["schemas"]["CandidateHostInfo"];
+            /**
+             * @description 점수 높은 순. **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에
+             *     아직 지문이 적힌 호스트가 없거나.
+             */
+            matches: components["schemas"]["HostMatch"][];
+        };
         /** @description One catalogued capability, as the forms offer it (ADR-038). */
         CapabilityEntry: {
             /** @description Whether equipment may declare it. */
@@ -307,6 +316,22 @@ export interface components {
             version?: string | null;
             /** @description The world IR (a `probe_world::WorldModel` shape). */
             world_ir: unknown;
+        };
+        /** @description *"이 후보가 저 행일 수 있다"* — 근거와 함께 (TASK-167 ③-b). */
+        HostMatch: {
+            host_name: string;
+            /**
+             * Format: uuid
+             * @description 원장 행 id — 화면이 재바인딩 대상으로 바로 쓴다.
+             */
+            instance_id: string;
+            /** @description 무엇이 같아서 이 점수인가. 사람이 읽고 판단할 근거다. */
+            reasons: string[];
+            /**
+             * Format: int32
+             * @description 0~100. **점수는 순위를 정할 뿐 결정하지 않는다** — 잇는 것은 사람이다.
+             */
+            score: number;
         };
         /** @description Layer inventory answered by the staging step. */
         ImportAnalysis: {
