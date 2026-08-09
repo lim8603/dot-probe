@@ -433,9 +433,9 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 | Entity | `InstructionExecutor` | Work Instruction Pack 다운로드·검증·Step 실행 |
 | Trait | `ManualInput` | 수동 조작 입력 추상화 (LocalJoystick / OnboardInput / RemoteInput) |
 | Value Object | `VelocityCommand` | 선속도 + 각속도 (수동 입력 → MotorController) |
-| Value Object | **`RobotOperatingMode`** | **Unknown / Automatic / SemiAutomatic / Manual / Maintenance** — 사람이 물리 키로 정하고 **SW 는 읽기만** 한다 (TASK-166) |
-| Value Object | **`RobotRunState`** | **Initializing / Idle / Navigating / Working / Avoiding / Paused** — 관제가 만들고 로봇이 수행한다 |
-| Value Object | **`RobotFault`** | **None / Fault / EmergencyStop** — 로봇이 보고한다 |
+| Value Object | **`RobotModeState`** | **Unknown / Automatic / SemiAutomatic / Manual / Maintenance** — 사람이 물리 키로 정하고 **SW 는 읽기만** 한다 (TASK-166) |
+| Value Object | **`RobotRunState`** | **Initializing / Idle / Navigating / Working** — 관제가 만들고 로봇이 수행한다. **전부 진행형**이고, 보류는 `paused` 불이 든다(과거분사는 활동이 아니다) |
+| Value Object | **`RobotFaultState`** | **None / Fault / EmergencyStop** — 로봇이 보고한다 |
 | Value Object | `KinematicsModel` | SingleSteer / Differential / Mecanum |
 | Value Object | `LocalizationStrategy` | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
 | Value Object | `AlarmGrade` | Critical (정지) / Warning (감속) / Info (알림) |
@@ -466,9 +466,22 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 
 | 축 | 누가 정하나 | 값 |
 |---|---|---|
-| **운영 모드** | **사람** (물리 3모드 키) | Unknown / Automatic / SemiAutomatic / Manual / Maintenance |
-| **실행 상태** | **관제**가 만들고 로봇이 수행 | Initializing / Idle / Navigating / Working / Avoiding / Paused |
-| **이상** | **로봇**이 보고 | None / Fault / EmergencyStop |
+| **운영 모드** `RobotModeState` | **사람** (물리 3모드 키) | Unknown / Automatic / SemiAutomatic / Manual / Maintenance |
+| **실행 상태** `RobotRunState` | **관제**가 만들고 로봇이 수행 | Initializing / Idle / Navigating / Working — **전부 진행형** |
+| **보류** `paused: bool` | 상위의 인터럽트 또는 로봇 자신 | 실행 상태를 **갈아치우지 않고 위에 걸린다** |
+| **이상** `RobotFaultState` | **로봇**이 보고 | None / Fault / EmergencyStop |
+
+**보류가 값이 아니라 불인 이유 = 시제** (Master #148). 실행 상태는 전부 *"무엇을 하는 중"*
+(`Idle` = idling)인데 `Paused` 는 **과거분사**, 즉 붙잡혀 있는 **결과**다. 불로 두면
+`Navigating` + `paused` 와 `Working` + `paused` 가 **다른 상황으로 남고**, 해제 시 되돌릴 것이
+없다. VDA5050 도 `driving`·`paused` 를 각각 불로 든다.
+
+**각 축의 이전 값은 원장이 든다** — `RobotSnapshot` 이 `prev_mode`·`prev_run_state`·
+`prev_paused`·`prev_fault` 를 보유하고 `apply_state` 가 밀어 넣는다. **보고에는 넣지 않는다**:
+어댑터는 현재 사실만 말하고 이력은 받는 쪽의 기억이다. 엣지를 읽어야 하는 판정이 실재한다 —
+비상정지 이벤트 **1회** 발화(`entered_fault`), *"열쇠가 자동으로 돌아왔다"*
+(`returned_to_automatic` — 의도적으로 아직 아무 곳에도 배선하지 않았다: IEC 60204-1 §9.2.3.5 가
+*"모드 선택만으로 기동해선 안 된다"* 고 하므로 그 엣지에 무엇을 할지는 **결정**이다).
 
 **어휘는 규격에서 왔다** — ISO 3691-4(무인 산업 트럭 · AMR 명시 대상)가 `automatic` /
 `manual` / `maintenance` 를 정의하고, **IEC 60204-1 §9.2.3.5** 가 모드 선택기를 *"각 위치에서
@@ -480,23 +493,29 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 `손이 빔`. 예외를 열거하지 않으므로 새 값이 붙어도 안전한 쪽에 선다. 근거는 편의가 아니라
 안전이다 — ISO 3691-4 는 **수동·정비 모드에서 인체 감지 무효화를 허용**한다.
 
-**실행 상태 전이:**
+**실행 상태 전이 — 전이도를 그릴 수 있는 축은 이것뿐이다:**
 ```
 Initializing → Idle
 Idle → Navigating (dispatch, 이동 Task)
 Idle → Working (dispatch, 작업지시서 Task)
 Navigating → Idle (목적지 도착)
-Navigating → Avoiding (장애물 감지)
-Avoiding → Navigating (회피 완료)
 Working → Idle (작업 완료)
-Navigating|Working → Paused (Interrupt::Pause) → 원래 상태 (Resume)
 ```
 
-**모드·이상은 이 전이도와 직교한다** — 열쇠는 작업 중간에도 돌아가므로 *"작업을 가진 상태의
-수동"* 이 실재하고(Master, ADR-048 ⑥), E-Stop 도 실행 상태를 갈아치우지 않고 이상 축에 선다.
+**모드·이상·보류는 이 전이도와 직교한다** — 열쇠는 작업 중간에도 돌아가므로 *"작업을 가진
+상태의 수동"* 이 실재하고(Master, ADR-048 ⑥), E-Stop 도 실행 상태를 갈아치우지 않고 이상 축에
+선다. **옛 전이도가 `* → ManualControl` · `* → EmergencyStop` 처럼 「모든 상태에서 떨어지는
+화살표」를 그려야 했던 것이 그 직교성의 흔적**이다 — 어디서든 갈 수 있다는 것은 전이가
+아니라는 뜻이다.
 
-**인터럽트 축**(None · Stop/Pause/Resume/Cancel/Reset 각 3단)에 두었다. 그 축을 세우면
-`Paused` 가 거기로 옮겨간다. 지금은 그 축이 없어 실행 상태가 든다.
+⚠ **`Avoiding` 은 이 축에서 빠졌다** — Fleet 쪽 계약에서 **아무도 만들지 않았고**(전 쓰기가
+`probe-robot::RobotInternalState` 였다) Fleet 이 그걸로 결정하는 것도 없다. 지역 회피는
+`probe-robot` 소관이고, Fleet 이 알아야 하는 사실은 *"회피 중"* 이 아니라 *"진척이 없다"* —
+`Info_`/`Warning_` 조건으로 두었다.
+
+Stop/Pause/Resume/Cancel/Reset 각 3단)를 **네 번째 축**으로 두었다. 우리는 `Interrupt` 를
+**명령**으로만 들고 그 진행 상태를 원장에 두지 않는다. 그 축을 세우면 `paused` 불이 거기로
+흡수된다. 대조 전문 = [design_decisions_robot_state_axes.md](design_decisions_robot_state_axes.md).
 
 **도메인 이벤트:**
 

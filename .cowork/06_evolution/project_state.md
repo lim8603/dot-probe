@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **#147 = TASK-160 슬라이스 2(화면 3탭) + TASK-167 ①②③ + 강제 종료 등급.** 〔슬라이스 2〕 ADR-046 3층이 그대로 탭 셋 — `SoftwareView` 셸이 **탭을 건너 살아남는 좁힘**을 들고, 드릴다운이 그것을 세운다. 서버 1건 신설 = **`POST /sw-instances/{id}/install`**(Stage→Install 두 스트림을 소화하고 **마지막에 재관측** · OS 관문은 agent 에 붙기 전에 난다). 〔TASK-167〕 **①복제 감지**(UDP 스윕 열쇠가 `agent_id` 하나여서 복제분이 **조용히 덮어써지고 있었다** → `(id,주소)` + `fold_clones`) · **②재바인딩**(정체를 잃은 호스트를 옛 행에 잇는다 — 딸린 설치본은 손대지 않아도 살아난다) · **③후보 지문**(`GetHostInfo` 신규 + `probe-system.platform()` + 마이그레이션 **0034** 지문 저장 + **MAC 겹침 대조 제안**). 〔**실행이 잡은 결함 3건**〕 클라 RBAC 표에 **developer 칸이 없어** Administrator 에게 **버튼은 보이고 요청은 403** 이었음 · 조직 상속 표기가 **`<p>` 안에 `<div>`** 를 넣어 DOM 중첩을 깼음(정적 게이트는 전부 초록) · 마이그레이션 개수 상수 가드. 〔**Master 결정 2**〕 **강제 종료 = developer 전용**(`solution:forceStop` — 안전 질의를 건너뛰는 유일한 조작) · **리눅스 컨테이너로 검증**(`deploy/Dockerfile.agent` — 한 호스트에서 못 만드는 복제 조합을 만든다). 검증 = solution **210** · agent 72+13 · probe-system 32 · vitest **198** · clippy/fmt/tsc/eslint 0. 커밋 **10건 푸시** · 워킹트리 clean |
-| 상태 | **Green** — **#147 Done.** TASK-160 슬라이스 2 와 TASK-167 ①②③ 이 모두 실기동으로 관통했다(브라우저 + 리눅스 컨테이너 agent). ⚠ **red run 2건이 원장에 쌓였다** — TASK-167 커밋에 `[skip ci]` 를 빠뜨렸고, 잡은 **3초 만에** 죽었다(계정 소진, 코드 무관). **다음 = TASK-166 모드 축 분리**(TASK-064 ④ 의 선행) 또는 헬스 프레임 정적 셋 정리 |
+| 활성 Task | **#148 = TASK-166 슬라이스 ①② (로봇 상태 축 분리) + 안전 규격 조사 + 상태 모델 대조 연구.** 한 칸(`RobotOperatingMode` 8값)이 **세 축**을 담고 있었다 → **`RobotModeState`**(사람이 물리 키로 · **SW 는 읽기만**) · **`RobotRunState`**(전부 진행형) · **`RobotFaultState`** · **+ `paused: bool`** · **+ `prev_*` 네 칸**(원장이 이력을 든다). **작업 할당 = 허용 한 줄**(`자동 ∧ 이상 없음 ∧ 손 빔`) — Master *"정상인 상황만 인식"*. **어휘를 규격에서 가져왔다** — ISO 3691-4 + **IEC 60204-1 §9.2.3.5**(Master 의 *"왜 다 키버튼인가"* 가 규격 요구였다) → **`docs/safety/` 신설**. **결함 4건 수정 + 재현·양성·음성 테스트.** 〔**대조 연구가 결함 1건을 더 잡았다**〕 레거시 주행(C++ **비트마스크 2계층**) · 관제(C# **`ControlMode`=AUTO/MANUAL/MAINTENANCE**) · VDA5050 · 우리를 나란히 놓자 — **`safetyState` 미수용으로 실AGV 비상정지가 도달할 수 없다**(시뮬 경로만 그 값을 만든다). 〔**Master 교정 5건**〕 「키」→운영 모드 · 「배차」→**작업 할당**(차량 형상 전제) · 판정은 정상만 인식 · **시제**로 `paused` 분리 · **VDA5050 을 논거로 앞세운 것** → 층을 갈라 쓴다(안전·모드=ISO/IEC · 전선 하한선=VDA5050 · **도메인 축=우리**). 검증 = 워크스페이스 **2222 통과 · 0 실패** · clippy/fmt 0 · openapi+클라 재생성 · `tsc -b` 0. 커밋 **5건**. 〔직전 #147〕 **TASK-160 슬라이스 2(화면 3탭) + TASK-167 ①②③ + 강제 종료 등급.** 〔슬라이스 2〕 ADR-046 3층이 그대로 탭 셋 — `SoftwareView` 셸이 **탭을 건너 살아남는 좁힘**을 들고, 드릴다운이 그것을 세운다. 서버 1건 신설 = **`POST /sw-instances/{id}/install`**(Stage→Install 두 스트림을 소화하고 **마지막에 재관측** · OS 관문은 agent 에 붙기 전에 난다). 〔TASK-167〕 **①복제 감지**(UDP 스윕 열쇠가 `agent_id` 하나여서 복제분이 **조용히 덮어써지고 있었다** → `(id,주소)` + `fold_clones`) · **②재바인딩**(정체를 잃은 호스트를 옛 행에 잇는다 — 딸린 설치본은 손대지 않아도 살아난다) · **③후보 지문**(`GetHostInfo` 신규 + `probe-system.platform()` + 마이그레이션 **0034** 지문 저장 + **MAC 겹침 대조 제안**). 〔**실행이 잡은 결함 3건**〕 클라 RBAC 표에 **developer 칸이 없어** Administrator 에게 **버튼은 보이고 요청은 403** 이었음 · 조직 상속 표기가 **`<p>` 안에 `<div>`** 를 넣어 DOM 중첩을 깼음(정적 게이트는 전부 초록) · 마이그레이션 개수 상수 가드. 〔**Master 결정 2**〕 **강제 종료 = developer 전용**(`solution:forceStop` — 안전 질의를 건너뛰는 유일한 조작) · **리눅스 컨테이너로 검증**(`deploy/Dockerfile.agent` — 한 호스트에서 못 만드는 복제 조합을 만든다). 검증 = solution **210** · agent 72+13 · probe-system 32 · vitest **198** · clippy/fmt/tsc/eslint 0. 커밋 **10건 푸시** · 워킹트리 clean |
+| 상태 | **Green** — **#148 진행 중.** TASK-166 슬라이스 ①② Done(2222 그린). **축을 나누자 접혀 있던 「없는 값」이 드러났다** — VDA5050 경로에서 비상정지가 생성 불가(결정거리 ①, 슬라이스 ③) · 로봇 층이 **같은 혼합을 그대로** 들고 모드를 SW 가 거부할 수 있는 전이로 취급(**TASK-168 신설**). **다음 = 슬라이스 ③ 표면**(`safetyState` 수용 + 로스터 서열 모드 최상위 + `RobotLive` 확장) **→ ④ 화면**(모드 색 — 💬 시안 대기) **→ TASK-064 ④**. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-09 (#147) |
+| 마지막 갱신일 | 2026-08-09 (#148) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-09_002.md (#147) |
+| 참조 세션 로그 | session_2026-08-09_003.md (#148) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,8 +43,31 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — 화면이 서자 그 화면이 계약의 구멍 셋을 밀어냈다.**
-**#147 = TASK-160 슬라이스 2(화면 3탭) + TASK-167 ①②③ + Master 결정 2건.**
+**Build Phase — 접혀 있던 축을 나누자 그 안에 「아무도 만들지 않는 값」이 있었다.**
+**#148 = TASK-166 슬라이스 ①②(로봇 상태 축 분리) + `docs/safety/` 신설 + 상태 모델 대조.**
+한 칸이 세 축을 담고 있었고(`RobotOperatingMode` 8값), 그 이름이 **한 축을 약속하고 세 축을
+들었다**. 갈랐다 — **모드**(사람이 물리 키로, SW 는 읽기만) · **실행 상태**(전부 진행형) ·
+**이상** · **+ `paused` 불** · **+ `prev_*`**(원장이 이력을 든다). 작업 할당은 **허용 한 줄**이
+됐다(*자동 ∧ 이상 없음 ∧ 손 빔*) — 거부 목록을 버렸으니 새 값이 붙어도 안전한 쪽에 선다.
+**어휘는 우리가 지어낸 것이 아니었다** — Master 지시로 찾아보니 ISO 3691-4 가 automatic /
+manual / maintenance 를 정의하고, **IEC 60204-1 §9.2.3.5** 가 *"각 위치 잠금 · 위치당 하나의
+모드 · 선택만으로 기동 금지"* 를 요구한다. Master 의 *"왜 다 키버튼으로 만들까"* 가 **규격
+요구였다.**
+〔**나누자 보인 것 2건**〕 ⓐ **실AGV 비상정지가 도달할 수 없다** — VDA5050 은 그것을
+`safetyState` 로 말하는데 우리 타입에 그 필드가 없고, `RobotFaultState::EmergencyStop` 은
+**시뮬 경로에서만** 생긴다. 접힌 축이 *"그 값을 아무도 못 만든다"* 를 가리고 있었다.
+ⓑ **로봇 층이 같은 혼합을 그대로 든다** — `probe-robot::RobotInternalState` 8값이고
+`can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가 거부할 수
+있다는 뜻이라 틀렸다) → **TASK-168 신설**.
+갈라 **`ControlMode`(AUTO/MANUAL/MAINTENANCE)** 라 불렀다 — Master 의 「ControlState」는
+**기억이 정확했던 것**이고 그것은 권한 축의 이름이었다.
+〔**Master 교정 5건**〕 「키」→운영 모드 · 「배차」→**작업 할당**(차량 형상 전제라 고정 로봇에
+못 쓴다) · 판정은 정상만 · **시제**로 `paused` 분리(진행형 축에 과거분사는 안 든다) ·
+⚠ **VDA5050 을 논거로 앞세운 것** — 층을 갈라 쓴다(안전·모드=ISO/IEC · 전선 하한선=VDA5050 ·
+**도메인 축=우리**. 관제는 프로토콜보다 많이 안다).
+〔다음〕 **슬라이스 ③ 표면**(`safetyState` 수용 + 로스터 서열 + `RobotLive` 확장) → ④ 화면
+(💬 모드 색 시안 대기) → **TASK-064 ④**.
+〔직전 #147〕 **TASK-160 슬라이스 2(화면 3탭) + TASK-167 ①②③ + Master 결정 2건.**
 ADR-046 의 3층이 그대로 탭 셋이 됐고, 셸이 **탭을 건너 살아남는 좁힘**을 든다 — 셋이
 서로를 계속 되묻기 때문이다. 화면을 붙이자 **부를 자리가 없는 버튼**이 드러나
 `POST /sw-instances/{id}/install` 이 섰고(Stage→Install → **재관측**), 정체 축에서는
@@ -176,20 +199,31 @@ ADR-046 의 3층이 그대로 탭 셋이 됐고, 셸이 **탭을 건너 살아�
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#148 우선 행동 — 셋 중 하나를 Master 가 고른다**
+**#149 우선 행동 = TASK-166 슬라이스 ③ (표면)**
 
-**① TASK-166 로봇 상태 축 분리 (권장)** — **TASK-064 ④ 의 명시적 선행**이고, 신규 설계가
-아니라 **결함 수정**이다. 실측 3건: `paused` 면 모드를 안 보고 `Idle` · `Service`(정비 키)가
-`Fault` · **`ManualControl` 이 `Nominal` 이라 수동 키 로봇에 Fleet 이 배차한다.** ADR-048 의
-안전 조건이 「자동인가」와 「작업 없는가」를 **동시에** 요구하는데 한 칸으로는 답이 안 나온다.
-⚠ 매퍼·관제·되감기까지 번지는 계약 변경이라 슬라이스를 먼저 그린다.
+①② 는 #148 에 Done 이다(2222 그린 · 커밋 5건). ③ 이 **네 가지를 한 자리에서** 한다:
 
-**② 헬스 프레임 정적 셋 정리** — Master #144 ④ 의 **나머지 절반**. 지금 `HealthReport` 가
-`core_count`·`memory_total_bytes`·`disk_total_bytes` 를 **매 틱** 나른다. `GetHostInfo` 가
-섰으므로 그 셋을 빼고 **`host_info_revision` 한 칸**으로 바꾼다 — 바뀌면 다시 당긴다.
-proto + agent + `apply_frame` 이 함께 움직이는 작은 슬라이스다.
+| | 무엇 | 왜 여기서 |
+|---|---|---|
+| **ⓐ** | ⚠ **`safetyState` 수용** — `activeEmergencyStop`(MANUAL/REMOTE/NONE) → `RobotFaultState::EmergencyStop` | **결함이다.** 지금 실AGV 비상정지가 원장에 도달 못 한다(그 값은 시뮬 경로만 만든다). 규격이 **해제 주체까지** 주므로(현장 해제 vs 원격) 화면이 *"무엇을 눌러야 하나"* 를 가를 재료도 공짜로 온다. ⚠ **`fieldViolation` 은 이상이 아니다** — 사람이 앞에 있어 선 것이니 받되 판정에 쓰지 않는다 |
+| **ⓑ** | 로스터 서열 재정의 — **모드 최상위**(통신없음 > 모드 > 이상 > 실행) | Master D2 |
+| **ⓒ** | `RobotLive` 에 실행 상태·보류·이상 칸 추가(`serde(default)`) + openapi 재생성 | **되감기 옛 세그먼트 호환이 이 슬라이스의 제약**이다 |
+| **ⓓ** | `HealthGrade` 은퇴 여부 판단 | 이제 파생값이고(`Critical`⟺fault) **연결 축이 얹혀 있다**. 서열을 다시 쓸 때 같이 보는 것이 싸다 |
 
-**③ TASK-064 ④ 오더 축 결선** — ①이 선행이라 ① 없이는 못 간다.
+**그 다음** — **④ 화면**(모드 색 규칙 · 로케일 3개국어 · CSV) ⚠ **시안 회신 대기**
+(`design-context.md` §🎨 로 질의 완료) → **TASK-064 ④ 오더 축**(이 Task 가 그 선행이었다).
+
+**함께 열려 있는 것**
+
+- **TASK-168 신설** — 로봇 층(`probe-robot::RobotInternalState`)이 **같은 8값 혼합**을 그대로
+  들고, `can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가
+  거부할 수 있다는 뜻이라 틀렸다) · `can_dispatch()` 가 **두 번째 판정자**다. Fleet 축과 폭발
+  반경이 달라 별도 Task.
+- **헬스 프레임 정적 셋 정리** — Master #144 ④ 의 나머지 절반(`host_info_revision` 한 칸).
+  TASK-167 잔여이고 ③ 과 독립이다.
+- 상태 모델 대조의 **남은 결정거리 3건** =
+  [design_decisions_robot_state_axes.md](../03_design_artifacts/design_decisions_robot_state_axes.md) §5
+  (③ `HealthGrade` 은퇴 · ④ 예약 축은 B28 과 함께 · ⑤ 이상 상세는 알람 축 B20).
 
 **시작 전에 알아 둘 것**
 

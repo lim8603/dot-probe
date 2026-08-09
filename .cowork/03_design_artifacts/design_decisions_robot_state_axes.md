@@ -13,9 +13,9 @@
 각 출처가 **어느 축을 실체로 갖는가**. 빈칸은 *"그 축을 따로 두지 않았다"* 는 뜻이다.
 
 |---|---|---|---|---|---|
-| **권한 / 모드** | — | `ModelModeState`(Manual·Auto) + **`ModelMaintState`**(Auto·Maint) — **두 축** | **`ControlMode`**<br/>UNSPECIFIED·UNKNOWN·**AUTO·MANUAL·MAINTENANCE** | `operatingMode`<br/>AUTOMATIC·SEMIAUTOMATIC·MANUAL·SERVICE·TEACHIN | **`RobotOperatingMode`**<br/>Unknown·Automatic·SemiAutomatic·Manual·Maintenance |
-| **실행 / 활동** | `StateCode` **비트마스크** (Model 클래스) | 기본 상태 + Move/Load/Work **3단 패턴**(`Move`→`Moving`→`Moved`) | `OperationState`<br/>READY·BUSY·ERROR·CHARGE·**RESERVED·CONDITIONAL_READY** | `driving` + `paused` **불 2개** | **`RobotRunState`**<br/>Initializing·Idle·Navigating·Working·Avoiding·Paused |
-| **이상 / 알람** | `StateCode` 비트마스크 (Module 클래스) — **동시 보유** · 이름에 `Info_`/`Warning_` 접두사 | 기본 상태에 `Emergency`·`Faulted` | `AlarmState`(ACTIVATED·CLEARED) + `AlarmLevel` — **알람 목록** | **`errors[]` 배열** + `errorLevel`(WARNING·FATAL) | **`RobotFault`**<br/>None·Fault·EmergencyStop — **단일 값** |
+| **권한 / 모드** | — | `ModelModeState`(Manual·Auto) + **`ModelMaintState`**(Auto·Maint) — **두 축** | **`ControlMode`**<br/>UNSPECIFIED·UNKNOWN·**AUTO·MANUAL·MAINTENANCE** | `operatingMode`<br/>AUTOMATIC·SEMIAUTOMATIC·MANUAL·SERVICE·TEACHIN | **`RobotModeState`**<br/>Unknown·Automatic·SemiAutomatic·Manual·Maintenance |
+| **실행 / 활동** | `StateCode` **비트마스크** (Model 클래스) | 기본 상태 + Move/Load/Work **3단 패턴**(`Move`→`Moving`→`Moved`) | `OperationState`<br/>READY·BUSY·ERROR·CHARGE·**RESERVED·CONDITIONAL_READY** | `driving` + `paused` **불 2개** | **`RobotRunState`**<br/>Initializing·Idle·Navigating·Working (+ `paused` 불) |
+| **이상 / 알람** | `StateCode` 비트마스크 (Module 클래스) — **동시 보유** · 이름에 `Info_`/`Warning_` 접두사 | 기본 상태에 `Emergency`·`Faulted` | `AlarmState`(ACTIVATED·CLEARED) + `AlarmLevel` — **알람 목록** | **`errors[]` 배열** + `errorLevel`(WARNING·FATAL) | **`RobotFaultState`**<br/>None·Fault·EmergencyStop — **단일 값** |
 | **인터럽트** | — | **`ModelInterruptState`**<br/>None · Stop/Pause/Resume/Cancel/Reset **각 3단** | (`JobStatus.SUSPENDED` 가 대신) | (`instantActions` = 명령이지 상태 아님) | **없음** (`Interrupt` 는 명령 타입) |
 | **작업/오더** | `TaskStatus` | 작업별 3단 + Blocked/Canceled/Faulted/Terminated | **`JobStatus` 11값**<br/>CREATED·RESERVED·ASSIGNED·SUSPENDED·IN_PROGRESS·COMPLETED·CANCELLED·ABORTED·PENDING·ABORTING·FAULTED | `actionStates[]` | `MissionState`(5) · `HostOrderState` · `Task` 도메인 |
 | **연결** | — | — | **`ConnectionState`**<br/>DISCONNECTED·CONNECTED·CONNECTING | `connectionState`(별 토픽) | `HealthGrade::Offline` (한 값이 겸임) |
@@ -47,11 +47,12 @@
 
 ```rust
 // 사람이 물리 키로 — SW 는 읽기만 (IEC 60204-1 §9.2.3.5)
-enum RobotOperatingMode { Unknown, Automatic, SemiAutomatic, Manual, Maintenance }
+enum RobotModeState { Unknown, Automatic, SemiAutomatic, Manual, Maintenance }
 // 관제가 만들고 로봇이 수행
-enum RobotRunState { Initializing, Idle, Navigating, Working, Avoiding, Paused }
+enum RobotRunState { Initializing, Idle, Navigating, Working }   // 전부 진행형
+// + paused: bool  (보류는 활동이 아니라 활동에 걸리는 수식어)
 // 로봇이 보고
-enum RobotFault { None, Fault, EmergencyStop }
+enum RobotFaultState { None, Fault, EmergencyStop }
 
 // 작업 할당 = 정상만 인식 (Master #148)
 mode.is_automatic() && fault.is_clear() && current_task.is_none()
@@ -71,19 +72,22 @@ stateDiagram-v2
   Initializing --> Idle
   Idle --> Navigating : 할당(이동)
   Idle --> Working : 할당(작업)
-  Navigating --> Avoiding : 장애물
-  Avoiding --> Navigating : 회피 완료
   Navigating --> Idle : 도착
   Working --> Idle : 완료
-  Navigating --> Paused : Interrupt::Pause
-  Working --> Paused : Interrupt::Pause
-  Paused --> Navigating : Resume
-  Paused --> Working : Resume
 ```
 
-**모드·이상은 이 그림과 직교한다** — 열쇠는 작업 중간에도 돌아가고(그래서 *"작업을 가진 상태의
-`* → ManualControl` · `* → EmergencyStop` 처럼 **모든 상태에서 떨어지는 화살표**를 그린 것이
-바로 이 직교성의 흔적이다 — 축이 하나였기 때문에 `*` 로 그려야 했다.
+**이 그림에 없는 것이 요점이다.** 축이 하나였을 때 이 전이도는 `* → ManualControl` ·
+그랬다). 그 `*` 가 바로 **직교성의 흔적**이다 — 모든 상태에서 갈 수 있다는 것은 전이가 아니라는
+뜻이다.
+
+- **모드**는 사람이 열쇠로 바꾸고 **어느 실행 상태에서든 바뀐다** → 전이가 아니라 **다른 축**
+- **이상**도 어느 실행 상태에서든 얹힌다 → 같은 이유로 다른 축
+- **보류**(`paused`)는 실행 상태를 **갈아치우지 않고 위에 걸린다** — `Navigating` + `paused`
+  이고, 풀리면 그대로 `Navigating` 이다(전이가 없으니 복원할 것도 없다)
+
+즉 **세 축 + 한 불의 조합이 로봇의 상태**이고, 전이도를 그릴 수 있는 것은 실행 축뿐이다.
+그리고 각 축의 **이전 값을 원장이 든다**(`prev_*`) — 조합만으로는 *"방금 바뀌었다"* 를 말할 수
+없고, 비상정지 이벤트 1회 발화나 *"열쇠가 자동으로 돌아왔다"* 판정이 전부 그 **엣지**를 읽는다.
 
 ---
 
@@ -186,32 +190,75 @@ safetyState {
 
 | 어디에 두었나 | 출처 |
 |---|---|
-| **실행 축** (`RobotRunState::Paused`) | **우리 (지금)** |
-| **독립 불** (`paused`) | VDA5050 |
+| ~~**실행 축**~~ (`RobotRunState::Paused`) | ~~우리 (초안)~~ |
+| **독립 불** (`paused`) | VDA5050 · **✅ 우리 (확정, #148)** |
 
-**함의** — VDA5050 이 `driving` 과 `paused` 를 **따로 든** 것이 힌트다: 보류는 *"움직이는가"* 와
-독립이다(주행 중 보류 · 작업 중 보류가 다 있다). 우리가 실행 축의 한 값으로 두면
-**「무엇을 하다 멈췄나」가 소실**된다 — 지금 `Paused` 는 그 앞이 `Navigating` 이었는지
-`Working` 이었는지 말하지 못하고, `Resume` 은 `current_task.task_type` 을 되읽어 복원한다.
+✅ **해소 (#148) — 불로 뺐다. 결정 근거는 Master 가 준 것이다.**
 
-**내 의견** — 이것이 이 문서에서 가장 정직하게 열려 있는 자리다. 셋 중 하나:
-ⓐ 지금대로(간단하지만 앞 상태 소실) · ⓑ **불 한 칸 추가**(`paused: bool` — VDA5050 과 1:1,
-**AI 권장 = ⓑ** — VDA5050 이 이미 그 모양이고, 비용이 한 칸이며, ⓒ 로 가는 길을 막지 않는다.
-⚠ 단 지금 ⓐ 로 굳은 것이 아니라 **슬라이스 ③ 전에 정하면 계약 변경이 한 번으로 끝난다.**
+> *"RunState 의 열거형 값들은 전부 -ing 를 뜻하지. Idle 도 사실상 Idling 으로 표현해도
+> 무방하고, 근데 **Paused 는 과거형** 있잖아? Pausing 이라면 모를까."*
+
+**시제가 소속 판정이다.** 실행 축의 값은 전부 **진행형** — *"지금 무엇을 하는 중"* 이다.
+`Paused` 는 과거분사, 즉 **결과 상태**이고 *"붙잡혀 있음"* 이지 하는 일이 아니다. `Pausing` 이면
+
+⚠ **내 원래 논거는 Master 가 기각했고, 그것이 맞다** — *"실행 축에 두면 앞 상태가 소실된다"* 고
+적었는데, `currentState`/`prevState` 를 함께 드는 것은 **당연한 관례**이고 그 조합을 쓰는 일이
+흔하다(Master). 즉 소실은 **축의 문제가 아니라 설계 게으름**이었다. 그래서 두 가지를 함께 했다:
+**`paused` 를 불로 빼고**(시제), **세 축 전부에 `prev_*` 를 두었다**(원장이 든다).
+
+**얻은 것** — `Navigating` + `paused` 와 `Working` + `paused` 가 **다른 상황으로 남는다**.
+그리고 `Resume` 이 `current_task.task_type` 을 되읽어 복원하던 코드가 **사라졌다** — 실행 상태를
+갈아치우지 않았으니 되돌릴 것이 없다.
 
 ## 5. 결정거리 — Master 판단 대기
 
 | | 무엇 | 언제 |
 |---|---|---|
-| **①** | ⚠ **`safetyState` 를 받아 E-Stop 을 실경로에서 살릴까** (§4-A — 결함 후보) | **슬라이스 ③ 권장** |
-| **②** | `Paused` 를 **독립 불로 뺄까**(VDA5050 1:1 · 앞 상태 보존) (§4-F) | **③ 전에 정하면 계약 변경 1회** |
+| **①** | ⚠ **`safetyState` 를 받아 E-Stop 을 실경로에서 살린다** (§4-A — 결함) | **슬라이스 ③** — AI 판단으로 진행 |
+| ~~②~~ | ~~`Paused` 를 독립 불로~~ **✅ 해소 (#148)** — 시제 기준으로 뺐고 `prev_*` 를 함께 세웠다 (§4-F) | 완료 |
 | **③** | `HealthGrade` 를 은퇴시키고 `RobotStatus` 를 세 축 + 연결에서 직접 파생할까 (§4-C) | ③ 로스터 서열 재작성 시 |
 | **④** | 「예약」 축(`RESERVED`)은 **B28 층간 인계**와 함께 (§4-E) | 트리거 대기 |
-| **⑤** | 이상 상세는 `RobotFault` 가 아니라 **알람 축(B20)** 이 든다 — 이 근거 등재 (§4-B·G) | 기록만 |
+| **⑤** | 이상 상세는 `RobotFaultState` 가 아니라 **알람 축(B20)** 이 든다 — 이 근거 등재 (§4-B·G) | 기록만 |
+| **⑥** | ⚠ **로봇 층(`probe-robot::RobotInternalState`)이 같은 혼합을 그대로 든다** — 게다가 `can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가 거부할 수 있다는 뜻이라 틀렸다) · `can_dispatch()` 는 `is_available()` 과 **두 번째 판정자** | **슬라이스 ⑤ 신설** |
 
 ---
 
-## 6. 남는 한 줄
+## 6. ⚠ 어느 표준이 무엇에 권위를 갖는가 (Master #148 교정)
+
+> *"내 경력상 아무리 봐도 VDA5050 은 많이 부족한 프로토콜인데, AI 인 너도 VDA5050 을 앞세워서
+> 거기선 이렇게 한다고 이야기하는구나."*
+
+**맞는 지적이고, 실제로 한 번 논거를 잘못 세웠다.** §4-F(`Avoiding` 제거)에서 든 이유 셋 중
+*"VDA5050 이 표현 못 한다"* 를 두 번째로 놨는데, 그건 **거꾸로**다 — 관제는 프로토콜보다 많이
+알아야 한다(자기 태스크 원장·트래픽·예약을 안다). 전선이 못 나른다는 사실은 *우리가 그 축을
+갖지 말아야 할 이유*가 아니라 **어댑터에서 그 값을 채울 수 없다는 사실**일 뿐이다. 그 판단을
+조건**으로 둔 선례였다.
+
+### 이 문서의 자료만으로도 VDA5050 의 빈약함이 드러난다
+
+| 자리 | 부족한 것 |
+|---|---|
+| 실행 축 | `driving`·`paused` **불 둘** — *"섰는데 작업 중인가 대기인가"* 를 못 말한다. **우리 축이 더 풍부하고 그게 맞다** |
+| 모드 축 | `SERVICE`·`TEACHIN` 을 우리가 **`Maintenance` 하나로 접는다** — 프로토콜이 거칠어서 **우리가 정보를 잃는다** |
+| 진단 | `information[]` 은 규격이 *"논리에 쓰지 말라"* 고 못 박아 **나를 자리가 사실상 없다** |
+| 인계 | **master control 간 인계 개념이 없다**(1 AGV = 1 master 전제) — B28 이 *"우리 몫이다"* 로 이미 적어 둔 자리 |
+| 운반물 | `loads` 뿐 — 소재 판정 축이 통째로 없다(B26) |
+| 형상 | ISO 10218-1 의 **T1/T2 를 나를 수 없다** — 고정 로봇에는 이 프로토콜이 답이 아니다 |
+
+### 그래서 층을 갈라 쓴다
+
+| 무엇에 | 권위 | 왜 |
+|---|---|---|
+| **안전·모드 어휘** | **ISO 3691-4 · IEC 60204-1** | 규제·인증이 걸려 있다. 실제 권위다 |
+| **전선 계약의 하한선** | **VDA5050** | *"벤더가 실제로 무엇을 보내는가"* 라는 **사실**에만. 갭 지적(§4-A `safetyState` 부재 · `operatingMode: ERROR` 없음)은 이 자격으로 유효하다 |
+
+**`paused` 를 불로 뺀 근거도 이 순서로 고쳐 적는다** — ① **시제**(모든 실행 상태는 진행형인데
+`Paused` 는 과거분사다, Master #148) ② **앞 상태 보존**(held-while-driving ≠ held-while-working)
+③ VDA5050 1:1 은 **부수 이득**.
+
+---
+
+## 7. 남는 한 줄
 
 **동시 보유 집합**으로 두었다. **한 칸에 접어 둔 것은 우리뿐이었다.**
 

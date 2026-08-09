@@ -98,26 +98,31 @@ Master 님 관찰이 이동 로봇에만 있는 관행이 아니었다.
 계약이 부를 이름은 **운영 모드**다 — ISO 3691-4 도 VDA5050(`operatingMode`)도 그 말을 쓴다.
 어긋난 것은 우리 이름뿐이었다.
 
-| 지금 | 실제로 무엇인가 | 나눈 뒤 |
+| 옛것 | 실제로 무엇이었나 | 나눈 뒤 (최종 이름 = §13 D7) |
 |---|---|---|
-| `RobotOperatingMode` 8값 | 값 대부분이 **활동**이다 | → **`RobotRunState`** 로 개명 |
-| — (없다) | **운영 모드** — 사람이 열쇠로 정하고 SW 는 읽는다 | → **`RobotOperatingMode`** 를 그 이름으로 **새로 세운다** |
-| `Fault`·`EmergencyStop` (같은 칸에) | **이상** — 로봇이 보고한다 | → **`RobotFault`** 로 분리 |
+| 옛 `RobotOperatingMode` 8값 | 값 대부분이 **실행 상태**였다 | → **`RobotRunState`** |
+| — (없었다) | **운영 모드** — 사람이 열쇠로 정하고 SW 는 읽는다 | → **`RobotModeState`** 신설 |
+| `Fault`·`EmergencyStop` (같은 칸에) | **이상** — 로봇이 보고한다 | → **`RobotFaultState`** 분리 |
+| `ManualControl` | **모드**가 실행 칸에 섞여 있었다 | → `RobotModeState::Manual` |
 
 ```mermaid
 graph LR
-  subgraph now["지금 — 한 칸 8값"]
+  subgraph now["옛것 — 한 칸 8값"]
     M["RobotOperatingMode<br/>Initializing · Idle · Navigating<br/>Working · Avoiding · ManualControl<br/>EmergencyStop · Fault"]
   end
-  subgraph after["나눈 뒤 — 세 칸 (ISO 3691-4 어휘)"]
-    K["RobotOperatingMode<br/>Automatic · SemiAutomatic<br/>Manual · Maintenance · Unknown<br/>(열쇠로 잠긴다 · SW 는 읽기만)"]
-    A["RobotRunState<br/>Initializing · Idle · Navigating<br/>Working · Avoiding · Paused"]
-    F["RobotFault<br/>None · Fault · EmergencyStop"]
+  subgraph after["나눈 뒤 — 세 축 + 한 불"]
+    K["RobotModeState<br/>Unknown · Automatic · SemiAutomatic<br/>Manual · Maintenance<br/>(열쇠로 잠긴다 · SW 는 읽기만)"]
+    A["RobotRunState<br/>Initializing · Idle<br/>Navigating · Working<br/>(전부 진행형)"]
+    P["paused: bool<br/>(과거분사는 활동이 아니다)"]
+    F["RobotFaultState<br/>None · Fault · EmergencyStop"]
   end
-  M -->|"이름을 되찾는다"| K
+  M -->|"ManualControl 이 여기였다"| K
   M -->|"값 대부분이 여기였다"| A
+  M -->|"Paused 는 활동이 아니었다"| P
   M -->|"이상 축 분리"| F
 ```
+
+⚠ **`Avoiding` 은 어디로도 안 갔다 — 사라졌다.** 근거 = §13 D10.
 
 **값을 고른 근거 2건**
 
@@ -144,9 +149,7 @@ graph LR
 /// 작업을 할당해도 되는 로봇: **자동이고, 이상이 없고, 손이 비어 있다.**
 /// 그 밖의 모든 상태는 판정 대상이 아니다 — 열거하지 않는다 (Master #148).
 pub fn is_available(&self) -> bool {
-    self.mode == RobotOperatingMode::Automatic
-        && self.fault == RobotFault::None
-        && self.current_task.is_none()
+    self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
 }
 ```
 
@@ -218,12 +221,12 @@ sequenceDiagram
 
 | | 무엇 | 건드리는 곳 | 끝나는 지점 |
 |---|---|---|---|
-| **①** | **이름 되찾기 + 계약 분리** — 옛 enum → `RobotRunState` 개명 · `RobotOperatingMode`/`RobotFault` 신설 · 매퍼 양방향(ⓐⓑⓓ) | `ports/probe-fleet-interface` · 매퍼 · stub 2 | 워크스페이스 그린. **판정은 아직 그대로** |
+| **①** | **이름 되찾기 + 계약 분리** — 옛 enum → `RobotRunState` 개명 · `RobotModeState`/`RobotFaultState` 신설 · 매퍼 양방향(ⓐⓑⓓ) | `ports/probe-fleet-interface` · 매퍼 · stub 2 | 워크스페이스 그린. **판정은 아직 그대로** |
 | **②** | **판정 한 줄** — `is_available` 이 세 축을 직접 본다 (ⓒ) | `servers/fleet/snapshot.rs` · `runtime.rs` | **수동·정비에 작업이 안 간다**(양성·음성 대조) |
 | **③** | **표면** — 로스터 서열 + 안전 판정 근거 | `wire.rs` · `serve.rs` · openapi 재생성 | 관제가 「수동」·「정비」를 구분해 말한다 |
 | **④** | **화면** — 모드 색 규칙 · 로케일 3개국어 · CSV | `OperationsPanel` · `fleetTypes` · `ko/en/ja` | ⚠ **시안 선행** — 브라우저 실측 |
 
-**⚠ 개명이 폭발 반경을 키운다 — 그런데 그게 이 Task 다.** `RobotOperatingMode` 라는 이름을
+**⚠ 개명이 폭발 반경을 키운다 — 그런데 그게 이 Task 다.** `RobotModeState` 라는 이름을
 8값 enum 이 들고 있는 것 자체가 발원이었다(이름이 한 축을 약속하고 세 축을 담았다).
 컴파일러가 전건을 안내하므로 위험이 아니라 **분량**이다 — Rust 14파일.
 
@@ -238,7 +241,7 @@ sequenceDiagram
 
 | 축 | 파일 | 성격 |
 |---|---|---|
-| Rust `RobotOperatingMode` | **14파일** — ports 2 · 매퍼 1 · stub 2 · fleet 6 · 테스트 3 | 컴파일러가 전건 안내 |
+| Rust `RobotModeState` | **14파일** — ports 2 · 매퍼 1 · stub 2 · fleet 6 · 테스트 3 | 컴파일러가 전건 안내 |
 | 클라 `mode` | `fleetSlice` · `OperationsPanel:768`(표시) · `:234`(CSV) · `FleetView:192` | **문자열 그대로 표시**라 얇다 |
 | 되감기 | `recorder.rs` · `replay.rs` · MCAP 세그먼트 | **옛 세그먼트 호환이 진짜 제약** |
 | 계약 산출물 | `servers/fleet/openapi.json` → `npm run gen:api:fleet` | 재생성 필수 |
@@ -263,12 +266,12 @@ sequenceDiagram
 
 | | 결정 | 근거 |
 |---|---|---|
-| D1 | **「키」가 아니라 운영 모드다** — 계약 이름을 `RobotOperatingMode` 로 되찾고 옛 8값 enum 은 `RobotRunState` 로 개명 | ISO 3691-4 · VDA5050 `operatingMode` 가 같은 말을 쓴다 |
+| D1 | **「키」가 아니라 운영 모드다** — 계약 이름을 `RobotModeState` 로 되찾고 옛 8값 enum 은 `RobotRunState` 로 개명 | ISO 3691-4 · VDA5050 `operatingMode` 가 같은 말을 쓴다 |
 | D2 | **운영 모드가 로스터 최상위**이고 화면은 **색**으로 말한다(시안 선행) | 운영자가 먼저 알아야 하는 것 · 규격도 그쪽을 본다 |
 | D3 | **판정은 정상만 인식한다** — `Automatic && 이상 없음 && 손 빔` 한 줄, 예외 열거 금지 | 거부 목록은 새 값마다 빠뜨릴 자리가 늘고, 모드를 건강에 섞는다 |
 | D4 | **어휘 = 「작업 할당」** (「배차」 아님) | 「배차」는 **차량 형상을 전제**한다 — 고정 로봇(매니퓰레이터·협동로봇)에는 쓸 수 없는 말이고, 그쪽도 같은 모드 축을 든다(ISO 10218-1) |
 | D5 | **실행 축 이름 = `RobotRunState`** (「활동」 아님) | Master: *"RunState 가 가장 무난하다."* 리포의 상태 축은 `*State` 가 관례이고(`MissionState`·`ChargeState`·`LocState` …) `RobotActivity` 만 예외였다. **`ActionState` 는 쓸 수 없다** — VDA5050 액션 실행 상태로 이미 잡혀 있다(16곳). **`ControlState` 도 접었다** — 이 리포의 `Control*` 은 *"누가 조종하는가"* 이고(`probe-attachment::ControlMode`), ISO 3691-4 의 manual 정의도 *"운영자의 통제(control) 아래"* 라 **control = 권한 축 = 모드**다 |
-| D6 | **`RobotFault` 는 「인터럽트 상태」로 부르지 않는다** | Master 가 이전 설계서의 그 이름을 떠올렸고 확인해 보니 **다른 축**이었다 — §11 참조 |
+| D6 | **`RobotFaultState` 는 「인터럽트 상태」로 부르지 않는다** | Master 가 이전 설계서의 그 이름을 떠올렸고 확인해 보니 **다른 축**이었다 — §11 참조 |
 
 ### 어휘 실측 (D4)
 
@@ -285,7 +288,7 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 
 | | 무엇을 했나 |
 |---|---|
-| **계약** | `RobotOperatingMode` 를 **5값으로 새로 세우고**(`Unknown`·`Automatic`·`SemiAutomatic`·`Manual`·`Maintenance`) 옛 8값을 **`RobotRunState`** 로 개명, **`RobotFault`** 신설. `RobotStateUpdated` / `RobotSnapshot` 이 세 칸을 든다 |
+| **계약** | `RobotModeState` 를 **5값으로 새로 세우고**(`Unknown`·`Automatic`·`SemiAutomatic`·`Manual`·`Maintenance`) 옛 8값을 **`RobotRunState`** 로 개명, **`RobotFaultState`** 신설. `RobotStateUpdated` / `RobotSnapshot` 이 세 칸을 든다 |
 | **매퍼 ⓐ** | `operating_mode_from_vda5050(mode)` — **플래그를 더 이상 받지 않는다.** `paused` 조기 반환이 사라졌고 `run_state_from_vda5050(driving, paused)` 가 따로 답한다 |
 | **매퍼 ⓑ** | `Service \| TeachIn => Maintenance` — 고장이 아니다 |
 | **매퍼 ⓓ** | 나가는 쪽이 `(OperatingMode, bool)` → **`OperatingMode` 하나**. 이상은 `errors[]` 로 가므로 **비상정지가 「자동」으로 나갈 서명 자체가 없다** |
@@ -314,7 +317,7 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 
 ## 11. 이전 설계서 대조 — 이 혼합은 어디서 왔나 (Master #148 지시)
 
-> *"RobotFault 이것도 사실상 내가 이전 설계서에 나와 있는데, 인터럽트 상태라고.."* ·
+> *"RobotFaultState 이것도 사실상 내가 이전 설계서에 나와 있는데, 인터럽트 상태라고.."* ·
 > *"개념설계서에서도 한번 찾아봐 줄래? 오래돼서 기억이 잘 안 나네."*
 
 **찾았다. 그리고 이름이 셋이었다.**
@@ -323,7 +326,7 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 |---|---|---|
 | **개념설계서** `RobotData.mode` | **`RobotMode`** | `Idle` \| `Executing` \| **`Paused`** \| `Error` \| `EmergencyStop` |
 | **`domain_model` §3.5** | **`RobotInternalState`** | Initializing / Idle / Navigating / Working / Avoiding / ManualControl / EmergencyStop / Fault |
-| **포트** | **`RobotOperatingMode`** | (위와 같은 8값) |
+| **포트** | **`RobotModeState`** | (위와 같은 8값) |
 
 **개념설계서가 출생지다** — 이름이 `RobotMode` 인데 값이 이미 세 축이었다(`Idle`·`Executing`
 = 실행 · `Paused` = 인터럽트 · `Error`·`EmergencyStop` = 이상). 포트의 8값은 그것의 후손이고
@@ -337,13 +340,13 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 |---|---|---|
 | 기본/실행 상태 | `Ready`·`Started`·**`Emergency`**·**`Faulted`** + Move/Load/Work 3단 패턴 | `RobotRunState` (+ 이상도 **여기** 있었다) |
 | **`ModelInterruptState`** | `None` · Stop→Stopping→Stopped · **Pause→Pausing→Paused** · Resume · Cancel · Reset | **우리에게 없는 축** |
-| `ModelModeState` | `Manual` · `Auto` | `RobotOperatingMode` |
-| `ModelMaintState` | `Auto` · `Maint` | `RobotOperatingMode` |
+| `ModelModeState` | `Manual` · `Auto` | `RobotModeState` |
+| `ModelMaintState` | `Auto` · `Maint` | `RobotModeState` |
 
 **결론 3건**
 
 1. **`Emergency`·`Faulted` 는 이전 설계서에서도 인터럽트 축이 아니었다** — 기본 상태 목록에
-   있었다. 그래서 `RobotFault` 자리는 이전 설계서와 일치하고, 「인터럽트 상태」라는 이름을
+   있었다. 그래서 `RobotFaultState` 자리는 이전 설계서와 일치하고, 「인터럽트 상태」라는 이름을
    여기 쓰면 **그 설계서가 따로 쓰려고 남겨 둔 이름**을 가져오게 된다(게다가 `Interrupt` 는
    이미 우리 **명령** 타입이다).
 2. **모드는 이전 설계서에서 두 축이었다**(`ModelModeState` + `ModelMaintState`). 우리는 3값
@@ -371,3 +374,50 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 - **④ 화면** — 모드 색 규칙(**시안 대기** — `design-context.md` §🎨 로 질의했다) · 로케일
   3개국어 · CSV · 옛 `mode` 문자열 칸 걷기.
 - **그 다음 = TASK-064 ④**(오더 축 결선). 이 Task 가 그 선행이었다.
+
+---
+
+## 13. #148 후반 — 이름 세트 · 시제 · 이전 상태 (Master 교정 4건)
+
+| | 결정 | 근거 |
+|---|---|---|
+| **D7** | **이름 세트 = `RobotModeState` · `RobotRunState` · `RobotFaultState`** | Master 제안(`RobotOperatingState`)에서 한 글자만 바꿨다 — **`Mode` 를 남긴다**(ISO 3691-4·VDA5050 이 이 축을 `operatingMode` 라 부르고 우리 필드가 그것과 1:1). 그리고 **Master 이전 설계서 관례가 이미 `<범위><축>State`** 였다(`ModelModeState`·`ModelMaintState`). 필드는 짧게 `mode`·`run_state`·`fault` |
+| **D8** | **`paused` 를 실행 축에서 빼 불로** | **시제**(Master) — 실행 상태는 전부 진행형인데 `Paused` 는 과거분사, 붙잡혀 있는 **결과**다. `Pausing` 이면 축에 맞지만 그건 전이 단계다. 얻은 것 = `Navigating`+`paused` ≠ `Working`+`paused`, 그리고 **`Resume` 의 `task_type` 재조회가 사라졌다** |
+| **D9** | **세 축 전부 `prev_*` — 원장이 든다** | Master: *"이전값은 당연히 기억하고 있어야 되… 그 조합을 사용하는 일은 매우 흔해."* ⚠ **내 「앞 상태 소실」 논거는 기각됐고 그게 맞다** — 소실은 축의 문제가 아니라 설계 게으름이었다. 보고가 아니라 **스냅샷**에 둔다(어댑터는 현재 사실만, 이력은 받는 쪽의 기억). `runtime.rs::last_fault` 가 이미 그 패턴의 반쪽이었다 |
+
+### ⚠ VDA5050 을 논거로 앞세운 것에 대한 Master 교정
+
+> *"내 경력상 아무리 봐도 VDA5050 은 많이 부족한 프로토콜인데, AI 인 너도 VDA5050 을
+> 앞세워서 거기선 이렇게 한다고 이야기하는구나."*
+
+**D10 에서 실제로 논거를 잘못 세웠다** — *"VDA5050 이 표현 못 한다"* 를 이유로 두 번째에 놨는데,
+그건 거꾸로다. **관제는 프로토콜보다 많이 안다**(자기 태스크 원장·트래픽·예약). 전선이 못
+나른다는 것은 *축을 갖지 말아야 할 이유*가 아니라 **어댑터에서 그 값을 채울 수 없다는 사실**이다.
+
+**층을 갈라 쓴다** — 안전·모드 어휘 = **ISO 3691-4 · IEC 60204-1**(규제·인증이 걸린 실제 권위) ·
+전선 하한선 = **VDA5050**(*"벤더가 실제로 무엇을 보내는가"* 라는 사실에만) · **도메인 축의 존재
+[design_decisions_robot_state_axes.md](../../03_design_artifacts/design_decisions_robot_state_axes.md) §6.
+
+### 검증 (#148 후반)
+
+워크스페이스 **2222 통과 · 0 실패** · clippy 0 · fmt 0 · `openapi.json` + `generatedFleet.ts`
+재생성 · 클라 **`tsc -b` 0** · eslint 0 error.
+
+### 신규 테스트
+
+`a_held_robot_keeps_what_it_was_doing`(주행 중 보류가 `Navigating` 을 유지) ·
+`only_navigating_is_driving` · 왕복에서 **전선이 뭉개는 것을 명시**(`Initializing`·`Working`
+→ `Idle` 로 돌아온다는 것을 테스트가 적는다).
+
+---
+
+## 14. 다음 — 슬라이스 ③④ 와 신설 ⑤
+
+- **③ 표면** — ⓐ **`safetyState` 수용**(§결정거리 ① — 실AGV E-Stop 이 도달 못 하는 결함) ·
+  ⓑ 로스터 서열(모드 최상위) · ⓒ `RobotLive` 확장(`serde(default)`, 되감기 옛 세그먼트 호환) ·
+  ⓓ `HealthGrade` 은퇴 여부 판단
+- **④ 화면** — 모드 색 규칙(**시안 대기**) · 로케일 3개국어 · CSV
+- **⑤ 신설 (로봇 층)** — `probe-robot::RobotInternalState` 가 **같은 8값 혼합**을 그대로 들고,
+  `can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가 거부할
+  수 있다는 뜻이라 틀렸다) · `can_dispatch()` 가 `is_available()` 과 **두 번째 판정자**다.
+  Fleet 축과 폭발 반경이 다르므로 별도 슬라이스
