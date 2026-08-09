@@ -162,14 +162,28 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
+⚠ **아래 명령의 꼬리표를 빼면 초록이 거짓말을 한다.** 셋 다 실측 이력이 있다(#146):
+
+| 빼면 | 무슨 일이 나나 |
+|---|---|
+| `PROBE_REQUIRE_DB=1` | 통합 테스트가 **스킵되는데 `passed` 로 세어진다.** DB 없이 돌리면 **78건**이 그렇게 지나간다 |
+| `--features serve` | agent 의 **아래 축·설치·mDNS 스위트가 통째로 안 돈다**(51 vs 72+13) |
+| `tsc -b` 대신 `tsc --noEmit` | **파일을 하나도 안 본다**(프로젝트 레퍼런스라 맨 형식은 아무것도 로드하지 않는다). `--listFiles` 로 확인하면 매치 0 |
+
 ```bash
 # 서버 (통합 스위트 — 전용 DB, skip-그린 방지 플래그 필수)
 export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 export PROBE_REQUIRE_DB=1
 cargo test -p probe-solution-server --tests
 cargo test -p probe-fleet-server
+# agent 는 `serve` 가 기본 feature 가 아니다 — 빼면 통합 스위트가 안 잡힌다
+cargo test -p probe-agent-server --features serve
 
-# 클라이언트
+# 워크스페이스 린트 (CI 와 같은 선)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+
+# 클라이언트 (`--noEmit` 이 아니라 `-b` — 위 표 참조)
 cd client
 npx tsc -b --force && npm run lint && npx vitest run
 
