@@ -1,4 +1,20 @@
 //! `equipments` — field equipment master data (`data_model.md` §2.6).
+//!
+//! **설비는 개체 한 층이다 — 모델 층을 두지 않는다** (Master #146). 로봇이
+//! `robot_models` ↔ `robot_instances` 로 갈린 것과 대비되는데, 이것은 **미완이 아니라
+//! 결정**이다: 모델 층은 *같은 것이 여럿*일 때 공유 사실을 한 곳에 두는 장치인데,
+//! 설비는 *"어떤 제조업이냐, 어떤 공장이냐에 따라 천차만별"* 이고 **인터페이스가
+//! 표준화되지 않아** 상속시킬 공유 사실이 없다. 실측으로도 이 표의 내용은 이미 전부
+//! 개체별이다 — `properties` 는 타입별 유연 스키마이고 `capabilities` 는 개체가
+//! 선언한다(ADR-038).
+//!
+//! 그래서 **`manufacturer_id` 도 개체가 든다**(ADR-030 Amendment 1) — 붙일 모델 층이
+//! 없고, `equipment_type` 은 **종류**이지 회사가 아니다(거기 달면 *"모든 충전기는 한
+//! 회사가 만들었다"* 가 된다).
+//!
+//! 표준화되지 않는 인터페이스를 받는 자리는 **`facility` 축**이다(`ports/probe-charger`
+//! 가 그 선례 — *"as facility infrastructure, not robot devices"*). 근거 전문과
+//! 되살아나는 트리거는 `domain_model.md` §설비에 모델 층을 두지 않는 이유.
 
 use std::collections::HashMap;
 
