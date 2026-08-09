@@ -226,6 +226,40 @@ fn state_to_proto(state: SoftwareState) -> pb::SoftwareState {
     }
 }
 
+/// 포트의 정적 정보를 전선 모양으로 옮긴다.
+///
+/// `revision` 은 여기서 만든다 — **부르는 쪽이 아니라 답하는 쪽이** 자기 값의
+/// 해시를 알아야, 캐시한 상대가 그 한 칸만 보고 다시 당길지 정할 수 있다.
+/// 값이 아니라 자리만 정하는 것이라 해시 함수는 바뀌어도 계약이 안 깨진다.
+fn platform_to_proto(info: &probe_system::PlatformInfo) -> pb::HostInfo {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    info.os.hash(&mut hasher);
+    info.arch.hash(&mut hasher);
+    info.os_version.hash(&mut hasher);
+    info.cpu_model.hash(&mut hasher);
+    info.core_count.hash(&mut hasher);
+    info.memory_total_bytes.hash(&mut hasher);
+    info.disk_total_bytes.hash(&mut hasher);
+    info.mac_addresses.hash(&mut hasher);
+
+    pb::HostInfo {
+        envelope: None,
+        os: info.os.clone(),
+        arch: info.arch.clone(),
+        os_version: info.os_version.clone().unwrap_or_default(),
+        os_name: info.os_name.clone().unwrap_or_default(),
+        host_name: info.host_name.clone().unwrap_or_default(),
+        cpu_model: info.cpu_model.clone().unwrap_or_default(),
+        core_count: u32::try_from(info.core_count).unwrap_or(u32::MAX),
+        memory_total_bytes: info.memory_total_bytes,
+        disk_total_bytes: info.disk_total_bytes,
+        mac_addresses: info.mac_addresses.clone(),
+        revision: format!("{:016x}", hasher.finish()),
+    }
+}
+
 #[tonic::async_trait]
 impl AgentControlService for AgentControl {
     async fn get_status(
@@ -242,6 +276,34 @@ impl AgentControlService for AgentControl {
             managed,
             uptime_secs: self.started.elapsed().as_secs(),
         }))
+    }
+
+    /// **이 호스트가 무슨 기계인가** (TASK-167 ③, B44).
+    ///
+    /// 읽기는 OS 를 찌르는 일이라 블로킹이다 — `spawn_blocking` 에 얹어 런타임
+    /// 스레드를 붙잡지 않는다(`SysinfoBackend` 는 `Send` 라 넘길 수 있다;
+    /// 헬스 샘플러가 전용 스레드를 쓰는 것과 같은 이유의 다른 해법이다).
+    ///
+    /// 못 읽으면 **거절한다.** 빈 값을 돌려주면 부르는 쪽이 *"이 기계는 CPU 가
+    /// 없다"* 와 *"못 물어봤다"* 를 구분하지 못하고, 그 둘은 운영자가 다음에
+    /// 무엇을 할지를 다르게 만든다.
+    async fn get_host_info(
+        &self,
+        _request: Request<pb::GetHostInfoRequest>,
+    ) -> Result<Response<pb::HostInfo>, Status> {
+        let info = tokio::task::spawn_blocking(|| {
+            use probe_system::SystemMonitorPort as _;
+            let mut backend = probe_system::SysinfoBackend::new()
+                .map_err(|e| format!("cannot open a system monitor: {e}"))?;
+            backend
+                .platform()
+                .map_err(|e| format!("cannot describe this host: {e}"))
+        })
+        .await
+        .map_err(|e| Status::internal(format!("host description task failed: {e}")))?
+        .map_err(Status::internal)?;
+
+        Ok(Response::new(platform_to_proto(&info)))
     }
 
     type StageStream = ProgressStream<pb::TransferProgress>;

@@ -66,7 +66,9 @@ pub mod sysinfo_backend;
 
 pub use error::SystemError;
 pub use stub::StubSystemMonitor;
-pub use types::{CpuIndicators, DiskIndicators, IoIndicators, MemoryIndicators, SystemSnapshot};
+pub use types::{
+    CpuIndicators, DiskIndicators, IoIndicators, MemoryIndicators, PlatformInfo, SystemSnapshot,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use sysinfo_backend::SysinfoBackend;
@@ -85,4 +87,22 @@ pub trait SystemMonitorPort {
     /// (backend not initialized, refresh call failed globally). Per-item
     /// failures are reported as `None` fields inside [`SystemSnapshot`].
     fn snapshot(&mut self) -> Result<SystemSnapshot, SystemError>;
+
+    /// Describe what this host **is** — see [`PlatformInfo`].
+    ///
+    /// Separate from [`snapshot`](Self::snapshot) because the two have
+    /// different lifetimes, not because they come from different places. The
+    /// snapshot answers "how busy is it right now" and belongs on a stream;
+    /// this answers "what machine is this" and is worth pulling once. Folding
+    /// the static fields into every frame is what today's health report does,
+    /// and it pays for them in standing bandwidth forever.
+    ///
+    /// Static is not immutable. RAM gets added, disks get swapped, the OS
+    /// gets upgraded. Callers that cache this should carry a revision marker
+    /// and re-pull when it moves, rather than assuming one read lasts.
+    ///
+    /// # Errors
+    /// Returns [`SystemError`] when the platform cannot be described at all.
+    /// Individual unavailable fields are `None` inside [`PlatformInfo`].
+    fn platform(&mut self) -> Result<PlatformInfo, SystemError>;
 }

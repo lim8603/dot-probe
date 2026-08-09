@@ -1150,7 +1150,17 @@
       "rebindTarget": "Ledger row to bind",
       "rebindHelp": "Only supervisor rows running the same OS as this host can be chosen.",
       "rebind": "Bind to this row",
-      "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old row unreachable forever, and the installs beneath it stop with it. Binding here brings them back untouched."
+      "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old row unreachable forever, and the installs beneath it stop with it. Binding here brings them back untouched.",
+      "hostInfoTitle": "What kind of machine this is",
+      "hostInfoUnavailable": "Could not ask for the specs — the host may have gone away since the scan. Approval still works.",
+      "arch": "OS · architecture",
+      "osName": "OS build",
+      "cpu": "CPU",
+      "cores": "Cores",
+      "coresValue": "{{count}}",
+      "memory": "Memory",
+      "disk": "Disk",
+      "macs": "Hardware addresses"
     }
   }
 }

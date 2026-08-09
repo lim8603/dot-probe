@@ -119,6 +119,33 @@ export interface components {
             /** Format: uuid */
             user_id?: string | null;
         };
+        /**
+         * @description 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
+         *     (TASK-167 ③, B44).
+         */
+        CandidateHostInfo: {
+            /**
+             * @description ⚠ **장식이 아니다** — `aarch64` 호스트에 `x86_64` 빌드를 깔면 설치는 성공하고
+             *     기동만 실패한다. 승인 전에 보이는 것이 요점이다.
+             */
+            arch: string;
+            /** Format: int32 */
+            core_count: number;
+            cpu_model: string;
+            /** Format: int64 */
+            disk_total_bytes: number;
+            /** @description 호스트가 자기를 부르는 이름. **유일하지 않다**(복제 디스크). */
+            host_name: string;
+            /** @description 정렬된 MAC 목록 — 정체를 잃은 호스트를 알아보는 재료다. */
+            mac_addresses: string[];
+            /** Format: int64 */
+            memory_total_bytes: number;
+            os: string;
+            os_name: string;
+            os_version: string;
+            /** @description 위 값들의 짧은 해시. */
+            revision: string;
+        };
         /** @description One catalogued capability, as the forms offer it (ADR-038). */
         CapabilityEntry: {
             /** @description Whether equipment may declare it. */

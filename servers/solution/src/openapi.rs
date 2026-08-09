@@ -104,6 +104,7 @@ use crate::entities::{
         agent_discovery::AgentCandidate,
         agent_discovery::ApproveCandidate,
         agent_discovery::RebindCandidate,
+        agent_discovery::CandidateHostInfo,
         agent_discovery::ScanRequest,
         work_instruction_packs::WorkInstructionPack,
         work_instruction_packs::InstructionStep,

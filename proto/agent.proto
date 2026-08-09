@@ -66,6 +66,18 @@ service AgentControlService {
   // `Running` 이라 적지 않는다).
   rpc GetStatus(GetStatusRequest) returns (AgentStatus);
 
+  // **이 호스트가 무엇인가** — 도는 상태가 아니라 기계 자체 (TASK-167 ③, B44).
+  //
+  // 별도 호출인 이유는 **수명이 다르기 때문**이다. 지표는 초 단위로 변해 스트림에
+  // 살고, 이 값들은 사람이 기계를 열 때 변한다. 지금 `HealthReport` 가 정적 셋
+  // (`core_count`·`memory_total_bytes`·`disk_total_bytes`)을 **매 틱** 나르는데,
+  // 그 파일의 주석이 *"프레임 크기가 곧 상시 대역"* 이라 적어 둔 바로 그 자리다.
+  //
+  // ⚠ **발견 응답에 실으면 안 된다.** 브로드캐스트는 인증 전이라 아무나 듣는다 —
+  // hw 사양과 NIC 목록을 거기 실으면 정찰 정보를 방송하는 것이 된다. 이 호출은
+  // 승인 직전 이미 붙는 **인증된 제어 표면**을 탄다(ADR-041).
+  rpc GetHostInfo(GetHostInfoRequest) returns (HostInfo);
+
   // ⚠ 아래 넷은 **계약으로 먼저 선다** — 구현은 슬라이스 ③ (ADR-048 §Decision 1).
   // 두 국면이 갈린 것이 요점이다: `Stage` 는 파일만 내리고 **설치하지 않는다**
   // (로봇이 일하는 중에도 돌 수 있다). `Install` 만 안전 조건을 요구한다.
@@ -77,6 +89,50 @@ service AgentControlService {
 
 message GetStatusRequest {
   probe.common.MessageEnvelope envelope = 1;
+}
+
+message GetHostInfoRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// 기계의 신원과 사양. **`GetStatus` 와 겹치지 않는다** — 저기는 지금 무엇이
+// 도는가, 여기는 이것이 무슨 기계인가다.
+message HostInfo {
+  probe.common.MessageEnvelope envelope = 1;
+
+  // 릴리즈 카탈로그가 열쇠로 쓰는 둘.
+  //
+  // ⚠ **`arch` 는 장식이 아니다.** aarch64 호스트에 x86_64 빌드를 깔면 **설치는
+  // 성공하고 기동만 실패한다** — 실패가 압축을 다 푼 뒤에, 일하고 있을지도 모르는
+  // 기계 위에서 난다(#144 실기동에서 본 모양). 빌드를 고르기 전에 읽으면 그
+  // 실패가 아무것도 쓰기 전으로 당겨진다.
+  string os = 2;    // linux / windows / macos
+  string arch = 3;  // x86_64 / aarch64
+
+  string os_version = 4;  // 커널·릴리즈 문자열
+  string os_name = 5;     // 배포판·제품 이름
+  // 호스트가 자기를 부르는 이름. **유일하지 않다** — 한 디스크에서 복제된
+  // 기계들은 전부 같은 것을 알린다(Master #146).
+  string host_name = 6;
+
+  string cpu_model = 7;
+  uint32 core_count = 8;
+  // 총량이다 — 지금 남은 양이 아니라 기계의 성질이다.
+  uint64 memory_total_bytes = 9;
+  uint64 disk_total_bytes = 10;
+
+  // 인터페이스의 하드웨어 주소. **정렬돼 있다** — 순서가 흔들리면 같은 기계의
+  // 두 번 읽기가 달라 보여 지문으로 쓸 수 없다.
+  //
+  // 주소(IP)가 아니라 MAC 인 이유: 주소는 DHCP 가 주는 것이고 MAC 은 기계가
+  // 만들어질 때 받은 것이다. 정체 파일을 잃은 호스트에게 묻는 질문이
+  // *"이 기계를 전에 본 적 있는가"* 라서, 주소로는 답이 안 나온다.
+  repeated string mac_addresses = 11;
+
+  // 위 값들의 짧은 해시. 캐시한 쪽이 **다시 당길지**를 이것 하나로 정한다 —
+  // 정적이라는 말은 불변이라는 뜻이 아니다(RAM 증설·디스크 교체·OS 업그레이드).
+  // `SyncFleet`·`SyncSimulation` 의 해시 no-op 과 같은 장치다.
+  string revision = 12;
 }
 
 message AgentStatus {

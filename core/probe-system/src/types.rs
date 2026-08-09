@@ -156,6 +156,57 @@ pub struct IoIndicators {
     pub saturation: f64,
 }
 
+/// What this host **is**, as opposed to what it is currently doing.
+///
+/// Everything in [`SystemSnapshot`] changes second to second; everything here
+/// changes when someone opens the machine. That difference is the whole
+/// reason this is a separate call: the moving numbers belong on a stream, and
+/// these belong to a pull that happens once and is repeated only when a
+/// revision marker says the hardware moved.
+///
+/// # Why `arch` earns its place
+///
+/// Installing an `x86_64` build on an `aarch64` host **succeeds and then
+/// fails to start** — the failure lands after the unpack, on a machine that
+/// may be mid-shift. Reading the architecture before choosing a build moves
+/// that failure to before anything was spent.
+///
+/// # Why the MAC list and not the IP list
+///
+/// Addresses are what DHCP hands out; MACs are what the machine was built
+/// with. When a host loses the file that held its identity, the question is
+/// *"have we seen this machine before"*, and an address cannot answer it.
+///
+/// Fields are `Option` where a platform may refuse to answer. A missing value
+/// is reported, never guessed — the same rule the snapshot indicators follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformInfo {
+    /// `linux` / `windows` / `macos` — the value the release catalog keys on.
+    pub os: String,
+    /// `x86_64` / `aarch64`. See the type docs for why this is not cosmetic.
+    pub arch: String,
+    /// Kernel or OS release string, as the platform words it.
+    pub os_version: Option<String>,
+    /// Distribution or product name (`Ubuntu 24.04`, `Windows 11 Pro`).
+    pub os_name: Option<String>,
+    /// The host's own name for itself. **Not unique** — machines cloned from
+    /// one disk image all report the same one.
+    pub host_name: Option<String>,
+    /// CPU model string, as the vendor writes it.
+    pub cpu_model: Option<String>,
+    /// Logical cores.
+    pub core_count: usize,
+    /// Installed memory. Total, not available — this is a property of the
+    /// machine, not of the moment.
+    pub memory_total_bytes: u64,
+    /// Sum of every mount's capacity, for the same reason.
+    pub disk_total_bytes: u64,
+    /// Hardware addresses of the host's interfaces, lowercase and sorted.
+    /// Sorted because an unordered list would make two readings of the same
+    /// machine look different.
+    pub mac_addresses: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

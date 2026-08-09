@@ -3,7 +3,7 @@
 //! `StubSystemMonitor` replays a pre-built queue of snapshots for tests. It
 //! never calls the OS and therefore compiles on every target, including wasm.
 
-use crate::{SystemError, SystemMonitorPort, SystemSnapshot};
+use crate::{PlatformInfo, SystemError, SystemMonitorPort, SystemSnapshot};
 use std::collections::VecDeque;
 
 /// Deterministic stub for [`SystemMonitorPort`] backed by a queue of
@@ -20,6 +20,23 @@ pub struct StubSystemMonitor {
     queue: VecDeque<SystemSnapshot>,
     last: Option<SystemSnapshot>,
     exhaustion: StubExhaustion,
+    platform: PlatformInfo,
+}
+
+/// The machine the stub claims to be until a test says otherwise.
+fn default_platform() -> PlatformInfo {
+    PlatformInfo {
+        os: "linux".to_owned(),
+        arch: "x86_64".to_owned(),
+        os_version: Some("6.8.0-stub".to_owned()),
+        os_name: Some("Probe Stub Linux".to_owned()),
+        host_name: Some("stub-host".to_owned()),
+        cpu_model: Some("Stub CPU".to_owned()),
+        core_count: 4,
+        memory_total_bytes: 16 * 1024 * 1024 * 1024,
+        disk_total_bytes: 512 * 1024 * 1024 * 1024,
+        mac_addresses: vec!["02:00:00:00:00:01".to_owned()],
+    }
 }
 
 /// Behavior when the stub's pre-built queue runs out.
@@ -40,6 +57,7 @@ impl StubSystemMonitor {
             queue: snapshots.into(),
             last: None,
             exhaustion: StubExhaustion::RepeatLast,
+            platform: default_platform(),
         }
     }
 
@@ -50,7 +68,15 @@ impl StubSystemMonitor {
             queue: snapshots.into(),
             last: None,
             exhaustion: StubExhaustion::ErrorAfter,
+            platform: default_platform(),
         }
+    }
+
+    /// Claim to be a specific machine — for tests that fingerprint hosts.
+    #[must_use]
+    pub fn with_platform(mut self, platform: PlatformInfo) -> Self {
+        self.platform = platform;
+        self
     }
 
     /// Remaining queued snapshots.
@@ -74,6 +100,13 @@ impl SystemMonitorPort for StubSystemMonitor {
                 Err(SystemError::Refresh("stub queue exhausted".to_string()))
             }
         }
+    }
+
+    /// A fixed description, so a test that fingerprints a host gets the same
+    /// answer twice. Override with [`with_platform`](Self::with_platform)
+    /// when a test needs a specific machine.
+    fn platform(&mut self) -> Result<PlatformInfo, SystemError> {
+        Ok(self.platform.clone())
     }
 }
 

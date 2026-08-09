@@ -17,12 +17,13 @@ import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
-import { SW_HOST_KINDS, type SwHostKind } from './swPackageMeta';
+import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
 
 type AgentCandidate = components['schemas']['AgentCandidate'];
 type ApproveCandidate = components['schemas']['ApproveCandidate'];
 type RebindCandidate = components['schemas']['RebindCandidate'];
 type SwInstance = components['schemas']['SwInstance'];
+type CandidateHostInfo = components['schemas']['CandidateHostInfo'];
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
@@ -101,6 +102,15 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
   const [agentRows, setAgentRows] = useState<SwInstance[]>([]);
   /** 재바인딩 모드에서 고른 행. `null` 이면 새로 등록하는 중이다. */
   const [rebindTo, setRebindTo] = useState<string | null>(null);
+  /**
+   * 고른 후보가 **무슨 기계인가** (TASK-167 ③, B44).
+   *
+   * 스캔이 아니라 여기서 당기는 이유 둘 — 발견 응답은 **인증 전 브로드캐스트**라
+   * hw 사양을 실으면 정찰 정보를 방송하는 것이 되고, 200대 현장에서 스캔 한 번이
+   * 200 왕복이 된다. 사람이 하나를 고른 순간이 물어볼 순간이다.
+   */
+  const [hostInfo, setHostInfo] = useState<CandidateHostInfo | null>(null);
+  const [hostInfoError, setHostInfoError] = useState<string | null>(null);
 
   const loadCandidates = useCallback(() => {
     void apiClient
@@ -180,6 +190,35 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
   }, [candidates, query]);
 
   const selected = shown.find((c) => c.agent_id === selectedId) ?? null;
+
+  // 고른 후보에게 *"무슨 기계인가"* 를 묻는다. 복제분은 묻지 않는다 — 어느
+  // 기계가 답한 것인지 알 수 없어 그 답이 지문 구실을 못 한다.
+  const askedOf = selected && selected.clone_addresses.length === 0 ? selected.agent_id : '';
+  const [loadedInfoOf, setLoadedInfoOf] = useState(askedOf);
+  if (loadedInfoOf !== askedOf) {
+    setLoadedInfoOf(askedOf);
+    if (hostInfo) setHostInfo(null);
+    if (hostInfoError) setHostInfoError(null);
+  }
+  useEffect(() => {
+    if (!askedOf) return undefined;
+    let cancelled = false;
+    void apiClient
+      .post<CandidateHostInfo>(
+        `/agent-discovery/candidates/${encodeURIComponent(askedOf)}/host-info`,
+      )
+      .then((info) => {
+        if (!cancelled) setHostInfo(info);
+      })
+      .catch((e: Error) => {
+        // 못 물어본 것은 **결함이 아니다** — 스캔 뒤 꺼졌을 수 있다. 그래도
+        // 승인은 막지 않는다: 사양은 판단을 돕는 값이지 관문이 아니다.
+        if (!cancelled) setHostInfoError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [askedOf]);
 
   const emptyDraft = (hostName: string, manual: boolean): ApproveDraft => ({
     hostName,
@@ -471,6 +510,77 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
               <Alert severity="error" variant="outlined" sx={{ fontSize: 13 }}>
                 {error}
               </Alert>
+            )}
+
+            {/* **이 호스트가 무슨 기계인가** (TASK-167 ③). 승인은 이 값을
+                요구하지 않는다 — 사람의 판단을 돕는 값이지 관문이 아니다. */}
+            {!draft.manual && (hostInfo || hostInfoError) && (
+              <Box
+                sx={{
+                  px: 1.5,
+                  py: 1.25,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 1,
+                  bgcolor: 'action.hover',
+                }}
+              >
+                <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: 'text.disabled', mb: 0.75 }}>
+                  {t('software.discovery.hostInfoTitle')}
+                </Typography>
+                {hostInfoError ? (
+                  <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.6 }}>
+                    {t('software.discovery.hostInfoUnavailable')}
+                  </Typography>
+                ) : (
+                  hostInfo && (
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                        gap: '10px 16px',
+                      }}
+                    >
+                      {[
+                        // arch 를 맨 앞에 둔다 — 유일하게 **설치를 가르는** 값이다.
+                        [t('software.discovery.arch'), `${hostInfo.os} · ${hostInfo.arch}`],
+                        [t('software.discovery.osName'), hostInfo.os_name || hostInfo.os_version],
+                        [t('software.discovery.cpu'), hostInfo.cpu_model],
+                        [
+                          t('software.discovery.cores'),
+                          t('software.discovery.coresValue', { count: hostInfo.core_count }),
+                        ],
+                        [
+                          t('software.discovery.memory'),
+                          formatFileSize(hostInfo.memory_total_bytes),
+                        ],
+                        [t('software.discovery.disk'), formatFileSize(hostInfo.disk_total_bytes)],
+                      ].map(([label, value]) => (
+                        <Box key={label} sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                            {label}
+                          </Typography>
+                          <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 500 }}>
+                            {value || '—'}
+                          </Typography>
+                        </Box>
+                      ))}
+                      {hostInfo.mac_addresses.length > 0 && (
+                        <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
+                          <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                            {t('software.discovery.macs')}
+                          </Typography>
+                          <Typography
+                            sx={{ fontSize: 11.5, fontFamily: 'monospace', wordBreak: 'break-all' }}
+                          >
+                            {hostInfo.mac_addresses.join(' · ')}
+                          </Typography>
+                        </Box>
+                      )}
+                    </Box>
+                  )
+                )}
+              </Box>
             )}
 
             {/* **새로 세울 것인가, 옛 행에 이을 것인가.** 정체 파일을 잃은 호스트는

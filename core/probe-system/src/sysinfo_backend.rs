@@ -10,7 +10,8 @@
 
 use crate::io_backend::IoBackend;
 use crate::{
-    CpuIndicators, DiskIndicators, MemoryIndicators, SystemError, SystemMonitorPort, SystemSnapshot,
+    CpuIndicators, DiskIndicators, MemoryIndicators, PlatformInfo, SystemError, SystemMonitorPort,
+    SystemSnapshot,
 };
 use std::time::Instant;
 use sysinfo::{Disks, MemoryRefreshKind, System};
@@ -162,6 +163,92 @@ impl SystemMonitorPort for SysinfoBackend {
             disks,
             io: self.io.sample(),
         })
+    }
+
+    fn platform(&mut self) -> Result<PlatformInfo, SystemError> {
+        // `std::env::consts` beats asking `sysinfo` for these two: they are
+        // properties of the binary that is running, and that is exactly the
+        // question a release catalog asks. A host may report an `x86_64`
+        // kernel while running us under emulation, and then the build that
+        // matches is the emulated one.
+        let os = std::env::consts::OS.to_owned();
+        let arch = std::env::consts::ARCH.to_owned();
+
+        let core_count = self.core_count();
+        let cpu_model = self
+            .system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().trim().to_owned())
+            .filter(|brand| !brand.is_empty());
+
+        let disk_total_bytes = Disks::new_with_refreshed_list()
+            .iter()
+            .map(sysinfo::Disk::total_space)
+            .sum();
+
+        // 정렬은 계약이다 — 순서가 흔들리면 같은 기계의 두 번 읽기가 달라 보이고,
+        // 지문으로 쓸 수 없게 된다. 루프백·전부 0 인 주소는 어느 기계에나 있어
+        // 판별에 기여하지 않으므로 뺀다.
+        let mut mac_addresses: Vec<String> = sysinfo::Networks::new_with_refreshed_list()
+            .values()
+            .map(|net| net.mac_address().to_string().to_lowercase())
+            .filter(|mac| mac != "00:00:00:00:00:00")
+            .collect();
+        mac_addresses.sort_unstable();
+        mac_addresses.dedup();
+
+        Ok(PlatformInfo {
+            os,
+            arch,
+            os_version: System::kernel_version(),
+            os_name: System::long_os_version().or_else(System::name),
+            host_name: System::host_name(),
+            cpu_model,
+            core_count,
+            memory_total_bytes: self.system.total_memory(),
+            disk_total_bytes,
+            mac_addresses,
+        })
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use crate::{SysinfoBackend, SystemMonitorPort};
+
+    /// The two fields a release catalog keys on must never be empty — a blank
+    /// `arch` would let an `x86_64` build onto an `aarch64` host, where it
+    /// installs cleanly and then refuses to start.
+    #[test]
+    fn os_and_arch_are_always_answered() {
+        let mut backend = SysinfoBackend::new().expect("backend");
+        let info = backend.platform().expect("platform");
+        assert!(!info.os.is_empty());
+        assert!(!info.arch.is_empty());
+        assert!(
+            info.core_count > 0,
+            "a host with no cores cannot be running us"
+        );
+    }
+
+    /// **A fingerprint that changes between two readings is not a fingerprint.**
+    /// The MAC list is sorted for exactly this reason; if enumeration order
+    /// leaked through, the same machine would look like two.
+    #[test]
+    fn reading_the_same_host_twice_gives_the_same_answer() {
+        let mut backend = SysinfoBackend::new().expect("backend");
+        let first = backend.platform().expect("first");
+        let second = backend.platform().expect("second");
+        assert_eq!(first.mac_addresses, second.mac_addresses);
+        assert_eq!(first.os, second.os);
+        assert_eq!(first.arch, second.arch);
+        assert_eq!(first.core_count, second.core_count);
+        assert!(
+            first.mac_addresses.windows(2).all(|w| w[0] <= w[1]),
+            "정렬은 계약이다: {:?}",
+            first.mac_addresses
+        );
     }
 }
 

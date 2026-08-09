@@ -200,6 +200,71 @@
           }
         }
       },
+      "CandidateHostInfo": {
+        "type": "object",
+        "description": "후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것\n(TASK-167 ③, B44).",
+        "required": [
+          "os",
+          "arch",
+          "os_version",
+          "os_name",
+          "host_name",
+          "cpu_model",
+          "core_count",
+          "memory_total_bytes",
+          "disk_total_bytes",
+          "mac_addresses",
+          "revision"
+        ],
+        "properties": {
+          "arch": {
+            "type": "string",
+            "description": "⚠ **장식이 아니다** — `aarch64` 호스트에 `x86_64` 빌드를 깔면 설치는 성공하고\n기동만 실패한다. 승인 전에 보이는 것이 요점이다."
+          },
+          "core_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cpu_model": {
+            "type": "string"
+          },
+          "disk_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "host_name": {
+            "type": "string",
+            "description": "호스트가 자기를 부르는 이름. **유일하지 않다**(복제 디스크)."
+          },
+          "mac_addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "정렬된 MAC 목록 — 정체를 잃은 호스트를 알아보는 재료다."
+          },
+          "memory_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "os": {
+            "type": "string"
+          },
+          "os_name": {
+            "type": "string"
+          },
+          "os_version": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "description": "위 값들의 짧은 해시."
+          }
+        }
+      },
       "CapabilityEntry": {
         "type": "object",
         "description": "One catalogued capability, as the forms offer it (ADR-038).",

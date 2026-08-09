@@ -173,6 +173,10 @@ pub fn routes() -> Router<AppState> {
             "/agent-discovery/candidates/{agent_id}/rebind",
             post(rebind),
         )
+        .route(
+            "/agent-discovery/candidates/{agent_id}/host-info",
+            post(host_info),
+        )
 }
 
 fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
@@ -677,6 +681,110 @@ async fn observe_state(candidate: &AgentCandidate) -> &'static str {
             "Unreachable"
         }
     }
+}
+
+/// 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
+/// (TASK-167 ③, B44).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CandidateHostInfo {
+    pub os: String,
+    /// ⚠ **장식이 아니다** — `aarch64` 호스트에 `x86_64` 빌드를 깔면 설치는 성공하고
+    /// 기동만 실패한다. 승인 전에 보이는 것이 요점이다.
+    pub arch: String,
+    pub os_version: String,
+    pub os_name: String,
+    /// 호스트가 자기를 부르는 이름. **유일하지 않다**(복제 디스크).
+    pub host_name: String,
+    pub cpu_model: String,
+    pub core_count: u32,
+    pub memory_total_bytes: u64,
+    pub disk_total_bytes: u64,
+    /// 정렬된 MAC 목록 — 정체를 잃은 호스트를 알아보는 재료다.
+    pub mac_addresses: Vec<String>,
+    /// 위 값들의 짧은 해시.
+    pub revision: String,
+}
+
+/// `POST /agent-discovery/candidates/{agent_id}/host-info` — **후보를 살찌운다.**
+///
+/// Master 원안(#144): *"agent 가 os 자원에 접근 가능하다면 cpu·ram·disk 같은 hw
+/// 자원정보, 설정된 ip 목록, HOST 설명을 스캔 응답에 넣어주면 「아 이거 무슨 용도로
+/// 여기 넣었구나」 알 수 있었을 것 같다."*
+///
+/// # 스캔 응답이 아니라 여기인 이유
+///
+/// 발견 응답은 **인증 전 브로드캐스트**라 아무나 듣는다. hw 사양과 NIC 목록을 거기
+/// 실으면 정찰 정보를 방송하는 것이 된다. 그래서 자리를 옮겼다 — 이 호출은 승인
+/// 직전 `observe_state` 가 이미 붙는 **그 인증된 제어 표면**을 탄다(ADR-041).
+///
+/// # 스캔이 전부 당기지 않는 이유
+///
+/// 200대 현장에서 스캔 한 번이 200 왕복이 된다. 사람이 **한 후보를 고른 순간**이
+/// 물어볼 순간이고, 그때는 왕복 하나다.
+///
+/// `POST` 인 이유는 이것이 조회처럼 보여도 **바깥 호스트에 연결을 여는 일**이기
+/// 때문이다 — 캐시되거나 프리페치되면 곤란하다.
+#[utoipa::path(
+    post, path = "/api/v1/agent-discovery/candidates/{agent_id}/host-info",
+    tag = "agent-discovery",
+    responses(
+        (status = 200, description = "What kind of machine this host is", body = CandidateHostInfo),
+        (status = 404, description = "no such candidate"),
+        (status = 409, description = "the host did not answer"),
+    )
+)]
+async fn host_info(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(agent_id): Path<String>,
+) -> ApiResult<Json<CandidateHostInfo>> {
+    // 승인을 판단하는 사람이 보는 값이므로 승인과 같은 문을 쓴다.
+    require_sw_install(&user)?;
+    let candidate = state.agents.get(&agent_id).ok_or(ApiError::NotFound)?;
+
+    let url = format!(
+        "http://{}:{}",
+        candidate.host_address, candidate.control_port
+    );
+    let endpoint = probe_tls::grpc::endpoint(&url)
+        .map_err(|e| ApiError::Conflict(format!("cannot address {url}: {e}")))?;
+    let channel = endpoint
+        .connect_timeout(STATUS_TIMEOUT)
+        .connect()
+        .await
+        .map_err(|_| {
+            ApiError::Conflict(format!(
+                "the host at {url} did not answer — it may have gone away since the scan"
+            ))
+        })?;
+
+    let info = pb::agent_control_service_client::AgentControlServiceClient::new(channel)
+        .get_host_info(pb::GetHostInfoRequest { envelope: None })
+        .await
+        // `Status` 를 통째로 흘리지 않는다 — `Display` 가 전송 계층 덤프까지
+        // 뱉어서 운영자가 읽을 한 문장이 묻힌다(#146 과 같은 자리).
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host refused to describe itself ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+
+    Ok(Json(CandidateHostInfo {
+        os: info.os,
+        arch: info.arch,
+        os_version: info.os_version,
+        os_name: info.os_name,
+        host_name: info.host_name,
+        cpu_model: info.cpu_model,
+        core_count: info.core_count,
+        memory_total_bytes: info.memory_total_bytes,
+        disk_total_bytes: info.disk_total_bytes,
+        mac_addresses: info.mac_addresses,
+        revision: info.revision,
+    }))
 }
 
 /// 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*.
