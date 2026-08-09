@@ -2169,3 +2169,44 @@ Install 스트림)와 **강제 종료**(이월 B46) — 슬라이스 2 화면과
   ⚠ mDNS 크로스 OS · `.github/` 변경 미검증은 **9/1 CI 리셋 후 최우선** 그대로.
   상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) §③-a 실행 기록.
   ⛔ 워크스루 재개는 Master 가 먼저 말한다.
+
+---
+
+## `#149 마무리 하베스트 이관분` — 작업 스트림 #146 · #145 원문 (R1)
+
+  〔직전〕 **#146 — ADR-030 Amendment 1(조직=소유자 · 제조사도 조직) + 마이그레이션 0033
+  + 결함 4건.** Master 발의로 **시안 대조 전에 조직 축을 재논의**했고, #145 가 「설치본이
+  조직을 각자 든다」를 정당화한 문장(*"조직이 셋 섞이고(솔루션=A공장 · 로봇 개체=각
+  제조사)"*)에서 **괄호 안이 갈렸다** — 왼쪽은 소유, 오른쪽은 제조사. **「섞인다」를 만든
+  것은 제조사 축**이었다. **ADR-030 자체가 두 읽기를 들고 있었다**(§Context 자유 라벨 vs
+  §축 3 소유) — #141 교훈 ①과 같은 부류. 〔결정 3〕 **조직 = 소유자**(집행은 그대로) ·
+  **제조사도 조직**(`manufacturer_id` → 로봇 모델·설비·SW 계열, **참조는 UUID·문자열은
+  이름**, `organizations.name` UNIQUE) · **설치본 조직은 그 호스트 agent 에서 상속**
+  (#145 되돌림, `agent_instance_id` 자기참조 FK + CHECK 로 두 곳 기록 금지).
+  **⊕ 승인은 분류를 정하고 이름은 OS 가 준다**(Master) — 서버엔 지을 이름이 없고
+  로봇·설비는 결속된 개체가 준다. 〔**결함 4건**〕 ⓐ `apply_frame` 상태 갱신이 **0031
+  이후 죽어 있었다**(`si.release_id`·`p.version` = 없는 컬럼, raw SQL 이라 컴파일 통과 +
+  프레임 실패는 로그 한 줄) ⓑ 매칭 열쇠가 **이름**이었다(0032 가 옮긴 곳이 한 군데뿐)
+  ⓒ+ⓓ **`npx tsc --noEmit` 은 이 프로젝트에서 아무 파일도 안 본다**(빌드는 `tsc -b`) —
+  진짜로 돌리자 기존 오류 2건(`common:` 접두사 · 계열의 `version`)이 나왔다.
+  검증 = solution **203** · agent **72+13** · vitest 197 · clippy/fmt/eslint 0 ·
+  **`tsc -b` 처음으로 0** · backfill 은 **옛 모양 4행을 심어 태워 확인**(원장 delta 0).
+  커밋 **6건**(푸시 전). **다음 = 시안 반영 확인**(#146 변경분 3건 추가) **→ 슬라이스 1.**
+  상세 = [design_decisions_org_vs_manufacturer.md](../03_design_artifacts/design_decisions_org_vs_manufacturer.md)
+  · ADR-030 §Amendment 1.
+  〔직전〕 **#145 — TASK-160 슬라이스 0(서버 도메인 정렬) Done + 시안 왕복 8건.**
+  **마이그레이션 0031** = 계열 실체화 + **OS 축**(`sw_packages`(계열 신설) → `sw_releases`
+  (옛 표 개명) → `sw_release_artifacts` → `sw_instances` 는 **아티팩트를 가리킨다**).
+  **0032** = **호스트 분류**(`host_kind`) + **`agent_id` 열쇠** + 분류·결속 상호 CHECK.
+  **승인이 이름·분류·개체를 함께 받는다** — winget·apt 로 깔리는 서비스에는 물을 자리가
+  없다(Master). 등록이 두 걸음이 됐고(계열 → 릴리즈) 업로드 폼은 **계열 선택 + OS 선택**.
+  검증 = solution **195** · agent **72+13** · clippy/fmt/tsc/eslint 0 · vitest **197** ·
+  `openapi.json`+클라 타입 재생성. 커밋 **9건 푸시** · 워킹트리 clean.
+  ⚠ **실행이 둘을 잡았다** — `SUM(bigint)`=numeric(뷰는 서고 조회만 죽는다) ·
+  **backfill 이 실데이터로 안 돌았다**(옛 모양 4행을 심어 태워 확인, 원장 delta 0).
+  **이월 신설 B45**(호스트 1급화 — 트리거 도래) · **B46**(agent 가 프로세스 목록을 본다 →
+  「멎었다」와 「안 돈다」를 가르고 강제 종료가 열린다).
+  **다음 = 시안 반영 확인 → 슬라이스 1(원격 조작 REST 표면).**
+  상세 = [tasks/TASK-160.md](../04_implementation/tasks/TASK-160.md) ·
+  `03_design_artifacts/design-context.md` §지금 고칠 것.
+  〔#144 이하〕 → [state_archive.md](state_archive.md) (`#148 마무리 하베스트 이관분` · `#146 …` · `#145 …`).
