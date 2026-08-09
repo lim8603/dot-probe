@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
+import { SEED } from './seed-data';
 
 /**
  * 로봇 Pattern B(레퍼런스+인스턴스) 실서버 E2E (TASK-058D).
@@ -28,7 +29,9 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('로봇 모델 추가')).toBeVisible();
   await dialog.getByLabel('모델명').fill(model);
-  await dialog.getByLabel('제조사').fill('ProbeCo');
+  // 제조사는 자유 문자열이 아니라 **조직 선택**이다 (ADR-030 Amendment 1).
+  await dialog.getByLabel('제조사').click();
+  await page.getByRole('option', { name: SEED.organization }).click();
   await dialog.getByLabel('타입').fill('AMR'); // 필수 필드는 접근명이 "타입 *" — exact 금지
   // 어휘는 카탈로그가 정한다(ADR-038 — 카탈로그 밖 문자열은 422). 하나는
   // 카탈로그에서, 하나는 `x-` 벤더 확장에서 골라 두 경로를 함께 덮는다.

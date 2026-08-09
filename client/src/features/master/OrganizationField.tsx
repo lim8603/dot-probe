@@ -103,3 +103,91 @@ export function OrganizationFilter({
     </TextField>
   );
 }
+
+interface ManufacturerSelectProps {
+  organizations: Organization[];
+  value: string | null | undefined;
+  onChange: (value: string | null) => void;
+  required?: boolean;
+  disabled?: boolean;
+  error?: boolean;
+  helperText?: string;
+}
+
+/**
+ * 폼용 **제조사** 선택 (ADR-030 Amendment 1).
+ *
+ * 같은 명부를 가리키는 두 번째 역할이다 — 조직은 *"누가 갖고 있나"*, 제조사는
+ * *"누가 만들었나"*. 그래서 목록을 거르지 않는다: **같은 회사가 둘을 겸할 수 있다**
+ * (벤더가 자기 시설 로봇을 소유하면 양쪽에 선다).
+ *
+ * 선택지 규칙은 조직과 같다 — 활성 + **현재 값**. 은퇴한 제조사가 붙은 카탈로그를
+ * 편집할 때 그 항목이 사라지면 저장이 곧 제조사 삭제가 된다.
+ */
+export function ManufacturerSelect({
+  organizations,
+  value,
+  onChange,
+  required,
+  disabled,
+  error,
+  helperText,
+}: ManufacturerSelectProps) {
+  const { t } = useTranslation('solution');
+  const options = activeOrganizations(organizations, value);
+
+  return (
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={t('organizations.field.manufacturerLabel')}
+      required={required}
+      disabled={disabled}
+      error={error}
+      helperText={helperText}
+      value={value ?? ''}
+      onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
+    >
+      <MenuItem value="">{t('organizations.field.manufacturerUnassigned')}</MenuItem>
+      {options.map((org) => (
+        <MenuItem key={org.id} value={org.id}>
+          {org.name}
+          {org.state === 'Inactive' ? ` (${t('organizations.states.Inactive')})` : ''}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+interface ManufacturerFilterProps {
+  organizations: Organization[];
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** 목록 툴바용 제조사 필터. 조직 필터와 같이 **비활성도 전부** 보여 준다. */
+export function ManufacturerFilter({
+  organizations,
+  value,
+  onChange,
+}: ManufacturerFilterProps) {
+  const { t } = useTranslation('solution');
+  return (
+    <TextField
+      select
+      size="small"
+      sx={{ minWidth: 180 }}
+      label={t('organizations.field.manufacturerLabel')}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <MenuItem value="">{t('organizations.filter.allManufacturers')}</MenuItem>
+      {organizations.map((org) => (
+        <MenuItem key={org.id} value={org.id}>
+          {org.name}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}

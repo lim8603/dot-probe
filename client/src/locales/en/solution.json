@@ -118,10 +118,13 @@
     "field": {
       "label": "Organization",
       "unassigned": "Unassigned",
-      "unknown": "Unknown organization"
+      "unknown": "Unknown organization",
+      "manufacturerLabel": "Manufacturer",
+      "manufacturerUnassigned": "Unassigned"
     },
     "filter": {
-      "all": "All organizations"
+      "all": "All organizations",
+      "allManufacturers": "All manufacturers"
     },
     "states": {
       "Active": "Active",

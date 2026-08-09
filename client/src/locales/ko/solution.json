@@ -118,10 +118,13 @@
     "field": {
       "label": "조직",
       "unassigned": "미지정",
-      "unknown": "알 수 없는 조직"
+      "unknown": "알 수 없는 조직",
+      "manufacturerLabel": "제조사",
+      "manufacturerUnassigned": "미지정"
     },
     "filter": {
-      "all": "전체 조직"
+      "all": "전체 조직",
+      "allManufacturers": "전체 제조사"
     },
     "states": {
       "Active": "활성",

@@ -118,10 +118,13 @@
     "field": {
       "label": "组织",
       "unassigned": "未指定",
-      "unknown": "未知组织"
+      "unknown": "未知组织",
+      "manufacturerLabel": "制造商",
+      "manufacturerUnassigned": "未指定"
     },
     "filter": {
-      "all": "全部组织"
+      "all": "全部组织",
+      "allManufacturers": "全部制造商"
     },
     "states": {
       "Active": "启用",

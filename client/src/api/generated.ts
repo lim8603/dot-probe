@@ -139,10 +139,16 @@ export interface components {
             equipment_type: string;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description Manufacturer — the same registry in its other role: who built it.
+             */
+            manufacturer_id?: string | null;
             name: string;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             * @description Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
+             *     boundary.
              */
             organization_id?: string | null;
             properties: unknown;
@@ -362,12 +368,12 @@ export interface components {
          * @description How many rows of each threaded entity carry this label.
          *
          *     Answered only for one organization at a time, never as a column on the list:
-         *     per-row counts would run eight aggregates for every row on the page.
+         *     per-row counts would run twelve aggregates for every row on the page.
          */
         OrganizationReferences: {
             /**
-             * @description `(entity, count)` for all eight threaded tables, zeros included — a
-             *     missing entry would read as "failed to count" rather than "none yet".
+             * @description `(entity, count)` for all twelve references — both roles, zeros included.
+             *     A missing entry would read as "failed to count" rather than "none yet".
              */
             counts: components["schemas"]["ReferenceCount"][];
             /**
@@ -545,7 +551,11 @@ export interface components {
             id: string;
             kinematics_model?: string | null;
             localization_strategy?: string | null;
-            manufacturer: string;
+            /**
+             * Format: uuid
+             * @description 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
+             */
+            manufacturer_id?: string | null;
             name: string;
             robot_type: string;
             /** Format: date-time */
@@ -674,6 +684,12 @@ export interface components {
             agent_id?: string | null;
             /**
              * Format: uuid
+             * @description **자기 호스트의 `probe-agent` 행**(ADR-030 Amendment 1). agent 행 자신은 비어
+             *     있고, 발견 경로가 없는 현장의 수동 등록분도 비어 있다 — 그때는 조직을 직접 든다.
+             */
+            agent_instance_id?: string | null;
+            /**
+             * Format: uuid
              * @description ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
              */
             artifact_id: string;
@@ -701,10 +717,14 @@ export interface components {
             last_seen_at?: string | null;
             /**
              * Format: uuid
-             * @description 조직 라벨(ADR-030). 발견 직후에는 아직 비어 있을 수 있다.
+             * @description **소유자 조직 — 실효값**(ADR-030 Amendment 1). 상속받는 행은 자기 칸이 비어
+             *     있고 이 값은 감독자 행에서 온다. 필터가 이 칸을 타므로 *"A고객사에서 도는
+             *     소프트웨어"* 에 상속분이 함께 나온다.
              */
             organization_id?: string | null;
-            /** @description 조직 이름(라벨이 붙어 있을 때만). */
+            /** @description 위 값이 **감독자에게서 왔는가.** 화면이 읽기 전용으로 그릴 근거다. */
+            organization_inherited: boolean;
+            /** @description 소유자 조직 이름(붙어 있을 때만). 상속분은 감독자의 조직 이름이다. */
             organization_name?: string | null;
             /** @description 호스트 OS — 정확히는 **깔린 빌드의 OS** 다. */
             os: string;
@@ -715,6 +735,11 @@ export interface components {
              * @description ① 계열.
              */
             package_id: string;
+            /**
+             * Format: uuid
+             * @description 계열의 **공급사**(ADR-030 Amendment 1) — 이 설치본의 소유자와 다른 축이다.
+             */
+            package_manufacturer_id?: string | null;
             package_name: string;
             /**
              * Format: uuid
@@ -750,6 +775,8 @@ export interface components {
              */
             agent_id?: string | null;
             /** Format: uuid */
+            agent_instance_id?: string | null;
+            /** Format: uuid */
             artifact_id: string;
             /** Format: date-time */
             created_at: string;
@@ -768,7 +795,10 @@ export interface components {
             installed_at?: string | null;
             /** Format: date-time */
             last_seen_at?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description **자기 칸**이다 — 뷰의 실효값과 달리 상속분은 여기가 비어 있다.
+             */
             organization_id?: string | null;
             /** Format: uuid */
             robot_instance_id?: string | null;
@@ -791,6 +821,12 @@ export interface components {
              *     `1.10.0 < 1.9.0` 이라 거짓말을 한다(0031 주석).
              */
             latest_version?: string | null;
+            /**
+             * Format: uuid
+             * @description 공급사 = 조직 (ADR-030 Amendment 1). 뷰가 이름도 함께 싣는다.
+             */
+            manufacturer_id?: string | null;
+            manufacturer_name?: string | null;
             /** @description 계열 이름 = 모델. 유일하다. */
             name: string;
             /** Format: int64 */
@@ -811,6 +847,8 @@ export interface components {
             description?: string | null;
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            manufacturer_id?: string | null;
             name: string;
             target_device_type: string;
             /** Format: date-time */
@@ -937,10 +975,15 @@ export interface components {
             /** @description Omitted = declares nothing (a complete answer, not a missing one). */
             capabilities?: unknown;
             equipment_type: string;
+            /**
+             * Format: uuid
+             * @description Manufacturer organization; `null` clears it.
+             */
+            manufacturer_id?: string | null;
             name: string;
             /**
              * Format: uuid
-             * @description Organization label; `null` clears it.
+             * @description Owner organization; `null` clears it.
              */
             organization_id?: string | null;
             properties?: unknown;
@@ -1057,7 +1100,8 @@ export interface components {
             capability_params?: unknown;
             kinematics_model?: string | null;
             localization_strategy?: string | null;
-            manufacturer: string;
+            /** Format: uuid */
+            manufacturer_id?: string | null;
             name: string;
             robot_type: string;
         };
@@ -1086,6 +1130,12 @@ export interface components {
         UpsertSwInstance: {
             /**
              * Format: uuid
+             * @description **자기 호스트의 감독자 행.** 설치는 agent 를 통해 일어나므로 만드는 쪽이 이미
+             *     안다 — 조직은 여기서 상속된다.
+             */
+            agent_instance_id?: string | null;
+            /**
+             * Format: uuid
              * @description 어느 **빌드**(계열 × 버전 × OS)가 깔렸는가. 릴리즈가 아니라 아티팩트를 받는
              *     이유는 §D2 — 호스트에 깔린 것은 OS 빌드 하나다.
              */
@@ -1108,7 +1158,9 @@ export interface components {
             last_seen_at?: string | null;
             /**
              * Format: uuid
-             * @description 조직 라벨; `null` 이면 지운다.
+             * @description 소유자 조직; `null` 이면 지운다. **`agent_instance_id` 를 함께 주면 거절된다** —
+             *     상속받는 행이 자기 조직을 들면 같은 사실이 두 곳이 되고, 갈린 뒤에는 어느 쪽이
+             *     참인지 정할 방법이 없다 (ADR-030 Amendment 1).
              */
             organization_id?: string | null;
             /**
@@ -1122,6 +1174,11 @@ export interface components {
         };
         UpsertSwPackage: {
             description?: string | null;
+            /**
+             * Format: uuid
+             * @description 공급사 조직. `null` 이면 비운다.
+             */
+            manufacturer_id?: string | null;
             name: string;
             target_device_type: components["schemas"]["TargetDeviceType"];
         };

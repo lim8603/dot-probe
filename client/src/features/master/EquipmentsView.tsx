@@ -37,7 +37,11 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
-import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import {
+  ManufacturerSelect,
+  OrganizationFilter,
+  OrganizationSelect,
+} from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
@@ -82,6 +86,8 @@ interface FormValues {
   /** 선언 능력 — 카탈로그 제안 + `x-` 벤더 확장 (ADR-038). */
   capabilities: string[];
   organization_id: string;
+  /** 제조사 = 같은 명부의 다른 역할 (ADR-030 Amendment 1). 설비는 모델 층이 없다. */
+  manufacturer_id: string;
 }
 
 const EMPTY_FORM: FormValues = {
@@ -91,6 +97,7 @@ const EMPTY_FORM: FormValues = {
   propertiesJson: '{}',
   capabilities: [],
   organization_id: '',
+  manufacturer_id: '',
 };
 
 /**
@@ -154,6 +161,7 @@ export default function EquipmentsView() {
           propertiesJson: z.string(),
           capabilities: z.array(z.string()),
           organization_id: z.string(),
+          manufacturer_id: z.string(),
         })
         .superRefine((values, ctx) => {
           const fields = typeFields[values.equipment_type];
@@ -236,6 +244,7 @@ export default function EquipmentsView() {
         propertiesJson: JSON.stringify(props, null, 2),
         capabilities: asStringArray(data?.capabilities),
         organization_id: data?.organization_id ?? '',
+        manufacturer_id: data?.manufacturer_id ?? '',
       });
     },
     [form, typeFields, typeOptions],
@@ -323,6 +332,7 @@ export default function EquipmentsView() {
           : {},
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       organization_id: values.organization_id || null,
+      manufacturer_id: values.manufacturer_id || null,
     };
     await edit.submit(body);
   });
@@ -385,6 +395,10 @@ export default function EquipmentsView() {
                 {
                   label: t('organizations.field.label'),
                   value: orgLabel(selected.organization_id),
+                },
+                {
+                  label: t('organizations.field.manufacturerLabel'),
+                  value: orgLabel(selected.manufacturer_id),
                 },
                 {
                   label: t('equipments.columns.type'),
@@ -478,6 +492,17 @@ export default function EquipmentsView() {
           control={form.control}
           render={({ field }) => (
             <OrganizationSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
+            />
+          )}
+        />
+        <Controller
+          name="manufacturer_id"
+          control={form.control}
+          render={({ field }) => (
+            <ManufacturerSelect
               organizations={orgs.organizations}
               value={field.value}
               onChange={(value) => field.onChange(value ?? '')}

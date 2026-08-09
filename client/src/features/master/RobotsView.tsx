@@ -20,13 +20,16 @@ import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabi
 import { normalizeChips } from '../../components/chips';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
+import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
+import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
 
 interface ModelFormValues {
   name: string;
-  manufacturer: string;
+  /** 제조사 = 조직 (ADR-030 Amendment 1) — 자유 문자열이 아니라 명부 참조다. */
+  manufacturer_id: string;
   robot_type: string;
   /** 능력 목록 — Chip + freeSolo Autocomplete (ui_spec §3.1.1: 능력 Chip). */
   capabilities: string[];
@@ -38,7 +41,7 @@ interface ModelFormValues {
 
 const EMPTY_FORM: ModelFormValues = {
   name: '',
-  manufacturer: '',
+  manufacturer_id: '',
   robot_type: '',
   capabilities: [],
   kinematics_model: '',
@@ -73,7 +76,7 @@ export default function RobotsView() {
       z
         .object({
           name: z.string().trim().min(1, t('robots.validation.required')),
-          manufacturer: z.string().trim().min(1, t('robots.validation.required')),
+          manufacturer_id: z.string().trim().min(1, t('robots.validation.required')),
           robot_type: z.string().trim().min(1, t('robots.validation.required')),
           capabilities: z.array(z.string()),
           kinematics_model: z.string(),
@@ -106,6 +109,11 @@ export default function RobotsView() {
     defaultValues: EMPTY_FORM,
   });
 
+  // 제조사는 같은 명부의 두 번째 역할이다 (ADR-030 Amendment 1) — 조직 조회를
+  // 그대로 쓴다. 자유 문자열이던 시절의 텍스트 검색은 콤보 필터가 대신한다.
+  const orgs = useOrganizations();
+  const orgLabel = useOrganizationLabel(orgs.byId);
+
   // 폼이 편집하지 못하는 비문자열 능력 항목은 저장 시 원본을 보존한다(058D 리뷰).
   const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
 
@@ -120,7 +128,7 @@ export default function RobotsView() {
       setOriginalCapabilities(data?.capabilities ?? null);
       form.reset({
         name: data?.name ?? '',
-        manufacturer: data?.manufacturer ?? '',
+        manufacturer_id: data?.manufacturer_id ?? '',
         robot_type: data?.robot_type ?? '',
         capabilities: asStringArray(data?.capabilities),
         kinematics_model: data?.kinematics_model ?? '',
@@ -172,7 +180,7 @@ export default function RobotsView() {
   const onSubmit = form.handleSubmit(async (values) => {
     const body: UpsertRobotModel = {
       name: values.name,
-      manufacturer: values.manufacturer,
+      manufacturer_id: values.manufacturer_id,
       robot_type: values.robot_type,
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       capability_params: values.capabilityParamsJson.trim()
@@ -204,11 +212,18 @@ export default function RobotsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('robots.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  size="small"
+                  placeholder={t('robots.filterPlaceholder')}
+                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+                />
+                <ManufacturerFilter
+                  organizations={orgs.organizations}
+                  value={crud.query.filters.manufacturer_id ?? ''}
+                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
+                />
+              </Stack>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
@@ -219,10 +234,13 @@ export default function RobotsView() {
           selectedModel ? (
             <MasterDetailShell
               title={selectedModel.name}
-              subtitle={`${selectedModel.manufacturer} · ${selectedModel.robot_type}`}
+              subtitle={`${orgLabel(selectedModel.manufacturer_id)} · ${selectedModel.robot_type}`}
               onEdit={canWrite ? () => void edit.openEdit(selectedModel.id) : undefined}
               attributes={[
-                { label: t('robots.detail.manufacturer'), value: selectedModel.manufacturer },
+                {
+                  label: t('organizations.field.manufacturerLabel'),
+                  value: orgLabel(selectedModel.manufacturer_id),
+                },
                 { label: t('robots.detail.type'), value: selectedModel.robot_type },
                 { label: t('robots.detail.kinematics'), value: selectedModel.kinematics_model },
                 {
@@ -275,14 +293,14 @@ export default function RobotsView() {
         />
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <Controller
-            name="manufacturer"
+            name="manufacturer_id"
             control={form.control}
             render={({ field, fieldState }) => (
-              <TextField
-                {...field}
-                label={t('robots.form.manufacturer')}
+              <ManufacturerSelect
+                organizations={orgs.organizations}
+                value={field.value}
+                onChange={(next) => field.onChange(next ?? '')}
                 required
-                fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
               />

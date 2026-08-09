@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, request as playwrightRequest, test as setup } from '@playwright/test';
 import { apiToken } from './helpers';
-import { DEMO, DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
+import { DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
  * 고정 데모 시드 (#115, 이월 A9).
@@ -89,7 +89,8 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
 
   const modelId = await ensure(api, token, 'robot-models', 'name', SEED.robotModel, {
     name: SEED.robotModel,
-    manufacturer: `${DEMO}Probe Robotics`,
+    // 제조사 = 조직 참조 (ADR-030 Amendment 1) — 시드 조직이 제조사 역할도 맡는다.
+    manufacturer_id: organizationId,
     robot_type: 'AMR',
   });
   await ensure(api, token, 'robot-instances', 'serial_number', SEED.robotSerial, {
