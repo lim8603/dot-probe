@@ -101,9 +101,12 @@ TASK-083 의 staleness/deadman → NEUTRAL fail-safe 는 ①/③ 무관하게 �
 
 ### 배경
 
+초안의 `deadman: bool` 단일 게이트는 현장 안전 모델을 표현하지 못한다(Human 현장 경험). 실제 수동조작은
+**주행과 어태치먼트가 각자 다른 hold-to-run 버튼**을 쥐고 **동시에 눌리지 않는다**:
 
-- **어태치먼트(Lift/Grip)** — `선행 유닛 모듈:132/453`: `R1 누름` → `Y→LiftUp / A→LiftDown / X→Grip / B→Release`.
-- **인터록**: 포트 노드에서 카세트 적재 시 "Lift Up 완료 + Gripper grip 확인" 전 이동 금지(Speed/Omega=0 + 경고), grip 상태에서 Lift 제어 차단 등.
+- **주행(Drive)** — `L1(PAD_LEFT_SHOULDER) 누름 AND NOT R1(PAD_RIGHT_SHOULDER)` → `ThumbLY→Speed`, `-ThumbRX→Omega`.
+- **어태치먼트(Lift/Grip)** — `R1 누름` → `Y→LiftUp / A→LiftDown / X→Grip / B→Release`.
+- **인터록**: 포트 노드에서 적재물이 실린 상태에서는 "Lift Up 완료 + Gripper grip 확인" 전 이동 금지(Speed/Omega=0 + 경고), grip 상태에서 Lift 제어 차단 등.
 
 즉 **2-모드 상호배타(modal)**: 주행과 어태치먼트는 각자 hold-to-run enable 버튼(L1/R1)을 가지며 **동시 불가**.
 
