@@ -633,7 +633,7 @@ use probe_proto::order::{
 use tonic::{Request, Response, Status};
 
 use crate::mission::MissionState;
-use probe_fleet_interface::RobotOperatingMode;
+use probe_fleet_interface::RobotRunState;
 
 /// Map a domain mission state to the proto enum.
 fn proto_mission_state(state: MissionState) -> i32 {
@@ -659,11 +659,14 @@ fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
             map_id: None,
         }),
         battery_soc: s.health.battery * 100.0,
+        // The proto field is named for the mode and now carries it (TASK-166).
+        // It used to carry the conflated value, so `Idle`/`Navigating` appeared
+        // here where a mode belonged.
         operating_mode: format!("{:?}", s.mode),
         current_task_id: s.current_task.map(|t| t.to_string()).unwrap_or_default(),
         driving: matches!(
-            s.mode,
-            RobotOperatingMode::Navigating | RobotOperatingMode::Working
+            s.run_state,
+            RobotRunState::Navigating | RobotRunState::Avoiding
         ),
     }
 }

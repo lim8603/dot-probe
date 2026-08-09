@@ -222,7 +222,7 @@ mod tests {
 
     use probe_event::ProbeEvent;
     use probe_fleet_interface::{
-        AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotOperatingMode,
+        AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
         RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
     };
     use probe_router_astar::AstarRouter;
@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn idle_state(robot_id: Uuid) -> RobotStateUpdated {
-        RobotStateUpdated::new(robot_id, 0.0, 0.0, 0.0, RobotOperatingMode::Idle)
+        RobotStateUpdated::new(robot_id, 0.0, 0.0, 0.0, RobotRunState::Idle)
     }
 
     fn one_nav_mission() -> (Mission, Uuid) {

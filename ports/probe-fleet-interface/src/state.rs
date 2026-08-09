@@ -5,19 +5,103 @@ use crate::types::CapabilityId;
 
 // ── RobotOperatingMode ──────────────────────────────────────────────────
 
-/// Operating mode of a robot (`domain_model` §3.5).
+/// A robot's operating mode — **set by a person turning a physical key; software
+/// only reads it** (`domain_model` §3.5, TASK-166).
+///
+/// The vocabulary is not ours. ISO 3691-4 (driverless industrial trucks, which
+/// names AMRs explicitly) defines `automatic` / `manual` / `maintenance`, and
+/// IEC 60204-1 §9.2.3.5 requires the mode selector to be **lockable in each
+/// position** with **each position corresponding to exactly one mode**. That is
+/// why this axis is exclusive and why we cannot write to it — there is no
+/// "switch it back to automatic" for us to build. Survey:
+/// `docs/safety/machine_safety_requirements.md`.
+///
+/// Until TASK-166 this enum's name promised one axis and its values carried
+/// three (mode, run state, fault). The run-state values moved to
+/// [`RobotRunState`] and the fault values to [`RobotFault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotOperatingMode {
+    /// Not reported yet. **Not automatic** — "I don't know" must never
+    /// impersonate "it is automatic", the same reason `localized` defaults the
+    /// way it does. This is the default so a silent producer cannot open work
+    /// assignment by omission.
+    #[default]
+    Unknown,
+    /// Automatic. The **only** value that opens work assignment.
+    Automatic,
+    /// Semi-automatic (hybrid) — moves autonomously but around human
+    /// confirmation. ISO 3691-4:2023 covers hybrid trucks and VDA5050 reports it
+    /// as `SEMIAUTOMATIC`. Deliberately **not** folded into
+    /// [`Automatic`](Self::Automatic): folding is what this Task fixes.
+    SemiAutomatic,
+    /// Manual — *"all operations under the control of an operator"* (ISO 3691-4).
+    /// Personnel detection may be overridden in this mode, so a person can be
+    /// standing next to the robot with the guards off.
+    Manual,
+    /// Maintenance — *"manual operation of truck functions for maintenance
+    /// reasons"* (ISO 3691-4). **This is not a fault**; reporting it as one sends
+    /// someone to repair a machine that is already being serviced.
+    Maintenance,
+}
+
+impl RobotOperatingMode {
+    /// Whether the robot is under automatic control.
+    ///
+    /// The work-assignment rule is a single positive test rather than a list of
+    /// modes to exclude, so a variant added to this `#[non_exhaustive]` enum
+    /// lands on the safe side without anyone remembering to update a filter.
+    #[must_use]
+    pub const fn is_automatic(self) -> bool {
+        matches!(self, Self::Automatic)
+    }
+}
+
+// ── RobotRunState ───────────────────────────────────────────────────────
+
+/// What a robot is doing right now — the Fleet assigns it, the robot performs it.
+///
+/// Independent of [`RobotOperatingMode`]: the key turns mid-task, so *"manual
+/// while holding a task"* is a real state (Master, ADR-048 ⑥). One field cannot
+/// name it, which is why these are two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RobotRunState {
     #[default]
     Initializing,
     Idle,
     Navigating,
     Working,
     Avoiding,
-    ManualControl,
-    EmergencyStop,
+    /// Held by an interrupt or by the vehicle's own pause flag.
+    ///
+    /// **Paused is a run state, not a mode.** Collapsing a paused robot to
+    /// [`Idle`](Self::Idle) — as the VDA5050 mapper did before TASK-166 — hides
+    /// the mode it was paused in, and an idle-looking robot is an assignable one.
+    Paused,
+}
+
+// ── RobotFault ──────────────────────────────────────────────────────────
+
+/// An abnormality the robot reports.
+///
+/// Separate from [`RobotOperatingMode`] because a maintenance key is not a
+/// failure and an emergency stop is not a mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RobotFault {
+    #[default]
+    None,
     Fault,
+    EmergencyStop,
+}
+
+impl RobotFault {
+    /// Whether the robot reports no abnormality.
+    #[must_use]
+    pub const fn is_clear(self) -> bool {
+        matches!(self, Self::None)
+    }
 }
 
 // ── RobotStateUpdated ───────────────────────────────────────────────────
@@ -52,7 +136,18 @@ pub struct RobotStateUpdated {
     /// `true`, which is what [`RobotStateUpdated::new`] sets.
     #[serde(default = "localized_default")]
     pub localized: bool,
+    /// Operating mode — what the physical key says (TASK-166).
+    ///
+    /// Defaults to [`RobotOperatingMode::Unknown`] when absent, because a payload
+    /// that never mentioned the mode did not claim the robot was automatic.
+    #[serde(default)]
     pub mode: RobotOperatingMode,
+    /// What the robot is doing.
+    #[serde(default)]
+    pub run_state: RobotRunState,
+    /// Reported abnormality, if any.
+    #[serde(default)]
+    pub fault: RobotFault,
     /// Active capabilities at this moment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_capabilities: Vec<CapabilityId>,
@@ -71,10 +166,15 @@ const fn localized_default() -> bool {
 }
 
 impl RobotStateUpdated {
-    /// A report whose pose is localized. Adapters that cannot resolve their
-    /// pose yet should clear [`localized`](Self::localized) afterwards.
+    /// A healthy report from an automatic robot at a localized pose.
+    ///
+    /// The constructor asserts a normal robot — the same optimism it already
+    /// applies to `localized` and a full battery. Adapters reporting anything
+    /// else set [`mode`](Self::mode) / [`fault`](Self::fault) explicitly
+    /// afterwards; the *serde* default is [`RobotOperatingMode::Unknown`], which
+    /// is the conservative reading for a payload that stayed silent.
     #[must_use]
-    pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, mode: RobotOperatingMode) -> Self {
+    pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, run_state: RobotRunState) -> Self {
         debug_assert!(
             (0.0..=1.0).contains(&1.0),
             "battery default is always valid"
@@ -87,7 +187,9 @@ impl RobotStateUpdated {
             velocity: 0.0,
             battery: 1.0,
             localized: true,
-            mode,
+            mode: RobotOperatingMode::Automatic,
+            run_state,
+            fault: RobotFault::None,
             active_capabilities: Vec::new(),
             extra: None,
         }
@@ -206,20 +308,65 @@ mod tests {
     #[test]
     fn operating_mode_serde_roundtrip() {
         let modes = [
-            RobotOperatingMode::Initializing,
-            RobotOperatingMode::Idle,
-            RobotOperatingMode::Navigating,
-            RobotOperatingMode::Working,
-            RobotOperatingMode::Avoiding,
-            RobotOperatingMode::ManualControl,
-            RobotOperatingMode::EmergencyStop,
-            RobotOperatingMode::Fault,
+            RobotOperatingMode::Unknown,
+            RobotOperatingMode::Automatic,
+            RobotOperatingMode::SemiAutomatic,
+            RobotOperatingMode::Manual,
+            RobotOperatingMode::Maintenance,
         ];
         for mode in &modes {
             let json = serde_json::to_string(mode).unwrap();
             let parsed: RobotOperatingMode = serde_json::from_str(&json).unwrap();
             assert_eq!(&parsed, mode);
         }
+    }
+
+    #[test]
+    fn run_state_and_fault_serde_roundtrip() {
+        for run_state in &[
+            RobotRunState::Initializing,
+            RobotRunState::Idle,
+            RobotRunState::Navigating,
+            RobotRunState::Working,
+            RobotRunState::Avoiding,
+            RobotRunState::Paused,
+        ] {
+            let json = serde_json::to_string(run_state).unwrap();
+            let parsed: RobotRunState = serde_json::from_str(&json).unwrap();
+            assert_eq!(&parsed, run_state);
+        }
+        for fault in &[
+            RobotFault::None,
+            RobotFault::Fault,
+            RobotFault::EmergencyStop,
+        ] {
+            let json = serde_json::to_string(fault).unwrap();
+            let parsed: RobotFault = serde_json::from_str(&json).unwrap();
+            assert_eq!(&parsed, fault);
+        }
+    }
+
+    /// TASK-166 — only `Automatic` opens work assignment. Written as a positive
+    /// test so a new variant is excluded by default rather than by memory.
+    #[test]
+    fn only_automatic_is_automatic() {
+        assert!(RobotOperatingMode::Automatic.is_automatic());
+        for mode in &[
+            RobotOperatingMode::Unknown,
+            RobotOperatingMode::SemiAutomatic,
+            RobotOperatingMode::Manual,
+            RobotOperatingMode::Maintenance,
+        ] {
+            assert!(!mode.is_automatic(), "{mode:?} must not read as automatic");
+        }
+    }
+
+    /// A silent producer must not be read as an automatic robot — that is the
+    /// difference between "nobody said" and "it is safe to dispatch".
+    #[test]
+    fn unreported_mode_defaults_to_unknown() {
+        assert_eq!(RobotOperatingMode::default(), RobotOperatingMode::Unknown);
+        assert!(!RobotOperatingMode::default().is_automatic());
     }
 
     // RATIONALE: bit-exact sentinel — constructor pass-through of f64 literals
@@ -229,21 +376,30 @@ mod tests {
     #[test]
     fn robot_state_updated_new() {
         let id = Uuid::new_v4();
-        let state = RobotStateUpdated::new(id, 1.0, 2.0, 0.5, RobotOperatingMode::Idle);
+        let state = RobotStateUpdated::new(id, 1.0, 2.0, 0.5, RobotRunState::Idle);
         assert_eq!(state.robot_id, id);
         assert_eq!(state.x, 1.0);
         assert_eq!(state.y, 2.0);
         assert_eq!(state.theta, 0.5);
         assert_eq!(state.velocity, 0.0);
         assert_eq!(state.battery, 1.0);
-        assert_eq!(state.mode, RobotOperatingMode::Idle);
+        assert_eq!(state.run_state, RobotRunState::Idle);
+    }
+
+    /// The constructor asserts a normal robot: automatic key, no fault. Anything
+    /// else is set explicitly by the adapter that observed it.
+    #[test]
+    fn robot_state_updated_new_is_automatic_and_clear() {
+        let state = RobotStateUpdated::new(Uuid::nil(), 0.0, 0.0, 0.0, RobotRunState::Idle);
+        assert_eq!(state.mode, RobotOperatingMode::Automatic);
+        assert!(state.fault.is_clear());
     }
 
     /// 이월 A4-a — the constructor asserts a pose, so it is localized. Adapters
     /// that cannot resolve one clear the flag explicitly.
     #[test]
     fn robot_state_updated_new_is_localized() {
-        let state = RobotStateUpdated::new(Uuid::nil(), 0.0, 0.0, 0.0, RobotOperatingMode::Idle);
+        let state = RobotStateUpdated::new(Uuid::nil(), 0.0, 0.0, 0.0, RobotRunState::Idle);
         assert!(state.localized);
     }
 
@@ -252,24 +408,35 @@ mod tests {
     #[test]
     fn missing_localized_deserializes_as_localized() {
         let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",
-            "x":1.0,"y":2.0,"theta":0.0,"velocity":0.0,"battery":1.0,"mode":"Idle"}"#;
+            "x":1.0,"y":2.0,"theta":0.0,"velocity":0.0,"battery":1.0,"run_state":"Idle"}"#;
         let parsed: RobotStateUpdated = serde_json::from_str(json).unwrap();
         assert!(parsed.localized);
     }
 
+    /// TASK-166 — a payload that omits the mode reads back as `Unknown`, and an
+    /// omitted fault as clear. The asymmetry is deliberate: silence about the key
+    /// is not a claim, but silence about a fault is (a robot in trouble says so).
+    #[test]
+    fn missing_mode_deserializes_as_unknown() {
+        let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",
+            "x":0.0,"y":0.0,"theta":0.0,"velocity":0.0,"battery":1.0,"run_state":"Idle"}"#;
+        let parsed: RobotStateUpdated = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.mode, RobotOperatingMode::Unknown);
+        assert!(parsed.fault.is_clear());
+    }
+
     #[test]
     fn robot_state_updated_serde_roundtrip() {
-        let state = RobotStateUpdated::new(
-            Uuid::new_v4(),
-            10.0,
-            20.0,
-            1.57,
-            RobotOperatingMode::Navigating,
-        );
+        let mut state =
+            RobotStateUpdated::new(Uuid::new_v4(), 10.0, 20.0, 1.57, RobotRunState::Navigating);
+        state.mode = RobotOperatingMode::Manual;
+        state.fault = RobotFault::EmergencyStop;
         let json = serde_json::to_string(&state).unwrap();
         let parsed: RobotStateUpdated = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.robot_id, state.robot_id);
-        assert_eq!(parsed.mode, RobotOperatingMode::Navigating);
+        assert_eq!(parsed.run_state, RobotRunState::Navigating);
+        assert_eq!(parsed.mode, RobotOperatingMode::Manual);
+        assert_eq!(parsed.fault, RobotFault::EmergencyStop);
     }
 
     #[test]

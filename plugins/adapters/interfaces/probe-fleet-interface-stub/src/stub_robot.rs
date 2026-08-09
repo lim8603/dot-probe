@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use probe_clock::SeededRng;
-use probe_fleet_interface::state::RobotOperatingMode;
+use probe_fleet_interface::state::{RobotFault, RobotRunState};
 use probe_fleet_interface::types::{Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
@@ -46,7 +46,11 @@ pub struct StubRobot {
 
     // Runtime
     pub(crate) battery: f64,
-    pub(crate) mode: RobotOperatingMode,
+    /// What this robot is doing. **Not its operating mode** — a simulated robot
+    /// has no physical key, so it is always automatic (TASK-166).
+    pub(crate) run_state: RobotRunState,
+    /// Reported abnormality — set by an emergency stop and sticky afterwards.
+    pub(crate) fault: RobotFault,
     pub(crate) current_task: Option<ActiveTask>,
     pub(crate) pending_events: Vec<SimEvent>,
 }
@@ -95,7 +99,8 @@ impl StubRobot {
             battery_drain_per_ms: config.battery_drain_per_ms,
             charge_rate_per_ms: config.charge_rate_per_ms,
             battery: config.initial_battery.clamp(0.0, 1.0),
-            mode: RobotOperatingMode::Idle,
+            run_state: RobotRunState::Idle,
+            fault: RobotFault::None,
             current_task: None,
             pending_events: Vec::new(),
         }
@@ -103,7 +108,10 @@ impl StubRobot {
 
     /// Accept a dispatched task. Returns `false` if already busy.
     pub fn accept_task(&mut self, task: &TaskSpec) -> bool {
-        if self.current_task.is_some() || self.mode == RobotOperatingMode::EmergencyStop {
+        // TASK-166: refuse unless the robot is normal — a task in hand or any
+        // reported fault closes the door. Stated positively so a new fault
+        // variant does not need to be remembered here.
+        if self.current_task.is_some() || !self.fault.is_clear() {
             return false;
         }
 
@@ -124,10 +132,10 @@ impl StubRobot {
             waypoints,
             elapsed_ms: 0,
         });
-        self.mode = if task.task_type == "navigate" {
-            RobotOperatingMode::Navigating
+        self.run_state = if task.task_type == "navigate" {
+            RobotRunState::Navigating
         } else {
-            RobotOperatingMode::Working
+            RobotRunState::Working
         };
         self.pending_events.push(SimEvent::TaskStarted {
             task_id: task.task_id,
@@ -139,29 +147,35 @@ impl StubRobot {
     pub fn handle_interrupt(&mut self, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::Pause => {
-                if self.mode == RobotOperatingMode::Navigating
-                    || self.mode == RobotOperatingMode::Working
+                if self.run_state == RobotRunState::Navigating
+                    || self.run_state == RobotRunState::Working
                 {
                     self.velocity = 0.0;
-                    self.mode = RobotOperatingMode::Idle;
+                    // `Paused`, not `Idle` (TASK-166): a held robot still owns its
+                    // task, and folding the two makes "standing still because it
+                    // was told to" look like "standing still with nothing to do".
+                    self.run_state = RobotRunState::Paused;
                 }
             }
             Interrupt::Resume => {
-                if self.current_task.is_some() && self.mode == RobotOperatingMode::Idle {
+                if self.current_task.is_some() && self.run_state == RobotRunState::Paused {
                     let task_type = self
                         .current_task
                         .as_ref()
                         .map_or("work", |t| t.task_type.as_str());
-                    self.mode = if task_type == "navigate" {
-                        RobotOperatingMode::Navigating
+                    self.run_state = if task_type == "navigate" {
+                        RobotRunState::Navigating
                     } else {
-                        RobotOperatingMode::Working
+                        RobotRunState::Working
                     };
                 }
             }
             Interrupt::EmergencyStop => {
                 self.velocity = 0.0;
-                self.mode = RobotOperatingMode::EmergencyStop;
+                // An emergency stop is a fault, not a mode and not a run state
+                // (TASK-166). The robot stops doing anything and says why.
+                self.fault = RobotFault::EmergencyStop;
+                self.run_state = RobotRunState::Idle;
                 if let Some(task) = self.current_task.take() {
                     self.pending_events.push(SimEvent::TaskFailed {
                         task_id: task.task_id,
@@ -176,7 +190,7 @@ impl StubRobot {
                     let tid = task.task_id;
                     self.current_task = None;
                     self.velocity = 0.0;
-                    self.mode = RobotOperatingMode::Idle;
+                    self.run_state = RobotRunState::Idle;
                     self.pending_events.push(SimEvent::TaskFailed {
                         task_id: tid,
                         error: "cancelled".into(),
@@ -188,10 +202,10 @@ impl StubRobot {
             // instead (fail-safe, same posture as Pause).
             _ => {
                 self.velocity = 0.0;
-                if self.mode == RobotOperatingMode::Navigating
-                    || self.mode == RobotOperatingMode::Working
+                if self.run_state == RobotRunState::Navigating
+                    || self.run_state == RobotRunState::Working
                 {
-                    self.mode = RobotOperatingMode::Idle;
+                    self.run_state = RobotRunState::Paused;
                 }
             }
         }
@@ -219,12 +233,12 @@ impl StubRobot {
             self.battery = (self.battery - self.battery_drain_per_ms * delta_ms as f64).max(0.0);
         }
 
-        match self.mode {
-            RobotOperatingMode::Navigating => self.tick_navigate(delta_ms),
+        match self.run_state {
+            RobotRunState::Navigating => self.tick_navigate(delta_ms),
             // A `"charge"` task stays parked at the dock and never self-completes:
             // the fleet energy policy stops it (CancelTask) once `SoC` hits target.
-            RobotOperatingMode::Working if charging => self.tick_charge(delta_ms),
-            RobotOperatingMode::Working => self.tick_work(delta_ms),
+            RobotRunState::Working if charging => self.tick_charge(delta_ms),
+            RobotRunState::Working => self.tick_work(delta_ms),
             _ => {
                 self.velocity = 0.0;
             }
@@ -286,7 +300,7 @@ impl StubRobot {
             self.velocity = 0.0;
             let task_id = task.task_id;
             self.current_task = None;
-            self.mode = RobotOperatingMode::Idle;
+            self.run_state = RobotRunState::Idle;
             self.pending_events
                 .push(SimEvent::TaskCompleted { task_id });
         } else {
@@ -322,7 +336,7 @@ impl StubRobot {
         if task.elapsed_ms >= work_duration_ms {
             let task_id = task.task_id;
             self.current_task = None;
-            self.mode = RobotOperatingMode::Idle;
+            self.run_state = RobotRunState::Idle;
             self.pending_events
                 .push(SimEvent::TaskCompleted { task_id });
         } else {
@@ -420,7 +434,7 @@ mod tests {
     #[test]
     fn initial_state() {
         let robot = make_robot();
-        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert_eq!(robot.run_state, RobotRunState::Idle);
         assert_eq!(robot.battery, 1.0);
         assert!(robot.current_task.is_none());
     }
@@ -430,7 +444,7 @@ mod tests {
         let mut robot = make_robot();
         let task = navigate_task(10.0, 0.0);
         assert!(robot.accept_task(&task));
-        assert_eq!(robot.mode, RobotOperatingMode::Navigating);
+        assert_eq!(robot.run_state, RobotRunState::Navigating);
         assert!(robot.current_task.is_some());
     }
 
@@ -464,7 +478,7 @@ mod tests {
             .iter()
             .any(|e| matches!(e, SimEvent::TaskCompleted { .. }));
         assert!(has_completed);
-        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert_eq!(robot.run_state, RobotRunState::Idle);
         assert!(robot.current_task.is_none());
     }
 
@@ -491,7 +505,7 @@ mod tests {
         });
         let charge = TaskSpec::new(Uuid::new_v4(), "charge");
         assert!(robot.accept_task(&charge));
-        assert_eq!(robot.mode, RobotOperatingMode::Working);
+        assert_eq!(robot.run_state, RobotRunState::Working);
         let before = robot.battery;
 
         // Many ticks: battery climbs (toward the 1.0 cap) but the task never
@@ -505,7 +519,7 @@ mod tests {
             robot.current_task.is_some(),
             "charge task must not self-complete"
         );
-        assert_eq!(robot.mode, RobotOperatingMode::Working);
+        assert_eq!(robot.run_state, RobotRunState::Working);
     }
 
     // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
@@ -521,13 +535,20 @@ mod tests {
         let x_before = robot.x;
 
         robot.handle_interrupt(&Interrupt::Pause);
-        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        // TASK-166 — a held robot is `Paused`, not `Idle`. It still owns its task,
+        // and the two must stay distinguishable: an idle-looking robot is one the
+        // Fleet may assign work to.
+        assert_eq!(robot.run_state, RobotRunState::Paused);
+        assert!(
+            robot.current_task.is_some(),
+            "the task is held, not dropped"
+        );
 
         robot.tick(500);
         assert_eq!(robot.x, x_before, "should not move while paused");
 
         robot.handle_interrupt(&Interrupt::Resume);
-        assert_eq!(robot.mode, RobotOperatingMode::Navigating);
+        assert_eq!(robot.run_state, RobotRunState::Navigating);
         robot.tick(500);
         assert!(robot.x > x_before, "should move after resume");
     }
@@ -540,7 +561,10 @@ mod tests {
         robot.drain_events();
 
         robot.handle_interrupt(&Interrupt::EmergencyStop);
-        assert_eq!(robot.mode, RobotOperatingMode::EmergencyStop);
+        // TASK-166 — an emergency stop is a fault, and the robot stops doing
+        // anything. Two axes, two assertions.
+        assert_eq!(robot.fault, RobotFault::EmergencyStop);
+        assert_eq!(robot.run_state, RobotRunState::Idle);
         assert!(robot.current_task.is_none());
 
         let events = robot.drain_events();
@@ -559,7 +583,7 @@ mod tests {
         robot.drain_events();
 
         robot.handle_interrupt(&Interrupt::CancelTask { task_id });
-        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert_eq!(robot.run_state, RobotRunState::Idle);
         assert!(robot.current_task.is_none());
 
         let events = robot.drain_events();
@@ -586,7 +610,7 @@ mod tests {
         let mut robot = make_robot();
         let task = TaskSpec::new(Uuid::new_v4(), "dock");
         robot.accept_task(&task);
-        assert_eq!(robot.mode, RobotOperatingMode::Working);
+        assert_eq!(robot.run_state, RobotRunState::Working);
         robot.drain_events();
 
         for _ in 0..50 {
@@ -597,7 +621,7 @@ mod tests {
             .iter()
             .any(|e| matches!(e, SimEvent::TaskCompleted { .. }));
         assert!(has_completed);
-        assert_eq!(robot.mode, RobotOperatingMode::Idle);
+        assert_eq!(robot.run_state, RobotRunState::Idle);
     }
 
     #[test]

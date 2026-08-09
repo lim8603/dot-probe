@@ -1,11 +1,13 @@
-use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::state::{
+    RobotFault, RobotOperatingMode, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+};
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use uuid::Uuid;
 
 use crate::types::{
-    ActionParameter, ActionState, ActionStatus, BlockingType, NodePosition, OperatingMode,
-    Vda5050Action, Vda5050Edge, Vda5050Header, Vda5050InstantActions, Vda5050Node, Vda5050Order,
-    Vda5050State,
+    ActionParameter, ActionState, ActionStatus, BlockingType, ErrorLevel, NodePosition,
+    OperatingMode, Vda5050Action, Vda5050Edge, Vda5050Error, Vda5050Header, Vda5050InstantActions,
+    Vda5050Node, Vda5050Order, Vda5050State,
 };
 
 // ── Probe → VDA5050 ─────────────────────────────────────────────────────
@@ -150,23 +152,46 @@ pub fn interrupt_to_instant_actions(
     }
 }
 
-/// Convert Probe [`RobotOperatingMode`] to VDA5050 [`OperatingMode`] + `driving` flag.
+/// Convert Probe [`RobotOperatingMode`] to the VDA5050 [`OperatingMode`] field.
+///
+/// One axis to one field (TASK-166). Before the split this function received the
+/// conflated eight-value enum and had to guess: `EmergencyStop` came out as
+/// `(Automatic, false)`, so **an emergency-stopped robot went out on the wire as
+/// "automatic and fine"**. The fault axis now travels in `errors`, where the
+/// protocol puts it.
 #[must_use]
-pub fn operating_mode_to_vda5050(mode: RobotOperatingMode) -> (OperatingMode, bool) {
+#[allow(
+    clippy::match_same_arms,
+    reason = "the Maintenance arm is a deliberate mapping and the wildcard is the \
+              conservative fallback for Unknown and future variants; merging them \
+              would erase which is which"
+)]
+pub const fn operating_mode_to_vda5050(mode: RobotOperatingMode) -> OperatingMode {
     match mode {
-        RobotOperatingMode::Navigating | RobotOperatingMode::Avoiding => {
-            (OperatingMode::Automatic, true)
-        }
-        RobotOperatingMode::Idle
-        | RobotOperatingMode::Working
-        | RobotOperatingMode::EmergencyStop => (OperatingMode::Automatic, false),
-        RobotOperatingMode::ManualControl => (OperatingMode::Manual, false),
-        RobotOperatingMode::Fault | RobotOperatingMode::Initializing => {
-            (OperatingMode::Service, false)
-        }
-        // `RobotOperatingMode` is `#[non_exhaustive]` (ADR-019 semver): an
-        // unknown mode maps conservatively — not driving, Service.
-        _ => (OperatingMode::Service, false),
+        RobotOperatingMode::Automatic => OperatingMode::Automatic,
+        RobotOperatingMode::SemiAutomatic => OperatingMode::SemiAutomatic,
+        RobotOperatingMode::Manual => OperatingMode::Manual,
+        // `Service` is the closest VDA5050 value for a maintenance key. `TeachIn`
+        // is the other member of that pair; we do not distinguish them inbound
+        // either, so round-tripping settles on `Service`.
+        RobotOperatingMode::Maintenance => OperatingMode::Service,
+        // `Unknown`, and any variant added to this `#[non_exhaustive]` enum
+        // (ADR-019 semver), map conservatively — never to `Automatic`.
+        _ => OperatingMode::Service,
+    }
+}
+
+/// Convert Probe [`RobotRunState`] to the VDA5050 `driving` + `paused` flags.
+///
+/// The run-state axis is what those two booleans actually carry — VDA5050 has no
+/// field for "idle vs working", only "is it moving" and "is it held".
+#[must_use]
+pub const fn run_state_to_vda5050_flags(run_state: RobotRunState) -> (bool, bool) {
+    match run_state {
+        RobotRunState::Navigating | RobotRunState::Avoiding => (true, false),
+        RobotRunState::Paused => (false, true),
+        // Initializing, Idle, Working — stationary and not held.
+        _ => (false, false),
     }
 }
 
@@ -189,8 +214,6 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         .as_ref()
         .map_or(0.0, |v| (v.vx * v.vx + v.vy * v.vy).sqrt());
 
-    let mode = operating_mode_from_vda5050(state.operating_mode, state.driving, state.paused);
-
     RobotStateUpdated {
         robot_id,
         x,
@@ -199,32 +222,63 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         velocity,
         battery: state.battery_state.state_of_charge / 100.0,
         localized,
-        mode,
+        mode: operating_mode_from_vda5050(state.operating_mode),
+        run_state: run_state_from_vda5050(state.driving, state.paused),
+        fault: fault_from_vda5050(&state.errors),
         active_capabilities: vec![],
         extra: None,
     }
 }
 
-/// Convert VDA5050 operating mode + flags to Probe [`RobotOperatingMode`].
+/// Convert the VDA5050 `operatingMode` field to Probe [`RobotOperatingMode`].
+///
+/// One field to one axis (TASK-166). The flags are **not** read here: before the
+/// split this function took `driving`/`paused` too and `paused: true` returned
+/// early with `Idle` **without looking at the mode at all** — a robot held with
+/// the key turned to manual landed in the ledger as idle, and idle robots get
+/// work assigned to them.
 #[must_use]
-pub fn operating_mode_from_vda5050(
-    mode: OperatingMode,
-    driving: bool,
-    paused: bool,
-) -> RobotOperatingMode {
-    if paused {
-        return RobotOperatingMode::Idle;
-    }
+pub const fn operating_mode_from_vda5050(mode: OperatingMode) -> RobotOperatingMode {
     match mode {
-        OperatingMode::Automatic | OperatingMode::SemiAutomatic => {
-            if driving {
-                RobotOperatingMode::Navigating
-            } else {
-                RobotOperatingMode::Idle
-            }
-        }
-        OperatingMode::Manual => RobotOperatingMode::ManualControl,
-        OperatingMode::Service | OperatingMode::TeachIn => RobotOperatingMode::Fault,
+        OperatingMode::Automatic => RobotOperatingMode::Automatic,
+        OperatingMode::SemiAutomatic => RobotOperatingMode::SemiAutomatic,
+        OperatingMode::Manual => RobotOperatingMode::Manual,
+        // A maintenance key is **not a fault** — ISO 3691-4 defines
+        // `maintenance mode` as manual operation of functions for maintenance
+        // reasons. Reporting it as a fault sends someone to repair a machine that
+        // is already being serviced.
+        OperatingMode::Service | OperatingMode::TeachIn => RobotOperatingMode::Maintenance,
+    }
+}
+
+/// Convert the VDA5050 `driving` + `paused` flags to Probe [`RobotRunState`].
+///
+/// `paused` wins over `driving`: a vehicle that reports both is held mid-drive.
+/// Neither flag distinguishes idle from working, so a stationary robot reads as
+/// [`Idle`](RobotRunState::Idle) — the Fleet knows better from its own task
+/// ledger and does not need the vehicle's opinion.
+#[must_use]
+pub const fn run_state_from_vda5050(driving: bool, paused: bool) -> RobotRunState {
+    if paused {
+        RobotRunState::Paused
+    } else if driving {
+        RobotRunState::Navigating
+    } else {
+        RobotRunState::Idle
+    }
+}
+
+/// Derive Probe [`RobotFault`] from the VDA5050 `errors` list.
+///
+/// VDA5050 carries abnormalities as a **list**, not a state value — which is the
+/// protocol's own reason for keeping this axis separate from the mode. A fatal
+/// entry is a fault; warnings are not.
+#[must_use]
+pub fn fault_from_vda5050(errors: &[Vda5050Error]) -> RobotFault {
+    if errors.iter().any(|e| e.error_level == ErrorLevel::Fatal) {
+        RobotFault::Fault
+    } else {
+        RobotFault::None
     }
 }
 
@@ -257,6 +311,35 @@ mod tests {
 
     fn sample_header() -> Vda5050Header {
         Vda5050Header::new(1, "2026-04-04T12:00:00.000Z", "Test", "SR-001")
+    }
+
+    /// A stationary, localized, automatic AGV with nothing wrong — the baseline
+    /// each mode / run-state / fault test perturbs in exactly one place.
+    fn sample_state() -> Vda5050State {
+        Vda5050State {
+            header: sample_header(),
+            order_id: "ORD-001".into(),
+            order_update_id: 0,
+            last_node_id: None,
+            last_node_sequence_id: None,
+            driving: false,
+            paused: false,
+            operating_mode: OperatingMode::Automatic,
+            agv_position: Some(AgvPosition {
+                x: 0.0,
+                y: 0.0,
+                theta: 0.0,
+                map_id: None,
+                localized: true,
+            }),
+            velocity: None,
+            battery_state: BatteryState {
+                state_of_charge: 100.0,
+                charging: false,
+            },
+            action_states: vec![],
+            errors: vec![],
+        }
     }
 
     // ── Probe → VDA5050 ─────────────────────────────────────────────
@@ -336,26 +419,74 @@ mod tests {
     #[test]
     fn operating_mode_probe_to_vda5050() {
         let cases = [
-            (RobotOperatingMode::Idle, OperatingMode::Automatic, false),
+            (RobotOperatingMode::Automatic, OperatingMode::Automatic),
             (
-                RobotOperatingMode::Navigating,
-                OperatingMode::Automatic,
-                true,
+                RobotOperatingMode::SemiAutomatic,
+                OperatingMode::SemiAutomatic,
             ),
-            (RobotOperatingMode::Working, OperatingMode::Automatic, false),
-            (
-                RobotOperatingMode::ManualControl,
-                OperatingMode::Manual,
-                false,
-            ),
-            (RobotOperatingMode::Fault, OperatingMode::Service, false),
+            (RobotOperatingMode::Manual, OperatingMode::Manual),
+            (RobotOperatingMode::Maintenance, OperatingMode::Service),
+            (RobotOperatingMode::Unknown, OperatingMode::Service),
         ];
-        for (probe_mode, expected_vda, expected_driving) in cases {
-            let (vda_mode, driving) = operating_mode_to_vda5050(probe_mode);
-            assert_eq!(vda_mode, expected_vda, "mode mismatch for {probe_mode:?}");
+        for (probe_mode, expected_vda) in cases {
             assert_eq!(
-                driving, expected_driving,
-                "driving mismatch for {probe_mode:?}"
+                operating_mode_to_vda5050(probe_mode),
+                expected_vda,
+                "mode mismatch for {probe_mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_state_probe_to_vda5050_flags() {
+        assert_eq!(
+            run_state_to_vda5050_flags(RobotRunState::Navigating),
+            (true, false)
+        );
+        assert_eq!(
+            run_state_to_vda5050_flags(RobotRunState::Avoiding),
+            (true, false)
+        );
+        assert_eq!(
+            run_state_to_vda5050_flags(RobotRunState::Paused),
+            (false, true)
+        );
+        for run_state in [
+            RobotRunState::Initializing,
+            RobotRunState::Idle,
+            RobotRunState::Working,
+        ] {
+            assert_eq!(
+                run_state_to_vda5050_flags(run_state),
+                (false, false),
+                "{run_state:?} is stationary and not held"
+            );
+        }
+    }
+
+    /// TASK-166 결함 ⓓ — an emergency-stopped robot used to go out as
+    /// `(Automatic, false)`: **"automatic and fine"**. The mode axis can no longer
+    /// carry a fault, so the only way to state one is `errors`, and `Automatic`
+    /// now means only what it says.
+    #[test]
+    fn a_fault_cannot_be_reported_as_automatic() {
+        // The fault axis is not an input to the mode mapping at all — there is no
+        // signature through which an emergency stop could become `Automatic`.
+        assert_eq!(
+            operating_mode_to_vda5050(RobotOperatingMode::Manual),
+            OperatingMode::Manual
+        );
+        // And nothing outside `Automatic`/`SemiAutomatic` maps to an automatic
+        // wire value.
+        for mode in [
+            RobotOperatingMode::Unknown,
+            RobotOperatingMode::Manual,
+            RobotOperatingMode::Maintenance,
+        ] {
+            assert_ne!(
+                operating_mode_to_vda5050(mode),
+                OperatingMode::Automatic,
+                "{mode:?} must not go out as automatic"
             );
         }
     }
@@ -363,25 +494,82 @@ mod tests {
     #[test]
     fn operating_mode_vda5050_to_probe() {
         assert_eq!(
-            operating_mode_from_vda5050(OperatingMode::Automatic, true, false),
-            RobotOperatingMode::Navigating,
+            operating_mode_from_vda5050(OperatingMode::Automatic),
+            RobotOperatingMode::Automatic,
         );
         assert_eq!(
-            operating_mode_from_vda5050(OperatingMode::Automatic, false, false),
-            RobotOperatingMode::Idle,
+            operating_mode_from_vda5050(OperatingMode::SemiAutomatic),
+            RobotOperatingMode::SemiAutomatic,
         );
         assert_eq!(
-            operating_mode_from_vda5050(OperatingMode::Manual, false, false),
-            RobotOperatingMode::ManualControl,
+            operating_mode_from_vda5050(OperatingMode::Manual),
+            RobotOperatingMode::Manual,
+        );
+    }
+
+    /// TASK-166 결함 ⓑ — ISO 3691-4 defines `maintenance mode` as manual
+    /// operation for maintenance reasons. It is not a fault, and reporting it as
+    /// one sends a person to repair a machine already being serviced.
+    #[test]
+    fn service_key_is_maintenance_not_a_fault() {
+        for mode in [OperatingMode::Service, OperatingMode::TeachIn] {
+            assert_eq!(
+                operating_mode_from_vda5050(mode),
+                RobotOperatingMode::Maintenance,
+                "{mode:?} is a maintenance key"
+            );
+        }
+    }
+
+    /// TASK-166 결함 ⓐ — `paused: true` used to return `Idle` **without reading
+    /// the mode**, so a robot held with the key turned to manual reached the
+    /// ledger as an idle robot. Idle robots get work assigned to them.
+    #[test]
+    fn paused_does_not_erase_the_mode() {
+        let mut state = sample_state();
+        state.operating_mode = OperatingMode::Manual;
+        state.paused = true;
+        state.driving = false;
+
+        let updated = state_to_robot_state_updated(&state, Uuid::nil());
+
+        assert_eq!(updated.mode, RobotOperatingMode::Manual);
+        assert_eq!(updated.run_state, RobotRunState::Paused);
+        assert!(
+            !updated.mode.is_automatic(),
+            "a paused manual robot must not read as automatic"
+        );
+    }
+
+    #[test]
+    fn run_state_vda5050_to_probe() {
+        assert_eq!(
+            run_state_from_vda5050(true, false),
+            RobotRunState::Navigating
+        );
+        assert_eq!(run_state_from_vda5050(false, false), RobotRunState::Idle);
+        // Held mid-drive: `paused` wins.
+        assert_eq!(run_state_from_vda5050(true, true), RobotRunState::Paused);
+    }
+
+    #[test]
+    fn fatal_error_is_a_fault_and_a_warning_is_not() {
+        assert_eq!(fault_from_vda5050(&[]), RobotFault::None);
+        assert_eq!(
+            fault_from_vda5050(&[Vda5050Error {
+                error_type: "lowBattery".into(),
+                error_description: None,
+                error_level: ErrorLevel::Warning,
+            }]),
+            RobotFault::None
         );
         assert_eq!(
-            operating_mode_from_vda5050(OperatingMode::Service, false, false),
-            RobotOperatingMode::Fault,
-        );
-        // Paused overrides everything
-        assert_eq!(
-            operating_mode_from_vda5050(OperatingMode::Automatic, true, true),
-            RobotOperatingMode::Idle,
+            fault_from_vda5050(&[Vda5050Error {
+                error_type: "motorOverheat".into(),
+                error_description: None,
+                error_level: ErrorLevel::Fatal,
+            }]),
+            RobotFault::Fault
         );
     }
 
@@ -430,7 +618,9 @@ mod tests {
         assert_eq!(updated.theta, 1.0);
         assert!((updated.velocity - 1.0).abs() < 1e-10);
         assert!((updated.battery - 0.75).abs() < 1e-10);
-        assert_eq!(updated.mode, RobotOperatingMode::Navigating);
+        assert_eq!(updated.mode, RobotOperatingMode::Automatic);
+        assert_eq!(updated.run_state, RobotRunState::Navigating);
+        assert!(updated.fault.is_clear());
         assert!(updated.localized);
     }
 

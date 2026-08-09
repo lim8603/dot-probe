@@ -25,7 +25,7 @@ use std::time::Duration;
 use probe_charger::{ChargerStatus, StubCharger};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{
-    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotOperatingMode,
+    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
     RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
 };
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
@@ -442,7 +442,7 @@ fn sync_server(graph: RouteGraph, zones: Vec<Zone>) -> FleetServer {
 }
 
 fn idle_at(robot_id: Uuid, x: f64, y: f64, battery: f64) -> RobotStateUpdated {
-    let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotOperatingMode::Idle);
+    let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
     state.set_battery(battery);
     state
 }

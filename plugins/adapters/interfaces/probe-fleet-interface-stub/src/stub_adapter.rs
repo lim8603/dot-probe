@@ -2,7 +2,7 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
-use probe_fleet_interface::state::{RobotOperatingMode, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::state::{RobotFault, RobotRunState, RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use uuid::Uuid;
 
@@ -96,7 +96,8 @@ impl std::fmt::Debug for StubAdapter {
         f.debug_struct("StubAdapter")
             .field("adapter_id", &self.adapter_id)
             .field("robot_id", &self.robot.robot_id)
-            .field("mode", &self.robot.mode)
+            .field("run_state", &self.robot.run_state)
+            .field("fault", &self.robot.fault)
             .finish_non_exhaustive()
     }
 }
@@ -140,10 +141,20 @@ impl StubAdapter {
         self.flush_events();
     }
 
-    /// Current operating mode.
+    /// What the virtual robot is doing right now.
+    ///
+    /// There is no `mode()` accessor: a simulated robot has no physical key, so
+    /// its operating mode is always
+    /// [`Automatic`](probe_fleet_interface::RobotOperatingMode::Automatic) (TASK-166).
     #[must_use]
-    pub fn mode(&self) -> RobotOperatingMode {
-        self.robot.mode
+    pub fn run_state(&self) -> RobotRunState {
+        self.robot.run_state
+    }
+
+    /// Abnormality the virtual robot reports, if any.
+    #[must_use]
+    pub fn fault(&self) -> RobotFault {
+        self.robot.fault
     }
 
     /// Current x position.
@@ -175,8 +186,11 @@ impl StubAdapter {
                         self.robot.x,
                         self.robot.y,
                         self.robot.theta,
-                        self.robot.mode,
+                        self.robot.run_state,
                     );
+                    // `new()` asserts an automatic robot with no fault, which is
+                    // true of a simulated one until it is emergency-stopped.
+                    state.fault = self.robot.fault;
                     // Report the live battery + velocity so the Fleet's digital
                     // twin (and the energy policy's low-`SoC` detection) sees the
                     // real values rather than the `new()` defaults.
@@ -437,7 +451,7 @@ mod tests {
         adapter.tick(100);
 
         adapter.interrupt(&Interrupt::EmergencyStop).unwrap();
-        assert_eq!(adapter.mode(), RobotOperatingMode::EmergencyStop);
+        assert_eq!(adapter.fault(), RobotFault::EmergencyStop);
 
         // Should have TaskFailed event
         let mut events = Vec::new();

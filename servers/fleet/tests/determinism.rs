@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use probe_charger::StubCharger;
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{
-    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotOperatingMode,
+    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
     RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
 };
 use probe_fleet_server::{FleetServer, Mission, MissionSpec, RobotSession, Task, TaskDag};
@@ -200,7 +200,7 @@ impl FleetInterfacePort for ScriptedPort {
 
 impl PortHandles {
     fn state(&self, robot_id: Uuid, x: f64, y: f64, battery: f64) {
-        let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotOperatingMode::Idle);
+        let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
         state.set_battery(battery);
         self.state_tx.send(state).unwrap();
     }

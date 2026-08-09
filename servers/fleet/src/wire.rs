@@ -132,10 +132,17 @@ impl RobotLive {
 
 /// Map a snapshot (+ charge-cycle membership) onto the roster vocabulary.
 ///
-/// Precedence matters: an offline robot's last-known mode is stale, and a
+/// Precedence matters: an offline robot's last-known state is stale, and a
 /// faulted robot that also happens to be docked is a fault first. `Degraded`
 /// (low battery) is deliberately *not* its own status — it stays Ready or
 /// Working, matching [`RobotSnapshot::is_available`].
+///
+/// ⚠ **The operating mode does not appear here yet** (TASK-166 slice ③). Master
+/// placed it at the top of the roster precedence — above a fault, below "not
+/// communicating" — because what an operator needs first is *"this robot is in
+/// someone's hands"*. Assignment already refuses those robots
+/// ([`RobotSnapshot::is_available`]); what is missing is only the word for it on
+/// screen, and the colour rule that carries it is with design.
 fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
     match snapshot.health.grade {
         HealthGrade::Offline => RobotStatus::Offline,
@@ -570,12 +577,22 @@ pub struct RewindWindow {
 mod tests {
     use super::*;
     use probe_event::types::{EventEnvelope, SimTime};
-    use probe_fleet_interface::{RobotOperatingMode, RobotStateUpdated};
+    use probe_fleet_interface::{RobotFault, RobotRunState, RobotStateUpdated};
 
-    fn snapshot(mode: RobotOperatingMode, battery: f64) -> RobotSnapshot {
+    fn snapshot(run_state: RobotRunState, battery: f64) -> RobotSnapshot {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, mode);
+        let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, run_state);
         state.set_battery(battery);
+        snap.apply_state(&state);
+        snap
+    }
+
+    /// The same, with a fault reported.
+    fn faulted_snapshot(battery: f64) -> RobotSnapshot {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, RobotRunState::Idle);
+        state.set_battery(battery);
+        state.fault = RobotFault::Fault;
         snap.apply_state(&state);
         snap
     }
@@ -592,13 +609,13 @@ mod tests {
         let never_reported = RobotSnapshot::initial(Uuid::new_v4());
         assert!(!RobotLive::from_snapshot(&never_reported, None, false).localized);
 
-        let reported = snapshot(RobotOperatingMode::Idle, 0.9);
+        let reported = snapshot(RobotRunState::Idle, 0.9);
         assert!(RobotLive::from_snapshot(&reported, None, false).localized);
     }
 
     #[test]
     fn idle_healthy_robot_is_ready() {
-        let snap = snapshot(RobotOperatingMode::Idle, 0.9);
+        let snap = snapshot(RobotRunState::Idle, 0.9);
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, false).status,
             RobotStatus::Ready
@@ -607,7 +624,7 @@ mod tests {
 
     #[test]
     fn robot_with_a_task_is_working() {
-        let mut snap = snapshot(RobotOperatingMode::Navigating, 0.9);
+        let mut snap = snapshot(RobotRunState::Navigating, 0.9);
         snap.current_task = Some(Uuid::new_v4());
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, false).status,
@@ -619,7 +636,7 @@ mod tests {
     /// otherwise a docking robot reads as ordinary work in the roster.
     #[test]
     fn charging_wins_over_its_own_nav_task() {
-        let mut snap = snapshot(RobotOperatingMode::Navigating, 0.2);
+        let mut snap = snapshot(RobotRunState::Navigating, 0.2);
         snap.current_task = Some(Uuid::new_v4());
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, true).status,
@@ -630,7 +647,7 @@ mod tests {
     /// A faulted robot that is also docked is a fault first.
     #[test]
     fn fault_wins_over_charging() {
-        let snap = snapshot(RobotOperatingMode::Fault, 0.5);
+        let snap = faulted_snapshot(0.5);
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, true).status,
             RobotStatus::Fault
@@ -641,7 +658,7 @@ mod tests {
     /// allocatable, so the operator sees 준비.
     #[test]
     fn degraded_battery_still_reads_ready() {
-        let snap = snapshot(RobotOperatingMode::Idle, 0.05);
+        let snap = snapshot(RobotRunState::Idle, 0.05);
         let live = RobotLive::from_snapshot(&snap, None, false);
         assert_eq!(live.health, "Degraded");
         assert_eq!(live.status, RobotStatus::Ready);
@@ -658,7 +675,7 @@ mod tests {
 
     #[test]
     fn serial_number_rides_along_for_the_master_data_join() {
-        let snap = snapshot(RobotOperatingMode::Idle, 0.9);
+        let snap = snapshot(RobotRunState::Idle, 0.9);
         let live = RobotLive::from_snapshot(&snap, Some("AMR-001".to_string()), false);
         assert_eq!(live.serial_number.as_deref(), Some("AMR-001"));
     }

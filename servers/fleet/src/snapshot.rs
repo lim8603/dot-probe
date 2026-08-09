@@ -1,6 +1,6 @@
 //! The Fleet's digital-twin view of a robot (ADR-015 §2).
 
-use probe_fleet_interface::{RobotOperatingMode, RobotStateUpdated};
+use probe_fleet_interface::{RobotFault, RobotOperatingMode, RobotRunState, RobotStateUpdated};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,8 +25,15 @@ pub struct RobotSnapshot {
     pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
-    /// Reported operating mode.
+    /// Reported operating mode — what the physical key says (TASK-166).
+    ///
+    /// Software cannot change this; the selector is lockable by IEC 60204-1
+    /// §9.2.3.5. It is the first thing [`is_available`](Self::is_available) reads.
     pub mode: RobotOperatingMode,
+    /// What the robot is doing.
+    pub run_state: RobotRunState,
+    /// Reported abnormality.
+    pub fault: RobotFault,
     /// Health, read atomically (RSK-011).
     pub health: RobotHealthSnapshot,
     /// The task this robot is currently executing, if any.
@@ -46,7 +53,11 @@ impl RobotSnapshot {
             // Never reported — not "standing at the origin".
             localized: false,
             velocity: 0.0,
-            mode: RobotOperatingMode::Initializing,
+            // Never reported — we have not been told which way the key is turned,
+            // and "not told" must not read as "automatic" (TASK-166).
+            mode: RobotOperatingMode::Unknown,
+            run_state: RobotRunState::Initializing,
+            fault: RobotFault::None,
             health: RobotHealthSnapshot::offline(),
             current_task: None,
         }
@@ -60,26 +71,51 @@ impl RobotSnapshot {
         self.localized = state.localized;
         self.velocity = state.velocity;
         self.mode = state.mode;
+        self.run_state = state.run_state;
+        self.fault = state.fault;
         self.health = RobotHealthSnapshot {
-            grade: grade_for(state.mode, state.battery),
+            grade: grade_for(state.fault, state.battery),
             battery: state.battery,
         };
     }
 
-    /// Whether this robot can be allocated new work right now: healthy and not
-    /// already executing a task.
+    /// Whether this robot may be assigned work right now.
+    ///
+    /// **Three positive facts, no exception list** (Master, TASK-166): the key is
+    /// on automatic, the robot reports nothing wrong, and its hands are free.
+    /// Every other state simply fails to qualify, so a variant added to either
+    /// `#[non_exhaustive]` axis lands on the safe side without anyone remembering
+    /// to extend a filter.
+    ///
+    /// The stakes are not convenience. ISO 3691-4 permits personnel detection to
+    /// be **overridden in manual and maintenance modes** — a person may be
+    /// standing beside that robot with the guards off, and assigning it work
+    /// drives it at them.
+    ///
+    /// A never-reported robot needs no separate check: its mode is
+    /// [`Unknown`](RobotOperatingMode::Unknown), which is not automatic.
     #[must_use]
     pub fn is_available(&self) -> bool {
-        self.health.can_accept_work() && self.current_task.is_none()
+        self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
     }
 }
 
-/// Map a robot's operating mode and battery to a Fleet health grade.
-fn grade_for(mode: RobotOperatingMode, battery: f64) -> HealthGrade {
-    match mode {
-        RobotOperatingMode::EmergencyStop | RobotOperatingMode::Fault => HealthGrade::Critical,
-        _ if battery < 0.1 => HealthGrade::Degraded,
-        _ => HealthGrade::Nominal,
+/// Map a robot's reported fault and battery to a Fleet health grade.
+///
+/// The mode is **not** an input (TASK-166). Before the split this function took
+/// the conflated enum, and `ManualControl` fell through to `Nominal` — so a robot
+/// under a person's hand read as healthy-and-idle and the Fleet assigned work to
+/// it. Health is now about health; whether we may use the robot is
+/// [`RobotSnapshot::is_available`].
+fn grade_for(fault: RobotFault, battery: f64) -> HealthGrade {
+    if fault.is_clear() {
+        if battery < 0.1 {
+            HealthGrade::Degraded
+        } else {
+            HealthGrade::Nominal
+        }
+    } else {
+        HealthGrade::Critical
     }
 }
 
@@ -87,9 +123,17 @@ fn grade_for(mode: RobotOperatingMode, battery: f64) -> HealthGrade {
 mod tests {
     use super::*;
 
-    fn state(mode: RobotOperatingMode, battery: f64) -> RobotStateUpdated {
-        let mut s = RobotStateUpdated::new(Uuid::new_v4(), 1.0, 2.0, 0.5, mode);
+    /// A normal report: automatic key, no fault, the given run state.
+    fn state(run_state: RobotRunState, battery: f64) -> RobotStateUpdated {
+        let mut s = RobotStateUpdated::new(Uuid::new_v4(), 1.0, 2.0, 0.5, run_state);
         s.set_battery(battery);
+        s
+    }
+
+    /// The same report with the key turned somewhere other than automatic.
+    fn state_in_mode(mode: RobotOperatingMode, battery: f64) -> RobotStateUpdated {
+        let mut s = state(RobotRunState::Idle, battery);
+        s.mode = mode;
         s
     }
 
@@ -112,7 +156,7 @@ mod tests {
     #[test]
     fn reported_state_carries_localization_through() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        let mut report = state(RobotOperatingMode::Idle, 0.9);
+        let mut report = state(RobotRunState::Idle, 0.9);
         report.localized = false;
         snap.apply_state(&report);
         assert!(!snap.localized);
@@ -125,7 +169,7 @@ mod tests {
     #[test]
     fn idle_healthy_robot_is_available() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state(RobotOperatingMode::Idle, 0.9));
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
         assert_eq!(snap.health.grade, HealthGrade::Nominal);
         assert!(snap.is_available());
     }
@@ -133,7 +177,7 @@ mod tests {
     #[test]
     fn busy_robot_is_unavailable() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state(RobotOperatingMode::Idle, 0.9));
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
         snap.current_task = Some(Uuid::new_v4());
         assert!(!snap.is_available());
     }
@@ -141,7 +185,9 @@ mod tests {
     #[test]
     fn fault_robot_is_critical() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state(RobotOperatingMode::Fault, 0.9));
+        let mut report = state(RobotRunState::Idle, 0.9);
+        report.fault = RobotFault::Fault;
+        snap.apply_state(&report);
         assert_eq!(snap.health.grade, HealthGrade::Critical);
         assert!(!snap.is_available());
     }
@@ -149,8 +195,67 @@ mod tests {
     #[test]
     fn low_battery_is_degraded_but_available() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        snap.apply_state(&state(RobotOperatingMode::Idle, 0.05));
+        snap.apply_state(&state(RobotRunState::Idle, 0.05));
         assert_eq!(snap.health.grade, HealthGrade::Degraded);
         assert!(snap.is_available());
+    }
+
+    // ── TASK-166: work assignment reads the mode ────────────────────
+
+    /// 결함 ⓒ — the defect this Task exists for. A robot whose key a person
+    /// turned to manual used to grade `Nominal`, and with no task in hand it was
+    /// assignable: the Fleet would drive a robot someone was holding.
+    ///
+    /// ISO 3691-4 permits personnel detection to be overridden in manual and
+    /// maintenance modes, so the guards may be off around exactly these robots.
+    #[test]
+    fn a_robot_under_human_control_gets_no_work() {
+        for mode in [
+            RobotOperatingMode::Manual,
+            RobotOperatingMode::Maintenance,
+            RobotOperatingMode::SemiAutomatic,
+            RobotOperatingMode::Unknown,
+        ] {
+            let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+            snap.apply_state(&state_in_mode(mode, 0.9));
+            assert!(
+                !snap.is_available(),
+                "{mode:?} must not be assignable — the key is not on automatic"
+            );
+        }
+    }
+
+    /// Positive contrast: the one combination that does qualify still does.
+    /// Without this the negative tests above could pass by refusing everything.
+    #[test]
+    fn an_automatic_idle_robot_still_gets_work() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state_in_mode(RobotOperatingMode::Automatic, 0.9));
+        assert!(snap.is_available());
+    }
+
+    /// A maintenance key is not a fault — the roster must not call it one, or a
+    /// person walks over to repair a machine that is already being serviced
+    /// (ISO 3691-4 `maintenance mode`). It is simply not assignable.
+    #[test]
+    fn maintenance_is_not_a_fault() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state_in_mode(RobotOperatingMode::Maintenance, 0.9));
+        assert_eq!(snap.health.grade, HealthGrade::Nominal);
+        assert!(snap.fault.is_clear());
+        assert!(!snap.is_available());
+    }
+
+    /// The key turns mid-task, so mode and run state move independently — *"manual
+    /// while holding a task"* is a real state (Master, ADR-048 ⑥) and the snapshot
+    /// has to be able to say it.
+    #[test]
+    fn mode_and_run_state_are_independent() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state(RobotRunState::Working, 0.9);
+        report.mode = RobotOperatingMode::Manual;
+        snap.apply_state(&report);
+        assert_eq!(snap.mode, RobotOperatingMode::Manual);
+        assert_eq!(snap.run_state, RobotRunState::Working);
     }
 }
