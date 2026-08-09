@@ -25,22 +25,22 @@ use crate::page::{
 
 const SPEC: ListSpec = ListSpec {
     table: "robot_models",
-    sortable: &[
-        "name",
-        "manufacturer",
-        "robot_type",
-        "created_at",
-        "updated_at",
+    sortable: &["name", "robot_type", "created_at", "updated_at"],
+    // 제조사는 **조직처럼** 거른다 (ADR-030 Amendment 1) — 자유 문자열이던 시절의
+    // 텍스트 검색이 콤보 선택으로 바뀐다. 이름은 `organizations` 가 든다.
+    filter_exact: &[
+        ("robot_type", ExactKind::Text),
+        ("manufacturer_id", ExactKind::Uuid),
     ],
-    filter_exact: &[("robot_type", ExactKind::Text)],
-    filter_like: &["name", "manufacturer"],
+    filter_like: &["name"],
 };
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct RobotModel {
     pub id: Uuid,
     pub name: String,
-    pub manufacturer: String,
+    /// 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
+    pub manufacturer_id: Option<Uuid>,
     pub robot_type: String,
     pub capabilities: Value,
     pub capability_params: Value,
@@ -53,7 +53,7 @@ pub struct RobotModel {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertRobotModel {
     pub name: String,
-    pub manufacturer: String,
+    pub manufacturer_id: Option<Uuid>,
     pub robot_type: String,
     #[serde(default = "empty_array")]
     pub capabilities: Value,
@@ -97,13 +97,13 @@ async fn create(
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotModel>(
         "INSERT INTO robot_models
-            (name, manufacturer, robot_type, capabilities, capability_params,
+            (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *",
     )
     .bind(&body.name)
-    .bind(&body.manufacturer)
+    .bind(body.manufacturer_id)
     .bind(&body.robot_type)
     .bind(&body.capabilities)
     .bind(&body.capability_params)
@@ -124,7 +124,7 @@ async fn update(
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     let row = sqlx::query_as::<_, RobotModel>(
         "UPDATE robot_models SET
-            name = $2, manufacturer = $3, robot_type = $4, capabilities = $5,
+            name = $2, manufacturer_id = $3, robot_type = $4, capabilities = $5,
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
@@ -132,7 +132,7 @@ async fn update(
     )
     .bind(id)
     .bind(&body.name)
-    .bind(&body.manufacturer)
+    .bind(body.manufacturer_id)
     .bind(&body.robot_type)
     .bind(&body.capabilities)
     .bind(&body.capability_params)

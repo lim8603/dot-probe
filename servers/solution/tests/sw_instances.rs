@@ -308,8 +308,7 @@ async fn release_with_live_instance_cannot_be_deleted() {
 /// 로봇 모델·개체를 하나씩 심는다 — 결속 시험의 상대편.
 async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
     let model_id: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, manufacturer, robot_type)
-         VALUES ($1, 'probe', 'amr') RETURNING id",
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
     )
     .bind(name("model"))
     .fetch_one(&fx.pool)
@@ -569,4 +568,174 @@ async fn a_robot_with_installed_software_cannot_be_deleted() {
         .execute(&fx.pool)
         .await
         .expect("the robot is deletable once nothing is installed on it");
+}
+
+/// **조직은 호스트당 한 번이다** (ADR-030 Amendment 1) — 감독자 행이 들고, 같은
+/// 호스트의 다른 설치본은 상속한다. 그리고 상속받는 행이 자기 조직을 들면 거절된다.
+#[tokio::test]
+async fn an_instance_inherits_its_organization_from_the_host_agent() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let agent_artifact = seed_release(&fx, "9.1.0").await;
+    let other_artifact = seed_release(&fx, "9.2.0").await;
+    let org_id = seed_org(&fx).await;
+    let host = name("host");
+
+    // 감독자 행 — 조직을 **직접** 든다.
+    let (status, agent_row) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": agent_artifact,
+            "organization_id": org_id,
+            "host_name": host,
+            "host_kind": "Server",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {agent_row}");
+    let agent_instance_id = agent_row["id"].as_str().expect("id").to_owned();
+
+    // 같은 호스트의 다른 설치본 — 조직 칸을 **비우고** 감독자를 가리킨다.
+    let (status, child) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": other_artifact,
+            "host_name": host,
+            "host_kind": "Server",
+            "agent_instance_id": agent_instance_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {child}");
+    assert!(
+        child["organization_id"].is_null(),
+        "기반 행은 자기 칸이 비어 있어야 한다: {child}"
+    );
+    let child_id = child["id"].as_str().expect("id").to_owned();
+
+    // 목록(뷰)은 **실효값**을 말한다 — 그리고 상속이라고 밝힌다.
+    let (status, listed) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances/{child_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        listed["organization_id"].as_str(),
+        Some(org_id.as_str()),
+        "상속분이 감독자의 조직을 말해야 한다: {listed}"
+    );
+    assert_eq!(listed["organization_inherited"], true, "{listed}");
+
+    // 조직 필터가 상속분까지 데려온다 — *"A고객사에서 도는 소프트웨어"* 가 이것이다.
+    let (status, page) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances?organization_id={org_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert!(
+        ids.contains(&child_id.as_str()),
+        "상속분이 조직 필터에 나와야 한다: {page}"
+    );
+
+    // 양성 대조 — 두 곳에 적으려 하면 거절된다.
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": seed_release(&fx, "9.3.0").await,
+            "organization_id": org_id,
+            "host_name": host,
+            "host_kind": "Server",
+            "agent_instance_id": agent_instance_id,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "상속받는 행이 자기 조직을 들면 안 된다: {refused}"
+    );
+}
+
+/// **감독자를 지우려면 그 호스트의 설치본을 먼저 치운다** — 순서가 반대면 남은
+/// 설치본이 조직을 잃는다.
+#[tokio::test]
+async fn the_host_agent_cannot_be_removed_while_software_still_points_at_it() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let agent_artifact = seed_release(&fx, "8.1.0").await;
+    let other_artifact = seed_release(&fx, "8.2.0").await;
+    let host = name("host");
+
+    let (_, agent_row) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({ "artifact_id": agent_artifact, "host_name": host })),
+    )
+    .await;
+    let agent_instance_id = agent_row["id"].as_str().expect("id").to_owned();
+
+    let (_, child) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/sw-instances",
+        Some(json!({
+            "artifact_id": other_artifact,
+            "host_name": host,
+            "agent_instance_id": agent_instance_id,
+        })),
+    )
+    .await;
+    let child_id = child["id"].as_str().expect("id").to_owned();
+
+    let agent_uuid: uuid::Uuid = agent_instance_id.parse().expect("uuid");
+    let result: Result<_, sqlx::Error> = sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+        .bind(agent_uuid)
+        .execute(&fx.pool)
+        .await;
+    let err = result.expect_err("감독자 삭제는 막혀야 한다");
+    assert_eq!(
+        err.as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("23503"),
+        "foreign key 위반이어야 한다: {err}"
+    );
+
+    // 양성 대조 — 딸린 설치본을 치우면 풀린다.
+    let child_uuid: uuid::Uuid = child_id.parse().expect("uuid");
+    sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+        .bind(child_uuid)
+        .execute(&fx.pool)
+        .await
+        .expect("clear the dependant");
+    sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+        .bind(agent_uuid)
+        .execute(&fx.pool)
+        .await
+        .expect("the agent row is removable once nothing points at it");
 }

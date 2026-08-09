@@ -1,12 +1,17 @@
 //! `organizations` — organization master data (`domain_model.md` §Organization).
 //!
-//! 용도 중립 그룹/식별 라벨. **격리·권한·과금 경계가 아니다** — 어떤 쿼리도 조직으로
-//! 행을 숨기지 않고, 접근 통제는 전적으로 사용자 역할이 한다(ADR-030). 조직 참조는
-//! 오직 **필터링 편의**를 위해 존재한다.
+//! **회사 명부다** (ADR-030 Amendment 1). 한 행이 두 역할로 불린다 —
+//! `organization_id` 는 *"누가 갖고 있나"*(소유자), `manufacturer_id` 는 *"누가
+//! 만들었나"*(제조사). **같은 회사가 둘을 겸할 수 있어** 표가 하나인 것이고, 그래서
+//! 소유자 선택기에서 제조사를 거르지 않는다.
 //!
-//! 스레딩 대상은 현장·고객 데이터 8종이며 벤더 카탈로그(로봇 모델·운반물 모델·SW
-//! 패키지)에는 붙지 않는다. 로봇·운반물는 **개체(instance)** 에만 붙는다.
-//! 상세는 [`REFERENCING_TABLES`].
+//! **격리·권한·과금 경계가 아니다** — 어떤 쿼리도 조직으로 행을 숨기지 않고, 접근
+//! 통제는 전적으로 사용자 역할이 한다(ADR-030 §Decision 1, Amendment 가 뜻만 좁히고
+//! 집행은 그대로 뒀다). 조직 참조는 오직 **필터링 편의**를 위해 존재한다.
+//!
+//! **소유자**는 현장·고객 데이터 9종(개체 층)에 붙고 벤더 카탈로그에는 안 붙는다 —
+//! 로봇·운반물은 **개체(instance)** 에만 붙는다. **제조사**는 반대로 카탈로그 층
+//! 3종(로봇 모델 · 설비 · SW 계열)에 붙는다. 상세는 [`REFERENCING_TABLES`].
 
 use std::collections::HashMap;
 
@@ -35,24 +40,42 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name", "code"],
 };
 
-/// Every table carrying an `organization_id`, with the label the console shows
-/// for it. This list is the single source for both the reference summary and the
-/// delete guard — a new threaded table added in one place and not the other
-/// would make the guard silently incomplete, which is the failure mode that
-/// deletes data behind a "nothing references this" screen.
-const REFERENCING_TABLES: [(&str, &str); 9] = [
-    ("users", "users"),
-    ("maps", "maps"),
-    ("robot_instances", "robot_instances"),
-    ("payload_instances", "payload_instances"),
-    ("equipments", "equipments"),
-    ("work_instruction_packs", "work_instruction_packs"),
-    ("job_templates", "job_templates"),
-    ("solutions", "solutions"),
-    // ADR-046 — 소프트웨어 3층 중 조직이 붙는 것은 설치본뿐이다(패키지·릴리즈는
-    // 벤더 카탈로그라 조직이 없다). 이 행이 있어야 *"이 조직에서 무엇이 도는가"* 가
-    // 통계 카드에 서고, 도는 것이 남은 조직을 지우려는 시도가 막힌다.
-    ("sw_instances", "sw_instances"),
+/// Every reference to an organization — `(table, console label, column)` —
+/// across **both of its roles** (ADR-030 Amendment 1): `organization_id` says
+/// who owns it, `manufacturer_id` says who built it. This list is the single
+/// source for both the reference summary and the delete guard — a new reference
+/// added in one place and not the other would make the guard silently
+/// incomplete, which is the failure mode that deletes data behind a "nothing
+/// references this" screen.
+const REFERENCING_TABLES: [(&str, &str, &str); 12] = [
+    // ── 소유자 (organization_id) ──
+    ("users", "users", "organization_id"),
+    ("maps", "maps", "organization_id"),
+    ("robot_instances", "robot_instances", "organization_id"),
+    ("payload_instances", "payload_instances", "organization_id"),
+    ("equipments", "equipments", "organization_id"),
+    (
+        "work_instruction_packs",
+        "work_instruction_packs",
+        "organization_id",
+    ),
+    ("job_templates", "job_templates", "organization_id"),
+    ("solutions", "solutions", "organization_id"),
+    // ADR-046 — 소프트웨어 3층 중 **소유자**가 붙는 것은 설치본뿐이다. 이 행이 있어야
+    // *"이 조직에서 무엇이 도는가"* 가 통계 카드에 서고, 도는 것이 남은 조직을
+    // 지우려는 시도가 막힌다.
+    ("sw_instances", "sw_instances", "organization_id"),
+    // ── 제조사 (manufacturer_id) — 카탈로그 층 ──
+    //
+    // 같은 명부의 다른 역할이라 `equipments` 가 두 번 나온다. 라벨이 갈라져 있어야
+    // 거부 다이얼로그가 *"소유한 설비 3"* 과 *"만든 설비 12"* 를 따로 말한다.
+    (
+        "robot_models",
+        "robot_models_manufacturer",
+        "manufacturer_id",
+    ),
+    ("equipments", "equipments_manufacturer", "manufacturer_id"),
+    ("sw_packages", "sw_packages_manufacturer", "manufacturer_id"),
 ];
 
 /// The two states a label can be in. `Inactive` means "takes no *new*
@@ -86,11 +109,11 @@ pub struct UpsertOrganization {
 /// How many rows of each threaded entity carry this label.
 ///
 /// Answered only for one organization at a time, never as a column on the list:
-/// per-row counts would run eight aggregates for every row on the page.
+/// per-row counts would run twelve aggregates for every row on the page.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OrganizationReferences {
-    /// `(entity, count)` for all eight threaded tables, zeros included — a
-    /// missing entry would read as "failed to count" rather than "none yet".
+    /// `(entity, count)` for all twelve references — both roles, zeros included.
+    /// A missing entry would read as "failed to count" rather than "none yet".
     pub counts: Vec<ReferenceCount>,
     /// Total across every entity; `0` means the label is safe to delete.
     pub total: i64,
@@ -134,8 +157,8 @@ fn validate_state(state: Option<&str>) -> ApiResult<String> {
 
 /// Count rows carrying `id` in every threaded table.
 ///
-/// Eight aggregates in one round trip rather than eight round trips — the delete
-/// guard runs this on the hot path of a user waiting on a confirm dialog.
+/// Twelve aggregates in one round trip rather than twelve round trips — the
+/// delete guard runs this on the hot path of a user waiting on a confirm dialog.
 async fn reference_counts(
     pool: &sqlx::PgPool,
     id: Uuid,
@@ -144,8 +167,10 @@ async fn reference_counts(
     // caller input — which is the same rule `ListSpec` follows for SQL text.
     let selects: Vec<String> = REFERENCING_TABLES
         .iter()
-        .map(|(table, label)| {
-            format!("SELECT '{label}' AS entity, count(*) AS count FROM {table} WHERE organization_id = $1")
+        .map(|(table, label, column)| {
+            format!(
+                "SELECT '{label}' AS entity, count(*) AS count FROM {table} WHERE {column} = $1"
+            )
         })
         .collect();
     let sql = selects.join(" UNION ALL ");

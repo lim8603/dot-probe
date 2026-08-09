@@ -40,7 +40,6 @@ async fn robot_models_full_lifecycle() {
         "/api/v1/robot-models",
         Some(json!({
             "name": "test-amr",
-            "manufacturer": "probe",
             "robot_type": "AMR",
             "capabilities": ["navigation", "docking"],
             "kinematics_model": "Differential"
@@ -66,7 +65,6 @@ async fn robot_models_full_lifecycle() {
         &format!("/api/v1/robot-models/{id}"),
         Some(json!({
             "name": "test-amr-v2",
-            "manufacturer": "probe",
             "robot_type": "AMR",
             "capabilities": ["navigation"]
         })),
@@ -119,12 +117,12 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": "물류1센터", "code": code, "contact": "김현수 010-0000-0000" })),
+        Some(json!({ "name": format!("물류1센터 {code}"), "code": code, "contact": "김현수 010-0000-0000" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let id = created["id"].as_str().expect("id").to_owned();
-    assert_eq!(created["name"], "물류1센터");
+    assert_eq!(created["name"], format!("물류1센터 {code}"));
     assert_eq!(created["code"], code);
 
     // Get.
@@ -137,7 +135,7 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": "다른 조직", "code": code })),
+        Some(json!({ "name": format!("다른 조직 {code}"), "code": code })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -147,11 +145,11 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "PUT",
         &format!("/api/v1/organizations/{id}"),
-        Some(json!({ "name": "물류1센터(개편)", "notes": "라벨 전용" })),
+        Some(json!({ "name": format!("물류1센터(개편) {code}"), "notes": "라벨 전용" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(updated["name"], "물류1센터(개편)");
+    assert_eq!(updated["name"], format!("물류1센터(개편) {code}"));
     assert_eq!(updated["code"], Value::Null);
     assert_eq!(updated["notes"], "라벨 전용");
 
@@ -178,7 +176,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": "라벨 시험 조직", "code": code })),
+        Some(json!({ "name": format!("라벨 시험 조직 {code}"), "code": code })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {org}");
@@ -209,9 +207,12 @@ async fn organization_state_reference_counts_and_delete_guard() {
     assert_eq!(refs["total"], 0);
     assert_eq!(
         refs["counts"].as_array().expect("counts").len(),
-        // 9 = ADR-030 스레딩 8종 + ADR-046 `sw_instances`(설치본).
-        9,
-        "all threaded entities report, including the empty ones"
+        // 12 = **소유자** 9종(ADR-030 스레딩 8 + ADR-046 설치본) + **제조사** 3종
+        // (로봇 모델 · 설비 · SW 계열, ADR-030 Amendment 1). 한 명부의 두 역할이라
+        // `equipments` 가 두 번 세어진다 — 라벨이 갈라져 있어 거부 다이얼로그가
+        // *"소유한 설비"* 와 *"만든 설비"* 를 따로 말한다.
+        12,
+        "both roles report, including the empty ones"
     );
 
     // Hang one map on the label.
@@ -269,7 +270,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "PUT",
         &format!("/api/v1/organizations/{org_id}"),
-        Some(json!({ "name": "라벨 시험 조직", "state": "Inactive" })),
+        Some(json!({ "name": format!("라벨 시험 조직 {code}"), "state": "Inactive" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {updated}");
@@ -612,7 +613,7 @@ async fn robot_instance_duplicate_serial_is_409() {
         &app,
         "POST",
         "/api/v1/robot-models",
-        Some(json!({ "name": "m", "manufacturer": "probe", "robot_type": "AGV" })),
+        Some(json!({ "name": "m", "robot_type": "AGV" })),
     )
     .await;
     let model_id = model["id"].as_str().unwrap().to_owned();

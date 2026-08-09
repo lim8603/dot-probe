@@ -552,7 +552,6 @@ async fn robot_instance_seed_pose_roundtrip() {
         "/api/v1/robot-models",
         Some(json!({
             "name": "gov-seed-model",
-            "manufacturer": "probe",
             "robot_type": "AMR",
             "capabilities": []
         })),

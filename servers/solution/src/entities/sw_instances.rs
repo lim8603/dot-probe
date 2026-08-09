@@ -13,7 +13,10 @@
 //! 주고, 그래서 *"이 호스트 OS 의 빌드가 없으면 고를 것이 없다"* 는 설치 규칙이
 //! 스키마에서 바로 나온다.
 //!
-//! **조직은 여기 붙는다** — 3층 중 조직 칸이 있는 유일한 표다(위 둘은 벤더 카탈로그).
+//! **조직은 여기 붙되 호스트당 한 번이다** (ADR-030 Amendment 1) — 조직은 **소유자**
+//! 이고 소유는 호스트를 따르므로, 그 호스트의 `probe-agent` 행이 들고 나머지 설치본은
+//! `agent_instance_id` 로 **상속**한다. 위 두 층은 벤더 카탈로그라 소유자가 없고,
+//! 대신 **제조사**(같은 명부의 다른 역할)를 든다.
 //!
 //! **범위 밖** — agent 등록 프로토콜(TASK-064) · 원격 설치의 트리거(TASK-065) ·
 //! 화면(TASK-160). 지금 생성 경로는 **사람이 등록하는 것**뿐이고, 그것이 agent 가
@@ -103,8 +106,15 @@ pub struct SwInstance {
     pub id: Uuid,
     /// ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
     pub artifact_id: Uuid,
-    /// 조직 라벨(ADR-030). 발견 직후에는 아직 비어 있을 수 있다.
+    /// **소유자 조직 — 실효값**(ADR-030 Amendment 1). 상속받는 행은 자기 칸이 비어
+    /// 있고 이 값은 감독자 행에서 온다. 필터가 이 칸을 타므로 *"A고객사에서 도는
+    /// 소프트웨어"* 에 상속분이 함께 나온다.
     pub organization_id: Option<Uuid>,
+    /// 위 값이 **감독자에게서 왔는가.** 화면이 읽기 전용으로 그릴 근거다.
+    pub organization_inherited: bool,
+    /// **자기 호스트의 `probe-agent` 행**(ADR-030 Amendment 1). agent 행 자신은 비어
+    /// 있고, 발견 경로가 없는 현장의 수동 등록분도 비어 있다 — 그때는 조직을 직접 든다.
+    pub agent_instance_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
     /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
@@ -132,7 +142,9 @@ pub struct SwInstance {
     pub release_version: String,
     /// 계열이 든 배포 대상 **라벨**(TASK-160 §D3) — 설치를 막지 않는다.
     pub target_device_type: String,
-    /// 조직 이름(라벨이 붙어 있을 때만).
+    /// 계열의 **공급사**(ADR-030 Amendment 1) — 이 설치본의 소유자와 다른 축이다.
+    pub package_manufacturer_id: Option<Uuid>,
+    /// 소유자 조직 이름(붙어 있을 때만). 상속분은 감독자의 조직 이름이다.
     pub organization_name: Option<String>,
     /// **어느 개체에 깔린 것인가** (TASK-065 §결정 1). 둘 다 비면 이 호스트는 어떤
     /// 기계도 아니다 — 관제 서버·주문 시뮬이 그렇다(ADR-048 §Context ④).
@@ -152,7 +164,9 @@ pub struct SwInstance {
 pub struct SwInstanceRow {
     pub id: Uuid,
     pub artifact_id: Uuid,
+    /// **자기 칸**이다 — 뷰의 실효값과 달리 상속분은 여기가 비어 있다.
     pub organization_id: Option<Uuid>,
+    pub agent_instance_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
     /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
@@ -182,8 +196,13 @@ pub struct UpsertSwInstance {
     /// **이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은
     /// 그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다.
     pub host_kind: Option<String>,
-    /// 조직 라벨; `null` 이면 지운다.
+    /// 소유자 조직; `null` 이면 지운다. **`agent_instance_id` 를 함께 주면 거절된다** —
+    /// 상속받는 행이 자기 조직을 들면 같은 사실이 두 곳이 되고, 갈린 뒤에는 어느 쪽이
+    /// 참인지 정할 방법이 없다 (ADR-030 Amendment 1).
     pub organization_id: Option<Uuid>,
+    /// **자기 호스트의 감독자 행.** 설치는 agent 를 통해 일어나므로 만드는 쪽이 이미
+    /// 안다 — 조직은 여기서 상속된다.
+    pub agent_instance_id: Option<Uuid>,
     #[serde(default = "default_source")]
     pub source: String,
     #[serde(default = "default_state")]
@@ -227,6 +246,15 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
         return Err(ApiError::Validation(
             "a software instance binds to at most one machine — set robot_instance_id or \
              equipment_id, not both"
+                .into(),
+        ));
+    }
+    // 상속받는 행은 자기 조직을 들지 않는다 (ADR-030 Amendment 1). DB CHECK 가 최종
+    // 방어선이지만, 여기서 걸러야 호출자가 **어느 칸을 비워야 하는지** 읽는다.
+    if body.agent_instance_id.is_some() && body.organization_id.is_some() {
+        return Err(ApiError::Validation(
+            "an instance that inherits from its host agent carries no organization of its own — \
+             clear organization_id or clear agent_instance_id"
                 .into(),
         ));
     }
@@ -289,8 +317,8 @@ async fn create(
         "INSERT INTO sw_instances
             (artifact_id, organization_id, host_name, host_address, host_kind,
              source, state, installed_at, last_seen_at,
-             robot_instance_id, equipment_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             robot_instance_id, equipment_id, agent_instance_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING *",
     )
     .bind(body.artifact_id)
@@ -304,6 +332,7 @@ async fn create(
     .bind(body.last_seen_at)
     .bind(body.robot_instance_id)
     .bind(body.equipment_id)
+    .bind(body.agent_instance_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -323,7 +352,7 @@ async fn update(
         "UPDATE sw_instances SET
             artifact_id = $2, organization_id = $3, host_name = $4, host_address = $5,
             host_kind = $6, source = $7, state = $8, installed_at = $9, last_seen_at = $10,
-            robot_instance_id = $11, equipment_id = $12,
+            robot_instance_id = $11, equipment_id = $12, agent_instance_id = $14,
             updated_at = now()
          WHERE id = $1 AND ($13::timestamptz IS NULL OR updated_at = $13)
          RETURNING *",
@@ -341,6 +370,7 @@ async fn update(
     .bind(body.robot_instance_id)
     .bind(body.equipment_id)
     .bind(expected)
+    .bind(body.agent_instance_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

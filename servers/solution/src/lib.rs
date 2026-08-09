@@ -176,10 +176,12 @@ mod tests {
     /// table becomes `sw_releases`, and per-OS builds move to
     /// `sw_release_artifacts` (TASK-160 슬라이스 0) and 0032 `host_kind` on
     /// `sw_instances` — what the host *is*, decided at approval because a
-    /// background service installed by winget/apt has nowhere to ask.
+    /// background service installed by winget/apt has nowhere to ask, and 0033
+    /// manufacturer as an organization reference on the catalog tier plus
+    /// organization inheritance from the host agent (ADR-030 Amendment 1).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 32;
+    const MIGRATION_COUNT: usize = 33;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

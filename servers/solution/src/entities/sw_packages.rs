@@ -51,7 +51,12 @@ const SPEC: ListSpec = ListSpec {
         "created_at",
         "updated_at",
     ],
-    filter_exact: &[("target_device_type", ExactKind::Text)],
+    filter_exact: &[
+        ("target_device_type", ExactKind::Text),
+        // 공급사로 좁힌다 (ADR-030 Amendment 1) — 계열은 카탈로그 층이라
+        // 소유자가 아니라 **제조사**를 든다.
+        ("manufacturer_id", ExactKind::Uuid),
+    ],
     filter_like: &["name", "description"],
 };
 
@@ -64,6 +69,9 @@ pub struct SwPackage {
     /// 배포 대상 **라벨**(D3) — 설치를 막지 않는다.
     pub target_device_type: String,
     pub description: Option<String>,
+    /// 공급사 = 조직 (ADR-030 Amendment 1). 뷰가 이름도 함께 싣는다.
+    pub manufacturer_id: Option<Uuid>,
+    pub manufacturer_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub release_count: i64,
@@ -82,6 +90,7 @@ pub struct SwPackageRow {
     pub name: String,
     pub target_device_type: String,
     pub description: Option<String>,
+    pub manufacturer_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -91,6 +100,8 @@ pub struct UpsertSwPackage {
     pub name: String,
     pub target_device_type: TargetDeviceType,
     pub description: Option<String>,
+    /// 공급사 조직. `null` 이면 비운다.
+    pub manufacturer_id: Option<Uuid>,
 }
 
 /// 배포 대상 라벨. 자유 텍스트로 두면 오타가 계열을 갈라 놓으므로 닫힌 enum 으로
@@ -161,13 +172,14 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<SwPackageRow>)> {
     validate(&body)?;
     let row = sqlx::query_as::<_, SwPackageRow>(
-        "INSERT INTO sw_packages (name, target_device_type, description)
-         VALUES ($1, $2, $3)
+        "INSERT INTO sw_packages (name, target_device_type, description, manufacturer_id)
+         VALUES ($1, $2, $3, $4)
          RETURNING *",
     )
     .bind(body.name.trim())
     .bind(body.target_device_type.as_str())
     .bind(body.description.as_deref().map(str::trim))
+    .bind(body.manufacturer_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -183,7 +195,8 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, SwPackageRow>(
         "UPDATE sw_packages SET
-            name = $2, target_device_type = $3, description = $4, updated_at = now()
+            name = $2, target_device_type = $3, description = $4,
+            manufacturer_id = $6, updated_at = now()
          WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
          RETURNING *",
     )
@@ -192,6 +205,7 @@ async fn update(
     .bind(body.target_device_type.as_str())
     .bind(body.description.as_deref().map(str::trim))
     .bind(expected)
+    .bind(body.manufacturer_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

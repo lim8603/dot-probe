@@ -139,14 +139,14 @@ const SWEEP: &[SweepRow] = &[
     ),
     (
         "/api/v1/robot-models",
+        &["name", "robot_type", "created_at", "updated_at"],
+        // 제조사는 조직 참조라 **콤보 필터**다 (ADR-030 Amendment 1) — 자유 문자열
+        // 시절의 텍스트 검색이 uuid 로 좁히는 것으로 바뀌었다.
         &[
-            "name",
-            "manufacturer",
-            "robot_type",
-            "created_at",
-            "updated_at",
+            ("robot_type", "AMR"),
+            ("name", "x"),
+            ("manufacturer_id", UUID),
         ],
-        &[("robot_type", "AMR"), ("name", "x"), ("manufacturer", "x")],
     ),
     (
         "/api/v1/robot-instances",
@@ -325,7 +325,7 @@ async fn uuid_filter_matches_case_insensitively() {
         "/api/v1/robot-models",
         Some(
             json!({ "name": format!("lc-uuid-{}", &Uuid::new_v4().to_string()[..8]),
-                     "manufacturer": "probe", "robot_type": "AMR" }),
+                     "robot_type": "AMR" }),
         ),
         None,
     )

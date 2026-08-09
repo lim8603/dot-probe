@@ -29,6 +29,9 @@ const SPEC: ListSpec = ListSpec {
     filter_exact: &[
         ("equipment_type", ExactKind::Text),
         ("organization_id", ExactKind::Uuid),
+        // 같은 명부의 두 번째 역할 (ADR-030 Amendment 1) — 소유자와 제조사가
+        // 나란히 걸린다. 설비는 모델 층이 없어 개체가 직접 든다.
+        ("manufacturer_id", ExactKind::Uuid),
     ],
     filter_like: &["name"],
 };
@@ -42,8 +45,11 @@ pub struct Equipment {
     /// Declared capabilities, shared catalogue (ADR-038). Same shape as
     /// `robot_models.capabilities` — judgement is per (robot × equipment) pair.
     pub capabilities: Value,
-    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
+    /// boundary.
     pub organization_id: Option<Uuid>,
+    /// Manufacturer — the same registry in its other role: who built it.
+    pub manufacturer_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -57,8 +63,10 @@ pub struct UpsertEquipment {
     /// Omitted = declares nothing (a complete answer, not a missing one).
     #[serde(default = "super::empty_array")]
     pub capabilities: Value,
-    /// Organization label; `null` clears it.
+    /// Owner organization; `null` clears it.
     pub organization_id: Option<Uuid>,
+    /// Manufacturer organization; `null` clears it.
+    pub manufacturer_id: Option<Uuid>,
 }
 
 /// `/equipments` CRUD routes.
@@ -91,8 +99,9 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Equipment>)> {
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
     let row = sqlx::query_as::<_, Equipment>(
-        "INSERT INTO equipments (name, equipment_type, properties, capabilities, organization_id)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO equipments
+            (name, equipment_type, properties, capabilities, organization_id, manufacturer_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *",
     )
     .bind(&body.name)
@@ -100,6 +109,7 @@ async fn create(
     .bind(&body.properties)
     .bind(&body.capabilities)
     .bind(body.organization_id)
+    .bind(body.manufacturer_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -116,7 +126,8 @@ async fn update(
     let row = sqlx::query_as::<_, Equipment>(
         "UPDATE equipments SET
             name = $2, equipment_type = $3, properties = $4,
-            organization_id = $6, capabilities = $7, updated_at = now()
+            organization_id = $6, capabilities = $7, manufacturer_id = $8,
+            updated_at = now()
          WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
          RETURNING *",
     )
@@ -127,6 +138,7 @@ async fn update(
     .bind(expected)
     .bind(body.organization_id)
     .bind(&body.capabilities)
+    .bind(body.manufacturer_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {

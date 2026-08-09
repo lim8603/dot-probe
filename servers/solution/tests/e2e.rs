@@ -151,7 +151,6 @@ async fn full_solution_lifecycle_flow() {
         &format!("{api}/robot-models"),
         Some(json!({
             "name": "e2e-amr",
-            "manufacturer": "probe",
             "robot_type": "AMR",
             "capabilities": ["navigation"]
         })),

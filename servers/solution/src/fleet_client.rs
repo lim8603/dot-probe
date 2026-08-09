@@ -135,10 +135,13 @@ async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<Robot
     }
 
     let rows = sqlx::query_as::<_, RobotRow>(
-        "SELECT i.id, i.serial_number, m.manufacturer,
+        // 제조사는 **조직 이름**이다 (ADR-030 Amendment 1) — 참조는 uuid 라 개명이
+        // 참조를 끊지 않고, VDA5050 헤더로 나가는 문자열은 그 이름을 따라간다.
+        "SELECT i.id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override
          FROM robot_instances i
          JOIN robot_models m ON m.id = i.model_id
+         LEFT JOIN organizations mo ON mo.id = m.manufacturer_id
          WHERE i.serial_number = ANY($1)
          ORDER BY i.serial_number",
     )
