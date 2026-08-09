@@ -53,6 +53,7 @@ Tier 3: MPPI Local Planner ← TraversalGrid + PerceptionOutput
 | 다중 키네매틱스 | dynamics model만 교체하면 4종(Diff/Single/Double/Mecanum) 모두 지원 |
 | Multi-step 계획 | DWA의 근본 한계(좁은 통로 진동, 로컬 미니마) 구조적 해결 |
 | CPU 충분 | Nav2: i7에서 ~7ms, Jetson Orin ~17ms. Probe 50ms 사이클 내 충분 |
+| Critic 확장성 | 플러그인 Cost Function 구조, DWA Critic 개념 승계 가능 |
 | 모터 지연 보상 | Multi-step 롤아웃에서 자연스럽게 통합 |
 | 시뮬 결정성 | seeded RNG로 재현 가능 |
 | Rust 구현 적합 | 순수 수치 계산, 외부 의존 없음. rayon 병렬화로 Nav2 초과 성능 가능 |
@@ -230,6 +231,8 @@ CounterSteer/ParallelSteer/FrontSteer 모드를 `ω_front`와 `ω_rear`의
 |steering_angle| ≤ max_steer   (조향 한계, 기본 98° = 1.71 rad)
 ```
 
+**DWA 계열 대비 개선:**
+- DWA 계열 구현은 ICC 기반 6종 모드를 명시적으로 분기 — 복잡하고 모드 전환 경계에서 불연속
 - MPPI 모델은 연속적인 3차원 제어 공간으로 통합 — 모드 전환이 자연스러운 보간
 - MPPI 샘플링이 모드 공간을 자동으로 탐색하므로 모드 선택 로직 불필요
 
@@ -239,6 +242,7 @@ CounterSteer/ParallelSteer/FrontSteer 모드를 `ω_front`와 `ω_rear`의
 
 ### 5.1 설계 원칙
 
+1. **MPPI 네이티브 설계** — DWA Critic을 1:1 매핑하지 않음
 2. **multi-step 활용** — 궤적 전체를 평가하는 running cost + terminal cost
 3. **cost 스케일 정규화** — λ와의 상호작용을 고려한 크기 매칭
 4. **키네매틱 제약은 모델에 내재** — ConstraintCost는 보조적 soft penalty
@@ -271,6 +275,21 @@ CounterSteer/ParallelSteer/FrontSteer 모드를 `ω_front`와 `ω_rear`의
 |--------------|------|
 | **VelocityDeadbandCost** | 실차 모터 데드밴드 구간이 있을 경우 |
 | **ObstacleRepulsionCost** | 거리 기반 반발력 필드가 필요한 경우 |
+
+### 5.3 DWA 8종 Critic과의 관계
+
+| DWA Critic | MPPI 대응 | 변경 이유 |
+|-------------|----------|----------|
+| CurvatureVelocityLimit | **DynamicsModel에 흡수** | 모델이 곡률 제약을 내재화 |
+| Obstacle | **ObstacleCost** | multi-step 궤적 전체 평가로 확장 |
+| Footprint | **ObstacleCost (inflation)** | OpenCV 제거, inflation layer 활용 |
+| PathProgress | **PathFollowCost** | 동일 개념, MPPI 스타일로 재설계 |
+| PathFollow | **PathAlignCost** | 횡방향 편차에 집중 |
+| PathAlign | **PathAlignCost (통합)** | PathFollow와 통합 |
+| PathAngle | **PathAngleCost** | 동일 개념 |
+| Oscillation | **SmoothnessCost (구조적 대체)** | multi-step으로 근본 해결 |
+
+---
 
 ## 6. 안전 아키텍처 (2계층)
 

@@ -36,6 +36,12 @@
 
 AGV/AMR의 안전 속도 제한은 로봇 운영에서 가장 중요한 안전 기능이다.
 
+### 비례 감속 단독 접근
+현장에서 흔히 쓰이는 방식은 안전 레벨별 **비례 감속만** 적용하는 것이다:
+- Emergency → 즉시 정지
+- Warning → max_speed × 0.3
+- Caution → max_speed × 0.6
+
 ### 문제
 비례 감속만으로는 **설정 오류에 대한 안전 보장이 불가능**하다.
 예: max_speed = 40 m/s (설정 오류) → Warning × 0.3 = 12 m/s → AGV에서 치명적.
@@ -74,6 +80,7 @@ planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor �
 
 | 대안 | 장점 | 단점 | 기각 이유 |
 |------|------|------|----------|
+| 비례 감속만 | 단순 | 설정 오류 시 안전 미보장 | ISO 3691-4 미준수 |
 | 절대 cap만 | 설정 오류 방어 | 정상 프로필에서 과도한 제한 가능 | 유연성 부족 |
 | **이중 제한** (채택) | 정상 시 비례, 이상 시 cap 방어 | 파라미터 2배 | ISO 3691-4 준수, 안전 보장 |
 
@@ -93,6 +100,7 @@ planner(+arrival decel) → safety_limit.apply() → VelocityShaper → Motor �
 ## 참조
 
 - ISO 3691-4:2020 §5.3.4 — Safety-rated speed monitoring
+- 6영역 도메인 분석 §1.3 (원문 로컬 보관)
 - TASK-027: 안전 레벨별 속도 제한
 
 ---

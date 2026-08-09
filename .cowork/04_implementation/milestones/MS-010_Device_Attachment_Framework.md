@@ -31,6 +31,14 @@
 
 Port 계약과 구현(드라이버)을 한곳에 섞으면 디바이스 추가마다 비대해지고, 무관한 앱(client, fleet 등)까지 종속된다. → 계약은 `ports/`, 드라이버는 `plugins/devices/` 로 분리한다 (ADR-016 R2/R3).
 
+### 현장에서의 경험
+
+- **Relay 디바이스** (범퍼, 문열림, 램프, 사운드): SoftPLC IoMap 경유, SensorUpdate 스레드 하나에서 일괄 갱신
+- **Connectable 디바이스** (R2000 스캐너, RealSense, BMS): 자체 통신 자체 갱신 — "자기 데이터는 자기가 갱신한다"
+- **Direct Control Attachment**: 포크(유압+비례밸브+와이어센서) 등 직접 제어 시, 서브 제어 루프(상태머신, 모션제어, 안전로직) 필요 → 사실상 미니 로봇 런타임
+- **조이스틱**: 별도 RT 스레드 필수 — 다른 스레드와 공유하면 지연이 위험
+- **모듈러 HW**: Attachment 교체 가능(포크 형상 변경), 같은 LiftPort라도 내부 구현(유압/전동/볼스크류)이 완전히 다름
+
 ### 핵심 원칙
 
 **Port Trait 는 `ports/probe-device` 단일 크레이트 내 모듈(1 Port = 1 module), 하드웨어 드라이버는 `plugins/devices/<category>/`.**
@@ -260,3 +268,4 @@ TASK-089 은 **인프라(Port + Task + 실드라이버)만** 완성. 데이터�
 - ADR-006: Robot Port Architecture (ADR-016 으로 hard reset)
 - MS-004: Robot Control Enrichment (선행 — 알고리즘 Port 기반)
 - MS-009: Advanced Kinematics (연계 — ControlRuntime\<T\> 일반화)
+- 디바이스/스레드 도메인 분석 (원문 로컬 보관)

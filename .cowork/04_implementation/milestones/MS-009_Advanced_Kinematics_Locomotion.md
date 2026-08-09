@@ -188,7 +188,7 @@ Boston Dynamics Spot 스타일 4족 보행 로봇.
 - 현대차 내부 기술 논문은 비공개 상태로 확인됨
 
 ### Probe 내부 참조
-- `imported_context/(원문 로컬 보관)` — 기존 4타입 키네마틱스 분석
+- 4타입 키네마틱스 도메인 분석 (원문 로컬 보관)
 - `core/probe-robot/src/kinematics.rs` — 현재 FK/IK 구현 (Diff, Single, Double, Mecanum)
 - `core/probe-robot/src/motor.rs` — 현재 IK + SteeringServo
 - ADR-001: RobotAdapter Trait API (dispatch/interrupt)

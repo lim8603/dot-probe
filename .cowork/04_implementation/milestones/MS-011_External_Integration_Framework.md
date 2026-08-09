@@ -33,6 +33,13 @@
 7. **영상**: DVR/블랙박스 요구(상시), 관제에서 로봇 카메라 라이브 뷰(온디맨드)
 8. **알고리즘 외부 제공**: 고객/파트너가 자체 키네마틱스, 경로 추종 등을 플러그인으로
 
+### 현장에서의 경험
+
+- 관제 통신과 주행 UI 통신이 섞여서 우선순위 충돌 발생
+- 고객마다 다른 프로토콜 요구에 하드코딩으로 대응 → 유지보수 불가
+- 시설 연동(차단문, 엘리베이터)을 로봇 SW에 직접 구현 → 프로젝트마다 중복 개발
+- 카메라 영상 요구에 별도 CCTV 4채널을 물리 설치로 해결 (시스템 미통합)
+
 ### 핵심 원칙
 
 **모든 외부 인터페이스도 Port Trait 로 정의한다 (`ports/` 의 모듈, 기본 1 Port = 1 module — R4 YAGNI).**
@@ -241,6 +248,7 @@ endpoint = "localhost:50051"
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
+| TASK-111 | MotorControlUnitPort (MCU CANOpen 다채널) | Planned | 9벤더 (구 TASK-096A) |
 | TASK-097 | VideoStreamPort (RTSP 엔드포인트 + WebRTC 온디맨드 스트리밍) | Planned | 동시 시청 제한, 해상도 자동 조절, MS-007 TASK-106 연계 |
 | TASK-112 | CctvPort PTZ 제어 (Pan/Tilt/Zoom, Modbus TCP 서보) | Planned | ServoStar 참조 (구 TASK-097A) |
 

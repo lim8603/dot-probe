@@ -122,6 +122,8 @@ TASK-083 의 staleness/deadman → NEUTRAL fail-safe 는 ①/③ 무관하게 �
 `TeleopBinding` 을 단일 deadman → **모드 기반**으로 일반화한다:
 
 - `drive_enable`(기본 L1=LEFT_BUMPER) + `attachment_enable`(기본 R1=RIGHT_BUMPER) 버튼 인덱스.
+- **모드 해석**: R1 누름 → `Attachment` (우선), 아니고 L1 누름 → `Drive`, 아니면 `Idle`. (= 주행은 `L1 && !R1`.)
+- `Drive` 모드: 스틱 → drive 명령, 어태치먼트 액션 없음. yaw 기본 `invert=true`(우향 스틱 = 우회전이 되도록 `-ThumbRX`).
 - `Attachment` 모드: drive 강제 0, 버튼 → 어태치먼트 액션.
 - `Idle`: `TeleopCommand::NEUTRAL`.
 - **`JoystickState.deadman` 재정의** = "enable 버튼 **하나라도** 눌림"(`L1 || R1`). 게임패드 드라이버가 `enable_buttons` 집합으로 산출. → JoystickThread fail-safe 는 둘 다 떼야 NEUTRAL (R1만 눌러 어태치먼트 조작 중 state 가 wipe 되지 않음).

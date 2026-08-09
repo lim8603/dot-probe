@@ -22,6 +22,18 @@ ADR-009에서 3-Tier Navigation Architecture를 확정하며, Tier 3 로컬 플�
 2. ROS2 Nav2 로컬 플래너 생태계 (DWB, MPPI, TEB, RPP)
 3. MPPI 원 논문 (Williams, Aldrich, Theodorou, 2017)
 4. Nav2 MPPI 구현 상세 (11종 Critic, 성능 벤치마크)
+5. DWA 계열 구현체 실측 분석 (원문 로컬 보관)
+
+### DWA 계열 분석 요약
+
+분석한 DWA 구현은 Nav2 DWB 와 유사한 커스텀 구조였다:
+- 가속도 3축(ax, ay, aθ) 그리드 샘플링 → 궤적 생성
+- 8종 Critic (CurvatureVelocityLimit, Obstacle, Footprint, PathProgress, PathFollow, PathAlign, PathAngle, Oscillation)
+- 적응적 예측 수평선 (잔여 경로 길이 기반)
+- OpenCV 의존 (FootprintCritic에서 폴리곤 충돌 검사)
+- OscillationCritic으로 좁은 통로 진동 문제 땜질
+
+---
 
 ## 결정
 
@@ -83,6 +95,7 @@ Nav2에 해당 모델이 없으므로 Probe 독자 설계:
 - ω_front + ω_rear = 총 angular velocity
 - ω_front - ω_rear = lateral component (크랩 주행)
 - CounterSteer/ParallelSteer/FrontSteer 모드가 ω_f, ω_r의 부호/크기 조합으로 자연 표현
+- 별도 모드 분기 불필요 (ICC 기반 6종 모드 분기 대비 개선)
 
 상세: `docs/algorithms/mppi-local-planner.md` §4.3
 
@@ -90,9 +103,11 @@ Nav2에 해당 모델이 없으므로 Probe 독자 설계:
 
 ## Cost Function 시스템
 
+DWA 계열 8종 Critic을 1:1 매핑하지 않고, MPPI 네이티브로 재설계:
 
 ### 기본 활성 (8종)
 
+| Cost Function | 역할 | DWA Critic 대응 |
 |--------------|------|-----------|
 | ObstacleCost | costmap 비용 + 충돌 1e6 | Obstacle + Footprint (통합) |
 | PathFollowCost | 경로 진행도 | PathProgress |
@@ -127,6 +142,7 @@ MPPI는 soft constraint만 제공하므로 기존 SafetySpeedLimit (ADR-005)이 
 
 ### 대안 1: DWA/DWB 유지
 
+DWA 계열과 동일한 접근. 구현 난이도 낮음.
 
 **기각 사유:**
 - 1-step 근시안적 계획의 근본 한계 (진동, 로컬 미니마)

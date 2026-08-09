@@ -38,6 +38,7 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 
 ### §2 디바이스 갱신 구조 (확정 — TASK-082)
 
+**(1) DeviceDriver trait**: `read(&mut self)` (HW→내부 상태) + `write(&mut self)` (내부 command→HW) 주기적 cycle 계약. `ports/probe-device` 에 배치 (driver 크레이트가 의존). **(2) Connectable trait**: `connect()` / `disconnect()` / `is_connected()` transport lifecycle. `ports/probe-device` 에 배치. **(3) 소유권: B(상태 분리)**: DeviceTask가 driver를 **단독 소유** (`Box<dyn DeviceDriver>`, `&mut self` 자유). cross-thread 데이터 전달은 기존 SharedState/snapshot 경유 — Port trait은 driver 쪽 계약 (동일 thread), 소비자는 SharedState snapshot으로 읽기. driver의 `read()` 중 소비자 블로킹 없음. **(4) 두 유형 갱신 cycle**: Relay 디바이스 = `SensorUpdateTask` (공유 1개, IoMap fieldbus 일괄 read→distribute→collect→write). Connectable 디바이스 = `DeviceTask` (디바이스별, 자체 주기 read/write). **(5) 3-state**: Input (Port read 메서드 = `latest_telemetry()`) / Command (Port write 메서드 = `set_desired_state()`) / Output (driver 내부 전송 buffer, 소비자 비가시). **(6) DeviceManager**: driver 직접 소유 아님, DeviceTask handle 보유. health 모니터링 + Connectable reconnect 관리. **(7) DeviceFactory (TASK-086)**: driver 인스턴스 생성은 별도 TASK. TASK-082는 "driver를 받아서 돌리는 runtime 인프라"만. 참조 모델: ROS 2 ros2_control `read()→update()→write()` + EtherCAT Process Image + 현장 3-signal 관례 (Input/Output/Command).
 
 ## 1. Port Trait 전체 목록
 
