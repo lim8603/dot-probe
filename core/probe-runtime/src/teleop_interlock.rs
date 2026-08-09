@@ -1,6 +1,7 @@
 //! `AttachmentInterlock` — concrete [`TeleopInterlock`] over attachment state.
 //!
 //! Completes the interlock seam left by ADR-018 Amendment: it encodes the
+//! field / ISO safety interlock rules as a
 //! [`TeleopInterlock`] driven by an [`AttachmentSnapshot`]. The control
 //! integration builds the snapshot each tick from the attachment Ports
 //! (`probe_attachment::{LiftPort, GripperPort, ConveyorPort}` —
@@ -31,6 +32,7 @@ pub struct AttachmentSnapshot {
 
 /// [`TeleopInterlock`] enforcing the load-handling safety rules.
 ///
+/// Rules (field load-handling practice):
 /// - **Drive**: when at a port with a settled load, the lift must be fully up
 ///   and the gripper gripped before the robot may move.
 /// - **Lift action**: lift up/down is blocked while the gripper is gripped

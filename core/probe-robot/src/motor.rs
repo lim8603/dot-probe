@@ -35,6 +35,7 @@ impl Default for SteeringReadiness {
 ///
 /// **Cable-wrap protection:** the steering angle is hard-clamped to
 /// `[-max_angle, +max_angle]` to prevent continuous rotation that
+/// would damage internal cables. Default: ±98° (1.71 rad).
 #[derive(Debug, Clone)]
 pub struct SteeringServo {
     /// Current actual steering angle (radians).
@@ -48,6 +49,7 @@ pub struct SteeringServo {
     /// Maximum steering angular velocity (rad/s).
     pub max_rate: f64,
     /// Maximum absolute steering angle (radians). Cable-wrap protection.
+    /// Default: 98° (1.71 rad) — the double-steer cable-wrap limit.
     pub max_angle: f64,
     /// Readiness thresholds for drive speed limiting.
     pub readiness: SteeringReadiness,
@@ -58,6 +60,7 @@ pub struct SteeringServo {
 }
 
 impl SteeringServo {
+    /// Create with field-tuned default gains.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -343,6 +346,7 @@ impl MotorController {
     /// Maximum steering angle for `SingleSteer`.
     ///
     /// Currently a fixed 45°. The `&self` receiver is preserved so future
+    /// per-robot mechanical limits (from robot configuration) can be
     /// introduced without touching the call sites.
     #[allow(clippy::unused_self)]
     fn max_steer_angle(&self) -> f64 {

@@ -159,10 +159,12 @@ pub struct ReflectorLocalizationResult {
 
 /// All tunable parameters for reflector-based localization.
 ///
-/// explicit, documented parameter with a sensible default.
+/// Every threshold this pipeline depends on is an explicit, documented
+/// parameter with a sensible default — no magic numbers in the algorithm.
 #[derive(Debug, Clone)]
 pub struct ReflectorConfig {
     // ── Detection ──
+    /// Minimum number of laser hits to accept a reflector.
     pub min_hit_count: u32,
     /// Minimum average intensity to accept a reflector.
     pub min_intensity: f64,

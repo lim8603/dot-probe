@@ -215,8 +215,9 @@ impl std::fmt::Display for RequestableBrakeState {
 
 /// Where the brake is installed on the drivetrain.
 ///
-/// represented by constructing no Port instance (or instantiating a stub
-/// with empty `supported_ids()`), not as an enum variant.
+/// "No brake" is not a variant here: it is represented by constructing no
+/// Port instance (or instantiating a stub with empty `supported_ids()`),
+/// so the enum only names mountings that actually exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrakeMounting {
     /// Brake is integrated into the motor / gearbox assembly (no separate

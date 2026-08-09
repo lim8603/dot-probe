@@ -1,6 +1,7 @@
 //! Pose estimation from matched reflector pairs.
 //!
-//! cases) with a clean SVD-based rigid body registration (~60 lines).
+//! SVD-based rigid body registration — one closed-form solution over all
+//! matched pairs, rather than an enumeration of geometric cases.
 //!
 //! Also computes HDOP for `PoseQuality` judgment (ADR-011).
 

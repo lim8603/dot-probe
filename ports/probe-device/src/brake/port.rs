@@ -131,6 +131,7 @@ pub enum BrakeCommandError {
 ///
 /// # Empty bank semantic
 ///
+/// A vehicle with no addressable brakes
 /// is represented by a port instance whose
 /// [`supported_ids`](Self::supported_ids) is empty. All command methods
 /// return [`BrakeCommandError::UnknownId`]; telemetry frames carry an

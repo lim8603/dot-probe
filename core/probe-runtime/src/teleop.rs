@@ -354,6 +354,7 @@ impl TeleopBinding {
 ///
 /// Concrete implementations bind to attachment / model state (Phase 2,
 /// `AttachmentPort`) — e.g. forbidding drive until a lift is fully up or a
+/// gripper has gripped, matching field load-handling practice. `Err(reason)`
 /// vetoes with an operator-facing message.
 pub trait TeleopInterlock {
     /// Whether the robot is permitted to drive right now.

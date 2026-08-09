@@ -3,7 +3,8 @@
 //! Pipeline: `LaserScan2D` → LPF → cartesian → intensity grouping → coordinate
 //! computation → overlap merge → `Vec<DetectedReflector>`.
 //!
-//! unified, scanner-agnostic implementation in meters/radians.
+//! Scanner-agnostic throughout — one implementation in meters/radians rather
+//! than one per scanner model.
 
 use std::borrow::Cow;
 

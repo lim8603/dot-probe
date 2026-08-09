@@ -127,7 +127,7 @@ fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
 /// Assert `desired = Engaged` on every brake in the bank.
 ///
 /// Idempotent — safe to call every tick. A bank with no addressable brakes
-/// `supported_ids` and is a no-op.
+/// (`StubBrakeNone`) has an empty `supported_ids` and is a no-op.
 pub(crate) fn engage_all(brake: &dyn BrakePort) {
     for &id in brake.supported_ids() {
         if let Err(e) = brake.set_desired_state(id, RequestableBrakeState::Engaged) {

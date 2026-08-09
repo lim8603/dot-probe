@@ -25,8 +25,8 @@
 //!
 //! # `StubBrakeNone`
 //!
-//! `BrakeInstalledType::None` configuration (vehicle with no addressable
-//! brakes). [`supported_ids`](BrakePort::supported_ids) is empty, health
+//! A zero-brake stub used to represent a vehicle with no addressable
+//! brakes. [`supported_ids`](BrakePort::supported_ids) is empty, health
 //! is always `Ok`, and all commands return
 //! [`BrakeCommandError::UnknownId`].
 
@@ -321,7 +321,7 @@ impl BrakePort for StubBrake {
 
 // ── StubBrakeNone ─────────────────────────────────────────────────────
 
-/// configuration.
+/// Zero-brake stub — represents a vehicle configured with no brakes.
 ///
 /// [`supported_ids`](BrakePort::supported_ids) is empty, health is always
 /// `Ok`, and every command returns [`BrakeCommandError::UnknownId`]. Use
