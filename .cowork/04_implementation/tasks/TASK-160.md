@@ -252,6 +252,19 @@ agent `Stage`/`Install` RPC 는 #144 에 있고, 옛 `/sw-releases/{id}/deploy` 
 **검증** = solution **202**(전건 실 DB · `PROBE_REQUIRE_DB=1` · 스킵 0) ·
 vitest **198** · `tsc -b` 0 · eslint 0 error · clippy/fmt 0.
 
+### ⚠ #147 슬립 1건 — `[skip ci]` 를 빠뜨려 red run 2건이 쌓였다
+
+TASK-167 커밋(`7d63fe9`)에 마커를 안 붙였고, CI·Security 두 워크플로가 각각
+**3초 만에** 죽어 원장에 남았다. 사유는 코드가 아니다 — annotation 이 그대로 적었다:
+*"The job was not started because recent account payments have failed…"*. 즉
+**잡이 시작조차 안 됐고**, 검증은 전부 로컬에서 초록이다.
+
+CLAUDE.md §CI 실행 정책이 *"소진 상태에서 마커를 붙이는 이유는 분을 아끼려는 게
+아니라 실패한 red run 을 원장에 쌓지 않기 위해서"* 라고 적어 둔 그 자리에 정확히
+걸렸다. **같은 세션의 앞선 세 푸시는 붙였고 네 번째에서 빠졌다** — 붙이는 것이
+습관이 아니라 매번의 판단이었기 때문이다. 리셋(9/1) 전까지는 **판단할 것이 없다:
+전부 붙인다.**
+
 ### 〔후속 후보〕 wire 이름의 이음매
 
 `DownloadReleaseRequest.release_id` 는 이제 **아티팩트**를 가리킨다 — agent 에게는 처음부터
