@@ -18,6 +18,7 @@ export const CRUD_RESOURCES = [
   'robot-instances',
   'robot-models',
   'solutions',
+  'sw-instances',
   'sw-packages',
   'sw-releases',
   'users',

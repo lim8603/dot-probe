@@ -224,7 +224,7 @@
       "noSpecs": "등록된 제원이 없습니다",
       "on": "사용",
       "off": "미사용",
-      "instancesDeferred": "설치 유닛(자산번호·설치 위치·점검 이력)은 서버 확장 시점에 추가됩니다 — 현재 계약에는 해당 필드가 없습니다."
+      "instancesDeferred": "설비는 모델–개체 2단으로 나누지 않습니다 — 설비마다 인터페이스가 달라 공통 모델로 묶이지 않기 때문입니다(#146). 개별 설비의 제원은 위 속성에서 직접 관리합니다."
     }
   },
   "swPackages": {
@@ -992,6 +992,153 @@
       "charge": "충전존",
       "wait": "대기존",
       "safety": "안전존"
+    }
+  },
+  "software": {
+    "tabs": {
+      "packages": "패키지",
+      "releases": "릴리즈",
+      "instances": "인스턴스"
+    },
+    "layerHint": "패키지(모델) → 릴리즈(버전) → 인스턴스(설치본)",
+    "scope": {
+      "label": "좁힘",
+      "package": "계열",
+      "release": "릴리즈"
+    },
+    "states": {
+      "Unknown": "알 수 없음",
+      "Running": "실행 중",
+      "Stopped": "정지",
+      "Unreachable": "연결 끊김"
+    },
+    "hostKinds": {
+      "Server": "서버",
+      "Robot": "로봇",
+      "Equipment": "설비"
+    },
+    "packages": {
+      "title": "패키지 목록",
+      "columns": {
+        "name": "계열",
+        "target": "분류",
+        "releases": "릴리즈",
+        "latest": "최신 버전",
+        "instances": "설치본"
+      },
+      "filterPlaceholder": "계열 이름으로 검색…",
+      "placeholderTitle": "패키지를 선택하세요",
+      "placeholderDescription": "계열 하나를 고르면 분류와 릴리즈 이력, 설치본 수를 확인할 수 있습니다.",
+      "manufacturer": "제조사",
+      "drillTitle": "이 계열에서 내려가기",
+      "drillReleases": "릴리즈 {{count}}건 보기",
+      "drillInstances": "인스턴스 {{count}}건 보기",
+      "noteTargetIsProperty": "분류는 계열의 성질이라 버전이 올라가도 바뀌지 않습니다 — 릴리즈에서는 지정하지 않습니다.",
+      "noteTargetIsLabel": "이 분류는 설치를 막지 않는 라벨입니다 — 설치를 가르는 것은 호스트 OS 하나입니다.",
+      "form": {
+        "addTitle": "계열 등록",
+        "editTitle": "계열 편집",
+        "editNote": "고칠 수 있는 것은 설명과 제조사입니다. 이름과 분류는 계열의 정체라 여기서 바꾸지 않습니다.",
+        "nameHelp": "릴리즈가 이 이름 아래로 등록됩니다. 매니페스트와 원장이 같은 이름을 씁니다.",
+        "targetHelp": "어느 종류 호스트에 깔리는 소프트웨어인지 — 라벨이고 설치 관문이 아닙니다.",
+        "manufacturerHelp": "이 소프트웨어를 만든 조직입니다. 설치본을 소유한 조직과 다른 축입니다.",
+        "permissionNote": "카탈로그 등록은 Developer 권한이 필요합니다"
+      }
+    },
+    "releases": {
+      "title": "릴리즈 목록",
+      "columns": {
+        "name": "계열 · 버전"
+      },
+      "placeholderTitle": "릴리즈를 선택하세요",
+      "placeholderDescription": "발행된 릴리즈는 바뀌지 않습니다. 내용을 고치려면 새 버전을 등록합니다.",
+      "notes": "릴리즈 노트",
+      "artifactsHint": "OS별 파일 · 각자 hash · 서명",
+      "drillTitle": "이 릴리즈에서 이동",
+      "drillInstances": "이 버전이 도는 곳 보기",
+      "drillPackage": "계열 보기",
+      "noteOneVersionManyBuilds": "한 버전은 OS별 아티팩트를 따로 들고, 노트는 버전 단위로 한 번만 붙습니다.",
+      "noteFrozenAtUpload": "파일과 hash 는 등록 시점에 고정됩니다 · 서명 미검증 아티팩트는 등록되지 않습니다."
+    },
+    "instances": {
+      "title": "설치본 목록",
+      "viewRegistered": "등록본",
+      "viewDiscovery": "발견",
+      "searchPlaceholder": "호스트 · 개체 이름 · 주소로 찾기",
+      "placeholderTitle": "인스턴스를 선택하세요",
+      "placeholderDescription": "설치본을 고르면 그 호스트에 대고 상태 확인 · 기동 · 정지 · 설치를 수행합니다.",
+      "columns": {
+        "host": "조직 · 호스트",
+        "kind": "분류",
+        "package": "계열 · 버전",
+        "state": "상태"
+      },
+      "hostOs": "호스트 OS",
+      "installedAt": "설치 시각",
+      "lastSeen": "최근 응답",
+      "agentVersion": "에이전트 버전",
+      "orgInherited": "이 호스트의 agent 에서 상속",
+      "opsTitle": "원격 조작",
+      "opsLegend": "* 표시한 칸은 서버 계약이 아직 없습니다 — 비워서가 아니라 못 채운 자리입니다.",
+      "installOsNote": "이 호스트의 OS 아티팩트가 있는 버전만 고를 수 있습니다 — 설치를 가르는 것은 OS 하나입니다.",
+      "drillTitle": "이 설치본이 속한 곳",
+      "drillPackage": "{{name}} 계열 보기",
+      "noteOrgPerHost": "조직은 소유자이고 호스트마다 한 번 붙습니다 — 같은 호스트의 다른 설치본은 그 agent 에서 상속받아 읽기만 합니다.",
+      "noteKindAtApproval": "분류와 개체는 호스트의 성질이라 승인할 때 한 번 정합니다 — 설치할 때마다 묻지 않습니다."
+    },
+    "ops": {
+      "observe": "상태 확인",
+      "observed": "agent 에 상태를 물었습니다 — 원장이 방금 응답으로 갱신됐습니다.",
+      "install": "패키지 설치",
+      "installGo": "설치",
+      "installed": "설치가 끝났습니다 — 상태를 다시 물어 원장에 적었습니다.",
+      "start": "기동",
+      "stop": "정지",
+      "update": "업데이트",
+      "kill": "강제 종료",
+      "remove": "제거",
+      "requested": {
+        "Start": "기동 요청이 받아들여졌습니다.",
+        "Stop": "정지 요청이 받아들여졌습니다.",
+        "Restart": "재기동 요청이 받아들여졌습니다."
+      }
+    },
+    "opsReason": {
+      "unreachable": "연결이 끊겨 원격 조작을 할 수 없습니다 — 먼저 연결을 고치세요",
+      "alreadyRunning": "이미 실행 중입니다",
+      "alreadyStopped": "이미 정지 상태입니다",
+      "unavailable": "지금 상태에서는 할 수 없습니다",
+      "noContract": "서버 계약이 아직 없습니다"
+    },
+    "discovery": {
+      "searchPlaceholder": "호스트 이름 · 주소로 찾기",
+      "rescan": "다시 검색",
+      "scanning": "검색 중…",
+      "empty": "답한 호스트가 없습니다. 브로드캐스트는 서브넷을 넘지 못하므로, 라우팅된 현장에서는 대상 서브넷을 지정해야 할 수 있습니다.",
+      "registered": "등록됨",
+      "unregistered": "미등록",
+      "pickTitle": "등록할 호스트를 고르세요",
+      "pickDescription": "왼쪽에서 발견된 호스트를 고르면 이름 · 분류 · 개체 · 조직을 지정해 인스턴스로 등록합니다.",
+      "hostName": "이름",
+      "hostNameHelp": "agent 가 알린 OS 호스트명을 미리 채웠습니다. 복제 이미지로 만든 기계들은 이 값이 같을 수 있어 여기서 갈라 줍니다 — 고쳐도 원장은 안 깨집니다.",
+      "robot": "로봇",
+      "equipment": "설비",
+      "release": "설치된 agent 릴리즈",
+      "releaseHelp": "OS 빌드는 후보가 알린 OS 로 원장이 집습니다.",
+      "organizationHelp": "소유자 조직입니다. 이 호스트의 다른 설치본이 이 값을 상속합니다.",
+      "approve": "인스턴스로 등록",
+      "approving": "등록 중…",
+      "approveHint": "호스트당 한 번",
+      "noteKindOnce": "분류와 개체는 호스트의 성질이라 여기서 한 번 정합니다 — 설치할 때마다 묻지 않습니다.",
+      "manualTitle": "주소로 직접 등록",
+      "manualDescription": "브로드캐스트가 닿지 않는 호스트는 주소를 알면 여기서 등록합니다",
+      "hostAddress": "주소",
+      "hostAddressHelp": "agent 제어 표면의 `주소:포트` 입니다.",
+      "releaseManualHelp": "이 호스트에 깔린 판을 고릅니다.",
+      "osHelp": "이 호스트의 OS 빌드입니다 — 원장이 가리키는 것은 빌드 하나입니다.",
+      "organizationManualHelp": "가리킬 agent 가 없으므로 이 행은 조직을 직접 듭니다 — 상속받는 행과 다른 예외입니다.",
+      "registerManual": "주소로 등록",
+      "noteManualNoAgent": "이 행은 어느 agent 에도 매이지 않아 원격 조작이 열리지 않습니다 — 결함이 아니라 그 설치본의 사실입니다. 나중에 발견되면 승인으로 이어 붙입니다."
     }
   }
 }

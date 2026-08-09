@@ -224,7 +224,7 @@
       "noSpecs": "未登记规格",
       "on": "启用",
       "off": "停用",
-      "instancesDeferred": "安装单元（资产编号、安装位置、点检记录）将在服务端契约扩展后提供 — 目前契约中尚无这些字段。"
+      "instancesDeferred": "设备不划分为型号与个体两层 — 各设备的接口差异过大，无法归入统一型号（#146）。各设备的规格直接在上方属性中管理。"
     }
   },
   "swPackages": {
@@ -992,6 +992,153 @@
       "charge": "充电区",
       "wait": "等待区",
       "safety": "安全区"
+    }
+  },
+  "software": {
+    "tabs": {
+      "packages": "软件包",
+      "releases": "版本",
+      "instances": "安装实例"
+    },
+    "layerHint": "软件包（型号）→ 版本 → 安装实例",
+    "scope": {
+      "label": "筛选",
+      "package": "软件包",
+      "release": "版本"
+    },
+    "states": {
+      "Unknown": "未知",
+      "Running": "运行中",
+      "Stopped": "已停止",
+      "Unreachable": "连接中断"
+    },
+    "hostKinds": {
+      "Server": "服务器",
+      "Robot": "机器人",
+      "Equipment": "设备"
+    },
+    "packages": {
+      "title": "软件包列表",
+      "columns": {
+        "name": "软件包",
+        "target": "分类",
+        "releases": "版本数",
+        "latest": "最新版本",
+        "instances": "安装数"
+      },
+      "filterPlaceholder": "按软件包名称搜索…",
+      "placeholderTitle": "请选择软件包",
+      "placeholderDescription": "选择一个软件包即可查看其分类、版本历史与安装数量。",
+      "manufacturer": "制造商",
+      "drillTitle": "从此软件包下钻",
+      "drillReleases": "查看 {{count}} 个版本",
+      "drillInstances": "查看 {{count}} 个安装实例",
+      "noteTargetIsProperty": "分类属于软件包本身，版本升级也不会改变 — 版本不再单独指定。",
+      "noteTargetIsLabel": "分类只是标签，不会阻止安装 — 决定安装的只有主机操作系统。",
+      "form": {
+        "addTitle": "新增软件包",
+        "editTitle": "编辑软件包",
+        "editNote": "可修改说明与制造商。名称与分类是软件包的身份，不在此处更改。",
+        "nameHelp": "版本将注册在此名称之下。清单与账本使用同一名称。",
+        "targetHelp": "该软件安装在哪类主机上 — 这是标签，不是安装门槛。",
+        "manufacturerHelp": "开发该软件的组织，与拥有安装实例的组织是不同的维度。",
+        "permissionNote": "目录注册需要 Developer 权限"
+      }
+    },
+    "releases": {
+      "title": "版本列表",
+      "columns": {
+        "name": "软件包 · 版本"
+      },
+      "placeholderTitle": "请选择版本",
+      "placeholderDescription": "已发布的版本不会改变。若要修改内容，请注册新版本。",
+      "notes": "版本说明",
+      "artifactsHint": "按操作系统分文件 · 各自的哈希与签名",
+      "drillTitle": "从此版本跳转",
+      "drillInstances": "查看运行该版本的主机",
+      "drillPackage": "查看软件包",
+      "noteOneVersionManyBuilds": "一个版本按操作系统各自持有构件，说明按版本只附一次。",
+      "noteFrozenAtUpload": "文件与哈希在注册时固定 · 签名未通过的构件不会被保存。"
+    },
+    "instances": {
+      "title": "安装实例列表",
+      "viewRegistered": "已登记",
+      "viewDiscovery": "发现",
+      "searchPlaceholder": "按主机、设备名称或地址查找",
+      "placeholderTitle": "请选择安装实例",
+      "placeholderDescription": "选择一个安装实例，即可对其主机执行状态查询、启动、停止与安装。",
+      "columns": {
+        "host": "组织 · 主机",
+        "kind": "分类",
+        "package": "软件包 · 版本",
+        "state": "状态"
+      },
+      "hostOs": "主机操作系统",
+      "installedAt": "安装时间",
+      "lastSeen": "最近响应",
+      "agentVersion": "代理版本",
+      "orgInherited": "继承自该主机的 agent",
+      "opsTitle": "远程操作",
+      "opsLegend": "标注 * 的项目尚无服务器契约 — 不是留空，而是无法填写。",
+      "installOsNote": "只能选择存在该主机操作系统构件的版本 — 决定安装的只有操作系统。",
+      "drillTitle": "该安装实例所属",
+      "drillPackage": "查看 {{name}} 软件包",
+      "noteOrgPerHost": "组织是所有者，每台主机只附一次 — 同一主机上的其他安装实例继承该值且只读。",
+      "noteKindAtApproval": "分类与设备属于主机本身，审批时确定一次 — 安装时不再询问。"
+    },
+    "ops": {
+      "observe": "状态查询",
+      "observed": "已向 agent 询问状态 — 账本已按其响应更新。",
+      "install": "安装软件包",
+      "installGo": "安装",
+      "installed": "安装完成 — 已再次查询并写入账本。",
+      "start": "启动",
+      "stop": "停止",
+      "update": "更新",
+      "kill": "强制终止",
+      "remove": "移除",
+      "requested": {
+        "Start": "启动请求已被接受。",
+        "Stop": "停止请求已被接受。",
+        "Restart": "重启请求已被接受。"
+      }
+    },
+    "opsReason": {
+      "unreachable": "连接已中断，无法远程操作 — 请先恢复连接",
+      "alreadyRunning": "已在运行中",
+      "alreadyStopped": "已处于停止状态",
+      "unavailable": "当前状态下无法执行",
+      "noContract": "服务器契约尚未建立"
+    },
+    "discovery": {
+      "searchPlaceholder": "按主机名称或地址查找",
+      "rescan": "重新搜索",
+      "scanning": "搜索中…",
+      "empty": "没有主机响应。广播无法跨越子网，路由化的现场可能需要指定目标子网。",
+      "registered": "已登记",
+      "unregistered": "未登记",
+      "pickTitle": "请选择要登记的主机",
+      "pickDescription": "在左侧选择已发现的主机，指定名称、分类、设备与组织后登记为安装实例。",
+      "hostName": "名称",
+      "hostNameHelp": "已预填 agent 上报的操作系统主机名。用同一磁盘镜像克隆出的机器会上报相同名称，此处即是区分它们的位置 — 修改不会破坏账本。",
+      "robot": "机器人",
+      "equipment": "设备",
+      "release": "已安装的 agent 版本",
+      "releaseHelp": "账本会依据候选主机上报的操作系统选取构件。",
+      "organizationHelp": "所有者组织。该主机上的其他安装实例会继承此值。",
+      "approve": "登记为实例",
+      "approving": "登记中…",
+      "approveHint": "每台主机一次",
+      "noteKindOnce": "分类与设备属于主机本身，在此确定一次 — 安装时不再询问。",
+      "manualTitle": "按地址直接登记",
+      "manualDescription": "广播无法到达的主机，只要知道地址即可在此登记",
+      "hostAddress": "地址",
+      "hostAddressHelp": "agent 控制接口的 `地址:端口`。",
+      "releaseManualHelp": "选择该主机上已安装的版本。",
+      "osHelp": "该主机的操作系统构件 — 账本指向的正是其中一个构件。",
+      "organizationManualHelp": "由于没有可指向的 agent，此行自行持有组织 — 这是继承规则的唯一例外。",
+      "registerManual": "按地址登记",
+      "noteManualNoAgent": "此行未绑定任何 agent，因此远程操作保持关闭 — 这是该安装实例的事实，而非缺陷。日后被发现时，可通过审批将两者接上。"
     }
   }
 }

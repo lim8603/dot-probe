@@ -224,7 +224,7 @@
       "noSpecs": "No specs registered",
       "on": "On",
       "off": "Off",
-      "instancesDeferred": "Installed units (asset number, location, inspection history) arrive when the server contract is extended — those fields do not exist yet."
+      "instancesDeferred": "Equipment is not split into model and unit tiers — interfaces differ too much from one machine to the next to share a common model (#146). Each machine’s specs are managed directly in the attributes above."
     }
   },
   "swPackages": {
@@ -992,6 +992,153 @@
       "charge": "Charging",
       "wait": "Waiting",
       "safety": "Safety"
+    }
+  },
+  "software": {
+    "tabs": {
+      "packages": "Packages",
+      "releases": "Releases",
+      "instances": "Instances"
+    },
+    "layerHint": "Package (model) → Release (version) → Instance (install)",
+    "scope": {
+      "label": "Scoped to",
+      "package": "Package",
+      "release": "Release"
+    },
+    "states": {
+      "Unknown": "Unknown",
+      "Running": "Running",
+      "Stopped": "Stopped",
+      "Unreachable": "Unreachable"
+    },
+    "hostKinds": {
+      "Server": "Server",
+      "Robot": "Robot",
+      "Equipment": "Equipment"
+    },
+    "packages": {
+      "title": "Packages",
+      "columns": {
+        "name": "Package",
+        "target": "Target",
+        "releases": "Releases",
+        "latest": "Latest",
+        "instances": "Installs"
+      },
+      "filterPlaceholder": "Search by package name…",
+      "placeholderTitle": "Select a package",
+      "placeholderDescription": "Pick a package to review its target, release history, and install count.",
+      "manufacturer": "Manufacturer",
+      "drillTitle": "Go down from this package",
+      "drillReleases": "View {{count}} releases",
+      "drillInstances": "View {{count}} instances",
+      "noteTargetIsProperty": "The target belongs to the package and does not change as versions climb — releases do not set it.",
+      "noteTargetIsLabel": "The target is a label and does not gate installs — the host OS alone decides that.",
+      "form": {
+        "addTitle": "Add package",
+        "editTitle": "Edit package",
+        "editNote": "You can change the description and the manufacturer. The name and target are the package’s identity and are not edited here.",
+        "nameHelp": "Releases are registered under this name. The manifest and the ledger share it.",
+        "targetHelp": "Which kind of host this software runs on — a label, not an install gate.",
+        "manufacturerHelp": "The organization that builds this software — a different axis from the organization that owns an install.",
+        "permissionNote": "Catalog registration requires the Developer role"
+      }
+    },
+    "releases": {
+      "title": "Releases",
+      "columns": {
+        "name": "Package · Version"
+      },
+      "placeholderTitle": "Select a release",
+      "placeholderDescription": "A published release never changes. To alter its contents, register a new version.",
+      "notes": "Release notes",
+      "artifactsHint": "One file per OS · each with its own hash and signature",
+      "drillTitle": "Go from this release",
+      "drillInstances": "View where this version runs",
+      "drillPackage": "View package",
+      "noteOneVersionManyBuilds": "One version holds a separate artifact per OS, and notes attach once per version.",
+      "noteFrozenAtUpload": "The file and hash are frozen at registration · an artifact that fails signature checks is never stored."
+    },
+    "instances": {
+      "title": "Instances",
+      "viewRegistered": "Registered",
+      "viewDiscovery": "Discovered",
+      "searchPlaceholder": "Find by host, machine name, or address",
+      "placeholderTitle": "Select an instance",
+      "placeholderDescription": "Pick an install to check its status, start or stop it, or install onto its host.",
+      "columns": {
+        "host": "Organization · Host",
+        "kind": "Kind",
+        "package": "Package · Version",
+        "state": "State"
+      },
+      "hostOs": "Host OS",
+      "installedAt": "Installed",
+      "lastSeen": "Last seen",
+      "agentVersion": "Agent version",
+      "orgInherited": "Inherited from this host’s agent",
+      "opsTitle": "Remote operations",
+      "opsLegend": "Fields marked * have no server contract yet — they are unfillable, not empty.",
+      "installOsNote": "Only versions with a build for this host’s OS can be chosen — the host OS alone decides installs.",
+      "drillTitle": "Where this install belongs",
+      "drillPackage": "View {{name}} package",
+      "noteOrgPerHost": "The organization is the owner and attaches once per host — other installs on the same host inherit it and are read-only.",
+      "noteKindAtApproval": "Kind and machine belong to the host, so approval sets them once — installing never asks again."
+    },
+    "ops": {
+      "observe": "Check status",
+      "observed": "Asked the agent — the ledger now holds what it answered.",
+      "install": "Install package",
+      "installGo": "Install",
+      "installed": "Installed — the host was asked again and the ledger records the result.",
+      "start": "Start",
+      "stop": "Stop",
+      "update": "Update",
+      "kill": "Force stop",
+      "remove": "Remove",
+      "requested": {
+        "Start": "The start request was accepted.",
+        "Stop": "The stop request was accepted.",
+        "Restart": "The restart request was accepted."
+      }
+    },
+    "opsReason": {
+      "unreachable": "The host is unreachable — fix the connection first",
+      "alreadyRunning": "Already running",
+      "alreadyStopped": "Already stopped",
+      "unavailable": "Not available in this state",
+      "noContract": "No server contract yet"
+    },
+    "discovery": {
+      "searchPlaceholder": "Find by host name or address",
+      "rescan": "Scan again",
+      "scanning": "Scanning…",
+      "empty": "No host answered. Broadcast does not cross subnets, so a routed site may need the target subnet named explicitly.",
+      "registered": "Registered",
+      "unregistered": "Unregistered",
+      "pickTitle": "Choose a host to register",
+      "pickDescription": "Pick a discovered host on the left, then set its name, kind, machine, and organization to put it on the ledger.",
+      "hostName": "Name",
+      "hostNameHelp": "Prefilled with the OS host name the agent reported. Machines cloned from one disk image report the same name, so this is where you tell them apart — editing it does not break the ledger.",
+      "robot": "Robot",
+      "equipment": "Equipment",
+      "release": "Installed agent release",
+      "releaseHelp": "The ledger picks the OS build from the OS the candidate reported.",
+      "organizationHelp": "The owning organization. Other installs on this host inherit it.",
+      "approve": "Register instance",
+      "approving": "Registering…",
+      "approveHint": "Once per host",
+      "noteKindOnce": "Kind and machine belong to the host, so they are set once here — installing never asks again.",
+      "manualTitle": "Register by address",
+      "manualDescription": "Hosts that broadcast cannot reach are registered here, by address",
+      "hostAddress": "Address",
+      "hostAddressHelp": "The `host:port` of the agent’s control surface.",
+      "releaseManualHelp": "Pick the build that is installed on this host.",
+      "osHelp": "The OS build for this host — the ledger points at exactly one build.",
+      "organizationManualHelp": "With no agent to point at, this row holds its own organization — the one exception to inheritance.",
+      "registerManual": "Register by address",
+      "noteManualNoAgent": "This row is tied to no host agent, so remote operations stay closed — that is the install’s fact, not a defect. Once discovery reaches it, approval joins the two."
     }
   }
 }

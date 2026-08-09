@@ -18,7 +18,7 @@ import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 import EquipmentsView from './features/master/EquipmentsView';
 import UsersView from './features/master/UsersView';
-import SwPackagesView from './features/master/SwPackagesView';
+import SoftwareView from './features/master/SoftwareView';
 import RobotsView from './features/master/RobotsView';
 import PayloadsView from './features/master/PayloadsView';
 import OrganizationsView from './features/master/OrganizationsView';
@@ -170,12 +170,14 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 소프트웨어 — 업로드+서명 검증 표시 (TASK-058C). */}
+              {/* 소프트웨어 — 계열 · 릴리즈 · 설치본 3탭 (TASK-160 슬라이스 2).
+                  경로는 그대로 둔다: navConfig·Breadcrumb·E2E 가 이미 가리키고
+                  있고, 이 화면의 이름은 여전히 「소프트웨어」다. */}
               <Route
                 path="master/sw-packages"
                 element={
                   <ProtectedRoute permission="solution:read">
-                    <SwPackagesView />
+                    <SoftwareView />
                   </ProtectedRoute>
                 }
               />
