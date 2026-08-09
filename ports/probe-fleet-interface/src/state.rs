@@ -73,7 +73,8 @@ impl RobotModeState {
 /// of the contract could produce it, VDA5050 cannot express it (an avoiding robot
 /// is simply `driving`), and the Fleet takes no decision from it. Local obstacle
 /// handling lives in `probe-robot`, and the fleet-relevant fact is not *"it is
-/// avoiding"* but *"it is not progressing"* — a graded condition for the alarm
+/// avoiding"* but *"it is not progressing"* — a graded condition, which belongs to
+/// the alarm axis (이월 B20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotRunState {
@@ -91,9 +92,10 @@ pub enum RobotRunState {
 /// Separate from [`RobotModeState`] because a maintenance key is not a failure
 /// and an emergency stop is not a mode.
 ///
-/// **One value, not a set** — every other system carries abnormalities as a
-/// as an alarm list, VDA5050 as `errors[]`). This axis answers only *"may we use
-/// this robot"*, and the answer is one bit; *"what is wrong"* belongs to the alarm
+/// **One value, not a set.** A robot can hold several abnormalities at once —
+/// VDA5050 carries them as `errors[]` for that reason — but this axis answers only
+/// *"may we use this robot"*, and that answer is one bit. *"What is wrong"* belongs
+/// to the alarm axis (이월 B20), where the grades live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotFaultState {

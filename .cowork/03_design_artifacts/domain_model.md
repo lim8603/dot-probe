@@ -511,11 +511,14 @@ Working → Idle (작업 완료)
 ⚠ **`Avoiding` 은 이 축에서 빠졌다** — Fleet 쪽 계약에서 **아무도 만들지 않았고**(전 쓰기가
 `probe-robot::RobotInternalState` 였다) Fleet 이 그걸로 결정하는 것도 없다. 지역 회피는
 `probe-robot` 소관이고, Fleet 이 알아야 하는 사실은 *"회피 중"* 이 아니라 *"진척이 없다"* —
-`Info_`/`Warning_` 조건으로 두었다.
+**등급 있는 조건**이므로 알람 축(이월 B20)이 든다 — 그리고 그 등급 체계는
+`probe-robot::AlarmGrade`(감속 계수를 든 5단계)와 `SafetyZone`(래치 / 자동 복귀 구분)으로
+**이미 로봇 층에 서 있다.** 즉 B20 은 「발행자 부재」가 아니라 **「배선 부재」**다.
 
-Stop/Pause/Resume/Cancel/Reset 각 3단)를 **네 번째 축**으로 두었다. 우리는 `Interrupt` 를
-**명령**으로만 들고 그 진행 상태를 원장에 두지 않는다. 그 축을 세우면 `paused` 불이 거기로
-흡수된다. 대조 전문 = [design_decisions_robot_state_axes.md](design_decisions_robot_state_axes.md).
+⚠ **인터럽트 축은 아직 없다** — 우리는 `Interrupt`(Pause/Resume/EmergencyStop/CancelTask)를
+**명령**으로만 들고 그 **진행 상태**를 원장에 두지 않는다. 인터럽트마다 요청→진행→완료 3단을
+원장에 두는 설계가 가능하고(현장 관행 · Master), 그 축을 세우면 `paused` 불이 거기로 흡수된다.
+근거·결정거리 전문 = [design_decisions_robot_state_axes.md](design_decisions_robot_state_axes.md).
 
 **도메인 이벤트:**
 

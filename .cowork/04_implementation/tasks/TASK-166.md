@@ -315,45 +315,41 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 
 ---
 
-## 11. 이전 설계서 대조 — 이 혼합은 어디서 왔나 (Master #148 지시)
+## 11. 이 혼합은 우리 문서에서 왔다 — 같은 것에 이름이 셋 (Master #148 지시)
 
-> *"RobotFaultState 이것도 사실상 내가 이전 설계서에 나와 있는데, 인터럽트 상태라고.."* ·
 > *"개념설계서에서도 한번 찾아봐 줄래? 오래돼서 기억이 잘 안 나네."*
 
-**찾았다. 그리고 이름이 셋이었다.**
+**찾았다. 우리 문서 세 곳이 같은 목록을 다른 이름으로 들고 있었다.**
 
 | 출처 | 이름 | 값 |
 |---|---|---|
-| **개념설계서** `RobotData.mode` | **`RobotMode`** | `Idle` \| `Executing` \| **`Paused`** \| `Error` \| `EmergencyStop` |
+| **Probe 개념설계서** `RobotData.mode` | **`RobotMode`** | `Idle` \| `Executing` \| **`Paused`** \| `Error` \| `EmergencyStop` |
 | **`domain_model` §3.5** | **`RobotInternalState`** | Initializing / Idle / Navigating / Working / Avoiding / ManualControl / EmergencyStop / Fault |
-| **포트** | **`RobotModeState`** | (위와 같은 8값) |
+| **포트** | 옛 **`RobotOperatingMode`** | (위와 같은 8값) |
 
 **개념설계서가 출생지다** — 이름이 `RobotMode` 인데 값이 이미 세 축이었다(`Idle`·`Executing`
-= 실행 · `Paused` = 인터럽트 · `Error`·`EmergencyStop` = 이상). 포트의 8값은 그것의 후손이고
+= 실행 · `Paused` = 보류 · `Error`·`EmergencyStop` = 이상). 포트의 8값은 그것의 후손이고
 `domain_model` 은 같은 것을 또 다른 이름으로 들고 있었다. **#148 이 셋을 정리했다.**
 
-### 「인터럽트 상태」는 이 축이 아니다 — 네 번째 축이었다
+### 「인터럽트 상태」는 이 축이 아니다 — 네 번째 축이다
 
-상태를 **네 축**으로 갈라 놓았다:
+> Master: *"`RobotFault` 이것도 사실상 …… 인터럽트 상태라고."*
 
-| 축 | 값 | 우리 대응 |
-|---|---|---|
-| 기본/실행 상태 | `Ready`·`Started`·**`Emergency`**·**`Faulted`** + Move/Load/Work 3단 패턴 | `RobotRunState` (+ 이상도 **여기** 있었다) |
-| **`ModelInterruptState`** | `None` · Stop→Stopping→Stopped · **Pause→Pausing→Paused** · Resume · Cancel · Reset | **우리에게 없는 축** |
-| `ModelModeState` | `Manual` · `Auto` | `RobotModeState` |
-| `ModelMaintState` | `Auto` · `Maint` | `RobotModeState` |
+**현장 관행에서 인터럽트는 자기 축을 갖는다**(Master) — 정지·일시정지·재개·취소·리셋 각각이
+*요청 → 진행 → 완료* 3단을 가지므로 *"어떤 인터럽트가 걸렸고 어디까지 갔나"* 가 별도 상태다.
+그 축에 **이상은 들어가지 않는다** — 비상정지·오류는 인터럽트의 진행 단계가 아니라 로봇이
+보고하는 사실이다.
 
 **결론 3건**
 
-1. **`Emergency`·`Faulted` 는 이전 설계서에서도 인터럽트 축이 아니었다** — 기본 상태 목록에
-   있었다. 그래서 `RobotFaultState` 자리는 이전 설계서와 일치하고, 「인터럽트 상태」라는 이름을
-   여기 쓰면 **그 설계서가 따로 쓰려고 남겨 둔 이름**을 가져오게 된다(게다가 `Interrupt` 는
-   이미 우리 **명령** 타입이다).
-2. **모드는 이전 설계서에서 두 축이었다**(`ModelModeState` + `ModelMaintState`). 우리는 3값
-   한 축으로 접었고, **IEC 60204-1 §9.2.3.5 의 「각 위치 = 정확히 하나의 모드」가 그 접음을
-   지지한다** — 물리 열쇠는 한 위치에만 있으므로 `Manual` + `Maint` 동시는 표현되면 안 된다.
-3. **`Paused` 는 이전 설계서에서 인터럽트 축에 있었다** — 우리는 실행 축이 든다. 인터럽트
-   축을 세우면 그 값이 옮겨갈 자리이고, 그 사실을 `domain_model` §3.5 에 적어 두었다.
+1. **`RobotFaultState` 자리가 맞다.** 「인터럽트 상태」라는 이름을 이상 축에 쓰면 **네 번째
+   축이 쓸 이름을 미리 소진**한다. 게다가 `Interrupt`(Pause/Resume/EmergencyStop/CancelTask)는
+   이미 우리 **명령** 타입이라 같은 낱말이 두 뜻을 갖는다.
+2. **모드를 3값 한 축으로 접은 것은 규격이 지지한다** — 자동/수동 두 값과 자동/정비 두 값을
+   따로 두는 방식도 가능하지만, **IEC 60204-1 §9.2.3.5 의 「각 위치 = 정확히 하나의 모드」**
+   때문에 `Manual` + `Maintenance` 동시는 표현되면 안 된다. 물리 열쇠는 한 위치에만 있다.
+3. **`paused` 불은 인터럽트 축이 서면 그리로 흡수된다** — 지금은 그 축이 없으므로 실행 상태
+   옆의 불로 둔다. 그 사실을 `domain_model` §3.5 에 적어 두었다.
 
 ### 딸려 나온 문서 결함 1건 — 개념설계서의 오독
 
@@ -381,9 +377,10 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 
 | | 결정 | 근거 |
 |---|---|---|
-| **D7** | **이름 세트 = `RobotModeState` · `RobotRunState` · `RobotFaultState`** | Master 제안(`RobotOperatingState`)에서 한 글자만 바꿨다 — **`Mode` 를 남긴다**(ISO 3691-4·VDA5050 이 이 축을 `operatingMode` 라 부르고 우리 필드가 그것과 1:1). 그리고 **Master 이전 설계서 관례가 이미 `<범위><축>State`** 였다(`ModelModeState`·`ModelMaintState`). 필드는 짧게 `mode`·`run_state`·`fault` |
+| **D7** | **이름 세트 = `RobotModeState` · `RobotRunState` · `RobotFaultState`** | Master 제안(`RobotOperatingState`)에서 한 글자만 바꿨다 — **`Mode` 를 남긴다**(ISO 3691-4·VDA5050 이 이 축을 `operatingMode` 라 부르고 우리 필드가 그것과 1:1). 그리고 **`<범위><축>State` 는 현장 관행**이다(Master). 필드는 짧게 `mode`·`run_state`·`fault` — 구조체 이름(`RobotSnapshot`·`RobotStateUpdated`)이 이미 `State` 를 말하므로 필드에서 반복하면 늘어진다 |
 | **D8** | **`paused` 를 실행 축에서 빼 불로** | **시제**(Master) — 실행 상태는 전부 진행형인데 `Paused` 는 과거분사, 붙잡혀 있는 **결과**다. `Pausing` 이면 축에 맞지만 그건 전이 단계다. 얻은 것 = `Navigating`+`paused` ≠ `Working`+`paused`, 그리고 **`Resume` 의 `task_type` 재조회가 사라졌다** |
 | **D9** | **세 축 전부 `prev_*` — 원장이 든다** | Master: *"이전값은 당연히 기억하고 있어야 되… 그 조합을 사용하는 일은 매우 흔해."* ⚠ **내 「앞 상태 소실」 논거는 기각됐고 그게 맞다** — 소실은 축의 문제가 아니라 설계 게으름이었다. 보고가 아니라 **스냅샷**에 둔다(어댑터는 현재 사실만, 이력은 받는 쪽의 기억). `runtime.rs::last_fault` 가 이미 그 패턴의 반쪽이었다 |
+| **D10** | **`Avoiding` 을 Fleet 축에서 제거** | **생산자 0**(전 쓰기가 `probe-robot::RobotInternalState`) + **Fleet 이 그걸로 결정하는 것 없음** + 장애물은 **등급 있는 조건**이지 활동이 아니다(현장 관행 · Master) — 그 등급 체계는 `probe-robot::AlarmGrade` 로 **이미 로봇 층에 있다**. Fleet 이 알아야 하는 것은 *"회피 중"* 이 아니라 *"진척이 없다"* → 알람 축(B20) |
 
 ### ⚠ VDA5050 을 논거로 앞세운 것에 대한 Master 교정
 
@@ -396,6 +393,7 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
 
 **층을 갈라 쓴다** — 안전·모드 어휘 = **ISO 3691-4 · IEC 60204-1**(규제·인증이 걸린 실제 권위) ·
 전선 하한선 = **VDA5050**(*"벤더가 실제로 무엇을 보내는가"* 라는 사실에만) · **도메인 축의 존재
+여부 = 우리 + 현장 경험**. 전문 =
 [design_decisions_robot_state_axes.md](../../03_design_artifacts/design_decisions_robot_state_axes.md) §6.
 
 ### 검증 (#148 후반)
