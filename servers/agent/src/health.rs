@@ -14,25 +14,38 @@ use probe_system::{SystemMonitorPort, SystemSnapshot};
 
 use crate::supervise::SoftwareState;
 
-/// 원격에서 의미가 있는 호스트 지표. `HostIndicators` proto 와 1:1.
+/// 원격에서 의미가 있는 호스트 지표.
+///
+/// ⚠ **proto 와 1:1 이 아니다 — 총량 셋은 여기 남고 위 축으로는 안 나간다.**
+/// 아래 축(`HostHealth` → 관리 대상 SW)은 이 숫자로 **자기 부하를 던다**: 비율을
+/// 내려면 총량이 필요하고, 관리 대상에게는 `GetHostInfo` 를 부를 통로가 없다.
+/// 위 축(Solution)은 사양을 이미 원장에 들고 있어 [`Self::host_info_revision`]
+/// 한 칸이면 된다 (TASK-167 잔여 · Master #144 ④).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HostIndicators {
     /// 0.0 ~ 1.0, 코어 수로 정규화됨.
     pub cpu_utilization: f64,
-    /// 물리 메모리 전체.
+    /// 물리 메모리 전체. **아래 축 전용** — 위로는 안 나간다.
     pub memory_total_bytes: u64,
     /// 사용 중.
     pub memory_used_bytes: u64,
-    /// 마운트 전체의 합.
+    /// 마운트 전체의 합. **아래 축 전용** — 위로는 안 나간다.
     pub disk_total_bytes: u64,
     /// 남은 것의 합.
     pub disk_free_bytes: u64,
-    /// 논리 코어 수.
+    /// 논리 코어 수. **아래 축 전용** — 위로는 안 나간다(`cpu_utilization` 이
+    /// 이미 코어 수로 정규화돼 있어 받는 쪽이 이 값을 몰라도 된다).
     pub core_count: u32,
     /// 호스트 가동 시간.
     pub host_uptime_secs: u64,
     /// 비어 있지 않으면 위 값들을 믿지 않는다.
     pub degraded_reason: String,
+    /// `GetHostInfo.revision` 과 같은 값. **스냅샷이 아니라 기계의 성질**이라
+    /// 샘플러가 시작할 때 한 번 읽어 매 프레임에 도장처럼 찍는다.
+    ///
+    /// 그래서 [`Self::degraded`] 프레임도 이 값을 들 수 있다 — 지표 관측이
+    /// 고장 난 것과 기계가 무엇인지는 다른 사실이다.
+    pub host_info_revision: String,
 }
 
 impl HostIndicators {
@@ -49,6 +62,17 @@ impl HostIndicators {
     #[must_use]
     pub fn is_usable(&self) -> bool {
         self.degraded_reason.is_empty()
+    }
+
+    /// 정체 도장을 찍는다.
+    ///
+    /// 관측(`snapshot`)과 **수명이 달라** 만드는 자리도 다르다 — 지표는 매 틱
+    /// 새로 읽고 이 값은 샘플러 수명에 한 번 읽는다. 그 차이가 이번 정리의
+    /// 요점이라 코드에서도 갈라 둔다.
+    #[must_use]
+    pub fn with_host_info_revision(mut self, revision: impl Into<String>) -> Self {
+        self.host_info_revision = revision.into();
+        self
     }
 }
 
@@ -139,6 +163,9 @@ pub fn indicators_from(snapshot: &SystemSnapshot) -> HostIndicators {
         } else {
             format!("no reading for: {}", missing.join(", "))
         },
+        // 스냅샷은 정체를 모른다 — 샘플러가 [`HostIndicators::with_host_info_revision`]
+        // 로 찍는다. 수명이 다른 값이라 만드는 자리도 다르다.
+        host_info_revision: String::new(),
     }
 }
 

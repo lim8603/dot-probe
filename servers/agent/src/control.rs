@@ -226,40 +226,6 @@ fn state_to_proto(state: SoftwareState) -> pb::SoftwareState {
     }
 }
 
-/// 포트의 정적 정보를 전선 모양으로 옮긴다.
-///
-/// `revision` 은 여기서 만든다 — **부르는 쪽이 아니라 답하는 쪽이** 자기 값의
-/// 해시를 알아야, 캐시한 상대가 그 한 칸만 보고 다시 당길지 정할 수 있다.
-/// 값이 아니라 자리만 정하는 것이라 해시 함수는 바뀌어도 계약이 안 깨진다.
-fn platform_to_proto(info: &probe_system::PlatformInfo) -> pb::HostInfo {
-    use std::hash::{Hash as _, Hasher as _};
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    info.os.hash(&mut hasher);
-    info.arch.hash(&mut hasher);
-    info.os_version.hash(&mut hasher);
-    info.cpu_model.hash(&mut hasher);
-    info.core_count.hash(&mut hasher);
-    info.memory_total_bytes.hash(&mut hasher);
-    info.disk_total_bytes.hash(&mut hasher);
-    info.mac_addresses.hash(&mut hasher);
-
-    pb::HostInfo {
-        envelope: None,
-        os: info.os.clone(),
-        arch: info.arch.clone(),
-        os_version: info.os_version.clone().unwrap_or_default(),
-        os_name: info.os_name.clone().unwrap_or_default(),
-        host_name: info.host_name.clone().unwrap_or_default(),
-        cpu_model: info.cpu_model.clone().unwrap_or_default(),
-        core_count: u32::try_from(info.core_count).unwrap_or(u32::MAX),
-        memory_total_bytes: info.memory_total_bytes,
-        disk_total_bytes: info.disk_total_bytes,
-        mac_addresses: info.mac_addresses.clone(),
-        revision: format!("{:016x}", hasher.finish()),
-    }
-}
-
 #[tonic::async_trait]
 impl AgentControlService for AgentControl {
     async fn get_status(
@@ -303,7 +269,7 @@ impl AgentControlService for AgentControl {
         .map_err(|e| Status::internal(format!("host description task failed: {e}")))?
         .map_err(Status::internal)?;
 
-        Ok(Response::new(platform_to_proto(&info)))
+        Ok(Response::new(crate::hostinfo::to_proto(&info)))
     }
 
     type StageStream = ProgressStream<pb::TransferProgress>;

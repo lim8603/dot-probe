@@ -32,6 +32,7 @@
 
 pub mod discovery;
 pub mod health;
+pub mod hostinfo;
 pub mod identity;
 #[cfg(feature = "serve")]
 pub mod install;

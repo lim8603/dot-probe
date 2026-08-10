@@ -126,7 +126,58 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
         }
         applied += result.rows_affected();
     }
+
+    // ③ 지문이 아직 맞는가 — **왕복 없이 묻는다** (TASK-167 잔여).
+    //
+    // 프레임은 사양을 안 싣고 그 해시 한 칸만 싣는다. 원장이 든 것과 같으면 우리가
+    // 캐시한 `host_info` 가 아직 그 기계를 설명한다는 뜻이고, 다르면 **부품이
+    // 바뀌었다**(RAM 증설·디스크 교체·OS 업그레이드).
+    //
+    // ⚠ **여기서 다시 당기지는 않는다.** 대조 점수는 MAC 겹침이 지배하므로(70점)
+    // 사양이 낡아도 재바인딩 제안은 여전히 그 행을 짚는다 — 즉 급한 일이 아니다.
+    // 그리고 헬스 경로에서 제어 표면으로 나가면 **한 틱이 세 방향**이 된다. 지금은
+    // 알리기만 하고, 다시 당기는 것은 사람이 「지문 조회」로 한다.
+    if let Some(host) = &frame.host
+        && fingerprint_is_stale(pool, &frame.agent_id, &host.host_info_revision).await?
+    {
+        tracing::info!(
+            agent_id = %frame.agent_id,
+            host = %frame.host_name,
+            reported = %host.host_info_revision,
+            "host specs changed since we last looked — the stored fingerprint is stale"
+        );
+    }
+
     Ok(applied)
+}
+
+/// 원장이 든 지문이 이 프레임이 말하는 기계와 어긋나는가.
+///
+/// **빈 리비전은 「모른다」이지 「달라졌다」가 아니다** — 양쪽 다 그렇다. agent 가
+/// 자기를 설명하지 못한 프레임(`platform()` 실패)이 멀쩡한 캐시를 의심하게 만들면
+/// 안 되고, 원장이 비어 있는 것은 **아직 한 번도 안 물어본 호스트**라는 뜻이지
+/// 낡았다는 뜻이 아니다(그 사실은 화면의 「지문 조회」가 이미 말한다).
+///
+/// # Errors
+///
+/// 데이터베이스 오류.
+pub async fn fingerprint_is_stale(
+    pool: &PgPool,
+    agent_id: &str,
+    reported: &str,
+) -> Result<bool, sqlx::Error> {
+    if reported.is_empty() {
+        return Ok(false);
+    }
+
+    // 감독자 행에만 지문이 붙는다(0034 CHECK) — `agent_id` 가 그 행을 유일하게 짚는다.
+    let stored: Option<Option<String>> =
+        sqlx::query_scalar("SELECT host_info_revision FROM sw_instances WHERE agent_id = $1")
+            .bind(agent_id)
+            .fetch_optional(pool)
+            .await?;
+
+    Ok(matches!(stored, Some(Some(stored)) if stored != reported))
 }
 
 #[tonic::async_trait]

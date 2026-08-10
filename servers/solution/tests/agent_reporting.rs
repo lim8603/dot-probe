@@ -11,7 +11,7 @@
 //! ```
 
 use probe_proto::agent as pb;
-use probe_solution_server::agent_reporting::apply_frame;
+use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale};
 
 mod common;
 use common::{Fixture, fixture, name};
@@ -139,6 +139,76 @@ async fn a_frame_lands_on_the_agent_row_and_everything_it_supervises() {
         };
         assert_eq!(state, expected, "상태가 반영돼야 한다: {id}");
     }
+}
+
+/// 프레임은 사양을 안 싣고 **해시 한 칸**만 싣는다 — 원장이 든 지문과 대면
+/// 왕복 없이 *"그새 부품이 바뀌었다"* 를 안다 (TASK-167 잔여).
+///
+/// **빈 값은 「모른다」이지 「달라졌다」가 아니다** — 양쪽 다 그렇다.
+#[tokio::test]
+async fn a_changed_revision_marks_the_stored_fingerprint_stale() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let pkg = name("probe-agent");
+    let artifact = seed_artifact(&fx, &pkg, "1.0.0").await;
+    let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
+    let host = name("host");
+
+    sqlx::query(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id,
+                                   host_info, host_info_revision, host_info_seen_at)
+         VALUES ($1, $2, 'Server', $3, '{}'::jsonb, 'aaaaaaaaaaaaaaaa', now())",
+    )
+    .bind(artifact)
+    .bind(&host)
+    .bind(&agent_key)
+    .execute(&fx.pool)
+    .await
+    .expect("seed a fingerprinted agent row");
+
+    assert!(
+        !fingerprint_is_stale(&fx.pool, &agent_key, "aaaaaaaaaaaaaaaa")
+            .await
+            .expect("compare"),
+        "같은 리비전은 낡은 것이 아니다"
+    );
+
+    assert!(
+        fingerprint_is_stale(&fx.pool, &agent_key, "bbbbbbbbbbbbbbbb")
+            .await
+            .expect("compare"),
+        "RAM 을 늘렸으면 원장의 지문은 그 기계를 더 이상 설명하지 않는다"
+    );
+
+    assert!(
+        !fingerprint_is_stale(&fx.pool, &agent_key, "")
+            .await
+            .expect("compare"),
+        "agent 가 자기를 설명 못 한 프레임이 멀쩡한 캐시를 의심하게 만들면 안 된다"
+    );
+
+    // 원장 쪽이 비어 있는 호스트 — 아직 한 번도 안 물어봤다는 뜻이지 낡은 게 아니다.
+    let never_asked = format!("agent-{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id)
+         VALUES ($1, $2, 'Server', $3)",
+    )
+    .bind(artifact)
+    .bind(name("host"))
+    .bind(&never_asked)
+    .execute(&fx.pool)
+    .await
+    .expect("seed an un-fingerprinted agent row");
+
+    assert!(
+        !fingerprint_is_stale(&fx.pool, &never_asked, "bbbbbbbbbbbbbbbb")
+            .await
+            .expect("compare"),
+        "지문이 없는 것은 「낡음」이 아니라 「아직 안 물어봄」이다"
+    );
 }
 
 /// **이름이 아니라 `agent_id` 로 맞춘다.** 원장의 호스트 이름이 무엇이든, 열쇠가

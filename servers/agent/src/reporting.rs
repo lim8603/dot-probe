@@ -35,20 +35,29 @@ pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(15);
 /// 재연결 대기. 짧으면 죽은 Solution 에 폭풍을 만들고, 길면 복구가 늦다.
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
+/// 위 축이 받는 모양. **총량 셋은 안 싣는다** (TASK-167 잔여 · Master #144 ④).
+///
+/// 프레임은 초 단위로 나가고 총량·코어 수는 사람이 기계를 열 때 변한다 — 수명이
+/// 다른 값을 같은 주기에 실으면 그 차이만큼이 **상시 대역**이다. Solution 은 그
+/// 사양을 이미 원장에 들고 있으므로(`sw_instances.host_info`) 여기서는
+/// `host_info_revision` 한 칸이 *"네가 캐시한 것이 아직 맞다"* 를 말하면 된다.
 fn host_to_proto(host: &HostIndicators) -> pb::HostIndicators {
     pb::HostIndicators {
         cpu_utilization: host.cpu_utilization,
-        memory_total_bytes: host.memory_total_bytes,
         memory_used_bytes: host.memory_used_bytes,
-        disk_total_bytes: host.disk_total_bytes,
         disk_free_bytes: host.disk_free_bytes,
-        core_count: host.core_count,
         host_uptime_secs: host.host_uptime_secs,
         degraded_reason: host.degraded_reason.clone(),
+        host_info_revision: host.host_info_revision.clone(),
     }
 }
 
 /// 아래 축이 받는 모양. 위로 가는 것과 **같은 관측**에서 나온다.
+///
+/// ⚠ **여기는 총량을 그대로 싣는다** — 위 축에서 뺀 것과 대칭이 아니라서 눈에
+/// 걸리지만, 이유가 다르다: 관리 대상은 이 숫자로 **자기 부하를 던다.** 비율을
+/// 내려면 총량이 필요하고, 아래 축에는 `GetHostInfo` 를 부를 통로가 없다
+/// (`managed_sw.proto` 는 **import 0** 이고 벤더가 받는 유일한 파일이다).
 fn host_to_peer(host: &HostIndicators, request_id: String) -> mpb::HostHealth {
     mpb::HostHealth {
         request_id,
@@ -81,6 +90,13 @@ pub fn should_push_down(host: &HostIndicators) -> bool {
 ///
 /// `watch` 인 이유는 **최신 값만 의미가 있어서**다. 큐였다면 샘플러가 느린 동안
 /// 밀린 표본이 쌓이고, 보고는 이미 지난 순간의 CPU 를 뒤늦게 흘린다.
+///
+/// # 정체는 한 번만 읽는다
+///
+/// `platform()` 은 NIC 와 마운트를 열거하므로 틱마다 부르면 그 자체가 부하다.
+/// 그리고 이 값들이 바뀌려면 **기계를 열어야 하고**(RAM 증설·디스크 교체·OS
+/// 업그레이드) 그러려면 전원이 내려가므로 **agent 도 함께 재시작한다** — 즉
+/// 샘플러 수명 안에서 변할 수 있는 값이 아니다. 한 번 읽어 도장처럼 찍는다.
 pub fn spawn_sampler<F, M>(make: F, interval: Duration) -> watch::Receiver<HostIndicators>
 where
     F: FnOnce() -> Option<M> + Send + 'static,
@@ -92,8 +108,21 @@ where
             let _ = tx.send(HostIndicators::degraded("no system monitor on this host"));
             return;
         };
+
+        // 못 읽으면 빈 문자열이다 — **틀린 리비전을 만들지 않는다.** 받는 쪽은
+        // 빈 값을 *"모른다"* 로 읽고 캐시를 그대로 두며, 어긋났다고 오해하지 않는다.
+        let revision = match monitor.platform() {
+            Ok(info) => crate::hostinfo::revision(&info),
+            Err(e) => {
+                tracing::warn!(error = %e, "agent: cannot describe this host — frames carry no revision");
+                String::new()
+            }
+        };
+
         loop {
-            if tx.send(health::read_indicators(&mut monitor)).is_err() {
+            let frame =
+                health::read_indicators(&mut monitor).with_host_info_revision(revision.clone());
+            if tx.send(frame).is_err() {
                 return; // 보는 쪽이 사라졌다
             }
             std::thread::sleep(interval);
@@ -231,5 +260,66 @@ mod tests {
         // 위로는 사유를 실어 보낸다 — "연락은 되는데 관측이 고장 났다"는 정보다.
         let proto = host_to_proto(&HostIndicators::degraded("no reading for: cpu"));
         assert_eq!(proto.degraded_reason, "no reading for: cpu");
+    }
+
+    #[test]
+    fn the_lower_axis_still_gets_the_totals() {
+        // 위 축에서 뺀 것을 여기서도 빼면 관리 대상이 비율을 못 낸다 — 총량이
+        // 없으면 "8GB 쓰는 중"이 한가한 건지 꽉 찬 건지 알 수 없다.
+        let peer = host_to_peer(&usable(), "r".into());
+        assert_eq!(peer.memory_total_bytes, 16);
+        assert_eq!(peer.memory_used_bytes, 8);
+    }
+
+    #[test]
+    fn the_revision_rides_even_on_a_degraded_frame() {
+        // 지표 관측이 고장 난 것과 기계가 무엇인지는 다른 사실이다. 사유를 든
+        // 프레임이 정체까지 잃으면, 받는 쪽은 멀쩡한 캐시를 의심하게 된다.
+        let host = HostIndicators::degraded("no backend").with_host_info_revision("cafef00d");
+        let proto = host_to_proto(&host);
+        assert_eq!(proto.host_info_revision, "cafef00d");
+        assert_eq!(proto.degraded_reason, "no backend");
+    }
+
+    #[test]
+    fn the_sampler_stamps_frames_with_the_revision_even_when_the_reading_fails() {
+        use probe_system::stub::StubSystemMonitor;
+
+        let machine = probe_system::PlatformInfo {
+            os: "linux".to_owned(),
+            arch: "aarch64".to_owned(),
+            os_version: Some("6.3.0".to_owned()),
+            os_name: Some("Ubuntu".to_owned()),
+            host_name: Some("R-110".to_owned()),
+            cpu_model: Some("Stub CPU".to_owned()),
+            core_count: 8,
+            memory_total_bytes: 32,
+            disk_total_bytes: 512,
+            mac_addresses: vec!["02:00:00:00:00:09".to_owned()],
+        };
+        let expected = crate::hostinfo::revision(&machine);
+
+        // 큐가 비어 있어 `snapshot()` 은 실패하지만 `platform()` 은 답한다 —
+        // 관측이 고장 나도 정체는 말한다는 것이 이 테스트가 잡는 것이다.
+        let rx = spawn_sampler(
+            move || Some(StubSystemMonitor::erroring(Vec::new()).with_platform(machine)),
+            Duration::from_millis(5),
+        );
+
+        // 채널 초기값은 "아직 안 읽었다"라 첫 표본이 설 때까지 기다린다.
+        let mut frame = rx.borrow().clone();
+        for _ in 0..200 {
+            if !frame.host_info_revision.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            frame = rx.borrow().clone();
+        }
+
+        assert_eq!(
+            frame.host_info_revision, expected,
+            "샘플러가 GetHostInfo 와 같은 값을 찍어야 한다"
+        );
+        assert!(!frame.is_usable(), "관측은 실패한 프레임이어야 한다");
     }
 }

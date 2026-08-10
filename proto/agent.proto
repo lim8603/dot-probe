@@ -300,20 +300,34 @@ message HealthReport {
 
 // `probe-system` 이 관측한 것 중 원격에서 의미가 있는 것만. 전부 나르지 않는 이유는
 // 프레임이 주기적이라 크기가 곧 상시 대역이기 때문이다.
+//
+// ⚠ **정적 셋은 여기 살지 않는다 (TASK-167 잔여 · Master #144 ④).** 총량·코어 수는
+// 사람이 기계를 열 때 변하는데 프레임은 초 단위로 나간다 — **수명이 다른 값을 같은
+// 주기에 실으면 그 차이만큼이 상시 낭비다.** 정본은 `GetHostInfo` 에 있고, 여기서는
+// `host_info_revision` 한 칸이 *"네가 캐시한 그 사양이 아직 맞다"* 를 말한다.
 message HostIndicators {
-  // 0.0 ~ 1.0. 코어 수로 이미 정규화돼 있다.
+  reserved 2, 4, 6;
+  reserved "memory_total_bytes", "disk_total_bytes", "core_count";
+
+  // 0.0 ~ 1.0. 코어 수로 **이미 정규화돼 있다** — 그래서 받는 쪽은 코어 수를
+  // 몰라도 이 값을 읽는다(정적 셋을 뺄 수 있는 이유의 절반이 이것이다).
   double cpu_utilization = 1;
-  uint64 memory_total_bytes = 2;
   uint64 memory_used_bytes = 3;
-  // 마운트 전체의 합. 어느 마운트인지는 원격 판단에 필요 없고, 필요해지면
+  // 마운트 전체의 남은 합. 어느 마운트인지는 원격 판단에 필요 없고, 필요해지면
   // `GetStatus` 로 그 호스트를 직접 본다.
-  uint64 disk_total_bytes = 4;
   uint64 disk_free_bytes = 5;
-  uint32 core_count = 6;
   uint64 host_uptime_secs = 7;
   // 지표를 못 읽었으면 사유. 비어 있으면 위 값들이 유효하다 — **0 과 「못 읽었다」를
   // 가르는 칸**이고, 없으면 디스크가 꽉 찬 호스트와 못 읽은 호스트가 같아 보인다.
   string degraded_reason = 8;
+
+  // `GetHostInfo.revision` 과 **같은 값, 같은 생산자**다. 받는 쪽은 이 한 칸을
+  // 자기가 저장한 `sw_instances.host_info_revision` 과 대면 **다시 물어볼지**를
+  // 왕복 없이 정한다.
+  //
+  // ⚠ **`degraded_reason` 이 차 있어도 이 칸은 유효하다.** 지표 관측이 고장 난 것과
+  // 기계의 사양은 다른 사실이라, 사유를 든 프레임도 정체는 그대로 말한다.
+  string host_info_revision = 9;
 }
 
 // 스트림이 닫힐 때 한 번. **주기는 agent 가 정한다** — 아래 축의 `HostHealthAck` 는
