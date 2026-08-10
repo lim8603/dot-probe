@@ -12,7 +12,8 @@ pub mod types;
 pub use adapter::FleetInterfacePort;
 pub use error::AdapterError;
 pub use state::{
-    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    RobotTaskEvent,
 };
 pub use types::{
     AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, TaskSpec, capability,

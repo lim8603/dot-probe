@@ -211,6 +211,44 @@ pub enum ErrorLevel {
     Fatal,
 }
 
+/// Which emergency stop is active, and therefore **who has to release it**
+/// (VDA5050 §7.8 `safetyState.activeEmergencyStop`).
+///
+/// The release authority is the operationally useful half: a stop pressed on the
+/// vehicle is cleared by walking to it, a remote one from the installation side.
+/// That is a different next action for the operator, so the distinction is worth
+/// carrying even though the fault axis itself answers only one bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ActiveEmergencyStop {
+    /// Released by a person at the vehicle.
+    Manual,
+    /// Installation-side stop, released remotely.
+    Remote,
+    /// No emergency stop active.
+    None,
+}
+
+/// VDA5050 safety state (§7.8).
+///
+/// **This is where an AGV says it is emergency-stopped** — not in `errors`. Until
+/// TASK-166 ③ the field was missing from [`Vda5050State`] entirely, so
+/// `RobotFaultState::EmergencyStop` could only ever be produced by the simulator's
+/// interrupt path: a real vehicle's emergency stop **could not reach the ledger**,
+/// and with no accompanying error the fleet read it as healthy and idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafetyState {
+    /// Active emergency stop and its release authority.
+    pub active_emergency_stop: ActiveEmergencyStop,
+    /// A protective field (laser scanner, bumper) is violated.
+    ///
+    /// **Not an abnormality.** A vehicle stops this way because a person is in
+    /// front of it, which happens constantly in normal operation; grading it as a
+    /// fault would record every pedestrian as a broken robot.
+    pub field_violation: bool,
+}
+
 /// VDA5050 state message — robot status snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,6 +269,16 @@ pub struct Vda5050State {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub velocity: Option<Velocity>,
     pub battery_state: BatteryState,
+    /// Emergency stop and protective-field state (§7.8).
+    ///
+    /// `Option` although the specification makes it mandatory, because **we are
+    /// the receiver**: a vendor frame without it must still yield a pose and a
+    /// battery level. Rejecting the whole message would be worse than missing one
+    /// field — a dropped frame leaves the ledger holding the *previous* report,
+    /// which may well say "automatic and fine", so strictness here fails open.
+    /// Absent means *"this vehicle did not say"*, never *"no emergency stop"*.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_state: Option<SafetyState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action_states: Vec<ActionState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -344,6 +392,10 @@ mod tests {
                 state_of_charge: 85.0,
                 charging: false,
             },
+            safety_state: Some(SafetyState {
+                active_emergency_stop: ActiveEmergencyStop::None,
+                field_violation: false,
+            }),
             action_states: vec![],
             errors: vec![],
         };
@@ -352,6 +404,42 @@ mod tests {
         assert_eq!(parsed.operating_mode, OperatingMode::Automatic);
         assert!(parsed.driving);
         assert_eq!(parsed.battery_state.state_of_charge, 85.0);
+        assert_eq!(
+            parsed.safety_state.unwrap().active_emergency_stop,
+            ActiveEmergencyStop::None
+        );
+    }
+
+    #[test]
+    fn safety_state_serde() {
+        let json = r#"{"activeEmergencyStop":"MANUAL","fieldViolation":true}"#;
+        let parsed: SafetyState = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            parsed.active_emergency_stop,
+            ActiveEmergencyStop::Manual,
+            "the spelling is the vendor's, not ours"
+        );
+        assert!(parsed.field_violation);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+    }
+
+    /// A vendor frame that omits `safetyState` still parses — the pose and the
+    /// battery are worth more than strictness, and dropping the frame would leave
+    /// the ledger holding an older report that may claim the robot is fine.
+    #[test]
+    fn state_without_safety_state_still_parses() {
+        let json = r#"{
+            "headerId":1,"timestamp":"2026-04-04T12:00:00.000Z","version":"3.0.0",
+            "manufacturer":"ProbeTest","serialNumber":"SR-001",
+            "orderId":"ORD-001","orderUpdateId":0,
+            "driving":false,"paused":false,"operatingMode":"AUTOMATIC",
+            "batteryState":{"stateOfCharge":50.0,"charging":false}
+        }"#;
+        let parsed: Vda5050State = serde_json::from_str(json).unwrap();
+        assert!(
+            parsed.safety_state.is_none(),
+            "absent means the vehicle did not say, and that must stay distinguishable"
+        );
     }
 
     #[test]

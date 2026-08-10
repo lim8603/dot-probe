@@ -1,13 +1,14 @@
 use probe_fleet_interface::state::{
-    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    RobotTaskEvent,
 };
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use uuid::Uuid;
 
 use crate::types::{
-    ActionParameter, ActionState, ActionStatus, BlockingType, ErrorLevel, NodePosition,
-    OperatingMode, Vda5050Action, Vda5050Edge, Vda5050Error, Vda5050Header, Vda5050InstantActions,
-    Vda5050Node, Vda5050Order, Vda5050State,
+    ActionParameter, ActionState, ActionStatus, ActiveEmergencyStop, BlockingType, ErrorLevel,
+    NodePosition, OperatingMode, SafetyState, Vda5050Action, Vda5050Edge, Vda5050Error,
+    Vda5050Header, Vda5050InstantActions, Vda5050Node, Vda5050Order, Vda5050State,
 };
 
 // ── Probe → VDA5050 ─────────────────────────────────────────────────────
@@ -191,6 +192,34 @@ pub const fn run_state_to_vda5050_driving(run_state: RobotRunState) -> bool {
     matches!(run_state, RobotRunState::Navigating)
 }
 
+/// Build the VDA5050 [`SafetyState`] a Probe fault axis implies (TASK-166 ③).
+///
+/// The counterpart of [`fault_from_vda5050`], so an emergency stop leaves by the
+/// same door it arrives through. `Fault` produces **no** emergency stop here — a
+/// fault travels in `errors`, and claiming a stop the vehicle never signalled
+/// would send someone looking for a button nobody pressed.
+#[must_use]
+pub const fn safety_state_to_vda5050(
+    fault: RobotFaultState,
+    release: Option<EmergencyStopRelease>,
+    field_violation: bool,
+) -> SafetyState {
+    let active_emergency_stop = match fault {
+        RobotFaultState::EmergencyStop => match release {
+            Some(EmergencyStopRelease::Remote) => ActiveEmergencyStop::Remote,
+            // An emergency stop with no recorded release authority goes out as
+            // `MANUAL`: someone has to walk to the vehicle. Guessing `REMOTE`
+            // would tell an operator to clear it from a desk.
+            _ => ActiveEmergencyStop::Manual,
+        },
+        _ => ActiveEmergencyStop::None,
+    };
+    SafetyState {
+        active_emergency_stop,
+        field_violation,
+    }
+}
+
 // ── VDA5050 → Probe ─────────────────────────────────────────────────────
 
 /// Convert a [`Vda5050State`] into a [`RobotStateUpdated`].
@@ -224,7 +253,11 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // (TASK-166). Keeping it beside the run state is what preserves *what the
         // robot was doing when it was held*.
         paused: state.paused,
-        fault: fault_from_vda5050(&state.errors),
+        fault: fault_from_vda5050(&state.errors, state.safety_state),
+        estop_release: estop_release_from_vda5050(state.safety_state),
+        // Observed, never judged: a violated protective field means a person is
+        // in front of the vehicle, not that the vehicle is broken.
+        field_violation: state.safety_state.is_some_and(|s| s.field_violation),
         active_capabilities: vec![],
         extra: None,
     }
@@ -269,17 +302,46 @@ pub const fn run_state_from_vda5050(driving: bool) -> RobotRunState {
     }
 }
 
-/// Derive Probe [`RobotFaultState`] from the VDA5050 `errors` list.
+/// Derive Probe [`RobotFaultState`] from the VDA5050 `errors` list **and the
+/// safety state**.
 ///
 /// VDA5050 carries abnormalities as a **list**, not a state value — which is the
 /// protocol's own reason for keeping this axis separate from the mode. A fatal
 /// entry is a fault; warnings are not.
+///
+/// ⚠ **An emergency stop is not in that list.** The protocol says it in
+/// `safetyState.activeEmergencyStop` (§7.8), and until TASK-166 ③ our state type
+/// had no such field — so a real AGV standing on its emergency stop with no
+/// accompanying error reached the ledger as `None`, `is_available()` said yes, and
+/// **the fleet assigned it work**. `RobotFaultState::EmergencyStop` existed but
+/// only the simulator's interrupt path could produce it.
+///
+/// The emergency stop **outranks** a fatal error when both arrive: they are
+/// cleared by different procedures, and the one that needs a person to walk over
+/// and turn a button is the one the operator must be told about first.
 #[must_use]
-pub fn fault_from_vda5050(errors: &[Vda5050Error]) -> RobotFaultState {
-    if errors.iter().any(|e| e.error_level == ErrorLevel::Fatal) {
+pub fn fault_from_vda5050(errors: &[Vda5050Error], safety: Option<SafetyState>) -> RobotFaultState {
+    if estop_release_from_vda5050(safety).is_some() {
+        RobotFaultState::EmergencyStop
+    } else if errors.iter().any(|e| e.error_level == ErrorLevel::Fatal) {
         RobotFaultState::Fault
     } else {
         RobotFaultState::None
+    }
+}
+
+/// Who has to release the active emergency stop, if one is active.
+///
+/// `None` covers three different situations that all mean *"do not report an
+/// emergency stop"*: the vehicle said `NONE`, the vehicle did not send a safety
+/// state at all, or a future protocol value we do not know. The last one is why
+/// the match is written as a positive list.
+#[must_use]
+pub fn estop_release_from_vda5050(safety: Option<SafetyState>) -> Option<EmergencyStopRelease> {
+    match safety?.active_emergency_stop {
+        ActiveEmergencyStop::Manual => Some(EmergencyStopRelease::Manual),
+        ActiveEmergencyStop::Remote => Some(EmergencyStopRelease::Remote),
+        ActiveEmergencyStop::None => None,
     }
 }
 
@@ -338,6 +400,10 @@ mod tests {
                 state_of_charge: 100.0,
                 charging: false,
             },
+            safety_state: Some(SafetyState {
+                active_emergency_stop: ActiveEmergencyStop::None,
+                field_violation: false,
+            }),
             action_states: vec![],
             errors: vec![],
         }
@@ -548,25 +614,158 @@ mod tests {
         assert_eq!(run_state_from_vda5050(false), RobotRunState::Idle);
     }
 
+    /// A safety state that says nothing is wrong — the baseline the emergency-stop
+    /// tests perturb in one place.
+    const fn safe() -> SafetyState {
+        SafetyState {
+            active_emergency_stop: ActiveEmergencyStop::None,
+            field_violation: false,
+        }
+    }
+
+    fn fatal(error_type: &str) -> Vda5050Error {
+        Vda5050Error {
+            error_type: error_type.into(),
+            error_description: None,
+            error_level: ErrorLevel::Fatal,
+        }
+    }
+
     #[test]
     fn fatal_error_is_a_fault_and_a_warning_is_not() {
-        assert_eq!(fault_from_vda5050(&[]), RobotFaultState::None);
+        assert_eq!(fault_from_vda5050(&[], Some(safe())), RobotFaultState::None);
         assert_eq!(
-            fault_from_vda5050(&[Vda5050Error {
-                error_type: "lowBattery".into(),
-                error_description: None,
-                error_level: ErrorLevel::Warning,
-            }]),
+            fault_from_vda5050(
+                &[Vda5050Error {
+                    error_type: "lowBattery".into(),
+                    error_description: None,
+                    error_level: ErrorLevel::Warning,
+                }],
+                Some(safe())
+            ),
             RobotFaultState::None
         );
         assert_eq!(
-            fault_from_vda5050(&[Vda5050Error {
-                error_type: "motorOverheat".into(),
-                error_description: None,
-                error_level: ErrorLevel::Fatal,
-            }]),
+            fault_from_vda5050(&[fatal("motorOverheat")], Some(safe())),
             RobotFaultState::Fault
         );
+    }
+
+    // ── TASK-166 ③ ⓐ: the emergency stop arrives at last ────────────
+
+    /// 결함 ⓐ — **the defect this slice exists for.** A real AGV standing on its
+    /// emergency stop sends `safetyState`, not an error, and we had no field for
+    /// it: the ledger read `None`, `is_available()` said yes, and the fleet drove
+    /// work at a stopped vehicle. Both release authorities must produce the fault.
+    #[test]
+    fn a_real_emergency_stop_reaches_the_ledger() {
+        for (wire, expected) in [
+            (ActiveEmergencyStop::Manual, EmergencyStopRelease::Manual),
+            (ActiveEmergencyStop::Remote, EmergencyStopRelease::Remote),
+        ] {
+            let mut state = sample_state();
+            state.safety_state = Some(SafetyState {
+                active_emergency_stop: wire,
+                field_violation: false,
+            });
+            let updated = state_to_robot_state_updated(&state, Uuid::nil());
+            assert_eq!(
+                updated.fault,
+                RobotFaultState::EmergencyStop,
+                "{wire:?} with an empty errors list must still be an emergency stop"
+            );
+            assert_eq!(updated.estop_release, Some(expected));
+        }
+    }
+
+    /// Negative contrast: without it the test above could pass by calling
+    /// everything an emergency stop.
+    #[test]
+    fn no_emergency_stop_is_no_fault() {
+        let updated = state_to_robot_state_updated(&sample_state(), Uuid::nil());
+        assert!(updated.fault.is_clear());
+        assert_eq!(updated.estop_release, None);
+    }
+
+    /// A vehicle that never sends `safetyState` must not be reported as
+    /// emergency-stopped — silence is not a claim (D12).
+    #[test]
+    fn a_silent_vehicle_reports_no_emergency_stop() {
+        let mut state = sample_state();
+        state.safety_state = None;
+        state.errors = vec![fatal("motorOverheat")];
+        let updated = state_to_robot_state_updated(&state, Uuid::nil());
+        assert_eq!(
+            updated.fault,
+            RobotFaultState::Fault,
+            "the fatal error still lands; only the emergency stop is unknowable"
+        );
+        assert_eq!(updated.estop_release, None);
+    }
+
+    /// D13 — the two clear by different procedures, and the one that needs a
+    /// person to walk over and turn a button is the one to report.
+    #[test]
+    fn an_emergency_stop_outranks_a_fatal_error() {
+        let mut state = sample_state();
+        state.safety_state = Some(SafetyState {
+            active_emergency_stop: ActiveEmergencyStop::Remote,
+            field_violation: false,
+        });
+        state.errors = vec![fatal("motorOverheat")];
+        assert_eq!(
+            state_to_robot_state_updated(&state, Uuid::nil()).fault,
+            RobotFaultState::EmergencyStop
+        );
+    }
+
+    /// A violated protective field means a person is in front of the vehicle. It
+    /// is carried, and it is **not** a fault — grading it as one would file every
+    /// pedestrian as a broken robot and pull it out of assignment for the length
+    /// of a walk past it.
+    #[test]
+    fn a_field_violation_is_carried_but_is_not_a_fault() {
+        let mut state = sample_state();
+        state.safety_state = Some(SafetyState {
+            active_emergency_stop: ActiveEmergencyStop::None,
+            field_violation: true,
+        });
+        let updated = state_to_robot_state_updated(&state, Uuid::nil());
+        assert!(updated.field_violation);
+        assert!(updated.fault.is_clear());
+    }
+
+    /// The axis leaves by the door it arrived through, and a plain fault does not
+    /// invent a stop nobody pressed.
+    #[test]
+    fn safety_state_round_trips() {
+        for (fault, release, expected) in [
+            (
+                RobotFaultState::EmergencyStop,
+                Some(EmergencyStopRelease::Manual),
+                ActiveEmergencyStop::Manual,
+            ),
+            (
+                RobotFaultState::EmergencyStop,
+                Some(EmergencyStopRelease::Remote),
+                ActiveEmergencyStop::Remote,
+            ),
+            (RobotFaultState::Fault, None, ActiveEmergencyStop::None),
+            (RobotFaultState::None, None, ActiveEmergencyStop::None),
+        ] {
+            let out = safety_state_to_vda5050(fault, release, false);
+            assert_eq!(out.active_emergency_stop, expected, "{fault:?}");
+            assert_eq!(estop_release_from_vda5050(Some(out)), release);
+        }
+    }
+
+    /// An emergency stop whose release authority we lost goes out as `MANUAL`:
+    /// someone has to walk to the vehicle. Guessing `REMOTE` would tell an
+    /// operator to clear it from a desk.
+    #[test]
+    fn an_emergency_stop_without_a_release_authority_asks_for_a_person() {
+        let out = safety_state_to_vda5050(RobotFaultState::EmergencyStop, None, false);
+        assert_eq!(out.active_emergency_stop, ActiveEmergencyStop::Manual);
     }
 
     // ── VDA5050 → Probe ─────────────────────────────────────────────
@@ -603,6 +802,9 @@ mod tests {
                 state_of_charge: 75.0,
                 charging: false,
             },
+            // Absent on purpose: a vendor frame that omits the safety state must
+            // still yield a pose and a battery reading.
+            safety_state: None,
             action_states: vec![],
             errors: vec![],
         };
@@ -647,6 +849,7 @@ mod tests {
                 state_of_charge: 100.0,
                 charging: false,
             },
+            safety_state: None,
             action_states: vec![],
             errors: vec![],
         };
@@ -675,6 +878,7 @@ mod tests {
                 state_of_charge: 100.0,
                 charging: false,
             },
+            safety_state: None,
             action_states: vec![],
             errors: vec![],
         };

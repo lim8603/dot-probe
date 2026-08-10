@@ -113,6 +113,29 @@ impl RobotFaultState {
     }
 }
 
+// ── EmergencyStopRelease ────────────────────────────────────────────────
+
+/// **Who has to release** an active emergency stop (VDA5050 §7.8
+/// `safetyState.activeEmergencyStop`, TASK-166 ③).
+///
+/// Rides beside [`RobotFaultState::EmergencyStop`] rather than inside it. The
+/// fault axis answers one question — *"may we use this robot"* — and that answer
+/// is one bit; splitting the bit into two variants would put an operational
+/// detail into a judgement enum and every reader of the judgement would then have
+/// to match two arms to learn nothing new.
+///
+/// It is carried because the protocol hands it over for free and the two cases
+/// are **different operator actions**: a stop pressed on the vehicle is cleared by
+/// walking to it, an installation-side one from the remote station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum EmergencyStopRelease {
+    /// Released by a person at the vehicle.
+    Manual,
+    /// Installation-side stop, released remotely.
+    Remote,
+}
+
 // ── RobotStateUpdated ───────────────────────────────────────────────────
 
 /// State snapshot pushed from Adapter → Core.
@@ -169,6 +192,22 @@ pub struct RobotStateUpdated {
     /// Reported abnormality, if any.
     #[serde(default)]
     pub fault: RobotFaultState,
+    /// Who must release the emergency stop, when one is active.
+    ///
+    /// Invariant: `Some` exactly when [`fault`](Self::fault) is
+    /// [`EmergencyStop`](RobotFaultState::EmergencyStop) — the fault axis carries
+    /// the judgement, this carries the operator's next action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estop_release: Option<EmergencyStopRelease>,
+    /// A protective field (scanner, bumper) is violated — **an observation, not an
+    /// abnormality**.
+    ///
+    /// A vehicle halts this way because a person is standing in front of it, which
+    /// is ordinary traffic, not a failure. Folding it into [`fault`](Self::fault)
+    /// would file every pedestrian as a broken robot and would take the robot out
+    /// of assignment for the length of a walk past it.
+    #[serde(default)]
+    pub field_violation: bool,
     /// Active capabilities at this moment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_capabilities: Vec<CapabilityId>,
@@ -212,6 +251,8 @@ impl RobotStateUpdated {
             run_state,
             paused: false,
             fault: RobotFaultState::None,
+            estop_release: None,
+            field_violation: false,
             active_capabilities: Vec::new(),
             extra: None,
         }

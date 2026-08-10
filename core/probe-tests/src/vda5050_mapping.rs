@@ -1,12 +1,15 @@
 //! Integration: VDA5050 mapping E2E — Probe types ↔ VDA5050 JSON roundtrip.
 
-use probe_fleet_interface::state::{RobotModeState, RobotRunState};
+use probe_fleet_interface::state::{
+    EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState,
+};
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 use probe_fleet_interface_vda5050::{
-    ActionState, ActionStatus, AgvPosition, BatteryState, OperatingMode, Vda5050Header,
-    Vda5050Order, Vda5050State, Velocity, action_state_to_task_event, interrupt_to_instant_actions,
-    operating_mode_from_vda5050, operating_mode_to_vda5050, run_state_from_vda5050,
-    run_state_to_vda5050_driving, state_to_robot_state_updated, task_spec_to_order,
+    ActionState, ActionStatus, ActiveEmergencyStop, AgvPosition, BatteryState, OperatingMode,
+    SafetyState, Vda5050Header, Vda5050Order, Vda5050State, Velocity, action_state_to_task_event,
+    estop_release_from_vda5050, interrupt_to_instant_actions, operating_mode_from_vda5050,
+    operating_mode_to_vda5050, run_state_from_vda5050, run_state_to_vda5050_driving,
+    safety_state_to_vda5050, state_to_robot_state_updated, task_spec_to_order,
 };
 use uuid::Uuid;
 
@@ -141,6 +144,10 @@ fn state_to_probe_full_conversion() {
             state_of_charge: 42.0,
             charging: false,
         },
+        safety_state: Some(SafetyState {
+            active_emergency_stop: ActiveEmergencyStop::None,
+            field_violation: false,
+        }),
         action_states: vec![],
         errors: vec![],
     };
@@ -208,6 +215,41 @@ fn run_state_roundtrip_consistency() {
         let back = run_state_from_vda5050(run_state_to_vda5050_driving(lossy));
         assert_eq!(back, RobotRunState::Idle);
     }
+}
+
+/// Emergency-stop consistency through **actual JSON**, which is the hop that hid
+/// the defect: the field existed in the protocol and not in our type, so no Rust
+/// test could have failed. A vendor frame carrying `safetyState` and no error at
+/// all must arrive as an emergency stop with its release authority intact
+/// (TASK-166 ③ ⓐ).
+#[test]
+fn emergency_stop_survives_the_json_hop() {
+    let json = r#"{
+        "headerId":1,"timestamp":"2026-04-04T12:00:00Z","version":"3.0.0",
+        "manufacturer":"ProbeTest","serialNumber":"SR-001",
+        "orderId":"ORD-001","orderUpdateId":0,
+        "driving":false,"paused":false,"operatingMode":"AUTOMATIC",
+        "batteryState":{"stateOfCharge":80.0,"charging":false},
+        "safetyState":{"activeEmergencyStop":"REMOTE","fieldViolation":false},
+        "errors":[]
+    }"#;
+    let state: Vda5050State = serde_json::from_str(json).unwrap();
+    let updated = state_to_robot_state_updated(&state, Uuid::new_v4());
+    assert_eq!(updated.fault, RobotFaultState::EmergencyStop);
+    assert_eq!(updated.estop_release, Some(EmergencyStopRelease::Remote));
+
+    // And back out by the same door.
+    let out = safety_state_to_vda5050(updated.fault, updated.estop_release, false);
+    assert_eq!(out.active_emergency_stop, ActiveEmergencyStop::Remote);
+    assert_eq!(
+        estop_release_from_vda5050(Some(out)),
+        Some(EmergencyStopRelease::Remote)
+    );
+    let reserialized = serde_json::to_string(&out).unwrap();
+    assert!(
+        reserialized.contains("\"activeEmergencyStop\":\"REMOTE\""),
+        "the spelling on the wire is the protocol's: {reserialized}"
+    );
 }
 
 /// `ActionState` mapping: all terminal states produce events.
