@@ -10,8 +10,8 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-007 — TASK-160 슬라이스 0 Done (#145)** · MS-008 병행 — 소프트웨어가 세 층이 됐고(계열·릴리즈·OS별 빌드) **OS 축**이 섰다. **승인이 이름·분류·개체를 함께 받는다** — winget·apt 로 깔리는 서비스에는 물을 자리가 없다(Master). 다음 = **시안 반영 확인 → 슬라이스 1(원격 조작 REST)**. |
-| 마지막 갱신일 | 2026-08-10 (#150) |
+| 활성 Milestone | **MS-005/007/008 병행 — TASK-166 Done (#150, ①~④).** 로봇 상태가 세 축으로 갈렸고(모드=사람이 물리 키로 · 실행 상태 · 이상) 화면이 **두 표식**으로 말한다(모드 띠·태그 + 활동 칩). **TASK-064 ④ 의 선행이 풀렸다.** 신설 = TASK-169(운반물 보유 잠금) · TASK-168(로봇 층) |
+| 마지막 갱신일 | 2026-08-10 (#150 마감) |
 | 참조 세션 로그 | session_2026-08-10_001.md (#150) |
 
 ---
@@ -48,6 +48,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#150** | 2026-08-10 | **TASK-166 ③④ 완주 + 정정 3건** — 브리핑 → 승인 → 계획(그림 4장) → **Master 질의 2건이 설계를 고쳤다**(차단기는 VDA5050 이 아니고 저자가 다르다 → 이월 · 운반물 R1~R4 → TASK-169) → ③ 표면 → 시안 회신 발견(사본이 뒤처져 있었다) → **④ 가 ③ 의 접힘을 되돌렸다** → 색 규범 조사 → 브라우저 실측 | `safetyState` 수용 · 로스터 두 축 · `docs/hmi/` 신설 · KB #56~58 | ✅ **Done.** 실AGV 비상정지가 처음으로 원장에 도달한다. ⚠ `serve` 피처가 **#148 이후 2주 파손**이었다(기본 피처 밖 = 검사 밖) |
 | **#145** | 2026-08-08~09 | **TASK-160 슬라이스 0 + 시안 왕복 8건** — 브리핑 → Master 지시(시안부터) → 캔버스 정본 대조(**사본이 2세션 뒤처져 있었다**) → 계획 재수립 → Master 교정 2건(조직 상속 · 배포 대상 집합화, **둘 다 내 오류**) → 슬라이스 0 구현 → 시안 왕복(대상 기계 → 분류 · 기동/정지 상태축 · 강제 종료 · 승인 폼) → 마감 | 마이그레이션 **0031·0032** · `entities/sw_releases`(신설)·`sw_packages`(재작성)·`sw_instances`·`agent_discovery`·`release_delivery`·`test_support` · 클라 `SwPackagesView`·`SwPackageUploadDialog`·로케일 3종·E2E · `TASK-160.md`(신설) · `design-context.md`(재동기화 + 요청 8건) | ✅ **시안이 그리다가 없던 축을 찾아냈고 그것이 화면보다 도메인을 먼저 움직였다.** 검증 = solution **195** · agent **72+13** · clippy/fmt/tsc/eslint 0 · vitest **197**. 커밋 **9건 푸시**. ⚠ `SUM(bigint)`=numeric · backfill 실데이터 미검증을 **실행이 잡았다**. 이월 **B45·B46** 신설 |
 | **#144** | 2026-08-08 | **ADR-048 Accepted + TASK-064 슬라이스 ③ 관통(a+b) + TASK-149 + TASK-065 결속** — 브리핑 → Master 승인(승격 + 착수) → ③ 착수 설계(구조 그림·결정 6건) → ③-a 전송 국면 + 서명 도구 → Master 질의 2건(발견 응답 · 어디에 무슨 용도) → Master 결정(zip · 매니페스트를 릴리즈 안에) → ③-b 설치 국면 + 결속 → 실기동 → B44 정련 → 마감 | `proto/agent.proto`(+`ReleaseDeliveryService`·`SafetyBasis`·`instance_config`) · Solution `release_delivery`·`bin/sign_package`·마이그레이션 **0030** · agent `trust`/`store`/`stage`/`manifest`/`install`/`peers/book` · 시험 2스위트 · ADR-048(Accepted + **Amendment 1**) · KB #51~#55 | ✅ **원격 손이 실제로 손이 됐다.** 서명 → 업로드 → Stage → Install → 뜨고 `Alive` → 업데이트가 **도는 프로세스에 안전 질의**. **실수가 진짜 롤백을 보여 줬다**(잘못 빌드한 order-sim). 검증 = agent **72+13** · solution **193** · clippy 0(워크스페이스 + serve 엣지 4) · fmt 0 · tsc 0. 커밋 **11건 푸시**. ⚠ 이름 3곳 일치가 후속 후보 |
 | **#143** | 2026-08-08 | **TASK-064 슬라이스 ② 완주(a+b) — 아래 축 계약 + 헬스 축** | `managed_sw.proto` 신설 · agent `peers`·`supervise`·`health`·`reporting` · order-sim `managed` · Solution 인바운드 gRPC 47420 | ✅ **거부권이 실물이 됐다** — `Control(Stop)` 이 `QuerySafety` 를 먼저 묻고 거부를 존중한다. 실행이 결함 2건(정지가 자리를 비움 · **자기가 안 띄운 것에 `accepted`**)과 **`fleet-serve` 3일 파손**을 잡았다. TASK-065 신설 + 개체 결속 3건 확정(Master 위임). 실기동 4프로세스로 원장까지 관통 |
