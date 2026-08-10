@@ -277,9 +277,8 @@ const ZONE_RESERVED_COLOR = '#F57C00';
 /**
  * 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다.
  *
- * ⚠ 운영 모드 4종(`Manual`·`Maintenance`·`SemiAutomatic`·`Unknown`)은 **잠정값**이다 —
- * 모드 색 규칙은 시안이 정한다(TASK-166 ④). 색조 이름 쪽 잠정값은
- * `features/fleet/robotStatus.ts` 에 있고 **둘은 같이 바뀐다.**
+ * 운영 모드는 이 축에 없다 — 맵 마커는 모드를 말하지 않는다(시안 A4: 이번 범위
+ * 밖). 목록과 팝업이 그 자리를 진다.
  */
 function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
   const map: Record<RobotMarkerStatus, string> = {
@@ -288,10 +287,6 @@ function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
     Charging: theme.palette.warning.main,
     Fault: theme.palette.error.main,
     Offline: theme.palette.text.disabled,
-    Manual: theme.palette.warning.main,
-    Maintenance: theme.palette.warning.main,
-    SemiAutomatic: theme.palette.warning.main,
-    Unknown: theme.palette.text.disabled,
   };
   return status ? map[status] : theme.palette.text.disabled;
 }

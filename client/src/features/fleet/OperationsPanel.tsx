@@ -40,7 +40,7 @@ import {
   type FeedFilter,
 } from './fleetSlice';
 import type { FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
-import { STATUS_TONE } from './robotStatus';
+import { STATUS_TONE, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -227,12 +227,25 @@ export default function OperationsPanel({
   const exportVisible = useCallback(() => {
     const csv = isRoster
       ? toCsv(
-          [t('export.serial'), t('export.status'), t('export.battery'), t('export.mode')],
+          // 세 축이 갈렸으므로 내보내기도 갈린다 — 한 칸에 묶어 내보내면 받는
+          // 쪽에서 다시 파싱하게 되고, 그게 이 Task 가 고친 접힘이다.
+          [
+            t('export.serial'),
+            t('export.status'),
+            t('export.battery'),
+            t('export.mode'),
+            t('export.runState'),
+            t('export.paused'),
+            t('export.fault'),
+          ],
           robots.map((r) => [
             robotLabel(r),
             r.status ?? '',
             r.battery === null ? '' : String(Math.round(r.battery * 100)),
             r.mode ?? '',
+            r.runState ?? '',
+            r.paused === undefined ? '' : String(r.paused),
+            r.fault ?? '',
           ]),
         )
       : toCsv(
@@ -695,6 +708,35 @@ function Timeline({
   );
 }
 
+/**
+ * 운영 모드 태그 — **뜻은 글이 지고 색은 보조다.** 색약·흑백 출력에서 색만으로
+ * 말하면 정보가 사라진다(WCAG 1.4.1). 「알 수 없음」은 색이 없으므로 점선
+ * 외곽선이 비색상 단서를 겸한다.
+ */
+function ModeTag({ mark, color }: { mark: ModeMark; color: string | null }) {
+  const { t } = useTranslation('fleet');
+  return (
+    <Box
+      component="span"
+      sx={{
+        flex: 'none',
+        px: 0.625,
+        height: 16,
+        lineHeight: '16px',
+        borderRadius: 0.75,
+        fontSize: 10.5,
+        fontWeight: 600,
+        whiteSpace: 'nowrap',
+        ...(color
+          ? { bgcolor: color, color: '#fff' }
+          : { border: '1px dashed', borderColor: 'text.disabled', color: 'text.secondary' }),
+      }}
+    >
+      {t(mark.labelKey)}
+    </Box>
+  );
+}
+
 function RobotRoster({
   robots,
   selectedRobotId,
@@ -706,6 +748,14 @@ function RobotRoster({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  // 둘째 줄 — 로봇이 **스스로 보고한** 실행 상태와 보류 여부. 상태 칩과 다른
+  // 축이다: 칩은 관제의 로스터 분류(충전 사이클을 포함한다)이고 이쪽은 로봇의
+  // 자기 보고다. `undefined` 는 축 분리 이전 세그먼트라 말할 것이 없다.
+  const runStateLabel = (robot: Robot) => {
+    if (robot.runState === undefined) return '—';
+    const run = t(`runState.${robot.runState}`, { defaultValue: robot.runState });
+    return robot.paused === true ? `${run} · ${t('runState.paused')}` : run;
+  };
   if (robots.length === 0) {
     return (
       <EmptyState
@@ -720,6 +770,10 @@ function RobotRoster({
       {robots.map((robot) => {
         const selected = robot.robotId === selectedRobotId;
         const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+        // 모드 표식은 이 프레임이 축 분리 이후일 때만 선다 — 옛 되감기
+        // 세그먼트의 `mode` 는 활동이 섞인 값이라 태그에 실으면 거짓말이 된다.
+        const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
+        const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
         const dotColor =
           tone === 'disabled' ? theme.palette.text.disabled : theme.palette[tone].main;
         const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
@@ -749,16 +803,25 @@ function RobotRoster({
               bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
               border: '1px solid',
               borderColor: selected ? 'primary.main' : 'transparent',
+              // 좌측 3px 띠 — 훑는 눈이 먼저 받는 자리(시안). 배경이 아니라
+              // inset 그림자인 이유는 선택 하이라이트가 배경을 이미 쓰기 때문.
+              boxShadow: markColor ? `inset 3px 0 0 0 ${markColor}` : 'none',
               '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
             }}
           >
             <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor, flex: 'none' }} />
             <Stack sx={{ flex: 1, minWidth: 0 }}>
-              <Typography noWrap sx={{ fontSize: 13, fontWeight: 600 }}>
-                {robot.serialNumber ?? robot.robotId.slice(0, 8)}
-              </Typography>
+              {/* 모드 태그는 상태 칩 옆이 아니라 ID 옆이다 — 모드는 "지금 무엇을
+                  하나"가 아니라 "누구 손에 있나"라 정체 쪽 사실이고, 오른쪽에
+                  칩·배터리와 몰면 좁은 폭에서 세 표식이 서로를 가린다(시안). */}
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: 13, fontWeight: 600 }}>
+                  {robot.serialNumber ?? robot.robotId.slice(0, 8)}
+                </Typography>
+                {mark && <ModeTag mark={mark} color={markColor} />}
+              </Stack>
               <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
-                {robot.mode ?? '—'}
+                {runStateLabel(robot)}
               </Typography>
             </Stack>
             <Chip

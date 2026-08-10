@@ -11,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type { Robot } from './fleetTypes';
-import { STATUS_TONE } from './robotStatus';
+import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 
 export interface RobotPopupProps {
   robot: Robot;
@@ -71,6 +71,10 @@ export default function RobotPopup({
   // "연결"은 별도 신호가 아니라 로스터 판정의 파생이다 — 보고가 끊긴 로봇이
   // Offline 이므로(§3.2.2), 그 하나만 끊김으로 읽는다.
   const offline = robot.status === 'Offline';
+  // 목록에서 본 「수동」이 팝업에서 사라지면 안 된다 — 마커가 아니라 **선택된
+  // 로봇의 상세**라 같은 사실을 들어야 한다(시안 A4). 자리는 상태 칩 왼쪽.
+  const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
+  const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
 
   return (
     <Paper
@@ -88,6 +92,25 @@ export default function RobotPopup({
           {robot.serialNumber ?? robot.robotId.slice(0, 8)}
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
+          {mark && (
+            <Box
+              component="span"
+              sx={{
+                px: 0.625,
+                height: 18,
+                lineHeight: '18px',
+                borderRadius: 0.75,
+                fontSize: 10.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                ...(markColor
+                  ? { bgcolor: markColor, color: '#fff' }
+                  : { border: '1px dashed', borderColor: 'grey.500', color: 'grey.300' }),
+              }}
+            >
+              {t(mark.labelKey)}
+            </Box>
+          )}
           <Box
             sx={{
               px: 0.9,
@@ -171,6 +194,21 @@ export default function RobotPopup({
             {offline ? t('popup.linkLost') : t('popup.linkUp')}
           </Typography>
         </Stack>
+        {/* 비상정지가 걸렸을 때만 — 규격이 해제 주체까지 주므로(VDA5050 §7.8
+            `activeEmergencyStop`) 운영자의 **다음 행동**을 가를 수 있다. 현장에서
+            풀어야 하는 것과 원격에서 푸는 것은 다른 일이다. 걸리지 않았을 때는
+            줄 자체를 세우지 않는다 — 없는 걱정을 상시로 띄우지 않는다. */}
+        {robot.estopRelease && (
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <WifiOffIcon sx={{ fontSize: 15, color: 'error.main', visibility: 'hidden' }} />
+            <Typography sx={{ fontSize: 12, color: 'error.main', width: 36, flex: 'none' }}>
+              {t('popup.estop')}
+            </Typography>
+            <Typography noWrap sx={{ fontSize: 12, fontWeight: 700, ml: 'auto', color: 'error.main' }}>
+              {robot.estopRelease === 'Remote' ? t('estop.Remote') : t('estop.Manual')}
+            </Typography>
+          </Stack>
+        )}
         {onStartSeeding && (
           <Stack direction="row" spacing={0.5} sx={{ pt: 0.25 }}>
             <Button

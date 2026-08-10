@@ -246,6 +246,13 @@ const fleetSlice = createSlice({
               battery: r.battery,
               velocity: typeof r.velocity === 'number' ? r.velocity : null,
               mode: r.mode,
+              // 세 축은 ③ 에서 프레임에 실렸다. `undefined` 는 **분리 이전에
+              // 녹화된 되감기 세그먼트**라는 뜻이라 null 로 눕히지 않고 그대로
+              // 둔다 — 그 구분이 모드 표식의 판별자다(`modeMark`).
+              runState: r.run_state ?? undefined,
+              paused: r.paused ?? undefined,
+              fault: r.fault ?? undefined,
+              estopRelease: r.estop_release ?? null,
               currentTask: r.current_task ?? null,
               route: Array.isArray(r.route) ? r.route : [],
               // 궤적도 실측만 잇는다 — 자리표시자 좌표를 이으면 원점발 가짜
@@ -286,6 +293,10 @@ const fleetSlice = createSlice({
         battery: existing?.battery ?? null,
         velocity: existing?.velocity ?? null,
         mode: existing?.mode ?? null,
+        runState: existing?.runState,
+        paused: existing?.paused,
+        fault: existing?.fault,
+        estopRelease: existing?.estopRelease ?? null,
         currentTask: existing?.currentTask ?? null,
         route: existing?.route ?? [],
         trail: existing?.trail ?? [],

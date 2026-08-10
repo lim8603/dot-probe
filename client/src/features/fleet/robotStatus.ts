@@ -1,17 +1,12 @@
 import type { RobotStatus } from './fleetTypes';
 
 /**
- * 로스터 상태 → 색조. **두 벌로 갈라져 있던 것을 한 벌로 모았다**(TASK-166 ③) —
- * `OperationsPanel` 과 `RobotPopup` 이 같은 표를 각자 들고 있었고, 서열이 넓어질 때
- * 한쪽만 고치면 같은 로봇이 화면마다 다른 색이 된다.
+ * 로스터 상태 → 색조. **두 벌로 갈라져 있던 것을 한 벌로 모았다**(TASK-166) —
+ * `OperationsPanel` 과 `RobotPopup` 이 같은 표를 각자 들고 있었다.
  *
- * ⚠ **운영 모드 4종의 색은 잠정값이다.** Master 결정(D2)은 *"모드가 로스터 최상위이고
- * 화면은 **색**으로 말한다"* 이고, 그 색 규칙은 **시안이 정한다**(TASK-166 ④, 질의는
- * `design-context.md` §🎨). 여기 값은 서버 계약이 넓어진 뒤에도 화면이 **컴파일되고
- * 오작동 없이 뜨도록** 두는 최소값이지 디자인 결정이 아니다.
- *
- * 색조 어휘가 5종뿐이라 「사람 손에 있다」 3종이 지금은 `warning` 하나로 겹친다 —
- * 갈라야 한다는 것이 ④ 가 시안에 물은 것 그 자체다.
+ * 이 축은 **활동·이상**만 말한다. 운영 모드는 여기 없다 — 자기 표식(띠 + 태그)을
+ * 따로 갖는다(`modeMark`). 시안이 그렇게 그린 이유는 두 축이 동시에 참이기
+ * 때문이다: *「수동이면서 이동중」* 은 한 칩으로 말할 수 없다.
  */
 export const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
   Ready: 'success',
@@ -19,9 +14,71 @@ export const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' 
   Charging: 'warning',
   Fault: 'error',
   Offline: 'disabled',
-  // 잠정 — ④ 시안 대기
-  Manual: 'warning',
-  Maintenance: 'warning',
-  SemiAutomatic: 'warning',
-  Unknown: 'disabled',
 };
+
+/** 모드 표식 — 색(띠·태그 채움)과 라벨 키. `null` 이면 표식을 세우지 않는다. */
+export interface ModeMark {
+  /** 태그 라벨의 i18n 키 (`fleet:mode.*`). 유니온이라 t() 가 타입으로 받는다. */
+  labelKey: 'mode.Manual' | 'mode.Maintenance' | 'mode.Unknown';
+  /** 채움 색. `null` = 색 없이 점선 외곽선만(「알 수 없음」). */
+  color: string | null;
+  /** 다크 테마 채움 색. */
+  colorDark: string | null;
+}
+
+/**
+ * 운영 모드 → 화면 표식 (시안 회신 2026-08-09 · 색값은 시안이 정한 것).
+ *
+ * ## 왜 이 색인가 — 규범이 빨강·황색·녹색을 이미 예약해 두었다
+ *
+ * IEC 60073(표시기·작동기 코딩 원칙, 범위에 **화면 표시**가 든다)과
+ * IEC 60204-1 의 표시등 색 의미는 **상태(condition)** 어휘다 —
+ * 빨강=고장/비상 · **황색=이상** · 녹색=정상. 그런데 **운영 모드는 상태가 아니다**:
+ * 정비는 이상이 아니라는 것이 ISO 3691-4 의 문장이고 수동도 마찬가지다.
+ * 그래서 모드에 황색을 주면 화면이 **「이상」이라고 말하게 되고**, 그것이 정확히
+ * TASK-166 이 고친 오독(정비=고장)을 색으로 되살린다.
+ *
+ * 보라·청회색은 그 예약 의미를 **비켜 간** 축이라 안전하고, 기존 팔레트
+ * (파랑=이동 · 청록=충전 · 빨강=오류 · 회색=오프라인)와도 겹치지 않는다.
+ * 상세 = `docs/hmi/indicator_colour_requirements.md`.
+ *
+ * ## 자동은 표식이 없다
+ *
+ * 기본값이라 대부분의 행에 태그가 서면 노이즈다. 세우지 않으면 **표식이 있다 =
+ * 사람 손에 있다** 가 되어 신호가 세진다. IEC 60073 의 원칙과도 맞는다 — 표시는
+ * 주의를 끌기 위한 것이고 정상은 표시하지 않는다.
+ *
+ * ## 준자동은 「수동」으로 선다
+ *
+ * 화면 어휘는 **자동 / 수동 / 정비 / 알 수 없음** 넷이다(Master 정정). 원장은
+ * `SemiAutomatic` 을 그대로 들지만(VDA5050 이 그 값을 보낸다) 화면에서는 수동과
+ * 함께 세운다 — 사람 확인 아래 움직이는 것도 **사람 손에 있는 것**이고, 무표식으로
+ * 두면 완전 자동을 사칭한다.
+ */
+export function modeMark(mode: string | null | undefined): ModeMark | null {
+  switch (mode) {
+    case 'Automatic':
+      return null;
+    case 'Manual':
+    case 'SemiAutomatic':
+      return { labelKey: 'mode.Manual', color: '#8E24AA', colorDark: '#8E24AA' };
+    case 'Maintenance':
+      return { labelKey: 'mode.Maintenance', color: '#546E7A', colorDark: '#78909C' };
+    default:
+      // `Unknown`, 그리고 우리가 모르는 값. 「자동」과 헷갈리면 안 되므로 태그는
+      // 서되 색은 주지 않는다 — 점선 외곽선이 비색상 단서를 겸한다(WCAG 1.4.1).
+      return { labelKey: 'mode.Unknown', color: null, colorDark: null };
+  }
+}
+
+/**
+ * 이 프레임의 `mode` 를 **모드로 읽어도 되는가.**
+ *
+ * 되감기는 축 분리 **이전에** 녹화된 세그먼트를 재생한다(보존 창 24시간). 그
+ * 프레임의 `mode` 는 활동·이상이 섞인 옛 8값이라, 그대로 태그에 실으면 화면이
+ * *「이동중」을 운영 모드라고* 말한다. 판별자는 값이 아니라 **다른 축의 존재**다 —
+ * `runState` 가 없으면 그 프레임은 분리 이전이다.
+ */
+export function modeIsTrustworthy(runState: string | undefined): boolean {
+  return runState !== undefined;
+}

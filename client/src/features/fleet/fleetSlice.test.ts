@@ -62,7 +62,6 @@ function update(
         theta,
         velocity: 0,
         mode: 'Idle',
-        health: 'Nominal',
         battery: 0.8,
         localized,
         status: 'Ready',

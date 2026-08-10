@@ -77,11 +77,23 @@
     "Charging": "충전중",
     "Fault": "오류",
     "Offline": "오프라인",
+    "unknown": "미상"
+  },
+  "mode": {
     "Manual": "수동",
     "Maintenance": "정비",
-    "SemiAutomatic": "반자동",
-    "Unknown": "모드 미상",
-    "unknown": "미상"
+    "Unknown": "모드 미상"
+  },
+  "runState": {
+    "Initializing": "초기화",
+    "Idle": "대기",
+    "Navigating": "이동중",
+    "Working": "작업중",
+    "paused": "보류"
+  },
+  "estop": {
+    "Manual": "현장 해제 필요",
+    "Remote": "원격 해제"
   },
   "control": {
     "addItem": "새 항목 추가",
@@ -157,6 +169,7 @@
     "battery": "배터리",
     "zone": "구역",
     "link": "연결",
+    "estop": "비상",
     "linkUp": "연결됨",
     "linkLost": "연결 끊김",
     "pose": "위치",
@@ -217,6 +230,9 @@
     "status": "상태",
     "battery": "배터리(%)",
     "mode": "모드",
+    "runState": "실행 상태",
+    "paused": "보류",
+    "fault": "이상",
     "time": "시각",
     "kind": "종류",
     "robot": "로봇",
