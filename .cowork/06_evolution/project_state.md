@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 상태 | **Green** — **TASK-166 ③ Done (#150).** 다음 = **④ 화면**(모드 색 — 💬 시안 대기) 또는 **TASK-064 ④ 오더 축**(TASK-166 이 그 선행이었고 ③ 까지 섰다). ⚠ **`serve` 피처 3종**(fleet·order-sim·agent)은 `--workspace` 밖이라 **손으로 챙긴다** — 9/1 CI 리셋 후 최우선에 추가. 〔직전 #149〕 **#149 표현 정리 완료(전 표면 0건).** 〔#148〕 TASK-166 슬라이스 ①② Done(2222 그린). **축을 나누자 접혀 있던 「없는 값」이 드러났다** — VDA5050 경로에서 비상정지가 생성 불가(결정거리 ①, 슬라이스 ③) · 로봇 층이 **같은 혼합을 그대로** 들고 모드를 SW 가 거부할 수 있는 전이로 취급(**TASK-168 신설**). **다음 = 슬라이스 ③ 표면**(`safetyState` 수용 + 로스터 서열 모드 최상위 + `RobotLive` 확장) **→ ④ 화면**(모드 색 — 💬 시안 대기) **→ TASK-064 ④**. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전) |
+| 상태 | **Green** — **TASK-166 Done (#150, ①~④).** 다음 = **TASK-064 ④ 오더 축**(선행이 완전히 풀렸다) 또는 **TASK-169 운반물 보유 잠금**. ⚠ **`serve` 피처 3종**(fleet·order-sim·agent)은 `--workspace` 밖이라 **손으로 챙긴다** — 9/1 CI 리셋 후 최우선에 추가. 〔직전 #149〕 **#149 표현 정리 완료(전 표면 0건).** 〔#148〕 TASK-166 슬라이스 ①② Done(2222 그린). **축을 나누자 접혀 있던 「없는 값」이 드러났다** — VDA5050 경로에서 비상정지가 생성 불가(결정거리 ①, 슬라이스 ③) · 로봇 층이 **같은 혼합을 그대로** 들고 모드를 SW 가 거부할 수 있는 전이로 취급(**TASK-168 신설**). **다음 = 슬라이스 ③ 표면**(`safetyState` 수용 + 로스터 서열 모드 최상위 + `RobotLive` 확장) **→ ④ 화면**(모드 색 — 💬 시안 대기) **→ TASK-064 ④**. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -201,7 +201,7 @@ ADR-046 의 3층이 그대로 탭 셋이 됐고, 셸이 **탭을 건너 살아�
 | ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
 | **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **In Progress — ①·②·③ Done (#142·#143·#144) · ④ 남음** | 2026-08-08 (#144) | ✅ **③-b 설치 국면 (#144)** — `manifest`(**아티팩트 안의 `probe-manifest.json`** — Master 결정, 서명이 절차까지 덮는다) · `install`(안전→재검증→해제→bat→기동→`Alive`→**포인터 이동**) · **스스로 롤백**(원장 옛 줄이 재료라 Solution 없이 성립) · `peers/book`(설치가 손잡이를 갈아 끼운다) · 마이그레이션 **0030**(TASK-065 결속 FK 2). **실기동 관통 + 진짜 롤백 1회.** ⚠ **이름 3곳 일치**가 후속 후보. **다음 = ④ 오더 축**(선행 = TASK-166). 〔③-a〕 전송 국면 — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
 | **TASK-160** | **소프트웨어 세 영역 화면 (패키지 · 릴리즈 · 인스턴스 + agent 발견)** | Forge + Lux | **In Progress — 슬라이스 0 Done (#145) · 조직 축 재정렬 (#146)** | 2026-08-09 (#146) | ✅ **#146 조직 축 재정렬** — ADR-030 **Amendment 1**(조직=**소유자** · **제조사도 조직**(`manufacturer_id` 3곳) · 설치본 조직은 **그 호스트 agent 에서 상속**) + 마이그레이션 **0033**(`name` UNIQUE · 문자열→FK 이관 · `agent_instance_id` 자기참조 FK). **승인 폼은 이름을 안 받는다**(Master #146 — 서버엔 지을 이름이 없고 로봇·설비는 개체가 준다). 〔**결함 4건**〕 `apply_frame` 상태 갱신이 **0031 이후 죽어 있었고**(없는 컬럼 · raw SQL 이라 컴파일 통과 · 실패는 로그 한 줄) 매칭 열쇠가 **이름**이었으며, **`npx tsc --noEmit` 이 아무 파일도 안 봐서**(빌드는 `tsc -b`) 기존 오류 2건이 숨어 있었다. 검증 = solution **203** · agent 72+13 · vitest 197 · **`tsc -b` 처음 0** · backfill 실측(옛 모양 4행 심어 태움, 원장 delta 0). 커밋 **6건**. **시안 변경 3건 추가**(F-1~F-3 — §다음 시작점). **다음 = 시안 반영 확인 → 슬라이스 1.** 〔#145 슬라이스 0〕 **서버 도메인 정렬** — 마이그레이션 **0031**(계열 실체화 + **OS 축**). `sw_packages`(계열 신설) → `sw_releases`(옛 표 개명) → `sw_release_artifacts`(OS별 빌드) → `sw_instances`(**아티팩트를 가리킨다**). **D1** = OS 마다 릴리즈 행이 아니다(같은 버전의 두 빌드는 한 판). **D3** = 배포 대상은 **라벨**이고 관문이 아니다 — 거르는 것은 OS 하나(Master #145). 조직은 **손대지 않았다**(설치본이 각자 든다 — 시안의 자물쇠가 틀렸다). 승인이 **후보가 알린 OS 로 빌드를 집는다.** 검증 = solution 194 · agent 72+13 · clippy/fmt/tsc/eslint 0 · vitest 197. **다음 = 슬라이스 1 원격 조작 REST 표면**(agent RPC 는 #142~#144 에 이미 있고 화면이 부를 REST 만 없다) → 슬라이스 2 화면 3탭(+이월 **B44**). 💬 **시안 수정 3건 Master 대기.** 상세 = [tasks/TASK-160.md](../04_implementation/tasks/TASK-160.md) |
-| **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | Forge + Lux | **In Progress — ①②③ Done (#148·#150) · ④ 남음** | 2026-08-10 (#150) | ✅ **③ 표면 (#150)** — ⓐ `safetyState` 수용(**실AGV 비상정지가 처음으로 도달** · E-Stop > FATAL · 해제 주체는 관측 칸 · 필드는 `Option`) · ⓑ `RobotStatus` **5→9값**(선언 순서 = 서열) · ⓒ `RobotLive` +4칸 전부 `Option`(되감기) · ⓓ `HealthGrade` 판정 은퇴 + `reported` 신설. ⚠ **`serve` 피처가 #148 이후 컴파일 안 됐다**(기본 피처 밖 = 검사 밖) → 검증은 두 줄. **다음 = ④ 화면**(모드 색 — 💬 **시안 대기**) · 그 뒤 **TASK-064 ④**. 잠정 = 모드 4종 색(`robotStatus.ts` + `LayoutCanvas` 동반). 상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) §15·§16 |
+| ~~TASK-166~~ | ~~로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)~~ | Forge + Lux | **Done (#148·#150)** | 2026-08-10 (#150) | ✅ **①~④ 전부.** ④ 에서 **③ 의 로스터 확장을 되돌렸다**(시안이 칩+태그 **두 축**을 함께 세운다 — 접으면 「수동인데 작업 든 로봇」의 활동이 사라진다). 색은 **규격이 예약한 의미를 비켜 간 축**을 쓴다 → `docs/hmi/` 신설. ⚠ **모드의 실효 도래는 첫 실어댑터(B2)** — vda5050 어댑터를 어느 서버도 안 문다. 상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) §17 |
 | ~~TASK-161~~ | ~~주문 출처를 어댑터가 선언 (`MES`/`WMS`)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ `HostInterfacePort::system()`(기본값 없음) + `HostSystem` + 어휘 대문자(`as_wire`). **원장이 더 이상 거짓을 말하지 않는다.** 워크스페이스 108 스위트 그린 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) Done. 잔여 = **B11**(오더/미션 추가 다이얼로그 — 오더 축이 섰다 · 복수 라이브+검색 = IA-Q6 · 실시간 KPI · WebRTC = TASK-106) + **B37 맵 내부 시안 요소** |
 | **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | Forge | **In Progress** | 2026-08-05 (#135) | 슬라이스 ①~②-b2 + 시뮬레이션 작업 도메인(ADR-043) Done. 잔여 = 발행 모드 B 확산(**B24-원안** 어휘 통일 동반). ~~B21 환경 결함 주입~~ → **TASK-164 로 승격(#141)** |
@@ -225,9 +225,10 @@ TASK-166 ③ 이 #150 에 Done 이므로 **TASK-064 ④ 의 선행이 풀렸다.
 
 | | 무엇 | 상태 |
 |---|---|---|
-| **A** | **TASK-166 ④ 화면** — 모드 색 규칙 · 로케일(4라벨은 ③ 에서 이미 심음) · CSV · 옛 `mode`/`health` 칸 걷기 | 💬 **시안 회신 대기**(`design-context.md` §🎨). 회신 없으면 진행 불가한 것은 **색 규칙 하나**이고 나머지는 갈 수 있다 |
-| **B** | **TASK-064 ④ 오더 축 결선** | **선행 해소됨** — 바로 착수 가능 |
+| ~~A~~ | ~~TASK-166 ④ 화면~~ | ✅ **#150 완료** — 시안 회신이 **이미 캔버스에 와 있었다**(사본이 그 블록만 뒤처져 있었다) |
+| **B** | **TASK-064 ④ 오더 축 결선** | **선행 완전 해소** — 바로 착수 가능 |
 | **C** | **TASK-169 운반물 보유 잠금** | #150 신설. 판정·게이트·**푸는 자리**를 함께 해야 성립(⚠ 판정기만 만들면 로봇이 영구히 잠긴다) |
+| **D** | **TASK-168 로봇 층 축 분리** | `probe-robot` 이 같은 8값 혼합을 그대로 든다 |
 
 **시작 전에 알아 둘 것 (#150 추가)**
 
@@ -239,8 +240,11 @@ TASK-166 ③ 이 #150 에 Done 이므로 **TASK-064 ④ 의 선행이 풀렸다.
   cargo test -p probe-fleet-server --features serve      # + order-sim · agent
   cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings
   ```
-- **모드 4종 색은 잠정값**이다 — `client/src/features/fleet/robotStatus.ts` 와
-  `LayoutCanvas.statusColor` **두 곳이 같이 바뀐다**(서로 주석으로 가리키게 해 뒀다).
+- **모드 색은 규격 문제였다** — 규범과 우리 규칙은 `docs/hmi/indicator_colour_requirements.md`.
+  구현은 `client/src/features/fleet/robotStatus.ts` **한 곳**이 든다.
+- ⚠ **관제 화면을 띄우려면 라이브 솔루션이 있어야 한다** — 없으면 WS 가 안 붙고
+  「끊김 · 수신된 로봇이 없습니다」가 뜬다(의도된 게이트). E2E `--project=seed` 가 한 번에 세운다.
+  그리고 **모드 태그는 지금 도는 시스템에서 뜰 수 없다** — vda5050 어댑터를 어느 서버도 안 문다(**B2**).
 
 ---
 
