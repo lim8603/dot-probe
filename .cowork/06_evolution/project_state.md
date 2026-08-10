@@ -19,13 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 상태 | **Green** — **TASK-166 Done (#150, ①~④).** 다음 = **TASK-064 ④ 오더 축**(선행이 완전히 풀렸다) 또는 **TASK-169 운반물 보유 잠금**. ⚠ **`serve` 피처 3종**(fleet·order-sim·agent)은 `--workspace` 밖이라 **손으로 챙긴다** — 9/1 CI 리셋 후 최우선에 추가. 〔직전 #149〕 **#149 표현 정리 완료(전 표면 0건).** 〔#148〕 TASK-166 슬라이스 ①② Done(2222 그린). **축을 나누자 접혀 있던 「없는 값」이 드러났다** — VDA5050 경로에서 비상정지가 생성 불가(결정거리 ①, 슬라이스 ③) · 로봇 층이 **같은 혼합을 그대로** 들고 모드를 SW 가 거부할 수 있는 전이로 취급(**TASK-168 신설**). **다음 = 슬라이스 ③ 표면**(`safetyState` 수용 + 로스터 서열 모드 최상위 + `RobotLive` 확장) **→ ④ 화면**(모드 색 — 💬 시안 대기) **→ TASK-064 ④**. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전) |
+| 활성 Task | **TASK-167 · TASK-168 Done (#151)** · **TASK-064 ④-a Done (#151)**. 〔TASK-167 종결〕 헬스 프레임이 매 틱 나르던 정적 셋을 빼고 **`host_info_revision` 한 칸**으로 — Solution 은 `degraded_reason` 하나만 읽고 있었다. 리비전 **생산자 하나**(둘이면 프레임과 조회가 다른 말을 한다) · ⚠ **아래 축은 총량 유지**(관리 대상이 부하를 던다 · `GetHostInfo` 통로 없음). 〔TASK-168〕 **8값 중 넷은 아무도 안 만들었고** `ManualControl` 은 **결함**이었다 — teleop 이 이미 도는데 런타임 상태를 안 건드려 **사람이 몰아도 `can_dispatch()` 가 참**. 세 축 분리 + 허용 한 줄 + `NotDispatchable` 이 **축을 이름으로** 말한다 + **teleop 결선**(놓으면 **직전 모드로**). ⚠ **배선이 결함**이었고 **재현 실측**으로 확인. 〔TASK-064 ④-a〕 **오더 = 원하는 것**(Master) → `OrderIntent` 4변형이 **포트에 한 벌**. **이동 주문이 접수된다**(MES 사전 이동이 옛 계약에선 `payload_type is required` 로 튕겼다) · 계획·판정·이름이 종류별 · 전선은 `kind` 기본값=운반이라 **상위 0 변경**. ⚠ **양식 펼치기·SW 미션 변환은 계약만** — ④-b. 검증 = 기본 **2256** + serve **212·55·91** · clippy·fmt 0. |
+| 상태 | **Green** — **TASK-167·168 Done · TASK-064 ④-a Done (#151).** 다음 = **④-b**(작업양식 펼치기 = `InitFleet` 인계 + 스텝 치환 · SW 업데이트 미션 변환 = 안전한 곳 선택) 또는 **TASK-169 운반물 보유 잠금** 또는 **TASK-160 슬라이스 1**. ⚠ **시안 열린 항목 0건**(#151 에 전건 닫힘). ⚠ **`serve` 피처 3종**은 `--workspace` 밖이라 손으로 챙긴다 — 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-10 (#150 마감) |
+| 마지막 갱신일 | 2026-08-10 (#151 마감) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-10_001.md (#150) |
+| 참조 세션 로그 | session_2026-08-10_002.md (#151) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -113,7 +114,34 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재:** **#150 — TASK-166 Done (①②③④).** 〔③ 표면〕
+- **현재:** **#151 — TASK-167 잔여 · TASK-168 · TASK-064 ④-a.**
+  〔**헬스 프레임**〕 정적 셋(`core_count`·`memory_total_bytes`·`disk_total_bytes`)이 **매 틱**
+  나가는데 Solution 은 `degraded_reason` 하나만 읽고 있었다 → 위 축에서 빼고
+  **`host_info_revision` 한 칸**으로. 리비전 **생산자를 하나로**(`hostinfo::revision`) —
+  둘이면 프레임은 *"안 바뀌었다"* 하고 조회는 다른 값을 준다. ⚠ **아래 축은 총량 유지**
+  (관리 대상은 이 숫자로 부하를 덜고 `GetHostInfo` 통로가 없다). **TASK-167 종결.**
+  〔**TASK-168 로봇 층**〕 실사가 진단보다 컸다 — **8값 중 넷은 아무도 안 만들었고**, 그중
+  `ManualControl` 은 **미완이 아니라 결함**이었다: teleop 이 ADR-018 hold-to-run 으로 이미
+  도는데 런타임 상태를 안 건드려 **사람이 몰고 있어도 `can_dispatch()` 가 참**이었다.
+  옛 전이표의 「어디서든」 예외 3줄이 그 증거(= 이상 둘 + 모드 하나). 세 축 분리 + **허용
+  한 줄** + `NotDispatchable` 이 **축을 이름으로** 말한다 + **teleop 결선**(놓으면 **직전
+  모드로** — 무턱대고 자동이면 정비 중인 기계가 조이스틱 한 번에 자동이 된다).
+  ⚠ **배선이 결함이었다** — 도메인도 teleop 도 멀쩡했고 둘 사이에 선이 없었다.
+  **재현 실측**(선을 끊으니 끝단 테스트 FAILED → 되돌리자 통과, diff 0).
+  〔**TASK-064 ④-a 오더 축**〕 **오더 = 원하는 것**(Master) → `OrderIntent` 4변형이
+  **포트에 한 벌**. **이동 주문이 실제로 접수된다** — MES 사전 이동(*"20초 뒤 물건 나오니
+  미리 이동해 있어"*)이 옛 계약에선 `payload_type is required` 로 튕겼다. 계획·판정·이름이
+  **종류별로** 갈렸고, 미션 `source` 가 `intent` 를 통째로 들어 **무슨 주문이었는지**까지 남는다.
+  전선은 `kind` 기본값이 운반이라 **상위 시스템 0 변경**.
+  ⚠ **같은 실수 3번** — 보류 맵(미션이 이미 한다) · 안전한 곳(오더 칸으로 물음) · 작업양식
+  (조회로 풀려 함, **`InitFleet` 이 이미 기준정보를 넘긴다**). 메모리에 있는 교훈에 또 걸렸다.
+  ⚠ **측정이 Master 판단을 흔들었다** — 「146곳」은 order-sim 자기 타입이었고 실제 소비처는
+  **5파일 한 크레이트**. **파일별로 쪼개기 전엔 합계를 보고하지 않는다.**
+  검증 = 기본 **2256** + serve **212·55·91** · clippy·fmt 0. 커밋 **6건**.
+  상세 = [tasks/TASK-168.md](../04_implementation/tasks/TASK-168.md) ·
+  [design_decisions_robot_layer_axes.md](../03_design_artifacts/design_decisions_robot_layer_axes.md) ·
+  [design_decisions_sw_update_order.md](../03_design_artifacts/design_decisions_sw_update_order.md).
+  〔직전〕 **#150 — TASK-166 Done (①②③④).** 〔③ 표면〕
   ⓐ **`safetyState` 수용**(`ActiveEmergencyStop` + `SafetyState` 신설 · `fault_from_vda5050` 이
   이제 안전 상태도 본다 · **E-Stop 이 FATAL 을 이긴다** · `EmergencyStopRelease` 는 **관측 칸**) ·
   ⓑ **`RobotStatus` 5→9값**(선언 순서 = 서열: 통신없음 > 모드 > 이상 > 활동) ·
@@ -139,33 +167,7 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   [tasks/TASK-169.md](../04_implementation/tasks/TASK-169.md) ·
   [docs/hmi/](../../docs/hmi/indicator_colour_requirements.md).
   **다음 = TASK-166 슬라이스 ③ 원복귀.**
-  〔직전〕 **#148 — TASK-166 슬라이스 ①② (로봇 상태 축 분리).** 한 칸이 세 축을 담고 있었고,
-  그 이름이 **한 축을 약속하고 세 축을 들었다**. 갈랐다 — **`RobotModeState`**(사람이 물리 키로 ·
-  SW 는 읽기만) · **`RobotRunState`**(전부 진행형 4값) · **`RobotFaultState`** · **`paused` 불** ·
-  **`prev_*` 네 칸**(원장이 이력을 든다). 작업 할당은 **허용 한 줄**이 됐다 —
-  `mode.is_automatic() && fault.is_clear() && current_task.is_none()`.
-  **어휘는 규격에서 왔다** — ISO 3691-4(automatic/manual/maintenance · `maintenance` 는 고장이
-  아니라는 것이 **규격 문장**) + **IEC 60204-1 §9.2.3.5**(각 위치 잠금 · 위치당 하나의 모드 ·
-  선택만으로 기동 금지). Master 의 *"왜 다 키버튼으로 만들까"* 가 **규격 요구였다** →
-  **`docs/safety/` 신설.**
-  〔**결함 4건 수정 + 새로 2건 발견**〕 ⓐ `paused` 가 모드를 지우던 것 · ⓑ 정비 키를 고장으로
-  보던 것 · ⓒ **수동 로봇에 작업이 할당되던 것** · ⓓ E-Stop 이 「자동·정상」으로 나가던 것.
-  그리고 **축을 나누자 「아무도 만들지 않는 값」 2건**이 드러났다 — **실AGV 비상정지가 도달 불가**
-  (`safetyState` 미수용) · **로봇 층이 같은 혼합을 그대로 든다**(TASK-168 신설).
-  〔**얻은 판단 도구 3개**〕 **시제**(진행형이면 실행 축, 과거분사는 아니다) · **저자**(사람/관제/
-  로봇) · **`*` 테스트**(전이도에 「모든 상태에서 떨어지는 화살표」가 필요하면 그건 다른 축이다).
-  〔**Master 교정 6건**〕 「키」→운영 모드 · 「배차」→**작업 할당**(차량 형상 전제) · 판정은 정상만 ·
-  시제로 `paused` 분리 · **VDA5050 을 논거로 앞세운 것**(층을 갈라 쓴다 — 안전·모드=ISO/IEC ·
-  전선 하한선=VDA5050 · **도메인 축=우리**) · ⚠ **우리 문서에 다른 시스템 참조를 남기지 않는다**
-  (제가 심은 것 전건 걷고 근거를 규격·우리 실측·현장 지식으로 재구성. **IP 경계 문제**).
-  〔**마감 결론 3건**〕 **`HealthGrade` = 부품 수명 KPI 로 재정의**(은퇴 → 신설 두 걸음 · 첫 입력은
-  BMS `soh` 로 이미 있다) · **`Reserved` 첫 소비자는 충전 스케줄러**(⏸ 다음 세션) ·
-  **안전 상태는 우리 것이 이미 있고 계약에서만 끊겼다**(`AlarmGrade` 5단계 + `SafetyZone`) →
-  **B20 은 「발행자 부재」가 아니라 「배선 부재」**다.
-  검증 = **2222 통과 · 0 실패** · clippy/fmt 0 · openapi+클라 재생성 · `tsc -b` 0. 커밋 **6건**.
-  상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) ·
-  [design_decisions_robot_state_axes.md](../03_design_artifacts/design_decisions_robot_state_axes.md).
-  〔직전〕 **#147 이전** 원문 = [state_archive.md](state_archive.md) `#150 마무리 하베스트 이관분`.
+  〔직전〕 **#148 이전** 원문 = [state_archive.md](state_archive.md) `#151 마무리 하베스트 이관분`.
 - **직전 완료 스트림:** MS-005(TASK-044~051+104, Fleet Server) · MS-003(TASK-014~019, Solution Server) · MS-010(TASK-081~089+107~110, Device/Attachment) · MS-004 Infra(TASK-123A~H clippy drift 종결).
 - **상세 이력은** [state_archive.md](state_archive.md) + 각 세션 로그 / `04_implementation/task_registry.md` / `milestones/MS-*.md` **로 이관.**
 
@@ -196,6 +198,41 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ## 다음 시작점
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
+
+**#152 우선 행동 = Master 지시 대기 — 후보 셋**
+
+#151 이 TASK-167 · TASK-168 을 닫고 TASK-064 를 ④-a 까지 밀었다.
+
+| | 무엇 | 준비 상태 |
+|---|---|---|
+| **A** | **TASK-064 ④-b** — 작업양식 펼치기 + SW 업데이트 미션 변환 | ✅ **계약이 섰다**(`OrderIntent` 4변형). 남은 것은 값을 세우는 일 — 양식은 **`InitFleet` 이 세계·로봇을 넘기는 그 자리**에 실으면 되고(새 방향 0), SW 는 **「안전한 곳」 규칙**이 필요하다(Master: *"대기존이냐 충전소냐보다는 안전한 곳"*) |
+| **B** | **TASK-169 운반물 보유 잠금** | 설계는 ADR-035 에 있다. ⚠ 판정·게이트·**푸는 자리**를 함께 해야 성립 |
+| **C** | **TASK-160 슬라이스 1** — 원격 조작 REST 표면 | agent RPC 는 #142~#144 에 있고 화면이 부를 REST 만 없다 |
+
+**⚠ ④-b 착수 전에 정할 것 하나** — **「안전한 곳」의 판정 재료**. Master 답은
+*"대기존 또는 충전소 — 안전한 곳"* 이었고, 그것을 **Zone 성질로 선언**할지(ZoneTaxonomy)
+아니면 종류로 고를지는 안 정했다. 기준정보가 답을 드는 쪽이 맞아 보이나 **현장 확인 필요**.
+
+**시작 전에 알아 둘 것**
+
+- ⚠ **검증은 두 줄이다** — `cargo test --workspace` 는 `serve` 피처를 안 본다.
+  ```
+  cargo test --workspace
+  cargo test -p probe-fleet-server --features serve      # + order-sim · agent
+  ```
+- ⚠ **통합 테스트는 DB 를 붙여야 실제로 돈다** — 안 붙이면 **0.00초에 통과**로 스킵된다.
+  `TEST_DATABASE_URL=postgres://probe:probe@localhost:5432/probe_solution_test PROBE_REQUIRE_DB=1`
+- ⚠ **총계를 보고하기 전에 파일별로 쪼갠다** (#151 교훈) — 「146곳」이 order-sim 자기
+  타입이었고, 그 숫자가 Master 판단을 흔들었다.
+- ⚠ **`[skip ci]` 는 모든 푸시에** (9/1 리셋 전).
+- **시안 열린 항목 0건** — 다음에 새로 물을 것이 생기면 `design-context.md` §📋 에 올린다.
+
+⚠ **9/1 CI 리셋 후 최우선 6건** — mDNS 크로스 OS · `.github/` 변경 미검증 ·
+**마이그레이션 0031~0034 를 CI 가 한 번도 안 봤다** · **B48**(CI 에 postgres + `PROBE_REQUIRE_DB=1`) ·
+`security.yml` 에 `paths-ignore`(#139) · **`serve` 피처 3종**.
+---
+
+**#151 우선 행동 원문 (완료)**
 
 **#151 우선 행동 = Master 지시 대기 — 후보 셋 (TASK-166 은 닫혔다)**
 
