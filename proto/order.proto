@@ -58,6 +58,17 @@ enum RejectionReason {
   REJECTION_POSITION_UNKNOWN = 7;
 }
 
+// 주문이 원하는 것의 종류 (Master #151).
+//
+// 「어떻게 푸나」는 여기 없다 — 그것은 관제가 미션으로 푸는 일이다.
+enum OrderKind {
+  // 운반 — 옛 계약의 유일한 종류라 **기본값이 그것**이다. 이 칸을 안 싣는 상위
+  // 시스템은 지금까지와 똑같이 동작한다.
+  ORDER_KIND_TRANSPORT = 0;
+  // 이동 — *"로봇이 거기 가 있기를."* 운반물이 없다.
+  ORDER_KIND_MOVE = 1;
+}
+
 // How far an order had got when it was withdrawn.
 enum CancelKind {
   CANCEL_KIND_UNSPECIFIED = 0;
@@ -67,9 +78,20 @@ enum CancelKind {
 
 // ── Messages ────────────────────────────────────────────────────────
 
+// 상위 시스템이 **원하는 것**을 내린다.
+//
+// ⚠ **운반이 유일한 종류가 아니다** (Master #151 현장 지식) — MES 가 *"A설비에서 20초
+// 뒤 물건이 나오니 미리 이동해 있어"* 라는 **이동만** 내리기도 한다. 옛 계약은
+// `payload_type` 을 필수로 요구해서 그 주문을 **문법이 없어 거절**했다.
 message SubmitOrderRequest {
   probe.common.MessageEnvelope envelope = 1;
   string order_source = 2;        // "MES" / "WMS" / "ORDER_SIM"
+
+  // 무엇을 원하는가. **비어 있으면 운반**이다 — 지금 도는 상위 시스템이 이 칸을
+  // 안 실으므로, 기본값이 옛 뜻을 그대로 지킨다.
+  OrderKind kind = 9;
+
+  // 운반이 쓰는 셋. 이동 주문은 `dest_zone_id` 하나만 쓴다.
   string source_zone_id = 3;
   string dest_zone_id = 4;
   string payload_type = 5;

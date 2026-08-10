@@ -466,6 +466,8 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
     SubmitOrderRequest {
         envelope: Some(envelope(external_id)),
         order_source: "ORDER_SIM".to_string(),
+        // 오더 시뮬은 **운반만** 낸다 — 기본값이 그것이라 값을 고르는 자리가 아니다.
+        kind: probe_proto::order::OrderKind::Transport as i32,
         source_zone_id: due.origin.clone(),
         dest_zone_id: due.destination.clone(),
         payload_type: due.payload_type.clone(),

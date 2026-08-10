@@ -33,7 +33,8 @@ use uuid::Uuid;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionState};
 use crate::order::{
-    CancelKind, Order, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason, StepKind,
+    CancelKind, Order, OrderIntent, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason,
+    StepKind,
 };
 use crate::order_manager::{OrderManager, OrderRecord, PortMap, plan_missions};
 use crate::task::{Task, TaskState};
@@ -739,15 +740,15 @@ impl FleetCore {
             let verdict = self.admit(&host_order, inputs);
             let HostOrder {
                 external_id,
-                origin,
-                destination,
-                payload_type,
+                intent,
                 priority,
                 extra_json,
                 steps,
                 ..
             } = host_order;
-            let spec = OrderSpec::new(origin, destination, payload_type)
+            // 원하는 것은 **그대로 건너온다** — 옛 판은 운반 세 값을 풀었다 다시 묶었고,
+            // 그 자리가 종류가 늘 때마다 손봐야 하는 곳이 된다.
+            let spec = OrderSpec::from_intent(intent)
                 .with_priority(priority)
                 .with_extra_json(extra_json)
                 .with_steps(steps.into_iter().map(Self::host_step).collect());
@@ -796,13 +797,36 @@ impl FleetCore {
         // this world does not have. An endpoint may name a **port**, which
         // resolves to the 접점 노드 the robot stands on — routing stays node to
         // node either way (Master #132).
-        let origin = world.node_of(&order.origin);
-        let destination = world.node_of(&order.destination);
-        if world.graph.get_node(origin).is_none() || world.graph.get_node(destination).is_none() {
-            return Err(RejectionReason::DestinationUnavailable);
-        }
-        if world.graph.shortest_path(origin, destination).is_err() {
-            return Err(RejectionReason::NoRoute);
+        //
+        // ⚠ **종류마다 물어볼 것이 다르다.** 운반은 두 끝이 다 있어야 하고 그 사이에
+        // 길이 있어야 하지만, **이동은 갈 곳 하나**다 — 출발지가 없으니 「경로 없음」을
+        // 물을 대상도 없다(로봇이 지금 어디 있든 거기서 출발한다).
+        match &order.intent {
+            OrderIntent::Transport {
+                origin,
+                destination,
+                ..
+            } => {
+                let origin = world.node_of(origin);
+                let destination = world.node_of(destination);
+                if world.graph.get_node(origin).is_none()
+                    || world.graph.get_node(destination).is_none()
+                {
+                    return Err(RejectionReason::DestinationUnavailable);
+                }
+                if world.graph.shortest_path(origin, destination).is_err() {
+                    return Err(RejectionReason::NoRoute);
+                }
+            }
+            OrderIntent::Move { destination, .. }
+                if world.graph.get_node(world.node_of(destination)).is_none() =>
+            {
+                return Err(RejectionReason::DestinationUnavailable);
+            }
+            // 이동은 갈 곳이 세계에 있으면 그만이다. 양식·SW 업데이트는 갈 곳을
+            // **주문이 말하지 않으므로**(우리가 고른다) 이 자리에서 물을 것이 없고,
+            // 그 판정은 값을 세울 때 함께 선다(④-b).
+            _ => {}
         }
         // One robot must field all of it, not one each: a mission's legs cannot
         // be split across robots (`mission_robot`), so "someone can drive,

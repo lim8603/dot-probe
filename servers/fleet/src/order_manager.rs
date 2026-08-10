@@ -21,7 +21,7 @@ use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 use crate::error::FleetDomainError;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
-use crate::order::{CancelKind, Order, OrderState, RejectionReason};
+use crate::order::{CancelKind, Order, OrderIntent, OrderState, RejectionReason};
 use crate::task::{Task, TaskDag};
 
 /// Task type for a transport leg.
@@ -116,17 +116,18 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     }
 
     let dag = TaskDag::new(tasks)?;
-    let name = format!(
-        "{} {} → {}",
-        spec.payload_type, spec.origin, spec.destination
-    );
+    // 이름은 **원하는 것**을 읽는다. 옛 판은 운반 세 값을 무조건 끼워 넣어서, 운반이
+    // 아닌 주문이 오면 `" → "` 같은 이름이 나왔을 것이다.
+    let name = mission_name(&spec.intent);
     // The source order rides in the mission spec so anything reading a mission
     // in isolation can still name the order it serves.
+    //
+    // ⚠ **원하는 것을 통째로 싣는다** — 옛 판은 운반 세 칸을 따로 폈는데, 종류가 늘면
+    // 그 목록이 종류마다 갈라진다. `OrderIntent` 가 `kind` 태그를 들고 직렬화되므로
+    // 읽는 쪽은 **무슨 주문이었는지까지** 알게 된다(옛 판은 그것을 못 말했다).
     let mut source = serde_json::json!({
         "order_id": order.id().to_string(),
-        "origin": spec.origin,
-        "destination": spec.destination,
-        "payload_type": spec.payload_type,
+        "intent": spec.intent,
         "priority": spec.priority,
     });
     if let (Some(extra), Some(map)) = (spec.extra_json.as_ref(), source.as_object_mut()) {
@@ -136,6 +137,30 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
         MissionSpec::new(name).with_source(source),
         dag,
     )])
+}
+
+/// 미션 이름 — 사람이 목록에서 읽을 한 줄.
+///
+/// 종류마다 다른 이유는 **원하는 것이 다르기 때문**이다. 운반은 무엇을 어디서 어디로,
+/// 이동은 어디로, 양식은 어느 코스인가가 그 주문을 가리키는 말이다.
+fn mission_name(intent: &OrderIntent) -> String {
+    match intent {
+        OrderIntent::Transport {
+            origin,
+            destination,
+            payload_type,
+        } => format!("{payload_type} {origin} → {destination}"),
+        OrderIntent::Move { destination, robot } => match robot {
+            Some(robot) => format!("이동 {robot} → {destination}"),
+            None => format!("이동 → {destination}"),
+        },
+        OrderIntent::JobTemplate { template_id, .. } => format!("작업양식 {template_id}"),
+        OrderIntent::SoftwareUpdate { release_id, robots } => {
+            format!("SW 업데이트 {release_id} ({}대)", robots.len())
+        }
+        // 포트가 든 열거 — 모르는 종류에도 목록에 설 이름은 줘야 한다.
+        _ => "주문".to_owned(),
+    }
 }
 
 /// Every task of the order carries the same extras (ADR-036) — an order-level

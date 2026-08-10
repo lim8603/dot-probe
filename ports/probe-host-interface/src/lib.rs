@@ -62,6 +62,97 @@ impl HostOrderStep {
     }
 }
 
+/// **원하는 것.** 푸는 방법은 여기 없다 — 그것은 미션이 든다 (Master #151).
+///
+/// > *"주문은 고객이 원하는 걸 말하는 게 주문이지, 어떻게 누가 만드냐는 우리가
+/// > 해결해야 할 일이고."*
+///
+/// 그래서 종류마다 **자기 파라미터만** 든다. 옛 판은 `origin`·`destination`·
+/// `payload_type` 셋을 **모든 주문에 필수**로 두었는데, 그것은 운반이라는 **한 종류의
+/// 해법 모양**이었다. 현장은 그렇지 않다 — MES 가 *"A설비에서 20초 뒤 물건이 나오니
+/// 미리 이동해 있어"* 라는 **이동만** 내리기도 하고(Master #151 현장 지식), 그 주문은
+/// 운반물이 없어서 옛 계약에서는 **문법이 없어 거절당했다.**
+///
+/// 직렬화는 `kind` 로 갈린다. **기본값이 없다** — 다만 전선 호환은 상위 층
+/// (`SubmitOrderRequest`)이 지고, 거기서 `kind` 를 안 실으면 운반으로 읽는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+#[non_exhaustive]
+pub enum OrderIntent {
+    /// **운반** — *"이 운반물이 목적지에 있기를."*
+    Transport {
+        /// 집는 곳.
+        origin: String,
+        /// 놓는 곳.
+        destination: String,
+        /// 무엇을 옮기나.
+        payload_type: String,
+    },
+    /// **이동** — *"로봇이 거기 있기를."* 운반물이 없다.
+    ///
+    /// 현장에서 실재하는 주문이다 (Master #151): 상위 시스템이 설비 산출 시점을 알고
+    /// **미리 로봇을 붙여 둔다.** 옛 계약은 `payload_type` 이 필수라 이것을 표현할 수
+    /// 없었다.
+    Move {
+        /// 가 있을 곳.
+        destination: String,
+        /// 특정 로봇을 지목했으면 그 로봇. **비어 있는 것이 정상**이다 — 누가 갈지는
+        /// 대개 우리가 정한다.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        robot: Option<String>,
+    },
+    /// **작업양식** — *"이 코스로 해줘."* (Master #151: *"코스요리 시키듯이"*)
+    ///
+    /// 스텝은 주문이 아니라 **양식이 든다.** 양식은 `InitFleet` 이 세계·로봇 기준정보와
+    /// **같은 자리에서** 넘겨준 것이라, 펼치는 데 새 방향이 필요 없다.
+    JobTemplate {
+        /// 어느 양식인가.
+        template_id: String,
+        /// 양식이 비워 둔 자리를 채우는 값. 같은 코스라도 *"오늘은 STK-01 에서"* 가
+        /// 바뀐다. 양식이 자리를 안 비웠으면 빈 맵이다.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        bindings: std::collections::BTreeMap<String, String>,
+    },
+    /// **SW 업데이트** — *"이 로봇들이 이 릴리즈를 돌기를"* (ADR-048 §2 채널 1).
+    ///
+    /// ⚠ **계약만 서 있고 미션 변환은 아직이다** (TASK-064 ④-b). 로봇을 어디에 세울지는
+    /// **원하는 것이 아니라 푸는 방법**이라 여기 없다 — 우리가 고른다.
+    SoftwareUpdate {
+        /// 깔 릴리즈.
+        release_id: String,
+        /// 대상 로봇. 비어 있으면 **조건으로 고른다**(그 조건도 우리 몫이다).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        robots: Vec<String>,
+    },
+}
+
+impl OrderIntent {
+    /// 운반의 세 값 — 운반이 아니면 `None`.
+    ///
+    /// 옛 필드를 읽던 자리가 한 번에 옮겨 갈 수 있게 둔다. **판정에 쓰지 말 것** —
+    /// *"운반인가"* 를 묻고 싶으면 `matches!` 로 물어야 종류가 늘어도 안전하다.
+    #[must_use]
+    pub fn transport_parts(&self) -> Option<(&str, &str, &str)> {
+        match self {
+            Self::Transport {
+                origin,
+                destination,
+                payload_type,
+            } => Some((origin, destination, payload_type)),
+            _ => None,
+        }
+    }
+
+    /// 이 주문이 로봇을 지목했는가.
+    #[must_use]
+    pub fn pinned_robot(&self) -> Option<&str> {
+        match self {
+            Self::Move { robot, .. } => robot.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 /// One order handed down by an upstream system.
 ///
 /// Deliberately **thin** (ADR-021: `Order` is a trigger, not a plan). It says
@@ -83,12 +174,12 @@ pub struct HostOrder {
     /// upstream cannot look up a Probe-issued id, and status that it cannot
     /// join to its own record is status it cannot act on.
     pub external_id: String,
-    /// Where the payload is picked up (a route-node or zone id).
-    pub origin: String,
-    /// Where the payload is dropped off.
-    pub destination: String,
-    /// Payload type identifier (joins 기준정보 › 페이로드).
-    pub payload_type: String,
+    /// **원하는 것** — 종류마다 파라미터가 다르다 ([`OrderIntent`]).
+    ///
+    /// 옛 판은 `origin`·`destination`·`payload_type` 셋을 **모든 주문에 필수**로
+    /// 두었고, 그래서 상위가 이동만 내리는 주문을 표현할 수 없었다.
+    #[serde(flatten)]
+    pub intent: OrderIntent,
     /// Priority — higher values are more urgent.
     pub priority: u32,
     /// The upstream's own data, a JSON object carried verbatim (ADR-036).
@@ -104,21 +195,44 @@ pub struct HostOrder {
 impl HostOrder {
     /// A priority-`0` order with no extra data.
     #[must_use]
+    pub fn from_intent(external_id: impl Into<String>, intent: OrderIntent) -> Self {
+        Self {
+            external_id: external_id.into(),
+            intent,
+            priority: 0,
+            extra_json: None,
+            steps: Vec::new(),
+        }
+    }
+
+    /// 운반 주문 — 가장 흔한 모양이라 지름길을 둔다.
+    #[must_use]
     pub fn new(
         external_id: impl Into<String>,
         origin: impl Into<String>,
         destination: impl Into<String>,
         payload_type: impl Into<String>,
     ) -> Self {
-        Self {
-            external_id: external_id.into(),
-            origin: origin.into(),
-            destination: destination.into(),
-            payload_type: payload_type.into(),
-            priority: 0,
-            extra_json: None,
-            steps: Vec::new(),
-        }
+        Self::from_intent(
+            external_id,
+            OrderIntent::Transport {
+                origin: origin.into(),
+                destination: destination.into(),
+                payload_type: payload_type.into(),
+            },
+        )
+    }
+
+    /// 이동 주문 — *"거기 가 있어."* 운반물이 없다.
+    #[must_use]
+    pub fn moving(external_id: impl Into<String>, destination: impl Into<String>) -> Self {
+        Self::from_intent(
+            external_id,
+            OrderIntent::Move {
+                destination: destination.into(),
+                robot: None,
+            },
+        )
     }
 
     /// Set the priority (higher = more urgent).

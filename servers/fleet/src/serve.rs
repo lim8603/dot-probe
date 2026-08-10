@@ -449,9 +449,24 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         external_id: record.external_id().to_string(),
         source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
-        origin: spec.origin.clone(),
-        destination: spec.destination.clone(),
-        payload_type: spec.payload_type.clone(),
+        // 화면이 지금 드는 세 칸은 **운반의 어휘**다. 운반이 아니면 채울 값이 없고,
+        // 빈 값이 정상이다 — 화면이 종류를 말하게 하는 것은 별도 작업이다(이월 B11).
+        origin: spec
+            .intent
+            .transport_parts()
+            .map(|(o, _, _)| o.to_owned())
+            .unwrap_or_default(),
+        destination: match &spec.intent {
+            OrderIntent::Transport { destination, .. } | OrderIntent::Move { destination, .. } => {
+                destination.clone()
+            }
+            _ => String::new(),
+        },
+        payload_type: spec
+            .intent
+            .transport_parts()
+            .map(|(_, _, p)| p.to_owned())
+            .unwrap_or_default(),
         priority: spec.priority,
         mission_ids: record
             .missions()
@@ -626,13 +641,14 @@ use probe_proto::fleet::{
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
     CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse, GetOrderStatusRequest,
-    OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
+    OrderKind as ProtoOrderKind, OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
     RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
     SubmitOrderResponse,
 };
 use tonic::{Request, Response, Status};
 
 use crate::mission::MissionState;
+use crate::order::OrderIntent;
 use probe_fleet_interface::RobotRunState;
 
 /// Map a domain mission state to the proto enum.
@@ -785,23 +801,40 @@ impl OrderService for OrderGrpc {
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        for (field, value) in [
-            ("source_zone_id", &req.source_zone_id),
-            ("dest_zone_id", &req.dest_zone_id),
-            ("payload_type", &req.payload_type),
-        ] {
+        // **필수 칸은 종류가 정한다.** 옛 판은 셋을 무조건 요구했고, 그래서 상위가
+        // 이동만 내리는 주문(MES 사전 이동)이 `payload_type is required` 로 튕겼다.
+        let required: &[(&str, &String)] = match req.kind() {
+            ProtoOrderKind::Move => &[("dest_zone_id", &req.dest_zone_id)],
+            // proto3 라 모르는 값도 기본값(운반)으로 온다. 운반이 가장 많이 요구하는
+            // 쪽이라 그 낙착이 안전한 방향이다.
+            ProtoOrderKind::Transport => &[
+                ("source_zone_id", &req.source_zone_id),
+                ("dest_zone_id", &req.dest_zone_id),
+                ("payload_type", &req.payload_type),
+            ],
+        };
+        for (field, value) in required {
             if value.is_empty() {
                 return Err(Status::invalid_argument(format!("{field} is required")));
             }
         }
 
-        let mut order = probe_host_interface::HostOrder::new(
-            external_id.clone(),
-            req.source_zone_id,
-            req.dest_zone_id,
-            req.payload_type,
-        )
-        .with_priority(order_priority(req.priority));
+        let intent = match req.kind() {
+            ProtoOrderKind::Move => probe_host_interface::OrderIntent::Move {
+                destination: req.dest_zone_id,
+                // 상위는 로봇을 지목하지 않는다 — 누가 갈지는 우리가 정한다
+                // (`HostOrder` 문서: 로봇을 고를 수 있는 상위는 관제 일을 하는 것이다).
+                robot: None,
+            },
+            ProtoOrderKind::Transport => probe_host_interface::OrderIntent::Transport {
+                origin: req.source_zone_id,
+                destination: req.dest_zone_id,
+                payload_type: req.payload_type,
+            },
+        };
+
+        let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
+            .with_priority(order_priority(req.priority));
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 

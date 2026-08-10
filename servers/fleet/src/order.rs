@@ -287,19 +287,20 @@ impl OrderStep {
     }
 }
 
-/// What the upstream system asked for: origin, destination, payload, priority,
-/// and whatever else it needs the robot to know (ADR-036).
+/// 「원하는 것」의 어휘는 **포트가 든다** — 상위 시스템이 말하는 것과 Fleet 이 계획하는
+/// 것이 같은 낱말이어야, 어댑터가 옮기다 뜻을 잃지 않는다 (Master #151).
+pub use probe_host_interface::OrderIntent;
+
+/// What the upstream system asked for: the intent, priority, and whatever else
+/// it needs the robot to know (ADR-036).
 ///
 /// No `Eq`: [`extra_json`](Self::extra_json) is arbitrary JSON and
 /// `serde_json::Value` is only `PartialEq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderSpec {
-    /// Source location identifier.
-    pub origin: String,
-    /// Destination location identifier.
-    pub destination: String,
-    /// Payload type identifier.
-    pub payload_type: String,
+    /// 원하는 것. 종류마다 파라미터가 다르다.
+    #[serde(flatten)]
+    pub intent: OrderIntent,
     /// Priority — higher values are more urgent.
     pub priority: u32,
     /// The upstream's opaque extra data (ADR-036). On the spec, not the
@@ -313,21 +314,38 @@ pub struct OrderSpec {
 }
 
 impl OrderSpec {
-    /// A spec with priority `0` (lowest) and no extra data.
+    /// 원하는 것으로 만든다. 우선순위 `0`, 부가 데이터 없음.
+    #[must_use]
+    pub fn from_intent(intent: OrderIntent) -> Self {
+        Self {
+            intent,
+            priority: 0,
+            extra_json: None,
+            steps: Vec::new(),
+        }
+    }
+
+    /// 운반 주문 — 가장 흔한 모양이라 지름길을 둔다.
     #[must_use]
     pub fn new(
         origin: impl Into<String>,
         destination: impl Into<String>,
         payload_type: impl Into<String>,
     ) -> Self {
-        Self {
+        Self::from_intent(OrderIntent::Transport {
             origin: origin.into(),
             destination: destination.into(),
             payload_type: payload_type.into(),
-            priority: 0,
-            extra_json: None,
-            steps: Vec::new(),
-        }
+        })
+    }
+
+    /// 이동 주문 — *"거기 가 있어."*
+    #[must_use]
+    pub fn moving(destination: impl Into<String>) -> Self {
+        Self::from_intent(OrderIntent::Move {
+            destination: destination.into(),
+            robot: None,
+        })
     }
 
     /// Set the priority (higher = more urgent).
@@ -351,18 +369,47 @@ impl OrderSpec {
         self
     }
 
-    /// The sequence to plan: the upstream's, or 발행 모드 A's two legs.
-    /// A default rather than a branch, so mode A cannot drift from the
-    /// general path — it *is* the general path (ADR-037).
+    /// 계획할 스텝 — 상위가 불러 준 것이거나, **원하는 것에서 우리가 푼 기본형**.
+    ///
+    /// 분기가 아니라 기본값이라 발행 모드 A 가 일반 경로에서 갈라지지 않는다 —
+    /// 그것이 **곧** 일반 경로다 (ADR-037).
+    ///
+    /// ⚠ **종류마다 기본형이 다르다.** 옛 판은 `[Move(origin), Move(destination)]` 을
+    /// **모든 주문에** 썼는데, 그것은 운반의 기본형이지 주문의 기본형이 아니었다.
+    ///
+    /// | 종류 | 기본형 |
+    /// | --- | --- |
+    /// | 운반 | 집는 곳 → 놓는 곳 (두 다리) |
+    /// | **이동** | **한 다리** — 갈 곳 하나 |
+    /// | 작업양식 | ⛔ **비어 있다** — 양식이 스텝을 들고, 펼치는 것은 [`crate::order_manager`] 다 |
+    /// | SW 업데이트 | ⛔ **비어 있다** — 어디에 세울지는 우리가 고른다 (④-b) |
+    ///
+    /// 뒤 둘이 빈 벡터인 것은 미완이 아니라 **자리가 다르다는 뜻**이다: 스텝의 출처가
+    /// 주문 밖에 있어서, 주문 혼자서는 답을 낼 수 없다.
     #[must_use]
     pub fn effective_steps(&self) -> Vec<OrderStep> {
-        if self.steps.is_empty() {
-            vec![
-                OrderStep::new(StepKind::Move, &self.origin),
-                OrderStep::new(StepKind::Move, &self.destination),
-            ]
-        } else {
-            self.steps.clone()
+        if !self.steps.is_empty() {
+            return self.steps.clone();
+        }
+        match &self.intent {
+            OrderIntent::Transport {
+                origin,
+                destination,
+                ..
+            } => vec![
+                OrderStep::new(StepKind::Move, origin),
+                OrderStep::new(StepKind::Move, destination),
+            ],
+            OrderIntent::Move { destination, .. } => {
+                vec![OrderStep::new(StepKind::Move, destination)]
+            }
+            // catch-all 을 두지 않는다. `#[non_exhaustive]` 는 **크레이트 밖에만**
+            // 걸리므로, 여기서는 종류가 늘면 컴파일이 멈춘다 — 새 주문이 조용히
+            // 「스텝 없음」으로 흘러가는 것보다 그쪽이 낫다.
+            // 양식·SW 업데이트는 **스텝의 출처가 주문 밖**이라 주문 혼자서는 답을 낼
+            // 수 없다. 모르는 종류(포트가 든 열거라 `#[non_exhaustive]`)도 같은 자리에
+            // 떨어진다 — 스텝이 없으면 계획이 안 서서 **조용히 도는 일은 없다**.
+            _ => Vec::new(),
         }
     }
 }
@@ -621,6 +668,86 @@ mod tests {
         order.complete().unwrap();
         assert!(order.cancel(CancelKind::InFlight).is_err());
         assert_eq!(order.state(), OrderState::Completed);
+    }
+
+    // ── 주문은 원하는 것을 담는다 (Master #151) ─────────────────────
+
+    /// ⚠ **현장 결함 재현.** MES 가 *"A설비에서 20초 뒤 물건이 나오니 미리 이동해
+    /// 있어"* 를 내린다(Master #151). 옛 계약은 `payload_type` 이 필수라 이 주문을
+    /// **표현할 문법 자체가 없었다.**
+    #[test]
+    fn a_move_order_needs_no_payload() {
+        let spec = OrderSpec::moving("N-MCH-02");
+        assert_eq!(
+            spec.intent,
+            OrderIntent::Move {
+                destination: "N-MCH-02".to_owned(),
+                robot: None,
+            }
+        );
+    }
+
+    /// **이동은 다리가 하나다.** 옛 기본형(`[Move(origin), Move(destination)]`)은
+    /// 운반의 기본형이지 주문의 기본형이 아니었다 — 이동에 그것을 쓰면 **가 본 적 없는
+    /// 출발지로 먼저 가는** 계획이 선다.
+    #[test]
+    fn a_move_order_plans_one_leg_a_transport_plans_two() {
+        assert_eq!(
+            OrderSpec::moving("N-MCH-02").effective_steps(),
+            vec![OrderStep::new(StepKind::Move, "N-MCH-02")]
+        );
+        assert_eq!(
+            OrderSpec::new("N-STK", "N-MCH", "pallet").effective_steps(),
+            vec![
+                OrderStep::new(StepKind::Move, "N-STK"),
+                OrderStep::new(StepKind::Move, "N-MCH"),
+            ]
+        );
+    }
+
+    /// 상위가 스텝을 불러 주면(발행 모드 B) 종류와 무관하게 그것이 이긴다.
+    #[test]
+    fn dictated_steps_win_over_every_kind() {
+        let dictated = vec![OrderStep::new(StepKind::Pick, "N-A")];
+        for spec in [
+            OrderSpec::new("N-STK", "N-MCH", "pallet"),
+            OrderSpec::moving("N-MCH-02"),
+        ] {
+            assert_eq!(
+                spec.with_steps(dictated.clone()).effective_steps(),
+                dictated
+            );
+        }
+    }
+
+    /// 스텝의 출처가 **주문 밖**인 종류는 빈 벡터다 — 미완이 아니라 *"주문 혼자서는
+    /// 답을 낼 수 없다"* 는 뜻이고, 채우는 것은 계획하는 쪽 일이다.
+    #[test]
+    fn kinds_whose_steps_live_elsewhere_plan_nothing_alone() {
+        let course = OrderSpec::from_intent(OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        });
+        assert!(course.effective_steps().is_empty());
+
+        let update = OrderSpec::from_intent(OrderIntent::SoftwareUpdate {
+            release_id: "REL-9".to_owned(),
+            robots: vec!["R-014".to_owned()],
+        });
+        assert!(update.effective_steps().is_empty());
+    }
+
+    /// **운반 주문의 전선은 안 바뀐다.** `kind` 를 안 실은 JSON 이 그대로 운반으로
+    /// 읽혀야, 지금 도는 상위 시스템이 손대지 않고 계속 돈다.
+    #[test]
+    fn a_transport_intent_round_trips_and_names_itself() {
+        let spec = OrderSpec::new("N-STK", "N-MCH", "pallet");
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(json["kind"], "Transport");
+        assert_eq!(json["origin"], "N-STK");
+
+        let back: OrderSpec = serde_json::from_value(json).unwrap();
+        assert_eq!(back.intent, spec.intent);
     }
 
     /// 이름이 곧 계약이다 — wire·proto·상위 카운터가 이 문자열로 조인한다.
