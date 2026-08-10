@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | **MS-007 — TASK-160 슬라이스 0 Done (#145)** · MS-008 병행 — 소프트웨어가 세 층이 됐고(계열·릴리즈·OS별 빌드) **OS 축**이 섰다. **승인이 이름·분류·개체를 함께 받는다** — winget·apt 로 깔리는 서비스에는 물을 자리가 없다(Master). 다음 = **시안 반영 확인 → 슬라이스 1(원격 조작 REST)**. |
-| 마지막 갱신일 | 2026-08-09 (#149) |
-| 참조 세션 로그 | session_2026-08-09_004.md (#149) |
+| 마지막 갱신일 | 2026-08-10 (#150) |
+| 참조 세션 로그 | session_2026-08-10_001.md (#150) |
 
 ---
 
@@ -29,7 +29,8 @@
 | **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — ①·②·③ Done (#142·#143·#144) · ④ 남음** · **#144**: **두 국면 관통** — `ReleaseDeliveryService`(바이트는 당겨 온다) · `trust`/`store`/`stage` · **매니페스트가 릴리즈 안에**(Master, ADR-048 Amendment 1) · `install`(안전→재검증→해제→bat→기동→`Alive`→포인터) · **스스로 롤백** · TASK-149 서명 도구 · TASK-065 결속(0030). 실기동 4프로세스 관통 + 진짜 롤백 1회. 다음 = **④ 오더 축**(선행 = TASK-166). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) | 없음 |
 | **TASK-149** | **SW 패키지 서명 발급 도구 + 키 관리 절차** | MS-008 | **In Progress — 도구 Done (#144)** · `solution-sign-package`(keygen/sign/public/verify). 개인키는 파일로만 · 덮어쓰기 거절 · 종료 코드로도 말한다 · 회전은 `OTA_PUBLIC_KEY` 쉼표 목록. 잔여 = **키 보관·교체 운영 절차 문서** | 없음 |
 | **TASK-065** | **OTA 배포 파이프라인 (첫 설치 · 개체 결속)** | MS-008 | **In Progress — 결속 Done (#144)** · 마이그레이션 0030(FK 2 + 최대 한 대 CHECK + 뷰가 시리얼) · `instance_config`→`env` 관통 · 첫 설치는 **사람만** 승인(`install::admit`). 잔여 = 안전 검사 순서 심화 · 무인 재설치 근거(TASK-150 과) | 없음 |
-| **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | MS-005 | **Planned — #142 신설.** 결함 수정이지 신규 설계가 아니다 — `ManualControl` 이 `Nominal` 이라 **수동 키 로봇에 Fleet 이 배차한다** | TASK-064 ④의 선행 |
+| **TASK-166** | **로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)** | MS-005 | **In Progress — ①②③ Done (#148·#150) · ④ 남음(💬 시안 대기)** — #150 ③ 표면: `safetyState` 수용으로 **실AGV 비상정지가 처음 도달** · `RobotStatus` 5→9값(모드가 서열 최상위) · `RobotLive` +4칸(`Option`, 되감기) · `HealthGrade` 판정 은퇴 + `reported` 신설. ⚠ **`serve` 피처가 #148 이후 컴파일 안 됐다** → 검증은 두 줄 | TASK-064 ④ 의 선행이었고 **풀렸다** |
+| **TASK-169** | **운반물 보유 잠금 (판정 · 할당 게이트 · 화면에서 푸는 자리)** | MS-005 + MS-007 | **Planned — #150 신설(B26 승격)** — Master 현장 지식: 짐 실은 로봇은 치우기 전까지 새 작업을 못 받는다. 실측 = 강제 취소가 `current_task` 를 지워 **할당 풀에 돌아온다**. 설계는 ADR-035 에 이미 있다 | TASK-166 ①②③ (해소) |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | MS-011 | **In Progress** — ①~④ Done (#104) · **⑤ 분리 이월** | 첫 실어댑터 착수 전 |
 | ~~TASK-058E~~ | ~~솔루션 라이프사이클 뷰~~ | MS-007 | **Done (#092)** — ⚠ **#141 정정**: 이 표와 `project_state` 활성 표에만 `Planned` 로 남아 있었다. 원장은 `Done (#092, Sage Review 반영)`. #136 정정(⑨)이 잡은 것과 같은 클래스의 잔존 1건 → 다음 정리에서 퇴장 | 없음 |
 | TASK-129 | SimulatorControlPort (Solution↔Simulator 관리 평면) | MS-006 | Planned — **⚠ 형태 재고(#136)**: ADR-043/TASK-158 이 *"Solution DB = 설정 SSOT + 스냅샷·해시 push"* 관용구를 실증했다. 새 포트 신설 vs **그 관용구의 두 번째 소비자** | TASK-052/087/016 |

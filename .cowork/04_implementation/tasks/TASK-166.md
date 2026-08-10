@@ -13,7 +13,7 @@
 | 관련 Milestone | MS-008 (TASK-064 ④ 의 명시적 선행) |
 | 관련 Intent | INT-003 · INT-005 |
 | 담당 | Forge (①②③) + Lux (④) |
-| 상태 | **In Progress — 슬라이스 ①② Done (#148) · ③④ 남음** |
+| 상태 | **In Progress — 슬라이스 ①②③ Done (#148·#150) · ④ 남음(시안 대기)** |
 | 의존 | 없음. **이 Task 가 TASK-064 ④ 의 선행이다** |
 | 근거 문서 | **ISO 3691-4** · **IEC 60204-1 §9.2.3.5** · ADR-048 §⑥ · `domain_model` §3.5 · ADR-015 §2 |
 
@@ -419,3 +419,283 @@ B26 이 *"`InFlight` 는 「배차됨」의 뜻이지 「운반 중」이 아니
   `can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가 거부할
   수 있다는 뜻이라 틀렸다) · `can_dispatch()` 가 `is_available()` 과 **두 번째 판정자**다.
   Fleet 축과 폭발 반경이 다르므로 별도 슬라이스
+
+---
+
+## 15. 슬라이스 ③ 착수 계획 (#150 — 승인 대기)
+
+> **③ 은 표면 슬라이스다** — ①② 가 원장 안에서 축을 갈랐고, ③ 은 그 축이 **들어오는 자리
+> (VDA5050)** 와 **나가는 자리(로스터·WS)** 에 닿게 한다. 새 판정은 없다.
+
+### 15-1. 지금 무엇이 끊겨 있나 (실사)
+
+```mermaid
+graph LR
+  subgraph agv["실 AGV — VDA5050 state"]
+    SS["safetyState<br/>activeEmergencyStop: MANUAL·REMOTE·NONE<br/>fieldViolation: bool"]
+    ER["errors[]<br/>errorLevel: FATAL·WARNING"]
+  end
+  subgraph ad["어댑터 — probe-fleet-interface-vda5050"]
+    T["Vda5050State"]
+    FM["fault_from_vda5050(errors)"]
+  end
+  subgraph fl["Fleet"]
+    SN["RobotSnapshot<br/>mode · run_state · paused · fault"]
+    RS["roster_status(health.grade, charging)"]
+    WL["RobotLive → WS → 관제"]
+  end
+  ER --> T --> FM --> SN --> RS --> WL
+  SS -. "❌ ⓐ 우리 타입에 필드가 없다<br/>(실측 0건)" .-> T
+  SN -. "❌ ⓑ 모드가 서열에 등장하지 않는다" .-> RS
+  SN -. "❌ ⓒ 실행 상태·보류·이상이<br/>와이어에 없다" .-> WL
+  RS -. "⚠ ⓓ 통신 축이 HealthGrade 에 얹혀 있다" .-> RS
+```
+
+**ⓐ 가 만드는 오답 — 지금**
+
+```mermaid
+sequenceDiagram
+  participant R as 실 AGV
+  participant A as 어댑터
+  participant F as Fleet 원장
+  participant C as 관제
+  Note over R: 사람이 비상정지 버튼을 눌렀다
+  R->>A: state{ safetyState.activeEmergencyStop: MANUAL, errors: [] }
+  A->>A: fault_from_vda5050(&[]) → None
+  A->>F: RobotStateUpdated{ mode: Automatic, fault: None }
+  F->>F: is_available() = true
+  F--)R: 작업 할당 ❌
+  C->>C: 로스터 「준비」 ❌
+```
+
+**③ 이후**
+
+```mermaid
+sequenceDiagram
+  participant R as 실 AGV
+  participant A as 어댑터
+  participant F as Fleet 원장
+  participant C as 관제
+  R->>A: state{ safetyState{ MANUAL, false }, errors: [] }
+  A->>A: fault_from_vda5050(&errors, safety) → EmergencyStop
+  A->>F: RobotStateUpdated{ fault: EmergencyStop, estop_source: Manual }
+  F->>F: is_available() = false ✅
+  F->>C: RobotLive{ status: Fault, fault: "EmergencyStop", estop_source: "Manual" }
+  Note over C: 「현장에서 해제해야 한다」를 말할 재료가<br/>화면에 이미 와 있다 (④ 가 쓴다)
+```
+
+### 15-2. 로스터 서열 — 모드가 최상위 (D2 이행)
+
+```mermaid
+graph TD
+  A{"보고한 적 있나"} -->|아니오| O["Offline<br/>(통신 없음)"]
+  A -->|예| M{"모드가 자동인가"}
+  M -->|"Manual"| MM["Manual"]
+  M -->|"Maintenance"| MT["Maintenance"]
+  M -->|"SemiAutomatic"| MS["SemiAutomatic"]
+  M -->|예| FA{"이상이 있나"}
+  FA -->|예| FF["Fault"]
+  FA -->|아니오| CH{"충전 중인가"}
+  CH -->|예| CC["Charging"]
+  CH -->|아니오| TK{"작업을 들었나"}
+  TK -->|예| WK["Working"]
+  TK -->|아니오| RD["Ready"]
+```
+
+**모드 세 값이 상태 칸에 직접 선다.** 화면이 `mode` 문자열을 따로 읽어 서열을 재구성하게
+두면 *"판정 주체를 서버 하나로"*(`wire.rs` 머리말)를 어기고 클라마다 다시 구현된다.
+
+### 15-3. 결정 (③ 에서 세우는 것 — 승인 대상)
+
+| | 결정 | 근거 |
+|---|---|---|
+| **D11** | **`RobotStatus` 5값 → 8값** — `Manual` · `Maintenance` · `SemiAutomatic` 추가 | D2 의 「최상위」는 **상태 한 칸이 그것을 말할 때** 성립한다. 라벨·색은 ④(시안) |
+| **D12** | **`safetyState` 는 `Option`** — 없으면 「말하지 않았다」 | 규격은 필수라고 하지만 **우리는 벤더 프레임의 수신자**다. 필수로 두면 파싱 실패 → 프레임 폐기 → 원장이 **직전 「자동·정상」을 그대로 든다** = fail-open. 받아서 모르는 채로 두는 쪽이 안전하다 |
+| **D13** | **E-Stop 이 `Fault` 를 이긴다** — `MANUAL\|REMOTE` → `EmergencyStop`(FATAL 에러보다 우선) | 해제 절차가 다른 사건이다. 둘 다 있으면 운영자가 먼저 알아야 할 것은 비상정지 |
+| **D14** | **해제 주체는 판정 축에 안 넣는다** — `estop_source: Option<EmergencyStopSource{Manual,Remote}>` 관측 칸 | 판정 축의 답은 한 비트다(§4-B). 불변식 = `fault == EmergencyStop` ⟺ `estop_source.is_some()` — 테스트로 박는다 |
+| **D15** | **`fieldViolation` 은 스냅샷까지만**, 와이어에 안 올린다 | 이상이 아니다(사람이 앞에 있어 선 것). **판정에 안 쓰고 소비할 화면이 아직 없다** — ④ 시안이 요구하면 그때 한 칸이다 |
+| **D16** | **`HealthGrade` 은퇴 = 「로스터가 안 읽는다」까지** | 서열이 세 축 + 통신에서 **직접** 파생한다. 와이어의 `health` 문자열 칸은 **④ 에서 걷는다**(화면과 같이). `can_accept_work()` 는 **호출자 0** 이라 이번에 지운다 |
+| **D17** | **통신 축을 이름으로 되찾는다** — `RobotSnapshot.reported: bool` | `HealthGrade::Offline` 이 유일하게 담고 있던 사실이 *"아직 보고한 적이 없다"* 였다. 건강 등급이 그걸 들고 있던 것이 ⓓ 가 말한 「얹힘」이다 |
+
+### 15-4. ⚠ 실사가 잡은 것 — Circuit Breaker 는 서열에 넣지 않는다 (#150 정정)
+
+`wire.rs:44` 는 `Offline` 을 *"보고 없음, **또는 회로 차단 작동**"* 이라 적는데 **그 사실은
+로스터에 도달하지 않는다.** `tripped` 는 `runtime.rs:790` 에서 계산돼 **틱 입력으로만** 가고
+(`fleet_core` 가 할당에서 조용히 제외한다), 화면은 그 로봇을 **`Ready` 로 계속 보여 준다.**
+
+**무엇인지 먼저 — VDA5050 이 아니다.** ADR-015 §4 의 **소프트웨어 Circuit Breaker** 패턴이고,
+입력은 **작업 연속 실패**다: `TaskFailed` 마다 `consecutive_failures += 1`(`session.rs:118`),
+`TaskCompleted` 면 0 으로 리셋(`:114`), 임계 **3**(`supervisor.rs:8`). 전기 차단기도 통신
+상태도 아니다.
+
+⚠ **초안은 이것을 `Offline` 로 접으려 했다 — 그 자체가 이 Task 가 고치는 병이다.**
+§3-2 저자 테스트를 대면 바로 갈린다:
+
+| 축 | 저자 |
+|---|---|
+| 운영 모드 | **사람** (물리 열쇠) |
+| 이상 · 실행 상태 | **로봇** (보고) |
+| 통신 없음 | **사실** (보고가 오는가) |
+| **연속 실패 제외** | **관제 자신** — 우리가 내린 판정 |
+
+**네 번째 저자다.** `Offline` 에 접으면 *"연락이 안 된다"* 와 *"우리가 뺐다"* 가 한 칸이 되고,
+운영자가 할 일이 정반대인데(전자는 로봇을 보러 가고, 후자는 실패 원인을 본다) 화면은 같은
+말을 한다. **D11 로 상태 어휘를 5→8 로 넓히는 슬라이스에서 저자가 다른 값을 하나 더 섞는 것은
+같은 병의 재발이다.**
+
+**③ 에서 하는 것 = 주석을 코드에 맞게 되돌리는 것 하나**(`Offline` = 보고 없음). 축 신설은
+**이월 등재**(제자리는 알람 축 B20 근처 — 「연속 실패로 제외됨」은 등급 있는 조건이지 상태
+칸이 아니다).
+
+〔덤〕 **통신 축의 재료도 지금은 `reported` 하나뿐이다.** VDA5050 의 connection(LWT,
+`CONNECTIONBROKEN`)은 `types.rs:245` 에 타입이 있는데 **소비자 0건** — §3-4 「값은 있는데
+아무도 안 만든다」의 또 한 건이고, 이것도 등재 대상이다.
+
+### 15-7. ⚠ Master 현장 지식 (#150) — 허용 한 줄에 네 번째 항이 빠져 있다
+
+> *"운반물을 기준으로 …… 진행 중인 작업에 운반물이 있다면 작업의 목적지나 작업 자체를
+> 변경 가능하겠지만, **작업을 없애지는 못하는데**, 소프트웨어적으로 강제로 없앤다고 했을 때는
+> **운반물이 로봇 위에 존재하는 상태임을 알 수 있을 때와 아닐 때로 갈리고**, 그 운반물을 사람이
+> 치우든, 관제가 다시 어딘가로 가져다 놓든 하기 전까지는 **새로운 작업은 할당받을 수 없어.**"*
+
+세 규칙이다 — **R1** 짐을 든 작업은 변경만 되고 삭제는 안 된다(취소 의미론) · **R2** 강제
+삭제 시 소재를 **알 수 있는 경우 / 없는 경우**로 갈린다(판정) · **R3** 짐이 치워지기 전까지
+**새 작업을 못 받는다**(할당 게이트).
+
+**R3 가 지금 그대로 뚫려 있다 (실측)** — `cancel_mission`(`fleet_core.rs:988`)이 결속을 풀고
+`CancelTask` 를 보내면 로봇이 `TaskFailed` 로 답하고 `session.rs:117` 이 `current_task = None`
+으로 만든다. 그 순간 `is_available()` 이 **참**이 된다 — **짐을 든 채로 할당 풀에 돌아온다.**
+
+⚠ **§3 의 「허용 한 줄」이 완결됐다고 적은 것이 틀렸다.** 세 번째 항 `current_task.is_none()`
+을 「손이 비었다」로 읽었는데, **작업이 없는 것과 손이 빈 것은 다르다.**
+
+**재료도 없다** — `Vda5050State` 에 **`loads` 필드가 없다.** ⓐ 의 `safetyState` 부재와 **같은
+클래스**이고, 능력 상수 `payload_presence_detection`(`ports/…/types.rs:67`)은 이미 있는데 그
+능력이 보고할 **상태의 통로**가 없다.
+
+**이미 결정돼 있다 — 미착수다.** [ADR-035](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)
+가 Accepted 이고 R2 를 3값(`Present`/`Absent`/**`Unknown`**) + 증거 사다리 L1→L2→L3 로 세워
+놨다. 승인 3번의 **`CancelKind` 에 `Unknown` 추가**도 아직이다(`order.rs:143` 은 2값이고,
+`order-sim/src/lib.rs:414` 는 `InFlight` 를 *"운반 중"* 이라 적는다 — ADR-035 가 오독이라
+지목한 문장 그대로다).
+
+**오늘 말씀이 ADR-035 에 더한 것은 R3 다.** ADR 은 짐을 *"재배정 규칙"* 으로만 언급하고
+*"짐 실은 로봇을 스케줄러가 뺏지 않는 것은 **결속의 부수 효과**일 뿐"* 이라 적어 뒀는데,
+**결속이 끊긴 뒤**(= 강제 취소)의 규칙이 없었다. 네 번째 항도 **허용문**이라 §3 원칙 그대로다:
+
+```rust
+self.mode.is_automatic() && self.fault.is_clear()
+    && self.current_task.is_none() && self.payload.is_absent()
+//                                    ^ Present 도 Unknown 도 아닌, Absent 만 참
+```
+
+**③ 에서 하는 것 = `is_available()` 문서에 「이 판정은 아직 짐을 보지 않는다」를 계약 조각으로
+박는 것 하나.** 구현은 판정 축이고 ADR-035 구현 분해 1(L3 판정기 + `CancelKind::Unknown`)이
+선행이라 **TASK 신설**로 등재한다(B26 승격 형태).
+
+### 15-8. 해소 경로는 화면이다 — Master 답 (#150)
+
+> *"응, 예외 발생은 **관제 화면에서 소프트웨어적으로 정리하여 풀던가**, 해야 해. 로봇이
+> 고장나서 작업이 취소되나, **작업자가 지나가는 로봇을 멈춰 세우고 운반물을 가져가나**
+> 그런 일들이 흔하거든."*
+
+**R3 의 잠금은 사람이 화면에서 푼다.** 그리고 그것이 예외 처리가 아니라 **정상 경로**다 —
+두 예시가 그 이유다:
+
+| 흔한 일 | 기계 관측이 답할 수 있나 |
+|---|---|
+| 로봇이 고장 나 작업이 취소된다 | 짐이 로봇 위에 남는다. 관측층이 있으면 `Present`, 없으면 **`Unknown`** |
+| **작업자가 지나가는 로봇을 세우고 운반물을 가져간다** | ❌ **아무도 못 본다** — 인계 시퀀스가 없었으니 L1·L2·L3 어느 층도 이 이벤트를 만들지 않는다. 원장은 계속 `Present` 라 말하고, **그 오차는 기계가 영원히 못 고친다** |
+
+즉 **화면의 정리 조작은 사다리의 마지막 칸이 아니라 사다리 밖의 필수 경로**다. ADR-035 는
+사람 확인을 **L2h**(관측이되 등급이 다름 · 익명 수단과 로그인 수단의 차이)와 **⑦ 관제 확인
+큐 + 감사 기록**으로 이미 세워 놨다 — *"누가 확정했는가"* 가 남아야 하는 이유가 두 번째
+예시에서 그대로 나온다(짐을 가져간 사람과 정리를 누른 사람이 다를 수 있다).
+
+**해소 두 경로** — ⓐ **화면에서 정리 선언**(짐이 로봇에 없음을 사람이 확정 · 감사 기록) ·
+ⓑ **회수·반환 작업 발행**(관제가 짐을 어딘가에 갖다 놓는다). 잠금이 막는 것은 **일반 할당
+풀**이고, ⓑ 는 그 잠금을 푸는 작업이므로 붙을 수 있어야 한다 — 아니면 관제가 스스로 치울
+방법이 없다.
+
+⚠ **이 셋이 신설 TASK 의 최소 범위다** — 잠금(할당 게이트) · 화면 정리 조작 · 회수 작업 예외.
+판정기(L3)만 만들고 푸는 자리를 안 만들면 **로봇이 영구히 잠긴다.**
+
+### 15-5. 만질 것
+
+| 층 | 파일 | 무엇 |
+|---|---|---|
+| VDA5050 타입 | `types.rs` | `SafetyState` + `ActiveEmergencyStop` 신설 · `Vda5050State.safety_state` |
+| 매퍼 | `mapper.rs` | `fault_from_vda5050(errors, safety)` · `estop_source` · 나가는 쪽 `safetyState` 채우기 |
+| 포트 | `ports/probe-fleet-interface/src/state.rs` | `EmergencyStopSource` · `RobotStateUpdated.estop_source`/`field_violation`(`serde(default)`) |
+| 원장 | `snapshot.rs` | `reported` · `estop_source` · `field_violation` · `prev_*` 유지 |
+| 표면 | `wire.rs` · `serve.rs` | `RobotStatus` +3값 · `roster_status` 재작성 · `RobotLive` +4칸 · `Offline` 주석 정정 |
+| 계약 | `openapi.json` → `npm run gen:api:fleet` | 재생성 · `tsc -b` |
+
+### 15-6. 판정 (③ DoD)
+
+- **ⓐ 재현** — `safetyState{MANUAL}` + `errors: []` 가 `EmergencyStop` 이 된다(양성) ·
+  `NONE` + 빈 에러는 `None` 이다(음성)
+- **D13** — FATAL 에러와 E-Stop 이 함께 오면 `EmergencyStop`
+- **D14 불변식** — `fault == EmergencyStop` ⟺ `estop_source.is_some()`
+- **§4-C 불변식** — `status == Fault` ⟺ `fault` 가 있다
+- **ⓑ** — 수동·정비·반자동 로봇이 로스터에서 각자 이름으로 선다(3건) · 자동+무이상은
+  여전히 `Ready`(양성 대조)
+- **ⓓ** — 보고 전 로봇만 `Offline` 이다(`reported`) · `HealthGrade` 는 서열에서 빠졌다
+- **되감기** — 새 칸이 없는 **옛 세그먼트가 그대로 재생된다**(클라 가드는 필수 5칸만 본다)
+- 워크스페이스 그린 + clippy/fmt 0 + `tsc -b`/eslint 0
+
+---
+
+## 16. 실행 기록 — 슬라이스 ③ (#150)
+
+**전부 그린** — Rust 기본 **2241 통과 · 0 실패** + **`serve` 피처 209 통과** · clippy(기본·serve) 0 ·
+fmt 0 · `tsc -b` 0 · eslint 0 error · vitest **198**.
+
+| | 무엇을 했나 |
+|---|---|
+| **ⓐ 계약** | `ActiveEmergencyStop`(MANUAL/REMOTE/NONE) + `SafetyState` 신설, `Vda5050State.safety_state: Option<..>`(**D12** — 우리는 수신자다) |
+| **ⓐ 매퍼** | `fault_from_vda5050(errors, safety)` — **E-Stop 이 FATAL 을 이긴다**(D13) · `estop_release_from_vda5050` · 나가는 쪽 `safety_state_to_vda5050`(같은 문으로 나간다) |
+| **ⓐ 포트** | `EmergencyStopRelease{Manual,Remote}` + `RobotStateUpdated.estop_release`/`field_violation`(둘 다 `serde(default)`) |
+| **ⓑ 서열** | `RobotStatus` **5→9값**(`Manual`·`Maintenance`·`SemiAutomatic`·**`Unknown`**) · `roster_status` 가 **축을 직접 읽는다** — 선언 순서가 곧 서열 |
+| **ⓒ 와이어** | `RobotLive` +4칸(`run_state`·`paused`·`fault`·`estop_release`) **전부 `Option`** → 생성 타입이 `?: T \| null` 이라 **옛 세그먼트가 타입 정직하게 재생된다** · openapi + `generatedFleet.ts` 재생성 |
+| **ⓓ 은퇴** | `roster_status` 가 `HealthGrade` 를 **더는 안 읽는다** · 통신 축은 `RobotSnapshot.reported` 로 이름을 되찾았다(D17) · **`can_accept_work()` 삭제**(호출자 0) |
+| **화면 최소** | 로케일 **ko/en/zh** 4라벨 · `STATUS_TONE` **두 벌 → 한 벌**(`robotStatus.ts`) · `LayoutCanvas` 색표 |
+| **계약 조각** | `is_available()` 문서에 **「이 판정은 아직 짐을 보지 않는다」**(§15-7·15-8, Master #150) |
+
+**붙은 테스트 (전부 신설)** — ⓐ `a_real_emergency_stop_reaches_the_ledger`(2 해제 주체) ·
+`no_emergency_stop_is_no_fault`(음성) · `a_silent_vehicle_reports_no_emergency_stop`(D12) ·
+`an_emergency_stop_outranks_a_fatal_error`(D13) · `a_field_violation_is_carried_but_is_not_a_fault` ·
+`safety_state_round_trips` · `an_emergency_stop_without_a_release_authority_asks_for_a_person` ·
+**`emergency_stop_survives_the_json_hop`**(probe-tests — **결함이 숨어 있던 바로 그 홉**) ·
+ⓑ `each_operating_mode_gets_its_own_roster_word`(4값) · `an_automatic_robot_still_reads_ready`(양성) ·
+`the_mode_outranks_a_fault` · `not_communicating_outranks_the_mode` · §4-C `fault_status_means_exactly_a_fault` ·
+ⓒ `the_split_axes_ride_the_frame` · `the_release_authority_reaches_the_wire` ·
+ⓓ `reporting_is_its_own_fact` + serde/부재 파싱 2건.
+
+### ⚠ 실행이 잡은 것 — `serve` 피처가 #148 이후로 컴파일되지 않았다
+
+`serve.rs:669` 가 **`RobotRunState::Avoiding`** 을 쓰고 있었다. ① 이 그 값을 지웠는데
+**`serve` 는 기본 피처가 아니라서** `cargo test --workspace` 도 `cargo clippy --workspace` 도
+그 파일을 **한 번도 안 봤다** — #148 의 *"2222 통과"* 는 참이지만 **gRPC·WS 표면 전체가
+그 숫자 밖**이었다.
+
+`ci.yml:125·137` 이 정확히 이 피처를 따로 돌리게 되어 있다. **CI 가 8월 5일부터 죽어
+있어서 못 잡았다** — 계정 소진으로 잡이 시작조차 안 된다.
+
+〔재발 방지〕 이 리포의 검증 명령은 **두 줄이다**:
+
+```
+cargo test --workspace
+cargo test -p probe-fleet-server --features serve   # + order-sim · agent
+```
+
+⚠ **9/1 리셋 후 최우선 목록에 이 항목이 들어간다** — 기본 빌드 밖에 있는 피처가
+**셋**(fleet · order-sim · agent)이고, 지금은 로컬에서 손으로 챙기는 수밖에 없다.
+
+### 잠정으로 남긴 것 (④ 가 걷는다)
+
+- **모드 4종의 색·색조** — Master D2 는 *"화면은 **색**으로 말한다"* 이고 그 규칙은 시안이
+  정한다. 지금 값은 **컴파일과 무사고**를 위한 최소값이며 `robotStatus.ts` 와
+  `LayoutCanvas.statusColor` **두 곳이 같이 바뀐다**(주석에 상호 참조).
+- **`RobotLive.health`** — 판정에서 은퇴했으나 한 릴리즈 더 탄다(옛 세그먼트).
+- **`fieldViolation`** — 스냅샷까지만(D15).
