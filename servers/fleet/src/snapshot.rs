@@ -1,6 +1,8 @@
 //! The Fleet's digital-twin view of a robot (ADR-015 §2).
 
-use probe_fleet_interface::{RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated};
+use probe_fleet_interface::{
+    EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -8,6 +10,15 @@ use crate::health::{HealthGrade, RobotHealthSnapshot};
 
 /// The latest server-side view of a robot, updated each tick during Reconcile.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the lint's remedy is a state enum, and collapsing these into one is \
+              exactly the defect TASK-166 split apart: localized / paused / \
+              field_violation / reported answer four independent questions with \
+              four different authors (the robot's localizer, the hold, the \
+              scanner, the network). Any enum over them would have to enumerate \
+              the product of four axes."
+)]
 pub struct RobotSnapshot {
     /// Robot identifier (boundary `Uuid`).
     pub robot_id: Uuid,
@@ -36,6 +47,23 @@ pub struct RobotSnapshot {
     pub paused: bool,
     /// Reported abnormality.
     pub fault: RobotFaultState,
+    /// Who must release the emergency stop, when one is active (TASK-166 ③).
+    ///
+    /// Invariant: `Some` exactly when [`fault`](Self::fault) is
+    /// [`EmergencyStop`](RobotFaultState::EmergencyStop).
+    pub estop_release: Option<EmergencyStopRelease>,
+    /// A protective field is violated — someone is standing in front of the
+    /// robot. **An observation, not an abnormality**: it does not enter any
+    /// judgement, and it is not on the wire yet (no screen consumes it).
+    pub field_violation: bool,
+    /// Whether this robot has ever reported.
+    ///
+    /// The communication axis, held by its own name (TASK-166 ③ ⓓ). Until this
+    /// slice the fact lived inside [`HealthGrade::Offline`], so the health grade
+    /// was answering two questions — *"is it well"* and *"are we hearing from
+    /// it"* — and the roster read the second one out of a field named for the
+    /// first. That is the same conflation this Task split the mode out of.
+    pub reported: bool,
     /// The previous value of each axis, kept so consumers can read a **transition**
     /// rather than only a level (Master #148).
     ///
@@ -81,6 +109,12 @@ impl RobotSnapshot {
             run_state: RobotRunState::Initializing,
             paused: false,
             fault: RobotFaultState::None,
+            estop_release: None,
+            field_violation: false,
+            // Never heard from. Every other field above is a placeholder until
+            // this turns true, which is what the roster reads before it reads
+            // anything else.
+            reported: false,
             // Nothing has changed yet, so previous equals current — a consumer
             // reading an edge sees none, which is the truth before the first report.
             prev_mode: RobotModeState::Unknown,
@@ -111,6 +145,9 @@ impl RobotSnapshot {
         self.run_state = state.run_state;
         self.paused = state.paused;
         self.fault = state.fault;
+        self.estop_release = state.estop_release;
+        self.field_violation = state.field_violation;
+        self.reported = true;
         self.health = RobotHealthSnapshot {
             grade: grade_for(state.fault, state.battery),
             battery: state.battery,
@@ -150,6 +187,25 @@ impl RobotSnapshot {
     ///
     /// A never-reported robot needs no separate check: its mode is
     /// [`Unknown`](RobotModeState::Unknown), which is not automatic.
+    ///
+    /// # ⚠ This rule is incomplete: it does not look at the load
+    ///
+    /// **"No task" is not the same fact as "empty hands"** (Master, #150). A
+    /// robot that breaks down mid-transport, or one an operator stops in the
+    /// aisle to take the goods off, loses its task while the load — or the
+    /// question of where the load went — stays with it. Force-cancelling a
+    /// mission clears `current_task` (`session.rs`, on the robot's `TaskFailed`),
+    /// so **today this returns `true` for a robot that may still be carrying
+    /// something.**
+    ///
+    /// The missing fourth term is positive like the other three —
+    /// `payload.is_absent()`, where neither `Present` nor `Unknown` qualifies —
+    /// and it belongs to [ADR-035](../../../.cowork/03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md),
+    /// which is accepted and unimplemented: the judgement (`PayloadPresence` +
+    /// evidence ladder), the release path (an operator clears it from the
+    /// console, with an audit trail), and the exception for the recovery task
+    /// itself. Also missing is its input — VDA5050 `state.loads` is not in our
+    /// state type, the same class of gap as the `safetyState` this slice closed.
     #[must_use]
     pub fn is_available(&self) -> bool {
         self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
@@ -300,6 +356,49 @@ mod tests {
         assert_eq!(snap.health.grade, HealthGrade::Nominal);
         assert!(snap.fault.is_clear());
         assert!(!snap.is_available());
+    }
+
+    // ── TASK-166 ③: the safety state lands ──────────────────────────
+
+    /// ⓐ — an emergency stop from a real vehicle carries its release authority
+    /// into the ledger, and the robot leaves the assignment pool.
+    #[test]
+    fn an_emergency_stop_is_recorded_with_who_must_release_it() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state(RobotRunState::Idle, 0.9);
+        report.fault = RobotFaultState::EmergencyStop;
+        report.estop_release = Some(EmergencyStopRelease::Remote);
+        snap.apply_state(&report);
+
+        assert_eq!(snap.fault, RobotFaultState::EmergencyStop);
+        assert_eq!(snap.estop_release, Some(EmergencyStopRelease::Remote));
+        assert!(!snap.is_available());
+        assert!(snap.entered_fault(), "the rising edge fires once");
+    }
+
+    /// A person stepping in front of a robot is traffic, not a failure. The fact
+    /// is kept; nothing judges with it.
+    #[test]
+    fn a_field_violation_does_not_take_the_robot_out_of_service() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state(RobotRunState::Idle, 0.9);
+        report.field_violation = true;
+        snap.apply_state(&report);
+
+        assert!(snap.field_violation);
+        assert!(snap.fault.is_clear());
+        assert!(snap.is_available());
+    }
+
+    /// ⓓ — the communication fact has its own field now. It used to be readable
+    /// only as `HealthGrade::Offline`, which is a health grade answering a
+    /// question about the network.
+    #[test]
+    fn reporting_is_its_own_fact() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert!(!snap.reported);
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert!(snap.reported);
     }
 
     /// The key turns mid-task, so mode and run state move independently — *"manual

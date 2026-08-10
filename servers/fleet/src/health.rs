@@ -3,6 +3,27 @@
 use serde::{Deserialize, Serialize};
 
 /// Fleet-level readiness grade for a robot.
+///
+/// # ⚠ Retired as a judgement (TASK-166 ③ ⓓ)
+///
+/// This enum used to answer *"may we use this robot"*, and it answered it by
+/// carrying three different axes at once: an abnormality (`Critical`), a battery
+/// level (`Degraded`), and **whether we were hearing from the robot at all**
+/// (`Offline`). The roster read its verdict, which is how the operating mode
+/// never reached the screen — there was no room for it in a grade.
+///
+/// Nothing judges with it any more. Work assignment is
+/// [`RobotSnapshot::is_available`](crate::snapshot::RobotSnapshot::is_available)
+/// and the roster derives from the axes directly ([`crate::wire`]); the
+/// communication fact went back to a field of its own
+/// (`RobotSnapshot::reported`). The value still rides the wire for one release so
+/// old rewind segments keep replaying, and slice ④ takes that field out with the
+/// screen.
+///
+/// The **name** is not being retired — it is booked for a part-life KPI (battery
+/// `SoH`, motor hours, consumable counters) whose first input already exists in
+/// `probe-device`. Two steps, in that order: retire the meaning, then build the
+/// new one, so no period has one name carrying both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum HealthGrade {
     /// Fully operational.
@@ -10,9 +31,9 @@ pub enum HealthGrade {
     Nominal,
     /// Operational but impaired (e.g. low battery) — still allocatable.
     Degraded,
-    /// Not safe to dispatch work to (e.g. fault, emergency stop).
+    /// The robot reports an abnormality.
     Critical,
-    /// Not communicating / circuit-breaker tripped.
+    /// Never reported.
     Offline,
 }
 
@@ -52,12 +73,6 @@ impl RobotHealthSnapshot {
             battery: 0.0,
         }
     }
-
-    /// Whether the robot may be allocated new work based on health alone.
-    #[must_use]
-    pub fn can_accept_work(&self) -> bool {
-        matches!(self.grade, HealthGrade::Nominal | HealthGrade::Degraded)
-    }
 }
 
 impl Default for RobotHealthSnapshot {
@@ -71,22 +86,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nominal_can_accept_work() {
-        assert!(RobotHealthSnapshot::nominal().can_accept_work());
+    fn nominal_is_a_full_battery() {
+        let snap = RobotHealthSnapshot::nominal();
+        assert_eq!(snap.grade, HealthGrade::Nominal);
+        assert!((snap.battery - 1.0).abs() < f64::EPSILON);
     }
 
+    /// A robot we have never heard from defaults to `Offline` rather than to the
+    /// enum's own `Nominal` default — silence must not read as health.
     #[test]
-    fn offline_default_cannot_accept_work() {
-        assert!(!RobotHealthSnapshot::default().can_accept_work());
+    fn default_is_offline_not_nominal() {
         assert_eq!(RobotHealthSnapshot::default().grade, HealthGrade::Offline);
-    }
-
-    #[test]
-    fn critical_cannot_accept_work() {
-        let snap = RobotHealthSnapshot {
-            grade: HealthGrade::Critical,
-            battery: 0.9,
-        };
-        assert!(!snap.can_accept_work());
     }
 }

@@ -324,7 +324,28 @@ export interface components {
              * @description The task this robot is executing, if any.
              */
             current_task?: string | null;
-            /** @description Fleet health grade (`HealthGrade` discriminant name). */
+            /**
+             * @description Who must release the active emergency stop
+             *     (`EmergencyStopRelease` discriminant name), when there is one.
+             *
+             *     `None` both when nothing is stopped and on older frames — the operator's
+             *     next action differs (walk to the vehicle vs clear it remotely), which is
+             *     why it rides alongside rather than being folded into `fault`.
+             */
+            estop_release?: string | null;
+            /**
+             * @description Reported abnormality (`RobotFaultState` discriminant name). `None` on
+             *     pre-TASK-166 rewind frames.
+             */
+            fault?: string | null;
+            /**
+             * @description Fleet health grade (`HealthGrade` discriminant name).
+             *
+             *     ⚠ **Retired as a judgement** (TASK-166 ③ ⓓ): nothing derives from it any
+             *     more — not the roster, not assignment. It rides for one release so old
+             *     rewind segments keep their shape, and slice ④ removes it together with the
+             *     screen that reads it.
+             */
             health: string;
             /**
              * @description Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
@@ -342,6 +363,8 @@ export interface components {
             localized: boolean;
             /** @description Reported operating mode (`RobotModeState` discriminant name). */
             mode: string;
+            /** @description Whether the robot is held. `None` on pre-TASK-166 rewind frames. */
+            paused?: boolean | null;
             /**
              * Format: uuid
              * @description Runtime robot id.
@@ -355,6 +378,19 @@ export interface components {
              *     and the screen share one geometry source (the overlay).
              */
             route: string[];
+            /**
+             * @description What the robot is doing (`RobotRunState` discriminant name).
+             *
+             *     # Why the axes added in TASK-166 ③ are optional
+             *
+             *     Live frames always carry them. `Option` is for the **other** reader: Live
+             *     Rewind replays MCAP segments recorded before these fields existed, and the
+             *     retention window is 24 hours, so for one release the console reads frames
+             *     both with and without them. Declaring them required would make the
+             *     generated client type assert a string that is `undefined` at runtime — the
+             *     screen must be able to say *"this recording did not know"*.
+             */
+            run_state?: string | null;
             /**
              * @description Master-data join key (`robot_instances.serial_number`), when the fleet
              *     knows it. `None` for robots registered without one — the console then
@@ -391,9 +427,18 @@ export interface components {
          *     [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
          *     distinguishes — a robot that is not communicating has not "failed", and
          *     folding it into either 준비 or 오류 would misreport a dead session.
+         *
+         *     **The operating mode holds the next three** (TASK-166 ③, Master D2). What an
+         *     operator has to know before anything else is *"this robot is in someone's
+         *     hands"* — ISO 3691-4 permits personnel detection to be overridden in manual
+         *     and maintenance modes, so a person may be standing beside it with the guards
+         *     off. A single `Ready` covering both an automatic robot and a robot someone is
+         *     holding cannot say that.
+         *
+         *     **Declaration order is the precedence order** used by [`roster_status`].
          * @enum {string}
          */
-        RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        RobotStatus: "Offline" | "Manual" | "Maintenance" | "SemiAutomatic" | "Unknown" | "Fault" | "Charging" | "Working" | "Ready";
         /**
          * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
          *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an

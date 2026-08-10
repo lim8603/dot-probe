@@ -77,6 +77,10 @@
     "Charging": "充电中",
     "Fault": "故障",
     "Offline": "离线",
+    "Manual": "手动",
+    "Maintenance": "维护",
+    "SemiAutomatic": "半自动",
+    "Unknown": "模式未知",
     "unknown": "未知"
   },
   "control": {

@@ -40,6 +40,7 @@ import {
   type FeedFilter,
 } from './fleetSlice';
 import type { FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
+import { STATUS_TONE } from './robotStatus';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -693,14 +694,6 @@ function Timeline({
     </Box>
   );
 }
-
-const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
-  Ready: 'success',
-  Working: 'primary',
-  Charging: 'warning',
-  Fault: 'error',
-  Offline: 'disabled',
-};
 
 function RobotRoster({
   robots,

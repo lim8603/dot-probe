@@ -16,6 +16,7 @@
  * 그린다 — 노드를 끌면 딸린 선이 즉시 따라와야 한다.
  */
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import type { components } from '../../api/generatedFleet';
 import { Box, useTheme } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import OlMap from 'ol/Map';
@@ -111,8 +112,14 @@ export interface BackgroundTileSource {
   maxZoom: number;
 }
 
-/** 로스터 상태 — 서버 `RobotStatus` 와 같은 어휘(판정 주체는 서버). */
-export type RobotMarkerStatus = 'Ready' | 'Working' | 'Charging' | 'Fault' | 'Offline';
+/**
+ * 로스터 상태 — 서버 `RobotStatus` **그 자체**(판정 주체는 서버).
+ *
+ * 손으로 다시 적어 두었더니 TASK-166 ③ 이 서버 어휘를 5→9 로 넓혔을 때 **여기만
+ * 5로 남았다**. 생성 타입을 그대로 가리키면 codegen 드리프트 가드가 이 자리까지
+ * 덮는다 — 계약을 미러링하지 않는다는 `fleetTypes` 의 규칙과 같은 것이다.
+ */
+export type RobotMarkerStatus = components['schemas']['RobotStatus'];
 
 /**
  * 존의 실시간 점유 표시 (B11, 시안 문법). `occupied` = 실선 테두리 + 사선 채움,
@@ -267,7 +274,13 @@ const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 /** 예약(존·설비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전존이 이미 쓴다. */
 const ZONE_RESERVED_COLOR = '#F57C00';
 
-/** 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다. */
+/**
+ * 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다.
+ *
+ * ⚠ 운영 모드 4종(`Manual`·`Maintenance`·`SemiAutomatic`·`Unknown`)은 **잠정값**이다 —
+ * 모드 색 규칙은 시안이 정한다(TASK-166 ④). 색조 이름 쪽 잠정값은
+ * `features/fleet/robotStatus.ts` 에 있고 **둘은 같이 바뀐다.**
+ */
 function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
   const map: Record<RobotMarkerStatus, string> = {
     Ready: theme.palette.success.main,
@@ -275,6 +288,10 @@ function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
     Charging: theme.palette.warning.main,
     Fault: theme.palette.error.main,
     Offline: theme.palette.text.disabled,
+    Manual: theme.palette.warning.main,
+    Maintenance: theme.palette.warning.main,
+    SemiAutomatic: theme.palette.warning.main,
+    Unknown: theme.palette.text.disabled,
   };
   return status ? map[status] : theme.palette.text.disabled;
 }

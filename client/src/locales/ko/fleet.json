@@ -77,6 +77,10 @@
     "Charging": "충전중",
     "Fault": "오류",
     "Offline": "오프라인",
+    "Manual": "수동",
+    "Maintenance": "정비",
+    "SemiAutomatic": "반자동",
+    "Unknown": "모드 미상",
     "unknown": "미상"
   },
   "control": {

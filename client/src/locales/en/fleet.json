@@ -77,6 +77,10 @@
     "Charging": "Charging",
     "Fault": "Fault",
     "Offline": "Offline",
+    "Manual": "Manual",
+    "Maintenance": "Maintenance",
+    "SemiAutomatic": "Semi-automatic",
+    "Unknown": "Unknown mode",
     "unknown": "Unknown"
   },
   "control": {

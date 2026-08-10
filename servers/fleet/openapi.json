@@ -527,9 +527,23 @@
             "format": "uuid",
             "description": "The task this robot is executing, if any."
           },
+          "estop_release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who must release the active emergency stop\n(`EmergencyStopRelease` discriminant name), when there is one.\n\n`None` both when nothing is stopped and on older frames — the operator's\nnext action differs (walk to the vehicle vs clear it remotely), which is\nwhy it rides alongside rather than being folded into `fault`."
+          },
+          "fault": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Reported abnormality (`RobotFaultState` discriminant name). `None` on\npre-TASK-166 rewind frames."
+          },
           "health": {
             "type": "string",
-            "description": "Fleet health grade (`HealthGrade` discriminant name)."
+            "description": "Fleet health grade (`HealthGrade` discriminant name).\n\n⚠ **Retired as a judgement** (TASK-166 ③ ⓓ): nothing derives from it any\nmore — not the roster, not assignment. It rides for one release so old\nrewind segments keep their shape, and slice ④ removes it together with the\nscreen that reads it."
           },
           "localized": {
             "type": "boolean",
@@ -538,6 +552,13 @@
           "mode": {
             "type": "string",
             "description": "Reported operating mode (`RobotModeState` discriminant name)."
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the robot is held. `None` on pre-TASK-166 rewind frames."
           },
           "robot_id": {
             "type": "string",
@@ -550,6 +571,13 @@
               "type": "string"
             },
             "description": "Planned route as the node-id chain the fleet routed for the in-flight\ntask (B11). Empty when the robot has no routed task. The console joins\nthe ids against the live solution's overlay nodes to draw the dashed\nplanned path — coordinates deliberately do not ride here, so the wire\nand the screen share one geometry source (the overlay)."
+          },
+          "run_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the robot is doing (`RobotRunState` discriminant name).\n\n# Why the axes added in TASK-166 ③ are optional\n\nLive frames always carry them. `Option` is for the **other** reader: Live\nRewind replays MCAP segments recorded before these fields existed, and the\nretention window is 24 hours, so for one release the console reads frames\nboth with and without them. Declaring them required would make the\ngenerated client type assert a string that is `undefined` at runtime — the\nscreen must be able to say *\"this recording did not know\"*."
           },
           "serial_number": {
             "type": [
@@ -586,13 +614,17 @@
       },
       "RobotStatus": {
         "type": "string",
-        "description": "What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).\n\nThe spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);\n[`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into either 준비 or 오류 would misreport a dead session.",
+        "description": "What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).\n\nThe spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);\n[`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into either 준비 or 오류 would misreport a dead session.\n\n**The operating mode holds the next three** (TASK-166 ③, Master D2). What an\noperator has to know before anything else is *\"this robot is in someone's\nhands\"* — ISO 3691-4 permits personnel detection to be overridden in manual\nand maintenance modes, so a person may be standing beside it with the guards\noff. A single `Ready` covering both an automatic robot and a robot someone is\nholding cannot say that.\n\n**Declaration order is the precedence order** used by [`roster_status`].",
         "enum": [
-          "Ready",
-          "Working",
-          "Charging",
+          "Offline",
+          "Manual",
+          "Maintenance",
+          "SemiAutomatic",
+          "Unknown",
           "Fault",
-          "Offline"
+          "Charging",
+          "Working",
+          "Ready"
         ]
       },
       "ZoneLive": {

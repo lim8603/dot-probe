@@ -10,15 +10,8 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
-import type { Robot, RobotStatus } from './fleetTypes';
-
-const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
-  Ready: 'success',
-  Working: 'primary',
-  Charging: 'warning',
-  Fault: 'error',
-  Offline: 'disabled',
-};
+import type { Robot } from './fleetTypes';
+import { STATUS_TONE } from './robotStatus';
 
 export interface RobotPopupProps {
   robot: Robot;
