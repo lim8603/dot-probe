@@ -664,10 +664,11 @@ fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
         // here where a mode belonged.
         operating_mode: format!("{:?}", s.mode),
         current_task_id: s.current_task.map(|t| t.to_string()).unwrap_or_default(),
-        driving: matches!(
-            s.run_state,
-            RobotRunState::Navigating | RobotRunState::Avoiding
-        ),
+        // `Navigating` is the whole of it. `Avoiding` was removed from this axis
+        // in TASK-166 ① (no producer, and the fleet took no decision from it);
+        // this arm survived because the `serve` feature is not in the default
+        // build, so nothing compiled it until ③.
+        driving: matches!(s.run_state, RobotRunState::Navigating),
     }
 }
 
