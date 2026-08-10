@@ -508,7 +508,6 @@
           "localized",
           "velocity",
           "mode",
-          "health",
           "battery",
           "status",
           "route"
@@ -540,10 +539,6 @@
               "null"
             ],
             "description": "Reported abnormality (`RobotFaultState` discriminant name). `None` on\npre-TASK-166 rewind frames."
-          },
-          "health": {
-            "type": "string",
-            "description": "Fleet health grade (`HealthGrade` discriminant name).\n\n⚠ **Retired as a judgement** (TASK-166 ③ ⓓ): nothing derives from it any\nmore — not the roster, not assignment. It rides for one release so old\nrewind segments keep their shape, and slice ④ removes it together with the\nscreen that reads it."
           },
           "localized": {
             "type": "boolean",
@@ -614,17 +609,13 @@
       },
       "RobotStatus": {
         "type": "string",
-        "description": "What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).\n\nThe spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);\n[`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into either 준비 or 오류 would misreport a dead session.\n\n**The operating mode holds the next three** (TASK-166 ③, Master D2). What an\noperator has to know before anything else is *\"this robot is in someone's\nhands\"* — ISO 3691-4 permits personnel detection to be overridden in manual\nand maintenance modes, so a person may be standing beside it with the guards\noff. A single `Ready` covering both an automatic robot and a robot someone is\nholding cannot say that.\n\n**Declaration order is the precedence order** used by [`roster_status`].",
+        "description": "What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).\n\nThe spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);\n[`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into either 준비 or 오류 would misreport a dead session.\n\n**The operating mode is not in here** (TASK-166 ④). Slice ③ put it in this\nvalue — mode outranking fault outranking activity — and the design review\nshowed that collapses two facts the operator needs at once: a robot someone\nholds *while it carries a task* lost the word for what it was doing. The\nconsole draws them as two marks instead (a band and a tag for the mode, the\nchip for this value), so precedence is carried by **placement**, which is\nwhat Master's D2 asked for. The mode itself rides the frame as\n[`RobotLive::mode`].",
         "enum": [
-          "Offline",
-          "Manual",
-          "Maintenance",
-          "SemiAutomatic",
-          "Unknown",
-          "Fault",
-          "Charging",
+          "Ready",
           "Working",
-          "Ready"
+          "Charging",
+          "Fault",
+          "Offline"
         ]
       },
       "ZoneLive": {

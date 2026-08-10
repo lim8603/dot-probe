@@ -22,8 +22,6 @@ use uuid::Uuid;
 
 use probe_event::ProbeEvent;
 
-use probe_fleet_interface::RobotModeState;
-
 use crate::snapshot::RobotSnapshot;
 
 /// What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).
@@ -33,38 +31,26 @@ use crate::snapshot::RobotSnapshot;
 /// distinguishes — a robot that is not communicating has not "failed", and
 /// folding it into either 준비 or 오류 would misreport a dead session.
 ///
-/// **The operating mode holds the next three** (TASK-166 ③, Master D2). What an
-/// operator has to know before anything else is *"this robot is in someone's
-/// hands"* — ISO 3691-4 permits personnel detection to be overridden in manual
-/// and maintenance modes, so a person may be standing beside it with the guards
-/// off. A single `Ready` covering both an automatic robot and a robot someone is
-/// holding cannot say that.
-///
-/// **Declaration order is the precedence order** used by [`roster_status`].
+/// **The operating mode is not in here** (TASK-166 ④). Slice ③ put it in this
+/// value — mode outranking fault outranking activity — and the design review
+/// showed that collapses two facts the operator needs at once: a robot someone
+/// holds *while it carries a task* lost the word for what it was doing. The
+/// console draws them as two marks instead (a band and a tag for the mode, the
+/// chip for this value), so precedence is carried by **placement**, which is
+/// what Master's D2 asked for. The mode itself rides the frame as
+/// [`RobotLive::mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub enum RobotStatus {
-    /// Never reported — we are not hearing from this robot.
-    Offline,
-    /// The key is on manual: all operations are under an operator's control.
-    Manual,
-    /// The key is on maintenance. **Not a fault** (ISO 3691-4) — someone is
-    /// servicing it, and sending a second person to repair it is the error this
-    /// value prevents.
-    Maintenance,
-    /// Semi-automatic (hybrid): moving autonomously around human confirmation.
-    SemiAutomatic,
-    /// Reported, but the mode it reported is one we have no word for — including
-    /// a payload that never mentioned the mode at all. Not automatic, therefore
-    /// not allocatable; saying so beats picking a word that would be wrong.
-    Unknown,
-    /// Faulted or emergency-stopped — not dispatchable.
-    Fault,
-    /// In a fleet-managed charge cycle (reserved, docking, or drawing power).
-    Charging,
+    /// Healthy and idle — allocatable.
+    Ready,
     /// Executing a task.
     Working,
-    /// Automatic, nothing wrong, hands free — allocatable.
-    Ready,
+    /// In a fleet-managed charge cycle (reserved, docking, or drawing power).
+    Charging,
+    /// Faulted or emergency-stopped.
+    Fault,
+    /// Never reported — we are not hearing from this robot.
+    Offline,
 }
 
 /// One robot's live state in a fanout update (`fleet.robots.positions`).
@@ -121,13 +107,12 @@ pub struct RobotLive {
     /// next action differs (walk to the vehicle vs clear it remotely), which is
     /// why it rides alongside rather than being folded into `fault`.
     pub estop_release: Option<String>,
-    /// Fleet health grade (`HealthGrade` discriminant name).
-    ///
-    /// ⚠ **Retired as a judgement** (TASK-166 ③ ⓓ): nothing derives from it any
-    /// more — not the roster, not assignment. It rides for one release so old
-    /// rewind segments keep their shape, and slice ④ removes it together with the
-    /// screen that reads it.
-    pub health: String,
+    // The `HealthGrade` string used to ride here. Slice ③ retired it as a
+    // judgement and ④ removed the field: it had no reader on the console, and a
+    // wire field nobody reads is a claim nobody checks. Battery still travels as
+    // `battery`, which is the part the screen actually shows. Old rewind
+    // segments are unaffected — they keep whatever they recorded, and the
+    // console never looked at it.
     /// Battery state of charge, 0.0–1.0.
     pub battery: f64,
     /// The task this robot is executing, if any.
@@ -167,7 +152,6 @@ impl RobotLive {
             paused: Some(snapshot.paused),
             fault: Some(format!("{:?}", snapshot.fault)),
             estop_release: snapshot.estop_release.map(|r| format!("{r:?}")),
-            health: format!("{:?}", snapshot.health.grade),
             battery: snapshot.health.battery,
             current_task: snapshot.current_task,
             status: roster_status(snapshot, charging),
@@ -186,35 +170,23 @@ impl RobotLive {
 
 /// Map a snapshot (+ charge-cycle membership) onto the roster vocabulary.
 ///
-/// **Precedence, top down** (TASK-166 ③, Master D2):
+/// **Precedence: not communicating → abnormality → activity.** Everything below
+/// the first line is the last thing we were told, and a faulted robot that also
+/// happens to be docked is a fault first.
 ///
-/// 1. **Not communicating.** Everything below is the *last thing we were told*,
-///    and stale facts must not be presented as current ones.
-/// 2. **Operating mode.** A person turned a key; the robot is in their hands and
-///    its safeguards may be overridden (ISO 3691-4). This outranks a fault
-///    because it changes who may approach the machine, not just whether it works.
-/// 3. **Abnormality.** Only an automatic robot's fault reaches this line.
-/// 4. **What it is doing** — charging, working, or free.
+/// The operating mode is deliberately absent — it is its own axis and the
+/// console draws it as its own mark ([`RobotStatus`] doc). Assignment does not
+/// read this value either; that is
+/// [`RobotSnapshot::is_available`](crate::snapshot::RobotSnapshot::is_available).
 ///
-/// Reads the axes directly. Until this slice it read [`HealthGrade`], which had
-/// folded three questions into one grade and left no room for the mode; the grade
-/// is no longer an input here (ⓓ). `Degraded` (low battery) was never its own
-/// status and still is not — a robot on low battery stays Ready or Working,
-/// matching [`RobotSnapshot::is_available`].
+/// Reads the axes directly: until TASK-166 ③ this went through [`HealthGrade`],
+/// which had folded an abnormality, a battery level and *"are we hearing from
+/// it"* into one grade. Low battery still is not a status of its own — a robot
+/// on low battery stays Ready or Working and the battery column says the rest.
 fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
     if !snapshot.reported {
-        return RobotStatus::Offline;
-    }
-    match snapshot.mode {
-        RobotModeState::Manual => return RobotStatus::Manual,
-        RobotModeState::Maintenance => return RobotStatus::Maintenance,
-        RobotModeState::SemiAutomatic => return RobotStatus::SemiAutomatic,
-        RobotModeState::Automatic => {}
-        // `Unknown` and any variant added to this `#[non_exhaustive]` enum: not
-        // automatic, so it cannot fall through to Ready. Named, not guessed.
-        _ => return RobotStatus::Unknown,
-    }
-    if !snapshot.fault.is_clear() {
+        RobotStatus::Offline
+    } else if !snapshot.fault.is_clear() {
         RobotStatus::Fault
     } else if charging {
         RobotStatus::Charging
@@ -644,7 +616,7 @@ mod tests {
     use super::*;
     use probe_event::types::{EventEnvelope, SimTime};
     use probe_fleet_interface::{
-        EmergencyStopRelease, RobotFaultState, RobotRunState, RobotStateUpdated,
+        EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
     };
 
     fn snapshot(run_state: RobotRunState, battery: f64) -> RobotSnapshot {
@@ -722,23 +694,16 @@ mod tests {
         );
     }
 
-    /// Low battery is Degraded, not a roster state of its own — it stays
-    /// allocatable, so the operator sees 준비.
+    /// Low battery has never been a roster state of its own — the robot stays
+    /// allocatable, so the operator sees 준비 and reads the battery column for
+    /// the rest. The grade that used to say `Degraded` here is gone from the
+    /// wire (④); the fact it encoded still travels as `battery`.
     #[test]
-    fn degraded_battery_still_reads_ready() {
+    fn low_battery_still_reads_ready() {
         let snap = snapshot(RobotRunState::Idle, 0.05);
         let live = RobotLive::from_snapshot(&snap, None, false);
-        assert_eq!(live.health, "Degraded");
+        assert!((live.battery - 0.05).abs() < f64::EPSILON);
         assert_eq!(live.status, RobotStatus::Ready);
-    }
-
-    #[test]
-    fn never_reported_robot_is_offline() {
-        let snap = RobotSnapshot::initial(Uuid::new_v4());
-        assert_eq!(
-            RobotLive::from_snapshot(&snap, None, false).status,
-            RobotStatus::Offline
-        );
     }
 
     #[test]
@@ -748,7 +713,7 @@ mod tests {
         assert_eq!(live.serial_number.as_deref(), Some("AMR-001"));
     }
 
-    // ── TASK-166 ③ ⓑ: the operating mode reaches the roster ─────────
+    // ── TASK-166: the mode is its own mark, not a status word ───────
 
     /// The same snapshot with the key turned somewhere.
     fn snapshot_in_mode(mode: RobotModeState) -> RobotSnapshot {
@@ -760,63 +725,48 @@ mod tests {
         snap
     }
 
-    /// Master D2 — a robot in someone's hands says so, and each mode gets its own
-    /// word. One shared `Ready` cannot tell an operator whether it is safe to walk
-    /// up to the machine.
+    /// The mode reaches the console on its own field, and the status keeps
+    /// answering the other question. Slice ③ briefly made the mode overwrite the
+    /// status word, which cost the activity of exactly the robots that matter —
+    /// *"manual while holding a task"* is a real state (Master, ADR-048 ⑥).
     #[test]
-    fn each_operating_mode_gets_its_own_roster_word() {
-        for (mode, expected) in [
-            (RobotModeState::Manual, RobotStatus::Manual),
-            (RobotModeState::Maintenance, RobotStatus::Maintenance),
-            (RobotModeState::SemiAutomatic, RobotStatus::SemiAutomatic),
-            (RobotModeState::Unknown, RobotStatus::Unknown),
+    fn the_mode_rides_its_own_field_and_leaves_the_status_alone() {
+        for mode in [
+            RobotModeState::Manual,
+            RobotModeState::Maintenance,
+            RobotModeState::SemiAutomatic,
+            RobotModeState::Unknown,
         ] {
             let snap = snapshot_in_mode(mode);
+            let live = RobotLive::from_snapshot(&snap, None, false);
+            assert_eq!(live.mode, format!("{mode:?}"));
             assert_eq!(
-                RobotLive::from_snapshot(&snap, None, false).status,
-                expected,
-                "{mode:?}"
+                live.status,
+                RobotStatus::Ready,
+                "{mode:?}: an idle robot is idle whoever is holding it"
             );
         }
     }
 
-    /// Positive contrast — without it the test above could pass by giving every
-    /// robot a mode word.
+    /// And a held robot that carries a task still says so — the fact the folded
+    /// value destroyed.
     #[test]
-    fn an_automatic_robot_still_reads_ready() {
-        let snap = snapshot_in_mode(RobotModeState::Automatic);
-        assert_eq!(
-            RobotLive::from_snapshot(&snap, None, false).status,
-            RobotStatus::Ready
-        );
+    fn a_manual_robot_with_a_task_is_still_working() {
+        let mut snap = snapshot_in_mode(RobotModeState::Manual);
+        snap.current_task = Some(Uuid::new_v4());
+        let live = RobotLive::from_snapshot(&snap, None, false);
+        assert_eq!(live.mode, "Manual");
+        assert_eq!(live.status, RobotStatus::Working);
     }
 
-    /// The mode outranks the abnormality: a robot being serviced may well report
-    /// errors, and *"someone is working on it"* is the fact that governs whether
-    /// a second person should approach.
-    #[test]
-    fn the_mode_outranks_a_fault() {
-        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
-        let mut state = RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, RobotRunState::Idle);
-        state.mode = RobotModeState::Maintenance;
-        state.fault = RobotFaultState::Fault;
-        snap.apply_state(&state);
-        assert_eq!(
-            RobotLive::from_snapshot(&snap, None, true).status,
-            RobotStatus::Maintenance
-        );
-    }
-
-    /// Silence outranks everything: the mode below is the last thing we were
+    /// Silence outranks everything: what is below is the last thing we were
     /// told, and a stale fact must not be presented as a current one.
     #[test]
-    fn not_communicating_outranks_the_mode() {
+    fn not_communicating_wins() {
         let snap = RobotSnapshot::initial(Uuid::new_v4());
-        assert_eq!(snap.mode, RobotModeState::Unknown);
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, false).status,
-            RobotStatus::Offline,
-            "never-reported is Offline, not Unknown — we know why we know nothing"
+            RobotStatus::Offline
         );
     }
 

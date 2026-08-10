@@ -339,15 +339,6 @@ export interface components {
              */
             fault?: string | null;
             /**
-             * @description Fleet health grade (`HealthGrade` discriminant name).
-             *
-             *     ⚠ **Retired as a judgement** (TASK-166 ③ ⓓ): nothing derives from it any
-             *     more — not the roster, not assignment. It rides for one release so old
-             *     rewind segments keep their shape, and slice ④ removes it together with the
-             *     screen that reads it.
-             */
-            health: string;
-            /**
              * @description Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
              *
              *     `false` means the robot has not localized: the coordinates above are
@@ -428,17 +419,17 @@ export interface components {
          *     distinguishes — a robot that is not communicating has not "failed", and
          *     folding it into either 준비 or 오류 would misreport a dead session.
          *
-         *     **The operating mode holds the next three** (TASK-166 ③, Master D2). What an
-         *     operator has to know before anything else is *"this robot is in someone's
-         *     hands"* — ISO 3691-4 permits personnel detection to be overridden in manual
-         *     and maintenance modes, so a person may be standing beside it with the guards
-         *     off. A single `Ready` covering both an automatic robot and a robot someone is
-         *     holding cannot say that.
-         *
-         *     **Declaration order is the precedence order** used by [`roster_status`].
+         *     **The operating mode is not in here** (TASK-166 ④). Slice ③ put it in this
+         *     value — mode outranking fault outranking activity — and the design review
+         *     showed that collapses two facts the operator needs at once: a robot someone
+         *     holds *while it carries a task* lost the word for what it was doing. The
+         *     console draws them as two marks instead (a band and a tag for the mode, the
+         *     chip for this value), so precedence is carried by **placement**, which is
+         *     what Master's D2 asked for. The mode itself rides the frame as
+         *     [`RobotLive::mode`].
          * @enum {string}
          */
-        RobotStatus: "Offline" | "Manual" | "Maintenance" | "SemiAutomatic" | "Unknown" | "Fault" | "Charging" | "Working" | "Ready";
+        RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
         /**
          * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
          *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an
