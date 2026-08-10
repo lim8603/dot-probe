@@ -18,6 +18,10 @@ mod determinism;
 #[cfg(test)]
 mod adapter_robot;
 
+/// 로봇 층 ↔ Fleet 축 번역 (TASK-168). 두 크레이트가 다 보이는 유일한 자리다.
+#[cfg(test)]
+mod robot_fleet_axes;
+
 #[cfg(test)]
 mod vda5050_mapping;
 

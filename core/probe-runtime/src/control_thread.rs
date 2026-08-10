@@ -15,6 +15,7 @@ use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::Pose;
 
+use crate::joystick_thread::SharedJoystickState;
 use crate::thread::{Heartbeat, SharedHealthState, SharedSafetyState, ShutdownSignal, TickTimer};
 
 // ── Watch-like channel using Arc<Mutex<Option<T>>> ───────────────────
@@ -109,6 +110,12 @@ pub struct ControlThreadHandle {
     pub command_tx: cbc::Sender<ControlCommand>,
     pub event_rx: cbc::Receiver<RuntimeEvent>,
     pub pose_rx: Option<WatchReceiver<Pose>>,
+    /// 수동 조작 입력이 서는 자리 — **조이스틱보다 먼저 존재한다** (TASK-168 ③).
+    ///
+    /// 조이스틱은 기동 뒤에 붙는데(`RobotProcess::attach_joystick`) 제어 루프는 매 틱
+    /// 이것을 읽어야 하므로, 자리를 **미리 세워 두고** 나중에 붙는 스레드가 같은 자리에
+    /// 쓰게 한다. 조이스틱이 없으면 중립(`active == false`)이라 모드는 안 흔들린다.
+    pub manual_input: SharedJoystickState,
 }
 
 impl ControlThreadHandle {
@@ -231,6 +238,9 @@ pub fn spawn(
     // Spawn control thread
     let hb = heartbeat.clone();
     let ctrl_shutdown = shutdown.clone();
+    // 수동 조작 입력 자리 — 조이스틱이 나중에 붙어도 루프는 처음부터 읽는다.
+    let manual_input = SharedJoystickState::new();
+    let ctrl_manual = manual_input.clone();
 
     let join = thread::Builder::new()
         .name("probe-control".into())
@@ -249,6 +259,7 @@ pub fn spawn(
                 per_rx,
                 pose_tx,
                 nav_goal_tx,
+                ctrl_manual,
             );
         })
         .expect("failed to spawn control thread");
@@ -260,6 +271,7 @@ pub fn spawn(
         command_tx: cmd_tx,
         event_rx: evt_rx,
         pose_rx: Some(pose_rx),
+        manual_input,
     }
 }
 
@@ -298,6 +310,7 @@ fn control_loop(
     mut per_rx: WatchReceiver<PerceptionOutput>,
     pose_tx: WatchSender<Pose>,
     nav_goal_tx: cbc::Sender<NavGoalCommand>,
+    manual_input: SharedJoystickState,
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
     let mut runtime = RobotRuntime::new(config.robot_config);
@@ -311,6 +324,13 @@ fn control_loop(
         let actual_delta = started.duration_since(last_tick);
         let delta_ms = (actual_delta.as_millis() as u64).clamp(1, config.interval_ms * 2);
         last_tick = started;
+
+        // 0. 수동 조작이 잡고 있나 — **명령보다 먼저 읽는다.**
+        //
+        //    모드는 판정의 최상위 축이라 이 틱의 명령이 그것을 모르고 처리되면 안 된다.
+        //    그리고 `tick_with_envelope` 이 시작할 때 `pending_events` 를 비우므로,
+        //    여기서 난 `ModeChanged` 는 **아래 1b 드레인이 가져가야** 살아남는다.
+        runtime.set_teleop_engaged(manual_input.is_active());
 
         // 1. Process pending commands
         while let Ok(cmd) = cmd_rx.try_recv() {
@@ -329,7 +349,7 @@ fn control_loop(
         if matches!(
             alarm,
             Some(probe_robot::AlarmGrade::Emergency | probe_robot::AlarmGrade::Critical)
-        ) && runtime.state() != probe_robot::RobotInternalState::EmergencyStop
+        ) && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop
         {
             runtime.emergency_stop();
         }
@@ -677,7 +697,7 @@ mod tests {
             matches!(
                 e,
                 RuntimeEvent::StateChanged {
-                    to: probe_robot::RobotInternalState::Idle,
+                    to: probe_robot::RobotRunState::Idle,
                     ..
                 }
             )
@@ -685,6 +705,69 @@ mod tests {
         assert!(
             has_state_change,
             "should have Idle transition, events: {events:?}"
+        );
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    /// ⚠ **끝단 재현 (TASK-168 ③).** 이 결함은 도메인이 아니라 **배선**에 있었다 —
+    /// `RobotRuntime` 은 모드 칸을 가질 수 있었고 teleop 은 잘 돌았는데, **둘 사이에
+    /// 선이 없었다.** 그래서 사람이 조이스틱으로 로봇을 모는 동안에도 제어 루프의
+    /// 런타임은 자기가 자동·한가하다고 알고 있었다.
+    ///
+    /// 이 테스트는 그 선을 지킨다: 공유 자리에 `active` 를 세우면 루프가 다음 틱에
+    /// 모드를 옮기고, 놓으면 되돌린다.
+    #[test]
+    fn a_held_deadman_moves_the_runtime_into_manual_mode() {
+        use crate::joystick_thread::JoystickCommand;
+
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(
+            test_config(),
+            SharedSafetyState::new(),
+            std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0)),
+            SharedHealthState::new(),
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+
+        let drain_modes = |h: &ControlThreadHandle| {
+            let mut seen = Vec::new();
+            while let Ok(e) = h.event_rx.try_recv() {
+                if let RuntimeEvent::ModeChanged { to, .. } = e {
+                    seen.push(to);
+                }
+            }
+            seen
+        };
+
+        // 아무도 안 잡고 있으면 모드는 안 흔들린다.
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(
+            drain_modes(&handle).is_empty(),
+            "조이스틱이 없는 동안 모드가 움직이면 안 된다"
+        );
+
+        // 잡았다 — 사람이 deadman 을 누르고 있다.
+        handle.manual_input.set(JoystickCommand {
+            active: true,
+            ..JoystickCommand::NEUTRAL
+        });
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(
+            drain_modes(&handle).contains(&probe_robot::RobotModeState::Manual),
+            "deadman 을 잡았으면 런타임이 수동으로 서야 한다"
+        );
+
+        // 놓았다 — 직전 모드로 돌아간다.
+        handle.manual_input.set(JoystickCommand::NEUTRAL);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(
+            drain_modes(&handle).contains(&probe_robot::RobotModeState::Automatic),
+            "놓았으면 직전 모드로 돌아가야 한다"
         );
 
         shutdown.trigger();

@@ -10,7 +10,7 @@ use crate::odometry::OdometryEngine;
 use crate::path_follower::PathFollower;
 use crate::safety::SafetyMonitor;
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
-use crate::state::RobotInternalState;
+use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 use crate::types::{
     AlarmGrade, DriveMethod, KinematicsModel, VelocityCommand, Waypoint, WheelVelocities,
 };
@@ -86,10 +86,23 @@ impl RobotRuntimeConfig {
 /// Events produced by [`RobotRuntime::tick`].
 #[derive(Debug, Clone)]
 pub enum RuntimeEvent {
-    /// State machine transition occurred.
+    /// 실행 축이 옮겨 갔다.
+    ///
+    /// **모드와 이상은 이 이벤트를 안 낸다** — 축이 다르고, 각각
+    /// [`RuntimeEvent::ModeChanged`] · [`RuntimeEvent::FaultChanged`] 가 있다.
     StateChanged {
-        from: RobotInternalState,
-        to: RobotInternalState,
+        from: RobotRunState,
+        to: RobotRunState,
+    },
+    /// 운영 모드가 바뀌었다. **소프트웨어가 정한 것이 아니라 관측한 것**이다.
+    ModeChanged {
+        from: RobotModeState,
+        to: RobotModeState,
+    },
+    /// 이상 축이 바뀌었다.
+    FaultChanged {
+        from: RobotFaultState,
+        to: RobotFaultState,
     },
     /// Safety alarm raised.
     SafetyAlarm { grade: AlarmGrade },
@@ -115,7 +128,16 @@ pub enum RuntimeEvent {
 pub struct RobotRuntime {
     pub(crate) robot_id: Uuid,
     pub(crate) capabilities: Capabilities,
-    pub(crate) state: RobotInternalState,
+    /// 실행 축 — 지금 하고 있는 것.
+    pub(crate) run: RobotRunState,
+    /// 모드 축 — **사람이 정한다.** 이 층은 원천이라 기본이 `Automatic` 이고,
+    /// teleop 이 잡으면 `Manual` 로 덮인다 ([`Self::set_teleop_engaged`]).
+    pub(crate) mode: RobotModeState,
+    /// teleop 이 잡기 **직전**의 모드. 놓으면 여기로 돌아간다 — 무턱대고 `Automatic`
+    /// 으로 되돌리면 나중에 정비 열쇠가 붙었을 때 그 값을 지운다 (#148 `prev_*` 관용구).
+    pub(crate) mode_before_teleop: Option<RobotModeState>,
+    /// 이상 축 — 로봇이 보고한다.
+    pub(crate) fault: RobotFaultState,
     pub(crate) odometry: OdometryEngine,
     pub(crate) path_follower: PathFollower,
     pub(crate) motor: MotorController,
@@ -132,7 +154,9 @@ impl std::fmt::Debug for RobotRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RobotRuntime")
             .field("robot_id", &self.robot_id)
-            .field("state", &self.state)
+            .field("run", &self.run)
+            .field("mode", &self.mode)
+            .field("fault", &self.fault)
             .field("battery", &self.battery)
             .finish_non_exhaustive()
     }
@@ -173,7 +197,10 @@ impl RobotRuntime {
         Self {
             robot_id: config.robot_id,
             capabilities: config.capabilities,
-            state: RobotInternalState::Initializing,
+            run: RobotRunState::Initializing,
+            mode: RobotModeState::default(),
+            mode_before_teleop: None,
+            fault: RobotFaultState::default(),
             odometry,
             path_follower,
             motor,
@@ -194,9 +221,36 @@ impl RobotRuntime {
         self.robot_id
     }
 
+    /// 실행 축 — 지금 하고 있는 것.
     #[must_use]
-    pub fn state(&self) -> RobotInternalState {
-        self.state
+    pub fn run_state(&self) -> RobotRunState {
+        self.run
+    }
+
+    /// 운영 모드 — 사람이 정한 것을 읽기만 한다.
+    #[must_use]
+    pub fn mode(&self) -> RobotModeState {
+        self.mode
+    }
+
+    /// 이상 축.
+    #[must_use]
+    pub fn fault(&self) -> RobotFaultState {
+        self.fault
+    }
+
+    /// 작업을 받을 수 있는가 — **허용 한 줄이고 판정자는 여기 하나다.**
+    ///
+    /// 거부 목록이 아니라 허용 조건이라, `#[non_exhaustive]` 축에 값이 붙어도 새 값은
+    /// **안전한 쪽**에 선다. 옛 판은 `RobotInternalState::can_dispatch()`(=`state == Idle`)
+    /// 였는데, 그것은 모드도 이상도 안 보는 판정이었다 — 그래서 **사람이 조이스틱으로
+    /// 몰고 있는 로봇이 「일 받을 수 있음」으로 답했다** (TASK-168 §3-1).
+    ///
+    /// Fleet 의 같은 규칙(`mode.is_automatic() && fault.is_clear() && current_task.is_none()`)
+    /// 과 **같은 모양**이고, 마지막 항만 이 층의 어휘로 쓰인다.
+    #[must_use]
+    pub fn can_dispatch(&self) -> bool {
+        self.mode.is_automatic() && self.fault.is_clear() && self.run.is_idle()
     }
 
     #[must_use]
@@ -256,7 +310,55 @@ impl RobotRuntime {
     ///
     /// Returns error if not in `Initializing` state.
     pub fn initialize(&mut self) -> Result<(), RobotError> {
-        self.transition(RobotInternalState::Idle)
+        self.transition(RobotRunState::Idle)
+    }
+
+    /// 수동 조작 장치가 **잡았다/놓았다**를 알린다 (TASK-168 ③).
+    ///
+    /// # 이것이 이 Task 가 고친 결함이다
+    ///
+    /// 수동 조작 경로는 원래부터 돌고 있었다 — `probe-runtime::teleop` 이 ADR-018 의
+    /// 2모드 배타 hold-to-run 을 구현하고, 조이스틱 스레드가 deadman 이 눌린 동안
+    /// `active` 를 낸다. 그런데 **그 경로가 이 런타임의 상태를 안 건드렸다.** 그래서
+    /// 사람이 로봇을 몰고 있는 동안에도 로봇은 자기가 한가하다고 답했고,
+    /// `can_dispatch()` 가 참이었다.
+    ///
+    /// # 놓으면 **직전 모드**로 돌아간다
+    ///
+    /// `Automatic` 으로 되돌리지 않는다. 지금은 그것이 같은 값이지만, 열쇠 판독기가
+    /// 붙어 `Maintenance` 가 서 있는 로봇에서 조이스틱을 한 번 잡았다 놓으면
+    /// **정비 중인 기계가 자동으로 바뀐다** — 규격이 금지하는 바로 그 동작이다
+    /// (IEC 60204-1 §9.2.3.5: 선택기는 잠기고 SW 는 읽기만).
+    pub fn set_teleop_engaged(&mut self, engaged: bool) {
+        match (engaged, self.mode_before_teleop) {
+            // 처음 잡았다 — 직전 모드를 적어 두고 수동으로.
+            (true, None) => {
+                self.mode_before_teleop = Some(self.mode);
+                self.set_mode(RobotModeState::Manual);
+            }
+            // 놓았다 — 적어 둔 자리로 되돌린다.
+            (false, Some(previous)) => {
+                self.mode_before_teleop = None;
+                self.set_mode(previous);
+            }
+            // 잡은 채 유지 / 안 잡은 채 유지 — 할 일 없다.
+            (true, Some(_)) | (false, None) => {}
+        }
+    }
+
+    /// 관측된 운영 모드를 적는다. **소프트웨어가 고르는 것이 아니다** — 열쇠 판독기나
+    /// teleop 게이팅처럼 **사람의 손이 만든 사실**을 옮겨 적는 자리다.
+    ///
+    /// 거절하지 않는다. 거절할 수 있으면 그것은 *"사람이 돌린 열쇠를 SW 가 무른다"* 는
+    /// 뜻이 되고, 그 문법이 있었던 것이 옛 판의 결함이었다.
+    pub fn set_mode(&mut self, mode: RobotModeState) {
+        if self.mode == mode {
+            return;
+        }
+        let from = self.mode;
+        self.mode = mode;
+        self.pending_events
+            .push(RuntimeEvent::ModeChanged { from, to: mode });
     }
 
     /// Start a navigation task with pre-computed waypoints.
@@ -269,8 +371,12 @@ impl RobotRuntime {
         task: &TaskSpec,
         waypoints: Vec<Waypoint>,
     ) -> Result<(), RobotError> {
-        if !self.state.can_dispatch() {
-            return Err(RobotError::NotIdle(self.state));
+        if !self.can_dispatch() {
+            return Err(RobotError::NotDispatchable {
+                mode: self.mode,
+                fault: self.fault,
+                run: self.run,
+            });
         }
         if waypoints.is_empty() {
             return Err(RobotError::NoWaypoints);
@@ -279,7 +385,7 @@ impl RobotRuntime {
         self.shaper.stop();
         self.path_follower.set_waypoints(waypoints);
         self.current_task_id = Some(task.task_id);
-        self.transition(RobotInternalState::Navigating)
+        self.transition(RobotRunState::Navigating)
     }
 
     /// Trigger emergency stop from any state.
@@ -289,9 +395,11 @@ impl RobotRuntime {
         self.shaper.stop();
         self.path_follower.clear();
         let _task_id = self.current_task_id.take();
-        // Guard: skip redundant transition + event when already in EmergencyStop.
-        if self.state != RobotInternalState::EmergencyStop {
-            let _ = self.transition(RobotInternalState::EmergencyStop);
+        // **비상정지는 실행 축의 값이 아니다.** 이상 축이 그것을 들고, 실행 축은
+        // "아무것도 안 하고 있다"로 내려온다 — 두 사실이 서로를 덮지 않는다.
+        self.set_fault(RobotFaultState::EmergencyStop);
+        if self.run.is_active() {
+            let _ = self.transition(RobotRunState::Idle);
         }
     }
 
@@ -316,7 +424,11 @@ impl RobotRuntime {
             self.safety.activate_estop();
             return Err(RobotError::SafetyAlarm(grade));
         }
-        self.transition(RobotInternalState::Idle)
+        // 푸는 것은 **이상 축**이다. 실행 축은 이미 `Idle` 이므로 건드릴 것이 없다 —
+        // 옛 판이 `EmergencyStop → Idle` 을 전이로 적었던 것은 두 축이 한 칸에
+        // 접혀 있었기 때문이다.
+        self.set_fault(RobotFaultState::None);
+        Ok(())
     }
 
     /// Cancel current task and return to Idle.
@@ -325,8 +437,8 @@ impl RobotRuntime {
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.current_task_id = None;
-        if self.state.is_active() {
-            let _ = self.transition(RobotInternalState::Idle);
+        if self.run.is_active() {
+            let _ = self.transition(RobotRunState::Idle);
         }
     }
 
@@ -377,10 +489,13 @@ impl RobotRuntime {
             self.pending_events
                 .push(RuntimeEvent::SafetyAlarm { grade });
             if matches!(grade, AlarmGrade::Emergency | AlarmGrade::Critical)
-                && self.state != RobotInternalState::EmergencyStop
+                && self.fault != RobotFaultState::EmergencyStop
             {
                 self.current_velocity = VelocityCommand::ZERO;
-                let _ = self.transition(RobotInternalState::EmergencyStop);
+                self.set_fault(RobotFaultState::EmergencyStop);
+                if self.run.is_active() {
+                    let _ = self.transition(RobotRunState::Idle);
+                }
                 // Emit position even on early return so consumers see every tick.
                 self.pending_events.push(RuntimeEvent::PositionUpdated {
                     x: self.odometry.x(),
@@ -399,8 +514,8 @@ impl RobotRuntime {
         let dt = delta_ms as f64 / 1000.0;
 
         // 2. State-specific logic
-        match self.state {
-            RobotInternalState::Navigating => {
+        match self.run {
+            RobotRunState::Navigating => {
                 // Advance waypoint tracking
                 self.path_follower.advance_if_arrived(
                     self.odometry.x(),
@@ -415,7 +530,7 @@ impl RobotRuntime {
                         self.pending_events
                             .push(RuntimeEvent::NavigationCompleted { task_id });
                     }
-                    let _ = self.transition(RobotInternalState::Idle);
+                    let _ = self.transition(RobotRunState::Idle);
                 } else {
                     // Compute velocity towards next waypoint
                     let cmd = self.path_follower.compute_velocity(
@@ -485,15 +600,27 @@ impl RobotRuntime {
 
     // ── Private ─────────────────────────────────────────────────────
 
-    fn transition(&mut self, target: RobotInternalState) -> Result<(), RobotError> {
-        let new_state = self.state.transition_to(target)?;
-        let from = self.state;
-        self.state = new_state;
+    fn transition(&mut self, target: RobotRunState) -> Result<(), RobotError> {
+        let new_state = self.run.transition_to(target)?;
+        let from = self.run;
+        self.run = new_state;
         self.pending_events.push(RuntimeEvent::StateChanged {
             from,
             to: new_state,
         });
         Ok(())
+    }
+
+    /// 이상 축을 옮긴다. 실행 축과 달리 **전이표가 없다** — 이상은 어디서든 생기고
+    /// 어디서든 풀린다(그 「어디서든」이 애초에 이 축을 가른 근거다).
+    fn set_fault(&mut self, fault: RobotFaultState) {
+        if self.fault == fault {
+            return;
+        }
+        let from = self.fault;
+        self.fault = fault;
+        self.pending_events
+            .push(RuntimeEvent::FaultChanged { from, to: fault });
     }
 }
 
@@ -517,13 +644,13 @@ mod tests {
     #[test]
     fn new_starts_initializing() {
         let rt = RobotRuntime::new(make_config());
-        assert_eq!(rt.state(), RobotInternalState::Initializing);
+        assert_eq!(rt.run_state(), RobotRunState::Initializing);
     }
 
     #[test]
     fn initialize_transitions_to_idle() {
         let rt = make_runtime();
-        assert_eq!(rt.state(), RobotInternalState::Idle);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
     }
 
     #[test]
@@ -532,7 +659,110 @@ mod tests {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         let wps = vec![Waypoint::new(5.0, 0.0)];
         rt.start_navigation(&task, wps).unwrap();
-        assert_eq!(rt.state(), RobotInternalState::Navigating);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
+    }
+
+    // ── TASK-168 ③ — 수동 조작이 판정에 도달한다 ────────────────────
+
+    /// ⚠ **재현 테스트.** 고치기 전에는 이것이 실패한다 — 조이스틱이 잡고 있어도
+    /// 로봇은 자기가 한가하다고 답했고, 관제가 그 로봇에 일을 줄 수 있었다.
+    #[test]
+    fn a_robot_under_manual_control_does_not_accept_work() {
+        let mut rt = make_runtime();
+        assert!(rt.can_dispatch(), "자동·정상·한가 — 받을 수 있어야 한다");
+
+        rt.set_teleop_engaged(true);
+
+        assert_eq!(rt.mode(), RobotModeState::Manual);
+        assert!(
+            !rt.can_dispatch(),
+            "사람이 몰고 있는 로봇은 일을 받으면 안 된다"
+        );
+
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        let err = rt
+            .start_navigation(&task, vec![Waypoint::new(5.0, 0.0)])
+            .expect_err("수동 로봇에 주행이 붙으면 안 된다");
+        assert!(
+            err.to_string().contains("operating mode (Manual)"),
+            "사유가 축을 말해야 한다: {err}"
+        );
+    }
+
+    /// 놓으면 **직전 모드**로 돌아간다 — 실행 축은 그대로다(모드는 다른 축이다).
+    #[test]
+    fn releasing_the_deadman_restores_the_previous_mode() {
+        let mut rt = make_runtime();
+        rt.set_teleop_engaged(true);
+        rt.set_teleop_engaged(false);
+        assert_eq!(rt.mode(), RobotModeState::Automatic);
+        assert!(rt.can_dispatch());
+        assert_eq!(rt.run_state(), RobotRunState::Idle, "실행 축은 안 흔들린다");
+    }
+
+    /// ⚠ **음성 대조** — 정비 중인 로봇에서 조이스틱을 잡았다 놓으면 **자동으로
+    /// 바뀌면 안 된다.** 놓을 때 `Automatic` 으로 되돌리는 구현이면 여기서 걸린다
+    /// (IEC 60204-1 §9.2.3.5 — 소프트웨어가 모드를 고르지 않는다).
+    #[test]
+    fn a_teleop_grab_does_not_wipe_a_maintenance_key() {
+        let mut rt = make_runtime();
+        rt.set_mode(RobotModeState::Maintenance);
+
+        rt.set_teleop_engaged(true);
+        assert_eq!(rt.mode(), RobotModeState::Manual);
+
+        rt.set_teleop_engaged(false);
+        assert_eq!(
+            rt.mode(),
+            RobotModeState::Maintenance,
+            "정비 중인 기계가 조이스틱 한 번에 자동이 되면 안 된다"
+        );
+        assert!(!rt.can_dispatch());
+    }
+
+    /// 같은 값을 다시 쓰면 이벤트를 안 낸다 — 잡은 채로 도는 매 틱마다
+    /// `ModeChanged` 가 나오면 그 채널이 의미를 잃는다.
+    #[test]
+    fn holding_the_deadman_does_not_emit_an_event_every_tick() {
+        let mut rt = make_runtime();
+        rt.drain_events();
+
+        rt.set_teleop_engaged(true);
+        let first = rt.drain_events();
+        assert_eq!(
+            first
+                .iter()
+                .filter(|e| matches!(e, RuntimeEvent::ModeChanged { .. }))
+                .count(),
+            1
+        );
+
+        for _ in 0..5 {
+            rt.set_teleop_engaged(true);
+        }
+        assert!(
+            rt.drain_events()
+                .iter()
+                .all(|e| !matches!(e, RuntimeEvent::ModeChanged { .. })),
+            "잡은 채 유지하는 것은 변화가 아니다"
+        );
+    }
+
+    /// 비상정지는 **이상 축**이 든다. 실행 축은 "아무것도 안 한다"로 내려오고,
+    /// 두 사실이 서로를 덮지 않는다.
+    #[test]
+    fn an_estop_lands_on_the_fault_axis_not_the_run_axis() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(5.0, 0.0)])
+            .unwrap();
+
+        rt.emergency_stop();
+
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert_eq!(rt.mode(), RobotModeState::Automatic, "모드는 안 흔들린다");
+        assert!(!rt.can_dispatch(), "이상이 있으면 일을 안 받는다");
     }
 
     #[test]
@@ -566,7 +796,7 @@ mod tests {
             rt.tick(100);
         }
         assert!(rt.x() > 0.0, "robot should have moved in +x direction");
-        assert_eq!(rt.state(), RobotInternalState::Navigating);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
 
     #[test]
@@ -592,7 +822,7 @@ mod tests {
             }
         }
         assert!(completed, "navigation should complete");
-        assert_eq!(rt.state(), RobotInternalState::Idle);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
     }
 
     #[test]
@@ -604,7 +834,7 @@ mod tests {
         rt.tick(100);
 
         rt.emergency_stop();
-        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert!(rt.current_velocity().is_stopped());
     }
 
@@ -613,7 +843,7 @@ mod tests {
         let mut rt = make_runtime();
         rt.emergency_stop();
         rt.clear_emergency_stop().unwrap();
-        assert_eq!(rt.state(), RobotInternalState::Idle);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
     }
 
     #[test]
@@ -623,7 +853,7 @@ mod tests {
         rt.battery = 0.01; // below emergency threshold (0.03)
         let result = rt.clear_emergency_stop();
         assert!(result.is_err(), "should reject: battery still critical");
-        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     #[test]
@@ -635,7 +865,7 @@ mod tests {
         rt.tick(100);
 
         rt.cancel_task();
-        assert_eq!(rt.state(), RobotInternalState::Idle);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert!(rt.current_velocity().is_stopped());
     }
 
@@ -669,7 +899,7 @@ mod tests {
             )
         });
         assert!(has_alarm);
-        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     #[test]
@@ -694,7 +924,7 @@ mod tests {
         });
         assert!(has_warning);
         // Should still be navigating (not stopped)
-        assert_eq!(rt.state(), RobotInternalState::Navigating);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
 
     #[test]
@@ -716,7 +946,7 @@ mod tests {
             )
         });
         assert!(has_caution);
-        assert_eq!(rt.state(), RobotInternalState::Navigating);
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
 
     // RATIONALE: `with_position` stores x/y bit-exact — getters must
@@ -860,7 +1090,7 @@ mod tests {
         // Drop battery below emergency threshold.
         rt.battery = 0.01;
         let events = rt.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
-        assert_eq!(rt.state(), RobotInternalState::EmergencyStop);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert!(rt.current_velocity().is_stopped());
         let has_alarm = events.iter().any(|e| {
             matches!(

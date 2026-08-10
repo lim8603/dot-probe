@@ -212,7 +212,16 @@ impl RobotProcess {
             tracing::warn!("RobotProcess: joystick already attached — ignoring second attach");
             return;
         }
-        let handle = crate::joystick_thread::spawn(driver, config, self.shutdown.clone());
+        // **제어 루프가 이미 보고 있는 자리**에 쓴다 (TASK-168 ③). 새 자리를 만들면
+        // 조이스틱은 멀쩡히 돌고 루프는 영원히 중립을 읽어, 사람이 로봇을 모는 동안에도
+        // 모드가 `Automatic` 으로 남는다 — 이 Task 가 고친 그 결함이 그대로 되살아난다.
+        let manual_input = self
+            .control_handle
+            .as_ref()
+            .map(|h| h.manual_input.clone())
+            .unwrap_or_default();
+        let handle =
+            crate::joystick_thread::spawn_into(driver, config, self.shutdown.clone(), manual_input);
         self.joystick_handle = Some(handle);
     }
 
@@ -519,7 +528,7 @@ mod tests {
             if matches!(
                 evt,
                 probe_robot::runtime::RuntimeEvent::StateChanged {
-                    to: probe_robot::RobotInternalState::Idle,
+                    to: probe_robot::RobotRunState::Idle,
                     ..
                 }
             ) {

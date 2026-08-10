@@ -230,8 +230,31 @@ pub fn spawn<J>(
 where
     J: JoystickPort + Connectable + Send + 'static,
 {
+    spawn_into(driver, config, shutdown, SharedJoystickState::new())
+}
+
+/// [`spawn`] 과 같되 **이미 있는 자리에 쓴다** (TASK-168 ③).
+///
+/// 제어 루프는 조이스틱보다 먼저 서고(`attach_joystick` 은 기동 뒤에 부른다) 매 틱
+/// 수동 조작 여부를 읽어야 한다. 그래서 자리를 루프가 만들어 두고, 나중에 붙는 이
+/// 스레드가 **같은 자리**에 쓴다 — 새 자리를 만들면 루프는 영원히 중립만 읽는다.
+///
+/// # Panics
+/// Panics if the OS rejects spawning the worker thread.
+// RATIONALE: `driver`, `config`, and `shutdown` are all moved into the
+// spawned thread's closure; borrowing is impossible across `thread::spawn`.
+#[allow(clippy::needless_pass_by_value)]
+#[must_use]
+pub fn spawn_into<J>(
+    driver: J,
+    config: JoystickThreadConfig,
+    shutdown: ShutdownSignal,
+    command: SharedJoystickState,
+) -> JoystickThreadHandle
+where
+    J: JoystickPort + Connectable + Send + 'static,
+{
     let heartbeat = Heartbeat::new();
-    let command = SharedJoystickState::new();
     let device_state = SharedDeviceState::new();
 
     let hb = heartbeat.clone();

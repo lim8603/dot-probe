@@ -119,7 +119,7 @@ fn emergency_stop_adapter_and_runtime_consistency() {
     rt.tick(100);
     rt.emergency_stop();
 
-    assert_eq!(rt.state(), probe_robot::RobotInternalState::EmergencyStop);
+    assert_eq!(rt.fault(), probe_robot::RobotFaultState::EmergencyStop);
     assert!(rt.current_velocity().is_stopped());
 }
 
@@ -145,7 +145,7 @@ fn runtime_navigation_completion_event() {
         }
     }
     assert!(completed, "runtime should fire NavigationCompleted");
-    assert_eq!(rt.state(), probe_robot::RobotInternalState::Idle);
+    assert_eq!(rt.run_state(), probe_robot::RobotRunState::Idle);
 }
 
 /// Both adapter and runtime reject dispatch when busy.

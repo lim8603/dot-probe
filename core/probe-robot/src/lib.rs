@@ -52,7 +52,7 @@ pub use probe_device::{ImuPort, ScannerPort, StubImu, StubScanner};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use snapshot::{BatteryStatus, ContactorBankStatus};
-pub use state::RobotInternalState;
+pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{
     AlarmGrade,
