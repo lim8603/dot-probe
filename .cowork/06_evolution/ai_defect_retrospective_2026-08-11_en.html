@@ -1,0 +1,239 @@
+<title>Probe · AI Collaboration Defect Retrospective (Sessions #001–#151)</title>
+<style>
+  :root{
+    --sans: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --page:#eef0f2; --surface:#ffffff; --surface-2:#f7f8fa;
+    --ink:#12141a; --secondary:#4c4f57; --muted:#7c7f87;
+    --grid:#e7e8ea; --baseline:#cccdd2; --hair:rgba(18,20,26,.10);
+    --c-mgmt:#2a78d6; --c-rep:#eb6834; --c-dis:#1baf7a; --c-mis:#d03b3b;
+    --bar-muted:#c7cdd6; --bar-faint:#dfe3e8;
+    --gapband:rgba(18,20,26,.045); --marker:#6f6e78;
+    --accent:#2a78d6;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --page:#0c0d0f; --surface:#181a1d; --surface-2:#202226;
+      --ink:#f4f5f7; --secondary:#c3c5cb; --muted:#93959d;
+      --grid:#2b2d31; --baseline:#3a3d42; --hair:rgba(255,255,255,.12);
+      --c-mgmt:#3987e5; --c-rep:#d95926; --c-dis:#199e70; --c-mis:#ef6b64;
+      --bar-muted:#414852; --bar-faint:#2e333a;
+      --gapband:rgba(255,255,255,.05); --marker:#adaeb6;
+      --accent:#4f97ea;
+    }
+  }
+  :root[data-theme="dark"]{
+    --page:#0c0d0f; --surface:#181a1d; --surface-2:#202226;
+    --ink:#f4f5f7; --secondary:#c3c5cb; --muted:#93959d;
+    --grid:#2b2d31; --baseline:#3a3d42; --hair:rgba(255,255,255,.12);
+    --c-mgmt:#3987e5; --c-rep:#d95926; --c-dis:#199e70; --c-mis:#ef6b64;
+    --bar-muted:#414852; --bar-faint:#2e333a;
+    --gapband:rgba(255,255,255,.05); --marker:#adaeb6;
+    --accent:#4f97ea;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--page);color:var(--ink);font-family:var(--sans);margin:0;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact;line-height:1.45;}
+  .sheet{background:var(--surface);color:var(--ink);width:210mm;max-width:100%;
+    margin:16px auto;padding:14mm 13mm 10mm;box-shadow:0 2px 24px rgba(0,0,0,.10);}
+  @media(max-width:760px){.sheet{padding:20px 16px}}
+
+  .eyebrow{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 5px}
+  h1{font-size:23px;line-height:1.15;margin:0 0 6px;font-weight:800;text-wrap:balance;letter-spacing:-.01em}
+  .sub{font-size:11.5px;color:var(--secondary);margin:0;max-width:70ch}
+  .sub b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 10px}
+  .kpi{background:var(--surface-2);border:1px solid var(--hair);border-radius:9px;padding:9px 11px}
+  .kpi .n{font-size:22px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .kpi .n small{font-size:12px;font-weight:700;color:var(--secondary)}
+  .kpi .l{font-size:10.5px;color:var(--muted);margin-top:1px;line-height:1.3}
+  .kpi.hi .n{color:var(--accent)}
+
+  .card{border:1px solid var(--hair);border-radius:10px;padding:11px 13px;background:var(--surface)}
+  h2{font-size:12px;font-weight:800;margin:0 0 8px;letter-spacing:.01em;display:flex;align-items:baseline;gap:7px}
+  h2 span{font-size:10px;font-weight:600;color:var(--muted)}
+
+  .legend{display:flex;flex-wrap:wrap;gap:6px 15px;margin:2px 0 4px;font-size:11px}
+  .legend .it{display:flex;align-items:center;gap:6px;color:var(--secondary)}
+  .legend .sw{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .legend .ln{width:15px;height:0;border-top:2.4px solid var(--c-mis);display:inline-block}
+  .legend b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .cap{font-size:10px;color:var(--muted);margin:5px 0 0;line-height:1.4}
+
+  .grid2{display:grid;grid-template-columns:1.06fr .94fr;gap:10px;margin-top:10px}
+  @media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}}
+
+  .rows{display:flex;flex-direction:column;gap:3.5px}
+  .row{display:grid;grid-template-columns:150px 1fr 22px;align-items:center;gap:7px;font-size:10px}
+  .row .rl{color:var(--secondary);text-align:right;line-height:1.15}
+  .row .rt{height:13px;border-radius:3px;background:var(--bar-muted)}
+  .row .rn{font-size:10.5px;font-weight:700;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+  .row.hi .rl{color:var(--ink);font-weight:700}
+  .row.hi .rt{background:var(--c-mgmt)}
+  .row.faint .rl{color:var(--muted)} .row.faint .rt{background:var(--bar-faint)} .row.faint .rn{color:var(--muted)}
+
+  ul.notes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+  ul.notes li{font-size:11px;color:var(--secondary);padding-left:15px;position:relative;line-height:1.42}
+  ul.notes li::before{content:"";position:absolute;left:0;top:6px;width:6px;height:6px;border-radius:2px;background:var(--accent)}
+  ul.notes li b{color:var(--ink);font-weight:700}
+  ul.notes li.warn::before{background:var(--c-mis)}
+
+  .callout{background:var(--surface-2);border:1px solid var(--hair);border-left:3px solid var(--c-mis);
+    border-radius:7px;padding:9px 11px;margin-top:9px;font-size:10.8px;color:var(--secondary);line-height:1.45}
+  .callout b{color:var(--ink)} .callout .big{color:var(--c-mis);font-weight:800;font-variant-numeric:tabular-nums}
+
+  .foot{margin-top:11px;padding-top:9px;border-top:1px solid var(--hair);font-size:9.5px;color:var(--muted);line-height:1.5}
+  .foot b{color:var(--secondary)}
+  .chip{display:inline-block;font-variant-numeric:tabular-nums}
+
+  @page{size:A4;margin:9mm}
+  @media print{body{background:#fff}.sheet{width:auto;margin:0;padding:0;box-shadow:none;border:0}}
+</style>
+
+<div class="sheet">
+  <p class="eyebrow">AI-HUMAN COWORK · DEFECT RETROSPECTIVE</p>
+  <h1>Probe: What the AI Missed, What the Master Caught</h1>
+  <p class="sub">Full analysis of session logs <b>#001–#151</b> (2026-03-30 to 08-10, ~20 weeks). Scope = <b>184 AI defects</b> explicitly recorded in the logs — instruction misses, repeated mistakes, and Master interventions. Excludes defects the AI caught itself via self-verification, and ordinary design decisions.</p>
+
+  <div class="kpis">
+    <div class="kpi"><div class="n">184</div><div class="l">Total defects<br>(66 logged sessions)</div></div>
+    <div class="kpi hi"><div class="n">66<small>%</small></div><div class="l">Caught by Master<br>intervention (121)</div></div>
+    <div class="kpi"><div class="n" style="color:var(--c-mis)">33</div><div class="l">Misreports<br>(18% of all)</div></div>
+    <div class="kpi hi"><div class="n">40<small>%</small></div><div class="l">Top-2 causes:<br>‘check-first’ failure</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Weekly Defect Trend <span>X = week (Mon) · Y = defect count · stack = 3 types · red line = misreports (subset)</span></h2>
+    <div class="legend">
+      <span class="it"><span class="sw" style="background:var(--c-mgmt)"></span>Master intervention <b>121</b></span>
+      <span class="it"><span class="sw" style="background:var(--c-rep)"></span>Repeated mistake <b>40</b></span>
+      <span class="it"><span class="sw" style="background:var(--c-dis)"></span>Instruction miss <b>23</b></span>
+      <span class="it"><span class="ln"></span>Misreport <b>33</b></span>
+    </div>
+    <div class="chartwrap">
+<svg viewBox="0 0 760 344" width="100%" role="img" aria-label="Weekly AI defect count, stacked bars with misreport trend" font-family="var(--sans)">
+  <line x1="44" y1="250.0" x2="748" y2="250.0" stroke="var(--grid)" stroke-width="1"/>
+  <text x="38" y="253.5" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">0</text>
+  <line x1="44" y1="189.7" x2="748" y2="189.7" stroke="var(--grid)" stroke-width="1"/>
+  <text x="38" y="193.2" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">20</text>
+  <line x1="44" y1="129.5" x2="748" y2="129.5" stroke="var(--grid)" stroke-width="1"/>
+  <text x="38" y="133.0" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">40</text>
+  <line x1="44" y1="69.2" x2="748" y2="69.2" stroke="var(--grid)" stroke-width="1"/>
+  <text x="38" y="72.7" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">60</text>
+  <line x1="44" y1="250.0" x2="748" y2="250.0" stroke="var(--baseline)" stroke-width="1.5"/>
+  <text x="38" y="26.0" text-anchor="end" font-size="10" fill="var(--muted)">n</text>
+  <rect x="211.6" y="24" width="34.3" height="226.0" fill="var(--gapband)"/>
+  <text x="228.7" y="131.0" text-anchor="middle" font-size="10" fill="var(--muted)">May</text>
+  <text x="228.7" y="145.0" text-anchor="middle" font-size="10" fill="var(--muted)">no</text>
+  <text x="228.7" y="159.0" text-anchor="middle" font-size="10" fill="var(--muted)">data</text>
+  <rect x="64.5" y="247.0" width="34" height="1.0" rx="2" fill="var(--c-mgmt)"/>
+  <text x="81.5" y="242.0" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">1</text>
+  <text x="81.5" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">4/6</text>
+  <rect x="118.0" y="247.0" width="34" height="1.0" rx="2" fill="var(--c-mgmt)"/>
+  <text x="135.0" y="242.0" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">1</text>
+  <text x="135.0" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">4/13</text>
+  <rect x="171.6" y="219.9" width="34" height="28.1" rx="2" fill="var(--c-mgmt)"/>
+  <rect x="171.6" y="204.8" width="34" height="13.1" rx="2" fill="var(--c-rep)"/>
+  <rect x="171.6" y="198.8" width="34" height="4.0" rx="2" fill="var(--c-dis)"/>
+  <text x="188.6" y="193.8" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">17</text>
+  <text x="188.6" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">4/20</text>
+  <rect x="251.9" y="247.0" width="34" height="1.0" rx="2" fill="var(--c-mgmt)"/>
+  <text x="268.9" y="242.0" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">1</text>
+  <text x="268.9" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">6/15</text>
+  <rect x="305.4" y="237.9" width="34" height="10.1" rx="2" fill="var(--c-mgmt)"/>
+  <text x="322.4" y="232.9" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">4</text>
+  <text x="322.4" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">6/22</text>
+  <rect x="358.9" y="241.0" width="34" height="7.0" rx="2" fill="var(--c-mgmt)"/>
+  <text x="375.9" y="236.0" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">3</text>
+  <text x="375.9" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">6/29</text>
+  <text x="429.5" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/6</text>
+  <rect x="466.0" y="237.9" width="34" height="10.1" rx="2" fill="var(--c-mgmt)"/>
+  <rect x="466.0" y="228.9" width="34" height="7.0" rx="2" fill="var(--c-rep)"/>
+  <rect x="466.0" y="204.8" width="34" height="22.1" rx="2" fill="var(--c-dis)"/>
+  <text x="483.0" y="199.8" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">15</text>
+  <text x="483.0" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/13</text>
+  <rect x="519.6" y="207.8" width="34" height="40.2" rx="2" fill="var(--c-mgmt)"/>
+  <rect x="519.6" y="201.8" width="34" height="4.0" rx="2" fill="var(--c-rep)"/>
+  <rect x="519.6" y="195.8" width="34" height="4.0" rx="2" fill="var(--c-dis)"/>
+  <text x="536.6" y="190.8" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">18</text>
+  <text x="536.6" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/20</text>
+  <rect x="573.1" y="147.5" width="34" height="100.5" rx="2" fill="var(--c-mgmt)"/>
+  <rect x="573.1" y="141.5" width="34" height="4.0" rx="2" fill="var(--c-rep)"/>
+  <rect x="573.1" y="132.5" width="34" height="7.0" rx="2" fill="var(--c-dis)"/>
+  <text x="590.1" y="127.5" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">39</text>
+  <text x="590.1" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/27</text>
+  <rect x="626.6" y="120.4" width="34" height="127.6" rx="2" fill="var(--c-mgmt)"/>
+  <rect x="626.6" y="60.2" width="34" height="58.3" rx="2" fill="var(--c-rep)"/>
+  <rect x="626.6" y="36.1" width="34" height="22.1" rx="2" fill="var(--c-dis)"/>
+  <text x="643.6" y="31.1" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">71</text>
+  <text x="643.6" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">8/3</text>
+  <rect x="680.2" y="231.9" width="34" height="16.1" rx="2" fill="var(--c-mgmt)" opacity="0.55"/>
+  <rect x="680.2" y="207.8" width="34" height="22.1" rx="2" fill="var(--c-rep)" opacity="0.55"/>
+  <text x="697.2" y="202.8" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">14</text>
+  <text x="697.2" y="266.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">8/10*</text>
+  <path d="M 81.5 250.0 L 135.0 250.0 L 188.6 247.0 L 268.9 250.0 L 322.4 244.0 L 375.9 244.0 L 429.5 250.0 L 483.0 241.0 L 536.6 237.9 L 590.1 228.9 L 643.6 213.8 L 697.2 244.0" fill="none" stroke="var(--surface)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 81.5 250.0 L 135.0 250.0 L 188.6 247.0 L 268.9 250.0 L 322.4 244.0 L 375.9 244.0 L 429.5 250.0 L 483.0 241.0 L 536.6 237.9 L 590.1 228.9 L 643.6 213.8 L 697.2 244.0" fill="none" stroke="var(--c-mis)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="81.5" cy="250.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="135.0" cy="250.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="188.6" cy="247.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="268.9" cy="250.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="322.4" cy="244.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="375.9" cy="244.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="429.5" cy="250.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="483.0" cy="241.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="536.6" cy="237.9" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="590.1" cy="228.9" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="643.6" cy="213.8" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <circle cx="697.2" cy="244.0" r="3.1" fill="var(--surface)" stroke="var(--c-mis)" stroke-width="2"/>
+  <text x="590.1" y="221.9" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--c-mis)" paint-order="stroke" stroke="var(--surface)" stroke-width="3" style="font-variant-numeric:tabular-nums">7</text>
+  <text x="643.6" y="206.8" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--c-mis)" paint-order="stroke" stroke="var(--surface)" stroke-width="3" style="font-variant-numeric:tabular-nums">12</text>
+  <line x1="559.6" y1="20" x2="559.6" y2="250.0" stroke="var(--marker)" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="563.6" y="30.0" font-size="10" font-weight="700" fill="var(--marker)">Opus 5</text>
+  <text x="563.6" y="42.0" font-size="9" fill="var(--marker)">7/24 launch</text>
+</svg>
+    </div>
+    <p class="cap"><b style="color:var(--marker)">┊ Opus 5 (7/24)</b> = a time reference, not causal — those sessions ran mostly on Opus 4.x. · <b>8/10*</b> = partial week (2 days), dimmed. · The rise is a composite of <b>August build intensity + maturing incident-logging (enumeration convention from ~#100) + session density</b>. Per-session rate also rose (0.7→3.9), but early under-recording remains a confound.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Cause Clusters <span>most→least · 14 groups · n=184</span></h2>
+      <div class="rows">
+        <div class="row hi"><div class="rl">Modeled the solution shape<br>(instead of intent)</div><div class="rt" style="width:100%"></div><div class="rn">38</div></div>
+        <div class="row hi"><div class="rl">Didn’t count what exists<br>(assets unchecked)</div><div class="rt" style="width:94.7%"></div><div class="rn">36</div></div>
+        <div class="row"><div class="rl">Missing wiring/connection</div><div class="rt" style="width:42.1%"></div><div class="rn">16</div></div>
+        <div class="row"><div class="rl">Reported done, unverified</div><div class="rt" style="width:36.8%"></div><div class="rn">14</div></div>
+        <div class="row"><div class="rl">Misread shorthand/field</div><div class="rt" style="width:31.6%"></div><div class="rn">12</div></div>
+        <div class="row"><div class="rl">Declared ≠ effective</div><div class="rt" style="width:26.3%"></div><div class="rn">10</div></div>
+        <div class="row"><div class="rl">Carryover/governance watch</div><div class="rt" style="width:21.1%"></div><div class="rn">8</div></div>
+        <div class="row"><div class="rl">Comment/expression discipline</div><div class="rt" style="width:21.1%"></div><div class="rn">8</div></div>
+        <div class="row"><div class="rl">Measurement/aggregation error</div><div class="rt" style="width:18.4%"></div><div class="rn">7</div></div>
+        <div class="row"><div class="rl">Tool-use mistake</div><div class="rt" style="width:15.8%"></div><div class="rn">6</div></div>
+        <div class="row"><div class="rl">CI/ops discipline</div><div class="rt" style="width:15.8%"></div><div class="rn">6</div></div>
+        <div class="row"><div class="rl">Scope/depth discipline</div><div class="rt" style="width:5.3%"></div><div class="rn">2</div></div>
+        <div class="row"><div class="rl">IP/record boundary</div><div class="rt" style="width:2.6%"></div><div class="rn">1</div></div>
+        <div class="row faint"><div class="rl">Other (composite · one-offs)</div><div class="rt" style="width:52.6%"></div><div class="rn">20</div></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Key Findings</h2>
+        <ul class="notes">
+          <li><b>The top cause is one disease.</b> ①Modeled the solution shape (38) + ②Didn’t count what exists (36) = <b>74 · 40%</b>. Before building, the AI skips “does this already exist / what is actually wanted.” The logs themselves flag it as <b>recurring</b> #132→#145→#151.</li>
+          <li><b>66% were caught by a human.</b> Not automated checks but <b>Master review</b> was the last net (also a collection bias — this sample is mostly what the Master caught).</li>
+          <li class="warn"><b>Misreports recur.</b> 11 of the 33 overlap with repeated mistakes — “run it and report only what you saw” is repeatedly not followed.</li>
+        </ul>
+        <div class="callout">
+          <b style="color:var(--c-mis)">Misreport (false report) — derived axis</b> · <span class="big">33 / 18%</span><br>
+          Reporting done · green · numbers <b>as fact when they weren’t</b>. Mostly <b>done-misreport 14</b> + <b>miscount 7</b>. By type <span class="chip">intervention 15 · repeat 11 · miss 7</span>. An orthogonal cross-flag to the 3 types.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <b>Sample</b> session logs #001–#151 (150 logs · 66 with recorded defects). <b>One unit</b> = one item the log explicitly enumerates as a correction/repeat/miss (“6 corrections”=6). Excludes defects the AI caught itself (tests/review) and ordinary design decisions. <b>3 types</b> are mutually exclusive (priority miss&gt;repeat&gt;intervention) — the early period (Mar–Apr) predates incident-logging discipline, so it is undercounted. <b>Misreport</b> is a desc-based derived cross-flag (subset). <b>Method</b> 8 parallel subagents → Python aggregation · dataviz palette validated (light/dark PASS). Author AI (Opus 4.8) · 2026-08-11.
+  </div>
+</div>

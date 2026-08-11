@@ -1,0 +1,150 @@
+<title>Probe · 코드 주석 증가 (762커밋)</title>
+<style>
+  :root{
+    --sans: system-ui,-apple-system,"Segoe UI","Malgun Gothic",Roboto,sans-serif;
+    --page:#eef0f2; --surface:#ffffff; --surface-2:#f7f8fa;
+    --ink:#12141a; --secondary:#4c4f57; --muted:#7c7f87;
+    --grid:#e7e8ea; --baseline:#cccdd2; --hair:rgba(18,20,26,.10);
+    --c-rust:#2a78d6; --c-ts:#eb6834; --c-ts-line:#c9531f;
+    --gapband:rgba(18,20,26,.05); --marker:#6f6e78; --accent:#2a78d6;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --page:#0c0d0f; --surface:#181a1d; --surface-2:#202226;
+      --ink:#f4f5f7; --secondary:#c3c5cb; --muted:#93959d;
+      --grid:#2b2d31; --baseline:#3a3d42; --hair:rgba(255,255,255,.12);
+      --c-rust:#3987e5; --c-ts:#d95926; --c-ts-line:#eb6834;
+      --gapband:rgba(255,255,255,.05); --marker:#adaeb6; --accent:#4f97ea;
+    }
+  }
+  :root[data-theme="dark"]{
+    --page:#0c0d0f; --surface:#181a1d; --surface-2:#202226;
+    --ink:#f4f5f7; --secondary:#c3c5cb; --muted:#93959d;
+    --grid:#2b2d31; --baseline:#3a3d42; --hair:rgba(255,255,255,.12);
+    --c-rust:#3987e5; --c-ts:#d95926; --c-ts-line:#eb6834;
+    --gapband:rgba(255,255,255,.05); --marker:#adaeb6; --accent:#4f97ea;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--page);color:var(--ink);font-family:var(--sans);margin:0;line-height:1.45;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sheet{background:var(--surface);width:210mm;max-width:100%;margin:16px auto;padding:14mm 13mm 11mm;
+    box-shadow:0 2px 24px rgba(0,0,0,.10)}
+  @media(max-width:760px){.sheet{padding:20px 16px}}
+  .eyebrow{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 5px}
+  h1{font-size:22px;line-height:1.15;margin:0 0 6px;font-weight:800;letter-spacing:-.01em;text-wrap:balance}
+  .sub{font-size:11.5px;color:var(--secondary);margin:0;max-width:66ch}
+  .sub b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 12px}
+  .kpi{background:var(--surface-2);border:1px solid var(--hair);border-radius:9px;padding:9px 11px}
+  .kpi .n{font-size:21px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .kpi .n small{font-size:12px;font-weight:700;color:var(--secondary)}
+  .kpi .l{font-size:10.5px;color:var(--muted);margin-top:1px;line-height:1.3}
+  .kpi.hi .n{color:var(--accent)}
+
+  .card{border:1px solid var(--hair);border-radius:10px;padding:11px 13px;background:var(--surface)}
+  h2{font-size:12px;font-weight:800;margin:0 0 8px;display:flex;align-items:baseline;gap:7px}
+  h2 span{font-size:10px;font-weight:600;color:var(--muted)}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 15px;margin:2px 0 6px;font-size:11px}
+  .legend .it{display:flex;align-items:center;gap:6px;color:var(--secondary)}
+  .legend .sw{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .legend .ln{width:16px;height:0;border-top:2.2px solid var(--c-ts-line);display:inline-block}
+  .legend b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .cap{font-size:10px;color:var(--muted);margin:6px 0 0;line-height:1.45}
+
+  .grid2{display:grid;grid-template-columns:1.15fr .85fr;gap:11px;margin-top:11px}
+  @media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}}
+  ul.notes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+  ul.notes li{font-size:11px;color:var(--secondary);padding-left:15px;position:relative;line-height:1.42}
+  ul.notes li::before{content:"";position:absolute;left:0;top:6px;width:6px;height:6px;border-radius:2px;background:var(--accent)}
+  ul.notes li b{color:var(--ink);font-weight:700}
+
+  table{border-collapse:collapse;width:100%;font-size:10.5px;margin-top:2px}
+  th,td{text-align:right;padding:4px 6px;border-bottom:1px solid var(--hair);font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--muted);font-weight:700;font-size:9.5px}
+  tr.hl td{color:var(--ink);font-weight:700}
+
+  .foot{margin-top:12px;padding-top:9px;border-top:1px solid var(--hair);font-size:9.5px;color:var(--muted);line-height:1.5}
+  .foot b{color:var(--secondary)}
+  @page{size:A4;margin:9mm}
+  @media print{body{background:#fff}.sheet{width:auto;margin:0;padding:0;box-shadow:none}}
+</style>
+
+<div class="sheet">
+  <p class="eyebrow">AI-HUMAN COWORK · 코드 지표</p>
+  <h1>주석은 얼마나 늘었나 — 762커밋의 주석 증가</h1>
+  <p class="sub">커밋 이력 <b>762건</b>(2026-03-30 ~ 08-10)을 매주 말 스냅샷으로 훑어, <b>.rs / .ts / .tsx</b>의 “주석 전용 줄”을 누적 집계. 코드 <b>10,242 → 112,555줄</b>로 크는 동안 주석은 <b>1,620 → 29,545줄</b>로 늘었다.</p>
+
+  <div class="kpis">
+    <div class="kpi hi"><div class="n">29,545</div><div class="l">누적 주석 줄<br>(4/5 대비 <b>18×</b>)</div></div>
+    <div class="kpi"><div class="n">112,555</div><div class="l">코드 줄<br>(주석 제외)</div></div>
+    <div class="kpi"><div class="n">20.8<small>%</small></div><div class="l">주석 비율<br>(~20% 안정)</div></div>
+    <div class="kpi"><div class="n">24.0k<small> : </small>5.6k</div><div class="l">Rust : TS<br>주석 줄</div></div>
+  </div>
+
+  <div class="card">
+    <h2>주차별 누적 주석 줄 <span>X = 주(월요일 기준) · Y = 누적 주석 줄 · 스택 = 언어</span></h2>
+    <div class="legend">
+      <span class="it"><span class="sw" style="background:var(--c-rust)"></span>Rust <b>23,965</b></span>
+      <span class="it"><span class="sw" style="background:var(--c-ts)"></span>TS / TSX <b>5,580</b></span>
+      <span class="it"><span class="ln"></span>총합 <b>29,545</b></span>
+    </div>
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="주차별 누적 주석 줄 수(러스트+TS 스택 영역)" font-family="var(--sans)">
+  <line x1="50" y1="244.0" x2="742" y2="244.0" stroke="var(--grid)" stroke-width="1"/>
+  <text x="44" y="247.5" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">0</text>
+  <line x1="50" y1="170.0" x2="742" y2="170.0" stroke="var(--grid)" stroke-width="1"/>
+  <text x="44" y="173.5" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">10k</text>
+  <line x1="50" y1="96.0" x2="742" y2="96.0" stroke="var(--grid)" stroke-width="1"/>
+  <text x="44" y="99.5" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">20k</text>
+  <line x1="50" y1="22.0" x2="742" y2="22.0" stroke="var(--grid)" stroke-width="1"/>
+  <text x="44" y="25.5" text-anchor="end" font-size="10" fill="var(--muted)" style="font-variant-numeric:tabular-nums">30k</text>
+  <text x="44" y="18.0" text-anchor="end" font-size="9.5" fill="var(--muted)">줄</text>
+  <rect x="159.3" y="22" width="254.9" height="222.0" fill="var(--gapband)"/>
+  <text x="286.7" y="35.0" text-anchor="middle" font-size="9.5" fill="var(--muted)">5월 정체 · 커밋 없음</text>
+  <path d="M 50.0 244.0 L 50.0 232.2 L 86.4 218.8 L 122.8 192.6 L 159.3 168.8 L 195.7 168.8 L 232.1 168.8 L 268.5 168.8 L 304.9 168.8 L 341.4 168.8 L 377.8 168.8 L 414.2 168.8 L 450.6 162.3 L 487.1 147.5 L 523.5 138.4 L 559.9 138.3 L 596.3 132.5 L 632.7 119.6 L 669.2 100.8 L 705.6 71.9 L 742.0 66.7 L 742.0 244.0 Z" fill="var(--c-rust)" fill-opacity="0.9"/>
+  <path d="M 50.0 232.0 L 86.4 218.5 L 122.8 192.3 L 159.3 168.6 L 195.7 168.6 L 232.1 168.6 L 268.5 168.6 L 304.9 168.6 L 341.4 168.6 L 377.8 168.6 L 414.2 168.6 L 450.6 162.1 L 487.1 147.3 L 523.5 136.3 L 559.9 136.2 L 596.3 120.1 L 632.7 94.8 L 669.2 67.9 L 705.6 31.7 L 742.0 25.4 L 742.0 66.7 L 705.6 71.9 L 669.2 100.8 L 632.7 119.6 L 596.3 132.5 L 559.9 138.3 L 523.5 138.4 L 487.1 147.5 L 450.6 162.3 L 414.2 168.8 L 377.8 168.8 L 341.4 168.8 L 304.9 168.8 L 268.5 168.8 L 232.1 168.8 L 195.7 168.8 L 159.3 168.8 L 122.8 192.6 L 86.4 218.8 L 50.0 232.2 Z" fill="var(--c-ts)" fill-opacity="0.9"/>
+  <path d="M 50.0 232.2 L 86.4 218.8 L 122.8 192.6 L 159.3 168.8 L 195.7 168.8 L 232.1 168.8 L 268.5 168.8 L 304.9 168.8 L 341.4 168.8 L 377.8 168.8 L 414.2 168.8 L 450.6 162.3 L 487.1 147.5 L 523.5 138.4 L 559.9 138.3 L 596.3 132.5 L 632.7 119.6 L 669.2 100.8 L 705.6 71.9 L 742.0 66.7" fill="none" stroke="var(--surface)" stroke-width="1.4" stroke-opacity="0.85"/>
+  <path d="M 50.0 232.0 L 86.4 218.5 L 122.8 192.3 L 159.3 168.6 L 195.7 168.6 L 232.1 168.6 L 268.5 168.6 L 304.9 168.6 L 341.4 168.6 L 377.8 168.6 L 414.2 168.6 L 450.6 162.1 L 487.1 147.3 L 523.5 136.3 L 559.9 136.2 L 596.3 120.1 L 632.7 94.8 L 669.2 67.9 L 705.6 31.7 L 742.0 25.4" fill="none" stroke="var(--c-ts-line)" stroke-width="1.6"/>
+  <text x="50.0" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">4/5</text>
+  <text x="159.3" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">4/26</text>
+  <text x="450.6" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">6/21</text>
+  <text x="523.5" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/5</text>
+  <text x="596.3" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">7/19</text>
+  <text x="669.2" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">8/2</text>
+  <text x="742.0" y="259.0" text-anchor="middle" font-size="9.5" fill="var(--muted)" style="font-variant-numeric:tabular-nums">8/16</text>
+  <line x1="596.3" y1="116.1" x2="596.3" y2="90.1" stroke="var(--marker)" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <text x="594.3" y="86.1" text-anchor="middle" font-size="9" font-weight="700" fill="var(--marker)">TS 프론트 유입</text>
+  <circle cx="742.0" cy="25.4" r="3" fill="var(--c-ts-line)"/>
+  <text x="742.0" y="17.4" text-anchor="end" font-size="11" font-weight="800" fill="var(--ink)" paint-order="stroke" stroke="var(--surface)" stroke-width="3" style="font-variant-numeric:tabular-nums">29,545</text>
+</svg>
+    <p class="cap">누적 “주석 전용 줄” (C-style <span style="font-variant-numeric:tabular-nums">// /// //! /* */</span>). 문자열 내부·후행 인라인 주석 제외 — 스냅샷 간 일관 기준. 5월은 커밋이 없어 평탄.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>읽기</h2>
+      <ul class="notes">
+        <li><b>주석이 18배 늘었다</b> — 1,620 → 29,545줄. 하지만 코드도 11배(10k→112k) 함께 커졌으니, 절대량이 아니라 <b>비율</b>로 봐야 한다.</li>
+        <li><b>비율은 ~20%에서 안정</b> — 초기 13.7%에서 4월 말 22%로 오른 뒤 평탄. 볼륨이 폭증해도 비율이 팽창하지 않은 건 <b>주석 간결 규율(#121·#139)</b>이 눌러준 결과로 읽힌다.</li>
+        <li><b>7월 TS 프론트 유입 때 비율이 잠깐 하락(→19.2%)</b> — TS 주석밀도(약 17%)가 Rust(약 22%)보다 낮아, 큰 프론트 코드가 들어오며 평균을 끌어내렸다.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>비율 변곡점 <span>주석 / 코드 / 비율</span></h2>
+      <table>
+        <thead><tr><th>시점</th><th>주석</th><th>코드</th><th>비율</th></tr></thead>
+        <tbody>
+          <tr><td>4/5</td><td>1,620</td><td>10,242</td><td>13.7%</td></tr>
+          <tr class="hl"><td>4/26 ▲</td><td>10,190</td><td>36,190</td><td>22.0%</td></tr>
+          <tr><td>7/19 ▼</td><td>16,740</td><td>70,470</td><td>19.2%</td></tr>
+          <tr class="hl"><td>8/16</td><td>29,545</td><td>112,555</td><td>20.8%</td></tr>
+        </tbody>
+      </table>
+      <p class="cap">▲ 최고 비율 · ▼ TS 유입 직후 저점. Rust 22.1% · TS 16.7%(최종).</p>
+    </div>
+  </div>
+
+  <div class="foot">
+  </div>
+</div>
