@@ -802,6 +802,7 @@ impl FleetRuntime {
                 let report = handle.report_rx.borrow().clone();
                 RobotInput {
                     robot_id: handle.robot_id,
+                    serial_number: handle.serial_number().map(str::to_string),
                     capabilities: handle.capabilities.clone(),
                     available: report.snapshot.is_available(),
                     tripped: report.consecutive_failures >= self.threshold,

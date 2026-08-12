@@ -619,12 +619,13 @@ fn rejection_reason(raw: i32) -> Option<RejectionReason> {
         ProtoRejectionReason::RejectionNoRoute => Some(RejectionReason::NoRoute),
         ProtoRejectionReason::RejectionNoCapableRobot => Some(RejectionReason::NoCapableRobot),
         ProtoRejectionReason::RejectionPositionUnknown => Some(RejectionReason::PositionUnknown),
-        // 작업양식 거부(TASK-064 ④-b-①)는 이 시뮬에 도달할 수 없다 — 오더 시뮬은
-        // 운반만 낸다. 그래도 도착하면 `UNSPECIFIED` 와 같이 다룬다: 거부로는 세되
-        // 분포에는 안 넣는다(모르는 사유에 없는 바를 만들지 않는다).
+        // 작업양식 거부(④-b-①)·로봇 지목 거부(④-b-②)는 이 시뮬에 도달할 수 없다 —
+        // 오더 시뮬은 운반만 낸다. 그래도 도착하면 `UNSPECIFIED` 와 같이 다룬다: 거부로는
+        // 세되 분포에는 안 넣는다(모르는 사유에 없는 바를 만들지 않는다).
         ProtoRejectionReason::RejectionUnspecified
         | ProtoRejectionReason::RejectionUnknownJobTemplate
-        | ProtoRejectionReason::RejectionUnboundTemplateBinding => None,
+        | ProtoRejectionReason::RejectionUnboundTemplateBinding
+        | ProtoRejectionReason::RejectionUnknownRobot => None,
     }
 }
 

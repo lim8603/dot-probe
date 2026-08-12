@@ -196,6 +196,12 @@ pub struct TickReport {
 pub struct RobotInput {
     /// Robot identifier (boundary `Uuid`).
     pub robot_id: Uuid,
+    /// The robot's master-data name (`robot_instances.serial_number`), when the
+    /// fleet knows it. An order names a robot by this — the stable site name —
+    /// not by the ephemeral session [`robot_id`](Self::robot_id), so pinning an
+    /// order to a robot ([`OrderIntent::pinned_robot`]) resolves through here.
+    /// `None` for a robot that connected without one; it simply cannot be pinned.
+    pub serial_number: Option<String>,
     /// The robot's declared capabilities.
     pub capabilities: Capabilities,
     /// Whether the robot can take new work right now (healthy + idle).
@@ -784,6 +790,15 @@ impl FleetCore {
                 }
             }
             let verdict = self.admit(&host_order, inputs);
+            // 주문이 로봇을 지목했으면(이동 주문의 `robot`) 미션이 서는 즉시 그 로봇에
+            // 묶는다 — `mission_robot` 이 첫 배차 때 채워지길 기다리면 그 사이 아무 로봇이나
+            // 이 작업을 가져가 지목이 무의미해진다. 이름(시리얼)을 세션 id 로 해소해 두었다가
+            // 아래에서 선-바인딩한다 (배차 전 핀, TASK-064 ④-b-②). admit 이 미해소 로봇을
+            // 이미 거부하므로, verdict 가 Ok 이고 로봇을 지목했으면 여기서 Some 이다.
+            let pinned = host_order
+                .intent
+                .pinned_robot()
+                .and_then(|serial| Self::resolve_robot(serial, inputs));
             let HostOrder {
                 external_id,
                 intent,
@@ -806,7 +821,15 @@ impl FleetCore {
                 continue;
             }
             match self.submit_order(order, external_id.clone()) {
-                Ok(_) => {
+                Ok(mission_ids) => {
+                    // 선-바인딩: 지목된 로봇을 미션에 미리 묶는다. `entry` 가 이미 차 있으면
+                    // 이후 `confirm_dispatch` 의 `or_insert` 는 무시된다 — 배차가 바인딩을
+                    // 옮기지 않는다(핀은 주문이 정했다).
+                    if let Some(robot_id) = pinned {
+                        for mission_id in &mission_ids {
+                            self.mission_robot.entry(*mission_id).or_insert(robot_id);
+                        }
+                    }
                     self.report_upstream(&external_id, order_id, HostOrderState::Processing, None);
                 }
                 Err(e) => tracing::warn!("order {external_id} could not be taken in: {e}"),
@@ -864,14 +887,22 @@ impl FleetCore {
                     return Err(RejectionReason::NoRoute);
                 }
             }
-            OrderIntent::Move { destination, .. }
-                if world.graph.get_node(world.node_of(destination)).is_none() =>
-            {
-                return Err(RejectionReason::DestinationUnavailable);
+            OrderIntent::Move { destination, robot } => {
+                if world.graph.get_node(world.node_of(destination)).is_none() {
+                    return Err(RejectionReason::DestinationUnavailable);
+                }
+                // 로봇을 지목했는데 그 로봇이 함대에 없으면 거부한다 — 조용히 아무
+                // 로봇에게나 배정하면 지목이 무의미해지고 원장은 다른 로봇을 보낸 채
+                // "지목대로 했다"고 말한다 (#125 침묵 계약 부류). 지목이 없으면
+                // (`None`) 누가 갈지는 우리가 정한다.
+                if let Some(serial) = robot
+                    && Self::resolve_robot(serial, inputs).is_none()
+                {
+                    return Err(RejectionReason::UnknownRobot);
+                }
             }
-            // 이동은 갈 곳이 세계에 있으면 그만이다. 양식·SW 업데이트는 갈 곳을
-            // **주문이 말하지 않으므로**(우리가 고른다) 이 자리에서 물을 것이 없고,
-            // 그 판정은 값을 세울 때 함께 선다(④-b).
+            // 양식·SW 업데이트는 갈 곳을 **주문이 말하지 않으므로**(우리가 고른다) 이
+            // 자리에서 물을 것이 없고, 그 판정은 값을 세울 때 함께 선다(④-b).
             _ => {}
         }
         // One robot must field all of it, not one each: a mission's legs cannot
@@ -1697,6 +1728,8 @@ impl FleetCore {
             self.task_robot.insert(task_uuid, robot_id);
             // First accepted dispatch binds the mission to this robot; later
             // legs follow it (`or_insert` — the binding never moves mid-mission).
+            // The entry may already be set if the order pinned a robot at intake
+            // (배차 전 핀, TASK-064 ④-b-②); `or_insert` respects that binding.
             if let Some(mission_id) = self.mission_of_task(task_uuid) {
                 self.mission_robot.entry(mission_id).or_insert(robot_id);
             }
@@ -1834,6 +1867,19 @@ impl FleetCore {
     fn pinned_robot(&self, task_uuid: Uuid) -> Option<Uuid> {
         let mission_id = self.mission_of_task(task_uuid)?;
         self.mission_robot.get(&mission_id).copied()
+    }
+
+    /// Resolve an order's pinned-robot name (a serial) to the session `Uuid` the
+    /// allocator keys on. `None` if no connected robot carries that serial.
+    ///
+    /// An order names a robot by its stable master-data serial
+    /// ([`RobotInput::serial_number`]), never by the ephemeral session id it
+    /// cannot know — this is where the two meet (배차 전 핀, TASK-064 ④-b-②).
+    fn resolve_robot(serial: &str, inputs: &[RobotInput]) -> Option<Uuid> {
+        inputs
+            .iter()
+            .find(|input| input.serial_number.as_deref() == Some(serial))
+            .map(|input| input.robot_id)
     }
 
     /// Allocate tasks whose mission is already bound to a robot, honouring the
@@ -2061,6 +2107,7 @@ mod tests {
     fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInput {
         RobotInput {
             robot_id,
+            serial_number: None,
             capabilities: nav_caps(),
             available,
             tripped: false,
@@ -2173,6 +2220,7 @@ mod tests {
     ) -> RobotInput {
         RobotInput {
             robot_id,
+            serial_number: None,
             capabilities: nav_caps(),
             available,
             tripped: false,
@@ -2775,6 +2823,118 @@ mod tests {
         assert_eq!(
             refusal(&host, "MES-JT-B"),
             HostRejectionReason::UnboundTemplateBinding
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// Build an input carrying a master-data serial, so an order can pin to it.
+    fn with_serial(mut input: RobotInput, serial: &str) -> RobotInput {
+        input.serial_number = Some(serial.to_owned());
+        input
+    }
+
+    /// The heart of ④-b-②: an order that names a robot binds its mission to that
+    /// robot **at intake** — before any dispatch — and only that robot is offered
+    /// the work, even with another free, capable robot standing by.
+    #[test]
+    fn a_move_order_naming_a_robot_pins_it_before_dispatch() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-MV",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+
+        let named = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let decision = core.begin_tick(&[
+            with_serial(input(named, 0.0, 0.0, true), "AMR-7"),
+            with_serial(input(other, 0.0, 0.0, true), "AMR-9"),
+        ]);
+
+        assert_eq!(core.missions().len(), 1, "the order became one mission");
+        let mission_id = core.missions()[0].id();
+        assert_eq!(
+            core.mission_robot.get(&mission_id),
+            Some(&named),
+            "the mission was pinned to the named robot at intake"
+        );
+        assert_eq!(
+            decision.dispatches.len(),
+            1,
+            "only the named robot is dispatched, not the other free one"
+        );
+        assert_eq!(decision.dispatches[0].robot_id, named);
+    }
+
+    /// The pin is set at intake, not at dispatch: if the named robot is busy, the
+    /// task **waits** rather than diverting to another free robot — and the
+    /// binding stands even though no dispatch has confirmed it.
+    #[test]
+    fn a_move_order_naming_a_busy_robot_waits_rather_than_diverting() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-MV-BUSY",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+
+        let named = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        // The named robot is present (admission passes) but not available; a
+        // second robot is free and capable and must not be handed the work.
+        let decision = core.begin_tick(&[
+            with_serial(input(named, 0.0, 0.0, false), "AMR-7"),
+            with_serial(input(other, 0.0, 0.0, true), "AMR-9"),
+        ]);
+
+        let mission_id = core.missions()[0].id();
+        assert_eq!(
+            core.mission_robot.get(&mission_id),
+            Some(&named),
+            "bound at intake, without any dispatch having confirmed it"
+        );
+        assert!(
+            decision.dispatches.is_empty(),
+            "the work waits for its robot; it is never diverted to another"
+        );
+    }
+
+    /// An order pinning a robot the fleet does not have is refused, not diverted:
+    /// naming a phantom robot must not silently send a different one (#125 침묵
+    /// 계약 부류) — the ledger would then lie about which robot ran.
+    #[test]
+    fn a_move_order_naming_an_unknown_robot_is_refused() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-MV-GHOST",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("GHOST".to_owned()),
+            },
+        ));
+
+        core.begin_tick(&[with_serial(input(Uuid::new_v4(), 0.0, 0.0, true), "AMR-7")]);
+
+        assert_eq!(
+            refusal(&host, "MES-MV-GHOST"),
+            HostRejectionReason::UnknownRobot
         );
         assert!(core.missions().is_empty());
     }

@@ -314,6 +314,11 @@ pub enum HostRejectionReason {
     /// A job template placeholder had no value in the order's bindings. The
     /// template exists; the order under-specified it.
     UnboundTemplateBinding,
+    /// The order pinned a robot the fleet does not have (TASK-064 ④-b-②). An
+    /// order that names a robot ([`OrderIntent::Move`]'s `robot`) is refused, not
+    /// diverted to whoever is free — the upstream's fix is to name a robot that
+    /// is connected, not to re-issue and hope.
+    UnknownRobot,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

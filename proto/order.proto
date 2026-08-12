@@ -60,6 +60,9 @@ enum RejectionReason {
   REJECTION_UNKNOWN_JOB_TEMPLATE = 8;
   // 작업양식의 치환 자리에 template_bindings 값이 없다.
   REJECTION_UNBOUND_TEMPLATE_BINDING = 9;
+  // 주문이 관제가 안 가진 로봇을 지목했다 — 그 시리얼의 로봇이 붙어 있지 않다
+  // (TASK-064 ④-b-②). 지목을 무시하고 아무 로봇에게 배정하지 않는다.
+  REJECTION_UNKNOWN_ROBOT = 10;
 }
 
 // 주문이 원하는 것의 종류 (Master #151).

@@ -168,6 +168,7 @@ impl FleetServer {
                 let snapshot = session.snapshot();
                 RobotInput {
                     robot_id: session.robot_id(),
+                    serial_number: session.serial_number().map(str::to_string),
                     capabilities: session.capabilities().clone(),
                     available: snapshot.is_available(),
                     tripped: session.consecutive_failures() >= threshold,

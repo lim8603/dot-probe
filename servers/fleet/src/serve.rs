@@ -1008,6 +1008,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::PositionUnknown) => ProtoRejectionReason::RejectionPositionUnknown,
         Some(R::UnknownJobTemplate) => ProtoRejectionReason::RejectionUnknownJobTemplate,
         Some(R::UnboundTemplateBinding) => ProtoRejectionReason::RejectionUnboundTemplateBinding,
+        Some(R::UnknownRobot) => ProtoRejectionReason::RejectionUnknownRobot,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32

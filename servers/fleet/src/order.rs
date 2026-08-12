@@ -113,6 +113,11 @@ pub enum RejectionReason {
     UnknownJobTemplate,
     /// A job template placeholder had no value in the order's bindings.
     UnboundTemplateBinding,
+    /// The order pinned a robot the fleet does not have — no connected robot
+    /// carries that serial (TASK-064 ④-b-②). Refused rather than diverted to
+    /// another robot: naming a robot and silently sending a different one would
+    /// make the ledger lie about what ran.
+    UnknownRobot,
 }
 
 impl RejectionReason {
@@ -129,6 +134,7 @@ impl RejectionReason {
             Self::PositionUnknown => "PositionUnknown",
             Self::UnknownJobTemplate => "UnknownJobTemplate",
             Self::UnboundTemplateBinding => "UnboundTemplateBinding",
+            Self::UnknownRobot => "UnknownRobot",
         }
     }
 }
@@ -178,6 +184,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::PositionUnknown => Self::PositionUnknown,
             RejectionReason::UnknownJobTemplate => Self::UnknownJobTemplate,
             RejectionReason::UnboundTemplateBinding => Self::UnboundTemplateBinding,
+            RejectionReason::UnknownRobot => Self::UnknownRobot,
         }
     }
 }
