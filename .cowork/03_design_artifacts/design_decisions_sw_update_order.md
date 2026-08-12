@@ -360,3 +360,39 @@ Solution 이 양식 1건을 `InitFleet` 로 내려주고 → 상위가
 - **SW 업데이트 미션 변환 · 「안전한 곳」** — **④-b-②**. 「안전한 곳」은 운영자 지정 플래그
   (노드·영역) 두 개 따로 — **`service_point`**(정비 주차) · **`muster_point`**(비상 대피, 산업안전
   집결지 표준어). 확정 #153, `Safety`(키프아웃)와 비충돌.
+
+---
+
+## 6. ④-b-② 착수 준비 (#153 실사 — 다음 세션)
+
+> Master #153: ④-b-② 는 **새 세션**에서. 이 절이 착수 지점을 고정한다.
+
+### 6-1. ⚠ 발견 — 「배차 전 로봇 핀」이 미구현
+
+`SoftwareUpdate { release_id, robots }` 는 **지목된 로봇들**을 대상으로 한다. 그런데
+`mission_robot` 바인딩은 [`fleet_core.rs:1701`](../../servers/fleet/src/fleet_core.rs) 에서
+**첫 배차 시점에만** 걸린다(`entry().or_insert`). 즉 지금은 **주문이 지목한 로봇을 미션에
+미리 묶는 경로가 없다** — `allocate_pinned` 은 `mission_robot` 에 **이미 있는 것만** 우선
+배정하고, 없으면 일반 배정(아무 능력 로봇)으로 흐른다. ④-a 의 `OrderIntent::Move { robot }`
+도 **필드만 있고 소비처가 없다**(§1-2 의 *"'110번을 보내라'는 이 경로를 탄다"* 는 서술은
+아직 **미구현**이었다).
+
+**→ ④-b-② 는 단순 미션 변환이 아니라 「배차 전 로봇 핀」이라는 기계를 세우는 슬라이스다.**
+
+### 6-2. 범위 (4)
+
+| | 무엇 | 근거 |
+|---|---|---|
+| 1 | **월드 `service_point` 플래그** — `RouteNode` + `Zone`(IR 계약, serde 기본 false) | 「안전한 곳」은 운영자가 노드·존에 찍는다(#153). `muster_point` 은 비상용이라 이 슬라이스 밖 |
+| 2 | **배차 전 로봇 핀** — 주문이 지목한 로봇(`SoftwareUpdate.robots`·`Move.robot`)을 미션에 선-바인딩 | 6-1 의 구멍 |
+| 3 | **SoftwareUpdate → 미션** — 대상 로봇마다 **가장 가까운 `service_point` 로 핀된 이동**. 도착하면 `current_task.is_none()` 거짓 → 배차 제외(충전과 같은 모양) | ④-a 계약 + §1-1 `charge_assignments` 선례 |
+| 4 | **선택 로직 + 거부** — 최근접 `service_point`(그래프 거리). 없으면 거부(사유 후보 `NoServicePoint`) | |
+
+**④-c**(그 다음) = Fleet→Solution 신호 + 설치 관통(주문 하나로 실제 업데이트).
+
+### 6-3. 착수 시 정할 것 (AI 잠정 의견)
+
+- `service_point` 표현 = **타입 불리언 필드**(`RouteNode`/`Zone`) vs 노드 constraint 문자열 vs
+  ZoneTaxonomy 값 → **불리언 필드**(플래그 · 노드+존 대칭 · `Safety` 와 별개 축).
+- 핀 = `mission_robot` 재사용 vs 별도 pre-pin 맵 → **인테이크에서 미션 생성 시 바인딩**이 자연.
+- N로봇 = **N미션**(Order:Mission 1:N — 로봇마다 독립 주차) vs 1미션 N다리.
