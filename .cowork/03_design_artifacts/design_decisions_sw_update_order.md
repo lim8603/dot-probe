@@ -396,3 +396,35 @@ Solution 이 양식 1건을 `InitFleet` 로 내려주고 → 상위가
   ZoneTaxonomy 값 → **불리언 필드**(플래그 · 노드+존 대칭 · `Safety` 와 별개 축).
 - 핀 = `mission_robot` 재사용 vs 별도 pre-pin 맵 → **인테이크에서 미션 생성 시 바인딩**이 자연.
 - N로봇 = **N미션**(Order:Mission 1:N — 로봇마다 독립 주차) vs 1미션 N다리.
+
+### 6-4. ②a 실행 기록 (#154) — 배차 전 핀 기계, Move.robot 소비처
+
+> Master #154: ④-b-② 를 **②a(핀 기계 + `Move.robot` 소비처) / ②b(service_point + SoftwareUpdate)**
+> 로 나눠 ②a 선착수. 핀은 새 기계라 **가장 짧은 경로**(Move)로 먼저 세워 증명한다.
+
+**실사가 굳힌 것** — 핀은 `mission_robot` 재사용이 맞았다. `begin_tick` 이 이미
+`gather_task_views().partition(|v| self.pinned_robot(v).is_some())` 로 **핀된 작업을 일반
+스케줄러에서 떼어** `allocate_pinned` 에만 준다([`fleet_core.rs:1232`](../../servers/fleet/src/fleet_core.rs)).
+그동안 그 맵은 `confirm_dispatch` 에서만 채워져 **첫 배차 후에만** 존재했다 — 그래서
+「주문이 지목한 로봇」을 미리 묶을 자리가 없었다. **인테이크에서 채우자 배정 코드는 한 줄도
+안 바뀌고** 핀이 선다.
+
+**한 것 (레이어별)**
+
+| 레이어 | 무엇 |
+| --- | --- |
+| fleet 코어 | `RobotInput += serial_number: Option<String>` — 주문은 로봇을 **시리얼**(마스터데이터 조인키)로 지목하고 세션 `Uuid` 는 모른다. `resolve_robot(serial, inputs)` 가 둘을 잇는다 |
+| fleet intake | 주문이 로봇을 지목했으면(`intent.pinned_robot()`) 해소해 두었다가 **`submit_order` 가 미션을 세운 직후** `mission_robot.entry(id).or_insert(uuid)` — 선-바인딩. `confirm_dispatch` 의 `or_insert` 는 이미 찬 칸을 존중(핀은 배차가 옮기지 않는다) |
+| fleet admit | `Move { robot: Some(serial) }` 이 함대에 없는 로봇이면 **거부** — 조용히 다른 로봇에 배정하면 원장이 거짓을 말한다(#125 침묵 계약) |
+| 거부 사유 | `RejectionReason::UnknownRobot` 신설 · 5곳 미러(order.rs enum/name/From · 포트 · proto `REJECTION_UNKNOWN_ROBOT=10` · serve 매핑 · order-sim=도달불가 None) |
+
+**검증** — fleet lib **156**(+3) + serve **196**(+3) · order-sim **55** · 신규 **3**(지목 로봇만
+배차 · busy 면 대기·무분산 · 유령 로봇 거부). clippy 0(base+serve, `--all-targets`) · fmt 0.
+
+**의도적 경계 (「선언 ≠ 효과」 재발 방지)** — **소비처는 세우고 테스트했다**(intake 경로 +
+`allocate_pinned`). 다만 **operator gRPC 전선은 `Move.robot` 을 아직 안 싣는다**(현재 `robot: None`
+고정) — 상위가 로봇을 지목하지 않는다는 ADR-021 원칙 때문. 첫 실생산 생산자는 **②b 의
+SoftwareUpdate**(로봇을 정당하게 지목)다. 전선 노출은 별도 결정으로 남긴다.
+
+**②b 로 넘어가는 것** — `service_point` 월드 플래그 · SoftwareUpdate 의 `robots: Vec` 해소
+(복수) · 최근접 `service_point` 선택 + `NoServicePoint` 거부.

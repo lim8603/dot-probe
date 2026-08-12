@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — TASK-064 ④-b-① Done (#153).** 작업양식 주문이 **엔드투엔드로 펼쳐진다**(Solution InitFleet 인계 → Fleet 레지스트리 + intake `{자리}` 치환 → 미션). 다음 = **④-b-②**(SW 미션 변환 + `service_point` · **배차 전 로봇 핀** = 새 기계, 설계 §6). TASK-169(운반물 보유 잠금) 대기 |
-| 마지막 갱신일 | 2026-08-12 (#153 마무리) |
-| 참조 세션 로그 | session_2026-08-12_001.md (#153) |
+| 활성 Milestone | **MS-005/007/008 병행 — TASK-064 ④-b-②a Done (#154).** **배차 전 로봇 핀 기계** — 주문이 지목한 로봇을 미션 생성 즉시(첫 배차 전) `mission_robot` 에 선-바인딩, 배정 코드 무변경. `Move.robot` 소비처 관통. 다음 = **④-b-②b**(`service_point` + SoftwareUpdate 최근접 핀 이동). TASK-169(운반물 보유 잠금) 대기 |
+| 마지막 갱신일 | 2026-08-12 (#154 — ④-b-②a) |
+| 참조 세션 로그 | session_2026-08-12_002.md (#154) |
 
 ---
 
@@ -26,7 +26,7 @@
 | **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) + 시안 정합·맵 렌더 복원 (#110)** · Live Rewind Done (#119) · **KPI/알람 스트립 Done (#122)** · 잔여 = 오더/미션 다이얼로그(계약 부재) · 복수 라이브(= Solution↔Fleet 라이프사이클, #122 실사) · WebRTC = project_state §이월 B11 | 없음 |
 | **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | MS-008 | **In Progress** — 슬라이스 ①~②-b2 + 시뮬레이션 작업 도메인(ADR-043, #135) Done · 잔여 = 발행 모드 B 확산(**B24-원안** 어휘 통일 동반) · **B21 환경 결함 주입**(예약 편집 표면이 전제를 채웠다) | 없음 |
 | **TASK-160** | **소프트웨어 세 영역 화면 (패키지 · 릴리즈 · 인스턴스 + agent 발견)** | MS-007 | **In Progress — 슬라이스 0 Done (#145)** · 마이그레이션 **0031**(계열 실체화 + **OS 축** — `sw_packages`(계열 신설) → `sw_releases`(옛 표 개명) → `sw_release_artifacts` → `sw_instances` 는 **아티팩트를 가리킨다**) · **0032**(호스트 분류 + `agent_id` 열쇠 + 분류·결속 상호 CHECK). **승인이 이름·분류·개체를 함께 받는다.** 등록이 두 걸음(계열 → 릴리즈), 업로드 폼은 계열 + OS. 다음 = **시안 반영 확인 → 슬라이스 1(원격 조작 REST)**. 상세 = [tasks/TASK-160.md](../../../04_implementation/tasks/TASK-160.md) | 없음 |
-| **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — ①②③ Done · ④-a Done (#151) · ④-b-① Done (#153).** 〔④-b-①〕 **작업양식 펼치기 엔드투엔드** — Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit 전) → 미션. 전 레이어 + `SubmitOrder` 전선(D6). 거부 2값. 신규 테스트 13, 전 게이트 그린. ⚠ **다중프로세스 실기동·Solution skeleton `target` 형식화 이월**(TASK-146). 다음 = **④-b-②** SW 미션 변환 + `service_point`(정비 주차)/`muster_point`(비상 대피) 이름 확정 · **⚠ 배차 전 로봇 핀 미구현**(새 기계 세우는 슬라이스, 설계 §6). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) · [design_decisions_sw_update_order.md §5·§6](../../../03_design_artifacts/design_decisions_sw_update_order.md) | 없음 |
+| **TASK-064** | **`servers/agent` — 대리인(발견 · 코디네이션 · 원격 설치)** | MS-008 | **In Progress — ①②③ · ④-a (#151) · ④-b-① (#153) · ④-b-②a Done (#154).** 〔④-b-②a〕 **배차 전 로봇 핀 기계** — `RobotInput += serial_number` · intake 에서 지목 로봇을 미션 생성 즉시 `mission_robot` 선-바인딩(첫 배차 전) · admit 미해소 지목 → `UnknownRobot` 거부(5곳 미러) · **배정 코드 무변경**(기존 `partition` 이 존중, busy 면 대기·무분산). ⚠ **전선 미탑재**(ADR-021, 첫 생산자는 ②b). 검증 fleet 156/196·order-sim 55·신규 3·clippy·fmt 0. 다음 = **④-b-②b** `service_point` 월드 플래그 + SoftwareUpdate `robots` 해소 + 최근접 핀 이동 + `NoServicePoint`. 〔④-b-①〕 작업양식 펼치기 엔드투엔드. ⚠ 다중프로세스 실기동·skeleton `target` 형식화 이월(TASK-146). 상세 = [tasks/TASK-064.md](../../../04_implementation/tasks/TASK-064.md) · [design §6-4](../../../03_design_artifacts/design_decisions_sw_update_order.md) | 없음 |
 | **TASK-149** | **SW 패키지 서명 발급 도구 + 키 관리 절차** | MS-008 | **In Progress — 도구 Done (#144)** · `solution-sign-package`(keygen/sign/public/verify). 개인키는 파일로만 · 덮어쓰기 거절 · 종료 코드로도 말한다 · 회전은 `OTA_PUBLIC_KEY` 쉼표 목록. 잔여 = **키 보관·교체 운영 절차 문서** | 없음 |
 | **TASK-065** | **OTA 배포 파이프라인 (첫 설치 · 개체 결속)** | MS-008 | **In Progress — 결속 Done (#144)** · 마이그레이션 0030(FK 2 + 최대 한 대 CHECK + 뷰가 시리얼) · `instance_config`→`env` 관통 · 첫 설치는 **사람만** 승인(`install::admit`). 잔여 = 안전 검사 순서 심화 · 무인 재설치 근거(TASK-150 과) | 없음 |
 | ~~TASK-166~~ | ~~로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)~~ | MS-005 | **Done (#148·#150) — ①~④ 전부.** ④ 에서 시안이 ③ 의 로스터 확장을 되돌리게 했다(칩+태그 두 축). 색 규범 조사로 `docs/hmi/` 신설. 브라우저 실측 완료 | 해소 |
@@ -83,12 +83,13 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#153 = TASK-064 ④-b-② (Master: 새 세션에서).** (#153 이 ④-b-① 작업양식 펼치기를 관통하고 이름·사전을 확정했다.)
+**#154 = TASK-064 ④-b-②b.** (#154 가 ②a 배차 전 핀 기계를 `Move.robot` 소비처로 관통 증명했다.)
 
-- **A = TASK-064 ④-b-②** — SW 미션 변환 + 「안전한 곳」. 이름 확정: `service_point`(정비 주차) ·
-  `muster_point`(비상 대피, 산업안전 집결지). ⚠ **핵심 = 배차 전 로봇 핀** — 주문이 지목한 로봇을
-  미션에 미리 묶는 경로가 **없다**(`mission_robot` 은 첫 배차 때만 · `fleet_core.rs:1701`). ④-b-②는
-  단순 변환이 아니라 **새 기계를 세우는 슬라이스**. 착수 지점 = 설계 §6.
+- **A = TASK-064 ④-b-②b** — `service_point` 월드 플래그(`RouteNode.service_point: bool`, serde 기본
+  false) + SoftwareUpdate 의 `robots: Vec` 해소(복수) + 대상 로봇마다 **최근접 `service_point` 로 핀된
+  이동**(`WorldContext::nearest_service_point`, 그래프 거리) + `NoServicePoint` 거부. **핀 기계는 ②a 로
+  검증됨** — ②b 는 그 위에 service_point 선택을 얹는다. 이름 확정: `service_point`(정비 주차) ·
+  `muster_point`(비상 대피, ②b 밖). 착수 지점 = 설계 §6-2·§6-4.
 - **B = TASK-169** 운반물 보유 잠금 · **C = TASK-160 슬라이스 1** 원격 조작 REST.
 
 **시안 열린 항목 0건.**
@@ -101,6 +102,7 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#154 (2026-08-12)**: **TASK-064 ④-b-②a 배차 전 로봇 핀 기계 + `Move.robot` 소비처.** **교훈/부수 1건**: **실사가 설계를 굳혔다** — §6-3 이 잠정으로 「`mission_robot` 재사용 vs 별도 맵」을 열어 뒀는데, `begin_tick` 이 이미 핀된 작업을 `partition` 으로 떼어 `allocate_pinned` 에만 준다는 것을 코드로 확인하니 **재사용이 배정 코드 무변경**을 뜻했다(맵을 인테이크에서 채우기만 하면 됨). ⚠ **의도적 경계 명시** — 소비처는 세우고 테스트했으나 operator 전선은 `Move.robot` 미탑재(ADR-021), 첫 생산자는 ②b. 「선언 ≠ 효과」(메모리 `declared-is-not-effective`) 재발 방지로 이 경계를 세션로그·설계·원장 3곳에 박았다. 커밋 = feat 1 + docs(예정).
 - **#153 (2026-08-12)**: **TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드 — 커밋 5건 푸시.** **교훈 1건**: **설계 서사가 약속한 배선은 실사로 확인한다** — 포트 주석의 *"양식은 InitFleet 이 넘겨준다"* 와 설계 §1-2 의 *"`Move.robot` 핀 경로를 탄다"* 가 **둘 다 미구현**이었다(grep 실사로만 드러남). 우리 옛 문서는 의도(TODO)를 완료처럼 적는다 → 메모리 `declared-is-not-effective` 확장. **부수**: JobTemplate 주문이 gRPC 로 들어오려면 ④-a 가 안 넓힌 `SubmitOrder` 전선(`OrderKind`+필드)을 넓혀야 했다(D6). ⚠ 이월 = 다중프로세스 실기동 · Solution `mission_skeleton` `target` 형식화(TASK-146).
 - **#143 (2026-08-08)**: **TASK-064 슬라이스 ② 완주(a+b) — 커밋 9건.** **교훈 4건**: ① **없음에는 두 종류가 있다** — `peer_port=0`(선언된 부재)은 진행해도 되지만 첫 설치의 미도달에 같은 규칙을 쓰면 안전 정보 0으로 설치가 나간다(KB #48) ② **결정이 닫혔는데 「열려 있다」고 적어 둔 자리가 안 닫히면 다음 세션이 이미 있는 답을 다시 묻는다** — ADR-046 트리거가 8커밋 동안 두 곳에서 열린 채였다(KB #49) ③ **feature 뒤의 코드는 `--workspace` 가 안 본다** — `fleet-serve` 가 하드 컴파일 에러로 3일 죽어 있었고 CI 의 server-edges 목록에 agent 크레이트가 아예 없었다(KB #50) ④ **시험 7건 그린인데 실기동에서만 나온 결함** — 자기가 안 띄운 프로세스에 정지를 받으면 아무 일도 안 하고 `accepted` 를 답했다. 시험이 만든 세계에는 그 조합이 없었다. **Master 질의가 TASK-065 를 열었다** — 첫 설치가 하나하나인 이유는 번호 입력이 아니라 **안전**이다(관제도 아래 축도 그 시점엔 없다).
 - **#141 (2026-08-06)**: **거버넌스 개정 + ADR-046·047 + TASK-159·161 완주 + 기준정보 시안 프롬프트 — 커밋 12건.** **교훈 5건**: ① **애매한 문장은 본문에서 열어 둔다** — *"인스턴스 설치 = 사람"* 을 두 해석 모두 결정으로 적고 각주에 안전판을 뒀는데, 계약은 본문에 있고 읽는 쪽은 본문을 읽는다. 절반이 근거 없는 결정이었다. ② **「선언 ≠ 실물」은 결함 프레임이 아니다**(Master 반복 지적) — 드리프트 / 회귀 / **의도된 선언**으로 갈린다. 셋째는 손대면 안 되고, YAGNI 로 자르면 나중에 못 만들거나 잊는다. ③ **그 사고를 내가 냈다** — #139 마감 R1 하베스트가 이월 백로그 표를 통째로 가져갔고, 첫 진단마저 틀렸다(항목은 처음부터 있었다). 깃 복원 + R1 보호 문구. ④ **낡은 규칙으로 재집계하면 두 번째 오류** — 「해소」 13행 중 7행이 부분이라 순진한 재집계는 대기 7건을 지웠을 것. ⑤ **구조 그림은 대화에 두면 사라진다** — 흐름/결정/스키마로 자리를 갈랐다. **부수**: 「1층 승격」이 기존 「승격」 셋과 겹쳐 **「계열 실체화」**로 개명 · authz 스윕이 **인가 대신 역직렬화를 재고 있었다**(`{}` 본문이 게이트 앞에서 422).
@@ -138,6 +140,7 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| **#154** | 2026-08-12 | **TASK-064 ④-b-②a 배차 전 로봇 핀 기계 + `Move.robot` 소비처** — intake 에서 지목 로봇을 미션 생성 즉시 `mission_robot` 선-바인딩(첫 배차 전) · `RobotInput += serial_number` · `UnknownRobot` 거부(5곳 미러) · **배정 코드 무변경**(기존 partition 이 존중) · ⚠ 전선 미탑재(첫 생산자는 ②b) → [session_2026-08-12_002.md](session_logs/session_2026-08-12_002.md) |
 | **#153** | 2026-08-12 | **TASK-064 ④-b-① 작업양식 펼치기(엔드투엔드)** — Solution InitFleet 인계 → Fleet TemplateRegistry + intake `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장(D6) · 이름 확정(`service_point`/`muster_point`) + 도메인 사전 · ⚠ **배차 전 핀 미구현 발견** → [session_2026-08-12_001.md](session_logs/session_2026-08-12_001.md) |
 | **#152** | 2026-08-11 | **메타/회고 세션(TASK 진행 0)** — AI 결함 회고(184건, 오보고 축 포함) + 코드 주석 증가(762커밋, 29,545줄) 리포트 KO/EN → `.cowork/06_evolution/` → [session_2026-08-11_001.md](session_logs/session_2026-08-11_001.md) |
 | **#151** | 2026-08-10 | **TASK-167 잔여 · TASK-168 · TASK-064 ④-a** — 헬스 프레임 정적 셋 → 리비전 한 칸 · **로봇 층 세 축 분리 + teleop 결선**(`ManualControl` 이 미완이 아니라 **결함**이었다: 사람이 몰아도 `can_dispatch()` 가 참) · **오더가 원하는 것을 담는다**(이동 주문 접수 · `OrderIntent` 포트에 한 벌). ⚠ **같은 실수 3번 — 있는 것부터 안 셌다** · ⚠ **측정이 Master 판단을 흔들었다** → [session_2026-08-10_002.md](session_logs/session_2026-08-10_002.md) |
