@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 (AGT-001~009 · BR-AGT-01~03) |
 | 담당 | Forge |
-| 상태 | **In Progress — ① Done (#142, a+b) · ② Done (#143, a+b)** · 다음 = **③ 두 국면**(`Stage`/`Install` · TASK-149 서명 · TASK-065 개체 결속과 한 몸) |
+| 상태 | **In Progress — ①②③ Done · ④ 오더 축 In Progress.** ④-a `OrderIntent` 4변형 포트 계약 (#151) · **④-b-① 작업양식 펼치기 엔드투엔드 (#153)** · 다음 = ④-b-② SW 미션 변환 + 「안전한 곳」. ④ 상세·기록 = [design_decisions_sw_update_order.md §5](../../03_design_artifacts/design_decisions_sw_update_order.md) |
 | 의존 | TASK-002, TASK-014, TASK-100, **TASK-159 Done** · 실질 선행 = **TASK-149**(서명 발급) |
 | 근거 문서 | **ADR-048**(두 채널·두 국면·대리인) · **ADR-047**(발견·빌드 서명 키) · **ADR-046**(3층·권한 rung) · ADR-041(TLS·mTLS) · INT-006 |
 

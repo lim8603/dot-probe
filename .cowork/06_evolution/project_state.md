@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-167 · TASK-168 Done (#151)** · **TASK-064 ④-a Done (#151)**. 〔TASK-167 종결〕 헬스 프레임이 매 틱 나르던 정적 셋을 빼고 **`host_info_revision` 한 칸**으로 — Solution 은 `degraded_reason` 하나만 읽고 있었다. 리비전 **생산자 하나**(둘이면 프레임과 조회가 다른 말을 한다) · ⚠ **아래 축은 총량 유지**(관리 대상이 부하를 던다 · `GetHostInfo` 통로 없음). 〔TASK-168〕 **8값 중 넷은 아무도 안 만들었고** `ManualControl` 은 **결함**이었다 — teleop 이 이미 도는데 런타임 상태를 안 건드려 **사람이 몰아도 `can_dispatch()` 가 참**. 세 축 분리 + 허용 한 줄 + `NotDispatchable` 이 **축을 이름으로** 말한다 + **teleop 결선**(놓으면 **직전 모드로**). ⚠ **배선이 결함**이었고 **재현 실측**으로 확인. 〔TASK-064 ④-a〕 **오더 = 원하는 것**(Master) → `OrderIntent` 4변형이 **포트에 한 벌**. **이동 주문이 접수된다**(MES 사전 이동이 옛 계약에선 `payload_type is required` 로 튕겼다) · 계획·판정·이름이 종류별 · 전선은 `kind` 기본값=운반이라 **상위 0 변경**. ⚠ **양식 펼치기·SW 미션 변환은 계약만** — ④-b. 검증 = 기본 **2256** + serve **212·55·91** · clippy·fmt 0. |
-| 상태 | **Green** — **TASK-167·168 Done · TASK-064 ④-a Done (#151).** 다음 = **④-b**(작업양식 펼치기 = `InitFleet` 인계 + 스텝 치환 · SW 업데이트 미션 변환 = 안전한 곳 선택) 또는 **TASK-169 운반물 보유 잠금** 또는 **TASK-160 슬라이스 1**. ⚠ **시안 열린 항목 0건**(#151 에 전건 닫힘). ⚠ **`serve` 피처 3종**은 `--workspace` 밖이라 손으로 챙긴다 — 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시에 `[skip ci]`(9/1 리셋 전). |
+| 활성 Task | **TASK-064 ④-b-① Done (#153)** — 작업양식 펼치기 **엔드투엔드**. Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit **전**) → 미션. 전 레이어(proto·포트·코어·serve·Solution·order-sim) + **전선 확장**(`SubmitOrder` JobTemplate, D6 — ④-a 는 포트만 넓혔었다). 거부 2값(`UnknownJobTemplate`·`UnboundTemplateBinding`, 3곳 미러). ⚠ **다중프로세스 실기동 이월**(Postgres+3서버) · **Solution skeleton `target` 형식화 후속**(TASK-146). 검증 fleet **153**/serve **193** · solution **107** · order-sim **55** · 신규 **13** · clippy·fmt 0. 상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md) · [설계 §5](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #151〕 TASK-167·168 Done · ④-a Done(`OrderIntent` 4변형 **포트 계약**). |
+| 상태 | **Green — TASK-064 ④-b-① Done (#153).** 다음 = **④-b-②**(SW 미션 변환 + 「안전한 곳」) — ⚠ **이름 재논의 선행**: 운영자 지정 플래그(노드·영역)인데 **`serviceable`(정비주차) vs 피난소(비상대피)** 로 개념이 갈린다(Master #153 미확정) · `Safety`(키프아웃)와 비충돌 필수. 또는 **TASK-169** · **TASK-160 슬라이스1**. ⚠ **시안 열린 항목 0건**. ⚠ **`serve` 피처 3종** `--workspace` 밖 — 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시 `[skip ci]`(9/1 리셋 전). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-11 (#152 마무리 — 메타/회고 세션) |
+| 마지막 갱신일 | 2026-08-12 (#153 — TASK-064 ④-b-①) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-11_001.md (#152) · 직전 실작업 = session_2026-08-10_002.md (#151) |
+| 참조 세션 로그 | session_2026-08-12_001.md (#153) · 직전 실작업 = 〃 (#151 = session_2026-08-10_002.md) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -119,7 +119,14 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   C1+C2 40%)와 **코드 주석 증가**(762커밋 → 29,545줄 · 비율 ~20% 안정), 각 KO/EN →
   `06_evolution/ai_defect_retrospective_2026-08-11{,_en}.{md,html}` ·
   `code_comment_growth_2026-08-11{,_en}.{md,html}`. **원장·다음 시작점 불변.**
-- **현재:** **#151 — TASK-167 잔여 · TASK-168 · TASK-064 ④-a.**
+- **현재: #153 (2026-08-12) — TASK-064 ④-b-① Done (작업양식 펼치기 엔드투엔드).**
+  Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit 전) → 미션.
+  전 레이어(proto·포트·코어·serve·Solution·order-sim) + **`SubmitOrder` 전선 확장**(D6 — ④-a 는
+  포트만 넓혔었다). 거부 2값(3곳 미러). 신규 테스트 **13**, 전 게이트 그린(fleet 153/193 ·
+  solution 107 · order-sim 55 · clippy·fmt 0). ⚠ **다중프로세스 실기동·Solution skeleton `target`
+  형식화 이월**. 다음 = **④-b-②** — 「안전한 곳」 **이름 재논의**(serviceable/정비주차 vs 피난소).
+  상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md).
+- **#151 — TASK-167 잔여 · TASK-168 · TASK-064 ④-a.**
   〔**헬스 프레임**〕 정적 셋(`core_count`·`memory_total_bytes`·`disk_total_bytes`)이 **매 틱**
   나가는데 Solution 은 `degraded_reason` 하나만 읽고 있었다 → 위 축에서 빼고
   **`host_info_revision` 한 칸**으로. 리비전 **생산자를 하나로**(`hostinfo::revision`) —

@@ -249,3 +249,112 @@ solution · client · e2e 는 **0**이었다.
 - **카나리 플래그** — ADR-048 §7 이 *"플래그 하나"* 로 좁혀 뒀다. 로봇 기준정보 칸이라
   이 축과 독립.
 - **agent 자기 업데이트** — ADR-048 §8. 같은 형태지만 대상이 로봇이 아니다.
+
+---
+
+## 5. ④-b-① 착수 설계 — 작업양식 펼치기 (#153)
+
+> ④-a 가 `OrderIntent::JobTemplate { template_id, bindings }` 를 계약으로 세웠다. 이 절은
+> 그 계약을 **실제로 미션으로 펼치는** 배선을 정한다. **끝까지 관통**(Master #153): Solution 이
+> 양식을 내려주고 → Fleet 이 보유 → planner 가 치환 → 미션이 실제로 돈다.
+
+### 5-1. 실사가 뒤집은 전제 하나
+
+포트 주석(`OrderIntent::JobTemplate`)은 *"양식은 `InitFleet` 이 …… 넘겨준 것이라 새 방향이
+필요 없다"* 고 적었다. **실측하니 그 인계가 구현돼 있지 않다** — `InitFleet` 은 `robot_configs`
+(로스터)만 나르고, 작업양식 레지스트리는 Fleet 어디에도 없다(양식은 Solution DB `0018` 에 산다).
+그래서 「새 방향이 필요 없다」는 여전히 참이되(Solution→Fleet InitFleet 은 **이미 있는 방향**),
+**그 방향에 양식을 실어 보내는 일이 이 슬라이스의 본체**다.
+
+### 5-2. 무엇이 새로 서나
+
+```mermaid
+flowchart LR
+  subgraph SOL["servers/solution"]
+    DB[("job_templates<br/>(migration 0018)")]
+    IC["fleet_client::init_fleet<br/>+ job_templates 실어 보냄 ⚠신규"]
+  end
+  subgraph FL["servers/fleet"]
+    IF["serve::init_fleet<br/>→ TemplateRegistry 구성 ⚠신규"]
+    REG["FleetCore.templates<br/>(world 형제 필드) ⚠신규"]
+    INT["intake_orders<br/>JobTemplate → 펼침 ⚠신규"]
+    ADM["admit (기존 · 스텝을 읽음)"]
+    PLAN["plan_missions (기존 · 무변경)"]
+  end
+  DB --> IC -->|"InitFleet(+templates)"| IF --> REG
+  REG --> INT
+  INT -->|"spec.steps 채움"| ADM --> PLAN
+```
+
+`plan_missions` 와 `admit` 은 **손대지 않는다** — 펼친 결과를 `spec.steps` 에 담으면
+「상위가 불러 준 스텝(발행 모드 B)」과 **같은 경로**로 흐른다. 종류별 분기가 늘지 않는다.
+
+### 5-3. 시퀀스
+
+```mermaid
+sequenceDiagram
+  participant S as Solution
+  participant F as Fleet (core)
+  participant U as Upstream (order-sim/MES)
+  S->>F: InitFleet(robot_configs, job_templates[])
+  F->>F: TemplateRegistry 구성 · set_templates
+  U->>F: OrderIntent::JobTemplate{template_id, bindings}
+  F->>F: templates.expand(id, bindings) → Vec<Step>
+  alt 성공
+    F->>F: host_order.steps 채움 → admit → submit_order → mission
+    F-->>U: Processing
+  else 미지 양식 / 미결속 자리
+    F-->>U: Rejected(UnknownJobTemplate | UnboundTemplateBinding)
+  end
+```
+
+### 5-4. 결정 (AI 판단 — 근거 포함)
+
+| # | 결정 | 왜 |
+|---|---|---|
+| **D1** | **인계는 `InitFleet` 확장** — `InitFleetRequest` 에 `repeated JobTemplateConfig job_templates`. 런타임 갱신(`SyncFleet` scope)은 후속 | 양식은 로스터처럼 **부트스트랩 기준정보**다. `SyncFleet` 는 이미 scope oneof 를 열어 뒀으나(ADR-039) 소비자와 함께 온다 — 이 슬라이스는 InitFleet 로 충분(양식은 자주 안 바뀐다) |
+| **D2** | **양식 모델은 Fleet 이 제 것으로 든다** — `template_id` + 순서 있는 `Vec<TemplateStep{ kind, target }>`. 경계에서 미러(포트가 서버 크레이트에 의존 안 하듯) | Solution 스키마에 직접 결합하지 않는다. proto `StepKind` → 도메인 `StepKind` 매핑은 이미 있다(`host_step_kind`) |
+| **D3** | **치환 자리 = `{name}`** — `target` 안의 `{station}` 을 `bindings["station"]` 로 바꾼다. 자리 없는 양식은 bindings 무시 | ④-a 주석의 *"같은 코스라도 오늘은 STK-01 에서"* 가 이 모양이다. 리터럴 노드/존 id 는 그대로 통과 |
+| **D4** | **펼침은 intake 에서, `host_order.steps` 로** — `admit` **전에** 펼쳐 스텝을 채운다 | `admit` 의 `required_capabilities` 가 스텝을 읽는다(#127 인테이크·배정 한 줄). 펼친 뒤 채우면 `WorkInstruction` 스텝의 능력 판정이 옳게 선다. 이후는 발행 모드 B 와 동일 |
+| **D5** | **거부 사유 2종 신설** — `UnknownJobTemplate`(레지스트리에 없음) · `UnboundTemplateBinding`(자리에 값이 없음). 닫힌 어휘라 포트·proto 에 미러 | 운영자의 다음 수가 다르다(양식 등록 vs 값 보충). `extra_json` 처럼 「요청이 애초에 안 됐다」가 아니라 **원장에 서는 주문의 판정**이라 `INVALID_ARGUMENT` 가 아니라 거부다(양식 id 는 목적지처럼 **없는 것을 가리킬 수 있는 참조**) |
+| **D6** 〔실행 중 발견〕 | **`SubmitOrder` 전선도 넓힌다** — proto `OrderKind += JOB_TEMPLATE` · `SubmitOrderRequest += template_id, map<string,string> template_bindings`. serve 가 이를 `OrderIntent::JobTemplate` 로 짓는다 | ④-a 는 **포트**에 4변형을 세웠지만 **전선(`SubmitOrder`)에는 운반·이동만** 실었다(`OrderKind` 2값). 넓히지 않으면 JobTemplate 주문이 **어떤 gRPC 클라이언트로도 들어올 수 없어** 「끝까지 관통」이 성립 안 한다. order-sim 은 운반만 내므로 무변경(기본값=운반) |
+
+⚠ **D5 파급** — `RejectionReason`(fleet 7값) · `HostRejectionReason`(포트) · proto `order.proto`
+`RejectionReason` 세 곳에 각 2값 추가 + 매핑(+ order-sim 은 「모르는 사유=None」에 묶음 —
+운반만 내므로 도달 불가). 「닫힌 어휘가 세 곳에서 어긋나지 않게」가 이 설계의 유일한 넓은
+변경면이다.
+
+### 5-4a. 실행 기록 (#153) — 관통 완료
+
+**선 것** — proto(`order`·`fleet`, D1·D5·D6) → 포트(사유 2값) → fleet `template.rs`
+(`TemplateRegistry` + `{자리}` 치환 `expand`) · `RejectionReason` 2값 → 코어(`templates` 필드 +
+intake 펼침, admit **전**) → serve(`init_fleet` 레지스트리 구성 + `SetTemplates` 명령 배선 ·
+`SubmitOrder` JobTemplate · `proto_rejection_reason` 2값) → Solution `fleet_client`
+(`job_template_configs` — `mission_skeleton` → proto 스텝, `Primitive`/`PackRef` 매핑) →
+order-sim(운반 전용 빈 필드 · 사유 매핑).
+
+**검증** — fleet lib **153** + serve **193** · solution lib **107** · order-sim serve **55** ·
+신규 테스트 **13**(치환·펼침·거부 단위 8 · 코어 통관 3 · gRPC 전선 2). clippy 워크스페이스 0 +
+serve 엣지 0 · fmt 0.
+
+⚠ **다중 프로세스 실기동 미실시** — 자동 테스트가 각 구간(전달·전선·펼침·미션)을 덮지만,
+`InitFleet(양식)` → 주문 → 미션의 **한 프로세스 관통**은 Postgres + 3서버가 필요해 인프라
+가용 시로 미룬다(#142 크로스OS 이월과 같은 부류).
+
+⚠ **Solution 스키마 한계** — `mission_skeleton` 스텝은 구조만 검증(tracer)이라 `target`/자리
+형식이 미형식화. 지금은 best-effort 로 읽는다. **형식화는 후속**(TASK-146).
+
+### 5-5. 슬라이스 관통 판정
+
+Solution 이 양식 1건을 `InitFleet` 로 내려주고 → 상위가
+`OrderIntent::JobTemplate{ template_id, bindings }` 를 내면 → Fleet 이 그 양식을 **자리 치환하여**
+스텝으로 펼치고 → 미션 하나가 그 스텝대로 계획돼 **실제로 돈다**. 음성 대조: **없는 양식**은
+`UnknownJobTemplate` 로 거부되고 원장에 미션이 서지 않는다. **미결속 자리**는
+`UnboundTemplateBinding`.
+
+### 5-6. 범위 밖 (④-b-①)
+
+- **런타임 양식 갱신**(`SyncFleet` 양식 scope) — D1 후속.
+- **양식 자체의 CRUD·화면** — Solution 마스터(이미 있음). 이 슬라이스는 **읽어 나르기**만.
+- **`bindings` 로 스텝 kind·개수 변경** — 자리 치환은 `target` 값만. 구조가 바뀌는 양식은 별도.
+- **SW 업데이트 미션 변환 · 「안전한 곳」** — **④-b-②**. 「안전한 곳」 이름은 재논의(피난소 vs 정비 주차).
