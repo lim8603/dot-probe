@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
 | 활성 Task | **TASK-064 ④-b-① Done (#153)** — 작업양식 펼치기 **엔드투엔드**. Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit **전**) → 미션. 전 레이어(proto·포트·코어·serve·Solution·order-sim) + **전선 확장**(`SubmitOrder` JobTemplate, D6 — ④-a 는 포트만 넓혔었다). 거부 2값(`UnknownJobTemplate`·`UnboundTemplateBinding`, 3곳 미러). ⚠ **다중프로세스 실기동 이월**(Postgres+3서버) · **Solution skeleton `target` 형식화 후속**(TASK-146). 검증 fleet **153**/serve **193** · solution **107** · order-sim **55** · 신규 **13** · clippy·fmt 0. 상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md) · [설계 §5](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #151〕 TASK-167·168 Done · ④-a Done(`OrderIntent` 4변형 **포트 계약**). |
-| 상태 | **Green — TASK-064 ④-b-① Done (#153).** 다음 = **④-b-②**(SW 미션 변환 + 「안전한 곳」) — ⚠ **이름 재논의 선행**: 운영자 지정 플래그(노드·영역)인데 **`serviceable`(정비주차) vs 피난소(비상대피)** 로 개념이 갈린다(Master #153 미확정) · `Safety`(키프아웃)와 비충돌 필수. 또는 **TASK-169** · **TASK-160 슬라이스1**. ⚠ **시안 열린 항목 0건**. ⚠ **`serve` 피처 3종** `--workspace` 밖 — 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시 `[skip ci]`(9/1 리셋 전). |
+| 상태 | **Green — TASK-064 ④-b-① Done (#153).** 다음 = **④-b-②**(SW 미션 변환 + 「안전한 곳」). **이름 확정(#153)**: 운영자 지정 플래그(노드·영역) 두 개 따로 — **`service_point`**(정비 주차) · **`muster_point`**(비상 대피, 산업안전 집결지 표준어) · `Safety`(키프아웃)와 비충돌. 또는 **TASK-169** · **TASK-160 슬라이스1**. ⚠ **시안 열린 항목 0건**. ⚠ **`serve` 피처 3종** `--workspace` 밖 — 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시 `[skip ci]`(9/1 리셋 전). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -124,8 +124,8 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   전 레이어(proto·포트·코어·serve·Solution·order-sim) + **`SubmitOrder` 전선 확장**(D6 — ④-a 는
   포트만 넓혔었다). 거부 2값(3곳 미러). 신규 테스트 **13**, 전 게이트 그린(fleet 153/193 ·
   solution 107 · order-sim 55 · clippy·fmt 0). ⚠ **다중프로세스 실기동·Solution skeleton `target`
-  형식화 이월**. 다음 = **④-b-②** — 「안전한 곳」 **이름 재논의**(serviceable/정비주차 vs 피난소).
-  상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md).
+  형식화 이월**. 다음 = **④-b-②** — 「안전한 곳」 **이름 확정**: `service_point`(정비 주차) ·
+  `muster_point`(비상 대피). 상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md).
 - **#151 — TASK-167 잔여 · TASK-168 · TASK-064 ④-a.**
   〔**헬스 프레임**〕 정적 셋(`core_count`·`memory_total_bytes`·`disk_total_bytes`)이 **매 틱**
   나가는데 Solution 은 `degraded_reason` 하나만 읽고 있었다 → 위 축에서 빼고

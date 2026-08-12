@@ -66,6 +66,8 @@
 | World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
 | World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
 | Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. **운영 용도축 6종** — work(작업존) / route(통행존) / restricted(금지존) / charge(충전존) / wait(대기존) / safety(안전존) (#099 Master 결정으로 구 제약종류축 대체, `domain_model.md` §ZoneTaxonomy). 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
+| Service Point | 정비 지점 | 운영자가 **레이아웃 노드·존에 지정**하는 「로봇을 정비·소프트웨어 업데이트하러 세워 두는 안전한 자리」 플래그. SW 업데이트 주문이 대상 로봇을 여기로 보내 작업 중 통로를 막지 않게 한다. ⚠ `ZoneTaxonomy::Safety`(=통행 금지 격리, 로봇이 **피해야** 하는 곳)와 **정반대** 개념이라 이름을 구분한다. 아래 「집결지」와도 **독립된 별개 축**. | INT-006 (TASK-064 ④-b-②, #153) |
+| Muster Point | 집결지 | 화재·위험 등 **비상 시 로봇이 대피해 모이는** 지정 자리 — 사람의 피난소·대피 집결지에 대응하는 산업안전 표준 개념(muster/assembly point). 운영자가 **레이아웃 노드·존에 플래그**로 지정. 「정비 지점(`service_point`)」과 독립. `ZoneTaxonomy::Safety`(키프아웃)와 비충돌. | INT-002 (TASK-064 ④-b-②, #153) |
 | Scenario | 시나리오 | World 위에서 "실험 한 번"을 만들기 위한 초기 조건 세트. 로봇 수/타입/초기 위치, 장치 초기 상태. Mission과 분리하여 동일 Scenario에서 다른 Mission을 실험할 수 있다. | INT-002 |
 | Simulation Clock | 시뮬레이션 클럭 | sim_time을 생성·제어하는 결정론적 시간 엔진. Step/tick 기반, pause/resume/step/rate 제공. 모든 이벤트·상태는 wall-time이 아닌 sim_time 기준으로 기록된다. | INT-002 |
 | Determinism Level | 결정론 수준 | 실행의 재현성 수준. Level 0 (Fully Deterministic, Replay 완벽 재현), Level 1 (Semi-Deterministic, External Events 허용·기록), Level 2 (Non-Deterministic, Real-time Only, Live 운영용). | INT-002 |
