@@ -3,6 +3,7 @@ package probe.fleet;
 
 import "common.proto";
 import "solution.proto";
+import "order.proto";
 
 // ── FleetService ────────────────────────────────────────────────────
 // Provider: Fleet Server
@@ -60,6 +61,9 @@ message InitFleetRequest {
   string policy_json = 5;
   probe.solution.EnvironmentProfile profile = 6;
   repeated RobotConfig robot_configs = 7;
+  // 작업양식 — 로스터와 **같은 인계**로 내려온다(새 방향 없음, TASK-064 ④-b-①).
+  // 관제가 JobTemplate 주문을 이 목록의 양식으로 펼친다.
+  repeated JobTemplateConfig job_templates = 8;
 }
 
 message RobotConfig {
@@ -68,6 +72,14 @@ message RobotConfig {
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;
+}
+
+// 작업양식 하나 — id 와 스텝 순서 (TASK-064 ④-b-①). 스텝의 target 은 {자리}를 담을
+// 수 있고, JobTemplate 주문의 template_bindings 가 그것을 채운다. 스텝 타입은
+// OrderService 와 한 어휘를 쓴다(같은 StepKind).
+message JobTemplateConfig {
+  string template_id = 1;
+  repeated probe.order.OrderStep steps = 2;
 }
 
 message InitFleetResponse {

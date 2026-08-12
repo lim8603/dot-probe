@@ -83,6 +83,15 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::RosterOutcome>,
     },
+    /// Install the job templates a `JobTemplate` order expands into (TASK-064
+    /// ④-b-①). Lands from `InitFleet` alongside the roster; a whole-snapshot
+    /// swap.
+    SetTemplates {
+        /// The whole set of templates, not a delta.
+        templates: crate::template::TemplateRegistry,
+        /// Acknowledged once installed.
+        reply: oneshot::Sender<()>,
+    },
     /// Query a snapshot of fleet status.
     Status {
         /// Reply channel.
@@ -518,6 +527,10 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         } => {
             let _ = reply.send(runtime.apply_robot_roster(&owner, roster, hash.as_deref()));
         }
+        ServerCommand::SetTemplates { templates, reply } => {
+            runtime.set_templates(templates);
+            let _ = reply.send(());
+        }
         ServerCommand::Status { reply } => {
             let missions = runtime
                 .missions()
@@ -621,6 +634,7 @@ use probe_proto::fleet::{
     GetRunBundleRequest,
     InitFleetRequest,
     InitFleetResponse,
+    JobTemplateConfig,
     ListRunBundlesRequest,
     ListRunBundlesResponse,
     MissionState as ProtoMissionState,
@@ -805,6 +819,9 @@ impl OrderService for OrderGrpc {
         // 이동만 내리는 주문(MES 사전 이동)이 `payload_type is required` 로 튕겼다.
         let required: &[(&str, &String)] = match req.kind() {
             ProtoOrderKind::Move => &[("dest_zone_id", &req.dest_zone_id)],
+            // 작업양식은 어느 양식인지만 필수다 — 스텝·자리는 양식이 든다
+            // (TASK-064 ④-b-①). template_bindings 는 자리 없는 양식이면 비어도 된다.
+            ProtoOrderKind::JobTemplate => &[("template_id", &req.template_id)],
             // proto3 라 모르는 값도 기본값(운반)으로 온다. 운반이 가장 많이 요구하는
             // 쪽이라 그 낙착이 안전한 방향이다.
             ProtoOrderKind::Transport => &[
@@ -830,6 +847,12 @@ impl OrderService for OrderGrpc {
                 origin: req.source_zone_id,
                 destination: req.dest_zone_id,
                 payload_type: req.payload_type,
+            },
+            // 작업양식 — 스텝은 여기 없다. 관제가 InitFleet 로 받은 양식을
+            // template_bindings 로 펼친다 (intake_orders, TASK-064 ④-b-①).
+            ProtoOrderKind::JobTemplate => probe_host_interface::OrderIntent::JobTemplate {
+                template_id: req.template_id,
+                bindings: req.template_bindings.into_iter().collect(),
             },
         };
 
@@ -983,6 +1006,8 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::NoRoute) => ProtoRejectionReason::RejectionNoRoute,
         Some(R::NoCapableRobot) => ProtoRejectionReason::RejectionNoCapableRobot,
         Some(R::PositionUnknown) => ProtoRejectionReason::RejectionPositionUnknown,
+        Some(R::UnknownJobTemplate) => ProtoRejectionReason::RejectionUnknownJobTemplate,
+        Some(R::UnboundTemplateBinding) => ProtoRejectionReason::RejectionUnboundTemplateBinding,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32
@@ -1036,6 +1061,24 @@ impl FleetGrpc {
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
+
+    /// Deliver the job template snapshot to the tick task (TASK-064 ④-b-①) —
+    /// the same one-path discipline [`sync_robots`](Self::sync_robots) follows.
+    async fn sync_templates(
+        &self,
+        templates: crate::template::TemplateRegistry,
+    ) -> Result<(), Status> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SetTemplates {
+                templates,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
 }
 
 /// Read a wire roster into declarations, refusing anything the catalogue does
@@ -1068,6 +1111,25 @@ fn roster_from_configs(
         });
     }
     Ok(roster)
+}
+
+/// Read wire job templates into a registry (TASK-064 ④-b-①), converting each
+/// step through the **same** path a dictated order step takes ([`order_steps`])
+/// so the fleet and the `OrderService` read one step vocabulary.
+fn templates_from_configs(
+    configs: Vec<JobTemplateConfig>,
+) -> Result<crate::template::TemplateRegistry, Status> {
+    let mut pairs = Vec::with_capacity(configs.len());
+    for config in configs {
+        if config.template_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "job template template_id is required — it is the join key",
+            ));
+        }
+        let steps = order_steps(config.steps)?;
+        pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
+    }
+    Ok(crate::template::TemplateRegistry::from_templates(pairs))
 }
 
 #[tonic::async_trait]
@@ -1179,17 +1241,22 @@ impl FleetService for FleetGrpc {
     ) -> Result<Response<InitFleetResponse>, Status> {
         let req = request.into_inner();
         let roster = roster_from_configs(req.robot_configs)?;
+        // 작업양식도 로스터와 **같은 인계**로 온다 — 새 방향 없음 (TASK-064 ④-b-①).
+        let templates = templates_from_configs(req.job_templates)?;
+        let template_count = templates.len();
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
         let outcome = self
             .sync_robots(req.solution_id.clone(), roster, None)
             .await?;
+        self.sync_templates(templates).await?;
 
         tracing::info!(
             solution = %req.solution_id,
             applied = outcome.reached,
-            "InitFleet declared robots"
+            templates = template_count,
+            "InitFleet declared robots and job templates"
         );
         Ok(Response::new(InitFleetResponse {
             envelope: None,
@@ -1872,6 +1939,71 @@ mod order_stream_tests {
         // second frame ready immediately.
         let more = tokio::time::timeout(std::time::Duration::from_millis(50), stream.next()).await;
         assert!(more.is_err(), "the other order must not be on this stream");
+    }
+
+    /// The gRPC wire for a `JobTemplate` order (TASK-064 ④-b-①): kind +
+    /// `template_id` + bindings parse into the `JobTemplate` intent the fleet
+    /// expands at intake. The transport fields are empty and irrelevant.
+    #[tokio::test]
+    async fn a_job_template_submit_order_parses_into_the_job_template_intent() {
+        let (host, service) = service();
+        let mut template_bindings = std::collections::HashMap::new();
+        template_bindings.insert("station".to_owned(), "STK-01".to_owned());
+        service
+            .submit_order(Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::JobTemplate as i32,
+                source_zone_id: String::new(),
+                dest_zone_id: String::new(),
+                payload_type: String::new(),
+                priority: 0,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: "JT-01".to_owned(),
+                template_bindings,
+            }))
+            .await
+            .expect("a job template order is accepted");
+
+        let mut port = host.clone();
+        let orders = port.poll_orders().expect("poll");
+        assert_eq!(orders.len(), 1);
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("station".to_owned(), "STK-01".to_owned());
+        assert_eq!(
+            orders[0].intent,
+            probe_host_interface::OrderIntent::JobTemplate {
+                template_id: "JT-01".to_owned(),
+                bindings: expected,
+            }
+        );
+    }
+
+    /// A `JobTemplate` order that does not say **which** course is refused at the
+    /// wire (`INVALID_ARGUMENT`) — it never becomes an order.
+    #[tokio::test]
+    async fn a_job_template_submit_order_needs_a_template_id() {
+        let (_host, service) = service();
+        let status = service
+            .submit_order(Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::JobTemplate as i32,
+                source_zone_id: String::new(),
+                dest_zone_id: String::new(),
+                payload_type: String::new(),
+                priority: 0,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: String::new(),
+                template_bindings: std::collections::HashMap::new(),
+            }))
+            .await;
+        assert_eq!(
+            status.expect_err("empty template_id is invalid").code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     /// The missions an order became travel with its status (이월 B25).

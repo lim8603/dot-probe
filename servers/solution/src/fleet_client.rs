@@ -20,9 +20,10 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, RobotConfig, RobotRoster, SyncFleetRequest,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, RobotConfig, RobotRoster, SyncFleetRequest,
     sync_fleet_request::Snapshot,
 };
+use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -219,6 +220,8 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         return Ok(Some(0));
     };
     let declared = robot_configs.len();
+    // 작업양식도 로스터와 **같은 인계**로 내려보낸다 — 새 방향 없음 (TASK-064 ④-b-①).
+    let job_templates = job_template_configs(pool).await?;
 
     connect(&endpoint)
         .await?
@@ -230,11 +233,74 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
             policy_json: String::new(),
             profile: 0,
             robot_configs,
+            job_templates,
         })
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
 
     Ok(Some(declared))
+}
+
+/// The reusable job templates the fleet expands a `JobTemplate` order into
+/// (TASK-064 ④-b-①), delivered with the roster at `InitFleet`.
+///
+/// `mission_skeleton` steps map to order steps: a `Primitive` by its VDA5050
+/// action (the same words `ordersim_client` reads), a `PackRef` to a
+/// work-instruction step. Each step's `target` — a node id or a `{placeholder}`
+/// the order fills — rides through unchanged; the Fleet substitutes the order's
+/// bindings.
+///
+/// ⚠ The skeleton is validated for structure only (tracer scope, `job_templates`
+/// entity), so a step's `target` is read best-effort here. Formalizing the
+/// skeleton's target/placeholder shape is a follow-up (TASK-146).
+async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, String> {
+    let rows: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT id, mission_skeleton FROM job_templates ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("could not read job templates: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, skeleton)| JobTemplateConfig {
+            template_id: id.to_string(),
+            steps: skeleton_steps(&skeleton),
+        })
+        .collect())
+}
+
+/// Map one `mission_skeleton` JSONB array to order steps. A step whose `kind`
+/// we cannot read is skipped, not delivered as a silent `Move`.
+fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
+    let Some(steps) = skeleton.as_array() else {
+        return Vec::new();
+    };
+    steps
+        .iter()
+        .filter_map(|step| {
+            let obj = step.as_object()?;
+            let kind = match obj.get("kind").and_then(Value::as_str)? {
+                // A pack reference is executed as a work instruction at its target.
+                "PackRef" => StepKind::StepWorkInstruction,
+                "Primitive" => match obj.get("action").and_then(Value::as_str) {
+                    Some("pick") => StepKind::StepPick,
+                    Some("drop") => StepKind::StepDrop,
+                    Some("work_instruction") => StepKind::StepWorkInstruction,
+                    // Arriving is the step — anything else is a move to the target.
+                    _ => StepKind::StepMove,
+                },
+                _ => return None,
+            };
+            let target = obj
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            Some(OrderStep {
+                kind: kind as i32,
+                target,
+            })
+        })
+        .collect()
 }
 
 /// What one `SyncFleet` did, for the operator who asked for it.
@@ -394,6 +460,39 @@ mod tests {
     fn a_count_row_names_no_unit() {
         let a = serde_json::json!([{ "model_id": "m-1", "count": 3 }]);
         assert!(assigned_serials(&a).is_empty());
+    }
+
+    /// A `mission_skeleton` maps to order steps (TASK-064 ④-b-①): a `Primitive`
+    /// by its VDA5050 action, a `PackRef` to a work instruction, each at its
+    /// target. The `{placeholder}` targets ride through — the Fleet fills them.
+    #[test]
+    fn a_skeleton_maps_to_order_steps() {
+        let skeleton = serde_json::json!([
+            { "kind": "Primitive", "action": "move", "target": "{station}" },
+            { "kind": "Primitive", "action": "pick", "target": "{station}" },
+            { "kind": "PackRef", "pack_id": "8d6f…", "target": "N-DOCK" },
+        ]);
+        let steps = skeleton_steps(&skeleton);
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0].kind, StepKind::StepMove as i32);
+        assert_eq!(steps[0].target, "{station}");
+        assert_eq!(steps[1].kind, StepKind::StepPick as i32);
+        assert_eq!(steps[2].kind, StepKind::StepWorkInstruction as i32);
+        assert_eq!(steps[2].target, "N-DOCK");
+    }
+
+    /// A step whose kind we cannot read is skipped, never delivered as a silent
+    /// `Move` that would drive a robot somewhere the template never named.
+    #[test]
+    fn an_unreadable_skeleton_step_is_skipped() {
+        let skeleton = serde_json::json!([
+            { "kind": "Primitive", "action": "move", "target": "A" },
+            { "kind": "Mystery" },
+            "not even an object",
+        ]);
+        let steps = skeleton_steps(&skeleton);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].target, "A");
     }
 
     /// The same unit assigned twice is one declaration, not two.

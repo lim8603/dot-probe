@@ -109,6 +109,10 @@ pub enum RejectionReason {
     NoCapableRobot,
     /// Robots exist, but not one of them knows where it is.
     PositionUnknown,
+    /// The order named a job template the fleet does not hold (TASK-064 ④-b-①).
+    UnknownJobTemplate,
+    /// A job template placeholder had no value in the order's bindings.
+    UnboundTemplateBinding,
 }
 
 impl RejectionReason {
@@ -123,6 +127,8 @@ impl RejectionReason {
             Self::NoRoute => "NoRoute",
             Self::NoCapableRobot => "NoCapableRobot",
             Self::PositionUnknown => "PositionUnknown",
+            Self::UnknownJobTemplate => "UnknownJobTemplate",
+            Self::UnboundTemplateBinding => "UnboundTemplateBinding",
         }
     }
 }
@@ -170,6 +176,8 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::NoRoute => Self::NoRoute,
             RejectionReason::NoCapableRobot => Self::NoCapableRobot,
             RejectionReason::PositionUnknown => Self::PositionUnknown,
+            RejectionReason::UnknownJobTemplate => Self::UnknownJobTemplate,
+            RejectionReason::UnboundTemplateBinding => Self::UnboundTemplateBinding,
         }
     }
 }

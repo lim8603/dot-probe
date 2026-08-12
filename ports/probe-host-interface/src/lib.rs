@@ -307,6 +307,13 @@ pub enum HostRejectionReason {
     NoCapableRobot,
     /// Robots exist, but not one of them knows where it is.
     PositionUnknown,
+    /// The order named a job template the fleet does not hold (TASK-064 ④-b-①).
+    /// The upstream's fix differs from a bad binding's: register the template,
+    /// not supply a value — so it counts as its own reason.
+    UnknownJobTemplate,
+    /// A job template placeholder had no value in the order's bindings. The
+    /// template exists; the order under-specified it.
+    UnboundTemplateBinding,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

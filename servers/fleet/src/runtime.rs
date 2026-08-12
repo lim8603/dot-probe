@@ -488,6 +488,23 @@ impl FleetRuntime {
         self
     }
 
+    /// Configure the job templates a `JobTemplate` order expands into (TASK-064
+    /// ④-b-①). Builder form for wiring; the in-place [`set_templates`] is what
+    /// `InitFleet` reaches through the tick task.
+    ///
+    /// [`set_templates`]: Self::set_templates
+    #[must_use]
+    pub fn with_templates(mut self, templates: crate::template::TemplateRegistry) -> Self {
+        self.core.set_templates(templates);
+        self
+    }
+
+    /// Install the job template snapshot in place — the tick task's
+    /// `SetTemplates` handler calls this (TASK-064 ④-b-①).
+    pub fn set_templates(&mut self, templates: crate::template::TemplateRegistry) {
+        self.core.set_templates(templates);
+    }
+
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {

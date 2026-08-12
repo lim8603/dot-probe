@@ -43,6 +43,7 @@ pub mod session;
 pub mod snapshot;
 pub mod supervisor;
 pub mod task;
+pub mod template;
 pub mod wire;
 #[cfg(feature = "serve")]
 pub mod ws_auth;
@@ -64,3 +65,4 @@ pub use session::RobotSession;
 pub use snapshot::RobotSnapshot;
 pub use supervisor::{DEFAULT_CIRCUIT_BREAKER_THRESHOLD, RobotSupervisor};
 pub use task::{Task, TaskDag, TaskState};
+pub use template::{JobTemplate, TemplateError, TemplateRegistry};

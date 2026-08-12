@@ -38,6 +38,7 @@ use crate::order::{
 };
 use crate::order_manager::{OrderManager, OrderRecord, PortMap, plan_missions};
 use crate::task::{Task, TaskState};
+use crate::template::{TemplateError, TemplateRegistry};
 
 /// Default Fleet tick period — 5 Hz (ADR-015 §1).
 pub const DEFAULT_TICK_DT_MS: u64 = 200;
@@ -335,6 +336,10 @@ pub struct FleetCore {
     mission_robot: HashMap<MissionId, Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
+    /// Job templates a `JobTemplate` order expands into (TASK-064 ④-b-①).
+    /// Delivered at `InitFleet` alongside the roster; empty until then, so a
+    /// `JobTemplate` order arriving before delivery is refused, not misplanned.
+    templates: TemplateRegistry,
     /// Live-order intake guard (ADR-034 `QueueOverflow`) — see
     /// [`DEFAULT_MAX_LIVE_ORDERS`].
     max_live_orders: usize,
@@ -377,6 +382,7 @@ impl FleetCore {
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             orders: OrderManager::new(),
+            templates: TemplateRegistry::new(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
         }
@@ -422,6 +428,13 @@ impl FleetCore {
     /// may name a port. See [`set_world`](Self::set_world).
     pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
         self.world = Some(WorldContext::with_ports(graph, zones, ports));
+    }
+
+    /// Install the job templates a `JobTemplate` order expands into (TASK-064
+    /// ④-b-①). Delivered at `InitFleet` alongside the roster; a whole-snapshot
+    /// swap, the same discipline the roster follows.
+    pub fn set_templates(&mut self, templates: TemplateRegistry) {
+        self.templates = templates;
     }
 
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
@@ -736,7 +749,40 @@ impl FleetCore {
                 }
             }
         };
-        for host_order in polled {
+        for mut host_order in polled {
+            // 작업양식은 스텝이 주문 밖(양식)에 있다 — admit·계획 **전에** 펼쳐 스텝을
+            // 채운다. 채우고 나면 admit 의 능력 판정이 스텝을 읽고(#127), 이후는 상위가
+            // 스텝을 불러 준 것(발행 모드 B)과 같은 길이다. 없는 양식/미결속 자리는
+            // 거부로 닫힌다 — 조용히 빈 계획으로 흐르지 않는다 (TASK-064 ④-b-①).
+            let expansion = match &host_order.intent {
+                OrderIntent::JobTemplate {
+                    template_id,
+                    bindings,
+                } => Some(self.templates.expand(template_id, bindings)),
+                _ => None,
+            };
+            if let Some(result) = expansion {
+                match result {
+                    Ok(steps) => host_order.steps = steps,
+                    Err(err) => {
+                        let reason = match err {
+                            TemplateError::Unknown => RejectionReason::UnknownJobTemplate,
+                            TemplateError::Unbound { .. } => {
+                                RejectionReason::UnboundTemplateBinding
+                            }
+                        };
+                        let spec = OrderSpec::from_intent(host_order.intent.clone())
+                            .with_priority(host_order.priority)
+                            .with_extra_json(host_order.extra_json.clone());
+                        self.refuse_order(
+                            Order::new(source, spec),
+                            &host_order.external_id,
+                            reason,
+                        );
+                        continue;
+                    }
+                }
+            }
             let verdict = self.admit(&host_order, inputs);
             let HostOrder {
                 external_id,
@@ -2619,6 +2665,117 @@ mod tests {
         // Never received: the fleet did not take ownership, so saying it did
         // would put a phantom arrival on the operator's timeline.
         assert!(!names.contains(&"OrderReceived"));
+        assert!(core.missions().is_empty());
+    }
+
+    // ── 작업양식 펼치기 (TASK-064 ④-b-①) ──────────────────────────────
+
+    /// The whole slice through the core: a delivered template, then a
+    /// `JobTemplate` order expands into a mission whose steps are the template's
+    /// — with the order's binding substituted into the first leg's `{waypoint}`.
+    #[test]
+    fn a_job_template_order_expands_into_a_mission() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        // 「이 코스로 해줘」 — 첫 다리는 {waypoint} 자리, 둘째는 리터럴 B.
+        core.set_templates(crate::template::TemplateRegistry::from_templates([(
+            "JT-01".to_owned(),
+            crate::template::JobTemplate::new(vec![
+                HostOrderStep::new(HostStepKind::Move, "{waypoint}"),
+                HostOrderStep::new(HostStepKind::Move, "B"),
+            ]),
+        )]));
+
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("waypoint".to_owned(), "A".to_owned());
+        host.submit(HostOrder::from_intent(
+            "MES-JT",
+            OrderIntent::JobTemplate {
+                template_id: "JT-01".to_owned(),
+                bindings,
+            },
+        ));
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(core.orders().len(), 1);
+        assert_eq!(core.orders()[0].order().state(), OrderState::Processing);
+        assert_eq!(core.missions().len(), 1, "the order became one mission");
+        let plan: Vec<(&str, Option<&str>)> = core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .map(|t| (t.task_type(), t.target()))
+            .collect();
+        assert_eq!(
+            plan,
+            vec![("navigate", Some("A")), ("navigate", Some("B"))],
+            "the {{waypoint}} leg resolved to A, then the literal B"
+        );
+    }
+
+    /// A `JobTemplate` order for a template the fleet was never handed is
+    /// refused as `UnknownJobTemplate` — not planned as an empty mission.
+    #[test]
+    fn a_job_template_order_for_an_unheld_template_is_refused() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-JT-U",
+            OrderIntent::JobTemplate {
+                template_id: "NOPE".to_owned(),
+                bindings: std::collections::BTreeMap::new(),
+            },
+        ));
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(
+            refusal(&host, "MES-JT-U"),
+            HostRejectionReason::UnknownJobTemplate
+        );
+        assert!(core.missions().is_empty());
+        let names = event_names(&core);
+        assert!(names.contains(&"OrderRejected"), "got {names:?}");
+        assert!(!names.contains(&"OrderReceived"));
+    }
+
+    /// A template placeholder the order did not fill is refused as
+    /// `UnboundTemplateBinding` — the fleet must not route to a literal `{name}`.
+    #[test]
+    fn a_job_template_order_missing_a_binding_is_refused() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.set_templates(crate::template::TemplateRegistry::from_templates([(
+            "JT-02".to_owned(),
+            crate::template::JobTemplate::new(vec![HostOrderStep::new(
+                HostStepKind::Move,
+                "{station}",
+            )]),
+        )]));
+        host.submit(HostOrder::from_intent(
+            "MES-JT-B",
+            OrderIntent::JobTemplate {
+                template_id: "JT-02".to_owned(),
+                bindings: std::collections::BTreeMap::new(),
+            },
+        ));
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(
+            refusal(&host, "MES-JT-B"),
+            HostRejectionReason::UnboundTemplateBinding
+        );
         assert!(core.missions().is_empty());
     }
 
