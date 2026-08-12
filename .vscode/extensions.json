@@ -9,11 +9,18 @@
   // for every diagram, and VSCode's built-in preview does not render it — ADRs
   // full of `graph TB` show up as code blocks. GitHub's web view renders them
   // natively, so this is the gap for anyone reading in the editor.
+  // proto3 (#153): proto/*.proto (common, solution, fleet, agent, order,
+  // ordersim, simulation, managed_sw) are the tonic-build gRPC contract source.
+  // Without this they open as plaintext — no highlighting, no go-to-definition.
+  // even-better-toml (#153): rust-analyzer covers Rust source but not TOML.
+  // This adds Cargo.toml / rust-toolchain.toml schema validation and formatting.
   "recommendations": [
     "rust-lang.rust-analyzer",
     "ms-playwright.playwright",
     "docker.docker",
     "anthropic.claude-code",
-    "bierner.markdown-mermaid"
+    "bierner.markdown-mermaid",
+    "zxh404.vscode-proto3",
+    "tamasfe.even-better-toml"
   ]
 }
