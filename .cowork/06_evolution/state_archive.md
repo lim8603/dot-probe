@@ -2451,3 +2451,38 @@ ADR-046 의 3층이 그대로 탭 셋이 됐고, 셸이 **탭을 건너 살아�
   [design_decisions_robot_state_axes.md](../03_design_artifacts/design_decisions_robot_state_axes.md).
 
 ---
+
+## 이관분 (#154 마무리 하베스트, 2026-08-12)
+
+> R1 하베스트 — `project_state.md` 현재 작업 스트림에서 최근 3세션(#154·#153·#152) 초과분(#151)
+> 원문 이관. ⚠ **이월 백로그 표는 하베스트 대상이 아니다**(#141 재발방지).
+
+### project_state 현재 작업 스트림 — #151 원문
+
+- **#151 — TASK-167 잔여 · TASK-168 · TASK-064 ④-a.**
+  〔**헬스 프레임**〕 정적 셋(`core_count`·`memory_total_bytes`·`disk_total_bytes`)이 **매 틱**
+  나가는데 Solution 은 `degraded_reason` 하나만 읽고 있었다 → 위 축에서 빼고
+  **`host_info_revision` 한 칸**으로. 리비전 **생산자를 하나로**(`hostinfo::revision`) —
+  둘이면 프레임은 *"안 바뀌었다"* 하고 조회는 다른 값을 준다. ⚠ **아래 축은 총량 유지**
+  (관리 대상은 이 숫자로 부하를 덜고 `GetHostInfo` 통로가 없다). **TASK-167 종결.**
+  〔**TASK-168 로봇 층**〕 실사가 진단보다 컸다 — **8값 중 넷은 아무도 안 만들었고**, 그중
+  `ManualControl` 은 **미완이 아니라 결함**이었다: teleop 이 ADR-018 hold-to-run 으로 이미
+  도는데 런타임 상태를 안 건드려 **사람이 몰고 있어도 `can_dispatch()` 가 참**이었다.
+  옛 전이표의 「어디서든」 예외 3줄이 그 증거(= 이상 둘 + 모드 하나). 세 축 분리 + **허용
+  한 줄** + `NotDispatchable` 이 **축을 이름으로** 말한다 + **teleop 결선**(놓으면 **직전
+  모드로** — 무턱대고 자동이면 정비 중인 기계가 조이스틱 한 번에 자동이 된다).
+  ⚠ **배선이 결함이었다** — 도메인도 teleop 도 멀쩡했고 둘 사이에 선이 없었다.
+  **재현 실측**(선을 끊으니 끝단 테스트 FAILED → 되돌리자 통과, diff 0).
+  〔**TASK-064 ④-a 오더 축**〕 **오더 = 원하는 것**(Master) → `OrderIntent` 4변형이
+  **포트에 한 벌**. **이동 주문이 실제로 접수된다** — MES 사전 이동(*"20초 뒤 물건 나오니
+  미리 이동해 있어"*)이 옛 계약에선 `payload_type is required` 로 튕겼다. 계획·판정·이름이
+  **종류별로** 갈렸고, 미션 `source` 가 `intent` 를 통째로 들어 **무슨 주문이었는지**까지 남는다.
+  전선은 `kind` 기본값이 운반이라 **상위 시스템 0 변경**.
+  ⚠ **같은 실수 3번** — 보류 맵(미션이 이미 한다) · 안전한 곳(오더 칸으로 물음) · 작업양식
+  (조회로 풀려 함, **`InitFleet` 이 이미 기준정보를 넘긴다**). 메모리에 있는 교훈에 또 걸렸다.
+  ⚠ **측정이 Master 판단을 흔들었다** — 「146곳」은 order-sim 자기 타입이었고 실제 소비처는
+  **5파일 한 크레이트**. **파일별로 쪼개기 전엔 합계를 보고하지 않는다.**
+  검증 = 기본 **2256** + serve **212·55·91** · clippy·fmt 0. 커밋 **6건**.
+  상세 = [tasks/TASK-168.md](../04_implementation/tasks/TASK-168.md) ·
+  [design_decisions_robot_layer_axes.md](../03_design_artifacts/design_decisions_robot_layer_axes.md) ·
+  [design_decisions_sw_update_order.md](../03_design_artifacts/design_decisions_sw_update_order.md).
