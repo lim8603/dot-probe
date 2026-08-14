@@ -464,6 +464,111 @@ order-sim **55** · clippy 0(base+serve `--all-targets`) · fmt 0.
 안 닫혀 로봇이 **무기한 주차**(sim 관통 시 정상 — ④-c 가 닫을 때까지 대기). **다중프로세스
 실기동 미실시**(②a·#153 과 같은 부류, 인프라 가용 시).
 
-**②c 로 넘어가는 것** — Fleet→Solution 신호(FleetSignalService, ADR-048 §B-2) + 설치 관통
+**④-c 로 넘어가는 것** — Fleet→Solution 신호(FleetSignalService, ADR-048 §B-2) + 설치 관통
 (주문 하나로 실제 업데이트) + hold task 완료 배선. `muster_point`(비상 대피)·Zone.service_point 는
 별도 트리거.
+
+---
+
+## 7. ④-c 착수 설계 (#155 실사 — 다음 슬라이스)
+
+> ADR-048 §B-2 채택안: **Solution 단독**(관제는 안전을 만들고 **신호만 넘긴다**). ⚠ **Fleet →
+> Solution 이라는 새 방향의 형태는 미정** — ADR-048 §Consequences 가 *"형태는 미정(TASK-064
+> 착수 시)"* 로 남겼다. 이 절이 그 형태를 정하고 착수 지점을 고정한다.
+
+### 7-1. 실사 — 집이 이미 든 것과 없는 것
+
+| | 있나 | 근거 |
+| --- | --- | --- |
+| 안전한 곳 주차 + hold (채널 1 「보내고 붙잡는다」) | ✅ **②b** | hold task 가 로봇을 붙든다 |
+| agent 설치 파이프라인(`Stage`→`Install`→`Alive`) | ✅ **③ (#144)** | `agent.proto` 4 RPC · agent 측 `install`/`stage` · Solution `ReleaseDelivery`(바이트 당김). 실기동 관통(4프로세스) |
+| Solution 인바운드 gRPC(47420, mTLS) | ✅ **②-b·③-a** | `AgentReportingService` + `ReleaseDeliveryService`. **agent 를 위한 표면**이다 |
+| 설치본 ↔ 그 호스트 agent 잇는 줄 | ✅ **TASK-065/160** | `sw_instances.agent_id`·`agent_instance_id`. `sw_operations` 가 이 줄로 Control 을 건다 |
+| **Fleet → Solution 방향** | ⛔ **없다** | 지금은 `Solution → Fleet`(`fleet_client`, InitFleet)만. Fleet 은 Solution 의 gRPC **클라이언트가 아니다** |
+| **신호 → 설치 트리거** | ⛔ **없다** | 설치를 실제로 **거는**(agent.Install 을 호출하는) 생산 코디네이터가 없다 — #144 실기동은 example 바이너리였다 |
+| **설치 완료 → hold 닫힘** | ⛔ **없다** | hold task 를 완료시키는 주체가 없다(②b 경계) |
+
+### 7-2. 구조 — 한 주문이 실제 업데이트가 되기까지
+
+```mermaid
+sequenceDiagram
+    participant U as Upstream/관제
+    participant F as Fleet
+    participant S as Solution
+    participant A as agent (그 로봇 호스트)
+    U->>F: SoftwareUpdate{release, robots}
+    Note over F: ②b — 로봇마다 최근접 service_point 로 핀·주차·hold
+    F->>F: hold task 배차(로봇 도착·안전 확보)
+    rect rgb(255,243,224)
+    F->>S: ① Signal{robot serial, release, parked}  ⚠새 방향
+    end
+    Note over S: 설치본·agent 조회(sw_instances.agent_id)
+    S->>A: ② Stage(release)  (③ 파이프라인)
+    S->>A: ② Install(manifest)  (안전 AND — 아래 축 QuerySafety)
+    A-->>S: InstallProgress … Alive
+    rect rgb(232,245,233)
+    S->>F: ③ Done{robot, release}  ⚠되돌아오는 방향
+    end
+    F->>F: hold task 완료 → 미션 닫힘 → 로봇 배차 풀 복귀
+```
+
+**주황·초록 = 이 리포에 없는 두 방향.** 나머지는 ③ 파이프라인에 얹는다.
+
+### 7-3. 하위 슬라이싱 (AI 제안 — ④-c 가 한 세션 크기가 아니다)
+
+| | 무엇 | 관통 판정 |
+| --- | --- | --- |
+| **④-c-①** | **Fleet→Solution 신호**(새 방향 tracer) — Fleet 이 hold 시작 시 Solution 에 신호, Solution 이 **받아 원장에 세운다**(「업데이트 준비됨」). 설치는 아직 | 신호가 도착해 Solution 원장에 선다. 음성 대조 = 미등록 로봇 신호는 거절 |
+| **④-c-②** | **설치 관통** — Solution 이 신호를 받아 그 로봇 호스트 agent 에 `Stage`+`Install`(③ 파이프라인 + 안전 AND). 실제 설치 | 신호 하나로 agent 가 뜨고 `Alive` |
+| **④-c-③** | **완료 loopback** — 설치 완료 → Solution→Fleet `Done` → hold task 완료 → 미션 닫힘 → 로봇 복귀 | 주문 하나로 로봇이 나갔다 **돌아온다** |
+
+**AI 의견 = 이번 세션 ④-c-①.** 새 방향(Fleet→Solution)이 ②·③의 입력이라, 방향을 먼저 tracer 로
+세워야 되돌릴 것이 안 생긴다(②b 가 ②a 핀 기계를 먼저 세운 것과 같은 규율).
+
+### 7-4. 결정 (Master #155 + AI)
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| **G1** | ✅ **신호 = gRPC 신규 서비스 `FleetSignalService`**(Solution 호스트, Fleet 이 클라) | ADR-047 §Decision 4 *"새 신뢰 체계를 만들지 않는다"* + ②-b mTLS 인바운드와 형제. REST(B)·이벤트축(C) 기각 |
+| **G2** | ✅ **Fleet 전용 신규 포트** (Master #155) | 47420 은 *"agent 를 위한"* 표면 — Fleet(다른 피어)을 섞으면 청중이 갈린다. 청중 분리 > 포트 절약 |
+| **G3** | ✅ **신호 = robot serial + release_id** | Fleet 은 serial 만 안다(로봇 세션). serial→sw_instance→agent 조회는 **Solution 몫**(그 줄을 Solution 이 소유) |
+| **G4** | ✅ **④-c-① = 신호 tracer 만** (Master #155) | ②b 규율(방향 먼저). 설치 ②·완료 loopback ③ 이월 |
+
+### 7-5. 범위 밖 (④-c-①)
+
+- **실제 설치**(②)·**완료 loopback**(③) — 다음 슬라이스.
+- **`software-update` hold task 의 차량측 의미** — ④-c-② 에서 agent 가 이 타입을 어떻게 다루나와 함께.
+- **④-d 화면**([+ 주문 추가] SW 업데이트 다이얼로그) — 시안 대기.
+
+### 7-6. ④-c-① 실행 기록 (#155) — 방향이 실물이 됐다
+
+**한 것 (레이어별)**
+
+| 레이어 | 무엇 |
+| --- | --- |
+| proto | `fleet_signal.proto` 신설(`probe.fleetsignal`) — `FleetSignalService.RobotReadyForUpdate{robot_serial, release_id} → {accepted, reason}`. build.rs + probe-proto 모듈 등록 |
+| Solution 인바운드 | `serve_fleet_grpc` — **agent 표면(47420)과 다른 포트**(`SOLUTION_FLEET_GRPC_ADDR`, 기본 47421). TLS/CA 는 agent 표면과 같은 규칙(ADR-047 §4 신뢰 재사용) |
+| Solution 핸들러 | `FleetSignal` — serial→`robot_instances` 해소(없으면 `accepted=false, reason="unknown_robot"`), `sw_update_signals` 에 기록. 마이그레이션 **0035**(감사 표 · FK CASCADE) + `MIGRATION_COUNT` 34→35 |
+| Fleet 코어 | `TickDecision += signals: Vec<UpdateReadySignal>` · `software-update` hold task 가 **배차되는 순간**(도착·주차) 신호 방출, `signaled_holds` 로 **한 번만**. 코어는 순수(신호는 데이터) |
+| Fleet 런타임 | `signal_tx: Option<mpsc::UnboundedSender>` — 코어가 낸 신호를 채널로 흘린다. **fire-and-forget**(틱을 안 막는다). tonic 은 코어·런타임 밖 |
+| Fleet serve | `spawn_signal_forwarder` — 채널을 비우며 각 신호를 Solution `FleetSignalService` 로 gRPC(`FLEET_SOLUTION_SIGNAL_ADDR` 설정 시만). 연결은 호출당(로봇 주차는 스트림이 아니다) |
+
+**결정 (실행 중)**
+
+| # | 결정 | 근거 |
+|---|---|---|
+| **H1** | **신호 방출 = 코어, 전송 = 런타임/serve** | 코어는 순수해야 테스트된다(`TickDecision.signals` 단위 검증). I/O 는 어댑터. 「hold 배차 = 도착·주차」가 도메인 트리거라 코어가 안다 |
+| **H2** | **채널(mpsc) fire-and-forget** (port trait 기각) | async-trait 이 base dep 아니고, 신호는 **보고**지 게이트가 아니다 — 실패는 로그, 틱은 안 막는다. ④-c-③ 완료 loopback 이 원장에서 화해한다 |
+| **H3** | **연결 호출당** (풀·재사용 기각) | 로봇 주차는 저빈도 이벤트. 스트림·풀은 과설계 |
+| **H4** | **평문(http://)** (④-c-① tracer) | TLS/mTLS(agent 표면과 동형)는 ④-c-② 경화. tracer 는 방향·판정을 본다 |
+
+**검증** — probe-proto 빌드 · fleet lib **161**(+1, 통과) + serve **203**(+1) · solution **107**(마이그레이션
+가드 34→35) · clippy 0(fleet base+serve·solution·proto `--all-targets`) · fmt 0.
+
+**의도적 경계 (「선언 ≠ 효과」)** — 코어 신호 방출은 **단위 테스트로 통과**(`a_parked_robot_signals_solution_once`).
+Solution 서비스·핸들러·통합 테스트(`fleet_signal.rs` — 아는 로봇 기록 + 유령 거절)는 **컴파일되고
+DB 게이트**다 — **이번 세션 미실행**(Docker 데몬 미기동, `TEST_DATABASE_URL` 없음). CI/DB 가용 시 실행
+(②a·②b·#153 과 같은 인프라 게이트 부류). **다중프로세스 실기동**(Fleet→Solution 실전송)도 그때.
+
+**④-c-② 로 넘어가는 것** — 신호를 받아 그 로봇 호스트 agent 에 `Stage`+`Install`(③ 파이프라인 +
+안전 AND) · `software-update` hold task 의 차량측 의미 · 전송 mTLS 경화.
