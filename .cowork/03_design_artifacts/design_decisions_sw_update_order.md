@@ -428,3 +428,42 @@ SoftwareUpdate**(로봇을 정당하게 지목)다. 전선 노출은 별도 결�
 
 **②b 로 넘어가는 것** — `service_point` 월드 플래그 · SoftwareUpdate 의 `robots: Vec` 해소
 (복수) · 최근접 `service_point` 선택 + `NoServicePoint` 거부.
+
+### 6-5. ②b 실행 기록 (#155) — service_point + SoftwareUpdate → 주차·hold
+
+> Master #155 결정 3건이 모양을 굳혔다: **① 도착 후 = 주차 후 계속 점유(hold)** · **② 전선
+> 노출** · **③ `service_point` 는 RouteNode 만**(Zone 은 후속).
+
+**한 것 (레이어별)**
+
+| 레이어 | 무엇 |
+| --- | --- |
+| probe-world | `RouteNode += service_point: bool`(serde 기본 false·`skip_serializing_if` 로 기존 IR 무변). `RouteGraph::nearest_service_point(from)` — service_point 노드 중 그래프 거리 최소, **동점은 id 로**(결정성 게이트 TASK-139). 자기 자신이 service_point 면 비용 0 |
+| fleet admit | `SoftwareUpdate { robots }` arm — intake 와 **같은 해소기**(`resolve_sw_update_targets`)로 판정: 미지목 로봇 `UnknownRobot`·닿는 service_point 없음 `NoServicePoint`. 판정과 구성이 어긋나지 않는다(#153 「선언 ≠ 효과」 차단) |
+| fleet intake | `intake_software_update` — SW 업데이트는 **전용 경로**(일반 스텝 펼침이 못 만드는 모양). 로봇마다 최근접 service_point 로 **핀된 주차·hold 미션 1개**(Order:Mission 1:N), 각 미션을 제출 직전 `mission_robot.insert` 로 **선-바인딩**(배차 전 핀, ②a 기계) |
+| 미션 모양 | `software_update_mission` = `navigate`(→park) → `software-update`(hold, park 에서·`release_id` param·nav 의존). **hold 는 자기완결 안 함** — 배차되면 `current_task` 를 점유해 도착 후에도 배차 풀 밖. 충전의 `charge` task 와 동형이되 **별도 맵 없이** `mission_robot` 핀 + `allocate_pinned` 로만 (Master 정정 ⓑ) |
+| 전선 | proto `OrderKind += SOFTWARE_UPDATE(3)` · `SubmitOrderRequest += release_id(12), robots(13)`. serve 매핑 + **release_id 필수·robots 비면 `INVALID_ARGUMENT`**(빈 목록=조건 선택은 미구현이라 전선에서 막음). order-sim 은 운반만 내 무변(빈 필드) |
+| 거부 사유 | `RejectionReason::NoServicePoint` 신설 5곳 미러(order.rs enum/name/From · 포트 · proto `=11` · serve 매핑 · order-sim=도달불가 None) — ②a `UnknownRobot` 과 동형 |
+
+**결정 (Master #155 + AI)**
+
+| # | 결정 | 근거 |
+|---|---|---|
+| **E1** | **도착 후 hold** (drive-only 기각) | 정비 베이로 보낸 로봇이 딴 일 받으러 안 감(현장 직관·Master ⓑ). hold task 가 도착 후에도 점유. ②b 엔 ④-c 가 없어 **미션이 안 닫히고 계속 주차**(tracer 로 정상) |
+| **E2** | **hold = 미션 후행 task** (별도 보류 맵 기각) | Master ⓑ *"미션 자체가 붙든다"*. 새 맵 없이 `mission_robot` 핀 + `allocate_pinned` 이 nav·hold 를 그 로봇에만 준다 |
+| **E3** | **N미션 (Order:Mission 1:N)** | 로봇마다 독립 주차. 각기 다른 최근접 service_point·독립 핀이라 1미션 N다리로 안 묶인다 |
+| **E4** | **service_point = RouteNode 불리언** (Zone 후속) | 라우팅은 노드-노드라 최근접 대상이 노드. Zone(영역→포함 노드 확장)은 필요 시 후속 (Master #155 ③) |
+| **E5** | **전선 노출** (§6-4 「별도 결정」 해소) | §6-4 예고 *"첫 실생산 생산자 = ②b SoftwareUpdate"*. 관제 화면(④-d, 시안 대기) 전이라도 gRPC 로 관통 검증. robots 빈 목록은 전선 거절 |
+
+**검증** — probe-world **57**(+2 최근접) · fleet lib **160**(+4) + serve **202**(+6, 신규 6 = 코어 4·전선 2) ·
+order-sim **55** · clippy 0(base+serve `--all-targets`) · fmt 0.
+
+**의도적 경계 (「선언 ≠ 효과」 재발 방지)** — **핀·주차·hold·거부·전선은 세우고 테스트했다.**
+다만 **④-c 미탑재**: (a) `software-update` hold task 의 **차량측 의미**(로봇 어댑터가 이 타입을
+어떻게 다루나)와 (b) **실제 설치 + hold task 완료 → 미션 닫힘**은 ④-c 몫이다. ②b 에선 hold 가
+안 닫혀 로봇이 **무기한 주차**(sim 관통 시 정상 — ④-c 가 닫을 때까지 대기). **다중프로세스
+실기동 미실시**(②a·#153 과 같은 부류, 인프라 가용 시).
+
+**②c 로 넘어가는 것** — Fleet→Solution 신호(FleetSignalService, ADR-048 §B-2) + 설치 관통
+(주문 하나로 실제 업데이트) + hold task 완료 배선. `muster_point`(비상 대피)·Zone.service_point 는
+별도 트리거.

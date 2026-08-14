@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (#144, ①~③ Done · ④ 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-064 ④-b-②a Done (#154)** — **배차 전 로봇 핀 기계 + `Move.robot` 소비처**. `RobotInput += serial_number` · `resolve_robot` · intake 에서 `mission_robot` **선-바인딩**(첫 배차 전) · admit `Move{robot}` 미해소 → `UnknownRobot` 거부(5곳 미러). **배정 코드 무변경** — 기존 `partition`(핀→`allocate_pinned` 전용)이 존중. busy 면 대기·무분산. ⚠ **전선은 `Move.robot` 미탑재**(ADR-021, 첫 생산자는 ②b). 검증 fleet **156**/serve **196** · order-sim **55** · 신규 **3** · clippy·fmt 0. 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md) · [설계 §6-4](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #153〕 ④-b-① Done(작업양식 펼치기 엔드투엔드). |
-| 상태 | **Green — TASK-064 ④-b-②a Done (#154).** 다음 = **④-b-②b** — `service_point` 월드 플래그(`RouteNode.service_point: bool`) + SoftwareUpdate `robots: Vec` 해소(복수) + 최근접 `service_point` 핀 이동 + `NoServicePoint` 거부. **핀 기계는 ②a 로 검증됨** — ②b 는 그 위에 선택을 얹는다. 착수 지점 = [설계 §6-2·§6-4](../03_design_artifacts/design_decisions_sw_update_order.md). 또는 **TASK-169** · **TASK-160 슬라이스1**. ⚠ **시안 열린 항목 0건**. ⚠ **`serve` 피처 3종** `--workspace` 밖 — 검증 두 줄. 9/1 CI 리셋 후 최우선. ⚠ 모든 푸시 `[skip ci]`(9/1 리셋 전). |
+| 활성 Task | **TASK-064 ④-b-②b Done (#155)** — **service_point + SoftwareUpdate → 주차·hold**. `RouteNode += service_point: bool` · `RouteGraph::nearest_service_point`(그래프 거리·동점 id) · intake 전용 경로가 로봇마다 최근접 service_point 로 **핀된 주차·hold 미션**(Order:Mission 1:N) · admit `UnknownRobot`/`NoServicePoint`(5곳 미러) · **전선 노출**(proto `OrderKind += SOFTWARE_UPDATE` · robots 비면 INVALID_ARGUMENT). hold = 미션 후행 `software-update` task(별도 맵 없이 점유, Master ⓑ). **배정 코드 무변경**(②a 기계 재사용). ⚠ **④-c 미탑재**(hold 완료·실제 설치·차량측 의미). 검증 world **57**/fleet **160**/serve **202** · order-sim **55** · 신규 **6** · clippy·fmt 0. 상세 = [세션로그 #155](../members/lim8603/workspace/session_logs/session_2026-08-14_001.md) · [설계 §6-5](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #154〕 ④-b-②a Done(배차 전 로봇 핀 + `Move.robot` 소비처). |
+| 상태 | **Green — TASK-064 ④-b-②b Done (#155).** 다음 = **④-c** — Fleet→Solution 신호(FleetSignalService, ADR-048 §B-2) + 설치 관통(주문 하나로 실제 업데이트) + **hold task 완료 → 미션 닫힘** 배선. 착수 지점 = [설계 §2·§6-5](../03_design_artifacts/design_decisions_sw_update_order.md). 또는 **TASK-169** · **TASK-160 슬라이스1**. ⚠ **시안 열린 항목 0건** · `muster_point`·`Zone.service_point`·다중프로세스 실기동 이월. ⚠ **`serve` 피처** `--workspace` 밖 — 검증 두 줄. ⚠ 모든 푸시 `[skip ci]`(9/1 리셋 전). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-12 (#154 — TASK-064 ④-b-②a) |
+| 마지막 갱신일 | 2026-08-14 (#155 — TASK-064 ④-b-②b) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-12_002.md (#154) · 직전 = session_2026-08-12_001.md (#153) |
+| 참조 세션 로그 | session_2026-08-14_001.md (#155) · 직전 = session_2026-08-12_002.md (#154) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -119,14 +119,20 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   C1+C2 40%)와 **코드 주석 증가**(762커밋 → 29,545줄 · 비율 ~20% 안정), 각 KO/EN →
   `06_evolution/ai_defect_retrospective_2026-08-11{,_en}.{md,html}` ·
   `code_comment_growth_2026-08-11{,_en}.{md,html}`. **원장·다음 시작점 불변.**
-- **현재: #154 (2026-08-12) — TASK-064 ④-b-②a Done (배차 전 로봇 핀 + `Move.robot` 소비처).**
-  주문이 로봇을 지목하면 **미션이 서는 즉시**(첫 배차 전) `mission_robot` 에 선-바인딩 —
-  `mission_robot` 이 `confirm_dispatch` 에서만 채워지던 구멍(§6-1)을 인테이크에서 메운다.
-  **배정 코드 무변경** — `begin_tick` 의 기존 `partition`(핀 작업 → `allocate_pinned` 전용)이 그대로
-  존중해 지목 로봇만 받고, busy 면 대기·무분산. 미해소 지목은 `UnknownRobot` 거부(#125 침묵 계약).
-  `RobotInput += serial_number`(로봇은 serial 로 지목, 세션 Uuid 아님). ⚠ **전선 미탑재**(ADR-021 —
-  첫 생산자는 ②b SoftwareUpdate). 검증 fleet 156/196 · order-sim 55 · 신규 3 · clippy·fmt 0.
-  다음 = **②b** (service_point + SoftwareUpdate). 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md).
+- **현재: #155 (2026-08-14) — TASK-064 ④-b-②b Done (service_point + SoftwareUpdate → 주차·hold).**
+  `RouteNode += service_point: bool` + `RouteGraph::nearest_service_point`(그래프 거리). intake 전용
+  경로가 SW 업데이트 주문을 **로봇마다 최근접 service_point 로 핀된 주차·hold 미션**(Order:Mission
+  1:N)으로 편다. hold = 미션 후행 `software-update` task — **자기완결 안 함**이라 도착 후에도 로봇을
+  점유(배차 풀 밖), 충전 `charge` task 와 동형이되 **별도 맵 없이** `mission_robot` 핀+`allocate_pinned`
+  (Master 정정 ⓑ). **전선 노출**(proto `OrderKind += SOFTWARE_UPDATE`, robots 비면 INVALID_ARGUMENT).
+  admit `UnknownRobot`/`NoServicePoint`. **배정 코드 무변경**(②a 기계 재사용). ⚠ **④-c 미탑재**(hold
+  완료·실제 설치·차량측 의미). Master 결정 3건: hold·전선노출·RouteNode만. 검증 world 57/fleet 160/
+  serve 202 · order-sim 55 · 신규 6 · clippy·fmt 0. 다음 = **④-c**(Fleet→Solution 신호 + 설치 관통).
+  상세 = [세션로그 #155](../members/lim8603/workspace/session_logs/session_2026-08-14_001.md).
+- **#154 (2026-08-12) — TASK-064 ④-b-②a Done (배차 전 로봇 핀 + `Move.robot` 소비처).**
+  주문이 로봇을 지목하면 **미션이 서는 즉시**(첫 배차 전) `mission_robot` 선-바인딩. **배정 코드
+  무변경**(기존 `partition`→`allocate_pinned` 존중). 미해소 지목 `UnknownRobot`. `RobotInput += serial_number`.
+  ⚠ 전선 `Move.robot` 미탑재(첫 생산자는 ②b). 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md).
 - **#153 (2026-08-12) — TASK-064 ④-b-① Done (작업양식 펼치기 엔드투엔드).**
   Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit 전) → 미션.
   전 레이어(proto·포트·코어·serve·Solution·order-sim) + **`SubmitOrder` 전선 확장**(D6 — ④-a 는
