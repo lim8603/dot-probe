@@ -61,6 +61,16 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Result<Uuid, String>>,
     },
+    /// Submit an order the console operator entered (TASK-064 ④-d, `POST
+    /// /orders`). Runs the same admission as an upstream order but stamped
+    /// `Console`; replies the verdict so the dialog shows a rejection in place
+    /// instead of a tick later.
+    SubmitOrder {
+        /// The order the operator built (only software-update is wired so far).
+        order: Box<probe_host_interface::HostOrder>,
+        /// Reply channel — the outcome the console reads to its operator.
+        reply: oneshot::Sender<crate::fleet_core::ProcessOutcome>,
+    },
     /// Cancel a mission by id; replies `Ok` or an error string.
     CancelMission {
         /// The mission to cancel.
@@ -522,6 +532,12 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
                 .map(|()| id)
                 .map_err(|e| e.to_string());
             let _ = reply.send(result);
+        }
+        ServerCommand::SubmitOrder { order, reply } => {
+            // Runs synchronously against the current robot states, so the reply
+            // carries admit's verdict (rejection reason included) — that is what
+            // lets the console show it in the dialog (TASK-064 ④-d).
+            let _ = reply.send(runtime.submit_console_order(*order));
         }
         ServerCommand::CancelMission { mission_id, reply } => {
             let result = runtime
@@ -1507,7 +1523,7 @@ use axum::http::{
     header::{AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL},
 };
 use axum::response::{IntoResponse, Response as AxumResponse};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 
 use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until};
@@ -1533,6 +1549,10 @@ struct WsState {
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
+    /// Into the tick task — `POST /orders` submits a console order over this
+    /// (TASK-064 ④-d). The browser reaches the tick's decision core here the
+    /// same way the gRPC surface does, just over the browser-facing transport.
+    commands: mpsc::Sender<ServerCommand>,
 }
 
 /// Build the axum router exposing `GET /ws` (the fanout endpoint) and the
@@ -1553,6 +1573,7 @@ pub fn ws_router(
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
+    commands: mpsc::Sender<ServerCommand>,
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
@@ -1564,12 +1585,17 @@ pub fn ws_router(
             "/rewind/window",
             get(rewind_window_handler).options(rewind_preflight),
         )
+        .route(
+            "/orders",
+            post(submit_order_handler).options(orders_preflight),
+        )
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
             updates,
             auth,
             stream,
             rewind_dir,
+            commands,
         })
 }
 
@@ -1598,6 +1624,169 @@ async fn rewind_preflight() -> AxumResponse {
         )
             .into_response(),
     )
+}
+
+/// `POST /orders` preflight — the JSON body plus the bearer header make the
+/// browser preflight the cross-origin submit.
+async fn orders_preflight() -> AxumResponse {
+    with_cors(
+        (
+            StatusCode::NO_CONTENT,
+            [
+                ("access-control-allow-methods", "POST, OPTIONS"),
+                (
+                    "access-control-allow-headers",
+                    "authorization, content-type",
+                ),
+            ],
+        )
+            .into_response(),
+    )
+}
+
+/// Which console order a `POST /orders` body carries. Only software-update is
+/// wired (TASK-064 ④-d); the other three tabs (transport, move, job-template)
+/// are the dialog's future kinds and reach the same [`FleetCore::process_order`]
+/// when their forms land.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ConsoleOrderKind {
+    /// Update the named robots to a release — parks each at its nearest service
+    /// point, holds it, installs, and returns it (TASK-064 ④).
+    SoftwareUpdate,
+}
+
+/// `POST /orders` request body — an order the console operator submits.
+#[derive(serde::Deserialize)]
+struct SubmitOrderBody {
+    /// Which kind of order this is (drives which other fields are read).
+    kind: ConsoleOrderKind,
+    /// Software-update: the release to install. Required for that kind.
+    #[serde(default)]
+    release_id: String,
+    /// Software-update: target robot serials. At least one required.
+    #[serde(default)]
+    robots: Vec<String>,
+}
+
+/// `POST /orders` response — what the fleet did with the order, so the dialog
+/// can close on success or show the rejection in place (TASK-064 ④-d).
+#[derive(serde::Serialize)]
+struct SubmitOrderReceipt {
+    /// `true` when the order stands (missions built); `false` when refused.
+    accepted: bool,
+    /// Probe-issued order id, present when accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order_id: Option<String>,
+    /// How many missions it became (one per target robot), present when accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mission_count: Option<usize>,
+    /// The rejection reason's name (`UnknownRobot`, `NoServicePoint`, …) — the
+    /// same string the `OrderRejected` event carries — present when refused, for
+    /// the console to read to the operator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejection: Option<String>,
+}
+
+/// Turn a `POST /orders` body into a [`HostOrder`], applying the same wire
+/// validation the gRPC `SubmitOrder` does for this kind — a malformed request
+/// (no release, no targets) is a `400`, not a rejection: it never became an
+/// order to judge (ADR-034).
+fn build_console_order(
+    body: SubmitOrderBody,
+) -> Result<probe_host_interface::HostOrder, &'static str> {
+    match body.kind {
+        ConsoleOrderKind::SoftwareUpdate => {
+            if body.release_id.is_empty() {
+                return Err("release_id is required");
+            }
+            if body.robots.is_empty() {
+                return Err("robots must name at least one target");
+            }
+            // The console mints the correlation id; the receipt hands it back as
+            // `order_id` so the operator can find the order in the live view.
+            let intent = probe_host_interface::OrderIntent::SoftwareUpdate {
+                release_id: body.release_id,
+                robots: body.robots,
+            };
+            Ok(probe_host_interface::HostOrder::from_intent(
+                Uuid::new_v4().to_string(),
+                intent,
+            ))
+        }
+    }
+}
+
+/// Serve `POST /orders` (TASK-064 ④-d): bearer-check, build the order, run it
+/// through the tick task, and answer with the verdict. Rejections come back as
+/// `200` with `accepted: false` — the request was well-formed, the world just
+/// refused it (ADR-034), and the dialog needs the reason, not an HTTP error.
+async fn submit_order_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<axum::Json<SubmitOrderBody>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/orders refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let axum::Json(body) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    let order = match build_console_order(body) {
+        Ok(order) => order,
+        Err(msg) => return with_cors((StatusCode::BAD_REQUEST, msg).into_response()),
+    };
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SubmitOrder {
+            order: Box::new(order),
+            reply: reply_tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet is shutting down").into_response(),
+        );
+    }
+    let Ok(outcome) = reply_rx.await else {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet did not answer").into_response(),
+        );
+    };
+
+    let receipt = match outcome {
+        crate::fleet_core::ProcessOutcome::Accepted {
+            order_id,
+            mission_ids,
+        } => SubmitOrderReceipt {
+            accepted: true,
+            order_id: Some(order_id.to_string()),
+            mission_count: Some(mission_ids.len()),
+            rejection: None,
+        },
+        crate::fleet_core::ProcessOutcome::Rejected { reason, .. } => SubmitOrderReceipt {
+            accepted: false,
+            order_id: None,
+            mission_count: None,
+            rejection: Some(reason.name().to_owned()),
+        },
+        crate::fleet_core::ProcessOutcome::Dropped => {
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "order could not be recorded",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    with_cors(axum::Json(receipt).into_response())
 }
 
 /// Bearer-check a replay request and hand back the segment directory, or the
@@ -1890,7 +2079,13 @@ pub async fn serve(
         .add_service(OrderGrpc::server(order_host))
         .serve(grpc_addr);
 
-    let app = ws_router(handle.updates.clone(), auth, replay.stream, replay.segments);
+    let app = ws_router(
+        handle.updates.clone(),
+        auth,
+        replay.stream,
+        replay.segments,
+        handle.commands.clone(),
+    );
 
     tokio::select! {
         r = grpc => r.map_err(Into::into),

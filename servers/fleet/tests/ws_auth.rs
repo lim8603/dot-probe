@@ -71,11 +71,14 @@ fn token(token_type: &'static str, ttl_secs: i64) -> String {
 /// test can push frames through.
 async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    // `/orders` is unexercised here; hand it a live-but-unread command channel.
+    let (commands, _rx) = tokio::sync::mpsc::channel(1);
     let app = ws_router(
         updates.clone(),
         Arc::new(WsAuth::from_secret(SECRET)),
         None,
         None,
+        commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

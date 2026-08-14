@@ -279,6 +279,37 @@ pub struct TickDecision {
     pub signals: Vec<UpdateReadySignal>,
 }
 
+/// What became of one inbound order after [`FleetCore::process_order`] judged
+/// and (if accepted) stood it up.
+///
+/// The host-drain loop discards this — an upstream learns the same facts over
+/// its status channel. The console command path ([`FleetCore::submit_console_order`])
+/// returns it so the operator who typed the order in gets the verdict **now**,
+/// which is what lets the console dialog show a rejection in place instead of
+/// waiting for it to surface a tick later (TASK-064 ④-d).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessOutcome {
+    /// Admitted and converted — the order stands with these missions (empty is
+    /// possible for kinds whose steps come later, but software updates name at
+    /// least one).
+    Accepted {
+        /// Probe-issued order id, for the receipt.
+        order_id: OrderId,
+        /// Missions the order became (Order:Mission is 1:N for software updates).
+        mission_ids: Vec<MissionId>,
+    },
+    /// Judged inadmissible (ADR-034) — recorded as `Rejected`, no missions.
+    Rejected {
+        /// Probe-issued order id (the rejected order still stands in the ledger).
+        order_id: OrderId,
+        /// Why the world refused it — the console reads this to the operator.
+        reason: RejectionReason,
+    },
+    /// The order could not even be recorded (an internal error the caller only
+    /// logs). Rare; the console surfaces it as a generic failure.
+    Dropped,
+}
+
 /// Stage of one robot's fleet-managed charge cycle (TASK-104 Part D energy
 /// policy). The fleet pins charging to the specific low-`SoC` robot by driving
 /// it directly here, outside the operator-mission scheduler path.
@@ -780,95 +811,147 @@ impl FleetCore {
                 }
             }
         };
-        for mut host_order in polled {
-            // 작업양식은 스텝이 주문 밖(양식)에 있다 — admit·계획 **전에** 펼쳐 스텝을
-            // 채운다. 채우고 나면 admit 의 능력 판정이 스텝을 읽고(#127), 이후는 상위가
-            // 스텝을 불러 준 것(발행 모드 B)과 같은 길이다. 없는 양식/미결속 자리는
-            // 거부로 닫힌다 — 조용히 빈 계획으로 흐르지 않는다 (TASK-064 ④-b-①).
-            let expansion = match &host_order.intent {
-                OrderIntent::JobTemplate {
-                    template_id,
-                    bindings,
-                } => Some(self.templates.expand(template_id, bindings)),
-                _ => None,
-            };
-            if let Some(result) = expansion {
-                match result {
-                    Ok(steps) => host_order.steps = steps,
-                    Err(err) => {
-                        let reason = match err {
-                            TemplateError::Unknown => RejectionReason::UnknownJobTemplate,
-                            TemplateError::Unbound { .. } => {
-                                RejectionReason::UnboundTemplateBinding
-                            }
-                        };
-                        let spec = OrderSpec::from_intent(host_order.intent.clone())
-                            .with_priority(host_order.priority)
-                            .with_extra_json(host_order.extra_json.clone());
-                        self.refuse_order(
-                            Order::new(source, spec),
-                            &host_order.external_id,
-                            reason,
-                        );
-                        continue;
-                    }
+        for host_order in polled {
+            // Report the fate back to the upstream that polled us — the seam the
+            // console path does **not** cross ([`process_order`] doc). Keep the
+            // id: `process_order` consumes the order.
+            let external_id = host_order.external_id.clone();
+            let outcome = self.process_order(source, host_order, inputs);
+            self.report_outcome(&external_id, &outcome);
+        }
+    }
+
+    /// Judge one inbound order and, if admitted, stand it up — the shared body
+    /// behind both the host-drain loop ([`intake_orders`](Self::intake_orders))
+    /// and the console command ([`submit_console_order`](Self::submit_console_order)),
+    /// so an order typed at the console and one polled from order-sim are
+    /// admitted by the very same rules (#146: the ledger-writing sentence exists
+    /// once, not twice).
+    ///
+    /// Records and the events the live view reads happen here for both callers;
+    /// the upstream **status report** does not — that is the host-drain path's
+    /// alone ([`report_outcome`](Self::report_outcome)), because a console order
+    /// has no upstream to notify (the operator reads the returned
+    /// [`ProcessOutcome`] directly).
+    fn process_order(
+        &mut self,
+        source: OrderSource,
+        mut host_order: HostOrder,
+        inputs: &[RobotInput],
+    ) -> ProcessOutcome {
+        // 작업양식은 스텝이 주문 밖(양식)에 있다 — admit·계획 **전에** 펼쳐 스텝을
+        // 채운다. 채우고 나면 admit 의 능력 판정이 스텝을 읽고(#127), 이후는 상위가
+        // 스텝을 불러 준 것(발행 모드 B)과 같은 길이다. 없는 양식/미결속 자리는
+        // 거부로 닫힌다 — 조용히 빈 계획으로 흐르지 않는다 (TASK-064 ④-b-①).
+        let expansion = match &host_order.intent {
+            OrderIntent::JobTemplate {
+                template_id,
+                bindings,
+            } => Some(self.templates.expand(template_id, bindings)),
+            _ => None,
+        };
+        if let Some(result) = expansion {
+            match result {
+                Ok(steps) => host_order.steps = steps,
+                Err(err) => {
+                    let reason = match err {
+                        TemplateError::Unknown => RejectionReason::UnknownJobTemplate,
+                        TemplateError::Unbound { .. } => RejectionReason::UnboundTemplateBinding,
+                    };
+                    return self.reject_order(source, &host_order, reason);
                 }
             }
-            let verdict = self.admit(&host_order, inputs);
-            if let Err(reason) = verdict {
-                // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
-                let spec = OrderSpec::from_intent(host_order.intent.clone())
-                    .with_priority(host_order.priority)
-                    .with_extra_json(host_order.extra_json.clone());
-                self.refuse_order(Order::new(source, spec), &host_order.external_id, reason);
-                continue;
-            }
-            // SW 업데이트는 로봇마다 독립 미션(Order:Mission 1:N)이고, 각 미션이 로봇을
-            // 최근접 service_point 로 세운 뒤 붙든다 — 운반 스텝을 펼치는 일반 경로가 만들
-            // 수 없는 모양이라 전용 경로로 간다 (배차 전 핀 + 주차·hold, TASK-064 ④-b-②b).
-            if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
-                self.intake_software_update(source, &host_order, inputs);
-                continue;
-            }
-            // 주문이 로봇을 지목했으면(이동 주문의 `robot`) 미션이 서는 즉시 그 로봇에
-            // 묶는다 — `mission_robot` 이 첫 배차 때 채워지길 기다리면 그 사이 아무 로봇이나
-            // 이 작업을 가져가 지목이 무의미해진다. 이름(시리얼)을 세션 id 로 해소해 두었다가
-            // 아래에서 선-바인딩한다 (배차 전 핀, TASK-064 ④-b-②). admit 이 미해소 로봇을
-            // 이미 거부하므로, 로봇을 지목했으면 여기서 Some 이다.
-            let pinned = host_order
-                .intent
-                .pinned_robot()
-                .and_then(|serial| Self::resolve_robot(serial, inputs));
-            let HostOrder {
-                external_id,
-                intent,
-                priority,
-                extra_json,
-                steps,
-                ..
-            } = host_order;
-            // 원하는 것은 **그대로 건너온다** — 옛 판은 운반 세 값을 풀었다 다시 묶었고,
-            // 그 자리가 종류가 늘 때마다 손봐야 하는 곳이 된다.
-            let spec = OrderSpec::from_intent(intent)
-                .with_priority(priority)
-                .with_extra_json(extra_json)
-                .with_steps(steps.into_iter().map(Self::host_step).collect());
-            let order = Order::new(source, spec);
-            let order_id = order.id();
-            match self.submit_order(order, external_id.clone()) {
-                Ok(mission_ids) => {
-                    // 선-바인딩: 지목된 로봇을 미션에 미리 묶는다. `entry` 가 이미 차 있으면
-                    // 이후 `confirm_dispatch` 의 `or_insert` 는 무시된다 — 배차가 바인딩을
-                    // 옮기지 않는다(핀은 주문이 정했다).
-                    if let Some(robot_id) = pinned {
-                        for mission_id in &mission_ids {
-                            self.mission_robot.entry(*mission_id).or_insert(robot_id);
-                        }
+        }
+        if let Err(reason) = self.admit(&host_order, inputs) {
+            // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
+            return self.reject_order(source, &host_order, reason);
+        }
+        // SW 업데이트는 로봇마다 독립 미션(Order:Mission 1:N)이고, 각 미션이 로봇을
+        // 최근접 service_point 로 세운 뒤 붙든다 — 운반 스텝을 펼치는 일반 경로가 만들
+        // 수 없는 모양이라 전용 경로로 간다 (배차 전 핀 + 주차·hold, TASK-064 ④-b-②b).
+        if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
+            return self.intake_software_update(source, &host_order, inputs);
+        }
+        // 주문이 로봇을 지목했으면(이동 주문의 `robot`) 미션이 서는 즉시 그 로봇에
+        // 묶는다 — `mission_robot` 이 첫 배차 때 채워지길 기다리면 그 사이 아무 로봇이나
+        // 이 작업을 가져가 지목이 무의미해진다. 이름(시리얼)을 세션 id 로 해소해 두었다가
+        // 아래에서 선-바인딩한다 (배차 전 핀, TASK-064 ④-b-②). admit 이 미해소 로봇을
+        // 이미 거부하므로, 로봇을 지목했으면 여기서 Some 이다.
+        let pinned = host_order
+            .intent
+            .pinned_robot()
+            .and_then(|serial| Self::resolve_robot(serial, inputs));
+        let HostOrder {
+            external_id,
+            intent,
+            priority,
+            extra_json,
+            steps,
+            ..
+        } = host_order;
+        // 원하는 것은 **그대로 건너온다** — 옛 판은 운반 세 값을 풀었다 다시 묶었고,
+        // 그 자리가 종류가 늘 때마다 손봐야 하는 곳이 된다.
+        let spec = OrderSpec::from_intent(intent)
+            .with_priority(priority)
+            .with_extra_json(extra_json)
+            .with_steps(steps.into_iter().map(Self::host_step).collect());
+        let order = Order::new(source, spec);
+        let order_id = order.id();
+        match self.submit_order(order, external_id.clone()) {
+            Ok(mission_ids) => {
+                // 선-바인딩: 지목된 로봇을 미션에 미리 묶는다. `entry` 가 이미 차 있으면
+                // 이후 `confirm_dispatch` 의 `or_insert` 는 무시된다 — 배차가 바인딩을
+                // 옮기지 않는다(핀은 주문이 정했다).
+                if let Some(robot_id) = pinned {
+                    for mission_id in &mission_ids {
+                        self.mission_robot.entry(*mission_id).or_insert(robot_id);
                     }
-                    self.report_upstream(&external_id, order_id, HostOrderState::Processing, None);
                 }
-                Err(e) => tracing::warn!("order {external_id} could not be taken in: {e}"),
+                ProcessOutcome::Accepted {
+                    order_id,
+                    mission_ids,
+                }
             }
+            Err(e) => {
+                tracing::warn!("order {external_id} could not be taken in: {e}");
+                ProcessOutcome::Dropped
+            }
+        }
+    }
+
+    /// Take one order the operator entered at the console (TASK-064 ④-d) and
+    /// return what happened, synchronously.
+    ///
+    /// The same [`process_order`](Self::process_order) as an upstream order, but
+    /// stamped [`OrderSource::Console`] and with no upstream status report — the
+    /// operator gets the verdict as the return value, and the console's live view
+    /// shows the order (or its rejection) from the records `process_order` wrote.
+    pub fn submit_console_order(
+        &mut self,
+        host_order: HostOrder,
+        inputs: &[RobotInput],
+    ) -> ProcessOutcome {
+        self.process_order(OrderSource::Console, host_order, inputs)
+    }
+
+    /// Report an order's fate to the upstream that submitted it — the host-drain
+    /// path's step, not the console's (a console order's submitter is the human
+    /// reading the returned [`ProcessOutcome`], with no host to notify).
+    fn report_outcome(&mut self, external_id: &str, outcome: &ProcessOutcome) {
+        match outcome {
+            ProcessOutcome::Accepted { order_id, .. } => {
+                self.report_upstream(external_id, *order_id, HostOrderState::Processing, None);
+            }
+            ProcessOutcome::Rejected { order_id, reason } => {
+                let sim_time_ms = self.clock.sim_time_ms();
+                self.send_report(&OrderStatusReport::rejected(
+                    external_id,
+                    order_id.as_uuid(),
+                    (*reason).into(),
+                    sim_time_ms,
+                ));
+            }
+            ProcessOutcome::Dropped => {}
         }
     }
 
@@ -949,27 +1032,21 @@ impl FleetCore {
         source: OrderSource,
         order: &HostOrder,
         inputs: &[RobotInput],
-    ) {
+    ) -> ProcessOutcome {
         let OrderIntent::SoftwareUpdate { release_id, robots } = &order.intent else {
-            return; // The caller routes only SoftwareUpdate here.
+            return ProcessOutcome::Dropped; // The caller routes only SoftwareUpdate here.
         };
         // Resolve inside a scope so the world borrow is released before the
         // refuse / submit mutations below.
         let resolved = {
             let Some(world) = self.world.as_ref() else {
-                return; // admit would have refused FleetNotReady.
+                return ProcessOutcome::Dropped; // admit would have refused FleetNotReady.
             };
             Self::resolve_sw_update_targets(world, robots, inputs)
         };
         let targets = match resolved {
             Ok(targets) => targets,
-            Err(reason) => {
-                let spec = OrderSpec::from_intent(order.intent.clone())
-                    .with_priority(order.priority)
-                    .with_extra_json(order.extra_json.clone());
-                self.refuse_order(Order::new(source, spec), &order.external_id, reason);
-                return;
-            }
+            Err(reason) => return self.reject_order(source, order, reason),
         };
 
         let spec = OrderSpec::from_intent(order.intent.clone())
@@ -999,18 +1076,16 @@ impl FleetCore {
             }
             mission_ids.push(mission_id);
         }
-        if let Err(e) = self.orders.link(order_id, mission_ids) {
+        if let Err(e) = self.orders.link(order_id, mission_ids.clone()) {
             tracing::warn!(
                 "software-update order {} could not link its missions: {e}",
                 order.external_id
             );
         }
-        self.report_upstream(
-            &order.external_id,
+        ProcessOutcome::Accepted {
             order_id,
-            HostOrderState::Processing,
-            None,
-        );
+            mission_ids,
+        }
     }
 
     /// Judge an incoming order against the fleet's own world (ADR-034).
@@ -1106,17 +1181,29 @@ impl FleetCore {
         Ok(())
     }
 
-    /// Record a refused order, emit `OrderRejected`, and tell the upstream why.
+    /// Record a refused order and emit `OrderRejected`, returning the verdict.
     ///
     /// The row is kept rather than dropped: a refusal the operator cannot see
     /// is indistinguishable from an order that never arrived. No `OrderReceived`
-    /// is emitted — the fleet never took ownership.
-    fn refuse_order(&mut self, order: Order, external_id: &str, reason: RejectionReason) {
+    /// is emitted — the fleet never took ownership. Telling the **upstream** why
+    /// is the caller's ([`report_outcome`](Self::report_outcome)); a console
+    /// order has none, so this stays report-free and returns the reason instead.
+    fn reject_order(
+        &mut self,
+        source: OrderSource,
+        host_order: &HostOrder,
+        reason: RejectionReason,
+    ) -> ProcessOutcome {
+        // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
+        let spec = OrderSpec::from_intent(host_order.intent.clone())
+            .with_priority(host_order.priority)
+            .with_extra_json(host_order.extra_json.clone());
+        let order = Order::new(source, spec);
         let order_id = order.id();
-        self.orders.accept(order, external_id);
+        self.orders.accept(order, host_order.external_id.as_str());
         if let Err(e) = self.orders.reject(order_id, reason) {
-            tracing::warn!("order {external_id} could not be refused: {e}");
-            return;
+            tracing::warn!("order {} could not be refused: {e}", host_order.external_id);
+            return ProcessOutcome::Dropped;
         }
         let event = ProbeEvent::OrderRejected {
             envelope: self.envelope(),
@@ -1124,14 +1211,7 @@ impl FleetCore {
             reason: reason.name().to_string(),
         };
         self.append(event);
-
-        let sim_time_ms = self.clock.sim_time_ms();
-        self.send_report(&OrderStatusReport::rejected(
-            external_id,
-            order_id.as_uuid(),
-            reason.into(),
-            sim_time_ms,
-        ));
+        ProcessOutcome::Rejected { order_id, reason }
     }
 
     /// Drain the upstream's cancellations and act on them (ADR-034).
@@ -3436,6 +3516,111 @@ mod tests {
         assert_eq!(
             refusal(&host, "SW-NOSP"),
             HostRejectionReason::NoServicePoint
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    // ── Console orders (④-d): the operator's own submit path ────────────────
+
+    /// The console command path stands a software update up exactly as the
+    /// host-drain path does — same missions, one pinned per target — but the
+    /// ledger records the order as `Console`, not whatever upstream happens to
+    /// be attached (B27). Proves the extracted `process_order` is one body for
+    /// two callers (#146).
+    #[test]
+    fn a_console_software_update_is_accepted_and_recorded_as_console() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let outcome = core.submit_console_order(
+            HostOrder::from_intent(
+                "CON-SW-1",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-42".to_owned(),
+                    robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
+                },
+            ),
+            &[
+                with_serial(input(r1, 0.0, 0.0, true), "AMR-1"), // at A → parks at SL
+                with_serial(input(r2, 20.0, 0.0, true), "AMR-2"), // at B → parks at SR
+            ],
+        );
+
+        let ProcessOutcome::Accepted { mission_ids, .. } = outcome else {
+            panic!("expected the console order to be accepted, got {outcome:?}");
+        };
+        assert_eq!(mission_ids.len(), 2, "one mission per target robot");
+        assert_eq!(core.missions().len(), 2);
+        assert_eq!(
+            core.orders()[0].order().source(),
+            OrderSource::Console,
+            "an order typed at the console is CONSOLE, not the attached upstream",
+        );
+    }
+
+    /// A console software update naming a robot the fleet does not have comes
+    /// back `Rejected(UnknownRobot)` **from the call itself** — that synchronous
+    /// verdict is what lets the dialog show the refusal in place (④-d), not a
+    /// tick later through the live feed.
+    #[test]
+    fn a_console_software_update_naming_an_unknown_robot_is_rejected() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let outcome = core.submit_console_order(
+            HostOrder::from_intent(
+                "CON-SW-GHOST",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-1".to_owned(),
+                    robots: vec!["GHOST".to_owned()],
+                },
+            ),
+            &[with_serial(input(Uuid::new_v4(), 0.0, 0.0, true), "AMR-1")],
+        );
+
+        assert!(
+            matches!(
+                outcome,
+                ProcessOutcome::Rejected {
+                    reason: RejectionReason::UnknownRobot,
+                    ..
+                }
+            ),
+            "expected UnknownRobot, got {outcome:?}",
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// A console software update into a world with nowhere to park comes back
+    /// `Rejected(NoServicePoint)` — the console runs the same `admit` as the
+    /// host-drain path, so the two cannot disagree on what is admissible.
+    #[test]
+    fn a_console_software_update_with_no_service_point_is_rejected() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world(); // A—M—B, no service point declared
+        let outcome = core.submit_console_order(
+            HostOrder::from_intent(
+                "CON-SW-NOSP",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-1".to_owned(),
+                    robots: vec!["AMR-1".to_owned()],
+                },
+            ),
+            &[with_serial(input(Uuid::new_v4(), 0.0, 0.0, true), "AMR-1")],
+        );
+
+        assert!(
+            matches!(
+                outcome,
+                ProcessOutcome::Rejected {
+                    reason: RejectionReason::NoServicePoint,
+                    ..
+                }
+            ),
+            "expected NoServicePoint, got {outcome:?}",
         );
         assert!(core.missions().is_empty());
     }

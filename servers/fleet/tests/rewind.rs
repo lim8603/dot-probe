@@ -61,11 +61,14 @@ async fn serve_router(
     rewind_dir: Option<std::path::PathBuf>,
 ) -> u16 {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    // `/orders` is unexercised here; hand it a live-but-unread command channel.
+    let (commands, _rx) = tokio::sync::mpsc::channel(1);
     let app = ws_router(
         updates,
         Arc::new(WsAuth::from_secret(SECRET)),
         stream,
         rewind_dir,
+        commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

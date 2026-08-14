@@ -47,7 +47,7 @@ use probe_event::EventLog;
 use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
-use crate::fleet_core::{FleetCore, RobotInput, TickReport, UpdateReadySignal};
+use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
 use crate::mission::Mission;
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -788,6 +788,45 @@ impl FleetRuntime {
         self.core.submit_order(order, external_id)
     }
 
+    /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
+    /// task events — the shape [`FleetCore::begin_tick`] needs minus the per-tick
+    /// event drain. The tick fills `task_events` in afterward; the console order
+    /// path leaves them empty, because draining events here would steal them from
+    /// the next tick and admit reads robot state, not events.
+    fn robot_states(&self) -> Vec<RobotInput> {
+        self.handles
+            .iter()
+            .map(|handle| {
+                let report = handle.report_rx.borrow().clone();
+                RobotInput {
+                    robot_id: handle.robot_id,
+                    serial_number: handle.serial_number().map(str::to_string),
+                    capabilities: handle.capabilities.clone(),
+                    available: report.snapshot.is_available(),
+                    tripped: report.consecutive_failures >= self.threshold,
+                    battery: report.snapshot.health.battery,
+                    position: (report.snapshot.x, report.snapshot.y),
+                    localized: report.snapshot.localized,
+                    task_events: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    /// Take one order the console operator submitted (TASK-064 ④-d) and return
+    /// the verdict synchronously, judged against the current robot states.
+    ///
+    /// Unlike [`submit_order`](Self::submit_order) this runs the full admission
+    /// (it is not "an operator saying take this" but an order that must clear the
+    /// same gate order-sim's do), stamped [`OrderSource::Console`](crate::order::OrderSource::Console).
+    pub fn submit_console_order(
+        &mut self,
+        order: probe_host_interface::HostOrder,
+    ) -> ProcessOutcome {
+        let inputs = self.robot_states();
+        self.core.submit_console_order(order, &inputs)
+    }
+
     /// Cancel an active mission (ADR-015 §10), interrupting (`CancelTask`) any
     /// robots executing its tasks (hard cancel).
     ///
@@ -825,25 +864,14 @@ impl FleetRuntime {
             events_by_robot.entry(robot_id).or_default().push(event);
         }
 
-        // Gather inputs from each Actor's latest report.
-        let inputs: Vec<RobotInput> = self
-            .handles
-            .iter()
-            .map(|handle| {
-                let report = handle.report_rx.borrow().clone();
-                RobotInput {
-                    robot_id: handle.robot_id,
-                    serial_number: handle.serial_number().map(str::to_string),
-                    capabilities: handle.capabilities.clone(),
-                    available: report.snapshot.is_available(),
-                    tripped: report.consecutive_failures >= self.threshold,
-                    battery: report.snapshot.health.battery,
-                    position: (report.snapshot.x, report.snapshot.y),
-                    localized: report.snapshot.localized,
-                    task_events: events_by_robot.remove(&handle.robot_id).unwrap_or_default(),
-                }
-            })
-            .collect();
+        // Gather inputs from each Actor's latest report, then hand each robot
+        // the task events drained above (the console order path reuses
+        // `robot_states` without this second step — it must not steal the tick's
+        // events).
+        let mut inputs = self.robot_states();
+        for input in &mut inputs {
+            input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
+        }
 
         let decision = self.core.begin_tick(&inputs);
 

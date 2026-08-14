@@ -22,6 +22,13 @@ pub enum OrderSource {
     /// The Order Simulation server standing in for a real upstream system
     /// (`servers/order-sim`, TASK-066).
     OrderSimulator,
+    /// An operator entered this order by hand at the fleet console (TASK-064
+    /// ④-d, B27). Not an upstream adapter — it arrives through the console's
+    /// own command path, so it never becomes `OrderSource::from(HostSystem)`
+    /// (that fallback would launder it into `OrderSimulator`). The ledger has
+    /// to be able to answer *"a person here entered this,"* which no
+    /// upstream-system value says.
+    Console,
 }
 
 impl From<probe_host_interface::HostSystem> for OrderSource {
@@ -52,6 +59,7 @@ impl OrderSource {
             Self::Mes => "MES",
             Self::Wms => "WMS",
             Self::OrderSimulator => "ORDER_SIM",
+            Self::Console => "CONSOLE",
         }
     }
 }
