@@ -92,6 +92,17 @@ pub enum ServerCommand {
         /// Acknowledged once installed.
         reply: oneshot::Sender<()>,
     },
+    /// Release the hold on a robot whose software update Solution installed
+    /// (TASK-064 ④-c-③). Lands from `SoftwareUpdateInstalled`, the reverse of
+    /// the readiness signal.
+    SoftwareUpdateInstalled {
+        /// The robot's master-data serial (the fleet signalled ready with it).
+        robot_serial: String,
+        /// The release that was installed.
+        release_id: String,
+        /// Replies whether a held update was found and released, or an error.
+        reply: oneshot::Sender<Result<bool, String>>,
+    },
     /// Query a snapshot of fleet status.
     Status {
         /// Reply channel.
@@ -531,6 +542,13 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             runtime.set_templates(templates);
             let _ = reply.send(());
         }
+        ServerCommand::SoftwareUpdateInstalled {
+            robot_serial,
+            release_id,
+            reply,
+        } => {
+            let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
+        }
         ServerCommand::Status { reply } => {
             let missions = runtime
                 .missions()
@@ -646,6 +664,8 @@ use probe_proto::fleet::{
     ShutdownFleetRequest,
     // `RobotRoster` 는 테스트만 쓴다 — 여기 두면 lib 빌드에서 unused 경고가 난다.
     ShutdownFleetResponse,
+    SoftwareUpdateInstalledRequest,
+    SoftwareUpdateInstalledResponse,
     SubmitMissionRequest,
     SubmitMissionResponse,
     SyncFleetRequest,
@@ -1210,6 +1230,44 @@ impl FleetService for FleetGrpc {
                 envelope: None,
                 success: false,
                 error_message: e,
+            },
+        }))
+    }
+
+    async fn software_update_installed(
+        &self,
+        request: Request<SoftwareUpdateInstalledRequest>,
+    ) -> Result<Response<SoftwareUpdateInstalledResponse>, Status> {
+        let req = request.into_inner();
+        let robot_serial = req.robot_serial.trim().to_owned();
+        let release_id = req.release_id.trim().to_owned();
+        if robot_serial.is_empty() || release_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "robot_serial and release_id are required",
+            ));
+        }
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SoftwareUpdateInstalled {
+                robot_serial,
+                release_id,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let released = rx
+            .await
+            .map_err(|_| Status::internal("no reply"))?
+            .map_err(Status::internal)?;
+        // Nothing held for this (serial, release) is not an error — a stale or
+        // duplicate loopback closes nothing. The caller reads `released`.
+        Ok(Response::new(SoftwareUpdateInstalledResponse {
+            envelope: None,
+            released,
+            reason: if released {
+                String::new()
+            } else {
+                "no_held_update".to_owned()
             },
         }))
     }

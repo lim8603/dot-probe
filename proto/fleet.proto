@@ -31,6 +31,38 @@ service FleetService {
 
   // Work Instruction Pack (fetch from Solution Server, cache locally)
   rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
+
+  // The completion loopback (TASK-064 ④-c-③). The reverse of the readiness
+  // signal (fleet_signal.proto, Fleet → Solution): once Solution has installed
+  // the release on a parked robot, it tells the fleet to **release the hold** so
+  // the robot returns to the dispatch pool. Solution is already this port's
+  // caller (InitFleet), so this rides that same channel rather than a new one.
+  rpc SoftwareUpdateInstalled(SoftwareUpdateInstalledRequest)
+      returns (SoftwareUpdateInstalledResponse);
+}
+
+// ── Software-update completion loopback (TASK-064 ④-c-③) ─────────────
+
+message SoftwareUpdateInstalledRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The robot whose software-update order is done — named by its master-data
+  // serial, the same name the fleet signalled ready with (④-c-①).
+  string robot_serial = 2;
+  // The release that was installed. With the serial it names the exact
+  // park-and-hold mission to close (a robot can only hold one at a time, but
+  // the release keeps the loopback honest against a stale message).
+  string release_id = 3;
+}
+
+message SoftwareUpdateInstalledResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether the fleet found a held software-update for this robot+release and
+  // released it. False when there is nothing held to close — a stale or
+  // duplicate loopback, which the fleet ignores rather than erroring on.
+  bool released = 2;
+  // Set only when released = false: a short machine token, today only
+  // "no_held_update".
+  string reason = 3;
 }
 
 // ── Enums ───────────────────────────────────────────────────────────

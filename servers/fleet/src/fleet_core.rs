@@ -1486,6 +1486,85 @@ impl FleetCore {
         })
     }
 
+    /// Close the fleet's hold on a robot whose software update Solution finished
+    /// installing (TASK-064 ④-c-③) — the reverse of the readiness signal
+    /// ([`update_ready_signal`](Self::update_ready_signal), ④-c-①). The signal
+    /// handed the robot to Solution parked-and-held; this releases that hold so
+    /// [`finish_tick`](Self::finish_tick) completes the mission and the robot
+    /// returns to the dispatch pool.
+    ///
+    /// Matched on (serial, release) — the same pair the signal carried, recorded
+    /// in the park-and-hold mission's source. `Ok(false)` when nothing is held
+    /// for that pair: a stale or duplicate loopback closes nothing rather than
+    /// completing the wrong task.
+    ///
+    /// # Errors
+    /// A message when a matched hold task could not be transitioned to complete
+    /// (it was in an unexpected state) — the loopback found the hold but the
+    /// task machine refused, which the caller surfaces rather than swallowing.
+    pub fn complete_software_update(
+        &mut self,
+        robot_serial: &str,
+        release_id: &str,
+    ) -> Result<bool, String> {
+        // The mission source records the (serial, release) this park-and-hold
+        // was for (`software_update_mission`); the hold task is the one still
+        // occupying the robot — `Dispatched` once it arrived, `InProgress` once
+        // it reported the hold started. Match both so a robot that has not yet
+        // begun holding is simply "nothing to close", not a completion of a
+        // task that never started.
+        let hold_id = self.missions.iter().find_map(|m| {
+            if m.state() != MissionState::Running {
+                return None;
+            }
+            let src = &m.spec().source;
+            let is_this = src.get("kind").and_then(|v| v.as_str()) == Some("software_update")
+                && src.get("robot").and_then(|v| v.as_str()) == Some(robot_serial)
+                && src.get("release_id").and_then(|v| v.as_str()) == Some(release_id);
+            if !is_this {
+                return None;
+            }
+            m.dag()
+                .tasks()
+                .iter()
+                .find(|t| {
+                    t.task_type() == SOFTWARE_UPDATE
+                        && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
+                })
+                .map(|t| t.id().as_uuid())
+        });
+        let Some(hold_id) = hold_id else {
+            return Ok(false);
+        };
+
+        // Complete the hold exactly as a robot's `TaskCompleted` would
+        // (`apply_robot_event` parity): start it first if it is still
+        // `Dispatched`, so `complete()` is valid whether or not the robot
+        // reported the hold started. The next `finish_tick` sees all tasks done,
+        // completes the mission, and `release_mission` drops the pin — the robot
+        // is back in the pool.
+        let robot = self.task_robot.get(&hold_id).copied();
+        let task = self
+            .find_task_mut(hold_id)
+            .ok_or_else(|| "the hold task vanished before it could be released".to_owned())?;
+        if task.state() == TaskState::Dispatched {
+            let _ = task.start();
+        }
+        task.complete()
+            .map_err(|e| format!("could not release the hold task: {e}"))?;
+        self.task_robot.remove(&hold_id);
+        if let Some(robot) = robot {
+            self.clear_route(robot);
+        }
+        let envelope = self.envelope();
+        self.append(ProbeEvent::TaskCompleted {
+            envelope,
+            task_id: hold_id.to_string(),
+            robot_id: robot.map(|r| r.to_string()).unwrap_or_default(),
+        });
+        Ok(true)
+    }
+
     // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
 
     /// Fleet-managed charging (housekeeping, distinct from operator missions).
@@ -3422,6 +3501,95 @@ mod tests {
         assert!(
             d3.signals.is_empty(),
             "the readiness is signalled once, not every tick the hold waits"
+        );
+    }
+
+    /// The completion loopback (TASK-064 ④-c-③): once Solution reports the update
+    /// installed, the fleet releases the hold — the `software-update` task
+    /// completes, the mission finishes, and the pin drops so the robot is back in
+    /// the pool. The reverse of the readiness signal.
+    #[test]
+    fn an_installed_update_releases_the_hold_and_returns_the_robot() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-DONE",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+
+        let r1 = Uuid::new_v4();
+        // Tick 1: drive to the service point.
+        let d1 = core.begin_tick(&[with_serial(input(r1, 0.0, 0.0, true), "AMR-1")]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, r1);
+        let mission_id = core.missions()[0].id();
+
+        // Tick 2: arrived → the hold task is dispatched. Confirm it so the robot
+        // is holding (out of the pool).
+        let d2 = core.begin_tick(&[with_serial(
+            {
+                let mut i = input(r1, -10.0, 0.0, true);
+                i.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                ];
+                i
+            },
+            "AMR-1",
+        )]);
+        let hold_task = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(hold_task, r1);
+        assert_eq!(
+            core.mission_robot.get(&mission_id),
+            Some(&r1),
+            "the robot is pinned while it holds"
+        );
+
+        // A loopback for a robot/release the fleet is not holding closes nothing.
+        assert_eq!(
+            core.complete_software_update("AMR-1", "wrong-release"),
+            Ok(false),
+            "a stale release matches no held update"
+        );
+        assert_eq!(
+            core.complete_software_update("GHOST", "rel-9"),
+            Ok(false),
+            "a robot the fleet is not holding matches nothing"
+        );
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "a mismatched loopback left the hold alone"
+        );
+
+        // The real loopback releases the hold.
+        assert_eq!(
+            core.complete_software_update("AMR-1", "rel-9"),
+            Ok(true),
+            "the held update is found and released"
+        );
+        // The next tick's finish half completes the mission and drops the pin.
+        core.finish_tick();
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Completed,
+            "releasing the hold finished the mission"
+        );
+        assert!(
+            !core.mission_robot.contains_key(&mission_id),
+            "the pin is dropped — the robot is back in the dispatch pool"
         );
     }
 

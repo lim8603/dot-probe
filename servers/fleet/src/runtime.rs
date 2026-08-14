@@ -522,6 +522,20 @@ impl FleetRuntime {
         self.core.set_templates(templates);
     }
 
+    /// Release the hold on a robot whose software update Solution installed —
+    /// the tick task's `SoftwareUpdateInstalled` handler calls this (TASK-064
+    /// ④-c-③). `Ok(false)` when nothing was held for that (serial, release).
+    ///
+    /// # Errors
+    /// The core's message if the matched hold task could not be released.
+    pub fn complete_software_update(
+        &mut self,
+        robot_serial: &str,
+        release_id: &str,
+    ) -> Result<bool, String> {
+        self.core.complete_software_update(robot_serial, release_id)
+    }
+
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {

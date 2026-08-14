@@ -171,8 +171,28 @@ async fn process(pool: &PgPool, signal: Signal) {
         Ok(()) => {
             if let Err(err) = mark(pool, id, "installed", None).await {
                 tracing::error!(%err, %id, "installed a robot but could not record it");
-            } else {
-                tracing::info!(%id, robot = %signal.robot_serial, "software update installed");
+                return;
+            }
+            tracing::info!(%id, robot = %signal.robot_serial, "software update installed");
+            // Close the loop (④-c-③): tell the fleet to release the hold so the
+            // robot returns to the pool. Best-effort — the install stands
+            // recorded; a fleet that does not hear this leaves the robot held
+            // for a retry, which is recoverable, not a reason to unwind.
+            match crate::fleet_client::report_software_update_installed(
+                &signal.robot_serial,
+                &signal.release_id,
+            )
+            .await
+            {
+                Ok(true) => {
+                    tracing::info!(robot = %signal.robot_serial, "fleet released the hold — robot returns");
+                }
+                Ok(false) => {
+                    tracing::warn!(robot = %signal.robot_serial, "fleet had no held update to release (or no fleet is configured)");
+                }
+                Err(err) => {
+                    tracing::warn!(%err, robot = %signal.robot_serial, "could not tell the fleet the update installed — the robot stays held until a retry");
+                }
             }
         }
         Err(reason) => {

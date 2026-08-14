@@ -20,8 +20,8 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, RobotConfig, RobotRoster, SyncFleetRequest,
-    sync_fleet_request::Snapshot,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, RobotConfig, RobotRoster,
+    SoftwareUpdateInstalledRequest, SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -239,6 +239,47 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
 
     Ok(Some(declared))
+}
+
+/// Tell the fleet a robot's software update is installed, so it releases the
+/// hold and the robot returns to the dispatch pool (TASK-064 ④-c-③) — the
+/// reverse of the readiness signal, riding the same channel Solution already
+/// uses for `InitFleet` (the fleet is already this client's peer).
+///
+/// **Best-effort.** The install already succeeded and its `sw_update_signals`
+/// row stands at `installed`; an unreachable fleet leaves the robot held for a
+/// retry, it is not a reason to unwind a done install. So no fleet configured is
+/// `Ok(false)`, not an error.
+///
+/// `Ok(true)` = the fleet released a held update; `Ok(false)` = nothing was held
+/// to close (a stale/duplicate loopback) or no fleet is configured. `Err` = the
+/// fleet was reachable but refused the call.
+///
+/// # Errors
+/// The fleet's message when it is reachable but the loopback call fails.
+pub async fn report_software_update_installed(
+    robot_serial: &str,
+    release_id: &str,
+) -> Result<bool, String> {
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        tracing::warn!(
+            robot = %robot_serial,
+            "{FLEET_GRPC_URL} unset — a software update installed but the fleet was not told to \
+             release the robot's hold"
+        );
+        return Ok(false);
+    };
+    let response = connect(&endpoint)
+        .await?
+        .software_update_installed(SoftwareUpdateInstalledRequest {
+            envelope: None,
+            robot_serial: robot_serial.to_owned(),
+            release_id: release_id.to_owned(),
+        })
+        .await
+        .map_err(|e| format!("fleet refused the completion loopback: {}", e.message()))?
+        .into_inner();
+    Ok(response.released)
 }
 
 /// The reusable job templates the fleet expands a `JobTemplate` order into
