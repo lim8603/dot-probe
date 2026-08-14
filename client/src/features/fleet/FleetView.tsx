@@ -17,6 +17,7 @@ import { currentAuthToken } from '../../api/client';
 import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
+import OrderDialog from './OrderDialog';
 import {
   alarmsAcknowledged,
   displayPose,
@@ -110,6 +111,11 @@ export default function FleetView() {
   // 매번 고르게 만들 자리가 아니다. 파생값이라 effect 로 동기화하지 않는다.
   const [pickedId, setPickedId] = useState<string | null>(null);
   const live = lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
+
+  // [+ 주문 추가] → SW 업데이트 주문 다이얼로그 (TASK-064 ④-d). 성공하면
+  // 운영 현황 위에 한 줄 알림(시안).
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
 
   // WS 구독 — **관제할 라이브가 있을 때만** 연결한다.
   //
@@ -698,6 +704,7 @@ export default function FleetView() {
             onSelectRobot={handleSelectRobot}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
+            onAddOrder={() => setOrderOpen(true)}
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
@@ -714,6 +721,22 @@ export default function FleetView() {
           {seedError}
         </Alert>
       )}
+      {orderNotice && (
+        <Alert
+          data-order-notice
+          severity="success"
+          onClose={() => setOrderNotice(null)}
+          sx={{ flexShrink: 0 }}
+        >
+          {orderNotice}
+        </Alert>
+      )}
+      <OrderDialog
+        open={orderOpen}
+        onClose={() => setOrderOpen(false)}
+        robots={displayRobots}
+        onSubmitted={(notice) => setOrderNotice(notice)}
+      />
       {rewind.error && (
         <Alert
           severity={rewind.error === 'unavailable' ? 'info' : 'error'}

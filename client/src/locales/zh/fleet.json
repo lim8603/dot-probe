@@ -237,5 +237,36 @@
     "kind": "类型",
     "robot": "机器人",
     "detail": "详情"
+  },
+  "order": {
+    "title": "添加订单",
+    "cancel": "取消",
+    "submit": "添加订单",
+    "kind": {
+      "carry": "搬运",
+      "move": "移动",
+      "job": "作业模板",
+      "sw": "软件更新"
+    },
+    "otherStub": "此订单类型的表单不在此切片范围内。",
+    "release": "版本发布",
+    "selectLine": "选择系列",
+    "selectVersion": "选择版本",
+    "loadError": "无法加载发布列表。",
+    "targets": "目标机器人",
+    "targetCount": "{{count}}台",
+    "serialPlaceholder": "直接输入序列号（例：R-052）",
+    "serialAdd": "添加",
+    "notice": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",
+    "reject": {
+      "releaseRequired": "请选择发布版本 — 系列和版本都必填。",
+      "targetRequired": "请至少选择一台机器人。",
+      "unknownRobot": "{{serial}} — 机队中没有此机器人。",
+      "unknownRobotServer": "有目标不在机队中。",
+      "noServicePoint": "有目标没有可达的维护点。",
+      "refused": "订单被拒绝（{{reason}}）。",
+      "noSession": "会话已过期 — 请重新登录。",
+      "network": "提交失败。{{detail}}"
+    }
   }
 }

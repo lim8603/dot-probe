@@ -237,5 +237,36 @@
     "kind": "Kind",
     "robot": "Robot",
     "detail": "Detail"
+  },
+  "order": {
+    "title": "Add order",
+    "cancel": "Cancel",
+    "submit": "Add order",
+    "kind": {
+      "carry": "Transport",
+      "move": "Move",
+      "job": "Job template",
+      "sw": "SW update"
+    },
+    "otherStub": "This order type's form is outside this slice.",
+    "release": "Release",
+    "selectLine": "Select line",
+    "selectVersion": "Select version",
+    "loadError": "Could not load releases.",
+    "targets": "Target robots",
+    "targetCount": "{{count}}",
+    "serialPlaceholder": "Enter a serial (e.g. R-052)",
+    "serialAdd": "Add",
+    "notice": "{{line}} {{version}} update order added · {{count}} missions",
+    "reject": {
+      "releaseRequired": "Pick a release — both line and version are required.",
+      "targetRequired": "Select at least one robot.",
+      "unknownRobot": "{{serial}} — no such robot in the fleet.",
+      "unknownRobotServer": "A target is not in the fleet.",
+      "noServicePoint": "A target has no reachable service point.",
+      "refused": "The order was refused ({{reason}}).",
+      "noSession": "Session expired — please sign in again.",
+      "network": "Submit failed. {{detail}}"
+    }
   }
 }

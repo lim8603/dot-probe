@@ -107,6 +107,11 @@ export interface OperationsPanelProps {
   onSelectRobot: (robotId: string | null) => void;
   onAcknowledge: () => void;
   onClear: () => void;
+  /**
+   * [+ 주문 추가] — 전체·주문 탭의 주 액션이 SW 업데이트 주문 다이얼로그를 연다
+   * (이월 B11, TASK-064 ④-d). 없으면 그 버튼은 비활성으로 남는다.
+   */
+  onAddOrder?: () => void;
   /** 접힘 상태 — 맵에 자리를 내주는 표준 관용구(#122 Master 지시, 미니맵 A6 와 같은 방식). */
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -147,6 +152,7 @@ export default function OperationsPanel({
   onSelectRobot,
   onAcknowledge,
   onClear,
+  onAddOrder,
   collapsed,
   onToggleCollapse,
   rewindAt = null,
@@ -215,10 +221,13 @@ export default function OperationsPanel({
   }, [filter, allEvents, allRobots, missions, orders, t]);
 
   const primary = PRIMARY_ACTION[filter];
-  // 알람 레인의 주 액션만 실제로 동작한다 — 나머지(주문/임무/로봇 추가)는 이
-  // 슬라이스에서 컷했다. 숨기지 않고 비활성으로 두어 "여기가 작업 명령의 홈"
+  // 전체·주문 탭의 주 액션은 SW 업데이트 주문 다이얼로그를 연다 — 콘솔이 주문을
+  // 낼 길이 생겼다(Fleet `POST /orders`, TASK-064 ④-d). 알람은 여전히 markAllRead.
+  // 임무·로봇 추가는 이 슬라이스 밖이라 비활성으로 남아 "여기가 작업 명령의 홈"
   // 이라는 배치 결정(#084 §7.1)을 화면에 남긴다.
-  const primaryEnabled = filter === 'alarm' && unreadAlarms > 0;
+  const opensOrder = (filter === 'order' || filter === 'all') && onAddOrder !== undefined;
+  const primaryEnabled = (filter === 'alarm' && unreadAlarms > 0) || opensOrder;
+  const onPrimary = filter === 'alarm' ? onAcknowledge : opensOrder ? onAddOrder : undefined;
 
   // 더 보기(⋯) 메뉴 — 담는 기준은 `MENU_LABEL` 주석.
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -502,7 +511,7 @@ export default function OperationsPanel({
           size="small"
           variant="contained"
           disabled={!primaryEnabled}
-          onClick={primaryEnabled ? onAcknowledge : undefined}
+          onClick={primaryEnabled ? onPrimary : undefined}
           startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
           sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
         >

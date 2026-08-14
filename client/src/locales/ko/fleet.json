@@ -237,5 +237,36 @@
     "kind": "종류",
     "robot": "로봇",
     "detail": "상세"
+  },
+  "order": {
+    "title": "주문 추가",
+    "cancel": "취소",
+    "submit": "주문 추가",
+    "kind": {
+      "carry": "운반",
+      "move": "이동",
+      "job": "작업양식",
+      "sw": "SW 업데이트"
+    },
+    "otherStub": "이 주문 종류의 폼은 이 슬라이스 범위 밖입니다.",
+    "release": "릴리즈",
+    "selectLine": "계열 선택",
+    "selectVersion": "버전 선택",
+    "loadError": "릴리즈 목록을 불러오지 못했습니다.",
+    "targets": "대상 로봇",
+    "targetCount": "{{count}}대",
+    "serialPlaceholder": "시리얼 직접 입력 (예: R-052)",
+    "serialAdd": "추가",
+    "notice": "{{line}} {{version}} 업데이트 주문을 추가했습니다 · 임무 {{count}}건",
+    "reject": {
+      "releaseRequired": "릴리즈를 고르세요 — 계열과 버전이 모두 필요합니다.",
+      "targetRequired": "대상 로봇을 최소 한 대 고르세요.",
+      "unknownRobot": "{{serial}} — 함대에 없는 시리얼입니다.",
+      "unknownRobotServer": "대상 중 함대에 없는 시리얼이 있습니다.",
+      "noServicePoint": "대상 중 닿는 정비 지점이 없는 로봇이 있습니다.",
+      "refused": "주문이 거부됐습니다 ({{reason}}).",
+      "noSession": "세션이 만료됐습니다 — 다시 로그인하세요.",
+      "network": "제출에 실패했습니다. {{detail}}"
+    }
   }
 }
