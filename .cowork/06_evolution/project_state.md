@@ -18,15 +18,15 @@
 | 협업 실행 모드 | **solo** (Master 1인이 Forge/Lux/Sage 좌석 겸임 — 좌석 정의 유지, 역할별 부기 생략. F-06) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (①~③ · ④-a·④-b·④-c 전부 Done, #156 — ④ 백엔드 축 관통 · ④-d(콘솔 다이얼로그, 시안 대기) 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
-| 활성 Task | **TASK-064 ④-c-②-a + ④-c-③ Done (#156)** — 〔②-a〕 **신호 → 설치 트리거.** Solution 워커(`sw_update_installer`)가 Fleet 준비 신호(`sw_update_signals` pending)를 집어 그 로봇 호스트 agent 에 Stage+Install(`SAFETY_BASIS_FLEET_PREPARED`)을 건다. 해소 4단. 설치 기계는 `sw_operations` 에서 `stage_and_install` 추출·재사용(#146). 마이그레이션 **0036**. 〔③〕 **완료 loopback.** 설치 `installed` → `fleet_client::report_software_update_installed` → **기존 FleetService**(전용 포트 아님 — 실사가 정정: Solution 이 이미 InitFleet 로 부르는 채널) 의 `SoftwareUpdateInstalled` RPC → Fleet 코어 `complete_software_update` 가 미션 source(serial+release)로 dispatched hold task 를 찾아 완료 → `finish_tick` 미션 닫힘 → **핀 해제 → 로봇 배차 풀 복귀**. best-effort 발신. ⚠ **다중프로세스 실기동 미실시**(신호→설치→loopback 3서버 왕복) · mTLS(②-b) 이월. **검증 실제 DB + Fleet 코어 단위(도커 기동)** — solution lib **107**/통합 **109** · fleet lib **162**(+1 loopback 코어 테스트)/serve · clippy·fmt 0 · 워크스페이스 빌드 클린. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #155〕 ④-b-②b + ④-c-①. |
-| 상태 | **Green — TASK-064 ④-c 완주(②-a·③·②-b) + ④ 백엔드 축 관통 (#156).** 주문(a)→작업양식·주차hold(b)→신호·설치·복귀·전송경화(c). ②-a 신호가 설치를 걸고, ③ loopback 이 완료를 Fleet 에 돌려 hold 를 풀어 로봇을 되돌리고, ②-b 가 세 채널을 mTLS-aware 로 만든다(스킴 결정을 `probe_tls::grpc::endpoint_for` 한 곳에 모아 하드코딩 `http://` 4곳 교체 — ⚠ 실사: loopback 은 기존 채널 재사용이라 이미 경화됨). **검증 실제 DB + Fleet 코어 단위 + probe-tls 스킴 — 도커 기동(#156)**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. 다음 = **④-d**(콘솔 [+ 주문 추가] SW 업데이트 다이얼로그, 이월 B11, 💬 시안 대기). 착수 = [설계 §10](../03_design_artifacts/design_decisions_sw_update_order.md). 또는 **TASK-169** · **TASK-160 슬라이스2**. ⚠ **실제 mTLS·다중프로세스 실기동 미실시**(인증서+3서버 왕복) · `muster_point`·`Zone.service_point` 이월. ⚠ 로컬 develop 미푸시 다수(9/1 리셋 전). |
+| 활성 Milestone | **MS-008 TASK-064 agent 축 — Done (#157) — ①②③ · ④-a·b·c·d 전부. #157 이 ④-d(콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지)로 관통. 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다(실 3서버 왕복만 이월).** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
+| 활성 Task | **TASK-064 ④-d Done (#157) — ④ 전부(a·b·c·d) 완성.** 콘솔이 SW 업데이트 주문을 낸다. **브리지** = Fleet `POST /orders`(=B33 「관제 수동 발행」 첫 실물 · `OrderSource::Console`=B27 · `ws_router` 에 얹어 TLS/HTTPS·WSS 상속 ADR-041 · admit 동기 반환). **코어**: `intake_orders` 주문별 본문을 `process_order` 로 추출해 host-drain 과 콘솔이 **한 벌 admit**(#146). **다이얼로그**(시안 `AppShell.dc.html`): 종류 탭 4 · 릴리즈 계열→버전 2단 · 대상 로스터 체크목록+시리얼 직접입력 · 거부는 제출 시 서버 판정(누락·없는 시리얼은 화면이 먼저). **실 브라우저 E2E 6/6**(Chromium — 열림→선택→제출→수용/거부). ⚠ **실 3서버 왕복(로봇 실제 왕복+mTLS)·per-robot 거부 상세 이월**(④-c 게이트). 검증 fleet 165/207 · vitest 211 · vite build · clippy/fmt 0. 상세 = [세션로그 #157](../members/lim8603/workspace/session_logs/session_2026-08-14_003.md) · [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #156〕 ④-c 완주(②-a·③·②-b). |
+| 상태 | **Green — TASK-064 ④-d Done → ④ 전부 완성 (#157).** 시안 완료 → 콘솔 [+ 주문 추가] SW 업데이트 주문 다이얼로그 + 주문 제출 브리지. **착수 실사가 「다이얼로그만 없다」를 정정** — 브라우저는 `submit_order`(gRPC 전용)에 닿지 못했다(B33·B27·B11 예고 부채). Master 결정 2건: 브리지 = **Fleet HTTP 직결** · 범위 = **한 슬라이스**. HTTPS/WSS 는 `ws_router` 에 얹어 **자동 상속**(ADR-041). **실 브라우저 E2E 6/6 관통**(메모리 `verify-by-running`). 다음 = **TASK-169**(운반물 보유 잠금) · **TASK-160 슬라이스2**(SW 3영역 화면 3탭). ⚠ **실 3서버 다중프로세스 실기동 이월**(로봇 실제 왕복+mTLS+인증서 · ④-c 와 같은 게이트) · per-robot 거부 상세 · 나머지 3탭 주문 폼 · `muster_point`. ⚠ 로컬 develop 미푸시 다수(9/1 리셋 전, 이제 17커밋). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-14 (#156 — TASK-064 ④-c-②-a) |
+| 마지막 갱신일 | 2026-08-14 (#157 — TASK-064 ④-d) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-14_002.md (#156) · 직전 = session_2026-08-14_001.md (#155) |
+| 참조 세션 로그 | session_2026-08-14_003.md (#157) · 직전 = session_2026-08-14_002.md (#156) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,21 +43,27 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — TASK-064 ④ 백엔드 축이 관통했다: 주문 하나가 로봇을 내보내 업데이트하고 되돌린다.**
-#156 이 ④-c 를 완주해(②-a·③·②-b) SW 업데이트 오더의 백엔드 전 구간을 닫았다: **②-a** Solution 워커가 준비
-신호를 집어 그 로봇 호스트 agent 에 실제 설치(`FleetPrepared`)를 걸고(설치 기계는 `sw_operations` 재사용, 해소
-4단, 0036), **③** 설치 완료를 **기존 FleetService** 로 Fleet 에 되돌려 hold 를 풀어 로봇을 배차 풀로 되돌리며,
-**②-b** 세 채널의 전송 스킴을 `probe_tls::grpc::endpoint_for` 한 곳에 모아 mTLS-aware 로 만들었다.
-**실사가 두 번 계획을 정정했다** — ③ 은 전용 포트 대신 Solution 이 이미 부르는 기존 채널을, ②-b 는 "세 채널
-평문" 대신 loopback 은 이미 경화됐고 하드코딩 `http://` 4곳만 문제임을. **도커를 켜서 실 DB + Fleet 코어 단위 +
-probe-tls 스킴으로 검증**(Master #156).
-남은 ④ = **④-d**(콘솔 [+ 주문 추가] SW 업데이트 다이얼로그, 시안 대기).
-⚠ **실제 mTLS·다중프로세스 실기동 미실시**(인증서 + 3서버 왕복).
-〔직전 세션 서사(#155·#154·#153)〕 원문 = 각 세션 로그 / [state_archive.md](state_archive.md).
+**Build Phase — TASK-064 ④ 전부 완성: 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다 (#157 ④-d).**
+#157 이 시안 완료를 받아 ④-d 를 세웠다 — 콘솔 [+ 주문 추가] → **SW 업데이트 주문 다이얼로그**(계열→버전 · 대상
+로봇 · 거부 3종) + **주문 제출 브리지**. **착수 실사가 「다이얼로그만 없다」를 정정** — 브라우저는 `submit_order`
+(gRPC 전용)에 닿지 못했고(B33·B27·B11 이 예고한 부채), 그래서 ④-d 는 다이얼로그 + REST 브리지 + `OrderSource::Console`
+이었다. Master 결정 2건: 브리지 = **Fleet HTTP 직결**(admit 이 동기로 돌아와 다이얼로그가 거부를 제자리 표시) ·
+범위 = **한 슬라이스**. **HTTPS/WSS 는 `ws_router` 에 얹어 자동 상속**(ADR-041 한 TLS 결정). 코어는 `process_order`
+추출로 host-drain 과 콘솔이 **한 벌 admit**(#146). **실 브라우저 E2E 6/6 관통**(메모리 `verify-by-running`).
+⚠ **실 3서버 다중프로세스 실기동 이월**(로봇 실제 왕복 + mTLS + 인증서 · ④-c 와 같은 게이트) · per-robot 거부 상세.
+〔직전 세션 서사(#156·#155·#154)〕 원문 = 각 세션 로그 / [state_archive.md](state_archive.md).
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #156 (2026-08-14) — TASK-064 ④-c-②-a + ④-c-③ Done (신호→설치 + 완료 loopback).**
+- **현재: #157 (2026-08-14) — TASK-064 ④-d Done → ④ 전부 완성 (콘솔 SW 업데이트 주문 다이얼로그 + 브리지).**
+  **브리지**(백엔드): Fleet `POST /orders` 를 `ws_router` 에(= B33 「관제 수동 발행」 첫 실물 · `OrderSource::Console`=B27
+  · bearer 인증 · TLS/HTTPS·WSS 상속 ADR-041). `ServerCommand::SubmitOrder` 로 admit 동기 반환. `intake_orders` 본문을
+  **`process_order` 로 추출** → host-drain 과 콘솔이 한 벌 admit(#146), `reject_order`/`report_outcome` 분리. **다이얼로그**
+  (프론트, 시안 `AppShell.dc.html`): 종류 탭 4(SW 만) · 릴리즈 계열→버전 2단(`/sw-releases` 그룹) · 대상 로스터
+  체크목록+시리얼 직접입력 · 거부는 제출 시 서버 판정(누락·없는 시리얼은 화면이 먼저, 정비지점없음은 서버). **검증**:
+  fleet 165/207 · vitest 211 · vite build · clippy/fmt 0 · **실 브라우저 E2E 6/6**(Chromium). ⚠ 실 3서버 왕복·mTLS·
+  per-robot 거부 이월. 다음 = TASK-169 또는 TASK-160 슬라이스2. 상세 = [세션로그 #157](../members/lim8603/workspace/session_logs/session_2026-08-14_003.md) · [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md).
+- **#156 (2026-08-14) — TASK-064 ④-c-②-a + ④-c-③ Done (신호→설치 + 완료 loopback).**
   〔②-a〕 Solution 워커 `sw_update_installer` 가 Fleet 준비 신호를 집어 그 로봇 호스트 agent 에 Stage+Install
   (`FleetPrepared`)을 건다. 해소 4단 · 설치 기계 `sw_operations` 에서 추출·재사용(#146) · 마이그레이션 0036.
   〔③〕 설치 `installed` → `report_software_update_installed` → **기존 FleetService**(⚠ **실사 정정** — 전용 포트가
@@ -127,7 +133,7 @@ probe-tls 스킴으로 검증**(Master #156).
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
 | ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
-| **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **In Progress — ①·②·③ Done (#142·#143·#144) · ④ 남음** | 2026-08-08 (#144) | ✅ **③-b 설치 국면 (#144)** — `manifest`(**아티팩트 안의 `probe-manifest.json`** — Master 결정, 서명이 절차까지 덮는다) · `install`(안전→재검증→해제→bat→기동→`Alive`→**포인터 이동**) · **스스로 롤백**(원장 옛 줄이 재료라 Solution 없이 성립) · `peers/book`(설치가 손잡이를 갈아 끼운다) · 마이그레이션 **0030**(TASK-065 결속 FK 2). **실기동 관통 + 진짜 롤백 1회.** ⚠ **이름 3곳 일치**가 후속 후보. **다음 = ④ 오더 축**(선행 = TASK-166). 〔③-a〕 전송 국면 — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
+| **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **Done (#157) — ①②③ · ④-a·b·c·d 전부** | 2026-08-14 (#157) | ✅ **④-d 콘솔 주문 다이얼로그 + 브리지 (#157)** — 콘솔이 SW 업데이트 주문을 낸다. Fleet `POST /orders`(B33 첫 실물·`OrderSource::Console` B27·`ws_router` TLS 상속·admit 동기) + 다이얼로그(시안). `process_order` 추출로 host-drain 과 한 벌 admit(#146). 실 브라우저 E2E 6/6. ⚠ 실 3서버 왕복·per-robot 거부 이월. [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md). 〔#144 이하 ③-b/③-a/② 서사는 세션로그·`task_registry`〕 ✅ **③-b 설치 국면 (#144)** — `manifest`(**아티팩트 안의 `probe-manifest.json`** — Master 결정, 서명이 절차까지 덮는다) · `install`(안전→재검증→해제→bat→기동→`Alive`→**포인터 이동**) · **스스로 롤백**(원장 옛 줄이 재료라 Solution 없이 성립) · `peers/book`(설치가 손잡이를 갈아 끼운다) · 마이그레이션 **0030**(TASK-065 결속 FK 2). **실기동 관통 + 진짜 롤백 1회.** ⚠ **이름 3곳 일치**가 후속 후보. **다음 = ④ 오더 축**(선행 = TASK-166). 〔③-a〕 전송 국면 — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
 | **TASK-160** | **소프트웨어 세 영역 화면 (패키지 · 릴리즈 · 인스턴스 + agent 발견)** | Forge + Lux | **In Progress — 슬라이스 0 Done (#145) · 조직 축 재정렬 (#146)** | 2026-08-09 (#146) | ✅ **#146 조직 축 재정렬** — ADR-030 **Amendment 1**(조직=**소유자** · **제조사도 조직**(`manufacturer_id` 3곳) · 설치본 조직은 **그 호스트 agent 에서 상속**) + 마이그레이션 **0033**(`name` UNIQUE · 문자열→FK 이관 · `agent_instance_id` 자기참조 FK). **승인 폼은 이름을 안 받는다**(Master #146 — 서버엔 지을 이름이 없고 로봇·설비는 개체가 준다). 〔**결함 4건**〕 `apply_frame` 상태 갱신이 **0031 이후 죽어 있었고**(없는 컬럼 · raw SQL 이라 컴파일 통과 · 실패는 로그 한 줄) 매칭 열쇠가 **이름**이었으며, **`npx tsc --noEmit` 이 아무 파일도 안 봐서**(빌드는 `tsc -b`) 기존 오류 2건이 숨어 있었다. 검증 = solution **203** · agent 72+13 · vitest 197 · **`tsc -b` 처음 0** · backfill 실측(옛 모양 4행 심어 태움, 원장 delta 0). 커밋 **6건**. **시안 변경 3건 추가**(F-1~F-3 — §다음 시작점). **다음 = 시안 반영 확인 → 슬라이스 1.** 〔#145 슬라이스 0〕 **서버 도메인 정렬** — 마이그레이션 **0031**(계열 실체화 + **OS 축**). `sw_packages`(계열 신설) → `sw_releases`(옛 표 개명) → `sw_release_artifacts`(OS별 빌드) → `sw_instances`(**아티팩트를 가리킨다**). **D1** = OS 마다 릴리즈 행이 아니다(같은 버전의 두 빌드는 한 판). **D3** = 배포 대상은 **라벨**이고 관문이 아니다 — 거르는 것은 OS 하나(Master #145). 조직은 **손대지 않았다**(설치본이 각자 든다 — 시안의 자물쇠가 틀렸다). 승인이 **후보가 알린 OS 로 빌드를 집는다.** 검증 = solution 194 · agent 72+13 · clippy/fmt/tsc/eslint 0 · vitest 197. **다음 = 슬라이스 1 원격 조작 REST 표면**(agent RPC 는 #142~#144 에 이미 있고 화면이 부를 REST 만 없다) → 슬라이스 2 화면 3탭(+이월 **B44**). 💬 **시안 수정 3건 Master 대기.** 상세 = [tasks/TASK-160.md](../04_implementation/tasks/TASK-160.md) |
 | ~~TASK-166~~ | ~~로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)~~ | Forge + Lux | **Done (#148·#150)** | 2026-08-10 (#150) | ✅ **①~④ 전부.** ④ 에서 **③ 의 로스터 확장을 되돌렸다**(시안이 칩+태그 **두 축**을 함께 세운다 — 접으면 「수동인데 작업 든 로봇」의 활동이 사라진다). 색은 **규격이 예약한 의미를 비켜 간 축**을 쓴다 → `docs/hmi/` 신설. ⚠ **모드의 실효 도래는 첫 실어댑터(B2)** — vda5050 어댑터를 어느 서버도 안 문다. 상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) §17 |
 | ~~TASK-161~~ | ~~주문 출처를 어댑터가 선언 (`MES`/`WMS`)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ `HostInterfacePort::system()`(기본값 없음) + `HostSystem` + 어휘 대문자(`as_wire`). **원장이 더 이상 거짓을 말하지 않는다.** 워크스페이스 108 스위트 그린 |
@@ -147,20 +153,21 @@ probe-tls 스킴으로 검증**(Master #156).
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#156 우선 행동 = Master 지시 대기 — 후보 셋**
+**#157 우선 행동 = Master 지시 대기 — 후보 둘 (TASK-064 ④ 전부 Done)**
 
-#156 이 TASK-064 ④-c 를 완주해(②-a·③·②-b) **④ 백엔드 축을 관통**시켰다 — 주문 하나가 로봇을 내보내
-업데이트하고 되돌린다. 남은 ④ 는 콘솔 화면(④-d)뿐이고, 그건 시안이 선다.
+#157 이 ④-d 를 세워 **TASK-064 ④ 전부(a·b·c·d)를 닫았다** — 주문 하나가 **사람 손에서 나** 로봇을
+업데이트하고 되돌린다(실 3서버 왕복만 이월). 다음은 Master 지시 대기.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
-| **A** | **TASK-064 ④-d** — 콘솔 [+ 주문 추가] SW 업데이트 다이얼로그 | 백엔드는 관통했다(전선까지). 이월 **B11**([+ 주문 추가] 버튼)과 한 몸. 💬 **시안 필요** |
-| **B** | **TASK-169 운반물 보유 잠금** | 설계는 ADR-035 에 있다. ⚠ 판정·게이트·**푸는 자리**를 함께 해야 성립 |
-| **C** | **TASK-160 슬라이스 2** — SW 3영역 화면 3탭 | 슬라이스 1(원격 조작 REST)은 8/9 에 이미 섰다. 시안 반영 확인 → 화면 |
+| **A** | **TASK-169 운반물 보유 잠금** | 설계는 ADR-035 에 있다. ⚠ 판정·게이트·**푸는 자리**를 함께 해야 성립 |
+| **B** | **TASK-160 슬라이스 2** — SW 3영역 화면 3탭 | 슬라이스 1(원격 조작 REST)은 8/9 에 이미 섰다. 시안 반영 확인 → 화면 |
 
-**⚠ ④-c 실제 mTLS·다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는 Fleet+Solution+로봇
-호스트 agent 3프로세스 왕복 + 인증서가 필요하다(②-a 설치 붙기·③ 코어 완료·②-b 스킴 결정까지 실증). 관통
-판정은 그때. **DB 게이트는 도커로 열린다**(#156 실증 — `docker compose ... up -d postgres`).
+**⚠ TASK-064 실 3서버 다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는
+Fleet+Solution+로봇 호스트 agent 3프로세스 왕복 + 인증서(실 mTLS)가 필요하다(④-c 신호·설치·loopback + ④-d 콘솔
+제출까지 전 구간 실증). **관통 판정은 그때.** ④-d 는 실 브라우저 E2E(Fleet WS·`/orders`·releases mock)로 다이얼로그
+구동까지 봤고, DB 게이트는 도커로 열린다(#156 실증). 〔후속〕 **per-robot 거부 상세**(서버가 단일 사유만 줌) ·
+나머지 3탭(운반·이동·작업양식) 주문 폼(같은 `process_order` 로 계약만 서 있다) · `muster_point`.
 
 **시작 전에 알아 둘 것**
 

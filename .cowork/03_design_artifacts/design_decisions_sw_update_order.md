@@ -779,3 +779,67 @@ https 로 서버와 왕복)는 인증서 + 다중프로세스가 필요해 미�
 **이것으로 TASK-064 ④ 백엔드 축이 관통했다** — 주문(④-a) → 작업양식/주차·hold(④-b) → 신호·설치·복귀·전송
 경화(④-c). **남은 것은 ④-d**([+ 주문 추가] SW 업데이트 다이얼로그, 이월 B11, 💬 시안 대기) + `muster_point` ·
 로봇 첫 설치 자동화(현재 사람 판정) · 실제 mTLS/다중프로세스 실기동.
+
+---
+
+## 11. ④-d 착수 설계 + 실행 기록 (#157) — 사람이 주문을 낸다 (콘솔 다이얼로그)
+
+> Master #157: 시안 완료 → ④-d. **브리지 = Fleet HTTP 직결 · 범위 = 브리지+다이얼로그 한 슬라이스**(결정 2건).
+
+### 11-1. ⚠ 실사가 「다이얼로그만 없다」를 정정했다 — 주문 제출 경로가 없다
+
+시안 배경은 *"전선(gRPC `SubmitOrder`)까지 서 있어 없는 것은 다이얼로그뿐"* 이라 적었다. **실측은 다르다** —
+`submit_order` 는 **Fleet gRPC 전용**이고, 브라우저가 닿는 표면(Fleet HTTP `/ws`·`/rewind`, Solution `/api/v1`)
+어디에도 주문 제출이 없다. `OperationsPanel` 이 이미 *"명령은 전부 gRPC 라 브라우저가 닿지 못한다(#122)"* 로
+[+ 주문 추가]를 비활성으로 뒀다. **이미 예고된 부채** — **B33**(라이브 오더 수동 발행 = 관제 화면 · **ADR
+후보**) · **B27**(`OrderSource` 관제/사람 계층 없음) · **B11**. 〔메모리 `declared-is-not-effective`·
+`master-data-and-capability-are-the-machine` 의 재적용 — 있는 채널부터 세고, 설계 서사의 약속을 실사로 확인.〕
+
+**⇒ ④-d = 다이얼로그(프론트) + 주문 제출 REST 브리지(백엔드) + `OrderSource::Console`(B27).**
+
+### 11-2. HTTPS/WSS — 브리지는 공짜로 경화된다 (Master 질의)
+
+Master: *"Fleet HTTP 직결인데 HTTPS/WSS 는?"* → Fleet 의 브라우저 표면(`ws_router`)은 **하나의 TLS 결정으로
+gRPC 와 함께** 서빙된다(`serve.rs`, ADR-041 *"한쪽만 암호화 = 이름뿐"*). 재료 있으면 WSS/HTTPS, 없으면
+평문+*"must not ship"* 경고. 브라우저 표면은 client-cert 안 받고(ADR-029) 토큰으로 인증. `POST /orders` 를
+같은 `ws_router` 에 얹으면 `/ws` 가 WSS 일 때 **자동 HTTPS** — 클라도 rewind 처럼 `FLEET_WS_URL` 에서 스킴을
+파생해 한 env 가 ws·rewind·orders 셋을 함께 몬다. **별도로 지을 HTTPS 없음.**
+
+### 11-3. 결정 (Master #157 + AI)
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| **L1** 〔Master〕 | **브리지 = Fleet HTTP 직결** (Solution 프록시 기각) | 콘솔이 이미 Fleet 직결(WS)·admit 거부가 동기로 돌아와야 다이얼로그가 제자리 표시 |
+| **L2** 〔Master〕 | **브리지+다이얼로그 한 슬라이스** | ④-d 목적이 사람이 낼 화면이라 반쪽이면 못 씀 |
+| **L3** | **`ServerCommand::SubmitOrder` 직접 명령** (멀티-host 기각) | 단일 host 모델이 drain·취소·상태까지 관통 — 멀티 host 는 슬라이스 초과. 콘솔은 upstream 어댑터가 아니라 직접 명령이라 `HostSystem::Console` 불요, `OrderSource::Console` 만 |
+| **L4** | **`process_order` 로 admit 본문 추출** | host-drain 과 콘솔이 같은 admit 을 써야 판정이 안 갈린다(#146). host 보고만 `report_outcome` 로 분리 — 콘솔은 제출자가 동기로 읽어 upstream 보고 대상이 없다 |
+| **L5** | **거부 = 200 + `accepted:false`** (4xx 기각) | 거부는 잘못된 요청이 아니라 세계의 판정(ADR-034). 누락(wire: release/robots)만 400 |
+| **L6** | **admit granularity = 주문 단위 사유** (per-robot 후속) | `resolve_sw_update_targets` 가 첫 실패 로봇에서 단일 사유. 화면이 아는 unknown-serial 은 클라가 per-robot 로 잡아 시안에 근접 |
+
+### 11-4. 실행 기록 (레이어별)
+
+**백엔드**(`b5bccea`): `order.rs`(`OrderSource::Console`) · `fleet_core.rs`(`process_order` 추출 ·
+`reject_order`/`report_outcome` 분리 · `submit_console_order` · +코어 테스트 3) · `runtime.rs`
+(`submit_console_order` + `robot_states` 추출) · `serve.rs`(`ServerCommand::SubmitOrder` + `POST /orders`).
+**프론트**(`e662fd5`): `orderApi.ts`(신설+test) · `OrderDialog.tsx`(신설) · `OperationsPanel.tsx`([+ 주문 추가]
+활성화) · `FleetView.tsx`(상태+알림) · locales ko/en/zh. **E2E**(`dd4f670`): `order-dialog.spec.ts`.
+
+### 11-5. 검증 — 실 브라우저까지
+
+- **백엔드**: fleet lib **165**(+3) + serve **207** · clippy 0 · fmt 0 · 워크스페이스 체크.
+- **프론트**: tsc -b · eslint · vitest **211**(+5) · vite build.
+- **실 브라우저 E2E — Chromium 6/6**(메모리 `verify-by-running`): 열림 → 계열+버전 → 대상 체크 → 제출 →
+  **수용 알림+닫힘** · 서버 거부(NoServicePoint) **폼에 돌아옴** · 누락은 **왕복 없이** 화면이 잡음.
+  ⚠ 테스트 첫 판이 다이얼로그 제목을 `getByRole('heading')` 로 찾아 실패(제목이 `Typography`) → `role="dialog"`
+  로 교정. **실 브라우저가 「어서션이 틀렸나 vs 다이얼로그가 안 열리나」를 갈랐다.**
+
+### 11-6. 의도적 경계 (「선언 ≠ 효과」)
+
+**브리지·다이얼로그·거부·전선은 세우고 실 브라우저로 관통 검증.** 다만 **실 3서버 왕복**(주문 하나로 로봇이
+실제로 나갔다 돌아옴 + 실 mTLS 핸드셰이크 + 인증서)은 **④-c 와 같은 다중프로세스 게이트**로 이월 — E2E 는
+Fleet(WS·`/orders`)·releases 를 mock 한다. **per-robot 거부 상세**(어느 로봇이 정비지점 없나)는 서버가 단일
+사유만 줘 주문 단위로 축약, 후속. **나머지 3탭**(운반·이동·작업양식) 주문 폼은 이 슬라이스 밖(같은
+`process_order` 로 흐르게 계약만 서 있다).
+
+**⇒ TASK-064 ④ 전부 완성**(a·b·c·d). 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다 —
+남은 건 실 다중프로세스 실증뿐.
