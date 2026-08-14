@@ -720,3 +720,62 @@ order-sim submit missions and orders over it"* 라고 적혀 있고, **Solution 
 - **발신 실패 재시도** — best-effort 라 못 닿으면 hold 유지. 자동 재시도(주기 워커)는 후속.
 
 **남은 ④-c** — ②-b(mTLS 경화, 신호+설치+loopback 채널) · `muster_point` · 로봇 첫 설치 자동화(현재 사람 판정).
+
+---
+
+## 10. ④-c-②-b 착수 설계 + 실행 기록 (#156) — 전송 mTLS (스킴을 한 곳에서)
+
+> Master "이어가자" → **④-c-②-b**. ④-c 의 세 채널이 평문 tracer 로 서 있었다: 설치 붙기(installer→agent) ·
+> 신호(Fleet→Solution) · loopback(Solution→Fleet). 이것들을 agent 표면과 같은 mTLS 규칙(ADR-041·047)에 태운다.
+
+### 10-1. ⚠ 실사가 범위를 다시 그렸다 — "세 채널 평문"이 아니었다
+
+`probe_tls::grpc::endpoint(url)` 은 **환경에 TLS 재료(CA)가 있으면 클라이언트 TLS(있으면 mTLS)를 자동으로
+붙인다** — 단 url 이 `https://` 여야 하고, `http://` 인데 재료가 있으면 **에러로 막는다**(인증서를 갖춰 놓고
+평문으로 나가는 것을 차단). 그래서 채널마다 상태가 달랐다:
+
+| 채널 | 클라이언트 | 상태 |
+| --- | --- | --- |
+| **loopback**(Solution→Fleet) | `fleet_client::connect(FLEET_GRPC_URL)` | ✅ **이미 TLS-aware** — 운영자가 URL 스킴을 정하고 `endpoint` 가 재료를 붙인다. ④-c-③ 이 이 채널을 재사용해 **공짜로 경화**됐다 |
+| **agent 붙기**(Solution→agent) | `sw_operations::connect` | ⛔ `http://{addr}` **하드코딩** — mTLS 켜면 `endpoint` 가 막아 **조용히 죽는다** |
+| **agent 발견**(Solution→agent) | `agent_discovery`(observe_state·pull_host_info) | ⛔ **같은 하드코딩** — 제어 표면과 같은 자리인데 mTLS 면 발견이 죽는다 |
+| **신호**(Fleet→Solution) | `report_ready` | ⛔ `FleetSignalServiceClient::connect(http://{addr})` — `endpoint` 도 안 쓰고 직결 |
+
+**서버 쪽은 이미 다 준비됐다** — agent 제어 표면(agent `serve`)·Solution 신호 표면(`serve_fleet_grpc`)·Fleet gRPC
+(`serve_all`) 전부 재료 있으면 client-cert 요구하며 서빙한다. **없던 것은 클라이언트가 스킴을 손으로 박아
+서버와 어긋난 것**뿐이다. 이게 `grpc.rs` 첫 주석의 *"복제하면 한쪽만 mTLS 를 켜고 조용히 죽는다"* 그대로다.
+
+### 10-2. 결정 — 스킴 결정을 한 곳에 모은다
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| **K1** | **`probe_tls::grpc::endpoint_for(addr)` 신설** — 스킴을 환경 TLS 재료로 정한다(있으면 `https`, 없으면 `http`) → `endpoint` 에 넘긴다 | 스킴을 호출부마다 손으로 적으면 언젠가 한 곳만 어긋난다. **바 호스트·포트만 든 자리**(원장에서 `ip:port` 읽어 오는 설치·발견·신호)의 공용 진입점 |
+| **K2** | **하드코딩 4곳 전부 교체** | agent 붙기(1) + 발견(2)은 **같은 제어 표면**이라 함께 안 고치면 mTLS 가 반만 선다. 신호(1). loopback 은 이미 됨 |
+| **K3** | 클라이언트·서버가 **같은 재료 존재**에 키를 맞춘다 | 재료 있으면 클라 `https`+서버 TLS, 없으면 둘 다 평문 — 채널 안에서 반쪽 상태가 안 생긴다 |
+
+### 10-3. 실행 기록 (레이어별)
+
+| 레이어 | 무엇 |
+| --- | --- |
+| probe-tls | `grpc::endpoint_for(addr)`(스킴 선택 + `endpoint`) · 순수 `scheme(bool)` 시머 + 단위 테스트 |
+| solution | `sw_operations::connect` · `agent_discovery::{observe_state, pull_host_info}` → `endpoint_for` |
+| fleet | `bin/serve.rs::report_ready` → `endpoint_for`(직결 제거) · `Cargo.toml` probe-tls `features=["grpc"]`(server transport 만 쓰던 크레이트가 클라 헬퍼도 얻는다) |
+
+### 10-4. 검증
+
+- **probe-tls 9**(신규 `scheme_follows_material_presence` — 순수, env-race 없음: 재료 있으면 `https`(그래야
+  `endpoint` 가 안 막힘), 없으면 `http`).
+- **Solution lib 107 + 통합 109**(실 DB) — `agent_discovery` 6 포함 전부 그린. **평문 경로 보존 증명**(재료 없는
+  테스트 환경 → `http`, 이전과 동일).
+- **Fleet serve 그린** · 워크스페이스 빌드 클린 · clippy 0(probe-tls `--all-features`·solution·fleet serve)·fmt 0.
+
+### 10-5. 의도적 경계
+
+**스킴 결정은 순수 테스트로, 평문 경로는 전 스위트로 증명했다.** 다만 **실제 mTLS 핸드셰이크**(재료를 걸고
+https 로 서버와 왕복)는 인증서 + 다중프로세스가 필요해 미실시 — `endpoint` 의 https+TLS 경로는 `probe-tls`
+`handshake` 스위트가 이미 덮고, `endpoint_for` 는 그 앞의 스킴만 고른다. 실 핸드셰이크는 다중프로세스 실기동과
+같은 게이트.
+
+**이것으로 TASK-064 ④ 백엔드 축이 관통했다** — 주문(④-a) → 작업양식/주차·hold(④-b) → 신호·설치·복귀·전송
+경화(④-c). **남은 것은 ④-d**([+ 주문 추가] SW 업데이트 다이얼로그, 이월 B11, 💬 시안 대기) + `muster_point` ·
+로봇 첫 설치 자동화(현재 사람 판정) · 실제 mTLS/다중프로세스 실기동.

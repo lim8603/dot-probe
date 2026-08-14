@@ -18,9 +18,9 @@
 | 협업 실행 모드 | **solo** (Master 1인이 Forge/Lux/Sage 좌석 겸임 — 좌석 정의 유지, 역할별 부기 생략. F-06) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (①~③ · ④-a · ④-b · ④-c-① · ④-c-②-a · ④-c-③ Done, #156 · ④-c-②-b(mTLS) 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
+| 활성 Milestone | **MS-008 TASK-064 agent 축 — In Progress (①~③ · ④-a·④-b·④-c 전부 Done, #156 — ④ 백엔드 축 관통 · ④-d(콘솔 다이얼로그, 시안 대기) 남음)** · **MS-008 TASK-066 오더 축 — In Progress** (MS-007 Solution Client 병행) — 슬라이스 ①(#123) → **②-a(#124: IA 4섹션 + order-sim 읽기 표면 + 오더 시뮬 뷰 골격)**. 〔MS-007〕 **MS-007 Solution Client — In Progress (#076)** — React 웹 클라이언트. **Slice 0(Fleet WS 실시간 로봇 뷰 + 초기 위치 지정) + Foundation Sprint(P1~P4) 완료.** MS-005 Fleet Server MVP Done(9/9, #073)이 dep 충족. |
 | 활성 Task | **TASK-064 ④-c-②-a + ④-c-③ Done (#156)** — 〔②-a〕 **신호 → 설치 트리거.** Solution 워커(`sw_update_installer`)가 Fleet 준비 신호(`sw_update_signals` pending)를 집어 그 로봇 호스트 agent 에 Stage+Install(`SAFETY_BASIS_FLEET_PREPARED`)을 건다. 해소 4단. 설치 기계는 `sw_operations` 에서 `stage_and_install` 추출·재사용(#146). 마이그레이션 **0036**. 〔③〕 **완료 loopback.** 설치 `installed` → `fleet_client::report_software_update_installed` → **기존 FleetService**(전용 포트 아님 — 실사가 정정: Solution 이 이미 InitFleet 로 부르는 채널) 의 `SoftwareUpdateInstalled` RPC → Fleet 코어 `complete_software_update` 가 미션 source(serial+release)로 dispatched hold task 를 찾아 완료 → `finish_tick` 미션 닫힘 → **핀 해제 → 로봇 배차 풀 복귀**. best-effort 발신. ⚠ **다중프로세스 실기동 미실시**(신호→설치→loopback 3서버 왕복) · mTLS(②-b) 이월. **검증 실제 DB + Fleet 코어 단위(도커 기동)** — solution lib **107**/통합 **109** · fleet lib **162**(+1 loopback 코어 테스트)/serve · clippy·fmt 0 · 워크스페이스 빌드 클린. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9](../03_design_artifacts/design_decisions_sw_update_order.md). 〔직전 #155〕 ④-b-②b + ④-c-①. |
-| 상태 | **Green — TASK-064 ④-c-②-a + ④-c-③ Done (#156).** SW 업데이트 오더가 이제 **관제→설치→복귀 왕복을 닫는다**: ②-a 신호가 설치를 걸고(`sw_update_installer`→agent Stage+Install `FleetPrepared`), ③ loopback 이 설치 완료를 **기존 FleetService** 로 Fleet 에 돌려(`complete_software_update`) hold 를 풀어 로봇을 배차 풀로 되돌린다. **검증 실제 DB + Fleet 코어 단위 — 도커 기동(#156)**: solution lib 107/통합 109 · fleet lib 162(+1)/serve 그린. 다음 = **④-c-②-b**(전송 mTLS 경화 — 신호·설치·loopback 채널 전부 평문). 착수 = [설계 §7·§9](../03_design_artifacts/design_decisions_sw_update_order.md). 또는 **TASK-169** · **TASK-160 슬라이스2**. ⚠ **다중프로세스 실기동 미실시**(3서버 왕복) · `muster_point`·`Zone.service_point` 이월. ⚠ 로컬 develop 미푸시 다수(9/1 리셋 전). |
+| 상태 | **Green — TASK-064 ④-c 완주(②-a·③·②-b) + ④ 백엔드 축 관통 (#156).** 주문(a)→작업양식·주차hold(b)→신호·설치·복귀·전송경화(c). ②-a 신호가 설치를 걸고, ③ loopback 이 완료를 Fleet 에 돌려 hold 를 풀어 로봇을 되돌리고, ②-b 가 세 채널을 mTLS-aware 로 만든다(스킴 결정을 `probe_tls::grpc::endpoint_for` 한 곳에 모아 하드코딩 `http://` 4곳 교체 — ⚠ 실사: loopback 은 기존 채널 재사용이라 이미 경화됨). **검증 실제 DB + Fleet 코어 단위 + probe-tls 스킴 — 도커 기동(#156)**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. 다음 = **④-d**(콘솔 [+ 주문 추가] SW 업데이트 다이얼로그, 이월 B11, 💬 시안 대기). 착수 = [설계 §10](../03_design_artifacts/design_decisions_sw_update_order.md). 또는 **TASK-169** · **TASK-160 슬라이스2**. ⚠ **실제 mTLS·다중프로세스 실기동 미실시**(인증서+3서버 왕복) · `muster_point`·`Zone.service_point` 이월. ⚠ 로컬 develop 미푸시 다수(9/1 리셋 전). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -43,15 +43,16 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — SW 업데이트 오더가 이제 관제→설치→복귀 왕복을 닫는다.**
-#156 이 두 칸을 세워 ④-c 스레드를 관통시켰다: **④-c-②-a** 로 Solution 워커가 Fleet 의 준비 신호를 집어
-**그 로봇 호스트 agent 에 실제 설치(`Stage`+`Install`, `FleetPrepared`)를 걸고**(설치 기계는 `sw_operations`
-에서 추출·재사용, 해소 4단, 상태 기계 0036), 이어 **④-c-③** 로 설치 완료를 **Fleet 에 되돌려**(`complete_software_update`)
-hold 를 풀어 **로봇을 배차 풀로 되돌린다**. ③ 착수 계획은 전용 포트를 제안했으나 **실사가 정정** — Solution 은
-이미 Fleet gRPC(InitFleet)의 청중이라 loopback 은 **기존 FleetService 에 RPC 하나**로 얹었다.
-**도커를 켜서 실제 DB + Fleet 코어 단위로 검증**(Master #156).
-다음은 **④-c-②-b**(전송 mTLS — 신호·설치·loopback 세 채널 전부 평문 tracer).
-⚠ **다중프로세스 실기동 미실시**(주문 하나로 로봇이 나갔다 실제로 돌아오는 3서버 왕복).
+**Build Phase — TASK-064 ④ 백엔드 축이 관통했다: 주문 하나가 로봇을 내보내 업데이트하고 되돌린다.**
+#156 이 ④-c 를 완주해(②-a·③·②-b) SW 업데이트 오더의 백엔드 전 구간을 닫았다: **②-a** Solution 워커가 준비
+신호를 집어 그 로봇 호스트 agent 에 실제 설치(`FleetPrepared`)를 걸고(설치 기계는 `sw_operations` 재사용, 해소
+4단, 0036), **③** 설치 완료를 **기존 FleetService** 로 Fleet 에 되돌려 hold 를 풀어 로봇을 배차 풀로 되돌리며,
+**②-b** 세 채널의 전송 스킴을 `probe_tls::grpc::endpoint_for` 한 곳에 모아 mTLS-aware 로 만들었다.
+**실사가 두 번 계획을 정정했다** — ③ 은 전용 포트 대신 Solution 이 이미 부르는 기존 채널을, ②-b 는 "세 채널
+평문" 대신 loopback 은 이미 경화됐고 하드코딩 `http://` 4곳만 문제임을. **도커를 켜서 실 DB + Fleet 코어 단위 +
+probe-tls 스킴으로 검증**(Master #156).
+남은 ④ = **④-d**(콘솔 [+ 주문 추가] SW 업데이트 다이얼로그, 시안 대기).
+⚠ **실제 mTLS·다중프로세스 실기동 미실시**(인증서 + 3서버 왕복).
 〔직전 세션 서사(#155·#154·#153)〕 원문 = 각 세션 로그 / [state_archive.md](state_archive.md).
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -62,9 +63,12 @@ hold 를 풀어 **로봇을 배차 풀로 되돌린다**. ③ 착수 계획은 �
   〔③〕 설치 `installed` → `report_software_update_installed` → **기존 FleetService**(⚠ **실사 정정** — 전용 포트가
   아니라, Solution 이 이미 InitFleet 로 부르는 채널) `SoftwareUpdateInstalled` → Fleet `complete_software_update`
   가 미션 source(serial+release)로 dispatched hold task 를 찾아 완료 → `finish_tick` 미션 닫힘 → 핀 해제 →
-  **로봇 복귀**. best-effort 발신. Master: ②-a 만 → 이어 ③ 한 슬라이스. **도커 기동 → 실제 DB + Fleet 코어
-  단위**: solution 107/109 · fleet lib 162(+1 loopback)/serve 그린. ⚠ 다중프로세스 실기동 미실시. 다음 = ④-c-②-b(mTLS).
-  상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9](../03_design_artifacts/design_decisions_sw_update_order.md).
+  **로봇 복귀**. best-effort 발신. Master: ②-a 만 → 이어 ③ 한 슬라이스. 〔②-b〕 **전송 mTLS** — 스킴 결정을
+  `probe_tls::grpc::endpoint_for` 한 곳에 모아 하드코딩 `http://` 4곳(agent 붙기·발견 2·신호) 교체. ⚠ 실사:
+  loopback 은 기존 채널 재사용이라 **이미 경화됨**, 서버 쪽도 이미 mTLS 서빙 — 클라 스킴만 어긋나 있었다.
+  **⇒ ④ 백엔드 축 관통 완성**(남은 건 ④-d 콘솔 다이얼로그, 시안 대기). **도커 기동 → 실 DB + Fleet 코어 단위 +
+  probe-tls 스킴**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. ⚠ 실제 mTLS·다중프로세스 실기동 미실시.
+  다음 = ④-d 또는 TASK-169. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9·§10](../03_design_artifacts/design_decisions_sw_update_order.md).
 - **#155 (2026-08-14) — TASK-064 ④-b-②b Done (service_point + SoftwareUpdate → 주차·hold).**
   `RouteNode += service_point: bool` + `RouteGraph::nearest_service_point`(그래프 거리). intake 전용
   경로가 SW 업데이트 주문을 **로봇마다 최근접 service_point 로 핀된 주차·hold 미션**(Order:Mission
@@ -151,17 +155,17 @@ hold 를 풀어 **로봇을 배차 풀로 되돌린다**. ③ 착수 계획은 �
 
 **#156 우선 행동 = Master 지시 대기 — 후보 셋**
 
-#156 이 TASK-064 를 ④-c-②-a(설치 트리거) + ④-c-③(완료 loopback)까지 밀었다. **SW 업데이트 오더가 이제
-관제→설치→복귀 왕복을 닫는다.** 남은 ④-c 는 mTLS 경화뿐.
+#156 이 TASK-064 ④-c 를 완주해(②-a·③·②-b) **④ 백엔드 축을 관통**시켰다 — 주문 하나가 로봇을 내보내
+업데이트하고 되돌린다. 남은 ④ 는 콘솔 화면(④-d)뿐이고, 그건 시안이 선다.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
-| **A** | **TASK-064 ④-c-②-b** — 전송 mTLS 경화 | ✅ 왕복은 돈다(②-a·③). 남은 것은 세 채널을 평문 tracer 에서 mTLS 로: agent 붙기(installer→agent) · 신호(Fleet→Solution) · loopback(Solution→Fleet). agent 표면 mTLS 규칙(ADR-041·047)이 선례 |
+| **A** | **TASK-064 ④-d** — 콘솔 [+ 주문 추가] SW 업데이트 다이얼로그 | 백엔드는 관통했다(전선까지). 이월 **B11**([+ 주문 추가] 버튼)과 한 몸. 💬 **시안 필요** |
 | **B** | **TASK-169 운반물 보유 잠금** | 설계는 ADR-035 에 있다. ⚠ 판정·게이트·**푸는 자리**를 함께 해야 성립 |
 | **C** | **TASK-160 슬라이스 2** — SW 3영역 화면 3탭 | 슬라이스 1(원격 조작 REST)은 8/9 에 이미 섰다. 시안 반영 확인 → 화면 |
 
-**⚠ ④-c 다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는 Fleet+Solution+로봇
-호스트 agent 3프로세스 왕복이 필요하다(②-a 는 설치 붙기 실패까지, ③ 은 코어 완료 단위까지 실증). 관통
+**⚠ ④-c 실제 mTLS·다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는 Fleet+Solution+로봇
+호스트 agent 3프로세스 왕복 + 인증서가 필요하다(②-a 설치 붙기·③ 코어 완료·②-b 스킴 결정까지 실증). 관통
 판정은 그때. **DB 게이트는 도커로 열린다**(#156 실증 — `docker compose ... up -d postgres`).
 
 **시작 전에 알아 둘 것**
