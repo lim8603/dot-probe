@@ -45,3 +45,13 @@ pub mod order {
 pub mod ordersim {
     tonic::include_proto!("probe.ordersim");
 }
+
+/// `FleetSignalService` — Fleet → Solution update-ready signal (TASK-064 ④-c-①).
+///
+/// A new direction (ADR-048 §B-2): the fleet parks a robot for a software
+/// update and hands Solution the signal; Solution owns the install. Its own
+/// package because it is Solution's Fleet-facing surface, distinct from the
+/// agent surface (`probe.agent`).
+pub mod fleetsignal {
+    tonic::include_proto!("probe.fleetsignal");
+}

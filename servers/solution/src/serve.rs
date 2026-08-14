@@ -77,6 +77,7 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(staging_janitor(maps.clone()));
 
     let app_pool = pool.clone();
+    let signal_pool = pool.clone();
     let app = build_router(AppState {
         pool,
         ota,
@@ -88,6 +89,10 @@ pub async fn run() -> anyhow::Result<()> {
     // agent 들이 헬스를 밀어 넣고 릴리즈를 당겨 가는 표면 (TASK-064 ②-b · ③-a).
     // axum 과 **다른 포트**다 — 근거는 `agent_reporting` 모듈 문서.
     serve_agent_grpc(app_pool)?;
+
+    // 관제(Fleet)가 업데이트 준비 신호를 넘기는 표면 (TASK-064 ④-c-①). **agent 표면과
+    // 또 다른 포트**다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
+    serve_fleet_grpc(signal_pool)?;
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
@@ -181,6 +186,61 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
             .await
         {
             tracing::error!(error = %e, "agent surface stopped");
+        }
+    });
+    Ok(())
+}
+
+/// Open the inbound gRPC surface the **Fleet** signals over (TASK-064 ④-c-①).
+///
+/// **Its own port, not the agent surface's** (Master #155). 47420 is *for the
+/// agent* — one client certificate, one audience; the Fleet is a different peer,
+/// and mixing them would blur who a certificate on that port speaks for. TLS
+/// follows ADR-041 exactly as the agent surface does, and reuses the same trust
+/// (ADR-047 §4 — no new trust system): the missing-client-CA warning is loud
+/// here too because this surface *writes the ledger*.
+///
+/// `SOLUTION_FLEET_GRPC_ADDR` overrides the default. Spawned, not awaited — the
+/// same reason as the agent surface.
+fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
+    use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalServiceServer;
+
+    let addr = std::env::var("SOLUTION_FLEET_GRPC_ADDR")
+        .unwrap_or_else(|_| crate::fleet_signal::DEFAULT_FLEET_SIGNAL_ADDR.to_owned());
+    let socket: std::net::SocketAddr = addr
+        .parse()
+        .with_context(|| format!("SOLUTION_FLEET_GRPC_ADDR `{addr}`"))?;
+
+    let transport = probe_tls::server_transport()?;
+    let mut builder = tonic::transport::Server::builder();
+    if let probe_tls::ServerTransport::Tls(material) = &transport {
+        let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
+        let mut tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+        if let Some(ca) = &material.client_ca_pem {
+            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        } else {
+            tracing::warn!(
+                "the fleet-signal surface is served over TLS without {} — anything that trusts \
+                 our CA could record update-ready signals in the ledger. Set it to require \
+                 client certificates.",
+                probe_tls::ENV_CLIENT_CA
+            );
+        }
+        builder = builder.tls_config(tls)?;
+    }
+    tracing::info!(
+        url = %format_args!("{}://{addr}", transport.http_scheme()),
+        "fleet-signal surface (RobotReadyForUpdate) listening"
+    );
+
+    let signal = crate::fleet_signal::FleetSignal::new(pool);
+    tokio::spawn(async move {
+        if let Err(e) = builder
+            .add_service(FleetSignalServiceServer::new(signal))
+            .serve(socket)
+            .await
+        {
+            tracing::error!(error = %e, "fleet-signal surface stopped");
         }
     });
     Ok(())

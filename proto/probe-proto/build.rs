@@ -9,6 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("{proto_dir}/managed_sw.proto"),
         format!("{proto_dir}/order.proto"),
         format!("{proto_dir}/ordersim.proto"),
+        format!("{proto_dir}/fleet_signal.proto"),
     ];
 
     tonic_build::configure()

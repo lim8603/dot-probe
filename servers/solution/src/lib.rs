@@ -17,6 +17,7 @@ pub mod config;
 pub mod entities;
 pub mod error;
 pub mod fleet_client;
+pub mod fleet_signal;
 pub mod openapi;
 pub mod ordersim_client;
 pub mod page;
@@ -180,10 +181,12 @@ mod tests {
     /// manufacturer as an organization reference on the catalog tier plus
     /// organization inheritance from the host agent (ADR-030 Amendment 1), and
     /// 0034 the host fingerprint recorded on the supervisor row so a machine
-    /// that loses its identity file can still be recognised (TASK-167 ③-b).
+    /// that loses its identity file can still be recognised (TASK-167 ③-b), and
+    /// 0035 `sw_update_signals` — the audit of the Fleet→Solution update-ready
+    /// signal (TASK-064 ④-c-①).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 34;
+    const MIGRATION_COUNT: usize = 35;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

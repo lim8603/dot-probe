@@ -47,7 +47,7 @@ use probe_event::EventLog;
 use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
-use crate::fleet_core::{FleetCore, RobotInput, TickReport};
+use crate::fleet_core::{FleetCore, RobotInput, TickReport, UpdateReadySignal};
 use crate::mission::Mission;
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -283,6 +283,12 @@ pub struct FleetRuntime {
     /// **its own** — otherwise one solution's empty roster recalls another's
     /// robots, which is precisely what the recall must not do.
     rosters: HashMap<String, OwnedRoster>,
+    /// Where update-ready signals go on their way to Solution (TASK-064 ④-c-①).
+    /// Fire-and-forget and optional: a fleet with no Solution wired simply drops
+    /// them, and a send never blocks the tick (the direction is a report, not a
+    /// gate). The concrete gRPC sender lives in `serve`; the runtime only knows
+    /// this channel, so the core and runtime stay free of tonic.
+    signal_tx: Option<mpsc::UnboundedSender<UpdateReadySignal>>,
     _fast_path: JoinHandle<()>,
 }
 
@@ -366,8 +372,19 @@ impl FleetRuntime {
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             declared_capabilities: HashMap::new(),
             rosters: HashMap::new(),
+            signal_tx: None,
             _fast_path: fast_path,
         }
+    }
+
+    /// Route update-ready signals (TASK-064 ④-c-①) to `tx`. The serve layer
+    /// owns the other end: a task that drains it and calls Solution's
+    /// `FleetSignalService`. Without this, signals are dropped — a runner with no
+    /// Solution neither knows nor needs the address.
+    #[must_use]
+    pub fn with_signal_sink(mut self, tx: mpsc::UnboundedSender<UpdateReadySignal>) -> Self {
+        self.signal_tx = Some(tx);
+        self
     }
 
     /// Take one owner's robot roster — the whole set that solution owns, not a
@@ -815,6 +832,16 @@ impl FleetRuntime {
             .collect();
 
         let decision = self.core.begin_tick(&inputs);
+
+        // Hand any update-ready signals to Solution (TASK-064 ④-c-①). Non-blocking
+        // and best-effort: a closed or absent channel drops the signal rather than
+        // stalling the tick — the direction is a report, and ④-c-② will reconcile
+        // from the ledger, not from this send having succeeded.
+        if let Some(tx) = &self.signal_tx {
+            for signal in &decision.signals {
+                let _ = tx.send(signal.clone());
+            }
+        }
 
         // Deliver per-hop traffic-gating interrupts (Pause/Resume).
         for intent in &decision.interrupts {

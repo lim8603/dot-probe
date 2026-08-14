@@ -341,6 +341,63 @@ fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> F
     runtime
 }
 
+/// Env naming Solution's fleet-signal endpoint (TASK-064 ④-c-①). Absent = no
+/// Solution wired, so update-ready signals are dropped (a fleet can run alone).
+const ENV_SOLUTION_SIGNAL_ADDR: &str = "FLEET_SOLUTION_SIGNAL_ADDR";
+
+/// Spawn the task that drains update-ready signals and reports each to Solution
+/// (TASK-064 ④-c-①). Returns the sender to hand the runtime, or `None` when no
+/// Solution address is set. Best-effort: a failed report is logged, never fatal
+/// — the direction is a report, and ④-c-② reconciles from the ledger.
+fn spawn_signal_forwarder()
+-> Option<tokio::sync::mpsc::UnboundedSender<probe_fleet_server::fleet_core::UpdateReadySignal>> {
+    let addr = std::env::var(ENV_SOLUTION_SIGNAL_ADDR).ok()?;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let report_addr = addr.clone();
+    tokio::spawn(async move {
+        while let Some(signal) = rx.recv().await {
+            if let Err(e) = report_ready(&report_addr, &signal).await {
+                tracing::warn!(
+                    robot = %signal.robot_serial,
+                    error = %e,
+                    "could not report an update-ready signal to Solution"
+                );
+            }
+        }
+    });
+    println!("fleet→solution signal: reporting to {addr} (FLEET_SOLUTION_SIGNAL_ADDR)");
+    Some(tx)
+}
+
+/// Report one update-ready signal to Solution's `FleetSignalService`. Connects
+/// per call — the rate is a robot parking, not a stream. Plaintext for now
+/// (④-c-① tracer); mTLS to match the agent surface is ④-c-② hardening.
+async fn report_ready(
+    addr: &str,
+    signal: &probe_fleet_server::fleet_core::UpdateReadySignal,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
+    use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
+
+    let mut client = FleetSignalServiceClient::connect(format!("http://{addr}")).await?;
+    let resp = client
+        .robot_ready_for_update(RobotReadyForUpdateRequest {
+            envelope: None,
+            robot_serial: signal.robot_serial.clone(),
+            release_id: signal.release_id.clone(),
+        })
+        .await?
+        .into_inner();
+    if !resp.accepted {
+        tracing::warn!(
+            robot = %signal.robot_serial,
+            reason = %resp.reason,
+            "Solution refused an update-ready signal"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
@@ -400,6 +457,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // different from a fleet that cannot receive.
     let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
     runtime.set_host(Box::new(order_host.clone()));
+
+    // Fleet → Solution: forward update-ready signals (TASK-064 ④-c-①). Wired only
+    // when FLEET_SOLUTION_SIGNAL_ADDR names a Solution; otherwise signals drop.
+    if let Some(tx) = spawn_signal_forwarder() {
+        runtime = runtime.with_signal_sink(tx);
+    }
 
     // Intake guard sized to the site (ADR-043 ⑥, #135): the default fits the
     // demo, but at 300 robots a fixed 200 is a guard smaller than the fleet it

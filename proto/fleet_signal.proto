@@ -1,0 +1,47 @@
+syntax = "proto3";
+package probe.fleetsignal;
+
+import "common.proto";
+
+// ── Fleet → Solution: the update-ready signal (TASK-064 ④-c-①) ──────────
+//
+// A **new direction**. Until now only `Solution → Fleet` existed (`InitFleet`).
+// ADR-048 §B-2 puts the software-update follow-through in Solution's hands —
+// 관제(Fleet) makes the safety (parks and holds the robot, ④-b-②b) and then
+// **hands a signal over**; Solution owns the files, the manifest, and the
+// install.
+//
+// This is Solution's inbound surface for that signal, hosted on **its own port**
+// (not the 47420 agent surface): the audience is the Fleet, a different peer
+// with a different certificate. Fleet is the client here.
+//
+// ④-c-① is the direction only — Solution records the readiness. Acting on it
+// (Stage/Install) is ④-c-②, closing the fleet's hold on completion is ④-c-③.
+service FleetSignalService {
+  // Robot `robot_serial` has parked at its service point and is ready to run
+  // `release_id`. Solution resolves the serial to its own master data and
+  // records the readiness; an unknown robot is refused (accepted = false).
+  rpc RobotReadyForUpdate(RobotReadyForUpdateRequest)
+      returns (RobotReadyForUpdateResponse);
+}
+
+message RobotReadyForUpdateRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The robot's master-data serial (`robot_instances.serial_number`) — the
+  // stable site name the fleet pins an order to, not the ephemeral session id.
+  string robot_serial = 2;
+  // The release the order asked this robot to run.
+  string release_id = 3;
+}
+
+message RobotReadyForUpdateResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether Solution took the readiness in. False when the serial names no
+  // robot Solution knows — the fleet and Solution disagree on the roster, which
+  // is the operator's to fix, not a reason to record a signal about a phantom.
+  bool accepted = 2;
+  // Set only when accepted = false. A short machine token, not a sentence
+  // (the same discipline as the fleet's RejectionReason): today only
+  // "unknown_robot".
+  string reason = 3;
+}

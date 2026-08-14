@@ -236,6 +236,21 @@ pub struct DispatchIntent {
     pub spec: TaskSpec,
 }
 
+/// A robot the fleet parked for a software update is ready, for the I/O layer to
+/// hand to Solution (TASK-064 ④-c-①, ADR-048 §B-2).
+///
+/// Emitted once, when the robot's `software-update` hold task is first dispatched
+/// — that is the moment it has arrived at its service point and is held out of
+/// the pool. Carries only what the fleet knows and Solution needs: the robot's
+/// serial (Solution resolves by it) and the release the order asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateReadySignal {
+    /// The robot's master-data serial — the stable name Solution resolves it by.
+    pub robot_serial: String,
+    /// The release the order asked this robot to run.
+    pub release_id: String,
+}
+
 /// An interrupt the core decided to send this tick (per-hop traffic gating:
 /// `Pause` a robot held at a zone boundary, `Resume` one that was granted).
 #[derive(Debug, Clone)]
@@ -259,6 +274,9 @@ pub struct TickDecision {
     pub dispatches: Vec<DispatchIntent>,
     /// Traffic-gating interrupts (Pause/Resume) to deliver to robots.
     pub interrupts: Vec<InterruptIntent>,
+    /// Robots that parked for a software update and are ready — hand each to
+    /// Solution (TASK-064 ④-c-①). Empty on ticks with no fresh parking.
+    pub signals: Vec<UpdateReadySignal>,
 }
 
 /// Stage of one robot's fleet-managed charge cycle (TASK-104 Part D energy
@@ -342,6 +360,10 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Software-update hold tasks already signalled ready to Solution (TASK-064
+    /// ④-c-①), so a robot parked for an update is announced once, not every tick
+    /// its hold task waits to be confirmed. Keyed on the hold task's uuid.
+    signaled_holds: HashSet<Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
     /// Job templates a `JobTemplate` order expands into (TASK-064 ④-b-①).
@@ -389,6 +411,7 @@ impl FleetCore {
             last_grant: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
+            signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
@@ -1324,6 +1347,7 @@ impl FleetCore {
                 allocations: 0,
                 dispatches: Vec::new(),
                 interrupts: Vec::new(),
+                signals: Vec::new(),
             };
         }
 
@@ -1406,11 +1430,23 @@ impl FleetCore {
         };
         allocations.extend(self.scheduler.allocate(&context));
 
+        let mut signals = Vec::new();
         for allocation in &allocations {
             if let Some(spec) = self.pending_task_spec(allocation.task_id) {
                 // Plan a route for the new dispatch (stores it for per-hop gating
                 // and attaches the waypoints to the dispatched spec).
                 let spec = self.plan_and_attach_route(allocation.robot_id, spec, inputs);
+                // A software-update hold task reaching dispatch means the robot
+                // has arrived at its service point and is now held — tell Solution
+                // it is ready, once (TASK-064 ④-c-①). Dedup on the task id: until
+                // `confirm_dispatch` the hold task re-appears as pending each tick.
+                if spec.task_type == SOFTWARE_UPDATE
+                    && self.signaled_holds.insert(allocation.task_id)
+                    && let Some(signal) =
+                        Self::update_ready_signal(&spec, allocation.robot_id, inputs)
+                {
+                    signals.push(signal);
+                }
                 dispatches.push(DispatchIntent {
                     robot_id: allocation.robot_id,
                     task_uuid: allocation.task_id,
@@ -1424,7 +1460,30 @@ impl FleetCore {
             allocations: allocations.len(),
             dispatches,
             interrupts,
+            signals,
         }
+    }
+
+    /// Build the update-ready signal for a dispatched `software-update` hold
+    /// task (TASK-064 ④-c-①): the robot's serial and the release the hold
+    /// carries. `None` if the robot has no serial (it cannot be named to
+    /// Solution) or the task carries no release id (it always should — the
+    /// mission builder sets it).
+    fn update_ready_signal(
+        spec: &TaskSpec,
+        robot_id: Uuid,
+        inputs: &[RobotInput],
+    ) -> Option<UpdateReadySignal> {
+        let robot_serial = inputs
+            .iter()
+            .find(|i| i.robot_id == robot_id)?
+            .serial_number
+            .clone()?;
+        let release_id = spec.parameters.get("release_id")?.as_str()?.to_owned();
+        Some(UpdateReadySignal {
+            robot_serial,
+            release_id,
+        })
     }
 
     // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
@@ -3300,6 +3359,70 @@ mod tests {
             HostRejectionReason::NoServicePoint
         );
         assert!(core.missions().is_empty());
+    }
+
+    /// When a robot reaches its service point and is held, the tick emits an
+    /// update-ready signal for Solution — **once** (TASK-064 ④-c-①). No signal
+    /// while it is still driving there, and none repeated while its hold task
+    /// waits to be confirmed.
+    #[test]
+    fn a_parked_robot_signals_solution_once() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-SIG",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+
+        let r1 = Uuid::new_v4();
+        // Tick 1: driving to the service point — not parked yet, so no signal.
+        let d1 = core.begin_tick(&[with_serial(input(r1, 0.0, 0.0, true), "AMR-1")]);
+        assert!(
+            d1.signals.is_empty(),
+            "no signal until the robot has parked"
+        );
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, r1);
+
+        // Tick 2: arrived (nav started then completed) → hold dispatched → signal.
+        let d2 = core.begin_tick(&[with_serial(
+            {
+                let mut i = input(r1, -10.0, 0.0, true);
+                i.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                ];
+                i
+            },
+            "AMR-1",
+        )]);
+        assert_eq!(
+            d2.signals,
+            vec![UpdateReadySignal {
+                robot_serial: "AMR-1".to_owned(),
+                release_id: "rel-9".to_owned(),
+            }]
+        );
+
+        // Tick 3: the hold task is still pending (never confirmed), so it is
+        // offered again — but the readiness must not be announced twice.
+        let d3 = core.begin_tick(&[with_serial(input(r1, -10.0, 0.0, true), "AMR-1")]);
+        assert!(
+            d3.signals.is_empty(),
+            "the readiness is signalled once, not every tick the hold waits"
+        );
     }
 
     /// An order naming a place this world does not have.
