@@ -54,19 +54,23 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const VERBS: [&str; 3] = ["Start", "Stop", "Restart"];
 
 /// 조작 대상 한 줄 — 설치본과 **그 호스트 agent** 를 함께 푼 것.
-struct Target {
-    instance_id: Uuid,
+///
+/// `pub(crate)` 인 것은 신호 트리거 설치(`sw_update_installer`, ④-c-②)가 같은 해소를
+/// 재사용하기 때문이다 — 사람이 클릭하든 관제가 신호하든 *"어느 agent 에게 말하나"* 는
+/// 한 조인이 답한다.
+pub(crate) struct Target {
+    pub(crate) instance_id: Uuid,
     /// 이 설치본의 계열 이름. `Control` 이 이 이름으로 대상을 고른다.
-    package_name: String,
+    pub(crate) package_name: String,
     /// 말을 들을 agent 행의 `agent_id`. 관측 결과를 원장에 쓸 때의 열쇠다.
-    agent_id: String,
+    pub(crate) agent_id: String,
     /// 그 agent 의 호스트 이름 — 프레임이 함께 싣는다.
-    agent_host_name: String,
+    pub(crate) agent_host_name: String,
     /// `ip:port`. 승인이 **관측한 출처**를 그대로 쓴다.
-    agent_address: String,
+    pub(crate) agent_address: String,
     /// **그 호스트의 OS** — 정확히는 감독자 agent 가 깔린 빌드의 OS 다. 설치가
     /// 고를 아티팩트를 이 값 하나가 가른다(§D3 — 거르는 것은 OS 하나다).
-    agent_os: String,
+    pub(crate) agent_os: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -84,7 +88,7 @@ struct TargetRow {
 /// **자기참조 조인 하나로 세 경우가 다 풀린다** — agent 행은 `agent_instance_id` 가
 /// 비어 있어 `COALESCE` 가 자기 id 를 집고, 상속받는 행은 감독자와 조인되며, 어디에도
 /// 안 매인 행은 자기 자신과 조인된 뒤 `agent_id` 가 비어 있어 아래에서 걸린다.
-async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
+pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
     let row: Option<TargetRow> = sqlx::query_as(
         "SELECT si.id            AS instance_id,
                 p.name           AS package_name,
@@ -126,10 +130,11 @@ async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
     })
 }
 
-type ControlClient = pb::agent_control_service_client::AgentControlServiceClient<Channel>;
+pub(crate) type ControlClient =
+    pb::agent_control_service_client::AgentControlServiceClient<Channel>;
 
 /// agent 제어 표면에 붙는다. 못 붙으면 `None` — 부르는 쪽이 그 사실을 원장에 적는다.
-async fn connect(target: &Target) -> Option<ControlClient> {
+pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
     let url = format!("http://{}", target.agent_address);
     let endpoint = probe_tls::grpc::endpoint(&url).ok()?;
     let channel = endpoint
@@ -291,6 +296,82 @@ async fn drain<T>(
     }
 }
 
+/// 두 국면(내려받기 → 설치)을 이어 한 아티팩트를 그 agent 에 깐다.
+///
+/// **사람이 누르든(REST) 관제가 신호하든(④-c-②) 같은 문장이 설치를 건다** — 두 벌로
+/// 두면 프로토콜 필드가 바뀔 때 한쪽만 고쳐진 채 갈라진다(#146 이 고친 결함의 부류).
+/// 두 경로가 다른 것은 **안전 근거** 하나뿐이다: 사람이 방금 그 기계를 봤는가
+/// (`HumanAtSite`), 아니면 관제가 안전한 곳에 세워 배차를 붙들어 뒀는가
+/// (`FleetPrepared`). 그래서 그 값과 개체값만 호출자가 준다.
+///
+/// `Stage` 는 바이트만 내리고 설치하지 않는다(로봇이 일하는 중에도 돈다). `Install` 만
+/// 안전 조건을 요구하고(ADR-048 §Decision 1), 그 조건의 관제 쪽 넷을 **누가 만들었는지**
+/// 가 `safety_basis` 다. 진행률은 흘리지 않고 **실패는 마지막 프레임**으로만 읽는다.
+pub(crate) async fn stage_and_install(
+    client: &mut ControlClient,
+    artifact_id: Uuid,
+    safety_basis: pb::SafetyBasis,
+    instance_config: std::collections::HashMap<String, String>,
+) -> ApiResult<()> {
+    // ① 내려받기. 해시·서명·이름은 **비운다** — 스트림이 원장에서 읽어 실어 오고,
+    //    채워 보내면 agent 가 대조해 어긋날 때 받지 않는다(`stage::reconcile`).
+    let staging = client
+        .stage(pb::StageCommand {
+            envelope: None,
+            release_id: artifact_id.to_string(),
+            download_url: String::new(),
+            package_hash: String::new(),
+            signature: String::new(),
+            package_name: String::new(),
+            version: String::new(),
+        })
+        .await
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused to stage ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+    drain(staging, "staging", |p: &pb::TransferProgress| {
+        (!p.error_message.is_empty()).then(|| p.error_message.clone())
+    })
+    .await?;
+
+    // ② 설치. 매니페스트는 **비운다** — 정본은 아티팩트 안의 `probe-manifest.json`
+    //    이고, 명령이 다른 것을 실어 보내면 agent 가 거절한다(ADR-048 Amendment 1).
+    let installing = client
+        .install(pb::InstallCommand {
+            envelope: None,
+            release_id: artifact_id.to_string(),
+            manifest: None,
+            instance_config,
+            safety_basis: safety_basis as i32,
+        })
+        .await
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused to install ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+    drain(installing, "installing", |p: &pb::InstallProgress| {
+        (p.state == pb::InstallState::InstallFailed as i32).then(|| {
+            if p.message.is_empty() {
+                "the agent did not say why".to_owned()
+            } else {
+                p.message.clone()
+            }
+        })
+    })
+    .await?;
+
+    Ok(())
+}
+
 /// 원격 조작 라우트.
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -446,62 +527,14 @@ async fn install_one(
         )));
     };
 
-    // ① 내려받기. 해시·서명·이름은 **비운다** — 스트림이 원장에서 읽어 실어 오고,
-    //    채워 보내면 agent 가 대조해 어긋날 때 받지 않는다(`stage::reconcile`).
-    let staging = client
-        .stage(pb::StageCommand {
-            envelope: None,
-            release_id: artifact_id.to_string(),
-            download_url: String::new(),
-            package_hash: String::new(),
-            signature: String::new(),
-            package_name: String::new(),
-            version: String::new(),
-        })
-        .await
-        .map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host agent refused to stage ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
-        })?
-        .into_inner();
-    drain(staging, "staging", |p: &pb::TransferProgress| {
-        (!p.error_message.is_empty()).then(|| p.error_message.clone())
-    })
-    .await?;
-
-    // ② 설치. 매니페스트는 **비운다** — 정본은 아티팩트 안의 `probe-manifest.json`
-    //    이고, 명령이 다른 것을 실어 보내면 agent 가 거절한다(ADR-048 Amendment 1).
-    let installing = client
-        .install(pb::InstallCommand {
-            envelope: None,
-            release_id: artifact_id.to_string(),
-            manifest: None,
-            // 개체값은 **아직 화면에 없다** — 로봇 번호 같은 호스트별 값이고, 그것을
-            // 물으려면 계열마다 무엇을 묻는지가 계약에 서야 한다(TASK-065 결정 2).
-            instance_config: std::collections::HashMap::default(),
-            safety_basis: pb::SafetyBasis::HumanAtSite as i32,
-        })
-        .await
-        .map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host agent refused to install ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
-        })?
-        .into_inner();
-    drain(installing, "installing", |p: &pb::InstallProgress| {
-        (p.state == pb::InstallState::InstallFailed as i32).then(|| {
-            if p.message.is_empty() {
-                "the agent did not say why".to_owned()
-            } else {
-                p.message.clone()
-            }
-        })
-    })
+    // 두 국면을 잇는 문장은 신호 트리거(④-c-②)와 **공유한다**. 사람이 누른 이 경로의
+    // 안전 근거는 `HumanAtSite` 이고, 개체값은 **아직 화면에 없다**(TASK-065 결정 2).
+    stage_and_install(
+        &mut client,
+        artifact_id,
+        pb::SafetyBasis::HumanAtSite,
+        std::collections::HashMap::default(),
+    )
     .await?;
 
     // 설치가 원장에 새 줄을 만드는 것은 **헬스 프레임**이다 — 여기서 직접 쓰지

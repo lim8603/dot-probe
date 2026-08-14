@@ -23,6 +23,10 @@ pub mod ordersim_client;
 pub mod page;
 pub mod release_delivery;
 pub mod serve;
+/// Signal-triggered install coordinator (TASK-064 ④-c-②): consumes the
+/// Fleet→Solution update-ready signals and drives `Stage`+`Install` on the
+/// robot's host agent.
+pub mod sw_update_installer;
 /// Test-only forced deletion (#113). Absent from any build without the
 /// `test-support` feature — see the module docs before enabling it.
 #[cfg(feature = "test-support")]
@@ -183,10 +187,12 @@ mod tests {
     /// 0034 the host fingerprint recorded on the supervisor row so a machine
     /// that loses its identity file can still be recognised (TASK-167 ③-b), and
     /// 0035 `sw_update_signals` — the audit of the Fleet→Solution update-ready
-    /// signal (TASK-064 ④-c-①).
+    /// signal (TASK-064 ④-c-①), and 0036 the status axis on that table —
+    /// `pending`→`installing`→`installed`/`failed` — so the install coordinator
+    /// can claim a signal and record how far its install got (TASK-064 ④-c-②).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 35;
+    const MIGRATION_COUNT: usize = 36;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

@@ -78,6 +78,7 @@ pub async fn run() -> anyhow::Result<()> {
 
     let app_pool = pool.clone();
     let signal_pool = pool.clone();
+    let installer_pool = pool.clone();
     let app = build_router(AppState {
         pool,
         ota,
@@ -93,6 +94,11 @@ pub async fn run() -> anyhow::Result<()> {
     // 관제(Fleet)가 업데이트 준비 신호를 넘기는 표면 (TASK-064 ④-c-①). **agent 표면과
     // 또 다른 포트**다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
     serve_fleet_grpc(signal_pool)?;
+
+    // 그 신호를 집어 **실제로 설치를 거는** 워커 (TASK-064 ④-c-②). 핸들러가 원장에
+    // 적기만 하고(fire-and-forget 신호는 ack 를 설치로 막지 않는다), 이 워커가 pending
+    // 을 집어 그 로봇 호스트 agent 에 Stage+Install 을 민다.
+    tokio::spawn(crate::sw_update_installer::run(installer_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
