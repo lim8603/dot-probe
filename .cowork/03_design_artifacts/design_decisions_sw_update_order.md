@@ -649,3 +649,74 @@ Master 가 도커를 켜서(#156) DB 게이트를 열었다. probe-solution-serv
 
 **④-c-②-b/③ 으로 넘어가는 것** — mTLS 경화(신호+설치 채널) · 완료 loopback · hold 차량측 의미 ·
 로봇 첫 설치(현재는 「계열 미보유」로 거절, 사람이 현장에서 판정 TASK-065).
+
+---
+
+## 9. ④-c-③ 착수 설계 + 실행 기록 (#156) — 완료 loopback (로봇이 돌아온다)
+
+> Master #156: ④-c-③ 을 **한 슬라이스**로. §7-2 시퀀스의 **초록 화살표**(Solution→Fleet `Done`) —
+> ④-c-①(Fleet→Solution 신호)의 **역방향**. 설치가 끝나면 관제의 hold 를 풀어 로봇을 배차 풀로 돌린다.
+
+### 9-1. ⚠ 실사가 계획을 정정했다 — 「전용 포트」가 아니라 **있는 채널**
+
+착수 계획은 ④-c-① 대칭으로 **Solution→Fleet 전용 신규 포트**를 제안했다(Master #155 청중 분리).
+**실사하니 그 대칭이 틀렸다** — Fleet 의 gRPC 표면 주석(`serve.rs`)이 *"server-to-server: Solution and
+order-sim submit missions and orders over it"* 라고 적혀 있고, **Solution 은 이미 그 포트를 부른다**
+(`fleet_client::commission_robots` → `FleetService::InitFleet`). ④-c-① 이 Solution 쪽에 전용 포트를 둔 건
+거기 청중이 **agent(47420) vs Fleet** 로 갈렸기 때문인데, **Fleet 쪽은 Solution 이 이미 청중**이다.
+전용 포트는 오히려 *"Solution 이 관련된 두 목적으로 Fleet 을 두 포트에서 부른다"* 로 **덜 일관**된다.
+
+→ loopback 은 **기존 `FleetService` 에 RPC 하나**(`SoftwareUpdateInstalled`)로 얹고, Solution 의 기존
+`fleet_client` 가 함수 하나를 얻는다. 새 포트·새 서비스·새 클라이언트 **0**. 〔메모리
+`master-data-and-capability-are-the-machine` — 있는 채널부터 센다. 계획의 선언을 실사가 정정한 자리.〕
+
+### 9-2. 구조 — 한 주문이 왕복을 닫기까지
+
+| 조각 | 무엇 |
+| --- | --- |
+| **Solution 발신** | `sw_update_installer` 가 설치를 `installed` 로 확정한 뒤 `fleet_client::report_software_update_installed(serial, release)` 호출. **best-effort**(설치는 이미 원장에 섰다 — 못 닿으면 로봇은 hold 된 채 재시도 대기, done 을 되돌릴 이유 아님) |
+| **전선(기존 FleetService)** | proto `FleetService += SoftwareUpdateInstalled{robot_serial, release_id} → {released, reason}`. Solution 이 이미 부르는 포트 |
+| **Fleet 수신** | `FleetGrpc::software_update_installed` → `ServerCommand::SoftwareUpdateInstalled` → `apply_command` → `runtime.complete_software_update` → 코어 |
+| **Fleet 코어** | `complete_software_update(serial, release)` — 미션 source 의 `(kind=software_update, robot=serial, release_id)` 로 그 로봇의 **dispatched `software-update` hold task** 를 찾아, `apply_robot_event(TaskCompleted)` 와 **같은 문장**으로 완료(Dispatched 면 start 먼저) → `finish_tick` 이 미션 완료·`release_mission` 이 핀 해제 → **로봇 복귀** |
+
+### 9-3. 결정
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| **J1** 〔Master〕 | ③ **한 슬라이스** | 방향(Solution→Fleet) + 코어 완료 + 양측 배선을 함께 세워야 왕복이 닫힌다 |
+| **J2** 〔실사 정정〕 | **기존 FleetService 재사용**(전용 포트 기각) | Solution 은 이미 Fleet gRPC 의 청중(InitFleet). §9-1 |
+| **J3** | 완료 = `apply_robot_event(TaskCompleted)` 코어 기계 재사용 | 두 벌이면 갈라진다(#146). hold 는 Dispatched|InProgress 만 닫는다(아직 주차 전이면 「닫을 것 없음」) |
+| **J4** | (serial, release) 로 매칭, `Ok(false)`=닫을 것 없음 | 신호가 실은 그 쌍. 낡은/중복 loopback 은 엉뚱한 task 를 안 닫고 조용히 무시 |
+| **J5** | Solution 발신 **best-effort** | 설치는 done, 원장에 섰다. 못 닿으면 hold 유지(재시도)지 done 을 되돌리지 않는다(④-c-① H2 fire-and-forget 과 같은 철학) |
+
+### 9-4. 실행 기록 (레이어별)
+
+| 레이어 | 무엇 |
+| --- | --- |
+| proto | `fleet.proto` `FleetService += SoftwareUpdateInstalled` + 두 메시지 |
+| Fleet 코어 | `complete_software_update`(미션 source 매칭 → hold 완료 → 로봇 복귀) |
+| Fleet runtime | `complete_software_update` 위임 |
+| Fleet serve | `ServerCommand::SoftwareUpdateInstalled` + `apply_command` arm + `FleetGrpc::software_update_installed` 핸들러 |
+| Solution | `fleet_client::report_software_update_installed`(FLEET_GRPC_URL, best-effort) · `sw_update_installer::process` 가 `installed` 뒤 호출 |
+
+### 9-5. 검증 — 실제 DB + Fleet 코어 단위
+
+- **Fleet lib 162**(+1 코어 테스트 `an_installed_update_releases_the_hold_and_returns_the_robot`: 주차·hold →
+  loopback → hold 완료 → 미션 Completed → 핀 해제. 음성 대조 2: 낡은 release·유령 로봇은 `Ok(false)`,
+  hold 그대로) + serve 테스트 그린. clippy 0(lib+serve `--all-targets`)·fmt 0.
+- **Solution lib 107 + 통합 109**(실제 DB) — fleet_client 확장이 기존 스위트 무변. clippy·fmt 0.
+- 워크스페이스 빌드 클린(order-sim·agent 등 proto 소비자 전부).
+
+### 9-6. 의도적 경계 (「선언 ≠ 효과」)
+
+**코어 완료·전선·발신은 세우고 실제로(코어 단위 + 실 DB) 테스트했다.** 다만:
+
+- **다중프로세스 실기동 미실시** — Solution 발신이 실제 Fleet 에 닿아 hold 가 닫히는 **한 프로세스 왕복**은
+  Fleet+Solution(+로봇 어댑터) 실기동이 필요하다(②-a·④-c-① 부류). 코어 완료는 단위로 관통 증명, 발신은
+  컴파일+FLEET_GRPC_URL 미설정 시 skip 경로까지.
+- **mTLS 이월(②-b)** — loopback 도 평문(기존 FleetService 채널 규칙 그대로).
+- **hold task 차량측 의미** — 로봇 어댑터가 `software-update` task 를 어떻게 다루나(홀드만)는 실로봇
+  어댑터(#150) 도래 시. 코어는 Dispatched/InProgress 둘 다 닫아 그 미정에 안전.
+- **발신 실패 재시도** — best-effort 라 못 닿으면 hold 유지. 자동 재시도(주기 워커)는 후속.
+
+**남은 ④-c** — ②-b(mTLS 경화, 신호+설치+loopback 채널) · `muster_point` · 로봇 첫 설치 자동화(현재 사람 판정).
