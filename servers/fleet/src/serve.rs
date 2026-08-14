@@ -822,6 +822,9 @@ impl OrderService for OrderGrpc {
             // 작업양식은 어느 양식인지만 필수다 — 스텝·자리는 양식이 든다
             // (TASK-064 ④-b-①). template_bindings 는 자리 없는 양식이면 비어도 된다.
             ProtoOrderKind::JobTemplate => &[("template_id", &req.template_id)],
+            // SW 업데이트는 릴리즈가 필수 — 대상 로봇 목록은 repeated 라 빈 문자열 검사로
+            // "하나도 없음"을 못 잡으므로 아래에서 별도로 본다 (TASK-064 ④-b-②b).
+            ProtoOrderKind::SoftwareUpdate => &[("release_id", &req.release_id)],
             // proto3 라 모르는 값도 기본값(운반)으로 온다. 운반이 가장 많이 요구하는
             // 쪽이라 그 낙착이 안전한 방향이다.
             ProtoOrderKind::Transport => &[
@@ -834,6 +837,13 @@ impl OrderService for OrderGrpc {
             if value.is_empty() {
                 return Err(Status::invalid_argument(format!("{field} is required")));
             }
+        }
+        // 대상 로봇 목록이 비어 있으면 거절한다 — 조건으로 고르는 것(빈 목록)은 아직
+        // 없으니 전선에서 막는다. 조건 선택은 후속 (TASK-064 ④-b-②b).
+        if matches!(req.kind(), ProtoOrderKind::SoftwareUpdate) && req.robots.is_empty() {
+            return Err(Status::invalid_argument(
+                "robots must name at least one target for a software update",
+            ));
         }
 
         let intent = match req.kind() {
@@ -853,6 +863,12 @@ impl OrderService for OrderGrpc {
             ProtoOrderKind::JobTemplate => probe_host_interface::OrderIntent::JobTemplate {
                 template_id: req.template_id,
                 bindings: req.template_bindings.into_iter().collect(),
+            },
+            // SW 업데이트 — 관제가 대상 로봇마다 최근접 service_point 로 핀된 이동+hold
+            // 미션으로 푼다 (intake_software_update, TASK-064 ④-b-②b).
+            ProtoOrderKind::SoftwareUpdate => probe_host_interface::OrderIntent::SoftwareUpdate {
+                release_id: req.release_id,
+                robots: req.robots,
             },
         };
 
@@ -1009,6 +1025,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::UnknownJobTemplate) => ProtoRejectionReason::RejectionUnknownJobTemplate,
         Some(R::UnboundTemplateBinding) => ProtoRejectionReason::RejectionUnboundTemplateBinding,
         Some(R::UnknownRobot) => ProtoRejectionReason::RejectionUnknownRobot,
+        Some(R::NoServicePoint) => ProtoRejectionReason::RejectionNoServicePoint,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32
@@ -1963,6 +1980,8 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: "JT-01".to_owned(),
                 template_bindings,
+                release_id: String::new(),
+                robots: Vec::new(),
             }))
             .await
             .expect("a job template order is accepted");
@@ -1999,10 +2018,78 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
+                release_id: String::new(),
+                robots: Vec::new(),
             }))
             .await;
         assert_eq!(
             status.expect_err("empty template_id is invalid").code(),
+            tonic::Code::InvalidArgument
+        );
+    }
+
+    /// The gRPC wire for a `SoftwareUpdate` order (TASK-064 ④-b-②b): kind +
+    /// `release_id` + `robots` parse into the `SoftwareUpdate` intent the fleet
+    /// turns into per-robot park-and-hold missions at intake.
+    #[tokio::test]
+    async fn a_software_update_submit_order_parses_into_the_software_update_intent() {
+        let (host, service) = service();
+        service
+            .submit_order(Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::SoftwareUpdate as i32,
+                source_zone_id: String::new(),
+                dest_zone_id: String::new(),
+                payload_type: String::new(),
+                priority: 0,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: String::new(),
+                template_bindings: std::collections::HashMap::new(),
+                release_id: "rel-42".to_owned(),
+                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
+            }))
+            .await
+            .expect("a software-update order is accepted");
+
+        let mut port = host.clone();
+        let orders = port.poll_orders().expect("poll");
+        assert_eq!(orders.len(), 1);
+        assert_eq!(
+            orders[0].intent,
+            probe_host_interface::OrderIntent::SoftwareUpdate {
+                release_id: "rel-42".to_owned(),
+                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
+            }
+        );
+    }
+
+    /// A `SoftwareUpdate` order that names no target robot is refused at the wire
+    /// (`INVALID_ARGUMENT`): picking robots by condition (an empty list) is not
+    /// built yet, so it never becomes an order rather than fanning out to none.
+    #[tokio::test]
+    async fn a_software_update_submit_order_needs_at_least_one_robot() {
+        let (_host, service) = service();
+        let status = service
+            .submit_order(Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::SoftwareUpdate as i32,
+                source_zone_id: String::new(),
+                dest_zone_id: String::new(),
+                payload_type: String::new(),
+                priority: 0,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: String::new(),
+                template_bindings: std::collections::HashMap::new(),
+                release_id: "rel-42".to_owned(),
+                robots: Vec::new(),
+            }))
+            .await;
+        assert_eq!(
+            status.expect_err("empty robots is invalid").code(),
             tonic::Code::InvalidArgument
         );
     }

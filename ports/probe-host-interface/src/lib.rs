@@ -319,6 +319,11 @@ pub enum HostRejectionReason {
     /// diverted to whoever is free — the upstream's fix is to name a robot that
     /// is connected, not to re-issue and hope.
     UnknownRobot,
+    /// A software-update order ([`OrderIntent::SoftwareUpdate`]) named target
+    /// robots, but there is no service point in the world to park them at — or a
+    /// target cannot reach one (TASK-064 ④-b-②b). The fleet will not start an
+    /// update with nowhere safe to stand the robot.
+    NoServicePoint,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

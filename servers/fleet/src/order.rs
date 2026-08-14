@@ -118,6 +118,11 @@ pub enum RejectionReason {
     /// another robot: naming a robot and silently sending a different one would
     /// make the ledger lie about what ran.
     UnknownRobot,
+    /// A software-update order named target robots, but there is no service point
+    /// to park them at — the world declares none, or a target cannot reach one
+    /// (TASK-064 ④-b-②b). "Where to stand the robot" is our decision, and with no
+    /// answer the update does not start rather than parking it in a traffic lane.
+    NoServicePoint,
 }
 
 impl RejectionReason {
@@ -135,6 +140,7 @@ impl RejectionReason {
             Self::UnknownJobTemplate => "UnknownJobTemplate",
             Self::UnboundTemplateBinding => "UnboundTemplateBinding",
             Self::UnknownRobot => "UnknownRobot",
+            Self::NoServicePoint => "NoServicePoint",
         }
     }
 }
@@ -185,6 +191,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::UnknownJobTemplate => Self::UnknownJobTemplate,
             RejectionReason::UnboundTemplateBinding => Self::UnboundTemplateBinding,
             RejectionReason::UnknownRobot => Self::UnknownRobot,
+            RejectionReason::NoServicePoint => Self::NoServicePoint,
         }
     }
 }

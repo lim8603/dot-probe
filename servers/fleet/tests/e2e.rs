@@ -52,6 +52,7 @@ fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
         label: None,
         position: Pose::new(x, y, 0.0),
         constraints: vec![],
+        service_point: false,
     }
 }
 

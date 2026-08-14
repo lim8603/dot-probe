@@ -68,6 +68,7 @@ mod tests {
             label: None,
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
+            service_point: false,
         }
     }
 

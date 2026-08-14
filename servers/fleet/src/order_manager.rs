@@ -25,7 +25,15 @@ use crate::order::{CancelKind, Order, OrderIntent, OrderState, RejectionReason};
 use crate::task::{Task, TaskDag};
 
 /// Task type for a transport leg.
-const NAVIGATE: &str = "navigate";
+pub(crate) const NAVIGATE: &str = "navigate";
+
+/// Task type for the **hold** leg of a software-update mission (TASK-064
+/// ④-b-②b): the robot has parked at its service point and stays occupied by this
+/// task — out of the dispatch pool — until the install (④-c) reports it done.
+/// A distinct type so the vehicle adapter (and a reader of the ledger) can tell
+/// "being updated" apart from a payload action; the fleet builds it directly in
+/// `intake_software_update`, never through [`plan_missions`].
+pub(crate) const SOFTWARE_UPDATE: &str = "software-update";
 
 /// Port id → its 접점 노드 id, for the places an order may name.
 ///

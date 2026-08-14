@@ -31,13 +31,15 @@ use probe_world::{Port, Pose, RouteGraph, Zone};
 use uuid::Uuid;
 
 use crate::ids::{MissionId, OrderId, TaskId};
-use crate::mission::{Mission, MissionState};
+use crate::mission::{Mission, MissionSpec, MissionState};
 use crate::order::{
     CancelKind, Order, OrderIntent, OrderSource, OrderSpec, OrderState, OrderStep, RejectionReason,
     StepKind,
 };
-use crate::order_manager::{OrderManager, OrderRecord, PortMap, plan_missions};
-use crate::task::{Task, TaskState};
+use crate::order_manager::{
+    NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
+};
+use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
 /// Default Fleet tick period — 5 Hz (ADR-015 §1).
@@ -790,11 +792,26 @@ impl FleetCore {
                 }
             }
             let verdict = self.admit(&host_order, inputs);
+            if let Err(reason) = verdict {
+                // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
+                let spec = OrderSpec::from_intent(host_order.intent.clone())
+                    .with_priority(host_order.priority)
+                    .with_extra_json(host_order.extra_json.clone());
+                self.refuse_order(Order::new(source, spec), &host_order.external_id, reason);
+                continue;
+            }
+            // SW 업데이트는 로봇마다 독립 미션(Order:Mission 1:N)이고, 각 미션이 로봇을
+            // 최근접 service_point 로 세운 뒤 붙든다 — 운반 스텝을 펼치는 일반 경로가 만들
+            // 수 없는 모양이라 전용 경로로 간다 (배차 전 핀 + 주차·hold, TASK-064 ④-b-②b).
+            if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
+                self.intake_software_update(source, &host_order, inputs);
+                continue;
+            }
             // 주문이 로봇을 지목했으면(이동 주문의 `robot`) 미션이 서는 즉시 그 로봇에
             // 묶는다 — `mission_robot` 이 첫 배차 때 채워지길 기다리면 그 사이 아무 로봇이나
             // 이 작업을 가져가 지목이 무의미해진다. 이름(시리얼)을 세션 id 로 해소해 두었다가
             // 아래에서 선-바인딩한다 (배차 전 핀, TASK-064 ④-b-②). admit 이 미해소 로봇을
-            // 이미 거부하므로, verdict 가 Ok 이고 로봇을 지목했으면 여기서 Some 이다.
+            // 이미 거부하므로, 로봇을 지목했으면 여기서 Some 이다.
             let pinned = host_order
                 .intent
                 .pinned_robot()
@@ -815,11 +832,6 @@ impl FleetCore {
                 .with_steps(steps.into_iter().map(Self::host_step).collect());
             let order = Order::new(source, spec);
             let order_id = order.id();
-
-            if let Err(reason) = verdict {
-                self.refuse_order(order, &external_id, reason);
-                continue;
-            }
             match self.submit_order(order, external_id.clone()) {
                 Ok(mission_ids) => {
                     // 선-바인딩: 지목된 로봇을 미션에 미리 묶는다. `entry` 가 이미 차 있으면
@@ -835,6 +847,147 @@ impl FleetCore {
                 Err(e) => tracing::warn!("order {external_id} could not be taken in: {e}"),
             }
         }
+    }
+
+    /// Resolve a software-update order's target robots to `(session id, serial,
+    /// park node)` — the robot each serial names and the service point nearest it
+    /// by graph distance (TASK-064 ④-b-②b).
+    ///
+    /// Used by **both** [`admit`](Self::admit) (to judge) and
+    /// [`intake_software_update`](Self::intake_software_update) (to build), so the
+    /// verdict and the missions cannot disagree — a target that admit accepted is
+    /// a target intake can stand somewhere. `UnknownRobot` if a serial names no
+    /// connected robot; `NoServicePoint` if a target cannot reach one.
+    fn resolve_sw_update_targets(
+        world: &WorldContext,
+        robots: &[String],
+        inputs: &[RobotInput],
+    ) -> Result<Vec<(Uuid, String, String)>, RejectionReason> {
+        robots
+            .iter()
+            .map(|serial| {
+                let robot_id =
+                    Self::resolve_robot(serial, inputs).ok_or(RejectionReason::UnknownRobot)?;
+                let input = inputs
+                    .iter()
+                    .find(|i| i.robot_id == robot_id)
+                    .ok_or(RejectionReason::UnknownRobot)?;
+                let from = world
+                    .nearest_node_id(input.position.0, input.position.1)
+                    .ok_or(RejectionReason::NoServicePoint)?;
+                let park = world
+                    .graph
+                    .nearest_service_point(from)
+                    .ok_or(RejectionReason::NoServicePoint)?
+                    .to_owned();
+                Ok((robot_id, serial.clone(), park))
+            })
+            .collect()
+    }
+
+    /// The mission that parks one robot at its service point for a software
+    /// update and then **holds** it there (TASK-064 ④-b-②b): a drive to `park`,
+    /// then a `software-update` task that never self-completes — once dispatched
+    /// it keeps the robot's `current_task` occupied, out of the dispatch pool,
+    /// until the install (④-c) reports done. Pinned to the robot by the caller,
+    /// so `allocate_pinned` hands both legs to it and no other — the shape
+    /// charging uses, without a second exclusion map (Master #151 ⓑ).
+    fn software_update_mission(release_id: &str, serial: &str, park: &str) -> Mission {
+        let nav = Task::new(NAVIGATE)
+            .with_target(park)
+            .with_capability(capability::NAVIGATION);
+        let hold = Task::new(SOFTWARE_UPDATE)
+            .with_target(park)
+            .with_param("release_id", serde_json::json!(release_id))
+            .with_dependency(nav.id());
+        let dag = TaskDag::new(vec![nav, hold]).expect("linear two-task DAG is acyclic");
+        let source = serde_json::json!({
+            "kind": "software_update",
+            "release_id": release_id,
+            "robot": serial,
+            "park": park,
+        });
+        Mission::new(
+            MissionSpec::new(format!("SW 업데이트 {release_id} → {serial}")).with_source(source),
+            dag,
+        )
+    }
+
+    /// Take in a software-update order (TASK-064 ④-b-②b): one **pinned
+    /// park-and-hold** mission per target robot (Order:Mission 1:N). The pin is
+    /// set the moment each mission is submitted — before the first dispatch — so
+    /// the tick's `allocate_pinned` gives that mission's drive (and then its hold)
+    /// to the named robot only.
+    ///
+    /// `admit` already proved every target resolves; the re-resolution here
+    /// refuses rather than panicking if the world changed between admit and now.
+    fn intake_software_update(
+        &mut self,
+        source: OrderSource,
+        order: &HostOrder,
+        inputs: &[RobotInput],
+    ) {
+        let OrderIntent::SoftwareUpdate { release_id, robots } = &order.intent else {
+            return; // The caller routes only SoftwareUpdate here.
+        };
+        // Resolve inside a scope so the world borrow is released before the
+        // refuse / submit mutations below.
+        let resolved = {
+            let Some(world) = self.world.as_ref() else {
+                return; // admit would have refused FleetNotReady.
+            };
+            Self::resolve_sw_update_targets(world, robots, inputs)
+        };
+        let targets = match resolved {
+            Ok(targets) => targets,
+            Err(reason) => {
+                let spec = OrderSpec::from_intent(order.intent.clone())
+                    .with_priority(order.priority)
+                    .with_extra_json(order.extra_json.clone());
+                self.refuse_order(Order::new(source, spec), &order.external_id, reason);
+                return;
+            }
+        };
+
+        let spec = OrderSpec::from_intent(order.intent.clone())
+            .with_priority(order.priority)
+            .with_extra_json(order.extra_json.clone());
+        let aggregate = Order::new(source, spec);
+        let order_id = aggregate.id();
+        let received = ProbeEvent::OrderReceived {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            source: aggregate.source().as_wire().to_owned(),
+        };
+        self.append(received);
+        self.orders.accept(aggregate, order.external_id.clone());
+
+        let mut mission_ids = Vec::with_capacity(targets.len());
+        for (robot_id, serial, park) in &targets {
+            let mission = Self::software_update_mission(release_id, serial, park);
+            let mission_id = mission.id();
+            // 배차 전 핀: 미션을 제출하기 직전에 로봇을 묶는다 — 이후 begin_tick 의
+            // partition 이 이 미션의 작업을 allocate_pinned 로만 보낸다.
+            self.mission_robot.insert(mission_id, *robot_id);
+            if let Err(e) = self.submit_mission(mission) {
+                tracing::warn!("software-update mission for {serial} could not start: {e}");
+                self.mission_robot.remove(&mission_id);
+                continue;
+            }
+            mission_ids.push(mission_id);
+        }
+        if let Err(e) = self.orders.link(order_id, mission_ids) {
+            tracing::warn!(
+                "software-update order {} could not link its missions: {e}",
+                order.external_id
+            );
+        }
+        self.report_upstream(
+            &order.external_id,
+            order_id,
+            HostOrderState::Processing,
+            None,
+        );
     }
 
     /// Judge an incoming order against the fleet's own world (ADR-034).
@@ -901,8 +1054,15 @@ impl FleetCore {
                     return Err(RejectionReason::UnknownRobot);
                 }
             }
-            // 양식·SW 업데이트는 갈 곳을 **주문이 말하지 않으므로**(우리가 고른다) 이
-            // 자리에서 물을 것이 없고, 그 판정은 값을 세울 때 함께 선다(④-b).
+            OrderIntent::SoftwareUpdate { robots, .. } => {
+                // 대상 로봇마다 세울 안전한 곳이 있어야 한다 — 지목 로봇이 함대에 없거나
+                // (`UnknownRobot`) 그 로봇에서 닿는 service_point 가 없으면
+                // (`NoServicePoint`) 시작하지 않는다. 값을 세우는 intake 와 **같은 해소기**를
+                // 써서 판정과 구성이 어긋나지 않게 한다(#153 「선언 ≠ 효과」 부류 차단).
+                Self::resolve_sw_update_targets(world, robots, inputs)?;
+            }
+            // 작업양식은 갈 곳을 **주문이 말하지 않으므로**(양식이 스텝을 든다) 이 자리에서
+            // 물을 것이 없고, 그 판정은 펼칠 때 함께 선다(④-b-①).
             _ => {}
         }
         // One robot must field all of it, not one each: a mission's legs cannot
@@ -2036,6 +2196,7 @@ mod tests {
             label: None,
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
+            service_point: false,
         }
     }
 
@@ -2935,6 +3096,208 @@ mod tests {
         assert_eq!(
             refusal(&host, "MES-MV-GHOST"),
             HostRejectionReason::UnknownRobot
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    // ── Software-update orders (④-b-②b) ─────────────────────────────────
+
+    fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
+        RouteNode {
+            service_point: true,
+            ..node(id, x, y)
+        }
+    }
+
+    /// A line SL(-10,sp)—A(0)—M(10)—B(20)—SR(30,sp): a robot at A parks at SL,
+    /// one at B parks at SR (each its nearer service point). No zones, so the
+    /// dispatch is not gated by traffic — the assertions are about pins, not hops.
+    fn core_with_service_points() -> FleetCore {
+        let nodes = vec![
+            sp_node("SL", -10.0, 0.0),
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+            sp_node("SR", 30.0, 0.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                link("SLA", "SL", "A"),
+                link("AM", "A", "M"),
+                link("MB", "M", "B"),
+                link("BSR", "B", "SR"),
+            ],
+        );
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+    }
+
+    /// The heart of ④-b-②b: a software-update order fans out to **one pinned
+    /// mission per target robot** (Order:Mission 1:N), and each robot is sent to
+    /// *its* nearest service point — the pin is set at intake, before any
+    /// dispatch, so only the named robots move.
+    #[test]
+    fn a_software_update_pins_each_target_to_its_nearest_service_point() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-1",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-42".to_owned(),
+                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
+            },
+        ));
+
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let decision = core.begin_tick(&[
+            with_serial(input(r1, 0.0, 0.0, true), "AMR-1"), // at A → parks at SL
+            with_serial(input(r2, 20.0, 0.0, true), "AMR-2"), // at B → parks at SR
+        ]);
+
+        assert_eq!(core.missions().len(), 2, "one mission per target robot");
+        let pinned: std::collections::HashSet<Uuid> = core
+            .missions()
+            .iter()
+            .filter_map(|m| core.mission_robot.get(&m.id()).copied())
+            .collect();
+        assert_eq!(
+            pinned,
+            std::collections::HashSet::from([r1, r2]),
+            "each mission is bound to its target at intake"
+        );
+
+        // Each robot drives to its own nearest service point, and only the two
+        // named robots are dispatched.
+        assert_eq!(decision.dispatches.len(), 2);
+        let d1 = decision
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == r1)
+            .expect("AMR-1 dispatched");
+        let d2 = decision
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == r2)
+            .expect("AMR-2 dispatched");
+        assert_eq!(d1.spec.task_type, "navigate");
+        assert_eq!(d1.spec.target.as_deref(), Some("SL"));
+        assert_eq!(d2.spec.target.as_deref(), Some("SR"));
+    }
+
+    /// A target parks and then **holds**: once it reaches the service point the
+    /// mission does not complete — a `software-update` task is dispatched that
+    /// keeps the robot occupied (out of the pool) until the install (④-c) is
+    /// done. This is the whole reason the mission is two tasks, not one.
+    #[test]
+    fn a_software_update_parks_then_holds_the_robot() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-HOLD",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+
+        let r1 = Uuid::new_v4();
+        // Tick 1: the robot at A is sent to its service point SL.
+        let d1 = core.begin_tick(&[with_serial(input(r1, 0.0, 0.0, true), "AMR-1")]);
+        assert_eq!(d1.dispatches.len(), 1);
+        assert_eq!(d1.dispatches[0].spec.task_type, "navigate");
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, r1);
+
+        // Tick 2: the robot ran and arrived at SL (nav started then completed).
+        // The mission does not resolve — the hold task is dispatched to the same
+        // robot instead.
+        let d2 = core.begin_tick(&[with_serial(
+            {
+                let mut i = input(r1, -10.0, 0.0, true);
+                i.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                ];
+                i
+            },
+            "AMR-1",
+        )]);
+        assert_eq!(d2.dispatches.len(), 1, "the hold task is dispatched");
+        assert_eq!(d2.dispatches[0].spec.task_type, "software-update");
+        assert_eq!(d2.dispatches[0].robot_id, r1, "held by the same robot");
+        assert_eq!(
+            core.missions().len(),
+            1,
+            "the mission is still live — parking did not finish it"
+        );
+    }
+
+    /// A software-update order naming a robot the fleet does not have is refused,
+    /// not quietly retargeted (#125 침묵 계약 부류) — the same rule as a Move.
+    #[test]
+    fn a_software_update_naming_an_unknown_robot_is_refused() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-GHOST",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-1".to_owned(),
+                robots: vec!["GHOST".to_owned()],
+            },
+        ));
+
+        core.begin_tick(&[with_serial(input(Uuid::new_v4(), 0.0, 0.0, true), "AMR-1")]);
+
+        assert_eq!(
+            refusal(&host, "SW-GHOST"),
+            HostRejectionReason::UnknownRobot
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// A software-update order into a world with no service point is refused: the
+    /// fleet will not start an update with nowhere safe to stand the robot.
+    #[test]
+    fn a_software_update_with_no_service_point_is_refused() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world(); // A—M—B, no service point declared
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-NOSP",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-1".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+
+        core.begin_tick(&[with_serial(input(Uuid::new_v4(), 0.0, 0.0, true), "AMR-1")]);
+
+        assert_eq!(
+            refusal(&host, "SW-NOSP"),
+            HostRejectionReason::NoServicePoint
         );
         assert!(core.missions().is_empty());
     }

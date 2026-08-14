@@ -231,6 +231,35 @@ impl RouteGraph {
         })
     }
 
+    /// The **service-point** node nearest `from` by graph distance (shortest-path
+    /// cost), for parking a robot during a software update (TASK-064 ④-b-②b).
+    ///
+    /// `None` when the graph declares no service point, or none is reachable from
+    /// `from`. `from` itself counts at zero cost when it is a service point.
+    ///
+    /// Ties break on node id so the choice does not ride on `HashMap` iteration
+    /// order — the same reason the fleet sorts its charge cycles (determinism
+    /// gate, TASK-139).
+    #[must_use]
+    pub fn nearest_service_point(&self, from: &str) -> Option<&str> {
+        self.nodes
+            .values()
+            .filter(|n| n.service_point)
+            .filter_map(|n| {
+                if n.id == from {
+                    Some((0.0, n.id.as_str()))
+                } else {
+                    self.shortest_path(from, &n.id)
+                        .ok()
+                        .map(|p| (p.total_cost, n.id.as_str()))
+                }
+            })
+            .min_by(|(a_cost, a_id), (b_cost, b_id)| {
+                a_cost.total_cmp(b_cost).then_with(|| a_id.cmp(b_id))
+            })
+            .map(|(_, id)| id)
+    }
+
     /// Euclidean heuristic (admissible for A*).
     fn heuristic(&self, node_id: &str, goal_pos: &Pose) -> f64 {
         self.nodes
@@ -295,6 +324,7 @@ mod tests {
             label: None,
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
+            service_point: false,
         }
     }
 
@@ -422,6 +452,37 @@ mod tests {
         assert_eq!(graph.nearest_node(9.0, 1.0).unwrap().id, "B");
         assert_eq!(graph.nearest_node(8.0, 9.0).unwrap().id, "C");
         assert!(RouteGraph::default().nearest_node(0.0, 0.0).is_none());
+    }
+
+    fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
+        RouteNode {
+            service_point: true,
+            ..make_node(id, x, y)
+        }
+    }
+
+    #[test]
+    fn nearest_service_point_by_graph_distance() {
+        //  A(sp) --1-- B --3-- C(sp)
+        let nodes = vec![
+            sp_node("A", 0.0, 0.0),
+            make_node("B", 1.0, 0.0),
+            sp_node("C", 4.0, 0.0),
+        ];
+        let links = vec![make_link("L1", "A", "B"), make_link("L2", "B", "C")];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        // From B, A costs 1 and C costs 3 → the nearer service point is A.
+        assert_eq!(graph.nearest_service_point("B"), Some("A"));
+        // A service point resolves to itself at zero cost.
+        assert_eq!(graph.nearest_service_point("C"), Some("C"));
+    }
+
+    #[test]
+    fn nearest_service_point_none_when_absent() {
+        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
+        let links = vec![make_link("L1", "A", "B")];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        assert_eq!(graph.nearest_service_point("A"), None);
     }
 
     #[test]

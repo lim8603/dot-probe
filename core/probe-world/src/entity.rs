@@ -81,6 +81,23 @@ pub struct RouteNode {
     /// Consider using [`node_constraint`] constants for well-known values.
     #[serde(default)]
     pub constraints: Vec<String>,
+    /// Whether operators marked this a **service point** — a safe place to send a
+    /// robot to sit for a software update or maintenance (TASK-064 ④-b-②b,
+    /// `service_point`).
+    ///
+    /// A **dedicated axis**, not a `constraints` string nor a `Safety` zone: a
+    /// constraint says *where a robot may not go* and `Safety` a keep-out, while
+    /// this says *where we may deliberately send one to wait*. Default `false`;
+    /// omitted from serialization when unset so existing IR round-trips unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub service_point: bool,
+}
+
+/// serde helper — skip a `false` bool on serialize (there is no `Default`-based
+/// skip for scalars).
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Direction of travel on a route link.
@@ -224,6 +241,7 @@ mod tests {
             label: None,
             position: Pose::new(1.0, 2.0, 0.0),
             constraints: vec!["charging-only".into()],
+            service_point: false,
         };
         let json = serde_json::to_string(&node).unwrap();
         let parsed: RouteNode = serde_json::from_str(&json).unwrap();

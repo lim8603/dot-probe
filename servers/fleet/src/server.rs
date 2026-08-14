@@ -439,12 +439,14 @@ mod tests {
                 label: None,
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
+                service_point: false,
             },
             RouteNode {
                 id: "B".into(),
                 label: None,
                 position: Pose::new(1.0, 0.0, 0.0),
                 constraints: vec![],
+                service_point: false,
             },
         ];
         let links = vec![RouteLink {

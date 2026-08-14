@@ -197,6 +197,7 @@ mod tests {
                 label: None,
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
+                service_point: false,
             }],
             route_links: vec![RouteLink {
                 id: "L1".into(),
