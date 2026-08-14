@@ -572,3 +572,80 @@ DB 게이트**다 — **이번 세션 미실행**(Docker 데몬 미기동, `TEST
 
 **④-c-② 로 넘어가는 것** — 신호를 받아 그 로봇 호스트 agent 에 `Stage`+`Install`(③ 파이프라인 +
 안전 AND) · `software-update` hold task 의 차량측 의미 · 전송 mTLS 경화.
+
+---
+
+## 8. ④-c-②-a 착수 설계 + 실행 기록 (#156) — 신호가 설치를 건다
+
+> Master #156: ④-c-② 를 **②-a(설치 트리거) / ②-b(mTLS 경화) / ③(완료 loopback)** 으로 나눠
+> **②-a 선착수**. tracer 규율(방향/트리거를 먼저 세운다).
+
+### 8-1. ⚠ 실사가 §7-1 을 갱신했다 — 설치 기계는 **이미 있다**
+
+§7-1 은 *"설치를 실제로 거는 생산 코디네이터가 없다 — #144 실기동은 example 바이너리였다"* 로
+적었다. **그 사이 `sw_operations.rs`(TASK-160 슬라이스 1, 8/9 커밋)가 그 자리를 세웠다** — 사람이
+화면에서 누르면 `install_one` 이 `resolve`(설치본→호스트 agent) → `resolve_artifact`(OS 하나가
+빌드를 집는다) → `connect` → `Stage`+`Install` 을 **REST 로** 건다. 즉 없는 것은 「설치 구동」이
+아니라 **신호로 그것을 자동으로 거는 트리거**뿐이다.
+
+〔같은 교훈 네 번째〕 메모리 `master-data-and-capability-are-the-machine` — 신설 전에 있는 것부터
+센다. ②-a 는 새 설치 기계를 짓지 않고 **그 기계를 재사용**한다.
+
+### 8-2. 무엇이 새로 서나 (표)
+
+| 조각 | 무엇 | 재사용/신규 |
+| --- | --- | --- |
+| **추출** | `sw_operations` 의 Stage+Install 코어를 `stage_and_install(client, artifact, basis, cfg)` 로 뽑음 | REST(`HumanAtSite`)와 코디네이터(`FleetPrepared`)가 **같은 문장**을 쓴다(#146 「원장 쓰는 문장 두 벌」 방지) |
+| **트리거** | `sw_update_installer` 워커 — `pending` 신호를 집어(`FOR UPDATE SKIP LOCKED`) 민다 | 신규. janitor(`staging_janitor`·`fail_orphaned_jobs`) 형제 |
+| **해소** | (로봇 시리얼 + 릴리즈) → 그 로봇이 **이미 돌리는 같은 계열의 설치본** → `resolve`(호스트 agent·OS) → `release_id`+OS 로 아티팩트 | `sw_operations::resolve` 재사용 + 4단 조인 신규 |
+| **안전 근거** | `SAFETY_BASIS_FLEET_PREPARED` | proto·agent(`install::admit`) 이미 완성(#144) — 침묵=미도달 판정이 이미 선다 |
+| **상태 기계** | `sw_update_signals` 에 상태 축(마이그레이션 0036): `pending`→`installing`→`installed`/`failed` + 사유 | 0035 감사 로그를 상태 기계로 |
+
+### 8-3. 결정 (Master #156 + AI)
+
+| # | 결정 | 근거 |
+| --- | --- | --- |
+| **I1** 〔Master〕 | **②-a 만** (mTLS·loopback 이월) | tracer 규율 — 트리거를 먼저 세운다 |
+| **I2** | **워커(폴링) — 핸들러 인라인 아님** | Fleet 은 fire-and-forget(④-c-① H2) — 신호 ack 를 256 MB 설치로 막으면 안 된다. 원장의 pending 은 **재시작에도 산다**(도중 끊긴 설치를 프로세스 죽음이 안 잊는다) |
+| **I3** | **설치 기계 추출·재사용** | 두 벌이면 프로토콜 필드 변경 시 갈라진다(#146). 다른 것은 안전 근거 하나뿐 |
+| **I4** | **해소 = 로봇이 이미 돌리는 그 계열의 설치본** | 첫 설치(그 계열을 처음 까는 것)는 사람이 현장에서 판정한다(TASK-065). 신호는 **갱신**만 건다 |
+| **I5** | **release_id = `sw_releases.id`(UUID)** | 관제가 넘긴 릴리즈를 카탈로그의 릴리즈로 해소. 파싱·존재 실패는 사유로 기록 |
+| **I6** | **재시작 고아(`installing`) = 실패로 닫음(재시도 아님)** | 부분 설치가 어디까지 갔는지 모르는 채 다시 걸지 않는다 — 사람이 보고 다시 신호(`fail_orphaned_jobs` 판정) |
+
+### 8-4. 실행 기록 (레이어별)
+
+| 레이어 | 무엇 |
+| --- | --- |
+| 마이그레이션 | **0036** — `sw_update_signals += status·failure_reason·attempted_at·completed_at` + CHECK(4값) + pending 부분 인덱스. `MIGRATION_COUNT` 35→36 |
+| sw_operations | `stage_and_install` 추출(pub(crate)) · `Target`/`resolve`/`connect`/`ControlClient` pub(crate) 노출 · `install_one` 이 그것을 `HumanAtSite` 로 호출 |
+| sw_update_installer(신설) | 워커 `run`(시작 시 `reclaim_orphaned` → 틱마다 pending 바닥까지) · `claim_next`(oldest)·`claim_by_id`(테스트/재시도 손잡이) · `drive`(4단 해소 → `FleetPrepared` 설치) · `process`/`mark`(결과 확정) |
+| serve | 워커 spawn(`installer_pool`) — janitor 옆 |
+| lib | 모듈 등록 |
+
+### 8-5. 검증 — **실제 DB 로 돌렸다** (스킵 아님)
+
+Master 가 도커를 켜서(#156) DB 게이트를 열었다. probe-solution-server **lib 107** + **통합 109**
+전부 그린 — 신규 `sw_update_install` **2**(해소 4단 관통→agent 붙기 실패로 증명 · 양성 대조 2:
+계열 미보유·릴리즈 아님 · 고아 회수) · `fleet_signal` **1**·`sw_instances` **14** 유지(추출이 REST
+경로를 안 깼다). clippy 0(base+`test-support` `--all-targets`) · fmt 0.
+
+**리졸루션 SQL 4단 조인이 실제 스키마에서 증명됐다** — ②b·④-c-① 이 DB 게이트로 못 돌린 것을
+이번엔 돌렸다. `resolution_reaches_the_agent_and_records_each_outcome` 이 (릴리즈→계열→설치본→
+호스트 agent→OS 빌드)를 다 풀고 죽은 주소에서 *"agent 가 안 답했다"* 로 실패 — 그 실패가 곧
+「해소가 agent 붙기까지 갔다」의 증거다.
+
+### 8-6. 의도적 경계 (「선언 ≠ 효과」 재발 방지)
+
+**핀·해소·트리거·상태 기계는 세우고 실제 DB 로 테스트했다.** 다만:
+
+- **다중프로세스 실설치 미실시** — *"신호 하나로 agent 가 뜨고 `Alive`"* 는 로봇 호스트 agent
+  프로세스가 필요하다. 이번엔 그 앞(죽은 주소=붙기 실패)까지 봤다. 관통 판정은 3서버+agent
+  실기동 시.
+- **mTLS 경화 이월(②-b)** — agent 에 붙는 채널은 `sw_operations::connect` 를 그대로 써서 평문
+  (④-c-① 신호 전송도 평문 tracer). 경화는 ②-b.
+- **완료 loopback 이월(③)** — 설치가 `installed` 로 서도 **관제 hold 는 안 풀린다**. Fleet 으로
+  되돌아가는 방향(`Done` → hold task 완료 → 로봇 복귀)은 ④-c-③.
+- **`software-update` hold task 차량측 의미** — agent 가 이 타입을 어떻게 다루나는 ③ 과 함께.
+
+**④-c-②-b/③ 으로 넘어가는 것** — mTLS 경화(신호+설치 채널) · 완료 loopback · hold 차량측 의미 ·
+로봇 첫 설치(현재는 「계열 미보유」로 거절, 사람이 현장에서 판정 TASK-065).
