@@ -89,11 +89,8 @@
   클라. Master 결정: ①/②/③ 분할·이번은 ① tracer만·**전용 신규 포트**. 검증 fleet 161/serve 203·
   solution 107·clippy·fmt 0. ⚠ **Solution 통합 테스트·실전송 미실행**(DB 게이트). 다음 = **④-c-②**
   (신호 받아 설치 관통). 상세 = [세션로그 #155](../members/lim8603/workspace/session_logs/session_2026-08-14_001.md).
-- **#154 (2026-08-12) — TASK-064 ④-b-②a Done (배차 전 로봇 핀 + `Move.robot` 소비처).**
-  주문이 로봇을 지목하면 **미션이 서는 즉시**(첫 배차 전) `mission_robot` 선-바인딩. **배정 코드
-  무변경**(기존 `partition`→`allocate_pinned` 존중). 미해소 지목 `UnknownRobot`. `RobotInput += serial_number`.
-  ⚠ 전선 `Move.robot` 미탑재(첫 생산자는 ②b). 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md).
-- **#153 (원문 = [state_archive.md](state_archive.md) `#156 마무리 하베스트 이관분`, R1 — 최근 3세션 = #156·#155·#154)** — TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드(InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 · 신규 13, 전 게이트 그린).
+- **#154 (원문 = [state_archive.md](state_archive.md) `#157 마무리 하베스트 이관분`, R1 — 최근 3세션 = #157·#156·#155)** — TASK-064 ④-b-②a 배차 전 로봇 핀 + `Move.robot` 소비처(미션 서는 즉시 선-바인딩·배정 코드 무변경·`UnknownRobot`).
+- **#153 (원문 = [state_archive.md](state_archive.md) `#156 마무리 하베스트 이관분`, R1)** — TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드(InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 · 신규 13, 전 게이트 그린).
 - **#151 (원문 = [state_archive.md](state_archive.md) `#154 마무리 하베스트 이관분`, R1 — 최근 3세션 = #154·#153·#152)** — TASK-167 잔여 · TASK-168 로봇 층 세 축 분리 + teleop 결선 · TASK-064 ④-a(`OrderIntent` 4변형 포트 계약, 이동 주문 접수).
   〔직전〕 **#150 — TASK-166 Done (①②③④).** 〔③ 표면〕
   ⓐ **`safetyState` 수용**(`ActiveEmergencyStop` + `SafetyState` 신설 · `fault_from_vda5050` 이

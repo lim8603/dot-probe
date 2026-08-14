@@ -2593,3 +2593,18 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### my_state 최근 결정/작업 메모 — #153 원문
 
 - **#153 (2026-08-12)**: **TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드 — 커밋 5건 푸시.** **교훈 1건**: **설계 서사가 약속한 배선은 실사로 확인한다** — 포트 주석의 *"양식은 InitFleet 이 넘겨준다"* 와 설계 §1-2 의 *"`Move.robot` 핀 경로를 탄다"* 가 **둘 다 미구현**이었다(grep 실사로만 드러남). 우리 옛 문서는 의도(TODO)를 완료처럼 적는다 → 메모리 `declared-is-not-effective` 확장. **부수**: JobTemplate 주문이 gRPC 로 들어오려면 ④-a 가 안 넓힌 `SubmitOrder` 전선(`OrderKind`+필드)을 넓혀야 했다(D6). ⚠ 이월 = 다중프로세스 실기동 · Solution `mission_skeleton` `target` 형식화(TASK-146).
+
+## 이관분 (#157 마무리 하베스트, 2026-08-14)
+
+> project_state 현재 작업 스트림 · my_state 최근 결정/작업 메모의 R1 초과분(#154) 원문 이관. 최근 3세션 = #157·#156·#155. **이월 백로그 표는 하베스트 대상 아님**(#141 재발방지).
+
+### project_state 현재 작업 스트림 — #154 원문
+
+- **#154 (2026-08-12) — TASK-064 ④-b-②a Done (배차 전 로봇 핀 + `Move.robot` 소비처).**
+  주문이 로봇을 지목하면 **미션이 서는 즉시**(첫 배차 전) `mission_robot` 선-바인딩. **배정 코드
+  무변경**(기존 `partition`→`allocate_pinned` 존중). 미해소 지목 `UnknownRobot`. `RobotInput += serial_number`.
+  ⚠ 전선 `Move.robot` 미탑재(첫 생산자는 ②b). 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md).
+
+### my_state 최근 결정/작업 메모 — #154 원문
+
+- **#154 (2026-08-12)**: **TASK-064 ④-b-②a 배차 전 로봇 핀 기계 + `Move.robot` 소비처.** **교훈/부수 1건**: **실사가 설계를 굳혔다** — §6-3 이 잠정으로 「`mission_robot` 재사용 vs 별도 맵」을 열어 뒀는데, `begin_tick` 이 이미 핀된 작업을 `partition` 으로 떼어 `allocate_pinned` 에만 준다는 것을 코드로 확인하니 **재사용이 배정 코드 무변경**을 뜻했다(맵을 인테이크에서 채우기만 하면 됨). ⚠ **의도적 경계 명시** — 소비처는 세우고 테스트했으나 operator 전선은 `Move.robot` 미탑재(ADR-021), 첫 생산자는 ②b. 「선언 ≠ 효과」(메모리 `declared-is-not-effective`) 재발 방지로 이 경계를 세션로그·설계·원장 3곳에 박았다. 커밋 = feat 1 + docs(예정).
