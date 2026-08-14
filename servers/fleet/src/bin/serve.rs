@@ -370,8 +370,10 @@ fn spawn_signal_forwarder()
 }
 
 /// Report one update-ready signal to Solution's `FleetSignalService`. Connects
-/// per call — the rate is a robot parking, not a stream. Plaintext for now
-/// (④-c-① tracer); mTLS to match the agent surface is ④-c-② hardening.
+/// per call — the rate is a robot parking, not a stream. The scheme follows the
+/// environment's TLS material (`endpoint_for`): mTLS matching the agent surface
+/// is on when the certificates are, off (plaintext) when they are not — the
+/// ④-c-②-b hardening this comment used to defer.
 async fn report_ready(
     addr: &str,
     signal: &probe_fleet_server::fleet_core::UpdateReadySignal,
@@ -379,7 +381,8 @@ async fn report_ready(
     use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
     use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 
-    let mut client = FleetSignalServiceClient::connect(format!("http://{addr}")).await?;
+    let channel = probe_tls::grpc::endpoint_for(addr)?.connect().await?;
+    let mut client = FleetSignalServiceClient::new(channel);
     let resp = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
             envelope: None,

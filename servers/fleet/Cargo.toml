@@ -30,8 +30,11 @@ probe-proto = { path = "../../proto/probe-proto", optional = true }
 # single crypto backend in the binary; sqlx already pulls it.
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }
 axum = { workspace = true, features = ["ws"], optional = true }
-# Transport security for the gRPC and WebSocket surfaces (ADR-041).
-probe-tls = { path = "../../core/probe-tls", default-features = false, optional = true }
+# Transport security for the gRPC and WebSocket surfaces (ADR-041). `grpc` adds
+# the client-side endpoint helper the fleet→solution signal forwarder uses to
+# pick its scheme from the TLS material (TASK-064 ④-c-②-b); server transport is
+# in the default surface.
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
 # The two surfaces fail differently (tonic vs hyper), so the select! arms need a
 # common error type to meet in.
 anyhow = { workspace = true, optional = true }

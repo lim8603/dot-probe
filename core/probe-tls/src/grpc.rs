@@ -22,6 +22,26 @@ pub fn client_tls_config() -> anyhow::Result<Option<ClientTlsConfig>> {
     Ok(Some(config))
 }
 
+/// gRPC 스킴을 **한 곳에서** 고른다 — 클라이언트 TLS 재료가 있으면 `https`, 없으면
+/// `http`. 순수 함수라 그 결정만 따로 시험한다(재료 읽기는 [`client_material`]).
+fn scheme(has_client_material: bool) -> &'static str {
+    if has_client_material { "https" } else { "http" }
+}
+
+/// `host:port` 하나를 gRPC 엔드포인트로 만든다 — **스킴은 환경의 TLS 재료가 정한다.**
+///
+/// 스킴을 호출부가 손으로 적는 [`endpoint`] 과 달리, **바 호스트·포트만 든 호출부**
+/// (설치·발견·신호처럼 원장에서 `ip:port` 를 읽어 오는 자리)가 쓴다. `http://` 를 손으로
+/// 박으면 mTLS 를 켠 순간 [`endpoint`] 의 스킴 검사에 걸려 그 호출부만 조용히 죽는다 —
+/// 이 모듈 첫 주석의 그 실패를 스킴 결정을 여기 모아 막는다.
+///
+/// # Errors
+/// TLS 재료를 읽을 수 없거나, 만들어진 URL 이 엔드포인트로 유효하지 않은 경우.
+pub fn endpoint_for(addr: &str) -> anyhow::Result<Endpoint> {
+    let scheme = scheme(crate::client_material()?.is_some());
+    endpoint(&format!("{scheme}://{addr}"))
+}
+
 /// gRPC 엔드포인트를 만들고, 환경이 TLS 재료를 주면 붙인다.
 ///
 /// # Errors
@@ -46,4 +66,20 @@ pub fn endpoint(url: &str) -> anyhow::Result<Endpoint> {
             .context("cannot apply the client TLS configuration")?;
     }
     Ok(endpoint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scheme;
+
+    /// The scheme follows the presence of client TLS material — `https` when it
+    /// is there (so [`super::endpoint`] negotiates TLS rather than bailing on an
+    /// `http://` mismatch), `http` when it is not. This is the whole decision
+    /// `endpoint_for` centralizes; testing it pure avoids the process-global
+    /// env-var race a material-reading test would carry.
+    #[test]
+    fn scheme_follows_material_presence() {
+        assert_eq!(scheme(true), "https", "TLS material configured → https");
+        assert_eq!(scheme(false), "http", "no material → plaintext");
+    }
 }

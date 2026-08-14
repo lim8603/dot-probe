@@ -134,9 +134,12 @@ pub(crate) type ControlClient =
     pb::agent_control_service_client::AgentControlServiceClient<Channel>;
 
 /// agent 제어 표면에 붙는다. 못 붙으면 `None` — 부르는 쪽이 그 사실을 원장에 적는다.
+///
+/// 스킴은 `endpoint_for` 가 환경의 TLS 재료로 정한다(mTLS 를 켜면 `https`) — agent 제어
+/// 표면은 이미 client-cert 를 요구하며 서빙하므로(agent `serve`), 여기서 손으로 `http://`
+/// 를 박으면 그 순간 이 붙기만 조용히 죽는다.
 pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
-    let url = format!("http://{}", target.agent_address);
-    let endpoint = probe_tls::grpc::endpoint(&url).ok()?;
+    let endpoint = probe_tls::grpc::endpoint_for(&target.agent_address).ok()?;
     let channel = endpoint
         .connect_timeout(CONTROL_TIMEOUT)
         .connect()

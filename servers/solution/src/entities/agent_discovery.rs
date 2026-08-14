@@ -674,11 +674,10 @@ async fn approve(
 /// 제어 표면에 붙어 살아 있는지 본다. 못 닿으면 `Unreachable` — 승인은 사람의
 /// 결정이므로 네트워크가 그것을 취소하지 않는다.
 async fn observe_state(candidate: &AgentCandidate) -> &'static str {
-    let url = format!(
-        "http://{}:{}",
-        candidate.host_address, candidate.control_port
-    );
-    let Ok(endpoint) = probe_tls::grpc::endpoint(&url) else {
+    // 스킴은 환경의 TLS 재료가 정한다 — 제어 표면은 agent 붙기(`sw_operations`)와 같은
+    // 자리라 같은 규칙을 타야 mTLS 를 켤 때 한쪽만 죽지 않는다.
+    let addr = format!("{}:{}", candidate.host_address, candidate.control_port);
+    let Ok(endpoint) = probe_tls::grpc::endpoint_for(&addr) else {
         return "Unknown";
     };
     let Ok(channel) = endpoint.connect_timeout(STATUS_TIMEOUT).connect().await else {
@@ -929,19 +928,17 @@ pub struct CandidateHostReport {
 
 /// agent 에게 *"무슨 기계인가"* 를 묻는다. 승인 경로와 조회 경로가 함께 쓴다.
 async fn pull_host_info(candidate: &AgentCandidate) -> ApiResult<CandidateHostInfo> {
-    let url = format!(
-        "http://{}:{}",
-        candidate.host_address, candidate.control_port
-    );
-    let endpoint = probe_tls::grpc::endpoint(&url)
-        .map_err(|e| ApiError::Conflict(format!("cannot address {url}: {e}")))?;
+    // 스킴은 환경의 TLS 재료가 정한다(`endpoint_for`) — 제어 표면은 agent 붙기와 같은 자리.
+    let addr = format!("{}:{}", candidate.host_address, candidate.control_port);
+    let endpoint = probe_tls::grpc::endpoint_for(&addr)
+        .map_err(|e| ApiError::Conflict(format!("cannot address {addr}: {e}")))?;
     let channel = endpoint
         .connect_timeout(STATUS_TIMEOUT)
         .connect()
         .await
         .map_err(|_| {
             ApiError::Conflict(format!(
-                "the host at {url} did not answer — it may have gone away since the scan"
+                "the host at {addr} did not answer — it may have gone away since the scan"
             ))
         })?;
 
