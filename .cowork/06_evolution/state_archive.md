@@ -2573,3 +2573,23 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   C1+C2 40%)와 **코드 주석 증가**(762커밋 → 29,545줄 · 비율 ~20% 안정), 각 KO/EN →
   `06_evolution/ai_defect_retrospective_2026-08-11{,_en}.{md,html}` ·
   `code_comment_growth_2026-08-11{,_en}.{md,html}`. **원장·다음 시작점 불변.**
+
+---
+
+## 이관분 (#156 마무리 하베스트, 2026-08-14)
+
+> project_state 현재 작업 스트림 · my_state 최근 결정/작업 메모의 R1 초과분(#153) 원문 이관. 최근 3세션 = #156·#155·#154. **이월 백로그 표는 하베스트 대상 아님**(#141 재발방지).
+
+### project_state 현재 작업 스트림 — #153 원문
+
+- **#153 (2026-08-12) — TASK-064 ④-b-① Done (작업양식 펼치기 엔드투엔드).**
+  Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit 전) → 미션.
+  전 레이어(proto·포트·코어·serve·Solution·order-sim) + **`SubmitOrder` 전선 확장**(D6 — ④-a 는
+  포트만 넓혔었다). 거부 2값(3곳 미러). 신규 테스트 **13**, 전 게이트 그린(fleet 153/193 ·
+  solution 107 · order-sim 55 · clippy·fmt 0). ⚠ **다중프로세스 실기동·Solution skeleton `target`
+  형식화 이월**. 다음 = **④-b-②** — 「안전한 곳」 **이름 확정**: `service_point`(정비 주차) ·
+  `muster_point`(비상 대피). 상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md).
+
+### my_state 최근 결정/작업 메모 — #153 원문
+
+- **#153 (2026-08-12)**: **TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드 — 커밋 5건 푸시.** **교훈 1건**: **설계 서사가 약속한 배선은 실사로 확인한다** — 포트 주석의 *"양식은 InitFleet 이 넘겨준다"* 와 설계 §1-2 의 *"`Move.robot` 핀 경로를 탄다"* 가 **둘 다 미구현**이었다(grep 실사로만 드러남). 우리 옛 문서는 의도(TODO)를 완료처럼 적는다 → 메모리 `declared-is-not-effective` 확장. **부수**: JobTemplate 주문이 gRPC 로 들어오려면 ④-a 가 안 넓힌 `SubmitOrder` 전선(`OrderKind`+필드)을 넓혀야 했다(D6). ⚠ 이월 = 다중프로세스 실기동 · Solution `mission_skeleton` `target` 형식화(TASK-146).

@@ -87,13 +87,7 @@ probe-tls 스킴으로 검증**(Master #156).
   주문이 로봇을 지목하면 **미션이 서는 즉시**(첫 배차 전) `mission_robot` 선-바인딩. **배정 코드
   무변경**(기존 `partition`→`allocate_pinned` 존중). 미해소 지목 `UnknownRobot`. `RobotInput += serial_number`.
   ⚠ 전선 `Move.robot` 미탑재(첫 생산자는 ②b). 상세 = [세션로그 #154](../members/lim8603/workspace/session_logs/session_2026-08-12_002.md).
-- **#153 (2026-08-12) — TASK-064 ④-b-① Done (작업양식 펼치기 엔드투엔드).**
-  Solution `InitFleet` 인계 → Fleet `TemplateRegistry` + intake `{자리}` 치환(admit 전) → 미션.
-  전 레이어(proto·포트·코어·serve·Solution·order-sim) + **`SubmitOrder` 전선 확장**(D6 — ④-a 는
-  포트만 넓혔었다). 거부 2값(3곳 미러). 신규 테스트 **13**, 전 게이트 그린(fleet 153/193 ·
-  solution 107 · order-sim 55 · clippy·fmt 0). ⚠ **다중프로세스 실기동·Solution skeleton `target`
-  형식화 이월**. 다음 = **④-b-②** — 「안전한 곳」 **이름 확정**: `service_point`(정비 주차) ·
-  `muster_point`(비상 대피). 상세 = [세션로그 #153](../members/lim8603/workspace/session_logs/session_2026-08-12_001.md).
+- **#153 (원문 = [state_archive.md](state_archive.md) `#156 마무리 하베스트 이관분`, R1 — 최근 3세션 = #156·#155·#154)** — TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드(InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 · 신규 13, 전 게이트 그린).
 - **#151 (원문 = [state_archive.md](state_archive.md) `#154 마무리 하베스트 이관분`, R1 — 최근 3세션 = #154·#153·#152)** — TASK-167 잔여 · TASK-168 로봇 층 세 축 분리 + teleop 결선 · TASK-064 ④-a(`OrderIntent` 4변형 포트 계약, 이동 주문 접수).
   〔직전〕 **#150 — TASK-166 Done (①②③④).** 〔③ 표면〕
   ⓐ **`safetyState` 수용**(`ActiveEmergencyStop` + `SafetyState` 신설 · `fault_from_vda5050` 이
