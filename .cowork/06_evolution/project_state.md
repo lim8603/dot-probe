@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-21 (#159 — TASK-066 ③(deadline+알람) + ④(재시작 생존 관측 tracer) 백엔드 관통) |
+| 마지막 갱신일 | 2026-08-21 (#160 — order-sim 대조 뷰에 `deadline_exceeded`+`orphaned` 반영, 프론트 슬라이스) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-21_002.md (#159) · 직전 = session_2026-08-21_001.md (#158) |
+| 참조 세션 로그 | session_2026-08-21_003.md (#160) · 직전 = session_2026-08-21_002.md (#159) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,14 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #159 (2026-08-21) — TASK-066 ③(a:deadline+b:알람) + ④(관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시.**
+- **현재: #160 (2026-08-21) — order-sim 대조 뷰 프론트 슬라이스 (후보 A): `deadline_exceeded`+`orphaned` 반영.**
+  #159 가 낸 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`, snake_case 직렬화·개별 발행 state)를 화면이 읽는다.
+  `deadline_exceeded` = **상설 7번째 대조 칸**(pending-idiom 이 예약했던 자리) · `orphaned` = **조건부 줄**(unreachable 관용구 — 청정 실행 0,
+  재시작 시 진행 중 전체만큼 점프). `inFlight()` 가 두 항을 안 빼 **과대 계상하던 버그도 수정**(백엔드 `Tally::in_flight` 와 일치).
+  Result 아이콘 = 기한초과 `Schedule`(시계)·고아 `History` 로 톤 겹침 분리. **알람은 범위 밖**(ADR-050 §참조 — 관제 알람 칩 제네릭 렌더).
+  검증 = **tsc -b · vitest 214 · eslint · vite build** 그린 · i18n ko/en/zh. ⚠ **E2E 미실행** — auth.setup 이 실 solution 백엔드 로그인 필요(도커
+  게이트 = TASK-067). 목은 실 `/state` 계약과 맞추고 칸·줄 assertion 추가. 커밋 1건(`f11b745`, `[skip ci]`). 상세 = [세션로그 #160](../members/lim8603/workspace/session_logs/session_2026-08-21_003.md).
+- **#159 (2026-08-21) — TASK-066 ③(a:deadline+b:알람) + ④(관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시.**
   **④ 관측 tracer** — 실사가 ④="스트림 재연결"이 아니라 **"플릿 재시작 생존"**임을 드러냈다(오더/미션/로스터 전부 인메모리 →
   재시작 시 소실 → order-sim `pending` 영영 고아). Master 결정 = **관측 tracer**(지속·재커미션 후속): 플릿이 프로세스당 `fleet-epoch`
   (UUID)를 `stream_order_status` **응답 헤더**로 흘리고, order-sim 이 재구독마다 epoch 변화 감지 시 pending 을 전부 `Orphaned` 로
@@ -151,14 +158,15 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#160 우선 행동 = Master 지시 대기 — TASK-066 종결 완료 (#159)**
+**#161 우선 행동 = Master 지시 대기 — 후보 A(대조 뷰 프론트) 완료 (#160)**
 
-#159 가 TASK-066 **③(deadline+알람) + ④(관측 tracer)** 를 관통시켜 계획 4슬라이스를 전부 닫고 **TASK-066 을 종결**했다
-(이월은 소유 Task 로 라우팅). 다음은 Master 지시 대기.
+#160 이 후보 A(order-sim 대조 뷰)를 관통했다 — 백엔드가 이미 내던 `deadline_exceeded`·`orphaned` 를 화면이 읽는다.
+남은 후보는 B·C·D. 〔A 잔여〕 **실 브라우저/E2E 실측**은 도커 게이트(TASK-067)에 묶여 있다 — auth.setup 이 실 solution
+백엔드 로그인을 요구해 여기선 미실행. 도커가 뜨면 대조 뷰까지 실기동으로 한 번 눌러 본다.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
-| **A** | **order-sim 대조 뷰** — `deadline_exceeded`·`orphaned`·알람 반영 (union·Tally·라벨·분포) | 백엔드가 필드를 이미 낸다 · 프론트 슬라이스 |
+| ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
 | **B** | **TASK-170** — Fleet 재시작 영속·복구 + 재커미션 (TASK-066 ④ 후속) | ⚠ **핵심이 ADR 후보**("Fleet 은 어디까지 기억하고 로봇에게 되묻는가") |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
