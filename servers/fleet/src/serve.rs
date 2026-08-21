@@ -760,6 +760,14 @@ fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
 /// decision core free of the transport.
 pub struct OrderGrpc {
     host: crate::host_queue::QueuedHost,
+    /// This fleet process's identity, minted once at startup (TASK-066 ④). Sent
+    /// as a `fleet-epoch` response header on [`stream_order_status`]; a value
+    /// that changes across an upstream's reconnect is the proof the fleet
+    /// restarted — and forgot every order it held, since order state is
+    /// in-memory. The upstream reads it to orphan its stranded orders.
+    ///
+    /// [`stream_order_status`]: OrderService::stream_order_status
+    fleet_epoch: String,
 }
 
 impl OrderGrpc {
@@ -769,7 +777,10 @@ impl OrderGrpc {
         reason = "OrderServiceServer is already #[must_use]; adding it here triggers double_must_use"
     )]
     pub fn server(host: crate::host_queue::QueuedHost) -> OrderServiceServer<Self> {
-        OrderServiceServer::new(Self { host })
+        OrderServiceServer::new(Self {
+            host,
+            fleet_epoch: Uuid::new_v4().to_string(),
+        })
     }
 }
 
@@ -1018,10 +1029,20 @@ impl OrderService for OrderGrpc {
             }
         });
 
-        Ok(Response::new(Box::pin(futures_util::stream::unfold(
-            rx,
-            |mut rx| async move { rx.recv().await.map(|item| (item, rx)) },
-        ))))
+        let mut response: Response<Self::StreamOrderStatusStream> = Response::new(Box::pin(
+            futures_util::stream::unfold(rx, |mut rx| async move {
+                rx.recv().await.map(|item| (item, rx))
+            }),
+        ));
+        // Stamp this process's identity so a reconnecting upstream can tell a
+        // restart (this fleet forgot every order) from a mere stream drop
+        // (TASK-066 ④). A header rather than a message: it must reach the
+        // upstream even when the opening snapshot is empty, which after a restart
+        // it always is.
+        if let Ok(value) = self.fleet_epoch.parse() {
+            response.metadata_mut().insert("fleet-epoch", value);
+        }
+        Ok(response)
     }
 
     async fn cancel_order(
@@ -2190,7 +2211,10 @@ mod order_stream_tests {
 
     fn service() -> (crate::host_queue::QueuedHost, OrderGrpc) {
         let host = crate::host_queue::QueuedHost::new("test-host", HostSystem::Simulator);
-        let service = OrderGrpc { host: host.clone() };
+        let service = OrderGrpc {
+            host: host.clone(),
+            fleet_epoch: Uuid::new_v4().to_string(),
+        };
         (host, service)
     }
 
@@ -2223,6 +2247,35 @@ mod order_stream_tests {
             .expect("a frame within 2s")
             .expect("stream not ended")
             .expect("ok")
+    }
+
+    /// The stream carries the fleet's identity as a `fleet-epoch` header, and
+    /// two processes carry different ones — that change is what tells a
+    /// reconnecting upstream the fleet restarted and forgot its orders (④).
+    #[tokio::test]
+    async fn the_stream_stamps_a_per_process_fleet_epoch_header() {
+        let req = || {
+            Request::new(StreamOrderStatusRequest {
+                envelope: None,
+                order_id: String::new(),
+            })
+        };
+        let (_h1, s1) = service();
+        let r1 = s1.stream_order_status(req()).await.expect("opens");
+        let e1 = r1
+            .metadata()
+            .get("fleet-epoch")
+            .expect("epoch header present")
+            .to_str()
+            .expect("ascii")
+            .to_owned();
+        assert!(!e1.is_empty());
+
+        // A second service stands in for a restarted process — a new identity.
+        let (_h2, s2) = service();
+        let r2 = s2.stream_order_status(req()).await.expect("opens");
+        let e2 = r2.metadata().get("fleet-epoch").expect("present");
+        assert_ne!(e1.as_str(), e2.to_str().expect("ascii"));
     }
 
     /// A subscriber that arrives late still learns where things stand. Without

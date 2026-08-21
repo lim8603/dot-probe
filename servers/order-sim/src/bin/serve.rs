@@ -943,8 +943,12 @@ async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
     // that logs none leaves an operator staring at a view that quietly stopped
     // updating, with nothing to read (#130 실측: 플릿을 재기동해도 로그가 조용했다).
     let mut connected = false;
+    // The fleet's identity as of the last subscription. A change across a
+    // reconnect is the only proof the fleet *restarted* (and forgot our orders)
+    // rather than merely dropped the stream (TASK-066 ④).
+    let mut last_epoch: Option<String> = None;
     loop {
-        match subscribe_status(&runtime, &endpoint, &mut connected).await {
+        match subscribe_status(&runtime, &endpoint, &mut connected, &mut last_epoch).await {
             // The stream ended without an error — the fleet closed it.
             Ok(()) => tracing::info!("order status stream closed by the fleet; re-subscribing"),
             Err(e) => {
@@ -965,6 +969,7 @@ async fn subscribe_status(
     runtime: &Mutex<Runtime>,
     endpoint: &str,
     connected: &mut bool,
+    last_epoch: &mut Option<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Dialled per attempt rather than shared with the publisher: a reconnect has
     // to build a new connection anyway, and the same helper keeps the transport
@@ -973,16 +978,39 @@ async fn subscribe_status(
     let mut client = OrderServiceClient::new(channel);
     // Empty id = every order. We are the upstream for all of them, and asking
     // per order would rebuild the cursor we just removed.
-    let mut stream = client
+    let response = client
         .stream_order_status(StreamOrderStatusRequest {
             envelope: Some(envelope("")),
             order_id: String::new(),
         })
-        .await?
-        .into_inner();
+        .await?;
     // Only now: everything above can fail, and a failure before this point is
     // "still not up", not "lost what we had".
     *connected = true;
+
+    // The fleet stamps its per-process identity in a response header (TASK-066
+    // ④). Read before consuming the stream, so a restart with zero orders — an
+    // empty snapshot that looks identical to "nothing happened" — is still
+    // detected. A changed epoch means the fleet forgot everything it held, so
+    // every order still in flight on our side is orphaned.
+    let epoch = response
+        .metadata()
+        .get("fleet-epoch")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if let Some(new_epoch) = &epoch {
+        if last_epoch.as_deref().is_some_and(|prev| prev != new_epoch) {
+            let orphaned = lock(runtime).journal.orphan_pending();
+            if orphaned > 0 {
+                tracing::warn!(
+                    "fleet restarted (epoch changed); {orphaned} in-flight orders orphaned"
+                );
+            }
+        }
+        *last_epoch = Some(new_epoch.clone());
+    }
+
+    let mut stream = response.into_inner();
     tracing::info!("following the fleet's order status stream");
 
     while let Some(body) = stream.message().await? {

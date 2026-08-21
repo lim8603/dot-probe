@@ -478,6 +478,12 @@ pub enum OrderProgress {
     /// finished (TASK-066 ③-a). Counted apart from `Failed`: no mission failed,
     /// the exposure deadline did.
     DeadlineExceeded,
+    /// The fleet restarted and forgot this order before it finished (TASK-066
+    /// ④). Not a state the fleet reports — it cannot report an order it no
+    /// longer holds. **We** infer it on reconnect when the fleet's identity
+    /// changed, so a lost order stops sitting in flight forever and the 대조
+    /// shows it was lost rather than still running.
+    Orphaned,
 }
 
 impl OrderProgress {
@@ -492,6 +498,7 @@ impl OrderProgress {
                 | Self::Rejected
                 | Self::Cancelled
                 | Self::DeadlineExceeded
+                | Self::Orphaned
         )
     }
 }
@@ -574,6 +581,10 @@ pub struct Tally {
     pub rejected: u64,
     /// Accepted orders we withdrew.
     pub cancelled: u64,
+    /// Accepted orders the fleet forgot in a restart, reconciled on reconnect
+    /// (TASK-066 ④). A count that stays 0 in a clean run and jumps by the whole
+    /// in-flight set when the fleet bounces — the visible symptom of a restart.
+    pub orphaned: u64,
     /// `rejected`, split by cause — the 사유별 분포 bars read this.
     pub by_reason: RejectionTally,
 }
@@ -641,6 +652,7 @@ impl Tally {
             .saturating_sub(self.deadline_exceeded)
             .saturating_sub(self.rejected)
             .saturating_sub(self.cancelled)
+            .saturating_sub(self.orphaned)
     }
 }
 
@@ -753,9 +765,35 @@ impl Journal {
             }
             OrderProgress::Cancelled => self.tally.cancelled += 1,
             OrderProgress::DeadlineExceeded => self.tally.deadline_exceeded += 1,
+            // The fleet never *reports* Orphaned — it cannot report an order it
+            // forgot. We infer it ([`orphan_pending`](Self::orphan_pending)), so
+            // this arm exists only to keep the match total.
+            OrderProgress::Orphaned => self.tally.orphaned += 1,
             OrderProgress::Received | OrderProgress::Processing => {}
         }
         true
+    }
+
+    /// The fleet restarted and forgot every order it held (TASK-066 ④). Move all
+    /// still-pending orders to [`OrderProgress::Orphaned`] and return how many.
+    ///
+    /// The fleet will never report on these — it no longer holds them — so
+    /// leaving them in `pending` would strand them in flight forever and make the
+    /// 대조's 진행 중 count lie. Called on reconnect when the fleet's identity
+    /// changed, which is the only proof it restarted rather than blipped.
+    pub fn orphan_pending(&mut self) -> usize {
+        let ids = std::mem::take(&mut self.pending);
+        let count = ids.len();
+        for order_id in ids {
+            self.tally.orphaned += 1;
+            if let Some(entry) = self.entries.iter_mut().find(
+                |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if *id == order_id),
+            ) && let Outcome::Accepted { state, .. } = &mut entry.outcome
+            {
+                *state = OrderProgress::Orphaned;
+            }
+        }
+        count
     }
 
     /// Accepted orders still awaiting a terminal state.
@@ -1478,6 +1516,44 @@ mod tests {
         assert_eq!(t.failed, 0, "기한 초과는 실패가 아니다");
         assert_eq!(t.in_flight(), 0, "종결이라 더 진행 중이 아니다");
         assert!(j.outstanding().is_empty());
+    }
+
+    /// 플릿이 재시작해 오더를 잊으면, 재접속에서 pending 을 전부 Orphaned 로 정리한다
+    /// (TASK-066 ④). 잊힌 오더가 영영 진행 중으로 남으면 대조가 거짓말을 한다.
+    #[test]
+    fn a_restart_orphans_every_pending_order() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.record(accepted("OSIM-000002", "o2"));
+        // 하나는 이미 끝나 pending 에서 빠졌다 — 그건 고아가 아니다.
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+        assert_eq!(j.outstanding(), vec!["o2".to_string()]);
+        assert_eq!(j.tally().in_flight(), 1);
+
+        let orphaned = j.orphan_pending();
+        assert_eq!(orphaned, 1, "진행 중이던 하나만 고아다");
+        assert_eq!(j.tally().orphaned, 1);
+        assert_eq!(j.tally().completed, 1, "끝난 것은 그대로 완료다");
+        assert_eq!(j.tally().in_flight(), 0, "고아 뒤엔 진행 중이 없다");
+        assert!(j.outstanding().is_empty());
+        // 표시 행도 고아로 바뀐다.
+        assert!(matches!(
+            &j.recent()[0].outcome,
+            Outcome::Accepted {
+                state: OrderProgress::Orphaned,
+                ..
+            }
+        ));
+    }
+
+    /// 재시작이 없으면(고아 정리 미호출) 아무것도 안 바뀐다 — 음성 대조.
+    #[test]
+    fn orphaning_an_empty_pending_set_counts_nothing() {
+        let mut j = Journal::new(4);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+        assert_eq!(j.orphan_pending(), 0);
+        assert_eq!(j.tally().orphaned, 0);
     }
 
     // ── 취소 주입 (배경 소음) ────────────────────────────────────────────
