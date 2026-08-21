@@ -39,6 +39,10 @@ pub struct Payload {
     pub material: Option<String>,
     pub handling_notes: Option<String>,
     pub instance_tracking: bool,
+    /// Maximum time (seconds) this payload type may stay exposed before its
+    /// order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
+    /// omits unlimited types from its `InitFleet` delivery.
+    pub max_exposure_secs: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -52,6 +56,10 @@ pub struct UpsertPayload {
     pub handling_notes: Option<String>,
     #[serde(default)]
     pub instance_tracking: bool,
+    /// Maximum exposure time (seconds), or `None`/omitted for no limit
+    /// (TASK-066 ③-a).
+    #[serde(default)]
+    pub max_exposure_secs: Option<i32>,
 }
 
 /// `/payloads` CRUD routes.
@@ -84,8 +92,9 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Payload>)> {
     let row = sqlx::query_as::<_, Payload>(
         "INSERT INTO payloads
-            (name, weight_kg, volume_m3, material, handling_notes, instance_tracking)
-         VALUES ($1, $2, $3, $4, $5, $6)
+            (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
+             max_exposure_secs)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *",
     )
     .bind(&body.name)
@@ -94,6 +103,7 @@ async fn create(
     .bind(&body.material)
     .bind(&body.handling_notes)
     .bind(body.instance_tracking)
+    .bind(body.max_exposure_secs)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -109,8 +119,9 @@ async fn update(
     let row = sqlx::query_as::<_, Payload>(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
-            handling_notes = $6, instance_tracking = $7, updated_at = now()
-         WHERE id = $1 AND ($8::timestamptz IS NULL OR updated_at = $8)
+            handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
+            updated_at = now()
+         WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
     )
     .bind(id)
@@ -120,6 +131,7 @@ async fn update(
     .bind(&body.material)
     .bind(&body.handling_notes)
     .bind(body.instance_tracking)
+    .bind(body.max_exposure_secs)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;

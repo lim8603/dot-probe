@@ -522,6 +522,12 @@ impl FleetRuntime {
         self.core.set_templates(templates);
     }
 
+    /// Install the payload exposure deadlines in place — the tick task's
+    /// `SetPayloadDeadlines` handler calls this (TASK-066 ③-a).
+    pub fn set_payload_deadlines(&mut self, deadlines: crate::payload_deadlines::PayloadDeadlines) {
+        self.core.set_payload_deadlines(deadlines);
+    }
+
     /// Release the hold on a robot whose software update Solution installed —
     /// the tick task's `SoftwareUpdateInstalled` handler calls this (TASK-064
     /// ④-c-③). `Ok(false)` when nothing was held for that (serial, release).

@@ -39,6 +39,7 @@ use crate::order::{
 use crate::order_manager::{
     NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
+use crate::payload_deadlines::PayloadDeadlines;
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -401,6 +402,11 @@ pub struct FleetCore {
     /// Delivered at `InitFleet` alongside the roster; empty until then, so a
     /// `JobTemplate` order arriving before delivery is refused, not misplanned.
     templates: TemplateRegistry,
+    /// Per-payload-type maximum exposure time (TASK-066 ③-a). Delivered at
+    /// `InitFleet` alongside the roster and templates; empty until then, so an
+    /// order whose payload type is not (yet) delivered simply carries no
+    /// deadline. A transport order's deadline is stamped from this at intake.
+    payload_deadlines: PayloadDeadlines,
     /// Live-order intake guard (ADR-034 `QueueOverflow`) — see
     /// [`DEFAULT_MAX_LIVE_ORDERS`].
     max_live_orders: usize,
@@ -445,6 +451,7 @@ impl FleetCore {
             signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
+            payload_deadlines: PayloadDeadlines::new(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
         }
@@ -497,6 +504,14 @@ impl FleetCore {
     /// swap, the same discipline the roster follows.
     pub fn set_templates(&mut self, templates: TemplateRegistry) {
         self.templates = templates;
+    }
+
+    /// Install the per-payload-type exposure deadlines (TASK-066 ③-a). Delivered
+    /// at `InitFleet` alongside the roster and templates; a whole-snapshot swap,
+    /// the same discipline the roster follows. From here on, a transport order's
+    /// deadline is stamped from this at intake.
+    pub fn set_payload_deadlines(&mut self, deadlines: PayloadDeadlines) {
+        self.payload_deadlines = deadlines;
     }
 
     /// Register a charge station the energy policy can reserve (TASK-104 Part D).
@@ -731,7 +746,12 @@ impl FleetCore {
             .as_ref()
             .map_or_else(PortMap::default, |w| w.ports().clone());
         let missions = plan_missions(&order, &ports)?;
-        self.orders.accept(order, external_id);
+        // Stamp the exposure deadline from the payload type's master data
+        // (TASK-066 ③-a) before the order moves into the manager. The arrival
+        // clock the deadline is measured from is this fleet's own reading — the
+        // same instant `OrderReceived` was appended above.
+        let deadline_ms = self.order_deadline(&order);
+        self.orders.accept(order, external_id, deadline_ms);
 
         let mut mission_ids = Vec::with_capacity(missions.len());
         for mission in missions {
@@ -740,6 +760,24 @@ impl FleetCore {
         }
         self.orders.link(order_id, mission_ids.clone())?;
         Ok(mission_ids)
+    }
+
+    /// The absolute sim-time by which `order` must finish, or `None` when its
+    /// payload type declares no exposure limit (TASK-066 ③-a).
+    ///
+    /// Only transport orders carry a payload; the other kinds have nothing to
+    /// over-expose, so they are never given a deadline. Measured from **now** —
+    /// the fleet's clock at intake, the authority for every derived duration.
+    fn order_deadline(&self, order: &Order) -> Option<u64> {
+        let OrderIntent::Transport { payload_type, .. } = &order.spec().intent else {
+            return None;
+        };
+        let secs = self.payload_deadlines.max_exposure_secs(payload_type)?;
+        Some(
+            self.clock
+                .sim_time_ms()
+                .saturating_add(secs.saturating_mul(1_000)),
+        )
     }
 
     /// Orders the fleet is carrying (plus recently resolved ones).
@@ -1060,7 +1098,10 @@ impl FleetCore {
             source: aggregate.source().as_wire().to_owned(),
         };
         self.append(received);
-        self.orders.accept(aggregate, order.external_id.clone());
+        // No exposure deadline: a software-update order carries no payload, so
+        // there is nothing to over-expose (TASK-066 ③-a).
+        self.orders
+            .accept(aggregate, order.external_id.clone(), None);
 
         let mut mission_ids = Vec::with_capacity(targets.len());
         for (robot_id, serial, park) in &targets {
@@ -1200,7 +1241,10 @@ impl FleetCore {
             .with_extra_json(host_order.extra_json.clone());
         let order = Order::new(source, spec);
         let order_id = order.id();
-        self.orders.accept(order, host_order.external_id.as_str());
+        // No deadline: a rejected order is terminal at once (never started), so
+        // the exposure clock never runs (TASK-066 ③-a).
+        self.orders
+            .accept(order, host_order.external_id.as_str(), None);
         if let Err(e) = self.orders.reject(order_id, reason) {
             tracing::warn!("order {} could not be refused: {e}", host_order.external_id);
             return ProcessOutcome::Dropped;
@@ -1300,6 +1344,61 @@ impl FleetCore {
                     sim_time_ms,
                 )
                 .with_missions(mission_uuids),
+            );
+        }
+        interrupts
+    }
+
+    /// Expire the live orders whose payload outstayed its exposure limit
+    /// (TASK-066 ③-a), returning the interrupts the I/O layer must deliver — an
+    /// overdue order whose robots keep driving is not withdrawn.
+    ///
+    /// The shape mirrors [`intake_cancellations`](Self::intake_cancellations):
+    /// the trigger differs (the clock, not an upstream request) and the terminal
+    /// state differs (`DeadlineExceeded`, not `Cancelled`), but end an order,
+    /// interrupt its robots, and report upstream is the same three-step move.
+    ///
+    /// The `ProbeEvent` lane files this under `OrderFailed` — that lane has no
+    /// deadline variant, the same reason a `PartiallyCompleted` order rides out
+    /// as `OrderFailed` (see [`release_mission`](Self::release_mission)). The
+    /// precise state travels the fanout row and the upstream report, where
+    /// `DeadlineExceeded` is distinct (wiring an alarm off this event is ③-b).
+    fn expire_overdue_orders(&mut self) -> Vec<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        let overdue = self.orders.overdue(now_ms);
+        let mut interrupts = Vec::new();
+        for (order_id, external_id, missions) in overdue {
+            if self.orders.expire(order_id).is_err() {
+                continue;
+            }
+            let event = ProbeEvent::OrderFailed {
+                envelope: self.envelope(),
+                order_id: order_id.to_string(),
+                error: "deadline exceeded".to_string(),
+            };
+            self.append(event);
+
+            // Planned-but-undispatched and in-flight missions both go: the order
+            // is already terminal, so those missions resolving cannot re-resolve
+            // it (`note_mission_finished` skips terminal orders).
+            for mission_id in missions {
+                match self.cancel_mission(mission_id.as_uuid()) {
+                    Ok(pairs) => {
+                        interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
+                            InterruptIntent {
+                                robot_id,
+                                interrupt: Interrupt::CancelTask { task_id },
+                            }
+                        }));
+                    }
+                    Err(e) => tracing::warn!("mission cancel for overdue {external_id}: {e}"),
+                }
+            }
+            self.report_upstream(
+                &external_id,
+                order_id,
+                HostOrderState::DeadlineExceeded,
+                Some("deadline exceeded".to_string()),
             );
         }
         interrupts
@@ -1437,6 +1536,10 @@ impl FleetCore {
         // Withdrawals follow immediately: an order can arrive and be cancelled
         // in the same tick, and the interrupts ride out with this tick's.
         let cancel_interrupts = self.intake_cancellations();
+        // Orders whose payload outstayed its exposure limit end here too — the
+        // clock advanced above, so the check reads this tick's time (TASK-066
+        // ③-a). Their interrupts ride out with the withdrawals'.
+        let deadline_interrupts = self.expire_overdue_orders();
 
         for input in inputs {
             for event in &input.task_events {
@@ -1482,6 +1585,7 @@ impl FleetCore {
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
         interrupts.extend(cancel_interrupts);
+        interrupts.extend(deadline_interrupts);
 
         // Energy policy (TASK-104 Part D): advance in-flight charge cycles and
         // start new ones for idle low-`SoC` robots. Runs before allocation so a
@@ -4129,5 +4233,129 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[0].target(), Some("M"));
         assert_eq!(tasks[1].target(), Some("B"));
+    }
+
+    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+
+    /// The tick period is 200 ms, so a 1 s exposure limit is crossed on the
+    /// sixth tick (intake stamps at 200 ms, deadline 1200 ms). Ticking without
+    /// completing the mission keeps the order live until the clock ends it.
+    #[test]
+    fn an_order_past_its_exposure_deadline_ends_as_deadline_exceeded() {
+        let mut core = core_with_world();
+        core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+        let host = with_upstream(&mut core, "MES-DL");
+        let robot = Uuid::new_v4();
+
+        // Never confirm dispatch nor report task completion — the order stays
+        // live, so only the deadline can end it.
+        let mut ended = None;
+        for _ in 0..6 {
+            let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+            if core.orders()[0].order().state().is_terminal() {
+                ended = Some(decision);
+                break;
+            }
+        }
+        assert!(ended.is_some(), "the order must be ended by its deadline");
+
+        assert_eq!(
+            core.orders()[0].order().state(),
+            OrderState::DeadlineExceeded
+        );
+        let report = host.status_of("MES-DL").expect("a status was reported");
+        assert_eq!(report.state, HostOrderState::DeadlineExceeded);
+        assert_eq!(
+            report.detail.as_deref(),
+            Some("deadline exceeded"),
+            "the upstream is told why"
+        );
+        // The ProbeEvent lane files it under OrderFailed (no deadline variant),
+        // the same way a partial order does — the precise state rides the report.
+        assert!(event_names(&core).contains(&"OrderFailed"));
+        assert!(
+            core.missions().iter().all(|m| m.state().is_terminal()),
+            "an overdue order must not leave its work running"
+        );
+    }
+
+    /// An overdue order whose robot is carrying the payload must interrupt it —
+    /// the same reason a withdrawal does (a robot that keeps driving is not
+    /// stopped).
+    #[test]
+    fn an_overdue_order_interrupts_the_robot_carrying_it() {
+        let mut core = core_with_world();
+        core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+        let host = with_upstream(&mut core, "MES-DL2");
+        let robot = Uuid::new_v4();
+
+        // Tick 1: the order is admitted and its first leg dispatches; bind it to
+        // the robot so a later cancel has someone to interrupt.
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let task = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        // Tick to the deadline (1200 ms); the robot is busy, nothing completes.
+        let mut expiry = None;
+        for _ in 0..6 {
+            let decision = core.begin_tick(&[input(robot, 10.0, 0.0, false)]);
+            if core.orders()[0].order().state().is_terminal() {
+                expiry = Some(decision);
+                break;
+            }
+        }
+        let decision = expiry.expect("the deadline must end the order");
+
+        assert_eq!(
+            core.orders()[0].order().state(),
+            OrderState::DeadlineExceeded
+        );
+        assert!(
+            decision.interrupts.iter().any(|i| i.robot_id == robot
+                && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == task)),
+            "the carrying robot must be interrupted"
+        );
+        let report = host.status_of("MES-DL2").expect("status");
+        assert_eq!(report.state, HostOrderState::DeadlineExceeded);
+    }
+
+    /// Before the deadline the sweep must leave the order alone — an order ended
+    /// early would be a false positive worse than a missed one.
+    #[test]
+    fn an_order_before_its_deadline_is_left_running() {
+        let mut core = core_with_world();
+        // 10 s limit — far beyond the few ticks below.
+        core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 10)]));
+        let _host = with_upstream(&mut core, "MES-DL3");
+        let robot = Uuid::new_v4();
+
+        for _ in 0..5 {
+            core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        }
+        assert_eq!(
+            core.orders()[0].order().state(),
+            OrderState::Processing,
+            "well within its limit, the order is untouched"
+        );
+        assert!(!event_names(&core).contains(&"OrderFailed"));
+    }
+
+    /// A payload type with no declared limit is never expired — the common case.
+    #[test]
+    fn an_order_whose_payload_has_no_limit_is_never_expired() {
+        let mut core = core_with_world();
+        // No deadlines delivered at all.
+        let _host = with_upstream(&mut core, "MES-DL4");
+        let robot = Uuid::new_v4();
+
+        for _ in 0..20 {
+            core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        }
+        assert_ne!(
+            core.orders()[0].order().state(),
+            OrderState::DeadlineExceeded,
+            "no limit means no deadline, however long it runs"
+        );
     }
 }

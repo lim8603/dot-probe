@@ -605,6 +605,7 @@ fn progress(state: i32) -> Option<OrderProgress> {
         OrderState::OrderFailed => Some(OrderProgress::Failed),
         OrderState::OrderRejected => Some(OrderProgress::Rejected),
         OrderState::OrderCancelled => Some(OrderProgress::Cancelled),
+        OrderState::OrderDeadlineExceeded => Some(OrderProgress::DeadlineExceeded),
     }
 }
 

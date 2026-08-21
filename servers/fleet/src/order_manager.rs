@@ -188,6 +188,11 @@ pub struct OrderRecord {
     missions: Vec<MissionId>,
     finished: usize,
     failed: usize,
+    /// Sim-time (ms) at which the payload outstays its exposure limit (TASK-066
+    /// ③-a). Absolute, computed at intake as arrival + the payload type's
+    /// maximum exposure. `None` when the payload type declares no limit — most
+    /// orders — and those are never swept as overdue.
+    deadline_ms: Option<u64>,
 }
 
 impl OrderRecord {
@@ -235,13 +240,24 @@ impl OrderManager {
     }
 
     /// Accept an order in its `Received` state.
-    pub fn accept(&mut self, order: Order, external_id: impl Into<String>) {
+    ///
+    /// `deadline_ms` is the absolute sim-time at which the payload outstays its
+    /// exposure limit (TASK-066 ③-a), or `None` when the payload type declares
+    /// none. The fleet computes it at intake because only the fleet holds the
+    /// arrival clock the limit is measured from.
+    pub fn accept(
+        &mut self,
+        order: Order,
+        external_id: impl Into<String>,
+        deadline_ms: Option<u64>,
+    ) {
         self.records.push(OrderRecord {
             order,
             external_id: external_id.into(),
             missions: Vec::new(),
             finished: 0,
             failed: 0,
+            deadline_ms,
         });
     }
 
@@ -282,6 +298,31 @@ impl OrderManager {
     /// [`FleetDomainError::InvalidOrderTransition`] if it is already terminal.
     pub fn cancel(&mut self, order_id: OrderId, kind: CancelKind) -> Result<(), FleetDomainError> {
         self.record_mut(order_id)?.order.cancel(kind)
+    }
+
+    /// The live orders whose exposure deadline has passed at `now_ms` (TASK-066
+    /// ③-a), each as `(order_id, external_id, missions)` — the trio the caller
+    /// needs to expire the order, interrupt its robots, and report upstream.
+    ///
+    /// Only orders with a deadline set and not yet terminal are considered, so a
+    /// swept order (now `DeadlineExceeded`, hence terminal) never appears twice.
+    #[must_use]
+    pub fn overdue(&self, now_ms: u64) -> Vec<(OrderId, String, Vec<MissionId>)> {
+        self.records
+            .iter()
+            .filter(|r| !r.order.state().is_terminal())
+            .filter(|r| r.deadline_ms.is_some_and(|d| now_ms >= d))
+            .map(|r| (r.order.id(), r.external_id.clone(), r.missions.clone()))
+            .collect()
+    }
+
+    /// End an order whose payload outstayed its exposure limit (TASK-066 ③-a).
+    ///
+    /// # Errors
+    /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
+    /// [`FleetDomainError::InvalidOrderTransition`] if it is already terminal.
+    pub fn expire(&mut self, order_id: OrderId) -> Result<(), FleetDomainError> {
+        self.record_mut(order_id)?.order.expire()
     }
 
     /// Whether an order with this upstream identifier was **taken**.
@@ -627,7 +668,7 @@ mod tests {
         let mut manager = OrderManager::new();
         let order = order();
         let id = order.id();
-        manager.accept(order, "MES-1");
+        manager.accept(order, "MES-1", None);
         assert_eq!(manager.records()[0].order().state(), OrderState::Received);
 
         manager.link(id, vec![MissionId::new()]).expect("link");
@@ -652,7 +693,7 @@ mod tests {
         let order = order();
         let id = order.id();
         let (m1, m2) = (MissionId::new(), MissionId::new());
-        manager.accept(order, "MES-1");
+        manager.accept(order, "MES-1", None);
         manager.link(id, vec![m1, m2]).expect("link");
 
         assert!(manager.note_mission_finished(m1, true).is_none());
@@ -670,7 +711,7 @@ mod tests {
         let order = order();
         let id = order.id();
         let (m1, m2) = (MissionId::new(), MissionId::new());
-        manager.accept(order, "MES-1");
+        manager.accept(order, "MES-1", None);
         manager.link(id, vec![m1, m2]).expect("link");
 
         manager.note_mission_finished(m1, true);
@@ -684,7 +725,7 @@ mod tests {
         let order = order();
         let id = order.id();
         let m1 = MissionId::new();
-        manager.accept(order, "MES-1");
+        manager.accept(order, "MES-1", None);
         manager.link(id, vec![m1]).expect("link");
 
         let outcome = manager.note_mission_finished(m1, false).expect("resolved");
@@ -709,7 +750,7 @@ mod tests {
         let order = order();
         let id = order.id();
         let m1 = MissionId::new();
-        manager.accept(order, "MES-1");
+        manager.accept(order, "MES-1", None);
         manager.link(id, vec![m1]).expect("link");
 
         assert!(manager.note_mission_finished(m1, true).is_some());
@@ -724,14 +765,14 @@ mod tests {
             let order = order();
             let id = order.id();
             let m = MissionId::new();
-            manager.accept(order, "MES");
+            manager.accept(order, "MES", None);
             manager.link(id, vec![m]).expect("link");
             manager.note_mission_finished(m, true);
             terminal.push(id);
         }
         let live = order();
         let live_id = live.id();
-        manager.accept(live, "MES");
+        manager.accept(live, "MES", None);
 
         manager.retain_recent_terminal(2);
         let kept: Vec<OrderId> = manager.records().iter().map(|r| r.order().id()).collect();
@@ -742,5 +783,60 @@ mod tests {
         assert!(!kept.contains(&terminal[1]));
         assert!(kept.contains(&terminal[2]));
         assert!(kept.contains(&terminal[3]));
+    }
+
+    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+
+    /// 기한이 없는 주문은 아무리 시간이 흘러도 overdue 로 안 잡힌다 — 대부분의 주문이
+    /// 여기다(제한 없는 payload_type).
+    #[test]
+    fn an_order_without_a_deadline_is_never_overdue() {
+        let mut manager = OrderManager::new();
+        manager.accept(order(), "MES-1", None);
+        assert!(manager.overdue(u64::MAX).is_empty());
+    }
+
+    /// 기한이 지난 live 주문만, 그 셋(id·external·미션)과 함께 잡힌다.
+    #[test]
+    fn a_live_order_past_its_deadline_is_swept_once() {
+        let mut manager = OrderManager::new();
+        let order = order();
+        let id = order.id();
+        let m = MissionId::new();
+        manager.accept(order, "MES-1", Some(10_000));
+        manager.link(id, vec![m]).expect("link");
+
+        // 기한 전에는 아무것도 없다.
+        assert!(manager.overdue(9_999).is_empty());
+
+        // 기한이 되면 그 주문이 셋과 함께 나온다.
+        let due = manager.overdue(10_000);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, id);
+        assert_eq!(due[0].1, "MES-1");
+        assert_eq!(due[0].2, vec![m]);
+
+        // 한 번 만료시키면 종결이라 다시는 안 잡힌다.
+        manager.expire(id).expect("expire");
+        assert_eq!(
+            manager.records()[0].order().state(),
+            OrderState::DeadlineExceeded
+        );
+        assert!(manager.overdue(u64::MAX).is_empty());
+        assert_eq!(manager.live_count(), 0);
+    }
+
+    /// 이미 종결된 주문은 기한이 지났어도 overdue 가 아니다 — 완료된 주문의 시계는
+    /// 더 돌지 않는다.
+    #[test]
+    fn a_completed_order_is_not_overdue_even_past_its_deadline() {
+        let mut manager = OrderManager::new();
+        let order = order();
+        let id = order.id();
+        let m = MissionId::new();
+        manager.accept(order, "MES-1", Some(10_000));
+        manager.link(id, vec![m]).expect("link");
+        manager.note_mission_finished(m, true);
+        assert!(manager.overdue(u64::MAX).is_empty());
     }
 }

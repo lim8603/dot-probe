@@ -96,6 +96,10 @@ message InitFleetRequest {
   // 작업양식 — 로스터와 **같은 인계**로 내려온다(새 방향 없음, TASK-064 ④-b-①).
   // 관제가 JobTemplate 주문을 이 목록의 양식으로 펼친다.
   repeated JobTemplateConfig job_templates = 8;
+  // 페이로드 기준정보의 최대 노출 시간 — 로스터·양식과 **같은 인계**로 내려온다
+  // (새 방향 없음, TASK-066 ③-a). 운반 주문의 payload_type 이 여기 있으면, 관제는
+  // 접수 시각 + 그 시간을 기한으로 스탬프하고 넘기면 DeadlineExceeded 로 종결한다.
+  repeated PayloadDeadline payloads = 9;
 }
 
 message RobotConfig {
@@ -112,6 +116,15 @@ message RobotConfig {
 message JobTemplateConfig {
   string template_id = 1;
   repeated probe.order.OrderStep steps = 2;
+}
+
+// 페이로드 종류 하나의 최대 노출 시간 (TASK-066 ③-a). payload_type 은 운반 주문이
+// 싣는 그 문자열이고, max_exposure_secs 는 그 종류가 완료 전 노출돼 있어도 되는 최대
+// 시간(초)이다. 0 은 "제한 없음"이 아니라 **보내지 않는다** — 제한 없는 종류는 이
+// 목록에 아예 없다(관제는 없는 payload_type 에 기한을 안 붙인다).
+message PayloadDeadline {
+  string payload_type = 1;
+  uint32 max_exposure_secs = 2;
 }
 
 message InitFleetResponse {

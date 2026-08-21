@@ -20,7 +20,7 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, RobotConfig, RobotRoster,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, PayloadDeadline, RobotConfig, RobotRoster,
     SoftwareUpdateInstalledRequest, SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
@@ -222,6 +222,8 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     let declared = robot_configs.len();
     // 작업양식도 로스터와 **같은 인계**로 내려보낸다 — 새 방향 없음 (TASK-064 ④-b-①).
     let job_templates = job_template_configs(pool).await?;
+    // 페이로드 기한도 같은 인계로 내려보낸다 — 새 방향 없음 (TASK-066 ③-a).
+    let payloads = payload_deadline_configs(pool).await?;
 
     connect(&endpoint)
         .await?
@@ -234,6 +236,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
             profile: 0,
             robot_configs,
             job_templates,
+            payloads,
         })
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
@@ -305,6 +308,32 @@ async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, S
         .map(|(id, skeleton)| JobTemplateConfig {
             template_id: id.to_string(),
             steps: skeleton_steps(&skeleton),
+        })
+        .collect())
+}
+
+/// Read the payload types that declare a maximum exposure time (TASK-066 ③-a),
+/// keyed by the `name` an order's `payload_type` joins on.
+///
+/// Unlimited types (NULL `max_exposure_secs`) are **omitted**, not sent as
+/// zero: the fleet stamps a deadline only for types present here, so absence is
+/// exactly "no limit". A stored value is `> 0` by the column's CHECK.
+async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>, String> {
+    let rows: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT name, max_exposure_secs FROM payloads
+         WHERE max_exposure_secs IS NOT NULL
+         ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("could not read payload deadlines: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(payload_type, secs)| PayloadDeadline {
+            payload_type,
+            // The column's CHECK keeps this `> 0`; a stray non-positive value is
+            // clamped to a 1s floor rather than wrapping to a huge u32.
+            max_exposure_secs: u32::try_from(secs).unwrap_or(1),
         })
         .collect())
 }

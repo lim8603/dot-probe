@@ -474,6 +474,10 @@ pub enum OrderProgress {
     Rejected,
     /// We withdrew it and the fleet acted on that.
     Cancelled,
+    /// The payload outstayed its maximum exposure time before the order
+    /// finished (TASK-066 ③-a). Counted apart from `Failed`: no mission failed,
+    /// the exposure deadline did.
+    DeadlineExceeded,
 }
 
 impl OrderProgress {
@@ -487,6 +491,7 @@ impl OrderProgress {
                 | Self::Failed
                 | Self::Rejected
                 | Self::Cancelled
+                | Self::DeadlineExceeded
         )
     }
 }
@@ -561,6 +566,10 @@ pub struct Tally {
     pub partially_completed: u64,
     /// Accepted orders that reached `Failed`.
     pub failed: u64,
+    /// Accepted orders whose payload outstayed its exposure limit (TASK-066
+    /// ③-a). Counted apart from `failed`: the deadline ended these, not a
+    /// mission failure.
+    pub deadline_exceeded: u64,
     /// Accepted orders the fleet refused at intake (ADR-034).
     pub rejected: u64,
     /// Accepted orders we withdrew.
@@ -629,6 +638,7 @@ impl Tally {
             .saturating_sub(self.completed)
             .saturating_sub(self.partially_completed)
             .saturating_sub(self.failed)
+            .saturating_sub(self.deadline_exceeded)
             .saturating_sub(self.rejected)
             .saturating_sub(self.cancelled)
     }
@@ -742,6 +752,7 @@ impl Journal {
                 }
             }
             OrderProgress::Cancelled => self.tally.cancelled += 1,
+            OrderProgress::DeadlineExceeded => self.tally.deadline_exceeded += 1,
             OrderProgress::Received | OrderProgress::Processing => {}
         }
         true
@@ -1453,6 +1464,20 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// 기한 초과는 종결이고, **실패와 따로 센다** — 미션이 실패한 게 아니라 노출
+    /// 시계가 넘었다(TASK-066 ③-a). 대조가 이 둘을 섞으면 원인을 못 가른다.
+    #[test]
+    fn a_deadline_exceeded_report_counts_apart_from_failed() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        assert!(j.report("o1", StatusUpdate::plain(OrderProgress::DeadlineExceeded)));
+        let t = j.tally();
+        assert_eq!(t.deadline_exceeded, 1);
+        assert_eq!(t.failed, 0, "기한 초과는 실패가 아니다");
+        assert_eq!(t.in_flight(), 0, "종결이라 더 진행 중이 아니다");
+        assert!(j.outstanding().is_empty());
     }
 
     // ── 취소 주입 (배경 소음) ────────────────────────────────────────────

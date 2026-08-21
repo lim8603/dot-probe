@@ -94,6 +94,12 @@ pub enum OrderState {
     Rejected,
     /// The upstream withdrew the order.
     Cancelled,
+    /// The payload outstayed its maximum exposure time before the order
+    /// finished (TASK-066 ③-a). A terminal state distinct from `Failed`: no
+    /// mission failed, the deadline the payload's master data set did. Reachable
+    /// from `Received` (never planned in time) or `Processing` (still running
+    /// when the clock ran out).
+    DeadlineExceeded,
 }
 
 /// Why the fleet refused an order at intake (ADR-034).
@@ -224,6 +230,7 @@ impl OrderState {
                 | Self::Failed
                 | Self::Rejected
                 | Self::Cancelled
+                | Self::DeadlineExceeded
         )
     }
 
@@ -238,6 +245,7 @@ impl OrderState {
             Self::Failed => "Failed",
             Self::Rejected => "Rejected",
             Self::Cancelled => "Cancelled",
+            Self::DeadlineExceeded => "DeadlineExceeded",
         }
     }
 
@@ -251,7 +259,14 @@ impl OrderState {
                     Self::Processing,
                     Self::Completed | Self::PartiallyCompleted | Self::Failed
                 )
-                | (Self::Received | Self::Processing, Self::Cancelled)
+                // A withdrawal, or an exposure deadline, can end an order whether
+                // it is still `Received` or already `Processing`. The deadline
+                // clock runs from intake, so like a cancel it can land before the
+                // order is ever planned or while it runs (TASK-066 ③-a).
+                | (
+                    Self::Received | Self::Processing,
+                    Self::Cancelled | Self::DeadlineExceeded
+                )
         )
     }
 }
@@ -572,6 +587,17 @@ impl Order {
         Ok(())
     }
 
+    /// End an order whose payload outstayed its maximum exposure time (TASK-066
+    /// ③-a). The fleet is the party that knows this — it holds the arrival clock
+    /// the deadline is measured from — so the aggregate only records the verdict.
+    ///
+    /// # Errors
+    /// Returns [`FleetDomainError::InvalidOrderTransition`] if the order is
+    /// already terminal: a completed or failed order's clock no longer runs.
+    pub fn expire(&mut self) -> Result<(), FleetDomainError> {
+        self.transition(OrderState::DeadlineExceeded)
+    }
+
     /// Why the order was refused, if it was.
     #[must_use]
     pub fn rejection(&self) -> Option<RejectionReason> {
@@ -700,6 +726,41 @@ mod tests {
         assert_eq!(order.state(), OrderState::Completed);
     }
 
+    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+
+    /// 노출 시계는 접수부터 돈다 — 계획되기 전(`Received`)에도 넘길 수 있다.
+    #[test]
+    fn a_received_order_can_exceed_its_deadline() {
+        let mut order = Order::new(OrderSource::OrderSimulator, sample_spec());
+        order.expire().unwrap();
+        assert_eq!(order.state(), OrderState::DeadlineExceeded);
+        assert!(order.state().is_terminal());
+    }
+
+    /// 도는 중(`Processing`)에도 넘길 수 있다 — 미션이 아직 끝나기 전에 시계가 먼저 간다.
+    #[test]
+    fn a_processing_order_can_exceed_its_deadline() {
+        let mut order = Order::new(OrderSource::Mes, sample_spec());
+        order.process().unwrap();
+        order.expire().unwrap();
+        assert_eq!(order.state(), OrderState::DeadlineExceeded);
+    }
+
+    /// 종결된 주문의 시계는 더 돌지 않는다 — 이미 끝난 것을 기한 초과로 되돌리지 않는다.
+    #[test]
+    fn a_terminal_order_cannot_expire() {
+        let mut order = Order::new(OrderSource::Mes, sample_spec());
+        order.process().unwrap();
+        order.complete().unwrap();
+        assert_eq!(
+            order.expire().unwrap_err(),
+            FleetDomainError::InvalidOrderTransition {
+                from: OrderState::Completed,
+                to: OrderState::DeadlineExceeded,
+            }
+        );
+    }
+
     // ── 주문은 원하는 것을 담는다 (Master #151) ─────────────────────
 
     /// ⚠ **현장 결함 재현.** MES 가 *"A설비에서 20초 뒤 물건이 나오니 미리 이동해
@@ -784,6 +845,7 @@ mod tests {
     #[test]
     fn discriminant_names_are_stable() {
         assert_eq!(OrderState::PartiallyCompleted.name(), "PartiallyCompleted");
+        assert_eq!(OrderState::DeadlineExceeded.name(), "DeadlineExceeded");
         assert_eq!(OrderState::Rejected.name(), "Rejected");
         assert_eq!(RejectionReason::PositionUnknown.name(), "PositionUnknown");
         assert_eq!(CancelKind::InFlight.name(), "InFlight");

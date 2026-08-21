@@ -102,6 +102,15 @@ pub enum ServerCommand {
         /// Acknowledged once installed.
         reply: oneshot::Sender<()>,
     },
+    /// Install the per-payload-type exposure deadlines (TASK-066 ③-a). Lands
+    /// from `InitFleet` alongside the roster and templates; a whole-snapshot
+    /// swap.
+    SetPayloadDeadlines {
+        /// The whole set of deadlines, not a delta.
+        deadlines: crate::payload_deadlines::PayloadDeadlines,
+        /// Acknowledged once installed.
+        reply: oneshot::Sender<()>,
+    },
     /// Release the hold on a robot whose software update Solution installed
     /// (TASK-064 ④-c-③). Lands from `SoftwareUpdateInstalled`, the reverse of
     /// the readiness signal.
@@ -558,6 +567,10 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             runtime.set_templates(templates);
             let _ = reply.send(());
         }
+        ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
+            runtime.set_payload_deadlines(deadlines);
+            let _ = reply.send(());
+        }
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
             release_id,
@@ -674,6 +687,7 @@ use probe_proto::fleet::{
     MissionState as ProtoMissionState,
     MissionStatus,
     MissionSummary,
+    PayloadDeadline,
     RobotConfig,
     RobotSummary,
     RunBundleResponse,
@@ -1039,6 +1053,10 @@ fn proto_order_state(state: probe_host_interface::HostOrderState) -> i32 {
         S::PartiallyCompleted => ProtoOrderState::OrderPartiallyCompleted,
         S::Rejected => ProtoOrderState::OrderRejected,
         S::Cancelled => ProtoOrderState::OrderCancelled,
+        // Explicit rather than folded into the catch-all below: the upstream
+        // counts deadline-exceeded apart from failed (TASK-066 ③-a), so it must
+        // not read as `OrderFailed`.
+        S::DeadlineExceeded => ProtoOrderState::OrderDeadlineExceeded,
         // `HostOrderState` is `#[non_exhaustive]`: a state this build does not
         // know must not silently read as success.
         _ => ProtoOrderState::OrderFailed,
@@ -1133,6 +1151,25 @@ impl FleetGrpc {
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
+
+    /// Deliver the payload exposure deadlines to the tick task (TASK-066 ③-a) —
+    /// the same one-path discipline [`sync_templates`](Self::sync_templates)
+    /// follows.
+    async fn sync_payload_deadlines(
+        &self,
+        deadlines: crate::payload_deadlines::PayloadDeadlines,
+    ) -> Result<(), Status> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SetPayloadDeadlines {
+                deadlines,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
 }
 
 /// Read a wire roster into declarations, refusing anything the catalogue does
@@ -1184,6 +1221,32 @@ fn templates_from_configs(
         pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
+}
+
+/// Read wire payload deadlines into a registry (TASK-066 ③-a). A zero exposure
+/// is refused rather than stored: the wire omits unlimited types, so a zero is a
+/// mistake — a payload that must finish in no time — not "no limit".
+fn payloads_from_configs(
+    configs: Vec<PayloadDeadline>,
+) -> Result<crate::payload_deadlines::PayloadDeadlines, Status> {
+    let mut pairs = Vec::with_capacity(configs.len());
+    for config in configs {
+        if config.payload_type.is_empty() {
+            return Err(Status::invalid_argument(
+                "payload deadline payload_type is required — it is the join key",
+            ));
+        }
+        if config.max_exposure_secs == 0 {
+            return Err(Status::invalid_argument(format!(
+                "payload `{}` has max_exposure_secs 0 — an unlimited type is omitted, not sent as zero",
+                config.payload_type,
+            )));
+        }
+        pairs.push((config.payload_type, u64::from(config.max_exposure_secs)));
+    }
+    Ok(crate::payload_deadlines::PayloadDeadlines::from_pairs(
+        pairs,
+    ))
 }
 
 #[tonic::async_trait]
@@ -1336,6 +1399,9 @@ impl FleetService for FleetGrpc {
         // 작업양식도 로스터와 **같은 인계**로 온다 — 새 방향 없음 (TASK-064 ④-b-①).
         let templates = templates_from_configs(req.job_templates)?;
         let template_count = templates.len();
+        // 페이로드 기한도 같은 인계로 온다 — 새 방향 없음 (TASK-066 ③-a).
+        let payload_deadlines = payloads_from_configs(req.payloads)?;
+        let payload_count = payload_deadlines.len();
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
@@ -1343,12 +1409,14 @@ impl FleetService for FleetGrpc {
             .sync_robots(req.solution_id.clone(), roster, None)
             .await?;
         self.sync_templates(templates).await?;
+        self.sync_payload_deadlines(payload_deadlines).await?;
 
         tracing::info!(
             solution = %req.solution_id,
             applied = outcome.reached,
             templates = template_count,
-            "InitFleet declared robots and job templates"
+            payloads = payload_count,
+            "InitFleet declared robots, job templates and payload deadlines"
         );
         Ok(Response::new(InitFleetResponse {
             envelope: None,

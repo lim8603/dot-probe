@@ -43,6 +43,11 @@ enum OrderState {
   ORDER_REJECTED = 5;
   // Withdrawn by the upstream.
   ORDER_CANCELLED = 6;
+  // The payload outstayed its maximum exposure time before the order finished
+  // (TASK-066 ③-a). Distinct from FAILED: no mission failed — the clock did.
+  // The upstream's next move differs (the payload is somewhere past its limit,
+  // a quality/safety concern), so it counts apart.
+  ORDER_DEADLINE_EXCEEDED = 7;
 }
 
 // Why the Fleet refused an order. A closed vocabulary — the upstream counts

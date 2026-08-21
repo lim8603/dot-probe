@@ -262,8 +262,7 @@ impl HostOrder {
 /// Mirrors the Fleet's own `OrderState` at the boundary, the same way `TaskSpec`
 /// mirrors `Task` — the port must not depend on the server crate.
 ///
-/// `#[non_exhaustive]`: further states may still be added (a deadline axis is
-/// on the way, 슬라이스 ③).
+/// `#[non_exhaustive]`: further states may still be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum HostOrderState {
@@ -283,6 +282,12 @@ pub enum HostOrderState {
     Rejected,
     /// The upstream withdrew it and the Fleet acted on that.
     Cancelled,
+    /// The payload outstayed its maximum exposure time before the order
+    /// finished (TASK-066 ③-a). Distinct from [`Failed`](Self::Failed): no
+    /// mission failed — the deadline the payload's master data set did. The
+    /// upstream counts it apart because the next move differs (the payload is
+    /// somewhere past its limit).
+    DeadlineExceeded,
 }
 
 /// Why the Fleet refused an order (ADR-034).
