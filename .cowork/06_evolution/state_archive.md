@@ -2659,3 +2659,24 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### my_state 최근 결정/작업 메모 — #156 원문
 
 - **#156 (2026-08-14)**: **TASK-064 ④-c-②-a 신호 → 설치 트리거.** **교훈 3건**: ① **신설 전에 있는 것부터 센다 — 4번째 재발**(메모리 `master-data-and-capability-are-the-machine`): 설계 §7-1 이 *"설치 코디네이터 없음"* 이라 적었는데, 실사하니 `sw_operations::install_one`(REST, 8/9)이 **설치 구동을 이미 세워** 뒀다. 없는 건 「신호로 자동 트리거」뿐이라, ②-a 는 새 기계가 아니라 그 기계를 `stage_and_install` 로 **추출·재사용**(사람·신호가 같은 문장, #146 두 벌 방지 — 다른 건 안전 근거 `HumanAtSite`/`FleetPrepared` 하나). ② **선언이 이미 실물이었다** — `SAFETY_BASIS_FLEET_PREPARED` 와 agent 의 「침묵=미도달」 판정(`install::admit`)이 #144 에 이미 서 있어(테스트까지), ②-a 는 그 위에 트리거만 얹었다. ③ **워커가 fire-and-forget 신호를 설치로 안 막는다** — 핸들러는 원장에 적기만, 워커가 pending 을 집는다(재시작 durable, 고아 `installing` 은 실패로 닫음 — `fail_orphaned_jobs` 형제). **Master 가 도커를 켜서 DB 게이트를 열었다** — ②b·④-c-① 이 「Docker 미기동」으로 못 돌린 리졸루션 SQL 4단 조인을 **실제 스키마에서 증명**(lib 107/통합 109). 메모리 `verify-by-running-before-reporting` 의 실천. **이어서 ④-c-③(완료 loopback) — 교훈 1건**: **실사가 「전용 포트」 계획을 정정했다** — Fleet 쪽은 Solution 이 이미 청중이라 전용 포트가 덜 일관됐다(메모리 `master-data-and-capability`) → loopback 은 기존 FleetService 에 RPC 하나, 완료는 `apply_robot_event(TaskCompleted)` 재사용(#146). **이어서 ④-c-②-b(전송 mTLS) — 교훈 1건**: **실사가 또 계획을 정정**(두 슬라이스 연속) — loopback 은 이미 경화, 서버도 이미 mTLS 서빙, 없던 건 클라 하드코딩 `http://` 4곳뿐 → 스킴 결정을 `endpoint_for` 한 곳에 모아 교체. **⇒ TASK-064 ④ 백엔드 축 관통 완성.** ⚠ 실 mTLS·다중프로세스 이월. 다음 = ④-d 또는 TASK-169.
+
+---
+
+## 이관분 (#160 마무리 하베스트, 2026-08-21)
+
+> R1 — `project_state.md` · `my_state.md` 는 최근 3세션(#160·#159·#158)만 본문에 둔다. 아래는 그 창을 벗어난 #157 원문이다.
+
+### project_state 현재 작업 스트림 — #157 원문
+
+- **#157 (2026-08-14) — TASK-064 ④-d Done → ④ 전부 완성 (콘솔 SW 업데이트 주문 다이얼로그 + 브리지).**
+  **브리지**(백엔드): Fleet `POST /orders` 를 `ws_router` 에(= B33 「관제 수동 발행」 첫 실물 · `OrderSource::Console`=B27
+  · bearer 인증 · TLS/HTTPS·WSS 상속 ADR-041). `ServerCommand::SubmitOrder` 로 admit 동기 반환. `intake_orders` 본문을
+  **`process_order` 로 추출** → host-drain 과 콘솔이 한 벌 admit(#146), `reject_order`/`report_outcome` 분리. **다이얼로그**
+  (프론트, 시안 `AppShell.dc.html`): 종류 탭 4(SW 만) · 릴리즈 계열→버전 2단(`/sw-releases` 그룹) · 대상 로스터
+  체크목록+시리얼 직접입력 · 거부는 제출 시 서버 판정(누락·없는 시리얼은 화면이 먼저, 정비지점없음은 서버). **검증**:
+  fleet 165/207 · vitest 211 · vite build · clippy/fmt 0 · **실 브라우저 E2E 6/6**(Chromium). ⚠ 실 3서버 왕복·mTLS·
+  per-robot 거부 이월. 다음 = TASK-169 또는 TASK-160 슬라이스2. 상세 = [세션로그 #157](../members/lim8603/workspace/session_logs/session_2026-08-14_003.md) · [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md).
+
+### my_state 최근 결정/작업 메모 — #157 원문
+
+- **#157 (2026-08-14)**: **TASK-064 ④-d 콘솔 SW 업데이트 주문 다이얼로그 + 제출 브리지 → ④ 전부 완성.** **교훈 2건**: ① **「전선까지 서 있다」가 반쪽이었다 — `declared-is-not-effective` 재적용**: 디자인·설계가 *"다이얼로그만 없다"* 로 봤으나 브라우저는 `submit_order`(gRPC 전용)에 못 닿는다(#122). 없던 건 다이얼로그 **+ 브라우저→Fleet REST 브리지 + `OrderSource::Console`**(B33·B27·B11 이 예고한 부채). 착수 실사가 이를 드러냈고, 결정을 **ADR-049**(콘솔 명령 브리지)로 못 박았다. ② **실 브라우저가 「어서션이 틀렸나 vs 다이얼로그가 안 열리나」를 갈랐다 — `verify-by-running`**: E2E 첫 판이 다이얼로그 제목을 `getByRole('heading')` 로 찾아 실패(제목이 `Typography` 라 heading role 아님) → `role='dialog'` 로 교정하니 6/6. 순수 로직 테스트(vitest 211)로는 못 갈랐을 자리 — 실 Chromium 이라 갈렸다. **부수**: `intake_orders` 본문을 `process_order` 로 추출해 host-drain 과 콘솔이 **한 벌 admit**(#146) · HTTPS/WSS 는 `ws_router`(ADR-041 한 TLS 결정)에 얹어 **자동 상속**, 한 env 가 ws·rewind·orders 스킴 함께. Master 결정 2건(브리지 Fleet HTTP 직결·한 슬라이스). 커밋 4(feat fleet·feat client·test e2e·docs). ⚠ 실 3서버 왕복·mTLS·per-robot 거부 이월(④-c 게이트).

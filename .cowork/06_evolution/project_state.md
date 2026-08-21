@@ -100,14 +100,7 @@
   이름 일치/설치시점 검사 → **TASK-150** · `muster_point` → 도래 시. 활성표 TASK-064 행은 **R2 churn 금지**(방금 완료·맥락 영향)로 유지.
   **부수(housekeeping)**: 이전 채팅 트랜스크립트 57세션 삭제(현재+`memory/` 보존) · 자동 메모리 정리(35→34: ms007·map-engine
   트림 · ci-was-red 삭제 — CLAUDE.md CI 정책이 덮음). ⚠ 미푸시 다수(9/1 CI 리셋 전). 상세 = [세션로그 #158](../members/lim8603/workspace/session_logs/session_2026-08-21_001.md).
-- **#157 (2026-08-14) — TASK-064 ④-d Done → ④ 전부 완성 (콘솔 SW 업데이트 주문 다이얼로그 + 브리지).**
-  **브리지**(백엔드): Fleet `POST /orders` 를 `ws_router` 에(= B33 「관제 수동 발행」 첫 실물 · `OrderSource::Console`=B27
-  · bearer 인증 · TLS/HTTPS·WSS 상속 ADR-041). `ServerCommand::SubmitOrder` 로 admit 동기 반환. `intake_orders` 본문을
-  **`process_order` 로 추출** → host-drain 과 콘솔이 한 벌 admit(#146), `reject_order`/`report_outcome` 분리. **다이얼로그**
-  (프론트, 시안 `AppShell.dc.html`): 종류 탭 4(SW 만) · 릴리즈 계열→버전 2단(`/sw-releases` 그룹) · 대상 로스터
-  체크목록+시리얼 직접입력 · 거부는 제출 시 서버 판정(누락·없는 시리얼은 화면이 먼저, 정비지점없음은 서버). **검증**:
-  fleet 165/207 · vitest 211 · vite build · clippy/fmt 0 · **실 브라우저 E2E 6/6**(Chromium). ⚠ 실 3서버 왕복·mTLS·
-  per-robot 거부 이월. 다음 = TASK-169 또는 TASK-160 슬라이스2. 상세 = [세션로그 #157](../members/lim8603/workspace/session_logs/session_2026-08-14_003.md) · [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md).
+- **#157 (원문 = [state_archive.md](state_archive.md) `#160 마무리 하베스트 이관분`, R1 — 최근 3세션 = #160·#159·#158)** — TASK-064 ④-d Done → ④ 전부 완성(콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 · 실 브라우저 E2E 6/6).
 - **#156 (원문 = [state_archive.md](state_archive.md) `#159 마무리 하베스트 이관분`, R1 — 최근 3세션 = #159·#158·#157)** — TASK-064 ④-c-②-a(신호→설치) + ④-c-③(완료 loopback) + ②-b(전송 mTLS) → ④ 백엔드 축 관통. 실사가 두 번 계획 정정(③ 전용 포트→기존 채널 · ②-b loopback 이미 경화).
 - **#155 (원문 = [state_archive.md](state_archive.md) `#158 마무리 하베스트 이관분`, R1 — 최근 3세션 = #158·#157·#156)** — TASK-064 ④-b-②b 주차·hold(service_point 최근접 핀·Order:Mission 1:N) + ④-c-① Fleet→Solution 준비 신호(전용 포트 47421·tracer).
 - **#154 (원문 = [state_archive.md](state_archive.md) `#157 마무리 하베스트 이관분`, R1 — 최근 3세션 = #157·#156·#155)** — TASK-064 ④-b-②a 배차 전 로봇 핀 + `Move.robot` 소비처(미션 서는 즉시 선-바인딩·배정 코드 무변경·`UnknownRobot`).
