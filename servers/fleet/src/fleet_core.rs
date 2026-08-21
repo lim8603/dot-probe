@@ -168,6 +168,33 @@ const PRODUCER: &str = "fleet";
 /// operator reads why it ended.
 const TERMINAL_ORDER_RETENTION: usize = 20;
 
+/// Alarm codes and grades for order-lane alarms (TASK-066 ③-b, B20 first real
+/// publisher).
+///
+/// An order alarm is an **event**, not a standing condition: an order is a
+/// discrete fact that terminates, so it rides the `AlarmRaised` event lane and
+/// shows in the console's 알람 chip. The stateful `AlarmManager` is the
+/// robot-fault axis's to wire — a robot condition stands until it clears, an
+/// order failure does not (ADR-050).
+///
+/// The grade strings mirror `probe_robot::AlarmGrade`'s Display. The
+/// `AlarmRaised` lane is stringly-typed by design (decoupled from the domain
+/// enum), so the fleet needs no dependency on it — but the two must not drift,
+/// hence the single definition here.
+mod order_alarm {
+    /// A payload outstayed its exposure limit — Danger (Master #159): the
+    /// payload may be spoiling or breaching a quality window.
+    pub const DEADLINE_CODE: &str = "order_deadline_exceeded";
+    pub const DEADLINE_GRADE: &str = "Danger";
+    /// Every mission of an order failed — Warning (Master #159): the work did
+    /// not complete, but it is not a safety stop.
+    pub const FAILED_CODE: &str = "order_failed";
+    /// Some missions completed, some did not — Warning: the operator must
+    /// notice that part of the payload did not move.
+    pub const PARTIAL_CODE: &str = "order_partially_completed";
+    pub const FAILED_GRADE: &str = "Warning";
+}
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -1362,7 +1389,9 @@ impl FleetCore {
     /// deadline variant, the same reason a `PartiallyCompleted` order rides out
     /// as `OrderFailed` (see [`release_mission`](Self::release_mission)). The
     /// precise state travels the fanout row and the upstream report, where
-    /// `DeadlineExceeded` is distinct (wiring an alarm off this event is ③-b).
+    /// `DeadlineExceeded` is distinct. A `Danger` operator alarm is raised
+    /// alongside it (③-b): an overrun is more urgent than a plain failure
+    /// because the payload may be past a quality window (Master #159).
     fn expire_overdue_orders(&mut self) -> Vec<InterruptIntent> {
         let now_ms = self.clock.sim_time_ms();
         let overdue = self.orders.overdue(now_ms);
@@ -1377,6 +1406,12 @@ impl FleetCore {
                 error: "deadline exceeded".to_string(),
             };
             self.append(event);
+            self.raise_order_alarm(
+                order_id,
+                order_alarm::DEADLINE_CODE,
+                order_alarm::DEADLINE_GRADE,
+                format!("주문 {external_id} 이(가) 페이로드 노출 기한을 넘겼습니다"),
+            );
 
             // Planned-but-undispatched and in-flight missions both go: the order
             // is already terminal, so those missions resolving cannot re-resolve
@@ -1402,6 +1437,25 @@ impl FleetCore {
             );
         }
         interrupts
+    }
+
+    /// Raise an operator alarm for an order that failed or overran its deadline
+    /// (TASK-066 ③-b, B20 first real publisher).
+    ///
+    /// Emitted as an `AlarmRaised` event **alongside** the order's `OrderFailed`
+    /// — the two are different facts: `OrderFailed` is the order-lifecycle event
+    /// (Order lane), this is the operator alert (알람 lane, carrying the grade
+    /// its cause earns). Order alarms are events, not standing `AlarmManager`
+    /// conditions (see [`order_alarm`]).
+    fn raise_order_alarm(&mut self, order_id: OrderId, code: &str, grade: &str, message: String) {
+        let envelope = self.envelope();
+        self.append(ProbeEvent::AlarmRaised {
+            envelope,
+            source: order_id.to_string(),
+            alarm_code: code.to_owned(),
+            grade: grade.to_owned(),
+            message,
+        });
     }
 
     /// Report an order's state to the upstream system (best effort).
@@ -2298,6 +2352,25 @@ impl FleetCore {
             },
         };
         self.append(event);
+
+        // A failed or partial order raises a Warning alarm (③-b, Master #159) —
+        // the operator must notice work that did not complete. A completed order
+        // raises none.
+        match outcome.state {
+            OrderState::Completed => {}
+            OrderState::PartiallyCompleted => self.raise_order_alarm(
+                outcome.order_id,
+                order_alarm::PARTIAL_CODE,
+                order_alarm::FAILED_GRADE,
+                format!("주문 {} 이(가) 일부만 완료됐습니다", outcome.external_id),
+            ),
+            _ => self.raise_order_alarm(
+                outcome.order_id,
+                order_alarm::FAILED_CODE,
+                order_alarm::FAILED_GRADE,
+                format!("주문 {} 이(가) 실패했습니다", outcome.external_id),
+            ),
+        }
 
         let host_state = match outcome.state {
             OrderState::Completed => HostOrderState::Completed,
@@ -4273,9 +4346,99 @@ mod tests {
         // The ProbeEvent lane files it under OrderFailed (no deadline variant),
         // the same way a partial order does — the precise state rides the report.
         assert!(event_names(&core).contains(&"OrderFailed"));
+        // ③-b: an overrun raises a Danger operator alarm alongside it.
+        assert!(
+            core.event_log().events().iter().any(|e| matches!(e,
+                ProbeEvent::AlarmRaised { alarm_code, grade, .. }
+                    if alarm_code == "order_deadline_exceeded" && grade == "Danger")),
+            "기한 초과는 Danger 알람을 올린다"
+        );
         assert!(
             core.missions().iter().all(|m| m.state().is_terminal()),
             "an overdue order must not leave its work running"
+        );
+    }
+
+    /// A failed order raises a Warning operator alarm (③-b) — less urgent than a
+    /// deadline overrun, but the operator must still notice work that did not
+    /// complete.
+    #[test]
+    fn a_failed_order_raises_a_warning_alarm() {
+        let mut core = core_with_world();
+        let _host = with_upstream(&mut core, "MES-F1");
+        let robot = Uuid::new_v4();
+
+        // Tick 1: admit and dispatch the first leg, then bind it.
+        let d1 = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let leg1 = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg1, robot);
+        core.finish_tick();
+
+        // Fail that leg → the mission fails → the order fails.
+        let mut failed = input(robot, 0.0, 0.0, true);
+        failed.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: leg1,
+        });
+        failed.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: leg1,
+            error: "boom".into(),
+        });
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+
+        assert_eq!(core.orders()[0].order().state(), OrderState::Failed);
+        assert!(
+            core.event_log().events().iter().any(|e| matches!(e,
+                ProbeEvent::AlarmRaised { alarm_code, grade, .. }
+                    if alarm_code == "order_failed" && grade == "Warning")),
+            "실패한 주문은 Warning 알람을 올린다"
+        );
+    }
+
+    /// A completed order raises no alarm — an alarm on success would train the
+    /// operator to ignore the 알람 chip.
+    #[test]
+    fn a_completed_order_raises_no_alarm() {
+        let mut core = core_with_world();
+        let _host = with_upstream(&mut core, "MES-OK1");
+        let robot = Uuid::new_v4();
+
+        // Drive both legs to completion.
+        let d1 = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let leg1 = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg1, robot);
+        core.finish_tick();
+        let mut done1 = input(robot, 10.0, 0.0, true);
+        done1.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: leg1,
+        });
+        done1.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: leg1,
+        });
+        let d2 = core.begin_tick(&[done1]);
+        let leg2 = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg2, robot);
+        core.finish_tick();
+        let mut done2 = input(robot, 10.0, 0.0, true);
+        done2.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: leg2,
+        });
+        done2.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: leg2,
+        });
+        core.begin_tick(&[done2]);
+        core.finish_tick();
+
+        assert_eq!(core.orders()[0].order().state(), OrderState::Completed);
+        assert!(
+            !event_names(&core).contains(&"AlarmRaised"),
+            "완료된 주문은 알람을 올리지 않는다"
         );
     }
 
