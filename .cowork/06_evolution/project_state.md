@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-21 (#160 — A: order-sim 대조 뷰 · B: TASK-170 ADR-051 + S0~S4(tracer→배선→복구정책·영속 seam)) |
+| 마지막 갱신일 | 2026-08-21 (#161 — VDA5050 논의 → conduit 네이티브 프로토콜 설계 노트 + phased 계획, 코드 0) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-21_003.md (#160) · 직전 = session_2026-08-21_002.md (#159) |
+| 참조 세션 로그 | session_2026-08-21_004.md (#161) · 직전 = session_2026-08-21_003.md (#160) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,16 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #160 (2026-08-21) — 후보 A(order-sim 대조 뷰 프론트) + 후보 B(TASK-170 재시작 복구 ADR + tracer).**
+- **현재: #161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
+  Master 주도 탐색. **삼각모순** 정식화(①로봇=실행truth ADR-038 · ②무영속·로봇복구 ADR-039/051 · ③유일채널 VDA5050⊂우리모델
+  → truth 못 담는 채널 뒤에 truth-소유자). 해소 = **네이티브 gRPC L0 어댑터 `conduit`** 를 vda5050 형제로 추가(VDA5050=호환
+  하한선 강등, conduit=완전충실도 상한선). 포트 `FleetInterfacePort` 완전 VDA5050-중립 실측(주석이 gRPC 명시). **구분 메커니즘**:
+  판정=Capability(헥사고날 보존·factsheet 원천 ADR-002), 표시=라벨 · Capability 를 로봇능력/채널충실도 분리 · `RecoveryPolicy`=capability 파생.
+  **Master 결정**: 스키마 **공개**(생태계·anti-lock-in) · MVP 전송=**gRPC**(우리 통제 스택·마찰0·되돌리기 쌈) · 프로덕션 전송(A 순수gRPC
+  vs B MQTT+protobuf) **유보**(현장 토폴로지 사실 대기) · 이름 **`conduit`** 확정(spectra=유축기 충돌 등 경합). **Phase 0~1 승인**(심
+  ①ADR ②capability상수+vda5050천장 ③`recovery_policy_for` 조각 · Phase1 MVP tracer=재시작복구 로봇보고만으로 실증). **코드 착수=별도 go 대기.**
+  상세 = [설계노트](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #161](../members/lim8603/workspace/session_logs/session_2026-08-21_004.md).
+- **#160 (2026-08-21) — 후보 A(order-sim 대조 뷰 프론트) + 후보 B(TASK-170 재시작 복구 ADR + tracer).**
   **〔B — TASK-170 / ADR-051〕** 실사가 잃는 상태를 **세 부류**로 갈랐다: ① 기준정보=선언(InitFleet 멱등+SyncFleet 해시=**이미 공짜 복구**,
   ADR-039:155) · ② 로봇 실행=로봇 push-drain(⚠ StubAdapter) · ③ **Fleet 소유 작업**(오더 원장·미션 DAG·바인딩·큐)=진짜 갭.
   **Master 결정 3**: D1 큐 오더 **둘 다 관제 옵션**(재발행↔최소 영속) · D2 바인딩 **로봇 보고로 재-바인딩** · D3 이 세션=ADR+tracer.
@@ -93,13 +102,7 @@
   ("deadline exceeded"), 정밀 상태는 fanout·상위 보고(PartiallyCompleted 비대칭). 검증 fleet lib **220**·order-sim **56**·clippy/fmt 0.
   ⚠ **이월**: DB 왕복+실 3프로세스 InitFleet 전달 → TASK-067(도커 게이트) · 대조 뷰 `deadline_exceeded` 반영 → 프론트 뷰 슬라이스 ·
   실패 페이로드 위치 → TASK-169 · `OrderFailed→Alarm` → ③-b(B20). 상세 = [세션로그 #159](../members/lim8603/workspace/session_logs/session_2026-08-21_002.md) · [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md).
-- **#158 (2026-08-21) — TASK-064 공식 종결 + 상태/메모리 정리 (docs · housekeeping · 코드 0).**
-  **TASK-064 종결** — Instance 문서([TASK-064.md](../04_implementation/tasks/TASK-064.md))가 #154(④-b-②a)에서 멈춘
-  드리프트를 정합화(헤더→Done · 슬라이스표 ④-a/b/c/d 전개 · §슬라이스 ④ 실행기록 · §종결 이월 라우팅). **이월 라우팅**:
-  실 3서버 실기동+크로스 OS+`.github/` → **TASK-067** · OrderDialog 3탭·per-robot 거부 → **TASK-060 B11** ·
-  이름 일치/설치시점 검사 → **TASK-150** · `muster_point` → 도래 시. 활성표 TASK-064 행은 **R2 churn 금지**(방금 완료·맥락 영향)로 유지.
-  **부수(housekeeping)**: 이전 채팅 트랜스크립트 57세션 삭제(현재+`memory/` 보존) · 자동 메모리 정리(35→34: ms007·map-engine
-  트림 · ci-was-red 삭제 — CLAUDE.md CI 정책이 덮음). ⚠ 미푸시 다수(9/1 CI 리셋 전). 상세 = [세션로그 #158](../members/lim8603/workspace/session_logs/session_2026-08-21_001.md).
+- **#158 (원문 = [state_archive.md](state_archive.md) `#161 마무리 하베스트 이관분`, R1 — 최근 3세션 = #161·#160·#159)** — TASK-064 공식 종결 + 상태/메모리 정리(docs·housekeeping·코드 0).
 - **#157 (원문 = [state_archive.md](state_archive.md) `#160 마무리 하베스트 이관분`, R1 — 최근 3세션 = #160·#159·#158)** — TASK-064 ④-d Done → ④ 전부 완성(콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 · 실 브라우저 E2E 6/6).
 - **#156 (원문 = [state_archive.md](state_archive.md) `#159 마무리 하베스트 이관분`, R1 — 최근 3세션 = #159·#158·#157)** — TASK-064 ④-c-②-a(신호→설치) + ④-c-③(완료 loopback) + ②-b(전송 mTLS) → ④ 백엔드 축 관통. 실사가 두 번 계획 정정(③ 전용 포트→기존 채널 · ②-b loopback 이미 경화).
 - **#155 (원문 = [state_archive.md](state_archive.md) `#158 마무리 하베스트 이관분`, R1 — 최근 3세션 = #158·#157·#156)** — TASK-064 ④-b-②b 주차·hold(service_point 최근접 핀·Order:Mission 1:N) + ④-c-① Fleet→Solution 준비 신호(전용 포트 47421·tracer).

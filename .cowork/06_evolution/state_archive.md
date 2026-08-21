@@ -2680,3 +2680,19 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### my_state 최근 결정/작업 메모 — #157 원문
 
 - **#157 (2026-08-14)**: **TASK-064 ④-d 콘솔 SW 업데이트 주문 다이얼로그 + 제출 브리지 → ④ 전부 완성.** **교훈 2건**: ① **「전선까지 서 있다」가 반쪽이었다 — `declared-is-not-effective` 재적용**: 디자인·설계가 *"다이얼로그만 없다"* 로 봤으나 브라우저는 `submit_order`(gRPC 전용)에 못 닿는다(#122). 없던 건 다이얼로그 **+ 브라우저→Fleet REST 브리지 + `OrderSource::Console`**(B33·B27·B11 이 예고한 부채). 착수 실사가 이를 드러냈고, 결정을 **ADR-049**(콘솔 명령 브리지)로 못 박았다. ② **실 브라우저가 「어서션이 틀렸나 vs 다이얼로그가 안 열리나」를 갈랐다 — `verify-by-running`**: E2E 첫 판이 다이얼로그 제목을 `getByRole('heading')` 로 찾아 실패(제목이 `Typography` 라 heading role 아님) → `role='dialog'` 로 교정하니 6/6. 순수 로직 테스트(vitest 211)로는 못 갈랐을 자리 — 실 Chromium 이라 갈렸다. **부수**: `intake_orders` 본문을 `process_order` 로 추출해 host-drain 과 콘솔이 **한 벌 admit**(#146) · HTTPS/WSS 는 `ws_router`(ADR-041 한 TLS 결정)에 얹어 **자동 상속**, 한 env 가 ws·rewind·orders 스킴 함께. Master 결정 2건(브리지 Fleet HTTP 직결·한 슬라이스). 커밋 4(feat fleet·feat client·test e2e·docs). ⚠ 실 3서버 왕복·mTLS·per-robot 거부 이월(④-c 게이트).
+
+---
+
+## 이관분 (#161 마무리 하베스트, 2026-08-21)
+
+> R1 — 최근 3세션(#161·#160·#159) 본문 유지, #158 완료 서사를 원문 이관.
+
+### project_state 현재 작업 스트림 — #158 원문 (원문 보존)
+
+- **#158 (2026-08-21) — TASK-064 공식 종결 + 상태/메모리 정리 (docs · housekeeping · 코드 0).**
+  **TASK-064 종결** — Instance 문서(TASK-064.md)가 #154(④-b-②a)에서 멈춘
+  드리프트를 정합화(헤더→Done · 슬라이스표 ④-a/b/c/d 전개 · §슬라이스 ④ 실행기록 · §종결 이월 라우팅). **이월 라우팅**:
+  실 3서버 실기동+크로스 OS+`.github/` → **TASK-067** · OrderDialog 3탭·per-robot 거부 → **TASK-060 B11** ·
+  이름 일치/설치시점 검사 → **TASK-150** · `muster_point` → 도래 시. 활성표 TASK-064 행은 **R2 churn 금지**(방금 완료·맥락 영향)로 유지.
+  **부수(housekeeping)**: 이전 채팅 트랜스크립트 57세션 삭제(현재+`memory/` 보존) · 자동 메모리 정리(35→34: ms007·map-engine
+  트림 · ci-was-red 삭제 — CLAUDE.md CI 정책이 덮음). ⚠ 미푸시 다수(9/1 CI 리셋 전). 상세 = 세션로그 #158(session_2026-08-21_001.md).

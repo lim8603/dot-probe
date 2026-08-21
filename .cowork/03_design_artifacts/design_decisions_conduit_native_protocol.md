@@ -1,0 +1,173 @@
+# 설계 노트 — `conduit` 네이티브 로봇 프로토콜 (VDA5050 강등 · 충실도=Capability)
+
+> 상태: **탐색 정리(pre-ADR)** — 2026-08-21 #004 논의 산출. 코드 변경 0. 이 노트가 향후 conduit **ADR 의 바탕**이다.
+> 관련: ADR-021(L0~L4 레이어링) · ADR-051(재시작 복구·`RecoveryPolicy`) · ADR-038(실행=보고 truth) · ADR-039(플릿 동기 no-op) · ADR-002 Amendment(factsheet=capability 원천) · ADR-001/BR-003(어댑터 계약·sim-agnostic)
+
+---
+
+## 1. 촉발 — 삼각모순
+
+TASK-170(#160) 재시작 복구 작업이 세 원칙이 **동시에 못 선다**는 걸 드러냈다:
+
+| # | 원칙 | 출처 |
+|---|------|------|
+| ① | 로봇 = 실행 상태의 truth | ADR-038 |
+| ② | Fleet 무영속 — 재시작하면 **로봇에게 되묻어** 복구 | ADR-039 / ADR-051 |
+| ③ | 로봇으로 가는 **유일 채널 = VDA5050**, 그런데 그게 우리 모델의 **진부분집합** | 실측 |
+
+→ 우리가 truth 를 맡긴 주체(로봇)가, 그 truth 를 **담을 수 없는 채널** 뒤에 있다. 셋을 다 참이라 우기면 모순이고, 실제로 #160 의 `FleetPersist` 가 조용히 **②(무영속)를 포기**해 균형을 깼다. "표현력 비대칭"은 증상이고, 병은 이 삼각모순이었다.
+
+```mermaid
+flowchart TB
+    A["① 로봇 = 실행 truth<br/>(ADR-038)"]
+    B["② 무영속 · 로봇에 되묻어 복구<br/>(ADR-039/051)"]
+    C["③ 유일 채널 VDA5050 ⊂ 우리 모델"]
+    A --- B --- C --- A
+    C -. "truth 를 못 담는 채널 뒤에<br/>truth-소유자를 둠" .-> X["⚡ 모순"]
+```
+
+---
+
+## 2. 왜 VDA5050 만 있었나 — L0~L4 레이어링 (ADR-021)
+
+작업 명령 도메인은 VDA5050 3.0 경계 **위**에 L0~L4 로 쌓여 있다. VDA5050 은 **L0 = 맨 아래 경계**다(L1 아님).
+
+| 층 | 이름 | 담는 것 | 로봇이 아나 |
+|---|------|---------|:---:|
+| **L4** | 원천·클라이언트 | 상위계(MES/WMS)·상시규칙·수동 저작 | ✗ |
+| **L3** | 작업정의·워크플로우 | 지시서(Pack)·템플릿·분기 | ✗ |
+| **L2** | 조율 | 자원·교통·에너지·**다중로봇 결합** | ✗ |
+| **L1** | Mission | 다중스텝 잡(`TaskDag`) | ✗ |
+| **L0** | **VDA5050 경계** | 로봇 통신·factsheet·표준 action | ✔ (여기만) |
+
+**가로지름:** Capability & 매칭 · 페이로드 인스턴스 · 에너지.
+**캐노니컬 척추:** Order(트리거) → Mission(잡) → Task(스텝).
+
+ADR-021 이 **의식적으로** 정한 원칙: (a) 경계서 VDA5050 과 안 싸운다 (b) 조율을 VDA5050 에 안 욱여넣는다 (c) **포괄 모델 ≠ 포괄 구현**.
+
+**핵심:** L1~L4 는 **로봇으로 가는 와이어가 아니다.** Fleet in-process 도메인일 뿐이고, 로봇 경계에 닿는 순간 전부 L0 로 붕괴한다. 그래서 "왜 VDA5050 만 있나"의 설계상 답 = **L0 이기 때문**이고, 표현력 비대칭은 버그가 아니라 **L0 경계의 정의**였다.
+
+---
+
+## 3. 전송 실측 — L0 만 비-gRPC
+
+실 MQTT 코드는 **vda5050 크레이트 한 곳**뿐. 나머지 머신-투-머신 평면은 **전부 gRPC**.
+
+| 평면 | 전송 |
+|------|------|
+| **L0 · 로봇↔Fleet** | **MQTT** ← 유일한 비-gRPC (VDA5050 전용) |
+| Fleet ↔ Solution | gRPC |
+| Solution ↔ agent | gRPC |
+| Console/상위계 ↔ Fleet | gRPC (+ `POST /orders` HTTP 브리지) |
+| order-sim ↔ Fleet | gRPC |
+
+*(브라우저 엣지(React)는 REST+WS — 사람 경계지 로봇·서비스 평면 아님.)*
+
+→ **MQTT 는 오직 VDA5050 하나를 위해 실려 온 단일목적 전송.** VDA5050 을 강등하면 MQTT 도 함께 강등되고 시스템은 **gRPC 로 균일**해진다.
+
+---
+
+## 4. 해소 — `conduit` : 네이티브 gRPC L0 어댑터
+
+포트 `FleetInterfacePort` 는 **완전 VDA5050-중립**이다. 계약이 전부 Probe 네이티브 타입(`TaskSpec`·`RobotStateUpdated`·`Interrupt`·`Capabilities`)이고 trait 에 `Vda5050` 단어가 없다. 주석은 **이미 gRPC 를 명시**한다(`adapter.rs:87` — *"Real I/O-driven adapters (MQTT, gRPC)…"*).
+
+→ **`conduit`** 을 세 번째 어댑터로 붙인다. VDA5050 을 **버리지 않고** 한 어댑터/**호환 하한선**으로 강등하고, `conduit` 이 **완전 충실도 상한선**이 된다. 원래 의도("VDA5050 을 지원한다")와도 정합.
+
+```mermaid
+flowchart TB
+    subgraph core["Fleet Core — 전송 무지 (BR-003)"]
+        P["FleetInterfacePort<br/>(VDA5050-중립 계약)"]
+    end
+    P --> V["adapter: vda5050<br/>MQTT · 호환 하한선"]
+    P --> C["adapter: conduit ★<br/>gRPC · 완전 충실도 상한선"]
+    P --> S["adapter: stub<br/>in-process 시뮬"]
+    V --> RV["표준 AGV (3rd-party)"]
+    C --> RC["conduit 로봇 (우리/파트너)"]
+```
+
+**손실은 두 군데서 난다** — `conduit` 은 절반만 공짜다:
+
+| 손실 지점 | conduit 이 고치나 |
+|-----------|:---:|
+| VDA5050 전선(flat nodes/edges·선형 sequence) | ✔ 공짜(스키마를 우리가 정함) |
+| **포트 경계 `dispatch(task: &TaskSpec)` = 잎 태스크 1개 단위** | ✗ 안 고쳐짐 |
+
+→ conduit 로봇에 L1~L4 충실도(미션 DAG·능력·오더 래퍼)를 실제로 실으려면 **전송만 갈아선 안 되고 포트가 넘기는 것도 넓혀야** 한다(TaskSpec 확장 or 미션/DAG 단위 dispatch). **그게 진짜 설계 몫**, transport 교체는 쉬운 절반.
+
+---
+
+## 5. 프로토콜 구분 메커니즘 — 판정=Capability · 표시=라벨
+
+*"프로토콜을 구분한다"* 안에 질문이 둘 있다:
+
+| 목적 | 메커니즘 | 이유 |
+|------|----------|------|
+| **결정** (매칭·복구·기능게이트) | **Capability** | core 가 "무슨 와이어냐" 안 묻고 "**뭘 하나**"만 물어야 헥사고날 경계(BR-003/ADR-001) 보존. `if protocol==Vda5050` 를 core 에 넣는 순간 경계가 무너짐. factsheet=capability 원천(ADR-002)이라 **표준 자신의 grain**. |
+| **식별/표시** (관제 화면·인벤토리·진단) | **프로토콜 라벨** | 아무도 제어흐름을 분기 안 하는 자리. 정직한 식별이지 판정 입력 아님. |
+
+**Capability 를 한 겹 더 쪼갠다** — flag 로 두지 않기 위해:
+- **로봇 능력** (리프트·도킹·DAG 실행) = 로봇 속성
+- **채널 충실도** (완전 실행상태 왕복 되나) = **(로봇, 어댑터) 쌍**의 속성
+
+둘 다 어댑터 capability 선언으로 나오되 의미가 다르다. 프로토콜은 사라지고 *능력*과 *충실도*만 남는다.
+
+```mermaid
+flowchart LR
+    F["리치 기능<br/>(비선형 DAG 미션 등)"] -->|"requires:<br/>dag-execution"| M{매처}
+    M -->|"capability 보유"| RC["conduit 로봇 ✔ 배정"]
+    M -.->|"capability 없음<br/>(VDA5050 천장)"| RV["VDA5050 로봇 — 안 제공"]
+```
+
+---
+
+## 6. 귀결 — 세 실을 묶는다
+
+1. **삼각모순 녹음.** `full-fidelity-state` capability 를 든 로봇은 무영속·로봇복구 성립(②), 없는 로봇(VDA5050)은 `FleetPersist`. **ADR-051 `RecoveryPolicy` 가 수동 토글이 아니라 capability 파생** — 매처가 로봇마다 자동으로 가른다.
+2. **포괄 모델 ≠ 포괄 구현(ADR-021 5c)을 런타임으로 확장.** 새 기능이 VDA5050 로봇을 깨뜨리지 않는다 — 그냥 안 제공될 뿐, capability 가 게이트.
+3. **제품 서사가 매칭 로직의 귀결이 된다.** VDA5050 = 아무 표준 AGV나 붙는 하한선 · conduit = 완전 해금. *"우리 걸 쓰면 관제를 다 쓴다"* 가 마케팅 문구가 아니라 코드의 귀결.
+
+**정직한 대가:** 모든 리치 기능이 capability 게이트를 선언하며 저작돼야 하고, 관제 UI 가 *"이 로봇은 X 를 못 한다"*를 우아하게 말해야 한다. 이종 플릿을 정직하게 다루는 상시 설계세 — 그러나 옳은 세금.
+
+---
+
+## 7. 확정 결정 (2026-08-21 #004, Master 승인)
+
+1. **스키마 공개** — conduit 은 독점 비밀이 아니라 **공개 초집합**. `.proto` 자체가 공개 스펙 문서(VDA5050 이 JSON 스키마 공개하듯). 포지션 = *secret-better 아니라 openly-more* — 표준과 안 싸우고 개방성 위에 확장. 락인이 아니라 **생태계 플레이**.
+2. **스키마 결정 ≠ 프로덕션 전송 결정 (시간축 분리)** — protobuf 계약 + 공개는 **지금 확정**(값비싸고 오래 감, 전송 무관하게 보존). **프로덕션 전송(A 순수 gRPC vs B MQTT+protobuf)은 유보** — 실 배포 토폴로지(간헐/NAT/브로커 vs LAN 상시) 사실이 나온 뒤 결정. 아직 미제공.
+3. **MVP 전송 = gRPC** — MVP tracer 는 우리가 통제하는 스택에서 도니 토폴로지와 무관. tonic·mTLS(`probe-tls`)·툴체인이 이미 있어 마찰 0 · 되돌리기 쌈(전송이 나중에 B로 가도 `.proto` 보존). **MVP 는 프로덕션 전송을 선점하지 않음.**
+
+## 8. Phased 계획
+
+네이티브 프로토콜을 한 번에 다 짓지 않는다 — **축이 존재함을 타입·결정에 박고**(포괄모델≠포괄구현 + 계약조각>메모), MVP 로 **삼각모순을 실증으로 녹인 뒤**, 프로덕션은 현장 사실 위에 얹는다.
+
+### Phase 0 — 얇은 심 (seam)
+| # | 심 | 성격 |
+|---|-----|------|
+| ① | **ADR(conduit)** — L0=교체가능 어댑터축 · 충실도=Capability · **스키마 공개** · **프로덕션 전송 유보** · RecoveryPolicy=capability 파생 | 결정 앵커 |
+| ② | capability 카탈로그에 `full-fidelity-state`·`dag-execution`·`multi-robot-coupling` 상수 + **vda5050 어댑터가 이를 제외**(천장) | 타입에 축 실재화 |
+| ③ | `recovery_policy_for(&Capabilities) -> RecoveryPolicy` 계약조각 — 지금은 아무도 안 부름 | 두 ADR 결선 |
+
+### Phase 1 — conduit MVP tracer (gRPC)
+**증명 목표:** *conduit 로봇이 완전 충실도 상태를 보고 → Fleet 이 재시작 후 로봇 보고만으로 미션 재구성 → `FleetPersist` 없이 복구.* = **삼각모순을 실증으로 녹이는 가장 작은 슬라이스.**
+- 신설 `probe-fleet-interface-conduit` 크레이트 (**공개 `.proto`** + tonic 어댑터)
+- `FleetInterfacePort` 구현 (vda5050 어댑터 형제) — 단 **full-fidelity-state 를 실어** VDA5050 이 못 하는 왕복
+- loopback/in-process 실기동 tracer 1개
+
+### Phase 2+ (후속 · 심 밖)
+- **프로덕션 전송 확정** (A vs B — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG) · 매처 게이트 **집행**(선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · 공개 스키마 배포 형태·파트너 노출.
+
+> **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
+
+---
+
+## 9. 이름 — `conduit`
+
+`probe-fleet-interface-conduit` (미래 크레이트). `-vda5050` · `-stub` 형제 슬롯.
+
+
+---
+
+## 10. 다음
+- **코드 착수 = 별도 `go` 대기** (Phase 0~1 범위 승인 완료 #004). 착수 시 TASK 편성(신설 vs TASK-170 확장) 확정.
+- **미제공 사실 — 프로덕션 전송 A/B 를 가름:** ① 실 배포 로봇↔관제 연결 토폴로지(LAN 상시 vs 간헐/NAT/브로커) · ② conduit 첫 타깃 로봇(우리 것 vs 3rd-party 채택 유도).
+- **후속 매듭:** 채널 충실도를 어떻게 선언·측정하나 — 로봇 자가선언(factsheet 확장) vs 어댑터가 자기 종류로 단언.
