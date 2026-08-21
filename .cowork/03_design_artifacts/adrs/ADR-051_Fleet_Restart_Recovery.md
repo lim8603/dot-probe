@@ -15,9 +15,10 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 (`RobotStateUpdated.executing_task`, **파급은 예상한 16곳이 아니라 1곳** — 모든 사이트가 `new()` 경유) →
 배선(`RobotInput.reported_task` 두 틱 경로 + `begin_tick` 재구성) → **vda5050 매퍼가 `orderId`→task uuid 를
 실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). **S3+S4 착지(#160)**: `RecoveryPolicy` +
-`PersistPort` seam + `InMemoryPersist` 스텁 + `restore`/`save_now` 배선. ⚠ **착수 실사가 D2 의 범위를 정정**
-(아래 D2) — 로봇 보고는 **바인딩만** 주고 애그리거트는 안 준다 → 진행 중 오더 완전 복구는 **FleetPersist(D1) 일**이다.
-**Accepted 승격** = durable 어댑터(S3b) + 실 3프로세스 실증(B2/TASK-067) 후.
+`PersistPort` seam + `InMemoryPersist` 스텁 + `restore`/`save_now` 배선. ⚠ **Master 가 D2 범위를 정정**(아래 D2)
+— 복원 단위는 **미션**이고 로봇이 미션(과 진행도)을 든다. 단 **표현력 비대칭**((미션+태스크) ⊃ VDA5050)이라
+로봇 보고는 **실행 코어만** 되살리고 **완전 충실도는 FleetPersist(D1)**가 든다. **Accepted 승격** = durable
+어댑터(S3b) + 미션 재구성(S3) + 실 3프로세스 실증(B2/TASK-067) 후.
 
 ## 날짜
 2026-08-21
@@ -91,12 +92,37 @@ tracer 이후**(무영속 우선을 권고하되 Master 확정).
 재접속 스냅샷만으로 재-바인딩된다(vda5050 `state.orderId`/`actionState` 가 자연 왕복 지점). 이것이 이 ADR 의
 계약 확장이고, tracer 가 증명한다.
 
-⚠ **범위 정정 (S3+S4 착수 실사, #160)**: 로봇 보고는 **바인딩(task id)만** 되살린다 — origin·destination·payload
-같은 **오더 애그리거트 내용은 로봇이 애초에 모른다**. 그래서 D2 는 애그리거트가 **이미 있을 때**(재접속, 또는
-FleetPersist reload) 바인딩을 잇는 것이지, **로봇만으로 오더를 빚어내는 것이 아니다**. 진행 중 오더의 **완전 복구는
-D1 의 FleetPersist 일**이고(reload → D2 rebind), `UpstreamResubmit` 아래서는 진행 중 오더가 **설계상 fleet-복구
-불가**다(로봇이 물리 작업을 마치고, 상위는 큐 오더만 재발행한다). 즉 S3("애그리거트 재구성")은 별도 기전이 아니라
-**D1 FleetPersist 의 reload 경로**로 실현된다.
+⚠ **범위 정정 (Master #160)**: 복원 단위는 오더가 아니라 **미션**이다. 오더는 상위 래퍼이고 **로봇은 애초에
+오더를 모른다** — 로봇의 세계는 미션/태스크다(오더 → 미션 → 로봇 태스크). *"오더 복원 = 미션 복원"*이고, 미션의
+실행 구조와 **어디까지 진행됐는가**는 **로봇이 진실을 든다**(VDA5050 State 의 `nodeStates`·`actionStates`·`lastNodeId`).
+
+단 **표현력이 비대칭**이다: **(미션+태스크) ⊃ VDA5050**. 하나의 vda5050 Order 는 미션+태스크 조합으로 쪼개져
+표현되지만, 그 역 — Probe 미션+태스크를 VDA5050 이 **다 담지는 못한다**(표현력 부족). 그래서 dispatch 때
+Probe 미션 → VDA5050 투영에서 **Probe 고유 정보가 이미 손실**되고, 로봇은 그 **손실된 투영만** 든다.
+
+귀결: 로봇 보고로 재구성 = VDA5050 → Probe 방향(정보 보존)이라 **실행 코어(경로·액션·진행도)는 미션 단위로
+복구**되어 진행 중 물리 작업을 끝낼 수 있다. 그러나 **완전 충실도**(VDA5050 이 못 실은 Probe 고유 미션/태스크
++ 오더 래퍼)는 **FleetPersist(D1) 또는 상위**가 든다 — FleetPersist 가 필요한 이유는 *"로봇이 미션을 몰라서"가
+아니라 VDA5050 표현력 부족* 때문이다. 따라서 **S3(미션 재구성)** = 로봇 보고에 미션 진행도를 실어 실행 코어를
+되살리고, 그 나머지를 FleetPersist 가 채운다. `UpstreamResubmit` 아래서도 **미션의 실행 코어는 로봇에서 복구
+가능**하고, 잃는 것은 표현력 밖 정보와 오더 래퍼(상위 재발행이 맡는 부분)다.
+
+**표현력 비대칭 — 구조 실측 (#160).** 실제 구조체가 **(미션+태스크) ⊃ VDA5050** 을 확인한다:
+
+| Probe 개념 (`mission.rs`·`task.rs`) | VDA5050 (`types.rs`) | 담기나 |
+|---|---|---|
+| `Task.required_capabilities` (능력 기반 배정) | 개념 없음 (이미 특정 AGV 로 갔다) | ✗ |
+| `Task.depends_on` / `TaskDag` (**임의 의존 그래프**) | `Vda5050Node.sequence_id` **선형만** — fan-in/out 불가 | ✗ |
+| Order → Mission → Task **3계층** | `Vda5050Order` = nodes+edges **flat** | ✗ |
+| `MissionSpec.source` (원본 미션 JSON verbatim) | 자리 없음 | ✗ |
+| 오더 래퍼 (external_id·상위 정체) | `order_id` = task_id | ✗ |
+| `Task` 재할당 (`Failed→Assigned` 타 로봇) | fleet 결정, 프로토콜 밖 | ✗ |
+| 목적지·액션·진행도 | Node position · Action · `lastNodeId`/`actionStates` | ✔ |
+
+역방향(VDA5050 → Probe)은 정보 보존이다(노드→target · 액션→task_type/params · sequence→순서). 그리고 현재
+매퍼는 더 좁게 투영한다 — `task_spec_to_order`(`mapper.rs:22-87`)가 **태스크 1개 = vda5050 Order 1개**
+(`order_id=task_id`, 노드는 ORIGIN+목적지 2개)라 **태스크 간 DAG 의존·미션 그룹핑이 전선에서 이미 소실**된다.
+그러므로 로봇이 든 투영으로는 **실행 코어만** 복구되고, 위 표의 ✗ 항목은 FleetPersist/상위가 든다.
 
 ### D3 — 이 세션 범위 = ADR + tracer (Master #160)
 

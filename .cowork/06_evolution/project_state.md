@@ -63,10 +63,11 @@
   **S0 tracer(`bf90b00`)** = `FleetCore::reconcile_binding`(task→robot 재구성, **갭만 채우고 안 옮김**·idempotent).
   **S1+S2 배선(`2a9b05a`)** = `RobotStateUpdated.executing_task` carrier + `apply_state` 갭-only fold + **vda5050 매퍼 `orderId`→task 실매핑**(왕복 성립)
   + `RobotInput.reported_task`(두 틱 경로) + `begin_tick` 재구성 패스 → **tracer 가 이제 end-to-end 발화**. ⚠ **파급 16곳 아니라 1곳**(전부 `new()` 경유).
-  **S3+S4 seam(`5c54ac4`)** = ⚠ **전제 정정**(로봇 보고는 바인딩만·애그리거트 아님 → 진행 중 완전 복구는 FleetPersist reload→S1/S2 rebind)이라 S3·S4=한 seam:
-  `RecoveryPolicy{UpstreamResubmit 기본,FleetPersist}` + `PersistPort` + `FleetPersistSnapshot`(오더+미션+바인딩) + `restore`/`save_now`(매 틱) + `InMemoryPersist` 스텁(Master #160=포트 seam).
-  round-trip 테스트(오더·미션·바인딩 복구). 검증 fleet lib **185**·serve **228**·vda5050 44·clippy/fmt/workspace 0. ⚠ **UpstreamResubmit 진행 중 오더=설계상 fleet-복구 불가**.
-  다음 = S3b durable 어댑터(file/SQLite/Redis drop-in)+serve-bin restore 배선 · S5 실3프로세스(TASK-067).
+  **S3+S4 seam(`5c54ac4`)** = `RecoveryPolicy{UpstreamResubmit 기본,FleetPersist}` + `PersistPort` + `FleetPersistSnapshot`(오더+미션+바인딩) + `restore`/`save_now`(매 틱) + `InMemoryPersist` 스텁(Master #160=포트 seam).
+  round-trip 테스트. 검증 fleet lib **185**·serve **228**·vda5050 44·clippy/fmt/workspace 0.
+  ⚠ **전제 정정(Master #160, 구조 실측)**: 복원 단위는 오더 아니라 **미션**(로봇은 오더를 애초에 모르고 미션 진행도를 든다). 단 **(미션+태스크) ⊃ VDA5050**(능력·`depends_on` DAG·3계층·미션원본·오더래퍼가 전선에서 소실)이라
+  로봇 보고는 **실행 코어만** 복구, **완전 충실도는 FleetPersist/상위**(이유=VDA5050 표현력 부족, 로봇 무지 아님). ADR-051 §D2 에 구조 실측 표.
+  다음 = S3(미션 재구성=로봇 보고에 진행도 실어 실행 코어 복구) · S3b durable 어댑터(file/SQLite/Redis)+serve-bin restore · S5 실3프로세스(TASK-067).
   **〔A — order-sim 대조 뷰〕** #159 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`)를 화면이 읽는다.
   #159 가 낸 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`, snake_case 직렬화·개별 발행 state)를 화면이 읽는다.
   `deadline_exceeded` = **상설 7번째 대조 칸**(pending-idiom 이 예약했던 자리) · `orphaned` = **조건부 줄**(unreachable 관용구 — 청정 실행 0,
@@ -170,17 +171,19 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#161 우선 행동 = Master 지시 대기 — 후보 A 완료 · B(TASK-170) ADR+tracer 관통 (#160)**
+**#161 우선 행동 = Master 지시 대기 — A 완료 · B(TASK-170) S0~S4 관통 (#160)**
 
-#160 이 A(대조 뷰 프론트)와 B(TASK-170 재시작 복구)를 관통했다. B 는 ADR-051(Proposed)로 이음새를 굳히고
-`reconcile_binding` tracer 를 냈다 — **다음은 TASK-170 S1(배선)·S2(보고 계약)** 또는 후보 C·D 중 Master 지시.
-〔A 잔여〕 실 브라우저/E2E 실측 = 도커 게이트(TASK-067). 〔B 잔여〕 배선·보고계약(16곳)·정책토글·애그리거트
-재구성(실효 B2)·실 3프로세스 = TASK-170 S1~S5.
+#160 이 A(대조 뷰 프론트)와 B(TASK-170 재시작 복구 ADR-051 + S0~S4)를 관통했다. 다음은 TASK-170 잔여(S3·S3b·S5)
+또는 후보 C·D 중 Master 지시. 〔A 잔여〕 실 브라우저/E2E 실측 = 도커 게이트(TASK-067).
+
+⚠ **Master 이월 (#160) — VDA5050 논의 예정**: 세션 종료 후 Master 가 **VDA5050 에 관해 논의할 사항**이 있다고 했다.
+표현력 비대칭 실측(ADR-051 §D2 — (미션+태스크)⊃VDA5050 · 현재 매퍼 task-per-order 손실)이 배경일 가능성. **다음 세션
+브리핑에서 먼저 꺼낼 것**(carryover-trigger-watch).
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
 | ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
-| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 + **S0~S4 관통**(tracer→배선→복구정책·`PersistPort` seam+스텁). 전제 정정: 로봇 보고=바인딩만, 완전 복구=FleetPersist reload. 다음 = **S3b durable 어댑터**(file/SQLite/Redis drop-in)+serve-bin restore / S5 실3프로세스. Accepted = durable+실증 후 |
+| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 + **S0~S4 관통**(tracer→배선→복구정책·`PersistPort` seam+스텁). 정정된 모델: 복원 단위=미션 · 로봇은 VDA5050 투영(실행 코어)만 든다 · 완전 충실도=FleetPersist(∵표현력 부족). 다음 = **S3 미션 재구성**(로봇 보고에 진행도) · **S3b durable 어댑터**+serve-bin restore · S5 실3프로세스. Accepted = durable+실증 후 |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 
