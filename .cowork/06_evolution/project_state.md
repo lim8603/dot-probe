@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-21 (#159 — TASK-066 ③-a deadline tracer 백엔드 관통) |
+| 마지막 갱신일 | 2026-08-21 (#159 — TASK-066 ③ a+b: deadline tracer + 오더 알람 백엔드 관통) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-21_002.md (#159) · 직전 = session_2026-08-21_001.md (#158) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -55,7 +55,11 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #159 (2026-08-21) — TASK-066 ③-a (deadline tracer) 백엔드 관통 + 미푸시 21커밋 푸시.**
+- **현재: #159 (2026-08-21) — TASK-066 ③ (a: deadline tracer + b: 오더 알람) 백엔드 관통 + 미푸시 21커밋 푸시.**
+  **③-b (B20 첫 실발행자, [ADR-050](../03_design_artifacts/adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 실패·기한 초과가
+  `AlarmRaised` 이벤트로 관제 알람 칩에 뜬다(기한 초과=Danger·실패=Warning, `TaskFailed→Alarm` 선례). **결정: 오더 알람=이산
+  사실→이벤트 · 로봇 fault=상시 조건→`AlarmManager`**(수명이 달라 상시 store 는 로봇 fault 축 B20 의 것 — Master *"관제 자체에서만이니
+  이벤트로 충분"*). fleet lib **222** 그린. 아래는 ③-a.
   registry 드리프트 정정(② 는 사실 Done, ①로 적혀 있었다) → Master 결정 **③-a 먼저 + D1=기준정보→InitFleet**.
   **페이로드 기준정보의 최대 노출 시간을 넘긴 운반 주문을 `DeadlineExceeded` 로 종결** — solution `payloads.max_exposure_secs`
   (마이그 0037) → `PayloadDeadline` InitFleet 인계(TemplateRegistry 선례) → fleet `submit_order` 접수 시각+노출로 스탬프 →
@@ -138,7 +142,7 @@
 | ~~TASK-166~~ | ~~로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)~~ | Forge + Lux | **Done (#148·#150)** | 2026-08-10 (#150) | ✅ **①~④ 전부.** ④ 에서 **③ 의 로스터 확장을 되돌렸다**(시안이 칩+태그 **두 축**을 함께 세운다 — 접으면 「수동인데 작업 든 로봇」의 활동이 사라진다). 색은 **규격이 예약한 의미를 비켜 간 축**을 쓴다 → `docs/hmi/` 신설. ⚠ **모드의 실효 도래는 첫 실어댑터(B2)** — vda5050 어댑터를 어느 서버도 안 문다. 상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) §17 |
 | ~~TASK-161~~ | ~~주문 출처를 어댑터가 선언 (`MES`/`WMS`)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ `HostInterfacePort::system()`(기본값 없음) + `HostSystem` + 어휘 대문자(`as_wire`). **원장이 더 이상 거짓을 말하지 않는다.** 워크스페이스 108 스위트 그린 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) Done. 잔여 = **B11**(오더/미션 추가 다이얼로그 — 오더 축이 섰다 · 복수 라이브+검색 = IA-Q6 · 실시간 KPI · WebRTC = TASK-106) + **B37 맵 내부 시안 요소** |
-| **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | Forge | **In Progress — ③-a Done (#159)** | 2026-08-21 (#159) | ① Done · ② Done(도메인+뷰+모드B+ADR-043) · **③-a Done (#159, deadline tracer)** — 페이로드 기준정보 최대 노출 시간 → `DeadlineExceeded`(D1=기준정보→InitFleet). fleet lib 220·order-sim 56 그린. ⚠ DB 왕복·실 3프로세스 → TASK-067 · 대조 뷰 반영 → 프론트 · 잔여 = **③-b `OrderFailed→Alarm`(B20)** · **④ 재연결 동기화**. 상세 = [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md) |
+| **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | Forge | **In Progress — ③ Done (#159, a+b)** | 2026-08-21 (#159) | ① Done · ② Done · **③-a Done** — 최대 노출 시간 → `DeadlineExceeded`(D1=기준정보→InitFleet) · **③-b Done** — 오더 실패·기한 초과 → `AlarmRaised` 알람(Danger/Warning, [ADR-050](../03_design_artifacts/adrs/ADR-050_Order_Alarms_Are_Events.md) — 오더 알람=이벤트, `AlarmManager`는 로봇축 B20). fleet lib 222·order-sim 56 그린. ⚠ DB 왕복·실 3프로세스 → TASK-067 · 대조 뷰 반영 → 프론트 · **잔여 = ④ 재연결 동기화**. 상세 = [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md) |
 | **TASK-059** | **레이아웃 편집기 (CAD 임포트 · Zone/Route 편집)** | Lux | **In Progress** | 2026-07-25 (#107) | 059A · 059B-A · 059B-B tracer Done(#099·#100·#107). 잔여 슬라이스는 트리거 대기 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | Forge | **In Progress** | 2026-07-21 (#104) | ①~④ Done. **⑤ 분리 이월** — 첫 실어댑터 착수 전 |
 | ~~TASK-058E~~ | ~~솔루션 라이프사이클 뷰~~ | Lux + Forge | **Done (#092)** — ⚠ **#141 정정** | 2026-08-06 (#141) | **이 표에만 `Planned` 로 남아 있었다.** 원장(`task_registry.md`)은 `Done (#092, Sage Review 반영)` 이다 — #136 ⑨가 고친 것과 **같은 클래스**(활성 표에 완료 행이 남는 드리프트)의 잔존 1건. 다음 정리에서 이 행은 퇴장 |
@@ -153,20 +157,20 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#159 우선 행동 = Master 지시 대기 — TASK-066 ③-a 백엔드 관통 완성**
+**#159 우선 행동 = Master 지시 대기 — TASK-066 ③(a+b) 백엔드 관통 완성**
 
-#159 가 TASK-066 **③-a (deadline tracer)** 를 백엔드 전 계층으로 관통시켰다 — 페이로드 기준정보의 최대 노출
-시간을 넘긴 운반 주문이 `DeadlineExceeded` 로 종결되고 관제·상위(order-sim 대조)까지 흐른다. 다음은 Master 지시 대기.
+#159 가 TASK-066 **③-a(deadline tracer) + ③-b(오더 알람)** 를 백엔드 전 계층으로 관통시켰다 — 기한을 넘긴
+운반 주문이 `DeadlineExceeded` 로 종결되고, 오더 실패·기한 초과가 관제 알람 칩에 뜬다. 다음은 Master 지시 대기.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
-| **A** | **TASK-066 ③-b** — `OrderFailed → Alarm` (B20 첫 실발행자) | ⚠ B20 알람 계약 모양(`AlarmGrade`/`SafetyZone`·frame vs event) 먼저 결정 필요 |
-| **B** | **TASK-066 ④** — 재연결 동기화 (`InitFleet`, 복수 라이브) | 스트림 재연결은 이미 있음 |
-| **C** | **order-sim 대조 뷰** `deadline_exceeded` 반영 (union·Tally·라벨·분포) | ③-a 백엔드가 필드를 이미 낸다 |
+| **A** | **TASK-066 ④** — 재연결 동기화 (`InitFleet`, 복수 라이브) | 스트림 재연결은 이미 있음 |
+| **B** | **order-sim 대조 뷰** `deadline_exceeded` 반영 (union·Tally·라벨·분포) | ③-a 백엔드가 필드를 이미 낸다 |
+| **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 
-⚠ **TASK-066 ③-a DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트(④-c/④-d 와 같은 자리).
-fleet 코어 deadline 기계는 단위 220/56 그린으로 관통 검증됨.
+⚠ **TASK-066 ③ DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트(④-c/④-d 와 같은 자리).
+fleet 코어 deadline·알람 기계는 단위 222/56 그린으로 관통 검증됨(도커 뜨면 제가 직접 DB 왕복 실행 가능).
 
 **⚠ TASK-064 실 3서버 다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는
 Fleet+Solution+로봇 호스트 agent 3프로세스 왕복 + 인증서(실 mTLS)가 필요하다(④-c 신호·설치·loopback + ④-d 콘솔
