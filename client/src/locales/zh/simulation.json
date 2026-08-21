@@ -27,8 +27,10 @@
     "cancelled": "取消",
     "completed": "完成",
     "failed": "失败",
+    "deadline_exceeded": "超期",
     "inFlight": "进行中 {{count}} 条",
-    "unreachable": "未送达 {{count}} 条 — 请求未抵达，并非车队判定"
+    "unreachable": "未送达 {{count}} 条 — 请求未抵达，并非车队判定",
+    "orphaned": "孤立 {{count}} 条 — 车队重启时遗忘的进行中订单"
   },
   "schedules": {
     "title": "预约列表",
@@ -77,6 +79,8 @@
     "completed": "已完成",
     "partially_completed": "部分完成",
     "failed": "失败",
+    "deadline_exceeded": "超期",
+    "orphaned": "孤立（重启丢失）",
     "rejected": "已拒绝",
     "cancelled": "已取消",
     "refused": "被拒绝",

@@ -27,8 +27,10 @@
     "cancelled": "취소",
     "completed": "완료",
     "failed": "실패",
+    "deadline_exceeded": "기한 초과",
     "inFlight": "진행 중 {{count}}건",
-    "unreachable": "도달 실패 {{count}}건 — 플릿이 판정한 것이 아니라 요청이 닿지 않았습니다"
+    "unreachable": "도달 실패 {{count}}건 — 플릿이 판정한 것이 아니라 요청이 닿지 않았습니다",
+    "orphaned": "고아 {{count}}건 — 플릿이 재시작하며 잊은 진행 중 주문입니다"
   },
   "schedules": {
     "title": "예약 목록",
@@ -77,6 +79,8 @@
     "completed": "완료",
     "partially_completed": "부분 완료",
     "failed": "실패",
+    "deadline_exceeded": "기한 초과",
+    "orphaned": "고아 (재시작 소실)",
     "rejected": "거부됨",
     "cancelled": "취소됨",
     "refused": "거부됨",

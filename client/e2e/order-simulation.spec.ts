@@ -159,8 +159,10 @@ function snapshot() {
       completed: 7,
       partially_completed: 0,
       failed: 0,
+      deadline_exceeded: 2,
       rejected: 3,
       cancelled: 2,
+      orphaned: 1,
       by_reason: {
         fleet_not_ready: 0,
         duplicate_order: 0,
@@ -236,7 +238,7 @@ test('주문 시뮬 — 예약 목록이 합계·카운트다운·휴면 줄을 
   await expect(paused).toContainText('—');
 });
 
-test('주문 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 사유별로 갈린다', async ({ page }) => {
+test('주문 시뮬 — 대조 일곱 칸이 전부 실수치이고, 거부는 사유별로 갈린다', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
@@ -255,6 +257,14 @@ test('주문 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 �
     .first();
   await expect(failedCell).toBeVisible();
 
+  // 기한 초과는 실패와 **별개 칸**이다(③-a) — 미션이 실패한 게 아니라 운반물이
+  // 노출 창을 넘겼다. 두 칸이 갈려야 대조가 그 차이를 짚는다.
+  const deadlineCell = reconcile
+    .locator('div')
+    .filter({ hasText: new RegExp(`^${sim.reconcile.deadline_exceeded}2$`) })
+    .first();
+  await expect(deadlineCell).toBeVisible();
+
   // 사유별 분포 — 일어난 것만, 많은 순으로. 0 인 다섯 줄이 함께 서면 실제
   // 일어난 두 줄이 그 벽에 덮인다.
   await expect(reconcile.getByText(sim.reasons.title, { exact: true })).toBeVisible();
@@ -264,6 +274,9 @@ test('주문 시뮬 — 대조 여섯 칸이 전부 실수치이고, 거부는 �
 
   // 도달 실패는 거부와 다르다 — 아무도 판정하지 않았다.
   await expect(reconcile.getByText(/도달 실패 1건/)).toBeVisible();
+
+  // 고아는 상설 칸이 아니라 재시작 증상이다 — 0 이 아닐 때만 뜨는 줄로(④).
+  await expect(reconcile.getByText(/고아 1건/)).toBeVisible();
 });
 
 test('주문 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으로 말하지 않는다)', async ({ page }) => {

@@ -27,8 +27,10 @@
     "cancelled": "Cancelled",
     "completed": "Completed",
     "failed": "Failed",
+    "deadline_exceeded": "Deadline exceeded",
     "inFlight": "{{count}} in flight",
-    "unreachable": "{{count}} unreachable — the request never arrived; the fleet did not judge them"
+    "unreachable": "{{count}} unreachable — the request never arrived; the fleet did not judge them",
+    "orphaned": "{{count}} orphaned — in-flight orders the fleet forgot when it restarted"
   },
   "schedules": {
     "title": "Reservations",
@@ -77,6 +79,8 @@
     "completed": "Completed",
     "partially_completed": "Partially completed",
     "failed": "Failed",
+    "deadline_exceeded": "Deadline exceeded",
+    "orphaned": "Orphaned (lost to restart)",
     "rejected": "Rejected",
     "cancelled": "Cancelled",
     "refused": "Refused",

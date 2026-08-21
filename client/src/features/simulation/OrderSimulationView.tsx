@@ -21,7 +21,9 @@ import {
   DeleteOutline as DeleteIcon,
   EditOutlined as EditIcon,
   ErrorOutline as FailedIcon,
+  History as OrphanedIcon,
   HourglassEmpty as InFlightIcon,
+  Schedule as DeadlineIcon,
   WarningAmber as UnreachableIcon,
   DoDisturbOn as WithdrawIcon,
 } from '../../components/icons';
@@ -71,6 +73,7 @@ const RECONCILE_LABEL: Record<TallyCellKey, `simulation:reconcile.${TallyCellKey
   cancelled: 'simulation:reconcile.cancelled',
   completed: 'simulation:reconcile.completed',
   failed: 'simulation:reconcile.failed',
+  deadline_exceeded: 'simulation:reconcile.deadline_exceeded',
 };
 
 const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
@@ -79,6 +82,8 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
   completed: 'result.completed',
   partially_completed: 'result.partially_completed',
   failed: 'result.failed',
+  deadline_exceeded: 'result.deadline_exceeded',
+  orphaned: 'result.orphaned',
   rejected: 'result.rejected',
   cancelled: 'result.cancelled',
   refused: 'result.refused',
@@ -221,6 +226,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
   const { t } = useTranslation(['simulation', 'common']);
   const cells = tallyCells(snapshot.tally);
   const unreachable = snapshot.tally.unreachable;
+  const orphaned = snapshot.tally.orphaned;
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1.5 }}>
@@ -267,6 +273,14 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
         {unreachable > 0 && (
           <Typography sx={{ fontSize: 12, color: 'warning.main' }}>
             {t('simulation:reconcile.unreachable', { count: unreachable })}
+          </Typography>
+        )}
+        {/* 고아는 상설 칸이 아니다 — 청정 실행에서 0 이다가 플릿이 재시작하면
+            진행 중 전체만큼 점프한다. 그 점프가 곧 재시작의 증상이라, 늘 떠 있는
+            0 칸으로 두면 신호가 배경에 묻힌다(백엔드 `Tally::orphaned`). */}
+        {orphaned > 0 && (
+          <Typography sx={{ fontSize: 12, color: 'warning.main' }}>
+            {t('simulation:reconcile.orphaned', { count: orphaned })}
           </Typography>
         )}
         <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
@@ -647,6 +661,9 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
   const { t } = useTranslation('simulation');
   const tone = resultTone(outcome);
   const key = resultKey(outcome);
+  const state = outcome.kind === 'accepted' ? outcome.state : null;
+  // 기한 초과와 고아는 톤이 실패/취소와 겹쳐 아이콘이 없으면 서로 섞인다 —
+  // 시계(기한)와 이력(재시작으로 잃음)으로 갈라 색이 아닌 형태로도 읽히게 한다.
   const Icon =
     tone === 'success'
       ? CompletedIcon
@@ -654,9 +671,13 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
         ? RefusedIcon
         : outcome.kind === 'unreachable'
           ? UnreachableIcon
-          : tone === 'error'
-            ? FailedIcon
-            : InFlightIcon;
+          : state === 'deadline_exceeded'
+            ? DeadlineIcon
+            : state === 'orphaned'
+              ? OrphanedIcon
+              : tone === 'error'
+                ? FailedIcon
+                : InFlightIcon;
   // 사유는 **글로** 행에 붙인다 — 대조표의 "거부 N" 에서 이 줄로 내려왔을 때
   // 왜인지가 보여야 대조가 짚어 준다(툴팁은 마우스 없이는 안 열린다). 취소도
   // 마찬가지다: `진행 중 취소` 는 짐이 로봇 위에 있다는 뜻이라 다음 수가 다르다.

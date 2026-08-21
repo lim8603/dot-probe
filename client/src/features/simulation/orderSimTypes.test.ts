@@ -44,8 +44,10 @@ function tally(over: Partial<Tally> = {}): Tally {
     completed: 0,
     partially_completed: 0,
     failed: 0,
+    deadline_exceeded: 0,
     rejected: 0,
     cancelled: 0,
+    orphaned: 0,
     by_reason: {
       fleet_not_ready: 0,
       duplicate_order: 0,
@@ -65,17 +67,33 @@ describe('대조', () => {
   });
 
   /**
-   * ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를 계약에 넣었다 — 여섯 칸 전부 실수치이고
-   * `*`(계약 준비 중) 자리는 남지 않는다. 0 이면 그것은 이제 **진짜 0** 이다.
+   * ②-b1(ADR-034)이 `Rejected`·`Cancelled`, ③-a(TASK-066)가 `DeadlineExceeded` 를
+   * 계약에 넣었다 — 일곱 칸 전부 실수치이고 `*`(계약 준비 중) 자리는 남지 않는다.
+   * 0 이면 그것은 이제 **진짜 0** 이다.
    */
-  it('여섯 칸 모두 실데이터다 — 계약 부재 표기가 남아 있지 않다', () => {
+  it('일곱 칸 모두 실데이터다 — 계약 부재 표기가 남아 있지 않다', () => {
     const cells = tallyCells(
-      tally({ published: 12, accepted: 12, completed: 1, rejected: 2, cancelled: 1 }),
+      tally({
+        published: 12,
+        accepted: 12,
+        completed: 1,
+        rejected: 2,
+        cancelled: 1,
+        deadline_exceeded: 3,
+      }),
     );
+    expect(cells).toHaveLength(7);
     expect(cells.filter((c) => c.pending)).toEqual([]);
     expect(cells.find((c) => c.key === 'rejected')?.value).toBe(2);
     expect(cells.find((c) => c.key === 'cancelled')?.value).toBe(1);
+    expect(cells.find((c) => c.key === 'deadline_exceeded')?.value).toBe(3);
     expect(cells.find((c) => c.key === 'published')?.value).toBe(12);
+  });
+
+  /** 고아는 상설 칸이 아니다 — `unreachable` 처럼 0 이 아닐 때만 뜨는 줄이다. */
+  it('고아는 대조 칸에 없다 (조건부 줄로 뷰가 따로 그린다)', () => {
+    const cells = tallyCells(tally({ orphaned: 4 }));
+    expect(cells.find((c) => c.key === 'orphaned' as never)).toBeUndefined();
   });
 
   /** 거부·취소도 종결이다 — 진행 중에서 빠지지 않으면 영원히 안 끝나는 것으로 보인다. */
@@ -83,6 +101,16 @@ describe('대조', () => {
     expect(
       inFlight(tally({ accepted: 12, completed: 3, rejected: 2, cancelled: 1 })),
     ).toBe(6);
+  });
+
+  /**
+   * 기한 초과(③-a)와 고아(④)도 종결이다 — 백엔드 `Tally::in_flight` 와 같은 식으로
+   * 빼지 않으면 잃거나 만료된 주문이 영원히 진행 중으로 남는다.
+   */
+  it('기한 초과·고아는 진행 중에서 빠진다', () => {
+    expect(
+      inFlight(tally({ accepted: 10, completed: 2, deadline_exceeded: 3, orphaned: 4 })),
+    ).toBe(1);
   });
 });
 
@@ -122,16 +150,28 @@ describe('거부 사유별 분포', () => {
 });
 
 describe('결과 표기', () => {
+  const accepted = (state: OrderProgress): OrderOutcome => ({
+    kind: 'accepted',
+    order_id: 'o1',
+    state,
+  });
+
   /** 취소는 고장이 아니라 우리가 시킨 것이다 — 빨강이면 조사할 일처럼 읽힌다. */
   it('거부는 error, 취소는 warning', () => {
-    const accepted = (state: OrderProgress): OrderOutcome => ({
-      kind: 'accepted',
-      order_id: 'o1',
-      state,
-    });
     expect(resultTone(accepted('rejected'))).toBe('error');
     expect(resultTone(accepted('cancelled'))).toBe('warning');
     expect(resultKey(accepted('rejected'))).toBe('rejected');
+  });
+
+  /**
+   * 기한 초과는 운반물 과노출이라 실패 계열(error, ADR-050=Danger)이고, 고아는
+   * 재시작으로 잃은 것이라 고장이 아닌 warning 이다 — 취소와 같은 계열.
+   */
+  it('기한 초과는 error, 고아는 warning', () => {
+    expect(resultTone(accepted('deadline_exceeded'))).toBe('error');
+    expect(resultTone(accepted('orphaned'))).toBe('warning');
+    expect(resultKey(accepted('deadline_exceeded'))).toBe('deadline_exceeded');
+    expect(resultKey(accepted('orphaned'))).toBe('orphaned');
   });
 });
 
@@ -218,8 +258,10 @@ describe('지목형 취소 가능 여부', () => {
       'completed',
       'partially_completed',
       'failed',
+      'deadline_exceeded',
       'rejected',
       'cancelled',
+      'orphaned',
     ];
     for (const state of terminal) {
       expect(isWithdrawable({ kind: 'accepted', order_id: 'o1', state })).toBe(false);

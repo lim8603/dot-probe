@@ -45,7 +45,20 @@ export type OrderProgress =
   | 'partially_completed'
   | 'failed'
   | 'rejected'
-  | 'cancelled';
+  | 'cancelled'
+  /**
+   * 운반물이 최대 노출 시간을 넘겨 종결(TASK-066 ③-a). `failed` 와 **별개** —
+   * 미션이 실패한 게 아니라 노출 기한이 끝났다(운영 의미가 다르고 알람 등급도
+   * 갈린다, ADR-050 = Danger).
+   */
+  | 'deadline_exceeded'
+  /**
+   * 플릿이 재시작하며 이 주문을 잊었다(TASK-066 ④). 플릿이 *보고*하는 상태가
+   * 아니라 — 더 이상 들고 있지 않은 주문을 보고할 수 없다 — order-sim 이
+   * 재접속 때 플릿 정체성 변화를 보고 추론한다. 잃은 주문이 영원히 진행 중으로
+   * 남지 않게 하고, 대조가 "이건 재시작으로 잃었다"를 정직히 드러내는 자리.
+   */
+  | 'orphaned';
 
 /**
  * 플릿이 주문을 거부한 사유 7종(ADR-034).
@@ -108,8 +121,16 @@ export interface Tally {
   completed: number;
   partially_completed: number;
   failed: number;
+  /** 운반물이 노출 기한을 넘겨 종결(TASK-066 ③-a). `failed` 와 별개로 센다. */
+  deadline_exceeded: number;
   rejected: number;
   cancelled: number;
+  /**
+   * 플릿 재시작으로 잊혀 재접속 때 정리된 주문(TASK-066 ④). 청정 실행에서는
+   * 0 을 유지하다 플릿이 튕기면 진행 중 전체만큼 점프하는 — 재시작의 눈에 보이는
+   * 증상이다.
+   */
+  orphaned: number;
   by_reason: RejectionTally;
 }
 
@@ -165,8 +186,10 @@ export function inFlight(tally: Tally): number {
       tally.completed -
       tally.partially_completed -
       tally.failed -
+      tally.deadline_exceeded -
       tally.rejected -
-      tally.cancelled,
+      tally.cancelled -
+      tally.orphaned,
   );
 }
 
@@ -265,13 +288,17 @@ export function resultTone(
   switch (outcome.state) {
     case 'completed':
       return 'success';
+    // 기한 초과는 운반물이 노출 창을 넘겼을 수 있어 일반 실패보다 급하다
+    // (ADR-050 = Danger) — 색으로도 실패·거부와 같은 error 계열에 둔다.
     case 'failed':
     case 'rejected':
+    case 'deadline_exceeded':
       return 'error';
+    // 취소는 **우리가 시킨 것**, 고아는 **재시작으로 잃은 것** — 둘 다 로봇/미션의
+    // 고장이 아니라, 빨강으로 칠하면 조사할 일처럼 읽힌다(부분 완료와 같은 계열).
     case 'partially_completed':
     case 'cancelled':
-      // 취소는 고장이 아니라 **우리가 시킨 것**이다 — 빨강으로 칠하면 조사할
-      // 일처럼 읽힌다.
+    case 'orphaned':
       return 'warning';
     default:
       return 'info';
@@ -285,7 +312,8 @@ export type TallyCellKey =
   | 'rejected'
   | 'cancelled'
   | 'completed'
-  | 'failed';
+  | 'failed'
+  | 'deadline_exceeded';
 
 export interface TallyCell {
   key: TallyCellKey;
@@ -294,11 +322,15 @@ export interface TallyCell {
 }
 
 /**
- * 대조 6칸.
+ * 대조 7칸.
  *
- * 여섯 칸 전부 실데이터다 — ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를 계약에
- * 넣으면서 `*`(계약 준비 중) 두 자리가 사라졌다. `pending` 관용구는 남겨 둔다:
- * 다음 칸(기한 초과 등)이 같은 자리를 쓴다.
+ * 일곱 칸 전부 실데이터다 — ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를,
+ * ③-a(TASK-066)가 `DeadlineExceeded` 를 계약에 넣으면서 `*`(계약 준비 중) 자리가
+ * 전부 실수치가 됐다. `pending` 관용구는 구조로 남겨 둔다: 다음에 상설 칸이 될
+ * 카운터가 계약보다 화면에 먼저 서야 할 때 이 자리를 쓴다.
+ *
+ * `orphaned` 는 여기 없다 — 상설 칸이 아니라 재시작 증상이라(청정 실행에서 0)
+ * `unreachable` 처럼 0 이 아닐 때만 뜨는 줄로 뷰가 따로 그린다.
  */
 export function tallyCells(tally: Tally): TallyCell[] {
   return [
@@ -308,5 +340,6 @@ export function tallyCells(tally: Tally): TallyCell[] {
     { key: 'cancelled', value: tally.cancelled },
     { key: 'completed', value: tally.completed },
     { key: 'failed', value: tally.failed },
+    { key: 'deadline_exceeded', value: tally.deadline_exceeded },
   ];
 }
