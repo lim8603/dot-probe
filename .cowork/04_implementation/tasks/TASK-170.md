@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress** — ADR-051 + S0·S1·S2 (#160) |
+| 상태 | **In Progress** — ADR-051 + S0·S1·S2·S3·S4 (#160) · 잔여 = S3b durable 어댑터 · S5 실3프로세스 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -50,10 +50,17 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   **갭일 때만** 채움(이벤트-known 안 덮음·누락으로 안 지움). **vda5050 매퍼가 `state.orderId`→task uuid 실매핑**
   (배차가 `order_id=task_id.to_string()` 세우므로 왕복 성립 · 빈값/비-uuid→None). 테스트 = fold 3케이스 + orderId 왕복 3케이스.
   ⚠ **재시작 후 full 복구는 S3 대기** — core 가 비면 미션이 없어 `begin_tick` 가드가 막는다(재접속·미션 보존 시엔 지금 발화).
-- [ ] **S3 — 애그리거트 재구성.** 재시작 후 core 는 완전히 비므로 바인딩만으론 부족 — 로봇 보고(vda5050 state)에서
-  오더/미션을 재구성. ⚠ **실효는 실어댑터 B2 에 묶임.**
-- [ ] **S4 — D1 정책 토글.** `UpstreamResubmit`↔`FleetPersist` 관제 설정 + `FleetPersist` 의 durable 기반
-  (WAL/SQLite/Redis 미정) + 크래시 일관성.
+- [x] **S3+S4 — 복구 정책 + 영속 seam (#160, `5c54ac4`).** ⚠ **전제 정정**: 로봇 보고는 **바인딩(task id)만** 주고
+  **오더 애그리거트(origin·dest·payload)는 로봇이 모른다** → 진행 중 오더 **완전 복구 = 영속(FleetPersist) 일**이지
+  로봇-보고 일이 아니다. 그래서 S3("로봇으로 재구성")은 실은 "**store 에서 reload → S1/S2 rebind**"이고, S3·S4 는
+  **한 seam**이다. 구현(Master #160 = 포트 seam + 인메모리 스텁): `RecoveryPolicy{UpstreamResubmit(기본·무상태),
+  FleetPersist}` + `PersistPort`(save/load) + `FleetPersistSnapshot`(오더+미션+바인딩 · **기준정보는 제외** —
+  InitFleet/SyncFleet 로 돌아옴) + `FleetCore::with_persistence`/`restore`(startup)/`save_now`(매 틱 끝) +
+  `InMemoryPersist` 스텁(`Arc<Mutex>` 공유, 프로세스 내 rebuild 는 견디나 실 재시작은 아님). 테스트 = ledger
+  round-trip(오더·미션·바인딩 복구) + UpstreamResubmit 무저장. 검증 fleet lib **185**·serve **228**·clippy/fmt/workspace 0.
+- [ ] **S3b — durable 어댑터.** 실 재시작을 견디는 store(file/SQLite/Redis) 를 `PersistPort` 뒤에 drop-in. 스텁은
+  프로세스와 함께 죽으므로 실 복구는 이게 있어야 성립. + `restore()` 를 serve-bin startup 에 배선. ⚠ **UpstreamResubmit
+  에서 진행 중 오더는 설계상 fleet-복구 불가**(로봇이 물리 작업 완료·상위가 큐만 재발행) — 갭 아니라 결정.
 - [ ] **S5 — host 재조정 + 실 3프로세스 실기동** (TASK-067 도커 게이트).
 
 ## 이월 / 유의

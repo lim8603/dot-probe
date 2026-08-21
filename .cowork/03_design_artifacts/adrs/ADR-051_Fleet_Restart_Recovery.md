@@ -14,8 +14,10 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 재-바인딩** · D3 = ADR + tracer. **S0·S1·S2 착지(#160)**: `reconcile_binding` primitive → 보고 계약
 (`RobotStateUpdated.executing_task`, **파급은 예상한 16곳이 아니라 1곳** — 모든 사이트가 `new()` 경유) →
 배선(`RobotInput.reported_task` 두 틱 경로 + `begin_tick` 재구성) → **vda5050 매퍼가 `orderId`→task uuid 를
-실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). tracer 가 이제 end-to-end 발화한다. **Accepted 승격**
-= 재시작 full 복구(S3 애그리거트 재구성) + 실 3프로세스 실증(B2/TASK-067) 후.
+실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). **S3+S4 착지(#160)**: `RecoveryPolicy` +
+`PersistPort` seam + `InMemoryPersist` 스텁 + `restore`/`save_now` 배선. ⚠ **착수 실사가 D2 의 범위를 정정**
+(아래 D2) — 로봇 보고는 **바인딩만** 주고 애그리거트는 안 준다 → 진행 중 오더 완전 복구는 **FleetPersist(D1) 일**이다.
+**Accepted 승격** = durable 어댑터(S3b) + 실 3프로세스 실증(B2/TASK-067) 후.
 
 ## 날짜
 2026-08-21
@@ -88,6 +90,13 @@ tracer 이후**(무영속 우선을 권고하되 Master 확정).
 시작한 로봇은 `TaskStarted` 를 다시 내지 않으므로, **보고 state(`RobotStateUpdated`)가 실행 중 id 를 담아야**
 재접속 스냅샷만으로 재-바인딩된다(vda5050 `state.orderId`/`actionState` 가 자연 왕복 지점). 이것이 이 ADR 의
 계약 확장이고, tracer 가 증명한다.
+
+⚠ **범위 정정 (S3+S4 착수 실사, #160)**: 로봇 보고는 **바인딩(task id)만** 되살린다 — origin·destination·payload
+같은 **오더 애그리거트 내용은 로봇이 애초에 모른다**. 그래서 D2 는 애그리거트가 **이미 있을 때**(재접속, 또는
+FleetPersist reload) 바인딩을 잇는 것이지, **로봇만으로 오더를 빚어내는 것이 아니다**. 진행 중 오더의 **완전 복구는
+D1 의 FleetPersist 일**이고(reload → D2 rebind), `UpstreamResubmit` 아래서는 진행 중 오더가 **설계상 fleet-복구
+불가**다(로봇이 물리 작업을 마치고, 상위는 큐 오더만 재발행한다). 즉 S3("애그리거트 재구성")은 별도 기전이 아니라
+**D1 FleetPersist 의 reload 경로**로 실현된다.
 
 ### D3 — 이 세션 범위 = ADR + tracer (Master #160)
 
