@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 (AGT-001~009 · BR-AGT-01~03) |
 | 담당 | Forge |
-| 상태 | **In Progress — ①②③ Done · ④ 오더 축 In Progress.** ④-a `OrderIntent` 4변형 포트 계약 (#151) · ④-b-① 작업양식 펼치기 엔드투엔드 (#153) · **④-b-②a 배차 전 로봇 핀 기계 + `Move.robot` 소비처 (#154)** — intake 에서 지목 로봇을 미션 생성 즉시 `mission_robot` 선-바인딩, 배정 코드 무변경, `UnknownRobot` 거부 · 다음 = **④-b-②b** `service_point` + SoftwareUpdate 최근접 핀 이동. ④ 상세·기록 = [design_decisions_sw_update_order.md §5·§6](../../03_design_artifacts/design_decisions_sw_update_order.md) |
+| 상태 | **Done (#157) — ①②③ (#142·#143·#144) · ④ 전부(a·b·c·d).** ④-a `OrderIntent` 4변형 포트 계약 (#151) · ④-b-① 작업양식 펼치기 (#153) · ④-b-②a 배차 전 로봇 핀 (#154) · ④-b-②b `service_point` 최근접 핀 이동 (#155) · ④-c 준비 신호→설치 트리거→완료 loopback + 전송 mTLS (#155·#156) · **④-d 콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 (#157)** — 주문 하나가 사람 손에서 나 로봇을 업데이트하고 되돌린다(실 브라우저 E2E 6/6). ④ 상세 = [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_decisions_sw_update_order.md) · 이월 라우팅 = 아래 **§종결 (#158)**. ⚠ 실 3서버 왕복+실 mTLS 실기동은 **TASK-067** 로 이관 |
 | 의존 | TASK-002, TASK-014, TASK-100, **TASK-159 Done** · 실질 선행 = **TASK-149**(서명 발급) |
 | 근거 문서 | **ADR-048**(두 채널·두 국면·대리인) · **ADR-047**(발견·빌드 서명 키) · **ADR-046**(3층·권한 rung) · ADR-041(TLS·mTLS) · INT-006 |
 
@@ -137,7 +137,10 @@ tonic · mDNS · 프로세스 기동만 feature 뒤로 간다(`servers/order-sim
 | **②-b** | ✅ **Done (#143)** — 헬스 축. `health.rs` 집약 · `AgentReportingService` · **Solution 인바운드 gRPC**(47420, 별도 포트) · **한 틱이 두 방향** | agent 헬스가 Solution 원장에 흐른다. **4프로세스 실기동에서 `Unreachable` → `Running` 이 원장에 반영됐다** |
 | **③-a** | ✅ **Done (#144)** — 전송 국면. `ReleaseDeliveryService`(Solution) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package`** | **서명된 릴리즈를 CLI 로 만들어** 올리고, agent 가 당겨 받아 해시·서명이 맞을 때만 `Staged` 가 된다. **남의 키로 서명된 것은 거절되고 조각도 안 남는다**(실기동 양성 대조) |
 | **③-b** | ✅ **Done (#144)** — 설치 국면. `manifest.rs`(아티팩트 안의 매니페스트) · `install.rs`(상태 기계 + 롤백) · `peers/book.rs` · 마이그레이션 0030(TASK-065 결속) | **실기동 관통** — 서명된 zip → 압축 해제 → 기동 → `Alive` → 포인터 이동. 업데이트가 **도는 프로세스에 안전을 묻고** 갈아 끼운다. 실패하면 **스스로 되돌아간다**(실기동에서 실제로 한 번 발생) |
-| **④** | **오더 축 결선** — Fleet 안전 판정 · 배차 보류 · `Fleet→Solution` | 주문 하나로 여러 대가 순차 업데이트된다 |
+| **④-a** | ✅ **Done (#151)** — `OrderIntent` 4변형 포트 계약(이동 주문 접수) | 포트가 4변형을 받는다 |
+| **④-b** | ✅ **Done (#153·#154·#155)** — 작업양식 펼치기(①) + 배차 전 로봇 핀(②a) + `service_point` 최근접 핀 이동(②b) | SW 업데이트 주문이 로봇마다 최근접 service_point 로 핀된 주차·hold 미션(Order:Mission 1:N)으로 펴진다 |
+| **④-c** | ✅ **Done (#155·#156)** — Fleet→Solution 준비 신호(①) + 신호→설치 트리거(②a) + 완료 loopback(③) + 전송 mTLS(②b) | 신호가 설치를 걸고, 설치 완료가 미션을 닫아 로봇이 복귀한다. **④ 백엔드 축 관통** |
+| **④-d** | ✅ **Done (#157)** — 콘솔 [+ 주문 추가] SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지(`OrderSource::Console` · `ws_router` TLS 상속 · admit 동기) | 콘솔이 SW 업데이트 주문을 낸다. **실 브라우저 E2E 6/6**(Chromium) |
 
 **순서 근거** — ②가 없으면 ③의 안전 질의가 갈 곳이 없고, ④는 **TASK-166**(모드 축 분리)이
 서야 안전 판정이 참이 된다(지금은 `ManualControl` 이 `Nominal` 이라 수동 키 로봇에 배차된다).
@@ -511,6 +514,48 @@ stateDiagram-v2
 **순서 근거** — ③-b 의 첫 동작이 *"받아 둔 것을 푼다"* 라 ③-a 없이 설 자리가 없다.
 그리고 ③-a 는 **로봇을 세우지 않는 국면**이라 실패해도 현장이 안 멈춘다 — 먼저 세워
 두면 ③-b 의 실기동이 안전한 상태에서 시작된다.
+
+---
+
+## 슬라이스 ④ 실행 기록 (#151~#157) — 오더 축
+
+> **상세는 [design_decisions_sw_update_order.md §5~§11](../../03_design_artifacts/design_decisions_sw_update_order.md)**
+> 과 각 세션 로그가 든다. 여기는 재개 핵심만 — registry 셀도 같은 서사를 든다(SSOT).
+
+| 슬라이스 | 세션 | 무엇 | 상세 |
+|---|---|---|---|
+| ④-a | #151 | `OrderIntent` 4변형 포트 계약 — 이동 주문 접수 | 설계 §5 |
+| ④-b-① | #153 | 작업양식 펼치기 엔드투엔드 — InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 | 설계 §5 · 세션 #153 |
+| ④-b-②a | #154 | 배차 전 로봇 핀 — intake 에서 지목 로봇을 미션 생성 즉시 `mission_robot` 선-바인딩 · `Move.robot` 소비처 · `UnknownRobot` · 배정 코드 무변경 | 설계 §6 · 세션 #154 |
+| ④-b-②b | #155 | `service_point` 최근접 핀 이동 — `RouteNode += service_point` + `nearest_service_point`(그래프 거리) · 주차·hold 미션 · 전선 노출(`OrderKind += SOFTWARE_UPDATE`) · `NoServicePoint` | 설계 §6 · 세션 #155 |
+| ④-c-① | #155 | Fleet→Solution 준비 신호(새 방향) — `fleet_signal.proto` · Solution 전용 포트 47421 · 코어가 hold 배차 시 신호 방출 · 마이그레이션 0035 | ADR-048 §B-2 · 세션 #155 |
+| ④-c-②a | #156 | 신호→설치 트리거 — `sw_update_installer` 워커 · 해소 4단 · `stage_and_install` 추출(#146) · 마이그레이션 0036 · `SAFETY_BASIS_FLEET_PREPARED` | 설계 §8 · 세션 #156 |
+| ④-c-③ | #156 | 완료 loopback — 설치 `installed` → `SoftwareUpdateInstalled`(기존 FleetService 재사용) → `complete_software_update` → hold 해제 → 로봇 복귀 | 설계 §9 · 세션 #156 |
+| ④-c-②b | #156 | 전송 mTLS — 스킴 결정을 `probe_tls::grpc::endpoint_for` 한 곳으로 · 하드코딩 `http://` 4곳 교체 | 설계 §10 · 세션 #156 |
+| ④-d | #157 | 콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 — `OrderSource::Console`(B27) · `ws_router` TLS 상속(ADR-041) · admit 동기 · `process_order` 추출로 host-drain 과 한 벌(#146) · 실 브라우저 E2E 6/6 | 설계 §11 · **ADR-049** · 세션 #157 |
+
+**④ 관통 서사** — 주문 하나가 **사람 손에서 나(④-d 콘솔) → 로봇마다 최근접 정비지점 주차·hold(④-b)
+→ 준비되면 그 호스트 agent 에 설치(④-c) → 완료가 미션을 닫아 로봇 복귀(④-c-③).** B33 「관제 수동
+발행」이 **ADR-049** 로 첫 실물이 됐다(`OrderSource::Console`).
+
+---
+
+## 종결 (#158) — 이월 라우팅
+
+**TASK-064 Done (#157).** ①②③ · ④ 전부(a·b·c·d). 남은 것은 이 TASK 안에서 더 할 게 아니라 각
+소유처로 넘어간다 — Done 태스크에 ⚠ 로만 매달아 두지 않는다(메모리 `dismissed-items-must-be-closed`·
+`carryover-trigger-watch-is-ai-duty`).
+
+| 이월 | 성격 | 소유처 |
+|---|---|---|
+| 실 3서버 다중프로세스 실기동(로봇 실제 왕복 + 실 mTLS 핸드셰이크 + 인증서) | 통합 검증 — ④-c/④-d·②-b/③ 공통 게이트(E2E 는 지금 Fleet WS·releases 를 mock) | **TASK-067** (Agent/HostSim E2E) |
+| mDNS 크로스 OS 미확인(①-b, Windows 만 확인) · `.github/` server-edges 에 `probe-agent-server` 등재(②-a) 검증 | CI/크로스 OS 검증 | **9/1 CI 리셋 후 첫 푸시 최우선** — TASK-067 에 병기 |
+| OrderDialog 나머지 3탭(운반·이동·작업양식) 주문 폼 · per-robot 거부 상세 | 관제 오더 UI | **TASK-060 B11** (오더/미션 추가 다이얼로그) |
+| 이름 3곳 일치(원장·매니페스트·구현체 자기확인) · 설치 시점 이름 검사(③-b) | 매니페스트 수용 정책 | **TASK-150** |
+| `muster_point`(집결지) | ④-b 주차·hold 설계 후속 | 도래 시 신규 슬라이스 |
+
+⚠ **`peer_port=0` · `download_url` 계약 조각**은 결함이 아니라 대기 중 선언(메모리
+`contract-fragments-over-notes` · `intentional-declarations-are-not-drift`).
 
 ---
 
