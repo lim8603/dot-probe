@@ -88,18 +88,7 @@
   체크목록+시리얼 직접입력 · 거부는 제출 시 서버 판정(누락·없는 시리얼은 화면이 먼저, 정비지점없음은 서버). **검증**:
   fleet 165/207 · vitest 211 · vite build · clippy/fmt 0 · **실 브라우저 E2E 6/6**(Chromium). ⚠ 실 3서버 왕복·mTLS·
   per-robot 거부 이월. 다음 = TASK-169 또는 TASK-160 슬라이스2. 상세 = [세션로그 #157](../members/lim8603/workspace/session_logs/session_2026-08-14_003.md) · [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md).
-- **#156 (2026-08-14) — TASK-064 ④-c-②-a + ④-c-③ Done (신호→설치 + 완료 loopback).**
-  〔②-a〕 Solution 워커 `sw_update_installer` 가 Fleet 준비 신호를 집어 그 로봇 호스트 agent 에 Stage+Install
-  (`FleetPrepared`)을 건다. 해소 4단 · 설치 기계 `sw_operations` 에서 추출·재사용(#146) · 마이그레이션 0036.
-  〔③〕 설치 `installed` → `report_software_update_installed` → **기존 FleetService**(⚠ **실사 정정** — 전용 포트가
-  아니라, Solution 이 이미 InitFleet 로 부르는 채널) `SoftwareUpdateInstalled` → Fleet `complete_software_update`
-  가 미션 source(serial+release)로 dispatched hold task 를 찾아 완료 → `finish_tick` 미션 닫힘 → 핀 해제 →
-  **로봇 복귀**. best-effort 발신. Master: ②-a 만 → 이어 ③ 한 슬라이스. 〔②-b〕 **전송 mTLS** — 스킴 결정을
-  `probe_tls::grpc::endpoint_for` 한 곳에 모아 하드코딩 `http://` 4곳(agent 붙기·발견 2·신호) 교체. ⚠ 실사:
-  loopback 은 기존 채널 재사용이라 **이미 경화됨**, 서버 쪽도 이미 mTLS 서빙 — 클라 스킴만 어긋나 있었다.
-  **⇒ ④ 백엔드 축 관통 완성**(남은 건 ④-d 콘솔 다이얼로그, 시안 대기). **도커 기동 → 실 DB + Fleet 코어 단위 +
-  probe-tls 스킴**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. ⚠ 실제 mTLS·다중프로세스 실기동 미실시.
-  다음 = ④-d 또는 TASK-169. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9·§10](../03_design_artifacts/design_decisions_sw_update_order.md).
+- **#156 (원문 = [state_archive.md](state_archive.md) `#159 마무리 하베스트 이관분`, R1 — 최근 3세션 = #159·#158·#157)** — TASK-064 ④-c-②-a(신호→설치) + ④-c-③(완료 loopback) + ②-b(전송 mTLS) → ④ 백엔드 축 관통. 실사가 두 번 계획 정정(③ 전용 포트→기존 채널 · ②-b loopback 이미 경화).
 - **#155 (원문 = [state_archive.md](state_archive.md) `#158 마무리 하베스트 이관분`, R1 — 최근 3세션 = #158·#157·#156)** — TASK-064 ④-b-②b 주차·hold(service_point 최근접 핀·Order:Mission 1:N) + ④-c-① Fleet→Solution 준비 신호(전용 포트 47421·tracer).
 - **#154 (원문 = [state_archive.md](state_archive.md) `#157 마무리 하베스트 이관분`, R1 — 최근 3세션 = #157·#156·#155)** — TASK-064 ④-b-②a 배차 전 로봇 핀 + `Move.robot` 소비처(미션 서는 즉시 선-바인딩·배정 코드 무변경·`UnknownRobot`).
 - **#153 (원문 = [state_archive.md](state_archive.md) `#156 마무리 하베스트 이관분`, R1)** — TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드(InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 · 신규 13, 전 게이트 그린).
@@ -147,7 +136,7 @@
 | ~~TASK-166~~ | ~~로봇 상태 축 분리 (모드=물리 키 / 활동 / 이상)~~ | Forge + Lux | **Done (#148·#150)** | 2026-08-10 (#150) | ✅ **①~④ 전부.** ④ 에서 **③ 의 로스터 확장을 되돌렸다**(시안이 칩+태그 **두 축**을 함께 세운다 — 접으면 「수동인데 작업 든 로봇」의 활동이 사라진다). 색은 **규격이 예약한 의미를 비켜 간 축**을 쓴다 → `docs/hmi/` 신설. ⚠ **모드의 실효 도래는 첫 실어댑터(B2)** — vda5050 어댑터를 어느 서버도 안 문다. 상세 = [tasks/TASK-166.md](../04_implementation/tasks/TASK-166.md) §17 |
 | ~~TASK-161~~ | ~~주문 출처를 어댑터가 선언 (`MES`/`WMS`)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ `HostInterfacePort::system()`(기본값 없음) + `HostSystem` + 어휘 대문자(`as_wire`). **원장이 더 이상 거짓을 말하지 않는다.** 워크스페이스 108 스위트 그린 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) Done. 잔여 = **B11**(오더/미션 추가 다이얼로그 — 오더 축이 섰다 · 복수 라이브+검색 = IA-Q6 · 실시간 KPI · WebRTC = TASK-106) + **B37 맵 내부 시안 요소** |
-| **TASK-066** | **servers/order-sim (오더 시뮬레이션)** | Forge | **In Progress — ①②③④(tracer) 관통 (#159)** | 2026-08-21 (#159) | ① Done · ② Done · **③ Done** (a: `DeadlineExceeded` · b: `AlarmRaised` 알람 [ADR-050]) · **④ 관측 tracer Done** — 플릿 재시작 생존: `fleet-epoch` 응답 헤더 + order-sim 고아 정리(`orphan_pending`→`Orphaned`). fleet lib 223·order-sim 58 그린. ⚠ **이월**: ④ 지속·로봇복구(ADR 후보)·재커미션 · DB 왕복→TASK-067 · 대조 뷰 반영→프론트 · 복수 라이브→TASK-060. 상세 = [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md) |
+| ~~**TASK-066**~~ | ~~servers/order-sim (오더 시뮬레이션)~~ | Forge | **Done (#159) — 종결·이월 라우팅** | 2026-08-21 (#159) | ✅ **①②③(a+b)④(관측 tracer) 전부 관통 → 종결 (#159).** 계획 4슬라이스 전부 자기 몫 관통(반쯤 버려진 것 없음). 이월 라우팅: ④ 지속·로봇복구·재커미션 → **TASK-170 신설**(ADR 후보) · DB 왕복+실 3프로세스 → TASK-067 · 대조 뷰 반영 → 프론트(도래 시) · 실패 페이로드 위치 → TASK-169 · 상시 알람 패널 → 로봇 fault 축 B20 · 복수 라이브 → TASK-060. fleet lib 223·order-sim 58 그린. R2 churn-금지(방금 완료·맥락 영향)로 유지, 다음 정리에서 퇴장. 상세 = [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md) · [ADR-050](../03_design_artifacts/adrs/ADR-050_Order_Alarms_Are_Events.md) |
 | **TASK-059** | **레이아웃 편집기 (CAD 임포트 · Zone/Route 편집)** | Lux | **In Progress** | 2026-07-25 (#107) | 059A · 059B-A · 059B-B tracer Done(#099·#100·#107). 잔여 슬라이스는 트리거 대기 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | Forge | **In Progress** | 2026-07-21 (#104) | ①~④ Done. **⑤ 분리 이월** — 첫 실어댑터 착수 전 |
 | ~~TASK-058E~~ | ~~솔루션 라이프사이클 뷰~~ | Lux + Forge | **Done (#092)** — ⚠ **#141 정정** | 2026-08-06 (#141) | **이 표에만 `Planned` 로 남아 있었다.** 원장(`task_registry.md`)은 `Done (#092, Sage Review 반영)` 이다 — #136 ⑨가 고친 것과 **같은 클래스**(활성 표에 완료 행이 남는 드리프트)의 잔존 1건. 다음 정리에서 이 행은 퇴장 |
@@ -162,20 +151,20 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#159 우선 행동 = Master 지시 대기 — TASK-066 ①②③④(관측 tracer) 관통 완성**
+**#160 우선 행동 = Master 지시 대기 — TASK-066 종결 완료 (#159)**
 
-#159 가 TASK-066 **③(deadline+알람) + ④(관측 tracer)** 를 백엔드로 관통시켰다 — 원래 4슬라이스가 전부 자기 몫을
-관통했고, 남은 건 후속(지속 ADR·재커미션·프론트·DB gate)이다. 다음은 Master 지시 대기.
+#159 가 TASK-066 **③(deadline+알람) + ④(관측 tracer)** 를 관통시켜 계획 4슬라이스를 전부 닫고 **TASK-066 을 종결**했다
+(이월은 소유 Task 로 라우팅). 다음은 Master 지시 대기.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
-| **A** | **order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영 (union·Tally·라벨·분포) | 백엔드가 필드를 이미 낸다 · 프론트 슬라이스 |
-| **B** | **TASK-066 ④ 지속·복구** — 최소 영속 + 로봇 state 기반 오더 복구 | ⚠ **ADR 후보**("Fleet 은 어디까지 기억하고 로봇에게 되묻는가") |
+| **A** | **order-sim 대조 뷰** — `deadline_exceeded`·`orphaned`·알람 반영 (union·Tally·라벨·분포) | 백엔드가 필드를 이미 낸다 · 프론트 슬라이스 |
+| **B** | **TASK-170** — Fleet 재시작 영속·복구 + 재커미션 (TASK-066 ④ 후속) | ⚠ **핵심이 ADR 후보**("Fleet 은 어디까지 기억하고 로봇에게 되묻는가") |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 
-⚠ **TASK-066 ③ DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트(④-c/④-d 와 같은 자리).
-백엔드 기계는 단위 223/58 그린으로 관통 검증됨(도커 뜨면 제가 직접 DB 왕복 실행 가능).
+⚠ **TASK-066 ③·④ DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트.
+백엔드 기계는 단위 223/58 그린으로 관통 검증됨(도커 뜨면 AI 가 직접 DB 왕복 실행 가능).
 
 **⚠ TASK-064 실 3서버 다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는
 Fleet+Solution+로봇 호스트 agent 3프로세스 왕복 + 인증서(실 mTLS)가 필요하다(④-c 신호·설치·loopback + ④-d 콘솔

@@ -2634,3 +2634,28 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### my_state 최근 결정/작업 메모 — #155 원문
 
 - **#155 (2026-08-14)**: **TASK-064 ④-b-②b service_point + SoftwareUpdate → 주차·hold.** **교훈/부수 2건**: ① **Master 결정이 hold 기계를 갈랐다** — 「도착 후 거동」을 추론 않고 물으니(현장 지식 자리, 메모리 `master-amr-field-experience`) hold 를 골랐고, 그것이 미션을 **1 task 아닌 2 task**(nav→hold)로 만들었다. hold task 가 `charge` task 처럼 로봇을 점유하되 **별도 맵 없이**(Master ⓑ) `mission_robot`+`allocate_pinned` 재사용 — ②a 기계가 그대로 답이었다. ② **task 완료는 상태기계를 탄다** — hold 테스트 첫 판이 nav 를 `Dispatched`→`Completed` 로 바로 넘겨 실패(`TaskStarted` 누락). `Dispatched→InProgress→Completed` 라 **둘 다 먹여야** 다음 task 가 선다(충전 테스트는 synthetic 이라 이 경로가 아니었다). **의도적 경계**: ④-c(hold 완료·실제 설치·차량측 의미)를 세션로그·설계 §6-5·원장 3곳에 명시(「선언 ≠ 효과」 재발 방지). **이어서 ④-c-① Done(Fleet→Solution 신호, 새 방향)** — **교훈 2건**: ① **큰 슬라이스는 하위로 갈라 방향을 먼저 tracer 로 세운다**(②b→②a 규율의 재적용) — ④-c 를 신호/설치/완료 셋으로 나눠 Master 결정으로 이번은 신호만. ② **순수 코어 + 어댑터 경계로 async-trait 없이도 깔끔** — 코어는 `TickDecision.signals`(데이터)만 내고, 런타임이 fire-and-forget 채널로 흘리고, serve 가 gRPC 로 보낸다(port trait 대신 채널 — 신호는 게이트 아닌 보고). ⚠ **미실행 명시** — Solution 서비스·통합 테스트는 컴파일+DB 게이트지만 **Docker 데몬 미기동으로 이번 세션 실행 못 함**(코어 신호 방출만 단위 통과). 「선언 ≠ 효과」 재발 방지로 이 미실행을 세 곳에 박음. 커밋 = feat(②b) + chore(확장) + feat(④-c-①) + docs.
+
+---
+
+## 이관분 (#159 마무리 하베스트, 2026-08-21)
+
+> R1 — `project_state.md` · `my_state.md` 는 최근 3세션(#159·#158·#157)만 본문에 둔다. 아래는 그 창을 벗어난 #156 원문이다.
+
+### project_state 현재 작업 스트림 — #156 원문
+
+- **#156 (2026-08-14) — TASK-064 ④-c-②-a + ④-c-③ Done (신호→설치 + 완료 loopback).**
+  〔②-a〕 Solution 워커 `sw_update_installer` 가 Fleet 준비 신호를 집어 그 로봇 호스트 agent 에 Stage+Install
+  (`FleetPrepared`)을 건다. 해소 4단 · 설치 기계 `sw_operations` 에서 추출·재사용(#146) · 마이그레이션 0036.
+  〔③〕 설치 `installed` → `report_software_update_installed` → **기존 FleetService**(⚠ **실사 정정** — 전용 포트가
+  아니라, Solution 이 이미 InitFleet 로 부르는 채널) `SoftwareUpdateInstalled` → Fleet `complete_software_update`
+  가 미션 source(serial+release)로 dispatched hold task 를 찾아 완료 → `finish_tick` 미션 닫힘 → 핀 해제 →
+  **로봇 복귀**. best-effort 발신. Master: ②-a 만 → 이어 ③ 한 슬라이스. 〔②-b〕 **전송 mTLS** — 스킴 결정을
+  `probe_tls::grpc::endpoint_for` 한 곳에 모아 하드코딩 `http://` 4곳(agent 붙기·발견 2·신호) 교체. ⚠ 실사:
+  loopback 은 기존 채널 재사용이라 **이미 경화됨**, 서버 쪽도 이미 mTLS 서빙 — 클라 스킴만 어긋나 있었다.
+  **⇒ ④ 백엔드 축 관통 완성**(남은 건 ④-d 콘솔 다이얼로그, 시안 대기). **도커 기동 → 실 DB + Fleet 코어 단위 +
+  probe-tls 스킴**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. ⚠ 실제 mTLS·다중프로세스 실기동 미실시.
+  다음 = ④-d 또는 TASK-169. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9·§10](../03_design_artifacts/design_decisions_sw_update_order.md).
+
+### my_state 최근 결정/작업 메모 — #156 원문
+
+- **#156 (2026-08-14)**: **TASK-064 ④-c-②-a 신호 → 설치 트리거.** **교훈 3건**: ① **신설 전에 있는 것부터 센다 — 4번째 재발**(메모리 `master-data-and-capability-are-the-machine`): 설계 §7-1 이 *"설치 코디네이터 없음"* 이라 적었는데, 실사하니 `sw_operations::install_one`(REST, 8/9)이 **설치 구동을 이미 세워** 뒀다. 없는 건 「신호로 자동 트리거」뿐이라, ②-a 는 새 기계가 아니라 그 기계를 `stage_and_install` 로 **추출·재사용**(사람·신호가 같은 문장, #146 두 벌 방지 — 다른 건 안전 근거 `HumanAtSite`/`FleetPrepared` 하나). ② **선언이 이미 실물이었다** — `SAFETY_BASIS_FLEET_PREPARED` 와 agent 의 「침묵=미도달」 판정(`install::admit`)이 #144 에 이미 서 있어(테스트까지), ②-a 는 그 위에 트리거만 얹었다. ③ **워커가 fire-and-forget 신호를 설치로 안 막는다** — 핸들러는 원장에 적기만, 워커가 pending 을 집는다(재시작 durable, 고아 `installing` 은 실패로 닫음 — `fail_orphaned_jobs` 형제). **Master 가 도커를 켜서 DB 게이트를 열었다** — ②b·④-c-① 이 「Docker 미기동」으로 못 돌린 리졸루션 SQL 4단 조인을 **실제 스키마에서 증명**(lib 107/통합 109). 메모리 `verify-by-running-before-reporting` 의 실천. **이어서 ④-c-③(완료 loopback) — 교훈 1건**: **실사가 「전용 포트」 계획을 정정했다** — Fleet 쪽은 Solution 이 이미 청중이라 전용 포트가 덜 일관됐다(메모리 `master-data-and-capability`) → loopback 은 기존 FleetService 에 RPC 하나, 완료는 `apply_robot_event(TaskCompleted)` 재사용(#146). **이어서 ④-c-②-b(전송 mTLS) — 교훈 1건**: **실사가 또 계획을 정정**(두 슬라이스 연속) — loopback 은 이미 경화, 서버도 이미 mTLS 서빙, 없던 건 클라 하드코딩 `http://` 4곳뿐 → 스킴 결정을 `endpoint_for` 한 곳에 모아 교체. **⇒ TASK-064 ④ 백엔드 축 관통 완성.** ⚠ 실 mTLS·다중프로세스 이월. 다음 = ④-d 또는 TASK-169.
