@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-21 (#160 — order-sim 대조 뷰에 `deadline_exceeded`+`orphaned` 반영, 프론트 슬라이스) |
+| 마지막 갱신일 | 2026-08-21 (#160 — 후보 A: order-sim 대조 뷰 프론트 · 후보 B: TASK-170 ADR-051 초안 + reconcile_binding tracer) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-21_003.md (#160) · 직전 = session_2026-08-21_002.md (#159) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -55,7 +55,14 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #160 (2026-08-21) — order-sim 대조 뷰 프론트 슬라이스 (후보 A): `deadline_exceeded`+`orphaned` 반영.**
+- **현재: #160 (2026-08-21) — 후보 A(order-sim 대조 뷰 프론트) + 후보 B(TASK-170 재시작 복구 ADR + tracer).**
+  **〔B — TASK-170 / ADR-051〕** 실사가 잃는 상태를 **세 부류**로 갈랐다: ① 기준정보=선언(InitFleet 멱등+SyncFleet 해시=**이미 공짜 복구**,
+  ADR-039:155) · ② 로봇 실행=로봇 push-drain(⚠ StubAdapter) · ③ **Fleet 소유 작업**(오더 원장·미션 DAG·바인딩·큐)=진짜 갭.
+  **Master 결정 3**: D1 큐 오더 **둘 다 관제 옵션**(재발행↔최소 영속) · D2 바인딩 **로봇 보고로 재-바인딩** · D3 이 세션=ADR+tracer.
+  [ADR-051](../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) **Proposed** + [설계노트](../03_design_artifacts/design_decisions_fleet_restart_recovery.md) + [TASK-170](../04_implementation/tasks/TASK-170.md).
+  **tracer(`bf90b00`)** = `FleetCore::reconcile_binding`(task→robot 재구성, **갭만 채우고 안 옮김**·idempotent) + 테스트. fleet lib **182**·clippy/fmt/serve 0.
+  ⚠ **재시작 후 core 완전히 빔** → "되묻기"는 애그리거트 재구성이고 **실효는 실어댑터 B2**. 다음 슬라이스 = 배선·보고계약(16곳)·정책토글·실3프로세스(TASK-067).
+  **〔A — order-sim 대조 뷰〕** #159 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`)를 화면이 읽는다.
   #159 가 낸 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`, snake_case 직렬화·개별 발행 state)를 화면이 읽는다.
   `deadline_exceeded` = **상설 7번째 대조 칸**(pending-idiom 이 예약했던 자리) · `orphaned` = **조건부 줄**(unreachable 관용구 — 청정 실행 0,
   재시작 시 진행 중 전체만큼 점프). `inFlight()` 가 두 항을 안 빼 **과대 계상하던 버그도 수정**(백엔드 `Tally::in_flight` 와 일치).
@@ -158,16 +165,17 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#161 우선 행동 = Master 지시 대기 — 후보 A(대조 뷰 프론트) 완료 (#160)**
+**#161 우선 행동 = Master 지시 대기 — 후보 A 완료 · B(TASK-170) ADR+tracer 관통 (#160)**
 
-#160 이 후보 A(order-sim 대조 뷰)를 관통했다 — 백엔드가 이미 내던 `deadline_exceeded`·`orphaned` 를 화면이 읽는다.
-남은 후보는 B·C·D. 〔A 잔여〕 **실 브라우저/E2E 실측**은 도커 게이트(TASK-067)에 묶여 있다 — auth.setup 이 실 solution
-백엔드 로그인을 요구해 여기선 미실행. 도커가 뜨면 대조 뷰까지 실기동으로 한 번 눌러 본다.
+#160 이 A(대조 뷰 프론트)와 B(TASK-170 재시작 복구)를 관통했다. B 는 ADR-051(Proposed)로 이음새를 굳히고
+`reconcile_binding` tracer 를 냈다 — **다음은 TASK-170 S1(배선)·S2(보고 계약)** 또는 후보 C·D 중 Master 지시.
+〔A 잔여〕 실 브라우저/E2E 실측 = 도커 게이트(TASK-067). 〔B 잔여〕 배선·보고계약(16곳)·정책토글·애그리거트
+재구성(실효 B2)·실 3프로세스 = TASK-170 S1~S5.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
 | ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
-| **B** | **TASK-170** — Fleet 재시작 영속·복구 + 재커미션 (TASK-066 ④ 후속) | ⚠ **핵심이 ADR 후보**("Fleet 은 어디까지 기억하고 로봇에게 되묻는가") |
+| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 Proposed + `reconcile_binding` tracer. 다음 = S1 배선 / S2 보고 계약(⚠ 16곳). Accepted 승격 = 실증 후 |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 

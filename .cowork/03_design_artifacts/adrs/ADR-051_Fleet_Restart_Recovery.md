@@ -1,0 +1,114 @@
+# ADR-051 — Fleet 재시작 복구: 기준정보는 재푸시, 실행은 로봇 보고로 되묻고, 큐 오더는 관제가 정책을 고른다
+
+## ADR ID
+`ADR-051`
+
+## 제목
+Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 가르고 각각 다른 truth-소유자에게 복구를 맡긴다**:
+① 기준정보 = 선언(Solution 재푸시, 이미 됨) · ② 로봇 실행 상태·바인딩 = **로봇 보고로 되묻기**(무영속) ·
+③ 배차 전 큐 오더 = **관제가 고르는 복구 정책**(상위 재발행 ↔ Fleet 최소 영속). Fleet 은 실행 상태를 **기억하지
+않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
+
+## 상태
+**Proposed (#160)** — 초안(D3 = ADR 초안 + tracer 슬라이스). Master 결정 3건 반영(#160):
+D1 = 큐 오더 **둘 다 관제 옵션** · D2 = 바인딩 **로봇 보고로 재-바인딩** · D3 = 이 세션 = ADR + tracer.
+tracer(로봇 보고 state 에 실행 id 를 실어 바인딩 재구성 1경로) 실증 후 Accepted 승격.
+
+## 날짜
+2026-08-21
+
+---
+
+## ADR 필요성 판단
+
+- [x] **제약**: Fleet 은 **전부 인메모리**다 — 디스크·DB SSOT 가 없고(fleet crate 에 sqlx 의존 0), 재시작 시
+  오더 원장·미션 DAG·`mission_robot`/`task_robot` 바인딩·로스터·로봇 스냅샷이 **전부 소실**된다
+  (`fleet_core.rs:384-442` · `runtime.rs:280-312`). TASK-066 ④ 는 재시작 *신호*(`fleet-epoch`)와 order-sim
+  고아 정리만 냈다 — 실제 복구는 없다.
+- [x] **번복 방지**: *"왜 그냥 전부 디스크에 영속하지 않나"* 를 반드시 묻는다. 답 = **truth 가 셋으로 갈린다.**
+  기준정보는 **선언이 truth**라 Solution 재푸시로 공짜 복구되고(ADR-039 해시 no-op), 실행 상태는 **로봇이
+  truth**라(ADR-038 *"실행은 어댑터 보고가 truth"*) 영속하면 이중 기록에 불일치 위험만 는다. Fleet 이 통째로
+  영속하면 ADR-039 가 "복구 모드 불요"로 피한 크래시-일관성 부담을 되들인다. 되물을 로봇이 없는 **큐 오더만**
+  예외라, 그것만 정책 옵션으로 남긴다.
+- [x] **경계**: 실 vda5050 어댑터 배선(로봇 보고가 실효하는 자리 = **B2**)·실 3프로세스 도커 실기동
+  (**TASK-067**)·교통 상태(`routes`/`paused`/`grants`)와 `charge_assignments` 의 런타임 재구축·`SimClock`
+  리셋 의미는 이 ADR 밖(런타임이 다시 세운다). 정책 토글·최소 영속의 **전면 구현**은 TASK-170 후속 슬라이스.
+- [x] **계약**: 신규 = ⓐ `RobotStateUpdated` 에 **실행 중 task 식별자**를 싣는 필드(in-process adapter→core,
+  serde default 확장 — proto 무변경) ⓑ 재등록 시 스냅샷으로 `task_robot` 를 재구성하는 **재-바인딩 패스**
+  ⓒ 큐 오더 **복구 정책 enum**(관제 노출). tracer 는 ⓐ+ⓑ 만.
+
+---
+
+## Context (맥락)
+
+TASK-066 ④ 착수 실사가 ④="스트림 재연결"이 아니라 **"플릿 재시작 생존"**임을 드러냈다. Fleet 이 죽으면 오더·미션·
+바인딩·로스터·로봇 스냅샷이 전부 사라지고, 재구독 스냅샷이 비어 order-sim 의 pending 이 영영 고아가 된다. ④ 는
+가장 작은 것(epoch 신호 + 고아 정리)만 냈고, **"Fleet 은 어디까지 기억하고 로봇에게 되묻나"** 를 TASK-170 으로
+넘겼다. 이 ADR 이 그 질문에 답한다.
+
+세 선례가 복구의 골격을 이미 정해 두었다:
+- **ADR-039** — 플릿 정합은 계속. `InitFleet` 멱등 + `SyncFleet` 해시 불일치 = *"Fleet 이 재기동해 아무것도 몰라도
+  다음 Sync 가 전량을 싣는다 — 별도 복구 모드 불요"*(`ADR-039:155`). push 유지(pull 은 Fleet 에 Solution 의존
+  신설이라 기각 — *"상위가 죽어도 로봇은 굴러야"*).
+- **ADR-038** — *"선언이 어댑터 보고를 이긴다"*(기준정보). 대우 = **실행 상태는 어댑터 보고가 truth**. 회수된
+  로봇의 능력이 *"어댑터 보고로 되돌아간다"*(`ADR-039:236`)는 이미 이 규율의 실례다.
+- **TASK-066 ④** — `fleet-epoch`(프로세스당 UUID, `serve.rs:782`→응답 헤더 `serve.rs:1042`) = 재시작 감지 신호.
+
+## Decision (결정)
+
+### D-Seam — 잃는 상태를 truth-소유자로 가른다
+
+```mermaid
+flowchart LR
+    A["① 기준정보"] -->|"선언 truth"| RA["Solution 재푸시<br/>ADR-039 (됨)"]
+    B["② 로봇 실행 상태·바인딩"] -->|"로봇 truth"| RB["로봇 보고로 되묻기<br/>무영속 (이 ADR)"]
+    C["③ 배차 전 큐 오더"] -->|"되물을 로봇 없음"| RC["관제 복구 정책<br/>재발행 ↔ 최소영속 (이 ADR)"]
+```
+
+### D1 — 큐 오더 복구 정책은 관제가 고른다 (Master #160)
+
+배차 전 큐 오더(수용됐으나 미배차)는 되물을 로봇이 없다. **두 복구 경로를 계약에 두고 관제가 고른다**:
+- `UpstreamResubmit` — Fleet 은 큐 오더를 버린다. 상위가 재발행한다(order-sim 은 고아→republish, 실 MES 는
+  재전송). **기본값 제안** — 무영속을 지켜 ADR-039 규율을 연장한다.
+- `FleetPersist` — Fleet 이 수용 시점에 큐 오더를 durable 하게 기록하고 재기동 시 재적재. 상위·로봇에 독립.
+  상위 재발행을 못 믿는 현장(재전송 계약 없는 MES)을 위한 선택지.
+
+두 경로는 배타적이지 않다 — 정책은 관제 설정이고, 현장이 상위 재전송 계약을 갖는지에 따라 갈린다. **기본값 확정은
+tracer 이후**(무영속 우선을 권고하되 Master 확정).
+
+### D2 — 로봇 실행 바인딩은 로봇 보고로 재구성한다 (Master #160)
+
+`mission_robot`/`task_robot`("어느 로봇이 뭘 하는지")는 **영속하지 않는다**. 재시작 후 로봇이 재등록하고 상태를
+다시 밀 때, 그 보고에 실린 **실행 중 task 식별자**로 Fleet 이 바인딩을 재구성한다.
+
+관건 = 오늘 `current_task` 는 로봇의 **`TaskStarted` 이벤트**로만 set 된다(`session.rs:110`). 재시작 전에 이미
+시작한 로봇은 `TaskStarted` 를 다시 내지 않으므로, **보고 state(`RobotStateUpdated`)가 실행 중 id 를 담아야**
+재접속 스냅샷만으로 재-바인딩된다(vda5050 `state.orderId`/`actionState` 가 자연 왕복 지점). 이것이 이 ADR 의
+계약 확장이고, tracer 가 증명한다.
+
+### D3 — 이 세션 범위 = ADR + tracer (Master #160)
+
+이 세션은 이음새를 ADR 로 굳히고, **한 경로만 tracer 로 관통**한다: `RobotStateUpdated` += 실행 id → `apply_state`
+fold → 재등록 시 `task_robot` 재구성 → StubAdapter 로 구동하는 단위 테스트. 정책 토글 전면 구현·최소 영속·실
+3프로세스는 TASK-170 후속 슬라이스로 라우팅. **구현은 tracer 한 벌에서 멈춘다.**
+
+## Consequences (귀결)
+
+- **Fleet 무영속 원칙이 유지된다** — 기준정보는 재푸시, 실행은 되묻기. 새 크래시-일관성 표면은 큐 오더 정책이
+  `FleetPersist` 로 켜질 때만 생긴다(그것도 오더 원장 한 축).
+- **로봇 보고 계약이 실행 id 를 실어야 실효** — 오늘 StubAdapter 로 tracer 는 되지만, 실효는 실 vda5050 어댑터
+  도래(B2)에 달렸다. 그 전까지 재-바인딩은 시뮬로만 검증된다.
+- **정책이 관제 표면을 넓힌다** — D1 토글이 관제 설정에 노출된다(어느 화면·기본값은 후속).
+- **트레이드오프** — `RobotStateUpdated` 필드 추가(serde default 라 하위호환)·재-바인딩 패스가 재등록 경로에
+  얹힌다. 교통 상태·charge 복구는 이 ADR 이 안 다뤄 런타임 재구축에 남는다(별도 이월).
+
+### 범위 밖 (후속 — TASK-170 슬라이스)
+- 큐 오더 최소 영속(`FleetPersist`)의 durable 기반(WAL/SQLite/Redis)과 크래시 일관성.
+- 정책 토글의 관제 화면·기본값 확정.
+- 실 vda5050 어댑터에서 실행 id 왕복 실효(B2) · 실 3프로세스 재시작 실기동(TASK-067).
+- 교통 상태/`charge_assignments`/`SimClock` 재시작 의미.
+
+## 참조
+- **ADR-039** 플릿 데이터 정합(해시 no-op = 재동기화 공짜 · push 유지) · **ADR-038** 능력 관통(선언 vs 보고 truth 경계)
+- **TASK-066 ④** `fleet-epoch` 신호 + order-sim 고아 정리 · [design_decisions_fleet_restart_recovery.md](../design_decisions_fleet_restart_recovery.md)(이 결정의 설계 노트)
+- 코드 앵커: `fleet_core.rs:384-442,413,421` · `runtime.rs:280-312,591-628` · `session.rs:101-143` · `serve.rs:782,1042` · `ports/probe-fleet-interface/src/state.rs:145`
