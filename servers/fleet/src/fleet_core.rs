@@ -2272,6 +2272,36 @@ impl FleetCore {
         }
     }
 
+    /// Reconstruct a task→robot binding from a robot's **reported** execution,
+    /// not from a dispatch we sent (ADR-051 D2 — 로봇 보고로 재-바인딩).
+    ///
+    /// The binding (`task_robot`/`mission_robot`) is built at [`confirm_dispatch`]
+    /// and lives only in memory, so a reconnect leaves the fleet holding the task
+    /// with no record of who is driving it. When the robot re-reports the task it
+    /// is executing, this re-pins it — but **only fills a gap**: an existing
+    /// binding is never moved, so a stale or lying report cannot steal a task the
+    /// fleet already pinned at intake or dispatch (the same rule
+    /// [`confirm_dispatch`]'s `or_insert` keeps). Returns whether it reconstructed
+    /// a binding that was missing.
+    ///
+    /// The caller (the reconnect drain in `FleetRuntime`) and the report carrier
+    /// (`RobotStateUpdated` naming the executing task, so the fact survives the
+    /// hop) are the next TASK-170 slice; this is the reconstruction primitive
+    /// they build on.
+    ///
+    /// [`confirm_dispatch`]: Self::confirm_dispatch
+    #[must_use]
+    pub fn reconcile_binding(&mut self, task_uuid: Uuid, robot_id: Uuid) -> bool {
+        if self.task_robot.contains_key(&task_uuid) {
+            return false;
+        }
+        self.task_robot.insert(task_uuid, robot_id);
+        if let Some(mission_id) = self.mission_of_task(task_uuid) {
+            self.mission_robot.entry(mission_id).or_insert(robot_id);
+        }
+        true
+    }
+
     /// Finish half of a tick: complete any missions whose tasks are all done,
     /// emitting `MissionCompleted`. Returns how many completed.
     pub fn finish_tick(&mut self) -> usize {
@@ -4279,6 +4309,50 @@ mod tests {
         // The mission's own resolution must not overwrite the cancelled order
         // with a failure — the operator asked for this, it did not go wrong.
         assert_eq!(core.orders()[0].order().state(), OrderState::Cancelled);
+    }
+
+    /// ADR-051 D2 — after a reconnect the fleet holds the task but has lost the
+    /// `task_robot` binding (it lives only in memory, built at `confirm_dispatch`).
+    /// A robot re-reporting the task it drives must let the fleet re-pin it, while
+    /// never moving a binding the fleet already has.
+    #[test]
+    fn a_robot_report_reconstructs_a_lost_binding() {
+        let mut core = core_with_world();
+        let _host = with_upstream(&mut core, "MES-RC");
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let task = decision.dispatches[0].task_uuid;
+
+        // The dispatch was decided but not confirmed — this is the post-reconnect
+        // shape: the fleet has the task but no binding for who is driving it.
+        assert_eq!(
+            core.robot_of_task(task),
+            None,
+            "precondition: no binding yet"
+        );
+
+        // The robot reports it is executing this task → the fleet re-binds.
+        assert!(
+            core.reconcile_binding(task, robot),
+            "a missing binding is reconstructed"
+        );
+        assert_eq!(core.robot_of_task(task), Some(robot));
+
+        // Idempotent — a second report of the same fact changes nothing.
+        assert!(
+            !core.reconcile_binding(task, robot),
+            "already bound is a no-op"
+        );
+
+        // Never moves a live binding — a stale report naming another robot cannot
+        // steal a task the fleet already pinned (`confirm_dispatch`'s `or_insert`).
+        let other = Uuid::new_v4();
+        assert!(!core.reconcile_binding(task, other));
+        assert_eq!(
+            core.robot_of_task(task),
+            Some(robot),
+            "the binding never moves"
+        );
     }
 
     /// The upstream's view lags ours by design, so a late cancel is a normal
