@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-14 (#157 — TASK-064 ④-d) |
+| 마지막 갱신일 | 2026-08-21 (#158 — TASK-064 종결 + 상태/메모리 정리) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-14_003.md (#157) · 직전 = session_2026-08-14_002.md (#156) |
+| 참조 세션 로그 | session_2026-08-21_001.md (#158) · 직전 = session_2026-08-14_003.md (#157) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,14 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #157 (2026-08-14) — TASK-064 ④-d Done → ④ 전부 완성 (콘솔 SW 업데이트 주문 다이얼로그 + 브리지).**
+- **현재: #158 (2026-08-21) — TASK-064 공식 종결 + 상태/메모리 정리 (docs · housekeeping · 코드 0).**
+  **TASK-064 종결** — Instance 문서([TASK-064.md](../04_implementation/tasks/TASK-064.md))가 #154(④-b-②a)에서 멈춘
+  드리프트를 정합화(헤더→Done · 슬라이스표 ④-a/b/c/d 전개 · §슬라이스 ④ 실행기록 · §종결 이월 라우팅). **이월 라우팅**:
+  실 3서버 실기동+크로스 OS+`.github/` → **TASK-067** · OrderDialog 3탭·per-robot 거부 → **TASK-060 B11** ·
+  이름 일치/설치시점 검사 → **TASK-150** · `muster_point` → 도래 시. 활성표 TASK-064 행은 **R2 churn 금지**(방금 완료·맥락 영향)로 유지.
+  **부수(housekeeping)**: 이전 채팅 트랜스크립트 57세션 삭제(현재+`memory/` 보존) · 자동 메모리 정리(35→34: ms007·map-engine
+  트림 · ci-was-red 삭제 — CLAUDE.md CI 정책이 덮음). ⚠ 미푸시 다수(9/1 CI 리셋 전). 상세 = [세션로그 #158](../members/lim8603/workspace/session_logs/session_2026-08-21_001.md).
+- **#157 (2026-08-14) — TASK-064 ④-d Done → ④ 전부 완성 (콘솔 SW 업데이트 주문 다이얼로그 + 브리지).**
   **브리지**(백엔드): Fleet `POST /orders` 를 `ws_router` 에(= B33 「관제 수동 발행」 첫 실물 · `OrderSource::Console`=B27
   · bearer 인증 · TLS/HTTPS·WSS 상속 ADR-041). `ServerCommand::SubmitOrder` 로 admit 동기 반환. `intake_orders` 본문을
   **`process_order` 로 추출** → host-drain 과 콘솔이 한 벌 admit(#146), `reject_order`/`report_outcome` 분리. **다이얼로그**
@@ -75,20 +82,7 @@
   **⇒ ④ 백엔드 축 관통 완성**(남은 건 ④-d 콘솔 다이얼로그, 시안 대기). **도커 기동 → 실 DB + Fleet 코어 단위 +
   probe-tls 스킴**: solution 107/109 · fleet 162/serve · probe-tls 9 그린. ⚠ 실제 mTLS·다중프로세스 실기동 미실시.
   다음 = ④-d 또는 TASK-169. 상세 = [세션로그 #156](../members/lim8603/workspace/session_logs/session_2026-08-14_002.md) · [설계 §8·§9·§10](../03_design_artifacts/design_decisions_sw_update_order.md).
-- **#155 (2026-08-14) — TASK-064 ④-b-②b Done (service_point + SoftwareUpdate → 주차·hold).**
-  `RouteNode += service_point: bool` + `RouteGraph::nearest_service_point`(그래프 거리). intake 전용
-  경로가 SW 업데이트 주문을 **로봇마다 최근접 service_point 로 핀된 주차·hold 미션**(Order:Mission
-  1:N)으로 편다. hold = 미션 후행 `software-update` task — **자기완결 안 함**이라 도착 후에도 로봇을
-  점유(배차 풀 밖), 충전 `charge` task 와 동형이되 **별도 맵 없이** `mission_robot` 핀+`allocate_pinned`
-  (Master 정정 ⓑ). **전선 노출**(proto `OrderKind += SOFTWARE_UPDATE`, robots 비면 INVALID_ARGUMENT).
-  admit `UnknownRobot`/`NoServicePoint`. **배정 코드 무변경**(②a 기계 재사용). Master 결정 3건:
-  hold·전선노출·RouteNode만. 이어서 **④-c-① Done — Fleet→Solution 업데이트 준비 신호(새 방향)**:
-  `fleet_signal.proto` 신설 · Solution 전용 포트(47421) `FleetSignalService`(serial→`robot_instances`
-  해소·`sw_update_signals` 기록·유령 `unknown_robot` 거절, 마이그레이션 0035) · 코어가 hold 배차 시
-  신호 방출(`TickDecision.signals`, `signaled_holds` 로 1회) · 런타임 fire-and-forget 채널 · serve gRPC
-  클라. Master 결정: ①/②/③ 분할·이번은 ① tracer만·**전용 신규 포트**. 검증 fleet 161/serve 203·
-  solution 107·clippy·fmt 0. ⚠ **Solution 통합 테스트·실전송 미실행**(DB 게이트). 다음 = **④-c-②**
-  (신호 받아 설치 관통). 상세 = [세션로그 #155](../members/lim8603/workspace/session_logs/session_2026-08-14_001.md).
+- **#155 (원문 = [state_archive.md](state_archive.md) `#158 마무리 하베스트 이관분`, R1 — 최근 3세션 = #158·#157·#156)** — TASK-064 ④-b-②b 주차·hold(service_point 최근접 핀·Order:Mission 1:N) + ④-c-① Fleet→Solution 준비 신호(전용 포트 47421·tracer).
 - **#154 (원문 = [state_archive.md](state_archive.md) `#157 마무리 하베스트 이관분`, R1 — 최근 3세션 = #157·#156·#155)** — TASK-064 ④-b-②a 배차 전 로봇 핀 + `Move.robot` 소비처(미션 서는 즉시 선-바인딩·배정 코드 무변경·`UnknownRobot`).
 - **#153 (원문 = [state_archive.md](state_archive.md) `#156 마무리 하베스트 이관분`, R1)** — TASK-064 ④-b-① 작업양식 펼치기 엔드투엔드(InitFleet 인계 → TemplateRegistry + `{자리}` 치환 → 미션 · `SubmitOrder` 전선 확장 D6 · 신규 13, 전 게이트 그린).
 - **#151 (원문 = [state_archive.md](state_archive.md) `#154 마무리 하베스트 이관분`, R1 — 최근 3세션 = #154·#153·#152)** — TASK-167 잔여 · TASK-168 로봇 층 세 축 분리 + teleop 결선 · TASK-064 ④-a(`OrderIntent` 4변형 포트 계약, 이동 주문 접수).
@@ -150,7 +144,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#157 우선 행동 = Master 지시 대기 — 후보 둘 (TASK-064 ④ 전부 Done)**
+**#158 우선 행동 = Master 지시 대기 — 후보 둘 (TASK-064 공식 종결 완료)**
 
 #157 이 ④-d 를 세워 **TASK-064 ④ 전부(a·b·c·d)를 닫았다** — 주문 하나가 **사람 손에서 나** 로봇을
 업데이트하고 되돌린다(실 3서버 왕복만 이월). 다음은 Master 지시 대기.

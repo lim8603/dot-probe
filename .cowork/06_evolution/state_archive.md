@@ -2608,3 +2608,29 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 ### my_state 최근 결정/작업 메모 — #154 원문
 
 - **#154 (2026-08-12)**: **TASK-064 ④-b-②a 배차 전 로봇 핀 기계 + `Move.robot` 소비처.** **교훈/부수 1건**: **실사가 설계를 굳혔다** — §6-3 이 잠정으로 「`mission_robot` 재사용 vs 별도 맵」을 열어 뒀는데, `begin_tick` 이 이미 핀된 작업을 `partition` 으로 떼어 `allocate_pinned` 에만 준다는 것을 코드로 확인하니 **재사용이 배정 코드 무변경**을 뜻했다(맵을 인테이크에서 채우기만 하면 됨). ⚠ **의도적 경계 명시** — 소비처는 세우고 테스트했으나 operator 전선은 `Move.robot` 미탑재(ADR-021), 첫 생산자는 ②b. 「선언 ≠ 효과」(메모리 `declared-is-not-effective`) 재발 방지로 이 경계를 세션로그·설계·원장 3곳에 박았다. 커밋 = feat 1 + docs(예정).
+
+---
+
+## 이관분 (#158 마무리 하베스트, 2026-08-21)
+> R1 — `project_state.md` · `my_state.md` 는 최근 3세션(#158·#157·#156)만 본문에 둔다. 아래는 그 창을 벗어난 #155 원문이다.
+
+### project_state 현재 작업 스트림 — #155 원문
+
+- **#155 (2026-08-14) — TASK-064 ④-b-②b Done (service_point + SoftwareUpdate → 주차·hold).**
+  `RouteNode += service_point: bool` + `RouteGraph::nearest_service_point`(그래프 거리). intake 전용
+  경로가 SW 업데이트 주문을 **로봇마다 최근접 service_point 로 핀된 주차·hold 미션**(Order:Mission
+  1:N)으로 편다. hold = 미션 후행 `software-update` task — **자기완결 안 함**이라 도착 후에도 로봇을
+  점유(배차 풀 밖), 충전 `charge` task 와 동형이되 **별도 맵 없이** `mission_robot` 핀+`allocate_pinned`
+  (Master 정정 ⓑ). **전선 노출**(proto `OrderKind += SOFTWARE_UPDATE`, robots 비면 INVALID_ARGUMENT).
+  admit `UnknownRobot`/`NoServicePoint`. **배정 코드 무변경**(②a 기계 재사용). Master 결정 3건:
+  hold·전선노출·RouteNode만. 이어서 **④-c-① Done — Fleet→Solution 업데이트 준비 신호(새 방향)**:
+  `fleet_signal.proto` 신설 · Solution 전용 포트(47421) `FleetSignalService`(serial→`robot_instances`
+  해소·`sw_update_signals` 기록·유령 `unknown_robot` 거절, 마이그레이션 0035) · 코어가 hold 배차 시
+  신호 방출(`TickDecision.signals`, `signaled_holds` 로 1회) · 런타임 fire-and-forget 채널 · serve gRPC
+  클라. Master 결정: ①/②/③ 분할·이번은 ① tracer만·**전용 신규 포트**. 검증 fleet 161/serve 203·
+  solution 107·clippy·fmt 0. ⚠ **Solution 통합 테스트·실전송 미실행**(DB 게이트). 다음 = **④-c-②**
+  (신호 받아 설치 관통). 상세 = [세션로그 #155](../members/lim8603/workspace/session_logs/session_2026-08-14_001.md).
+
+### my_state 최근 결정/작업 메모 — #155 원문
+
+- **#155 (2026-08-14)**: **TASK-064 ④-b-②b service_point + SoftwareUpdate → 주차·hold.** **교훈/부수 2건**: ① **Master 결정이 hold 기계를 갈랐다** — 「도착 후 거동」을 추론 않고 물으니(현장 지식 자리, 메모리 `master-amr-field-experience`) hold 를 골랐고, 그것이 미션을 **1 task 아닌 2 task**(nav→hold)로 만들었다. hold task 가 `charge` task 처럼 로봇을 점유하되 **별도 맵 없이**(Master ⓑ) `mission_robot`+`allocate_pinned` 재사용 — ②a 기계가 그대로 답이었다. ② **task 완료는 상태기계를 탄다** — hold 테스트 첫 판이 nav 를 `Dispatched`→`Completed` 로 바로 넘겨 실패(`TaskStarted` 누락). `Dispatched→InProgress→Completed` 라 **둘 다 먹여야** 다음 task 가 선다(충전 테스트는 synthetic 이라 이 경로가 아니었다). **의도적 경계**: ④-c(hold 완료·실제 설치·차량측 의미)를 세션로그·설계 §6-5·원장 3곳에 명시(「선언 ≠ 효과」 재발 방지). **이어서 ④-c-① Done(Fleet→Solution 신호, 새 방향)** — **교훈 2건**: ① **큰 슬라이스는 하위로 갈라 방향을 먼저 tracer 로 세운다**(②b→②a 규율의 재적용) — ④-c 를 신호/설치/완료 셋으로 나눠 Master 결정으로 이번은 신호만. ② **순수 코어 + 어댑터 경계로 async-trait 없이도 깔끔** — 코어는 `TickDecision.signals`(데이터)만 내고, 런타임이 fire-and-forget 채널로 흘리고, serve 가 gRPC 로 보낸다(port trait 대신 채널 — 신호는 게이트 아닌 보고). ⚠ **미실행 명시** — Solution 서비스·통합 테스트는 컴파일+DB 게이트지만 **Docker 데몬 미기동으로 이번 세션 실행 못 함**(코어 신호 방출만 단위 통과). 「선언 ≠ 효과」 재발 방지로 이 미실행을 세 곳에 박음. 커밋 = feat(②b) + chore(확장) + feat(④-c-①) + docs.
