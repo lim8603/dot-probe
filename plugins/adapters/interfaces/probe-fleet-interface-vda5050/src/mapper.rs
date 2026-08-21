@@ -259,6 +259,12 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // in front of the vehicle, not that the vehicle is broken.
         field_violation: state.safety_state.is_some_and(|s| s.field_violation),
         active_capabilities: vec![],
+        // The AGV echoes the `orderId` we sent, which is the task's UUID (this
+        // mapper's dispatch side sets `order_id: task.task_id.to_string()`). Parsing
+        // it back tells the fleet which task the robot is on, so the binding can be
+        // reconstructed after a fleet restart (ADR-051 D2). Empty (no active order)
+        // or a foreign master's non-UUID id parses to `None`.
+        executing_task: Uuid::parse_str(&state.order_id).ok(),
         extra: None,
     }
 }
@@ -820,6 +826,42 @@ mod tests {
         assert_eq!(updated.run_state, RobotRunState::Navigating);
         assert!(updated.fault.is_clear());
         assert!(updated.localized);
+        // "ORD-001" is not a UUID, so it names no fleet task.
+        assert_eq!(updated.executing_task, None);
+    }
+
+    /// ADR-051 D2 — the AGV echoes the `orderId` we dispatched, which is the
+    /// task's UUID (dispatch sets `order_id: task.task_id.to_string()`), so the
+    /// fleet can recover which task a robot is on after a restart. A UUID
+    /// `orderId` round-trips; an empty one (no order) or a foreign master's
+    /// non-UUID id is `None` — never a wrong task.
+    #[test]
+    fn the_reported_order_id_round_trips_to_the_executing_task() {
+        let task = Uuid::new_v4();
+
+        let mut state = sample_state();
+        state.order_id = task.to_string();
+        assert_eq!(
+            state_to_robot_state_updated(&state, Uuid::nil()).executing_task,
+            Some(task),
+            "a UUID orderId is the task the robot drives"
+        );
+
+        let mut none = sample_state();
+        none.order_id = String::new();
+        assert_eq!(
+            state_to_robot_state_updated(&none, Uuid::nil()).executing_task,
+            None,
+            "no order → no executing task"
+        );
+
+        let mut foreign = sample_state();
+        foreign.order_id = "ORD-001".into();
+        assert_eq!(
+            state_to_robot_state_updated(&foreign, Uuid::nil()).executing_task,
+            None,
+            "a non-UUID id never becomes a task"
+        );
     }
 
     /// 이월 A4-a — an AGV that reports a position it has not localized must not

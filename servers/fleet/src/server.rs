@@ -176,6 +176,7 @@ impl FleetServer {
                     position: (snapshot.x, snapshot.y),
                     localized: snapshot.localized,
                     task_events,
+                    reported_task: snapshot.current_task,
                 }
             })
             .collect();

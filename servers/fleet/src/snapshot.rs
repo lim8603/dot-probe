@@ -152,6 +152,19 @@ impl RobotSnapshot {
             grade: grade_for(state.fault, state.battery),
             battery: state.battery,
         };
+
+        // A restart empties `current_task` — it is set only by the robot's
+        // `TaskStarted` event, which a mid-task robot does not re-emit. When the
+        // report names the task the robot is executing, fill that gap so the fleet
+        // can reconstruct the binding on reconnect (ADR-051 D2). **Only a gap**:
+        // an executing task the event stream already established is not overwritten,
+        // and a lagging report that omits the field does not clear it — that stays
+        // the `TaskCompleted`/`TaskFailed` events' job (`session.rs`).
+        if self.current_task.is_none()
+            && let Some(task) = state.executing_task
+        {
+            self.current_task = Some(task);
+        }
     }
 
     /// Whether this fold crossed **into** a fault — the rising edge, not the level.
@@ -247,6 +260,48 @@ mod tests {
         let mut s = state(RobotRunState::Idle, battery);
         s.mode = mode;
         s
+    }
+
+    /// ADR-051 D2 — a restart clears `current_task` (only `TaskStarted` sets it,
+    /// and a mid-task robot does not re-emit that event). A state report naming
+    /// the task the robot is executing refills the gap so the fleet can rebuild
+    /// the binding on reconnect — but it only fills a gap.
+    #[test]
+    fn a_reported_executing_task_refills_a_clear_current_task_only() {
+        let task = Uuid::new_v4();
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert_eq!(snap.current_task, None);
+
+        let mut report = state(RobotRunState::Working, 0.9);
+        report.executing_task = Some(task);
+        snap.apply_state(&report);
+        assert_eq!(
+            snap.current_task,
+            Some(task),
+            "the gap is filled from the report"
+        );
+
+        // A later report that omits the field must not clear it — clearing is the
+        // completion/failure event's job, not a lagging state poll's.
+        let mut quiet = state(RobotRunState::Working, 0.9);
+        quiet.executing_task = None;
+        snap.apply_state(&quiet);
+        assert_eq!(
+            snap.current_task,
+            Some(task),
+            "an omitted field never clears"
+        );
+
+        // A report naming a different task must not override the known one.
+        let other = Uuid::new_v4();
+        let mut moved = state(RobotRunState::Working, 0.9);
+        moved.executing_task = Some(other);
+        snap.apply_state(&moved);
+        assert_eq!(
+            snap.current_task,
+            Some(task),
+            "a known task is never overridden"
+        );
     }
 
     #[test]

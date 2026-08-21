@@ -251,6 +251,15 @@ pub struct RobotInput {
     pub localized: bool,
     /// Task events drained from the robot since the last tick.
     pub task_events: Vec<RobotTaskEvent>,
+    /// The task the robot **reports** it is executing, from its state snapshot
+    /// (`RobotStateUpdated::executing_task`), when it names one.
+    ///
+    /// Distinct from the binding the fleet built at dispatch: after a restart the
+    /// fleet has forgotten `task_robot`, but the robot keeps driving and re-reports
+    /// its task here, letting [`begin_tick`](FleetCore::begin_tick) reconstruct the
+    /// binding (ADR-051 D2). `None` for an idle robot or an adapter that does not
+    /// report it.
+    pub reported_task: Option<Uuid>,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -1584,6 +1593,20 @@ impl FleetCore {
             };
         }
 
+        // A robot re-reporting the task it drives rebuilds the `task_robot`
+        // binding lost on a reconnect, before this tick's decisions read it
+        // (ADR-051 D2). Only for a task the fleet still holds: a report of a task
+        // it no longer knows is the restart-aggregate problem (TASK-170 S3), not a
+        // binding to reconstruct here. `reconcile_binding` fills only a gap, so a
+        // stale report cannot move a task already pinned at intake or dispatch.
+        for input in inputs {
+            if let Some(task) = input.reported_task
+                && self.mission_of_task(task).is_some()
+            {
+                let _ = self.reconcile_binding(task, input.robot_id);
+            }
+        }
+
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
         self.intake_orders(inputs);
@@ -2701,6 +2724,7 @@ mod tests {
             position: (x, y),
             localized: true,
             task_events: Vec::new(),
+            reported_task: None,
         }
     }
 
@@ -2814,6 +2838,7 @@ mod tests {
             position: (x, y),
             localized: true,
             task_events: events,
+            reported_task: None,
         }
     }
 
@@ -4352,6 +4377,36 @@ mod tests {
             core.robot_of_task(task),
             Some(robot),
             "the binding never moves"
+        );
+    }
+
+    /// ADR-051 D2 S1 — the wiring end to end: a robot reporting the task it drives
+    /// (through its state snapshot, `RobotInput::reported_task`) makes `begin_tick`
+    /// reconstruct the `task_robot` binding lost on a reconnect, with no dispatch
+    /// the fleet no longer remembers sending.
+    #[test]
+    fn begin_tick_reconstructs_a_binding_from_a_robot_report() {
+        let mut core = core_with_world();
+        let _host = with_upstream(&mut core, "MES-S1");
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let task = decision.dispatches[0].task_uuid;
+        // Decided but not confirmed — the post-reconnect shape: task held, unbound.
+        assert_eq!(
+            core.robot_of_task(task),
+            None,
+            "precondition: no binding yet"
+        );
+
+        // The robot now reports it is executing that task; the tick re-pins it.
+        let mut reporting = input(robot, 0.0, 0.0, false);
+        reporting.reported_task = Some(task);
+        core.begin_tick(&[reporting]);
+
+        assert_eq!(
+            core.robot_of_task(task),
+            Some(robot),
+            "the robot's report reconstructed the binding"
         );
     }
 

@@ -211,6 +211,18 @@ pub struct RobotStateUpdated {
     /// Active capabilities at this moment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_capabilities: Vec<CapabilityId>,
+    /// The task the robot is currently executing, when it reports one.
+    ///
+    /// Lets the fleet **reconstruct the `task_robot` binding after a restart**
+    /// (ADR-051 D2): the binding lives only in fleet memory, but the robot keeps
+    /// driving its task across a fleet bounce and re-reports it here, so the fleet
+    /// re-pins from the report rather than from a dispatch it no longer remembers
+    /// sending. `None` when the robot is idle or the adapter does not report it —
+    /// the fleet's own `TaskStarted` path still sets the executing task in that
+    /// case; this field is what makes the fact **survive a fleet restart**. Maps
+    /// to VDA5050 `state.orderId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executing_task: Option<Uuid>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -254,6 +266,7 @@ impl RobotStateUpdated {
             estop_release: None,
             field_violation: false,
             active_capabilities: Vec::new(),
+            executing_task: None,
             extra: None,
         }
     }

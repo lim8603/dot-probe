@@ -814,6 +814,7 @@ impl FleetRuntime {
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     task_events: Vec::new(),
+                    reported_task: report.snapshot.current_task,
                 }
             })
             .collect()
