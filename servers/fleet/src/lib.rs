@@ -32,6 +32,7 @@ pub mod openapi;
 pub mod order;
 pub mod order_manager;
 pub mod payload_deadlines;
+pub mod persist;
 #[cfg(feature = "serve")]
 pub mod recorder;
 #[cfg(feature = "serve")]

@@ -239,6 +239,13 @@ impl OrderManager {
         Self::default()
     }
 
+    /// Replace the ledger with a restored one (ADR-051 D1 `FleetPersist` — reload
+    /// on restart). The records carry their own order/mission state, so restoring
+    /// is a whole-ledger swap, not a re-accept.
+    pub fn restore(&mut self, records: Vec<OrderRecord>) {
+        self.records = records;
+    }
+
     /// Accept an order in its `Received` state.
     ///
     /// `deadline_ms` is the absolute sim-time at which the payload outstays its

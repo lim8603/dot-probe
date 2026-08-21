@@ -40,6 +40,7 @@ use crate::order_manager::{
     NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
+use crate::persist::{FleetPersistSnapshot, PersistPort, RecoveryPolicy};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -448,6 +449,14 @@ pub struct FleetCore {
     max_live_orders: usize,
     /// The upstream system (MES/WMS or the Order Simulation server), if wired.
     host: Option<Box<dyn HostInterfacePort>>,
+    /// What to do with work-in-progress across a restart (ADR-051 D1). Default
+    /// [`RecoveryPolicy::UpstreamResubmit`] keeps the fleet stateless.
+    recovery_policy: RecoveryPolicy,
+    /// The durable store the `FleetPersist` policy saves to and restores from
+    /// (ADR-051 D1). `None` = no persistence wired; `FleetPersist` without a port
+    /// simply saves nowhere. Kept behind a port so the substrate (file / DB) is a
+    /// drop-in adapter, not a decision baked into the core.
+    persist: Option<Box<dyn PersistPort>>,
 }
 
 impl std::fmt::Debug for FleetCore {
@@ -490,6 +499,8 @@ impl FleetCore {
             payload_deadlines: PayloadDeadlines::new(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
+            recovery_policy: RecoveryPolicy::default(),
+            persist: None,
         }
     }
 
@@ -510,6 +521,67 @@ impl FleetCore {
     /// Wire (or replace) the upstream system in place.
     pub fn set_host(&mut self, host: Box<dyn HostInterfacePort>) {
         self.host = Some(host);
+    }
+
+    /// Choose the restart-recovery policy and wire the durable store it saves to
+    /// (ADR-051 D1). Only [`RecoveryPolicy::FleetPersist`] touches the port; under
+    /// the default `UpstreamResubmit` the fleet persists nothing.
+    #[must_use]
+    pub fn with_persistence(mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) -> Self {
+        self.recovery_policy = policy;
+        self.persist = Some(port);
+        self
+    }
+
+    /// The active restart-recovery policy (ADR-051 D1).
+    #[must_use]
+    pub fn recovery_policy(&self) -> RecoveryPolicy {
+        self.recovery_policy
+    }
+
+    /// Build the recoverable slice of state — the work-in-progress a restart would
+    /// lose (ADR-051). Master data is deliberately absent: it returns on its own
+    /// when Solution re-pushes InitFleet/SyncFleet (ADR-039).
+    #[must_use]
+    pub fn persist_snapshot(&self) -> FleetPersistSnapshot {
+        FleetPersistSnapshot {
+            orders: self.orders.records().to_vec(),
+            missions: self.missions.clone(),
+            task_robot: self.task_robot.clone(),
+            mission_robot: self.mission_robot.clone(),
+        }
+    }
+
+    /// Restore the order ledger, missions, and bindings from the durable store
+    /// (ADR-051 D1 `FleetPersist`). Call once at startup, after wiring the port and
+    /// before the first tick. A no-op under `UpstreamResubmit` or with no port /
+    /// nothing saved — the fleet then comes up empty and rebuilds from `InitFleet`
+    /// (master data) plus robot reports (bindings, S1/S2).
+    pub fn restore(&mut self) {
+        if self.recovery_policy != RecoveryPolicy::FleetPersist {
+            return;
+        }
+        let Some(snapshot) = self.persist.as_ref().and_then(|p| p.load()) else {
+            return;
+        };
+        self.orders.restore(snapshot.orders);
+        self.missions = snapshot.missions;
+        self.task_robot = snapshot.task_robot;
+        self.mission_robot = snapshot.mission_robot;
+    }
+
+    /// Save the recoverable slice to the durable store, if `FleetPersist` is on.
+    ///
+    /// Called at the end of every tick so the store tracks the ledger; a no-op
+    /// under `UpstreamResubmit` or with no port wired.
+    fn save_now(&mut self) {
+        if self.recovery_policy != RecoveryPolicy::FleetPersist {
+            return;
+        }
+        let snapshot = self.persist_snapshot();
+        if let Some(port) = self.persist.as_mut() {
+            port.save(&snapshot);
+        }
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -1715,6 +1787,11 @@ impl FleetCore {
                 });
             }
         }
+
+        // Persist the ledger this tick, if FleetPersist is on (ADR-051 D1). At the
+        // end so it captures this tick's intake, reconstruction, and expiries;
+        // bindings confirmed later in the tick land in the next tick's save.
+        self.save_now();
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -4407,6 +4484,65 @@ mod tests {
             core.robot_of_task(task),
             Some(robot),
             "the robot's report reconstructed the binding"
+        );
+    }
+
+    /// ADR-051 D1 S4 — under `FleetPersist` the ledger, missions, and bindings
+    /// survive a restart: a fresh core sharing the same store restores them. The
+    /// in-memory stub stands in for a durable adapter; it outlives the first core
+    /// within this test the way a real store outlives the process.
+    #[test]
+    fn fleet_persist_restores_the_ledger_across_a_rebuild() {
+        let store = crate::persist::InMemoryPersist::new();
+        let robot = Uuid::new_v4();
+
+        // First process: take an order, dispatch and bind it, and let the tick
+        // persist the ledger (save runs at the end of begin_tick).
+        let mut core1 = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let _host = with_upstream(&mut core1, "MES-P1");
+        let task = core1.begin_tick(&[input(robot, 0.0, 0.0, true)]).dispatches[0].task_uuid;
+        core1.confirm_dispatch(task, robot);
+        // A second tick persists the now-confirmed binding too.
+        core1.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        assert_eq!(core1.robot_of_task(task), Some(robot));
+
+        // Second process: a fresh core comes up empty, then restores from the store.
+        let mut core2 = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        assert!(core2.orders().is_empty(), "a fresh core remembers nothing");
+        assert!(core2.missions().is_empty());
+        assert_eq!(core2.robot_of_task(task), None);
+
+        core2.restore();
+
+        assert_eq!(core2.orders().len(), 1, "the order ledger is restored");
+        assert!(!core2.missions().is_empty(), "the missions are restored");
+        assert_eq!(
+            core2.robot_of_task(task),
+            Some(robot),
+            "the binding is restored, so the in-flight task is not orphaned"
+        );
+    }
+
+    /// The default `UpstreamResubmit` persists nothing, and restore is a no-op —
+    /// the fleet leans on the upstream re-submitting, not on a store (ADR-051 D1).
+    #[test]
+    fn upstream_resubmit_persists_nothing() {
+        let store = crate::persist::InMemoryPersist::new();
+        let mut core = core_with_world()
+            .with_persistence(RecoveryPolicy::UpstreamResubmit, Box::new(store.clone()));
+        assert_eq!(core.recovery_policy(), RecoveryPolicy::UpstreamResubmit);
+        let _host = with_upstream(&mut core, "MES-U1");
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        // Nothing was saved, so a restore into a fresh core finds an empty store.
+        let mut fresh =
+            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        fresh.restore();
+        assert!(
+            fresh.orders().is_empty(),
+            "UpstreamResubmit saved nothing to restore"
         );
     }
 
