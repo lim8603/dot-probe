@@ -25,10 +25,14 @@ use crate::order_manager::OrderRecord;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RecoveryPolicy {
     /// Persist nothing; the upstream re-submits queued orders after a restart
-    /// (order-sim orphan→republish, a real MES re-send). In-flight orders are
-    /// **not** fleet-recoverable under this policy — the robot finishes the
-    /// physical work, but the fleet no longer tracks the order. The default:
-    /// it keeps the fleet stateless, extending ADR-039's "recovery is free".
+    /// (order-sim orphan→republish, a real MES re-send). In-flight work is not
+    /// stored — the robot holds the mission it is executing, so its execution core
+    /// is recovered from the robot's report rather than a store (the binding today;
+    /// the mission progress once S3 wires it). What this policy gives up is the
+    /// fidelity **beyond VDA5050's expressiveness** — the Probe-specific
+    /// mission/task detail the dispatch projection dropped, plus the order wrapper
+    /// — which only `FleetPersist` or the upstream restores. The default: it keeps
+    /// the fleet stateless, extending ADR-039's "recovery is free".
     #[default]
     UpstreamResubmit,
     /// Persist the order ledger, mission DAGs, and bindings, reloading them on
