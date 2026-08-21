@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-21 (#160 — 후보 A: order-sim 대조 뷰 프론트 · 후보 B: TASK-170 ADR-051 초안 + reconcile_binding tracer) |
+| 마지막 갱신일 | 2026-08-21 (#160 — A: order-sim 대조 뷰 · B: TASK-170 ADR-051 + S0 tracer + S1·S2 배선(vda5050 orderId 실매핑, end-to-end)) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-21_003.md (#160) · 직전 = session_2026-08-21_002.md (#159) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -60,8 +60,11 @@
   ADR-039:155) · ② 로봇 실행=로봇 push-drain(⚠ StubAdapter) · ③ **Fleet 소유 작업**(오더 원장·미션 DAG·바인딩·큐)=진짜 갭.
   **Master 결정 3**: D1 큐 오더 **둘 다 관제 옵션**(재발행↔최소 영속) · D2 바인딩 **로봇 보고로 재-바인딩** · D3 이 세션=ADR+tracer.
   [ADR-051](../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) **Proposed** + [설계노트](../03_design_artifacts/design_decisions_fleet_restart_recovery.md) + [TASK-170](../04_implementation/tasks/TASK-170.md).
-  **tracer(`bf90b00`)** = `FleetCore::reconcile_binding`(task→robot 재구성, **갭만 채우고 안 옮김**·idempotent) + 테스트. fleet lib **182**·clippy/fmt/serve 0.
-  ⚠ **재시작 후 core 완전히 빔** → "되묻기"는 애그리거트 재구성이고 **실효는 실어댑터 B2**. 다음 슬라이스 = 배선·보고계약(16곳)·정책토글·실3프로세스(TASK-067).
+  **S0 tracer(`bf90b00`)** = `FleetCore::reconcile_binding`(task→robot 재구성, **갭만 채우고 안 옮김**·idempotent).
+  **S1+S2 배선(`2a9b05a`)** = `RobotStateUpdated.executing_task` carrier + `apply_state` 갭-only fold + **vda5050 매퍼 `orderId`→task 실매핑**(왕복 성립)
+  + `RobotInput.reported_task`(두 틱 경로) + `begin_tick` 재구성 패스 → **tracer 가 이제 end-to-end 발화**. ⚠ **파급 16곳 아니라 1곳**(전부 `new()` 경유).
+  검증 fleet lib **183**·serve **226**·vda5050 **44**·clippy/fmt/workspace 0. ⚠ **재시작 full 복구는 S3 대기**(core 비면 미션 없어 가드가 막음 · 실효 B2).
+  다음 = S3 애그리거트 재구성 · S4 D1 정책 토글 · S5 실3프로세스(TASK-067).
   **〔A — order-sim 대조 뷰〕** #159 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`)를 화면이 읽는다.
   #159 가 낸 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`, snake_case 직렬화·개별 발행 state)를 화면이 읽는다.
   `deadline_exceeded` = **상설 7번째 대조 칸**(pending-idiom 이 예약했던 자리) · `orphaned` = **조건부 줄**(unreachable 관용구 — 청정 실행 0,
@@ -175,7 +178,7 @@
 | | 무엇 | 준비 상태 |
 |---|---|---|
 | ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
-| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 Proposed + `reconcile_binding` tracer. 다음 = S1 배선 / S2 보고 계약(⚠ 16곳). Accepted 승격 = 실증 후 |
+| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 Proposed + S0 tracer + **S1·S2 배선 관통**(vda5050 orderId 실매핑, end-to-end 발화). 다음 = S3 애그리거트 재구성(실효 B2) / S4 정책 토글 / S5 실3프로세스. Accepted 승격 = 실증 후 |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 

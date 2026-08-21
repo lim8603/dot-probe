@@ -10,9 +10,12 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
 
 ## 상태
-**Proposed (#160)** — 초안(D3 = ADR 초안 + tracer 슬라이스). Master 결정 3건 반영(#160):
-D1 = 큐 오더 **둘 다 관제 옵션** · D2 = 바인딩 **로봇 보고로 재-바인딩** · D3 = 이 세션 = ADR + tracer.
-tracer(로봇 보고 state 에 실행 id 를 실어 바인딩 재구성 1경로) 실증 후 Accepted 승격.
+**Proposed (#160)** — Master 결정 3건 반영: D1 = 큐 오더 **둘 다 관제 옵션** · D2 = 바인딩 **로봇 보고로
+재-바인딩** · D3 = ADR + tracer. **S0·S1·S2 착지(#160)**: `reconcile_binding` primitive → 보고 계약
+(`RobotStateUpdated.executing_task`, **파급은 예상한 16곳이 아니라 1곳** — 모든 사이트가 `new()` 경유) →
+배선(`RobotInput.reported_task` 두 틱 경로 + `begin_tick` 재구성) → **vda5050 매퍼가 `orderId`→task uuid 를
+실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). tracer 가 이제 end-to-end 발화한다. **Accepted 승격**
+= 재시작 full 복구(S3 애그리거트 재구성) + 실 3프로세스 실증(B2/TASK-067) 후.
 
 ## 날짜
 2026-08-21

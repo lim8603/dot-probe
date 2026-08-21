@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress** — ADR-051 초안 + tracer (#160) |
+| 상태 | **In Progress** — ADR-051 + S0·S1·S2 (#160) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -42,11 +42,14 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
 - [x] **S0 — 이음새 확정 + 재구성 primitive (#160).** ADR-051 Proposed + 설계 노트. `FleetCore::reconcile_binding`
   (task→robot 재구성, **갭만 채우고 절대 안 옮김** · idempotent) + 테스트 `a_robot_report_reconstructs_a_lost_binding`.
   커밋 `bf90b00`. 검증 fleet lib **182** · clippy/fmt/serve-check 0.
-- [ ] **S1 — 재구성 배선.** FleetRuntime 재접속 drain 이 로봇 보고에서 실행 id 를 읽어 `reconcile_binding` 호출.
-  `RobotInput` += `reported_task`, `robot_states()` 가 `snapshot.current_task` 로 채움, `begin_tick` 이 미결속
-  보고에 대해 재구성.
-- [ ] **S2 — 보고 계약.** `RobotStateUpdated` += 실행 task id(⚠ 16곳 struct-literal 파급) → `apply_state` 가
-  `current_task` 를 **갭일 때만** 채움(이벤트-known 을 안 덮음). 이게 있어야 재시작 후 재접속 스냅샷이 실행 id 를 담는다.
+- [x] **S1 — 재구성 배선 (#160, `2a9b05a`).** `RobotInput` += `reported_task`, 두 틱 경로(FleetRuntime::tick
+  via `robot_states()` · FleetServer::tick)가 `snapshot.current_task` 로 채움, `begin_tick` 이 **fleet 이 아직 든
+  task** 에 대해 `reconcile_binding` 호출(모르는 task 는 S3 애그리거트 문제). 테스트 `begin_tick_reconstructs_a_binding_from_a_robot_report`.
+- [x] **S2 — 보고 계약 (#160, `2a9b05a`).** `RobotStateUpdated` += `executing_task`(serde default — **파급은 16곳이
+  아니라 1곳**, 모든 기존 사이트가 `new()` 경유라 vda5050 매퍼 리터럴 하나만) → `apply_state` 가 `current_task` 를
+  **갭일 때만** 채움(이벤트-known 안 덮음·누락으로 안 지움). **vda5050 매퍼가 `state.orderId`→task uuid 실매핑**
+  (배차가 `order_id=task_id.to_string()` 세우므로 왕복 성립 · 빈값/비-uuid→None). 테스트 = fold 3케이스 + orderId 왕복 3케이스.
+  ⚠ **재시작 후 full 복구는 S3 대기** — core 가 비면 미션이 없어 `begin_tick` 가드가 막는다(재접속·미션 보존 시엔 지금 발화).
 - [ ] **S3 — 애그리거트 재구성.** 재시작 후 core 는 완전히 비므로 바인딩만으론 부족 — 로봇 보고(vda5050 state)에서
   오더/미션을 재구성. ⚠ **실효는 실어댑터 B2 에 묶임.**
 - [ ] **S4 — D1 정책 토글.** `UpstreamResubmit`↔`FleetPersist` 관제 설정 + `FleetPersist` 의 durable 기반
