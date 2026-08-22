@@ -32,6 +32,7 @@ members = [
     # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (Port type in package prefix)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
+    "plugins/adapters/interfaces/probe-fleet-interface-conduit",
     # ADR-016 R3: plugins/adapters/ — recording/maintenance storage drivers (TASK-089)
     "plugins/adapters/recording/probe-recording-influxdb",
     "plugins/adapters/maintenance/probe-maintenance-sqlite",

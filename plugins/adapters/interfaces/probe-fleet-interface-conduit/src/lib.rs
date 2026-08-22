@@ -1,0 +1,347 @@
+//! `conduit` — Probe's native, full-fidelity robot interface adapter (ADR-052).
+//!
+//! A gRPC L0 sibling of the VDA5050 adapter. Where VDA5050 is the compatibility
+//! floor (any standard AGV attaches), conduit is the full-fidelity ceiling: a
+//! [`ConduitAdapter`] declares [`capability::FULL_FIDELITY_STATE`] and its wire
+//! round-trips the robot's executing task and mission — the execution state a
+//! VDA5050 projection drops (ADR-051 §D2). That fidelity is what lets the fleet
+//! recover in-flight work from the robot's report after a restart, with no store
+//! ([`recovery_policy_for`] keys on the capability).
+//!
+//! **Phase 1 (TASK-171) — MVP tracer.** This crate stands the protocol up over a
+//! real gRPC loopback: the adapter (client) plus a minimal [`ConduitRobotServer`]
+//! (the robot) prove the full-fidelity round-trip end to end. The adapter bridges
+//! async gRPC to the sync [`FleetInterfacePort`] through its own tokio runtime and
+//! `std::sync::mpsc` channels; a production adapter moves that I/O to a dedicated
+//! thread (Phase 2), but the tracer drives it from a plain thread.
+//!
+//! [`recovery_policy_for`]: probe_fleet_interface
+
+use std::sync::{Mutex, mpsc};
+
+use probe_fleet_interface::FleetInterfacePort;
+use probe_fleet_interface::error::AdapterError;
+use probe_fleet_interface::state::{RobotRunState, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use uuid::Uuid;
+
+/// The tonic-generated `conduit` protocol module. Exempt from the workspace's
+/// clippy pedantic lints — it is generated code, the same exemption
+/// `probe-proto` carries (coding_convention Appendix C.8).
+#[allow(clippy::all, clippy::pedantic, clippy::nursery, missing_docs)]
+pub mod pb {
+    tonic::include_proto!("conduit");
+}
+
+use pb::conduit_client::ConduitClient;
+
+/// A conduit robot adapter — [`FleetInterfacePort`] over gRPC.
+///
+/// Owns the tokio runtime driving its gRPC client. `dispatch` blocks on the
+/// unary call; a background task forwards the robot's `StreamState` into the
+/// state channel `subscribe_state` hands out.
+pub struct ConduitAdapter {
+    adapter_id: Uuid,
+    robot_id: Uuid,
+    capabilities: Capabilities,
+    runtime: tokio::runtime::Runtime,
+    client: ConduitClient<tonic::transport::Channel>,
+    state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
+    event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+}
+
+impl std::fmt::Debug for ConduitAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConduitAdapter")
+            .field("adapter_id", &self.adapter_id)
+            .field("robot_id", &self.robot_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConduitAdapter {
+    /// Connect to a conduit robot at `endpoint` (e.g. `http://127.0.0.1:50051`)
+    /// and start forwarding its state stream.
+    ///
+    /// The adapter always declares [`capability::FULL_FIDELITY_STATE`] — that is
+    /// what a conduit channel *is*; further robot abilities are merged on top of
+    /// `extra_caps`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the endpoint is unreachable or
+    /// the initial `StreamState` subscription fails.
+    pub fn connect(
+        endpoint: String,
+        robot_id: Uuid,
+        extra_caps: Capabilities,
+    ) -> Result<Self, AdapterError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| AdapterError::NotConnected(format!("runtime: {e}")))?;
+
+        let client = runtime
+            .block_on(ConduitClient::connect(endpoint))
+            .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
+
+        let mut capabilities = extra_caps;
+        capabilities.add(capability::FULL_FIDELITY_STATE);
+
+        let (state_tx, state_rx) = mpsc::channel();
+        // The forwarding task owns a clone of the client; `dispatch` uses the
+        // original. tonic clients are cheap channel-backed clones.
+        let mut stream_client = client.clone();
+        let sub = pb::StateSubscribe {
+            robot_id: robot_id.to_string(),
+        };
+        runtime.spawn(async move {
+            let Ok(response) = stream_client.stream_state(sub).await else {
+                return;
+            };
+            let mut stream = response.into_inner();
+            while let Ok(Some(msg)) = stream.message().await {
+                if state_tx.send(from_pb_state(&msg)).is_err() {
+                    break; // receiver dropped
+                }
+            }
+        });
+
+        Ok(Self {
+            adapter_id: Uuid::new_v4(),
+            robot_id,
+            capabilities,
+            runtime,
+            client,
+            state_rx: Mutex::new(Some(state_rx)),
+            event_rx: Mutex::new(Some(mpsc::channel().1)),
+        })
+    }
+}
+
+/// Map a wire [`pb::RobotState`] to the port's [`RobotStateUpdated`], carrying
+/// the executing task through — the field the fleet re-pins a binding from.
+fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
+    let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
+    let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
+    state.executing_task = Uuid::parse_str(&msg.executing_task).ok();
+    if state.executing_task.is_some() {
+        state.run_state = RobotRunState::Navigating;
+    }
+    state
+}
+
+impl FleetInterfacePort for ConduitAdapter {
+    fn adapter_id(&self) -> Uuid {
+        self.adapter_id
+    }
+
+    fn robot_id(&self) -> Uuid {
+        self.robot_id
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        let req = pb::DispatchRequest {
+            task_id: task.task_id.to_string(),
+            task_type: task.task_type.clone(),
+            // The wire carries full mission fidelity (mission_id + verbatim
+            // source) a flat VDA5050 Order cannot; the port's `dispatch` does not
+            // surface it yet, so Phase 1 leaves these empty (port extension =
+            // Phase 2, ADR-052 §범위 밖).
+            mission_id: String::new(),
+            mission_source: String::new(),
+        };
+        let ack = self
+            .runtime
+            .block_on(self.client.dispatch(req))
+            .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?
+            .into_inner();
+        if ack.accepted {
+            Ok(AdapterAck::Accepted)
+        } else {
+            Ok(AdapterAck::Rejected { reason: ack.reason })
+        }
+    }
+
+    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        // Phase 1 tracer carries dispatch + state only; interrupts are Phase 2.
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
+        self.state_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+    }
+
+    fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
+        self.event_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+    }
+}
+
+// ── Loopback robot (the conduit robot for the tracer) ────────────────────
+
+use tokio::sync::watch;
+use tokio_stream::wrappers::WatchStream;
+
+/// A minimal conduit robot — a tonic server for the tracer and demos.
+///
+/// It accepts a `Dispatch` and then streams `RobotState` reporting that task as
+/// its `executing_task`. That is the whole point being proven: a real gRPC hop
+/// carries the executing task, so the fleet recovers the binding from the
+/// report after a restart. Not a production robot — a loopback stand-in.
+pub struct ConduitRobotServer {
+    robot_id: Uuid,
+    executing: watch::Sender<Option<Uuid>>,
+    subscribe: watch::Receiver<Option<Uuid>>,
+}
+
+impl ConduitRobotServer {
+    /// A fresh idle robot.
+    #[must_use]
+    pub fn new(robot_id: Uuid) -> Self {
+        let (executing, subscribe) = watch::channel(None);
+        Self {
+            robot_id,
+            executing,
+            subscribe,
+        }
+    }
+
+    /// Serve this robot on `addr` until the returned handle is dropped. Returns
+    /// the bound address (useful when `addr` uses port 0).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the listener cannot bind.
+    pub async fn serve(
+        self,
+        addr: std::net::SocketAddr,
+    ) -> Result<std::net::SocketAddr, AdapterError> {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| AdapterError::NotConnected(format!("bind: {e}")))?;
+        let local = listener
+            .local_addr()
+            .map_err(|e| AdapterError::NotConnected(format!("local_addr: {e}")))?;
+        let svc = pb::conduit_server::ConduitServer::new(self);
+        let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
+        tokio::spawn(async move {
+            let _ = tonic::transport::Server::builder()
+                .add_service(svc)
+                .serve_with_incoming(incoming)
+                .await;
+        });
+        Ok(local)
+    }
+}
+
+#[tonic::async_trait]
+impl pb::conduit_server::Conduit for ConduitRobotServer {
+    async fn dispatch(
+        &self,
+        request: tonic::Request<pb::DispatchRequest>,
+    ) -> Result<tonic::Response<pb::DispatchAck>, tonic::Status> {
+        let task_id = Uuid::parse_str(&request.into_inner().task_id)
+            .map_err(|e| tonic::Status::invalid_argument(format!("task_id: {e}")))?;
+        // The robot takes the task and now reports it as executing.
+        let _ = self.executing.send(Some(task_id));
+        Ok(tonic::Response::new(pb::DispatchAck {
+            accepted: true,
+            reason: String::new(),
+        }))
+    }
+
+    type StreamStateStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = Result<pb::RobotState, tonic::Status>> + Send>,
+    >;
+
+    // `tonic::Status` is the stream item's error type the trait mandates; its
+    // size is not ours to shrink.
+    #[allow(clippy::result_large_err)]
+    async fn stream_state(
+        &self,
+        _request: tonic::Request<pb::StateSubscribe>,
+    ) -> Result<tonic::Response<Self::StreamStateStream>, tonic::Status> {
+        let robot_id = self.robot_id;
+        // Emit a RobotState every time the executing task changes (and once now).
+        let stream = WatchStream::new(self.subscribe.clone()).map(move |executing| {
+            Ok(pb::RobotState {
+                robot_id: robot_id.to_string(),
+                x: 0.0,
+                y: 0.0,
+                theta: 0.0,
+                executing_task: executing.map(|t| t.to_string()).unwrap_or_default(),
+                executing_mission: String::new(),
+            })
+        });
+        Ok(tonic::Response::new(Box::pin(stream)))
+    }
+}
+
+use tokio_stream::StreamExt as _;
+
+#[cfg(test)]
+mod tracer {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Phase 1 tracer — the full-fidelity execution state round-trips over a
+    /// real gRPC loopback: dispatch a task, and the robot's report (over the
+    /// wire) names it as `executing_task`. That is the field the fleet
+    /// reconstructs a binding from after a restart (ADR-051 D2).
+    #[test]
+    fn executing_task_round_trips_over_a_real_grpc_loopback() {
+        // A dedicated runtime brings the loopback robot up; the adapter owns its
+        // own runtime, driven from this plain test thread.
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let addr = boot.block_on(async {
+            ConduitRobotServer::new(robot_id)
+                .serve("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap()
+        });
+
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .expect("adapter connects to the loopback robot");
+
+        // conduit declares full fidelity — the ceiling VDA5050 cannot reach.
+        assert!(adapter.capabilities().has(capability::FULL_FIDELITY_STATE));
+
+        let states = adapter.subscribe_state();
+
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "navigate".to_string());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        // The report, delivered over gRPC, names the dispatched task.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let recovered = loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no state carrying the executing task arrived over the wire"
+            );
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.executing_task == Some(task_id)
+            {
+                break state.executing_task.unwrap();
+            }
+        };
+        assert_eq!(recovered, task_id, "the executing task survived the hop");
+    }
+}

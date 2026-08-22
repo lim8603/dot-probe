@@ -1,0 +1,25 @@
+[package]
+name = "probe-fleet-interface-conduit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "conduit — Probe's native, full-fidelity robot interface adapter (ADR-052). gRPC L0 sibling of the VDA5050 adapter."
+
+[dependencies]
+probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+uuid = { workspace = true }
+tonic = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true, features = ["net", "sync"] }
+
+[build-dependencies]
+tonic-build = { workspace = true }
+
+# NOTE: the generated `conduit` module (tonic-build output) is exempted from
+# clippy pedantic inline via `#[allow(...)]` in lib.rs; the hand-written adapter
+# code below it keeps the workspace lints.
+
+[lints]
+workspace = true

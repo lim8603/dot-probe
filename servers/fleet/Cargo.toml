@@ -95,6 +95,10 @@ probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
 probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic" }
 probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub" }
+# conduit adapter (ADR-052 / TASK-171) — the restart-recovery tracer drives a
+# real gRPC loopback robot through it and derives the recovery policy from the
+# capabilities it declares.
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
 tracing-subscriber = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }

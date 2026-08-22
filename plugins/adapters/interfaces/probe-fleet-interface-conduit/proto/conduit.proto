@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package conduit;
+
+// The conduit L0 contract — Probe's public, full-fidelity robot channel
+// (ADR-052). The `.proto` itself is the public spec (openly-more, not
+// secret-better): partners read it to speak conduit.
+//
+// Where a VDA5050 Order is a flat, linear node sequence, a conduit Dispatch
+// carries the mission context (`mission_id`, the verbatim `mission_source`)
+// and the state stream carries the executing task and mission — the
+// full-fidelity execution state VDA5050's projection drops (ADR-051 §D2).
+// That fidelity is what lets the fleet recover in-flight work from the robot's
+// report after a restart, with no store.
+service Conduit {
+  // Fleet -> Robot: assign a task within its mission.
+  rpc Dispatch(DispatchRequest) returns (DispatchAck);
+
+  // Robot -> Fleet: the robot's live execution state.
+  rpc StreamState(StateSubscribe) returns (stream RobotState);
+}
+
+message DispatchRequest {
+  string task_id = 1;         // uuid
+  string task_type = 2;
+  string mission_id = 3;      // uuid — the mission this task belongs to; VDA5050 has no place for it
+  string mission_source = 4;  // verbatim mission JSON — full fidelity a flat Order cannot carry
+}
+
+message DispatchAck {
+  bool accepted = 1;
+  string reason = 2;          // set when accepted = false
+}
+
+message StateSubscribe {
+  string robot_id = 1;        // uuid
+}
+
+message RobotState {
+  string robot_id = 1;        // uuid
+  double x = 2;
+  double y = 3;
+  double theta = 4;
+  // The task/mission the robot is executing, if any — the full-fidelity
+  // execution state that survives a fleet restart (ADR-051 D2). Empty when idle.
+  string executing_task = 5;      // uuid or empty
+  string executing_mission = 6;   // uuid or empty
+}
