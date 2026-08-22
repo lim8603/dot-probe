@@ -2721,3 +2721,27 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   ("deadline exceeded"), 정밀 상태는 fanout·상위 보고(PartiallyCompleted 비대칭). 검증 fleet lib **220**·order-sim **56**·clippy/fmt 0.
   ⚠ **이월**: DB 왕복+실 3프로세스 InitFleet 전달 → TASK-067(도커 게이트) · 대조 뷰 `deadline_exceeded` 반영 → 프론트 뷰 슬라이스 ·
   실패 페이로드 위치 → TASK-169 · `OrderFailed→Alarm` → ③-b(B20). 상세 = [세션로그 #159](../members/lim8603/workspace/session_logs/session_2026-08-21_002.md) · [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md).
+
+## #163 마무리 하베스트 이관분 (2026-08-22)
+
+> R1 — #163 마무리 시 project_state·my_state 최근 3세션(#163·#162·#161) 초과분 원문 이관.
+
+- **#160 (2026-08-21) — 후보 A(order-sim 대조 뷰 프론트) + 후보 B(TASK-170 재시작 복구 ADR + tracer).**
+  **〔B — TASK-170 / ADR-051〕** 실사가 잃는 상태를 **세 부류**로 갈랐다: ① 기준정보=선언(InitFleet 멱등+SyncFleet 해시=**이미 공짜 복구**,
+  ADR-039:155) · ② 로봇 실행=로봇 push-drain(⚠ StubAdapter) · ③ **Fleet 소유 작업**(오더 원장·미션 DAG·바인딩·큐)=진짜 갭.
+  **Master 결정 3**: D1 큐 오더 **둘 다 관제 옵션**(재발행↔최소 영속) · D2 바인딩 **로봇 보고로 재-바인딩** · D3 이 세션=ADR+tracer.
+  ADR-051 **Proposed** + 설계노트 + TASK-170.
+  **S0 tracer(`bf90b00`)** = `FleetCore::reconcile_binding`(task→robot 재구성, **갭만 채우고 안 옮김**·idempotent).
+  **S1+S2 배선(`2a9b05a`)** = `RobotStateUpdated.executing_task` carrier + `apply_state` 갭-only fold + **vda5050 매퍼 `orderId`→task 실매핑**(왕복 성립)
+  + `RobotInput.reported_task`(두 틱 경로) + `begin_tick` 재구성 패스 → **tracer 가 이제 end-to-end 발화**. ⚠ **파급 16곳 아니라 1곳**(전부 `new()` 경유).
+  **S3+S4 seam(`5c54ac4`)** = `RecoveryPolicy{UpstreamResubmit 기본,FleetPersist}` + `PersistPort` + `FleetPersistSnapshot`(오더+미션+바인딩) + `restore`/`save_now`(매 틱) + `InMemoryPersist` 스텁(Master #160=포트 seam).
+  round-trip 테스트. 검증 fleet lib **185**·serve **228**·vda5050 44·clippy/fmt/workspace 0.
+  ⚠ **전제 정정(Master #160, 구조 실측)**: 복원 단위는 오더 아니라 **미션**(로봇은 오더를 애초에 모르고 미션 진행도를 든다). 단 **(미션+태스크) ⊃ VDA5050**(능력·`depends_on` DAG·3계층·미션원본·오더래퍼가 전선에서 소실)이라
+  로봇 보고는 **실행 코어만** 복구, **완전 충실도는 FleetPersist/상위**(이유=VDA5050 표현력 부족, 로봇 무지 아님). ADR-051 §D2 에 구조 실측 표.
+  다음 = S3(미션 재구성=로봇 보고에 진행도 실어 실행 코어 복구) · S3b durable 어댑터(file/SQLite/Redis)+serve-bin restore · S5 실3프로세스(TASK-067).
+  **〔A — order-sim 대조 뷰〕** #159 가 낸 백엔드 tracer(`Tally.deadline_exceeded`·`orphaned`, snake_case 직렬화·개별 발행 state)를 화면이 읽는다.
+  `deadline_exceeded` = **상설 7번째 대조 칸**(pending-idiom 이 예약했던 자리) · `orphaned` = **조건부 줄**(unreachable 관용구 — 청정 실행 0,
+  재시작 시 진행 중 전체만큼 점프). `inFlight()` 가 두 항을 안 빼 **과대 계상하던 버그도 수정**(백엔드 `Tally::in_flight` 와 일치).
+  Result 아이콘 = 기한초과 `Schedule`(시계)·고아 `History` 로 톤 겹침 분리. **알람은 범위 밖**(ADR-050 §참조 — 관제 알람 칩 제네릭 렌더).
+  검증 = **tsc -b · vitest 214 · eslint · vite build** 그린 · i18n ko/en/zh. ⚠ **E2E 미실행** — auth.setup 이 실 solution 백엔드 로그인 필요(도커
+  게이트 = TASK-067). 목은 실 `/state` 계약과 맞추고 칸·줄 assertion 추가. 커밋 1건(`f11b745`, `[skip ci]`). 상세 = 세션로그 #160(session_2026-08-21_003.md).
