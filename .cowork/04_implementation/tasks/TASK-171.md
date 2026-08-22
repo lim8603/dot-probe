@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 · `recovery_policy_for` 배선 · 포트 dispatch 확장) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 3 + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + **dispatch 가 미션 그룹핑 전선 탑재**. 잔여 Phase 2 = 전송 확정(블록)·mission source/DAG 전선·MQTT B2·실3프로세스·adapter I/O 스레드 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 · `recovery_policy_for` 배선 · 포트 dispatch 확장) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 3 + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + **dispatch 가 미션 그룹핑 전선 탑재**. 잔여 Phase 2 = 전송 확정(블록)·오더 래퍼 전선·MQTT B2·실3프로세스·adapter I/O 스레드 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -120,3 +120,21 @@ conduit 이 미션 충실도를 실으려면 포트가 넘기는 것을 넓혀�
 검증 port 33 · conduit **3**(왕복+미션+복구) · fleet lib 190 · serve green · workspace green · clippy/fmt 0.
 
 **잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔사실대기) · **mission source(verbatim JSON)·DAG 의존 전선**(포트가 더 넓혀야 — proto 자리 보유) · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+
+---
+
+## Phase 2 (4) — dispatch 추가 확장: DAG 의존 + verbatim 미션 소스 (완전 충실도) (#162)
+
+§4 "완전 충실도" 마무리 — ADR-051 §D2 표현력 비대칭 표의 남은 ✗ 항목을 dispatch 가 싣는다.
+
+- `TaskSpec` 에 **`depends_on: Vec<Uuid>`**(태스크 DAG 의존 — VDA5050 선형 sequence 가 못 담는 fan-in/out) + **`mission_source: Option<Value>`**(verbatim 미션 JSON) 추가. 가법·serde default·semver 안전 + `with_mission_source` 빌더.
+- `depends_on` = `to_task_spec` 이 채움(Task 가 자기 의존 앎). `mission_source` = `pending_task_spec` 이 `mission.spec().source` 에서(Null 아닐 때).
+- conduit proto `DispatchRequest.depends_on`(repeated) 추가, 어댑터가 depends_on+mission_source 전송. `ConduitRobotServer` 가 **전체 DispatchRequest 캡처**(`dispatch_receiver`).
+- tracer: dispatch 가 mission_id+depends_on(fan-in 2)+verbatim source 셋 다 전선 왕복 확인. vda5050 매퍼는 셋 다 안 읽음=천장.
+- **clippy `large_enum_variant`**: TaskSpec 성장으로 `Command::Dispatch` 변형이 224B → `Box<TaskSpec>` 로 박스(관용 수정).
+
+검증 port 33 · conduit **2**(왕복+완전충실도) · fleet lib 190 · serve/workspace green · clippy(workspace)/fmt 0.
+
+**남은 §D2 ✗ 1건**: 오더 래퍼(external_id·상위 정체) 전선 — 미션 소스에 부분 포함되나 명시 미탑재(후속). Task 재할당은 프로토콜 밖(fleet 결정).
+
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔사실대기) · 오더 래퍼 명시 전선 · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
