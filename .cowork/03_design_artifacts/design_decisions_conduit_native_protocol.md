@@ -164,7 +164,8 @@ flowchart LR
 - ✅ **dispatch 완전 충실도** — `TaskSpec` 에 `depends_on`(DAG fan-in/out)·`mission_source`(verbatim JSON) 추가, conduit dispatch 가 mission_id+depends_on+source 셋 다 전선 탑재(VDA5050 매퍼는 안 읽음=천장). §D2 ✗ 표의 능력·DAG·3계층·미션원본 전부 conduit 이 싣는다. (`Command::Dispatch` 는 `Box<TaskSpec>` 로 박스.)
 - ✅ **MQTT+protobuf 전송 실배선 (B2 tracer, #163)** — 전송 = B 확정(§D6)이 코드가 됐다. **워크스페이스 최초의 실 MQTT**(rumqttc 클라 + rumqttd 내장 브로커 dev-dep). `MqttConduitAdapter`(FleetInterfacePort, gRPC `ConduitAdapter`의 형제·**연결 방향 역전** robot→broker) + `MqttConduitRobot`(loopback). 같은 `pb` 프로토콜 페이로드(prost encode/decode) — **전송만 스왑**(§D6). tracer 2건(실 임베디드 브로커): `executing_task` 왕복 · dispatch 완전 충실도(mission_id·depends_on·mission_source) 둘 다 MQTT로 실증. dispatch 빌더 `to_pb_dispatch` 추출(전송-중립 계약, gRPC/MQTT 공유). ⚠ 브로커 배치(내장 vs 별도 프로세스 vs 외부)는 TASK-067서 확정 — rumqttd 는 Fleet 내장 가능(§D6 한계비용 0), 코드는 broker addr 만 바꾸면 됨.
 - ✅ **MQTT 앱-레벨 ack (#163)** — dispatch accept/reject 왕복. `DispatchAck.task_id` 상관 필드 추가, ack 토픽 `conduit/{robot}/ack`, 어댑터가 publish 후 task_id 상관해 ack 대기(10s)→`AdapterAck` Accepted/`Rejected{reason}`. 로봇 `rejecting(reason)` 훅. tracer +1(거부 왕복). MQTT dispatch 가 gRPC 와 **동등한 accept/reject fidelity**.
-- **잔여**: 오더 래퍼(external_id) 명시 전선(§D2 남은 ✗ 1건) · MQTT mTLS(rustls/probe-tls) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
+- ✅ **MQTT mTLS (#163, ADR-041)** — 전송 보안. **probe-tls 재사용**(서버들이 쓰는 재료 경로) — rustls 0.23 을 probe-tls·rumqttc·rumqttd 셋 다 공유. `connect_mtls`/`serve_mtls`(`Arc<rustls::ClientConfig>`) — conduit 는 probe-tls 미의존(ClientConfig 만 받음). 함정 2 회피: rumqttc `use-rustls-no-provider`(aws-lc 회피·ring 일원화) · rumqttd `verify-client-cert`(꺼지면 capath 무시=mTLS 무집행). tracer 2: mTLS 왕복 + **무인증서 거부**(실집행 실증).
+- **잔여**: 오더 래퍼(external_id) 명시 전선(§D2 남은 ✗ 1건) · 실 3프로세스(TASK-067·브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
 
 > **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
 

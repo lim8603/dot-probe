@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·tracer 2). 잔여 Phase 2 = 오더 래퍼 전선·MQTT ack/mTLS·실3프로세스·adapter I/O 스레드 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·tracer 7). 잔여 Phase 2 = 오더 래퍼 전선·실3프로세스·adapter I/O 스레드 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -169,3 +169,16 @@ B2 tracer 가 미룬 fidelity 갭을 닫는다 — MQTT dispatch 가 "publish �
 검증 conduit **5**(gRPC 2 + MQTT 3: 왕복·완전충실도·거부) · workspace `--no-run` green · clippy/fmt 0.
 
 **잔여 Phase 2 (별도 `go`)**: 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · MQTT mTLS(rustls/probe-tls) · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+
+## Phase 2 (7) — MQTT mTLS (전송 보안, ADR-041) (#163)
+
+MQTT 전송에 mTLS 를 얹는다 — **probe-tls 재사용**(서버들이 쓰는 재료 경로 그대로), 새 crypto 배선 0.
+
+- **버전 정합**: rustls 0.23.41 을 probe-tls·rumqttc·rumqttd 셋 다 공유 → `Arc<rustls::ClientConfig>` 를 rumqttc 에 직접 전달.
+- **두 함정 회피**: rumqttc `use-rustls`(기본)=aws-lc 강제 → **`use-rustls-no-provider`**(ring 일원화, ADR-041) · rumqttd 클라 인증서 검증은 **`verify-client-cert` feature 뒤**(꺼지면 capath 무시=mTLS 무집행) → dev-dep 에 명시.
+- **어댑터/로봇**: `connect_mtls`/`serve_mtls`(tls=`Arc<ClientConfig>`) 래퍼 + `*_inner(tls: Option<…>)`. Some 이면 `set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)))`. **conduit 는 probe-tls 미의존** — ClientConfig 만 받는다(TLS 재료/env 정책은 core 몫).
+- **tracer 2건**: mTLS 왕복(probe-tls `issue` 로 PKI 발급→브로커 client CA 요구→로봇/어댑터 인증서 제시) · **무인증서 거부**(`connect_mtls` Err = mTLS 실집행).
+
+검증 conduit **7**(gRPC 2 + MQTT 3 + mTLS 2) · probe-tests 72(라이선스 tripwire — 신규 TLS 전이 의존성 상용호환) · workspace `--no-run` green · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · 실3프로세스(TASK-067·MQTT 브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드.
