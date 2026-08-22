@@ -189,9 +189,10 @@
 대기 · port `dispatch` 확장 잎→미션/DAG · `recovery_policy_for` 배선(로봇별 recovery 실효) · MQTT B2 · 실3프로세스 TASK-067 · adapter I/O 전용
 스레드) · **TASK-170 잔여**(S3 미션 재구성 · S3b durable · S5) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
 
-⚠ **발견(범위 밖)**: `cargo test --workspace` 에서 **solution-server 마이그레이션 테스트 2건 red** — `migration_versions_are_sequential`/
-`migrator_has_all_schema_migrations` 가 **버전 37 기대·디스크엔 0036 까지**(#159 마이그 0037 참조가 파일 부재). 내 세션은 solution 무접촉 — **pre-existing**.
-openapi drift 1건은 `--workspace` 피처 유니피케이션 아티팩트(단독 실행 green). **다음 세션 후보: 0037 마이그 부재 해소.**
+✅ **pre-existing red 3건 잡음 (#162, 진단 정정)**: `cargo test --workspace` red 의 실제 원인은 **#159 가 마이그 0037 을 추가하며 가드를 안 올린 것**(파일 0037 은
+정상 존재 — 최초 「파일 부재」 진단은 오독이었다): ① `MIGRATION_COUNT` 36→**37** · ② solution `openapi.json` 재생성(payloads `max_exposure_secs` 2곳) +
+client `generated.ts` 재생성(tsc -b green). ③ **plugin 인벤토리 tripwire** = 내 conduit 크레이트(Phase 1) 미등록 — `EXPECTED` 에 추가(Phase 1 이 `--no-run` 만
+돌려 못 잡았던 것). **workspace 전건 green(0 fail).**
 
 ⚠ **Master 이월 (#160) — VDA5050 논의 예정**: 세션 종료 후 Master 가 **VDA5050 에 관해 논의할 사항**이 있다고 했다.
 표현력 비대칭 실측(ADR-051 §D2 — (미션+태스크)⊃VDA5050 · 현재 매퍼 task-per-order 손실)이 배경일 가능성. **다음 세션
