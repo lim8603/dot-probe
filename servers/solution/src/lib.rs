@@ -192,7 +192,7 @@ mod tests {
     /// can claim a signal and record how far its install got (TASK-064 ④-c-②).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 36;
+    const MIGRATION_COUNT: usize = 37;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

@@ -572,6 +572,13 @@ export interface components {
             id: string;
             instance_tracking: boolean;
             material?: string | null;
+            /**
+             * Format: int32
+             * @description Maximum time (seconds) this payload type may stay exposed before its
+             *     order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
+             *     omits unlimited types from its `InitFleet` delivery.
+             */
+            max_exposure_secs?: number | null;
             name: string;
             /** Format: date-time */
             updated_at: string;
@@ -1238,6 +1245,12 @@ export interface components {
             handling_notes?: string | null;
             instance_tracking?: boolean;
             material?: string | null;
+            /**
+             * Format: int32
+             * @description Maximum exposure time (seconds), or `None`/omitted for no limit
+             *     (TASK-066 ③-a).
+             */
+            max_exposure_secs?: number | null;
             name: string;
             /** Format: double */
             volume_m3?: number | null;

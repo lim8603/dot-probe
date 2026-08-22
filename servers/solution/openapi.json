@@ -1210,6 +1210,14 @@
               "null"
             ]
           },
+          "max_exposure_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum time (seconds) this payload type may stay exposed before its\norder is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet\nomits unlimited types from its `InitFleet` delivery."
+          },
           "name": {
             "type": "string"
           },
@@ -2760,6 +2768,14 @@
               "string",
               "null"
             ]
+          },
+          "max_exposure_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum exposure time (seconds), or `None`/omitted for no limit\n(TASK-066 ③-a)."
           },
           "name": {
             "type": "string"
