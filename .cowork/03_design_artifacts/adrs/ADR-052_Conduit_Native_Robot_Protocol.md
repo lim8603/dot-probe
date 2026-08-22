@@ -21,6 +21,9 @@ tracer 2건**: conduit 로봇이 `executing_task`(완전 충실도)를 보고 �
 그 보고만으로 복구 · `recovery_policy_for(caps)=UpstreamResubmit`(FleetPersist 불요). **= 삼각모순 실증 해소.**
 **Accepted 근거**: Phase 1 tracer 가 핵심 주장(완전 충실도 왕복이 무영속 복구를 성립시킨다)을 실물로 증명.
 프로덕션 전송은 이 ADR 이 애초에 유보·Phase 2 범위라 Accepted 의 블로커 아님.
+**Phase 2 진행 (TASK-171, #162)**: §6.2 매처 게이트 **실효** — `TaskDag::new` 가 비선형(fan-in/out) DAG 에
+`dag_execution` 을 자동 스탬프해 기존 매처(`can_perform`)가 VDA5050 로봇을 거절(천장이 문다)·conduit 로봇 수용.
+잔여 = 프로덕션 전송(⛔ 사실 대기)·port dispatch 확장·`recovery_policy_for` 배선·MQTT B2·실3프로세스.
 
 ## 날짜
 2026-08-22

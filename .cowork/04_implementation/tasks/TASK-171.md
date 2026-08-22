@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC loopback tracer + fleet-server 재시작 복구 tracer. 잔여 = Phase 2(전송 확정·port dispatch 확장·매처 집행·MQTT·실3프로세스) |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 실효) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 2 + **비선형 DAG → `dag_execution` 자동 스탬프 → 매처가 VDA5050 로봇 거절**. 잔여 Phase 2 = 전송 확정(블록)·port dispatch 확장·매처 나머지·MQTT B2·실3프로세스 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -60,3 +60,26 @@ sequenceDiagram
 ## 검증
 - 크레이트 자체: 실 gRPC loopback 왕복 테스트(`executing_task` 왕복).
 - fleet-server: 재시작 복구 tracer(conduit 보고 → reconcile → 정책 파생).
+
+---
+
+## Phase 2 — 매처 게이트 실효 (dag_execution) (#162, Master 선택)
+
+착수 실사: **매처 게이트 메커니즘은 이미 존재** — `RobotView::can_perform` 이 `required_capabilities.all(|c| robot.has(c))`
+를 강제. 없는 건 conduit-tier 캡을 실효시키는 배선. `order_manager::plan_missions` 는 **엄격한 선형 사슬**만 만든다
+(각 task 는 `previous` 하나에만 의존) → 실 미션은 전부 선형이라 자동 스탬프는 **잠재적**(비선형 미션 생길 때만 문다).
+
+**구조가 요구를 선언한다** — `TaskDag::new` 가 검증 뒤 `is_nonlinear()`(fan-in: 의존 2+ · fan-out: 피의존 2+)
+이면 **모든 task 에 `dag_execution` 자동 스탬프**. VDA5050 `sequenceId` 는 선형만 표현하므로(ADR-051 §D2) 비선형
+그래프는 DAG 실행 로봇을 요구한다. `TaskView` 가 `required_capabilities` 를 그대로 실어 매처로 흐르니 **추가 배선 0**.
+
+- `is_nonlinear()` + `TaskDag::new` 자동 스탬프 (`task.rs`).
+- 단위 2: 비선형 DAG=전 task 에 dag_execution · 선형 사슬=무스탬프.
+- 통합 `tests/dag_gate.rs`: 비선형 미션 → VDA5050 로봇(nav만) **거절** · conduit 로봇(nav+dag_execution) **수용**.
+  = "새 기능이 VDA5050 로봇을 안 깨뜨린다, 그냥 안 제공"(설계노트 §6.2)을 **실효로** 증명.
+
+검증 fleet lib **189**(+2) · dag_gate 1 · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B 확정(⛔ 현장 토폴로지 사실 대기) · 포트 `dispatch` 확장(잎→미션/DAG,
+conduit 미션 맥락 전선 탑재) · 매처 게이트 나머지(full_fidelity_state 로 recovery 파생 실효 = `recovery_policy_for` 배선) ·
+MQTT B2 · 실3프로세스(TASK-067).

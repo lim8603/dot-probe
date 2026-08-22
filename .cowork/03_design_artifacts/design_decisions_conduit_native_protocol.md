@@ -157,8 +157,9 @@ flowchart LR
 
 > **Phase 1 검증**: conduit 1 · fleet serve 230 + `conduit_recovery` 1 · clippy/fmt 0 · workspace 컴파일. ⚠ 지금은 tracer 라 adapter 가 자체 런타임 `block_on`(프로덕션은 I/O 전용 스레드 = Phase 2) · dispatch 는 아직 미션 맥락 미탑재(port `dispatch` 확장 = Phase 2, `.proto` 는 자리 보유).
 
-### Phase 2+ (후속 · 심 밖)
-- **프로덕션 전송 확정** (A vs B — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG) · 매처 게이트 **집행**(선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · 공개 스키마 배포 형태·파트너 노출.
+### Phase 2 (진행 중, #162)
+- ✅ **매처 게이트 실효 (dag_execution)** — 착수 실사가 밝힌 것: 매처(`RobotView::can_perform`)는 **이미 `required_capabilities` 를 강제**한다. 없던 건 conduit-tier 캡의 배선. **구조가 요구를 선언한다** — `TaskDag::new` 가 비선형(fan-in/out)이면 전 task 에 `dag_execution` 자동 스탬프 → VDA5050 로봇(천장이 제외) 자동 거절 · conduit 로봇 수용. 실 미션은 전부 선형(`plan_missions`)이라 잠재적. `tests/dag_gate.rs`. **= §6.2 "안 깨뜨린다, 그냥 안 제공"을 실효로.**
+- **잔여**: **프로덕션 전송 확정**(A vs B — ⛔ 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG, conduit 미션 맥락 전선 탑재) · **`recovery_policy_for` 배선**(full_fidelity_state 로 로봇별 recovery 파생 실효 — 지금은 계약조각) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
 
 > **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
 
