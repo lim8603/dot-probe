@@ -2314,6 +2314,7 @@ version = "0.1.0"
 dependencies = [
  "probe-fleet-interface",
  "prost",
+ "serde_json",
  "tokio",
  "tokio-stream",
  "tonic",
