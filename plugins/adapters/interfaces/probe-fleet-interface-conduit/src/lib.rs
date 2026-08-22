@@ -119,6 +119,27 @@ impl ConduitAdapter {
     }
 }
 
+/// Build the wire [`pb::DispatchRequest`] from a [`TaskSpec`].
+///
+/// This carries the full mission fidelity a flat VDA5050 Order cannot (ADR-052
+/// §4): the mission grouping, the DAG dependencies (fan-in/out that VDA5050's
+/// linear sequence drops), and the verbatim mission source. It is the
+/// transport-neutral half of the contract — the same message rides gRPC or MQTT
+/// (ADR-052 §D6), so both transports build it here.
+fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
+    pb::DispatchRequest {
+        task_id: task.task_id.to_string(),
+        task_type: task.task_type.clone(),
+        mission_id: task.mission_id.map(|m| m.to_string()).unwrap_or_default(),
+        mission_source: task
+            .mission_source
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
+    }
+}
+
 /// Map a wire [`pb::RobotState`] to the port's [`RobotStateUpdated`], carrying
 /// the executing task through — the field the fleet re-pins a binding from.
 fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
@@ -145,21 +166,7 @@ impl FleetInterfacePort for ConduitAdapter {
     }
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        let req = pb::DispatchRequest {
-            task_id: task.task_id.to_string(),
-            task_type: task.task_type.clone(),
-            // Full mission fidelity a flat VDA5050 Order cannot carry (ADR-052
-            // §4), all surfaced by the port now: the mission grouping, the DAG
-            // dependencies (fan-in/out VDA5050's linear sequence drops), and the
-            // verbatim mission source.
-            mission_id: task.mission_id.map(|m| m.to_string()).unwrap_or_default(),
-            mission_source: task
-                .mission_source
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
-            depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
-        };
+        let req = to_pb_dispatch(task);
         let ack = self
             .runtime
             .block_on(self.client.dispatch(req))
@@ -317,6 +324,294 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
 
 use tokio_stream::StreamExt as _;
 
+// ── MQTT transport (conduit production transport = B, ADR-052 §D6) ────────
+//
+// The same `pb` contract as the gRPC adapter above — only the transport swaps
+// (§D6 "adapter axis = transport"). The decisive difference is the connection
+// direction: gRPC has the fleet dial the robot (robot = server), so the fleet
+// must know the robot's address; MQTT has both the fleet and the robot dial a
+// broker, so a roaming robot on a shifting IP (5G / Wi-Fi, a DHCP Class-B
+// subnet) stays reachable — it connects out, the fleet never dials in.
+//
+// Topics are per robot: the fleet publishes a dispatch to `conduit/{robot}/cmd`
+// and subscribes to `conduit/{robot}/state`; the robot mirrors it. protobuf is
+// the payload (prost-encoded `pb` messages), so the wire contract is identical
+// across both transports.
+
+use prost::Message as _;
+use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+
+/// The topic the fleet dispatches to and the robot subscribes to.
+fn cmd_topic(robot_id: Uuid) -> String {
+    format!("conduit/{robot_id}/cmd")
+}
+
+/// The topic the robot reports state on and the fleet subscribes to.
+fn state_topic(robot_id: Uuid) -> String {
+    format!("conduit/{robot_id}/state")
+}
+
+/// A conduit robot adapter over MQTT — [`FleetInterfacePort`] with the transport
+/// reversed from [`ConduitAdapter`]'s gRPC (ADR-052 §D6).
+///
+/// Owns the tokio runtime driving its MQTT client. `connect` establishes the
+/// session and its state subscription synchronously (failing fast like the gRPC
+/// adapter); a background task then forwards the robot's state reports into the
+/// channel `subscribe_state` hands out.
+pub struct MqttConduitAdapter {
+    adapter_id: Uuid,
+    robot_id: Uuid,
+    capabilities: Capabilities,
+    runtime: tokio::runtime::Runtime,
+    client: AsyncClient,
+    state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
+    event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+}
+
+impl std::fmt::Debug for MqttConduitAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MqttConduitAdapter")
+            .field("adapter_id", &self.adapter_id)
+            .field("robot_id", &self.robot_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MqttConduitAdapter {
+    /// Connect to the broker at `broker_host:broker_port` and subscribe to the
+    /// robot's state topic. Like the gRPC adapter, always declares
+    /// [`capability::FULL_FIDELITY_STATE`] — that is what a conduit channel *is*
+    /// — merging further robot abilities on top of `extra_caps`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable, the
+    /// runtime cannot start, or the initial subscription fails.
+    pub fn connect(
+        broker_host: String,
+        broker_port: u16,
+        robot_id: Uuid,
+        extra_caps: Capabilities,
+    ) -> Result<Self, AdapterError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| AdapterError::NotConnected(format!("runtime: {e}")))?;
+
+        let mut opts = MqttOptions::new(format!("fleet-{robot_id}"), broker_host, broker_port);
+        opts.set_keep_alive(std::time::Duration::from_secs(5));
+        let (client, mut eventloop) = AsyncClient::new(opts, 32);
+
+        let state_topic = state_topic(robot_id);
+        // Establish the session and subscription synchronously: subscribe, then
+        // drive the eventloop until the SubAck lands. This makes `connect` fail
+        // fast on an unreachable broker and guarantees the subscription is live
+        // before any dispatch — so the robot's later report cannot be missed.
+        runtime.block_on(async {
+            client
+                .subscribe(&state_topic, QoS::AtLeastOnce)
+                .await
+                .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
+            loop {
+                let event = eventloop
+                    .poll()
+                    .await
+                    .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
+                if let Event::Incoming(Packet::SubAck(_)) = event {
+                    return Ok::<(), AdapterError>(());
+                }
+            }
+        })?;
+
+        let (state_tx, state_rx) = mpsc::channel();
+        // The eventloop, now past its handshake, moves into the forwarding task:
+        // every state report the robot publishes decodes back to the port type.
+        runtime.spawn(async move {
+            loop {
+                match eventloop.poll().await {
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == state_topic => {
+                        if let Ok(msg) = pb::RobotState::decode(p.payload.as_ref())
+                            && state_tx.send(from_pb_state(&msg)).is_err()
+                        {
+                            break; // receiver dropped
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => break, // broker gone
+                }
+            }
+        });
+
+        let mut capabilities = extra_caps;
+        capabilities.add(capability::FULL_FIDELITY_STATE);
+
+        Ok(Self {
+            adapter_id: Uuid::new_v4(),
+            robot_id,
+            capabilities,
+            runtime,
+            client,
+            state_rx: Mutex::new(Some(state_rx)),
+            event_rx: Mutex::new(Some(mpsc::channel().1)),
+        })
+    }
+}
+
+impl FleetInterfacePort for MqttConduitAdapter {
+    fn adapter_id(&self) -> Uuid {
+        self.adapter_id
+    }
+
+    fn robot_id(&self) -> Uuid {
+        self.robot_id
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        let payload = to_pb_dispatch(task).encode_to_vec();
+        // A published dispatch has no synchronous application ack the way a gRPC
+        // unary reply does; QoS AtLeastOnce guarantees broker delivery, and the
+        // robot's acceptance/rejection over a return topic is a later B2 slice.
+        // For the tracer, a successful publish is the accept.
+        self.runtime
+            .block_on(self.client.publish(
+                cmd_topic(self.robot_id),
+                QoS::AtLeastOnce,
+                false,
+                payload,
+            ))
+            .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?;
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        // Phase 2 tracer carries dispatch + state only; interrupts are a later slice.
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
+        self.state_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+    }
+
+    fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
+        self.event_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+    }
+}
+
+/// A minimal conduit robot over MQTT — the loopback robot for the B2 tracer, the
+/// MQTT sibling of [`ConduitRobotServer`].
+///
+/// It connects to the broker, subscribes to its command topic, and on each
+/// dispatch reports that task as its `executing_task` on the state topic. That is
+/// the whole point being proven over MQTT: the full-fidelity execution state
+/// survives the hop, so the fleet recovers the binding from the report. Not a
+/// production robot — a loopback stand-in.
+pub struct MqttConduitRobot {
+    robot_id: Uuid,
+    dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
+    dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
+}
+
+impl MqttConduitRobot {
+    /// A fresh idle robot.
+    #[must_use]
+    pub fn new(robot_id: Uuid) -> Self {
+        let (dispatch_seen, dispatch_rx) = watch::channel(None);
+        Self {
+            robot_id,
+            dispatch_seen,
+            dispatch_rx,
+        }
+    }
+
+    /// Watch the full dispatch this robot receives — `None` until the first
+    /// dispatch. Take it before [`serve`](Self::serve). Carries the mission
+    /// grouping, DAG dependencies, and verbatim source (ADR-052 §4).
+    #[must_use]
+    pub fn dispatch_receiver(&self) -> watch::Receiver<Option<pb::DispatchRequest>> {
+        self.dispatch_rx.clone()
+    }
+
+    /// Connect to the broker at `broker_host:broker_port`, subscribe to the
+    /// command topic (driven to `SubAck` before returning, so a dispatch that
+    /// follows cannot be missed), and spawn the react loop: each dispatch is
+    /// recorded and answered with a state report naming it as executing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable or the
+    /// subscription fails.
+    pub async fn serve(self, broker_host: String, broker_port: u16) -> Result<(), AdapterError> {
+        let mut opts =
+            MqttOptions::new(format!("robot-{}", self.robot_id), broker_host, broker_port);
+        opts.set_keep_alive(std::time::Duration::from_secs(5));
+        let (client, mut eventloop) = AsyncClient::new(opts, 32);
+
+        let cmd_topic = cmd_topic(self.robot_id);
+        let state_topic = state_topic(self.robot_id);
+        client
+            .subscribe(&cmd_topic, QoS::AtLeastOnce)
+            .await
+            .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
+        loop {
+            let event = eventloop
+                .poll()
+                .await
+                .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
+            if let Event::Incoming(Packet::SubAck(_)) = event {
+                break;
+            }
+        }
+
+        let robot_id = self.robot_id;
+        let dispatch_seen = self.dispatch_seen;
+        tokio::spawn(async move {
+            loop {
+                match eventloop.poll().await {
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == cmd_topic => {
+                        let Ok(req) = pb::DispatchRequest::decode(p.payload.as_ref()) else {
+                            continue;
+                        };
+                        // Record the full dispatch (ADR-052 §4) — the mission
+                        // grouping, DAG dependencies, and verbatim source a flat
+                        // VDA5050 dispatch could not have carried.
+                        let executing_task = req.task_id.clone();
+                        let _ = dispatch_seen.send(Some(req));
+                        // The robot takes the task and reports it as executing.
+                        let report = pb::RobotState {
+                            robot_id: robot_id.to_string(),
+                            executing_task,
+                            ..Default::default()
+                        };
+                        let _ = client
+                            .publish(
+                                &state_topic,
+                                QoS::AtLeastOnce,
+                                false,
+                                report.encode_to_vec(),
+                            )
+                            .await;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break, // broker gone
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tracer {
     use super::*;
@@ -408,6 +703,199 @@ mod tracer {
             })
             .await
             .expect("the dispatch arrived over the wire")
+        });
+
+        assert_eq!(got.mission_id, mission_id.to_string(), "mission grouping");
+        assert_eq!(
+            got.depends_on,
+            vec![dep_a.to_string(), dep_b.to_string()],
+            "the DAG dependencies (fan-in) — VDA5050's linear sequence cannot carry these"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&got.mission_source).unwrap(),
+            source,
+            "the verbatim mission source"
+        );
+    }
+}
+
+#[cfg(test)]
+mod mqtt_tracer {
+    //! B2 tracer (ADR-052 §D6) — the conduit contract over MQTT+protobuf, the
+    //! confirmed production transport. Each test stands up an embedded `rumqttd`
+    //! broker in-process (a real deployment embeds it in the fleet), the way the
+    //! gRPC tracer stands up a loopback tonic server, then proves the same
+    //! full-fidelity round-trip rides MQTT with the connection direction reversed
+    //! to robot->broker.
+    use super::*;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    /// Start an embedded `rumqttd` v4 broker on a free port and return the port.
+    /// Blocks until the broker is accepting TCP connections.
+    fn start_broker() -> u16 {
+        // Grab a free port, then release it so the broker can bind it. A small
+        // TOCTOU window remains, acceptable for a loopback tracer.
+        let port = {
+            let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            sock.local_addr().unwrap().port()
+        };
+
+        let router = rumqttd::RouterConfig {
+            max_connections: 100,
+            max_outgoing_packet_count: 200,
+            max_segment_size: 104_857_600,
+            max_segment_count: 10,
+            ..Default::default()
+        };
+        let connections = rumqttd::ConnectionSettings {
+            connection_timeout_ms: 10_000,
+            max_payload_size: 1024 * 1024,
+            max_inflight_count: 100,
+            auth: None,
+            external_auth: None,
+            dynamic_filters: false,
+        };
+        let server = rumqttd::ServerSettings {
+            name: "v4".to_owned(),
+            listen: format!("127.0.0.1:{port}").parse().unwrap(),
+            tls: None,
+            next_connection_delay_ms: 0,
+            connections,
+        };
+        let mut v4 = HashMap::new();
+        v4.insert("v4".to_owned(), server);
+        let config = rumqttd::Config {
+            id: 0,
+            router,
+            v4: Some(v4),
+            ..Default::default()
+        };
+
+        let mut broker = rumqttd::Broker::new(config);
+        std::thread::spawn(move || {
+            let _ = broker.start();
+        });
+
+        // Wait until the broker's listener is up.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            assert!(Instant::now() <= deadline, "broker did not come up");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        port
+    }
+
+    /// The full-fidelity execution state round-trips over a real MQTT broker: a
+    /// dispatch reaches the robot, and the robot's report (over the wire) names
+    /// it as `executing_task` — the field the fleet reconstructs a binding from
+    /// after a restart (ADR-051 §D2). The gRPC tracer's claim, now over the
+    /// confirmed production transport (ADR-052 §D6).
+    #[test]
+    fn executing_task_round_trips_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+
+        // Bring the loopback robot up on the broker (subscribed to its command
+        // topic before any dispatch is sent).
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects to the broker");
+        });
+
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects to the broker");
+
+        // conduit declares full fidelity — the ceiling VDA5050 cannot reach —
+        // regardless of the transport underneath.
+        assert!(adapter.capabilities().has(capability::FULL_FIDELITY_STATE));
+
+        let states = adapter.subscribe_state();
+
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "navigate".to_string());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        // The report, delivered over MQTT, names the dispatched task.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let recovered = loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no state carrying the executing task arrived over MQTT"
+            );
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.executing_task == Some(task_id)
+            {
+                break state.executing_task.unwrap();
+            }
+        };
+        assert_eq!(
+            recovered, task_id,
+            "the executing task survived the MQTT hop"
+        );
+    }
+
+    /// The port's dispatch fidelity (ADR-052 §4) rides MQTT intact: the mission
+    /// grouping, the DAG dependencies (fan-in/out), and the verbatim source all
+    /// reach the robot over the wire — the same fidelity the gRPC tracer proves,
+    /// now over the production transport.
+    #[test]
+    fn dispatch_carries_full_mission_fidelity_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+
+        let robot = MqttConduitRobot::new(robot_id);
+        let mut dispatch_rx = robot.dispatch_receiver();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            robot
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects");
+        });
+
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects");
+
+        let mission_id = Uuid::new_v4();
+        let dep_a = Uuid::new_v4();
+        let dep_b = Uuid::new_v4();
+        let source = serde_json::json!({"mission": "verbatim", "steps": 2});
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
+        task.depends_on = vec![dep_a, dep_b];
+        task = task.with_mission_source(source.clone());
+        adapter.dispatch(&task).expect("dispatch reaches the robot");
+
+        let got = boot.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(req) = dispatch_rx.borrow_and_update().clone() {
+                        return req;
+                    }
+                    dispatch_rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("the dispatch arrived over MQTT")
         });
 
         assert_eq!(got.mission_id, mission_id.to_string(), "mission grouping");
