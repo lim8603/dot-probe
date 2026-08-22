@@ -152,6 +152,20 @@ conduit 이 미션 충실도를 실으려면 포트가 넘기는 것을 넓혀�
 
 검증 conduit **4**(gRPC 2 + MQTT 2) · probe-tests **72**(인벤토리 + **라이선스 tripwire** rumqttc/rumqttd 상용 재라이선싱 호환 green) · workspace `test --no-run` green · clippy/fmt 0.
 
-⚠ **tracer 범위 명시**(memory `declared-is-not-effective`): MQTT 앱-레벨 ack(dispatch 수용/거부 반환 토픽 — 지금은 publish 성공=Accepted) · mTLS(rustls/probe-tls) · adapter I/O 전용 스레드(지금은 자체 런타임 block_on) · 실3프로세스는 **미구현·후속 슬라이스**.
+⚠ **tracer 범위 명시**(memory `declared-is-not-effective`): mTLS(rustls/probe-tls) · adapter I/O 전용 스레드(지금은 자체 런타임 block_on) · 실3프로세스는 **미구현·후속 슬라이스**.
 
-**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A(gRPC) 유지 · 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · MQTT 앱-레벨 ack · MQTT mTLS · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A(gRPC) 유지 · 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · MQTT mTLS · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+
+## Phase 2 (6) — MQTT 앱-레벨 ack (dispatch accept/reject 왕복) (#163)
+
+B2 tracer 가 미룬 fidelity 갭을 닫는다 — MQTT dispatch 가 "publish 성공=Accepted" 였던 것을 **실 accept/reject 왕복**으로. gRPC 는 `DispatchAck` 를 동기 반환하지만 MQTT 는 fire-and-forget 이라 로봇 거부를 표현 못 했다.
+
+- **proto**: `DispatchAck.task_id`(uuid) 추가 — pub/sub 상관용(가법·semver 안전). gRPC 로봇도 일관성 위해 채움(gRPC 는 동기라 불요).
+- **ack 토픽** `conduit/{robot}/ack`(로봇→fleet). 어댑터 connect 가 state+ack `subscribe_many` 함께 구독.
+- **어댑터**: forwarding task 가 ack Publish→`ack_rx`(mpsc·`Mutex` Sync). `dispatch` 가 publish 후 `recv_timeout`(10s) 로 **task_id 상관** 대기→Accepted/`Rejected{reason}`·타임아웃→NotConnected.
+- **로봇**: `rejecting(reason)` 빌더 — 거부면 ack(accepted=false)+state 미발행, 수용이면 ack(true)+state 발행.
+- tracer +1(`dispatch_rejection_returns_over_mqtt`) + 기존 accept 2건이 실 ack 경로 태움.
+
+검증 conduit **5**(gRPC 2 + MQTT 3: 왕복·완전충실도·거부) · workspace `--no-run` green · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · MQTT mTLS(rustls/probe-tls) · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
