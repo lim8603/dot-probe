@@ -17,6 +17,10 @@ tokio-stream = { workspace = true, features = ["net", "sync"] }
 # messages tonic-build already generates are prost types, so the same wire
 # contract rides MQTT — only the transport swaps (§D6 "adapter axis = transport").
 rumqttc = { workspace = true }
+# mTLS material for the MQTT transport (ADR-041). Only the `rustls::ClientConfig`
+# type appears here — the adapter takes a ready config a `probe-tls` caller built,
+# so conduit stays free of the TLS-material/env policy that lives in core.
+rustls = { workspace = true }
 
 [build-dependencies]
 tonic-build = { workspace = true }
@@ -29,8 +33,14 @@ tonic-build = { workspace = true }
 serde_json = { workspace = true }
 # The embeddable MQTT broker the B2 tracer stands up in-process, the way the
 # gRPC tracer stands up a loopback tonic server. A real deployment embeds it in
-# the fleet; here it is test-only.
-rumqttd = { workspace = true }
+# the fleet; here it is test-only. `verify-client-cert` makes the broker actually
+# require and verify client certificates when a CA is configured — without it the
+# `capath` is ignored and mTLS would not be enforced (rumqttd defaults it off).
+rumqttd = { workspace = true, features = ["verify-client-cert"] }
+# The mTLS tracer issues a throwaway site PKI (CA + server + client leaves) with
+# probe-tls's issuer and builds the rustls configs from it — the same material
+# path the servers use (ADR-041), exercised end to end over MQTT.
+probe-tls = { path = "../../../../core/probe-tls", features = ["issue"] }
 
 [lints]
 workspace = true

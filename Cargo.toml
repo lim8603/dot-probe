@@ -166,9 +166,11 @@ prost-types = "0.13"
 # reverses from gRPC's fleet->robot to robot->broker, so a roaming robot on a
 # shifting IP stays reachable. `rumqttc` is the client both the fleet adapter and
 # a robot speak; `rumqttd` is the embeddable broker (dev-only for the B2 tracer —
-# a real deployment embeds it in the fleet). Plaintext for the tracer: no TLS
-# features (mTLS over rustls/ring is a later B2 slice), so default-features off.
-rumqttc = { version = "0.25", default-features = false }
+# a real deployment embeds it in the fleet). `use-rustls-no-provider` gives the
+# rustls TLS integration WITHOUT forcing a crypto backend, so the ring provider
+# baked into a `probe-tls` config is what runs — the workspace keeps one crypto
+# backend (ADR-041 / rustls comment above), not aws-lc alongside ring.
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 rumqttd = "0.20"
 
 # WASM

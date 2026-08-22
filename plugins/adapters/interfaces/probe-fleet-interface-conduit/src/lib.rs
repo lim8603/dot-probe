@@ -347,8 +347,12 @@ use tokio_stream::StreamExt as _;
 // the payload (prost-encoded `pb` messages), so the wire contract is identical
 // across both transports.
 
+use std::sync::Arc;
+
 use prost::Message as _;
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS, SubscribeFilter};
+use rumqttc::{
+    AsyncClient, Event, MqttOptions, Packet, QoS, SubscribeFilter, TlsConfiguration, Transport,
+};
 
 /// The topic the fleet dispatches to and the robot subscribes to.
 fn cmd_topic(robot_id: Uuid) -> String {
@@ -404,10 +408,11 @@ impl std::fmt::Debug for MqttConduitAdapter {
 }
 
 impl MqttConduitAdapter {
-    /// Connect to the broker at `broker_host:broker_port` and subscribe to the
-    /// robot's state topic. Like the gRPC adapter, always declares
-    /// [`capability::FULL_FIDELITY_STATE`] — that is what a conduit channel *is*
-    /// — merging further robot abilities on top of `extra_caps`.
+    /// Connect to the broker at `broker_host:broker_port` in plaintext and
+    /// subscribe to the robot's state and ack topics. Like the gRPC adapter,
+    /// always declares [`capability::FULL_FIDELITY_STATE`] — that is what a
+    /// conduit channel *is* — merging further robot abilities on top of
+    /// `extra_caps`.
     ///
     /// # Errors
     ///
@@ -419,6 +424,40 @@ impl MqttConduitAdapter {
         robot_id: Uuid,
         extra_caps: Capabilities,
     ) -> Result<Self, AdapterError> {
+        Self::connect_inner(broker_host, broker_port, robot_id, extra_caps, None)
+    }
+
+    /// Connect to the broker over mTLS with `tls` — the production transport
+    /// posture (ADR-041): the robot dials the broker out and both present
+    /// certificates. Build `tls` from a [`probe_tls::ClientTlsMaterial`] with
+    /// `probe_tls::rustls_client_config` (site CA to verify the broker, plus this
+    /// fleet's client identity). Otherwise identical to [`connect`](Self::connect).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable, the
+    /// TLS handshake fails (e.g. the broker rejects a missing/untrusted client
+    /// certificate), or the initial subscription fails.
+    ///
+    /// [`probe_tls::ClientTlsMaterial`]: https://docs.rs/probe-tls
+    /// [`probe_tls::rustls_client_config`]: https://docs.rs/probe-tls
+    pub fn connect_mtls(
+        broker_host: String,
+        broker_port: u16,
+        robot_id: Uuid,
+        extra_caps: Capabilities,
+        tls: Arc<rustls::ClientConfig>,
+    ) -> Result<Self, AdapterError> {
+        Self::connect_inner(broker_host, broker_port, robot_id, extra_caps, Some(tls))
+    }
+
+    fn connect_inner(
+        broker_host: String,
+        broker_port: u16,
+        robot_id: Uuid,
+        extra_caps: Capabilities,
+        tls: Option<Arc<rustls::ClientConfig>>,
+    ) -> Result<Self, AdapterError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -426,6 +465,9 @@ impl MqttConduitAdapter {
 
         let mut opts = MqttOptions::new(format!("fleet-{robot_id}"), broker_host, broker_port);
         opts.set_keep_alive(std::time::Duration::from_secs(5));
+        if let Some(tls) = tls {
+            opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)));
+        }
         let (client, mut eventloop) = AsyncClient::new(opts, 32);
 
         let state_topic = state_topic(robot_id);
@@ -624,20 +666,48 @@ impl MqttConduitRobot {
         self.dispatch_rx.clone()
     }
 
-    /// Connect to the broker at `broker_host:broker_port`, subscribe to the
-    /// command topic (driven to `SubAck` before returning, so a dispatch that
-    /// follows cannot be missed), and spawn the react loop: each dispatch is
-    /// recorded and acked (accept or reject), and on accept answered with a state
-    /// report naming it as executing.
+    /// Connect to the broker in plaintext, subscribe to the command topic (driven
+    /// to `SubAck` before returning, so a dispatch that follows cannot be missed),
+    /// and spawn the react loop: each dispatch is recorded and acked (accept or
+    /// reject), and on accept answered with a state report naming it as executing.
     ///
     /// # Errors
     ///
     /// Returns [`AdapterError::NotConnected`] if the broker is unreachable or the
     /// subscription fails.
     pub async fn serve(self, broker_host: String, broker_port: u16) -> Result<(), AdapterError> {
+        self.serve_inner(broker_host, broker_port, None).await
+    }
+
+    /// Connect to the broker over mTLS with `tls`, presenting this robot's client
+    /// identity — the production posture (ADR-041). Otherwise identical to
+    /// [`serve`](Self::serve).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable, the
+    /// TLS handshake fails, or the subscription fails.
+    pub async fn serve_mtls(
+        self,
+        broker_host: String,
+        broker_port: u16,
+        tls: Arc<rustls::ClientConfig>,
+    ) -> Result<(), AdapterError> {
+        self.serve_inner(broker_host, broker_port, Some(tls)).await
+    }
+
+    async fn serve_inner(
+        self,
+        broker_host: String,
+        broker_port: u16,
+        tls: Option<Arc<rustls::ClientConfig>>,
+    ) -> Result<(), AdapterError> {
         let mut opts =
             MqttOptions::new(format!("robot-{}", self.robot_id), broker_host, broker_port);
         opts.set_keep_alive(std::time::Duration::from_secs(5));
+        if let Some(tls) = tls {
+            opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)));
+        }
         let (client, mut eventloop) = AsyncClient::new(opts, 32);
 
         let cmd_topic = cmd_topic(self.robot_id);
@@ -1046,5 +1116,233 @@ mod mqtt_tracer {
             }
             other => panic!("expected the robot's rejection, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod mqtt_mtls_tracer {
+    //! B2 mTLS tracer (ADR-052 §D6, ADR-041) — the conduit MQTT transport with
+    //! transport security. A throwaway site PKI (CA + server + client leaves) is
+    //! issued with probe-tls's issuer, the embedded broker requires client certs
+    //! (mTLS), and both the fleet adapter and the robot dial out presenting their
+    //! client identity. Proves the full-fidelity round-trip holds over mTLS, and
+    //! that a client without a certificate is refused — the security is enforced,
+    //! not decorative.
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    use probe_tls::issue::{LeafKind, new_ca, new_leaf};
+    use probe_tls::{ClientTlsMaterial, rustls_client_config};
+
+    /// A throwaway PKI for one test: a site CA plus a server leaf (for the broker)
+    /// and a client leaf (for the fleet adapter and robot, which dial out).
+    // The `_pem` suffix is the point — every field is PEM text, and dropping it
+    // would blur cert vs key at the call sites.
+    #[allow(clippy::struct_field_names)]
+    struct Pki {
+        ca_pem: String,
+        server_cert_pem: String,
+        server_key_pem: String,
+        client_cert_pem: String,
+        client_key_pem: String,
+    }
+
+    fn issue_pki() -> Pki {
+        let ca = new_ca("conduit-mtls-test", 1).expect("CA issues");
+        let server = new_leaf(
+            &ca.cert_pem,
+            &ca.key_pem,
+            LeafKind::Server,
+            &["127.0.0.1".to_owned(), "localhost".to_owned()],
+            1,
+        )
+        .expect("server leaf issues");
+        let client = new_leaf(&ca.cert_pem, &ca.key_pem, LeafKind::Client, &[], 1)
+            .expect("client leaf issues");
+        Pki {
+            ca_pem: ca.cert_pem,
+            server_cert_pem: server.cert_pem,
+            server_key_pem: server.key_pem,
+            client_cert_pem: client.cert_pem,
+            client_key_pem: client.key_pem,
+        }
+    }
+
+    /// The rustls client config a dialing party (adapter or robot) uses: verify
+    /// the broker against the site CA and present the client identity. Built the
+    /// same way the servers build theirs (probe-tls), so the tracer exercises the
+    /// real material path.
+    fn client_config(pki: &Pki) -> Arc<rustls::ClientConfig> {
+        let material = ClientTlsMaterial {
+            ca_pem: pki.ca_pem.clone().into_bytes(),
+            identity: Some((
+                pki.client_cert_pem.clone().into_bytes(),
+                pki.client_key_pem.clone().into_bytes(),
+            )),
+        };
+        rustls_client_config(&material).expect("client config builds")
+    }
+
+    /// Start an embedded `rumqttd` v4 broker over mTLS on a free port: it presents
+    /// the server cert and requires a client cert signed by the site CA (`capath`).
+    /// Returns the port. The broker reads its material from files (rumqttd takes
+    /// paths), so the PKI is written into `dir`.
+    fn start_tls_broker(pki: &Pki, dir: &std::path::Path) -> u16 {
+        // rumqttd builds its rustls config off the process-default provider; the
+        // workspace is ring-only (ADR-041), so install ring as the default here.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        std::fs::create_dir_all(dir).expect("temp dir");
+        let ca_path = dir.join("ca.crt");
+        let cert_path = dir.join("server.crt");
+        let key_path = dir.join("server.key");
+        std::fs::write(&ca_path, &pki.ca_pem).unwrap();
+        std::fs::write(&cert_path, &pki.server_cert_pem).unwrap();
+        std::fs::write(&key_path, &pki.server_key_pem).unwrap();
+
+        let port = {
+            let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            sock.local_addr().unwrap().port()
+        };
+
+        let router = rumqttd::RouterConfig {
+            max_connections: 100,
+            max_outgoing_packet_count: 200,
+            max_segment_size: 104_857_600,
+            max_segment_count: 10,
+            ..Default::default()
+        };
+        let connections = rumqttd::ConnectionSettings {
+            connection_timeout_ms: 10_000,
+            max_payload_size: 1024 * 1024,
+            max_inflight_count: 100,
+            auth: None,
+            external_auth: None,
+            dynamic_filters: false,
+        };
+        let server = rumqttd::ServerSettings {
+            name: "v4".to_owned(),
+            listen: format!("127.0.0.1:{port}").parse().unwrap(),
+            // capath present = require and verify client certs against the CA (mTLS).
+            tls: Some(rumqttd::TlsConfig::Rustls {
+                capath: Some(ca_path.to_string_lossy().into_owned()),
+                certpath: cert_path.to_string_lossy().into_owned(),
+                keypath: key_path.to_string_lossy().into_owned(),
+            }),
+            next_connection_delay_ms: 0,
+            connections,
+        };
+        let mut v4 = std::collections::HashMap::new();
+        v4.insert("v4".to_owned(), server);
+        let config = rumqttd::Config {
+            id: 0,
+            router,
+            v4: Some(v4),
+            ..Default::default()
+        };
+
+        let mut broker = rumqttd::Broker::new(config);
+        std::thread::spawn(move || {
+            let _ = broker.start();
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            assert!(Instant::now() <= deadline, "tls broker did not come up");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        port
+    }
+
+    /// The full-fidelity round-trip holds over mTLS: the broker requires client
+    /// certificates, the robot and adapter each present theirs, and the executing
+    /// task still survives the hop — transport security does not change the
+    /// contract, only secures the wire.
+    #[test]
+    fn executing_task_round_trips_over_mtls() {
+        let pki = issue_pki();
+        let dir = std::env::temp_dir().join("conduit-mtls-ok");
+        let port = start_tls_broker(&pki, &dir);
+        let robot_id = Uuid::new_v4();
+
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .serve_mtls("127.0.0.1".to_owned(), port, client_config(&pki))
+                .await
+                .expect("robot connects over mTLS");
+        });
+
+        let mut adapter = MqttConduitAdapter::connect_mtls(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+            client_config(&pki),
+        )
+        .expect("adapter connects over mTLS");
+
+        let states = adapter.subscribe_state();
+
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "navigate".to_string());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let recovered = loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no state carrying the executing task arrived over mTLS"
+            );
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.executing_task == Some(task_id)
+            {
+                break state.executing_task.unwrap();
+            }
+        };
+        assert_eq!(
+            recovered, task_id,
+            "the executing task survived the mTLS hop"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// mTLS is enforced, not decorative: a client that verifies the broker but
+    /// presents no certificate of its own is refused at the handshake, so
+    /// `connect_mtls` fails rather than silently attaching.
+    #[test]
+    fn broker_rejects_a_client_without_a_certificate() {
+        let pki = issue_pki();
+        let dir = std::env::temp_dir().join("conduit-mtls-reject");
+        let port = start_tls_broker(&pki, &dir);
+        let robot_id = Uuid::new_v4();
+
+        // Verifies the broker's server cert, but carries no client identity.
+        let anonymous = rustls_client_config(&ClientTlsMaterial {
+            ca_pem: pki.ca_pem.clone().into_bytes(),
+            identity: None,
+        })
+        .expect("anonymous client config builds");
+
+        let result = MqttConduitAdapter::connect_mtls(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+            anonymous,
+        );
+        assert!(
+            result.is_err(),
+            "a client without a certificate must be refused by the mTLS broker"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
