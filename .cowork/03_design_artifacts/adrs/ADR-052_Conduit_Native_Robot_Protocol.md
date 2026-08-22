@@ -1,0 +1,139 @@
+# ADR-052 — `conduit` 네이티브 로봇 프로토콜: L0 는 교체 가능한 어댑터축, 충실도는 Capability, VDA5050 은 호환 하한선
+
+## ADR ID
+`ADR-052`
+
+## 제목
+로봇↔Fleet 명령 채널의 실 프로토콜(L0)을 **하나로 고정하지 않고 교체 가능한 어댑터축**으로 둔다:
+**VDA5050 = 아무 표준 AGV나 붙는 호환 하한선** · **`conduit`(네이티브 gRPC) = 완전 충실도 상한선**.
+어느 채널을 무느냐로 core 가 분기하지 않는다 — 채널이 **Capability** 로 자신의 충실도를 선언하고,
+core 는 *"무슨 와이어냐"* 가 아니라 *"뭘 할 수 있나"* 만 물어 헥사고날 경계(BR-003/ADR-001)를 지킨다.
+`.proto` 는 **공개 스펙**, **프로덕션 전송(순수 gRPC vs MQTT+protobuf)은 유보**, MVP 전송은 gRPC.
+
+## 상태
+**Proposed (#162)** — Phase 0 심 착지: ① 이 ADR · ② capability 카탈로그에 `full_fidelity_state`(Grain::Fidelity)·
+`dag_execution`·`multi_robot_coupling`(Grain::Ability) 상수 + vda5050 어댑터가 `VDA5050_CEILING` 으로 셋을
+제외(천장 선언) · ③ `recovery_policy_for(&Capabilities) -> RecoveryPolicy` 계약조각(미호출).
+**Accepted 승격** = Phase 1 conduit MVP tracer(신설 `probe-fleet-interface-conduit` 크레이트가 full-fidelity
+왕복으로 재시작 복구를 로봇 보고만으로 실증 = 삼각모순 실증 해소) 후.
+
+## 날짜
+2026-08-22
+
+---
+
+## ADR 필요성 판단
+
+- [x] **제약**: 로봇↔Fleet 실 프로토콜 어댑터는 **VDA5050 유일**(`-vda5050`, `-stub`(시뮬)). 그마저 어느 서버도
+  아직 안 문다(B2 미배선). VDA5050 은 표준 AGV 상호운용의 하한선이지 **Probe 미션 모델의 초집합이 아니다** —
+  ADR-051 §D2 가 구조 실측으로 **(미션+태스크) ⊃ VDA5050** 을 확인했다(DAG 의존·3계층·미션 원본·오더 래퍼가
+  전선에서 소실).
+- [x] **번복 방지**: *"왜 그냥 VDA5050 만 쓰지 않나"* 를 반드시 묻는다. 답 = **삼각모순.**
+  ① 로봇 = 실행 truth(ADR-038) · ② Fleet 무영속·로봇에 되물어 복구(ADR-039/051) · ③ 로봇 유일 채널
+  VDA5050 ⊂ 우리 모델. → truth 를 맡긴 로봇이 그 truth 를 **담을 수 없는 채널** 뒤에 있다. #160 `FleetPersist`
+  가 조용히 ②를 포기해 균형을 깼다. 네이티브 채널이 truth 를 온전히 실으면 ②가 다시 성립한다.
+  *"왜 별도 프로토콜인가, VDA5050 확장이 아니라"* → 표준과 싸우지 않는다. VDA5050 은 하한선으로 **보존**하고
+  그 위에 **개방된 초집합**을 얹는다(secret-better 아니라 openly-more).
+- [x] **경계**: 이 ADR 은 **축의 존재와 구분 메커니즘**을 박는다. **프로덕션 전송 확정**(A 순수 gRPC vs
+  B MQTT+protobuf — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG) · **매처 게이트 집행**
+  (선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · 공개 스키마 배포 형태는 **이 ADR 밖**(Phase 2+).
+- [x] **계약**: 신규 = ⓐ capability 상수 3종 + `Grain`(로봇 능력 / 채널 충실도) ⓑ `VDA5050_CEILING`
+  (어댑터가 못 싣는 capability 선언) ⓒ `recovery_policy_for` 파생 함수. Phase 0 은 셋 다 **아무도 안 부른다** —
+  타입·결정에 축을 박고(포괄 모델 ≠ 포괄 구현, ADR-021 5c), 집행은 뒤로 미룬다.
+
+---
+
+## Context (맥락)
+
+#160 이 Fleet 재시작 복구(TASK-170/ADR-051)를 짜면서 **표현력 비대칭**을 드러냈다: 로봇이 든 VDA5050 투영으로는
+**실행 코어만** 복구되고, Probe 고유 미션/태스크 세부는 `FleetPersist` 가 들어야 한다. 그 순간 ADR-039 의
+*"복구는 공짜"*(무영속)가 로봇마다 성립하지 않는다 — **채널의 충실도에 달렸다.**
+
+L0~L4 레이어링(ADR-021)에서 로봇으로 가는 와이어는 **L0 하나뿐**이고, 실 MQTT 코드는 **vda5050 크레이트 한
+곳뿐**이다. 나머지 M2M 평면(Fleet↔Solution·Solution↔agent·Console↔Fleet·order-sim↔Fleet)은 **전부 gRPC**다.
+즉 비-gRPC 는 L0 뿐이고, MQTT 는 VDA5050 전용 단일목적 전송이다. 포트 `FleetInterfacePort` 는 이미
+**완전 VDA5050-중립**(trait 에 vda5050 타입 0)이라, **네이티브 gRPC L0 어댑터를 형제로 추가**하는 데 코어
+변경이 필요 없다.
+
+```mermaid
+flowchart LR
+    C["FleetCore<br/>(VDA5050-중립)"] --> P["FleetInterfacePort"]
+    P --> A1["-vda5050<br/>(호환 하한선)"]
+    P --> A2["-conduit<br/>(완전 충실도 상한선)"]
+    P -.-> A3["-stub (시뮬)"]
+    A1 -->|"full_fidelity_state 없음<br/>(VDA5050_CEILING)"| R1["표준 AGV"]
+    A2 -->|"full_fidelity_state 있음"| R2["Probe 로봇"]
+```
+
+---
+
+## Decision (결정)
+
+### D1 — L0 는 교체 가능한 어댑터축, VDA5050 은 강등이 아니라 재배치
+
+VDA5050 은 버리지 않는다 — **한 어댑터/호환 하한선**으로 자리를 옮긴다. `conduit` 은 완전 충실도 상한선.
+"우리 걸 쓰면 관제를 다 쓴다" 가 마케팅 문구가 아니라 **매칭 로직의 귀결**이 된다.
+
+### D2 — 판정 = Capability, 표시 = 프로토콜 라벨
+
+*"프로토콜을 구분한다"* 안에 질문이 둘이다:
+
+| 목적 | 메커니즘 | 이유 |
+|------|----------|------|
+| **결정**(매칭·복구·기능 게이트) | **Capability** | core 에 `if protocol == Vda5050` 를 넣는 순간 헥사고날 경계가 무너진다. factsheet = capability 원천(ADR-002)이라 **표준 자신의 grain**. |
+| **식별/표시**(관제 화면·인벤토리·진단) | **프로토콜 라벨** | 아무도 제어흐름을 분기 안 하는 자리. 정직한 식별이지 판정 입력 아님. |
+
+### D3 — Capability 를 한 겹 더 쪼갠다 (`Grain`) — flag 로 두지 않기 위해
+
+- **로봇 능력**(`Grain::Ability`) = 리프트·도킹·DAG 실행 = **로봇** 속성
+- **채널 충실도**(`Grain::Fidelity`) = 완전 실행상태 왕복 되나 = **(로봇, 어댑터) 쌍** 속성
+
+프로토콜은 사라지고 *능력*과 *충실도*만 남는다. Phase 0 카탈로그: `full_fidelity_state` = Fidelity ·
+`dag_execution` · `multi_robot_coupling` = Ability. VDA5050 어댑터는 `VDA5050_CEILING` 으로 셋 다 못 실음을
+**어댑터 자신이 선언**(채널 충실도는 (로봇,어댑터) 쌍 속성이므로 어댑터가 단언하는 게 옳다).
+
+### D4 — `RecoveryPolicy` 는 capability 파생 (ADR-051 결선)
+
+수동 토글이 아니다. `recovery_policy_for(&Capabilities)`:
+- `full_fidelity_state` **보유** → `UpstreamResubmit`(로봇이 완전 truth 를 들어 무영속 복구 성립 — 삼각모순 ②)
+- **미보유**(VDA5050) → `FleetPersist`(손실 투영이라 로봇 보고로 완전 복구 불가)
+
+Phase 0 은 계약조각(미호출). 매처가 로봇마다 자동으로 가르는 집행은 Phase 2.
+
+### D5 — 스키마 공개 · 전송은 시간축 분리 (Master #161)
+
+1. **스키마 공개** — `.proto` 자체가 공개 스펙(VDA5050 이 JSON 스키마 공개하듯). 락인이 아니라 생태계 플레이.
+2. **스키마 결정 ≠ 프로덕션 전송 결정** — protobuf 계약 + 공개는 **지금 확정**(전송 무관하게 보존).
+   프로덕션 전송(A 순수 gRPC vs B MQTT+protobuf)은 **유보** — 실 배포 토폴로지(LAN 상시 vs 간헐/NAT/브로커)
+   사실이 나온 뒤 결정.
+3. **MVP 전송 = gRPC** — 우리 통제 스택이라 토폴로지 무관, tonic·mTLS(`probe-tls`) 이미 있어 마찰 0,
+   되돌리기 쌈(`.proto` 보존). **MVP 는 프로덕션 전송을 선점하지 않는다.**
+
+---
+
+## Consequences (귀결)
+
+- **삼각모순 녹음.** `full_fidelity_state` 로봇은 무영속·로봇 복구 성립(②), 없는 로봇은 `FleetPersist`.
+  복구 정책이 채널 충실도에서 자동 파생된다.
+- **포괄 모델 ≠ 포괄 구현(ADR-021 5c)을 런타임으로 확장.** 새 리치 기능이 VDA5050 로봇을 깨뜨리지 않는다 —
+  그냥 안 제공될 뿐, capability 가 게이트.
+- **정직한 대가:** 모든 리치 기능이 capability 게이트를 선언하며 저작돼야 하고, 관제 UI 가 *"이 로봇은 X 를
+  못 한다"* 를 우아하게 말해야 한다. 이종 플릿을 정직하게 다루는 상시 설계세 — 그러나 옳은 세금.
+- **후속 매듭(미제공):** ① 프로덕션 전송 A/B 를 가를 현장 토폴로지·타깃 로봇 사실 · ② 채널 충실도 선언·측정
+  방식(로봇 자가선언 factsheet 확장 vs 어댑터 자기 종류로 단언 — Phase 0 은 후자를 택함).
+
+### 범위 밖 (후속 — Phase 1~2+)
+Phase 1 conduit MVP tracer(신설 크레이트 + full-fidelity 왕복 + loopback 실증) · 프로덕션 전송 확정 ·
+매처 게이트 집행 · MQTT 배선(B2) · 실 3프로세스(TASK-067) · 공개 스키마 배포 형태. TASK 편성(신설 vs
+TASK-170 확장)은 Phase 1 착수 시 확정.
+
+---
+
+## 참조
+- 설계 노트: `design_decisions_conduit_native_protocol.md`(삼각모순·L0~L4·명명 경합 상세)
+- ADR-021(L0~L4 레이어링) · ADR-051(재시작 복구·`RecoveryPolicy` · §D2 표현력 비대칭 표) ·
+  ADR-038(실행 = 보고 truth) · ADR-039(플릿 동기 no-op) · ADR-002 Amendment(factsheet = capability 원천) ·
+  ADR-001/BR-003(어댑터 계약 · sim-agnostic)
+- 코드: `ports/probe-fleet-interface/src/types.rs`(`Grain`·상수·카탈로그) ·
+  `plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/lib.rs`(`VDA5050_CEILING`) ·
+  `servers/fleet/src/persist.rs`(`recovery_policy_for`)

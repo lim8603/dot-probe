@@ -140,12 +140,14 @@ flowchart LR
 
 네이티브 프로토콜을 한 번에 다 짓지 않는다 — **축이 존재함을 타입·결정에 박고**(포괄모델≠포괄구현 + 계약조각>메모), MVP 로 **삼각모순을 실증으로 녹인 뒤**, 프로덕션은 현장 사실 위에 얹는다.
 
-### Phase 0 — 얇은 심 (seam)
-| # | 심 | 성격 |
-|---|-----|------|
-| ① | **ADR(conduit)** — L0=교체가능 어댑터축 · 충실도=Capability · **스키마 공개** · **프로덕션 전송 유보** · RecoveryPolicy=capability 파생 | 결정 앵커 |
-| ② | capability 카탈로그에 `full-fidelity-state`·`dag-execution`·`multi-robot-coupling` 상수 + **vda5050 어댑터가 이를 제외**(천장) | 타입에 축 실재화 |
-| ③ | `recovery_policy_for(&Capabilities) -> RecoveryPolicy` 계약조각 — 지금은 아무도 안 부름 | 두 ADR 결선 |
+### Phase 0 — 얇은 심 (seam) — ✅ **착지 (#162)**
+| # | 심 | 성격 | 상태 |
+|---|-----|------|------|
+| ① | **ADR-052(conduit)** — L0=교체가능 어댑터축 · 충실도=Capability · **스키마 공개** · **프로덕션 전송 유보** · RecoveryPolicy=capability 파생 | 결정 앵커 | ✅ `adrs/ADR-052_*.md` |
+| ② | capability 카탈로그에 `full_fidelity_state`(`Grain::Fidelity`)·`dag_execution`·`multi_robot_coupling`(`Grain::Ability`) 상수 + **vda5050 `VDA5050_CEILING` 으로 제외**(천장을 어댑터가 선언) | 타입에 축 실재화 | ✅ `types.rs`·vda5050 `lib.rs` |
+| ③ | `recovery_policy_for(&Capabilities) -> RecoveryPolicy` — full_fidelity→UpstreamResubmit·없으면 FleetPersist. 지금은 아무도 안 부름 | 두 ADR 결선 | ✅ `persist.rs` |
+
+> **Phase 0 검증**: port 33 · vda5050 46 · fleet lib 187 · serve 230 · clippy/fmt 0. `Grain` 은 §5 의 능력/충실도 분할을 타입에 박고, 천장은 (로봇,어댑터) 쌍 속성이라 **어댑터가** 선언한다.
 
 ### Phase 1 — conduit MVP tracer (gRPC)
 **증명 목표:** *conduit 로봇이 완전 충실도 상태를 보고 → Fleet 이 재시작 후 로봇 보고만으로 미션 재구성 → `FleetPersist` 없이 복구.* = **삼각모순을 실증으로 녹이는 가장 작은 슬라이스.**
@@ -168,6 +170,7 @@ flowchart LR
 ---
 
 ## 10. 다음
-- **코드 착수 = 별도 `go` 대기** (Phase 0~1 범위 승인 완료 #004). 착수 시 TASK 편성(신설 vs TASK-170 확장) 확정.
+- ✅ **Phase 0 착지 (#162)** — ADR-052 + capability 축(`Grain`·상수 3종·`VDA5050_CEILING`) + `recovery_policy_for`. 코드 검증 그린, 아무도 아직 안 부름(계약조각).
+- **다음 = Phase 1 conduit MVP tracer** — 별도 `go` 대기. 신설 `probe-fleet-interface-conduit`(공개 `.proto` + tonic) + `FleetInterfacePort` 구현(full-fidelity 왕복) + loopback tracer 1개. 착수 시 TASK 편성(신설 vs TASK-170 확장) 확정.
 - **미제공 사실 — 프로덕션 전송 A/B 를 가름:** ① 실 배포 로봇↔관제 연결 토폴로지(LAN 상시 vs 간헐/NAT/브로커) · ② conduit 첫 타깃 로봇(우리 것 vs 3rd-party 채택 유도).
 - **후속 매듭:** 채널 충실도를 어떻게 선언·측정하나 — 로봇 자가선언(factsheet 확장) vs 어댑터가 자기 종류로 단언.
