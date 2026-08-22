@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0 심 착지: ADR-052 + capability 축(`Grain`·상수 3·`VDA5050_CEILING`) + `recovery_policy_for`, 계약조각) |
+| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0 심 + **Phase 1 MVP tracer**(TASK-171 신설) 착지, ADR-052 Accepted) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-22_001.md (#162) · 직전 = session_2026-08-21_004.md (#161) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -60,8 +60,12 @@
   **② capability 축 실재화** — port 카탈로그 `Grain{Ability,Fidelity}`+상수 3종(`full_fidelity_state`=Fidelity·`dag_execution`·`multi_robot_coupling`=Ability),
   vda5050 `VDA5050_CEILING`(셋 못 실음을 **어댑터가** 선언 — 채널 충실도=(로봇,어댑터) 쌍 속성). **③ `recovery_policy_for(&Capabilities)->RecoveryPolicy`**
   (full_fidelity→UpstreamResubmit·없으면 FleetPersist, **미호출 계약조각**, ADR-051 결선). 축만 박고 아무도 안 부른다(포괄 모델≠포괄 구현).
-  검증 port 33·vda5050 46·fleet lib 187·serve 230·clippy/fmt 0(신규 테스트 5). **다음 = Phase 1 MVP tracer(신설 `probe-fleet-interface-conduit`) = 별도 `go`.**
-  상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
+  검증 port 33·vda5050 46·fleet lib 187·serve 230·clippy/fmt 0(신규 테스트 5).
+  **이어서 Phase 1 (TASK-171 신설, Master go)** — 신설 `probe-fleet-interface-conduit`(공개 `proto/conduit.proto` + tonic-build). `ConduitAdapter`=FleetInterfacePort
+  형제(자체 tokio 런타임으로 async gRPC↔sync 포트 브리지·`full_fidelity_state` 실음) + `ConduitRobotServer`(loopback 로봇). **실 gRPC 왕복 tracer 2건**: ①크레이트=`executing_task`
+  왕복 · ②fleet-server(`conduit_recovery`)=conduit 보고→**재시작 코어 `reconcile_binding` 복구**+`recovery_policy_for(caps)=UpstreamResubmit`(FleetPersist 불요). **= 삼각모순 실증 해소 → ADR-052 Accepted.**
+  검증 conduit 1·fleet serve 230+conduit_recovery 1·clippy/fmt 0·workspace 컴파일. **다음 = Phase 2(전송 확정·port dispatch 확장·매처 집행·MQTT B2·실3프로세스 TASK-067) = 별도 `go`.**
+  상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
 - **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
   Master 주도 탐색. **삼각모순** 정식화(①로봇=실행truth ADR-038 · ②무영속·로봇복구 ADR-039/051 · ③유일채널 VDA5050⊂우리모델
   → truth 못 담는 채널 뒤에 truth-소유자). 해소 = **네이티브 gRPC L0 어댑터 `conduit`** 를 vda5050 형제로 추가(VDA5050=호환
@@ -174,12 +178,12 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#162 우선 행동 = Master 지시 대기 — conduit Phase 0 착지, 다음은 Phase 1 tracer (별도 `go`)**
+**#162 우선 행동 = Master 지시 대기 — conduit Phase 0 + Phase 1 tracer 착지(ADR-052 Accepted), 다음은 Phase 2 (별도 `go`)**
 
-#162 가 conduit **Phase 0 심**(ADR-052 + capability 축 `Grain`·상수 3·`VDA5050_CEILING` + `recovery_policy_for` 계약조각)을
-착지했다 — 축만 박고 아무도 안 부른다. 다음 후보: **conduit Phase 1 MVP tracer**(신설 `probe-fleet-interface-conduit` +
-full-fidelity 왕복 + loopback 실증 = 삼각모순 실증 해소 · TASK 편성 = 신설 vs TASK-170 확장) · **TASK-170 잔여**(S3 미션 재구성 ·
-S3b durable 어댑터 · S5 실3프로세스) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
+#162 가 conduit **Phase 0 심** + **Phase 1 MVP tracer**(TASK-171 신설)를 관통했다 — `probe-fleet-interface-conduit`(공개 `.proto`+tonic) +
+실 gRPC loopback tracer 2건으로 삼각모순을 실증 해소, **ADR-052 Accepted**. 다음 후보: **conduit Phase 2**(프로덕션 전송 A/B 확정=현장
+토폴로지 사실 대기 · port `dispatch` 확장 잎→미션/DAG · 매처 게이트 집행 · MQTT B2 · 실3프로세스 TASK-067 · adapter I/O 전용 스레드) ·
+**TASK-170 잔여**(S3 미션 재구성 · S3b durable 어댑터 · S5) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
 
 ⚠ **Master 이월 (#160) — VDA5050 논의 예정**: 세션 종료 후 Master 가 **VDA5050 에 관해 논의할 사항**이 있다고 했다.
 표현력 비대칭 실측(ADR-051 §D2 — (미션+태스크)⊃VDA5050 · 현재 매퍼 task-per-order 손실)이 배경일 가능성. **다음 세션

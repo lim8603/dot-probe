@@ -149,11 +149,13 @@ flowchart LR
 
 > **Phase 0 검증**: port 33 · vda5050 46 · fleet lib 187 · serve 230 · clippy/fmt 0. `Grain` 은 §5 의 능력/충실도 분할을 타입에 박고, 천장은 (로봇,어댑터) 쌍 속성이라 **어댑터가** 선언한다.
 
-### Phase 1 — conduit MVP tracer (gRPC)
-**증명 목표:** *conduit 로봇이 완전 충실도 상태를 보고 → Fleet 이 재시작 후 로봇 보고만으로 미션 재구성 → `FleetPersist` 없이 복구.* = **삼각모순을 실증으로 녹이는 가장 작은 슬라이스.**
-- 신설 `probe-fleet-interface-conduit` 크레이트 (**공개 `.proto`** + tonic 어댑터)
-- `FleetInterfacePort` 구현 (vda5050 어댑터 형제) — 단 **full-fidelity-state 를 실어** VDA5050 이 못 하는 왕복
-- loopback/in-process 실기동 tracer 1개
+### Phase 1 — conduit MVP tracer (gRPC) — ✅ **착지 (#162, TASK-171)**
+**증명 목표:** *conduit 로봇이 완전 충실도 상태를 보고 → Fleet 이 재시작 후 로봇 보고만으로 미션 재구성 → `FleetPersist` 없이 복구.* = **삼각모순을 실증으로 녹이는 가장 작은 슬라이스.** ✅ 실증됨.
+- ✅ 신설 `probe-fleet-interface-conduit` 크레이트 (**공개 `proto/conduit.proto`** + tonic-build + 어댑터)
+- ✅ `ConduitAdapter` = `FleetInterfacePort` 구현 (vda5050·stub 형제) — `full_fidelity_state` 를 실어 VDA5050 이 못 하는 `executing_task` 왕복. 자체 tokio 런타임으로 async gRPC ↔ sync 포트 브리지.
+- ✅ `ConduitRobotServer` = loopback 로봇(tonic 서버). tracer 2건: **크레이트** = `executing_task` 실 gRPC 왕복 · **fleet-server** = conduit 보고 → 재시작 코어 `reconcile_binding` 복구 + `recovery_policy_for(caps)=UpstreamResubmit`.
+
+> **Phase 1 검증**: conduit 1 · fleet serve 230 + `conduit_recovery` 1 · clippy/fmt 0 · workspace 컴파일. ⚠ 지금은 tracer 라 adapter 가 자체 런타임 `block_on`(프로덕션은 I/O 전용 스레드 = Phase 2) · dispatch 는 아직 미션 맥락 미탑재(port `dispatch` 확장 = Phase 2, `.proto` 는 자리 보유).
 
 ### Phase 2+ (후속 · 심 밖)
 - **프로덕션 전송 확정** (A vs B — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG) · 매처 게이트 **집행**(선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · 공개 스키마 배포 형태·파트너 노출.
@@ -170,7 +172,9 @@ flowchart LR
 ---
 
 ## 10. 다음
-- ✅ **Phase 0 착지 (#162)** — ADR-052 + capability 축(`Grain`·상수 3종·`VDA5050_CEILING`) + `recovery_policy_for`. 코드 검증 그린, 아무도 아직 안 부름(계약조각).
-- **다음 = Phase 1 conduit MVP tracer** — 별도 `go` 대기. 신설 `probe-fleet-interface-conduit`(공개 `.proto` + tonic) + `FleetInterfacePort` 구현(full-fidelity 왕복) + loopback tracer 1개. 착수 시 TASK 편성(신설 vs TASK-170 확장) 확정.
+- ✅ **Phase 0 착지 (#162)** — ADR-052 + capability 축(`Grain`·상수 3종·`VDA5050_CEILING`) + `recovery_policy_for`.
+- ✅ **Phase 1 착지 (#162, TASK-171 신설)** — `probe-fleet-interface-conduit` + 실 gRPC loopback tracer 2건. **ADR-052 → Accepted.** 삼각모순 실증 해소.
+- **다음 = Phase 2** (별도 `go`): 프로덕션 전송 확정(A 순수 gRPC vs B MQTT+protobuf — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG, 미션 맥락 전선 탑재) · 매처 게이트 **집행**(선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태.
+- **후속 매듭(미제공):** ① 프로덕션 전송 A/B 를 가를 현장 토폴로지·타깃 로봇 사실 · ② 채널 충실도 선언·측정 방식(Phase 0 은 어댑터 자기선언 `VDA5050_CEILING` 을 택함).
 - **미제공 사실 — 프로덕션 전송 A/B 를 가름:** ① 실 배포 로봇↔관제 연결 토폴로지(LAN 상시 vs 간헐/NAT/브로커) · ② conduit 첫 타깃 로봇(우리 것 vs 3rd-party 채택 유도).
 - **후속 매듭:** 채널 충실도를 어떻게 선언·측정하나 — 로봇 자가선언(factsheet 확장) vs 어댑터가 자기 종류로 단언.

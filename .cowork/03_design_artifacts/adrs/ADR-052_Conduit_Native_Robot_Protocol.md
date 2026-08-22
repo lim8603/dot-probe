@@ -11,11 +11,16 @@ core 는 *"무슨 와이어냐"* 가 아니라 *"뭘 할 수 있나"* 만 물어
 `.proto` 는 **공개 스펙**, **프로덕션 전송(순수 gRPC vs MQTT+protobuf)은 유보**, MVP 전송은 gRPC.
 
 ## 상태
-**Proposed (#162)** — Phase 0 심 착지: ① 이 ADR · ② capability 카탈로그에 `full_fidelity_state`(Grain::Fidelity)·
+**Accepted (#162)** — Phase 0 심 + Phase 1 MVP tracer 착지.
+**Phase 0**: ① 이 ADR · ② capability 카탈로그에 `full_fidelity_state`(Grain::Fidelity)·
 `dag_execution`·`multi_robot_coupling`(Grain::Ability) 상수 + vda5050 어댑터가 `VDA5050_CEILING` 으로 셋을
 제외(천장 선언) · ③ `recovery_policy_for(&Capabilities) -> RecoveryPolicy` 계약조각(미호출).
-**Accepted 승격** = Phase 1 conduit MVP tracer(신설 `probe-fleet-interface-conduit` 크레이트가 full-fidelity
-왕복으로 재시작 복구를 로봇 보고만으로 실증 = 삼각모순 실증 해소) 후.
+**Phase 1 (TASK-171)**: 신설 `probe-fleet-interface-conduit`(공개 `.proto` + tonic) — `ConduitAdapter`
+(FleetInterfacePort 형제, `full_fidelity_state` 실음) + `ConduitRobotServer`(loopback 로봇). **실 gRPC 왕복
+tracer 2건**: conduit 로봇이 `executing_task`(완전 충실도)를 보고 → 재시작 fleet 이 `reconcile_binding` 으로
+그 보고만으로 복구 · `recovery_policy_for(caps)=UpstreamResubmit`(FleetPersist 불요). **= 삼각모순 실증 해소.**
+**Accepted 근거**: Phase 1 tracer 가 핵심 주장(완전 충실도 왕복이 무영속 복구를 성립시킨다)을 실물로 증명.
+프로덕션 전송은 이 ADR 이 애초에 유보·Phase 2 범위라 Accepted 의 블로커 아님.
 
 ## 날짜
 2026-08-22
