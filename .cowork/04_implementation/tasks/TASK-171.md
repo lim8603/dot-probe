@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·tracer 7). 잔여 Phase 2 = 오더 래퍼 전선·실3프로세스·adapter I/O 스레드 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·**오더 래퍼 external_id → §D2 ✗ 전량 커버**·tracer 7). 잔여 Phase 2 = 실3프로세스·adapter I/O 스레드 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -182,3 +182,17 @@ MQTT 전송에 mTLS 를 얹는다 — **probe-tls 재사용**(서버들이 쓰�
 검증 conduit **7**(gRPC 2 + MQTT 3 + mTLS 2) · probe-tests 72(라이선스 tripwire — 신규 TLS 전이 의존성 상용호환) · workspace `--no-run` green · clippy/fmt 0.
 
 **잔여 Phase 2 (별도 `go`)**: 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · 실3프로세스(TASK-067·MQTT 브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드.
+
+## Phase 2 (8) — 오더 래퍼 전선 (§D2 마지막 ✗) (#163)
+
+conduit dispatch 완전 충실도의 마지막 조각. §D2 표의 남은 ✗ = **오더 래퍼(external_id·상위 정체)** — VDA5050 은 `orderId=task_id` 로 오더 래퍼를 뭉갠다. Phase 2 (3)(4)가 mission_id·depends_on·source 를 실었고, 이번이 external_id.
+
+- **실사**: `plan_missions` 는 미션 source 에 내부 `order_id` 는 넣지만 external_id(상위 MES/WMS 정체)는 `OrderManager.OrderRecord.external_id` 에만(미션은 오더 참조 미보유). 매핑 = task→mission→OrderRecord→external_id.
+- **포트** `TaskSpec.external_id: Option<String>`(가법)+`with_external_id` · **OrderManager** `external_id_for_mission(MissionId)` · **fleet** `pending_task_spec` 이 태그 · **conduit** proto `DispatchRequest.external_id`(6)+`to_pb_dispatch`. 완전충실도 tracer 2(gRPC+MQTT)에 단언 추가.
+- Task/Mission 은 오더 무지 유지(계층 경계) — 값은 OrderManager 역방향 조회.
+
+검증 port 33 · conduit 7 · fleet lib 190 · fleet serve 233(DB) · clippy/fmt 0 · workspace green.
+
+**→ §D2 ✗ 전량 conduit 이 싣는다**: 능력(매처 게이트)·DAG(depends_on)·3계층(mission_id)·미션원본(mission_source)·오더래퍼(external_id). 남은 ✗ = Task 재할당(fleet 결정, 프로토콜 밖).
+
+**잔여 Phase 2 (별도 `go`)**: 실3프로세스(TASK-067·MQTT 브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드.
