@@ -10,7 +10,7 @@
 | 관련 Milestone | MS-007 (ADR-046 실행 3단계) |
 | 관련 Intent | INT-005 |
 | 담당 | Forge (슬라이스 0·1) + Lux (슬라이스 2) |
-| 상태 | **In Progress — 슬라이스 0 착수 (#145)** |
+| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B 잔여** — 강제 종료 액션(ForceStop RPC + 엔드포인트 + 버튼) |
 | 의존 | TASK-159(Done) · TASK-064 ③(Done) |
 | 근거 문서 | ADR-046 · ADR-047 · ADR-048 · ADR-030 · `design-context.md`(캔버스 정본) |
 
@@ -264,6 +264,44 @@ CLAUDE.md §CI 실행 정책이 *"소진 상태에서 마커를 붙이는 이유
 걸렸다. **같은 세션의 앞선 세 푸시는 붙였고 네 번째에서 빠졌다** — 붙이는 것이
 습관이 아니라 매번의 판단이었기 때문이다. 리셋(9/1) 전까지는 **판단할 것이 없다:
 전부 붙인다.**
+
+## B46 — 「멎었다」와 「무응답」을 가른다 + 강제 종료 (#165~)
+
+Master #145 발의 · #147 등급 확정(강제 종료 = developer 전용 `solution:forceStop`). 지금
+`Unreachable` 한 값이 **두 사실**을 겹쳐 든다 — agent 에 못 닿음 / agent 는 멀쩡한데 그
+프로그램이 무응답. 앞은 손쓸 수 없고 **뒤는 되살릴(강제 종료) 수 있는데** 같은 값이라 화면이
+그 문을 못 연다. **추측 대신 OS 프로세스 목록으로 가른다.**
+
+### B46-A — 5번째 상태(무응답) 관통 (#165, Done)
+
+두 슬라이스로 나눴다: **A = 상태를 세운다**(강제 종료의 선행) · **B = 강제 종료 액션**.
+A 는 순수 가법이라 **`Running` 경로를 건드리지 않는다** — `Unreachable` 중 「이 agent 가
+띄웠던(영속 pid) + OS 에 아직 사는」 것만 `Unresponsive` 로 재분류한다.
+
+| 층 | 만든 것 |
+|---|---|
+| `probe-system` | `SystemMonitorPort::process_matches(pid, exe_name)` — pid 생존 **AND 이름 일치**(pid 재사용 가드: 죽은 pid 를 남이 물려받아도 강제 종료가 엉뚱한 프로세스를 안 죽인다). sysinfo `refresh_processes`(전체 새로고침 아님). 스텁 `with_live_process`. `sysinfo` 는 agent 에 이미 있어 **의존 0 추가** |
+| agent | `SoftwareState::Unresponsive` + proto `SOFTWARE_UNRESPONSIVE=4`. **pid 영속**(`running-pids.json` — start 시 기록·stop 시 삭제·`children` 맵은 인메모리라 재시작에 사라지므로 디스크가 유일한 복구원). `managed_snapshot` = 1패스(handle+`Alive`) → `Unreachable`+영속pid 만 모아 **1회** `spawn_blocking` OS 스캔 → 살아 있으면 `Unresponsive`(매 프레임 전수 스캔 회피) |
+| Solution | 마이그레이션 **0038**(state CHECK 4→5) · `agent_reporting::state_label` += `Unresponsive` · `sw_instances` `STATES` 5종 · `MIGRATION_COUNT` 38 |
+| 클라 | `SW_INSTANCE_STATES`/`SW_STATE_COLOR`(무응답=error, 라벨이 가른다)/`opsGate`(무응답=질의만)/`opsReason` += `unresponsive` · 로케일 ko/en/zh `states.Unresponsive`+`opsReason.unresponsive` |
+
+**설계 판단**: (a) 상태 판정은 **agent 안**(control.rs)이다 — Solution 은 agent 가 준 값을 적을 뿐.
+(b) `Running`(handle 살아 있음)은 `Alive` 를 안 묻는다(회귀 0) — 무응답 재분류는 handle 잃은
+**재시작 생존자**에만 문다. (c) VDA5050 은 미션·진행도를 못 실 듯 **agent 도 프로세스 목록이
+없으면 이 둘을 못 가른다** — 그래서 포트를 한 겹 넓혔다(B44 hwinfo 와 같은 자리).
+
+**검증**: probe-system **33**(process_matches 실 OS: 자기 pid+이름 매치·이름 틀리면 거절·없는 pid 거절) ·
+agent **79**(pid 영속이 **새 Supervisor**(재시작)를 넘김) · solution **107**(실 DB · 0038 적용 · 마이그 순차/전수 가드) ·
+vitest **214** · tsc -b 0 · eslint 0 · clippy(probe-system·agent serve·solution)/fmt 0.
+⚠ **실 무응답 표시 브라우저 실측은 B46-B** — 실 hung 프로세스 + agent 재시작이 필요하고, 강제 종료 버튼이
+그 상태에서 눌리는 전 구간을 그때 한 번에 본다.
+
+### B46-B — 강제 종료 액션 (잔여)
+
+지금 있는 것: `solution:forceStop`(developer, rbac.ts) · 클라 버튼 **플레이스홀더**(onClick 빈 함수·enabled=false·noContract 툴팁).
+없는 것 = agent `ForceStop` RPC(**`QuerySafety` 우회** — 무응답이라 물을 수 없다) · Solution `POST /sw-instances/{id}/force-stop`
+(`require` developer) · 버튼 배선. ⚠ **안전 경계**: 로봇 결속(`robot_instance_id`) 있는 설치본은 **관제 질의 선행**(TASK-064 ④ 경로) —
+B46-B tracer 는 **호스트 레벨(비결속)만** 열고 결속분은 「관제 질의 필요」로 거절, 관제-안전 경로는 후속.
 
 ### 〔후속 후보〕 wire 이름의 이음매
 
