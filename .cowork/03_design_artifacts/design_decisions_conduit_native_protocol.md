@@ -166,7 +166,8 @@ flowchart LR
 - ✅ **MQTT 앱-레벨 ack (#163)** — dispatch accept/reject 왕복. `DispatchAck.task_id` 상관 필드 추가, ack 토픽 `conduit/{robot}/ack`, 어댑터가 publish 후 task_id 상관해 ack 대기(10s)→`AdapterAck` Accepted/`Rejected{reason}`. 로봇 `rejecting(reason)` 훅. tracer +1(거부 왕복). MQTT dispatch 가 gRPC 와 **동등한 accept/reject fidelity**.
 - ✅ **MQTT mTLS (#163, ADR-041)** — 전송 보안. **probe-tls 재사용**(서버들이 쓰는 재료 경로) — rustls 0.23 을 probe-tls·rumqttc·rumqttd 셋 다 공유. `connect_mtls`/`serve_mtls`(`Arc<rustls::ClientConfig>`) — conduit 는 probe-tls 미의존(ClientConfig 만 받음). 함정 2 회피: rumqttc `use-rustls-no-provider`(aws-lc 회피·ring 일원화) · rumqttd `verify-client-cert`(꺼지면 capath 무시=mTLS 무집행). tracer 2: mTLS 왕복 + **무인증서 거부**(실집행 실증).
 - ✅ **오더 래퍼 전선 (#163)** — §D2 표의 **마지막 ✗**(external_id·상위 정체). VDA5050 은 `orderId=task_id` 로 오더 래퍼를 뭉갠다. `TaskSpec.external_id` + `OrderManager.external_id_for_mission`(task→mission→오더 역방향 조회) → `pending_task_spec` 태그 → conduit dispatch 가 싣는다(proto `external_id`). **→ §D2 ✗ 전량 conduit 커버**: 능력·DAG·3계층·미션원본·오더래퍼. 남은 ✗ = Task 재할당(fleet 결정·프로토콜 밖).
-- **잔여**: 실 3프로세스(TASK-067·브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
+- ✅ **adapter I/O 전용 스레드 (#163)** — 프로덕션화. `MqttConduitAdapter` 가 멀티스레드 런타임 소유 + caller block_on(tracer 패턴)에서 **단일 전용 I/O 스레드**(current_thread·이벤트 루프 상시 구동)로. 포트 sync 메서드는 채널로만(connect=try_subscribe_many+ready 신호·dispatch=try_publish, block_on 제거) → fleet tick 무블로킹 · 로봇당 스레드 다발 대신 채널당 1 · drop-guard oneshot 으로 깨끗한 종료. gRPC=MVP 유지.
+- **잔여**: 실 3프로세스(TASK-067·브로커 배치 내장 vs 별도 결정 동반) · 공개 스키마 배포 형태·파트너 노출. **Phase 2 코어(§D2 충실도 + I/O 스레드)는 닫힘 — 남은 건 실기동.**
 
 > **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
 

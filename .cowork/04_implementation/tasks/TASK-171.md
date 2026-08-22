@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·**오더 래퍼 external_id → §D2 ✗ 전량 커버**·tracer 7). 잔여 Phase 2 = 실3프로세스·adapter I/O 스레드 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·**오더 래퍼 external_id → §D2 ✗ 전량 커버**·**adapter I/O 전용 스레드**·tracer 7). 잔여 Phase 2 = 실3프로세스(TASK-067) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -196,3 +196,14 @@ conduit dispatch 완전 충실도의 마지막 조각. §D2 표의 남은 ✗ = 
 **→ §D2 ✗ 전량 conduit 이 싣는다**: 능력(매처 게이트)·DAG(depends_on)·3계층(mission_id)·미션원본(mission_source)·오더래퍼(external_id). 남은 ✗ = Task 재할당(fleet 결정, 프로토콜 밖).
 
 **잔여 Phase 2 (별도 `go`)**: 실3프로세스(TASK-067·MQTT 브로커 배치 내장 vs 별도 결정 동반) · adapter I/O 전용 스레드.
+
+## Phase 2 (9) — adapter I/O 전용 스레드 (프로덕션화) (#163)
+
+tracer 패턴(어댑터가 멀티스레드 런타임 소유 + caller 스레드 block_on)을 프로덕션 자세로. `MqttConduitAdapter` 만(gRPC=MVP/dev 유지).
+
+- **문제**: 어댑터가 `new_multi_thread` 런타임 소유 · `connect`/`dispatch` 가 caller 스레드 block_on → 로봇 多면 런타임 워커 다발 + 포트 sync 메서드가 fleet tick 을 I/O 에 묶음.
+- **해소**: MQTT I/O 를 **단일 전용 스레드**(`conduit-mqtt-{robot}`·current_thread)로 상시 구동. 포트 메서드는 채널로만: `connect`=`try_subscribe_many`+ready 신호 대기(fail-fast) · `dispatch`=`try_publish`(block_on 제거)+ack 대기. **깨끗한 종료**=drop-guard oneshot + `select!`(재접속 스핀 잔류 방지). 런타임 소유 제거.
+
+검증 conduit **7**(변경 없이 전부 통과 — 동작 동일, 배선만 프로덕션화) · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 실3프로세스(TASK-067·MQTT 브로커 배치 내장 vs 별도 결정 동반). — conduit dispatch 완전 충실도(§D2 ✗ 전량) + adapter I/O 스레드 완료로 Phase 2 코어는 닫힘, 남은 건 실기동.
