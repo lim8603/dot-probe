@@ -273,6 +273,17 @@ pub struct TaskSpec {
     /// Required capabilities for this task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_capabilities: Vec<CapabilityId>,
+    /// The mission this task belongs to, when the dispatch carries the grouping
+    /// (ADR-052 §4 — the port's full-fidelity extension).
+    ///
+    /// A VDA5050 Order is flat: one order = one task, with no place for the
+    /// mission that groups a robot's tasks (ADR-051 §D2). A conduit dispatch
+    /// carries it, so a full-fidelity robot knows which mission its task serves.
+    /// `None` when the dispatch has no mission grouping (a charge task) or the
+    /// producer does not set it — a VDA5050 adapter drops it either way, which
+    /// is the ceiling, not a bug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_id: Option<Uuid>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -286,8 +297,17 @@ impl TaskSpec {
             task_type: task_type.into(),
             target: None,
             required_capabilities: Vec::new(),
+            mission_id: None,
             parameters: HashMap::new(),
         }
+    }
+
+    /// Attach the mission this task belongs to — the full-fidelity grouping a
+    /// conduit dispatch carries and a VDA5050 one cannot (ADR-052 §4).
+    #[must_use]
+    pub fn with_mission(mut self, mission_id: Uuid) -> Self {
+        self.mission_id = Some(mission_id);
+        self
     }
 
     #[must_use]

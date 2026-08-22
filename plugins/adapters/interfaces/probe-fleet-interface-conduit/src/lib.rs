@@ -148,11 +148,11 @@ impl FleetInterfacePort for ConduitAdapter {
         let req = pb::DispatchRequest {
             task_id: task.task_id.to_string(),
             task_type: task.task_type.clone(),
-            // The wire carries full mission fidelity (mission_id + verbatim
-            // source) a flat VDA5050 Order cannot; the port's `dispatch` does not
-            // surface it yet, so Phase 1 leaves these empty (port extension =
-            // Phase 2, ADR-052 §범위 밖).
-            mission_id: String::new(),
+            // Full mission fidelity a flat VDA5050 Order cannot carry (ADR-052
+            // §4): the mission grouping now rides on the port (`TaskSpec.mission_id`,
+            // Phase 2). The verbatim mission source is a further step — the field
+            // is reserved on the wire but not yet surfaced by the port.
+            mission_id: task.mission_id.map(|m| m.to_string()).unwrap_or_default(),
             mission_source: String::new(),
         };
         let ack = self
@@ -204,6 +204,11 @@ pub struct ConduitRobotServer {
     robot_id: Uuid,
     executing: watch::Sender<Option<Uuid>>,
     subscribe: watch::Receiver<Option<Uuid>>,
+    /// The mission grouping of the last dispatch — the fidelity a conduit
+    /// dispatch carries and VDA5050 cannot (ADR-052 §4). Exposed for the tracer
+    /// to observe what the robot received.
+    mission_seen: watch::Sender<Option<Uuid>>,
+    mission_rx: watch::Receiver<Option<Uuid>>,
 }
 
 impl ConduitRobotServer {
@@ -211,11 +216,21 @@ impl ConduitRobotServer {
     #[must_use]
     pub fn new(robot_id: Uuid) -> Self {
         let (executing, subscribe) = watch::channel(None);
+        let (mission_seen, mission_rx) = watch::channel(None);
         Self {
             robot_id,
             executing,
             subscribe,
+            mission_seen,
+            mission_rx,
         }
+    }
+
+    /// Watch the mission grouping of dispatches this robot receives — `None`
+    /// until the first dispatch carries one. Take it before [`serve`](Self::serve).
+    #[must_use]
+    pub fn mission_receiver(&self) -> watch::Receiver<Option<Uuid>> {
+        self.mission_rx.clone()
     }
 
     /// Serve this robot on `addr` until the returned handle is dropped. Returns
@@ -252,8 +267,14 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         &self,
         request: tonic::Request<pb::DispatchRequest>,
     ) -> Result<tonic::Response<pb::DispatchAck>, tonic::Status> {
-        let task_id = Uuid::parse_str(&request.into_inner().task_id)
+        let req = request.into_inner();
+        let task_id = Uuid::parse_str(&req.task_id)
             .map_err(|e| tonic::Status::invalid_argument(format!("task_id: {e}")))?;
+        // The mission grouping arrived on the wire (ADR-052 §4) — record what a
+        // flat VDA5050 dispatch could not have carried.
+        let _ = self
+            .mission_seen
+            .send(Uuid::parse_str(&req.mission_id).ok());
         // The robot takes the task and now reports it as executing.
         let _ = self.executing.send(Some(task_id));
         Ok(tonic::Response::new(pb::DispatchAck {
@@ -343,5 +364,43 @@ mod tracer {
             }
         };
         assert_eq!(recovered, task_id, "the executing task survived the hop");
+    }
+
+    /// Phase 2 (ADR-052 §4) — the port's dispatch extension: a conduit dispatch
+    /// carries the mission grouping (`TaskSpec.mission_id`) over the wire, the
+    /// fidelity a flat VDA5050 Order drops. The robot receives it.
+    #[test]
+    fn dispatch_carries_the_mission_grouping_over_the_wire() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let server = ConduitRobotServer::new(robot_id);
+        let mut mission_rx = server.mission_receiver();
+        let addr =
+            boot.block_on(async { server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
+
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .expect("adapter connects");
+
+        let mission_id = Uuid::new_v4();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
+        adapter.dispatch(&task).expect("dispatch reaches the robot");
+
+        let seen = boot.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if let Some(m) = *mission_rx.borrow_and_update() {
+                        return m;
+                    }
+                    mission_rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("the mission grouping arrived over the wire")
+        });
+        assert_eq!(
+            seen, mission_id,
+            "the dispatch carried the mission grouping over conduit"
+        );
     }
 }

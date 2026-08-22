@@ -182,6 +182,9 @@ impl Task {
             task_type: self.task_type.clone(),
             target: self.target.clone(),
             required_capabilities: self.required_capabilities.clone(),
+            // The task does not know its mission; the dispatch path sets it from
+            // the mission that owns the DAG (ADR-052 §4, `pending_task_spec`).
+            mission_id: None,
             parameters: self.parameters.clone(),
         }
     }
