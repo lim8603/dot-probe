@@ -150,12 +150,18 @@ $solEnv = @{
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
+# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051 D1
+# FleetPersist, TASK-170 S3b): the Fleet writes its order ledger, missions, and
+# bindings to this SQLite file every tick and reloads them on startup, so a Fleet
+# restart mid-order does not orphan in-flight work. The file lives in the
+# gitignored runtime dir; delete it (or -Stop then remove) for a clean slate.
 $fleetEnv = @{
-    JWT_SECRET    = $jwt
-    WORLD_IR_PATH = (Join-Path $repo "deploy\examples\demo-world.ir.json")
-    REDIS_URL     = "redis://localhost:6379"
-    REWIND_DIR    = (Join-Path $runtime "rewind")
-    DEMO_PATROL   = "N-C3,N-WH-N,N-SHIP,N-WH-S"
+    JWT_SECRET        = $jwt
+    WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
+    REDIS_URL         = "redis://localhost:6379"
+    REWIND_DIR        = (Join-Path $runtime "rewind")
+    DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
+    FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
 } + $tlsFleet
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") $fleetEnv (Join-Path $runtime "fleet.log") | Out-Null
