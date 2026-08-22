@@ -2745,3 +2745,17 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   Result 아이콘 = 기한초과 `Schedule`(시계)·고아 `History` 로 톤 겹침 분리. **알람은 범위 밖**(ADR-050 §참조 — 관제 알람 칩 제네릭 렌더).
   검증 = **tsc -b · vitest 214 · eslint · vite build** 그린 · i18n ko/en/zh. ⚠ **E2E 미실행** — auth.setup 이 실 solution 백엔드 로그인 필요(도커
   게이트 = TASK-067). 목은 실 `/state` 계약과 맞추고 칸·줄 assertion 추가. 커밋 1건(`f11b745`, `[skip ci]`). 상세 = 세션로그 #160(session_2026-08-21_003.md).
+
+## #164 마무리 하베스트 이관분 (2026-08-22)
+
+> R1 — #164 마무리 시 project_state·my_state 최근 3세션(#164·#163·#162) 초과분 원문 이관.
+
+- **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
+  Master 주도 탐색. **삼각모순** 정식화(①로봇=실행truth ADR-038 · ②무영속·로봇복구 ADR-039/051 · ③유일채널 VDA5050⊂우리모델
+  → truth 못 담는 채널 뒤에 truth-소유자). 해소 = **네이티브 gRPC L0 어댑터 `conduit`** 를 vda5050 형제로 추가(VDA5050=호환
+  하한선 강등, conduit=완전충실도 상한선). 포트 `FleetInterfacePort` 완전 VDA5050-중립 실측(주석이 gRPC 명시). **구분 메커니즘**:
+  판정=Capability(헥사고날 보존·factsheet 원천 ADR-002), 표시=라벨 · Capability 를 로봇능력/채널충실도 분리 · `RecoveryPolicy`=capability 파생.
+  **Master 결정**: 스키마 **공개**(생태계·anti-lock-in) · MVP 전송=**gRPC**(우리 통제 스택·마찰0·되돌리기 쌈) · 프로덕션 전송(A 순수gRPC
+  vs B MQTT+protobuf) **유보**(현장 토폴로지 사실 대기) · 이름 **`conduit`** 확정(spectra=유축기 충돌 등 경합). **Phase 0~1 승인**(심
+  ①ADR ②capability상수+vda5050천장 ③`recovery_policy_for` 조각 · Phase1 MVP tracer=재시작복구 로봇보고만으로 실증). **코드 착수=별도 go 대기.**
+  상세 = [설계노트](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #161](../members/lim8603/workspace/session_logs/session_2026-08-21_004.md).

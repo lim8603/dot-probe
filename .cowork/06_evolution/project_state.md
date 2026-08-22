@@ -110,15 +110,7 @@
   **✅ 서버 실기동 스모크 (#162 마감)** — solution-serve 실기동 = `DATABASE_URL`+`OTA_PUBLIC_KEY`(64hex Ed25519) 필요 확인(코드 아닌 config). → **TASK-067 = config·오케스트레이션 작업**(한 줄 실행 아님). Docker·postgres·redis 켜 둠.
   **다음 Phase 2 잔여 = 별도 `go`**: 실3프로세스 TASK-067(MQTT 브로커 배치 결정 동반). (conduit Phase 2 코어 = §D2 ✗ 전량 + adapter I/O 스레드 완료 — 남은 건 실기동.)
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
-- **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
-  Master 주도 탐색. **삼각모순** 정식화(①로봇=실행truth ADR-038 · ②무영속·로봇복구 ADR-039/051 · ③유일채널 VDA5050⊂우리모델
-  → truth 못 담는 채널 뒤에 truth-소유자). 해소 = **네이티브 gRPC L0 어댑터 `conduit`** 를 vda5050 형제로 추가(VDA5050=호환
-  하한선 강등, conduit=완전충실도 상한선). 포트 `FleetInterfacePort` 완전 VDA5050-중립 실측(주석이 gRPC 명시). **구분 메커니즘**:
-  판정=Capability(헥사고날 보존·factsheet 원천 ADR-002), 표시=라벨 · Capability 를 로봇능력/채널충실도 분리 · `RecoveryPolicy`=capability 파생.
-  **Master 결정**: 스키마 **공개**(생태계·anti-lock-in) · MVP 전송=**gRPC**(우리 통제 스택·마찰0·되돌리기 쌈) · 프로덕션 전송(A 순수gRPC
-  vs B MQTT+protobuf) **유보**(현장 토폴로지 사실 대기) · 이름 **`conduit`** 확정(spectra=유축기 충돌 등 경합). **Phase 0~1 승인**(심
-  ①ADR ②capability상수+vda5050천장 ③`recovery_policy_for` 조각 · Phase1 MVP tracer=재시작복구 로봇보고만으로 실증). **코드 착수=별도 go 대기.**
-  상세 = [설계노트](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #161](../members/lim8603/workspace/session_logs/session_2026-08-21_004.md).
+- **#161 (원문 = [state_archive.md](state_archive.md) `#164 마무리 하베스트 이관분`, R1 — 최근 3세션 = #164·#163·#162)** — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계(삼각모순 해소·gRPC L0 형제 어댑터·충실도=Capability·스키마 공개·MVP=gRPC·프로덕션 전송 유보). Phase 0~1 승인.
 - **#160 (원문 = [state_archive.md](state_archive.md) `#163 마무리 하베스트 이관분`, R1 — 최근 3세션 = #163·#162·#161)** — 후보 A(order-sim 대조 뷰: `deadline_exceeded` 칸+`orphaned` 줄+`inFlight` 버그수정) + 후보 B(TASK-170 재시작 복구 ADR-051 + S0~S4: `reconcile_binding`→보고계약→`RecoveryPolicy`/`PersistPort` seam·복원 단위=미션·(미션+태스크)⊃VDA5050).
 - **#159 (원문 = [state_archive.md](state_archive.md) `#162 마무리 하베스트 이관분`, R1 — 최근 3세션 = #162·#161·#160)** — TASK-066 ③(a:deadline+b:알람 ADR-050) + ④(재시작 생존 관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시 → TASK-066 종결·TASK-170 신설.
 - **#158 (원문 = [state_archive.md](state_archive.md) `#161 마무리 하베스트 이관분`, R1 — 최근 3세션 = #161·#160·#159)** — TASK-064 공식 종결 + 상태/메모리 정리(docs·housekeeping·코드 0).
