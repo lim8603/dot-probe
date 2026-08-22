@@ -66,7 +66,43 @@ pub mod capability {
     /// curtain or PIO. Declared on both sides; the pair is what ADR-035 grades.
     pub const PAYLOAD_PRESENCE_DETECTION: &str = "payload_presence_detection";
 
+    // ── conduit-tier capabilities (ADR-052) ──────────────────────────
+    // Rich capabilities the VDA5050 channel cannot carry (its ceiling,
+    // [`VDA5050_CEILING`] in the vda5050 adapter). A robot reaches them only
+    // over a full-fidelity channel such as `conduit`. See ADR-051 §D2 for the
+    // expressiveness table these three name.
+
+    /// The channel round-trips the robot's **full** execution state — the
+    /// Probe-specific mission/task detail (3-tier order→mission→task, the
+    /// verbatim mission source, the order wrapper) that a VDA5050 projection
+    /// drops. A [`Grain::Fidelity`] capability: a property of the
+    /// (robot, adapter) pair, not the robot alone. When a robot has it the
+    /// fleet can recover in-flight work from the robot's report without
+    /// persisting (ADR-051 D2, ADR-052) — [`recovery_policy_for`] keys on it.
+    ///
+    /// [`recovery_policy_for`]: crate
+    pub const FULL_FIDELITY_STATE: &str = "full_fidelity_state";
+    /// The robot executes a **non-linear** mission — an arbitrary task
+    /// dependency graph (fan-in / fan-out), not the linear node sequence
+    /// VDA5050's `sequenceId` allows. A [`Grain::Ability`] capability.
+    pub const DAG_EXECUTION: &str = "dag_execution";
+    /// The robot can be coupled with another robot for a joint move (leader /
+    /// follower, tandem carry) — a concept VDA5050 has no place for. A
+    /// [`Grain::Ability`] capability.
+    pub const MULTI_ROBOT_COUPLING: &str = "multi_robot_coupling";
+
     // ── Catalogue (ADR-038) ─────────────────────────────────────────
+
+    /// Which grain of thing a capability is (ADR-052 §5). Splitting it keeps
+    /// the rich axis from being a flat flag: a robot *ability* is the robot's
+    /// property, while channel *fidelity* is the (robot, adapter) pair's.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum Grain {
+        /// Something the robot can do — navigate, dock, run a DAG mission.
+        Ability,
+        /// How faithfully the channel carries execution state.
+        Fidelity,
+    }
 
     /// What a capability can be declared on.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,6 +118,9 @@ pub mod capability {
     pub struct CapabilityDef {
         /// The contract string stored in master data and reported by adapters.
         pub id: &'static str,
+        /// Whether this is a robot ability or a channel-fidelity property
+        /// (ADR-052 §5).
+        pub grain: Grain,
         /// Whether a robot may declare it.
         pub robot: bool,
         /// Whether equipment may declare it.
@@ -107,23 +146,28 @@ pub mod capability {
     /// The vocabulary shared by master data, allocation and adapters (ADR-038).
     /// One list, because three would meet only by spelling.
     pub const CATALOGUE: &[CapabilityDef] = &[
-        def(NAVIGATION, true, false),
-        def(DOCKING, true, false),
-        def(MANIPULATION, true, false),
-        def(WORK_INSTRUCTION_EXECUTION, true, false),
-        def(BIPEDAL_LOCOMOTION, true, false),
-        def(QUADRUPEDAL_LOCOMOTION, true, false),
-        def(TERRAIN_ADAPTATION, true, false),
-        def(PERCEPTION, true, false),
-        def(IO_CONTROL, true, false),
-        def(SAFETY, true, false),
-        def(LOAD_HANDLING, true, false),
-        def(PAYLOAD_PRESENCE_DETECTION, true, true),
+        def(NAVIGATION, Grain::Ability, true, false),
+        def(DOCKING, Grain::Ability, true, false),
+        def(MANIPULATION, Grain::Ability, true, false),
+        def(WORK_INSTRUCTION_EXECUTION, Grain::Ability, true, false),
+        def(BIPEDAL_LOCOMOTION, Grain::Ability, true, false),
+        def(QUADRUPEDAL_LOCOMOTION, Grain::Ability, true, false),
+        def(TERRAIN_ADAPTATION, Grain::Ability, true, false),
+        def(PERCEPTION, Grain::Ability, true, false),
+        def(IO_CONTROL, Grain::Ability, true, false),
+        def(SAFETY, Grain::Ability, true, false),
+        def(LOAD_HANDLING, Grain::Ability, true, false),
+        def(PAYLOAD_PRESENCE_DETECTION, Grain::Ability, true, true),
+        // conduit-tier (ADR-052) — the VDA5050 channel cannot carry these.
+        def(FULL_FIDELITY_STATE, Grain::Fidelity, true, false),
+        def(DAG_EXECUTION, Grain::Ability, true, false),
+        def(MULTI_ROBOT_COUPLING, Grain::Ability, true, false),
     ];
 
-    const fn def(id: &'static str, robot: bool, equipment: bool) -> CapabilityDef {
+    const fn def(id: &'static str, grain: Grain, robot: bool, equipment: bool) -> CapabilityDef {
         CapabilityDef {
             id,
+            grain,
             robot,
             equipment,
         }
@@ -328,6 +372,18 @@ mod tests {
             ));
         }
         assert!(capability::for_subject(Subject::Equipment).count() >= 1);
+    }
+
+    #[test]
+    fn conduit_tier_capabilities_are_catalogued_with_the_right_grain() {
+        use capability::{DAG_EXECUTION, FULL_FIDELITY_STATE, Grain, MULTI_ROBOT_COUPLING};
+        // full-fidelity-state is a channel property (§5), the DAG and coupling
+        // ones are robot abilities.
+        let fidelity = capability::definition(FULL_FIDELITY_STATE).unwrap();
+        assert_eq!(fidelity.grain, Grain::Fidelity);
+        for id in [DAG_EXECUTION, MULTI_ROBOT_COUPLING] {
+            assert_eq!(capability::definition(id).unwrap().grain, Grain::Ability);
+        }
     }
 
     #[test]

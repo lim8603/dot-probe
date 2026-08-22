@@ -42,6 +42,31 @@ pub enum RecoveryPolicy {
     FleetPersist,
 }
 
+/// The recovery policy a robot's capabilities *imply* (ADR-052 §6.1) — the
+/// seam that makes [`RecoveryPolicy`] a capability derivation rather than a
+/// manual toggle. A robot on a full-fidelity channel
+/// ([`capability::FULL_FIDELITY_STATE`]) holds its complete execution truth, so
+/// the fleet recovers in-flight work from the robot's report and needs no store
+/// ([`RecoveryPolicy::UpstreamResubmit`], ADR-051 D2). A robot on a lossy
+/// channel (VDA5050 — the projection drops Probe-specific mission/task detail,
+/// [`VDA5050_CEILING`]) cannot be fully recovered from its report, so the fleet
+/// must persist ([`RecoveryPolicy::FleetPersist`]).
+///
+/// Phase 0 contract fragment (conduit): nobody calls this yet. It anchors the
+/// two ADRs together so the per-robot matcher (Phase 2) has the derivation to
+/// call instead of an operator flag.
+///
+/// [`capability::FULL_FIDELITY_STATE`]: probe_fleet_interface::capability::FULL_FIDELITY_STATE
+/// [`VDA5050_CEILING`]: probe_fleet_interface
+#[must_use]
+pub fn recovery_policy_for(caps: &probe_fleet_interface::Capabilities) -> RecoveryPolicy {
+    if caps.has(probe_fleet_interface::capability::FULL_FIDELITY_STATE) {
+        RecoveryPolicy::UpstreamResubmit
+    } else {
+        RecoveryPolicy::FleetPersist
+    }
+}
+
 /// The recoverable slice of fleet state — the work-in-progress the restart would
 /// otherwise lose. Master data (roster, world, templates, deadlines) is **not**
 /// here: it comes back on its own when Solution re-pushes `InitFleet`/`SyncFleet`
@@ -101,5 +126,29 @@ impl PersistPort for InMemoryPersist {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+}
+
+#[cfg(test)]
+mod recovery_policy_tests {
+    use super::{RecoveryPolicy, recovery_policy_for};
+    use probe_fleet_interface::Capabilities;
+    use probe_fleet_interface::capability;
+
+    #[test]
+    fn full_fidelity_channel_recovers_from_the_robot() {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION)
+            .add(capability::FULL_FIDELITY_STATE);
+        // Holds full truth → no store needed (ADR-052 §6.1).
+        assert_eq!(recovery_policy_for(&caps), RecoveryPolicy::UpstreamResubmit);
+    }
+
+    #[test]
+    fn lossy_channel_must_persist() {
+        // A VDA5050 robot: navigation but no full-fidelity channel.
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        assert_eq!(recovery_policy_for(&caps), RecoveryPolicy::FleetPersist);
     }
 }
