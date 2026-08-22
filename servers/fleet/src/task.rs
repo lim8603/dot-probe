@@ -250,6 +250,23 @@ impl Task {
         self.transition(TaskState::Cancelled)
     }
 
+    /// Force this task's state from a robot's recovery report (ADR-051 D2,
+    /// TASK-170 S3), bypassing the transition FSM.
+    ///
+    /// The normal `assign`/`dispatch`/`start`/`complete` methods gate on
+    /// [`TaskState::can_transition_to`] because the fleet is *choosing* the move.
+    /// A restart recovery is different: the robot holds the execution ground truth
+    /// the fleet lost, so its report is authoritative, not a step to validate. A
+    /// robot that comes back reporting a task done, or in progress, may have
+    /// skipped the intermediate states the fleet never saw (it was down). The caller
+    /// ([`FleetCore::reconcile_mission_progress`]) keeps this forward-only — it
+    /// never un-completes a task — so bypassing the FSM here cannot rewind state.
+    ///
+    /// [`FleetCore::reconcile_mission_progress`]: crate::fleet_core::FleetCore::reconcile_mission_progress
+    pub fn reconcile_state(&mut self, state: TaskState) {
+        self.state = state;
+    }
+
     fn transition(&mut self, to: TaskState) -> Result<(), FleetDomainError> {
         if self.state.can_transition_to(to) {
             self.state = to;

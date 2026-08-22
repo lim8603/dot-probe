@@ -261,6 +261,21 @@ pub struct RobotInput {
     /// binding (ADR-051 D2). `None` for an idle robot or an adapter that does not
     /// report it.
     pub reported_task: Option<Uuid>,
+    /// The mission the robot **reports** it is executing
+    /// (`RobotStateUpdated::executing_mission`, ADR-051 D2, TASK-170 S3).
+    ///
+    /// Reconstructs the `mission_robot` binding after a restart even when the
+    /// robot is momentarily between tasks (so [`reported_task`](Self::reported_task)
+    /// is `None`). `None` when idle or the adapter does not report it.
+    pub reported_mission: Option<Uuid>,
+    /// Tasks of its current mission the robot **reports** it has already finished
+    /// (`RobotStateUpdated::completed_tasks`, ADR-051 D2, TASK-170 S3).
+    ///
+    /// The robot holds the execution truth, so this advances the fleet's mission
+    /// frontier on a restart: listed tasks are marked done so their successors
+    /// dispatch and the fleet does not re-run work the robot completed while it
+    /// was down. Empty in the common case (nothing to reconcile).
+    pub reported_completed: Vec<Uuid>,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -1693,18 +1708,21 @@ impl FleetCore {
             };
         }
 
-        // A robot re-reporting the task it drives rebuilds the `task_robot`
-        // binding lost on a reconnect, before this tick's decisions read it
-        // (ADR-051 D2). Only for a task the fleet still holds: a report of a task
-        // it no longer knows is the restart-aggregate problem (TASK-170 S3), not a
-        // binding to reconstruct here. `reconcile_binding` fills only a gap, so a
-        // stale report cannot move a task already pinned at intake or dispatch.
+        // A robot re-reporting its execution rebuilds the mission state lost on a
+        // restart, before this tick's decisions read it (ADR-051 D2, TASK-170 S3):
+        // the `task_robot`/`mission_robot` bindings it forgot, and the frontier it
+        // missed (tasks the robot finished while the fleet was down). Gap-fill and
+        // forward-only, so a stale report cannot move a pinned task or un-complete
+        // one; a report of a mission the fleet no longer holds is skipped (the
+        // upstream-resubmit aggregate problem). Inert in normal operation — a
+        // robot that is not recovering reports an empty completed list.
         for input in inputs {
-            if let Some(task) = input.reported_task
-                && self.mission_of_task(task).is_some()
-            {
-                let _ = self.reconcile_binding(task, input.robot_id);
-            }
+            self.reconcile_mission_progress(
+                input.robot_id,
+                input.reported_task,
+                input.reported_mission,
+                &input.reported_completed,
+            );
         }
 
         // Orders enter before anything else this tick, so an order that arrives
@@ -2432,6 +2450,87 @@ impl FleetCore {
         true
     }
 
+    /// Reconstruct a robot's mission **execution progress** from its recovery
+    /// report (ADR-051 D2, TASK-170 S3) — the increment above
+    /// [`reconcile_binding`](Self::reconcile_binding).
+    ///
+    /// After a restart the fleet's mission frontier is stale: it forgot which
+    /// robot drives which task, and it missed any task the robot completed while
+    /// the fleet was down. The robot holds that truth and re-reports it. This
+    /// applies the report to a mission the fleet **still holds**:
+    ///
+    /// - each task in `completed` the fleet holds and has not already finished is
+    ///   forced to `Completed`, so its successors become ready and dispatch and the
+    ///   fleet does not re-run it (an explicit list, so a fan-in mission recovers
+    ///   too — inference from the executing task alone could not tell which of
+    ///   several parallel branches were done);
+    /// - the `executing` task is pinned to the robot and forced to `InProgress`,
+    ///   so the fleet neither re-dispatches it (the robot is already on it) nor
+    ///   waits on a binding it forgot — and a later real `TaskCompleted` for it is
+    ///   a valid `InProgress → Completed` move;
+    /// - the `mission` binding is gap-filled to the robot, covering the moment the
+    ///   robot is between tasks and names no `executing` one.
+    ///
+    /// Forward-only and gap-fill: it never un-completes a task, never moves a live
+    /// binding, and ignores any reported task/mission the fleet no longer holds —
+    /// that mission was not restored (the upstream-resubmit aggregate problem, out
+    /// of scope: the upstream re-issues it with fresh ids). Returns whether it
+    /// changed anything. Runs every tick, but is inert in normal operation because
+    /// a robot that is not recovering reports an empty `completed` list.
+    pub fn reconcile_mission_progress(
+        &mut self,
+        robot_id: Uuid,
+        executing: Option<Uuid>,
+        mission: Option<Uuid>,
+        completed: &[Uuid],
+    ) -> bool {
+        let mut changed = false;
+
+        // Tasks the robot finished during the outage: advance the frontier.
+        for &task_uuid in completed {
+            if let Some(task) = self.find_task_mut(task_uuid)
+                && !task.state().is_terminal()
+            {
+                task.reconcile_state(TaskState::Completed);
+                self.task_robot.remove(&task_uuid);
+                changed = true;
+            }
+        }
+
+        // The task the robot is on now: pin it and mark it in-progress so it is
+        // not re-offered. Only for a task the fleet still holds.
+        if let Some(task_uuid) = executing
+            && self.mission_of_task(task_uuid).is_some()
+        {
+            if self.reconcile_binding(task_uuid, robot_id) {
+                changed = true;
+            }
+            if let Some(task) = self.find_task_mut(task_uuid)
+                && matches!(
+                    task.state(),
+                    TaskState::Pending | TaskState::Assigned | TaskState::Dispatched
+                )
+            {
+                task.reconcile_state(TaskState::InProgress);
+                changed = true;
+            }
+        }
+
+        // The mission binding, for a robot reporting a mission but no task (between
+        // legs). Gap-fill only — never moves a binding already pinned.
+        if let Some(mission_uuid) = mission {
+            let mission_id = MissionId::from_uuid(mission_uuid);
+            if self.missions.iter().any(|m| m.id() == mission_id)
+                && !self.mission_robot.contains_key(&mission_id)
+            {
+                self.mission_robot.insert(mission_id, robot_id);
+                changed = true;
+            }
+        }
+
+        changed
+    }
+
     /// Finish half of a tick: complete any missions whose tasks are all done,
     /// emitting `MissionCompleted`. Returns how many completed.
     pub fn finish_tick(&mut self) -> usize {
@@ -2850,6 +2949,8 @@ mod tests {
             localized: true,
             task_events: Vec::new(),
             reported_task: None,
+            reported_mission: None,
+            reported_completed: Vec::new(),
         }
     }
 
@@ -2964,6 +3065,8 @@ mod tests {
             localized: true,
             task_events: events,
             reported_task: None,
+            reported_mission: None,
+            reported_completed: Vec::new(),
         }
     }
 
@@ -4532,6 +4635,67 @@ mod tests {
             core.robot_of_task(task),
             Some(robot),
             "the robot's report reconstructed the binding"
+        );
+    }
+
+    /// ADR-051 D2 S3 — a robot's recovery report reconstructs mission **progress**,
+    /// not just the binding. A fan-in mission (T3 waits on both T1 and T2) is the
+    /// case an explicit completed-list handles and inference from the executing
+    /// task alone cannot: "executing T3" does not say which of the two parallel
+    /// legs finished. The robot names both, so the fleet advances the frontier,
+    /// pins the leg in progress, and does not re-run the finished ones.
+    #[test]
+    fn a_robot_report_reconstructs_fan_in_mission_progress() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+
+        // Fan-in DAG: T1, T2 are roots; T3 depends on both.
+        let t1 = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("A");
+        let t2 = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("B");
+        let (id1, id2) = (t1.id(), t2.id());
+        let t3 = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("C")
+            .with_dependency(id1)
+            .with_dependency(id2);
+        let id3 = t3.id();
+        let dag = TaskDag::new(vec![t1, t2, t3]).unwrap();
+        let mission = Mission::new(MissionSpec::new("fan-in"), dag);
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+
+        // The robot comes back reporting it finished both legs and is now on T3 —
+        // the stale-frontier shape after a restart (the fleet holds the mission,
+        // all tasks still Pending, but the robot has moved past the roots).
+        let mut reporting = input(robot, 0.0, 0.0, false);
+        reporting.reported_completed = vec![id1.as_uuid(), id2.as_uuid()];
+        reporting.reported_task = Some(id3.as_uuid());
+        reporting.reported_mission = Some(mission_uuid);
+        core.begin_tick(&[reporting]);
+
+        let m = &core.missions()[0];
+        assert_eq!(
+            m.dag().task(id1).unwrap().state(),
+            TaskState::Completed,
+            "leg 1 the robot reported done is marked done"
+        );
+        assert_eq!(m.dag().task(id2).unwrap().state(), TaskState::Completed);
+        assert_eq!(
+            m.dag().task(id3).unwrap().state(),
+            TaskState::InProgress,
+            "the leg the robot is on is pinned in progress, not left to re-dispatch"
+        );
+        assert_eq!(core.robot_of_task(id3.as_uuid()), Some(robot));
+
+        // A following tick must not re-offer T3 — the robot is already driving it.
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        assert!(
+            decision.dispatches.is_empty(),
+            "an in-progress task reconstructed from a report is not re-dispatched"
         );
     }
 

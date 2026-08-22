@@ -48,4 +48,10 @@ message RobotState {
   // execution state that survives a fleet restart (ADR-051 D2). Empty when idle.
   string executing_task = 5;      // uuid or empty
   string executing_mission = 6;   // uuid or empty
+  // Tasks of the current mission the robot has already finished (ADR-051 D2,
+  // TASK-170 S3). After a fleet restart this advances the fleet's frontier so
+  // finished legs are not re-run — the mission progress a flat VDA5050 State
+  // cannot carry (its nodeStates drop off as nodes are traversed). Empty in the
+  // common case; a recovering robot lists what it completed while the fleet was down.
+  repeated string completed_tasks = 7;  // uuids
 }

@@ -265,6 +265,15 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // reconstructed after a fleet restart (ADR-051 D2). Empty (no active order)
         // or a foreign master's non-UUID id parses to `None`.
         executing_task: Uuid::parse_str(&state.order_id).ok(),
+        // VDA5050 cannot carry these (ADR-051 D2, TASK-170 S3): it has no mission
+        // concept (an order is a flat node/edge graph, `orderId` = the task id),
+        // and its `nodeStates` drop off as nodes are traversed rather than naming
+        // finished Probe tasks. So a VDA5050 robot reports no mission and no
+        // completed frontier — this is exactly the expressiveness gap that makes
+        // `FleetPersist` (not robot-reported progress) the recovery path for a
+        // lossy channel (`recovery_policy_for` returns `FleetPersist` for it).
+        executing_mission: None,
+        completed_tasks: vec![],
         extra: None,
     }
 }

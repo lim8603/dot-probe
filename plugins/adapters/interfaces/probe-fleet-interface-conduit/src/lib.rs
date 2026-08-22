@@ -154,11 +154,20 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
 }
 
 /// Map a wire [`pb::RobotState`] to the port's [`RobotStateUpdated`], carrying
-/// the executing task through — the field the fleet re-pins a binding from.
+/// the full-fidelity execution state through: the executing task and mission the
+/// fleet re-pins bindings from, and the completed-task frontier it reconstructs
+/// mission progress from after a restart (ADR-051 D2, TASK-170 S3). Empty wire
+/// strings map to `None`/empty — an idle robot reports nothing to reconcile.
 fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
     let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
     state.executing_task = Uuid::parse_str(&msg.executing_task).ok();
+    state.executing_mission = Uuid::parse_str(&msg.executing_mission).ok();
+    state.completed_tasks = msg
+        .completed_tasks
+        .iter()
+        .filter_map(|s| Uuid::parse_str(s).ok())
+        .collect();
     if state.executing_task.is_some() {
         state.run_state = RobotRunState::Navigating;
     }
@@ -234,6 +243,12 @@ pub struct ConduitRobotServer {
     /// carries and VDA5050 cannot (ADR-052 §4). Exposed for the tracer to observe.
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
+    /// The recovery frontier the robot reports: the mission it is executing and
+    /// the tasks it already finished (ADR-051 D2, TASK-170 S3). Read at each state
+    /// emission; a plain dispatch leaves it empty, [`report_recovery`] fills it.
+    ///
+    /// [`report_recovery`]: Self::report_recovery
+    progress: std::sync::Arc<std::sync::Mutex<(Option<Uuid>, Vec<Uuid>)>>,
 }
 
 impl ConduitRobotServer {
@@ -248,7 +263,22 @@ impl ConduitRobotServer {
             subscribe,
             dispatch_seen,
             dispatch_rx,
+            progress: std::sync::Arc::new(std::sync::Mutex::new((None, Vec::new()))),
         }
+    }
+
+    /// Report a restart-recovery frontier (ADR-051 D2, TASK-170 S3): the mission
+    /// the robot is executing and the tasks it already finished, alongside the
+    /// task it is on now. Drives one `RobotState` carrying the full progress the
+    /// fleet reconstructs mission state from — the fidelity a flat VDA5050 State
+    /// cannot express. Call after [`serve`](Self::serve) has a subscriber.
+    pub fn report_recovery(&self, executing: Uuid, mission: Uuid, completed: Vec<Uuid>) {
+        if let Ok(mut p) = self.progress.lock() {
+            *p = (Some(mission), completed);
+        }
+        // Sending on the executing watch is what triggers a stream emission; the
+        // map reads `progress` (set just above) at that moment.
+        let _ = self.executing.send(Some(executing));
     }
 
     /// Watch the full dispatch this robot receives — `None` until the first
@@ -321,15 +351,20 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         _request: tonic::Request<pb::StateSubscribe>,
     ) -> Result<tonic::Response<Self::StreamStateStream>, tonic::Status> {
         let robot_id = self.robot_id;
+        let progress = self.progress.clone();
         // Emit a RobotState every time the executing task changes (and once now).
+        // Each emission reads the recovery frontier (mission + completed tasks)
+        // set by `report_recovery`; a plain dispatch leaves it empty (TASK-170 S3).
         let stream = WatchStream::new(self.subscribe.clone()).map(move |executing| {
+            let (mission, completed) = progress.lock().map_or((None, Vec::new()), |p| p.clone());
             Ok(pb::RobotState {
                 robot_id: robot_id.to_string(),
                 x: 0.0,
                 y: 0.0,
                 theta: 0.0,
                 executing_task: executing.map(|t| t.to_string()).unwrap_or_default(),
-                executing_mission: String::new(),
+                executing_mission: mission.map(|m| m.to_string()).unwrap_or_default(),
+                completed_tasks: completed.iter().map(ToString::to_string).collect(),
             })
         });
         Ok(tonic::Response::new(Box::pin(stream)))

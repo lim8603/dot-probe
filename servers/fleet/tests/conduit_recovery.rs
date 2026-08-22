@@ -12,7 +12,9 @@ use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
 use probe_fleet_interface_conduit::{ConduitAdapter, ConduitRobotServer};
 use probe_fleet_server::fleet_core::FleetCore;
+use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, recovery_policy_for};
+use probe_fleet_server::task::{Task, TaskDag, TaskState};
 
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -93,4 +95,111 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
         Some(robot_id),
         "the binding is back, from the conduit report and nothing persisted"
     );
+}
+
+#[test]
+fn a_conduit_report_reconstructs_fan_in_mission_progress_over_the_wire() {
+    // The S3 increment over the binding-only tracer above: the conduit report
+    // carries the mission and the finished-task frontier, so the fleet recovers
+    // *progress*, not just who-drives-what. A fan-in mission (T3 waits on T1 and
+    // T2) is the case that needs the explicit list — "executing T3" alone cannot
+    // say which parallel legs are done (ADR-051 D2, TASK-170 S3).
+
+    // 1. A fleet holding the mission with a stale frontier (all Pending) — the
+    //    post-restart shape once FleetPersist has restored the DAG.
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(RouteGraph::default())),
+        Box::new(BasicTrafficManager::new()),
+    );
+    let t1 = Task::new("navigate").with_target("A");
+    let t2 = Task::new("navigate").with_target("B");
+    let (id1, id2) = (t1.id().as_uuid(), t2.id().as_uuid());
+    let t3 = Task::new("navigate")
+        .with_target("C")
+        .with_dependency(t1.id())
+        .with_dependency(t2.id());
+    let id3 = t3.id().as_uuid();
+    let mission = Mission::new(
+        MissionSpec::new("fan-in"),
+        TaskDag::new(vec![t1, t2, t3]).unwrap(),
+    );
+    let mission_uuid = mission.id().as_uuid();
+    core.submit_mission(mission).unwrap();
+
+    // 2. Bring up a conduit robot that reports it finished both legs and is on T3,
+    //    then attach the adapter. Reported before serving: the state watch replays
+    //    the latest value to the adapter as its first emission.
+    let boot = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let addr = boot.block_on(async {
+        let server = ConduitRobotServer::new(robot_id);
+        server.report_recovery(id3, mission_uuid, vec![id1, id2]);
+        server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap()
+    });
+    let adapter = ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+        .expect("adapter connects to the loopback conduit robot");
+    let states = adapter.subscribe_state();
+
+    // 3. The full recovery frontier arrives over the wire.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let report = loop {
+        assert!(
+            Instant::now() <= deadline,
+            "the robot never reported its mission progress"
+        );
+        if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+            && state.executing_mission.is_some()
+        {
+            break state;
+        }
+    };
+    assert_eq!(
+        report.executing_task,
+        Some(id3),
+        "the wire carried the executing task"
+    );
+    assert_eq!(
+        report.executing_mission,
+        Some(mission_uuid),
+        "and the mission"
+    );
+    assert_eq!(
+        report.completed_tasks,
+        vec![id1, id2],
+        "and the finished-task frontier a flat VDA5050 State cannot carry"
+    );
+
+    // 4. The fleet reconstructs mission progress from that report alone: the two
+    //    legs are marked done, T3 is pinned in progress and will not be re-run.
+    core.reconcile_mission_progress(
+        robot_id,
+        report.executing_task,
+        report.executing_mission,
+        &report.completed_tasks,
+    );
+    let m = &core.missions()[0];
+    assert_eq!(
+        m.dag()
+            .task(probe_fleet_server::ids::TaskId::from_uuid(id1))
+            .unwrap()
+            .state(),
+        TaskState::Completed
+    );
+    assert_eq!(
+        m.dag()
+            .task(probe_fleet_server::ids::TaskId::from_uuid(id2))
+            .unwrap()
+            .state(),
+        TaskState::Completed
+    );
+    assert_eq!(
+        m.dag()
+            .task(probe_fleet_server::ids::TaskId::from_uuid(id3))
+            .unwrap()
+            .state(),
+        TaskState::InProgress,
+        "the leg the robot is on is pinned, not left for the fleet to re-dispatch"
+    );
+    assert_eq!(core.robot_of_task(id3), Some(robot_id));
 }

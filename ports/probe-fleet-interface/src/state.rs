@@ -223,6 +223,29 @@ pub struct RobotStateUpdated {
     /// to VDA5050 `state.orderId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executing_task: Option<Uuid>,
+    /// The mission the robot reports it is executing, when it names one (ADR-051
+    /// D2, TASK-170 S3).
+    ///
+    /// Lets the fleet reconstruct the `mission_robot` binding and scope reported
+    /// progress to a mission after a restart — even when the robot is momentarily
+    /// between tasks and [`executing_task`](Self::executing_task) is `None`. Maps
+    /// to a conduit `RobotState.executing_mission`; VDA5050 has no mission concept
+    /// (an order is a flat node/edge graph), so a VDA5050 robot leaves it `None`.
+    /// `None` when idle or unreported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executing_mission: Option<Uuid>,
+    /// Tasks of the current mission the robot reports it has **already finished**
+    /// (ADR-051 D2, TASK-170 S3).
+    ///
+    /// The robot holds the execution truth, so after a fleet restart this advances
+    /// the fleet's mission frontier: tasks listed here are marked done so their
+    /// successors dispatch and the fleet does not re-run work the robot completed
+    /// during the outage. Idempotent and forward-only on the fleet side — a task
+    /// already done stays done, an unknown task is ignored. Empty in the common
+    /// case (nothing to reconcile). A full-fidelity channel (conduit) can carry
+    /// it; a VDA5050 robot cannot, and the fleet then leans on `FleetPersist`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completed_tasks: Vec<Uuid>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -267,6 +290,8 @@ impl RobotStateUpdated {
             field_violation: false,
             active_capabilities: Vec::new(),
             executing_task: None,
+            executing_mission: None,
+            completed_tasks: Vec::new(),
             extra: None,
         }
     }

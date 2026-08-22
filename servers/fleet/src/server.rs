@@ -177,6 +177,8 @@ impl FleetServer {
                     localized: snapshot.localized,
                     task_events,
                     reported_task: snapshot.current_task,
+                    reported_mission: snapshot.reported_mission,
+                    reported_completed: snapshot.reported_completed.clone(),
                 }
             })
             .collect();

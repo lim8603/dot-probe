@@ -88,6 +88,17 @@ pub struct RobotSnapshot {
     pub health: RobotHealthSnapshot,
     /// The task this robot is currently executing, if any.
     pub current_task: Option<Uuid>,
+    /// The mission the robot reports it is executing (ADR-051 D2, TASK-170 S3).
+    ///
+    /// Carried beside [`current_task`](Self::current_task) so the fleet can
+    /// reconstruct the `mission_robot` binding on reconnect even when the robot is
+    /// momentarily between tasks. `None` when idle or the adapter does not report
+    /// it (VDA5050 has no mission concept).
+    pub reported_mission: Option<Uuid>,
+    /// Tasks of its current mission the robot reports it has already finished
+    /// (ADR-051 D2, TASK-170 S3) — the robot's latest assertion, used once on a
+    /// restart to advance the fleet's mission frontier. Empty in the common case.
+    pub reported_completed: Vec<Uuid>,
 }
 
 impl RobotSnapshot {
@@ -123,6 +134,8 @@ impl RobotSnapshot {
             prev_fault: RobotFaultState::None,
             health: RobotHealthSnapshot::offline(),
             current_task: None,
+            reported_mission: None,
+            reported_completed: Vec::new(),
         }
     }
 
@@ -165,6 +178,20 @@ impl RobotSnapshot {
         {
             self.current_task = Some(task);
         }
+
+        // Mission progress the robot asserts (ADR-051 D2, TASK-170 S3). Unlike
+        // `current_task` these mirror the latest report verbatim: `reported_mission`
+        // is a gap-fill (a lagging report that omits it must not lose the mission
+        // the fleet is reconciling against), while `reported_completed` overwrites
+        // — it is the robot's current claim of what it has finished, and the fleet
+        // side applies it idempotently, so carrying the newest list is right and an
+        // empty list simply means "nothing new to reconcile this tick".
+        if self.reported_mission.is_none()
+            && let Some(mission) = state.executing_mission
+        {
+            self.reported_mission = Some(mission);
+        }
+        self.reported_completed.clone_from(&state.completed_tasks);
     }
 
     /// Whether this fold crossed **into** a fault — the rising edge, not the level.
