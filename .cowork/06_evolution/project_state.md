@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1+2 · **전송 B(MQTT+protobuf) 확정**(§D6) · **실 DB 검증**(docker) · pre-existing red 3건 해소) |
+| 마지막 갱신일 | 2026-08-22 (#163 — **B2 = conduit MQTT+protobuf 실배선 tracer**(워크스페이스 최초 실 MQTT·연결방향 역전·tracer 2)) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-22_001.md (#162) · 직전 = session_2026-08-21_004.md (#161) |
+| 참조 세션 로그 | session_2026-08-22_002.md (#163) · 직전 = session_2026-08-22_001.md (#162) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,15 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #162 (2026-08-22) — conduit Phase 0 심 착지 (코드+ADR, seam).** Master `go`. 설계노트 §8 Phase 0 3종:
+- **현재: #163 (2026-08-22) — B2 = conduit MQTT+protobuf 전송 실배선 tracer.** Master "B2 이어서". 전송 B 확정(§D6)이 코드가 됐다 —
+  **워크스페이스 최초 실 MQTT**(rumqttc 클라 dep + rumqttd 내장 브로커 dev-dep; 그동안 기술스택 예정일 뿐 배선 0·vda5050 도 no-MQTT 초안).
+  **`MqttConduitAdapter`**(FleetInterfacePort·gRPC 형제·conduit 크레이트 내) + **`MqttConduitRobot`**(loopback). **연결 방향 역전** = §D6 결정타의
+  코드화: gRPC 는 fleet→로봇(주소 알아야), MQTT 는 fleet·로봇 **둘 다 브로커로 나가 붙음**(로밍 로봇 IP 변동·서브넷 투명). 토픽 cmd/state, connect 가
+  subscribe→`SubAck` 동기 구동(fail-fast·레이스 제거). 같은 `pb` 계약(prost)·`to_pb_dispatch` 추출(전송-중립, gRPC/MQTT 공유). **tracer 2건**(실 임베디드
+  브로커): executing_task 왕복 · dispatch 완전 충실도(mission_id·depends_on·verbatim source) 둘 다 MQTT 로 실증. 검증 conduit **4**(gRPC 2+MQTT 2)·
+  probe-tests 72(인벤토리+**라이선스 tripwire** rumqtt 상용호환 green)·workspace `--no-run` green·clippy/fmt 0. ⚠ tracer 범위 — MQTT 앱-레벨 ack·mTLS·
+  실3프로세스·adapter I/O 전용 스레드는 후속(memory `declared-is-not-effective`). 상세 = [세션로그 #163](../members/lim8603/workspace/session_logs/session_2026-08-22_002.md) · [TASK-171 Phase 2(5)](../04_implementation/tasks/TASK-171.md).
+- **#162 (2026-08-22) — conduit Phase 0 심 착지 (코드+ADR, seam).** Master `go`. 설계노트 §8 Phase 0 3종:
   **① ADR-052**(L0=교체가능 어댑터축·판정=Capability·표시=라벨·`Grain` 능력/충실도 분할·RecoveryPolicy 파생·스키마 공개·전송 유보·MVP=gRPC).
   **② capability 축 실재화** — port 카탈로그 `Grain{Ability,Fidelity}`+상수 3종(`full_fidelity_state`=Fidelity·`dag_execution`·`multi_robot_coupling`=Ability),
   vda5050 `VDA5050_CEILING`(셋 못 실음을 **어댑터가** 선언 — 채널 충실도=(로봇,어댑터) 쌍 속성). **③ `recovery_policy_for(&Capabilities)->RecoveryPolicy`**
@@ -74,9 +82,9 @@
   **이어서 dispatch 완전 충실도**: `TaskSpec` 에 `depends_on`(DAG fan-in/out)·`mission_source`(verbatim JSON) 추가 → conduit dispatch 가 mission_id+depends_on+source 셋 다 전선 탑재(VDA5050 매퍼 안 읽음=천장). §D2 ✗ 표의 능력·DAG·3계층·미션원본 전부 conduit 이 싣는다. `Command::Dispatch`=`Box<TaskSpec>`(large_enum 수정). 검증 port 33·conduit 2·fleet lib 190·serve/workspace green·clippy(ws)/fmt 0.
   **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G(이음5G)/Wi-Fi·고정 이더넷·**Class B 서브넷 분기**): 연결 방향(로봇→브로커=IP 변동·서브넷·로밍 투명)·VDA5050 선례·rumqttd 내장으로 B. gRPC(A)=MVP/개발/고정로봇 유지.
   **✅ 실 DB 검증 (docker on)** — AI 가 Docker Desktop 직접 기동 → postgres+redis up → `TEST_DATABASE_URL`+`PROBE_REQUIRE_DB=1`: **solution 전 스위트 green**(그동안 0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용 — 방금 고친 0037 포함) · **fleet serve 233**(DB 없을 때 230, 게이트 3건 실행). ⚠ 이월 「DB 왕복·마이그 CI 미확인」 상당수 이걸로 해소.
-  **잔여 Phase 2 = 별도 `go`**: **MQTT+protobuf 실배선(B2)**·오더 래퍼 전선(§D2 남은 ✗ 1건)·실3프로세스 TASK-067·adapter I/O 전용 스레드.
-  **✅ 서버 실기동 스모크 (#162 마감)** — solution-serve 실기동 = `DATABASE_URL`+`OTA_PUBLIC_KEY`(64hex Ed25519) 필요 확인(코드 아닌 config). → **TASK-067 = config·오케스트레이션 작업**(한 줄 실행 아님). **B2 착수·TASK-067 = 다음 세션.** Docker·postgres·redis 켜 둠.
-  **다음 Phase 2 잔여 = 별도 `go`**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기)·port dispatch 확장(미션 맥락 전선)·`recovery_policy_for` 배선(로봇별 recovery 실효)·MQTT B2·실3프로세스 TASK-067.
+  **✅ MQTT+protobuf 실배선 (B2 tracer, #163)** — 아래 「현재」 스트림 참조. 전송 B 가 코드가 됐다(워크스페이스 최초 실 MQTT·연결방향 역전·tracer 2).
+  **✅ 서버 실기동 스모크 (#162 마감)** — solution-serve 실기동 = `DATABASE_URL`+`OTA_PUBLIC_KEY`(64hex Ed25519) 필요 확인(코드 아닌 config). → **TASK-067 = config·오케스트레이션 작업**(한 줄 실행 아님). Docker·postgres·redis 켜 둠.
+  **다음 Phase 2 잔여 = 별도 `go`**: 오더 래퍼 전선(§D2 남은 ✗ 1건)·MQTT 앱-레벨 ack·MQTT mTLS(rustls/probe-tls)·실3프로세스 TASK-067·adapter I/O 전용 스레드.
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
 - **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
   Master 주도 탐색. **삼각모순** 정식화(①로봇=실행truth ADR-038 · ②무영속·로봇복구 ADR-039/051 · ③유일채널 VDA5050⊂우리모델
@@ -173,12 +181,13 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#162 우선 행동 = Master 지시 대기 — conduit Phase 0+1+Phase 2(매처 게이트 실효) 착지, 다음은 Phase 2 잔여 (별도 `go`)**
+**#163 우선 행동 = Master 지시 대기 — B2(conduit MQTT 실배선 tracer) 착지, 다음은 Phase 2 잔여 (별도 `go`)**
 
-#162 가 conduit **Phase 0 심 + Phase 1 MVP tracer + Phase 2 매처 게이트 실효(dag_execution)**(TASK-171)를 관통했다 — 실 gRPC tracer 2 +
-비선형 DAG 자동 스탬프로 VDA5050 로봇 거절, **ADR-052 Accepted**. 다음 후보: **conduit Phase 2 잔여**(프로덕션 전송 A/B=⛔현장 토폴로지 사실
-대기 · port `dispatch` 확장 잎→미션/DAG · `recovery_policy_for` 배선(로봇별 recovery 실효) · MQTT B2 · 실3프로세스 TASK-067 · adapter I/O 전용
-스레드) · **TASK-170 잔여**(S3 미션 재구성 · S3b durable · S5) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
+#163 이 **B2 = conduit MQTT+protobuf 전송 실배선 tracer**(TASK-171 Phase 2(5))를 관통했다 — 워크스페이스 최초 실 MQTT(rumqttc/rumqttd),
+`MqttConduitAdapter`+`MqttConduitRobot`, 연결 방향 역전(robot→broker), tracer 2(executing_task 왕복 + dispatch 완전 충실도). conduit 4·probe-tests 72·
+workspace green. 다음 후보: **conduit Phase 2 잔여**(MQTT mTLS(rustls/probe-tls) · MQTT 앱-레벨 ack · 오더 래퍼 전선 §D2 · adapter I/O 전용 스레드 ·
+실3프로세스 TASK-067) · **TASK-170 잔여**(S3 미션 재구성 · S3b durable · S5) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
+(#162 = Phase 0 심 + Phase 1 gRPC tracer + Phase 2 매처 게이트·dispatch 완전충실도 · 전송 B 확정 · pre-existing red 3건 해소 · 실 DB 검증.)
 
 ✅ **pre-existing red 3건 잡음 (#162, 진단 정정)**: `cargo test --workspace` red 의 실제 원인은 **#159 가 마이그 0037 을 추가하며 가드를 안 올린 것**(파일 0037 은
 정상 존재 — 최초 「파일 부재」 진단은 오독이었다): ① `MIGRATION_COUNT` 36→**37** · ② solution `openapi.json` 재생성(payloads `max_exposure_secs` 2곳) +

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 · `recovery_policy_for` 배선 · 포트 dispatch 확장) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 3 + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + **dispatch 가 미션 그룹핑 전선 탑재**. 잔여 Phase 2 = 전송 확정(블록)·오더 래퍼 전선·MQTT B2·실3프로세스·adapter I/O 스레드 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·tracer 2). 잔여 Phase 2 = 오더 래퍼 전선·MQTT ack/mTLS·실3프로세스·adapter I/O 스레드 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -138,3 +138,20 @@ conduit 이 미션 충실도를 실으려면 포트가 넘기는 것을 넓혀�
 **남은 §D2 ✗ 1건**: 오더 래퍼(external_id·상위 정체) 전선 — 미션 소스에 부분 포함되나 명시 미탑재(후속). Task 재할당은 프로토콜 밖(fleet 결정).
 
 **잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔사실대기) · 오더 래퍼 명시 전선 · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+
+## Phase 2 (5) — MQTT+protobuf 전송 실배선 (B2 tracer) (#163)
+
+전송 = **B(MQTT+protobuf) 확정**(§D6, #162)이 코드가 됐다. §4 "transport 교체는 쉬운 절반"의 그 절반을 실물로.
+**워크스페이스 최초의 실 MQTT** — rumqttc(클라)·rumqttd(내장 브로커)가 그동안 기술스택 예정이었을 뿐 배선 0이었다(vda5050 어댑터도 no-MQTT 초안).
+
+- **의존성**: 워크스페이스에 `rumqttc`(default-features off — plaintext tracer, mTLS 후속) + `rumqttd`. conduit 크레이트: rumqttc = dep, **rumqttd = dev-dep**(tracer 브로커만 — 실배포는 fleet 이 내장).
+- **`MqttConduitAdapter`** = `FleetInterfacePort`(gRPC `ConduitAdapter` 의 형제, conduit 크레이트 내). **연결 방향 역전** — gRPC 는 fleet→로봇(로봇=서버, 주소 알아야), MQTT 는 fleet·로봇 **둘 다 브로커로 나가 붙음**(로밍 로봇 IP 변동·서브넷 투명 = §D6 결정타). 토픽 `conduit/{robot}/cmd`(fleet→로봇)·`conduit/{robot}/state`(로봇→fleet). connect 가 subscribe→SubAck 까지 동기 구동(fail-fast + 구독 확립 후 dispatch 라 보고 유실 없음).
+- **`MqttConduitRobot`** = loopback 로봇(MQTT). cmd 구독→dispatch 수신 시 DispatchRequest 디코드·기록(watch)·RobotState(executing_task) publish.
+- **페이로드 = 같은 `pb` 프로토콜**(prost encode/decode) — **전송만 스왑**(§D6 "어댑터-축=전송"). dispatch 빌더 `to_pb_dispatch` 추출(전송-중립 계약, gRPC/MQTT 공유·gRPC dispatch 도 이걸 씀).
+- **tracer 2건**(실 임베디드 rumqttd 브로커, 자유 포트): `executing_task_round_trips_over_mqtt`(왕복) · `dispatch_carries_full_mission_fidelity_over_mqtt`(mission_id·depends_on·verbatim source 셋 다 MQTT 전선 왕복). gRPC tracer 의 MQTT 미러.
+
+검증 conduit **4**(gRPC 2 + MQTT 2) · probe-tests **72**(인벤토리 + **라이선스 tripwire** rumqttc/rumqttd 상용 재라이선싱 호환 green) · workspace `test --no-run` green · clippy/fmt 0.
+
+⚠ **tracer 범위 명시**(memory `declared-is-not-effective`): MQTT 앱-레벨 ack(dispatch 수용/거부 반환 토픽 — 지금은 publish 성공=Accepted) · mTLS(rustls/probe-tls) · adapter I/O 전용 스레드(지금은 자체 런타임 block_on) · 실3프로세스는 **미구현·후속 슬라이스**.
+
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A(gRPC) 유지 · 오더 래퍼 명시 전선(§D2 남은 ✗ 1건) · MQTT 앱-레벨 ack · MQTT mTLS · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
