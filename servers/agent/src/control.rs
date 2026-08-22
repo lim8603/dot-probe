@@ -147,7 +147,12 @@ impl AgentControl {
     /// `GetStatus` 응답과 헬스 프레임이 **같은 함수**에서 나온다 — 두 경로가 같은
     /// 것을 말해야 하고, 갈라 두면 언젠가 한쪽만 고쳐진다.
     pub async fn managed_snapshot(&self) -> Vec<pb::ManagedSoftware> {
-        let mut managed = Vec::new();
+        // First pass — the state the agent can decide from its own handle plus the
+        // lower axis. `probe` collects the entries still `Unreachable` that this
+        // agent once launched (a persisted pid), so the OS process-list scan runs
+        // once, only on the rare recovery path, not every frame.
+        let mut rows: Vec<(String, String, SoftwareState)> = Vec::new();
+        let mut probe: Vec<(usize, u32, String)> = Vec::new();
         for entry in self.supervisor.registry().entries() {
             let mut state = self.supervisor.tracked_state(&entry.package_name).await;
             // **아래 축이 여기서 값을 한다.** 상대가 `Alive` 에 답하면 그 순간
@@ -164,21 +169,57 @@ impl AgentControl {
             {
                 state = SoftwareState::Running;
             }
-            managed.push(pb::ManagedSoftware {
-                package_name: entry.package_name.clone(),
-                version: entry.version.clone(),
-                state: state_to_proto(state) as i32,
+            // B46: still `Unreachable` after asking the lower axis, but this agent
+            // launched it before (a persisted pid). It may be running-but-hung — the
+            // handle was lost to an agent restart, not the process. Defer the OS
+            // check; if the pid's process is still alive it is `Unresponsive`, and
+            // force-kill (B46-B) opens on that.
+            if state == SoftwareState::Unreachable
+                && let Some(pid) = self.supervisor.persisted_pid(&entry.package_name)
+                && let Some(name) = entry.executable.file_name().and_then(|n| n.to_str())
+            {
+                probe.push((rows.len(), pid, name.to_owned()));
+            }
+            rows.push((entry.package_name.clone(), entry.version.clone(), state));
+        }
+
+        // One OS process-table scan for every deferred probe (blocking → off the
+        // async runtime, same as `get_host_info`).
+        if !probe.is_empty() {
+            let matched = tokio::task::spawn_blocking(move || {
+                use probe_system::SystemMonitorPort as _;
+                let mut backend = probe_system::SysinfoBackend::new().ok()?;
+                let hits: Vec<usize> = probe
+                    .into_iter()
+                    .filter(|(_, pid, name)| backend.process_matches(*pid, name).unwrap_or(false))
+                    .map(|(idx, _, _)| idx)
+                    .collect();
+                Some(hits)
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+            for idx in matched {
+                rows[idx].2 = SoftwareState::Unresponsive;
+            }
+        }
+
+        rows.into_iter()
+            .map(|(package_name, version, state)| pb::ManagedSoftware {
                 // 받아만 두고 아직 안 깐 것 (③-a). **설치본의 버전과 다른 칸**이라
                 // 원장을 보는 사람이 *"받아는 놨는데 아직 안 깔았다"* 를 구별한다.
                 staged_version: self
                     .stage
                     .as_ref()
-                    .and_then(|ctx| ctx.store.latest_for(&entry.package_name))
+                    .and_then(|ctx| ctx.store.latest_for(&package_name))
                     .map(|meta| meta.version)
                     .unwrap_or_default(),
-            });
-        }
-        managed
+                package_name,
+                version,
+                state: state_to_proto(state) as i32,
+            })
+            .collect()
     }
 
     /// 한 패키지에게 *"지금 해도 되나"* 를 묻고 판정까지 접는다.
@@ -222,6 +263,7 @@ fn state_to_proto(state: SoftwareState) -> pb::SoftwareState {
     match state {
         SoftwareState::Running => pb::SoftwareState::SoftwareRunning,
         SoftwareState::Stopped => pb::SoftwareState::SoftwareStopped,
+        SoftwareState::Unresponsive => pb::SoftwareState::SoftwareUnresponsive,
         SoftwareState::Unreachable => pb::SoftwareState::SoftwareUnreachable,
     }
 }

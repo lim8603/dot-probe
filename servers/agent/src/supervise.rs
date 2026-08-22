@@ -234,6 +234,10 @@ pub enum SoftwareState {
     Running,
     /// agent 가 띄웠다가 멈췄거나, 띄운 것이 스스로 끝났다.
     Stopped,
+    /// 프로세스는 OS 에 살아 있는데 `Alive` 에 답하지 않는다 (B46). agent 가
+    /// 자기 재시작으로 손잡이를 잃은 뒤 **OS 프로세스 목록**에서 되찾은 자리다 —
+    /// `Unreachable`(아예 없음)과 달리 되살릴 수 있어 **강제 종료**가 열린다.
+    Unresponsive,
     /// **agent 가 보지 못한다.** 안 돈다는 뜻이 아니다.
     Unreachable,
 }
@@ -408,7 +412,14 @@ impl Supervisor {
             executable: entry.executable.display().to_string(),
             source,
         })?;
+        // Persist the pid before storing the handle (B46): it is what lets a
+        // restarted agent find this process in the OS list and tell "running but
+        // unresponsive" from "gone".
+        let pid = child.id();
         children.insert(package_name.to_owned(), Slot::Running(Box::new(child)));
+        if let Some(pid) = pid {
+            self.record_pid(package_name, pid);
+        }
         Ok(())
     }
 
@@ -434,6 +445,8 @@ impl Supervisor {
                     // **자리를 비우지 않는다.** 방금 자기가 내린 것을 다음 조회에서
                     // "내가 못 본다"라고 답하면 안 된다.
                     children.insert(package_name.to_owned(), Slot::Stopped);
+                    // 우리가 내린 것은 되찾을 대상이 아니다 — pid 기록을 지운다 (B46).
+                    self.clear_pid(package_name);
                     Ok(())
                 }
                 Err(source) => {
@@ -490,6 +503,50 @@ impl Supervisor {
             // 우리가 띄운 적이 없다. 안 돈다는 뜻이 아니다.
             None => SoftwareState::Unreachable,
         }
+    }
+
+    /// 실행 중 pid 지도의 파일 경로 — agent 재시작을 넘긴다.
+    fn pids_path(&self) -> PathBuf {
+        self.data_dir.join("running-pids.json")
+    }
+
+    fn load_pids(&self) -> BTreeMap<String, u32> {
+        std::fs::read(self.pids_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// pid 지도를 되쓴다. **실패해도 세우지 않는다** — 이 지도는 복구 편의이지
+    /// 정확성 계약이 아니다. 못 적으면 재시작 뒤 그 프로세스가 `Unreachable` 로
+    /// 보일 뿐이고, 그것은 안전한 쪽의 오차다(있는데 없다고 보는 것보다 낫다).
+    fn write_pids(&self, pids: &BTreeMap<String, u32>) {
+        if let Ok(body) = serde_json::to_vec_pretty(pids) {
+            let _ = std::fs::write(self.pids_path(), body);
+        }
+    }
+
+    /// 띄운 프로세스의 pid 를 남긴다 (B46). `children` 맵은 인메모리라 agent 가
+    /// 죽으면 사라지지만 `kill_on_drop(false)` 로 띄운 자식은 살아남으므로,
+    /// 재시작 뒤 그 프로세스가 아직 도는지는 디스크에 적어 둔 pid 로만 되찾는다.
+    fn record_pid(&self, package_name: &str, pid: u32) {
+        let mut pids = self.load_pids();
+        pids.insert(package_name.to_owned(), pid);
+        self.write_pids(&pids);
+    }
+
+    /// pid 기록을 지운다 — 우리가 내린 프로세스는 되찾을 대상이 아니다.
+    fn clear_pid(&self, package_name: &str) {
+        let mut pids = self.load_pids();
+        if pids.remove(package_name).is_some() {
+            self.write_pids(&pids);
+        }
+    }
+
+    /// 이 agent 가 마지막으로 띄운 `package_name` 의 pid — 재시작을 넘겨 되찾는다 (B46).
+    #[must_use]
+    pub fn persisted_pid(&self, package_name: &str) -> Option<u32> {
+        self.load_pids().get(package_name).copied()
     }
 }
 
@@ -560,5 +617,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed[0].peer_host, "127.0.0.1");
+    }
+
+    /// B46 — a launched process's pid is persisted to disk, so a **new**
+    /// Supervisor on the same data dir (an agent that restarted) recovers it even
+    /// though its in-memory `children` map is empty. That recovered pid is what
+    /// lets the agent find the process in the OS list and report `Unresponsive`
+    /// (running-but-silent) instead of `Unreachable` (gone).
+    #[cfg(feature = "serve")]
+    #[test]
+    fn a_launched_pid_survives_a_new_supervisor_on_the_same_data_dir() {
+        let dir = std::env::temp_dir().join("probe-agent-b46-pid");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let reg = Registry::from_entries(vec![entry("hung-sw", 0)], &dir).unwrap();
+        let sup = Supervisor::new(reg, &dir);
+        assert_eq!(sup.persisted_pid("hung-sw"), None);
+        sup.record_pid("hung-sw", 4242);
+        assert_eq!(sup.persisted_pid("hung-sw"), Some(4242));
+
+        // Agent restart: a fresh Supervisor, empty children map, same data dir.
+        let reg2 = Registry::from_entries(vec![entry("hung-sw", 0)], &dir).unwrap();
+        let sup2 = Supervisor::new(reg2, &dir);
+        assert_eq!(
+            sup2.persisted_pid("hung-sw"),
+            Some(4242),
+            "the pid must survive the agent restart on disk"
+        );
+
+        // Stopping clears it — a process we brought down is not one to recover.
+        sup2.clear_pid("hung-sw");
+        assert_eq!(sup2.persisted_pid("hung-sw"), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

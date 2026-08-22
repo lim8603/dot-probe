@@ -93,7 +93,13 @@ const SOURCES: [&str; 2] = ["Manual", "Discovered"];
 
 /// 원격에서 관측한 상태. 기본이 `Unknown` 인 이유 = **등록은 사람이 하고 상태는 agent 가
 /// 말해 주는데 아직 agent 가 없다.** 아무도 안 본 것을 `Running` 이라 적지 않는다.
-const STATES: [&str; 4] = ["Unknown", "Running", "Stopped", "Unreachable"];
+const STATES: [&str; 5] = [
+    "Unknown",
+    "Running",
+    "Stopped",
+    "Unresponsive",
+    "Unreachable",
+];
 
 /// 이 호스트가 무엇인가 (0032). **패키지의 `target_device_type` 과 다른 층**이다 —
 /// 저쪽은 *소프트웨어가 어디 깔리는가*, 이쪽은 *이 기계가 무엇인가*. 그래서 낱말도

@@ -157,8 +157,13 @@ enum SoftwareState {
   SOFTWARE_STATE_UNSPECIFIED = 0;
   SOFTWARE_RUNNING = 1;
   SOFTWARE_STOPPED = 2;
-  // agent 가 프로세스를 보지 못한다 — 죽었는지 응답만 없는지는 구별하지 않는다.
+  // agent 가 프로세스를 보지 못한다 — agent 에 못 닿거나, 이 agent 가 띄운 적이
+  // 없어 손잡이도 프로세스 기록도 없다. **안 돈다는 뜻이 아니다.**
   SOFTWARE_UNREACHABLE = 3;
+  // 프로세스는 OS 에 살아 있는데 `Alive` 에 답하지 않는다 (B46). agent 가
+  // 자기 재시작으로 손잡이를 잃은 뒤 OS 프로세스 목록에서 되찾은 경우다 —
+  // `Unreachable`(아예 없음)과 갈라야 **강제 종료**가 열린다.
+  SOFTWARE_UNRESPONSIVE = 4;
 }
 
 // ── 슬라이스 ③ 계약 (구현 전) ───────────────────────────────────────

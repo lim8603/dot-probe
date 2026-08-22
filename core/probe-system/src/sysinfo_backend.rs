@@ -211,6 +211,30 @@ impl SystemMonitorPort for SysinfoBackend {
             mac_addresses,
         })
     }
+
+    fn process_matches(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError> {
+        // Refresh only the process table — the whole point of this call is that it
+        // is cheaper than a full `new_all`, and it is made on the rare recovery
+        // path (a managed process the agent lost the handle to), not every frame.
+        self.system
+            .refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let Some(process) = self.system.process(sysinfo::Pid::from_u32(pid)) else {
+            return Ok(false); // no live process holds this pid
+        };
+        // Match the executable's file name, not the full path: the agent knows the
+        // launch command's name, and `exe()` may be absolute or (rarely) empty
+        // depending on OS permissions. The name is the stable, comparable part.
+        let matches = process
+            .exe()
+            .and_then(std::path::Path::file_name)
+            .map_or_else(
+                // `exe()` unavailable (e.g. permission) — fall back to the process name
+                // sysinfo carries, which is populated more often.
+                || process.name().eq_ignore_ascii_case(exe_name),
+                |name| name.eq_ignore_ascii_case(exe_name),
+            );
+        Ok(matches)
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +273,30 @@ mod platform_tests {
             "정렬은 계약이다: {:?}",
             first.mac_addresses
         );
+    }
+
+    /// B46 — `process_matches` finds a live process by pid **and** name, and the
+    /// name check makes a stale pid (reused by something else) read as "not ours"
+    /// rather than a false positive that force-kill would act on.
+    #[test]
+    fn process_matches_finds_this_process_and_guards_against_pid_reuse() {
+        let mut backend = SysinfoBackend::new().expect("backend");
+        let exe = std::env::current_exe().expect("current exe");
+        let name = exe.file_name().unwrap().to_str().unwrap();
+
+        // Our own process: alive, and named what we say.
+        assert!(
+            backend.process_matches(std::process::id(), name).unwrap(),
+            "our own pid+name must match"
+        );
+        // Same live pid, wrong name → the pid-reuse guard rejects it.
+        assert!(
+            !backend
+                .process_matches(std::process::id(), "not-a-real-probe-binary")
+                .unwrap()
+        );
+        // A pid nothing holds → not running.
+        assert!(!backend.process_matches(u32::MAX - 1, name).unwrap());
     }
 }
 

@@ -50,6 +50,7 @@ fn state_label(state: i32) -> &'static str {
     match pb::SoftwareState::try_from(state) {
         Ok(pb::SoftwareState::SoftwareRunning) => "Running",
         Ok(pb::SoftwareState::SoftwareStopped) => "Stopped",
+        Ok(pb::SoftwareState::SoftwareUnresponsive) => "Unresponsive",
         Ok(pb::SoftwareState::SoftwareUnreachable) => "Unreachable",
         _ => "Unknown",
     }

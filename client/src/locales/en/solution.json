@@ -1010,6 +1010,7 @@
       "Unknown": "Unknown",
       "Running": "Running",
       "Stopped": "Stopped",
+      "Unresponsive": "Unresponsive",
       "Unreachable": "Unreachable"
     },
     "hostKinds": {
@@ -1105,6 +1106,7 @@
     },
     "opsReason": {
       "unreachable": "The host is unreachable — fix the connection first",
+      "unresponsive": "Running but not responding — force stop is the only action",
       "alreadyRunning": "Already running",
       "alreadyStopped": "Already stopped",
       "unavailable": "Not available in this state",

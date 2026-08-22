@@ -41,14 +41,19 @@ export function formatFileSize(bytes: number): string {
 }
 
 /**
- * 설치본의 원격 상태 — **원장 어휘 그대로**다 (0029 CHECK).
+ * 설치본의 원격 상태 — **원장 어휘 그대로**다 (0038 CHECK).
  *
- * ⚠ 시안은 다섯을 그린다(무응답 / 연결 끊김이 따로다). 그 둘을 가르는 것은
- * **이월 B46**(agent 가 OS 프로세스 목록을 본다)이고, 그것이 서기 전까지 원장은
- * `Unreachable` 하나다 — *"프로세스는 도는데 대답을 안 한다"* 와 *"아예 안 뜬다"*
- * 를 구분할 근거가 서버에 없다. 화면이 다섯을 그리면 **없는 사실을 말하게 된다.**
+ * `Unresponsive` 는 **B46 이 세운 다섯째**다: agent 가 OS 프로세스 목록을 봐서
+ * *"프로세스는 도는데 `Alive` 에 대답을 안 한다"*(무응답)를 *"아예 안 뜬다·못 닿는다"*
+ * (`Unreachable`)와 가른다. 이 둘을 가른 뒤에야 **강제 종료**가 무응답에서만 열린다.
  */
-export const SW_INSTANCE_STATES = ['Unknown', 'Running', 'Stopped', 'Unreachable'] as const;
+export const SW_INSTANCE_STATES = [
+  'Unknown',
+  'Running',
+  'Stopped',
+  'Unresponsive',
+  'Unreachable',
+] as const;
 export type SwInstanceState = (typeof SW_INSTANCE_STATES)[number];
 
 export function asInstanceState(raw: string | null | undefined): SwInstanceState {
@@ -62,6 +67,9 @@ export const SW_STATE_COLOR: Record<SwInstanceState, 'success' | 'default' | 'er
   {
     Running: 'success',
     Stopped: 'default',
+    // 무응답 = 프로세스는 살아 있는데 멎었다. `Unreachable`(못 닿음)과 같은 심각도라
+    // 둘 다 붉게 두되, 가르는 것은 **라벨**이다 — 무응답에서만 강제 종료가 열린다.
+    Unresponsive: 'error',
     Unreachable: 'error',
     Unknown: 'warning',
   };
@@ -109,6 +117,11 @@ export function opsGate(state: SwInstanceState): SwOpsGate {
       return { observe: true, install: true, start: false, stop: true, update: true };
     case 'Stopped':
       return { observe: true, install: true, start: true, stop: false, update: true };
+    case 'Unresponsive':
+      // 프로세스는 살아 있으나 멎었다 (B46). 정상 조작(기동·정지·설치)은 무의미하고
+      // — 답하지 않는 것에 대고 정지를 걸 수 없다 — **강제 종료**가 답인데 그것은
+      // 이 표가 아니라 등급(`solution:forceStop`)으로 열린다. 여기선 질의만 둔다.
+      return { observe: true, install: false, start: false, stop: false, update: false };
     case 'Unreachable':
       // **질의만 열어 둔다** — 끊긴 행이 화면으로 돌아오는 유일한 길이다(시안 A-6).
       return { observe: true, install: false, start: false, stop: false, update: false };
@@ -120,6 +133,7 @@ export function opsGate(state: SwInstanceState): SwOpsGate {
 
 /** 닫힌 버튼이 **왜** 닫혔는지 — 툴팁이 이 키로 문구를 찾는다. */
 export function opsReason(state: SwInstanceState, op: keyof SwOpsGate): string {
+  if (state === 'Unresponsive') return 'unresponsive';
   if (state === 'Unreachable') return 'unreachable';
   if (state === 'Running' && op === 'start') return 'alreadyRunning';
   if (state === 'Stopped' && op === 'stop') return 'alreadyStopped';

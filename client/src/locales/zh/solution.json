@@ -1010,6 +1010,7 @@
       "Unknown": "未知",
       "Running": "运行中",
       "Stopped": "已停止",
+      "Unresponsive": "无响应",
       "Unreachable": "连接中断"
     },
     "hostKinds": {
@@ -1105,6 +1106,7 @@
     },
     "opsReason": {
       "unreachable": "连接已中断，无法远程操作 — 请先恢复连接",
+      "unresponsive": "进程在运行但无响应 — 只能强制停止",
       "alreadyRunning": "已在运行中",
       "alreadyStopped": "已处于停止状态",
       "unavailable": "当前状态下无法执行",

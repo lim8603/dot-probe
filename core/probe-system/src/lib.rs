@@ -105,4 +105,22 @@ pub trait SystemMonitorPort {
     /// Returns [`SystemError`] when the platform cannot be described at all.
     /// Individual unavailable fields are `None` inside [`PlatformInfo`].
     fn platform(&mut self) -> Result<PlatformInfo, SystemError>;
+
+    /// Whether an OS process with `pid` is alive **and** its executable's file
+    /// name matches `exe_name` (B46).
+    ///
+    /// The name check guards against pid reuse: after a crash the OS may hand a
+    /// dead process's pid to something unrelated, and a caller that force-kills on
+    /// pid alone would then kill the wrong process. Matching the executable name
+    /// as well makes a stale pid read as "not our process" rather than a false
+    /// positive.
+    ///
+    /// This is how the agent tells *"the process it launched is still running but
+    /// has stopped answering"* (→ a 5th, `Unresponsive` state) apart from *"the
+    /// process is gone"* (`Stopped`) after it has lost the child handle across its
+    /// own restart — the OS process list is the only source that survives that.
+    ///
+    /// # Errors
+    /// Returns [`SystemError`] when the process table cannot be read at all.
+    fn process_matches(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError>;
 }

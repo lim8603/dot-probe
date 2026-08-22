@@ -21,6 +21,10 @@ pub struct StubSystemMonitor {
     last: Option<SystemSnapshot>,
     exhaustion: StubExhaustion,
     platform: PlatformInfo,
+    /// `(pid, exe_name)` pairs the stub reports as live, for
+    /// [`process_matches`](SystemMonitorPort::process_matches) (B46). Empty by
+    /// default — nothing is running unless a test says so.
+    live_processes: Vec<(u32, String)>,
 }
 
 /// The machine the stub claims to be until a test says otherwise.
@@ -58,6 +62,7 @@ impl StubSystemMonitor {
             last: None,
             exhaustion: StubExhaustion::RepeatLast,
             platform: default_platform(),
+            live_processes: Vec::new(),
         }
     }
 
@@ -69,7 +74,16 @@ impl StubSystemMonitor {
             last: None,
             exhaustion: StubExhaustion::ErrorAfter,
             platform: default_platform(),
+            live_processes: Vec::new(),
         }
+    }
+
+    /// Report `(pid, exe_name)` as a live process — for tests exercising the
+    /// `Unresponsive` recovery path (B46).
+    #[must_use]
+    pub fn with_live_process(mut self, pid: u32, exe_name: impl Into<String>) -> Self {
+        self.live_processes.push((pid, exe_name.into()));
+        self
     }
 
     /// Claim to be a specific machine — for tests that fingerprint hosts.
@@ -107,6 +121,13 @@ impl SystemMonitorPort for StubSystemMonitor {
     /// when a test needs a specific machine.
     fn platform(&mut self) -> Result<PlatformInfo, SystemError> {
         Ok(self.platform.clone())
+    }
+
+    fn process_matches(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError> {
+        Ok(self
+            .live_processes
+            .iter()
+            .any(|(p, name)| *p == pid && name.eq_ignore_ascii_case(exe_name)))
     }
 }
 
