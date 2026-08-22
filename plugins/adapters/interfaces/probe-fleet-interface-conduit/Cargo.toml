@@ -21,5 +21,8 @@ tonic-build = { workspace = true }
 # clippy pedantic inline via `#[allow(...)]` in lib.rs; the hand-written adapter
 # code below it keeps the workspace lints.
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

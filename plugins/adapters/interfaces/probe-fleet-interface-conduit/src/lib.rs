@@ -149,11 +149,16 @@ impl FleetInterfacePort for ConduitAdapter {
             task_id: task.task_id.to_string(),
             task_type: task.task_type.clone(),
             // Full mission fidelity a flat VDA5050 Order cannot carry (ADR-052
-            // §4): the mission grouping now rides on the port (`TaskSpec.mission_id`,
-            // Phase 2). The verbatim mission source is a further step — the field
-            // is reserved on the wire but not yet surfaced by the port.
+            // §4), all surfaced by the port now: the mission grouping, the DAG
+            // dependencies (fan-in/out VDA5050's linear sequence drops), and the
+            // verbatim mission source.
             mission_id: task.mission_id.map(|m| m.to_string()).unwrap_or_default(),
-            mission_source: String::new(),
+            mission_source: task
+                .mission_source
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
         };
         let ack = self
             .runtime
@@ -204,11 +209,11 @@ pub struct ConduitRobotServer {
     robot_id: Uuid,
     executing: watch::Sender<Option<Uuid>>,
     subscribe: watch::Receiver<Option<Uuid>>,
-    /// The mission grouping of the last dispatch — the fidelity a conduit
-    /// dispatch carries and VDA5050 cannot (ADR-052 §4). Exposed for the tracer
-    /// to observe what the robot received.
-    mission_seen: watch::Sender<Option<Uuid>>,
-    mission_rx: watch::Receiver<Option<Uuid>>,
+    /// The last dispatch this robot received in full — the mission grouping, the
+    /// DAG dependencies, and the verbatim source, all fidelity a conduit dispatch
+    /// carries and VDA5050 cannot (ADR-052 §4). Exposed for the tracer to observe.
+    dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
+    dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
 }
 
 impl ConduitRobotServer {
@@ -216,21 +221,22 @@ impl ConduitRobotServer {
     #[must_use]
     pub fn new(robot_id: Uuid) -> Self {
         let (executing, subscribe) = watch::channel(None);
-        let (mission_seen, mission_rx) = watch::channel(None);
+        let (dispatch_seen, dispatch_rx) = watch::channel(None);
         Self {
             robot_id,
             executing,
             subscribe,
-            mission_seen,
-            mission_rx,
+            dispatch_seen,
+            dispatch_rx,
         }
     }
 
-    /// Watch the mission grouping of dispatches this robot receives — `None`
-    /// until the first dispatch carries one. Take it before [`serve`](Self::serve).
+    /// Watch the full dispatch this robot receives — `None` until the first
+    /// dispatch. Take it before [`serve`](Self::serve). Carries the mission
+    /// grouping, DAG dependencies, and verbatim source (ADR-052 §4).
     #[must_use]
-    pub fn mission_receiver(&self) -> watch::Receiver<Option<Uuid>> {
-        self.mission_rx.clone()
+    pub fn dispatch_receiver(&self) -> watch::Receiver<Option<pb::DispatchRequest>> {
+        self.dispatch_rx.clone()
     }
 
     /// Serve this robot on `addr` until the returned handle is dropped. Returns
@@ -270,11 +276,10 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let req = request.into_inner();
         let task_id = Uuid::parse_str(&req.task_id)
             .map_err(|e| tonic::Status::invalid_argument(format!("task_id: {e}")))?;
-        // The mission grouping arrived on the wire (ADR-052 §4) — record what a
-        // flat VDA5050 dispatch could not have carried.
-        let _ = self
-            .mission_seen
-            .send(Uuid::parse_str(&req.mission_id).ok());
+        // Record the full dispatch (ADR-052 §4) — the mission grouping, DAG
+        // dependencies, and verbatim source a flat VDA5050 dispatch could not
+        // have carried.
+        let _ = self.dispatch_seen.send(Some(req));
         // The robot takes the task and now reports it as executing.
         let _ = self.executing.send(Some(task_id));
         Ok(tonic::Response::new(pb::DispatchAck {
@@ -366,15 +371,16 @@ mod tracer {
         assert_eq!(recovered, task_id, "the executing task survived the hop");
     }
 
-    /// Phase 2 (ADR-052 §4) — the port's dispatch extension: a conduit dispatch
-    /// carries the mission grouping (`TaskSpec.mission_id`) over the wire, the
-    /// fidelity a flat VDA5050 Order drops. The robot receives it.
+    /// Phase 2 (ADR-052 §4) — the port's dispatch extension carries the full
+    /// mission fidelity a flat VDA5050 Order drops (ADR-051 §D2): the mission
+    /// grouping, the DAG dependencies (fan-in/out), and the verbatim source. The
+    /// robot receives all three over the wire.
     #[test]
-    fn dispatch_carries_the_mission_grouping_over_the_wire() {
+    fn dispatch_carries_full_mission_fidelity_over_the_wire() {
         let boot = tokio::runtime::Runtime::new().unwrap();
         let robot_id = Uuid::new_v4();
         let server = ConduitRobotServer::new(robot_id);
-        let mut mission_rx = server.mission_receiver();
+        let mut dispatch_rx = server.dispatch_receiver();
         let addr =
             boot.block_on(async { server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
 
@@ -383,24 +389,37 @@ mod tracer {
                 .expect("adapter connects");
 
         let mission_id = Uuid::new_v4();
-        let task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
+        let dep_a = Uuid::new_v4();
+        let dep_b = Uuid::new_v4();
+        let source = serde_json::json!({"mission": "verbatim", "steps": 2});
+        let mut task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
+        task.depends_on = vec![dep_a, dep_b];
+        task = task.with_mission_source(source.clone());
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
-        let seen = boot.block_on(async {
+        let got = boot.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 loop {
-                    if let Some(m) = *mission_rx.borrow_and_update() {
-                        return m;
+                    if let Some(req) = dispatch_rx.borrow_and_update().clone() {
+                        return req;
                     }
-                    mission_rx.changed().await.unwrap();
+                    dispatch_rx.changed().await.unwrap();
                 }
             })
             .await
-            .expect("the mission grouping arrived over the wire")
+            .expect("the dispatch arrived over the wire")
         });
+
+        assert_eq!(got.mission_id, mission_id.to_string(), "mission grouping");
         assert_eq!(
-            seen, mission_id,
-            "the dispatch carried the mission grouping over conduit"
+            got.depends_on,
+            vec![dep_a.to_string(), dep_b.to_string()],
+            "the DAG dependencies (fan-in) — VDA5050's linear sequence cannot carry these"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&got.mission_source).unwrap(),
+            source,
+            "the verbatim mission source"
         );
     }
 }

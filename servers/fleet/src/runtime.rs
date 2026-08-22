@@ -104,8 +104,11 @@ pub struct RobotReport {
 /// A command the tick sends to a Robot Session Actor.
 enum Command {
     /// Dispatch a task; the Actor replies whether the adapter accepted it.
+    ///
+    /// Boxed: [`TaskSpec`] carries the full mission fidelity a conduit dispatch
+    /// needs (ADR-052 §4), which would otherwise dwarf the other variants.
     Dispatch {
-        spec: TaskSpec,
+        spec: Box<TaskSpec>,
         ack: oneshot::Sender<bool>,
     },
     /// Intervene mid-task (cancel, pause, emergency stop, …).
@@ -935,7 +938,7 @@ impl FleetRuntime {
             let (ack_tx, ack_rx) = oneshot::channel();
             let sent = command_tx
                 .send(Command::Dispatch {
-                    spec: intent.spec.clone(),
+                    spec: Box::new(intent.spec.clone()),
                     ack: ack_tx,
                 })
                 .await

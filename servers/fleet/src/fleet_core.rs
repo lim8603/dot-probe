@@ -2699,11 +2699,19 @@ impl FleetCore {
         let task_id = TaskId::from_uuid(task_uuid);
         for mission in &self.missions {
             if let Some(task) = mission.dag().task(task_id) {
-                // Carry the mission grouping on the dispatch (ADR-052 §4): a
-                // conduit robot receives which mission its task serves, fidelity
-                // a flat VDA5050 Order drops. The task itself does not hold this.
-                return (task.state() == TaskState::Pending)
-                    .then(|| task.to_task_spec().with_mission(mission.id().as_uuid()));
+                // Carry the mission grouping and verbatim source on the dispatch
+                // (ADR-052 §4): a conduit robot receives which mission its task
+                // serves and the original mission JSON — fidelity a flat VDA5050
+                // Order drops. The task itself holds neither (the mission owns
+                // the DAG); its dependencies it already carries via `to_task_spec`.
+                return (task.state() == TaskState::Pending).then(|| {
+                    let mut spec = task.to_task_spec().with_mission(mission.id().as_uuid());
+                    let source = &mission.spec().source;
+                    if !source.is_null() {
+                        spec = spec.with_mission_source(source.clone());
+                    }
+                    spec
+                });
             }
         }
         None

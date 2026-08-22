@@ -284,6 +284,17 @@ pub struct TaskSpec {
     /// is the ceiling, not a bug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_id: Option<Uuid>,
+    /// The task's DAG dependencies — the tasks that must finish before it
+    /// (ADR-052 §4). VDA5050's `sequenceId` is a linear chain and cannot express
+    /// fan-in / fan-out (ADR-051 §D2), so a VDA5050 adapter drops this; a conduit
+    /// dispatch carries it. Empty for a task with no dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<Uuid>,
+    /// The verbatim source of the mission this task belongs to — the original
+    /// mission JSON a flat VDA5050 Order has no place for (ADR-051 §D2). `None`
+    /// when the dispatch carries no mission source; a VDA5050 adapter drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_source: Option<serde_json::Value>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -298,6 +309,8 @@ impl TaskSpec {
             target: None,
             required_capabilities: Vec::new(),
             mission_id: None,
+            depends_on: Vec::new(),
+            mission_source: None,
             parameters: HashMap::new(),
         }
     }
@@ -307,6 +320,14 @@ impl TaskSpec {
     #[must_use]
     pub fn with_mission(mut self, mission_id: Uuid) -> Self {
         self.mission_id = Some(mission_id);
+        self
+    }
+
+    /// Attach the verbatim mission source — the full-fidelity original a conduit
+    /// dispatch carries and a VDA5050 one drops (ADR-052 §4).
+    #[must_use]
+    pub fn with_mission_source(mut self, source: serde_json::Value) -> Self {
+        self.mission_source = Some(source);
         self
     }
 

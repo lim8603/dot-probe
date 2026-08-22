@@ -182,9 +182,12 @@ impl Task {
             task_type: self.task_type.clone(),
             target: self.target.clone(),
             required_capabilities: self.required_capabilities.clone(),
-            // The task does not know its mission; the dispatch path sets it from
-            // the mission that owns the DAG (ADR-052 §4, `pending_task_spec`).
+            // The task does not know its mission; the dispatch path sets the
+            // mission grouping and source from the mission that owns the DAG
+            // (ADR-052 §4, `pending_task_spec`). The dependencies it does know.
             mission_id: None,
+            depends_on: self.depends_on.iter().map(TaskId::as_uuid).collect(),
+            mission_source: None,
             parameters: self.parameters.clone(),
         }
     }
