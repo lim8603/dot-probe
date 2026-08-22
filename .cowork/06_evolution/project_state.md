@@ -104,30 +104,8 @@
   검증 conduit **7**(gRPC 2+MQTT 3+mTLS 2)·port 33·fleet lib 190·fleet serve **233**(DB)·probe-tests 72(라이선스 tripwire green)·workspace `--no-run` green·clippy/fmt 0.
   **Master 질의**: "MQTT 서버 별도 운영?" → rumqttd 임베더블(Fleet 내장 가능·§D6 한계비용 0) · 배치(내장/별도/외부) 최종결정은 TASK-067 · 코드는 broker addr 만 바꾸면 됨.
   **→ Phase 2 코어 닫힘**(§D2 충실도 + I/O 스레드) — 남은 건 실기동(TASK-067). 상세 = [세션로그 #163](../members/lim8603/workspace/session_logs/session_2026-08-22_002.md) · [TASK-171 Phase 2(5)~(9)](../04_implementation/tasks/TASK-171.md).
-- **#162 (2026-08-22) — conduit Phase 0 심 착지 (코드+ADR, seam).** Master `go`. 설계노트 §8 Phase 0 3종:
-  **① ADR-052**(L0=교체가능 어댑터축·판정=Capability·표시=라벨·`Grain` 능력/충실도 분할·RecoveryPolicy 파생·스키마 공개·전송 유보·MVP=gRPC).
-  **② capability 축 실재화** — port 카탈로그 `Grain{Ability,Fidelity}`+상수 3종(`full_fidelity_state`=Fidelity·`dag_execution`·`multi_robot_coupling`=Ability),
-  vda5050 `VDA5050_CEILING`(셋 못 실음을 **어댑터가** 선언 — 채널 충실도=(로봇,어댑터) 쌍 속성). **③ `recovery_policy_for(&Capabilities)->RecoveryPolicy`**
-  (full_fidelity→UpstreamResubmit·없으면 FleetPersist, **미호출 계약조각**, ADR-051 결선). 축만 박고 아무도 안 부른다(포괄 모델≠포괄 구현).
-  검증 port 33·vda5050 46·fleet lib 187·serve 230·clippy/fmt 0(신규 테스트 5).
-  **이어서 Phase 1 (TASK-171 신설, Master go)** — 신설 `probe-fleet-interface-conduit`(공개 `proto/conduit.proto` + tonic-build). `ConduitAdapter`=FleetInterfacePort
-  형제(자체 tokio 런타임으로 async gRPC↔sync 포트 브리지·`full_fidelity_state` 실음) + `ConduitRobotServer`(loopback 로봇). **실 gRPC 왕복 tracer 2건**: ①크레이트=`executing_task`
-  왕복 · ②fleet-server(`conduit_recovery`)=conduit 보고→**재시작 코어 `reconcile_binding` 복구**+`recovery_policy_for(caps)=UpstreamResubmit`(FleetPersist 불요). **= 삼각모순 실증 해소 → ADR-052 Accepted.**
-  검증 conduit 1·fleet serve 230+conduit_recovery 1·clippy/fmt 0.
-  **이어서 Phase 2 — 매처 게이트 실효(Master 선택)**: 실사=매처(`can_perform`)는 **이미 `required_capabilities` 강제**, 없던 건 conduit-tier 캡 배선. **구조가 요구를 선언** — `TaskDag::new` 가
-  비선형(fan-in/out) DAG 에 `dag_execution` 자동 스탬프 → 기존 매처가 **VDA5050 로봇 거절**(천장이 문다)·conduit 로봇 수용. `TaskView` 가 required_capabilities 실어 배선 0. 실 미션은
-  전부 선형(`plan_missions`)이라 잠재적. `tests/dag_gate.rs` = §6.2 '안 깨뜨린다, 그냥 안 제공' 실효 증명. 검증 fleet lib 189·dag_gate 1.
-  **이어서 `recovery_policy_for` 배선(로봇별 recovery 실효)**: Phase 0 계약조각을 실 저장 경로(`save_now`)에서 호출 — §6.1 '매처가 로봇마다 자동으로 가른다'를 영속에 실현. **full_fidelity 채널 로봇 바인딩은
-  스냅샷서 제외**(재시작 후 로봇 재보고로 `reconcile_binding` 자가복구 = ADR-039 낡은사본 금지 논리). 오더·미션 DAG 전량 영속(로봇 보고는 *어느* 로봇인지만 복구). VDA5050-tier 바인딩만 저장. 검증 fleet lib **190**(+1)·serve green·clippy/fmt 0.
-  **이어서 포트 `dispatch` 확장(§4 진짜 설계 몫)**: `TaskSpec.mission_id`(가법·semver 안전)+`with_mission`, `pending_task_spec` 이 미션 루프서 채움, conduit dispatch 가 미션 그룹핑을 전선 탑재(VDA5050 매퍼는 안 읽음=천장). 크레이트 tracer 로 미션 그룹핑 왕복 실증. 검증 port 33·conduit **3**·fleet lib 190·serve/workspace green·clippy/fmt 0.
-  **이어서 dispatch 완전 충실도**: `TaskSpec` 에 `depends_on`(DAG fan-in/out)·`mission_source`(verbatim JSON) 추가 → conduit dispatch 가 mission_id+depends_on+source 셋 다 전선 탑재(VDA5050 매퍼 안 읽음=천장). §D2 ✗ 표의 능력·DAG·3계층·미션원본 전부 conduit 이 싣는다. `Command::Dispatch`=`Box<TaskSpec>`(large_enum 수정). 검증 port 33·conduit 2·fleet lib 190·serve/workspace green·clippy(ws)/fmt 0.
-  **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G(이음5G)/Wi-Fi·고정 이더넷·**Class B 서브넷 분기**): 연결 방향(로봇→브로커=IP 변동·서브넷·로밍 투명)·VDA5050 선례·rumqttd 내장으로 B. gRPC(A)=MVP/개발/고정로봇 유지.
-  **✅ 실 DB 검증 (docker on)** — AI 가 Docker Desktop 직접 기동 → postgres+redis up → `TEST_DATABASE_URL`+`PROBE_REQUIRE_DB=1`: **solution 전 스위트 green**(그동안 0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용 — 방금 고친 0037 포함) · **fleet serve 233**(DB 없을 때 230, 게이트 3건 실행). ⚠ 이월 「DB 왕복·마이그 CI 미확인」 상당수 이걸로 해소.
-  **✅ MQTT+protobuf 실배선 (B2 tracer, #163)** — 아래 「현재」 스트림 참조. 전송 B 가 코드가 됐다(워크스페이스 최초 실 MQTT·연결방향 역전·tracer 2).
-  **✅ 서버 실기동 스모크 (#162 마감)** — solution-serve 실기동 = `DATABASE_URL`+`OTA_PUBLIC_KEY`(64hex Ed25519) 필요 확인(코드 아닌 config). → **TASK-067 = config·오케스트레이션 작업**(한 줄 실행 아님). Docker·postgres·redis 켜 둠.
-  **다음 Phase 2 잔여 = 별도 `go`**: 실3프로세스 TASK-067(MQTT 브로커 배치 결정 동반). (conduit Phase 2 코어 = §D2 ✗ 전량 + adapter I/O 스레드 완료 — 남은 건 실기동.)
-  상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
-- **#161 (원문 = [state_archive.md](state_archive.md) `#164 마무리 하베스트 이관분`, R1 — 최근 3세션 = #164·#163·#162)** — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계(삼각모순 해소·gRPC L0 형제 어댑터·충실도=Capability·스키마 공개·MVP=gRPC·프로덕션 전송 유보). Phase 0~1 승인.
+- **#162 (원문 = [state_archive.md](state_archive.md) `#165 마무리 하베스트 이관분`, R1 — 최근 3세션 = #165·#164·#163)** — conduit Phase 0 심(ADR-052·capability 축·`recovery_policy_for` 조각) + Phase 1 gRPC tracer(삼각모순 해소→ADR-052 Accepted) + Phase 2 매처 게이트·dispatch 완전충실도 · 전송 B 확정(§D6) · 실 DB 검증(docker on).
+- **#161 (원문 = [state_archive.md](state_archive.md) `#164 마무리 하베스트 이관분`, R1)** — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계(삼각모순 해소·gRPC L0 형제 어댑터·충실도=Capability·스키마 공개·MVP=gRPC·프로덕션 전송 유보). Phase 0~1 승인.
 - **#160 (원문 = [state_archive.md](state_archive.md) `#163 마무리 하베스트 이관분`, R1 — 최근 3세션 = #163·#162·#161)** — 후보 A(order-sim 대조 뷰: `deadline_exceeded` 칸+`orphaned` 줄+`inFlight` 버그수정) + 후보 B(TASK-170 재시작 복구 ADR-051 + S0~S4: `reconcile_binding`→보고계약→`RecoveryPolicy`/`PersistPort` seam·복원 단위=미션·(미션+태스크)⊃VDA5050).
 - **#159 (원문 = [state_archive.md](state_archive.md) `#162 마무리 하베스트 이관분`, R1 — 최근 3세션 = #162·#161·#160)** — TASK-066 ③(a:deadline+b:알람 ADR-050) + ④(재시작 생존 관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시 → TASK-066 종결·TASK-170 신설.
 - **#158 (원문 = [state_archive.md](state_archive.md) `#161 마무리 하베스트 이관분`, R1 — 최근 3세션 = #161·#160·#159)** — TASK-064 공식 종결 + 상태/메모리 정리(docs·housekeeping·코드 0).

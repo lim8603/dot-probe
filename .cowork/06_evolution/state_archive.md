@@ -2759,3 +2759,20 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   vs B MQTT+protobuf) **유보**(현장 토폴로지 사실 대기) · 이름 **`conduit`** 확정(spectra=유축기 충돌 등 경합). **Phase 0~1 승인**(심
   ①ADR ②capability상수+vda5050천장 ③`recovery_policy_for` 조각 · Phase1 MVP tracer=재시작복구 로봇보고만으로 실증). **코드 착수=별도 go 대기.**
   상세 = [설계노트](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #161](../members/lim8603/workspace/session_logs/session_2026-08-21_004.md).
+
+## #165 마무리 하베스트 이관분 (2026-08-22)
+
+> R1 — #165 마무리 시 project_state 현재 스트림 최근 3세션(#165·#164·#163) 초과분 원문 이관.
+
+- **#162 (2026-08-22) — conduit Phase 0 심 착지 (코드+ADR, seam).** Master `go`. 설계노트 §8 Phase 0 3종:
+  **① ADR-052**(L0=교체가능 어댑터축·판정=Capability·표시=라벨·`Grain` 능력/충실도 분할·RecoveryPolicy 파생·스키마 공개·전송 유보·MVP=gRPC).
+  **② capability 축 실재화** — port 카탈로그 `Grain{Ability,Fidelity}`+상수 3종(`full_fidelity_state`·`dag_execution`·`multi_robot_coupling`)+vda5050 `VDA5050_CEILING`(못 실음을 어댑터가 선언).
+  **③ `recovery_policy_for(&Capabilities)->RecoveryPolicy`**(full_fidelity→UpstreamResubmit·없으면 FleetPersist, 미호출 계약조각). 검증 port 33·vda5050 46·fleet lib 187·serve 230.
+  **이어서 Phase 1 (TASK-171 신설, Master go)** — `probe-fleet-interface-conduit`(공개 `proto/conduit.proto`+tonic). `ConduitAdapter`(FleetInterfacePort 형제·자체 런타임 async↔sync 브리지) + `ConduitRobotServer`(loopback).
+  실 gRPC 왕복 tracer 2(크레이트 `executing_task` · fleet `conduit_recovery`=conduit 보고→재시작 `reconcile_binding` 복구+`recovery_policy_for`=UpstreamResubmit). **= 삼각모순 실증 해소 → ADR-052 Accepted.**
+  **이어서 Phase 2 매처 게이트 실효(Master 선택)** — `TaskDag::new` 비선형 DAG 에 `dag_execution` 자동 스탬프 → 기존 매처가 VDA5050 로봇 거절·conduit 수용(배선 0). `tests/dag_gate.rs`. fleet lib 189.
+  **이어서 `recovery_policy_for` 배선** — Phase 0 계약조각을 `save_now` 에서 호출(로봇별 recovery). full_fidelity 채널 바인딩은 스냅샷서 제외(재보고 자가복구=ADR-039). VDA5050-tier 바인딩만 저장. fleet lib 190.
+  **이어서 포트 dispatch 확장** — `TaskSpec.mission_id`+`with_mission`·`depends_on`·`mission_source`(verbatim) → conduit dispatch 가 셋 다 전선 탑재(VDA5050 매퍼 안 읽음=천장). `Command::Dispatch`=`Box<TaskSpec>`. §D2 ✗ 표 능력·DAG·3계층·미션원본 커버.
+  **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G/Wi-Fi·고정 이더넷·Class B 서브넷 분기): 연결 방향(로봇→브로커=IP 변동·로밍 투명)·VDA5050 선례·rumqttd 내장. gRPC(A)=MVP/고정로봇 유지.
+  **✅ 실 DB 검증 (docker on)** — Docker Desktop 직접 기동 → solution 전 스위트 green(0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용)·fleet serve 233. **✅ 서버 실기동 스모크** — solution-serve = `DATABASE_URL`+`OTA_PUBLIC_KEY` 필요(config, 코드 아님) → TASK-067=오케스트레이션.
+  상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
