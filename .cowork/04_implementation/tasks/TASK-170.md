@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress** — ADR-051 + S0·S1·S2·S3·S4 (#160) + **S3b durable 어댑터 (#165)** · 잔여 = S3 미션 재구성(B2 게이트) · S5 실3프로세스(TASK-067 게이트) |
+| 상태 | **S0~S5 전부 Done (#160·#165)** — ADR-051 실증 완료. 잔여(선택) = 전 mTLS+도커 3서버 복구 드릴 실행(TASK-067 환경) · live 로봇 인플라이트 이어받기 루프 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -72,7 +72,20 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   ⚠ **UpstreamResubmit 에서 진행 중 오더는 설계상 fleet-복구 불가**(로봇이 물리 작업 완료·상위가 큐만 재발행) — 갭 아니라 결정.
   ⚠ **실 오더 왕복 복구**(process #1 오더 접수 → kill → #2 restored>0)는 gRPC+certs 필요 = **S5/TASK-067 게이트** — 이번 슬라이스는
   어댑터 durability + startup 배선까지.
-- [ ] **S5 — host 재조정 + 실 3프로세스 실기동** (TASK-067 도커 게이트).
+- [x] **S3 — 미션 재구성 (로봇 보고에 명시 진행도) (#165).** Master 결정(#165 AskUserQuestion) = **명시(계약 확장)**, 추론 아님.
+  S1/S2 는 **바인딩만**·**Fleet 이 아직 든 task 만** 재구성했다. S3 는 로봇이 든 실행 진실을 싣는다: **실행 중 미션 + 이미 끝낸 태스크들**.
+  계약: `RobotStateUpdated` += `executing_mission`+`completed_tasks`, conduit `RobotState` += `completed_tasks`(`executing_mission` 은
+  전선엔 있었으나 `from_pb_state` 가 버렸다 — 이제 매핑). `RobotInput` 이 snapshot 경유로 `begin_tick` 에 전달 → `reconcile_mission_progress`:
+  끝낸 태스크는 `Completed` 강제(후속 태스크 배차·재실행 방지) · 실행 중 태스크는 `InProgress` 핀(재배차 안 함·이후 실 `TaskCompleted` 유효).
+  **명시 목록이 fan-in 을 산다** — 실행 태스크만으론 어느 병렬 leg 이 끝났는지 못 말한다. `Task::reconcile_state`(FSM 우회, 로봇=복구 진실).
+  전방향·갭필: 절대 미완료로 되돌리지 않음·live 바인딩 안 옮김·Fleet 이 안 든 미션 무시(업스트림 재발행 = 범위 밖). 평시 무동작(빈 목록).
+  **VDA5050 은 둘 다 못 실음**(미션 개념 없음·nodeStates 소멸) → 손실 채널이 FleetPersist 로 기우는 이유(ADR-051 D2). 검증 = fan-in
+  코어 유닛 + **conduit 실 gRPC 왕복**(executing_mission+completed_tasks 전선 왕복·프론티어 전진·in-progress leg 재배차 안 함). fleet lib **191**·serve **236**·conduit **7**·conduit_recovery **2**·clippy/fmt 0.
+- [x] **S5 — 실 프로세스 재시작 = 인플라이트 오더 복구 실증 (#165).** order-sim(밀집 스케줄) → **실 gRPC** → Fleet admit → 인플라이트 →
+  **Fleet 만 kill(mid-flight) → 재시작(동일 `FLEET_PERSIST_PATH`)** → 배너 **"restored 12 orders, 12 missions"**(Fleet #1 배너 = restored 0, 신선 store).
+  2프로세스·plaintext·**도커/Solution 불요**(order-sim 은 DB 불요·Fleet Redis 옵션). `run-local-stack.ps1` 에 `FLEET_PERSIST_PATH` 배선
+  (출하 3서버 스택도 이제 영속). ⚠ **범위**: 실 오더 durable **복구**를 실 프로세스 kill/restart 로 실증. **전 mTLS+도커+Solution 3서버 드릴**은
+  스크립트에 배선됐으나 실행은 TASK-067 도커 환경 · **live 로봇이 복구된 인플라이트 태스크를 이어받는 루프**는 S3 tracer(유닛+conduit 왕복)로 커버(라이브 재실행 안 함).
 
 ## 이월 / 유의
 

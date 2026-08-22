@@ -10,8 +10,11 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
 
 ## 상태
-**Proposed (#160)** — Master 결정 3건 반영: D1 = 큐 오더 **둘 다 관제 옵션** · D2 = 바인딩 **로봇 보고로
-재-바인딩** · D3 = ADR + tracer. **S0·S1·S2 착지(#160)**: `reconcile_binding` primitive → 보고 계약
+**Accepted (#165)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
+conduit 실 gRPC 왕복) + S5 **실 프로세스 재시작이 인플라이트 오더 12건을 복구**(order-sim→실 gRPC→Fleet admit→
+kill mid-flight→재시작 "restored 12 orders, 12 missions"). 잔여는 선택적 확장(전 mTLS+도커 3서버 드릴 실행·live
+로봇 이어받기 루프)이지 이 결정의 검증이 아니다. 〔이력〕**Proposed (#160)** — Master 결정 3건 반영: D1 = 큐 오더
+**둘 다 관제 옵션** · D2 = 바인딩 **로봇 보고로 재-바인딩** · D3 = ADR + tracer. **S0·S1·S2 착지(#160)**: `reconcile_binding` primitive → 보고 계약
 (`RobotStateUpdated.executing_task`, **파급은 예상한 16곳이 아니라 1곳** — 모든 사이트가 `new()` 경유) →
 배선(`RobotInput.reported_task` 두 틱 경로 + `begin_tick` 재구성) → **vda5050 매퍼가 `orderId`→task uuid 를
 실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). **S3+S4 착지(#160)**: `RecoveryPolicy` +

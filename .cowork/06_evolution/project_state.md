@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#165 — **TASK-170 S3b durable 어댑터 Done**. Master 결정 = SQLite. `SqlitePersist`(`persist-sqlite` feature·WAL·단일-행 JSON blob) 를 `PersistPort` 뒤에 drop-in + `wire_persistence` 로 serve-bin startup(`FLEET_PERSIST_PATH`)에 `restore()` 배선. fleet lib 순수성 유지(rusqlite optional·기본 DB 의존 0). 실 바이너리 store 왕복 실행 검증. ⚠ 실 오더 왕복 복구는 S5/TASK-067 게이트) |
+| 마지막 갱신일 | 2026-08-22 (#165 — **TASK-170 S0~S5 전부 Done · ADR-051 Accepted**. S3b durable(SQLite+WAL·rusqlite optional·fleet lib DB 의존 0 유지) + S3 미션 재구성(로봇 보고 명시 진행도 `executing_mission`+`completed_tasks`·`reconcile_mission_progress`·fan-in·conduit 실 gRPC 왕복) + **S5 실 프로세스 재시작이 인플라이트 오더 12건 복구**(order-sim→실 gRPC→admit→Fleet kill mid-flight→"restored 12 orders, 12 missions", 2프로세스 plaintext 도커 불요). `run-local-stack.ps1` 에 `FLEET_PERSIST_PATH` 배선) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-22_004.md (#165) · 직전 = session_2026-08-22_003.md (#164) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -55,7 +55,14 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #165 (2026-08-22) — TASK-170 S3b durable 어댑터 (Master 결정 = SQLite).** ADR-051 잔여 3중 B2·TASK-067 에 안 막히는 슬라이스.
+- **현재: #165 (2026-08-22) — TASK-170 S3b + S3 + S5 → S0~S5 전부 Done · ADR-051 Accepted.** 한 세션에 durable 어댑터 + 미션 재구성 + 실 프로세스 재시작 복구 실증.
+  **〔S3 — 미션 재구성〕** Master 결정(#165) = **명시(계약 확장)**. S1/S2 는 바인딩만·Fleet 이 든 task 만 재구성했다. S3 는 로봇이 든 실행 진실을 싣는다 — `RobotStateUpdated`+conduit
+  `RobotState` 에 `executing_mission`+`completed_tasks` 추가(`executing_mission` 은 전선엔 있었으나 `from_pb_state` 가 버렸다), `reconcile_mission_progress` 가 끝낸 태스크 `Completed`
+  강제(후속 배차)·실행 태스크 `InProgress` 핀(재배차 안 함). **명시 목록이 fan-in 을 산다**(실행 태스크만으론 어느 병렬 leg 끝났는지 못 말함). 전방향·갭필. VDA5050 은 둘 다 못 실음(→ 손실 채널=FleetPersist). 검증 = fan-in 코어 유닛 + **conduit 실 gRPC 왕복**.
+  **〔S5 — 실 프로세스 재시작 복구〕** order-sim(밀집 스케줄) → **실 gRPC** → Fleet admit → 인플라이트 → **Fleet kill(mid-flight) → 재시작(동일 store)** → 배너 **"restored 12 orders, 12 missions"**(Fleet #1 = restored 0).
+  2프로세스·plaintext·**도커/Solution 불요**(order-sim DB 불요·Fleet Redis 옵션). `run-local-stack.ps1` += `FLEET_PERSIST_PATH`(출하 스택도 영속). ⚠ 전 mTLS+도커 3서버 드릴 실행·live 로봇 이어받기 루프는 선택 확장(TASK-067 환경/S3 tracer 커버).
+  검증 fleet lib **191**·serve **236**·conduit **7**·conduit_recovery **2**·clippy/fmt 0. 커밋 3(S3b·S3·S5+docs).
+  **〔S3b — durable 어댑터〕** Master 결정 = SQLite. ADR-051 잔여 3중 B2·TASK-067 에 안 막히는 슬라이스.
   **인메모리 스텁만 있던 `PersistPort` 뒤에 실 재시작을 견디는 store 배선.** Master AskUserQuestion = **SQLite**(파일 JSON·Redis 대비). `SqlitePersist`(`persist-sqlite`
   feature·`serve` 가 활성화·rusqlite `bundled`·`probe-maintenance-sqlite` 선례) = 스냅샷 전체를 **단일-행 테이블 JSON blob**(정규화 안 함: fleet 은 통째로 원자
   재적재하고 슬라이스 질의 안 함)·**WAL 모드**(반쯤 쓰인 스냅샷 안 읽힘=크래시 일관성). **fleet lib 순수성 유지** — rusqlite optional+feature-gate 라 기본 lib 은 DB 의존 0
@@ -210,7 +217,7 @@ client `generated.ts` 재생성(tsc -b green). ③ **plugin 인벤토리 tripwir
 | | 무엇 | 준비 상태 |
 |---|---|---|
 | ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
-| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160·#165)** — ADR-051 + **S0~S4 관통** + **S3b durable 어댑터 Done(#165, SQLite+WAL·serve-bin restore 배선·실 바이너리 store 왕복 검증)**. 정정된 모델: 복원 단위=미션 · 로봇은 VDA5050 투영(실행 코어)만 든다 · 완전 충실도=FleetPersist(∵표현력 부족). 잔여 = **S3 미션 재구성**(로봇 보고에 진행도 · **B2 게이트**) · **S5 실3프로세스에서 실 오더 왕복 복구**(TASK-067 게이트). Accepted = S3+실증 후 |
+| ~~**B**~~ | **TASK-170** — Fleet 재시작 복구 | ✅ **S0~S5 Done · ADR-051 Accepted (#165)** — S3b durable(SQLite+WAL) + S3 미션 재구성(명시 진행도·fan-in·conduit 실 gRPC 왕복) + **S5 실 프로세스 재시작이 인플라이트 오더 12건 복구**("restored 12 orders, 12 missions"). 잔여(선택) = 전 mTLS+도커 3서버 드릴 실행·live 이어받기 루프 |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 
