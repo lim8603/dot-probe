@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use probe_fleet_interface::{CapabilityId, TaskSpec};
+use probe_fleet_interface::{CapabilityId, TaskSpec, capability};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -294,10 +294,45 @@ impl TaskDag {
             }
         }
 
-        let dag = Self { tasks };
+        let mut dag = Self { tasks };
         // Validate acyclicity; the order itself is discarded here.
         dag.topological_order()?;
+        // A non-linear DAG can only run on a robot that executes an arbitrary
+        // dependency graph — VDA5050's linear `sequenceId` cannot carry fan-in
+        // or fan-out (ADR-052 §D2, ADR-051 §D2). The structure declares the
+        // requirement: stamp `dag_execution` so the matcher (`can_perform`)
+        // gates it, refusing a VDA5050-tier robot that lacks it. A linear chain
+        // stays unstamped and attaches to any capable robot as before.
+        if dag.is_nonlinear() {
+            let cap = CapabilityId::new(capability::DAG_EXECUTION);
+            for task in &mut dag.tasks {
+                if !task.required_capabilities.contains(&cap) {
+                    task.required_capabilities.push(cap.clone());
+                }
+            }
+        }
         Ok(dag)
+    }
+
+    /// Whether this DAG is more than a linear chain — some task has more than
+    /// one dependency (fan-in) or is a dependency of more than one task
+    /// (fan-out). A linear chain is exactly what VDA5050's `sequenceId` can
+    /// express; anything beyond needs a robot that runs an arbitrary graph
+    /// ([`capability::DAG_EXECUTION`], ADR-052).
+    #[must_use]
+    pub fn is_nonlinear(&self) -> bool {
+        // fan-in: any task with more than one dependency.
+        if self.tasks.iter().any(|t| t.dependencies().len() > 1) {
+            return true;
+        }
+        // fan-out: any task that more than one task depends on.
+        let mut out_degree: HashMap<TaskId, usize> = HashMap::new();
+        for task in &self.tasks {
+            for dep in task.dependencies() {
+                *out_degree.entry(*dep).or_default() += 1;
+            }
+        }
+        out_degree.values().any(|&d| d > 1)
     }
 
     /// All tasks, in insertion order.
@@ -554,5 +589,43 @@ mod tests {
         let json = serde_json::to_string(&dag).unwrap();
         let parsed: TaskDag = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, dag);
+    }
+
+    #[test]
+    fn a_nonlinear_dag_requires_dag_execution_on_every_task() {
+        // fan-in: a join task depends on two branches — VDA5050's linear
+        // sequenceId cannot express this (ADR-052 §D2).
+        let left = Task::new("navigate");
+        let right = Task::new("navigate");
+        let (l, r) = (left.id(), right.id());
+        let join = Task::new("navigate").with_dependency(l).with_dependency(r);
+        let dag = TaskDag::new(vec![left, right, join]).unwrap();
+
+        assert!(dag.is_nonlinear());
+        let dag_exec = CapabilityId::new(capability::DAG_EXECUTION);
+        for task in dag.tasks() {
+            assert!(
+                task.required_capabilities().contains(&dag_exec),
+                "the structure should have declared dag_execution on every task"
+            );
+        }
+    }
+
+    #[test]
+    fn a_linear_chain_stays_unstamped() {
+        // root -> mid -> leaf: a plain sequence any capable robot can run.
+        let root = Task::new("navigate");
+        let mid = Task::new("navigate").with_dependency(root.id());
+        let leaf = Task::new("navigate").with_dependency(mid.id());
+        let dag = TaskDag::new(vec![root, mid, leaf]).unwrap();
+
+        assert!(!dag.is_nonlinear());
+        let dag_exec = CapabilityId::new(capability::DAG_EXECUTION);
+        assert!(
+            dag.tasks()
+                .iter()
+                .all(|t| !t.required_capabilities().contains(&dag_exec)),
+            "a linear chain must not demand a DAG-capable robot"
+        );
     }
 }

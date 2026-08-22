@@ -2309,6 +2309,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-fleet-interface-conduit"
+version = "0.1.0"
+dependencies = [
+ "probe-fleet-interface",
+ "prost",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-build",
+ "uuid",
+]
+
+[[package]]
 name = "probe-fleet-interface-stub"
 version = "0.1.0"
 dependencies = [
@@ -2345,6 +2358,7 @@ dependencies = [
  "probe-event-stream",
  "probe-event-stream-redis",
  "probe-fleet-interface",
+ "probe-fleet-interface-conduit",
  "probe-fleet-interface-stub",
  "probe-host-interface",
  "probe-orchestration",
@@ -3831,6 +3845,7 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
