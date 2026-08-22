@@ -528,9 +528,15 @@ impl FleetCore {
     /// the default `UpstreamResubmit` the fleet persists nothing.
     #[must_use]
     pub fn with_persistence(mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) -> Self {
+        self.set_persistence(policy, port);
+        self
+    }
+
+    /// Wire (or replace) the restart-recovery policy and durable store in place.
+    /// See [`with_persistence`](Self::with_persistence).
+    pub fn set_persistence(&mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) {
         self.recovery_policy = policy;
         self.persist = Some(port);
-        self
     }
 
     /// The active restart-recovery policy (ADR-051 D1).

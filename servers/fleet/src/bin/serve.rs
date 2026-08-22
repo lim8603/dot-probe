@@ -50,6 +50,7 @@ use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::mission::{Mission, MissionSpec};
+use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
 use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{ServerCommand, serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
@@ -311,6 +312,76 @@ fn wire_conduit_robots(
     Ok(())
 }
 
+/// Register the simulated stub robots (default 2, `FLEET_STUB_ROBOTS` to size).
+/// A deployment driving only conduit MQTT robots sets it to 0 so the real
+/// out-of-process robots are the whole fleet.
+fn wire_stub_robots(
+    runtime: &mut FleetRuntime,
+    world: Option<&WorldModel>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Start poses: on the graph when there is one — a robot piled at the origin
+    // is off every corridor, so its first routed leg would cut across the site.
+    let start_pose = |i: usize| {
+        world
+            .and_then(|m| m.navigation.route_nodes.get(i))
+            .map(|n| (n.position.x, n.position.y, n.position.theta))
+    };
+    let stub_robots: u64 = std::env::var("FLEET_STUB_ROBOTS")
+        .ok()
+        .map_or(Ok(2), |v| v.parse())
+        .map_err(|e| format!("FLEET_STUB_ROBOTS: {e}"))?;
+    for i in 0..stub_robots {
+        #[allow(clippy::cast_possible_truncation)] // small robot count
+        let idx = i as usize;
+        let mut config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
+        if let Some((x, y, theta)) = start_pose(idx) {
+            config = config.with_position(x, y, theta);
+        }
+        // The second robot starts below the energy policy's low-SoC threshold,
+        // so the demo always shows a fleet-managed charge cycle (dock approach
+        // along the graph + a `Charging` station) without operator action.
+        if world.is_some() && idx == 1 {
+            config = config.with_initial_battery(0.25);
+        }
+        // Serials the console can join to `robot_instances` (B3). A real fleet
+        // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
+        // until then the runner names its simulated robots explicitly rather
+        // than leaving the console with an unjoinable random UUID.
+        let session = RobotSession::new(Box::new(StubAdapter::new(config)))
+            .with_serial_number(format!("SIM-{:02}", i + 1));
+        runtime.register_robot(session);
+    }
+    Ok(())
+}
+
+/// Wire the durable restart-recovery store and reload what a prior process left
+/// (ADR-051 D1 `FleetPersist`, TASK-170 S3b). Off unless `FLEET_PERSIST_PATH`
+/// names a `SQLite` file — the default (`UpstreamResubmit`) keeps the fleet
+/// stateless, so a deployment opts into persistence by naming the store.
+///
+/// A set-but-unopenable path is a startup error, not a silent fallback: a
+/// `FleetPersist` fleet that came up stateless because it could not reach its
+/// store would drop in-flight orders while looking configured — the exact failure
+/// the policy exists to prevent.
+fn wire_persistence(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(path) = std::env::var("FLEET_PERSIST_PATH") else {
+        println!("restart recovery: UpstreamResubmit (FLEET_PERSIST_PATH unset — fleet stateless)");
+        return Ok(());
+    };
+    let store =
+        SqlitePersist::open(&path).map_err(|e| format!("FLEET_PERSIST_PATH `{path}`: {e}"))?;
+    runtime.set_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+    runtime.restore();
+    let orders = runtime.orders().len();
+    let missions = runtime.missions().len();
+    println!(
+        "restart recovery: FleetPersist at `{path}` (restored {orders} orders, {missions} missions)"
+    );
+    Ok(())
+}
+
 /// Load the world IR when `WORLD_IR_PATH` is set. A set-but-broken path is a
 /// startup error, not a silent fallback — a runner that quietly dropped its
 /// world would route nothing while looking configured.
@@ -542,47 +613,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime = wire_world(runtime, model, graph);
     }
 
-    // Start poses: on the graph when there is one — a robot piled at the origin
-    // is off every corridor, so its first routed leg would cut across the site.
-    let start_pose = |i: usize| {
-        world
-            .as_ref()
-            .and_then(|m| m.navigation.route_nodes.get(i))
-            .map(|n| (n.position.x, n.position.y, n.position.theta))
-    };
     // Simulated stub robots (default 2). A deployment driving only conduit MQTT
     // robots sets `FLEET_STUB_ROBOTS=0` so the real out-of-process robots are the
     // whole fleet rather than competing with simulated ones for dispatches.
-    let stub_robots: u64 = std::env::var("FLEET_STUB_ROBOTS")
-        .ok()
-        .map_or(Ok(2), |v| v.parse())
-        .map_err(|e| format!("FLEET_STUB_ROBOTS: {e}"))?;
-    for i in 0..stub_robots {
-        #[allow(clippy::cast_possible_truncation)] // small robot count
-        let idx = i as usize;
-        let mut config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
-        if let Some((x, y, theta)) = start_pose(idx) {
-            config = config.with_position(x, y, theta);
-        }
-        // The second robot starts below the energy policy's low-SoC threshold,
-        // so the demo always shows a fleet-managed charge cycle (dock approach
-        // along the graph + a `Charging` station) without operator action.
-        if world.is_some() && idx == 1 {
-            config = config.with_initial_battery(0.25);
-        }
-        // Serials the console can join to `robot_instances` (B3). A real fleet
-        // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
-        // until then the runner names its simulated robots explicitly rather
-        // than leaving the console with an unjoinable random UUID.
-        let session = RobotSession::new(Box::new(StubAdapter::new(config)))
-            .with_serial_number(format!("SIM-{:02}", i + 1));
-        runtime.register_robot(session);
-    }
+    wire_stub_robots(&mut runtime, world.as_ref())?;
 
     // conduit MQTT robots (ADR-053, TASK-067 slice B): out-of-process robots that
     // reach us through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names
     // a broker to embed — the stub robots above stay the default demo fleet.
     wire_conduit_robots(&mut runtime)?;
+
+    // Restart recovery (ADR-051 D1, TASK-170 S3b): reload what a prior process
+    // persisted, before order intake so a reloaded order is present on re-sync.
+    wire_persistence(&mut runtime)?;
 
     // Order intake (TASK-066 ①): the gRPC `OrderService` pushes here and the
     // tick takes them in. Always wired — an upstream that cannot reach us is

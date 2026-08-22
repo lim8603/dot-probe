@@ -71,6 +71,11 @@ mcap = { workspace = true, optional = true }
 # window transfer is priced by its span, not by frame verbosity. Already in
 # the tree transitively; this only turns its compression features on.
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-zstd"], optional = true }
+# Durable restart-recovery store behind PersistPort (ADR-051 D1 FleetPersist,
+# TASK-170 S3b). Optional + feature-gated so the decision-core lib still builds
+# with no DB in the tree; `serve` turns it on. `bundled` compiles SQLite in, so
+# there is no system libsqlite3 to install (following probe-maintenance-sqlite).
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService + WebSocket fanout (needs protoc) and
@@ -94,7 +99,13 @@ serve = [
     "dep:tower-http",
     "dep:probe-tls",
     "dep:anyhow",
+    "persist-sqlite",
 ]
+
+# Durable restart-recovery store (ADR-051 D1, TASK-170 S3b). Standalone so a test
+# or a downstream can pull the SQLite `PersistPort` adapter without the whole
+# serve edge; `serve` enables it.
+persist-sqlite = ["dep:rusqlite"]
 
 # Local development without certificates (B29 슬라이스 2, ADR-041) — see the
 # note on the same feature in servers/solution/Cargo.toml.

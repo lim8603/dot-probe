@@ -17,6 +17,7 @@
 //! (ADR-021 §5(c): 포괄 모델 ≠ 포괄 구현).
 
 use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
+use serde::{Deserialize, Serialize};
 
 use crate::error::FleetDomainError;
 use crate::ids::{MissionId, OrderId, TaskId};
@@ -181,17 +182,25 @@ fn with_host_extra(task: Task, extra: Option<&serde_json::Value>) -> Task {
 }
 
 /// One order the fleet is carrying, plus the missions doing it.
-#[derive(Debug, Clone)]
+///
+/// Serializable so the `FleetPersist` recovery policy (ADR-051 D1) can write the
+/// order ledger through [`PersistPort`](crate::persist::PersistPort) and reload
+/// it after a restart. Every field is already a serde type; `#[serde(default)]`
+/// on the tallies keeps a ledger written by an older build loadable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderRecord {
     order: Order,
     external_id: String,
     missions: Vec<MissionId>,
+    #[serde(default)]
     finished: usize,
+    #[serde(default)]
     failed: usize,
     /// Sim-time (ms) at which the payload outstays its exposure limit (TASK-066
     /// ③-a). Absolute, computed at intake as arrival + the payload type's
     /// maximum exposure. `None` when the payload type declares no limit — most
     /// orders — and those are never swept as overdue.
+    #[serde(default)]
     deadline_ms: Option<u64>,
 }
 

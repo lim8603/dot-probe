@@ -2928,6 +2928,7 @@ dependencies = [
  "probe-traffic-basic",
  "probe-world",
  "rumqttd",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

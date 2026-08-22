@@ -569,6 +569,25 @@ impl FleetRuntime {
         self.core.set_host(host);
     }
 
+    /// Choose the restart-recovery policy and wire the durable store it saves to
+    /// (ADR-051 D1, TASK-170). The core saves at the end of every tick and the
+    /// serve binary calls [`restore`](Self::restore) once at startup.
+    pub fn set_persistence(
+        &mut self,
+        policy: crate::persist::RecoveryPolicy,
+        port: Box<dyn crate::persist::PersistPort>,
+    ) {
+        self.core.set_persistence(policy, port);
+    }
+
+    /// Reload the order ledger, missions, and bindings from the durable store
+    /// (ADR-051 D1 `FleetPersist`). Call once at startup, after wiring the store
+    /// and before the tick loop spawns. A no-op unless persistence is wired with
+    /// `FleetPersist` and a snapshot was stored.
+    pub fn restore(&mut self) {
+        self.core.restore();
+    }
+
     /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`, #135).
     pub fn set_max_live_orders(&mut self, limit: usize) {
         self.core.set_max_live_orders(limit);
