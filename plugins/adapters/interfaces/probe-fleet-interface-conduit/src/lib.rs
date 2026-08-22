@@ -22,6 +22,9 @@
 //! per-robot topics; [`MqttConduitRobot`] is its loopback robot. The broker
 //! ([`rumqttd`](https://docs.rs/rumqttd)) is embeddable — a deployment runs it in
 //! the fleet process (§D6 "zero marginal cost"), and the tracer embeds one too.
+//! Unlike the gRPC tracer, the MQTT adapter drives its event loop on a dedicated
+//! I/O thread, so the sync port methods enqueue and wait on a channel rather than
+//! blocking a fleet tick on a runtime; mTLS (ADR-041) rides a `probe-tls` config.
 //!
 //! [`recovery_policy_for`]: probe_fleet_interface
 
@@ -378,27 +381,38 @@ fn ack_topic(robot_id: Uuid) -> String {
 ///
 /// Owns the tokio runtime driving its MQTT client. `connect` establishes the
 /// session and its subscriptions synchronously (failing fast like the gRPC
-/// adapter); a background task then forwards the robot's state reports into the
-/// channel `subscribe_state` hands out, and its dispatch acks into `ack_rx` that
-/// `dispatch` blocks on to return the robot's accept/reject.
+/// adapter); a **dedicated I/O thread** then drives the MQTT event loop, forwarding
+/// state reports into the channel `subscribe_state` hands out and dispatch acks
+/// into `ack_rx` that `dispatch` blocks on.
+///
+/// The event loop lives on one thread of its own (not on a shared multi-thread
+/// runtime), so a fleet fielding many robots pays one I/O thread per channel
+/// rather than a runtime's worth each, and the sync port methods never block a
+/// fleet tick on network I/O — they enqueue to that thread and wait on a channel.
 pub struct MqttConduitAdapter {
     adapter_id: Uuid,
     robot_id: Uuid,
     capabilities: Capabilities,
-    runtime: tokio::runtime::Runtime,
     client: AsyncClient,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
-    /// Dispatch acks the forwarding task decodes off the ack topic. `dispatch`
+    /// Dispatch acks the I/O thread decodes off the ack topic. `dispatch`
     /// (`&mut self`, so calls are serialized) blocks on this for its reply. The
     /// `Mutex` is what keeps the adapter `Sync` (an `mpsc::Receiver` is not), the
     /// same wrapping `state_rx` carries.
     ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+    /// Dropped when the adapter drops — the I/O thread selects on it and stops,
+    /// so the event loop does not linger reconnecting after the adapter is gone.
+    _shutdown: tokio::sync::oneshot::Sender<()>,
 }
 
 /// How long `dispatch` waits for the robot's ack over MQTT before giving up.
 /// gRPC's reply is bounded by the RPC; MQTT's pub/sub reply needs its own bound.
 const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long `connect` waits for the session to establish (`ConnAck` + `SubAck`)
+/// on the I/O thread before giving up — the fail-fast bound the handshake needs.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl std::fmt::Debug for MqttConduitAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -460,11 +474,6 @@ impl MqttConduitAdapter {
         extra_caps: Capabilities,
         tls: Option<Arc<rustls::ClientConfig>>,
     ) -> Result<Self, AdapterError> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| AdapterError::NotConnected(format!("runtime: {e}")))?;
-
         let mut opts = MqttOptions::new(format!("fleet-{robot_id}"), broker_host, broker_port);
         opts.set_keep_alive(std::time::Duration::from_secs(5));
         if let Some(tls) = tls {
@@ -474,57 +483,98 @@ impl MqttConduitAdapter {
 
         let state_topic = state_topic(robot_id);
         let ack_topic = ack_topic(robot_id);
-        // Establish the session and subscriptions synchronously: subscribe to the
-        // state and ack topics, then drive the eventloop until the SubAck lands.
-        // This makes `connect` fail fast on an unreachable broker and guarantees
-        // the subscriptions are live before any dispatch — so neither the robot's
-        // state report nor its dispatch ack can be missed.
-        runtime.block_on(async {
-            client
-                .subscribe_many([
-                    SubscribeFilter::new(state_topic.clone(), QoS::AtLeastOnce),
-                    SubscribeFilter::new(ack_topic.clone(), QoS::AtLeastOnce),
-                ])
-                .await
-                .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
-            loop {
-                let event = eventloop
-                    .poll()
-                    .await
-                    .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
-                if let Event::Incoming(Packet::SubAck(_)) = event {
-                    return Ok::<(), AdapterError>(());
-                }
-            }
-        })?;
+        // Enqueue the subscriptions now; the I/O thread's event loop sends them
+        // once connected and the same loop reports the SubAck back through `ready`.
+        client
+            .try_subscribe_many([
+                SubscribeFilter::new(state_topic.clone(), QoS::AtLeastOnce),
+                SubscribeFilter::new(ack_topic.clone(), QoS::AtLeastOnce),
+            ])
+            .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
 
         let (state_tx, state_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
-        // The eventloop, now past its handshake, moves into the forwarding task:
-        // state reports decode back to the port type, dispatch acks route to the
-        // channel `dispatch` blocks on.
-        runtime.spawn(async move {
-            loop {
-                match eventloop.poll().await {
-                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == state_topic => {
-                        if let Ok(msg) = pb::RobotState::decode(p.payload.as_ref())
-                            && state_tx.send(from_pb_state(&msg)).is_err()
-                        {
-                            break; // receiver dropped
+        // `ready` carries the handshake outcome back to `connect`: `Ok` on the
+        // first SubAck (connected + subscribed), `Err` if the event loop dies
+        // before that (unreachable broker, TLS rejected). `_shutdown` stops the
+        // thread when the adapter drops.
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel();
+
+        // The dedicated I/O thread: one current-thread runtime whose only job is
+        // to drive this channel's event loop for the adapter's whole lifetime.
+        std::thread::Builder::new()
+            .name(format!("conduit-mqtt-{robot_id}"))
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(format!("runtime: {e}")));
+                        return;
+                    }
+                };
+                rt.block_on(async move {
+                    let mut ready_sent = false;
+                    loop {
+                        let polled = tokio::select! {
+                            biased;
+                            // The adapter dropped its `_shutdown`; stop the loop so
+                            // the event loop does not linger reconnecting.
+                            _ = &mut shutdown_rx => break,
+                            polled = eventloop.poll() => polled,
+                        };
+                        match polled {
+                            Ok(Event::Incoming(Packet::SubAck(_))) => {
+                                if !ready_sent {
+                                    let _ = ready_tx.send(Ok(()));
+                                    ready_sent = true;
+                                }
+                            }
+                            Ok(Event::Incoming(Packet::Publish(p))) if p.topic == state_topic => {
+                                if let Ok(msg) = pb::RobotState::decode(p.payload.as_ref())
+                                    && state_tx.send(from_pb_state(&msg)).is_err()
+                                {
+                                    break; // receiver dropped
+                                }
+                            }
+                            Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ack_topic => {
+                                if let Ok(ack) = pb::DispatchAck::decode(p.payload.as_ref())
+                                    && ack_tx.send(ack).is_err()
+                                {
+                                    break; // receiver dropped
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                // Report the failure to a still-waiting `connect`;
+                                // once connected, a later error just ends the loop.
+                                if !ready_sent {
+                                    let _ = ready_tx.send(Err(format!("connect: {e}")));
+                                }
+                                break;
+                            }
                         }
                     }
-                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ack_topic => {
-                        if let Ok(ack) = pb::DispatchAck::decode(p.payload.as_ref())
-                            && ack_tx.send(ack).is_err()
-                        {
-                            break; // receiver dropped
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => break, // broker gone
-                }
+                });
+            })
+            .map_err(|e| AdapterError::NotConnected(format!("io thread: {e}")))?;
+
+        // Fail fast, like the gRPC adapter's `connect`: block until the session is
+        // established and subscribed, so no state report or ack can be missed by a
+        // dispatch that follows.
+        match ready_rx.recv_timeout(CONNECT_TIMEOUT) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(AdapterError::NotConnected(e)),
+            Err(_) => {
+                return Err(AdapterError::NotConnected(
+                    "connect: timed out before the broker acknowledged the subscription"
+                        .to_string(),
+                ));
             }
-        });
+        }
 
         let mut capabilities = extra_caps;
         capabilities.add(capability::FULL_FIDELITY_STATE);
@@ -533,11 +583,11 @@ impl MqttConduitAdapter {
             adapter_id: Uuid::new_v4(),
             robot_id,
             capabilities,
-            runtime,
             client,
             state_rx: Mutex::new(Some(state_rx)),
             event_rx: Mutex::new(Some(mpsc::channel().1)),
             ack_rx: Mutex::new(ack_rx),
+            _shutdown: shutdown_tx,
         })
     }
 }
@@ -557,18 +607,14 @@ impl FleetInterfacePort for MqttConduitAdapter {
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
         let payload = to_pb_dispatch(task).encode_to_vec();
-        // Publish the dispatch, then wait for the robot's ack over the ack topic
-        // — the pub/sub stand-in for gRPC's synchronous reply. QoS AtLeastOnce
+        // Enqueue the publish to the I/O thread's event loop (no blocking on a
+        // runtime here), then wait for the robot's ack over the ack topic — the
+        // pub/sub stand-in for gRPC's synchronous reply. QoS AtLeastOnce
         // guarantees broker delivery both ways. `dispatch` is `&mut self`, so
         // calls are serialized and one ack is in flight at a time; the ack is
         // still correlated by `task_id` to ignore any straggler.
-        self.runtime
-            .block_on(self.client.publish(
-                cmd_topic(self.robot_id),
-                QoS::AtLeastOnce,
-                false,
-                payload,
-            ))
+        self.client
+            .try_publish(cmd_topic(self.robot_id), QoS::AtLeastOnce, false, payload)
             .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?;
 
         let want = task.task_id.to_string();
