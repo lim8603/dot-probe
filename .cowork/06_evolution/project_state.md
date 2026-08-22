@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1 + Phase 2(매처 게이트 · recovery 파생 · **dispatch 완전 충실도**) 착지, ADR-052 Accepted · pre-existing red 3건 해소) |
+| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1+2 · **전송 B(MQTT+protobuf) 확정**(§D6) · **실 DB 검증**(docker) · pre-existing red 3건 해소) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-22_001.md (#162) · 직전 = session_2026-08-21_004.md (#161) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -72,7 +72,9 @@
   스냅샷서 제외**(재시작 후 로봇 재보고로 `reconcile_binding` 자가복구 = ADR-039 낡은사본 금지 논리). 오더·미션 DAG 전량 영속(로봇 보고는 *어느* 로봇인지만 복구). VDA5050-tier 바인딩만 저장. 검증 fleet lib **190**(+1)·serve green·clippy/fmt 0.
   **이어서 포트 `dispatch` 확장(§4 진짜 설계 몫)**: `TaskSpec.mission_id`(가법·semver 안전)+`with_mission`, `pending_task_spec` 이 미션 루프서 채움, conduit dispatch 가 미션 그룹핑을 전선 탑재(VDA5050 매퍼는 안 읽음=천장). 크레이트 tracer 로 미션 그룹핑 왕복 실증. 검증 port 33·conduit **3**·fleet lib 190·serve/workspace green·clippy/fmt 0.
   **이어서 dispatch 완전 충실도**: `TaskSpec` 에 `depends_on`(DAG fan-in/out)·`mission_source`(verbatim JSON) 추가 → conduit dispatch 가 mission_id+depends_on+source 셋 다 전선 탑재(VDA5050 매퍼 안 읽음=천장). §D2 ✗ 표의 능력·DAG·3계층·미션원본 전부 conduit 이 싣는다. `Command::Dispatch`=`Box<TaskSpec>`(large_enum 수정). 검증 port 33·conduit 2·fleet lib 190·serve/workspace green·clippy(ws)/fmt 0.
-  **잔여 Phase 2 = 별도 `go`**: 프로덕션 전송 A/B(⛔사실대기)·오더 래퍼 명시 전선(§D2 남은 ✗ 1건)·MQTT B2·실3프로세스 TASK-067·adapter I/O 전용 스레드. (pre-existing red 3건은 앞서 해소, workspace 전건 green.)
+  **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G(이음5G)/Wi-Fi·고정 이더넷·**Class B 서브넷 분기**): 연결 방향(로봇→브로커=IP 변동·서브넷·로밍 투명)·VDA5050 선례·rumqttd 내장으로 B. gRPC(A)=MVP/개발/고정로봇 유지.
+  **✅ 실 DB 검증 (docker on)** — AI 가 Docker Desktop 직접 기동 → postgres+redis up → `TEST_DATABASE_URL`+`PROBE_REQUIRE_DB=1`: **solution 전 스위트 green**(그동안 0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용 — 방금 고친 0037 포함) · **fleet serve 233**(DB 없을 때 230, 게이트 3건 실행). ⚠ 이월 「DB 왕복·마이그 CI 미확인」 상당수 이걸로 해소.
+  **잔여 Phase 2 = 별도 `go`**: **MQTT+protobuf 실배선(B2)**·오더 래퍼 전선(§D2 남은 ✗ 1건)·실3프로세스 TASK-067·adapter I/O 전용 스레드.
   **다음 Phase 2 잔여 = 별도 `go`**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기)·port dispatch 확장(미션 맥락 전선)·`recovery_policy_for` 배선(로봇별 recovery 실효)·MQTT B2·실3프로세스 TASK-067.
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
 - **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**

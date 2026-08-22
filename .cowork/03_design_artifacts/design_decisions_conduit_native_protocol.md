@@ -133,7 +133,7 @@ flowchart LR
 ## 7. 확정 결정 (2026-08-21 #004, Master 승인)
 
 1. **스키마 공개** — conduit 은 독점 비밀이 아니라 **공개 초집합**. `.proto` 자체가 공개 스펙 문서(VDA5050 이 JSON 스키마 공개하듯). 포지션 = *secret-better 아니라 openly-more* — 표준과 안 싸우고 개방성 위에 확장. 락인이 아니라 **생태계 플레이**.
-2. **스키마 결정 ≠ 프로덕션 전송 결정 (시간축 분리)** — protobuf 계약 + 공개는 **지금 확정**(값비싸고 오래 감, 전송 무관하게 보존). **프로덕션 전송(A 순수 gRPC vs B MQTT+protobuf)은 유보** — 실 배포 토폴로지(간헐/NAT/브로커 vs LAN 상시) 사실이 나온 뒤 결정. 아직 미제공.
+2. **스키마 결정 ≠ 프로덕션 전송 결정 (시간축 분리)** — protobuf 계약 + 공개는 전송 무관하게 보존. **프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G/Wi-Fi·고정 이더넷·Class B 서브넷 분기) → 연결 방향(로봇→브로커, IP 변동·서브넷 경계 투명)·VDA5050 선례·rumqttd 내장으로 B. gRPC(A)는 MVP/개발/고정로봇용 유지.
 3. **MVP 전송 = gRPC** — MVP tracer 는 우리가 통제하는 스택에서 도니 토폴로지와 무관. tonic·mTLS(`probe-tls`)·툴체인이 이미 있어 마찰 0 · 되돌리기 쌈(전송이 나중에 B로 가도 `.proto` 보존). **MVP 는 프로덕션 전송을 선점하지 않음.**
 
 ## 8. Phased 계획
@@ -162,7 +162,7 @@ flowchart LR
 - ✅ **`recovery_policy_for` 배선 (로봇별 recovery 실효)** — Phase 0 계약조각이 실 저장 경로(`save_now`)에서 호출된다. §6.1 "매처가 로봇마다 자동으로 가른다"를 영속에 실현: full_fidelity 채널 로봇의 바인딩은 스냅샷에서 제외(재시작 후 로봇 재보고로 `reconcile_binding` 자가복구 — ADR-039 와 같은 "낡은 사본 금지"). 오더·미션 DAG 는 전량 영속. VDA5050-tier 로봇 바인딩만 저장.
 - ✅ **포트 `dispatch` 확장 (미션 그룹핑)** — §4 "진짜 설계 몫". `TaskSpec.mission_id: Option<Uuid>`(가법·semver 안전) + `with_mission`, `pending_task_spec` 이 미션 루프서 채움, conduit dispatch 가 전선 탑재(VDA5050 매퍼는 안 읽음=천장). 크레이트 tracer 로 미션 그룹핑 왕복 실증.
 - ✅ **dispatch 완전 충실도** — `TaskSpec` 에 `depends_on`(DAG fan-in/out)·`mission_source`(verbatim JSON) 추가, conduit dispatch 가 mission_id+depends_on+source 셋 다 전선 탑재(VDA5050 매퍼는 안 읽음=천장). §D2 ✗ 표의 능력·DAG·3계층·미션원본 전부 conduit 이 싣는다. (`Command::Dispatch` 는 `Box<TaskSpec>` 로 박스.)
-- **잔여**: **프로덕션 전송 확정**(A vs B — ⛔ 현장 토폴로지 사실 필요) · 오더 래퍼(external_id) 명시 전선(§D2 남은 ✗ 1건) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
+- **잔여**: **MQTT+protobuf 전송 실배선**(전송 = B 확정 §D6, B2 후속) · 오더 래퍼(external_id) 명시 전선(§D2 남은 ✗ 1건) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
 
 > **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
 
@@ -178,7 +178,8 @@ flowchart LR
 ## 10. 다음
 - ✅ **Phase 0 착지 (#162)** — ADR-052 + capability 축(`Grain`·상수 3종·`VDA5050_CEILING`) + `recovery_policy_for`.
 - ✅ **Phase 1 착지 (#162, TASK-171 신설)** — `probe-fleet-interface-conduit` + 실 gRPC loopback tracer 2건. **ADR-052 → Accepted.** 삼각모순 실증 해소.
-- **다음 = Phase 2** (별도 `go`): 프로덕션 전송 확정(A 순수 gRPC vs B MQTT+protobuf — 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG, 미션 맥락 전선 탑재) · 매처 게이트 **집행**(선언만→강제) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태.
-- **후속 매듭(미제공):** ① 프로덕션 전송 A/B 를 가를 현장 토폴로지·타깃 로봇 사실 · ② 채널 충실도 선언·측정 방식(Phase 0 은 어댑터 자기선언 `VDA5050_CEILING` 을 택함).
-- **미제공 사실 — 프로덕션 전송 A/B 를 가름:** ① 실 배포 로봇↔관제 연결 토폴로지(LAN 상시 vs 간헐/NAT/브로커) · ② conduit 첫 타깃 로봇(우리 것 vs 3rd-party 채택 유도).
+- **다음 = Phase 2** (별도 `go`): MQTT+protobuf 전송 실배선(= B 확정 §D6, B2) · 포트 `dispatch` 추가 확장(오더 래퍼) · 매처 게이트 집행(✅ 완료) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태.
+- ✅ **프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — 현장 사실 제공됨. 실 MQTT 배선은 B2 후속.
+- **후속 매듭:** 채널 충실도 선언·측정 방식(Phase 0 은 어댑터 자기선언 `VDA5050_CEILING` 을 택함).
+- ✅ **현장 사실 제공됨 (#162)** — 폐쇄망·이동로봇 5G/Wi-Fi·고정 이더넷·Class B 서브넷 → 프로덕션 전송 **B(MQTT+protobuf) 확정**(§D6). 남은 것 = conduit 첫 타깃 로봇(우리 것 vs 3rd-party 채택 유도)은 제품 전략.
 - **후속 매듭:** 채널 충실도를 어떻게 선언·측정하나 — 로봇 자가선언(factsheet 확장) vs 어댑터가 자기 종류로 단언.

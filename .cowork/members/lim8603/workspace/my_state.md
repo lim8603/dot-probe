@@ -11,7 +11,7 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
 | 활성 Milestone | **MS-005/007/008 병행 — #160: A(order-sim 대조 뷰 프론트) + B(TASK-170 Fleet 재시작 복구 ADR-051 + S0~S4).** A: `deadline_exceeded` 칸+`orphaned` 줄+`inFlight` 버그수정. B: `reconcile_binding`→보고계약(`RobotStateUpdated.executing_task`+vda5050 orderId 실매핑)→`begin_tick` 배선→`RecoveryPolicy`+`PersistPort` seam+`InMemoryPersist` 스텁. **정정된 모델(Master)**: 복원 단위=미션(로봇은 오더 모름)·(미션+태스크)⊃VDA5050 표현력 비대칭 → 로봇 복구=실행 코어만, 완전 충실도=FleetPersist. **#161: VDA5050 논의 종결 → 네이티브 프로토콜 `conduit` 설계**(삼각모순 해소·gRPC L0 형제 어댑터·충실도=Capability·스키마 공개·MVP=gRPC·프로덕션 전송 유보). 다음 = **conduit Phase 0~1 착수 go 대기**([설계노트](../../../03_design_artifacts/design_decisions_conduit_native_protocol.md)). ⚠ 도커 미기동으로 DB/3프로세스 미실행(TASK-067) |
-| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1 + Phase 2(매처 게이트·recovery 파생·dispatch 완전 충실도), pre-existing red 3건 해소) |
+| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1+2 · 전송 B(MQTT+protobuf) 확정 §D6 · 실 DB 검증(docker) · pre-existing red 3건 해소) |
 | 참조 세션 로그 | session_2026-08-22_001.md (#162) · 직전 = session_2026-08-21_004.md (#161) |
 
 ---
