@@ -62,6 +62,34 @@ docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 | S
 
 Secrets (JWT, OTA signing key) and logs land in the gitignored `storages/local-stack/`.
 
+### conduit MQTT robot (TASK-067 slice B, ADR-053)
+
+An out-of-process robot can join the fleet over MQTT instead of running as an
+in-process stub. The broker is embedded in the fleet (ADR-053): set
+`CONDUIT_MQTT_LISTEN` to start it and `CONDUIT_MQTT_ROBOTS` to name the robots to
+expect, then run one `conduit-robot` process per id.
+
+```bash
+# Robot first — it keeps retrying until the fleet's broker appears.
+CONDUIT_ROBOT_ID=11111111-1111-1111-1111-111111111111 \
+CONDUIT_BROKER_HOST=127.0.0.1 CONDUIT_BROKER_PORT=1883 \
+CONDUIT_ROBOT_START_X=14 CONDUIT_ROBOT_START_Y=30 \
+cargo run -p probe-fleet-interface-conduit --bin conduit-robot
+
+# Fleet with the embedded broker + this conduit robot, no stub robots.
+JWT_SECRET=<…> WORLD_IR_PATH=deploy/examples/demo-world.ir.json \
+FLEET_STUB_ROBOTS=0 \
+CONDUIT_MQTT_LISTEN=127.0.0.1:1883 \
+CONDUIT_MQTT_ROBOTS=11111111-1111-1111-1111-111111111111 \
+DEMO_PATROL=N-C3,N-WH-N \
+cargo run -p probe-fleet-server --features serve,insecure-plaintext --bin fleet-serve
+```
+
+The fleet assigns a task to the robot; it acks accept and reports the task as
+executing (cmd/ack/state topics). Because the robot re-connects persistently,
+you can restart **only** the fleet and the robot rejoins and is tasked again —
+`CONDUIT_ROBOT_START_X/Y` should match a world node so the first route plans.
+
 > **Windows ephemeral-port note (#164):** the order-sim defaults (51071/51081/
 > 51091) and the Fleet's 51061 sit inside the Windows dynamic range
 > (49152–65535), so an outbound connection can be handed one as its source port
