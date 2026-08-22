@@ -48,6 +48,14 @@ probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar", optional = true }
 probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic", optional = true }
 probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub", optional = true }
+# conduit MQTT transport (ADR-052 §D6 / ADR-053, TASK-067 slice B): the fleet
+# adapter that reaches out-of-process robots through an MQTT broker, plus the
+# embeddable broker itself. Broker placement is Fleet-embedded by default
+# (ADR-053) but config-switchable — `rumqttd` runs on its own thread when
+# CONDUIT_MQTT_LISTEN is set. `verify-client-cert` keeps the mTLS posture
+# available (rumqttd defaults it off — 메모리 mqtt-conduit-rumqtt-gotchas).
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", optional = true }
+rumqttd = { workspace = true, features = ["verify-client-cert"], optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 # Event streaming (ADR-003 layer 2, TASK-050): the port seam + the Redis driver
 # the `fleet-serve` binary wires. Real-time fanout + Live Rewind buffer.
@@ -77,6 +85,8 @@ serve = [
     "dep:probe-router-astar",
     "dep:probe-traffic-basic",
     "dep:probe-fleet-interface-stub",
+    "dep:probe-fleet-interface-conduit",
+    "dep:rumqttd",
     "dep:tracing-subscriber",
     "dep:probe-event-stream",
     "dep:probe-event-stream-redis",

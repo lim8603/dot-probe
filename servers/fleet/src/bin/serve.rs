@@ -46,6 +46,7 @@ use probe_charger::StubCharger;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
+use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::mission::{Mission, MissionSpec};
@@ -192,6 +193,122 @@ fn nav_caps() -> Capabilities {
     // (ADR-037). `InitFleet` replaces this the moment Solution commissions.
     caps.add(capability::LOAD_HANDLING);
     caps
+}
+
+/// Embedded conduit MQTT broker (ADR-053): started on its own thread when
+/// `CONDUIT_MQTT_LISTEN` names a bind address (e.g. `0.0.0.0:1883`). Returns the
+/// port the fleet's own adapters dial over loopback, or `None` when conduit MQTT
+/// is not configured. Blocks until the broker accepts connections — an adapter
+/// that dialed a not-yet-listening broker would fail its first connect. Broker
+/// placement is Fleet-embedded by default but config-switchable (ADR-053): point
+/// the robots' `CONDUIT_BROKER_*` and this listen address at a separate or
+/// external broker and no code changes.
+fn start_conduit_broker() -> Result<Option<u16>, Box<dyn std::error::Error + Send + Sync>> {
+    use std::collections::HashMap;
+    let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
+        return Ok(None);
+    };
+    let addr: std::net::SocketAddr = listen
+        .parse()
+        .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
+    let port = addr.port();
+
+    // Same v4 broker shape the conduit crate's B2 tracer stands up, but on the
+    // configured listen address rather than a free port.
+    let router = rumqttd::RouterConfig {
+        max_connections: 100,
+        max_outgoing_packet_count: 200,
+        max_segment_size: 104_857_600,
+        max_segment_count: 10,
+        ..Default::default()
+    };
+    let connections = rumqttd::ConnectionSettings {
+        connection_timeout_ms: 10_000,
+        max_payload_size: 1024 * 1024,
+        max_inflight_count: 100,
+        auth: None,
+        external_auth: None,
+        dynamic_filters: false,
+    };
+    let server = rumqttd::ServerSettings {
+        name: "v4".to_owned(),
+        listen: addr,
+        tls: None,
+        next_connection_delay_ms: 0,
+        connections,
+    };
+    let mut v4 = HashMap::new();
+    v4.insert("v4".to_owned(), server);
+    let config = rumqttd::Config {
+        id: 0,
+        router,
+        v4: Some(v4),
+        ..Default::default()
+    };
+    let mut broker = rumqttd::Broker::new(config);
+    std::thread::spawn(move || {
+        if let Err(e) = broker.start() {
+            eprintln!("conduit MQTT broker stopped: {e}");
+        }
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!("conduit MQTT broker did not come up on {addr}").into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN)");
+    Ok(Some(port))
+}
+
+/// The robot ids the fleet expects over conduit MQTT, from `CONDUIT_MQTT_ROBOTS`
+/// (comma-separated UUIDs). Unset/empty = none.
+fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(raw) = std::env::var("CONDUIT_MQTT_ROBOTS") else {
+        return Ok(Vec::new());
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            Uuid::parse_str(s).map_err(|e| {
+                Box::<dyn std::error::Error + Send + Sync>::from(format!(
+                    "CONDUIT_MQTT_ROBOTS `{s}`: {e}"
+                ))
+            })
+        })
+        .collect()
+}
+
+/// Start the embedded conduit broker (if configured) and register each conduit
+/// MQTT robot as a [`RobotSession`], the same seam the stub robots use — so the
+/// scheduler allocates to it and the tick folds in its reports, the conduit
+/// fidelity round trip now cross-process over a real broker (ADR-053). A no-op
+/// when `CONDUIT_MQTT_LISTEN` is unset (default: only the in-process stubs).
+fn wire_conduit_robots(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(broker_port) = start_conduit_broker()? else {
+        return Ok(());
+    };
+    for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
+        let adapter =
+            MqttConduitAdapter::connect("127.0.0.1".to_owned(), broker_port, robot_id, nav_caps())
+                .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
+        let session = RobotSession::new(Box::new(adapter))
+            .with_serial_number(format!("CONDUIT-{:02}", i + 1));
+        runtime.register_robot(session);
+        println!(
+            "conduit robot {robot_id} (CONDUIT-{:02}) connected via broker 127.0.0.1:{broker_port}",
+            i + 1
+        );
+    }
+    Ok(())
 }
 
 /// Load the world IR when `WORLD_IR_PATH` is set. A set-but-broken path is a
@@ -433,8 +550,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .and_then(|m| m.navigation.route_nodes.get(i))
             .map(|n| (n.position.x, n.position.y, n.position.theta))
     };
-    for i in 0..2u64 {
-        #[allow(clippy::cast_possible_truncation)] // i ∈ {0, 1}
+    // Simulated stub robots (default 2). A deployment driving only conduit MQTT
+    // robots sets `FLEET_STUB_ROBOTS=0` so the real out-of-process robots are the
+    // whole fleet rather than competing with simulated ones for dispatches.
+    let stub_robots: u64 = std::env::var("FLEET_STUB_ROBOTS")
+        .ok()
+        .map_or(Ok(2), |v| v.parse())
+        .map_err(|e| format!("FLEET_STUB_ROBOTS: {e}"))?;
+    for i in 0..stub_robots {
+        #[allow(clippy::cast_possible_truncation)] // small robot count
         let idx = i as usize;
         let mut config = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1 + i);
         if let Some((x, y, theta)) = start_pose(idx) {
@@ -454,6 +578,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);
     }
+
+    // conduit MQTT robots (ADR-053, TASK-067 slice B): out-of-process robots that
+    // reach us through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names
+    // a broker to embed — the stub robots above stay the default demo fleet.
+    wire_conduit_robots(&mut runtime)?;
 
     // Order intake (TASK-066 ①): the gRPC `OrderService` pushes here and the
     // tick takes them in. Always wired — an upstream that cannot reach us is

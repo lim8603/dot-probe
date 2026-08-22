@@ -6,6 +6,13 @@ license.workspace = true
 repository.workspace = true
 description = "conduit — Probe's native, full-fidelity robot interface adapter (ADR-052). gRPC L0 sibling of the VDA5050 adapter."
 
+# A real out-of-process conduit robot (ADR-053, TASK-067 slice B) — connects to
+# the fleet's MQTT broker and drives the fidelity round trip from a separate OS
+# process, the counterpart to the fleet's `MqttConduitAdapter`.
+[[bin]]
+name = "conduit-robot"
+path = "src/bin/conduit-robot.rs"
+
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
 uuid = { workspace = true }

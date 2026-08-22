@@ -681,6 +681,9 @@ pub struct MqttConduitRobot {
     /// When set, the robot rejects every dispatch with this reason instead of
     /// accepting — the tracer hook that exercises the reject path over MQTT.
     reject_reason: Option<String>,
+    /// Pose the robot reports as its initial idle state on connect, so the fleet
+    /// sees it as a localized, available robot before any task arrives.
+    start_pose: (f64, f64, f64),
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
 }
@@ -693,6 +696,7 @@ impl MqttConduitRobot {
         Self {
             robot_id,
             reject_reason: None,
+            start_pose: (0.0, 0.0, 0.0),
             dispatch_seen,
             dispatch_rx,
         }
@@ -703,6 +707,16 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn rejecting(mut self, reason: impl Into<String>) -> Self {
         self.reject_reason = Some(reason.into());
+        self
+    }
+
+    /// Set the pose this robot reports as its initial idle state. The fleet only
+    /// schedules a robot it has heard from, so a conduit robot has to report where
+    /// it is on connect (matching a world node keeps the first route plannable);
+    /// otherwise it stays unheard and the scheduler never allocates it a task.
+    #[must_use]
+    pub fn at_pose(mut self, x: f64, y: f64, theta: f64) -> Self {
+        self.start_pose = (x, y, theta);
         self
     }
 
@@ -776,11 +790,61 @@ impl MqttConduitRobot {
         }
 
         let robot_id = self.robot_id;
+
+        // Report an initial idle state so the fleet registers this robot as
+        // present, localized and available (`from_pb_state` maps an empty
+        // `executing_task` to a localized idle report). The scheduler only
+        // allocates to robots it has heard from, so without this the robot would
+        // sit unheard and never be given a task.
+        let (sx, sy, stheta) = self.start_pose;
+        let initial = pb::RobotState {
+            robot_id: robot_id.to_string(),
+            x: sx,
+            y: sy,
+            theta: stheta,
+            ..Default::default()
+        };
+        // Retained: the robot may connect before the fleet's adapter subscribes
+        // (either can start first), and state is last-known — a new subscriber
+        // must get the latest report, not miss it. Non-retained here would lose
+        // the initial idle report to whichever side subscribes second, leaving
+        // the robot unheard and unschedulable.
+        let _ = client
+            .publish(
+                &state_topic,
+                QoS::AtLeastOnce,
+                true,
+                initial.encode_to_vec(),
+            )
+            .await;
+
         let reject_reason = self.reject_reason;
         let dispatch_seen = self.dispatch_seen;
         tokio::spawn(async move {
             loop {
                 match eventloop.poll().await {
+                    Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                        // (Re)connected. A fresh broker (the fleet just restarted)
+                        // has neither our command subscription nor our retained
+                        // state, so re-subscribe and re-announce. We re-announce as
+                        // idle: this minimal robot does not actually drive a task, so
+                        // on rejoining a fleet — including one that restarted under
+                        // it — it presents ready and is taskable again, which is the
+                        // "robots stay on, restart the fleet, same result" property.
+                        // A driving robot would instead re-announce its true
+                        // executing state and the fleet would reconcile the binding
+                        // from persistence (ADR-051 D2 / TASK-170). On the very first
+                        // connect this repeats the pre-subscribe above, harmlessly.
+                        let _ = client.subscribe(&cmd_topic, QoS::AtLeastOnce).await;
+                        let _ = client
+                            .publish(
+                                &state_topic,
+                                QoS::AtLeastOnce,
+                                true,
+                                initial.encode_to_vec(),
+                            )
+                            .await;
+                    }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == cmd_topic => {
                         let Ok(req) = pb::DispatchRequest::decode(p.payload.as_ref()) else {
                             continue;
@@ -792,7 +856,8 @@ impl MqttConduitRobot {
                         let _ = dispatch_seen.send(Some(req));
 
                         // Ack the dispatch on the ack topic — the accept/reject
-                        // reply that carries back the robot's verdict.
+                        // reply that carries back the robot's verdict. Not retained:
+                        // an ack is a one-time reply to one dispatch, not state.
                         let ack = pb::DispatchAck {
                             accepted: reject_reason.is_none(),
                             reason: reject_reason.clone().unwrap_or_default(),
@@ -803,10 +868,15 @@ impl MqttConduitRobot {
                             .await;
 
                         // On accept, the robot takes the task and reports it as
-                        // executing; a rejected task is never taken up.
+                        // executing; a rejected task is never taken up. The pose
+                        // carries through so the robot does not appear to jump to
+                        // the origin.
                         if reject_reason.is_none() {
                             let report = pb::RobotState {
                                 robot_id: robot_id.to_string(),
+                                x: sx,
+                                y: sy,
+                                theta: stheta,
                                 executing_task: task_id,
                                 ..Default::default()
                             };
@@ -814,14 +884,20 @@ impl MqttConduitRobot {
                                 .publish(
                                     &state_topic,
                                     QoS::AtLeastOnce,
-                                    false,
+                                    true,
                                     report.encode_to_vec(),
                                 )
                                 .await;
                         }
                     }
                     Ok(_) => {}
-                    Err(_) => break, // broker gone
+                    Err(_) => {
+                        // Broker gone — most likely the fleet restarting. Do not
+                        // exit: rumqttc reconnects on the next poll, and the ConnAck
+                        // arm re-announces us. Pause briefly to avoid a busy spin
+                        // while the broker is down.
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    }
                 }
             }
         });
