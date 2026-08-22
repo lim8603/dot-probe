@@ -26,6 +26,7 @@ message DispatchRequest {
   string mission_id = 3;           // uuid — the mission this task belongs to; VDA5050 has no place for it
   string mission_source = 4;       // verbatim mission JSON — full fidelity a flat Order cannot carry
   repeated string depends_on = 5;  // uuids — the task's DAG dependencies; VDA5050's linear sequence cannot express fan-in/out
+  string external_id = 6;          // upstream order identity (MES/WMS/console); VDA5050 collapses the order wrapper (orderId = task id)
 }
 
 message DispatchAck {

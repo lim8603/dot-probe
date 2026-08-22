@@ -307,6 +307,18 @@ impl OrderManager {
         self.record_mut(order_id)?.order.cancel(kind)
     }
 
+    /// The upstream external id of the order a mission belongs to, if the fleet
+    /// still holds that order. This is the order-wrapper identity a conduit
+    /// dispatch carries (ADR-052 §4) — the last ✗ of the ADR-051 §D2 table — so a
+    /// task can be tagged with the upstream order it ultimately serves.
+    #[must_use]
+    pub fn external_id_for_mission(&self, mission_id: MissionId) -> Option<&str> {
+        self.records
+            .iter()
+            .find(|r| r.missions.contains(&mission_id))
+            .map(|r| r.external_id.as_str())
+    }
+
     /// The live orders whose exposure deadline has passed at `now_ms` (TASK-066
     /// ③-a), each as `(order_id, external_id, missions)` — the trio the caller
     /// needs to expire the order, interrupt its robots, and report upstream.
@@ -795,7 +807,7 @@ mod tests {
     // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
 
     /// 기한이 없는 주문은 아무리 시간이 흘러도 overdue 로 안 잡힌다 — 대부분의 주문이
-    /// 여기다(제한 없는 payload_type).
+    /// 여기다(제한 없는 `payload_type`).
     #[test]
     fn an_order_without_a_deadline_is_never_overdue() {
         let mut manager = OrderManager::new();

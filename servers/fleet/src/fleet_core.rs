@@ -2710,6 +2710,12 @@ impl FleetCore {
                     if !source.is_null() {
                         spec = spec.with_mission_source(source.clone());
                     }
+                    // Tag the dispatch with the upstream order it serves (ADR-052
+                    // §4, the last ✗ of ADR-051 §D2): VDA5050 collapses the order
+                    // wrapper, a conduit dispatch carries it.
+                    if let Some(external_id) = self.orders.external_id_for_mission(mission.id()) {
+                        spec = spec.with_external_id(external_id);
+                    }
                     spec
                 });
             }

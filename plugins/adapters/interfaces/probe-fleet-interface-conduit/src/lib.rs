@@ -131,7 +131,8 @@ impl ConduitAdapter {
 ///
 /// This carries the full mission fidelity a flat VDA5050 Order cannot (ADR-052
 /// §4): the mission grouping, the DAG dependencies (fan-in/out that VDA5050's
-/// linear sequence drops), and the verbatim mission source. It is the
+/// linear sequence drops), the verbatim mission source, and the upstream order's
+/// external id (the order-wrapper identity VDA5050 collapses). It is the
 /// transport-neutral half of the contract — the same message rides gRPC or MQTT
 /// (ADR-052 §D6), so both transports build it here.
 fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
@@ -145,6 +146,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
             .map(ToString::to_string)
             .unwrap_or_default(),
         depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
+        external_id: task.external_id.clone().unwrap_or_default(),
     }
 }
 
@@ -858,7 +860,9 @@ mod tracer {
         let source = serde_json::json!({"mission": "verbatim", "steps": 2});
         let mut task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
         task.depends_on = vec![dep_a, dep_b];
-        task = task.with_mission_source(source.clone());
+        task = task
+            .with_mission_source(source.clone())
+            .with_external_id("MES-4711");
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
         let got = boot.block_on(async {
@@ -884,6 +888,10 @@ mod tracer {
             serde_json::from_str::<serde_json::Value>(&got.mission_source).unwrap(),
             source,
             "the verbatim mission source"
+        );
+        assert_eq!(
+            got.external_id, "MES-4711",
+            "the upstream order identity — VDA5050 collapses the order wrapper"
         );
     }
 }
@@ -1051,7 +1059,9 @@ mod mqtt_tracer {
         let source = serde_json::json!({"mission": "verbatim", "steps": 2});
         let mut task = TaskSpec::new(Uuid::new_v4(), "navigate").with_mission(mission_id);
         task.depends_on = vec![dep_a, dep_b];
-        task = task.with_mission_source(source.clone());
+        task = task
+            .with_mission_source(source.clone())
+            .with_external_id("MES-4711");
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
         let got = boot.block_on(async {
@@ -1077,6 +1087,10 @@ mod mqtt_tracer {
             serde_json::from_str::<serde_json::Value>(&got.mission_source).unwrap(),
             source,
             "the verbatim mission source"
+        );
+        assert_eq!(
+            got.external_id, "MES-4711",
+            "the upstream order identity — VDA5050 collapses the order wrapper"
         );
     }
 

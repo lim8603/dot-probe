@@ -295,6 +295,15 @@ pub struct TaskSpec {
     /// when the dispatch carries no mission source; a VDA5050 adapter drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_source: Option<serde_json::Value>,
+    /// The upstream order's external identity — the id the MES/WMS (or console)
+    /// gave the order this task ultimately serves (ADR-052 §4, the last ✗ of the
+    /// ADR-051 §D2 asymmetry table). VDA5050 collapses the order wrapper (its
+    /// `orderId` is the task's own id), losing the upstream identity; a conduit
+    /// dispatch carries it, so a full-fidelity robot or a partner system can
+    /// correlate its work back to the originating order. `None` when unknown or
+    /// when the producer does not set it; a VDA5050 adapter drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -311,6 +320,7 @@ impl TaskSpec {
             mission_id: None,
             depends_on: Vec::new(),
             mission_source: None,
+            external_id: None,
             parameters: HashMap::new(),
         }
     }
@@ -328,6 +338,15 @@ impl TaskSpec {
     #[must_use]
     pub fn with_mission_source(mut self, source: serde_json::Value) -> Self {
         self.mission_source = Some(source);
+        self
+    }
+
+    /// Attach the upstream order's external id — the order-wrapper identity a
+    /// conduit dispatch carries and a VDA5050 one collapses (ADR-052 §4, ADR-051
+    /// §D2).
+    #[must_use]
+    pub fn with_external_id(mut self, external_id: impl Into<String>) -> Self {
+        self.external_id = Some(external_id.into());
         self
     }
 
