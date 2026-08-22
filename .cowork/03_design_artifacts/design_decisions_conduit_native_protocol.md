@@ -160,7 +160,8 @@ flowchart LR
 ### Phase 2 (진행 중, #162)
 - ✅ **매처 게이트 실효 (dag_execution)** — 착수 실사가 밝힌 것: 매처(`RobotView::can_perform`)는 **이미 `required_capabilities` 를 강제**한다. 없던 건 conduit-tier 캡의 배선. **구조가 요구를 선언한다** — `TaskDag::new` 가 비선형(fan-in/out)이면 전 task 에 `dag_execution` 자동 스탬프 → VDA5050 로봇(천장이 제외) 자동 거절 · conduit 로봇 수용. 실 미션은 전부 선형(`plan_missions`)이라 잠재적. `tests/dag_gate.rs`. **= §6.2 "안 깨뜨린다, 그냥 안 제공"을 실효로.**
 - ✅ **`recovery_policy_for` 배선 (로봇별 recovery 실효)** — Phase 0 계약조각이 실 저장 경로(`save_now`)에서 호출된다. §6.1 "매처가 로봇마다 자동으로 가른다"를 영속에 실현: full_fidelity 채널 로봇의 바인딩은 스냅샷에서 제외(재시작 후 로봇 재보고로 `reconcile_binding` 자가복구 — ADR-039 와 같은 "낡은 사본 금지"). 오더·미션 DAG 는 전량 영속. VDA5050-tier 로봇 바인딩만 저장.
-- **잔여**: **프로덕션 전송 확정**(A vs B — ⛔ 현장 토폴로지 사실 필요) · 포트 `dispatch` 확장(잎→미션/DAG, conduit 미션 맥락 전선 탑재) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
+- ✅ **포트 `dispatch` 확장 (미션 그룹핑)** — §4 "진짜 설계 몫". `TaskSpec.mission_id: Option<Uuid>`(가법·semver 안전) + `with_mission`, `pending_task_spec` 이 미션 루프서 채움, conduit dispatch 가 전선 탑재(VDA5050 매퍼는 안 읽음=천장). 크레이트 tracer 로 미션 그룹핑 왕복 실증.
+- **잔여**: **프로덕션 전송 확정**(A vs B — ⛔ 현장 토폴로지 사실 필요) · 포트 dispatch **추가 확장**(mission source verbatim·DAG 의존 전선 — proto 자리 보유) · MQTT 배선(B2) · 실 3프로세스(TASK-067) · adapter I/O 전용 스레드 · 공개 스키마 배포 형태·파트너 노출.
 
 > **착수 게이트:** Phase 0~1 범위 Master **승인 완료(#004)**. 코드 착수는 별도 `go` 에서. TASK 편성(신설 vs TASK-170 확장)은 착수 시 확정.
 

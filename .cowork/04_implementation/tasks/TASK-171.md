@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 + `recovery_policy_for` 배선) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 2 + 비선형 DAG→`dag_execution` 매처 거절 + **full_fidelity 로봇 바인딩은 영속서 제외(자가복구)**. 잔여 Phase 2 = 전송 확정(블록)·port dispatch 확장·MQTT B2·실3프로세스 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 · `recovery_policy_for` 배선 · 포트 dispatch 확장) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 3 + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + **dispatch 가 미션 그룹핑 전선 탑재**. 잔여 Phase 2 = 전송 확정(블록)·mission source/DAG 전선·MQTT B2·실3프로세스·adapter I/O 스레드 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -101,3 +101,22 @@ Phase 0 의 `recovery_policy_for` 계약조각이 **실 저장 경로에서 호�
 
 **잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기) · 포트 `dispatch` 확장(잎→미션/DAG, conduit
 미션 맥락 전선 탑재) · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
+
+---
+
+## Phase 2 (3) — 포트 `dispatch` 확장 (미션 그룹핑 전선 탑재) (#162)
+
+설계노트 §4 의 "진짜 설계 몫": 전송 교체는 쉬운 절반, **포트 경계가 잎 태스크 1개만 넘기는 것**이 어려운 절반.
+conduit 이 미션 충실도를 실으려면 포트가 넘기는 것을 넓혀야 한다.
+
+- `TaskSpec` 에 **`mission_id: Option<Uuid>`** 추가(가법·serde default·ADR-019 semver 안전) + `with_mission` 빌더.
+  VDA5050 Order 는 flat(1 order=1 task, 미션 그룹핑 자리 없음, ADR-051 §D2) — conduit dispatch 는 이를 싣는다.
+- **채우는 자리** = `pending_task_spec`(미션 루프 안이라 `mission.id()` 가시) → `task.to_task_spec().with_mission(...)`.
+  Task 자신은 미션을 모른다(미션이 DAG 를 소유). charge 태스크는 미션 없음(None).
+- conduit `dispatch` 가 `task.mission_id` 를 proto 로 전송(이전엔 빈 문자열). `ConduitRobotServer` 가 수신 미션을 `mission_receiver` 로 노출.
+- vda5050 매퍼는 `mission_id` 를 **안 읽는다** — 그게 천장(버그 아님).
+- 테스트: conduit dispatch 가 미션 그룹핑을 전선으로 왕복(loopback 로봇 수신 확인).
+
+검증 port 33 · conduit **3**(왕복+미션+복구) · fleet lib 190 · serve green · workspace green · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔사실대기) · **mission source(verbatim JSON)·DAG 의존 전선**(포트가 더 넓혀야 — proto 자리 보유) · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.
