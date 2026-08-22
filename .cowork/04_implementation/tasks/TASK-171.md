@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 실효) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 2 + **비선형 DAG → `dag_execution` 자동 스탬프 → 매처가 VDA5050 로봇 거절**. 잔여 Phase 2 = 전송 확정(블록)·port dispatch 확장·매처 나머지·MQTT B2·실3프로세스 |
+| 상태 | **Phase 1 + Phase 2(매처 게이트 실효 + `recovery_policy_for` 배선) 착지 (#162)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer 2 + 비선형 DAG→`dag_execution` 매처 거절 + **full_fidelity 로봇 바인딩은 영속서 제외(자가복구)**. 잔여 Phase 2 = 전송 확정(블록)·port dispatch 확장·MQTT B2·실3프로세스 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -83,3 +83,21 @@ sequenceDiagram
 **잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B 확정(⛔ 현장 토폴로지 사실 대기) · 포트 `dispatch` 확장(잎→미션/DAG,
 conduit 미션 맥락 전선 탑재) · 매처 게이트 나머지(full_fidelity_state 로 recovery 파생 실효 = `recovery_policy_for` 배선) ·
 MQTT B2 · 실3프로세스(TASK-067).
+
+---
+
+## Phase 2 (2) — `recovery_policy_for` 배선 (로봇별 recovery 실효) (#162)
+
+Phase 0 의 `recovery_policy_for` 계약조각이 **실 저장 경로에서 호출**된다. ADR-052 §6.1 *"매처가 로봇마다 자동으로
+가른다"* 를 영속에 실현: `save_now(inputs)` 이 로봇별 능력에서 정책을 파생해, **full_fidelity 채널 로봇의 바인딩은
+스냅샷에서 제외**한다 — 재시작 후 로봇이 executing_task 를 재보고해 `reconcile_binding` 으로 자가복구(S1/S2·conduit_recovery)
+하므로, 영속하면 더 낡은 사본이 된다(기준정보를 안 영속하는 ADR-039 와 같은 논리). **오더·미션 DAG 는 전량 영속**
+(로봇 보고는 *어느* 로봇인지만 복구, 그래프는 아님). VDA5050-tier 로봇 바인딩은 그대로 영속(대조 = 기존 rebuild 테스트, nav-only).
+
+- `save_now(&mut self, inputs)` 이 `recovery_policy_for(caps)==UpstreamResubmit` 로봇 ids 를 모아 `task_robot`/`mission_robot` 에서 `retain` 제외.
+- 테스트: full_fidelity 로봇 바인딩 **미영속** + 오더·미션 영속 유지. 기존 FleetPersist rebuild(nav-only) 테스트 무영향.
+
+검증 fleet lib **190**(+1) · serve 11 스위트 green · clippy/fmt 0.
+
+**잔여 Phase 2 (별도 `go`)**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기) · 포트 `dispatch` 확장(잎→미션/DAG, conduit
+미션 맥락 전선 탑재) · MQTT B2 · 실3프로세스(TASK-067) · adapter I/O 전용 스레드.

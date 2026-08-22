@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0 + Phase 1 tracer + **Phase 2 매처 게이트 실효**(dag_execution) 착지, ADR-052 Accepted) |
+| 마지막 갱신일 | 2026-08-22 (#162 — conduit Phase 0+1 + Phase 2(매처 게이트 실효 + `recovery_policy_for` 배선) 착지, ADR-052 Accepted · pre-existing red 3건 해소) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-08-22_001.md (#162) · 직전 = session_2026-08-21_004.md (#161) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -67,7 +67,10 @@
   검증 conduit 1·fleet serve 230+conduit_recovery 1·clippy/fmt 0.
   **이어서 Phase 2 — 매처 게이트 실효(Master 선택)**: 실사=매처(`can_perform`)는 **이미 `required_capabilities` 강제**, 없던 건 conduit-tier 캡 배선. **구조가 요구를 선언** — `TaskDag::new` 가
   비선형(fan-in/out) DAG 에 `dag_execution` 자동 스탬프 → 기존 매처가 **VDA5050 로봇 거절**(천장이 문다)·conduit 로봇 수용. `TaskView` 가 required_capabilities 실어 배선 0. 실 미션은
-  전부 선형(`plan_missions`)이라 잠재적. `tests/dag_gate.rs` = §6.2 '안 깨뜨린다, 그냥 안 제공' 실효 증명. 검증 fleet lib **189**(+2)·dag_gate 1·clippy/fmt 0.
+  전부 선형(`plan_missions`)이라 잠재적. `tests/dag_gate.rs` = §6.2 '안 깨뜨린다, 그냥 안 제공' 실효 증명. 검증 fleet lib 189·dag_gate 1.
+  **이어서 `recovery_policy_for` 배선(로봇별 recovery 실효)**: Phase 0 계약조각을 실 저장 경로(`save_now`)에서 호출 — §6.1 '매처가 로봇마다 자동으로 가른다'를 영속에 실현. **full_fidelity 채널 로봇 바인딩은
+  스냅샷서 제외**(재시작 후 로봇 재보고로 `reconcile_binding` 자가복구 = ADR-039 낡은사본 금지 논리). 오더·미션 DAG 전량 영속(로봇 보고는 *어느* 로봇인지만 복구). VDA5050-tier 바인딩만 저장. 검증 fleet lib **190**(+1)·serve green·clippy/fmt 0.
+  **잔여 Phase 2 = 별도 `go`**: 프로덕션 전송 A/B(⛔사실대기)·port dispatch 확장(미션 맥락 전선)·MQTT B2·실3프로세스 TASK-067·adapter I/O 전용 스레드. 또 **pre-existing red 3건 해소**(#159 마이그 0037 가드 미갱신: MIGRATION_COUNT 37·openapi 재생성·conduit 인벤토리 등록 → workspace 전건 green).
   **다음 Phase 2 잔여 = 별도 `go`**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기)·port dispatch 확장(미션 맥락 전선)·`recovery_policy_for` 배선(로봇별 recovery 실효)·MQTT B2·실3프로세스 TASK-067.
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
 - **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
