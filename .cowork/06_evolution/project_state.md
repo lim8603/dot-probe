@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#164 — **TASK-067 슬라이스 A+B Done**. A: Fleet+Solution+order-sim 3 실 프로세스 mTLS+실DB 주문 왕복(`run-local-stack.ps1`). B(ADR-053): conduit `MqttConduitAdapter` 를 fleet-serve 에 배선(임베디드 rumqttd) + 신규 `conduit-robot` 실 아웃오브프로세스 로봇 MQTT **작업 할당 왕복** + **Fleet 재시작 → 동일 결과** 실증(로봇 끈질긴 재연결). ⚠ Master 어휘: "배차"❌→"작업 할당") |
+| 마지막 갱신일 | 2026-08-22 (#165 — **TASK-170 S3b durable 어댑터 Done**. Master 결정 = SQLite. `SqlitePersist`(`persist-sqlite` feature·WAL·단일-행 JSON blob) 를 `PersistPort` 뒤에 drop-in + `wire_persistence` 로 serve-bin startup(`FLEET_PERSIST_PATH`)에 `restore()` 배선. fleet lib 순수성 유지(rusqlite optional·기본 DB 의존 0). 실 바이너리 store 왕복 실행 검증. ⚠ 실 오더 왕복 복구는 S5/TASK-067 게이트) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-22_003.md (#164) · 직전 = session_2026-08-22_002.md (#163) |
+| 참조 세션 로그 | session_2026-08-22_004.md (#165) · 직전 = session_2026-08-22_003.md (#164) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,17 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #164 (2026-08-22) — TASK-067 슬라이스 A + B (Master 결정 A→B, 한 세션).** conduit Phase 2 코어(#163) 마감 후 유일 잔여.
+- **현재: #165 (2026-08-22) — TASK-170 S3b durable 어댑터 (Master 결정 = SQLite).** ADR-051 잔여 3중 B2·TASK-067 에 안 막히는 슬라이스.
+  **인메모리 스텁만 있던 `PersistPort` 뒤에 실 재시작을 견디는 store 배선.** Master AskUserQuestion = **SQLite**(파일 JSON·Redis 대비). `SqlitePersist`(`persist-sqlite`
+  feature·`serve` 가 활성화·rusqlite `bundled`·`probe-maintenance-sqlite` 선례) = 스냅샷 전체를 **단일-행 테이블 JSON blob**(정규화 안 함: fleet 은 통째로 원자
+  재적재하고 슬라이스 질의 안 함)·**WAL 모드**(반쯤 쓰인 스냅샷 안 읽힘=크래시 일관성). **fleet lib 순수성 유지** — rusqlite optional+feature-gate 라 기본 lib 은 DB 의존 0
+  으로 빌드(어댑터는 서버 크레이트 안 feature-gate: `PersistPort` 가 `ports/` 아닌 fleet 서버 안이라 별도 크레이트는 역의존 = 회피). 직렬화 배선 = `OrderRecord`+`FleetPersistSnapshot`
+  serde 파생(`Order`·`Mission`·모든 id 는 이미 serde)·`#[serde(default)]` 하위호환. serve 배선 = `FleetRuntime::set_persistence`/`restore` pass-through +
+  `wire_persistence`(`FLEET_PERSIST_PATH` 있으면 `FleetPersist`+`SqlitePersist`, 없으면 기본 `UpstreamResubmit` stateless) 를 order intake 전에 호출. **실 바이너리 실행 검증**
+  (verify-by-running): fleet-serve #1 store 생성 → #2 동일 파일 재개 → 배너 왕복 · 무경로 = stateless 배너. clippy `too_many_lines` → `wire_stub_robots` 추출(#164 `wire_conduit_robots` 선례).
+  ⚠ **실 오더 왕복 복구**(process #1 오더 접수 → kill → #2 restored>0)는 gRPC+certs = **S5/TASK-067 게이트**. 검증 persist tracer 2·fleet lib **190**(DB 의존 0)·serve **235**(+2)·clippy/fmt 0.
+  상세 = [ADR-051 §S3b](../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) · [TASK-170 S3b](../04_implementation/tasks/TASK-170.md) · [세션로그 #165](../members/lim8603/workspace/session_logs/session_2026-08-22_004.md).
+- **#164 (2026-08-22) — TASK-067 슬라이스 A + B (Master 결정 A→B, 한 세션).** conduit Phase 2 코어(#163) 마감 후 유일 잔여.
   **〔슬라이스 B (ADR-053) — conduit MQTT 로봇 실배선〕** Master 결정: 브로커 배치 = **Fleet 내장(rumqttd)**. `rumqttd`+`probe-fleet-interface-conduit` 를 fleet `serve` 정규 dep 승격(그동안 dev-dep)
   → `start_conduit_broker`(임베디드 rumqttd 전용 스레드)+`wire_conduit_robots`(`CONDUIT_MQTT_ROBOTS` 각각 `MqttConduitAdapter`→`RobotSession` 등록, StubAdapter seam) + `FLEET_STUB_ROBOTS`(0=순수 conduit).
   **신규 `conduit-robot` bin** = 실 아웃오브프로세스 로봇(`MqttConduitRobot`). **실증**: 로봇→(임베디드 브로커)→fleet **작업 할당 왕복**(cmd/ack/state 3토픽·mission fidelity 전달) · **Fleet 재시작 → 동일 결과**
@@ -200,7 +210,7 @@ client `generated.ts` 재생성(tsc -b green). ③ **plugin 인벤토리 tripwir
 | | 무엇 | 준비 상태 |
 |---|---|---|
 | ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
-| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160)** — ADR-051 + **S0~S4 관통**(tracer→배선→복구정책·`PersistPort` seam+스텁). 정정된 모델: 복원 단위=미션 · 로봇은 VDA5050 투영(실행 코어)만 든다 · 완전 충실도=FleetPersist(∵표현력 부족). 다음 = **S3 미션 재구성**(로봇 보고에 진행도) · **S3b durable 어댑터**+serve-bin restore · S5 실3프로세스. Accepted = durable+실증 후 |
+| **B** | **TASK-170** — Fleet 재시작 복구 | 🔄 **In Progress (#160·#165)** — ADR-051 + **S0~S4 관통** + **S3b durable 어댑터 Done(#165, SQLite+WAL·serve-bin restore 배선·실 바이너리 store 왕복 검증)**. 정정된 모델: 복원 단위=미션 · 로봇은 VDA5050 투영(실행 코어)만 든다 · 완전 충실도=FleetPersist(∵표현력 부족). 잔여 = **S3 미션 재구성**(로봇 보고에 진행도 · **B2 게이트**) · **S5 실3프로세스에서 실 오더 왕복 복구**(TASK-067 게이트). Accepted = S3+실증 후 |
 | **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
 | **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
 

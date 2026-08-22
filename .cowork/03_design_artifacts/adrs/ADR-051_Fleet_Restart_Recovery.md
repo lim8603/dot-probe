@@ -17,8 +17,11 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 실매핑**(왕복 성립: 배차가 `order_id=task_id.to_string()`). **S3+S4 착지(#160)**: `RecoveryPolicy` +
 `PersistPort` seam + `InMemoryPersist` 스텁 + `restore`/`save_now` 배선. ⚠ **Master 가 D2 범위를 정정**(아래 D2)
 — 복원 단위는 **미션**이고 로봇이 미션(과 진행도)을 든다. 단 **표현력 비대칭**((미션+태스크) ⊃ VDA5050)이라
-로봇 보고는 **실행 코어만** 되살리고 **완전 충실도는 FleetPersist(D1)**가 든다. **Accepted 승격** = durable
-어댑터(S3b) + 미션 재구성(S3) + 실 3프로세스 실증(B2/TASK-067) 후.
+로봇 보고는 **실행 코어만** 되살리고 **완전 충실도는 FleetPersist(D1)**가 든다. **S3b 착지(#165)**: durable 어댑터 =
+`SqlitePersist`(Master 결정 = SQLite · `persist-sqlite` feature · WAL · 단일-행 JSON blob) 를 `PersistPort` 뒤에
+drop-in + `wire_persistence` 로 serve-bin startup(`FLEET_PERSIST_PATH`) 에 `restore()` 배선. fleet lib 순수성 유지
+(rusqlite optional·기본 빌드 DB 의존 0). 실 바이너리 store 왕복 실행 검증. **Accepted 승격 잔여** = 미션 재구성(S3·B2
+게이트) + 실 3프로세스에서 실 오더 왕복 복구 실증(TASK-067 게이트).
 
 ## 날짜
 2026-08-21
@@ -141,7 +144,7 @@ fold → 재등록 시 `task_robot` 재구성 → StubAdapter 로 구동하는 �
   얹힌다. 교통 상태·charge 복구는 이 ADR 이 안 다뤄 런타임 재구축에 남는다(별도 이월).
 
 ### 범위 밖 (후속 — TASK-170 슬라이스)
-- 큐 오더 최소 영속(`FleetPersist`)의 durable 기반(WAL/SQLite/Redis)과 크래시 일관성.
+- ~~큐 오더 최소 영속(`FleetPersist`)의 durable 기반(WAL/SQLite/Redis)과 크래시 일관성.~~ **S3b 착지(#165)** — SQLite+WAL.
 - 정책 토글의 관제 화면·기본값 확정.
 - 실 vda5050 어댑터에서 실행 id 왕복 실효(B2) · 실 3프로세스 재시작 실기동(TASK-067).
 - 교통 상태/`charge_assignments`/`SimClock` 재시작 의미.

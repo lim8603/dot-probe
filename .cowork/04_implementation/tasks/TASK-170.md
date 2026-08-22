@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress** — ADR-051 + S0·S1·S2·S3·S4 (#160) · 잔여 = S3b durable 어댑터 · S5 실3프로세스 |
+| 상태 | **In Progress** — ADR-051 + S0·S1·S2·S3·S4 (#160) + **S3b durable 어댑터 (#165)** · 잔여 = S3 미션 재구성(B2 게이트) · S5 실3프로세스(TASK-067 게이트) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -58,9 +58,20 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   InitFleet/SyncFleet 로 돌아옴) + `FleetCore::with_persistence`/`restore`(startup)/`save_now`(매 틱 끝) +
   `InMemoryPersist` 스텁(`Arc<Mutex>` 공유, 프로세스 내 rebuild 는 견디나 실 재시작은 아님). 테스트 = ledger
   round-trip(오더·미션·바인딩 복구) + UpstreamResubmit 무저장. 검증 fleet lib **185**·serve **228**·clippy/fmt/workspace 0.
-- [ ] **S3b — durable 어댑터.** 실 재시작을 견디는 store(file/SQLite/Redis) 를 `PersistPort` 뒤에 drop-in. 스텁은
-  프로세스와 함께 죽으므로 실 복구는 이게 있어야 성립. + `restore()` 를 serve-bin startup 에 배선. ⚠ **UpstreamResubmit
-  에서 진행 중 오더는 설계상 fleet-복구 불가**(로봇이 물리 작업 완료·상위가 큐만 재발행) — 갭 아니라 결정.
+- [x] **S3b — durable 어댑터 (#165).** Master 결정(#165 AskUserQuestion) = **SQLite**. `SqlitePersist`(`persist-sqlite`
+  feature·`serve` 가 활성화) 를 `PersistPort` 뒤에 drop-in — 스냅샷 전체를 단일-행 테이블 JSON blob 으로(정규화 안 함:
+  fleet 은 통째로 원자 재적재하고 슬라이스 질의 안 함 → 행-당-오더는 필드 늘 때마다 마이그레이션만 부름), **WAL 모드**로
+  크래시 일관성(반쯤 쓰인 스냅샷 안 읽힘). rusqlite `bundled`(시스템 libsqlite3 불요) — `probe-maintenance-sqlite` 선례.
+  ⚠ **fleet lib 순수성 유지**: rusqlite optional + feature-gate → 기본 lib 은 DB 의존 0 으로 빌드(어댑터는 서버 크레이트 안
+  feature-gate, 별도 크레이트 아님 = `PersistPort` 가 `ports/` 아닌 fleet 서버 안이라 역의존 회피). 직렬화 배선: `OrderRecord`
+  +`FleetPersistSnapshot` 에 serde 파생(나머지 — `Order`·`Mission`·모든 id — 이미 serde). `#[serde(default)]` 로 옛 원장 하위호환.
+  serve 배선: `FleetRuntime::set_persistence`/`restore` pass-through + `wire_persistence`(`FLEET_PERSIST_PATH` 있으면
+  `FleetPersist`+`SqlitePersist`, 없으면 기본 `UpstreamResubmit` stateless) 를 order intake 전에 호출. **실 바이너리 실행
+  검증**(verify-by-running): fleet-serve #1 store 생성 → #2 동일 파일 재개 → 배너 왕복 · 무경로 = stateless 배너.
+  검증 = persist 실파일 왕복 tracer 2 · fleet lib **190**(default, DB 의존 0) · serve **235**(+2) · clippy(serve)/fmt 0.
+  ⚠ **UpstreamResubmit 에서 진행 중 오더는 설계상 fleet-복구 불가**(로봇이 물리 작업 완료·상위가 큐만 재발행) — 갭 아니라 결정.
+  ⚠ **실 오더 왕복 복구**(process #1 오더 접수 → kill → #2 restored>0)는 gRPC+certs 필요 = **S5/TASK-067 게이트** — 이번 슬라이스는
+  어댑터 durability + startup 배선까지.
 - [ ] **S5 — host 재조정 + 실 3프로세스 실기동** (TASK-067 도커 게이트).
 
 ## 이월 / 유의
