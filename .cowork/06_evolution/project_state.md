@@ -75,6 +75,7 @@
   **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (#162, ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G(이음5G)/Wi-Fi·고정 이더넷·**Class B 서브넷 분기**): 연결 방향(로봇→브로커=IP 변동·서브넷·로밍 투명)·VDA5050 선례·rumqttd 내장으로 B. gRPC(A)=MVP/개발/고정로봇 유지.
   **✅ 실 DB 검증 (docker on)** — AI 가 Docker Desktop 직접 기동 → postgres+redis up → `TEST_DATABASE_URL`+`PROBE_REQUIRE_DB=1`: **solution 전 스위트 green**(그동안 0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용 — 방금 고친 0037 포함) · **fleet serve 233**(DB 없을 때 230, 게이트 3건 실행). ⚠ 이월 「DB 왕복·마이그 CI 미확인」 상당수 이걸로 해소.
   **잔여 Phase 2 = 별도 `go`**: **MQTT+protobuf 실배선(B2)**·오더 래퍼 전선(§D2 남은 ✗ 1건)·실3프로세스 TASK-067·adapter I/O 전용 스레드.
+  **✅ 서버 실기동 스모크 (#162 마감)** — solution-serve 실기동 = `DATABASE_URL`+`OTA_PUBLIC_KEY`(64hex Ed25519) 필요 확인(코드 아닌 config). → **TASK-067 = config·오케스트레이션 작업**(한 줄 실행 아님). **B2 착수·TASK-067 = 다음 세션.** Docker·postgres·redis 켜 둠.
   **다음 Phase 2 잔여 = 별도 `go`**: 프로덕션 전송 A/B(⛔ 현장 토폴로지 사실 대기)·port dispatch 확장(미션 맥락 전선)·`recovery_policy_for` 배선(로봇별 recovery 실효)·MQTT B2·실3프로세스 TASK-067.
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [설계노트 §8](../03_design_artifacts/design_decisions_conduit_native_protocol.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
 - **#161 (2026-08-21) — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계 노트 + phased 계획 (탐색·코드 0).**
@@ -106,24 +107,7 @@
   Result 아이콘 = 기한초과 `Schedule`(시계)·고아 `History` 로 톤 겹침 분리. **알람은 범위 밖**(ADR-050 §참조 — 관제 알람 칩 제네릭 렌더).
   검증 = **tsc -b · vitest 214 · eslint · vite build** 그린 · i18n ko/en/zh. ⚠ **E2E 미실행** — auth.setup 이 실 solution 백엔드 로그인 필요(도커
   게이트 = TASK-067). 목은 실 `/state` 계약과 맞추고 칸·줄 assertion 추가. 커밋 1건(`f11b745`, `[skip ci]`). 상세 = [세션로그 #160](../members/lim8603/workspace/session_logs/session_2026-08-21_003.md).
-- **#159 (2026-08-21) — TASK-066 ③(a:deadline+b:알람) + ④(관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시.**
-  **④ 관측 tracer** — 실사가 ④="스트림 재연결"이 아니라 **"플릿 재시작 생존"**임을 드러냈다(오더/미션/로스터 전부 인메모리 →
-  재시작 시 소실 → order-sim `pending` 영영 고아). Master 결정 = **관측 tracer**(지속·재커미션 후속): 플릿이 프로세스당 `fleet-epoch`
-  (UUID)를 `stream_order_status` **응답 헤더**로 흘리고, order-sim 이 재구독마다 epoch 변화 감지 시 pending 을 전부 `Orphaned` 로
-  정리(`Tally.orphaned`, 진행 중과 별개) — 대조가 "이 오더들은 재시작으로 잃음"을 정직히 드러낸다. proto 무변경. fleet lib **223**·order-sim **58** 그린.
-  ⚠ **이월**: ④ 지속(최소 영속+로봇 state 복구 = **ADR 후보**)·재커미션 · 복수 라이브=TASK-060. 아래는 ③.
-  **③-b (B20 첫 실발행자, [ADR-050](../03_design_artifacts/adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 실패·기한 초과가
-  `AlarmRaised` 이벤트로 관제 알람 칩에 뜬다(기한 초과=Danger·실패=Warning, `TaskFailed→Alarm` 선례). **결정: 오더 알람=이산
-  사실→이벤트 · 로봇 fault=상시 조건→`AlarmManager`**(수명이 달라 상시 store 는 로봇 fault 축 B20 의 것 — Master *"관제 자체에서만이니
-  이벤트로 충분"*). fleet lib **222** 그린. 아래는 ③-a.
-  registry 드리프트 정정(② 는 사실 Done, ①로 적혀 있었다) → Master 결정 **③-a 먼저 + D1=기준정보→InitFleet**.
-  **페이로드 기준정보의 최대 노출 시간을 넘긴 운반 주문을 `DeadlineExceeded` 로 종결** — solution `payloads.max_exposure_secs`
-  (마이그 0037) → `PayloadDeadline` InitFleet 인계(TemplateRegistry 선례) → fleet `submit_order` 접수 시각+노출로 스탬프 →
-  `expire_overdue_orders()` 가 `begin_tick` 만료 sweep(`intake_cancellations` 미러 → 종결+미션 취소 인터럽트+상위 보고).
-  전선 = `ORDER_DEADLINE_EXCEEDED`·`HostOrderState`·`OrderProgress`+`Tally.deadline_exceeded`. 판정 = ProbeEvent 조 `OrderFailed`
-  ("deadline exceeded"), 정밀 상태는 fanout·상위 보고(PartiallyCompleted 비대칭). 검증 fleet lib **220**·order-sim **56**·clippy/fmt 0.
-  ⚠ **이월**: DB 왕복+실 3프로세스 InitFleet 전달 → TASK-067(도커 게이트) · 대조 뷰 `deadline_exceeded` 반영 → 프론트 뷰 슬라이스 ·
-  실패 페이로드 위치 → TASK-169 · `OrderFailed→Alarm` → ③-b(B20). 상세 = [세션로그 #159](../members/lim8603/workspace/session_logs/session_2026-08-21_002.md) · [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md).
+- **#159 (원문 = [state_archive.md](state_archive.md) `#162 마무리 하베스트 이관분`, R1 — 최근 3세션 = #162·#161·#160)** — TASK-066 ③(a:deadline+b:알람 ADR-050) + ④(재시작 생존 관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시 → TASK-066 종결·TASK-170 신설.
 - **#158 (원문 = [state_archive.md](state_archive.md) `#161 마무리 하베스트 이관분`, R1 — 최근 3세션 = #161·#160·#159)** — TASK-064 공식 종결 + 상태/메모리 정리(docs·housekeeping·코드 0).
 - **#157 (원문 = [state_archive.md](state_archive.md) `#160 마무리 하베스트 이관분`, R1 — 최근 3세션 = #160·#159·#158)** — TASK-064 ④-d Done → ④ 전부 완성(콘솔 SW 업데이트 주문 다이얼로그 + Fleet `POST /orders` 브리지 · 실 브라우저 E2E 6/6).
 - **#156 (원문 = [state_archive.md](state_archive.md) `#159 마무리 하베스트 이관분`, R1 — 최근 3세션 = #159·#158·#157)** — TASK-064 ④-c-②-a(신호→설치) + ④-c-③(완료 loopback) + ②-b(전송 mTLS) → ④ 백엔드 축 관통. 실사가 두 번 계획 정정(③ 전용 포트→기존 채널 · ②-b loopback 이미 경화).

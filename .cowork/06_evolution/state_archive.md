@@ -2696,3 +2696,28 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   이름 일치/설치시점 검사 → **TASK-150** · `muster_point` → 도래 시. 활성표 TASK-064 행은 **R2 churn 금지**(방금 완료·맥락 영향)로 유지.
   **부수(housekeeping)**: 이전 채팅 트랜스크립트 57세션 삭제(현재+`memory/` 보존) · 자동 메모리 정리(35→34: ms007·map-engine
   트림 · ci-was-red 삭제 — CLAUDE.md CI 정책이 덮음). ⚠ 미푸시 다수(9/1 CI 리셋 전). 상세 = 세션로그 #158(session_2026-08-21_001.md).
+
+---
+
+## #162 마무리 하베스트 이관분 (2026-08-22)
+
+> R1 — #162 마무리 시 project_state·my_state 최근 3세션(#162·#161·#160) 초과분 원문 이관.
+
+- **#159 (2026-08-21) — TASK-066 ③(a:deadline+b:알람) + ④(관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시.**
+  **④ 관측 tracer** — 실사가 ④="스트림 재연결"이 아니라 **"플릿 재시작 생존"**임을 드러냈다(오더/미션/로스터 전부 인메모리 →
+  재시작 시 소실 → order-sim `pending` 영영 고아). Master 결정 = **관측 tracer**(지속·재커미션 후속): 플릿이 프로세스당 `fleet-epoch`
+  (UUID)를 `stream_order_status` **응답 헤더**로 흘리고, order-sim 이 재구독마다 epoch 변화 감지 시 pending 을 전부 `Orphaned` 로
+  정리(`Tally.orphaned`, 진행 중과 별개) — 대조가 "이 오더들은 재시작으로 잃음"을 정직히 드러낸다. proto 무변경. fleet lib **223**·order-sim **58** 그린.
+  ⚠ **이월**: ④ 지속(최소 영속+로봇 state 복구 = **ADR 후보**)·재커미션 · 복수 라이브=TASK-060. 아래는 ③.
+  **③-b (B20 첫 실발행자, [ADR-050](../03_design_artifacts/adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 실패·기한 초과가
+  `AlarmRaised` 이벤트로 관제 알람 칩에 뜬다(기한 초과=Danger·실패=Warning, `TaskFailed→Alarm` 선례). **결정: 오더 알람=이산
+  사실→이벤트 · 로봇 fault=상시 조건→`AlarmManager`**(수명이 달라 상시 store 는 로봇 fault 축 B20 의 것 — Master *"관제 자체에서만이니
+  이벤트로 충분"*). fleet lib **222** 그린. 아래는 ③-a.
+  registry 드리프트 정정(② 는 사실 Done, ①로 적혀 있었다) → Master 결정 **③-a 먼저 + D1=기준정보→InitFleet**.
+  **페이로드 기준정보의 최대 노출 시간을 넘긴 운반 주문을 `DeadlineExceeded` 로 종결** — solution `payloads.max_exposure_secs`
+  (마이그 0037) → `PayloadDeadline` InitFleet 인계(TemplateRegistry 선례) → fleet `submit_order` 접수 시각+노출로 스탬프 →
+  `expire_overdue_orders()` 가 `begin_tick` 만료 sweep(`intake_cancellations` 미러 → 종결+미션 취소 인터럽트+상위 보고).
+  전선 = `ORDER_DEADLINE_EXCEEDED`·`HostOrderState`·`OrderProgress`+`Tally.deadline_exceeded`. 판정 = ProbeEvent 조 `OrderFailed`
+  ("deadline exceeded"), 정밀 상태는 fanout·상위 보고(PartiallyCompleted 비대칭). 검증 fleet lib **220**·order-sim **56**·clippy/fmt 0.
+  ⚠ **이월**: DB 왕복+실 3프로세스 InitFleet 전달 → TASK-067(도커 게이트) · 대조 뷰 `deadline_exceeded` 반영 → 프론트 뷰 슬라이스 ·
+  실패 페이로드 위치 → TASK-169 · `OrderFailed→Alarm` → ③-b(B20). 상세 = [세션로그 #159](../members/lim8603/workspace/session_logs/session_2026-08-21_002.md) · [설계 노트](../03_design_artifacts/design_decisions_order_deadline.md).
