@@ -40,6 +40,34 @@ Defaults (from `.env.example`):
 - InfluxDB — <http://localhost:8086> (org `probe`, bucket `robot_telemetry`)
 - Grafana — <http://localhost:3000> (`admin` / `admin`)
 
+## Local 3-process stack (TASK-067)
+
+With the data tier up, [`run-local-stack.ps1`](./run-local-stack.ps1) brings up the
+three shipping server processes so an order goes out and comes back in one real
+system — order-sim publishes over **mTLS** to the Fleet's `OrderService`, the
+Fleet admits, mints missions, dispatches to its in-process stub robots, and the
+order reaches `Completed`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1            # mTLS (default)
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext # cert-free dev loop
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop      # tear down
+```
+
+Watch the round-trip on the Fleet's Redis event stream:
+
+```powershell
+docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 | Select-String OrderCompleted
+```
+
+Secrets (JWT, OTA signing key) and logs land in the gitignored `storages/local-stack/`.
+
+> **Windows ephemeral-port note (#164):** the order-sim defaults (51071/51081/
+> 51091) and the Fleet's 51061 sit inside the Windows dynamic range
+> (49152–65535), so an outbound connection can be handed one as its source port
+> and a later bind fails with `WSAEADDRINUSE (10048)`. The script runs order-sim
+> below the range (41071/41081/41091) to dodge it.
+
 ## Applying the Solution schema
 
 The Solution server owns the PostgreSQL schema as `sqlx` migrations
