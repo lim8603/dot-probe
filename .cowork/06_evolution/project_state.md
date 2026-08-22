@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-22 (#163 — **B2 5슬라이스 관통**: MQTT+protobuf tracer + 앱-레벨 ack + mTLS + 오더 래퍼 전선 + adapter I/O 전용 스레드. 워크스페이스 최초 실 MQTT·방향 역전·§D2 ✗ 전량 커버·Phase 2 코어 닫힘) |
+| 마지막 갱신일 | 2026-08-22 (#164 — **TASK-067 슬라이스 A Done**: Fleet+Solution+order-sim 3개 실 OS 프로세스 mTLS+실DB 공존, 주문 order-sim→mTLS gRPC→Fleet admit→미션→스텁 로봇→**OrderCompleted** 왕복 실증(Redis 스트림). 오케스트레이션 = `deploy/run-local-stack.ps1`. 실기동 발견 2건(F1 ephemeral 포트·F2 agent/signal mTLS 미강제)) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-22_002.md (#163) · 직전 = session_2026-08-22_001.md (#162) |
+| 참조 세션 로그 | session_2026-08-22_003.md (#164) · 직전 = session_2026-08-22_002.md (#163) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,15 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #163 (2026-08-22) — B2 = conduit MQTT+protobuf 전송 실배선 tracer.** Master "B2 이어서". 전송 B 확정(§D6)이 코드가 됐다 —
+- **현재: #164 (2026-08-22) — TASK-067 슬라이스 A = 기존 3서버 실기동 왕복 (Master 결정 A).** conduit Phase 2 코어(#163) 마감 후 유일 잔여.
+  Fleet+Solution+order-sim 3개 **출하 바이너리**를 실 OS 프로세스로 mTLS+실DB 기동 → 주문이 **order-sim(클라 인증서)→mTLS gRPC→Fleet admit→미션→스텁 로봇→`OrderCompleted`**
+  로 왕복(Fleet Redis 스트림 `probe:fleet:events` 로 생애주기 실증). `publish OSIM-*` 는 `body.success` 일 때만 = mTLS 핸드셰이크+admit 성립. **오케스트레이션 산출물** =
+  `deploy/run-local-stack.ps1`(preflight→빌드→OTA키/JWT(gitignored)→3프로세스 순차→크립·`-Plaintext`/`-NoBuild`/`-Stop`) — 스크립트로 재실행해 launch→왕복→stop 전 주기 검증.
+  **실기동 발견 2건**: **F1** Windows ephemeral 포트 충돌(재현 — probe 51061/51071/51081/51091 이 49152–65535 안, 아웃바운드가 source 포트로 훔쳐 `WSAEADDRINUSE`;
+  완화=order-sim 41071~; 후속=서비스 포트 전역 이전 Master 결정) · **F2** Solution agent/fleet-signal 표면 `PROBE_TLS_CLIENT_CA` 미설정으로 mTLS 미강제(경화 후속).
+  **TASK-067 문서 신설**(그동안 이월 라우팅만). 잔여 = 슬라이스 B(conduit MQTT 로봇 fleet-serve 배선 + 브로커 배치 ADR) · Solution-주도 SyncSimulation 경로 · 경화 F1/F2.
+  상세 = [세션로그 #164](../members/lim8603/workspace/session_logs/session_2026-08-22_003.md) · [TASK-067](../04_implementation/tasks/TASK-067.md) · [deploy/README §Local 3-process stack](../../deploy/README.md).
+- **#163 (2026-08-22) — B2 = conduit MQTT+protobuf 전송 실배선 tracer.** Master "B2 이어서". 전송 B 확정(§D6)이 코드가 됐다 —
   **워크스페이스 최초 실 MQTT**(rumqttc 클라 dep + rumqttd 내장 브로커 dev-dep; 그동안 기술스택 예정일 뿐 배선 0·vda5050 도 no-MQTT 초안).
   **`MqttConduitAdapter`**(FleetInterfacePort·gRPC 형제·conduit 크레이트 내) + **`MqttConduitRobot`**(loopback). **연결 방향 역전** = §D6 결정타의
   코드화: gRPC 는 fleet→로봇(주소 알아야), MQTT 는 fleet·로봇 **둘 다 브로커로 나가 붙음**(로밍 로봇 IP 변동·서브넷 투명). 토픽 cmd/state, connect 가
@@ -150,6 +158,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
+| **TASK-067** | **실3프로세스 실기동 / 오케스트레이션** | Forge | **슬라이스 A Done (#164)** | 2026-08-22 (#164) | ✅ **A = 3서버 mTLS 왕복** — Fleet+Solution+order-sim 실 OS 프로세스 mTLS+실DB 공존, 주문 order-sim→mTLS gRPC→Fleet admit→미션→스텁 로봇→**OrderCompleted**(Redis 스트림 실증). 오케스트레이션 = `deploy/run-local-stack.ps1`(launch/`-Stop`/`-Plaintext` 검증). 발견 F1(ephemeral 포트 충돌·완화 order-sim 41071~·후속 전역 이전 Master 결정) · F2(agent/signal mTLS 미강제·경화). **다음 = 슬라이스 B**(conduit MQTT 로봇 fleet-serve 배선 + 브로커 배치 ADR) · Solution-주도 SyncSimulation. 상세 = [tasks/TASK-067.md](../04_implementation/tasks/TASK-067.md) |
 | ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
 | **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **Done (#157) — ①②③ · ④-a·b·c·d 전부** | 2026-08-14 (#157) | ✅ **④-d 콘솔 주문 다이얼로그 + 브리지 (#157)** — 콘솔이 SW 업데이트 주문을 낸다. Fleet `POST /orders`(B33 첫 실물·`OrderSource::Console` B27·`ws_router` TLS 상속·admit 동기) + 다이얼로그(시안). `process_order` 추출로 host-drain 과 한 벌 admit(#146). 실 브라우저 E2E 6/6. ⚠ 실 3서버 왕복·per-robot 거부 이월. [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md). 〔#144 이하 ③-b/③-a/② 서사는 세션로그·`task_registry`〕 ✅ **③-b 설치 국면 (#144)** — `manifest`(**아티팩트 안의 `probe-manifest.json`** — Master 결정, 서명이 절차까지 덮는다) · `install`(안전→재검증→해제→bat→기동→`Alive`→**포인터 이동**) · **스스로 롤백**(원장 옛 줄이 재료라 Solution 없이 성립) · `peers/book`(설치가 손잡이를 갈아 끼운다) · 마이그레이션 **0030**(TASK-065 결속 FK 2). **실기동 관통 + 진짜 롤백 1회.** ⚠ **이름 3곳 일치**가 후속 후보. **다음 = ④ 오더 축**(선행 = TASK-166). 〔③-a〕 전송 국면 — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
 | **TASK-160** | **소프트웨어 세 영역 화면 (패키지 · 릴리즈 · 인스턴스 + agent 발견)** | Forge + Lux | **In Progress — 슬라이스 0 Done (#145) · 조직 축 재정렬 (#146)** | 2026-08-09 (#146) | ✅ **#146 조직 축 재정렬** — ADR-030 **Amendment 1**(조직=**소유자** · **제조사도 조직**(`manufacturer_id` 3곳) · 설치본 조직은 **그 호스트 agent 에서 상속**) + 마이그레이션 **0033**(`name` UNIQUE · 문자열→FK 이관 · `agent_instance_id` 자기참조 FK). **승인 폼은 이름을 안 받는다**(Master #146 — 서버엔 지을 이름이 없고 로봇·설비는 개체가 준다). 〔**결함 4건**〕 `apply_frame` 상태 갱신이 **0031 이후 죽어 있었고**(없는 컬럼 · raw SQL 이라 컴파일 통과 · 실패는 로그 한 줄) 매칭 열쇠가 **이름**이었으며, **`npx tsc --noEmit` 이 아무 파일도 안 봐서**(빌드는 `tsc -b`) 기존 오류 2건이 숨어 있었다. 검증 = solution **203** · agent 72+13 · vitest 197 · **`tsc -b` 처음 0** · backfill 실측(옛 모양 4행 심어 태움, 원장 delta 0). 커밋 **6건**. **시안 변경 3건 추가**(F-1~F-3 — §다음 시작점). **다음 = 시안 반영 확인 → 슬라이스 1.** 〔#145 슬라이스 0〕 **서버 도메인 정렬** — 마이그레이션 **0031**(계열 실체화 + **OS 축**). `sw_packages`(계열 신설) → `sw_releases`(옛 표 개명) → `sw_release_artifacts`(OS별 빌드) → `sw_instances`(**아티팩트를 가리킨다**). **D1** = OS 마다 릴리즈 행이 아니다(같은 버전의 두 빌드는 한 판). **D3** = 배포 대상은 **라벨**이고 관문이 아니다 — 거르는 것은 OS 하나(Master #145). 조직은 **손대지 않았다**(설치본이 각자 든다 — 시안의 자물쇠가 틀렸다). 승인이 **후보가 알린 OS 로 빌드를 집는다.** 검증 = solution 194 · agent 72+13 · clippy/fmt/tsc/eslint 0 · vitest 197. **다음 = 슬라이스 1 원격 조작 REST 표면**(agent RPC 는 #142~#144 에 이미 있고 화면이 부를 REST 만 없다) → 슬라이스 2 화면 3탭(+이월 **B44**). 💬 **시안 수정 3건 Master 대기.** 상세 = [tasks/TASK-160.md](../04_implementation/tasks/TASK-160.md) |
