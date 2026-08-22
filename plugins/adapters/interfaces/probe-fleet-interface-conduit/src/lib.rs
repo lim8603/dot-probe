@@ -15,6 +15,14 @@
 //! `std::sync::mpsc` channels; a production adapter moves that I/O to a dedicated
 //! thread (Phase 2), but the tracer drives it from a plain thread.
 //!
+//! **Phase 2 (B2) — MQTT+protobuf transport (ADR-052 §D6).** [`MqttConduitAdapter`]
+//! is the sibling of [`ConduitAdapter`] over the confirmed production transport:
+//! the same `pb` contract, but the connection direction reverses to robot→broker,
+//! so a roaming robot on a shifting IP stays reachable. Dispatch/state/ack ride
+//! per-robot topics; [`MqttConduitRobot`] is its loopback robot. The broker
+//! ([`rumqttd`](https://docs.rs/rumqttd)) is embeddable — a deployment runs it in
+//! the fleet process (§D6 "zero marginal cost"), and the tracer embeds one too.
+//!
 //! [`recovery_policy_for`]: probe_fleet_interface
 
 use std::sync::{Mutex, mpsc};
@@ -292,6 +300,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         Ok(tonic::Response::new(pb::DispatchAck {
             accepted: true,
             reason: String::new(),
+            task_id: task_id.to_string(),
         }))
     }
 
@@ -339,7 +348,7 @@ use tokio_stream::StreamExt as _;
 // across both transports.
 
 use prost::Message as _;
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS, SubscribeFilter};
 
 /// The topic the fleet dispatches to and the robot subscribes to.
 fn cmd_topic(robot_id: Uuid) -> String {
@@ -351,13 +360,21 @@ fn state_topic(robot_id: Uuid) -> String {
     format!("conduit/{robot_id}/state")
 }
 
+/// The topic the robot acks a dispatch on and the fleet subscribes to. gRPC
+/// replies synchronously; over MQTT's pub/sub the accept/reject comes back here,
+/// correlated by `task_id`.
+fn ack_topic(robot_id: Uuid) -> String {
+    format!("conduit/{robot_id}/ack")
+}
+
 /// A conduit robot adapter over MQTT — [`FleetInterfacePort`] with the transport
 /// reversed from [`ConduitAdapter`]'s gRPC (ADR-052 §D6).
 ///
 /// Owns the tokio runtime driving its MQTT client. `connect` establishes the
-/// session and its state subscription synchronously (failing fast like the gRPC
+/// session and its subscriptions synchronously (failing fast like the gRPC
 /// adapter); a background task then forwards the robot's state reports into the
-/// channel `subscribe_state` hands out.
+/// channel `subscribe_state` hands out, and its dispatch acks into `ack_rx` that
+/// `dispatch` blocks on to return the robot's accept/reject.
 pub struct MqttConduitAdapter {
     adapter_id: Uuid,
     robot_id: Uuid,
@@ -366,7 +383,16 @@ pub struct MqttConduitAdapter {
     client: AsyncClient,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+    /// Dispatch acks the forwarding task decodes off the ack topic. `dispatch`
+    /// (`&mut self`, so calls are serialized) blocks on this for its reply. The
+    /// `Mutex` is what keeps the adapter `Sync` (an `mpsc::Receiver` is not), the
+    /// same wrapping `state_rx` carries.
+    ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
 }
+
+/// How long `dispatch` waits for the robot's ack over MQTT before giving up.
+/// gRPC's reply is bounded by the RPC; MQTT's pub/sub reply needs its own bound.
+const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl std::fmt::Debug for MqttConduitAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -403,13 +429,18 @@ impl MqttConduitAdapter {
         let (client, mut eventloop) = AsyncClient::new(opts, 32);
 
         let state_topic = state_topic(robot_id);
-        // Establish the session and subscription synchronously: subscribe, then
-        // drive the eventloop until the SubAck lands. This makes `connect` fail
-        // fast on an unreachable broker and guarantees the subscription is live
-        // before any dispatch — so the robot's later report cannot be missed.
+        let ack_topic = ack_topic(robot_id);
+        // Establish the session and subscriptions synchronously: subscribe to the
+        // state and ack topics, then drive the eventloop until the SubAck lands.
+        // This makes `connect` fail fast on an unreachable broker and guarantees
+        // the subscriptions are live before any dispatch — so neither the robot's
+        // state report nor its dispatch ack can be missed.
         runtime.block_on(async {
             client
-                .subscribe(&state_topic, QoS::AtLeastOnce)
+                .subscribe_many([
+                    SubscribeFilter::new(state_topic.clone(), QoS::AtLeastOnce),
+                    SubscribeFilter::new(ack_topic.clone(), QoS::AtLeastOnce),
+                ])
                 .await
                 .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
             loop {
@@ -424,14 +455,23 @@ impl MqttConduitAdapter {
         })?;
 
         let (state_tx, state_rx) = mpsc::channel();
+        let (ack_tx, ack_rx) = mpsc::channel();
         // The eventloop, now past its handshake, moves into the forwarding task:
-        // every state report the robot publishes decodes back to the port type.
+        // state reports decode back to the port type, dispatch acks route to the
+        // channel `dispatch` blocks on.
         runtime.spawn(async move {
             loop {
                 match eventloop.poll().await {
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == state_topic => {
                         if let Ok(msg) = pb::RobotState::decode(p.payload.as_ref())
                             && state_tx.send(from_pb_state(&msg)).is_err()
+                        {
+                            break; // receiver dropped
+                        }
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ack_topic => {
+                        if let Ok(ack) = pb::DispatchAck::decode(p.payload.as_ref())
+                            && ack_tx.send(ack).is_err()
                         {
                             break; // receiver dropped
                         }
@@ -453,6 +493,7 @@ impl MqttConduitAdapter {
             client,
             state_rx: Mutex::new(Some(state_rx)),
             event_rx: Mutex::new(Some(mpsc::channel().1)),
+            ack_rx: Mutex::new(ack_rx),
         })
     }
 }
@@ -472,10 +513,11 @@ impl FleetInterfacePort for MqttConduitAdapter {
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
         let payload = to_pb_dispatch(task).encode_to_vec();
-        // A published dispatch has no synchronous application ack the way a gRPC
-        // unary reply does; QoS AtLeastOnce guarantees broker delivery, and the
-        // robot's acceptance/rejection over a return topic is a later B2 slice.
-        // For the tracer, a successful publish is the accept.
+        // Publish the dispatch, then wait for the robot's ack over the ack topic
+        // — the pub/sub stand-in for gRPC's synchronous reply. QoS AtLeastOnce
+        // guarantees broker delivery both ways. `dispatch` is `&mut self`, so
+        // calls are serialized and one ack is in flight at a time; the ack is
+        // still correlated by `task_id` to ignore any straggler.
         self.runtime
             .block_on(self.client.publish(
                 cmd_topic(self.robot_id),
@@ -484,7 +526,32 @@ impl FleetInterfacePort for MqttConduitAdapter {
                 payload,
             ))
             .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?;
-        Ok(AdapterAck::Accepted)
+
+        let want = task.task_id.to_string();
+        let ack_rx = self.ack_rx.lock().expect("poisoned");
+        let deadline = std::time::Instant::now() + DISPATCH_ACK_TIMEOUT;
+        loop {
+            let remaining = deadline
+                .checked_duration_since(std::time::Instant::now())
+                .ok_or_else(|| {
+                    AdapterError::NotConnected("dispatch: no ack from the robot".to_string())
+                })?;
+            match ack_rx.recv_timeout(remaining) {
+                Ok(ack) if ack.task_id == want => {
+                    return if ack.accepted {
+                        Ok(AdapterAck::Accepted)
+                    } else {
+                        Ok(AdapterAck::Rejected { reason: ack.reason })
+                    };
+                }
+                Ok(_) => {} // a straggler for another dispatch — keep waiting
+                Err(_) => {
+                    return Err(AdapterError::NotConnected(
+                        "dispatch: no ack from the robot".to_string(),
+                    ));
+                }
+            }
+        }
     }
 
     fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
@@ -513,26 +580,40 @@ impl FleetInterfacePort for MqttConduitAdapter {
 /// MQTT sibling of [`ConduitRobotServer`].
 ///
 /// It connects to the broker, subscribes to its command topic, and on each
-/// dispatch reports that task as its `executing_task` on the state topic. That is
-/// the whole point being proven over MQTT: the full-fidelity execution state
-/// survives the hop, so the fleet recovers the binding from the report. Not a
-/// production robot — a loopback stand-in.
+/// dispatch acks it (accept or reject) on the ack topic; on accept it also
+/// reports that task as its `executing_task` on the state topic. That is the
+/// whole point being proven over MQTT: the accept/reject reply and the
+/// full-fidelity execution state both survive the hop, so the fleet learns the
+/// verdict and recovers the binding from the report. Not a production robot — a
+/// loopback stand-in.
 pub struct MqttConduitRobot {
     robot_id: Uuid,
+    /// When set, the robot rejects every dispatch with this reason instead of
+    /// accepting — the tracer hook that exercises the reject path over MQTT.
+    reject_reason: Option<String>,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
 }
 
 impl MqttConduitRobot {
-    /// A fresh idle robot.
+    /// A fresh idle robot that accepts dispatches.
     #[must_use]
     pub fn new(robot_id: Uuid) -> Self {
         let (dispatch_seen, dispatch_rx) = watch::channel(None);
         Self {
             robot_id,
+            reject_reason: None,
             dispatch_seen,
             dispatch_rx,
         }
+    }
+
+    /// Make this robot reject every dispatch with `reason` — exercises the
+    /// accept/reject reply path the ack topic carries.
+    #[must_use]
+    pub fn rejecting(mut self, reason: impl Into<String>) -> Self {
+        self.reject_reason = Some(reason.into());
+        self
     }
 
     /// Watch the full dispatch this robot receives — `None` until the first
@@ -546,7 +627,8 @@ impl MqttConduitRobot {
     /// Connect to the broker at `broker_host:broker_port`, subscribe to the
     /// command topic (driven to `SubAck` before returning, so a dispatch that
     /// follows cannot be missed), and spawn the react loop: each dispatch is
-    /// recorded and answered with a state report naming it as executing.
+    /// recorded and acked (accept or reject), and on accept answered with a state
+    /// report naming it as executing.
     ///
     /// # Errors
     ///
@@ -560,6 +642,7 @@ impl MqttConduitRobot {
 
         let cmd_topic = cmd_topic(self.robot_id);
         let state_topic = state_topic(self.robot_id);
+        let ack_topic = ack_topic(self.robot_id);
         client
             .subscribe(&cmd_topic, QoS::AtLeastOnce)
             .await
@@ -575,6 +658,7 @@ impl MqttConduitRobot {
         }
 
         let robot_id = self.robot_id;
+        let reject_reason = self.reject_reason;
         let dispatch_seen = self.dispatch_seen;
         tokio::spawn(async move {
             loop {
@@ -586,22 +670,37 @@ impl MqttConduitRobot {
                         // Record the full dispatch (ADR-052 §4) — the mission
                         // grouping, DAG dependencies, and verbatim source a flat
                         // VDA5050 dispatch could not have carried.
-                        let executing_task = req.task_id.clone();
+                        let task_id = req.task_id.clone();
                         let _ = dispatch_seen.send(Some(req));
-                        // The robot takes the task and reports it as executing.
-                        let report = pb::RobotState {
-                            robot_id: robot_id.to_string(),
-                            executing_task,
-                            ..Default::default()
+
+                        // Ack the dispatch on the ack topic — the accept/reject
+                        // reply that carries back the robot's verdict.
+                        let ack = pb::DispatchAck {
+                            accepted: reject_reason.is_none(),
+                            reason: reject_reason.clone().unwrap_or_default(),
+                            task_id: task_id.clone(),
                         };
                         let _ = client
-                            .publish(
-                                &state_topic,
-                                QoS::AtLeastOnce,
-                                false,
-                                report.encode_to_vec(),
-                            )
+                            .publish(&ack_topic, QoS::AtLeastOnce, false, ack.encode_to_vec())
                             .await;
+
+                        // On accept, the robot takes the task and reports it as
+                        // executing; a rejected task is never taken up.
+                        if reject_reason.is_none() {
+                            let report = pb::RobotState {
+                                robot_id: robot_id.to_string(),
+                                executing_task: task_id,
+                                ..Default::default()
+                            };
+                            let _ = client
+                                .publish(
+                                    &state_topic,
+                                    QoS::AtLeastOnce,
+                                    false,
+                                    report.encode_to_vec(),
+                                )
+                                .await;
+                        }
                     }
                     Ok(_) => {}
                     Err(_) => break, // broker gone
@@ -909,5 +1008,43 @@ mod mqtt_tracer {
             source,
             "the verbatim mission source"
         );
+    }
+
+    /// The robot's rejection travels back over MQTT: a rejecting robot acks with
+    /// `accepted = false` on the ack topic, and the adapter's `dispatch` returns
+    /// [`AdapterAck::Rejected`] carrying the reason — the accept/reject fidelity
+    /// gRPC's synchronous reply has, now over MQTT's pub/sub.
+    #[test]
+    fn dispatch_rejection_returns_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .rejecting("busy: carrying a load")
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects to the broker");
+        });
+
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects to the broker");
+
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate".to_string());
+        match adapter.dispatch(&task).expect("the ack returns over MQTT") {
+            AdapterAck::Rejected { reason } => {
+                assert_eq!(
+                    reason, "busy: carrying a load",
+                    "the reason survived the hop"
+                );
+            }
+            other => panic!("expected the robot's rejection, got {other:?}"),
+        }
     }
 }

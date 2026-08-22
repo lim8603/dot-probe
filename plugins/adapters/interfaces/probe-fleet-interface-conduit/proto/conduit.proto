@@ -31,6 +31,7 @@ message DispatchRequest {
 message DispatchAck {
   bool accepted = 1;
   string reason = 2;          // set when accepted = false
+  string task_id = 3;         // uuid — the dispatch this acks; correlates a reply over MQTT's pub/sub (gRPC needs no correlation, its reply is synchronous)
 }
 
 message StateSubscribe {
