@@ -40,7 +40,7 @@ use crate::order_manager::{
     NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
-use crate::persist::{FleetPersistSnapshot, PersistPort, RecoveryPolicy};
+use crate::persist::{FleetPersistSnapshot, PersistPort, RecoveryPolicy, recovery_policy_for};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -574,11 +574,33 @@ impl FleetCore {
     ///
     /// Called at the end of every tick so the store tracks the ledger; a no-op
     /// under `UpstreamResubmit` or with no port wired.
-    fn save_now(&mut self) {
+    ///
+    /// The recovery policy is derived **per robot** here (ADR-052 §6.1), not just
+    /// taken as the fleet-wide toggle: a robot on a full-fidelity channel
+    /// ([`recovery_policy_for`] returns [`RecoveryPolicy::UpstreamResubmit`] for
+    /// it) re-reports its executing task after a restart, so its binding
+    /// reconstructs from that report (S1/S2, the `conduit_recovery` tracer).
+    /// Persisting it would be a second, staler copy — the same reason master
+    /// data is not persisted (ADR-039). So the store keeps only the bindings
+    /// that cannot self-recover: those of VDA5050-tier robots. Orders and the
+    /// mission DAGs are kept in full — the robot's report restores *which* robot
+    /// is on a task, not the graph it is running.
+    fn save_now(&mut self, inputs: &[RobotInput]) {
         if self.recovery_policy != RecoveryPolicy::FleetPersist {
             return;
         }
-        let snapshot = self.persist_snapshot();
+        let self_recovering: HashSet<Uuid> = inputs
+            .iter()
+            .filter(|i| recovery_policy_for(&i.capabilities) == RecoveryPolicy::UpstreamResubmit)
+            .map(|i| i.robot_id)
+            .collect();
+        let mut snapshot = self.persist_snapshot();
+        snapshot
+            .task_robot
+            .retain(|_, robot| !self_recovering.contains(robot));
+        snapshot
+            .mission_robot
+            .retain(|_, robot| !self_recovering.contains(robot));
         if let Some(port) = self.persist.as_mut() {
             port.save(&snapshot);
         }
@@ -1790,8 +1812,10 @@ impl FleetCore {
 
         // Persist the ledger this tick, if FleetPersist is on (ADR-051 D1). At the
         // end so it captures this tick's intake, reconstruction, and expiries;
-        // bindings confirmed later in the tick land in the next tick's save.
-        self.save_now();
+        // bindings confirmed later in the tick land in the next tick's save. The
+        // inputs carry each robot's capabilities, so the save derives per-robot
+        // which bindings are worth storing (ADR-052 §6.1).
+        self.save_now(inputs);
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -4522,6 +4546,47 @@ mod tests {
             core2.robot_of_task(task),
             Some(robot),
             "the binding is restored, so the in-flight task is not orphaned"
+        );
+    }
+
+    /// ADR-052 §6.1 — under `FleetPersist`, a full-fidelity (conduit) robot's
+    /// binding is **not** stored: it re-reports its executing task after a
+    /// restart, so the binding self-recovers (S1/S2). Storing it would be a
+    /// second, staler copy. The order and mission structure are still persisted
+    /// (they do not self-recover). A lossy VDA5050-tier robot's binding *is*
+    /// stored — that contrast is the rebuild test above (its robot is nav-only).
+    #[test]
+    fn a_full_fidelity_robots_binding_is_not_persisted() {
+        use crate::persist::PersistPort;
+        let store = crate::persist::InMemoryPersist::new();
+        let ff_robot = Uuid::new_v4();
+
+        let mut core = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let _host = with_upstream(&mut core, "MES-FF");
+
+        // A conduit robot: navigation + a full-fidelity channel.
+        let mut caps = nav_caps();
+        caps.add(capability::FULL_FIDELITY_STATE);
+        let ff_input = |available| {
+            let mut i = input(ff_robot, 0.0, 0.0, available);
+            i.capabilities = caps.clone();
+            i
+        };
+        let task = core.begin_tick(&[ff_input(true)]).dispatches[0].task_uuid;
+        core.confirm_dispatch(task, ff_robot);
+        core.begin_tick(&[ff_input(false)]); // this tick persists the confirmed binding
+        assert_eq!(core.robot_of_task(task), Some(ff_robot));
+
+        let snap = store.load().expect("FleetPersist saved a snapshot");
+        assert!(
+            !snap.task_robot.contains_key(&task),
+            "the full-fidelity robot's binding must not be persisted — it self-recovers"
+        );
+        assert_eq!(snap.orders.len(), 1, "the order is still persisted");
+        assert!(
+            !snap.missions.is_empty(),
+            "the mission DAG is still persisted (it does not self-recover)"
         );
     }
 
