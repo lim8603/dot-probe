@@ -31,6 +31,7 @@ const EXPECTED: &[&str] = &[
     // adapters — communication + storage drivers (ADR-016 R3)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
+    "plugins/adapters/interfaces/probe-fleet-interface-conduit",
     "plugins/adapters/recording/probe-recording-influxdb",
     "plugins/adapters/maintenance/probe-maintenance-sqlite",
     "plugins/adapters/eventstream/probe-event-stream-redis",
