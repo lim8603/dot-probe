@@ -51,14 +51,6 @@ export type ChargerLive = components['schemas']['ChargerLive'];
 export type AlarmLive = components['schemas']['AlarmLive'];
 
 /**
- * 심각도별 누적 알람 이벤트 수 (B20) — Fleet 가동 이후 발행된 알람 이벤트의
- * running total. 알람 탭 심각/경고/정보 카운트의 원천이라, 늦게 접속한 콘솔도
- * 이미 서 있던 알람의 raise 를 반영한다(상시 집합 `alarms` 와 다른 축: 저쪽은
- * "지금 켜진 것", 이쪽은 "얼마나 발생했나"). 버킷은 서버가 `severityOf` 와 같게 접는다.
- */
-export type AlarmCounts = components['schemas']['AlarmCounts'];
-
-/**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
  * "실측이 오면 즉시 우선" 규칙을 파생 셀렉터(displayPose)로 자동 보장한다.

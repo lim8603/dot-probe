@@ -56,33 +56,6 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
-         * @description Cumulative alarm-event tallies by severity since the fleet started
-         *     (`fleet.alarm_counts`, B20). The console's 심각/경고/정보 counts read these:
-         *     they are the running total of raised alarm events the fleet has emitted, so a
-         *     console that connects late still sees the true cumulative — the standing set
-         *     (`FleetUpdate.alarms`) tells "what is on now", these tell "how many have fired".
-         *     Bucketing matches the console's `severityOf` (emergency/critical → critical;
-         *     warning → warning; everything else → info) so the number and the timeline
-         *     filter agree.
-         */
-        AlarmCounts: {
-            /**
-             * Format: int64
-             * @description Emergency/Critical alarm events raised so far.
-             */
-            critical: number;
-            /**
-             * Format: int64
-             * @description All other alarm events raised so far (info, caution, …).
-             */
-            info: number;
-            /**
-             * Format: int64
-             * @description Warning alarm events raised so far.
-             */
-            warning: number;
-        };
-        /**
          * @description One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).
          *
          *     The always-on alarm panel reads this list — the current active set the fleet
@@ -163,12 +136,6 @@ export interface components {
         };
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
-            /**
-             * @description Cumulative alarm-event tallies by severity since the fleet started (B20) —
-             *     the console's 심각/경고/정보 counts, so a late-connecting console still
-             *     reflects an already-standing alarm's raise. See [`AlarmCounts`].
-             */
-            alarm_counts: components["schemas"]["AlarmCounts"];
             /**
              * @description Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
              *     what the always-on alarm panel shows. Empty when nothing is active.

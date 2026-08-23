@@ -4,7 +4,6 @@ import {
   type PayloadAction,
 } from '@reduxjs/toolkit';
 import type {
-  AlarmCounts,
   AlarmLive,
   ChargerLive,
   ConnectionStatus,
@@ -156,12 +155,6 @@ export interface FleetState {
    * 타임라인 레인의 일시적 알람과 다르다(해소되면 다음 프레임에서 빠진다).
    */
   alarms: AlarmLive[];
-  /**
-   * 심각도별 누적 알람 이벤트 수 (B20) — Fleet 가동 이후 running total. 알람 탭
-   * 심각/경고/정보 카운트의 원천이라, 늦게 접속해도 이미 서 있던 알람의 raise 를
-   * 반영한다(클라 타임라인은 접속 후만 갖는다). 서버가 매 프레임 전량 교체.
-   */
-  alarmCounts: AlarmCounts;
   /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
   unreadAlarms: number;
   /** Live Rewind (ADR-003, B11 슬라이스 2). */
@@ -199,7 +192,6 @@ const initialState: FleetState = {
   zones: [],
   chargers: [],
   alarms: [],
-  alarmCounts: { critical: 0, warning: 0, info: 0 },
   rewind: initialRewind,
   unreadAlarms: 0,
   feedFilter: 'all',
@@ -286,8 +278,6 @@ const fleetSlice = createSlice({
       // 상시 활성 알람 (B20). 분리 이전 되감기 프레임엔 없을 수 있어 방어한다 —
       // 없으면 이전 프레임 값을 유지하지 않고 비운다(상태이지 이벤트가 아니다).
       if (Array.isArray(action.payload.alarms)) state.alarms = action.payload.alarms;
-      // 누적 알람 카운트 (B20). 서버가 매 프레임 전량. 구 프레임엔 없을 수 있어 방어.
-      if (action.payload.alarm_counts) state.alarmCounts = action.payload.alarm_counts;
 
       if (Array.isArray(events) && events.length > 0) {
         // 최신이 앞. 한 틱 안의 이벤트는 서버가 발생 순으로 주므로 뒤집어 얹는다.

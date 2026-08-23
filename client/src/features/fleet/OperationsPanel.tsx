@@ -40,7 +40,7 @@ import {
   severityOf,
   type FeedFilter,
 } from './fleetSlice';
-import type { AlarmCounts, AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
+import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
@@ -109,12 +109,6 @@ export interface OperationsPanelProps {
    * (해소될 때까지 서 있는 로봇 fault)을 그대로 든다 — "지금 무엇이 켜져 있나".
    */
   activeAlarms: AlarmLive[];
-  /**
-   * 심각도별 누적 알람 이벤트 수 (B20) — 알람 탭 심각/경고/정보 카운트. Fleet 가
-   * 가동 이후 running total 로 보내므로, 접속 후만 갖는 클라 타임라인과 달리 이미
-   * 서 있던 알람의 raise 도 포함한다("활성 1이면 심각도 1").
-   */
-  alarmCounts: AlarmCounts;
   /** 표시 시점(sim ms) — 활성 알람의 경과 시간 계산(라이브=최신, 되감기=재생 시각). */
   nowMs: number | null;
   unreadAlarms: number;
@@ -163,7 +157,6 @@ export default function OperationsPanel({
   missions,
   orders,
   activeAlarms,
-  alarmCounts,
   nowMs,
   unreadAlarms,
   selectedRobotId,
@@ -217,14 +210,13 @@ export default function OperationsPanel({
           : activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'warning')
             ? 'warning'
             : 'muted';
-        // 심각/경고/정보는 **Fleet 누적 카운트**(가동 이후 running total)를 쓴다 —
-        // 접속 후만 갖는 클라 타임라인으로 세면 이미 서 있던 알람의 raise 를 놓쳐
-        // 「활성 1인데 심각 0」이 된다. 활성만 상시 집합 크기(지금 켜진 것).
+        // 심각/경고/정보는 **운영현황 타임라인 히스토리**를 심각도로 센다 — 카운트와
+        // (클릭 시) 목록이 같은 한 원천이라 항상 일치한다. 활성만 상시 집합(지금 켜진 것).
         return [
           { key: 'active', label: t('stats.active'), value: activeAlarms.length, action: { kind: 'status', value: 'active' }, tone: activeTone },
-          { key: 'critical', label: t('stats.critical'), value: alarmCounts.critical, action: { kind: 'status', value: 'critical' }, tone: 'error' },
-          { key: 'warning', label: t('stats.warning'), value: alarmCounts.warning, action: { kind: 'status', value: 'warning' }, tone: 'warning' },
-          { key: 'info', label: t('stats.info'), value: alarmCounts.info, action: { kind: 'status', value: 'info' }, tone: 'primary' },
+          { key: 'critical', label: t('stats.critical'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'critical').length, action: { kind: 'status', value: 'critical' }, tone: 'error' },
+          { key: 'warning', label: t('stats.warning'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'warning').length, action: { kind: 'status', value: 'warning' }, tone: 'warning' },
+          { key: 'info', label: t('stats.info'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'info').length, action: { kind: 'status', value: 'info' }, tone: 'primary' },
         ];
       }
       case 'mission':
@@ -249,7 +241,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, alarmCounts, t]);
+  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // 전체·주문 탭의 주 액션은 SW 업데이트 주문 다이얼로그를 연다 — 콘솔이 주문을

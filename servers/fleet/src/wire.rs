@@ -569,45 +569,6 @@ impl AlarmLive {
     }
 }
 
-/// Cumulative alarm-event tallies by severity since the fleet started
-/// (`fleet.alarm_counts`, B20). The console's 심각/경고/정보 counts read these:
-/// they are the running total of raised alarm events the fleet has emitted, so a
-/// console that connects late still sees the true cumulative — the standing set
-/// (`FleetUpdate.alarms`) tells "what is on now", these tell "how many have fired".
-/// Bucketing matches the console's `severityOf` (emergency/critical → critical;
-/// warning → warning; everything else → info) so the number and the timeline
-/// filter agree.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, ToSchema)]
-pub struct AlarmCounts {
-    /// Emergency/Critical alarm events raised so far.
-    pub critical: u64,
-    /// Warning alarm events raised so far.
-    pub warning: u64,
-    /// All other alarm events raised so far (info, caution, …).
-    pub info: u64,
-}
-
-impl AlarmCounts {
-    /// Tally one alarm event's severity string into the running total, using the
-    /// same buckets the console's `severityOf` applies.
-    pub fn record(&mut self, severity: Option<&str>) {
-        match severity.unwrap_or("").to_ascii_lowercase().as_str() {
-            "emergency" | "critical" => self.critical += 1,
-            "warning" => self.warning += 1,
-            _ => self.info += 1,
-        }
-    }
-
-    /// Tally every alarm-category event in a tick's fresh events into the total.
-    pub fn record_events(&mut self, events: &[FleetEvent]) {
-        for event in events {
-            if event.category == EventCategory::Alarm {
-                self.record(event.severity.as_deref());
-            }
-        }
-    }
-}
-
 /// A per-tick fanout update broadcast to WebSocket clients.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct FleetUpdate {
@@ -634,10 +595,6 @@ pub struct FleetUpdate {
     /// Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
     /// what the always-on alarm panel shows. Empty when nothing is active.
     pub alarms: Vec<AlarmLive>,
-    /// Cumulative alarm-event tallies by severity since the fleet started (B20) —
-    /// the console's 심각/경고/정보 counts, so a late-connecting console still
-    /// reflects an already-standing alarm's raise. See [`AlarmCounts`].
-    pub alarm_counts: AlarmCounts,
 }
 
 /// Stream discriminant of a full-frame rewind entry: the payload is one
