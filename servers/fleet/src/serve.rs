@@ -202,11 +202,15 @@ pub struct FleetServerHandle {
 /// recorder (ADR-042, TASK-157 ①) — one batch built once, two non-blocking
 /// sinks: Redis is the live tail, the segment files are the seekable history.
 #[must_use]
+#[allow(clippy::too_many_lines)] // RATIONALE: the tick loop is one linear body
+// with a fork per fanout sink (broadcast, recorder, event stream, ops index);
+// splitting a sink out would hide the shared `update`/backpressure flow.
 pub fn spawn_fleet_loop(
     mut runtime: FleetRuntime,
     tick_dt: Duration,
     event_stream: Option<Arc<dyn EventStream>>,
     recorder: Option<crate::recorder::RecorderHandle>,
+    index: Option<crate::timeline_index::IndexHandle>,
 ) -> FleetServerHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
@@ -232,6 +236,8 @@ pub fn spawn_fleet_loop(
         // Transition-only logging for the recorder sink (#130: say state
         // changes, not every occurrence — a dead recorder must not warn 5×/s).
         let mut recorder_stalled = false;
+        // Same transition-only logging for the ops-timeline index sink (ADR-056).
+        let mut index_stalled = false;
 
         'run: loop {
             // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
@@ -323,6 +329,29 @@ pub fn spawn_fleet_loop(
                         tracing::warn!("event stream backpressure — dropping a tick's entries");
                     }
                 }
+            }
+
+            // Third sink (ADR-056): fork this tick's domain events into the ops
+            // history index for daily counts/list. Non-blocking like the others;
+            // a dropped batch is a gap in the index, never a stalled tick. Built
+            // from the enriched `update.events` (names filled in) + the frame's
+            // wall time — the calendar-day key the events themselves lack.
+            if let Some(idx) = &index
+                && !update.events.is_empty()
+            {
+                let wall_ms = update.wall_time_ms;
+                let rows: Vec<crate::timeline_index::IndexRow> = update
+                    .events
+                    .iter()
+                    .map(|e| index_row_of(e, wall_ms))
+                    .collect();
+                let accepted = idx.try_record(rows);
+                if !accepted && !index_stalled {
+                    tracing::warn!(
+                        "ops-timeline index not accepting rows (backed up or stopped) — events are missing from the daily history"
+                    );
+                }
+                index_stalled = !accepted;
             }
 
             // Err only means no subscribers — fine.
@@ -657,6 +686,22 @@ fn to_stream_event(e: &ProbeEvent) -> Option<StreamEvent> {
             );
             None
         }
+    }
+}
+
+/// Flatten one enriched [`FleetEvent`] into an [`IndexRow`](crate::timeline_index::IndexRow)
+/// for the ops-history index (ADR-056). The event already carries the console
+/// projection (`category`/`severity`/`robot_id`/`detail`); `wall_ms` comes from the
+/// frame — the calendar-day key the per-event shape lacks.
+fn index_row_of(e: &FleetEvent, wall_ms: u64) -> crate::timeline_index::IndexRow {
+    crate::timeline_index::IndexRow {
+        wall_ms,
+        sim_ms: e.sim_time_ms,
+        kind: e.kind.clone(),
+        category: format!("{:?}", e.category),
+        grade: e.severity.clone(),
+        robot_id: e.robot_id.clone(),
+        detail: e.detail.clone(),
     }
 }
 
@@ -2577,7 +2622,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_then_cancel_over_the_command_channel() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
 
         // Submit.
         let (tx, rx) = oneshot::channel();
@@ -2644,7 +2689,7 @@ mod tests {
     /// had not.
     #[tokio::test]
     async fn quiesce_is_refused_rather_than_treated_as_drain() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -2662,7 +2707,7 @@ mod tests {
     /// everything with nothing — the ambiguity is the danger, so it is refused.
     #[tokio::test]
     async fn a_sync_without_a_scope_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -2677,7 +2722,7 @@ mod tests {
     /// would be indistinguishable from "every solution owns nothing".
     #[tokio::test]
     async fn a_sync_without_an_owner_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -2698,7 +2743,7 @@ mod tests {
     /// every path that carries a declaration.
     #[tokio::test]
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -2725,7 +2770,7 @@ mod tests {
     /// fleets it touched.
     #[tokio::test]
     async fn the_same_hash_twice_reports_no_op() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
         };
@@ -2762,7 +2807,7 @@ mod tests {
 
     #[tokio::test]
     async fn fanout_broadcasts_updates() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let mut rx = handle.updates.subscribe();
         // A tick should broadcast within a few periods.
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -2790,7 +2835,7 @@ mod tests {
                 .with_serial_number("AMR-042"),
         );
 
-        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None);
         let mut rx = handle.updates.subscribe();
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
             .await
@@ -2813,7 +2858,7 @@ mod tests {
     /// 임무 lane has no other channel to read (WS-only path, #109).
     #[tokio::test]
     async fn fanout_carries_active_missions() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
 
         let (tx, rx) = oneshot::channel();
         handle
@@ -2853,6 +2898,7 @@ mod tests {
             runtime(),
             Duration::from_millis(20),
             Some(stream.clone() as Arc<dyn EventStream>),
+            None,
             None,
         );
 
@@ -2904,6 +2950,7 @@ mod tests {
             Duration::from_millis(20),
             Some(stream.clone() as Arc<dyn EventStream>),
             None,
+            None,
         );
 
         let frames = tokio::time::timeout(Duration::from_secs(2), async {
@@ -2951,7 +2998,7 @@ mod tests {
             .with_max_velocity(10.0);
         rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(config))));
 
-        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None, None);
+        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None, None, None);
         let mut updates = handle.updates.subscribe();
 
         let task = crate::task::Task::new("navigate")

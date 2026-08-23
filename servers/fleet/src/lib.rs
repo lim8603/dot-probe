@@ -46,6 +46,8 @@ pub mod snapshot;
 pub mod supervisor;
 pub mod task;
 pub mod template;
+#[cfg(feature = "serve")]
+pub mod timeline_index;
 pub mod wire;
 #[cfg(feature = "serve")]
 pub mod ws_auth;

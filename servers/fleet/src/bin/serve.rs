@@ -160,6 +160,45 @@ fn rewind_recorder(
         }
     }
 }
+
+/// Default ops-history retention (ADR-056 D4, Master #169). Configurable via
+/// `OPS_HISTORY_RETENTION_DAYS`.
+const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 = 30;
+
+/// Start the ops-history event index (ADR-056, TASK-172) — the daily counts/list
+/// query source. Co-located with the rewind recording and sharing its lifecycle
+/// (D5): if recording is off, so is the index. Like the recorder, a failure
+/// disables the daily history but never blocks serving.
+fn ops_history_index(
+    rewind_dir: Option<&std::path::Path>,
+) -> Result<
+    Option<probe_fleet_server::timeline_index::IndexHandle>,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let Some(dir) = rewind_dir else {
+        return Ok(None);
+    };
+    let retention_days = env_positive_u64(
+        "OPS_HISTORY_RETENTION_DAYS",
+        DEFAULT_OPS_HISTORY_RETENTION_DAYS,
+        "days",
+    )?;
+    let retention_ms = retention_days.saturating_mul(24 * 3_600_000);
+    let path = dir.join("ops_history.sqlite");
+    match probe_fleet_server::timeline_index::spawn(path.clone(), retention_ms) {
+        Ok(handle) => {
+            println!(
+                "ops-history: indexing to {} (SQLite, retention {retention_days}d)",
+                path.display()
+            );
+            Ok(Some(handle))
+        }
+        Err(e) => {
+            eprintln!("ops-history: indexing DISABLED ({e})");
+            Ok(None)
+        }
+    }
+}
 /// Same floor the Solution Server enforces on the signing key, so a secret that
 /// is accepted there cannot be silently weakened here.
 const MIN_JWT_SECRET_BYTES: usize = 32;
@@ -660,12 +699,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )?;
     let event_stream = event_stream(segment_secs).await;
     let (recorder, rewind_dir) = rewind_recorder(segment_secs)?;
+    let ops_index = ops_history_index(rewind_dir.as_deref())?;
 
     let handle = spawn_fleet_loop(
         runtime,
         Duration::from_millis(probe_fleet_server::DEFAULT_TICK_DT_MS),
         event_stream.clone(),
         recorder,
+        ops_index,
     );
 
     // Demo patrol (B11): only meaningful on top of a world — without a graph
