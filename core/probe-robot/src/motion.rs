@@ -102,7 +102,7 @@ impl VelocityShaper {
     ///
     /// Equivalent to [`shape_with_envelope`](Self::shape_with_envelope) with
     /// [`MotionEnvelope::UNRESTRICTED`]. Callers wired to
-    /// [`SharedHealthState`](../../probe_runtime/thread/struct.SharedHealthState.html)
+    /// [`SharedHealth`](../../probe_runtime/thread/struct.SharedHealth.html)
     /// should prefer `shape_with_envelope` to propagate the power-envelope
     /// derate (TASK-103 Phase G).
     #[must_use]

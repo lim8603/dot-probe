@@ -3146,6 +3146,7 @@ dependencies = [
 name = "probe-runtime"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "async-trait",
  "crossbeam-channel",
  "probe-attachment",

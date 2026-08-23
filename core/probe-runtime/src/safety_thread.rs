@@ -1,10 +1,11 @@
 //! `SafetyThread` — independent safety monitoring at 10 ms (RT-high).
 //!
 //! Runs on a dedicated OS thread, separate from the control loop.
-//! Publishes the worst-case [`AlarmGrade`](probe_robot::AlarmGrade) via
-//! [`SharedSafetyState`] (lock-free atomic) and the auxiliary
-//! [`MotionEnvelope`] / [`HealthDemand`] via [`SharedHealthState`]
-//! (mutex-guarded `Copy` payloads).
+//! Publishes the worst-case [`AlarmGrade`](probe_robot::AlarmGrade) together
+//! with the auxiliary [`MotionEnvelope`] / [`HealthDemand`] as **one**
+//! [`RuntimeHealthSnapshot`] per cycle, swapped into [`SharedHealth`]
+//! (lock-free). One value per cycle is what keeps a reader from pairing this
+//! cycle's grade with the last cycle's envelope (RSK-011).
 //!
 //! Three independent monitors run every tick:
 //!
@@ -30,7 +31,7 @@ use probe_robot::{
 };
 
 use crate::brake_binding::{self, BrakeBinding};
-use crate::thread::{Heartbeat, SharedHealthState, SharedSafetyState, ShutdownSignal, TickTimer};
+use crate::thread::{Heartbeat, RuntimeHealthSnapshot, SharedHealth, ShutdownSignal, TickTimer};
 
 /// Configuration for the safety thread.
 #[derive(Debug, Clone)]
@@ -232,13 +233,12 @@ fn battery_status_from_scalar(soc: f64) -> BatteryStatus {
 
 /// Handle to a running safety thread.
 ///
-/// Safety-critical state is accessed via methods to prevent accidental
-/// direct mutation (e.g. resetting `safety_state` to NORMAL).
+/// Safety-critical state is accessed via methods to prevent accidental direct
+/// mutation (e.g. clearing the latched grade back to "no alarm").
 pub struct SafetyThreadHandle {
     join: Option<JoinHandle<()>>,
     pub(crate) heartbeat: Heartbeat,
-    pub(crate) safety_state: SharedSafetyState,
-    pub(crate) health_state: SharedHealthState,
+    pub(crate) health: SharedHealth,
     pub(crate) inputs: std::sync::Arc<SafetyInputs>,
 }
 
@@ -249,24 +249,34 @@ impl SafetyThreadHandle {
         &self.heartbeat
     }
 
+    /// Read the safety thread's whole latest cycle in one load — grade,
+    /// motion envelope and health demand that belong to each other (RSK-011).
+    ///
+    /// **Callers that need more than one of the three must use this**, not two
+    /// of the single-field accessors below: two loads can straddle a publish.
+    #[must_use]
+    pub fn health_snapshot(&self) -> RuntimeHealthSnapshot {
+        self.health.snapshot()
+    }
+
     /// Read the current safety grade.
     #[must_use]
     pub fn safety_grade(&self) -> Option<probe_robot::AlarmGrade> {
-        self.safety_state.to_alarm_grade()
+        self.health.grade()
     }
 
     /// Read the latest motion envelope published by the power-envelope
     /// monitor. Consumers (e.g. `VelocityShaper`) call this each tick.
     #[must_use]
     pub fn motion_envelope(&self) -> MotionEnvelope {
-        self.health_state.envelope()
+        self.health.envelope()
     }
 
     /// Read the latest health demand record published alongside the
     /// alarm grade. Typically forwarded to fleet telemetry at 1–5 Hz.
     #[must_use]
     pub fn health_demand(&self) -> HealthDemand {
-        self.health_state.demand()
+        self.health.demand()
     }
 
     /// Request E-Stop activation.
@@ -284,12 +294,12 @@ impl SafetyThreadHandle {
         &self.inputs
     }
 
-    /// Clone of the shared health state — exposed so downstream
-    /// threads can take their own reader handle without going through
-    /// the safety-thread handle every tick.
+    /// Clone of the shared health cell — exposed so downstream threads can
+    /// take their own reader handle without going through the safety-thread
+    /// handle every tick.
     #[must_use]
-    pub fn health_state(&self) -> SharedHealthState {
-        self.health_state.clone()
+    pub fn health(&self) -> SharedHealth {
+        self.health.clone()
     }
 }
 
@@ -328,8 +338,7 @@ impl SafetyThreadHandle {
 /// Panics if the OS rejects spawning the safety worker thread — an
 /// unrecoverable startup error.
 // RATIONALE: `shutdown` / `brake` are moved into the spawned thread's
-// closure (alongside cloned `heartbeat` / `safety_state` / `health_state` /
-// `inputs`).
+// closure (alongside cloned `heartbeat` / `health` / `inputs`).
 #[allow(clippy::needless_pass_by_value)]
 #[must_use]
 pub fn spawn(
@@ -338,42 +347,32 @@ pub fn spawn(
     brake: Option<BrakeBinding>,
 ) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
-    let safety_state = SharedSafetyState::new();
-    let health_state = SharedHealthState::new();
+    let health = SharedHealth::new();
     let inputs = std::sync::Arc::new(SafetyInputs::new(1.0));
 
     let hb = heartbeat.clone();
-    let ss = safety_state.clone();
-    let hs = health_state.clone();
+    let hl = health.clone();
     let inp = inputs.clone();
 
     // Shared handle to the brake so the panic path can force a safe engage
     // even if the loop unwinds, without taking the binding out of the loop.
     let brake_panic = brake.as_ref().map(BrakeBinding::port);
 
-    let ss_panic = ss.clone();
-    let hs_panic = hs.clone();
+    let health_panic = hl.clone();
     let shutdown_panic = shutdown.clone();
     let join = thread::Builder::new()
         .name("probe-safety".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                safety_loop(
-                    config,
-                    shutdown.clone(),
-                    hb,
-                    ss.clone(),
-                    hs.clone(),
-                    inp,
-                    brake,
-                );
+                safety_loop(config, shutdown.clone(), hb, hl.clone(), inp, brake);
             }));
             if result.is_err() {
-                // Fail-safe: set EMERGENCY + FULL_STOP envelope, force the
-                // brake engaged, and trigger shutdown on panic. The demand
-                // axis is left as-is — consumers see the alarm grade first.
-                ss_panic.set_grade(Some(probe_robot::AlarmGrade::Emergency));
-                hs_panic.set_envelope(MotionEnvelope::FULL_STOP);
+                // Fail-safe: latch EMERGENCY + FULL_STOP envelope, force the
+                // brake engaged, and trigger shutdown on panic. One publish, so
+                // a reader cannot catch the grade without the envelope that
+                // belongs with it (RSK-011). The demand axis rides along
+                // unchanged — consumers act on the alarm grade first.
+                health_panic.publish_emergency_full_stop();
                 if let Some(brake) = &brake_panic {
                     brake_binding::engage_all(brake.as_ref());
                 }
@@ -386,8 +385,7 @@ pub fn spawn(
     SafetyThreadHandle {
         join: Some(join),
         heartbeat,
-        safety_state,
-        health_state,
+        health,
         inputs,
     }
 }
@@ -401,8 +399,7 @@ fn safety_loop(
     config: SafetyThreadConfig,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    safety_state: SharedSafetyState,
-    health_state: SharedHealthState,
+    health: SharedHealth,
     inputs: std::sync::Arc<SafetyInputs>,
     brake: Option<BrakeBinding>,
 ) {
@@ -466,22 +463,24 @@ fn safety_loop(
         };
 
         // Log alarm state transitions for audit trail.
-        let new_grade = SharedSafetyState::from_alarm_grade(final_alarm);
-        let old_grade = safety_state.get();
-        if new_grade != old_grade {
+        let previous = health.snapshot();
+        if previous.grade != final_alarm {
             tracing::warn!(
-                "SafetyThread: alarm transition {} → {} (soc={:.3}, estop={})",
-                old_grade,
-                new_grade,
+                "SafetyThread: alarm transition {:?} → {:?} (soc={:.3}, estop={})",
+                previous.grade,
+                final_alarm,
                 battery.preferred_soc,
                 estop,
             );
         }
 
-        // Publish outputs.
-        safety_state.set_grade(final_alarm);
-        health_state.set_envelope(envelope);
-        health_state.set_demand(demand);
+        // Publish the cycle's whole output as one value — a reader can never
+        // pair this grade with the previous cycle's envelope (RSK-011).
+        health.publish(RuntimeHealthSnapshot {
+            grade: final_alarm,
+            envelope,
+            demand,
+        });
 
         heartbeat.beat();
         timer.wait(started);
@@ -589,7 +588,7 @@ mod tests {
         assert!(handle.heartbeat.count() > 0);
 
         // Normal state
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::NORMAL);
+        assert_eq!(handle.safety_grade(), None);
         // Envelope is the nominal cap from PowerEnvelope: SoC=1.0,
         // temp=25 °C puts the derate table at factor 1.0, so the
         // velocity factor is 1.0 and the acceleration caps are finite
@@ -616,7 +615,10 @@ mod tests {
         // Wait for safety thread to detect
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::EMERGENCY);
+        assert_eq!(
+            handle.safety_grade(),
+            Some(probe_robot::AlarmGrade::Emergency)
+        );
         // Low SoC also drives charge demand.
         assert_eq!(handle.health_demand().charge, ChargeDemand::Danger);
 
@@ -632,12 +634,15 @@ mod tests {
         handle.inputs.request_estop();
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::EMERGENCY);
+        assert_eq!(
+            handle.safety_grade(),
+            Some(probe_robot::AlarmGrade::Emergency)
+        );
 
         handle.inputs.clear_estop();
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::NORMAL);
+        assert_eq!(handle.safety_grade(), None);
 
         shutdown.trigger();
         handle.join().unwrap();
@@ -659,7 +664,10 @@ mod tests {
         handle.inputs.set_contactor_status(bank);
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::EMERGENCY);
+        assert_eq!(
+            handle.safety_grade(),
+            Some(probe_robot::AlarmGrade::Emergency)
+        );
 
         shutdown.trigger();
         handle.join().unwrap();
@@ -679,7 +687,7 @@ mod tests {
         handle.inputs.set_battery_status(battery);
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        assert_eq!(handle.safety_state.get(), SharedSafetyState::NORMAL);
+        assert_eq!(handle.safety_grade(), None);
         assert_eq!(handle.health_demand().thermal, ThermalDemand::Monitor);
 
         shutdown.trigger();

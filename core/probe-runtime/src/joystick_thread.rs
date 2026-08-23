@@ -62,10 +62,11 @@ impl Default for JoystickCommand {
 /// Latest [`JoystickCommand`] shared between the joystick thread and the
 /// control loop.
 ///
-/// Mutex-guarded `Copy` payload, following
-/// [`SharedHealthState`](crate::thread::SharedHealthState): the writer (the
-/// joystick thread) and readers (the control loop) hold the lock only for
-/// the duration of a single struct copy.
+/// Mutex-guarded `Copy` payload: the writer (the joystick thread) and readers
+/// (the control loop) hold the lock only for the duration of a single struct
+/// copy. Unlike [`SharedHealth`](crate::thread::SharedHealth) this carries one
+/// value with no siblings, so there is nothing for a reader to pair it with
+/// inconsistently — the lock is enough.
 #[derive(Debug, Clone)]
 pub struct SharedJoystickState {
     command: Arc<Mutex<JoystickCommand>>,

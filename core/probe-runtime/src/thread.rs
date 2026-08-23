@@ -1,7 +1,7 @@
 //! Shared threading primitives — heartbeat, shutdown, timing.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use probe_robot::{HealthDemand, MotionEnvelope};
@@ -83,190 +83,145 @@ impl Default for Heartbeat {
     }
 }
 
-// ── Safety State (lock-free) ───────────────────────────────────────────
+// ── Runtime health (lock-free, one consistent value) ───────────────────
 
-/// Atomic safety state shared between `SafetyThread` and `ControlThread`.
+/// The safety thread's whole output for one cycle, as a single value.
 ///
-/// Encoding: 0 = Normal, 1 = Caution, 2 = Warning, 3 = Danger,
-/// 4 = Emergency, 5 = Critical.
-/// `ControlThread` reads this without locking — always gets the latest
-/// safety assessment from `SafetyThread`.
-#[derive(Debug, Clone)]
-pub struct SharedSafetyState {
-    state: Arc<AtomicU8>,
+/// # Why one struct (RSK-011)
+///
+/// The three signals used to live in three cells — an `AtomicU8` grade plus a
+/// `Mutex` each for the envelope and the demand — and the safety thread
+/// published them with three separate stores. A reader that wanted more than
+/// one of them read them one at a time, so it could pick up a grade from cycle
+/// *n* and an envelope from cycle *n+1*. `ControlThread` did exactly that: it
+/// read the grade to decide on an emergency stop, then read the envelope to
+/// shape the tick. The mix was rare and benign in simulation, which is why no
+/// test ever showed it, but "rare" is not a property a safety path should rely
+/// on.
+///
+/// Bundling the three into one value and swapping it as a whole makes the mix
+/// **structurally impossible**: there is one cell, and it always holds one
+/// cycle's coherent output.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuntimeHealthSnapshot {
+    /// Worst-wins alarm grade for the cycle. `None` = no alarm.
+    pub grade: Option<probe_robot::AlarmGrade>,
+    /// Dynamic acceleration / velocity cap derived from the power envelope.
+    /// Consumed by [`VelocityShaper`](probe_robot::motion::VelocityShaper)
+    /// every control tick.
+    pub envelope: MotionEnvelope,
+    /// Orthogonal charge / thermal / service requests, published to the fleet
+    /// at a slower cadence than the control tick.
+    pub demand: HealthDemand,
 }
 
-impl SharedSafetyState {
-    /// Safety grade encoding constants.
-    pub const NORMAL: u8 = 0;
-    pub const CAUTION: u8 = 1;
-    pub const WARNING: u8 = 2;
-    pub const DANGER: u8 = 3;
-    pub const EMERGENCY: u8 = 4;
-    pub const CRITICAL: u8 = 5;
+impl RuntimeHealthSnapshot {
+    /// The startup value: no alarm, no motion cap, nothing demanded. The
+    /// safety thread replaces it on its first cycle.
+    pub const PERMISSIVE: Self = Self {
+        grade: None,
+        envelope: MotionEnvelope::UNRESTRICTED,
+        demand: HealthDemand::NONE,
+    };
 
+    /// Whether this cycle's grade demands a full stop
+    /// ([`Emergency`](probe_robot::AlarmGrade::Emergency) or
+    /// [`Critical`](probe_robot::AlarmGrade::Critical)).
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(AtomicU8::new(Self::NORMAL)),
-        }
-    }
-
-    /// Update the safety state (called by `SafetyThread`).
-    ///
-    /// Accepts `Option<AlarmGrade>` for type safety — callers cannot
-    /// pass invalid u8 values that would be misinterpreted as NORMAL.
-    pub fn set_grade(&self, grade: Option<probe_robot::AlarmGrade>) {
-        self.state
-            .store(Self::from_alarm_grade(grade), Ordering::Release);
-    }
-
-    /// Raw u8 setter — for internal/test use only.
-    /// Clamps unknown values to CRITICAL as fail-safe.
-    pub fn set(&self, grade: u8) {
-        let safe = if grade > Self::CRITICAL {
-            Self::CRITICAL
-        } else {
-            grade
-        };
-        self.state.store(safe, Ordering::Release);
-    }
-
-    /// Read the current safety state (called by `ControlThread`).
-    #[must_use]
-    pub fn get(&self) -> u8 {
-        self.state.load(Ordering::Acquire)
-    }
-
-    /// Convert atomic value to `Option<AlarmGrade>`.
-    ///
-    /// Fail-safe: unknown values (should never occur after `set()` clamp)
-    /// map to `Critical` rather than `None`, to avoid masking faults.
-    #[must_use]
-    pub fn to_alarm_grade(&self) -> Option<probe_robot::AlarmGrade> {
-        match self.get() {
-            Self::NORMAL => None,
-            Self::CAUTION => Some(probe_robot::AlarmGrade::Caution),
-            Self::WARNING => Some(probe_robot::AlarmGrade::Warning),
-            Self::DANGER => Some(probe_robot::AlarmGrade::Danger),
-            Self::EMERGENCY => Some(probe_robot::AlarmGrade::Emergency),
-            Self::CRITICAL => Some(probe_robot::AlarmGrade::Critical),
-            _ => {
-                // Should never reach here after set() clamp.
-                // Fail-safe: treat as Critical rather than Normal.
-                Some(probe_robot::AlarmGrade::Critical)
-            }
-        }
-    }
-
-    /// Convert `Option<AlarmGrade>` to atomic value.
-    #[must_use]
-    pub fn from_alarm_grade(grade: Option<probe_robot::AlarmGrade>) -> u8 {
-        match grade {
-            Some(probe_robot::AlarmGrade::Critical) => Self::CRITICAL,
-            Some(probe_robot::AlarmGrade::Emergency) => Self::EMERGENCY,
-            Some(probe_robot::AlarmGrade::Danger) => Self::DANGER,
-            Some(probe_robot::AlarmGrade::Warning) => Self::WARNING,
-            Some(probe_robot::AlarmGrade::Caution) => Self::CAUTION,
-            None => Self::NORMAL,
-        }
+    pub fn is_full_stop(&self) -> bool {
+        self.grade
+            .is_some_and(probe_robot::AlarmGrade::is_full_stop)
     }
 }
 
-impl Default for SharedSafetyState {
+impl Default for RuntimeHealthSnapshot {
     fn default() -> Self {
-        Self::new()
+        Self::PERMISSIVE
     }
 }
 
-// ── Health State ────────────────────────────────────────────────────────
-
-/// Shared health signals published alongside [`SharedSafetyState`].
+/// The cell every [`RuntimeHealthSnapshot`] is published into, shared between
+/// `SafetyThread` (the only writer) and its readers.
 ///
-/// While [`SharedSafetyState`] drives hot-path motion gating (full-stop
-/// on Emergency / Critical), [`SharedHealthState`] carries the two
-/// auxiliary outputs the control thread and fleet telemetry need:
-///
-/// - [`MotionEnvelope`] — dynamic acceleration / velocity cap derived
-///   from the power envelope. Consumed by
-///   [`VelocityShaper`](probe_robot::motion::VelocityShaper) every tick.
-/// - [`HealthDemand`] — orthogonal charge / thermal / service
-///   requests published periodically to the fleet.
-///
-/// Both fields are guarded by their own `Mutex` so publishers and
-/// readers do not contend on the same critical section. Critical
-/// sections hold each mutex only for the duration of a `Copy` struct
-/// read / write — cheap compared to the safety-loop period.
+/// Reads are lock-free, which is what the old `AtomicU8` grade bought and what
+/// the E-Stop path still needs: a poisoned mutex must never be what stands
+/// between a critical alarm and the control loop noticing it. A whole `Arc` is
+/// swapped per cycle, so a reader either sees the previous cycle or the next
+/// one, never a blend.
 #[derive(Debug, Clone)]
-pub struct SharedHealthState {
-    envelope: Arc<Mutex<MotionEnvelope>>,
-    demand: Arc<Mutex<HealthDemand>>,
+pub struct SharedHealth {
+    cell: Arc<arc_swap::ArcSwap<RuntimeHealthSnapshot>>,
 }
 
-impl SharedHealthState {
-    /// Construct with permissive defaults: [`MotionEnvelope::UNRESTRICTED`]
-    /// and [`HealthDemand::NONE`]. Safety-thread publishes the real
-    /// values once the first tick executes.
+impl SharedHealth {
+    /// Construct holding [`RuntimeHealthSnapshot::PERMISSIVE`].
     #[must_use]
     pub fn new() -> Self {
         Self {
-            envelope: Arc::new(Mutex::new(MotionEnvelope::UNRESTRICTED)),
-            demand: Arc::new(Mutex::new(HealthDemand::NONE)),
+            cell: Arc::new(arc_swap::ArcSwap::from_pointee(
+                RuntimeHealthSnapshot::PERMISSIVE,
+            )),
         }
     }
 
-    /// Publish a new motion envelope. Called by the safety thread each
-    /// cycle after running the power envelope monitor.
-    ///
-    /// # Panics
-    /// Panics if the `envelope` mutex is poisoned — fail-fast for safety.
-    pub fn set_envelope(&self, envelope: MotionEnvelope) {
-        let mut guard = self
-            .envelope
-            .lock()
-            .expect("SharedHealthState::envelope mutex poisoned");
-        *guard = envelope;
+    /// Publish a whole cycle's output. Called by the safety thread once per
+    /// cycle — **the only write path that should exist**, so that every stored
+    /// value is a coherent set.
+    pub fn publish(&self, snapshot: RuntimeHealthSnapshot) {
+        self.cell.store(Arc::new(snapshot));
     }
 
-    /// Read the latest motion envelope. The returned value is a `Copy`
-    /// snapshot so the mutex is released before the caller uses it.
-    ///
-    /// # Panics
-    /// Panics if the `envelope` mutex is poisoned.
+    /// Read the current snapshot. One load, so the three fields always belong
+    /// to the same cycle.
+    #[must_use]
+    pub fn snapshot(&self) -> RuntimeHealthSnapshot {
+        **self.cell.load()
+    }
+
+    /// Current alarm grade. Convenience for readers that need only this one
+    /// field; readers that need two or more must call [`Self::snapshot`] once
+    /// rather than two of these.
+    #[must_use]
+    pub fn grade(&self) -> Option<probe_robot::AlarmGrade> {
+        self.snapshot().grade
+    }
+
+    /// Current motion envelope. See the note on [`Self::grade`].
     #[must_use]
     pub fn envelope(&self) -> MotionEnvelope {
-        *self
-            .envelope
-            .lock()
-            .expect("SharedHealthState::envelope mutex poisoned")
+        self.snapshot().envelope
     }
 
-    /// Publish a new health demand record.
-    ///
-    /// # Panics
-    /// Panics if the `demand` mutex is poisoned.
-    pub fn set_demand(&self, demand: HealthDemand) {
-        let mut guard = self
-            .demand
-            .lock()
-            .expect("SharedHealthState::demand mutex poisoned");
-        *guard = demand;
-    }
-
-    /// Read the latest health demand record.
-    ///
-    /// # Panics
-    /// Panics if the `demand` mutex is poisoned.
+    /// Current health demand. See the note on [`Self::grade`].
     #[must_use]
     pub fn demand(&self) -> HealthDemand {
-        *self
-            .demand
-            .lock()
-            .expect("SharedHealthState::demand mutex poisoned")
+        self.snapshot().demand
+    }
+
+    /// Fail-safe publish for the panic / shutdown paths: latch the grade at
+    /// `Emergency` (or leave it if something worse is already latched) and cap
+    /// motion at [`MotionEnvelope::FULL_STOP`], carrying the demand axis
+    /// forward unchanged.
+    ///
+    /// This is a read-modify-write, so two concurrent callers could race on the
+    /// carried-over demand. That is acceptable *here and only here*: both
+    /// writers are publishing a full stop, and the field they might disagree on
+    /// is the advisory one.
+    pub fn publish_emergency_full_stop(&self) {
+        let current = self.snapshot();
+        let grade = match current.grade {
+            Some(existing) => Some(existing.max(probe_robot::AlarmGrade::Emergency)),
+            None => Some(probe_robot::AlarmGrade::Emergency),
+        };
+        self.publish(RuntimeHealthSnapshot {
+            grade,
+            envelope: MotionEnvelope::FULL_STOP,
+            demand: current.demand,
+        });
     }
 }
 
-impl Default for SharedHealthState {
+impl Default for SharedHealth {
     fn default() -> Self {
         Self::new()
     }
@@ -397,59 +352,174 @@ mod tests {
     }
 
     #[test]
-    fn safety_state_roundtrip() {
-        let ss = SharedSafetyState::new();
-        assert_eq!(ss.get(), SharedSafetyState::NORMAL);
-        assert!(ss.to_alarm_grade().is_none());
-
-        ss.set(SharedSafetyState::EMERGENCY);
-        assert_eq!(ss.get(), SharedSafetyState::EMERGENCY);
-        assert_eq!(
-            ss.to_alarm_grade(),
-            Some(probe_robot::AlarmGrade::Emergency),
-        );
+    fn health_defaults_are_permissive() {
+        let health = SharedHealth::new();
+        let snap = health.snapshot();
+        assert_eq!(snap.grade, None);
+        assert_eq!(snap.envelope, MotionEnvelope::UNRESTRICTED);
+        assert_eq!(snap.demand, HealthDemand::NONE);
+        assert!(!snap.is_full_stop());
     }
 
     #[test]
-    fn safety_state_from_alarm_grade() {
-        assert_eq!(
-            SharedSafetyState::from_alarm_grade(Some(probe_robot::AlarmGrade::Warning)),
-            SharedSafetyState::WARNING,
-        );
-        assert_eq!(
-            SharedSafetyState::from_alarm_grade(None),
-            SharedSafetyState::NORMAL,
-        );
-    }
-
-    #[test]
-    fn health_state_defaults_are_permissive() {
-        let hs = SharedHealthState::new();
-        assert_eq!(hs.envelope(), MotionEnvelope::UNRESTRICTED);
-        assert_eq!(hs.demand(), HealthDemand::NONE);
-    }
-
-    #[test]
-    fn health_state_publishes_envelope_and_demand() {
-        let hs = SharedHealthState::new();
+    fn health_publishes_a_whole_cycle() {
+        let health = SharedHealth::new();
         let env = MotionEnvelope::new(1.2, 0.8, 0.6);
         let demand = HealthDemand {
             charge: probe_robot::ChargeDemand::Warning,
             thermal: probe_robot::ThermalDemand::Monitor,
             service: probe_robot::ServiceDemand::ChargerNotProgressing,
         };
-        hs.set_envelope(env);
-        hs.set_demand(demand);
-        assert_eq!(hs.envelope(), env);
-        assert_eq!(hs.demand(), demand);
+        health.publish(RuntimeHealthSnapshot {
+            grade: Some(probe_robot::AlarmGrade::Warning),
+            envelope: env,
+            demand,
+        });
+
+        let snap = health.snapshot();
+        assert_eq!(snap.grade, Some(probe_robot::AlarmGrade::Warning));
+        assert_eq!(snap.envelope, env);
+        assert_eq!(snap.demand, demand);
+        assert_eq!(health.grade(), Some(probe_robot::AlarmGrade::Warning));
+        assert_eq!(health.envelope(), env);
+        assert_eq!(health.demand(), demand);
     }
 
     #[test]
-    fn health_state_clone_shares_storage() {
-        let hs1 = SharedHealthState::new();
-        let hs2 = hs1.clone();
-        hs1.set_envelope(MotionEnvelope::FULL_STOP);
-        assert_eq!(hs2.envelope(), MotionEnvelope::FULL_STOP);
+    fn full_stop_follows_the_grade_not_the_envelope() {
+        let health = SharedHealth::new();
+        for (grade, expected) in [
+            (None, false),
+            (Some(probe_robot::AlarmGrade::Caution), false),
+            (Some(probe_robot::AlarmGrade::Danger), false),
+            (Some(probe_robot::AlarmGrade::Emergency), true),
+            (Some(probe_robot::AlarmGrade::Critical), true),
+        ] {
+            health.publish(RuntimeHealthSnapshot {
+                grade,
+                ..RuntimeHealthSnapshot::PERMISSIVE
+            });
+            assert_eq!(
+                health.snapshot().is_full_stop(),
+                expected,
+                "grade {grade:?}"
+            );
+        }
+    }
+
+    /// The panic / shutdown path must not be able to *lower* the grade: a
+    /// `Critical` fault outranks the `Emergency` it latches, and the demand
+    /// axis rides along untouched.
+    #[test]
+    fn emergency_full_stop_latches_upward_and_keeps_demand() {
+        let demand = HealthDemand {
+            charge: probe_robot::ChargeDemand::Warning,
+            ..HealthDemand::NONE
+        };
+        let health = SharedHealth::new();
+        health.publish(RuntimeHealthSnapshot {
+            grade: Some(probe_robot::AlarmGrade::Critical),
+            envelope: MotionEnvelope::UNRESTRICTED,
+            demand,
+        });
+
+        health.publish_emergency_full_stop();
+
+        let snap = health.snapshot();
+        assert_eq!(
+            snap.grade,
+            Some(probe_robot::AlarmGrade::Critical),
+            "Critical outranks the latched Emergency"
+        );
+        assert_eq!(snap.envelope, MotionEnvelope::FULL_STOP);
+        assert_eq!(snap.demand, demand, "the advisory axis rides along");
+
+        // From no alarm at all, it latches Emergency.
+        let health = SharedHealth::new();
+        health.publish_emergency_full_stop();
+        assert_eq!(
+            health.snapshot().grade,
+            Some(probe_robot::AlarmGrade::Emergency)
+        );
+    }
+
+    /// **The RSK-011 regression test.** A writer alternates between two
+    /// internally coherent cycles; a reader must never observe a field from one
+    /// paired with a field from the other.
+    ///
+    /// Against the three-cell design this fails: the reader would catch the
+    /// window between the grade store and the envelope store. Against one
+    /// swapped snapshot it cannot, because there is nothing to interleave.
+    #[test]
+    fn a_reader_never_observes_two_cycles_mixed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Two cycles whose fields are *all* distinct, so any mix is visible.
+        let calm = RuntimeHealthSnapshot {
+            grade: None,
+            envelope: MotionEnvelope::UNRESTRICTED,
+            demand: HealthDemand::NONE,
+        };
+        let alarmed = RuntimeHealthSnapshot {
+            grade: Some(probe_robot::AlarmGrade::Emergency),
+            envelope: MotionEnvelope::FULL_STOP,
+            demand: HealthDemand {
+                charge: probe_robot::ChargeDemand::Danger,
+                ..HealthDemand::NONE
+            },
+        };
+
+        let health = SharedHealth::new();
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let writer = {
+            let health = health.clone();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut alarm = false;
+                while !stop.load(Ordering::Relaxed) {
+                    health.publish(if alarm { alarmed } else { calm });
+                    alarm = !alarm;
+                }
+            })
+        };
+
+        // 200k reads is enough to hit the publish window many times over on any
+        // runner; the old three-store path loses this within a few thousand.
+        let mut seen_calm = 0_u32;
+        let mut seen_alarmed = 0_u32;
+        for _ in 0..200_000 {
+            let snap = health.snapshot();
+            assert!(
+                snap == calm || snap == alarmed,
+                "observed a mix of two cycles: {snap:?}"
+            );
+            if snap == calm {
+                seen_calm += 1;
+            } else {
+                seen_alarmed += 1;
+            }
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        writer.join().expect("writer thread panicked");
+
+        // Guard the guard: if the reader only ever saw one cycle the assertion
+        // above proved nothing about the publish window.
+        assert!(
+            seen_calm > 0 && seen_alarmed > 0,
+            "the reader never raced the writer (calm={seen_calm}, alarmed={seen_alarmed}) \
+             — this test would pass on a broken implementation too"
+        );
+    }
+
+    #[test]
+    fn health_clone_shares_storage() {
+        let h1 = SharedHealth::new();
+        let h2 = h1.clone();
+        h1.publish_emergency_full_stop();
+        assert_eq!(h2.envelope(), MotionEnvelope::FULL_STOP);
+        assert_eq!(h2.grade(), Some(probe_robot::AlarmGrade::Emergency));
     }
 
     #[test]

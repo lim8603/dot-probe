@@ -83,8 +83,9 @@ impl std::fmt::Display for DeviceState {
 
 /// Lock-free device state shared between the task thread and manager.
 ///
-/// Follows the same `Arc<AtomicU8>` pattern as
-/// [`SharedSafetyState`](crate::thread::SharedSafetyState).
+/// A single `Arc<AtomicU8>`: one value, published and read on its own, so an
+/// atomic is the whole story here. Signals that must agree with each other go
+/// through [`SharedHealth`](crate::thread::SharedHealth) instead (RSK-011).
 #[derive(Debug, Clone)]
 pub struct SharedDeviceState {
     state: Arc<AtomicU8>,

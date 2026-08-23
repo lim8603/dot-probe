@@ -16,7 +16,7 @@ use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::Pose;
 
 use crate::joystick_thread::SharedJoystickState;
-use crate::thread::{Heartbeat, SharedHealthState, SharedSafetyState, ShutdownSignal, TickTimer};
+use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
 // ── Watch-like channel using Arc<Mutex<Option<T>>> ───────────────────
 
@@ -153,28 +153,30 @@ impl ControlThreadHandle {
 /// Algorithm ports are moved into their own threads. `ControlThread` reads
 /// their latest outputs via watch channels each tick.
 ///
-/// `health_state` carries the [`MotionEnvelope`](probe_robot::MotionEnvelope)
-/// published by the safety thread; the control loop reads it every tick
-/// and forwards it to [`RobotRuntime::tick_with_envelope`]. Passing an
-/// independent [`SharedHealthState::new()`] leaves the runtime under an
-/// `UNRESTRICTED` envelope — useful for tests that do not spin up the
-/// safety thread.
+/// `health` is the safety thread's published cycle — alarm grade,
+/// [`MotionEnvelope`](probe_robot::MotionEnvelope) and health demand as one
+/// value. The control loop takes **one** snapshot per tick, so the grade it
+/// stops on and the envelope it shapes with always come from the same safety
+/// cycle (RSK-011); it forwards the envelope to
+/// [`RobotRuntime::tick_with_envelope`]. Passing an independent
+/// [`SharedHealth::new()`] leaves the runtime with no alarm under an
+/// `UNRESTRICTED` envelope — useful for tests that do not spin up the safety
+/// thread.
 ///
 /// # Panics
 /// Panics if the OS rejects spawning any of the four worker threads
 /// (localization / navigation / perception / control). Spawn failure here
 /// is unrecoverable — the robot process cannot start.
-// RATIONALE: every by-value argument (`safety_state`, `health_state`,
-// `shutdown`, `localization`, `navigation`, `perception`, channels) is moved
+// RATIONALE: every by-value argument (`health`, `shutdown`, `localization`,
+// `navigation`, `perception`, channels) is moved
 // into the spawned worker thread's closure. Borrowing would force callers to
 // keep originals alive across the thread's lifetime, which is architecturally
 // wrong.
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 pub fn spawn(
     config: ControlThreadConfig,
-    safety_state: SharedSafetyState,
     safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
-    health_state: SharedHealthState,
+    health: SharedHealth,
     shutdown: ShutdownSignal,
     localization: Box<dyn LocalizationPort>,
     navigation: Box<dyn NavigationPort>,
@@ -247,9 +249,8 @@ pub fn spawn(
         .spawn(move || {
             control_loop(
                 config,
-                safety_state,
                 safety_battery_tx,
-                health_state,
+                health,
                 ctrl_shutdown,
                 hb,
                 cmd_rx,
@@ -298,9 +299,8 @@ enum NavGoalCommand {
 )]
 fn control_loop(
     config: ControlThreadConfig,
-    safety_state: SharedSafetyState,
     safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,
-    health_state: SharedHealthState,
+    health: SharedHealth,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     cmd_rx: cbc::Receiver<ControlCommand>,
@@ -344,25 +344,23 @@ fn control_loop(
             }
         }
 
-        // 2. Read latest safety state (lock-free)
-        let alarm = safety_state.to_alarm_grade();
-        if matches!(
-            alarm,
-            Some(probe_robot::AlarmGrade::Emergency | probe_robot::AlarmGrade::Critical)
-        ) && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop
-        {
+        // 2. Sample the safety thread's latest cycle — **one lock-free load**
+        //    for both signals this tick needs. Reading the grade and the
+        //    envelope separately would let them come from different safety
+        //    cycles, which is the race RSK-011 named: a robot could stop on
+        //    this cycle's Emergency while still shaped by the previous
+        //    cycle's unrestricted envelope.
+        let health = health.snapshot();
+
+        // 3. Act on the grade first — a full-stop grade latches the runtime
+        //    into E-Stop before the tick runs.
+        if health.is_full_stop() && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop {
             runtime.emergency_stop();
         }
 
-        // 3. Sample the motion envelope published by the safety thread.
-        //    `envelope()` takes the mutex only for the duration of a Copy
-        //    read, so the critical section here is bounded and does not
-        //    block the safety loop's periodic publish.
-        let envelope = health_state.envelope();
-
         // 4. Tick the runtime (actual elapsed time for physics accuracy)
-        //    under the current motion envelope.
-        let events = runtime.tick_with_envelope(delta_ms, envelope);
+        //    under that same cycle's motion envelope.
+        let events = runtime.tick_with_envelope(delta_ms, health.envelope);
 
         // 5. Publish events
         for event in events {
@@ -641,15 +639,13 @@ mod tests {
     #[test]
     fn spawn_and_shutdown() {
         let shutdown = ShutdownSignal::new();
-        let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health_state = SharedHealthState::new();
+        let health = SharedHealth::new();
 
         let handle = spawn(
             test_config(),
-            safety_state,
             safety_inputs,
-            health_state,
+            health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -667,15 +663,13 @@ mod tests {
     #[test]
     fn command_initialize() {
         let shutdown = ShutdownSignal::new();
-        let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health_state = SharedHealthState::new();
+        let health = SharedHealth::new();
 
         let handle = spawn(
             test_config(),
-            safety_state,
             safety_inputs,
-            health_state,
+            health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -725,9 +719,8 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let handle = spawn(
             test_config(),
-            SharedSafetyState::new(),
             std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0)),
-            SharedHealthState::new(),
+            SharedHealth::new(),
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -777,15 +770,13 @@ mod tests {
     #[test]
     fn pose_published() {
         let shutdown = ShutdownSignal::new();
-        let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health_state = SharedHealthState::new();
+        let health = SharedHealth::new();
 
         let mut handle = spawn(
             test_config(),
-            safety_state,
             safety_inputs,
-            health_state,
+            health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -810,22 +801,20 @@ mod tests {
         // dispatched, flipping the shared envelope to FULL_STOP must
         // hold the runtime at zero velocity. The `RobotRuntime` tick
         // path is already unit-tested for envelope behaviour — this
-        // test only verifies that `SharedHealthState::envelope()` is
+        // test only verifies that the snapshot `SharedHealth` publishes is
         // what the control loop reads each tick (not a default captured
         // at spawn time).
         use probe_robot::MotionEnvelope;
         use probe_robot::types::Waypoint;
 
         let shutdown = ShutdownSignal::new();
-        let safety_state = SharedSafetyState::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health_state = SharedHealthState::new();
+        let health = SharedHealth::new();
 
         let handle = spawn(
             test_config(),
-            safety_state,
             safety_inputs,
-            health_state.clone(),
+            health.clone(),
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -836,7 +825,10 @@ mod tests {
         // Clamp motion before navigation starts so the very first
         // Navigating tick already observes FULL_STOP — avoids racing
         // the first ramp step.
-        health_state.set_envelope(MotionEnvelope::FULL_STOP);
+        health.publish(crate::thread::RuntimeHealthSnapshot {
+            envelope: MotionEnvelope::FULL_STOP,
+            ..crate::thread::RuntimeHealthSnapshot::PERMISSIVE
+        });
         handle
             .command_tx
             .send(ControlCommand::StartNavigation {

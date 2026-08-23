@@ -450,7 +450,7 @@ impl RobotRuntime {
     ///
     /// Equivalent to [`tick_with_envelope`](Self::tick_with_envelope) with
     /// [`MotionEnvelope::UNRESTRICTED`]. Runtime hosts wired to the safety
-    /// thread's [`SharedHealthState`](../../probe_runtime/thread/struct.SharedHealthState.html)
+    /// thread's [`SharedHealth`](../../probe_runtime/thread/struct.SharedHealth.html)
     /// should prefer `tick_with_envelope` so that the power-envelope
     /// derate reaches the motion shaper (TASK-103 Phase G).
     pub fn tick(&mut self, delta_ms: u64) -> Vec<RuntimeEvent> {

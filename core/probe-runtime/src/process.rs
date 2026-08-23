@@ -144,9 +144,8 @@ impl RobotProcess {
         };
         let mut control_handle = crate::control_thread::spawn(
             control_config,
-            safety_handle.safety_state.clone(),
             safety_handle.inputs.clone(),
-            safety_handle.health_state.clone(),
+            safety_handle.health.clone(),
             shutdown.clone(),
             localization,
             navigation,
