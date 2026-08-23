@@ -250,7 +250,13 @@ export default function RewindBar({
                     fontSize: '9.5px',
                     fontWeight: 700,
                     color: REWIND_ACCENT,
-                    bgcolor: alpha(REWIND_ACCENT, dark ? 0.14 : 0.1),
+                    // Opaque chip: the counter floats up onto the bar's top accent
+                    // border, so a translucent fill let the border show through the
+                    // text. A solid bar-colored fill + accent outline reads as a
+                    // labeled tab on the edge instead of overlapping the line.
+                    bgcolor: dark ? '#141618' : '#ffffff',
+                    border: `1px solid ${alpha(REWIND_ACCENT, 0.5)}`,
+                    zIndex: 1,
                     px: '5px',
                     py: '1px',
                     borderRadius: '6px',

@@ -34,6 +34,24 @@ function themeOptions(mode: PaletteMode) {
       h6: { fontWeight: 600 },
     },
     components: {
+      // Chrome paints autofilled inputs with its own blue background, which
+      // bleeds into the outlined label's notch and makes the floated label read
+      // as overlapping the field (it is not a code regression — it appears once
+      // the browser has saved credentials). Repaint the autofill fill with a
+      // themed neutral so the label stays legible in both light and dark.
+      MuiCssBaseline: {
+        styleOverrides: (t: Theme) => ({
+          'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active':
+            {
+              WebkitBoxShadow: `0 0 0 100px ${t.palette.background.paper} inset`,
+              WebkitTextFillColor: t.palette.text.primary,
+              caretColor: t.palette.text.primary,
+              // Chrome re-applies the yellow/blue fill on an internal timer; a
+              // very long transition keeps our inset shadow winning.
+              transition: 'background-color 9999s ease-out 0s',
+            },
+        }),
+      },
       MuiAppBar: { defaultProps: { elevation: 1 } },
       MuiButton: {
         defaultProps: { disableElevation: true },
