@@ -54,4 +54,17 @@ message RobotState {
   // cannot carry (its nodeStates drop off as nodes are traversed). Empty in the
   // common case; a recovering robot lists what it completed while the fleet was down.
   repeated string completed_tasks = 7;  // uuids
+  // The robot's current active-alarm set (B20, ADR-054) — the detail behind the
+  // one-bit fault. conduit carries the full grade + recovery kind that a flat
+  // VDA5050 State cannot (two error levels, no recovery hint). A snapshot, not a
+  // delta: the fleet reconciles this set each frame. Empty when the robot has none.
+  repeated Alarm alarms = 8;
+}
+
+// One active alarm a robot reports (B20, ADR-054).
+message Alarm {
+  string code = 1;      // e.g. estop_activated, motor_overheat
+  string grade = 2;     // AlarmGrade name: Caution/Warning/Danger/Emergency/Critical
+  string message = 3;
+  string recovery = 4;  // Auto / Manual / None — what the operator must do
 }

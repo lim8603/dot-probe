@@ -119,6 +119,13 @@ pub struct RobotLive {
     pub current_task: Option<Uuid>,
     /// Roster status the console groups by.
     pub status: RobotStatus,
+    /// The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or
+    /// `None` when it has no active alarm (B20 · ADR-054 D2). This is the
+    /// per-robot roster tint behind the one-bit `fault`; the full active set with
+    /// codes and recovery kind rides `FleetUpdate.alarms`. `None` also on
+    /// pre-B20 rewind frames — a robot with no alarm and an old frame read the
+    /// same, and both mean "draw no alarm mark".
+    pub alarm_grade: Option<String>,
     /// Planned route as the node-id chain the fleet routed for the in-flight
     /// task (B11). Empty when the robot has no routed task. The console joins
     /// the ids against the live solution's overlay nodes to draw the dashed
@@ -155,6 +162,7 @@ impl RobotLive {
             battery: snapshot.health.battery,
             current_task: snapshot.current_task,
             status: roster_status(snapshot, charging),
+            alarm_grade: None,
             route: Vec::new(),
         }
     }
@@ -164,6 +172,16 @@ impl RobotLive {
     #[must_use]
     pub fn with_route(mut self, route: Vec<String>) -> Self {
         self.route = route;
+        self
+    }
+
+    /// Attach the robot's highest active alarm grade (B20 · ADR-054 D2). Builder
+    /// form so the snapshot path stays unchanged — the grade lives in the fleet's
+    /// `AlarmManager`, not the robot's reported snapshot, so the fanout joins it
+    /// here the way it joins the charge-cycle status.
+    #[must_use]
+    pub fn with_alarm_grade(mut self, grade: Option<String>) -> Self {
+        self.alarm_grade = grade;
         self
     }
 }
@@ -515,6 +533,42 @@ pub struct ChargerLive {
     pub robot_id: Option<Uuid>,
 }
 
+/// One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).
+///
+/// The always-on alarm panel reads this list — the current active set the fleet
+/// holds in its `AlarmManager`, not the transient event lane. Order alarms stay
+/// events (ADR-050); this carries only standing robot-fault conditions.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct AlarmLive {
+    /// What raised it — the robot's runtime id, as a string.
+    pub source: String,
+    /// Structured code (`estop_activated`, `motor_overheat`, …).
+    pub code: String,
+    /// Severity (`AlarmGrade` `Display`: `Caution`…`Critical`).
+    pub grade: String,
+    /// Human-readable message.
+    pub message: String,
+    /// How it clears — what the operator must do (`Auto` / `Manual` / `None`).
+    pub recovery: String,
+    /// Sim time it was raised (ms) — the panel shows how long it has stood.
+    pub raised_at_ms: u64,
+}
+
+impl AlarmLive {
+    /// Flatten a domain [`Alarm`](probe_alarm::Alarm) for the fanout.
+    #[must_use]
+    pub fn from_alarm(alarm: &probe_alarm::Alarm) -> Self {
+        Self {
+            source: alarm.source.clone(),
+            code: alarm.code.to_string(),
+            grade: alarm.grade.to_string(),
+            message: alarm.message.clone(),
+            recovery: format!("{:?}", alarm.recovery),
+            raised_at_ms: alarm.raised_at_ms,
+        }
+    }
+}
+
 /// A per-tick fanout update broadcast to WebSocket clients.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct FleetUpdate {
@@ -538,6 +592,9 @@ pub struct FleetUpdate {
     pub zones: Vec<ZoneLive>,
     /// Registered charge stations (B11). Empty when the runner has none.
     pub chargers: Vec<ChargerLive>,
+    /// Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
+    /// what the always-on alarm panel shows. Empty when nothing is active.
+    pub alarms: Vec<AlarmLive>,
 }
 
 /// Stream discriminant of a full-frame rewind entry: the payload is one

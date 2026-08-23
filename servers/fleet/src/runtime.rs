@@ -727,6 +727,19 @@ impl FleetRuntime {
         self.core.orders()
     }
 
+    /// Standing active alarms across the fleet (B20 · ADR-054) — the always-on
+    /// alarm panel's source.
+    pub fn active_alarms(&self) -> impl Iterator<Item = &probe_alarm::Alarm> {
+        self.core.active_alarms()
+    }
+
+    /// The highest active alarm grade for one robot, if any (B20 · ADR-054 D2) —
+    /// the per-robot roster tint the fanout joins onto each `RobotLive`.
+    #[must_use]
+    pub fn robot_alarm_grade(&self, robot_id: Uuid) -> Option<probe_alarm::AlarmGrade> {
+        self.core.robot_alarm_grade(robot_id)
+    }
+
     /// The recorded event log.
     #[must_use]
     pub fn event_log(&self) -> &EventLog {
@@ -839,6 +852,7 @@ impl FleetRuntime {
                     reported_task: report.snapshot.current_task,
                     reported_mission: report.snapshot.reported_mission,
                     reported_completed: report.snapshot.reported_completed.clone(),
+                    reported_alarms: report.snapshot.reported_alarms.clone(),
                 }
             })
             .collect()

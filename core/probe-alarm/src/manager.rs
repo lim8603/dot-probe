@@ -278,6 +278,68 @@ impl AlarmManager {
             .filter_map(|(code, source)| self.clear(&code, &source, cleared_at_ms))
             .collect()
     }
+
+    /// Reconcile the full active-alarm set for **one source** (B20, ADR-054).
+    ///
+    /// A robot reports its *current* set of active alarms each frame — not
+    /// deltas. This folds that snapshot into the manager: every reported alarm
+    /// is [`raise`](Self::raise)d (new → `Raised`, changed grade →
+    /// `Escalated`/`Degraded`, same grade → no transition), and any alarm still
+    /// active **for this source** that the report no longer names is
+    /// [`clear`](Self::clear)ed. Other sources are untouched.
+    ///
+    /// This is what makes the robot the authority on its own alarms: the
+    /// manager's active set for a source always mirrors that source's last
+    /// report, and the returned transitions are exactly what to publish as
+    /// `AlarmRaised`/`AlarmCleared` — including the **first `AlarmCleared`
+    /// producer** the system has had (the KPI strip's 60s fold can retire).
+    pub fn reconcile_source(
+        &mut self,
+        source: &str,
+        reported: Vec<Alarm>,
+        now_ms: u64,
+    ) -> Vec<AlarmTransition> {
+        let mut transitions = Vec::new();
+
+        // Raise/refresh everything the report names, and remember which keys are
+        // still live so we can clear the rest.
+        let mut reported_keys = std::collections::HashSet::new();
+        for alarm in reported {
+            reported_keys.insert(Self::key(&alarm.code, &alarm.source));
+            if let Some(t) = self.raise(alarm) {
+                transitions.push(t);
+            }
+        }
+
+        // Clear anything active for THIS source that the report dropped.
+        let stale: Vec<(AlarmCode, String)> = self
+            .active
+            .values()
+            .filter(|a| {
+                a.source == source && !reported_keys.contains(&Self::key(&a.code, &a.source))
+            })
+            .map(|a| (a.code.clone(), a.source.clone()))
+            .collect();
+        for (code, src) in stale {
+            if let Some(t) = self.clear(&code, &src, now_ms) {
+                transitions.push(t);
+            }
+        }
+
+        transitions
+    }
+
+    /// Active alarms for one source (B20) — what a robot currently has raised.
+    pub fn active_for_source<'a>(&'a self, source: &'a str) -> impl Iterator<Item = &'a Alarm> {
+        self.active.values().filter(move |a| a.source == source)
+    }
+
+    /// Highest active grade for one source, or `None` if it has no active alarms
+    /// — the per-robot roster grade (B20, ADR-054 D2).
+    #[must_use]
+    pub fn highest_grade_for_source(&self, source: &str) -> Option<AlarmGrade> {
+        self.active_for_source(source).map(|a| a.grade).max()
+    }
 }
 
 #[cfg(test)]
@@ -286,6 +348,77 @@ mod tests {
 
     fn alarm(code: &str, grade: AlarmGrade, source: &str, at: u64) -> Alarm {
         Alarm::new(code, grade, format!("{code} alarm"), source, at)
+    }
+
+    #[test]
+    fn reconcile_source_raises_new_clears_dropped_and_spares_other_sources() {
+        let mut mgr = AlarmManager::new();
+        // R-01 reports two alarms; R-02 reports one — a different source.
+        mgr.reconcile_source(
+            "R-02",
+            vec![alarm("scanner_disconnect", AlarmGrade::Danger, "R-02", 10)],
+            10,
+        );
+        let t = mgr.reconcile_source(
+            "R-01",
+            vec![
+                alarm("battery_low", AlarmGrade::Caution, "R-01", 10),
+                alarm("motor_overheat", AlarmGrade::Warning, "R-01", 10),
+            ],
+            10,
+        );
+        assert_eq!(t.len(), 2, "two new alarms raise two transitions");
+        assert!(t.iter().all(|x| matches!(x, AlarmTransition::Raised(_))));
+        assert_eq!(mgr.active_count(), 3);
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Warning)
+        );
+
+        // R-01's next report drops motor_overheat and escalates battery → the
+        // dropped one CLEARS (the first AlarmCleared producer), the other escalates.
+        let t = mgr.reconcile_source(
+            "R-01",
+            vec![alarm("battery_low", AlarmGrade::Danger, "R-01", 20)],
+            20,
+        );
+        assert_eq!(t.len(), 2, "one escalate + one clear");
+        assert!(
+            t.iter()
+                .any(|x| matches!(x, AlarmTransition::Cleared { .. }))
+        );
+        assert!(
+            t.iter()
+                .any(|x| matches!(x, AlarmTransition::Escalated { .. }))
+        );
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Danger)
+        );
+
+        // R-02 was never touched.
+        assert_eq!(
+            mgr.highest_grade_for_source("R-02"),
+            Some(AlarmGrade::Danger)
+        );
+        assert_eq!(mgr.active_for_source("R-02").count(), 1);
+
+        // R-01 clears everything → its set empties, R-02 still stands.
+        let t = mgr.reconcile_source("R-01", vec![], 30);
+        assert_eq!(t.len(), 1);
+        assert!(matches!(t[0], AlarmTransition::Cleared { .. }));
+        assert_eq!(mgr.highest_grade_for_source("R-01"), None);
+        assert_eq!(mgr.active_count(), 1, "only R-02 remains");
+    }
+
+    #[test]
+    fn recovery_defaults_to_auto_and_survives_reconcile() {
+        let mut mgr = AlarmManager::new();
+        let latched = alarm("estop_activated", AlarmGrade::Emergency, "R-09", 5)
+            .with_recovery(crate::AlarmRecovery::Manual);
+        mgr.reconcile_source("R-09", vec![latched], 5);
+        let held = mgr.active_for_source("R-09").next().unwrap();
+        assert_eq!(held.recovery, crate::AlarmRecovery::Manual);
     }
 
     #[test]

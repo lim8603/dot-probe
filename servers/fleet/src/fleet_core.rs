@@ -16,11 +16,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+use probe_alarm::{Alarm, AlarmGrade, AlarmManager, AlarmRecovery, AlarmTransition};
 use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::{Capabilities, Interrupt, RobotTaskEvent, TaskSpec, capability};
+use probe_fleet_interface::{
+    AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, Interrupt,
+    ReportedAlarm, RobotTaskEvent, TaskSpec, capability,
+};
 use probe_host_interface::{HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport};
 use probe_orchestration::{
     Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
@@ -276,6 +280,12 @@ pub struct RobotInput {
     /// dispatch and the fleet does not re-run work the robot completed while it
     /// was down. Empty in the common case (nothing to reconcile).
     pub reported_completed: Vec<Uuid>,
+    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
+    /// behind [`fault`](RobotFaultState). A snapshot, not a delta:
+    /// [`begin_tick`](FleetCore::begin_tick) reconciles it into the fleet's
+    /// `AlarmManager` (new codes raise, dropped codes clear), so the robot stays
+    /// the authority on its own alarms. Empty when the robot has none.
+    pub reported_alarms: Vec<ReportedAlarm>,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -472,6 +482,62 @@ pub struct FleetCore {
     /// simply saves nowhere. Kept behind a port so the substrate (file / DB) is a
     /// drop-in adapter, not a decision baked into the core.
     persist: Option<Box<dyn PersistPort>>,
+    /// Standing active-alarm store — the robot fault axis (B20, ADR-054).
+    ///
+    /// The `core/probe-alarm` manager, wired at last: each tick reconciles every
+    /// robot's reported alarm set into it, so it always mirrors what is active
+    /// across the fleet. Its raise/clear transitions become `AlarmRaised`/
+    /// `AlarmCleared` events (the **first `AlarmCleared` producer** the system has
+    /// had), and its active set feeds `FleetUpdate.alarms` and each robot's roster
+    /// grade. Order alarms stay events (ADR-050); this holds only standing
+    /// conditions.
+    alarms: AlarmManager,
+}
+
+/// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
+/// the `AlarmManager` holds (B20, ADR-054). The contract carries its own
+/// `AlarmGrade`/`AlarmRecovery` (this crate takes no `probe-robot` dependency at
+/// the contract boundary), so the fleet maps them here — one place, so a new
+/// grade cannot drift between the two enums unnoticed.
+fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm {
+    Alarm::new(
+        reported.code.clone(),
+        wire_grade_to_domain(reported.grade),
+        reported.message.clone(),
+        source,
+        now_ms,
+    )
+    .with_recovery(wire_recovery_to_domain(reported.recovery))
+}
+
+// The catch-all repeats an explicit arm's body on purpose: the mapping is total
+// today, and the `_` exists only for the `#[non_exhaustive]` future. Merging it
+// into that arm would hide which grade the fallback chose.
+#[allow(clippy::match_same_arms)]
+fn wire_grade_to_domain(grade: WireAlarmGrade) -> AlarmGrade {
+    match grade {
+        WireAlarmGrade::Caution => AlarmGrade::Caution,
+        WireAlarmGrade::Warning => AlarmGrade::Warning,
+        WireAlarmGrade::Danger => AlarmGrade::Danger,
+        WireAlarmGrade::Emergency => AlarmGrade::Emergency,
+        WireAlarmGrade::Critical => AlarmGrade::Critical,
+        // The contract enum is `#[non_exhaustive]`; a future grade this fleet
+        // build does not know reads as `Warning` — a non-stop caution that still
+        // surfaces on the panel rather than being silently dropped or over-stopped.
+        _ => AlarmGrade::Warning,
+    }
+}
+
+#[allow(clippy::match_same_arms)]
+fn wire_recovery_to_domain(recovery: WireAlarmRecovery) -> AlarmRecovery {
+    match recovery {
+        WireAlarmRecovery::Auto => AlarmRecovery::Auto,
+        WireAlarmRecovery::Manual => AlarmRecovery::Manual,
+        WireAlarmRecovery::None => AlarmRecovery::None,
+        // `#[non_exhaustive]` — an unknown recovery kind falls back to `Auto`
+        // (assume self-clearing rather than sending a person on a false errand).
+        _ => AlarmRecovery::Auto,
+    }
 }
 
 impl std::fmt::Debug for FleetCore {
@@ -516,6 +582,7 @@ impl FleetCore {
             host: None,
             recovery_policy: RecoveryPolicy::default(),
             persist: None,
+            alarms: AlarmManager::new(),
         }
     }
 
@@ -1694,6 +1761,73 @@ impl FleetCore {
     /// [`TickDecision`] for the I/O layer to dispatch and to deliver the gating
     /// interrupts; tasks are *not* marked dispatched until the caller confirms
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
+    /// Fold every robot's reported alarm set into the standing `AlarmManager`
+    /// (B20, ADR-054). The robot is the authority — its report is the current
+    /// set, so a code it no longer names CLEARS (the first `AlarmCleared` producer
+    /// the system has had). Transitions become `AlarmRaised`/`AlarmCleared`
+    /// events; the active set feeds `FleetUpdate.alarms` and the per-robot roster
+    /// grade. An empty report is meaningful — it clears the robot's stale alarms.
+    fn fold_reported_alarms(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        for input in inputs {
+            self.reconcile_robot_alarms(input.robot_id, &input.reported_alarms, now_ms);
+        }
+    }
+
+    /// Fold one robot's reported alarm set into the standing `AlarmManager` and
+    /// emit the resulting transitions as events (B20, ADR-054).
+    ///
+    /// `reconcile_source` raises new/changed codes and clears ones the robot no
+    /// longer reports; each transition maps to an `AlarmRaised` (raised /
+    /// escalated / degraded — all mean "this is active at this grade") or an
+    /// `AlarmCleared`. The grade rides the wire as a string (ADR-050 D4), so the
+    /// event lane stays decoupled from the domain enum.
+    fn reconcile_robot_alarms(&mut self, robot_id: Uuid, reported: &[ReportedAlarm], now_ms: u64) {
+        let source = robot_id.to_string();
+        let domain: Vec<Alarm> = reported
+            .iter()
+            .map(|a| to_domain_alarm(&source, a, now_ms))
+            .collect();
+        for transition in self.alarms.reconcile_source(&source, domain, now_ms) {
+            match transition {
+                AlarmTransition::Raised(a)
+                | AlarmTransition::Escalated { alarm: a, .. }
+                | AlarmTransition::Degraded { alarm: a, .. } => {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::AlarmRaised {
+                        envelope,
+                        source: a.source.clone(),
+                        alarm_code: a.code.to_string(),
+                        grade: a.grade.to_string(),
+                        message: a.message.clone(),
+                    });
+                }
+                AlarmTransition::Cleared { code, source, .. } => {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::AlarmCleared {
+                        envelope,
+                        source,
+                        alarm_code: code.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// The standing active-alarm set across the fleet (B20, ADR-054) — what the
+    /// always-on alarm panel shows. Borrowed for the wire layer to project into
+    /// `FleetUpdate.alarms`.
+    pub fn active_alarms(&self) -> impl Iterator<Item = &Alarm> {
+        self.alarms.active_alarms()
+    }
+
+    /// The highest active alarm grade for one robot, or `None` if it has none —
+    /// the per-robot roster grade (ADR-054 D2).
+    #[must_use]
+    pub fn robot_alarm_grade(&self, robot_id: Uuid) -> Option<AlarmGrade> {
+        self.alarms.highest_grade_for_source(&robot_id.to_string())
+    }
+
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
@@ -1724,6 +1858,10 @@ impl FleetCore {
                 &input.reported_completed,
             );
         }
+
+        // Fold each robot's reported alarm set into the standing AlarmManager
+        // (B20, ADR-054) — see [`fold_reported_alarms`](Self::fold_reported_alarms).
+        self.fold_reported_alarms(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -2951,6 +3089,7 @@ mod tests {
             reported_task: None,
             reported_mission: None,
             reported_completed: Vec::new(),
+            reported_alarms: Vec::new(),
         }
     }
 
@@ -3067,6 +3206,7 @@ mod tests {
             reported_task: None,
             reported_mission: None,
             reported_completed: Vec::new(),
+            reported_alarms: Vec::new(),
         }
     }
 

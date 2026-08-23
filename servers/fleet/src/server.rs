@@ -179,6 +179,7 @@ impl FleetServer {
                     reported_task: snapshot.current_task,
                     reported_mission: snapshot.reported_mission,
                     reported_completed: snapshot.reported_completed.clone(),
+                    reported_alarms: snapshot.reported_alarms.clone(),
                 }
             })
             .collect();

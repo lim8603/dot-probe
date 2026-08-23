@@ -430,7 +430,12 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
                 .route_of(snapshot.robot_id)
                 .map(<[String]>::to_vec)
                 .unwrap_or_default();
-            RobotLive::from_snapshot(&snapshot, serial, is_charging).with_route(route)
+            let alarm_grade = runtime
+                .robot_alarm_grade(snapshot.robot_id)
+                .map(|g| g.to_string());
+            RobotLive::from_snapshot(&snapshot, serial, is_charging)
+                .with_route(route)
+                .with_alarm_grade(alarm_grade)
         })
         .collect();
 
@@ -476,6 +481,10 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         orders,
         zones,
         chargers,
+        alarms: runtime
+            .active_alarms()
+            .map(crate::wire::AlarmLive::from_alarm)
+            .collect(),
     }
 }
 

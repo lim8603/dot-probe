@@ -2911,6 +2911,7 @@ dependencies = [
  "futures-util",
  "jsonwebtoken",
  "mcap",
+ "probe-alarm",
  "probe-charger",
  "probe-clock",
  "probe-event",

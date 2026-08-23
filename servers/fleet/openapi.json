@@ -89,6 +89,46 @@
   },
   "components": {
     "schemas": {
+      "AlarmLive": {
+        "type": "object",
+        "description": "One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).\n\nThe always-on alarm panel reads this list — the current active set the fleet\nholds in its `AlarmManager`, not the transient event lane. Order alarms stay\nevents (ADR-050); this carries only standing robot-fault conditions.",
+        "required": [
+          "source",
+          "code",
+          "grade",
+          "message",
+          "recovery",
+          "raised_at_ms"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Structured code (`estop_activated`, `motor_overheat`, …)."
+          },
+          "grade": {
+            "type": "string",
+            "description": "Severity (`AlarmGrade` `Display`: `Caution`…`Critical`)."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable message."
+          },
+          "raised_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim time it was raised (ms) — the panel shows how long it has stood.",
+            "minimum": 0
+          },
+          "recovery": {
+            "type": "string",
+            "description": "How it clears — what the operator must do (`Auto` / `Manual` / `None`)."
+          },
+          "source": {
+            "type": "string",
+            "description": "What raised it — the robot's runtime id, as a string."
+          }
+        }
+      },
       "ChargerLive": {
         "type": "object",
         "description": "One charge station's live state for the console's 설비 상태 색상 (B11).",
@@ -197,9 +237,17 @@
           "missions",
           "orders",
           "zones",
-          "chargers"
+          "chargers",
+          "alarms"
         ],
         "properties": {
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmLive"
+            },
+            "description": "Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —\nwhat the always-on alarm panel shows. Empty when nothing is active."
+          },
           "chargers": {
             "type": "array",
             "items": {
@@ -513,6 +561,13 @@
           "route"
         ],
         "properties": {
+          "alarm_grade": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or\n`None` when it has no active alarm (B20 · ADR-054 D2). This is the\nper-robot roster tint behind the one-bit `fault`; the full active set with\ncodes and recovery kind rides `FleetUpdate.alarms`. `None` also on\npre-B20 rewind frames — a robot with no alarm and an old frame read the\nsame, and both mean \"draw no alarm mark\"."
+          },
           "battery": {
             "type": "number",
             "format": "double",

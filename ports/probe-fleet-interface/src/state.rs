@@ -136,6 +136,71 @@ pub enum EmergencyStopRelease {
     Remote,
 }
 
+// ── Alarms (B20, ADR-054) ───────────────────────────────────────────────
+
+/// Alarm severity on the reporting contract (B20, ADR-054).
+///
+/// A contract-local copy of `probe_robot::AlarmGrade` — this crate deliberately
+/// does not depend on the domain (same reason as [`RobotFaultState`]); the fleet
+/// translates to the domain enum when it folds a report into its `AlarmManager`.
+///
+/// **Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full
+/// stop the robot can recover from; `Critical` means it needs service and will
+/// not clear on its own — so it ranks highest even though `Emergency` sounds
+/// louder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum AlarmGrade {
+    /// 0.8× speed.
+    Caution,
+    /// 0.5× speed.
+    Warning,
+    /// 0.2× speed.
+    Danger,
+    /// Full stop, recoverable.
+    Emergency,
+    /// Service required, not auto-recoverable — ranks above `Emergency`.
+    Critical,
+}
+
+/// How an active alarm clears — **what the operator must do** (B20, ADR-054).
+///
+/// The half of `SafetyZone` the control plane needs: not the zone taxonomy, but
+/// *"do I walk over and press reset, or does it clear itself?"*.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum AlarmRecovery {
+    /// Clears on its own once the condition passes (soft protective stop, most
+    /// graded faults). The default.
+    #[default]
+    Auto,
+    /// Needs a person on site — a latched hardware protective stop released only
+    /// by a physical reset button.
+    Manual,
+    /// Not a recoverable condition in this sense (informational).
+    None,
+}
+
+/// One active alarm a robot reports (B20, ADR-054) — the detail behind the
+/// one-bit [`RobotFaultState`] summary.
+///
+/// The robot is the authority on its own alarms (it sets its own speed limit and
+/// knows whether a stop latched). It reports the **current set** each frame; the
+/// fleet reconciles that set into its `AlarmManager`, which is what turns it into
+/// `AlarmRaised`/`AlarmCleared` and the standing active-alarm panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportedAlarm {
+    /// Structured alarm code (e.g. `estop_activated`, `motor_overheat`).
+    pub code: String,
+    /// Severity.
+    pub grade: AlarmGrade,
+    /// Human-readable message.
+    pub message: String,
+    /// How it clears — what the operator must do.
+    #[serde(default)]
+    pub recovery: AlarmRecovery,
+}
+
 // ── RobotStateUpdated ───────────────────────────────────────────────────
 
 /// State snapshot pushed from Adapter → Core.
@@ -246,6 +311,17 @@ pub struct RobotStateUpdated {
     /// it; a VDA5050 robot cannot, and the fleet then leans on `FleetPersist`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completed_tasks: Vec<Uuid>,
+    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
+    /// behind [`fault`](Self::fault).
+    ///
+    /// A snapshot, not a delta: the fleet reconciles this set into its
+    /// `AlarmManager` each frame (new codes raise, dropped codes clear), so the
+    /// robot stays the authority on its own alarms. Invariant a report should
+    /// hold: non-empty **iff** `fault` is not `None`. Empty in the common case;
+    /// a full-fidelity channel (conduit) fills it, a VDA5050 robot can only
+    /// approximate (two grades, no recovery kind).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<ReportedAlarm>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -292,6 +368,7 @@ impl RobotStateUpdated {
             executing_task: None,
             executing_mission: None,
             completed_tasks: Vec::new(),
+            alarms: Vec::new(),
             extra: None,
         }
     }

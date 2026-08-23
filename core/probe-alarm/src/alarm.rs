@@ -55,6 +55,26 @@ impl std::fmt::Display for AlarmCode {
     }
 }
 
+/// How an active alarm clears — **what the operator must do** (B20, ADR-054).
+///
+/// This is the half of `SafetyZone` the control plane actually needs: not the
+/// zone taxonomy, but *"do I have to walk over and press a reset button, or will
+/// it clear itself?"*. The robot/adapter derives it (`HardwareProtective` →
+/// `Manual`, `SoftwareProtective` → `Auto`); the panel turns it into a one-line
+/// instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum AlarmRecovery {
+    /// Clears on its own once the condition passes (soft protective stop, most
+    /// graded faults). The default — a plain alarm needs no site visit.
+    #[default]
+    Auto,
+    /// Needs a person on site — a latched hardware protective stop that only a
+    /// physical reset button releases.
+    Manual,
+    /// Not a recoverable condition in this sense (informational).
+    None,
+}
+
 /// An active alarm instance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alarm {
@@ -71,6 +91,10 @@ pub struct Alarm {
     /// Optional timeout: if set, the alarm auto-clears after this
     /// many ms without being refreshed.
     pub timeout_ms: Option<u64>,
+    /// How this alarm clears — what the operator must do (B20, ADR-054).
+    /// `#[serde(default)]` keeps payloads written before this field valid.
+    #[serde(default)]
+    pub recovery: AlarmRecovery,
 }
 
 impl Alarm {
@@ -90,6 +114,7 @@ impl Alarm {
             source: source.into(),
             raised_at_ms,
             timeout_ms: None,
+            recovery: AlarmRecovery::Auto,
         }
     }
 
@@ -97,6 +122,13 @@ impl Alarm {
     #[must_use]
     pub fn with_timeout(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    /// Set how this alarm clears (B20, ADR-054).
+    #[must_use]
+    pub fn with_recovery(mut self, recovery: AlarmRecovery) -> Self {
+        self.recovery = recovery;
         self
     }
 

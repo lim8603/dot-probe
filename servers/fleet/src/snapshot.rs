@@ -1,7 +1,8 @@
 //! The Fleet's digital-twin view of a robot (ADR-015 §2).
 
 use probe_fleet_interface::{
-    EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
+    RobotStateUpdated,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -99,6 +100,10 @@ pub struct RobotSnapshot {
     /// (ADR-051 D2, TASK-170 S3) — the robot's latest assertion, used once on a
     /// restart to advance the fleet's mission frontier. Empty in the common case.
     pub reported_completed: Vec<Uuid>,
+    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
+    /// behind [`fault`](Self::fault). Mirrored verbatim from the report each fold;
+    /// the fleet reconciles it into its `AlarmManager` in `begin_tick`.
+    pub reported_alarms: Vec<ReportedAlarm>,
 }
 
 impl RobotSnapshot {
@@ -136,6 +141,7 @@ impl RobotSnapshot {
             current_task: None,
             reported_mission: None,
             reported_completed: Vec::new(),
+            reported_alarms: Vec::new(),
         }
     }
 
@@ -192,6 +198,12 @@ impl RobotSnapshot {
             self.reported_mission = Some(mission);
         }
         self.reported_completed.clone_from(&state.completed_tasks);
+        // The robot's current alarm set — mirrored verbatim (like
+        // `reported_completed`), because it is the robot's latest assertion of
+        // what is active, and the fleet reconciles it against its `AlarmManager`
+        // each tick (B20, ADR-054). An empty list means "no active alarms now",
+        // which is a real fact the reconcile must see (it clears stale ones).
+        self.reported_alarms.clone_from(&state.alarms);
     }
 
     /// Whether this fold crossed **into** a fault — the rising edge, not the level.

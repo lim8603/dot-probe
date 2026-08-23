@@ -32,7 +32,9 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
-use probe_fleet_interface::state::{RobotRunState, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::state::{
+    AlarmGrade, AlarmRecovery, ReportedAlarm, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use uuid::Uuid;
 
@@ -168,10 +170,38 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .iter()
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
+    state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
     if state.executing_task.is_some() {
         state.run_state = RobotRunState::Navigating;
     }
     state
+}
+
+/// Parse a conduit `Alarm` into the contract's [`ReportedAlarm`] (B20, ADR-054).
+///
+/// Grade and recovery ride as strings on the wire (the schema is public, so it
+/// stays language-neutral); unknown values fall back the same conservative way
+/// the fleet's own mapper does — an unrecognised grade is a `Warning`, an
+/// unrecognised recovery is `Auto`.
+fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
+    let grade = match a.grade.as_str() {
+        "Caution" => AlarmGrade::Caution,
+        "Danger" => AlarmGrade::Danger,
+        "Emergency" => AlarmGrade::Emergency,
+        "Critical" => AlarmGrade::Critical,
+        _ => AlarmGrade::Warning,
+    };
+    let recovery = match a.recovery.as_str() {
+        "Manual" => AlarmRecovery::Manual,
+        "None" => AlarmRecovery::None,
+        _ => AlarmRecovery::Auto,
+    };
+    ReportedAlarm {
+        code: a.code.clone(),
+        grade,
+        message: a.message.clone(),
+        recovery,
+    }
 }
 
 impl FleetInterfacePort for ConduitAdapter {
@@ -249,6 +279,9 @@ pub struct ConduitRobotServer {
     ///
     /// [`report_recovery`]: Self::report_recovery
     progress: std::sync::Arc<std::sync::Mutex<(Option<Uuid>, Vec<Uuid>)>>,
+    /// The robot's current active-alarm set (B20, ADR-054), read at each state
+    /// emission. Empty until [`report_alarms`](Self::report_alarms) fills it.
+    alarms: std::sync::Arc<std::sync::Mutex<Vec<pb::Alarm>>>,
 }
 
 impl ConduitRobotServer {
@@ -264,7 +297,21 @@ impl ConduitRobotServer {
             dispatch_seen,
             dispatch_rx,
             progress: std::sync::Arc::new(std::sync::Mutex::new((None, Vec::new()))),
+            alarms: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
+    }
+
+    /// Report the robot's current active-alarm set (B20, ADR-054). Drives one
+    /// `RobotState` emission carrying the set — new codes the fleet will raise,
+    /// dropped codes it will clear. Pass an empty vec to clear everything. Call
+    /// after [`serve`](Self::serve) has a subscriber.
+    pub fn report_alarms(&self, alarms: Vec<pb::Alarm>) {
+        if let Ok(mut a) = self.alarms.lock() {
+            *a = alarms;
+        }
+        // Notify the state stream without changing the executing task — an alarm
+        // report is not a task transition.
+        self.executing.send_modify(|_| {});
     }
 
     /// Report a restart-recovery frontier (ADR-051 D2, TASK-170 S3): the mission
@@ -352,11 +399,13 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
     ) -> Result<tonic::Response<Self::StreamStateStream>, tonic::Status> {
         let robot_id = self.robot_id;
         let progress = self.progress.clone();
+        let alarms = self.alarms.clone();
         // Emit a RobotState every time the executing task changes (and once now).
         // Each emission reads the recovery frontier (mission + completed tasks)
         // set by `report_recovery`; a plain dispatch leaves it empty (TASK-170 S3).
         let stream = WatchStream::new(self.subscribe.clone()).map(move |executing| {
             let (mission, completed) = progress.lock().map_or((None, Vec::new()), |p| p.clone());
+            let alarms = alarms.lock().map(|a| a.clone()).unwrap_or_default();
             Ok(pb::RobotState {
                 robot_id: robot_id.to_string(),
                 x: 0.0,
@@ -365,6 +414,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 executing_task: executing.map(|t| t.to_string()).unwrap_or_default(),
                 executing_mission: mission.map(|m| m.to_string()).unwrap_or_default(),
                 completed_tasks: completed.iter().map(ToString::to_string).collect(),
+                alarms,
             })
         });
         Ok(tonic::Response::new(Box::pin(stream)))

@@ -14,6 +14,10 @@ probe-host-interface = { path = "../../ports/probe-host-interface" }
 probe-event = { path = "../../core/probe-event" }
 probe-world = { path = "../../core/probe-world" }
 probe-clock = { path = "../../core/probe-clock" }
+# Standing active-alarm store — the robot fault axis (B20, ADR-054). Pulls
+# probe-robot for `AlarmGrade`; the fleet translates the contract's own
+# `AlarmGrade` into it when folding a robot report into the manager.
+probe-alarm = { path = "../../core/probe-alarm" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

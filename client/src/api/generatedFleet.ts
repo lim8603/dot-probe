@@ -55,6 +55,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).
+         *
+         *     The always-on alarm panel reads this list — the current active set the fleet
+         *     holds in its `AlarmManager`, not the transient event lane. Order alarms stay
+         *     events (ADR-050); this carries only standing robot-fault conditions.
+         */
+        AlarmLive: {
+            /** @description Structured code (`estop_activated`, `motor_overheat`, …). */
+            code: string;
+            /** @description Severity (`AlarmGrade` `Display`: `Caution`…`Critical`). */
+            grade: string;
+            /** @description Human-readable message. */
+            message: string;
+            /**
+             * Format: int64
+             * @description Sim time it was raised (ms) — the panel shows how long it has stood.
+             */
+            raised_at_ms: number;
+            /** @description How it clears — what the operator must do (`Auto` / `Manual` / `None`). */
+            recovery: string;
+            /** @description What raised it — the robot's runtime id, as a string. */
+            source: string;
+        };
         /** @description One charge station's live state for the console's 설비 상태 색상 (B11). */
         ChargerLive: {
             /**
@@ -112,6 +136,11 @@ export interface components {
         };
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
+            /**
+             * @description Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
+             *     what the always-on alarm panel shows. Empty when nothing is active.
+             */
+            alarms: components["schemas"]["AlarmLive"][];
             /** @description Registered charge stations (B11). Empty when the runner has none. */
             chargers: components["schemas"]["ChargerLive"][];
             /** @description Events recorded during this tick (`fleet.events`). */
@@ -314,6 +343,15 @@ export interface components {
         };
         /** @description One robot's live state in a fanout update (`fleet.robots.positions`). */
         RobotLive: {
+            /**
+             * @description The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or
+             *     `None` when it has no active alarm (B20 · ADR-054 D2). This is the
+             *     per-robot roster tint behind the one-bit `fault`; the full active set with
+             *     codes and recovery kind rides `FleetUpdate.alarms`. `None` also on
+             *     pre-B20 rewind frames — a robot with no alarm and an old frame read the
+             *     same, and both mean "draw no alarm mark".
+             */
+            alarm_grade?: string | null;
             /**
              * Format: double
              * @description Battery state of charge, 0.0–1.0.

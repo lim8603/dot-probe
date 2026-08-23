@@ -274,6 +274,13 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // lossy channel (`recovery_policy_for` returns `FleetPersist` for it).
         executing_mission: None,
         completed_tasks: vec![],
+        // No graded alarm list from VDA5050 (B20, ADR-054 D4): the protocol
+        // carries only two error levels (WARNING/FATAL) and no recovery kind, so
+        // it cannot express the grade + `AlarmRecovery` the alarm axis needs. The
+        // one bit it does carry rides `fault` above; conduit is the authority for
+        // the graded detail. Synthesizing an approximate grade from `errors` is a
+        // later increment, not this slice.
+        alarms: vec![],
         extra: None,
     }
 }
