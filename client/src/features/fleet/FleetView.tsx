@@ -96,6 +96,7 @@ export default function FleetView() {
   const liveZones = useAppSelector((s) => s.fleet.zones);
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
   const liveAlarms = useAppSelector((s) => s.fleet.alarms);
+  const liveAlarmCounts = useAppSelector((s) => s.fleet.alarmCounts);
   const rewind = useAppSelector((s) => s.fleet.rewind);
   // 되감기 중 표시 원천 — null 이면 라이브(팬아웃 그대로).
   const frame = useAppSelector(rewindFrame);
@@ -213,6 +214,9 @@ export default function FleetView() {
   // 상시 활성 알람(B20) — 알람 탭 「활성」 필터의 원천. 되감기 프레임엔 없을 수
   // 있어(분리 이전) 빈 배열로 접는다.
   const displayAlarms = frame ? (frame.update.alarms ?? []) : liveAlarms;
+  const displayAlarmCounts = frame
+    ? (frame.update.alarm_counts ?? { critical: 0, warning: 0, info: 0 })
+    : liveAlarmCounts;
 
   // 되감기 피드 — 재생 시점까지의 이벤트(최신순). 초과분은 "아직 일어나지
   // 않음" 배너의 숫자가 된다(시안 hidden-ahead).
@@ -704,6 +708,7 @@ export default function FleetView() {
             missions={displayMissions}
             orders={displayOrders}
             activeAlarms={displayAlarms}
+            alarmCounts={displayAlarmCounts}
             nowMs={stripNowMs}
             unreadAlarms={unreadAlarms}
             selectedRobotId={selectedRobotId}

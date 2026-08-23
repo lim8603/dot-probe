@@ -229,6 +229,10 @@ pub fn spawn_fleet_loop(
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
         let mut emitted = 0usize;
+        // Cumulative alarm-event tallies by severity since this fleet started (B20)
+        // — the console's 심각/경고/정보 counts. Accumulated across ticks so a
+        // late-connecting console still reflects an already-standing alarm's raise.
+        let mut alarm_counts = crate::wire::AlarmCounts::default();
         // Transition-only logging for the recorder sink (#130: say state
         // changes, not every occurrence — a dead recorder must not warn 5×/s).
         let mut recorder_stalled = false;
@@ -277,7 +281,10 @@ pub fn spawn_fleet_loop(
 
             emitted = events.len();
 
-            let update = build_update(&runtime, report.sim_time_ms, fresh);
+            // Tally this tick's alarm events into the running cumulative counts.
+            alarm_counts.record_events(&fresh);
+
+            let update = build_update(&runtime, report.sim_time_ms, fresh, alarm_counts);
 
             // Layer 2 (ADR-003): publish this tick's fresh events plus one
             // full-frame snapshot of the same instant — Live Rewind replays the
@@ -413,7 +420,12 @@ fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
 /// zone occupancy computed from those same poses (a second read could show a
 /// robot outside the zone its marker stands in), the charge-cycle join, and
 /// each robot's planned route (B11).
-fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent>) -> FleetUpdate {
+fn build_update(
+    runtime: &FleetRuntime,
+    sim_time_ms: u64,
+    events: Vec<FleetEvent>,
+    alarm_counts: crate::wire::AlarmCounts,
+) -> FleetUpdate {
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
@@ -485,6 +497,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
             .active_alarms()
             .map(crate::wire::AlarmLive::from_alarm)
             .collect(),
+        alarm_counts,
     }
 }
 

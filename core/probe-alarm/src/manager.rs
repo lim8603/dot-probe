@@ -137,8 +137,9 @@ impl AlarmManager {
     /// Behaviour per the (code, source) tuple:
     ///
     /// - **No prior alarm** → [`AlarmTransition::Raised`].
-    /// - **Same grade** → refresh `raised_at_ms`/`timeout_ms` only; returns
-    ///   `None` so consumers don't re-apply effects.
+    /// - **Same grade** → keep the original `raised_at_ms` (so "how long it has
+    ///   stood" advances for a continuously-reported alarm) and refresh the rest
+    ///   (message/`timeout_ms`); returns `None` so consumers don't re-apply effects.
     /// - **Higher grade** → [`AlarmTransition::Escalated`] with the prior grade.
     /// - **Lower grade** → [`AlarmTransition::Degraded`] with the prior grade.
     ///
@@ -149,8 +150,14 @@ impl AlarmManager {
 
         let transition = match self.active.get(&key) {
             Some(existing) if existing.grade == alarm.grade => {
-                // Same grade → refresh timestamp only, no transition.
-                self.active.insert(key, alarm);
+                // Same grade → no transition. Keep the ORIGINAL raise time so a
+                // continuously-reported alarm (e.g. a robot re-announcing its
+                // retained state every frame) ages instead of resetting to 0 —
+                // the panel shows "how long it has stood". Refresh the rest.
+                let raised_at_ms = existing.raised_at_ms;
+                let mut refreshed = alarm;
+                refreshed.raised_at_ms = raised_at_ms;
+                self.active.insert(key, refreshed);
                 return None;
             }
             Some(existing) => {
@@ -438,6 +445,13 @@ mod tests {
         let t = mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
         assert!(t.is_none()); // same grade → no transition
         assert_eq!(mgr.active_count(), 1);
+        // The original raise time is kept so a re-reported alarm ages instead of
+        // resetting — "how long it has stood" must advance (B20 panel elapsed).
+        assert_eq!(
+            mgr.active_for_source("R-01").next().unwrap().raised_at_ms,
+            1000,
+            "same-grade re-raise keeps the first raise time"
+        );
     }
 
     #[test]

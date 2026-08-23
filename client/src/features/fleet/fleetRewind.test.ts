@@ -112,6 +112,7 @@ describe('frameAt', () => {
       zones: [],
       chargers: [],
       alarms: [],
+      alarm_counts: { critical: 0, warning: 0, info: 0 },
     },
   }));
 

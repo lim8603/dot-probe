@@ -33,7 +33,8 @@ use std::sync::{Mutex, mpsc};
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
-    AlarmGrade, AlarmRecovery, ReportedAlarm, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotRunState,
+    RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use uuid::Uuid;
@@ -171,6 +172,25 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
     state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
+    // Derive the one-bit fault summary from the robot's own alarm report (ADR-054
+    // D5: `fault == Fault ⟺ active alarm ≥ 1`). This is not the fleet inventing a
+    // status — it completes the contract from what the robot reported, so a robot
+    // that reports an E-stop cannot read as "Ready" downstream. An Emergency-grade
+    // alarm is an emergency stop (released at the vehicle, or remotely when the
+    // recovery is automatic); any other active alarm is a plain fault.
+    if let Some(estop) = state
+        .alarms
+        .iter()
+        .find(|a| a.grade == AlarmGrade::Emergency)
+    {
+        state.fault = RobotFaultState::EmergencyStop;
+        state.estop_release = Some(match estop.recovery {
+            AlarmRecovery::Auto => EmergencyStopRelease::Remote,
+            _ => EmergencyStopRelease::Manual,
+        });
+    } else if !state.alarms.is_empty() {
+        state.fault = RobotFaultState::Fault;
+    }
     if state.executing_task.is_some() {
         state.run_state = RobotRunState::Navigating;
     }
@@ -1297,17 +1317,18 @@ mod mqtt_tracer {
         // The retained initial report carries the standing alarm to whichever side
         // subscribes second — no dispatch needed, the alarm just stands.
         let deadline = Instant::now() + Duration::from_secs(10);
-        let alarm = loop {
+        let state = loop {
             assert!(
                 Instant::now() <= deadline,
                 "no state carrying the standing alarm arrived over MQTT"
             );
             if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
-                && let Some(first) = state.alarms.first()
+                && !state.alarms.is_empty()
             {
-                break first.clone();
+                break state;
             }
         };
+        let alarm = state.alarms.first().unwrap();
         assert_eq!(
             alarm.code, "estop_activated",
             "the alarm code survived the hop"
@@ -1321,6 +1342,18 @@ mod mqtt_tracer {
             alarm.recovery,
             AlarmRecovery::Manual,
             "the recovery kind survived — the operator must walk to the vehicle"
+        );
+        // D5 (ADR-054): the fault summary is derived from the alarm report, so a
+        // robot reporting an E-stop cannot decode as fault-clear (and read Ready).
+        assert_eq!(
+            state.fault,
+            RobotFaultState::EmergencyStop,
+            "an Emergency alarm decodes to an emergency-stop fault"
+        );
+        assert_eq!(
+            state.estop_release,
+            Some(EmergencyStopRelease::Manual),
+            "a manual-recovery E-stop is released at the vehicle"
         );
     }
 

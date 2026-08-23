@@ -114,6 +114,8 @@ function frame(overrides: Record<string, unknown> = {}) {
     // B20 — 상시 활성 알람 집합(계약상 필수). 기본은 비어 있고, 「활성」 필터
     // 테스트가 override 로 채운다.
     alarms: [],
+    // B20 — 심각도별 누적 카운트(계약상 필수). 기본 0.
+    alarm_counts: { critical: 0, warning: 0, info: 0 },
     ...overrides,
   });
 }
@@ -186,7 +188,11 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
 });
 
 test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 준다 (B20·ADR-054)', async ({ page }) => {
-  await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
+  await mockFleetSocket(
+    page,
+    // 활성 2건 + 심각도별 누적(서버 running total): 심각 1(비상)·경고 1.
+    frame({ alarms: ACTIVE_ALARMS, alarm_counts: { critical: 1, warning: 1, info: 0 } }),
+  );
   await page.goto('/fleet');
 
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
@@ -195,6 +201,9 @@ test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 �
   const activeStat = opsPanel.locator('[data-stat="active"]');
   await expect(activeStat).toContainText(ko.stats.active);
   await expect(activeStat).toContainText('2'); // 상시 활성 2건
+  // 심각/경고/정보는 Fleet 누적 카운트 — 활성이 있으면 반영된다(활성 1 → 심각 0 아님).
+  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('1');
+  await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('1');
 
   // 「활성」을 고르면 타임라인 이벤트가 아니라 상시 활성 목록이 뜬다.
   await activeStat.click();

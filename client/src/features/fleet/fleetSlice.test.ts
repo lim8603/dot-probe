@@ -76,6 +76,7 @@ function update(
     zones: [],
     chargers: [],
     alarms: [],
+    alarm_counts: { critical: 0, warning: 0, info: 0 },
   };
 }
 
@@ -165,7 +166,7 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     // livePose 로 판별하면 이 로봇은 seed-only 와 구분되지 않아 영원히 남는다.
     let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
     expect(robot(state, ROBOT)).toBeDefined();
-    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], orders: [], zones: [], chargers: [], alarms: [] }));
+    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], orders: [], zones: [], chargers: [], alarms: [], alarm_counts: { critical: 0, warning: 0, info: 0 } }));
     expect(robot(state, ROBOT)).toBeUndefined();
   });
 
