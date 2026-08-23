@@ -55,7 +55,12 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #166 (2026-08-23) — TASK-160 B46-B Done = 강제 종료 액션 관통.** B46-A(5번째 상태 「무응답」) 위에 강제 종료를 얹었다. Master 승인 = **새 `ControlVerb`**(별도 RPC 아님 — force-stop 의 다른 의미는 핸들러 분기·전용 엔드포인트·developer 게이트가 담고 전선은 verb 하나로 족).
+- **현재: #167 (2026-08-23) — 로봇 fault 축 B20 착수: 알람 계약 배선 백엔드 관통(ADR-054).** B20 은 실사 결과 **「배선 부재」** — `AlarmGrade`·`SafetyZone`·`core/probe-alarm`(AlarmManager ~40테스트)·`AlarmRaised/Cleared`·콘솔 알람 레인 다 있으나 로봇 fault 발행자 0.
+  **Master 결정(ADR-054)**: 전선 **둘 다**(`FleetUpdate.alarms` 전체집합 + `RobotLive.alarm_grade` 로봇별 최고등급) · 상세 **등급+복구성격**(`AlarmRecovery{Auto/Manual/None}`, SafetyZone 유도) · 첫 발행자 **conduit 로봇**.
+  **백엔드 6크레이트 관통**: probe-alarm(`Alarm.recovery`+`reconcile_source`) → 계약(`ReportedAlarm`+`RobotStateUpdated.alarms`, probe-robot 무의존) → Fleet(`AlarmManager` 보유·`begin_tick` reconcile→**AlarmRaised/AlarmCleared 발행**=첫 AlarmCleared 발행자·`FleetUpdate.alarms`+로스터 등급) → conduit(proto+어댑터+loopback `report_alarms`) → vda5050(빈 집합, conduit 정본) → `RobotFaultState` 1비트 유지.
+  **트레이서** `conduit_alarms`: 실 gRPC 로 래치 E-stop(Emergency·recovery=Manual) 보고→AlarmRaised·상시 1건·로스터 Emergency→클리어→AlarmCleared. 검증 probe-alarm 28·fleet 236·workspace default 그린·openapi 재생성·clippy/fmt 0. 커밋 2(feat+docs).
+  **다음 = 프론트 상시 활성 알람 패널 + 로스터 등급 tint** — 새 UI 표면이라 **시안 필요**(Master 대기). 상세 = [ADR-054](../03_design_artifacts/adrs/ADR-054_Robot_Alarm_Contract_Shape.md) · [설계노트](../03_design_artifacts/design_decisions_robot_alarm_axis.md) · [세션로그 #167](../members/lim8603/workspace/session_logs/session_2026-08-23_001.md).
+- **#166 (2026-08-23) — TASK-160 B46-B Done = 강제 종료 액션 관통.** B46-A(5번째 상태 「무응답」) 위에 강제 종료를 얹었다. Master 승인 = **새 `ControlVerb`**(별도 RPC 아님 — force-stop 의 다른 의미는 핸들러 분기·전용 엔드포인트·developer 게이트가 담고 전선은 verb 하나로 족).
   **〔pid kill〕** 무응답 = 핸들 상실 재시작 생존자라 기존 `stop`(핸들 기반)으로 못 죽인다 → `SystemMonitorPort::kill_matching(pid, exe_name)`(**이름 일치 확인 후 `Process::kill`** — B46-A 재사용 가드 그대로: 물려받은 pid 의 새 주인을 안 죽인다). `Supervisor::force_stop`(persisted_pid → spawn_blocking OS kill → `Slot::Stopped`+clear_pid, **멱등**·NotOurs 가드).
   **〔안전 우회〕** agent `control.rs` FORCE_STOP → `ask()`(QuerySafety) 우회(무응답이라 물을 상대가 답하지 않는다). 문은 **부르는 쪽**이 지킨다.
   **〔문 = Solution〕** `POST /sw-instances/{id}/force-stop` = `require_force_stop`(developer 전용, 사다리 맨 위) + **개체 결속(robot/equipment) 설치본은 409 거절**(관제-안전 질의 선행 = TASK-064 ④; B46-B 는 호스트 레벨만). 비결속은 connect 도달(양성 대조).
