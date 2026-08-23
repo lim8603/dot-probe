@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #169(2026-08-23): 알람 원천 분류(ADR-055) + 타임라인 축 기동(이월) + TASK-172 운영현황 하루 이력 S0~S2.** **ADR-055**: 알람 원천 3값(Robot/Control/Platform 예약)·미스매치 감지기(state.rs:318 불변식 검사→`robot_state_mismatch` Control 상시 알람)·표현 단일 통합. **타임라인 축**: 접속 시 실 녹화 히스토리로 `timeline` 시드. **TASK-172(ADR-056)**: 운영현황 심각/경고/정보 카운트·목록을 클라 200-cap 아닌 **서버 SQLite 이벤트 인덱스**에서 **오늘(달력일·서버 로컬 TZ) 창** 집계·페이지(recorder 두 싱크·`/timeline/summary`+`/list`·보존 30일 config·「더 보기」 카운트=목록 일치). **#170: TASK-172 완주**(S3 프루닝 유휴 안전 + S4a 보존 백엔드 + S4b UI 되감기 바 톱니→다이얼로그). Master 지시 대기. ⚠ #166~170 실 코드 CI 미검증(9/1 후) |
-| 마지막 갱신일 | 2026-08-23 (#170 — TASK-172 완주: S3 프루닝 정착 + S4 보존 설정(a 백엔드·b UI 되감기 바 톱니→다이얼로그) · R1 하베스트) |
-| 참조 세션 로그 | session_2026-08-23_004.md (#170) · 직전 = session_2026-08-23_003.md (#169) |
+| 활성 Milestone | **MS-005/007/008 병행 — #171(2026-08-23): 리스크 청산 — RSK-011 · RSK-014 둘 다 Closed.** **RSK-011**: 안전 스레드가 grade·envelope·demand 를 세 번 나눠 발행하고 `ControlThread` 가 같은 틱에서 둘을 따로 읽었다 — 은퇴 모양 실측이 200만 회 중 **101만 회 혼합**. `RuntimeHealthSnapshot` 한 벌을 `SharedHealth`(arc-swap)가 통째 교체하도록 바꿔 혼합을 구조적으로 불가능하게(읽기 lock-free 유지 — E-Stop 경로에 락을 얹지 않는다, Master 결정). **RSK-014 ③**: TASK-140 clippy `unwrap_used`/`expect_used` 게이트. 프로덕션 **93건 → 25건 전환 + 68건 `#[expect(reason)]` 30블록**, 정책은 `coding_convention` §C.5b. → **RSK-014 3/3 Closed.** **문서 드리프트 4건 정정** · **미푸시 93커밋 푸시**(head `[skip ci]` — CI 는 여전히 차단). Master 지시 대기. ⚠ #166~#171 실 코드 CI 미검증(9/1 리셋 후) |
+| 마지막 갱신일 | 2026-08-23 (#171 — RSK-011·RSK-014 Closed · 문서 드리프트 정정 · 푸시 · R1 하베스트) |
+| 참조 세션 로그 | session_2026-08-23_005.md (#171) · 직전 = session_2026-08-23_004.md (#170) |
 
 ---
 

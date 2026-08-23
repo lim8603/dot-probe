@@ -2848,3 +2848,21 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   완화=order-sim 41071~; 후속=서비스 포트 전역 이전 Master 결정) · **F2** Solution agent/fleet-signal 표면 `PROBE_TLS_CLIENT_CA` 미설정으로 mTLS 미강제(경화 후속).
   **TASK-067 문서 신설**(그동안 이월 라우팅만). 잔여 = 슬라이스 B(conduit MQTT 로봇 fleet-serve 배선 + 브로커 배치 ADR) · Solution-주도 SyncSimulation 경로 · 경화 F1/F2.
   상세 = [세션로그 #164](../members/lim8603/workspace/session_logs/session_2026-08-22_003.md) · [TASK-067](../04_implementation/tasks/TASK-067.md) · [deploy/README §Local 3-process stack](../../deploy/README.md).
+
+## #171 마무리 하베스트 이관분 (R1 — `project_state.md` §현재 작업 스트림 최근 3세션 초과분)
+
+> 본문 유지 = #171·#170·#169. 아래는 그 창 밖으로 밀려난 #168 서사 원문이다.
+
+- **#168 (2026-08-23) — 실사용 발견 결함 4건 배치 수정 (Master 콘솔 직접 구동).** 라이브 스택을 Master 가 직접 눌러 발견 → 한 배치로.
+  **#2** 비상 로봇이 초록 「준비」 = ADR-054 D5 미강제 → **로봇 보고 반영**(conduit `from_pb_state` 가 알람에서 fault 유도, 클라/fleet 조작 아님) → 마커/칩/팝업 빨강(라이브 「오류·비상·현장 해제 필요」). **#4** 활성=1인데 심각=0 → **fleet 누적 카운터**(`FleetUpdate.alarm_counts`, 가동 이후 running total) 신설·클라 소비(라이브 활성1·심각1). **#4b** 경과시간 0:00 고정 → `AlarmManager` 같은 등급 재보고 시 raised_at 보존(라이브 0:30→0:43). **#1** 로그인 라벨 겹침(회귀 아님·Chrome 자동완성) → theme `:-webkit-autofill` 테마화. **#3** 「보류 N초」 테두리 겹침 → 불투명 칩. Master 정정: #2=로봇 보고 반영(fleet 유도 아님) · #4=fleet 누적(활성 분해 아님). 검증 probe-alarm 28·conduit 8·fleet 236·vitest 219·e2e 20·clippy/fmt 0·라이브 3서버+브라우저. 커밋 `e72860b`·`e236a4a`. 상세 = [세션로그 #168](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md).
+
+- **#168 (2026-08-23) — VDA5050 종결 + B20 프론트 관통(알람 탭 「활성」 필터) + 실 브라우저 e2e.** Master 「VDA5050 완료·B20 진행」.
+  **〔데이터층〕** #167 계약이 생성 타입에 전부 있었으나 프론트가 하나도 안 읽었다(`fleetSlice` alarms 미저장·KPI/타임라인은 일시적 이벤트 합성, 코드 주석이 이미 「이월 B20」). 배선: `AlarmLive` export · `FleetState.alarms` 전량교체 저장 · `selectActiveAlarms`·`alarmGradeRank`(Critical>Emergency) · `alarmGradeMark`(황=Caution/Warning·적=Danger/Emergency/Critical·None/누락=null, docs/hmi 색 SSOT·모드 축과 분리).
+  **〔배치 = Master 결정, 시안 배치 변경〕** 디자인은 **별도 고정 카드**를 그렸으나(운영현황 머리 아래) 붙여 보니 **운영현황이 지저분**해졌고 Master 가 *"스트립이 이미 있는데 왜 따로"* 를 물었다 → **알람 탭 통계/필터를 넷으로**(활성·심각·경고·정보, 활성 앞) 늘리고 **「활성」이 상시 활성 집합**(`FleetUpdate.alarms`)을 든다. 스트립은 발생 알림 그대로(`stripMode` alarm/alarmMulti 기존). **표면 안 늘고 중복 방지.** 「활성」 목록 = 2줄 행(등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). **로스터 등급 tint 는 넣었다 원복**(같은 이유). 별도 카드·접힌 레일 배지·로스터 tint 미구현.
+  **〔시안 라우팅〕** #167 B20 요청이 캔버스에 안 올라갔음을 발견 → 재동기화+요청 push → 디자인이 패널 시안 그림 → **구현 회신(배치 변경) 되돌려 씀**(2차 push). §🎨 「✅ 구현 반영」. KPI 스트립 좁힘 질문 회신 = 안 좁힌다(발생 알림 역할 그대로).
+  **〔존 열린 질문 답〕** 맵 팝업 존은 `Robot.zone` 이 아니라 pose→폴리곤 지오메트리 실값이라 유지 · 로스터엔 없음 → 걷을 것 없다.
+  **검증**: tsc/eslint 0 · vitest **219** · vite build · **실 브라우저 e2e 20/20**(Postgres+solution-serve-test :8080 AI 직접 기동, 목킹 WS 로 활성 알람 구동 — 활성 필터·정렬·recovery·행선택·빈 상태). 신규 e2e 2 + 기존 통계-개수(3→4) 갱신. 상세 = [세션로그 #168](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md) · [design-context §🎨](../03_design_artifacts/design-context.md).
+
+- **#168 (2026-08-23) — TASK-067 슬라이스 C: 콘솔 합류 + 실 알람 end-to-end.** Master 「TASK-067 진행」. B20 실데이터 게이트를 실 스택으로 닫았다.
+  **〔코드〕** conduit-robot 이 쓰는 `MqttConduitRobot` 에 알람 보고가 없었다(gRPC 루프백에만) → **`with_alarms`** 신설(상태 리포트에 상시 알람 실음) + `robot_state()` 추출 + `conduit-robot` `CONDUIT_ROBOT_ALARM` env + tracer `standing_alarm_round_trips_over_mqtt`. conduit **8**·clippy/fmt 0.
+  **〔실 스택 실증(목킹 아님)〕** Postgres+solution-serve-test(:8080) 재활용 → `fleet-serve`(plaintext·임베디드 브로커:1883·stub 0·`CONDUIT_MQTT_ROBOTS`) + `conduit-robot`(래치 Emergency E-stop) + vite dev + **실 브라우저 로그인** → 실 conduit 로봇 알람이 `MQTT→AlarmManager→FleetUpdate.alarms→Fleet WS(JWT)→콘솔 알람 탭 「활성」`으로 관통(`비상·CONDUIT-01·현장 Reset 필요·Emergency stop latched`). 상세 = [TASK-067 §슬라이스 C](../04_implementation/tasks/TASK-067.md).
