@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **슬라이스 A + B Done (#164)** — A: Fleet+Solution+order-sim 3 실 프로세스 mTLS+실DB 주문 왕복(`run-local-stack.ps1`). B: conduit `MqttConduitAdapter` 를 fleet-serve 에 배선(임베디드 rumqttd 브로커) + 신규 `conduit-robot` 실 아웃오브프로세스 로봇이 MQTT 로 **작업 할당 왕복** + **Fleet 재시작 → 동일 결과** 실증. 잔여 = Solution-주도 SyncSimulation 경로 · TASK-170 mid-task 영속 복구 · 경화(A F1/F2) |
+| 상태 | **슬라이스 A + B + C Done** — A(#164): Fleet+Solution+order-sim 3 실 프로세스 mTLS+실DB 주문 왕복(`run-local-stack.ps1`). B(#164): conduit `MqttConduitAdapter` 를 fleet-serve 에 배선(임베디드 rumqttd 브로커) + `conduit-robot` 실 프로세스 **작업 할당 왕복** + **Fleet 재시작 → 동일 결과**. **C(#168): 콘솔 합류 + 실 알람 end-to-end** — `MqttConduitRobot::with_alarms` 신설, 실 conduit 로봇의 래치 E-stop 이 실 Fleet WS 로 **콘솔 알람 탭 「활성」에 관통**(목킹 아님, B20 실데이터 게이트 해소). 잔여 = run-local-stack conduit 모드 · Solution-주도 SyncSimulation · mTLS conduit · 경화(A F1/F2) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -94,9 +94,40 @@ Master 결정(AskUserQuestion): 브로커 배치 = **Fleet 내장(rumqttd)** ([A
 - **Master 어휘 정정(#164)**: "배차" 쓰지 말 것 → **작업 할당**. 우리는 **로봇 관리**(이동+고정)이지 車 할당이 아니다(메모리 `avoid-baecha-use-task-assignment`). 코드/proto 의 영문 `dispatch` 식별자는 유지.
 - **연결 구조 논의(Master)**: MQTT 가 중간에 있어 "fleet=클라이언트/로봇=서버"가 문자 그대로는 아니고, 브로커가 fleet 내장이라 fleet 가 떠야 로봇이 붙는다 — 큰 흐름은 fleet→로봇이라 지금 구조 유지(Master 확인). 핵심 = 로봇이 브로커에 **계속 연결 시도**.
 
+## 슬라이스 C — 콘솔 합류 + 실 알람 end-to-end (#168)
+
+B20(로봇 알람 축, ADR-054)이 백엔드·프론트까지 섰으나 **실 활성 알람 데이터로 콘솔을 구동한 적이
+없었다**(프론트 검증은 목킹 WS). 이 슬라이스가 그 게이트를 실 스택으로 닫는다 — 브라우저를 루프에 넣는다.
+
+### 코드 (유일 신설)
+
+conduit-robot 이 쓰는 `MqttConduitRobot` 에 **알람 보고 경로가 없었다**(gRPC 루프백 `ConduitRobotServer`
+에만 `report_alarms`). 추가:
+- `MqttConduitRobot::with_alarms(Vec<pb::Alarm>)` — 상태 리포트(리테인 초기 idle + 재연결 재announce +
+  실행 리포트)에 상시 알람을 실어, Fleet `AlarmManager` 가 raise 하고 빈 집합 보고 전까지 서 있게.
+- `robot_state()` 추출(idle/executing 리포트 dedupe · `serve_inner` 줄 상한 유지).
+- `conduit-robot`: `CONDUIT_ROBOT_ALARM="code|grade|message|recovery"` 로 래치 알람 · `start_pose_from_env`/`alarm_from_env` 분리.
+- tracer `standing_alarm_round_trips_over_mqtt`(등급·복구성격 MQTT 왕복 생존). conduit **8** · clippy/fmt 0.
+
+### 실증 (verify-by-running, 실 스택 · 목킹 아님)
+
+Postgres + `solution-serve-test`(:8080) 재활용 → **`fleet-serve`(serve,insecure-plaintext, 임베디드 브로커
+:1883, `FLEET_STUB_ROBOTS=0`, `CONDUIT_MQTT_ROBOTS=<uuid>`)** + **`conduit-robot`**(래치 Emergency E-stop,
+`CONDUIT_ROBOT_ALARM`) + **vite dev + 실 브라우저 로그인(admin/admin)**. Solution 발급 JWT 를 Fleet 이 **같은
+`JWT_SECRET`** 로 검증(WS subprotocol `bearer.<jwt>`). 흐름:
+`conduit-robot(실 프로세스) → MQTT 브로커(fleet 내장) → MqttConduitAdapter → RobotStateUpdated.alarms →
+AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭 「활성」`. 화면 = `비상 · CONDUIT-01 ·
+현장 Reset 필요 · 0:00 · Emergency stop latched`. (클리어 경로는 conduit tracer + #167 `conduit_alarms` 가 커버.)
+
+### 잔여
+
+- **run-local-stack.ps1 conduit+알람 모드** — 현재는 수동 env 기동(위 실증). 재현 스크립트化가 다음.
+- **mTLS 로 conduit 로봇**(현재 실증은 plaintext) · **콘솔 정적 산출물/사설 CA 신뢰**(지금은 vite dev).
+
 ## 잔여 / 다음
 
 - ~~**슬라이스 B**~~ **Done (#164)** — 위 §슬라이스 B. 브로커 배치 = Fleet 내장(ADR-053) · conduit 로봇 실배선 · Fleet 재시작 동일 결과.
+- ~~**콘솔 합류 + 실 알람**~~ **Done (#168)** — 위 §슬라이스 C. 실 conduit 로봇 알람이 실 Fleet WS 로 콘솔 「활성」에 관통(목킹 아님). 잔여 = run-local-stack conduit 모드·mTLS conduit·콘솔 배포 형상.
 - **TASK-170 mid-task 영속 복구** — 구동 로봇이 `executing_task` 를 계속 들고 Fleet 이 영속에서 바인딩 재구성(현재 최소 로봇은 재연결 시 idle 재announce). ADR-051 D2.
 - **Solution-주도 시나리오 경로** — order-sim 을 fallback 스케줄 대신 Solution 의 `SyncSimulation`
   (ADR-043)으로 구동 + `Running(Simulation)` 솔루션 승격·시딩(현재는 order-sim 직접 구동).
