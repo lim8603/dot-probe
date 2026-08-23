@@ -181,11 +181,17 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**⏳ 별도 세션 이월 (#168 Master) — 운영현황 타임라인 수명/축 설계.** (1) 목록 무한 누적 방지:
-보존 정책·**초기화 시점**. (2) **타임라인 축 기동** — 접속 시 콘솔 타임라인을 fleet의 **실 녹화
-히스토리로 백필**(합성 없이·REWIND_DIR 실 이벤트). 원칙 = 모니터링은 진짜 타임라인 축·실 데이터
-그대로(가공 금지, 메모리 monitoring-timeline-axis-raw-data). #168에서 fleet 누적 카운터가 이 원칙을
-어겨(숫자≠목록) revert함(`e4db881`). 재생바 마커는 REWIND_DIR 켜면 실 데이터로 정상(설정, 코드 아님).
+**▶ #169 착수점 = 타임라인 축 기동 (접속 시 실 녹화 히스토리로 타임라인 시드).**
+콘솔 접속 시 fleet 실 녹화 이벤트로 `state.fleet.timeline`을 시드 → 심각/경고/정보(타임라인 카운트)·
+재생바 마커가 접속 전 알람도 반영. **합성 금지·실 데이터 그대로.** 재사용 API = `fleetRewind.ts`
+(`rewindUrlFrom`·`fetchRewindManifest`·`fetchRewindWindow`→실 FleetEvent). 구현안 = ① `fleetSlice`에
+`timelineSeeded(events)` (dedup·내림차순·`TIMELINE_LIMIT`) ② FleetView 접속 훅에서 1회
+`fetchRewindWindow(atMs=now, spanSecs=max_span)`→dispatch, **503이면 스킵**. 상세·검증·주의(REWIND_DIR) =
+[세션로그 #168 §다음 세션 착수점](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md).
+**함께 논의(Master 별도 세션):** 운영현황 목록 무한 누적 방지 — 보존 정책·**초기화 시점**(백필 창 길이와 한 축).
+원칙 = 모니터링은 진짜 타임라인 축·실 데이터 그대로(가공 금지, 메모리 monitoring-timeline-axis-raw-data).
+#168에서 fleet 누적 카운터가 이 원칙 위반(숫자≠목록)→revert(`e4db881`). 재생바 마커는 REWIND_DIR 켜면
+실 데이터로 정상(설정 누락, 코드 아님 — #168 실측 17마커).
 
 **#168 = B20 프론트 완료(알람 탭 「활성」 필터) · 실사 결함 4건 · 실 브라우저 e2e 20/20.** 다음 후보 = Master 지시 대기.
 #167 B20 백엔드(ADR-054) 위에 프론트를 세웠다. 디자인이 별도 카드를 그렸으나 **Master 결정으로 알람 탭
