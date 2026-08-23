@@ -78,6 +78,7 @@ async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
         Arc::new(WsAuth::from_secret(SECRET)),
         None,
         None,
+        None,
         commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

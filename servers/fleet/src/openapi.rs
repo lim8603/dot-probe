@@ -67,6 +67,47 @@ fn rewind_manifest_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn rewind_window_doc() {}
 
+/// `GET /timeline/summary` — the day's counts by category/grade (ADR-056).
+///
+/// The window is a **server-local calendar day** (`day=YYYY-MM-DD`, absent =
+/// today). Counts and the list read one index, so a chip's number matches the
+/// list it opens. Same bearer credential as the rewind reads.
+#[utoipa::path(
+    get,
+    path = "/timeline/summary",
+    params(
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today")
+    ),
+    responses(
+        (status = 200, description = "Per-(category, grade) counts within the day window.", body = wire::TimelineSummary),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Ops-history indexing not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn timeline_summary_doc() {}
+
+/// `GET /timeline/list` — a page of the day's events, newest first (ADR-056).
+///
+/// Pages the same index the summary counts. `cursor` (a prior response's
+/// `next_cursor`) reads older; `limit` caps the page (default 100, max 500).
+#[utoipa::path(
+    get,
+    path = "/timeline/list",
+    params(
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today"),
+        ("cursor" = Option<i64>, Query, description = "Page cursor from a prior response's `next_cursor`"),
+        ("limit" = Option<u32>, Query, description = "Max rows (default 100, max 500)")
+    ),
+    responses(
+        (status = 200, description = "A page of events newest-first plus `next_cursor` (null on the last page).", body = wire::TimelineList),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Ops-history indexing not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn timeline_list_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
@@ -76,7 +117,12 @@ fn rewind_window_doc() {}
         description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042) — the whole-history read is gone from the contract.",
         version = "0.1.0"
     ),
-    paths(rewind_manifest_doc, rewind_window_doc),
+    paths(
+        rewind_manifest_doc,
+        rewind_window_doc,
+        timeline_summary_doc,
+        timeline_list_doc
+    ),
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
@@ -90,7 +136,11 @@ fn rewind_window_doc() {}
         wire::RewindEntry,
         wire::RewindSegment,
         wire::RewindManifest,
-        wire::RewindWindow
+        wire::RewindWindow,
+        wire::TimelineCount,
+        wire::TimelineSummary,
+        wire::TimelineRow,
+        wire::TimelineList
     ))
 )]
 pub struct ApiDoc;
@@ -118,6 +168,10 @@ mod tests {
             "RewindSegment",
             "RewindManifest",
             "RewindWindow",
+            "TimelineCount",
+            "TimelineSummary",
+            "TimelineRow",
+            "TimelineList",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
@@ -129,7 +183,12 @@ mod tests {
     #[test]
     fn the_rewind_path_is_documented() {
         let doc = ApiDoc::openapi();
-        for path in ["/rewind/manifest", "/rewind/window"] {
+        for path in [
+            "/rewind/manifest",
+            "/rewind/window",
+            "/timeline/summary",
+            "/timeline/list",
+        ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
         }
         assert!(

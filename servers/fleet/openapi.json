@@ -85,6 +85,101 @@
           }
         }
       }
+    },
+    "/timeline/list": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /timeline/list` — a page of the day's events, newest first (ADR-056).",
+        "description": "Pages the same index the summary counts. `cursor` (a prior response's\n`next_cursor`) reads older; `limit` caps the page (default 100, max 500).",
+        "operationId": "timeline_list_doc",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "description": "Calendar day `YYYY-MM-DD` (server local TZ); absent = today",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Page cursor from a prior response's `next_cursor`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Max rows (default 100, max 500)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events newest-first plus `next_cursor` (null on the last page).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Ops-history indexing not configured"
+          }
+        }
+      }
+    },
+    "/timeline/summary": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /timeline/summary` — the day's counts by category/grade (ADR-056).",
+        "description": "The window is a **server-local calendar day** (`day=YYYY-MM-DD`, absent =\ntoday). Counts and the list read one index, so a chip's number matches the\nlist it opens. Same bearer credential as the rewind reads.",
+        "operationId": "timeline_summary_doc",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "description": "Calendar day `YYYY-MM-DD` (server local TZ); absent = today",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-(category, grade) counts within the day window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Ops-history indexing not configured"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -684,6 +779,160 @@
           "Fault",
           "Offline"
         ]
+      },
+      "TimelineCount": {
+        "type": "object",
+        "description": "One `(category, grade)` count within a day — the summary the console's\n심각/경고/정보 chips fold client-side (`Alarm` category by severity).",
+        "required": [
+          "category",
+          "count"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`)."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many events of this bucket fall in the day window.",
+            "minimum": 0
+          },
+          "grade": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Severity grade, `null` for events with none."
+          }
+        }
+      },
+      "TimelineList": {
+        "type": "object",
+        "description": "`GET /timeline/list` response — a page of the day's events (newest first)\nplus the cursor to page older (ADR-056 D3).",
+        "required": [
+          "window_from_ms",
+          "window_to_ms",
+          "rows"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cursor for the next (older) page — `null` when this is the last page."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineRow"
+            },
+            "description": "This page's rows, newest first."
+          },
+          "window_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window start (Unix epoch ms).",
+            "minimum": 0
+          },
+          "window_to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window end (Unix epoch ms, exclusive).",
+            "minimum": 0
+          }
+        }
+      },
+      "TimelineRow": {
+        "type": "object",
+        "description": "One event row in the ops-history list (ADR-056).",
+        "required": [
+          "id",
+          "wall_ms",
+          "sim_ms",
+          "kind",
+          "category"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`)."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-form detail (error text, zone, reason)."
+          },
+          "grade": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Severity grade for alarm-lane events, else `null`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stable row id — the paging cursor (rows come newest-first, `id` desc)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ProbeEvent` discriminant (the i18n key on the client)."
+          },
+          "robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subject robot, when the event names one."
+          },
+          "sim_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim time (ms) — ordering within a run.",
+            "minimum": 0
+          },
+          "wall_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock time (Unix epoch ms) — the calendar-day key.",
+            "minimum": 0
+          }
+        }
+      },
+      "TimelineSummary": {
+        "type": "object",
+        "description": "`GET /timeline/summary` response — the day's counts plus the wall-clock\nwindow they cover (ADR-056 D3). Counts and the list read one index, so the\nnumber a chip shows matches the list it opens (#168 lesson).",
+        "required": [
+          "window_from_ms",
+          "window_to_ms",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineCount"
+            },
+            "description": "Per-bucket counts within the window."
+          },
+          "window_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window start (Unix epoch ms) — server-local calendar-day midnight.",
+            "minimum": 0
+          },
+          "window_to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window end (Unix epoch ms) — the next day's midnight (exclusive).",
+            "minimum": 0
+          }
+        }
       },
       "ZoneLive": {
         "type": "object",

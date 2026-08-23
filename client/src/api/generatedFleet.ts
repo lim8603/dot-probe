@@ -51,6 +51,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timeline/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /timeline/list` — a page of the day's events, newest first (ADR-056).
+         * @description Pages the same index the summary counts. `cursor` (a prior response's
+         *     `next_cursor`) reads older; `limit` caps the page (default 100, max 500).
+         */
+        get: operations["timeline_list_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timeline/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /timeline/summary` — the day's counts by category/grade (ADR-056).
+         * @description The window is a **server-local calendar day** (`day=YYYY-MM-DD`, absent =
+         *     today). Counts and the list read one index, so a chip's number matches the
+         *     list it opens. Same bearer credential as the rewind reads.
+         */
+        get: operations["timeline_summary_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -482,6 +525,91 @@ export interface components {
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
         /**
+         * @description One `(category, grade)` count within a day — the summary the console's
+         *     심각/경고/정보 chips fold client-side (`Alarm` category by severity).
+         */
+        TimelineCount: {
+            /** @description Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`). */
+            category: string;
+            /**
+             * Format: int64
+             * @description How many events of this bucket fall in the day window.
+             */
+            count: number;
+            /** @description Severity grade, `null` for events with none. */
+            grade?: string | null;
+        };
+        /**
+         * @description `GET /timeline/list` response — a page of the day's events (newest first)
+         *     plus the cursor to page older (ADR-056 D3).
+         */
+        TimelineList: {
+            /**
+             * Format: int64
+             * @description Cursor for the next (older) page — `null` when this is the last page.
+             */
+            next_cursor?: number | null;
+            /** @description This page's rows, newest first. */
+            rows: components["schemas"]["TimelineRow"][];
+            /**
+             * Format: int64
+             * @description Window start (Unix epoch ms).
+             */
+            window_from_ms: number;
+            /**
+             * Format: int64
+             * @description Window end (Unix epoch ms, exclusive).
+             */
+            window_to_ms: number;
+        };
+        /** @description One event row in the ops-history list (ADR-056). */
+        TimelineRow: {
+            /** @description Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`). */
+            category: string;
+            /** @description Free-form detail (error text, zone, reason). */
+            detail?: string | null;
+            /** @description Severity grade for alarm-lane events, else `null`. */
+            grade?: string | null;
+            /**
+             * Format: int64
+             * @description Stable row id — the paging cursor (rows come newest-first, `id` desc).
+             */
+            id: number;
+            /** @description `ProbeEvent` discriminant (the i18n key on the client). */
+            kind: string;
+            /** @description Subject robot, when the event names one. */
+            robot_id?: string | null;
+            /**
+             * Format: int64
+             * @description Sim time (ms) — ordering within a run.
+             */
+            sim_ms: number;
+            /**
+             * Format: int64
+             * @description Wall-clock time (Unix epoch ms) — the calendar-day key.
+             */
+            wall_ms: number;
+        };
+        /**
+         * @description `GET /timeline/summary` response — the day's counts plus the wall-clock
+         *     window they cover (ADR-056 D3). Counts and the list read one index, so the
+         *     number a chip shows matches the list it opens (#168 lesson).
+         */
+        TimelineSummary: {
+            /** @description Per-bucket counts within the window. */
+            counts: components["schemas"]["TimelineCount"][];
+            /**
+             * Format: int64
+             * @description Window start (Unix epoch ms) — server-local calendar-day midnight.
+             */
+            window_from_ms: number;
+            /**
+             * Format: int64
+             * @description Window end (Unix epoch ms) — the next day's midnight (exclusive).
+             */
+            window_to_ms: number;
+        };
+        /**
          * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
          *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an
          *     absent zone id means "empty", so the per-tick payload stays proportional to
@@ -575,6 +703,84 @@ export interface operations {
                 content?: never;
             };
             /** @description Rewind recording not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    timeline_list_doc: {
+        parameters: {
+            query?: {
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                day?: string;
+                /** @description Page cursor from a prior response's `next_cursor` */
+                cursor?: number;
+                /** @description Max rows (default 100, max 500) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of events newest-first plus `next_cursor` (null on the last page). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineList"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ops-history indexing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    timeline_summary_doc: {
+        parameters: {
+            query?: {
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-(category, grade) counts within the day window. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineSummary"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ops-history indexing not configured */
             503: {
                 headers: {
                     [name: string]: unknown;

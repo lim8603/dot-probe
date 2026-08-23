@@ -681,6 +681,68 @@ pub struct RewindWindow {
     pub truncated: bool,
 }
 
+// ── Ops-history timeline (ADR-056, TASK-172) ────────────────────────────────
+
+/// One `(category, grade)` count within a day — the summary the console's
+/// 심각/경고/정보 chips fold client-side (`Alarm` category by severity).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct TimelineCount {
+    /// Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`).
+    pub category: String,
+    /// Severity grade, `null` for events with none.
+    pub grade: Option<String>,
+    /// How many events of this bucket fall in the day window.
+    pub count: u64,
+}
+
+/// `GET /timeline/summary` response — the day's counts plus the wall-clock
+/// window they cover (ADR-056 D3). Counts and the list read one index, so the
+/// number a chip shows matches the list it opens (#168 lesson).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct TimelineSummary {
+    /// Window start (Unix epoch ms) — server-local calendar-day midnight.
+    pub window_from_ms: u64,
+    /// Window end (Unix epoch ms) — the next day's midnight (exclusive).
+    pub window_to_ms: u64,
+    /// Per-bucket counts within the window.
+    pub counts: Vec<TimelineCount>,
+}
+
+/// One event row in the ops-history list (ADR-056).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct TimelineRow {
+    /// Stable row id — the paging cursor (rows come newest-first, `id` desc).
+    pub id: i64,
+    /// Wall-clock time (Unix epoch ms) — the calendar-day key.
+    pub wall_ms: u64,
+    /// Sim time (ms) — ordering within a run.
+    pub sim_ms: u64,
+    /// `ProbeEvent` discriminant (the i18n key on the client).
+    pub kind: String,
+    /// Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`).
+    pub category: String,
+    /// Severity grade for alarm-lane events, else `null`.
+    pub grade: Option<String>,
+    /// Subject robot, when the event names one.
+    pub robot_id: Option<String>,
+    /// Free-form detail (error text, zone, reason).
+    pub detail: Option<String>,
+}
+
+/// `GET /timeline/list` response — a page of the day's events (newest first)
+/// plus the cursor to page older (ADR-056 D3).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct TimelineList {
+    /// Window start (Unix epoch ms).
+    pub window_from_ms: u64,
+    /// Window end (Unix epoch ms, exclusive).
+    pub window_to_ms: u64,
+    /// This page's rows, newest first.
+    pub rows: Vec<TimelineRow>,
+    /// Cursor for the next (older) page — `null` when this is the last page.
+    pub next_cursor: Option<i64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

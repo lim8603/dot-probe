@@ -735,6 +735,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport.http_scheme(),
         transport.ws_scheme()
     );
+    // Same file the ops-history writer opened (co-located with the recording),
+    // so the HTTP read connections hit the writer's table (ADR-056 D5).
+    let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
     serve(
         &handle,
         GRPC_ADDR.parse()?,
@@ -743,6 +746,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         probe_fleet_server::serve::ReplaySources {
             stream: event_stream,
             segments: rewind_dir,
+            timeline_db,
         },
         order_host,
         transport,

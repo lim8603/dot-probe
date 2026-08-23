@@ -1692,6 +1692,9 @@ struct WsState {
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
+    /// Ops-history index db (`None` = indexing disabled → `/timeline` answers
+    /// 503). Handlers open a read connection per query (ADR-056 S1b).
+    timeline_db: Option<std::path::PathBuf>,
     /// Into the tick task — `POST /orders` submits a console order over this
     /// (TASK-064 ④-d). The browser reaches the tick's decision core here the
     /// same way the gRPC surface does, just over the browser-facing transport.
@@ -1716,6 +1719,7 @@ pub fn ws_router(
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
+    timeline_db: Option<std::path::PathBuf>,
     commands: mpsc::Sender<ServerCommand>,
 ) -> Router {
     Router::new()
@@ -1729,6 +1733,14 @@ pub fn ws_router(
             get(rewind_window_handler).options(rewind_preflight),
         )
         .route(
+            "/timeline/summary",
+            get(timeline_summary_handler).options(rewind_preflight),
+        )
+        .route(
+            "/timeline/list",
+            get(timeline_list_handler).options(rewind_preflight),
+        )
+        .route(
             "/orders",
             post(submit_order_handler).options(orders_preflight),
         )
@@ -1738,6 +1750,7 @@ pub fn ws_router(
             auth,
             stream,
             rewind_dir,
+            timeline_db,
             commands,
         })
 }
@@ -1951,6 +1964,167 @@ fn replay_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::PathBu
                 .into_response(),
         )
     })
+}
+
+// ── Ops-history timeline (ADR-056, TASK-172) ────────────────────────────────
+
+/// Default / max rows in a `/timeline/list` page.
+const TIMELINE_LIST_DEFAULT_LIMIT: u32 = 100;
+const TIMELINE_LIST_MAX_LIMIT: u32 = 500;
+
+/// Query params for `/timeline/*` — the day to read (server-local, default
+/// today) and, for the list, paging.
+#[derive(serde::Deserialize)]
+struct TimelineQuery {
+    /// Calendar day `YYYY-MM-DD` (server local TZ). Absent = today.
+    day: Option<String>,
+    /// Page cursor from a prior `/timeline/list` response (`next_cursor`).
+    cursor: Option<i64>,
+    /// Max rows in a page (default 100, capped 500).
+    limit: Option<u32>,
+}
+
+/// Bearer-check a `/timeline` request and hand back the index db path, or the
+/// finished refusal (401 no token, 503 indexing disabled).
+fn timeline_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::PathBuf, AxumResponse> {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/timeline request refused: {e}");
+        return Err(with_cors(
+            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
+        ));
+    }
+    state.timeline_db.clone().ok_or_else(|| {
+        with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "timeline unavailable: indexing not configured",
+            )
+                .into_response(),
+        )
+    })
+}
+
+/// The `[from, to)` wall-clock window of a calendar day in the **server's local
+/// time zone** (ADR-056 D2). `day` is `YYYY-MM-DD`; `None` = today. "Today" is a
+/// wall-clock question, so the boundary is local midnight, not sim time.
+fn calendar_day_window(day: Option<&str>) -> (u64, u64) {
+    use chrono::{Local, NaiveDate, TimeZone};
+    let date = day
+        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let midnight_ms = |d: NaiveDate| -> u64 {
+        let naive = d.and_hms_opt(0, 0, 0).unwrap_or_default();
+        // DST-safe: a spring-forward midnight has no single instant, so take the
+        // earliest valid one; fall back to treating it as UTC if even that is gap.
+        let dt = Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .unwrap_or_else(|| Local.from_utc_datetime(&naive));
+        u64::try_from(dt.timestamp_millis().max(0)).unwrap_or(0)
+    };
+    (
+        midnight_ms(date),
+        midnight_ms(date.succ_opt().unwrap_or(date)),
+    )
+}
+
+/// Serve `GET /timeline/summary` (ADR-056) — the day's counts by category/grade
+/// over the server-local calendar-day window. The chips fold `Alarm` counts to
+/// 심각/경고/정보 client-side.
+async fn timeline_summary_handler(
+    State(state): State<WsState>,
+    Query(query): Query<TimelineQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let db = match timeline_gate(&state, &headers) {
+        Ok(db) => db,
+        Err(refused) => return refused,
+    };
+    let (from_ms, to_ms) = calendar_day_window(query.day.as_deref());
+    let counts = match tokio::task::spawn_blocking(move || {
+        crate::timeline_index::TimelineIndex::open(&db)?.summary(from_ms, to_ms)
+    })
+    .await
+    {
+        Ok(Ok(counts)) => counts,
+        Ok(Err(e)) => {
+            tracing::warn!("/timeline/summary query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+        Err(e) => {
+            tracing::warn!("/timeline/summary task failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let body = crate::wire::TimelineSummary {
+        window_from_ms: from_ms,
+        window_to_ms: to_ms,
+        counts: counts
+            .into_iter()
+            .map(|c| crate::wire::TimelineCount {
+                category: c.category,
+                grade: c.grade,
+                count: c.count,
+            })
+            .collect(),
+    };
+    with_cors(axum::Json(body).into_response())
+}
+
+/// Serve `GET /timeline/list` (ADR-056) — a page of the day's events, newest
+/// first, of the same index the summary counts (so a chip's number matches the
+/// list it opens). `cursor` pages older, `limit` caps the page.
+async fn timeline_list_handler(
+    State(state): State<WsState>,
+    Query(query): Query<TimelineQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let db = match timeline_gate(&state, &headers) {
+        Ok(db) => db,
+        Err(refused) => return refused,
+    };
+    let (from_ms, to_ms) = calendar_day_window(query.day.as_deref());
+    let limit = query
+        .limit
+        .unwrap_or(TIMELINE_LIST_DEFAULT_LIMIT)
+        .clamp(1, TIMELINE_LIST_MAX_LIMIT);
+    let cursor = query.cursor;
+    let page = match tokio::task::spawn_blocking(move || {
+        crate::timeline_index::TimelineIndex::open(&db)?.list(from_ms, to_ms, cursor, limit)
+    })
+    .await
+    {
+        Ok(Ok(page)) => page,
+        Ok(Err(e)) => {
+            tracing::warn!("/timeline/list query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+        Err(e) => {
+            tracing::warn!("/timeline/list task failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let body = crate::wire::TimelineList {
+        window_from_ms: from_ms,
+        window_to_ms: to_ms,
+        rows: page
+            .rows
+            .into_iter()
+            .map(|r| crate::wire::TimelineRow {
+                id: r.id,
+                wall_ms: r.row.wall_ms,
+                sim_ms: r.row.sim_ms,
+                kind: r.row.kind,
+                category: r.row.category,
+                grade: r.row.grade,
+                robot_id: r.row.robot_id,
+                detail: r.row.detail,
+            })
+            .collect(),
+        next_cursor: page.next_cursor,
+    };
+    with_cors(axum::Json(body).into_response())
 }
 
 /// Serve `GET /rewind/manifest` (ADR-042 ②): the recording's shape — closed
@@ -2174,6 +2348,8 @@ pub struct ReplaySources {
     pub stream: Option<Arc<dyn EventStream>>,
     /// Sealed-segment directory (`None` = recording disabled → replay 503s).
     pub segments: Option<std::path::PathBuf>,
+    /// Ops-history index db path (`None` = indexing disabled → `/timeline` 503s).
+    pub timeline_db: Option<std::path::PathBuf>,
 }
 
 /// Run the gRPC server and the WebSocket server until one of them stops.
@@ -2227,6 +2403,7 @@ pub async fn serve(
         auth,
         replay.stream,
         replay.segments,
+        replay.timeline_db,
         handle.commands.clone(),
     );
 
@@ -2577,6 +2754,26 @@ mod tests {
 
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
+
+    #[test]
+    fn calendar_day_window_spans_one_local_day() {
+        // An explicit day: [midnight, next midnight) in server-local time. Span
+        // is ~24h — asserted loosely so a DST day (23h/25h) still passes.
+        let (from, to) = calendar_day_window(Some("2025-06-15"));
+        assert!(from < to, "window is non-empty");
+        let span_h = (to - from) / 3_600_000;
+        assert!((23..=25).contains(&span_h), "≈ one day, got {span_h}h");
+        // A malformed day falls back to today, still a valid non-empty window.
+        let (tf, tt) = calendar_day_window(Some("not-a-date"));
+        assert!(tf < tt);
+        // Default (today) matches the fallback.
+        let (df, dt) = calendar_day_window(None);
+        assert_eq!(
+            (df, dt),
+            (tf, tt),
+            "absent day = today = malformed fallback"
+        );
+    }
 
     fn runtime() -> FleetRuntime {
         FleetRuntime::new(

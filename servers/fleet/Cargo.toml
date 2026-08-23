@@ -80,6 +80,9 @@ tower-http = { version = "0.6", features = ["compression-gzip", "compression-zst
 # with no DB in the tree; `serve` turns it on. `bundled` compiles SQLite in, so
 # there is no system libsqlite3 to install (following probe-maintenance-sqlite).
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+# Calendar-day (server local TZ) window boundaries for the ops-history timeline
+# (ADR-056 D2). `serve`-only — the query endpoints need local midnight.
+chrono = { workspace = true, optional = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService + WebSocket fanout (needs protoc) and
@@ -103,6 +106,7 @@ serve = [
     "dep:tower-http",
     "dep:probe-tls",
     "dep:anyhow",
+    "dep:chrono",
     "persist-sqlite",
 ]
 

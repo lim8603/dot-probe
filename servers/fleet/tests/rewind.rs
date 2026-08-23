@@ -60,6 +60,15 @@ async fn serve_router(
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
 ) -> u16 {
+    serve_full(stream, rewind_dir, None).await
+}
+
+/// Like [`serve_router`] but also wires the ops-history index db (ADR-056).
+async fn serve_full(
+    stream: Option<Arc<dyn EventStream>>,
+    rewind_dir: Option<std::path::PathBuf>,
+    timeline_db: Option<std::path::PathBuf>,
+) -> u16 {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
     let (commands, _rx) = tokio::sync::mpsc::channel(1);
@@ -68,6 +77,7 @@ async fn serve_router(
         Arc::new(WsAuth::from_secret(SECRET)),
         stream,
         rewind_dir,
+        timeline_db,
         commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -355,4 +365,91 @@ async fn cross_origin_fetch_is_allowed() {
     assert!(lower.contains("204"), "preflight status: {preflight}");
     assert!(lower.contains("access-control-allow-origin: *"));
     assert!(lower.contains("access-control-allow-headers: authorization"));
+}
+
+// ── Ops-history timeline endpoints (ADR-056, TASK-172 S1b) ──────────────────
+
+/// Build a populated ops-history index in a fresh temp dir; returns its path.
+/// Rows are stamped at "now" so they land in today's server-local window.
+fn timeline_db_with_rows() -> std::path::PathBuf {
+    use probe_fleet_server::timeline_index::{IndexRow, TimelineIndex};
+    let dir = std::env::temp_dir().join(format!("probe-timeline-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("ops_history.sqlite");
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("epoch")
+            .as_millis(),
+    )
+    .expect("fits u64");
+    let row = |off: u64, category: &str, grade: Option<&str>| IndexRow {
+        wall_ms: now - off,
+        sim_ms: off,
+        kind: "AlarmRaised".into(),
+        category: category.into(),
+        grade: grade.map(Into::into),
+        robot_id: Some("R-1".into()),
+        detail: Some("pre-connect".into()),
+    };
+    let idx = TimelineIndex::open(&path).expect("open index");
+    idx.insert_batch(&[
+        row(3_000, "Alarm", Some("Critical")),
+        row(2_000, "Alarm", Some("Warning")),
+        row(1_000, "Mission", None),
+    ])
+    .expect("insert");
+    path
+}
+
+#[tokio::test]
+async fn timeline_summary_needs_a_token_and_an_index() {
+    // No index configured → 503, even with a valid token.
+    let port = serve_full(None, None, None).await;
+    let (status, _) = http_get(port, "/timeline/summary", Some(&access_token())).await;
+    assert_eq!(status, 503, "no index configured");
+
+    // No token → 401.
+    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let (status, _) = http_get(port, "/timeline/summary", None).await;
+    assert_eq!(status, 401, "bearer required");
+}
+
+#[tokio::test]
+async fn timeline_summary_counts_todays_events_by_grade() {
+    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let (status, body) = http_get(port, "/timeline/summary", Some(&access_token())).await;
+    assert_eq!(status, 200, "body: {body}");
+    // One Critical, one Warning alarm today, plus a Mission event.
+    assert!(
+        body.contains("\"Critical\""),
+        "critical count present: {body}"
+    );
+    assert!(body.contains("\"Warning\""));
+    assert!(body.contains("window_from_ms"));
+}
+
+#[tokio::test]
+async fn timeline_list_pages_newest_first() {
+    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let (status, body) = http_get(port, "/timeline/list?limit=2", Some(&access_token())).await;
+    assert_eq!(status, 200, "body: {body}");
+    assert!(body.contains("\"rows\""));
+    // Rows are newest-first: the Mission event (offset 1_000, newest) then the
+    // Warning alarm (offset 2_000). The Critical alarm (offset 3_000, oldest) is
+    // the third row, so it falls onto the next page — its `next_cursor` is set.
+    let mission = body.find("Mission").expect("newest present");
+    let warning = body.find("Warning").expect("second present");
+    assert!(
+        mission < warning,
+        "newest (Mission) precedes older (Warning)"
+    );
+    assert!(
+        !body.contains("Critical"),
+        "the oldest row is on the next page"
+    );
+    assert!(
+        !body.contains("\"next_cursor\":null"),
+        "a full page implies more: {body}"
+    );
 }
