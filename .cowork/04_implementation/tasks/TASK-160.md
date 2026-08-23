@@ -10,7 +10,7 @@
 | 관련 Milestone | MS-007 (ADR-046 실행 3단계) |
 | 관련 Intent | INT-005 |
 | 담당 | Forge (슬라이스 0·1) + Lux (슬라이스 2) |
-| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B Done (#166)** — 강제 종료 액션(`CONTROL_FORCE_STOP` verb + `kill_matching` pid kill + `POST /force-stop` developer + 개체 결속 거절 + 확인 다이얼로그). ⚠ 실 무응답 브라우저 관통만 인프라 이월 |
+| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B Done (#166)** — 강제 종료 액션(`CONTROL_FORCE_STOP` verb + `kill_matching` pid kill + `POST /force-stop` developer + 개체 결속 거절 + 확인 다이얼로그). **실 hung 프로세스 브라우저 관통 실측 완료 — 이월 없음** |
 | 의존 | TASK-159(Done) · TASK-064 ③(Done) |
 | 근거 문서 | ADR-046 · ADR-047 · ADR-048 · ADR-030 · `design-context.md`(캔버스 정본) |
 
@@ -316,7 +316,10 @@ B46-B 는 **호스트 레벨(비결속)만** 열고 결속분은 서버가 409 �
 
 **검증**: probe-system **35**(+2 — 실 OS 로 자식 프로세스 spawn→이름 틀리면 no-op→이름 맞으면 kill→사라짐 확인·pid 없음) ·
 agent **81**(+2 — force_stop 멱등 + NotOurs/Unknown 가드) · solution lib 107 + **sw_instances 15**(+1 — developer 전용·개체 결속 거절·비결속은 connect 도달 양성대조·admin 403) + **authz_sweep 2**(force-stop 라우트 = Developer tier 등재) · vitest **214** · tsc/eslint 0 · clippy/fmt 0.
-⚠ **실 무응답 브라우저 관통 실측 이월** — 실 hung 프로세스(살아 있으나 `Alive` 무응답) + agent 재시작 + 3서버 실기동이 필요한 인프라 드릴. 위험 감수 축(실 OS pid kill + 이름 가드)은 probe-system 실 OS 테스트로 관통 검증됨.
+
+**실 무응답 브라우저 관통 실측 완료 (#166 — verify-by-running, 이월 없음).** 실 hung 프로세스로 전 구간 관통:
+`agent-serve`(managed.json = `hung-sw` → `ping -t`, peer_port=0)가 START 로 ping 을 띄우고(pid 영속) → **agent kill·재시작**(ping 은 `kill_on_drop(false)` 로 생존, 핸들만 상실) → 원장이 **`Unresponsive`** 로 관측(B46-A OS 스캔) →
+**브라우저에서 developer 로 로그인 → 「강제 종료」(무응답에서만 활성) → 확인 다이얼로그 → 실행** → agent 로그 `force-stopped pid=10956 killed=true` → ping **실제 종료** · 원장 `Unresponsive→Stopped` · `running-pids.json` 비워짐. 스텝별 스크린샷 = 세션 #166 스크래치패드. (플레인텍스트 2프로세스 + client dev + Docker DB.)
 
 ### 〔후속 후보〕 wire 이름의 이음매
 
