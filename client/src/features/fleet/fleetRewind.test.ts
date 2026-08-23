@@ -111,6 +111,7 @@ describe('frameAt', () => {
       orders: [],
       zones: [],
       chargers: [],
+      alarms: [],
     },
   }));
 

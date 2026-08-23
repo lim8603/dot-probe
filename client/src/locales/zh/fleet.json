@@ -51,6 +51,23 @@
     "robot": "机器人",
     "alarm": "报警"
   },
+  "alarm": {
+    "grade": {
+      "Caution": "注意",
+      "Warning": "警告",
+      "Danger": "危险",
+      "Emergency": "紧急",
+      "Critical": "严重"
+    },
+    "recovery": {
+      "Manual": "需现场复位",
+      "Auto": "等待自动恢复"
+    },
+    "empty": {
+      "title": "无活动报警",
+      "description": "一切正常 — 当前没有持续的机器人报警。"
+    }
+  },
   "stats": {
     "orders": "订单",
     "missions": "任务",
@@ -65,6 +82,7 @@
     "unread": "未读",
     "inProgress": "进行中",
     "waiting": "等待",
+    "active": "活动",
     "critical": "严重",
     "warning": "警告",
     "info": "信息",

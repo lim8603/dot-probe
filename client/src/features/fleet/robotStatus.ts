@@ -72,6 +72,56 @@ export function modeMark(mode: string | null | undefined): ModeMark | null {
 }
 
 /**
+ * 로봇 알람 등급 표식 — 로스터 행 tint (B20 · ADR-054 D2).
+ *
+ * ## 모드와 **다른 축**의 색이다
+ *
+ * 모드(보라·청회색)는 규격이 예약한 상태 어휘를 비켜 간 축이지만, 알람은
+ * **상태 그 자체**라 IEC 60204-1 의 예약 색을 그대로 쓴다 — **황색=이상**
+ * (`Caution`·`Warning`) · **빨강=고장/비상 즉시조치**(`Danger`·`Emergency`·
+ * `Critical`). 그래서 모드 표식(좌측 띠·ID 옆 태그)과 **자리도 색도 겹치면
+ * 안 된다** — 이 표식은 별도 자리에 선다. 상세 = `docs/hmi/indicator_colour_requirements.md`.
+ *
+ * ## `None` 은 표식이 없다
+ *
+ * 활성 알람이 없으면 서버가 `'None'` 을 보내고(분리 이전 되감기 세그먼트도
+ * 같게 읽힌다), 그때는 표식을 세우지 않는다 — 모드의 「자동 무표식」과 같은
+ * 원칙(표시는 주의를 끄는 것, 정상은 표시하지 않는다).
+ *
+ * ## 색만으로 말하지 않는다
+ *
+ * 뜻은 등급 라벨(`fleet:alarm.grade.*`)이 글로 진다(WCAG 1.4.1). 색은 훑는
+ * 눈을 받는 보조다.
+ */
+export interface AlarmGradeMark {
+  /** 심각도 묶음 — `warning`=황(이상) · `error`=적(즉시조치). MUI 팔레트 키. */
+  tone: 'warning' | 'error';
+  /** 등급 라벨 i18n 키 (`fleet:alarm.grade.*`). 유니온이라 t() 가 타입으로 받는다. */
+  labelKey:
+    | 'alarm.grade.Caution'
+    | 'alarm.grade.Warning'
+    | 'alarm.grade.Danger'
+    | 'alarm.grade.Emergency'
+    | 'alarm.grade.Critical';
+}
+
+export function alarmGradeMark(grade: string | null | undefined): AlarmGradeMark | null {
+  switch (grade) {
+    case 'Caution':
+    case 'Warning':
+      return { tone: 'warning', labelKey: `alarm.grade.${grade}` };
+    case 'Danger':
+    case 'Emergency':
+    case 'Critical':
+      return { tone: 'error', labelKey: `alarm.grade.${grade}` };
+    default:
+      // `None`, `undefined`(분리 이전 세그먼트), 그리고 우리가 모르는 값 —
+      // 표식을 세우지 않는다.
+      return null;
+  }
+}
+
+/**
  * 이 프레임의 `mode` 를 **모드로 읽어도 되는가.**
  *
  * 되감기는 축 분리 **이전에** 녹화된 세그먼트를 재생한다(보존 창 24시간). 그

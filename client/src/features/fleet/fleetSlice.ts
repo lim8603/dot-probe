@@ -4,6 +4,7 @@ import {
   type PayloadAction,
 } from '@reduxjs/toolkit';
 import type {
+  AlarmLive,
   ChargerLive,
   ConnectionStatus,
   EventCategory,
@@ -148,6 +149,12 @@ export interface FleetState {
   zones: ZoneLive[];
   /** 충전 스테이션 상태 (B11) — 매 프레임 전량 교체. */
   chargers: ChargerLive[];
+  /**
+   * 상시 활성 알람 (B20 · ADR-054) — 매 프레임 전량 교체. Fleet 의
+   * `AlarmManager` 활성 집합 그대로다. 상시 활성 알람 패널의 원천이고,
+   * 타임라인 레인의 일시적 알람과 다르다(해소되면 다음 프레임에서 빠진다).
+   */
+  alarms: AlarmLive[];
   /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
   unreadAlarms: number;
   /** Live Rewind (ADR-003, B11 슬라이스 2). */
@@ -184,6 +191,7 @@ const initialState: FleetState = {
   orders: [],
   zones: [],
   chargers: [],
+  alarms: [],
   rewind: initialRewind,
   unreadAlarms: 0,
   feedFilter: 'all',
@@ -267,6 +275,9 @@ const fleetSlice = createSlice({
       if (Array.isArray(action.payload.orders)) state.orders = action.payload.orders;
       if (Array.isArray(action.payload.zones)) state.zones = action.payload.zones;
       if (Array.isArray(action.payload.chargers)) state.chargers = action.payload.chargers;
+      // 상시 활성 알람 (B20). 분리 이전 되감기 프레임엔 없을 수 있어 방어한다 —
+      // 없으면 이전 프레임 값을 유지하지 않고 비운다(상태이지 이벤트가 아니다).
+      if (Array.isArray(action.payload.alarms)) state.alarms = action.payload.alarms;
 
       if (Array.isArray(events) && events.length > 0) {
         // 최신이 앞. 한 틱 안의 이벤트는 서버가 발생 순으로 주므로 뒤집어 얹는다.
@@ -532,6 +543,36 @@ export function severityOf(event: FleetEvent): Severity {
   if (raw === 'emergency' || raw === 'critical') return 'critical';
   if (raw === 'warning') return 'warning';
   return 'info';
+}
+
+/**
+ * 상시 활성 알람 (B20 · ADR-054) — 상시 활성 알람 패널의 원천. 타임라인
+ * 레인의 일시적 알람과 다른 축이다(해소되면 다음 프레임에서 빠진다).
+ */
+export function selectActiveAlarms(state: FleetSliceRoot): AlarmLive[] {
+  return state.fleet.alarms;
+}
+
+/**
+ * 알람 등급 서열 (`AlarmGrade`) — 높을수록 급하다. 패널·로스터가 높은 순으로
+ * 세울 때 쓴다. 서버 발원 어휘 그대로이고, 모르는 값은 최하(0)로 둔다.
+ * `Critical` 이 `Emergency` 보다 위다(정비 필요 · 자동복구 불가, ADR-054).
+ */
+export function alarmGradeRank(grade: string | null | undefined): number {
+  switch (grade) {
+    case 'Critical':
+      return 5;
+    case 'Emergency':
+      return 4;
+    case 'Danger':
+      return 3;
+    case 'Warning':
+      return 2;
+    case 'Caution':
+      return 1;
+    default:
+      return 0; // None · undefined · 미지 값
+  }
 }
 
 /** 임무 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */

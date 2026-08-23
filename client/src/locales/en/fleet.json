@@ -51,6 +51,23 @@
     "robot": "Robots",
     "alarm": "Alarms"
   },
+  "alarm": {
+    "grade": {
+      "Caution": "Caution",
+      "Warning": "Warning",
+      "Danger": "Danger",
+      "Emergency": "Emergency",
+      "Critical": "Critical"
+    },
+    "recovery": {
+      "Manual": "On-site reset",
+      "Auto": "Auto-recovering"
+    },
+    "empty": {
+      "title": "No active alarms",
+      "description": "All clear — no robot alarms are currently standing."
+    }
+  },
   "stats": {
     "orders": "Orders",
     "missions": "Missions",
@@ -65,6 +82,7 @@
     "unread": "Unread",
     "inProgress": "Running",
     "waiting": "Queued",
+    "active": "Active",
     "critical": "Critical",
     "warning": "Warning",
     "info": "Info",

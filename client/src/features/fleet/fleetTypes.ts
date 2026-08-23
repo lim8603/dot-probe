@@ -43,6 +43,14 @@ export type ZoneLive = components['schemas']['ZoneLive'];
 export type ChargerLive = components['schemas']['ChargerLive'];
 
 /**
+ * 상시 활성 알람 1건 (B20 · ADR-054). 상시 활성 알람 패널의 원천 —
+ * Fleet 이 `AlarmManager` 로 든 현재 활성 집합이고, 타임라인 이벤트 레인의
+ * 일시적 알람과 다르다(오더 알람은 이벤트로 남는다, ADR-050). 해소되면
+ * 다음 프레임에서 사라진다(운영자가 누르는 ack 가 아니다).
+ */
+export type AlarmLive = components['schemas']['AlarmLive'];
+
+/**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
  * "실측이 오면 즉시 우선" 규칙을 파생 셀렉터(displayPose)로 자동 보장한다.

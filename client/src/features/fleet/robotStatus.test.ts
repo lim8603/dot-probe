@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 
 describe('modeMark', () => {
   it('자동은 표식을 세우지 않는다', () => {
@@ -50,6 +50,30 @@ describe('modeMark', () => {
     // 떨어지면 안 된다.
     for (const mode of ['T1', 'T2', '', null, undefined]) {
       expect(modeMark(mode)?.labelKey).toBe('mode.Unknown');
+    }
+  });
+});
+
+describe('alarmGradeMark', () => {
+  it('황(이상) = 주의·경고, 적(즉시조치) = 위험·비상·치명', () => {
+    // IEC 60204-1: 황색=이상, 빨강=고장/비상. 모드 축(보라·청회색)과 다른 축이다.
+    expect(alarmGradeMark('Caution')?.tone).toBe('warning');
+    expect(alarmGradeMark('Warning')?.tone).toBe('warning');
+    expect(alarmGradeMark('Danger')?.tone).toBe('error');
+    expect(alarmGradeMark('Emergency')?.tone).toBe('error');
+    expect(alarmGradeMark('Critical')?.tone).toBe('error');
+  });
+
+  it('등급 라벨 키를 든다', () => {
+    expect(alarmGradeMark('Warning')?.labelKey).toBe('alarm.grade.Warning');
+    expect(alarmGradeMark('Critical')?.labelKey).toBe('alarm.grade.Critical');
+  });
+
+  it('None·누락·모르는 값은 표식을 세우지 않는다', () => {
+    // `'None'` = 활성 알람 없음, undefined = 분리 이전 되감기 세그먼트. 둘 다
+    // 표식 없음이라 로스터·목록이 조용하다(정상은 표시하지 않는다).
+    for (const grade of ['None', '', 'Weird', null, undefined]) {
+      expect(alarmGradeMark(grade)).toBeNull();
     }
   });
 });

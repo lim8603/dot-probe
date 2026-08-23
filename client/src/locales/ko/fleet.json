@@ -51,6 +51,23 @@
     "robot": "로봇",
     "alarm": "알람"
   },
+  "alarm": {
+    "grade": {
+      "Caution": "주의",
+      "Warning": "경고",
+      "Danger": "위험",
+      "Emergency": "비상",
+      "Critical": "심각"
+    },
+    "recovery": {
+      "Manual": "현장 Reset 필요",
+      "Auto": "자동 복귀 대기"
+    },
+    "empty": {
+      "title": "활성 알람 없음",
+      "description": "이상 없음 — 지금 서 있는 로봇 알람이 없습니다."
+    }
+  },
   "stats": {
     "orders": "주문",
     "missions": "임무",
@@ -65,6 +82,7 @@
     "unread": "미확인",
     "inProgress": "진행중",
     "waiting": "대기",
+    "active": "활성",
     "critical": "심각",
     "warning": "경고",
     "info": "정보",

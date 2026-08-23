@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reducer, {
+  alarmGradeRank,
   alarmsAcknowledged,
   connectionStatusChanged,
   displayPose,
@@ -11,6 +12,7 @@ import reducer, {
   poseSource,
   robotSelected,
   robotsSelectors,
+  selectActiveAlarms,
   rewindAdvanced,
   rewindEntered,
   rewindEventMarksToggled,
@@ -73,6 +75,7 @@ function update(
     orders: [],
     zones: [],
     chargers: [],
+    alarms: [],
   };
 }
 
@@ -162,7 +165,7 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     // livePose 로 판별하면 이 로봇은 seed-only 와 구분되지 않아 영원히 남는다.
     let state = reducer(initialState(), fleetUpdateReceived(update(0, 0, 0, 1000, false)));
     expect(robot(state, ROBOT)).toBeDefined();
-    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], orders: [], zones: [], chargers: [] }));
+    state = reducer(state, fleetUpdateReceived({ sim_time_ms: 1200, wall_time_ms: 0, robots: [], events: [], missions: [], orders: [], zones: [], chargers: [], alarms: [] }));
     expect(robot(state, ROBOT)).toBeUndefined();
   });
 
@@ -407,6 +410,37 @@ describe('fleet slice — 계획 경로·이동 궤적·존·충전기 (B11)', (
     state = reducer(state, fleetUpdateReceived(updateWith(2, 2, { zones: [], chargers: [] })));
     expect(state.zones).toEqual([]);
     expect(state.chargers).toEqual([]);
+  });
+});
+
+describe('fleet slice — 상시 활성 알람 (B20 · ADR-054)', () => {
+  const alarm = (source: string, grade: string, code: string) => ({
+    code,
+    grade,
+    message: `${code} on ${source}`,
+    raised_at_ms: 1000,
+    recovery: 'Manual',
+    source,
+  });
+
+  it('FleetUpdate.alarms 는 상태라 매 프레임 전량 교체된다', () => {
+    const base = update(1, 1, 0);
+    let state = reducer(
+      initialState(),
+      fleetUpdateReceived({ ...base, alarms: [alarm(ROBOT, 'Emergency', 'estop_activated')] }),
+    );
+    expect(selectActiveAlarms({ fleet: state })).toHaveLength(1);
+    expect(selectActiveAlarms({ fleet: state })[0].grade).toBe('Emergency');
+    // 해소되면 다음 프레임에서 빠진다 — 누르는 ack 가 아니다.
+    state = reducer(state, fleetUpdateReceived({ ...base, alarms: [] }));
+    expect(selectActiveAlarms({ fleet: state })).toEqual([]);
+  });
+
+  it('alarmGradeRank 는 Critical 이 Emergency 보다 위다', () => {
+    expect(alarmGradeRank('Critical')).toBeGreaterThan(alarmGradeRank('Emergency'));
+    expect(alarmGradeRank('Emergency')).toBeGreaterThan(alarmGradeRank('Warning'));
+    expect(alarmGradeRank('None')).toBe(0);
+    expect(alarmGradeRank(undefined)).toBe(0);
   });
 });
 

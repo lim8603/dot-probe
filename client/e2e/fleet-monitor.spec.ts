@@ -111,9 +111,35 @@ function frame(overrides: Record<string, unknown> = {}) {
     // B11 — 서버 계약과 같은 모양을 유지한다(존 점유·충전기 상태 레인).
     zones: [],
     chargers: [],
+    // B20 — 상시 활성 알람 집합(계약상 필수). 기본은 비어 있고, 「활성」 필터
+    // 테스트가 override 로 채운다.
+    alarms: [],
     ...overrides,
   });
 }
+
+/**
+ * 상시 활성 알람 2건 (B20 · ADR-054) — `FleetUpdate.alarms` 와 같은 모양.
+ * 등급이 갈려 정렬(높은 순)을, recovery 가 갈려 강조(Manual 알약)를 확인한다.
+ */
+const ACTIVE_ALARMS = [
+  {
+    code: 'motor_overheat',
+    grade: 'Warning',
+    message: 'Motor temperature high on drive unit',
+    raised_at_ms: 4100,
+    recovery: 'Auto',
+    source: READY_ROBOT.robot_id,
+  },
+  {
+    code: 'estop_activated',
+    grade: 'Emergency',
+    message: 'Emergency stop latched — operator button',
+    raised_at_ms: 4000,
+    recovery: 'Manual',
+    source: FAULT_ROBOT.robot_id,
+  },
+];
 
 /** WS 를 가로채 첫 연결에 프레임 하나를 흘린다. */
 async function mockFleetSocket(page: Page, payload: string | null) {
@@ -157,6 +183,52 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   // 통계 행이 필터에 따라 재구성된다 — 로봇 필터에서만 나오는 항목으로 확인
   // (준비/오류는 로스터 칩과 문구가 겹쳐 판정이 흐려진다).
   await expect(page.getByText(ko.stats.charging, { exact: true })).toBeVisible();
+});
+
+test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 준다 (B20·ADR-054)', async ({ page }) => {
+  await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  // 알람 탭으로 → 통계/필터가 활성·심각·경고·정보 넷으로 재구성된다.
+  await page.locator('[data-chip="alarm"]').click();
+  const activeStat = opsPanel.locator('[data-stat="active"]');
+  await expect(activeStat).toContainText(ko.stats.active);
+  await expect(activeStat).toContainText('2'); // 상시 활성 2건
+
+  // 「활성」을 고르면 타임라인 이벤트가 아니라 상시 활성 목록이 뜬다.
+  await activeStat.click();
+  const list = opsPanel.getByRole('list', { name: ko.stats.active });
+  const rows = list.getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+
+  // 정렬 = 등급 높은 순 → 첫 줄이 비상(Emergency), 둘째가 경고(Warning).
+  await expect(rows.nth(0)).toContainText(ko.alarm.grade.Emergency);
+  await expect(rows.nth(0)).toContainText('E2E-AMR-002');
+  await expect(rows.nth(0)).toContainText('Emergency stop latched — operator button');
+  await expect(rows.nth(1)).toContainText(ko.alarm.grade.Warning);
+
+  // recovery 는 행동을 부르는 칸이라 갈라 그린다 — Manual 알약 vs Auto 회색 글자.
+  await expect(rows.nth(0)).toContainText(ko.alarm.recovery.Manual);
+  await expect(rows.nth(1)).toContainText(ko.alarm.recovery.Auto);
+
+  // 행 클릭 = 그 로봇 선택(맵·로스터가 함께 따라간다).
+  await rows.nth(0).click();
+  await page.locator('[data-chip="robot"]').click();
+  const selected = page.getByRole('option', { selected: true });
+  await expect(selected).toContainText('E2E-AMR-002');
+});
+
+test('관제 뷰 — 활성 알람이 없으면 「이상 없음」을 말한다 (B20)', async ({ page }) => {
+  await mockFleetSocket(page, frame()); // alarms: [] 기본
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  await expect(opsPanel.locator('[data-stat="active"]')).toContainText('0');
+  await opsPanel.locator('[data-stat="active"]').click();
+  // 빈 목록이 「데이터 없음」이 아니라 「이상 없음」으로 읽혀야 한다.
+  await expect(opsPanel.getByText(ko.alarm.empty.title)).toBeVisible();
 });
 
 test('관제 뷰 — serial 딥링크가 런타임 로봇으로 해석된다 (B3)', async ({ page }) => {
@@ -395,7 +467,7 @@ test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐�
     ['order', ko.control.addOrder, [ko.stats.assigned, ko.stats.unassigned]],
     ['mission', ko.control.addMission, [ko.stats.inProgress, ko.stats.waiting]],
     ['robot', ko.control.registerRobot, [ko.stats.ready, ko.stats.working, ko.stats.charging, ko.stats.fault, ko.stats.offline]],
-    ['alarm', ko.control.markAllRead, [ko.stats.critical, ko.stats.warning, ko.stats.info]],
+    ['alarm', ko.control.markAllRead, [ko.stats.active, ko.stats.critical, ko.stats.warning, ko.stats.info]],
   ];
   for (const [chip, action, stats] of expected) {
     await page.locator(`[data-chip="${chip}"]`).click();

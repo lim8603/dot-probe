@@ -32,6 +32,7 @@ import EmptyState from '../../components/EmptyState';
 import { localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
 import {
+  alarmGradeRank,
   missionIsActive,
   orderIsAssigned,
   orderIsOpen,
@@ -39,8 +40,8 @@ import {
   severityOf,
   type FeedFilter,
 } from './fleetSlice';
-import type { FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
-import { STATUS_TONE, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
+import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 
 /** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -102,6 +103,14 @@ export interface OperationsPanelProps {
   missions: MissionLive[];
   /** 주문 (TASK-066 ①) — 주문 탭 stats 의 원천. */
   orders: OrderLive[];
+  /**
+   * 상시 활성 알람 (B20 · ADR-054) — 알람 탭 「활성」 필터의 원천. 심각/경고/정보
+   * 셋은 일시적 타임라인 이벤트를 심각도로 거르지만, 「활성」은 이 상시 집합
+   * (해소될 때까지 서 있는 로봇 fault)을 그대로 든다 — "지금 무엇이 켜져 있나".
+   */
+  activeAlarms: AlarmLive[];
+  /** 표시 시점(sim ms) — 활성 알람의 경과 시간 계산(라이브=최신, 되감기=재생 시각). */
+  nowMs: number | null;
   unreadAlarms: number;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
@@ -147,6 +156,8 @@ export default function OperationsPanel({
   allRobots,
   missions,
   orders,
+  activeAlarms,
+  nowMs,
   unreadAlarms,
   selectedRobotId,
   onSelectRobot,
@@ -190,12 +201,22 @@ export default function OperationsPanel({
           { key: 'Fault', label: t('stats.fault'), value: byStatus('Fault'), action: { kind: 'status', value: 'Fault' }, tone: 'error' },
           { key: 'Offline', label: t('stats.offline'), value: byStatus('Offline'), action: { kind: 'status', value: 'Offline' }, tone: 'muted' },
         ];
-      case 'alarm':
+      case 'alarm': {
+        // 심각/경고/정보 셋은 일시적 타임라인 알람 이벤트를 심각도로 센다.
+        // 「활성」은 다른 축이다 — 상시 활성 집합(해소까지 서 있는 로봇 fault)의
+        // 건수이고, 톤은 그중 최고 등급을 따른다(적 > 황 > 없음).
+        const activeTone: Stat['tone'] = activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'error')
+          ? 'error'
+          : activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'warning')
+            ? 'warning'
+            : 'muted';
         return [
+          { key: 'active', label: t('stats.active'), value: activeAlarms.length, action: { kind: 'status', value: 'active' }, tone: activeTone },
           { key: 'critical', label: t('stats.critical'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'critical').length, action: { kind: 'status', value: 'critical' }, tone: 'error' },
           { key: 'warning', label: t('stats.warning'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'warning').length, action: { kind: 'status', value: 'warning' }, tone: 'warning' },
           { key: 'info', label: t('stats.info'), value: allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === 'info').length, action: { kind: 'status', value: 'info' }, tone: 'primary' },
         ];
+      }
       case 'mission':
         return [
           { key: 'running', label: t('stats.inProgress'), value: missions.filter(missionIsActive).length, action: null, tone: 'primary' },
@@ -218,7 +239,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, t]);
+  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // 전체·주문 탭의 주 액션은 SW 업데이트 주문 다이얼로그를 연다 — 콘솔이 주문을
@@ -485,11 +506,19 @@ export default function OperationsPanel({
         </Stack>
       )}
 
-      {/* 피드 — 로봇이면 로스터, 아니면 타임라인 */}
+      {/* 피드 — 로봇이면 로스터, 알람 탭의 「활성」이면 상시 활성 알람, 아니면 타임라인 */}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>
         {isRoster ? (
           <RobotRoster
             robots={robots}
+            selectedRobotId={selectedRobotId}
+            onSelectRobot={onSelectRobot}
+          />
+        ) : filter === 'alarm' && statusFilter === 'active' ? (
+          <ActiveAlarmList
+            alarms={activeAlarms}
+            nowMs={nowMs}
+            robotName={robotName}
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
           />
@@ -548,6 +577,156 @@ export default function OperationsPanel({
           ))}
         </Menu>
       </Stack>
+    </Stack>
+  );
+}
+
+/** 경과 시간 `m:ss` — nowMs 나 raised_at 이 없거나 음수면 「—」. */
+function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
+  if (nowMs === null) return '—';
+  const secs = Math.floor((nowMs - raisedAtMs) / 1000);
+  if (secs < 0) return '—';
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * 상시 활성 알람 목록 (B20 · ADR-054) — 알람 탭 「활성」 필터가 그린다.
+ *
+ * 심각/경고/정보 셋과 **데이터 원천이 다른 게 요점**이다: 셋은 일시적 타임라인
+ * 이벤트를 심각도로 거르고("무슨 일이 있었나"), 이 목록은 `FleetUpdate.alarms`
+ * (해소될 때까지 서 있는 로봇 fault)를 든다("지금 무엇이 켜져 있나").
+ *
+ * ack 없음 — 누르는 「확인」도 지우는 X 도 없다. 알람은 조건이 해소되면 다음
+ * 프레임에서 스스로 빠진다. 행 클릭은 그 로봇 선택뿐(맵·로스터가 함께 따라간다).
+ */
+function ActiveAlarmList({
+  alarms,
+  nowMs,
+  robotName,
+  selectedRobotId,
+  onSelectRobot,
+}: {
+  alarms: AlarmLive[];
+  nowMs: number | null;
+  robotName: (robotId: string) => string | null;
+  selectedRobotId: string | null;
+  onSelectRobot: (robotId: string | null) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+
+  // 정렬 = 등급 높은 순 → 오래된 순(같은 등급이면 먼저 뜬 것이 위).
+  const sorted = useMemo(
+    () =>
+      [...alarms].sort(
+        (a, b) => alarmGradeRank(b.grade) - alarmGradeRank(a.grade) || a.raised_at_ms - b.raised_at_ms,
+      ),
+    [alarms],
+  );
+
+  if (sorted.length === 0) {
+    return (
+      <EmptyState
+        variant="dense"
+        title={t('alarm.empty.title')}
+        description={t('alarm.empty.description')}
+      />
+    );
+  }
+
+  return (
+    <Stack spacing={0.75} role="list" aria-label={t('stats.active')}>
+      {sorted.map((alarm, i) => {
+        const mark = alarmGradeMark(alarm.grade);
+        // 모르는 등급이면 중립으로 — 색은 tone 이, 뜻은 등급 글자가 진다.
+        const color = mark ? theme.palette[mark.tone].main : theme.palette.text.disabled;
+        // 흑백에서도 다섯 단계가 갈리게 채움/테두리/링(시안): 주의·위험=테두리,
+        // 경고·비상=채움, 치명=채움+외곽 링. 색(황/적)은 tone 이 따로 진다.
+        const filled = alarm.grade === 'Warning' || alarm.grade === 'Emergency' || alarm.grade === 'Critical';
+        const ring = alarm.grade === 'Critical';
+        const label = mark ? t(mark.labelKey) : alarm.grade;
+        const selected = alarm.source === selectedRobotId;
+        const name = robotName(alarm.source) ?? alarm.source.slice(0, 8);
+        return (
+          <Stack
+            key={`${alarm.code}@${alarm.source}@${i}`}
+            role="listitem"
+            spacing={0.5}
+            onClick={() => onSelectRobot(selected ? null : alarm.source)}
+            sx={{
+              px: 1.25,
+              py: 1,
+              borderRadius: 2,
+              cursor: 'pointer',
+              border: '1px solid',
+              borderColor: selected ? 'primary.main' : 'divider',
+              bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : alpha(color, 0.06),
+              '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
+            }}
+          >
+            {/* 윗줄 = 얼마나 급한가(등급) · 어느 로봇 · 내가 가야 하나(recovery) · 경과 */}
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+              <Box
+                component="span"
+                sx={{
+                  flex: 'none',
+                  px: 0.75,
+                  height: 18,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  borderRadius: 1,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: filled ? theme.palette[mark ? mark.tone : 'error'].contrastText : color,
+                  bgcolor: filled ? color : 'transparent',
+                  border: filled ? 'none' : `1px solid ${color}`,
+                  boxShadow: ring ? `0 0 0 2px ${alpha(color, 0.4)}` : 'none',
+                }}
+              >
+                {label}
+              </Box>
+              <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600, minWidth: 0 }}>
+                {name}
+              </Typography>
+              {/* recovery 는 행동을 부르는 칸이라 갈라 그린다(시안):
+                  Manual = 테두리 알약(눈에 걸린다) · Auto = 조용한 회색 글자 · None = 없음 */}
+              {alarm.recovery === 'Manual' && (
+                <Box
+                  component="span"
+                  sx={{
+                    flex: 'none',
+                    px: 0.75,
+                    height: 18,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    borderRadius: 999,
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: theme.palette.error.main,
+                    border: `1px solid ${theme.palette.error.main}`,
+                  }}
+                >
+                  {t('alarm.recovery.Manual')}
+                </Box>
+              )}
+              {alarm.recovery === 'Auto' && (
+                <Typography sx={{ flex: 'none', fontSize: 11, color: 'text.disabled' }}>
+                  {t('alarm.recovery.Auto')}
+                </Typography>
+              )}
+              <Typography
+                sx={{ ml: 'auto', flex: 'none', fontSize: 11, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {formatElapsed(nowMs, alarm.raised_at_ms)}
+              </Typography>
+            </Stack>
+            {/* 아랫줄 = 사람이 읽는 사유 */}
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{alarm.message}</Typography>
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }
