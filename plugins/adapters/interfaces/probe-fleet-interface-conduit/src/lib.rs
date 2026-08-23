@@ -761,6 +761,27 @@ impl FleetInterfacePort for MqttConduitAdapter {
 /// full-fidelity execution state both survive the hop, so the fleet learns the
 /// verdict and recovers the binding from the report. Not a production robot — a
 /// loopback stand-in.
+/// Build a `RobotState` report for the MQTT robot — an idle report when
+/// `executing_task` is empty, an executing report otherwise. Carries the pose and
+/// any standing alarms (B20 · ADR-054) either way.
+fn robot_state(
+    robot_id: Uuid,
+    pose: (f64, f64, f64),
+    executing_task: String,
+    alarms: Vec<pb::Alarm>,
+) -> pb::RobotState {
+    let (x, y, theta) = pose;
+    pb::RobotState {
+        robot_id: robot_id.to_string(),
+        x,
+        y,
+        theta,
+        executing_task,
+        alarms,
+        ..Default::default()
+    }
+}
+
 pub struct MqttConduitRobot {
     robot_id: Uuid,
     /// When set, the robot rejects every dispatch with this reason instead of
@@ -769,6 +790,11 @@ pub struct MqttConduitRobot {
     /// Pose the robot reports as its initial idle state on connect, so the fleet
     /// sees it as a localized, available robot before any task arrives.
     start_pose: (f64, f64, f64),
+    /// Active alarms this robot reports as standing (B20 · ADR-054). They ride
+    /// the state topic — the initial idle report and every reconnect re-announce
+    /// — so the fleet's `AlarmManager` raises them and they stand until the robot
+    /// reports an empty set. Empty = no alarm.
+    alarms: Vec<pb::Alarm>,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
 }
@@ -782,6 +808,7 @@ impl MqttConduitRobot {
             robot_id,
             reject_reason: None,
             start_pose: (0.0, 0.0, 0.0),
+            alarms: Vec::new(),
             dispatch_seen,
             dispatch_rx,
         }
@@ -802,6 +829,18 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn at_pose(mut self, x: f64, y: f64, theta: f64) -> Self {
         self.start_pose = (x, y, theta);
+        self
+    }
+
+    /// Report a standing active alarm set (B20 · ADR-054). The alarms ride the
+    /// state topic — the initial idle report and every reconnect re-announce — so
+    /// the fleet's `AlarmManager` raises them and they stand until this robot
+    /// reports an empty set. This is how a real robot latches an E-stop or a fault
+    /// over MQTT (`grade`/`recovery` per conduit §D6); the in-crate gRPC loopback
+    /// robot's [`ConduitRobotServer::report_alarms`] is the streaming equivalent.
+    #[must_use]
+    pub fn with_alarms(mut self, alarms: Vec<pb::Alarm>) -> Self {
+        self.alarms = alarms;
         self
     }
 
@@ -881,14 +920,9 @@ impl MqttConduitRobot {
         // `executing_task` to a localized idle report). The scheduler only
         // allocates to robots it has heard from, so without this the robot would
         // sit unheard and never be given a task.
-        let (sx, sy, stheta) = self.start_pose;
-        let initial = pb::RobotState {
-            robot_id: robot_id.to_string(),
-            x: sx,
-            y: sy,
-            theta: stheta,
-            ..Default::default()
-        };
+        let pose = self.start_pose;
+        let alarms = self.alarms;
+        let initial = robot_state(robot_id, pose, String::new(), alarms.clone());
         // Retained: the robot may connect before the fleet's adapter subscribes
         // (either can start first), and state is last-known — a new subscriber
         // must get the latest report, not miss it. Non-retained here would lose
@@ -954,17 +988,10 @@ impl MqttConduitRobot {
 
                         // On accept, the robot takes the task and reports it as
                         // executing; a rejected task is never taken up. The pose
-                        // carries through so the robot does not appear to jump to
-                        // the origin.
+                        // and any standing alarm carry through so the robot neither
+                        // jumps to the origin nor drops a latched alarm mid-task.
                         if reject_reason.is_none() {
-                            let report = pb::RobotState {
-                                robot_id: robot_id.to_string(),
-                                x: sx,
-                                y: sy,
-                                theta: stheta,
-                                executing_task: task_id,
-                                ..Default::default()
-                            };
+                            let report = robot_state(robot_id, pose, task_id, alarms.clone());
                             let _ = client
                                 .publish(
                                     &state_topic,
@@ -1230,6 +1257,70 @@ mod mqtt_tracer {
         assert_eq!(
             recovered, task_id,
             "the executing task survived the MQTT hop"
+        );
+    }
+
+    /// A standing alarm rides MQTT (B20 · ADR-054): a robot with a latched E-stop
+    /// carries it on its retained state report, and the adapter recovers the grade
+    /// and recovery kind over the wire — the graded, recovery-tagged detail the
+    /// fleet's `AlarmManager` needs, now over the production transport (the gRPC
+    /// tracer's `report_alarms` claim on MQTT).
+    #[test]
+    fn standing_alarm_round_trips_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .with_alarms(vec![pb::Alarm {
+                    code: "estop_activated".to_owned(),
+                    grade: "Emergency".to_owned(),
+                    message: "emergency stop latched on the vehicle".to_owned(),
+                    recovery: "Manual".to_owned(),
+                }])
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects to the broker");
+        });
+
+        let adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects to the broker");
+
+        let states = adapter.subscribe_state();
+
+        // The retained initial report carries the standing alarm to whichever side
+        // subscribes second — no dispatch needed, the alarm just stands.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let alarm = loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no state carrying the standing alarm arrived over MQTT"
+            );
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && let Some(first) = state.alarms.first()
+            {
+                break first.clone();
+            }
+        };
+        assert_eq!(
+            alarm.code, "estop_activated",
+            "the alarm code survived the hop"
+        );
+        assert_eq!(
+            alarm.grade,
+            AlarmGrade::Emergency,
+            "the grade survived — the fleet raises it at this severity"
+        );
+        assert_eq!(
+            alarm.recovery,
+            AlarmRecovery::Manual,
+            "the recovery kind survived — the operator must walk to the vehicle"
         );
     }
 

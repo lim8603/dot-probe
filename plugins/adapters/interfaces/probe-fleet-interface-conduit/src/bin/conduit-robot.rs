@@ -14,8 +14,51 @@
 
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface_conduit::MqttConduitRobot;
+use probe_fleet_interface_conduit::{MqttConduitRobot, pb};
 use uuid::Uuid;
+
+/// Optional standing alarm (B20 · ADR-054) from `CONDUIT_ROBOT_ALARM`, formatted
+/// `code|grade|message|recovery` (e.g. `estop_activated|Emergency|E-stop|Manual`).
+/// Unknown grade/recovery are normalized by the fleet's `alarm_from_pb`. Unset or
+/// empty = no alarm.
+type BoxErr = Box<dyn std::error::Error + Send + Sync>;
+
+/// Pose the robot reports on connect (`CONDUIT_ROBOT_START_X/Y/THETA`, default 0)
+/// so the fleet sees it as localized and available; match a world node so its
+/// first route is plannable.
+fn start_pose_from_env() -> Result<(f64, f64, f64), BoxErr> {
+    let axis = |name: &str| -> Result<f64, BoxErr> {
+        match std::env::var(name) {
+            Ok(v) => Ok(v.trim().parse().map_err(|e| format!("{name}: {e}"))?),
+            Err(_) => Ok(0.0),
+        }
+    };
+    Ok((
+        axis("CONDUIT_ROBOT_START_X")?,
+        axis("CONDUIT_ROBOT_START_Y")?,
+        axis("CONDUIT_ROBOT_START_THETA")?,
+    ))
+}
+
+fn alarm_from_env() -> Vec<pb::Alarm> {
+    match std::env::var("CONDUIT_ROBOT_ALARM") {
+        Ok(spec) if !spec.trim().is_empty() => {
+            let mut parts = spec.splitn(4, '|');
+            let alarm = pb::Alarm {
+                code: parts.next().unwrap_or("").trim().to_owned(),
+                grade: parts.next().unwrap_or("Warning").trim().to_owned(),
+                message: parts.next().unwrap_or("").trim().to_owned(),
+                recovery: parts.next().unwrap_or("None").trim().to_owned(),
+            };
+            eprintln!(
+                "raising standing alarm: code={} grade={} recovery={}",
+                alarm.code, alarm.grade, alarm.recovery
+            );
+            vec![alarm]
+        }
+        _ => Vec::new(),
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -35,19 +78,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .parse()
         .map_err(|e| format!("CONDUIT_BROKER_PORT: {e}"))?;
 
-    // Pose the robot reports on connect so the fleet sees it as localized and
-    // available; match a world node so its first route is plannable.
-    let start_pose = |name: &str| -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
-        match std::env::var(name) {
-            Ok(v) => Ok(v.trim().parse().map_err(|e| format!("{name}: {e}"))?),
-            Err(_) => Ok(0.0),
-        }
-    };
-    let (start_x, start_y, start_theta) = (
-        start_pose("CONDUIT_ROBOT_START_X")?,
-        start_pose("CONDUIT_ROBOT_START_Y")?,
-        start_pose("CONDUIT_ROBOT_START_THETA")?,
-    );
+    let (start_x, start_y, start_theta) = start_pose_from_env()?;
+    let alarms = alarm_from_env();
 
     // Retry the broker until it answers — a real robot re-dials, and it lets the
     // robot be started before the fleet (whose embedded broker only appears once
@@ -56,7 +88,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     loop {
         // A fresh instance per attempt: `serve` consumes it, so the dispatch
         // receiver is taken from whichever instance actually connects.
-        let robot = MqttConduitRobot::new(robot_id).at_pose(start_x, start_y, start_theta);
+        let robot = MqttConduitRobot::new(robot_id)
+            .at_pose(start_x, start_y, start_theta)
+            .with_alarms(alarms.clone());
         let mut dispatches = robot.dispatch_receiver();
         match robot.serve(host.clone(), port).await {
             Ok(()) => {
