@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-08-23 (#166 — **TASK-160 B46-B Done · 이월 없음** = 강제 종료 액션 관통 + **실 hung 프로세스 브라우저 관통 실측 완료**. `CONTROL_FORCE_STOP` verb(안전 질의 우회) + `kill_matching` pid kill(이름 재사용 가드) + `POST /sw-instances/{id}/force-stop`(developer 전용·개체 결속분 409 거절) + 클라 버튼(무응답에서만·확인 다이얼로그). Master 승인 = 새 verb(별도 RPC 아님). 실 드릴: agent 재시작 생존 ping → 원장 무응답 → 브라우저 강제 종료 → ping 실제 kill·원장 Stopped) |
+| 마지막 갱신일 | 2026-08-23 (#168 — **VDA5050 논의 종결 + B20 프론트 관통(알람 탭 「활성」 필터).** #167 백엔드 계약(`AlarmLive`·`FleetUpdate.alarms`)이 생성 타입에 다 있었으나 프론트가 소비 안 했다. **Master 결정 = 시안의 별도 카드 대신 알람 탭 필터를 넷으로**(활성·심각·경고·정보) — 운영현황 정돈 + 스트립 발생알림과 중복 방지. 「활성」이 상시 활성 집합을 든다(2줄 행·등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). 로스터 tint 는 넣었다 **원복**. **캔버스: #167 요청 push→디자인 패널 시안→구현 회신(배치 변경) 되돌려 씀.** 존 열린 질문 답=맵 팝업 존은 지오메트리 실값이라 유지. **실 브라우저 e2e 20/20**(Solution :8080 실기동+목킹 WS). tsc/eslint 0·vitest 219·build. 〔#166〕 TASK-160 B46-B Done · 이월 없음 = 강제 종료 액션 관통 + **실 hung 프로세스 브라우저 관통 실측 완료**. `CONTROL_FORCE_STOP` verb(안전 질의 우회) + `kill_matching` pid kill(이름 재사용 가드) + `POST /sw-instances/{id}/force-stop`(developer 전용·개체 결속분 409 거절) + 클라 버튼(무응답에서만·확인 다이얼로그). Master 승인 = 새 verb(별도 RPC 아님). 실 드릴: agent 재시작 생존 ping → 원장 무응답 → 브라우저 강제 종료 → ping 실제 kill·원장 Stopped) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-23_001.md (#166) · 직전 = session_2026-08-22_004.md (#165) |
+| 참조 세션 로그 | session_2026-08-23_002.md (#168) · 직전 = session_2026-08-23_001.md (#166·#167) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -55,7 +55,13 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #167 (2026-08-23) — 로봇 fault 축 B20 착수: 알람 계약 배선 백엔드 관통(ADR-054).** B20 은 실사 결과 **「배선 부재」** — `AlarmGrade`·`SafetyZone`·`core/probe-alarm`(AlarmManager ~40테스트)·`AlarmRaised/Cleared`·콘솔 알람 레인 다 있으나 로봇 fault 발행자 0.
+- **현재: #168 (2026-08-23) — VDA5050 종결 + B20 프론트 관통(알람 탭 「활성」 필터) + 실 브라우저 e2e.** Master 「VDA5050 완료·B20 진행」.
+  **〔데이터층〕** #167 계약이 생성 타입에 전부 있었으나 프론트가 하나도 안 읽었다(`fleetSlice` alarms 미저장·KPI/타임라인은 일시적 이벤트 합성, 코드 주석이 이미 「이월 B20」). 배선: `AlarmLive` export · `FleetState.alarms` 전량교체 저장 · `selectActiveAlarms`·`alarmGradeRank`(Critical>Emergency) · `alarmGradeMark`(황=Caution/Warning·적=Danger/Emergency/Critical·None/누락=null, docs/hmi 색 SSOT·모드 축과 분리).
+  **〔배치 = Master 결정, 시안 배치 변경〕** 디자인은 **별도 고정 카드**를 그렸으나(운영현황 머리 아래) 붙여 보니 **운영현황이 지저분**해졌고 Master 가 *"스트립이 이미 있는데 왜 따로"* 를 물었다 → **알람 탭 통계/필터를 넷으로**(활성·심각·경고·정보, 활성 앞) 늘리고 **「활성」이 상시 활성 집합**(`FleetUpdate.alarms`)을 든다. 스트립은 발생 알림 그대로(`stripMode` alarm/alarmMulti 기존). **표면 안 늘고 중복 방지.** 「활성」 목록 = 2줄 행(등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). **로스터 등급 tint 는 넣었다 원복**(같은 이유). 별도 카드·접힌 레일 배지·로스터 tint 미구현.
+  **〔시안 라우팅〕** #167 B20 요청이 캔버스에 안 올라갔음을 발견 → 재동기화+요청 push → 디자인이 패널 시안 그림 → **구현 회신(배치 변경) 되돌려 씀**(2차 push). §🎨 「✅ 구현 반영」. KPI 스트립 좁힘 질문 회신 = 안 좁힌다(발생 알림 역할 그대로).
+  **〔존 열린 질문 답〕** 맵 팝업 존은 `Robot.zone` 이 아니라 pose→폴리곤 지오메트리 실값이라 유지 · 로스터엔 없음 → 걷을 것 없다.
+  **검증**: tsc/eslint 0 · vitest **219** · vite build · **실 브라우저 e2e 20/20**(Postgres+solution-serve-test :8080 AI 직접 기동, 목킹 WS 로 활성 알람 구동 — 활성 필터·정렬·recovery·행선택·빈 상태). 신규 e2e 2 + 기존 통계-개수(3→4) 갱신. 상세 = [세션로그 #168](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md) · [design-context §🎨](../03_design_artifacts/design-context.md).
+- **#167 (2026-08-23) — 로봇 fault 축 B20 착수: 알람 계약 배선 백엔드 관통(ADR-054).** B20 은 실사 결과 **「배선 부재」** — `AlarmGrade`·`SafetyZone`·`core/probe-alarm`(AlarmManager ~40테스트)·`AlarmRaised/Cleared`·콘솔 알람 레인 다 있으나 로봇 fault 발행자 0.
   **Master 결정(ADR-054)**: 전선 **둘 다**(`FleetUpdate.alarms` 전체집합 + `RobotLive.alarm_grade` 로봇별 최고등급) · 상세 **등급+복구성격**(`AlarmRecovery{Auto/Manual/None}`, SafetyZone 유도) · 첫 발행자 **conduit 로봇**.
   **백엔드 6크레이트 관통**: probe-alarm(`Alarm.recovery`+`reconcile_source`) → 계약(`ReportedAlarm`+`RobotStateUpdated.alarms`, probe-robot 무의존) → Fleet(`AlarmManager` 보유·`begin_tick` reconcile→**AlarmRaised/AlarmCleared 발행**=첫 AlarmCleared 발행자·`FleetUpdate.alarms`+로스터 등급) → conduit(proto+어댑터+loopback `report_alarms`) → vda5050(빈 집합, conduit 정본) → `RobotFaultState` 1비트 유지.
   **트레이서** `conduit_alarms`: 실 gRPC 로 래치 E-stop(Emergency·recovery=Manual) 보고→AlarmRaised·상시 1건·로스터 Emergency→클리어→AlarmCleared. 검증 probe-alarm 28·fleet 236·workspace default 그린·openapi 재생성·clippy/fmt 0. 커밋 2(feat+docs).
@@ -170,7 +176,15 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**#163 우선 행동 = Master 지시 대기 — B2 5슬라이스 관통(Phase 2 코어 닫힘), 남은 건 실기동 TASK-067**
+**#168 = B20 프론트 완료(알람 탭 「활성」 필터) · 실 브라우저 e2e 20/20.** 다음 후보 = Master 지시 대기.
+#167 B20 백엔드(ADR-054) 위에 프론트를 세웠다. 디자인이 별도 카드를 그렸으나 **Master 결정으로 알람 탭
+필터**(활성·심각·경고·정보)로 갔다 — 「활성」이 상시 활성 집합을 든다. 캔버스 회신(2차 push) 완료. 검증
+tsc/eslint 0·vitest 219·실 브라우저 e2e 20/20(Solution :8080 실기동+목킹 WS). ⚠ **실 활성 알람 데이터
+구동(conduit_alarms tracer / 실 3서버 스택)은 TASK-067 게이트** — e2e 는 목킹 WS 로 관통. 상세 = 세션로그 #168.
+다음 후보: **로봇 fault 축 후속**(로스터 등급 tint 를 원한다면 별도 판단)·**TASK-169 운반물 보유 잠금**·
+**TASK-067 실 3서버 스택**(활성 알람 실데이터 포함)·**TASK-160 나머지**.
+
+〔직전 #163〕 **B2 5슬라이스 관통(Phase 2 코어 닫힘), 남은 건 실기동 TASK-067**
 
 #163 이 **B2 = conduit MQTT+protobuf 전송 실배선**(TASK-171 Phase 2(5)~(9))을 5슬라이스로 관통했다 — 워크스페이스 최초 실 MQTT(rumqttc/rumqttd),
 `MqttConduitAdapter`+`MqttConduitRobot`, 연결 방향 역전(robot→broker), **앱-레벨 ack**(gRPC 동등 accept/reject), **mTLS**(probe-tls 재사용·무인증서 거부 실증),
@@ -184,9 +198,9 @@
 client `generated.ts` 재생성(tsc -b green). ③ **plugin 인벤토리 tripwire** = 내 conduit 크레이트(Phase 1) 미등록 — `EXPECTED` 에 추가(Phase 1 이 `--no-run` 만
 돌려 못 잡았던 것). **workspace 전건 green(0 fail).**
 
-⚠ **Master 이월 (#160) — VDA5050 논의 예정**: 세션 종료 후 Master 가 **VDA5050 에 관해 논의할 사항**이 있다고 했다.
-표현력 비대칭 실측(ADR-051 §D2 — (미션+태스크)⊃VDA5050 · 현재 매퍼 task-per-order 손실)이 배경일 가능성. **다음 세션
-브리핑에서 먼저 꺼낼 것**(carryover-trigger-watch).
+✅ **Master 이월 (#160) — VDA5050 논의 종결 (#168, Master 지시).** 표현력 비대칭(ADR-051 §D2 —
+(미션+태스크)⊃VDA5050 · 매퍼 task-per-order 손실)은 conduit 네이티브 프로토콜 설계(#161~163, 삼각모순
+해소 · gRPC L0 형제 어댑터 · 충실도=Capability)로 흡수됨. 별도 안건 없음.
 
 | | 무엇 | 준비 상태 |
 |---|---|---|
