@@ -44,6 +44,7 @@ import {
   seedPoseCleared,
   seedPoseSet,
   timelineCleared,
+  timelineSeeded,
   TIMELINE_LIMIT,
   type FeedFilter,
   type RewindSpeed,
@@ -260,6 +261,30 @@ export default function FleetView() {
   useEffect(() => {
     simTimeRef.current = simTimeMs;
   }, [simTimeMs]);
+
+  // 접속 시 실 녹화 히스토리로 타임라인을 **1회** 시드한다 (#169 이월). 첫
+  // 프레임이 와 sim 시각이 서면, 그 시각에서 max_span 만큼 뒤까지의 녹화 창을
+  // 받아 얹는다 — 접속 전 알람도 카운트·재생바 마커에 든다. 배지는 안 올린다
+  // (리듀서). 503(녹화 미구성)이나 그 밖의 실패는 조용히 넘어간다 — 시드는
+  // 선택 기능이지 오류 경로가 아니다(monitoring-timeline-axis-raw-data).
+  const seededRef = useRef(false);
+  useEffect(() => {
+    if (!live) {
+      seededRef.current = false; // 라이브가 바뀌면 다음 접속에서 다시 시드
+      return;
+    }
+    if (seededRef.current || simTimeMs === null) return;
+    seededRef.current = true;
+    const token = currentAuthToken();
+    if (!token) return;
+    const atMs = simTimeMs;
+    fetchRewindManifest(rewindUrl, token)
+      .then((manifest) => fetchRewindWindow(rewindUrl, token, atMs, manifest.max_span_secs))
+      .then((window) => dispatch(timelineSeeded(window.events)))
+      .catch(() => {
+        // 녹화 미구성(503) 등 — 조용히 스킵.
+      });
+  }, [live, simTimeMs, rewindUrl, dispatch]);
 
   /**
    * 진입 = manifest 한 장 (ADR-042 ③ — "재생 전에 전체를 받는" 경로는 이제

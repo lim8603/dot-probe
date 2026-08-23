@@ -219,6 +219,82 @@ test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 �
   await expect(selected).toContainText('E2E-AMR-002');
 });
 
+test('관제 뷰 — 접속 시 녹화 히스토리로 타임라인을 시드한다 (#169 이월)', async ({ page }) => {
+  // 라이브 프레임엔 알람 이벤트가 없다 — 접속 전 알람은 오직 시드에서 온다.
+  await mockFleetSocket(page, frame({ events: [] }));
+
+  // 녹화 창: 접속(sim 4200) 전에 발생한 Critical 알람 1건을 실은 프레임.
+  const seededAlarm = {
+    sim_time_ms: 3000,
+    kind: 'AlarmRaised',
+    category: 'Alarm',
+    robot_id: FAULT_ROBOT.robot_id,
+    mission_id: null,
+    order_id: null,
+    severity: 'Critical',
+    detail: 'SEED: pre-connect estop',
+  };
+  const entries = [
+    {
+      sim_time_ms: 3000,
+      kind: 'Frame',
+      payload: frame({ sim_time_ms: 3000, events: [seededAlarm] }),
+    },
+  ];
+  await page.route('**/rewind**', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/rewind/manifest')) {
+      return route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          segments: [
+            {
+              file: 'rewind-0000000000000.mcap',
+              wall_start_ms: 0,
+              sim_from_ms: 3000,
+              sim_to_ms: 4200,
+              entries: 1,
+              seekable: true,
+              run: 0,
+            },
+          ],
+          has_live_tail: true,
+          default_span_secs: 30,
+          max_span_secs: 120,
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({ entries, truncated: false }),
+    });
+  });
+
+  await page.goto('/fleet');
+
+  // 전체 타임라인에 접속 전 알람이 실린다 — 합성이 아니라 녹화된 실 이벤트.
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.getByText('SEED: pre-connect estop')).toBeVisible();
+
+  // 알람 탭 심각 카운트가 접속 전 알람을 반영한다(카운트는 타임라인에서 파생).
+  await page.locator('[data-chip="alarm"]').click();
+  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('1');
+});
+
 test('관제 뷰 — 활성 알람이 없으면 「이상 없음」을 말한다 (B20)', async ({ page }) => {
   await mockFleetSocket(page, frame()); // alarms: [] 기본
   await page.goto('/fleet');

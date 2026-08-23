@@ -39,6 +39,14 @@ import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
 /** 타임라인 보존 상한. 초과분은 오래된 쪽부터 버린다(Live Rewind 는 서버 스트림 소관). */
 export const TIMELINE_LIMIT = 200;
 
+/**
+ * 타임라인 이벤트 동일성 키 — 시드(녹화 창)와 라이브 프레임의 경계 중복을
+ * 거른다(#169). 서버 이벤트엔 안정적 id 가 없어 관측 가능한 필드로 짓는다.
+ */
+export function timelineKey(e: FleetEvent): string {
+  return `${e.sim_time_ms}|${e.kind}|${e.category}|${e.robot_id ?? ''}|${e.detail ?? ''}`;
+}
+
 /** 이동 궤적 보존 상한(점). 5 Hz 스트림이라 상한이 없으면 세션만큼 자란다. */
 export const TRAIL_LIMIT = 240;
 
@@ -364,6 +372,29 @@ const fleetSlice = createSlice({
       state.unreadAlarms = 0;
     },
 
+    /**
+     * 접속 시 실 녹화 히스토리로 타임라인을 시드한다 (#169 이월). 접속 전에
+     * 발생한 이벤트도 심각/경고/정보 카운트와 재생바 마커에 든다 — 둘 다
+     * `timeline` 에서 파생하므로 이 한 곳이 레버다. 합성이 아니라 녹화된 실
+     * `FleetEvent` 그대로다(monitoring-timeline-axis-raw-data).
+     *
+     * 라이브 unshift 와 공존한다: 기존 타임라인과 병합하고 **dedup** 후
+     * (경계 중복 — 창의 최근 이벤트가 첫 라이브 프레임과 겹칠 수 있다)
+     * `sim_time_ms` 내림차순 정렬해 `TIMELINE_LIMIT` 로 자른다. 최신(라이브)이
+     * 앞에 남는다. 배지(`unreadAlarms`)는 올리지 않는다 — 접속 전 이력은 새
+     * 알림이 아니라 맥락이다.
+     */
+    timelineSeeded(state, action: PayloadAction<FleetEvent[]>) {
+      const incoming = action.payload;
+      if (!Array.isArray(incoming) || incoming.length === 0) return;
+      const seen = new Set(state.timeline.map(timelineKey));
+      const fresh = incoming.filter((e) => !seen.has(timelineKey(e)));
+      if (fresh.length === 0) return;
+      const merged = state.timeline.concat(fresh);
+      merged.sort((a, b) => b.sim_time_ms - a.sim_time_ms);
+      state.timeline = merged.slice(0, TIMELINE_LIMIT);
+    },
+
     robotSelected(state, action: PayloadAction<string | null>) {
       state.selectedRobotId = action.payload;
     },
@@ -475,6 +506,7 @@ export const {
   statusFilterToggled,
   alarmsAcknowledged,
   timelineCleared,
+  timelineSeeded,
   robotSelected,
   rewindLoadStarted,
   rewindEntered,

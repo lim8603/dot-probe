@@ -29,6 +29,7 @@ import reducer, {
   orderIsOpen,
   statusFilterToggled,
   timelineCleared,
+  timelineSeeded,
   TIMELINE_LIMIT,
   TRAIL_LIMIT,
   type FleetState,
@@ -267,6 +268,36 @@ describe('fleet slice — 통합 타임라인', () => {
     expect(filterTimeline(timeline, 'all')).toHaveLength(3);
     expect(filterTimeline(timeline, 'order').map((e) => e.kind)).toEqual(['OrderReceived']);
     expect(filterTimeline(timeline, 'alarm')).toHaveLength(0);
+  });
+
+  // #169 이월 — 접속 시 녹화 히스토리 시드.
+  it('시드는 녹화 이벤트를 병합해 최신순으로 놓고 라이브가 앞에 남는다', () => {
+    // 라이브 프레임 하나(t=2000)가 이미 왔고, 접속 전 녹화(t=500,1000)를 시드한다.
+    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Live', 'Robot', 2000)], 2000)));
+    state = reducer(
+      state,
+      timelineSeeded([event('Old', 'Alarm', 500), event('Mid', 'Alarm', 1000)]),
+    );
+    expect(state.timeline.map((e) => e.kind)).toEqual(['Live', 'Mid', 'Old']);
+  });
+
+  it('시드는 경계 중복을 dedup 한다 — 창의 최근 이벤트가 첫 라이브 프레임과 겹칠 수 있다', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Dup', 'Alarm', 1000)], 1000)));
+    state = reducer(state, timelineSeeded([event('Dup', 'Alarm', 1000), event('Older', 'Robot', 900)]));
+    expect(state.timeline.map((e) => e.kind)).toEqual(['Dup', 'Older']);
+  });
+
+  it('시드는 배지를 올리지 않는다 — 접속 전 이력은 새 알림이 아니라 맥락이다', () => {
+    const state = reducer(initialState(), timelineSeeded([event('AlarmRaised', 'Alarm', 500)]));
+    expect(state.timeline).toHaveLength(1);
+    expect(state.unreadAlarms).toBe(0);
+  });
+
+  it('시드도 상한을 넘지 않는다', () => {
+    const many = Array.from({ length: TIMELINE_LIMIT + 50 }, (_, i) => event(`S${i}`, 'Robot', i));
+    const state = reducer(initialState(), timelineSeeded(many));
+    expect(state.timeline).toHaveLength(TIMELINE_LIMIT);
+    expect(state.timeline[0].kind).toBe(`S${TIMELINE_LIMIT + 49}`); // 최신이 앞
   });
 });
 
