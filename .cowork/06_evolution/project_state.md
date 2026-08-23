@@ -166,7 +166,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-172** | 운영현황 하루 이력 (서버측 보존·집계, 달력일) | Forge + Lux | **Planned (#169 승인)** | 2026-08-23 (#169) | **S0 설계(ADR) 착수 예정** — 운영현황 카운트·목록을 클라 200-cap이 아니라 **서버 녹화 이력에서 오늘(달력일·자정·서버 로컬 TZ) 창** 집계·페이지. Master 결정: 원천=녹화 이력(mcap 재사용 후보)·보존 30일 config·설정 페이지·리와인드 무관·활성은 밖. 슬라이스 S0 설계→S1 서버 집계(`/timeline/summary`+`/list`)→S2 클라 배선→S3 보존 프루닝→S4 설정. 원칙=카운트=목록 한 원천(#168 교훈). 상세 = [tasks/TASK-172.md](../04_implementation/tasks/TASK-172.md) |
+| **TASK-172** | 운영현황 하루 이력 (서버측 보존·집계, 달력일) | Forge + Lux | **S0 Done (#169) — ADR-056** | 2026-08-23 (#169) | ✅ **S0 설계 Done ([ADR-056](../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md) Accepted).** 원천=**SQLite 이벤트 인덱스**(recorder 두 싱크 mcap+SQLite·이벤트만)·경계=달력일(서버 로컬 TZ·`wall_time_ms`)·카운트+목록 한 인덱스·보존 30일 프루닝·녹화 결속(FleetPersist blob 분리). 실사: mcap=재생 최적화(하루 집계 비쌈)·Redis 옵션·FleetPersist 단일행 blob. **다음 = S1** 서버 집계(`/timeline/summary`+`/list` 페이지드)→S2 클라→S3 프루닝→S4 설정 페이지. 원칙=카운트=목록 한 원천(#168 교훈). 상세 = [tasks/TASK-172.md](../04_implementation/tasks/TASK-172.md) |
 | **TASK-067** | **실3프로세스 실기동 / 오케스트레이션 + conduit MQTT 로봇** | Forge | **슬라이스 A+B Done (#164)** | 2026-08-22 (#164) | ✅ **A = 3서버 mTLS 왕복**(order-sim→mTLS gRPC→Fleet→스텁 로봇→OrderCompleted, `run-local-stack.ps1`) · **B = conduit MQTT 로봇 실배선**(ADR-053, 브로커 Fleet 내장): `MqttConduitAdapter`→fleet-serve(임베디드 rumqttd)·신규 `conduit-robot` 실 프로세스 **작업 할당 왕복**·**Fleet 재시작→동일 결과**(로봇 끈질긴 재연결). ⚠ Master 어휘 "배차"❌→작업 할당. 잔여 = TASK-170 mid-task 영속 · Solution SyncSimulation · 경화 F1/F2. 검증 conduit 7·clippy/fmt 0. 상세 = [tasks/TASK-067.md](../04_implementation/tasks/TASK-067.md) · [ADR-053](../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md) |
 | ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
 | **TASK-064** | **`servers/agent` (발견 · 등록 · 헬스 · 원격 설치 · 코디네이션)** | Forge | **Done (#157) — ①②③ · ④-a·b·c·d 전부** | 2026-08-14 (#157) | ✅ **④-d 콘솔 주문 다이얼로그 + 브리지 (#157)** — 콘솔이 SW 업데이트 주문을 낸다. Fleet `POST /orders`(B33 첫 실물·`OrderSource::Console` B27·`ws_router` TLS 상속·admit 동기) + 다이얼로그(시안). `process_order` 추출로 host-drain 과 한 벌 admit(#146). 실 브라우저 E2E 6/6. ⚠ 실 3서버 왕복·per-robot 거부 이월. [설계 §11](../03_design_artifacts/design_decisions_sw_update_order.md). 〔#144 이하 ③-b/③-a/② 서사는 세션로그·`task_registry`〕 ✅ **③-b 설치 국면 (#144)** — `manifest`(**아티팩트 안의 `probe-manifest.json`** — Master 결정, 서명이 절차까지 덮는다) · `install`(안전→재검증→해제→bat→기동→`Alive`→**포인터 이동**) · **스스로 롤백**(원장 옛 줄이 재료라 Solution 없이 성립) · `peers/book`(설치가 손잡이를 갈아 끼운다) · 마이그레이션 **0030**(TASK-065 결속 FK 2). **실기동 관통 + 진짜 롤백 1회.** ⚠ **이름 3곳 일치**가 후속 후보. **다음 = ④ 오더 축**(선행 = TASK-166). 〔③-a〕 전송 국면 — `ReleaseDeliveryService`(Solution, 같은 47420) · agent `trust`/`store`/`stage` · **TASK-149 `sign-package` 를 한 몸으로**. **바이트는 당겨 온다**(D1) · 받는 자리 ≠ 보관 자리 · **키는 목록**(회전 창) · 실패는 스트림 **마지막 프레임**. 실기동 = 서명→업로드 201→`Stage` RPC→디스크, **양성 대조**(남의 키 = 거절 + 잔재 0). **다음 = ③-b 설치 국면**(`manifest`/`install`/롤백 + TASK-065 결속 FK) · 💬 **압축 포맷 Master 확인 대기**(zip 권장). 〔②〕 관통(a+b) — `managed_sw.proto` 신설(**import 0** · 영문 · 벤더가 받는 유일한 파일) · agent `peers/`+`supervise.rs` · `Control` 이 **거부를 존중** · order-sim 이 **첫 관리 대상 SW**. 판정은 소켓 없는 층 · **무응답 = Hold** · `peer_port=0` 은 선언이라 진행 · 아래 축은 **loopback 평문 기본**. 실기동 3프로세스 확인. 〔②-b〕 **헬스 축** — `AgentReportingService` · **Solution 인바운드 gRPC 47420**(이 리포 첫 인바운드) · **한 틱이 두 방향**(위 보고 + 아래 `PushHostHealth`) · 샘플러는 전용 스레드(`SysinfoBackend` 가 `Send` 아님). **4프로세스 실기동에서 원장이 `Unreachable` → `Running`**. **다음 = ③ 두 국면**. ⚠ **mDNS 크로스 OS 미확인** + ⚠ **`.github/` 변경 미검증** — 9/1 CI 리셋 후 최우선. 상세 = [tasks/TASK-064.md](../04_implementation/tasks/TASK-064.md) |
@@ -189,12 +189,13 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 착수점 = TASK-172 S0 (운영현황 하루 이력 — 서버측 보존·집계, 달력일).**
-Master 승인(#169): 운영현황 심각/경고/정보 카운트·목록을 클라 200-cap이 아니라 **서버 녹화 이력에서
-"오늘"(달력일·자정·서버 로컬 TZ) 창**으로 집계·페이지 → 무한 누적 방지·카운트=목록 한 원천·리와인드
-범위와 무관. 보존 기본 **30일**(config)·**설정 페이지 제공**. **S0 = 설계(ADR)**: 집계 원천 = mcap replay
-재사용 vs 전용 이벤트 인덱스(하루 스캔 비용)·질의 모양·달력일 경계·보존 파라미터. 상세 =
-[TASK-172](../04_implementation/tasks/TASK-172.md). 〔#169 접속 시드와 층 분리 — 시드=즉시 최근·이 태스크=오늘 집계·전체 목록.〕
+**▶ 다음 착수점 = TASK-172 S1 (서버 집계 엔드포인트) — S0 Done (ADR-056 Accepted).**
+S0 결정([ADR-056](../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md)): 원천=**SQLite 이벤트 인덱스**
+(recorder 가 mcap+SQLite 두 싱크로, 이벤트만 `wall_ms·kind·category·grade·robot_id·detail`)·경계=**달력일**
+(서버 로컬 TZ·`wall_time_ms`)·카운트+목록 한 인덱스·보존 **30일** 프루닝·녹화 결속(FleetPersist blob 과 분리).
+**S1** = `GET /timeline/summary?day=…`(count GROUP BY grade·category) + `GET /timeline/list?day=…&cursor=…`
+(페이지드) — recorder 배선 + 인덱스 테이블 + 두 엔드포인트. 이후 S2 클라 배선 · S3 프루닝 · S4 설정 페이지.
+상세 = [TASK-172](../04_implementation/tasks/TASK-172.md). 〔#169 접속 시드=즉시 최근 · 이 태스크=오늘 집계·전체 목록.〕
 
 **▶ #169 착수점 = ✅ 타임라인 축 기동 Done (`ab8ee57`) — 후속 = TASK-172(위).**
 접속 시 fleet 실 녹화 이벤트로 `state.fleet.timeline` 시드 완료 — `timelineSeeded` 리듀서(dedup·내림차순·cap·무배지)
