@@ -10,6 +10,73 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/config/retention": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/retention` — the two retention windows + the fixed boundary\n(ADR-056 S4). Any access token reads; the settings page renders it read-only\nbelow Administrator.",
+        "operationId": "config_retention_get_doc",
+        "responses": {
+          "200": {
+            "description": "The two retention axes and the read-only calendar-day boundary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Recording (and thus retention config) not configured"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/retention` — set both windows (ADR-056 S4). Administrator+ only;\napplies to the running prune threads at once and persists for next restart.",
+        "operationId": "config_retention_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value below 1 (both must be at least 1 of their unit)"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "500": {
+            "description": "Applied for this run but could not be persisted"
+          },
+          "503": {
+            "description": "Recording (and thus retention config) not configured"
+          }
+        }
+      }
+    },
     "/rewind/manifest": {
       "get": {
         "tags": [],
@@ -515,6 +582,61 @@
           "state": {
             "type": "string",
             "description": "`OrderState` discriminant name."
+          }
+        }
+      },
+      "RetentionSettings": {
+        "type": "object",
+        "description": "`GET /config/retention` response (also the body a successful `PUT` echoes) —\nthe two retention axes plus the read-only calendar-day boundary the settings\npage shows (ADR-056 S4, TASK-172). The two axes are **separate on purpose**:\nrewind (replay scrub) is short, ops-history (daily aggregation) is long.",
+        "required": [
+          "ops_history_retention_days",
+          "rewind_retention_hours",
+          "boundary_kind",
+          "boundary_utc_offset_minutes"
+        ],
+        "properties": {
+          "boundary_kind": {
+            "type": "string",
+            "description": "The daily boundary is fixed to a **calendar day** (ADR-056 D2) — not\nadjustable; shown so the operator knows when \"today\" resets."
+          },
+          "boundary_utc_offset_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The server's local UTC offset in minutes (e.g. `540` = UTC+09:00) — the\nzone whose midnight is the boundary. The client renders it; the boundary\nitself is not user-adjustable."
+          },
+          "ops_history_retention_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days the ops-history counts/list are kept (the \"today…N days ago\" reach).",
+            "minimum": 0
+          },
+          "rewind_retention_hours": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hours the mcap rewind recording is kept (how far back a scrub can go).",
+            "minimum": 0
+          }
+        }
+      },
+      "RetentionUpdate": {
+        "type": "object",
+        "description": "`PUT /config/retention` request body — the two adjustable retention windows\n(ADR-056 S4). Both must be at least 1 of their unit; the boundary is fixed\nand therefore not part of the request.",
+        "required": [
+          "ops_history_retention_days",
+          "rewind_retention_hours"
+        ],
+        "properties": {
+          "ops_history_retention_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New ops-history retention in days (≥ 1).",
+            "minimum": 0
+          },
+          "rewind_retention_hours": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New rewind-recording retention in hours (≥ 1).",
+            "minimum": 0
           }
         }
       },

@@ -94,6 +94,32 @@ impl std::fmt::Display for WsAuthError {
 
 impl std::error::Error for WsAuthError {}
 
+/// The role ladder, most→least privileged, mirroring the Solution Server's
+/// `auth.rs` `ROLES` (the SSOT). A request is authorized at a rung if its role
+/// is that rung or higher (the inclusion model dev ⊃ admin ⊃ manager ⊃ operator,
+/// memory `master-shorthand-not-contract-literal`). Fleet only needs this for
+/// the few write surfaces it owns (settings, ADR-056 S4); reads take any access
+/// token.
+const ROLE_LADDER: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
+
+/// Rank of a role string — lower is more privileged (0 = Developer). An unknown
+/// role ranks below every real one, so an unrecognized token never clears a
+/// minimum-rank gate.
+fn role_rank(role: &str) -> usize {
+    ROLE_LADDER
+        .iter()
+        .position(|r| *r == role)
+        .unwrap_or(ROLE_LADDER.len())
+}
+
+/// Whether `role` is at least Administrator (Developer or Administrator) — the
+/// rung server-side settings writes sit at (ADR-056 S4; mirrors Solution's
+/// `require_solution_write` / `require_administrator`).
+#[must_use]
+pub fn role_at_least_administrator(role: &str) -> bool {
+    role_rank(role) <= role_rank("Administrator")
+}
+
 /// Verifier for `/ws` handshakes, built once from the shared HMAC secret.
 pub struct WsAuth {
     key: DecodingKey,
@@ -330,6 +356,18 @@ mod tests {
             auth.authenticate_bearer(Some("Bearer ")).unwrap_err(),
             WsAuthError::MissingToken
         );
+    }
+
+    /// The settings write gate: Developer/Administrator clear it, Manager/
+    /// Operator and unknown roles do not (mirrors the Solution ladder).
+    #[test]
+    fn administrator_gate_follows_the_ladder() {
+        use super::role_at_least_administrator as ok;
+        assert!(ok("Developer"));
+        assert!(ok("Administrator"));
+        assert!(!ok("Manager"));
+        assert!(!ok("Operator"));
+        assert!(!ok("Nonsense"), "an unknown role clears nothing");
     }
 
     #[test]

@@ -1695,6 +1695,10 @@ struct WsState {
     /// Ops-history index db (`None` = indexing disabled → `/timeline` answers
     /// 503). Handlers open a read connection per query (ADR-056 S1b).
     timeline_db: Option<std::path::PathBuf>,
+    /// Runtime-mutable retention settings for both recording axes (ADR-056 S4).
+    /// `None` when recording is off — `/config/retention` then answers 503, same
+    /// as `/timeline`. The write path is Administrator-gated.
+    retention: Option<Arc<crate::retention_config::RetentionConfig>>,
     /// Into the tick task — `POST /orders` submits a console order over this
     /// (TASK-064 ④-d). The browser reaches the tick's decision core here the
     /// same way the gRPC surface does, just over the browser-facing transport.
@@ -1720,6 +1724,7 @@ pub fn ws_router(
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
     timeline_db: Option<std::path::PathBuf>,
+    retention: Option<Arc<crate::retention_config::RetentionConfig>>,
     commands: mpsc::Sender<ServerCommand>,
 ) -> Router {
     Router::new()
@@ -1741,6 +1746,12 @@ pub fn ws_router(
             get(timeline_list_handler).options(rewind_preflight),
         )
         .route(
+            "/config/retention",
+            get(config_retention_get_handler)
+                .put(config_retention_put_handler)
+                .options(rewind_preflight),
+        )
+        .route(
             "/orders",
             post(submit_order_handler).options(orders_preflight),
         )
@@ -1751,6 +1762,7 @@ pub fn ws_router(
             stream,
             rewind_dir,
             timeline_db,
+            retention,
             commands,
         })
 }
@@ -2127,6 +2139,123 @@ async fn timeline_list_handler(
     with_cors(axum::Json(body).into_response())
 }
 
+// ── Retention settings (ADR-056 S4, TASK-172) ───────────────────────────────
+
+/// Build the settings body from the live config plus the fixed calendar-day
+/// boundary in the server's local zone (ADR-056 D2 — shown, not adjustable).
+fn retention_settings_body(
+    retention: &crate::retention_config::RetentionConfig,
+) -> crate::wire::RetentionSettings {
+    use chrono::Offset;
+    let offset_minutes = chrono::Local::now().offset().fix().local_minus_utc() / 60;
+    crate::wire::RetentionSettings {
+        ops_history_retention_days: retention.ops_history_days(),
+        rewind_retention_hours: retention.rewind_hours(),
+        boundary_kind: "calendar-day".to_owned(),
+        boundary_utc_offset_minutes: offset_minutes,
+    }
+}
+
+/// Bearer-check a `/config/retention` request and hand back the live config, or
+/// the finished refusal (401 no token, 503 recording/config disabled). Reads
+/// take any access token — the same rule as `/timeline`.
+fn retention_gate(
+    state: &WsState,
+    headers: &HeaderMap,
+) -> Result<Arc<crate::retention_config::RetentionConfig>, AxumResponse> {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/retention request refused: {e}");
+        return Err(with_cors(
+            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
+        ));
+    }
+    state.retention.clone().ok_or_else(|| {
+        with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "retention config unavailable: recording not configured",
+            )
+                .into_response(),
+        )
+    })
+}
+
+/// Serve `GET /config/retention` (ADR-056 S4) — the two retention windows plus
+/// the read-only calendar-day boundary. Any authenticated caller may read; the
+/// settings page renders it read-only below Administrator.
+async fn config_retention_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let retention = match retention_gate(&state, &headers) {
+        Ok(r) => r,
+        Err(refused) => return refused,
+    };
+    with_cors(axum::Json(retention_settings_body(&retention)).into_response())
+}
+
+/// Serve `PUT /config/retention` (ADR-056 S4) — set both windows. Administrator+
+/// only (the ladder, `role_at_least_administrator`); the change applies to the
+/// running prune threads at once and is persisted for the next restart. A value
+/// below 1 is a `400`; a persistence failure is a `500` (the change took effect
+/// this run but may not survive a restart).
+async fn config_retention_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::RetentionUpdate>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/retention write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing retention requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let Some(retention) = state.retention.clone() else {
+        return with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "retention config unavailable: recording not configured",
+            )
+                .into_response(),
+        );
+    };
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    match retention.set(
+        update.ops_history_retention_days,
+        update.rewind_retention_hours,
+    ) {
+        Ok(()) => with_cors(axum::Json(retention_settings_body(&retention)).into_response()),
+        Err(crate::retention_config::RetentionError::Invalid(msg)) => {
+            with_cors((StatusCode::BAD_REQUEST, msg).into_response())
+        }
+        Err(crate::retention_config::RetentionError::Io(e)) => {
+            tracing::error!("/config/retention could not persist: {e}");
+            with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "retention applied for this run but could not be saved",
+                )
+                    .into_response(),
+            )
+        }
+    }
+}
+
 /// Serve `GET /rewind/manifest` (ADR-042 ②): the recording's shape — closed
 /// segments and whether a live tail continues past them. Scanning reads each
 /// file's footer only, so this stays cheap at full retention (hundreds of
@@ -2350,6 +2479,9 @@ pub struct ReplaySources {
     pub segments: Option<std::path::PathBuf>,
     /// Ops-history index db path (`None` = indexing disabled → `/timeline` 503s).
     pub timeline_db: Option<std::path::PathBuf>,
+    /// Runtime-mutable retention settings (`None` = recording off →
+    /// `/config/retention` 503s). Governs both recording axes (ADR-056 S4).
+    pub retention: Option<Arc<crate::retention_config::RetentionConfig>>,
 }
 
 /// Run the gRPC server and the WebSocket server until one of them stops.
@@ -2404,6 +2536,7 @@ pub async fn serve(
         replay.stream,
         replay.segments,
         replay.timeline_db,
+        replay.retention,
         handle.commands.clone(),
     );
 

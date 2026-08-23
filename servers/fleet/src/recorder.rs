@@ -41,8 +41,10 @@ pub struct RecorderConfig {
     pub dir: PathBuf,
     /// Wall-clock length of one segment before rotation.
     pub segment_ms: u64,
-    /// Wall-clock age past which a closed segment is deleted.
-    pub retention_ms: u64,
+    /// Wall-clock age past which a closed segment is deleted. Shared and
+    /// runtime-mutable (ADR-056 S4): the sweep reads it live so the settings
+    /// page can change rewind retention without a restart (`retention_config`).
+    pub retention_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Failure opening, writing, or closing a segment.
@@ -218,7 +220,11 @@ impl SegmentRecorder {
             let Ok(opened_ms) = stamp.parse::<u64>() else {
                 continue;
             };
-            if opened_ms.saturating_add(self.cfg.retention_ms) <= wall_now_ms {
+            let retention_ms = self
+                .cfg
+                .retention_ms
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if opened_ms.saturating_add(retention_ms) <= wall_now_ms {
                 match fs::remove_file(entry.path()) {
                     Ok(()) => deleted += 1,
                     Err(e) => tracing::warn!("rewind: retention could not delete {name}: {e}"),
@@ -296,7 +302,7 @@ mod tests {
         RecorderConfig {
             dir: dir.to_path_buf(),
             segment_ms,
-            retention_ms,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(retention_ms)),
         }
     }
 

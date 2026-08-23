@@ -4,6 +4,31 @@
  */
 
 export interface paths {
+    "/config/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/retention` — the two retention windows + the fixed boundary
+         *     (ADR-056 S4). Any access token reads; the settings page renders it read-only
+         *     below Administrator.
+         */
+        get: operations["config_retention_get_doc"];
+        /**
+         * `PUT /config/retention` — set both windows (ADR-056 S4). Administrator+ only;
+         *     applies to the running prune threads at once and persists for next restart.
+         */
+        put: operations["config_retention_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rewind/manifest": {
         parameters: {
             query?: never;
@@ -300,6 +325,53 @@ export interface components {
             source: string;
             /** @description `OrderState` discriminant name. */
             state: string;
+        };
+        /**
+         * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
+         *     the two retention axes plus the read-only calendar-day boundary the settings
+         *     page shows (ADR-056 S4, TASK-172). The two axes are **separate on purpose**:
+         *     rewind (replay scrub) is short, ops-history (daily aggregation) is long.
+         */
+        RetentionSettings: {
+            /**
+             * @description The daily boundary is fixed to a **calendar day** (ADR-056 D2) — not
+             *     adjustable; shown so the operator knows when "today" resets.
+             */
+            boundary_kind: string;
+            /**
+             * Format: int32
+             * @description The server's local UTC offset in minutes (e.g. `540` = UTC+09:00) — the
+             *     zone whose midnight is the boundary. The client renders it; the boundary
+             *     itself is not user-adjustable.
+             */
+            boundary_utc_offset_minutes: number;
+            /**
+             * Format: int64
+             * @description Days the ops-history counts/list are kept (the "today…N days ago" reach).
+             */
+            ops_history_retention_days: number;
+            /**
+             * Format: int64
+             * @description Hours the mcap rewind recording is kept (how far back a scrub can go).
+             */
+            rewind_retention_hours: number;
+        };
+        /**
+         * @description `PUT /config/retention` request body — the two adjustable retention windows
+         *     (ADR-056 S4). Both must be at least 1 of their unit; the boundary is fixed
+         *     and therefore not part of the request.
+         */
+        RetentionUpdate: {
+            /**
+             * Format: int64
+             * @description New ops-history retention in days (≥ 1).
+             */
+            ops_history_retention_days: number;
+            /**
+             * Format: int64
+             * @description New rewind-recording retention in hours (≥ 1).
+             */
+            rewind_retention_hours: number;
         };
         /**
          * @description One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).
@@ -638,6 +710,99 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    config_retention_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The two retention axes and the read-only calendar-day boundary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Recording (and thus retention config) not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_retention_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description A value below 1 (both must be at least 1 of their unit) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Applied for this run but could not be persisted */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Recording (and thus retention config) not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     rewind_manifest_doc: {
         parameters: {
             query?: never;

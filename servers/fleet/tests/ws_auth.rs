@@ -79,6 +79,7 @@ async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
         None,
         None,
         None,
+        None,
         commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

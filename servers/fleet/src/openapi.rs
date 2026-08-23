@@ -108,6 +108,39 @@ fn timeline_summary_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn timeline_list_doc() {}
 
+/// `GET /config/retention` — the two retention windows + the fixed boundary
+/// (ADR-056 S4). Any access token reads; the settings page renders it read-only
+/// below Administrator.
+#[utoipa::path(
+    get,
+    path = "/config/retention",
+    responses(
+        (status = 200, description = "The two retention axes and the read-only calendar-day boundary.", body = wire::RetentionSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Recording (and thus retention config) not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_retention_get_doc() {}
+
+/// `PUT /config/retention` — set both windows (ADR-056 S4). Administrator+ only;
+/// applies to the running prune threads at once and persists for next restart.
+#[utoipa::path(
+    put,
+    path = "/config/retention",
+    request_body = wire::RetentionUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::RetentionSettings),
+        (status = 400, description = "A value below 1 (both must be at least 1 of their unit)"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Applied for this run but could not be persisted"),
+        (status = 503, description = "Recording (and thus retention config) not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_retention_put_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
@@ -121,7 +154,9 @@ fn timeline_list_doc() {}
         rewind_manifest_doc,
         rewind_window_doc,
         timeline_summary_doc,
-        timeline_list_doc
+        timeline_list_doc,
+        config_retention_get_doc,
+        config_retention_put_doc
     ),
     components(schemas(
         wire::FleetUpdate,
@@ -140,7 +175,9 @@ fn timeline_list_doc() {}
         wire::TimelineCount,
         wire::TimelineSummary,
         wire::TimelineRow,
-        wire::TimelineList
+        wire::TimelineList,
+        wire::RetentionSettings,
+        wire::RetentionUpdate
     ))
 )]
 pub struct ApiDoc;
@@ -172,6 +209,8 @@ mod tests {
             "TimelineSummary",
             "TimelineRow",
             "TimelineList",
+            "RetentionSettings",
+            "RetentionUpdate",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
@@ -188,6 +227,7 @@ mod tests {
             "/rewind/window",
             "/timeline/summary",
             "/timeline/list",
+            "/config/retention",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
         }

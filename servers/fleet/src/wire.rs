@@ -743,6 +743,36 @@ pub struct TimelineList {
     pub next_cursor: Option<i64>,
 }
 
+/// `GET /config/retention` response (also the body a successful `PUT` echoes) —
+/// the two retention axes plus the read-only calendar-day boundary the settings
+/// page shows (ADR-056 S4, TASK-172). The two axes are **separate on purpose**:
+/// rewind (replay scrub) is short, ops-history (daily aggregation) is long.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RetentionSettings {
+    /// Days the ops-history counts/list are kept (the "today…N days ago" reach).
+    pub ops_history_retention_days: u64,
+    /// Hours the mcap rewind recording is kept (how far back a scrub can go).
+    pub rewind_retention_hours: u64,
+    /// The daily boundary is fixed to a **calendar day** (ADR-056 D2) — not
+    /// adjustable; shown so the operator knows when "today" resets.
+    pub boundary_kind: String,
+    /// The server's local UTC offset in minutes (e.g. `540` = UTC+09:00) — the
+    /// zone whose midnight is the boundary. The client renders it; the boundary
+    /// itself is not user-adjustable.
+    pub boundary_utc_offset_minutes: i32,
+}
+
+/// `PUT /config/retention` request body — the two adjustable retention windows
+/// (ADR-056 S4). Both must be at least 1 of their unit; the boundary is fixed
+/// and therefore not part of the request.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct RetentionUpdate {
+    /// New ops-history retention in days (≥ 1).
+    pub ops_history_retention_days: u64,
+    /// New rewind-recording retention in hours (≥ 1).
+    pub rewind_retention_hours: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

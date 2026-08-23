@@ -37,6 +37,8 @@ pub mod persist;
 pub mod recorder;
 #[cfg(feature = "serve")]
 pub mod replay;
+#[cfg(feature = "serve")]
+pub mod retention_config;
 pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;

@@ -325,7 +325,7 @@ mod tests {
         let cfg = |d: &Path| RecorderConfig {
             dir: d.to_path_buf(),
             segment_ms: u64::MAX,
-            retention_ms: u64::MAX,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         };
         let mut run0 = SegmentRecorder::new(cfg(dir)).expect("run0");
         run0.append(&[frame(0, "{\"run\":0,\"t\":0}")], 1_000)
@@ -391,7 +391,7 @@ mod tests {
         let mut rec = SegmentRecorder::new(RecorderConfig {
             dir: dir.clone(),
             segment_ms: 1_000,
-            retention_ms: u64::MAX,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
         .expect("new");
         rec.append(&[frame(10, "{\"n\":1}")], 1_000).expect("a");
@@ -415,7 +415,7 @@ mod tests {
         let mut rec = SegmentRecorder::new(RecorderConfig {
             dir: dir.clone(),
             segment_ms: u64::MAX,
-            retention_ms: u64::MAX,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
         .expect("new");
         let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(300));
@@ -439,7 +439,7 @@ mod tests {
         let mut rec = SegmentRecorder::new(RecorderConfig {
             dir: dir.clone(),
             segment_ms: u64::MAX,
-            retention_ms: u64::MAX,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
         .expect("new");
         rec.append(&[frame(10, "{\"n\":1}"), frame(20, "{\"n\":2}")], 1_000)

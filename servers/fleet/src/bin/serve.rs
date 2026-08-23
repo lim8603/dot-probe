@@ -120,84 +120,94 @@ const DEFAULT_REWIND_RETENTION_HOURS: u64 = 24;
 /// Segment directory when `REWIND_DIR` is unset (#115 asset-root convention).
 const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
 
-/// Start the MCAP segment recorder (ADR-042, TASK-157 ①).
-///
-/// A fleet that cannot record still serves — but it must say so at startup
-/// (#132 port-banner lesson: a silently non-recording rewind looks identical
-/// to a healthy one until an operator needs yesterday). Broken env values are
-/// still startup errors, same rule as every other knob here.
-fn rewind_recorder(
-    segment_secs: u64,
-) -> Result<
-    (
-        Option<probe_fleet_server::recorder::RecorderHandle>,
-        Option<std::path::PathBuf>,
-    ),
-    Box<dyn std::error::Error + Send + Sync>,
-> {
-    let dir = std::env::var("REWIND_DIR").unwrap_or_else(|_| DEFAULT_REWIND_DIR.to_string());
-    let retention_hours = env_positive_u64(
-        "REWIND_RETENTION_HOURS",
-        DEFAULT_REWIND_RETENTION_HOURS,
-        "hours",
-    )?;
-    let path = std::path::PathBuf::from(&dir);
-    let cfg = probe_fleet_server::recorder::RecorderConfig {
-        dir: path.clone(),
-        segment_ms: segment_secs.saturating_mul(1_000),
-        retention_ms: retention_hours.saturating_mul(3_600_000),
-    };
-    match probe_fleet_server::recorder::spawn(cfg) {
-        Ok(handle) => {
-            println!(
-                "rewind: recording to {dir} (MCAP+zstd, segment {segment_secs}s, retention {retention_hours}h)"
-            );
-            Ok((Some(handle), Some(path)))
-        }
-        Err(e) => {
-            eprintln!("rewind: recording DISABLED ({e})");
-            Ok((None, None))
-        }
-    }
-}
-
 /// Default ops-history retention (ADR-056 D4, Master #169). Configurable via
 /// `OPS_HISTORY_RETENTION_DAYS`. Sourced from the index module so the library
 /// default and this fallback never drift.
 const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 =
     probe_fleet_server::timeline_index::RETENTION_DAYS_DEFAULT;
 
-/// Start the ops-history event index (ADR-056, TASK-172) — the daily counts/list
-/// query source. Co-located with the rewind recording and sharing its lifecycle
-/// (D5): if recording is off, so is the index. Like the recorder, a failure
-/// disables the daily history but never blocks serving.
-fn ops_history_index(
-    rewind_dir: Option<&std::path::Path>,
-) -> Result<
-    Option<probe_fleet_server::timeline_index::IndexHandle>,
-    Box<dyn std::error::Error + Send + Sync>,
-> {
-    let Some(dir) = rewind_dir else {
-        return Ok(None);
-    };
-    let retention_days = env_positive_u64(
+/// Start the MCAP segment recorder (ADR-042, TASK-157 ①) and resolve the
+/// runtime-mutable retention config both recording axes share (ADR-056 S4).
+///
+/// The config is loaded from `<dir>/retention_config.json` if present (the SSOT
+/// once saved) or seeded from the two env knobs (`REWIND_RETENTION_HOURS`,
+/// `OPS_HISTORY_RETENTION_DAYS`); the recorder then reads the **rewind** window
+/// from it live, so the settings page changes it without a restart.
+///
+/// A fleet that cannot record still serves — but it must say so at startup
+/// (#132 port-banner lesson: a silently non-recording rewind looks identical
+/// to a healthy one until an operator needs yesterday). Broken env values are
+/// still startup errors, same rule as every other knob here.
+type RecordingWiring = (
+    Option<probe_fleet_server::recorder::RecorderHandle>,
+    Option<std::path::PathBuf>,
+    Option<std::sync::Arc<probe_fleet_server::retention_config::RetentionConfig>>,
+);
+
+fn rewind_recorder(
+    segment_secs: u64,
+) -> Result<RecordingWiring, Box<dyn std::error::Error + Send + Sync>> {
+    let dir = std::env::var("REWIND_DIR").unwrap_or_else(|_| DEFAULT_REWIND_DIR.to_string());
+    let env_hours = env_positive_u64(
+        "REWIND_RETENTION_HOURS",
+        DEFAULT_REWIND_RETENTION_HOURS,
+        "hours",
+    )?;
+    let env_days = env_positive_u64(
         "OPS_HISTORY_RETENTION_DAYS",
         DEFAULT_OPS_HISTORY_RETENTION_DAYS,
         "days",
     )?;
-    let retention_ms = retention_days.saturating_mul(24 * 3_600_000);
-    let path = dir.join("ops_history.sqlite");
-    match probe_fleet_server::timeline_index::spawn(path.clone(), retention_ms) {
+    let path = std::path::PathBuf::from(&dir);
+    // File wins over env once saved; env is only the fresh-deploy default.
+    let retention = probe_fleet_server::retention_config::RetentionConfig::load_or_init(
+        &path, env_days, env_hours,
+    );
+    let cfg = probe_fleet_server::recorder::RecorderConfig {
+        dir: path.clone(),
+        segment_ms: segment_secs.saturating_mul(1_000),
+        retention_ms: retention.rewind_ms_handle(),
+    };
+    match probe_fleet_server::recorder::spawn(cfg) {
         Ok(handle) => {
             println!(
-                "ops-history: indexing to {} (SQLite, retention {retention_days}d)",
-                path.display()
+                "rewind: recording to {dir} (MCAP+zstd, segment {segment_secs}s, retention {}h)",
+                retention.rewind_hours()
             );
-            Ok(Some(handle))
+            Ok((Some(handle), Some(path), Some(retention)))
+        }
+        Err(e) => {
+            eprintln!("rewind: recording DISABLED ({e})");
+            Ok((None, None, None))
+        }
+    }
+}
+
+/// Start the ops-history event index (ADR-056, TASK-172) — the daily counts/list
+/// query source. Co-located with the rewind recording and sharing its lifecycle
+/// (D5): if recording is off, so is the index. Reads the **ops-history** window
+/// from the shared retention config (live-mutable, S4). A failure disables the
+/// daily history but never blocks serving.
+fn ops_history_index(
+    rewind_dir: Option<&std::path::Path>,
+    retention: Option<&std::sync::Arc<probe_fleet_server::retention_config::RetentionConfig>>,
+) -> Option<probe_fleet_server::timeline_index::IndexHandle> {
+    let (Some(dir), Some(retention)) = (rewind_dir, retention) else {
+        return None;
+    };
+    let path = dir.join("ops_history.sqlite");
+    match probe_fleet_server::timeline_index::spawn(path.clone(), retention.ops_ms_handle()) {
+        Ok(handle) => {
+            println!(
+                "ops-history: indexing to {} (SQLite, retention {}d)",
+                path.display(),
+                retention.ops_history_days()
+            );
+            Some(handle)
         }
         Err(e) => {
             eprintln!("ops-history: indexing DISABLED ({e})");
-            Ok(None)
+            None
         }
     }
 }
@@ -700,8 +710,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "seconds",
     )?;
     let event_stream = event_stream(segment_secs).await;
-    let (recorder, rewind_dir) = rewind_recorder(segment_secs)?;
-    let ops_index = ops_history_index(rewind_dir.as_deref())?;
+    let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
+    let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
 
     let handle = spawn_fleet_loop(
         runtime,
@@ -749,6 +759,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             stream: event_stream,
             segments: rewind_dir,
             timeline_db,
+            retention,
         },
         order_host,
         transport,

@@ -376,7 +376,9 @@ fn wall_now_ms() -> u64 {
 }
 
 /// Open the index at `path` and spawn its writer thread; returns a handle for the
-/// tick loop. `retention_ms` bounds how far back rows are kept (ADR-056 D4).
+/// tick loop. `retention_ms` is a **shared, runtime-mutable** bound on how far
+/// back rows are kept (ADR-056 D4): the writer reads it every prune, so the
+/// settings page can change retention without a restart (S4, `retention_config`).
 /// Prunes at startup and hourly thereafter on the real clock (S3).
 ///
 /// # Errors
@@ -385,7 +387,7 @@ fn wall_now_ms() -> u64 {
 #[cfg(feature = "serve")]
 pub fn spawn(
     path: impl AsRef<std::path::Path>,
-    retention_ms: u64,
+    retention_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<IndexHandle, rusqlite::Error> {
     spawn_with(
         path,
@@ -406,7 +408,7 @@ pub fn spawn(
 #[cfg(feature = "serve")]
 fn spawn_with<C>(
     path: impl AsRef<std::path::Path>,
-    retention_ms: u64,
+    retention_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     wake: std::time::Duration,
     prune_interval_ms: u64,
     clock: C,
@@ -414,6 +416,7 @@ fn spawn_with<C>(
 where
     C: Fn() -> u64 + Send + 'static,
 {
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 
     let index = TimelineIndex::open(&path)?;
@@ -422,7 +425,9 @@ where
         .name("ops-timeline-index".into())
         .spawn(move || {
             let prune_to = |at: u64| {
-                let cutoff = at.saturating_sub(retention_ms);
+                // Read the live retention each prune — the settings page (S4) can
+                // change it without a restart.
+                let cutoff = at.saturating_sub(retention_ms.load(Ordering::Relaxed));
                 if let Err(e) = index.prune(cutoff) {
                     tracing::warn!("ops-timeline prune failed: {e}");
                 }
@@ -522,7 +527,7 @@ mod writer_tests {
         let ck = Arc::clone(&clock);
         let _handle = spawn_with(
             &path,
-            20_000,
+            Arc::new(AtomicU64::new(20_000)),
             Duration::from_millis(10),
             60 * 60 * 1000,
             move || ck.load(Ordering::Relaxed),
@@ -553,9 +558,13 @@ mod writer_tests {
         // periodic prune, not startup. prune_interval 0 → every wake re-checks.
         let clock = Arc::new(AtomicU64::new(10_000));
         let ck = Arc::clone(&clock);
-        let _handle = spawn_with(&path, 50_000, Duration::from_millis(10), 0, move || {
-            ck.load(Ordering::Relaxed)
-        })
+        let _handle = spawn_with(
+            &path,
+            Arc::new(AtomicU64::new(50_000)),
+            Duration::from_millis(10),
+            0,
+            move || ck.load(Ordering::Relaxed),
+        )
         .unwrap();
         assert_eq!(
             wait_for_count(&path, 2),
@@ -580,7 +589,7 @@ mod writer_tests {
         let ck = Arc::clone(&clock);
         let handle = spawn_with(
             &path,
-            u64::MAX, // never prune
+            Arc::new(AtomicU64::new(u64::MAX)), // never prune
             Duration::from_millis(10),
             60 * 60 * 1000,
             move || ck.load(Ordering::Relaxed),

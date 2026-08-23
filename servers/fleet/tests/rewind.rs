@@ -60,14 +60,16 @@ async fn serve_router(
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
 ) -> u16 {
-    serve_full(stream, rewind_dir, None).await
+    serve_full(stream, rewind_dir, None, None).await
 }
 
-/// Like [`serve_router`] but also wires the ops-history index db (ADR-056).
+/// Like [`serve_router`] but also wires the ops-history index db (ADR-056) and,
+/// optionally, the runtime-mutable retention config (S4).
 async fn serve_full(
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
     timeline_db: Option<std::path::PathBuf>,
+    retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
 ) -> u16 {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
@@ -78,6 +80,7 @@ async fn serve_full(
         stream,
         rewind_dir,
         timeline_db,
+        retention,
         commands,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -188,7 +191,7 @@ fn segment_dir(tag: &str) -> std::path::PathBuf {
     let mut rec = SegmentRecorder::new(RecorderConfig {
         dir: dir.clone(),
         segment_ms: 1_000,
-        retention_ms: u64::MAX,
+        retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
     })
     .expect("recorder");
     rec.append(
@@ -405,19 +408,19 @@ fn timeline_db_with_rows() -> std::path::PathBuf {
 #[tokio::test]
 async fn timeline_summary_needs_a_token_and_an_index() {
     // No index configured → 503, even with a valid token.
-    let port = serve_full(None, None, None).await;
+    let port = serve_full(None, None, None, None).await;
     let (status, _) = http_get(port, "/timeline/summary", Some(&access_token())).await;
     assert_eq!(status, 503, "no index configured");
 
     // No token → 401.
-    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let port = serve_full(None, None, Some(timeline_db_with_rows()), None).await;
     let (status, _) = http_get(port, "/timeline/summary", None).await;
     assert_eq!(status, 401, "bearer required");
 }
 
 #[tokio::test]
 async fn timeline_summary_counts_todays_events_by_grade() {
-    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let port = serve_full(None, None, Some(timeline_db_with_rows()), None).await;
     let (status, body) = http_get(port, "/timeline/summary", Some(&access_token())).await;
     assert_eq!(status, 200, "body: {body}");
     // One Critical, one Warning alarm today, plus a Mission event.
@@ -431,7 +434,7 @@ async fn timeline_summary_counts_todays_events_by_grade() {
 
 #[tokio::test]
 async fn timeline_list_pages_newest_first() {
-    let port = serve_full(None, None, Some(timeline_db_with_rows())).await;
+    let port = serve_full(None, None, Some(timeline_db_with_rows()), None).await;
     let (status, body) = http_get(port, "/timeline/list?limit=2", Some(&access_token())).await;
     assert_eq!(status, 200, "body: {body}");
     assert!(body.contains("\"rows\""));
@@ -452,4 +455,143 @@ async fn timeline_list_pages_newest_first() {
         !body.contains("\"next_cursor\":null"),
         "a full page implies more: {body}"
     );
+}
+
+// ── Retention settings (ADR-056 S4, TASK-172) ───────────────────────────────
+
+/// An access token minted with an arbitrary role (the write gate reads it).
+fn token_with_role(role: &str) -> String {
+    let iat = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_secs(),
+    )
+    .expect("timestamp fits i64");
+    encode(
+        &Header::new(Algorithm::HS256),
+        &Claims {
+            sub: Uuid::new_v4(),
+            role: role.to_owned(),
+            token_type: "access",
+            exp: iat + 900,
+            iat,
+        },
+        &EncodingKey::from_secret(SECRET),
+    )
+    .expect("encode")
+}
+
+/// One HTTP/1.1 PUT with a JSON body over a raw socket; returns (status, body).
+async fn http_put_json(
+    port: u16,
+    path_query: &str,
+    json: &str,
+    bearer: Option<&str>,
+) -> (u16, String) {
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let auth = bearer.map_or_else(String::new, |t| format!("Authorization: Bearer {t}\r\n"));
+    let request = format!(
+        "PUT {path_query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n{auth}\r\n{json}",
+        json.len()
+    );
+    socket.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    socket.read_to_end(&mut raw).await.expect("read");
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .expect("status line");
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// A fresh fleet-local retention config in a scratch dir (seeded 30d / 24h).
+fn retention_for(tag: &str) -> Arc<probe_fleet_server::retention_config::RetentionConfig> {
+    let dir = std::env::temp_dir().join(format!(
+        "probe-rewind-retention-{}-{tag}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    probe_fleet_server::retention_config::RetentionConfig::load_or_init(&dir, 30, 24)
+}
+
+#[tokio::test]
+async fn retention_get_needs_token_and_config() {
+    // No config wired → 503, even with a valid token.
+    let port = serve_full(None, None, None, None).await;
+    let (status, _) = http_get(port, "/config/retention", Some(&access_token())).await;
+    assert_eq!(status, 503, "no retention config");
+
+    // Config wired, no token → 401.
+    let port = serve_full(None, None, None, Some(retention_for("get-401"))).await;
+    let (status, _) = http_get(port, "/config/retention", None).await;
+    assert_eq!(status, 401, "bearer required");
+}
+
+#[tokio::test]
+async fn retention_get_returns_both_axes_and_boundary() {
+    let port = serve_full(None, None, None, Some(retention_for("get-ok"))).await;
+    // Any authenticated role may read (Operator here).
+    let (status, body) = http_get(port, "/config/retention", Some(&access_token())).await;
+    assert_eq!(status, 200, "body: {body}");
+    assert!(body.contains("\"ops_history_retention_days\":30"), "{body}");
+    assert!(body.contains("\"rewind_retention_hours\":24"), "{body}");
+    assert!(
+        body.contains("\"boundary_kind\":\"calendar-day\""),
+        "{body}"
+    );
+    assert!(body.contains("boundary_utc_offset_minutes"), "{body}");
+}
+
+#[tokio::test]
+async fn retention_put_requires_administrator_and_persists() {
+    let retention = retention_for("put-admin");
+    let port = serve_full(None, None, None, Some(Arc::clone(&retention))).await;
+
+    // Operator is below Administrator → 403, value unchanged.
+    let (status, _) = http_put_json(
+        port,
+        "/config/retention",
+        r#"{"ops_history_retention_days":7,"rewind_retention_hours":12}"#,
+        Some(&token_with_role("Operator")),
+    )
+    .await;
+    assert_eq!(status, 403, "operator may not change retention");
+    assert_eq!(retention.ops_history_days(), 30, "unchanged after 403");
+
+    // Administrator succeeds; the change is applied and echoed back.
+    let (status, body) = http_put_json(
+        port,
+        "/config/retention",
+        r#"{"ops_history_retention_days":7,"rewind_retention_hours":12}"#,
+        Some(&token_with_role("Administrator")),
+    )
+    .await;
+    assert_eq!(status, 200, "admin may change retention: {body}");
+    assert!(body.contains("\"ops_history_retention_days\":7"), "{body}");
+    assert_eq!(retention.ops_history_days(), 7, "applied to shared config");
+    assert_eq!(retention.rewind_hours(), 12);
+}
+
+#[tokio::test]
+async fn retention_put_rejects_zero() {
+    let port = serve_full(None, None, None, Some(retention_for("put-zero"))).await;
+    let (status, _) = http_put_json(
+        port,
+        "/config/retention",
+        r#"{"ops_history_retention_days":0,"rewind_retention_hours":24}"#,
+        Some(&token_with_role("Administrator")),
+    )
+    .await;
+    assert_eq!(status, 400, "zero is rejected");
 }
