@@ -10,7 +10,7 @@
 | 관련 Milestone | MS-007 (ADR-046 실행 3단계) |
 | 관련 Intent | INT-005 |
 | 담당 | Forge (슬라이스 0·1) + Lux (슬라이스 2) |
-| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B 잔여** — 강제 종료 액션(ForceStop RPC + 엔드포인트 + 버튼) |
+| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B Done (#166)** — 강제 종료 액션(`CONTROL_FORCE_STOP` verb + `kill_matching` pid kill + `POST /force-stop` developer + 개체 결속 거절 + 확인 다이얼로그). ⚠ 실 무응답 브라우저 관통만 인프라 이월 |
 | 의존 | TASK-159(Done) · TASK-064 ③(Done) |
 | 근거 문서 | ADR-046 · ADR-047 · ADR-048 · ADR-030 · `design-context.md`(캔버스 정본) |
 
@@ -296,12 +296,27 @@ vitest **214** · tsc -b 0 · eslint 0 · clippy(probe-system·agent serve·solu
 ⚠ **실 무응답 표시 브라우저 실측은 B46-B** — 실 hung 프로세스 + agent 재시작이 필요하고, 강제 종료 버튼이
 그 상태에서 눌리는 전 구간을 그때 한 번에 본다.
 
-### B46-B — 강제 종료 액션 (잔여)
+### B46-B — 강제 종료 액션 (#166, Done)
 
-지금 있는 것: `solution:forceStop`(developer, rbac.ts) · 클라 버튼 **플레이스홀더**(onClick 빈 함수·enabled=false·noContract 툴팁).
-없는 것 = agent `ForceStop` RPC(**`QuerySafety` 우회** — 무응답이라 물을 수 없다) · Solution `POST /sw-instances/{id}/force-stop`
-(`require` developer) · 버튼 배선. ⚠ **안전 경계**: 로봇 결속(`robot_instance_id`) 있는 설치본은 **관제 질의 선행**(TASK-064 ④ 경로) —
-B46-B tracer 는 **호스트 레벨(비결속)만** 열고 결속분은 「관제 질의 필요」로 거절, 관제-안전 경로는 후속.
+Master 결정(#166 승인 ①): **새 `ControlVerb`**(별도 RPC 아님) — force-stop 의 다른 의미(안전 우회·pid kill)는
+agent 핸들러 분기와 Solution 전용 핸들러·developer 게이트가 담고, 전선 계약은 verb 하나로 족하다(resolve/observe 재사용).
+
+| 층 | 만든 것 |
+|---|---|
+| `agent.proto` | `ControlVerb += CONTROL_FORCE_STOP=4`. 기존 `Control` RPC·`ControlCommand`/`ControlAck` 재사용 |
+| `probe-system` | `SystemMonitorPort::kill_matching(pid, exe_name)` — **이름 일치 확인 후 kill**(B46-A `process_matches` 의 pid 재사용 가드 재사용: 물려받은 pid 의 새 주인을 안 죽인다). `sysinfo::Process::kill`(SIGKILL/TerminateProcess). 이름 매치는 `exe_name_matches` 로 두 메서드가 공유. 스텁은 매칭 항목 제거로 「죽음」을 모사 |
+| agent `supervise.rs` | `Supervisor::force_stop(pkg)` — `persisted_pid`(손잡이는 정의상 없다) → `spawn_blocking` OS kill → `Slot::Stopped`+`clear_pid`. **못 죽여도(이미 사라짐/pid 재사용) 성공**(멱등). 우리 것 아니면 `NotOurs`(stop 과 같은 가드) |
+| agent `control.rs` | `FORCE_STOP` verb → **`ask()`(안전 질의) 우회** → `supervisor.force_stop`. 기동과 한 arm(둘 다 질의 없음, 이유는 주석) |
+| Solution `auth.rs` | `require_force_stop` = `MIN_DEVELOPER`(`require_package_register` 본떠 — 사다리 맨 위, Administrator 도 안 닿음) |
+| Solution `sw_operations.rs` | `POST /sw-instances/{id}/force-stop` — require_force_stop → resolve → **개체 결속(robot/equipment)이면 409 「관제 질의 선행」** → connect → control(FORCE_STOP) → observe → current. `Target`/`resolve` 에 `robot_instance_id`+`equipment_id` 추가 |
+| 클라 | 버튼 placeholder → 실 endpoint 배선. **무응답에서만** 활성(`forceStopOpen`)·개체 결속분은 툴팁으로 거절 사유 표시(`machineBound`/`forceStopState`)·**확인 다이얼로그**(되돌릴 수 없음). rbac.ts 계약 조각 주석 갱신. 로케일 ko/en/zh(`killed`·`killConfirm*`·opsReason 2종) |
+
+**안전 경계**: 로봇·설비 결속(`robot_instance_id`/`equipment_id`) 설치본은 **관제-안전 질의 선행**(TASK-064 ④ 경로) —
+B46-B 는 **호스트 레벨(비결속)만** 열고 결속분은 서버가 409 로 거절(화면도 툴팁으로 먼저 막는다). 관제-안전 경로는 후속.
+
+**검증**: probe-system **35**(+2 — 실 OS 로 자식 프로세스 spawn→이름 틀리면 no-op→이름 맞으면 kill→사라짐 확인·pid 없음) ·
+agent **81**(+2 — force_stop 멱등 + NotOurs/Unknown 가드) · solution lib 107 + **sw_instances 15**(+1 — developer 전용·개체 결속 거절·비결속은 connect 도달 양성대조·admin 403) + **authz_sweep 2**(force-stop 라우트 = Developer tier 등재) · vitest **214** · tsc/eslint 0 · clippy/fmt 0.
+⚠ **실 무응답 브라우저 관통 실측 이월** — 실 hung 프로세스(살아 있으나 `Alive` 무응답) + agent 재시작 + 3서버 실기동이 필요한 인프라 드릴. 위험 감수 축(실 OS pid kill + 이름 가드)은 probe-system 실 OS 테스트로 관통 검증됨.
 
 ### 〔후속 후보〕 wire 이름의 이음매
 
