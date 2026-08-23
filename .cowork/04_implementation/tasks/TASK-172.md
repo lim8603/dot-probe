@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0·S1·S2a Done (#169). 다음 = S2b 목록 페이징(더 보기)** |
+| 상태 | **S0·S1·S2 Done (#169). 다음 = S3 보존·프루닝 정착** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -50,8 +50,11 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
   (`timelineBaseFrom`·`fetchTimelineSummary`·`foldSeverityCounts`=severityOf 동일 규칙)·`opsCounts` 상태+`opsCountsLoaded`
   리듀서·FleetView 훅(접속 1회+15s 주기+알람 시 즉시·503/되감기=null 폴백)·OperationsPanel 소비(없으면 200-cap 파생).
   활성은 그대로. 검증 vitest 227·**fleet-monitor e2e 22/22**(서버 심각 7 이 라이브 파생 1 을 이김·실 스택 브라우저)·tsc/eslint 0.
-  **S2b — 목록 페이징(더 보기).** count 열면 `/timeline/list` 로 오늘 이벤트 페이지(newest-first·id 커서)·라이브
-  증분 병합. 그때 카운트=목록 완전 일치. (S2a 까지는 클릭 목록이 최근 200-cap 버퍼를 심각도로 거른다.)
+  **S2b ✅ Done (#169) — 목록 페이징(더 보기).** 카운트=목록 틈 닫음: 패널 피드가 `timeline`(최근) + 서버
+  `/timeline/list` older 를 dedup 병합(`opsMore` 상태·`opsRowToEvent`·접속 시 첫 페이지 자동+커서 확보·「더 보기」
+  버튼이 id 커서로 older 페이지·소진 시 사라짐·라이브 전용, 되감기는 rewound 유지). 로케일 ko/en/zh(`control.loadMore`).
+  검증 vitest **231**·**e2e 23/23**(접속 1페이지→더 보기 2페이지→소진·실 스택). ⚠ 교차 run 벽시계 정밀도(재시작 시
+  sim 리셋) 후속. 커밋(feat S2b).
 - **S3 — 보존·프루닝.** 녹화 mcap 보존 기간(달력일 30일 기본)과 한 축 — 오래된 세그먼트 정리.
 - **S4 — 설정 페이지.** 보존 기간/경계 조절 UI.
 
