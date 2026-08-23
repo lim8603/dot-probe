@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0·S1·S2 Done (#169). 다음 = S3 보존·프루닝 정착** |
+| 상태 | **S0·S1·S2·S3 Done (#169·#170). 다음 = S4 설정 페이지** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -55,8 +55,20 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
   버튼이 id 커서로 older 페이지·소진 시 사라짐·라이브 전용, 되감기는 rewound 유지). 로케일 ko/en/zh(`control.loadMore`).
   검증 vitest **231**·**e2e 23/23**(접속 1페이지→더 보기 2페이지→소진·실 스택). ⚠ 교차 run 벽시계 정밀도(재시작 시
   sim 리셋) 후속. 커밋(feat S2b).
-- **S3 — 보존·프루닝.** 녹화 mcap 보존 기간(달력일 30일 기본)과 한 축 — 오래된 세그먼트 정리.
-- **S4 — 설정 페이지.** 보존 기간/경계 조절 UI.
+- **S3 — 보존·프루닝. ✅ Done (#170).** writer 는 이미 30일 프루닝 중이었으나 **이벤트 흐름에 결속**돼 있었다
+  (배치 도착 시에만·cutoff=관측된 최신 이벤트 wall_ms). S3 는 이를 **실 벽시계 기반·유휴 안전**으로 정착:
+  - **채널 교체** `tokio::mpsc`→`std::sync::mpsc`(`recv_timeout`) — writer 가 배치 없이도 10분마다 깨어 프루닝 시계를 본다.
+  - **startup 프루닝** — 기동 즉시 1회(장기 다운타임 후 복귀한 fleet 이 「오늘」을 stale 행으로 답하지 않게).
+  - **시간 기반 주기 프루닝** — 실 `SystemTime::now()` 기준 시간당 1회(이벤트 흐름 무관). `spawn_with`(clock·wake·interval 주입)로 단위 검증 가능화.
+  - **기본값 SSOT** — `RETENTION_DAYS_DEFAULT=30` 을 lib 에 두고 bin fallback 이 참조(드리프트 제거).
+  - **Master 결정(#170, AskUserQuestion) — mcap↔ops 두 축 유지 + 관계 문서화**: mcap 녹화 보존(`REWIND_RETENTION_HOURS` 24h,
+    리와인드 스크럽용)과 ops 인덱스 보존(30d, 하루 이력용)은 **목적·값이 다른 별개 축**. ADR-056 D4 「한 축」 =
+    하나의 보존 **관심사**(S4 설정 페이지에서 함께 노출)이지 하나의 **값**이 아니다. ops 인덱스가 mcap 프레임보다
+    오래 이벤트 행을 보유하는 것이 인덱스 존재 이유(집계 vs 재생). 관계는 `timeline_index.rs` writer 노트에 명문화.
+  - **검증**: writer_tests 3(startup·유휴시계·배치경로, 실 스레드+주입 시계+실 SQLite 파일) — fleet serve **244**(241+3)·clippy/fmt 0.
+    **실 바이너리 구동**(verify-by-running): 시드한 stale 행(wall=1000)이 기동 후 프루닝 → 0 · 라이브 patrol 이벤트 4행
+    (`MissionStarted`/`TaskStarted`/`ZoneEntryGranted`)이 신규 std-mpsc 채널로 인덱스 적재 · 배너 두 축(mcap 24h/ops 30d) 각각 노출.
+- **S4 — 설정 페이지.** 보존 기간/경계 조절 UI. **여기서 두 보존 축(`REWIND_RETENTION_HOURS`·`OPS_HISTORY_RETENTION_DAYS`)을 한 화면에 함께 노출**(S3 관계 문서화의 UI 귀결).
 
 ## #169 접속 시드와의 관계
 
