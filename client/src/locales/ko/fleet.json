@@ -288,5 +288,49 @@
       "noSession": "세션이 만료됐습니다 — 다시 로그인하세요.",
       "network": "제출에 실패했습니다. {{detail}}"
     }
+  },
+  "retention": {
+    "open": "보존 설정",
+    "title": "보존 설정",
+    "subtitle": "저장하면 재시작 없이 바로 적용된다.",
+    "close": "닫기",
+    "readOnly": "읽기 전용",
+    "readOnlyBody": "보존 값 편집은 관리자 이상만 가능하다. 지금 권한에서는 값만 볼 수 있다.",
+    "unavailable": "이 관제는 녹화가 꺼져 있어 보존 설정을 제공하지 않는다.",
+    "loading": "불러오는 중…",
+    "scope": "이 값은 관제마다 다르다. 지금 고치는 대상은 「{{solution}}」의 fleet 서버다.",
+    "scopeFallback": "현재 관제",
+    "scopeNote": "같은 솔루션의 다른 관제에는 영향이 없다.",
+    "history": {
+      "label": "운영현황 이력 보존",
+      "axis": "집계 · 길게",
+      "note": "심각·경고·정보 카운트와 목록을 며칠까지 되돌아 보나",
+      "meta": "적용값 {{applied}}일 · 기본값 30일 · 최소 1일"
+    },
+    "recording": {
+      "label": "리와인드 녹화 보존",
+      "axis": "재생 · 짧게",
+      "note": "Live Rewind 스크럽으로 되돌아갈 수 있는 시간",
+      "meta": "적용값 {{applied}}시간 · 기본값 24시간 · 최소 1시간"
+    },
+    "unit": {
+      "days": "일",
+      "hours": "시간"
+    },
+    "decrease": "1 줄이기",
+    "increase": "1 늘리기",
+    "invalid": "1 이상의 정수여야 합니다.",
+    "why": "두 값은 목적이 달라 서로 다른 것이 정상이다. 재생(녹화)은 짧게, 이력(집계)은 길게 둔다.",
+    "boundary": {
+      "label": "「오늘」 경계",
+      "value": "매일 00:00 · 서버 시간대 {{offset}}",
+      "note": "달력일로 고정되어 조절 대상이 아니다"
+    },
+    "applied": "적용됨 · 재시작 불필요 · {{stamp}}",
+    "saveFailed": "저장에 실패했다. fleet 응답이 없으니 다시 시도해 주세요.",
+    "fixToSave": "입력값을 고쳐야 저장할 수 있다",
+    "unsaved": "저장하지 않은 변경 {{count}}건",
+    "cancel": "취소",
+    "save": "저장"
   }
 }

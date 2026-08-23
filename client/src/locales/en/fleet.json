@@ -288,5 +288,49 @@
       "noSession": "Session expired — please sign in again.",
       "network": "Submit failed. {{detail}}"
     }
+  },
+  "retention": {
+    "open": "Retention settings",
+    "title": "Retention settings",
+    "subtitle": "Saved values take effect immediately, no restart.",
+    "close": "Close",
+    "readOnly": "Read-only",
+    "readOnlyBody": "Editing retention requires Administrator or above; values are visible but locked.",
+    "unavailable": "Recording is off for this control view, so retention settings are unavailable.",
+    "loading": "Loading…",
+    "scope": "Per-control-view setting. You are editing the fleet server behind “{{solution}}”.",
+    "scopeFallback": "current control view",
+    "scopeNote": "Other control views of the same solution are unaffected.",
+    "history": {
+      "label": "Operations history retention",
+      "axis": "Aggregate · long",
+      "note": "How many days of critical/warning/info counts and lists stay queryable",
+      "meta": "In effect {{applied}}d · default 30d · min 1d"
+    },
+    "recording": {
+      "label": "Rewind recording retention",
+      "axis": "Playback · short",
+      "note": "How far back Live Rewind can scrub",
+      "meta": "In effect {{applied}}h · default 24h · min 1h"
+    },
+    "unit": {
+      "days": "days",
+      "hours": "hours"
+    },
+    "decrease": "Decrease by 1",
+    "increase": "Increase by 1",
+    "invalid": "Must be a whole number of 1 or more.",
+    "why": "The two differ on purpose: playback (recording) stays short, history (aggregates) stays long.",
+    "boundary": {
+      "label": "“Today” boundary",
+      "value": "Daily 00:00 · server TZ {{offset}}",
+      "note": "Fixed to the calendar day, not adjustable"
+    },
+    "applied": "Applied · no restart · {{stamp}}",
+    "saveFailed": "Save failed: no response from fleet. Please try again.",
+    "fixToSave": "Fix the input to save",
+    "unsaved": "Unsaved changes: {{count}}",
+    "cancel": "Cancel",
+    "save": "Save"
   }
 }

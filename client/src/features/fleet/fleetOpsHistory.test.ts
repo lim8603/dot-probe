@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { foldSeverityCounts, opsRowToEvent, timelineBaseFrom } from './fleetOpsHistory';
-import type { TimelineRow, TimelineSummary } from './fleetTypes';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  foldSeverityCounts,
+  getRetention,
+  opsRowToEvent,
+  putRetention,
+  timelineBaseFrom,
+} from './fleetOpsHistory';
+import type { RetentionSettings, TimelineRow, TimelineSummary } from './fleetTypes';
 
 describe('fleetOpsHistory — foldSeverityCounts', () => {
   const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
@@ -56,5 +62,60 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
     expect(e.severity).toBe('Critical');
     expect(e.robot_id).toBe('R-7');
     expect(e.detail).toBe('e-stop');
+  });
+});
+
+describe('fleetOpsHistory — retention config (ADR-056 S4)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const settings: RetentionSettings = {
+    ops_history_retention_days: 30,
+    rewind_retention_hours: 24,
+    boundary_kind: 'calendar-day',
+    boundary_utc_offset_minutes: 540,
+  };
+
+  it('getRetention GETs /config/retention with the bearer token', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => settings } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const got = await getRetention('http://host:8081', 'tok-1');
+    expect(got).toEqual(settings);
+    expect(fetchMock).toHaveBeenCalledWith('http://host:8081/config/retention', {
+      headers: { Authorization: 'Bearer tok-1' },
+    });
+  });
+
+  it('getRetention throws with the status on a non-ok response (503 = recording off)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
+    await expect(getRetention('http://host', 'tok')).rejects.toThrow('retention:503');
+  });
+
+  it('putRetention PUTs the two values as JSON with the bearer token', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => settings } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    await putRetention('http://host:8081', 'tok-2', {
+      ops_history_retention_days: 7,
+      rewind_retention_hours: 12,
+    });
+    expect(fetchMock).toHaveBeenCalledWith('http://host:8081/config/retention', {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer tok-2', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ops_history_retention_days: 7, rewind_retention_hours: 12 }),
+    });
+  });
+
+  it('putRetention throws with the status on refusal (403 below admin, 400 on <1)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 } as Response));
+    await expect(
+      putRetention('http://host', 'tok', { ops_history_retention_days: 7, rewind_retention_hours: 12 }),
+    ).rejects.toThrow('retention:403');
   });
 });

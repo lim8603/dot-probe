@@ -288,5 +288,49 @@
       "noSession": "会话已过期 — 请重新登录。",
       "network": "提交失败。{{detail}}"
     }
+  },
+  "retention": {
+    "open": "保留设置",
+    "title": "保留设置",
+    "subtitle": "保存后立即生效，无需重启。",
+    "close": "关闭",
+    "readOnly": "只读",
+    "readOnlyBody": "修改保留期限需要管理员及以上权限；当前权限只能查看。",
+    "unavailable": "该管控视图未开启录制，无法提供保留设置。",
+    "loading": "加载中…",
+    "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的 fleet 服务器。",
+    "scopeFallback": "当前管控视图",
+    "scopeNote": "同一方案的其他管控视图不受影响。",
+    "history": {
+      "label": "运营状态历史保留",
+      "axis": "汇总 · 长",
+      "note": "严重/警告/信息的计数与列表可回溯多少天",
+      "meta": "生效 {{applied}} 天 · 默认 30 天 · 最少 1 天"
+    },
+    "recording": {
+      "label": "回放录制保留",
+      "axis": "回放 · 短",
+      "note": "Live Rewind 可回溯的时长",
+      "meta": "生效 {{applied}} 小时 · 默认 24 小时 · 最少 1 小时"
+    },
+    "unit": {
+      "days": "天",
+      "hours": "小时"
+    },
+    "decrease": "减 1",
+    "increase": "加 1",
+    "invalid": "必须为大于等于 1 的整数。",
+    "why": "两个值用途不同，本就应该不一样：回放（录制）短、历史（汇总）长。",
+    "boundary": {
+      "label": "「今天」边界",
+      "value": "每日 00:00 · 服务器时区 {{offset}}",
+      "note": "固定为日历日，不可调整"
+    },
+    "applied": "已应用 · 无需重启 · {{stamp}}",
+    "saveFailed": "保存失败：fleet 无响应，请重试。",
+    "fixToSave": "请先修正输入再保存",
+    "unsaved": "未保存的更改：{{count}} 项",
+    "cancel": "取消",
+    "save": "保存"
   }
 }

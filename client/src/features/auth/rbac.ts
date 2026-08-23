@@ -48,6 +48,13 @@ export type Permission =
   | 'users:manage'
   | 'fleet:read'
   | 'fleet:manualTask'
+  /**
+   * 관제(fleet)의 **보존 설정을 바꾼다** — 운영현황 이력·리와인드 녹화 보존 기간
+   * (ADR-056 S4, TASK-172). administrator 등급 이상(포함관계상 developer 포함),
+   * 서버 `role_at_least_administrator` 와 마주 본다. 값 조회는 전 역할이 하되
+   * (다이얼로그는 열린다) 저장만 이 권한으로 가른다.
+   */
+  | 'fleet:configRetention'
   | 'robot:read'
   | 'robot:manualControl'
   | 'analysis:read'
@@ -81,6 +88,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'users:manage': 'administrator',
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
+  'fleet:configRetention': 'administrator',
   // 사다리 맨 위 — Administrator 도 닿지 않는 칸이다 (#142 · #147).
   'solution:package:register': 'developer',
   'solution:forceStop': 'developer',

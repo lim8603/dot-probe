@@ -1,4 +1,11 @@
-import type { FleetEvent, TimelineList, TimelineRow, TimelineSummary } from './fleetTypes';
+import type {
+  FleetEvent,
+  RetentionSettings,
+  RetentionUpdate,
+  TimelineList,
+  TimelineRow,
+  TimelineSummary,
+} from './fleetTypes';
 
 /**
  * 운영현황 하루 이력 조회 (ADR-056, TASK-172) — 심각/경고/정보 카운트와 목록의
@@ -76,6 +83,45 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
     severity: row.grade,
     detail: row.detail,
   } as FleetEvent;
+}
+
+/**
+ * `GET /config/retention` — 두 보존 축(이력 일 · 녹화 시간)과 읽기전용 경계
+ * (ADR-056 S4). `/timeline` 과 같은 fleet HTTP 베이스의 형제 표면이다. 실패는
+ * throw(503 = 녹화 미구성; 호출부가 다이얼로그를 접는다).
+ */
+export async function getRetention(base: string, token: string): Promise<RetentionSettings> {
+  const response = await fetch(`${base}/config/retention`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`retention:${response.status}`);
+  }
+  return (await response.json()) as RetentionSettings;
+}
+
+/**
+ * `PUT /config/retention` — 두 보존 값을 저장한다(관리자 이상, 재시작 없이 즉시
+ * 적용·영속). 성공은 갱신된 설정을 되돌려 준다. 실패는 상태 코드를 실어 throw한다
+ * (403 = 권한 부족 · 400 = 1 미만 · 503 = 녹화 미구성 · 500 = 저장 실패).
+ */
+export async function putRetention(
+  base: string,
+  token: string,
+  body: RetentionUpdate,
+): Promise<RetentionSettings> {
+  const response = await fetch(`${base}/config/retention`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`retention:${response.status}`);
+  }
+  return (await response.json()) as RetentionSettings;
 }
 
 /** 심각/경고/정보 3단계로 접은 오늘 알람 카운트 — 칩이 그대로 쓴다. */

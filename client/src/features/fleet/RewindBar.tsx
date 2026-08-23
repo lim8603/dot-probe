@@ -5,6 +5,7 @@ import {
   Pause as PauseIcon,
   PlayArrow as PlayIcon,
   Sensors as LiveIcon,
+  Settings as SettingsIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -55,6 +56,11 @@ export interface RewindBarProps {
   onPlayPause: () => void;
   onSpeed: (speed: RewindSpeed) => void;
   onExit: () => void;
+  /**
+   * 바 오른쪽 끝 톱니 → 보존 설정 다이얼로그 (ADR-056 S4, TASK-172). 녹화 보존은
+   * 이 바가 하는 일(되감기 범위)과 같은 주제라 여기 둔다. 없으면 톱니를 숨긴다.
+   */
+  onOpenSettings?: () => void;
 }
 
 const SPEEDS: RewindSpeed[] = [1, 2, 4];
@@ -76,6 +82,7 @@ export default function RewindBar({
   onPlayPause,
   onSpeed,
   onExit,
+  onOpenSettings,
 }: RewindBarProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -490,6 +497,28 @@ export default function RewindBar({
             <LiveIcon sx={{ fontSize: 14 }} />
             {t('rewind.returnLive')}
           </ButtonBase>
+        )}
+
+        {/* 오른쪽 끝 톱니 → 보존 설정 다이얼로그 (ADR-056 S4). 녹화·이력 보존이
+            되감기 범위와 같은 맥락이라 이 바에 둔다 (Master #170). */}
+        {onOpenSettings && (
+          <Tooltip title={t('retention.open')}>
+            <ButtonBase
+              aria-label={t('retention.open')}
+              data-retention-settings
+              onClick={onOpenSettings}
+              sx={{
+                width: 30,
+                height: 30,
+                borderRadius: '7px',
+                border: `1px solid ${theme.palette.divider}`,
+                color: 'text.secondary',
+                flex: 'none',
+              }}
+            >
+              <SettingsIcon sx={{ fontSize: 16 }} />
+            </ButtonBase>
+          </Tooltip>
         )}
       </Stack>
     </Box>

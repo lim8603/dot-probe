@@ -17,6 +17,7 @@ export type { SvgIconComponent } from '@mui/icons-material';
 
 export {
   // ── 채움 ⓐ 지금 도는 것 ────────────────────────────────────────────
+  FastRewind as Rewind, // 되감기 글리프 (icon-map §3·§7 ⓐ — 채움)
   Pause,
   PlayArrow,
   Stop,

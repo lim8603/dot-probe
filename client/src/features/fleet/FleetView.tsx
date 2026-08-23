@@ -18,6 +18,7 @@ import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/L
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
 import OrderDialog from './OrderDialog';
+import RetentionSettings from './RetentionSettings';
 import {
   alarmsAcknowledged,
   displayPose,
@@ -132,6 +133,8 @@ export default function FleetView() {
   // 운영 현황 위에 한 줄 알림(시안).
   const [orderOpen, setOrderOpen] = useState(false);
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
+  // 되감기 바 톱니 → 보존 설정 다이얼로그 (ADR-056 S4).
+  const [retentionOpen, setRetentionOpen] = useState(false);
 
   // WS 구독 — **관제할 라이브가 있을 때만** 연결한다.
   //
@@ -794,6 +797,7 @@ export default function FleetView() {
               }
               onSpeed={(value: RewindSpeed) => dispatch(rewindSpeedSet(value))}
               onExit={() => dispatch(rewindExited())}
+              onOpenSettings={() => setRetentionOpen(true)}
             />
           )}
         </Paper>
@@ -862,6 +866,12 @@ export default function FleetView() {
         onClose={() => setOrderOpen(false)}
         robots={displayRobots}
         onSubmitted={(notice) => setOrderNotice(notice)}
+      />
+      <RetentionSettings
+        open={retentionOpen}
+        onClose={() => setRetentionOpen(false)}
+        base={opsBase}
+        solutionName={live?.name}
       />
       {rewind.error && (
         <Alert

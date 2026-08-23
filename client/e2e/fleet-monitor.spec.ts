@@ -29,6 +29,12 @@ const ko = JSON.parse(
   event: Record<string, string>;
   map: { layers: string };
   rewind: Record<string, string> & { badge: Record<string, string> };
+  retention: Record<string, string> & {
+    history: Record<string, string>;
+    recording: Record<string, string>;
+    boundary: Record<string, string>;
+    unit: Record<string, string>;
+  };
 };
 
 const common = JSON.parse(
@@ -1010,4 +1016,72 @@ test('관제 주문 탭 — 배정됨/미배정이 실계약을 세고 `*` 는 �
   // 전체 탭의 주문 칸도 이벤트 수가 아니라 열린 주문 수를 센다.
   await ops.locator('[data-chip="all"]').click();
   await expect(ops.locator('[data-stat="order"]')).toContainText('3');
+});
+
+test('관제 뷰 — 되감기 바 톱니 → 보존 설정 저장 왕복 (ADR-056 S4)', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+
+  // fleet `/config/retention` 을 가로챈다 — GET 은 현재 두 축, PUT 은 갱신을 되돌려 준다.
+  // Authorization+Content-Type 이 preflight 를 유발하므로 OPTIONS 에 PUT 을 허용한다.
+  let putBody: Record<string, number> | null = null;
+  await page.route('**/config/retention', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization, content-type',
+          'access-control-allow-methods': 'GET, PUT, OPTIONS',
+        },
+      });
+    }
+    if (req.method() === 'PUT') {
+      putBody = req.postDataJSON() as Record<string, number>;
+      return route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ops_history_retention_days: putBody.ops_history_retention_days,
+          rewind_retention_hours: putBody.rewind_retention_hours,
+          boundary_kind: 'calendar-day',
+          boundary_utc_offset_minutes: 540,
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ops_history_retention_days: 30,
+        rewind_retention_hours: 24,
+        boundary_kind: 'calendar-day',
+        boundary_utc_offset_minutes: 540,
+      }),
+    });
+  });
+
+  await page.goto('/fleet');
+  await expect(page.locator('[data-rewind-bar]')).toBeVisible();
+
+  // 되감기 바 오른쪽 끝 톱니가 다이얼로그를 연다.
+  await page.locator('[data-retention-settings]').click();
+  await expect(page.getByText(ko.retention.title, { exact: true })).toBeVisible();
+
+  // 서버가 준 현재 값이 두 필드에 실린다 (30일 · 24시간).
+  const hist = page.locator('[data-retention-field="hist"]');
+  const rec = page.locator('[data-retention-field="rec"]');
+  await expect(hist).toHaveValue('30');
+  await expect(rec).toHaveValue('24');
+
+  // 이력 보존을 7 로 고치고 저장 → PUT 이 두 값을 싣고, 적용됨 칩이 선다.
+  await hist.fill('7');
+  await page.getByRole('button', { name: ko.retention.save }).click();
+  await expect(page.locator('[data-retention-applied]')).toBeVisible();
+  expect(putBody).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
+
+  // 저장 후엔 적용값과 같아져 저장 버튼이 다시 잠긴다(변경 없음).
+  await expect(page.getByRole('button', { name: ko.retention.save })).toBeDisabled();
 });

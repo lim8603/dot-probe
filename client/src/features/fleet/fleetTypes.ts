@@ -62,6 +62,14 @@ export type TimelineList = components['schemas']['TimelineList'];
 export type TimelineRow = components['schemas']['TimelineRow'];
 
 /**
+ * 보존 설정 (ADR-056 S4) — 두 녹화 축의 보존 기간 + 읽기전용 경계.
+ * `GET /config/retention` 응답, `PUT` 이 그대로 되돌려 준다.
+ */
+export type RetentionSettings = components['schemas']['RetentionSettings'];
+/** `PUT /config/retention` 요청 본문 — 두 보존 값(각각 ≥1). */
+export type RetentionUpdate = components['schemas']['RetentionUpdate'];
+
+/**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
  * "실측이 오면 즉시 우선" 규칙을 파생 셀렉터(displayPose)로 자동 보장한다.
