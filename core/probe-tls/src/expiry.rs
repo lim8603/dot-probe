@@ -60,6 +60,11 @@ pub fn log_expiry(label: &str, pem: &[u8]) {
 
 #[cfg(all(test, feature = "issue"))]
 mod tests {
+    // `clippy.toml`'s allow-*-in-tests only reaches `#[test]` functions, not the
+    // helpers they call. Fixture setup panicking *is* the test failing, so the
+    // whole module opts out (RSK-014 (3) / TASK-140).
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use crate::issue::{LeafKind, new_ca, new_leaf};
 

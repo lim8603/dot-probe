@@ -21,6 +21,9 @@
 //! ```text
 //! cargo run -p probe-fleet-server --example serve
 //! ```
+// Developer-run example binary, not shipped: a panic here is the tool telling
+// the person who ran it that the input was wrong (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_charger::StubCharger;
 use probe_event::ProbeEvent;

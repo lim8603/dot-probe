@@ -17,6 +17,10 @@
 //! Scenarios (per the decided scope): charge cycle, nav mission completion,
 //! mission + charge running together, multi-robot zone contention, and mission
 //! cancellation.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};

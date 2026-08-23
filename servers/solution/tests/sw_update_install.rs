@@ -14,6 +14,10 @@
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test sw_update_install
 //! ```
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_solution_server::sw_update_installer::{install_signal, reclaim_orphaned};
 use sqlx::PgPool;

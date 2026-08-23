@@ -1278,6 +1278,10 @@ impl FleetCore {
             .with_target(park)
             .with_param("release_id", serde_json::json!(release_id))
             .with_dependency(nav.id());
+        #[expect(
+            clippy::expect_used,
+            reason = "unreachable: two tasks with a single forward dependency cannot form a cycle. RSK-014 (3) / TASK-140"
+        )]
         let dag = TaskDag::new(vec![nav, hold]).expect("linear two-task DAG is acyclic");
         let source = serde_json::json!({
             "kind": "software_update",
@@ -2430,13 +2434,13 @@ impl FleetCore {
     /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
     /// the robot at the boundary, a `Grant` `Resume`s a previously-paused one.
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        if self.world.is_none() {
-            return Vec::new();
-        }
-
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
+        // The guard and the borrow are the same statement, so there is no gap
+        // between "we checked" and "we took it" for an edit to slip into.
         let (occupancy, requests) = {
-            let world = self.world.as_ref().expect("world present");
+            let Some(world) = self.world.as_ref() else {
+                return Vec::new();
+            };
             let mut occupancy = Vec::new();
             let mut requests = Vec::new();
             for input in inputs {
@@ -2586,14 +2590,17 @@ impl FleetCore {
             // fanout); the coordinate chain rides along for adapters that can
             // follow waypoints (the stub sim, B11) — ids alone are useless to a
             // robot that has no world to resolve them against.
-            let points: Vec<[f64; 2]> = {
-                let world = self.world.as_ref().expect("routed with a world");
+            // No world means no coordinates to resolve the id chain into — the
+            // ids above are the fleet-side truth either way, so an empty point
+            // list is the honest answer rather than a panic. Reaching this with
+            // `self.world == None` needs a planner that routed without one.
+            let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
                 plan.waypoints
                     .iter()
                     .filter_map(|id| world.graph.get_node(id))
                     .map(|n| [n.position.x, n.position.y])
                     .collect()
-            };
+            });
             spec.parameters
                 .insert("route".to_string(), serde_json::json!(plan.waypoints));
             spec.parameters

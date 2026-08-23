@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -137,7 +137,11 @@ impl CandidateStore {
     }
 
     fn replace(&self, found: Vec<AgentCandidate>) {
-        let mut seen = self.seen.write().expect("candidate store poisoned");
+        // Recover the guard rather than panicking: this is an in-memory cache
+        // of discovered agents, and a lock poisoned by one panicking request
+        // would otherwise take discovery down for the rest of the process's
+        // life — every later call panicking on the same poison (RSK-014 (3)).
+        let mut seen = self.seen.write().unwrap_or_else(PoisonError::into_inner);
         seen.clear();
         for c in found {
             seen.insert(c.agent_id.clone(), c);
@@ -145,7 +149,7 @@ impl CandidateStore {
     }
 
     fn list(&self) -> Vec<AgentCandidate> {
-        let seen = self.seen.read().expect("candidate store poisoned");
+        let seen = self.seen.read().unwrap_or_else(PoisonError::into_inner);
         let mut out: Vec<_> = seen.values().cloned().collect();
         out.sort_by(|a, b| a.host_name.cmp(&b.host_name));
         out
@@ -154,7 +158,7 @@ impl CandidateStore {
     fn get(&self, agent_id: &str) -> Option<AgentCandidate> {
         self.seen
             .read()
-            .expect("candidate store poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(agent_id)
             .cloned()
     }

@@ -2,6 +2,10 @@
 //!
 //! 특히 **음성 대조**가 요점이다. mTLS 를 켰다고 적어 놓고 실제로는 인증서 없는
 //! 연결을 받아 주면, 우리는 인가가 있다고 믿으면서 없는 상태로 운영하게 된다.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

@@ -6,6 +6,10 @@
 //! surface behaviours the console player depends on: the bearer gate, the
 //! 503 when recording is not configured, the manifest's shape, and a window
 //! read that seeks sealed history and stitches the live tail.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
 use std::sync::Arc;

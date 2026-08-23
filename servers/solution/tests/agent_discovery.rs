@@ -6,6 +6,10 @@
 //! 스캔은 `127.0.0.1` 로 쏜다 — 브로드캐스트는 컨테이너·CI 에서 형상을 타서
 //! *"기능이 아니라 망을 시험하는"* 테스트가 된다. 유니캐스트는 같은 코드 경로를
 //! 지나면서 결정론적이다.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use serde_json::json;
 use tokio::net::UdpSocket;

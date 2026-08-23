@@ -9,7 +9,10 @@
 //! 프로세스를 띄우는 시험에는 **이 테스트 바이너리 자신**을 쓴다. `sleep` 은
 //! Windows 에 없고 `ping` 은 인자가 OS 마다 다르다 — 크로스 OS 를 못 도는 시험은
 //! 정확히 #128 이 2주 동안 숨겼던 종류다.
-
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
 use std::path::Path;

@@ -13,6 +13,10 @@
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test e2e
 //! ```
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
 use axum::body::Body;

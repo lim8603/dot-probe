@@ -163,8 +163,7 @@ impl Runtime {
             self.seed = seed;
             count
         } else {
-            self.schedules =
-                ScheduleSet::new(Vec::new(), self.seed).expect("an empty set is always valid");
+            self.schedules = ScheduleSet::empty(self.seed);
             0
         };
         self.solution_id = Some(solution_id);
@@ -674,10 +673,7 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error + Send + Sync>> {
                 .map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
             (ScheduleSet::from_json(&json, seed()?)?, ConfigSource::File)
         }
-        Err(_) => (
-            ScheduleSet::new(Vec::new(), seed()?).expect("an empty set is always valid"),
-            ConfigSource::None,
-        ),
+        Err(_) => (ScheduleSet::empty(seed()?), ConfigSource::None),
     };
 
     // Same rule as the Fleet (ADR-029): a server that cannot verify the token

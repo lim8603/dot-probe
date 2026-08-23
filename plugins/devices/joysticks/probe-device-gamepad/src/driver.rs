@@ -110,7 +110,13 @@ impl DeviceDriver for GamepadDriver {
             .as_mut()
             .ok_or(DeviceError::NotConnected)?
             .get_mut()
-            .expect("gilrs mutex poisoned");
+            .map_err(|_| {
+                // A poisoned lock means a previous read panicked holding it.
+                // This is a real device driver, so it reports rather than
+                // panics: the supervisor decides whether a joystick that
+                // cannot be read is worth stopping for (RSK-014 (3)).
+                DeviceError::InvalidState("gilrs mutex poisoned by a previous panic".into())
+            })?;
 
         // Drain pending events to advance gilrs's internal gamepad state.
         while gilrs.next_event().is_some() {}

@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 In Progress**(슬라이스 A·B Done #164 — 여러 이월의 게이트). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
 | 활성 Task | **#171 = 리스크 청산 (Master 지시)** — **RSK-011** 로봇 건강 신호 3분산의 비일관 읽기(`ControlThread` 가 grade 와 envelope 를 따로 읽고 `SafetyThread` 는 세 번 나눠 발행) · **RSK-014 ③** clippy `unwrap_used`/`expect_used` 게이트(프로덕션 경로 실측 **92건** = expect 78 · unwrap 14 · TASK-140). 〔대기 중인 다른 활성 Task〕 **TASK-067**(실 3서버 스택 — 실 활성 알람 데이터·TASK-066 DB 왕복·TASK-064 3서버 왕복이 전부 이 게이트) · **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-169** 운반물 보유 잠금(설계는 ADR-035 에 이미 있다) · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. |
-| 상태 | **Green — TASK-172 완주 후 리스크 청산으로 (#170 → #171).** #170 이 운영현황 하루 이력을 세 슬라이스로 닫았고(S3 프루닝 정착 · S4a 보존 백엔드 · S4b 보존 설정 UI), 검증은 fleet serve 249 · vitest 235 · e2e 24/24 · 실 바이너리와 실 스택 브라우저 관통까지 받았다. #171 은 그동안 열려 있던 RSK-011·RSK-014 ③ 을 잡는다. ⚠ **미푸시 93커밋**(9/1 CI 리셋 전 누적) — #166~#170 의 실 코드가 CI 판정을 못 받았다. ⚠ **CI 는 아직 차단 상태**(#171 실측: 야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 실패하고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함). |
+| 상태 | **Green — #171 이 RSK-011·RSK-014 둘 다 Closed 로 닫았다.** #170 이 운영현황 하루 이력을 세 슬라이스로 닫았고(S3 프루닝 정착 · S4a 보존 백엔드 · S4b 보존 설정 UI), 검증은 fleet serve 249 · vitest 235 · e2e 24/24 · 실 바이너리와 실 스택 브라우저 관통까지 받았다. #171 은 그동안 열려 있던 RSK-011·RSK-014 ③ 을 잡는다. ✅ **미푸시 0** — #171 이 쌓여 있던 93커밋을 푸시했다(head 마커 `[skip ci]`). ⚠ **#166~#171 의 실 코드는 여전히 CI 판정을 못 받았다** — 리셋 후 첫 푸시를 마커 없이 태울 것. ⚠ **CI 는 아직 차단 상태**(#171 실측: 야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 실패하고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -55,6 +55,18 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#171 (2026-08-23) — 리스크 청산: RSK-011 · RSK-014 둘 다 Closed.** Master 지시.
+  **문서 드리프트 4건 정정** — 활성 Task 표의 TASK-172 행·다음 시작점·핵심 필드 3셀(#157 시점 잔존) · `risk_register` 의 RSK-014 ② 미반영.
+  **푸시** — 93커밋을 올렸다. head 마커가 `[skip ci]` 라 워크플로는 돌지 않았고(확인 완료), CI 는 여전히 차단 상태다
+  (야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 죽고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함).
+  **RSK-011** — 실사가 리스크 문구를 두 군데 정정했다: 생산자도 세 번 나누어 발행했고(`safety_thread.rs` 마지막 세 줄),
+  소비자는 Fleet 어댑터가 아니라 `ControlThread` 였다(같은 틱 2단계 grade + 3단계 envelope). 은퇴 모양을 띄운 독립 프로그램이
+  **200만 회 중 101만 회 혼합 관찰** — 단위 테스트가 양쪽을 따로 돌려서 안 보였을 뿐이다. Master 결정 = **arc-swap 스냅샷**:
+  `RuntimeHealthSnapshot` 한 벌을 `SharedHealth` 가 통째 교체하고 읽기는 lock-free 로 남는다(뮤텍스로 묶으면 E-Stop 판정이 락에 의존해
+  안전 hot path 가 후퇴한다). `SharedSafetyState`·`SharedHealthState` 은퇴(u8 등급 인코딩 동반 제거) · 패닉 경로도 한 번의 발행(등급 상향 래치).
+  **RSK-014 ③** — clippy 게이트를 세웠다. 프로덕션 **93건**(리스크 문구의 「1,015」은 테스트 포함 수였다) → **25건 전환 + 68건 `#[expect(reason)]` 30블록**.
+  전환 중 실물은 실드라이버 poisoned lock → `DeviceError`, Solution 발견 캐시의 영구 장애 방지, MPPI 의 `Normal::new` 진짜 실패 가지 제거(결정론 무영향).
+  **검증**: 워크스페이스 clippy 0 · `serve` 피처 clippy 0 · `cargo test --workspace` **126스위트 0실패** · fleet serve **249** · probe-runtime **129** · fmt 0.
 - **#170 (2026-08-23) — TASK-172 S4b: 보존 설정 UI (되감기 바 톱니 → 다이얼로그).** Master 「구현시작하자」. 시안 요청 후 회신 대조에서 **Master 개입 3건**을 발견 = 전역 설정 페이지가 아니라 **관제 되감기 바 오른쪽 끝 톱니 → 다이얼로그**로 이동(보존값은 관제[fleet]마다 다르므로 어느 관제를 고치는지가 화면에 서야 하고, 그 맥락은 라이브 솔루션 셀렉트가 있는 관제 뷰뿐이다). 디자인이 `SettingsView.dc.html` 회수·`RetentionSettings.dc.html` 신설.
   **구현**: `RetentionSettings.tsx`(MUI 다이얼로그: 스코프 줄·두 필드 스텝퍼·읽기전용 경계·적용됨/실패 칩)·`RewindBar` 톱니(`onOpenSettings`)·`FleetView` 배선·`fleetOpsHistory` `getRetention`/`putRetention`·`fleetTypes` 재노출·RBAC `fleet:configRetention`(**시안 리터럴 대신 `hasPermission` 사다리로 구현**해 developer 포함·서버 `role_at_least_administrator` 정합)·배럴 `FastRewind`·로케일 ko/en/zh 25키. **S4a 백엔드는 그대로 유효**(fleet 소유 결정이 Master 지적1과 일치).
   **검증**: tsc/eslint/build 0·**vitest 235**(+4 get/putRetention)·**fleet-monitor e2e 24/24**(신규 톱니→다이얼로그→GET 30/24→7 수정→저장→PUT{7,24}→적용됨→재잠금, **실 Solution 스택+브라우저 verify-by-running**). 커밋 = feat+docs. **TASK-172 완주.**
@@ -159,7 +171,18 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 착수점 = #171 리스크 청산 (RSK-011 · RSK-014 ③) — Master 지시 (#171).**
+**▶ 다음 착수점 = Master 지시 대기 — #171 이 열려 있던 리스크 둘을 닫았다.**
+✅ **RSK-011 Closed** — `SafetyThread` 가 grade·envelope·demand 를 세 번 나눠 발행하고 `ControlThread` 가
+같은 틱에서 둘을 따로 읽었다. 은퇴된 3셀 모양을 띄운 독립 프로그램이 **200만 회 중 101만 회를
+혼합 관찰**했으므로 창은 이론이 아니었다. 세 값을 `RuntimeHealthSnapshot` 한 벌로 묶고
+`SharedHealth`(arc-swap)가 통째 교체한다 — 읽기는 lock-free 로 남겨 E-Stop hot path 가 락에
+의존하지 않는다(Master 결정). 회귀 테스트는 **실제로 경합했는지를 따로 단언**한다.
+✅ **RSK-014 Closed (3/3)** — ③ TASK-140 게이트가 섬다. `unwrap_used`·`expect_used` deny + 테스트는
+`clippy.toml` 제외. 프로덕션 **93건 → 25건 전환 + 68건 `#[expect(reason)]` 30블록**.
+정책은 [coding_convention §C.5b](../04_implementation/coding_convention.md) 에 섬다.
+⚠ **미푸시 없음** — #171 이 쌓여 있던 93커밋을 푸시했다(head 마커 `[skip ci]`, CI 는 여전히 차단).
+
+〔#171 착수 시 진단〕 **리스크 청산 (RSK-011 · RSK-014 ③) — Master 지시.**
 TASK-172 는 #170 에서 **완주**했다(S0~S3 + S4a·S4b). #171 이 그동안 열려 있던 두 리스크를 잡는다.
 **RSK-011** = 로봇 건강 신호 3분산(`SharedSafetyState` grade + `SharedHealthState::envelope`/`::demand`)의
 비일관 읽기 — 실사 결과 `ControlThread` 가 같은 틱에서 grade(2단계)와 envelope(3단계)를 **따로** 읽고,
@@ -579,9 +602,9 @@ TASK-166 이 ①~④ 전부 Done 이므로 **TASK-064 ④ 의 선행이 완전�
 | ID | 내용 | 대응 상태 | 비고 |
 |----|------|-----------|------|
 | ~~RSK-010~~ | ~~충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화~~ | **Closed (2026-06-30 #071, TASK-104 Part B)** | `is_expected_charging_interlock` presentation contract — UI 소비는 MS-007 |
-| RSK-011 | Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성 | Open | `risk_register.md` / TASK-103 RV-103-05 / MS-005 설계 input |
+| ~~RSK-011~~ | ~~Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성~~ | **Closed (2026-08-23 #171)** | 세 값을 `RuntimeHealthSnapshot` 한 벌로 묶어 `SharedHealth`(arc-swap)가 통째 교체 — 혼합이 구조적으로 불가능. 은퇴된 3셀 모양은 200만 읽기 중 101만 혼합 실측. `risk_register.md` / TASK-103 RV-103-05 동반 해소 |
 | ~~RSK-012~~ | ~~`MotionEnvelope` 회생 제동 CCL 제약 미표현~~ | **Closed (2026-06-30 #071, TASK-104 Part C, ADR-005 Amendment #4)** | `max_regen_accel` 분리 필드 + CCL 결선 |
-| RSK-014 | **Depth-first 진행 순서 리스크 (트리거 3종)** — ~~① TASK-059 전 맵 스파이크(TASK-138)~~ **① 해소(#098, ADR-023)** · ~~② 플러그인 누적 전 결정론 회귀 CI(TASK-139)~~ **② 해소(#104, determinism.rs CI 게이트 + ADR-026 sans-IO)** · ③ 실드라이버 전 clippy unwrap 게이트(TASK-140)만 잔여 | Mitigating (②/3 잔여 1) | `risk_register.md` / #079 Fable 5 리뷰 / TASK-140 |
+| ~~RSK-014~~ | ~~**Depth-first 진행 순서 리스크 (트리거 3종)**~~ — ① 해소(#098, ADR-023 맵 엔진) · ② 해소(#104, determinism.rs CI 게이트 + ADR-026 sans-IO) · **③ 해소(#171, TASK-140 clippy unwrap/expect 게이트)** | **Closed (3/3, 2026-08-23 #171)** | 프로덕션 93건 → 25건 전환 + 68건 `#[expect(reason)]` 30블록. 정책 = `coding_convention.md` §C.5b / `risk_register.md` / TASK-140 |
 | ~~RSK-009~~ | ~~Thermal safety grade 가 BMS flag 에만 의존~~ | **Closed (2026-04-23 #048)** | ADR-005 Amendment #3 + TASK-125 Done |
 
 - `대응 상태`: `Open` / `Mitigating` / `Closed`

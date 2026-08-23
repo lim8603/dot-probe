@@ -8,6 +8,10 @@
 //!
 //! Skips (returns early) when `TEST_DATABASE_URL` is unset, like every other
 //! suite here.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod common;
 

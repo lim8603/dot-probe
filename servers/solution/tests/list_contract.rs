@@ -3,6 +3,10 @@
 //! on `equipments` (the reference entity; all others share the same helper).
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};

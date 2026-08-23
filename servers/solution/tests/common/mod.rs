@@ -9,7 +9,10 @@
 //! [`fixture`] / [`router`] (gated on `TEST_DATABASE_URL` — unset ⇒ `None` ⇒
 //! caller skips), [`request`]/[`raw`] returning a full [`Reply`], and the
 //! admin-token conveniences [`send`] / [`admin_request`].
-
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 // Each test binary compiles this module independently and uses its own subset
 // of the helpers, so a per-binary dead-code lint is expected noise here.
 #![allow(dead_code)]

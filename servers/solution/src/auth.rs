@@ -166,6 +166,10 @@ pub(crate) fn validate_password(password: &str) -> ApiResult<()> {
 /// A fixed bcrypt hash used to equalize login timing on the "no such user" path,
 /// so a missing account costs the same bcrypt verify as a real one and cannot be
 /// distinguished by response latency (username enumeration). Computed once.
+#[expect(
+    clippy::expect_used,
+    reason = "unreachable: bcrypt::hash fails only on an out-of-range cost, and DEFAULT_COST is in range by construction. A LazyLock initialiser has no Result to return. RSK-014 (3) / TASK-140"
+)]
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
     bcrypt::hash("timing-equalizer-not-a-real-password", bcrypt::DEFAULT_COST)
         .expect("hash dummy password")

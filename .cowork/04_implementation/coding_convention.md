@@ -329,6 +329,63 @@ let idx = (y * width + x) as usize;
 
 그 외는 **function 이하 scope 로 좁힐 것**.
 
+### C.5b `unwrap` / `expect` 게이트 (RSK-014 ③ · TASK-140, 세션 #171)
+
+최초 확정: 2026-08-23 (세션 #171). 적용 범위 = 프로덕션 경로 전체.
+
+**게이트** — `[workspace.lints.clippy]` 에 `unwrap_used = "deny"` · `expect_used = "deny"`.
+`all`·`pedantic` 그룹은 `priority = -1` 로 내려야 한다(그러지 않으면 clippy 가
+`lint_groups_priority` 로 테이블 자체를 거부한다). `core/probe-system` 은 workspace 테이블을
+쓰지 않으므로 같은 두 줄을 자체 `[lints.clippy]` 에 재진술한다(C.9 ② 참조).
+
+**왜 90건을 그대로 두지 않았는가** — 스텀이 unwrap 하면 테스트 한 번을 잃고, 드라이버가
+unwrap 하면 현장의 로봇을 잃는다. 게이트는 **첫 실물 디바이스 드라이버 착수 전에**
+서 있어야 한다(RSK-014 ③ 트리거).
+
+**테스트 경계** — `clippy.toml` 의 `allow-unwrap-in-tests` · `allow-expect-in-tests` 를
+켜 둔다. 다만 이 설정은 **`#[test]` 함수에만 닿고 그 함수가 부르는 헬퍼에는 닿지
+않는다.** 따라서 헬퍼를 두는 자리만큼 예외를 적는다:
+
+| 자리 | 표기 |
+|---|---|
+| `tests/*.rs` · `examples/*.rs` (각각 독립 크레이트) | 파일 머리에 `#![allow(clippy::expect_used, clippy::unwrap_used)]` + 근거 주석 |
+| `#[cfg(test)] mod` 안의 헬퍼 | 그 모듈 첫 줄에 같은 내부 attribute |
+
+⚠ **C.2 ①(크레이트 `#![allow]` 금지)의 범위 명확화** — 그 금지는 **출하되는**
+크레이트(lib·bin)에 걸린다. 테스트·예제 바이너리는 그 자체가 한 개의 모듈이며 패니이
+곳 산출물이므로 이 표의 두 줄은 예외가 아니라 C.5 (벤치·예제 모듈) 의 연장이다.
+
+**프로덕션 경로에 살아남는 unwrap/expect** — 오류가 아니라 **주장**이므로 그렇게
+적는다:
+
+```rust
+#[expect(
+    clippy::expect_used,
+    reason = "unreachable: the manifest is all String fields, so serde_json cannot fail. RSK-014 (3) / TASK-140"
+)]
+```
+
+`allow` 가 아니라 **`expect`** 를 쓴다 — 그 자리가 더 이상 unwrap 하지 않게 되는 날
+attribute 자체가 「불충족된 기대」 경고를 낸다. 실제로 #171 에서 한 건을 이렇게 잡았다 — `MqttConduitAdapter` 의 고유 impl 블록에
+붙인 attribute 가 정작 해당 lint 를 하나도 덮지 않아서, 그 줄이 불필요하다는 것을
+컴파일러가 먼저 말해 주었다.
+
+**판정 기준** — `Result` 로 전환할 수 있으면 전환한다. 전환하지 않는 사유는 셋 중
+하나여야 하고, 그 이유를 `reason` 에 쓴다:
+
+1. **도달 불가** — 불변식이 패니을 막는다(예: 전부 `String` 인 구조체의 `serde_json`,
+   단일 태스크 DAG 의 순환 검사).
+2. **담을 그릇이 없음** — 시그니처가 무오류거나(`fn readout(&self) -> Readout`),
+   `LazyLock` 초기화처럼 `Result` 를 돌려줄 자리가 없다.
+3. **빨리 죽는 것이 안전** — 안전 hot path 의 poisoned lock. 가드를 복구하면 정합성을
+   알 수 없는 값을 모션 게이트에 먹이게 된다.
+4. **기동 실패** — OS 가 쓰레드 생성을 거부하면 프로세스가 아예 못 뜼므로 돌려줄
+   호출자가 없다.
+
+⚠ **실제 디바이스 드라이버에는 3번이 적용되지 않는다.** 게이트가 있는 이유가
+그것이다 — #171 은 `probe-device-gamepad` 의 poisoned lock 을 `DeviceError::InvalidState`
+로 바꿨다. 스텀과 드라이버가 같은 모양을 가지면 게이트는 아무것도 걸러내지 못한다.
+
 ### C.6 `approx` Crate 사용 가이드
 
 ```toml

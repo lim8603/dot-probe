@@ -22,6 +22,9 @@
 //! The floor plan leaves a perimeter corridor and cross aisles on purpose —
 //! the editor's route graph goes on top as a **loop** (milk-run circulation,
 //! Master's call #117), so planned paths bend through nodes and cycles exist.
+// Developer-run example binary, not shipped: a panic here is the tool telling
+// the person who ran it that the input was wrong (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use dxf::entities::{Arc, Circle, Entity, EntityType, Line, LwPolyline, Text};
 use dxf::enums::{AcadVersion, Units};

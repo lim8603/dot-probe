@@ -7,9 +7,11 @@
 
 use utoipa::OpenApi as _;
 
-fn main() {
-    let json = probe_fleet_server::openapi::ApiDoc::openapi()
-        .to_pretty_json()
-        .expect("serialize OpenAPI document");
+// A failed serialization should leave a non-zero exit status and an empty
+// document, not a panic message that a shell redirect would happily write into
+// `openapi.json` (RSK-014 (3) / TASK-140).
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let json = probe_fleet_server::openapi::ApiDoc::openapi().to_pretty_json()?;
     println!("{json}");
+    Ok(())
 }

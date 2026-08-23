@@ -65,8 +65,11 @@ impl<T: Eq + Clone> Debounce<T> {
         }
 
         if self.buffer.len() == self.threshold {
-            // All entries are identical (guaranteed by the reset above).
-            self.confirmed = Some(self.buffer.back().unwrap().clone());
+            // All entries are identical (guaranteed by the reset above). The
+            // `else` arm is reachable only for a zero threshold, where an empty
+            // buffer trivially "meets" it and there is nothing to confirm.
+            let last = self.buffer.back().cloned()?;
+            self.confirmed = Some(last);
             self.confirmed.as_ref()
         } else {
             None

@@ -468,8 +468,11 @@ fn simplify_collinear(indices: &[usize], meta: &GridMetadata) -> Vec<Waypoint> {
         }
     }
 
-    // Always include goal.
-    result.push(to_waypoint(*indices.last().unwrap()));
+    // Always include goal. (`indices.len() > 2` here — the short cases
+    // returned above — but the total form costs nothing.)
+    if let Some(&goal) = indices.last() {
+        result.push(to_waypoint(goal));
+    }
     result
 }
 

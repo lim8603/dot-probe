@@ -17,7 +17,10 @@
 //! | 안전 | **첫 설치는 사람만** 승인한다(관제는 그 기계를 아직 모른다) |
 //! | 경계 | 압축 항목이 설치 폴더를 **못 벗어난다** |
 //! | 회복 | 새 판이 안 뜨면 **스스로 옛 판으로** 돌아간다 |
-
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
 use std::collections::BTreeMap;

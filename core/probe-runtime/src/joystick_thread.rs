@@ -72,6 +72,10 @@ pub struct SharedJoystickState {
     command: Arc<Mutex<JoystickCommand>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "safety hot path: a poisoned lock means a thread panicked mid-update, so the value behind it is of unknown consistency. Recovering the guard would feed that unknown into the motion gate; failing fast is the documented behaviour. RSK-014 (3) / TASK-140"
+)]
 impl SharedJoystickState {
     /// Construct initialized to the fail-safe [`JoystickCommand::NEUTRAL`].
     #[must_use]
@@ -246,6 +250,10 @@ where
 // spawned thread's closure; borrowing is impossible across `thread::spawn`.
 #[allow(clippy::needless_pass_by_value)]
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+)]
 pub fn spawn_into<J>(
     driver: J,
     config: JoystickThreadConfig,

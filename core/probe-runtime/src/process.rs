@@ -152,7 +152,14 @@ impl RobotProcess {
             perception,
         );
 
-        // 3. Async bridge — takes ownership of pose_rx from control handle
+        // 3. Async bridge — takes ownership of pose_rx from control handle.
+        // `control_thread::spawn` always fills this and we are its only caller,
+        // three lines after it returned, so the `None` arm is unreachable
+        // without an edit to that function (RSK-014 (3) / TASK-140).
+        #[expect(
+            clippy::expect_used,
+            reason = "unreachable: control_thread::spawn always populates pose_rx and this is its only taker"
+        )]
         let pose_rx = control_handle
             .pose_rx
             .take()

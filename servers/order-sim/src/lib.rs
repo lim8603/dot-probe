@@ -161,6 +161,21 @@ pub struct ScheduleSet {
 }
 
 impl ScheduleSet {
+    /// A set with no rules — nothing to validate, so no `Result` to unwrap.
+    ///
+    /// Callers that start empty and load rules later were reaching for
+    /// [`Self::new`] with an empty `Vec` and then asserting the error away;
+    /// a total constructor says the same thing without the panic
+    /// (RSK-014 (3) / TASK-140).
+    #[must_use]
+    pub fn empty(seed: u64) -> Self {
+        Self {
+            schedules: Vec::new(),
+            slots: Vec::new(),
+            rng: probe_clock::SeededRng::new(seed),
+        }
+    }
+
     /// Build a set from validated rules, seeding each rule's first firing.
     ///
     /// The first firing is **one period out**, not immediate: a simulator that

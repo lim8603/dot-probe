@@ -174,6 +174,10 @@ pub struct MemorySink {
     points: std::sync::Mutex<Vec<RecordPoint>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and the inherent accessors are infallible. RSK-014 (3) / TASK-140"
+)]
 impl MemorySink {
     /// Create an empty sink.
     #[must_use]
@@ -215,6 +219,10 @@ impl MemorySink {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it — there is no consistent state left to report and the trait method's error type describes storage failures, not that. RSK-014 (3) / TASK-140"
+)]
 #[async_trait::async_trait]
 impl RecordingSink for MemorySink {
     async fn write(&self, points: &[RecordPoint]) -> Result<(), RecordingError> {

@@ -198,6 +198,10 @@ pub struct DeviceTaskHandle {
     join_handle: Option<std::thread::JoinHandle<()>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse. RSK-014 (3) / TASK-140"
+)]
 impl DeviceTaskHandle {
     /// The device identifier from [`DeviceTaskConfig`].
     #[must_use]
@@ -263,6 +267,10 @@ pub struct SensorUpdateTaskHandle {
     join_handle: Option<std::thread::JoinHandle<()>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse. RSK-014 (3) / TASK-140"
+)]
 impl SensorUpdateTaskHandle {
     /// The task identifier from [`SensorUpdateTaskConfig`].
     #[must_use]
@@ -310,6 +318,10 @@ impl SensorUpdateTaskHandle {
 ///
 /// Panics if the OS thread cannot be spawned.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+)]
 pub fn spawn_connectable(
     driver: Box<dyn Connectable + Send>,
     config: DeviceTaskConfig,
@@ -516,6 +528,10 @@ fn device_task_loop(
 ///
 /// Panics if the OS thread cannot be spawned.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+)]
 pub fn spawn_relay(
     driver: Box<dyn DeviceDriver + Send>,
     config: SensorUpdateTaskConfig,

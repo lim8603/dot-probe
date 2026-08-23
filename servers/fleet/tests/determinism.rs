@@ -25,6 +25,10 @@
 //! and only diverges across processes. Catching that class needs a
 //! spawn-per-run harness; until one exists, treat a cross-machine/CI-only
 //! diff as this gate's blind spot rather than as flakiness.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};

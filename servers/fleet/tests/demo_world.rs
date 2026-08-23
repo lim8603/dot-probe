@@ -6,6 +6,10 @@
 //! server's runner (`WORLD_IR_PATH` — route graph, traffic zones, charge
 //! stations). If a `probe_world` schema change silently drops a layer the way
 //! the DXF crate dropped `$INSUNITS`, this is where it surfaces.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_world::{WorldModel, equipment_type};
 

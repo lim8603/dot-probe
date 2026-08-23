@@ -23,7 +23,7 @@ use std::f64::consts::PI;
 
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
-use rand_distr::Normal;
+use rand_distr::StandardNormal;
 use rayon::prelude::*;
 
 use probe_perception_traversal_grid::TraversalGrid;
@@ -272,8 +272,12 @@ impl CostFn for PathFollowCost {
             return 0.0;
         }
         // Reward reaching further along the path (index-based progress).
-        let end = traj.last().unwrap();
-        let (nearest_idx, nearest_dist) = ctx
+        // An empty rollout carries no information about this cost, so it
+        // scores neutral rather than panicking mid-plan.
+        let Some(end) = traj.last() else {
+            return 0.0;
+        };
+        let Some((nearest_idx, nearest_dist)) = ctx
             .path
             .iter()
             .enumerate()
@@ -284,7 +288,11 @@ impl CostFn for PathFollowCost {
                 )
             })
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap();
+        else {
+            // Unreachable given the `path.is_empty()` guard above, but scoring
+            // neutral keeps the guard and this line from drifting apart.
+            return 0.0;
+        };
         // Cost = lateral deviation + distance to path end (inverse progress).
         let remaining = ctx.path.len().saturating_sub(nearest_idx + 1) as f64;
         self.weight * (nearest_dist + remaining * 0.1)
@@ -380,7 +388,11 @@ impl CostFn for GoalCost {
     }
 
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
-        let end = traj.last().unwrap();
+        // An empty rollout carries no information about this cost, so it
+        // scores neutral rather than panicking mid-plan.
+        let Some(end) = traj.last() else {
+            return 0.0;
+        };
         let dist = ((ctx.goal.x - end[0]).powi(2) + (ctx.goal.y - end[1]).powi(2)).sqrt();
         if dist > self.threshold {
             return 0.0;
@@ -410,7 +422,11 @@ impl CostFn for GoalAngleCost {
     }
 
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
-        let end = traj.last().unwrap();
+        // An empty rollout carries no information about this cost, so it
+        // scores neutral rather than panicking mid-plan.
+        let Some(end) = traj.last() else {
+            return 0.0;
+        };
         let dist = ((ctx.goal.x - end[0]).powi(2) + (ctx.goal.y - end[1]).powi(2)).sqrt();
         if dist > self.threshold {
             return 0.0;
@@ -510,7 +526,11 @@ impl CostFn for PreferForwardCost {
     // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
-        let end = traj.last().unwrap();
+        // An empty rollout carries no information about this cost, so it
+        // scores neutral rather than panicking mid-plan.
+        let Some(end) = traj.last() else {
+            return 0.0;
+        };
         let dist = ((ctx.goal.x - end[0]).powi(2) + (ctx.goal.y - end[1]).powi(2)).sqrt();
         if dist > self.threshold {
             return 0.0;
@@ -751,9 +771,23 @@ impl MppiPlanner {
         let total = k * t * ctrl_dim;
         let sigma = &self.config.noise_sigma;
 
-        // Pre-build Normal distributions (avoid per-sample reconstruction).
-        let distributions: Vec<Normal<f64>> = (0..ctrl_dim)
-            .map(|d| Normal::new(0.0, sigma[d]).unwrap())
+        // Sample `StandardNormal` and scale, rather than building a
+        // `Normal { mean: 0, std_dev: sigma }` per dimension: `Normal::new`
+        // rejects a non-positive or non-finite sigma, and `noise_sigma` is
+        // operator-supplied config, so that constructor is a real failure the
+        // planner would have had to panic through. `Normal::sample` is
+        // `mean + std_dev * StandardNormal`, so the draws are bit-identical and
+        // the determinism gate (RSK-014 (2)) still sees the same sequence.
+        // A non-positive or non-finite sigma degrades to "no noise on this
+        // axis", which is what an unusable spread should mean.
+        let scale: Vec<f64> = (0..ctrl_dim)
+            .map(|d| {
+                if sigma[d].is_finite() && sigma[d] > 0.0 {
+                    sigma[d]
+                } else {
+                    0.0
+                }
+            })
             .collect();
 
         // Parallel noise generation — each trajectory gets its own deterministic RNG.
@@ -766,7 +800,8 @@ impl MppiPlanner {
                 let mut rng = StdRng::seed_from_u64(base_seed ^ (i as u64));
                 for j in 0..t {
                     for d in 0..ctrl_dim {
-                        chunk[j * ctrl_dim + d] = rng.sample(distributions[d]);
+                        let z: f64 = rng.sample(StandardNormal);
+                        chunk[j * ctrl_dim + d] = scale[d] * z;
                     }
                 }
             });

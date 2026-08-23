@@ -302,11 +302,14 @@ fn assign_matches(
     let mut used_landmarks: Vec<bool> = vec![false; l];
     let mut result = Vec::new();
 
-    // Sort by vote count descending, then by distance ascending for tie-break
-    let mut sorted_di: Vec<usize> = (0..r).filter(|&di| best[di].is_some()).collect();
-    sorted_di.sort_by(|&a, &b| {
-        let va = best[a].unwrap().1;
-        let vb = best[b].unwrap().1;
+    // Sort by vote count descending, then by distance ascending for tie-break.
+    // The filter carries `(landmark, votes)` out of the `Option` once, so the
+    // comparator and the loop below read a value rather than re-asserting the
+    // same `is_some()` three more times (RSK-014 (3)).
+    let mut ranked: Vec<(usize, usize, u32)> = (0..r)
+        .filter_map(|di| best[di].map(|(lj, votes)| (di, lj, votes)))
+        .collect();
+    ranked.sort_by(|&(a, _, va), &(b, _, vb)| {
         vb.cmp(&va).then_with(|| {
             detected[a]
                 .distance
@@ -315,8 +318,7 @@ fn assign_matches(
         })
     });
 
-    for di in sorted_di {
-        let (lj, _) = best[di].unwrap();
+    for (di, lj, _) in ranked {
         if used_landmarks[lj] {
             continue;
         }

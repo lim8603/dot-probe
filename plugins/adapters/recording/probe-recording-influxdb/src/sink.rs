@@ -176,17 +176,13 @@ fn encode_query(s: &str) -> String {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
             out.push(b as char);
         } else {
+            // Index a 16-entry table rather than `char::from_digit`, whose
+            // `Option` has no reachable `None` here (both nibbles are < 16) but
+            // still has to be answered somewhere.
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
             out.push('%');
-            out.push(
-                char::from_digit(u32::from(b >> 4), 16)
-                    .unwrap()
-                    .to_ascii_uppercase(),
-            );
-            out.push(
-                char::from_digit(u32::from(b & 0xF), 16)
-                    .unwrap()
-                    .to_ascii_uppercase(),
-            );
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0xF) as usize] as char);
         }
     }
     out

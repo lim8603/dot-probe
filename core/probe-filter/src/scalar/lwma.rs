@@ -193,10 +193,11 @@ impl ScalarFilter for Lwma {
             //   weighted_sum_new = weighted_sum_old - raw_sum_old + N·new_value
             //   raw_sum_new      = raw_sum_old      - oldest       + new_value
             // after the oldest sample is evicted.
-            let oldest = self
-                .buffer
-                .pop_front()
-                .expect("buffer non-empty when len == window_size");
+            let Some(oldest) = self.buffer.pop_front() else {
+                // Only reachable for a zero window, where "full" and "empty"
+                // are the same state and there is nothing to evict or update.
+                return self.weighted_avg();
+            };
             let n = self.window_size as f64;
             self.weighted_sum = self.weighted_sum - self.raw_sum + n * value;
             self.raw_sum = self.raw_sum - oldest + value;

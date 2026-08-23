@@ -13,6 +13,10 @@
 //! The console's E2E suite intercepts `/ws` with Playwright's `routeWebSocket`,
 //! so no browser test ever reaches this handshake — that is exactly why the
 //! coverage has to live here.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
 use std::sync::Arc;

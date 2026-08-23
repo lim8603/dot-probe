@@ -173,6 +173,10 @@ impl ControlThreadHandle {
 // keep originals alive across the thread's lifetime, which is architecturally
 // wrong.
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
+#[expect(
+    clippy::expect_used,
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+)]
 pub fn spawn(
     config: ControlThreadConfig,
     safety_battery_tx: std::sync::Arc<crate::safety_thread::SafetyInputs>,

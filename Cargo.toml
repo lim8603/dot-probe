@@ -189,5 +189,19 @@ getrandom = { version = "0.2", features = ["js"] }
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
-all = "deny"
-pedantic = "warn"
+# `priority = -1` so the two named lints below outrank the groups — without
+# it clippy refuses the table (`lint_groups_priority`).
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# RSK-014 ③ / TASK-140 — the gate that has to be standing **before** the first
+# real device driver lands. A stub that unwraps loses a test run; a driver that
+# unwraps loses a robot in the field, and the stack trace arrives long after the
+# operator has. Tests are exempt via `clippy.toml` (`allow-*-in-tests`).
+#
+# A surviving `unwrap`/`expect` on a production path is therefore a claim, not
+# an oversight, and it is written down as one: every site carries
+# `#[expect(clippy::…, reason = "…")]` naming the invariant that makes the panic
+# unreachable. `expect` rather than `allow`, so the attribute itself starts
+# warning the day the code stops needing it.
+unwrap_used = "deny"
+expect_used = "deny"

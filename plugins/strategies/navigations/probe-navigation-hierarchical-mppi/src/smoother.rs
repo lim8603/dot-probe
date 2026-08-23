@@ -142,7 +142,9 @@ impl PathSmoother {
             }
         }
 
-        result.push(waypoints.last().unwrap().clone());
+        if let Some(last) = waypoints.last() {
+            result.push(last.clone());
+        }
         result
     }
 

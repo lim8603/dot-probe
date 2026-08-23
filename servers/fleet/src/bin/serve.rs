@@ -449,6 +449,10 @@ fn load_world() -> Result<Option<WorldModel>, Box<dyn std::error::Error + Send +
 
 /// One navigate-to-`node` mission for the patrol driver.
 fn patrol_mission(node: &str) -> Mission {
+    #[expect(
+        clippy::expect_used,
+        reason = "unreachable: a one-task DAG with no dependencies cannot form a cycle. RSK-014 (3) / TASK-140"
+    )]
     let dag = TaskDag::new(vec![Task::new("navigate").with_target(node)])
         .expect("a single task cannot form a cycle");
     Mission::new(MissionSpec::new(format!("demo-patrol-{node}")), dag)

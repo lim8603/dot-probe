@@ -468,6 +468,10 @@ where
 /// a real file so a fresh read connection can observe the writer's WAL commits.
 #[cfg(all(test, feature = "serve"))]
 mod writer_tests {
+    // `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but not the
+    // fixtures they call (scratch dirs, poll loops). A panic there is this
+    // suite failing (RSK-014 (3) / TASK-140).
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::{IndexRow, TimelineIndex, spawn_with};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};

@@ -106,6 +106,10 @@ pub struct MemoryStore {
     records: std::sync::Mutex<std::collections::HashMap<String, MaintenanceRecord>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and the inherent accessors are infallible. RSK-014 (3) / TASK-140"
+)]
 impl MemoryStore {
     /// Create an empty store.
     #[must_use]
@@ -151,6 +155,10 @@ impl MemoryStore {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it — there is no consistent state left to report and the trait method's error type describes storage failures, not that. RSK-014 (3) / TASK-140"
+)]
 #[async_trait::async_trait]
 impl MaintenanceStore for MemoryStore {
     async fn upsert(&self, records: &[MaintenanceRecord]) -> Result<(), MaintenanceError> {

@@ -106,6 +106,10 @@ pub struct MemoryStream {
     events: std::sync::Mutex<Vec<StreamEvent>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it. RSK-014 (3) / TASK-140"
+)]
 impl MemoryStream {
     /// Create an empty stream.
     #[must_use]
@@ -144,6 +148,10 @@ impl MemoryStream {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it. RSK-014 (3) / TASK-140"
+)]
 #[async_trait::async_trait]
 impl EventStream for MemoryStream {
     async fn publish(&self, events: &[StreamEvent]) -> Result<(), EventStreamError> {
