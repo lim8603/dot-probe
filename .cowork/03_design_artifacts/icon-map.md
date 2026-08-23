@@ -27,6 +27,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 기준정보 | 작업지시서 | `assignment` | `AssignmentOutlined` |
 | 기준정보 | 작업양식 | `bookmarks` | `BookmarksOutlined` |
 | 기준정보 | 소프트웨어 | `layers` | `LayersOutlined` |
+| 시스템 | 설정 | `settings` | `SettingsOutlined` |
 
 「가상 로봇」은 `Navigation`(채움) — 예전엔 `NearMe`라 적었지만 실제 시안 두 곳의 SVG
 경로를 대조하니 다른 도형이었다(§4 `cursor` 행 참고). 맵의 헤딩 화살촉과 진짜로 같은

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0·S1·S2·S3 Done (#169·#170) · S4a 백엔드 Done (#170). 다음 = S4b UI (시안 대기)** |
+| 상태 | **S0~S3 + S4a·S4b Done (#169·#170). TASK 완주** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -73,7 +73,16 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
     - `retention_config.rs`(load_or_init·set·persist temp+rename·dir 보장). recorder/index writer 를 `u64`→`Arc<AtomicU64>` 라이브 읽기로 전환.
     - `GET /config/retention`(any access token) · `PUT /config/retention`(**Administrator+** — `ws_auth::role_at_least_administrator` 사다리) → 두 값 + 읽기전용 경계(`calendar-day` + `boundary_utc_offset_minutes`). 검증 ≥1 → 400, 저장실패 → 500. WsState `retention` 필드(None=녹화 꺼짐 → 503).
     - openapi+client 재생성. 검증: retention_config 유닛 4·ws_auth 사다리 1·rewind 통합 4(503/401/403/200+영속/400)·serve **249**·clippy/fmt 0. **실 바이너리 왕복**(verify-by-running): seed 파일 {30,24} 생성 → GET 200(offset 540) → operator PUT 403 → admin PUT {7,12} 200 → GET·파일 {7,12} 영속 → PUT 0 400.
-  - **S4b — UI.** 설정 페이지(`/settings` placeholder 대체) — 두 축 편집 + 경계 표시 + Administrator 게이트 + 로케일. **Claude Design 시안 요청 완료**(design-context §🎨 설정: 운영현황 보존) — 회신 대기.
+  - **S4b — UI. ✅ Done (#170).** **⚠ 시안 회신이 자리를 옮겼다 (Master 개입 3건)** — 전역 설정 페이지가 아니라
+    **되감기 바 오른쪽 끝 톱니 → 보존 다이얼로그**로 갔다(보존값은 관제[fleet]마다 다르므로 어느 관제를 고치는지가
+    화면에 서야 하고, 그 맥락은 라이브 솔루션 셀렉트가 있는 관제 뷰뿐이다). 디자인이 `SettingsView.dc.html` 회수 +
+    `RetentionSettings.dc.html`(다이얼로그) 신설.
+    - **구현**: `RetentionSettings.tsx`(신규 MUI 다이얼로그 — 스코프 줄·두 필드 스텝퍼·읽기전용 경계·적용됨/실패 칩) ·
+      `RewindBar` 톱니 버튼(`onOpenSettings`) · `FleetView` 배선(`opsBase`+`live?.name`) · `fleetOpsHistory` `getRetention`/`putRetention` ·
+      `fleetTypes` 타입 재노출 · RBAC `fleet:configRetention`(administrator, 서버 `role_at_least_administrator` 대응 — **시안의
+      `role==="administrator"` 대신 등급 사다리로 구현**해 developer 포함) · 아이콘 배럴 `FastRewind`(icon-map §3·§7 ⓐ) · 로케일 ko/en/zh `retention.*` 25키.
+    - **검증**: tsc/eslint/vite build 0 · vitest **235**(+4 get/putRetention) · **fleet-monitor e2e 24/24**(신규: 톱니→다이얼로그→
+      30/24 표시→7 수정→저장→PUT{7,24}→적용됨→저장 재잠금, 실 Solution 스택+브라우저 verify-by-running).
 
 ## #169 접속 시드와의 관계
 
