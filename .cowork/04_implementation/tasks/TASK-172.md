@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0·S1·S2·S3 Done (#169·#170). 다음 = S4 설정 페이지** |
+| 상태 | **S0·S1·S2·S3 Done (#169·#170) · S4a 백엔드 Done (#170). 다음 = S4b UI (시안 대기)** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -68,7 +68,12 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
   - **검증**: writer_tests 3(startup·유휴시계·배치경로, 실 스레드+주입 시계+실 SQLite 파일) — fleet serve **244**(241+3)·clippy/fmt 0.
     **실 바이너리 구동**(verify-by-running): 시드한 stale 행(wall=1000)이 기동 후 프루닝 → 0 · 라이브 patrol 이벤트 4행
     (`MissionStarted`/`TaskStarted`/`ZoneEntryGranted`)이 신규 std-mpsc 채널로 인덱스 적재 · 배너 두 축(mcap 24h/ops 30d) 각각 노출.
-- **S4 — 설정 페이지.** 보존 기간/경계 조절 UI. **여기서 두 보존 축(`REWIND_RETENTION_HOURS`·`OPS_HISTORY_RETENTION_DAYS`)을 한 화면에 함께 노출**(S3 관계 문서화의 UI 귀결).
+- **S4 — 설정 페이지.** 보존 기간 조절 UI. **두 보존 축(`REWIND_RETENTION_HOURS`·`OPS_HISTORY_RETENTION_DAYS`)을 한 화면에 함께 노출**(S3 관계 문서화의 UI 귀결). Master 결정(#170): **fleet 소유·영속·런타임 실효**(콘솔↔fleet 직결, Solution DB/SyncFleet 미경유).
+  - **S4a — 백엔드. ✅ Done (#170).** fleet-local `retention_config.json`(파일=SSOT·env=폴백) + 두 라이브 원자값(`Arc<AtomicU64>` ms — recorder·index writer가 프루닝마다 읽어 재시작 없이 반영) + REST:
+    - `retention_config.rs`(load_or_init·set·persist temp+rename·dir 보장). recorder/index writer 를 `u64`→`Arc<AtomicU64>` 라이브 읽기로 전환.
+    - `GET /config/retention`(any access token) · `PUT /config/retention`(**Administrator+** — `ws_auth::role_at_least_administrator` 사다리) → 두 값 + 읽기전용 경계(`calendar-day` + `boundary_utc_offset_minutes`). 검증 ≥1 → 400, 저장실패 → 500. WsState `retention` 필드(None=녹화 꺼짐 → 503).
+    - openapi+client 재생성. 검증: retention_config 유닛 4·ws_auth 사다리 1·rewind 통합 4(503/401/403/200+영속/400)·serve **249**·clippy/fmt 0. **실 바이너리 왕복**(verify-by-running): seed 파일 {30,24} 생성 → GET 200(offset 540) → operator PUT 403 → admin PUT {7,12} 200 → GET·파일 {7,12} 영속 → PUT 0 400.
+  - **S4b — UI.** 설정 페이지(`/settings` placeholder 대체) — 두 축 편집 + 경계 표시 + Administrator 게이트 + 로케일. **Claude Design 시안 요청 완료**(design-context §🎨 설정: 운영현황 보존) — 회신 대기.
 
 ## #169 접속 시드와의 관계
 
