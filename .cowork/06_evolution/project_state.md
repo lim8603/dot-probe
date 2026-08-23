@@ -55,6 +55,8 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#169 (2026-08-23) — 이월 처리: 타임라인 축 기동 (접속 시 실 녹화 히스토리 시드).** Master 「이월부터」. #168 착수점.
+  콘솔 접속 시 그 순간부터 이벤트만 쌓여 접속 전 알람이 카운트·마커에 안 잡히던 것 → `fleetSlice.timelineSeeded`(병합·dedup·내림차순·`TIMELINE_LIMIT`·무배지)+`timelineKey` · `FleetView` 시드 훅(`live&&simTimeMs≠null` 1회 `fetchRewindManifest`→`fetchRewindWindow(atMs=now,span=max_span)`→dispatch, 503/실패 조용히 스킵, `seededRef` 1회성). **합성 금지·실 데이터 그대로.** 심각/경고/정보 카운트·재생바 마커가 `state.fleet.timeline`에서 파생하므로 시드 한 곳이 레버. 검증 vitest **223(+4)**·**fleet-monitor e2e 21/21**(신규 시드 e2e: `/rewind` mock→접속 전 Critical 알람이 타임라인·심각 카운트에)·**실 스택 브라우저 구동**(verify-by-running)·tsc/eslint 0. 커밋 `ab8ee57`. **남은 논의(보존/초기화 정책)는 Master 별도 세션.**
 - **#169 (2026-08-23) — 알람 원천 분류 체계 (ADR-055) + a·b 구현 (Master 주도 논의).** Master: 알람 원천을 엄격히 구분하되(로봇 발생 vs 관제 발생) 표현은 단일 창구로 통합. 예 = 로봇 정상인데 E-Stop 알람 → 관제 「미스매치」 알람.
   **〔실사〕** 원천 필드 없음(`source`=식별자)·미스매치 감지 없음(오히려 `from_pb_state`가 알람으로 상태 덮어써 은폐)·관제 자체 발생은 주문 알람뿐. **〔분류 확정〕** 4축 직교(원천[신설]·지속성·등급·복구). 원천 3값 = `Robot`/`Control`/`Platform`. **agent=관제 팔다리라 별도 origin 아님**(agent발 조건 저자=Control). sim 서버(robot/order-sim)=독립 동작 전제라 알람 밖 · agent SW 인스턴스 상태 축=별개 창구. **`Platform`(agent OS 자원)은 canonical 명명만·구현 보류**(Master).
   **〔a — 원천 필드〕** `AlarmOrigin{Robot,Control}` enum(+`as_str`)·`Alarm.origin`(#[serde(default)]=Robot)·`AlarmRaised{origin:String}`(stringly, grade 선례·serde default)·`AlarmLive.origin`·`FleetEvent.origin`. stamp: 로봇 알람=Robot(기본)·주문 알람=Control. openapi+client 재생성. 표현 통합 유지(원천별 분기 없음, 데이터만 보존).
@@ -186,14 +188,12 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ #169 착수점 = 타임라인 축 기동 (접속 시 실 녹화 히스토리로 타임라인 시드).**
-콘솔 접속 시 fleet 실 녹화 이벤트로 `state.fleet.timeline`을 시드 → 심각/경고/정보(타임라인 카운트)·
-재생바 마커가 접속 전 알람도 반영. **합성 금지·실 데이터 그대로.** 재사용 API = `fleetRewind.ts`
-(`rewindUrlFrom`·`fetchRewindManifest`·`fetchRewindWindow`→실 FleetEvent). 구현안 = ① `fleetSlice`에
-`timelineSeeded(events)` (dedup·내림차순·`TIMELINE_LIMIT`) ② FleetView 접속 훅에서 1회
-`fetchRewindWindow(atMs=now, spanSecs=max_span)`→dispatch, **503이면 스킵**. 상세·검증·주의(REWIND_DIR) =
-[세션로그 #168 §다음 세션 착수점](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md).
-**함께 논의(Master 별도 세션):** 운영현황 목록 무한 누적 방지 — 보존 정책·**초기화 시점**(백필 창 길이와 한 축).
+**▶ #169 착수점 = ✅ 타임라인 축 기동 Done (`ab8ee57`) — 다음은 Master 지시 대기.**
+접속 시 fleet 실 녹화 이벤트로 `state.fleet.timeline` 시드 완료 — `timelineSeeded` 리듀서(dedup·내림차순·cap·무배지)
++ FleetView 시드 훅(`live&&simTimeMs≠null` 1회 `fetchRewindWindow(atMs=now, span=max_span)`, 503 스킵). 심각/경고/정보
+카운트·재생바 마커가 접속 전 알람도 반영. **합성 금지·실 데이터 그대로.** 검증 vitest 223·fleet-monitor e2e 21/21(신규
+시드 e2e)·실 스택 브라우저(verify-by-running). 상세 = [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).
+**남은 논의(Master 별도 세션):** 운영현황 목록 무한 누적 방지 — 보존 정책·**초기화 시점**(백필 창 길이와 한 축).
 원칙 = 모니터링은 진짜 타임라인 축·실 데이터 그대로(가공 금지, 메모리 monitoring-timeline-axis-raw-data).
 #168에서 fleet 누적 카운터가 이 원칙 위반(숫자≠목록)→revert(`e4db881`). 재생바 마커는 REWIND_DIR 켜면
 실 데이터로 정상(설정 누락, 코드 아님 — #168 실측 17마커).
