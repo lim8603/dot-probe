@@ -71,6 +71,11 @@ pub(crate) struct Target {
     /// **그 호스트의 OS** — 정확히는 감독자 agent 가 깔린 빌드의 OS 다. 설치가
     /// 고를 아티팩트를 이 값 하나가 가른다(§D3 — 거르는 것은 OS 하나다).
     pub(crate) agent_os: String,
+    /// 이 설치본이 **어느 기계에 결속됐는가** (0030). 로봇이든 설비든 하나라도
+    /// 채워져 있으면 강제 종료(B46-B)는 관제-안전 질의 없이 열리지 않는다 — 이
+    /// 값이 그 판정의 재료다. 둘 다 `None` 이면 호스트는 어떤 기계도 아니다.
+    pub(crate) robot_instance_id: Option<Uuid>,
+    pub(crate) equipment_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -81,6 +86,8 @@ struct TargetRow {
     agent_host_name: String,
     agent_address: Option<String>,
     agent_os: String,
+    robot_instance_id: Option<Uuid>,
+    equipment_id: Option<Uuid>,
 }
 
 /// 설치본 하나를 조작 대상으로 푼다.
@@ -90,12 +97,14 @@ struct TargetRow {
 /// 안 매인 행은 자기 자신과 조인된 뒤 `agent_id` 가 비어 있어 아래에서 걸린다.
 pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> {
     let row: Option<TargetRow> = sqlx::query_as(
-        "SELECT si.id            AS instance_id,
-                p.name           AS package_name,
-                ag.agent_id      AS agent_id,
-                ag.host_name     AS agent_host_name,
-                ag.host_address  AS agent_address,
-                aga.os           AS agent_os
+        "SELECT si.id                 AS instance_id,
+                p.name                AS package_name,
+                ag.agent_id           AS agent_id,
+                ag.host_name          AS agent_host_name,
+                ag.host_address       AS agent_address,
+                aga.os                AS agent_os,
+                si.robot_instance_id  AS robot_instance_id,
+                si.equipment_id       AS equipment_id
            FROM sw_instances si
            JOIN sw_release_artifacts a ON a.id = si.artifact_id
            JOIN sw_releases r ON r.id = a.release_id
@@ -127,6 +136,8 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
         agent_host_name: row.agent_host_name,
         agent_address,
         agent_os: row.agent_os,
+        robot_instance_id: row.robot_instance_id,
+        equipment_id: row.equipment_id,
     })
 }
 
@@ -380,6 +391,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sw-instances/{id}/observe", post(observe_one))
         .route("/sw-instances/{id}/control", post(control_one))
+        .route("/sw-instances/{id}/force-stop", post(force_stop_one))
         .route("/sw-instances/{id}/install", post(install_one))
 }
 
@@ -474,6 +486,89 @@ async fn control_one(
     }
 
     // **요청이 받아들여진 것과 상태가 바뀐 것은 다르다.** 다시 물어서 적는다.
+    observe(&state.pool, &target).await?;
+    current(&state, target.instance_id).await
+}
+
+/// `POST /sw-instances/{id}/force-stop` — **강제 종료** (B46-B).
+///
+/// 정상 정지([`control_one`])와 두 자리에서 갈린다.
+///
+/// **등급이 한 칸 위다** — `require_force_stop`(Developer 전용)이다. 정상 조작은
+/// Administrator 인데, 이것은 안전 질의를 건너뛰는 유일한 조작이라 사다리 맨 위에
+/// 둔다(Master #147, `solution:forceStop`).
+///
+/// **개체에 결속된 설치본은 거절한다.** 로봇·설비에 매인 프로세스를 안전 판정 없이
+/// 죽이는 것은 *"작업 중인 로봇이었는가"* 를 아무도 묻지 않는 것이다 — 그 판정은
+/// 관제가 로봇을 안전한 곳에 세우는 경로(TASK-064 ④)로 와야 한다. B46-B 는
+/// **호스트 레벨(비결속) 프로세스만** 연다. 결속분은 409 로 돌려보내고, 관제-안전
+/// 경로는 후속이다.
+///
+/// 본문은 없다 — 대상은 경로가 주고, verb 는 이 엔드포인트가 곧 `ForceStop` 이다.
+/// 성공하면 정상 조작과 같이 **재관측한 행**을 돌려준다(강제 종료 뒤엔 `Stopped`).
+#[utoipa::path(
+    post, path = "/api/v1/sw-instances/{id}/force-stop",
+    params(("id" = Uuid, Path, description = "설치본 id")),
+    responses(
+        (status = 200, description = "강제 종료 후 재관측된 설치본"),
+        (status = 403, description = "Developer 등급이 아니다"),
+        (status = 404, description = "없는 설치본"),
+        (status = 409, description = "매이지 않았거나, 개체에 결속돼 관제 질의가 먼저 필요하다"),
+    ),
+    tag = "sw-instances"
+)]
+async fn force_stop_one(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
+) -> ApiResult<Response> {
+    crate::auth::require_force_stop(&user)?;
+    let target = resolve(&state.pool, id).await?;
+
+    // 안전 경계 — 개체(로봇·설비)에 결속된 설치본은 관제-안전 질의 없이 강제
+    // 종료하지 않는다(B46-B 는 비결속 호스트 프로세스만 연다).
+    if target.robot_instance_id.is_some() || target.equipment_id.is_some() {
+        return Err(ApiError::Conflict(
+            "this instance is bound to a robot or equipment — force-stop needs a control-plane \
+             safety check first (bring the machine to a safe state); host-level processes only"
+                .to_owned(),
+        ));
+    }
+
+    let Some(mut client) = connect(&target).await else {
+        mark_unreachable(&state.pool, &target.agent_id).await?;
+        return Err(ApiError::Conflict(format!(
+            "the host agent at {} did not answer — nothing was force-stopped",
+            target.agent_address
+        )));
+    };
+
+    let ack = client
+        .control(pb::ControlCommand {
+            envelope: None,
+            package_name: target.package_name.clone(),
+            verb: pb::ControlVerb::ControlForceStop as i32,
+        })
+        .await
+        .map_err(|e| {
+            ApiError::Conflict(format!(
+                "the host agent refused the call ({:?}): {}",
+                e.code(),
+                e.message()
+            ))
+        })?
+        .into_inner();
+
+    if !ack.accepted {
+        return Err(ApiError::Conflict(if ack.error_message.is_empty() {
+            "the host agent could not force-stop the process".to_owned()
+        } else {
+            ack.error_message
+        }));
+    }
+
+    // 강제 종료해도 상태는 **관측으로** 쓴다 — agent 가 자리를 `Stopped` 로 적었고,
+    // 재관측이 그 사실을 원장에 옮긴다(control 과 같은 관용구).
     observe(&state.pool, &target).await?;
     current(&state, target.instance_id).await
 }

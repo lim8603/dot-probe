@@ -1097,6 +1097,10 @@
       "stop": "Stop",
       "update": "Update",
       "kill": "Force stop",
+      "killed": "Force-stopped the process — the host was asked again and the ledger records the result.",
+      "killConfirmTitle": "Force stop this process?",
+      "killConfirmBody": "This force-kills the {{package}} process on {{host}}.\n\nIt bypasses the safety query and cannot be undone — the process vanishes with no one judging whether it was mid-task.",
+      "killConfirmGo": "Force stop",
       "remove": "Remove",
       "requested": {
         "Start": "The start request was accepted.",
@@ -1110,6 +1114,8 @@
       "alreadyRunning": "Already running",
       "alreadyStopped": "Already stopped",
       "unavailable": "Not available in this state",
+      "forceStopState": "Force stop is only available when unresponsive",
+      "machineBound": "This instance is bound to a robot or equipment — a control-plane safety check must come first",
       "noContract": "No server contract yet"
     },
     "discovery": {

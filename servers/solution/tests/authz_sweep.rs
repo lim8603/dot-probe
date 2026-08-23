@@ -191,6 +191,10 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/sw-instances/{id}/observe", Tier::Administrator),
     ("POST", "/sw-instances/{id}/control", Tier::Administrator),
     ("POST", "/sw-instances/{id}/install", Tier::Administrator),
+    // 강제 종료(B46-B)만 한 칸 위다 — `require_force_stop` 이 Developer 로 좁힌다.
+    // 정상 조작이 안전을 묻고 거부를 존중하는 데 반해 이것은 그 질의를 건너뛰므로,
+    // 사다리 맨 위(Administrator 도 닿지 않는 칸)에 둔다 (Master #147).
+    ("POST", "/sw-instances/{id}/force-stop", Tier::Developer),
     // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**다 (ADR-047 §3). 스캔은
     // 그룹의 Administrator rung 을 그대로 쓰고, 승인은 핸들러가 `require_sw_install`
     // 로 한 번 더 좁힌다 — 같은 rung 이지만 안내 문구가 다르다(#130).

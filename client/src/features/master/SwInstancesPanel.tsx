@@ -4,6 +4,11 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   MenuItem,
   Stack,
   TextField,
@@ -88,6 +93,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
+  // 강제 종료는 되돌릴 수 없다 — 누르기 전에 한 번 더 묻는다 (B46-B).
+  const [confirmKill, setConfirmKill] = useState(false);
 
   /** 설치 폼이 고를 것들. 계열은 전부, 버전은 **이 호스트 OS 빌드가 있는 것만**. */
   const [packages, setPackages] = useState<SwPackage[]>([]);
@@ -179,6 +186,17 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const gate: SwOpsGate = opsGate(state);
   // 감독자 행만 *"새 패키지를 깐다"* 를 연다 — 다른 행에서는 「업데이트」가 그 자리다.
   const isAgentRow = !!selected?.agent_id;
+  // 강제 종료는 세 가름을 통과해야 열린다 (B46-B): ① 무응답 상태에서만(도는데
+  // 답하지 않는 것을 죽이는 조작이다) · ② 개체(로봇·설비)에 매이지 않은 호스트
+  // 프로세스만(결속분은 관제-안전 질의가 먼저다) — `canForceStop`(등급)은 버튼을
+  // 아예 그릴지를 위에서 이미 가른다. 닫힌 이유는 툴팁이 각각 편다.
+  const machineBound = !!(selected?.robot_instance_id ?? selected?.equipment_id);
+  const forceStopOpen = state === 'Unresponsive' && !machineBound;
+  const forceStopReason = machineBound
+    ? 'machineBound'
+    : state === 'Unresponsive'
+      ? 'unavailable'
+      : 'forceStopState';
   /** 이 호스트 OS 로 빌드된 버전만 — 설치를 가르는 것은 OS 하나다 (§D3). */
   const installableVersions = useMemo(
     () => (selected ? releases.filter((r) => r.os_list.split(',').includes(selected.os)) : []),
@@ -548,9 +566,28 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         건너뛴다. 급할 때 손이 가는 자리에 둘 조작이 아니다.
                         아래 등급에게는 **아예 그리지 않는다**: 못 쓰는 버튼을
                         흐리게 보여 주는 것은 *"권한만 있으면 눌러도 되는 것"* 이라고
-                        가르치는 일이고, 이 조작은 그렇지 않다. */}
-                    {canForceStop &&
-                      opButton(null, t('software.ops.kill'), false, () => {}, 'error')}
+                        가르치는 일이고, 이 조작은 그렇지 않다. `opButton` 을 안 쓰는
+                        것은 이것이 상태-게이트(`SwOpsGate`)가 아니라 세 가름을 따로
+                        펴는 조작이기 때문이다(B46-B). */}
+                    {canForceStop && (
+                      <Tooltip
+                        title={
+                          forceStopOpen ? '' : t(`software.opsReason.${forceStopReason}`)
+                        }
+                      >
+                        <span>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            disabled={!forceStopOpen || busy}
+                            onClick={() => setConfirmKill(true)}
+                          >
+                            {t('software.ops.kill')}
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
                     {/* 제거는 원장 삭제일 뿐 agent 에 아무것도 안 묻는다 — 등급이
                         아니라 계약이 없어서 닫혀 있다. */}
                     {opButton(null, t('software.ops.remove'), false, () => {}, 'error')}
@@ -558,6 +595,39 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   <Typography sx={{ fontSize: 12, color: 'text.disabled', mt: 1, lineHeight: 1.6 }}>
                     {t('software.instances.opsLegend')}
                   </Typography>
+
+                  {/* 강제 종료 확인 — 되돌릴 수 없고 안전 질의를 건너뛰므로, 무엇을
+                      죽이는지 한 번 더 보여 준 뒤에만 보낸다. */}
+                  <Dialog open={confirmKill} onClose={() => setConfirmKill(false)}>
+                    <DialogTitle>{t('software.ops.killConfirmTitle')}</DialogTitle>
+                    <DialogContent>
+                      <DialogContentText sx={{ whiteSpace: 'pre-line' }}>
+                        {t('software.ops.killConfirmBody', {
+                          host: selected.host_name,
+                          package: selected.package_name,
+                        })}
+                      </DialogContentText>
+                    </DialogContent>
+                    <DialogActions>
+                      <Button onClick={() => setConfirmKill(false)}>
+                        {t('common:action.cancel')}
+                      </Button>
+                      <Button
+                        color="error"
+                        variant="contained"
+                        onClick={() => {
+                          setConfirmKill(false);
+                          run(
+                            `/sw-instances/${selected.id}/force-stop`,
+                            {},
+                            t('software.ops.killed'),
+                          );
+                        }}
+                      >
+                        {t('software.ops.killConfirmGo')}
+                      </Button>
+                    </DialogActions>
+                  </Dialog>
 
                   {install && (
                     <Stack

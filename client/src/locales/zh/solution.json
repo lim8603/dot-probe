@@ -1097,6 +1097,10 @@
       "stop": "停止",
       "update": "更新",
       "kill": "强制终止",
+      "killed": "已强制终止进程 — 已再次查询并写入账本。",
+      "killConfirmTitle": "确定强制终止此进程吗？",
+      "killConfirmBody": "将强制终止 {{host}} 上的 {{package}} 进程。\n\n此操作跳过安全查询且无法撤销 — 进程会在无人判定其是否正在执行任务的情况下被终止。",
+      "killConfirmGo": "强制终止",
       "remove": "移除",
       "requested": {
         "Start": "启动请求已被接受。",
@@ -1110,6 +1114,8 @@
       "alreadyRunning": "已在运行中",
       "alreadyStopped": "已处于停止状态",
       "unavailable": "当前状态下无法执行",
+      "forceStopState": "强制终止仅在无响应状态下可用",
+      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询",
       "noContract": "服务器契约尚未建立"
     },
     "discovery": {

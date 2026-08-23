@@ -129,6 +129,16 @@ impl SystemMonitorPort for StubSystemMonitor {
             .iter()
             .any(|(p, name)| *p == pid && name.eq_ignore_ascii_case(exe_name)))
     }
+
+    fn kill_matching(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError> {
+        // Removing the matching entry models the process dying, so a later
+        // `process_matches` reads it as gone — that is what lets a test drive
+        // Unresponsive → force-stop → Stopped (B46-B).
+        let before = self.live_processes.len();
+        self.live_processes
+            .retain(|(p, name)| !(*p == pid && name.eq_ignore_ascii_case(exe_name)));
+        Ok(self.live_processes.len() != before)
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +228,20 @@ mod tests {
         let a = stub.snapshot().unwrap();
         let b = stub.snapshot().unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn kill_matching_removes_the_process_and_guards_reuse() {
+        let mut stub =
+            StubSystemMonitor::repeating(vec![make_snap(1)]).with_live_process(4242, "order-sim");
+        // Wrong name → no-op, still alive.
+        assert!(!stub.kill_matching(4242, "something-else").unwrap());
+        assert!(stub.process_matches(4242, "order-sim").unwrap());
+        // Right name → killed, and now gone (Unresponsive → Stopped).
+        assert!(stub.kill_matching(4242, "order-sim").unwrap());
+        assert!(!stub.process_matches(4242, "order-sim").unwrap());
+        // Second kill → already down.
+        assert!(!stub.kill_matching(4242, "order-sim").unwrap());
     }
 
     #[test]

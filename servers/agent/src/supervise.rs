@@ -484,6 +484,65 @@ impl Supervisor {
         self.start(package_name).await
     }
 
+    /// **강제로 죽인다** (B46-B) — 안전 질의도, 손잡이도 거치지 않고 pid 로 내린다.
+    ///
+    /// [`Self::stop`] 과 다른 자리에 서는 이유 둘. ① 대상이 `Unresponsive` 다:
+    /// 프로세스는 도는데 `Alive` 에 답하지 않아 안전을 **물을 수 없고**, agent
+    /// 재시작이 손잡이(`children`)를 이미 잃었다 — 남은 것은 디스크에 적어 둔 pid
+    /// 뿐이다. ② 그래서 손잡이가 아니라 **OS 프로세스 목록으로** 내린다,
+    /// pid 재사용 가드(이름 일치)를 그대로 지나서([`probe_system`]).
+    ///
+    /// 안전은 여기서 지키지 않는다 — 부르는 쪽(Solution)이 등급(developer)과 개체
+    /// 결속 거절로 문을 좁힌다. 이 함수까지 온 것은 그 문을 통과했다는 뜻이다.
+    ///
+    /// **못 죽여도(이미 사라졌거나 pid 를 남이 물려받았어도) 성공이다** — 어느
+    /// 경우든 그 관리 대상은 안 돌고 있으므로 `Stopped` 로 적고 pid 기록을 지운다.
+    ///
+    /// # Errors
+    ///
+    /// 원장에 없거나([`SuperviseError::Unknown`]) 이 agent 가 띄운 적이 없어
+    /// 되찾을 pid 가 없으면([`SuperviseError::NotOurs`]).
+    pub async fn force_stop(&self, package_name: &str) -> Result<(), SuperviseError> {
+        let entry = self
+            .registry()
+            .get(package_name)
+            .cloned()
+            .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
+        // 되찾을 pid — 손잡이는 (정의상) 없다. 없으면 이 agent 가 띄운 적이 없는
+        // 것이라 `stop` 과 같은 `NotOurs` 로 답한다: 우리 것이 아닌 프로세스는
+        // 강제로도 안 죽인다.
+        let pid = self
+            .persisted_pid(package_name)
+            .ok_or_else(|| SuperviseError::NotOurs(package_name.to_owned()))?;
+        let name = entry
+            .executable
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| SuperviseError::NotOurs(package_name.to_owned()))?
+            .to_owned();
+
+        // OS 를 찌르는 일이라 블로킹 → `spawn_blocking`(control 의 `get_host_info`·
+        // `managed_snapshot` 과 같은 관용구). 이름 재사용 가드는 probe-system 안에 있다.
+        let killed = tokio::task::spawn_blocking(move || {
+            use probe_system::SystemMonitorPort as _;
+            let mut backend = probe_system::SysinfoBackend::new().ok()?;
+            backend.kill_matching(pid, &name).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+        tracing::info!(%package_name, pid, killed, "agent: force-stopped");
+
+        // 죽였든(true) 이미 사라졌든(false) 그 대상은 안 돈다. 자리를 `Stopped` 로
+        // 적고 pid 기록을 지운다 — 되찾을 대상이 아니라, 다음 조회가 이것을
+        // `Unresponsive`/`Unreachable` 로 되돌리지 않게 한다.
+        let mut children = self.children.lock().await;
+        children.insert(package_name.to_owned(), Slot::Stopped);
+        self.clear_pid(package_name);
+        Ok(())
+    }
+
     /// **agent 가 직접 본 것만으로** 판정한 상태.
     ///
     /// 아래 축을 묻지 않는다 — 여기서 물으면 상태 조회 하나가 관리 대상 수만큼
@@ -649,6 +708,72 @@ mod tests {
         // Stopping clears it — a process we brought down is not one to recover.
         sup2.clear_pid("hung-sw");
         assert_eq!(sup2.persisted_pid("hung-sw"), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B46-B — force-stop is idempotent bookkeeping even when the OS process is
+    /// already gone: it marks the slot `Stopped` and clears the persisted pid, so
+    /// a later snapshot no longer tries to recover it as `Unresponsive`. The
+    /// recovered pid points at one nothing holds, so the real OS scan finds no
+    /// match and kills nothing.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn force_stop_marks_stopped_and_clears_pid_even_when_process_is_gone() {
+        let dir = std::env::temp_dir().join("probe-agent-b46b-force");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let reg = Registry::from_entries(vec![entry("hung-sw", 0)], &dir).unwrap();
+        let sup = Supervisor::new(reg, &dir);
+        // A restarted agent's recovered pid, pointing at a pid nothing holds.
+        sup.record_pid("hung-sw", u32::MAX - 1);
+        assert_eq!(
+            sup.tracked_state("hung-sw").await,
+            SoftwareState::Unreachable
+        );
+
+        sup.force_stop("hung-sw")
+            .await
+            .expect("force-stop is idempotent when the process is already gone");
+
+        assert_eq!(
+            sup.tracked_state("hung-sw").await,
+            SoftwareState::Stopped,
+            "force-stop leaves the slot Stopped — a later snapshot won't reclassify it Unresponsive"
+        );
+        assert_eq!(
+            sup.persisted_pid("hung-sw"),
+            None,
+            "a force-stopped process is not one to recover"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// force-stop refuses what this agent never launched — the same `NotOurs`
+    /// guard as graceful stop. Force is not licence to kill a process we have no
+    /// pid for; an unknown package is `Unknown`, not `NotOurs`.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn force_stop_refuses_what_this_agent_never_launched() {
+        let dir = std::env::temp_dir().join("probe-agent-b46b-notours");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let reg = Registry::from_entries(vec![entry("never-ours", 0)], &dir).unwrap();
+        let sup = Supervisor::new(reg, &dir);
+
+        let err = sup.force_stop("never-ours").await.unwrap_err();
+        assert!(
+            matches!(err, SuperviseError::NotOurs(_)),
+            "no persisted pid → NotOurs, got {err:?}"
+        );
+        let err = sup.force_stop("not-in-registry").await.unwrap_err();
+        assert!(
+            matches!(err, SuperviseError::Unknown(_)),
+            "not in the registry → Unknown, got {err:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

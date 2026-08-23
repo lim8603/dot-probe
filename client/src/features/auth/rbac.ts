@@ -36,10 +36,10 @@ export type Permission =
    * 로봇이었는가"* 를 아무도 판정하지 않은 채 프로세스가 사라진다. 운영자가
    * 급할 때 손이 가는 자리에 그 버튼을 두면 안 된다.
    *
-   * ⚠ **아직 서버 계약이 없다** — 「무응답」과 「연결 끊김」을 가르는 것이 이월
-   * **B46**(agent 가 OS 프로세스 목록을 본다)이고, 그것이 서야 이 조작이 열릴
-   * 상태가 생긴다. 지금 이 칸은 **계약 조각**이다: 능력이 어느 등급의 것인지를
-   * 먼저 못 박아 두면, B46 이 도래할 때 게이트를 새로 논의하지 않아도 된다.
+   * **서버 계약이 섰다** (B46-B) — agent `CONTROL_FORCE_STOP`(pid 로 죽이고
+   * `QuerySafety` 를 건너뛴다) + Solution `POST /sw-instances/{id}/force-stop`
+   * (`require_force_stop` = developer, 개체 결속분은 관제 질의로 거절). 「무응답」
+   * (B46-A)에서만 열리고, 화면이 그 상태·등급·결속 셋을 각각 툴팁으로 편다.
    */
   | 'solution:forceStop'
   | 'solution:operate'

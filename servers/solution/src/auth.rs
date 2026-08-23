@@ -438,6 +438,27 @@ pub(crate) fn require_package_register(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
+/// Authorize a **force-stop** of a host process (B46-B): [`MIN_DEVELOPER`] — the
+/// same top rung an Administrator does not reach as [`require_package_register`],
+/// mirroring the client `solution:forceStop` permission (Master #147).
+///
+/// Force-stop is stricter than [`require_sw_install`] (Administrator) on purpose:
+/// graceful stop asks the lower axis for a safety verdict and honors a refusal,
+/// while force-stop **bypasses that query** — it kills a process that has stopped
+/// answering, so no one judges *"was this a robot mid-task?"* first. That is a
+/// developer's call, not an operator's reflex.
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] for every role but Developer.
+pub(crate) fn require_force_stop(user: &AuthUser) -> ApiResult<()> {
+    require_min_role(
+        user,
+        MIN_DEVELOPER,
+        "force-stopping a host process requires the Developer role",
+    )
+}
+
 /// Authorize a master-data / solution-definition write: the server mirror of the
 /// client `solution:write` permission (#101).
 ///

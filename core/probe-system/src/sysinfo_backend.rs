@@ -221,20 +221,45 @@ impl SystemMonitorPort for SysinfoBackend {
         let Some(process) = self.system.process(sysinfo::Pid::from_u32(pid)) else {
             return Ok(false); // no live process holds this pid
         };
-        // Match the executable's file name, not the full path: the agent knows the
-        // launch command's name, and `exe()` may be absolute or (rarely) empty
-        // depending on OS permissions. The name is the stable, comparable part.
-        let matches = process
-            .exe()
-            .and_then(std::path::Path::file_name)
-            .map_or_else(
-                // `exe()` unavailable (e.g. permission) — fall back to the process name
-                // sysinfo carries, which is populated more often.
-                || process.name().eq_ignore_ascii_case(exe_name),
-                |name| name.eq_ignore_ascii_case(exe_name),
-            );
-        Ok(matches)
+        Ok(exe_name_matches(process, exe_name))
     }
+
+    fn kill_matching(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError> {
+        self.system
+            .refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let Some(process) = self.system.process(sysinfo::Pid::from_u32(pid)) else {
+            return Ok(false); // nothing holds this pid — already down
+        };
+        // The pid-reuse guard: if the name no longer matches, the process we meant
+        // to kill is gone and something else took its pid. Report "already down"
+        // rather than terminating an unrelated process.
+        if !exe_name_matches(process, exe_name) {
+            return Ok(false);
+        }
+        // `kill()` sends SIGKILL (Unix) / TerminateProcess (Windows) — the hard,
+        // no-cleanup stop the "force" in force-stop means. Returns whether the
+        // signal was dispatched.
+        Ok(process.kill())
+    }
+}
+
+/// Whether `process`'s executable file name matches `exe_name`
+/// (case-insensitive) — the pid-reuse guard shared by
+/// [`SystemMonitorPort::process_matches`] and
+/// [`SystemMonitorPort::kill_matching`].
+///
+/// Matches the file name, not the full path: the agent knows the launch
+/// command's name, and `exe()` may be absolute or (rarely) empty depending on OS
+/// permissions. When `exe()` is unavailable, fall back to the process name
+/// sysinfo carries, which is populated more often.
+fn exe_name_matches(process: &sysinfo::Process, exe_name: &str) -> bool {
+    process
+        .exe()
+        .and_then(std::path::Path::file_name)
+        .map_or_else(
+            || process.name().eq_ignore_ascii_case(exe_name),
+            |name| name.eq_ignore_ascii_case(exe_name),
+        )
 }
 
 #[cfg(test)]
@@ -297,6 +322,57 @@ mod platform_tests {
         );
         // A pid nothing holds → not running.
         assert!(!backend.process_matches(u32::MAX - 1, name).unwrap());
+    }
+
+    /// A short-lived child process the test can spawn on any OS, plus the file
+    /// name its pid runs under. Windows has no bare `sleep` binary but `ping`
+    /// runs a bounded wait without a console; Unix has `sleep`.
+    #[cfg(target_os = "windows")]
+    const SLEEPER: (&str, &[&str], &str) = ("ping", &["-n", "30", "127.0.0.1"], "ping.exe");
+    #[cfg(not(target_os = "windows"))]
+    const SLEEPER: (&str, &[&str], &str) = ("sleep", &["30"], "sleep");
+
+    /// B46-B — `kill_matching` force-kills a real child by pid, but the name
+    /// guard makes a wrong-name call a no-op (never kills the wrong process), and
+    /// a pid nothing holds reads as "already down".
+    #[test]
+    fn kill_matching_kills_a_real_child_and_guards_pid_reuse() {
+        use std::process::{Command, Stdio};
+        let mut backend = SysinfoBackend::new().expect("backend");
+        let (cmd, args, name) = SLEEPER;
+        let mut child = Command::new(cmd)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleeper");
+        let pid = child.id();
+
+        // Wrong name → the reuse guard refuses; the child is untouched.
+        assert!(
+            !backend
+                .kill_matching(pid, "definitely-not-the-sleeper")
+                .unwrap(),
+            "a name mismatch must not kill"
+        );
+        assert!(
+            backend.process_matches(pid, name).unwrap(),
+            "the guarded no-op left the child alive"
+        );
+
+        // Matching name → the signal is sent and the child dies.
+        assert!(
+            backend.kill_matching(pid, name).unwrap(),
+            "a matching kill dispatches the signal"
+        );
+        let _ = child.wait(); // reap it so the process table clears
+        assert!(
+            !backend.process_matches(pid, name).unwrap(),
+            "the process is gone after the kill"
+        );
+
+        // A pid nothing holds → already down, not an error.
+        assert!(!backend.kill_matching(u32::MAX - 1, name).unwrap());
     }
 }
 

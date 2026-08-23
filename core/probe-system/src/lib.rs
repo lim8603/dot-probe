@@ -123,4 +123,25 @@ pub trait SystemMonitorPort {
     /// # Errors
     /// Returns [`SystemError`] when the process table cannot be read at all.
     fn process_matches(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError>;
+
+    /// Force-kill the OS process `pid`, but **only if** its executable file name
+    /// still matches `exe_name` (B46-B) — the same pid-reuse guard as
+    /// [`process_matches`](Self::process_matches).
+    ///
+    /// This is the force-stop path for an [`Unresponsive`] managed process: its
+    /// handle was lost to an agent restart, so the only way to take it down is by
+    /// the persisted pid, and the name check is what keeps a stale (reused) pid
+    /// from making force-stop kill an unrelated process.
+    ///
+    /// Returns `Ok(true)` when a matching process was found and the kill signal
+    /// was sent; `Ok(false)` when no live process holds `pid`, or it is held by
+    /// something with a different name (a reused pid). In both `false` cases the
+    /// managed process is not running, so the caller treats it as "already down"
+    /// — never as licence to kill the wrong process.
+    ///
+    /// [`Unresponsive`]: process alive in the OS but not answering `Alive`.
+    ///
+    /// # Errors
+    /// Returns [`SystemError`] when the process table cannot be read at all.
+    fn kill_matching(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError>;
 }

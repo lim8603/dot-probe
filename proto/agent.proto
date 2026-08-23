@@ -260,6 +260,12 @@ enum ControlVerb {
   CONTROL_START = 1;
   CONTROL_STOP = 2;
   CONTROL_RESTART = 3;
+  // B46-B — force-kill by OS pid, **bypassing QuerySafety**. Opens only on an
+  // `Unresponsive` instance (process alive but not answering `Alive`), where the
+  // safety veto cannot be asked because there is no one answering. The lower axis
+  // gate that Stop/Restart honor does not run for this verb; the guard is on the
+  // caller (Solution: Developer tier + reject machine-bound instances).
+  CONTROL_FORCE_STOP = 4;
 }
 
 message ControlAck {

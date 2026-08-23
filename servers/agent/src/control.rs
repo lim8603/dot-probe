@@ -439,15 +439,17 @@ impl AgentControlService for AgentControl {
             Status::invalid_argument(format!("unknown control verb {}", command.verb))
         })?;
 
-        // 기동에는 안전 질의가 없다. 아직 아무것도 안 돌고 있으니 위험에 빠뜨릴
-        // 작업이 없고, 물어볼 상대도 (정의상) 아직 안 떠 있다.
         let intent = match verb {
             pb::ControlVerb::Unspecified => {
                 return Err(Status::invalid_argument(
-                    "verb is required — one of CONTROL_START, CONTROL_STOP, CONTROL_RESTART",
+                    "verb is required — one of CONTROL_START, CONTROL_STOP, CONTROL_RESTART, CONTROL_FORCE_STOP",
                 ));
             }
-            pb::ControlVerb::ControlStart => None,
+            // 둘 다 안전 질의를 건너뛴다 — 이유는 다르다. **기동**은 아직 아무것도
+            // 안 돌고 있어 위험에 빠뜨릴 작업도, 물을 상대도 없다. **강제 종료**(B46-B)
+            // 는 대상이 `Unresponsive` 라 물을 상대가 답하지 않는다 — 문은 부르는
+            // 쪽(Solution: developer 등급 + 개체 결속 거절)이 대신 지킨다.
+            pb::ControlVerb::ControlStart | pb::ControlVerb::ControlForceStop => None,
             pb::ControlVerb::ControlStop => Some(SafetyIntent::Stop),
             pb::ControlVerb::ControlRestart => Some(SafetyIntent::Restart),
         };
@@ -476,6 +478,7 @@ impl AgentControlService for AgentControl {
             pb::ControlVerb::ControlStart => self.supervisor.start(&package).await,
             pb::ControlVerb::ControlStop => self.supervisor.stop(&package).await,
             pb::ControlVerb::ControlRestart => self.supervisor.restart(&package).await,
+            pb::ControlVerb::ControlForceStop => self.supervisor.force_stop(&package).await,
             pb::ControlVerb::Unspecified => unreachable!("rejected above"),
         };
 

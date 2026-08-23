@@ -327,6 +327,118 @@ async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
     (robot_id, serial)
 }
 
+/// B46-B — 강제 종료는 **Developer 전용**이고 **개체 결속분을 지킨다**: 로봇·설비에
+/// 매인 프로세스는 관제-안전 질의 없이 강제로 죽일 수 없다. 비결속(호스트) 프로세스만
+/// 결속 게이트를 지나 agent 에 닿고 — 죽은 주소의 실패가 곧 *"게이트를 통과했다"* 의
+/// 증거다(`sw_update_install` 의 양성 대조와 같은 관용구).
+#[tokio::test]
+async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let dev = common::developer_token().await;
+    // 아무도 안 듣는 포트 — 붙기가 반드시 실패한다. 그 실패가 *"결속 게이트를
+    // 지나 connect 까지 왔다"* 를 증명한다.
+    let dead_addr = "127.0.0.1:59";
+
+    // ── 로봇에 결속된 설치본(그 로봇의 호스트 agent 를 겸한다) ──
+    let bound_artifact = seed_release(&fx, "1.0.0").await;
+    let (robot_id, _serial) = seed_robot(&fx).await;
+    let bound_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances
+            (artifact_id, host_name, host_address, host_kind, robot_instance_id, agent_id, state)
+         VALUES ($1, $2, $3, 'Robot', $4, $5, 'Unresponsive') RETURNING id",
+    )
+    .bind(bound_artifact)
+    .bind(name("robot-host"))
+    .bind(dead_addr)
+    .bind(robot_id)
+    .bind(name("agt"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed robot-bound host agent");
+
+    // Developer 지만 로봇에 매여 있다 → agent 에 닿기도 전에 거절된다.
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{bound_id}/force-stop"),
+        None,
+        common::Opts {
+            token: Some(&dev),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "body = {}", reply.body);
+    assert!(
+        reply.body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("bound to a robot"),
+        "거절이 안전 경계를 이름으로 밝혀야 한다: {}",
+        reply.body
+    );
+
+    // ── 개체에 매이지 않은 호스트 프로세스(server) — 죽은 agent 주소 ──
+    let free_artifact = seed_release(&fx, "2.0.0").await;
+    let free_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances
+            (artifact_id, host_name, host_address, host_kind, agent_id, state)
+         VALUES ($1, $2, $3, 'Server', $4, 'Unresponsive') RETURNING id",
+    )
+    .bind(free_artifact)
+    .bind(name("server-host"))
+    .bind(dead_addr)
+    .bind(name("agt"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed unbound host agent");
+
+    // Developer + 비결속 → 결속 게이트를 지나 agent 에 닿고, 죽은 주소가 실패시킨다.
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{free_id}/force-stop"),
+        None,
+        common::Opts {
+            token: Some(&dev),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "body = {}", reply.body);
+    assert!(
+        reply.body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("did not answer"),
+        "비결속 설치본은 connect 까지 닿는다(결속 게이트 통과): {}",
+        reply.body
+    );
+
+    // ── 게이트는 Developer 전용이다: Administrator 는 거절된다(사다리 맨 위 칸). ──
+    let admin = common::auth_token().await;
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-instances/{free_id}/force-stop"),
+        None,
+        common::Opts {
+            token: Some(&admin),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::FORBIDDEN,
+        "Administrator 는 강제 종료를 못 한다: {}",
+        reply.body
+    );
+}
+
 /// **결속이 붙으면 「어느 기계인가」에 답이 생긴다** (TASK-065 §결정 1).
 ///
 /// 목록이 시리얼을 실어 오는 것이 요점 — 사람이 고르는 것은 UUID 가 아니다.
