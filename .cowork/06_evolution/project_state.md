@@ -55,7 +55,9 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **현재: #168 (2026-08-23) — VDA5050 종결 + B20 프론트 관통(알람 탭 「활성」 필터) + 실 브라우저 e2e.** Master 「VDA5050 완료·B20 진행」.
+- **#168 (2026-08-23) — 실사용 발견 결함 4건 배치 수정 (Master 콘솔 직접 구동).** 라이브 스택을 Master 가 직접 눌러 발견 → 한 배치로.
+  **#2** 비상 로봇이 초록 「준비」 = ADR-054 D5 미강제 → **로봇 보고 반영**(conduit `from_pb_state` 가 알람에서 fault 유도, 클라/fleet 조작 아님) → 마커/칩/팝업 빨강(라이브 「오류·비상·현장 해제 필요」). **#4** 활성=1인데 심각=0 → **fleet 누적 카운터**(`FleetUpdate.alarm_counts`, 가동 이후 running total) 신설·클라 소비(라이브 활성1·심각1). **#4b** 경과시간 0:00 고정 → `AlarmManager` 같은 등급 재보고 시 raised_at 보존(라이브 0:30→0:43). **#1** 로그인 라벨 겹침(회귀 아님·Chrome 자동완성) → theme `:-webkit-autofill` 테마화. **#3** 「보류 N초」 테두리 겹침 → 불투명 칩. Master 정정: #2=로봇 보고 반영(fleet 유도 아님) · #4=fleet 누적(활성 분해 아님). 검증 probe-alarm 28·conduit 8·fleet 236·vitest 219·e2e 20·clippy/fmt 0·라이브 3서버+브라우저. 커밋 `e72860b`·`e236a4a`. 상세 = [세션로그 #168](../members/lim8603/workspace/session_logs/session_2026-08-23_002.md).
+- **#168 (2026-08-23) — VDA5050 종결 + B20 프론트 관통(알람 탭 「활성」 필터) + 실 브라우저 e2e.** Master 「VDA5050 완료·B20 진행」.
   **〔데이터층〕** #167 계약이 생성 타입에 전부 있었으나 프론트가 하나도 안 읽었다(`fleetSlice` alarms 미저장·KPI/타임라인은 일시적 이벤트 합성, 코드 주석이 이미 「이월 B20」). 배선: `AlarmLive` export · `FleetState.alarms` 전량교체 저장 · `selectActiveAlarms`·`alarmGradeRank`(Critical>Emergency) · `alarmGradeMark`(황=Caution/Warning·적=Danger/Emergency/Critical·None/누락=null, docs/hmi 색 SSOT·모드 축과 분리).
   **〔배치 = Master 결정, 시안 배치 변경〕** 디자인은 **별도 고정 카드**를 그렸으나(운영현황 머리 아래) 붙여 보니 **운영현황이 지저분**해졌고 Master 가 *"스트립이 이미 있는데 왜 따로"* 를 물었다 → **알람 탭 통계/필터를 넷으로**(활성·심각·경고·정보, 활성 앞) 늘리고 **「활성」이 상시 활성 집합**(`FleetUpdate.alarms`)을 든다. 스트립은 발생 알림 그대로(`stripMode` alarm/alarmMulti 기존). **표면 안 늘고 중복 방지.** 「활성」 목록 = 2줄 행(등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). **로스터 등급 tint 는 넣었다 원복**(같은 이유). 별도 카드·접힌 레일 배지·로스터 tint 미구현.
   **〔시안 라우팅〕** #167 B20 요청이 캔버스에 안 올라갔음을 발견 → 재동기화+요청 push → 디자인이 패널 시안 그림 → **구현 회신(배치 변경) 되돌려 씀**(2차 push). §🎨 「✅ 구현 반영」. KPI 스트립 좁힘 질문 회신 = 안 좁힌다(발생 알림 역할 그대로).
