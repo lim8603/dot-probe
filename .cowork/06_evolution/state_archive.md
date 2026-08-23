@@ -2798,3 +2798,53 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   검증 conduit **7**(gRPC 2+MQTT 3+mTLS 2)·port 33·fleet lib 190·fleet serve **233**(DB)·probe-tests 72(라이선스 tripwire green)·workspace `--no-run` green·clippy/fmt 0.
   **Master 질의**: "MQTT 서버 별도 운영?" → rumqttd 임베더블(Fleet 내장 가능·§D6 한계비용 0) · 배치(내장/별도/외부) 최종결정은 TASK-067 · 코드는 broker addr 만 바꾸면 됨.
   **→ Phase 2 코어 닫힘**(§D2 충실도 + I/O 스레드) — 남은 건 실기동(TASK-067). 상세 = [세션로그 #163](../members/lim8603/workspace/session_logs/session_2026-08-22_002.md) · [TASK-171 Phase 2(5)~(9)](../04_implementation/tasks/TASK-171.md).
+
+
+## #170 마무리 하베스트 이관분 (2026-08-23)
+
+> R1 — #170 마무리 시 project_state 현재 작업 스트림 최근 3세션(#170·#169·#168) 초과분(#167·#166·#165·#164) 원문 이관.
+
+- **#167 (2026-08-23) — 로봇 fault 축 B20 착수: 알람 계약 배선 백엔드 관통(ADR-054).** B20 은 실사 결과 **「배선 부재」** — `AlarmGrade`·`SafetyZone`·`core/probe-alarm`(AlarmManager ~40테스트)·`AlarmRaised/Cleared`·콘솔 알람 레인 다 있으나 로봇 fault 발행자 0.
+  **Master 결정(ADR-054)**: 전선 **둘 다**(`FleetUpdate.alarms` 전체집합 + `RobotLive.alarm_grade` 로봇별 최고등급) · 상세 **등급+복구성격**(`AlarmRecovery{Auto/Manual/None}`, SafetyZone 유도) · 첫 발행자 **conduit 로봇**.
+  **백엔드 6크레이트 관통**: probe-alarm(`Alarm.recovery`+`reconcile_source`) → 계약(`ReportedAlarm`+`RobotStateUpdated.alarms`, probe-robot 무의존) → Fleet(`AlarmManager` 보유·`begin_tick` reconcile→**AlarmRaised/AlarmCleared 발행**=첫 AlarmCleared 발행자·`FleetUpdate.alarms`+로스터 등급) → conduit(proto+어댑터+loopback `report_alarms`) → vda5050(빈 집합, conduit 정본) → `RobotFaultState` 1비트 유지.
+  **트레이서** `conduit_alarms`: 실 gRPC 로 래치 E-stop(Emergency·recovery=Manual) 보고→AlarmRaised·상시 1건·로스터 Emergency→클리어→AlarmCleared. 검증 probe-alarm 28·fleet 236·workspace default 그린·openapi 재생성·clippy/fmt 0. 커밋 2(feat+docs).
+  **다음 = 프론트 상시 활성 알람 패널 + 로스터 등급 tint** — 새 UI 표면이라 **시안 필요**(Master 대기). 상세 = [ADR-054](../03_design_artifacts/adrs/ADR-054_Robot_Alarm_Contract_Shape.md) · [설계노트](../03_design_artifacts/design_decisions_robot_alarm_axis.md) · [세션로그 #167](../members/lim8603/workspace/session_logs/session_2026-08-23_001.md).
+- **#166 (2026-08-23) — TASK-160 B46-B Done = 강제 종료 액션 관통.** B46-A(5번째 상태 「무응답」) 위에 강제 종료를 얹었다. Master 승인 = **새 `ControlVerb`**(별도 RPC 아님 — force-stop 의 다른 의미는 핸들러 분기·전용 엔드포인트·developer 게이트가 담고 전선은 verb 하나로 족).
+  **〔pid kill〕** 무응답 = 핸들 상실 재시작 생존자라 기존 `stop`(핸들 기반)으로 못 죽인다 → `SystemMonitorPort::kill_matching(pid, exe_name)`(**이름 일치 확인 후 `Process::kill`** — B46-A 재사용 가드 그대로: 물려받은 pid 의 새 주인을 안 죽인다). `Supervisor::force_stop`(persisted_pid → spawn_blocking OS kill → `Slot::Stopped`+clear_pid, **멱등**·NotOurs 가드).
+  **〔안전 우회〕** agent `control.rs` FORCE_STOP → `ask()`(QuerySafety) 우회(무응답이라 물을 상대가 답하지 않는다). 문은 **부르는 쪽**이 지킨다.
+  **〔문 = Solution〕** `POST /sw-instances/{id}/force-stop` = `require_force_stop`(developer 전용, 사다리 맨 위) + **개체 결속(robot/equipment) 설치본은 409 거절**(관제-안전 질의 선행 = TASK-064 ④; B46-B 는 호스트 레벨만). 비결속은 connect 도달(양성 대조).
+  **〔화면〕** 버튼 placeholder → 실 배선(무응답에서만 활성·결속분 툴팁 거절·**확인 다이얼로그**=되돌릴 수 없음). 로케일 ko/en/zh.
+  검증 probe-system **35**(실 OS 자식 spawn→kill→gone)·agent **81**·solution 107+**sw_instances 15**(결속거절·admin 403)+authz_sweep 2·vitest **214**·clippy/fmt/tsc/eslint 0. Docker AI 직접 기동 실 DB.
+  **〔실 hung 프로세스 브라우저 관통 실측 완료 — 이월 없음〕** `agent-serve`(managed=`hung-sw`→`ping -t`·peer_port=0) START→ping 기동·pid 영속 → **agent kill·재시작**(ping 생존·핸들 상실) → 원장 **무응답** 관측 → **브라우저 developer 로그인→「강제 종료」(무응답에서만 활성)→확인 다이얼로그→실행** → agent 로그 `force-stopped pid=10956 killed=true`·ping **실제 종료**·원장 `Unresponsive→Stopped`·pid 비워짐. verify-by-running 관통. 상세 = [세션로그 #166](../members/lim8603/workspace/session_logs/session_2026-08-23_001.md) · [TASK-160 §B46-B](../04_implementation/tasks/TASK-160.md).
+- **#165 (2026-08-22) — TASK-170 S3b + S3 + S5 → S0~S5 전부 Done · ADR-051 Accepted.** 한 세션에 durable 어댑터 + 미션 재구성 + 실 프로세스 재시작 복구 실증.
+  **〔S3 — 미션 재구성〕** Master 결정(#165) = **명시(계약 확장)**. S1/S2 는 바인딩만·Fleet 이 든 task 만 재구성했다. S3 는 로봇이 든 실행 진실을 싣는다 — `RobotStateUpdated`+conduit
+  `RobotState` 에 `executing_mission`+`completed_tasks` 추가(`executing_mission` 은 전선엔 있었으나 `from_pb_state` 가 버렸다), `reconcile_mission_progress` 가 끝낸 태스크 `Completed`
+  강제(후속 배차)·실행 태스크 `InProgress` 핀(재배차 안 함). **명시 목록이 fan-in 을 산다**(실행 태스크만으론 어느 병렬 leg 끝났는지 못 말함). 전방향·갭필. VDA5050 은 둘 다 못 실음(→ 손실 채널=FleetPersist). 검증 = fan-in 코어 유닛 + **conduit 실 gRPC 왕복**.
+  **〔S5 — 실 프로세스 재시작 복구〕** order-sim(밀집 스케줄) → **실 gRPC** → Fleet admit → 인플라이트 → **Fleet kill(mid-flight) → 재시작(동일 store)** → 배너 **"restored 12 orders, 12 missions"**(Fleet #1 = restored 0).
+  2프로세스·plaintext·**도커/Solution 불요**(order-sim DB 불요·Fleet Redis 옵션). `run-local-stack.ps1` += `FLEET_PERSIST_PATH`(출하 스택도 영속). ⚠ 전 mTLS+도커 3서버 드릴 실행·live 로봇 이어받기 루프는 선택 확장(TASK-067 환경/S3 tracer 커버).
+  검증 fleet lib **191**·serve **236**·conduit **7**·conduit_recovery **2**·clippy/fmt 0. 커밋 3(S3b·S3·S5+docs).
+  **〔S3b — durable 어댑터〕** Master 결정 = SQLite. ADR-051 잔여 3중 B2·TASK-067 에 안 막히는 슬라이스.
+  **인메모리 스텁만 있던 `PersistPort` 뒤에 실 재시작을 견디는 store 배선.** Master AskUserQuestion = **SQLite**(파일 JSON·Redis 대비). `SqlitePersist`(`persist-sqlite`
+  feature·`serve` 가 활성화·rusqlite `bundled`·`probe-maintenance-sqlite` 선례) = 스냅샷 전체를 **단일-행 테이블 JSON blob**(정규화 안 함: fleet 은 통째로 원자
+  재적재하고 슬라이스 질의 안 함)·**WAL 모드**(반쯤 쓰인 스냅샷 안 읽힘=크래시 일관성). **fleet lib 순수성 유지** — rusqlite optional+feature-gate 라 기본 lib 은 DB 의존 0
+  으로 빌드(어댑터는 서버 크레이트 안 feature-gate: `PersistPort` 가 `ports/` 아닌 fleet 서버 안이라 별도 크레이트는 역의존 = 회피). 직렬화 배선 = `OrderRecord`+`FleetPersistSnapshot`
+  serde 파생(`Order`·`Mission`·모든 id 는 이미 serde)·`#[serde(default)]` 하위호환. serve 배선 = `FleetRuntime::set_persistence`/`restore` pass-through +
+  `wire_persistence`(`FLEET_PERSIST_PATH` 있으면 `FleetPersist`+`SqlitePersist`, 없으면 기본 `UpstreamResubmit` stateless) 를 order intake 전에 호출. **실 바이너리 실행 검증**
+  (verify-by-running): fleet-serve #1 store 생성 → #2 동일 파일 재개 → 배너 왕복 · 무경로 = stateless 배너. clippy `too_many_lines` → `wire_stub_robots` 추출(#164 `wire_conduit_robots` 선례).
+  ⚠ **실 오더 왕복 복구**(process #1 오더 접수 → kill → #2 restored>0)는 gRPC+certs = **S5/TASK-067 게이트**. 검증 persist tracer 2·fleet lib **190**(DB 의존 0)·serve **235**(+2)·clippy/fmt 0.
+  상세 = [ADR-051 §S3b](../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) · [TASK-170 S3b](../04_implementation/tasks/TASK-170.md) · [세션로그 #165](../members/lim8603/workspace/session_logs/session_2026-08-22_004.md).
+- **#164 (2026-08-22) — TASK-067 슬라이스 A + B (Master 결정 A→B, 한 세션).** conduit Phase 2 코어(#163) 마감 후 유일 잔여.
+  **〔슬라이스 B (ADR-053) — conduit MQTT 로봇 실배선〕** Master 결정: 브로커 배치 = **Fleet 내장(rumqttd)**. `rumqttd`+`probe-fleet-interface-conduit` 를 fleet `serve` 정규 dep 승격(그동안 dev-dep)
+  → `start_conduit_broker`(임베디드 rumqttd 전용 스레드)+`wire_conduit_robots`(`CONDUIT_MQTT_ROBOTS` 각각 `MqttConduitAdapter`→`RobotSession` 등록, StubAdapter seam) + `FLEET_STUB_ROBOTS`(0=순수 conduit).
+  **신규 `conduit-robot` bin** = 실 아웃오브프로세스 로봇(`MqttConduitRobot`). **실증**: 로봇→(임베디드 브로커)→fleet **작업 할당 왕복**(cmd/ack/state 3토픽·mission fidelity 전달) · **Fleet 재시작 → 동일 결과**
+  (로봇 상시 기동·Fleet#1 할당→Fleet 만 재시작→로봇 재연결→Fleet#2 재-할당). 어댑터/로봇 보강 4: 초기 idle 보고(fleet 는 들어본 로봇만 스케줄=교착 해소)·상태 retain=true·**끈질긴 (재)연결**(ConnAck 재구독·재announce)·`at_pose`.
+  최소 로봇은 재연결 시 idle 재announce(구동 로봇 mid-task 복구=**TASK-170** Fleet 영속). ⚠ **Master 어휘 정정**: "배차"❌→**작업 할당**(로봇 관리이지 車 할당 아님, 메모리 `avoid-baecha-use-task-assignment`). 검증 conduit 7·clippy/fmt 0.
+  상세 = [ADR-053](../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md) · [TASK-067 §슬라이스 B](../04_implementation/tasks/TASK-067.md).
+  **〔슬라이스 A — 기존 3서버 실기동 왕복 (Master 결정 A)〕**
+  Fleet+Solution+order-sim 3개 **출하 바이너리**를 실 OS 프로세스로 mTLS+실DB 기동 → 주문이 **order-sim(클라 인증서)→mTLS gRPC→Fleet admit→미션→스텁 로봇→`OrderCompleted`**
+  로 왕복(Fleet Redis 스트림 `probe:fleet:events` 로 생애주기 실증). `publish OSIM-*` 는 `body.success` 일 때만 = mTLS 핸드셰이크+admit 성립. **오케스트레이션 산출물** =
+  `deploy/run-local-stack.ps1`(preflight→빌드→OTA키/JWT(gitignored)→3프로세스 순차→크립·`-Plaintext`/`-NoBuild`/`-Stop`) — 스크립트로 재실행해 launch→왕복→stop 전 주기 검증.
+  **실기동 발견 2건**: **F1** Windows ephemeral 포트 충돌(재현 — probe 51061/51071/51081/51091 이 49152–65535 안, 아웃바운드가 source 포트로 훔쳐 `WSAEADDRINUSE`;
+  완화=order-sim 41071~; 후속=서비스 포트 전역 이전 Master 결정) · **F2** Solution agent/fleet-signal 표면 `PROBE_TLS_CLIENT_CA` 미설정으로 mTLS 미강제(경화 후속).
+  **TASK-067 문서 신설**(그동안 이월 라우팅만). 잔여 = 슬라이스 B(conduit MQTT 로봇 fleet-serve 배선 + 브로커 배치 ADR) · Solution-주도 SyncSimulation 경로 · 경화 F1/F2.
+  상세 = [세션로그 #164](../members/lim8603/workspace/session_logs/session_2026-08-22_003.md) · [TASK-067](../04_implementation/tasks/TASK-067.md) · [deploy/README §Local 3-process stack](../../deploy/README.md).
