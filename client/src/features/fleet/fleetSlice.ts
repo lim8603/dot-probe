@@ -124,6 +124,27 @@ const initialRewind: RewindState = {
   error: null,
 };
 
+/** 오늘 목록 「더 보기」 상태 (ADR-056 S2b) — 서버 `/timeline/list` 페이지 누적. */
+export interface OpsMoreState {
+  /** `timeline` 뒤(더 오래된 오늘 이벤트) — 서버 페이지에서 당겨 얹은 것. */
+  older: FleetEvent[];
+  /** 다음(더 오래된) 페이지 커서. `null` = 아직 첫 페이지 전 또는 소진. */
+  nextCursor: number | null;
+  /** 첫 페이지를 받았는가(접속 후 1회). */
+  initialized: boolean;
+  /** 더 당길 게 없다(마지막 페이지 도달). */
+  exhausted: boolean;
+  loading: boolean;
+}
+
+const initialOpsMore: OpsMoreState = {
+  older: [],
+  nextCursor: null,
+  initialized: false,
+  exhausted: false,
+  loading: false,
+};
+
 /** 되감기 진입 시 우단에서 물러서는 폭 — "방금 그 장면"이 진입 동기다(시안). */
 const REWIND_ENTRY_BACK_MS = 6_000;
 
@@ -173,6 +194,13 @@ export interface FleetState {
    * 미구성(503) → 패널이 200-cap 파생으로 폴백한다.
    */
   opsCounts: OpsSeverityCounts | null;
+  /**
+   * 오늘 목록의 서버 페이지드 **더 보기** 누적 (ADR-056 S2b, TASK-172). 라이브
+   * `timeline`(최근 200-cap)보다 더 뒤(오늘 자정까지)를 `/timeline/list` 로 당겨
+   * 얹은 것 — 패널 피드는 `timeline` + 이 older 를 dedup 병합해 세운다. 다 당기면
+   * 카운트=목록이 완전히 일치한다. 라이브·되감기 무관하게 오늘 창 한정.
+   */
+  opsMore: OpsMoreState;
   /** Live Rewind (ADR-003, B11 슬라이스 2). */
   rewind: RewindState;
   /** 선택된 필터 칩. */
@@ -209,6 +237,7 @@ const initialState: FleetState = {
   chargers: [],
   alarms: [],
   opsCounts: null,
+  opsMore: initialOpsMore,
   rewind: initialRewind,
   unreadAlarms: 0,
   feedFilter: 'all',
@@ -412,6 +441,43 @@ const fleetSlice = createSlice({
       state.opsCounts = action.payload;
     },
 
+    /** 「더 보기」 누적을 비운다 (접속·날짜 전환 시). */
+    opsMoreReset(state) {
+      state.opsMore = { ...initialOpsMore };
+    },
+
+    /** 「더 보기」 요청 시작 — 버튼이 중복 요청을 막는다. */
+    opsMoreLoading(state) {
+      state.opsMore.loading = true;
+    },
+
+    /**
+     * 서버 오늘 목록 한 페이지 도착 (ADR-056 S2b). 더 오래된 이벤트를 `older` 에
+     * 덧대며 dedup(라이브 `timeline`·기존 `older` 와 겹치는 경계 제거)하고 내림차순
+     * 유지. `next_cursor` 가 없으면 오늘 목록을 다 당긴 것(카운트=목록 일치).
+     */
+    opsMorePageLoaded(
+      state,
+      action: PayloadAction<{ rows: FleetEvent[]; nextCursor: number | null }>,
+    ) {
+      const { rows, nextCursor } = action.payload;
+      const seen = new Set(state.timeline.map(timelineKey));
+      state.opsMore.older.forEach((e) => seen.add(timelineKey(e)));
+      const fresh = rows.filter((e) => !seen.has(timelineKey(e)));
+      const merged = state.opsMore.older.concat(fresh);
+      merged.sort((a, b) => b.sim_time_ms - a.sim_time_ms);
+      state.opsMore.older = merged;
+      state.opsMore.nextCursor = nextCursor;
+      state.opsMore.initialized = true;
+      state.opsMore.exhausted = nextCursor === null;
+      state.opsMore.loading = false;
+    },
+
+    /** 「더 보기」 실패/미구성 — 로딩만 내리고 버튼은 그대로(재시도 가능). */
+    opsMoreFailed(state) {
+      state.opsMore.loading = false;
+    },
+
     robotSelected(state, action: PayloadAction<string | null>) {
       state.selectedRobotId = action.payload;
     },
@@ -525,6 +591,10 @@ export const {
   timelineCleared,
   timelineSeeded,
   opsCountsLoaded,
+  opsMoreReset,
+  opsMoreLoading,
+  opsMorePageLoaded,
+  opsMoreFailed,
   robotSelected,
   rewindLoadStarted,
   rewindEntered,

@@ -223,6 +223,54 @@ test('관제 뷰 — 심각/경고/정보는 서버 오늘 집계에서 온다 (
   await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('2');
 });
 
+test('관제 뷰 — 「더 보기」가 오늘 이전 기록을 서버에서 당겨 얹는다 (ADR-056 S2b)', async ({ page }) => {
+  const row = (detail: string, sim: number) => ({
+    id: sim,
+    wall_ms: sim,
+    sim_ms: sim,
+    kind: 'AlarmRaised',
+    category: 'Alarm',
+    grade: 'Warning',
+    robot_id: null,
+    detail,
+  });
+  await page.route('**/timeline/list**', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    // 첫 페이지(접속 시 자동) → 커서를 남긴다. 둘째 페이지(더 보기) → 소진.
+    const body = cursor
+      ? { window_from_ms: 0, window_to_ms: 1, rows: [row('OLDER page two', 1000)], next_cursor: null }
+      : { window_from_ms: 0, window_to_ms: 1, rows: [row('OLDER page one', 3000)], next_cursor: 55 };
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+  await mockFleetSocket(page, frame({ events: [] })); // no live events — feed is server-only
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  // 접속 시 첫 페이지가 자동으로 얹힌다.
+  await expect(opsPanel.getByText('OLDER page one')).toBeVisible();
+  // 「더 보기」로 이전 기록을 잇는다 → 둘째 페이지가 붙고 버튼은 사라진다(소진).
+  const more = opsPanel.locator('[data-ops-load-more]');
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(opsPanel.getByText('OLDER page two')).toBeVisible();
+  await expect(more).toHaveCount(0);
+});
+
 test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 준다 (B20·ADR-054)', async ({ page }) => {
   await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
   await page.goto('/fleet');

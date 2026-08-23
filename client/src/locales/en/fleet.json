@@ -121,7 +121,9 @@
     "markAllRead": "Mark all read",
     "more": "More",
     "exportVisible": "Export visible rows",
-    "clearFeed": "Clear feed"
+    "clearFeed": "Clear feed",
+    "loadMore": "Load earlier events",
+    "loadingMore": "Loading…"
   },
   "battery": "Battery",
   "empty": {

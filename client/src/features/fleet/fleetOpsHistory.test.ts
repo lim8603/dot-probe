@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { foldSeverityCounts, timelineBaseFrom } from './fleetOpsHistory';
-import type { TimelineSummary } from './fleetTypes';
+import { foldSeverityCounts, opsRowToEvent, timelineBaseFrom } from './fleetOpsHistory';
+import type { TimelineRow, TimelineSummary } from './fleetTypes';
 
 describe('fleetOpsHistory — foldSeverityCounts', () => {
   const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
@@ -37,5 +37,24 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
   it('derives the fleet HTTP base from the ws url (siblings of /rewind)', () => {
     expect(timelineBaseFrom('ws://host:8081/ws')).toBe('http://host:8081');
     expect(timelineBaseFrom('wss://host/ws')).toBe('https://host');
+  });
+
+  it('opsRowToEvent maps a server row to a FleetEvent for the panel feed (S2b)', () => {
+    const row: TimelineRow = {
+      id: 9,
+      wall_ms: 1000,
+      sim_ms: 4200,
+      kind: 'AlarmRaised',
+      category: 'Alarm',
+      grade: 'Critical',
+      robot_id: 'R-7',
+      detail: 'e-stop',
+    };
+    const e = opsRowToEvent(row);
+    expect(e.sim_time_ms).toBe(4200);
+    expect(e.category).toBe('Alarm');
+    expect(e.severity).toBe('Critical');
+    expect(e.robot_id).toBe('R-7');
+    expect(e.detail).toBe('e-stop');
   });
 });

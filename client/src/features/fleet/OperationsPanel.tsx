@@ -118,6 +118,13 @@ export interface OperationsPanelProps {
    * 폴백. `active`(상시 집합)는 이 값과 무관하게 늘 라이브다.
    */
   severityCounts?: OpsSeverityCounts | null;
+  /**
+   * 오늘 목록 「더 보기」 (ADR-056 S2b) — 서버에서 더 오래된 오늘 이벤트를 당긴다.
+   * `undefined`(되감기 등)면 버튼을 숨긴다. `moreAvailable` 이 false 면 다 당긴 것.
+   */
+  onLoadMore?: () => void;
+  moreAvailable?: boolean;
+  moreLoading?: boolean;
   /** 표시 시점(sim ms) — 활성 알람의 경과 시간 계산(라이브=최신, 되감기=재생 시각). */
   nowMs: number | null;
   unreadAlarms: number;
@@ -167,6 +174,9 @@ export default function OperationsPanel({
   orders,
   activeAlarms,
   severityCounts = null,
+  onLoadMore,
+  moreAvailable = false,
+  moreLoading = false,
   nowMs,
   unreadAlarms,
   selectedRobotId,
@@ -542,7 +552,24 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
           />
         ) : (
-          <Timeline events={events} robotName={robotName} timeOf={timeOf} />
+          <>
+            <Timeline events={events} robotName={robotName} timeOf={timeOf} />
+            {/* 오늘 목록 「더 보기」 (ADR-056 S2b) — 서버에서 더 오래된 오늘
+                이벤트를 당긴다. 다 당기면 사라지고, 그때 카운트=목록이 맞는다. */}
+            {onLoadMore && moreAvailable && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={onLoadMore}
+                  disabled={moreLoading}
+                  data-ops-load-more
+                >
+                  {moreLoading ? t('control.loadingMore') : t('control.loadMore')}
+                </Button>
+              </Box>
+            )}
+          </>
         )}
       </Box>
 

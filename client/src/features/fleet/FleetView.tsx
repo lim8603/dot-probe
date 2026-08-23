@@ -46,6 +46,10 @@ import {
   timelineCleared,
   timelineSeeded,
   opsCountsLoaded,
+  opsMoreReset,
+  opsMoreLoading,
+  opsMorePageLoaded,
+  opsMoreFailed,
   TIMELINE_LIMIT,
   type FeedFilter,
   type RewindSpeed,
@@ -67,7 +71,9 @@ import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import {
   timelineBaseFrom,
   fetchTimelineSummary,
+  fetchTimelineList,
   foldSeverityCounts,
+  opsRowToEvent,
 } from './fleetOpsHistory';
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
@@ -104,6 +110,7 @@ export default function FleetView() {
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
   const liveAlarms = useAppSelector((s) => s.fleet.alarms);
   const opsCounts = useAppSelector((s) => s.fleet.opsCounts);
+  const opsMore = useAppSelector((s) => s.fleet.opsMore);
   const rewind = useAppSelector((s) => s.fleet.rewind);
   // 되감기 중 표시 원천 — null 이면 라이브(팬아웃 그대로).
   const frame = useAppSelector(rewindFrame);
@@ -231,8 +238,15 @@ export default function FleetView() {
   const displayTimeline = useMemo(
     // 라이브와 같은 상한 — 되감기 창은 이벤트가 수백 건이라 전부 DOM 에 세우면
     // 피드가 통째로 무거워진다(표시는 최근분, 시간축 앵커는 타임라인 바가 담당).
-    () => (rewindPast ? [...rewindPast.slice(-TIMELINE_LIMIT)].reverse() : timeline),
-    [rewindPast, timeline],
+    // 라이브에서는 「더 보기」로 당긴 오늘 older 를 뒤에 잇는다(ADR-056 S2b) —
+    // 최신순 유지, 다 당기면 카운트=목록 일치.
+    () =>
+      rewindPast
+        ? [...rewindPast.slice(-TIMELINE_LIMIT)].reverse()
+        : opsMore.older.length === 0
+          ? timeline
+          : [...timeline, ...opsMore.older].sort((a, b) => b.sim_time_ms - a.sim_time_ms),
+    [rewindPast, timeline, opsMore.older],
   );
   const hiddenAhead = rewindPast ? rewind.events.length - rewindPast.length : 0;
 
@@ -320,6 +334,48 @@ export default function FleetView() {
     if (unreadAlarms > prevUnreadRef.current) refreshOpsCounts();
     prevUnreadRef.current = unreadAlarms;
   }, [unreadAlarms, refreshOpsCounts]);
+
+  // 오늘 목록 「더 보기」 (ADR-056 S2b) — `timeline`(최근) 뒤 오늘 이벤트를 서버에서
+  // 페이지로 당겨 얹는다. `nextCursor` 를 ref 로 들어(효과 재생성 없이) 다음 페이지를
+  // 잇고, 다 당기면 `exhausted`. 카운트=목록은 다 당긴 시점에 완전히 맞는다.
+  const opsCursorRef = useRef<number | null>(null);
+  useEffect(() => {
+    opsCursorRef.current = opsMore.nextCursor;
+  }, [opsMore.nextCursor]);
+  const loadMoreOps = useCallback(() => {
+    const token = currentAuthToken();
+    if (!token) return;
+    dispatch(opsMoreLoading());
+    fetchTimelineList(opsBase, token, {
+      cursor: opsCursorRef.current ?? undefined,
+      limit: 100,
+    })
+      .then((page) =>
+        dispatch(
+          opsMorePageLoaded({
+            rows: page.rows.map(opsRowToEvent),
+            nextCursor: page.next_cursor ?? null,
+          }),
+        ),
+      )
+      .catch(() => dispatch(opsMoreFailed()));
+  }, [opsBase, dispatch]);
+  // 접속 시 누적을 비우고 첫 페이지를 1회 당긴다(커서 확보 + 최근과 서버의 틈 메움).
+  useEffect(() => {
+    if (!live) {
+      dispatch(opsMoreReset());
+    }
+  }, [live, dispatch]);
+  const opsInitRef = useRef(false);
+  useEffect(() => {
+    if (!live) {
+      opsInitRef.current = false;
+      return;
+    }
+    if (opsInitRef.current) return;
+    opsInitRef.current = true;
+    loadMoreOps();
+  }, [live, loadMoreOps]);
 
   /**
    * 진입 = manifest 한 장 (ADR-042 ③ — "재생 전에 전체를 받는" 경로는 이제
@@ -767,6 +823,9 @@ export default function FleetView() {
             nowMs={stripNowMs}
             unreadAlarms={unreadAlarms}
             severityCounts={frame ? null : opsCounts}
+            onLoadMore={frame ? undefined : loadMoreOps}
+            moreAvailable={!frame && !opsMore.exhausted}
+            moreLoading={opsMore.loading}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}

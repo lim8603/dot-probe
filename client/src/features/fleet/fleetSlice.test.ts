@@ -31,6 +31,8 @@ import reducer, {
   timelineCleared,
   timelineSeeded,
   opsCountsLoaded,
+  opsMorePageLoaded,
+  opsMoreReset,
   TIMELINE_LIMIT,
   TRAIL_LIMIT,
   type FleetState,
@@ -300,6 +302,42 @@ describe('fleet slice — 통합 타임라인', () => {
     expect(state.opsCounts).toEqual({ critical: 2, warning: 1, info: 0 });
     state = reducer(state, opsCountsLoaded(null));
     expect(state.opsCounts).toBeNull();
+  });
+
+  // #169 S2b — 「더 보기」 서버 페이지 누적.
+  it('opsMorePageLoaded 는 older 를 최신순으로 덧대고 커서·소진을 싣는다', () => {
+    let state = reducer(
+      initialState(),
+      opsMorePageLoaded({
+        rows: [event('A', 'Alarm', 3000), event('B', 'Alarm', 1000)],
+        nextCursor: 42,
+      }),
+    );
+    expect(state.opsMore.older.map((e) => e.kind)).toEqual(['A', 'B']);
+    expect(state.opsMore.nextCursor).toBe(42);
+    expect(state.opsMore.exhausted).toBe(false);
+    // 다음 페이지(더 오래된) + 마지막이면 소진.
+    state = reducer(state, opsMorePageLoaded({ rows: [event('C', 'Alarm', 500)], nextCursor: null }));
+    expect(state.opsMore.older.map((e) => e.kind)).toEqual(['A', 'B', 'C']);
+    expect(state.opsMore.exhausted).toBe(true);
+  });
+
+  it('opsMorePageLoaded 는 라이브 timeline 과 겹치는 경계 이벤트를 dedup 한다', () => {
+    // timeline 에 이미 있는 이벤트(2000)는 서버 페이지에서 빠진다.
+    let state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0, 2000)));
+    state = reducer(state, timelineSeeded([event('Dup', 'Alarm', 2000)]));
+    state = reducer(
+      state,
+      opsMorePageLoaded({ rows: [event('Dup', 'Alarm', 2000), event('Older', 'Robot', 1000)], nextCursor: null }),
+    );
+    expect(state.opsMore.older.map((e) => e.kind)).toEqual(['Older']);
+  });
+
+  it('opsMoreReset 는 누적을 비운다', () => {
+    let state = reducer(initialState(), opsMorePageLoaded({ rows: [event('A', 'Alarm', 1)], nextCursor: 5 }));
+    state = reducer(state, opsMoreReset());
+    expect(state.opsMore.older).toEqual([]);
+    expect(state.opsMore.nextCursor).toBeNull();
   });
 
   it('시드도 상한을 넘지 않는다', () => {

@@ -1,4 +1,4 @@
-import type { TimelineList, TimelineSummary } from './fleetTypes';
+import type { FleetEvent, TimelineList, TimelineRow, TimelineSummary } from './fleetTypes';
 
 /**
  * 운영현황 하루 이력 조회 (ADR-056, TASK-172) — 심각/경고/정보 카운트와 목록의
@@ -57,6 +57,25 @@ export async function fetchTimelineList(
     throw new Error(`timeline:${response.status}`);
   }
   return (await response.json()) as TimelineList;
+}
+
+/**
+ * 서버 목록 행(`TimelineRow`)을 패널 렌더가 쓰는 `FleetEvent` 로 옮긴다 (S2b) —
+ * 「더 보기」로 당긴 오늘 이벤트를 라이브 `timeline` 과 같은 모양으로 병합하기
+ * 위해서다. `sim_ms` 를 정렬·시간 표시 키로 쓴다(같은 run 안에서 유효; 서버
+ * 재시작 교차 run 의 벽시계 정밀도는 후속). 마커·재생과 무관한 목록 전용.
+ */
+export function opsRowToEvent(row: TimelineRow): FleetEvent {
+  return {
+    sim_time_ms: row.sim_ms,
+    kind: row.kind,
+    category: row.category as FleetEvent['category'],
+    robot_id: row.robot_id,
+    mission_id: null,
+    order_id: null,
+    severity: row.grade,
+    detail: row.detail,
+  } as FleetEvent;
 }
 
 /** 심각/경고/정보 3단계로 접은 오늘 알람 카운트 — 칩이 그대로 쓴다. */

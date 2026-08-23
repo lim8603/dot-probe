@@ -121,7 +121,9 @@
     "markAllRead": "全部已读",
     "more": "更多",
     "exportVisible": "导出可见范围",
-    "clearFeed": "清空动态"
+    "clearFeed": "清空动态",
+    "loadMore": "查看更早记录",
+    "loadingMore": "加载中…"
   },
   "battery": "电量",
   "empty": {

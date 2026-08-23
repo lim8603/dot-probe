@@ -121,7 +121,9 @@
     "markAllRead": "모두 읽음",
     "more": "더 보기",
     "exportVisible": "보이는 범위 내보내기",
-    "clearFeed": "피드 비우기"
+    "clearFeed": "피드 비우기",
+    "loadMore": "이전 기록 더 보기",
+    "loadingMore": "불러오는 중…"
   },
   "battery": "배터리",
   "empty": {
