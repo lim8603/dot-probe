@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0·S1 Done (#169). 다음 = S2 클라 배선** |
+| 상태 | **S0·S1·S2a Done (#169). 다음 = S2b 목록 페이징(더 보기)** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -45,9 +45,13 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
   (페이지드·newest-first·id 커서). 달력일 경계 = `chrono::Local` 로컬 자정(서버 TZ). WsState `timeline_db`·bearer
   게이트·503·spawn_blocking 읽기 연결·openapi+client 재생성. **실 소켓 통합 테스트 3**(401·503·오늘 카운트·페이징).
   검증 fleet serve **241**+통합·clippy/fmt 0. 커밋(feat S1b).
-- **S2 — 클라 배선.** 심각/경고/정보 카운트를 집계에서 소비(현 200-cap 파생 대체) · count 열면 같은
-  원천 페이지드 목록 · 라이브 스트림은 **오늘 창 안에서 증분**(정합) · 200-cap = "최근" 렌더 버퍼로
-  축소, "더 보기"가 서버로 페이지. 활성 필터는 그대로.
+- **S2 — 클라 배선.**
+  **S2a ✅ Done (#169) — 카운트.** 심각/경고/정보를 `/timeline/summary`(오늘)에서 소비 — `fleetOpsHistory.ts`
+  (`timelineBaseFrom`·`fetchTimelineSummary`·`foldSeverityCounts`=severityOf 동일 규칙)·`opsCounts` 상태+`opsCountsLoaded`
+  리듀서·FleetView 훅(접속 1회+15s 주기+알람 시 즉시·503/되감기=null 폴백)·OperationsPanel 소비(없으면 200-cap 파생).
+  활성은 그대로. 검증 vitest 227·**fleet-monitor e2e 22/22**(서버 심각 7 이 라이브 파생 1 을 이김·실 스택 브라우저)·tsc/eslint 0.
+  **S2b — 목록 페이징(더 보기).** count 열면 `/timeline/list` 로 오늘 이벤트 페이지(newest-first·id 커서)·라이브
+  증분 병합. 그때 카운트=목록 완전 일치. (S2a 까지는 클릭 목록이 최근 200-cap 버퍼를 심각도로 거른다.)
 - **S3 — 보존·프루닝.** 녹화 mcap 보존 기간(달력일 30일 기본)과 한 축 — 오래된 세그먼트 정리.
 - **S4 — 설정 페이지.** 보존 기간/경계 조절 UI.
 
