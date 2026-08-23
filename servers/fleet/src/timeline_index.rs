@@ -14,9 +14,15 @@
 //! blob. It reuses that module's rusqlite idioms (bundled `SQLite`, WAL, the
 //! `persist-sqlite` gate) but nothing of its shape.
 
-/// How long rows are kept before the writer prunes them (ADR-056 D4). Thirty
-/// days by default (Master #169); made configurable in S3.
-pub const RETENTION_MS_DEFAULT: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Default retention in days (ADR-056 D4, Master #169) — the single source the
+/// `fleet-serve` binary derives its `OPS_HISTORY_RETENTION_DAYS` fallback from.
+pub const RETENTION_DAYS_DEFAULT: u64 = 30;
+
+/// How long rows are kept before the writer prunes them (ADR-056 D4), in ms.
+/// Thirty days by default; overridable per deployment via the binary's
+/// `OPS_HISTORY_RETENTION_DAYS` env knob (S1) — a separate axis from the mcap
+/// rewind window (`REWIND_RETENTION_HOURS`, 24 h), see the writer note below.
+pub const RETENTION_MS_DEFAULT: u64 = RETENTION_DAYS_DEFAULT * 24 * 60 * 60 * 1000;
 
 /// One indexed event — a domain event flattened to just what the ops timeline
 /// queries need (ADR-056 D1). Built at the tick loop from a [`FleetEvent`] plus
@@ -308,25 +314,46 @@ pub use store::TimelineIndex;
 // Mirrors the recorder's write side (recorder.rs): a dedicated OS thread fed by
 // a bounded channel, so the tick loop only ever `try_send`s and recording never
 // stalls control (ADR-056 D1). Insert is synchronous SQLite, hence its own
-// thread. The thread prunes opportunistically (every ~hour of wall time) so the
-// table stays bounded without a separate scheduler (retention config = S3).
+// thread.
+//
+// Retention (ADR-056 D4, S3): the thread prunes on a **real wall clock**, not
+// the event stream. It prunes once at startup and then at most once an hour of
+// real time — driven by a `recv_timeout` wake so a quiet fleet (no events for
+// hours) still drops rows past retention. Keying the cutoff off incoming batches
+// (as the first cut did) would stall pruning whenever the fleet went idle and
+// tie the "now" to the newest observed event rather than the actual clock.
+//
+// The ops-history window (30 days by default) is a **separate axis** from the
+// mcap rewind recording's retention (`REWIND_RETENTION_HOURS`, 24 h by default):
+// mcap holds frame-seekable replay for scrubbing recent time, this index holds
+// event rows for the daily counts/list — different purpose, different span. They
+// are operated as one retention concern (surfaced together in the S4 settings
+// page) but are not one value; the index deliberately outlives the mcap frames
+// so "today" (and up to 30 days) stays queryable long after the replay window
+// rolls off (ADR-056 D4, Master #170).
 
 /// Channel depth between the tick loop and the index thread — one minute of
 /// ticks at 5 Hz, matching the recorder.
 #[cfg(feature = "serve")]
 const INDEX_BUFFER: usize = 256;
 
-/// Prune at most this often (wall ms) — an hour. Cheap and keeps the table from
-/// carrying more than a prune interval past retention.
+/// Prune at most this often (real wall ms) — an hour. Cheap, and bounds how far
+/// past retention the table can carry before the next sweep.
 #[cfg(feature = "serve")]
 const PRUNE_INTERVAL_MS: u64 = 60 * 60 * 1000;
+
+/// How long the writer waits for a batch before waking to re-check the prune
+/// clock (idle-safe pruning, S3). Ten minutes: short enough that a quiet fleet
+/// prunes close to the hourly interval, long enough to be a negligible wakeup.
+#[cfg(feature = "serve")]
+const PRUNE_WAKE: std::time::Duration = std::time::Duration::from_mins(10);
 
 /// Handle the tick loop records ops-events through — a bounded, non-blocking
 /// send (the loop must never block on the index).
 #[cfg(feature = "serve")]
 #[derive(Clone)]
 pub struct IndexHandle {
-    tx: tokio::sync::mpsc::Sender<Vec<IndexRow>>,
+    tx: std::sync::mpsc::SyncSender<Vec<IndexRow>>,
 }
 
 #[cfg(feature = "serve")]
@@ -340,8 +367,17 @@ impl IndexHandle {
     }
 }
 
+/// Unix epoch ms — the same reading the tick loop stamps frames with.
+#[cfg(feature = "serve")]
+fn wall_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Open the index at `path` and spawn its writer thread; returns a handle for the
 /// tick loop. `retention_ms` bounds how far back rows are kept (ADR-056 D4).
+/// Prunes at startup and hourly thereafter on the real clock (S3).
 ///
 /// # Errors
 /// Returns the `rusqlite` error if the database cannot be opened or the writer
@@ -351,32 +387,206 @@ pub fn spawn(
     path: impl AsRef<std::path::Path>,
     retention_ms: u64,
 ) -> Result<IndexHandle, rusqlite::Error> {
+    spawn_with(
+        path,
+        retention_ms,
+        PRUNE_WAKE,
+        PRUNE_INTERVAL_MS,
+        wall_now_ms,
+    )
+}
+
+/// Testable core of [`spawn`]: the prune wake interval, prune cadence, and wall
+/// clock are all injected so a test can drive idle/startup pruning without real
+/// time. `spawn` supplies the production values.
+///
+/// # Errors
+/// Returns the `rusqlite` error if the database cannot be opened or the writer
+/// thread cannot be spawned.
+#[cfg(feature = "serve")]
+fn spawn_with<C>(
+    path: impl AsRef<std::path::Path>,
+    retention_ms: u64,
+    wake: std::time::Duration,
+    prune_interval_ms: u64,
+    clock: C,
+) -> Result<IndexHandle, rusqlite::Error>
+where
+    C: Fn() -> u64 + Send + 'static,
+{
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+
     let index = TimelineIndex::open(&path)?;
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<IndexRow>>(INDEX_BUFFER);
+    let (tx, rx) = sync_channel::<Vec<IndexRow>>(INDEX_BUFFER);
     std::thread::Builder::new()
         .name("ops-timeline-index".into())
         .spawn(move || {
-            let mut last_prune_ms: u64 = 0;
-            while let Some(batch) = rx.blocking_recv() {
-                if let Err(e) = index.insert_batch(&batch) {
-                    tracing::error!("ops-timeline index insert failed: {e}");
-                    // Keep the thread alive: a single failed insert is a gap, not
-                    // a reason to stop indexing the rest of the day.
-                    continue;
+            let prune_to = |at: u64| {
+                let cutoff = at.saturating_sub(retention_ms);
+                if let Err(e) = index.prune(cutoff) {
+                    tracing::warn!("ops-timeline prune failed: {e}");
                 }
-                // Opportunistic prune keyed off the batch's newest wall time — no
-                // separate clock, and it only fires about once an hour.
-                if let Some(newest) = batch.iter().map(|r| r.wall_ms).max()
-                    && newest.saturating_sub(last_prune_ms) >= PRUNE_INTERVAL_MS
-                {
-                    last_prune_ms = newest;
-                    let cutoff = newest.saturating_sub(retention_ms);
-                    if let Err(e) = index.prune(cutoff) {
-                        tracing::warn!("ops-timeline prune failed: {e}");
+            };
+            // Startup sweep: drop anything already past retention before serving
+            // a single query (a fleet back after a long downtime must not answer
+            // "today" with stale rows).
+            let mut last_prune_ms = clock();
+            prune_to(last_prune_ms);
+            loop {
+                match rx.recv_timeout(wake) {
+                    Ok(batch) => {
+                        if let Err(e) = index.insert_batch(&batch) {
+                            tracing::error!("ops-timeline index insert failed: {e}");
+                            // Keep the thread alive: a single failed insert is a
+                            // gap, not a reason to stop indexing the rest of day.
+                        }
                     }
+                    // No batch this window — fall through to the prune check so a
+                    // quiet fleet still ages rows out on the real clock.
+                    Err(RecvTimeoutError::Timeout) => {}
+                    // Every handle dropped: the fleet is shutting down.
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+                let now = clock();
+                if now.saturating_sub(last_prune_ms) >= prune_interval_ms {
+                    last_prune_ms = now;
+                    prune_to(now);
                 }
             }
         })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(IndexHandle { tx })
+}
+
+/// Writer-thread tests (S3): startup + idle-safe pruning on an injected clock,
+/// and the batch path through the handle. Need the `serve` (writer) surface and
+/// a real file so a fresh read connection can observe the writer's WAL commits.
+#[cfg(all(test, feature = "serve"))]
+mod writer_tests {
+    use super::{IndexRow, TimelineIndex, spawn_with};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// Fresh, empty scratch dir, cleaned at the *start* so a panicked run never
+    /// poisons the next (recorder.rs pattern).
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("probe-ops-idx-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn row(wall_ms: u64) -> IndexRow {
+        IndexRow {
+            wall_ms,
+            sim_ms: wall_ms,
+            kind: "AlarmRaised".into(),
+            category: "Alarm".into(),
+            grade: Some("Warning".into()),
+            robot_id: Some("R-1".into()),
+            detail: Some("d".into()),
+        }
+    }
+
+    /// Poll a fresh read connection until `want` rows remain (or time out). WAL
+    /// lets this read while the writer thread holds its own write connection.
+    fn wait_for_count(path: &std::path::Path, want: usize) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let n = TimelineIndex::open(path)
+                .unwrap()
+                .list(0, i64::MAX as u64, None, 1_000)
+                .unwrap()
+                .rows
+                .len();
+            if n == want || Instant::now() >= deadline {
+                return n;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn startup_prune_drops_stale_rows_before_any_batch() {
+        let dir = scratch("startup");
+        let path = dir.join("ops.sqlite");
+        // Seed an old (stale) and a recent row, then close the connection.
+        {
+            let idx = TimelineIndex::open(&path).unwrap();
+            idx.insert_batch(&[row(1_000), row(50_000)]).unwrap();
+        }
+        // Clock says "now" = 60_000; retention 20_000 → cutoff 40_000, so the
+        // 1_000 row is stale and the 50_000 row survives. No batch is ever sent.
+        let clock = Arc::new(AtomicU64::new(60_000));
+        let ck = Arc::clone(&clock);
+        let _handle = spawn_with(
+            &path,
+            20_000,
+            Duration::from_millis(10),
+            60 * 60 * 1000,
+            move || ck.load(Ordering::Relaxed),
+        )
+        .unwrap();
+        assert_eq!(
+            wait_for_count(&path, 1),
+            1,
+            "startup sweep drops the stale row with no batch flowing"
+        );
+        let left = TimelineIndex::open(&path)
+            .unwrap()
+            .list(0, i64::MAX as u64, None, 10)
+            .unwrap();
+        assert_eq!(left.rows[0].row.wall_ms, 50_000, "the recent row survives");
+    }
+
+    #[test]
+    fn idle_prune_fires_on_clock_advance_without_batches() {
+        let dir = scratch("idle");
+        let path = dir.join("ops.sqlite");
+        {
+            let idx = TimelineIndex::open(&path).unwrap();
+            idx.insert_batch(&[row(10_000), row(80_000)]).unwrap();
+        }
+        // Start with a clock where nothing is stale (cutoff underflows to 0), so
+        // the startup sweep keeps both rows — proving the later drop is the idle
+        // periodic prune, not startup. prune_interval 0 → every wake re-checks.
+        let clock = Arc::new(AtomicU64::new(10_000));
+        let ck = Arc::clone(&clock);
+        let _handle = spawn_with(&path, 50_000, Duration::from_millis(10), 0, move || {
+            ck.load(Ordering::Relaxed)
+        })
+        .unwrap();
+        assert_eq!(
+            wait_for_count(&path, 2),
+            2,
+            "startup keeps both (none stale)"
+        );
+        // Advance the clock past retention for the older row (no batch sent):
+        // now 70_000, cutoff 20_000 → the 10_000 row ages out, 80_000 stays.
+        clock.store(70_000, Ordering::Relaxed);
+        assert_eq!(
+            wait_for_count(&path, 1),
+            1,
+            "an idle fleet still ages rows out when the wall clock advances"
+        );
+    }
+
+    #[test]
+    fn records_batches_through_handle() {
+        let dir = scratch("record");
+        let path = dir.join("ops.sqlite");
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let ck = Arc::clone(&clock);
+        let handle = spawn_with(
+            &path,
+            u64::MAX, // never prune
+            Duration::from_millis(10),
+            60 * 60 * 1000,
+            move || ck.load(Ordering::Relaxed),
+        )
+        .unwrap();
+        assert!(handle.try_record(vec![row(1_000), row(2_000)]));
+        assert_eq!(wait_for_count(&path, 2), 2, "the batch lands in the index");
+    }
 }

@@ -162,8 +162,10 @@ fn rewind_recorder(
 }
 
 /// Default ops-history retention (ADR-056 D4, Master #169). Configurable via
-/// `OPS_HISTORY_RETENTION_DAYS`.
-const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 = 30;
+/// `OPS_HISTORY_RETENTION_DAYS`. Sourced from the index module so the library
+/// default and this fallback never drift.
+const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 =
+    probe_fleet_server::timeline_index::RETENTION_DAYS_DEFAULT;
 
 /// Start the ops-history event index (ADR-056, TASK-172) — the daily counts/list
 /// query source. Co-located with the rewind recording and sharing its lifecycle
