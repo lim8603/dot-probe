@@ -51,6 +51,17 @@ export type ChargerLive = components['schemas']['ChargerLive'];
 export type AlarmLive = components['schemas']['AlarmLive'];
 
 /**
+ * 운영현황 하루 이력 집계 (ADR-056, TASK-172) — `/timeline/summary` 응답.
+ * 심각/경고/정보 카운트의 원천: 서버가 **오늘**(달력일) 창을 인덱스에서 집계한
+ * 것이라 세션 내내 누적하지 않고 자정에 리셋된다. 클라 200-cap 파생 대체.
+ */
+export type TimelineSummary = components['schemas']['TimelineSummary'];
+export type TimelineCount = components['schemas']['TimelineCount'];
+/** `/timeline/list` 응답 — 오늘 이벤트 페이지(최신순) + 다음 커서 (S2b). */
+export type TimelineList = components['schemas']['TimelineList'];
+export type TimelineRow = components['schemas']['TimelineRow'];
+
+/**
  * Redux fleet slice 의 로봇 엔티티.
  * livePose(WS 실측)와 seedPose(수동 시드)를 분리 보관하여
  * "실측이 오면 즉시 우선" 규칙을 파생 셀렉터(displayPose)로 자동 보장한다.

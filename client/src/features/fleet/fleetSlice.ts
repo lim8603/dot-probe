@@ -18,6 +18,7 @@ import type {
   ZoneLive,
 } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
+import type { OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
  * fleet slice — 관제 실시간 상태 (ui_spec §2.4, §3.2.2)
@@ -165,6 +166,13 @@ export interface FleetState {
   alarms: AlarmLive[];
   /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
   unreadAlarms: number;
+  /**
+   * 오늘(달력일) 심각/경고/정보 카운트 — 서버 `/timeline/summary` 원천
+   * (ADR-056 S2, TASK-172). 클라 200-cap 파생 대체: 창이 시간(하루)이라
+   * 세션 내내 누적하지 않고 자정에 리셋된다. `null` = 아직 못 받음/인덱싱
+   * 미구성(503) → 패널이 200-cap 파생으로 폴백한다.
+   */
+  opsCounts: OpsSeverityCounts | null;
   /** Live Rewind (ADR-003, B11 슬라이스 2). */
   rewind: RewindState;
   /** 선택된 필터 칩. */
@@ -200,6 +208,7 @@ const initialState: FleetState = {
   zones: [],
   chargers: [],
   alarms: [],
+  opsCounts: null,
   rewind: initialRewind,
   unreadAlarms: 0,
   feedFilter: 'all',
@@ -395,6 +404,14 @@ const fleetSlice = createSlice({
       state.timeline = merged.slice(0, TIMELINE_LIMIT);
     },
 
+    /**
+     * 오늘 심각/경고/정보 카운트를 서버 집계로 갱신한다 (ADR-056 S2). `null` 이면
+     * 인덱싱 미구성(503)이라 지웠다는 뜻 — 패널이 200-cap 파생으로 폴백한다.
+     */
+    opsCountsLoaded(state, action: PayloadAction<OpsSeverityCounts | null>) {
+      state.opsCounts = action.payload;
+    },
+
     robotSelected(state, action: PayloadAction<string | null>) {
       state.selectedRobotId = action.payload;
     },
@@ -507,6 +524,7 @@ export const {
   alarmsAcknowledged,
   timelineCleared,
   timelineSeeded,
+  opsCountsLoaded,
   robotSelected,
   rewindLoadStarted,
   rewindEntered,

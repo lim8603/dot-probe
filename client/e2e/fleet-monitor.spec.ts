@@ -185,6 +185,44 @@ test('관제 뷰 — WS 프레임이 로스터·타임라인·통계로 갈라�
   await expect(page.getByText(ko.stats.charging, { exact: true })).toBeVisible();
 });
 
+test('관제 뷰 — 심각/경고/정보는 서버 오늘 집계에서 온다 (ADR-056 S2)', async ({ page }) => {
+  // 서버 `/timeline/summary` 가 오늘 심각 7 을 준다. 라이브 프레임엔 심각 알람이
+  // 1건뿐이라(타임라인 파생=1), 칩이 7 을 보이면 원천이 서버임이 드러난다.
+  await page.route('**/timeline/summary**', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        window_from_ms: 0,
+        window_to_ms: 86_400_000,
+        counts: [
+          { category: 'Alarm', grade: 'Critical', count: 7 },
+          { category: 'Alarm', grade: 'Warning', count: 2 },
+        ],
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame()); // one Critical alarm event live
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  // Server today-count wins over the single live timeline alarm.
+  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('7');
+  await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('2');
+});
+
 test('관제 뷰 — 알람 탭 「활성」이 상시 활성 집합을 보여 준다 (B20·ADR-054)', async ({ page }) => {
   await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
   await page.goto('/fleet');

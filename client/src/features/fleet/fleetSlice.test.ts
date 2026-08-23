@@ -30,6 +30,7 @@ import reducer, {
   statusFilterToggled,
   timelineCleared,
   timelineSeeded,
+  opsCountsLoaded,
   TIMELINE_LIMIT,
   TRAIL_LIMIT,
   type FleetState,
@@ -291,6 +292,14 @@ describe('fleet slice — 통합 타임라인', () => {
     const state = reducer(initialState(), timelineSeeded([event('AlarmRaised', 'Alarm', 500)]));
     expect(state.timeline).toHaveLength(1);
     expect(state.unreadAlarms).toBe(0);
+  });
+
+  // #169 S2 — 오늘 카운트는 서버 집계에서.
+  it('opsCountsLoaded 는 오늘 카운트를 싣고, null 이면 폴백으로 지운다', () => {
+    let state = reducer(initialState(), opsCountsLoaded({ critical: 2, warning: 1, info: 0 }));
+    expect(state.opsCounts).toEqual({ critical: 2, warning: 1, info: 0 });
+    state = reducer(state, opsCountsLoaded(null));
+    expect(state.opsCounts).toBeNull();
   });
 
   it('시드도 상한을 넘지 않는다', () => {

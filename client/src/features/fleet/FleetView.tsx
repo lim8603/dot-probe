@@ -45,6 +45,7 @@ import {
   seedPoseSet,
   timelineCleared,
   timelineSeeded,
+  opsCountsLoaded,
   TIMELINE_LIMIT,
   type FeedFilter,
   type RewindSpeed,
@@ -63,6 +64,11 @@ import {
 } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
+import {
+  timelineBaseFrom,
+  fetchTimelineSummary,
+  foldSeverityCounts,
+} from './fleetOpsHistory';
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
 import type { ConnectionStatus, Pose, Robot } from './fleetTypes';
@@ -97,6 +103,7 @@ export default function FleetView() {
   const liveZones = useAppSelector((s) => s.fleet.zones);
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
   const liveAlarms = useAppSelector((s) => s.fleet.alarms);
+  const opsCounts = useAppSelector((s) => s.fleet.opsCounts);
   const rewind = useAppSelector((s) => s.fleet.rewind);
   // 되감기 중 표시 원천 — null 이면 라이브(팬아웃 그대로).
   const frame = useAppSelector(rewindFrame);
@@ -285,6 +292,34 @@ export default function FleetView() {
         // 녹화 미구성(503) 등 — 조용히 스킵.
       });
   }, [live, simTimeMs, rewindUrl, dispatch]);
+
+  // 오늘 심각/경고/정보 카운트를 서버 집계에서 받는다 (ADR-056 S2). 창이
+  // 시간(달력일)이라 세션 내내 누적하지 않는다 — 클라 200-cap 파생 대체.
+  // 접속 시 1회 + 15초 주기로 갱신하고, 503/실패면 `null`(패널이 200-cap 파생
+  // 으로 폴백). "오늘"은 벽시계라 sim 시각을 기다리지 않는다.
+  const opsBase = useMemo(() => timelineBaseFrom(FLEET_WS_URL), []);
+  const refreshOpsCounts = useCallback(() => {
+    const token = currentAuthToken();
+    if (!token) return;
+    fetchTimelineSummary(opsBase, token)
+      .then((summary) => dispatch(opsCountsLoaded(foldSeverityCounts(summary))))
+      .catch(() => dispatch(opsCountsLoaded(null)));
+  }, [opsBase, dispatch]);
+  useEffect(() => {
+    if (!live) {
+      dispatch(opsCountsLoaded(null));
+      return undefined;
+    }
+    refreshOpsCounts();
+    const timer = setInterval(refreshOpsCounts, 15_000);
+    return () => clearInterval(timer);
+  }, [live, refreshOpsCounts, dispatch]);
+  // 새 알람이 들어오면(미읽음 증가) 즉시 다시 센다 — 15초를 기다리지 않는다.
+  const prevUnreadRef = useRef(0);
+  useEffect(() => {
+    if (unreadAlarms > prevUnreadRef.current) refreshOpsCounts();
+    prevUnreadRef.current = unreadAlarms;
+  }, [unreadAlarms, refreshOpsCounts]);
 
   /**
    * 진입 = manifest 한 장 (ADR-042 ③ — "재생 전에 전체를 받는" 경로는 이제
@@ -731,6 +766,7 @@ export default function FleetView() {
             activeAlarms={displayAlarms}
             nowMs={stripNowMs}
             unreadAlarms={unreadAlarms}
+            severityCounts={frame ? null : opsCounts}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
