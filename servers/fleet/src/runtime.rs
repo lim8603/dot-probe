@@ -853,6 +853,7 @@ impl FleetRuntime {
                     reported_mission: report.snapshot.reported_mission,
                     reported_completed: report.snapshot.reported_completed.clone(),
                     reported_alarms: report.snapshot.reported_alarms.clone(),
+                    reported_fault: report.snapshot.fault,
                 }
             })
             .collect()

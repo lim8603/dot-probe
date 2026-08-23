@@ -252,6 +252,10 @@ pub struct FleetEvent {
     pub order_id: Option<String>,
     /// Alarm severity, for `Alarm` events that carry one.
     pub severity: Option<String>,
+    /// Which layer authored an alarm (ADR-055) — `Robot` or `Control` — for
+    /// `AlarmRaised` frames. `None` for non-alarm events. Preserves the origin
+    /// that `robot_id` alone would blur (order alarms carry an order id here).
+    pub origin: Option<String>,
     /// Free-form detail (error text, zone, charger, reason) — already the most
     /// specific thing the event knows.
     pub detail: Option<String>,
@@ -274,6 +278,7 @@ impl FleetEvent {
             mission_id: None,
             order_id: None,
             severity: None,
+            origin: None,
             detail: None,
         };
 
@@ -376,11 +381,13 @@ impl FleetEvent {
                 alarm_code,
                 grade,
                 message,
+                origin,
                 ..
             } => {
                 frame.category = EventCategory::Alarm;
                 frame.robot_id = Some(source.clone());
                 frame.severity = Some(grade.clone());
+                frame.origin = Some(origin.clone());
                 frame.detail = Some(format!("{alarm_code}: {message}"));
             }
             ProbeEvent::AlarmCleared {
@@ -550,6 +557,11 @@ pub struct AlarmLive {
     pub message: String,
     /// How it clears — what the operator must do (`Auto` / `Manual` / `None`).
     pub recovery: String,
+    /// Which layer authored it (ADR-055) — `Robot` or `Control`. Distinct from
+    /// `source` (who it is *about*): a `robot_state_mismatch` alarm is
+    /// `Control` but its `source` is a robot id. Presentation stays a single
+    /// unified channel; this rides along so the origin is not lost.
+    pub origin: String,
     /// Sim time it was raised (ms) — the panel shows how long it has stood.
     pub raised_at_ms: u64,
 }
@@ -564,6 +576,7 @@ impl AlarmLive {
             grade: alarm.grade.to_string(),
             message: alarm.message.clone(),
             recovery: format!("{:?}", alarm.recovery),
+            origin: alarm.origin.as_str().to_owned(),
             raised_at_ms: alarm.raised_at_ms,
         }
     }

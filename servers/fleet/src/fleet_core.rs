@@ -16,14 +16,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use probe_alarm::{Alarm, AlarmGrade, AlarmManager, AlarmRecovery, AlarmTransition};
+use probe_alarm::{
+    Alarm, AlarmCode, AlarmGrade, AlarmManager, AlarmOrigin, AlarmRecovery, AlarmTransition,
+};
 use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, Interrupt,
-    ReportedAlarm, RobotTaskEvent, TaskSpec, capability,
+    ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskSpec, capability,
 };
 use probe_host_interface::{HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport};
 use probe_orchestration::{
@@ -200,6 +202,14 @@ mod order_alarm {
     pub const FAILED_GRADE: &str = "Warning";
 }
 
+/// A robot's own report is internally inconsistent (ADR-055 D4) — the control
+/// plane raises this, not the robot. `state.rs`'s `alarms` field *declares* the
+/// invariant "non-empty ⟺ fault ≠ None" but nothing enforced it; the classic
+/// break is a robot reading healthy (no fault) while an emergency-stop alarm
+/// stands. A `Danger`, `Manual`-recovery alarm: it clears when a person checks
+/// the robot and the report agrees with itself again.
+const MISMATCH_CODE: &str = "robot_state_mismatch";
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -286,6 +296,12 @@ pub struct RobotInput {
     /// `AlarmManager` (new codes raise, dropped codes clear), so the robot stays
     /// the authority on its own alarms. Empty when the robot has none.
     pub reported_alarms: Vec<ReportedAlarm>,
+    /// The robot's reported fault axis (`RobotStateUpdated::fault`), paired with
+    /// [`reported_alarms`](Self::reported_alarms) so the fleet can check the
+    /// invariant the contract only *declares* — alarms non-empty ⟺ fault ≠ None
+    /// (ADR-055 D4). A report that breaks it (healthy yet alarming, or faulted
+    /// with no alarm) is a `robot_state_mismatch` the control plane raises.
+    pub reported_fault: RobotFaultState,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -1646,6 +1662,9 @@ impl FleetCore {
             alarm_code: code.to_owned(),
             grade: grade.to_owned(),
             message,
+            // Order alarms are the control plane's own judgement, not a robot
+            // report (ADR-055) — the fleet detected the deadline/failure.
+            origin: AlarmOrigin::Control.as_str().to_owned(),
         });
     }
 
@@ -1789,27 +1808,78 @@ impl FleetCore {
             .map(|a| to_domain_alarm(&source, a, now_ms))
             .collect();
         for transition in self.alarms.reconcile_source(&source, domain, now_ms) {
-            match transition {
-                AlarmTransition::Raised(a)
-                | AlarmTransition::Escalated { alarm: a, .. }
-                | AlarmTransition::Degraded { alarm: a, .. } => {
-                    let envelope = self.envelope();
-                    self.append(ProbeEvent::AlarmRaised {
-                        envelope,
-                        source: a.source.clone(),
-                        alarm_code: a.code.to_string(),
-                        grade: a.grade.to_string(),
-                        message: a.message.clone(),
-                    });
+            self.emit_alarm_transition(transition);
+        }
+    }
+
+    /// Turn one [`AlarmTransition`] into its fanout event — `AlarmRaised` for a
+    /// raise/escalate/degrade (all mean "active at this grade"), `AlarmCleared`
+    /// for a clear. Shared by the robot-alarm reconcile and the control-plane
+    /// mismatch detector so both carry `origin` the same way (ADR-055).
+    fn emit_alarm_transition(&mut self, transition: AlarmTransition) {
+        match transition {
+            AlarmTransition::Raised(a)
+            | AlarmTransition::Escalated { alarm: a, .. }
+            | AlarmTransition::Degraded { alarm: a, .. } => {
+                let envelope = self.envelope();
+                self.append(ProbeEvent::AlarmRaised {
+                    envelope,
+                    source: a.source.clone(),
+                    alarm_code: a.code.to_string(),
+                    grade: a.grade.to_string(),
+                    message: a.message.clone(),
+                    origin: a.origin.as_str().to_owned(),
+                });
+            }
+            AlarmTransition::Cleared { code, source, .. } => {
+                let envelope = self.envelope();
+                self.append(ProbeEvent::AlarmCleared {
+                    envelope,
+                    source,
+                    alarm_code: code.to_string(),
+                });
+            }
+        }
+    }
+
+    /// Check each robot's report against the invariant the contract only
+    /// *declares* — `alarms` non-empty ⟺ `fault` ≠ `None` — and raise/clear a
+    /// `Control`-origin [`robot_state_mismatch`](MISMATCH_CODE) (ADR-055 D4).
+    ///
+    /// This is the mismatch made concrete: a robot reading healthy while an
+    /// emergency-stop alarm stands (or a fault with no alarm to explain it) is a
+    /// contradiction the control plane must surface — *"someone check this
+    /// robot"*. It **coexists** with the adapter deriving fault from alarms
+    /// (`from_pb_state`): that keeps operation moving so an e-stopped robot never
+    /// reads as Ready; this leaves a separate standing alarm saying the raw
+    /// report disagreed with itself. Raise is idempotent (no event while it
+    /// already stands); the alarm clears once the report is consistent again.
+    fn detect_state_mismatches(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        for input in inputs {
+            let source = input.robot_id.to_string();
+            let has_alarms = !input.reported_alarms.is_empty();
+            let has_fault = !input.reported_fault.is_clear();
+            if has_alarms == has_fault {
+                // Report is self-consistent — retire any standing mismatch.
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(MISMATCH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
                 }
-                AlarmTransition::Cleared { code, source, .. } => {
-                    let envelope = self.envelope();
-                    self.append(ProbeEvent::AlarmCleared {
-                        envelope,
-                        source,
-                        alarm_code: code.to_string(),
-                    });
-                }
+                continue;
+            }
+            let detail = if has_alarms {
+                "로봇이 이상 없음(fault=None)을 보고하면서 활성 알람을 함께 올렸습니다 — 확인 필요"
+            } else {
+                "로봇이 이상(fault)을 보고하면서 활성 알람이 비어 있습니다 — 확인 필요"
+            };
+            let alarm = Alarm::new(MISMATCH_CODE, AlarmGrade::Danger, detail, &source, now_ms)
+                .with_recovery(AlarmRecovery::Manual)
+                .with_origin(AlarmOrigin::Control);
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
             }
         }
     }
@@ -1862,6 +1932,10 @@ impl FleetCore {
         // Fold each robot's reported alarm set into the standing AlarmManager
         // (B20, ADR-054) — see [`fold_reported_alarms`](Self::fold_reported_alarms).
         self.fold_reported_alarms(inputs);
+        // Then check each report against the alarms⟺fault invariant and raise a
+        // Control-origin mismatch alarm where it breaks (ADR-055 D4). After the
+        // fold, so the robot's own alarms are already in the standing set.
+        self.detect_state_mismatches(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -3090,6 +3164,7 @@ mod tests {
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            reported_fault: RobotFaultState::None,
         }
     }
 
@@ -3099,6 +3174,52 @@ mod tests {
             .iter()
             .map(ProbeEvent::type_name)
             .collect()
+    }
+
+    #[test]
+    fn state_mismatch_raises_and_clears_a_control_alarm() {
+        use probe_fleet_interface::ReportedAlarm;
+        let estop = || ReportedAlarm {
+            code: "estop_activated".into(),
+            grade: WireAlarmGrade::Emergency,
+            message: "E-stop".into(),
+            recovery: WireAlarmRecovery::Manual,
+        };
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+
+        // A report that breaks the invariant (ADR-055 D4): an active alarm, but
+        // the robot reads healthy (fault = None) — "정상인데 E-Stop 알람".
+        let mut inconsistent = input(robot, 0.0, 0.0, true);
+        inconsistent.reported_alarms = vec![estop()];
+        inconsistent.reported_fault = RobotFaultState::None;
+        core.begin_tick(&[inconsistent]);
+
+        assert!(
+            core.active_alarms()
+                .any(|a| a.code.as_str() == MISMATCH_CODE
+                    && a.origin == AlarmOrigin::Control
+                    && a.source == robot.to_string()),
+            "a Control-origin mismatch alarm stands for the robot"
+        );
+        assert!(
+            core.event_log().events().iter().any(|e| matches!(e,
+                ProbeEvent::AlarmRaised { alarm_code, origin, .. }
+                    if alarm_code == MISMATCH_CODE && origin == "Control")),
+            "the AlarmRaised event carries origin = Control"
+        );
+
+        // A self-consistent later report (alarm AND fault together) retires it.
+        let mut consistent = input(robot, 0.0, 0.0, true);
+        consistent.reported_alarms = vec![estop()];
+        consistent.reported_fault = RobotFaultState::EmergencyStop;
+        core.begin_tick(&[consistent]);
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == MISMATCH_CODE),
+            "the mismatch clears once the report agrees with itself"
+        );
     }
 
     #[test]
@@ -3207,6 +3328,7 @@ mod tests {
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            reported_fault: RobotFaultState::None,
         }
     }
 

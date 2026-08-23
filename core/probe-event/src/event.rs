@@ -2,6 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::EventEnvelope;
 
+/// serde default for [`ProbeEvent::AlarmRaised`]'s `origin` — events written
+/// before ADR-055 added the field were all robot-reported.
+fn default_alarm_origin() -> String {
+    "Robot".to_string()
+}
+
 /// A recorded event in the Probe system.
 ///
 /// Every variant carries an `EventEnvelope` for tracing and ordering.
@@ -103,6 +109,13 @@ pub enum ProbeEvent {
         /// Alarm severity grade (e.g. "Emergency", "Critical", "Warning", "Info").
         grade: String,
         message: String,
+        /// Which layer authored the alarm (ADR-055) — "Robot" or "Control".
+        /// Stringly-typed like `grade`: the event lane stays decoupled from the
+        /// `AlarmOrigin` enum. Distinct from `source` (who it is *about*).
+        /// `#[serde(default)]` = "Robot" keeps events written before this field
+        /// valid (all were robot-reported).
+        #[serde(default = "default_alarm_origin")]
+        origin: String,
     },
     AlarmCleared {
         envelope: EventEnvelope,
@@ -367,6 +380,7 @@ mod tests {
                 alarm_code: "battery_low".into(),
                 grade: "Warning".into(),
                 message: "Battery 12%".into(),
+                origin: "Robot".into(),
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),
@@ -516,6 +530,7 @@ mod tests {
                 alarm_code: "a".into(),
                 grade: "g".into(),
                 message: "m".into(),
+                origin: "Control".into(),
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),

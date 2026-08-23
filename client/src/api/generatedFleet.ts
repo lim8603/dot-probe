@@ -70,6 +70,13 @@ export interface components {
             /** @description Human-readable message. */
             message: string;
             /**
+             * @description Which layer authored it (ADR-055) — `Robot` or `Control`. Distinct from
+             *     `source` (who it is *about*): a `robot_state_mismatch` alarm is
+             *     `Control` but its `source` is a robot id. Presentation stays a single
+             *     unified channel; this rides along so the origin is not lost.
+             */
+            origin: string;
+            /**
              * Format: int64
              * @description Sim time it was raised (ms) — the panel shows how long it has stood.
              */
@@ -124,6 +131,12 @@ export interface components {
             mission_id?: string | null;
             /** @description Subject order, when the variant names one. */
             order_id?: string | null;
+            /**
+             * @description Which layer authored an alarm (ADR-055) — `Robot` or `Control` — for
+             *     `AlarmRaised` frames. `None` for non-alarm events. Preserves the origin
+             *     that `robot_id` alone would blur (order alarms carry an order id here).
+             */
+            origin?: string | null;
             /** @description Subject robot, when the variant names one. */
             robot_id?: string | null;
             /** @description Alarm severity, for `Alarm` events that carry one. */

@@ -36,6 +36,14 @@ fn input_with_alarms(
     robot_id: Uuid,
     alarms: Vec<probe_fleet_interface::ReportedAlarm>,
 ) -> RobotInput {
+    // Pair the fault axis with the alarms so the report is self-consistent
+    // (ADR-055 invariant: alarms non-empty ⟺ fault ≠ None) — this test exercises
+    // robot alarms, not the mismatch detector.
+    let reported_fault = if alarms.is_empty() {
+        probe_fleet_interface::state::RobotFaultState::None
+    } else {
+        probe_fleet_interface::state::RobotFaultState::Fault
+    };
     RobotInput {
         robot_id,
         serial_number: None,
@@ -50,6 +58,7 @@ fn input_with_alarms(
         reported_mission: None,
         reported_completed: Vec::new(),
         reported_alarms: alarms,
+        reported_fault,
     }
 }
 

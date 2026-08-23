@@ -180,6 +180,7 @@ impl FleetServer {
                     reported_mission: snapshot.reported_mission,
                     reported_completed: snapshot.reported_completed.clone(),
                     reported_alarms: snapshot.reported_alarms.clone(),
+                    reported_fault: snapshot.fault,
                 }
             })
             .collect();

@@ -98,6 +98,7 @@
           "grade",
           "message",
           "recovery",
+          "origin",
           "raised_at_ms"
         ],
         "properties": {
@@ -112,6 +113,10 @@
           "message": {
             "type": "string",
             "description": "Human-readable message."
+          },
+          "origin": {
+            "type": "string",
+            "description": "Which layer authored it (ADR-055) — `Robot` or `Control`. Distinct from\n`source` (who it is *about*): a `robot_state_mismatch` alarm is\n`Control` but its `source` is a robot id. Presentation stays a single\nunified channel; this rides along so the origin is not lost."
           },
           "raised_at_ms": {
             "type": "integer",
@@ -203,6 +208,13 @@
               "null"
             ],
             "description": "Subject order, when the variant names one."
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which layer authored an alarm (ADR-055) — `Robot` or `Control` — for\n`AlarmRaised` frames. `None` for non-alarm events. Preserves the origin\nthat `robot_id` alone would blur (order alarms carry an order id here)."
           },
           "robot_id": {
             "type": [

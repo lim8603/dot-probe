@@ -75,6 +75,41 @@ pub enum AlarmRecovery {
     None,
 }
 
+/// Who authored an alarm — the authoritative layer (ADR-055).
+///
+/// Orthogonal to [`Alarm::source`], which says *who the alarm is about*
+/// (a robot/device id): a `robot_state_mismatch` alarm carries
+/// `source = robot_id` but `origin = Control`, because the control plane
+/// detected it — the robot never reported it.
+///
+/// `Platform` (host/OS-resource conditions an agent observes) is named in
+/// ADR-055 but deliberately *not* a variant yet — it lands with the agent
+/// OS-resource alarm slice, so the match arms it forces don't appear until
+/// something can construct it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum AlarmOrigin {
+    /// Reported by the robot itself on its state stream — reflected nearly
+    /// as-is (the robot is the authority). E.g. E-Stop, graded faults.
+    #[default]
+    Robot,
+    /// Raised by the control plane's own judgement, not from a robot report.
+    /// E.g. robot state mismatch, order deadline. Agent-observed managed-SW
+    /// conditions fold in here too — the agent is a limb of control.
+    Control,
+}
+
+impl AlarmOrigin {
+    /// Stable wire string for the (stringly-typed) event lane — `AlarmRaised`
+    /// carries `origin` as a `String`, decoupled from this enum like `grade`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Robot => "Robot",
+            Self::Control => "Control",
+        }
+    }
+}
+
 /// An active alarm instance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alarm {
@@ -95,6 +130,12 @@ pub struct Alarm {
     /// `#[serde(default)]` keeps payloads written before this field valid.
     #[serde(default)]
     pub recovery: AlarmRecovery,
+    /// Which layer authored this alarm (ADR-055) — distinct from `source`
+    /// (who it is *about*). `#[serde(default)]` = `Robot` keeps payloads
+    /// written before this field valid (all historical alarms were
+    /// robot-reported).
+    #[serde(default)]
+    pub origin: AlarmOrigin,
 }
 
 impl Alarm {
@@ -115,6 +156,7 @@ impl Alarm {
             raised_at_ms,
             timeout_ms: None,
             recovery: AlarmRecovery::Auto,
+            origin: AlarmOrigin::Robot,
         }
     }
 
@@ -129,6 +171,14 @@ impl Alarm {
     #[must_use]
     pub fn with_recovery(mut self, recovery: AlarmRecovery) -> Self {
         self.recovery = recovery;
+        self
+    }
+
+    /// Set which layer authored this alarm (ADR-055). Defaults to `Robot`;
+    /// control-plane alarms (mismatch, order) set `Control`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: AlarmOrigin) -> Self {
+        self.origin = origin;
         self
     }
 

@@ -9,7 +9,7 @@
 mod alarm;
 mod manager;
 
-pub use alarm::{Alarm, AlarmCode, AlarmRecovery};
+pub use alarm::{Alarm, AlarmCode, AlarmOrigin, AlarmRecovery};
 pub use manager::{AlarmManager, AlarmTransition};
 /// Severity grade — re-exported so consumers of the alarm store need not depend
 /// on `probe-robot` directly just to name the grade an [`Alarm`] carries.

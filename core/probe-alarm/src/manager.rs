@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use probe_robot::AlarmGrade;
 use serde::{Deserialize, Serialize};
 
-use crate::alarm::{Alarm, AlarmCode};
+use crate::alarm::{Alarm, AlarmCode, AlarmOrigin};
 
 /// Event emitted by [`AlarmManager`] when an alarm state changes.
 ///
@@ -318,12 +318,19 @@ impl AlarmManager {
             }
         }
 
-        // Clear anything active for THIS source that the report dropped.
+        // Clear anything active for THIS source that the report dropped — but
+        // only *robot-authored* alarms (ADR-055). A robot reconciles its own
+        // reported set; control-plane alarms about this robot (e.g. a
+        // `robot_state_mismatch`) are not in the robot's report and are owned by
+        // the fleet's own raise/clear, so leaving them out here keeps the report
+        // from stomping them every frame.
         let stale: Vec<(AlarmCode, String)> = self
             .active
             .values()
             .filter(|a| {
-                a.source == source && !reported_keys.contains(&Self::key(&a.code, &a.source))
+                a.source == source
+                    && a.origin == AlarmOrigin::Robot
+                    && !reported_keys.contains(&Self::key(&a.code, &a.source))
             })
             .map(|a| (a.code.clone(), a.source.clone()))
             .collect();
@@ -355,6 +362,37 @@ mod tests {
 
     fn alarm(code: &str, grade: AlarmGrade, source: &str, at: u64) -> Alarm {
         Alarm::new(code, grade, format!("{code} alarm"), source, at)
+    }
+
+    #[test]
+    fn reconcile_source_spares_control_alarms_about_the_same_robot() {
+        // ADR-055: a control-plane alarm (mismatch) carries source = robot id but
+        // is NOT in the robot's report — reconcile must not clear it.
+        let mut mgr = AlarmManager::new();
+        mgr.raise(
+            Alarm::new(
+                "robot_state_mismatch",
+                AlarmGrade::Danger,
+                "check it",
+                "R-01",
+                5,
+            )
+            .with_origin(AlarmOrigin::Control),
+        );
+        mgr.reconcile_source(
+            "R-01",
+            vec![alarm("battery_low", AlarmGrade::Caution, "R-01", 10)],
+            10,
+        );
+        // The robot alarm the report dropped clears; the control alarm survives.
+        let t = mgr.reconcile_source("R-01", vec![], 20);
+        assert_eq!(t.len(), 1, "only the robot-authored alarm clears");
+        assert!(matches!(t[0], AlarmTransition::Cleared { .. }));
+        assert!(
+            mgr.active_for_source("R-01")
+                .any(|a| a.code.as_str() == "robot_state_mismatch"),
+            "control-origin mismatch alarm is left standing"
+        );
     }
 
     #[test]

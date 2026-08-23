@@ -420,6 +420,7 @@ describe('fleet slice — 상시 활성 알람 (B20 · ADR-054)', () => {
     message: `${code} on ${source}`,
     raised_at_ms: 1000,
     recovery: 'Manual',
+    origin: 'Robot',
     source,
   });
 
