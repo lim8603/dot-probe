@@ -99,24 +99,8 @@
   완화=order-sim 41071~; 후속=서비스 포트 전역 이전 Master 결정) · **F2** Solution agent/fleet-signal 표면 `PROBE_TLS_CLIENT_CA` 미설정으로 mTLS 미강제(경화 후속).
   **TASK-067 문서 신설**(그동안 이월 라우팅만). 잔여 = 슬라이스 B(conduit MQTT 로봇 fleet-serve 배선 + 브로커 배치 ADR) · Solution-주도 SyncSimulation 경로 · 경화 F1/F2.
   상세 = [세션로그 #164](../members/lim8603/workspace/session_logs/session_2026-08-22_003.md) · [TASK-067](../04_implementation/tasks/TASK-067.md) · [deploy/README §Local 3-process stack](../../deploy/README.md).
-- **#163 (2026-08-22) — B2 = conduit MQTT+protobuf 전송 실배선 tracer.** Master "B2 이어서". 전송 B 확정(§D6)이 코드가 됐다 —
-  **워크스페이스 최초 실 MQTT**(rumqttc 클라 dep + rumqttd 내장 브로커 dev-dep; 그동안 기술스택 예정일 뿐 배선 0·vda5050 도 no-MQTT 초안).
-  **`MqttConduitAdapter`**(FleetInterfacePort·gRPC 형제·conduit 크레이트 내) + **`MqttConduitRobot`**(loopback). **연결 방향 역전** = §D6 결정타의
-  코드화: gRPC 는 fleet→로봇(주소 알아야), MQTT 는 fleet·로봇 **둘 다 브로커로 나가 붙음**(로밍 로봇 IP 변동·서브넷 투명). 토픽 cmd/state, connect 가
-  subscribe→`SubAck` 동기 구동(fail-fast·레이스 제거). 같은 `pb` 계약(prost)·`to_pb_dispatch` 추출(전송-중립, gRPC/MQTT 공유). **tracer 2건**(실 임베디드
-  브로커): executing_task 왕복 · dispatch 완전 충실도(mission_id·depends_on·verbatim source) 둘 다 MQTT 로 실증.
-  **이어서 MQTT 앱-레벨 ack** — tracer 가 미룬 갭(publish=Accepted)을 실 accept/reject 왕복으로: `DispatchAck.task_id` 상관·ack 토픽·어댑터가 publish 후 task_id
-  상관해 ack 대기(10s)→`AdapterAck` Accepted/`Rejected{reason}`·로봇 `rejecting` 훅. MQTT dispatch 가 gRPC 와 **동등한 accept/reject fidelity**. tracer +1(거부 왕복).
-  **이어서 MQTT mTLS**(전송보안, ADR-041) — **probe-tls 재사용**: rustls 0.23 을 probe-tls·rumqttc·rumqttd 공유 → `connect_mtls`/`serve_mtls`(`Arc<ClientConfig>`, conduit 는 probe-tls 미의존). 함정 2 회피:
-  rumqttc `use-rustls-no-provider`(ring 일원화) · rumqttd `verify-client-cert`(꺼지면 mTLS 무집행). tracer 2(mTLS 왕복 + **무인증서 거부**=실집행).
-  **이어서 오더 래퍼 전선**(§D2 마지막 ✗) — `TaskSpec.external_id`+`OrderManager.external_id_for_mission`(task→mission→오더 역방향)→`pending_task_spec` 태그→conduit dispatch 가 싣는다.
-  **→ §D2 ✗ 전량 conduit 커버**(능력·DAG·3계층·미션원본·오더래퍼 · 남은 ✗=Task 재할당은 프로토콜 밖).
-  **이어서 adapter I/O 전용 스레드**(프로덕션화) — 어댑터 멀티스레드 런타임 소유+caller block_on(tracer 패턴)→**단일 전용 I/O 스레드**(current_thread·이벤트 루프 상시). 포트 sync 메서드 채널만
-  (connect=try_subscribe_many+ready·dispatch=try_publish, block_on 제거)→fleet tick 무블로킹·로봇당 스레드 절약·drop-guard 깨끗한 종료. gRPC=MVP 유지.
-  검증 conduit **7**(gRPC 2+MQTT 3+mTLS 2)·port 33·fleet lib 190·fleet serve **233**(DB)·probe-tests 72(라이선스 tripwire green)·workspace `--no-run` green·clippy/fmt 0.
-  **Master 질의**: "MQTT 서버 별도 운영?" → rumqttd 임베더블(Fleet 내장 가능·§D6 한계비용 0) · 배치(내장/별도/외부) 최종결정은 TASK-067 · 코드는 broker addr 만 바꾸면 됨.
-  **→ Phase 2 코어 닫힘**(§D2 충실도 + I/O 스레드) — 남은 건 실기동(TASK-067). 상세 = [세션로그 #163](../members/lim8603/workspace/session_logs/session_2026-08-22_002.md) · [TASK-171 Phase 2(5)~(9)](../04_implementation/tasks/TASK-171.md).
-- **#162 (원문 = [state_archive.md](state_archive.md) `#165 마무리 하베스트 이관분`, R1 — 최근 3세션 = #165·#164·#163)** — conduit Phase 0 심(ADR-052·capability 축·`recovery_policy_for` 조각) + Phase 1 gRPC tracer(삼각모순 해소→ADR-052 Accepted) + Phase 2 매처 게이트·dispatch 완전충실도 · 전송 B 확정(§D6) · 실 DB 검증(docker on).
+- **#163 (원문 = [state_archive.md](state_archive.md) `#167 마무리 하베스트 이관분`, R1 — 최근 3세션 = #166/#167·#165·#164)** — B2 = conduit MQTT+protobuf 전송 실배선(워크스페이스 최초 실 MQTT·`MqttConduitAdapter`/`MqttConduitRobot`·연결방향 역전) + 앱-레벨 ack + mTLS + 오더 래퍼 전선 + adapter I/O 전용 스레드 → Phase 2 코어 닫힘.
+- **#162 (원문 = [state_archive.md](state_archive.md) `#165 마무리 하베스트 이관분`, R1)** — conduit Phase 0 심(ADR-052·capability 축·`recovery_policy_for` 조각) + Phase 1 gRPC tracer(삼각모순 해소→ADR-052 Accepted) + Phase 2 매처 게이트·dispatch 완전충실도 · 전송 B 확정(§D6) · 실 DB 검증(docker on).
 - **#161 (원문 = [state_archive.md](state_archive.md) `#164 마무리 하베스트 이관분`, R1)** — VDA5050 논의 → `conduit` 네이티브 프로토콜 설계(삼각모순 해소·gRPC L0 형제 어댑터·충실도=Capability·스키마 공개·MVP=gRPC·프로덕션 전송 유보). Phase 0~1 승인.
 - **#160 (원문 = [state_archive.md](state_archive.md) `#163 마무리 하베스트 이관분`, R1 — 최근 3세션 = #163·#162·#161)** — 후보 A(order-sim 대조 뷰: `deadline_exceeded` 칸+`orphaned` 줄+`inFlight` 버그수정) + 후보 B(TASK-170 재시작 복구 ADR-051 + S0~S4: `reconcile_binding`→보고계약→`RecoveryPolicy`/`PersistPort` seam·복원 단위=미션·(미션+태스크)⊃VDA5050).
 - **#159 (원문 = [state_archive.md](state_archive.md) `#162 마무리 하베스트 이관분`, R1 — 최근 3세션 = #162·#161·#160)** — TASK-066 ③(a:deadline+b:알람 ADR-050) + ④(재시작 생존 관측 tracer) 백엔드 관통 + 미푸시 21커밋 푸시 → TASK-066 종결·TASK-170 신설.

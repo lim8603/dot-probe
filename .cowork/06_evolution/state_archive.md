@@ -2776,3 +2776,25 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
   **✅ 프로덕션 전송 = B(MQTT+protobuf) 확정 (ADR-052 §D6)** — Master 현장 사실(폐쇄망·이동로봇 5G/Wi-Fi·고정 이더넷·Class B 서브넷 분기): 연결 방향(로봇→브로커=IP 변동·로밍 투명)·VDA5050 선례·rumqttd 내장. gRPC(A)=MVP/고정로봇 유지.
   **✅ 실 DB 검증 (docker on)** — Docker Desktop 직접 기동 → solution 전 스위트 green(0.00초 스킵되던 통합 테스트 실행, 마이그 0001~0037 실 DB 적용)·fleet serve 233. **✅ 서버 실기동 스모크** — solution-serve = `DATABASE_URL`+`OTA_PUBLIC_KEY` 필요(config, 코드 아님) → TASK-067=오케스트레이션.
   상세 = [ADR-052](../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md)(Accepted) · [TASK-171](../04_implementation/tasks/TASK-171.md) · [세션로그 #162](../members/lim8603/workspace/session_logs/session_2026-08-22_001.md).
+
+## #167 마무리 하베스트 이관분 (R1 — 최근 3세션 = #166/#167·#165·#164 유지)
+
+> project_state.md §현재 작업 스트림에서 이관. 원문 보존.
+
+- **#163 (2026-08-22) — B2 = conduit MQTT+protobuf 전송 실배선 tracer.** Master "B2 이어서". 전송 B 확정(§D6)이 코드가 됐다 —
+  **워크스페이스 최초 실 MQTT**(rumqttc 클라 dep + rumqttd 내장 브로커 dev-dep; 그동안 기술스택 예정일 뿐 배선 0·vda5050 도 no-MQTT 초안).
+  **`MqttConduitAdapter`**(FleetInterfacePort·gRPC 형제·conduit 크레이트 내) + **`MqttConduitRobot`**(loopback). **연결 방향 역전** = §D6 결정타의
+  코드화: gRPC 는 fleet→로봇(주소 알아야), MQTT 는 fleet·로봇 **둘 다 브로커로 나가 붙음**(로밍 로봇 IP 변동·서브넷 투명). 토픽 cmd/state, connect 가
+  subscribe→`SubAck` 동기 구동(fail-fast·레이스 제거). 같은 `pb` 계약(prost)·`to_pb_dispatch` 추출(전송-중립, gRPC/MQTT 공유). **tracer 2건**(실 임베디드
+  브로커): executing_task 왕복 · dispatch 완전 충실도(mission_id·depends_on·verbatim source) 둘 다 MQTT 로 실증.
+  **이어서 MQTT 앱-레벨 ack** — tracer 가 미룬 갭(publish=Accepted)을 실 accept/reject 왕복으로: `DispatchAck.task_id` 상관·ack 토픽·어댑터가 publish 후 task_id
+  상관해 ack 대기(10s)→`AdapterAck` Accepted/`Rejected{reason}`·로봇 `rejecting` 훅. MQTT dispatch 가 gRPC 와 **동등한 accept/reject fidelity**. tracer +1(거부 왕복).
+  **이어서 MQTT mTLS**(전송보안, ADR-041) — **probe-tls 재사용**: rustls 0.23 을 probe-tls·rumqttc·rumqttd 공유 → `connect_mtls`/`serve_mtls`(`Arc<ClientConfig>`, conduit 는 probe-tls 미의존). 함정 2 회피:
+  rumqttc `use-rustls-no-provider`(ring 일원화) · rumqttd `verify-client-cert`(꺼지면 mTLS 무집행). tracer 2(mTLS 왕복 + **무인증서 거부**=실집행).
+  **이어서 오더 래퍼 전선**(§D2 마지막 ✗) — `TaskSpec.external_id`+`OrderManager.external_id_for_mission`(task→mission→오더 역방향)→`pending_task_spec` 태그→conduit dispatch 가 싣는다.
+  **→ §D2 ✗ 전량 conduit 커버**(능력·DAG·3계층·미션원본·오더래퍼 · 남은 ✗=Task 재할당은 프로토콜 밖).
+  **이어서 adapter I/O 전용 스레드**(프로덕션화) — 어댑터 멀티스레드 런타임 소유+caller block_on(tracer 패턴)→**단일 전용 I/O 스레드**(current_thread·이벤트 루프 상시). 포트 sync 메서드 채널만
+  (connect=try_subscribe_many+ready·dispatch=try_publish, block_on 제거)→fleet tick 무블로킹·로봇당 스레드 절약·drop-guard 깨끗한 종료. gRPC=MVP 유지.
+  검증 conduit **7**(gRPC 2+MQTT 3+mTLS 2)·port 33·fleet lib 190·fleet serve **233**(DB)·probe-tests 72(라이선스 tripwire green)·workspace `--no-run` green·clippy/fmt 0.
+  **Master 질의**: "MQTT 서버 별도 운영?" → rumqttd 임베더블(Fleet 내장 가능·§D6 한계비용 0) · 배치(내장/별도/외부) 최종결정은 TASK-067 · 코드는 broker addr 만 바꾸면 됨.
+  **→ Phase 2 코어 닫힘**(§D2 충실도 + I/O 스레드) — 남은 건 실기동(TASK-067). 상세 = [세션로그 #163](../members/lim8603/workspace/session_logs/session_2026-08-22_002.md) · [TASK-171 Phase 2(5)~(9)](../04_implementation/tasks/TASK-171.md).
