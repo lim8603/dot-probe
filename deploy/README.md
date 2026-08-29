@@ -62,6 +62,23 @@ docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 | S
 
 Secrets (JWT, OTA signing key) and logs land in the gitignored `storages/local-stack/`.
 
+### Solution-driven scenario (SyncSimulation, TASK-067, ADR-043)
+
+By default order-sim runs the `ORDER_SIM_SCHEDULE` file fallback. The production
+path is the other way: a scenario lives in the Solution DB and the Solution
+**pushes** it to order-sim over gRPC (`SyncSimulation`) when a solution is
+`Running(Simulation)` and its active simulation job is edited. The stack now wires
+this — non-conduit runs pass `ORDER_SIM_GRPC_URL` (and, under mTLS, the client
+cert) to the Solution, so a push reaches the real order-sim at `21081`.
+
+The end-to-end verification is [`client/e2e/simulation-sync.spec.ts`](../client/e2e/simulation-sync.spec.ts):
+with the stack up (real order-sim, not browser-mocked) and `E2E_ORDER_SIM_LIVE=1`,
+creating a reservation on a `Running(Simulation)` solution flips the real
+order-sim's `/state` `config_source` from `file` to `sync` and binds it to that
+solution. This closes the gap `order-simulation.spec.ts` left as "화면 반영(/state)
+은 실환경 검증의 몫" — that suite mocks order-sim and only checks the Solution-DB
+edit store; this one drives the real gRPC push.
+
 ### conduit MQTT robot (TASK-067 slice B/C, ADR-053)
 
 An out-of-process robot can join the fleet over MQTT instead of running as an

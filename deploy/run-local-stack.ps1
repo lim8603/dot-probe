@@ -178,6 +178,14 @@ $solEnv = @{
     OTA_STORAGE_ROOT = (Join-Path $runtime "ota-storage")
     JWT_SECRET     = $jwt
 } + $tlsServer
+if (-not $Conduit) {
+    # Solution -> order-sim SyncSimulation push (ADR-043): the Solution pushes a
+    # Running(Simulation) solution's active scenario to the simulator. Needs the
+    # order-sim gRPC address plus (under mTLS) the client cert Solution presents.
+    # Off in conduit mode, where order-sim is not launched.
+    $solEnv["ORDER_SIM_GRPC_URL"] = "$scheme`://127.0.0.1:21081"
+    $solEnv += $tlsClient
+}
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
