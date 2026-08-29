@@ -40,6 +40,44 @@ fn start_pose_from_env() -> Result<(f64, f64, f64), BoxErr> {
     ))
 }
 
+/// Optional seeded execution frontier (ADR-051 D2, TASK-170) from
+/// `CONDUIT_ROBOT_EXECUTING_TASK` / `CONDUIT_ROBOT_EXECUTING_MISSION` /
+/// `CONDUIT_ROBOT_COMPLETED_TASKS` (comma-separated uuids). Presents the robot as
+/// already mid-flight the moment it connects, so a restart drill re-announces a
+/// real binding deterministically — the fleet reconciles it instead of
+/// re-dispatching. Unset = a fresh idle robot that builds its frontier from the
+/// dispatches it accepts. Task and mission must be set together.
+fn executing_from_env() -> Result<Option<(Uuid, Uuid, Vec<Uuid>)>, BoxErr> {
+    let non_empty = |name: &str| std::env::var(name).ok().filter(|s| !s.trim().is_empty());
+    match (
+        non_empty("CONDUIT_ROBOT_EXECUTING_TASK"),
+        non_empty("CONDUIT_ROBOT_EXECUTING_MISSION"),
+    ) {
+        (Some(t), Some(m)) => {
+            let task = Uuid::parse_str(t.trim())
+                .map_err(|e| format!("CONDUIT_ROBOT_EXECUTING_TASK `{t}`: {e}"))?;
+            let mission = Uuid::parse_str(m.trim())
+                .map_err(|e| format!("CONDUIT_ROBOT_EXECUTING_MISSION `{m}`: {e}"))?;
+            let mut completed = Vec::new();
+            if let Some(list) = non_empty("CONDUIT_ROBOT_COMPLETED_TASKS") {
+                for s in list.split(',') {
+                    completed.push(
+                        Uuid::parse_str(s.trim())
+                            .map_err(|e| format!("CONDUIT_ROBOT_COMPLETED_TASKS `{s}`: {e}"))?,
+                    );
+                }
+            }
+            Ok(Some((task, mission, completed)))
+        }
+        (None, None) => Ok(None),
+        _ => Err(
+            "CONDUIT_ROBOT_EXECUTING_TASK and CONDUIT_ROBOT_EXECUTING_MISSION \
+                  must be set together"
+                .into(),
+        ),
+    }
+}
+
 fn alarm_from_env() -> Vec<pb::Alarm> {
     match std::env::var("CONDUIT_ROBOT_ALARM") {
         Ok(spec) if !spec.trim().is_empty() => {
@@ -80,6 +118,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let (start_x, start_y, start_theta) = start_pose_from_env()?;
     let alarms = alarm_from_env();
+    let executing = executing_from_env()?;
+    if let Some((t, m, c)) = &executing {
+        println!(
+            "conduit-robot {robot_id}: seeded mid-flight (task={t} mission={m} completed={})",
+            c.len()
+        );
+    }
 
     // mTLS to the broker when PROBE_TLS_* certs are present (ADR-041), plaintext
     // otherwise. The fleet's embedded broker requires client certificates when it
@@ -105,9 +150,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     loop {
         // A fresh instance per attempt: `serve` consumes it, so the dispatch
         // receiver is taken from whichever instance actually connects.
-        let robot = MqttConduitRobot::new(robot_id)
+        let mut robot = MqttConduitRobot::new(robot_id)
             .at_pose(start_x, start_y, start_theta)
             .with_alarms(alarms.clone());
+        if let Some((t, m, c)) = executing.clone() {
+            robot = robot.executing(t, m, c);
+        }
         let mut dispatches = robot.dispatch_receiver();
         let served = match &tls {
             Some(cfg) => robot.serve_mtls(host.clone(), port, cfg.clone()).await,
