@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0~S5 전부 Done (#160·#165)** — ADR-051 실증 완료. 잔여(선택) = 전 mTLS+도커 3서버 복구 드릴 실행(TASK-067 환경) · live 로봇 인플라이트 이어받기 루프 |
+| 상태 | **S0~S5 전부 Done (#160·#165) + ㉮ 전 mTLS·도커 3서버 복구 드릴 실증 (#175)** — ADR-051 실증 완료. 잔여(선택) = live 로봇 인플라이트 이어받기 루프(B2 게이트) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -86,6 +86,11 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   2프로세스·plaintext·**도커/Solution 불요**(order-sim 은 DB 불요·Fleet Redis 옵션). `run-local-stack.ps1` 에 `FLEET_PERSIST_PATH` 배선
   (출하 3서버 스택도 이제 영속). ⚠ **범위**: 실 오더 durable **복구**를 실 프로세스 kill/restart 로 실증. **전 mTLS+도커+Solution 3서버 드릴**은
   스크립트에 배선됐으나 실행은 TASK-067 도커 환경 · **live 로봇이 복구된 인플라이트 태스크를 이어받는 루프**는 S3 tracer(유닛+conduit 왕복)로 커버(라이브 재실행 안 함).
+- [x] **㉮ — 전 mTLS + 도커 3서버 복구 드릴 실증 (#175).** TASK-067 종결(#174)로 도커 환경 게이트가 열려 실행. `run-local-stack.ps1`(mTLS 기본)으로 solution/fleet/order-sim 3프로세스 기동
+  (Fleet `mutual=true`·gRPC https) → order-sim 상위 push 로 인플라이트 축적(kill 직전 189) → **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작** → 배너 **`restored 136 orders, 140 missions`**.
+  복구 후 시스템 처리 지속(OrderCompleted 0→9·TaskCompleted 39·상위 mTLS 재연결 err 0). Redis event stream 은 재시작 시 새 epoch(관측/rewind 용 = 런타임 재구축, ADR-051), 복구 대상 원장·미션·바인딩은
+  SQLite persist 가 든다. **재현 배선**: `run-local-stack.ps1 -RestartFleet`(SSOT `Get-FleetEnv` 로 기동/재시작 env 공유 = drift 0 · Solution/order-sim 무영향) — 검증에서 fleet pid 교체 + `restored 176 orders, 187 missions` + stack.pids 정확 갱신.
+  ⚠ **잔여 = live 로봇 이어받기 루프뿐**(non-conduit stub 로봇은 재시작 후 복구 미션을 재배차받아 완료까지 처리 — D2 "같은 로봇이 중단 지점 이어받기"의 실효는 실 vda5050 어댑터 B2 게이트).
 
 ## 이월 / 유의
 
