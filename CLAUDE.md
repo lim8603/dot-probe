@@ -161,21 +161,24 @@ red run** 이다(#139 에서 실제로 하나 쌓였다). 〔후속 후보〕 `s
 
 ---
 
-## 디자인 소통 채널 (#138)
+## 디자인 소통 채널 (#138 · #176 재편)
 
-Claude Design 과의 질의·회신은 **`design-context.md` 한 파일**로만 한다. 별도 브리핑
-문서를 만들면 같은 논의가 두 곳에서 갈린다(#138 에서 `design_brief_*.md` 를 만들었다가
-이 채널로 통합했다).
+Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](.cowork/03_design_artifacts/design-protocol.md)
+를 따른다**(디자인이 발급한 규약 문서 · 서식·공통 규칙의 SSOT). 창구는 **`design-context.md`
+한 파일**이다.
 
-- **정본은 디자인 캔버스**(projectId `84e1f033-ee53-409c-993d-cc364d666311`),
-  구현 사본은 `.cowork/03_design_artifacts/design-context.md`.
-- **고칠 때는 반드시 `DesignSync.get_file` 로 먼저 받아 온 뒤 그 위에 얹어 되돌려 쓴다.**
-  각자 자기 판을 고쳐 쓰면 나중에 쓴 쪽이 상대 편집을 지운다.
-- 쓰기 = `finalize_plan`(`writes` + **`deletes` 필수**, 빈 배열이라도) → `write_files`.
-- 아이콘 대응은 `icon-map.md` 가 SSOT — **표에 없는 이름을 추론하지 않는다.**
-  없으면 `design-context.md` 에 물어서 표를 넓힌다.
-- 시안 사본(`*.dc.html`)은 **고칠 대상이 아니다**(#135 Master 종결). 시안이 틀렸으면
-  고치는 곳은 캔버스지 사본이 아니다.
+- ⚠ **내장 `DesignSync` 도구는 이 환경에서 인증 불가**(GitHub `anthropics/claude-code` #75024 —
+  데스크톱·웹·터미널 CLI 전 환경 미해결). `/design-login`·`/design-sync` 도 막힌다. 그래서 왕복은
+  **파일로** 한다(#176 확립):
+  - **구현 → 디자인**: `design-context.md` 에 `## 🎨 새 요청` 블록을 커밋·푸시(커밋 메시지에
+    *"디자인 요청 추가 — 동기화 필요"* 명시) → Master 가 디자인에 "동기화" → 디자인이 저장소를 읽는다.
+  - **디자인 → 구현**: 디자인이 **짧게 사는 URL**(`claudeusercontent.com` · ~1h·소수 회 열림)을 발급 →
+    Master 가 URL 을 넘기면 `curl -sSL <url> -o <제자리>` 로 내려받아 쓴다(회신 조각을
+    `design-context.md` 에 얹고 `*.dc.html` 을 덮어쓰고 **커밋**). **`outbox` 폴더는 저장소에 만들지 않는다.**
+- 아이콘 대응은 `icon-map.md` 가 SSOT — **표에 없는 이름을 추론하지 않는다.** 없으면 `design-context.md`
+  에 물어서 표를 넓힌다. 계약 없는 칸 `*`·어휘·색만으로 뜻 금지(WCAG)·역할 4종 = `design-protocol.md` §6.
+- 시안 사본(`*.dc.html`)은 **레퍼런스이지 고칠 대상이 아니다**(#135 Master 종결). 커스텀 런타임
+  `support.js` 의존(`{{ }}`=값 바인딩·`<sc-if>`=조건 렌더). 시안이 틀렸으면 고치는 곳은 캔버스다.
 
 ---
 
