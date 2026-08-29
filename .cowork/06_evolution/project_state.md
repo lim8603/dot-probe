@@ -197,7 +197,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ TASK-170 = Done (#176 ㉯ 이어받기 실증).** 재접속 시 idle 로 재announce 하던 최소 로봇을 **인플라이트 프론티어 재-발화**로
+**▶ 다음 세션 = TASK-060 Q2 프론트 폼 구현 (Master #176 지시 — 다음 세션에서).** 선행 안건 둘:
+1. **시안 폴더 분리 (첫 안건, Master #176 지적).** `.cowork/03_design_artifacts/` 는 cowork 설계 문서(ADR·설계노트·design-context) 자리인데 UI 시안 `*.dc.html` 34개+`support.js`(60KB)가 섞여 지저분하다. 저장소 루트 `design/`(또는 `docs/design/`)로 시안+창구 문서(design-context·design-protocol·icon-map) 통째 이전 추천. ⚠ **옮길 때 셋을 함께**: ① 디자인 쪽 연결 폴더 ② `design-protocol.md` 경로 ③ 파일 이동(한쪽만 옮기면 디자인이 옛 경로를 읽는다). 디자인과 맞춰 정한다.
+2. **TASK-060 Q2 프론트 폼 구현.** `AppShell.dc.html`(세 탭 반영판·로컬 확보) + design-context §🎨 시안 회신(2026-08-29)을 보고 `OrderDialog.tsx` 에 carry/move/job 탭 구현. **백엔드 브리지는 #176 에 이미 완료**(`ConsoleOrderKind` 4변형·`POST /orders`). 시안 요지: 4탭 유지 · 지점=존/설비 혼합 드롭다운(`* 계약 준비 중`·맵 데이터 원천) · 작업 자리=종류태그 카드 · 이동=라디오(맨 위 "지목 없음") · 운반=`출발→도착`. orderApi 세 종류 제출 + 로케일 ko/en/zh + vitest/e2e. move→carry→job 순.
+〔#176 부수 성과〕 **디자인 소통 파이프라인 복구** — DesignSync 인증이 전 환경 미해결 버그(GitHub #75024)로 막혀, 파일/URL 방식으로 재편(`design-protocol.md`·CLAUDE.md 배선). 인바운드=디자인이 로컬 직접 읽기, 아웃바운드=디자인이 claudeusercontent.com URL 발급→`curl` 수신. 시안 34개 최신화 완료.
+
+〔완료〕 **TASK-170 = Done (#176 ㉯ 이어받기 실증).** 재접속 시 idle 로 재announce 하던 최소 로봇을 **인플라이트 프론티어 재-발화**로
 바꿔, Fleet 재시작 후 로봇이 `executing_task`+`executing_mission`+`completed_tasks` 를 재-발화하고 Fleet 이 **재배차 없이 이어받기**한다
 (실 mTLS 3서버 verify-by-running · 30초 재배차 0). ADR-051 §D2 완전 실증.
 **▶ 착수 = TASK-060 (관제 뷰 잔여 — Master #176 지시).** 오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI · Live Rewind 잔여 등 중 슬라이스 선택 예정(실사 후).
