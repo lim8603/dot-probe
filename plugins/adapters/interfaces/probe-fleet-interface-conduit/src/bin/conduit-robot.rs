@@ -81,6 +81,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (start_x, start_y, start_theta) = start_pose_from_env()?;
     let alarms = alarm_from_env();
 
+    // mTLS to the broker when PROBE_TLS_* certs are present (ADR-041), plaintext
+    // otherwise. The fleet's embedded broker requires client certificates when it
+    // runs mTLS (ADR-053), so a cert-configured stack must present a client
+    // identity here — `client_material` reads PROBE_TLS_CA + PROBE_TLS_CLIENT_CERT
+    // / PROBE_TLS_CLIENT_KEY. This bin is the crate's only probe-tls caller.
+    let tls =
+        match probe_tls::client_material().map_err(|e| format!("conduit TLS material: {e}"))? {
+            Some(material) => Some(
+                probe_tls::rustls_client_config(&material)
+                    .map_err(|e| format!("conduit TLS client config: {e}"))?,
+            ),
+            None => None,
+        };
+    if tls.is_some() {
+        println!("conduit-robot {robot_id}: mTLS to broker (PROBE_TLS_* present)");
+    }
+
     // Retry the broker until it answers — a real robot re-dials, and it lets the
     // robot be started before the fleet (whose embedded broker only appears once
     // the fleet is up) and still be subscribed before the first dispatch.
@@ -92,7 +109,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .at_pose(start_x, start_y, start_theta)
             .with_alarms(alarms.clone());
         let mut dispatches = robot.dispatch_receiver();
-        match robot.serve(host.clone(), port).await {
+        let served = match &tls {
+            Some(cfg) => robot.serve_mtls(host.clone(), port, cfg.clone()).await,
+            None => robot.serve(host.clone(), port).await,
+        };
+        match served {
             Ok(()) => {
                 // Watch the dispatches this robot receives so the round trip is
                 // observable from the robot side (the full mission fidelity a

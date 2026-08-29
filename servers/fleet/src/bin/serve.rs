@@ -258,7 +258,7 @@ fn nav_caps() -> Capabilities {
 /// placement is Fleet-embedded by default but config-switchable (ADR-053): point
 /// the robots' `CONDUIT_BROKER_*` and this listen address at a separate or
 /// external broker and no code changes.
-fn start_conduit_broker() -> Result<Option<u16>, Box<dyn std::error::Error + Send + Sync>> {
+fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Error + Send + Sync>> {
     use std::collections::HashMap;
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
         return Ok(None);
@@ -267,6 +267,28 @@ fn start_conduit_broker() -> Result<Option<u16>, Box<dyn std::error::Error + Sen
         .parse()
         .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
     let port = addr.port();
+
+    // mTLS when the fleet's TLS material is present (ADR-041/053): the broker
+    // serves with the server cert and requires client certs signed by the client
+    // CA. rumqttd takes file paths, and `capath` present = require+verify client
+    // certs (the `verify-client-cert` feature is on, else the CA is ignored —
+    // memory `mqtt-conduit-rumqtt-gotchas`). Unset (e.g. insecure-plaintext dev)
+    // = plaintext broker.
+    let (broker_tls, tls_on) = match (
+        std::env::var(probe_tls::ENV_CERT),
+        std::env::var(probe_tls::ENV_KEY),
+        std::env::var(probe_tls::ENV_CLIENT_CA),
+    ) {
+        (Ok(cert), Ok(key), Ok(ca)) => (
+            Some(rumqttd::TlsConfig::Rustls {
+                capath: Some(ca),
+                certpath: cert,
+                keypath: key,
+            }),
+            true,
+        ),
+        _ => (None, false),
+    };
 
     // Same v4 broker shape the conduit crate's B2 tracer stands up, but on the
     // configured listen address rather than a free port.
@@ -288,7 +310,7 @@ fn start_conduit_broker() -> Result<Option<u16>, Box<dyn std::error::Error + Sen
     let server = rumqttd::ServerSettings {
         name: "v4".to_owned(),
         listen: addr,
-        tls: None,
+        tls: broker_tls,
         next_connection_delay_ms: 0,
         connections,
     };
@@ -317,8 +339,11 @@ fn start_conduit_broker() -> Result<Option<u16>, Box<dyn std::error::Error + Sen
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    println!("conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN)");
-    Ok(Some(port))
+    println!(
+        "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
+        if tls_on { " [mTLS]" } else { "" }
+    );
+    Ok(Some((port, tls_on)))
 }
 
 /// The robot ids the fleet expects over conduit MQTT, from `CONDUIT_MQTT_ROBOTS`
@@ -348,13 +373,43 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(broker_port) = start_conduit_broker()? else {
+    let Some((broker_port, tls_on)) = start_conduit_broker()? else {
         return Ok(());
     };
+    // The fleet's own adapter dials its embedded broker as a client; under mTLS it
+    // must present a client cert too (the broker requires one, ADR-053).
+    let client_cfg = if tls_on {
+        let material = probe_tls::client_material()
+            .map_err(|e| format!("conduit broker adapter TLS: {e}"))?
+            .ok_or(
+                "conduit mTLS: the embedded broker requires client certs — set \
+                 PROBE_TLS_CA / PROBE_TLS_CLIENT_CERT / PROBE_TLS_CLIENT_KEY so the \
+                 fleet's own adapter can present one",
+            )?;
+        Some(
+            probe_tls::rustls_client_config(&material)
+                .map_err(|e| format!("conduit broker adapter TLS config: {e}"))?,
+        )
+    } else {
+        None
+    };
     for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
-        let adapter =
-            MqttConduitAdapter::connect("127.0.0.1".to_owned(), broker_port, robot_id, nav_caps())
-                .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
+        let adapter = match &client_cfg {
+            Some(cfg) => MqttConduitAdapter::connect_mtls(
+                "127.0.0.1".to_owned(),
+                broker_port,
+                robot_id,
+                nav_caps(),
+                cfg.clone(),
+            ),
+            None => MqttConduitAdapter::connect(
+                "127.0.0.1".to_owned(),
+                broker_port,
+                robot_id,
+                nav_caps(),
+            ),
+        }
+        .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
         let session = RobotSession::new(Box::new(adapter))
             .with_serial_number(format!("CONDUIT-{:02}", i + 1));
         runtime.register_robot(session);

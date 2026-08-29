@@ -24,11 +24,14 @@
 # Conduit MQTT robot mode (slice B/C, ADR-053): -Conduit swaps order-sim for an
 # out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
 # embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN), runs
-# 0 stub robots, and tasks the conduit robot from DEMO_PATROL. -Conduit implies
-# plaintext (mTLS conduit robot is a follow-up). -Alarm additionally raises a
-# latched E-stop standing alarm that reaches the console alarm tab (slice C).
+# 0 stub robots, and tasks the conduit robot from DEMO_PATROL. The broker runs
+# **mTLS** by default (the broker requires client certs; the fleet's adapter and
+# the robot each present one) — add -Plaintext for the cert-free loop. -Alarm
+# additionally raises a latched E-stop standing alarm that reaches the console
+# alarm tab (slice C).
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
 #
 # NOTE on ports (ADR-057, F1 resolved #173): every listener this stack binds now
@@ -52,13 +55,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# -Conduit implies plaintext: the conduit robot only speaks plaintext MQTT to the
-# embedded broker today (mTLS conduit is a documented TASK-067 follow-up). Force
-# it so the whole conduit path reuses the cert-free wiring below.
-if ($Conduit -and -not $Plaintext) {
-    $Plaintext = $true
-    Write-Host "-Conduit: forcing plaintext (mTLS conduit robot is a follow-up)" -ForegroundColor Yellow
-}
+# -Conduit runs mTLS by default now (ADR-053): the embedded broker requires client
+# certs, and the fleet's adapter and the conduit-robot each present one. Pass
+# -Conduit -Plaintext for the cert-free dev loop.
 if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
 
 # A fixed demo conduit robot: a stable id lets the fleet name it in
@@ -209,6 +208,10 @@ if ($Conduit) {
     $fleetEnv["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
     $fleetEnv["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
     $fleetEnv["FLEET_STUB_ROBOTS"]   = "0"
+    # mTLS: the embedded broker serves with the server cert + client CA (already in
+    # $tlsFleet), and the fleet's own adapter dials it as a client — so it needs
+    # the client cert material too. $tlsClient is empty under -Plaintext.
+    if (-not $Plaintext) { $fleetEnv += $tlsClient }
 }
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") $fleetEnv (Join-Path $runtime "fleet.log") | Out-Null
@@ -230,6 +233,9 @@ if ($Conduit) {
         CONDUIT_ROBOT_START_X = $conduitStartX
         CONDUIT_ROBOT_START_Y = $conduitStartY
     }
+    # mTLS: the robot presents a client cert to the broker (serve_mtls). Empty
+    # under -Plaintext, so the robot speaks plaintext then.
+    if (-not $Plaintext) { $robotEnv += $tlsClient }
     if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
     Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
 } else {

@@ -25,9 +25,13 @@ tokio-stream = { workspace = true, features = ["net", "sync"] }
 # contract rides MQTT — only the transport swaps (§D6 "adapter axis = transport").
 rumqttc = { workspace = true }
 # mTLS material for the MQTT transport (ADR-041). Only the `rustls::ClientConfig`
-# type appears here — the adapter takes a ready config a `probe-tls` caller built,
-# so conduit stays free of the TLS-material/env policy that lives in core.
+# type appears in the library — the adapter takes a ready config a `probe-tls`
+# caller built, so the adapter stays free of the TLS-material/env policy in core.
 rustls = { workspace = true }
+# The `conduit-robot` **binary** is that probe-tls caller: it reads PROBE_TLS_*
+# from the env and builds the mTLS client config (plaintext when unset). The
+# library does not use this — it is the bin's, kept out of the adapter's surface.
+probe-tls = { path = "../../../../core/probe-tls", default-features = false }
 
 [build-dependencies]
 tonic-build = { workspace = true }

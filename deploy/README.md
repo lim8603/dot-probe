@@ -88,12 +88,15 @@ process, embeds the broker (`CONDUIT_MQTT_LISTEN`), runs 0 stub robots, and task
 the robot from `DEMO_PATROL`.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit         # task-assignment round trip
-powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm  # + latched E-stop standing alarm
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit            # task-assignment round trip (mTLS)
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext  # cert-free dev loop
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm      # + latched E-stop standing alarm
 ```
 
-`-Conduit` implies plaintext (the conduit robot speaks plaintext MQTT to the
-broker today; mTLS conduit is a follow-up). The fleet assigns a task to the
+`-Conduit` runs the broker over **mTLS** by default (ADR-053): the embedded broker
+requires client certificates, and the fleet's adapter and the `conduit-robot` each
+present one (`deploy/certs`). Pass `-Plaintext` for the cert-free loop. The fleet
+assigns a task to the
 robot; it acks accept and reports the task as executing (cmd/ack/state topics) —
 watch `storages/local-stack/conduit-robot.log`. The minimal robot does **not**
 drive tasks to completion, which is why conduit mode does not run order-sim
