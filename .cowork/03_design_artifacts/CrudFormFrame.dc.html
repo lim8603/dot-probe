@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style data-omelette-injected>html,body{background:transparent}</style><script data-omelette-injected>(()=>{{const n=new URLSearchParams(location.search).get("theme");if(n==="light"||n==="dark"){document.documentElement.dataset.theme=n}}{if(new URLSearchParams(location.search).get("_omthumb")==="1"){const n=(f)=>{const g=f.focus;if(!g)return;f.focus=function(h){g.call(this,{...h,preventScroll:true})}};n(HTMLElement.prototype);n(SVGElement.prototype);if(typeof MathMLElement!=="undefined"){n(MathMLElement.prototype)}const d=(f)=>{f.removeAttribute("autofocus");f.inert=true;if(!(f instanceof HTMLElement))f.removeAttribute("tabindex")};const p=(f)=>{if(f.hasAttribute("autofocus"))d(f);for(const g of f.querySelectorAll("[autofocus]")){d(g)}};p(document.documentElement);new MutationObserver((f)=>{for(const g of f){for(const h of g.addedNodes){if(h.nodeType===1)p(h)}}}).observe(document,{childList:true,subtree:true})}}{const n=()=>{try{if(document.querySelector('meta[name="color-scheme"]'))return;const d=getComputedStyle(document.documentElement).getPropertyValue("color-scheme").trim();if(d&&d!=="normal")return;const p=(y)=>{if(!y)return null;const m=getComputedStyle(y).backgroundColor.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/);if(!m)return null;const w=m[4]==null?1:parseFloat(m[4])/(m[4].endsWith("%")?100:1);if(w<0.99)return null;return[+m[1],+m[2],+m[3]]};const f=p(document.body)||p(document.documentElement);if(!f)return;const g=(y)=>{const m=y/255;return m<=0.04045?m/12.92:((m+0.055)/1.055)**2.4};const h=0.2126*g(f[0])+0.7152*g(f[1])+0.0722*g(f[2]);document.documentElement.style.setProperty("color-scheme",h<0.4?"dark":"light")}catch{}};if(document.readyState==="complete")n();else window.addEventListener("load",n)}var I=["https://claude.ai","https://preview.claude.ai","https://84e1f033-ee53-409c-993d-cc364d666311.claudeusercontent.com"];var B=true;var K=false;var C=()=>{};if(K===true){try{const n=setTimeout.bind(window);const d=1e4;const p=15;const f=1e4;const g=120000;const h=200;const y=(o)=>{try{let r;if(typeof o==="string")r=o;else if(o instanceof URL)r=o.href;else if(typeof Request!=="undefined"&&o instanceof Request)r=o.url;else return null;if(!r)return null;const l=document.baseURI;const i=new URL(r,l);if(i.protocol!=="http:"&&i.protocol!=="https:")return null;if(i.origin!==new URL(l).origin)return null;return i.origin+i.pathname}catch{return null}};const m=new Map;const w=(o)=>{let r=m.get(o);if(!r){if(m.size>=h){const l=m.keys().next().value;if(l!==undefined)m.delete(l)}r={fails:[],until:0,cooldown:f,hard:false};m.set(o,r)}return r};const R=(o)=>{const r=m.get(o);return r!==undefined&&r.until>Date.now()};const O=(o,r)=>{const l=Date.now();const i=w(o);if(r)i.hard=true;if(i.until>l)return;i.fails.push(l);while(i.fails.length>0&&i.fails[0]<=l-d)i.fails.shift();if(i.fails.length>=p){i.until=l+i.cooldown;if(i.hard)i.cooldown=Math.min(i.cooldown*2,g);i.fails.length=0;try{n(()=>{try{S(true)}catch{}},i.until-l+100)}catch{}console.warn("[omelette] asset circuit breaker: pausing requests to "+o+" for "+Math.round((i.until-l)/1000)+"s after "+p+" failures in "+d/1000+"s")}};const e=(o)=>{m.delete(o)};const t=100;const a=new WeakMap;const u=new Set;let s=null;const S=(o)=>{for(const r of Array.from(u)){try{const l=a.get(r);if(l===undefined){u.delete(r);continue}if(o){const i=y(l);if(i!==null&&R(i))continue}a.delete(r);u.delete(r);if(s!==null)s.call(r,l)}catch{}}};C=()=>{try{m.clear();S(false)}catch{}};document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")C()});const _=window.fetch;if(typeof _==="function"){const o=function(...r){let l=null;try{l=y(r[0])}catch{}if(l!==null&&R(l)){let c;try{if(r[1]&&r[1].signal!==undefined){c=r[1].signal||undefined}else if(typeof Request!=="undefined"&&r[0]instanceof Request){c=r[0].signal||undefined}}catch{c=undefined}return new Promise((k,b)=>{const E=()=>{try{return c.reason!==undefined?c.reason:new DOMException("The operation was aborted.","AbortError")}catch{return new DOMException("The operation was aborted.","AbortError")}};try{if(c&&c.aborted){b(E());return}}catch{}let T=false;const j=()=>{if(T)return;T=true;b(E())};try{if(c)c.addEventListener("abort",j,{once:true})}catch{}n(()=>{if(T)return;T=true;try{if(c)c.removeEventListener("abort",j)}catch{}let L;try{L=new Response(null,{status:429,statusText:"Too Many Requests",headers:{"Retry-After":"10"}})}catch{L={ok:false,status:429}}k(L)},250)})}const i=_.apply(window,r);if(l!==null){const c=l;i.then((k)=>{try{if(k.ok)e(c);else if(k.status===401||k.status===403||k.status===404||k.status===429){O(c,k.status!==404)}}catch{}},()=>{})}return i};window.fetch=o}const v=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");if(v!==undefined&&v.set!==undefined&&v.get!==undefined){const o=v.set;s=o;Object.defineProperty(HTMLImageElement.prototype,"src",{configurable:true,enumerable:v.enumerable,get:v.get,set(r){const l=`${r}`;try{const i=y(l);if(i!==null&&R(i)){a.set(this,l);if(u.size<t)u.add(this);return}}catch{}try{a.delete(this);u.delete(this)}catch{}o.call(this,l)}})}try{const o=HTMLImageElement.prototype.setAttribute;HTMLImageElement.prototype.setAttribute=function(r,l){if(arguments.length<2){o.apply(this,arguments);return}if(typeof r==="string"&&r.toLowerCase()==="src"){const i=`${l}`;try{const c=y(i);if(c!==null&&R(c)){a.set(this,i);if(u.size<t)u.add(this);return}a.delete(this);u.delete(this)}catch{}o.call(this,r,i);return}o.call(this,r,l)}}catch{}window.addEventListener("error",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)O(l,true)}}catch{}},true);window.addEventListener("load",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)e(l);const i=a.get(r);if(i!==undefined){let c=false;try{c=new URL(i,document.baseURI).href===new URL(r.currentSrc||r.src||"",document.baseURI).href}catch{c=false}if(c){a.delete(r);u.delete(r)}}}}catch{}},true)}catch{}}var J=30000;var G=3000;document.addEventListener("DOMContentLoaded",()=>{const n=window.Babel;const d="om-src-id";if(n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[d])){n.registerPlugin(d,({types:h})=>({visitor:{JSXOpeningElement(y,m){const w=y.node;if(w.name&&w.name.type==="JSXMemberExpression")return;for(let t=0;t<w.attributes.length;t++){const a=w.attributes[t];if(a.type==="JSXAttribute"&&a.name&&a.name.name==="data-om-id")return}const R=m.file&&m.file.opts&&m.file.opts.filename||"?";const O=w.loc&&w.loc.start;const e=`jsx:${R}:${w.start??0}:${O?O.line:0}:${O?O.column+1:0}`;w.attributes.push(h.jsxAttribute(h.jsxIdentifier("data-om-id"),h.stringLiteral(e)))}}}))}const p="om-text-extract";let f=false;if(B&&n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[p])){const h=window.React;if(h&&h.useSyncExternalStore&&h.createElement){f=true;const y={};const m=new Set;let w=0;window.__omTextO=y;window.__omTextSet=(e)=>{for(const t in e){const a=e[t];if(a==null)delete y[t];else y[t]=a}w++;m.forEach((t)=>t())};const R=(e)=>{m.add(e);return()=>m.delete(e)};const O=()=>w;window.__OmT=function e(t){h.useSyncExternalStore(R,O,O);return h.createElement("span",{"data-om-text":t.i,className:"__om-t"},t.i in y?y[t.i]:t.children)};n.registerPlugin(p,({types:e})=>{const t={style:1,script:1,noscript:1,textarea:1,title:1,option:1,text:1,tspan:1,textPath:1};const a={placeholder:1,alt:1,title:1,label:1,"aria-label":1,"aria-description":1,"aria-placeholder":1};const u=(o,r)=>e.logicalExpression("??",e.memberExpression(e.logicalExpression("||",e.memberExpression(e.identifier("window"),e.identifier("__omTextO")),e.objectExpression([])),e.stringLiteral(o),true),r);const s=(o)=>o.file&&o.file.opts&&o.file.opts.filename||"?";const S=(o)=>o.file&&o.file.code||"";const _=(o,r)=>{const l=(c)=>c&&c.start!=null&&c.end!=null&&(c.type==="StringLiteral"||c.type==="TemplateLiteral"&&c.expressions.length===0)?[c.start,c.end]:null;const i=l(r);if(i)return i;if(r&&r.type==="Identifier"){const c=o.scope.getBinding(r.name);if(c&&c.constant&&c.path.node.type==="VariableDeclarator"){return l(c.path.node.init)}}return null};const v=(o,r,l)=>{const i=o.node;let c=false;const k=(E,T)=>{c=true;return e.jsxElement(e.jsxOpeningElement(e.jsxIdentifier("__OmT"),[e.jsxAttribute(e.jsxIdentifier("i"),e.stringLiteral(E))],false),e.jsxClosingElement(e.jsxIdentifier("__OmT")),[T],false)};const b=i.children.map((E)=>{if(E.type==="JSXText"){if(E.start==null||E.end==null)return E;const T=l.slice(E.start,E.end);const j=T.length-T.trimStart().length;const L=T.length-T.trimEnd().length;if(j+L>=T.length)return E;return k(`txt:${r}:${E.start+j}:${E.end-L}`,E)}if(E.type==="JSXExpressionContainer"){const T=_(o,E.expression);if(T)return k(`str:${r}:${T[0]}:${T[1]}`,E)}return E});if(c)i.children=b};return{visitor:{JSXOpeningElement(o,r){const l=o.node;const i=s(r);const c={};for(let k=0;k<l.attributes.length;k++){const b=l.attributes[k];if(b.type!=="JSXAttribute"||!b.name)continue;const E=b.name.name;if(!a[E])continue;if(!b.value||b.value.type!=="StringLiteral")continue;if(b.value.start==null||b.value.end==null)continue;const T=`txt:${i}:${b.value.start}:${b.value.end}`;c[E]=T;b.value=e.jsxExpressionContainer(u(T,e.stringLiteral(b.value.value)))}if(Object.keys(c).length){l.attributes.push(e.jsxAttribute(e.jsxIdentifier("data-om-text-attrs"),e.stringLiteral(JSON.stringify(c))))}},JSXElement(o,r){const l=o.node.openingElement;const i=l&&l.name&&l.name.name;if(i==="__OmT")return;if(typeof i==="string"&&t[i])return;v(o,s(r),S(r))},JSXFragment(o,r){v(o,s(r),S(r))}}}})}}const g=f?["transform-react-jsx-source",d,p]:["transform-react-jsx-source",d];document.querySelectorAll('script[type="text/babel"],script[type="text/jsx"]').forEach((h,y)=>{const m=h.getAttribute("data-plugins")||"";const w=g.filter((R)=>m.indexOf(R)<0);if(w.length){h.setAttribute("data-plugins",m?`${m},${w.join(",")}`:w.join(","))}if(!h.hasAttribute("data-filename")){h.setAttribute("data-filename",h.getAttribute("src")||`inline-${y}`)}})});var A=window.parent;var U="not editable here — open the project in the Claude Design editor to save";var W=()=>Promise.resolve({persisted:false,noHost:true,reason:U});var H=W;var M="data/storage.json";var z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.match(/\/projects\/([^/]+)\/serve\//);if(d)return d[1];return n.hostname.split(".")[0]||""}catch{return location.hostname.split(".")[0]||""}};var Z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.indexOf("/serve/");if(d>=0)return n.origin+n.pathname.slice(0,d+"/serve/".length)+M}catch{}return"./"+M};var x=null;var N=()=>{if(!x){x=fetch(Z(),{cache:"no-store"}).then((n)=>{if(n.ok)return n.text();return n.status===404?"":null}).catch(()=>null).then((n)=>{if(n===null){x=null;return null}const d=new Map;if(!n)return d;let p;try{p=JSON.parse(n)}catch{console.warn("[omelette.storage] "+M+" is not valid JSON; treating the store as unreadable so a save cannot overwrite the "+"hand-edited bytes. Fix the JSON (or delete the file) to re-enable persistence.");x=null;return null}if(p===null||typeof p!=="object"||Array.isArray(p)){console.warn("[omelette.storage] "+M+" doesn't hold a JSON object; treating the store as unreadable so a save cannot "+"overwrite the hand-edited bytes. Make the top level a JSON object to re-enable persistence.");x=null;return null}const f=p;if("data"in f){const g=f.data;if(g===null||typeof g!=="object"||Array.isArray(g)){console.warn("[omelette.storage] "+M+' has a "data" field that is not a JSON object; treating the store as unreadable so a '+'save cannot overwrite the hand-edited bytes. Make "data" a JSON object to re-enable persistence.');x=null;return null}const h=f._meta;const y=h!==null&&typeof h==="object"?h.project:undefined;if(typeof y==="string"&&y!==""&&y!==z())return d;for(const m of Object.keys(g))d.set(m,g[m]);return d}for(const g of Object.keys(f)){if(g!=="_meta")d.set(g,f[g])}return d})}return x};var F=(n)=>H(M,JSON.stringify({_meta:{project:z(),version:1},data:Object.fromEntries(n)},null,2));var D=Promise.resolve();var $=(n)=>{const d=D.then(n);D=d.then(()=>{return},()=>{return});return d};var V=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[a-z]-[A-Za-z0-9][A-Za-z0-9-]{9,}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;var Y=/password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|credential/i;var Q=(n,d,p)=>{if(V.test(d)||Y.test(n)&&typeof p==="string"&&p.length>=8){console.warn('[omelette.storage] the value for "'+n+'" looks like a credential. The storage file is a plaintext project file — visible to '+"everyone with project access and copied when the project is duplicated. Do not store secrets here.")}};var q={persisted:false,reason:"could not load the existing store — not overwriting it"};var X={persisted:false,reason:"stored value changed since a failed read — re-read this key before saving"};var P=new Set;var ee={get:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.get: key must be a string"))}return $(N).then((d)=>{if(d===null){P.add(n);return null}P.delete(n);if(!d.has(n))return null;const p=d.get(n);return p==null?null:JSON.parse(JSON.stringify(p))})},set:(n,d)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.set: key must be a string"))}let p;try{p=JSON.stringify(d)}catch(g){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable ("+String(g)+")"))}if(p===undefined){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable"))}Q(n,p,d);const f=JSON.parse(p);return $(()=>N().then((g)=>{if(g===null)return q;if(P.has(n)){if(g.has(n))return X;P.delete(n)}g.set(n,f);return F(g)}))},delete:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.delete: key must be a string"))}return $(()=>N().then((d)=>{if(d===null)return q;if(P.has(n)){if(d.has(n))return X;P.delete(n)}d.delete(n);return F(d)}))},keys:()=>$(N).then((n)=>n===null?[]:Array.from(n.keys()))};window.omelette={writeFile:(n,d)=>H(n,d).then((p)=>{if(!p.persisted&&!p.noHost){throw new Error(p.reason||"write failed")}}),storage:ee};if(A&&A!==window){const n=(e,t)=>{try{A.postMessage({__omelette_log:true,type:e,data:t},"*")}catch{}};["log","warn","error"].forEach((e)=>{const t=console[e];console[e]=(...a)=>{const u=a.map((s)=>{try{return typeof s==="object"?JSON.stringify(s):String(s)}catch{try{return String(s)}catch{return"[unstringifiable]"}}}).join(" ");n(e,u);t.apply(console,a)}});window.addEventListener("error",(e)=>{const t=e.target;if(t&&t!==window&&t.tagName){const a=t.src||t.href||"";n("resource_error",`${t.tagName} failed to load: ${a}`)}else{n("error",`${e.message||"Unknown error"} at ${e.filename||"?"}:${e.lineno||0}:${e.colno||0}`)}},true);window.addEventListener("unhandledrejection",(e)=>{const t=e.reason;const a=t instanceof Error?`${t.message} ${t.stack}`:String(t);n("error",`Unhandled rejection: ${a}`)});window.addEventListener("click",(e)=>{if(e.defaultPrevented||e.button!==0)return;if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const t=e.composedPath?e.composedPath():[];const a=["button","input","select","textarea","summary","label"];let u=null;for(const v of t){if(!(v instanceof Element))continue;if(v.localName==="a"){if(!(v instanceof HTMLAnchorElement))return;u=v;break}if(a.indexOf(v.localName)!==-1)return}if(!u)return;if(u.isContentEditable)return;const s=u.closest("[contenteditable]");if(s&&s.getAttribute("contenteditable")!=="false")return;const S=(u.getAttribute("target")||"_self").toLowerCase();if(S!=="_self"&&S!=="_top"&&S!=="_parent")return;let _;try{_=new URL(u.href)}catch{return}if(_.protocol!=="http:"&&_.protocol!=="https:")return;if(location.origin==="null")return;if(_.origin===location.origin)return;e.preventDefault();window.open(_.href,"_blank","noopener,noreferrer")});const d=()=>{try{A.postMessage({type:"omelette:height",height:document.documentElement.scrollHeight},"*")}catch{}};if(window.ResizeObserver)new ResizeObserver(d).observe(document.documentElement);const p=()=>{d();if(!document.querySelector('script[type="text/babel"],script[type="text/jsx"]'))return;const e=()=>document.getElementById("root")||document.querySelector("body > div[id]");const t=e()?.firstElementChild??null;let a=0;const u=()=>{const s=e();if(s&&s.firstElementChild!==t||++a>30){d();return}setTimeout(u,100)};setTimeout(u,100)};if(document.readyState==="complete")p();else window.addEventListener("load",p);const f={};let g=0;const h=(e)=>new Promise((t,a)=>{if(!I.length){a(new Error("claude.complete: no parent origin"));return}const u=`c${++g}`;const s=()=>setTimeout(()=>{delete f[u];a(new Error(`claude.complete: no data for ${J/1000}s`))},J);const S=s();f[u]={resolve:t,reject:a,text:"",t:S,arm:s};try{for(const _ of I){A.postMessage({__om_api:true,id:u,body:e},_)}}catch(_){clearTimeout(S);delete f[u];a(_)}});const y=8;const m=async(e,t)=>{if(!Array.isArray(e.messages)){throw new Error("claude.complete: tools require a messages array")}const a=e.messages.slice();const u={...e,tools:e.tools.map((_)=>{if(_===null||typeof _!=="object")return _;const v={};for(const o of Object.keys(_)){if(typeof _[o]!=="function")v[o]=_[o]}return v})};const s=u.tool_choice;const S=s!=null&&(s.type==="any"||s.type==="tool")?{...u,tool_choice:s.disable_parallel_tool_use!==undefined?{type:"auto",disable_parallel_tool_use:s.disable_parallel_tool_use}:{type:"auto"}}:u;for(let _=0;_<y;_++){const v=await h({..._===0?u:S,messages:a});const o=v.message;const r=o&&Array.isArray(o.content)?o.content:null;const l=r?r.filter((c)=>c?.type==="tool_use"):[];if(o?.stop_reason!=="tool_use"||l.length===0){return v.text}const i=[];for(const c of l){const k=t.get(c.name);if(!k){i.push({type:"tool_result",tool_use_id:c.id,content:`no handler for tool "${c.name}"`,is_error:true});continue}try{const b=await k(c.input);const E=typeof b==="string"?b:O(b)??"";i.push({type:"tool_result",tool_use_id:c.id,content:E})}catch(b){i.push({type:"tool_result",tool_use_id:c.id,content:String(b?.message??b??"tool handler failed"),is_error:true})}}a.push({role:"assistant",content:r},{role:"user",content:i})}throw new Error(`claude.complete: exceeded ${y} tool turns`)};window.claude={complete(e){const t=e;if(t!==null&&typeof t==="object"&&Array.isArray(t.tools)&&t.tools.some((a)=>a!==null&&typeof a==="object"&&typeof a.run==="function")){const a=new Map;for(const u of t.tools){if(u!==null&&typeof u==="object"&&typeof u.run==="function"){a.set(String(u.name),u.run)}}return m(t,a)}return h(e).then((a)=>a.text)}};const w={};let R=0;H=(e,t)=>new Promise((a)=>{if(!I.length){a({persisted:false,noHost:true,reason:U});return}const u=`f${++R}`;const s=setTimeout(()=>{delete w[u];a({persisted:false,noHost:true,reason:U})},G);w[u]={settle:a,t:s};try{for(const S of I){A.postMessage({__om_file:true,id:u,op:"write",path:e,content:t},S)}}catch{clearTimeout(s);delete w[u];a({persisted:false,noHost:true,reason:U})}});const O=(e)=>{try{return JSON.stringify(e)}catch{return JSON.stringify(String(e))}};window.addEventListener("message",(e)=>{if(I.indexOf(e.origin)<0)return;if(e.source!==A)return;const t=e.data;if(!t)return;if(t.type==="omelette-preview-refresh"){if(typeof t.token!=="string"||!/^[0-9a-f.-]+(\.(rc|pr-[0-9]+))?(\.[0-9]+\.[0-9a-f]{16})?$/.test(t.token))return;const s=Math.max(1,Math.floor((t.expiresAt||0)-Date.now()/1000));document.cookie="__Host-omelette-preview="+t.token+"; Path=/; Secure; SameSite=None; Partitioned; Max-Age="+s;C();return}if(t.__om_file_r){const s=w[t.id];if(!s)return;clearTimeout(s.t);delete w[t.id];s.settle(t.ok?{persisted:true}:{persisted:false,reason:t.error||"write failed"});return}if(t.__om_api_r){const s=f[t.id];if(!s)return;if(t.error!=null){clearTimeout(s.t);delete f[t.id];s.reject(new Error(t.error));return}if(t.chunk!=null){clearTimeout(s.t);s.t=s.arm();s.text+=t.chunk;return}if(t.done){clearTimeout(s.t);delete f[t.id];s.resolve({text:t.text!=null?t.text:s.text,message:t.message});return}return}if(!t.__om_eval)return;const a=t;const u=(s)=>{e.source.postMessage({...s,__om_eval_r:1,id:a.id},e.origin)};try{const s=(0,eval)(a.code);if(s&&typeof s.then==="function"){s.then((S)=>u({ok:1,v:O(S)}),(S)=>u({ok:0,e:String(S)}))}else{u({ok:1,v:O(s)})}}catch(s){u({ok:0,e:String(s)})}})}})();
+</script>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@keyframes dcspin { to { transform: rotate(360deg); } }
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ overlay }}">
+
+  <sc-if value="{{ isDelete }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ delCard }}">
+      <div style="{{ delHead }}">
+        <span style="{{ title }}">모델 삭제</span>
+        <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+      </div>
+      <div style="padding:20px 24px 8px;">
+        <div style="{{ delMsg }}">‘AMR-L200’을(를) 삭제할까요?</div>
+        <div style="{{ delCaption }}">다른 데이터가 참조 중이면 삭제가 거부됩니다.</div>
+      </div>
+      <div style="{{ footer }}">
+        <div></div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button style="{{ cancelBtn }}">취소</button>
+          <button style="{{ dangerBtn }}">삭제</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ isForm }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ card }}">
+      <div style="{{ head }}">
+        <span style="{{ title }}">{{ titleText }}</span>
+        <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+      </div>
+
+      <sc-if value="{{ isConflict }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ banner }}">
+          <div style="display:flex; align-items:flex-start; gap:10px;">
+            <span style="{{ bannerIcon }}">{{ warnIcon }}</span>
+            <div style="flex:1; min-width:0;">
+              <div style="{{ bannerTitle }}">다른 사용자가 이 항목을 먼저 수정했습니다</div>
+              <div style="{{ bannerCaption }}">불러오면 입력 중인 값은 초기화됩니다.</div>
+            </div>
+            <button style="{{ bannerBtn }}">최신 내용 다시 불러오기</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="{{ body }}">
+        <div style="{{ formDim }}">
+
+          <div style="{{ sectionLabel }}">기본 정보</div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">이름 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ nameInput }}" style-focus="{{ inputFocus }}" value="{{ nameVal }}" onChange="{{ onName }}" placeholder="예: AMR-L200">
+            <sc-if value="{{ nameErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">필수 항목입니다</div></sc-if>
+            <sc-if value="{{ nameOk }}" hint-placeholder-val="{{ true }}"><div style="{{ helpText }}">조직 내에서 고유해야 합니다</div></sc-if>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">로봇 타입 <span style="{{ reqStar }}">*</span></label>
+              <div style="position:relative;">
+                <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ typeVal }}" onChange="{{ onType }}">
+                  <option value="AGV">AGV</option>
+                  <option value="AMR">AMR</option>
+                  <option value="MM">모바일 매니퓰레이터</option>
+                  <option value="FORK">포크리프트형</option>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+              <div style="{{ helpText }}">분류 기준 타입</div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">적재 하중 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ payloadWrap }}">
+                <input style="{{ payloadInput }}" value="{{ payloadVal }}" onChange="{{ onPayload }}" placeholder="0">
+                <span style="{{ adornment }}">kg</span>
+              </div>
+              <sc-if value="{{ payloadErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+              <sc-if value="{{ payloadOk }}" hint-placeholder-val="{{ true }}"><div style="{{ helpText }}">최대 적재 기준</div></sc-if>
+            </div>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">기능</label>
+            <div style="{{ chipsWrap }}">
+              <sc-for list="{{ caps }}" as="c" hint-placeholder-count="3">
+                <span style="{{ chip }}">{{ c.name }}<button style="{{ chipX }}" onClick="{{ c.remove }}" title="제거">{{ xsIcon }}</button></span>
+              </sc-for>
+              <input style="{{ chipsInput }}" placeholder="{{ capsPlaceholder }}">
+              <span style="{{ chipsChevron }}">{{ chevronIcon }}</span>
+            </div>
+            <div style="{{ helpText }}">이 모델이 지원하는 기능 — 여러 개 선택 가능</div>
+          </div>
+
+          <div style="{{ divider }}"></div>
+          <div style="{{ sectionLabel }}">상세</div>
+
+          <div style="{{ switchRow }}">
+            <div style="flex:1; min-width:0;">
+              <div style="{{ switchLabel }}">사용 여부</div>
+              <div style="{{ helpText }}">비활성화하면 신규 로봇 등록에서 이 모델을 선택할 수 없습니다</div>
+            </div>
+            <button style="{{ switchTrack }}" onClick="{{ toggleActive }}" title="사용 여부 전환">
+              <span style="{{ switchThumb }}"></span>
+            </button>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">설명</label>
+            <textarea style="{{ descInput }}" style-focus="{{ inputFocus }}" rows="3" value="{{ descVal }}" onChange="{{ onDesc }}" placeholder="모델에 대한 설명을 입력하세요"></textarea>
+            <div style="{{ helpText }}">선택 사항 — 목록과 상세 화면에 표시됩니다</div>
+          </div>
+
+        </div>
+      </div>
+
+      <div style="{{ footer }}">
+        <div style="{{ metaCaption }}">{{ lastEdited }}</div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button style="{{ cancelBtn }}">취소</button>
+          <button style="{{ saveBtn }}">
+            <sc-if value="{{ isSaving }}" hint-placeholder-val="{{ false }}"><span style="{{ spinner }}"></span></sc-if>
+            {{ saveLabel }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:720,&quot;height&quot;:860},&quot;mode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;create&quot;,&quot;options&quot;:[&quot;create&quot;,&quot;edit&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;idle&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;invalid&quot;,&quot;saving&quot;,&quot;conflict&quot;,&quot;delete-confirm&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = this.formDefaults(props.state);
+  }
+
+  formDefaults(st) {
+    const invalid = st === "invalid";
+    return {
+      name: invalid ? "" : "AMR-L200",
+      type: "AMR",
+      payload: invalid ? "2백" : "200",
+      caps: ["주행", "도킹", "리프트"],
+      active: true,
+      desc: "표준 리프트형 자율이동로봇. 200kg급 팔레트 이송용.",
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.state !== this.props.state) this.setState(this.formDefaults(this.props.state));
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      error: "#EF5350", warnBg: "#2a2114", warnText: "#FFB74D", warnBody: "#d7b98c",
+      trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      error: "#D32F2F", warnBg: "#FFF4E5", warnText: "#663C00", warnBody: "#8a6533",
+      trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "x") return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "warn") return svg([p("m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const st = this.props.state ?? "idle";
+    const mode = this.props.mode ?? "create";
+    const isEdit = mode === "edit";
+    const isSaving = st === "saving";
+    const isConflict = st === "conflict";
+    const isDelete = st === "delete-confirm";
+    const showValidation = st === "invalid";
+
+    const nameErr = showValidation && !this.state.name.trim();
+    const payloadErr = showValidation && !/^\d+(\.\d+)?$/.test(this.state.payload.trim());
+
+    const inputBase = (err) => "width:100%; box-sizing:border-box; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + (err ? t.error : t.border) + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; outline:none;" + (err ? " box-shadow:0 0 0 1px " + t.error + " inset;" : "");
+    const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+
+    const caps = this.state.caps.map((c, i) => ({
+      name: c,
+      remove: isSaving ? () => {} : () => this.setState(s => ({ caps: s.caps.filter((_, j) => j !== i) })),
+    }));
+
+    return {
+      overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      isDelete: isDelete, isForm: !isDelete, isConflict: isConflict, isSaving: isSaving,
+
+      card: "width:560px; max-width:100%; display:flex; flex-direction:column; max-height:100%; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      head: "flex:none; display:flex; align-items:center; justify-content:space-between; padding:16px 16px 16px 24px; border-bottom:1px solid " + t.borderSoft + ";",
+      title: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      titleText: isEdit ? "로봇 모델 편집" : "로봇 모델 추가",
+      closeBtn: "width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:50%; cursor:pointer;",
+      closeIcon: this.icon("x", 18),
+
+      banner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.warnBg + "; border:1px solid " + (this.props.dark ? "#5c4a26" : "#f3ddb9") + ";",
+      bannerIcon: "color:" + (this.props.dark ? "#FFB74D" : "#EF6C00") + "; display:flex; margin-top:1px;",
+      warnIcon: this.icon("warn", 18),
+      bannerTitle: "font-size:13.5px; font-weight:600; color:" + t.warnText + "; line-height:1.45;",
+      bannerCaption: "font-size:12px; color:" + t.warnBody + "; margin-top:3px;",
+      bannerBtn: "flex:none; align-self:center; white-space:nowrap; height:30px; padding:0 12px; border-radius:4px; border:1px solid " + (this.props.dark ? "#8a6d3b" : "#d9a75e") + "; background:transparent; color:" + t.warnText + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+
+      body: "flex:1; min-height:0; overflow-y:auto; padding:20px 24px;",
+      formDim: "display:flex; flex-direction:column; gap:16px;" + (isSaving ? " opacity:.55; pointer-events:none;" : ""),
+
+      sectionLabel: "font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:" + t.textFaint + ";",
+      divider: "height:1px; background:" + t.borderSoft + "; margin-top:4px;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:" + t.error + ";",
+      helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
+      errText: "font-size:12px; color:" + t.error + "; font-weight:500;",
+      inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
+
+      nameInput: inputBase(nameErr),
+      nameVal: this.state.name,
+      onName: (e) => this.setState({ name: e.target.value }),
+      nameErr: nameErr, nameOk: !nameErr,
+
+      selectInput: inputBase(false) + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
+      selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIcon: this.icon("chevron", 16),
+      typeVal: this.state.type,
+      onType: (e) => this.setState({ type: e.target.value }),
+
+      payloadWrap: "display:flex; align-items:center; height:40px; box-sizing:border-box; border-radius:4px; border:1px solid " + (payloadErr ? t.error : t.border) + "; background:" + t.inputBg + "; overflow:hidden;" + (payloadErr ? " box-shadow:0 0 0 1px " + t.error + " inset;" : ""),
+      payloadInput: "flex:1; min-width:0; height:100%; border:none; outline:none; background:transparent; padding:0 12px; font:inherit; font-size:14px; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums;",
+      adornment: "flex:none; padding:0 12px; font-size:13px; color:" + t.textMute + "; border-left:1px solid " + t.borderSoft + "; align-self:stretch; display:flex; align-items:center; background:" + t.headBg + ";",
+      payloadVal: this.state.payload,
+      onPayload: (e) => this.setState({ payload: e.target.value }),
+      payloadErr: payloadErr, payloadOk: !payloadErr,
+
+      chipsWrap: "position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-height:40px; box-sizing:border-box; padding:6px 34px 6px 8px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + ";",
+      chip: "display:inline-flex; align-items:center; gap:4px; height:26px; padding:0 4px 0 10px; border-radius:13px; font-size:12.5px; font-weight:500; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      chipX: "width:18px; height:18px; display:flex; align-items:center; justify-content:center; border:none; border-radius:50%; background:" + (this.props.dark ? "#4a4a4a" : "#cfd8dc") + "; color:" + (this.props.dark ? "#ddd" : "#546e7a") + "; cursor:pointer; padding:0;",
+      xsIcon: this.icon("x", 11),
+      chipsInput: "flex:1; min-width:80px; height:26px; border:none; outline:none; background:transparent; font:inherit; font-size:13.5px; color:" + t.text + ";",
+      chipsChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      caps: caps,
+      capsPlaceholder: caps.length ? "" : "능력 검색…",
+
+      switchRow: "display:flex; align-items:flex-start; gap:16px; padding:2px 0;",
+      switchLabel: "font-size:14px; font-weight:600; color:" + t.text + "; margin-bottom:3px;",
+      toggleActive: () => this.setState(s => ({ active: !s.active })),
+      switchTrack: "flex:none; position:relative; width:44px; height:24px; border-radius:12px; border:none; cursor:pointer; padding:0; transition:background .15s; background:" + (this.state.active ? t.primary : t.trackOff) + ";",
+      switchThumb: "position:absolute; top:3px; left:" + (this.state.active ? "23px" : "3px") + "; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .15s;",
+
+      descInput: "width:100%; box-sizing:border-box; padding:10px 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; line-height:1.55; outline:none; resize:vertical; min-height:72px;",
+      descVal: this.state.desc,
+      onDesc: (e) => this.setState({ desc: e.target.value }),
+
+      footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      metaCaption: "font-size:12px; color:" + t.textFaint + ";",
+      lastEdited: isEdit ? "마지막 수정: 김운영 · 2026-07-10 14:22" : "",
+      cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
+      saveBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;" + ((isSaving || isConflict) ? " opacity:" + (isConflict ? ".45" : ".85") + ";" + (isConflict ? " cursor:default;" : "") : ""),
+      saveLabel: isSaving ? "저장 중…" : "저장",
+      spinner: "width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; animation:dcspin .8s linear infinite; display:inline-block;",
+
+      delCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      delHead: "display:flex; align-items:center; justify-content:space-between; padding:16px 16px 12px 24px;",
+      delMsg: "font-size:14.5px; color:" + t.text + "; line-height:1.6;",
+      delCaption: "font-size:12.5px; color:" + t.textFaint + "; margin-top:8px; line-height:1.5;",
+      dangerBtn: btnBase + " border:none; background:" + t.error + "; color:#fff;",
+    };
+  }
+}
+</script>
+</body>
+</html>

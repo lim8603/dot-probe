@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html>
 <head>
+<style data-omelette-injected>html,body{background:transparent}</style><script data-omelette-injected>(()=>{{const n=new URLSearchParams(location.search).get("theme");if(n==="light"||n==="dark"){document.documentElement.dataset.theme=n}}{if(new URLSearchParams(location.search).get("_omthumb")==="1"){const n=(f)=>{const g=f.focus;if(!g)return;f.focus=function(h){g.call(this,{...h,preventScroll:true})}};n(HTMLElement.prototype);n(SVGElement.prototype);if(typeof MathMLElement!=="undefined"){n(MathMLElement.prototype)}const d=(f)=>{f.removeAttribute("autofocus");f.inert=true;if(!(f instanceof HTMLElement))f.removeAttribute("tabindex")};const p=(f)=>{if(f.hasAttribute("autofocus"))d(f);for(const g of f.querySelectorAll("[autofocus]")){d(g)}};p(document.documentElement);new MutationObserver((f)=>{for(const g of f){for(const h of g.addedNodes){if(h.nodeType===1)p(h)}}}).observe(document,{childList:true,subtree:true})}}{const n=()=>{try{if(document.querySelector('meta[name="color-scheme"]'))return;const d=getComputedStyle(document.documentElement).getPropertyValue("color-scheme").trim();if(d&&d!=="normal")return;const p=(y)=>{if(!y)return null;const m=getComputedStyle(y).backgroundColor.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/);if(!m)return null;const w=m[4]==null?1:parseFloat(m[4])/(m[4].endsWith("%")?100:1);if(w<0.99)return null;return[+m[1],+m[2],+m[3]]};const f=p(document.body)||p(document.documentElement);if(!f)return;const g=(y)=>{const m=y/255;return m<=0.04045?m/12.92:((m+0.055)/1.055)**2.4};const h=0.2126*g(f[0])+0.7152*g(f[1])+0.0722*g(f[2]);document.documentElement.style.setProperty("color-scheme",h<0.4?"dark":"light")}catch{}};if(document.readyState==="complete")n();else window.addEventListener("load",n)}var I=["https://claude.ai","https://preview.claude.ai","https://84e1f033-ee53-409c-993d-cc364d666311.claudeusercontent.com"];var B=true;var K=false;var C=()=>{};if(K===true){try{const n=setTimeout.bind(window);const d=1e4;const p=15;const f=1e4;const g=120000;const h=200;const y=(o)=>{try{let r;if(typeof o==="string")r=o;else if(o instanceof URL)r=o.href;else if(typeof Request!=="undefined"&&o instanceof Request)r=o.url;else return null;if(!r)return null;const l=document.baseURI;const i=new URL(r,l);if(i.protocol!=="http:"&&i.protocol!=="https:")return null;if(i.origin!==new URL(l).origin)return null;return i.origin+i.pathname}catch{return null}};const m=new Map;const w=(o)=>{let r=m.get(o);if(!r){if(m.size>=h){const l=m.keys().next().value;if(l!==undefined)m.delete(l)}r={fails:[],until:0,cooldown:f,hard:false};m.set(o,r)}return r};const R=(o)=>{const r=m.get(o);return r!==undefined&&r.until>Date.now()};const O=(o,r)=>{const l=Date.now();const i=w(o);if(r)i.hard=true;if(i.until>l)return;i.fails.push(l);while(i.fails.length>0&&i.fails[0]<=l-d)i.fails.shift();if(i.fails.length>=p){i.until=l+i.cooldown;if(i.hard)i.cooldown=Math.min(i.cooldown*2,g);i.fails.length=0;try{n(()=>{try{S(true)}catch{}},i.until-l+100)}catch{}console.warn("[omelette] asset circuit breaker: pausing requests to "+o+" for "+Math.round((i.until-l)/1000)+"s after "+p+" failures in "+d/1000+"s")}};const e=(o)=>{m.delete(o)};const t=100;const a=new WeakMap;const u=new Set;let s=null;const S=(o)=>{for(const r of Array.from(u)){try{const l=a.get(r);if(l===undefined){u.delete(r);continue}if(o){const i=y(l);if(i!==null&&R(i))continue}a.delete(r);u.delete(r);if(s!==null)s.call(r,l)}catch{}}};C=()=>{try{m.clear();S(false)}catch{}};document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")C()});const _=window.fetch;if(typeof _==="function"){const o=function(...r){let l=null;try{l=y(r[0])}catch{}if(l!==null&&R(l)){let c;try{if(r[1]&&r[1].signal!==undefined){c=r[1].signal||undefined}else if(typeof Request!=="undefined"&&r[0]instanceof Request){c=r[0].signal||undefined}}catch{c=undefined}return new Promise((k,b)=>{const E=()=>{try{return c.reason!==undefined?c.reason:new DOMException("The operation was aborted.","AbortError")}catch{return new DOMException("The operation was aborted.","AbortError")}};try{if(c&&c.aborted){b(E());return}}catch{}let T=false;const j=()=>{if(T)return;T=true;b(E())};try{if(c)c.addEventListener("abort",j,{once:true})}catch{}n(()=>{if(T)return;T=true;try{if(c)c.removeEventListener("abort",j)}catch{}let L;try{L=new Response(null,{status:429,statusText:"Too Many Requests",headers:{"Retry-After":"10"}})}catch{L={ok:false,status:429}}k(L)},250)})}const i=_.apply(window,r);if(l!==null){const c=l;i.then((k)=>{try{if(k.ok)e(c);else if(k.status===401||k.status===403||k.status===404||k.status===429){O(c,k.status!==404)}}catch{}},()=>{})}return i};window.fetch=o}const v=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");if(v!==undefined&&v.set!==undefined&&v.get!==undefined){const o=v.set;s=o;Object.defineProperty(HTMLImageElement.prototype,"src",{configurable:true,enumerable:v.enumerable,get:v.get,set(r){const l=`${r}`;try{const i=y(l);if(i!==null&&R(i)){a.set(this,l);if(u.size<t)u.add(this);return}}catch{}try{a.delete(this);u.delete(this)}catch{}o.call(this,l)}})}try{const o=HTMLImageElement.prototype.setAttribute;HTMLImageElement.prototype.setAttribute=function(r,l){if(arguments.length<2){o.apply(this,arguments);return}if(typeof r==="string"&&r.toLowerCase()==="src"){const i=`${l}`;try{const c=y(i);if(c!==null&&R(c)){a.set(this,i);if(u.size<t)u.add(this);return}a.delete(this);u.delete(this)}catch{}o.call(this,r,i);return}o.call(this,r,l)}}catch{}window.addEventListener("error",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)O(l,true)}}catch{}},true);window.addEventListener("load",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)e(l);const i=a.get(r);if(i!==undefined){let c=false;try{c=new URL(i,document.baseURI).href===new URL(r.currentSrc||r.src||"",document.baseURI).href}catch{c=false}if(c){a.delete(r);u.delete(r)}}}}catch{}},true)}catch{}}var J=30000;var G=3000;document.addEventListener("DOMContentLoaded",()=>{const n=window.Babel;const d="om-src-id";if(n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[d])){n.registerPlugin(d,({types:h})=>({visitor:{JSXOpeningElement(y,m){const w=y.node;if(w.name&&w.name.type==="JSXMemberExpression")return;for(let t=0;t<w.attributes.length;t++){const a=w.attributes[t];if(a.type==="JSXAttribute"&&a.name&&a.name.name==="data-om-id")return}const R=m.file&&m.file.opts&&m.file.opts.filename||"?";const O=w.loc&&w.loc.start;const e=`jsx:${R}:${w.start??0}:${O?O.line:0}:${O?O.column+1:0}`;w.attributes.push(h.jsxAttribute(h.jsxIdentifier("data-om-id"),h.stringLiteral(e)))}}}))}const p="om-text-extract";let f=false;if(B&&n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[p])){const h=window.React;if(h&&h.useSyncExternalStore&&h.createElement){f=true;const y={};const m=new Set;let w=0;window.__omTextO=y;window.__omTextSet=(e)=>{for(const t in e){const a=e[t];if(a==null)delete y[t];else y[t]=a}w++;m.forEach((t)=>t())};const R=(e)=>{m.add(e);return()=>m.delete(e)};const O=()=>w;window.__OmT=function e(t){h.useSyncExternalStore(R,O,O);return h.createElement("span",{"data-om-text":t.i,className:"__om-t"},t.i in y?y[t.i]:t.children)};n.registerPlugin(p,({types:e})=>{const t={style:1,script:1,noscript:1,textarea:1,title:1,option:1,text:1,tspan:1,textPath:1};const a={placeholder:1,alt:1,title:1,label:1,"aria-label":1,"aria-description":1,"aria-placeholder":1};const u=(o,r)=>e.logicalExpression("??",e.memberExpression(e.logicalExpression("||",e.memberExpression(e.identifier("window"),e.identifier("__omTextO")),e.objectExpression([])),e.stringLiteral(o),true),r);const s=(o)=>o.file&&o.file.opts&&o.file.opts.filename||"?";const S=(o)=>o.file&&o.file.code||"";const _=(o,r)=>{const l=(c)=>c&&c.start!=null&&c.end!=null&&(c.type==="StringLiteral"||c.type==="TemplateLiteral"&&c.expressions.length===0)?[c.start,c.end]:null;const i=l(r);if(i)return i;if(r&&r.type==="Identifier"){const c=o.scope.getBinding(r.name);if(c&&c.constant&&c.path.node.type==="VariableDeclarator"){return l(c.path.node.init)}}return null};const v=(o,r,l)=>{const i=o.node;let c=false;const k=(E,T)=>{c=true;return e.jsxElement(e.jsxOpeningElement(e.jsxIdentifier("__OmT"),[e.jsxAttribute(e.jsxIdentifier("i"),e.stringLiteral(E))],false),e.jsxClosingElement(e.jsxIdentifier("__OmT")),[T],false)};const b=i.children.map((E)=>{if(E.type==="JSXText"){if(E.start==null||E.end==null)return E;const T=l.slice(E.start,E.end);const j=T.length-T.trimStart().length;const L=T.length-T.trimEnd().length;if(j+L>=T.length)return E;return k(`txt:${r}:${E.start+j}:${E.end-L}`,E)}if(E.type==="JSXExpressionContainer"){const T=_(o,E.expression);if(T)return k(`str:${r}:${T[0]}:${T[1]}`,E)}return E});if(c)i.children=b};return{visitor:{JSXOpeningElement(o,r){const l=o.node;const i=s(r);const c={};for(let k=0;k<l.attributes.length;k++){const b=l.attributes[k];if(b.type!=="JSXAttribute"||!b.name)continue;const E=b.name.name;if(!a[E])continue;if(!b.value||b.value.type!=="StringLiteral")continue;if(b.value.start==null||b.value.end==null)continue;const T=`txt:${i}:${b.value.start}:${b.value.end}`;c[E]=T;b.value=e.jsxExpressionContainer(u(T,e.stringLiteral(b.value.value)))}if(Object.keys(c).length){l.attributes.push(e.jsxAttribute(e.jsxIdentifier("data-om-text-attrs"),e.stringLiteral(JSON.stringify(c))))}},JSXElement(o,r){const l=o.node.openingElement;const i=l&&l.name&&l.name.name;if(i==="__OmT")return;if(typeof i==="string"&&t[i])return;v(o,s(r),S(r))},JSXFragment(o,r){v(o,s(r),S(r))}}}})}}const g=f?["transform-react-jsx-source",d,p]:["transform-react-jsx-source",d];document.querySelectorAll('script[type="text/babel"],script[type="text/jsx"]').forEach((h,y)=>{const m=h.getAttribute("data-plugins")||"";const w=g.filter((R)=>m.indexOf(R)<0);if(w.length){h.setAttribute("data-plugins",m?`${m},${w.join(",")}`:w.join(","))}if(!h.hasAttribute("data-filename")){h.setAttribute("data-filename",h.getAttribute("src")||`inline-${y}`)}})});var A=window.parent;var U="not editable here — open the project in the Claude Design editor to save";var W=()=>Promise.resolve({persisted:false,noHost:true,reason:U});var H=W;var M="data/storage.json";var z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.match(/\/projects\/([^/]+)\/serve\//);if(d)return d[1];return n.hostname.split(".")[0]||""}catch{return location.hostname.split(".")[0]||""}};var Z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.indexOf("/serve/");if(d>=0)return n.origin+n.pathname.slice(0,d+"/serve/".length)+M}catch{}return"./"+M};var x=null;var N=()=>{if(!x){x=fetch(Z(),{cache:"no-store"}).then((n)=>{if(n.ok)return n.text();return n.status===404?"":null}).catch(()=>null).then((n)=>{if(n===null){x=null;return null}const d=new Map;if(!n)return d;let p;try{p=JSON.parse(n)}catch{console.warn("[omelette.storage] "+M+" is not valid JSON; treating the store as unreadable so a save cannot overwrite the "+"hand-edited bytes. Fix the JSON (or delete the file) to re-enable persistence.");x=null;return null}if(p===null||typeof p!=="object"||Array.isArray(p)){console.warn("[omelette.storage] "+M+" doesn't hold a JSON object; treating the store as unreadable so a save cannot "+"overwrite the hand-edited bytes. Make the top level a JSON object to re-enable persistence.");x=null;return null}const f=p;if("data"in f){const g=f.data;if(g===null||typeof g!=="object"||Array.isArray(g)){console.warn("[omelette.storage] "+M+' has a "data" field that is not a JSON object; treating the store as unreadable so a '+'save cannot overwrite the hand-edited bytes. Make "data" a JSON object to re-enable persistence.');x=null;return null}const h=f._meta;const y=h!==null&&typeof h==="object"?h.project:undefined;if(typeof y==="string"&&y!==""&&y!==z())return d;for(const m of Object.keys(g))d.set(m,g[m]);return d}for(const g of Object.keys(f)){if(g!=="_meta")d.set(g,f[g])}return d})}return x};var F=(n)=>H(M,JSON.stringify({_meta:{project:z(),version:1},data:Object.fromEntries(n)},null,2));var D=Promise.resolve();var $=(n)=>{const d=D.then(n);D=d.then(()=>{return},()=>{return});return d};var V=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[a-z]-[A-Za-z0-9][A-Za-z0-9-]{9,}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;var Y=/password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|credential/i;var Q=(n,d,p)=>{if(V.test(d)||Y.test(n)&&typeof p==="string"&&p.length>=8){console.warn('[omelette.storage] the value for "'+n+'" looks like a credential. The storage file is a plaintext project file — visible to '+"everyone with project access and copied when the project is duplicated. Do not store secrets here.")}};var q={persisted:false,reason:"could not load the existing store — not overwriting it"};var X={persisted:false,reason:"stored value changed since a failed read — re-read this key before saving"};var P=new Set;var ee={get:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.get: key must be a string"))}return $(N).then((d)=>{if(d===null){P.add(n);return null}P.delete(n);if(!d.has(n))return null;const p=d.get(n);return p==null?null:JSON.parse(JSON.stringify(p))})},set:(n,d)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.set: key must be a string"))}let p;try{p=JSON.stringify(d)}catch(g){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable ("+String(g)+")"))}if(p===undefined){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable"))}Q(n,p,d);const f=JSON.parse(p);return $(()=>N().then((g)=>{if(g===null)return q;if(P.has(n)){if(g.has(n))return X;P.delete(n)}g.set(n,f);return F(g)}))},delete:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.delete: key must be a string"))}return $(()=>N().then((d)=>{if(d===null)return q;if(P.has(n)){if(d.has(n))return X;P.delete(n)}d.delete(n);return F(d)}))},keys:()=>$(N).then((n)=>n===null?[]:Array.from(n.keys()))};window.omelette={writeFile:(n,d)=>H(n,d).then((p)=>{if(!p.persisted&&!p.noHost){throw new Error(p.reason||"write failed")}}),storage:ee};if(A&&A!==window){const n=(e,t)=>{try{A.postMessage({__omelette_log:true,type:e,data:t},"*")}catch{}};["log","warn","error"].forEach((e)=>{const t=console[e];console[e]=(...a)=>{const u=a.map((s)=>{try{return typeof s==="object"?JSON.stringify(s):String(s)}catch{try{return String(s)}catch{return"[unstringifiable]"}}}).join(" ");n(e,u);t.apply(console,a)}});window.addEventListener("error",(e)=>{const t=e.target;if(t&&t!==window&&t.tagName){const a=t.src||t.href||"";n("resource_error",`${t.tagName} failed to load: ${a}`)}else{n("error",`${e.message||"Unknown error"} at ${e.filename||"?"}:${e.lineno||0}:${e.colno||0}`)}},true);window.addEventListener("unhandledrejection",(e)=>{const t=e.reason;const a=t instanceof Error?`${t.message} ${t.stack}`:String(t);n("error",`Unhandled rejection: ${a}`)});window.addEventListener("click",(e)=>{if(e.defaultPrevented||e.button!==0)return;if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const t=e.composedPath?e.composedPath():[];const a=["button","input","select","textarea","summary","label"];let u=null;for(const v of t){if(!(v instanceof Element))continue;if(v.localName==="a"){if(!(v instanceof HTMLAnchorElement))return;u=v;break}if(a.indexOf(v.localName)!==-1)return}if(!u)return;if(u.isContentEditable)return;const s=u.closest("[contenteditable]");if(s&&s.getAttribute("contenteditable")!=="false")return;const S=(u.getAttribute("target")||"_self").toLowerCase();if(S!=="_self"&&S!=="_top"&&S!=="_parent")return;let _;try{_=new URL(u.href)}catch{return}if(_.protocol!=="http:"&&_.protocol!=="https:")return;if(location.origin==="null")return;if(_.origin===location.origin)return;e.preventDefault();window.open(_.href,"_blank","noopener,noreferrer")});const d=()=>{try{A.postMessage({type:"omelette:height",height:document.documentElement.scrollHeight},"*")}catch{}};if(window.ResizeObserver)new ResizeObserver(d).observe(document.documentElement);const p=()=>{d();if(!document.querySelector('script[type="text/babel"],script[type="text/jsx"]'))return;const e=()=>document.getElementById("root")||document.querySelector("body > div[id]");const t=e()?.firstElementChild??null;let a=0;const u=()=>{const s=e();if(s&&s.firstElementChild!==t||++a>30){d();return}setTimeout(u,100)};setTimeout(u,100)};if(document.readyState==="complete")p();else window.addEventListener("load",p);const f={};let g=0;const h=(e)=>new Promise((t,a)=>{if(!I.length){a(new Error("claude.complete: no parent origin"));return}const u=`c${++g}`;const s=()=>setTimeout(()=>{delete f[u];a(new Error(`claude.complete: no data for ${J/1000}s`))},J);const S=s();f[u]={resolve:t,reject:a,text:"",t:S,arm:s};try{for(const _ of I){A.postMessage({__om_api:true,id:u,body:e},_)}}catch(_){clearTimeout(S);delete f[u];a(_)}});const y=8;const m=async(e,t)=>{if(!Array.isArray(e.messages)){throw new Error("claude.complete: tools require a messages array")}const a=e.messages.slice();const u={...e,tools:e.tools.map((_)=>{if(_===null||typeof _!=="object")return _;const v={};for(const o of Object.keys(_)){if(typeof _[o]!=="function")v[o]=_[o]}return v})};const s=u.tool_choice;const S=s!=null&&(s.type==="any"||s.type==="tool")?{...u,tool_choice:s.disable_parallel_tool_use!==undefined?{type:"auto",disable_parallel_tool_use:s.disable_parallel_tool_use}:{type:"auto"}}:u;for(let _=0;_<y;_++){const v=await h({..._===0?u:S,messages:a});const o=v.message;const r=o&&Array.isArray(o.content)?o.content:null;const l=r?r.filter((c)=>c?.type==="tool_use"):[];if(o?.stop_reason!=="tool_use"||l.length===0){return v.text}const i=[];for(const c of l){const k=t.get(c.name);if(!k){i.push({type:"tool_result",tool_use_id:c.id,content:`no handler for tool "${c.name}"`,is_error:true});continue}try{const b=await k(c.input);const E=typeof b==="string"?b:O(b)??"";i.push({type:"tool_result",tool_use_id:c.id,content:E})}catch(b){i.push({type:"tool_result",tool_use_id:c.id,content:String(b?.message??b??"tool handler failed"),is_error:true})}}a.push({role:"assistant",content:r},{role:"user",content:i})}throw new Error(`claude.complete: exceeded ${y} tool turns`)};window.claude={complete(e){const t=e;if(t!==null&&typeof t==="object"&&Array.isArray(t.tools)&&t.tools.some((a)=>a!==null&&typeof a==="object"&&typeof a.run==="function")){const a=new Map;for(const u of t.tools){if(u!==null&&typeof u==="object"&&typeof u.run==="function"){a.set(String(u.name),u.run)}}return m(t,a)}return h(e).then((a)=>a.text)}};const w={};let R=0;H=(e,t)=>new Promise((a)=>{if(!I.length){a({persisted:false,noHost:true,reason:U});return}const u=`f${++R}`;const s=setTimeout(()=>{delete w[u];a({persisted:false,noHost:true,reason:U})},G);w[u]={settle:a,t:s};try{for(const S of I){A.postMessage({__om_file:true,id:u,op:"write",path:e,content:t},S)}}catch{clearTimeout(s);delete w[u];a({persisted:false,noHost:true,reason:U})}});const O=(e)=>{try{return JSON.stringify(e)}catch{return JSON.stringify(String(e))}};window.addEventListener("message",(e)=>{if(I.indexOf(e.origin)<0)return;if(e.source!==A)return;const t=e.data;if(!t)return;if(t.type==="omelette-preview-refresh"){if(typeof t.token!=="string"||!/^[0-9a-f.-]+(\.(rc|pr-[0-9]+))?(\.[0-9]+\.[0-9a-f]{16})?$/.test(t.token))return;const s=Math.max(1,Math.floor((t.expiresAt||0)-Date.now()/1000));document.cookie="__Host-omelette-preview="+t.token+"; Path=/; Secure; SameSite=None; Partitioned; Max-Age="+s;C();return}if(t.__om_file_r){const s=w[t.id];if(!s)return;clearTimeout(s.t);delete w[t.id];s.settle(t.ok?{persisted:true}:{persisted:false,reason:t.error||"write failed"});return}if(t.__om_api_r){const s=f[t.id];if(!s)return;if(t.error!=null){clearTimeout(s.t);delete f[t.id];s.reject(new Error(t.error));return}if(t.chunk!=null){clearTimeout(s.t);s.t=s.arm();s.text+=t.chunk;return}if(t.done){clearTimeout(s.t);delete f[t.id];s.resolve({text:t.text!=null?t.text:s.text,message:t.message});return}return}if(!t.__om_eval)return;const a=t;const u=(s)=>{e.source.postMessage({...s,__om_eval_r:1,id:a.id},e.origin)};try{const s=(0,eval)(a.code);if(s&&typeof s.then==="function"){s.then((S)=>u({ok:1,v:O(S)}),(S)=>u({ok:0,e:String(S)}))}else{u({ok:1,v:O(s)})}}catch(s){u({ok:0,e:String(s)})}})}})();
+</script>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="./support.js"></script>
@@ -30,9 +33,9 @@
         </div>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
-        <button style="{{ iconBtn }}" onClick="{{ toggleTheme }}" title="테마 전환">{{ themeIcon }}</button>
-        <button style="{{ iconBtn }}" title="알림">{{ bellIcon }}</button>
-        <button style="{{ langBtn }}" onClick="{{ toggleLang }}" title="언어">{{ globeIcon }}<span>{{ lang }}</span></button>
+        <button style="{{ iconBtn }}" onClick="{{ toggleTheme }}" title="{{ ttTheme }}">{{ themeIcon }}</button>
+        <button style="{{ iconBtn }}" title="{{ ttAlerts }}">{{ bellIcon }}</button>
+        <button style="{{ langBtn }}" onClick="{{ toggleLang }}" title="{{ ttLang }}">{{ globeIcon }}<span>{{ lang }}</span></button>
         <div style="{{ avatar }}">KO</div>
       </div>
     </div>
@@ -45,8 +48,8 @@
         <div style="{{ navFooter }}">
           <span style="{{ toggleBtnStyle }}" onClick="{{ toggleNavCollapsed }}" title="{{ navToggleTitle }}">{{ collapseIconEl }}</span>
           <sc-if value="{{ showNavExtras }}" hint-placeholder-val="{{ true }}">
-            <span style="{{ backBtnStyle }}" onClick="{{ goBack }}" title="뒤로가기">{{ backIconEl }}</span>
-            <span style="{{ forwardBtnStyle }}" onClick="{{ goForward }}" title="앞으로가기">{{ forwardIconEl }}</span>
+            <span style="{{ backBtnStyle }}" onClick="{{ goBack }}" title="{{ ttBack }}">{{ backIconEl }}</span>
+            <span style="{{ forwardBtnStyle }}" onClick="{{ goForward }}" title="{{ ttForward }}">{{ forwardIconEl }}</span>
           </sc-if>
         </div>
         <div style="{{ navScroll }}">
@@ -80,7 +83,7 @@
 
         <sc-if value="{{ isControl }}" hint-placeholder-val="{{ true }}">
           <div style="{{ liveBar }}">
-            <span style="{{ liveBarLabel }}">라이브 솔루션</span>
+            <span style="{{ liveBarLabel }}">{{ txLiveSolution }}</span>
             <div style="{{ liveDropdownWrap }}">
               <button style="{{ liveDropdownBtn }}" onClick="{{ onToggleLiveDropdown }}">
                 <span style="{{ liveDropdownBtnDot }}"></span>
@@ -91,7 +94,7 @@
                 <div style="{{ liveDropdownBackdrop }}" onClick="{{ onCloseLiveDropdown }}"></div>
                 <div style="{{ liveDropdownPopover }}">
                   <div style="{{ liveSearchWrap }}">
-                    <input style="{{ liveSearchInput }}" placeholder="솔루션 검색…" value="{{ liveQuery }}" onChange="{{ onLiveSearchChange }}"></input>
+                    <input style="{{ liveSearchInput }}" placeholder="{{ txLiveSearchPh }}" value="{{ liveQuery }}" onChange="{{ onLiveSearchChange }}"></input>
                   </div>
                   <div style="{{ liveDropdownList }}">
                     <sc-for list="{{ filteredLives }}" as="lv" hint-placeholder-count="3">
@@ -101,7 +104,7 @@
                       </div>
                     </sc-for>
                     <sc-if value="{{ noLiveResults }}" hint-placeholder-val="{{ false }}">
-                      <div style="{{ liveDropdownEmpty }}">검색 결과가 없습니다.</div>
+                      <div style="{{ liveDropdownEmpty }}">{{ txNoResults }}</div>
                     </sc-if>
                   </div>
                 </div>
@@ -123,7 +126,7 @@
                 </div>
               </sc-for>
               <sc-if value="{{ stripIsAlarm }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ alarmRail }}">{{ alarmRailIcon }}<span>최근 알람</span></span>
+                <span style="{{ alarmRail }}">{{ alarmRailIcon }}<span>{{ txRecentAlarms }}</span></span>
                 <div style="{{ alarmStack }}">
                   <sc-for list="{{ alarmItems }}" as="al" hint-placeholder-count="1">
                     <div style="{{ al._style }}">
@@ -234,16 +237,16 @@
                 </sc-if>
 
                 <div style="{{ mapToolbarVert }}">
-                  <button style="{{ mapToolBtn }}" title="확대">{{ zoomInIcon }}</button>
-                  <button style="{{ mapToolBtn }}" title="축소">{{ zoomOutIcon }}</button>
-                  <button style="{{ mapToolBtn }}" title="화면 맞춤">{{ fitIcon }}</button>
+                  <button style="{{ mapToolBtn }}" title="{{ ttZoomIn }}">{{ zoomInIcon }}</button>
+                  <button style="{{ mapToolBtn }}" title="{{ ttZoomOut }}">{{ zoomOutIcon }}</button>
+                  <button style="{{ mapToolBtn }}" title="{{ ttFit }}">{{ fitIcon }}</button>
                   <div style="{{ mapToolDivider }}"></div>
                   <div style="{{ layerBtnWrap }}">
-                    <button style="{{ layerBtnStyle }}" onClick="{{ toggleLayerMenu }}" title="표시 옵션">{{ eyeIcon }}</button>
+                    <button style="{{ layerBtnStyle }}" onClick="{{ toggleLayerMenu }}" title="{{ ttLayers }}">{{ eyeIcon }}</button>
                     <sc-if value="{{ layerMenuOpen }}" hint-placeholder-val="{{ false }}">
                       <div style="{{ layerMenuBackdrop }}" onClick="{{ closeLayerMenu }}"></div>
                       <div style="{{ layerMenu }}">
-                        <div style="{{ layerMenuTitle }}">표시 옵션</div>
+                        <div style="{{ layerMenuTitle }}">{{ txLayerTitle }}</div>
                         <sc-for list="{{ layerToggles }}" as="lt" hint-placeholder-count="6">
                           <div style="{{ lt._rowStyle }}" onClick="{{ lt._onClick }}">
                             <span style="{{ lt._boxStyle }}">{{ lt._checkEl }}</span>
@@ -251,7 +254,7 @@
                           </div>
                         </sc-for>
                         <div style="{{ layerMenuDivider }}"></div>
-                        <div style="{{ legendTitle }}">범례</div>
+                        <div style="{{ legendTitle }}">{{ txLegend }}</div>
                         <sc-for list="{{ legendItems }}" as="lg" hint-placeholder-count="6">
                           <div style="{{ legendRow }}">
                             <span style="{{ lg._swatchStyle }}">{{ lg._glyph }}</span>
@@ -261,7 +264,7 @@
                       </div>
                     </sc-if>
                   </div>
-                  <button style="{{ mapToolBtn }}" title="검색">{{ searchIcon }}</button>
+                  <button style="{{ mapToolBtn }}" title="{{ ttSearch }}">{{ searchIcon }}</button>
                 </div>
 
                 <sc-if value="{{ hasSelectedRobot }}" hint-placeholder-val="{{ true }}">
@@ -269,6 +272,9 @@
                     <div style="{{ popupHead }}">
                       <span>{{ selRobotId }}</span>
                       <span style="{{ popupHeadRight }}">
+                        <sc-if value="{{ selRobotHasMode }}" hint-placeholder-val="{{ false }}">
+                          <span style="{{ selRobotModeTagStyle }}">{{ selRobotModeLabel }}</span>
+                        </sc-if>
                         <span style="{{ selRobotChipStyle }}">{{ selRobotStatus }}</span>
                         <span style="{{ popupCloseBtn }}" onClick="{{ deselectRobot }}">{{ closeIcon }}</span>
                       </span>
@@ -276,29 +282,29 @@
                     <div style="{{ popupBody }}">
                       <div style="{{ popupRow }}">
                         <span style="{{ popupIconMute }}">{{ popupBatteryIcon }}</span>
-                        <span style="{{ popupRowLabel }}">배터리</span>
+                        <span style="{{ popupRowLabel }}">{{ txBattery }}</span>
                         <div style="{{ batteryTrack }}"><div style="{{ selBatteryFillStyle }}"></div></div>
                         <span style="{{ popupRowValue }}">{{ selRobotBattery }}</span>
                       </div>
                       <div style="{{ popupRow }}">
                         <span style="{{ popupIconMute }}">{{ popupZoneIcon }}</span>
-                        <span style="{{ popupRowLabel }}">구역</span>
+                        <span style="{{ popupRowLabel }}">{{ txZone }}</span>
                         <span style="{{ popupRowValueEnd }}">{{ selRobotZone }}</span>
                       </div>
                       <sc-if value="{{ selHasDest }}" hint-placeholder-val="{{ true }}">
                         <div style="{{ popupRow }}">
                           <span style="{{ popupIconMute }}">{{ popupRouteIcon }}</span>
-                          <span style="{{ popupRowLabel }}">목적지</span>
+                          <span style="{{ popupRowLabel }}">{{ txDest }}</span>
                           <span style="{{ popupRowValueEnd }}">{{ selDestText }}</span>
                         </div>
                       </sc-if>
                       <div style="{{ popupRow }}">
                         <span style="{{ selRobotConnIconStyle }}">{{ selRobotConnIcon }}</span>
-                        <span style="{{ popupRowLabel }}">연결</span>
+                        <span style="{{ popupRowLabel }}">{{ txConn }}</span>
                         <span style="{{ popupRowValueEnd }}">{{ selRobotConnText }}</span>
                       </div>
                     </div>
-                    <div style="{{ popupFooter }}">상세 보기</div>
+                    <div style="{{ popupFooter }}">{{ txViewDetail }}</div>
                   </div>
                 </sc-if>
 
@@ -312,7 +318,7 @@
                   <div style="{{ rewindTopPill }}">
                     {{ rewindTopPillIcon }}
                     <span style="{{ rewindTopPillTextStyle }}">{{ rewindTopPillText }}</span>
-                    <span style="{{ rewindTopPillSub }}">라이브 프레임 보류 중</span>
+                    <span style="{{ rewindTopPillSub }}">{{ txHoldingFrames }}</span>
                   </div>
                 </sc-if>
 
@@ -351,11 +357,13 @@
                     <span style="{{ modeBadge }}">{{ modeBadgeIconEl }}{{ modeBadgeText }}</span>
                     <span style="{{ rewindSpacer }}"></span>
                     <sc-if value="{{ showBackToLive }}" hint-placeholder-val="{{ false }}">
-                      <button style="{{ backToLiveStyle }}" onClick="{{ onBackToLive }}">{{ backToLiveIcon }}라이브 복귀</button>
+                      <button style="{{ backToLiveStyle }}" onClick="{{ onBackToLive }}">{{ backToLiveIcon }}{{ txBackToLive }}</button>
                     </sc-if>
                     <sc-if value="{{ isLiveMode }}" hint-placeholder-val="{{ true }}">
                       <span style="{{ liveIdleStyle }}">{{ liveIdleText }}</span>
                     </sc-if>
+                    <!-- 보존 설정 — 녹화·이력 보존은 fleet 마다 다른 값이라 솔루션이 골라진 이 맥맥에서 여다 -->
+                    <button style="{{ retBtn }}" onClick="{{ openRetention }}" title="{{ retBtnTitle }}">{{ retBtnIcon }}</button>
                   </div>
                 </div>
 
@@ -364,7 +372,7 @@
               <div style="{{ robotPanel }}">
                 <div style="{{ panelHeadStyle }}">
                   <sc-if value="{{ panelOpen }}" hint-placeholder-val="{{ true }}">
-                    <span style="{{ panelTitleStyle }}">운영 현황</span>
+                    <span style="{{ panelTitleStyle }}">{{ txPanelTitle }}</span>
                     <span style="{{ panelModeWrap }}"><span style="{{ panelModeDot }}"></span>{{ panelModeText }}</span>
                   </sc-if>
                   <button style="{{ panelToggleStyle }}" onClick="{{ onTogglePanel }}" title="{{ panelToggleTitle }}">{{ panelToggleIcon }}</button>
@@ -375,7 +383,7 @@
                     <sc-if value="{{ panelRailHasAlarm }}" hint-placeholder-val="{{ false }}">
                       <span style="{{ panelRailBadge }}">{{ panelRailBadgeCount }}</span>
                     </sc-if>
-                    <span style="{{ panelRailLabel }}">운영 현황</span>
+                    <span style="{{ panelRailLabel }}">{{ txPanelTitle }}</span>
                   </div>
                 </sc-if>
                 <sc-if value="{{ panelOpen }}" hint-placeholder-val="{{ true }}">
@@ -404,13 +412,37 @@
                       <div style="{{ r._rowStyle }}" onClick="{{ r._onClick }}">
                         <span style="{{ r._dotStyle }}"></span>
                         <div style="{{ robotRowMain }}">
-                          <span style="{{ robotRowId }}">{{ r.id }}</span>
-                          <span style="{{ robotRowZone }}">{{ r.zone }}</span>
+                          <span style="{{ robotRowTop }}">
+                            <span style="{{ robotRowId }}">{{ r.id }}</span>
+                            <sc-if value="{{ r.hasMode }}" hint-placeholder-val="{{ false }}">
+                              <span style="{{ r._modeTagStyle }}">{{ r.modeLabel }}</span>
+                            </sc-if>
+                          </span>
+                          <span style="{{ robotRowSub }}">
+                            <span style="{{ robotRowZone }}">{{ r.zone }}</span>
+                          </span>
                         </div>
-                        <span style="{{ r._statusChipStyle }}">{{ r.status }}</span>
+                        <span style="{{ r._statusChipStyle }}">{{ r.statusLabel }}</span>
                         <div style="{{ batteryTrackSm }}"><div style="{{ r._battFillStyle }}"></div></div>
                       </div>
                     </sc-for>
+                  </sc-if>
+                  <!-- 알람 탭 「활성」 — 상시 활성 알람(B20). 타임라인 이벤트와 원천이 다르므로 목록도 갈라 그린다 -->
+                  <sc-if value="{{ feedIsActiveAlarms }}" hint-placeholder-val="{{ false }}">
+                    <sc-for list="{{ activeAlarmRows }}" as="a" hint-placeholder-count="3">
+                      <div style="{{ a._rowStyle }}" onClick="{{ a._onClick }}">
+                        <div style="{{ alarmRowTop }}">
+                          <span style="{{ a._gradeChip }}">{{ a.gradeLabel }}</span>
+                          <span style="{{ alarmRowId }}">{{ a.robot }}</span>
+                          <span style="{{ a._recoveryStyle }}">{{ a.recoveryLabel }}</span>
+                          <span style="{{ alarmRowElapsed }}">{{ a.elapsed }}</span>
+                        </div>
+                        <div style="{{ alarmRowMsg }}">{{ a.message }}</div>
+                      </div>
+                    </sc-for>
+                    <sc-if value="{{ alarmIsEmpty }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ alarmEmpty }}"><span style="{{ alarmEmptyIcon }}">{{ checkIconEl }}</span>{{ txNoAlarms }}</div>
+                    </sc-if>
                   </sc-if>
                   <sc-if value="{{ feedIsTimeline }}" hint-placeholder-val="{{ true }}">
                     <sc-for list="{{ feedRowsFiltered }}" as="f" hint-placeholder-count="6">
@@ -431,6 +463,14 @@
                   </sc-if>
                 </div>
 
+                <sc-if value="{{ ordNoticeOpen }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ ordNoticeBar }}">
+                    <span style="{{ ordNoticeIcon }}">{{ checkIconEl }}</span>
+                    <span style="{{ ordNoticeMsg }}">{{ ordNoticeText }}</span>
+                    <span style="{{ ordNoticeX }}" onClick="{{ dismissOrdNotice }}">{{ closeIcon }}</span>
+                  </div>
+                </sc-if>
+
                 <div style="{{ controlBarStyle }}">
                   <button style="{{ controlPrimaryStyle }}" onClick="{{ controlPrimaryClick }}">{{ controlPrimaryIcon }}{{ controlPrimaryLabel }}</button>
                   <div style="{{ moreWrap }}">
@@ -441,7 +481,7 @@
                         <sc-for list="{{ moreItems }}" as="mi" hint-placeholder-count="3">
                           <div style="{{ mi._style }}" onClick="{{ mi._onClick }}">{{ mi.label }}</div>
                         </sc-for>
-                        <div style="{{ moreHint }}">항목 확정 전 · 자리만 예약</div>
+                        <div style="{{ moreHint }}">{{ txMoreHint }}</div>
                       </div>
                     </sc-if>
                   </div>
@@ -504,15 +544,15 @@
           <sc-if value="{{ isSimDenied }}" hint-placeholder-val="{{ false }}">
             <div style="{{ denyWrap }}">
               <span style="{{ denyIcon }}">{{ denyIconEl }}</span>
-              <span style="{{ denyTitle }}">접근 권한이 없습니다</span>
-              <span style="{{ denyBody }}">시뮬레이션은 Engineer · Developer 권한에서만 열립니다.</span>
+              <span style="{{ denyTitle }}">{{ txDenyTitle }}</span>
+              <span style="{{ denyBody }}">{{ txDenyBody }}</span>
             </div>
           </sc-if>
           <sc-if value="{{ isPlaceholder }}" hint-placeholder-val="{{ false }}">
             <div style="{{ phWrap }}">
               <div style="{{ phIcon }}">{{ phIconEl }}</div>
               <div style="{{ phTitle }}">{{ crumbCurrent }}</div>
-              <div style="{{ phSub }}">이 화면은 통합 데모에 포함되지 않았습니다. 좌측에서 <b>로봇</b>, <b>배경</b>, <b>승격</b>을 선택해 보세요.</div>
+              <div style="{{ phSub }}">{{ txPhSub }}</div>
             </div>
           </sc-if>
         </div>
@@ -522,24 +562,294 @@
     <!-- ============ STATUS BAR ============ -->
     <div style="{{ statusBar }}">
       <div style="display:flex; align-items:center; gap:18px;">
-        <span style="{{ wsChip }}"><span style="{{ wsDot }}"></span>WS 연결됨</span>
-        <span style="{{ statusText }}">로봇 12대 온라인 · 2대 충전 중</span>
+        <span style="{{ wsChip }}"><span style="{{ wsDot }}"></span>{{ txWs }}</span>
+        <span style="{{ statusText }}">{{ txStatusRobots }}</span>
       </div>
       <div style="display:flex; align-items:center; gap:18px;">
-        <span style="{{ statusText }}">지연 24ms</span>
+        <span style="{{ statusText }}">{{ txLatency }}</span>
         <span style="{{ statusText }}">v2.4.1 · 15:42 KST</span>
       </div>
     </div>
 
+    <!-- ============ 보존 설정 다이얼로그 (fleet 단위) ============ -->
+    <sc-if value="{{ retOpen }}" hint-placeholder-val="{{ false }}">
+      <dc-import name="RetentionSettings" dark="{{ dark }}" lang="{{ lang }}" role="{{ roleProp }}" solution="{{ liveSelLabel }}" close="{{ closeRetention }}" hint-size="100%,100%" style="position:absolute; inset:0; z-index:60;"></dc-import>
+    </sc-if>
+
+    <!-- ============ 주문 추가 다이얼로그 (운반 · 이동 · 작업 · SW 업데이트) ============ -->
+    <sc-if value="{{ ordOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ ordScrim }}" onClick="{{ closeOrderDlg }}">
+        <div style="{{ ordCard }}" onClick="{{ stopOrdClick }}">
+          <div style="{{ ordHead }}">
+            <span style="{{ ordTitle }}">{{ txOrdTitle }}</span>
+            <span style="{{ ordHeadX }}" onClick="{{ closeOrderDlg }}">{{ closeIcon }}</span>
+          </div>
+          <div style="{{ ordKindRow }}">
+            <sc-for list="{{ ordKinds }}" as="k" hint-placeholder-count="4">
+              <div style="{{ k._style }}" onClick="{{ k._onClick }}">{{ k.label }}</div>
+            </sc-for>
+          </div>
+          <div style="{{ ordBody }}">
+            <sc-if value="{{ ordIsSw }}" hint-placeholder-val="{{ true }}">
+              <sc-if value="{{ ordHasRejects }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ordRejectBox }}">
+                  <sc-for list="{{ ordRejects }}" as="rj" hint-placeholder-count="2">
+                    <div style="{{ ordRejectRow }}">
+                      <span style="{{ ordRejectIcon }}">{{ warnIconEl }}</span>
+                      <span>{{ rj.msg }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabel }}">{{ txOrdRelease }}</label>
+                <div style="{{ ordTwoCol }}">
+                  <div style="{{ ordSelWrap }}">
+                    <select style="{{ ordSelect }}" onChange="{{ onOrdLine }}">
+                      <sc-for list="{{ ordLineOptions }}" as="op" hint-placeholder-count="3">
+                        <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                  <div style="{{ ordSelWrap }}">
+                    <select style="{{ ordSelect }}" onChange="{{ onOrdVer }}">
+                      <sc-for list="{{ ordVerOptions }}" as="op" hint-placeholder-count="3">
+                        <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabelRow }}">
+                  <span style="{{ ordLabel }}">{{ txOrdTargets }}</span>
+                  <span style="{{ ordCountBadge }}">{{ ordTargetCount }}</span>
+                </label>
+                <div style="{{ ordRobotList }}">
+                  <sc-for list="{{ ordRobotRows }}" as="r" hint-placeholder-count="8">
+                    <div style="{{ r._rowStyle }}" onClick="{{ r._onClick }}">
+                      <span style="{{ r._boxStyle }}">{{ r._check }}</span>
+                      <span style="{{ ordRobotId }}">{{ r.id }}</span>
+                      <sc-if value="{{ r.hasMode }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ r._modeTagStyle }}">{{ r.modeLabel }}</span>
+                      </sc-if>
+                      <span style="{{ ordRobotSpacer }}"></span>
+                      <span style="{{ r._statusChipStyle }}">{{ r.statusLabel }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+                <div style="{{ ordSerialRow }}">
+                  <input style="{{ ordInput }}" value="{{ ordSerial }}" placeholder="{{ txOrdSerialPh }}" onChange="{{ onOrdSerial }}" onKeyDown="{{ onOrdSerialKey }}">
+                  <button style="{{ ordSerialBtn }}" onClick="{{ addOrdSerial }}">{{ txOrdSerialAdd }}</button>
+                </div>
+                <sc-if value="{{ ordHasExtra }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ ordChipRow }}">
+                    <sc-for list="{{ ordExtraChips }}" as="c" hint-placeholder-count="1">
+                      <span style="{{ ordChip }}">{{ c.id }}<span style="{{ ordChipX }}" onClick="{{ c._onRemove }}">{{ closeIconSm }}</span></span>
+                    </sc-for>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-if>
+            <sc-if value="{{ ordIsMove }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ ordHasRejects }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ordRejectBox }}">
+                  <sc-for list="{{ ordRejects }}" as="rj" hint-placeholder-count="1">
+                    <div style="{{ ordRejectRow }}">
+                      <span style="{{ ordRejectIcon }}">{{ warnIconEl }}</span>
+                      <span>{{ rj.msg }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabelRow }}">
+                  <span style="{{ ordLabel }}">{{ txOrdDest }}</span>
+                  <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
+                </label>
+                <div style="{{ ordSelWrap }}">
+                  <select style="{{ ordSelect }}" onChange="{{ onOrdDest }}">
+                    <sc-for list="{{ ordDestOptions }}" as="op" hint-placeholder-count="6">
+                      <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                </div>
+                <div style="{{ ordHelp }}">{{ txOrdDestHelp }}</div>
+              </div>
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabelRow }}">
+                  <span style="{{ ordLabel }}">{{ txOrdPinRobot }}</span>
+                  <span style="{{ ordOptTag }}">{{ txOrdOptional }}</span>
+                </label>
+                <div style="{{ ordRobotList }}">
+                  <div style="{{ ordAutoRowStyle }}" onClick="{{ pickAutoRobot }}">
+                    <span style="{{ ordAutoRadio }}"></span>
+                    <span style="{{ ordRobotId }}">{{ txOrdAuto }}</span>
+                    <span style="{{ ordRobotSpacer }}"></span>
+                    <span style="{{ ordHelpInline }}">{{ txOrdAutoHint }}</span>
+                  </div>
+                  <sc-for list="{{ ordPinRows }}" as="r" hint-placeholder-count="8">
+                    <div style="{{ r._rowStyle }}" onClick="{{ r._onClick }}">
+                      <span style="{{ r._radioStyle }}"></span>
+                      <span style="{{ ordRobotId }}">{{ r.id }}</span>
+                      <sc-if value="{{ r.hasMode }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ r._modeTagStyle }}">{{ r.modeLabel }}</span>
+                      </sc-if>
+                      <span style="{{ ordRobotSpacer }}"></span>
+                      <span style="{{ r._statusChipStyle }}">{{ r.statusLabel }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ ordIsCarry }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ ordHasRejects }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ordRejectBox }}">
+                  <sc-for list="{{ ordRejects }}" as="rj" hint-placeholder-count="1">
+                    <div style="{{ ordRejectRow }}">
+                      <span style="{{ ordRejectIcon }}">{{ warnIconEl }}</span>
+                      <span>{{ rj.msg }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabelRow }}">
+                  <span style="{{ ordLabel }}">{{ txOrdLeg }}</span>
+                  <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
+                </label>
+                <div style="{{ ordLegRow }}">
+                  <div style="{{ ordSelWrap }}">
+                    <select style="{{ ordSelect }}" onChange="{{ onOrdFrom }}">
+                      <sc-for list="{{ ordFromOptions }}" as="op" hint-placeholder-count="6">
+                        <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                  <span style="{{ ordLegArrow }}">{{ arrowIconEl }}</span>
+                  <div style="{{ ordSelWrap }}">
+                    <select style="{{ ordSelect }}" onChange="{{ onOrdTo }}">
+                      <sc-for list="{{ ordToOptions }}" as="op" hint-placeholder-count="6">
+                        <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </div>
+                <sc-if value="{{ ordSameErr }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ ordErrText }}">{{ txOrdSameErr }}</div>
+                </sc-if>
+                <div style="{{ ordHelp }}">{{ txOrdCarryHelp }}</div>
+              </div>
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabel }}">{{ txOrdPayload }}</label>
+                <div style="{{ ordSelWrap }}">
+                  <select style="{{ ordSelect }}" onChange="{{ onOrdPayload }}">
+                    <sc-for list="{{ ordPayloadOptions }}" as="op" hint-placeholder-count="4">
+                      <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ ordIsJob }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ ordHasRejects }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ordRejectBox }}">
+                  <sc-for list="{{ ordRejects }}" as="rj" hint-placeholder-count="1">
+                    <div style="{{ ordRejectRow }}">
+                      <span style="{{ ordRejectIcon }}">{{ warnIconEl }}</span>
+                      <span>{{ rj.msg }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <div style="{{ ordFieldCol }}">
+                <label style="{{ ordLabel }}">{{ txOrdTpl }}</label>
+                <div style="{{ ordSelWrap }}">
+                  <select style="{{ ordSelect }}" onChange="{{ onOrdTpl }}">
+                    <sc-for list="{{ ordTplOptions }}" as="op" hint-placeholder-count="4">
+                      <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                </div>
+              </div>
+              <sc-if value="{{ ordTplEmpty }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ ordStub }}">{{ txOrdPickTpl }}</div>
+              </sc-if>
+              <sc-if value="{{ ordTplPicked }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ordSlotBox }}">
+                  <div style="{{ ordSlotHead }}">
+                    <span style="{{ ordSlotHeadName }}">{{ ordTplName }}</span>
+                    <span style="{{ ordCountBadge }}">{{ ordSlotCount }}</span>
+                    <span style="{{ ordRobotSpacer }}"></span>
+                    <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
+                  </div>
+                  <div style="{{ ordSlotList }}">
+                    <sc-for list="{{ ordSlotRows }}" as="sl" hint-placeholder-count="3">
+                      <div style="{{ ordSlotRow }}">
+                        <div style="{{ ordSlotLabelRow }}">
+                          <span style="{{ ordSlotName }}">{{ sl.label }}</span>
+                          <span style="{{ sl._kindTagStyle }}">{{ sl.kindLabel }}</span>
+                          <sc-if value="{{ sl.req }}" hint-placeholder-val="{{ true }}">
+                            <span style="{{ ordReqTag }}">{{ txOrdReq }}</span>
+                          </sc-if>
+                        </div>
+                        <sc-if value="{{ sl.isSelect }}" hint-placeholder-val="{{ true }}">
+                          <div style="{{ ordSelWrap }}">
+                            <select style="{{ ordSelectSm }}" onChange="{{ sl._onChange }}">
+                              <sc-for list="{{ sl.options }}" as="op" hint-placeholder-count="5">
+                                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                              </sc-for>
+                            </select>
+                            <span style="{{ ordChevron }}">{{ chevronIconEl }}</span>
+                          </div>
+                        </sc-if>
+                        <sc-if value="{{ sl.isInput }}" hint-placeholder-val="{{ false }}">
+                          <div style="{{ ordUnitWrap }}">
+                            <input style="{{ ordInput }}" value="{{ sl.val }}" placeholder="{{ sl.ph }}" onChange="{{ sl._onChange }}">
+                            <sc-if value="{{ sl.hasUnit }}" hint-placeholder-val="{{ false }}">
+                              <span style="{{ ordUnit }}">{{ sl.unit }}</span>
+                            </sc-if>
+                          </div>
+                        </sc-if>
+                      </div>
+                    </sc-for>
+                  </div>
+                  <div style="{{ ordHelp }}">{{ txOrdSlotHelp }}</div>
+                </div>
+              </sc-if>
+            </sc-if>
+          </div>
+          <div style="{{ ordFoot }}">
+            <button style="{{ ordCancelBtn }}" onClick="{{ closeOrderDlg }}">{{ txOrdCancel }}</button>
+            <button style="{{ ordSubmitBtn }}" onClick="{{ submitOrder }}">{{ txOrdSubmit }}</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;operator&quot;,&quot;engineer&quot;,&quot;developer&quot;],&quot;default&quot;:&quot;engineer&quot;,&quot;tsType&quot;:&quot;'operator' | 'engineer' | 'developer'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;startView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;control&quot;,&quot;ordersim&quot;,&quot;robotsim&quot;,&quot;envsim&quot;,&quot;rules&quot;],&quot;default&quot;:&quot;control&quot;,&quot;tsType&quot;:&quot;'control' | 'ordersim' | 'robotsim' | 'envsim' | 'rules'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;selectedRobot&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;routeGraphVisible&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;panelCollapsed&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;stripMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;kpi&quot;,&quot;alarm&quot;,&quot;alarmMulti&quot;],&quot;default&quot;:&quot;kpi&quot;,&quot;tsType&quot;:&quot;'kpi' | 'alarm' | 'alarmMulti'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;severity&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;critical&quot;,&quot;warning&quot;,&quot;info&quot;],&quot;default&quot;:&quot;critical&quot;,&quot;tsType&quot;:&quot;'critical' | 'warning' | 'info'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;simRunning&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stopped&quot;,&quot;running&quot;,&quot;paused&quot;],&quot;default&quot;:&quot;running&quot;,&quot;tsType&quot;:&quot;'stopped' | 'running' | 'paused'&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;injectionOn&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;rewindMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;live&quot;,&quot;paused&quot;,&quot;playing&quot;],&quot;default&quot;:&quot;live&quot;,&quot;tsType&quot;:&quot;'live' | 'paused' | 'playing'&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;eventTooltip&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Live Rewind&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;developer&quot;,&quot;administrator&quot;,&quot;manager&quot;,&quot;operator&quot;],&quot;default&quot;:&quot;administrator&quot;,&quot;tsType&quot;:&quot;'developer' | 'administrator' | 'manager' | 'operator'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;startView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;control&quot;,&quot;ordersim&quot;,&quot;robotsim&quot;,&quot;envsim&quot;,&quot;rules&quot;],&quot;default&quot;:&quot;control&quot;,&quot;tsType&quot;:&quot;'control' | 'ordersim' | 'robotsim' | 'envsim' | 'rules'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;selectedRobot&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;routeGraphVisible&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;panelCollapsed&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;activeAlarms&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;three&quot;,&quot;one&quot;,&quot;none&quot;],&quot;default&quot;:&quot;three&quot;,&quot;tsType&quot;:&quot;'three' | 'one' | 'none'&quot;,&quot;section&quot;:&quot;활성 알람&quot;},&quot;orderDialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;carry&quot;,&quot;move&quot;,&quot;job&quot;,&quot;sw&quot;],&quot;default&quot;:&quot;off&quot;,&quot;tsType&quot;:&quot;'off' | 'carry' | 'move' | 'job' | 'sw'&quot;,&quot;section&quot;:&quot;주문 추가&quot;},&quot;stripMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;kpi&quot;,&quot;alarm&quot;,&quot;alarmMulti&quot;],&quot;default&quot;:&quot;kpi&quot;,&quot;tsType&quot;:&quot;'kpi' | 'alarm' | 'alarmMulti'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;severity&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;critical&quot;,&quot;warning&quot;,&quot;info&quot;],&quot;default&quot;:&quot;critical&quot;,&quot;tsType&quot;:&quot;'critical' | 'warning' | 'info'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;simRunning&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stopped&quot;,&quot;running&quot;,&quot;paused&quot;],&quot;default&quot;:&quot;running&quot;,&quot;tsType&quot;:&quot;'stopped' | 'running' | 'paused'&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;injectionOn&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;rewindMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;live&quot;,&quot;paused&quot;,&quot;playing&quot;],&quot;default&quot;:&quot;live&quot;,&quot;tsType&quot;:&quot;'live' | 'paused' | 'playing'&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;eventTooltip&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Live Rewind&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.state = { view: props.startView || "control", dark: props.dark === true, lang: "KO", liveSel: "1f", navCollapsed: false, viewHistory: [props.startView || "control"], historyIndex: 0, feedFilter: "all", statusFilter: null, selectedRobotIdx: props.selectedRobot === false ? null : 3, readAlarmIds: { al3: true }, layerMenuOpen: false, layers: { graph: props.routeGraphVisible !== false },
-      rw: { mode: props.rewindMode || "live", t: props.rewindMode === "live" || !props.rewindMode ? 600 : 370, speed: 2 }, tipEvent: props.eventTooltip === true ? 4 : null, panelOpen: props.panelCollapsed !== true };
+      rw: { mode: props.rewindMode || "live", t: props.rewindMode === "live" || !props.rewindMode ? 600 : 370, speed: 2 }, tipEvent: props.eventTooltip === true ? 4 : null, panelOpen: props.panelCollapsed !== true,
+      ordDlg: !!props.orderDialog && props.orderDialog !== "off",
+      ordKind: (props.orderDialog && props.orderDialog !== "off") ? props.orderDialog : "sw", ordLine: "", ordVer: "", ordTargets: [], ordSerial: "", ordRejects: [], ordNotice: "",
+      ordDest: "", ordPin: null, ordFrom: "", ordTo: "", ordPayload: "", ordTpl: "", ordSlots: {} };
     if (props.rewindMode === "playing") setTimeout(() => this.syncRewindTimer("playing"), 0);
     // ---- 라우트 그래프 (편집기에서 연결한 노드·링크 체인; 관제는 읽기 전용) ----
     this.NODES = [
@@ -585,8 +895,8 @@ class Component extends DCLogic {
         { key: "deploy", label: "배포", icon: "rocket", view: "deploy" },
       ]},
       // 시뮬레이터 제어는 운영·솔루션 라이프사이클·기준정보 어디에도 속하지 않는다 → 독립 섹션.
-      // Engineer/Developer 축 — Operator 에게는 이 섹션이 보이지 않는다.
-      { label: "시뮬레이션", roles: ["engineer", "developer"], items: [
+      // Developer/Administrator 축 — Manager·Operator 에게는 이 섹션이 보이지 않는다.
+      { label: "시뮬레이션", roles: ["developer", "administrator"], items: [
         { key: "ordersim", label: "가상 주문", icon: "bolt", view: "ordersim" },
         { key: "robotsim", label: "가상 로봇", icon: "navigation", view: "robotsim" },
         { key: "envsim", label: "가상 환경", icon: "globe", view: "envsim" },
@@ -612,15 +922,64 @@ class Component extends DCLogic {
       { key: "yard", label: "야드 셔틀" },
       { key: "line2", label: "2공장 라인 A" },
     ];
+    // mode = 운영 모드(물리 열쇠, 읽기 전용). 활동(status)·이상과 독립인 축이라 칸을 따로 든다.
+    // 「자동」은 기본값이라 화면에 표식을 세우지 않는다 — 표식이 서는 것은 사람 손에 있다는 뜻이다.
     this.ROBOTS_LIVE = [
-      { id: "R-014", zone: "회랑 N2–B", status: "이동중", battery: 82 },
-      { id: "R-015", zone: "ZA 피킹 A", status: "대기", battery: 100 },
-      { id: "R-018", zone: "D 충전 도크", status: "충전중", battery: 34 },
-      { id: "R-021", zone: "ZM 중앙 버퍼", status: "이동중", battery: 67 },
-      { id: "R-022", zone: "회랑 A–N1", status: "이동중", battery: 91 },
-      { id: "R-030", zone: "ZC 검수", status: "대기", battery: 100 },
-      { id: "R-033", zone: "회랑 (미배정)", status: "오류", battery: 12 },
-      { id: "R-041", zone: "D 충전 도크", status: "충전중", battery: 58 },
+      { id: "R-014", zone: "회랑 N2–B", status: "이동중", battery: 82, mode: "자동" },
+      { id: "R-015", zone: "ZA 피킹 A", status: "대기", battery: 100, mode: "자동" },
+      { id: "R-018", zone: "D 충전 도크", status: "충전중", battery: 34, mode: "자동" },
+      { id: "R-021", zone: "ZM 중앙 버퍼", status: "이동중", battery: 67, mode: "자동" },
+      { id: "R-022", zone: "회랑 A–N1", status: "이동중", battery: 91, mode: "수동" },
+      { id: "R-030", zone: "ZC 검수", status: "대기", battery: 100, mode: "정비" },
+      { id: "R-033", zone: "회랑 (미배정)", status: "오류", battery: 12, mode: "알 수 없음" },
+      { id: "R-041", zone: "D 충전 도크", status: "충전중", battery: 58, mode: "수동" },
+    ];
+    // ---- SW 업데이트 주문 (TASK-064 ④-d) ----
+    // 릴리즈는 계열 → 버전 2단으로 고르고, 서버로는 release_id 하나가 간다.
+    this.SW_LINES = [
+      { id: "robot-drive", name: "robot-drive", versions: ["4.2.0", "4.1.6", "4.0.9"] },
+      { id: "probe-agent", name: "probe-agent", versions: ["2.4.1", "2.3.8"] },
+    ];
+    // 그 로봇에서 닿는 정비 지점. 없으면 제출이 거절된다(거부 사유 ②).
+    this.SERVICE_POINT = {
+      "R-014": "SP-N2", "R-015": "SP-A1", "R-018": "SP-D1", "R-021": "SP-M1",
+      "R-022": "SP-N1", "R-030": "SP-C1", "R-033": null, "R-041": "SP-D1",
+    };
+    // ---- 운반 · 이동 · 작업 주문 (TASK-060 Q2 / #176) ----
+    // 지점 조회 원천이 아직 계약에 없다 → 화면은 존·설비를 한 목록으로 섞어 보여주고 `*` 로 표시한다.
+    this.POINTS = [
+      { id: "ZA", name: "피킹 A", en: "Picking A", kind: "존", kindEn: "Zone" },
+      { id: "ZC", name: "검수", en: "Inspection", kind: "존", kindEn: "Zone" },
+      { id: "ZM", name: "중앙 버퍼", en: "Center buffer", kind: "존", kindEn: "Zone" },
+      { id: "ZB", name: "적재 B", en: "Loading B", kind: "존", kindEn: "Zone" },
+      { id: "C2", name: "충전기 C2", en: "Charger C2", kind: "설비", kindEn: "Equipment" },
+      { id: "C4", name: "충전기 C4", en: "Charger C4", kind: "설비", kindEn: "Equipment" },
+      { id: "DR1", name: "도어 DR-1", en: "Door DR-1", kind: "설비", kindEn: "Equipment" },
+      { id: "EV1", name: "엘리베이터 EV-1", en: "Elevator EV-1", kind: "설비", kindEn: "Equipment" },
+    ];
+    this.PAYLOAD_KINDS = [
+      { id: "pallet", name: "파렛트", en: "Pallet" },
+      { id: "tote", name: "토트 박스", en: "Tote" },
+      { id: "cart", name: "대차", en: "Cart" },
+      { id: "rack", name: "랙 모듈", en: "Rack module" },
+    ];
+    // 자리(slot)의 개수·이름·종류는 양식마다 다르다. 폼은 고른 양식의 자리 목록을 그대로 펼친다.
+    this.JOB_TEMPLATES = [
+      { id: "pick-place", name: "픽앤플레이스", en: "Pick & place", slots: [
+        { key: "src", label: "집는 지점", en: "Pick point", kind: "point", req: true },
+        { key: "dst", label: "놓는 지점", en: "Place point", kind: "point", req: true },
+        { key: "pl", label: "운반물", en: "Payload", kind: "payload", req: true },
+      ]},
+      { id: "patrol", name: "순회 점검", en: "Patrol", slots: [
+        { key: "p1", label: "경유 지점 1", en: "Waypoint 1", kind: "point", req: true },
+        { key: "p2", label: "경유 지점 2", en: "Waypoint 2", kind: "point", req: true },
+        { key: "p3", label: "경유 지점 3", en: "Waypoint 3", kind: "point", req: false },
+        { key: "laps", label: "반복 횟수", en: "Laps", kind: "number", req: true, unit: "회", unitEn: "×" },
+      ]},
+      { id: "battery-swap", name: "배터리 교체", en: "Battery swap", slots: [
+        { key: "st", label: "교체 스테이션", en: "Swap station", kind: "point", req: true },
+        { key: "memo", label: "작업 메모", en: "Note", kind: "text", req: false },
+      ]},
     ];
     this.ORDER_STATS = { assigned: 2, unassigned: 1 };
     this.ROBOT_STATS = { ready: 1, busy: 1, charge: 0, error: 1 };
@@ -645,6 +1004,16 @@ class Component extends DCLogic {
       { id: "al1", time: "14:52", level: "error", message: "R-033 연결 끊김 (1F-C)" },
       { id: "al2", time: "14:47", level: "warning", message: "R-041 배터리 부족 (18%)" },
       { id: "al3", time: "14:20", level: "info", message: "1층 피킹 솔루션 재시작 완료" },
+    ];
+    // ---- 상시 활성 알람 (B20 / ADR-054) ----
+    // 타임라인 알람(위 ALARMS)과 성격이 다르다: 스쳐 가는 사건이 아니라 **해소될 때까지 서 있는 조건**이고
+    // 로봇이 안 보고하면 저절로 사라진다 — 사람이 «확인»으로 지우는 ack 는 없다.
+    // grade 5단(Critical 최상위) · recovery = 사람이 뭘 해야 하나(Manual = 현장 물리 Reset · Auto = 기다림 · None)
+    this.GRADE_RANK = { Caution: 1, Warning: 2, Danger: 3, Emergency: 4, Critical: 5 };
+    this.ALARMS_ACTIVE = [
+      { id: "aa1", robot: "R-033", grade: "Critical", recovery: "Manual", code: "estop_activated", msg: "비상정지 스위치가 눌렸습니다", msgEn: "Emergency stop switch engaged", min: 12 },
+      { id: "aa2", robot: "R-022", grade: "Danger", recovery: "Manual", code: "safety_scanner_blocked", msg: "안전 스캐너가 막혀 있습니다", msgEn: "Safety scanner obstructed", min: 6 },
+      { id: "aa3", robot: "R-018", grade: "Warning", recovery: "Auto", code: "motor_overheat", msg: "구동 모터 온도가 높습니다", msgEn: "Drive motor running hot", min: 3 },
     ];
     // unified feed (orders + missions + alarms; robots are state, not events)
     this.FEED = [
@@ -685,6 +1054,59 @@ class Component extends DCLogic {
       { key: "robots", label: "로봇" },
       { key: "path", label: "경로 · 궤적" },
     ];
+    this.EN = {
+      "운영": "Operations", "솔루션": "Solutions", "시뮬레이션": "Simulation", "기준정보": "Master data",
+      "관제": "Control", "규칙": "Rules", "분석": "Analytics", "관리": "Manage", "비교": "Compare", "승격": "Promote", "배포": "Deploy",
+      "가상 주문": "Virtual orders", "가상 로봇": "Virtual robots", "가상 환경": "Virtual environment",
+      "조직": "Organization", "사용자": "Users", "배경": "Backgrounds", "로봇": "Robots", "설비": "Equipment", "운반물": "Payloads",
+      "작업지시서": "Work instructions", "작업양식": "Job templates", "소프트웨어": "Software",
+      "1층 피킹": "1F Picking", "2층 반송": "2F Transfer", "3층 입고": "3F Inbound", "4층 출고": "4F Outbound",
+      "B1 자동창고": "B1 ASRS", "야드 셔틀": "Yard Shuttle", "2공장 라인 A": "Plant 2 Line A",
+      "이동중": "Moving", "대기": "Idle", "충전중": "Charging", "오류": "Error",
+      "자동": "Automatic", "수동": "Manual", "정비": "Maintenance", "알 수 없음": "Unknown",
+      "피킹 A": "Picking A", "검수": "Inspection", "중앙 버퍼": "Center Buffer", "적재 B": "Staging B",
+      "충전기 C1": "Charger C1", "충전기 C2": "Charger C2", "충전기 C3": "Charger C3", "충전기 C4": "Charger C4",
+      "도어 DR-1": "Door DR-1", "엘리베이터 EV-1": "Elevator EV-1",
+      "사용 중": "In use", "가용": "Free", "예약": "Reserved",
+      "A · 피킹": "A · Pick", "M · 분기": "M · Junction", "B · 적재": "B · Stage", "D · 충전 도크": "D · Charge dock",
+      "ZB 적재 B": "ZB Staging B", "ZM 중앙 버퍼": "ZM Center Buffer",
+      "회랑 N2–B": "Aisle N2–B", "ZA 피킹 A": "ZA Picking A", "D 충전 도크": "D Charge dock",
+      "회랑 A–N1": "Aisle A–N1", "ZC 검수": "ZC Inspection", "회랑 (미배정)": "Aisle (unassigned)",
+      "심각": "Critical", "경고": "Warning", "정보": "Info",
+      "태스크 실패 — 통신 두절로 Transport 중단": "Task failed — Transport aborted on comms loss",
+      "배터리 18% — 충전 도크 복귀 필요": "Battery 18% — return to charge dock",
+      "솔루션 재시작 완료": "Solution restart complete",
+      "발행자 부재 · 계약 준비 중": "No publisher · contract pending",
+      "R-033 연결 끊김 (1F-C)": "R-033 disconnected (1F-C)",
+      "R-041 배터리 부족 (18%)": "R-041 low battery (18%)",
+      "1층 피킹 솔루션 재시작 완료": "1F Picking solution restarted",
+      "R-033 연결 끊김": "R-033 disconnected", "R-041 배터리 부족": "R-041 low battery",
+      "회랑 · 통신 두절": "Aisle · comms loss", "18% 이하로 감소": "Dropped below 18%",
+      "Transport 주문 접수": "Transport order received", "미배정 · P3": "Unassigned · P3",
+      "Move 주문 접수": "Move order received", "배정 대기중 · P2": "Awaiting assignment · P2",
+      "시스템 알림": "System notice",
+      "Pick 임무 예상완료": "Pick mission ETA",
+      "Work 주문 접수": "Work order received", "InProgress · P1 · 예상완료 14:47": "InProgress · P1 · ETA 14:47",
+      "Charge 임무 접수": "Charge mission received", "대기중 · P4": "Queued · P4",
+      "임무 시작": "Mission started", "충전 시작": "Charging started", "임무 완료": "Mission complete",
+      "주문 배정": "Order assigned", "연결 끊김": "Disconnected",
+      "Pick 임무 · ZA → ZB": "Pick mission · ZA → ZB", "충전기 C1 점유": "Charger C1 occupied",
+      "Transport 임무": "Transport mission", "Move 주문 · P2": "Move order · P2",
+      "통신 두절 · 알람": "Comms loss · alarm", "Transport 임무 · ZB": "Transport mission · ZB",
+      "충전기 C3 점유": "Charger C3 occupied",
+      "배경 타일": "Base tiles", "존": "Zones", "라우트 그래프": "Route graph", "경로 · 궤적": "Path · trail",
+      "전체": "All", "주문": "Orders", "임무": "Missions", "알람": "Alarms",
+      "새 항목 추가": "Add item", "주문 추가": "Add order", "임무 추가": "Add mission", "로봇 등록": "Register robot", "모두 읽음": "Mark all read",
+      "피드 내보내기": "Export feed", "표시 항목 설정": "Configure columns", "모두 읽음 처리": "Mark all as read",
+      "주문 일괄 배정": "Bulk assign orders", "우선순위 재정렬": "Reorder priority", "목록 내보내기": "Export list",
+      "임무 일괄 취소": "Cancel missions", "재시도": "Retry",
+      "선택 로봇 일괄 정지": "Stop selected robots", "충전 도크 복귀 지시": "Send to charge dock", "로봇 목록 내보내기": "Export robot list",
+      "알람 일괄 삭제": "Delete alarms", "알람 내보내기": "Export alarms",
+    };
+  }
+
+  tx(v) {
+    return this.state.lang === "EN" ? (this.EN[v] || v) : v;
   }
 
   // 렌더 중인 인스턴스로 재생을 몰아준다(런타임이 인스턴스를 교체해도 타이머가 살아있게)
@@ -795,6 +1217,8 @@ class Component extends DCLogic {
       case "x": return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
       case "alert-triangle": return svg([p("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
       case "info": return svg([c(12, 12, 10, "a"), p("M12 16v-4", "b"), p("M12 8h.01", "c")]);
+      // 사이드바 「설정」 — icon-map §1 을 넓혔다(`settings` = SettingsOutlined)
+      case "settings": return svg([p("M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z", "a"), c(12, 12, 3, "b")]);
       case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "c")]);
       case "check": return svg([p("M20 6 9 17l-5-5", "a")]);
       case "users": return svg([c(9, 7, 4, "a"), p("M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1", "b"), p("M16 3.13a4 4 0 0 1 0 7.75", "c")]);
@@ -858,6 +1282,85 @@ class Component extends DCLogic {
     this.setState(p => ({ readAlarmIds: { ...p.readAlarmIds, ...all } }));
   }
 
+  // 거부 사유 3종. 화면이 아는 둘(릴리즈/대상 누락 · 함대에 없는 시리얼)은 로봇별로 먼저 잡고,
+  // 서버만 아는 「정비 지점 없음」은 admit 이 첫 실패 로봇에서 단일 사유를 주므로 주문 단위 한 줄이다(#157).
+  submitOrder() {
+    const s = this.state;
+    const en = s.lang === "EN";
+    const T = (k, e) => (en ? e : k);
+    const kind = s.ordKind || "sw";
+    if (kind !== "sw") { this.submitPlainOrder(kind, T, en); return; }
+    const line = this.SW_LINES.find(l => l.id === s.ordLine) || null;
+    const ver = s.ordVer || "";
+    const targets = s.ordTargets || [];
+    const fleet = this.ROBOTS_LIVE.map(r => r.id);
+    const rej = [];
+    if (!line || !ver) rej.push({ msg: T("릴리즈를 고르세요 — 계열과 버전이 모두 필요합니다.", "Pick a release — both line and version are required.") });
+    if (!targets.length) rej.push({ msg: T("대상 로봇을 최소 한 대 고르세요.", "Select at least one robot.") });
+    targets.forEach(id => {
+      if (fleet.indexOf(id) < 0) rej.push({ msg: T(id + " — 함대에 없는 시리얼입니다.", id + " — no such robot in the fleet.") });
+    });
+    if (rej.length) { this.setState({ ordRejects: rej }); return; }
+    // 여기까지 통과하면 서버 admit 이 판정한다 — 첫 실패 로봇의 사유 하나만 돌아온다.
+    const noSp = targets.find(id => !this.SERVICE_POINT[id]);
+    if (noSp) {
+      this.setState({ ordRejects: [{ msg: T("주문이 거절됐습니다 — " + noSp + " 에서 닿는 정비 지점이 없습니다.",
+                                            "Order rejected — no reachable service point from " + noSp + ".") }] });
+      return;
+    }
+    this.setState({
+      ordDlg: false, ordRejects: [], ordLine: "", ordVer: "", ordTargets: [], ordSerial: "",
+      ordNotice: T(line.name + " " + ver + " 업데이트 주문을 추가했습니다 · 임무 " + targets.length + "건",
+                   line.name + " " + ver + " update order added · " + targets.length + " missions"),
+    });
+  }
+  // 운반 · 이동 · 작업. 거부 사유는 SW 탭과 같은 자리(머리 붉은 상자)로 돌아간다 — 계약을 재사용한다.
+  submitPlainOrder(kind, T, en) {
+    const s = this.state;
+    const pt = (id) => { const p = this.POINTS.find(x => x.id === id); return p ? p.id + " " + (en ? p.en : p.name) : ""; };
+    const rej = [];
+    if (kind === "move") {
+      if (!s.ordDest) rej.push({ msg: T("목적지를 고르세요 — 이동 주문은 목적지 한 곳이 필요합니다.", "Pick a destination — a move order needs exactly one.") });
+      if (rej.length) { this.setState({ ordRejects: rej }); return; }
+      this.setState({ ordDlg: false, ordRejects: [], ordDest: "", ordPin: null,
+        ordNotice: T("이동 주문을 추가했습니다 · " + pt(s.ordDest) + (s.ordPin ? " · 지목 " + s.ordPin : " · 배차 대기"),
+                     "Move order added · " + pt(s.ordDest) + (s.ordPin ? " · pinned " + s.ordPin : " · awaiting assignment")) });
+      return;
+    }
+    if (kind === "carry") {
+      if (!s.ordFrom || !s.ordTo) rej.push({ msg: T("출발·도착 지점을 모두 고르세요.", "Pick both a from and a to point.") });
+      else if (s.ordFrom === s.ordTo) rej.push({ msg: T("출발과 도착이 같습니다 — 다른 지점을 고르세요.", "From and to are the same point.") });
+      if (!s.ordPayload) rej.push({ msg: T("운반물 종류를 고르세요.", "Pick a payload type.") });
+      if (rej.length) { this.setState({ ordRejects: rej }); return; }
+      const pl = this.PAYLOAD_KINDS.find(p => p.id === s.ordPayload);
+      this.setState({ ordDlg: false, ordRejects: [], ordFrom: "", ordTo: "", ordPayload: "",
+        ordNotice: T("운반 주문을 추가했습니다 · " + pt(s.ordFrom) + " → " + pt(s.ordTo) + " · " + pl.name,
+                     "Transport order added · " + pt(s.ordFrom) + " → " + pt(s.ordTo) + " · " + pl.en) });
+      return;
+    }
+    const tpl = this.JOB_TEMPLATES.find(j => j.id === s.ordTpl) || null;
+    if (!tpl) { this.setState({ ordRejects: [{ msg: T("임무 양식을 고르세요.", "Pick a job template.") }] }); return; }
+    const miss = tpl.slots.filter(sl => sl.req && !((s.ordSlots || {})[sl.key] || "").trim());
+    if (miss.length) {
+      this.setState({ ordRejects: [{ msg: T("자리를 채우세요 — " + miss.map(m => m.label).join(" · "),
+                                            "Fill the slots — " + miss.map(m => m.en).join(" · ")) }] });
+      return;
+    }
+    const bad = tpl.slots.find(sl => sl.kind === "number" && !/^\d+$/.test(((s.ordSlots || {})[sl.key] || "").trim() || "0"));
+    if (bad) { this.setState({ ordRejects: [{ msg: T(bad.label + " — 숫자만 넣을 수 있습니다.", bad.en + " — numbers only.") }] }); return; }
+    this.setState({ ordDlg: false, ordRejects: [], ordTpl: "", ordSlots: {},
+      ordNotice: T("작업 주문을 추가했습니다 · " + tpl.name + " · 자리 " + tpl.slots.length + "개",
+                   "Job order added · " + tpl.en + " · " + tpl.slots.length + " slots") });
+  }
+  addOrdSerial() {
+    const raw = (this.state.ordSerial || "").trim().toUpperCase();
+    if (!raw) return;
+    this.setState(p => ({
+      ordSerial: "", ordRejects: [],
+      ordTargets: (p.ordTargets || []).indexOf(raw) >= 0 ? p.ordTargets : (p.ordTargets || []).concat([raw]),
+    }));
+  }
+
   palette() {
     return this.state.dark ? {
       backdrop: "#0c0c0c", shell: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
@@ -881,6 +1384,9 @@ class Component extends DCLogic {
     // 재생 모드면 타이머가 항상 살아 있게 (인스턴스 교체·핫리로드 대비)
     if (s.rw && s.rw.mode === "playing" && !this.constructor._rwTick) this.startRewindTimer();
     const dark = s.dark;
+    const en = s.lang === "EN";
+    const T = (k, e) => (en ? e : k);
+    const tx = (v) => this.tx(v);
 
     // ---- Live Rewind 재생 시점 (ADR-003 최근 창) ----
     const WIN = this.REWIND_WINDOW;
@@ -904,7 +1410,7 @@ class Component extends DCLogic {
     // flatten for lookup
     let curGroup = "", curLabel = "", curIcon = "grid";
     this.GROUPS.forEach(g => g.items.forEach(it => {
-      if (it.view === s.view) { curGroup = g.label; curLabel = it.label; curIcon = it.icon; }
+      if (it.view === s.view) { curGroup = tx(g.label); curLabel = tx(it.label); curIcon = it.icon; }
     }));
 
     const navCollapsed = s.navCollapsed;
@@ -914,29 +1420,29 @@ class Component extends DCLogic {
     const navActive = "display:flex; align-items:center; gap:11px; padding:9px " + (navCollapsed ? "0" : "12px") + "; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; margin:1px 8px; border-radius:6px; font-size:13.5px; font-weight:600; color:" + t.primary + "; background:" + t.navActiveBg + "; cursor:pointer;";
     const navLabelStyle = "white-space:nowrap; overflow:hidden; " + (navCollapsed ? "display:none;" : "display:inline;");
 
-    const role = this.props.role || "engineer";
+    const role = this.props.role || "administrator";
     const visibleGroups = this.GROUPS.filter(g => !g.roles || g.roles.indexOf(role) !== -1);
-    const simAllowed = role !== "operator";
+    const simAllowed = role === "developer" || role === "administrator";
     const groups = visibleGroups.map(g => ({
-      label: g.label,
+      label: tx(g.label),
       items: g.items.map(it => {
         const active = it.view === s.view;
         return {
-          label: it.label,
+          label: tx(it.label),
           _style: active ? navActive : navBase,
           _iconStyle: "display:flex; flex:none; color:" + (active ? t.primary : t.textFaint) + ";",
           _iconEl: this.iconEl(it.icon, 18),
           _labelStyle: navLabelStyle,
           _onClick: () => this.navigateTo(it.view),
           // 접힌 상태에서만 툴팁 — 네이티브 title 은 테마를 못 따라가므로 비우고 직접 그린다.
-          _nativeTitle: navCollapsed ? "" : it.label,
+          _nativeTitle: navCollapsed ? "" : tx(it.label),
           _onEnter: (e) => {
             if (!navCollapsed) return;
             const r = e.currentTarget.getBoundingClientRect();
             // 행은 레일 안쪽에 8px 들여쓰기돼 있다 → 툴팁은 레일 바깥 경계에 붙인다.
             const rail = e.currentTarget.closest("[data-nav-rail]");
             const railRight = rail ? rail.getBoundingClientRect().right : r.right;
-            this.setState({ navTip: { label: it.label, section: g.label, top: Math.round(r.top + r.height / 2), left: Math.round(railRight + 10) } });
+            this.setState({ navTip: { label: tx(it.label), section: tx(g.label), top: Math.round(r.top + r.height / 2), left: Math.round(railRight + 10) } });
           },
           _onLeave: () => { if (this.state.navTip) this.setState({ navTip: null }); },
         };
@@ -959,14 +1465,14 @@ class Component extends DCLogic {
     const lives = this.LIVES.map(lv => {
       const active = lv.key === s.liveSel;
       return {
-        label: lv.label,
+        label: tx(lv.label),
         _style: active ? liveActive : liveBase,
         _badgeStyle: rowBadge,
         _rowStyle: active ? rowActive : rowBase,
         _onClick: () => this.setState({ liveSel: lv.key, liveDropdownOpen: false, liveQuery: "" }),
       };
     });
-    const liveSelLabel = (this.LIVES.find(lv => lv.key === s.liveSel) || {}).label || "";
+    const liveSelLabel = tx((this.LIVES.find(lv => lv.key === s.liveSel) || {}).label || "");
     const filteredLives = lives.filter(lv => lv.label.toLowerCase().indexOf(liveQuery.toLowerCase()) !== -1);
     const noLiveResults = filteredLives.length === 0;
 
@@ -980,6 +1486,19 @@ class Component extends DCLogic {
       if (status === "오류") return base + "background:" + t.error + "; color:#fff;";
       return base + "background:" + (dark ? "#333" : "#e0e0e0") + "; color:" + t.textMute + ";";
     };
+    // 운영 모드 — 색은 보조이고 뜻은 태그 글이 진다. 기존 상태 칩 5종의 색 체계는 건드리지 않는다.
+    // 수동 = 보라, 정비 = 청회색, 알 수 없음 = 색 없음(점선). 자동은 기본값이라 표식이 서지 않는다.
+    const modeBandColor = (m) =>
+      m === "수동" ? "#8E24AA" :
+      m === "정비" ? (dark ? "#78909C" : "#546E7A") :
+      m === "알 수 없음" ? (dark ? "#4a4a4a" : "#d5d5d5") : null;
+    const modeTagStyle = (m, onDark) => {
+      const base = "display:inline-flex; align-items:center; height:17px; padding:0 5px; border-radius:4px; font-size:10px; font-weight:700; letter-spacing:.02em; white-space:nowrap; flex:none;";
+      if (m === "수동") return base + "background:#8E24AA; color:#fff;";
+      if (m === "정비") return base + "background:#546E7A; color:#fff;";
+      const fc = (onDark || dark) ? "#9e9e9e" : "#8a8a8a";
+      return base + "background:transparent; border:1px dashed " + fc + "; color:" + fc + ";";
+    };
     const selIdx = s.selectedRobotIdx;
     // 되감기 시점의 로봇 상태 (스트림 이벤트 이전이면 그때 값)
     const ROBOT_SINCE = { "R-018": { t: 150, before: "대기" }, "R-041": { t: 560, before: "대기" }, "R-033": { t: 415, before: "대기" } };
@@ -988,14 +1507,32 @@ class Component extends DCLogic {
       if (isLive || !rule || playT >= rule.t) return r;
       return { ...r, status: rule.before, battery: Math.max(4, Math.min(100, r.battery + (r.status === "충전중" ? -7 : 9))) };
     });
+    // ---- 상시 활성 알람 (B20) — 색은 IEC 예약 색(황=이상 · 적=즉시 조치)이고 모드 색(보라·청회색)과 다른 축이다.
+    // 뜻은 언제나 글자가 진다: 등급명 · recovery 문구가 색 없이도 읽힌다.
+    const gradeColor = (g) => (g === "Caution" || g === "Warning") ? (dark ? "#FFB300" : "#F57C00") : t.error;
+    const GRADE_LABEL = { Caution: ["주의", "Caution"], Warning: ["경고", "Warning"], Danger: ["위험", "Danger"], Emergency: ["비상", "Emergency"], Critical: ["치명", "Critical"] };
+    const gradeLabel = (g) => T(GRADE_LABEL[g][0], GRADE_LABEL[g][1]);
+    const gradeChipStyle = (g) => {
+      const c = gradeColor(g);
+      const base = "display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:4px; font-size:10px; font-weight:800; letter-spacing:.02em; white-space:nowrap; flex:none;";
+      if (g === "Critical") return base + "background:" + c + "; color:#fff; box-shadow:0 0 0 2px " + (dark ? "rgba(239,83,80,.3)" : "rgba(211,47,47,.22)") + ";";
+      if (g === "Warning" || g === "Emergency") return base + "background:" + c + "; color:#fff;";
+      return base + "background:transparent; border:1px solid " + c + "; color:" + c + ";";
+    };
+    const wantAlarms = this.props.activeAlarms === "none" ? 0 : this.props.activeAlarms === "one" ? 1 : 3;
+    const activeAlarms = this.ALARMS_ACTIVE.slice(0, wantAlarms)
+      .sort((a, b) => (this.GRADE_RANK[b.grade] - this.GRADE_RANK[a.grade]) || (b.min - a.min));
+    // 로스터 행 tint 는 원복했다(#168 Master) — 운영 현황을 흐리고, 「지금 켜진 것」은 알람 탭 「활성」이 든다.
     const robotsLive = robotsFrame.map((r, i) => {
       const selected = i === selIdx;
       return {
-        id: r.id, zone: r.zone, status: r.status,
+        id: r.id, zone: tx(r.zone), status: r.status, statusLabel: tx(r.status),
+        mode: r.mode, modeLabel: tx(r.mode || ""), hasMode: !!r.mode && r.mode !== "자동",
+        _modeTagStyle: modeTagStyle(r.mode, false),
         _dotStyle: "width:8px; height:8px; border-radius:50%; flex:none; background:" + statusColor(r.status) + ";",
         _statusChipStyle: statusChipDot(r.status),
         _battFillStyle: "height:100%; border-radius:3px; width:" + r.battery + "%; background:" + batteryColor(r.battery) + ";",
-        _rowStyle: "display:flex; align-items:center; gap:10px; padding:10px 8px; border-radius:8px; margin-bottom:2px; cursor:pointer; background:" + (selected ? t.navActiveBg : "transparent") + "; border:1px solid " + (selected ? t.primary : "transparent") + ";",
+        _rowStyle: "display:flex; align-items:center; gap:10px; padding:10px 8px 10px 10px; border-radius:8px; margin-bottom:2px; cursor:pointer; background:" + (selected ? t.navActiveBg : "transparent") + "; border:1px solid " + (selected ? t.primary : "transparent") + ";" + (modeBandColor(r.mode) ? " box-shadow:inset 3px 0 0 " + modeBandColor(r.mode) + ";" : ""),
         _onClick: () => this.setState({ selectedRobotIdx: i }),
       };
     });
@@ -1014,7 +1551,7 @@ class Component extends DCLogic {
     const chipBase = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; background:transparent; border:1px solid " + t.border + "; cursor:pointer; white-space:nowrap;";
     const chipActive = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:700; color:#fff; background:" + t.primary + "; border:1px solid " + t.primary + "; cursor:pointer; white-space:nowrap;";
     const feedChips = FEED_CHIPS.map(fc => ({
-      label: fc.label,
+      label: tx(fc.label),
       _style: s.feedFilter === fc.key ? chipActive : chipBase,
       _onClick: () => this.setState({ feedFilter: fc.key, statusFilter: null }),
       showBadge: fc.key === "alarm" && unreadCount > 0,
@@ -1023,7 +1560,9 @@ class Component extends DCLogic {
     }));
 
     const feedIsRoster = s.feedFilter === "robot";
-    const feedIsTimeline = !feedIsRoster;
+    // 알람 탭의 「활성」 하위 필터는 다른 원천을 든다(해소까지 서 있는 로봇 fault) — 타임라인 목록과 갈라 그린다.
+    const feedIsActiveAlarms = s.feedFilter === "alarm" && s.statusFilter === "active";
+    const feedIsTimeline = !feedIsRoster && !feedIsActiveAlarms;
 
     const boxStyle = (clickable, active) => "display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 2px; border-radius:8px; overflow:hidden; background:" + (active ? t.navActiveBg : t.cardBg) + "; border:1px solid " + (active ? t.primary : "transparent") + ";" + (clickable ? " cursor:pointer;" : "");
     const toggleStatusFilter = (val) => this.setState(p => ({ statusFilter: p.statusFilter === val ? null : val }));
@@ -1032,22 +1571,22 @@ class Component extends DCLogic {
     let statsItems = [];
     if (s.feedFilter === "all") {
       statsItems = [
-        { label: "주문", value: this.ORDERS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "order", statusFilter: null }), _active: false },
-        { label: "임무", value: this.MISSIONS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "mission", statusFilter: null }), _active: false },
-        { label: "로봇", value: robotsFrame.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "robot", statusFilter: null }), _active: false },
-        { label: "알람", value: this.ALARMS.length, _color: t.error, _onClick: () => this.setState({ feedFilter: "alarm", statusFilter: null }), _active: false },
+        { label: tx("주문"), value: this.ORDERS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "order", statusFilter: null }), _active: false },
+        { label: tx("임무"), value: this.MISSIONS.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "mission", statusFilter: null }), _active: false },
+        { label: tx("로봇"), value: robotsFrame.length, _color: t.text, _onClick: () => this.setState({ feedFilter: "robot", statusFilter: null }), _active: false },
+        { label: tx("알람"), value: this.ALARMS.length, _color: t.error, _onClick: () => this.setState({ feedFilter: "alarm", statusFilter: null }), _active: false },
       ];
     } else if (s.feedFilter === "order") {
       statsItems = [
-        { label: "배정됨", value: this.ORDER_STATS.assigned, _color: t.success, _onClick: () => toggleStatusFilter("assigned"), _active: s.statusFilter === "assigned" },
-        { label: "미배정", value: this.ORDER_STATS.unassigned, _color: t.error, _onClick: () => toggleStatusFilter("unassigned"), _active: s.statusFilter === "unassigned" },
+        { label: T("배정됨", "Assigned"), value: this.ORDER_STATS.assigned, _color: t.success, _onClick: () => toggleStatusFilter("assigned"), _active: s.statusFilter === "assigned" },
+        { label: T("미배정", "Unassigned"), value: this.ORDER_STATS.unassigned, _color: t.error, _onClick: () => toggleStatusFilter("unassigned"), _active: s.statusFilter === "unassigned" },
       ];
     } else if (s.feedFilter === "mission") {
       const active = this.MISSIONS.filter(m => m.status === "InProgress").length;
       const queued = this.MISSIONS.length - active;
       statsItems = [
-        { label: "진행중", value: active, _color: t.primary, _onClick: () => toggleStatusFilter("inprogress"), _active: s.statusFilter === "inprogress" },
-        { label: "대기", value: queued, _color: t.textMute, _onClick: () => toggleStatusFilter("waiting"), _active: s.statusFilter === "waiting" },
+        { label: T("진행중", "Active"), value: active, _color: t.primary, _onClick: () => toggleStatusFilter("inprogress"), _active: s.statusFilter === "inprogress" },
+        { label: T("대기", "Queued"), value: queued, _color: t.textMute, _onClick: () => toggleStatusFilter("waiting"), _active: s.statusFilter === "waiting" },
       ];
     } else if (s.feedFilter === "robot") {
       const readyCount = robotsFrame.filter(r => r.status === "대기").length;
@@ -1055,19 +1594,21 @@ class Component extends DCLogic {
       const chargeCount = robotsFrame.filter(r => r.status === "충전중").length;
       const errorCount = robotsFrame.filter(r => r.status === "오류").length;
       statsItems = [
-        { label: "준비", value: readyCount, _color: t.text, _onClick: () => toggleStatusFilter("대기"), _active: s.statusFilter === "대기" },
-        { label: "작업중", value: busyCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("이동중"), _active: s.statusFilter === "이동중" },
-        { label: "충전중", value: chargeCount, _color: t.secondary, _onClick: () => toggleStatusFilter("충전중"), _active: s.statusFilter === "충전중" },
-        { label: "오류", value: errorCount, _color: t.error, _onClick: () => toggleStatusFilter("오류"), _active: s.statusFilter === "오류" },
+        { label: T("준비", "Ready"), value: readyCount, _color: t.text, _onClick: () => toggleStatusFilter("대기"), _active: s.statusFilter === "대기" },
+        { label: T("작업중", "Busy"), value: busyCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("이동중"), _active: s.statusFilter === "이동중" },
+        { label: T("충전중", "Charging"), value: chargeCount, _color: t.secondary, _onClick: () => toggleStatusFilter("충전중"), _active: s.statusFilter === "충전중" },
+        { label: T("오류", "Error"), value: errorCount, _color: t.error, _onClick: () => toggleStatusFilter("오류"), _active: s.statusFilter === "오류" },
       ];
     } else {
       const critCount = this.ALARMS.filter(a => a.level === "error").length;
       const warnCount = this.ALARMS.filter(a => a.level === "warning").length;
       const infoCount = this.ALARMS.filter(a => a.level === "info").length;
+      // 활성이 맨 앞이다 — 원천이 달라(상시 로봇 fault) 세 값의 합과 안 맞는 게 정상이다.
       statsItems = [
-        { label: "심각", value: critCount, _color: t.error, _onClick: () => toggleStatusFilter("error"), _active: s.statusFilter === "error" },
-        { label: "경고", value: warnCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("warning"), _active: s.statusFilter === "warning" },
-        { label: "정보", value: infoCount, _color: t.primary, _onClick: () => toggleStatusFilter("info"), _active: s.statusFilter === "info" },
+        { label: T("활성", "Active"), value: activeAlarms.length, _color: activeAlarms.length ? gradeColor(activeAlarms[0].grade) : t.textMute, _onClick: () => toggleStatusFilter("active"), _active: s.statusFilter === "active" },
+        { label: T("심각", "Critical"), value: critCount, _color: t.error, _onClick: () => toggleStatusFilter("error"), _active: s.statusFilter === "error" },
+        { label: T("경고", "Warning"), value: warnCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("warning"), _active: s.statusFilter === "warning" },
+        { label: T("정보", "Info"), value: infoCount, _color: t.primary, _onClick: () => toggleStatusFilter("info"), _active: s.statusFilter === "info" },
       ];
     }
     const numFontSize = statsItems.length >= 4 ? 16 : statsItems.length === 3 ? 18 : 20;
@@ -1089,7 +1630,7 @@ class Component extends DCLogic {
     const feedMatches = (f) => (s.feedFilter === "all" || s.feedFilter === f.type) && passesStatusFilter(f);
     const hiddenAheadCount = this.FEED.filter(f => feedMatches(f) && !inFrame(f)).length;
     const feedRowsFiltered = this.FEED.filter(f => feedMatches(f) && inFrame(f)).map(f => ({
-      title: f.title, sub: f.sub, time: f.time,
+      title: tx(f.title), sub: tx(f.sub), time: f.time,
       isUnreadAlarm: f.type === "alarm" && isUnread(f.alarmId),
       _icon: this.iconEl(f.type === "alarm" ? (f.level === "error" ? "x-circle" : f.level === "warning" ? "alert-triangle" : "info") : f.type === "mission" ? "route" : "list", 13),
       _dotWrapStyle: "display:flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50%; flex:none; background:" + (f.type === "alarm" ? (f.level === "error" ? t.error : f.level === "warning" ? "#F57C00" : t.primary) : t.primary) + "22; color:" + (f.type === "alarm" ? (f.level === "error" ? t.error : f.level === "warning" ? "#F57C00" : t.primary) : t.primary) + ";",
@@ -1101,8 +1642,11 @@ class Component extends DCLogic {
     // control bar (contextual add / bulk actions)
     const CONTROL_LABEL = { all: "새 항목 추가", order: "주문 추가", mission: "임무 추가", robot: "로봇 등록", alarm: "모두 읽음" };
     const controlPrimaryIcon = s.feedFilter === "alarm" ? this.iconEl("check", 15) : this.iconEl("plus", 15);
-    const controlPrimaryClick = s.feedFilter === "alarm" ? () => this.markAllAlarmsRead() : () => {};
-    const controlPrimaryLabel = CONTROL_LABEL[s.feedFilter] || CONTROL_LABEL.all;
+    const canAddOrder = s.feedFilter === "all" || s.feedFilter === "order";
+    const controlPrimaryClick = s.feedFilter === "alarm"
+      ? () => this.markAllAlarmsRead()
+      : canAddOrder ? () => this.setState({ ordDlg: true, ordKind: "sw", ordLine: "", ordVer: "", ordTargets: [], ordSerial: "", ordRejects: [], ordNotice: "" }) : () => {};
+    const controlPrimaryLabel = tx(CONTROL_LABEL[s.feedFilter] || CONTROL_LABEL.all);
     // 더보기(⋯) — 탭 문맥에 따라 항목이 달라지는 메뉴. 항목 문구는 미확정(자리만 잡음).
     const MORE_MENUS = {
       all: [{ label: "피드 내보내기" }, { label: "표시 항목 설정" }, { label: "모두 읽음 처리" }],
@@ -1112,7 +1656,7 @@ class Component extends DCLogic {
       alarm: [{ label: "모두 읽음 처리" }, { label: "알람 일괄 삭제", danger: true }, { label: "알람 내보내기" }],
     };
     const moreItems = (MORE_MENUS[s.feedFilter] || MORE_MENUS.all).map((mi, i) => ({
-      label: mi.label,
+      label: tx(mi.label),
       _style: "display:flex; align-items:center; height:32px; padding:0 12px; font-size:12.5px; font-weight:500; white-space:nowrap; cursor:pointer; color:" + (mi.danger ? t.error : t.text) + ";",
       _onClick: () => this.setState({ moreOpen: false }),
     }));
@@ -1207,7 +1751,7 @@ class Component extends DCLogic {
       const col = statusColor(r.status);
       const size = selected ? 26 : 21;
       return {
-        title: r.id + " · " + r.status + " · 헤딩 " + Math.round((headingOf(d, i) + 360) % 360) + "°",
+        title: r.id + " · " + tx(r.status) + T(" · 헤딩 ", " · heading ") + Math.round((headingOf(d, i) + 360) % 360) + "°",
         _onClick: () => this.setState(p => ({ selectedRobotIdx: p.selectedRobotIdx === i ? null : i })),
         _style: "position:absolute; z-index:5; left:" + d.x + "%; top:" + d.y + "%; width:" + size + "px; height:" + size + "px; margin:" + (-size / 2) + "px; border-radius:50%; cursor:pointer; display:flex; align-items:center; justify-content:center; box-sizing:border-box; background:" + col + "; border:2px solid " + (dark ? "rgba(255,255,255,.92)" : "#fff") + "; box-shadow:0 1px 4px rgba(0,0,0,.28)" + (selected ? ", 0 0 0 3px " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.22)") : "") + ";",
         _arrowStyle: "display:flex; align-items:center; justify-content:center; color:#fff; transform:rotate(" + headingOf(d, i).toFixed(1) + "deg);",
@@ -1229,8 +1773,8 @@ class Component extends DCLogic {
       return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: graphLinkColor };
     });
     const graphNodes = this.NODES.map(n => ({
-      title: "노드 " + n.id,
-      label: n.label,
+      title: T("노드 ", "Node ") + n.id,
+      label: tx(n.label),
       showLabel: !!n.label,
       _wrapStyle: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:3px; pointer-events:none; z-index:2;",
       _dotStyle: "width:" + (n.label ? 10 : 7) + "px; height:" + (n.label ? 10 : 7) + "px; border-radius:50%; box-sizing:border-box; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:2px solid " + graphNodeColor + ";",
@@ -1247,9 +1791,9 @@ class Component extends DCLogic {
         ? "repeating-linear-gradient(45deg, " + (dark ? "rgba(66,165,245,.26)" : "rgba(21,101,192,.16)") + " 0 4px, transparent 4px 9px)"
         : kind === "reserved" ? (dark ? "rgba(245,124,0,.07)" : "rgba(245,124,0,.06)") : "transparent";
       return {
-        label: z.code + " · " + z.name,
+        label: z.code + " · " + tx(z.name),
         hasOcc: !!z.occ,
-        occText: z.occ ? (kind === "occupied" ? "재실 " + z.occ.by : "예약 " + z.occ.by) : "",
+        occText: z.occ ? (kind === "occupied" ? T("재실 ", "Occupied ") + z.occ.by : T("예약 ", "Reserved ") + z.occ.by) : "",
         _boxStyle: "position:absolute; left:" + z.x + "%; top:" + z.y + "%; width:" + z.w + "%; height:" + z.h + "%; border-radius:5px; box-sizing:border-box; border:" + border + "; background:" + bg + "; display:flex; align-items:flex-start; justify-content:center; padding-top:6px; z-index:1;",
         _labelRow: "display:flex; flex-direction:column; align-items:center; gap:2px; max-width:96%; padding:2px 5px; border-radius:8px; background:" + (dark ? "rgba(24,28,31,.86)" : "rgba(255,255,255,.88)") + ";",
         _labelStyle: "font-size:10.5px; font-weight:700; white-space:nowrap; color:" + (kind === "empty" ? t.textMute : col) + ";",
@@ -1280,8 +1824,8 @@ class Component extends DCLogic {
       const col = st === "사용 중" ? t.secondary : st === "가용" ? t.success : st === "예약" ? warn : t.textFaint;
       const used = st === "사용 중", reserved = st === "예약";
       return {
-        title: eq.label + (st ? " · " + st : ""),
-        tag: st ? st.replace(" ", "") : (eq.kind === "door" ? "도어" : "EV"),
+        title: tx(eq.label) + (st ? " · " + tx(st) : ""),
+        tag: st ? (en ? ({ "사용 중": "Busy", "가용": "Free", "예약": "Rsvd" })[st] : st.replace(" ", "")) : (eq.kind === "door" ? T("도어", "Door") : "EV"),
         _wrapStyle: "position:absolute; left:" + eq.x + "%; top:" + eq.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:2px; pointer-events:none; z-index:3;",
         _iconStyle: "display:flex; align-items:center; justify-content:center; width:23px; height:23px; border-radius:6px; box-sizing:border-box; color:" + (used ? "#fff" : col) + "; background:" + (used ? col : (dark ? "rgba(24,28,31,.92)" : "rgba(255,255,255,.94)")) + "; border:" + (reserved ? "1.5px dashed " : "1.5px solid ") + col + ";",
         _icon: this.iconEl(eq.kind === "charger" ? "bolt" : eq.kind === "door" ? "door" : "elevator", 13),
@@ -1295,7 +1839,7 @@ class Component extends DCLogic {
     const layerToggles = this.LAYER_DEFS.map(ld => {
       const on = L[ld.key] !== false;
       return {
-        label: ld.label,
+        label: tx(ld.label),
         _rowStyle: "display:flex; align-items:center; gap:8px; padding:5px 7px; border-radius:6px; cursor:pointer; color:" + (on ? t.text : t.textFaint) + ";",
         _boxStyle: "display:flex; align-items:center; justify-content:center; width:15px; height:15px; flex:none; border-radius:4px; box-sizing:border-box; color:#fff; border:1.5px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : "transparent") + ";",
         _checkEl: on ? this.iconEl("check", 10) : null,
@@ -1311,13 +1855,13 @@ class Component extends DCLogic {
     const lgSvg = (children) => React.createElement("svg", { width: 24, height: 10, viewBox: "0 0 24 10", fill: "none", stroke: "currentColor" }, children);
     const lgLine = (props) => React.createElement("line", { key: "l", x1: 1, y1: 5, x2: 23, y2: 5, ...props });
     const legendItems = [
-      { label: "로봇 (헤딩 화살표)", _color: t.primary, _glyph: React.createElement("svg", { width: 24, height: 12, viewBox: "0 0 24 12", fill: "none" }, [React.createElement("circle", { key: "c", cx: 12, cy: 6, r: 5.4, fill: t.primary, stroke: "#fff", strokeWidth: 1.2 }), React.createElement("path", { key: "a", d: "M12 2.9 15.1 9.6 12 8.1 8.9 9.6z", fill: "#fff", transform: "rotate(45 12 6)" })]) },
-      { label: "라우트 그래프", _color: graphNodeColor, _glyph: lgSvg([lgLine({ strokeWidth: 2 }), React.createElement("circle", { key: "c1", cx: 7, cy: 5, r: 2.4, fill: dark ? "#181c1f" : "#eef1f4", strokeWidth: 1.6 }), React.createElement("circle", { key: "c2", cx: 17, cy: 5, r: 2.4, fill: dark ? "#181c1f" : "#eef1f4", strokeWidth: 1.6 })]) },
-      { label: "이동 궤적 (실선)", _color: t.primary, _glyph: lgSvg([lgLine({ strokeWidth: 3.2, strokeLinecap: "round", opacity: .95 })]) },
-      { label: "계획 경로 (점선)", _color: t.primary, _glyph: lgSvg([lgLine({ strokeWidth: 2.2, strokeDasharray: "5 4", strokeLinecap: "round" }), React.createElement("path", { key: "a", d: "M18 2.5 21.5 5 18 7.5", strokeWidth: 1.8, strokeLinecap: "round", fill: "none" })]) },
-      { label: "존 점유 (사선 채움)", _color: t.primary, _glyph: lgSvg([React.createElement("rect", { key: "r", x: 1.2, y: 1.2, width: 21.6, height: 7.6, rx: 1.5, strokeWidth: 1.6, fill: dark ? "rgba(66,165,245,.26)" : "rgba(21,101,192,.16)" }), React.createElement("path", { key: "h", d: "M4 9 8 1M9 9 13 1M14 9 18 1", strokeWidth: 1, opacity: .8 })]) },
-      { label: "존 예약 (점선 테두리)", _color: warn, _glyph: lgSvg([React.createElement("rect", { key: "r", x: 1.2, y: 1.2, width: 21.6, height: 7.6, rx: 1.5, strokeWidth: 1.6, strokeDasharray: "3 2.5", fill: "none" })]) },
-      { label: "설비 사용·가용·예약", _color: t.secondary, _glyph: lgSvg([React.createElement("rect", { key: "a", x: .8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, fill: t.secondary, stroke: t.secondary }), React.createElement("rect", { key: "b", x: 8.8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, fill: "none", stroke: t.success }), React.createElement("rect", { key: "c", x: 16.8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, strokeDasharray: "2.4 2", fill: "none", stroke: warn })]) },
+      { label: T("로봇 (헤딩 화살표)", "Robot (heading arrow)"), _color: t.primary, _glyph: React.createElement("svg", { width: 24, height: 12, viewBox: "0 0 24 12", fill: "none" }, [React.createElement("circle", { key: "c", cx: 12, cy: 6, r: 5.4, fill: t.primary, stroke: "#fff", strokeWidth: 1.2 }), React.createElement("path", { key: "a", d: "M12 2.9 15.1 9.6 12 8.1 8.9 9.6z", fill: "#fff", transform: "rotate(45 12 6)" })]) },
+      { label: T("라우트 그래프", "Route graph"), _color: graphNodeColor, _glyph: lgSvg([lgLine({ strokeWidth: 2 }), React.createElement("circle", { key: "c1", cx: 7, cy: 5, r: 2.4, fill: dark ? "#181c1f" : "#eef1f4", strokeWidth: 1.6 }), React.createElement("circle", { key: "c2", cx: 17, cy: 5, r: 2.4, fill: dark ? "#181c1f" : "#eef1f4", strokeWidth: 1.6 })]) },
+      { label: T("이동 궤적 (실선)", "Travelled trail (solid)"), _color: t.primary, _glyph: lgSvg([lgLine({ strokeWidth: 3.2, strokeLinecap: "round", opacity: .95 })]) },
+      { label: T("계획 경로 (점선)", "Planned route (dashed)"), _color: t.primary, _glyph: lgSvg([lgLine({ strokeWidth: 2.2, strokeDasharray: "5 4", strokeLinecap: "round" }), React.createElement("path", { key: "a", d: "M18 2.5 21.5 5 18 7.5", strokeWidth: 1.8, strokeLinecap: "round", fill: "none" })]) },
+      { label: T("존 점유 (사선 채움)", "Zone occupied (hatched)"), _color: t.primary, _glyph: lgSvg([React.createElement("rect", { key: "r", x: 1.2, y: 1.2, width: 21.6, height: 7.6, rx: 1.5, strokeWidth: 1.6, fill: dark ? "rgba(66,165,245,.26)" : "rgba(21,101,192,.16)" }), React.createElement("path", { key: "h", d: "M4 9 8 1M9 9 13 1M14 9 18 1", strokeWidth: 1, opacity: .8 })]) },
+      { label: T("존 예약 (점선 테두리)", "Zone reserved (dashed)"), _color: warn, _glyph: lgSvg([React.createElement("rect", { key: "r", x: 1.2, y: 1.2, width: 21.6, height: 7.6, rx: 1.5, strokeWidth: 1.6, strokeDasharray: "3 2.5", fill: "none" })]) },
+      { label: T("설비 사용·가용·예약", "Equipment in use · free · reserved"), _color: t.secondary, _glyph: lgSvg([React.createElement("rect", { key: "a", x: .8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, fill: t.secondary, stroke: t.secondary }), React.createElement("rect", { key: "b", x: 8.8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, fill: "none", stroke: t.success }), React.createElement("rect", { key: "c", x: 16.8, y: 1.5, width: 6.4, height: 7, rx: 1.6, strokeWidth: 1.4, strokeDasharray: "2.4 2", fill: "none", stroke: warn })]) },
     ].map(li => ({ label: li.label, _glyph: li._glyph, _swatchStyle: "display:flex; align-items:center; flex:none; width:24px; color:" + li._color + ";" }));
 
     // ================= 헤더 KPI/알람 스트립 (B19) =================
@@ -1340,10 +1884,10 @@ class Component extends DCLogic {
     const mPct = mTotal ? Math.round((mDone / mTotal) * 100) : 0;
     const trackBg = dark ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)";
     const kpiDefs = stripIsAlarm ? [] : [
-      { label: "가동률", value: util, unit: "%", sub: rfWorking + "/" + rfTotal + "대 이동중", col: t.primary, bar: util },
-      { label: "최저 배터리", value: minBat.battery, unit: "%", sub: minBat.id, col: batteryColor(minBat.battery), bar: minBat.battery, icon: "battery" },
-      { label: "정지 중", value: stalledList.length, unit: "대", sub: stalledList.length ? stalledList.map(r => r.id).join(" ") + " · 속도 0" : "스톨 없음", col: stalledList.length ? warn : t.textMute, icon: stalledList.length ? "alert-triangle" : null },
-      { label: "임무 진척", value: mPct, unit: "%", sub: mDone + "/" + mTotal + " 태스크", col: t.secondary, bar: mPct },
+      { label: T("가동률", "Utilization"), value: util, unit: "%", sub: T(rfWorking + "/" + rfTotal + "대 이동중", rfWorking + "/" + rfTotal + " moving"), col: t.primary, bar: util },
+      { label: T("최저 배터리", "Lowest battery"), value: minBat.battery, unit: "%", sub: minBat.id, col: batteryColor(minBat.battery), bar: minBat.battery, icon: "battery" },
+      { label: T("정지 중", "Stalled"), value: stalledList.length, unit: T("대", ""), sub: stalledList.length ? stalledList.map(r => r.id).join(" ") + T(" · 속도 0", " · 0 m/s") : T("스톨 없음", "No stalls"), col: stalledList.length ? warn : t.textMute, icon: stalledList.length ? "alert-triangle" : null },
+      { label: T("임무 진척", "Task progress"), value: mPct, unit: "%", sub: mDone + "/" + mTotal + T(" 태스크", " tasks"), col: t.secondary, bar: mPct },
     ];
     const kpiCells = kpiDefs.map((k, i) => ({
       label: k.label, value: k.value, unit: k.unit, sub: k.sub,
@@ -1367,7 +1911,7 @@ class Component extends DCLogic {
       const col = key === "critical" ? t.error : key === "warning" ? warn : t.primary;
       const ic = key === "critical" ? "x-circle" : key === "warning" ? "alert-triangle" : "info";
       return {
-        badge: a.label, time: isLive ? a.time : clock(playT), robot: a.robot, msg: a.msg, contract: a.contract || "",
+        badge: tx(a.label), time: isLive ? a.time : clock(playT), robot: tx(a.robot), msg: tx(a.msg), contract: tx(a.contract || ""),
         _hasContract: !!a.contract,
         _style: "display:flex; align-items:center; gap:9px; padding:0 14px;" + (leaving
           ? " position:absolute; left:0; right:0; top:-13px; opacity:.34;"
@@ -1398,8 +1942,228 @@ class Component extends DCLogic {
         : "font-size:13px; color:" + t.textMute + ";",
     }));
 
+    // ---- 주문 추가 다이얼로그 (SW 업데이트 모드) ----
+    const ordKind = s.ordKind || "sw";
+    const ordLineObj = this.SW_LINES.find(l => l.id === s.ordLine) || null;
+    const ordTargets = s.ordTargets || [];
+    const fleetIds = this.ROBOTS_LIVE.map(r => r.id);
+    const ordExtra = ordTargets.filter(id => fleetIds.indexOf(id) < 0);
+    const toggleOrdTarget = (id) => this.setState(p => {
+      const cur = p.ordTargets || [];
+      return { ordRejects: [], ordTargets: cur.indexOf(id) >= 0 ? cur.filter(x => x !== id) : cur.concat([id]) };
+    });
+    const ORD_KINDS = [
+      { k: "carry", label: T("운반", "Transport") },
+      { k: "move", label: T("이동", "Move") },
+      { k: "job", label: T("작업양식", "Job template") },
+      { k: "sw", label: T("SW 업데이트", "SW update") },
+    ];
+    const ordKindTab = (on) => "display:flex; align-items:center; height:30px; padding:0 12px; border-radius:7px; cursor:pointer; font-size:12.5px; font-weight:" + (on ? "700" : "600") + "; white-space:nowrap; color:" + (on ? t.primary : t.textMute) + "; background:" + (on ? t.navActiveBg : "transparent") + "; border:1px solid " + (on ? t.primary : t.border) + ";";
+    const ordTplObj = this.JOB_TEMPLATES.find(j => j.id === s.ordTpl) || null;
+    // 지점 목록 = 존 + 설비 한 목록. 종류를 앞에 달아 어느 축의 지점인지 글자로 말한다.
+    const pointOptions = (cur) => [{ value: "", label: T("지점 선택", "Select point"), sel: !cur }]
+      .concat(this.POINTS.map(p => ({
+        value: p.id,
+        label: T(p.kind + " · " + p.id + " " + p.name, p.kindEn + " · " + p.id + " " + p.en),
+        sel: cur === p.id,
+      })));
+    const ordPickRow = (on) => "display:flex; align-items:center; gap:9px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.navActiveBg : "transparent") + ";";
+    const ordRadio = (on) => "width:14px; height:14px; flex:none; border-radius:50%; box-shadow:inset 0 0 0 2.5px " + t.shell + "; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : "transparent") + ";";
+    const ordSelectBase = "appearance:none; -webkit-appearance:none; width:100%; height:34px; padding:0 30px 0 10px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.shell + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;";
+
     return {
       dark: dark,
+      ordOpen: !!s.ordDlg,
+      closeOrderDlg: () => this.setState({ ordDlg: false, ordRejects: [] }),
+      stopOrdClick: (e) => e.stopPropagation(),
+      ordScrim: "position:fixed; inset:0; z-index:90; display:flex; align-items:center; justify-content:center; padding:28px; background:" + (dark ? "rgba(0,0,0,.62)" : "rgba(33,33,33,.45)") + ";",
+      ordCard: "width:520px; max-width:100%; max-height:100%; display:flex; flex-direction:column; border-radius:11px; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 18px 48px rgba(0,0,0,.34); overflow:hidden;",
+      ordHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px 18px 10px; flex:none;",
+      ordTitle: "font-size:15.5px; font-weight:700; color:" + t.text + ";",
+      ordHeadX: "display:flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:7px; cursor:pointer; color:" + t.textFaint + "; border:1px solid " + t.border + ";",
+      ordKindRow: "display:flex; gap:6px; padding:0 18px 12px; flex:none; border-bottom:1px solid " + t.border + ";",
+      ordKinds: ORD_KINDS.map(o => ({
+        label: o.label,
+        _style: ordKindTab(o.k === ordKind),
+        _onClick: () => this.setState({ ordKind: o.k, ordRejects: [] }),
+      })),
+      ordIsSw: ordKind === "sw",
+      ordStub: "padding:26px 4px; text-align:center; font-size:12.5px; line-height:1.6; color:" + t.textFaint + ";",
+
+      // ---- 운반 · 이동 · 작업 (#176) ----
+      ordIsMove: ordKind === "move",
+      ordIsCarry: ordKind === "carry",
+      ordIsJob: ordKind === "job",
+      ordHelp: "font-size:11.5px; line-height:1.55; color:" + t.textFaint + ";",
+      ordHelpInline: "font-size:11px; color:" + t.textFaint + "; white-space:nowrap;",
+      ordPendingTag: "display:inline-flex; align-items:center; flex:none; white-space:nowrap; height:17px; padding:0 6px; border-radius:4px; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; border:1px dashed " + t.border + ";",
+      txOrdPending: T("* 계약 준비 중", "* contract pending"),
+      ordOptTag: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
+      txOrdOptional: T("선택", "optional"),
+      ordSelectSm: ordSelectBase.replace("height:34px", "height:31px"),
+
+      // 이동
+      txOrdDest: T("목적지", "Destination"),
+      txOrdDestHelp: T("지점 목록은 존·설비를 한 목록으로 섞어 보여준다 — 자유 입력은 받지 않는다(오타가 거절로 돌아온다).",
+                       "Points list zones and equipment together — no free text (a typo comes back as a rejection)."),
+      ordPointOptions: pointOptions(""),
+      ordDestOptions: pointOptions(s.ordDest),
+      onOrdDest: (e) => this.setState({ ordDest: e.target.value, ordRejects: [] }),
+      txOrdPinRobot: T("지목 로봇", "Pinned robot"),
+      txOrdAuto: T("지목 없음", "No pin"),
+      txOrdAutoHint: T("관제가 배차한다", "fleet assigns"),
+      ordAutoRowStyle: ordPickRow(!s.ordPin),
+      ordAutoRadio: ordRadio(!s.ordPin),
+      pickAutoRobot: () => this.setState({ ordPin: null, ordRejects: [] }),
+      ordPinRows: robotsFrame.map(r => ({
+        id: r.id, statusLabel: tx(r.status),
+        modeLabel: tx(r.mode || ""), hasMode: !!r.mode && r.mode !== "자동",
+        _modeTagStyle: modeTagStyle(r.mode, false),
+        _statusChipStyle: statusChipDot(r.status),
+        _rowStyle: ordPickRow(s.ordPin === r.id),
+        _radioStyle: ordRadio(s.ordPin === r.id),
+        _onClick: () => this.setState({ ordPin: r.id, ordRejects: [] }),
+      })),
+
+      // 운반
+      txOrdLeg: T("출발 · 도착", "From · to"),
+      txOrdCarryHelp: T("관제가 출발→도착 두 다리로 계획한다 — 가운데 경유는 지정하지 않는다.",
+                        "Fleet plans it as two legs, pickup then dropoff — no midpoints."),
+      ordLegRow: "display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px;",
+      ordLegArrow: "display:flex; flex:none; color:" + t.textFaint + ";",
+      arrowIconEl: this.iconEl("arrow-right", 15),
+      ordFromOptions: pointOptions(s.ordFrom),
+      ordToOptions: pointOptions(s.ordTo),
+      onOrdFrom: (e) => this.setState({ ordFrom: e.target.value, ordRejects: [] }),
+      onOrdTo: (e) => this.setState({ ordTo: e.target.value, ordRejects: [] }),
+      ordSameErr: !!s.ordFrom && s.ordFrom === s.ordTo,
+      ordErrText: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.error + ";",
+      txOrdSameErr: T("출발과 도착이 같습니다.", "From and to are the same point."),
+      txOrdPayload: T("운반물 종류", "Payload type"),
+      ordPayloadOptions: [{ value: "", label: T("운반물 선택", "Select payload"), sel: !s.ordPayload }]
+        .concat(this.PAYLOAD_KINDS.map(p => ({ value: p.id, label: T(p.name, p.en), sel: s.ordPayload === p.id }))),
+      onOrdPayload: (e) => this.setState({ ordPayload: e.target.value, ordRejects: [] }),
+
+      // 작업 — 양식을 고르면 그 양식의 「자리」가 폼에 펼쳐진다
+      txOrdTpl: T("임무 양식", "Job template"),
+      ordTplOptions: [{ value: "", label: T("양식 선택", "Select template"), sel: !s.ordTpl }]
+        .concat(this.JOB_TEMPLATES.map(j => ({ value: j.id, label: T(j.name, j.en), sel: s.ordTpl === j.id }))),
+      onOrdTpl: (e) => this.setState({ ordTpl: e.target.value, ordSlots: {}, ordRejects: [] }),
+      ordTplPicked: !!ordTplObj,
+      ordTplEmpty: !ordTplObj,
+      txOrdPickTpl: T("양식을 고르면 그 양식이 요구하는 자리가 여기에 펼쳐집니다.",
+                      "Pick a template and its slots appear here."),
+      ordTplName: ordTplObj ? T(ordTplObj.name, ordTplObj.en) : "",
+      ordSlotCount: ordTplObj ? T(ordTplObj.slots.length + "자리", ordTplObj.slots.length + " slots") : "",
+      ordSlotBox: "display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:9px; border:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      ordSlotHead: "display:flex; align-items:center; gap:7px;",
+      ordSlotHeadName: "font-size:12.5px; font-weight:700; color:" + t.text + ";",
+      ordSlotList: "display:flex; flex-direction:column; gap:9px;",
+      ordSlotRow: "display:flex; flex-direction:column; gap:5px;",
+      ordSlotLabelRow: "display:flex; align-items:center; gap:6px;",
+      ordSlotName: "font-size:12px; font-weight:600; color:" + t.text + ";",
+      ordReqTag: "font-size:10px; font-weight:700; color:" + t.primary + ";",
+      txOrdReq: T("필수", "required"),
+      ordUnitWrap: "display:flex; align-items:center; gap:6px;",
+      ordUnit: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
+      txOrdSlotHelp: T("자리 수와 이름은 양식마다 다르다 — 양식을 바꾸면 이 목록이 통째로 바뀐다.",
+                       "Slot count and names differ per template — switching templates replaces this list."),
+      ordSlotRows: (ordTplObj ? ordTplObj.slots : []).map(sl => {
+        const val = (s.ordSlots || {})[sl.key] || "";
+        const isPoint = sl.kind === "point", isPayload = sl.kind === "payload";
+        return {
+          label: T(sl.label, sl.en), req: !!sl.req,
+          kindLabel: T({ point: "지점", payload: "운반물", number: "숫자", text: "문자" }[sl.kind],
+                       { point: "point", payload: "payload", number: "number", text: "text" }[sl.kind]),
+          _kindTagStyle: "display:inline-flex; align-items:center; height:16px; padding:0 5px; border-radius:4px; font-size:10px; font-weight:700; color:" + t.textMute + "; background:" + (dark ? "#262626" : "#f1f1f1") + ";",
+          isSelect: isPoint || isPayload,
+          isInput: !isPoint && !isPayload,
+          options: isPoint ? pointOptions(val)
+                 : [{ value: "", label: T("운반물 선택", "Select payload"), sel: !val }]
+                     .concat(this.PAYLOAD_KINDS.map(p => ({ value: p.id, label: T(p.name, p.en), sel: val === p.id }))),
+          val: val,
+          hasUnit: !!sl.unit,
+          unit: sl.unit ? T(sl.unit, sl.unitEn) : "",
+          ph: sl.kind === "number" ? T("숫자 입력", "Enter a number") : T("입력", "Enter"),
+          _onChange: (e) => { const v = e.target.value; this.setState(p => ({ ordRejects: [], ordSlots: Object.assign({}, p.ordSlots, { [sl.key]: v }) })); },
+        };
+      }),
+      ordBody: "padding:16px 18px; display:flex; flex-direction:column; gap:16px; overflow-y:auto; overflow-x:hidden;",
+      txOrdTitle: T("주문 추가", "Add order"),
+      txOrdRelease: T("릴리즈", "Release"),
+      txOrdTargets: T("대상 로봇", "Target robots"),
+      ordFieldCol: "display:flex; flex-direction:column; gap:7px;",
+      ordLabel: "font-size:12.5px; font-weight:700; color:" + t.textMute + ";",
+      ordLabelRow: "display:flex; align-items:center; gap:7px;",
+      ordCountBadge: "display:inline-flex; align-items:center; height:17px; padding:0 6px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + (ordTargets.length ? t.navActiveBg : (dark ? "#2a2a2a" : "#eee")) + "; color:" + (ordTargets.length ? t.primary : t.textFaint) + ";",
+      ordTargetCount: ordTargets.length + T("대", ""),
+      ordTwoCol: "display:grid; grid-template-columns:1.4fr 1fr; gap:8px;",
+      ordSelWrap: "position:relative; display:flex; align-items:center;",
+      ordSelect: ordSelectBase,
+      ordChevron: "position:absolute; right:9px; display:flex; pointer-events:none; color:" + t.textFaint + ";",
+      ordLineOptions: [{ value: "", label: T("계열 선택", "Select line"), sel: !s.ordLine }]
+        .concat(this.SW_LINES.map(l => ({ value: l.id, label: l.name, sel: s.ordLine === l.id }))),
+      ordVerOptions: [{ value: "", label: T("버전 선택", "Select version"), sel: !s.ordVer }]
+        .concat((ordLineObj ? ordLineObj.versions : []).map(v => ({ value: v, label: v, sel: s.ordVer === v }))),
+      onOrdLine: (e) => this.setState({ ordLine: e.target.value, ordVer: "", ordRejects: [] }),
+      onOrdVer: (e) => this.setState({ ordVer: e.target.value, ordRejects: [] }),
+      ordRobotList: "max-height:200px; overflow-y:auto; overflow-x:hidden; border:1px solid " + t.border + "; border-radius:8px;",
+      ordRobotId: "font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + "; flex:none;",
+      // 존 칸은 뺐다 (#157 실측) — 서버 `Robot` 에 zone 필드가 없다. 행 어휘 = ID · 모드 태그 · 상태 칩.
+      ordRobotSpacer: "flex:1; min-width:0;",
+      ordRobotRows: robotsFrame.map(r => {
+        const on = ordTargets.indexOf(r.id) >= 0;
+        return {
+          id: r.id, statusLabel: tx(r.status),
+          modeLabel: tx(r.mode || ""), hasMode: !!r.mode && r.mode !== "자동",
+          _modeTagStyle: modeTagStyle(r.mode, false),
+          _statusChipStyle: statusChipDot(r.status),
+          _rowStyle: "display:flex; align-items:center; gap:9px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.navActiveBg : "transparent") + ";",
+          _boxStyle: "display:flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border-radius:4px; color:#fff; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : "transparent") + ";",
+          _check: on ? this.iconEl("check", 12) : null,
+          _onClick: () => toggleOrdTarget(r.id),
+        };
+      }),
+      ordSerialRow: "display:flex; gap:6px;",
+      ordSerial: s.ordSerial || "",
+      txOrdSerialPh: T("시리얼 직접 입력 (예: R-052)", "Enter a serial (e.g. R-052)"),
+      txOrdSerialAdd: T("추가", "Add"),
+      ordInput: "flex:1; min-width:0; height:32px; padding:0 10px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.shell + "; color:" + t.text + "; font:inherit; font-size:12.5px;",
+      ordSerialBtn: "flex:none; height:32px; padding:0 12px; border-radius:7px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      onOrdSerial: (e) => this.setState({ ordSerial: e.target.value }),
+      onOrdSerialKey: (e) => { if (e.key === "Enter") { e.preventDefault(); this.addOrdSerial(); } },
+      addOrdSerial: () => this.addOrdSerial(),
+      ordHasExtra: ordExtra.length > 0,
+      ordChipRow: "display:flex; flex-wrap:wrap; gap:6px;",
+      ordChip: "display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 4px 0 8px; border-radius:11px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + "; border:1px solid " + t.border + ";",
+      ordChipX: "display:flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%; cursor:pointer; color:" + t.textFaint + ";",
+      closeIconSm: this.iconEl("x", 11),
+      ordExtraChips: ordExtra.map(id => ({
+        id: id,
+        _onRemove: () => this.setState(p => ({ ordRejects: [], ordTargets: (p.ordTargets || []).filter(x => x !== id) })),
+      })),
+      ordHasRejects: (s.ordRejects || []).length > 0,
+      ordRejects: s.ordRejects || [],
+      ordRejectBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-radius:8px; background:" + (dark ? "rgba(239,83,80,.12)" : "rgba(211,47,47,.07)") + "; border:1px solid " + (dark ? "rgba(239,83,80,.38)" : "rgba(211,47,47,.28)") + ";",
+      ordRejectRow: "display:flex; align-items:flex-start; gap:7px; font-size:12px; line-height:1.5; color:" + t.error + ";",
+      ordRejectIcon: "display:flex; flex:none; margin-top:1px; color:" + t.error + ";",
+      warnIconEl: this.iconEl("alert-triangle", 13),
+      ordFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 18px; flex:none; border-top:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      txOrdCancel: T("취소", "Cancel"),
+      txOrdSubmit: T("주문 추가", "Add order"),
+      ordCancelBtn: "flex:none; height:33px; min-width:72px; padding:0 14px; border-radius:7px; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      ordSubmitBtn: "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; background:" + t.primary + "; color:#fff; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      submitOrder: () => this.submitOrder(),
+
+      ordNoticeOpen: !!s.ordNotice,
+      ordNoticeText: s.ordNotice || "",
+      ordNoticeBar: "display:flex; align-items:center; gap:8px; margin:0 16px; padding:8px 10px; border-radius:8px; background:" + (dark ? "rgba(46,125,50,.16)" : "rgba(46,125,50,.09)") + "; border:1px solid " + (dark ? "rgba(46,125,50,.4)" : "rgba(46,125,50,.26)") + ";",
+      ordNoticeIcon: "display:flex; flex:none; color:" + t.success + ";",
+      ordNoticeMsg: "flex:1; min-width:0; font-size:11.5px; font-weight:600; line-height:1.45; color:" + t.text + ";",
+      ordNoticeX: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; flex:none; border-radius:50%; cursor:pointer; color:" + t.textFaint + ";",
+      checkIconEl: this.iconEl("check", 14),
+      dismissOrdNotice: () => this.setState({ ordNotice: "" }),
+
       backdrop: "height:100vh; background:" + t.backdrop + "; display:flex; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
       shell: "width:100%; height:100%; flex:1; display:flex; flex-direction:column; background:" + t.shell + "; overflow:hidden;",
 
@@ -1423,7 +2187,7 @@ class Component extends DCLogic {
       toggleBtnStyle: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:6px; color:" + t.textMute + "; cursor:pointer;",
       collapseIconEl: this.iconEl("sidebar-toggle", 17),
       toggleNavCollapsed: () => this.setState(p => ({ navCollapsed: !p.navCollapsed })),
-      navToggleTitle: navCollapsed ? "메뉴 펼치기" : "메뉴 접기",
+      navToggleTitle: navCollapsed ? T("메뉴 펼치기", "Expand menu") : T("메뉴 접기", "Collapse menu"),
 
       // 접힌 사이드바 툴팁 — 섹션 헤더가 사라지므로 섹션 이름을 함께 얹는다.
       navTipShow: !!navTip,
@@ -1452,6 +2216,7 @@ class Component extends DCLogic {
       isRules: s.view === "rules",
       isAnalytics: s.view === "analytics",
       rulesPhIconEl: this.iconEl("repeat", 28),
+      roleProp: role,
       isRobots: s.view === "robots",
       isManage: s.view === "manage",
       isCompare: s.view === "compare",
@@ -1489,14 +2254,14 @@ class Component extends DCLogic {
       stripWrap: "display:flex; align-items:stretch; margin-left:auto; height:46px;" + (stripIsAlarm ? " flex:0 1 auto; min-width:220px; width:" + (stripMulti ? 600 : 520) + "px;" : " flex:none;") + " border-radius:9px; box-sizing:border-box; overflow:hidden; background:" + (stripIsAlarm ? sevTint(dark ? ".09" : ".05") : t.cardBg) + "; border:1px solid " + (stripIsAlarm ? sevTint(dark ? ".45" : ".35") : t.border) + ";" + (stripIsAlarm ? " box-shadow:inset 3px 0 0 " + sevCol + ";" : ""),
       stripFrameChip: isLive ? "display:none;" : "display:flex; align-items:center; gap:5px; padding:0 11px; flex:none; color:" + rwAccent + "; background:rgba(245,124,0,.10); border-right:1px dashed rgba(245,124,0,.5); font-size:10.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;",
       stripFrameChipIcon: this.iconEl("history", 12),
-      stripFrameChipText: clock(playT) + " 기준",
+      stripFrameChipText: T(clock(playT) + " 기준", "as of " + clock(playT)),
       alarmRail: "display:flex; align-items:center; gap:6px; padding:0 12px 0 13px; flex:none; color:" + sevCol + "; border-right:1px solid " + sevTint(dark ? ".35" : ".25") + "; font-size:10.5px; font-weight:700; white-space:nowrap;",
       alarmRailIcon: this.iconEl("bell", 13),
       alarmStack: "position:relative; display:flex; align-items:center; flex:1; min-width:0; height:100%; overflow:hidden;",
       alarmCounter: "display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:4px; padding:0 12px; flex:none; border-left:1px solid " + t.borderSoft + ";",
       alarmDotsRow: "display:flex; align-items:center; gap:4px;",
       alarmCounterText: "font-size:9.5px; font-weight:700; color:" + t.textFaint + "; white-space:nowrap;",
-      alarmCounterLabel: "최근 " + alarmOrder.length + "건 · 순차 표시",
+      alarmCounterLabel: T("최근 " + alarmOrder.length + "건 · 순차 표시", "Latest " + alarmOrder.length + " · rotating"),
 
       liveDropdownWrap: "position:relative;",
       liveDropdownBtn: "display:flex; align-items:center; gap:8px; height:32px; padding:0 10px 0 12px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.shell + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer; min-width:170px; justify-content:space-between;",
@@ -1522,7 +2287,7 @@ class Component extends DCLogic {
       liveBarConnTextStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       liveBarConn: "display:inline-flex; align-items:center; gap:7px; flex:none; font-size:12.5px; color:" + t.textMute + "; white-space:nowrap;",
       liveBarConnDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + ";",
-      liveBarConnText: liveSelLabel + " 관제 서버에 연결됨",
+      liveBarConnText: T(liveSelLabel + " 관제 서버에 연결됨", "Connected to " + liveSelLabel + " control server"),
 
       controlRow: "display:flex; gap:16px; height:100%; min-height:560px; padding-top:20px;",
       mapCanvas: "flex:1; min-width:660px; position:relative; overflow:hidden; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:1px solid " + t.border + "; border-radius:10px;",
@@ -1546,7 +2311,7 @@ class Component extends DCLogic {
       pathArrows: pathArrows,
       destRing: destNode ? "position:absolute; left:" + destNode.x + "%; top:" + destNode.y + "%; transform:translate(-50%,-50%); width:20px; height:20px; border-radius:50%; box-sizing:border-box; border:2px dashed " + trailColor + "; pointer-events:none; z-index:3;" : "display:none;",
       destChip: destNode ? "position:absolute; left:" + destNode.x + "%; top:" + destNode.y + "%; transform:translate(-50%,-50%) translateY(24px); padding:1px 6px; border-radius:9px; font-size:9.5px; font-weight:700; white-space:nowrap; color:#fff; background:" + trailColor + "; pointer-events:none; z-index:4;" : "display:none;",
-      destText: route ? "목적지 " + route.destText : "",
+      destText: route ? T("목적지 ", "Dest ") + tx(route.destText) : "",
 
       equipItems: equipItems,
       equipLinks: equipLinks,
@@ -1573,7 +2338,7 @@ class Component extends DCLogic {
       rewindCtrlRow: "display:flex; align-items:center; gap:9px;",
       playBtnStyle: "width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:7px; cursor:pointer; box-sizing:border-box; border:1px solid " + (isLive ? t.border : rwAccent) + "; color:" + (isLive ? t.textMute : "#fff") + "; background:" + (isLive ? "transparent" : rwAccent) + ";",
       playBtnIcon: this.iconEl((isLive || rw.mode === "playing") ? "pause" : "play", 15),
-      playBtnTitle: isLive ? "일시정지 (되감기 진입)" : rw.mode === "playing" ? "일시정지" : "재생",
+      playBtnTitle: isLive ? T("일시정지 (되감기 진입)", "Pause (enter rewind)") : rw.mode === "playing" ? T("일시정지", "Pause") : T("재생", "Play"),
       onTogglePlay: () => this.setState(p => {
         const next = p.rw.mode === "live" ? { mode: "paused", t: WIN - 6 } : { mode: p.rw.mode === "playing" ? "paused" : "playing", t: p.rw.t };
         this.syncRewindTimer(next.mode);
@@ -1589,32 +2354,39 @@ class Component extends DCLogic {
       })),
       modeBadge: "display:inline-flex; align-items:center; gap:6px; height:25px; padding:0 10px; border-radius:13px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; box-sizing:border-box; color:" + (isLive ? t.success : "#fff") + "; background:" + (isLive ? (dark ? "rgba(46,125,50,.16)" : "rgba(46,125,50,.09)") : rwAccent) + "; border:1px solid " + (isLive ? t.success : rwAccent) + ";",
       modeBadgeIconEl: this.iconEl(isLive ? "live" : "history", 13),
-      modeBadgeText: isLive ? "라이브 · 최신 프레임" : ("되감기 — " + clock(playT) + " · " + (rw.mode === "playing" ? rw.speed + "× 재생" : "일시정지")),
+      modeBadgeText: isLive ? T("라이브 · 최신 프레임", "Live · latest frame") : (T("되감기 — ", "Rewind — ") + clock(playT) + " · " + (rw.mode === "playing" ? rw.speed + T("× 재생", "× playing") : T("일시정지", "paused"))),
       rewindSpacer: "flex:1;",
       showBackToLive: !isLive,
       backToLiveStyle: "display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 13px; border-radius:7px; border:none; cursor:pointer; font-size:12.5px; font-weight:700; white-space:nowrap; color:#fff; background:" + t.primary + "; box-shadow:0 1px 4px rgba(0,0,0,.18);",
       backToLiveIcon: this.iconEl("live", 14),
       liveIdleStyle: "display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:" + t.textFaint + "; white-space:nowrap;",
-      liveIdleText: "실시간 프레임 수신 중 — 최근 10분 되감기 가능",
+      liveIdleText: T("실시간 프레임 수신 중 — 최근 10분 되감기 가능", "Receiving live frames — last 10 min rewindable"),
       isLiveMode: isLive,
+      // 보존 설정은 fleet 단위 값이다 — 솔루션이 골라진 관제 맥맥 안에서만 여다.
+      retBtn: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; margin-left:2px; box-sizing:border-box; border-radius:7px; border:1px solid " + t.border + "; background:" + t.shell + "; color:" + t.textMute + "; cursor:pointer;",
+      retBtnIcon: this.iconEl("settings", 15),
+      retBtnTitle: T("보존 설정 (이력 · 녹화)", "Retention settings (history · recording)"),
+      retOpen: !!s.retDlg,
+      openRetention: () => this.setState({ retDlg: true }),
+      closeRetention: () => this.setState({ retDlg: false }),
       onBackToLive: () => { this.stopRewindTimer(); this.setState(p => ({ rw: { ...p.rw, mode: "live", t: WIN } })); },
 
       trackRow: "display:flex; align-items:center; gap:10px;",
       trackEdgeLabel: "font-size:10.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; color:" + t.textFaint + ";",
       trackLiveLabel: "font-size:10.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; color:" + (isLive ? t.success : t.textFaint) + ";",
-      windowStartLabel: clock(0, false) + " (창 시작)",
-      nowLabel: "지금 " + clock(WIN, false),
+      windowStartLabel: clock(0, false) + T(" (창 시작)", " (window start)"),
+      nowLabel: T("지금 ", "Now ") + clock(WIN, false),
       trackWrap: "position:relative; flex:1; min-width:0; height:26px; display:flex; align-items:center; cursor:pointer;",
       onTrackDown: (e) => this.startScrub(e),
       trackRail: "position:absolute; left:0; right:0; height:6px; border-radius:3px; background:" + (dark ? "#303030" : "#e4e7eb") + ";",
       trackPlayed: "position:absolute; left:0; width:" + (playRatio * 100).toFixed(2) + "%; height:6px; border-radius:3px; background:" + (isLive ? (dark ? "rgba(46,125,50,.42)" : "rgba(46,125,50,.28)") : rwAccent) + ";",
       trackHeld: isLive ? "display:none;" : "position:absolute; left:" + (playRatio * 100).toFixed(2) + "%; right:0; height:6px; border-radius:3px; box-sizing:border-box; border:1px dashed rgba(245,124,0,.55); background:repeating-linear-gradient(45deg, rgba(245,124,0,.3) 0 3px, transparent 3px 7px);",
       heldLabel: isLive ? "display:none;" : "position:absolute; left:" + (playRatio * 100 + (100 - playRatio * 100) / 2).toFixed(2) + "%; top:-2px; transform:translate(-50%,-100%); font-size:9.5px; font-weight:700; white-space:nowrap; padding:1px 5px; border-radius:6px; color:" + rwAccent + "; background:" + (dark ? "rgba(245,124,0,.14)" : "rgba(245,124,0,.1)") + ";",
-      heldLabelText: "라이브 프레임 보류 " + Math.round(WIN - playT) + "초",
+      heldLabelText: T("라이브 프레임 보류 " + Math.round(WIN - playT) + "초", "Live frames held " + Math.round(WIN - playT) + "s"),
       eventTicks: this.REWIND_EVENTS.map((ev, i) => ({
         showTip: s.tipEvent === i,
-        tipTitle: ev.kind + " · " + ev.robot,
-        tipSub: clock(ev.t) + " · " + ev.detail,
+        tipTitle: tx(ev.kind) + " · " + ev.robot,
+        tipSub: clock(ev.t) + " · " + tx(ev.detail),
         _wrapStyle: "position:absolute; left:" + (ev.t / WIN * 100).toFixed(2) + "%; top:0; bottom:0; width:16px; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; z-index:4;",
         _tickStyle: "width:2.5px; height:" + (ev.level === "error" ? 17 : 12) + "px; border-radius:2px; background:" + (ev.level === "error" ? t.error : ev.level === "success" ? t.success : t.textMute) + "; box-shadow:0 0 0 1.5px " + (dark ? "rgba(20,22,24,.95)" : "rgba(255,255,255,.96)") + ";",
         _tipStyle: "position:absolute; bottom:24px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; gap:2px; padding:7px 10px; border-radius:8px; white-space:nowrap; z-index:30; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 8px 22px rgba(0,0,0,.24);",
@@ -1630,17 +2402,17 @@ class Component extends DCLogic {
       rewindFrameOverlay: "position:absolute; inset:0; z-index:15; pointer-events:none; border-radius:10px; border:2px solid " + rwAccent + "; box-shadow:inset 0 0 0 1px " + (dark ? "rgba(245,124,0,.25)" : "rgba(245,124,0,.18)") + ";",
       rewindTopPill: "position:absolute; z-index:17; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; padding:6px 12px; border-radius:9px; white-space:nowrap; color:#fff; background:" + rwAccent + "; box-shadow:0 4px 14px rgba(0,0,0,.24);",
       rewindTopPillIcon: this.iconEl("history", 15),
-      rewindTopPillText: "되감기 " + clock(playT) + " — 라이브 아님",
+      rewindTopPillText: T("되감기 " + clock(playT) + " — 라이브 아님", "Rewind " + clock(playT) + " — not live"),
       rewindTopPillSub: "font-size:10.5px; font-weight:600; opacity:.85; padding-left:8px; border-left:1px solid rgba(255,255,255,.4);",
       rewindTopPillTextStyle: "font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums;",
 
       // 라이브에선 표시하지 않는다(상태바·스트립·헤더가 이미 말한다). 되감기일 때만 제목 옆 칩으로 붙어 "이 패널이 과거를 읽는다"를 말한다.
       panelModeWrap: isLive ? "display:none;" : "display:inline-flex; align-items:center; gap:5px; height:19px; padding:0 8px; border-radius:5px; font-size:10.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + rwAccent + "; background:rgba(245,124,0,.12);",
       panelModeDot: "width:6px; height:6px; border-radius:50%; background:" + accent + ";",
-      panelModeText: isLive ? "실시간" : "되감기 " + clock(playT),
+      panelModeText: isLive ? T("실시간", "Live") : T("되감기 ", "Rewind ") + clock(playT),
       showHiddenAhead: !isLive && hiddenAheadCount > 0,
       hiddenAheadStyle: "display:flex; align-items:center; gap:6px; margin:0 16px 8px; padding:6px 9px; border-radius:7px; font-size:11px; font-weight:600; color:" + rwAccent + "; background:" + (dark ? "rgba(245,124,0,.12)" : "rgba(245,124,0,.08)") + "; border:1px dashed rgba(245,124,0,.5);",
-      hiddenAheadText: "이 시점 이후 " + hiddenAheadCount + "건은 아직 일어나지 않음",
+      hiddenAheadText: T("이 시점 이후 " + hiddenAheadCount + "건은 아직 일어나지 않음", hiddenAheadCount + " later events haven\u2019t happened yet"),
 
       mapDots: mapDots,
 
@@ -1655,27 +2427,30 @@ class Component extends DCLogic {
 
       hasSelectedRobot: hasSelectedRobot,
       selRobotId: selRobot ? selRobot.id : "",
-      selRobotStatus: selRobot ? selRobot.status : "",
+      selRobotStatus: selRobot ? tx(selRobot.status) : "",
+      selRobotHasMode: !!(selRobot && selRobot.mode && selRobot.mode !== "자동"),
+      selRobotModeLabel: selRobot ? tx(selRobot.mode || "") : "",
+      selRobotModeTagStyle: selRobot ? modeTagStyle(selRobot.mode, true) : "",
       selRobotChipStyle: selRobot ? statusChipDot(selRobot.status) : "",
       selRobotBattery: selRobot ? selRobot.battery + "%" : "",
       selBatteryFillStyle: selRobot ? "height:100%; border-radius:3px; width:" + selRobot.battery + "%; background:" + batteryColor(selRobot.battery) + ";" : "",
-      selRobotZone: selRobot ? selRobot.zone : "",
-      selRobotConnText: selRobot && selRobot.status === "오류" ? "연결 끓김" : "연결됨",
+      selRobotZone: selRobot ? tx(selRobot.zone) : "",
+      selRobotConnText: selRobot && selRobot.status === "오류" ? T("연결 끓김", "Disconnected") : T("연결됨", "Connected"),
       selRobotConnIcon: selRobot && selRobot.status === "오류" ? this.iconEl("wifi-off", 15) : this.iconEl("wifi", 15),
       selRobotConnIconStyle: "display:flex; color:" + (selRobot && selRobot.status === "오류" ? t.error : t.success) + ";",
       deselectRobot: () => this.setState({ selectedRobotIdx: null }),
       closeIcon: this.iconEl("x", 14),
 
       selHasDest: !!route,
-      selDestText: route ? route.destText : "",
+      selDestText: route ? tx(route.destText) : "",
       popupRouteIcon: this.iconEl("route", 15),
-      robotPopup: "position:absolute; z-index:19; left:" + popupLeft + "%; top:" + popupTop + "%; width:210px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.3); border:1px solid " + t.border + "; background:" + t.shell + ";",
+      robotPopup: "position:absolute; z-index:19; left:" + popupLeft + "%; top:" + popupTop + "%; width:" + (en ? 232 : 210) + "px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.3); border:1px solid " + t.border + "; background:" + t.shell + ";",
       popupHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:" + (dark ? "#242424" : "#22262b") + "; color:#fff; font-size:13px; font-weight:700;",
       popupHeadRight: "display:flex; align-items:center; gap:8px;",
       popupCloseBtn: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; color:rgba(255,255,255,.7); cursor:pointer;",
       popupBody: "display:flex; flex-direction:column; gap:9px; padding:12px;",
       popupRow: "display:flex; align-items:center; gap:8px;",
-      popupRowLabel: "font-size:12px; color:" + t.textMute + "; flex:none; width:36px;",
+      popupRowLabel: "font-size:12px; color:" + t.textMute + "; flex:none; width:" + (en ? "52px" : "36px") + ";",
       popupRowValue: "font-size:12px; font-weight:600; color:" + t.text + "; flex:none; font-variant-numeric:tabular-nums;",
       popupRowValueEnd: "font-size:12px; font-weight:600; color:" + t.text + "; margin-left:auto;",
       popupIconMute: "display:flex; color:" + t.textFaint + "; flex:none;",
@@ -1687,7 +2462,7 @@ class Component extends DCLogic {
       minimap: "position:absolute; z-index:10; left:14px; bottom:92px; width:130px; height:92px; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
       minimapViewport: "position:absolute; left:14px; top:18px; width:56px; height:44px; border:1.5px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.08)") + "; border-radius:2px;",
 
-      robotPanel: "width:" + (panelOpen ? "320px" : "44px") + "; flex:none; display:flex; flex-direction:column; position:relative; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; transition:width .18s ease;",
+      robotPanel: "width:" + (panelOpen ? (en ? "372px" : "320px") : "44px") + "; flex:none; display:flex; flex-direction:column; position:relative; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; transition:width .18s ease;",
 
       // ---- 패널 접기 ----
       panelOpen: panelOpen,
@@ -1695,18 +2470,46 @@ class Component extends DCLogic {
       panelHeadStyle: "display:flex; align-items:center; gap:8px; justify-content:" + (panelOpen ? "flex-start" : "center") + "; padding:" + (panelOpen ? "14px 16px 10px" : "12px 0 8px") + "; flex:none;",
       panelToggleStyle: "display:flex; align-items:center; justify-content:center; width:26px; height:26px; flex:none;" + (panelOpen ? " margin-left:auto;" : "") + " border-radius:7px; border:1px solid " + t.border + "; background:" + t.shell + "; color:" + t.textMute + "; cursor:pointer; padding:0;",
       panelToggleIcon: this.iconEl(panelOpen ? "chevron-right" : "chevron-left", 15),
-      panelToggleTitle: panelOpen ? "운영 현황 접기" : "운영 현황 펼치기",
+      panelToggleTitle: panelOpen ? T("운영 현황 접기", "Collapse operations") : T("운영 현황 펼치기", "Expand operations"),
       onTogglePanel: () => this.setState({ panelOpen: !panelOpen }),
       panelRail: "display:flex; flex-direction:column; align-items:center; gap:10px; flex:1; padding:6px 0 14px;",
       panelRailLabel: "writing-mode:vertical-rl; font-size:12px; font-weight:700; letter-spacing:.06em; color:" + t.textMute + "; cursor:pointer;",
+      // 접힌 레일 배지는 안 읽은 타임라인 알람만 든다 — 활성 알람 등급 배지는 원복했다(#168, 알람 탭이 정본).
       panelRailHasAlarm: unreadCount > 0,
       panelRailBadge: "display:flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:" + t.error + "; color:#fff; font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; flex:none;",
       panelRailBadgeCount: unreadCount,
       panelRailModeDot: "width:7px; height:7px; border-radius:50%; flex:none; background:" + accent + ";",
-      panelRailModeTitle: isLive ? "실시간" : "되감기 " + clock(playT),
+      panelRailModeTitle: isLive ? T("실시간", "Live") : T("되감기 ", "Rewind ") + clock(playT),
       panelTitleStyle: "font-size:15px; font-weight:700; color:" + t.text + ";",
       liveDotWrap: "display:inline-flex; align-items:center; gap:5px; font-size:11px; color:" + t.textFaint + ";",
       liveDotStyle: "width:6px; height:6px; border-radius:50%; background:" + t.success + ";",
+      // ---- 상시 활성 알람 (B20) — 별도 고정 카드는 원복했다(#168 Master). 알람 탭 「활성」 하위 필터가 정본이다.
+      alarmIsEmpty: activeAlarms.length === 0,
+      txNoAlarms: T("활성 알람 없음 — 이상 없음", "No active alarms — all clear"),
+      alarmEmpty: "display:flex; align-items:center; gap:6px; padding:10px 2px; font-size:11.5px; color:" + t.textMute + ";",
+      alarmEmptyIcon: "display:flex; flex:none; color:" + t.success + ";",
+      alarmRowTop: "display:flex; align-items:center; gap:6px;",
+      alarmRowId: "font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + "; flex:none;",
+      alarmRowElapsed: "margin-left:auto; flex:none; font-size:10.5px; font-variant-numeric:tabular-nums; color:" + t.textFaint + ";",
+      alarmRowMsg: "margin-top:3px; font-size:11.5px; line-height:1.45; color:" + t.textMute + ";",
+      activeAlarmRows: activeAlarms.map(a => ({
+        gradeLabel: gradeLabel(a.grade),
+        robot: a.robot,
+        // recovery 는 행동을 부르는 칸이다 — Manual 만 테두리 알약으로 서고 Auto 는 기다림이라 조용하다.
+        recoveryLabel: a.recovery === "Manual" ? T("현장 Reset 필요", "Manual reset") : a.recovery === "Auto" ? T("자동 복귀 대기", "Auto recovery") : "",
+        message: T(a.msg, a.msgEn),
+        elapsed: T(a.min + "분", a.min + "m"),
+        _gradeChip: gradeChipStyle(a.grade),
+        _recoveryStyle: a.recovery === "Manual"
+          ? "display:inline-flex; align-items:center; height:18px; padding:0 7px; flex:none; border-radius:9px; font-size:10px; font-weight:700; white-space:nowrap; border:1px solid " + t.text + "; color:" + t.text + ";"
+          : "flex:none; font-size:10.5px; color:" + t.textFaint + "; white-space:nowrap;",
+        _rowStyle: "padding:9px 2px 10px; border-bottom:1px solid " + t.borderSoft + "; cursor:pointer;",
+        _onClick: () => {
+          const idx = this.ROBOTS_LIVE.findIndex(r => r.id === a.robot);
+          if (idx >= 0) this.setState({ selectedRobotIdx: idx });
+        },
+      })),
+
       chipRowStyle: "display:flex; gap:6px; padding:0 16px 12px; flex-wrap:wrap; flex:none;",
       feedChips: feedChips,
 
@@ -1716,6 +2519,7 @@ class Component extends DCLogic {
 
       feedScrollStyle: "flex:1; overflow-y:auto; padding:12px 16px;",
       feedIsRoster: feedIsRoster,
+      feedIsActiveAlarms: feedIsActiveAlarms,
       feedIsTimeline: feedIsTimeline,
       feedRowsFiltered: feedRowsFiltered,
       feedItemStyle: "display:flex; gap:10px; cursor:pointer;",
@@ -1733,7 +2537,7 @@ class Component extends DCLogic {
       controlPrimaryLabel: controlPrimaryLabel,
       controlPrimaryClick: controlPrimaryClick,
       controlSecondaryStyle: "flex:none; width:34px; height:34px; display:flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid " + t.border + "; background:transparent; color:" + t.textFaint + "; cursor:pointer;",
-      controlSecondaryTitle: "더 보기",
+      controlSecondaryTitle: T("더 보기", "More"),
       trashIcon: this.iconEl("dots", 16),
       moreItems: moreItems,
       moreOpen: s.moreOpen === true,
@@ -1747,8 +2551,10 @@ class Component extends DCLogic {
       robotsLive: robotsLive,
       rosterRowsFiltered: rosterRowsFiltered,
       robotRowMain: "display:flex; flex-direction:column; gap:1px; flex:1; min-width:0;",
+      robotRowTop: "display:flex; align-items:center; gap:6px; min-width:0;",
       robotRowId: "font-size:13px; font-weight:600; color:" + t.text + ";",
-      robotRowZone: "font-size:11.5px; color:" + t.textFaint + ";",
+      robotRowSub: "display:flex; align-items:center; gap:5px; min-width:0;",
+      robotRowZone: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; color:" + t.textFaint + ";",
       batteryTrackSm: "flex:none; width:44px; height:6px; border-radius:3px; background:" + (dark ? "#333" : "#e5e5e5") + "; overflow:hidden;",
 
       plusIcon: this.iconEl("plus", 16),
@@ -1758,6 +2564,38 @@ class Component extends DCLogic {
       phIconEl: this.iconEl(curIcon, 28),
       phTitle: "font-size:18px; font-weight:600; color:" + t.textMute + "; margin-bottom:8px;",
       phSub: "font-size:13.5px; line-height:1.7; color:" + t.textFaint + "; max-width:360px;",
+
+      ttTheme: T("테마 전환", "Toggle theme"),
+      ttAlerts: T("알림", "Notifications"),
+      ttLang: T("언어", "Language"),
+      ttBack: T("뒤로가기", "Back"),
+      ttForward: T("앞으로가기", "Forward"),
+      ttZoomIn: T("확대", "Zoom in"),
+      ttZoomOut: T("축소", "Zoom out"),
+      ttFit: T("화면 맞춤", "Fit to view"),
+      ttLayers: T("표시 옵션", "Display options"),
+      ttSearch: T("검색", "Search"),
+      txLiveSolution: T("라이브 솔루션", "Live solution"),
+      txLiveSearchPh: T("솔루션 검색…", "Search solutions…"),
+      txNoResults: T("검색 결과가 없습니다.", "No matching solutions."),
+      txRecentAlarms: T("최근 알람", "Recent alarms"),
+      txLayerTitle: T("표시 옵션", "Display options"),
+      txLegend: T("범례", "Legend"),
+      txBattery: T("배터리", "Battery"),
+      txZone: T("구역", "Zone"),
+      txDest: T("목적지", "Dest"),
+      txConn: T("연결", "Link"),
+      txViewDetail: T("상세 보기", "View details"),
+      txHoldingFrames: T("라이브 프레임 보류 중", "Live frames on hold"),
+      txBackToLive: T("라이브 복귀", "Back to live"),
+      txPanelTitle: T("운영 현황", "Operations"),
+      txMoreHint: T("항목 확정 전 · 자리만 예약", "Items TBD · placeholder"),
+      txDenyTitle: T("접근 권한이 없습니다", "You don\u2019t have access"),
+      txDenyBody: T("시뮬레이션은 Developer · Administrator 권한에서만 열립니다.", "Simulation opens for Developer · Administrator roles only."),
+      txPhSub: T("이 화면은 통합 데모에 포함되지 않았습니다. 좌측에서 로봇, 배경, 승격을 선택해 보세요.", "This screen isn\u2019t part of the integrated demo. Try Robots, Backgrounds or Promote in the left nav."),
+      txWs: T("WS 연결됨", "WS connected"),
+      txStatusRobots: T("로봇 12대 온라인 · 2대 충전 중", "12 robots online · 2 charging"),
+      txLatency: T("지연 24ms", "Latency 24ms"),
 
       toggleTheme: () => this.setState(p => ({ dark: !p.dark })),
       langBtn: "display:inline-flex; align-items:center; gap:5px; height:36px; padding:0 10px; border:none; background:transparent; color:" + t.textMute + "; border-radius:8px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:600;",

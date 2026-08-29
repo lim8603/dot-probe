@@ -180,12 +180,49 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `PromotionGateDialog.dc.html` | `PromotionGateDialog.tsx` | `ScheduleOutlined` · `SwapHorizOutlined` · `CheckCircleOutlined` · `CancelOutlined` · `LockOpenOutlined` | 승격 게이트 판정 행(대기 / 교체 / 통과 / 불가 / 잠금해제) |
 | `InstructionStepEditor.dc.html` | `InstructionStepEditor.tsx` | `AttachFileOutlined` · `AddOutlined` · `ArrowUpwardOutlined` · `ArrowDownwardOutlined` · `DeleteOutlineOutlined` | 작업지시 스텝 첨부 · 추가 · 순서 이동 · 삭제 |
 | `OrderSimulation.dc.html` | `OrderSimulationView.tsx` | `HourglassEmptyOutlined` · `DoDisturbOnOutlined` · `EditOutlined` · `DeleteOutlineOutlined` | 발행 저널 행 상태(in-flight / 철회) · 예약 편집 |
-| `AppShell.dc.html` (관제 운영 현황) | `OperationsPanel.tsx` | `AltRouteOutlined` · `ListAltOutlined` · `DoneAllOutlined` · `MoreHorizOutlined` · `ChevronLeftOutlined` / `ChevronRightOutlined` | 운영 현황 탭(임무 / 주문) · 모두 읽음 · 더 보기 · 패널 접기 |
+| `AppShell.dc.html` (관제 운영 현황) | `OperationsPanel.tsx` | `AltRouteOutlined` · `ListAltOutlined` · `DoneAllOutlined` · `MoreHorizOutlined` · `ChevronLeftOutlined` / `ChevronRightOutlined` | 운영 현황 탭(임무 · 주문) · 모두 읽음 · 더 보기 · 패널 접기 |
 
 **왜 이 넷은 아이콘을 쓰는가** — 미니멀리즘 방침(§5)에 동의하되, 위 넷은 **상태 배지
 장식이 아니라 탭·행 식별자**다. 특히 운영 현황 탭은 좁은 패널에서 아이콘이 라벨 폭을
 줄여 준다. 탭 넷 중 **아이콘이 붙는 것은 임무·주문 둘**이고 로봇·알람은 §1 의 사이드바
 글리프(`SmartToy` · `NotificationsOutlined`)를 재사용한다 — 표에 둘만 적힌 이유다.
+
+---
+
+## 10. 소프트웨어 3층 · 원격 조작 (`SwPackageMasterDetail.dc.html`)
+
+ADR-046 이 세운 세 층(패키지 · 릴리즈 · 인스턴스)과 #145 가 확정한 원격 조작이 쓰는
+글리프다. **시안이 임의로 고른 것이 아니라 여기가 SSOT** — 구현은 이 이름으로 배럴에
+넣는다.
+
+| 시안 icon | 쓰이는 곳 | MUI |
+| --- | --- | --- |
+| `layers` | ① 패키지(계열) 탭 · 빈 상태 | `LayersOutlined` |
+| `tag` | ② 릴리즈(버전) 탭 · 빈 상태 · 드릴 버튼 | `LocalOfferOutlined` |
+| `server` | ③ 인스턴스(설치본) 탭 · 빈 상태 · 드릴 버튼 | `DnsOutlined` |
+| `search` | 호스트 검색(브로드캐스트 발견) · 인스턴스 목록 검색 | `SearchOutlined` |
+| `download` | 패키지 설치 (agent 인스턴스에서만) | `DownloadOutlined` |
+| `play` | 기동 | `PlayArrowOutlined` — **채움 예외**(§7 ⓐ) |
+| `stop` | 정지 | `StopOutlined` — **채움 예외**(§7 ⓐ) |
+| `kill` | **강제 종료** (무응답일 때만 열린다) | `PowerSettingsNewOutlined` |
+| `refresh` | **상태 확인** (「알 수 없음」에서 강조, 「연결 끊김」에서도 열어 둔다) | `RefreshOutlined` |
+| `update` | 업데이트 | `SystemUpdateAltOutlined` |
+| `trash` | 설치본 제거 (§2 와 동일 글리프) | `DeleteOutlineOutlined` |
+| `chevron` | 셀렉트 화살표 | `ExpandMoreOutlined` |
+
+**OS 아이콘 3종은 이 표에 넣지 않는다** — Linux · Windows · macOS 는 브랜드 마크라
+MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현도 같은 path 를 쓴다.
+
+⚠ **`play`·`stop` 이 채움인 근거는 §7 ⓐ 가 아니라 「재생 컨트롤 관용구」다** —
+미디어 컨트롤은 선으로 그리면 무엇인지 안 읽힌다. §7 에 세 번째 갈래를 만들지 말고
+이 두 개는 여기 예외로 남긴다(늘어나면 그때 §7 을 넓힌다).
+
+⚠ **`kill` 은 `stop` 과 다른 글리프여야 한다.** 둘이 닮으면 *"거부권을 존중하는 정지"*
+와 *"질의를 건너뛰는 종료"* 가 같은 것으로 읽힌다 — 전원 기호를 쓰는 이유다.
+
+**아직 화면이 없어 등재만 하는 것** — 대상 기계(로봇/설비 결속) 칸은 **글리프 없이 글자로**
+쓴다(시리얼·설비 이름 자체가 식별자라 아이콘이 정보를 더하지 않는다). 로봇/설비 상세의
+「소프트웨어에서 관리」도 **텍스트 링크**다.
 
 ---
 
