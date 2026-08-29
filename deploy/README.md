@@ -94,12 +94,13 @@ drive the binaries directly with `CONDUIT_MQTT_LISTEN` / `CONDUIT_MQTT_ROBOTS`
 (fleet) and `CONDUIT_ROBOT_ID` / `CONDUIT_BROKER_HOST` / `CONDUIT_BROKER_PORT`
 (each `conduit-robot`); broker placement is config-switchable (ADR-053).
 
-> **Windows ephemeral-port note (ADR-057, F1 resolved #173):** every listener
-> this stack binds now sits below the Windows dynamic range (49152–65535) — Fleet
-> gRPC `41061`, order-sim `41071/41081/41091` (the binaries' own defaults) — so
-> neither an outbound source-port steal (`WSAEADDRINUSE 10048`) nor a WinNAT/
-> Hyper-V exclusion (`WSAEACCES 10013`) can break a bind. Fleet WS `8081` and
-> Solution `8080/47420/47421` were already below the range.
+> **Ephemeral-port note (ADR-057, F1 resolved #173):** every listener this stack
+> binds now sits below **every OS's** dynamic range — Linux `32768–60999`,
+> Windows/macOS `49152–65535` — so neither an outbound source-port steal
+> (`WSAEADDRINUSE 10048`) nor a WinNAT/Hyper-V exclusion (`WSAEACCES 10013`) can
+> break a bind. New defaults: Fleet gRPC `21061`, order-sim `21071/21081/21091`,
+> Solution agent `27420` / fleet-signal `27421`, agent discovery `27411` / control
+> `27412`. Fleet WS `8081` and Solution HTTP `8080` were already below the range.
 
 ## Applying the Solution schema
 
@@ -253,7 +254,7 @@ reconnection testable at all (ADR-033).
 ```bash
 ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
 JWT_SECRET=<same as Solution/Fleet> \
-FLEET_GRPC_URL=http://127.0.0.1:41061 \
+FLEET_GRPC_URL=http://127.0.0.1:21061 \
 ORDER_SIM_RATE=1 \
 cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin order-sim-serve
 ```
@@ -262,9 +263,9 @@ cargo run -p probe-order-sim-server --features serve,insecure-plaintext --bin or
 `ORDER_SIM_SCHEDULE`/`ORDER_SIM_RATE`/`ORDER_SIM_SEED`/`ORDER_SIM_CANCEL_RATE`
 는 **미소속 폴백**이다 — Solution 없이 단독 데모를 돌릴 때만 쓰인다. 정식
 경로는: 주문 시뮬 뷰(또는 `/simulation-jobs` API)에서 예약을 편집하면 저장이
-`SyncSimulation`(gRPC, `ORDER_SIM_GRPC_ADDR` 기본 `0.0.0.0:41081`)으로 밀려
+`SyncSimulation`(gRPC, `ORDER_SIM_GRPC_ADDR` 기본 `0.0.0.0:21081`)으로 밀려
 **재시작 없이 다음 발행 판정부터** 선다. Solution 쪽은 `ORDER_SIM_GRPC_URL`
-(예: `http://127.0.0.1:41081`)로 시뮬레이터를 가리키고, push 는
+(예: `http://127.0.0.1:21081`)로 시뮬레이터를 가리키고, push 는
 `Running(Simulation)` 솔루션에만 간다(B33). `ORDER_SIM_SCHEDULE` 을 아예 빼면
 빈 채로 떠서 배너가 `waiting for SyncSimulation` 을 말한다. 재시도는
 `POST /solutions/{id}/sync-simulation`, 발행 저널과 `/state` 에는 시나리오
@@ -302,7 +303,7 @@ To watch it arrive, publish by hand and read the dispatch:
 ```bash
 grpcurl -plaintext -d '{"source_zone_id":"N-WH-N","dest_zone_id":"N-SHIP",
   "payload_type":"pallet","extra_json":"{\"lift\":{\"height_mm\":350}}"}' \
-  127.0.0.1:41061 probe.order.OrderService/SubmitOrder
+  127.0.0.1:21061 probe.order.OrderService/SubmitOrder
 ```
 
 Malformed JSON, or a top-level value that is not an object, comes back as
@@ -318,11 +319,11 @@ a real AGV will once 발행 모드 B/C bring pickup/drop-off actions.
 
 Slice ① built the publish path; nothing could *look* at the simulator. Its
 reservations, its publications and the 대조 counters lived in this process's
-memory and its stdout. `ORDER_SIM_HTTP_ADDR` (default `0.0.0.0:41071`) now
+memory and its stdout. `ORDER_SIM_HTTP_ADDR` (default `0.0.0.0:21071`) now
 serves them:
 
 ```bash
-curl -H "Authorization: Bearer <access token>" http://127.0.0.1:41071/state
+curl -H "Authorization: Bearer <access token>" http://127.0.0.1:21071/state
 ```
 
 The console reaches this **directly** (`ORDER_SIM_URL`), the same way it reaches
@@ -467,7 +468,7 @@ cargo run -p probe-fleet-server --features serve --bin fleet-serve
 PROBE_TLS_CERT=deploy/certs/server.crt PROBE_TLS_KEY=deploy/certs/server.key \
 PROBE_TLS_CA=deploy/certs/ca.crt \
 PROBE_TLS_CLIENT_CERT=deploy/certs/client.crt PROBE_TLS_CLIENT_KEY=deploy/certs/client.key \
-FLEET_GRPC_URL=https://127.0.0.1:41061 \
+FLEET_GRPC_URL=https://127.0.0.1:21061 \
 cargo run -p probe-solution-server --bin solution-serve
 ```
 
@@ -483,7 +484,7 @@ cargo run -p probe-solution-server --bin solution-serve
 cd client
 VITE_API_PROXY_TARGET=https://localhost:8080 \
 VITE_FLEET_WS_URL=wss://127.0.0.1:8081/ws \
-VITE_ORDER_SIM_URL=https://127.0.0.1:41071 \
+VITE_ORDER_SIM_URL=https://127.0.0.1:21071 \
 NODE_EXTRA_CA_CERTS=<리포 절대경로>/deploy/certs/ca.crt \
 npm run dev
 ```

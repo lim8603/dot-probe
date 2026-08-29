@@ -3,9 +3,9 @@
 # Launches the three shipping server processes against the compose data tier so
 # an order goes out and comes back in one real system:
 #
-#   Solution  (solution-serve)   HTTP 8080  · agent 47420 · fleet-signal 47421
-#   Fleet     (fleet-serve)      gRPC 41061 · WebSocket 8081
-#   order-sim (order-sim-serve)  HTTP 41071 · gRPC 41081  · peer 41091
+#   Solution  (solution-serve)   HTTP 8080  · agent 27420 · fleet-signal 27421
+#   Fleet     (fleet-serve)      gRPC 21061 · WebSocket 8081
+#   order-sim (order-sim-serve)  HTTP 21071 · gRPC 21081  · peer 21091
 #
 # The round-trip proven here: order-sim publishes over **mTLS** to the Fleet's
 # OrderService (client certificate required), the Fleet admits, mints missions,
@@ -32,12 +32,12 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
 #
 # NOTE on ports (ADR-057, F1 resolved #173): every listener this stack binds now
-# sits below the Windows dynamic/ephemeral range (49152-65535) — Fleet gRPC 41061,
-# order-sim 41071/41081/41091 — so an outbound source-port steal (WSAEADDRINUSE
-# 10048) or a WinNAT/Hyper-V exclusion (WSAEACCES 10013) can never break a bind.
-# These are the binaries' own defaults now, so this script no longer overrides the
-# order-sim ports. Fleet WS 8081 and Solution 8080/47420/47421 were already below
-# the range.
+# sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
+# 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
+# / fleet-signal 27421 — so an outbound source-port steal (WSAEADDRINUSE 10048) or
+# a WinNAT/Hyper-V exclusion (WSAEACCES 10013) can never break a bind. These are the
+# binaries' own defaults now, so this script no longer overrides the order-sim
+# ports. Fleet WS 8081 and Solution HTTP 8080 were already below the range.
 
 [CmdletBinding()]
 param(
@@ -225,11 +225,11 @@ if ($Conduit) {
     if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
     Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
 } else {
-    # order-sim binds its own defaults (41071/41081/41091, all below the ephemeral
+    # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
     # range — ADR-057), so no port overrides are needed here.
     $osimEnv = @{
         JWT_SECRET         = $jwt
-        FLEET_GRPC_URL     = "$scheme`://127.0.0.1:41061"
+        FLEET_GRPC_URL     = "$scheme`://127.0.0.1:21061"
         ORDER_SIM_SCHEDULE = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
         ORDER_SIM_RATE     = "$Rate"
         ORDER_SIM_SEED     = $Seed
@@ -243,7 +243,7 @@ $ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
 Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · conduit MQTT robot'})"
 Write-Host "  Solution  $scheme`://127.0.0.1:8080"
-Write-Host "  Fleet     $scheme`://127.0.0.1:41061 (gRPC) · $ws`://127.0.0.1:8081/ws"
+Write-Host "  Fleet     $scheme`://127.0.0.1:21061 (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
     Write-Host "  conduit-robot $conduitRobotId → broker 127.0.0.1:1883 (fleet-embedded)"
     Write-Host ""
@@ -255,7 +255,7 @@ if ($Conduit) {
         Write-Host "  cd client; npm run dev   # log in admin/admin, open the fleet monitor"
     }
 } else {
-    Write-Host "  order-sim $scheme`://127.0.0.1:41071/state"
+    Write-Host "  order-sim $scheme`://127.0.0.1:21071/state"
     Write-Host ""
     Write-Host "watch the round-trip (order lifecycle events on the Fleet stream):"
     Write-Host "  docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 |" -NoNewline
