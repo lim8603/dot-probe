@@ -152,6 +152,11 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   (목킹 제거·`Running(Simulation)` 솔루션에 예약 생성→실 push→order-sim `/state`=sync 관통, `E2E_ORDER_SIM_LIVE=1`
   게이트). **verify-by-running**: 실 스택에서 예약 생성 2초 만에 order-sim `config_source` file→sync·solution_id
   일치·시드 예약 적재 = **실 스택 최초 push 실증**. Master 스티어 = 최종 E2E. 상세 = [deploy/README](../../../deploy/README.md#solution-driven-scenario-syncsimulation-task-067-adr-043).
-- **경화** — F1 포트 이전 결정 · F2 agent/signal mTLS · 브로커 인증/ACL(로봇별 토픽 격리, ADR-053 후속).
+- **경화** — ~~F1 포트 이전~~ **Done (#173, ADR-057)** · ~~F2 agent/signal mTLS~~ **Done (#173)** ·
+  ~~브로커 인증/ACL(로봇별 토픽 격리)~~ **결정된 보류 (#173, Master 확인)** — 내장 rumqttd 0.20 실사 결과
+  접속 인증만 있고 **토픽 레벨 ACL·인증서 CN 결속 훅이 없다.** MVP·현 프로덕션 보안 = **mTLS 접속 + 관제별
+  브로커 스코프**(inter-fleet 격리는 브로커 인스턴스 경계로 구조에서 확보 — ADR-053 근거 보강). intra-fleet
+  로봇 대 로봇 격리는 **RSK-015 로 수용**하고, 필요해질 때 경로 = ADR-058 로봇별 신원 + 내장 rumqttd 인가
+  훅(외부 브로커 교체 아님). VDA5050 도 인가를 브로커에 위임하므로 동일 벽.
 - **콘솔 합류** — vite dev(사설 CA 신뢰) 또는 정적 산출물로 브라우저까지 왕복(B10 배포 형상).
 - **conduit-robot 오케스트레이션** — `run-local-stack.ps1` 에 conduit 모드 추가 또는 별도 스크립트(현재는 수동 env 기동, deploy/README 문서화 대상).
