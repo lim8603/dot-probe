@@ -132,7 +132,8 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   verify-by-running: `-Conduit` = navigate 디스패치 MQTT 왕복 · `-Alarm` = E-stop 알람이 Fleet `alarms[]`
   까지(origin Robot·E-stop 로봇은 배정 제외라 디스패치 없음 = 정상). README·주석 동반. **이 슬라이스가 F1 을
   드러내 ADR-057 전역 포트 이전을 낳았다**(위 §발견 F1).
-- **mTLS 로 conduit 로봇**(현재 실증은 plaintext) · **콘솔 정적 산출물/사설 CA 신뢰**(지금은 vite dev).
+- ~~**mTLS 로 conduit 로봇**~~ **Done (#173)** — conduit 크레이트는 `connect_mtls`/`serve_mtls` + tracer(성공·익명거부, #163)를 이미 가졌고, gap 은 **실 경로 배선**이었다. fleet 임베디드 브로커가 `PROBE_TLS_*` 있으면 `rumqttd::TlsConfig::Rustls`(capath=client CA=클라 인증서 요구)로 뜨고 · `wire_conduit_robots` 가 fleet 자체 어댑터를 `connect_mtls`(client_material) 로 · `conduit-robot` bin 이 `serve_mtls`(probe-tls 정규 dep 추가, 라이브러리는 여전히 rustls 타입만) · `run-local-stack -Conduit` 가 **mTLS 기본**(`-Plaintext` 는 cert-free). **verify-by-running 양쪽**: `-Conduit` = 브로커 `[mTLS]`·robot "mTLS to broker"·디스패치 관통(fleet.err 0) · `-Conduit -Plaintext` = 평문·디스패치 관통. 상세 = [ADR-053](../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md).
+- **콘솔 정적 산출물/사설 CA 신뢰**(지금은 vite dev).
 
 ## 잔여 / 다음
 
