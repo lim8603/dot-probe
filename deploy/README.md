@@ -495,6 +495,23 @@ cargo run -p probe-solution-server --bin solution-serve
 `JWT_SECRET` 은 **32바이트 이상**이어야 한다(짧으면 기동 거부). 기동 배너가
 실제 스킴을 말한다 — `fleet gRPC on https://… | WebSocket on wss://…`.
 
+### 서비스 표면 mTLS — agent · fleet-signal (F2, TASK-067)
+
+Solution 은 세 표면을 연다: 브라우저가 붙는 **HTTP API**(8080, bearer 인증)와,
+서비스가 붙는 **agent-reporting**(27420)·**fleet-signal**(27421)이다. 셋은 같은
+서버 인증서·키를 쓰지만, 뒤 둘은 **클라이언트 인증서를 강제**해야 한다(호스트
+상태를 원장에 쓰고 릴리즈를 내려받는 표면이라). 전역 `PROBE_TLS_CLIENT_CA` 하나로
+켜면 HTTP API 까지 mTLS 가 되어 브라우저가 깨지므로, 서비스 표면만 **전용 CA**로
+강제한다:
+
+```bash
+PROBE_TLS_AGENT_CLIENT_CA=deploy/certs/ca.crt   # agent(27420)·fleet-signal(27421) 만 클라 인증서 요구
+```
+
+설정하지 않으면 그 표면은 서버 TLS 로만 떠 기동 시 경고를 낸다("anything that
+trusts our CA could write host state into the ledger"). `run-local-stack.ps1` 은
+mTLS 기동(비-`-Plaintext`)에서 이 값을 자동으로 넣는다.
+
 ### 웹 클라이언트도 함께 옮겨야 한다 (#130)
 
 서버만 TLS 로 올리면 콘솔은 **평문 주소를 계속 두드린다**. 개발 서버(vite)는

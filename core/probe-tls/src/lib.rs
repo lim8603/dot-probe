@@ -41,7 +41,7 @@ mod material;
 pub use expiry::{WARN_WITHIN_DAYS, days_until_expiry};
 pub use listener::{PeerAddr, TlsListener};
 pub use material::{
-    ClientTlsMaterial, ENV_CA, ENV_CERT, ENV_CLIENT_CA, ENV_CLIENT_CERT, ENV_CLIENT_KEY, ENV_KEY,
-    ServerTlsMaterial, ServerTransport, client_material, rustls_client_config,
-    rustls_server_config, server_transport,
+    ClientTlsMaterial, ENV_AGENT_CLIENT_CA, ENV_CA, ENV_CERT, ENV_CLIENT_CA, ENV_CLIENT_CERT,
+    ENV_CLIENT_KEY, ENV_KEY, ServerTlsMaterial, ServerTransport, client_material,
+    rustls_client_config, rustls_server_config, server_transport, server_transport_with_client_ca,
 };

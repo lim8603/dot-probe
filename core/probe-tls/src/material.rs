@@ -15,6 +15,11 @@ pub const ENV_KEY: &str = "PROBE_TLS_KEY";
 /// **있으면 mTLS**: 접속하는 클라이언트의 인증서를 이 CA 로 검증하고, 인증서가
 /// 없는 연결은 거절한다. 없으면 클라이언트 인증을 요구하지 않는다.
 pub const ENV_CLIENT_CA: &str = "PROBE_TLS_CLIENT_CA";
+/// 서비스 간 표면(agent·fleet-signal)의 **전용** 클라이언트 CA (F2). 브라우저가
+/// 붙는 HTTP API 와 같은 서버 인증서·키를 쓰지만 client-CA 는 이 env 로 따로 받아,
+/// bearer 인증인 HTTP API 를 mTLS 로 끌어들이지 않고 서비스 표면만 클라 인증서를
+/// 강제한다. [`server_transport_with_client_ca`] 로 소비한다.
+pub const ENV_AGENT_CLIENT_CA: &str = "PROBE_TLS_AGENT_CLIENT_CA";
 
 /// 이 프로세스가 **클라이언트로서** 상대 서버를 검증할 CA.
 pub const ENV_CA: &str = "PROBE_TLS_CA";
@@ -112,10 +117,24 @@ fn env_path(var: &str) -> Option<PathBuf> {
 /// - 둘 다 없고 `insecure-plaintext` feature 가 꺼진 경우 — ADR-029 가
 ///   `JWT_SECRET` 부재에 대해 정한 것과 같은 규율(검증할 수 없으면 기동하지 않는다).
 pub fn server_transport() -> anyhow::Result<ServerTransport> {
+    server_transport_with_client_ca(ENV_CLIENT_CA)
+}
+
+/// [`server_transport`] 와 같되, 클라이언트 CA 를 기본 [`ENV_CLIENT_CA`] 가 아니라
+/// `client_ca_env` 가 가리키는 env 에서 읽는다.
+///
+/// 서버 인증서·키는 여전히 [`ENV_CERT`]/[`ENV_KEY`] 공용이다 — 한 프로세스의 여러
+/// 표면이 같은 신원을 제시하되 **클라이언트 검증 정책만 표면별로** 가르기 위해서다.
+/// 서비스 간 표면(agent·fleet-signal)은 [`ENV_AGENT_CLIENT_CA`] 를 넘겨 클라 인증서를
+/// 강제하고, bearer 인증인 HTTP API 는 기본 env 를 그대로 써서 영향을 받지 않는다 (F2).
+///
+/// # Errors
+/// [`server_transport`] 와 동일.
+pub fn server_transport_with_client_ca(client_ca_env: &str) -> anyhow::Result<ServerTransport> {
     match (env_path(ENV_CERT), env_path(ENV_KEY)) {
         (Some(cert), Some(key)) => {
-            let client_ca = env_path(ENV_CLIENT_CA)
-                .map(|p| read_pem(ENV_CLIENT_CA, &p))
+            let client_ca = env_path(client_ca_env)
+                .map(|p| read_pem(client_ca_env, &p))
                 .transpose()?;
             let material = ServerTlsMaterial {
                 cert_pem: read_pem(ENV_CERT, &cert)?,
@@ -125,6 +144,7 @@ pub fn server_transport() -> anyhow::Result<ServerTransport> {
             tracing::info!(
                 mutual = material.client_ca_pem.is_some(),
                 cert = %cert.display(),
+                client_ca_env,
                 "TLS enabled"
             );
             // 인증서를 적재하는 자리가 만료를 볼 수 있는 유일한 자리다 (B31 ⓐ).

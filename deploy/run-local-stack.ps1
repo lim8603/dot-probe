@@ -185,6 +185,13 @@ if (-not $Conduit) {
     $solEnv["ORDER_SIM_GRPC_URL"] = "$scheme`://127.0.0.1:21081"
     $solEnv += $tlsClient
 }
+if (-not $Plaintext) {
+    # F2 mTLS hardening: the agent-reporting (27420) and fleet-signal (27421)
+    # service surfaces require client certs via their own CA, without pulling the
+    # browser-facing HTTP API (8080, bearer auth) into mTLS. Peers on those
+    # surfaces (host agents, the Fleet) must present a client cert signed by this CA.
+    $solEnv["PROBE_TLS_AGENT_CLIENT_CA"] = "$certs\ca.crt"
+}
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------

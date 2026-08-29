@@ -160,7 +160,10 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("SOLUTION_AGENT_GRPC_ADDR `{addr}`"))?;
 
-    let transport = probe_tls::server_transport()?;
+    // Dedicated client CA (F2): this service surface requires client certs when
+    // PROBE_TLS_AGENT_CLIENT_CA is set, without pulling the browser-facing HTTP
+    // API (same server cert/key, bearer auth) into mTLS.
+    let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
     let mut builder = tonic::transport::Server::builder();
     if let probe_tls::ServerTransport::Tls(material) = &transport {
         let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
@@ -172,7 +175,7 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
                 "the agent surface is served over TLS without {} — anything that trusts our CA \
                  could write host state into the ledger and download release artifacts. Set it \
                  to require client certificates.",
-                probe_tls::ENV_CLIENT_CA
+                probe_tls::ENV_AGENT_CLIENT_CA
             );
         }
         builder = builder.tls_config(tls)?;
@@ -217,7 +220,9 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("SOLUTION_FLEET_GRPC_ADDR `{addr}`"))?;
 
-    let transport = probe_tls::server_transport()?;
+    // Dedicated client CA (F2) — same as the agent surface: require client certs
+    // via PROBE_TLS_AGENT_CLIENT_CA without forcing mTLS on the HTTP API.
+    let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
     let mut builder = tonic::transport::Server::builder();
     if let probe_tls::ServerTransport::Tls(material) = &transport {
         let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
@@ -229,7 +234,7 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
                 "the fleet-signal surface is served over TLS without {} — anything that trusts \
                  our CA could record update-ready signals in the ledger. Set it to require \
                  client certificates.",
-                probe_tls::ENV_CLIENT_CA
+                probe_tls::ENV_AGENT_CLIENT_CA
             );
         }
         builder = builder.tls_config(tls)?;
