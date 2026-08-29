@@ -73,10 +73,15 @@ OTA 키/JWT(gitignored `storages/local-stack/`) → Solution→Fleet→order-sim
   Solution agent **27420**·fleet-signal **27421** · agent discovery **27411**·control **27412**(바이너리 상수 자체 ·
   env 오버라이드 아님). WS 8081·Solution HTTP 8080 은 이미 범위 밖. 실 스택 4건 verify-by-running 관통(conduit
   디스패치·conduit 알람·기본 주문 왕복 MissionCompleted·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057_Service_Ports_Below_Ephemeral_Range.md).
-- **F2 — agent/fleet-signal 표면 mTLS 미강제**: Solution 의 agent 표면(47420)·fleet-signal 표면
-  (47421)이 `PROBE_TLS_CLIENT_CA` 없이 TLS 로만 떠 `mutual=false` 경고("our CA 를 믿는 무엇이든
-  호스트 상태를 원장에 쓰거나 릴리즈를 내려받을 수 있다"). 프로덕션은 클라 인증서 요구가 맞다 —
-  슬라이스 A 범위 밖(경화 후속).
+- **F2 — agent/fleet-signal 표면 mTLS 강제** — **Done (#173).** 실사가 함정을 드러냈다: Solution 의 세 표면
+  (HTTP API 8080·agent 27420·fleet-signal 27421)이 **같은 전역 `server_transport()`=`PROBE_TLS_CLIENT_CA`** 를
+  읽어, 전역으로 켜면 **브라우저 bearer API(8080)까지 mTLS** 가 되어 콘솔이 깨진다. **Master 결정 = 전용 env
+  신설**: `probe_tls::ENV_AGENT_CLIENT_CA`(`PROBE_TLS_AGENT_CLIENT_CA`) + `server_transport_with_client_ca(env)`
+  변형(서버 cert/key 는 공용, client-CA 만 표면별). agent·fleet-signal 이 그 변형을 써 전용 CA 로 클라 인증서를
+  강제하고, HTTP API 는 전역 env(미설정)라 bearer 유지. `run-local-stack` 이 mTLS 모드에서 자동 주입. **verify-by-running**:
+  기동 배너 = agent/signal `mutual=true`(client_ca_env=AGENT)·HTTP API `mutual=false`(CLIENT_CA). 런타임(openssl):
+  27420 에 **인증서 없이 = `tlsv13 alert certificate required` 거절** · 인증서 제시 = 핸드셰이크 성공 · 8080 certless 수용.
+  probe-tls 테스트 통과·clippy/fmt 0. 상세 = [ADR-041](../../03_design_artifacts/adrs/ADR-041_Transport_Security.md).
 
 ## 슬라이스 B — conduit MQTT 로봇 실배선 + 브로커 배치 (Master 결정, #164)
 
