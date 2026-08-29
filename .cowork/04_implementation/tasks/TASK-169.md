@@ -11,7 +11,7 @@
 | 관련 Milestone | MS-005 (Fleet) · MS-007 (화면) |
 | 관련 Intent | INT-003 · INT-005 |
 | 담당 | Forge + Lux |
-| 상태 | **Planned — #150 신설** |
+| 상태 | **Blocked — 재논의 대기 (Master #176)** — ADR-035 자체가 의심스럽다. 착수는 ADR-035 재검토가 선행. |
 | 의존 | TASK-166 ①②③ (축 분리 · 허용 한 줄) |
 | 승격 | 이월 **B26** → 이 Task |
 | 근거 문서 | **ADR-035**(Accepted) · ADR-034(`CancelKind`) · TASK-166 §15-7·15-8 |
