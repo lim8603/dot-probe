@@ -62,6 +62,70 @@ impl IoSignalValue {
         }
     }
 
+    /// Extract the `u16` value, panicking if the variant does not match.
+    ///
+    /// See [`as_bool`](Self::as_bool) for the checked-kind contract; use
+    /// [`try_as_u16`](Self::try_as_u16) for the fallible path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the variant is not [`IoSignalValue::U16`].
+    #[must_use]
+    pub fn as_u16(&self) -> u16 {
+        match self {
+            Self::U16(v) => *v,
+            other => panic!("expected U16, got {}", other.kind_name()),
+        }
+    }
+
+    /// Extract the `u32` value, panicking if the variant does not match.
+    ///
+    /// See [`as_bool`](Self::as_bool) for the checked-kind contract; use
+    /// [`try_as_u32`](Self::try_as_u32) for the fallible path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the variant is not [`IoSignalValue::U32`].
+    #[must_use]
+    pub fn as_u32(&self) -> u32 {
+        match self {
+            Self::U32(v) => *v,
+            other => panic!("expected U32, got {}", other.kind_name()),
+        }
+    }
+
+    /// Extract the `i32` value, panicking if the variant does not match.
+    ///
+    /// See [`as_bool`](Self::as_bool) for the checked-kind contract; use
+    /// [`try_as_i32`](Self::try_as_i32) for the fallible path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the variant is not [`IoSignalValue::I32`].
+    #[must_use]
+    pub fn as_i32(&self) -> i32 {
+        match self {
+            Self::I32(v) => *v,
+            other => panic!("expected I32, got {}", other.kind_name()),
+        }
+    }
+
+    /// Extract the `f32` value, panicking if the variant does not match.
+    ///
+    /// See [`as_bool`](Self::as_bool) for the checked-kind contract; use
+    /// [`try_as_f32`](Self::try_as_f32) for the fallible path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the variant is not [`IoSignalValue::F32`].
+    #[must_use]
+    pub fn as_f32(&self) -> f32 {
+        match self {
+            Self::F32(v) => *v,
+            other => panic!("expected F32, got {}", other.kind_name()),
+        }
+    }
+
     /// Fallible boolean accessor.
     #[must_use]
     pub fn try_as_bool(&self) -> Option<bool> {

@@ -71,6 +71,20 @@ mod tests {
         let _ = IoSignalValue::U16(0).as_bool();
     }
 
+    #[test]
+    fn signal_value_as_numeric_accessors_return_inner() {
+        assert_eq!(IoSignalValue::U16(42).as_u16(), 42);
+        assert_eq!(IoSignalValue::U32(1_000).as_u32(), 1_000);
+        assert_eq!(IoSignalValue::I32(-7).as_i32(), -7);
+        assert_eq!(IoSignalValue::F32(1.5).as_f32(), 1.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "expected U16")]
+    fn signal_value_as_u16_panics_on_wrong_variant() {
+        let _ = IoSignalValue::Bool(true).as_u16();
+    }
+
     // ── IoMap ─────────────────────────────────────────────────────────
 
     #[test]
