@@ -46,7 +46,7 @@
 **Build Phase — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전 종결 (#173, ADR-057).**
 `run-local-stack.ps1 -Conduit/-Alarm` 이 슬라이스 B/C 실 스택을 재현 가능하게 굳혔고, 그 실기동이 F1 을 fleet
 자체 포트까지 확대 실측(51061 이 WinNAT excluded 범위에 걸려 `WSAEACCES` 크래시)해 Master 가 F1 전역 이전을
-결정 → Fleet 41061·order-sim 41071/81/91 로 이전(ADR-057). 실 스택 4건 verify-by-running 관통·크레이트 테스트 0 fail.
+결정(+"Linux 도 포함") → 전 리스너를 32768 밑으로: Fleet 21061·order-sim 21071/81/91·agent/solution 27xxx(ADR-057). 실 스택 4건 verify-by-running 관통·크레이트 테스트 0 fail.
 ⚠ 미커밋(코드 3그룹)·CI 차단 중 push 유보. 〔직전〕
 **Build Phase — TASK-172 완주: 운영현황 하루 이력의 보존 축이 화면까지 닿았다 (#170).**
 #170 이 세 슬라이스로 닫았다 — **S3** 프루닝을 이벤트 결속에서 **실 벽시계·유휴 안전**으로 정착(+ mcap↔ops 두 축
@@ -63,7 +63,7 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 - **#173 (2026-08-29) — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전(ADR-057).** Master: "TASK-067부터" → 슬라이스 선택 "오케스트레이션 스크립트".
   `run-local-stack.ps1` 에 `-Conduit`(order-sim 대신 임베디드 브로커+`conduit-robot`·stub 0·DEMO_PATROL·plaintext 함의)·`-Alarm`(래치 E-stop) 추가.
   **verify-by-running 이 F1 을 fleet 자체 포트까지 확대 실측** — fleet gRPC `51061` 이 WinNAT excluded 범위(50997–51096)에 걸려 `WSAEACCES(10013)` 크래시.
-  **Master 결정 = F1 전역 이전 착수 → ADR-057**: Fleet `51061→41061`·order-sim `51071/81/91→41071/81/91`(바이너리 기본값). 실사 grep 전수 치환(agent `#[cfg(test)]` 51091 은 대상 밖).
+  **Master 결정 = F1 전역 이전 착수 → ADR-057**: Fleet `51061→21061`·order-sim `51071/81/91→21071/81/91`·agent/solution `47xxx→27xxx`(바이너리 기본값, 전 OS 32768 밑). 실사 grep 전수 치환(agent `#[cfg(test)]` 51091 은 대상 밖).
   **실 스택 4건 관통**: 세 모드 크래시 소멸 · conduit navigate 디스패치 MQTT 왕복(슬B) · E-stop 알람 Fleet `alarms[]`(슬C·origin Robot) · 기본 주문 왕복 OrderCompleted. 크레이트 테스트 0 fail.
   ⚠ 미커밋(코드 3그룹) — CI 차단 중이라 push 유보(리셋 후 첫 푸시 마커 없이).
 - **#171 (2026-08-23) — 리스크 청산: RSK-011 · RSK-014 둘 다 Closed.** Master 지시.

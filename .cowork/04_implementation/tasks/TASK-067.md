@@ -29,9 +29,11 @@ de-risk 한다. B(conduit MQTT 로봇)는 후속.
 
 | 프로세스 | 바이너리 | 빌드 | 포트 | 필수 env |
 |---|---|---|---|---|
-| Solution | `solution-serve` | default (no `insecure-plaintext`) | HTTP `8080` · agent `47420` · fleet-signal `47421` | `DATABASE_URL` · `OTA_PUBLIC_KEY`(64hex Ed25519) · `JWT_SECRET`(≥32B) · `PROBE_TLS_CERT/KEY` |
-| Fleet | `fleet-serve` | `--features serve` | gRPC `51061` · WS `8081` | `JWT_SECRET` · `WORLD_IR_PATH` · `PROBE_TLS_CERT/KEY` · `PROBE_TLS_CLIENT_CA`(→mTLS) · `REDIS_URL`(opt) |
-| order-sim | `order-sim-serve` | `--features serve` | HTTP `41071` · gRPC `41081` · peer `41091` | `JWT_SECRET` · `FLEET_GRPC_URL`(https) · `PROBE_TLS_CERT/KEY` · `PROBE_TLS_CA` · `PROBE_TLS_CLIENT_CERT/KEY` · `ORDER_SIM_SCHEDULE`(fallback drive) |
+| Solution | `solution-serve` | default (no `insecure-plaintext`) | HTTP `8080` · agent `27420` · fleet-signal `27421` | `DATABASE_URL` · `OTA_PUBLIC_KEY`(64hex Ed25519) · `JWT_SECRET`(≥32B) · `PROBE_TLS_CERT/KEY` |
+| Fleet | `fleet-serve` | `--features serve` | gRPC `21061` · WS `8081` | `JWT_SECRET` · `WORLD_IR_PATH` · `PROBE_TLS_CERT/KEY` · `PROBE_TLS_CLIENT_CA`(→mTLS) · `REDIS_URL`(opt) |
+| order-sim | `order-sim-serve` | `--features serve` | HTTP `21071` · gRPC `21081` · peer `21091` | `JWT_SECRET` · `FLEET_GRPC_URL`(https) · `PROBE_TLS_CERT/KEY` · `PROBE_TLS_CA` · `PROBE_TLS_CLIENT_CERT/KEY` · `ORDER_SIM_SCHEDULE`(fallback drive) |
+
+> 포트는 **ADR-057(#173)** 로 전 OS 동적 범위(≥32768) 밖으로 내렸다 — 위 표는 그 새 기본값이다(옛값 51061·51071/81/91·47420/47421).
 
 - **TLS 게이팅** = `insecure-plaintext` feature **부재**. 빌드에서 빼고 `PROBE_TLS_*` 제공 → 실 mTLS
   (런타임 스위치 아님, ADR-041). 로컬 평문은 `insecure-plaintext` feature.
@@ -65,10 +67,12 @@ OTA 키/JWT(gitignored `storages/local-stack/`) → Solution→Fleet→order-sim
   와 Fleet `51061` 이 Windows 동적/ephemeral 범위(49152–65535) 안이라, 아웃바운드가 그 포트를 source 로
   훔치면 bind 가 `WSAEADDRINUSE(10048)` 로 실패한다(#164 51071 실발생). **#173 이 두 번째 갈래를 실측**:
   WinNAT/Hyper-V 동적 예약(`netsh ... excludedportrange` = 50997–51096)이 51061 을 덮어 fleet-serve 가
-  gRPC bind 에서 **`WSAEACCES(10013)`** 로 기동 즉시 크래시. **Master 결정 = 전역 이전 착수.** 새 기본값 =
-  Fleet gRPC **41061** · order-sim **41071/41081/41091**(바이너리 상수 자체 · env 오버라이드 아님). WS 8081·
-  Solution 8080/47420/47421 은 이미 범위 밖. 실 스택 4건 verify-by-running 관통(conduit 디스패치·conduit
-  알람·기본 주문 왕복·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057_Service_Ports_Below_Ephemeral_Range.md).
+  gRPC bind 에서 **`WSAEACCES(10013)`** 로 기동 즉시 크래시. **Master 결정 = 전역 이전 착수(+"Linux 도 포함").**
+  동적 범위 하한이 OS 마다 달라(Windows/macOS 49152·**Linux 32768**) 세 OS 다 벗어나려면 32768 밑 — 처음 41xxx
+  로 잡았다가 **21xxx/27xxx** 로 재하향. 새 기본값 = Fleet gRPC **21061** · order-sim **21071/21081/21091** ·
+  Solution agent **27420**·fleet-signal **27421** · agent discovery **27411**·control **27412**(바이너리 상수 자체 ·
+  env 오버라이드 아님). WS 8081·Solution HTTP 8080 은 이미 범위 밖. 실 스택 4건 verify-by-running 관통(conduit
+  디스패치·conduit 알람·기본 주문 왕복 MissionCompleted·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057_Service_Ports_Below_Ephemeral_Range.md).
 - **F2 — agent/fleet-signal 표면 mTLS 미강제**: Solution 의 agent 표면(47420)·fleet-signal 표면
   (47421)이 `PROBE_TLS_CLIENT_CA` 없이 TLS 로만 떠 `mutual=false` 경고("our CA 를 믿는 무엇이든
   호스트 상태를 원장에 쓰거나 릴리즈를 내려받을 수 있다"). 프로덕션은 클라 인증서 요구가 맞다 —
