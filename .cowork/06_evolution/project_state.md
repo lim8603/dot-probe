@@ -197,15 +197,15 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 세션 = TASK-060 Q2 프론트 폼 구현 (Master #176 지시).**
-〔✅ 완료 — 시안 폴더 분리 (#177, 커밋 `150e3c93`)〕 UI 시안 `*.dc.html` 34개 + `support.js` + 창구 3종
-(design-context·design-protocol·icon-map)을 저장소 루트 **`design/`** 로 이전했다(cowork 설계 코퍼스와 분리).
-레거시 DesignSync 브리프 11개(`design_brief_*`)는 **`design_briefs_retired.md` 한 파일로 병합·은퇴**했고(#176
-design-context §🎨 로 대체), ADR-028/033/034·knowledge_base·코드 주석 2곳의 참조를 `#brief-*` 앵커로 재지정했다.
-`design_decisions_*`·캐노니컬(ui_spec·ia_map·domain_model·interface_contract)·ADR·task_command_*·front-end-design 은
-잔류(우리가 소유·유지하는 설계 문서). ⚠ **Master 잔여 조치 = 디자인 쪽 연결 폴더를 `design/` 로 재지정**(②③ 파일
-이동·`design-protocol.md` 경로는 완료, ①만 남음 — 안 하면 디자인이 옛 경로를 읽는다).
-1. **TASK-060 Q2 프론트 폼 구현.** `AppShell.dc.html`(세 탭 반영판·로컬 확보) + design-context §🎨 시안 회신(2026-08-29)을 보고 `OrderDialog.tsx` 에 carry/move/job 탭 구현. **백엔드 브리지는 #176 에 이미 완료**(`ConsoleOrderKind` 4변형·`POST /orders`). 시안 요지: 4탭 유지 · 지점=존/설비 혼합 드롭다운(`* 계약 준비 중`·맵 데이터 원천) · 작업 자리=종류태그 카드 · 이동=라디오(맨 위 "지목 없음") · 운반=`출발→도착`. orderApi 세 종류 제출 + 로케일 ko/en/zh + vitest/e2e. move→carry→job 순.
+**▶ 다음 세션 = TASK-060 잔여 (관제 뷰 — Master #176 지시).**
+〔✅ 완료 #177〕 ① **시안 폴더 분리**(커밋 `150e3c93`) — UI 시안 34 + support.js + 창구 3종을 저장소 루트 **`design/`** 로 이전,
+레거시 브리프 11(`design_brief_*`)을 **`design_briefs_retired.md` 한 파일로 은퇴**(ADR-028/033/034·knowledge_base·코드 2곳을 `#brief-*` 앵커로
+재지정), 캐노니컬·`design_decisions_*`·ADR 은 잔류. **디자인 재연결·동기화 확인 완료**(Master), design-context 옛 「캔버스 사본」 머리말 제거(`720be2a7`).
+② **TASK-060 Q2 오더 다이얼로그 운반·이동 탭**(커밋 `0268eb49`) — 지점=라이브 솔루션 오버레이(존/설비 혼합 `종류 · ID 이름`·전용 지점 카탈로그
+계약 미정이라 `* 계약 준비 중`) · 운반물=`/payloads` 실 API · 이동 지목 라디오(「지목 없음」 기본) · 출발=도착 인라인 가드 · `orderApi` 일반화. **작업(job) 탭은
+연기** — 각 양식의 자리(binding 키) 조회 엔드포인트가 없다(Fleet `template.rs` write-only, Master #177). 검증 tsc/eslint 0·vitest **235**·build·**e2e 9/9**(실 Solution :8080 + 실 chromium).
+1. **TASK-060 잔여 슬라이스 선택 (실사 후 Master).** 〔작업(job) 탭〕 자리 스키마 엔드포인트(Fleet `GET /job-templates/{id}/slots` 등) 선신설 시 시안대로 동적 자리 카드 ·
+〔Q1 복수 라이브〕 소켓·live 단일·주소 계약(큼) · 〔Q3 실시간 KPI〕 시간축 지표=백엔드 집계 선행(중간) · 〔Q4 Rewind 잔여·Q5 맵 오버레이〕 작음.
 〔#176 부수 성과〕 **디자인 소통 파이프라인 복구** — DesignSync 인증이 전 환경 미해결 버그(GitHub #75024)로 막혀, 파일/URL 방식으로 재편(`design-protocol.md`·CLAUDE.md 배선). 인바운드=디자인이 로컬 직접 읽기, 아웃바운드=디자인이 claudeusercontent.com URL 발급→`curl` 수신. 시안 34개 최신화 완료.
 
 〔완료〕 **TASK-170 = Done (#176 ㉯ 이어받기 실증).** 재접속 시 idle 로 재announce 하던 최소 로봇을 **인플라이트 프론티어 재-발화**로
@@ -214,8 +214,8 @@ design-context §🎨 로 대체), ADR-028/033/034·knowledge_base·코드 주�
 **▶ 착수 = TASK-060 (관제 뷰 잔여 — Master #176 지시).** 오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI · Live Rewind 잔여 등 중 슬라이스 선택 예정(실사 후).
 **다른 후보** = ② **TASK-142** = vda5050 실어댑터(TASK-170 에서 분리된 후속 — 전송·인증·serve 배선, 미션 진행도는 프로토콜 불가라 바인딩 레벨) · ③ **B20 프론트 상시 알람 패널**(⚠ 시안 대기).
 ⚠ **TASK-169 운반물 보유 잠금 = Blocked(재논의 대기, Master #176)** — ADR-035 자체가 의심스러워 재검토가 선행. 별도 논의 세션 대기(착수 금지).
-⚠ **미푸시 누적** — 이 세션(#176) conduit 코드·스크립트·문서 + #175·#174·#173 누적 미푸시. **리셋 후 첫 푸시는 마커 없이 + `gh workflow run ci.yml`
-크로스OS**(#166~#176 실 코드 CI 미검증). CI 는 계정 Actions 분 소진으로 차단 중.
+⚠ **미푸시 누적** — #177(디자인 분리·Q2 코드 5커밋, head=Q2 코드 **마커 없음**) + #176 conduit + #175·#174·#173 누적 미푸시. **리셋 후 첫 푸시는
+마커 없이 + `gh workflow run ci.yml` 크로스OS**(#166~#177 실 코드 CI 미검증). CI 는 계정 Actions 분 소진으로 차단 중.
 
 〔#171 착수 시 진단〕 **리스크 청산 (RSK-011 · RSK-014 ③) — Master 지시.**
 TASK-172 는 #170 에서 **완주**했다(S0~S3 + S4a·S4b). #171 이 그동안 열려 있던 두 리스크를 잡는다.
