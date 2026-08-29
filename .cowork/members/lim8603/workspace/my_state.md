@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #173(2026-08-29): TASK-067 대거 정리 + 보안 한 층.** ① **F1 전 OS 포트 이전(ADR-057)**: 실기동이 F1 을 fleet 하드코딩 포트까지 실측(51061 WinNAT excluded→`WSAEACCES` 크래시)→ Master "Linux 포함" → 전 리스너 32768 밑(Fleet 21061·order-sim 21071/81/91·agent/solution 27xxx). ② **conduit 오케스트레이션**(`run-local-stack -Conduit/-Alarm`). ③ **SyncSimulation E2E**(`-Sync` 배선 + `simulation-sync.spec.ts`): 실 스택 최초 Solution→order-sim push 실증(config_source file→sync). ④ **mTLS conduit**(브로커·어댑터·로봇 mTLS, `-Conduit` 기본). ⑤ **F2 경화**: 표면별 client-CA(`PROBE_TLS_AGENT_CLIENT_CA`)로 agent/signal 만 mTLS 강제, HTTP API 는 bearer 유지(openssl 실증). ⑥ **ADR-058 Proposed**: 인증서 발급·수명주기 = 사설 CA(step-ca) 위임(오프라인 루트+중계·단명·ZTP) — Master 조사 후 Accepted. **10커밋 전부 미푸시**(CI 차단, 리셋 후 마커 없이). |
-| 마지막 갱신일 | 2026-08-29 (#173 — TASK-067 F1/conduit/SyncSim/mTLS/F2 · ADR-057 신설·ADR-058 Proposed) |
-| 참조 세션 로그 | session_2026-08-29_001.md (#173) · 직전 = session_2026-08-23_005.md (#171) |
+| 활성 Milestone | **MS-005/007/008 병행 — #174(2026-08-29): TASK-067 종결.** 브로커 인증/ACL = **결정된 보류**(RSK-015: rumqttd 0.20 토픽ACL 불가·inter-fleet 구조격리·intra-fleet 수용) · **ADR-059 신설·Accepted**(콘솔 = Solution 서버가 정적 `client/dist` 직접 서빙, 무게이트웨이 정합)+**구현·verify-by-running** · 곁가지 ADR-053 토폴로지 교정·ADR-022 명료화(멀티플릿 핸드오프=Coordinator 별도 평면). **TASK-067 Done → 다음 = TASK-170.** 〔직전 #173〕 TASK-067 대거 정리 + 보안 한 층. ① **F1 전 OS 포트 이전(ADR-057)**: 실기동이 F1 을 fleet 하드코딩 포트까지 실측(51061 WinNAT excluded→`WSAEACCES` 크래시)→ Master "Linux 포함" → 전 리스너 32768 밑(Fleet 21061·order-sim 21071/81/91·agent/solution 27xxx). ② **conduit 오케스트레이션**(`run-local-stack -Conduit/-Alarm`). ③ **SyncSimulation E2E**(`-Sync` 배선 + `simulation-sync.spec.ts`): 실 스택 최초 Solution→order-sim push 실증(config_source file→sync). ④ **mTLS conduit**(브로커·어댑터·로봇 mTLS, `-Conduit` 기본). ⑤ **F2 경화**: 표면별 client-CA(`PROBE_TLS_AGENT_CLIENT_CA`)로 agent/signal 만 mTLS 강제, HTTP API 는 bearer 유지(openssl 실증). ⑥ **ADR-058 Proposed**: 인증서 발급·수명주기 = 사설 CA(step-ca) 위임(오프라인 루트+중계·단명·ZTP) — Master 조사 후 Accepted. **10커밋 전부 미푸시**(CI 차단, 리셋 후 마커 없이). |
+| 마지막 갱신일 | 2026-08-29 (#174 — TASK-067 종결: 브로커 ACL 보류 RSK-015 · 콘솔 배포 ADR-059 결정+구현) |
+| 참조 세션 로그 | session_2026-08-29_002.md (#174) · 직전 = session_2026-08-29_001.md (#173) |
 
 ---
 

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **슬라이스 A + B + C Done** — A(#164): Fleet+Solution+order-sim 3 실 프로세스 mTLS+실DB 주문 왕복(`run-local-stack.ps1`). B(#164): conduit `MqttConduitAdapter` 를 fleet-serve 에 배선(임베디드 rumqttd 브로커) + `conduit-robot` 실 프로세스 **작업 할당 왕복** + **Fleet 재시작 → 동일 결과**. **C(#168): 콘솔 합류 + 실 알람 end-to-end** — `MqttConduitRobot::with_alarms` 신설, 실 conduit 로봇의 래치 E-stop 이 실 Fleet WS 로 **콘솔 알람 탭 「활성」에 관통**(목킹 아님, B20 실데이터 게이트 해소). 잔여 = run-local-stack conduit 모드 · Solution-주도 SyncSimulation · mTLS conduit · 경화(A F1/F2) |
+| 상태 | **Done (#174)** — 실작업 전부 종결(경화 F1/F2·conduit 오케스트레이션·SyncSimulation·mTLS conduit·브로커 ACL 결정된 보류 RSK-015·콘솔 배포 형상 ADR-059 결정+구현). 남은 건 별도 Task(TASK-170)·배포 형상 트리거별 후속. 〔이력〕 **슬라이스 A + B + C Done** — A(#164): Fleet+Solution+order-sim 3 실 프로세스 mTLS+실DB 주문 왕복(`run-local-stack.ps1`). B(#164): conduit `MqttConduitAdapter` 를 fleet-serve 에 배선(임베디드 rumqttd 브로커) + `conduit-robot` 실 프로세스 **작업 할당 왕복** + **Fleet 재시작 → 동일 결과**. **C(#168): 콘솔 합류 + 실 알람 end-to-end** — `MqttConduitRobot::with_alarms` 신설, 실 conduit 로봇의 래치 E-stop 이 실 Fleet WS 로 **콘솔 알람 탭 「활성」에 관통**(목킹 아님, B20 실데이터 게이트 해소). 잔여 = run-local-stack conduit 모드 · Solution-주도 SyncSimulation · mTLS conduit · 경화(A F1/F2) |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -153,16 +153,16 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   게이트). **verify-by-running**: 실 스택에서 예약 생성 2초 만에 order-sim `config_source` file→sync·solution_id
   일치·시드 예약 적재 = **실 스택 최초 push 실증**. Master 스티어 = 최종 E2E. 상세 = [deploy/README](../../../deploy/README.md#solution-driven-scenario-syncsimulation-task-067-adr-043).
 - **경화** — ~~F1 포트 이전~~ **Done (#173, ADR-057)** · ~~F2 agent/signal mTLS~~ **Done (#173)** ·
-  ~~브로커 인증/ACL(로봇별 토픽 격리)~~ **결정된 보류 (#173, Master 확인)** — 내장 rumqttd 0.20 실사 결과
+  ~~브로커 인증/ACL(로봇별 토픽 격리)~~ **결정된 보류 (#174, Master 확인)** — 내장 rumqttd 0.20 실사 결과
   접속 인증만 있고 **토픽 레벨 ACL·인증서 CN 결속 훅이 없다.** MVP·현 프로덕션 보안 = **mTLS 접속 + 관제별
   브로커 스코프**(inter-fleet 격리는 브로커 인스턴스 경계로 구조에서 확보 — ADR-053 근거 보강). intra-fleet
   로봇 대 로봇 격리는 **RSK-015 로 수용**하고, 필요해질 때 경로 = ADR-058 로봇별 신원 + 내장 rumqttd 인가
   훅(외부 브로커 교체 아님). VDA5050 도 인가를 브로커에 위임하므로 동일 벽.
-- **콘솔 합류(배포 형상)** — **결정 완료 (#173, ADR-059, Master "제안대로 하자").** 콘솔 = 정적 산출물
+- **콘솔 합류(배포 형상)** — **결정 완료 (#174, ADR-059, Master "제안대로 하자").** 콘솔 = 정적 산출물
   (`client/dist`)을 **Solution 서버가 tower-http `ServeDir`+SPA 폴백으로 직접 서빙**(무게이트웨이·직결 정합,
   `/api` 동오리진). Fleet WS·order-sim 은 직결(CORS) 유지. 리버스 프록시/게이트웨이 없음. 인증서 = 운영자 PC 가
   사설 CA 신뢰(ADR-058 궤도). 배포 형상 나머지(패키징·자산 B10/B39·네이티브 B8·토폴로지 ADR-022/015)는 트리거별
-  후속. **구현 Done (#173)**: solution `serve.rs` `mount_console` — `PROBE_CONSOLE_DIR` 설정 시 tower-http
+  후속. **구현 Done (#174)**: solution `serve.rs` `mount_console` — `PROBE_CONSOLE_DIR` 설정 시 tower-http
   `ServeDir`+`ServeFile`(index) 폴백을 라우터 `fallback_service` 로(미설정=API only·dev vite, 미존재 index=경고
   후 off). `build_router` 무변경(테스트 무영향)·bin 에서만 얹음. **verify-by-running**: 실 dist+실 서버 → `/`·미지
   SPA 경로 `/dashboard` = index.html(200 html, title Probe Fleet Console) · `/assets/*.js` = 정적(200 js 22KB) ·
