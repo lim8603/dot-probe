@@ -74,7 +74,7 @@ impl std::fmt::Debug for ConduitAdapter {
 }
 
 impl ConduitAdapter {
-    /// Connect to a conduit robot at `endpoint` (e.g. `http://127.0.0.1:50051`)
+    /// Connect to a conduit robot at `endpoint` (e.g. `http://127.0.0.1:20051`)
     /// and start forwarding its state stream.
     ///
     /// The adapter always declares [`capability::FULL_FIDELITY_STATE`] — that is

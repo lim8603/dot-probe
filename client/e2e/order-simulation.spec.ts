@@ -26,7 +26,7 @@ const common = JSON.parse(
 /**
  * 주문 시뮬레이션 뷰 E2E (TASK-066 ②-a).
  *
- * order-sim 프로세스(:51071)는 이 스위트가 띄우지 않는다 — 관제가 Fleet `/ws`
+ * order-sim 프로세스(:21071)는 이 스위트가 띄우지 않는다 — 관제가 Fleet `/ws`
  * 를 가로채는 것과 같은 방식으로 **`GET /state` 를 가로채** 실제 계약
  * (`servers/order-sim/src/lib.rs` `SimSnapshot`)과 같은 모양을 흘려보낸다.
  * 그래야 계약 → 파생 → 화면 전 구간을 브라우저에서 확인하면서 서버를 하나 더

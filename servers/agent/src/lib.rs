@@ -63,10 +63,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 ///
 /// IANA 미할당 대역(49152 이상은 임시 포트라 피한다). 환경변수로 덮을 수 있어야
 /// 하는 이유는 현장 방화벽이 대역을 좁게 여는 경우가 있기 때문이다.
-pub const DEFAULT_DISCOVERY_PORT: u16 = 47411;
+pub const DEFAULT_DISCOVERY_PORT: u16 = 27411;
 
 /// `AgentControlService` 가 듣는 기본 포트.
-pub const DEFAULT_CONTROL_PORT: u16 = 47412;
+pub const DEFAULT_CONTROL_PORT: u16 = 27412;
 
 /// UDP 페이로드 상한. 발견 응답이 이보다 커지면 **단편화되어 조용히 사라지는
 /// 현장이 생긴다** — 커지려 할 때 그 자리에서 걸리게 상한을 둔다.

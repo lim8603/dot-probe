@@ -6,7 +6,7 @@
 //! 에 남긴다. 그 신호로 실제 Stage/Install 을 거는 것은 ④-c-②, 설치가 끝나 관제의 hold 를
 //! 푸는 것은 ④-c-③ 이다.
 //!
-//! **agent 표면(47420)과 다른 포트**에 산다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
+//! **agent 표면(27420)과 다른 포트**에 산다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
 //! serial→로봇 해소는 여기서, `agent_id` 해소(어느 호스트가 까나)는 ④-c-② 몫이다.
 
 use probe_proto::fleetsignal as pb;
@@ -14,9 +14,9 @@ use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalService;
 use sqlx::PgPool;
 use tonic::{Request, Response, Status};
 
-/// Fleet 신호 표면의 기본 주소. **agent 표면(47420)과 다른 포트** — 청중이 다르다
+/// Fleet 신호 표면의 기본 주소. **agent 표면(27420)과 다른 포트** — 청중이 다르다
 /// (Master #155). 같은 47xxx 묶음의 다음 자리.
-pub const DEFAULT_FLEET_SIGNAL_ADDR: &str = "0.0.0.0:47421";
+pub const DEFAULT_FLEET_SIGNAL_ADDR: &str = "0.0.0.0:27421";
 
 /// 거절 사유 토큰 — 자유 문장이 아니라 닫힌 토큰(Fleet 의 `RejectionReason` 과 같은 규율:
 /// 부르는 쪽이 이 값으로 분기하지 문장을 파싱하지 않는다).

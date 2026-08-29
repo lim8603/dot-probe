@@ -61,12 +61,14 @@ OTA 키/JWT(gitignored `storages/local-stack/`) → Solution→Fleet→order-sim
 
 ## 발견 (실기동에서만 — 후속/경화)
 
-- **F1 — Windows ephemeral 포트 충돌** (재현): order-sim 기본 포트 `51071/51081/51091` 와 Fleet
-  `51061` 이 Windows 동적/ephemeral 범위(49152–65535) 안에 있어, 머신의 아무 아웃바운드 연결이
-  그 포트를 source 로 배정받으면 이후 리스너 bind 가 `WSAEADDRINUSE(10048)` 로 실패한다(51071 에서
-  실제 발생·CLOSE_WAIT 소켓이 물고 있었다). 슬라이스 A 완화 = order-sim 을 범위 밑(`41071/41081/41091`)
-  으로. **후속 결정(Master)**: 서비스 포트 전체를 49152 밑으로 이전할지(콘솔·README 기본 동반 변경) —
-  리포 전역 기본 변경이라 유보.
+- **F1 — Windows ephemeral 포트 충돌** — **종결 (#173, ADR-057).** order-sim 기본 포트 `51071/51081/51091`
+  와 Fleet `51061` 이 Windows 동적/ephemeral 범위(49152–65535) 안이라, 아웃바운드가 그 포트를 source 로
+  훔치면 bind 가 `WSAEADDRINUSE(10048)` 로 실패한다(#164 51071 실발생). **#173 이 두 번째 갈래를 실측**:
+  WinNAT/Hyper-V 동적 예약(`netsh ... excludedportrange` = 50997–51096)이 51061 을 덮어 fleet-serve 가
+  gRPC bind 에서 **`WSAEACCES(10013)`** 로 기동 즉시 크래시. **Master 결정 = 전역 이전 착수.** 새 기본값 =
+  Fleet gRPC **41061** · order-sim **41071/41081/41091**(바이너리 상수 자체 · env 오버라이드 아님). WS 8081·
+  Solution 8080/47420/47421 은 이미 범위 밖. 실 스택 4건 verify-by-running 관통(conduit 디스패치·conduit
+  알람·기본 주문 왕복·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057_Service_Ports_Below_Ephemeral_Range.md).
 - **F2 — agent/fleet-signal 표면 mTLS 미강제**: Solution 의 agent 표면(47420)·fleet-signal 표면
   (47421)이 `PROBE_TLS_CLIENT_CA` 없이 TLS 로만 떠 `mutual=false` 경고("our CA 를 믿는 무엇이든
   호스트 상태를 원장에 쓰거나 릴리즈를 내려받을 수 있다"). 프로덕션은 클라 인증서 요구가 맞다 —
@@ -121,7 +123,11 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
 
 ### 잔여
 
-- **run-local-stack.ps1 conduit+알람 모드** — 현재는 수동 env 기동(위 실증). 재현 스크립트化가 다음.
+- ~~**run-local-stack.ps1 conduit+알람 모드**~~ **Done (#173)** — `-Conduit`(order-sim 대신 임베디드 브로커+
+  `conduit-robot`·stub 0·DEMO_PATROL 구동·plaintext 함의) + `-Alarm`(래치 E-stop 상시 알람). 실 스택
+  verify-by-running: `-Conduit` = navigate 디스패치 MQTT 왕복 · `-Alarm` = E-stop 알람이 Fleet `alarms[]`
+  까지(origin Robot·E-stop 로봇은 배정 제외라 디스패치 없음 = 정상). README·주석 동반. **이 슬라이스가 F1 을
+  드러내 ADR-057 전역 포트 이전을 낳았다**(위 §발견 F1).
 - **mTLS 로 conduit 로봇**(현재 실증은 plaintext) · **콘솔 정적 산출물/사설 CA 신뢰**(지금은 vite dev).
 
 ## 잔여 / 다음

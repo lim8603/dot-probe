@@ -26,7 +26,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-08-23 (#170 — **TASK-172 완주: S3 프루닝 정착 + S4 보존 설정(a 백엔드·b UI).** S4b = **시안 회신이 Master 개입 3건으로 전역 페이지→되감기 바 톱니→다이얼로그로 이동**(보존값은 fleet마다 다르니 관제 뷰 맥락에). `RetentionSettings.tsx`(다이얼로그)·RewindBar 톱니·`getRetention`/`putRetention`·RBAC `fleet:configRetention`(사다리로 구현)·로케일 25키. vitest **235**·**e2e 24/24**(실 스택 브라우저 왕복). S4a = S4a = fleet 소유·영속(`retention_config.json` 파일=SSOT)·런타임 실효(원자값 라이브 읽기) `GET/PUT /config/retention`(Administrator+ 게이트) — 두 축(mcap 24h·ops 30d)+읽기전용 경계. 실 바이너리 왕복 확증(operator 403·admin 영속). S4b UI=시안 대기. serve **249**·rewind 통합 **13**. **S3** = ops 인덱스 프루닝을 이벤트 결속→**실 벽시계·유휴 안전**으로: 채널 `tokio`→`std::sync::mpsc`(`recv_timeout`)·startup 프루닝·시간 기반 주기 프루닝·`RETENTION_DAYS_DEFAULT` SSOT. **Master 결정 = mcap(24h 재생)↔ops(30d 집계) 두 축 유지 + 관계 문서화**(S4 설정 표면에서 함께 노출). writer_tests 3·serve **244**·clippy/fmt 0·**실 바이너리 구동**(시드 stale 프루닝→0·라이브 patrol 4행 적재·두 축 배너). 상세=[세션로그 #170](../members/lim8603/workspace/session_logs/session_2026-08-23_004.md).) 〔#169〕 **알람 원천 분류 체계 ADR-055 + a(원천 필드)·b(미스매치 감지기) 구현.** 원천 3값(`Robot`/`Control`/`Platform` 예약)·미스매치 감지(state.rs:318 불변식 검사기화→`robot_state_mismatch` Control 상시 알람)·표현 단일 통합·origin 데이터 보존. 검증 probe-alarm 29·probe-event 30·fleet serve 237·workspace 0실패·vitest 219·clippy/fmt/eslint 0. 상세 = 작업 스트림 · [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).) 〔#168〕 (**VDA5050 논의 종결 + B20 프론트 관통(알람 탭 「활성」 필터).** #167 백엔드 계약(`AlarmLive`·`FleetUpdate.alarms`)이 생성 타입에 다 있었으나 프론트가 소비 안 했다. **Master 결정 = 시안의 별도 카드 대신 알람 탭 필터를 넷으로**(활성·심각·경고·정보) — 운영현황 정돈 + 스트립 발생알림과 중복 방지. 「활성」이 상시 활성 집합을 든다(2줄 행·등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). 로스터 tint 는 넣었다 **원복**. **캔버스: #167 요청 push→디자인 패널 시안→구현 회신(배치 변경) 되돌려 씀.** 존 열린 질문 답=맵 팝업 존은 지오메트리 실값이라 유지. **실 브라우저 e2e 20/20**(Solution :8080 실기동+목킹 WS). tsc/eslint 0·vitest 219·build. 〔#166〕 TASK-160 B46-B Done · 이월 없음 = 강제 종료 액션 관통 + **실 hung 프로세스 브라우저 관통 실측 완료**. `CONTROL_FORCE_STOP` verb(안전 질의 우회) + `kill_matching` pid kill(이름 재사용 가드) + `POST /sw-instances/{id}/force-stop`(developer 전용·개체 결속분 409 거절) + 클라 버튼(무응답에서만·확인 다이얼로그). Master 승인 = 새 verb(별도 RPC 아님). 실 드릴: agent 재시작 생존 ping → 원장 무응답 → 브라우저 강제 종료 → ping 실제 kill·원장 Stopped) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-23_004.md (#170) · 직전 = session_2026-08-23_003.md (#169) |
+| 참조 세션 로그 | session_2026-08-29_001.md (#173) · 직전 = session_2026-08-23_005.md (#171) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,6 +43,11 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
+**Build Phase — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전 종결 (#173, ADR-057).**
+`run-local-stack.ps1 -Conduit/-Alarm` 이 슬라이스 B/C 실 스택을 재현 가능하게 굳혔고, 그 실기동이 F1 을 fleet
+자체 포트까지 확대 실측(51061 이 WinNAT excluded 범위에 걸려 `WSAEACCES` 크래시)해 Master 가 F1 전역 이전을
+결정 → Fleet 41061·order-sim 41071/81/91 로 이전(ADR-057). 실 스택 4건 verify-by-running 관통·크레이트 테스트 0 fail.
+⚠ 미커밋(코드 3그룹)·CI 차단 중 push 유보. 〔직전〕
 **Build Phase — TASK-172 완주: 운영현황 하루 이력의 보존 축이 화면까지 닿았다 (#170).**
 #170 이 세 슬라이스로 닫았다 — **S3** 프루닝을 이벤트 결속에서 **실 벽시계·유휴 안전**으로 정착(+ mcap↔ops 두 축
 관계 문서화), **S4a** 보존 설정 백엔드(**fleet 소유·영속·런타임 실효** `GET/PUT /config/retention`, Administrator+
@@ -55,6 +60,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#173 (2026-08-29) — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전(ADR-057).** Master: "TASK-067부터" → 슬라이스 선택 "오케스트레이션 스크립트".
+  `run-local-stack.ps1` 에 `-Conduit`(order-sim 대신 임베디드 브로커+`conduit-robot`·stub 0·DEMO_PATROL·plaintext 함의)·`-Alarm`(래치 E-stop) 추가.
+  **verify-by-running 이 F1 을 fleet 자체 포트까지 확대 실측** — fleet gRPC `51061` 이 WinNAT excluded 범위(50997–51096)에 걸려 `WSAEACCES(10013)` 크래시.
+  **Master 결정 = F1 전역 이전 착수 → ADR-057**: Fleet `51061→41061`·order-sim `51071/81/91→41071/81/91`(바이너리 기본값). 실사 grep 전수 치환(agent `#[cfg(test)]` 51091 은 대상 밖).
+  **실 스택 4건 관통**: 세 모드 크래시 소멸 · conduit navigate 디스패치 MQTT 왕복(슬B) · E-stop 알람 Fleet `alarms[]`(슬C·origin Robot) · 기본 주문 왕복 OrderCompleted. 크레이트 테스트 0 fail.
+  ⚠ 미커밋(코드 3그룹) — CI 차단 중이라 push 유보(리셋 후 첫 푸시 마커 없이).
 - **#171 (2026-08-23) — 리스크 청산: RSK-011 · RSK-014 둘 다 Closed.** Master 지시.
   **문서 드리프트 4건 정정** — 활성 Task 표의 TASK-172 행·다음 시작점·핵심 필드 3셀(#157 시점 잔존) · `risk_register` 의 RSK-014 ② 미반영.
   **푸시** — 93커밋을 올렸다. head 마커가 `[skip ci]` 라 워크플로는 돌지 않았고(확인 완료), CI 는 여전히 차단 상태다

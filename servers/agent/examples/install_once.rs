@@ -6,7 +6,7 @@
 //!
 //! ```bash
 //! cargo run -p probe-agent-server --features serve,insecure-plaintext \
-//!     --example install_once -- http://127.0.0.1:47412 <release-uuid> [KEY=VALUE]...
+//!     --example install_once -- http://127.0.0.1:27412 <release-uuid> [KEY=VALUE]...
 //! ```
 //!
 //! 첫 설치는 **사람이 그 자리에 있었다는 것**이 유일한 안전 근거라

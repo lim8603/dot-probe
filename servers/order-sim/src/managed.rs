@@ -30,9 +30,10 @@ use tonic::{Request, Response, Status};
 /// 아래 [`ManagedSurface::query_safety`] 는 다른 이름을 거부한다.
 pub const PACKAGE_NAME: &str = "order-sim";
 
-/// 아래 축 기본 포트. 위 축(`ORDER_SIM_GRPC_ADDR` = 51081)과 다른 포트다 —
-/// 같은 포트에 얹으면 그 포트의 TLS 정책이 이 축까지 끌고 온다.
-pub const DEFAULT_PEER_PORT: u16 = 51091;
+/// 아래 축 기본 포트. 위 축(`ORDER_SIM_GRPC_ADDR` = 21081)과 다른 포트다 —
+/// 같은 포트에 얹으면 그 포트의 TLS 정책이 이 축까지 끌고 온다. 값은 전 OS 의
+/// 동적 범위(Linux 32768–, Windows/macOS 49152–) 밑이라 F1 충돌을 안 밟는다(ADR-057).
+pub const DEFAULT_PEER_PORT: u16 = 21091;
 
 /// agent 의 질문에 답하려면 시뮬레이터에서 무엇을 알아야 하는가.
 ///

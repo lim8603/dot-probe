@@ -53,7 +53,7 @@ const ENV_TARGETS: &str = "PROBE_AGENT_DISCOVERY_TARGETS";
 /// 응답을 모으는 창.
 const ENV_WINDOW_MS: &str = "PROBE_AGENT_DISCOVERY_WINDOW_MS";
 
-const DEFAULT_PORT: u16 = 47411;
+const DEFAULT_PORT: u16 = 27411;
 const DEFAULT_TARGETS: &str = "255.255.255.255";
 const DEFAULT_WINDOW_MS: u64 = 700;
 /// `probe-agent` 의 `MAX_DATAGRAM_BYTES` 와 같은 값.

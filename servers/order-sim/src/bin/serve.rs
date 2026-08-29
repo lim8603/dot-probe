@@ -18,7 +18,7 @@
 //!
 //! ```text
 //! ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
-//! JWT_SECRET=<Solution 과 동일> FLEET_GRPC_URL=http://127.0.0.1:51061 \
+//! JWT_SECRET=<Solution 과 동일> FLEET_GRPC_URL=http://127.0.0.1:21061 \
 //! cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
 //! ```
 //!
@@ -26,10 +26,10 @@
 //! |-----|---------|---------|
 //! | `ORDER_SIM_SCHEDULE` | *(unset)* | **Fallback** schedule file (ADR-043 ⑤ — the scenario's home is the Solution DB via `SyncSimulation`; unset starts empty, waiting for a sync) |
 //! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
-//! | `FLEET_GRPC_URL` | `http://127.0.0.1:51061` | Fleet `OrderService` endpoint |
-//! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:51071` | Where the console reads `/state` |
-//! | `ORDER_SIM_GRPC_ADDR` | `0.0.0.0:51081` | Where the Solution pushes `SyncSimulation` (ADR-043) |
-//! | `ORDER_SIM_PEER_ADDR` | `127.0.0.1:51091` | Where the host's agent asks "safe to stop?" (ADR-048 §5) — loopback and plaintext by design |
+//! | `FLEET_GRPC_URL` | `http://127.0.0.1:21061` | Fleet `OrderService` endpoint |
+//! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:21071` | Where the console reads `/state` |
+//! | `ORDER_SIM_GRPC_ADDR` | `0.0.0.0:21081` | Where the Solution pushes `SyncSimulation` (ADR-043) |
+//! | `ORDER_SIM_PEER_ADDR` | `127.0.0.1:21091` | Where the host's agent asks "safe to stop?" (ADR-048 §5) — loopback and plaintext by design |
 //! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
 //! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
 //! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
@@ -57,12 +57,15 @@ use probe_proto::ordersim::order_sim_sync_service_server::{
 };
 use probe_proto::ordersim::{SimulationSnapshot, SyncSimulationRequest, SyncSimulationResponse};
 
+// All defaults sit below every OS's dynamic/ephemeral range — Linux 32768–60999,
+// Windows/macOS 49152–65535 — so no source-port steal or WinNAT/Hyper-V exclusion
+// can break the bind (ADR-057, F1).
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
-const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:51061";
+const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:21061";
 /// Default bind address for the console's read surface.
-const DEFAULT_HTTP_ADDR: &str = "0.0.0.0:51071";
+const DEFAULT_HTTP_ADDR: &str = "0.0.0.0:21071";
 /// Default bind address for the Solution's `SyncSimulation` push (ADR-043).
-const DEFAULT_GRPC_ADDR: &str = "0.0.0.0:51081";
+const DEFAULT_GRPC_ADDR: &str = "0.0.0.0:21081";
 /// How often the loop checks its schedules against the clock.
 const POLL: Duration = Duration::from_millis(500);
 /// How long to wait before re-opening a dropped status stream.

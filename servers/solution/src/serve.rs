@@ -199,7 +199,7 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
 
 /// Open the inbound gRPC surface the **Fleet** signals over (TASK-064 ④-c-①).
 ///
-/// **Its own port, not the agent surface's** (Master #155). 47420 is *for the
+/// **Its own port, not the agent surface's** (Master #155). 27420 is *for the
 /// agent* — one client certificate, one audience; the Fleet is a different peer,
 /// and mixing them would blur who a certificate on that port speaks for. TLS
 /// follows ADR-041 exactly as the agent surface does, and reuses the same trust

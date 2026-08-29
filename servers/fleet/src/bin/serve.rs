@@ -4,7 +4,7 @@
 //! simulated robots, spawns the tick loop, and serves:
 //!
 //! - gRPC `FleetService` (`SubmitMission` / `CancelMission` / `GetFleetStatus`)
-//!   on `127.0.0.1:51061`
+//!   on `127.0.0.1:21061`
 //! - WebSocket fanout (`fleet.robots.positions` / `fleet.events`) on
 //!   `ws://127.0.0.1:8081/ws`
 //!
@@ -30,7 +30,7 @@
 //!
 //! ```text
 //! grpcurl -plaintext -d '{"mission_spec_json":"{...}"}' \
-//!   127.0.0.1:51061 probe.fleet.FleetService/SubmitMission
+//!   127.0.0.1:21061 probe.fleet.FleetService/SubmitMission
 //! ```
 //!
 //! Build/run needs protoc and the `serve` feature:
@@ -64,7 +64,10 @@ use probe_world::{RouteGraph, WorldModel, equipment_type};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-const GRPC_ADDR: &str = "127.0.0.1:51061";
+// Below every OS's dynamic/ephemeral range — Linux 32768–60999, Windows/macOS
+// 49152–65535 — so no source-port steal or WinNAT/Hyper-V exclusion can ever
+// break this bind (ADR-057, F1).
+const GRPC_ADDR: &str = "127.0.0.1:21061";
 const WS_ADDR: &str = "127.0.0.1:8081";
 /// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";

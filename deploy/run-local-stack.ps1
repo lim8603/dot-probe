@@ -4,7 +4,7 @@
 # an order goes out and comes back in one real system:
 #
 #   Solution  (solution-serve)   HTTP 8080  · agent 47420 · fleet-signal 47421
-#   Fleet     (fleet-serve)      gRPC 51061 · WebSocket 8081
+#   Fleet     (fleet-serve)      gRPC 41061 · WebSocket 8081
 #   order-sim (order-sim-serve)  HTTP 41071 · gRPC 41081  · peer 41091
 #
 # The round-trip proven here: order-sim publishes over **mTLS** to the Fleet's
@@ -21,25 +21,52 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop
 #
-# NOTE on ports (#164, TASK-067): order-sim's documented defaults (51071/51081/
-# 51091) and the Fleet's 51061 sit inside the Windows dynamic/ephemeral range
-# (49152-65535), so any outbound connection on the machine can be handed one of
-# them as its source port and a later bind fails with WSAEADDRINUSE (10048) —
-# observed for 51071 during bring-up. This script moves order-sim below the range
-# (41071/41081/41091) to dodge it. The Fleet keeps 51061 (its default is wired
-# into the console and the docs); relocating the whole service range below 49152
-# is a repo-wide default change left as a follow-up decision.
+# Conduit MQTT robot mode (slice B/C, ADR-053): -Conduit swaps order-sim for an
+# out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
+# embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN), runs
+# 0 stub robots, and tasks the conduit robot from DEMO_PATROL. -Conduit implies
+# plaintext (mTLS conduit robot is a follow-up). -Alarm additionally raises a
+# latched E-stop standing alarm that reaches the console alarm tab (slice C).
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
+#
+# NOTE on ports (ADR-057, F1 resolved #173): every listener this stack binds now
+# sits below the Windows dynamic/ephemeral range (49152-65535) — Fleet gRPC 41061,
+# order-sim 41071/41081/41091 — so an outbound source-port steal (WSAEADDRINUSE
+# 10048) or a WinNAT/Hyper-V exclusion (WSAEACCES 10013) can never break a bind.
+# These are the binaries' own defaults now, so this script no longer overrides the
+# order-sim ports. Fleet WS 8081 and Solution 8080/47420/47421 were already below
+# the range.
 
 [CmdletBinding()]
 param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
     [switch]$Stop,        # kill a stack started by a previous run and exit
+    [switch]$Conduit,     # conduit MQTT robot mode (slice B/C): embedded broker + out-of-process robot, no order-sim
+    [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot (slice C)
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
 )
 
 $ErrorActionPreference = "Stop"
+
+# -Conduit implies plaintext: the conduit robot only speaks plaintext MQTT to the
+# embedded broker today (mTLS conduit is a documented TASK-067 follow-up). Force
+# it so the whole conduit path reuses the cert-free wiring below.
+if ($Conduit -and -not $Plaintext) {
+    $Plaintext = $true
+    Write-Host "-Conduit: forcing plaintext (mTLS conduit robot is a follow-up)" -ForegroundColor Yellow
+}
+if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
+
+# A fixed demo conduit robot: a stable id lets the fleet name it in
+# CONDUIT_MQTT_ROBOTS and the crib reference it. Start pose matches a world node
+# (see deploy/README.md) so the robot's first route plans.
+$conduitRobotId = "11111111-1111-1111-1111-111111111111"
+$conduitStartX  = "14"
+$conduitStartY  = "30"
 $repo = Split-Path -Parent $PSScriptRoot
 $runtime = Join-Path $repo "storages\local-stack"   # gitignored (storages/)
 $pidFile = Join-Path $runtime "stack.pids"
@@ -96,6 +123,10 @@ if (-not $NoBuild) {
         -p probe-order-sim-server --features $fleetFeat --bin order-sim-serve `
         -p probe-solution-server $(if($solFeat){"--features"}) $solFeat --bin solution-serve --bin solution-sign-package
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build failed" }
+    if ($Conduit) {
+        & cargo build -p probe-fleet-interface-conduit --bin conduit-robot
+        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (conduit-robot) failed" }
+    }
     Pop-Location
 }
 
@@ -163,33 +194,72 @@ $fleetEnv = @{
     DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
     FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
 } + $tlsFleet
+if ($Conduit) {
+    # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
+    # 0 stub robots so the real conduit robot is the whole fleet rather than
+    # competing with simulated ones for the DEMO_PATROL missions.
+    $fleetEnv["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
+    $fleetEnv["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
+    $fleetEnv["FLEET_STUB_ROBOTS"]   = "0"
+}
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") $fleetEnv (Join-Path $runtime "fleet.log") | Out-Null
 
-# --- 3) order-sim (sub-ephemeral ports — see NOTE at top) -------------------
-$osimEnv = @{
-    JWT_SECRET         = $jwt
-    FLEET_GRPC_URL     = "$scheme`://127.0.0.1:51061"
-    ORDER_SIM_SCHEDULE = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
-    ORDER_SIM_RATE     = "$Rate"
-    ORDER_SIM_SEED     = $Seed
-    ORDER_SIM_HTTP_ADDR = "0.0.0.0:41071"
-    ORDER_SIM_GRPC_ADDR = "0.0.0.0:41081"
-    ORDER_SIM_PEER_ADDR = "127.0.0.1:41091"
-} + $tlsServer + $tlsClient
+# --- 3) third process: conduit robot (conduit mode) or order-sim -------------
 Start-Sleep -Seconds 3
-Launch "order-sim" (Join-Path $repo "target\debug\order-sim-serve.exe") $osimEnv (Join-Path $runtime "order-sim.log") | Out-Null
+if ($Conduit) {
+    # An out-of-process conduit robot that reaches the fleet only through the
+    # embedded broker (ADR-053, slice B/C). It re-dials the broker persistently,
+    # so a `-Stop` + restart of the fleet alone lets it rejoin and be tasked
+    # again. The minimal robot acks accept and reports executing_task; it does
+    # not drive tasks to completion (which is why conduit mode does not run
+    # order-sim — those orders would never come back). -Alarm raises a latched
+    # E-stop standing alarm (slice C) that reaches the console alarm tab.
+    $robotEnv = @{
+        CONDUIT_ROBOT_ID      = $conduitRobotId
+        CONDUIT_BROKER_HOST   = "127.0.0.1"
+        CONDUIT_BROKER_PORT   = "1883"
+        CONDUIT_ROBOT_START_X = $conduitStartX
+        CONDUIT_ROBOT_START_Y = $conduitStartY
+    }
+    if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
+    Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
+} else {
+    # order-sim binds its own defaults (41071/41081/41091, all below the ephemeral
+    # range — ADR-057), so no port overrides are needed here.
+    $osimEnv = @{
+        JWT_SECRET         = $jwt
+        FLEET_GRPC_URL     = "$scheme`://127.0.0.1:41061"
+        ORDER_SIM_SCHEDULE = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
+        ORDER_SIM_RATE     = "$Rate"
+        ORDER_SIM_SEED     = $Seed
+    } + $tlsServer + $tlsClient
+    Launch "order-sim" (Join-Path $repo "target\debug\order-sim-serve.exe") $osimEnv (Join-Path $runtime "order-sim.log") | Out-Null
+}
 
 # --- record PIDs, print the operator crib -----------------------------------
 $launched | Set-Content $pidFile
+$ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
-Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB"
+Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · conduit MQTT robot'})"
 Write-Host "  Solution  $scheme`://127.0.0.1:8080"
-Write-Host "  Fleet     $scheme`://127.0.0.1:51061 (gRPC) · $(if($Plaintext){'ws'}else{'wss'})://127.0.0.1:8081/ws"
-Write-Host "  order-sim $scheme`://127.0.0.1:41071/state"
-Write-Host ""
-Write-Host "watch the round-trip (order lifecycle events on the Fleet stream):"
-Write-Host "  docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 |" -NoNewline
-Write-Host " Select-String OrderCompleted"
+Write-Host "  Fleet     $scheme`://127.0.0.1:41061 (gRPC) · $ws`://127.0.0.1:8081/ws"
+if ($Conduit) {
+    Write-Host "  conduit-robot $conduitRobotId → broker 127.0.0.1:1883 (fleet-embedded)"
+    Write-Host ""
+    Write-Host "watch the assignment round-trip (conduit robot is tasked over MQTT):"
+    Write-Host "  Get-Content -Wait $runtime\conduit-robot.log   # 'dispatch received: … executing_task'"
+    if ($Alarm) {
+        Write-Host "the latched E-stop standing alarm reaches the Fleet WS; to see it on the"
+        Write-Host "console alarm tab 「활성」, run the console against this Fleet (slice C):"
+        Write-Host "  cd client; npm run dev   # log in admin/admin, open the fleet monitor"
+    }
+} else {
+    Write-Host "  order-sim $scheme`://127.0.0.1:41071/state"
+    Write-Host ""
+    Write-Host "watch the round-trip (order lifecycle events on the Fleet stream):"
+    Write-Host "  docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 |" -NoNewline
+    Write-Host " Select-String OrderCompleted"
+}
 Write-Host "logs: $runtime"
 Write-Host "stop: powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop"

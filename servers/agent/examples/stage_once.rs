@@ -10,7 +10,7 @@
 //!
 //! ```bash
 //! cargo run -p probe-agent-server --features serve,insecure-plaintext \
-//!     --example stage_once -- http://127.0.0.1:47412 <release-uuid>
+//!     --example stage_once -- http://127.0.0.1:27412 <release-uuid>
 //! ```
 
 use probe_proto::agent as pb;

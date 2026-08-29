@@ -26,9 +26,9 @@ use probe_proto::agent::agent_reporting_service_server::AgentReportingService;
 use sqlx::PgPool;
 use tonic::{Request, Response, Status, Streaming};
 
-/// 인바운드 표면의 기본 주소. axum(8080)·Fleet(51061)·order-sim(51081) 과 겹치지
-/// 않는 대역이고, agent 의 제어 포트(47412)와 같은 47xxx 묶음에 둔다.
-pub const DEFAULT_REPORTING_ADDR: &str = "0.0.0.0:47420";
+/// 인바운드 표면의 기본 주소. axum(8080)·Fleet(21061)·order-sim(21081) 과 겹치지
+/// 않는 대역이고, agent 의 제어 포트(27412)와 같은 27xxx 묶음에 둔다.
+pub const DEFAULT_REPORTING_ADDR: &str = "0.0.0.0:27420";
 
 /// 헬스 스트림을 받는 쪽.
 pub struct AgentReporting {

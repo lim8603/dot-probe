@@ -13,9 +13,9 @@
 //! | 이름 | 기본값 | 무엇 |
 //! |---|---|---|
 //! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 와 `managed.json` 이 사는 곳 |
-//! | `PROBE_AGENT_DISCOVERY_PORT` | `47411` | UDP 질의를 듣는 포트 |
-//! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:47412` | gRPC 제어 표면 |
-//! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:47420` | Solution 의 `ReportHealth`·`DownloadRelease` 표면 |
+//! | `PROBE_AGENT_DISCOVERY_PORT` | `27411` | UDP 질의를 듣는 포트 |
+//! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:27412` | gRPC 제어 표면 |
+//! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:27420` | Solution 의 `ReportHealth`·`DownloadRelease` 표면 |
 //! | `PROBE_AGENT_REPORT_INTERVAL_SECS` | `15` | 보고 주기 — **주기는 agent 가 정한다** |
 //! | `OTA_PUBLIC_KEY` | (없음) | 믿는 서명 키. 쉼표로 **여러 개**(회전 창). 없으면 `Stage`·`Install` 만 거절한다 |
 //! | `PROBE_AGENT_INSTALL_ROOT` | `<data_dir>/apps` | 설치가 풀릴 뿌리. **호스트가 정한다** — 벤더 매니페스트는 이 아래 폴더 이름만 고른다 |
@@ -34,7 +34,7 @@ use probe_agent_server::{DEFAULT_CONTROL_PORT, DEFAULT_DISCOVERY_PORT, net};
 use probe_proto::agent::agent_control_service_server::AgentControlServiceServer;
 
 /// Solution 의 인바운드 표면 기본 주소 (`SOLUTION_AGENT_GRPC_ADDR` 의 짝).
-const DEFAULT_REPORT_URL: &str = "http://127.0.0.1:47420";
+const DEFAULT_REPORT_URL: &str = "http://127.0.0.1:27420";
 
 fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
     std::env::var(name)
