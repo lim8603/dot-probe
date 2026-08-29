@@ -64,8 +64,8 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
   `run-local-stack.ps1` 에 `-Conduit`(order-sim 대신 임베디드 브로커+`conduit-robot`·stub 0·DEMO_PATROL·plaintext 함의)·`-Alarm`(래치 E-stop) 추가.
   **verify-by-running 이 F1 을 fleet 자체 포트까지 확대 실측** — fleet gRPC `51061` 이 WinNAT excluded 범위(50997–51096)에 걸려 `WSAEACCES(10013)` 크래시.
   **Master 결정 = F1 전역 이전 착수 → ADR-057**: Fleet `51061→21061`·order-sim `51071/81/91→21071/81/91`·agent/solution `47xxx→27xxx`(바이너리 기본값, 전 OS 32768 밑). 실사 grep 전수 치환(agent `#[cfg(test)]` 51091 은 대상 밖).
-  **실 스택 4건 관통**: 세 모드 크래시 소멸 · conduit navigate 디스패치 MQTT 왕복(슬B) · E-stop 알람 Fleet `alarms[]`(슬C·origin Robot) · 기본 주문 왕복 OrderCompleted. 크레이트 테스트 0 fail.
-  ⚠ 미커밋(코드 3그룹) — CI 차단 중이라 push 유보(리셋 후 첫 푸시 마커 없이).
+  **실 스택 4건 관통**: 세 모드 크래시 소멸 · conduit navigate 디스패치 MQTT 왕복(슬B) · E-stop 알람 Fleet `alarms[]`(슬C·origin Robot) · 기본 주문 왕복 OrderCompleted. 크레이트 테스트 0 fail. (포트 커밋 3건 완료.)
+- **#173 (2026-08-29) — Solution-주도 SyncSimulation (Master: "SyncSimulation 진행" → "최종 e2e").** 배선은 전부 존재(3 트리거·`ORDER_SIM_GRPC_URL`·0028·수신부, TASK-158) — gap = 실 스택 검증뿐(E2E 가 order-sim 목킹). `run-local-stack.ps1` non-conduit Solution env 에 `ORDER_SIM_GRPC_URL`(21081)+클라 mTLS(`-Sync` 무대) + **E2E `simulation-sync.spec.ts`** 신설(목킹 제거·실 push→`/state`=sync 관통, `E2E_ORDER_SIM_LIVE=1` 게이트, tsc/eslint 0). **verify-by-running**: 실 스택에서 예약 생성 2초 만에 order-sim `config_source` file→sync·solution_id 일치·시드 예약 적재 = **실 스택 최초 push 실증**. ⚠ 미커밋(스펙+`-Sync`+README+docs)·CI 차단 중 push 유보.
 - **#171 (2026-08-23) — 리스크 청산: RSK-011 · RSK-014 둘 다 Closed.** Master 지시.
   **문서 드리프트 4건 정정** — 활성 Task 표의 TASK-172 행·다음 시작점·핵심 필드 3셀(#157 시점 잔존) · `risk_register` 의 RSK-014 ② 미반영.
   **푸시** — 93커밋을 올렸다. head 마커가 `[skip ci]` 라 워크플로는 돌지 않았고(확인 완료), CI 는 여전히 차단 상태다

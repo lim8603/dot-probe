@@ -139,8 +139,13 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
 - ~~**슬라이스 B**~~ **Done (#164)** — 위 §슬라이스 B. 브로커 배치 = Fleet 내장(ADR-053) · conduit 로봇 실배선 · Fleet 재시작 동일 결과.
 - ~~**콘솔 합류 + 실 알람**~~ **Done (#168)** — 위 §슬라이스 C. 실 conduit 로봇 알람이 실 Fleet WS 로 콘솔 「활성」에 관통(목킹 아님). 잔여 = run-local-stack conduit 모드·mTLS conduit·콘솔 배포 형상.
 - **TASK-170 mid-task 영속 복구** — 구동 로봇이 `executing_task` 를 계속 들고 Fleet 이 영속에서 바인딩 재구성(현재 최소 로봇은 재연결 시 idle 재announce). ADR-051 D2.
-- **Solution-주도 시나리오 경로** — order-sim 을 fallback 스케줄 대신 Solution 의 `SyncSimulation`
-  (ADR-043)으로 구동 + `Running(Simulation)` 솔루션 승격·시딩(현재는 order-sim 직접 구동).
+- ~~**Solution-주도 시나리오 경로**~~ **Done (#173)** — order-sim 을 fallback 스케줄 대신 Solution 의
+  `SyncSimulation`(ADR-043)으로 구동. 배선은 전부 존재했고(3 트리거·`ORDER_SIM_GRPC_URL`·0028·수신부, TASK-158)
+  gap 은 **실 스택 검증뿐**(E2E 가 order-sim 목킹). `run-local-stack.ps1` non-conduit Solution env 에
+  `ORDER_SIM_GRPC_URL`(21081)+클라 mTLS 배선(`-Sync` 무대) + **E2E `client/e2e/simulation-sync.spec.ts`**
+  (목킹 제거·`Running(Simulation)` 솔루션에 예약 생성→실 push→order-sim `/state`=sync 관통, `E2E_ORDER_SIM_LIVE=1`
+  게이트). **verify-by-running**: 실 스택에서 예약 생성 2초 만에 order-sim `config_source` file→sync·solution_id
+  일치·시드 예약 적재 = **실 스택 최초 push 실증**. Master 스티어 = 최종 E2E. 상세 = [deploy/README](../../../deploy/README.md#solution-driven-scenario-syncsimulation-task-067-adr-043).
 - **경화** — F1 포트 이전 결정 · F2 agent/signal mTLS · 브로커 인증/ACL(로봇별 토픽 격리, ADR-053 후속).
 - **콘솔 합류** — vite dev(사설 CA 신뢰) 또는 정적 산출물로 브라우저까지 왕복(B10 배포 형상).
 - **conduit-robot 오케스트레이션** — `run-local-stack.ps1` 에 conduit 모드 추가 또는 별도 스크립트(현재는 수동 env 기동, deploy/README 문서화 대상).
