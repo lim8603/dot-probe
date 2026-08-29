@@ -221,6 +221,15 @@ function Get-FleetEnv {
 if ($RestartFleet) {
     if (-not (Test-Path $pidFile)) { Die "no $pidFile — start a stack first (run without -RestartFleet)" }
     $lines = Get-Content $pidFile
+    # A conduit stack embeds the broker in the fleet (ADR-053), so a restart must
+    # keep -Conduit on — otherwise Get-FleetEnv omits the broker env, the fleet
+    # relaunches broker-less, and the still-running conduit-robot has nothing to
+    # reconnect to (the TASK-170 hand-off drill hit exactly this). Detect the
+    # conduit stack from stack.pids so `-RestartFleet` alone suffices.
+    if (-not $Conduit -and ($lines | Where-Object { $_ -match "\bconduit-robot$" })) {
+        $Conduit = $true
+        Info "detected conduit stack in $pidFile — relaunching the fleet with its embedded broker"
+    }
     $fleetLine = $lines | Where-Object { $_ -match "\bfleet$" } | Select-Object -First 1
     if (-not $fleetLine) { Die "no fleet pid in $pidFile" }
     $fleetPid = [int](($fleetLine -split "\s+", 2)[0])
