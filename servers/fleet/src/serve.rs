@@ -1812,19 +1812,27 @@ async fn orders_preflight() -> AxumResponse {
     )
 }
 
-/// Which console order a `POST /orders` body carries. Only software-update is
-/// wired (TASK-064 ④-d); the other three tabs (transport, move, job-template)
-/// are the dialog's future kinds and reach the same [`FleetCore::process_order`]
-/// when their forms land.
+/// Which console order a `POST /orders` body carries — one per tab of the
+/// console's add-order dialog. Each maps to an [`OrderIntent`] variant and reaches
+/// the same [`FleetCore::process_order`] (TASK-060 Q2 wired transport/move/
+/// job-template alongside the software-update kind TASK-064 ④-d first shipped).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ConsoleOrderKind {
+    /// Carry a payload from `origin` to `destination` (a two-leg mission).
+    Transport,
+    /// Send a robot to `destination`; an optional named robot pins it up front.
+    Move,
+    /// Run a job template, filling its `{…}` bindings.
+    JobTemplate,
     /// Update the named robots to a release — parks each at its nearest service
     /// point, holds it, installs, and returns it (TASK-064 ④).
     SoftwareUpdate,
 }
 
-/// `POST /orders` request body — an order the console operator submits.
+/// `POST /orders` request body — an order the console operator submits. `kind`
+/// drives which of the other fields are read; the rest default so one shape
+/// carries every tab (the same fields the gRPC `SubmitOrderRequest` spreads).
 #[derive(serde::Deserialize)]
 struct SubmitOrderBody {
     /// Which kind of order this is (drives which other fields are read).
@@ -1835,6 +1843,24 @@ struct SubmitOrderBody {
     /// Software-update: target robot serials. At least one required.
     #[serde(default)]
     robots: Vec<String>,
+    /// Transport: where the payload is picked up. Required for transport.
+    #[serde(default)]
+    origin: String,
+    /// Transport/move: where the payload (or robot) goes. Required for both.
+    #[serde(default)]
+    destination: String,
+    /// Transport: what is carried. Required for transport.
+    #[serde(default)]
+    payload_type: String,
+    /// Move: an optional robot to pin the move to (usually the fleet chooses).
+    #[serde(default)]
+    robot: Option<String>,
+    /// Job-template: which template to run. Required for job-template.
+    #[serde(default)]
+    template_id: String,
+    /// Job-template: values filling the template's `{…}` slots (may be empty).
+    #[serde(default)]
+    bindings: std::collections::BTreeMap<String, String>,
 }
 
 /// `POST /orders` response — what the fleet did with the order, so the dialog
@@ -1863,7 +1889,43 @@ struct SubmitOrderReceipt {
 fn build_console_order(
     body: SubmitOrderBody,
 ) -> Result<probe_host_interface::HostOrder, &'static str> {
-    match body.kind {
+    // The console mints the correlation id; the receipt hands it back as
+    // `order_id` so the operator can find the order in the live view.
+    let intent = match body.kind {
+        ConsoleOrderKind::Transport => {
+            if body.origin.is_empty() {
+                return Err("origin is required");
+            }
+            if body.destination.is_empty() {
+                return Err("destination is required");
+            }
+            if body.payload_type.is_empty() {
+                return Err("payload_type is required");
+            }
+            probe_host_interface::OrderIntent::Transport {
+                origin: body.origin,
+                destination: body.destination,
+                payload_type: body.payload_type,
+            }
+        }
+        ConsoleOrderKind::Move => {
+            if body.destination.is_empty() {
+                return Err("destination is required");
+            }
+            probe_host_interface::OrderIntent::Move {
+                destination: body.destination,
+                robot: body.robot,
+            }
+        }
+        ConsoleOrderKind::JobTemplate => {
+            if body.template_id.is_empty() {
+                return Err("template_id is required");
+            }
+            probe_host_interface::OrderIntent::JobTemplate {
+                template_id: body.template_id,
+                bindings: body.bindings,
+            }
+        }
         ConsoleOrderKind::SoftwareUpdate => {
             if body.release_id.is_empty() {
                 return Err("release_id is required");
@@ -1871,18 +1933,16 @@ fn build_console_order(
             if body.robots.is_empty() {
                 return Err("robots must name at least one target");
             }
-            // The console mints the correlation id; the receipt hands it back as
-            // `order_id` so the operator can find the order in the live view.
-            let intent = probe_host_interface::OrderIntent::SoftwareUpdate {
+            probe_host_interface::OrderIntent::SoftwareUpdate {
                 release_id: body.release_id,
                 robots: body.robots,
-            };
-            Ok(probe_host_interface::HostOrder::from_intent(
-                Uuid::new_v4().to_string(),
-                intent,
-            ))
+            }
         }
-    }
+    };
+    Ok(probe_host_interface::HostOrder::from_intent(
+        Uuid::new_v4().to_string(),
+        intent,
+    ))
 }
 
 /// Serve `POST /orders` (TASK-064 ④-d): bearer-check, build the order, run it
