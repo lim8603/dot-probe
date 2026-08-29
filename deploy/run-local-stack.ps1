@@ -21,6 +21,14 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop
 #
+# Restart-recovery drill (TASK-170 ㉮): with a stack already up, -RestartFleet
+# kills only the Fleet mid-flight and relaunches it against the same
+# FLEET_PERSIST_PATH (Solution + order-sim stay up). The restart banner reports
+# `restored N orders, N missions` and the upstream re-dials and keeps pushing —
+# the durable ADR-051 store carrying the in-flight order ledger across the crash.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -RestartFleet
+#
 # Conduit MQTT robot mode (slice B/C, ADR-053): -Conduit swaps order-sim for an
 # out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
 # embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN), runs
@@ -47,6 +55,7 @@ param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
     [switch]$Stop,        # kill a stack started by a previous run and exit
+    [switch]$RestartFleet, # TASK-170 ㉮ recovery drill: kill only the Fleet mid-flight and restart it against the same FLEET_PERSIST_PATH (Solution + order-sim stay up)
     [switch]$Conduit,     # conduit MQTT robot mode (slice B/C): embedded broker + out-of-process robot, no order-sim
     [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot (slice C)
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
@@ -113,7 +122,7 @@ $signBin = Join-Path $repo "target\debug\solution-sign-package.exe"
 
 # --- build (mTLS variant unless -Plaintext) ---------------------------------
 $feat = if ($Plaintext) { "insecure-plaintext" } else { "" }
-if (-not $NoBuild) {
+if (-not $NoBuild -and -not $RestartFleet) {
     Info "building server binaries$(if ($Plaintext){' (insecure-plaintext)'})..."
     Push-Location $repo
     $fleetFeat = if ($Plaintext) { "serve,insecure-plaintext" } else { "serve" }
@@ -170,6 +179,66 @@ if (-not $Plaintext) {
 }
 $scheme = if ($Plaintext) { "http" } else { "https" }
 
+# --- Fleet env (single source) ----------------------------------------------
+# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051 D1
+# FleetPersist, TASK-170 S3b): the Fleet writes its order ledger, missions, and
+# bindings to this SQLite file every tick and reloads them on startup, so a Fleet
+# restart mid-order does not orphan in-flight work. The file lives in the
+# gitignored runtime dir; delete it (or -Stop then remove) for a clean slate.
+#
+# Get-FleetEnv is the single source for the Fleet's env so the -RestartFleet
+# recovery drill relaunches with the exact same environment — no drift.
+function Get-FleetEnv {
+    $e = @{
+        JWT_SECRET        = $jwt
+        WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
+        REDIS_URL         = "redis://localhost:6379"
+        REWIND_DIR        = (Join-Path $runtime "rewind")
+        DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
+        FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
+    } + $tlsFleet
+    if ($Conduit) {
+        # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
+        # 0 stub robots so the real conduit robot is the whole fleet rather than
+        # competing with simulated ones for the DEMO_PATROL missions.
+        $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
+        $e["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
+        $e["FLEET_STUB_ROBOTS"]   = "0"
+        # mTLS: the embedded broker serves with the server cert + client CA (already in
+        # $tlsFleet), and the fleet's own adapter dials it as a client — so it needs
+        # the client cert material too. $tlsClient is empty under -Plaintext.
+        if (-not $Plaintext) { $e += $tlsClient }
+    }
+    return $e
+}
+
+# --- -RestartFleet: TASK-170 ㉮ recovery drill ------------------------------
+# Kill only the Fleet pid recorded in stack.pids (mid-flight — the store is
+# written every tick) and relaunch it against the same FLEET_PERSIST_PATH under
+# the same TLS posture. Solution + order-sim keep running, so this exercises the
+# real "the Fleet process died and came back" path: the restart banner reports
+# `restored N orders, N missions` and the upstream re-dials and keeps pushing.
+if ($RestartFleet) {
+    if (-not (Test-Path $pidFile)) { Die "no $pidFile — start a stack first (run without -RestartFleet)" }
+    $lines = Get-Content $pidFile
+    $fleetLine = $lines | Where-Object { $_ -match "\bfleet$" } | Select-Object -First 1
+    if (-not $fleetLine) { Die "no fleet pid in $pidFile" }
+    $fleetPid = [int](($fleetLine -split "\s+", 2)[0])
+    Info "recovery drill: killing fleet pid $fleetPid (mid-flight)..."
+    $fp = Get-Process -Id $fleetPid -ErrorAction SilentlyContinue
+    if ($fp) { Stop-Process -Id $fleetPid -Force; Start-Sleep -Seconds 2 }
+    else { Warn "fleet pid $fleetPid already gone — relaunching anyway" }
+    $store = Join-Path $runtime "fleet-recovery.sqlite"
+    if (Test-Path $store) { Ok ("store on disk: {0:n0} bytes @ {1:HH:mm:ss}" -f (Get-Item $store).Length, (Get-Item $store).LastWriteTime) }
+    $p = Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log")
+    # rewrite stack.pids with the new fleet pid so -Stop still tears the stack down
+    ($lines | ForEach-Object { if ($_ -match "\bfleet$") { "{0} fleet" -f $p.Id } else { $_ } }) | Set-Content $pidFile
+    Write-Host ""
+    Ok "fleet restarted — read the recovery banner:"
+    Write-Host "  Select-String -Path $runtime\fleet.log -Pattern 'restart recovery'"
+    exit 0
+}
+
 # --- 1) Solution ------------------------------------------------------------
 $solEnv = @{
     DATABASE_URL   = "postgresql://probe:probe@localhost:5432/probe_solution"
@@ -195,33 +264,8 @@ if (-not $Plaintext) {
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
-# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051 D1
-# FleetPersist, TASK-170 S3b): the Fleet writes its order ledger, missions, and
-# bindings to this SQLite file every tick and reloads them on startup, so a Fleet
-# restart mid-order does not orphan in-flight work. The file lives in the
-# gitignored runtime dir; delete it (or -Stop then remove) for a clean slate.
-$fleetEnv = @{
-    JWT_SECRET        = $jwt
-    WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
-    REDIS_URL         = "redis://localhost:6379"
-    REWIND_DIR        = (Join-Path $runtime "rewind")
-    DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
-    FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
-} + $tlsFleet
-if ($Conduit) {
-    # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
-    # 0 stub robots so the real conduit robot is the whole fleet rather than
-    # competing with simulated ones for the DEMO_PATROL missions.
-    $fleetEnv["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
-    $fleetEnv["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
-    $fleetEnv["FLEET_STUB_ROBOTS"]   = "0"
-    # mTLS: the embedded broker serves with the server cert + client CA (already in
-    # $tlsFleet), and the fleet's own adapter dials it as a client — so it needs
-    # the client cert material too. $tlsClient is empty under -Plaintext.
-    if (-not $Plaintext) { $fleetEnv += $tlsClient }
-}
 Start-Sleep -Seconds 2
-Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") $fleetEnv (Join-Path $runtime "fleet.log") | Out-Null
+Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
 
 # --- 3) third process: conduit robot (conduit mode) or order-sim -------------
 Start-Sleep -Seconds 3
