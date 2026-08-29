@@ -86,6 +86,10 @@ pub async fn run() -> anyhow::Result<()> {
         maps,
         agents: crate::entities::agent_discovery::CandidateStore::new(),
     });
+    // Serve the console's static build alongside the API when configured
+    // (ADR-059: gateway-less, `/api` same-origin). Inert unless PROBE_CONSOLE_DIR
+    // is set, so dev (vite) and API-only deployments are unaffected.
+    let app = mount_console(app);
 
     // agent 들이 헬스를 밀어 넣고 릴리즈를 당겨 가는 표면 (TASK-064 ②-b · ③-a).
     // axum 과 **다른 포트**다 — 근거는 `agent_reporting` 모듈 문서.
@@ -131,6 +135,33 @@ pub async fn run() -> anyhow::Result<()> {
     .context("server error")?;
 
     Ok(())
+}
+
+/// Mount the console's static build as the router's fallback when
+/// `PROBE_CONSOLE_DIR` points at a built `client/dist` (ADR-059: the Solution
+/// server serves the console, gateway-less, so `/api` is same-origin). Requests
+/// matching neither `/health` nor `/api/v1/*` fall through to [`ServeDir`]; a
+/// path with no matching file serves `index.html` so the SPA's own router takes
+/// it (client-side routing). Unset = API only — the dev loop where vite serves
+/// the console, logged so a deployment that meant to ship the console notices it
+/// is off.
+fn mount_console(app: axum::Router) -> axum::Router {
+    use tower_http::services::{ServeDir, ServeFile};
+    let Ok(dir) = std::env::var("PROBE_CONSOLE_DIR") else {
+        tracing::info!("console serving off (PROBE_CONSOLE_DIR unset) — API only");
+        return app;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let index = dir.join("index.html");
+    if !index.is_file() {
+        tracing::warn!(
+            dir = %dir.display(),
+            "PROBE_CONSOLE_DIR has no index.html — console serving off"
+        );
+        return app;
+    }
+    tracing::info!(dir = %dir.display(), "serving console (static, SPA fallback)");
+    app.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
 }
 
 /// Open the inbound gRPC surface agents use (TASK-064 ②-b · ③-a).

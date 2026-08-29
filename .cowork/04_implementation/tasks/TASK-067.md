@@ -162,5 +162,10 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   (`client/dist`)을 **Solution 서버가 tower-http `ServeDir`+SPA 폴백으로 직접 서빙**(무게이트웨이·직결 정합,
   `/api` 동오리진). Fleet WS·order-sim 은 직결(CORS) 유지. 리버스 프록시/게이트웨이 없음. 인증서 = 운영자 PC 가
   사설 CA 신뢰(ADR-058 궤도). 배포 형상 나머지(패키징·자산 B10/B39·네이티브 B8·토폴로지 ADR-022/015)는 트리거별
-  후속. ⚠ **구현(Solution `ServeDir` 배선)은 후속** — 이 세션은 결정만.
+  후속. **구현 Done (#173)**: solution `serve.rs` `mount_console` — `PROBE_CONSOLE_DIR` 설정 시 tower-http
+  `ServeDir`+`ServeFile`(index) 폴백을 라우터 `fallback_service` 로(미설정=API only·dev vite, 미존재 index=경고
+  후 off). `build_router` 무변경(테스트 무영향)·bin 에서만 얹음. **verify-by-running**: 실 dist+실 서버 → `/`·미지
+  SPA 경로 `/dashboard` = index.html(200 html, title Probe Fleet Console) · `/assets/*.js` = 정적(200 js 22KB) ·
+  `/health` = json(라우트 우선) · `/api/v1/auth/me` 무인증 = **401 json**(SPA 비잠식) · 미지 에셋 = SPA 폴백.
+  clippy/check 0. ⚠ 배포 형상 나머지(패키징·자산 B10/B39·네이티브 B8·토폴로지)는 트리거별.
 - **conduit-robot 오케스트레이션** — `run-local-stack.ps1` 에 conduit 모드 추가 또는 별도 스크립트(현재는 수동 env 기동, deploy/README 문서화 대상).

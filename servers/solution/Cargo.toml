@@ -67,6 +67,9 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "fs"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }
 axum = { workspace = true, features = ["multipart"] }
+# Serves the console's static build (`client/dist`) with an SPA index fallback
+# when PROBE_CONSOLE_DIR is set — the gateway-less deployment shape (ADR-059).
+tower-http = { version = "0.6", features = ["fs"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
