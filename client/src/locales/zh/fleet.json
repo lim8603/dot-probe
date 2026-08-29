@@ -268,7 +268,7 @@
       "job": "作业模板",
       "sw": "软件更新"
     },
-    "otherStub": "此订单类型的表单不在此切片范围内。",
+    "jobStub": "作业模板订单表单正在准备中（等待位点契约）。",
     "release": "版本发布",
     "selectLine": "选择系列",
     "selectVersion": "选择版本",
@@ -277,10 +277,38 @@
     "targetCount": "{{count}}台",
     "serialPlaceholder": "直接输入序列号（例：R-052）",
     "serialAdd": "添加",
-    "notice": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",
+    "provisional": "契约准备中",
+    "selectLocation": "选择地点",
+    "noLocations": "当前实时方案没有区域或设备。",
+    "loc": {
+      "zone": "区域",
+      "equipment": "设备"
+    },
+    "move": {
+      "destination": "目的地",
+      "pin": "指定机器人",
+      "pinNone": "不指定 · 由管控调度"
+    },
+    "carry": {
+      "route": "起点 → 终点",
+      "selectOrigin": "起点地点",
+      "selectDest": "终点地点",
+      "payload": "搬运物",
+      "selectPayload": "选择搬运物",
+      "noPayloads": "尚未登记搬运物。"
+    },
+    "notice": {
+      "sw": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",
+      "move": "已添加移动订单 · {{dest}}",
+      "carry": "已添加搬运订单 · {{origin}} → {{dest}}"
+    },
     "reject": {
       "releaseRequired": "请选择发布版本 — 系列和版本都必填。",
       "targetRequired": "请至少选择一台机器人。",
+      "destRequired": "请选择目的地。",
+      "originRequired": "请选择起点地点。",
+      "payloadRequired": "请选择搬运物。",
+      "sameLocation": "起点与终点相同 — 请选择不同地点。",
       "unknownRobot": "{{serial}} — 机队中没有此机器人。",
       "unknownRobotServer": "有目标不在机队中。",
       "noServicePoint": "有目标没有可达的维护点。",

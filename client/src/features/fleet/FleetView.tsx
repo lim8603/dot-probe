@@ -865,6 +865,7 @@ export default function FleetView() {
         open={orderOpen}
         onClose={() => setOrderOpen(false)}
         robots={displayRobots}
+        solutionId={live?.id ?? null}
         onSubmitted={(notice) => setOrderNotice(notice)}
       />
       <RetentionSettings

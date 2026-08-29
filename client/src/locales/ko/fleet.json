@@ -268,7 +268,7 @@
       "job": "작업양식",
       "sw": "SW 업데이트"
     },
-    "otherStub": "이 주문 종류의 폼은 이 슬라이스 범위 밖입니다.",
+    "jobStub": "작업 양식 주문 폼은 준비 중입니다 (자리 계약 대기).",
     "release": "릴리즈",
     "selectLine": "계열 선택",
     "selectVersion": "버전 선택",
@@ -277,10 +277,38 @@
     "targetCount": "{{count}}대",
     "serialPlaceholder": "시리얼 직접 입력 (예: R-052)",
     "serialAdd": "추가",
-    "notice": "{{line}} {{version}} 업데이트 주문을 추가했습니다 · 임무 {{count}}건",
+    "provisional": "계약 준비 중",
+    "selectLocation": "지점 선택",
+    "noLocations": "라이브 솔루션에 존·설비가 없습니다.",
+    "loc": {
+      "zone": "존",
+      "equipment": "설비"
+    },
+    "move": {
+      "destination": "목적지",
+      "pin": "지목 로봇",
+      "pinNone": "지목 없음 · 관제가 배차한다"
+    },
+    "carry": {
+      "route": "출발 → 도착",
+      "selectOrigin": "출발 지점",
+      "selectDest": "도착 지점",
+      "payload": "운반물",
+      "selectPayload": "운반물 선택",
+      "noPayloads": "등록된 운반물이 없습니다."
+    },
+    "notice": {
+      "sw": "{{line}} {{version}} 업데이트 주문을 추가했습니다 · 임무 {{count}}건",
+      "move": "이동 주문을 추가했습니다 · {{dest}}",
+      "carry": "운반 주문을 추가했습니다 · {{origin}} → {{dest}}"
+    },
     "reject": {
       "releaseRequired": "릴리즈를 고르세요 — 계열과 버전이 모두 필요합니다.",
       "targetRequired": "대상 로봇을 최소 한 대 고르세요.",
+      "destRequired": "목적지를 고르세요.",
+      "originRequired": "출발 지점을 고르세요.",
+      "payloadRequired": "운반물을 고르세요.",
+      "sameLocation": "출발과 도착이 같습니다 — 다른 지점을 고르세요.",
       "unknownRobot": "{{serial}} — 함대에 없는 시리얼입니다.",
       "unknownRobotServer": "대상 중 함대에 없는 시리얼이 있습니다.",
       "noServicePoint": "대상 중 닿는 정비 지점이 없는 로봇이 있습니다.",

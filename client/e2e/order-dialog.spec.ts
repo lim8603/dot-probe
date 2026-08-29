@@ -108,6 +108,42 @@ async function openDialog(page: Page) {
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
+/** 이동·운반의 지점 목록은 라이브 솔루션 오버레이(존·설비)에서 온다 — 존/설비를 목으로 세운다. */
+const SOLUTION = {
+  id: 'sol-e2e',
+  name: 'e2e-sol',
+  map_id: 'map-e2e',
+  state: 'Running',
+  lifecycle: 'live',
+};
+const OVERLAY = {
+  solution_id: 'sol-e2e',
+  version: 1,
+  data: {
+    zones: [{ id: 'ZB', name: '적재 B', taxonomy: 'work', polygon: [[0, 0], [2, 0], [2, 2]] }],
+    equipments: [{ id: 'C2', label: '충전기 C2', equipment_type: 'charger', pose: { x: 3, y: 3, theta: 0 } }],
+  },
+};
+const PAYLOADS = { items: [{ id: 'pl-1', name: '톤백' }], page: 0, page_size: 200, total: 1 };
+
+/** 라이브 솔루션 + 오버레이(존·설비) + 운반물을 목으로 세운다(이동·운반 지점 원천). */
+async function openDialogLive(page: Page) {
+  await page.route(/\/solutions\?/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [SOLUTION], page: 0, page_size: 100, total: 1 }),
+    }),
+  );
+  await page.route(/\/solutions\/[^/]+\/overlay/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OVERLAY) }),
+  );
+  await page.route(/\/payloads/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS) }),
+  );
+  await openDialog(page);
+}
+
 test('주문 다이얼로그 — 릴리즈·대상을 골라 제출하면 수용 알림이 선다', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-1', mission_count: 1 });
   await openDialog(page);
@@ -161,4 +197,59 @@ test('주문 다이얼로그 — 릴리즈·대상 누락은 왕복 없이 화�
   // 아무것도 안 고르고 제출 → 화면이 두 누락을 즉시 잡는다(POST 없음).
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+});
+
+test('주문 다이얼로그 — 이동/운반 탭의 누락도 화면이 먼저 잡는다', async ({ page }) => {
+  await openDialog(page);
+  const dialog = page.getByRole('dialog');
+
+  // 이동: 목적지 없이 제출 → 화면이 잡는다(라이브 솔루션 없이 지점이 비어도).
+  await dialog.locator('[data-order-kind="move"]').click();
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+
+  // 운반: 출발·도착·운반물 없이 제출 → 화면이 잡는다.
+  await dialog.locator('[data-order-kind="carry"]').click();
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+});
+
+test('주문 다이얼로그 — 이동 탭: 목적지(존·설비)를 골라 제출하면 수용 알림이 선다', async ({ page }) => {
+  await stubOrders(page, { accepted: true, order_id: 'o-2', mission_count: 1 });
+  await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="move"]').click();
+  // 지점 드롭다운(존·설비 혼합)에서 목적지 선택.
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  // 지목 없음(기본) 그대로 — 관제가 배차한다.
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.locator('[data-order-notice]')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('주문 다이얼로그 — 운반 탭: 출발=도착은 인라인으로, 다른 지점이면 제출된다', async ({ page }) => {
+  await stubOrders(page, { accepted: true, order_id: 'o-3', mission_count: 1 });
+  await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="carry"]').click();
+  // 출발·도착을 같은 존으로 → 인라인 경고(서버까지 안 보낸다).
+  await dialog.getByRole('combobox').nth(0).click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  await expect(dialog.locator('[data-order-same-location]')).toBeVisible();
+
+  // 도착을 설비로 바꾸고 운반물 선택 → 제출.
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: /C2 충전기 C2/ }).click();
+  await dialog.getByRole('combobox').nth(2).click();
+  await page.getByRole('option', { name: '톤백' }).click();
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.locator('[data-order-notice]')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

@@ -29,6 +29,16 @@ export interface SwUpdateOrderRequest {
   robots: string[];
 }
 
+/**
+ * `POST /orders` 의 전선 본문 — 한 형태에 네 종류가 다 실린다(서버 `SubmitOrderBody`).
+ * `kind` 가 서버가 어느 필드를 읽을지 정하므로, 종류마다 필요한 칸만 채워 보낸다.
+ * 작업양식(`job_template`)은 자리 스키마 조회 계약이 없어 이번 슬라이스에서 뺐다(TASK-060 Q2).
+ */
+export type ConsoleOrderBody =
+  | { kind: 'software_update'; release_id: string; robots: string[] }
+  | { kind: 'transport'; origin: string; destination: string; payload_type: string }
+  | { kind: 'move'; destination: string; robot?: string };
+
 /** `POST /orders` 응답 — 서버가 주문을 어떻게 판정했는지. */
 export interface SubmitOrderReceipt {
   /** `true` = 주문이 섰다(미션 생성) · `false` = 거부. */
@@ -50,14 +60,14 @@ interface RawReceipt {
 }
 
 /**
- * SW 업데이트 주문을 Fleet 에 제출한다.
+ * 콘솔 주문을 Fleet 에 제출한다 — 네 탭(운반·이동·작업·SW) 공용 경로.
  *
  * @throws 네트워크 오류나 400/401/5xx 응답에서 `Error`(본문 문구를 싣는다).
  *   200 은 수용·거부 **양쪽 모두** — 거부는 잘못된 요청이 아니라 세계의 판정
  *   (ADR-034)이라 HTTP 오류가 아니고, 응답의 `accepted`/`rejection` 으로 읽는다.
  */
-export async function submitSwUpdateOrder(
-  body: SwUpdateOrderRequest,
+export async function submitOrder(
+  body: ConsoleOrderBody,
   token: string,
 ): Promise<SubmitOrderReceipt> {
   const response = await fetch(`${fleetHttpBase()}/orders`, {
@@ -66,11 +76,7 @@ export async function submitSwUpdateOrder(
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      kind: 'software_update',
-      release_id: body.releaseId,
-      robots: body.robots,
-    }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
@@ -83,4 +89,15 @@ export async function submitSwUpdateOrder(
     missionCount: raw.mission_count,
     rejection: raw.rejection,
   };
+}
+
+/** SW 업데이트 주문을 제출한다 — `submitOrder` 로 위임하는 얇은 래퍼(계열→버전 화면의 형태 유지). */
+export async function submitSwUpdateOrder(
+  body: SwUpdateOrderRequest,
+  token: string,
+): Promise<SubmitOrderReceipt> {
+  return submitOrder(
+    { kind: 'software_update', release_id: body.releaseId, robots: body.robots },
+    token,
+  );
 }
