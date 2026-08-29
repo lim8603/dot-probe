@@ -158,5 +158,9 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   브로커 스코프**(inter-fleet 격리는 브로커 인스턴스 경계로 구조에서 확보 — ADR-053 근거 보강). intra-fleet
   로봇 대 로봇 격리는 **RSK-015 로 수용**하고, 필요해질 때 경로 = ADR-058 로봇별 신원 + 내장 rumqttd 인가
   훅(외부 브로커 교체 아님). VDA5050 도 인가를 브로커에 위임하므로 동일 벽.
-- **콘솔 합류** — vite dev(사설 CA 신뢰) 또는 정적 산출물로 브라우저까지 왕복(B10 배포 형상).
+- **콘솔 합류(배포 형상)** — **결정 완료 (#173, ADR-059, Master "제안대로 하자").** 콘솔 = 정적 산출물
+  (`client/dist`)을 **Solution 서버가 tower-http `ServeDir`+SPA 폴백으로 직접 서빙**(무게이트웨이·직결 정합,
+  `/api` 동오리진). Fleet WS·order-sim 은 직결(CORS) 유지. 리버스 프록시/게이트웨이 없음. 인증서 = 운영자 PC 가
+  사설 CA 신뢰(ADR-058 궤도). 배포 형상 나머지(패키징·자산 B10/B39·네이티브 B8·토폴로지 ADR-022/015)는 트리거별
+  후속. ⚠ **구현(Solution `ServeDir` 배선)은 후속** — 이 세션은 결정만.
 - **conduit-robot 오케스트레이션** — `run-local-stack.ps1` 에 conduit 모드 추가 또는 별도 스크립트(현재는 수동 env 기동, deploy/README 문서화 대상).
