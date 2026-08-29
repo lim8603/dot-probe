@@ -10,7 +10,7 @@
  * 같은 뜻에 이름이 둘이면 언젠가 갈리므로 개념당 이름은 하나다 —
  * 삭제는 `DeleteOutline`, 복사는 `ContentCopy`, 잠금은 `Lock`, 고정은 `PushPin`.
  *
- * 규칙 = `.cowork/03_design_artifacts/icon-map.md`.
+ * 규칙 = `design/icon-map.md`.
  * `@mui/icons-material` 을 직접 임포트하는 파일이 생기면 그 순간 혼용이 돌아온다.
  */
 export type { SvgIconComponent } from '@mui/icons-material';

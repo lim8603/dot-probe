@@ -192,7 +192,7 @@ interface BackgroundImportWizardProps {
 
 /**
  * 배경 임포트 위저드 (ADR-028, TASK-059B 스트림 B · 시안
- * `BackgroundImportWizard` — design_brief_059B_import.md §2).
+ * `BackgroundImportWizard` — design_briefs_retired.md#brief-059b §2).
  *
  * 4단계: 파일 업로드 → 레이어 매핑 → 좌표계 → 생성. 임포트는 **기준정보 >
  * 배경** 소관이다(편집기 아님 — 편집기에서 배경은 읽기 전용 바닥면).

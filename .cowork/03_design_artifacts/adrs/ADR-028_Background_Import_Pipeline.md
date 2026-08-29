@@ -26,7 +26,7 @@ TASK-059B 스트림 B(배경 파이프라인) 착수 시점에 두 갈래의 미
 - [tech_stack.md](../tech_stack.md) §CAD 파싱 — "DXF 1차 = dxf-rs (Rust → **WASM**), WASM으로 대형 CAD 성능 유리"
 - [ui_spec.md](../ui_spec.md) §4.3 — "dxf-rs(**WASM**)로 파싱 → 레이어 구조 추출"
 - [ui_spec.md](../ui_spec.md) §5.2 — "CAD(DXF) → **서버사이드** 타일 생성"
-- [design_brief_059B_import.md](../design_brief_059B_import.md) §1 — "**서버가** z0~z9 래스터 타일을 생성", 시안 단계④ = 서버 진행 체크리스트(취소 불가 캡션)
+- [design_briefs_retired.md#brief-059b](../design_briefs_retired.md#brief-059b) §1 — "**서버가** z0~z9 래스터 타일을 생성", 시안 단계④ = 서버 진행 체크리스트(취소 불가 캡션)
 
 즉 **파싱은 클라 WASM, 렌더는 서버**로 갈라진 채 어느 쪽도 ADR로 고정되지 않았다. 이 상태로 구현에 들어가면 **배경 버전 콘텐츠 해시의 산출 주체**가 흔들린다 — ADR-020 축 5(배경 버전 불변 + 콘텐츠 주소화)의 전제가 깨진다.
 

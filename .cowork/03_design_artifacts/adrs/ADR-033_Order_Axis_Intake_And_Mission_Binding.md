@@ -136,5 +136,5 @@ AI 원안은 *합치자*였고 근거는 결정론이었다(같은 seed → 같�
 
 - ADR-006 §1.7 (`HostInterfacePort` 등재) · ADR-015 (Fleet 내부 아키텍처, sans-IO 코어) · ADR-017 (시뮬레이션 아키텍처 — 두 관심사 분리) · ADR-019 (ports = semver 안정) · ADR-021 (Order/Mission/Task 3-tier, thin `Order`)
 - `04_implementation/task_registry.md` TASK-066 · `milestones/MS-008_Agent_OTA_OrderSim.md`
-- `03_design_artifacts/design_brief_066_order_simulation.md` (오더 시뮬레이션 뷰 v2)
+- `03_design_artifacts/design_briefs_retired.md#brief-066` (오더 시뮬레이션 뷰 v2 · 은퇴 브리프)
 - 세션 로그: `session_2026-08-01_002.md` §시뮬레이터 재논의 · `session_2026-08-01_003.md`

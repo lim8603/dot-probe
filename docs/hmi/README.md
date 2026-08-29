@@ -24,6 +24,6 @@
 
 ## 관련
 
-- **시안 회신이 색값의 출처다** — `.cowork/03_design_artifacts/design-context.md` §🎨
-- **아이콘은 별도 SSOT** — `.cowork/03_design_artifacts/icon-map.md`
+- **시안 회신이 색값의 출처다** — `design/design-context.md` §🎨
+- **아이콘은 별도 SSOT** — `design/icon-map.md`
 - **화면 문자열** — `client/src/locales/{ko,en,zh}/`

@@ -163,9 +163,10 @@ red run** 이다(#139 에서 실제로 하나 쌓였다). 〔후속 후보〕 `s
 
 ## 디자인 소통 채널 (#138 · #176 재편)
 
-Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](.cowork/03_design_artifacts/design-protocol.md)
+Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/design-protocol.md)
 를 따른다**(디자인이 발급한 규약 문서 · 서식·공통 규칙의 SSOT). 창구는 **`design-context.md`
-한 파일**이다.
+한 파일**이다. 시안(`*.dc.html`)·`support.js`·창구 3종(`design-context.md`·`design-protocol.md`·
+`icon-map.md`)은 저장소 루트 **`design/`** 폴더에 모여 있다(#177 이전 — cowork 설계 문서와 분리).
 
 - ⚠ **내장 `DesignSync` 도구는 이 환경에서 인증 불가**(GitHub `anthropics/claude-code` #75024 —
   데스크톱·웹·터미널 CLI 전 환경 미해결). `/design-login`·`/design-sync` 도 막힌다. 그래서 왕복은

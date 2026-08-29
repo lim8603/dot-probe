@@ -7,7 +7,7 @@
 
 | | |
 | --- | --- |
-| **정본** | 저장소 `lim8603/dot-probe` · `develop` · `.cowork/03_design_artifacts/design-context.md` |
+| **정본** | 저장소 `lim8603/dot-probe` · `develop` · `design/design-context.md` |
 | **산출물** | 디자인 = `*.dc.html` 시안 · 구현 = 실제 코드 |
 
 **사본은 없다.** 캔버스 정본 ↔ 저장소 사본 이원 구조를 끝냈다 — 사본이 갈려서 사고가 났다(#145).
@@ -40,9 +40,9 @@
 
 | 캔버스 `outbox/` | 저장소 제자리 |
 | --- | --- |
-| `design-context-append.md` | `.cowork/03_design_artifacts/design-context.md` 에 **붙여넣기** |
-| `*.dc.html` · `icon-map.md` | `.cowork/03_design_artifacts/` 에 덮어쓰기 |
-| `<화면>_handoff/` | `.cowork/03_design_artifacts/` 아래 폴더로 |
+| `design-context-append.md` | `design/design-context.md` 에 **붙여넣기** |
+| `*.dc.html` · `icon-map.md` | `design/` 에 덮어쓰기 |
+| `<화면>_handoff/` | `design/` 아래 폴더로 |
 
 5. **구현** — 얹은 판을 커밋. `design-context-append.md` 자신은 저장소에 넣지 않는다
 

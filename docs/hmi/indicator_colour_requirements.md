@@ -124,4 +124,4 @@ IEC 60073·60204-1 은 **기계의 표시등·작동기** 규범이고, 관제 �
 - [WCAG 2.2 — Use of Color (1.4.1)](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html) ·
   [Non-text Contrast (1.4.11)](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 - 사내 — `docs/safety/machine_safety_requirements.md`(ISO 3691-4 · IEC 60204-1 §9.2.3.5) ·
-  `.cowork/03_design_artifacts/design-context.md` §🎨(시안 회신, 색값의 출처)
+  `design/design-context.md` §🎨(시안 회신, 색값의 출처)

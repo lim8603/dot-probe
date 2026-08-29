@@ -6,7 +6,7 @@
 //! The list is static — it mirrors the `EquipmentType` value object
 //! (`domain_model.md` §3.7) and needs no database. A `null` schema means the
 //! type has no structured spec yet; the client falls back to its raw-JSON
-//! editor for those (`design_brief_058C` `no-schema` state). Schemas use plain
+//! editor for those (`design_briefs_retired.md#brief-058c` `no-schema` state). Schemas use plain
 //! JSON Schema keywords plus three extensions the form renderer understands:
 //! `x-unit` (input adornment), `title` (display fallback when the client has
 //! no i18n key for the property), and a top-level `x-field-order` (render

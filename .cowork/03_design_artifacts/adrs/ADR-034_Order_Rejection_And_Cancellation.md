@@ -172,5 +172,5 @@ order-sim `Tally` 에 사유별 칸을 두고 상태 보고로 채운다. 이벤
 - ADR-033 — 오더 축 관통(인테이크 방향 · 미션-로봇 결속)
 - ADR-021 — Order/Mission/Task 3-tier
 - ADR-019 — `ports/` semver 안정
-- `design_brief_066_order_simulation.md` §2.4 (거부 5분류 · 주입 경계)
+- `design_briefs_retired.md#brief-066` §2.4 (거부 5분류 · 주입 경계)
 - 이월 **B21** (거부 5종 = 세계·로봇 조작)
