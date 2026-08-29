@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 In Progress**(슬라이스 A·B Done #164 — 여러 이월의 게이트). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
 | 활성 Task | **#171 = 리스크 청산 (Master 지시)** — **RSK-011** 로봇 건강 신호 3분산의 비일관 읽기(`ControlThread` 가 grade 와 envelope 를 따로 읽고 `SafetyThread` 는 세 번 나눠 발행) · **RSK-014 ③** clippy `unwrap_used`/`expect_used` 게이트(프로덕션 경로 실측 **92건** = expect 78 · unwrap 14 · TASK-140). 〔대기 중인 다른 활성 Task〕 **TASK-067**(실 3서버 스택 — 실 활성 알람 데이터·TASK-066 DB 왕복·TASK-064 3서버 왕복이 전부 이 게이트) · **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-169** 운반물 보유 잠금(설계는 ADR-035 에 이미 있다) · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. |
-| 상태 | **Green — #175 가 TASK-170 ㉮ 복구 드릴을 실증했다**(전 mTLS·도커 3서버에서 Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions"·상위 mTLS 재연결·복구 후 처리 지속 · `run-local-stack.ps1 -RestartFleet` 로 재현 배선). **TASK-170 잔여 = live 로봇 이어받기 루프(B2 게이트)뿐.** 〔직전〕 **#174 가 TASK-067 을 종결했다**(브로커 ACL 결정된 보류 RSK-015 · 콘솔 배포 형상 ADR-059 결정+구현·verify-by-running). 〔직전〕 **#171 이 RSK-011·RSK-014 둘 다 Closed 로 닫았다.** #170 이 운영현황 하루 이력을 세 슬라이스로 닫았고(S3 프루닝 정착 · S4a 보존 백엔드 · S4b 보존 설정 UI), 검증은 fleet serve 249 · vitest 235 · e2e 24/24 · 실 바이너리와 실 스택 브라우저 관통까지 받았다. #171 은 그동안 열려 있던 RSK-011·RSK-014 ③ 을 잡는다. ✅ **미푸시 0** — #171 이 쌓여 있던 93커밋을 푸시했다(head 마커 `[skip ci]`). ⚠ **#166~#171 의 실 코드는 여전히 CI 판정을 못 받았다** — 리셋 후 첫 푸시를 마커 없이 태울 것. ⚠ **CI 는 아직 차단 상태**(#171 실측: 야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 실패하고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함). |
+| 상태 | **Green — #176 이 TASK-170 을 완주했다**(㉯ live conduit-robot 이어받기 루프 실증: 실 mTLS 3서버에서 로봇이 인플라이트 프론티어[executing_task+mission+completed]를 재-발화 → Fleet 이 **재배차 없이 이어받기** · restored 161 orders/187 missions · 30초 재배차 0 · conduit 크레이트 10/0). **TASK-170 = Done.** 게이트는 실 vda5050 아니라 conduit-robot 재-발화였다(소비 seam 은 어댑터-중립·이미 Done). **vda5050 실어댑터는 TASK-142 로 분리**(Master #176 — VDA5050 은 미션 진행도를 프로토콜상 못 실어 이어받기엔 conduit 이 유효 경로). 곁가지: `-RestartFleet` 가 conduit 스택을 자동 감지해 브로커 유지(첫 드릴이 브로커 상실로 90초 물림 → 구조로 차단). 〔직전 #175〕 **㉮ 복구 드릴 실증**(Fleet mid-flight kill→재시작 "restored 136 orders, 140 missions"·`-RestartFleet` 재현 배선). 〔직전〕 **#174 가 TASK-067 을 종결했다**(브로커 ACL 결정된 보류 RSK-015 · 콘솔 배포 형상 ADR-059 결정+구현·verify-by-running). 〔직전〕 **#171 이 RSK-011·RSK-014 둘 다 Closed 로 닫았다.** #170 이 운영현황 하루 이력을 세 슬라이스로 닫았고(S3 프루닝 정착 · S4a 보존 백엔드 · S4b 보존 설정 UI), 검증은 fleet serve 249 · vitest 235 · e2e 24/24 · 실 바이너리와 실 스택 브라우저 관통까지 받았다. #171 은 그동안 열려 있던 RSK-011·RSK-014 ③ 을 잡는다. ✅ **미푸시 0** — #171 이 쌓여 있던 93커밋을 푸시했다(head 마커 `[skip ci]`). ⚠ **#166~#171 의 실 코드는 여전히 CI 판정을 못 받았다** — 리셋 후 첫 푸시를 마커 없이 태울 것. ⚠ **CI 는 아직 차단 상태**(#171 실측: 야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 실패하고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -197,15 +197,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 착수점 = TASK-170 mid-task 영속 복구 (Master #174 지시 — "다음 세션에서 170 시작").**
-구동 중이던 로봇이 Fleet 재시작 뒤에도 `executing_task` 를 유지하고 **Fleet 이 영속에서 바인딩을 재구성**한다
-(현재 최소 로봇은 재연결 시 idle 로 재announce — 새 Fleet 이 옛 태스크를 모른다). ADR-051 §D2 · conduit 복원
-단위=미션 · (미션+태스크)⊃VDA5050(#160). 선행 = ADR-051 durable(SQLite)·`reconcile_binding`·`RecoveryPolicy`/
-`PersistPort` seam 은 이미 섰다(#165). 남은 것 = 로봇 보고의 `executing_task` 를 Fleet 이 영속 바인딩과 결속해
-재-할당 대신 **이어받기**로 잇는 배선.
-✅ **#174 = TASK-067 실작업 전부 Done** — 브로커 ACL 결정된 보류(RSK-015)·콘솔 배포 형상 결정(ADR-059)+구현.
-⚠ **미푸시 누적** — 이 세션 6커밋 + #173 의 10 = 미푸시. **리셋 후 첫 푸시는 마커 없이 + `gh workflow run ci.yml`
-크로스OS**(콘솔 정적 서빙 파일경로·#166~ 실 코드 미검증). CI 는 계정 Actions 분 소진으로 차단 중.
+**▶ TASK-170 = Done (#176 ㉯ 이어받기 실증).** 재접속 시 idle 로 재announce 하던 최소 로봇을 **인플라이트 프론티어 재-발화**로
+바꿔, Fleet 재시작 후 로봇이 `executing_task`+`executing_mission`+`completed_tasks` 를 재-발화하고 Fleet 이 **재배차 없이 이어받기**한다
+(실 mTLS 3서버 verify-by-running · 30초 재배차 0). ADR-051 §D2 완전 실증.
+**다음 후보** = ① **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · ② **TASK-142** = vda5050 실어댑터(TASK-170 에서 분리된 후속 — 전송·인증·serve 배선, 미션 진행도는 프로토콜 불가라 바인딩 레벨) · ③ **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · ④ TASK-169 운반물 보유 잠금.
+⚠ **미푸시 누적** — 이 세션(#176) conduit 코드·스크립트·문서 + #175·#174·#173 누적 미푸시. **리셋 후 첫 푸시는 마커 없이 + `gh workflow run ci.yml`
+크로스OS**(#166~#176 실 코드 CI 미검증). CI 는 계정 Actions 분 소진으로 차단 중.
 
 〔#171 착수 시 진단〕 **리스크 청산 (RSK-011 · RSK-014 ③) — Master 지시.**
 TASK-172 는 #170 에서 **완주**했다(S0~S3 + S4a·S4b). #171 이 그동안 열려 있던 두 리스크를 잡는다.

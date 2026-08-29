@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0~S5 전부 Done (#160·#165) + ㉮ 전 mTLS·도커 3서버 복구 드릴 실증 (#175)** — ADR-051 실증 완료. 잔여(선택) = live 로봇 인플라이트 이어받기 루프(B2 게이트) |
+| 상태 | **Done — S0~S5 + ㉮ + ㉯ 전부 완료 (#160·#165·#175·#176)** — ADR-051 완전 실증. ㉯ = live conduit-robot 이 인플라이트 프론티어를 재-발화하고 Fleet 이 재배차 없이 이어받는 루프까지 실 mTLS 3서버 스택 관통. |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -26,7 +26,7 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
 - **① 기준정보** (로스터·월드·템플릿·기한) — 선언이 truth. **이미 복구된다**: InitFleet 멱등 + SyncFleet 해시
   no-op(ADR-039:155 "재동기화 공짜"). 새 작업 없음.
 - **② 로봇 실행 상태·바인딩** — 로봇이 truth. 아키텍처가 이미 push-drain. **로봇 보고로 재-바인딩**(D2).
-  ⚠ 오늘 어댑터는 StubAdapter, 실효는 실 vda5050 어댑터(B2).
+  ✅ 실효 = **conduit-robot 재-발화**(#176 실증). 실 vda5050 어댑터는 별도 Task — VDA5050 은 미션 진행도를 프로토콜상 못 실어 이어받기가 바인딩 레벨에 그치므로, D2 이어받기 실증엔 conduit 이 유효 경로다.
 - **③ 배차 전 큐 오더** — 되물을 로봇 없음. **관제가 복구 정책을 고른다**(D1).
 
 ## Master 결정 (#160)
@@ -90,13 +90,19 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   (Fleet `mutual=true`·gRPC https) → order-sim 상위 push 로 인플라이트 축적(kill 직전 189) → **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작** → 배너 **`restored 136 orders, 140 missions`**.
   복구 후 시스템 처리 지속(OrderCompleted 0→9·TaskCompleted 39·상위 mTLS 재연결 err 0). Redis event stream 은 재시작 시 새 epoch(관측/rewind 용 = 런타임 재구축, ADR-051), 복구 대상 원장·미션·바인딩은
   SQLite persist 가 든다. **재현 배선**: `run-local-stack.ps1 -RestartFleet`(SSOT `Get-FleetEnv` 로 기동/재시작 env 공유 = drift 0 · Solution/order-sim 무영향) — 검증에서 fleet pid 교체 + `restored 176 orders, 187 missions` + stack.pids 정확 갱신.
-  ⚠ **잔여 = live 로봇 이어받기 루프뿐**(non-conduit stub 로봇은 재시작 후 복구 미션을 재배차받아 완료까지 처리 — D2 "같은 로봇이 중단 지점 이어받기"의 실효는 실 vda5050 어댑터 B2 게이트).
+  ⚠ **잔여 = live 로봇 이어받기 루프뿐**(non-conduit stub 로봇은 재시작 후 복구 미션을 재배차받아 완료까지 처리 — D2 "같은 로봇이 중단 지점 이어받기"의 실효는 ㉯ 에서 conduit-robot 으로 실증).
+
+- [x] **㉯ — live conduit-robot 이어받기 루프 실증 (#176).** ㉮ 는 Fleet 재시작 후 persistence 복구(restored N)까지 봤고, ㉯ 는 그 위에서 **로봇이 인플라이트 프론티어를 재-발화 → Fleet 이 재배차 없이 이어받기**를 실 스택으로 닫는다.
+  **실사로 게이트 정정**: TASK 문서가 게이트로 적던 "실 vda5050 어댑터 B2"는 이어받기의 유효 경로가 아니었다 — fleet 소비 seam(`reconcile_binding`/`reconcile_mission_progress`)은 어댑터-중립·이미 Done, gap 은 **MQTT 로봇이 재접속 시 idle 로 재-announce** 하던 것(`MqttConduitRobot` ConnAck arm)뿐. gRPC `ConduitRobotServer::report_recovery` 가 이미 형제 레퍼런스.
+  **구현**(conduit 크레이트): `Frontier`(executing_task·executing_mission·completed_tasks) + `Frontier::advance`(같은 미션=이전 task 를 finished leg 로·새 미션=리셋). `MqttConduitRobot` 이 프론티어 보유 + **ConnAck 재접속 arm 을 idle → 현 프론티어 재-발화로 교체**(report_recovery 의 MQTT 형제) + `executing(task,mission,completed)` 빌더. `conduit-robot` 바이너리 `CONDUIT_ROBOT_EXECUTING_*` env(재현 결정론화). `robot_state()` 헬퍼가 프론티어 전부 싣도록 확장.
+  **검증**: conduit 크레이트 **10/0**(신규 2 = seed 프론티어 재접속 왕복·dispatch 프론티어 전진)·clippy(expect_used→`PoisonError::into_inner`·too_many_lines→`advance` 추출)/fmt 0. **실 mTLS 3서버 스택 verify-by-running**: `-Conduit` 기동 → 로봇 dispatch(`e597f265`/mission `87f0c2a5`) executing → **Fleet 만 kill/restart** → 배너 `restored 161 orders, 187 missions` → 로봇 ~1s 재연결 → **30초간 재배차 0 = 이어받기**(idle 재announce 였다면 유일 로봇에 DEMO_PATROL 이 재배차했을 것).
+  **스크립트 함정 구조로 차단**: `-RestartFleet` 를 `-Conduit` 없이 주면 재시작 fleet 이 임베디드 브로커를 안 띄워 로봇 재연결 불가였다(첫 드릴이 90초 무재연결로 물림). `-RestartFleet` 가 `stack.pids` 의 conduit-robot 줄을 감지해 브로커를 자동 유지하도록 수정 → `-RestartFleet` 단독 재검증 통과(로봇 ~2s 재연결·브로커 유지).
 
 ## 이월 / 유의
 
 - ⚠ **재시작 후 core 완전히 빔** — 미션·오더·바인딩 전부 인메모리. "로봇 보고로 재-바인딩"은 단순 바인딩이 아니라
   애그리거트 재구성을 함의(S3).
-- ⚠ **실효는 B2** — vda5050 어댑터를 어느 서버도 안 문다(#150). 그전까지 재-바인딩은 시뮬로만 검증.
+- ✅ **실효 실증(#176)** — conduit-robot 재-발화로 live 이어받기가 실 mTLS 3서버에서 관통. vda5050 실어댑터는 별도 Task 로 분리(어느 서버도 안 뭄·미션 진행도는 VDA5050 프로토콜상 불가라 바인딩 레벨만 — TASK-170 이어받기 실증엔 conduit 로 충분).
 - 교통 상태(`routes`/`paused`/`grants`)·`charge_assignments`·`SimClock` 재시작 의미는 런타임 재구축(별도).
 - **복수 라이브**(TASK-060/B11)가 이 InitFleet 생명주기 위에서 열린다.
 
