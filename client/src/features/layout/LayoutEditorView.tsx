@@ -93,6 +93,21 @@ export default function LayoutEditorView() {
   const overlay = useOverlayDocument(id);
   const pin = useSolutionPin(id);
   const background = useMapBackground(pin.mapId);
+  // 배경 타일 기술자는 안정적인 정체성이어야 한다 — 인라인 객체 리터럴로 넘기면
+  // 매 렌더(포인터 이동 시 `setPointer` 가 상위를 재렌더한다)마다 새 객체가 되어
+  // 캔버스의 타일 effect(`[backgroundTiles, extent]`)가 재실행되고, 그때마다
+  // `setSource(null)→setSource(...)` 로 타일이 사라졌다 다시 뜬다(이동 중 깜박임).
+  const backgroundTiles = useMemo(
+    () =>
+      background.background && pin.mapId
+        ? {
+            mapId: pin.mapId,
+            versionId: background.background.version.id,
+            maxZoom: background.background.version.tile_max_zoom,
+          }
+        : undefined,
+    [background.background, pin.mapId],
+  );
   const history = useEditorHistory();
   const { reset } = history;
   const equipmentTypes = useEquipmentTypeNames();
@@ -606,15 +621,7 @@ export default function LayoutEditorView() {
               // 아직 임포트 전이면 둘 다 없고, 캔버스가 기본 범위 +
               // 플레이스홀더로 폴백한다.
               extent={background.background?.extent}
-              backgroundTiles={
-                background.background && pin.mapId
-                  ? {
-                      mapId: pin.mapId,
-                      versionId: background.background.version.id,
-                      maxZoom: background.background.version.tile_max_zoom,
-                    }
-                  : undefined
-              }
+              backgroundTiles={backgroundTiles}
               onSelect={setSelection}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}
