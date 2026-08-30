@@ -47,7 +47,8 @@
 작업양식의 자리는 스택 어디에도 형식화되어 있지 않았다(target 안 `{name}` 암묵·검증 밖·편집기 저작 불가·시드 0). Master 결정 = **D1 파생·문자열·D2 Solution 노출·범위 tracer**.
 Solution 이 스켈레톤 target 에서 자리를 파생해 `JobTemplate.placeholders` 로 노출(빈 자리 `{}` 422), 오더 다이얼로그 작업 탭이 양식→자리 입력→`bindings` 제출(하류 `expand` 는 #176 브리지로 이미 완성).
 검증 = Rust 단위 5 + 실 바이너리 왕복(POST `{station}`→`placeholders:["station"]`·GET·list·422·delete) · vitest 236 · **e2e 12 실 브라우저**(작업 탭 신규 3). 후속(둘째 층)=편집기 target 저작·자리 라벨/타입·스켈레톤 형식 정본화(TASK-146).
-⚠ 사고: 프리티어 오적용(설정 없는데 기본값 큰따옴표로 churn)→`git show` 원복·논리편집 재적용, memory 신설. ⚠ 미푸시 누적·CI 차단 지속. 〔직전〕
+⚠ 사고: 프리티어 오적용(설정 없는데 기본값 큰따옴표로 churn)→`git show` 원복·논리편집 재적용, memory 신설.
+이어서 같은 세션(#178)에서 **작업 탭 둘째 층 L1(편집기 target 저작)·Q4/Q5·Q3 처리량 카드**까지 진행: L1 = `MissionSkeletonEditor` 노드(target) 저작+빈 자리 차단+미리보기 `@target`+상세 자리 칩(Master (가) 문자열 유지). **Q4 Rewind·Q5 오버레이/경로 = 코드 완료 확정**(Explore) — "잔여"는 ui_spec §3.2.1 문서 드리프트였고 정정, 유일 실갭=도어/엘리베이터 상태색=서버 계약 후속. **Q3 처리량 카드 = Done**(fleet `GET /timeline/throughput` GROUP BY kind·스키마 무변경 → KpiStrip 「오늘 완료」·되감기 중 뺌). **Q1 복수 라이브 = 별도 설계 세션 이월**(InitFleet 생명주기·주소 계약 선행·3축 A/B/C, B12). 검증(누적) = jobTemplateMeta 6·fleet lib 250·vitest 244·e2e(order-dialog 12·job-templates 5·fleet-monitor 24). ⚠ 미푸시 누적·CI 차단 지속. 〔직전〕
 **Build Phase — TASK-170 ㉮ 복구 드릴 실증 (#175): 전 mTLS·도커 3서버에서 Fleet 재시작 복구가 화면 아닌 실 스택으로 닿았다.**
 TASK-067 종결(#174)로 도커 환경 게이트가 열려, `run-local-stack.ps1`(mTLS 기본) 3프로세스에서 order-sim 상위 push 로 인플라이트를 쌓고
 **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작**했다. 배너가 `restored 136 orders, 140 missions` 를 보였고(mTLS `mutual=true` 유지·상위
