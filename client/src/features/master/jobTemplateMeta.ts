@@ -19,8 +19,26 @@ export interface SkeletonStep {
   action: string;
   /** PackRef 전용 — 참조하는 작업지시서(Approved) id. */
   pack_id: string;
+  /** 스텝이 서는 노드 — 리터럴 id 이거나 `{자리}` 토큰을 담는다(오더가 채운다).
+   * 서버가 이 target 에서 자리(placeholder)를 파생한다(TASK-060 작업 탭). */
+  target: string;
   /** 폼이 못 보는 원본 필드(params 등) 보존용. */
   raw: Record<string, unknown>;
+}
+
+/** target 에 채울 수 없는 빈 자리 `{}` 가 있는가 — 서버 `validate_skeleton` 과
+ * 같은 규칙(빈 이름은 422). 편집기가 저장 전에 먼저 잡는다. */
+export function targetHasEmptyPlaceholder(target: string): boolean {
+  let rest = target;
+  for (;;) {
+    const open = rest.indexOf('{');
+    if (open < 0) return false;
+    const after = rest.slice(open + 1);
+    const close = after.indexOf('}');
+    if (close < 0) return false; // 짝 없는 '{' 는 리터럴 — 스캔 종료
+    if (close === 0) return true; // `{}` = 빈 자리
+    rest = after.slice(close + 1);
+  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -40,6 +58,7 @@ export function parseSkeleton(value: unknown): SkeletonStep[] {
       kind,
       action: typeof raw.action === 'string' ? raw.action : '',
       pack_id: typeof raw.pack_id === 'string' ? raw.pack_id : '',
+      target: typeof raw.target === 'string' ? raw.target : '',
       raw,
     };
   });
@@ -59,15 +78,20 @@ export function serializeSkeleton(steps: SkeletonStep[]): unknown[] {
       delete base.action;
       delete base.params;
     }
+    // 노드는 리터럴 id 이거나 `{자리}` — 비었으면 스켈레톤에 남기지 않는다.
+    const target = step.target.trim();
+    if (target) base.target = target;
+    else delete base.target;
     return base;
   });
 }
 
-/** 개별 스텝 유효성 — Primitive 는 action 필수, PackRef 는 UUID pack_id 필수. */
+/** 개별 스텝 유효성 — Primitive 는 action 필수, PackRef 는 UUID pack_id 필수.
+ * 어느 kind든 target 에 빈 자리 `{}` 가 있으면 무효(서버가 422 로 막는 것). */
 export function isStepValid(step: SkeletonStep): boolean {
-  return step.kind === 'Primitive'
-    ? step.action.trim().length > 0
-    : UUID_RE.test(step.pack_id);
+  const kindOk =
+    step.kind === 'Primitive' ? step.action.trim().length > 0 : UUID_RE.test(step.pack_id);
+  return kindOk && !targetHasEmptyPlaceholder(step.target);
 }
 
 /** 모든 스텝이 유효한지 — 빈 골격(스텝 0)도 유효(서버가 허용). */

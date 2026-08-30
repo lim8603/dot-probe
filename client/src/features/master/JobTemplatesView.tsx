@@ -134,6 +134,12 @@ function MissionSkeletonChain({
                     t('jobTemplates.detail.unknownPack', { id: step.pack_id.slice(0, 8) }))
                 : step.action || '—'}
             </Typography>
+            {step.target && (
+              // 노드 = 리터럴 id 또는 `{자리}`. 자리는 오더가 채운다(작업 탭).
+              <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontFamily: 'monospace' }}>
+                @ {step.target}
+              </Typography>
+            )}
           </Stack>
           {index < steps.length - 1 && (
             <ArrowDownIcon sx={{ fontSize: 18, color: 'text.disabled', ml: 2, my: 0.25 }} />
@@ -345,6 +351,19 @@ export default function JobTemplatesView() {
                 steps={selectedSteps}
                 packNameById={packNameById}
               />
+              {selected.placeholders && selected.placeholders.length > 0 && (
+                // 서버가 스텝 target 에서 파생한 자리 — 관제 작업 주문이 채울 칸(작업 탭).
+                <Box sx={{ mt: 2 }}>
+                  <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
+                    {t('jobTemplates.detail.slots')}
+                  </Typography>
+                  <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
+                    {selected.placeholders.map((name) => (
+                      <Chip key={name} size="small" label={name} data-template-slot={name} />
+                    ))}
+                  </Stack>
+                </Box>
+              )}
               <Alert severity="info" icon={false} sx={{ mt: 2.5, py: 0.5 }}>
                 <Typography variant="caption">{t('jobTemplates.detail.deferred')}</Typography>
               </Alert>

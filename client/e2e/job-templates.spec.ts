@@ -6,8 +6,9 @@ import { expect, test } from './fixtures';
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 명칭 필수 검증 → Primitive 스텝 추가 후 action 비움 → 클라 골격
- * 검증 게이트(에러 배너, 다이얼로그 유지) → action 채움 → 생성 → 행 등장 →
- * API 로 mission_skeleton 결속 확인 → 삭제 → 행 소멸.
+ * 검증 게이트(에러 배너, 다이얼로그 유지) → action·노드({자리}) 채움 → 생성 →
+ * 행 등장 → API 로 mission_skeleton(target 포함) 결속 확인 → 상세에 파생 자리 칩 →
+ * 삭제 → 행 소멸.
  *
  * 성공 판정은 다이얼로그 닫힘 + 행 등장/소멸로 한다(토스트 겹침 회피).
  */
@@ -39,15 +40,17 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
   await expect(dialog.getByText('고정작업은 동작이', { exact: false })).toBeVisible();
   await expect(dialog).toBeVisible();
 
-  // ── action 채움 → 생성 ────────────────────────────────────────────────────
+  // ── action + 노드({자리}) 채움 → 생성 ─────────────────────────────────────
   await dialog.getByLabel('동작(action)').fill('navigate');
+  // 노드에 자리를 저작한다 — 서버가 이 target 에서 자리(station)를 파생한다.
+  await dialog.getByLabel('노드').fill('{station}');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
 
-  // ── API 확인: mission_skeleton 이 결속됐다 ────────────────────────────────
+  // ── API 확인: mission_skeleton 이 target 과 함께 결속됐다 ──────────────────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const res = await request.get(
@@ -58,11 +61,20 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
     items: Array<{
       id: string;
       name: string;
-      mission_skeleton: Array<{ kind: string; action?: string }>;
+      mission_skeleton: Array<{ kind: string; action?: string; target?: string }>;
+      placeholders: string[];
     }>;
   };
   expect(body.items.length).toBe(1);
-  expect(body.items[0].mission_skeleton).toEqual([{ kind: 'Primitive', action: 'navigate' }]);
+  expect(body.items[0].mission_skeleton).toEqual([
+    { kind: 'Primitive', action: 'navigate', target: '{station}' },
+  ]);
+  // 서버가 target 에서 자리를 파생해 노출한다.
+  expect(body.items[0].placeholders).toEqual(['station']);
+
+  // ── 상세: 파생 자리(station)가 칩으로 선다 ────────────────────────────────
+  await rowByName(page, name).click();
+  await expect(page.locator('[data-template-slot="station"]')).toBeVisible();
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();

@@ -12,7 +12,12 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
-import { type SkeletonStep, type StepKind, isStepValid } from './jobTemplateMeta';
+import {
+  type SkeletonStep,
+  type StepKind,
+  isStepValid,
+  targetHasEmptyPlaceholder,
+} from './jobTemplateMeta';
 
 export interface PackOption {
   id: string;
@@ -41,7 +46,7 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
     nextKey.current += 1;
     onChange([
       ...steps,
-      { key: `new-${nextKey.current}`, kind: 'Primitive', action: '', pack_id: '', raw: {} },
+      { key: `new-${nextKey.current}`, kind: 'Primitive', action: '', pack_id: '', target: '', raw: {} },
     ]);
   };
 
@@ -89,6 +94,7 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
         <Stack spacing={1.5}>
           {steps.map((step, index) => {
             const invalid = !isStepValid(step);
+            const targetInvalid = targetHasEmptyPlaceholder(step.target);
             return (
               <Box
                 key={step.key}
@@ -120,7 +126,7 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
                       placeholder={t('jobTemplates.steps.actionPlaceholder')}
                       value={step.action}
                       onChange={(e) => patchStep(index, { action: e.target.value })}
-                      error={invalid}
+                      error={invalid && !targetInvalid}
                       sx={{ flex: 1 }}
                     />
                   ) : (
@@ -130,7 +136,7 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
                       label={t('jobTemplates.steps.pack')}
                       value={step.pack_id}
                       onChange={(e) => patchStep(index, { pack_id: e.target.value })}
-                      error={invalid}
+                      error={invalid && !targetInvalid}
                       helperText={
                         approvedPacks.length === 0 ? t('jobTemplates.steps.noPacks') : undefined
                       }
@@ -172,6 +178,24 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
                     </IconButton>
                   </Tooltip>
                 </Stack>
+
+                {/* 노드 — 리터럴 id 이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}
+                <TextField
+                  fullWidth
+                  size="small"
+                  label={t('jobTemplates.steps.target')}
+                  placeholder={t('jobTemplates.steps.targetPlaceholder')}
+                  value={step.target}
+                  onChange={(e) => patchStep(index, { target: e.target.value })}
+                  error={targetInvalid}
+                  helperText={
+                    targetInvalid
+                      ? t('jobTemplates.steps.targetEmptySlot')
+                      : t('jobTemplates.steps.targetHint')
+                  }
+                  slotProps={{ htmlInput: { 'data-step-target': index } }}
+                  sx={{ mt: 1 }}
+                />
               </Box>
             );
           })}
