@@ -396,6 +396,14 @@ export interface components {
              * @description Organization label (ADR-030) — a filter aid, not an access boundary.
              */
             organization_id?: string | null;
+            /**
+             * @description The distinct `{name}` slots an order fills, derived from the skeleton's
+             *     step targets in first-appearance order — the exact bindings the console's
+             *     job-order form must prompt for (TASK-060 작업 탭). Not a column: computed
+             *     on read (`#[sqlx(default)]` = empty until a handler fills it), so it stays
+             *     a single source with the target that holds the `{…}` tokens.
+             */
+            placeholders?: string[];
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */

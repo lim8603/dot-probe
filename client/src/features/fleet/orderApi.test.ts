@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fleetHttpBase, submitSwUpdateOrder } from './orderApi';
+import { fleetHttpBase, submitOrder, submitSwUpdateOrder } from './orderApi';
 
 describe('fleetHttpBase', () => {
   it('derives http from a ws url (dev)', () => {
@@ -58,6 +58,28 @@ describe('submitSwUpdateOrder', () => {
 
     expect(receipt.accepted).toBe(false);
     expect(receipt.rejection).toBe('NoServicePoint');
+  });
+
+  // 작업양식 팔 — 고른 양식 id 와 자리 값을 그대로 전선에 싣는다(Fleet 이 접수 시 치환).
+  it('posts job_template with the template id and bindings', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ accepted: true, order_id: 'o-9', mission_count: 1 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const receipt = await submitOrder(
+      { kind: 'job_template', template_id: 'jt-1', bindings: { station: 'STK-01' } },
+      'tok',
+    );
+
+    expect(receipt.accepted).toBe(true);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      kind: 'job_template',
+      template_id: 'jt-1',
+      bindings: { station: 'STK-01' },
+    });
   });
 
   it('throws with the server text on a non-ok status (wire validation)', async () => {

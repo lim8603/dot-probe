@@ -28,6 +28,7 @@ import { submitOrder, submitSwUpdateOrder } from './orderApi';
 
 type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
+type JobTemplate = components['schemas']['JobTemplate'];
 
 /** 한 계열과 그 계열이 가진 버전들 — `/sw-releases` 한 번을 계열별로 묶은 것. */
 interface ReleaseLine {
@@ -138,13 +139,13 @@ export interface OrderDialogProps {
 }
 
 /**
- * 관제 [+ 주문 추가] 다이얼로그 (TASK-064 ④-d SW · TASK-060 Q2 운반·이동).
+ * 관제 [+ 주문 추가] 다이얼로그 (TASK-064 ④-d SW · TASK-060 Q2 운반·이동 · 작업양식).
  *
  * 네 탭이 한 다이얼로그 안에 있고(시안 §3), 탭을 바꿔도 채운 값은 살아 있다.
- * **운반·이동·SW** 는 실제 폼이고, **작업 양식**은 자리 스키마 조회 계약이 없어
- * 이번 슬라이스에서 뺐다(Master #177 — 자리 계약이 서면 착수). 거부는 제출 시
- * 서버가 판정해 제자리에 돌려주고(시안 §공통 규칙), 화면이 이미 아는 누락은
- * 왕복 없이 먼저 잡는다.
+ * **작업양식** 탭은 양식을 고르고 그 자리(`{…}`)를 채워 제출한다 — 자리 목록은
+ * 서버가 스켈레톤에서 파생해 실어 오므로(콘솔은 파싱하지 않는다) 고른 양식만큼
+ * 입력 칸이 선다. 거부는 제출 시 서버가 판정해 제자리에 돌려주고(시안 §공통 규칙),
+ * 화면이 이미 아는 누락(빈 자리 등)은 왕복 없이 먼저 잡는다.
  */
 export default function OrderDialog({ open, onClose, robots, solutionId, onSubmitted }: OrderDialogProps) {
   const { t } = useTranslation('fleet');
@@ -163,6 +164,9 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const [carryOrigin, setCarryOrigin] = useState('');
   const [carryDest, setCarryDest] = useState('');
   const [carryPayload, setCarryPayload] = useState('');
+  // 작업 탭
+  const [jobTemplateId, setJobTemplateId] = useState('');
+  const [jobBindings, setJobBindings] = useState<Record<string, string>>({});
   // 공용
   const [rejects, setRejects] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -170,6 +174,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const [lines, setLines] = useState<ReleaseLine[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [payloads, setPayloads] = useState<Payload[]>([]);
+  const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
 
   // 지점 목록은 라이브 솔루션의 오버레이(지금 맵이 그리는 존·설비)에서 온다. 전용
   // 「지점 카탈로그」계약은 아직 없어 `* 계약 준비 중`(시안 §1) — 원천이 서면 목록만
@@ -209,6 +214,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     setCarryOrigin('');
     setCarryDest('');
     setCarryPayload('');
+    setJobTemplateId('');
+    setJobBindings({});
     setRejects([]);
   }, []);
 
@@ -251,12 +258,34 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       .catch(() => {
         if (alive) setPayloads([]);
       });
+    // 작업양식 기준정보 — 각 행이 자리(`placeholders`)를 파생해 실어 온다(서버 소유
+    // 추출, 콘솔은 파싱하지 않는다). 고른 양식의 자리만큼 입력 칸을 세운다.
+    apiClient
+      .get<Paged<JobTemplate>>(
+        `/job-templates${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
+      )
+      .then((page) => {
+        if (alive) setJobTemplates(page.items);
+      })
+      .catch(() => {
+        if (alive) setJobTemplates([]);
+      });
     return () => {
       alive = false;
     };
   }, [open, reset]);
 
   const currentLine = useMemo(() => lines.find((l) => l.id === lineId) ?? null, [lines, lineId]);
+
+  const currentJobTemplate = useMemo(
+    () => jobTemplates.find((jt) => jt.id === jobTemplateId) ?? null,
+    [jobTemplates, jobTemplateId],
+  );
+  // 고른 양식의 자리(서버가 파생) — 없으면 채울 것 없이 그대로 제출된다.
+  const jobPlaceholders = useMemo(
+    () => currentJobTemplate?.placeholders ?? [],
+    [currentJobTemplate],
+  );
 
   const toggleTarget = useCallback((id: string) => {
     setRejects([]);
@@ -322,6 +351,17 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       if (local.length === 0) {
         body = { kind: 'transport', origin: carryOrigin, destination: carryDest, payload_type: carryPayload };
       }
+    } else if (kind === 'job') {
+      if (!jobTemplateId) local.push(t('order.reject.templateRequired'));
+      // 자리마다 값이 있어야 한다 — 빈 자리는 Fleet 이 Unbound 로 거부하므로 먼저 잡는다.
+      for (const name of jobPlaceholders) {
+        if (!(jobBindings[name] ?? '').trim()) local.push(t('order.reject.bindingRequired', { name }));
+      }
+      if (local.length === 0) {
+        const filled: Record<string, string> = {};
+        for (const name of jobPlaceholders) filled[name] = jobBindings[name].trim();
+        body = { kind: 'job_template', template_id: jobTemplateId, bindings: filled };
+      }
     }
 
     if (local.length > 0) {
@@ -351,6 +391,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
           );
         } else if (kind === 'move') {
           onSubmitted(t('order.notice.move', { dest: locLabel(moveDest) }));
+        } else if (kind === 'job') {
+          onSubmitted(t('order.notice.job', { template: currentJobTemplate?.name ?? '' }));
         } else {
           onSubmitted(
             t('order.notice.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) }),
@@ -378,6 +420,10 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     carryDest,
     carryPayload,
     carrySameLocation,
+    jobTemplateId,
+    jobPlaceholders,
+    jobBindings,
+    currentJobTemplate,
     locLabel,
     onClose,
     onSubmitted,
@@ -474,13 +520,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
 
       {/* 본문 */}
       <Box sx={{ px: 2.25, py: 2, display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
-        {kind === 'job' ? (
-          <Typography sx={{ py: 3, textAlign: 'center', fontSize: 12.5, color: 'text.disabled' }}>
-            {t('order.jobStub')}
-          </Typography>
-        ) : (
-          <>
-            {rejectsBox}
+        <>
+          {rejectsBox}
 
             {kind === 'sw' && (
               <>
@@ -910,8 +951,71 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                 </Stack>
               </>
             )}
+
+            {kind === 'job' && (
+              <>
+                {/* 작업양식 = 기준정보 드롭다운 */}
+                <Stack spacing={0.875}>
+                  <FieldLabel text={t('order.job.template')} />
+                  <TextField
+                    select
+                    size="small"
+                    fullWidth
+                    value={jobTemplateId}
+                    helperText={jobTemplates.length === 0 ? t('order.job.noTemplates') : undefined}
+                    onChange={(e) => {
+                      setJobTemplateId(e.target.value);
+                      setJobBindings({});
+                      setRejects([]);
+                    }}
+                    slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-template': true } }}
+                  >
+                    <MenuItem value="">
+                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+                        {t('order.job.selectTemplate')}
+                      </Typography>
+                    </MenuItem>
+                    {jobTemplates.map((jt) => (
+                      <MenuItem key={jt.id} value={jt.id}>
+                        {jt.name}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Stack>
+
+                {/* 자리 = 고른 양식의 {…} 만큼 입력 칸. 서버가 파생한 목록이라
+                    콘솔은 파싱하지 않는다. 자리가 없는 양식은 그대로 제출된다. */}
+                {currentJobTemplate &&
+                  (jobPlaceholders.length > 0 ? (
+                    <Stack spacing={0.875}>
+                      <FieldLabel text={t('order.job.bindings')} />
+                      {jobPlaceholders.map((name) => (
+                        <TextField
+                          key={name}
+                          size="small"
+                          fullWidth
+                          label={name}
+                          value={jobBindings[name] ?? ''}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setJobBindings((cur) => ({ ...cur, [name]: v }));
+                            setRejects([]);
+                          }}
+                          slotProps={{ htmlInput: { 'data-order-binding': name } }}
+                        />
+                      ))}
+                    </Stack>
+                  ) : (
+                    <Typography
+                      data-order-no-bindings
+                      sx={{ fontSize: 12, color: 'text.secondary' }}
+                    >
+                      {t('order.job.noBindings')}
+                    </Typography>
+                  ))}
+              </>
+            )}
           </>
-        )}
       </Box>
 
       {/* 푸터 */}
@@ -924,12 +1028,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         <Button variant="outlined" color="inherit" onClick={onClose} sx={{ minWidth: 72 }}>
           {t('order.cancel')}
         </Button>
-        <Button
-          data-order-submit
-          variant="contained"
-          onClick={submit}
-          disabled={submitting || kind === 'job'}
-        >
+        <Button data-order-submit variant="contained" onClick={submit} disabled={submitting}>
           {t('order.submit')}
         </Button>
       </Stack>

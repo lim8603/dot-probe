@@ -126,6 +126,46 @@ const OVERLAY = {
 };
 const PAYLOADS = { items: [{ id: 'pl-1', name: '톤백' }], page: 0, page_size: 200, total: 1 };
 
+/** 작업양식 목록 — 각 행이 자리(`placeholders`)를 실어 온다(서버가 파생). 하나는
+ * 자리 있는 코스, 하나는 자리 없는 순찰(그대로 제출되는 경우). */
+const JOB_TEMPLATES = {
+  items: [
+    {
+      id: 'jt-1',
+      name: '집하 코스',
+      description: null,
+      mission_skeleton: [],
+      organization_id: null,
+      created_at: '2026-08-14T00:00:00Z',
+      updated_at: '2026-08-14T00:00:00Z',
+      version: 1,
+      placeholders: ['station'],
+    },
+    {
+      id: 'jt-2',
+      name: '고정 순찰',
+      description: null,
+      mission_skeleton: [],
+      organization_id: null,
+      created_at: '2026-08-14T00:00:00Z',
+      updated_at: '2026-08-14T00:00:00Z',
+      version: 1,
+      placeholders: [],
+    },
+  ],
+  page: 0,
+  page_size: 200,
+  total: 2,
+};
+
+/** 작업양식 목록을 목으로 세운다(작업 탭의 양식·자리 원천). */
+async function openDialogJobs(page: Page) {
+  await page.route(/\/job-templates/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(JOB_TEMPLATES) }),
+  );
+  await openDialog(page);
+}
+
 /** 라이브 솔루션 + 오버레이(존·설비) + 운반물을 목으로 세운다(이동·운반 지점 원천). */
 async function openDialogLive(page: Page) {
   await page.route(/\/solutions\?/, (route) =>
@@ -228,6 +268,54 @@ test('주문 다이얼로그 — 이동 탭: 목적지(존·설비)를 골라 �
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('주문 다이얼로그 — 작업 탭: 양식을 골라 자리를 채워 제출하면 수용 알림이 선다', async ({ page }) => {
+  await stubOrders(page, { accepted: true, order_id: 'o-4', mission_count: 1 });
+  await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  // 양식 선택 → 그 양식의 자리(station)만큼 입력 칸이 선다(서버가 파생한 목록).
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '집하 코스' }).click();
+  await dialog.locator('[data-order-binding="station"]').fill('STK-01');
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.locator('[data-order-notice]')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('주문 다이얼로그 — 작업 탭: 자리 없는 양식은 그대로 제출된다', async ({ page }) => {
+  await stubOrders(page, { accepted: true, order_id: 'o-5', mission_count: 1 });
+  await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  // 자리 없는 양식 → 채울 칸 없이 안내만 서고, 그대로 제출된다.
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '고정 순찰' }).click();
+  await expect(dialog.locator('[data-order-no-bindings]')).toBeVisible();
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.locator('[data-order-notice]')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('주문 다이얼로그 — 작업 탭: 양식·자리 누락은 화면이 먼저 잡는다', async ({ page }) => {
+  await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  // 양식 없이 제출 → 화면이 잡는다(POST 없음).
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+
+  // 양식은 골랐으나 자리를 비운 채 제출 → 화면이 빈 자리를 먼저 잡는다.
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '집하 코스' }).click();
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });
 
 test('주문 다이얼로그 — 운반 탭: 출발=도착은 인라인으로, 다른 지점이면 제출된다', async ({ page }) => {

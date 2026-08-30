@@ -32,12 +32,14 @@ export interface SwUpdateOrderRequest {
 /**
  * `POST /orders` 의 전선 본문 — 한 형태에 네 종류가 다 실린다(서버 `SubmitOrderBody`).
  * `kind` 가 서버가 어느 필드를 읽을지 정하므로, 종류마다 필요한 칸만 채워 보낸다.
- * 작업양식(`job_template`)은 자리 스키마 조회 계약이 없어 이번 슬라이스에서 뺐다(TASK-060 Q2).
+ * 작업양식(`job_template`)은 고른 양식의 자리(`{…}`)를 `bindings` 로 채워 보내고,
+ * Fleet 이 접수 시 그 자리를 치환해 미션으로 펼친다(TASK-060 작업 탭).
  */
 export type ConsoleOrderBody =
   | { kind: 'software_update'; release_id: string; robots: string[] }
   | { kind: 'transport'; origin: string; destination: string; payload_type: string }
-  | { kind: 'move'; destination: string; robot?: string };
+  | { kind: 'move'; destination: string; robot?: string }
+  | { kind: 'job_template'; template_id: string; bindings: Record<string, string> };
 
 /** `POST /orders` 응답 — 서버가 주문을 어떻게 판정했는지. */
 export interface SubmitOrderReceipt {

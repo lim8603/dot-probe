@@ -268,7 +268,13 @@
       "job": "Job template",
       "sw": "SW update"
     },
-    "jobStub": "The job-template order form is on the way (awaiting the slot contract).",
+    "job": {
+      "template": "Job template",
+      "selectTemplate": "Choose a template",
+      "noTemplates": "No job templates are registered.",
+      "bindings": "Fill the slots",
+      "noBindings": "This template has no slots to fill — it submits as is."
+    },
     "release": "Release",
     "selectLine": "Select line",
     "selectVersion": "Select version",
@@ -300,7 +306,8 @@
     "notice": {
       "sw": "{{line}} {{version}} update order added · {{count}} missions",
       "move": "Move order added · {{dest}}",
-      "carry": "Transport order added · {{origin}} → {{dest}}"
+      "carry": "Transport order added · {{origin}} → {{dest}}",
+      "job": "Job-template order added · {{template}}"
     },
     "reject": {
       "releaseRequired": "Pick a release — both line and version are required.",
@@ -308,6 +315,8 @@
       "destRequired": "Choose a destination.",
       "originRequired": "Choose an origin point.",
       "payloadRequired": "Choose a payload.",
+      "templateRequired": "Choose a job template.",
+      "bindingRequired": "Fill the slot — {{name}}.",
       "sameLocation": "Origin and destination are the same — pick different points.",
       "unknownRobot": "{{serial}} — no such robot in the fleet.",
       "unknownRobotServer": "A target is not in the fleet.",
