@@ -73,6 +73,15 @@ export interface OverlayLink {
   cost?: number;
 }
 
+/** probe-world `PortDirection` — 짐이 포트를 지나는 쪽. serde 기본 표기 그대로. */
+export const PORT_DIRECTIONS = ['In', 'Out', 'Both'] as const;
+
+export type PortDirection = (typeof PORT_DIRECTIONS)[number];
+
+export function isPortDirection(value: unknown): value is PortDirection {
+  return typeof value === 'string' && (PORT_DIRECTIONS as readonly string[]).includes(value);
+}
+
 /**
  * probe-world `Port` — 현장이 짐을 주고받는 자리 (workspace 폴리곤은 후속).
  *
@@ -89,6 +98,8 @@ export interface OverlayPort {
   level?: number;
   /** 접점 노드와 다를 때의 포트 고유 좌표. 없으면 노드 위치가 대신한다. */
   pose?: OverlayPose;
+  /** 짐이 지나는 쪽. 없으면 `Both`(양방향) — 캐노니컬 기본과 같다. */
+  direction?: PortDirection;
 }
 
 /**
@@ -228,6 +239,7 @@ function parsePort(raw: unknown): OverlayPort[] {
       node_id: p.node_id,
       ...(typeof p.level === 'number' && Number.isInteger(p.level) ? { level: p.level } : {}),
       ...(pose ? { pose } : {}),
+      ...(isPortDirection(p.direction) ? { direction: p.direction } : {}),
     },
   ];
 }

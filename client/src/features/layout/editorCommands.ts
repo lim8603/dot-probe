@@ -104,7 +104,10 @@ export function applyCommand(doc: OverlayDocument, command: EditorCommand): Over
         items.filter((it) => it.id !== command.item.id),
       );
     case 'edit':
-      return replaceItem(doc, command.collection, command.id, (it) => ({ ...it, ...command.after }));
+      // collection 과 after 의 상관은 명령 생성 시점에 맞춰졌으나(EditCommand),
+      // 여기선 유니온이라 TS 가 그 짝을 잃는다(link·port 가 둘 다 `direction` 을
+      // 가진 뒤로 병합 타입이 섞인다) — withCollection 과 같은 관용구로 되돌린다.
+      return replaceItem(doc, command.collection, command.id, (it) => ({ ...it, ...command.after }) as Item);
     case 'move':
       return replaceItem(doc, command.collection, command.id, (it) => ({
         ...it,
@@ -130,7 +133,7 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
         return next;
       });
     case 'edit':
-      return replaceItem(doc, command.collection, command.id, (it) => ({ ...it, ...command.before }));
+      return replaceItem(doc, command.collection, command.id, (it) => ({ ...it, ...command.before }) as Item);
     case 'move':
       return replaceItem(doc, command.collection, command.id, (it) => ({
         ...it,

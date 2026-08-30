@@ -64,9 +64,35 @@ pub struct Port {
     /// node's position stands for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose: Option<Pose>,
+    /// Which way payloads move through this port: `In` receives, `Out`
+    /// dispenses, `Both` (default) does either. A port authored before this
+    /// field existed round-trips as `Both`.
+    #[serde(default, skip_serializing_if = "PortDirection::is_both")]
+    pub direction: PortDirection,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
+}
+
+/// Which way payloads move through a [`Port`] — the side a robot works.
+///
+/// A port hands a payload to, or takes one from, its interaction target. `In`
+/// receives, `Out` dispenses, `Both` does either. `Both` is the default so a
+/// port that never declared a side means "either", not "unknown".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PortDirection {
+    In,
+    Out,
+    #[default]
+    Both,
+}
+
+impl PortDirection {
+    /// `true` for the default `Both` — lets serialization skip the common case.
+    #[must_use]
+    fn is_both(&self) -> bool {
+        matches!(self, PortDirection::Both)
+    }
 }
 
 /// A node in the route graph.
@@ -200,6 +226,7 @@ mod tests {
             node_id: "N-100".into(),
             level: Some(1),
             pose: Some(Pose::new(5.0, 5.0, 0.0)),
+            direction: PortDirection::In,
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -212,6 +239,7 @@ mod tests {
         assert_eq!(parsed.id, "P-RACK-1F");
         assert_eq!(parsed.node_id, "N-100");
         assert_eq!(parsed.level, Some(1));
+        assert_eq!(parsed.direction, PortDirection::In);
         assert!(parsed.workspace.is_some());
     }
 
@@ -224,6 +252,14 @@ mod tests {
         assert_eq!(port.node_id, "N-100");
         assert!(port.level.is_none());
         assert!(port.pose.is_none());
+        // No side declared means either way, not unknown — and it stays absent
+        // from the wire so untouched ports don't grow a field.
+        assert_eq!(port.direction, PortDirection::Both);
+        assert_eq!(
+            serde_json::to_value(&port).unwrap().get("direction"),
+            None,
+            "the default direction must not serialize"
+        );
     }
 
     /// A port without its 접점 노드 must not parse — that is the one field the

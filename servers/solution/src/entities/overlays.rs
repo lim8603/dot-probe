@@ -498,6 +498,18 @@ fn validate_ports(
         if p.contains_key("pose") {
             validate_pose(p, "pose", &ctx)?;
         }
+
+        // 방향은 있으면 In/Out/Both 중 하나 — 없으면 Both(양방향)로 읽힌다
+        // (`probe_world::PortDirection`). 오타를 저장 시점에 막는다.
+        if let Some(direction) = p.get("direction")
+            && !direction
+                .as_str()
+                .is_some_and(|s| matches!(s, "In" | "Out" | "Both"))
+        {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.direction must be one of In | Out | Both"
+            )));
+        }
     }
     Ok(())
 }
@@ -628,5 +640,24 @@ mod tests {
         ))
         .expect("a node with no way out is a defect");
         assert!(defect.contains("sink"), "{defect}");
+    }
+
+    #[test]
+    fn a_port_direction_must_be_a_known_side() {
+        let nodes = vec!["N-100".to_owned()];
+        // A declared side must be one of the three; an absent one is fine
+        // (it reads as `Both`), matching `probe_world::PortDirection`.
+        let ok = serde_json::json!({ "ports": [
+            { "id": "P-1", "node_id": "N-100", "direction": "Out" },
+            { "id": "P-2", "node_id": "N-100" },
+        ]});
+        assert!(super::validate_ports(ok.as_object().unwrap(), &nodes).is_ok());
+
+        let bad = serde_json::json!({ "ports": [
+            { "id": "P-3", "node_id": "N-100", "direction": "inbound" },
+        ]});
+        let err = super::validate_ports(bad.as_object().unwrap(), &nodes)
+            .expect_err("`inbound` is not a known side");
+        assert!(format!("{err:?}").contains("direction"), "{err:?}");
     }
 }

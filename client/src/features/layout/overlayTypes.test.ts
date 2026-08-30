@@ -23,6 +23,21 @@ describe('parseOverlay', () => {
     expect(doc.preserved).toEqual({ annotations: { future: 'kind' } });
   });
 
+  it('포트 방향을 파싱하고, 없거나 모르는 값은 방향 없음(=양방향)으로 둔다', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      ports: [
+        { id: 'in', node_id: 'n1', direction: 'In' },
+        { id: 'plain', node_id: 'n1' },
+        { id: 'bogus', node_id: 'n1', direction: 'inbound' },
+      ],
+    });
+    const byId = Object.fromEntries(doc.ports.map((p) => [p.id, p]));
+    expect(byId.in.direction).toBe('In');
+    expect(byId.plain.direction).toBeUndefined();
+    expect(byId.bogus.direction).toBeUndefined();
+  });
+
   it('끊어진 링크(없는 노드 참조)는 버린다 — 그릴 수 없는 데이터', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],

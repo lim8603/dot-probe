@@ -41,6 +41,7 @@ import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editor
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   LINK_DIRECTIONS,
+  PORT_DIRECTIONS,
   ZONE_TAXONOMY,
   type LinkDirection,
   type OverlayPort,
@@ -898,6 +899,34 @@ export default function LayoutEditorView() {
                   });
                 }}
               />
+              <TextField
+                select
+                size="small"
+                label={t('layoutEditor.properties.portDirection')}
+                value={selectedPort.direction ?? 'Both'}
+                disabled={readOnly}
+                helperText={t('layoutEditor.properties.portDirectionHint')}
+                onChange={(event) => {
+                  // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
+                  const next =
+                    event.target.value === 'Both'
+                      ? undefined
+                      : (event.target.value as OverlayPort['direction']);
+                  history.run({
+                    kind: 'edit',
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { direction: selectedPort.direction },
+                    after: { direction: next },
+                  });
+                }}
+              >
+                {PORT_DIRECTIONS.map((dir) => (
+                  <MenuItem key={dir} value={dir}>
+                    {t(`layoutEditor.properties.portDirectionOption.${dir}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
               {/* 접점 노드는 읽기값이다 — 옮기려면 그 노드를 눌러 새 포트를 만든다.
                   포트 좌표를 직접 편집하게 두면 노드와 어긋난 자리가 생긴다. */}
               <PropertyRow
