@@ -789,6 +789,13 @@
             "format": "uuid",
             "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
           },
+          "placeholders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The distinct `{name}` slots an order fills, derived from the skeleton's\nstep targets in first-appearance order — the exact bindings the console's\njob-order form must prompt for (TASK-060 작업 탭). Not a column: computed\non read (`#[sqlx(default)]` = empty until a handler fills it), so it stays\na single source with the target that holds the `{…}` tokens."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
