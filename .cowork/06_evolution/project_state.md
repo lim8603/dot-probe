@@ -26,7 +26,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-08-29 (#175 — **TASK-170 ㉮ 전 mTLS·도커 3서버 복구 드릴 실증**: Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions"·상위 mTLS 재연결·복구 후 처리 지속. `run-local-stack.ps1 -RestartFleet` 재현 배선(SSOT `Get-FleetEnv`). 상세=[세션로그 #175](../members/lim8603/workspace/session_logs/session_2026-08-29_003.md).) 〔직전〕 2026-08-23 (#170 — **TASK-172 완주: S3 프루닝 정착 + S4 보존 설정(a 백엔드·b UI).** S4b = **시안 회신이 Master 개입 3건으로 전역 페이지→되감기 바 톱니→다이얼로그로 이동**(보존값은 fleet마다 다르니 관제 뷰 맥락에). `RetentionSettings.tsx`(다이얼로그)·RewindBar 톱니·`getRetention`/`putRetention`·RBAC `fleet:configRetention`(사다리로 구현)·로케일 25키. vitest **235**·**e2e 24/24**(실 스택 브라우저 왕복). S4a = S4a = fleet 소유·영속(`retention_config.json` 파일=SSOT)·런타임 실효(원자값 라이브 읽기) `GET/PUT /config/retention`(Administrator+ 게이트) — 두 축(mcap 24h·ops 30d)+읽기전용 경계. 실 바이너리 왕복 확증(operator 403·admin 영속). S4b UI=시안 대기. serve **249**·rewind 통합 **13**. **S3** = ops 인덱스 프루닝을 이벤트 결속→**실 벽시계·유휴 안전**으로: 채널 `tokio`→`std::sync::mpsc`(`recv_timeout`)·startup 프루닝·시간 기반 주기 프루닝·`RETENTION_DAYS_DEFAULT` SSOT. **Master 결정 = mcap(24h 재생)↔ops(30d 집계) 두 축 유지 + 관계 문서화**(S4 설정 표면에서 함께 노출). writer_tests 3·serve **244**·clippy/fmt 0·**실 바이너리 구동**(시드 stale 프루닝→0·라이브 patrol 4행 적재·두 축 배너). 상세=[세션로그 #170](../members/lim8603/workspace/session_logs/session_2026-08-23_004.md).) 〔#169〕 **알람 원천 분류 체계 ADR-055 + a(원천 필드)·b(미스매치 감지기) 구현.** 원천 3값(`Robot`/`Control`/`Platform` 예약)·미스매치 감지(state.rs:318 불변식 검사기화→`robot_state_mismatch` Control 상시 알람)·표현 단일 통합·origin 데이터 보존. 검증 probe-alarm 29·probe-event 30·fleet serve 237·workspace 0실패·vitest 219·clippy/fmt/eslint 0. 상세 = 작업 스트림 · [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).) 〔#168〕 (**VDA5050 논의 종결 + B20 프론트 관통(알람 탭 「활성」 필터).** #167 백엔드 계약(`AlarmLive`·`FleetUpdate.alarms`)이 생성 타입에 다 있었으나 프론트가 소비 안 했다. **Master 결정 = 시안의 별도 카드 대신 알람 탭 필터를 넷으로**(활성·심각·경고·정보) — 운영현황 정돈 + 스트립 발생알림과 중복 방지. 「활성」이 상시 활성 집합을 든다(2줄 행·등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). 로스터 tint 는 넣었다 **원복**. **캔버스: #167 요청 push→디자인 패널 시안→구현 회신(배치 변경) 되돌려 씀.** 존 열린 질문 답=맵 팝업 존은 지오메트리 실값이라 유지. **실 브라우저 e2e 20/20**(Solution :8080 실기동+목킹 WS). tsc/eslint 0·vitest 219·build. 〔#166〕 TASK-160 B46-B Done · 이월 없음 = 강제 종료 액션 관통 + **실 hung 프로세스 브라우저 관통 실측 완료**. `CONTROL_FORCE_STOP` verb(안전 질의 우회) + `kill_matching` pid kill(이름 재사용 가드) + `POST /sw-instances/{id}/force-stop`(developer 전용·개체 결속분 409 거절) + 클라 버튼(무응답에서만·확인 다이얼로그). Master 승인 = 새 verb(별도 RPC 아님). 실 드릴: agent 재시작 생존 ping → 원장 무응답 → 브라우저 강제 종료 → ping 실제 kill·원장 Stopped) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-08-29_003.md (#175) · 직전 = session_2026-08-29_002.md (#174) |
+| 참조 세션 로그 | session_2026-08-30_001.md (#178) · 직전 = session_2026-08-29_005.md (#177) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,6 +43,11 @@
 ### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
+**Build Phase — TASK-060 작업 탭 Done (#178): 작업양식 자리(placeholder) 형식화 — Q2 오더 다이얼로그 4탭(운반·이동·작업·SW) 완성.**
+작업양식의 자리는 스택 어디에도 형식화되어 있지 않았다(target 안 `{name}` 암묵·검증 밖·편집기 저작 불가·시드 0). Master 결정 = **D1 파생·문자열·D2 Solution 노출·범위 tracer**.
+Solution 이 스켈레톤 target 에서 자리를 파생해 `JobTemplate.placeholders` 로 노출(빈 자리 `{}` 422), 오더 다이얼로그 작업 탭이 양식→자리 입력→`bindings` 제출(하류 `expand` 는 #176 브리지로 이미 완성).
+검증 = Rust 단위 5 + 실 바이너리 왕복(POST `{station}`→`placeholders:["station"]`·GET·list·422·delete) · vitest 236 · **e2e 12 실 브라우저**(작업 탭 신규 3). 후속(둘째 층)=편집기 target 저작·자리 라벨/타입·스켈레톤 형식 정본화(TASK-146).
+⚠ 사고: 프리티어 오적용(설정 없는데 기본값 큰따옴표로 churn)→`git show` 원복·논리편집 재적용, memory 신설. ⚠ 미푸시 누적·CI 차단 지속. 〔직전〕
 **Build Phase — TASK-170 ㉮ 복구 드릴 실증 (#175): 전 mTLS·도커 3서버에서 Fleet 재시작 복구가 화면 아닌 실 스택으로 닿았다.**
 TASK-067 종결(#174)로 도커 환경 게이트가 열려, `run-local-stack.ps1`(mTLS 기본) 3프로세스에서 order-sim 상위 push 로 인플라이트를 쌓고
 **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작**했다. 배너가 `restored 136 orders, 140 missions` 를 보였고(mTLS `mutual=true` 유지·상위
@@ -73,6 +78,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#178 (2026-08-30) — TASK-060 작업 탭 Done: 작업양식 자리(placeholder) 형식화 (설계 [design_decisions_job_template_bindings.md](../03_design_artifacts/design_decisions_job_template_bindings.md)).** Master: "작업 탭 (Q2 완결)".
+  실사(Explore): 자리는 `target` 안 `{name}` 암묵 토큰·Solution 검증 밖·편집기 저작 불가·시드 0 — #177 이 본 "엔드포인트 부재" 보다 깊은 벽. 하류(제출→`expand`)는 #176 브리지로 완성.
+  **Master 결정(AskUserQuestion 2)**: D1=파생·문자열 · 범위=tracer(L2+L3, 편집기 L1 후속) · D2=Solution 노출.
+  **L2**: `skeleton_placeholders`(substitute 미러·distinct)+`JobTemplate.placeholders`(`#[sqlx(default)]` 파생, list/get/create/update)+`validate_skeleton` 빈 자리 422 · openapi/클라 재생성. **L3**: `ConsoleOrderBody` job_template 팔·`/job-templates` 로드·양식→자리 입력→bindings 제출·빈 자리 선-검증·자리없음 안내·로케일 3종.
+  **검증**: Rust 5 + **실 바이너리 왕복**(solution-serve-test+docker: POST `{station}`→`placeholders:["station"]`·GET·list·빈 `{}`→422·delete) · tsc/eslint/build 0 · vitest **236** · **e2e 12 실 브라우저**(작업 탭 신규 3).
+  **AppShell 오판 정정**(Master 지적): 오더 다이얼로그는 AppShell 아니라 `features/fleet/` 모달(관제 소환)이 올바름 — grep 잡음 오독. **프리티어 사고**: 설정 없는데 기본 prettier 로 전 파일 churn(작은→큰따옴표)→`git show HEAD:path` 원복·논리편집 재적용, [[no-prettier-eslint-is-the-gate]] 신설. 후속(둘째 층)=편집기 target 저작·자리 라벨/타입·TASK-146. ⚠ 미푸시 누적·CI 차단.
 - **#175 (2026-08-29) — TASK-170 ㉮ 전 mTLS·도커 3서버 복구 드릴 실증.** Master: "TASK-170 진행" → 잔여 두 갈래 중 **㉮ 도커 3서버 복구 드릴** 선택(AskUserQuestion).
   TASK-067 종결(#174)로 도커 환경 게이트 열림. `run-local-stack.ps1`(mTLS 기본) 3프로세스 기동(Fleet `mutual=true`·gRPC https) → order-sim 상위 push 인플라이트 축적(kill 직전 189) → **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작** → 배너 **`restored 136 orders, 140 missions`**.
   복구 후 처리 지속(OrderCompleted 0→9·TaskCompleted 39·상위 mTLS 재연결 err 0). Redis event stream 은 재시작 시 새 epoch(관측/rewind = 런타임 재구축, ADR-051), 복구 대상 원장·미션·바인딩은 SQLite persist 가 든다.
