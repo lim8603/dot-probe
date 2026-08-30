@@ -129,5 +129,10 @@ openapi 재생성 → 클라 타입 `placeholders?: string[]`.
   GET·list 노출·빈 `{}`→**422**·delete 204.
 - tsc/eslint/build 0 · vitest **236**(+1 job_template 팔) · **e2e 12 실 브라우저**(작업 탭 신규 3: 제출·자리없음·검증).
 
-**후속(둘째 층, 트리거 대기)**: L1 편집기 target 저작 · 자리 라벨·타입(지점=오버레이 피커 재사용) ·
-스켈레톤 target 형식 정본화(TASK-146).
+**둘째 층 L1 편집기 target 저작 (#178 Done, Master (가) 문자열 유지)** — `MissionSkeletonEditor` 에 스텝별
+`target` 필드 추가(리터럴 노드 or `{자리}`), `jobTemplateMeta` 에 `target` 파싱·직렬화(빈 값 생략)·빈 자리 `{}`
+저장 전 차단(`targetHasEmptyPlaceholder`, 서버 422 미러), `JobTemplatesView` 미리보기 `@target`+상세 파생 자리 칩.
+이로써 자리 있는 템플릿을 **UI 로 저작**할 수 있다(기존 API/raw 전용 해소). 검증 jobTemplateMeta 단위 6·vitest 242·
+**e2e 5**(편집기 `{station}` 저작→실 Solution→`target`+`placeholders` 결속→상세 칩).
+
+**후속(트리거 대기)**: 자리 라벨·타입(지점=오버레이 피커 재사용, D1 (A)→(B)) · 스켈레톤 target 형식 정본화(TASK-146).
