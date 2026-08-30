@@ -247,6 +247,43 @@
           }
         }
       }
+    },
+    "/timeline/throughput": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /timeline/throughput` — the day's completion counts (TASK-060 Q3).",
+        "description": "A time-axis KPI: how many orders/missions/tasks finished in the server-local\ncalendar day. Live-only — it does not follow a rewind scrub.",
+        "operationId": "timeline_throughput_doc",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "description": "Calendar day `YYYY-MM-DD` (server local TZ); absent = today",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The day's completed order/mission/task counts plus the window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineThroughput"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "Ops-history indexing not configured"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1041,6 +1078,49 @@
               "$ref": "#/components/schemas/TimelineCount"
             },
             "description": "Per-bucket counts within the window."
+          },
+          "window_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window start (Unix epoch ms) — server-local calendar-day midnight.",
+            "minimum": 0
+          },
+          "window_to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Window end (Unix epoch ms) — the next day's midnight (exclusive).",
+            "minimum": 0
+          }
+        }
+      },
+      "TimelineThroughput": {
+        "type": "object",
+        "description": "`GET /timeline/throughput` response — how much work *finished* in the day\nwindow (TASK-060 Q3). A time-axis KPI: unlike the frame's instant metrics\nit counts completion events (`OrderCompleted`/`MissionCompleted`/\n`TaskCompleted`) over the server-local calendar day, so it is live-only and\ndoes not follow a rewind scrub.",
+        "required": [
+          "window_from_ms",
+          "window_to_ms",
+          "completed_orders",
+          "completed_missions",
+          "completed_tasks"
+        ],
+        "properties": {
+          "completed_missions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Missions that completed in the window.",
+            "minimum": 0
+          },
+          "completed_orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Orders that completed in the window.",
+            "minimum": 0
+          },
+          "completed_tasks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tasks that completed in the window.",
+            "minimum": 0
           },
           "window_from_ms": {
             "type": "integer",

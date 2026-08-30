@@ -1746,6 +1746,10 @@ pub fn ws_router(
             get(timeline_list_handler).options(rewind_preflight),
         )
         .route(
+            "/timeline/throughput",
+            get(timeline_throughput_handler).options(rewind_preflight),
+        )
+        .route(
             "/config/retention",
             get(config_retention_get_handler)
                 .put(config_retention_put_handler)
@@ -2140,6 +2144,45 @@ async fn timeline_summary_handler(
                 count: c.count,
             })
             .collect(),
+    };
+    with_cors(axum::Json(body).into_response())
+}
+
+/// Serve `GET /timeline/throughput` (TASK-060 Q3) — how much work finished in
+/// the day window, a time-axis KPI counted from the same ops-history index the
+/// summary reads. Live-only: the window is the server-local calendar day, not a
+/// rewind scrub.
+async fn timeline_throughput_handler(
+    State(state): State<WsState>,
+    Query(query): Query<TimelineQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let db = match timeline_gate(&state, &headers) {
+        Ok(db) => db,
+        Err(refused) => return refused,
+    };
+    let (from_ms, to_ms) = calendar_day_window(query.day.as_deref());
+    let counts = match tokio::task::spawn_blocking(move || {
+        crate::timeline_index::TimelineIndex::open(&db)?.throughput(from_ms, to_ms)
+    })
+    .await
+    {
+        Ok(Ok(counts)) => counts,
+        Ok(Err(e)) => {
+            tracing::warn!("/timeline/throughput query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+        Err(e) => {
+            tracing::warn!("/timeline/throughput task failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let body = crate::wire::TimelineThroughput {
+        window_from_ms: from_ms,
+        window_to_ms: to_ms,
+        completed_orders: counts.orders,
+        completed_missions: counts.missions,
+        completed_tasks: counts.tasks,
     };
     with_cors(axum::Json(body).into_response())
 }

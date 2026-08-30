@@ -57,6 +57,17 @@ pub struct GradeCount {
     pub count: u64,
 }
 
+/// How much work *finished* in a window — the day's completion counts by kind
+/// (TASK-060 Q3 throughput KPI). Counted from `OrderCompleted`/
+/// `MissionCompleted`/`TaskCompleted` rows, distinct from the frame's instant
+/// metrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Throughput {
+    pub orders: u64,
+    pub missions: u64,
+    pub tasks: u64,
+}
+
 /// A page of the day's events (newest first) plus the cursor to continue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListPage {
@@ -75,7 +86,7 @@ pub struct ListedRow {
 
 #[cfg(feature = "persist-sqlite")]
 mod store {
-    use super::{GradeCount, IndexRow, ListPage, ListedRow};
+    use super::{GradeCount, IndexRow, ListPage, ListedRow, Throughput};
     use rusqlite::{Connection, params};
 
     /// The ops-event index over a `SQLite` table (ADR-056). Holds one connection;
@@ -169,6 +180,39 @@ mod store {
                 })
             })?;
             rows.collect()
+        }
+
+        /// Completion counts (`orders`/`missions`/`tasks`) within `[from_ms,
+        /// to_ms)` — the day's throughput (TASK-060 Q3). Counts the three
+        /// `*Completed` kinds with one grouped scan of the `kind` column.
+        ///
+        /// # Errors
+        /// Returns the `rusqlite` error if the query fails.
+        pub fn throughput(
+            &self,
+            from_ms: u64,
+            to_ms: u64,
+        ) -> Result<Throughput, rusqlite::Error> {
+            let mut stmt = self.conn.prepare(
+                "SELECT kind, COUNT(*) FROM ops_events
+                 WHERE wall_ms >= ?1 AND wall_ms < ?2
+                   AND kind IN ('OrderCompleted', 'MissionCompleted', 'TaskCompleted')
+                 GROUP BY kind",
+            )?;
+            let rows = stmt.query_map(params![from_ms, to_ms], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0).unsigned_abs()))
+            })?;
+            let mut out = Throughput::default();
+            for row in rows {
+                let (kind, count) = row?;
+                match kind.as_str() {
+                    "OrderCompleted" => out.orders = count,
+                    "MissionCompleted" => out.missions = count,
+                    "TaskCompleted" => out.tasks = count,
+                    _ => {}
+                }
+            }
+            Ok(out)
         }
 
         /// A page of events in `[from_ms, to_ms)`, newest first, of at most
@@ -272,6 +316,36 @@ mod store {
                 s.iter()
                     .any(|g| g.category == "Mission" && g.grade.is_none())
             );
+        }
+
+        fn kind_row(wall_ms: u64, kind: &str) -> IndexRow {
+            IndexRow {
+                wall_ms,
+                sim_ms: wall_ms,
+                kind: kind.into(),
+                category: "Order".into(),
+                grade: None,
+                robot_id: None,
+                detail: None,
+            }
+        }
+
+        #[test]
+        fn throughput_counts_completions_within_window() {
+            let idx = TimelineIndex::open_in_memory().unwrap();
+            idx.insert_batch(&[
+                kind_row(1_000, "OrderCompleted"),
+                kind_row(2_000, "OrderCompleted"),
+                kind_row(2_500, "MissionCompleted"),
+                kind_row(3_000, "TaskCompleted"),
+                kind_row(3_100, "OrderReceived"), // not a completion — ignored
+                kind_row(9_999, "OrderCompleted"), // outside the window below
+            ])
+            .unwrap();
+            let tp = idx.throughput(1_000, 5_000).unwrap();
+            assert_eq!(tp.orders, 2, "the 9_999 order is outside [1000,5000)");
+            assert_eq!(tp.missions, 1);
+            assert_eq!(tp.tasks, 1);
         }
 
         #[test]

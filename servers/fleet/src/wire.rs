@@ -708,6 +708,25 @@ pub struct TimelineSummary {
     pub counts: Vec<TimelineCount>,
 }
 
+/// `GET /timeline/throughput` response — how much work *finished* in the day
+/// window (TASK-060 Q3). A time-axis KPI: unlike the frame's instant metrics
+/// it counts completion events (`OrderCompleted`/`MissionCompleted`/
+/// `TaskCompleted`) over the server-local calendar day, so it is live-only and
+/// does not follow a rewind scrub.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct TimelineThroughput {
+    /// Window start (Unix epoch ms) — server-local calendar-day midnight.
+    pub window_from_ms: u64,
+    /// Window end (Unix epoch ms) — the next day's midnight (exclusive).
+    pub window_to_ms: u64,
+    /// Orders that completed in the window.
+    pub completed_orders: u64,
+    /// Missions that completed in the window.
+    pub completed_missions: u64,
+    /// Tasks that completed in the window.
+    pub completed_tasks: u64,
+}
+
 /// One event row in the ops-history list (ADR-056).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineRow {

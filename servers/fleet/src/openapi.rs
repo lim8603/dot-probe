@@ -108,6 +108,25 @@ fn timeline_summary_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn timeline_list_doc() {}
 
+/// `GET /timeline/throughput` — the day's completion counts (TASK-060 Q3).
+///
+/// A time-axis KPI: how many orders/missions/tasks finished in the server-local
+/// calendar day. Live-only — it does not follow a rewind scrub.
+#[utoipa::path(
+    get,
+    path = "/timeline/throughput",
+    params(
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today")
+    ),
+    responses(
+        (status = 200, description = "The day's completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "Ops-history indexing not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn timeline_throughput_doc() {}
+
 /// `GET /config/retention` — the two retention windows + the fixed boundary
 /// (ADR-056 S4). Any access token reads; the settings page renders it read-only
 /// below Administrator.
@@ -155,6 +174,7 @@ fn config_retention_put_doc() {}
         rewind_window_doc,
         timeline_summary_doc,
         timeline_list_doc,
+        timeline_throughput_doc,
         config_retention_get_doc,
         config_retention_put_doc
     ),
@@ -174,6 +194,7 @@ fn config_retention_put_doc() {}
         wire::RewindWindow,
         wire::TimelineCount,
         wire::TimelineSummary,
+        wire::TimelineThroughput,
         wire::TimelineRow,
         wire::TimelineList,
         wire::RetentionSettings,
@@ -207,6 +228,7 @@ mod tests {
             "RewindWindow",
             "TimelineCount",
             "TimelineSummary",
+            "TimelineThroughput",
             "TimelineRow",
             "TimelineList",
             "RetentionSettings",
@@ -227,6 +249,7 @@ mod tests {
             "/rewind/window",
             "/timeline/summary",
             "/timeline/list",
+            "/timeline/throughput",
             "/config/retention",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
