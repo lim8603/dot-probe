@@ -887,6 +887,31 @@ function calmFrame() {
 }
 
 test('관제 헤더 — 스트립이 다른 표면이 말하지 않는 지표만 낸다 (B19)', async ({ page }) => {
+  // 처리량(오늘 완료)은 서버 집계 시간축 KPI — `/timeline/throughput` 이 원천이다.
+  await page.route('**/timeline/throughput**', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        window_from_ms: 0,
+        window_to_ms: 86_400_000,
+        completed_orders: 12,
+        completed_missions: 15,
+        completed_tasks: 40,
+      }),
+    });
+  });
   await mockFleetSocket(page, calmFrame());
   await page.goto('/fleet');
 
@@ -904,6 +929,10 @@ test('관제 헤더 — 스트립이 다른 표면이 말하지 않는 지표만
   await expect(strip.locator('[data-kpi="stalled"]')).toContainText(ko.strip.stalledSub);
   // 임무 진척은 **태스크 단위**다 — 패널은 임무 개수만 센다.
   await expect(strip.locator('[data-kpi="mission"]')).toContainText('25');
+  // 처리량(오늘 완료) = 서버 집계 시간축 KPI — 순간값과 다른 축이다.
+  const throughput = strip.locator('[data-kpi="throughput"]');
+  await expect(throughput).toContainText('12');
+  await expect(throughput).toContainText(ko.strip.throughput);
 });
 
 test('관제 헤더 — 알람이 나면 스트립을 차지하고 계약 부재를 말한다 (B19·B20)', async ({

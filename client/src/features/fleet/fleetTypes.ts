@@ -57,6 +57,7 @@ export type AlarmLive = components['schemas']['AlarmLive'];
  */
 export type TimelineSummary = components['schemas']['TimelineSummary'];
 export type TimelineCount = components['schemas']['TimelineCount'];
+export type TimelineThroughput = components['schemas']['TimelineThroughput'];
 /** `/timeline/list` 응답 — 오늘 이벤트 페이지(최신순) + 다음 커서 (S2b). */
 export type TimelineList = components['schemas']['TimelineList'];
 export type TimelineRow = components['schemas']['TimelineRow'];

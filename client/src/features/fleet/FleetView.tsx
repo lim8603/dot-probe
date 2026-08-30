@@ -72,13 +72,14 @@ import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
 import {
   timelineBaseFrom,
   fetchTimelineSummary,
+  fetchTimelineThroughput,
   fetchTimelineList,
   foldSeverityCounts,
   opsRowToEvent,
 } from './fleetOpsHistory';
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
-import type { ConnectionStatus, Pose, Robot } from './fleetTypes';
+import type { ConnectionStatus, Pose, Robot, TimelineThroughput } from './fleetTypes';
 
 const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
   connected: 'success',
@@ -315,12 +316,18 @@ export default function FleetView() {
   // 접속 시 1회 + 15초 주기로 갱신하고, 503/실패면 `null`(패널이 200-cap 파생
   // 으로 폴백). "오늘"은 벽시계라 sim 시각을 기다리지 않는다.
   const opsBase = useMemo(() => timelineBaseFrom(FLEET_WS_URL), []);
+  // 시간축 KPI(오늘 완료 수) — 순간 KPI 와 달리 서버 집계라 스트립에 별도로 싣는다.
+  // 창이 달력일이라 라이브 전용(되감기 스크럽 무관), 같은 15초 주기로 갱신한다.
+  const [throughput, setThroughput] = useState<TimelineThroughput | null>(null);
   const refreshOpsCounts = useCallback(() => {
     const token = currentAuthToken();
     if (!token) return;
     fetchTimelineSummary(opsBase, token)
       .then((summary) => dispatch(opsCountsLoaded(foldSeverityCounts(summary))))
       .catch(() => dispatch(opsCountsLoaded(null)));
+    fetchTimelineThroughput(opsBase, token)
+      .then(setThroughput)
+      .catch(() => setThroughput(null));
   }, [opsBase, dispatch]);
   useEffect(() => {
     if (!live) {
@@ -742,6 +749,7 @@ export default function FleetView() {
             )}
             <KpiStrip
               kpi={kpi}
+              throughput={live ? throughput : null}
               alarms={stripAlarms}
               rewindAt={playClock}
               timeOf={stripTimeOf}

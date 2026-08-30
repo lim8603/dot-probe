@@ -5,6 +5,7 @@ import type {
   TimelineList,
   TimelineRow,
   TimelineSummary,
+  TimelineThroughput,
 } from './fleetTypes';
 
 /**
@@ -41,6 +42,26 @@ export async function fetchTimelineSummary(
     throw new Error(`timeline:${response.status}`);
   }
   return (await response.json()) as TimelineSummary;
+}
+
+/**
+ * `GET /timeline/throughput` — 오늘(또는 `day`) 완료 수(주문·임무·태스크). 시간축
+ * KPI 라 프레임 순간값과 달리 서버 집계고, 창이 달력일이라 **라이브 전용**(되감기
+ * 스크럽을 따라가지 않는다). 실패는 throw(503 = 인덱싱 미구성, 호출부가 폴백).
+ */
+export async function fetchTimelineThroughput(
+  base: string,
+  token: string,
+  day?: string,
+): Promise<TimelineThroughput> {
+  const query = day ? `?day=${encodeURIComponent(day)}` : '';
+  const response = await fetch(`${base}/timeline/throughput${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`timeline:${response.status}`);
+  }
+  return (await response.json()) as TimelineThroughput;
 }
 
 /**

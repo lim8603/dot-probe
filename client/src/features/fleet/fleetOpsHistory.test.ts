@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  fetchTimelineThroughput,
   foldSeverityCounts,
   getRetention,
   opsRowToEvent,
   putRetention,
   timelineBaseFrom,
 } from './fleetOpsHistory';
-import type { RetentionSettings, TimelineRow, TimelineSummary } from './fleetTypes';
+import type {
+  RetentionSettings,
+  TimelineRow,
+  TimelineSummary,
+  TimelineThroughput,
+} from './fleetTypes';
 
 describe('fleetOpsHistory — foldSeverityCounts', () => {
   const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
@@ -62,6 +68,48 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
     expect(e.severity).toBe('Critical');
     expect(e.robot_id).toBe('R-7');
     expect(e.detail).toBe('e-stop');
+  });
+});
+
+describe('fleetOpsHistory — fetchTimelineThroughput (TASK-060 Q3)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const throughput: TimelineThroughput = {
+    window_from_ms: 0,
+    window_to_ms: 1,
+    completed_orders: 12,
+    completed_missions: 15,
+    completed_tasks: 40,
+  };
+
+  it('GETs /timeline/throughput with the bearer token and returns the counts', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => throughput } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const got = await fetchTimelineThroughput('http://host:8081', 'tok');
+    expect(got).toEqual(throughput);
+    expect(fetchMock).toHaveBeenCalledWith('http://host:8081/timeline/throughput', {
+      headers: { Authorization: 'Bearer tok' },
+    });
+  });
+
+  it('passes an explicit day and throws on a non-ok status (503 = indexing off)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => throughput } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchTimelineThroughput('http://host', 'tok', '2026-08-30');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://host/timeline/throughput?day=2026-08-30',
+      expect.anything(),
+    );
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
+    await expect(fetchTimelineThroughput('http://host', 'tok')).rejects.toThrow('timeline:503');
   });
 });
 

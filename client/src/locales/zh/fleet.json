@@ -236,6 +236,9 @@
     "noReport": "无上报",
     "noMission": "无进行中任务",
     "unitRobots": "台",
+    "throughput": "今日完成",
+    "unitOrders": "订单",
+    "throughputSub": "任务 {{missions}} · 作业 {{tasks}}",
     "recentAlarm": "最近告警",
     "pendingEmitter": "无发布方 · 契约待定",
     "rotating": "最近 {{n}} 条 · 轮播"

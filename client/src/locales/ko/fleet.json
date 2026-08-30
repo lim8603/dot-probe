@@ -236,6 +236,9 @@
     "noReport": "보고 없음",
     "noMission": "진행 중 임무 없음",
     "unitRobots": "대",
+    "throughput": "오늘 완료",
+    "unitOrders": "주문",
+    "throughputSub": "임무 {{missions}} · 태스크 {{tasks}}",
     "recentAlarm": "최근 알람",
     "pendingEmitter": "발행자 부재 · 계약 준비 중",
     "rotating": "최근 {{n}}건 · 순차 표시"

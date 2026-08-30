@@ -236,6 +236,9 @@
     "noReport": "no report",
     "noMission": "no active mission",
     "unitRobots": "robots",
+    "throughput": "Done today",
+    "unitOrders": "orders",
+    "throughputSub": "{{missions}} missions · {{tasks}} tasks",
     "recentAlarm": "Recent alarm",
     "pendingEmitter": "no emitter · contract pending",
     "rotating": "{{n}} recent · rotating"

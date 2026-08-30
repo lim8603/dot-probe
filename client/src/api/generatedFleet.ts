@@ -119,6 +119,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timeline/throughput": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /timeline/throughput` — the day's completion counts (TASK-060 Q3).
+         * @description A time-axis KPI: how many orders/missions/tasks finished in the server-local
+         *     calendar day. Live-only — it does not follow a rewind scrub.
+         */
+        get: operations["timeline_throughput_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -682,6 +703,40 @@ export interface components {
             window_to_ms: number;
         };
         /**
+         * @description `GET /timeline/throughput` response — how much work *finished* in the day
+         *     window (TASK-060 Q3). A time-axis KPI: unlike the frame's instant metrics
+         *     it counts completion events (`OrderCompleted`/`MissionCompleted`/
+         *     `TaskCompleted`) over the server-local calendar day, so it is live-only and
+         *     does not follow a rewind scrub.
+         */
+        TimelineThroughput: {
+            /**
+             * Format: int64
+             * @description Missions that completed in the window.
+             */
+            completed_missions: number;
+            /**
+             * Format: int64
+             * @description Orders that completed in the window.
+             */
+            completed_orders: number;
+            /**
+             * Format: int64
+             * @description Tasks that completed in the window.
+             */
+            completed_tasks: number;
+            /**
+             * Format: int64
+             * @description Window start (Unix epoch ms) — server-local calendar-day midnight.
+             */
+            window_from_ms: number;
+            /**
+             * Format: int64
+             * @description Window end (Unix epoch ms) — the next day's midnight (exclusive).
+             */
+            window_to_ms: number;
+        };
+        /**
          * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
          *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an
          *     absent zone id means "empty", so the per-tick payload stays proportional to
@@ -936,6 +991,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineSummary"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ops-history indexing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    timeline_throughput_doc: {
+        parameters: {
+            query?: {
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The day's completed order/mission/task counts plus the window. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineThroughput"];
                 };
             };
             /** @description Missing, invalid, or non-access bearer token */

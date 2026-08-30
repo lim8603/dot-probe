@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 
 import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
+import type { TimelineThroughput } from './fleetTypes';
 
 /** 알람이 여럿일 때 다음 건으로 넘어가는 주기(ms) — 시안. */
 const ROTATE_MS = 4000;
@@ -31,6 +32,8 @@ const SEVERITY_ICON: Record<Severity, ReactNode> = {
 
 export interface KpiStripProps {
   kpi: FleetKpi;
+  /** 오늘(달력일) 완료 수 — 시간축 KPI(서버 집계). 라이브에서만·되감기 중엔 뺀다. */
+  throughput?: TimelineThroughput | null;
   /** 스트립을 점유할 최근 알람(최신순). 비면 KPI 를 띄운다. */
   alarms: StripAlarm[];
   /** 되감기 재생 시각 표기 — null 이면 라이브. */
@@ -50,7 +53,14 @@ export interface KpiStripProps {
  * 알람이 있으면 KPI 를 밀어내고 그 자리를 차지한다: 지표는 상시 참이지만 알람은
  * 지금 봐야 하는 것이다. 창을 벗어나면 스스로 KPI 로 돌아온다.
  */
-export default function KpiStrip({ kpi, alarms, rewindAt = null, timeOf, robotName }: KpiStripProps) {
+export default function KpiStrip({
+  kpi,
+  throughput = null,
+  alarms,
+  rewindAt = null,
+  timeOf,
+  robotName,
+}: KpiStripProps) {
   const theme = useTheme();
   const { t } = useTranslation('fleet');
   const severity = alarms[0]?.severity ?? null;
@@ -62,7 +72,15 @@ export default function KpiStrip({ kpi, alarms, rewindAt = null, timeOf, robotNa
         ? '#F57C00'
         : theme.palette.primary.main;
 
-  const cells = useMemo(() => kpiCells(kpi, theme, t), [kpi, theme, t]);
+  const cells = useMemo(() => {
+    const base = kpiCells(kpi, theme, t);
+    // 처리량은 서버 집계 '오늘' 값이라 되감기 재생 프레임과 축이 다르다 —
+    // 되감기 중엔 섞지 않고(과거/오늘 혼선 방지), 라이브에서만 카드를 세운다.
+    if (!rewindAt && throughput) {
+      base.push(throughputCell(throughput, theme, t));
+    }
+    return base;
+  }, [kpi, throughput, rewindAt, theme, t]);
 
   return (
     <Stack
@@ -193,6 +211,25 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
       bar: kpi.missionProgress ? pct(kpi.missionProgress) : null,
     },
   ];
+}
+
+/**
+ * 오늘 완료 수 카드 — 서버가 달력일 창으로 집계한 시간축 KPI(라이브 전용). 주
+ * 숫자 = 완료 주문, 부제 = 완료 임무·태스크. 비율이 아니라 트랙(bar)은 없다.
+ */
+function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
+  return {
+    key: 'throughput',
+    label: t('strip.throughput'),
+    value: String(tp.completed_orders),
+    unit: t('strip.unitOrders'),
+    sub: t('strip.throughputSub', {
+      missions: tp.completed_missions,
+      tasks: tp.completed_tasks,
+    }),
+    color: theme.palette.success.main,
+    bar: null,
+  };
 }
 
 function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
