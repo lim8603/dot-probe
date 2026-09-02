@@ -3,17 +3,17 @@ name: Security
 # Dependency vulnerability monitoring and SBOM generation (B29, ADR-040).
 #
 # The gate is deliberately asymmetric. A newly published advisory is not
-# something our commit did — blocking every PR on it means an unrelated change
-# is held hostage by upstream news. So the scheduled run is the alarm (it fails,
-# which notifies), and the per-PR run is a report (it never blocks).
+# something our commit did — so push/PR runs are non-blocking reports, and the
+# manual dispatch run is the blocking gate you invoke when you want it.
 #
-# This split also keeps #128 from repeating: a gate that goes red for reasons
-# nobody can act on gets ignored, and then it hides the failures that matter.
+# The nightly schedule was dropped (#180): on a private repo it burned Actions
+# minutes and stacked red runs every day for upstream advisories nobody could
+# act on that instant. Run it on demand — `gh workflow run security.yml` — for
+# the gate; a new advisory still surfaces in the per-push report summary.
+# (#128: a gate that goes red for unactionable reasons gets ignored, and then it
+# hides the failures that matter.)
 
 on:
-  schedule:
-    # 03:00 UTC = 12:00 KST — findings land at the start of the working day.
-    - cron: '0 3 * * *'
   workflow_dispatch:
   pull_request:
     branches: [main, develop]
