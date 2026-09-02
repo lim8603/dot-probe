@@ -108,7 +108,10 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
             }
         }
         if let Some(target) = obj.get("target").and_then(Value::as_str) {
-            if placeholder_tokens(target).iter().any(|name| name.is_empty()) {
+            if placeholder_tokens(target)
+                .iter()
+                .any(|name| name.is_empty())
+            {
                 return Err(ApiError::Validation(format!(
                     "step {i} target has an empty {{}} placeholder"
                 )));
@@ -300,7 +303,11 @@ mod tests {
     #[test]
     fn scan_matches_substitute_semantics() {
         assert_eq!(placeholder_tokens("{a}-{b}"), vec!["a", "b"]);
-        assert_eq!(placeholder_tokens("{a}-{b"), vec!["a"], "unmatched brace ends scan");
+        assert_eq!(
+            placeholder_tokens("{a}-{b"),
+            vec!["a"],
+            "unmatched brace ends scan"
+        );
         assert!(placeholder_tokens("N-DOCK").is_empty());
     }
 

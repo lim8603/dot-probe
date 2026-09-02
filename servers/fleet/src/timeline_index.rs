@@ -188,11 +188,7 @@ mod store {
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
-        pub fn throughput(
-            &self,
-            from_ms: u64,
-            to_ms: u64,
-        ) -> Result<Throughput, rusqlite::Error> {
+        pub fn throughput(&self, from_ms: u64, to_ms: u64) -> Result<Throughput, rusqlite::Error> {
             let mut stmt = self.conn.prepare(
                 "SELECT kind, COUNT(*) FROM ops_events
                  WHERE wall_ms >= ?1 AND wall_ms < ?2
@@ -200,7 +196,10 @@ mod store {
                  GROUP BY kind",
             )?;
             let rows = stmt.query_map(params![from_ms, to_ms], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0).unsigned_abs()))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0).unsigned_abs(),
+                ))
             })?;
             let mut out = Throughput::default();
             for row in rows {
