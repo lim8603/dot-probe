@@ -72,6 +72,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "1.5 is exactly representable; as_f32 round-trips the stored value"
+    )]
     fn signal_value_as_numeric_accessors_return_inner() {
         assert_eq!(IoSignalValue::U16(42).as_u16(), 42);
         assert_eq!(IoSignalValue::U32(1_000).as_u32(), 1_000);

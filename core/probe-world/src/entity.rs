@@ -90,6 +90,10 @@ pub enum PortDirection {
 impl PortDirection {
     /// `true` for the default `Both` — lets serialization skip the common case.
     #[must_use]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip_serializing_if calls this as fn(&PortDirection)"
+    )]
     fn is_both(&self) -> bool {
         matches!(self, PortDirection::Both)
     }
