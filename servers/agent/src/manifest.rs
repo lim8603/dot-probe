@@ -356,6 +356,13 @@ pub fn safe_entry_path(entry: &str) -> Result<PathBuf, ManifestError> {
     let mut safe = PathBuf::new();
     for component in path.components() {
         match component {
+            // 드라이브 접두사(`C:`)는 **Windows 에서만** `Prefix` 로 파싱된다 —
+            // Unix 에서는 평범한 `Normal("C:")` 가 되어 아래 arm 을 그냥 통과한다.
+            // 아카이브가 어디서 풀리든 드라이브가 붙은 항목은 탈출이므로, 콜론을
+            // 문 `Normal` 을 전 OS 에서 명시적으로 거절한다(ADS `name:stream` 도 함께).
+            Component::Normal(part) if part.to_string_lossy().contains(':') => {
+                return Err(escaped());
+            }
             Component::Normal(part) => safe.push(part),
             // 드라이브(`C:`) · 루트(`/`) · `..` · `.` 전부 거절한다. `.` 을 조용히
             // 건너뛰지 않는 이유 — 그것을 허용하기 시작하면 어디까지가 정상인지
