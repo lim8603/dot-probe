@@ -1,0 +1,2168 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style data-omelette-injected>html,body{background:transparent}</style><script data-omelette-injected>(()=>{{const n=new URLSearchParams(location.search).get("theme");if(n==="light"||n==="dark"){document.documentElement.dataset.theme=n}}{if(new URLSearchParams(location.search).get("_omthumb")==="1"){const n=(f)=>{const g=f.focus;if(!g)return;f.focus=function(h){g.call(this,{...h,preventScroll:true})}};n(HTMLElement.prototype);n(SVGElement.prototype);if(typeof MathMLElement!=="undefined"){n(MathMLElement.prototype)}const d=(f)=>{f.removeAttribute("autofocus");f.inert=true;if(!(f instanceof HTMLElement))f.removeAttribute("tabindex")};const p=(f)=>{if(f.hasAttribute("autofocus"))d(f);for(const g of f.querySelectorAll("[autofocus]")){d(g)}};p(document.documentElement);new MutationObserver((f)=>{for(const g of f){for(const h of g.addedNodes){if(h.nodeType===1)p(h)}}}).observe(document,{childList:true,subtree:true})}}{const n=()=>{try{if(document.querySelector('meta[name="color-scheme"]'))return;const d=getComputedStyle(document.documentElement).getPropertyValue("color-scheme").trim();if(d&&d!=="normal")return;const p=(y)=>{if(!y)return null;const m=getComputedStyle(y).backgroundColor.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/);if(!m)return null;const w=m[4]==null?1:parseFloat(m[4])/(m[4].endsWith("%")?100:1);if(w<0.99)return null;return[+m[1],+m[2],+m[3]]};const f=p(document.body)||p(document.documentElement);if(!f)return;const g=(y)=>{const m=y/255;return m<=0.04045?m/12.92:((m+0.055)/1.055)**2.4};const h=0.2126*g(f[0])+0.7152*g(f[1])+0.0722*g(f[2]);document.documentElement.style.setProperty("color-scheme",h<0.4?"dark":"light")}catch{}};if(document.readyState==="complete")n();else window.addEventListener("load",n)}var I=["https://claude.ai","https://preview.claude.ai","https://84e1f033-ee53-409c-993d-cc364d666311.claudeusercontent.com"];var B=true;var K=false;var C=()=>{};if(K===true){try{const n=setTimeout.bind(window);const d=1e4;const p=15;const f=1e4;const g=120000;const h=200;const y=(o)=>{try{let r;if(typeof o==="string")r=o;else if(o instanceof URL)r=o.href;else if(typeof Request!=="undefined"&&o instanceof Request)r=o.url;else return null;if(!r)return null;const l=document.baseURI;const i=new URL(r,l);if(i.protocol!=="http:"&&i.protocol!=="https:")return null;if(i.origin!==new URL(l).origin)return null;return i.origin+i.pathname}catch{return null}};const m=new Map;const w=(o)=>{let r=m.get(o);if(!r){if(m.size>=h){const l=m.keys().next().value;if(l!==undefined)m.delete(l)}r={fails:[],until:0,cooldown:f,hard:false};m.set(o,r)}return r};const R=(o)=>{const r=m.get(o);return r!==undefined&&r.until>Date.now()};const O=(o,r)=>{const l=Date.now();const i=w(o);if(r)i.hard=true;if(i.until>l)return;i.fails.push(l);while(i.fails.length>0&&i.fails[0]<=l-d)i.fails.shift();if(i.fails.length>=p){i.until=l+i.cooldown;if(i.hard)i.cooldown=Math.min(i.cooldown*2,g);i.fails.length=0;try{n(()=>{try{S(true)}catch{}},i.until-l+100)}catch{}console.warn("[omelette] asset circuit breaker: pausing requests to "+o+" for "+Math.round((i.until-l)/1000)+"s after "+p+" failures in "+d/1000+"s")}};const e=(o)=>{m.delete(o)};const t=100;const a=new WeakMap;const u=new Set;let s=null;const S=(o)=>{for(const r of Array.from(u)){try{const l=a.get(r);if(l===undefined){u.delete(r);continue}if(o){const i=y(l);if(i!==null&&R(i))continue}a.delete(r);u.delete(r);if(s!==null)s.call(r,l)}catch{}}};C=()=>{try{m.clear();S(false)}catch{}};document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")C()});const _=window.fetch;if(typeof _==="function"){const o=function(...r){let l=null;try{l=y(r[0])}catch{}if(l!==null&&R(l)){let c;try{if(r[1]&&r[1].signal!==undefined){c=r[1].signal||undefined}else if(typeof Request!=="undefined"&&r[0]instanceof Request){c=r[0].signal||undefined}}catch{c=undefined}return new Promise((k,b)=>{const E=()=>{try{return c.reason!==undefined?c.reason:new DOMException("The operation was aborted.","AbortError")}catch{return new DOMException("The operation was aborted.","AbortError")}};try{if(c&&c.aborted){b(E());return}}catch{}let T=false;const j=()=>{if(T)return;T=true;b(E())};try{if(c)c.addEventListener("abort",j,{once:true})}catch{}n(()=>{if(T)return;T=true;try{if(c)c.removeEventListener("abort",j)}catch{}let L;try{L=new Response(null,{status:429,statusText:"Too Many Requests",headers:{"Retry-After":"10"}})}catch{L={ok:false,status:429}}k(L)},250)})}const i=_.apply(window,r);if(l!==null){const c=l;i.then((k)=>{try{if(k.ok)e(c);else if(k.status===401||k.status===403||k.status===404||k.status===429){O(c,k.status!==404)}}catch{}},()=>{})}return i};window.fetch=o}const v=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");if(v!==undefined&&v.set!==undefined&&v.get!==undefined){const o=v.set;s=o;Object.defineProperty(HTMLImageElement.prototype,"src",{configurable:true,enumerable:v.enumerable,get:v.get,set(r){const l=`${r}`;try{const i=y(l);if(i!==null&&R(i)){a.set(this,l);if(u.size<t)u.add(this);return}}catch{}try{a.delete(this);u.delete(this)}catch{}o.call(this,l)}})}try{const o=HTMLImageElement.prototype.setAttribute;HTMLImageElement.prototype.setAttribute=function(r,l){if(arguments.length<2){o.apply(this,arguments);return}if(typeof r==="string"&&r.toLowerCase()==="src"){const i=`${l}`;try{const c=y(i);if(c!==null&&R(c)){a.set(this,i);if(u.size<t)u.add(this);return}a.delete(this);u.delete(this)}catch{}o.call(this,r,i);return}o.call(this,r,l)}}catch{}window.addEventListener("error",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)O(l,true)}}catch{}},true);window.addEventListener("load",(o)=>{try{const r=o.target;if(r instanceof HTMLImageElement){const l=y(r.currentSrc||r.src||"");if(l!==null)e(l);const i=a.get(r);if(i!==undefined){let c=false;try{c=new URL(i,document.baseURI).href===new URL(r.currentSrc||r.src||"",document.baseURI).href}catch{c=false}if(c){a.delete(r);u.delete(r)}}}}catch{}},true)}catch{}}var J=30000;var G=3000;document.addEventListener("DOMContentLoaded",()=>{const n=window.Babel;const d="om-src-id";if(n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[d])){n.registerPlugin(d,({types:h})=>({visitor:{JSXOpeningElement(y,m){const w=y.node;if(w.name&&w.name.type==="JSXMemberExpression")return;for(let t=0;t<w.attributes.length;t++){const a=w.attributes[t];if(a.type==="JSXAttribute"&&a.name&&a.name.name==="data-om-id")return}const R=m.file&&m.file.opts&&m.file.opts.filename||"?";const O=w.loc&&w.loc.start;const e=`jsx:${R}:${w.start??0}:${O?O.line:0}:${O?O.column+1:0}`;w.attributes.push(h.jsxAttribute(h.jsxIdentifier("data-om-id"),h.stringLiteral(e)))}}}))}const p="om-text-extract";let f=false;if(B&&n&&n.registerPlugin&&!(n.availablePlugins&&n.availablePlugins[p])){const h=window.React;if(h&&h.useSyncExternalStore&&h.createElement){f=true;const y={};const m=new Set;let w=0;window.__omTextO=y;window.__omTextSet=(e)=>{for(const t in e){const a=e[t];if(a==null)delete y[t];else y[t]=a}w++;m.forEach((t)=>t())};const R=(e)=>{m.add(e);return()=>m.delete(e)};const O=()=>w;window.__OmT=function e(t){h.useSyncExternalStore(R,O,O);return h.createElement("span",{"data-om-text":t.i,className:"__om-t"},t.i in y?y[t.i]:t.children)};n.registerPlugin(p,({types:e})=>{const t={style:1,script:1,noscript:1,textarea:1,title:1,option:1,text:1,tspan:1,textPath:1};const a={placeholder:1,alt:1,title:1,label:1,"aria-label":1,"aria-description":1,"aria-placeholder":1};const u=(o,r)=>e.logicalExpression("??",e.memberExpression(e.logicalExpression("||",e.memberExpression(e.identifier("window"),e.identifier("__omTextO")),e.objectExpression([])),e.stringLiteral(o),true),r);const s=(o)=>o.file&&o.file.opts&&o.file.opts.filename||"?";const S=(o)=>o.file&&o.file.code||"";const _=(o,r)=>{const l=(c)=>c&&c.start!=null&&c.end!=null&&(c.type==="StringLiteral"||c.type==="TemplateLiteral"&&c.expressions.length===0)?[c.start,c.end]:null;const i=l(r);if(i)return i;if(r&&r.type==="Identifier"){const c=o.scope.getBinding(r.name);if(c&&c.constant&&c.path.node.type==="VariableDeclarator"){return l(c.path.node.init)}}return null};const v=(o,r,l)=>{const i=o.node;let c=false;const k=(E,T)=>{c=true;return e.jsxElement(e.jsxOpeningElement(e.jsxIdentifier("__OmT"),[e.jsxAttribute(e.jsxIdentifier("i"),e.stringLiteral(E))],false),e.jsxClosingElement(e.jsxIdentifier("__OmT")),[T],false)};const b=i.children.map((E)=>{if(E.type==="JSXText"){if(E.start==null||E.end==null)return E;const T=l.slice(E.start,E.end);const j=T.length-T.trimStart().length;const L=T.length-T.trimEnd().length;if(j+L>=T.length)return E;return k(`txt:${r}:${E.start+j}:${E.end-L}`,E)}if(E.type==="JSXExpressionContainer"){const T=_(o,E.expression);if(T)return k(`str:${r}:${T[0]}:${T[1]}`,E)}return E});if(c)i.children=b};return{visitor:{JSXOpeningElement(o,r){const l=o.node;const i=s(r);const c={};for(let k=0;k<l.attributes.length;k++){const b=l.attributes[k];if(b.type!=="JSXAttribute"||!b.name)continue;const E=b.name.name;if(!a[E])continue;if(!b.value||b.value.type!=="StringLiteral")continue;if(b.value.start==null||b.value.end==null)continue;const T=`txt:${i}:${b.value.start}:${b.value.end}`;c[E]=T;b.value=e.jsxExpressionContainer(u(T,e.stringLiteral(b.value.value)))}if(Object.keys(c).length){l.attributes.push(e.jsxAttribute(e.jsxIdentifier("data-om-text-attrs"),e.stringLiteral(JSON.stringify(c))))}},JSXElement(o,r){const l=o.node.openingElement;const i=l&&l.name&&l.name.name;if(i==="__OmT")return;if(typeof i==="string"&&t[i])return;v(o,s(r),S(r))},JSXFragment(o,r){v(o,s(r),S(r))}}}})}}const g=f?["transform-react-jsx-source",d,p]:["transform-react-jsx-source",d];document.querySelectorAll('script[type="text/babel"],script[type="text/jsx"]').forEach((h,y)=>{const m=h.getAttribute("data-plugins")||"";const w=g.filter((R)=>m.indexOf(R)<0);if(w.length){h.setAttribute("data-plugins",m?`${m},${w.join(",")}`:w.join(","))}if(!h.hasAttribute("data-filename")){h.setAttribute("data-filename",h.getAttribute("src")||`inline-${y}`)}})});var A=window.parent;var U="not editable here — open the project in the Claude Design editor to save";var W=()=>Promise.resolve({persisted:false,noHost:true,reason:U});var H=W;var M="data/storage.json";var z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.match(/\/projects\/([^/]+)\/serve\//);if(d)return d[1];return n.hostname.split(".")[0]||""}catch{return location.hostname.split(".")[0]||""}};var Z=()=>{try{const n=new URL(document.baseURI);const d=n.pathname.indexOf("/serve/");if(d>=0)return n.origin+n.pathname.slice(0,d+"/serve/".length)+M}catch{}return"./"+M};var x=null;var N=()=>{if(!x){x=fetch(Z(),{cache:"no-store"}).then((n)=>{if(n.ok)return n.text();return n.status===404?"":null}).catch(()=>null).then((n)=>{if(n===null){x=null;return null}const d=new Map;if(!n)return d;let p;try{p=JSON.parse(n)}catch{console.warn("[omelette.storage] "+M+" is not valid JSON; treating the store as unreadable so a save cannot overwrite the "+"hand-edited bytes. Fix the JSON (or delete the file) to re-enable persistence.");x=null;return null}if(p===null||typeof p!=="object"||Array.isArray(p)){console.warn("[omelette.storage] "+M+" doesn't hold a JSON object; treating the store as unreadable so a save cannot "+"overwrite the hand-edited bytes. Make the top level a JSON object to re-enable persistence.");x=null;return null}const f=p;if("data"in f){const g=f.data;if(g===null||typeof g!=="object"||Array.isArray(g)){console.warn("[omelette.storage] "+M+' has a "data" field that is not a JSON object; treating the store as unreadable so a '+'save cannot overwrite the hand-edited bytes. Make "data" a JSON object to re-enable persistence.');x=null;return null}const h=f._meta;const y=h!==null&&typeof h==="object"?h.project:undefined;if(typeof y==="string"&&y!==""&&y!==z())return d;for(const m of Object.keys(g))d.set(m,g[m]);return d}for(const g of Object.keys(f)){if(g!=="_meta")d.set(g,f[g])}return d})}return x};var F=(n)=>H(M,JSON.stringify({_meta:{project:z(),version:1},data:Object.fromEntries(n)},null,2));var D=Promise.resolve();var $=(n)=>{const d=D.then(n);D=d.then(()=>{return},()=>{return});return d};var V=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[a-z]-[A-Za-z0-9][A-Za-z0-9-]{9,}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;var Y=/password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|credential/i;var Q=(n,d,p)=>{if(V.test(d)||Y.test(n)&&typeof p==="string"&&p.length>=8){console.warn('[omelette.storage] the value for "'+n+'" looks like a credential. The storage file is a plaintext project file — visible to '+"everyone with project access and copied when the project is duplicated. Do not store secrets here.")}};var q={persisted:false,reason:"could not load the existing store — not overwriting it"};var X={persisted:false,reason:"stored value changed since a failed read — re-read this key before saving"};var P=new Set;var ee={get:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.get: key must be a string"))}return $(N).then((d)=>{if(d===null){P.add(n);return null}P.delete(n);if(!d.has(n))return null;const p=d.get(n);return p==null?null:JSON.parse(JSON.stringify(p))})},set:(n,d)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.set: key must be a string"))}let p;try{p=JSON.stringify(d)}catch(g){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable ("+String(g)+")"))}if(p===undefined){return Promise.reject(new TypeError("storage.set: value must be JSON-serializable"))}Q(n,p,d);const f=JSON.parse(p);return $(()=>N().then((g)=>{if(g===null)return q;if(P.has(n)){if(g.has(n))return X;P.delete(n)}g.set(n,f);return F(g)}))},delete:(n)=>{if(typeof n!=="string"){return Promise.reject(new TypeError("storage.delete: key must be a string"))}return $(()=>N().then((d)=>{if(d===null)return q;if(P.has(n)){if(d.has(n))return X;P.delete(n)}d.delete(n);return F(d)}))},keys:()=>$(N).then((n)=>n===null?[]:Array.from(n.keys()))};window.omelette={writeFile:(n,d)=>H(n,d).then((p)=>{if(!p.persisted&&!p.noHost){throw new Error(p.reason||"write failed")}}),storage:ee};if(A&&A!==window){const n=(e,t)=>{try{A.postMessage({__omelette_log:true,type:e,data:t},"*")}catch{}};["log","warn","error"].forEach((e)=>{const t=console[e];console[e]=(...a)=>{const u=a.map((s)=>{try{return typeof s==="object"?JSON.stringify(s):String(s)}catch{try{return String(s)}catch{return"[unstringifiable]"}}}).join(" ");n(e,u);t.apply(console,a)}});window.addEventListener("error",(e)=>{const t=e.target;if(t&&t!==window&&t.tagName){const a=t.src||t.href||"";n("resource_error",`${t.tagName} failed to load: ${a}`)}else{n("error",`${e.message||"Unknown error"} at ${e.filename||"?"}:${e.lineno||0}:${e.colno||0}`)}},true);window.addEventListener("unhandledrejection",(e)=>{const t=e.reason;const a=t instanceof Error?`${t.message} ${t.stack}`:String(t);n("error",`Unhandled rejection: ${a}`)});window.addEventListener("click",(e)=>{if(e.defaultPrevented||e.button!==0)return;if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const t=e.composedPath?e.composedPath():[];const a=["button","input","select","textarea","summary","label"];let u=null;for(const v of t){if(!(v instanceof Element))continue;if(v.localName==="a"){if(!(v instanceof HTMLAnchorElement))return;u=v;break}if(a.indexOf(v.localName)!==-1)return}if(!u)return;if(u.isContentEditable)return;const s=u.closest("[contenteditable]");if(s&&s.getAttribute("contenteditable")!=="false")return;const S=(u.getAttribute("target")||"_self").toLowerCase();if(S!=="_self"&&S!=="_top"&&S!=="_parent")return;let _;try{_=new URL(u.href)}catch{return}if(_.protocol!=="http:"&&_.protocol!=="https:")return;if(location.origin==="null")return;if(_.origin===location.origin)return;e.preventDefault();window.open(_.href,"_blank","noopener,noreferrer")});const d=()=>{try{A.postMessage({type:"omelette:height",height:document.documentElement.scrollHeight},"*")}catch{}};if(window.ResizeObserver)new ResizeObserver(d).observe(document.documentElement);const p=()=>{d();if(!document.querySelector('script[type="text/babel"],script[type="text/jsx"]'))return;const e=()=>document.getElementById("root")||document.querySelector("body > div[id]");const t=e()?.firstElementChild??null;let a=0;const u=()=>{const s=e();if(s&&s.firstElementChild!==t||++a>30){d();return}setTimeout(u,100)};setTimeout(u,100)};if(document.readyState==="complete")p();else window.addEventListener("load",p);const f={};let g=0;const h=(e)=>new Promise((t,a)=>{if(!I.length){a(new Error("claude.complete: no parent origin"));return}const u=`c${++g}`;const s=()=>setTimeout(()=>{delete f[u];a(new Error(`claude.complete: no data for ${J/1000}s`))},J);const S=s();f[u]={resolve:t,reject:a,text:"",t:S,arm:s};try{for(const _ of I){A.postMessage({__om_api:true,id:u,body:e},_)}}catch(_){clearTimeout(S);delete f[u];a(_)}});const y=8;const m=async(e,t)=>{if(!Array.isArray(e.messages)){throw new Error("claude.complete: tools require a messages array")}const a=e.messages.slice();const u={...e,tools:e.tools.map((_)=>{if(_===null||typeof _!=="object")return _;const v={};for(const o of Object.keys(_)){if(typeof _[o]!=="function")v[o]=_[o]}return v})};const s=u.tool_choice;const S=s!=null&&(s.type==="any"||s.type==="tool")?{...u,tool_choice:s.disable_parallel_tool_use!==undefined?{type:"auto",disable_parallel_tool_use:s.disable_parallel_tool_use}:{type:"auto"}}:u;for(let _=0;_<y;_++){const v=await h({..._===0?u:S,messages:a});const o=v.message;const r=o&&Array.isArray(o.content)?o.content:null;const l=r?r.filter((c)=>c?.type==="tool_use"):[];if(o?.stop_reason!=="tool_use"||l.length===0){return v.text}const i=[];for(const c of l){const k=t.get(c.name);if(!k){i.push({type:"tool_result",tool_use_id:c.id,content:`no handler for tool "${c.name}"`,is_error:true});continue}try{const b=await k(c.input);const E=typeof b==="string"?b:O(b)??"";i.push({type:"tool_result",tool_use_id:c.id,content:E})}catch(b){i.push({type:"tool_result",tool_use_id:c.id,content:String(b?.message??b??"tool handler failed"),is_error:true})}}a.push({role:"assistant",content:r},{role:"user",content:i})}throw new Error(`claude.complete: exceeded ${y} tool turns`)};window.claude={complete(e){const t=e;if(t!==null&&typeof t==="object"&&Array.isArray(t.tools)&&t.tools.some((a)=>a!==null&&typeof a==="object"&&typeof a.run==="function")){const a=new Map;for(const u of t.tools){if(u!==null&&typeof u==="object"&&typeof u.run==="function"){a.set(String(u.name),u.run)}}return m(t,a)}return h(e).then((a)=>a.text)}};const w={};let R=0;H=(e,t)=>new Promise((a)=>{if(!I.length){a({persisted:false,noHost:true,reason:U});return}const u=`f${++R}`;const s=setTimeout(()=>{delete w[u];a({persisted:false,noHost:true,reason:U})},G);w[u]={settle:a,t:s};try{for(const S of I){A.postMessage({__om_file:true,id:u,op:"write",path:e,content:t},S)}}catch{clearTimeout(s);delete w[u];a({persisted:false,noHost:true,reason:U})}});const O=(e)=>{try{return JSON.stringify(e)}catch{return JSON.stringify(String(e))}};window.addEventListener("message",(e)=>{if(I.indexOf(e.origin)<0)return;if(e.source!==A)return;const t=e.data;if(!t)return;if(t.type==="omelette-preview-refresh"){if(typeof t.token!=="string"||!/^[0-9a-f.-]+(\.(rc|pr-[0-9]+))?(\.[0-9]+\.[0-9a-f]{16})?$/.test(t.token))return;const s=Math.max(1,Math.floor((t.expiresAt||0)-Date.now()/1000));document.cookie="__Host-omelette-preview="+t.token+"; Path=/; Secure; SameSite=None; Partitioned; Max-Age="+s;C();return}if(t.__om_file_r){const s=w[t.id];if(!s)return;clearTimeout(s.t);delete w[t.id];s.settle(t.ok?{persisted:true}:{persisted:false,reason:t.error||"write failed"});return}if(t.__om_api_r){const s=f[t.id];if(!s)return;if(t.error!=null){clearTimeout(s.t);delete f[t.id];s.reject(new Error(t.error));return}if(t.chunk!=null){clearTimeout(s.t);s.t=s.arm();s.text+=t.chunk;return}if(t.done){clearTimeout(s.t);delete f[t.id];s.resolve({text:t.text!=null?t.text:s.text,message:t.message});return}return}if(!t.__om_eval)return;const a=t;const u=(s)=>{e.source.postMessage({...s,__om_eval_r:1,id:a.id},e.origin)};try{const s=(0,eval)(a.code);if(s&&typeof s.then==="function"){s.then((S)=>u({ok:1,v:O(S)}),(S)=>u({ok:0,e:String(S)}))}else{u({ok:1,v:O(s)})}}catch(s){u({ok:0,e:String(s)})}})}})();
+</script>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ wrap }}">
+
+  <!-- ============ HEADER ============ -->
+  <div style="{{ headerBand }}">
+    <span style="{{ solutionName }}">1층 피킹 라인</span>
+    <span style="{{ draftChip }}">Draft</span>
+    <span style="{{ headerDivider }}"></span>
+    <div style="{{ pinSelector }}" onClick="{{ noop }}">
+      <span style="{{ pinIconWrap }}">{{ pinIcon }}</span>
+      <span style="{{ pinText }}">{{ bgName }} <span style="{{ pinAt }}">@</span> {{ pinnedVersion }} <span style="{{ pinHash }}">· {{ pinnedHash }}</span></span>
+      <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+    </div>
+    <sc-if value="{{ updateAvailable }}" hint-placeholder-val="{{ true }}">
+      <button style="{{ updateBtn }}" onClick="{{ onUpdateBg }}">
+        <span style="{{ updateBadge }}"></span>
+        {{ refreshIcon }}배경 업데이트 · {{ latestVersion }} 사용 가능
+      </button>
+    </sc-if>
+    <div style="{{ headerSpacer }}"></div>
+    <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+      <span style="{{ rbacCaption }}">{{ lockIconSm }}편집·저장은 solution:write 권한이 필요합니다 (Developer·Administrator)</span>
+    </sc-if>
+    <sc-if value="{{ isNotReadonly }}" hint-placeholder-val="{{ true }}">
+      <sc-if value="{{ hasIntegrity }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ integrityBadge }}" onClick="{{ onIntegrityClick }}" title="{{ integrityTooltip }}">
+          <span style="{{ integrityIconStyle }}">{{ alertIcon }}</span>{{ integrityText }}
+        </div>
+      </sc-if>
+      <div style="{{ changesWrap }}">
+        <span style="{{ saveStateText }}" onClick="{{ toggleChanges }}">{{ saveStateLabel }}</span>
+        <sc-if value="{{ changesOpen }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ changesScrim }}" onClick="{{ toggleChanges }}"></div>
+          <div style="{{ changesPop }}">
+            <span style="{{ changesTitle }}">저장 전 변경 검토</span>
+            <sc-for list="{{ changeList }}" as="ch" hint-placeholder-count="3">
+              <div style="{{ ch._row }}">
+                <span style="{{ ch._kindStyle }}">{{ ch.kind }}</span>
+                <span style="{{ ch._descStyle }}">{{ ch.desc }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ changesEmpty }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ changesEmptyStyle }}">이 세션에서 저작한 변경은 없습니다 — 이전 편집이 저장 대기 중입니다</span>
+            </sc-if>
+          </div>
+        </sc-if>
+      </div>
+      <button style="{{ undoBtn }}" title="되돌리기">{{ undoIcon }}</button>
+      <button style="{{ redoBtn }}" title="다시 실행">{{ redoIcon }}</button>
+      <button style="{{ saveBtn }}" disabled="{{ saveDisabled }}">저장</button>
+    </sc-if>
+  </div>
+
+  <div style="{{ bodyRow }}">
+
+    <!-- ============ LAYER RAIL (아이콘 · 툴팁) ============ -->
+    <div style="{{ layerRail }}">
+      <div style="{{ bgLayerBtn }}" title="배경 레이어 · 도면 · 벽·구조물 — 배경 버전이 소유합니다">
+        <span style="{{ bgGlyphStyle }}">{{ layersIcon }}</span>
+        <span style="{{ bgLockBadge }}">{{ lockIconTiny }}</span>
+      </div>
+
+      <div style="{{ railDivider }}"></div>
+
+      <sc-for list="{{ overlayLayers }}" as="ol" hint-placeholder-count="5">
+        <div style="{{ ol._btn }}" onClick="{{ ol._onClick }}" title="{{ ol.tooltip }}">
+          <span style="{{ ol._glyphStyle }}">{{ ol._icon }}</span>
+          <sc-if value="{{ ol.off }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ ol._slash }}"></span>
+          </sc-if>
+        </div>
+      </sc-for>
+    </div>
+
+    <!-- ============ CANVAS ============ -->
+    <div style="{{ canvasWrap }}">
+      <div style="{{ canvasGridBg }}"></div>
+
+      <div style="{{ stage }}">
+        <svg style="{{ stageSvg }}" viewBox="0 0 800 600" preserveAspectRatio="none">
+          <rect x="40" y="40" width="720" height="520" rx="4" fill="none" stroke="{{ wallStroke }}" stroke-width="2"></rect>
+          <line x1="380" y1="40" x2="380" y2="260" stroke="{{ wallStroke }}" stroke-width="2"></line>
+          <line x1="260" y1="260" x2="760" y2="260" stroke="{{ wallStroke }}" stroke-width="2"></line>
+
+          <sc-if value="{{ showZoneLayer }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ zones }}" as="z" hint-placeholder-count="3">
+              <polygon points="{{ z.points }}" fill="{{ z._fill }}" stroke="{{ z._stroke }}" stroke-width="{{ z._sw }}" style="cursor:pointer;" onClick="{{ z._onClick }}"></polygon>
+            </sc-for>
+          </sc-if>
+
+          <sc-if value="{{ showVertexHandles }}" hint-placeholder-val="{{ false }}">
+            <sc-for list="{{ vertexHandles }}" as="vh" hint-placeholder-count="6">
+              <rect x="{{ vh.x }}" y="{{ vh.y }}" width="10" height="10" fill="{{ vh._fill }}" stroke="{{ vh._stroke }}" stroke-width="1.5"></rect>
+            </sc-for>
+          </sc-if>
+
+          <sc-for list="{{ equipLinks }}" as="el" hint-placeholder-count="4">
+            <line x1="{{ el.x1 }}" y1="{{ el.y1 }}" x2="{{ el.x2 }}" y2="{{ el.y2 }}" stroke="{{ el._stroke }}" stroke-width="{{ el._width }}" stroke-dasharray="3,3"></line>
+          </sc-for>
+
+          <sc-if value="{{ showLinkLayer }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ links }}" as="l" hint-placeholder-count="4">
+              <line x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke="{{ l._stroke }}" stroke-width="{{ l._width }}" stroke-dasharray="{{ l._dash }}" style="pointer-events:none;"></line>
+            </sc-for>
+            <sc-for list="{{ linkHits }}" as="lh" hint-placeholder-count="4">
+              <line x1="{{ lh.x1 }}" y1="{{ lh.y1 }}" x2="{{ lh.x2 }}" y2="{{ lh.y2 }}" stroke="transparent" stroke-width="16" style="cursor:pointer; pointer-events:stroke;" onClick="{{ lh._onClick }}"></line>
+            </sc-for>
+          </sc-if>
+        </svg>
+
+        <div style="{{ overlayLayer }}">
+          <sc-if value="{{ showZoneLayer }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ zoneLabels }}" as="zl" hint-placeholder-count="3">
+              <span style="{{ zl._style }}">{{ zl.text }}</span>
+            </sc-for>
+          </sc-if>
+
+          <sc-if value="{{ showEquipLayer }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ equips }}" as="e" hint-placeholder-count="3">
+              <div style="{{ e._style }}" onClick="{{ e._onClick }}" title="{{ e.tooltip }}" hidden="{{ e.hiddenFlag }}">
+                <span style="{{ e._iconStyle }}">{{ e._icon }}</span>
+                <span style="{{ e._labelStyle }}">{{ e.name }}</span>
+                <sc-if value="{{ e.hasPorts }}" hint-placeholder-val="{{ true }}">
+                  <span style="{{ e._countStyle }}">{{ e.count }}</span>
+                </sc-if>
+              </div>
+            </sc-for>
+          </sc-if>
+
+          <sc-if value="{{ showNodeLayer }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ nodes }}" as="n" hint-placeholder-count="5">
+              <div style="{{ n._style }}" onClick="{{ n._onClick }}" title="{{ n.tooltip }}">
+                <span style="{{ n._dotStyle }}"></span>
+                <span style="{{ n._labelStyle }}">{{ n.name }}</span>
+              </div>
+            </sc-for>
+          </sc-if>
+        </div>
+      </div>
+
+      <sc-if value="{{ isConflict }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ conflictBanner }}">
+          <span style="{{ conflictIconWrap }}">{{ alertIcon }}</span>
+          <div style="flex:1; min-width:0;">
+            <div style="{{ conflictTitle }}">다른 사용자가 이 레이아웃을 먼저 저장했습니다</div>
+            <div style="{{ conflictCaption }}">다시 불러오면 편집 중인 변경사항은 초기화됩니다.</div>
+          </div>
+          <button style="{{ conflictBtn }}">최신 내용 다시 불러오기</button>
+        </div>
+      </sc-if>
+
+      <div style="{{ modeCaption }}">{{ modeCaptionText }}</div>
+
+      <sc-if value="{{ hasTray }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ trayWrap }}">
+          <div style="{{ trayHead }}">
+            <span style="{{ trayIconStyle }}">{{ alertIcon }}</span>
+            <span style="{{ trayTitle }}">접점 노드 미지정</span>
+          </div>
+          <sc-for list="{{ trayPorts }}" as="tp" hint-placeholder-count="1">
+            <div style="{{ tp._row }}" onClick="{{ tp._onClick }}">
+              <span style="{{ tp._iconStyle }}">{{ tp._icon }}</span>
+              <span style="{{ tp._label }}">{{ tp.label }}</span>
+              <span style="{{ tp._owner }}">{{ tp.owner }}</span>
+            </div>
+          </sc-for>
+          <div style="{{ trayCaption }}">노드를 정해야 맵에 자리를 갖습니다</div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ jumpOpen }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ jumpScrim }}" onClick="{{ closeJump }}"></div>
+        <div style="{{ jumpBox }}">
+          <div style="{{ jumpKindRow }}">
+            <sc-for list="{{ jumpKinds }}" as="jk" hint-placeholder-count="4">
+              <div style="{{ jk._style }}" onClick="{{ jk._onClick }}">{{ jk.label }}</div>
+            </sc-for>
+          </div>
+          <div style="{{ jumpInputRow }}">
+            <span style="{{ jumpIconStyle }}">{{ jumpIcon }}</span>
+            <input style="{{ jumpInput }}" value="{{ jumpQ }}" onChange="{{ onJumpChange }}" onKeyDown="{{ onJumpEnter }}" placeholder="{{ jumpPlaceholder }}" autofocus="{{ true }}"></input>
+            <span style="{{ jumpKbd }}">Esc</span>
+          </div>
+          <sc-if value="{{ jumpMissed }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ jumpMissStyle }}">{{ jumpMissText }}</span>
+          </sc-if>
+          <span style="{{ jumpFootStyle }}">{{ jumpFootText }}</span>
+        </div>
+      </sc-if>
+
+      <!-- ============ FLOATING TOOL DOCK ============ -->
+      <div style="{{ toolDockWrap }}">
+        <div style="{{ toolDock }}">
+          <sc-for list="{{ tools }}" as="tl" hint-placeholder-count="10">
+            <button style="{{ tl._btn }}" onClick="{{ tl._onClick }}" title="{{ tl.tooltip }}" disabled="{{ tl.disabled }}">
+              {{ tl._icon }}
+              <sc-if value="{{ tl.locked }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ tl._lockBadge }}">{{ lockIconTiny }}</span>
+              </sc-if>
+            </button>
+          </sc-for>
+          <div style="{{ dockDivider }}"></div>
+          <button style="{{ helpBtn }}" onClick="{{ openJump }}" title="{{ jumpBtnTip }}">{{ jumpIcon }}</button>
+          <button style="{{ helpBtn }}" onClick="{{ toggleHelp }}" title="단축키 설명">{{ helpIcon }}</button>
+        </div>
+
+        <sc-if value="{{ showHelp }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ helpCard }}">
+            <div style="{{ helpHead }}">
+              <span style="{{ helpTitle }}">단축키</span>
+              <span style="{{ helpClose }}" onClick="{{ toggleHelp }}">{{ closeIcon }}</span>
+            </div>
+            <sc-for list="{{ shortcuts }}" as="sh" hint-placeholder-count="10">
+              <div style="{{ sh._row }}">
+                <span style="{{ sh._label }}">{{ sh.label }}</span>
+                <span style="{{ sh._kbd }}">{{ sh.key }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+
+      <div style="{{ minimap }}">
+        <div style="{{ minimapInner }}">
+          <div style="{{ minimapViewport }}"></div>
+        </div>
+        <span style="{{ minimapLabel }}">전체 도면</span>
+      </div>
+    </div>
+
+    <!-- ============ PROPERTIES ============ -->
+    <div style="{{ propPanel }}">
+      <div style="{{ panelSeg }}">
+        <div style="{{ segOverlayStyle }}" onClick="{{ setTabOverlay }}">오버레이</div>
+        <div style="{{ segTrafficStyle }}" onClick="{{ setTabTraffic }}">정책</div>
+        <div style="{{ segPioStyle }}" onClick="{{ setTabPio }}">통신</div>
+      </div>
+
+      <sc-if value="{{ isOverlayTab }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ propHead }}">선택 요소 속성</div>
+
+        <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ rbacInlineCaption }}">{{ lockIconSm }}편집 권한이 없습니다 (solution:write 필요)</div>
+        </sc-if>
+
+        <!-- 포트 -->
+        <sc-if value="{{ isPortSel }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ propCard }}">
+            <sc-if value="{{ singleSel }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ propKindChip }}">포트 · {{ portKindLabel }}</span>
+            </sc-if>
+            <sc-if value="{{ multiSel }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ propKindChip }}">{{ selCountText }}</span>
+            </sc-if>
+            <div style="{{ fieldRow }}">
+              <span style="{{ labelStyleDim }}">이름</span>
+              <div style="{{ boxStyle }}">{{ portName }}</div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <span style="{{ fieldLabel }}">접점 노드</span>
+              <div style="{{ nodeSelect }}" onClick="{{ toggleNodeMenu }}">
+                <span style="{{ ownerIconStyle }}">{{ nodeIcon }}</span>
+                <span style="{{ nodeText }}">{{ nodeName }}</span>
+                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+              </div>
+              <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ownerMenu }}">
+                  <sc-for list="{{ nodeOptions }}" as="no" hint-placeholder-count="6">
+                    <div style="{{ no._style }}" onClick="{{ no._onClick }}">
+                      <span style="{{ no._nameStyle }}">{{ no.name }}</span>
+                      <span style="{{ no._idStyle }}">{{ no.id }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <sc-if value="{{ nodeMissing }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldWarn }}">포트는 접근할 노드를 하나 알아야 합니다 — 위치가 이 노드에서 나옵니다</span>
+              </sc-if>
+            </div>
+
+            <div style="{{ fieldRow }}">
+              <span style="{{ labelStyleDim }}">오프셋 X</span>
+              <div style="{{ boxStyle }}">{{ portOffsetX }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ labelStyleDim }}">오프셋 Y</span>
+              <div style="{{ boxStyle }}">{{ portOffsetY }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ labelStyleDim }}">오프셋 Z · 단</span>
+              <div style="{{ boxStyle }}">{{ portLevel }}</div>
+            </div>
+
+            <div style="{{ fieldCol }}">
+              <span style="{{ fieldLabel }}">방향</span>
+              <div style="{{ dirSeg }}">
+                <sc-for list="{{ dirOptions }}" as="d" hint-placeholder-count="3">
+                  <div style="{{ d._style }}" onClick="{{ d._onClick }}">
+                    <span style="{{ d._iconStyle }}">{{ d._icon }}</span>{{ d.label }}
+                  </div>
+                </sc-for>
+              </div>
+              <sc-if value="{{ dirIsDefault }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldHint }}">안 정함 = 양방향</span>
+              </sc-if>
+              <sc-if value="{{ dirMixed }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldHint }}">선택한 포트의 방향이 서로 다릅니다 — 누르면 전체에 적용됩니다</span>
+              </sc-if>
+            </div>
+
+            <div style="{{ fieldCol }}">
+              <span style="{{ fieldLabel }}">소유 설비</span>
+              <div style="{{ ownerRow }}">
+                <div style="{{ ownerSelect }}" onClick="{{ toggleOwnerMenu }}">
+                  <span style="{{ ownerIconStyle }}">{{ equipIcon }}</span>
+                  <span style="{{ ownerText }}">{{ ownerName }}</span>
+                  <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+                </div>
+                <div style="{{ pickBtn }}" onClick="{{ togglePick }}">
+                  <span style="{{ ownerIconStyle }}">{{ pickIcon }}</span>맵에서 집기
+                </div>
+              </div>
+              <sc-if value="{{ ownerMenuOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ownerMenu }}">
+                  <sc-for list="{{ equipOptions }}" as="eo" hint-placeholder-count="3">
+                    <div style="{{ eo._style }}" onClick="{{ eo._onClick }}">
+                      <span style="{{ eo._nameStyle }}">{{ eo.name }}</span>
+                      <span style="{{ eo._countStyle }}">{{ eo.count }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <sc-if value="{{ pickMode }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldHint }}">맵에서 설비를 클릭하세요</span>
+              </sc-if>
+              <sc-if value="{{ ownerLocked }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldHint }}">격자가 소유를 정합니다 — 셀만 다른 설비로 옮길 수 없습니다</span>
+              </sc-if>
+              <sc-if value="{{ ownerMissing }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ fieldWarn }}">소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다</span>
+              </sc-if>
+            </div>
+
+          </div>
+        </sc-if>
+
+        <!-- 설비 · 포트 표 -->
+        <sc-if value="{{ isEquipSel }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ propCard }}">
+            <span style="{{ propKindChip }}">설비 · {{ eqPlacement }}</span>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">이름</span>
+              <div style="{{ fieldBoxLive }}">{{ eqName }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">X</span>
+              <div style="{{ fieldBoxLive }}">{{ eqX }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">Y</span>
+              <div style="{{ fieldBoxLive }}">{{ eqY }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">θ</span>
+              <div style="{{ fieldBoxLive }}">{{ eqRot }}</div>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">직접통신</span>
+              <div style="{{ commToggle }}" onClick="{{ onToggleComm }}" title="{{ commToggleTip }}">
+                <span style="{{ commKnob }}"></span>
+              </div>
+            </div>
+            <sc-if value="{{ commOn }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ fieldCol }}">
+                <div style="{{ fieldRow }}">
+                  <span style="{{ fieldLabel }}">통신 방식</span>
+                  <div style="{{ mediaSeg }}">
+                    <sc-for list="{{ pioMediaOptions }}" as="mo" hint-placeholder-count="2">
+                      <div style="{{ mo._style }}" onClick="{{ mo._onClick }}">{{ mo.label }}</div>
+                    </sc-for>
+                  </div>
+                </div>
+              </div>
+              <sc-if value="{{ commNeeded }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fieldRow }}">
+                  <span style="{{ fieldLabel }}">통신 ID</span>
+                  <input style="{{ commIdInput }}" value="{{ commId }}" onChange="{{ onCommIdChange }}" placeholder="{{ commIdPh }}" disabled="{{ isReadonly }}"></input>
+                </div>
+                <sc-if value="{{ commIdMissing }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ fieldWarn }}">무선 설비는 통신 ID 가 있어야 합니다</span>
+                </sc-if>
+              </sc-if>
+
+              <div style="{{ sectionHead }}">
+                <span style="{{ sectionTitle }}">통신 프로파일</span>
+                <span style="{{ sectionMeta }}">{{ pioSpecLabel }}</span>
+              </div>
+              <div style="{{ fieldCol }}">
+                <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
+                  <span style="{{ nodeText }}">{{ pioProfileLabel }}</span>
+                  <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+                </div>
+                <sc-if value="{{ pioMenuOpen }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ ownerMenu }}">
+                    <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="3">
+                      <div style="{{ po._style }}" onClick="{{ po._onClick }}">
+                        <span>{{ po.label }}</span>
+                        <span style="{{ po._usersStyle }}">{{ po.users }}</span>
+                      </div>
+                    </sc-for>
+                  </div>
+                </sc-if>
+                <span style="{{ eqHintStyle }}">{{ pioSharedText }}</span>
+              </div>
+              <span style="{{ eqHintStyle }}">{{ pioNote }}</span>
+            </sc-if>
+
+            <div style="{{ sectionHead }}">
+              <span style="{{ sectionTitle }}">포트</span>
+              <span style="{{ sectionMeta }}">{{ eqPortsMeta }}</span>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">셀 구조</span>
+              <div style="{{ cellToggle }}" onClick="{{ onToggleCell }}" title="{{ cellToggleTip }}">
+                <span style="{{ cellKnob }}"></span>
+              </div>
+            </div>
+            <div style="{{ eqChipRow }}">
+              <sc-for list="{{ filterChips }}" as="fc" hint-placeholder-count="5">
+                <div style="{{ fc._style }}" onClick="{{ fc._onClick }}" title="{{ fc.tooltip }}">{{ fc.label }}</div>
+              </sc-for>
+            </div>
+
+            <sc-if value="{{ showMatrix }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ matrixWrap }}">
+                <sc-for list="{{ matrixCells }}" as="mc" hint-placeholder-count="10">
+                  <div style="{{ mc._style }}" onClick="{{ mc._onClick }}" title="{{ mc.tooltip }}"></div>
+                </sc-for>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ showRows }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ eqTableWrap }}">
+              <sc-for list="{{ portRows }}" as="pr" hint-placeholder-count="4">
+                <div style="{{ pr._row }}" onClick="{{ pr._onClick }}">
+                  <span style="{{ pr._dirStyle }}">{{ pr._dirIcon }}</span>
+                  <span style="{{ pr._labelStyle }}">{{ pr.label }}</span>
+                  <span style="{{ pr._metaStyle }}">{{ pr.meta }}</span>
+                  <span style="{{ pr._nodeStyle }}">{{ pr.node }}</span>
+                </div>
+              </sc-for>
+              <sc-if value="{{ portRowsEmpty }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ eqEmptyStyle }}" onClick="{{ onResetFilter }}">{{ eqEmptyText }}</div>
+              </sc-if>
+            </div>
+            </sc-if>
+
+            <div style="{{ eqActionRow }}">
+              <span style="{{ eqSelStyle }}">{{ eqSelText }}</span>
+              <span style="{{ eqAllStyle }}" onClick="{{ onEqSelectAll }}">{{ eqAllText }}</span>
+              <sc-if value="{{ eqNotGrid }}" hint-placeholder-val="{{ true }}">
+                <span style="{{ eqIconBtn }}" onClick="{{ onEqAddPort }}" title="포트 추가">{{ plusIcon }}</span>
+                <span style="{{ eqIconBtn }}" onClick="{{ onEqDelPorts }}" title="선택 포트 제거 (Del)">{{ trashIcon }}</span>
+              </sc-if>
+              <sc-if value="{{ eqIsGrid }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ eqStepBtn }}" onClick="{{ onEqAddRow }}" title="단 추가">＋단</span>
+                <span style="{{ eqStepBtn }}" onClick="{{ onEqDelRow }}" title="맨 위 단 제거">－단</span>
+                <span style="{{ eqStepBtn }}" onClick="{{ onEqAddCol }}" title="열 추가">＋열</span>
+                <span style="{{ eqStepBtn }}" onClick="{{ onEqDelCol }}" title="맨 끝 열 제거">－열</span>
+              </sc-if>
+            </div>
+
+            <sc-if value="{{ hasSelPorts }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ batchWrap }}">
+                <span style="{{ batchTitle }}">{{ selCountText }}</span>
+                <sc-if value="{{ focusOne }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">이름</span>
+                    <div style="{{ fieldBoxLive }}">{{ portName }}</div>
+                  </div>
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">오프셋 X</span>
+                    <div style="{{ fieldBoxLive }}">{{ portOffsetX }}</div>
+                  </div>
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">오프셋 Y</span>
+                    <div style="{{ fieldBoxLive }}">{{ portOffsetY }}</div>
+                  </div>
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">오프셋 Z</span>
+                    <div style="{{ fieldBoxLive }}">{{ portOffsetZ }}</div>
+                  </div>
+                </sc-if>
+                <div style="{{ fieldCol }}">
+                  <span style="{{ fieldLabel }}">방향</span>
+                  <div style="{{ dirSeg }}">
+                    <sc-for list="{{ dirOptions }}" as="d2" hint-placeholder-count="3">
+                      <div style="{{ d2._style }}" onClick="{{ d2._onClick }}">
+                        <span style="{{ d2._iconStyle }}">{{ d2._icon }}</span>{{ d2.label }}
+                      </div>
+                    </sc-for>
+                  </div>
+                  <sc-if value="{{ dirMixed }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ fieldHint }}">선택한 포트의 방향이 서로 다릅니다 — 누르면 전체에 적용됩니다</span>
+                  </sc-if>
+                </div>
+                <div style="{{ fieldCol }}">
+                  <span style="{{ fieldLabel }}">접점 노드</span>
+                  <div style="{{ nodeSelect }}" onClick="{{ toggleNodeMenu }}">
+                    <span style="{{ ownerIconStyle }}">{{ nodeIcon }}</span>
+                    <span style="{{ nodeText }}">{{ nodeName }}</span>
+                    <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+                  </div>
+                  <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
+                    <div style="{{ ownerMenu }}">
+                      <sc-for list="{{ nodeOptions }}" as="no2" hint-placeholder-count="6">
+                        <div style="{{ no2._style }}" onClick="{{ no2._onClick }}">
+                          <span style="{{ no2._nameStyle }}">{{ no2.name }}</span>
+                          <span style="{{ no2._idStyle }}">{{ no2.id }}</span>
+                        </div>
+                      </sc-for>
+                    </div>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+
+        <!-- 존 -->
+        <sc-if value="{{ isZoneSel }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ propCard }}">
+            <span style="{{ propKindChip }}">존</span>
+            <div style="{{ fieldCol }}">
+              <span style="{{ fieldLabel }}">이름</span>
+              <input style="{{ propInput }}" value="{{ selZoneName }}" disabled="{{ isReadonly }}"></input>
+            </div>
+            <div style="{{ fieldCol }}">
+              <span style="{{ fieldLabel }}">분류 (taxonomy)</span>
+              <select style="{{ propSelect }}" value="{{ selZoneTaxonomy }}" disabled="{{ isReadonly }}">
+                <option value="work">작업존</option>
+                <option value="route">통행존</option>
+                <option value="restricted">금지존</option>
+                <option value="charge">충전존</option>
+                <option value="wait">대기존</option>
+                <option value="safety">안전존</option>
+              </select>
+            </div>
+            <div style="{{ propRowReadout }}">
+              <span style="{{ fieldLabel }}">면적</span>
+              <span style="{{ readoutValue }}">{{ selZoneArea }}</span>
+            </div>
+            <div style="{{ propRowReadout }}">
+              <span style="{{ fieldLabel }}">정점 수</span>
+              <span style="{{ readoutValue }}">{{ selZoneVertexCount }}</span>
+            </div>
+            <button style="{{ deleteZoneBtn }}" disabled="{{ isReadonly }}">{{ trashIcon }}존 삭제</button>
+          </div>
+        </sc-if>
+
+        <!-- 노드 · 링크 · 설비 -->
+        <sc-if value="{{ isPlainSel }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ propCard }}">
+            <span style="{{ propKindChip }}">{{ selKindLabel }}</span>
+            <sc-for list="{{ selProps }}" as="sp" hint-placeholder-count="3">
+              <div style="{{ propRowReadout }}">
+                <span style="{{ fieldLabel }}">{{ sp.label }}</span>
+                <span style="{{ readoutValue }}">{{ sp.value }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ showEmptyProp }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ emptyPropBox }}">
+            <span style="{{ emptyPropIconWrap }}">{{ layersIcon }}</span>
+            <div style="{{ emptyPropText }}">객체를 선택하거나 도구를 선택해 그리기를 시작하세요</div>
+          </div>
+        </sc-if>
+      </sc-if>
+
+      <sc-if value="{{ isPioTab }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ propHead }}">{{ pioListTitle }}</div>
+
+        <div style="{{ propCard }}">
+          <div style="{{ fieldRow }}">
+            <span style="{{ fieldLabel }}">이름</span>
+            <input style="{{ pioNameInput }}" value="{{ pioSelName }}" onChange="{{ onPioNameChange }}" placeholder="자유 이름" disabled="{{ isReadonly }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">규격</span>
+              <div style="{{ pioSpecSelect }}" onClick="{{ togglePioSpecMenu }}">
+                <span style="{{ pioSpecText }}">{{ pioSelSpec }}</span>
+                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+            <sc-if value="{{ pioSpecMenuOpen }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ ownerMenu }}">
+                <sc-for list="{{ pioSpecOptions }}" as="so" hint-placeholder-count="2">
+                  <div style="{{ so._style }}" onClick="{{ so._onClick }}">{{ so.label }}</div>
+                </sc-for>
+              </div>
+            </sc-if>
+          </div>
+          <div style="{{ fieldRow }}">
+            <span style="{{ fieldLabel }}">접점 레벨</span>
+            <div style="{{ levelSeg }}">
+              <sc-for list="{{ pioLevelOptions }}" as="lo" hint-placeholder-count="2">
+                <div style="{{ lo._style }}" onClick="{{ lo._onClick }}">{{ lo.label }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <div style="{{ fieldRow }}">
+            <span style="{{ fieldLabel }}">라이트 커튼</span>
+            <div style="{{ lcToggle }}" onClick="{{ onTogglePioLc }}" title="{{ lcToggleTip }}">
+              <span style="{{ lcKnob }}"></span>
+            </div>
+          </div>
+          <div style="{{ pioSegRow }}">
+            <sc-for list="{{ pioDirOptions }}" as="pd2" hint-placeholder-count="2">
+              <div style="{{ pd2._style }}" onClick="{{ pd2._onClick }}">{{ pd2.label }}</div>
+            </sc-for>
+          </div>
+          <sc-if value="{{ isFixedSpec }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ pioBitsWrap }}">
+              <sc-for list="{{ pioSelBits }}" as="pb2" hint-placeholder-count="8">
+                <div style="{{ pb2._row }}">
+                  <span style="{{ pb2._bitStyle }}">{{ pb2.bit }}</span>
+                  <span style="{{ pb2._sigStyle }}">{{ pb2.sig }}</span>
+                  <span style="{{ pb2._noteStyle }}">{{ pb2.note }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+          <sc-if value="{{ isCustomSpec }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ pioBitsWrap }}">
+              <sc-for list="{{ customBits }}" as="cb" hint-placeholder-count="8">
+                <div style="{{ cb._row }}">
+                  <span style="{{ cb._bitStyle }}">{{ cb.bit }}</span>
+                  <input style="{{ cb._sigInput }}" value="{{ cb.sig }}" onChange="{{ cb._onSigChange }}" placeholder="이름" disabled="{{ isReadonly }}"></input>
+                  <input style="{{ cb._noteInput }}" value="{{ cb.note }}" onChange="{{ cb._onNoteChange }}" placeholder="설명" disabled="{{ isReadonly }}"></input>
+                </div>
+              </sc-for>
+            </div>
+            <span style="{{ eqHintStyle }}">{{ customBitsNote }}</span>
+          </sc-if>
+          <span style="{{ eqHintStyle }}">{{ pioTimerNote }}</span>
+          <div style="{{ pioListBtnRow }}">
+            <span style="{{ pioSaveStyle }}" onClick="{{ onSavePio }}">{{ pioSaveLabel }}</span>
+          </div>
+        </div>
+
+        <div style="{{ pioListScroll }}">
+          <sc-for list="{{ pioList }}" as="pl" hint-placeholder-count="3">
+            <div style="{{ pl._row }}" onClick="{{ pl._onClick }}">
+              <span style="{{ pl._nameStyle }}">{{ pl.label }}</span>
+              <span style="{{ pl._metaStyle }}">{{ pl.spec }} · {{ pl.users }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="{{ pioListBtnRow }}">
+          <span style="{{ addProfileStyle }}" onClick="{{ onAddProfile }}">＋ 프로파일 추가</span>
+          <span style="{{ delProfileStyle }}" onClick="{{ onDeleteProfile }}" title="{{ delProfileTip }}">삭제</span>
+        </div>
+        <sc-if value="{{ delBlocked }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ fieldWarn }}">{{ delBlockedText }}</span>
+        </sc-if>
+      </sc-if>
+
+      <sc-if value="{{ isTrafficTab }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ trafficCard }}">
+          <div style="{{ trafficEyebrow }}">트래픽 알고리즘</div>
+          <div style="{{ trafficTitle }}">Cost-Aware A* <span style="{{ ruleTag }}">규칙셋 B</span></div>
+          <div style="{{ trafficSub }}">오버레이(레이아웃)와는 독립된 축으로 관리됩니다. 노드·링크 편집은 정책에 영향을 주지 않습니다.</div>
+        </div>
+        <div style="{{ policyPendingCard }}">
+          <div style="{{ policyPendingEyebrow }}">충전 정책</div>
+          <div style="{{ policyPendingTitle }}">* 계약 준비 중</div>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+
+  <!-- ============ STATUS BAR ============ -->
+  <div style="{{ statusBar }}">
+    <span style="{{ statusItem }}">x: 142.30, y: 88.75 (m)</span>
+    <span style="{{ statusDivider }}">·</span>
+    <span style="{{ statusItem }}">줌 1:200</span>
+    <span style="{{ statusDivider }}">·</span>
+    <span style="{{ statusItem }}">{{ selectionSummary }}</span>
+  </div>
+
+  <!-- ============ INTEGRITY DIALOG ============ -->
+  <sc-if value="{{ showDialog }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dialogBackdrop }}">
+      <div style="{{ dialogBox }}">
+        <div style="{{ dialogHead }}">
+          <span style="{{ dialogTitle }}">Layout Integrity 재검증 · {{ prevVersion }} → {{ latestVersion }}</span>
+          <span style="{{ dialogCloseBtn }}" onClick="{{ closeDialog }}">{{ closeIcon }}</span>
+        </div>
+        <div style="{{ dialogBody }}">
+          <div style="{{ dialogSectionRow }}">
+            <span style="{{ dialogIconErr }}">{{ alertIcon }}</span>
+            <span style="{{ dialogSectionTitle }}">충돌 링크 ({{ conflictLinks.length }})</span>
+          </div>
+          <sc-for list="{{ conflictLinks }}" as="cl" hint-placeholder-count="1">
+            <div style="{{ dialogItemRow }}">{{ cl.desc }}</div>
+          </sc-for>
+          <div style="{{ dialogSectionRow2 }}">
+            <span style="{{ dialogIconWarn }}">{{ alertIcon }}</span>
+            <span style="{{ dialogSectionTitle }}">도달 불가 노드 ({{ unreachableNodes.length }})</span>
+          </div>
+          <sc-for list="{{ unreachableNodes }}" as="un" hint-placeholder-count="1">
+            <div style="{{ dialogItemRow }}">{{ un.desc }}</div>
+          </sc-for>
+        </div>
+        <div style="{{ dialogFooter }}">
+          <button style="{{ dialogSecondaryBtn }}" onClick="{{ onRevertPin }}">업데이트 취소</button>
+          <button style="{{ dialogPrimaryBtn }}" onClick="{{ closeDialog }}">확인 · 직접 해결하기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dock&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;bottom&quot;,&quot;options&quot;:[&quot;bottom&quot;,&quot;top&quot;,&quot;left&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;editing&quot;,&quot;options&quot;:[&quot;editing&quot;,&quot;readonly&quot;,&quot;conflict&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dirty&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dense&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.BG_NAME = "B동-1층";
+    this.LATEST_VERSION = "v3";
+    this.LATEST_HASH = "a1f9…c2e4";
+
+    this.ZONE_DEFS = [
+      { id: "z1", key: "work", name: "픽존 A", points: "100,90 220,80 260,150 230,230 120,240 80,160", labelX: 152, labelY: 168, vcount: 6, area: "124.5 ㎡" },
+      { id: "z2", key: "route", name: "통로 1", points: "320,60 700,60 700,120 320,120", labelX: 470, labelY: 97, vcount: 4, area: "212.0 ㎡" },
+      { id: "z3", key: "restricted", name: "적재 금지구역", points: "500,300 680,300 680,420 500,420", labelX: 508, labelY: 366, vcount: 4, area: "216.0 ㎡" },
+    ];
+    this.NODES = [
+      { id: "1000", type: "stop", x: 19, y: 54 },
+      { id: "2000", type: "work", x: 30, y: 46 },
+      { id: "1010", type: "stop", x: 58, y: 40 },
+      { id: "2010", type: "work", x: 44, y: 62 },
+      { id: "1020", type: "stop", x: 25, y: 70 },
+      { id: "1030", type: "stop", x: 50, y: 80 },
+    ];
+    this.LINKS = [
+      { id: "5001", from: "1000", to: "2000" },
+      { id: "5002", from: "2000", to: "1010" },
+      { id: "5003", from: "1010", to: "2010" },
+      { id: "5004", from: "1000", to: "1020" },
+      { id: "5005", from: "2010", to: "1030" },
+    ];
+    this.EQUIPS = [
+      { id: "e1", name: "충전기 CH-01", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0 },
+      { id: "e2", name: "STK-02", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, comm: true, commId: "STK02-A", pioProfile: "e84", pioMedia: "rf" },
+      { id: "e3", name: "컨베이어 CV-1", nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
+    ];
+    this.PORTS = [
+      { id: "p1", kind: "dock", label: "STK02-IN01-P", col: 1, level: 1, dir: "in", equipId: "e2", nodeId: "1010", ox: 0.8, oy: 0, oz: 150 },
+      { id: "p2", kind: "dock", label: "STK02-OUT01-P", col: 1, level: 2, dir: "out", equipId: "e2", nodeId: "1010", ox: 0.8, oy: 0, oz: 1150 },
+      { id: "p3", kind: "charge", label: "CH01-CHG01-P", col: 1, level: 1, dir: null, equipId: "e1", nodeId: "1020", ox: 0.6, oy: -0.2, oz: 300 },
+      { id: "p5", kind: "pick", label: "CV1-PICK02-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: "1000", ox: -0.5, oy: 0.3, oz: 900 },
+      { id: "p4", kind: "pick", label: "CV1-PICK01-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: null, ox: 0, oy: 0, oz: 900 },
+    ];
+    this.GRID_EQUIP = { id: "e4", name: "공급지 GR-1", nodeId: "1030", cols: 10, rows: 5, pitch: 0.3, pitchZ: 400, baseZ: 200, x: 62, y: 84, rot: 0 };
+
+    this.state = {
+      pinnedVersion: "v2", pinnedHash: "7b3e…9d10",
+      rightTab: "overlay", tool: "select",
+      selection: { kind: "equip", data: { id: "e2", name: "STK-02" } },
+      portEdits: {}, ownerMenu: false, nodeMenu: false, pickMode: false,
+      selPortIds: ["p1"], portAnchorId: "p1",
+      newPorts: [], removedPortIds: [], gridRowsAdd: 0, gridColsAdd: 0, portFilter: "all",
+      jumpOpen: false, jumpQ: "", jumpKind: "node", jumpMiss: false, changesOpen: false,
+      pioDir: "a2p", pioMenu: false, mediaMenu: false, pioSel: "e84",
+      profiles: [
+        { key: "e84", name: "표준 A동", spec: "e84", low: false, lc: false },
+        { key: "e84ib", name: "OHS 인터베이", spec: "e84ib", low: false, lc: false },
+        { key: "stkVendor", name: "STK 벤더 A", spec: "e84", low: true, lc: true },
+      ],
+      equipEdits: {}, eqNodeMenu: false,
+      hidden: {}, showHelp: false,
+      expandedEquip: "e2",
+      showDialog: false, prevVersion: "", conflictLinkIds: [], unreachableNodeIds: [],
+    };
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      headBg: "#1a1a1a", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#242424",
+      success: "#66BB6A", warn: "#FFB74D", error: "#EF5350", purple: "#BA68C8", secondary: "#26A69A",
+      mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)", wallStroke: "#555",
+      warnBg: "#2a2114", warnBorder: "#5c4a26", warnText: "#f5f5f5", warnBody: "#d7b98c",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      success: "#2E7D32", warn: "#EF6C00", error: "#D32F2F", purple: "#8E24AA", secondary: "#00897B",
+      mapBg: "#eef1f4", mapLine: "rgba(0,0,0,.05)", wallStroke: "#9aa5af",
+      warnBg: "#FFF4E5", warnBorder: "#f3ddb9", warnText: "#212121", warnBody: "#8a6533",
+    };
+  }
+
+  icon(name, size, sw) {
+    const s = size || 16;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    switch (name) {
+      case "pin": return svg([p("M12 17v5", "a"), p("M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 .29-.7l1.42-1.42A1 1 0 0 0 16 3H8a1 1 0 0 0-.71 1.88l1.42 1.42a1 1 0 0 1 .29.7z", "a")]);
+      case "lock": return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+      case "cursor": return svg([p("M3 3l7.07 16.97 2.51-7.39 7.39-2.51z", "a")]);
+      case "zone": return svg([p("M4 6l7-3 4 2 5-2v14l-5 2-4-2-7 3z", "a"), p("M11 3v14", "b"), p("M15 5v14", "c")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "c")]);
+      case "node": return svg([c(12, 12, 6, "a")]);
+      case "link": return svg([p("M9 12h6", "a"), c(6, 12, 3, "b"), c(18, 12, 3, "c")]);
+      case "anchor": return svg([c(12, 5, 3, "a"), p("M12 8v13", "b"), p("M5 13a7 7 0 0 0 14 0", "c")]);
+      case "equipment": return svg([rc(4, 4, 16, 16, 3, "a"), p("M9 4V2M15 4V2M9 22v-2M15 22v-2M4 9H2M4 15H2M22 9h-2M22 15h-2", "b")]);
+      case "coordinate": return svg([c(12, 12, 8, "a"), p("M12 4v4", "b"), p("M12 16v4", "c"), p("M4 12h4", "d"), p("M16 12h4", "e")]);
+      case "measure": return svg([rc(3, 8, 18, 8, 1, "a"), p("M7 8v3", "b"), p("M11 8v3", "c"), p("M15 8v3", "d"), p("M19 8v3", "e")]);
+      case "port": return svg([rc(4, 4, 16, 16, 3, "a"), p("M4 12h16", "b")]);
+      case "dock": return svg([rc(3, 6, 18, 13, 2, "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b")]);
+      case "charge": return svg([p("M13 2 4 14h7l-1 8 9-12h-7l1-8z", "a")]);
+      case "pick": return svg([p("M5 12h14", "a"), p("M13 6l6 6-6 6", "b")]);
+      case "dir-in": return svg([p("M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4", "a"), p("M10 17l5-5-5-5", "b"), p("M15 12H3", "c")]);
+      case "dir-out": return svg([p("M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4", "a"), p("M8 7l-5 5 5 5", "b"), p("M15 12H3", "c")]);
+      case "dir-both": return svg([p("M3 12h18", "a"), p("M7 8l-4 4 4 4", "b"), p("M17 8l4 4-4 4", "c")]);
+      case "plus": return svg([p("M12 5v14", "a"), p("M5 12h14", "b")]);
+      case "search": return svg([c(11, 11, 7, "a"), p("M20 20l-4.5-4.5", "b")]);
+      case "eye": return svg([p("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z", "a"), c(12, 12, 3, "b")]);
+      case "eye-off": return svg([p("M3 3l18 18", "a"), p("M10.58 10.58a2 2 0 0 0 2.83 2.83", "b"), p("M9.88 5.09A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-3.17 4.24M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.24-.94", "c")]);
+      case "undo": return svg([p("M9 14 4 9l5-5", "a"), p("M4 9h11a5 5 0 0 1 0 10h-1", "b")]);
+      case "redo": return svg([p("M15 14l5-5-5-5", "a"), p("M20 9H9a5 5 0 0 0 0 10h1", "b")]);
+      case "refresh": return svg([p("M21 12a9 9 0 1 1-2.64-6.36", "a"), p("M21 3v6h-6", "b")]);
+      case "chevron-down": return svg([p("M6 9l6 6 6-6", "a")]);
+      case "alert": return svg([p("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+      case "layers": return svg([p("m12 2 9 5-9 5-9-5 9-5Z", "a"), p("m3 12 9 5 9-5", "b")]);
+      case "help": return svg([c(12, 12, 10, "a"), p("M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "b"), p("M12 17h.01", "c")]);
+      case "x": return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+      default: return svg([]);
+    }
+  }
+
+  taxonomyMeta(t) {
+    return {
+      work: { label: "작업존", fg: t.primary },
+      route: { label: "통행존", fg: t.secondary },
+      restricted: { label: "금지존", fg: t.error },
+      charge: { label: "충전존", fg: t.warn },
+      wait: { label: "대기존", fg: t.purple },
+      safety: { label: "안전존", fg: t.success },
+    };
+  }
+
+  gridPortList() {
+    const GE = this.GRID_EQUIP;
+    const rows = GE.rows + (this.state.gridRowsAdd || 0);
+    const cols = GE.cols + (this.state.gridColsAdd || 0);
+    const out = [];
+    for (let r = 1; r <= rows; r++) for (let c = 1; c <= cols; c++) {
+      out.push({
+        id: "g" + r + "-" + c, kind: "grid",
+        label: GE.name.replace("공급지 ", "") + " " + r + "단 " + c + "셀",
+        level: r, col: c, dir: null, equipId: GE.id, nodeId: GE.nodeId,
+        ox: +((c - (cols + 1) / 2) * GE.pitch).toFixed(2), oy: 0, oz: GE.baseZ + (r - 1) * GE.pitchZ,
+      });
+    }
+    return out;
+  }
+
+  jumpGo() {
+    const q = (this.state.jumpQ || "").trim();
+    const kind = this.state.jumpKind || "node";
+    if (!q) return;
+    const hit = kind === "node" ? this.NODES.filter(n => n.id === q)[0]
+      : kind === "link" ? this.LINKS.filter(l => l.id === q)[0]
+      : kind === "equip" ? this.EQUIPS.concat([{ id: this.GRID_EQUIP.id, name: this.GRID_EQUIP.name, nodeId: this.GRID_EQUIP.nodeId }]).filter(e => e.name.replace(/\s/g, "").toLowerCase().indexOf(q.replace(/\s/g, "").toLowerCase()) !== -1)[0]
+      : this.ZONE_DEFS.filter(z => z.name.replace(/\s/g, "").indexOf(q.replace(/\s/g, "")) !== -1)[0];
+    if (!hit) { this.setState({ jumpMiss: true }); return; }
+    this.setState({ selection: { kind: kind, data: hit }, selPortIds: [], portAnchorId: null, jumpOpen: false, jumpMiss: false });
+  }
+
+  removePort(id) {
+    const gone = this.state.newPorts.filter(p => p.id !== id);
+    const wasNew = this.state.newPorts.length !== gone.length;
+    this.setState(p => ({
+      newPorts: gone,
+      removedPortIds: wasNew ? (p.removedPortIds || []) : (p.removedPortIds || []).concat([id]),
+      selPortIds: p.selPortIds.filter(i => i !== id),
+      portAnchorId: p.portAnchorId === id ? null : p.portAnchorId,
+    }));
+  }
+
+  removeSelectedPorts() {
+    const ids = this.state.selPortIds.filter(i => i.indexOf("g") !== 0);
+    if (!ids.length) return;
+    const gone = this.state.newPorts.filter(p => ids.indexOf(p.id) === -1);
+    const stale = ids.filter(i => this.state.newPorts.every(p => p.id !== i));
+    this.setState(p => ({
+      newPorts: gone,
+      removedPortIds: (p.removedPortIds || []).concat(stale),
+      selPortIds: [], portAnchorId: null,
+    }));
+  }
+
+  _nextSeq() { this._seq = (this._seq || 0) + 1; return this._seq; }
+
+  addPort(equipId) {
+    const list = this.PORTS.concat(this.state.newPorts).filter(pt => this.effOf(pt).equipId === equipId);
+    const anchor = list.filter(pt => this.effOf(pt).nodeId)[0];
+    let lv = 0, mz = 0; list.forEach(p => { lv = Math.max(lv, p.level); mz = Math.max(mz, p.oz || 0); });
+    const code = (this.EQUIPS.filter(e => e.id === equipId)[0] || {}).name || "";
+    const n = list.length + 1;
+    const pt = {
+      id: "np" + this._nextSeq(),
+      kind: "dock",
+      label: code.replace(/[^A-Za-z0-9]/g, "").toUpperCase() + "-P" + (n < 10 ? "0" + n : n),
+      col: 1, level: lv + 1, oz: mz + 1000, dir: null, equipId: equipId,
+      nodeId: anchor ? this.effOf(anchor).nodeId : ((this.EQUIPS.filter(e => e.id === equipId)[0] || {}).nodeId || null),
+      ox: 0, oy: 0, isNew: true,
+    };
+    this.setState(p => ({ newPorts: p.newPorts.concat([pt]), selPortIds: [pt.id], portAnchorId: pt.id }));
+  }
+
+  effOf(pt) {
+    const e = this.state.portEdits[pt.id] || {};
+    return {
+      dir: e.dir !== undefined ? e.dir : pt.dir,
+      equipId: e.equipId !== undefined ? e.equipId : pt.equipId,
+      nodeId: e.nodeId !== undefined ? e.nodeId : pt.nodeId,
+    };
+  }
+
+  selectAllPorts() {
+    const sel = this.state.selection;
+    const id = sel && sel.kind === "equip" ? sel.data.id : null;
+    if (!id) return;
+    const removed = this.state.removedPortIds || [];
+    const all = this.PORTS.concat(this.state.newPorts, this.gridPortList()).filter(pt => {
+      if (removed.indexOf(pt.id) !== -1) return false;
+      const ev = this.effOf(pt);
+      return ev.equipId === id && ev.nodeId;
+    });
+    if (!all.length) return;
+    this.setState({ selPortIds: all.map(p => p.id), portAnchorId: all[0].id });
+  }
+
+  componentDidMount() {
+    this._onKey = (ev) => {
+      const meta = ev.metaKey || ev.ctrlKey;
+      if (meta && (ev.key === "a" || ev.key === "A")) {
+        const sel = this.state.selection;
+        if (!sel || sel.kind !== "equip") return;
+        ev.preventDefault();
+        this.selectAllPorts();
+      } else if (meta && (ev.key === "k" || ev.key === "K")) {
+        ev.preventDefault();
+        this.setState(p => ({ jumpOpen: !p.jumpOpen, jumpQ: "", jumpMiss: false }));
+      } else if (ev.key === "Delete" || ev.key === "Backspace") {
+        const sel2 = this.state.selection;
+        if (this.state.selPortIds.length && !(sel2 && sel2.kind === "equip" && sel2.data.id === this.GRID_EQUIP.id)) {
+          ev.preventDefault();
+          this.removeSelectedPorts();
+        }
+      } else if (ev.key === "Escape") {
+        this.setState({ selPortIds: [], portAnchorId: null, jumpOpen: false, changesOpen: false });
+      }
+    };
+    window.addEventListener("keydown", this._onKey);
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener("keydown", this._onKey);
+  }
+
+  onUpdateBg() {
+    const prev = this.state.pinnedVersion;
+    this.setState({
+      pinnedVersion: this.LATEST_VERSION, pinnedHash: this.LATEST_HASH,
+      prevVersion: prev, showDialog: true,
+      conflictLinkIds: ["5003"], unreachableNodeIds: ["1020"],
+    });
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const dirty = this.props.dirty ?? true;
+    const mode = this.props.state ?? "editing";
+    const isReadonly = mode === "readonly";
+    const dockPos = this.props.dock ?? "bottom";
+    const horizontalDock = dockPos !== "left";
+    const isConflict = mode === "conflict";
+
+    const tax = this.taxonomyMeta(t);
+    const nodeById = {}; this.NODES.forEach(n => { nodeById[n.id] = n; });
+    const GE = this.GRID_EQUIP;
+    const gridEquip = { id: GE.id, name: GE.name, nodeId: GE.nodeId, grid: true, cell: true, x: GE.x, y: GE.y, rot: GE.rot };
+    const gridPorts = this.gridPortList();
+    const ALL_EQUIPS = this.EQUIPS.concat([gridEquip]);
+    const removedIds = s.removedPortIds || [];
+    const ALL_PORTS = this.PORTS.concat(s.newPorts, gridPorts).filter(pt => removedIds.indexOf(pt.id) === -1);
+    const equipById = {}; ALL_EQUIPS.forEach(e => { equipById[e.id] = e; });
+
+    const hidden = s.hidden;
+    const selectEl = (kind, data) => this.setState({ selection: { kind: kind, data: data }, ownerMenu: false });
+    const noop = () => {};
+
+    const eff = (pt) => {
+      const e = s.portEdits[pt.id] || {};
+      return {
+        dir: e.dir !== undefined ? e.dir : pt.dir,
+        equipId: e.equipId !== undefined ? e.equipId : pt.equipId,
+        nodeId: e.nodeId !== undefined ? e.nodeId : pt.nodeId,
+      };
+    };
+    const selIdsRaw = s.selPortIds || [];
+    const focusPort = selIdsRaw.length === 1 ? this.PORTS.concat(s.newPorts, gridPorts).filter(p => p.id === selIdsRaw[0])[0] : null;
+    const selPort = focusPort || (s.selection && s.selection.kind === "port" ? s.selection.data : null);
+    const selEquipId = s.selection && s.selection.kind === "equip" ? s.selection.data.id : (selPort ? eff(selPort).equipId : null);
+
+    const selIds = s.selPortIds || [];
+    const selPortsList = ALL_PORTS.filter(pt => selIds.indexOf(pt.id) !== -1);
+    const multiSel = selPortsList.length > 1;
+    const commonOf = (fn) => {
+      if (!selPortsList.length) return null;
+      const v = fn(selPortsList[0]);
+      return selPortsList.every(p => fn(p) === v) ? v : "__mixed";
+    };
+
+    const gridInSel = selPortsList.length
+      ? selPortsList.some(p => p.kind === "grid")
+      : !!(selPort && selPort.kind === "grid");
+
+    const applyToSelection = (patch) => {
+      const ids = selIds.length ? selIds : (selPort ? [selPort.id] : []);
+      if (!ids.length || isReadonly) return;
+      this.setState(p => {
+        const next = Object.assign({}, p.portEdits);
+        ids.forEach(id => { next[id] = Object.assign({}, next[id], patch); });
+        return { portEdits: next, ownerMenu: false, nodeMenu: false, pickMode: false };
+      });
+    };
+    const assignOwner = (equipId) => { if (!gridInSel) applyToSelection({ equipId: equipId }); };
+
+    // ===== 도구렉 =====
+    const TOOLS = [
+      { key: "select", icon: "cursor", sc: "V", label: "선택", live: true },
+      { key: "zone", icon: "zone", sc: "Z", label: "존 그리기", live: true },
+      { key: "node", icon: "node", sc: "N", label: "노드", live: true },
+      { key: "link", icon: "link", sc: "L", label: "링크", live: true },
+      { key: "equipment", icon: "equipment", sc: "E", label: "설비", live: true },
+      { key: "delete", icon: "trash", sc: "Del", label: "삭제", live: true },
+      { key: "anchor", icon: "anchor", sc: "A", label: "앵커", live: false },
+      { key: "coordinate", icon: "coordinate", sc: "C", label: "좌표계", live: false },
+      { key: "measure", icon: "measure", sc: "M", label: "측정", live: false },
+    ];
+    const tools = TOOLS.map(td => {
+      const lockedByRbac = isReadonly && td.key !== "select";
+      const disabled = lockedByRbac || !td.live;
+      const active = !disabled && s.tool === td.key;
+      return {
+        tooltip: (lockedByRbac ? td.label + " — 편집 권한 필요" : (td.live ? td.label : td.label + " — 후속 제공")) + " (" + td.sc + ")",
+        disabled: disabled, locked: lockedByRbac || !td.live,
+        _icon: this.icon(td.icon, 18),
+        _onClick: disabled ? undefined : (() => this.setState({ tool: td.key })),
+        _btn: "position:relative; width:36px; height:36px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:7px; border:1px solid " + (active ? t.primary : "transparent") + "; background:" + (active ? (dark ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.09)") : "transparent") + "; color:" + (disabled ? t.textFaint : (active ? t.primary : t.textMute)) + "; cursor:" + (disabled ? "not-allowed" : "pointer") + "; opacity:" + (disabled ? ".45" : "1") + ";",
+        _lockBadge: "position:absolute; bottom:0px; right:0px; width:12px; height:12px; border-radius:50%; background:" + (dark ? "#2a2f33" : "#fff") + "; color:" + t.textFaint + "; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + ";",
+      };
+    });
+
+    const mk = navigator.platform.indexOf("Mac") === 0 ? "⌘" : "Ctrl";
+    const shortcuts = TOOLS.concat([
+      { key: "_jump", label: "노드 번호로 가기", sc: mk + "K", live: true },
+      { key: "_all", label: "포트 전체 선택", sc: mk + "A", live: true },
+      { key: "_del", label: "선택 포트 제거", sc: "Del", live: true },
+    ]).map(td => ({
+      label: td.label + (td.live ? "" : " (후속 제공)"),
+      key: td.sc,
+      _row: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:5px 0;",
+      _label: "font-size:12px; color:" + (td.live ? t.text : t.textFaint) + ";",
+      _kbd: "flex:none; min-width:24px; text-align:center; padding:2px 6px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.headBg + "; font-size:10.5px; font-weight:700; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+    }));
+
+    // ===== 레이어 =====
+    const LAYER_DEFS = [
+      { key: "zone", label: "존", icon: "zone", count: this.ZONE_DEFS.length },
+      { key: "node", label: "노드", icon: "node", count: this.NODES.length },
+      { key: "link", label: "링크", icon: "link", count: this.LINKS.length },
+      { key: "equip", label: "설비 · 포트", icon: "equipment", count: ALL_EQUIPS.length },
+    ];
+    const overlayLayers = LAYER_DEFS.map(ld => {
+      const off = !!hidden[ld.key];
+      return {
+        off: off,
+        tooltip: ld.label + " · " + (off ? "숨김 — 클릭하여 보기" : "보임 — 클릭하여 숨기기"),
+        _icon: this.icon(ld.icon, 18),
+        _btn: "position:relative; width:38px; height:38px; display:flex; align-items:center; justify-content:center; border-radius:8px; cursor:pointer; background:" + (off ? "transparent" : (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.07)")) + "; border:1px solid " + (off ? "transparent" : (dark ? "rgba(66,165,245,.3)" : "rgba(21,101,192,.18)")) + ";",
+        _glyphStyle: "display:flex; color:" + (off ? t.textFaint : t.primary) + "; opacity:" + (off ? ".45" : "1") + ";",
+        _slash: "position:absolute; left:6px; right:6px; top:18px; height:1.5px; background:" + t.textFaint + "; transform:rotate(-38deg); border-radius:1px;",
+        _onClick: () => this.setState(p => ({ hidden: Object.assign({}, p.hidden, { [ld.key]: !p.hidden[ld.key] }) })),
+      };
+    });
+
+    // ===== 존 =====
+    const selZone = s.selection && s.selection.kind === "zone" ? s.selection.data : null;
+    const zones = this.ZONE_DEFS.map(z => {
+      const meta = tax[z.key];
+      const selected = selZone && selZone.id === z.id;
+      return {
+        points: z.points,
+        _fill: meta.fg + (dark ? "29" : "1f"),
+        _stroke: selected ? t.primary : meta.fg,
+        _sw: selected ? 3.5 : 2.5,
+        _onClick: () => selectEl("zone", z),
+      };
+    });
+    const zoneLabels = this.ZONE_DEFS.map(z => ({
+      text: z.name,
+      _style: "position:absolute; left:" + (z.labelX / 8) + "%; top:" + (z.labelY / 6) + "%; transform:translateY(-50%); font-size:12px; font-weight:700; color:" + tax[z.key].fg + "; white-space:nowrap; pointer-events:none; z-index:1;",
+    }));
+    const vertexHandles = selZone ? selZone.points.split(" ").map(pair => {
+      const pt = pair.split(",").map(Number);
+      return { x: pt[0] - 5, y: pt[1] - 5, _fill: t.paper, _stroke: t.primary };
+    }) : [];
+
+    // ===== 링크 (SVG 800x600) =====
+    const selLink = s.selection && s.selection.kind === "link" ? s.selection.data : null;
+    const links = this.LINKS.map(l => {
+      const a = nodeById[l.from], b = nodeById[l.to];
+      const selected = selLink && selLink.id === l.id;
+      const conflict = s.conflictLinkIds.indexOf(l.id) !== -1;
+      return {
+        x1: a.x * 8, y1: a.y * 6, x2: b.x * 8, y2: b.y * 6,
+        _stroke: conflict ? t.error : (selected ? t.primary : (dark ? "#6b7780" : "#9aa5af")),
+        _width: conflict || selected ? "3.5" : "2.5",
+        _dash: conflict ? "6,5" : "",
+        _onClick: () => selectEl("link", { id: l.id, from: l.from, to: l.to, conflict: conflict }),
+      };
+    });
+
+    // ===== 노드 =====
+    const selNode = s.selection && s.selection.kind === "node" ? s.selection.data : null;
+    const nodes = this.NODES.map(n => {
+      const selected = selNode && selNode.id === n.id;
+      const flagged = s.unreachableNodeIds.indexOf(n.id) !== -1;
+      const color = flagged ? t.error : (n.type === "work" ? t.secondary : t.primary);
+      return {
+        name: n.id,
+        tooltip: "노드 " + n.id + " · " + (n.type === "work" ? "작업" : "정차") + (flagged ? " · 도달 불가" : ""),
+        _style: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; width:16px; height:16px; transform:translate(-50%,-50%); cursor:pointer; pointer-events:auto; z-index:7;",
+        _dotStyle: "display:block; width:16px; height:16px; border-radius:50%; background:" + color + "; box-shadow:0 0 0 3px " + (selected ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + (selected ? ", 0 0 0 6px rgba(21,101,192,.2)" : "") + ";",
+        _labelStyle: "position:absolute; left:50%; top:20px; transform:translateX(-50%); font-size:10.5px; font-weight:700; color:" + (dark ? "#fff" : "#222") + "; background:" + (dark ? "rgba(0,0,0,.55)" : "rgba(255,255,255,.85)") + "; padding:1px 6px; border-radius:4px; white-space:nowrap; pointer-events:none;",
+        _onClick: () => selectEl("node", n),
+      };
+    });
+
+    // ===== 설비 = 접점 노드에 붙는 카드 · 포트는 맵 좌표를 갖지 않는다 =====
+    const DIR_ICON = { in: "dir-in", out: "dir-out", both: "dir-both" };
+    const DIR_LABEL = { in: "입고", out: "출고", both: "양방향" };
+    const portIconName = { dock: "dock", charge: "charge", pick: "pick", grid: "port" };
+    const portColor = { dock: t.primary, charge: t.secondary, pick: t.warn, grid: t.primary };
+
+    const portsOf = (id) => ALL_PORTS.filter(pt => eff(pt).equipId === id);
+    const placedOf = (id) => portsOf(id).filter(pt => eff(pt).nodeId);
+    const levelMap = {};
+    ALL_EQUIPS.forEach(e => {
+      const zs = [];
+      ALL_PORTS.forEach(pt => { if (eff(pt).equipId === e.id && zs.indexOf(pt.oz || 0) === -1) zs.push(pt.oz || 0); });
+      zs.sort((a, b) => a - b);
+      ALL_PORTS.forEach(pt => { if (eff(pt).equipId === e.id) levelMap[pt.id] = zs.indexOf(pt.oz || 0) + 1; });
+    });
+    const levelOf = (pt) => levelMap[pt.id] || 1;
+
+    const commOf = (id) => {
+      const ed = (s.equipEdits || {})[id];
+      if (ed && ed.comm !== undefined) return !!ed.comm;
+      const e0 = equipById[id];
+      return !!(e0 && e0.comm);
+    };
+    const SPECS = {
+      e84: { label: "SEMI E84 (intrabay)", a2p: ["VALID", "CS_0", "CS_1", "TR_REQ", "BUSY", "COMPT", "CONT", "—"], p2a: ["L_REQ", "U_REQ", "READY", "HO_AVBL", "ES", "—", "—", "—"] },
+      e84ib: { label: "SEMI E84 (interbay · OHS)", a2p: ["TR_REQ", "BUSY", "COMPT", "CONT", "—", "—", "—", "—"], p2a: ["VA", "AM_AVBL", "VS_0", "VS_1", "READY", "HO_AVBL", "ES", "—"] },
+      custom: { label: "사용자 설정", a2p: ["—", "—", "—", "—", "—", "—", "—", "—"], p2a: ["—", "—", "—", "—", "—", "—", "—", "—"] },
+    };
+    const emptyBits = () => [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({ sig: "", note: "" }));
+    const bitsOf = (p, dir) => ((p.bits || {})[dir] || emptyBits());
+    const PROFILES = s.profiles;
+    const profileByKey = {}; PROFILES.forEach(p => { profileByKey[p.key] = p; });
+    const PIO_PROFILES = {};
+    const withLc = (arr, sig) => {
+      const out = arr.slice();
+      const i = out.indexOf("—");
+      if (i !== -1) out[i] = sig;
+      return out;
+    };
+    PROFILES.forEach(p => {
+      const custom = p.spec === "custom";
+      const base = {
+        a2p: custom ? bitsOf(p, "a2p").map(b => b.sig || "—") : SPECS[p.spec].a2p,
+        p2a: custom ? bitsOf(p, "p2a").map(b => b.sig || "—") : SPECS[p.spec].p2a,
+      };
+      PIO_PROFILES[p.key] = {
+        label: p.name,
+        spec: SPECS[p.spec].label,
+        low: p.low, lc: !!p.lc,
+        a2p: (p.lc && !custom) ? withLc(base.a2p, "LC_REQ") : base.a2p,
+        p2a: (p.lc && !custom) ? withLc(base.p2a, "LC_CLR") : base.p2a,
+      };
+    });
+    // E84 신호 뜻 = 표가 정본. 신호를 늘릴 때 여기 한 줄만 더한다.
+    const SIG_NOTE = {
+      VALID: "이재 개시 · 신호 유효", CS_0: "포트 선택 0", CS_1: "포트 선택 1",
+      TR_REQ: "이재 요청", BUSY: "이재 진행 중", COMPT: "이재 완료", CONT: "연속 이재",
+      L_REQ: "적재 요청", U_REQ: "반출 요청", READY: "이재 준비 완료", HO_AVBL: "인계 가능",
+      ES: "비상 정지", VA: "유효 · 활성", AM_AVBL: "자동 모드 가능",
+      VS_0: "이재 종류 0", VS_1: "이재 종류 1",
+      LC_REQ: "라이트 커튼 차단 요청", LC_CLR: "라이트 커튼 해제",
+    };
+    // 매체 = 표가 정본. 칸을 늘릴 때 여기 한 줄만 더한다.
+    const PIO_MEDIA_DEFS = [
+      { key: "rf", label: "RF (무선)", note: "통신 ID 필요", needsId: true },
+      { key: "ir", label: "IR (광)", note: "근접 광통신" },
+    ];
+    const PIO_MEDIA = {};
+    PIO_MEDIA_DEFS.forEach(m => { PIO_MEDIA[m.key] = m.label; });
+    const mediaDef = (k) => PIO_MEDIA_DEFS.filter(m => m.key === k)[0] || PIO_MEDIA_DEFS[0];
+    const pioOf = (id) => {
+      const ed = (s.equipEdits || {})[id] || {};
+      const e0 = equipById[id] || {};
+      return {
+        profile: ed.pioProfile !== undefined ? ed.pioProfile : (e0.pioProfile || "e84"),
+        media: ed.pioMedia !== undefined ? ed.pioMedia : (e0.pioMedia || "rf"),
+        low: !!(PIO_PROFILES[(ed.pioProfile !== undefined ? ed.pioProfile : (e0.pioProfile || "e84"))] || {}).low,
+      };
+    };
+
+    const profileUsers = (key) => ALL_EQUIPS.filter(e => commOf(e.id) && pioOf(e.id).profile === key).length;
+
+    const commIdOf = (id) => {
+      const ed = (s.equipEdits || {})[id];
+      if (ed && ed.commId !== undefined) return ed.commId;
+      const e0 = equipById[id];
+      return (e0 && e0.commId) || "";
+    };
+    const cellModeOf = (id) => {
+      const ed = (s.equipEdits || {})[id];
+      if (ed && ed.cell !== undefined) return !!ed.cell;
+      const e0 = equipById[id];
+      return !!(e0 && e0.cell);
+    };
+    const equipNodeOf = (id) => {
+      const ed = (s.equipEdits || {})[id];
+      if (ed && ed.nodeId !== undefined) return ed.nodeId;
+      const e0 = equipById[id];
+      return e0 ? e0.nodeId : null;
+    };
+    const anchorOf = (id) => {
+      const nid = equipNodeOf(id);
+      if (nid && nodeById[nid]) return nodeById[nid];
+      const e = equipById[id];
+      const list = placedOf(id);
+      return list.length ? nodeById[eff(list[0]).nodeId] : null;
+    };
+    const expandedId = hidden.equip ? null : selEquipId;
+    const focusEquipOf = (pt) => {
+      const oid = eff(pt).equipId;
+      return oid ? { kind: "equip", data: equipById[oid] } : { kind: "port", data: pt };
+    };
+    const clickPort = (pt, ev) => {
+      const meta = ev && (ev.metaKey || ev.ctrlKey);
+      const shift = ev && ev.shiftKey;
+      const list = placedOf(eff(pt).equipId);
+      if (shift && s.portAnchorId) {
+        const a = list.filter(p => p.id === s.portAnchorId)[0];
+        if (a) {
+          const r0 = Math.min(a.level, pt.level), r1 = Math.max(a.level, pt.level);
+          const c0 = Math.min(a.col || 1, pt.col || 1), c1 = Math.max(a.col || 1, pt.col || 1);
+          const ids = list.filter(p => p.level >= r0 && p.level <= r1 && (p.col || 1) >= c0 && (p.col || 1) <= c1).map(p => p.id);
+          this.setState({ selPortIds: ids, selection: focusEquipOf(pt) });
+          return;
+        }
+      }
+      if (meta) {
+        const has = selIds.indexOf(pt.id) !== -1;
+        const ids = has ? selIds.filter(i => i !== pt.id) : selIds.concat([pt.id]);
+        this.setState({ selPortIds: ids, portAnchorId: pt.id, selection: ids.length ? focusEquipOf(pt) : null });
+        return;
+      }
+      this.setState({ selPortIds: [pt.id], portAnchorId: pt.id, selection: focusEquipOf(pt), ownerMenu: false, nodeMenu: false });
+    };
+
+    const openEquip = (e) => this.setState(p => ({ selection: { kind: "equip", data: e }, selPortIds: [], portAnchorId: null, ownerMenu: false, nodeMenu: false, portFilter: (p.selection && p.selection.kind === "equip" && p.selection.data.id === e.id) ? p.portFilter : "all" }));
+    const closeEquip = () => this.setState({ selection: null, selPortIds: [], portAnchorId: null });
+
+    const equips = ALL_EQUIPS.map(e => {
+      const an = anchorOf(e.id);
+      const n = portsOf(e.id).length;
+      const active = selEquipId === e.id;
+      const pickable = s.pickMode;
+      return {
+        name: e.name,
+        hiddenFlag: false,
+        hasPorts: n > 0 && !hidden.port,
+        count: String(n),
+        tooltip: e.name + " · " + (n ? "포트 " + n : "포트 없음") + (an ? " · 접점 노드 " + an.id : " · 접점 노드 미지정"),
+        _icon: this.icon("equipment", 14),
+        _style: "position:absolute; left:" + e.x + "%; top:" + e.y + "%; transform:translate(-50%,-50%); display:flex; align-items:center; gap:5px; padding:4px 5px; border-radius:7px; cursor:pointer; pointer-events:auto; z-index:8; background:" + (dark ? "#2a2f33" : "#ffffff") + "; border:1.5px solid " + (pickable ? t.primary : (active ? t.text : t.border)) + "; color:" + (active || pickable ? t.primary : t.textMute) + "; box-shadow:" + (pickable ? "0 0 0 4px " + (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.15)") : "0 1px 3px rgba(0,0,0,.18)") + ";",
+        _iconStyle: "display:flex;",
+        _labelStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + (dark ? "#e8e8e8" : "#222") + "; white-space:nowrap;",
+        _countStyle: "font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:9px; white-space:nowrap; background:" + t.primary + "; color:#fff;",
+        _onClick: () => (s.pickMode ? assignOwner(e.id) : openEquip(e)),
+      };
+    });
+
+    const equipLinks = hidden.equip || hidden.node ? [] : ALL_EQUIPS.map(e => {
+      const an = anchorOf(e.id);
+      if (!an) return null;
+      const on = selEquipId === e.id;
+      return { x1: e.x * 8, y1: e.y * 6, x2: an.x * 8, y2: an.y * 6, _stroke: on ? t.primary : (dark ? "#5a6a76" : "#b6c0c8"), _width: on ? "2" : "1.2" };
+    }).filter(Boolean);
+
+    // ===== 우측 패널 설비 카드 (포트 표) =====
+    const eqSel = s.selection && s.selection.kind === "equip" ? (equipById[s.selection.data.id] || s.selection.data) : null;
+    const eqIsGrid = eqSel && eqSel.id === GE.id;
+    const eqList = eqSel ? portsOf(eqSel.id).slice().sort((a, b) => (levelOf(b) - levelOf(a)) || ((a.col || 1) - (b.col || 1))) : [];
+    let eqCols = 1; eqList.forEach(p => { eqCols = Math.max(eqCols, p.col || 1); });
+    const eqLevels = []; eqList.forEach(p => { const lv = levelOf(p); if (eqLevels.indexOf(lv) === -1) eqLevels.push(lv); });
+
+    const FILTERS = [
+      { key: "all", label: "전체" },
+      { key: "in", label: "입고" },
+      { key: "out", label: "출고" },
+      { key: "both", label: "양방향" },
+      { key: "nonode", label: "접점 없음" },
+    ];
+    const pf = s.portFilter || "all";
+    const passFilter = (pt) => {
+      if (pf === "all") return true;
+      if (pf === "nonode") return !eff(pt).nodeId;
+      return (eff(pt).dir || "both") === pf;
+    };
+    const eqRows = eqList.filter(passFilter);
+
+    const filterChips = FILTERS.map(fd => {
+      const on = pf === fd.key;
+      const n = fd.key === "all" ? eqList.length : eqList.filter(p => (fd.key === "nonode" ? !eff(p).nodeId : (eff(p).dir || "both") === fd.key)).length;
+      return {
+        label: fd.label, count: String(n), tooltip: fd.label + " " + n + "개",
+        _style: "min-width:0; display:flex; align-items:center; justify-content:center; padding:5px 2px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap; overflow:hidden; " + (on
+          ? "background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";"
+          : "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";"),
+        _countStyle: "font-size:9.5px; font-weight:700; opacity:.7;",
+        _onClick: () => {
+          const keep = eqList.filter(p => (fd.key === "all" ? true : (fd.key === "nonode" ? !eff(p).nodeId : (eff(p).dir || "both") === fd.key))).map(p => p.id);
+          this.setState(p2 => ({ portFilter: fd.key, selPortIds: p2.selPortIds.filter(i => keep.indexOf(i) !== -1) }));
+        },
+      };
+    });
+
+    const portRows = eqRows.map(pt => {
+      const on = selIds.indexOf(pt.id) !== -1;
+      const ev = eff(pt);
+      const dir = ev.dir || "both";
+      return {
+        label: pt.label,
+        meta: eqSel && cellModeOf(eqSel.id) ? (levelOf(pt) + "단 · " + (pt.col || 1) + "열") : "",
+        node: ev.nodeId ? ev.nodeId : "접점 없음",
+        _row: "display:flex; align-items:center; gap:6px; min-width:0; padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : (dark ? "rgba(255,255,255,.03)" : "#f7f9fa")) + ";",
+        _dirIcon: this.icon(DIR_ICON[dir], 13),
+        _dirStyle: "display:flex; flex:none; color:" + (portColor[pt.kind] || t.primary) + ";",
+        _labelStyle: "flex:1; min-width:0; font-size:12px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _metaStyle: "flex:none; font-size:10.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
+        _nodeStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + (ev.nodeId ? t.textFaint : t.error) + "; white-space:nowrap; font-variant-numeric:tabular-nums;",
+        _onClick: (e2) => clickPort(pt, e2),
+      };
+    });
+
+    const eqAllSelected = eqRows.length > 0 && eqRows.every(p => selIds.indexOf(p.id) !== -1);
+
+    // 셀 구조 설비는 매트릭스로 고른다 (표 대신)
+    const eqCellMode = !!(eqSel && cellModeOf(eqSel.id));
+    const matrixCells = [];
+    if (eqCellMode) {
+      const lv = eqLevels.slice().sort((x, y) => y - x);
+      lv.forEach(l => {
+        for (let c = 1; c <= eqCols; c++) {
+          const pt = eqList.filter(p => levelOf(p) === l && (p.col || 1) === c)[0];
+          if (!pt) { matrixCells.push({ tooltip: l + "단 " + c + "열 · 비어 있음", _style: "height:22px; border-radius:3px; border:1px dashed " + (dark ? "rgba(255,255,255,.13)" : "rgba(0,0,0,.11)") + ";" }); continue; }
+          const on = selIds.indexOf(pt.id) !== -1;
+          const dimmed = !passFilter(pt);
+          const authored = !!(s.portEdits[pt.id] && s.portEdits[pt.id].dir);
+          matrixCells.push({
+            tooltip: pt.label + " · " + l + "단 " + c + "열 · " + DIR_LABEL[eff(pt).dir || "both"] + (eff(pt).nodeId ? " · 접점 " + eff(pt).nodeId : " · 접점 없음"),
+            _style: "height:22px; border-radius:3px; cursor:pointer; opacity:" + (dimmed ? ".28" : "1") + "; background:" + (on ? t.primary : (authored ? (dark ? "rgba(66,165,245,.75)" : "rgba(21,101,192,.6)") : (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)"))) + "; box-shadow:" + (on ? "0 0 0 1.5px #fff, 0 0 0 3px " + t.primary : "none") + ";",
+            _onClick: (ev) => clickPort(pt, ev),
+          });
+        }
+      });
+    }
+
+    // 접점 노드가 없어 맵에 자리를 못 갖는 포트
+    const trayPorts = ALL_PORTS.filter(pt => !eff(pt).nodeId).map(pt => {
+      const on = selIds.indexOf(pt.id) !== -1;
+      return {
+        label: pt.label,
+        owner: eff(pt).equipId ? equipById[eff(pt).equipId].name : "설비 미지정",
+        _row: "display:flex; align-items:center; gap:6px; padding:5px 6px; border-radius:6px; cursor:pointer; background:" + (on ? (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)") : "transparent") + ";",
+        _icon: this.icon(portIconName[pt.kind] || "port", 12),
+        _iconStyle: "display:flex; color:" + t.warn + ";",
+        _label: "flex:1; font-size:11.5px; font-weight:700; color:" + t.warnText + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _owner: "font-size:10px; color:" + t.warnBody + "; white-space:nowrap;",
+        _onClick: (ev) => clickPort(pt, ev),
+      };
+    });
+
+    // ===== 점프 (유형 + 번호/이름 + Enter) =====
+    const JUMP_KINDS = [
+      { key: "node", label: "노드", ph: "노드 번호 — 예: 1010" },
+      { key: "link", label: "링크", ph: "링크 번호 — 예: 5003" },
+      { key: "equip", label: "설비", ph: "설비 이름 — 예: STK-02" },
+      { key: "zone", label: "존", ph: "존 이름 — 예: 통로 1" },
+    ];
+
+    // ===== 무결성 · 변경 목록 =====
+    const noNodePorts = ALL_PORTS.filter(pt => !eff(pt).nodeId);
+    const integrityCount = noNodePorts.length + s.unreachableNodeIds.length;
+    const integrityText = [
+      noNodePorts.length ? "접점 없는 포트 " + noNodePorts.length : null,
+      s.unreachableNodeIds.length ? "도달 불가 노드 " + s.unreachableNodeIds.length : null,
+    ].filter(Boolean).join(" · ");
+
+    const changeList = [];
+    Object.keys(s.portEdits).forEach(id => {
+      const pt = ALL_PORTS.filter(p => p.id === id)[0];
+      if (!pt) return;
+      const e = s.portEdits[id];
+      const bits = [];
+      if (e.dir !== undefined) bits.push("방향 " + DIR_LABEL[e.dir || "both"]);
+      if (e.nodeId !== undefined) bits.push("접점 " + e.nodeId);
+      if (e.equipId !== undefined) bits.push("소유 " + (equipById[e.equipId] ? equipById[e.equipId].name : "미지정"));
+      if (bits.length) changeList.push({ kind: "수정", desc: pt.label + " · " + bits.join(" · ") });
+    });
+    Object.keys(s.equipEdits || {}).forEach(id => {
+      const ed = s.equipEdits[id];
+      if (!equipById[id]) return;
+      if (ed.nodeId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 접점 " + ed.nodeId });
+      if (ed.cell !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 셀 구조 " + (ed.cell ? "켬" : "끔") });
+      if (ed.comm !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 직접통신 " + (ed.comm ? "켬" : "끔") });
+      if (ed.commId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 통신 ID " + (ed.commId || "지움") });
+    });
+    s.newPorts.forEach(pt => changeList.push({ kind: "추가", desc: pt.label + " · " + (equipById[eff(pt).equipId] ? equipById[eff(pt).equipId].name : "설비 미지정") }));
+    (s.removedPortIds || []).forEach(id => changeList.push({ kind: "제거", desc: "포트 " + id }));
+    if (s.gridRowsAdd) changeList.push({ kind: s.gridRowsAdd > 0 ? "추가" : "제거", desc: GE.name + " · 단 " + (s.gridRowsAdd > 0 ? "+" : "") + s.gridRowsAdd });
+    if (s.gridColsAdd) changeList.push({ kind: s.gridColsAdd > 0 ? "추가" : "제거", desc: GE.name + " · 열 " + (s.gridColsAdd > 0 ? "+" : "") + s.gridColsAdd });
+    changeList.forEach(c => {
+      const col = c.kind === "제거" ? t.error : (c.kind === "추가" ? t.secondary : t.primary);
+      c._row = "display:flex; align-items:flex-start; gap:7px;";
+      c._kindStyle = "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; color:#fff; background:" + col + ";";
+      c._descStyle = "flex:1; font-size:11.5px; line-height:1.45; color:" + t.text + ";";
+    });
+
+    // ===== 선택 요약 · 일반 속성 =====
+    const KIND_LABEL = { node: "노드", link: "링크", port: "포트", zone: "존", equip: "설비" };
+    let selProps = [], selKindLabel = "";
+    if (s.selection) selKindLabel = KIND_LABEL[s.selection.kind];
+    if (selNode) {
+      selProps = [
+        { label: "노드 id", value: selNode.id },
+        { label: "타입", value: selNode.type === "work" ? "작업" : "정차" },
+        { label: "상태", value: s.unreachableNodeIds.indexOf(selNode.id) !== -1 ? "도달 불가" : "정상" },
+        { label: "X", value: (selNode.x * 0.5).toFixed(2) + " m" },
+        { label: "Y", value: (selNode.y * 0.5).toFixed(2) + " m" },
+        { label: "접점 포트", value: ALL_PORTS.filter(pt => eff(pt).nodeId === selNode.id).length + "개" },
+      ];
+    } else if (selLink) {
+      selProps = [
+        { label: "링크 id", value: selLink.id },
+        { label: "구간", value: selLink.from + " → " + selLink.to },
+        { label: "상태", value: selLink.conflict ? "충돌 (배경과 교차)" : "정상" },
+      ];
+    } else if (s.selection && s.selection.kind === "equip") {
+      const isGridEq = s.selection.data.id === GE.id;
+      const owned = ALL_PORTS.filter(pt => eff(pt).equipId === s.selection.data.id);
+      const dirSet = {}; owned.forEach(o => { dirSet[eff(o).dir || "both"] = true; });
+      const dirKeys = Object.keys(dirSet);
+      selProps = [
+        { label: "이름", value: s.selection.data.name },
+        { label: "소속 포트", value: owned.length + "개" + (isGridEq ? " · " + GE.rows + "단 × " + GE.cols + "열" : "") },
+        { label: "방향 구성", value: !owned.length ? "—" : (dirKeys.length === 1 ? DIR_LABEL[dirKeys[0]] + (owned.length > 1 ? " (전체)" : "") : dirKeys.map(k => DIR_LABEL[k]).join(" · ")) },
+      ];
+      if (owned.length) selProps.push({ label: "포트 표시", value: expandedId === s.selection.data.id ? (isGridEq ? "펼침 — 셀을 클릭" : "펼침 — 포트를 클릭") : "접힘 — 칩을 클릭해 펼치기" });
+    }
+
+    const selectionSummary = selPort ? ("선택: 포트 \"" + selPort.label + "\"" + (isReadonly ? " · 읽기전용" : ""))
+      : selZone ? ("선택: 존 \"" + selZone.name + "\" (정점 " + selZone.vcount + ")")
+      : selNode ? ("선택: 노드 " + selNode.id)
+      : selLink ? ("선택: 링크 " + selLink.id + " · " + selLink.from + " → " + selLink.to)
+      : s.selection && s.selection.kind === "equip" ? ("선택: 설비 \"" + s.selection.data.name + "\"")
+      : "선택: 없음";
+
+    const chip = (bg, color) => "align-self:flex-start; display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + bg + "; color:" + color + ";";
+
+    return {
+      wrap: "display:flex; flex-direction:column; width:100%; height:100vh; min-height:640px; box-sizing:border-box; background:" + t.pageBg + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; overflow:hidden; position:relative;",
+      noop: noop,
+
+      // 헤더
+      headerBand: "flex:none; display:flex; align-items:center; gap:10px; padding:0 18px; height:60px; background:" + t.paper + "; border-bottom:1px solid " + t.border + ";",
+      solutionName: "font-size:14.5px; font-weight:700; color:" + t.text + "; white-space:nowrap;",
+      draftChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      headerDivider: "width:1px; height:20px; background:" + t.border + ";",
+      pinSelector: "display:inline-flex; align-items:center; gap:7px; padding:7px 10px; border:1px solid " + t.border + "; border-radius:6px; background:" + t.paper + "; cursor:pointer;",
+      pinIconWrap: "display:flex; color:" + t.textFaint + ";",
+      pinIcon: this.icon("pin", 14),
+      pinText: "font-size:12.5px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
+      pinAt: "color:" + t.textFaint + "; font-weight:400;",
+      pinHash: "color:" + t.textFaint + "; font-weight:400; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      chevronWrap: "display:flex; color:" + t.textFaint + ";",
+      chevronIcon: this.icon("chevron-down", 14),
+      bgName: this.BG_NAME,
+      pinnedVersion: s.pinnedVersion,
+      pinnedHash: s.pinnedHash,
+      latestVersion: this.LATEST_VERSION,
+      updateAvailable: s.pinnedVersion !== this.LATEST_VERSION,
+      updateBtn: "position:relative; display:inline-flex; align-items:center; gap:7px; padding:7px 12px; border-radius:6px; border:1px solid " + (dark ? "rgba(255,183,77,.5)" : "rgba(239,108,0,.4)") + "; background:" + (dark ? "rgba(255,183,77,.1)" : "rgba(239,108,0,.06)") + "; color:" + t.warn + "; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;",
+      updateBadge: "position:absolute; top:-4px; right:-4px; width:9px; height:9px; border-radius:50%; background:" + t.error + "; border:2px solid " + t.paper + ";",
+      refreshIcon: this.icon("refresh", 14),
+      onUpdateBg: () => this.onUpdateBg(),
+      headerSpacer: "flex:1;",
+      isReadonly: isReadonly, isNotReadonly: !isReadonly,
+      rbacCaption: "display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:" + t.textFaint + "; white-space:nowrap;",
+      lockIconSm: this.icon("lock", 12),
+      saveStateText: "flex:none; cursor:pointer; font-size:12.5px; font-weight:600; color:" + (dirty ? t.warn : t.textFaint) + "; white-space:nowrap;",
+      saveStateLabel: !dirty ? "저장됨" : (changeList.length ? "변경 " + changeList.length + "건" : "변경사항 있음"),
+      changesWrap: "flex:none; position:relative; display:flex; align-items:center;",
+      changesOpen: !!s.changesOpen,
+      toggleChanges: () => this.setState(p => ({ changesOpen: !p.changesOpen })),
+      changeList: changeList,
+      changesEmpty: changeList.length === 0,
+      changesScrim: "position:fixed; inset:0; z-index:39;",
+      changesPop: "position:absolute; top:26px; right:0; z-index:40; width:290px; max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding:11px; border-radius:8px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 10px 28px rgba(0,0,0,.2);",
+      changesTitle: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      changesEmptyStyle: "font-size:11.5px; color:" + t.textFaint + ";",
+
+      jumpOpen: !!s.jumpOpen,
+      jumpQ: s.jumpQ || "",
+      jumpPlaceholder: (JUMP_KINDS.filter(k => k.key === (s.jumpKind || "node"))[0] || {}).ph,
+      closeJump: () => this.setState({ jumpOpen: false }),
+      openJump: () => this.setState({ jumpOpen: true, jumpQ: "", jumpMiss: false }),
+      jumpBtnTip: "노드 번호로 가기 (" + (navigator.platform.indexOf("Mac") === 0 ? "⌘K" : "Ctrl+K") + ")",
+      onJumpChange: (ev) => this.setState({ jumpQ: ev.target.value }),
+      jumpIcon: this.icon("search", 15),
+      jumpScrim: "position:absolute; inset:0; z-index:38; background:rgba(0,0,0,.28);",
+      jumpBox: "position:absolute; left:50%; top:78px; transform:translateX(-50%); z-index:39; width:392px; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 16px 40px rgba(0,0,0,.26); overflow:hidden;",
+      jumpInputRow: "display:flex; align-items:center; gap:8px; padding:11px 13px; border-top:1px solid " + t.borderSoft + ";",
+      jumpIconStyle: "display:flex; color:" + t.textMute + ";",
+      jumpInput: "flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:14px; font-weight:600; color:" + t.text + "; font-family:inherit;",
+      jumpKbd: "flex:none; font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px; color:" + t.textFaint + "; border:1px solid " + t.border + ";",
+      jumpList: "max-height:236px; overflow-y:auto; display:flex; flex-direction:column; padding:5px;",
+      jumpKinds: JUMP_KINDS.map(jd => {
+        const on = (s.jumpKind || "node") === jd.key;
+        return {
+          label: jd.label,
+          _style: "flex:1; text-align:center; padding:6px 4px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; " + (on
+            ? "background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";"
+            : "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";"),
+          _onClick: () => this.setState({ jumpKind: jd.key, jumpMiss: false }),
+        };
+      }),
+      jumpKindRow: "display:flex; gap:4px; padding:11px 11px 9px;",
+      jumpMissed: !!s.jumpMiss,
+      jumpMissText: "해당 " + (JUMP_KINDS.filter(k => k.key === (s.jumpKind || "node"))[0] || {}).label + "를 찾지 못했습니다",
+      jumpMissStyle: "display:block; padding:4px 13px 0; font-size:11.5px; font-weight:600; color:" + t.error + ";",
+      jumpFootText: "번호나 이름을 입력하고 Enter",
+      jumpFootStyle: "display:block; padding:4px 13px 12px; font-size:10.5px; color:" + t.textFaint + ";",
+      onJumpEnter: (ev) => { if (ev.key === "Enter") this.jumpGo(); },
+
+      hasIntegrity: integrityCount > 0,
+      integrityText: String(integrityCount),
+      integrityTooltip: integrityText + " — 클릭하면 첫 항목으로 갑니다",
+      integrityBadge: "flex:none; display:flex; align-items:center; gap:4px; padding:4px 8px; border-radius:13px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; background:" + (dark ? "rgba(255,183,77,.16)" : "#FFF4E5") + "; color:" + t.warnText + "; border:1px solid " + t.warnBorder + ";",
+      integrityIconStyle: "display:flex; color:" + t.warn + ";",
+      onIntegrityClick: () => {
+        const p0 = ALL_PORTS.filter(pt => !eff(pt).nodeId)[0];
+        if (p0) { this.setState({ selection: eff(p0).equipId ? { kind: "equip", data: equipById[eff(p0).equipId] } : { kind: "port", data: p0 }, selPortIds: [p0.id], portAnchorId: p0.id, portFilter: "nonode" }); return; }
+        const n0 = s.unreachableNodeIds[0];
+        if (n0) this.setState({ selection: { kind: "node", data: nodeById[n0] } });
+      },
+      undoBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
+      redoBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
+      undoIcon: this.icon("undo", 15),
+      redoIcon: this.icon("redo", 15),
+      saveBtn: "flex:none; height:32px; padding:0 16px; border-radius:6px; border:none; font:inherit; font-size:13px; font-weight:700; background:" + (dirty ? t.primary : t.chipBg) + "; color:" + (dirty ? "#fff" : t.textFaint) + "; cursor:" + (dirty ? "pointer" : "default") + ";",
+      saveDisabled: !dirty,
+
+      bodyRow: "flex:1; min-height:0; display:flex;",
+
+      // 레이어 레일 (아이콘만)
+      layerRail: "flex:none; width:56px; display:flex; flex-direction:column; align-items:center; gap:5px; padding:12px 0; background:" + t.paper + "; border-right:1px solid " + t.border + "; overflow-y:auto;",
+      bgLayerBtn: "position:relative; width:38px; height:38px; display:flex; align-items:center; justify-content:center; border-radius:8px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + "; cursor:default;",
+      bgGlyphStyle: "display:flex; color:" + t.textFaint + ";",
+      bgLockBadge: "position:absolute; bottom:2px; right:2px; width:12px; height:12px; border-radius:50%; background:" + t.paper + "; color:" + t.textFaint + "; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + ";",
+      railDivider: "width:22px; height:1px; background:" + t.border + "; margin:4px 0;",
+      overlayLayers: overlayLayers,
+      lockIconTiny: this.icon("lock", 8),
+
+      // 플로팅 도구바
+      tools: tools,
+      toolDockWrap: dockPos === "bottom"
+        ? "position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:7; display:flex; flex-direction:column-reverse; align-items:center; gap:8px;"
+        : dockPos === "top"
+        ? "position:absolute; left:50%; top:14px; transform:translateX(-50%); z-index:7; display:flex; flex-direction:column; align-items:center; gap:8px;"
+        : "position:absolute; left:14px; top:52px; z-index:7; display:flex; align-items:flex-start; gap:8px;",
+      toolDock: "display:flex; flex-direction:" + (horizontalDock ? "row" : "column") + "; gap:2px; padding:5px; border-radius:10px; background:" + (dark ? "rgba(20,20,20,.9)" : "rgba(255,255,255,.94)") + "; border:1px solid " + t.border + "; box-shadow:0 4px 16px rgba(0,0,0,.16); backdrop-filter:blur(4px);",
+      dockDivider: horizontalDock
+        ? "width:1px; height:22px; background:" + t.border + "; margin:auto 3px;"
+        : "width:22px; height:1px; background:" + t.border + "; margin:3px auto;",
+      helpBtn: "width:36px; height:36px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:7px; border:1px solid " + (s.showHelp ? t.primary : "transparent") + "; background:" + (s.showHelp ? (dark ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.09)") : "transparent") + "; color:" + (s.showHelp ? t.primary : t.textFaint) + "; cursor:pointer;",
+      helpIcon: this.icon("help", 17),
+      showHelp: s.showHelp,
+      toggleHelp: () => this.setState(p => ({ showHelp: !p.showHelp })),
+      shortcuts: shortcuts,
+      helpCard: "width:212px; padding:12px 14px 10px; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 8px 24px rgba(0,0,0,.2);",
+      helpHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; padding-bottom:6px; border-bottom:1px solid " + t.borderSoft + ";",
+      helpTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap;",
+      helpClose: "display:flex; color:" + t.textFaint + "; cursor:pointer;",
+
+      // 캔버스
+      canvasWrap: "flex:1; min-width:0; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; background:" + t.mapBg + ";",
+      canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:28px 28px;",
+      stage: "position:absolute; inset:0;",
+      stageSvg: "position:absolute; inset:0; width:100%; height:100%; z-index:1;",
+      overlayLayer: "position:absolute; inset:0; z-index:4; pointer-events:none;",
+      wallStroke: t.wallStroke,
+
+      showZoneLayer: !hidden.zone,
+      showLinkLayer: !hidden.link,
+      showNodeLayer: !hidden.node,
+      showEquipLayer: !hidden.equip,
+      showPortLayer: !hidden.port,
+
+      zones: zones, zoneLabels: zoneLabels,
+      showVertexHandles: !!selZone && !hidden.zone,
+      vertexHandles: vertexHandles,
+      links: links, linkHits: links, nodes: nodes, equips: equips,
+      equipLinks: equipLinks,
+      eqX: eqSel && eqSel.x != null ? (eqSel.x * 0.5).toFixed(2) + " m" : "미지정",
+      eqY: eqSel && eqSel.y != null ? (eqSel.y * 0.5).toFixed(2) + " m" : "미지정",
+      eqRot: eqSel && eqSel.rot != null ? eqSel.rot + "°" : "0°",
+
+
+      // 접점 노드가 없어 맵에 설 수 없는 포트
+      trayPorts: trayPorts,
+      hasTray: trayPorts.length > 0,
+      trayWrap: "position:absolute; top:52px; right:14px; z-index:9; width:186px; padding:9px 10px; border-radius:9px; background:" + (dark ? "rgba(42,33,20,.95)" : "#FFF4E5") + "; border:1px solid " + t.warnBorder + "; box-shadow:0 4px 14px rgba(0,0,0,.16);",
+      trayHead: "display:flex; align-items:center; gap:6px; margin-bottom:6px;",
+      trayIconStyle: "display:flex; color:" + t.warn + ";",
+      trayTitle: "font-size:11px; font-weight:700; color:" + t.warnText + ";",
+      trayCaption: "font-size:10.5px; line-height:1.5; color:" + t.warnBody + "; margin-top:5px;",
+
+
+      isConflict: isConflict,
+      conflictBanner: "position:absolute; top:14px; left:14px; right:14px; z-index:6; display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border-radius:8px; background:" + t.warnBg + "; border:1px solid " + t.warnBorder + "; box-shadow:0 6px 20px rgba(0,0,0,.18);",
+      conflictIconWrap: "display:flex; color:" + t.warn + "; margin-top:1px;",
+      alertIcon: this.icon("alert", 17),
+      conflictTitle: "font-size:13.5px; font-weight:600; color:" + t.warnText + "; line-height:1.45;",
+      conflictCaption: "font-size:12px; color:" + t.warnBody + "; margin-top:3px;",
+      conflictBtn: "flex:none; align-self:center; white-space:nowrap; height:30px; padding:0 12px; border-radius:4px; border:1px solid " + t.warnBorder + "; background:transparent; color:" + t.warnText + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+
+      modeCaption: "position:absolute; " + (dockPos === "top" ? "bottom:14px; right:14px;" : dockPos === "bottom" ? "top:14px; left:14px;" : "top:14px; left:64px;") + " z-index:5; font-size:11.5px; font-weight:600; color:" + t.textFaint + "; background:" + (dark ? "rgba(0,0,0,.45)" : "rgba(255,255,255,.85)") + "; padding:5px 10px; border-radius:6px; white-space:nowrap;" + (isConflict ? " display:none;" : ""),
+      modeCaptionText: s.pickMode ? "맵에서 소유 설비를 클릭하세요"
+        : s.tool === "zone" ? "클릭하여 존 그리기 시작"
+        : s.tool === "port" ? "설비 옆을 클릭해 포트를 얹습니다 — 방향·소유 설비는 우측에서"
+        : s.tool === "equipment" ? "클릭하여 설비 배치"
+        : "배경 " + this.BG_NAME + " " + s.pinnedVersion + " 위 오버레이 편집",
+
+      minimap: "position:absolute; left:14px; bottom:14px; z-index:2; width:150px; padding:6px; border-radius:8px; background:" + (dark ? "rgba(20,20,20,.85)" : "rgba(255,255,255,.9)") + "; border:1px solid " + t.border + "; box-shadow:0 4px 14px rgba(0,0,0,.18);",
+      minimapInner: "position:relative; width:100%; height:88px; border-radius:4px; background:" + t.mapBg + "; border:1px solid " + t.border + "; overflow:hidden;",
+      minimapViewport: "position:absolute; left:14%; top:12%; width:70%; height:72%; border:1.5px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.08)") + ";",
+      minimapLabel: "display:block; margin-top:4px; font-size:10px; color:" + t.textFaint + "; text-align:center;",
+
+      // 속성 패널
+      propPanel: "flex:none; width:348px; display:flex; flex-direction:column; gap:12px; padding:16px; background:" + t.paper + "; border-left:1px solid " + t.border + "; overflow-y:auto;",
+      panelSeg: "display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      segOverlayStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "overlay" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+      segTrafficStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "traffic" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+      setTabOverlay: () => this.setState({ rightTab: "overlay" }),
+      setTabTraffic: () => this.setState({ rightTab: "traffic" }),
+      isOverlayTab: s.rightTab === "overlay",
+      isTrafficTab: s.rightTab === "traffic",
+      isPioTab: s.rightTab === "pio",
+      segPioStyle: "flex:1; padding:6px 10px; text-align:center; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "pio" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+      setTabPio: () => this.setState({ rightTab: "pio" }),
+      pioListTitle: "통신 프로파일",
+      pioListCaption: "설비가 가리키는 공유 자원 — 신호·시퀀스는 E84, 비트 자리는 프로파일이 정합니다",
+      pioList: Object.keys(PIO_PROFILES).map(k => {
+        const on = (s.pioSel || "e84") === k;
+        const nUsers = profileUsers(k);
+        return {
+          label: PIO_PROFILES[k].label,
+          spec: PIO_PROFILES[k].spec,
+          users: nUsers + "대 사용" + (PIO_PROFILES[k].lc ? " · 라이트 커튼" : ""),
+          _row: "display:flex; flex-direction:column; gap:2px; padding:9px 11px; border-radius:7px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : t.paper) + ";",
+          _nameStyle: "font-size:12.5px; font-weight:700; color:" + (on ? t.primary : t.text) + ";",
+          _metaStyle: "display:flex; gap:8px; font-size:10.5px; color:" + t.textFaint + ";",
+          _onClick: () => this.setState({ pioSel: k }),
+        };
+      }),
+      pioSelName: profileByKey[s.pioSel || "e84"].name,
+      pioSelSpec: SPECS[profileByKey[s.pioSel || "e84"].spec].label,
+      onPioNameChange: (ev) => {
+        const v = ev.target.value, k = s.pioSel || "e84";
+        this.setState(p => ({ profiles: p.profiles.map(pr => pr.key === k ? Object.assign({}, pr, { name: v }) : pr), pioDirty: true }));
+      },
+      pioSpecSelect: "flex:none; width:196px; box-sizing:border-box; height:33px; display:flex; align-items:center; gap:6px; padding:7px 9px; border:1px solid " + t.border + "; border-radius:7px; background:" + (isReadonly ? (dark ? "rgba(255,255,255,.04)" : "#f4f6f7") : t.paper) + "; cursor:" + (isReadonly ? "not-allowed" : "pointer") + ";",
+      pioSpecText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      pioSpecMenuOpen: !!s.pioSpecMenu,
+      togglePioSpecMenu: () => { if (!isReadonly) this.setState(p => ({ pioSpecMenu: !p.pioSpecMenu })); },
+      pioSpecOptions: Object.keys(SPECS).map(sk => ({
+        label: SPECS[sk].label,
+        _style: "padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (profileByKey[s.pioSel || "e84"].spec === sk ? t.primary : t.text) + ";",
+        _onClick: () => { const k = s.pioSel || "e84"; this.setState(p => ({ profiles: p.profiles.map(pr => pr.key === k ? Object.assign({}, pr, { spec: sk }) : pr), pioSpecMenu: false, pioDirty: true })); },
+      })),
+      onTogglePioSelLevel: () => {
+        if (isReadonly) return;
+        const k = s.pioSel || "e84";
+        this.setState(p => ({ profiles: p.profiles.map(pr => pr.key === k ? Object.assign({}, pr, { low: !pr.low }) : pr) }));
+      },
+      onAddProfile: () => {
+        if (isReadonly) return;
+        const k = "pf" + this._nextSeq();
+        this.setState(p => ({ profiles: p.profiles.concat([{ key: k, name: "새 프로파일", spec: "e84", low: false }]), pioSel: k, pioDirty: true }));
+      },
+      addProfileStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
+      pioNameInput: "flex:none; width:196px; box-sizing:border-box; height:33px; padding:7px 9px; border:1px solid " + t.border + "; border-radius:7px; background:" + (isReadonly ? (dark ? "rgba(255,255,255,.04)" : "#f4f6f7") + "; color:" + t.textMute : t.paper + "; color:" + t.text) + "; font-size:12.5px; font-weight:600;",
+      levelSeg: "flex:none; width:196px; box-sizing:border-box; display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      pioListScroll: "flex:none; height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding:6px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.02)" : "#fbfcfd") + ";",
+      pioListBtnRow: "display:flex; align-items:center; gap:6px;",
+      delProfileStyle: (function () {
+        const k = s.pioSel || "e84";
+        const blocked = isReadonly || profileUsers(k) > 0 || (s.profiles || []).length <= 1;
+        return "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (blocked ? "not-allowed" : "pointer") + "; border:1px solid " + (blocked ? t.border : t.error) + "; color:" + (blocked ? t.textFaint : t.error) + "; background:transparent;";
+      })(),
+      delProfileTip: profileUsers(s.pioSel || "e84") > 0 ? "쓰는 설비가 있어 지울 수 없습니다" : "선택한 프로파일 삭제",
+      delBlocked: profileUsers(s.pioSel || "e84") > 0,
+      delBlockedText: "설비 " + profileUsers(s.pioSel || "e84") + "대가 이 프로파일을 씁니다 — 그 설비의 프로파일을 다른 것으로 바꾸면 지울 수 있습니다",
+      pioDirty: !!s.pioDirty,
+      pioSaveStyle: "flex:1; text-align:center; font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (!s.pioDirty || isReadonly ? "not-allowed" : "pointer") + "; border:1px solid " + (!s.pioDirty || isReadonly ? t.border : t.primary) + "; background:" + (!s.pioDirty || isReadonly ? "transparent" : t.primary) + "; color:" + (!s.pioDirty || isReadonly ? t.textFaint : "#fff") + ";",
+      pioSaveLabel: s.pioDirty ? "프로파일 저장" : "프로파일 저장됨",
+      onSavePio: () => { if (isReadonly || !s.pioDirty) return; this.setState({ pioDirty: false }); },
+      onDeleteProfile: () => {
+        const k = s.pioSel || "e84";
+        if (isReadonly || profileUsers(k) > 0 || (s.profiles || []).length <= 1) return;
+        this.setState(p => {
+          const left = p.profiles.filter(pr => pr.key !== k);
+          return { profiles: left, pioSel: left[0].key, pioSpecMenu: false };
+        });
+      },
+      isCustomSpec: profileByKey[s.pioSel || "e84"].spec === "custom",
+      isFixedSpec: profileByKey[s.pioSel || "e84"].spec !== "custom",
+      customBitsNote: "b0~b7 신호 이름·설명을 직접 적습니다 — 빈 칸은 예약으로 남습니다",
+      customBits: bitsOf(profileByKey[s.pioSel || "e84"], s.pioDir || "a2p").map((b, i) => {
+        const dir = s.pioDir || "a2p", k = s.pioSel || "e84";
+        const set = (field) => (ev) => {
+          const v = ev.target.value;
+          this.setState(p => ({
+            profiles: p.profiles.map(pr => {
+              if (pr.key !== k) return pr;
+              const bits = Object.assign({ a2p: emptyBits(), p2a: emptyBits() }, pr.bits);
+              const row = bits[dir].slice();
+              row[i] = Object.assign({}, row[i], { [field]: v });
+              return Object.assign({}, pr, { bits: Object.assign({}, bits, { [dir]: row }) });
+            }),
+            pioDirty: true,
+          }));
+        };
+        return {
+          bit: "b" + i, sig: b.sig, note: b.note,
+          _row: "display:flex; align-items:center; gap:8px; padding:3px 6px; border-radius:5px; background:" + (dark ? "rgba(255,255,255,.04)" : "#f7f9fa") + ";",
+          _bitStyle: "flex:none; width:22px; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+          _sigInput: "flex:none; width:96px; box-sizing:border-box; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+          _noteInput: "flex:1; min-width:0; box-sizing:border-box; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font-size:11px; font-weight:600; color:" + t.textMute + ";",
+          _onSigChange: set("sig"),
+          _onNoteChange: set("note"),
+        };
+      }),
+      pioSelLevel: PIO_PROFILES[s.pioSel || "e84"].low ? "Active Low" : "Active High",
+      pioLevelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(o => {
+        const on = !!PIO_PROFILES[s.pioSel || "e84"].low === o.key;
+        return {
+          label: o.label,
+          _style: "flex:1; text-align:center; padding:6px 8px; font-size:12px; font-weight:600; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+          _onClick: () => {
+            if (isReadonly) return;
+            const k = s.pioSel || "e84";
+            this.setState(p => ({ profiles: p.profiles.map(pr => pr.key === k ? Object.assign({}, pr, { low: o.key }) : pr), pioDirty: true }));
+          },
+        };
+      }),
+      pioSelBits: (PIO_PROFILES[s.pioSel || "e84"][(s.pioDir || "a2p")] || []).map((sig, i) => ({
+        bit: "b" + i,
+        sig: sig,
+        note: sig === "—" ? "예약" : (SIG_NOTE[sig] || (bitsOf(profileByKey[s.pioSel || "e84"], s.pioDir || "a2p")[i] || {}).note || ""),
+        _row: "display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:5px; background:" + (sig === "—" ? "transparent" : (dark ? "rgba(255,255,255,.04)" : "#f7f9fa")) + "; border:1px solid " + (sig === "—" ? t.borderSoft : "transparent") + ";",
+        _bitStyle: "flex:none; width:22px; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+        _sigStyle: "flex:none; width:100px; font-size:12px; font-weight:700; color:" + (sig === "—" ? t.textFaint : (sig.indexOf("LC_") === 0 ? t.secondary : t.text)) + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+        _noteStyle: "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + (sig.indexOf("LC_") === 0 ? t.secondary : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      })),
+      pioLcOn: !!profileByKey[s.pioSel || "e84"].lc,
+      lcToggle: "flex:none; position:relative; width:38px; height:21px; border-radius:11px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; background:" + (profileByKey[s.pioSel || "e84"].lc ? t.primary : (dark ? "rgba(255,255,255,.16)" : "#d7dde2")) + ";",
+      lcKnob: "position:absolute; top:2px; left:" + (profileByKey[s.pioSel || "e84"].lc ? "19px" : "2px") + "; width:17px; height:17px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.28);",
+      lcToggleTip: "라이트 커튼 신호(LC_REQ · LC_CLR)를 비트에 얹습니다",
+      onTogglePioLc: () => {
+        if (isReadonly) return;
+        const k = s.pioSel || "e84";
+        this.setState(p => ({ profiles: p.profiles.map(pr => pr.key === k ? Object.assign({}, pr, { lc: !pr.lc }) : pr), pioDirty: true }));
+      },
+      pioLcNote: "진입 요청 LC_REQ → 해제 응답 LC_CLR 을 예약 비트에 태웁니다",
+      pioTimerNote: "* 타이머(TP1~TP6) · CS→VALID 지연 — 계약 준비 중",
+
+      propHead: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      rbacInlineCaption: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 10px;",
+      propCard: "display:flex; flex-direction:column; gap:11px; padding:14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
+      propKindChip: chip(dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)", t.primary),
+      selKindLabel: selKindLabel,
+      selProps: selProps,
+
+      isPortSel: !!(s.selection && s.selection.kind === "port"),
+      isZoneSel: !!selZone,
+      isPlainSel: !!(selNode || selLink),
+      isEquipSel: !!(s.selection && s.selection.kind === "equip"),
+      eqName: eqSel ? eqSel.name : "",
+      eqPlacement: eqSel ? ("포트 " + eqList.length + " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열") : "",
+      eqPitch: eqIsGrid ? ("셀 간격 " + Math.round(GE.pitch * 1000) + "mm · 단 간격 " + GE.pitchZ + "mm") : "",
+      eqShowPitch: !!(eqSel && cellModeOf(eqSel.id)),
+      cellOn: !!(eqSel && cellModeOf(eqSel.id)),
+      cellToggle: "flex:none; position:relative; width:38px; height:21px; border-radius:11px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; background:" + (eqSel && cellModeOf(eqSel.id) ? t.primary : (dark ? "rgba(255,255,255,.16)" : "#d7dde2")) + "; transition:background .12s;",
+      cellKnob: "position:absolute; top:2px; left:" + (eqSel && cellModeOf(eqSel.id) ? "19px" : "2px") + "; width:17px; height:17px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.28); transition:left .12s;",
+      cellToggleTip: "포트를 단·열로 가리키는 설비입니다",
+      commOn: !!(eqSel && commOf(eqSel.id)),
+      commToggle: "flex:none; position:relative; width:38px; height:21px; border-radius:11px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; background:" + (eqSel && commOf(eqSel.id) ? t.primary : (dark ? "rgba(255,255,255,.16)" : "#d7dde2")) + ";",
+      commKnob: "position:absolute; top:2px; left:" + (eqSel && commOf(eqSel.id) ? "19px" : "2px") + "; width:17px; height:17px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.28);",
+      commToggleTip: "설비와 직접 통신합니다 (미들웨어 경유 아님)",
+      commId: eqSel ? commIdOf(eqSel.id) : "",
+      commIdPh: "예: STK02-A",
+      commIdMissing: !!(eqSel && commOf(eqSel.id) && mediaDef(pioOf(eqSel.id).media).needsId && !commIdOf(eqSel.id)),
+      commIdInput: "flex:1; max-width:160px; box-sizing:border-box; text-align:right; padding:7px 9px; border:1px solid " + (eqSel && commOf(eqSel.id) && !commIdOf(eqSel.id) ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      onCommIdChange: (ev) => {
+        if (!eqSel || isReadonly) return;
+        const id = eqSel.id, v = ev.target.value;
+        this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { commId: v }) }) }));
+      },
+      onToggleComm: () => {
+        if (!eqSel || isReadonly) return;
+        const id = eqSel.id;
+        this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { comm: !commOf(id) }) }) }));
+      },
+      poseRow: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px;",
+      poseCell: "display:flex; flex-direction:column; gap:4px; min-width:0;",
+      poseLabel: "font-size:11px; font-weight:600; color:" + t.textMute + ";",
+      poseBox: "box-sizing:border-box; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-size:12px; font-weight:600; color:" + t.text + "; text-align:right; white-space:nowrap; overflow:hidden;",
+      sectionHead: "display:flex; align-items:center; gap:8px; margin-top:4px; padding-top:11px; border-top:1px solid " + t.borderSoft + ";",
+      sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
+      pioProfileLabel: eqSel ? PIO_PROFILES[pioOf(eqSel.id).profile].label : "",
+      pioSpecLabel: eqSel ? PIO_PROFILES[pioOf(eqSel.id).profile].spec : "",
+      pioSharedText: eqSel ? ("이 프로파일을 쓰는 설비 " + profileUsers(pioOf(eqSel.id).profile) + "대 — 고치면 함께 바뀝니다") : "",
+      commNeeded: !!(eqSel && commOf(eqSel.id) && mediaDef(pioOf(eqSel.id).media).needsId),
+      pioMediaLabel: eqSel ? PIO_MEDIA[pioOf(eqSel.id).media] : "",
+      pioLevelLabel: eqSel ? (pioOf(eqSel.id).low ? "Active Low" : "Active High") : "",
+      pioDirLabel: (s.pioDir || "a2p") === "a2p" ? "로봇 → 설비" : "설비 → 로봇",
+      pioDirOptions: [
+        { key: "a2p", label: "로봇 → 설비" },
+        { key: "p2a", label: "설비 → 로봇" },
+      ].map(d => {
+        const on = (s.pioDir || "a2p") === d.key;
+        return {
+          label: d.label,
+          _style: "flex:1; text-align:center; padding:5px 4px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer; " + (on
+            ? "background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";"
+            : "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";"),
+          _onClick: () => this.setState({ pioDir: d.key }),
+        };
+      }),
+      pioProfileOptions: Object.keys(PIO_PROFILES).map(k => {
+        const on = eqSel && pioOf(eqSel.id).profile === k;
+        return {
+          label: PIO_PROFILES[k].label,
+          users: profileUsers(k) + "대",
+          _usersStyle: "font-size:10.5px; color:" + t.textFaint + ";",
+          _style: "display:flex; align-items:center; justify-content:space-between; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+          _onClick: () => { if (!eqSel || isReadonly) return; const id = eqSel.id; this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioProfile: k }) }), pioMenu: false })); },
+        };
+      }),
+      pioMenuOpen: !!s.pioMenu,
+      togglePioMenu: () => { if (!isReadonly) this.setState(p => ({ pioMenu: !p.pioMenu })); },
+      mediaMenuOpen: !!s.mediaMenu,
+      toggleMediaMenu: () => { if (!isReadonly) this.setState(p => ({ mediaMenu: !p.mediaMenu, pioMenu: false })); },
+      mediaSelect: "flex:1; max-width:160px; box-sizing:border-box; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:" + (isReadonly ? "default" : "pointer") + ";",
+      mediaText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      pioMediaOptions: PIO_MEDIA_DEFS.map(m => {
+        const on = !!(eqSel && pioOf(eqSel.id).media === m.key);
+        return {
+          label: m.label,
+          note: m.note || "",
+          _style: "flex:1; text-align:center; padding:6px 8px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+          _onClick: () => { if (!eqSel || isReadonly) return; const id = eqSel.id; this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioMedia: m.key }) }) })); },
+        };
+      }),
+      mediaSeg: "flex:1; max-width:160px; display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      onTogglePioLevel: () => { if (!eqSel || isReadonly) return; const id = eqSel.id; const cur = pioOf(id).low; this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioLow: !cur }) }) })); },
+      pioBits: !eqSel ? [] : (PIO_PROFILES[pioOf(eqSel.id).profile][(s.pioDir || "a2p")] || []).map((sig, i) => ({
+        bit: "b" + i,
+        sig: sig,
+        pending: sig === "—",
+        _row: "display:flex; align-items:center; gap:8px; padding:4px 7px; border-radius:5px; background:" + (sig === "—" ? "transparent" : (dark ? "rgba(255,255,255,.04)" : "#f7f9fa")) + "; border:1px solid " + (sig === "—" ? t.borderSoft : "transparent") + ";",
+        _bitStyle: "flex:none; width:22px; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+        _sigStyle: "flex:none; width:100px; font-size:12px; font-weight:700; color:" + (sig === "—" ? t.textFaint : t.text) + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+        _noteStyle: "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        note: sig === "—" ? "예약" : (SIG_NOTE[sig] || ""),
+      })),
+      pioBitsWrap: "display:flex; flex-direction:column; gap:2px;",
+      pioListWrap: "display:flex; flex-direction:column; gap:5px;",
+      pioNote: "비트 자리·접점 레벨은 「통신」 탭에서 정합니다",
+      pioSegRow: "display:flex; gap:4px;",
+      eqPortsMeta: eqSel ? (eqList.length + "개" + (eqCellMode ? " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열" : "")) : "",
+      cellModeHint: eqSel && cellModeOf(eqSel.id) ? "포트를 단·열로 가리킵니다" : "포트를 하나씩 가리킵니다",
+      onToggleCell: () => {
+        if (!eqSel || isReadonly) return;
+        const id = eqSel.id;
+        this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { cell: !cellModeOf(id) }) }), selPortIds: [] }));
+      },
+      eqNodeName: eqSel ? (equipNodeOf(eqSel.id) ? equipNodeOf(eqSel.id) + " · " + (nodeById[equipNodeOf(eqSel.id)].type === "work" ? "작업" : "정차") : "접점 노드 미지정") : "",
+      eqNodeSelect: "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + (eqSel && !equipNodeOf(eqSel.id) ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:pointer;",
+      eqNodeText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (eqSel && !equipNodeOf(eqSel.id) ? t.error : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      eqNodeMenuOpen: !!s.eqNodeMenu,
+      toggleEqNodeMenu: () => { if (!isReadonly) this.setState(p => ({ eqNodeMenu: !p.eqNodeMenu })); },
+      eqNodeOptions: this.NODES.map(n => {
+        const on = eqSel && equipNodeOf(eqSel.id) === n.id;
+        return {
+          name: n.id,
+          id: n.type === "work" ? "작업" : "정차",
+          _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+          _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; font-variant-numeric:tabular-nums;",
+          _idStyle: "font-size:11px; color:" + t.textFaint + ";",
+          _onClick: () => {
+            if (!eqSel || isReadonly) return;
+            const id = eqSel.id;
+            this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { nodeId: n.id }) }), eqNodeMenu: false }));
+          },
+        };
+      }),
+      eqPortsText: eqSel ? (eqList.length + "개 · " + (eqLevels.length || 1) + "단 × " + eqCols + "열") : "",
+      eqLayoutHint: eqCols > 1 ? "열이 2 이상이면 행렬로 표시됩니다" : "1열이면 이름 목록으로 표시됩니다",
+      eqIsGrid: !!(eqSel && cellModeOf(eqSel.id)),
+      eqNotGrid: !!(eqSel && !cellModeOf(eqSel.id)),
+      filterChips: filterChips,
+      portRows: portRows,
+      portRowsEmpty: eqRows.length === 0,
+      showMatrix: eqCellMode && eqRows.length > 0,
+      showRows: !eqCellMode && eqRows.length > 0,
+      matrixCells: matrixCells,
+      matrixWrap: "display:grid; grid-template-columns:repeat(" + Math.max(1, eqCols) + ", minmax(0,1fr)); gap:3px; padding:2px 0;",
+      matrixLegend: eqCellMode ? "위가 높은 단 · Shift·Ctrl 로 고릅니다" : "",
+      eqTableWrap: "display:flex; flex-direction:column; gap:3px; min-height:96px; max-height:236px; overflow-y:auto; overflow-x:hidden; padding-right:6px; scrollbar-width:thin; scrollbar-gutter:stable;",
+      eqChipRow: "display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:3px;",
+      eqEmptyText: pf === "all" ? "이 설비에 포트가 없습니다 — ＋ 로 추가합니다" : "조건에 맞는 포트가 없습니다 — 「전체」로 돌아갑니다",
+      onResetFilter: () => this.setState({ portFilter: "all" }),
+      eqEmptyStyle: "padding:14px 8px; text-align:center; cursor:pointer; font-size:11.5px; color:" + t.textFaint + "; border:1px dashed " + t.border + "; border-radius:6px;",
+      eqSelText: selPortsList.length ? selPortsList.length + "개 선택" : "선택 없음",
+      eqSelStyle: "margin-right:auto; font-size:11px; font-weight:700; color:" + (selPortsList.length ? t.primary : t.textFaint) + "; white-space:nowrap;",
+      eqAllText: eqAllSelected ? "전체 해제" : "전체 선택",
+      eqAllStyle: "flex:none; font-size:10.5px; font-weight:700; padding:5px 8px; border-radius:5px; cursor:pointer; white-space:nowrap; " + (eqAllSelected
+        ? "background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";"
+        : "background:transparent; color:" + t.primary + "; border:1px solid " + t.border + ";"),
+      onEqSelectAll: () => (eqAllSelected ? this.setState({ selPortIds: [], portAnchorId: null }) : this.setState({ selPortIds: eqRows.map(p => p.id), portAnchorId: eqRows[0] && eqRows[0].id })),
+      eqActionRow: "display:flex; align-items:center; gap:4px;",
+      eqIconBtn: "flex:none; display:flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; opacity:" + (isReadonly ? ".45" : "1") + "; border:1px solid " + t.border + "; color:" + t.textMute + "; background:" + t.paper + ";",
+      eqStepBtn: "flex:none; padding:5px 6px; border-radius:5px; font-size:10.5px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; opacity:" + (isReadonly ? ".45" : "1") + "; border:1px solid " + t.border + "; color:" + t.textMute + "; background:" + t.paper + "; white-space:nowrap;",
+      plusIcon: this.icon("plus", 14),
+      onEqAddPort: () => { if (!isReadonly && eqSel) this.addPort(eqSel.id); },
+      onEqDelPorts: () => { if (!isReadonly) this.removeSelectedPorts(); },
+      onEqAddRow: () => { if (!isReadonly) this.setState(p => ({ gridRowsAdd: p.gridRowsAdd + 1 })); },
+      onEqAddCol: () => { if (!isReadonly) this.setState(p => ({ gridColsAdd: p.gridColsAdd + 1 })); },
+      onEqDelRow: () => { if (!isReadonly) this.setState(p => ({ gridRowsAdd: p.gridRowsAdd - 1, selPortIds: [] })); },
+      onEqDelCol: () => { if (!isReadonly) this.setState(p => ({ gridColsAdd: p.gridColsAdd - 1, selPortIds: [] })); },
+      hasSelPorts: selPortsList.length > 0,
+      focusOne: selPortsList.length === 1,
+      eqHintStyle: "font-size:10px; color:" + t.textFaint + ";",
+      batchWrap: "display:flex; flex-direction:column; gap:9px; padding:11px; border-radius:7px; border:1px solid " + t.border + "; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
+      batchTitle: "font-size:11px; font-weight:700; color:" + t.primary + ";",
+      showEmptyProp: !s.selection,
+      emptyPropBox: "display:flex; flex-direction:column; align-items:center; gap:10px; padding:34px 16px; border:1px dashed " + t.border + "; border-radius:8px; text-align:center;",
+      emptyPropIconWrap: "display:flex; color:" + t.textFaint + ";",
+      layersIcon: this.icon("layers", 24),
+      emptyPropText: "font-size:12.5px; line-height:1.6; color:" + t.textFaint + ";",
+
+      multiSel: multiSel,
+      singleSel: !!selPort && !multiSel,
+      selCountText: selPortsList.length === 1 ? "포트 속성" : "공통 속성만 편집됩니다",
+      portName: multiSel ? "여러 값" : (selPort ? selPort.label : ""),
+      portLevel: multiSel ? (commonOf(p => levelOf(p)) === "__mixed" ? "여러 값" : commonOf(p => levelOf(p)) + "단") : (selPort ? levelOf(selPort) + "단" : ""),
+      portOffsetZ: multiSel ? (commonOf(p => p.oz) === "__mixed" ? "여러 값" : commonOf(p => p.oz) + " mm") : (selPort ? (selPort.oz || 0) + " mm" : ""),
+      portOffsetX: multiSel ? (commonOf(p => p.ox) === "__mixed" ? "여러 값" : (commonOf(p => p.ox) > 0 ? "+" : "") + Number(commonOf(p => p.ox)).toFixed(2) + " m") : (selPort ? (selPort.ox > 0 ? "+" : "") + (selPort.ox || 0).toFixed(2) + " m" : ""),
+      portOffsetY: multiSel ? (commonOf(p => p.oy) === "__mixed" ? "여러 값" : (commonOf(p => p.oy) > 0 ? "+" : "") + Number(commonOf(p => p.oy)).toFixed(2) + " m") : (selPort ? (selPort.oy > 0 ? "+" : "") + (selPort.oy || 0).toFixed(2) + " m" : ""),
+      nodeName: (() => {
+        const nid = multiSel ? commonOf(p => eff(p).nodeId) : (selPort ? eff(selPort).nodeId : null);
+        if (nid === "__mixed") return "여러 값";
+        if (!nid) return selPort || multiSel ? "접점 노드 미지정" : "";
+        return nid + " · " + (nodeById[nid].type === "work" ? "작업" : "정차");
+      })(),
+      nodeMissing: !!selPort && !eff(selPort).nodeId,
+      nodeMenuOpen: s.nodeMenu,
+      toggleNodeMenu: () => { if (!isReadonly) this.setState(p => ({ nodeMenu: !p.nodeMenu, ownerMenu: false, pickMode: false })); },
+      nodeSelect: "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:pointer;",
+      nodeText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (selPort && !eff(selPort).nodeId ? t.error : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      nodeIcon: this.icon("node", 13),
+      nodeOptions: this.NODES.map(n => {
+        const on = selPort && eff(selPort).nodeId === n.id;
+        return {
+          name: n.id,
+          id: n.type === "work" ? "작업" : "정차",
+          _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+          _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + ";",
+          _idStyle: "font-size:11px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+          _onClick: () => applyToSelection({ nodeId: n.id }),
+        };
+      }),
+      portKindLabel: selPort ? ({ dock: "도킹", charge: "충전", pick: "픽", grid: "격자 셀" })[selPort.kind] : "",
+
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldRow: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
+      fieldLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
+      fieldBox: "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; border:1px dashed " + t.border + "; border-radius:5px; background:" + t.headBg + "; font-size:12.5px; font-weight:600; color:" + t.textFaint + "; text-align:right; cursor:not-allowed;",
+      fieldBoxLive: "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-size:12.5px; font-weight:600; color:" + t.text + "; text-align:right;",
+      boxStyle: (multiSel || isReadonly) ? "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; border:1px dashed " + (dark ? "#3a3a3a" : "#d2d8dd") + "; border-radius:5px; background:" + (dark ? "rgba(255,255,255,.04)" : "#eef1f3") + "; font-size:12.5px; font-weight:600; color:" + t.textFaint + "; text-align:right; cursor:not-allowed;" : "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + t.paper + "; font-size:12.5px; font-weight:600; color:" + t.text + "; text-align:right;",
+      labelStyleDim: "font-size:11.5px; font-weight:600; white-space:nowrap; color:" + (multiSel ? t.textFaint : t.textMute) + ";",
+      fieldHint: "font-size:11px; color:" + t.textFaint + ";",
+      fieldWarn: "font-size:11px; font-weight:600; color:" + t.error + "; line-height:1.5;",
+      readoutValue: "font-size:13px; font-weight:600; color:" + t.text + "; text-align:right;",
+      propRowReadout: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border-radius:6px; background:" + t.headBg + ";",
+
+      dirSeg: "display:flex; gap:2px; padding:2px; border-radius:6px; background:" + (dark ? "#262626" : "#eef0f2") + "; opacity:" + (isReadonly ? ".55" : "1") + ";",
+      dirOptions: ["in", "out", "both"].map(k => {
+        const cur = multiSel ? commonOf(p => eff(p).dir || "both") : (selPort ? (eff(selPort).dir || "both") : "both");
+        const on = cur === k;
+        return {
+          label: DIR_LABEL[k],
+          _icon: this.icon(DIR_ICON[k], 12),
+          _style: "flex:1; display:flex; align-items:center; justify-content:center; gap:4px; padding:6px 4px; font-size:11.5px; font-weight:700; border-radius:4px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+          _iconStyle: "display:flex;",
+          _onClick: () => applyToSelection({ dir: k }),
+        };
+      }),
+      dirIsDefault: !multiSel && !!selPort && !eff(selPort).dir,
+      dirMixed: multiSel && commonOf(p => eff(p).dir || "both") === "__mixed",
+
+      ownerLocked: gridInSel,
+      ownerRow: "display:flex; gap:6px;",
+      ownerSelect: gridInSel
+        ? "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px dashed " + (dark ? "#3a3a3a" : "#d2d8dd") + "; border-radius:5px; background:" + (dark ? "rgba(255,255,255,.04)" : "#eef1f3") + "; cursor:not-allowed;"
+        : "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + (selPort && !eff(selPort).equipId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:pointer;",
+      ownerIconStyle: "display:flex; color:" + t.textFaint + "; flex:none;",
+      ownerText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (selPort && !eff(selPort).equipId ? t.error : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      ownerName: multiSel
+        ? (commonOf(p => eff(p).equipId) === "__mixed" ? "여러 값" : (commonOf(p => eff(p).equipId) ? equipById[commonOf(p => eff(p).equipId)].name : "설비 미지정"))
+        : (selPort ? (eff(selPort).equipId ? equipById[eff(selPort).equipId].name : "설비 미지정") : ""),
+      ownerMissing: !!selPort && !eff(selPort).equipId,
+      toggleOwnerMenu: () => { if (!isReadonly && !gridInSel) this.setState(p => ({ ownerMenu: !p.ownerMenu, pickMode: false })); },
+      ownerMenuOpen: s.ownerMenu,
+      ownerMenu: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden; background:" + t.paper + ";",
+      equipOptions: ALL_EQUIPS.map(e => {
+        const on = selPort && eff(selPort).equipId === e.id;
+        return {
+          name: e.name,
+          count: ALL_PORTS.filter(pt => eff(pt).equipId === e.id).length + "개 포트",
+          _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+          _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + ";",
+          _countStyle: "font-size:11px; color:" + t.textFaint + ";",
+          _onClick: () => assignOwner(e.id),
+        };
+      }),
+      pickBtn: "display:flex; align-items:center; gap:5px; padding:7px 9px; border-radius:5px; opacity:" + (gridInSel ? ".45" : "1") + "; cursor:" + (isReadonly || gridInSel ? "not-allowed" : "pointer") + "; white-space:nowrap; font-size:11.5px; font-weight:700; border:1px solid " + (s.pickMode ? t.primary : t.border) + "; background:" + (s.pickMode ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.07)") : t.paper) + "; color:" + (s.pickMode ? t.primary : t.textMute) + ";",
+      pickIcon: this.icon("coordinate", 12),
+      pickMode: s.pickMode,
+      togglePick: () => { if (!isReadonly && !gridInSel) this.setState(p => ({ pickMode: !p.pickMode, ownerMenu: false })); },
+
+      propInput: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
+      propSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
+      selZoneName: selZone ? selZone.name : "",
+      selZoneTaxonomy: selZone ? selZone.key : "work",
+      selZoneArea: selZone ? selZone.area : "",
+      selZoneVertexCount: selZone ? selZone.vcount : "",
+      deleteZoneBtn: "display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; border-radius:6px; border:1px solid " + (isReadonly ? t.border : t.error) + "; background:transparent; color:" + (isReadonly ? t.textFaint : t.error) + "; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; margin-top:2px;",
+      trashIcon: this.icon("trash", 14),
+
+      trafficCard: "display:flex; flex-direction:column; gap:6px; padding:16px; border:1px solid " + (dark ? "rgba(38,166,154,.4)" : "rgba(0,137,123,.35)") + "; border-left:3px solid " + t.secondary + "; border-radius:8px; background:" + (dark ? "rgba(38,166,154,.06)" : "rgba(0,137,123,.03)") + ";",
+      trafficEyebrow: "font-size:11.5px; font-weight:600; color:" + t.secondary + "; text-transform:uppercase; letter-spacing:.03em;",
+      trafficTitle: "font-size:15px; font-weight:600; color:" + t.text + "; display:flex; align-items:center; gap:9px;",
+      trafficSub: "font-size:12.5px; line-height:1.6; color:" + t.textMute + ";",
+      ruleTag: chip(t.chipBg, t.chipText),
+      policyPendingCard: "display:flex; flex-direction:column; gap:5px; padding:16px; border:1px dashed " + t.border + "; border-radius:9px; background:transparent;",
+      policyPendingEyebrow: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.03em;",
+      policyPendingTitle: "font-size:13px; font-weight:600; color:" + t.textFaint + ";",
+
+      // 상태바
+      statusBar: "flex:none; display:flex; align-items:center; gap:10px; height:30px; padding:0 16px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; font-size:11.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      statusItem: "white-space:nowrap;",
+      statusDivider: "color:" + t.textFaint + ";",
+      selectionSummary: selectionSummary,
+      overlayCountText: "",
+
+      // 다이얼로그
+      showDialog: s.showDialog,
+      dialogBackdrop: "position:absolute; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; z-index:20;",
+      dialogBox: "width:460px; max-height:480px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35);",
+      dialogHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px 18px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + "; flex:none;",
+      dialogTitle: "font-size:14.5px; font-weight:700; color:" + t.text + ";",
+      dialogCloseBtn: "display:flex; align-items:center; justify-content:center; width:22px; height:22px; color:" + t.textMute + "; cursor:pointer; flex:none;",
+      closeIcon: this.icon("x", 15),
+      equipIcon: this.icon("equipment", 13),
+      dialogBody: "flex:1; overflow-y:auto; padding:16px 18px; display:flex; flex-direction:column; gap:6px;",
+      dialogSectionRow: "display:flex; align-items:center; gap:7px; margin-bottom:6px;",
+      dialogSectionRow2: "display:flex; align-items:center; gap:7px; margin:16px 0 6px;",
+      dialogIconErr: "display:flex; color:" + t.error + ";",
+      dialogIconWarn: "display:flex; color:" + t.warn + ";",
+      dialogSectionTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
+      dialogItemRow: "font-size:12.5px; color:" + t.textMute + "; padding:8px 10px; border:1px solid " + t.borderSoft + "; border-radius:6px; margin-bottom:6px; line-height:1.5;",
+      conflictLinks: this.LINKS.filter(l => s.conflictLinkIds.indexOf(l.id) !== -1).map(l => ({ desc: "링크 " + l.id + " (" + l.from + " → " + l.to + ") · 새 배경 " + this.LATEST_VERSION + "의 벽과 경로가 교차합니다." })),
+      unreachableNodes: this.NODES.filter(n => s.unreachableNodeIds.indexOf(n.id) !== -1).map(n => ({ desc: "노드 " + n.id + " · 새 배경에서 접근 경로를 찾을 수 없습니다." })),
+      prevVersion: s.prevVersion,
+      dialogFooter: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 18px; border-top:1px solid " + t.border + "; flex:none;",
+      dialogSecondaryBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:9px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dialogPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:6px; padding:9px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      onRevertPin: () => this.setState({ pinnedVersion: s.prevVersion, pinnedHash: "7b3e…9d10", showDialog: false, conflictLinkIds: [], unreachableNodeIds: [] }),
+      closeDialog: () => this.setState({ showDialog: false }),
+    };
+  }
+}
+
+</script>
+</body>
+</html>
