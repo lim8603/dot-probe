@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S1 Done (#182) → S2 착수 대기** |
+| 상태 | **S1·S2 Done (#182) → S3 착수 대기** |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet 계약 무변경 검증) |
 | Intent | INT-004 · INT-005 |
@@ -104,3 +104,26 @@ e2e `layout-editor.spec.ts`(개체 고르기 흐름·빈 목록 안내)·`order-
 
 - 로봇 초기 위치(`robot_instances.seed_pose`)가 글로벌 개체에 있는 문제 → 배치 성격, 별도 안건(project_state 이월 표).
 - `equipments.equipment_type` 문자열 컬럼 제거 시점(S2 말 판단).
+
+### S2 — Done (#182, 2026-09-03)
+
+- **착수 실사**: Fleet 은 `WORLD_IR_PATH` 파일 IR 만 읽는다 — 오버레이 → Fleet 서버 경로가 없으므로 "IR 조인 지점"은 존재하지 않고
+  **Fleet 무변경은 자동 성립**. 오버레이 소비자는 클라 둘(편집기·오더 다이얼로그) → 조인 자리 = **오버레이 GET 응답(서버)**.
+- **모델**: `probe_world::Equipment.equipment_id: Option<String>`(직렬화 생략 기본). 오버레이 계약 = `{ id, equipment_id, pose, … }` 참조 배치
+  또는 옛 오버레이(종류 문자열). 검증(`overlays.rs`): `equipment_id` 는 UUID·오버레이 내 유일, 없으면 `equipment_type` 필수(승격 게이트 동일).
+- **서버**: PUT = 참조 개체 존재 확인(422) + 파생 키 6종 벗김(저장 = 참조만) · GET/PUT 응답 = `equipment_rows` 조인으로 `label`·
+  `equipment_type`·`properties`·`type_name`·`manufacturer_id`·`type_is_system` 채움. **0040** = `overlays.data` GIN 인덱스 +
+  `equipment_rows.placements`(JSONB 배열 `{solution_id, solution_name, map_id, lifecycle}`) · `DELETE /equipments/{id}` 배치 있으면 409.
+  MIGRATION_COUNT 40. openapi/클라 재생성.
+- **클라**: `overlayTypes`(equipment_id·파생 3필드, parse 규칙 = 참조 또는 종류, serialize 가 참조 배치의 파생값 벗김) ·
+  `LayoutEditorView` = 설비 도구 → **개체 고르기 패널**(맵 클릭 = 놓을 위치 → 행 클릭 = 배치, 미배치 먼저·타 솔루션 배치 배지·
+  이 도면에 있음 비활성·「＋ 기준정보에서 등록」 링크) · 참조 배치 카드 = 개체 정보 읽기 전용 + 「기준정보에서 열기」 + 회전·위치 ·
+  옛 배치는 이행기 편집 유지 · `chooseTool` 한 곳(고르기 진입 시 선택 해제·이탈 시 위치 해제) · 로케일 3종 `layoutEditor.picker.*`.
+- **시드·테스트**: e2e 시드 = 충전기 개체 3(A·B·C) + 오버레이 배치가 개체를 가리킴(IR 순서) · `layout-editor.spec` 설비 흐름 재작성
+  (위치 전 비활성 → 클릭 → 배치 → 읽기 전용 카드 → 저장 → `equipment_id`·채워진 이름/종류 → 놓인 개체 409 → 걷어내면 204) ·
+  서버 `overlays.rs` 신규 1(존재/저장 벗김/채움/placements/409/204) + 422 케이스 3 · vitest `overlayTypes` 2.
+- **검증**: solution lib 113·overlays 8·equipment_types 3·list_contract 4·world_packs 4 · probe-world 그린 · clippy `-D warnings` 0 ·
+  fmt 0 · tsc 0 · eslint 0(`set-state-in-effect` 1건 → `chooseTool` 로 해소) · vitest layout 25 · **e2e 실 서버+브라우저 50**
+  (layout-editor 11·equipments·master-layout·order-dialog·fleet-monitor). 개발 DB 0040 실적용.
+- 결정 한 줄: 파생 `properties` = 개체 속성(공유 제원은 타입 — 소비자 도래 시 실어 나름). 옛 오버레이(라이브 데모 솔루션)는 그대로
+  유효 — 라이브는 불변이라 복제 후 편집기에서 참조 배치로 바꾸는 것이 이행 경로.
