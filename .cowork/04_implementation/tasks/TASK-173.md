@@ -1,0 +1,105 @@
+# TASK-173 — 설비 세 층 (타입 · 개체 · 배치) 정합
+
+| 항목 | 값 |
+|---|---|
+| 상태 | **Planned (#182 승인) — S1 착수 대기** |
+| 담당 | Forge + Lux |
+| Milestone | MS-007 (Solution Client) · MS-005 (Fleet 계약 무변경 검증) |
+| Intent | INT-004 · INT-005 |
+| 선행 | 없음 (ADR-062 Accepted #182) |
+| 후행 | ADR-060 Slice 2(포트 소유 — `Port.equip_id` = 배치 id) → ADR-061 통신(배치에 산다) |
+| ADR | [ADR-062](../../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md) · 설계 노트 [design_decisions_equipment_identity.md](../../03_design_artifacts/design_decisions_equipment_identity.md) |
+
+---
+
+## 배경
+
+설비 한 대가 두 신원을 갖는다 — 기준정보 `equipments`(개체)와 오버레이 `equipments`(편집기가 `crypto.randomUUID()`
+로 발급)가 서로를 가리키지 않는다. 레퍼런스(타입) 층은 `equipment_types.rs` 코드 상수 7종으로만 있어 같은 모델
+12대가 제조사·전원·치수를 12번 든다. ADR-060 S2·ADR-061 이 가리킬 "설비"가 미정이라 둘 다 막혀 있었다.
+
+## 확정된 축 (ADR-062, Master #182)
+
+- 세 층 ① 타입(글로벌·AppShell 만 생성) → ② 개체(글로벌·AppShell+편집기 생성) → ③ 배치(솔루션·편집기만).
+- 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 편집기는 개체 속성을 고치지 못한다(읽기 전용).
+- 코드 상수 7종 → 시스템 제공 범용 타입 시드 행. 벤더 확정 = `type_id` 교체.
+- 솔루션 배정 단계 없음(배치 = 배정). Fleet 계약 무변경 목표(IR 조립 시 조인).
+
+## 순서·범위 결정
+
+**S1(타입 층) → S2(오버레이→개체 참조) → S3(설치 위치) 순차, 각 슬라이스는 완결 단위.**
+S1 을 먼저 하는 이유: S2 의 편집기 "새로 만들기" 흐름은 고를 타입(범용 시드)이 있어야 성립한다. S2 를 먼저 하면
+편집기가 문자열 타입으로 개체를 만들고 S1 에서 다시 이관해야 해 같은 자리를 두 번 만진다. S1 은 오버레이를 안
+건드려 편집기 위험이 없다.
+
+---
+
+## S1 — 타입(레퍼런스) 층 신설 · 개체가 타입을 가리킨다
+
+**서버 (`servers/solution`)**
+- 마이그레이션 `0039_equipment_types.sql`: `equipment_types(id, name UNIQUE, kind VARCHAR(30), manufacturer_id FK organizations,
+  spec JSONB, properties_schema JSONB, is_system BOOL, created_at, updated_at)` · 범용 시드 7행(`is_system=true`, kind = 현
+  상수 7종, `properties_schema` = 현 `equipment_types.rs` 스키마) · `equipments.type_id UUID FK` 신설 → 백필(`manufacturer_id`
+  NULL = 종류의 범용 시드 / 있으면 (kind, manufacturer) 타입 자동 생성 후 연결) → `NOT NULL` · `equipments.manufacturer_id`
+  제거(타입으로 이동) · `equipments.equipment_type` 는 이행기 유지(뷰·필터 호환) 후 S2 말에 제거 여부 판단.
+- `entities/equipment_types.rs`: 정적 목록 → DB CRUD(`GET/POST /equipment-types`, `GET/PUT/DELETE /{id}`, 시스템 행
+  삭제 409, 개체가 쓰는 타입 삭제 409). 응답에 `equipment_type`(=kind)·`schema` 유지해 클라 `useEquipmentTypes` 호환.
+- `entities/equipments.rs`: `type_id` 필수, `manufacturer_id` 제거, 모듈 doc(#146 "모델 층을 두지 않는다") → ADR-062 로 개정.
+  `sw_instance_rows` 뷰 재빌드(`equipment_name` 유지). authz: 타입 쓰기 = Administrator+.
+- openapi 재생성(`> openapi.json` 리다이렉트 필수) · 클라 `generated.ts` 재생성.
+
+**클라 (`client/src/features/master/EquipmentsView.tsx`)**
+- 단일 목록 → **2단 마스터-디테일**(시안 `EquipMasterDetail`): 좌 타입(이름·종류·인스턴스 수·제조사·전원·치수·통신 규격,
+  범용 행 표식) / 우 개체(이름·자산번호·조직·상태·**설치 위치 = S3 에서 채움**). 개체 폼: 타입 선택(제원 상속 표시) +
+  개체 속성(타입 `properties_schema` 동적 폼). 로케일 ko/en/zh.
+
+**검증** — solution 통합(`list_contract`·`authz_sweep`·`sw_instances` 갱신 + equipment_types CRUD 신규) · `equipment_types.rs`
+7종 고정 테스트 → 시드 테스트 · vitest · e2e `equipments.spec.ts` 2단 흐름 · **실 바이너리 왕복**(시드 7행·타입 생성·개체 연결·
+시스템 행 삭제 409).
+
+## S2 — 오버레이 설비가 개체를 가리킨다 (③→②)
+
+**모델 (`core/probe-world/src/entity.rs`)** — `Equipment { id(배치 id), equipment_id: Option<String>(이행기) , pose, label?/
+equipment_type?/properties?(이행기 Optional) }`. `equipment_type` 모듈 상수 4종(lowercase) 은 IR 조인 결과가 채우는 값으로만
+남기고 저작 경로에서 제거. 라운드트립 테스트.
+
+**검증 (`servers/solution/src/entities/overlays.rs`)** — 배치 id 고유 · `equipment_id` 존재 확인(DB 조회 — 순수 `validate()` 밖
+핸들러 층) · 같은 오버레이 내 개체 중복 배치 422 · 승격 게이트 동일 규칙.
+
+**IR 조립 지점(착수 실사)** — Fleet 은 월드 IR 만 읽는다. 오버레이 → `semantic.equipments` 로 나가는 자리에서 ②·① 를 조인해
+`id(=배치 id 또는 개체 id, 실사 후 확정)`·`label`·`equipment_type(=kind)`·`pose`·`properties` 를 채운다 → **Fleet 무변경.**
+`serve.rs` 충전기 식별·`ChargerLive.charger_id`·클라 `FleetView.equipmentStates` 키가 그대로 도는지 실 스택으로 확인.
+
+**편집기 (`client/src/features/layout/`)** — `handlePlace` 설비 분기 → **개체 선택 패널**(미배치 우선 · 다른 솔루션 배치됨 표시 ·
+「새로 만들기」= 타입 선택+이름 → `POST /equipments` → 배치). 설비 속성 패널: 개체 정보 읽기 전용(이름·타입·제조사·AppShell 링크)
++ 배치 속성(회전·접점 노드). 라벨·타입·속성 편집 칸 제거. `overlayTypes.ts` parse/serialize · `editorCommands` · `LayoutCanvas`
+표시명 = 개체 이름.
+
+**참조 보호** — `DELETE /equipments/{id}` 가 어느 오버레이(버전 포함)에서든 참조되면 409. 솔루션 복사 = 배치 복사·개체 공유.
+
+**시드·픽스처** — `client/e2e/seed.setup.ts`(두 신원 → 개체 생성 후 그 id 로 배치) · `deploy/examples/demo-world.ir.json`(IR 은
+조인 결과 모양이라 유지) · `world_packs`·`e2e.rs` 픽스처.
+
+**검증** — probe-world 라운드트립 · overlays 통합(존재·중복) · fleet `demo_world.rs` 그린 · vitest(`overlayTypes`·`editorCommands`) ·
+e2e `layout-editor.spec.ts`(선택·신설 두 흐름)·`order-dialog.spec.ts`(지점 라벨 = 개체 이름) · **실 스택 브라우저 관통**
+(편집기 신설→AppShell 에 개체 등장→충전기 Fleet 인식).
+
+## S3 — 설치 위치 · 미배치
+
+- 서버: `GET /equipments` 응답에 `placements: [{solution_id, solution_name, map_id}]`(오버레이 JSONB 역조회, 라이브 버전 기준)
+  또는 별도 `GET /equipments/{id}/placements`. 필터 `unplaced=true`.
+- 클라: 개체 표 「설치 위치」 칼럼(솔루션·맵 / 「미배치」) · 「미배치」 필터 · 타입 교체 액션(범용→실모델).
+- 검증: 통합 1 · vitest · e2e 1.
+
+## 시안 (디자인 창구 요청 = `design/design-context.md` §🎨 설비 세 층)
+
+- `EquipMasterDetail.dc.html`: 2단 유지 · 좌측 범용(시스템) 행 표식 · 우측 「설치 위치」= 솔루션·맵 또는 「미배치」 · 타입 교체 액션.
+- `LayoutEditor.dc.html`: 설비 배치 시 **개체 고르기 / 새로 만들기** 패널 · 설비 카드 상단 읽기 전용 개체 정보 + AppShell 링크 ·
+  이름·타입·속성 편집 칸 제거.
+- `SolutionAssign.dc.html`: 변경 없음(설비 배정 단계 없음) 확인.
+- 열린 질문: 타입 표의 「통신」(RS-485·Wi-Fi) 은 인터페이스 규격이고 ADR-061 매체(RF/IR)·프로파일과 다른 칸인지.
+
+## 이월(이 TASK 밖)
+
+- 로봇 초기 위치(`robot_instances.seed_pose`)가 글로벌 개체에 있는 문제 → 배치 성격, 별도 안건(project_state 이월 표).
+- `equipments.equipment_type` 문자열 컬럼 제거 시점(S2 말 판단).

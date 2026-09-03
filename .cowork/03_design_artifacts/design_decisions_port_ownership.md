@@ -1,8 +1,8 @@
 # 설계 노트 — 포트 소유 (ADR-060 Slice 2)
 
-> **역할**: Instance (설계 결정 노트) · **상태**: **Blocked (#181)** — D1·D2 는 Master 승인을 받았으나
-> (D1 = 설비 한정 · D2 = 선택 + 검증 규칙), **`equip_id` 가 가리킬 설비의 신원 자체가 미결**이다.
-> 선행 = [design_decisions_equipment_identity.md](design_decisions_equipment_identity.md).
+> **역할**: Instance (설계 결정 노트) · **상태**: **선행 해소 (#182) — TASK-173 S2 뒤 착수.** D1·D2 승인 완료
+> (D1 = 설비 한정 · D2 = 선택 + 검증 규칙). `equip_id` 가 가리킬 신원 = **같은 오버레이의 설비 배치 id**(ADR-062 결정 3 ·
+> 개체는 배치의 `equipment_id` 를 통해 도달). 선행 = [ADR-062](adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md).
 > **상위**: [ADR-060](adrs/ADR-060_Task_Target_Is_A_Structured_Binding.md) Slice 2 ·
 > [ADR-061](adrs/ADR-061_Direct_Communication_Profile_Model.md) 의 전제
 
