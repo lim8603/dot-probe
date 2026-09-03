@@ -210,6 +210,7 @@ mod tests {
     fn equipment_serde_roundtrip() {
         let eq = Equipment {
             id: "charger-1".into(),
+            equipment_id: None,
             label: None,
             equipment_type: "charger".into(),
             pose: Pose::new(10.0, 20.0, 1.57),
