@@ -743,7 +743,7 @@ Stopped → Running(*)          (재시작 가능)
 | 타입 | 이름 | 설명 |
 |------|------|------|
 | Value Object | `EquipmentId` | UUID |
-| Value Object | `EquipmentType` | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation |
+| Value Object | `EquipmentKind` (구 `EquipmentType`) | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation — **종류**. ADR-062(#182)부터 레퍼런스는 `EquipmentType` 애그리거트(`equipment_types` 행 = 종류 + 제조사 + 공유 spec, 종류마다 범용 시스템 행 시드) → 개체 `Equipment.type_id` |
 | Value Object | `EquipmentProperties` | 타입별 속성 (JSON 유연 스키마) |
 
 **불변식:**

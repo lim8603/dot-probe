@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 Done (#174)**(슬라이스 A·B·C·F1·F2 — 브로커 토픽 ACL 은 결정된 보류 RSK-015). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
-| 활성 Task | **▶ TASK-173 설비 세 층 정합 (#182 Planned — ADR-062 Accepted)** — **원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 · Master 정련 "편집기에서도 하지 말자"). 오버레이는 `equipment_id` 참조만 · 코드 상수 7종 → 범용 시드 · 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용 · Fleet 무변경(IR 조인). **순서 = S1 타입 층 → S2 오버레이 참조 → S3 설치 위치.** 시안 요청 = design-context §🎨 설비 세 층(디자인 회신 대기). ADR-060 Slice 2 = **선행 해소**(`Port.equip_id` = 배치 id, S2 뒤 착수) → 그다음 **ADR-061 통신**. 〔대기〕 **레이아웃 편집기 개편 특별세션**(#179) · **TASK-060**(B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** Blocked(ADR-035 재논의 선행, Master #176). |
+| 활성 Task | **▶ TASK-173 설비 세 층 정합 (#182 — ADR-062 Accepted · S1 타입 층 Done · 다음 = S2 오버레이→개체 참조)** — **원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 · Master 정련 "편집기에서도 하지 말자"). 오버레이는 `equipment_id` 참조만 · 코드 상수 7종 → 범용 시드 · 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용 · Fleet 무변경(IR 조인). **순서 = S1 타입 층 → S2 오버레이 참조 → S3 설치 위치.** 시안 요청 = design-context §🎨 설비 세 층(디자인 회신 대기). ADR-060 Slice 2 = **선행 해소**(`Port.equip_id` = 배치 id, S2 뒤 착수) → 그다음 **ADR-061 통신**. 〔대기〕 **레이아웃 편집기 개편 특별세션**(#179) · **TASK-060**(B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** Blocked(ADR-035 재논의 선행, Master #176). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -81,6 +81,9 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#182 (2026-09-03) — 설비 세 층 확정(ADR-062) + TASK-173 S1 타입 층 완주.** 브리핑→Master 논의 재개(질문 4→회신)→입구 비교 (A)~(D)→"AppShell 레퍼런스+인스턴스 / 편집기 인스턴스만?"→**"편집기에서도 하지 말자 · 원칙으로"**→"이대로 확정·수정계획"→"바로 착수"→S1.
+  **결정**: ① 타입(레퍼런스·글로벌) → ② 개체(글로벌) → ③ 배치(솔루션). **기준정보(타입·개체)는 AppShell 만, 편집기는 배치만.** 오버레이 `equipment_id` 참조만 · 코드 상수 7 → 범용 시드 · 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용(형상관리 경계 = 오버레이+월드팩) · Fleet 무변경(IR 조인) · 로봇 대상 아님(B56 이월). #146 "모델 층 없음"은 트리거(같은 사양 반복) 발동으로 대체.
+  **S1 Done**: 0039(타입 테이블·시드 7·`type_id`·제조사 이동·뷰 2) · `/equipment-kinds`·`/equipment-types` CRUD · AppShell 2단 + 개체 패널 · 로케일 · 테스트. 검증 lib 113·통합 그린·clippy/fmt 0·tsc/eslint 0·vitest 245·e2e 실 스택 29. 시안 요청 = design-context §🎨 설비 세 층(회신 대기 — S2 편집기 패널은 회신 전이면 tracer). 결함 교정: e2e 이름 셀 배지가 접근성 이름을 깨뜨림(배지 별도 칼럼) · 토스트 겹침.
   **Security green**: h2 0.4.19·js-yaml·nanoid 실수정 + rustls-webpki 4건 판정(rumqtt 전이 고정·`vulnerability_management.md` §4.1) · security.yml 야간 스케줄 제거(수동 게이트).
   **CI 백로그 청산**: 리셋 확인(56s 실행 vs 3s 즉사)→미푸시 52 푸시→ci.yml 풀런 반복(자동취소 감시)으로 **#166~#179 크로스OS 그린**(fmt 2·clippy pedantic 3·agent `safe_entry_path` `C:\` 전OS 거부[보안·크로스OS]·ubuntu 디스크 확보 = 4건). run 33644856208 completed/success. **미푸시 0.**
 - **#179 (2026-08-30) — ADR-060(구조화 바인딩) + Slice 1 포트 방향 + 편집기 실사.** 브리핑→"TASK-060 시작"→자리 라벨/타입(D1 (A)→(B))→실사가 자리=포트로 재규정→현장지식(포트=설비 상호작용·셀=포트·방향·소유)→"이미 그렇다는 근거 아님" 교정→"동의 그 방향으로"→Slice 1→서버 기동→"버그부터"→"관제 왜 죽었나"→"복사 확인"→"마무리".
@@ -217,7 +220,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 세션 = TASK-173 S1 착수 (타입 층 신설) — #182 에서 ADR-062 확정·계획 승인.**
+**▶ 다음 세션 = TASK-173 S2 착수 (오버레이 설비 → 개체 참조) — #182 에서 ADR-062 확정 + S1 타입 층 완주.**
+〔✅ S1 Done #182〕 0039 `equipment_types`(범용 시스템 시드 7·제조사 이동)·`equipments.type_id`·뷰 2 · `/equipment-kinds`(구 정적 목록)·
+`/equipment-types` CRUD(시스템 행·사용 중 타입 409) · AppShell 설비 2단(타입 → 개체 패널) · 로케일 3종 · 테스트(서버 신규 3·e2e 재작성) ·
+검증 = solution lib 113·통합 그린·clippy/fmt 0·tsc/eslint 0·vitest 245·**e2e 실 서버+브라우저 29**. 상세 = [TASK-173 §진행 기록](../04_implementation/tasks/TASK-173.md).
+**S2 착수 실사 항목**: IR 조립 지점(오버레이 → `semantic.equipments`, Fleet 무변경 조인) · probe-world `Equipment.equipment_id` 이행기 모양 ·
+편집기 개체 고르기 패널(시안 회신 전이면 최소 셀렉트로 tracer) · e2e 시드가 두 신원을 쓰는 자리(`seed.setup.ts` L166·L190).
 결정([ADR-062](../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md)): 설비 = **① 타입 → ② 개체 →
 ③ 배치. 원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 — Master 정련 "여러 조건
 고민 말고 원칙으로"). 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 코드 상수 7종 → 시스템 범용

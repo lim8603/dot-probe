@@ -228,14 +228,36 @@ BC: Solution (INT-001)
 
 ---
 
-### 2.6 `equipments`
+### 2.6 `equipment_types` · `equipments` (ADR-062, 0039)
+
+설비는 **종류(kind, 코드 카탈로그 `equipment_kinds.rs`) → 타입(레퍼런스, 이 표) → 개체(설치 유닛) → 배치(솔루션
+오버레이, TASK-173 S2)** 네 층으로 읽는다. 종류마다 **범용 시스템 타입 행**(이름 = kind, `is_system`)이 시드되어 제조사가
+미정인 설비를 먼저 등록할 수 있다. 읽기는 뷰 `equipment_type_rows`(+`instance_count`) · `equipment_rows`(+`type_name` ·
+`equipment_type`=종류 · `manufacturer_id` · `type_is_system`)로 한다.
+
+**`equipment_types`** — 레퍼런스(글로벌)
 
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
-| id | UUID | PK | 설비 ID |
-| name | VARCHAR(200) | NOT NULL | 설비명 |
-| equipment_type | VARCHAR(30) | NOT NULL | Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation |
-| properties | JSONB | NOT NULL, DEFAULT '{}' | 타입별 속성 (유연 스키마) |
+| id | UUID | PK | 타입 ID |
+| name | VARCHAR(200) | NOT NULL, UNIQUE | 벤더 모델명 (시스템 행 = kind 이름) |
+| kind | VARCHAR(30) | NOT NULL | 종류 — Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation (자유 문자열 허용 = escape hatch) |
+| manufacturer_id | UUID | FK organizations, RESTRICT | 제조사 = 조직의 다른 역할 (ADR-030 Amd.1 — 0033 의 개체 컬럼에서 이동) |
+| spec | JSONB | NOT NULL, DEFAULT '{}' | 공유 제원 — 종류의 JSON Schema(`GET /equipment-kinds`)가 모양을 정한다 |
+| is_system | BOOLEAN | NOT NULL, DEFAULT false | 시드 범용 행 — 삭제 불가·종류 변경 불가 |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+**`equipments`** — 개체(글로벌 · AppShell 에서만 생성)
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 설비 개체 ID |
+| name | VARCHAR(200) | NOT NULL | 개체명 (현장 이름·자산번호) |
+| type_id | UUID | NOT NULL, FK equipment_types, RESTRICT | 타입 — 개체가 있는 타입은 삭제 불가 |
+| properties | JSONB | NOT NULL, DEFAULT '{}' | 이 한 대의 속성 (공유 제원은 타입 `spec`) |
+| capabilities | JSONB | NOT NULL, DEFAULT '[]' | 선언 능력 (ADR-038 · 0027) |
+| organization_id | UUID | FK organizations, RESTRICT | 소유 조직 (ADR-030 · 0026) |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 

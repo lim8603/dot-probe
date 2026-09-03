@@ -167,7 +167,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 사용자 | 솔루션 | `/users` | 역할 4종 · 논리삭제 · admin-only 쓰기(TASK-136 완비) |
 | 배경 | 솔루션 | `/maps`(⚪ 신규 — 구 Layout 대체) | 버전 계열(불변+해시) · "이 배경을 핀한 솔루션" · "업데이트 가능" 칩 · 임포트. **미리보기 = 배경만**(오버레이 렌더 금지, #086 §11) |
 | 로봇 | 솔루션 | `/robot-models` + `/robot-instances` | Pattern B. 인스턴스: 시리얼·**초기 위치(시드 지정/미지정)**·"운영" 딥링크(#086 §11) |
-| 설비 | 솔루션 | `/equipments` | `properties` JSON → 동적 폼 |
+| 설비 | 솔루션 | `/equipment-types` + `/equipments` (+ `/equipment-kinds` 카탈로그) | Pattern B (ADR-062 #182). 타입 = 레퍼런스(종류·제조사·공유 `spec` = 종류 스키마 동적 폼 · 범용 시스템 시드 7) · 개체 = `type_id` 결속(소유 조직·능력·개체 속성). 배치는 레이아웃 편집기(TASK-173 S2) |
 | 운반물 | 솔루션 | `/payloads` + `/payloads/:id/instances` | Pattern B. 인스턴스: 시리얼·등록일·"운영" 딥링크(계보/현재 구역 없음) |
 | 작업지시서 | 솔루션 | `/work-instructions`(⛔ 핸들러 미구현) | TASK-137. 버전·승인 계보 |
 | 작업양식 | 솔루션 | `/job-templates`(⚪ 신규) | ADR-021 신규 애그리거트. 버전 계보 |

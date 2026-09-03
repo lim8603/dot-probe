@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#182 승인) — S1 착수 대기** |
+| 상태 | **S1 Done (#182) → S2 착수 대기** |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet 계약 무변경 검증) |
 | Intent | INT-004 · INT-005 |
