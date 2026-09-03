@@ -18,8 +18,8 @@
 | 협업 실행 모드 | **solo** (Master 1인이 Forge/Lux/Sage 좌석 겸임 — 좌석 정의 유지, 역할별 부기 생략. F-06) |
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
-| 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 In Progress**(슬라이스 A·B Done #164 — 여러 이월의 게이트). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
-| 활성 Task | **#171 = 리스크 청산 (Master 지시)** — **RSK-011** 로봇 건강 신호 3분산의 비일관 읽기(`ControlThread` 가 grade 와 envelope 를 따로 읽고 `SafetyThread` 는 세 번 나눠 발행) · **RSK-014 ③** clippy `unwrap_used`/`expect_used` 게이트(프로덕션 경로 실측 **92건** = expect 78 · unwrap 14 · TASK-140). 〔대기 중인 다른 활성 Task〕 **TASK-067**(실 3서버 스택 — 실 활성 알람 데이터·TASK-066 DB 왕복·TASK-064 3서버 왕복이 전부 이 게이트) · **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-169** 운반물 보유 잠금(설계는 ADR-035 에 이미 있다) · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. |
+| 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 Done (#174)**(슬라이스 A·B·C·F1·F2 — 브로커 토픽 ACL 은 결정된 보류 RSK-015). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
+| 활성 Task | **▶ 레이아웃 편집기 개편 특별세션 (Master #179)** — 그 안에 **ADR-060 S2**(포트 소유 = Equipment)와 **ADR-061 통신 탭**(단계-시퀀스 저작·매체·통신 ID) 재설계가 함께 걸려 있다. ⚠ 디자인 회신 대기(`design/design-context.md`). 〔대기 중인 다른 활성 Task〕 **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** 운반물 보유 잠금 = Blocked(ADR-035 재논의 선행, Master #176). 〔#181 정정〕 이 셀은 **#171 착수 지시(RSK-011·RSK-014 ③ 청산)에 머물러 있었다** — 두 리스크는 그 세션에서 실제로 **Closed** 되었고(`RuntimeHealthSnapshot`+`ArcSwap` 단일 셀 · clippy `unwrap_used`/`expect_used` deny), TASK-067 도 #174 에 Done 이었다. |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -237,19 +237,13 @@ Master: "내 마음에 들게 디자인부터 사용성까지 바꾸고 오겠�
 **▶ 착수 = TASK-060 (관제 뷰 잔여 — Master #176 지시).** 오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI · Live Rewind 잔여 등 중 슬라이스 선택 예정(실사 후).
 **다른 후보** = ② **TASK-142** = vda5050 실어댑터(TASK-170 에서 분리된 후속 — 전송·인증·serve 배선, 미션 진행도는 프로토콜 불가라 바인딩 레벨) · ③ **B20 프론트 상시 알람 패널**(⚠ 시안 대기).
 ⚠ **TASK-169 운반물 보유 잠금 = Blocked(재논의 대기, Master #176)** — ADR-035 자체가 의심스러워 재검토가 선행. 별도 논의 세션 대기(착수 금지).
-⚠ **미푸시 누적** — #177(디자인 분리·Q2 코드 5커밋, head=Q2 코드 **마커 없음**) + #176 conduit + #175·#174·#173 누적 미푸시. **리셋 후 첫 푸시는
-마커 없이 + `gh workflow run ci.yml` 크로스OS**(#166~#177 실 코드 CI 미검증). CI 는 계정 Actions 분 소진으로 차단 중.
+✅ **미푸시 누적 = 해소(#180)** — 리셋 확인 후 백로그 52커밋을 푸시하고 `ci.yml` 풀런으로 **#166~#179 크로스OS 그린**(run 33644856208). **미푸시 0.**
 
-〔#171 착수 시 진단〕 **리스크 청산 (RSK-011 · RSK-014 ③) — Master 지시.**
-TASK-172 는 #170 에서 **완주**했다(S0~S3 + S4a·S4b). #171 이 그동안 열려 있던 두 리스크를 잡는다.
-**RSK-011** = 로봇 건강 신호 3분산(`SharedSafetyState` grade + `SharedHealthState::envelope`/`::demand`)의
-비일관 읽기 — 실사 결과 `ControlThread` 가 같은 틱에서 grade(2단계)와 envelope(3단계)를 **따로** 읽고,
-`SafetyThread` 는 세 값을 **세 번의 개별 store** 로 발행한다(`safety_thread.rs:481~484`). 완화안으로 등재된
-`RobotHealthSnapshot` 은 `servers/fleet/src/health.rs` 에 있으나 **grade+battery 만** 담아 runtime 층 race 를
-덮지 못한다. **RSK-014 ③** = TASK-140 clippy `unwrap_used`/`expect_used` 게이트 — 프로덕션 경로(lib+bins,
-기본 피처) 실측 **92건**(expect 78 · unwrap 14). 리스크 표의 「1,015건」은 테스트 포함 수였다.
-⚠ **RSK-014 ①②는 이미 해소**(#098 ADR-023 · #104 determinism CI + ADR-026)인데 `risk_register.md` 가
-`Mitigating (①/3)` 에 머물러 있었다 — #171 에서 함께 정정.
+〔#171 착수점 = ✅ **리스크 청산 완료 — RSK-011 · RSK-014 둘 다 Closed (2026-08-23).**〕
+**RSK-011** = 세 값을 `RuntimeHealthSnapshot` 한 벌로 묶어 `SharedHealth`(`ArcSwap`)가 통째 교체 — 혼합 관찰이
+구조적으로 불가능해졌다(`core/probe-runtime/src/thread.rs` · `safety_thread.rs`). **RSK-014 ③** = `[workspace.lints.clippy]`
+에 `unwrap_used`·`expect_used` **deny**, 테스트는 `clippy.toml` 로 제외 → **3/3 Closed**. 상세 =
+[risk_register.md](../02_project_definition/risk_register.md) · [coding_convention §C.5b](../04_implementation/coding_convention.md).
 
 〔직전 #170 착수점 = ✅ **TASK-172 완주**〕 S3 프루닝 정착(실 벽시계·유휴 안전) + S4a 보존 백엔드(fleet
 소유·영속·런타임 실효 `GET/PUT /config/retention`) + S4b 보존 설정 UI(되감기 바 톱니 → 다이얼로그).
@@ -657,9 +651,12 @@ TASK-166 이 ①~④ 전부 Done 이므로 **TASK-064 ④ 의 선행이 완전�
 
 ## 주요 리스크 / 주의사항
 > 현재 영향이 있는 리스크 위주로 유지하고, 닫힌 리스크의 상세 이력은 별도 기준 문서에 남긴다.
+> ⚠ **#181 정정** — 이 표에 **닫힌 5건만** 남고 실제로 열려 있는 **RSK-013·RSK-015 가 빠져 있었다**(원장 [risk_register.md](../02_project_definition/risk_register.md) 에는 처음부터 있었다). 열린 것을 위에, 닫힌 것을 아래에 둔다. 상시 배경 리스크 RSK-001~008 은 원장에서 관리한다.
 
 | ID | 내용 | 대응 상태 | 비고 |
 |----|------|-----------|------|
+| **RSK-013** | **per-hop traffic 게이팅의 head-on 데드락** — 같은 코리도를 역방향으로 통과하는 두 로봇이 서로의 점유 zone 진입을 요청하면 `BasicTrafficManager`(1존 1로봇 · 우선순위·예약 없음)가 양쪽 모두 Wait 로 두어 영구 정지한다. dispatch 시점 1회 plan 이라 차단되어도 재계획이 없다 | **Open (Medium)** | 저밀도 MVP(분리 목적지·동방향 큐잉)에서는 발현하지 않는다. 해소 경로 = **TASK-134**(priority + 예약 lookahead + head-on yield/retreat) + **TASK-135**(이동 중 재계획). 데드락 해소 메커니즘(retreat vs passing-place)은 ADR 후보 |
+| **RSK-015** | **conduit MQTT 브로커에 토픽 레벨 ACL 부재** — 내장 rumqttd 0.20 은 접속 인증만 제공하고 SUBSCRIBE/PUBLISH 를 토픽으로 검사하지 않으며 mTLS 인증서 CN 을 auth 훅에 넘기지 않는다(#174 실사) | **Open (수용, Low)** | **결정된 보류** — 관제 간은 브로커 인스턴스 경계로 이미 격리(ADR-053, 관제별 1브로커). 잔여는 한 관제 안 로봇 대 로봇뿐이고 이들은 단일 신뢰 그룹이라 폐쇄망 전제로 수용. 필요해지면 경로 = **ADR-058 로봇별 신원 + 내장 rumqttd 인가 훅** |
 | ~~RSK-010~~ | ~~충전 세션 중 contactor Closed → 항상 Emergency alarm 표면화~~ | **Closed (2026-06-30 #071, TASK-104 Part B)** | `is_expected_charging_interlock` presentation contract — UI 소비는 MS-007 |
 | ~~RSK-011~~ | ~~Fleet-facing 로봇 health snapshot 의 multi-mutex race 가능성~~ | **Closed (2026-08-23 #171)** | 세 값을 `RuntimeHealthSnapshot` 한 벌로 묶어 `SharedHealth`(arc-swap)가 통째 교체 — 혼합이 구조적으로 불가능. 은퇴된 3셀 모양은 200만 읽기 중 101만 혼합 실측. `risk_register.md` / TASK-103 RV-103-05 동반 해소 |
 | ~~RSK-012~~ | ~~`MotionEnvelope` 회생 제동 CCL 제약 미표현~~ | **Closed (2026-06-30 #071, TASK-104 Part C, ADR-005 Amendment #4)** | `max_regen_accel` 분리 필드 + CCL 결선 |
