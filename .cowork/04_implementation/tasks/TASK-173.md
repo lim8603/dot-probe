@@ -20,17 +20,17 @@
 
 ## 확정된 축 (ADR-062, Master #182)
 
-- 세 층 ① 타입(글로벌·AppShell 만 생성) → ② 개체(글로벌·AppShell+편집기 생성) → ③ 배치(솔루션·편집기만).
-- 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 편집기는 개체 속성을 고치지 못한다(읽기 전용).
+- 세 층 ① 타입(글로벌·AppShell 만 생성) → ② 개체(글로벌·**AppShell 만 생성**, #182 정련) → ③ 배치(솔루션·편집기만 —
+  등록된 개체를 골라 놓는다).
+- 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 편집기는 개체를 만들지도 고치지도 못한다(고르고 놓기만).
 - 코드 상수 7종 → 시스템 제공 범용 타입 시드 행. 벤더 확정 = `type_id` 교체.
 - 솔루션 배정 단계 없음(배치 = 배정). Fleet 계약 무변경 목표(IR 조립 시 조인).
 
 ## 순서·범위 결정
 
 **S1(타입 층) → S2(오버레이→개체 참조) → S3(설치 위치) 순차, 각 슬라이스는 완결 단위.**
-S1 을 먼저 하는 이유: S2 의 편집기 "새로 만들기" 흐름은 고를 타입(범용 시드)이 있어야 성립한다. S2 를 먼저 하면
-편집기가 문자열 타입으로 개체를 만들고 S1 에서 다시 이관해야 해 같은 자리를 두 번 만진다. S1 은 오버레이를 안
-건드려 편집기 위험이 없다.
+S1 을 먼저 하는 이유: S2 의 편집기는 등록된 개체를 고르기만 하므로, 타입 아래 개체를 등록하는 AppShell 2단이
+먼저 서야 고를 목록이 생긴다. S1 은 오버레이를 안 건드려 편집기 위험이 없다.
 
 ---
 
@@ -70,9 +70,10 @@ equipment_type?/properties?(이행기 Optional) }`. `equipment_type` 모듈 상�
 `id(=배치 id 또는 개체 id, 실사 후 확정)`·`label`·`equipment_type(=kind)`·`pose`·`properties` 를 채운다 → **Fleet 무변경.**
 `serve.rs` 충전기 식별·`ChargerLive.charger_id`·클라 `FleetView.equipmentStates` 키가 그대로 도는지 실 스택으로 확인.
 
-**편집기 (`client/src/features/layout/`)** — `handlePlace` 설비 분기 → **개체 선택 패널**(미배치 우선 · 다른 솔루션 배치됨 표시 ·
-「새로 만들기」= 타입 선택+이름 → `POST /equipments` → 배치). 설비 속성 패널: 개체 정보 읽기 전용(이름·타입·제조사·AppShell 링크)
-+ 배치 속성(회전·접점 노드). 라벨·타입·속성 편집 칸 제거. `overlayTypes.ts` parse/serialize · `editorCommands` · `LayoutCanvas`
+**편집기 (`client/src/features/layout/`)** — `handlePlace` 설비 분기 → **개체 선택 패널**(`GET /equipments` · 미배치 우선 ·
+다른 솔루션 배치됨 표시 · 이 오버레이에 이미 놓인 개체 비활성 · 목록이 비면 「기준정보에서 등록」 링크). **편집기는
+`POST /equipments` 를 부르지 않는다**(Master 정련 — 생성은 AppShell 만). 설비 속성 패널: 개체 정보 읽기 전용(이름·타입·제조사·
+AppShell 링크) + 배치 속성(회전·접점 노드). 라벨·타입·속성 편집 칸 제거. `overlayTypes.ts` parse/serialize · `editorCommands` · `LayoutCanvas`
 표시명 = 개체 이름.
 
 **참조 보호** — `DELETE /equipments/{id}` 가 어느 오버레이(버전 포함)에서든 참조되면 409. 솔루션 복사 = 배치 복사·개체 공유.
@@ -81,8 +82,8 @@ equipment_type?/properties?(이행기 Optional) }`. `equipment_type` 모듈 상�
 조인 결과 모양이라 유지) · `world_packs`·`e2e.rs` 픽스처.
 
 **검증** — probe-world 라운드트립 · overlays 통합(존재·중복) · fleet `demo_world.rs` 그린 · vitest(`overlayTypes`·`editorCommands`) ·
-e2e `layout-editor.spec.ts`(선택·신설 두 흐름)·`order-dialog.spec.ts`(지점 라벨 = 개체 이름) · **실 스택 브라우저 관통**
-(편집기 신설→AppShell 에 개체 등장→충전기 Fleet 인식).
+e2e `layout-editor.spec.ts`(개체 고르기 흐름·빈 목록 안내)·`order-dialog.spec.ts`(지점 라벨 = 개체 이름) · **실 스택 브라우저 관통**
+(AppShell 등록→편집기에서 골라 배치→충전기 Fleet 인식).
 
 ## S3 — 설치 위치 · 미배치
 
@@ -94,7 +95,7 @@ e2e `layout-editor.spec.ts`(선택·신설 두 흐름)·`order-dialog.spec.ts`(�
 ## 시안 (디자인 창구 요청 = `design/design-context.md` §🎨 설비 세 층)
 
 - `EquipMasterDetail.dc.html`: 2단 유지 · 좌측 범용(시스템) 행 표식 · 우측 「설치 위치」= 솔루션·맵 또는 「미배치」 · 타입 교체 액션.
-- `LayoutEditor.dc.html`: 설비 배치 시 **개체 고르기 / 새로 만들기** 패널 · 설비 카드 상단 읽기 전용 개체 정보 + AppShell 링크 ·
+- `LayoutEditor.dc.html`: 설비 배치 시 **개체 고르기** 패널(신설 없음) · 설비 카드 상단 읽기 전용 개체 정보 + AppShell 링크 ·
   이름·타입·속성 편집 칸 제거.
 - `SolutionAssign.dc.html`: 변경 없음(설비 배정 단계 없음) 확인.
 - 열린 질문: 타입 표의 「통신」(RS-485·Wi-Fi) 은 인터페이스 규격이고 ADR-061 매체(RF/IR)·프로파일과 다른 칸인지.

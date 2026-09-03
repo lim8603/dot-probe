@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 Done (#174)**(슬라이스 A·B·C·F1·F2 — 브로커 토픽 ACL 은 결정된 보류 RSK-015). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
-| 활성 Task | **▶ TASK-173 설비 세 층 정합 (#182 Planned — ADR-062 Accepted)** — ① 타입(AppShell 만 생성) → ② 개체(AppShell+편집기 생성) → ③ 배치(편집기만). 오버레이는 `equipment_id` 참조만 · 코드 상수 7종 → 범용 시드 · 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용 · Fleet 무변경(IR 조인). **순서 = S1 타입 층 → S2 오버레이 참조 → S3 설치 위치.** 시안 요청 = design-context §🎨 설비 세 층(디자인 회신 대기). ADR-060 Slice 2 = **선행 해소**(`Port.equip_id` = 배치 id, S2 뒤 착수) → 그다음 **ADR-061 통신**. 〔대기〕 **레이아웃 편집기 개편 특별세션**(#179) · **TASK-060**(B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** Blocked(ADR-035 재논의 선행, Master #176). |
+| 활성 Task | **▶ TASK-173 설비 세 층 정합 (#182 Planned — ADR-062 Accepted)** — **원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 · Master 정련 "편집기에서도 하지 말자"). 오버레이는 `equipment_id` 참조만 · 코드 상수 7종 → 범용 시드 · 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용 · Fleet 무변경(IR 조인). **순서 = S1 타입 층 → S2 오버레이 참조 → S3 설치 위치.** 시안 요청 = design-context §🎨 설비 세 층(디자인 회신 대기). ADR-060 Slice 2 = **선행 해소**(`Port.equip_id` = 배치 id, S2 뒤 착수) → 그다음 **ADR-061 통신**. 〔대기〕 **레이아웃 편집기 개편 특별세션**(#179) · **TASK-060**(B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** Blocked(ADR-035 재논의 선행, Master #176). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -218,15 +218,15 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
 **▶ 다음 세션 = TASK-173 S1 착수 (타입 층 신설) — #182 에서 ADR-062 확정·계획 승인.**
-결정([ADR-062](../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md)): 설비 = **① 타입(글로벌·
-AppShell 만 생성) → ② 개체(글로벌·AppShell+편집기 생성) → ③ 배치(솔루션·편집기만)**. 오버레이는 `equipment_id`
-참조만 들고 이름·타입·속성은 읽어서 표시. 코드 상수 7종 → 시스템 범용 타입 시드(모르는 설비 = 범용 아래 신설, 확정 =
-`type_id` 교체). 솔루션 설비 배정 단계 없음(배치=배정). **편집기는 개체 속성을 고치지 못한다**(형상관리 경계 = 오버레이+
+결정([ADR-062](../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md)): 설비 = **① 타입 → ② 개체 →
+③ 배치. 원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 — Master 정련 "여러 조건
+고민 말고 원칙으로"). 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 코드 상수 7종 → 시스템 범용
+타입 시드(모르는 설비 = AppShell 에서 범용 아래 등록, 확정 = `type_id` 교체). 솔루션 설비 배정 단계 없음(배치=배정). **편집기는 개체 속성을 고치지 못한다**(형상관리 경계 = 오버레이+
 월드팩, 개체는 로봇 인스턴스처럼 경계 밖). Fleet 계약 무변경(IR 조립 시 ②·① 조인 — 조인 지점 실사 = S2 착수 시). 로봇은
 대상 아님. #146 "모델 층 없음" 은 트리거(같은 사양 반복) 발동으로 대체.
 **계획 = [TASK-173](../04_implementation/tasks/TASK-173.md)**: S1 `equipment_types` 테이블·시드 7·`equipments.type_id`·
 `manufacturer_id` 이동·`/equipment-types` DB CRUD·AppShell 2단 → S2 probe-world `equipment_id`·overlays 검증·편집기 개체
-고르기/신설 패널·IR 조인·참조 보호·시드 정합 → S3 설치 위치·미배치. 각 슬라이스 완결 단위·실 스택 verify-by-running.
+고르기 패널(신설 없음)·IR 조인·참조 보호·시드 정합 → S3 설치 위치·미배치. 각 슬라이스 완결 단위·실 스택 verify-by-running.
 **시안 요청**(`design/design-context.md` §🎨 설비 세 층) 회신 대기 — S1 서버·S2 모델은 시안 없이 진행 가능, 화면(2단·
 편집기 패널)은 회신 후. ADR-060 Slice 2 = 선행 해소(`Port.equip_id` = 배치 id, S2 뒤) → ADR-061.
 〔이월〕 **레이아웃 편집기 개편 특별세션 (Master #179)** — 그 안에 통신 탭 재설계(ADR-061)도 포함(디자인 회신 대기).
