@@ -536,11 +536,36 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
   await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
 
-  await selectTool(page, '설비', '클릭으로 설비 배치, Esc 취소');
+  // 설비 = 기준정보 개체를 **골라 놓는다**(ADR-062, 편집기는 개체를 만들지 않는다).
+  // 이 spec 이 개체 하나를 등록해 두고 끝에 지운다.
+  const unitName = `e2e-layout-unit-${Date.now()}`;
+  const typeRes = await request.get(
+    '/api/v1/equipment-types?filter[kind]=Charger&filter[is_system]=true',
+    auth,
+  );
+  const chargerTypeId = ((await typeRes.json()) as { items: { id: string }[] }).items[0].id;
+  const unitRes = await request.post('/api/v1/equipments', {
+    ...auth,
+    data: { name: unitName, type_id: chargerTypeId },
+  });
+  expect(unitRes.ok(), `unit seed (${unitRes.status()})`).toBeTruthy();
+  const unitId = ((await unitRes.json()) as { id: string }).id;
+
+  await selectTool(page, '설비', '맵을 클릭해 놓을 위치를 정한 뒤 오른쪽에서 개체를 고르세요, Esc 취소');
+  const picker = page.getByTestId('equipment-picker');
+  await expect(picker).toBeVisible();
+  const unitRow = page.getByTestId('equipment-picker-row').filter({ hasText: unitName });
+  // 위치를 정하기 전에는 고를 수 없다 — 놓을 자리 없는 배치는 없다.
+  await expect(unitRow).toBeDisabled();
+  await expect(unitRow.getByText('미배치')).toBeVisible();
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
+  await expect(page.getByTestId('equipment-picker-pose')).toContainText('놓을 위치');
+  await expect(unitRow).toBeEnabled();
+  await unitRow.click();
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
-  // 새 설비가 선택되고 타입은 서버 목록의 기본값이 잡힌다.
-  await expect(page.getByLabel('설비 타입')).toBeVisible();
+  // 배치가 선택되고 카드는 개체 정보를 읽기 전용으로 든다 — 이름·타입 편집 칸은 없다.
+  await expect(page.getByText('이름 · 타입 · 속성은 기준정보에서 고칩니다')).toBeVisible();
+  await expect(page.getByLabel('설비 타입')).toHaveCount(0);
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
@@ -550,7 +575,7 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
     data: {
       nodes: { id: string }[];
       ports: { node_id: string; level?: number }[];
-      equipments: { equipment_type: string }[];
+      equipments: { equipment_id?: string; label?: string; equipment_type: string }[];
     };
   };
   expect(doc.data.ports).toHaveLength(2);
@@ -559,8 +584,22 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   expect(doc.data.ports.every((p) => p.node_id === nodeId)).toBeTruthy();
   expect(doc.data.ports.map((p) => p.level).sort()).toEqual([1, 2]);
   expect(doc.data.equipments).toHaveLength(1);
-  expect(doc.data.equipments[0].equipment_type.length).toBeGreaterThan(0);
+  // 저장된 배치는 개체를 가리키고, GET 이 이름·종류를 개체에서 채워 준다.
+  expect(doc.data.equipments[0].equipment_id).toBe(unitId);
+  expect(doc.data.equipments[0].label).toBe(unitName);
+  expect(doc.data.equipments[0].equipment_type).toBe('Charger');
 
+  // 놓인 개체는 지울 수 없다(409) — 도면에서 빼야 지워진다. 솔루션 teardown 은
+  // afterEach 가 하므로, 여기서는 배치를 걷어 낸 뒤 개체를 정상 경로로 지운다.
+  const blocked = await request.delete(`/api/v1/equipments/${unitId}`, auth);
+  expect(blocked.status()).toBe(409);
+  const unplaced = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+    ...auth,
+    data: { data: { ...doc.data, equipments: [] } },
+  });
+  expect(unplaced.ok(), `unplace (${unplaced.status()})`).toBeTruthy();
+  const gone = await request.delete(`/api/v1/equipments/${unitId}`, auth);
+  expect(gone.status(), `unit delete (${gone.status()})`).toBe(204);
 });
 
 /**

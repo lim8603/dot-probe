@@ -282,6 +282,12 @@ export interface components {
              *     boundary.
              */
             organization_id?: string | null;
+            /**
+             * @description Where this unit is placed — every overlay whose `equipments[]` points at
+             *     it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
+             *     「미배치」 (0040). Read-only; the layout editor writes placements.
+             */
+            placements: unknown;
             /** @description Per-unit properties (free JSON — the shared spec lives on the type). */
             properties: unknown;
             /**
@@ -594,8 +600,11 @@ export interface components {
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
              *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
              *        "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
-             *        "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
-             *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다.
+             *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties? } ] }`
+             *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는
+             *     `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
+             *     `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
+             *     저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다.
              */
             data: unknown;
             /** Format: uuid */

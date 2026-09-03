@@ -945,7 +945,7 @@
       "node": "클릭으로 노드 배치, Esc 취소",
       "link": "노드 → 노드 순서로 클릭해 연결, Esc 취소",
       "port": "노드를 클릭해 포트 추가, Esc 취소",
-      "equipment": "클릭으로 설비 배치, Esc 취소",
+      "equipment": "맵을 클릭해 놓을 위치를 정한 뒤 오른쪽에서 개체를 고르세요, Esc 취소",
       "measure": "두 점을 클릭해 거리 측정"
     },
     "status": {
@@ -1013,7 +1013,10 @@
       "theta": "방향각 (°)",
       "equipmentType": "설비 타입",
       "delete": "선택 삭제",
-      "empty": "객체를 선택하거나 도구를 선택해 그리기를 시작하세요"
+      "empty": "객체를 선택하거나 도구를 선택해 그리기를 시작하세요",
+      "instanceOpen": "기준정보에서 열기",
+      "instanceHint": "이름 · 타입 · 속성은 기준정보에서 고칩니다",
+      "instanceGeneric": "범용 타입"
     },
     "direction": {
       "Forward": "정방향",
@@ -1027,6 +1030,20 @@
       "charge": "충전존",
       "wait": "대기존",
       "safety": "안전존"
+    },
+    "picker": {
+      "title": "개체 고르기",
+      "hint": "기준정보에 등록된 개체를 골라 도면에 놓습니다 — 편집기는 개체를 만들지 않습니다",
+      "needPose": "맵을 클릭해 놓을 위치를 먼저 정하세요",
+      "poseSet": "놓을 위치: {{x}}, {{y}} m",
+      "loading": "개체 목록을 불러오는 중…",
+      "empty": "등록된 개체가 없습니다 — 기준정보에서 먼저 등록하세요",
+      "unplaced": "미배치",
+      "placedHere": "이 도면에 있음",
+      "placedElsewhere": "{{name}}에 배치됨",
+      "tipPlacedHere": "같은 개체를 두 번 놓을 수 없습니다",
+      "tipElsewhere": "다른 솔루션에 배치된 개체입니다 — 이동형이면 그대로 고릅니다",
+      "register": "＋ 기준정보에서 등록"
     }
   },
   "software": {

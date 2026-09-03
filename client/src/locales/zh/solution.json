@@ -945,7 +945,7 @@
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
       "port": "点击节点添加货口，Esc 取消",
-      "equipment": "点击放置设备，Esc 取消",
+      "equipment": "点击地图确定位置，然后在右侧选择个体；Esc 取消",
       "measure": "点击两个点测量距离"
     },
     "status": {
@@ -1013,7 +1013,10 @@
       "theta": "朝向角 (°)",
       "equipmentType": "设备类型",
       "delete": "删除所选",
-      "empty": "请选择对象，或选择工具开始绘制"
+      "empty": "请选择对象，或选择工具开始绘制",
+      "instanceOpen": "在基础数据中打开",
+      "instanceHint": "名称·类型·属性在基础数据中修改",
+      "instanceGeneric": "通用类型"
     },
     "direction": {
       "Forward": "正向",
@@ -1027,6 +1030,20 @@
       "charge": "充电区",
       "wait": "等待区",
       "safety": "安全区"
+    },
+    "picker": {
+      "title": "选择个体",
+      "hint": "选择基础数据中已登记的个体放到图纸上 — 编辑器不创建个体",
+      "needPose": "请先点击地图确定放置位置",
+      "poseSet": "放置位置：{{x}}, {{y}} m",
+      "loading": "正在加载个体列表…",
+      "empty": "没有已登记的个体 — 请先在基础数据中登记",
+      "unplaced": "未布置",
+      "placedHere": "已在本图纸",
+      "placedElsewhere": "已布置于 {{name}}",
+      "tipPlacedHere": "同一个体不能放置两次",
+      "tipElsewhere": "已布置在其他解决方案中 — 若为移动设备可直接选择",
+      "register": "＋ 在基础数据中登记"
     }
   },
   "software": {

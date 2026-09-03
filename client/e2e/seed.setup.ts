@@ -111,23 +111,30 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
   // 개체는 타입을 가리킨다(ADR-062) — 범용 충전기 시드 행(이름 = kind, 0039).
   const chargerTypeId = await findId(api, token, 'equipment-types', 'name', 'Charger');
   expect(chargerTypeId, 'seeded generic Charger type').toBeTruthy();
-  await ensure(api, token, 'equipments', 'name', SEED.equipment, {
-    name: SEED.equipment,
-    type_id: chargerTypeId,
-    organization_id: organizationId,
-    properties: {
-      rated_power_kw: 7.4,
-      supported_voltage_v: 48,
-      connector_type: 'PinContact',
-      auto_docking: true,
-    },
-  });
+  // 데모 월드의 충전기 세 대 = 개체 세 대(A·B·C). 오버레이 배치가 이 개체를
+  // 가리킨다(ADR-062 ③→②) — 시드가 두 신원을 따로 쓰던 자리를 하나로 묶었다.
+  const equipmentIds: string[] = [];
+  for (const name of SEED.equipments) {
+    equipmentIds.push(
+      await ensure(api, token, 'equipments', 'name', name, {
+        name,
+        type_id: chargerTypeId,
+        organization_id: organizationId,
+        properties: {
+          rated_power_kw: 7.4,
+          supported_voltage_v: 48,
+          connector_type: 'PinContact',
+          auto_docking: true,
+        },
+      }),
+    );
+  }
 
   const mapId = await ensure(api, token, 'maps', 'name', SEED.map, {
     name: SEED.map,
     organization_id: organizationId,
   });
-  await ensureDemoWorld(api, token, mapId, modelId);
+  await ensureDemoWorld(api, token, mapId, modelId, equipmentIds);
 
   await ensure(api, token, 'job-templates', 'name', SEED.jobTemplate, {
     name: SEED.jobTemplate,
@@ -173,13 +180,17 @@ interface DemoWorldIr {
 }
 
 /**
- * IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 존뿐이다.
+ * IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 존과 설비다.
  *
  * 포트는 **IR 에서 그대로 나른다.** 여기서 `[]` 로 비워 두면 플릿은 포트로
  * 라우팅하는데 콘솔은 그 포트를 그리지도 고르지도 못한다 — 데모 월드를 한 파일
  * 두 소비자로 둔 이유가 정확히 그 드리프트를 막는 것이다(#132).
+ *
+ * 설비는 IR 의 종류 문자열 대신 **기준정보 개체를 가리킨다**(ADR-062 ③→②) — IR 의
+ * i 번째 충전기가 시드 개체 i 번째다. 이름·타입은 서버가 GET 에서 채운다.
+ * (플릿은 여전히 IR 파일을 읽으므로 그쪽 모양은 그대로다.)
  */
-function overlayFromIr(ir: DemoWorldIr) {
+function overlayFromIr(ir: DemoWorldIr, equipmentIds: string[]) {
   return {
     zones: ir.semantic.zones.map((z) => ({
       id: z.id,
@@ -190,11 +201,19 @@ function overlayFromIr(ir: DemoWorldIr) {
     nodes: ir.navigation.route_nodes,
     links: ir.navigation.route_links,
     ports: ir.semantic.ports ?? [],
-    equipments: ir.semantic.equipments,
+    equipments: ir.semantic.equipments.map((e, i) =>
+      equipmentIds[i] ? { id: e.id, equipment_id: equipmentIds[i], pose: e.pose } : e,
+    ),
   };
 }
 
-async function ensureDemoWorld(api: Api, token: string, mapId: string, modelId: string) {
+async function ensureDemoWorld(
+  api: Api,
+  token: string,
+  mapId: string,
+  modelId: string,
+  equipmentIds: string[],
+) {
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
   // 솔루션이 이미 있으면 전부 끝난 상태다 — 멱등 규칙대로 손대지 않는다.
@@ -279,7 +298,7 @@ async function ensureDemoWorld(api: Api, token: string, mapId: string, modelId: 
 
   const overlayPut = await api.put(`/api/v1/solutions/${solution.id}/overlay`, {
     ...auth,
-    data: { data: overlayFromIr(ir) },
+    data: { data: overlayFromIr(ir, equipmentIds) },
   });
   expect(overlayPut.ok(), `overlay: ${await overlayPut.text()}`).toBeTruthy();
 

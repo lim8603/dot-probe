@@ -49,8 +49,11 @@ pub struct Overlay {
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
     ///    "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
-    ///    "equipments": [ { id, label?, equipment_type, pose, properties? } ] }`
-    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다.
+    ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties? } ] }`
+    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는
+    /// `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
+    /// `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
+    /// 저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다.
     pub data: Value,
     pub version: i32,
 }
@@ -84,11 +87,13 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
     // 행이 없는 솔루션 = 아직 아무것도 그리지 않은 상태. 404 대신 version 0 의
     // 빈 오버레이로 답해, 편집기가 "없음"과 "빈 것"을 구분하지 않아도 되게 한다.
-    let row = row.unwrap_or(Overlay {
+    let mut row = row.unwrap_or(Overlay {
         solution_id: id,
         data: json!({ "zones": [] }),
         version: 0,
     });
+    // 개체 참조 배치는 읽을 때 개체·타입의 사실을 입는다 (ADR-062 결정 3).
+    enrich(&state.pool, &mut row.data).await?;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -100,6 +105,9 @@ async fn upsert(
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
     validate(&body.data)?;
+    check_refs_exist(&state.pool, &body.data).await?;
+    let mut data = body.data;
+    strip_derived(&mut data);
 
     // draft 가드는 solutions 를 건 SELECT 가, 버전 검사는 ON CONFLICT 의
     // WHERE 가 맡는다.
@@ -123,13 +131,16 @@ async fn upsert(
          RETURNING solution_id, data, version",
     )
     .bind(id)
-    .bind(&body.data)
+    .bind(&data)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;
 
     match row {
-        Some(row) => Ok(json_with_version_etag(row.version, row)),
+        Some(mut row) => {
+            enrich(&state.pool, &mut row.data).await?;
+            Ok(json_with_version_etag(row.version, row))
+        }
         None => Err(refusal(&state, id, expected).await),
     }
 }
@@ -514,23 +525,173 @@ fn validate_ports(
     Ok(())
 }
 
+/// 설비 배치는 둘 중 하나다 (ADR-062 ③): **개체 참조**(`equipment_id` = 기준정보
+/// `equipments.id`, 한 오버레이에 같은 개체는 한 번) 또는 **옛 오버레이**(IR 유래 —
+/// 종류 문자열 `equipment_type` 만 든다). 참조가 실제로 있는 개체인지는 DB 를
+/// 봐야 하므로 핸들러(`upsert`)가 따로 확인한다 — 이 함수는 순수하다(승격 게이트도
+/// 같은 함수를 쓴다).
 fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
     let equipments = collection(obj, "equipments")?;
     let mut seen: Vec<&str> = Vec::with_capacity(equipments.len());
+    let mut seen_refs: Vec<Uuid> = Vec::new();
     for (i, equipment) in equipments.iter().enumerate() {
         let ctx = format!("equipment[{i}]");
         let (e, _) = item_object(equipment, &ctx, &mut seen)?;
-        if e.get("equipment_type")
-            .and_then(Value::as_str)
-            .is_none_or(|s| s.trim().is_empty())
-        {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.equipment_type must be a non-empty string"
-            )));
+        match e.get("equipment_id") {
+            Some(Value::String(raw)) => {
+                let id = Uuid::parse_str(raw).map_err(|_| {
+                    ApiError::Validation(format!("{ctx}.equipment_id must be a UUID"))
+                })?;
+                if seen_refs.contains(&id) {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.equipment_id `{id}` is placed twice — one unit stands in one place"
+                    )));
+                }
+                seen_refs.push(id);
+            }
+            Some(Value::Null) | None => {
+                if e.get("equipment_type")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.trim().is_empty())
+                {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx} needs `equipment_id` (registered unit) or a non-empty `equipment_type`"
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.equipment_id must be a UUID string"
+                )));
+            }
         }
         validate_pose(e, "pose", &ctx)?;
     }
     Ok(())
+}
+
+/// 파생 키 — 개체·타입이 소유하고 GET 이 채워 주는 값. 저장 봉투에서 벗긴다.
+const DERIVED_EQUIPMENT_KEYS: [&str; 6] = [
+    "label",
+    "equipment_type",
+    "properties",
+    "type_name",
+    "manufacturer_id",
+    "type_is_system",
+];
+
+/// 개체 참조 배치의 id 목록 (검증 뒤라 전부 UUID 다).
+fn equipment_refs(data: &Value) -> Vec<Uuid> {
+    data.get("equipments")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|e| e.get("equipment_id").and_then(Value::as_str))
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 저장 전: 개체 참조 배치는 참조·포즈·배치 속성만 남긴다 — 오버레이가 이름·타입을
+/// 복제하면 기준정보와 어긋난 채로 살아남는다(ADR-062 결정 3).
+fn strip_derived(data: &mut Value) {
+    let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        if obj.get("equipment_id").and_then(Value::as_str).is_some() {
+            for key in DERIVED_EQUIPMENT_KEYS {
+                obj.remove(key);
+            }
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct EquipmentFacts {
+    id: Uuid,
+    name: String,
+    type_name: String,
+    equipment_type: String,
+    manufacturer_id: Option<Uuid>,
+    type_is_system: bool,
+    properties: Value,
+}
+
+/// 읽기 후: 개체 참조 배치에 개체·타입의 사실을 채운다. `properties` 는 개체
+/// 속성이다(공유 제원은 타입이 든다 — 필요해지면 그때 실어 나른다). 지워진 개체를
+/// 가리키는 배치는 그대로 두되 채우지 않는다(삭제는 배치가 있으면 409 라 정상
+/// 경로에선 생기지 않는다).
+async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
+    let refs = equipment_refs(data);
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let facts = sqlx::query_as::<_, EquipmentFacts>(
+        "SELECT id, name, type_name, equipment_type, manufacturer_id, type_is_system, properties
+         FROM equipment_rows WHERE id = ANY($1)",
+    )
+    .bind(&refs)
+    .fetch_all(pool)
+    .await?;
+    let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for item in items.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = obj
+            .get("equipment_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        let Some(f) = facts.iter().find(|f| f.id == id) else {
+            continue;
+        };
+        obj.insert("label".into(), Value::String(f.name.clone()));
+        obj.insert(
+            "equipment_type".into(),
+            Value::String(f.equipment_type.clone()),
+        );
+        obj.insert("properties".into(), f.properties.clone());
+        obj.insert("type_name".into(), Value::String(f.type_name.clone()));
+        obj.insert("manufacturer_id".into(), json!(f.manufacturer_id));
+        obj.insert("type_is_system".into(), Value::Bool(f.type_is_system));
+    }
+    Ok(())
+}
+
+/// 쓰기 전: 참조한 개체가 전부 기준정보에 있어야 한다.
+async fn check_refs_exist(pool: &sqlx::PgPool, data: &Value) -> ApiResult<()> {
+    let refs = equipment_refs(data);
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let found: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM equipments WHERE id = ANY($1)")
+        .bind(&refs)
+        .fetch_all(pool)
+        .await?;
+    let missing: Vec<String> = refs
+        .iter()
+        .filter(|id| !found.contains(id))
+        .map(ToString::to_string)
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(format!(
+            "equipment_id not registered in master data: {}",
+            missing.join(", ")
+        )))
+    }
 }
 
 #[cfg(test)]

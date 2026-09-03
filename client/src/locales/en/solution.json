@@ -945,7 +945,7 @@
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
       "port": "Click a node to add a port, Esc to cancel",
-      "equipment": "Click to place equipment, Esc to cancel",
+      "equipment": "Click the map to set a position, then pick a unit on the right; Esc cancels",
       "measure": "Click two points to measure distance"
     },
     "status": {
@@ -1013,7 +1013,10 @@
       "theta": "Heading (°)",
       "equipmentType": "Equipment type",
       "delete": "Delete selection",
-      "empty": "Select an object, or pick a tool to start drawing"
+      "empty": "Select an object, or pick a tool to start drawing",
+      "instanceOpen": "Open in master data",
+      "instanceHint": "Name, type and properties are edited in master data",
+      "instanceGeneric": "Generic type"
     },
     "direction": {
       "Forward": "Forward",
@@ -1027,6 +1030,20 @@
       "charge": "Charging",
       "wait": "Waiting",
       "safety": "Safety"
+    },
+    "picker": {
+      "title": "Pick a unit",
+      "hint": "Place a unit registered in master data — the editor does not create units",
+      "needPose": "Click the map to set where it goes first",
+      "poseSet": "Position: {{x}}, {{y}} m",
+      "loading": "Loading units…",
+      "empty": "No units registered — register one in master data first",
+      "unplaced": "Unplaced",
+      "placedHere": "On this drawing",
+      "placedElsewhere": "Placed in {{name}}",
+      "tipPlacedHere": "The same unit cannot be placed twice",
+      "tipElsewhere": "Placed in another solution — pick it anyway if it is mobile",
+      "register": "+ Register in master data"
     }
   },
   "software": {

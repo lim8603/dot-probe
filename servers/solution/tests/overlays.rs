@@ -397,8 +397,19 @@ async fn malformed_collections_are_rejected() {
             json!({ "nodes": [node], "ports": [{ "id": "p1", "node_id": "n1", "level": "1층" }] }),
         ),
         (
-            "equipment missing type",
+            "equipment with neither unit reference nor type",
             json!({ "equipments": [{ "id": "e1", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }] }),
+        ),
+        (
+            "equipment_id that is not a UUID",
+            json!({ "equipments": [{ "id": "e1", "equipment_id": "STK-02", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }] }),
+        ),
+        (
+            "same unit placed twice",
+            json!({ "equipments": [
+                { "id": "e1", "equipment_id": "6f1c1e2a-0000-4000-8000-000000000001", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
+                { "id": "e2", "equipment_id": "6f1c1e2a-0000-4000-8000-000000000001", "pose": { "x": 1.0, "y": 0.0, "theta": 0.0 } }
+            ] }),
         ),
     ];
     for (label, data) in cases {
@@ -436,4 +447,141 @@ async fn unknown_solution_is_404() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// ADR-062 ③→② — 설비 배치는 기준정보 개체를 가리킨다. 저장은 참조만 남기고,
+/// 읽기는 개체·타입의 사실을 채우며, 놓인 개체는 지울 수 없고, 없는 개체는
+/// 가리킬 수 없다.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn equipment_placement_references_a_registered_unit() {
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
+
+    // 범용 충전기 타입 아래 개체 하나 (S1 계약).
+    let (status, types, _) = send(
+        &fx.app,
+        "GET",
+        "/api/v1/equipment-types?filter[kind]=Charger&filter[is_system]=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {types}");
+    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    let unit_name = format!(
+        "{}-{}",
+        common::stable_name("ovl-unit"),
+        &Uuid::new_v4().to_string()[..8]
+    );
+    let (status, unit, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": unit_name, "type_id": type_id, "properties": { "asset_no": "CQ-2001" } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    let unit_id = unit["id"].as_str().unwrap().to_owned();
+    assert_eq!(unit["placements"], json!([]), "registered, not yet placed");
+
+    // 없는 개체를 가리키면 422.
+    let ghost = Uuid::new_v4();
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": { "equipments": [
+            { "id": "pl-ghost", "equipment_id": ghost, "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }
+        ] } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // 참조 배치 저장: 클라가 실어 보낸 파생값(이름·타입)은 벗겨지고, 응답과 GET 은
+    // 개체의 사실로 다시 채운다.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": { "equipments": [
+            { "id": "pl-1", "equipment_id": unit_id, "label": "stale label", "equipment_type": "Door",
+              "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
+        ] } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let placed = &body["data"]["equipments"][0];
+    assert_eq!(placed["equipment_id"], unit_id);
+    assert_eq!(
+        placed["label"], unit_name,
+        "label comes from the unit, not the client"
+    );
+    assert_eq!(
+        placed["equipment_type"], "Charger",
+        "kind comes from the unit's type"
+    );
+    assert_eq!(placed["type_is_system"], true);
+    assert_eq!(placed["properties"]["asset_no"], "CQ-2001");
+
+    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
+        .bind(Uuid::parse_str(&seed.solution_id).unwrap())
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let stored_eq = &stored["equipments"][0];
+    assert!(
+        stored_eq.get("label").is_none(),
+        "stored overlay keeps the reference only: {stored_eq}"
+    );
+    assert!(stored_eq.get("equipment_type").is_none(), "{stored_eq}");
+    assert_eq!(stored_eq["equipment_id"], unit_id);
+
+    // 개체 행이 배치를 안다 — 편집기 피커와 기준정보 「설치 위치」의 원천.
+    let (status, unit, _) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/equipments/{unit_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unit["placements"][0]["solution_id"], seed.solution_id);
+    assert_eq!(unit["placements"][0]["lifecycle"], "draft");
+
+    // 놓인 개체는 지울 수 없다.
+    let (status, body, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/equipments/{unit_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    // 도면에서 빼면 지워진다.
+    let (status, _, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": { "equipments": [] } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/equipments/{unit_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }

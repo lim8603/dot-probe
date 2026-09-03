@@ -23,6 +23,12 @@ pub struct Zone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Equipment {
     pub id: String,
+    /// The registered instance this placement stands for (`equipments.id` of
+    /// the Solution master data, ADR-062 ③→②). Absent on IR files compiled by
+    /// hand and on legacy overlays; the Solution server fills `label`,
+    /// `equipment_type` and `properties` from the instance when it is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment_id: Option<String>,
     /// Human-readable display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

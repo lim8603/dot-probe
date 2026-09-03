@@ -112,3 +112,58 @@ describe('serializeOverlay', () => {
     expect(out.nodes).toHaveLength(1);
   });
 });
+
+describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
+  const unitId = '6f1c1e2a-0000-4000-8000-000000000001';
+
+  it('equipment_id 만 있는 배치를 읽고, 서버가 채운 파생값을 든다', () => {
+    const doc = parseOverlay({
+      equipments: [
+        {
+          id: 'pl-1',
+          equipment_id: unitId,
+          pose: pose(3, 4),
+          label: 'STK-02',
+          equipment_type: 'Charger',
+          type_name: '고속 충전기 C2',
+          manufacturer_id: null,
+          type_is_system: false,
+        },
+        // 참조도 종류도 없으면 아무것도 가리키지 않는다 — 버린다.
+        { id: 'pl-none', pose: pose(0, 0) },
+      ],
+    });
+    expect(doc.equipments).toHaveLength(1);
+    expect(doc.equipments[0]).toMatchObject({
+      id: 'pl-1',
+      equipment_id: unitId,
+      label: 'STK-02',
+      equipment_type: 'Charger',
+      type_name: '고속 충전기 C2',
+      manufacturer_id: null,
+      type_is_system: false,
+    });
+  });
+
+  it('저장 봉투는 참조 배치의 파생값을 벗기고, 옛 오버레이는 그대로 둔다', () => {
+    const out = serializeOverlay(
+      parseOverlay({
+        equipments: [
+          {
+            id: 'pl-1',
+            equipment_id: unitId,
+            pose: pose(3, 4),
+            label: 'STK-02',
+            equipment_type: 'Charger',
+            properties: { a: 1 },
+            type_name: 'x',
+          },
+          { id: 'legacy', equipment_type: 'charger', label: '옛 충전기', pose: pose(1, 1) },
+        ],
+      }),
+    );
+    const equipments = out.equipments as Record<string, unknown>[];
+    expect(equipments[0]).toEqual({ id: 'pl-1', equipment_id: unitId, pose: pose(3, 4) });
+    expect(equipments[1]).toMatchObject({ id: 'legacy', equipment_type: 'charger', label: '옛 충전기' });
+  });
+});

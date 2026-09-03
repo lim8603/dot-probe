@@ -193,10 +193,12 @@ mod tests {
     /// 0037 payload max exposure, 0038 the `Unresponsive` state on `sw_instances`
     /// (TASK-160 B46-A), and 0039 the equipment reference tier — `equipment_types`
     /// with the seven generic system rows, `equipments.type_id`, and the two read
-    /// views (ADR-062, TASK-173 S1).
+    /// views (ADR-062, TASK-173 S1), and 0040 the `placements` column on `equipment_rows`
+    /// (which overlays place a unit) plus the GIN index that makes that lookup cheap
+    /// (TASK-173 S2).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 39;
+    const MIGRATION_COUNT: usize = 40;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

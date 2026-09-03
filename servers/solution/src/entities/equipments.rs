@@ -79,6 +79,10 @@ pub struct Equipment {
     /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
     /// boundary.
     pub organization_id: Option<Uuid>,
+    /// Where this unit is placed — every overlay whose `equipments[]` points at
+    /// it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
+    /// 「미배치」 (0040). Read-only; the layout editor writes placements.
+    pub placements: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -185,6 +189,19 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
+    // A placed unit stays — the overlay that points at it would otherwise
+    // dangle (drafts included: the editor would lose what it placed).
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if let Some(n) = current
+        .placements
+        .as_array()
+        .map(Vec::len)
+        .filter(|n| *n > 0)
+    {
+        return Err(ApiError::Conflict(format!(
+            "equipment is placed in {n} solution overlay(s) — remove it from the layout first"
+        )));
+    }
     let result = sqlx::query(
         "DELETE FROM equipments
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",

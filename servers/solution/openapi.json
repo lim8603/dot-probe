@@ -512,6 +512,7 @@
           "type_is_system",
           "properties",
           "capabilities",
+          "placements",
           "created_at",
           "updated_at"
         ],
@@ -549,6 +550,9 @@
             ],
             "format": "uuid",
             "description": "Owner organization (ADR-030 Amendment 1) — a filter aid, not an access\nboundary."
+          },
+          "placements": {
+            "description": "Where this unit is placed — every overlay whose `equipments[]` points at\nit: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =\n「미배치」 (0040). Read-only; the layout editor writes placements."
           },
           "properties": {
             "description": "Per-unit properties (free JSON — the shared spec lives on the type)."
@@ -1226,7 +1230,7 @@
         ],
         "properties": {
           "data": {
-            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, label?, node_id, level?, pose?, workspace? } ],\n   \"equipments\": [ { id, label?, equipment_type, pose, properties? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다."
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, label?, node_id, level?, pose?, workspace? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다."
           },
           "solution_id": {
             "type": "string",

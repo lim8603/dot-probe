@@ -25,6 +25,8 @@ export const SEED = {
   robotModel: `${DEMO}AMR-500`,
   robotSerial: `${DEMO}SN-0001`,
   equipment: `${DEMO}충전기-A`,
+  /** 데모 월드 충전기 세 대 — IR `EQ-CH1..3` 순서와 같다(오버레이 배치가 가리킨다). */
+  equipments: [`${DEMO}충전기-A`, `${DEMO}충전기-B`, `${DEMO}충전기-C`],
   map: `${DEMO}1층-레이아웃`,
   jobTemplate: `${DEMO}입고-이송`,
   payload: `${DEMO}표준-파렛트`,

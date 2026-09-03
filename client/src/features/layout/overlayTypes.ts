@@ -103,17 +103,39 @@ export interface OverlayPort {
 }
 
 /**
- * probe-world `Equipment` 배치. `equipment_type` 은 기준정보 설비 타입
- * (`GET /equipment-types`) 유래지만 목록 밖 값도 원문 유지한다(058C 규칙).
- * `properties` 동적 폼은 이월 — 파싱하지 않고 원문을 들고 다닌다.
+ * probe-world `Equipment` 배치 (ADR-062 ③).
+ *
+ * `equipment_id` 가 있으면 **기준정보 개체를 가리키는 배치**다 — `label` ·
+ * `equipment_type` · `properties` · `type_name` · `manufacturer_id` · `type_is_system`
+ * 은 서버가 GET 응답에서 개체·타입으로부터 채워 주는 **읽기 전용 파생값**이고,
+ * 저장할 때는 `serializeOverlay` 가 벗겨 낸다(오버레이는 참조만 든다).
+ * `equipment_id` 가 없으면 옛 오버레이(IR 유래)다 — `equipment_type` 은 종류
+ * 문자열이고 목록 밖 값도 원문 유지한다(058C 규칙). `properties` 는 파싱하지 않고
+ * 원문을 들고 다닌다.
  */
 export interface OverlayEquipment {
   id: string;
+  /** 기준정보 개체 id (`equipments.id`). 없으면 옛 오버레이. */
+  equipment_id?: string;
   label?: string;
   equipment_type: string;
   pose: OverlayPose;
   properties?: unknown;
+  /** 파생(읽기 전용, 서버 GET) — `equipment_id` 가 있을 때만. */
+  type_name?: string;
+  manufacturer_id?: string | null;
+  type_is_system?: boolean;
 }
+
+/** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
+const DERIVED_EQUIPMENT_KEYS = [
+  'label',
+  'equipment_type',
+  'properties',
+  'type_name',
+  'manufacturer_id',
+  'type_is_system',
+] as const;
 
 /**
  * 오버레이 문서. 아는 컬렉션 5종 외의 키는 파싱하지 않고 그대로 들고 다니다가
@@ -248,18 +270,35 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
   if (!raw || typeof raw !== 'object') return [];
   const e = raw as Record<string, unknown>;
   if (typeof e.id !== 'string' || !e.id) return [];
-  if (typeof e.equipment_type !== 'string' || !e.equipment_type) return [];
+  const equipmentId = typeof e.equipment_id === 'string' && e.equipment_id ? e.equipment_id : undefined;
+  const equipmentType = typeof e.equipment_type === 'string' ? e.equipment_type : '';
+  // 개체 참조도 종류도 없는 항목은 아무것도 가리키지 않는다 — 버린다.
+  if (!equipmentId && !equipmentType) return [];
   const pose = parsePose(e.pose);
   if (!pose) return [];
   return [
     {
       id: e.id,
+      ...(equipmentId ? { equipment_id: equipmentId } : {}),
       ...parseLabel(e.label),
-      equipment_type: e.equipment_type,
+      equipment_type: equipmentType,
       pose,
       ...('properties' in e ? { properties: e.properties } : {}),
+      ...(typeof e.type_name === 'string' ? { type_name: e.type_name } : {}),
+      ...(typeof e.manufacturer_id === 'string' || e.manufacturer_id === null
+        ? { manufacturer_id: e.manufacturer_id }
+        : {}),
+      ...(typeof e.type_is_system === 'boolean' ? { type_is_system: e.type_is_system } : {}),
     },
   ];
+}
+
+/** 저장 봉투용 설비 — 개체 참조 배치는 참조·포즈만 남기고 파생값을 벗긴다. */
+function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown> {
+  if (!equipment.equipment_id) return { ...equipment };
+  const out: Record<string, unknown> = { ...equipment };
+  for (const key of DERIVED_EQUIPMENT_KEYS) delete out[key];
+  return out;
 }
 
 /** 편집기 모델을 서버 `data` 봉투로. 모르는 키는 그대로 돌려준다. */
@@ -270,6 +309,6 @@ export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> 
     nodes: doc.nodes,
     links: doc.links,
     ports: doc.ports,
-    equipments: doc.equipments,
+    equipments: doc.equipments.map(serializeEquipment),
   };
 }

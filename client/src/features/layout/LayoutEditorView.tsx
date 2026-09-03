@@ -9,7 +9,7 @@
  * 좌표계(`C`)만 잠겨 있다 — CRS 는 배경 파이프라인(스트림 B) 소관.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link as RouterLink, useParams } from 'react-router-dom';
 import {
   Alert,
   Autocomplete,
@@ -30,6 +30,8 @@ import { useTranslation } from 'react-i18next';
 
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
+import { apiClient } from '../../api/client';
+import { type components } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
 import LayoutCanvas, {
   type CanvasTool,
@@ -61,6 +63,26 @@ import { useMapBackground } from './useMapBackground';
 
 /** probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용. */
 const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'bidirectional', 'no-stop'];
+
+/** 기준정보 설비 개체 — 편집기는 이것을 **골라 놓기만** 한다(ADR-062, Master #182). */
+type EquipmentUnit = components['schemas']['Equipment'];
+interface EquipmentPlacement {
+  solution_id: string;
+  solution_name: string;
+  map_id: string;
+  lifecycle: string;
+}
+/** `Equipment.placements` — 서버 뷰가 채우는 배치 목록(0040). 모양이 어긋나면 빈 목록. */
+function placementsOf(unit: EquipmentUnit): EquipmentPlacement[] {
+  if (!Array.isArray(unit.placements)) return [];
+  return unit.placements.filter(
+    (p): p is EquipmentPlacement =>
+      typeof p === 'object' &&
+      p !== null &&
+      typeof (p as EquipmentPlacement).solution_id === 'string' &&
+      typeof (p as EquipmentPlacement).solution_name === 'string',
+  );
+}
 
 const degOf = (theta: number) => Math.round(((theta * 180) / Math.PI) * 10) / 10;
 const radOf = (deg: number) => (deg * Math.PI) / 180;
@@ -118,6 +140,34 @@ export default function LayoutEditorView() {
   const [measure, setMeasure] = useState<number | null>(null);
   const [pointer, setPointer] = useState<number[] | undefined>(undefined);
   const [resolution, setResolution] = useState<number | undefined>(undefined);
+
+  // 설비 도구 = 「개체 고르기」. 맵 클릭이 놓을 위치를 정하고(pendingPose), 우측
+  // 패널에서 기준정보 개체를 고르면 그 자리에 놓인다. 편집기는 개체를 만들지 않는다.
+  const [pendingPose, setPendingPose] = useState<OverlayPose | null>(null);
+  // null = 아직 안 불러옴 · [] = 없음/실패.
+  const [units, setUnits] = useState<EquipmentUnit[] | null>(null);
+  // 도구 전환 한 곳 — 고르기 모드에 들어가면 선택 패널 대신 개체 목록이 서고
+  // (시안 §6), 나오면 정해 둔 위치가 사라진다.
+  const chooseTool = useCallback((next: CanvasTool) => {
+    setTool(next);
+    if (next === 'equipment') setSelection(null);
+    else setPendingPose(null);
+  }, []);
+  useEffect(() => {
+    if (tool !== 'equipment') return;
+    let alive = true;
+    void apiClient
+      .get<{ items: EquipmentUnit[] }>('/equipments?page=0&page_size=200&sort=name:asc')
+      .then((paged) => {
+        if (alive) setUnits(paged.items);
+      })
+      .catch(() => {
+        if (alive) setUnits([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tool]);
 
   // 서버 판이 도착/재도착하면 이력을 비우고 그 위에서 다시 편집한다.
   useEffect(() => {
@@ -211,24 +261,42 @@ export default function LayoutEditorView() {
     [history],
   );
 
-  // 점 배치 — 도구를 유지한다(연속 배치가 기본 UX). 존만 그리기 후 선택으로 전환.
+  // 점 배치 — 노드는 도구를 유지한다(연속 배치가 기본 UX). 설비는 클릭이 **위치만**
+  // 정하고, 놓이는 것은 우측 패널에서 개체를 고를 때다(ADR-062: 편집기는 배치만).
   const handlePlace = useCallback(
     (kind: PlaceKind, pose: OverlayPose) => {
-      const itemId = crypto.randomUUID();
-      if (kind === 'node') {
-        const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
-        history.run({ kind: 'add', collection: 'nodes', item });
-      } else {
-        const item: OverlayEquipment = {
-          id: itemId,
-          equipment_type: equipmentTypes[0] ?? 'Charger',
-          pose,
-        };
-        history.run({ kind: 'add', collection: 'equipments', item });
+      if (kind === 'equipment') {
+        setPendingPose(pose);
+        return;
       }
+      const itemId = crypto.randomUUID();
+      const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
+      history.run({ kind: 'add', collection: 'nodes', item });
       setSelection({ kind, id: itemId });
     },
-    [history, equipmentTypes],
+    [history],
+  );
+
+  /** 개체를 고른다 → pendingPose 에 배치 하나가 생기고 선택 도구로 돌아간다. */
+  const handlePickUnit = useCallback(
+    (unit: EquipmentUnit) => {
+      if (!pendingPose) return;
+      const item: OverlayEquipment = {
+        id: crypto.randomUUID(),
+        equipment_id: unit.id,
+        // 파생값은 화면용 스냅샷 — 저장 봉투에서 벗겨지고 GET 이 다시 채운다.
+        label: unit.name,
+        equipment_type: unit.equipment_type,
+        pose: pendingPose,
+        type_name: unit.type_name,
+        manufacturer_id: unit.manufacturer_id ?? null,
+        type_is_system: unit.type_is_system,
+      };
+      history.run({ kind: 'add', collection: 'equipments', item });
+      chooseTool('select');
+      setSelection({ kind: 'equipment', id: item.id });
+    },
+    [history, pendingPose, chooseTool],
   );
 
   /**
@@ -327,17 +395,17 @@ export default function LayoutEditorView() {
       const key = event.key.toLowerCase();
       // 측정·선택은 읽기 전용에서도 쓸 수 있는 조회 도구다.
       if (key === 'v' || key === 'm') {
-        setTool(TOOL_SHORTCUTS[key]);
+        chooseTool(TOOL_SHORTCUTS[key]);
         return;
       }
       if (readOnly) return;
       if (event.key === 'Delete') handleDelete();
       const shortcutTool = TOOL_SHORTCUTS[key];
-      if (shortcutTool) setTool(shortcutTool);
+      if (shortcutTool) chooseTool(shortcutTool);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [history, handleDelete, readOnly]);
+  }, [history, handleDelete, readOnly, chooseTool]);
 
   if (!id) return null;
 
@@ -500,7 +568,7 @@ export default function LayoutEditorView() {
                       color={active ? 'primary' : 'default'}
                       onClick={() => {
                         if (entry.id === 'delete') handleDelete();
-                        else if (entry.id !== 'coordinate') setTool(entry.id);
+                        else if (entry.id !== 'coordinate') chooseTool(entry.id);
                       }}
                       sx={{
                         width: 40,
@@ -971,8 +1039,177 @@ export default function LayoutEditorView() {
             </>
           )}
 
-          {selectedEquipment && (
+          {/* 설비 도구 = 개체 고르기 패널 (시안 §6). 맵 클릭 → 위치, 행 클릭 → 배치. */}
+          {tool === 'equipment' && !readOnly && (
+            <Stack spacing={1} data-testid="equipment-picker">
+              <Typography variant="subtitle2" fontWeight={700}>
+                {t('layoutEditor.picker.title')}
+              </Typography>
+              <Typography variant="caption" color="text.disabled">
+                {t('layoutEditor.picker.hint')}
+              </Typography>
+              <Typography
+                variant="caption"
+                fontWeight={600}
+                color={pendingPose ? 'success.main' : 'warning.main'}
+                data-testid="equipment-picker-pose"
+              >
+                {pendingPose
+                  ? t('layoutEditor.picker.poseSet', {
+                      x: pendingPose.x.toFixed(2),
+                      y: pendingPose.y.toFixed(2),
+                    })
+                  : t('layoutEditor.picker.needPose')}
+              </Typography>
+              {units === null ? (
+                <Typography variant="caption" color="text.disabled">
+                  {t('layoutEditor.picker.loading')}
+                </Typography>
+              ) : units.length === 0 ? (
+                <Typography variant="caption" color="text.disabled">
+                  {t('layoutEditor.picker.empty')}
+                </Typography>
+              ) : (
+                <Stack spacing={0.5} sx={{ maxHeight: 320, overflowY: 'auto' }}>
+                  {[...units]
+                    .map((unit) => {
+                      const placedHere = doc.equipments.some((e) => e.equipment_id === unit.id);
+                      const elsewhere = placementsOf(unit).filter((p) => p.solution_id !== id);
+                      const rank = placedHere ? 2 : elsewhere.length > 0 ? 1 : 0;
+                      return { unit, placedHere, elsewhere, rank };
+                    })
+                    .sort((a, b) => a.rank - b.rank)
+                    .map(({ unit, placedHere, elsewhere }) => {
+                      const disabled = placedHere || !pendingPose;
+                      const badge = placedHere
+                        ? t('layoutEditor.picker.placedHere')
+                        : elsewhere.length > 0
+                          ? t('layoutEditor.picker.placedElsewhere', {
+                              name: elsewhere[0].solution_name,
+                            })
+                          : t('layoutEditor.picker.unplaced');
+                      return (
+                        <Tooltip
+                          key={unit.id}
+                          title={
+                            placedHere
+                              ? t('layoutEditor.picker.tipPlacedHere')
+                              : elsewhere.length > 0
+                                ? t('layoutEditor.picker.tipElsewhere')
+                                : ''
+                          }
+                        >
+                          <span>
+                            <Button
+                              fullWidth
+                              size="small"
+                              variant="outlined"
+                              disabled={disabled}
+                              onClick={() => handlePickUnit(unit)}
+                              data-testid="equipment-picker-row"
+                              sx={{
+                                justifyContent: 'space-between',
+                                textTransform: 'none',
+                                opacity: placedHere ? 0.55 : 1,
+                              }}
+                            >
+                              <Stack alignItems="flex-start" sx={{ minWidth: 0 }}>
+                                <Typography variant="body2" fontWeight={700} noWrap>
+                                  {unit.name}
+                                </Typography>
+                                <Typography variant="caption" color="text.disabled" noWrap>
+                                  {unit.type_is_system
+                                    ? t('layoutEditor.properties.instanceGeneric')
+                                    : unit.type_name}
+                                  {' · '}
+                                  {unit.equipment_type}
+                                </Typography>
+                              </Stack>
+                              <Chip
+                                size="small"
+                                label={badge}
+                                color={placedHere ? 'default' : elsewhere.length > 0 ? 'warning' : 'success'}
+                                variant="outlined"
+                                sx={{ height: 20, fontSize: 10.5 }}
+                              />
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      );
+                    })}
+                </Stack>
+              )}
+              <Button
+                component={RouterLink}
+                to="/master/equipments"
+                size="small"
+                variant="text"
+                sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
+              >
+                {t('layoutEditor.picker.register')}
+              </Button>
+            </Stack>
+          )}
+
+          {selectedEquipment && selectedEquipment.equipment_id && (
             <>
+              {/* 개체 참조 배치 — 이름·타입·속성은 기준정보 소유(읽기 전용, 시안 §7). */}
+              <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1 }}>
+                    {selectedEquipment.label ?? selectedEquipment.equipment_id.slice(0, 8)}
+                  </Typography>
+                  <Button
+                    component={RouterLink}
+                    to="/master/equipments"
+                    size="small"
+                    variant="text"
+                    sx={{ textTransform: 'none', minWidth: 0, px: 0.5 }}
+                  >
+                    {t('layoutEditor.properties.instanceOpen')}
+                  </Button>
+                </Stack>
+                <Typography variant="caption" color="text.secondary" noWrap>
+                  {selectedEquipment.type_is_system
+                    ? t('layoutEditor.properties.instanceGeneric')
+                    : (selectedEquipment.type_name ?? '')}
+                  {' · '}
+                  {selectedEquipment.equipment_type}
+                </Typography>
+                <Typography variant="caption" color="text.disabled">
+                  {t('layoutEditor.properties.instanceHint')}
+                </Typography>
+              </Stack>
+              <TextField
+                size="small"
+                type="number"
+                label={t('layoutEditor.properties.theta')}
+                value={degOf(selectedEquipment.pose.theta)}
+                disabled={readOnly}
+                inputProps={{ step: 15 }}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'move',
+                    collection: 'equipments',
+                    id: selectedEquipment.id,
+                    before: selectedEquipment.pose,
+                    after: {
+                      ...selectedEquipment.pose,
+                      theta: radOf(Number(event.target.value) || 0),
+                    },
+                  })
+                }
+              />
+              <PropertyRow
+                label={t('layoutEditor.properties.position')}
+                value={`${selectedEquipment.pose.x.toFixed(2)}, ${selectedEquipment.pose.y.toFixed(2)} m`}
+              />
+            </>
+          )}
+
+          {selectedEquipment && !selectedEquipment.equipment_id && (
+            <>
+              {/* 옛 오버레이(IR 유래) — 종류 문자열만 있는 배치. 이행기 동안 예전 편집을 유지한다. */}
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
