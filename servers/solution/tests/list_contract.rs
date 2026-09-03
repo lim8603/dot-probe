@@ -183,6 +183,7 @@ const SWEEP: &[SweepRow] = &[
             ("equipment_type", "Charger"),
             ("organization_id", UUID),
             ("manufacturer_id", UUID),
+            ("placed", "false"),
             ("name", "x"),
             ("type_name", "x"),
         ],

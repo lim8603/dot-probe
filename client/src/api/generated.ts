@@ -282,6 +282,8 @@ export interface components {
              *     boundary.
              */
             organization_id?: string | null;
+            /** @description `placements` non-empty — the exact-filter shadow of the array (0041). */
+            placed: boolean;
             /**
              * @description Where this unit is placed — every overlay whose `equipments[]` points at
              *     it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =

@@ -228,7 +228,8 @@
         "name": "이름",
         "organization": "소유 조직",
         "capabilities": "능력",
-        "registeredAt": "등록일"
+        "registeredAt": "등록일",
+        "placement": "설치 위치"
       },
       "form": {
         "createTitle": "{{type}} 개체 추가",
@@ -238,8 +239,16 @@
         "capabilities": "능력",
         "capabilitiesHelp": "목록에서 고르거나, 카탈로그 밖 벤더 능력은 x- 로 시작하세요",
         "propertiesJson": "개체 속성 JSON",
-        "propertiesJsonHelp": "이 한 대에만 해당하는 값 (선택) — 공유 제원은 타입이 듭니다"
-      }
+        "propertiesJsonHelp": "이 한 대에만 해당하는 값 (선택) — 공유 제원은 타입이 듭니다",
+        "typeSwap": "타입 교체",
+        "typeSwapHelp": "배치 · 포트 · 직접통신은 바뀌지 않습니다 — 오버레이는 개체를 가리키고 있습니다",
+        "typeSwapNone": "같은 종류({{kind}})의 실제 모델이 아직 없습니다 — 기준정보에서 타입을 먼저 등록하세요",
+        "typeSwapGeneric": "(범용 · 시스템 제공)"
+      },
+      "unplaced": "미배치",
+      "morePlacements": "외 {{count}}곳",
+      "filterAll": "전체",
+      "filterUnplaced": "미배치"
     },
     "detail": {
       "placeholderTitle": "설비 타입을 선택하세요",

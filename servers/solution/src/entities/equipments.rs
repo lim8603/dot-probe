@@ -53,6 +53,8 @@ const SPEC: ListSpec = ListSpec {
         ("equipment_type", ExactKind::Text),
         ("organization_id", ExactKind::Uuid),
         ("manufacturer_id", ExactKind::Uuid),
+        // 「전체 | 미배치」 — `false` = 어느 도면도 가리키지 않는 개체 (0041).
+        ("placed", ExactKind::Bool),
     ],
     filter_like: &["name", "type_name"],
 };
@@ -83,6 +85,8 @@ pub struct Equipment {
     /// it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
     /// 「미배치」 (0040). Read-only; the layout editor writes placements.
     pub placements: Value,
+    /// `placements` non-empty — the exact-filter shadow of the array (0041).
+    pub placed: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

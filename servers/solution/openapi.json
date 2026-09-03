@@ -513,6 +513,7 @@
           "properties",
           "capabilities",
           "placements",
+          "placed",
           "created_at",
           "updated_at"
         ],
@@ -550,6 +551,10 @@
             ],
             "format": "uuid",
             "description": "Owner organization (ADR-030 Amendment 1) — a filter aid, not an access\nboundary."
+          },
+          "placed": {
+            "type": "boolean",
+            "description": "`placements` non-empty — the exact-filter shadow of the array (0041)."
           },
           "placements": {
             "description": "Where this unit is placed — every overlay whose `equipments[]` points at\nit: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =\n「미배치」 (0040). Read-only; the layout editor writes placements."

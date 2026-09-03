@@ -228,7 +228,8 @@
         "name": "名称",
         "organization": "所属组织",
         "capabilities": "能力",
-        "registeredAt": "登记日期"
+        "registeredAt": "登记日期",
+        "placement": "安装位置"
       },
       "form": {
         "createTitle": "添加 {{type}} 个体",
@@ -238,8 +239,16 @@
         "capabilities": "能力",
         "capabilitiesHelp": "从列表中选择；目录之外的厂商能力请以 x- 开头",
         "propertiesJson": "个体属性 JSON",
-        "propertiesJsonHelp": "仅适用于这一台的值（可选）— 共享规格由类型承载"
-      }
+        "propertiesJsonHelp": "仅适用于这一台的值（可选）— 共享规格由类型承载",
+        "typeSwap": "更换类型",
+        "typeSwapHelp": "布置·端口·直接通信不会改变 — 图层指向的是个体",
+        "typeSwapNone": "该种类（{{kind}}）尚无实际型号 — 请先在基础数据中登记类型",
+        "typeSwapGeneric": "（通用 · 系统提供）"
+      },
+      "unplaced": "未布置",
+      "morePlacements": "另 {{count}} 处",
+      "filterAll": "全部",
+      "filterUnplaced": "未布置"
     },
     "detail": {
       "placeholderTitle": "请选择设备类型",

@@ -75,6 +75,7 @@ async fn seeded_system_types_mirror_the_kind_catalogue() {
 /// manufacturer from the type; a type in use cannot be deleted; the instance
 /// can move to another type (vendor decided later — ADR-062 결정 4).
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn instance_points_at_a_type_and_protects_it() {
     let Some(app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
@@ -134,7 +135,8 @@ async fn instance_points_at_a_type_and_protects_it() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
-    // `filter[type_id]` lists the instances of a type.
+    // `filter[type_id]` lists the instances of a type; `filter[placed]=false`
+    // is the 「미배치」 view — a freshly registered unit is on no drawing yet.
     let (status, page) = send(
         &app,
         "GET",
@@ -144,6 +146,26 @@ async fn instance_points_at_a_type_and_protects_it() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["placed"], false);
+    assert_eq!(page["items"][0]["placements"], json!([]));
+    let (status, page) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/equipments?filter[type_id]={type_id}&filter[placed]=false"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 1);
+    let (status, page) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/equipments?filter[type_id]={type_id}&filter[placed]=true"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 0);
 
     // Vendor decided: move the instance to the generic Door type and the
     // derived columns follow.

@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -13,6 +13,7 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
+import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
@@ -21,8 +22,28 @@ type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
 
+/** `Equipment.placements` 한 항목 — 서버 뷰(0040)가 채운다. */
+interface EquipmentPlacement {
+  solution_id: string;
+  solution_name: string;
+  map_id: string;
+  lifecycle: string;
+}
+function placementsOf(unit: Equipment): EquipmentPlacement[] {
+  if (!Array.isArray(unit.placements)) return [];
+  return unit.placements.filter(
+    (p): p is EquipmentPlacement =>
+      typeof p === 'object' &&
+      p !== null &&
+      typeof (p as EquipmentPlacement).solution_name === 'string' &&
+      typeof (p as EquipmentPlacement).lifecycle === 'string',
+  );
+}
+
 interface InstanceFormValues {
   name: string;
+  /** 타입 교체 — 편집에서만 바뀐다. 같은 종류의 실제 모델만 후보(범용은 후보가 아니다). */
+  type_id: string;
   /** 조직 라벨 — **개체에만** 붙는다(타입은 벤더 카탈로그, ADR-030). */
   organization_id: string;
   /** 선언 능력 — 카탈로그 제안 + `x-` 벤더 확장 (ADR-038, 판정은 (로봇×설비) 쌍). */
@@ -33,6 +54,7 @@ interface InstanceFormValues {
 
 const EMPTY_FORM: InstanceFormValues = {
   name: '',
+  type_id: '',
   organization_id: '',
   capabilities: [],
   propertiesJson: '{}',
@@ -46,8 +68,10 @@ const EMPTY_FORM: InstanceFormValues = {
  * 재마운트되고 `useCrudResource` 의 초기 필터가 새 type_id 로 고정된다.
  *
  * 개체는 **여기서만 만든다** — 레이아웃 편집기는 등록된 개체를 골라 놓기만
- * 한다(Master #182 "기준정보는 AppShell, 편집기는 배치"). 어느 도면에 놓였는지
- * (설치 위치)는 S3 에서 이 표에 온다.
+ * 한다(Master #182 "기준정보는 AppShell, 편집기는 배치"). 「설치 위치」는 서버
+ * `placements`(어느 솔루션 도면이 이 개체를 가리키는가)이고, 「미배치」 필터는
+ * 그 그림자 `placed=false` 다(S3). 「타입 교체」(벤더 확정)는 편집 다이얼로그의
+ * 타입 선택 — 배치·포트·직접통신은 배치가 개체를 가리키므로 바뀌지 않는다.
  */
 export default function EquipmentInstancePanel({
   type,
@@ -64,15 +88,37 @@ export default function EquipmentInstancePanel({
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
   const capabilityOptions = useCapabilityOptions('equipment');
+  const unplacedOnly = crud.query.filters.placed === 'false';
+
+  // 타입 교체 후보 — 같은 종류의 실제 모델(범용 제외). 다이얼로그를 열 때마다 최신.
+  const [swapCandidates, setSwapCandidates] = useState<EquipmentType[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void apiClient
+      .get<{ items: EquipmentType[] }>(
+        `/equipment-types?page=0&page_size=100&sort=name:asc&filter[kind]=${encodeURIComponent(type.kind)}&filter[is_system]=false`,
+      )
+      .then((paged) => {
+        if (alive) setSwapCandidates(paged.items);
+      })
+      .catch(() => {
+        if (alive) setSwapCandidates([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [type.kind]);
 
   // 폼이 편집하지 못하는 비문자열 능력 항목은 저장 시 원본을 보존한다(058D 리뷰).
   const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
+  const [editing, setEditing] = useState(false);
 
   const formSchema = useMemo(
     () =>
       z
         .object({
           name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
+          type_id: z.string(),
           organization_id: z.string(),
           capabilities: z.array(z.string()),
           propertiesJson: z.string(),
@@ -109,56 +155,70 @@ export default function EquipmentInstancePanel({
           ? data.properties
           : {};
       setOriginalCapabilities(data?.capabilities ?? null);
+      setEditing(data !== null);
       form.reset({
         name: data?.name ?? '',
+        type_id: data?.type_id ?? type.id,
         organization_id: data?.organization_id ?? '',
         capabilities: asStringArray(data?.capabilities),
         propertiesJson: JSON.stringify(props, null, 2),
       });
     },
-    [form],
+    [form, type.id],
   );
   const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, resetForm);
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('equipments.instances.columns.name'), flex: 1, minWidth: 160 },
+      { field: 'name', headerName: t('equipments.instances.columns.name'), flex: 1, minWidth: 150 },
       {
-        field: 'organization_id',
-        headerName: t('equipments.instances.columns.organization'),
-        width: 150,
-        sortable: false,
-        valueFormatter: (value: string | null) => orgLabel(value),
-      },
-      {
-        field: 'capabilities',
-        headerName: t('equipments.instances.columns.capabilities'),
-        width: 150,
+        // 「설치 위치」 = 이 개체를 가리키는 도면(솔루션 · 라이프사이클). 없으면 「미배치」.
+        field: 'placements',
+        headerName: t('equipments.instances.columns.placement'),
+        flex: 1,
+        minWidth: 170,
         sortable: false,
         renderCell: (params) => {
-          const caps = asStringArray(params.value);
-          if (caps.length === 0) {
+          const placements = placementsOf(params.row as Equipment);
+          if (placements.length === 0) {
             return (
-              <Typography variant="caption" color="text.disabled">
-                —
-              </Typography>
+              <Chip
+                size="small"
+                color="warning"
+                variant="outlined"
+                label={t('equipments.instances.unplaced')}
+                sx={{ height: 22, fontSize: 11.5 }}
+              />
             );
           }
+          const first = placements[0];
           return (
-            <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
-              {caps.slice(0, 2).map((c) => (
-                <Chip key={c} label={c} size="small" />
-              ))}
-              {caps.length > 2 && <Chip label={`+${caps.length - 2}`} size="small" variant="outlined" />}
+            <Stack sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap>
+                {first.solution_name}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {t(`solutions.lifecycle.${first.lifecycle}`, first.lifecycle)}
+                {placements.length > 1
+                  ? ` · ${t('equipments.instances.morePlacements', { count: placements.length - 1 })}`
+                  : ''}
+              </Typography>
             </Stack>
           );
         },
       },
       {
+        field: 'organization_id',
+        headerName: t('equipments.instances.columns.organization'),
+        width: 140,
+        sortable: false,
+        valueFormatter: (value: string | null) => orgLabel(value),
+      },
+      {
         field: 'created_at',
         headerName: t('equipments.instances.columns.registeredAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        width: 150,
+        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
       },
     ],
     [t, i18n.language, orgLabel],
@@ -167,7 +227,8 @@ export default function EquipmentInstancePanel({
   const onSubmit = form.handleSubmit(async (values) => {
     const body: UpsertEquipment = {
       name: values.name,
-      type_id: type.id,
+      // 생성은 이 패널의 타입, 편집은 폼의 선택(타입 교체).
+      type_id: values.type_id || type.id,
       properties: values.propertiesJson.trim()
         ? (JSON.parse(values.propertiesJson) as Record<string, unknown>)
         : {},
@@ -176,6 +237,18 @@ export default function EquipmentInstancePanel({
     };
     await edit.submit(body);
   });
+
+  // 타입 교체 후보 목록: 현재 타입(범용이어도)을 맨 위에 두어 "그대로" 가 항상 가능하다.
+  const swapOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: EquipmentType[] = [];
+    for (const candidate of [type, ...swapCandidates]) {
+      if (seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      list.push(candidate);
+    }
+    return list;
+  }, [type, swapCandidates]);
 
   return (
     <Box>
@@ -189,6 +262,24 @@ export default function EquipmentInstancePanel({
           color="primary"
           variant="outlined"
           sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+        />
+        <Box sx={{ flex: 1 }} />
+        {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). */}
+        <Chip
+          size="small"
+          label={t('equipments.instances.filterAll')}
+          color={unplacedOnly ? 'default' : 'primary'}
+          variant={unplacedOnly ? 'outlined' : 'filled'}
+          onClick={() => crud.patchFilter('placed', '')}
+          sx={{ height: 22, fontSize: 11.5 }}
+        />
+        <Chip
+          size="small"
+          label={t('equipments.instances.filterUnplaced')}
+          color={unplacedOnly ? 'primary' : 'default'}
+          variant={unplacedOnly ? 'filled' : 'outlined'}
+          onClick={() => crud.patchFilter('placed', 'false')}
+          sx={{ height: 22, fontSize: 11.5 }}
         />
       </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
@@ -225,6 +316,31 @@ export default function EquipmentInstancePanel({
             />
           )}
         />
+        {editing && (
+          <Controller
+            name="type_id"
+            control={form.control}
+            render={({ field }) => (
+              <TextField
+                {...field}
+                select
+                label={t('equipments.instances.form.typeSwap')}
+                helperText={
+                  swapOptions.length > 1
+                    ? t('equipments.instances.form.typeSwapHelp')
+                    : t('equipments.instances.form.typeSwapNone', { kind: type.kind })
+                }
+              >
+                {swapOptions.map((option) => (
+                  <MenuItem key={option.id} value={option.id}>
+                    {option.name}
+                    {option.is_system ? ` ${t('equipments.instances.form.typeSwapGeneric')}` : ''}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+          />
+        )}
         <Controller
           name="organization_id"
           control={form.control}

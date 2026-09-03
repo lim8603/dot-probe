@@ -228,7 +228,8 @@
         "name": "Name",
         "organization": "Owner",
         "capabilities": "Capabilities",
-        "registeredAt": "Registered"
+        "registeredAt": "Registered",
+        "placement": "Installed at"
       },
       "form": {
         "createTitle": "Add {{type}} unit",
@@ -238,8 +239,16 @@
         "capabilities": "Capabilities",
         "capabilitiesHelp": "Pick from the list, or prefix a vendor capability with x-",
         "propertiesJson": "Unit properties JSON",
-        "propertiesJsonHelp": "Values specific to this one unit (optional) — shared specs live on the type"
-      }
+        "propertiesJsonHelp": "Values specific to this one unit (optional) — shared specs live on the type",
+        "typeSwap": "Swap type",
+        "typeSwapHelp": "Placement, ports and direct comm stay — the overlay points at the unit",
+        "typeSwapNone": "No vendor model of this kind ({{kind}}) yet — register a type first",
+        "typeSwapGeneric": "(generic · system)"
+      },
+      "unplaced": "Unplaced",
+      "morePlacements": "+{{count}} more",
+      "filterAll": "All",
+      "filterUnplaced": "Unplaced"
     },
     "detail": {
       "placeholderTitle": "Select an equipment type",

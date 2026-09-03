@@ -88,6 +88,22 @@ test('설비 타입·개체 2-tier — 범용 시드·타입 제원·개체 결�
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(page.getByText('생성되었습니다.').last()).toBeVisible();
   await expect(rowByName(page, unitName)).toBeVisible();
+  // 등록 직후는 「미배치」 — 위치는 레이아웃 편집기가 정한다(시안 §3·§5).
+  await expect(rowByName(page, unitName).getByText('미배치')).toBeVisible();
+  // 「미배치」 필터를 켜도 그대로 보인다(서버 `placed=false` 그림자 필터).
+  await page.getByRole('button', { name: '미배치', exact: true }).click();
+  await expect(rowByName(page, unitName)).toBeVisible();
+  await page.getByRole('button', { name: '전체', exact: true }).click();
+
+  // 편집 다이얼로그에 「타입 교체」가 선다 — 같은 종류의 실제 모델만 후보(시안 §4).
+  await rowByName(page, unitName).getByRole('button', { name: '편집' }).click();
+  await expect(dialog.getByText('설비 개체 편집')).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: '타입 교체' })).toBeVisible();
+  // 후보가 있으면 "배치는 안 바뀐다" 안내, 같은 종류의 다른 실제 모델이 없으면 그 사실을 말한다.
+  await expect(
+    dialog.getByText(/배치 · 포트 · 직접통신은 바뀌지 않습니다|실제 모델이 아직 없습니다/),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: '취소' }).click();
 
   // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
   const unitList = (await (
