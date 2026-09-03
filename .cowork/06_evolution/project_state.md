@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-005 Fleet · MS-007 Solution Client · MS-008 오더·SW 축 — 3개 병행.** 〔MS-008〕 **TASK-172 운영현황 하루 이력 — 완주 (#170, ADR-056)**: 서버 SQLite 이벤트 인덱스에서 오늘(달력일) 창을 집계·페이지하고, 보존 축(mcap 24h 재생 / ops 30d 집계)이 되감기 바 톱니 다이얼로그로 화면까지 닿았다. **TASK-064 agent 축 Done (#157)** · **TASK-066 오더 축 Done (#159)** · **TASK-067 실3프로세스 Done (#174)**(슬라이스 A·B·C·F1·F2 — 브로커 토픽 ACL 은 결정된 보류 RSK-015). 〔MS-007〕 **Solution Client In Progress** — TASK-160 SW 세 영역 화면(#166 B46-B 까지), TASK-060 관제 뷰, TASK-059 레이아웃 편집기. 〔MS-005〕 **TASK-170 재시작 복구 S0~S5 Done**(ADR-051) · **TASK-171 conduit Phase 1·2 코어 닫힘**(#163) · **B20 로봇 fault 축**(#167~#169, ADR-054·055). |
-| 활성 Task | **▶ 레이아웃 편집기 개편 특별세션 (Master #179)** — 그 안에 **ADR-060 S2**(포트 소유 = Equipment)와 **ADR-061 통신 탭**(단계-시퀀스 저작·매체·통신 ID) 재설계가 함께 걸려 있다. ⚠ 디자인 회신 대기(`design/design-context.md`). 〔대기 중인 다른 활성 Task〕 **TASK-060**(오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** 운반물 보유 잠금 = Blocked(ADR-035 재논의 선행, Master #176). 〔#181 정정〕 이 셀은 **#171 착수 지시(RSK-011·RSK-014 ③ 청산)에 머물러 있었다** — 두 리스크는 그 세션에서 실제로 **Closed** 되었고(`RuntimeHealthSnapshot`+`ArcSwap` 단일 셀 · clippy `unwrap_used`/`expect_used` deny), TASK-067 도 #174 에 Done 이었다. |
+| 활성 Task | **▶ 설비 신원 축 (#181 확정)** — 설비 한 대가 두 신원을 갖는다(오버레이가 `equipments` 개체를 안 가리키고 자기 UUID 를 발급). 층 = ① 타입(레퍼런스·코드 상수) → ② 개체(`equipments`) → ③ 배치(오버레이). **Master 결정 = 레퍼런스 만든다**, 순서·범위 미결. ⚠ **ADR-060 Slice 2 Blocked**(D1·D2 승인 완료, 가리킬 신원 미정) → 그다음 **ADR-061 통신**(디자인 회신 대기). 〔대기〕 **레이아웃 편집기 개편 특별세션**(#179) · **TASK-060**(B11 · 복수 라이브 · 실시간 KPI) · **B20 프론트 상시 알람 패널**(⚠ 시안 대기) · **TASK-142** vda5050 실어댑터 · TASK-059 · TASK-149 · TASK-065 · TASK-152 ⑤. 🚫 **TASK-169** Blocked(ADR-035 재논의 선행, Master #176). |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -217,7 +217,16 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 세션 = 레이아웃 편집기 개편 특별세션 (Master 주도, #179) — 이제 그 안에 통신 탭 재설계(ADR-061)도 포함.**
+**▶ 다음 세션 = 설비 신원 축 착수 (#181 확정).**
+설비 한 대가 지금 **두 신원**을 갖는다 — 기준정보 `equipments`(개체)와 레이아웃 오버레이가 각자 UUID 를 들고
+서로를 안 가리킨다(편집기가 `crypto.randomUUID()` 로 발급). 층은 셋으로 확정했다: **① 타입(레퍼런스, 지금은
+`equipment_types.rs` 코드 상수) → ② 개체(`equipments` 테이블) → ③ 배치(오버레이·솔루션 소유)**.
+**Master 결정 = 레퍼런스 층을 만든다**(같은 모델 12대가 제조사·전원·치수를 12번 들지 않게). **미결 = 순서·범위**
+— ① 신설과 ③→② 참조를 한 묶음으로 갈지, ③→② 를 먼저 닫을지 · 속성 배치(E2) · 편집기에서 개체 신설 허용(E3).
+상세 = [design_decisions_equipment_identity.md](../03_design_artifacts/design_decisions_equipment_identity.md).
+⚠ **ADR-060 Slice 2 는 Blocked** — D1(설비 한정)·D2(선택+검증 규칙) 승인은 끝났으나 `Port.equip_id` 가 가리킬
+신원이 미정이다([design_decisions_port_ownership.md](../03_design_artifacts/design_decisions_port_ownership.md)).
+〔이월〕 **레이아웃 편집기 개편 특별세션 (Master #179)** — 그 안에 통신 탭 재설계(ADR-061)도 포함(디자인 회신 대기).
 Master: "내 마음에 들게 디자인부터 사용성까지 바꾸고 오겠다." 이 개편이 **ADR-060 의 S2~S4**(포트 소유·방향 저작 UX·오더 폼 피커) + **ADR-061 통신 탭**(단계-시퀀스 저작·매체·통신 ID)의 형태를 바꿀 수 있으므로, **개편 방향 확정 후 S2(포트 소유 = Equipment) 착수.** 통신 탭 재설계 요청은 `design/design-context.md` 에 올렸다(디자인 회신 대기).
 시안 요청(포트 패널 방향·소유)은 `design/design-context.md` 에 있다(디자인이 로컬 직접 읽음 — 커밋·동기화 불필요, [[design-reads-local-no-commit-needed]]). 로컬 서버 재기동 절차 = [세션로그 #179](../members/lim8603/workspace/session_logs/session_2026-08-30_002.md) §6(solution-serve `--features insecure-plaintext` + env · vite · admin/admin). 편집 가능한 복사본 = `9d975de0…`(`Created`).
 〔직전 착수점 원문〕 **▶ 다음 세션 = TASK-060 잔여 (관제 뷰 — Master #176 지시).**
