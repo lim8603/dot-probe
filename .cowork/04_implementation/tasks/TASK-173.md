@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S1·S2 Done (#182) → S3 착수 대기** |
+| 상태 | **S1·S2·S3 Done (#182) — TASK 완주** |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet 계약 무변경 검증) |
 | Intent | INT-004 · INT-005 |
@@ -127,3 +127,22 @@ e2e `layout-editor.spec.ts`(개체 고르기 흐름·빈 목록 안내)·`order-
   (layout-editor 11·equipments·master-layout·order-dialog·fleet-monitor). 개발 DB 0040 실적용.
 - 결정 한 줄: 파생 `properties` = 개체 속성(공유 제원은 타입 — 소비자 도래 시 실어 나름). 옛 오버레이(라이브 데모 솔루션)는 그대로
   유효 — 라이브는 불변이라 복제 후 편집기에서 참조 배치로 바꾸는 것이 이행 경로.
+
+### S3 — Done (#182, 2026-09-03) → **TASK-173 완주**
+
+- **서버**: 0041 `equipment_rows.placed`(placements 비어 있지 않음의 불리언 그림자) · `filter[placed]` Bool · MIGRATION_COUNT 41 · openapi/클라 재생성.
+  `placements` 자체는 S2(0040)에 이미 있었다.
+- **클라 (`EquipmentInstancePanel`)**: 「설치 위치」 칼럼(첫 배치의 솔루션 이름 + 라이프사이클 + 「외 n곳」 / 없으면 경고색 「미배치」 칩) ·
+  「전체 | 미배치」 칩 필터(`placed=false`) · 편집 다이얼로그 「타입 교체」 셀렉트(같은 종류의 실제 모델 + 현재 타입, 범용은 후보 아님 ·
+  안내 "배치 · 포트 · 직접통신은 바뀌지 않습니다" / 후보 없으면 "실제 모델이 아직 없습니다") · 로케일 3종.
+- **검증**: equipment_types 테스트에 `placed`/`placements` 단언 + 필터 양방향 · list_contract 허용 목록 · clippy/fmt 0 · tsc/eslint 0 · vitest 247 ·
+  **e2e 실 서버+브라우저**: equipments(미배치 칩·필터·타입 교체 다이얼로그)·master-layout·layout-editor 20 통과. 개발 DB 0041 실적용.
+- 시안 대비 남긴 것: 「자산번호」 칼럼(개체 속성 계약 없음) · 「타입 교체」를 상세 액션이 아니라 편집 다이얼로그 안의 셀렉트로 둠(같은 계약).
+
+## 이월 (TASK 종결 시점)
+
+- 라이브 데모 솔루션의 오버레이는 옛 배치(종류 문자열)로 남아 있다 — 라이브는 불변이라 복제 후 편집기에서 참조 배치로 바꾸는 것이 이행 경로.
+  옛 배치 편집 UI(이름·종류 칸)의 퇴장 시점은 그 이행이 끝난 뒤.
+- `probe_world::equipment_type` 상수 4종(lowercase)과 서버 종류 7종(PascalCase)의 어휘 수렴 — 오버레이 저작이 참조로 바뀌어 더는 새로 생기지
+  않으나 IR 파일·Fleet 충전기 식별(`eq_ignore_ascii_case`)은 그대로다. 시드 IR 을 PascalCase 로 맞추는 것으로 충분(트리거 대기).
+- 개체 「자산번호」 필드 계약(시안 §3·§7) — 지금은 `properties` 자유 JSON.
