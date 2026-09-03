@@ -2866,3 +2866,104 @@ BMS `soh` 로 이미 있다 · 틱 프레임 아니라 시계열 축) · **`Rese
 - **#168 (2026-08-23) — TASK-067 슬라이스 C: 콘솔 합류 + 실 알람 end-to-end.** Master 「TASK-067 진행」. B20 실데이터 게이트를 실 스택으로 닫았다.
   **〔코드〕** conduit-robot 이 쓰는 `MqttConduitRobot` 에 알람 보고가 없었다(gRPC 루프백에만) → **`with_alarms`** 신설(상태 리포트에 상시 알람 실음) + `robot_state()` 추출 + `conduit-robot` `CONDUIT_ROBOT_ALARM` env + tracer `standing_alarm_round_trips_over_mqtt`. conduit **8**·clippy/fmt 0.
   **〔실 스택 실증(목킹 아님)〕** Postgres+solution-serve-test(:8080) 재활용 → `fleet-serve`(plaintext·임베디드 브로커:1883·stub 0·`CONDUIT_MQTT_ROBOTS`) + `conduit-robot`(래치 Emergency E-stop) + vite dev + **실 브라우저 로그인** → 실 conduit 로봇 알람이 `MQTT→AlarmManager→FleetUpdate.alarms→Fleet WS(JWT)→콘솔 알람 탭 「활성」`으로 관통(`비상·CONDUIT-01·현장 Reset 필요·Emergency stop latched`). 상세 = [TASK-067 §슬라이스 C](../04_implementation/tasks/TASK-067.md).
+
+## #182 마무리 하베스트 이관분 (2026-09-03, R1 — `project_state.md` 최근 3세션 = #182·#180·#179 유지)
+
+### 핵심 필드 「상태」 셀 — #180 시점 원문
+
+
+### 핵심 필드 「마지막 갱신일」 셀 — #180 시점 원문
+
+| 마지막 갱신일 | 2026-09-02 (#180 — 직접 통신 프로파일 모델 확정 ADR-061 + Security green + CI 백로그 #166~#179 크로스OS 청산. 상세 = [세션로그 #180](../members/lim8603/workspace/session_logs/session_2026-09-02_001.md).) 〔직전〕 2026-08-30 (#179 — ADR-060 스텝 target = 구조화 바인딩(Node/Port tracer) 결정 + Slice 1 포트 방향(In/Out/Both) Done + 레이아웃 편집기 배경 깜박임 수정. 상세 = [세션로그 #179](../members/lim8603/workspace/session_logs/session_2026-08-30_002.md).) 〔직전〕 2026-08-29 (#175 — **TASK-170 ㉮ 전 mTLS·도커 3서버 복구 드릴 실증**: Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions"·상위 mTLS 재연결·복구 후 처리 지속. `run-local-stack.ps1 -RestartFleet` 재현 배선(SSOT `Get-FleetEnv`). 상세=[세션로그 #175](../members/lim8603/workspace/session_logs/session_2026-08-29_003.md).) 〔직전〕 2026-08-23 (#170 — **TASK-172 완주: S3 프루닝 정착 + S4 보존 설정(a 백엔드·b UI).** S4b = **시안 회신이 Master 개입 3건으로 전역 페이지→되감기 바 톱니→다이얼로그로 이동**(보존값은 fleet마다 다르니 관제 뷰 맥락에). `RetentionSettings.tsx`(다이얼로그)·RewindBar 톱니·`getRetention`/`putRetention`·RBAC `fleet:configRetention`(사다리로 구현)·로케일 25키. vitest **235**·**e2e 24/24**(실 스택 브라우저 왕복). S4a = S4a = fleet 소유·영속(`retention_config.json` 파일=SSOT)·런타임 실효(원자값 라이브 읽기) `GET/PUT /config/retention`(Administrator+ 게이트) — 두 축(mcap 24h·ops 30d)+읽기전용 경계. 실 바이너리 왕복 확증(operator 403·admin 영속). S4b UI=시안 대기. serve **249**·rewind 통합 **13**. **S3** = ops 인덱스 프루닝을 이벤트 결속→**실 벽시계·유휴 안전**으로: 채널 `tokio`→`std::sync::mpsc`(`recv_timeout`)·startup 프루닝·시간 기반 주기 프루닝·`RETENTION_DAYS_DEFAULT` SSOT. **Master 결정 = mcap(24h 재생)↔ops(30d 집계) 두 축 유지 + 관계 문서화**(S4 설정 표면에서 함께 노출). writer_tests 3·serve **244**·clippy/fmt 0·**실 바이너리 구동**(시드 stale 프루닝→0·라이브 patrol 4행 적재·두 축 배너). 상세=[세션로그 #170](../members/lim8603/workspace/session_logs/session_2026-08-23_004.md).) 〔#169〕 **알람 원천 분류 체계 ADR-055 + a(원천 필드)·b(미스매치 감지기) 구현.** 원천 3값(`Robot`/`Control`/`Platform` 예약)·미스매치 감지(state.rs:318 불변식 검사기화→`robot_state_mismatch` Control 상시 알람)·표현 단일 통합·origin 데이터 보존. 검증 probe-alarm 29·probe-event 30·fleet serve 237·workspace 0실패·vitest 219·clippy/fmt/eslint 0. 상세 = 작업 스트림 · [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).) 〔#168〕 (**VDA5050 논의 종결 + B20 프론트 관통(알람 탭 「활성」 필터).** #167 백엔드 계약(`AlarmLive`·`FleetUpdate.alarms`)이 생성 타입에 다 있었으나 프론트가 소비 안 했다. **Master 결정 = 시안의 별도 카드 대신 알람 탭 필터를 넷으로**(활성·심각·경고·정보) — 운영현황 정돈 + 스트립 발생알림과 중복 방지. 「활성」이 상시 활성 집합을 든다(2줄 행·등급 칩 fill/border/ring·recovery Manual 알약/Auto 회색·등급順→오래된順·행클릭 로봇 선택·빈 상태·ack 없음). 로스터 tint 는 넣었다 **원복**. **캔버스: #167 요청 push→디자인 패널 시안→구현 회신(배치 변경) 되돌려 씀.** 존 열린 질문 답=맵 팝업 존은 지오메트리 실값이라 유지. **실 브라우저 e2e 20/20**(Solution :8080 실기동+목킹 WS). tsc/eslint 0·vitest 219·build. 〔#166〕 TASK-160 B46-B Done · 이월 없음 = 강제 종료 액션 관통 + **실 hung 프로세스 브라우저 관통 실측 완료**. `CONTROL_FORCE_STOP` verb(안전 질의 우회) + `kill_matching` pid kill(이름 재사용 가드) + `POST /sw-instances/{id}/force-stop`(developer 전용·개체 결속분 409 거절) + 클라 버튼(무응답에서만·확인 다이얼로그). Master 승인 = 새 verb(별도 RPC 아님). 실 드릴: agent 재시작 생존 ping → 원장 무응답 → 브라우저 강제 종료 → ping 실제 kill·원장 Stopped) |
+
+### 한 줄 상태 — #178 · #175 · #174 · #173 · #170 블록 원문
+
+**Build Phase — TASK-060 작업 탭 Done (#178): 작업양식 자리(placeholder) 형식화 — Q2 오더 다이얼로그 4탭(운반·이동·작업·SW) 완성.**
+작업양식의 자리는 스택 어디에도 형식화되어 있지 않았다(target 안 `{name}` 암묵·검증 밖·편집기 저작 불가·시드 0). Master 결정 = **D1 파생·문자열·D2 Solution 노출·범위 tracer**.
+Solution 이 스켈레톤 target 에서 자리를 파생해 `JobTemplate.placeholders` 로 노출(빈 자리 `{}` 422), 오더 다이얼로그 작업 탭이 양식→자리 입력→`bindings` 제출(하류 `expand` 는 #176 브리지로 이미 완성).
+검증 = Rust 단위 5 + 실 바이너리 왕복(POST `{station}`→`placeholders:["station"]`·GET·list·422·delete) · vitest 236 · **e2e 12 실 브라우저**(작업 탭 신규 3). 후속(둘째 층)=편집기 target 저작·자리 라벨/타입·스켈레톤 형식 정본화(TASK-146).
+⚠ 사고: 프리티어 오적용(설정 없는데 기본값 큰따옴표로 churn)→`git show` 원복·논리편집 재적용, memory 신설.
+이어서 같은 세션(#178)에서 **작업 탭 둘째 층 L1(편집기 target 저작)·Q4/Q5·Q3 처리량 카드**까지 진행: L1 = `MissionSkeletonEditor` 노드(target) 저작+빈 자리 차단+미리보기 `@target`+상세 자리 칩(Master (가) 문자열 유지). **Q4 Rewind·Q5 오버레이/경로 = 코드 완료 확정**(Explore) — "잔여"는 ui_spec §3.2.1 문서 드리프트였고 정정, 유일 실갭=도어/엘리베이터 상태색=서버 계약 후속. **Q3 처리량 카드 = Done**(fleet `GET /timeline/throughput` GROUP BY kind·스키마 무변경 → KpiStrip 「오늘 완료」·되감기 중 뺌). **Q1 복수 라이브 = 별도 설계 세션 이월**(InitFleet 생명주기·주소 계약 선행·3축 A/B/C, B12). 검증(누적) = jobTemplateMeta 6·fleet lib 250·vitest 244·e2e(order-dialog 12·job-templates 5·fleet-monitor 24). ⚠ 미푸시 누적·CI 차단 지속. 〔직전〕
+**Build Phase — TASK-170 ㉮ 복구 드릴 실증 (#175): 전 mTLS·도커 3서버에서 Fleet 재시작 복구가 화면 아닌 실 스택으로 닿았다.**
+TASK-067 종결(#174)로 도커 환경 게이트가 열려, `run-local-stack.ps1`(mTLS 기본) 3프로세스에서 order-sim 상위 push 로 인플라이트를 쌓고
+**Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작**했다. 배너가 `restored 136 orders, 140 missions` 를 보였고(mTLS `mutual=true` 유지·상위
+mTLS 재연결·복구 후 OrderCompleted 0→9 처리 지속), Redis event stream 만 재시작 시 새 epoch(관측/rewind = 런타임 재구축, ADR-051)로 돌고 복구 대상
+원장·미션·바인딩은 SQLite persist 가 들었다. **재현은 `run-local-stack.ps1 -RestartFleet` 로 배선**(SSOT `Get-FleetEnv` 로 기동/재시작 env 공유 = drift 0).
+**TASK-170 잔여 = live 로봇 이어받기 루프(B2 게이트)뿐.** ⚠ 미푸시 누적(이 세션 + #174 6 + #173 10)·CI 차단 중(리셋 후 마커 없이 push+`gh workflow run` 크로스OS).
+〔직전〕 **Build Phase — TASK-067 종결 (#174): 브로커 ACL 결정된 보류 + 콘솔 배포 형상 결정·구현.**
+남은 결정 잔여를 닫았다 — ① 브로커 인증/ACL = **결정된 보류**(RSK-015: rumqttd 0.20 토픽ACL 불가·inter-fleet 은
+브로커 인스턴스로 구조 격리·intra-fleet 수용·필요 시 ADR-058 신원+내장 인가훅) · ② **ADR-059 신설**(콘솔 = 정적
+`client/dist` 를 **Solution 서버가 tower-http `ServeDir`+SPA 폴백으로 직접 서빙**, 무게이트웨이·직결 정합, `/api`
+동오리진) + **구현·verify-by-running 완료**(실 dist+실 서버: 정적·SPA 폴백·에셋·라우트 우선·/api 비잠식 5동작).
+곁가지로 ADR-053 토폴로지 근거 교정(단일 멀티맵·멀티플릿 둘 다)·ADR-022 명료화(엘리베이터 핸드오프=Coordinator
+별도 평면). **TASK-067 = 실작업 전부 Done.** 다음 = TASK-170 mid-task 복구.
+⚠ 미푸시 누적(이 세션 6 + #173 의 10)·CI 차단 중(리셋 후 마커 없이 push+`gh workflow run` 크로스OS). 〔직전〕
+**Build Phase — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전 종결 (#173, ADR-057).**
+`run-local-stack.ps1 -Conduit/-Alarm` 이 슬라이스 B/C 실 스택을 재현 가능하게 굳혔고, 그 실기동이 F1 을 fleet
+자체 포트까지 확대 실측(51061 이 WinNAT excluded 범위에 걸려 `WSAEACCES` 크래시)해 Master 가 F1 전역 이전을
+결정(+"Linux 도 포함") → 전 리스너를 32768 밑으로: Fleet 21061·order-sim 21071/81/91·agent/solution 27xxx(ADR-057). 실 스택 4건 verify-by-running 관통·크레이트 테스트 0 fail. 〔직전〕
+**Build Phase — TASK-172 완주: 운영현황 하루 이력의 보존 축이 화면까지 닿았다 (#170).**
+#170 이 세 슬라이스로 닫았다 — **S3** 프루닝을 이벤트 결속에서 **실 벽시계·유휴 안전**으로 정착(+ mcap↔ops 두 축
+관계 문서화), **S4a** 보존 설정 백엔드(**fleet 소유·영속·런타임 실효** `GET/PUT /config/retention`, Administrator+
+사다리 게이트), **S4b** 보존 설정 UI. **S4b 는 시안 회신이 Master 개입 3건으로 전역 페이지에서 옮겨졌다** — 보존값은
+관제(fleet)마다 다르므로 어느 관제를 고치는지가 화면에 서야 하고, 그 맥락은 라이브 솔루션 셀렉트가 있는 관제 뷰뿐이라
+**되감기 바 오른쪽 끝 톱니 → 다이얼로그**가 됐다. 검증 = fleet serve 249 · vitest 235 · **e2e 24/24** · clippy/fmt/tsc/
+eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-by-running 관통.**
+⚠ 후속(선택): S2b 교차 run 벽시계 정밀도 · 알람 `Platform` 원천 · 통신두절/고아주문 Control 승격 · TASK-169 운반물 보유 잠금.
+
+### 현재 작업 스트림 — #178 · #175 · #174 · #173(×4) · #171 · #170(×3) · #169(×2) 원문
+
+- **#178 (2026-08-30) — TASK-060 작업 탭 Done: 작업양식 자리(placeholder) 형식화 (설계 [design_decisions_job_template_bindings.md](../03_design_artifacts/design_decisions_job_template_bindings.md)).** Master: "작업 탭 (Q2 완결)".
+  실사(Explore): 자리는 `target` 안 `{name}` 암묵 토큰·Solution 검증 밖·편집기 저작 불가·시드 0 — #177 이 본 "엔드포인트 부재" 보다 깊은 벽. 하류(제출→`expand`)는 #176 브리지로 완성.
+  **Master 결정(AskUserQuestion 2)**: D1=파생·문자열 · 범위=tracer(L2+L3, 편집기 L1 후속) · D2=Solution 노출.
+  **L2**: `skeleton_placeholders`(substitute 미러·distinct)+`JobTemplate.placeholders`(`#[sqlx(default)]` 파생, list/get/create/update)+`validate_skeleton` 빈 자리 422 · openapi/클라 재생성. **L3**: `ConsoleOrderBody` job_template 팔·`/job-templates` 로드·양식→자리 입력→bindings 제출·빈 자리 선-검증·자리없음 안내·로케일 3종.
+  **검증**: Rust 5 + **실 바이너리 왕복**(solution-serve-test+docker: POST `{station}`→`placeholders:["station"]`·GET·list·빈 `{}`→422·delete) · tsc/eslint/build 0 · vitest **236** · **e2e 12 실 브라우저**(작업 탭 신규 3).
+  **AppShell 오판 정정**(Master 지적): 오더 다이얼로그는 AppShell 아니라 `features/fleet/` 모달(관제 소환)이 올바름 — grep 잡음 오독. **프리티어 사고**: 설정 없는데 기본 prettier 로 전 파일 churn(작은→큰따옴표)→`git show HEAD:path` 원복·논리편집 재적용, [[no-prettier-eslint-is-the-gate]] 신설. 후속(둘째 층)=편집기 target 저작·자리 라벨/타입·TASK-146. ⚠ 미푸시 누적·CI 차단.
+- **#175 (2026-08-29) — TASK-170 ㉮ 전 mTLS·도커 3서버 복구 드릴 실증.** Master: "TASK-170 진행" → 잔여 두 갈래 중 **㉮ 도커 3서버 복구 드릴** 선택(AskUserQuestion).
+  TASK-067 종결(#174)로 도커 환경 게이트 열림. `run-local-stack.ps1`(mTLS 기본) 3프로세스 기동(Fleet `mutual=true`·gRPC https) → order-sim 상위 push 인플라이트 축적(kill 직전 189) → **Fleet 만 mid-flight kill → 동일 `FLEET_PERSIST_PATH` 재시작** → 배너 **`restored 136 orders, 140 missions`**.
+  복구 후 처리 지속(OrderCompleted 0→9·TaskCompleted 39·상위 mTLS 재연결 err 0). Redis event stream 은 재시작 시 새 epoch(관측/rewind = 런타임 재구축, ADR-051), 복구 대상 원장·미션·바인딩은 SQLite persist 가 든다.
+  **재현 배선**: `run-local-stack.ps1 -RestartFleet`(SSOT `Get-FleetEnv` 로 기동/재시작 env 공유 = drift 0 · `-RestartFleet` 분기를 Solution 기동 앞에 두어 Solution/order-sim 무영향) — 검증에서 fleet pid 20432→25044 교체 + `restored 176 orders, 187 missions` + stack.pids 정확 갱신. 변경 = `deploy/run-local-stack.ps1`+문서.
+  **이어서 B2 청소 묶음 실사·재분류** (Master: "B2 게이트 이어서" → "가부터 시작"): "B2" 라벨 세 겹 정정(conduit 실배선 #163 완료 · 백로그 "실드라이버 전 묶음" · 첫 실어댑터=TASK-142). **TASK-170 이어받기 게이트 = 실 vda5050 아니라 conduit-robot 구동 확장**(report_recovery 계약 이미 존재)으로 정정. B2 청소 = **Item 3 완료**(IoSignalValue `as_*` 비대칭 해소·커밋 `bb85ad0c`) · **Item 1 보류**(non_exhaustive: navigation tracer 실측 → 소비자 전부 workspace 내부·서드파티 유입경로 없음[Master: 비공개·자체제작] → ADR-019 §4 전제 재검토) · **Item 2 = 시뮬 센서 계층 착수 시 함께**(Master 지적 = 시뮬 센서 계층이 실 소비자, 확실 예정) · (나) 실충전=벤더 사양 별도. **원칙: 기준은 만들어보고 제시**(memory `standards-from-building-not-declaring`). ⚠ 미푸시 누적(㉮+Item 3 코드 포함)·CI 차단.
+- **#174 (2026-08-29) — TASK-067 종결: 브로커 ACL 보류 + 콘솔 배포 형상(ADR-059) 결정·구현.** Master: "TASK-067 잔여 마무리".
+  ① **브로커 인증/ACL = 결정된 보류** — rumqttd 0.20 실사: 접속 인증만·토픽 ACL 없음·mTLS CN 미전달. inter-fleet 은 브로커 인스턴스로 구조 격리, intra-fleet 로봇 대 로봇만 잔여 = **RSK-015 수용**(필요 시 ADR-058 신원+내장 인가훅, 외부 브로커 아님). VDA5050 도 인가를 브로커 위임(동일 벽).
+  ② Master 재확인으로 **ADR-053 토폴로지 근거 교정**(단일 플릿 멀티맵 ① · 멀티 플릿 ② **둘 다** 1급 — 내 "프로덕션=단일 플릿" 오독 정정) + **ADR-022 명료화**(엘리베이터 1→2층 = UC-F3, 미션 플릿전역 소유, 멀티플릿 핸드오프=브로커 재-home+Fleet Coordinator **별도 평면**, conduit MQTT 아님).
+  ③ **무게이트웨이 반성** → **ADR-059 신설·Accepted**: 콘솔 = 정적 `client/dist` 를 **Solution 서버가 tower-http `ServeDir`+SPA 폴백으로 직접 서빙**(`/api` 동오리진, 리버스프록시/게이트웨이 없음, 인증서=운영자 PC 사설 CA 신뢰). 게이트웨이 동인이 폐쇄망·표면 셋·균일 bearer 에선 약함 → 직결 미덕(단순·책임소재 명확). 나머지 배포 형상(패키징·자산 B10/B39·네이티브 B8·토폴로지)은 트리거별.
+  **구현·verify-by-running**: solution `serve.rs mount_console`(`PROBE_CONSOLE_DIR` 게이트·`build_router` 무변경). 실 dist+실 서버 5동작 관통(`/`·`/dashboard` SPA 폴백=index·`/assets/*.js`·`/health` 라우트 우선·`/api/v1/auth/me`=401 비잠식). check/clippy 0. 커밋 6(문서 5 `[skip ci]` + 코드 1 마커 없음). ⚠ 미푸시·CI 차단. **TASK-067 Done → 다음 = TASK-170.**
+- **#173 (2026-08-29) — TASK-067 conduit 오케스트레이션 + F1 전역 포트 이전(ADR-057).** Master: "TASK-067부터" → 슬라이스 선택 "오케스트레이션 스크립트".
+  `run-local-stack.ps1` 에 `-Conduit`(order-sim 대신 임베디드 브로커+`conduit-robot`·stub 0·DEMO_PATROL·plaintext 함의)·`-Alarm`(래치 E-stop) 추가.
+  **verify-by-running 이 F1 을 fleet 자체 포트까지 확대 실측** — fleet gRPC `51061` 이 WinNAT excluded 범위(50997–51096)에 걸려 `WSAEACCES(10013)` 크래시.
+  **Master 결정 = F1 전역 이전 착수 → ADR-057**: Fleet `51061→21061`·order-sim `51071/81/91→21071/81/91`·agent/solution `47xxx→27xxx`(바이너리 기본값, 전 OS 32768 밑). 실사 grep 전수 치환(agent `#[cfg(test)]` 51091 은 대상 밖).
+  **실 스택 4건 관통**: 세 모드 크래시 소멸 · conduit navigate 디스패치 MQTT 왕복(슬B) · E-stop 알람 Fleet `alarms[]`(슬C·origin Robot) · 기본 주문 왕복 OrderCompleted. 크레이트 테스트 0 fail. (포트 커밋 3건 완료.)
+- **#173 (2026-08-29) — F2 경화: agent/signal 표면 mTLS 강제 (Master: "이어서 F2").** 실사 함정 = Solution 세 표면(HTTP API 8080·agent 27420·fleet-signal 27421)이 전역 `PROBE_TLS_CLIENT_CA` 공유 → 전역으로 켜면 bearer HTTP API 까지 mTLS 되어 콘솔 붕괴. **Master 결정 = 전용 env**: `probe_tls::ENV_AGENT_CLIENT_CA`+`server_transport_with_client_ca`(서버 cert/key 공용·client-CA 만 표면별). agent/signal 이 그 변형으로 클라 인증서 강제, HTTP API 는 bearer 유지. run-local-stack mTLS 자동 주입. **verify-by-running**: 배너 agent/signal `mutual=true`·HTTP `mutual=false` · openssl 27420 certless=`certificate required` 거절·cert 제시=핸드셰이크 성공·8080 certless 수용. clippy/fmt 0·probe-tls 테스트 통과. (mTLS 는 `-plaintext` 대비 별도 피쳐 불필요 — Master 질문 답.) ⚠ 미커밋.
+- **#173 (2026-08-29) — mTLS conduit 로봇 (Master: "나머지 잔여 한개만 더. mTLS").** conduit 크레이트는 `connect_mtls`/`serve_mtls`+tracer 이미 보유 — gap = 실 경로 배선. fleet 브로커(`rumqttd::TlsConfig::Rustls`=클라 인증서 요구)·`wire_conduit_robots`(fleet 어댑터 connect_mtls)·`conduit-robot` bin(serve_mtls·probe-tls 정규 dep)·`run-local-stack -Conduit`=mTLS 기본(`-Plaintext`=cert-free). **verify-by-running 양쪽**: `-Conduit` 브로커 `[mTLS]`·robot mTLS·디스패치 관통 · `-Conduit -Plaintext` 평문·디스패치 관통. clippy/fmt 0·conduit 테스트 8/0(mtls tracer 포함). ⚠ 미커밋.
+- **#173 (2026-08-29) — Solution-주도 SyncSimulation (Master: "SyncSimulation 진행" → "최종 e2e").** 배선은 전부 존재(3 트리거·`ORDER_SIM_GRPC_URL`·0028·수신부, TASK-158) — gap = 실 스택 검증뿐(E2E 가 order-sim 목킹). `run-local-stack.ps1` non-conduit Solution env 에 `ORDER_SIM_GRPC_URL`(21081)+클라 mTLS(`-Sync` 무대) + **E2E `simulation-sync.spec.ts`** 신설(목킹 제거·실 push→`/state`=sync 관통, `E2E_ORDER_SIM_LIVE=1` 게이트, tsc/eslint 0). **verify-by-running**: 실 스택에서 예약 생성 2초 만에 order-sim `config_source` file→sync·solution_id 일치·시드 예약 적재 = **실 스택 최초 push 실증**. ⚠ 미커밋(스펙+`-Sync`+README+docs)·CI 차단 중 push 유보.
+- **#171 (2026-08-23) — 리스크 청산: RSK-011 · RSK-014 둘 다 Closed.** Master 지시.
+  **문서 드리프트 4건 정정** — 활성 Task 표의 TASK-172 행·다음 시작점·핵심 필드 3셀(#157 시점 잔존) · `risk_register` 의 RSK-014 ② 미반영.
+  **푸시** — 93커밋을 올렸다. head 마커가 `[skip ci]` 라 워크플로는 돌지 않았고(확인 완료), CI 는 여전히 차단 상태다
+  (야간 Security 스케줄이 8/19~8/23 매일 4~6초 만에 죽고 잡의 `steps` 가 비어 있다 = 잡이 시작조차 못 함).
+  **RSK-011** — 실사가 리스크 문구를 두 군데 정정했다: 생산자도 세 번 나누어 발행했고(`safety_thread.rs` 마지막 세 줄),
+  소비자는 Fleet 어댑터가 아니라 `ControlThread` 였다(같은 틱 2단계 grade + 3단계 envelope). 은퇴 모양을 띄운 독립 프로그램이
+  **200만 회 중 101만 회 혼합 관찰** — 단위 테스트가 양쪽을 따로 돌려서 안 보였을 뿐이다. Master 결정 = **arc-swap 스냅샷**:
+  `RuntimeHealthSnapshot` 한 벌을 `SharedHealth` 가 통째 교체하고 읽기는 lock-free 로 남는다(뮤텍스로 묶으면 E-Stop 판정이 락에 의존해
+  안전 hot path 가 후퇴한다). `SharedSafetyState`·`SharedHealthState` 은퇴(u8 등급 인코딩 동반 제거) · 패닉 경로도 한 번의 발행(등급 상향 래치).
+  **RSK-014 ③** — clippy 게이트를 세웠다. 프로덕션 **93건**(리스크 문구의 「1,015」은 테스트 포함 수였다) → **25건 전환 + 68건 `#[expect(reason)]` 30블록**.
+  전환 중 실물은 실드라이버 poisoned lock → `DeviceError`, Solution 발견 캐시의 영구 장애 방지, MPPI 의 `Normal::new` 진짜 실패 가지 제거(결정론 무영향).
+  **검증**: 워크스페이스 clippy 0 · `serve` 피처 clippy 0 · `cargo test --workspace` **126스위트 0실패** · fleet serve **249** · probe-runtime **129** · fmt 0.
+- **#170 (2026-08-23) — TASK-172 S4b: 보존 설정 UI (되감기 바 톱니 → 다이얼로그).** Master 「구현시작하자」. 시안 요청 후 회신 대조에서 **Master 개입 3건**을 발견 = 전역 설정 페이지가 아니라 **관제 되감기 바 오른쪽 끝 톱니 → 다이얼로그**로 이동(보존값은 관제[fleet]마다 다르므로 어느 관제를 고치는지가 화면에 서야 하고, 그 맥락은 라이브 솔루션 셀렉트가 있는 관제 뷰뿐이다). 디자인이 `SettingsView.dc.html` 회수·`RetentionSettings.dc.html` 신설.
+  **구현**: `RetentionSettings.tsx`(MUI 다이얼로그: 스코프 줄·두 필드 스텝퍼·읽기전용 경계·적용됨/실패 칩)·`RewindBar` 톱니(`onOpenSettings`)·`FleetView` 배선·`fleetOpsHistory` `getRetention`/`putRetention`·`fleetTypes` 재노출·RBAC `fleet:configRetention`(**시안 리터럴 대신 `hasPermission` 사다리로 구현**해 developer 포함·서버 `role_at_least_administrator` 정합)·배럴 `FastRewind`·로케일 ko/en/zh 25키. **S4a 백엔드는 그대로 유효**(fleet 소유 결정이 Master 지적1과 일치).
+  **검증**: tsc/eslint/build 0·**vitest 235**(+4 get/putRetention)·**fleet-monitor e2e 24/24**(신규 톱니→다이얼로그→GET 30/24→7 수정→저장→PUT{7,24}→적용됨→재잠금, **실 Solution 스택+브라우저 verify-by-running**). 커밋 = feat+docs. **TASK-172 완주.**
+- **#170 (2026-08-23) — TASK-172 S4a: 운영현황 보존 설정 백엔드 (fleet 소유·영속·런타임 실효).** S3 마감 후 Master 「이어가줘」 → S4 착수. 실사: 설정 페이지=placeholder만·범용 config 저장소 없음·fleet 보존=기동 env 전용. **Master 결정(AskUserQuestion)**: ① S4=**fleet 소유·영속·런타임 실효**(콘솔↔fleet 직결, Solution DB/SyncFleet 미경유) · ② **시안 요청**(design-context 캔버스 §🎨 push 완료).
+  **구현**: 신규 `retention_config.rs`(`retention_config.json` 파일=SSOT·env=폴백·두 `Arc<AtomicU64>` ms 라이브값) · recorder/index writer를 `u64`→`Arc<AtomicU64>` 라이브 읽기 전환(프루닝마다 read=재시작 없이 반영) · `GET /config/retention`(any token)·`PUT`(Administrator+ = `ws_auth::role_at_least_administrator` 사다리) → 두 축+읽기전용 경계(`calendar-day`·UTC offset) · wire DTO 2 · WsState/ReplaySources/ws_router 배선 · openapi+client 재생성. ⚠ 실 결함(실구동이 잡음): `load_or_init`이 recorder보다 먼저라 dir 미존재 seed 실패 → `create_dir_all` 추가.
+  **검증**: retention_config 유닛 4·ws_auth 사다리 1·rewind 통합 4·**serve 249**·rewind **13**·clippy/fmt 0·기본 피처. **실 바이너리 왕복**(verify-by-running): seed {30,24}→GET 200(offset 540)→operator PUT **403**→admin {7,12} 200→GET·파일 영속→PUT 0 **400**. 커밋 = feat+docs. **다음 = S4b UI(시안 회신 후).**
+- **#170 (2026-08-23) — TASK-172 S3: 운영현황 하루 이력 보존·프루닝 정착.** #169 다음 시작점(S3). 착수 실사 = writer 가 이미 30일 프루닝 중이나 **이벤트 흐름에 결속**(배치 도착 시만·cutoff=관측된 최신 이벤트 wall_ms)이라 유휴 시 정지 — 결함 아닌 「정착」 대상.
+  **Master 결정(AskUserQuestion) 2건**: ① 보존 축 = **mcap(24h 재생)↔ops(30d 집계) 두 창 유지 + 관계 문서화**(ADR-056 D4 「한 축」=하나의 보존 관심사·S4 설정 표면에서 함께 노출이지 하나의 값 아님) · ② 유휴 프루닝 = **넣는다**(startup + 시간 기반).
+  **구현**(`timeline_index.rs`·`bin/serve.rs`): 채널 `tokio::mpsc`→`std::sync::mpsc`(`recv_timeout` — 배치 없이 10분마다 프루닝 시계 확인) · startup 프루닝(기동 즉시) · 시간 기반 주기 프루닝(실 `SystemTime::now()`·시간당) · `spawn_with`(clock·wake·interval 주입)로 단위 검증 가능화 · `RETENTION_DAYS_DEFAULT` SSOT(bin fallback 참조·미사용 상수 실효) · writer 노트에 두 축 관계 명문화.
+  **검증**: writer_tests 3(startup·유휴시계·배치경로 — 실 스레드+주입 시계+실 SQLite)·fleet serve **244**(241+3)·기본 피처 check·clippy(`from_mins`)/fmt 0. **실 바이너리 구동**(verify-by-running): 시드 stale 행 기동 후 프루닝→0 · 라이브 patrol 이벤트 4행(`MissionStarted`/`TaskStarted`/`ZoneEntryGranted`) 신규 채널로 인덱스 적재 · 배너 두 축 각각 노출. **다음 = S4 설정 페이지.** 상세 = [세션로그 #170](../members/lim8603/workspace/session_logs/session_2026-08-23_004.md) · [TASK-172 §S3](../04_implementation/tasks/TASK-172.md).
+- **#169 (2026-08-23) — 이월 처리: 타임라인 축 기동 (접속 시 실 녹화 히스토리 시드).** Master 「이월부터」. #168 착수점.
+  콘솔 접속 시 그 순간부터 이벤트만 쌓여 접속 전 알람이 카운트·마커에 안 잡히던 것 → `fleetSlice.timelineSeeded`(병합·dedup·내림차순·`TIMELINE_LIMIT`·무배지)+`timelineKey` · `FleetView` 시드 훅(`live&&simTimeMs≠null` 1회 `fetchRewindManifest`→`fetchRewindWindow(atMs=now,span=max_span)`→dispatch, 503/실패 조용히 스킵, `seededRef` 1회성). **합성 금지·실 데이터 그대로.** 심각/경고/정보 카운트·재생바 마커가 `state.fleet.timeline`에서 파생하므로 시드 한 곳이 레버. 검증 vitest **223(+4)**·**fleet-monitor e2e 21/21**(신규 시드 e2e: `/rewind` mock→접속 전 Critical 알람이 타임라인·심각 카운트에)·**실 스택 브라우저 구동**(verify-by-running)·tsc/eslint 0. 커밋 `ab8ee57`. **남은 논의(보존/초기화 정책)는 Master 별도 세션.**
+- **#169 (2026-08-23) — 알람 원천 분류 체계 (ADR-055) + a·b 구현 (Master 주도 논의).** Master: 알람 원천을 엄격히 구분하되(로봇 발생 vs 관제 발생) 표현은 단일 창구로 통합. 예 = 로봇 정상인데 E-Stop 알람 → 관제 「미스매치」 알람.
+  **〔실사〕** 원천 필드 없음(`source`=식별자)·미스매치 감지 없음(오히려 `from_pb_state`가 알람으로 상태 덮어써 은폐)·관제 자체 발생은 주문 알람뿐. **〔분류 확정〕** 4축 직교(원천[신설]·지속성·등급·복구). 원천 3값 = `Robot`/`Control`/`Platform`. **agent=관제 팔다리라 별도 origin 아님**(agent발 조건 저자=Control). sim 서버(robot/order-sim)=독립 동작 전제라 알람 밖 · agent SW 인스턴스 상태 축=별개 창구. **`Platform`(agent OS 자원)은 canonical 명명만·구현 보류**(Master).
+  **〔a — 원천 필드〕** `AlarmOrigin{Robot,Control}` enum(+`as_str`)·`Alarm.origin`(#[serde(default)]=Robot)·`AlarmRaised{origin:String}`(stringly, grade 선례·serde default)·`AlarmLive.origin`·`FleetEvent.origin`. stamp: 로봇 알람=Robot(기본)·주문 알람=Control. openapi+client 재생성. 표현 통합 유지(원천별 분기 없음, 데이터만 보존).
+  **〔b — 미스매치 감지기〕** `RobotInput.reported_fault` 추가 → `detect_state_mismatches`(begin_tick, fold 뒤): 불변식(alarms non-empty ⟺ fault≠None) 위반 시 `robot_state_mismatch`(Control·Standing·Danger·Manual·source=robot_id) raise, 일치 시 clear. `from_pb_state` 파생 fault(운영 지속)와 **공존**. **`reconcile_source`가 Control 알람 안 지움**(origin 가드 = a의 첫 실효). `emit_alarm_transition` 추출로 로봇/미스매치 공용.
+  **검증**: probe-alarm 29·probe-event 30·fleet serve **237(+1)**·workspace 0실패·vitest 219·clippy/fmt/eslint 0. ⚠ 실 활성 미스매치 데이터 구동은 TASK-067 3서버 스택 게이트(단위 커버). 상세 = [ADR-055](../03_design_artifacts/adrs/ADR-055_Alarm_Origin_Taxonomy.md) · [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).
+
