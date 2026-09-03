@@ -208,9 +208,10 @@ async fn organization_state_reference_counts_and_delete_guard() {
     assert_eq!(
         refs["counts"].as_array().expect("counts").len(),
         // 12 = **소유자** 9종(ADR-030 스레딩 8 + ADR-046 설치본) + **제조사** 3종
-        // (로봇 모델 · 설비 · SW 계열, ADR-030 Amendment 1). 한 명부의 두 역할이라
-        // `equipments` 가 두 번 세어진다 — 라벨이 갈라져 있어 거부 다이얼로그가
-        // *"소유한 설비"* 와 *"만든 설비"* 를 따로 말한다.
+        // (로봇 모델 · 설비 타입 · SW 계열, ADR-030 Amendment 1). 설비는 소유자를
+        // 개체(`equipments`)가, 제조사를 타입(`equipment_types`)이 든다(ADR-062) —
+        // 라벨이 갈라져 있어 거부 다이얼로그가 *"소유한 설비"* 와 *"만든 설비 타입"* 을
+        // 따로 말한다.
         12,
         "both roles report, including the empty ones"
     );

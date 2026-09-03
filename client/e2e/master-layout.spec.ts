@@ -36,7 +36,9 @@ const VIEWS = [
   { path: '/master/robots', label: '로봇', seeded: SEED.robotModel },
   { path: '/master/users', label: '사용자', seeded: SEED.user },
   { path: '/master/organizations', label: '조직', seeded: SEED.organization },
-  { path: '/master/equipments', label: '설비', seeded: SEED.equipment },
+  // 설비도 Pattern B(ADR-062) — 목록은 **타입**이고 개체는 우측 상세에 산다. 시드 개체는
+  // 범용 충전기 타입(0039 시스템 행, 이름 = kind) 아래 있으므로 그 타입 행을 고른다.
+  { path: '/master/equipments', label: '설비', seeded: 'Charger' },
   { path: '/master/backgrounds', label: '배경', seeded: SEED.map },
   { path: '/master/job-templates', label: '작업양식', seeded: SEED.jobTemplate },
 ];

@@ -152,26 +152,26 @@
   "equipments": {
     "title": "설비",
     "columns": {
-      "name": "이름",
-      "type": "타입",
+      "name": "타입",
+      "kind": "종류",
+      "instanceCount": "개체 수",
       "createdAt": "등록일"
     },
     "form": {
-      "createTitle": "설비 추가",
-      "editTitle": "설비 편집",
-      "name": "이름",
-      "nameHelp": "설비를 식별하는 고유 이름",
-      "type": "설비 타입",
-      "typeHelp": "타입에 따라 아래 제원 항목이 달라집니다",
-      "capabilities": "능력",
-      "capabilitiesHelp": "목록에서 고르거나, 카탈로그 밖 벤더 능력은 x- 로 시작하세요",
+      "createTitle": "설비 타입 추가",
+      "editTitle": "설비 타입 편집",
+      "name": "타입 이름",
+      "nameHelp": "벤더 모델을 식별하는 이름 (예: 고속 충전기 C2)",
+      "kind": "종류",
+      "kindHelp": "종류에 따라 아래 제원 항목이 달라집니다",
+      "kindLocked": "범용 타입의 종류는 바꿀 수 없습니다",
       "specSection": "타입 제원",
-      "specSectionCaption": "설비 타입에 따라 달라집니다",
-      "noSchema": "이 타입은 제원 스키마가 없어 JSON으로 직접 편집합니다.",
-      "propertiesJson": "제원 JSON",
-      "propertiesJsonHelp": "저장 시 유효한 JSON인지 검사합니다"
+      "specSectionCaption": "이 타입의 모든 개체가 공유합니다",
+      "noSchema": "이 종류는 제원 스키마가 없어 JSON으로 직접 편집합니다.",
+      "specJson": "제원 JSON",
+      "specJsonHelp": "저장 시 유효한 JSON인지 검사합니다"
     },
-    "types": {
+    "kinds": {
       "Charger": "충전기",
       "SwapStation": "배터리 교환소",
       "Shutter": "셔터",
@@ -216,15 +216,38 @@
       "specRequired": "필수 항목입니다",
       "specNumber": "숫자만 입력할 수 있습니다"
     },
-    "filterPlaceholder": "이름으로 검색…",
+    "filterPlaceholder": "타입 이름으로 검색…",
+    "system": {
+      "badge": "범용",
+      "caption": "시스템 제공 범용 타입 — 제조사가 정해지지 않은 설비를 먼저 등록하는 자리입니다"
+    },
+    "instances": {
+      "title": "개체",
+      "caption": "이 타입으로 등록된 설비 — 도면에 놓는 일(배치)은 레이아웃 편집기에서 합니다",
+      "columns": {
+        "name": "이름",
+        "organization": "소유 조직",
+        "capabilities": "능력",
+        "registeredAt": "등록일"
+      },
+      "form": {
+        "createTitle": "{{type}} 개체 추가",
+        "editTitle": "설비 개체 편집",
+        "name": "이름",
+        "nameHelp": "현장에서 부르는 이름 또는 자산번호 (예: STK-02)",
+        "capabilities": "능력",
+        "capabilitiesHelp": "목록에서 고르거나, 카탈로그 밖 벤더 능력은 x- 로 시작하세요",
+        "propertiesJson": "개체 속성 JSON",
+        "propertiesJsonHelp": "이 한 대에만 해당하는 값 (선택) — 공유 제원은 타입이 듭니다"
+      }
+    },
     "detail": {
-      "placeholderTitle": "설비를 선택하세요",
-      "placeholderDescription": "왼쪽 목록에서 설비를 선택하면 타입별 제원을 확인할 수 있습니다.",
+      "placeholderTitle": "설비 타입을 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 타입을 선택하면 제원과 그 타입으로 등록된 개체를 볼 수 있습니다.",
       "updatedAt": "수정일",
       "noSpecs": "등록된 제원이 없습니다",
       "on": "사용",
-      "off": "미사용",
-      "instancesDeferred": "설비는 모델–개체 2단으로 나누지 않습니다 — 설비마다 인터페이스가 달라 공통 모델로 묶이지 않기 때문입니다(#146). 개별 설비의 제원은 위 속성에서 직접 관리합니다."
+      "off": "미사용"
     }
   },
   "swPackages": {
@@ -975,7 +998,11 @@
       "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",
       "portDirection": "방향",
       "portDirectionHint": "짐이 이 포트를 지나는 쪽 — 비우면 양방향",
-      "portDirectionOption": { "In": "입고", "Out": "출고", "Both": "양방향" },
+      "portDirectionOption": {
+        "In": "입고",
+        "Out": "출고",
+        "Both": "양방향"
+      },
       "contactNode": "접점 노드",
       "portsOnNode": "이 노드의 포트 {{count}}개",
       "from": "시작 노드",

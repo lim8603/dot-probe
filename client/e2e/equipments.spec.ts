@@ -2,86 +2,118 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 설비 동적 폼 실서버 E2E (TASK-058C, 시안 J3 `DynamicPropertiesForm`).
+ * 설비 2-tier 실서버 E2E (ADR-062, TASK-173 S1 — 시안 `EquipMasterDetail`).
  * 전제/헬퍼 = ./helpers.ts.
  *
- * 커버 흐름: 서버 제공 스키마(`GET /equipment-types`)로 렌더된 충전기 제원
- * 필드 → 스키마 유래 검증(필수/숫자) → 저장 시 타입 변환(숫자/스위치) API
- * 확인 → 편집 시드 → no-schema 타입 폴백(JSON 에디터) ↔ 원본 타입 복원 → 삭제.
+ * 커버 흐름: 범용(시스템) 타입 7종이 보인다 → 벤더 타입 추가(종류 스키마
+ * `GET /equipment-kinds` 로 렌더된 충전기 제원 → 스키마 유래 검증 → 타입 변환
+ * API 확인) → 그 타입 아래 개체 추가(우측 하위 목록·`type_id` 결속 API 확인)
+ * → 개체가 있는 타입은 삭제 거절(409) → 개체 삭제 → 타입 삭제.
  */
 
-test('설비 동적 폼 — 스키마 필드·검증·타입 변환·폴백', async ({ page, request, cleanup }) => {
-  const name = 'e2e-charger';
+test('설비 타입·개체 2-tier — 범용 시드·타입 제원·개체 결속·삭제 보호', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const typeName = 'e2e-charger-type';
+  const unitName = 'e2e-charger-unit';
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
-  cleanup.track('equipments', name);
+  cleanup.track('equipments', unitName);
+  cleanup.track('equipment-types', typeName);
   await cleanup.reclaim();
   await page.goto('/master/equipments');
   await expect(page.getByRole('heading', { name: '설비', exact: true })).toBeVisible();
 
-  // ── 생성: 충전기(기본 타입)의 스키마 필드가 렌더된다 ────────────────────
-  await page.getByRole('button', { name: '추가' }).click();
+  // ── 범용 시드: 종류마다 하나씩, 「범용」 배지를 단다 ────────────────────
+  await expect(rowByName(page, 'Charger')).toBeVisible();
+  await expect(rowByName(page, 'Charger').getByText('범용')).toBeVisible();
+
+  // ── 타입 생성: 충전기(기본 종류)의 스키마 필드가 렌더된다 ────────────────
+  await page.getByRole('button', { name: '추가' }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('설비 추가')).toBeVisible();
+  await expect(dialog.getByText('설비 타입 추가')).toBeVisible();
   await expect(dialog.getByText('타입 제원')).toBeVisible();
   await expect(dialog.getByLabel('정격 출력')).toBeVisible();
-  await expect(dialog.getByLabel('지원 로봇 전압')).toBeVisible();
   await expect(dialog.getByRole('combobox', { name: '커넥터 타입' })).toBeVisible();
 
   // 스키마 유래 검증: 숫자 형식 오류 + 필수 누락이 인라인 에러로 표시된다.
-  await dialog.getByLabel('이름').fill(name);
+  await dialog.getByLabel('타입 이름').fill(typeName);
   await dialog.getByLabel('정격 출력').fill('칠');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog.getByText('숫자만 입력할 수 있습니다')).toBeVisible();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
 
-  // 올바른 값으로 저장 — 스위치(자동 도킹)도 켠다.
   await dialog.getByLabel('정격 출력').fill('7.5');
   await dialog.getByLabel('지원 로봇 전압').fill('24');
   await dialog.getByLabel('자동 도킹').check();
   await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(page.getByText('생성되었습니다.')).toBeVisible();
+  await expect(page.getByText('생성되었습니다.').last()).toBeVisible();
 
-  // ── API 확인: 폼 값이 타입에 맞게 변환되어 저장됐다 ─────────────────────
+  // ── API 확인: 제원이 타입(`spec`)에 타입 변환되어 저장됐다 ────────────────
   const token = await apiToken(request);
-  const listRes = await request.get(
-    `/api/v1/equipments?filter[name]=${encodeURIComponent(name)}`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  const listed = (await listRes.json()) as {
-    items: Array<{ id: string; properties: Record<string, unknown> }>;
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const typeList = (await (
+    await request.get(
+      `/api/v1/equipment-types?filter[name]=${encodeURIComponent(typeName)}`,
+      auth,
+    )
+  ).json()) as {
+    items: Array<{ id: string; kind: string; is_system: boolean; spec: Record<string, unknown> }>;
   };
-  expect(listed.items.length).toBe(1);
-  expect(listed.items[0].properties).toMatchObject({
+  expect(typeList.items.length).toBe(1);
+  const typeId = typeList.items[0].id;
+  expect(typeList.items[0].kind).toBe('Charger');
+  expect(typeList.items[0].is_system).toBe(false);
+  expect(typeList.items[0].spec).toMatchObject({
     rated_power_kw: 7.5,
     supported_voltage_v: 24,
     connector_type: 'CCS',
     auto_docking: true,
   });
 
-  // ── 편집: 저장된 제원이 폼에 시드되고, 타입 전환은 폴백↔복원이 된다 ──────
-  await page.getByPlaceholder('이름으로 검색…').fill(name);
-  await expect(rowByName(page, name)).toBeVisible();
-  await rowByName(page, name).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('설비 편집')).toBeVisible();
-  await expect(dialog.getByLabel('정격 출력')).toHaveValue('7.5');
-  await expect(dialog.getByLabel('자동 도킹')).toBeChecked();
+  // ── 개체 추가: 타입을 고르면 우측에 개체 하위 목록이 열린다 ──────────────
+  await page.getByPlaceholder('타입 이름으로 검색…').fill(typeName);
+  await expect(rowByName(page, typeName)).toBeVisible();
+  await rowByName(page, typeName).click();
+  const detail = page.getByRole('heading', { name: typeName });
+  await expect(detail).toBeVisible();
+  await expect(page.getByText('정격 출력')).toBeVisible();
+  await expect(page.getByText('7.5')).toBeVisible();
 
-  // 스키마 없는 타입(도어) → JSON 폴백 배너 + 에디터.
-  await dialog.getByRole('combobox', { name: '설비 타입' }).click();
-  await page.getByRole('option', { name: '도어' }).click();
-  await expect(dialog.getByText(/제원 스키마가 없어/)).toBeVisible();
-  await expect(dialog.getByLabel('제원 JSON')).toBeVisible();
+  const panel = page.getByText('개체', { exact: true }).locator('..').locator('..');
+  await panel.getByRole('button', { name: '추가' }).click();
+  await expect(dialog.getByText(`${typeName} 개체 추가`)).toBeVisible();
+  await dialog.getByLabel('이름').fill(unitName);
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByText('생성되었습니다.').last()).toBeVisible();
+  await expect(rowByName(page, unitName)).toBeVisible();
 
-  // 원래 타입(충전기)으로 되돌리면 원본 제원이 복원된다.
-  await dialog.getByRole('combobox', { name: '설비 타입' }).click();
-  await page.getByRole('option', { name: '충전기' }).click();
-  await expect(dialog.getByLabel('정격 출력')).toHaveValue('7.5');
-  await dialog.getByRole('button', { name: '취소' }).click();
+  // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
+  const unitList = (await (
+    await request.get(`/api/v1/equipments?filter[name]=${encodeURIComponent(unitName)}`, auth)
+  ).json()) as {
+    items: Array<{ id: string; type_id: string; type_name: string; equipment_type: string }>;
+  };
+  expect(unitList.items.length).toBe(1);
+  expect(unitList.items[0].type_id).toBe(typeId);
+  expect(unitList.items[0].type_name).toBe(typeName);
+  expect(unitList.items[0].equipment_type).toBe('Charger');
 
-  // ── 정리: 삭제 ──────────────────────────────────────────────────────────
-  await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
+  // ── 삭제 보호: 개체가 있는 타입은 409 ─────────────────────────────────
+  const blocked = await request.delete(`/api/v1/equipment-types/${typeId}`, auth);
+  expect(blocked.status()).toBe(409);
+
+  // ── 정리: 개체 → 타입 순서로 삭제 ──────────────────────────────────────
+  await rowByName(page, unitName).getByRole('button', { name: '삭제' }).click();
   await expect(page.getByText('삭제 확인')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
-  await expect(page.getByText('삭제되었습니다.')).toBeVisible();
-  await expect(rowByName(page, name)).toHaveCount(0);
+  await expect(page.getByText('삭제되었습니다.').last()).toBeVisible();
+  await expect(rowByName(page, unitName)).toHaveCount(0);
+
+  await rowByName(page, typeName).getByRole('button', { name: '삭제' }).click();
+  await expect(page.getByText('삭제 확인')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+  await expect(page.getByText('삭제되었습니다.').last()).toBeVisible();
+  await expect(rowByName(page, typeName)).toHaveCount(0);
 });

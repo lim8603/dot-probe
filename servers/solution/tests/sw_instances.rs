@@ -607,7 +607,9 @@ async fn an_instance_cannot_be_two_machines_at_once() {
     let artifact_id = seed_release(&fx, "1.0.0").await;
     let (robot_id, _) = seed_robot(&fx).await;
     let equipment_id: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO equipments (name, equipment_type) VALUES ($1, 'conveyor') RETURNING id",
+        "INSERT INTO equipments (name, type_id)
+         VALUES ($1, (SELECT id FROM equipment_types WHERE is_system AND kind = 'Conveyor'))
+         RETURNING id",
     )
     .bind(name("equip"))
     .fetch_one(&fx.pool)

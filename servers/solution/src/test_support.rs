@@ -79,6 +79,7 @@ async fn force_delete(
         "payloads" => force_delete_plain(&state, "payloads", id).await?,
         "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
         "equipments" => force_delete_plain(&state, "equipments", id).await?,
+        "equipment-types" => force_delete_plain(&state, "equipment_types", id).await?,
         "job-templates" => force_delete_plain(&state, "job_templates", id).await?,
         "sw-packages" => force_delete_sw_package(&state, id).await?,
         other => {

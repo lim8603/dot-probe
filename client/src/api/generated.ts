@@ -266,12 +266,13 @@ export interface components {
             capabilities: unknown;
             /** Format: date-time */
             created_at: string;
+            /** @description The type's kind — read from the type, display/filter only. */
             equipment_type: string;
             /** Format: uuid */
             id: string;
             /**
              * Format: uuid
-             * @description Manufacturer — the same registry in its other role: who built it.
+             * @description The type's manufacturer — read from the type, display/filter only.
              */
             manufacturer_id?: string | null;
             name: string;
@@ -281,18 +282,53 @@ export interface components {
              *     boundary.
              */
             organization_id?: string | null;
+            /** @description Per-unit properties (free JSON — the shared spec lives on the type). */
             properties: unknown;
+            /**
+             * Format: uuid
+             * @description Reference tier (`equipment_types`).
+             */
+            type_id: string;
+            /** @description Whether the type is a seeded generic row ("vendor not decided yet"). */
+            type_is_system: boolean;
+            /** @description Read from the type — display only. */
+            type_name: string;
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description One equipment type plus the JSON Schema of its `properties` payload. */
-        EquipmentTypeDef: {
-            equipment_type: string;
+        /** @description One equipment kind plus the JSON Schema of the type spec it shapes. */
+        EquipmentKindDef: {
+            kind: string;
             /**
-             * @description JSON Schema (object) for `Equipment::properties`, or `null` when the
+             * @description JSON Schema (object) for `EquipmentType::spec`, or `null` when the
              *     type has no structured spec yet.
              */
             schema?: unknown;
+        };
+        EquipmentType: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Instances (`equipments`) pointing at this type.
+             */
+            instance_count: number;
+            /** @description Seeded generic row: undeletable, kind is fixed. */
+            is_system: boolean;
+            /** @description Catalogue kind (`GET /equipment-kinds`) — decides the `spec` schema. */
+            kind: string;
+            /**
+             * Format: uuid
+             * @description Manufacturer = organization in its other role (ADR-030 Amendment 1).
+             */
+            manufacturer_id?: string | null;
+            name: string;
+            /** @description Shared model spec, shaped by the kind's JSON Schema. */
+            spec: unknown;
+            /** Format: date-time */
+            updated_at: string;
         };
         /**
          * @description Axis-aligned site extent in metres. Always a **derived** value (drawing
@@ -1178,12 +1214,6 @@ export interface components {
         UpsertEquipment: {
             /** @description Omitted = declares nothing (a complete answer, not a missing one). */
             capabilities?: unknown;
-            equipment_type: string;
-            /**
-             * Format: uuid
-             * @description Manufacturer organization; `null` clears it.
-             */
-            manufacturer_id?: string | null;
             name: string;
             /**
              * Format: uuid
@@ -1191,6 +1221,18 @@ export interface components {
              */
             organization_id?: string | null;
             properties?: unknown;
+            /** Format: uuid */
+            type_id: string;
+        };
+        UpsertEquipmentType: {
+            kind: string;
+            /**
+             * Format: uuid
+             * @description `null` clears it.
+             */
+            manufacturer_id?: string | null;
+            name: string;
+            spec?: unknown;
         };
         UpsertJobTemplate: {
             description?: string | null;

@@ -190,9 +190,13 @@ mod tests {
     /// signal (TASK-064 ④-c-①), and 0036 the status axis on that table —
     /// `pending`→`installing`→`installed`/`failed` — so the install coordinator
     /// can claim a signal and record how far its install got (TASK-064 ④-c-②).
+    /// 0037 payload max exposure, 0038 the `Unresponsive` state on `sw_instances`
+    /// (TASK-160 B46-A), and 0039 the equipment reference tier — `equipment_types`
+    /// with the seven generic system rows, `equipments.type_id`, and the two read
+    /// views (ADR-062, TASK-173 S1).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 38;
+    const MIGRATION_COUNT: usize = 39;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

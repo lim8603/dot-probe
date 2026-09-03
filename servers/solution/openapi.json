@@ -506,7 +506,10 @@
         "required": [
           "id",
           "name",
+          "type_id",
+          "type_name",
           "equipment_type",
+          "type_is_system",
           "properties",
           "capabilities",
           "created_at",
@@ -521,7 +524,8 @@
             "format": "date-time"
           },
           "equipment_type": {
-            "type": "string"
+            "type": "string",
+            "description": "The type's kind — read from the type, display/filter only."
           },
           "id": {
             "type": "string",
@@ -533,7 +537,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Manufacturer — the same registry in its other role: who built it."
+            "description": "The type's manufacturer — read from the type, display/filter only."
           },
           "name": {
             "type": "string"
@@ -546,25 +550,94 @@
             "format": "uuid",
             "description": "Owner organization (ADR-030 Amendment 1) — a filter aid, not an access\nboundary."
           },
-          "properties": {},
+          "properties": {
+            "description": "Per-unit properties (free JSON — the shared spec lives on the type)."
+          },
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Reference tier (`equipment_types`)."
+          },
+          "type_is_system": {
+            "type": "boolean",
+            "description": "Whether the type is a seeded generic row (\"vendor not decided yet\")."
+          },
+          "type_name": {
+            "type": "string",
+            "description": "Read from the type — display only."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
           }
         }
       },
-      "EquipmentTypeDef": {
+      "EquipmentKindDef": {
         "type": "object",
-        "description": "One equipment type plus the JSON Schema of its `properties` payload.",
+        "description": "One equipment kind plus the JSON Schema of the type spec it shapes.",
         "required": [
-          "equipment_type"
+          "kind"
         ],
         "properties": {
-          "equipment_type": {
+          "kind": {
             "type": "string"
           },
           "schema": {
-            "description": "JSON Schema (object) for `Equipment::properties`, or `null` when the\ntype has no structured spec yet."
+            "description": "JSON Schema (object) for `EquipmentType::spec`, or `null` when the\ntype has no structured spec yet."
+          }
+        }
+      },
+      "EquipmentType": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "spec",
+          "is_system",
+          "instance_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Instances (`equipments`) pointing at this type."
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Seeded generic row: undeletable, kind is fixed."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Catalogue kind (`GET /equipment-kinds`) — decides the `spec` schema."
+          },
+          "manufacturer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Manufacturer = organization in its other role (ADR-030 Amendment 1)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "spec": {
+            "description": "Shared model spec, shaped by the kind's JSON Schema."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -2579,22 +2652,11 @@
         "type": "object",
         "required": [
           "name",
-          "equipment_type"
+          "type_id"
         ],
         "properties": {
           "capabilities": {
             "description": "Omitted = declares nothing (a complete answer, not a missing one)."
-          },
-          "equipment_type": {
-            "type": "string"
-          },
-          "manufacturer_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Manufacturer organization; `null` clears it."
           },
           "name": {
             "type": "string"
@@ -2607,7 +2669,35 @@
             "format": "uuid",
             "description": "Owner organization; `null` clears it."
           },
-          "properties": {}
+          "properties": {},
+          "type_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "UpsertEquipmentType": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "manufacturer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`null` clears it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "spec": {}
         }
       },
       "UpsertJobTemplate": {

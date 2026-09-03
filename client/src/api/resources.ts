@@ -9,6 +9,7 @@
  * openapi paths 코드젠 전환은 별도 판단 — #117 세션 로그.)
  */
 export const CRUD_RESOURCES = [
+  'equipment-types',
   'equipments',
   'job-templates',
   'maps',

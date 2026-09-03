@@ -74,7 +74,12 @@ const REFERENCING_TABLES: [(&str, &str, &str); 12] = [
         "robot_models_manufacturer",
         "manufacturer_id",
     ),
-    ("equipments", "equipments_manufacturer", "manufacturer_id"),
+    // ADR-062 — 제조사는 타입(레퍼런스)이 든다. 개체는 소유 조직만.
+    (
+        "equipment_types",
+        "equipment_types_manufacturer",
+        "manufacturer_id",
+    ),
     ("sw_packages", "sw_packages_manufacturer", "manufacturer_id"),
 ];
 

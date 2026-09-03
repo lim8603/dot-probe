@@ -46,6 +46,7 @@ export type TrackableEntity =
   | 'payloads'
   | 'payload-instances'
   | 'equipments'
+  | 'equipment-types'
   | 'job-templates'
   | 'sw-packages'
   | 'work-instructions';
@@ -67,6 +68,8 @@ const ENTITIES: Record<TrackableEntity, EntityShape> = {
   'robot-instances': { nameField: 'serial_number', order: 20 },
   'payload-instances': { nameField: 'serial_number', order: 20 },
   equipments: { nameField: 'name', order: 20 },
+  // 개체가 타입을 물고 있다(ADR-062 RESTRICT) — 타입은 모델과 같은 자리.
+  'equipment-types': { nameField: 'name', order: 40 },
   'sw-packages': { nameField: 'name', order: 20 },
   maps: { nameField: 'name', order: 30 },
   'robot-models': { nameField: 'name', order: 40 },

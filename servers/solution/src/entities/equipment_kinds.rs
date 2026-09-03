@@ -1,18 +1,20 @@
-//! `equipment-types` — per-type JSON Schemas for `equipments.properties`
-//! (TASK-058C, Master decision #089: the server is the single source for the
-//! dynamic-form schema; the client fetches these and renders the "타입 제원"
-//! section from them).
+//! `equipment-kinds` — the catalogue of equipment **kinds** and the JSON Schema
+//! each kind gives to `equipment_types.spec` (ADR-062, TASK-173 S1).
 //!
-//! The list is static — it mirrors the `EquipmentType` value object
-//! (`domain_model.md` §3.7) and needs no database. A `null` schema means the
-//! type has no structured spec yet; the client falls back to its raw-JSON
-//! editor for those (`design_briefs_retired.md#brief-058c` `no-schema` state). Schemas use plain
-//! JSON Schema keywords plus three extensions the form renderer understands:
-//! `x-unit` (input adornment), `title` (display fallback when the client has
-//! no i18n key for the property), and a top-level `x-field-order` (render
-//! order — `serde_json` maps sort keys alphabetically, so key order cannot
-//! carry it).
-
+//! A kind is what the platform knows how to treat (charger, conveyor, door…);
+//! a **type** (`equipment_types` table) is one vendor model of a kind, and an
+//! **instance** (`equipments`) is one installed unit of a type. The kinds are
+//! static — they mirror the `EquipmentType` value object (`domain_model.md`
+//! §3.7) and are seeded as the generic system rows of `equipment_types`
+//! (migration 0039) so an unknown site can register "a charger" before the
+//! vendor is decided.
+//!
+//! A `null` schema means the kind has no structured spec yet; the client falls
+//! back to its raw-JSON editor for those. Schemas use plain JSON Schema
+//! keywords plus three extensions the form renderer understands: `x-unit`
+//! (input adornment), `title` (display fallback when the client has no i18n
+//! key for the property), and a top-level `x-field-order` (render order —
+//! `serde_json` maps sort keys alphabetically, so key order cannot carry it).
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
@@ -21,30 +23,31 @@ use utoipa::ToSchema;
 
 use crate::app::AppState;
 
-/// One equipment type plus the JSON Schema of its `properties` payload.
+/// One equipment kind plus the JSON Schema of the type spec it shapes.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct EquipmentTypeDef {
-    pub equipment_type: String,
-    /// JSON Schema (object) for `Equipment::properties`, or `null` when the
+pub struct EquipmentKindDef {
+    pub kind: String,
+    /// JSON Schema (object) for `EquipmentType::spec`, or `null` when the
     /// type has no structured spec yet.
     pub schema: Option<Value>,
 }
 
-/// `/equipment-types` read-only route.
+/// `/equipment-kinds` read-only route.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/equipment-types", get(list))
+    Router::new().route("/equipment-kinds", get(list))
 }
 
-async fn list() -> Json<Vec<EquipmentTypeDef>> {
+async fn list() -> Json<Vec<EquipmentKindDef>> {
     Json(definitions())
 }
 
-/// All equipment types in `domain_model.md` §3.7 order. Schema content is
+/// All equipment kinds in `domain_model.md` §3.7 order. Schema content is
 /// reviewed with the 058C mockups — types still under discussion carry `None`.
-fn definitions() -> Vec<EquipmentTypeDef> {
+#[must_use]
+pub fn definitions() -> Vec<EquipmentKindDef> {
     vec![
-        EquipmentTypeDef {
-            equipment_type: "Charger".to_owned(),
+        EquipmentKindDef {
+            kind: "Charger".to_owned(),
             schema: Some(json!({
                 "type": "object",
                 "x-field-order": [
@@ -79,20 +82,20 @@ fn definitions() -> Vec<EquipmentTypeDef> {
                 "required": ["rated_power_kw", "supported_voltage_v", "connector_type"]
             })),
         },
-        EquipmentTypeDef {
-            equipment_type: "SwapStation".to_owned(),
+        EquipmentKindDef {
+            kind: "SwapStation".to_owned(),
             schema: None,
         },
-        EquipmentTypeDef {
-            equipment_type: "Shutter".to_owned(),
+        EquipmentKindDef {
+            kind: "Shutter".to_owned(),
             schema: None,
         },
-        EquipmentTypeDef {
-            equipment_type: "Door".to_owned(),
+        EquipmentKindDef {
+            kind: "Door".to_owned(),
             schema: None,
         },
-        EquipmentTypeDef {
-            equipment_type: "Conveyor".to_owned(),
+        EquipmentKindDef {
+            kind: "Conveyor".to_owned(),
             schema: Some(json!({
                 "type": "object",
                 "x-field-order": ["belt_width_mm", "drive_speed_mps", "transfer_direction"],
@@ -118,12 +121,12 @@ fn definitions() -> Vec<EquipmentTypeDef> {
                 "required": ["belt_width_mm", "drive_speed_mps", "transfer_direction"]
             })),
         },
-        EquipmentTypeDef {
-            equipment_type: "Elevator".to_owned(),
+        EquipmentKindDef {
+            kind: "Elevator".to_owned(),
             schema: None,
         },
-        EquipmentTypeDef {
-            equipment_type: "Workstation".to_owned(),
+        EquipmentKindDef {
+            kind: "Workstation".to_owned(),
             schema: None,
         },
     ]
@@ -137,10 +140,7 @@ mod tests {
     /// a drifted list would desync the client's type select from the domain.
     #[test]
     fn covers_all_domain_equipment_types() {
-        let types: Vec<String> = definitions()
-            .into_iter()
-            .map(|d| d.equipment_type)
-            .collect();
+        let types: Vec<String> = definitions().into_iter().map(|d| d.kind).collect();
         assert_eq!(
             types,
             [
@@ -165,24 +165,24 @@ mod tests {
             assert_eq!(
                 schema["type"], "object",
                 "{}: schema must be an object schema",
-                def.equipment_type
+                def.kind
             );
             let props = schema["properties"]
                 .as_object()
-                .unwrap_or_else(|| panic!("{}: properties must be an object", def.equipment_type));
+                .unwrap_or_else(|| panic!("{}: properties must be an object", def.kind));
             if let Some(required) = schema.get("required") {
                 for name in required.as_array().expect("required must be an array") {
                     let name = name.as_str().expect("required entries are strings");
                     assert!(
                         props.contains_key(name),
                         "{}: required field '{name}' missing from properties",
-                        def.equipment_type
+                        def.kind
                     );
                 }
             }
             let order: Vec<&str> = schema["x-field-order"]
                 .as_array()
-                .unwrap_or_else(|| panic!("{}: x-field-order missing", def.equipment_type))
+                .unwrap_or_else(|| panic!("{}: x-field-order missing", def.kind))
                 .iter()
                 .map(|v| v.as_str().expect("x-field-order entries are strings"))
                 .collect();
@@ -193,7 +193,7 @@ mod tests {
             assert_eq!(
                 sorted, prop_names,
                 "{}: x-field-order must cover exactly the schema properties",
-                def.equipment_type
+                def.kind
             );
         }
     }

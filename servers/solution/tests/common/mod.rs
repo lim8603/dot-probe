@@ -118,7 +118,7 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
 /// 물고 있으므로 그 순서로는 회수가 죽는데, **한 스위트가 둘 다 심은 적이 없어서**
 /// 여태 안 터졌다. TASK-065 결속 시험이 처음으로 둘을 함께 심었다. 여기 적힌
 /// *"순서가 계약이다"* 는 옳았고, **배열이 그 계약을 어기고 있었다.**
-const PLAIN_OWNED_TABLES: [(&str, &str); 8] = [
+const PLAIN_OWNED_TABLES: [(&str, &str); 9] = [
     // 설치본이 가장 먼저 — 릴리즈와 개체 둘 다 물고 있다.
     ("sw_instances", "host_name"),
     // 개체가 모델보다 먼저.
@@ -127,6 +127,8 @@ const PLAIN_OWNED_TABLES: [(&str, &str); 8] = [
     ("payload_instances", "serial_number"),
     ("payloads", "name"),
     ("equipments", "name"),
+    // 개체가 타입보다 먼저 (ADR-062 — RESTRICT).
+    ("equipment_types", "name"),
     ("job_templates", "name"),
     ("sw_packages", "name"),
 ];

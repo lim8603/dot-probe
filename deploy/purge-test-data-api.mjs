@@ -74,6 +74,7 @@ const ENTITIES = [
     prefixes: ['e2e-', 'smoke-', 'test-support-', 'lifecycle-test', 'overlay-', 'gov-tier-map'],
   },
   { path: 'robot-models', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
+  { path: 'equipment-types', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
   { path: 'payloads', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
   {
     // Rust 통합 스위트가 만드는 접두사가 대부분이다 — 그쪽 suite 들은 뒷정리

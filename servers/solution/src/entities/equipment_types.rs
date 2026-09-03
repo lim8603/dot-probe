@@ -1,0 +1,213 @@
+//! `equipment_types` — the equipment **reference tier**: one row per vendor
+//! model of a kind (ADR-062, TASK-173 S1).
+//!
+//! Three layers: kind (code catalogue, `equipment_kinds.rs`) → **type** (this
+//! table — manufacturer + shared spec, global) → instance (`equipments`, one
+//! installed unit, global) → placement (solution overlay, S2). A type exists
+//! so that twelve identical dock connectors carry their maker, power and
+//! dimensions once instead of twelve times (#182 — the "revival trigger"
+//! written down in #146 fired).
+//!
+//! The seven kinds are seeded as **system rows** (`is_system`, migration
+//! 0039): generic types with no manufacturer, so a site whose vendor is not
+//! decided yet can register "a charger" and swap the type later. System rows
+//! cannot be deleted and cannot change kind; a type with instances cannot be
+//! deleted either — both are 409, not FK noise.
+
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::empty_object;
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+    stale_or_missing,
+};
+
+/// Reads go through the view so the master list can show how many instances
+/// point at each type without a second query per row.
+const SPEC: ListSpec = ListSpec {
+    table: "equipment_type_rows",
+    sortable: &["name", "kind", "instance_count", "created_at", "updated_at"],
+    filter_exact: &[
+        ("kind", ExactKind::Text),
+        ("manufacturer_id", ExactKind::Uuid),
+        ("is_system", ExactKind::Bool),
+    ],
+    filter_like: &["name"],
+};
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct EquipmentType {
+    pub id: Uuid,
+    pub name: String,
+    /// Catalogue kind (`GET /equipment-kinds`) — decides the `spec` schema.
+    pub kind: String,
+    /// Manufacturer = organization in its other role (ADR-030 Amendment 1).
+    pub manufacturer_id: Option<Uuid>,
+    /// Shared model spec, shaped by the kind's JSON Schema.
+    pub spec: Value,
+    /// Seeded generic row: undeletable, kind is fixed.
+    pub is_system: bool,
+    /// Instances (`equipments`) pointing at this type.
+    pub instance_count: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpsertEquipmentType {
+    pub name: String,
+    pub kind: String,
+    /// `null` clears it.
+    pub manufacturer_id: Option<Uuid>,
+    #[serde(default = "empty_object")]
+    pub spec: Value,
+}
+
+/// `/equipment-types` CRUD routes.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/equipment-types", get(list).post(create))
+        .route(
+            "/equipment-types/{id}",
+            get(get_one).put(update).delete(delete),
+        )
+}
+
+fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
+    if body.kind.trim().is_empty() {
+        return Err(ApiError::Validation("kind must not be empty".to_owned()));
+    }
+    if !body.spec.is_object() {
+        return Err(ApiError::Validation(
+            "spec must be a JSON object".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<EquipmentType>> {
+    Ok(
+        sqlx::query_as::<_, EquipmentType>("SELECT * FROM equipment_type_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<EquipmentType>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
+}
+
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Json(body): Json<UpsertEquipmentType>,
+) -> ApiResult<(StatusCode, Json<EquipmentType>)> {
+    validate(&body)?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO equipment_types (name, kind, manufacturer_id, spec)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id",
+    )
+    .bind(&body.name)
+    .bind(body.kind.trim())
+    .bind(body.manufacturer_id)
+    .bind(&body.spec)
+    .fetch_one(&state.pool)
+    .await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<UpsertEquipmentType>,
+) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
+    validate(&body)?;
+    // A system row keeps its kind — the seed row *is* the kind's generic type,
+    // and instances registered under it rely on that meaning.
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if current.is_system && current.kind != body.kind.trim() {
+        return Err(ApiError::Conflict(
+            "system equipment type keeps its kind".to_owned(),
+        ));
+    }
+    let updated: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE equipment_types SET
+            name = $2, kind = $3, manufacturer_id = $4, spec = $5, updated_at = now()
+         WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(&body.name)
+    .bind(body.kind.trim())
+    .bind(body.manufacturer_id)
+    .bind(&body.spec)
+    .bind(expected)
+    .fetch_optional(&state.pool)
+    .await?;
+    match updated {
+        Some(id) => {
+            let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+            Ok(json_with_etag(row.updated_at, row))
+        }
+        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    }
+}
+
+async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    let expected = expected_updated_at(&headers)?;
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if current.is_system {
+        return Err(ApiError::Conflict(
+            "system equipment type cannot be deleted".to_owned(),
+        ));
+    }
+    if current.instance_count > 0 {
+        return Err(ApiError::Conflict(format!(
+            "equipment type is used by {} equipment instance(s)",
+            current.instance_count
+        )));
+    }
+    let result = sqlx::query(
+        "DELETE FROM equipment_types
+         WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

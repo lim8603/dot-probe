@@ -1,20 +1,16 @@
-//! `equipments` — field equipment master data (`data_model.md` §2.6).
+//! `equipments` — equipment **instances**: one installed unit of an equipment
+//! type (`data_model.md` §2.6, ADR-062).
 //!
-//! **설비는 개체 한 층이다 — 모델 층을 두지 않는다** (Master #146). 로봇이
-//! `robot_models` ↔ `robot_instances` 로 갈린 것과 대비되는데, 이것은 **미완이 아니라
-//! 결정**이다: 모델 층은 *같은 것이 여럿*일 때 공유 사실을 한 곳에 두는 장치인데,
-//! 설비는 *"어떤 제조업이냐, 어떤 공장이냐에 따라 천차만별"* 이고 **인터페이스가
-//! 표준화되지 않아** 상속시킬 공유 사실이 없다. 실측으로도 이 표의 내용은 이미 전부
-//! 개체별이다 — `properties` 는 타입별 유연 스키마이고 `capabilities` 는 개체가
-//! 선언한다(ADR-038).
+//! Three layers: kind (code catalogue) → type (`equipment_types`, vendor model
+//! with maker and shared spec) → **instance** (this table — asset identity,
+//! owner organization, per-unit properties, declared capabilities, and the
+//! `sw_instances` that are installed on it) → placement (solution overlay,
+//! TASK-173 S2). Instances are created here and in no other screen; the
+//! layout editor only picks a registered instance and places it.
 //!
-//! 그래서 **`manufacturer_id` 도 개체가 든다**(ADR-030 Amendment 1) — 붙일 모델 층이
-//! 없고, `equipment_type` 은 **종류**이지 회사가 아니다(거기 달면 *"모든 충전기는 한
-//! 회사가 만들었다"* 가 된다).
-//!
-//! 표준화되지 않는 인터페이스를 받는 자리는 **`facility` 축**이다(`ports/probe-charger`
-//! 가 그 선례 — *"as facility infrastructure, not robot devices"*). 근거 전문과
-//! 되살아나는 트리거는 `domain_model.md` §설비에 모델 층을 두지 않는 이유.
+//! The manufacturer lives on the type since 0039 (it used to sit here while
+//! there was no model tier — #146, superseded by ADR-062). Capabilities stay
+//! per instance (ADR-038 — judgement is per (robot × equipment) pair).
 
 use std::collections::HashMap;
 
@@ -39,24 +35,43 @@ use crate::page::{
     stale_or_missing,
 };
 
+/// Reads go through `equipment_rows`, which joins the type so a row carries
+/// its kind (`equipment_type` — the old column name, kept so
+/// `filter[equipment_type]=Charger` still means what it meant), type name and
+/// manufacturer without a second query.
 const SPEC: ListSpec = ListSpec {
-    table: "equipments",
-    sortable: &["name", "equipment_type", "created_at", "updated_at"],
+    table: "equipment_rows",
+    sortable: &[
+        "name",
+        "type_name",
+        "equipment_type",
+        "created_at",
+        "updated_at",
+    ],
     filter_exact: &[
+        ("type_id", ExactKind::Uuid),
         ("equipment_type", ExactKind::Text),
         ("organization_id", ExactKind::Uuid),
-        // 같은 명부의 두 번째 역할 (ADR-030 Amendment 1) — 소유자와 제조사가
-        // 나란히 걸린다. 설비는 모델 층이 없어 개체가 직접 든다.
         ("manufacturer_id", ExactKind::Uuid),
     ],
-    filter_like: &["name"],
+    filter_like: &["name", "type_name"],
 };
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Equipment {
     pub id: Uuid,
     pub name: String,
+    /// Reference tier (`equipment_types`).
+    pub type_id: Uuid,
+    /// Read from the type — display only.
+    pub type_name: String,
+    /// The type's kind — read from the type, display/filter only.
     pub equipment_type: String,
+    /// The type's manufacturer — read from the type, display/filter only.
+    pub manufacturer_id: Option<Uuid>,
+    /// Whether the type is a seeded generic row ("vendor not decided yet").
+    pub type_is_system: bool,
+    /// Per-unit properties (free JSON — the shared spec lives on the type).
     pub properties: Value,
     /// Declared capabilities, shared catalogue (ADR-038). Same shape as
     /// `robot_models.capabilities` — judgement is per (robot × equipment) pair.
@@ -64,8 +79,6 @@ pub struct Equipment {
     /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
     /// boundary.
     pub organization_id: Option<Uuid>,
-    /// Manufacturer — the same registry in its other role: who built it.
-    pub manufacturer_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -73,7 +86,7 @@ pub struct Equipment {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertEquipment {
     pub name: String,
-    pub equipment_type: String,
+    pub type_id: Uuid,
     #[serde(default = "empty_object")]
     pub properties: Value,
     /// Omitted = declares nothing (a complete answer, not a missing one).
@@ -81,8 +94,6 @@ pub struct UpsertEquipment {
     pub capabilities: Value,
     /// Owner organization; `null` clears it.
     pub organization_id: Option<Uuid>,
-    /// Manufacturer organization; `null` clears it.
-    pub manufacturer_id: Option<Uuid>,
 }
 
 /// `/equipments` CRUD routes.
@@ -90,6 +101,15 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/equipments", get(list).post(create))
         .route("/equipments/{id}", get(get_one).put(update).delete(delete))
+}
+
+async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<Equipment>> {
+    Ok(
+        sqlx::query_as::<_, Equipment>("SELECT * FROM equipment_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
 }
 
 async fn list(
@@ -101,11 +121,7 @@ async fn list(
 }
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = sqlx::query_as::<_, Equipment>("SELECT * FROM equipments WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
 
@@ -114,20 +130,19 @@ async fn create(
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<(StatusCode, Json<Equipment>)> {
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
-    let row = sqlx::query_as::<_, Equipment>(
-        "INSERT INTO equipments
-            (name, equipment_type, properties, capabilities, organization_id, manufacturer_id)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING *",
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
     )
     .bind(&body.name)
-    .bind(&body.equipment_type)
+    .bind(body.type_id)
     .bind(&body.properties)
     .bind(&body.capabilities)
     .bind(body.organization_id)
-    .bind(body.manufacturer_id)
     .fetch_one(&state.pool)
     .await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -139,26 +154,27 @@ async fn update(
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
-    let row = sqlx::query_as::<_, Equipment>(
+    let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipments SET
-            name = $2, equipment_type = $3, properties = $4,
-            organization_id = $6, capabilities = $7, manufacturer_id = $8,
-            updated_at = now()
-         WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5)
-         RETURNING *",
+            name = $2, type_id = $3, properties = $4, capabilities = $5,
+            organization_id = $6, updated_at = now()
+         WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
+         RETURNING id",
     )
     .bind(id)
     .bind(&body.name)
-    .bind(&body.equipment_type)
+    .bind(body.type_id)
     .bind(&body.properties)
-    .bind(expected)
-    .bind(body.organization_id)
     .bind(&body.capabilities)
-    .bind(body.manufacturer_id)
+    .bind(body.organization_id)
+    .bind(expected)
     .fetch_optional(&state.pool)
     .await?;
-    match row {
-        Some(row) => Ok(json_with_etag(row.updated_at, row)),
+    match updated {
+        Some(id) => {
+            let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+            Ok(json_with_etag(row.updated_at, row))
+        }
         None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
     }
 }

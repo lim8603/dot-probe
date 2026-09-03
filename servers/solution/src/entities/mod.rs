@@ -4,6 +4,7 @@
 pub mod agent_discovery;
 pub mod audit;
 pub mod capabilities;
+pub mod equipment_kinds;
 pub mod equipment_types;
 pub mod equipments;
 pub mod job_templates;

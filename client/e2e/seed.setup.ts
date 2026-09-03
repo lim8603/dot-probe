@@ -108,9 +108,12 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     });
   }
 
+  // 개체는 타입을 가리킨다(ADR-062) — 범용 충전기 시드 행(이름 = kind, 0039).
+  const chargerTypeId = await findId(api, token, 'equipment-types', 'name', 'Charger');
+  expect(chargerTypeId, 'seeded generic Charger type').toBeTruthy();
   await ensure(api, token, 'equipments', 'name', SEED.equipment, {
     name: SEED.equipment,
-    equipment_type: 'Charger',
+    type_id: chargerTypeId,
     organization_id: organizationId,
     properties: {
       rated_power_kw: 7.4,

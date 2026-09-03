@@ -152,26 +152,26 @@
   "equipments": {
     "title": "设备",
     "columns": {
-      "name": "名称",
-      "type": "类型",
-      "createdAt": "注册日期"
+      "name": "类型",
+      "kind": "种类",
+      "instanceCount": "个体数",
+      "createdAt": "登记日期"
     },
     "form": {
-      "createTitle": "添加设备",
-      "editTitle": "编辑设备",
-      "name": "名称",
-      "nameHelp": "用于识别设备的唯一名称",
-      "type": "设备类型",
-      "typeHelp": "下方规格项随类型而变化",
-      "capabilities": "能力",
-      "capabilitiesHelp": "从列表中选择；目录之外的厂商能力请以 x- 开头",
+      "createTitle": "添加设备类型",
+      "editTitle": "编辑设备类型",
+      "name": "类型名称",
+      "nameHelp": "用于识别厂商型号的名称（例：高速充电器 C2）",
+      "kind": "种类",
+      "kindHelp": "下方规格项随种类而变化",
+      "kindLocked": "通用类型的种类不可更改",
       "specSection": "类型规格",
-      "specSectionCaption": "随设备类型而不同",
-      "noSchema": "该类型没有规格架构 — 请直接编辑 JSON。",
-      "propertiesJson": "规格 JSON",
-      "propertiesJsonHelp": "保存时校验是否为有效 JSON"
+      "specSectionCaption": "该类型的所有个体共享",
+      "noSchema": "该种类没有规格架构 — 请直接编辑 JSON。",
+      "specJson": "规格 JSON",
+      "specJsonHelp": "保存时校验是否为有效 JSON"
     },
-    "types": {
+    "kinds": {
       "Charger": "充电器",
       "SwapStation": "换电站",
       "Shutter": "卷帘门",
@@ -216,15 +216,38 @@
       "specRequired": "此项为必填项",
       "specNumber": "只能输入数字"
     },
-    "filterPlaceholder": "按名称搜索…",
+    "filterPlaceholder": "按类型名称搜索…",
+    "system": {
+      "badge": "通用",
+      "caption": "系统提供的通用类型 — 厂商未定的设备先在此登记"
+    },
+    "instances": {
+      "title": "个体",
+      "caption": "以此类型登记的设备 — 在图纸上放置（布置）在布局编辑器中进行",
+      "columns": {
+        "name": "名称",
+        "organization": "所属组织",
+        "capabilities": "能力",
+        "registeredAt": "登记日期"
+      },
+      "form": {
+        "createTitle": "添加 {{type}} 个体",
+        "editTitle": "编辑设备个体",
+        "name": "名称",
+        "nameHelp": "现场名称或资产编号（例：STK-02）",
+        "capabilities": "能力",
+        "capabilitiesHelp": "从列表中选择；目录之外的厂商能力请以 x- 开头",
+        "propertiesJson": "个体属性 JSON",
+        "propertiesJsonHelp": "仅适用于这一台的值（可选）— 共享规格由类型承载"
+      }
+    },
     "detail": {
-      "placeholderTitle": "请选择设备",
-      "placeholderDescription": "在左侧列表中选择设备，即可查看其类型定义的规格。",
+      "placeholderTitle": "请选择设备类型",
+      "placeholderDescription": "在左侧列表中选择类型，即可查看其规格和以该类型登记的个体。",
       "updatedAt": "更新日期",
       "noSpecs": "未登记规格",
       "on": "启用",
-      "off": "停用",
-      "instancesDeferred": "设备不划分为型号与个体两层 — 各设备的接口差异过大，无法归入统一型号（#146）。各设备的规格直接在上方属性中管理。"
+      "off": "停用"
     }
   },
   "swPackages": {
@@ -975,7 +998,11 @@
       "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",
       "portDirection": "方向",
       "portDirectionHint": "货物通过此货口的方向 — 留空表示双向",
-      "portDirectionOption": { "In": "入库", "Out": "出库", "Both": "双向" },
+      "portDirectionOption": {
+        "In": "入库",
+        "Out": "出库",
+        "Both": "双向"
+      },
       "contactNode": "接点节点",
       "portsOnNode": "该节点上有 {{count}} 个货口",
       "from": "起始节点",

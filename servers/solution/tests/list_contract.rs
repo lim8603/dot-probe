@@ -28,12 +28,24 @@ async fn send(
     (reply.status, reply.headers, reply.body)
 }
 
+/// The seeded generic type of `kind` (migration 0039) — every instance needs a type.
+async fn system_type_id(app: &Router, kind: &str) -> String {
+    let uri = format!("/api/v1/equipment-types?filter[kind]={kind}&filter[is_system]=true");
+    let (status, _, page) = send(app, "GET", &uri, None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    page["items"][0]["id"]
+        .as_str()
+        .expect("system type")
+        .to_owned()
+}
+
 async fn create_equipment(app: &Router, name: &str) -> String {
+    let type_id = system_type_id(app, "Charger").await;
     let (status, _, created) = send(
         app,
         "POST",
         "/api/v1/equipments",
-        Some(json!({ "name": name, "equipment_type": "Charger" })),
+        Some(json!({ "name": name, "type_id": type_id })),
         None,
     )
     .await;
@@ -159,8 +171,21 @@ const SWEEP: &[SweepRow] = &[
     ),
     (
         "/api/v1/equipments",
-        &["name", "equipment_type", "created_at", "updated_at"],
-        &[("equipment_type", "Charger"), ("name", "x")],
+        &[
+            "name",
+            "type_name",
+            "equipment_type",
+            "created_at",
+            "updated_at",
+        ],
+        &[
+            ("type_id", UUID),
+            ("equipment_type", "Charger"),
+            ("organization_id", UUID),
+            ("manufacturer_id", UUID),
+            ("name", "x"),
+            ("type_name", "x"),
+        ],
     ),
     (
         "/api/v1/payloads",
@@ -395,7 +420,7 @@ async fn etag_if_match_optimistic_locking() {
         .to_owned();
 
     // Conditional update with the fresh ETag succeeds and returns a new one.
-    let body = json!({ "name": name, "equipment_type": "Door" });
+    let body = json!({ "name": name, "type_id": system_type_id(&app, "Door").await });
     let (status, headers, _) = send(&app, "PUT", &path, Some(body.clone()), Some(&etag)).await;
     assert_eq!(status, StatusCode::OK);
     let etag2 = headers

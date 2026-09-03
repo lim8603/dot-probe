@@ -152,26 +152,26 @@
   "equipments": {
     "title": "Equipment",
     "columns": {
-      "name": "Name",
-      "type": "Type",
+      "name": "Type",
+      "kind": "Kind",
+      "instanceCount": "Units",
       "createdAt": "Registered"
     },
     "form": {
-      "createTitle": "Add equipment",
-      "editTitle": "Edit equipment",
-      "name": "Name",
-      "nameHelp": "Unique name identifying the equipment",
-      "type": "Equipment type",
-      "typeHelp": "The spec fields below depend on the type",
-      "capabilities": "Capabilities",
-      "capabilitiesHelp": "Pick from the list, or prefix a vendor capability with x-",
+      "createTitle": "Add equipment type",
+      "editTitle": "Edit equipment type",
+      "name": "Type name",
+      "nameHelp": "Identifies the vendor model (e.g. Fast charger C2)",
+      "kind": "Kind",
+      "kindHelp": "The spec fields below depend on the kind",
+      "kindLocked": "A generic type keeps its kind",
       "specSection": "Type specs",
-      "specSectionCaption": "Varies by equipment type",
-      "noSchema": "This type has no spec schema — edit the JSON directly.",
-      "propertiesJson": "Specs JSON",
-      "propertiesJsonHelp": "Validated as JSON on save"
+      "specSectionCaption": "Shared by every unit of this type",
+      "noSchema": "This kind has no spec schema — edit the JSON directly.",
+      "specJson": "Specs JSON",
+      "specJsonHelp": "Validated as JSON on save"
     },
-    "types": {
+    "kinds": {
       "Charger": "Charger",
       "SwapStation": "Swap station",
       "Shutter": "Shutter",
@@ -216,15 +216,38 @@
       "specRequired": "This field is required",
       "specNumber": "Numbers only"
     },
-    "filterPlaceholder": "Search by name…",
+    "filterPlaceholder": "Search by type name…",
+    "system": {
+      "badge": "Generic",
+      "caption": "System-provided generic type — register equipment here before the vendor is decided"
+    },
+    "instances": {
+      "title": "Units",
+      "caption": "Equipment registered under this type — placing them on a drawing happens in the layout editor",
+      "columns": {
+        "name": "Name",
+        "organization": "Owner",
+        "capabilities": "Capabilities",
+        "registeredAt": "Registered"
+      },
+      "form": {
+        "createTitle": "Add {{type}} unit",
+        "editTitle": "Edit equipment unit",
+        "name": "Name",
+        "nameHelp": "Site name or asset number (e.g. STK-02)",
+        "capabilities": "Capabilities",
+        "capabilitiesHelp": "Pick from the list, or prefix a vendor capability with x-",
+        "propertiesJson": "Unit properties JSON",
+        "propertiesJsonHelp": "Values specific to this one unit (optional) — shared specs live on the type"
+      }
+    },
     "detail": {
-      "placeholderTitle": "Select equipment",
-      "placeholderDescription": "Pick a piece of equipment on the left to review the specs its type defines.",
+      "placeholderTitle": "Select an equipment type",
+      "placeholderDescription": "Pick a type on the left to see its specs and the units registered under it.",
       "updatedAt": "Updated",
-      "noSpecs": "No specs registered",
+      "noSpecs": "No specs recorded",
       "on": "On",
-      "off": "Off",
-      "instancesDeferred": "Equipment is not split into model and unit tiers — interfaces differ too much from one machine to the next to share a common model (#146). Each machine’s specs are managed directly in the attributes above."
+      "off": "Off"
     }
   },
   "swPackages": {
@@ -975,7 +998,11 @@
       "levelHint": "Order within the ports stacked on this node — leave blank for a single port",
       "portDirection": "Direction",
       "portDirectionHint": "Which way a payload moves through this port — blank means both",
-      "portDirectionOption": { "In": "Inbound", "Out": "Outbound", "Both": "Both ways" },
+      "portDirectionOption": {
+        "In": "Inbound",
+        "Out": "Outbound",
+        "Both": "Both ways"
+      },
       "contactNode": "Contact node",
       "portsOnNode": "{{count}} port(s) on this node",
       "from": "From node",
