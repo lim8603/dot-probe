@@ -179,7 +179,7 @@ class Component extends DCLogic {
         _lifeDot: "width:6px; height:6px; border-radius:50%; background:" + lc.dot + ";",
         lifeLabel: lc.label,
         _onCopy: () => this.setState({ notice: "\"" + sol.name + "\"의 복제본이 생성되었습니다 · 배경 핀 유지, 오버레이·규칙·트래픽 복사." }),
-        _onOpen: () => this.setState({ notice: "\"" + sol.name + "\" 상세 화면으로 이동합니다." }),
+        _onOpen: () => { if (this.props.onOpenDetail) this.props.onOpenDetail(sol.name, sol.life); else this.setState({ notice: "\"" + sol.name + "\" 상세 화면으로 이동합니다." }); },
       };
     });
 

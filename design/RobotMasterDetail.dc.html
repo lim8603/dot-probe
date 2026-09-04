@@ -11,23 +11,29 @@
 <body>
 <x-dc>
 <div style="{{ cWrap }}">
-  <div style="{{ pageHdr }}"><span style="{{ pageTitle }}">로봇</span></div>
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">로봇</span>
+    </div>
+  </div>
   <div style="{{ bodyRow }}">
 
   <!-- ================= LEFT : MODELS ================= -->
   <div style="{{ cLeft }}">
     <div style="{{ hdr }}">
       <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-        <span style="{{ hdrTitle }}">로봇 모델</span>
+        <span style="{{ hdrTitle }}">로봇 모델 목록</span>
         <span style="{{ countBadge }}">{{ modelTotal }}</span>
       </div>
       <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
     </div>
 
     <div style="{{ listFilterRow }}">
-      <div style="flex:1; min-width:0;">
-        <dc-import name="OrgCombo" value="{{ makerFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 제조사" width="100%" dark="{{ dark }}" on-select="{{ onMakerFilterSelect }}" hint-size="100%,30px"></dc-import>
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="모델명 · 기능" value="{{ query }}" onChange="{{ onQuery }}"></input>
       </div>
+      <dc-import name="OrgCombo" value="{{ makerFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 제조사" width="180px" dark="{{ dark }}" on-select="{{ onMakerFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
     <div style="{{ gridHead }}">
@@ -74,7 +80,7 @@
 
     <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
       <div style="{{ detHead }}">
-        <div>
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden;">
           <div style="display:flex; align-items:center; gap:10px;">
             <span style="{{ detTitle }}">{{ selName }}</span>
             <span style="{{ chipCap }}">{{ selPrefix }}</span>
@@ -111,13 +117,7 @@
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
           <div style="{{ filterCtrlWrap }}">
-            <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
-            <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
-              <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
-                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
-              </sc-for>
-            </select>
-            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+            <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
           </div>
           <button style="{{ addBtn }}" onClick="{{ openInstDialog }}"><span style="font-size:15px; line-height:1;">+</span> 인스턴스 추가</button>
         </div>
@@ -320,7 +320,9 @@ class Component extends DCLogic {
 
     // sort + paginate models — 제조사 필터가 목록을 먼저 좁힌다
     const makerFiltered = this.MODELS.filter(m => s.makerFilter === "all" || this.makerOf(m) === s.makerFilter);
-    const sorted = [...makerFiltered].sort((a, b) => {
+    const q = (s.query || "").trim().toLowerCase();
+    const matched = q ? makerFiltered.filter(m => (m.name + " " + (m.caps || []).join(" ")).toLowerCase().indexOf(q) !== -1) : makerFiltered;
+    const sorted = [...matched].sort((a, b) => {
       let av, bv;
       if (s.sortKey === "inst") { av = a.instCount; bv = b.instCount; }
       else { av = a.name; bv = b.name; }
@@ -387,13 +389,13 @@ class Component extends DCLogic {
     }
 
     const mEnd = Math.min(mStart + PAGE, sorted.length);
-    const modelRange = (mStart + 1) + "–" + mEnd + " / " + sorted.length;
+    const modelRange = (sorted.length === 0 ? 0 : mStart + 1) + "–" + mEnd + " / " + sorted.length;
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
 
     const modelHasPrev = s.modelPage > 0;
-    const modelHasNext = mEnd < this.MODELS.length;
+    const modelHasNext = mEnd < sorted.length;
     const instHasPrev = s.instPage > 0;
     const instHasNext = sel && (s.instPage + 1) * PAGE < selInstCount;
 
@@ -401,8 +403,14 @@ class Component extends DCLogic {
 
     return {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
-      pageHdr: "padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, modelPage: 0 }),
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
       cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       cRight: "flex:1; min-width:380px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
@@ -464,8 +472,8 @@ class Component extends DCLogic {
       phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
       phSub: "font-size:13px; color:" + t.textFaint + "; max-width:280px; line-height:1.6;",
 
-      detHead: "display:flex; align-items:flex-start; justify-content:space-between; padding:18px 20px 16px; border-bottom:1px solid " + t.border + ";",
-      detTitle: "font-size:19px; font-weight:600; color:" + t.text + ";",
+      detHead: "display:flex; align-items:center; justify-content:space-between; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
 
       attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (this.props.dark ? "#1a1a1a" : "#fafbfc") + ";",

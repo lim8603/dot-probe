@@ -11,7 +11,11 @@
 <body>
 <x-dc>
 <div style="{{ cWrap }}">
-  <div style="{{ pageHdr }}"><span style="{{ pageTitle }}">배경</span></div>
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">배경</span>
+    </div>
+  </div>
   <div style="{{ bodyRow }}">
 
   <!-- ================= LEFT : BACKGROUNDS ================= -->
@@ -28,12 +32,11 @@
     </div>
 
     <div style="{{ filterRow }}">
-      <div style="flex:1; min-width:0;">
-        <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="100%" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="100%,30px"></dc-import>
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="이름 · 층" value="{{ query }}" onChange="{{ onQuery }}"></input>
       </div>
-      <sc-if value="{{ orgFilterActive }}" hint-placeholder-val="{{ false }}">
-        <button style="{{ filterClearBtn }}" onClick="{{ onClearOrgFilter }}">필터 해제</button>
-      </sc-if>
+      <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
     <div style="{{ gridHead }}">
@@ -77,12 +80,10 @@
 
     <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
       <div style="{{ header }}">
-        <div style="min-width:220px; flex:1;">
-          <div style="{{ eyebrow }}">{{ selMeta }}</div>
-          <div style="{{ nameRow }}">
-            <span style="{{ name }}">{{ selName }}</span>
-            <span style="{{ chipPrimary }}">현재 {{ selVersion }}</span>
-          </div>
+        <div style="{{ nameRow }}">
+          <span style="{{ name }}">{{ selName }}</span>
+          <span style="{{ chipPrimary }}">현재 {{ selVersion }}</span>
+          <span style="{{ eyebrow }}">{{ selMeta }}</span>
         </div>
         <div style="{{ headerActions }}">
           <button style="{{ secondaryBtn }}" onClick="{{ onCompare }}">{{ compareIcon }}버전 비교</button>
@@ -289,7 +290,9 @@ class Component extends DCLogic {
     const chipWarn = "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(245,124,0,.18)" : "rgba(245,124,0,.12)") + "; color:" + t.warn + "; white-space:nowrap;";
 
     const orgFiltered = s.orgFilter === "all" ? this.BGS : this.BGS.filter(m => m.org === s.orgFilter);
-    const sorted = [...orgFiltered].sort((a, b) => {
+    const q = (s.query || "").trim().toLowerCase();
+    const matched = q ? orgFiltered.filter(m => (m.name + " " + (m.floor || "")).toLowerCase().indexOf(q) !== -1) : orgFiltered;
+    const sorted = [...matched].sort((a, b) => {
       const cmp = a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
       return s.sortDir === "asc" ? cmp : -cmp;
     });
@@ -335,13 +338,14 @@ class Component extends DCLogic {
 
     return {
       cWrap: "display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
-      pageHdr: "padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
       cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
 
-      hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + "; gap:8px;",
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; gap:8px;",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
@@ -349,7 +353,12 @@ class Component extends DCLogic {
       uploadIcon: this.icon("upload", 13),
       onImport: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
 
-      filterRow: "display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + ";",
+      filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, bgPage: 0 }),
       filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
       filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:260px;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
@@ -395,10 +404,10 @@ class Component extends DCLogic {
       phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
       phSub: "font-size:13px; color:" + t.textFaint + "; max-width:280px; line-height:1.6;",
 
-      header: "display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:12px 16px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + "; flex:none;",
-      eyebrow: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.05em; margin-bottom:6px;",
-      nameRow: "display:flex; align-items:center; gap:10px;",
-      name: "font-size:19px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
+      header: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + "; flex:none;",
+      eyebrow: "min-width:0; font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      nameRow: "flex:1; min-width:0; display:flex; align-items:center; gap:10px; overflow:hidden;",
+      name: "flex:none; font-size:16px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
       headerActions: "display:flex; align-items:center; gap:8px; flex:none;",
       secondaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       primaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:6px; padding:8px 15px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",

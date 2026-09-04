@@ -11,7 +11,11 @@
 <body>
 <x-dc>
 <div style="{{ cWrap }}">
-  <div style="{{ pageHdr }}"><span style="{{ pageTitle }}">사용자</span></div>
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">사용자</span>
+    </div>
+  </div>
   <div style="{{ bodyRow }}">
 
   <!-- ================= LEFT : USERS ================= -->
@@ -25,12 +29,11 @@
     </div>
 
     <div style="{{ filterRow }}">
-      <div style="flex:1; min-width:0;">
-        <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="100%" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="100%,30px"></dc-import>
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="이름 · 계정" value="{{ query }}" onChange="{{ onQuery }}"></input>
       </div>
-      <sc-if value="{{ orgFilterActive }}" hint-placeholder-val="{{ false }}">
-        <button style="{{ filterClearBtn }}" onClick="{{ onClearOrgFilter }}">필터 해제</button>
-      </sc-if>
+      <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
     <div style="{{ gridHead }}">
@@ -78,7 +81,7 @@
       </sc-if>
 
       <div style="{{ detHead }}">
-        <div>
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden;">
           <div style="display:flex; align-items:center; gap:10px;">
             <span style="{{ detTitle }}">{{ selName }}</span>
             <span style="{{ selStatusStyle }}">{{ selStatusLabel }}</span>
@@ -192,7 +195,9 @@ class Component extends DCLogic {
     const effectiveStatus = (u) => s.lockOverride[u.id] !== undefined ? (s.lockOverride[u.id] ? "locked" : "active") : u.status;
 
     const orgFiltered = s.orgFilter === "all" ? this.USERS : this.USERS.filter(u => u.org === s.orgFilter);
-    const sorted = [...orgFiltered].sort((a, b) => {
+    const q = (s.query || "").trim().toLowerCase();
+    const matched = q ? orgFiltered.filter(u => (u.name + " " + u.account).toLowerCase().indexOf(q) !== -1) : orgFiltered;
+    const sorted = [...matched].sort((a, b) => {
       const av = a.name, bv = b.name;
       const cmp = av < bv ? -1 : av > bv ? 1 : 0;
       return s.sortDir === "asc" ? cmp : -cmp;
@@ -253,8 +258,14 @@ class Component extends DCLogic {
 
     return {
       cWrap: "display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
-      pageHdr: "padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, userPage: 0 }),
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
       cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
@@ -266,7 +277,7 @@ class Component extends DCLogic {
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
       onNewUser: () => this.setState({ notice: "새 사용자 초대장이 발송되었습니다." }),
 
-      filterRow: "display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + ";",
+      filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
       filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
       filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:260px;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
@@ -317,8 +328,8 @@ class Component extends DCLogic {
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + ";",
 
-      detHead: "display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:18px 20px 16px; border-bottom:1px solid " + t.border + "; flex-wrap:wrap;",
-      detTitle: "font-size:19px; font-weight:600; color:" + t.text + ";",
+      detHead: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex-wrap:wrap;",
+      detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
       detActions: "display:flex; align-items:center; gap:8px; flex:none;",
       outlineBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",

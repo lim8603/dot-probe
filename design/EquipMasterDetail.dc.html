@@ -14,24 +14,23 @@
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
       <span style="{{ pageTitle }}">설비</span>
-      <span style="{{ countBadge }}">{{ layerCount }}</span>
-      <span style="{{ hdrNote }}">타입과 개체는 기준정보에서 만듭니다 — 도면에 놓는 것은 레이아웃 편집기입니다</span>
     </div>
-    <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="{{ plusGlyph }}">+</span> 개체 추가</button>
   </div>
 
   <div style="{{ bodyRow }}">
 
     <div style="{{ colTypes }}">
       <div style="{{ colHead }}">
-        <span style="{{ colTitle }}">타입</span>
+        <span style="{{ colTitle }}">설비 유형 목록</span>
         <span style="{{ countBadge }}">{{ typeCount }}</span>
+        <button style="{{ addTypeBtn }}" onClick="{{ openAddType }}"><span style="{{ plusGlyph }}">+</span> 추가</button>
       </div>
       <div style="{{ filterBar }}">
         <div style="{{ searchWrap }}">
           <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
-          <input style="{{ searchInput }}" placeholder="타입 · 제조사" value="{{ typeQuery }}" onChange="{{ onTypeQuery }}"></input>
+          <input style="{{ searchInput }}" placeholder="타입 · 종류" value="{{ typeQuery }}" onChange="{{ onTypeQuery }}"></input>
         </div>
+        <dc-import name="OrgCombo" value="{{ makerFilterValue }}" options="{{ makerList }}" all-label="전체 제조사" width="180px" dark="{{ dark }}" on-select="{{ onMakerSelect }}" hint-size="180px,30px"></dc-import>
       </div>
       <div style="{{ typeHeadRow }}">
         <div style="{{ headCell }}">타입</div>
@@ -56,6 +55,14 @@
           <div style="{{ emptyBox }}">조건에 맞는 타입이 없습니다</div>
         </sc-if>
       </div>
+      <div style="{{ pager }}">
+        <span style="{{ pagerLabel }}">페이지당 8</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="{{ pagerLabel }}">{{ typeRange }}</span>
+          <button style="{{ typePagerPrev }}" onClick="{{ prevTypePage }}">‹</button>
+          <button style="{{ typePagerNext }}" onClick="{{ nextTypePage }}">›</button>
+        </div>
+      </div>
       <div style="{{ colFoot }}">
         <span style="{{ footNote }}">범용 타입은 삭제할 수 없습니다 — 벤더가 확정되면 개체에서 타입만 교체합니다</span>
       </div>
@@ -65,12 +72,12 @@
       <div style="{{ instHead }}">
         <div style="{{ instHeadLeft }}">
           <span style="{{ colTitle }}">{{ selTypeName }}</span>
-          <span style="{{ countBadge }}">{{ instCount }}</span>
+          <sc-if value="{{ selTypeGeneric }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ chipCap }}">시스템 제공</span>
+          </sc-if>
         </div>
-        <div style="{{ chipRow }}">
-          <sc-for list="{{ placeChips }}" as="pc" hint-placeholder-count="2">
-            <div style="{{ pc._style }}" onClick="{{ pc._onClick }}">{{ pc.label }}</div>
-          </sc-for>
+        <div style="{{ detActions }}">
+          <button style="{{ editBtn }}">타입 편집</button>
         </div>
       </div>
       <div style="{{ typeAttrRow }}">
@@ -80,6 +87,21 @@
             <div style="{{ ta._valStyle }}">{{ ta.v }}</div>
           </div>
         </sc-for>
+      </div>
+
+      <div style="{{ instSubHead }}">
+        <div style="{{ instHeadLeft }}">
+          <span style="{{ colTitle }}">설비 인스턴스</span>
+          <span style="{{ countBadge }}">{{ instCount }}</span>
+        </div>
+        <div style="{{ instSubActions }}">
+          <div style="{{ chipRow }}">
+            <sc-for list="{{ placeChips }}" as="pc" hint-placeholder-count="2">
+              <div style="{{ pc._style }}" onClick="{{ pc._onClick }}">{{ pc.label }}</div>
+            </sc-for>
+          </div>
+          <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="{{ plusGlyph }}">+</span> 인스턴스 추가</button>
+        </div>
       </div>
 
       <div style="{{ instHeadRow }}">
@@ -103,6 +125,15 @@
         <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
           <div style="{{ emptyBox }}">{{ instEmptyText }}</div>
         </sc-if>
+      </div>
+
+      <div style="{{ instPagerRow }}">
+        <span style="{{ pagerLabel }}">페이지당 6</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="{{ pagerLabel }}">{{ instRange }}</span>
+          <button style="{{ instPagerPrev }}" onClick="{{ prevInstPage }}">‹</button>
+          <button style="{{ instPagerNext }}" onClick="{{ nextInstPage }}">›</button>
+        </div>
       </div>
 
       <div style="{{ detailCard }}">
@@ -139,6 +170,54 @@
       </div>
     </div>
   </div>
+
+  <sc-if value="{{ typeAddOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeAddType }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">설비 타입 추가</div>
+          <div style="{{ dlgSub }}">벤더가 확정된 실제 모델을 등록합니다. 범용(시스템 제공) 타입은 시드로만 만들어집니다.</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">이름 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ fieldInput }}" placeholder="예: 파워차지 PC-3K" value="{{ newTypeName }}" onChange="{{ onNewTypeName }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">종류 <span style="{{ reqStar }}">*</span></label>
+            <div style="{{ selectWrap }}">
+              <select style="{{ fieldSelect }}" value="{{ newTypeKind }}" onChange="{{ onNewTypeKind }}">
+                <sc-for list="{{ typeKindOptions }}" as="tk" hint-placeholder-count="9">
+                  <option value="{{ tk }}">{{ tk }}</option>
+                </sc-for>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">제조사 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ fieldInput }}" placeholder="예: 파워차지" value="{{ newTypeMaker }}" onChange="{{ onNewTypeMaker }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">전원</label>
+            <input style="{{ fieldInput }}" placeholder="예: 230V AC 입력 · 3kW 출력" value="{{ newTypePower }}" onChange="{{ onNewTypePower }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">인터페이스 규격</label>
+            <input style="{{ fieldInput }}" placeholder="예: 이더넷" value="{{ newTypeIface }}" onChange="{{ onNewTypeIface }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">치수</label>
+            <input style="{{ fieldInput }}" placeholder="예: W250 x D250 x H400mm" value="{{ newTypeDim }}" onChange="{{ onNewTypeDim }}"></input>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <button style="{{ dlgCancel }}" onClick="{{ closeAddType }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ closeAddType }}">추가</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 
   <sc-if value="{{ swapOpen }}" hint-placeholder-val="{{ false }}">
     <div style="{{ dlgScrim }}" onClick="{{ closeSwap }}">
@@ -308,7 +387,15 @@ class Component extends DCLogic {
     const instancesOf = (tid) => this.INSTANCES.filter(i => typeOf(i).id === tid);
 
     const tq = s.typeQuery.trim().toLowerCase();
-    const typeList = this.TYPES.filter(ty => !tq || (ty.name + " " + (ty.maker || "") + " " + ty.kind).toLowerCase().indexOf(tq) !== -1);
+    const mk = s.makerFilter || "";
+    const typeListAll = this.TYPES.filter(ty => (!tq || (ty.name + " " + (ty.maker || "") + " " + ty.kind).toLowerCase().indexOf(tq) !== -1) && (!mk || ty.maker === mk));
+    const TYPE_PAGE = 8;
+    const typePage = s.typePage || 0;
+    const tyStart = typePage * TYPE_PAGE;
+    const tyEnd = Math.min(tyStart + TYPE_PAGE, typeListAll.length);
+    const typeHasPrev = typePage > 0;
+    const typeHasNext = tyEnd < typeListAll.length;
+    const typeList = typeListAll.slice(tyStart, tyStart + TYPE_PAGE);
 
     const attrKey = "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;";
     const attrVal = "font-size:13.5px; font-weight:600; color:" + t.text + ";";
@@ -319,7 +406,14 @@ class Component extends DCLogic {
 
     const selTypeObj = s.selType === "all" ? null : typeById[s.selType];
     const scoped = selTypeObj ? instancesOf(selTypeObj.id) : this.INSTANCES;
-    const shown = scoped.filter(i => s.place === "all" || !i.place);
+    const shownAll = scoped.filter(i => s.place === "all" || !i.place);
+    const INST_PAGE = 6;
+    const instPage = s.instPage || 0;
+    const inStart = instPage * INST_PAGE;
+    const inEnd = Math.min(inStart + INST_PAGE, shownAll.length);
+    const instHasPrev = instPage > 0;
+    const instHasNext = inEnd < shownAll.length;
+    const shown = shownAll.slice(inStart, inStart + INST_PAGE);
     const sel = this.INSTANCES.filter(i => i.id === s.selInst)[0] || null;
     const selType = sel ? typeOf(sel) : null;
 
@@ -327,34 +421,67 @@ class Component extends DCLogic {
 
     return {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
-      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
-      pageTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       hdrNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       layerCount: "타입 " + this.TYPES.length + " · 개체 " + this.INSTANCES.length,
+      makerList: this.TYPES.filter(ty => !!ty.maker).map(ty => ty.maker).filter((m, i, a) => a.indexOf(m) === i).sort(),
+      makerFilterValue: s.makerFilter || "",
+      onMakerSelect: (v) => this.setState({ makerFilter: v || "", typePage: 0 }),
+      typeRange: (typeListAll.length === 0 ? 0 : tyStart + 1) + "–" + tyEnd + " / " + typeListAll.length,
+      typePagerPrev: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (typeHasPrev ? t.text : t.textFaint) + "; font-size:14px; cursor:" + (typeHasPrev ? "pointer" : "default") + ";",
+      typePagerNext: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (typeHasNext ? t.text : t.textFaint) + "; font-size:14px; cursor:" + (typeHasNext ? "pointer" : "default") + ";",
+      prevTypePage: () => typeHasPrev && this.setState({ typePage: typePage - 1 }),
+      nextTypePage: () => typeHasNext && this.setState({ typePage: typePage + 1 }),
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      instPagerRow: "flex:none; display:flex; align-items:center; justify-content:space-between; padding:10px 20px; border-top:1px solid " + t.border + ";",
+      instRange: (shownAll.length === 0 ? 0 : inStart + 1) + "–" + inEnd + " / " + shownAll.length,
+      instPagerPrev: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (instHasPrev ? t.text : t.textFaint) + "; font-size:14px; cursor:" + (instHasPrev ? "pointer" : "default") + ";",
+      instPagerNext: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (instHasNext ? t.text : t.textFaint) + "; font-size:14px; cursor:" + (instHasNext ? "pointer" : "default") + ";",
+      prevInstPage: () => instHasPrev && this.setState({ instPage: instPage - 1 }),
+      nextInstPage: () => instHasNext && this.setState({ instPage: instPage + 1 }),
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:10px; font-size:11.5px; font-weight:700; white-space:nowrap; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      addTypeBtn: "flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; background:transparent; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:5px; padding:5px 10px; font:inherit; font-size:12px; font-weight:700; cursor:pointer;",
+      typeAddOpen: !!s.typeAddOpen,
+      openAddType: () => this.setState({ typeAddOpen: true }),
+      closeAddType: () => this.setState({ typeAddOpen: false }),
+      typeKindOptions: ["충전기", "컨베이어", "도어", "셔터", "교환소", "엘리베이터", "워크스테이션", "도크", "스토커"],
+      newTypeName: s.newTypeName || "",
+      onNewTypeName: (e) => this.setState({ newTypeName: e.target.value }),
+      newTypeKind: s.newTypeKind || "충전기",
+      onNewTypeKind: (e) => this.setState({ newTypeKind: e.target.value }),
+      newTypeMaker: s.newTypeMaker || "",
+      onNewTypeMaker: (e) => this.setState({ newTypeMaker: e.target.value }),
+      newTypePower: s.newTypePower || "",
+      onNewTypePower: (e) => this.setState({ newTypePower: e.target.value }),
+      newTypeIface: s.newTypeIface || "",
+      onNewTypeIface: (e) => this.setState({ newTypeIface: e.target.value }),
+      newTypeDim: s.newTypeDim || "",
+      onNewTypeDim: (e) => this.setState({ newTypeDim: e.target.value }),
       addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       plusGlyph: "font-size:15px; line-height:1;",
 
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px;",
-      colTypes: "flex:none; width:320px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
-      colMain: "flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; min-height:0;",
-      colHead: "display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid " + t.border + ";",
-      colTitle: "font-size:14px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-      filterBar: "padding:10px 14px; border-bottom:1px solid " + t.borderSoft + ";",
-      searchWrap: "position:relative;",
+      colTypes: "flex:none; width:452px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colMain: "flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colHead: "display:flex; align-items:center; gap:8px; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      colTitle: "font-size:15px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      filterBar: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
       searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; outline:none;",
       searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
       searchIconEl: this.icon("search", 13),
       chevronIconEl: this.icon("chevronDown", 13),
       typeQuery: s.typeQuery,
-      onTypeQuery: (e) => this.setState({ typeQuery: e.target.value }),
+      onTypeQuery: (e) => this.setState({ typeQuery: e.target.value, typePage: 0 }),
 
-      typeHeadRow: "display:grid; grid-template-columns:1fr 44px; gap:8px; padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      typeHeadRow: "display:grid; grid-template-columns:1fr 44px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent;",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
-      typeCount: typeList.length,
-      typesEmpty: typeList.length === 0,
+      typeCount: typeListAll.length,
+      typesEmpty: typeListAll.length === 0,
       rowsBox: "flex:1; min-height:0; overflow-y:auto;",
       typeRows: [{ id: "all", name: "전체 타입", generic: false, maker: null, kind: "", count: this.INSTANCES.length }].concat(typeList.map(ty => ({
         id: ty.id, name: ty.name, generic: !!ty.generic, maker: ty.maker, kind: ty.kind, count: instancesOf(ty.id).length,
@@ -375,34 +502,37 @@ class Component extends DCLogic {
           _onClick: () => this.setState({ selType: ty.id }),
         };
       }),
-      colFoot: "padding:10px 14px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      colFoot: "padding:10px 16px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
       footNote: "font-size:11px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
       emptyBox: "padding:22px 16px; text-align:center; font-size:12.5px; color:" + t.textFaint + "; font-style:italic;",
 
-      instHead: "display:flex; align-items:center; justify-content:space-between; gap:12px;",
+      instHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      instSubHead: "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; flex:none; padding:10px 20px; min-height:53px; box-sizing:border-box;",
+      instSubActions: "flex:none; display:flex; align-items:center; gap:8px;",
+      selTypeGeneric: !!(selTypeObj && selTypeObj.generic),
       instHeadLeft: "display:flex; align-items:center; gap:8px; min-width:0;",
-      selTypeName: selTypeObj ? selTypeObj.name + " 개체" : "전체 개체",
-      instCount: shown.length,
+      selTypeName: selTypeObj ? selTypeObj.name : "전체 타입",
+      instCount: shownAll.length,
       chipRow: "flex:none; display:flex; gap:6px;",
       placeChips: [{ key: "all", label: "전체" }, { key: "unplaced", label: "미배치" }].map(c => {
         const on = s.place === c.key;
         return {
           label: c.label,
-          _style: "font-size:11.5px; font-weight:700; padding:5px 11px; border-radius:14px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? "#fff" : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";",
-          _onClick: () => this.setState({ place: c.key }),
+          _style: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; padding:5px 11px; border-radius:14px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? "#fff" : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";",
+          _onClick: () => this.setState({ place: c.key, instPage: 0 }),
         };
       }),
 
-      typeAttrRow: "display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px 18px; padding:13px 16px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
+      typeAttrRow: "flex:none; display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:13px 18px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + ";",
       attrKey: attrKey,
       typeAttrs: (selTypeObj
         ? [{ k: "제조사", v: selTypeObj.maker }, { k: "종류", v: selTypeObj.kind }, { k: "인터페이스 규격", v: selTypeObj.iface }, { k: "치수", v: selTypeObj.dim }]
         : [{ k: "타입", v: this.TYPES.length + "종" }, { k: "범용(시스템 제공)", v: this.TYPES.filter(x => x.generic).length + "종" }, { k: "배치된 개체", v: this.INSTANCES.filter(i => i.place).length + "대" }, { k: "미배치", v: this.INSTANCES.filter(i => !i.place).length + "대" }]
       ).map(a => ({ k: a.k, v: a.v || "없음", _valStyle: a.v ? attrVal : attrValFaint, _cell: "min-width:0;" })),
 
-      instHeadRow: "display:grid; " + instCols + " gap:8px; padding:9px 16px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:8px 8px 0 0;",
-      instRowsBox: "flex:1; min-height:120px; overflow-y:auto; border:1px solid " + t.border + "; border-top:none; border-radius:0 0 8px 8px;",
-      instEmpty: shown.length === 0,
+      instHeadRow: "display:grid; " + instCols + " gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent; flex:none;",
+      instRowsBox: "flex:1; min-height:120px; overflow-y:auto;",
+      instEmpty: shownAll.length === 0,
       instEmptyText: s.place === "unplaced" ? "미배치 개체가 없습니다" : "이 타입에 등록된 개체가 없습니다",
       instRows: shown.map(i => {
         const on = i.id === s.selInst;
@@ -411,7 +541,7 @@ class Component extends DCLogic {
           asset: i.asset, name: i.name, org: i.org || "미지정",
           where: placed ? i.place[0] : "미배치",
           map: placed ? i.place[1] + " · 라이브" : "편집기에서 도면에 놓습니다",
-          _row: "display:grid; " + instCols + " gap:8px; align-items:center; padding:" + pad + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
+          _row: "display:grid; " + instCols + " gap:8px; align-items:center; padding:" + (dense ? "7px 20px" : "9px 20px") + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
           _assetStyle: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
           _nameStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _whereWrap: "display:flex; flex-direction:column; gap:2px; min-width:0;",
@@ -422,9 +552,9 @@ class Component extends DCLogic {
         };
       }),
 
-      detailCard: "flex:none; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      detailCard: "flex:none; display:flex; flex-direction:column; border-top:1px solid " + t.border + "; background:" + t.cardBg + ";",
       hasSel: !!sel, noSel: !sel,
-      detHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 16px; border-bottom:1px solid " + t.borderSoft + ";",
+      detHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 20px; min-height:53px; box-sizing:border-box;",
       detHeadLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       detTitle: "font-size:16px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       chipCap: chipCap,
@@ -432,8 +562,8 @@ class Component extends DCLogic {
       selAsset: sel ? sel.asset : "",
       detActions: "flex:none; display:flex; align-items:center; gap:8px;",
       swapBtn: "background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;",
-      editBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
-      detGrid: "display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:13px 18px; padding:14px 16px; background:" + t.cardBg + ";",
+      editBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      detGrid: "display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:13px 18px; padding:0 20px 14px;",
       selAttrs: (sel ? [
         { k: "타입", v: selType.name + (selType.generic ? " (범용)" : "") },
         { k: "제조사", v: selType.maker },
@@ -444,12 +574,12 @@ class Component extends DCLogic {
         { k: "치수", v: selType.dim },
         { k: "설치 소프트웨어", v: sel.sw ? sel.sw + "건" : null },
       ] : []).map(a => ({ k: a.k, v: a.v || (a.k === "설치 위치" ? "미배치" : "없음"), _valStyle: a.v ? attrVal : attrValFaint })),
-      detFootRow: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px; border-top:1px solid " + t.borderSoft + ";",
+      detFootRow: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 20px; border-top:1px solid " + t.borderSoft + ";",
       detFootNote: "font-size:11px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
       swNote: "직접통신 · 포트 · 좌표는 이 개체를 가리키는 오버레이(레이아웃 편집기)가 듭니다",
       swLink: "flex:none; font-size:12px; font-weight:700; color:" + t.primary + "; cursor:pointer; white-space:nowrap;",
       onSw: () => {},
-      phWrap: "display:flex; align-items:center; justify-content:center; gap:10px; padding:34px 16px;",
+      phWrap: "display:flex; align-items:center; justify-content:center; gap:10px; padding:34px 20px;",
       phIcon: "display:flex; color:" + t.textFaint + ";",
       phIconEl: this.icon("wrench", 18),
       phText: "font-size:13px; font-weight:600; color:" + t.textFaint + ";",

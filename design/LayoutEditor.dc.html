@@ -250,7 +250,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
       <div style="{{ panelSeg }}">
         <div style="{{ segOverlayStyle }}" onClick="{{ setTabOverlay }}">오버레이</div>
         <div style="{{ segTrafficStyle }}" onClick="{{ setTabTraffic }}">정책</div>
-        <div style="{{ segPioStyle }}" onClick="{{ setTabPio }}">통신</div>
       </div>
 
       <sc-if value="{{ isOverlayTab }}" hint-placeholder-val="{{ true }}">
@@ -451,7 +450,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               </div>
 
               <div style="{{ sectionHead }}">
-                <span style="{{ sectionTitle }}">통신 프로파일</span>
+                <span style="{{ sectionTitle }}">규약</span>
                 <span style="{{ sectionMeta }}">{{ pioSpecLabel }}</span>
               </div>
               <div style="{{ fieldCol }}">
@@ -471,7 +470,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 </sc-if>
                 <span style="{{ eqHintStyle }}">{{ pioSharedText }}</span>
               </div>
-              <span style="{{ eqHintStyle }}">{{ pioNote }}</span>
+              <span style="{{ instLink }}" onClick="{{ onOpenProtocol }}">기준정보에서 열기</span>
             </sc-if>
 
             <div style="{{ sectionHead }}">
@@ -763,8 +762,8 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           <div style="{{ sigListWrap }}">
             <sc-for list="{{ sigRows }}" as="sg" hint-placeholder-count="5">
               <div style="{{ sg._row }}">
-                <input style="{{ sg._bitInput }}" value="{{ sg.bit }}" onChange="{{ sg._onBit }}" disabled="{{ isReadonly }}"></input>
-                <input style="{{ sg._nameInput }}" value="{{ sg.name }}" onChange="{{ sg._onName }}" disabled="{{ isReadonly }}"></input>
+                <span style="{{ sg._bitInput }}">b{{ sg.bit }}</span>
+                <input style="{{ sg._nameInput }}" value="{{ sg.name }}" onChange="{{ sg._onName }}" placeholder="{{ sg._placeholder }}" disabled="{{ isReadonly }}"></input>
                 <span style="{{ sg._noteStyle }}">{{ sg.note }}</span>
                 <span style="{{ sg._delStyle }}" onClick="{{ sg._onDel }}" title="신호 제거">{{ trashIcon }}</span>
               </div>
@@ -954,9 +953,9 @@ class Component extends DCLogic {
       jumpOpen: false, jumpQ: "", jumpKind: "node", jumpMiss: false, changesOpen: false,
       pioDir: "a2p", pioMenu: false, pioSel: "pf1", globalMedia: "rf", instPicker: false, newEquips: [],
       profiles: [
-        this.fromPreset("e84", "표준 A동", { key: "pf1" }),
+        this.fromPreset("e84", "프로브 표준 이재 RF", { key: "pf1" }),
         this.fromPreset("charger", "충전소 CH", { key: "pf2" }),
-        this.fromPreset("custom", "STK 벤더 A", { key: "pf3", low: true }),
+        this.fromPreset("custom", "STK 벤더 이재 IR", { key: "pf3", low: true }),
       ],
       equipEdits: {}, eqNodeMenu: false,
       hidden: {}, showHelp: false,
@@ -1988,28 +1987,45 @@ class Component extends DCLogic {
       addStageStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
       addSigStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
       sigListWrap: "display:flex; flex-direction:column; gap:3px;",
-      sigRows: curSigs.map((sg, i) => ({
-        bit: String(sg.bit), name: sg.name, note: SIG_NOTE[sg.name] || "—",
-        _row: "display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; background:" + (dark ? "rgba(255,255,255,.04)" : "#f7f9fa") + ";",
-        _bitInput: "flex:none; width:34px; box-sizing:border-box; text-align:center; padding:4px 4px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
-        _nameInput: "flex:none; width:96px; box-sizing:border-box; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-        _noteStyle: "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-        _delStyle: "flex:none; display:flex; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
-        _onBit: (ev) => { const v = parseInt(ev.target.value, 10); patchProfile(c => { c.sigs[dirKey][i].bit = isNaN(v) ? 0 : Math.max(0, Math.min(7, v)); }); },
-        _onName: (ev) => {
-          const v = ev.target.value;
-          patchProfile(c => {
-            const old = c.sigs[dirKey][i].name;
-            c.sigs[dirKey][i].name = v;
-            c.stages.forEach(st => { const at = st[dirKey].indexOf(old); if (at !== -1) st[dirKey][at] = v; });
-          });
-        },
-        _onDel: () => patchProfile(c => {
-          const nm = c.sigs[dirKey][i].name;
-          c.sigs[dirKey].splice(i, 1);
-          c.stages.forEach(st => { const at = st[dirKey].indexOf(nm); if (at !== -1) st[dirKey].splice(at, 1); });
-        }),
-      })),
+      sigRows: [0,1,2,3,4,5,6,7].map(b => {
+        const idx = curSigs.findIndex(sg => sg.bit === b);
+        const used = idx !== -1;
+        const sg = used ? curSigs[idx] : null;
+        const realIdx = used ? curSigs.indexOf(sg) : -1;
+        return {
+          bit: String(b), used: used,
+          name: used ? sg.name : "",
+          note: used ? (SIG_NOTE[sg.name] || "—") : "미사용",
+          _row: "display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; background:" + (used ? (dark ? "rgba(255,255,255,.04)" : "#f7f9fa") : "transparent") + "; opacity:" + (used ? "1" : ".45") + ";",
+          _bitInput: "flex:none; width:22px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+          _nameInput: "flex:none; width:96px; box-sizing:border-box; padding:4px 6px; border:1px solid " + (used ? t.border : t.borderSoft) + "; border-radius:4px; background:" + (used ? t.paper : t.headBg) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+          _noteStyle: "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (used ? "" : " font-style:italic;"),
+          _delStyle: "flex:none; display:flex; cursor:" + (isReadonly || !used ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
+          _placeholder: used ? "" : "이름 없음",
+          _onBit: () => {},
+          _onName: (ev) => {
+            const v = ev.target.value;
+            if (isReadonly) return;
+            patchProfile(c => {
+              if (used) {
+                const old = c.sigs[dirKey][realIdx].name;
+                c.sigs[dirKey][realIdx].name = v;
+                c.stages.forEach(st => { const at = st[dirKey].indexOf(old); if (at !== -1) st[dirKey][at] = v; });
+              } else if (v) {
+                c.sigs[dirKey].push({ bit: b, name: v });
+              }
+            });
+          },
+          _onDel: () => {
+            if (!used) return;
+            patchProfile(c => {
+              const nm = c.sigs[dirKey][realIdx].name;
+              c.sigs[dirKey].splice(realIdx, 1);
+              c.stages.forEach(st => { const at = st[dirKey].indexOf(nm); if (at !== -1) st[dirKey].splice(at, 1); });
+            });
+          },
+        };
+      }),
       pioTimeoutNote: "단계 타임아웃 초과 = PIO_TIMEOUT (단계별)",
       pioListScroll: "flex:none; height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding:6px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.02)" : "#fbfcfd") + ";",
       pioListBtnRow: "display:flex; align-items:center; gap:6px;",
@@ -2072,6 +2088,7 @@ class Component extends DCLogic {
       eqMakerLabel: eqSel ? (eqSel.maker || "제조사 없음 · 범용 타입") : "",
       eqAssetNo: eqSel ? (eqSel.asset || "자산번호 없음") : "",
       onOpenMaster: () => {},
+      onOpenProtocol: () => {},
       instCard: "display:flex; flex-direction:column; gap:5px; padding:10px 11px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
       instTopRow: "display:flex; align-items:center; gap:8px;",
       instName: "flex:1; min-width:0; font-size:13.5px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",

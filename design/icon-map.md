@@ -23,6 +23,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 기준정보 | 배경 | `map` | `MapOutlined` |
 | 기준정보 | 로봇 | `bot` | `SmartToyOutlined` |
 | 기준정보 | 설비 | `wrench` | `BuildOutlined` |
+| 기준정보 | 규약 | `protocol` | `FactCheckOutlined` |
 | 기준정보 | 운반물 | `package` | `Inventory2Outlined` |
 | 기준정보 | 작업지시서 | `assignment` | `AssignmentOutlined` |
 | 기준정보 | 작업양식 | `bookmarks` | `BookmarksOutlined` |
@@ -47,7 +48,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `plus` / `minus` | 맵 확대·축소 | `Add` / `Remove` |
 | `maximize` | 화면 맞춤 | `CropFreeOutlined` |
 | `eye` | 표시 옵션 | `VisibilityOutlined` |
-| `search` | 검색 | `SearchOutlined` |
+| `search` | 검색 · 노드 번호 점프(⌘K) 진입 버튼 + 오버레이 입력줄 | `SearchOutlined` |
 | `dots` | 더 보기 | `MoreHorizOutlined` |
 | `x` / `x-circle` | 닫기 / 취소 | `CloseOutlined` / `CancelOutlined` |
 | `check` | 확인·완료 | `CheckOutlined` |
@@ -87,13 +88,14 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `node` | Frame/Panel | 도구렉·팔레트 · 노드(N, 후속 제공) | `AdjustOutlined` |
 | `link` | Frame/Panel | 도구렉·팔레트 · 링크(L, 후속 제공) | `LinearScaleOutlined` |
 | `anchor` | Frame | 도구렉 · 앵커(A, 후속 제공) | `AnchorOutlined` |
-| `equipment` | Frame | 도구렉 · 설비(E, 후속 제공) | `MemoryOutlined` |
-| `coordinate` | Frame | 도구렉 · 좌표계(C, 후속 제공) | `MyLocationOutlined` |
+| `equipment` | Frame/Panel | 도구렉·팔레트 · 설비(E) · **포트 소유 설비 칸 · 맵 설비 마커** | `MemoryOutlined` |
+| `coordinate` | Frame/Panel | 도구렉 · 좌표계(C, 후속 제공) · **포트 「맵에서 집기」 버튼** | `MyLocationOutlined` |
 | `measure` | Frame | 도구렉 · 측정(M, 후속 제공) | `StraightenOutlined` |
 | `eye` / `eye-off` | Frame | 레이어 패널 표시/숨김 토글 | `VisibilityOutlined` / `VisibilityOffOutlined` (§2와 동일 짝) |
 | `undo` / `redo` | Frame | 헤더 실행취소/다시실행 버튼 | `UndoOutlined` / `RedoOutlined` |
 | `alert` | Frame/Panel | 충돌 배너 · 배경 업데이트 경고 다이얼로그 | `WarningAmberOutlined` (§3 `alert-triangle`와 같은 개념, 이름만 다름) |
-| `layers` | Frame | 빈 속성 패널 플레이스홀더 | `LayersOutlined` (사이드바 소프트웨어 항목과 동일) |
+| `layers` | Frame | 빈 속성 패널 플레이스홀더 · **레이어 레일 「배경 레이어」**(도면 · 벽·구조물을 한 아이콘으로) | `LayersOutlined` (사이드바 소프트웨어 항목과 동일) |
+| `help` | Frame | **플로팅 도구바 맨 아래 단축키 설명 버튼** | `HelpOutlineOutlined` |
 | `chevron-down` | Panel | 배경 핀 셀렉터 | `ExpandMore` (§2와 동일) |
 | `refresh` | Panel | 배경 업데이트 가능 배지 | `RefreshOutlined` |
 | `map` | Panel | 맵 핀 셀렉터 | `MapOutlined` (§1과 동일) |
@@ -102,6 +104,15 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `dock` (포트 종류) | Panel | 도킹 포인트 마커 | `WorkOutlined` — 정확히 맞는 MUI 아이콘이 없어 근사치, 디자인 검토 권장 |
 | `charge` (포트 종류) | Panel | 충전 포인트 마커 | `BoltOutlined` (§3과 동일) |
 | `pick` (포트 종류) | Panel | 픽 포인트 마커 | `ArrowForwardOutlined` (§2 `arrow-right`와 동일) |
+| `dir-in` (포트 방향) | Panel | 방향 세그먼트 「입고」 · 설비 판 셀 앞 글리프 | `LoginOutlined` |
+| `dir-out` (포트 방향) | Panel | 방향 세그먼트 「출고」 · 설비 판 셀 앞 글리프 | `LogoutOutlined` — **틀에 든 화살표를 좌향으로 뒤집는다**(`dir-in`과 같은 우측 틀 + 반대 화살표). MUI 기본형은 틀이 좌측이라 `dir-in`과 짝이 안 맞는다 |
+| `dir-both` (포트 방향) | Panel | 방향 세그먼트 「양방향」(기본) · 맵 포트 마커 방향 배지 | `SwapHorizOutlined` |
+
+**방향 3종을 새로 올렸다 (2026-08-31 #179).** 「입고/출고」에 `arrow-right` 계열을 회전시켜
+쓰지 않는다 — 화살표만으로는 *어느 쪽이 설비 안쪽인가*가 안 읽힌다. `Login`/`Logout` 은
+**문(벽) + 화살**이라 기준면이 도형에 들어 있다. 양방향은 `SwapHoriz`(양쪽 화살촉).
+**방향은 색이 아니라 도형으로 말한다**(§공통 규칙 WCAG) — 맵 마커의 방향 배지는 종류 색과
+무관한 중립 배경에 글리프만 얹는다.
 
 ## 5. 솔루션 상세 (`SolutionDetailFrame.dc.html`)
 
@@ -113,6 +124,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `copy` | 복사(정책 편집 시 복사 후 수정) 버튼 | `ContentCopyOutlined` |
 | `stop` | 실행 중지 버튼 | `Stop` (채움 — §7 예외) |
 | `rollback` | 재활성화 버튼 | `RestoreOutlined` |
+| `edit` | 「레이아웃 편집」 버튼(Draft 한정 · #183) | `EditOutlined` — 구현의 임시 지정을 그대로 확정한다. 도면이라는 뜻은 버튼 라벨이 지므로 글리프는 일반 연필로 둔다(편집기 도구의 `Memory`·`MyLocation`과 섞이지 않는다) |
 | `chevronR` | 매니페스트 링크 화살표 | `ChevronRight` (§2 `chevron-right`와 같은 개념, 이름만 다름) |
 
 이 파일의 라이프사이클(Draft/Live/Retired) 배지, 규칙 타입/활성화 칩, 트리거 유형, 탭은
@@ -223,6 +235,18 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 **아직 화면이 없어 등재만 하는 것** — 대상 기계(로봇/설비 결속) 칸은 **글리프 없이 글자로**
 쓴다(시리얼·설비 이름 자체가 식별자라 아이콘이 정보를 더하지 않는다). 로봇/설비 상세의
 「소프트웨어에서 관리」도 **텍스트 링크**다.
+
+---
+
+## 11. 규약 (`ProtocolMasterDetail.dc.html`, #183)
+
+「규약」 사이드바 메뉴에 답한 아이콘 — 문서 + 체크(`FactCheckOutlined`). 작업지시서의
+`assignment`(클립보드, `AssignmentOutlined`)와 실루엣이 갈리도록 골랐다(같은 "문서류"라도
+작업지시서는 목록, 규약은 승인된 합의 문서라는 뜻차).
+
+| 시안 icon | 쓰이는 곳 | MUI |
+| --- | --- | --- |
+| `protocol` | 사이드바 「규약」(§1에도 등재) | `FactCheckOutlined` |
 
 ---
 

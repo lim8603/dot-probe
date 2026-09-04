@@ -37,6 +37,9 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
             <button style="{{ outlineBtn }}">배경 업데이트</button>
           </sc-if>
           <button style="{{ outlineBtn }}">{{ copyIcon }}복사</button>
+          <sc-if value="{{ showEditLayout }}" hint-placeholder-val="{{ false }}">
+            <button style="{{ outlineBtn }}">{{ editIcon }}레이아웃 편집</button>
+          </sc-if>
           <sc-if value="{{ showRunToggle }}" hint-placeholder-val="{{ false }}">
             <button style="{{ dangerOutlineBtn }}">{{ stopIcon }}정지</button>
           </sc-if>
@@ -215,6 +218,7 @@ class Component extends DCLogic {
     if (name === "rollback") return svg([p("M3 12a9 9 0 1 0 3-6.7L3 8", "a"), p("M3 3v5h5", "b")]);
     if (name === "chevronR") return svg([p("m9 18 6-6-6-6", "a")]);
     if (name === "lock") return svg([React.createElement("rect", { key: "r", x: 3, y: 11, width: 18, height: 11, rx: 2 }), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+    if (name === "edit") return svg([p("M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z", "a"), p("M15 5l4 4", "b")]);
     return svg([]);
   }
 
@@ -222,6 +226,7 @@ class Component extends DCLogic {
     const manifest = [
       { label: "배경", value: "B동-1층 v3 @a1b2c3d4", hasLink: true, linkText: "버전 계보 보기" },
       { label: "오버레이", value: "온도 센서 오버레이 v2", hasLink: false },
+      { label: "규약 핀*", value: "계약 준비 중", hasLink: false },
       { label: "트래픽 정책", value: "교차로 우선순위 정책 v1", hasLink: false },
       { label: "규칙", value: "12건", hasLink: true, linkText: "규칙 보기" },
       { label: "SW 핀", value: "probe-nav 2.4.1 · probe-agent 1.8.0 · probe-safety 3.1.0", hasLink: false },
@@ -253,6 +258,7 @@ class Component extends DCLogic {
   renderVals() {
     const t = this.palette();
     const lifecycle = this.props.lifecycle ?? "draft";
+    const solutionNameProp = this.props.solutionName;
     const tab = this.state.tab;
     const isDraft = lifecycle === "draft", isLive = lifecycle === "live", isRetired = lifecycle === "retired";
     const d = this.data(lifecycle);
@@ -281,7 +287,7 @@ class Component extends DCLogic {
       wrap: "display:flex; flex-direction:column; width:100%; box-sizing:border-box; background:" + t.pageBg + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; min-height:100%;",
 
       headBand: "flex:none; display:flex; flex-direction:column; gap:10px; padding:20px 24px; background:" + t.paper + "; border-bottom:1px solid " + t.border + ";",
-      solutionName: "1층 피킹 라인",
+      solutionName: solutionNameProp || "1층 피킹 라인",
       solutionOrg: "물류사업부",
       orgRow: "display:flex; align-items:center; gap:8px;",
       orgRowLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
@@ -297,8 +303,8 @@ class Component extends DCLogic {
       execDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; animation:dcpulse 1.6s ease-in-out infinite;",
       execLabel: "Running",
 
-      showPromote: isDraft, showBgUpdate: !isRetired, showRunToggle: isLive, showReactivate: isRetired,
-      upIcon: this.icon("up", 14, "#fff"), copyIcon: this.icon("copy", 14, t.textMute), stopIcon: this.icon("stop", 13, t.error), rollbackIcon: this.icon("rollback", 14, "#fff"),
+      showPromote: isDraft, showBgUpdate: !isRetired, showRunToggle: isLive, showReactivate: isRetired, showEditLayout: isDraft,
+      upIcon: this.icon("up", 14, "#fff"), copyIcon: this.icon("copy", 14, t.textMute), stopIcon: this.icon("stop", 13, t.error), rollbackIcon: this.icon("rollback", 14, "#fff"), editIcon: this.icon("edit", 13, t.text),
       primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
       outlineBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";",
       dangerOutlineBtn: btnBase + " border:1px solid " + t.error + "; background:transparent; color:" + t.error + ";",

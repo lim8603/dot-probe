@@ -11,7 +11,11 @@
 <body>
 <x-dc>
 <div style="{{ cWrap }}">
-  <div style="{{ pageHdr }}"><span style="{{ pageTitle }}">작업지시서</span></div>
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">작업지시서</span>
+    </div>
+  </div>
   <div style="{{ bodyRow }}">
 
   <!-- ================= LEFT : PACKS ================= -->
@@ -23,17 +27,16 @@
       </div>
       <div style="display:flex; align-items:center; gap:6px;">
         <button style="{{ importBtn }}" onClick="{{ onImport }}">{{ uploadIcon }}임포트</button>
-        <button style="{{ addBtn }}" onClick="{{ onNewPack }}"><span style="font-size:15px; line-height:1;">+</span> 새 작업지시서</button>
+        <button style="{{ addBtn }}" onClick="{{ onNewPack }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
       </div>
     </div>
 
     <div style="{{ filterRow }}">
-      <div style="flex:1; min-width:0;">
-        <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="100%" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="100%,30px"></dc-import>
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="이름 · 버전" value="{{ query }}" onChange="{{ onQuery }}"></input>
       </div>
-      <sc-if value="{{ orgFilterActive }}" hint-placeholder-val="{{ false }}">
-        <button style="{{ filterClearBtn }}" onClick="{{ onClearOrgFilter }}">필터 해제</button>
-      </sc-if>
+      <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
     <div style="{{ gridHead }}">
@@ -81,7 +84,7 @@
       </sc-if>
 
       <div style="{{ detHead }}">
-        <div>
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden;">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="{{ detTitle }}">{{ selName }}</span>
             <span style="{{ verBadge }}">{{ selVer }}</span>
@@ -263,7 +266,9 @@ class Component extends DCLogic {
     const dark = !!this.props.dark;
     const STATUS_LABEL = { approved: "승인", review: "검토", draft: "초안" };
 
-    const orgFiltered = s.orgFilter === "all" ? this.PACKS : this.PACKS.filter(p => p.org === s.orgFilter);
+    const orgFiltered0 = s.orgFilter === "all" ? this.PACKS : this.PACKS.filter(p => p.org === s.orgFilter);
+    const wq = (s.query || "").trim().toLowerCase();
+    const orgFiltered = wq ? orgFiltered0.filter(p => (p.name + " " + (p.ver || "")).toLowerCase().indexOf(wq) !== -1) : orgFiltered0;
     const sorted = [...orgFiltered].sort((a, b) => {
       let av, bv;
       if (s.sortKey === "date") { av = a.updatedRaw; bv = b.updatedRaw; }
@@ -312,10 +317,11 @@ class Component extends DCLogic {
 
     return {
       cWrap: "display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
-      pageHdr: "padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
-      cLeft: "width:420px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
 
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + "; gap:8px;",
@@ -327,7 +333,12 @@ class Component extends DCLogic {
       onImport: () => this.setState({ notice: "임포트 · 콘텐츠 파일을 업로드하면 시뮬레이션 입력으로 등록됩니다." }),
       onNewPack: () => this.setState({ notice: "새 작업지시서 초안이 생성되었습니다." }),
 
-      filterRow: "display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + ";",
+      filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, packPage: 0 }),
       filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
       filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:240px;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
@@ -383,12 +394,12 @@ class Component extends DCLogic {
       notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + ";",
 
-      detHead: "display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:18px 20px 14px; border-bottom:1px solid " + t.border + "; flex:none;",
-      detTitle: "font-size:19px; font-weight:600; color:" + t.text + ";",
+      detHead: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex:none;",
+      detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       verBadge: "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:700; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
       selStatusStyle: sel ? this.statusChip(sel.status, t, dark) : "",
       selStatusLabel: sel ? STATUS_LABEL[sel.status] : "",
-      detSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:7px; line-height:1.6;",
+      detSub: "font-size:12.5px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:" + t.textMute + "; margin-top:7px; line-height:1.6;",
       detActions: "display:flex; align-items:center; gap:8px; flex:none;",
       outlineBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
       onNewVersion: () => this.setState({ notice: "새 버전 초안이 생성되었습니다 · 발행 전까지 이전 버전이 계속 사용됩니다." }),
