@@ -202,6 +202,45 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
 }
 
+/**
+ * 설비 배치 1개를 지우며, **그 설비를 소유자로 가리키던 포트들의 소유(equip_id)를 해제**하는 명령.
+ *
+ * 포트의 소유를 푸는 이유: 포트는 접점 노드에 종속되므로 설비가 없어져도 물리적으로는
+ * 존속하되, 삭제된 설비 배치를 가리키는 `equip_id` 가 남으면 서버가 저장을 422 로 막아
+ * 편집기 저장이 차단된다(ADR-060 Slice 2). revert 시에는 설비 배치와 함께 포트의 소유권도
+ * 원래 설비 ID 로 복원된다.
+ */
+export function deleteEquipmentCommand(
+  doc: OverlayDocument,
+  equipment: OverlayEquipment,
+): EditorCommand {
+  const commands: EditorCommand[] = [];
+  let working = doc;
+
+  for (const port of working.ports) {
+    if (port.equip_id === equipment.id) {
+      const command: EditorCommand = {
+        kind: 'edit',
+        collection: 'ports',
+        id: port.id,
+        before: { equip_id: equipment.id },
+        after: { equip_id: undefined },
+      };
+      commands.push(command);
+      working = applyCommand(working, command);
+    }
+  }
+
+  commands.push({
+    kind: 'delete',
+    collection: 'equipments',
+    item: equipment,
+    index: working.equipments.findIndex((e) => e.id === equipment.id),
+  });
+
+  return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
 /** 다음 단 번호 — 그 노드에 이미 있는 포트 중 최대 단의 다음. */
 export function nextPortLevel(doc: OverlayDocument, nodeId: string): number {
   const levels = doc.ports.filter((p) => p.node_id === nodeId).map((p) => p.level ?? 0);
@@ -214,3 +253,4 @@ export function portsOnNode(doc: OverlayDocument, nodeId: string): OverlayPort[]
     .filter((p) => p.node_id === nodeId)
     .sort((a, b) => (a.level ?? Infinity) - (b.level ?? Infinity));
 }
+

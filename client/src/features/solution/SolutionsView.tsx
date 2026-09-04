@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
@@ -85,7 +85,7 @@ export default function SolutionsView() {
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
   // 생성 폼에서 선택한 배경의 월드팩(버전) 목록이 따라온다 — 배경 미선택이면 빈 목록.
-  const mapIdValue = form.watch('map_id');
+  const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
   const { packs, loading: packsLoading } = useWorldPacks(mapIdValue);
 
   const resetForm = useCallback(

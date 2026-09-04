@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyCommand,
+  deleteEquipmentCommand,
   deleteNodeCommand,
   nextPortLevel,
   revertCommand,
@@ -79,6 +80,31 @@ describe('apply/revert 대칭성', () => {
     const applied = applyCommand(doc, command);
     expect(applied.ports.map((p) => p.id)).toEqual(['p3']);
     expect(revertCommand(applied, command)).toEqual(doc);
+  });
+
+  it('설비를 지우면 그 설비를 가리키던 포트의 소유(equip_id)가 풀린다 — 남으면 저장이 422 로 막힌다', () => {
+    const doc = docWith({
+      equipments: [
+        { id: 'e1', equipment_type: 'Charger', pose: pose(0, 0) },
+        { id: 'e2', equipment_type: 'Conveyor', pose: pose(1, 1) },
+      ],
+      ports: [
+        { id: 'p1', node_id: 'n1', equip_id: 'e1' },
+        { id: 'p2', node_id: 'n2', equip_id: 'e1' },
+        { id: 'p3', node_id: 'n3', equip_id: 'e2' },
+        { id: 'p4', node_id: 'n4' },
+      ],
+    });
+    const command = deleteEquipmentCommand(doc, doc.equipments[0]);
+    const applied = applyCommand(doc, command);
+    expect(applied.equipments.map((e) => e.id)).toEqual(['e2']);
+    expect(applied.ports.find((p) => p.id === 'p1')?.equip_id).toBeUndefined();
+    expect(applied.ports.find((p) => p.id === 'p2')?.equip_id).toBeUndefined();
+    expect(applied.ports.find((p) => p.id === 'p3')?.equip_id).toBe('e2');
+    expect(applied.ports.find((p) => p.id === 'p4')?.equip_id).toBeUndefined();
+
+    const reverted = revertCommand(applied, command);
+    expect(reverted).toEqual(doc);
   });
 
   it('nextPortLevel 은 그 노드 스택의 다음 단을 준다', () => {

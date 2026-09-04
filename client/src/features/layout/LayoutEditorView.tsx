@@ -38,7 +38,12 @@ import LayoutCanvas, {
   type EditorSelection,
   type PlaceKind,
 } from './LayoutCanvas';
-import { deleteNodeCommand, nextPortLevel, portsOnNode } from './editorCommands';
+import {
+  deleteEquipmentCommand,
+  deleteNodeCommand,
+  nextPortLevel,
+  portsOnNode,
+} from './editorCommands';
 import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
@@ -348,6 +353,8 @@ export default function LayoutEditorView() {
     if (!selection || !selected) return;
     if (selection.kind === 'node') {
       history.run(deleteNodeCommand(history.doc, selected as OverlayNode));
+    } else if (selection.kind === 'equipment') {
+      history.run(deleteEquipmentCommand(history.doc, selected as OverlayEquipment));
     } else {
       const collection = `${selection.kind}s` as const;
       const items = history.doc[collection] as { id: string }[];
@@ -1010,7 +1017,12 @@ export default function LayoutEditorView() {
                 select
                 size="small"
                 label={t('layoutEditor.properties.portOwner')}
-                value={selectedPort.equip_id ?? ''}
+                value={
+                  selectedPort.equip_id &&
+                  doc.equipments.some((e) => e.id === selectedPort.equip_id)
+                    ? selectedPort.equip_id
+                    : ''
+                }
                 disabled={readOnly}
                 error={!selectedPort.equip_id}
                 helperText={

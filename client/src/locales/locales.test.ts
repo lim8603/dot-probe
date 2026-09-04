@@ -12,6 +12,9 @@ import zhAuth from './zh/auth.json';
 import koSolution from './ko/solution.json';
 import enSolution from './en/solution.json';
 import zhSolution from './zh/solution.json';
+import koSimulation from './ko/simulation.json';
+import enSimulation from './en/simulation.json';
+import zhSimulation from './zh/simulation.json';
 
 /**
  * 3개국어 키 정합성.
@@ -41,6 +44,7 @@ const NAMESPACES: Array<[string, Json, Json, Json]> = [
   ['fleet', koFleet, enFleet, zhFleet],
   ['auth', koAuth, enAuth, zhAuth],
   ['solution', koSolution, enSolution, zhSolution],
+  ['simulation', koSimulation, enSimulation, zhSimulation],
 ];
 
 describe('로케일 키 정합성', () => {
