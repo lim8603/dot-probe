@@ -1,6 +1,6 @@
 # 설계 노트 — 포트 소유 (ADR-060 Slice 2)
 
-> **역할**: Instance (설계 결정 노트) · **상태**: **선행 해소 (#182) — TASK-173 S2 뒤 착수.** D1·D2 승인 완료
+> **역할**: Instance (설계 결정 노트) · **상태**: **Slice 2 Done (#183)** — `Port.equip_id`(probe-world) · 오버레이 검증(같은 오버레이의 설비 배치 id, 매달린 소유 422) · 편집기 포트 패널 「소유 설비」 select(배치 목록 + 포트 개수 · 「없음(물리만)」 · 미지정 안내문) · 노드 포트 배지 **붉은 링**(미소유 포트 있음) · 로케일 3 · probe-world 57 · solution 114 · vitest 248 · e2e 11. 후속 조각 = 「맵에서 집기」 · 선택 시 소속 점선 프레임(시안 §2·§3). 〔이전〕 선행 해소 (#182) — TASK-173 S2 뒤 착수. D1·D2 승인 완료
 > (D1 = 설비 한정 · D2 = 선택 + 검증 규칙). `equip_id` 가 가리킬 신원 = **같은 오버레이의 설비 배치 id**(ADR-062 결정 3 ·
 > 개체는 배치의 `equipment_id` 를 통해 도달). 선행 = [ADR-062](adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md).
 > **상위**: [ADR-060](adrs/ADR-060_Task_Target_Is_A_Structured_Binding.md) Slice 2 ·
@@ -102,7 +102,12 @@ graph LR
 - **안 든다**: 통신 ID·매체·프로파일 자체(ADR-061 후속) · `TaskBinding` 정본화(Slice 3) ·
   오더 폼 피커(Slice 4) · Fleet·openapi(오버레이는 불투명 JSON — ADR-060 결과 3).
 
-## 결정 (Master 대기)
+## 결정
 
-- **D1** = ?
-- **D2** = ?
+- **D1** = (가) 설비 한정 — `Port.equip_id: Option<String>` = 같은 오버레이의 설비 **배치** id(ADR-062 결정 3). 랙·컨베이어는 설비 타입으로 등재(Master 확인 #182).
+- **D2** = (가) 선택 + 검증 규칙 — `None` = 물리만 있는 포트. 서버는 매달린 소유(없는 배치 id)만 거부한다. "직접통신을 켠 설비의 포트는 소속 필수" 검증은 ADR-063 구현 때 붙인다.
+
+## 구현 (#183, Slice 2)
+
+- probe-world `Port.equip_id`(`skip_serializing_if = None` — 옛 오버레이 무손실) · solution `validate_ports(obj, node_ids, equipment_ids)`(설비 검증이 먼저 돌아 id 목록을 돌려준다) · 프론트 `OverlayPort.equip_id` 파싱 · 편집기 select · 캔버스 배지 붉은 링(`unownedPorts`).
+- e2e 교훈: 설비 배치 맵 클릭 뒤 250ms 안의 다음 맵 클릭은 OL `singleclick` 에뮬레이션이 더블클릭으로 접는다 — 테스트가 사람보다 빨라서 나는 현상, 제품 결함 아님. 배치 걷어낼 때 소유 포트도 함께 풀어야 저장이 통과한다.
