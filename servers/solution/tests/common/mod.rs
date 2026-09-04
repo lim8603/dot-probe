@@ -237,6 +237,8 @@ async fn reclaim(pool: &PgPool) {
         "DELETE FROM work_instruction_packs WHERE name LIKE $1",
         "DELETE FROM maps WHERE name LIKE $1",
         "DELETE FROM users WHERE username LIKE $1",
+        // 규약은 조직이 소유한다 (ADR-063 — RESTRICT): 라벨보다 먼저.
+        "DELETE FROM protocols WHERE name LIKE $1",
         "DELETE FROM organizations WHERE name LIKE $1",
     ] {
         sqlx::query(sql)

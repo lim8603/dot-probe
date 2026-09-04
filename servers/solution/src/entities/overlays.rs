@@ -666,6 +666,18 @@ const DERIVED_PROTOCOL_KEYS: [&str; 5] = [
     "protocol_is_system",
 ];
 
+/// 이 오버레이가 참조하는 규약 id (중복 제거 · 정렬) — 승격이 핀을 만드는 재료
+/// (ADR-063 결정 6, `solutions::protocol_pins_for`).
+pub(crate) fn referenced_protocol_ids(data: &Value) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = protocol_refs(data)
+        .into_iter()
+        .map(|(_, id, _)| id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 /// 규약 참조 목록 — `(배치 index, protocol_id, 오버라이드 최대 단계 인덱스)`. 검증 뒤라
 /// 전부 UUID 다.
 fn protocol_refs(data: &Value) -> Vec<(usize, Uuid, Option<u32>)> {

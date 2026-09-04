@@ -995,6 +995,13 @@ export interface components {
              */
             organization_id?: string | null;
             policy_json?: unknown;
+            /**
+             * @description Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —
+             *     written at promotion from the overlay's `direct_comm` references at each
+             *     protocol's head version. A retired solution keeps its pins so a rollback
+             *     re-promotes exactly what it ran; a draft has none (`[]`).
+             */
+            protocol_pins: unknown;
             robot_assignments: unknown;
             state: string;
             sw_package_ids?: unknown;

@@ -412,11 +412,15 @@ async fn authored_protocol_is_validated_and_edited_in_place() {
 /// A minimal solution the test can point a pin from — map + world pack seeded
 /// directly, the solution through the API (the same shape `lifecycle.rs` uses).
 async fn seed_solution(fx: &Fixture) -> (String, String, Uuid) {
-    let map_id: Uuid =
-        sqlx::query_scalar("INSERT INTO maps (name) VALUES ('protocol-pin-test') RETURNING id")
-            .fetch_one(&fx.pool)
-            .await
-            .unwrap();
+    seed_solution_for(fx, None).await
+}
+
+async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, Uuid) {
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(name("pin-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
     let hash = format!("test-{}", Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
@@ -432,10 +436,11 @@ async fn seed_solution(fx: &Fixture) -> (String, String, Uuid) {
         "POST",
         "/api/v1/solutions",
         Some(json!({
-            "name": "protocol-pin-sol",
+            "name": name("pin-sol"),
             "map_id": map_id,
             "world_pack_hash": hash,
             "environment_profile": "SIMULATION",
+            "organization_id": org,
         })),
         None,
     )
@@ -444,9 +449,33 @@ async fn seed_solution(fx: &Fixture) -> (String, String, Uuid) {
     (sol["id"].as_str().unwrap().to_owned(), hash, map_id)
 }
 
+/// An overlay that clears the layout gate (a zone, no route graph) and places
+/// one piece of equipment talking `protocol_id`.
+fn overlay_with_protocol(protocol_id: &str) -> Value {
+    json!({ "data": {
+        "zones": [ { "id": "z1", "name": "work-area", "taxonomy": "work",
+                     "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
+        "equipments": [ { "id": "pl-1", "equipment_type": "Conveyor",
+                          "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 },
+                          "direct_comm": { "protocol_id": protocol_id, "timeout_overrides": { "1": 45 } } } ]
+    } })
+}
+
 async fn teardown_solution(pool: &PgPool, solution_id: &str, hash: &str, map_id: Uuid) {
+    let id = Uuid::parse_str(solution_id).unwrap();
+    // Promotion leaves a gate row and audit entries that do not cascade.
+    sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM audit_log WHERE target_type = 'solution' AND target_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM solutions WHERE id = $1")
-        .bind(Uuid::parse_str(solution_id).unwrap())
+        .bind(id)
         .execute(pool)
         .await
         .unwrap();
@@ -557,6 +586,151 @@ async fn pinned_head_moves_to_a_new_version_and_refuses_delete() {
     let (status, body) = send(app, "DELETE", &path, None, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
+    teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}
+
+/// ADR-063 결정 6: promotion pins the overlay's protocols at their head
+/// version; the pin survives a later edit (which becomes v2), the pinned
+/// protocol cannot be deleted, and a reference that no longer resolves fails
+/// the compatibility gate instead of going live.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn promotion_pins_referenced_protocols_at_head_version() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let proto_name = name("pin-src");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let protocol_id = created["id"].as_str().unwrap().to_owned();
+
+    // A draft of this organization places equipment that talks the protocol.
+    let (solution_id, hash, map_id) = seed_solution_for(&fx, Some(&org)).await;
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution_id}/overlay"),
+        Some(overlay_with_protocol(&protocol_id)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let (status, draft) = send(
+        app,
+        "GET",
+        &format!("/api/v1/solutions/{solution_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(draft["protocol_pins"], json!([]), "a draft has no pins yet");
+
+    // Promote: the manifest pins v1.
+    let (status, outcome) = send(
+        app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/promote"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["gate"]["compatibility_passed"], true);
+    assert_eq!(
+        outcome["solution"]["protocol_pins"],
+        json!([{ "protocol_id": protocol_id, "version": 1 }])
+    );
+
+    // The live pin freezes v1: an edit becomes v2 and the pin stays on v1.
+    let path = format!("/api/v1/protocols/{protocol_id}");
+    let mut edited = custom_body();
+    edited["stages"][1]["timeout_s"] = json!(99);
+    let (status, bumped) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&proto_name, &org, &edited)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {bumped}");
+    assert_eq!(bumped["version"], 2);
+    assert_eq!(bumped["referenced_by_count"], 1);
+    let (status, live) = send(
+        app,
+        "GET",
+        &format!("/api/v1/solutions/{solution_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(live["protocol_pins"][0]["version"], 1);
+    let (status, v1) = send(app, "GET", &format!("{path}/versions/1"), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        v1["body"]["stages"][1]["timeout_s"], 30,
+        "v1 keeps the pinned body"
+    );
+    let (status, body) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    // A second draft references a protocol that vanishes underneath it
+    // (bypassing the guard): the compatibility gate refuses, nothing goes live.
+    let (status, doomed) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&name("pin-doomed"), &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {doomed}");
+    let doomed_id = doomed["id"].as_str().unwrap().to_owned();
+    let (solution2, hash2, map2) = seed_solution_for(&fx, Some(&org)).await;
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution2}/overlay"),
+        Some(overlay_with_protocol(&doomed_id)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    sqlx::query("DELETE FROM protocols WHERE id = $1")
+        .bind(Uuid::parse_str(&doomed_id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, outcome) = send(
+        app,
+        "POST",
+        &format!("/api/v1/solutions/{solution2}/promote"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false);
+    assert_eq!(outcome["gate"]["compatibility_passed"], false);
+    assert_eq!(outcome["solution"]["lifecycle"], "draft");
+
+    teardown_solution(&fx.pool, &solution2, &hash2, map2).await;
     teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
     let (status, _) = send(app, "DELETE", &path, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

@@ -84,6 +84,11 @@ pub struct Solution {
     /// each is its own tag on its own object, and nothing requires them to
     /// agree, so a mismatch is not an error the UI should flag.
     pub organization_id: Option<Uuid>,
+    /// Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —
+    /// written at promotion from the overlay's `direct_comm` references at each
+    /// protocol's head version. A retired solution keeps its pins so a rollback
+    /// re-promotes exactly what it ran; a draft has none (`[]`).
+    pub protocol_pins: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -717,7 +722,9 @@ async fn clone_solution(
 ///   connected (D3 — #108). A failure records which nodes cannot be reached in
 ///   `layout_integrity_detail`; "layout integrity failed" over a layout that
 ///   looks correctly drawn is otherwise a dead end for the operator.
-/// - `compatibility`: every pinned SW package id exists.
+/// - `compatibility`: every pinned SW package id exists, and every protocol
+///   pin resolves (ADR-063 결정 6 — a draft's pins are computed here from its
+///   overlay; a retired solution's are the ones it went live with).
 /// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
 async fn promote(
@@ -791,10 +798,16 @@ async fn promote(
             route_defect,
         ))
     };
-    let ((layout_integrity_passed, layout_integrity_detail), compatibility_passed) = tokio::try_join!(
+    let (
+        (layout_integrity_passed, layout_integrity_detail),
+        sw_pins_ok,
+        (protocol_pins, protocol_pins_ok),
+    ) = tokio::try_join!(
         layout_integrity,
-        sw_pins_exist(&state, current.sw_package_ids.as_ref())
+        sw_pins_exist(&state, current.sw_package_ids.as_ref()),
+        protocol_pins_for(&state, &current)
     )?;
+    let compatibility_passed = sw_pins_ok && protocol_pins_ok;
 
     let checks = CreateGate {
         replay_passed: true,
@@ -824,7 +837,7 @@ async fn promote(
         }));
     }
 
-    let promoted = switch_live(&mut tx, &user, &ip, &current, &gate).await?;
+    let promoted = switch_live(&mut tx, &user, &ip, &current, &gate, &protocol_pins).await?;
     tx.commit().await?;
     Ok(Json(PromoteOutcome {
         promoted: true,
@@ -842,6 +855,7 @@ async fn switch_live(
     ip: &ClientIp,
     current: &Solution,
     gate: &PromotionGate,
+    protocol_pins: &Value,
 ) -> ApiResult<Solution> {
     // A running live solution must be stopped before it can be switched out —
     // retiring it mid-run would leave a retired-but-Running(Live) orphan the
@@ -872,11 +886,12 @@ async fn switch_live(
     .await?;
     let promoted = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
-            version = version + 1, updated_at = now()
+            protocol_pins = $2, version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
     )
     .bind(current.id)
+    .bind(protocol_pins)
     .fetch_one(&mut **tx)
     .await?;
     audit::record(
@@ -935,6 +950,64 @@ async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool
             .fetch_one(&state.pool)
             .await?;
     Ok(found == i64::try_from(ids.len()).unwrap_or(i64::MAX))
+}
+
+/// The protocol pins this promotion writes, and whether they all resolve
+/// (ADR-063 결정 6). A **draft** pins every protocol its overlay references,
+/// at the protocol's head version — a protocol edited after this point
+/// becomes a new version and the pin keeps the old one. A **retired**
+/// solution (rollback) keeps the pins it went live with; resolution then
+/// means every `{protocol_id, version}` still has its snapshot row.
+async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(Value, bool)> {
+    if current.lifecycle == "draft" {
+        let overlay =
+            sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
+                .bind(current.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let ids = overlay
+            .as_ref()
+            .map(super::overlays::referenced_protocol_ids)
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return Ok((serde_json::json!([]), true));
+        }
+        let heads: Vec<(Uuid, i32)> =
+            sqlx::query_as("SELECT id, version FROM protocols WHERE id = ANY($1) ORDER BY id")
+                .bind(&ids)
+                .fetch_all(&state.pool)
+                .await?;
+        let pins: Vec<Value> = heads
+            .iter()
+            .map(|(id, version)| serde_json::json!({ "protocol_id": id, "version": version }))
+            .collect();
+        return Ok((Value::Array(pins), heads.len() == ids.len()));
+    }
+    let pins = current.protocol_pins.clone();
+    let Some(items) = pins.as_array() else {
+        return Ok((serde_json::json!([]), false));
+    };
+    for pin in items {
+        let id = pin
+            .get("protocol_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let version = pin.get("version").and_then(Value::as_i64);
+        let (Some(id), Some(version)) = (id, version) else {
+            return Ok((pins, false));
+        };
+        let resolves: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM protocol_versions WHERE protocol_id = $1 AND version = $2)",
+        )
+        .bind(id)
+        .bind(i32::try_from(version).unwrap_or(i32::MAX))
+        .fetch_one(&state.pool)
+        .await?;
+        if !resolves {
+            return Ok((pins, false));
+        }
+    }
+    Ok((pins, true))
 }
 
 /// The solution's audit trail (promotions, retires, starts/stops, clone

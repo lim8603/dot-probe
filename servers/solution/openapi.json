@@ -2096,6 +2096,7 @@
           "state",
           "lifecycle",
           "environment_profile",
+          "protocol_pins",
           "created_at",
           "updated_at",
           "version"
@@ -2131,6 +2132,9 @@
             "description": "Organization label (ADR-030). Independent of the pinned map's label —\neach is its own tag on its own object, and nothing requires them to\nagree, so a mismatch is not an error the UI should flag."
           },
           "policy_json": {},
+          "protocol_pins": {
+            "description": "Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —\nwritten at promotion from the overlay's `direct_comm` references at each\nprotocol's head version. A retired solution keeps its pins so a rollback\nre-promotes exactly what it ran; a draft has none (`[]`)."
+          },
           "robot_assignments": {},
           "state": {
             "type": "string"
