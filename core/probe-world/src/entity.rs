@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Polygon, Pose, ZoneTaxonomy};
@@ -38,6 +40,24 @@ pub struct Equipment {
     /// Free-form properties as JSON value.
     #[serde(default)]
     pub properties: serde_json::Value,
+    /// Direct communication with the robot (ADR-063 결정 5): a **reference** to
+    /// the protocol this placement talks, plus per-stage timeout overrides.
+    /// Absent = physical only. The protocol body lives in Solution master data
+    /// and is pinned by version at promotion; it is never copied here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_comm: Option<DirectComm>,
+}
+
+/// An equipment placement's protocol reference (ADR-063 결정 3·5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirectComm {
+    /// `protocols.id` of the Solution master data.
+    pub protocol_id: String,
+    /// Stage index → seconds, replacing that stage's timeout from the protocol.
+    /// The escape hatch for the equipment-response stage that PLC latency makes
+    /// the most frequent failure point; empty = protocol defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timeout_overrides: BTreeMap<u32, u32>,
 }
 
 /// A place the site hands a payload over — a rack level, a conveyor end, a
@@ -221,11 +241,34 @@ mod tests {
             equipment_type: "charger".into(),
             pose: Pose::new(10.0, 20.0, 1.57),
             properties: serde_json::json!({"power_kw": 7.5}),
+            direct_comm: None,
         };
         let json = serde_json::to_string(&eq).unwrap();
+        assert!(!json.contains("direct_comm"), "absent = physical only");
         let parsed: Equipment = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.id, "charger-1");
         assert_eq!(parsed.properties["power_kw"], 7.5);
+    }
+
+    /// A protocol reference round-trips with its overrides keyed by stage
+    /// index; no overrides means the key is omitted.
+    #[test]
+    fn equipment_direct_comm_roundtrip() {
+        let json = r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0},
+            "direct_comm":{"protocol_id":"p-1","timeout_overrides":{"2":240}}}"#;
+        let eq: Equipment = serde_json::from_str(json).unwrap();
+        let dc = eq.direct_comm.as_ref().unwrap();
+        assert_eq!(dc.protocol_id, "p-1");
+        assert_eq!(dc.timeout_overrides.get(&2), Some(&240));
+        let back = serde_json::to_value(&eq).unwrap();
+        assert_eq!(back["direct_comm"]["timeout_overrides"]["2"], 240);
+
+        let bare: Equipment = serde_json::from_str(
+            r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0},"direct_comm":{"protocol_id":"p-1"}}"#,
+        )
+        .unwrap();
+        let back = serde_json::to_value(&bare).unwrap();
+        assert!(back["direct_comm"].get("timeout_overrides").is_none());
     }
 
     #[test]

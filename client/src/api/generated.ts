@@ -613,11 +613,14 @@ export interface components {
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
              *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
              *        "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
-             *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties? } ] }`
+             *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
+             *                           direct_comm?: { protocol_id, timeout_overrides? } } ] }`
              *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는
              *     `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
              *     `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
-             *     저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다.
+             *     저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약
+             *     **참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·
+             *     `protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
              */
             data: unknown;
             /** Format: uuid */
@@ -744,7 +747,8 @@ export interface components {
             organization_id?: string | null;
             /**
              * Format: int64
-             * @description Solutions whose manifest pins this protocol (any version).
+             * @description Solutions that reference this protocol — a manifest pin (any version)
+             *     or an overlay placement's `direct_comm` (migration 0043).
              */
             referenced_by_count: number;
             /** @description One of [`TEMPLATES`]. */

@@ -585,3 +585,177 @@ async fn equipment_placement_references_a_registered_unit() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// ADR-063 결정 5: a placement references a protocol; the server fills the
+/// protocol's facts on read, refuses a ghost or another organization's
+/// protocol, bounds the timeout overrides, and guards the protocol's delete
+/// while a draft still points at it.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn equipment_placement_references_a_protocol() {
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
+    let solution_id = Uuid::parse_str(&seed.solution_id).unwrap();
+    let placement = |protocol_id: &str, overrides: Value| {
+        json!({ "data": { "equipments": [
+            { "id": "pl-1", "equipment_type": "Door", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 },
+              "direct_comm": { "protocol_id": protocol_id, "timeout_overrides": overrides,
+                               "protocol_name": "stale" } }
+        ] } })
+    };
+
+    // A standard template can be referenced by any solution.
+    let (status, page, _) = send(
+        &fx.app,
+        "GET",
+        "/api/v1/protocols?filter[is_system]=true&filter[template]=transfer&filter[medium]=RF",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let standard = page["items"][0]["id"].as_str().unwrap().to_owned();
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(placement(&standard, json!({ "2": 240 }))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let dc = &body["data"]["equipments"][0]["direct_comm"];
+    assert_eq!(dc["protocol_id"], standard);
+    assert_eq!(dc["protocol_name"], "프로브 표준 이재 RF");
+    assert_eq!(dc["protocol_medium"], "RF");
+    assert_eq!(dc["protocol_version"], 1);
+    assert_eq!(dc["protocol_stage_count"], 11);
+    assert_eq!(dc["protocol_is_system"], true);
+    assert_eq!(dc["timeout_overrides"]["2"], 240);
+    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
+        .bind(solution_id)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let stored_dc = &stored["equipments"][0]["direct_comm"];
+    assert!(
+        stored_dc.get("protocol_name").is_none(),
+        "stored overlay keeps the reference only: {stored_dc}"
+    );
+    assert_eq!(stored_dc["protocol_id"], standard);
+
+    // A ghost protocol is refused; so is an override past the last stage.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(placement(&Uuid::new_v4().to_string(), json!({}))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(placement(&standard, json!({ "11": 5 }))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // An organization's own protocol: only that organization's solutions may
+    // reference it.
+    let (status, org, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": format!("{}-{}", common::stable_name("ovl-org"), &Uuid::new_v4().to_string()[..8]) })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {org}");
+    let org_id = org["id"].as_str().unwrap().to_owned();
+    let (status, owned, _) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/protocols/{standard}/clone"),
+        Some(json!({ "name": format!("{}-{}", common::stable_name("ovl-proto"), &Uuid::new_v4().to_string()[..8]), "organization_id": org_id })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {owned}");
+    let owned_id = owned["id"].as_str().unwrap().to_owned();
+
+    // The solution has no organization yet → another organization's protocol.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(placement(&owned_id, json!({}))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    sqlx::query("UPDATE solutions SET organization_id = $2 WHERE id = $1")
+        .bind(solution_id)
+        .bind(Uuid::parse_str(&org_id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(placement(&owned_id, json!({}))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(
+        body["data"]["equipments"][0]["direct_comm"]["protocol_is_system"],
+        false
+    );
+
+    // The draft's reference counts, and guards the protocol's delete.
+    let (status, row, _) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/protocols/{owned_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(row["referenced_by_count"], 1);
+    let (status, body, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/protocols/{owned_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    teardown(&fx.pool, &seed).await;
+    let (status, _, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/protocols/{owned_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

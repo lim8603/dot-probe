@@ -132,7 +132,8 @@ pub struct Protocol {
     pub version: i32,
     #[sqlx(json)]
     pub body: ProtocolBody,
-    /// Solutions whose manifest pins this protocol (any version).
+    /// Solutions that reference this protocol — a manifest pin (any version)
+    /// or an overlay placement's `direct_comm` (migration 0043).
     pub referenced_by_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -435,7 +436,7 @@ async fn delete(
     }
     if current.referenced_by_count > 0 {
         return Err(ApiError::Conflict(format!(
-            "protocol is pinned by {} solution(s)",
+            "protocol is referenced by {} solution(s)",
             current.referenced_by_count
         )));
     }

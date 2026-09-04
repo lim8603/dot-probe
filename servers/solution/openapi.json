@@ -1259,7 +1259,7 @@
         ],
         "properties": {
           "data": {
-            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, label?, node_id, level?, pose?, workspace? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다."
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, label?, node_id, level?, pose?, workspace? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      direct_comm?: { protocol_id, timeout_overrides? } } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약\n**참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·\n`protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
           },
           "solution_id": {
             "type": "string",
@@ -1597,7 +1597,7 @@
           "referenced_by_count": {
             "type": "integer",
             "format": "int64",
-            "description": "Solutions whose manifest pins this protocol (any version)."
+            "description": "Solutions that reference this protocol — a manifest pin (any version)\nor an overlay placement's `direct_comm` (migration 0043)."
           },
           "template": {
             "type": "string",
