@@ -164,6 +164,17 @@ export interface components {
             /** @description Whether a robot may declare it. */
             robot: boolean;
         };
+        /**
+         * @description `POST /protocols/{id}/clone` — the copy takes the source's template,
+         *     direction, contact level and body; name and owner are the caller's.
+         */
+        CloneProtocol: {
+            /** @description Omitted = same medium as the source. */
+            medium?: string | null;
+            name: string;
+            /** Format: uuid */
+            organization_id: string;
+        };
         CloneSolution: {
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
             name?: string | null;
@@ -582,11 +593,11 @@ export interface components {
          * @description How many rows of each threaded entity carry this label.
          *
          *     Answered only for one organization at a time, never as a column on the list:
-         *     per-row counts would run twelve aggregates for every row on the page.
+         *     per-row counts would run thirteen aggregates for every row on the page.
          */
         OrganizationReferences: {
             /**
-             * @description `(entity, count)` for all twelve references — both roles, zeros included.
+             * @description `(entity, count)` for all thirteen references — both roles, zeros included.
              *     A missing entry would read as "failed to count" rather than "none yet".
              */
             counts: components["schemas"]["ReferenceCount"][];
@@ -711,6 +722,59 @@ export interface components {
             /** Format: uuid */
             solution_id: string;
         };
+        Protocol: {
+            /** @description Contact level: `false` = Active High (the default). */
+            active_low: boolean;
+            body: components["schemas"]["ProtocolBody"];
+            /** Format: date-time */
+            created_at: string;
+            /** @description One of [`DIRECTIONS`]; `null` for door/charger/custom. */
+            direction?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Seeded standard template: read-only, clone-only. */
+            is_system: boolean;
+            /** @description `IR` | `RF`. */
+            medium: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Owner organization; `null` only for system templates.
+             */
+            organization_id?: string | null;
+            /**
+             * Format: int64
+             * @description Solutions whose manifest pins this protocol (any version).
+             */
+            referenced_by_count: number;
+            /** @description One of [`TEMPLATES`]. */
+            template: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * Format: int32
+             * @description Head version — what a new pin would take.
+             */
+            version: number;
+        };
+        /** @description The protocol body — the part a version snapshots. */
+        ProtocolBody: {
+            signals?: components["schemas"]["SignalMap"];
+            stages?: components["schemas"]["Stage"][];
+        };
+        /** @description One frozen version of a protocol, as a manifest pin resolves it. */
+        ProtocolVersion: {
+            active_low: boolean;
+            body: components["schemas"]["ProtocolBody"];
+            /** Format: date-time */
+            created_at: string;
+            medium: string;
+            name: string;
+            /** Format: uuid */
+            protocol_id: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description Publish request: which staged upload, how its layers map, and the CRS. */
         PublishMapVersion: {
             crs: components["schemas"]["CrsParams"];
@@ -822,6 +886,22 @@ export interface components {
         SetProfile: {
             profile: string;
         };
+        /** @description One signal line: its bit in the direction's byte and how it behaves. */
+        Signal: {
+            /** @description One of [`BEHAVIORS`]. */
+            behavior: string;
+            /**
+             * Format: int32
+             * @description Bit position `0..=7` within the direction's byte.
+             */
+            bit: number;
+            name: string;
+        };
+        /** @description The two directions' signal maps — bit layouts differ per direction. */
+        SignalMap: {
+            equipment_to_robot?: components["schemas"]["Signal"][];
+            robot_to_equipment?: components["schemas"]["Signal"][];
+        };
         SimulationJob: {
             /** @description Exactly one job per solution may be active — the push target (TASK-158 ②). */
             active: boolean;
@@ -919,6 +999,22 @@ export interface components {
             /** Format: int32 */
             version: number;
             world_pack_hash: string;
+        };
+        /**
+         * @description One handshake stage: what the robot expects from the equipment, what it
+         *     outputs, and how long it waits before `PIO_TIMEOUT`.
+         */
+        Stage: {
+            /** @description Equipment→robot signals expected on (names from the signal map). */
+            expect?: string[];
+            name: string;
+            /** @description Robot→equipment signals driven on (names from the signal map). */
+            output?: string[];
+            /**
+             * Format: int32
+             * @description Seconds before the stage times out.
+             */
+            timeout_s: number;
         };
         /** @description 스텝 입력 — sequence 는 서버가 배열 순서로 배정한다(0-based). */
         StepInput: {
@@ -1337,6 +1433,19 @@ export interface components {
             state?: string;
             /** Format: int32 */
             usage_count?: number;
+        };
+        UpsertProtocol: {
+            active_low?: boolean;
+            body?: components["schemas"]["ProtocolBody"];
+            direction?: string | null;
+            medium: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Required — there is no global user-authored protocol (ADR-063 결과).
+             */
+            organization_id: string;
+            template?: string;
         };
         UpsertRobotInstance: {
             capabilities_override?: unknown;

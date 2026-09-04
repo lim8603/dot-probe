@@ -52,6 +52,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::equipment_kinds::routes())
         .merge(entities::equipment_types::routes())
         .merge(entities::equipments::routes())
+        .merge(entities::protocols::routes())
         .merge(entities::payloads::routes())
         .merge(entities::payload_instances::routes())
         .merge(entities::maps::routes())

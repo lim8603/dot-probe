@@ -47,7 +47,7 @@ const SPEC: ListSpec = ListSpec {
 /// added in one place and not the other would make the guard silently
 /// incomplete, which is the failure mode that deletes data behind a "nothing
 /// references this" screen.
-const REFERENCING_TABLES: [(&str, &str, &str); 12] = [
+const REFERENCING_TABLES: [(&str, &str, &str); 13] = [
     // ── 소유자 (organization_id) ──
     ("users", "users", "organization_id"),
     ("maps", "maps", "organization_id"),
@@ -65,6 +65,8 @@ const REFERENCING_TABLES: [(&str, &str, &str); 12] = [
     // *"이 조직에서 무엇이 도는가"* 가 통계 카드에 서고, 도는 것이 남은 조직을
     // 지우려는 시도가 막힌다.
     ("sw_instances", "sw_instances", "organization_id"),
+    // ADR-063 — 규약은 고객사 조직이 소유한다(표준 템플릿은 소유자 없음).
+    ("protocols", "protocols", "organization_id"),
     // ── 제조사 (manufacturer_id) — 카탈로그 층 ──
     //
     // 같은 명부의 다른 역할이라 `equipments` 가 두 번 나온다. 라벨이 갈라져 있어야
@@ -114,10 +116,10 @@ pub struct UpsertOrganization {
 /// How many rows of each threaded entity carry this label.
 ///
 /// Answered only for one organization at a time, never as a column on the list:
-/// per-row counts would run twelve aggregates for every row on the page.
+/// per-row counts would run thirteen aggregates for every row on the page.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OrganizationReferences {
-    /// `(entity, count)` for all twelve references — both roles, zeros included.
+    /// `(entity, count)` for all thirteen references — both roles, zeros included.
     /// A missing entry would read as "failed to count" rather than "none yet".
     pub counts: Vec<ReferenceCount>,
     /// Total across every entity; `0` means the label is safe to delete.
@@ -162,7 +164,7 @@ fn validate_state(state: Option<&str>) -> ApiResult<String> {
 
 /// Count rows carrying `id` in every threaded table.
 ///
-/// Twelve aggregates in one round trip rather than twelve round trips — the
+/// Thirteen aggregates in one round trip rather than thirteen round trips — the
 /// delete guard runs this on the hot path of a user waiting on a confirm dialog.
 async fn reference_counts(
     pool: &sqlx::PgPool,

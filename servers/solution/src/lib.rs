@@ -196,10 +196,12 @@ mod tests {
     /// views (ADR-062, TASK-173 S1), and 0040 the `placements` column on `equipment_rows`
     /// (which overlays place a unit) plus the GIN index that makes that lookup cheap
     /// (TASK-173 S2), and 0041 the `placed` boolean shadow of that column so the list
-    /// filter 「미배치」 can bind to it (TASK-173 S3).
+    /// filter 「미배치」 can bind to it (TASK-173 S3), and 0042 `protocols` +
+    /// `protocol_versions` + `solutions.protocol_pins` with the six standard templates
+    /// (ADR-063, TASK-174 slice 1).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 41;
+    const MIGRATION_COUNT: usize = 42;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

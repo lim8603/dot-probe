@@ -1,0 +1,564 @@
+//! Protocols (ADR-063, TASK-174 slice 1) — the seeded standard templates, an
+//! organization's own protocol, and the version rule that keeps a live pin
+//! pointing at what it pinned.
+//!
+//! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use axum::Router;
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+mod common;
+use common::{Fixture, fixture};
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    if_match: Option<&str>,
+) -> (StatusCode, Value) {
+    let reply = common::admin_request(app, method, uri, body, if_match).await;
+    (reply.status, reply.body)
+}
+
+fn name(stem: &str) -> String {
+    format!(
+        "{}-{}",
+        common::stable_name(stem),
+        &Uuid::new_v4().to_string()[..8]
+    )
+}
+
+async fn create_org(app: &Router) -> String {
+    let (status, org) = send(
+        app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": name("proto-org") })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {org}");
+    org["id"].as_str().unwrap().to_owned()
+}
+
+async fn delete_org(app: &Router, id: &str) {
+    let (status, body) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/organizations/{id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+}
+
+async fn system_protocol(app: &Router, name: &str) -> Value {
+    let (status, page) = send(
+        app,
+        "GET",
+        "/api/v1/protocols?filter[is_system]=true&page_size=100",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("seed row {name} missing from {page}"))
+}
+
+/// A small but complete body: two robot signals, one equipment signal, two
+/// stages.
+fn custom_body() -> Value {
+    json!({
+        "signals": {
+            "robot_to_equipment": [
+                { "bit": 0, "name": "VALID", "behavior": "LEVEL_HOLD" },
+                { "bit": 1, "name": "GO", "behavior": "LEVEL_HOLD" }
+            ],
+            "equipment_to_robot": [
+                { "bit": 0, "name": "READY", "behavior": "LEVEL_HOLD" }
+            ]
+        },
+        "stages": [
+            { "name": "open", "expect": [], "output": ["VALID"], "timeout_s": 60 },
+            { "name": "go", "expect": ["READY"], "output": ["VALID", "GO"], "timeout_s": 30 }
+        ]
+    })
+}
+
+fn upsert(name: &str, org: &str, body: &Value) -> Value {
+    json!({
+        "name": name,
+        "organization_id": org,
+        "medium": "RF",
+        "template": "custom",
+        "active_low": true,
+        "body": body
+    })
+}
+
+/// Migration 0042 seeds the six standard templates: 이재/적재 in both media,
+/// door and charger. They are read-only and clone-only; the clone is the
+/// organization's own v1 with the same body.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn standard_templates_are_seeded_read_only_and_cloneable() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+
+    let (status, page) = send(
+        app,
+        "GET",
+        "/api/v1/protocols?filter[is_system]=true&page_size=100",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let mut names: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "프로브 표준 도어",
+            "프로브 표준 이재 IR",
+            "프로브 표준 이재 RF",
+            "프로브 표준 적재 IR",
+            "프로브 표준 적재 RF",
+            "프로브 표준 충전기",
+        ]
+    );
+    for row in page["items"].as_array().unwrap() {
+        assert_eq!(row["is_system"], true);
+        assert_eq!(row["version"], 1);
+        assert_eq!(row["referenced_by_count"], 0);
+        assert!(row["organization_id"].is_null());
+    }
+
+    // 이재 = equipment → robot, 11 stages, and the equipment declares
+    // completion first: stage 6 drops SEND/MAT while the robot still holds RCV.
+    let transfer = system_protocol(app, "프로브 표준 이재 RF").await;
+    assert_eq!(transfer["direction"], "equipment_to_robot");
+    assert_eq!(transfer["template"], "transfer");
+    let stages = transfer["body"]["stages"].as_array().unwrap();
+    assert_eq!(stages.len(), 11);
+    assert_eq!(stages[6]["expect"], json!(["U_REQ"]));
+    assert_eq!(stages[6]["output"], json!(["VALID", "TR_REQ", "RCV"]));
+    assert_eq!(stages[2]["timeout_s"], 180);
+    // The IR twin is the same body over the other medium.
+    let transfer_ir = system_protocol(app, "프로브 표준 이재 IR").await;
+    assert_eq!(transfer_ir["medium"], "IR");
+    assert_eq!(transfer_ir["body"], transfer["body"]);
+
+    let id = transfer["id"].as_str().unwrap();
+    let path = format!("/api/v1/protocols/{id}");
+    let (status, body) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(
+            "renamed",
+            &Uuid::new_v4().to_string(),
+            &custom_body(),
+        )),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    let (status, body) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    // Clone into an organization: same body, template and direction; v1;
+    // medium inherited unless overridden.
+    let org = create_org(app).await;
+    let clone_name = name("clone");
+    let (status, cloned) = send(
+        app,
+        "POST",
+        &format!("{path}/clone"),
+        Some(json!({ "name": clone_name, "organization_id": org })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {cloned}");
+    assert_eq!(cloned["is_system"], false);
+    assert_eq!(cloned["organization_id"], org);
+    assert_eq!(cloned["version"], 1);
+    assert_eq!(cloned["medium"], "RF");
+    assert_eq!(cloned["template"], "transfer");
+    assert_eq!(cloned["direction"], "equipment_to_robot");
+    assert_eq!(cloned["body"], transfer["body"]);
+    let clone_id = cloned["id"].as_str().unwrap().to_owned();
+
+    let (status, ir_clone) = send(
+        app,
+        "POST",
+        &format!("{path}/clone"),
+        Some(json!({ "name": name("clone-ir"), "organization_id": org, "medium": "IR" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {ir_clone}");
+    assert_eq!(ir_clone["medium"], "IR");
+    let ir_clone_id = ir_clone["id"].as_str().unwrap().to_owned();
+
+    // The clone's v1 snapshot exists and matches.
+    let (status, versions) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols/{clone_id}/versions"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {versions}");
+    assert_eq!(versions.as_array().unwrap().len(), 1);
+    assert_eq!(versions[0]["version"], 1);
+    assert_eq!(versions[0]["body"], transfer["body"]);
+
+    // `filter[organization_id]` scopes the list to the owner.
+    let (status, page) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols?filter[organization_id]={org}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 2);
+
+    for id in [clone_id, ir_clone_id] {
+        let (status, _) = send(
+            app,
+            "DELETE",
+            &format!("/api/v1/protocols/{id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    delete_org(app, &org).await;
+}
+
+/// An authored protocol: body validation refusals, one name per owner, and an
+/// unpinned edit that lands in place (version stays 1).
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn authored_protocol_is_validated_and_edited_in_place() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let proto_name = name("custom");
+
+    // Refusals: bad medium; a stage naming a signal the map does not define;
+    // two signals on one bit.
+    let mut bad_medium = upsert(&proto_name, &org, &custom_body());
+    bad_medium["medium"] = json!("WIFI");
+    let (status, body) = send(app, "POST", "/api/v1/protocols", Some(bad_medium), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    let mut unknown_signal = custom_body();
+    unknown_signal["stages"][1]["expect"] = json!(["NOPE"]);
+    let (status, body) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &unknown_signal)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    let mut bit_taken = custom_body();
+    bit_taken["signals"]["robot_to_equipment"][1]["bit"] = json!(0);
+    let (status, body) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &bit_taken)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // Create.
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["version"], 1);
+    assert_eq!(created["active_low"], true);
+    assert_eq!(created["template"], "custom");
+    assert!(created["direction"].is_null());
+    assert_eq!(created["body"], custom_body());
+
+    // One name per owner.
+    let (status, body) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    // Unpinned edit: in place, still v1, one snapshot refreshed.
+    let path = format!("/api/v1/protocols/{id}");
+    let reply = common::admin_request(app, "GET", &path, None, None).await;
+    let etag = reply.etag().expect("etag");
+    let mut edited = custom_body();
+    edited["stages"][1]["timeout_s"] = json!(45);
+    let (status, updated) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&proto_name, &org, &edited.clone())),
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {updated}");
+    assert_eq!(updated["version"], 1);
+    assert_eq!(updated["body"]["stages"][1]["timeout_s"], 45);
+    let (status, versions) = send(app, "GET", &format!("{path}/versions"), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(versions.as_array().unwrap().len(), 1);
+    assert_eq!(versions[0]["body"], edited);
+
+    // Stale If-Match is refused.
+    let (status, body) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&proto_name, &org, &custom_body())),
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "body = {body}");
+
+    // Name search and the owner's delete guard.
+    let (status, page) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols?filter[name]={}", &proto_name[..12]),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page["total"].as_i64().unwrap() >= 1);
+    let (status, refs) = send(
+        app,
+        "GET",
+        &format!("/api/v1/organizations/{org}/references"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {refs}");
+    let protocols_count = refs["counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["entity"] == "protocols")
+        .map(|c| c["count"].as_i64().unwrap())
+        .expect("protocols counted");
+    assert_eq!(protocols_count, 1);
+    let (status, body) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}
+
+/// A minimal solution the test can point a pin from — map + world pack seeded
+/// directly, the solution through the API (the same shape `lifecycle.rs` uses).
+async fn seed_solution(fx: &Fixture) -> (String, String, Uuid) {
+    let map_id: Uuid =
+        sqlx::query_scalar("INSERT INTO maps (name) VALUES ('protocol-pin-test') RETURNING id")
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let hash = format!("test-{}", Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
+         VALUES ($1, $2, '{}', '{}')",
+    )
+    .bind(map_id)
+    .bind(&hash)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": "protocol-pin-sol",
+            "map_id": map_id,
+            "world_pack_hash": hash,
+            "environment_profile": "SIMULATION",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    (sol["id"].as_str().unwrap().to_owned(), hash, map_id)
+}
+
+async fn teardown_solution(pool: &PgPool, solution_id: &str, hash: &str, map_id: Uuid) {
+    sqlx::query("DELETE FROM solutions WHERE id = $1")
+        .bind(Uuid::parse_str(solution_id).unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM world_packs WHERE world_pack_hash = $1")
+        .bind(hash)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// ADR-063 결정 6: a head pinned by a non-draft solution is not rewritten —
+/// the edit becomes the next version, the old pin still resolves, and the
+/// protocol cannot be deleted while pinned.
+#[tokio::test]
+async fn pinned_head_moves_to_a_new_version_and_refuses_delete() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let proto_name = name("pinned");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/protocols/{id}");
+
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    // A draft pin does not freeze the head …
+    sqlx::query("UPDATE solutions SET protocol_pins = $2 WHERE id = $1")
+        .bind(Uuid::parse_str(&solution_id).unwrap())
+        .bind(json!([{ "protocol_id": id, "version": 1 }]))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, row) = send(app, "GET", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(row["referenced_by_count"], 1);
+    let mut edited = custom_body();
+    edited["stages"][0]["timeout_s"] = json!(90);
+    let (status, updated) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&proto_name, &org, &edited)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {updated}");
+    assert_eq!(updated["version"], 1, "a draft pin edits in place");
+
+    // … a live pin does: the edit becomes v2 and v1 keeps what was pinned.
+    sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1")
+        .bind(Uuid::parse_str(&solution_id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let mut edited_again = custom_body();
+    edited_again["stages"][0]["timeout_s"] = json!(120);
+    let renamed = name("pinned-v2");
+    let (status, bumped) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&renamed, &org, &edited_again.clone())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {bumped}");
+    assert_eq!(bumped["version"], 2);
+    assert_eq!(bumped["name"], renamed);
+
+    let (status, v1) = send(app, "GET", &format!("{path}/versions/1"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {v1}");
+    assert_eq!(v1["name"], proto_name);
+    assert_eq!(v1["body"]["stages"][0]["timeout_s"], 90);
+    let (status, v2) = send(app, "GET", &format!("{path}/versions/2"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {v2}");
+    assert_eq!(v2["body"], edited_again);
+    let (status, _) = send(app, "GET", &format!("{path}/versions/3"), None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // v2 is pinned by nobody: the next edit stays v2.
+    let (status, again) = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&renamed, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {again}");
+    assert_eq!(again["version"], 2);
+
+    // Pinned (at any version) ⇒ no delete.
+    let (status, body) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}

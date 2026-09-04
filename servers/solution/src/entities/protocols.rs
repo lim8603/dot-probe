@@ -1,0 +1,579 @@
+//! `protocols` — direct-communication profiles (「규약」) as organization-owned
+//! master data (ADR-063, TASK-174 slice 1).
+//!
+//! A protocol is the equipment↔robot handshake contract: a signal map per
+//! direction, a stage sequence and per-stage timeouts (ADR-061 body). It is
+//! owned by a **customer organization** — the unit at which protocols differ
+//! in the field — and the system ships **standard templates** as immutable
+//! seed rows (`is_system`, migration 0042): read-only, clone-only, the same
+//! idiom as the generic equipment types.
+//!
+//! Versions: a solution pins `{protocol_id, version}` in its manifest
+//! (slice 4). Editing a protocol whose head version a **non-draft** solution
+//! pins bumps the head instead of rewriting it; otherwise the edit lands in
+//! place. `protocol_versions` keeps every version's body so an old pin still
+//! resolves. Deleting a pinned protocol is 409.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::error::{ApiError, ApiResult};
+use crate::page::{
+    ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
+    stale_or_missing,
+};
+
+/// Reads go through the view so the master list can show how many solutions
+/// pin each protocol without a second query per row.
+const SPEC: ListSpec = ListSpec {
+    table: "protocol_rows",
+    sortable: &[
+        "name",
+        "medium",
+        "template",
+        "version",
+        "referenced_by_count",
+        "created_at",
+        "updated_at",
+    ],
+    filter_exact: &[
+        ("organization_id", ExactKind::Uuid),
+        ("is_system", ExactKind::Bool),
+        ("medium", ExactKind::Text),
+        ("template", ExactKind::Text),
+    ],
+    filter_like: &["name"],
+};
+
+/// Media a protocol can run over (ADR-063 결정 4 — a property of the protocol).
+pub const MEDIA: [&str; 2] = ["IR", "RF"];
+/// Standard templates a protocol starts from; `custom` = authored from the
+/// skeleton.
+pub const TEMPLATES: [&str; 5] = ["transfer", "load", "door", "charger", "custom"];
+/// Material flow of a transfer/load handshake.
+pub const DIRECTIONS: [&str; 2] = ["equipment_to_robot", "robot_to_equipment"];
+/// Signal behaviour classes (design note §거동 클래스) — no pulse/edge class:
+pub const BEHAVIORS: [&str; 5] = ["LEVEL_HOLD", "REQ", "STATE_MIRROR", "FAULT", "DONT_CARE"];
+/// One PIO byte per direction.
+const SIGNALS_PER_DIRECTION: usize = 8;
+
+/// One signal line: its bit in the direction's byte and how it behaves.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Signal {
+    /// Bit position `0..=7` within the direction's byte.
+    pub bit: u8,
+    pub name: String,
+    /// One of [`BEHAVIORS`].
+    pub behavior: String,
+}
+
+/// The two directions' signal maps — bit layouts differ per direction.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct SignalMap {
+    #[serde(default)]
+    pub robot_to_equipment: Vec<Signal>,
+    #[serde(default)]
+    pub equipment_to_robot: Vec<Signal>,
+}
+
+/// One handshake stage: what the robot expects from the equipment, what it
+/// outputs, and how long it waits before `PIO_TIMEOUT`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Stage {
+    pub name: String,
+    /// Equipment→robot signals expected on (names from the signal map).
+    #[serde(default)]
+    pub expect: Vec<String>,
+    /// Robot→equipment signals driven on (names from the signal map).
+    #[serde(default)]
+    pub output: Vec<String>,
+    /// Seconds before the stage times out.
+    pub timeout_s: u32,
+}
+
+/// The protocol body — the part a version snapshots.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct ProtocolBody {
+    #[serde(default)]
+    pub signals: SignalMap,
+    #[serde(default)]
+    pub stages: Vec<Stage>,
+}
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct Protocol {
+    pub id: Uuid,
+    pub name: String,
+    /// Owner organization; `null` only for system templates.
+    pub organization_id: Option<Uuid>,
+    /// Seeded standard template: read-only, clone-only.
+    pub is_system: bool,
+    /// `IR` | `RF`.
+    pub medium: String,
+    /// One of [`TEMPLATES`].
+    pub template: String,
+    /// One of [`DIRECTIONS`]; `null` for door/charger/custom.
+    pub direction: Option<String>,
+    /// Contact level: `false` = Active High (the default).
+    pub active_low: bool,
+    /// Head version — what a new pin would take.
+    pub version: i32,
+    #[sqlx(json)]
+    pub body: ProtocolBody,
+    /// Solutions whose manifest pins this protocol (any version).
+    pub referenced_by_count: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One frozen version of a protocol, as a manifest pin resolves it.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct ProtocolVersion {
+    pub protocol_id: Uuid,
+    pub version: i32,
+    pub name: String,
+    pub medium: String,
+    pub active_low: bool,
+    #[sqlx(json)]
+    pub body: ProtocolBody,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpsertProtocol {
+    pub name: String,
+    /// Required — there is no global user-authored protocol (ADR-063 결과).
+    pub organization_id: Uuid,
+    pub medium: String,
+    #[serde(default = "default_template")]
+    pub template: String,
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub active_low: bool,
+    #[serde(default)]
+    pub body: ProtocolBody,
+}
+
+fn default_template() -> String {
+    "custom".to_owned()
+}
+
+/// `POST /protocols/{id}/clone` — the copy takes the source's template,
+/// direction, contact level and body; name and owner are the caller's.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CloneProtocol {
+    pub name: String,
+    pub organization_id: Uuid,
+    /// Omitted = same medium as the source.
+    pub medium: Option<String>,
+}
+
+/// `/protocols` routes.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/protocols", get(list).post(create))
+        .route("/protocols/{id}", get(get_one).put(update).delete(delete))
+        .route("/protocols/{id}/clone", post(clone))
+        .route("/protocols/{id}/versions", get(list_versions))
+        .route("/protocols/{id}/versions/{version}", get(get_version))
+}
+
+fn validation(message: impl Into<String>) -> ApiError {
+    ApiError::Validation(message.into())
+}
+
+fn validate_medium(medium: &str) -> ApiResult<()> {
+    if MEDIA.contains(&medium) {
+        Ok(())
+    } else {
+        Err(validation(format!("medium must be one of {MEDIA:?}")))
+    }
+}
+
+/// Body rules — every bit unique and within the byte, every name unique
+/// within its direction, every stage naming only signals the map defines.
+pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
+    let robot_names = validate_direction(&body.signals.robot_to_equipment, "robot_to_equipment")?;
+    let equipment_names =
+        validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
+    for (index, stage) in body.stages.iter().enumerate() {
+        let path = format!("stages[{index}]");
+        if stage.name.trim().is_empty() {
+            return Err(validation(format!("{path}.name must not be empty")));
+        }
+        if stage.timeout_s == 0 {
+            return Err(validation(format!("{path}.timeout_s must be at least 1")));
+        }
+        validate_stage_signals(&stage.expect, &equipment_names, &format!("{path}.expect"))?;
+        validate_stage_signals(&stage.output, &robot_names, &format!("{path}.output"))?;
+    }
+    Ok(())
+}
+
+fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<HashSet<&'a str>> {
+    if signals.len() > SIGNALS_PER_DIRECTION {
+        return Err(validation(format!(
+            "signals.{direction} holds at most {SIGNALS_PER_DIRECTION} signals"
+        )));
+    }
+    let mut bits = HashSet::new();
+    let mut names = HashSet::new();
+    for signal in signals {
+        let path = format!("signals.{direction}[{}]", signal.name);
+        if signal.name.trim().is_empty() {
+            return Err(validation(format!(
+                "signals.{direction}: name must not be empty"
+            )));
+        }
+        if usize::from(signal.bit) >= SIGNALS_PER_DIRECTION {
+            return Err(validation(format!("{path}.bit must be 0..=7")));
+        }
+        if !BEHAVIORS.contains(&signal.behavior.as_str()) {
+            return Err(validation(format!(
+                "{path}.behavior must be one of {BEHAVIORS:?}"
+            )));
+        }
+        if !bits.insert(signal.bit) {
+            return Err(validation(format!("{path}: bit {} is taken", signal.bit)));
+        }
+        if !names.insert(signal.name.as_str()) {
+            return Err(validation(format!("{path}: duplicate signal name")));
+        }
+    }
+    Ok(names)
+}
+
+fn validate_stage_signals(
+    referenced: &[String],
+    known: &HashSet<&str>,
+    path: &str,
+) -> ApiResult<()> {
+    let mut seen = HashSet::new();
+    for name in referenced {
+        if !known.contains(name.as_str()) {
+            return Err(validation(format!("{path}: unknown signal {name}")));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(validation(format!("{path}: duplicate signal {name}")));
+        }
+    }
+    Ok(())
+}
+
+fn validate(body: &UpsertProtocol) -> ApiResult<()> {
+    if body.name.trim().is_empty() {
+        return Err(validation("name must not be empty"));
+    }
+    validate_medium(&body.medium)?;
+    if !TEMPLATES.contains(&body.template.as_str()) {
+        return Err(validation(format!("template must be one of {TEMPLATES:?}")));
+    }
+    if let Some(direction) = &body.direction
+        && !DIRECTIONS.contains(&direction.as_str())
+    {
+        return Err(validation(format!(
+            "direction must be one of {DIRECTIONS:?}"
+        )));
+    }
+    validate_body(&body.body)
+}
+
+async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<Protocol>> {
+    Ok(
+        sqlx::query_as::<_, Protocol>("SELECT * FROM protocol_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
+}
+
+/// Whether a non-draft solution pins `id` at exactly `version` — the case
+/// where an edit must become a new version rather than rewrite the pinned one.
+async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiResult<bool> {
+    let pin = json!([{ "protocol_id": id, "version": version }]);
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM solutions
+            WHERE lifecycle <> 'draft' AND protocol_pins @> $1::jsonb
+         )",
+    )
+    .bind(pin)
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+/// Write (or refresh) the snapshot row of `version` inside `tx`.
+async fn snapshot(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    version: i32,
+) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO protocol_versions (protocol_id, version, name, medium, active_low, body)
+         SELECT id, $2, name, medium, active_low, body FROM protocols WHERE id = $1
+         ON CONFLICT (protocol_id, version) DO UPDATE SET
+            name = EXCLUDED.name, medium = EXCLUDED.medium,
+            active_low = EXCLUDED.active_low, body = EXCLUDED.body",
+    )
+    .bind(id)
+    .bind(version)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<Protocol>>> {
+    let params = PageParams::from_query(&raw)?;
+    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
+}
+
+async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Json(body): Json<UpsertProtocol>,
+) -> ApiResult<(StatusCode, Json<Protocol>)> {
+    validate(&body)?;
+    let mut tx = state.pool.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO protocols
+            (name, organization_id, medium, template, direction, active_low, body)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id",
+    )
+    .bind(body.name.trim())
+    .bind(body.organization_id)
+    .bind(&body.medium)
+    .bind(&body.template)
+    .bind(&body.direction)
+    .bind(body.active_low)
+    .bind(sqlx::types::Json(&body.body))
+    .fetch_one(&mut *tx)
+    .await?;
+    snapshot(&mut tx, id, 1).await?;
+    tx.commit().await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<UpsertProtocol>,
+) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
+    validate(&body)?;
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if current.is_system {
+        return Err(ApiError::Conflict(
+            "standard template is read-only — clone it".to_owned(),
+        ));
+    }
+    // A pinned head must stay what the live solution pinned: the edit becomes
+    // the next version. An unpinned head is rewritten in place (ADR-063 결정 6).
+    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
+    let mut tx = state.pool.begin().await?;
+    let updated: Option<i32> = sqlx::query_scalar(
+        "UPDATE protocols SET
+            name = $2, organization_id = $3, medium = $4, template = $5, direction = $6,
+            active_low = $7, body = $8, version = version + $9, updated_at = now()
+         WHERE id = $1 AND ($10::timestamptz IS NULL OR updated_at = $10)
+         RETURNING version",
+    )
+    .bind(id)
+    .bind(body.name.trim())
+    .bind(body.organization_id)
+    .bind(&body.medium)
+    .bind(&body.template)
+    .bind(&body.direction)
+    .bind(body.active_low)
+    .bind(sqlx::types::Json(&body.body))
+    .bind(bump)
+    .bind(expected)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(version) = updated else {
+        tx.rollback().await?;
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    };
+    snapshot(&mut tx, id, version).await?;
+    tx.commit().await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    let expected = expected_updated_at(&headers)?;
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if current.is_system {
+        return Err(ApiError::Conflict(
+            "standard template cannot be deleted".to_owned(),
+        ));
+    }
+    if current.referenced_by_count > 0 {
+        return Err(ApiError::Conflict(format!(
+            "protocol is pinned by {} solution(s)",
+            current.referenced_by_count
+        )));
+    }
+    let result = sqlx::query(
+        "DELETE FROM protocols
+         WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    )
+    .bind(id)
+    .bind(expected)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Clone — how a standard template becomes an organization's own protocol
+/// (ADR-063 결정 2 "협의 후 변경"), and how any protocol is forked.
+async fn clone(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CloneProtocol>,
+) -> ApiResult<(StatusCode, Json<Protocol>)> {
+    if body.name.trim().is_empty() {
+        return Err(validation("name must not be empty"));
+    }
+    if let Some(medium) = &body.medium {
+        validate_medium(medium)?;
+    }
+    let source = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    let medium = body.medium.unwrap_or(source.medium);
+    let mut tx = state.pool.begin().await?;
+    let new_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO protocols
+            (name, organization_id, medium, template, direction, active_low, body)
+         SELECT $2, $3, $4, template, direction, active_low, body
+         FROM protocols WHERE id = $1
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(body.name.trim())
+    .bind(body.organization_id)
+    .bind(&medium)
+    .fetch_one(&mut *tx)
+    .await?;
+    snapshot(&mut tx, new_id, 1).await?;
+    tx.commit().await?;
+    let row = fetch(&state, new_id).await?.ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn list_versions(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<ProtocolVersion>>> {
+    fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    let rows = sqlx::query_as::<_, ProtocolVersion>(
+        "SELECT * FROM protocol_versions WHERE protocol_id = $1 ORDER BY version",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// `GET /protocols/{id}/versions/{version}` — what a manifest pin resolves to.
+async fn get_version(
+    State(state): State<AppState>,
+    Path((id, version)): Path<(Uuid, i32)>,
+) -> ApiResult<Json<ProtocolVersion>> {
+    let row = sqlx::query_as::<_, ProtocolVersion>(
+        "SELECT * FROM protocol_versions WHERE protocol_id = $1 AND version = $2",
+    )
+    .bind(id)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(row))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signal(bit: u8, name: &str) -> Signal {
+        Signal {
+            bit,
+            name: name.to_owned(),
+            behavior: "LEVEL_HOLD".to_owned(),
+        }
+    }
+
+    fn body(stages: Vec<Stage>) -> ProtocolBody {
+        ProtocolBody {
+            signals: SignalMap {
+                robot_to_equipment: vec![signal(0, "VALID"), signal(1, "TR_REQ")],
+                equipment_to_robot: vec![signal(0, "L_REQ")],
+            },
+            stages,
+        }
+    }
+
+    fn stage(expect: &[&str], output: &[&str]) -> Stage {
+        Stage {
+            name: "s".to_owned(),
+            expect: expect.iter().map(|s| (*s).to_owned()).collect(),
+            output: output.iter().map(|s| (*s).to_owned()).collect(),
+            timeout_s: 10,
+        }
+    }
+
+    #[test]
+    fn stages_may_only_name_mapped_signals_of_their_direction() {
+        assert!(validate_body(&body(vec![stage(&["L_REQ"], &["VALID", "TR_REQ"])])).is_ok());
+        // `VALID` is a robot→equipment signal — not something the robot expects.
+        assert!(validate_body(&body(vec![stage(&["VALID"], &[])])).is_err());
+        assert!(validate_body(&body(vec![stage(&[], &["NOPE"])])).is_err());
+        assert!(validate_body(&body(vec![stage(&[], &["VALID", "VALID"])])).is_err());
+    }
+
+    #[test]
+    fn signal_map_rejects_bit_collisions_and_unknown_behaviours() {
+        let mut collided = body(vec![]);
+        collided.signals.robot_to_equipment[1].bit = 0;
+        assert!(validate_body(&collided).is_err());
+
+        let mut out_of_byte = body(vec![]);
+        out_of_byte.signals.robot_to_equipment[1].bit = 8;
+        assert!(validate_body(&out_of_byte).is_err());
+
+        let mut odd_behaviour = body(vec![]);
+        odd_behaviour.signals.equipment_to_robot[0].behavior = "PULSE".to_owned();
+        assert!(validate_body(&odd_behaviour).is_err());
+
+        let mut zero_timeout = body(vec![stage(&[], &[])]);
+        zero_timeout.stages[0].timeout_s = 0;
+        assert!(validate_body(&zero_timeout).is_err());
+    }
+}

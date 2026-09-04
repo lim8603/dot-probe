@@ -308,6 +308,30 @@
           }
         }
       },
+      "CloneProtocol": {
+        "type": "object",
+        "description": "`POST /protocols/{id}/clone` — the copy takes the source's template,\ndirection, contact level and body; name and owner are the caller's.",
+        "required": [
+          "name",
+          "organization_id"
+        ],
+        "properties": {
+          "medium": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omitted = same medium as the source."
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CloneSolution": {
         "type": "object",
         "properties": {
@@ -1206,7 +1230,7 @@
       },
       "OrganizationReferences": {
         "type": "object",
-        "description": "How many rows of each threaded entity carry this label.\n\nAnswered only for one organization at a time, never as a column on the list:\nper-row counts would run twelve aggregates for every row on the page.",
+        "description": "How many rows of each threaded entity carry this label.\n\nAnswered only for one organization at a time, never as a column on the list:\nper-row counts would run thirteen aggregates for every row on the page.",
         "required": [
           "counts",
           "total"
@@ -1217,7 +1241,7 @@
             "items": {
               "$ref": "#/components/schemas/ReferenceCount"
             },
-            "description": "`(entity, count)` for all twelve references — both roles, zeros included.\nA missing entry would read as \"failed to count\" rather than \"none yet\"."
+            "description": "`(entity, count)` for all thirteen references — both roles, zeros included.\nA missing entry would read as \"failed to count\" rather than \"none yet\"."
           },
           "total": {
             "type": "integer",
@@ -1513,6 +1537,137 @@
           }
         }
       },
+      "Protocol": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_system",
+          "medium",
+          "template",
+          "active_low",
+          "version",
+          "body",
+          "referenced_by_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "active_low": {
+            "type": "boolean",
+            "description": "Contact level: `false` = Active High (the default)."
+          },
+          "body": {
+            "$ref": "#/components/schemas/ProtocolBody"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of [`DIRECTIONS`]; `null` for door/charger/custom."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Seeded standard template: read-only, clone-only."
+          },
+          "medium": {
+            "type": "string",
+            "description": "`IR` | `RF`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Owner organization; `null` only for system templates."
+          },
+          "referenced_by_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions whose manifest pins this protocol (any version)."
+          },
+          "template": {
+            "type": "string",
+            "description": "One of [`TEMPLATES`]."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Head version — what a new pin would take."
+          }
+        }
+      },
+      "ProtocolBody": {
+        "type": "object",
+        "description": "The protocol body — the part a version snapshots.",
+        "properties": {
+          "signals": {
+            "$ref": "#/components/schemas/SignalMap"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Stage"
+            }
+          }
+        }
+      },
+      "ProtocolVersion": {
+        "type": "object",
+        "description": "One frozen version of a protocol, as a manifest pin resolves it.",
+        "required": [
+          "protocol_id",
+          "version",
+          "name",
+          "medium",
+          "active_low",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "active_low": {
+            "type": "boolean"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ProtocolBody"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "medium": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PublishMapVersion": {
         "type": "object",
         "description": "Publish request: which staged upload, how its layers map, and the CRS.",
@@ -1739,6 +1894,48 @@
           }
         }
       },
+      "Signal": {
+        "type": "object",
+        "description": "One signal line: its bit in the direction's byte and how it behaves.",
+        "required": [
+          "bit",
+          "name",
+          "behavior"
+        ],
+        "properties": {
+          "behavior": {
+            "type": "string",
+            "description": "One of [`BEHAVIORS`]."
+          },
+          "bit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bit position `0..=7` within the direction's byte.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SignalMap": {
+        "type": "object",
+        "description": "The two directions' signal maps — bit layouts differ per direction.",
+        "properties": {
+          "equipment_to_robot": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            }
+          },
+          "robot_to_equipment": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            }
+          }
+        }
+      },
       "SimulationJob": {
         "type": "object",
         "required": [
@@ -1949,6 +2146,39 @@
           },
           "world_pack_hash": {
             "type": "string"
+          }
+        }
+      },
+      "Stage": {
+        "type": "object",
+        "description": "One handshake stage: what the robot expects from the equipment, what it\noutputs, and how long it waits before `PIO_TIMEOUT`.",
+        "required": [
+          "name",
+          "timeout_s"
+        ],
+        "properties": {
+          "expect": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Equipment→robot signals expected on (names from the signal map)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Robot→equipment signals driven on (names from the signal map)."
+          },
+          "timeout_s": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds before the stage times out.",
+            "minimum": 0
           }
         }
       },
@@ -2957,6 +3187,42 @@
           "usage_count": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "UpsertProtocol": {
+        "type": "object",
+        "required": [
+          "name",
+          "organization_id",
+          "medium"
+        ],
+        "properties": {
+          "active_low": {
+            "type": "boolean"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ProtocolBody"
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "medium": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Required — there is no global user-authored protocol (ADR-063 결과)."
+          },
+          "template": {
+            "type": "string"
           }
         }
       },

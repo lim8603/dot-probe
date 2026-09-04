@@ -15,6 +15,7 @@ pub mod overlays;
 pub mod payload_instances;
 pub mod payloads;
 pub mod promotion_gates;
+pub mod protocols;
 pub mod robot_instances;
 pub mod robot_models;
 pub mod simulation_jobs;
