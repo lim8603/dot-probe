@@ -10,7 +10,7 @@
 [design_decisions_direct_comm_profile.md](../design_decisions_direct_comm_profile.md).
 
 ## 상태
-**Accepted (#180)** — Master 결정("승인"). 도어·충전기 프리셋의 신호·단계·타임아웃은 현장 검증이 남은
+**Accepted (#180)** — Master 결정("승인"). **#183 부분 대체 — [ADR-063](ADR-063_Protocol_Is_Organization_Owned_Master_Data.md)**: 프로파일(=「규약」) 소유 = 솔루션 → **고객사 조직 기준정보**, 매체 = 공장 전역+설비 오버라이드 → **규약 속성**, 현장 오버라이드 = 설비 배치 타임아웃, 불변성 = 매니페스트 핀. 결정 2~6(프로파일 본체)은 유지. 도어·충전기 프리셋의 신호·단계·타임아웃은 현장 검증이 남은
 하위 초안이다. 실행(런타임 구동)·프로파일 저장 API·`PIO_TIMEOUT` 실 발행 배선은 범위 밖(후속).
 
 ## 날짜
