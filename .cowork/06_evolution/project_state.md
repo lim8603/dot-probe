@@ -24,9 +24,9 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-04 (#183 — ADR-063 규약 기준정보 + 검수 3건. 상세 = [세션로그 #183](../members/lim8603/workspace/session_logs/session_2026-09-04_001.md).) 〔직전〕 2026-09-03 (#182 — ADR-062 + TASK-173 완주. 상세 = [세션로그 #182](../members/lim8603/workspace/session_logs/session_2026-09-03_002.md).) 〔직전〕 2026-09-03 (#181 — 설비 신원 3층 확정, 코드 0) · 2026-09-02 (#180 — ADR-061 + Security green + CI 백로그 청산, [세션로그 #180](../members/lim8603/workspace/session_logs/session_2026-09-02_001.md)) · 그 이전 원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분` |
+| 마지막 갱신일 | 2026-09-04 (#184 — 클라이언트 전수 코드리뷰 + 결함/경고 4건 수정·커밋 5a654063. 상세 = [세션로그 #184](../members/lim8603/workspace/session_logs/session_2026-09-04_002.md).) 〔직전〕 2026-09-04 (#183 — ADR-063 규약 기준정보 + 검수 3건. 상세 = [세션로그 #183](../members/lim8603/workspace/session_logs/session_2026-09-04_001.md).) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-04_001.md (#183) · session_2026-09-03_002.md (#182) · 직전 = session_2026-09-03_001.md (#181) · session_2026-09-02_001.md (#180) |
+| 참조 세션 로그 | session_2026-09-04_002.md (#184) · session_2026-09-04_001.md (#183) · session_2026-09-03_002.md (#182) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -40,20 +40,17 @@
 - `마지막 갱신자`: `Human` / `AI`
 - `참조 세션 로그`: 최신 `session_YYYY-MM-DD_NNN.md`
 
-### 한 줄 상태
+#### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #183: 「규약」(직접 통신 프로파일) = 고객사 조직 소유 기준정보로 승격(ADR-063) + Master 시안 검수 3건 반영 + ADR-060 Slice 2 포트 소유 Done. 다음 = ADR-063 구현(규약 기준정보 · 편집기 설비 카드 「규약」 절 · 매니페스트 핀) 또는 Slice 3.**
+**Build Phase — #184: 클라이언트 전수 코드리뷰 + 설비 삭제 시 포트 소유권 해제 결함 수정(deleteEquipmentCommand) + SolutionsView useWatch 전환(ESLint 경고 0 Clean) + simulation 다국어 테스트 보완. 커밋 5a654063. 다음 = ① 디자인 회신 반입 → ② ADR-063 규약 기준정보 구현.**
+〔직전 #183〕 **Build Phase — #183: 「규약」(직접 통신 프로파일) = 고객사 조직 소유 기준정보로 승격(ADR-063) + Master 시안 검수 3건 반영 + ADR-060 Slice 2 포트 소유 Done. 다음 = ADR-063 구현(규약 기준정보 · 편집기 설비 카드 「규약」 절 · 매니페스트 핀) 또는 Slice 3.**
 **Slice 2** = probe-world `Port.equip_id`(없으면 물리만) · 오버레이 검증(설비 → 포트 순, 매달린 소유 422) · 편집기 포트 패널 「소유 설비」 select(배치 + 포트 개수 · 미지정 안내) · 노드 포트 배지 붉은 링 · 로케일 3 · e2e 실 브라우저 11(설비 먼저 → 포트 → 소유 → 저장 → 서버 `equip_id` 확인). 실측 교훈 = OL `singleclick` 250ms 더블클릭 창(테스트 속도 문제, 제품 결함 아님).
 출발 = 편집기 「통신」 탭 세로탭 과밀 → 화면 공간과 소유 계층 분리 → 비교표(솔루션 vs 기준정보) → **현장 사실: 규약이 갈리는 단위 = 고객사**(사내 기준 / 우리 표준 그대로 / 협의 후 변경) → **조직 소유**. 표준 템플릿 = 시스템 제공 불변 행(복제만) · 인스턴스 층 없음(튜닝 = 설비 배치 타임아웃 오버라이드) · **매체 = 규약 속성** · 오버레이 = `direct_comm{protocol_id}` 참조 · 불변성 = **매니페스트 규약 핀**(SW 핀 관용구·버전 행). 어휘 「통신」→「규약」 · 「규격」→「표준 템플릿」 · E23 제외. 검수 3건: 시뮬레이션 메뉴 「가상」 제거(ko/en/zh+시안) · 설비 타입 추가는 코드에 이미 있음(브라우저 확인, 시안만 요청) · 솔루션 상세 헤더 「레이아웃 편집」(Draft 한정, 글자 링크 제거, 브라우저 확인). 디자인 요청 2블록(검수 3건 · 규약 기준정보). 〔직전〕
-**Build Phase — #182: 설비 세 층 확정(ADR-062) + TASK-173 S1·S2·S3 한 세션 완주. 다음 = ADR-060 Slice 2 포트 소유(`Port.equip_id` = 설비 배치 id) → ADR-061 통신.**
-설비 = **① 타입(레퍼런스) → ② 개체 → ③ 배치**. **원칙 = 기준정보(타입·개체)는 AppShell, 편집기는 배치**(등록된 개체를 골라 놓는다 — Master "여러 조건 고민 말고 원칙으로"). #146 "모델 층 없음"은 트리거(같은 사양 반복 = 라인 공장) 발동으로 대체. S1 = 0039 `equipment_types`(범용 시스템 시드 7·제조사 이동)·AppShell 2단. S2 = 오버레이 `equipment_id` 참조(저장 = 참조만·GET 조인 채움)·0040 `placements`·편집기 「개체 고르기」(시안 회신 9/3 수신·반영). S3 = 0041 `placed` 필터·「설치 위치/미배치」·「타입 교체」. Fleet 은 파일 IR 만 읽어 무변경. 검증 = 서버 그린·clippy/fmt 0·tsc/eslint 0·vitest 247·e2e 실 브라우저 50. ⚠ CI: S2 푸시가 probe-world 테스트 리터럴 누락으로 3 OS 실패 → 수정 푸시(run 33760932481). 원칙 = [[grep-filtered-cargo-output-hides-errors]]. 〔직전〕
-**Build Phase — #180: 직접 통신 프로파일 모델 확정(ADR-061) + Security green + CI 백로그(#166~#179) 크로스OS 청산. 다음 = 레이아웃 편집기 개편 특별세션(그 안에 통신 탭 재설계 포함).**
-〔직전 #179〕 원문 = [state_archive.md](state_archive.md) `#183 마무리 하베스트 이관분`.
-〔직전 세션 서사(#178·#175·#174·#173·#170)〕 원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분` · 그 이전(#169·#168·#167) = `#171 이관분`.
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#184 (2026-09-04) — 클라이언트 전수 코드리뷰 및 결함/경고 4건 수정.** Master 지시(클라이언트 분석 및 코드리뷰) → 전수 점검(tsc 0·vitest 248 통과·any 0) → 식별 4건(설비 삭제 시 포트 `equip_id` 고아 저장 422 결함 · portOwner select out-of-range 가드 · `SolutionsView` `useWatch` 컴파일러 경고 · `locales.test.ts` `simulation` 네임스페이스 누락) → Master 승인 ("수정 후 커밋까지만 해주고 세션 마무리해줘" · "오늘 리뷰 기록은 세션로그에 남겨주고") → 구현·검증(tsc 0·eslint 0 clean·vitest 251/251) → 커밋 `5a654063`.
 - **#183 (2026-09-04) — ADR-063 규약 = 조직 소유 기준정보 + Master 시안 검수 3건.** 브리핑→확인 2건 회신(E23 제외·범용 종류 추후)→"디자인 손보기"→지시 4건→1·3 승인 실행→4 어휘(규약 ✓·표준 템플릿)→4-1 레퍼런스/인스턴스 의견→"솔루션 계층 아니었나" 비교표→현장 사실(고객사 단위)→"승인".
   **산출**: ADR-063 Accepted · ADR-061 상태 주석(부분 대체) · adr_registry · design_decisions_direct_comm_profile §#183 정련(대응표) · design-context 요청 2블록 · 코드 = nav 라벨 3언어 + `SolutionDetailView` 헤더 「레이아웃 편집」(브라우저 실측).
   **ADR-060 Slice 2 Done**("진행하자"): `Port.equip_id` · 검증 · 편집기 select · 붉은 링 · e2e 11(원인 추적 4회: 인터랙션→툴팁→더블클릭 창 확정). design_decisions_port_ownership 상태 Done · design-context ✅ 구현 반영.
