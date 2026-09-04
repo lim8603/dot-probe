@@ -572,6 +572,7 @@
     "promote": "승격",
     "reactivate": "재활성화",
     "updateBackground": "배경 업데이트",
+    "editLayout": "레이아웃 편집",
     "clone": "복사",
     "start": "시작",
     "stop": "정지",
@@ -603,8 +604,7 @@
       "overlay": "오버레이",
       "overlayLoading": "불러오는 중…",
       "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}}",
-      "overlayEmpty": "아직 그린 레이아웃이 없습니다",
-      "openEditor": "편집기 열기"
+      "overlayEmpty": "아직 그린 레이아웃이 없습니다"
     },
     "robots": {
       "simNote": "시뮬레이션 배정 모드 — 로봇 모델별 수량을 지정합니다",

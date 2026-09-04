@@ -25,7 +25,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, ArrowUpward as ArrowUpwardIcon, ContentCopy as ContentCopyIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Restore as RestoreIcon, Stop as StopIcon } from '../../components/icons';
+import { ArrowBack as ArrowBackIcon, ArrowUpward as ArrowUpwardIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Restore as RestoreIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
@@ -384,6 +384,17 @@ export default function SolutionDetailView() {
                 </Button>
               )}
               {isDraft && canWrite && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<EditIcon />}
+                  disabled={busy}
+                  onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
+                >
+                  {t('detail.editLayout')}
+                </Button>
+              )}
+              {isDraft && canWrite && (
                 <Button size="small" variant="outlined" disabled={busy} onClick={() => setRepinOpen(true)}>
                   {t('detail.updateBackground')}
                 </Button>
@@ -540,7 +551,6 @@ function CompositionTab({
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
-  const navigate = useNavigate();
 
   // 오버레이는 ADR-020 합성 5요소 중 **솔루션이 유일하게 소유하고 편집하는**
   // 부분인데 매니페스트에서 빠져 있었다(#111 시안 대조). 배경·정책·SW 핀만
@@ -596,21 +606,11 @@ function CompositionTab({
           {t('detail.manifest.overlayLoading')}
         </Typography>
       ) : (
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography variant="body2" color={overlayEmpty ? 'text.disabled' : undefined}>
-            {overlayEmpty
-              ? t('detail.manifest.overlayEmpty')
-              : t('detail.manifest.overlayCounts', overlayCounts)}
-          </Typography>
-          <Link
-            component="button"
-            type="button"
-            variant="body2"
-            onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
-          >
-            {t('detail.manifest.openEditor')}
-          </Link>
-        </Stack>
+        <Typography variant="body2" color={overlayEmpty ? 'text.disabled' : undefined}>
+          {overlayEmpty
+            ? t('detail.manifest.overlayEmpty')
+            : t('detail.manifest.overlayCounts', overlayCounts)}
+        </Typography>
       ),
     },
     {

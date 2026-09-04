@@ -572,6 +572,7 @@
     "promote": "晋级",
     "reactivate": "重新激活",
     "updateBackground": "更新背景",
+    "editLayout": "编辑布局",
     "clone": "复制",
     "start": "启动",
     "stop": "停止",
@@ -603,8 +604,7 @@
       "overlay": "覆盖层",
       "overlayLoading": "加载中…",
       "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}}",
-      "overlayEmpty": "尚未绘制布局",
-      "openEditor": "打开编辑器"
+      "overlayEmpty": "尚未绘制布局"
     },
     "robots": {
       "simNote": "仿真分配模式 — 按机器人型号指定数量",

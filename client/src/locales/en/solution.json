@@ -572,6 +572,7 @@
     "promote": "Promote",
     "reactivate": "Reactivate",
     "updateBackground": "Update background",
+    "editLayout": "Edit layout",
     "clone": "Clone",
     "start": "Start",
     "stop": "Stop",
@@ -603,8 +604,7 @@
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
       "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones",
-      "overlayEmpty": "No layout drawn yet",
-      "openEditor": "Open editor"
+      "overlayEmpty": "No layout drawn yet"
     },
     "robots": {
       "simNote": "Simulation assignment mode — set a quantity per robot model",
