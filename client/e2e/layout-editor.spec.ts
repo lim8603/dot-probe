@@ -519,25 +519,9 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
   await waitForNodeHitTestable(page, nodeAt);
 
-  // 같은 노드를 두 번 누르면 다단 랙처럼 두 단이 쌓인다(Master #132).
-  // 한 단씩 확인한다 — 합계만 보면 어느 클릭이 안 먹었는지 알 수 없다.
-  await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
-  const portCount = page.getByTestId('ports-layer-count');
-  await page.mouse.click(...nodeAt);
-  await expect(portCount).toHaveText('1');
-  // 같은 좌표를 잇달아 누르므로 브라우저의 더블클릭 판정을 확실히 벗어나야 한다
-  // — OL `singleclick` 은 더블클릭이 뒤따르면 아예 발화하지 않는다.
-  await page.waitForTimeout(700);
-  await page.mouse.click(...nodeAt);
-  await expect(portCount).toHaveText('2');
-
-  // 음성 대조 — 노드가 없는 빈 곳을 눌러도 포트는 늘지 않는다. 좌표만 있는
-  // 포트를 만들면 라우터가 닿을 수 없는 목적지가 생기기 때문이다.
-  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
-  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
-
   // 설비 = 기준정보 개체를 **골라 놓는다**(ADR-062, 편집기는 개체를 만들지 않는다).
-  // 이 spec 이 개체 하나를 등록해 두고 끝에 지운다.
+  // 이 spec 이 개체 하나를 등록해 두고 끝에 지운다. 포트보다 먼저 놓는다 — 포트의
+  // 소유 설비 후보가 되어야 하기 때문이다(시안 #179: 흐름은 설비 먼저).
   const unitName = `e2e-layout-unit-${Date.now()}`;
   const typeRes = await request.get(
     '/api/v1/equipment-types?filter[kind]=Charger&filter[is_system]=true',
@@ -567,6 +551,37 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await expect(page.getByText('이름 · 타입 · 속성은 기준정보에서 고칩니다')).toBeVisible();
   await expect(page.getByLabel('설비 타입')).toHaveCount(0);
 
+  // 같은 노드를 두 번 누르면 다단 랙처럼 두 단이 쌓인다(Master #132).
+  // 한 단씩 확인한다 — 합계만 보면 어느 클릭이 안 먹었는지 알 수 없다.
+  // 설비를 놓은 맵 클릭이 250ms 안에 뒤따르는 클릭을 더블클릭으로 접는다(OL
+  // `singleclick` 에뮬레이션) — 사람은 못 내는 속도지만 테스트는 낸다(#183 실측:
+  // 배치 클릭 → 패널 행 클릭 → 도구 전환 → 노드 클릭이 200ms 안에 끝났다).
+  await page.waitForTimeout(300);
+  await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
+  const portCount = page.getByTestId('ports-layer-count');
+  await waitForNodeHitTestable(page, nodeAt);
+  await page.mouse.click(...nodeAt);
+  await expect(portCount).toHaveText('1');
+
+  // 포트 소유(ADR-060 Slice 2) — 방금 만든 1단 포트가 선택돼 있다. 정하기 전엔
+  // 패널이 "작업양식이 가리킬 수 없다"고 말하고, 소유 설비를 방금 놓은 배치로 정한다.
+  const ownerMissing = page.getByText('소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다');
+  await expect(ownerMissing).toBeVisible();
+  await page.getByLabel('소유 설비').click();
+  await page.getByRole('option', { name: `${unitName} · 포트 0개` }).click();
+  await expect(ownerMissing).toHaveCount(0);
+
+  // 같은 좌표를 잇달아 누르므로 브라우저의 더블클릭 판정을 확실히 벗어나야 한다
+  // — OL `singleclick` 은 더블클릭이 뒤따르면 아예 발화하지 않는다.
+  await page.waitForTimeout(700);
+  await page.mouse.click(...nodeAt);
+  await expect(portCount).toHaveText('2');
+
+  // 음성 대조 — 노드가 없는 빈 곳을 눌러도 포트는 늘지 않는다. 좌표만 있는
+  // 포트를 만들면 라우터가 닿을 수 없는 목적지가 생기기 때문이다.
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
+
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
 
@@ -574,8 +589,8 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   const doc = (await saved.json()) as {
     data: {
       nodes: { id: string }[];
-      ports: { node_id: string; level?: number }[];
-      equipments: { equipment_id?: string; label?: string; equipment_type: string }[];
+      ports: { node_id: string; level?: number; equip_id?: string }[];
+      equipments: { id: string; equipment_id?: string; label?: string; equipment_type: string }[];
     };
   };
   expect(doc.data.ports).toHaveLength(2);
@@ -583,6 +598,10 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   const nodeId = doc.data.nodes[0].id;
   expect(doc.data.ports.every((p) => p.node_id === nodeId)).toBeTruthy();
   expect(doc.data.ports.map((p) => p.level).sort()).toEqual([1, 2]);
+  // 1단 포트만 소유를 가진다 — 소유는 배치 id 를 가리키고, 2단은 물리만 있는 포트로 남는다.
+  const byLevel = Object.fromEntries(doc.data.ports.map((p) => [p.level, p]));
+  expect(byLevel[1].equip_id).toBe(doc.data.equipments[0].id);
+  expect(byLevel[2].equip_id).toBeUndefined();
   expect(doc.data.equipments).toHaveLength(1);
   // 저장된 배치는 개체를 가리키고, GET 이 이름·종류를 개체에서 채워 준다.
   expect(doc.data.equipments[0].equipment_id).toBe(unitId);
@@ -595,7 +614,15 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   expect(blocked.status()).toBe(409);
   const unplaced = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
     ...auth,
-    data: { data: { ...doc.data, equipments: [] } },
+    // 배치를 걷으면 그 배치를 소유로 든 포트도 풀어야 한다 — 서버가 매달린
+    // 소유(`equip_id`)를 저장 시점에 거부한다(ADR-060 Slice 2).
+    data: {
+      data: {
+        ...doc.data,
+        equipments: [],
+        ports: doc.data.ports.map((p) => ({ ...p, equip_id: undefined })),
+      },
+    },
   });
   expect(unplaced.ok(), `unplace (${unplaced.status()})`).toBeTruthy();
   const gone = await request.delete(`/api/v1/equipments/${unitId}`, auth);

@@ -38,6 +38,23 @@ describe('parseOverlay', () => {
     expect(byId.bogus.direction).toBeUndefined();
   });
 
+  it('포트 소유(equip_id)는 문자열일 때만 싣는다 — 없으면 물리만 있는 포트', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      ports: [
+        { id: 'owned', node_id: 'n1', equip_id: 'e1' },
+        { id: 'free', node_id: 'n1' },
+        { id: 'blank', node_id: 'n1', equip_id: '' },
+        { id: 'odd', node_id: 'n1', equip_id: 7 },
+      ],
+    });
+    const byId = Object.fromEntries(doc.ports.map((p) => [p.id, p]));
+    expect(byId.owned.equip_id).toBe('e1');
+    expect(byId.free.equip_id).toBeUndefined();
+    expect(byId.blank.equip_id).toBeUndefined();
+    expect(byId.odd.equip_id).toBeUndefined();
+  });
+
   it('끊어진 링크(없는 노드 참조)는 버린다 — 그릴 수 없는 데이터', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],

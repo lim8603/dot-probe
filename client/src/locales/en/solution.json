@@ -1012,6 +1012,11 @@
         "Out": "Outbound",
         "Both": "Both ways"
       },
+      "portOwner": "Owning equipment",
+      "portOwnerHint": "The equipment this port belongs to — a job template names \"port N of equipment X\"",
+      "portOwnerMissing": "Without an owning equipment a job template cannot name this port",
+      "portOwnerNone": "None (physical only)",
+      "portOwnerOption": "{{name}} · {{count}} ports",
       "contactNode": "Contact node",
       "portsOnNode": "{{count}} port(s) on this node",
       "from": "From node",

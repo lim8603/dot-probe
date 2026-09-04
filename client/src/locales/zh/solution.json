@@ -1012,6 +1012,11 @@
         "Out": "出库",
         "Both": "双向"
       },
+      "portOwner": "所属设备",
+      "portOwnerHint": "此端口所属的设备 — 作业模板以“设备 X 的第 N 端口”指向它",
+      "portOwnerMissing": "未指定所属设备时，作业模板无法指向此端口",
+      "portOwnerNone": "无（仅物理）",
+      "portOwnerOption": "{{name}} · {{count}} 个端口",
       "contactNode": "接点节点",
       "portsOnNode": "该节点上有 {{count}} 个货口",
       "from": "起始节点",

@@ -75,6 +75,12 @@ pub struct Port {
     /// field existed round-trips as `Both`.
     #[serde(default, skip_serializing_if = "PortDirection::is_both")]
     pub direction: PortDirection,
+    /// The equipment placement this port belongs to (an [`Equipment::id`] in the
+    /// same overlay), so a job template can name "port N of equipment X"
+    /// (ADR-060 Slice 2). `None` is not a gap: it means the port is physical
+    /// only and no direct-communication target (ADR-061).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equip_id: Option<String>,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
@@ -238,6 +244,7 @@ mod tests {
             level: Some(1),
             pose: Some(Pose::new(5.0, 5.0, 0.0)),
             direction: PortDirection::In,
+            equip_id: Some("E-RACK-1".into()),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -251,6 +258,7 @@ mod tests {
         assert_eq!(parsed.node_id, "N-100");
         assert_eq!(parsed.level, Some(1));
         assert_eq!(parsed.direction, PortDirection::In);
+        assert_eq!(parsed.equip_id.as_deref(), Some("E-RACK-1"));
         assert!(parsed.workspace.is_some());
     }
 
@@ -271,6 +279,10 @@ mod tests {
             None,
             "the default direction must not serialize"
         );
+        // Likewise an unowned port stays unowned on the wire — `None` is a
+        // meaning ("physical only"), not a field to backfill.
+        assert!(port.equip_id.is_none());
+        assert_eq!(serde_json::to_value(&port).unwrap().get("equip_id"), None);
     }
 
     /// A port without its 접점 노드 must not parse — that is the one field the

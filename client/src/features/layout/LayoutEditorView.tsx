@@ -1002,6 +1002,46 @@ export default function LayoutEditorView() {
                   </MenuItem>
                 ))}
               </TextField>
+              {/* 소유 설비 — "어느 설비의 몇 번 포트"의 앞부분(ADR-060 Slice 2).
+                  후보는 같은 오버레이의 설비 배치이고 각 행이 포트 개수를 함께 든다
+                  (시안: 어느 설비가 이미 포트를 갖는지가 판단 재료). 비우면 물리만
+                  있는 포트로 저장된다(D2). 「맵에서 집기」는 후속 조각. */}
+              <TextField
+                select
+                size="small"
+                label={t('layoutEditor.properties.portOwner')}
+                value={selectedPort.equip_id ?? ''}
+                disabled={readOnly}
+                error={!selectedPort.equip_id}
+                helperText={
+                  selectedPort.equip_id
+                    ? t('layoutEditor.properties.portOwnerHint')
+                    : t('layoutEditor.properties.portOwnerMissing')
+                }
+                inputProps={{ 'data-testid': 'port-owner-select' }}
+                onChange={(event) => {
+                  const next = event.target.value || undefined;
+                  history.run({
+                    kind: 'edit',
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { equip_id: selectedPort.equip_id },
+                    after: { equip_id: next },
+                  });
+                }}
+              >
+                <MenuItem value="">
+                  <em>{t('layoutEditor.properties.portOwnerNone')}</em>
+                </MenuItem>
+                {doc.equipments.map((equipment) => (
+                  <MenuItem key={equipment.id} value={equipment.id}>
+                    {t('layoutEditor.properties.portOwnerOption', {
+                      name: equipment.label ?? equipment.type_name ?? equipment.equipment_type,
+                      count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
+                    })}
+                  </MenuItem>
+                ))}
+              </TextField>
               {/* 접점 노드는 읽기값이다 — 옮기려면 그 노드를 눌러 새 포트를 만든다.
                   포트 좌표를 직접 편집하게 두면 노드와 어긋난 자리가 생긴다. */}
               <PropertyRow

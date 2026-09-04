@@ -100,6 +100,11 @@ export interface OverlayPort {
   pose?: OverlayPose;
   /** 짐이 지나는 쪽. 없으면 `Both`(양방향) — 캐노니컬 기본과 같다. */
   direction?: PortDirection;
+  /**
+   * 소유 설비 = 같은 오버레이의 설비 **배치** id (ADR-060 Slice 2). 없으면
+   * 물리만 있는 포트다 — 누락이 아니라 "직접 통신 대상이 아니다"라는 값(D2).
+   */
+  equip_id?: string;
 }
 
 /**
@@ -262,6 +267,7 @@ function parsePort(raw: unknown): OverlayPort[] {
       ...(typeof p.level === 'number' && Number.isInteger(p.level) ? { level: p.level } : {}),
       ...(pose ? { pose } : {}),
       ...(isPortDirection(p.direction) ? { direction: p.direction } : {}),
+      ...(typeof p.equip_id === 'string' && p.equip_id ? { equip_id: p.equip_id } : {}),
     },
   ];
 }

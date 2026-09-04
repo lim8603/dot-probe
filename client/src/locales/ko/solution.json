@@ -1012,6 +1012,11 @@
         "Out": "출고",
         "Both": "양방향"
       },
+      "portOwner": "소유 설비",
+      "portOwnerHint": "이 포트가 붙은 설비 — 작업양식이 「어느 설비의 몇 번 포트」로 가리킵니다",
+      "portOwnerMissing": "소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다",
+      "portOwnerNone": "없음 (물리만)",
+      "portOwnerOption": "{{name}} · 포트 {{count}}개",
       "contactNode": "접점 노드",
       "portsOnNode": "이 노드의 포트 {{count}}개",
       "from": "시작 노드",

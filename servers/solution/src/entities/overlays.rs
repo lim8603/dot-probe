@@ -189,8 +189,10 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     validate_zones(obj)?;
     let node_ids = validate_nodes(obj)?;
     validate_links(obj, &node_ids)?;
-    validate_ports(obj, &node_ids)?;
-    validate_equipments(obj)?;
+    // 설비가 포트보다 먼저다 — 포트의 소유(`equip_id`)가 같은 오버레이의 설비
+    // 배치 id 를 가리키는지 검사하려면 그 목록이 먼저 서 있어야 한다.
+    let equipment_ids = validate_equipments(obj)?;
+    validate_ports(obj, &node_ids, &equipment_ids)?;
     Ok(())
 }
 
@@ -478,6 +480,7 @@ fn validate_links(
 fn validate_ports(
     obj: &serde_json::Map<String, Value>,
     node_ids: &[String],
+    equipment_ids: &[String],
 ) -> Result<(), ApiError> {
     let ports = collection(obj, "ports")?;
     let mut seen: Vec<&str> = Vec::with_capacity(ports.len());
@@ -521,6 +524,24 @@ fn validate_ports(
                 "{ctx}.direction must be one of In | Out | Both"
             )));
         }
+
+        // 소유는 있으면 같은 오버레이의 설비 배치 id — 없으면 물리만 있는 포트다
+        // (ADR-060 Slice 2 D2: `None` 은 누락이 아니라 "직접 통신 대상이 아니다").
+        match p.get("equip_id") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(equip)) => {
+                if !equipment_ids.iter().any(|e| e == equip) {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.equip_id `{equip}` is not an equipment placement in this overlay"
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.equip_id must be an equipment placement id string"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -530,7 +551,8 @@ fn validate_ports(
 /// 종류 문자열 `equipment_type` 만 든다). 참조가 실제로 있는 개체인지는 DB 를
 /// 봐야 하므로 핸들러(`upsert`)가 따로 확인한다 — 이 함수는 순수하다(승격 게이트도
 /// 같은 함수를 쓴다).
-fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+/// 검증을 통과한 설비 배치 id 목록을 돌려준다 — 포트 소유 검사의 입력이다.
+fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, ApiError> {
     let equipments = collection(obj, "equipments")?;
     let mut seen: Vec<&str> = Vec::with_capacity(equipments.len());
     let mut seen_refs: Vec<Uuid> = Vec::new();
@@ -567,7 +589,7 @@ fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<(), ApiEr
         }
         validate_pose(e, "pose", &ctx)?;
     }
-    Ok(())
+    Ok(seen.into_iter().map(str::to_owned).collect())
 }
 
 /// 파생 키 — 개체·타입이 소유하고 GET 이 채워 주는 값. 저장 봉투에서 벗긴다.
@@ -812,13 +834,40 @@ mod tests {
             { "id": "P-1", "node_id": "N-100", "direction": "Out" },
             { "id": "P-2", "node_id": "N-100" },
         ]});
-        assert!(super::validate_ports(ok.as_object().unwrap(), &nodes).is_ok());
+        assert!(super::validate_ports(ok.as_object().unwrap(), &nodes, &[]).is_ok());
 
         let bad = serde_json::json!({ "ports": [
             { "id": "P-3", "node_id": "N-100", "direction": "inbound" },
         ]});
-        let err = super::validate_ports(bad.as_object().unwrap(), &nodes)
+        let err = super::validate_ports(bad.as_object().unwrap(), &nodes, &[])
             .expect_err("`inbound` is not a known side");
         assert!(format!("{err:?}").contains("direction"), "{err:?}");
+    }
+
+    #[test]
+    fn a_port_owner_must_be_a_placement_in_the_same_overlay() {
+        let nodes = vec!["N-100".to_owned()];
+        let equipments = vec!["E-1".to_owned()];
+        // Owned by a placement that exists, or unowned (physical only): both fine.
+        let ok = serde_json::json!({ "ports": [
+            { "id": "P-1", "node_id": "N-100", "equip_id": "E-1" },
+            { "id": "P-2", "node_id": "N-100" },
+            { "id": "P-3", "node_id": "N-100", "equip_id": null },
+        ]});
+        assert!(super::validate_ports(ok.as_object().unwrap(), &nodes, &equipments).is_ok());
+
+        // A dangling owner is rejected at write time — a job template would
+        // later name "port N of equipment X" and find no X.
+        let dangling = serde_json::json!({ "ports": [
+            { "id": "P-4", "node_id": "N-100", "equip_id": "E-GONE" },
+        ]});
+        let err = super::validate_ports(dangling.as_object().unwrap(), &nodes, &equipments)
+            .expect_err("`E-GONE` is not placed in this overlay");
+        assert!(format!("{err:?}").contains("equip_id"), "{err:?}");
+
+        let wrong_shape = serde_json::json!({ "ports": [
+            { "id": "P-5", "node_id": "N-100", "equip_id": 7 },
+        ]});
+        assert!(super::validate_ports(wrong_shape.as_object().unwrap(), &nodes, &equipments).is_err());
     }
 }

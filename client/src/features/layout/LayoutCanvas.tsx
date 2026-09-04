@@ -1320,11 +1320,18 @@ export default function LayoutCanvas({
         (p) => p.node_id === nodeId && isSelected('port', p.id),
       );
       const color = selected ? selectedColor : theme.palette.warning.main;
+      // 소유 설비 없는 포트가 하나라도 있으면 배지에 붉은 링 — 그 포트는 작업양식이
+      // 가리킬 수 없다(시안 #179 §2, ADR-060 Slice 2). 색만으로 뜻을 두지 않도록
+      // 속성 패널이 같은 사실을 글로 말한다.
+      const unowned = feature.get('unownedPorts') as number | undefined;
       return new Style({
         image: new CircleStyle({
           radius: 7,
           fill: new Fill({ color: alpha(color, 0.85) }),
-          stroke: new Stroke({ color: theme.palette.background.paper, width: 1.5 }),
+          stroke: new Stroke({
+            color: unowned ? theme.palette.error.main : theme.palette.background.paper,
+            width: unowned ? 2.5 : 1.5,
+          }),
           displacement: [10, 10],
         }),
         text: new Text({
@@ -1419,14 +1426,15 @@ export default function LayoutCanvas({
     sources.ports.clear();
     sources.ports.addFeatures(
       current.nodes.flatMap((node) => {
-        const count = current.ports.filter((p) => p.node_id === node.id).length;
-        if (count === 0) return [];
+        const onNode = current.ports.filter((p) => p.node_id === node.id);
+        if (onNode.length === 0) return [];
         const feature = tag(
           new Feature(new Point([node.position.x, node.position.y])),
           'port',
           node.id,
         );
-        feature.set('portCount', count);
+        feature.set('portCount', onNode.length);
+        feature.set('unownedPorts', onNode.filter((p) => !p.equip_id).length);
         return [feature];
       }),
     );
