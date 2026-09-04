@@ -109,7 +109,7 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#182 → 다음 = ADR-060 Slice 2 포트 소유(`Port.equip_id` = 설비 배치 id) → ADR-061 통신.** Master 확인 대기 2건(E23 프리셋 · 범용 종류 확장) · CI run 33760932481 결론 확인. 〔#171 원문〕 **#171 = Master 지시 대기.** TASK-172 완주(#170 — S3 프루닝 정착 + S4 보존 설정 a 백엔드·b UI). 후속 후보: ⓐ **S2b 교차 run 벽시계 정밀도**(fleet 재시작 시 sim 리셋으로 오늘 목록 시간 표시가 어긋남) · ⓑ 알람 `Platform` 원천(agent OS 자원 임계 판정 → host-health 샘플에 얹기, ADR-055 보류분) · ⓒ 통신두절/고아주문 Control 승격 · ⓓ **TASK-169 운반물 보유 잠금**(설계 ADR-035) · ⓔ 경화 F1(포트 전역 이전)·F2(agent/signal mTLS)·브로커 인증/ACL · ⓕ 미푸시 대량(9/1 CI 리셋 후 feat 커밋 CI). 이하 이전 후보 유지 ↓
+**#182 → 다음 = ADR-060 Slice 2 포트 소유(`Port.equip_id` = 설비 배치 id) → ADR-061 통신.** Master 확인 2건 종결(#183: E23 제외 확정 · 범용 종류 확장은 추후 논의) · CI run 33760932481 success 확인. 〔#171 원문〕 **#171 = Master 지시 대기.** TASK-172 완주(#170 — S3 프루닝 정착 + S4 보존 설정 a 백엔드·b UI). 후속 후보: ⓐ **S2b 교차 run 벽시계 정밀도**(fleet 재시작 시 sim 리셋으로 오늘 목록 시간 표시가 어긋남) · ⓑ 알람 `Platform` 원천(agent OS 자원 임계 판정 → host-health 샘플에 얹기, ADR-055 보류분) · ⓒ 통신두절/고아주문 Control 승격 · ⓓ **TASK-169 운반물 보유 잠금**(설계 ADR-035) · ⓔ 경화 F1(포트 전역 이전)·F2(agent/signal mTLS)·브로커 인증/ACL · ⓕ 미푸시 대량(9/1 CI 리셋 후 feat 커밋 CI). 이하 이전 후보 유지 ↓
 
 **(#161 이전 후보) Master 지시 대기 + VDA5050 논의(Master 이월) 먼저 꺼내기.** 후보: ⓐ **TASK-170 S3**(미션 재구성=로봇 보고에 진행도 실어 실행 코어 복구) · S3b(durable 어댑터 file/SQLite/Redis + serve-bin restore) · S5(실3프로세스 TASK-067) · ⓑ 로봇 fault 축 B20(알람 계약 모양+`AlarmManager`) · ⓒ TASK-169 운반물 보유 잠금 · ⓓ 도커 DB 왕복 게이트(TASK-067). (#160 이 A 대조 뷰 Done + B TASK-170 S0~S4 관통.) ⚠ **VDA5050 논의**: 표현력 비대칭 실측(ADR-051 §D2)이 배경 가능성 — 브리핑에서 AI 가 먼저 꺼낼 것.
 

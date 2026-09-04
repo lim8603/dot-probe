@@ -897,9 +897,9 @@ class Component extends DCLogic {
       // 시뮬레이터 제어는 운영·솔루션 라이프사이클·기준정보 어디에도 속하지 않는다 → 독립 섹션.
       // Developer/Administrator 축 — Manager·Operator 에게는 이 섹션이 보이지 않는다.
       { label: "시뮬레이션", roles: ["developer", "administrator"], items: [
-        { key: "ordersim", label: "가상 주문", icon: "bolt", view: "ordersim" },
-        { key: "robotsim", label: "가상 로봇", icon: "navigation", view: "robotsim" },
-        { key: "envsim", label: "가상 환경", icon: "globe", view: "envsim" },
+        { key: "ordersim", label: "주문", icon: "bolt", view: "ordersim" },
+        { key: "robotsim", label: "로봇", icon: "navigation", view: "robotsim" },
+        { key: "envsim", label: "환경", icon: "globe", view: "envsim" },
       ]},
       { label: "기준정보", items: [
         { key: "org", label: "조직", icon: "org", view: "org" },
@@ -1057,7 +1057,7 @@ class Component extends DCLogic {
     this.EN = {
       "운영": "Operations", "솔루션": "Solutions", "시뮬레이션": "Simulation", "기준정보": "Master data",
       "관제": "Control", "규칙": "Rules", "분석": "Analytics", "관리": "Manage", "비교": "Compare", "승격": "Promote", "배포": "Deploy",
-      "가상 주문": "Virtual orders", "가상 로봇": "Virtual robots", "가상 환경": "Virtual environment",
+      "환경": "Environment",
       "조직": "Organization", "사용자": "Users", "배경": "Backgrounds", "로봇": "Robots", "설비": "Equipment", "운반물": "Payloads",
       "작업지시서": "Work instructions", "작업양식": "Job templates", "소프트웨어": "Software",
       "1층 피킹": "1F Picking", "2층 반송": "2F Transfer", "3층 입고": "3F Inbound", "4층 출고": "4F Outbound",
