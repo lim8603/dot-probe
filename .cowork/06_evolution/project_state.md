@@ -49,8 +49,7 @@
 **Build Phase — #182: 설비 세 층 확정(ADR-062) + TASK-173 S1·S2·S3 한 세션 완주. 다음 = ADR-060 Slice 2 포트 소유(`Port.equip_id` = 설비 배치 id) → ADR-061 통신.**
 설비 = **① 타입(레퍼런스) → ② 개체 → ③ 배치**. **원칙 = 기준정보(타입·개체)는 AppShell, 편집기는 배치**(등록된 개체를 골라 놓는다 — Master "여러 조건 고민 말고 원칙으로"). #146 "모델 층 없음"은 트리거(같은 사양 반복 = 라인 공장) 발동으로 대체. S1 = 0039 `equipment_types`(범용 시스템 시드 7·제조사 이동)·AppShell 2단. S2 = 오버레이 `equipment_id` 참조(저장 = 참조만·GET 조인 채움)·0040 `placements`·편집기 「개체 고르기」(시안 회신 9/3 수신·반영). S3 = 0041 `placed` 필터·「설치 위치/미배치」·「타입 교체」. Fleet 은 파일 IR 만 읽어 무변경. 검증 = 서버 그린·clippy/fmt 0·tsc/eslint 0·vitest 247·e2e 실 브라우저 50. ⚠ CI: S2 푸시가 probe-world 테스트 리터럴 누락으로 3 OS 실패 → 수정 푸시(run 33760932481). 원칙 = [[grep-filtered-cargo-output-hides-errors]]. 〔직전〕
 **Build Phase — #180: 직접 통신 프로파일 모델 확정(ADR-061) + Security green + CI 백로그(#166~#179) 크로스OS 청산. 다음 = 레이아웃 편집기 개편 특별세션(그 안에 통신 탭 재설계 포함).**
-**Build Phase — ADR-060(구조화 바인딩) + Slice 1 포트 방향 Done (#179). 다음 = 레이아웃 편집기 디자인·사용성 개편 특별세션.**
-작업양식 자리(placeholder)의 정체 = **"어느 설비의 몇 번 포트"**(Master 현장: 운반·작업 = 설비 상호작용). ADR-060 = 스텝 target 을 문자열 → **타입드 바인딩**(`Node | Port`, tracer). Slice 1 = 캐노니컬 `PortDirection`(In/Out/Both) 저작(entity·오버레이 검증·프론트·편집기 select·로케일 — probe-world 10·serve overlays 6·vitest 23·tsc/eslint 0). 포트 소유 = **Equipment 확정**(S2). 편집기 **배경 깜박임 버그 수정**(backgroundTiles `useMemo`). 서버 기동 실사(관제 끊김 = Fleet 미기동 진단 · 라이브 솔루션 복사 확인 · 포트 배지 = 노드당 포트 개수). ⚠ 미푸시·CI 차단. 〔직전〕
+〔직전 #179〕 원문 = [state_archive.md](state_archive.md) `#183 마무리 하베스트 이관분`.
 〔직전 세션 서사(#178·#175·#174·#173·#170)〕 원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분` · 그 이전(#169·#168·#167) = `#171 이관분`.
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -63,10 +62,7 @@
   **S1 Done**: 0039(타입 테이블·시드 7·`type_id`·제조사 이동·뷰 2) · `/equipment-kinds`·`/equipment-types` CRUD · AppShell 2단 + 개체 패널 · 로케일 · 테스트. 검증 lib 113·통합 그린·clippy/fmt 0·tsc/eslint 0·vitest 245·e2e 실 스택 29. 시안 요청 = design-context §🎨 설비 세 층(회신 대기 — S2 편집기 패널은 회신 전이면 tracer). 결함 교정: e2e 이름 셀 배지가 접근성 이름을 깨뜨림(배지 별도 칼럼) · 토스트 겹침.
   **Security green**: h2 0.4.19·js-yaml·nanoid 실수정 + rustls-webpki 4건 판정(rumqtt 전이 고정·`vulnerability_management.md` §4.1) · security.yml 야간 스케줄 제거(수동 게이트).
   **CI 백로그 청산**: 리셋 확인(56s 실행 vs 3s 즉사)→미푸시 52 푸시→ci.yml 풀런 반복(자동취소 감시)으로 **#166~#179 크로스OS 그린**(fmt 2·clippy pedantic 3·agent `safe_entry_path` `C:\` 전OS 거부[보안·크로스OS]·ubuntu 디스크 확보 = 4건). run 33644856208 completed/success. **미푸시 0.**
-- **#179 (2026-08-30) — ADR-060(구조화 바인딩) + Slice 1 포트 방향 + 편집기 실사.** 브리핑→"TASK-060 시작"→자리 라벨/타입(D1 (A)→(B))→실사가 자리=포트로 재규정→현장지식(포트=설비 상호작용·셀=포트·방향·소유)→"이미 그렇다는 근거 아님" 교정→"동의 그 방향으로"→Slice 1→서버 기동→"버그부터"→"관제 왜 죽었나"→"복사 확인"→"마무리".
-  **자리 재규정**: 작업양식 빈칸은 대개 포트(설비 상호작용). 포트는 이미 1급 엔티티·Fleet `PortMap` 이 이미 해석 → 도메인 신설 불필요([[job-template-placeholder-is-a-port]]). **[ADR-060]** 스텝 target = `TaskBinding{Node|Port}`(tracer). 완결 슬라이스 S1 방향·S2 소유·S3 target=바인딩·S4 오더 폼 피커+expand.
-  **Slice 1 Done**: `probe_world::PortDirection`(In/Out/Both·기본 Both 비직렬화)+오버레이 검증+프론트 파싱+편집기 방향 select+로케일×3. probe-world 10·solution overlays 6·tsc/eslint 0·vitest 23. **소유=Equipment 확정**(충전기·STK·컨베이어 포괄, S2).
-  **편집기 실사**: 배경 깜박임 수정(backgroundTiles `useMemo` — pointermove 재렌더가 타일 effect 를 매번 재실행하던 것) · 관제 끊김 = Fleet 미기동(netstat `SYN_SENT` 실측) · 라이브 복사 = `Created` 초안+오버레이 완전 복사 확인 · 포트 배지 = 노드당 포트 개수. 커밋 f7bbdf5·24550666·b518d4fc + design-context(시안 요청). memory 4 신설. ⚠ 미푸시·CI 차단. **다음 = 레이아웃 편집기 디자인·사용성 개편 특별세션.**
+- **#179 (원문 = [state_archive.md](state_archive.md) `#183 마무리 하베스트 이관분`, R1 — 최근 3세션 = #183·#182·#180)**
 - **#178 (원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분`, R1 — 최근 3세션 = #182·#180·#179)**
 - **#175 (원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분`, R1 — 최근 3세션 = #182·#180·#179)**
 - **#174 (원문 = [state_archive.md](state_archive.md) `#182 마무리 하베스트 이관분`, R1 — 최근 3세션 = #182·#180·#179)**
@@ -151,7 +147,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 세션 = ADR-060 Slice 2 포트 소유 착수 — TASK-173(설비 세 층)은 #182 한 세션에서 S1·S2·S3 완주.**
+〔이전 첫 줄〕 ~~▶ 다음 세션 = ADR-060 Slice 2 포트 소유 착수~~ — #183 Done.
 `Port.equip_id` 는 **같은 오버레이의 설비 배치 id**를 가리킨다(ADR-062 결정 3 · [design_decisions_port_ownership.md](../03_design_artifacts/design_decisions_port_ownership.md) D1 설비 한정·D2 선택+검증 규칙 승인 완료). 편집기 포트 패널의 「소유 설비」 드롭다운/맵 집기는 #179 시안(9/2 회신)에 있다. 그다음 ADR-061 통신(배치에 산다 · 통신 탭 시안 9/3 회신 수신 완료).
 〔✅ S3 Done #182〕 0041 `placed` 필터 · 개체 표 「설치 위치」(솔루션·라이프사이클 / 「미배치」 칩) · 「전체|미배치」 · 편집 「타입 교체」(같은 종류 실제 모델). e2e 20.
 〔✅ S2 Done #182〕 Fleet 은 파일 IR 만 읽어 **무변경 자동 성립**(조인 지점 없음) → 조인 자리 = **오버레이 GET(서버)**. probe-world

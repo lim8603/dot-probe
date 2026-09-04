@@ -48,6 +48,8 @@
 - [#137 마무리 하베스트 이관분](#137-마무리-하베스트-이관분-r1--최근-3세션--137136135-유지)
   - project_state 한 줄 상태 — #134 원문(되감기 재생기 전환 · MCAP 세그먼트 녹화 · 진입 114 ms · ADR-042 · TASK-157)
 
+- `#183 마무리 하베스트 이관분` — project_state 한 줄 상태 #179 문단 · 작업 스트림 #179 항목(ADR-060 + Slice 1 포트 방향 + 편집기 실사)
+
 > 세션 번호(#0NN)로 본문을 검색해 필요한 블록만 읽는다. 각 블록은 원본 문서 라인 범위를 원문 그대로 보존한다.
 
 ---
@@ -2967,3 +2969,16 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
   **〔b — 미스매치 감지기〕** `RobotInput.reported_fault` 추가 → `detect_state_mismatches`(begin_tick, fold 뒤): 불변식(alarms non-empty ⟺ fault≠None) 위반 시 `robot_state_mismatch`(Control·Standing·Danger·Manual·source=robot_id) raise, 일치 시 clear. `from_pb_state` 파생 fault(운영 지속)와 **공존**. **`reconcile_source`가 Control 알람 안 지움**(origin 가드 = a의 첫 실효). `emit_alarm_transition` 추출로 로봇/미스매치 공용.
   **검증**: probe-alarm 29·probe-event 30·fleet serve **237(+1)**·workspace 0실패·vitest 219·clippy/fmt/eslint 0. ⚠ 실 활성 미스매치 데이터 구동은 TASK-067 3서버 스택 게이트(단위 커버). 상세 = [ADR-055](../03_design_artifacts/adrs/ADR-055_Alarm_Origin_Taxonomy.md) · [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).
 
+## #183 마무리 하베스트 이관분 (2026-09-04, R1 — `project_state.md` 최근 3세션 = #183·#182·#180 유지)
+
+### 한 줄 상태 — #179 문단 원문
+
+**Build Phase — ADR-060(구조화 바인딩) + Slice 1 포트 방향 Done (#179). 다음 = 레이아웃 편집기 디자인·사용성 개편 특별세션.**
+작업양식 자리(placeholder)의 정체 = **"어느 설비의 몇 번 포트"**(Master 현장: 운반·작업 = 설비 상호작용). ADR-060 = 스텝 target 을 문자열 → **타입드 바인딩**(`Node | Port`, tracer). Slice 1 = 캐노니컬 `PortDirection`(In/Out/Both) 저작(entity·오버레이 검증·프론트·편집기 select·로케일 — probe-world 10·serve overlays 6·vitest 23·tsc/eslint 0). 포트 소유 = **Equipment 확정**(S2). 편집기 **배경 깜박임 버그 수정**(backgroundTiles `useMemo`). 서버 기동 실사(관제 끊김 = Fleet 미기동 진단 · 라이브 솔루션 복사 확인 · 포트 배지 = 노드당 포트 개수). ⚠ 미푸시·CI 차단. 〔직전〕
+
+### 현재 작업 스트림 — #179 항목 원문
+
+- **#179 (2026-08-30) — ADR-060(구조화 바인딩) + Slice 1 포트 방향 + 편집기 실사.** 브리핑→"TASK-060 시작"→자리 라벨/타입(D1 (A)→(B))→실사가 자리=포트로 재규정→현장지식(포트=설비 상호작용·셀=포트·방향·소유)→"이미 그렇다는 근거 아님" 교정→"동의 그 방향으로"→Slice 1→서버 기동→"버그부터"→"관제 왜 죽었나"→"복사 확인"→"마무리".
+  **자리 재규정**: 작업양식 빈칸은 대개 포트(설비 상호작용). 포트는 이미 1급 엔티티·Fleet `PortMap` 이 이미 해석 → 도메인 신설 불필요([[job-template-placeholder-is-a-port]]). **[ADR-060]** 스텝 target = `TaskBinding{Node|Port}`(tracer). 완결 슬라이스 S1 방향·S2 소유·S3 target=바인딩·S4 오더 폼 피커+expand.
+  **Slice 1 Done**: `probe_world::PortDirection`(In/Out/Both·기본 Both 비직렬화)+오버레이 검증+프론트 파싱+편집기 방향 select+로케일×3. probe-world 10·solution overlays 6·tsc/eslint 0·vitest 23. **소유=Equipment 확정**(충전기·STK·컨베이어 포괄, S2).
+  **편집기 실사**: 배경 깜박임 수정(backgroundTiles `useMemo` — pointermove 재렌더가 타일 effect 를 매번 재실행하던 것) · 관제 끊김 = Fleet 미기동(netstat `SYN_SENT` 실측) · 라이브 복사 = `Created` 초안+오버레이 완전 복사 확인 · 포트 배지 = 노드당 포트 개수. 커밋 f7bbdf5·24550666·b518d4fc + design-context(시안 요청). memory 4 신설. ⚠ 미푸시·CI 차단. **다음 = 레이아웃 편집기 디자인·사용성 개편 특별세션.**
