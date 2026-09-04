@@ -868,6 +868,8 @@ mod tests {
         let wrong_shape = serde_json::json!({ "ports": [
             { "id": "P-5", "node_id": "N-100", "equip_id": 7 },
         ]});
-        assert!(super::validate_ports(wrong_shape.as_object().unwrap(), &nodes, &equipments).is_err());
+        assert!(
+            super::validate_ports(wrong_shape.as_object().unwrap(), &nodes, &equipments).is_err()
+        );
     }
 }
