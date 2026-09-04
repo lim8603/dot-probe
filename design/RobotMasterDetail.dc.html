@@ -17,7 +17,7 @@
   <!-- ================= LEFT : MODELS ================= -->
   <div style="{{ cLeft }}">
     <div style="{{ hdr }}">
-      <div style="display:flex; align-items:center; gap:8px;">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
         <span style="{{ hdrTitle }}">로봇 모델</span>
         <span style="{{ countBadge }}">{{ modelTotal }}</span>
       </div>
@@ -25,14 +25,8 @@
     </div>
 
     <div style="{{ listFilterRow }}">
-      <div style="{{ filterCtrlWrapWide }}">
-        <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
-        <select style="{{ filterSelect }}" onChange="{{ onMakerFilter }}">
-          <sc-for list="{{ makerFilterOptions }}" as="op" hint-placeholder-count="6">
-            <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
-          </sc-for>
-        </select>
-        <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+      <div style="flex:1; min-width:0;">
+        <dc-import name="OrgCombo" value="{{ makerFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 제조사" width="100%" dark="{{ dark }}" on-select="{{ onMakerFilterSelect }}" hint-size="100%,30px"></dc-import>
       </div>
     </div>
 
@@ -146,8 +140,8 @@
               <div style="{{ r._swStyle }}">{{ r.swLine }}</div>
             </div>
             <div style="{{ r._orgStyle }}">{{ r.org }}</div>
-            <div><span style="{{ r._linkStyle }}" onClick="{{ r._onLinkClick }}">{{ liveIcon }}실시간 보기</span></div>
-            <div><span style="{{ r._poseStyle }}">{{ r.pose }}</span></div>
+            <div style="min-width:0; overflow:hidden; white-space:nowrap;"><span style="{{ r._linkStyle }}" onClick="{{ r._onLinkClick }}">{{ liveIcon }}실시간 보기</span></div>
+            <div style="min-width:0; overflow:hidden; white-space:nowrap;"><span style="{{ r._poseStyle }}">{{ r.pose }}</span></div>
             <div style="{{ lastSeenStyle }}">{{ r.registeredAt }}</div>
             <div style="display:flex; gap:4px; justify-content:flex-end; align-items:center;">
               <button style="{{ swManageBtn }}" onClick="{{ r._onSwClick }}" title="{{ r.swManageTitle }}">소프트웨어에서 관리</button>
@@ -313,11 +307,11 @@ class Component extends DCLogic {
   }
 
   chipStatus(kind, t) {
-    if (kind === "success") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:#2E7D32; color:#fff;";
-    if (kind === "warning") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:#F57C00; color:#fff;";
-    if (kind === "offline") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + (this.props.dark ? "#2f2f2f" : "#eceff1") + "; color:" + t.textFaint + "; border:1px solid " + t.border + ";";
-    if (kind === "dashed") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:transparent; color:" + t.textFaint + "; border:1px dashed " + t.border + ";";
-    return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + (this.props.dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (this.props.dark ? "#ddd" : "rgba(0,0,0,.8)") + ";";
+    if (kind === "success") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:#2E7D32; color:#fff;";
+    if (kind === "warning") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:#F57C00; color:#fff;";
+    if (kind === "offline") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:" + (this.props.dark ? "#2f2f2f" : "#eceff1") + "; color:" + t.textFaint + "; border:1px solid " + t.border + ";";
+    if (kind === "dashed") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:transparent; color:" + t.textFaint + "; border:1px dashed " + t.border + ";";
+    return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:" + (this.props.dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (this.props.dark ? "#ddd" : "rgba(0,0,0,.8)") + ";";
   }
 
   renderVals() {
@@ -411,7 +405,7 @@ class Component extends DCLogic {
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
       cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
-      cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cRight: "flex:1; min-width:380px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
 
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
@@ -450,6 +444,11 @@ class Component extends DCLogic {
       makerFilterOptions: [{ value: "all", label: "전체 제조사", sel: s.makerFilter === "all" }]
         .concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.makerFilter === o }))),
       onMakerFilter: (e) => this.setState({ makerFilter: e.target.value, modelPage: 0 }),
+      activeOrgsList: this.activeOrgs(),
+      makerFilterValue: s.makerFilter === "all" ? "" : s.makerFilter,
+      onMakerFilterSelect: (v) => this.setState({ makerFilter: v || "all", modelPage: 0 }),
+      orgFilterValue: s.orgFilter === "all" ? "" : s.orgFilter,
+      onOrgFilterSelect: (v) => this.setState({ orgFilter: v || "all", instPage: 0 }),
       makerLabel: "제조사",
       selMakerOptions: [{ value: "", label: "미지정", sel: !this.makerOf(sel) }]
         .concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: this.makerOf(sel) === o }))),
@@ -474,7 +473,7 @@ class Component extends DCLogic {
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       attrs: attrs,
 
-      subHead: "display:flex; align-items:center; justify-content:space-between; padding:14px 20px 12px;",
+      subHead: "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:14px 20px 12px;",
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       selInstCount: selInstCount,
 
@@ -485,7 +484,7 @@ class Component extends DCLogic {
       swNote: "padding:9px 20px 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
       swManageBtn: "background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0 2px; white-space:nowrap;",
 
-      listFilterRow: "display:flex; align-items:center; gap:8px; padding:0 16px 10px; border-bottom:1px solid " + t.borderSoft + ";",
+      listFilterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
       filterCtrlWrap: "position:relative; width:180px; flex:none;",
       filterCtrlWrapWide: "position:relative; width:100%;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",

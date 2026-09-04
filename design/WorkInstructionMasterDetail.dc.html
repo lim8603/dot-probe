@@ -28,15 +28,8 @@
     </div>
 
     <div style="{{ filterRow }}">
-      <span style="{{ filterLabel }}">조직</span>
-      <div style="{{ filterCtrlWrap }}">
-        <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
-        <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
-          <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
-            <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
-          </sc-for>
-        </select>
-        <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+      <div style="flex:1; min-width:0;">
+        <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="100%" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="100%,30px"></dc-import>
       </div>
       <sc-if value="{{ orgFilterActive }}" hint-placeholder-val="{{ false }}">
         <button style="{{ filterClearBtn }}" onClick="{{ onClearOrgFilter }}">필터 해제</button>
@@ -344,6 +337,9 @@ class Component extends DCLogic {
       chevronIconEl: this.icon("chevronDown", 13),
       orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
       onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, page: 0 }),
+      activeOrgsList: this.activeOrgs(),
+      orgFilterValue: s.orgFilter === "all" ? "" : s.orgFilter,
+      onOrgFilterSelect: (v) => this.setState({ orgFilter: v || "all", page: 0 }),
       orgFilterActive: s.orgFilter !== "all",
       onClearOrgFilter: () => this.setState({ orgFilter: "all", page: 0 }),
       filterClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0;",
