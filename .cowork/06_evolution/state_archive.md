@@ -3015,3 +3015,12 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
   **산출**: ADR-063 Accepted · ADR-061 상태 주석(부분 대체) · adr_registry · design_decisions_direct_comm_profile §#183 정련(대응표) · design-context 요청 2블록 · 코드 = nav 라벨 3언어 + `SolutionDetailView` 헤더 「레이아웃 편집」(브라우저 실측).
   **ADR-060 Slice 2 Done**("진행하자"): `Port.equip_id` · 검증 · 편집기 select · 붉은 링 · e2e 11(원인 추적 4회: 인터랙션→툴팁→더블클릭 창 확정). design_decisions_port_ownership 상태 Done · design-context ✅ 구현 반영.
 
+## #187 마무리 하베스트 이관분 (2026-09-05, R1 — `project_state.md` 최근 3세션 = #187·#186·#185 유지)
+
+### 한 줄 상태 — #184 원문
+
+〔직전 #184〕 **Build Phase — #184: 클라이언트 전수 코드리뷰 + 설비 삭제 시 포트 소유권 해제 결함 수정(deleteEquipmentCommand) + SolutionsView useWatch 전환(ESLint 경고 0 Clean) + simulation 다국어 테스트 보완. 커밋 5a654063. 다음 = ① 디자인 회신 반입 → ② ADR-063 규약 기준정보 구현.**
+
+### 현재 작업 스트림 — #184 원문
+
+- **#184 (2026-09-04) — 클라이언트 전수 코드리뷰 및 결함/경고 4건 수정.** Master 지시(클라이언트 분석 및 코드리뷰) → 전수 점검(tsc 0·vitest 248 통과·any 0) → 식별 4건(설비 삭제 시 포트 `equip_id` 고아 저장 422 결함 · portOwner select out-of-range 가드 · `SolutionsView` `useWatch` 컴파일러 경고 · `locales.test.ts` `simulation` 네임스페이스 누락) → Master 승인 ("수정 후 커밋까지만 해주고 세션 마무리해줘" · "오늘 리뷰 기록은 세션로그에 남겨주고") → 구현·검증(tsc 0·eslint 0 clean·vitest 251/251) → 커밋 `5a654063`.

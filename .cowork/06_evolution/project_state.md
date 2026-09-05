@@ -24,7 +24,7 @@
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-05 (#187 — TASK-174 후속 계약 3건. 상세 = [세션로그 #187](../members/lim8603/workspace/session_logs/session_2026-09-05_002.md).) 〔직전〕 2026-09-05 (#186 — ADR-063 규약 기준정보 슬라이스 ① 서버 구현. 상세 = [세션로그 #186](../members/lim8603/workspace/session_logs/session_2026-09-05_001.md).) 〔직전〕 2026-09-05 (#185 — 디자인 회신 17파일 반입 + Master 라벨 결정 + git 인덱스 복구. 상세 = [세션로그 #185](../members/lim8603/workspace/session_logs/session_2026-09-04_003.md).) 〔직전〕 2026-09-04 (#184 — 클라이언트 전수 코드리뷰 + 결함/경고 4건 수정·커밋 5a654063. 상세 = [세션로그 #184](../members/lim8603/workspace/session_logs/session_2026-09-04_002.md).) |
+| 마지막 갱신일 | 2026-09-05 (#187 마감 — TASK-174 후속 5/6 · 디자인 1차·2차 회신 반입 · 배경 버전 핀(0045) · ADR-064/TASK-175/176 · 로그인 감사·배정 검증. 상세 = [세션로그 #187](../members/lim8603/workspace/session_logs/session_2026-09-05_002.md).) 〔직전〕 2026-09-05 (#186 — ADR-063 규약 기준정보 슬라이스 ① 서버 구현. 상세 = [세션로그 #186](../members/lim8603/workspace/session_logs/session_2026-09-05_001.md).) 〔직전〕 2026-09-05 (#185 — 디자인 회신 17파일 반입 + Master 라벨 결정 + git 인덱스 복구. 상세 = [세션로그 #185](../members/lim8603/workspace/session_logs/session_2026-09-04_003.md).) 〔직전〕 2026-09-04 (#184 — 클라이언트 전수 코드리뷰 + 결함/경고 4건 수정·커밋 5a654063. 상세 = [세션로그 #184](../members/lim8603/workspace/session_logs/session_2026-09-04_002.md).) |
 | 마지막 갱신자 | AI |
 | 참조 세션 로그 | session_2026-09-05_002.md (#187) · session_2026-09-05_001.md (#186) · session_2026-09-04_003.md (#185) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
@@ -47,8 +47,7 @@
 〔#187 전반〕 **Build Phase — #187: TASK-174 후속 5/6 완료 — 계약 3건(`referenced_by{live,draft}` 0044 · `GET /protocols/{id}/pins` · `Port.comm_id`) + 화면 정합 ⓓ(상세 카드 인라인 저작 · 추가 다이얼로그 격자 제거) · ⓔ(초안 핀 점선 「예정」 칩). 남은 ⓕ(설비 카드 오버라이드 축소)는 Master 시안 손질본 뒤. 다음 = Master 시안 손질 → ⓕ → 검수 → 9/21 CI.**
 〔직전 #186〕 **Build Phase — #186: ADR-063 규약 기준정보 ①~⑤ 완주 — 서버(`protocols` 조직 소유 · 버전 스냅샷 · 표준 템플릿 6 · 오버레이 `direct_comm` 참조 · 승격 핀+게이트) + 화면(AppShell 「규약」 · 격자 저작 · 편집기 「규약」 절 · 매니페스트 「규약 핀」 행). e2e 실 브라우저 5/5. 다음 = Master 검수(AI 판단 7건) → TASK-060 잔여 또는 Port 통신 ID(RF).**
 〔직전 #185〕 **Build Phase — #185: 디자인 회신 17파일 반입(기준정보 통일 규격 10장 · 규약 완성 · AppShell `wired` 버그 · 재요청 4건 전부 해소) + Master 결정(출발 템플릿 라벨 「이재」·「적재」, E84 제거) + git 인덱스 복구·푸시. 다음 = ADR-063 구현 서버부터(통일 규격 목록 계약 포함).**
-〔직전 #184〕 **Build Phase — #184: 클라이언트 전수 코드리뷰 + 설비 삭제 시 포트 소유권 해제 결함 수정(deleteEquipmentCommand) + SolutionsView useWatch 전환(ESLint 경고 0 Clean) + simulation 다국어 테스트 보완. 커밋 5a654063. 다음 = ① 디자인 회신 반입 → ② ADR-063 규약 기준정보 구현.**
-〔#183 한 줄 상태 원문 = [state_archive.md](state_archive.md) `#186 마무리 하베스트 이관분` · 상세 2단락 = `#185 마무리 하베스트 이관분`〕
+〔#184 한 줄 상태 원문 = [state_archive.md](state_archive.md) `#187 마무리 하베스트 이관분` · #183 = `#186 마무리 하베스트 이관분` · 상세 2단락 = `#185 마무리 하베스트 이관분`〕
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
@@ -58,7 +57,7 @@
   **AI 판단 7건(Master 검수 대상, TASK-174 §판단)**: 조직 소유=필터 축 · 단계=신호 이름 배열 · 도어/충전기=설계 노트 초안 · 오버레이 참조 조직 규칙(표준 ∨ 솔루션 조직) · 롤백=핀 유지 · 초안 매니페스트=참조 미리보기 · Port 통신 ID 미착수. **기존 결함/함정 발견**: `sw_instances` 테스트 원시 `?organization_id=` + 누적 행 · `tests/test_support_gate.rs` expect_used 3(feature clippy 조합) · 같은 브랜치 연속 푸시가 앞 CI 를 취소한다(concurrency).
 - **#185 (2026-09-05) — 디자인 회신 반입 + Master 라벨 결정 + 세션 마감.** 브리핑(git 인덱스 0바이트 손상 발견·복구 · 미푸시 2)→Master URL 1개→`outbox/urls.md`→17파일(`design/` 16 + `design-context-append.md` 3블록 지정 위치 삽입)→재요청 4건 대조(전부 해소)→창구 📥 수신 기록→커밋 fdacaf5e·푸시·CI dispatch→Master 결정(「이재」·「적재」 채택 · #184 는 Gemini 신모델 실험 세션이었고 git 처리 미숙)→"마무리".
   **수신 요지**: 통일 규격 = 좌 452 · 헤더 53px 한 줄 · 필터 행(검색+OrgCombo 30px) · 페이저 · 「설비 인스턴스」·「소프트웨어 인스턴스」 어휘 · 임포트 버튼은 좌 헤더 잔류. 규약 = 계약 11단계 이재·적재 표 · 단계 격자 0~10 · 2단 본문(신호·비트 자리 320px + 단계 설정) · 표준 6행 · E84 신호 전부 제거. **계약 필요(구현 몫)** = 목록 페이지네이션·이름 검색·제조사 필터·규약 API·`direct_comm`·`protocol_pins`. 매체→규약 소유 UI 전환은 디자인 다음 판.
-- **#184 (2026-09-04) — 클라이언트 전수 코드리뷰 및 결함/경고 4건 수정.** Master 지시(클라이언트 분석 및 코드리뷰) → 전수 점검(tsc 0·vitest 248 통과·any 0) → 식별 4건(설비 삭제 시 포트 `equip_id` 고아 저장 422 결함 · portOwner select out-of-range 가드 · `SolutionsView` `useWatch` 컴파일러 경고 · `locales.test.ts` `simulation` 네임스페이스 누락) → Master 승인 ("수정 후 커밋까지만 해주고 세션 마무리해줘" · "오늘 리뷰 기록은 세션로그에 남겨주고") → 구현·검증(tsc 0·eslint 0 clean·vitest 251/251) → 커밋 `5a654063`.
+- **#184 (원문 = [state_archive.md](state_archive.md) `#187 마무리 하베스트 이관분`, R1 — 최근 3세션 = #187·#186·#185)** — 클라이언트 전수 코드리뷰 + 결함/경고 4건 수정(5a654063, Gemini 실험 세션).
 - **#183 (원문 = [state_archive.md](state_archive.md) `#186 마무리 하베스트 이관분`, R1 — 최근 3세션 = #186·#185·#184)** — ADR-063 Accepted(규약 = 고객사 조직 기준정보) + Master 시안 검수 3건 + ADR-060 Slice 2 포트 소유 Done · e2e 11.
 - **#182 (원문 = [state_archive.md](state_archive.md) `#185 마무리 하베스트 이관분`, R1 — 최근 3세션 = #185·#184·#183)** — ADR-062 설비 세 층 확정 + TASK-173 S1·S2·S3 완주 · e2e 50.
 - **#180 (원문 = [state_archive.md](state_archive.md) `#185 마무리 하베스트 이관분`, R1)** — ADR-061 직접 통신 프로파일 모델 + Security green + CI 백로그 #166~#179 크로스OS 그린.
