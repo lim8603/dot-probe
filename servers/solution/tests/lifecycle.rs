@@ -758,16 +758,31 @@ async fn live_definition_is_immutable_except_assignments() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Robot assignments stay writable on live (operational mapping).
+    // Robot assignments stay writable on live (operational mapping). The row
+    // must name a real model (design ④ validation) — seed one.
+    let (status, model) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({
+            "name": common::name("lifecycle-model"),
+            "robot_type": "AMR",
+            "capabilities": [],
+            "capability_params": {},
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {model}");
+    let model_id = model["id"].as_str().unwrap().to_owned();
     let (status, row) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}/robot-assignments"),
-        Some(json!({ "robot_assignments": [{ "model": "AMR-L200", "instances": ["R-1"] }] })),
+        Some(json!({ "robot_assignments": [{ "model_id": model_id, "count": 2 }] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
-    assert_eq!(row["robot_assignments"][0]["model"], "AMR-L200");
+    assert_eq!(row["robot_assignments"][0]["model_id"], model_id);
 
     // The environment profile is promotion-managed after draft -> 409.
     let (status, _) = send(

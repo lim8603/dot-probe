@@ -74,7 +74,8 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('gridcell', { name: solName, exact: true }).click();
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
-  await expect(page.getByText(`배경 ${mapName}`)).toBeVisible();
+  // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
+  await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── 승격 전 오버레이 시드 ────────────────────────────────────────────────
   // A3(#106) 이후 Layout Integrity 는 핀 팩뿐 아니라 **저장된 오버레이의 구조
@@ -118,7 +119,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('button', { name: '복사' }).click();
   await expect(page.getByRole('heading', { name: cloneName })).toBeVisible();
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
-  await expect(page.getByText(`배경 ${mapName}`)).toBeVisible();
+  await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── 복사본 승격 = 라이브 스위칭: 대체 안내 → 원본 Retired ────────────────
   await page.getByRole('button', { name: '승격', exact: true }).click();

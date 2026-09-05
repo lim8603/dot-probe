@@ -663,6 +663,7 @@ fn issue_tokens(config: &AuthConfig, user_id: Uuid, role: &str) -> ApiResult<Tok
 /// issue a token pair.
 async fn login(
     State(state): State<AppState>,
+    ip: ClientIp,
     Json(body): Json<LoginRequest>,
 ) -> ApiResult<Json<TokenResponse>> {
     // Generic error for "no such user" and "wrong password" alike, so login
@@ -708,7 +709,25 @@ async fn login(
         .fetch_one(&state.pool)
         .await?;
 
-        if failures >= state.auth.max_failed_logins {
+        // A failed attempt against a real account is part of that account's
+        // history (design ⑤ — the 「로그인」 lane of 「사용자 이력」). An unknown
+        // username has no account to attribute it to and is not recorded.
+        let locked = failures >= state.auth.max_failed_logins;
+        crate::entities::audit::record(
+            &state.pool,
+            row.id,
+            "auth.login_failed",
+            "user",
+            row.id,
+            serde_json::json!({
+                "reason": if locked { "locked" } else { "invalid_password" },
+                "failures": failures,
+            }),
+            ip.0.as_deref(),
+        )
+        .await?;
+
+        if locked {
             // Threshold reached — lock and reset the counter for the next window.
             let until = Utc::now() + chrono::Duration::seconds(state.auth.lock_duration_secs);
             sqlx::query(
@@ -733,6 +752,16 @@ async fn login(
     )
     .bind(row.id)
     .execute(&state.pool)
+    .await?;
+    crate::entities::audit::record(
+        &state.pool,
+        row.id,
+        "auth.login",
+        "user",
+        row.id,
+        serde_json::json!({ "role": row.role }),
+        ip.0.as_deref(),
+    )
     .await?;
 
     Ok(Json(issue_tokens(&state.auth, row.id, &row.role)?))

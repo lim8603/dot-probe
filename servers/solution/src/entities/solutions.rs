@@ -358,6 +358,7 @@ async fn set_assignments(
 ) -> ApiResult<Response> {
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
+    validate_assignments(&state, &body.robot_assignments).await?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             robot_assignments = $2, version = version + 1, updated_at = now()
@@ -383,6 +384,84 @@ async fn set_assignments(
         )
         .await),
     }
+}
+
+/// Robot assignment rows are `{ model_id, count }` (draft: how many of a
+/// model) or `{ model_id, instances: [robot_instance_id] }` (live: which
+/// physical robots). The instances a row names are **master-data robot
+/// instances** (design ④ — the picker reads `GET /robot-instances`), so a row
+/// may only name ones that exist and belong to that model; anything else would
+/// persist silently and only fail at fleet sync.
+async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> {
+    let Some(rows) = value.as_array() else {
+        return Err(ApiError::Validation(
+            "robot_assignments must be an array".to_owned(),
+        ));
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let ctx = format!("robot_assignments[{i}]");
+        let model_id = row
+            .get("model_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or_else(|| {
+                ApiError::Validation(format!("{ctx}.model_id must be a robot model id"))
+            })?;
+        let model_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_models WHERE id = $1)")
+                .bind(model_id)
+                .fetch_one(&state.pool)
+                .await?;
+        if !model_exists {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.model_id `{model_id}` is not a robot model"
+            )));
+        }
+        if let Some(count) = row.get("count")
+            && count.as_u64().is_none_or(|n| n == 0)
+        {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.count must be a positive integer"
+            )));
+        }
+        if let Some(instances) = row.get("instances") {
+            let Some(ids) = instances.as_array() else {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.instances must be an array"
+                )));
+            };
+            for instance in ids {
+                let id = instance
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| {
+                        ApiError::Validation(format!(
+                            "{ctx}.instances must hold robot instance ids"
+                        ))
+                    })?;
+                let same_model: Option<bool> =
+                    sqlx::query_scalar("SELECT model_id = $2 FROM robot_instances WHERE id = $1")
+                        .bind(id)
+                        .bind(model_id)
+                        .fetch_optional(&state.pool)
+                        .await?;
+                match same_model {
+                    None => {
+                        return Err(ApiError::Validation(format!(
+                            "{ctx}.instances: `{id}` is not a robot instance"
+                        )));
+                    }
+                    Some(false) => {
+                        return Err(ApiError::Validation(format!(
+                            "{ctx}.instances: `{id}` is not an instance of model `{model_id}`"
+                        )));
+                    }
+                    Some(true) => {}
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What one reconciliation did, for the operator who asked for it.

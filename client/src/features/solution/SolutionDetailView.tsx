@@ -102,8 +102,6 @@ export default function SolutionDetailView() {
   const [solution, setSolution] = useState<Solution | null>(null);
   const [etag, setEtag] = useState<string | null>(null);
   const [map, setMap] = useState<BackgroundMap | null>(null);
-  // 핀한 배경 버전(0045) — 머리 줄과 매니페스트가 `v{n}` 으로 보인다.
-  const pinnedVersion = useMapVersion(solution?.map_id, solution?.map_version_id);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('composition');
   const [busy, setBusy] = useState(false);
@@ -449,21 +447,7 @@ export default function SolutionDetailView() {
             </Typography>
           </Stack>
         </Stack>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
-          <PushPinOutlinedIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
-          <Typography variant="body2" color="text.secondary">
-            {t('detail.backgroundPin', { name: map?.name ?? '' })}{' '}
-            {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
-            <Box component="span" sx={{ fontFamily: 'monospace' }}>
-              @{shortHash(solution.world_pack_hash)}
-            </Box>
-          </Typography>
-          {isDraft && (
-            <Typography variant="caption" color="text.disabled" sx={{ pl: 1, borderLeft: 1, borderColor: 'divider' }}>
-              {t('detail.repinCaption')}
-            </Typography>
-          )}
-        </Stack>
+        {/* 머리의 배경 핀 줄은 걷었다(마스터 1차 수정) — 같은 값이 구성 탭 첫 행에 선다. */}
       </Paper>
 
       {/* ── 탭 ── */}
@@ -632,9 +616,9 @@ function CompositionTab({
       label: t('detail.manifest.background'),
       content: (
         <Stack direction="row" spacing={1} alignItems="center">
-          <Typography variant="body2">
+          <Typography variant="body2" data-testid="solution-background-pin">
             {map?.name ?? ''}{' '}
-            {pinnedVersion && <Box component="span">v{pinnedVersion.version_no} </Box>}
+            {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
             <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
               @{shortHash(solution.world_pack_hash)}
             </Box>
