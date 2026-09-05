@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#187)** — Master 「권고대로」(②③⑤⑥ 한 TASK) · ①은 #187 Done(0045) · ⑦은 TASK-175 |
+| 상태 | **In Progress (#188)** — **서버 계약 Done (#188: 0047 · 셀 배열 · 배치 3종 · 사용자 연락처/잠금/비밀번호/이력 · 로봇 모델 확장)** · 화면은 디자인 A 회신 뒤 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) |
 | Intent | INT-005 |
@@ -16,12 +16,21 @@
 
 | # | 계약 | 지금 있는 것 | 만들 것 | 상태 |
 |---|---|---|---|---|
-| ② | 로봇 모델 생성 — 치수 W/D/H(mm) · 최대 적재(kg) · 배터리 · 통신 | `robot_models{name, manufacturer_id, robot_type, capabilities, capability_params, kinematics_model, localization_strategy}` | 컬럼 신설(**수치 + 단위 분리 저장**: `width_mm`·`depth_mm`·`height_mm`·`max_payload_kg`·`battery`·`comm`) + `UpsertRobotModel` + 모델 추가 다이얼로그(시안) + 상세 편집/저장 토글 | Planned |
-| ③ | 인스턴스 **배치 생성** — 접두어 + 시작 번호 + 수량 → 시리얼 n건 | `POST /robot-instances` 한 건씩(`serial_number` UNIQUE) | `POST /robot-instances/batch {model_id, organization_id?, serial_prefix, start_no, count}` = 전건 성공 아니면 0건(트랜잭션 · 충돌 시 409 + 충돌 시리얼) + 다이얼로그(미리보기 4건 + 「외 n건」) · 초기 위치 X/Y/θ 세 칸 | Planned |
+| ② | 로봇 모델 생성 — 치수 W/D/H(mm) · 최대 적재(kg) · 배터리 · 통신 | `robot_models{name, manufacturer_id, robot_type, capabilities, capability_params, kinematics_model, localization_strategy}` | 컬럼 신설(**수치 + 단위 분리 저장**: `width_mm`·`depth_mm`·`height_mm`·`max_payload_kg`·`battery`·`comm`) + `UpsertRobotModel` + 모델 추가 다이얼로그(시안) + 상세 편집/저장 토글 | **서버 Done (#188)** — `width_mm`·`depth_mm`·`height_mm`·`max_payload_kg`·`battery`·`comm`·`robot_kind`(mobile/fixed/humanoid/quadruped)·`payload_slots`(CellArray) + `GET /robot-models/field-values/{battery|comm}` · 화면 Planned(A 회신 뒤) |
+| ③ | 인스턴스 **배치 생성** — 접두어 + 시작 번호 + 수량 → 시리얼 n건 | `POST /robot-instances` 한 건씩(`serial_number` UNIQUE) | `POST /robot-instances/batch {model_id, organization_id?, serial_prefix, start_no, count}` = 전건 성공 아니면 0건(트랜잭션 · 충돌 시 409 + 충돌 시리얼) + 다이얼로그(미리보기 4건 + 「외 n건」) · 초기 위치 X/Y/θ 세 칸 | **서버 Done (#188)** — `POST /robot-instances/batch` · `/equipments/batch` · `/payload-instances/batch`(추적 타입만 · 422) = `SerialSpec{serial_prefix, start_no, count, digits?}` · 전건 아니면 0건 · 409 에 겹친 시리얼 목록 · 화면 Planned |
 | ④ | 솔루션 로봇 배정 = 기준정보 로봇 인스턴스(확인 완료 — 같은 것) | `robot_assignments[{model_id, count}|{model_id, instances[]}]` 저장만 | ~~서버 검증(`instances` 존재 · 모델 일치 · 422)~~ **#187 Done**(`validate_assignments` · `tests/assignments.rs`) + 화면 실 목록 피커(`GET /robot-instances?filter[model_id]&filter[organization_id]`) — `*` 칸 해소 · 시안 = `SolutionDetailFrame` 피커(#187 회신) | 서버 Done · 화면 Planned |
-| ⑤ | 사용자 행위 이력 — `GET /users/{id}/activities`(시각 · 구분 · 행위 · 대상 · 결과) | `audit_log(user_id, action, target_type, target_id, detail, ip, created_at)` · 기록 = `user.*` · `solution.*` | 엔드포인트(페이지 · 구분 필터) + ~~**로그인 감사 기록**~~ **#187 Done**(`auth.login` · `auth.login_failed{reason, failures}` · 없는 사용자명은 미기록) + 구분 매핑(로그인 / 조작 / 권한 = `user.update` role 변경) + 사용자 상세 「사용자 이력」 절 | 감사 Done · 나머지 Planned |
-| ⑥ | 배경 버전 **설명**(발행 시 필수) | `map_versions` 에 설명 없음 | `map_versions.description` + `PublishMapVersion.description`(필수) + 위저드 발행 단계 · 버전 계열 「설명」 칸(옛 행 = 「설명 없음」) — **TASK-175 S0 와 같은 컬럼**(먼저 하는 쪽이 만든다) | Planned |
+| ⑤ | 사용자 행위 이력 — `GET /users/{id}/activities`(시각 · 구분 · 행위 · 대상 · 결과) | `audit_log(user_id, action, target_type, target_id, detail, ip, created_at)` · 기록 = `user.*` · `solution.*` | 엔드포인트(페이지 · 구분 필터) + ~~**로그인 감사 기록**~~ **#187 Done**(`auth.login` · `auth.login_failed{reason, failures}` · 없는 사용자명은 미기록) + 구분 매핑(로그인 / 조작 / 권한 = `user.update` role 변경) + 사용자 상세 「사용자 이력」 절 | **서버 Done (#188)** — `GET /users/{id}/activities?kind=login|action|permission`(audit_log · user_id = 행위자 · 구분은 SQL CASE · `user.update` 에 `role_changed` 기록) + `contact` 컬럼 + `PUT /users/{id}/lock`(무기한 `locked_until`) + `PUT /users/{id}/password`(관리자 지정 · 메일 없음) · 화면 Planned |
+| ⑥ | 배경 버전 **설명**(발행 시 필수) | `map_versions` 에 설명 없음 | `map_versions.description` + `PublishMapVersion.description`(필수) + 위저드 발행 단계 · 버전 계열 「설명」 칸(옛 행 = 「설명 없음」) — **TASK-175 S0 와 같은 컬럼**(먼저 하는 쪽이 만든다) | **서버 Done (#188, TASK-175 S0)** — `map_versions.description` · 편집기/복원 필수 · 위저드는 S1 에서 필수 전환 · 위저드 발행 단계 칸 = 화면 Planned |
 | 공통 | 합성 입력 금지(축마다 한 칸) · 수치 입력 단위 태그 · 설비 타입 치수 W/D/H 세 칸 | `equipment_types` 치수 한 칸 문자열? (실사 필요) | 실사 뒤 결정 | Planned |
+
+## 서버 계약 실물 (#188)
+
+- **0047** = 위 컬럼들 + `equipment_types.ports`(CellArray · 시스템 종류 시드: Conveyor·Workstation·SwapStation 1×1) + `equipment_type_rows` 뷰 재생성 + `users.contact`.
+- **CellArray** = probe-world `cell_array.rs`(ADR-066 · `from_dims` · 기본 id `A1`/`A1-L2` · `validate` = 범위·중복 id·중복 위치·선언만 있고 셀 없음 거부) · 솔루션은 JSONB `Value` 로 받아 `validate_cell_array` 로 검사.
+- 배치 생성 = `entities/batch.rs`(`MAX_BATCH` 500 · `digits` 기본 = 입력한 시작 번호 폭). 설비 배치는 `name` 을 시리얼처럼 채번한다(설비에 시리얼 컬럼 없음).
+- 인가 스윕 `tests/authz_sweep.rs` EXPECTED 에 7 라우트(배치 3 · 벡터/빈/복원 3 · 잠금/비밀번호 2 = 전부 Administrator) + 본문 매핑.
+- 테스트 `tests/master_batch.rs` 5건(모델 확장·검증 422·kind 필터·제안 목록 / 로봇 배치 all-or-nothing / 설비 배치 / 운반물 배치 = 추적 타입만 / 사용자 연락처·잠금 423·비밀번호 변경·이력 구분 3종).
+- **미룬 것** = 조직 `contact→location` · `notes→description` 의미 변경(화면 슬라이스와 함께 — 컬럼 rename 은 클라 동시 변경) · 설비 배치 시 포트 자동 생성(ADR-066 결정 4 — C 회신 뒤 편집기 배치 탭과 함께) · 운반물 인식 능력 카탈로그 항목.
 
 ## 메모
 
