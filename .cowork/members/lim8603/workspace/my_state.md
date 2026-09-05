@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #187(2026-09-05): TASK-174 후속 5/6(계약 ⓐⓑⓒ + 화면 ⓓⓔ · ⓕ 는 Master 시안 손질본 뒤) + 디자인 마스터 1차·2차 회신 반입(시안 13 · `BackgroundEditor` 신규 · `design-protocol` 재발급) + **배경 버전 핀 tracer**(0045 · ADR-020 §4 이행 · 편집기·관제 핀 버전) + ADR-064 배경 에디터(Proposed) · TASK-175/176 신설 + 로그인 감사·배정 인스턴스 검증. 다음 = ADR-064 확인 → TASK-176 → TASK-175.** 〔#186〕 **MS-005/007/008 병행 — #186(2026-09-05): ADR-063 규약 기준정보 ①~⑤ 완주(TASK-174 신설·Done — 서버 `protocols`·버전·시드 6 / `Equipment.direct_comm` / 승격 핀+게이트 / AppShell 「규약」·격자 저작·편집기 「규약」 절·「규약 핀」 행 · e2e 5/5 · CI 3 OS success) + ADR-003 Amendment 1(TimescaleDB = 관제 인스턴스 1:1 · 솔루션 RDB `postgres:16` · 볼륨 이행) + CI 예산 실측(1,683/2,000 · 9/21 풀런 1회 · 그전 `[skip ci]`) + 디자인 요청·회신 왕복(계약 확정 → A~D 답 · 계약 요청 3건). 다음 = Master 시안 손질(편집기 오버레이 탭) → TASK-174 후속 6건.** 〔#185〕 디자인 회신 17파일 반입 + 「이재」·「적재」 라벨 결정 + git 인덱스 복구. 〔#184〕 클라이언트 전수 코드리뷰 + 4건 수정(5a654063, Gemini 실험 세션). 〔#183 이전 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#186 마무리 하베스트 이관분`〕 |
-| 마지막 갱신일 | 2026-09-05 (#187 — TASK-174 후속 5/6 · 디자인 회신 2회 반입 · 배경 버전 핀 · ADR-064/TASK-175/176. 상세 = [세션로그 #187](session_logs/session_2026-09-05_002.md)) 〔직전〕 #186 ADR-063 ①~⑤ 완주 |
-| 참조 세션 로그 | session_2026-09-05_002.md (#187) · session_2026-09-05_001.md (#186) · session_2026-09-04_003.md (#185) |
+| 활성 Milestone | **MS-005/007/008 병행 — #188(2026-09-05): 디자인 2차 시안 개선 요청 A·B·C 발신 + ADR-064 Accepted + ADR-065(한 버전 모델)·ADR-066(셀 배열) + TASK-175 S0 · TASK-176 서버 계약 Done(0046·0047) + A 회신 반입(시안 10 · 구현 답 6 · RBAC 표 되돌림 요청).** 〔직전 #187〕 TASK-174 후속 5/6 + 디자인 1차·2차 회신 + 배경 버전 핀(0045) |
+| 마지막 갱신일 | 2026-09-05 (#188 — 디자인 2차 요청 3분할 · ADR-064/065/066 · TASK-175 S0 + TASK-176 서버 계약 · A 회신 반입. 상세 = [세션로그 #188](session_logs/session_2026-09-05_003.md)) 〔직전〕 #187 TASK-174 후속 5/6 · 배경 버전 핀 |
+| 참조 세션 로그 | session_2026-09-05_003.md (#188) · session_2026-09-05_002.md (#187) · session_2026-09-05_001.md (#186) |
 
 ---
 
@@ -22,6 +22,8 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
+| **TASK-176** | **기준정보 보강 (디자인 2차 A 회신 기준 · ②③④⑤⑥⑧)** | MS-007 | **In Progress (#188) — 서버 계약 Done(0047 · CellArray · 배치 3종 · 사용자 연락처/잠금/비밀번호/이력 · 로봇 모델 확장) · 화면 = 다음 세션** | 없음(A 회신 도착) |
+| **TASK-175** | **배경 에디터 (벡터 편집 · 보정 · 새 버전 발행)** | MS-007 | **In Progress (#188) — S0 서버 계약 Done(0046 · 회전 CRS · probe-vec · 빈 배경 · 소스 · 복원 발행) · S1 화면 = B 회신 뒤** | 디자인 B 회신 |
 | ~~**TASK-173**~~ | ~~설비 세 층 (타입 · 개체 · 배치) 정합~~ | MS-007 · MS-005 | **Done (#182) — S1·S2·S3 한 세션 완주.** ADR-062. 후행 = ADR-060 Slice 2(`Port.equip_id` = 배치 id) → ADR-061 | 없음 |
 | **TASK-059** | **레이아웃 편집기 (배경 핀 + 오버레이 편집)** | MS-007 | **In Progress — 059A·059B-A·059B-B + 스트림 B 심화 D1~D4 Done (#099·#100·#107·#108)** · 잔여=PDF 임포트(배포 형상 결정 선행)·벽 통과 링크 검출·오브젝트 스토리지 — 전부 트리거 대기 · 상세=[tasks/TASK-059.md](../../../04_implementation/tasks/TASK-059.md) | 없음 |
 | **TASK-060** | **관제 뷰 (실시간 맵 · 운영현황 · Live Rewind)** | MS-007 | **In Progress — 상세 tracer Done (#109) · 시안 정합 (#110) · Live Rewind Done (#119) · KPI/알람 스트립 Done (#122) · Q2 오더 다이얼로그 4탭 Done (#177 운반·이동 + #178 작업양식).** 〔#178 작업 탭〕 자리(`{name}`) 형식화 — Solution 이 스켈레톤 target 에서 파생·노출(`JobTemplate.placeholders`·빈 자리 422), 오더 다이얼로그 작업 탭이 양식→자리 입력→`bindings` 제출(하류 `expand`=#176). D1 파생·문자열·범위 tracer([design_decisions_job_template_bindings.md](../../../03_design_artifacts/design_decisions_job_template_bindings.md)). Rust 5+실 바이너리 왕복·vitest 236·e2e 12. 〔#177 Q2〕 운반(origin→dest+payload)·이동(dest+지목 로봇) = 지점=라이브 오버레이·운반물=`/payloads`. 〔#178 둘째 층 L1〕 편집기 target 저작 Done(Master (가) 문자열 유지) — `MissionSkeletonEditor` 스텝 노드 입력·빈 자리 차단·미리보기 `@target`+상세 자리 칩, 자리 있는 템플릿 UI 저작 가능. 검증 jobTemplateMeta 6·vitest 242·job-templates e2e 5. 〔#178 Q4/Q5〕 **코드 완료 확정**(Explore) — Rewind·오버레이·경로 전부 구현됨, "잔여"는 ui_spec §3.2.1 문서 드리프트였고 정정. 유일 실갭=도어/엘리베이터 상태색=서버 계약 후속(설계상 충전기 중심). 〔#178 Q3〕 **처리량 카드 Done** — fleet `GET /timeline/throughput` → KpiStrip 「오늘 완료」(되감기 중 뺌). 평균 임무 소요는 후속(상관키 스키마). 〔#178 Q1〕 **별도 설계 세션 이월** — 백엔드 계약 선행(InitFleet 생명주기·주소 계약 부재·3축 A/B/C, B12). 잔여 = Q3 평균 소요 · Q1(설계 세션) · 자리 라벨/타입(D1 (A)→(B))·TASK-146(작업 탭 셋째 층) · WebRTC = §이월 B11 | 없음 |
@@ -53,6 +55,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#188** | 2026-09-05 | **브리핑 → Master 2차 시안 개선 요청(11장) → 실사 → 3분할(A·B·C) + 결정 3건 「이견없음」 → 요청 발신 + ADR-065/066 → ADR-064 승인(롤백 = 재발행 · 폴더 해시 공유) → TASK-175 S0 + TASK-176 서버 계약 구현(0046·0047 · 게이트 전부 그린) → 디자인 A 회신 반입 + 구현 답 6 → 마감** | design-context · ADR-064/065/066 · TASK-175/176 · probe-world CellArray · solution cad/map_versions/기준정보 엔티티 · openapi/generated.ts | 커밋 8 `[skip ci]` · 다음 = TASK-176 화면 |
 | **#187** | 2026-09-05 | **TASK-174 후속 6건 착수 → 5/6 Done + 디자인 마스터 1차·2차 회신 반입 + 배경 버전 핀 tracer + ADR-064·TASK-175/176 + 마감** (브리핑→"TASK-174 후속 6건 시작하자"→계약 ⓐⓑⓒ(0044 `referenced_by{live,draft}` · `/pins` · `Port.comm_id`)→다이얼로그 「ⓓⓔ 지금, ⓕ 대기」→ⓓ 상세 카드 저작·ⓔ 점선 「예정」→"디자인 회신 봐줘"→8파일 반입+계약 ①~⑦ 실사→"배경 버전 상세히"→두 축 미연결 실사·권고→"권고대로"+⑦ 범위→0045 핀→ADR-064·TASK-175/176→디자인 2차 회신 반입→청함 3건 즉시 구현→마감) | TASK-174 · ADR-020 §4 · ADR-064 · TASK-175/176 · design/ | 커밋 9 전부 푸시(`[skip ci]`) · e2e 최대 37/37 · 검수 판단 15건 대기 |
 | **#186** | 2026-09-05 | **ADR-063 구현 착수 → ①~⑤ 한 세션 완주 + ADR-003 개정 + CI 예산 규칙 + 디자인 왕복 + 마감** (브리핑→"ADR-063구현 착수"→① 서버→② 이미 있음→③ direct_comm→④ 핀+게이트→⑤ 화면·e2e→디자인 요청 올림→timescale 발견→ADR-003 Amendment 1→CI 1,683 실측·9/21 결정→디자인 회신 반입→"마감") | TASK-174 신설·Done · 0042/0043 · probe-world · solution overlays/solutions · client 규약 화면 · compose · CLAUDE.md · design-context | ✅ **커밋 9 전부 푸시(미푸시 0)** · CI 33931174095·33932430653 success · e2e 5/5+회귀 15/15 · 판단 7건 Master 검수 대기 · 다음 = Master 시안 손질 → 후속 6건 |
 | **#185** | 2026-09-05 | **디자인 회신 반입(17파일) + Master 라벨 결정 + 마감** (브리핑→git 인덱스 0바이트 발견·복구→Master URL→`urls.md`→17파일 제자리→회신 3블록 삽입→재요청 4건 대조→📥 수신 기록→커밋 fdacaf5e·푸시·CI dispatch→Master "의견 동의"·"마무리") | design/*.dc.html 15 · icon-map · design-context · design_decisions_direct_comm_profile / session_2026-09-04_003.md | ✅ **반입 완료 · 재요청 전부 해소 · 「이재」·「적재」 확정.** 계약 필요 4항목 접수(페이지네이션·검색·제조사 필터·규약 API). 다음 = ADR-063 서버 구현 |
@@ -113,7 +116,8 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#187 → 다음 = ① ADR-064(배경 에디터) Master 확인 → Accepted ② TASK-176 기준정보 보강 착수(시안 있음 · ② 로봇 모델 치수/적재 → ③ 배치 생성 → ⑥ 배경 버전 설명 → ⑤ 이력 엔드포인트+화면 → ④ 피커 화면) ③ TASK-175 배경 에디터(시안 `BackgroundEditor.dc.html` 도착 · S0 서버 계약부터) ④ ⓕ 는 Master 시안 손질본 뒤 · 디자인 2차 마스터 요청 대기 ⑤ ⏰ 9/21 CI 풀런.** 상세 = project_state §다음 시작점.
+**#188 → 다음 = TASK-176 화면 구현 착수(A 회신 시안 · 서버 계약 Done · 순서 권고 = TASK-176 §디자인 A 회신: 로봇 → 설비 → 운반물(⑧ 서버 포함) → 사용자 → 배경 → 조직 → 작업지시서·작업양식 → 페이지 안내 드로어·참조 솔루션 표). B·C 회신 오면 반입(RBAC 표 되돌림 확인) → TASK-175 S1 · 버전 UX TASK · 편집기 배치 탭 TASK 신설. ⏰ 9/21 CI 풀런.**
+〔이전〕 **#187 → 다음 = ① ADR-064(배경 에디터) Master 확인 → Accepted ② TASK-176 기준정보 보강 착수(시안 있음 · ② 로봇 모델 치수/적재 → ③ 배치 생성 → ⑥ 배경 버전 설명 → ⑤ 이력 엔드포인트+화면 → ④ 피커 화면) ③ TASK-175 배경 에디터(시안 `BackgroundEditor.dc.html` 도착 · S0 서버 계약부터) ④ ⓕ 는 Master 시안 손질본 뒤 · 디자인 2차 마스터 요청 대기 ⑤ ⏰ 9/21 CI 풀런.** 상세 = project_state §다음 시작점.
 〔이전〕 **#186 → 다음 = ① Master 가 편집기 오버레이 탭 시안을 직접 손본다(#179 특별세션 합류) → ② TASK-174 후속 6건(계약 3: `referenced_by{live,draft}` · `GET /protocols/{id}/pins` · `Port.comm_id` → 화면 3: 상세 카드 저작 · 점선 칩 · 오버라이드 축소) → ③ 검수 7건 → ⏰ 9/21 CI 풀런.** 상세 = project_state §다음 시작점.
 〔이전〕 **#185 → 다음 = ADR-063 구현 서버부터**(`protocols` 조직 소유·버전·시드 6·CRUD·openapi → 통일 규격 목록 계약[페이지네이션·검색·제조사 필터] → `direct_comm` → `protocol_pins` → 화면). 라벨 = 「이재」·「적재」. 시안 최신 = #185 수신분.
 〔이전〕 #184 → 다음 = ① 디자인 회신 반입(재요청 4건 · 통일 규격 10장 · 적재 프리셋) → ② ADR-063 구현 서버부터(`protocols` 시드 6 · `direct_comm` · `protocol_pins`) → ③ 기준정보 화면 통일 → ④ ADR-060 후속 조각.** 〔#183〕 클라이언트 전수 코드리뷰 + 4건 수정(5a654063) 완료. 다음 순서는 디자인 회신 반입 후 ADR-063 서버 구현 유지. 〔#171 원문〕 **#171 = Master 지시 대기.** TASK-172 완주(#170 — S3 프루닝 정착 + S4 보존 설정 a 백엔드·b UI). 후속 후보: ⓐ **S2b 교차 run 벽시계 정밀도**(fleet 재시작 시 sim 리셋으로 오늘 목록 시간 표시가 어긋남) · ⓑ 알람 `Platform` 원천(agent OS 자원 임계 판정 → host-health 샘플에 얹기, ADR-055 보류분) · ⓒ 통신두절/고아주문 Control 승격 · ⓓ **TASK-169 운반물 보유 잠금**(설계 ADR-035) · ⓔ 경화 F1(포트 전역 이전)·F2(agent/signal mTLS)·브로커 인증/ACL · ⓕ 미푸시 대량(9/1 CI 리셋 후 feat 커밋 CI). 이하 이전 후보 유지 ↓
@@ -177,6 +181,7 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 ## 이월 항목
 
+- **#188 — TASK-176 화면**(A 회신 기준 · ⑧ 운반물 타입 계약 + `reach_mm` 서버 포함) · **TASK-175 S1~S3**(B 회신 뒤 · 위저드 `description` 필수 전환) · **디자인 B·C 회신 대기**(RBAC 표 되돌림 · 「출발점」 셀렉트 판단) · **TASK-174 ⓕ**(C 회신 뒤) · **조직 컬럼 rename**(화면과 함께) · **배치 시 포트 자동 생성**(ADR-066 결정 4 · C 뒤) · **Master 검수 대기 서버 판단**(조직 소유 = 필터 축 · `referenced_by.live` 은퇴 포함 · `comm_id` 보존 · 없는 사용자명 미기록 · #188 AI 판단 = 위저드 설명 선택 유지 · 잠금 = 무기한 `locked_until` · 활동 이력 = 행위자 기준 · 설비 배치 이름 = 시리얼 채번) · ⏰ 9/21 CI 풀런(미검증 코드 커밋 #187 4 + #188 1).
 - **#187 — TASK-174 ⓕ**(설비 카드 오버라이드 축소 · Master 시안 손질본 뒤) · **ADR-064 확인** · **TASK-176**(②③⑥⑤④ 화면) · **TASK-175**(S0~S3) · **디자인 2차 마스터 요청 대기**(「출발점」 셀렉트 존치 판단 포함) · **월드팩 → 승격 산출물 정렬 ADR 후보** · **Master 검수 판단 15건**(#186 7 + #187 8) · 기존 결함 2(`sw_instances` 테스트 원시 파라미터 · `test_support_gate` expect_used).
 - ~~**#186 — TASK-174 후속 6건**~~(5/6 Done #187 · ⓕ 만 위로) · ~~**Master 검수 판단 7건**~~(위 15건에 합류) · **⏰ 9/21 CI 풀런**(그전 `[skip ci]`) · **표준 행 표 액션 숨김**(공용 CrudTable) · **`tests/test_support_gate.rs` expect_used 3**(feature clippy 조합, CI 무관) · **`sw_instances` 테스트 원시 `?organization_id=`**(누적 행에 밀리는 기존 결함).
 - **#130 신설 — CI 는 무료 분을 쓴다.** 비공개 리포라 실행마다 계정 쿼터를 소모하고(Free 월 2,000분 · macOS 10× · 결제수단 없으면 소진 시 **차단**), 8/1~8/2 이틀에 **69%** 를 썼다. 정책 SSOT = `CLAUDE.md` §CI 실행 정책(**기본 스킵**, 6조건일 때만 실행). **9월 이후 이 정책으로 무료 분을 쓴다**(Master).
@@ -191,6 +196,7 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| **#188** | 2026-09-05 | **디자인 2차 요청 A·B·C + ADR-064 승인 + ADR-065/066 + TASK-175 S0 · TASK-176 서버 계약 + A 회신 반입** — 회전 CRS · probe-vec/빈 배경/소스/복원 · CellArray · 배치 3종 · 사용자 잠금/비밀번호/이력 · 커밋 76116324 · eee6fa80 |
 | **#187** | 2026-09-05 | **TASK-174 후속 5/6 + 디자인 마스터 1차·2차 회신 반입 + 배경 버전 핀(0045) + ADR-064·TASK-175/176 + 로그인 감사·배정 검증** — `referenced_by{live,draft}` · `/pins` · `Port.comm_id` · 상세 카드 인라인 저작 · 점선 「예정」 칩 · `solutions.map_version_id` · `BackgroundEditor.dc.html` 도착 · 커밋 9 `[skip ci]` |
 | **#186** | 2026-09-05 | **ADR-063 규약 ①~⑤ 완주(TASK-174) + ADR-003 Amendment 1 + CI 예산 9/21 규칙 + 디자인 왕복** — `protocols`·버전·시드 6 · `direct_comm` · 승격 핀·게이트 · AppShell 「규약」·격자 저작·편집기 「규약」 절·「규약 핀」 행 · e2e 5/5 · timescale→`postgres:16` 볼륨 이행 · 회신 A~D + 계약 요청 3 · 다음 = Master 시안 손질 |
 | **#185** | 2026-09-05 | **디자인 회신 17파일 반입 + 「이재」·「적재」 라벨 확정 + git 인덱스 복구** — 통일 규격 10장 · 규약 완성 · AppShell `wired` 버그 · 재요청 4건 해소 · 커밋 fdacaf5e · CI dispatch 33889072513 |
