@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **①~⑤ 완주 (#186) — TASK Done** (② 는 「이미 있음」으로 종결) |
+| 상태 | **①~⑤ 완주 (#186) — TASK Done** (② 는 「이미 있음」으로 종결) · **후속 계약 3건 ⓐⓑⓒ Done (#187, c07d38bd)** · 화면 정합 3건 ⓓⓔⓕ = 시안 기준 확정 대기 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (실행 구동은 범위 밖 — ADR-061 규율) |
 | Intent | INT-004 · INT-005 |
@@ -74,10 +74,20 @@ ADR-063 이 「규약」을 **고객사 조직이 소유하는 기준정보**로
 - 조직 참조: `ORGANIZATION_ENTITIES`·라우트·로케일 3종에 `protocols`(통계 카드 9).
 - 검증 tsc/eslint 0 · vitest 253 · build · **e2e 실 브라우저 5/5**(`protocols.spec` 2 = 템플릿→생성(11단계)→복제→삭제 · 편집기 참조→저장→서버 `direct_comm`+조인→상세 「규약 핀」 행) + 회귀 layout-editor/solutions/organizations 15/15(조직 통계 8→9 기대값 갱신).
 
+## 후속 계약 3건 (#187, c07d38bd) — 디자인 회신 2026-09-05 「계약 요청(구현 몫)」
+
+- **ⓐ `referenced_by{live, draft}`** — 0044 가 `protocol_rows` 를 다시 만들어 참조 솔루션을 라이프사이클로 가른다: `live` = 초안 아닌 것(라이브 **·은퇴** — 둘 다 핀을 든다, 은퇴는 롤백용) · `draft` = 오버레이 참조(승격 시 핀). `referenced_by_count` 는 합계로 **유지**(정렬 키 · 삭제 가드). 행 = `{…, referenced_by_count, referenced_by: {live, draft}}`.
+- **ⓑ `GET /protocols/{id}/pins`** — `[{solution_id, solution_name, lifecycle, organization_id, version|null, placements}]`, 라이브 → 은퇴 → 초안 순. `version` 은 핀한 버전이고 초안은 `null`(head 예정). `placements` = 그 솔루션 오버레이에서 이 규약을 참조하는 설비 배치 수. 없는 규약 404.
+  - **판단(AI)**: 저장 시 버전 안내 문장("라이브 n건이 v2 를 핀하고 있어 …")의 n 은 **행 카운트가 아니라 이 목록에서 「초안 아님 ∧ version = head」** 로 센다(`headPinnedBy`). 행의 `live` 는 어느 버전이든 참조하는 수라, 은퇴 솔루션이 v1 을 들고 있는데 head 가 v2 이면 안내가 틀린다. 서버의 bump 판정(`pinned_by_non_draft`)과 같은 술어다.
+- **ⓒ `Port.comm_id`** — probe-world `Port.comm_id: Option<String>`(직렬화 생략 · ADR-061 결정 1 「통신 ID 는 포트에」). 오버레이 검증 = 있으면 비어 있지 않은 문자열, `null` 허용(`validate_ports`). **RF 포트에 비어 있는 것은 422 가 아니라 편집기 경고**(시안 `portCommIdMissing` — 결선 전에 도면을 그리는 것이 정상, 실효는 실행 구동에서). 편집기 포트 패널 「통신 ID」 칸은 **소유 설비의 규약 매체가 RF 일 때만** 선다(카탈로그 우선 · 없으면 GET 파생 `protocol_medium`), 규약이 IR 이거나 소유가 없으면 칸 자체가 없다.
+- **화면(계약 소비처)** — `ProtocolsView` 상세 「참조 솔루션」 목록(이름 링크 · 라이프사이클 칩 · `v{n}` / 점선 「예정」 · `n대`) · 속성 「참조 솔루션」 = 「라이브 n · 초안 n」 · 편집 다이얼로그 하단 버전 안내(시안 C 두 문장). 표 행 연필로 연 편집도 그 행의 참조를 따로 읽는다.
+- **검증** — solution lib 117 · 통합 protocols 4(초안 참조 `{live:0,draft:1}`·`/pins` version null → 승격 후 `{live:1,draft:0}`·version 1 · 404) · overlays 9 + 단위 `a_port_comm_id_is_a_non_empty_string_or_absent` · probe-world 58 · clippy/fmt 0 · tsc/eslint 0 · vitest 254 · **e2e 실 브라우저** protocols 5/5(포트 통신 ID 칸 등장 조건 → 저장 → 서버 `comm_id` · `/pins` · 규약 상세 「예정」·「1대」 · 편집 다이얼로그 「제자리 수정」 안내) + layout-editor 12/12(캔버스 도구 헬퍼 `selectTool`·`waitForNodeHitTestable` 를 `e2e/helpers.ts` 로 이동). 커밋 c07d38bd `[skip ci]`(9월 규칙).
+
 ## 이월 · 후속
 
 - ~~⑤ 에서 조직 참조 다이얼로그 `ORGANIZATION_ENTITIES` 에 `protocols` + 라우트 + 로케일 3종~~ — ⑤ 에서 완료.
-- **Port 통신 ID(RF)** — 시안의 「참조 규약이 RF 일 때만 보이는 칸」은 `Port` 계약(`comm_id`)이 없어 **미착수**(probe-world `Port` 필드 신설 + 편집기 포트 패널 — 별도 조각).
+- ~~**Port 통신 ID(RF)**~~ — **#187 ⓒ Done**(위 §후속 계약 3건).
+- **화면 정합 3건(ⓓⓔⓕ, 디자인 회신 A·B·D)** — ⓓ 추가 다이얼로그에서 격자를 걷고 **상세 카드 인라인 저작** · ⓔ 초안 「규약 핀」 = 점선 칩 + 「예정」 · ⓕ 오버라이드 = 걸린 것 + 설비 응답 단계 + 「＋ 단계 오버라이드」. **시안 기준 확정 대기**(#186 마감: Master 가 편집기 오버레이 탭 시안을 직접 손본다 — 그 손질본 vs 현재 회신 시안 c70116b2).
 - 표 셀의 행 액션(연필·휴지통)은 공용 `CrudTable` 것이라 표준 템플릿 행에도 보인다 — 누르면 서버 409 토스트. 숨기려면 `CrudTable` 에 행별 액션 게이트가 필요(공용 변경이라 보류).
 - `tests/test_support_gate.rs` 는 `--features test-support` 로 clippy 를 돌리면 기존 `expect_used` 3건이 걸린다(CI 는 그 조합을 안 돌려 무관 · 이번 변경과 무관).
 - ~~통일 규격 목록 계약(②) 이름~~ — ② 실사로 종결(서버 어휘 유지, 클라 빌더가 흡수).
