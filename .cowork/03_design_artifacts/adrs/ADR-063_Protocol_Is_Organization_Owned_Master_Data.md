@@ -11,7 +11,7 @@
 ADR-061 그대로다.
 
 ## 상태
-**Accepted (#183)** — Master 결정("승인"). 구현 0(결정 기록 + 디자인 요청). 착수 순서는 ADR-060 Slice 2(`Port.equip_id`) 뒤.
+**Accepted (#183) · 구현 완료 (#186, [TASK-174](../../04_implementation/tasks/TASK-174.md) ①~⑤)** — Master 결정("승인"). 착수 순서는 ADR-060 Slice 2(`Port.equip_id`) 뒤(#183 Done). 실물 = 0042/0043 `protocols`·`protocol_versions`·`solutions.protocol_pins`·시드 6·CRUD/복제/버전(044c08ab) · probe-world `Equipment.direct_comm` + 오버레이 검증/조인(503bb311) · 승격 핀 + 게이트 · AppShell 「규약」·`ProtocolsView`·편집기 「규약」 절·매니페스트 「규약 핀」 행(fdf8c5d6). 미착수 = Port 통신 ID(RF, `Port.comm_id` 계약 없음) · 실행 구동(ADR-061 범위 밖).
 
 ## 날짜
 2026-09-04
